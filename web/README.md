@@ -192,6 +192,7 @@ live in `mise.toml`, `mise.lock` and `rust-toolchain.toml`. CI uses native insta
 reading the same pins.
 
 ```bash
+mise trust
 mise run setup
 mise run data:prepare
 mise run web build-wasm
