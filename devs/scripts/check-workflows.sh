@@ -14,4 +14,5 @@ python3 -m unittest discover -s devs/scripts -p 'test_*.py'
 python3 -m unittest discover -s web/scripts -p '*_test.py'
 python3 -m unittest discover -s pipeline -t . -p 'test_*.py'
 python3 -m pipeline.imports.check_data_ownership
+python3 devs/scripts/check-docs.py
 node --test web/scripts/*.test.mjs
