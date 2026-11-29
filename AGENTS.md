@@ -35,16 +35,21 @@ See [workspace structure](docs/maintainer-guide.md#workspace-结构).
 
 Run everything through mise from the repository root: `mise run <task>` or
 `mise exec -- <command>`; `mise tasks` lists the tasks. First setup:
-`mise bootstrap --only packages,tools,task`.
+`mise trust && mise bootstrap --only packages,tools,task`.
 
 ```bash
 mise run check:pr                        # before pushing; optional pre-push hook
 mise run data:prepare                    # pinned owner data for real-data tests
+mise run patch:status                    # read-only cross-repo patch handoff status
+mise run data:migrate                    # collect migration pins/coverage/L2 drafts after data:bump
+mise run data:accept                     # accept a bumped patch (smoke, L2, strict display, browser smoke)
 mise run test core parser mod_parser::   # one suite, one filter
 mise run verify build skills support_gating::
 mise run regen                           # coordinator: once after a rule batch
 mise run targets
 mise run web test src/lib/skillSelection.test.ts
+mise run web:preview                     # build and serve locally on loopback (--tunnel for public static preview)
+mise run e2e [smoke|affected|default|release]  # tiered local Playwright tests
 ```
 
 Common small changes: [change recipes](docs/recipes.md). Commands, caches, CI,

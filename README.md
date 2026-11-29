@@ -133,6 +133,7 @@ Use the latest stable [mise](https://mise.jdx.dev/getting-started.html) to insta
 and run the project-pinned tools. From the repository root:
 
 ```bash
+mise trust
 mise bootstrap --only packages,tools,task
 mise run data:prepare                 # Import the pinned game and language data
 mise exec -- cargo run -p pobr-cli -- calculate --base-life 1000 --mod "+50 to maximum Life"
@@ -163,7 +164,7 @@ The seven internal libraries keep independent versions.
 | Understand the API | [Build model](docs/build-model.md), [calculation outputs](docs/calc-outputs.md), [WASM package](docs/wasm-package.md) |
 | Check mechanics | [Mechanics](docs/mechanics/README.md), [deliberate differences](docs/pob2-differences.md) |
 
-The workspace has seven Rust libraries, two apps and two Rust tools. The React /
+The workspace has seven Rust libraries, two apps and one Rust tool. The React /
 TypeScript app lives in `web/`. The maintainer guide describes the architecture
 and data flow. Historical research in `agent-docs/` needs checking against current
 game data and tests; it is not the current behavior contract.

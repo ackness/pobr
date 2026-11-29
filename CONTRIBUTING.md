@@ -6,10 +6,10 @@ rules live in the documents linked below.
 ## Before you start
 
 Use the latest stable mise for local tools.
-`mise bootstrap --only packages,tools,task` prepares the common environment;
-run commands with `mise run` or `mise exec --`. Optional tools are installed by
-the task that needs them. CI uses current official/maintained Actions with the
-same pinned versions.
+`mise trust && mise bootstrap --only packages,tools,task` prepares the common
+environment; run commands with `mise run` or `mise exec --`. Optional tools are
+installed by the task that needs them. CI uses current official/maintained
+Actions with the same pinned versions.
 
 - [Maintainer guide](docs/maintainer-guide.md) (Chinese) has the architecture, validation
   scope and cross-cutting conventions; [AGENTS.md](AGENTS.md) is its short English digest.

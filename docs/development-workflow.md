@@ -27,6 +27,7 @@ Web 初次准备见 [Web README](../web/README.md)，数据管线见 [pipeline/R
 新环境只需一次：
 
 ```bash
+mise trust
 mise bootstrap --only packages,tools,task    # 主机依赖 → 精确工具 → 日常依赖，不编译产品
 # 兼容的简短入口；已有环境重复执行同样安全。
 mise run setup

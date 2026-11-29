@@ -33,7 +33,7 @@
 
 ## 构建环境
 
-- 本地与 agent 统一经 mise 安装和执行环境；首次 `mise bootstrap --only packages,tools,task`，日常用 `mise run` / `mise exec --`。CI 可用最新稳定的原生安装 Action，读取同一份工具版本。开发命令是根 `mise.toml` 里的 mise task（`mise tasks` 查看），由 `devs/scripts/driver.sh` 实现。游戏 CLI（`apps/pobr-cli`，二进制 `pobr`）和 WASM 包只含游戏计算能力；新的开发命令加成 mise task，不加进 CLI 或 WASM 接口。
+- 本地与 agent 统一经 mise 安装和执行环境；首次 `mise trust && mise bootstrap --only packages,tools,task`，日常用 `mise run` / `mise exec --`。CI 可用最新稳定的原生安装 Action，读取同一份工具版本。开发命令是根 `mise.toml` 里的 mise task（`mise tasks` 查看），由 `devs/scripts/driver.sh` 实现。游戏 CLI（`apps/pobr-cli`，二进制 `pobr`）和 WASM 包只含游戏计算能力；新的开发命令加成 mise task，不加进 CLI 或 WASM 接口。
 - 每个 worktree 用**自己的 `./target`**。同一 worktree 的会话共用它，Cargo 命令一次一条、前台执行；不同 worktree **禁止**共享可写的 `CARGO_TARGET_DIR`（症状是长时间无输出；stderr 的 `Blocking waiting for file lock` 不要用 `| tail` 吞掉）。看到构建锁先检查已有进程，不叠加 Cargo 命令。
 - 新 worktree 与沙箱里反复出现的环境报错（缺数据或 Web fixtures、mise 信任目录只读、mise 固定的 Node 遮住全局 CLI、`check:pr` 先停在 Rust fmt）及处理见 [AGENTS.md 的 Common pitfalls](../AGENTS.md#common-pitfalls)，新的同类问题也记在那里。
 - 新 worktree 需要本地编译时，用 `mise run warm <已编译的 checkout>` 复制缓存：优先写时复制，否则做保留时间戳的整份复制（细则见[本地复用](development-workflow.md#本地复用)）。分析工具设 `POBR_BIN` / `POBR_CACHE_DIR` 复用那份 CLI、台账与 PoB2 结果（见[改动配方](recipes.md#working-in-a-new-worktree)）。
@@ -115,7 +115,7 @@ mise run audit:display [--release <tag>] <构筑集>  # 不开浏览器看网页
 
 ## Workspace 结构
 
-以根 [Cargo.toml](../Cargo.toml)、各 crate 的 `src/lib.rs` 和契约 / 回归测试为准。11 个成员：7 个库、2 个应用、2 个 Rust 工具；`web/` 与 Lua oracle 不在 Cargo workspace 里。把 RePoE 事实转换成运行 JSON 的 `pobr-data-adapter` 及其领域政策在 [ackness/repoe](https://github.com/ackness/repoe/tree/master/tools/pobr-data-adapter)，经不可移动的 tag `contract/<n>.<m>` 依赖本仓库的数据契约 `pobr-data`。改动数据包类型、加载解释或数据仓库调用的 `pobr-data` 代码前，先读[数据契约版本](data-architecture.md#31-数据契约版本)：何时把 `CONTRACT_VERSION` 加 1、何时打 tag 只在那里规定；只改引擎不需要 tag。
+以根 [Cargo.toml](../Cargo.toml)、各 crate 的 `src/lib.rs` 和契约 / 回归测试为准。10 个成员：7 个库、2 个应用、1 个 Rust 工具（`tools/precompile-mods`）；`web/` 与 Lua oracle 不在 Cargo workspace 里。把 RePoE 事实转换成运行 JSON 的 `pobr-data-adapter` 及其领域政策在 [ackness/repoe](https://github.com/ackness/repoe/tree/master/tools/pobr-data-adapter)，经不可移动的 tag `contract/<n>.<m>` 依赖本仓库的数据契约 `pobr-data`。改动数据包类型、加载解释或数据仓库调用的 `pobr-data` 代码前，先读[数据契约版本](data-architecture.md#31-数据契约版本)：何时把 `CONTRACT_VERSION` 加 1、何时打 tag 只在那里规定；只改引擎不需要 tag。
 
 | 成员 | 职责 |
 |------|------|

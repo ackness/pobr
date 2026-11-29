@@ -144,6 +144,7 @@ PoB 导出需要可靠的来源名称；无法恢复时会报错，不丢弃插�
 和 `rust-toolchain.toml`；CI 可用原生安装 Action 读取同一组版本。
 
 ```bash
+mise trust
 mise run setup
 mise run data:prepare
 mise run web build-wasm
