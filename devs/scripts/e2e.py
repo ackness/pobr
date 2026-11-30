@@ -33,7 +33,7 @@ planner = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(planner)
 
 TIERS = ("smoke", "affected", "default", "release")
-WORKERS = 4  # The machine is shared; each worker is a Chromium renderer running real WASM.
+WORKERS = min(8, max(4, (os.cpu_count() or 4) // 4))  # Scale modestly with cores; each worker runs Chromium + WASM.
 PORTS = range(4200, 5000)  # Outside the fixed defaults of the configs (4173, 4177, 4184, 4186).
 RECEIPT = "pobr-e2e-release/v1"
 
@@ -62,6 +62,8 @@ CALCS = ("calcs-breakdown", "workbench", "@calcs-config")
 CONFIG = ("config-*", "party", "@calcs-config")
 TRADE = ("trade-*", "upgrade-guidance", "replacement-continuity", "market-*")
 COMPARE = ("compare-*",)
+LAYOUT = ("visual", "overview-ux", "layout-workflow", "tree-sidebar-resize", "config-guidance",
+          "dialog-focus", "usability", "@item-display", "@calcs-config", "@controls")
 # The engine and its data reach every page through calculation and import.
 ENGINE = ("calcs-breakdown", "import-planning-errors", "json-import-identity", "build-roundtrip",
           "hosted-import", "wegame-import", "planner-file", "data-bump-smoke", "tree-heatmap")
@@ -88,6 +90,10 @@ AFFECTED = (
     ("web/e2e/fixtures/item-display.*", ("@item-display",)),
     ("web/e2e/controls.*", ("@controls",)), ("web/e2e/ranges.check.ts", ("@controls",)),
     ("web/e2e/fixtures/controls.*", ("@controls",)), ("web/e2e/fixtures/ranges.*", ("@controls",)),
+    # Shared stylesheets affect layout and presentation rather than import/engine calculation paths.
+    ("web/src/app/styles.css", LAYOUT), ("web/src/app/display-modes.css", LAYOUT),
+    ("web/src/app/control-consistency.css", LAYOUT), ("web/src/app/pages.css", LAYOUT),
+    ("web/src/styles/*", LAYOUT),
     # Pages and their components.
     ("web/src/components/tree/*", TREE), ("web/src/app/pages-tree.css", TREE),
     ("web/src/components/items/*", ITEMS),

@@ -42,7 +42,7 @@
   .doll .doll-symbol svg { width: 1rem; height: 1rem; }
   .doll .doll-slot-empty .doll-symbol { opacity: .45; }
   .doll .doll-slot-label { grid-area: 1 / 2; display: flex; align-items: center; gap: .35rem; min-width: 0; font-size: .6875rem; letter-spacing: .03em; color: var(--muted-foreground); }
-  .doll .doll-item-name { grid-area: 2 / 1 / 3 / -1; font-size: var(--text-sm); font-weight: 560; line-height: 1.3; color: var(--rc, var(--foreground)); overflow-wrap: break-word; hyphens: auto; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
+  .doll .doll-item-name { grid-area: 2 / 1 / 3 / -1; font-size: var(--text-sm); font-weight: 600; line-height: 1.3; color: var(--rc, var(--foreground)); overflow-wrap: break-word; hyphens: auto; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
   .doll .doll-item-base { grid-area: 3 / 1 / 4 / -1; font-size: var(--text-xs); line-height: 1.3; color: var(--muted-foreground); overflow-wrap: break-word; hyphens: auto; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
   /* An empty slot is told apart by its dashed outline; the word stays for screen readers. */
   .doll .doll-empty { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -65,7 +65,7 @@
   .shell-root .items-page .library-row { padding: .35rem 0; border: 0; border-top: 1px solid var(--border); border-radius: 0; background: none; box-shadow: none; }
   .shell-root .items-page .library-row-head { display: flex; align-items: center; gap: .5rem; }
   .shell-root .items-page .library-row-toggle { flex: 1; justify-content: flex-start; border-color: transparent; background: transparent; text-align: left; }
-  .shell-root .items-page .library-row-toggle .item-name { color: var(--rc, var(--foreground)); font-weight: 560; }
+  .shell-root .items-page .library-row-toggle .item-name { color: var(--rc, var(--foreground)); font-weight: 600; }
   .shell-root .items-page .library-row-slot { color: var(--muted-foreground); font-size: var(--text-xs); }
   .shell-root .items-page .library-row .item-actions [data-slot='button'] { border-color: transparent; background: transparent; color: var(--muted-foreground); }
   .shell-root .items-page .library-row .item-actions [data-slot='button']:hover:not(:disabled) { background: var(--muted); color: var(--foreground); }
