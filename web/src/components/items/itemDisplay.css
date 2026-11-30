@@ -8,13 +8,13 @@
 .item-properties { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); gap: .85rem 1.25rem; margin: 0 0 1.25rem; padding: 1rem; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--card); }
 .item-properties > div { min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: .3rem .65rem; }
 .item-properties dt { color: var(--muted-foreground); font-size: var(--text-xs); }
-.item-properties dd { margin: 0; font-weight: 550; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.item-properties dd { margin: 0; font-weight: 500; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .item-display-metadata { margin-bottom: 1rem; color: var(--muted-foreground); font-size: var(--text-sm); overflow-wrap: anywhere; }
 .item-display-metadata p { margin: .25rem 0; }
 .item-display-tabbar { display: flex; align-items: center; justify-content: space-between; gap: .75rem; border-bottom: 1px solid var(--border); padding-bottom: .4rem; margin-bottom: 1rem; }
 .item-tier-hint { font-size: var(--text-xs); color: var(--muted-foreground); }
 .item-affix-group { min-width: 0; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--card); padding: 1rem; }
-.item-display h5 { margin: 0 0 .55rem; font-size: var(--text-base); font-weight: 550; }
+.item-display h5 { margin: 0 0 .55rem; font-size: var(--text-base); font-weight: 500; }
 .item-affix-columns { display: grid; gap: 1rem; }
 .item-affix-columns > div { min-width: 0; }
 .item-affix-row { display: flex; align-items: baseline; gap: .75rem; min-height: 3.2rem; padding: .65rem 0; }
@@ -24,7 +24,7 @@
 .item-affix-group .item-affix-text { flex-basis: 10rem; }
 .item-affix-identity { display: flex; align-items: baseline; gap: .4rem; margin-inline-start: auto; }
 .item-affix-side { color: var(--muted-foreground); font-size: var(--text-xs); }
-.item-value { display: inline; color: var(--item-number-color, var(--foreground)); background: var(--secondary); border-radius: .25rem; padding: .08em .2em; font-weight: 650; font-variant-numeric: tabular-nums; }
+.item-value { display: inline; color: var(--item-number-color, var(--foreground)); background: var(--secondary); border-radius: .25rem; padding: .08em .2em; font-weight: 600; font-variant-numeric: tabular-nums; }
 .item-display [data-damage='lightning'] { --item-number-color: var(--color-lightning); }
 .item-display [data-damage='cold'] { --item-number-color: var(--color-cold); }
 .item-display [data-damage='fire'] { --item-number-color: var(--color-fire); }

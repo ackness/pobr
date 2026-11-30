@@ -64,7 +64,7 @@
   .shell-root .skills-page .skill-group-title:focus-visible::after { outline: 2px solid var(--primary); outline-offset: -2px; border-radius: .3rem; }
   .shell-root .skills-page .skill-group-title .row-caret { display: none; }
   .shell-root .skills-page .skill-group-title .skill-group-main { display: none; }
-  .shell-root .skills-page .skill-group-name { display: inline-flex; align-items: center; gap: .4rem; min-width: 0; min-height: var(--group-line); text-spacing-trim: trim-start; font-size: var(--text-base); font-weight: 560; line-height: 1.4; color: var(--foreground); white-space: normal; overflow-wrap: anywhere; }
+  .shell-root .skills-page .skill-group-name { display: inline-flex; align-items: center; gap: .4rem; min-width: 0; min-height: var(--group-line); text-spacing-trim: trim-start; font-size: var(--text-base); font-weight: 600; line-height: 1.4; color: var(--foreground); white-space: normal; overflow-wrap: anywhere; }
   .shell-root .skills-page .skill-group.is-selected .skill-group-name { color: var(--foreground); }
   .shell-root .skills-page .skill-group-title :is(.ui-badge, .granted-badge) { margin: 0; padding: 0; border: 0; border-radius: 0; background: none; font-size: .6875rem; letter-spacing: .03em; color: var(--muted-foreground); white-space: normal; }
   .shell-root .skills-page .skill-group-header .skill-group-supports { grid-column: 2 / -1; grid-row: 2; display: block; overflow: visible; white-space: normal; overflow-wrap: anywhere; font-size: var(--text-xs); line-height: 1.45; color: var(--muted-foreground); }
@@ -72,7 +72,7 @@
   .shell-root .skills-page .skill-group-title .note-dot { width: .4rem; height: .4rem; border-radius: 50%; background: var(--primary); }
 
   /* Damage on its own: a figure and a bar scaled to the strongest skill. */
-  .shell-root .skills-page .skill-dps-value { grid-column: 3; grid-row: 1; align-self: start; padding: 0 .5rem 0 0; font-size: var(--text-sm); font-weight: 560; font-variant-numeric: tabular-nums; line-height: var(--group-line); text-align: right; color: var(--foreground); pointer-events: none; }
+  .shell-root .skills-page .skill-dps-value { grid-column: 3; grid-row: 1; align-self: start; padding: 0 .5rem 0 0; font-size: var(--text-sm); font-weight: 600; font-variant-numeric: tabular-nums; line-height: var(--group-line); text-align: right; color: var(--foreground); pointer-events: none; }
   /* Without a figure the column takes no room, so the supports get the width. */
   .shell-root .skills-page .skill-dps-value:not([data-kind='damage']) { padding: 0; }
   .shell-root .skills-page .skill-dps-bar { grid-column: 2 / -1; grid-row: 3; height: 3px; margin: .45rem .5rem 0 0; border-radius: 3px; background: color-mix(in srgb, var(--muted-foreground) 14%, transparent); overflow: hidden; pointer-events: none; }
@@ -105,8 +105,8 @@
   .shell-root .skills-page .skill-detail .gem-column-labels > :nth-child(n + 3):nth-child(-n + 5) { text-align: right; padding-right: .5rem; }
   .shell-root .skills-page .skill-detail .skill-gems { display: grid; margin: 0; padding: 0; list-style: none; }
   .shell-root .skills-page .skill-detail .skill-gem { display: grid; grid-template-columns: var(--gem-cols); align-items: center; column-gap: .5rem; flex-wrap: nowrap; justify-content: stretch; min-width: 0; padding: .3rem 0; border-bottom: 1px solid var(--border); color: var(--foreground); }
-  .shell-root .skills-page .skill-gem > .gem-name { grid-column: 2; grid-row: 1; flex: none; display: flex; align-items: center; gap: .5rem; min-width: 0; font-size: var(--text-base); font-weight: 450; overflow-wrap: anywhere; }
-  .shell-root .skills-page .skill-gem.is-active > .gem-name { font-weight: 620; }
+  .shell-root .skills-page .skill-gem > .gem-name { grid-column: 2; grid-row: 1; flex: none; display: flex; align-items: center; gap: .5rem; min-width: 0; font-size: var(--text-base); font-weight: 400; overflow-wrap: anywhere; }
+  .shell-root .skills-page .skill-gem.is-active > .gem-name { font-weight: 600; }
   .shell-root .skills-page .skill-gem > .gem-name::before { content: ''; flex: none; width: .5rem; height: .5rem; border-radius: 50%; background: var(--gem-colour, var(--muted-foreground)); opacity: .9; }
   .shell-root .skills-page .skill-gem[data-colour='str'] { --gem-colour: var(--color-life); }
   .shell-root .skills-page .skill-gem[data-colour='dex'] { --gem-colour: var(--color-positive); }
@@ -137,7 +137,7 @@
   .shell-root .skills-page .gem-optimizer-toggle,
   .shell-root .skills-page .gem-optimizer-settings > summary { display: flex; align-items: center; justify-content: flex-start; width: auto; min-height: 0; padding: .25rem .25rem .25rem 0; border-color: transparent; background: transparent; color: var(--foreground); text-align: left; }
   .shell-root .skills-page .gem-optimizer-toggle:hover { background: transparent; }
-  .shell-root .skills-page .opt-run { border-color: var(--primary); background: transparent; color: var(--foreground); font-weight: 560; }
+  .shell-root .skills-page .opt-run { border-color: var(--primary); background: transparent; color: var(--foreground); font-weight: 600; }
   .shell-root .skills-page .opt-run:hover:not(:disabled) { background: var(--muted); color: var(--foreground); }
   .shell-root .skills-page .opt-run:disabled { opacity: .45; }
   .shell-root .skills-page .gem-optimizer-body { display: grid; gap: .9rem; margin-top: .7rem; }
@@ -154,8 +154,8 @@
   .shell-root .skills-page .support-plan-metrics { display: grid; gap: .35rem; }
   .shell-root .skills-page .support-plan-metrics > span { min-width: 0; line-height: 1.6; overflow-wrap: anywhere; }
   .shell-root .skills-page .support-metric-label { color: var(--muted-foreground); }
-  .shell-root .skills-page .support-plan-metrics b { margin-inline: .25rem; color: var(--foreground); font-size: var(--text-base); font-weight: 620; white-space: nowrap; }
-  .shell-root .skills-page .support-plan-metrics strong { padding: .1em .4em; background: color-mix(in srgb, currentColor 9%, transparent); border-radius: .3rem; font-weight: 620; white-space: nowrap; }
+  .shell-root .skills-page .support-plan-metrics b { margin-inline: .25rem; color: var(--foreground); font-size: var(--text-base); font-weight: 600; white-space: nowrap; }
+  .shell-root .skills-page .support-plan-metrics strong { padding: .1em .4em; background: color-mix(in srgb, currentColor 9%, transparent); border-radius: .3rem; font-weight: 600; white-space: nowrap; }
   .shell-root .skills-page .support-plan-edits { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .3rem .65rem; margin: 0; font-size: var(--text-sm); line-height: 1.5; }
   .shell-root .skills-page .support-plan-edits dt { color: var(--muted-foreground); }
   .shell-root .skills-page .support-plan-edits dd { margin: 0; overflow-wrap: anywhere; }
@@ -192,7 +192,7 @@
   .shell-root .skills-page .skill-advanced-body { display: grid; gap: 1.25rem; margin-top: .9rem; }
   .shell-root .skills-page .skill-advanced .skill-full-dps-controls { margin: 0; gap: .6rem 1.5rem; font-size: var(--text-sm); }
   .shell-root .skills-page .skill-advanced .minion-controls { margin: 0; padding: 1rem 0 0; border: 0; border-top: 1px solid var(--border); border-radius: 0; }
-  .shell-root .skills-page .skill-advanced .minion-controls h4 { font-size: var(--text-sm); font-weight: 560; }
+  .shell-root .skills-page .skill-advanced .minion-controls h4 { font-size: var(--text-sm); font-weight: 600; }
   .shell-root .skills-page .skill-advanced .skill-group-note { margin: 0; }
   .shell-root .skills-page .skills-advanced { margin-top: 2.25rem; padding-top: .9rem; border-top: 1px solid var(--border); }
   .shell-root .skills-page .skills-advanced > .skill-sets { margin: .9rem 0 0; padding: 0; border: 0; border-radius: 0; background: none; }

@@ -152,7 +152,7 @@
   .shell-root .tree-panel .tree-planner-controls > label { display: grid; gap: .25rem; font-size: var(--text-xs); }
   .shell-root .tree-panel .tree-planner-controls input[type='number'], .shell-root .tree-panel .tree-planner-controls [data-slot='select-trigger'] { width: 100%; max-width: none; }
   .shell-root .tree-panel .tree-planner-controls > label.opt-checkbox, .shell-root .tree-panel .tree-planner-controls .opt-checkbox { display: flex; flex-direction: row; align-items: center; gap: .5rem; font-size: var(--text-xs); }
-  .shell-root .tree-panel .tree-planner-run { border-color: var(--primary); background: var(--primary); color: var(--primary-foreground); font-weight: 550; }
+  .shell-root .tree-panel .tree-planner-run { border-color: var(--primary); background: var(--primary); color: var(--primary-foreground); font-weight: 500; }
   .shell-root .tree-panel .tree-planner-run:hover:not(:disabled) { background: color-mix(in srgb, var(--primary) 88%, var(--foreground)); }
   .shell-root .tree-panel .tree-planner-run:disabled { border-color: var(--border); background: var(--muted); color: var(--muted-foreground); }
   .shell-root .tree-panel .tree-planner-summary, .shell-root .tree-panel .tree-planner-settings { display: block; margin: .4rem 0; font-size: var(--text-xs); color: var(--muted-foreground); }
@@ -184,11 +184,18 @@
   .shell-root .tree-panel .node-power-sort button { display: inline-flex; align-items: center; gap: .25rem; padding: .25rem .5rem; height: auto; min-height: 1.75rem; font-size: var(--text-xs); border: 0; background: transparent; box-shadow: none; color: var(--muted-foreground); }
   .shell-root .tree-panel .node-power-sort button:is(:hover, [aria-pressed='true']) { background: var(--muted); color: var(--foreground); }
   .shell-root .tree-panel .node-power-sort button[aria-pressed='true'] { color: var(--primary); }
-  .shell-root .tree-panel .node-power-name { display: block; min-height: 0; height: auto; padding: 0; border: 0; background: transparent; box-shadow: none; text-align: start; white-space: normal; font-size: var(--text-base); line-height: 1.4; font-weight: 550; color: var(--foreground); }
+  .shell-root .tree-panel .node-power-name { display: block; min-height: 0; height: auto; padding: 0; border: 0; background: transparent; box-shadow: none; text-align: start; white-space: normal; font-size: var(--text-base); line-height: 1.4; font-weight: 500; color: var(--foreground); }
   .shell-root .tree-panel .node-power-name:hover:not(:disabled) { text-decoration: underline; text-underline-offset: .2em; }
   .shell-root .tree-panel .node-power-route > summary { align-items: baseline; gap: .15rem .5rem; min-height: 1.5rem; font-size: var(--text-xs); }
   .shell-root .tree-panel .node-power-route[open] > p { margin: .25rem 0 0; padding-inline-start: 1.5rem; }
   .shell-root .tree-panel .node-power [role='status']:empty { margin: 0; }
+
+  /* Narrow user-resized sidebar: keep attribute inputs and report filters legible without crowding. */
+  @container tree-sidebar (max-width: 23rem) {
+    .shell-root .tree-panel .attr-distribute { grid-template-columns: repeat(auto-fit, minmax(min(100%, 5.5rem), 1fr)); }
+    .shell-root .tree-panel .attr-quest { grid-template-columns: minmax(0, 1fr); }
+    .shell-root .tree-panel .node-power-controls { grid-template-columns: minmax(0, 1fr); }
+  }
 
   /* ── Smaller screens and larger text: canvas first, view controls beneath it ── */
   @container shell-container (max-width: 64rem) {

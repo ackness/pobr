@@ -9,7 +9,7 @@
      reach settings, pickers and the inspector in Radix portals. */
   .disclosure {
     --disclosure-font-size: var(--text-sm);
-    --disclosure-font-weight: 450;
+    --disclosure-font-weight: 400;
     --disclosure-color: var(--muted-foreground);
     gap: var(--disclosure-gap);
     font-size: var(--disclosure-font-size);
@@ -19,7 +19,7 @@
     cursor: pointer;
   }
   .disclosure[data-disclosure-level='section'] { --disclosure-font-size: var(--text-lg); --disclosure-font-weight: 600; --disclosure-color: var(--foreground); }
-  .disclosure[data-disclosure-level='group'] { --disclosure-font-size: var(--text-base); --disclosure-font-weight: 560; --disclosure-color: var(--foreground); }
+  .disclosure[data-disclosure-level='group'] { --disclosure-font-size: var(--text-base); --disclosure-font-weight: 600; --disclosure-color: var(--foreground); }
   .disclosure[data-disclosure-level='small'] { --disclosure-font-size: .6875rem; --disclosure-font-weight: 600; }
   summary.disclosure { display: flex; flex-wrap: wrap; list-style: none; }
   summary.disclosure::marker { content: ''; }

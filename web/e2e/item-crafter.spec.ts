@@ -53,6 +53,33 @@ test('craft a rare from a game base, save it and equip the previewed delta', SMO
   expect(saved.text).toContain('+99 to maximum Life');
   expect(saved.text).toContain('Sapphire Ring');
   await page.screenshot({ path: testInfo.outputPath('crafted-rare-preview.png'), fullPage: true });
+
+  await test.step('Crafting fields and comparison values reflow with large text', async () => {
+    const viewport = page.viewportSize()!;
+    const fields = crafter.locator('.item-crafter-fields');
+    const metrics = crafter.locator('.swap-gain-card .replacement-metrics');
+    const columns = (grid: Element) => new Set(Array.from(grid.children, child => child.getBoundingClientRect().left)).size;
+    await page.setViewportSize({ width: 960, height: 900 });
+    expect(await fields.evaluate(columns)).toBeGreaterThan(2);
+    expect(await metrics.evaluate(columns)).toBe(3);
+
+    // Apply text size as the shell does, without reopening the settings sheet.
+    const previousSize = await page.locator('html').evaluate(element => {
+      const size = element.style.fontSize;
+      element.style.fontSize = '32px';
+      return size;
+    });
+    expect(await fields.evaluate(columns)).toBe(2);
+    expect(await metrics.evaluate(columns)).toBeLessThan(3);
+    await page.setViewportSize({ width: 390, height: 900 });
+    for (const grid of [fields, metrics]) {
+      expect(await grid.evaluate(columns)).toBe(1);
+      expect(await grid.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+    }
+    await page.locator('html').evaluate((element, size) => { element.style.fontSize = size; }, previousSize);
+    await page.setViewportSize(viewport);
+  });
+
   await crafter.getByRole('button', { name: 'Apply to build · Ring 1', exact: true }).click();
   await expect(life).not.toHaveText(before);
   await expect.poll(async () => Number((await life.innerText()).replaceAll(',', ''))).toBeCloseTo(Number(expectedLife.replaceAll(',', '')), 0);

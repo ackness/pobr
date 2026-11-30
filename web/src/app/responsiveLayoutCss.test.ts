@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
@@ -61,5 +61,39 @@ describe('responsive layout CSS invariants', () => {
     const config = readCss('pages-config.css');
     expect(config).toMatch(/\.config-grid\s*\{\s*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*48rem\)\)/);
     expect(config).toMatch(/\.config-grid\s*\{\s*grid-template-columns:\s*repeat\(3,\s*minmax\(0,\s*48rem\)\)/);
+  });
+
+  it('keeps compact overview KPI buttons aligned and scaled with their dd container', () => {
+    const modes = readCss('display-modes.css');
+    expect(modes).toMatch(/\[data-display-mode='compact'\]\s+\.ov-figure\s+dd\s+button\s*\{[^}]*font-size:\s*inherit;[^}]*text-align:\s*right;/);
+    expect(modes).not.toMatch(/\[data-display-mode\]\s*:is\([^)]*\.up-title[^)]*\)/);
+  });
+
+  it('aligns config option rows in a grid with inline help when collapsed and full-width help when expanded', () => {
+    const config = readCss('pages-config.css');
+    const modes = readCss('display-modes.css');
+    expect(config).toMatch(/\.config-option-row\s*\{[^}]*display:\s*grid;\s*grid-template-columns:\s*minmax\(0,\s*1fr\)\s+minmax\(7rem,\s*11rem\)\s+1\.75rem\s+minmax\(3rem,\s*auto\);/);
+    expect(config).toMatch(/\.config-option-help\[open\]\s*\{[^}]*grid-column:\s*1\s*\/\s*-1;\s*grid-row:\s*2;/);
+    expect(modes).toMatch(/\[data-display-mode='compact'\]\s+\.config-page\s+\.config-option-row\s*\{[^}]*grid-template-columns:/);
+    expect(modes).toMatch(/\[data-display-mode='game'\]\s+\.config-page\s+\.config-option-row\s*>\s*\.config-option-help\s*\{[^}]*grid-column:\s*1\s*\/\s*-1;\s*grid-row:\s*2;/);
+  });
+
+  it('uses bottom dividers on trade position lists and resets overview resistance margin on narrow pages', () => {
+    const trade = readCss('pages-trade.css');
+    const styles = readCss('styles.css');
+    expect(trade).toMatch(/\.trade-position\s*\{[^}]*border-bottom:\s*1px solid var\(--border\);/);
+    expect(trade).not.toMatch(/\.trade-position:nth-child\(2\)/);
+    expect(styles).toMatch(/@container\s+shell-page\s*\(max-width:\s*34rem\)\s*\{[^}]*\.ov-resistances\s*\{[^}]*margin-top:\s*0;/);
+  });
+
+  it('adapts narrow tree sidebar forms via @container tree-sidebar and avoids non-standard font weights', () => {
+    const tree = readCss('pages-tree.css');
+    expect(tree).toMatch(/@container\s+tree-sidebar\s*\(max-width:\s*23rem\)/);
+
+    const appDir = fileURLToPath(new URL('.', import.meta.url));
+    for (const file of readdirSync(appDir).filter(name => name.endsWith('.css'))) {
+      const css = readCss(file);
+      expect(css, `${file} should use standard font-weight steps`).not.toMatch(/font-weight:\s*(?:450|520|550|560|620|650|750)\b/);
+    }
   });
 });

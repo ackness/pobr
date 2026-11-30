@@ -131,6 +131,26 @@ for (const width of [390, 1440, 2560]) {
       await expect(page.locator('main')).toBeVisible();
       const overflow = await page.locator('main').evaluate(element => element.scrollWidth - element.clientWidth);
       expect(overflow, `${tab} populated at ${width}`).toBeLessThanOrEqual(1);
+      if (tab === 'Upgrades') {
+        const actions = page.locator('.upgrade-entry-actions').getByRole('button');
+        await expect(actions).toHaveCount(4);
+        const bounds = await actions.evaluateAll(elements => elements.map(element => {
+          const { top, bottom, left, right } = element.getBoundingClientRect();
+          const range = document.createRange();
+          range.selectNodeContents(element);
+          const label = range.getBoundingClientRect();
+          return { top, bottom, labelFits: label.left >= left && label.right <= right && label.top >= top && label.bottom <= bottom };
+        }));
+        expect(bounds.every(button => button.labelFits), 'Upgrade action labels fit inside their buttons').toBe(true);
+        const rows = width === 390 ? [bounds.slice(0, 2), bounds.slice(2)] : [bounds];
+        for (const [first, ...rest] of rows) {
+          for (const button of rest) {
+            expect(button.top, 'Upgrade actions share a top edge within each row').toBeCloseTo(first.top, 0);
+            expect(button.bottom, 'Upgrade actions share a bottom edge within each row').toBeCloseTo(first.bottom, 0);
+          }
+        }
+        if (width === 390) expect(rows[1][0].top).toBeGreaterThan(rows[0][0].bottom);
+      }
       if (CAPTURE_SCREENSHOTS) {
         await page.screenshot({ path: `e2e/screenshots/layout-${process.env.LAYOUT_REVIEW_PHASE ?? 'after'}-${tab.toLowerCase()}-${width}.png` });
       }
