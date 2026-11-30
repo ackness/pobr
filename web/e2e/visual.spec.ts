@@ -12,6 +12,18 @@ const BREAKPOINTS = [320, 768, 1024, 1440, 1920, 2560, 3440] as const;
 // 1024 is the only default check of the 1001–1250px rules (trade, config workflow, the 1100/1200 breakpoints).
 // 1920 sits in a band the 1440 and 2560 populated runs cover; 3440 is covered by `functional pages fit 3440px`.
 const DEFAULT_BREAKPOINTS: readonly number[] = [320, 768, 1024, 1440];
+const CAPTURE_SCREENSHOTS = process.env.POBR_E2E_SCREENSHOTS === '1' || !!process.env.LAYOUT_REVIEW_PHASE;
+const TAB_ROOTS: Record<string, string> = {
+  'Build library': '.bd',
+  Overview: '.ov',
+  Items: '.paper-doll',
+  Skills: '.skills-toolbar',
+  Calculations: '.calcs-page',
+  Configuration: '.config-section-header',
+  Tree: '.tree-canvas svg',
+  Upgrades: '.trade-page',
+  Compare: '.compare-panel',
+};
 
 for (const width of BREAKPOINTS) {
   test(`no horizontal overflow at ${width}px`, DEFAULT_BREAKPOINTS.includes(width) ? {} : EXTENDED, async ({ page }) => {
@@ -28,11 +40,7 @@ for (const width of BREAKPOINTS) {
     await expect(source).toHaveAttribute('target', '_blank');
     await page.keyboard.press('Escape');
     await expect(source).toHaveCount(0);
-    for (const [tab, selector] of [
-      ['Build library', '.bd'], ['Overview', '.ov'], ['Items', '.paper-doll'], ['Skills', '.skills-toolbar'],
-      ['Calculations', '.calcs-page'], ['Configuration', '.config-section-header'], ['Tree', '.tree-canvas svg'], ['Upgrades', '.trade-page'],
-      ['Compare', '.compare-panel'],
-    ]) {
+    for (const [tab, selector] of Object.entries(TAB_ROOTS)) {
       // The build library is a button beside the page links, not a page link.
       if (tab === 'Build library') await bdLibraryButton(page).click();
       else await goTo(page, tab);
@@ -49,7 +57,9 @@ for (const width of BREAKPOINTS) {
         const bounds = await page.locator('.ui-page:visible, .compare-panel:visible').first().boundingBox();
         expect(bounds!.width, `${tab}: use the available wide workspace`).toBeGreaterThan(1400);
       }
-      await page.screenshot({ path: `e2e/screenshots/${tab.toLowerCase()}-${width}.png` });
+      if (CAPTURE_SCREENSHOTS) {
+        await page.screenshot({ path: `e2e/screenshots/${tab.toLowerCase()}-${width}.png` });
+      }
     }
     // Where the results panel no longer sits beside the page, it opens from a button as a sheet.
     const statsButton = page.locator('.shell-stats-button');
@@ -94,6 +104,8 @@ for (const width of [390, 1440, 2560]) {
     for (const tab of ['Build library', 'Overview', 'Items', 'Skills', 'Tree', 'Calculations', 'Configuration', 'Upgrades', 'Compare']) {
       if (tab === 'Build library') await bdLibraryButton(page).click();
       else await goTo(page, tab);
+      // Wait for lazy-loaded pages to mount before measuring overflow or taking screenshots.
+      await expect(page.locator(TAB_ROOTS[tab]).first()).toBeVisible();
       if (tab === 'Items') await page.getByRole('button', { name: 'Body Armour', exact: true }).click();
       if (tab === 'Calculations') await expect(page.locator('.calcs-metric-row').first()).toBeVisible();
       if (tab === 'Skills') await page.locator('.skill-group-title').nth(4).click();
@@ -119,7 +131,9 @@ for (const width of [390, 1440, 2560]) {
       await expect(page.locator('main')).toBeVisible();
       const overflow = await page.locator('main').evaluate(element => element.scrollWidth - element.clientWidth);
       expect(overflow, `${tab} populated at ${width}`).toBeLessThanOrEqual(1);
-      await page.screenshot({ path: `e2e/screenshots/layout-${process.env.LAYOUT_REVIEW_PHASE ?? 'after'}-${tab.toLowerCase()}-${width}.png` });
+      if (CAPTURE_SCREENSHOTS) {
+        await page.screenshot({ path: `e2e/screenshots/layout-${process.env.LAYOUT_REVIEW_PHASE ?? 'after'}-${tab.toLowerCase()}-${width}.png` });
+      }
       if (tab === 'Calculations') {
         // The skill overview is another view of the same page.
         await page.getByRole('tab', { name: 'Skill metrics', exact: true }).click();

@@ -74,6 +74,18 @@ class TierTests(unittest.TestCase):
         self.assertNotIn("config-controls", grep)
         self.assertIn("TreePanel.tsx", "\n".join(selection.reasons))
 
+    def test_shared_stylesheets_run_layout_specs_and_isolated_suites(self):
+        for name in ("web/src/app/styles.css", "web/src/app/display-modes.css",
+                     "web/src/app/control-consistency.css", "web/src/app/pages.css", "web/src/styles/tokens.css"):
+            with self.subTest(name=name):
+                selection = affected(name)
+                self.assertEqual([suite.name for suite in selection.suites],
+                                 ["affected", "calcs-config", "item-display", "controls"])
+                grep = main_grep(selection)
+                for stem in ("visual", "overview-ux", "layout-workflow", "config-guidance"):
+                    self.assertIn(re.escape(f"{stem}.spec.ts"), grep)
+                self.assertNotIn("wegame-import", grep)
+
     def test_unknown_web_change_runs_the_default_tier(self):
         for name in ("web/src/hooks/useBuildSession.ts", "web/src/locales/en-US.json", "web/e2e/shell.ts",
                      "web/playwright.config.ts", "web/package.json"):

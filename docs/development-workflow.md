@@ -382,7 +382,7 @@ tag 与 nightly 不选，分支范围无法比较时保守选中。它不进入 
 语言／宽度／同路径变体（英文 1440px 与简体中文 390px 等代表格仍在默认集），或默认运行嫌慢的穷举扫描（如全部配置控件，分成 4 份在不同 worker 上运行）。`POBR_E2E_ALL=1` 连同它们一起运行，
 再加 `--grep @quarantine` 只运行隔离的用例（当前为空）；有用例被隔离时修好后去掉标签。产品缺陷导致的失败不打标签，照常报告。
 本地 `mise run e2e release` 设 `POBR_E2E_ALL=1` 并 `--grep-invert @quarantine`：运行全部矩阵格，隔离的用例（若有）不运行。
-默认配置还给单个操作与导航设 30 秒超时（等待真实 WASM 导入或计算的地方写在显式的 `expect(...)` 超时里）；本地默认 4 个 worker、不录 trace，
+默认配置还给单个操作与导航设 30 秒超时（等待真实 WASM 导入或计算的地方写在显式的 `expect(...)` 超时里）；本地直接运行 `playwright test` 默认 4 个 worker、不录 trace，
 `POBR_E2E_TRACE=1` 开启，CI 保留失败用例的 trace。同一 spec 文件的用例也分到不同 worker（`fullyParallel`），一个长文件不再拖住整次运行；
 每个用例从全新的浏览器上下文开始，不依赖同文件其他用例留下的状态，确需按顺序在同一 worker 上运行的文件用
 `test.describe.configure({ mode: 'default' })` 退出并写明原因。三个独立配置保持各自的 worker 设置。
@@ -394,7 +394,7 @@ tag 与 nightly 不选，分支范围无法比较时保守选中。它不进入 
 | 层级 | 运行什么 | 何时用 |
 | --- | --- | --- |
 | `smoke` | 带 `@smoke` 的约 20 个用例：每个顶层页面与核心流程一次，真实 WASM，只取代表格（本机约 35 秒） | 任何 UI 改动后先跑；挑选规则见 [e2e/tags.ts](../web/e2e/tags.ts) |
-| `affected`（默认） | `@smoke` 加上由变更映射到的 spec：变更范围同 `check:pr`（merge-base 到 HEAD 加未提交文件），映射表在 `e2e.py` 的 `AFFECTED`。改动的 spec 跑它自己，spec 读取的示例文件跑读取它的 spec；表里没有的 Web 文件跑 `default`；引擎、WASM 输入与数据锁跑 calc/import 类 spec；文档和脚本不跑并说明原因 | 日常改动，推送前 |
+| `affected`（默认） | `@smoke` 加上由变更映射到的 spec：变更范围同 `check:pr`（merge-base 到 HEAD 加未提交文件），映射表在 `e2e.py` 的 `AFFECTED`。改动的 spec 跑它自己，spec 读取的示例文件跑读取它的 spec；共用样式表跑布局相关用例和三个独立配置，表里没有的 Web 文件仍跑 `default`；引擎、WASM 输入与数据锁跑 calc/import 类 spec；文档和脚本不跑并说明原因 | 日常改动，推送前 |
 | `default` | 今天的默认集（不含 `@extended`／`@quarantine`，本机约 8.5 分钟，接近串行用例时间除以 4 个 worker 的下限） | 共享代码（hooks、lib、locales）或大改动 |
 | `release` | 全部矩阵格（`POBR_E2E_ALL=1 --grep-invert @quarantine`），再依次运行三个独立配置（calcs-config、item-display、controls），合并汇总（本机约 12 分钟） | 每次发版前，见 [RELEASING.md](../RELEASING.md#4-发版上线) |
 
@@ -407,8 +407,10 @@ tag 与 nightly 不选，分支范围无法比较时保守选中。它不进入 
 worktree 的 Rust `target/` 为空时提示 `mise run warm`。无法廉价修复的问题以一行 `STOP …` 给出要运行的命令。
 服务器只绑 127.0.0.1：运行器传入由 worktree 路径推出的 `POBR_E2E_PORT`（4200–4999，被占用时顺延），
 直接运行 `playwright test` 时用各配置的固定端口；已有服务器只在 `POBR_E2E_REUSE=1` 时复用，否则端口被占即失败，
-不会悄悄测到另一个 worktree 的构建。默认 4 个 worker（机器共享；独享多核主机对 `e2e release` 传入 `--workers 6` 等仍正常生成回执）。汇总按套件列出通过／失败／flaky／跳过与耗时；
-失败时给出报告（`.cache/e2e/runs/<套件>/html`）与截图、trace 目录。跨平台键盘测试（如粘贴、全选）须用 `ControlOrMeta+...`，避免硬编码 `Control+...` 在 macOS 上失败。
+不会悄悄测到另一个 worktree 的构建。运行器根据可用 CPU 数默认使用 4–8 个 worker（每 4 个逻辑 CPU 对应一个，限制在该范围内），可用 `--workers N` 覆盖。
+汇总按套件列出通过／失败／flaky／跳过与耗时；失败时给出报告（`.cache/e2e/runs/<套件>/html`）与截图、trace 目录。
+需要 `visual.spec.ts` 的审图截图时设置 `POBR_E2E_SCREENSHOTS=1`（或 `LAYOUT_REVIEW_PHASE`），截图写入 `web/e2e/screenshots/`；失败截图不受影响。
+跨平台键盘测试（如粘贴、全选）须用 `ControlOrMeta+...`，避免硬编码 `Control+...` 在 macOS 上失败。
 
 `release` 在干净工作树上全部通过时写回执 `.cache/e2e/release-<tree>.json`（commit、tree、数据锁 SHA-256、Playwright 版本、
 worker 数、各套件计数与耗时、起止时间）；有未提交改动（`git status --porcelain --untracked-files=normal` 非空；`web/public/` 下未跟踪目录还会进入 `dist/`）、额外 Playwright 参数或失败时不写。回执以 tree 哈希为键：
