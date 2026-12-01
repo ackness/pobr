@@ -157,9 +157,7 @@ schema-3 manifest 封存默认运行字节；维护报告和本地 patch 不进�
   `repoe-release-receipt/v2` 必须带它；旧 receipt 不带时仍可读。
 - **契约**：新游戏快照未声明 `contract_version` 时拒绝，报错指向 RePoE 声明中 snapshot-manifest job 的
   `contract_version: "adapter"`（见 RePoE 的 [RELEASING.md](https://github.com/ackness/repoe/blob/master/RELEASING.md)）。
-- **绑定游戏包或补丁的消费者**：`crates/pobr-gamedata/tests/fixtures/repository-test-pins.json`（任何新游戏包都要重绑
-  `game_manifest_sha256`）、`web/src/lib/configGameRelevance.json`、`devs/ci/parse-coverage-baseline.json` 与示例 golden
-  （如 `examples/demo-bd-test/panel-golden.json` 的 `data_version`）在 bump PR 中一起迁移，做法见
+- **数据派生消费者**：`web/src/lib/configGameRelevance.json`、`devs/ci/parse-coverage-baseline.json` 与 `examples/output-snapshot.json` 仅在各自规则、覆盖率或构筑计算输出实际变化时随 bump PR 更新，不再因补丁号或 `runtime_identity` 变化机械改写；做法见
   [RELEASING.md](../RELEASING.md)；计算语义、vendor 参考与数值 golden 的更新分别维护。
 - **新数据域**：在 RePoE 的固定 schema／事实导出中补齐来源，由其 `pobr-data-adapter` 接既有 DTO；
   PoBR 定义数据类型（[数据契约版本](../docs/data-architecture.md#31-数据契约版本)），验证契约与消费者。

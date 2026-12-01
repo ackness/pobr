@@ -348,18 +348,23 @@ mod tests {
     use super::{apply_level_overrides, apply_stat_set_overrides};
 
     #[test]
-    fn repository_stored_use_coverage_matches_game_manifest() {
+    fn real_data_stored_use_invariants() {
         let version_dir = crate::current_data_dir();
         let levels = crate::GameData::new(&version_dir)
             .granted_effect_levels()
             .expect("load + merge granted_effect_levels");
         let stored_uses = crate::test_pins::stored_uses_count(&levels);
-        // 0.5.5.8 adds MtxCentaurTransformationPlayer level 1 (StoredUses = 1).
-        // The manifest-bound fixture also retains the old 0.5.5.5 count.
-        crate::test_pins::assert_repository_pin(
-            &version_dir,
-            "skill_overrides.stored_uses_count",
-            stored_uses,
+        assert!(
+            stored_uses > 0,
+            "granted_effect_levels must carry positive stored_uses coverage"
+        );
+        assert!(
+            levels
+                .values()
+                .flatten()
+                .filter_map(|row| row.stored_uses)
+                .all(|uses| uses > 0),
+            "trivial zero stored_uses must be normalized to None"
         );
     }
 

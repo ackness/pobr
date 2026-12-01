@@ -32,16 +32,8 @@ class MigrationTests(unittest.TestCase):
         self.put("pipeline/data.lock.json", {"target": {"game_patch": self.version},
                                              "runtime_identity": self.identity})
         self.digest = migrate.game_digest(self.manifest)
-        self.pins = {"schema": "pobr-repository-pins/v1", "data_version": self.version,
-                     "game_manifest_sha256": self.digest,
-                     "pins": {"minions.raised_zombie": {"damage": 0.75, "life": 0.7},
-                              "minions.spectre_cocoon3": {"armour": 0.4, "life": 2.2},
-                              "parser_rules.handler_fallbacks": 3,
-                              "parser_rules.section_counts": {"forms": 95},
-                              "skill_overrides.stored_uses_count": 6736}}
-        self.put(migrate.PIN_FIXTURE, {"old": {"pins": {"keep": True}}})
-        self.config = {"data_version": self.version, "excluded": {}}
-        self.put(migrate.CONFIG, {"data_version": "old", "excluded": {"removed": {}}})
+        self.config = {"rule": "r", "excluded": {}}
+        self.put(migrate.CONFIG, {"rule": "r", "excluded": {"removed": {}}})
         self.coverage = {"_meta": {"schema": "parse-coverage/v1"},
                          "summary": {"total": 10, "parsed": 8, "unsupported": 2,
                                      "err": 0, "coverage_ratio": 0.8}}
@@ -73,12 +65,10 @@ class MigrationTests(unittest.TestCase):
             return subprocess.CompletedProcess(command, 0, stdout="head\n")
         self.calls.append((command, kwargs))
         env = kwargs["env"]
-        kind = "pins" if "POBR_MIGRATION_PINS" in env else "l2" if "POBR_SNAPSHOT_MODE" in env else "coverage"
+        kind = "l2" if "POBR_SNAPSHOT_MODE" in env else "coverage"
         if kind == self.fail:
             return subprocess.CompletedProcess(command, 7)
-        if kind == "pins":
-            migrate.write_json(Path(env["POBR_MIGRATION_PINS"]), self.pins)
-        elif kind == "coverage":
+        if kind == "coverage":
             directory = Path(command[command.index("--data") + 1])
             directory.joinpath("generated").mkdir(exist_ok=True)
             migrate.write_json(directory / "generated/parse-coverage.json", self.coverage)
@@ -106,12 +96,16 @@ class MigrationTests(unittest.TestCase):
         self.assertFalse(report["accepted"])
         self.assertEqual(before, migrate.source_fingerprints(self.root))
         out = self.root / ".cache/data-migrate/run"
-        pins = migrate.read_json(out / "drafts/repository-test-pins.json")
-        self.assertEqual(pins["old"], {"pins": {"keep": True}})
-        self.assertEqual(pins[self.version]["pins"], self.pins["pins"])
-        self.assertEqual(migrate.read_json(out / "drafts/parse-coverage-baseline.json")["_meta"]["note"], "reviewed note")
+        self.assertFalse((out / "drafts/repository-test-pins.json").exists())
+        coverage_draft = migrate.read_json(out / "drafts/parse-coverage-baseline.json")
+        self.assertEqual(coverage_draft["_meta"]["note"], "reviewed note")
+        self.assertNotIn("patch", coverage_draft)
+        config_draft = migrate.read_json(out / "drafts/configGameRelevance.json")
+        self.assertNotIn("data_version", config_draft)
         self.assertEqual(report["steps"]["l2"]["changed_stats"], 0)
-        self.assertEqual(len(self.calls), 3)
+        self.assertFalse(report["steps"]["l2"]["draft_written"])
+        self.assertFalse((out / "drafts/output-snapshot.json").exists())
+        self.assertEqual(len(self.calls), 2)
         for command, kwargs in self.calls:
             self.assertEqual(command[:3], ["mise", "exec", "--"])
             self.assertEqual(kwargs["env"]["CARGO_TARGET_DIR"], str(self.root / "target"))
@@ -124,6 +118,8 @@ class MigrationTests(unittest.TestCase):
         result, report = self.collect()
         self.assertEqual(result, 0)
         self.assertEqual(report["steps"]["l2"]["changed_stats"], 1)
+        self.assertTrue(report["steps"]["l2"]["draft_written"])
+        self.assertTrue((self.root / ".cache/data-migrate/run/drafts/output-snapshot.json").exists())
         diff = migrate.read_json(self.root / ".cache/data-migrate/run/measurements/l2.json")
         self.assertEqual(diff["differences"][0]["attribution"], "")
         self.assertEqual(diff["differences"][0]["reason"], "")
@@ -139,45 +135,28 @@ class MigrationTests(unittest.TestCase):
         self.assertTrue((self.root / ".cache/data-migrate/run/measurements/parse-coverage.json").exists())
 
     def test_skip_is_incomplete_and_nonzero(self):
-        result, report = self.collect("--skip", "pins", "--skip", "coverage", "--skip", "l2")
+        result, report = self.collect("--skip", "coverage", "--skip", "l2")
         self.assertEqual(result, 1)
         self.assertEqual(report["status"], "INCOMPLETE")
         self.assertFalse(self.calls)
 
     def test_command_failure_preserves_partial_evidence(self):
-        self.fail = "pins"
+        self.fail = "coverage"
         result, report = self.collect()
         self.assertEqual(result, 1)
-        self.assertEqual(report["steps"]["pins"]["status"], "FAILED")
+        self.assertEqual(report["steps"]["coverage"]["status"], "FAILED")
         self.assertEqual(report["steps"]["l2"]["status"], "COLLECTED")
 
     def test_missing_measurement_is_not_successful(self):
         original = self.runner
         def missing(command, **kwargs):
-            if "POBR_MIGRATION_PINS" in kwargs.get("env", {}):
+            if "precompile-mods" in command:
                 return subprocess.CompletedProcess(command, 0)
             return original(command, **kwargs)
         self.runner = missing
         result, report = self.collect()
         self.assertEqual(result, 1)
-        self.assertEqual(report["steps"]["pins"]["status"], "FAILED")
-
-    def test_wrong_pin_identity_is_incomplete(self):
-        self.pins["game_manifest_sha256"] = "wrong"
-        result, report = self.collect()
-        self.assertEqual(result, 1)
-        self.assertEqual(report["steps"]["pins"]["status"], "FAILED")
-
-    def test_missing_pin_family_is_incomplete(self):
-        del self.pins["pins"]["minions.raised_zombie"]
-        self.assertEqual(self.collect()[0], 1)
-
-    def test_nonobject_pin_measurement_leaves_incomplete_report(self):
-        self.pins = []
-        result, report = self.collect()
-        self.assertEqual(result, 1)
-        self.assertEqual(report["status"], "INCOMPLETE")
-        self.assertEqual(report["steps"]["pins"]["status"], "FAILED")
+        self.assertEqual(report["steps"]["coverage"]["status"], "FAILED")
 
     def test_nonobject_coverage_summary_leaves_incomplete_report(self):
         self.coverage["summary"] = []
@@ -185,10 +164,6 @@ class MigrationTests(unittest.TestCase):
         self.assertEqual(result, 1)
         self.assertEqual(report["status"], "INCOMPLETE")
         self.assertEqual(report["steps"]["coverage"]["status"], "FAILED")
-
-    def test_invalid_section_count_is_incomplete(self):
-        self.pins["pins"]["parser_rules.section_counts"]["forms"] = "95"
-        self.assertEqual(self.collect()[0], 1)
 
     def test_config_failure_does_not_publish_a_draft(self):
         self.put(migrate.CONFIG, {})
@@ -238,7 +213,7 @@ class MigrationTests(unittest.TestCase):
         original = self.runner
         def mutating(command, **kwargs):
             result = original(command, **kwargs)
-            if "POBR_MIGRATION_PINS" in kwargs.get("env", {}):
+            if "precompile-mods" in command:
                 self.put("examples/demo-bd-test/builds/sample/code.txt", "changed")
             return result
         self.runner = mutating

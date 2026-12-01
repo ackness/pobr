@@ -119,9 +119,9 @@ mise run warm <warm checkout>                 # New worktree: copy its target/de
 默认调用 RePoE 的 `client:version` 实现观察官方 endpoint，选择其广告补丁号；观察不可用时回退到本地锁，并明确报告未知。显式 `<patch>` 不受广告版本改变影响。第一版只检查 `poe2 / international` 目标。
 
 ```sh
-mise run patch:status 0.5.5.8
+mise run patch:status <patch>
 mise run patch:status --offline --json
-mise run patch:status 0.5.5.8 --repoe /path/to/repoe --locale /path/to/poe2-zh-cn-stats
+mise run patch:status <patch> --repoe /path/to/repoe --locale /path/to/poe2-zh-cn-stats
 ```
 
 - `--pobr` 指定要检查的 PoBR checkout，默认是命令所在树；两个 owner 默认在 PoBR 主 checkout 的同级目录，也可显式指定。无需借用另一棵树的数据。
@@ -576,13 +576,13 @@ mise run snapshot:record                    # 同一份比较，审阅后重录�
 `mise run data:migrate` 在 `data:bump` 后、`data:accept` 前离线核对本地数据与当前锁，
 收集迁移候选，不修改已跟踪文件。默认写入新的 `.cache/data-migrate/<timestamp>-<id>/`；
 可用 `mise run data:migrate -- --out <path>` 指定本 worktree 的 `.cache/data-migrate/` 下尚不存在的直接子目录。
-可重复传入 `--skip pins`、`--skip coverage` 或 `--skip l2`，跳过任一项都会使结果不完整。
+可重复传入 `--skip coverage` 或 `--skip l2`，跳过任一项都会使结果不完整。
 
 报告目录包含 `report.json`、`inputs.json`、`README.md`、`measurements/` 和 `drafts/`：
-忽略的 Rust 集成测试采集器重算全部五类测试 pins，配置使用共享算法，解析覆盖率来自新的隔离预编译，
-L2 重算并比较，归因和原因留空（`measurements/l2.json` 与 `l2.md`）。
-`drafts/` 包含完整的 `repository-test-pins.json` fixture（只改当前版本）、`configGameRelevance.json`、
-保留 notes 的 `parse-coverage-baseline.json` 和候选 `output-snapshot.json`；覆盖率下降只保留测量，不生成基线草稿。
+配置使用共享算法，解析覆盖率来自新的隔离预编译，
+L2 重算并比较，归因和原因留空（`measurements/l2.json` 与 `l2.md`；设置 `POBR_SNAPSHOT_BASELINE_DATA` 指向旧数据目录时附带按事实差异分组的根因候选摘要）。
+`drafts/` 包含 `configGameRelevance.json`、保留 notes 且不含 `"patch"` 字段的 `parse-coverage-baseline.json`，
+以及仅当 L2 构筑指标实际变化时才生成的候选 `output-snapshot.json`（0 数值差异时跳过快照草稿）；覆盖率下降只保留测量，不生成基线草稿。
 
 退出码 0 只表示收集完成、可供审阅，不代表接受；覆盖率下降为 `REVIEW_REQUIRED` 并以非零退出，
 缺失、失败或跳过为 `INCOMPLETE` 并以非零退出。候选不会自动应用；树标签由人核实，

@@ -22,12 +22,6 @@ from pipeline.runtime import data_bundle
 from pipeline.runtime.data_snapshot import workspace_lock
 
 
-PIN_NAMES = {
-    "minions.raised_zombie", "minions.spectre_cocoon3",
-    "parser_rules.handler_fallbacks", "parser_rules.section_counts",
-    "skill_overrides.stored_uses_count",
-}
-PIN_FIXTURE = "crates/pobr-gamedata/tests/fixtures/repository-test-pins.json"
 CONFIG = "web/src/lib/configGameRelevance.json"
 COVERAGE = "devs/ci/parse-coverage-baseline.json"
 SNAPSHOT = "examples/output-snapshot.json"
@@ -74,7 +68,7 @@ def output_directory(root, requested):
 def source_fingerprints(root):
     paths = {root / name for name in (
         "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "pipeline/data.lock.json", "devs/reference-sources.json",
-        "data/CURRENT", PIN_FIXTURE, CONFIG, COVERAGE, SNAPSHOT,
+        "data/CURRENT", CONFIG, COVERAGE, SNAPSHOT,
         "devs/scripts/config_relevance.py", "devs/scripts/data_migrate.py",
     )}
     for directory in ("crates", "tools/precompile-mods", "examples"):
@@ -90,39 +84,7 @@ def differences(before, after):
             for key in sorted(before.keys() | after.keys()) if before.get(key) != after.get(key)]
 
 
-def pin_draft(root, raw, version, digest):
-    if (raw.get("schema") != "pobr-repository-pins/v1" or raw.get("data_version") != version
-            or raw.get("game_manifest_sha256") != digest
-            or not isinstance(raw.get("pins"), dict) or set(raw["pins"]) != PIN_NAMES):
-        raise ValueError("missing pin measurements or mismatched game manifest identity")
-    pins = raw["pins"]
-    for name in ("parser_rules.handler_fallbacks", "skill_overrides.stored_uses_count"):
-        if type(pins[name]) is not int or pins[name] < 0:
-            raise ValueError(f"invalid pin count: {name}")
-    if not isinstance(pins["parser_rules.section_counts"], dict) or not pins["parser_rules.section_counts"]:
-        raise ValueError("missing parser section measurements")
-    for key, value in pins["parser_rules.section_counts"].items():
-        if key in {"unsupported", "unsupported_pobr_extra"}:
-            valid = isinstance(value, list) and all(isinstance(item, str) for item in value)
-        else:
-            valid = type(value) is int and value >= 0
-        if not valid:
-            raise ValueError(f"invalid parser section measurement: {key}")
-    for name, keys in (("minions.raised_zombie", {"damage", "life"}),
-                       ("minions.spectre_cocoon3", {"armour", "life"})):
-        value = pins[name]
-        if (not isinstance(value, dict) or set(value) != keys
-                or any(type(number) not in (int, float) or not math.isfinite(number)
-                       for number in value.values())):
-            raise ValueError(f"invalid minion measurement: {name}")
-    fixture = read_json(root / PIN_FIXTURE)
-    before = fixture.get(version, {})
-    fixture[version] = {"game_manifest_sha256": digest, "pins": pins}
-    return fixture, {"binding_changed": before.get("game_manifest_sha256") != digest,
-                     "differences": differences(before.get("pins", {}), pins)}
-
-
-def coverage_draft(root, raw, version):
+def coverage_draft(root, raw):
     if raw.get("_meta", {}).get("schema") != "parse-coverage/v1":
         raise ValueError("missing fresh parse coverage report")
     summary = raw["summary"]
@@ -134,8 +96,13 @@ def coverage_draft(root, raw, version):
             or abs(ratio - summary["parsed"] / summary["total"]) > 0.00000051):
         raise ValueError("inconsistent coverage summary")
     baseline = read_json(root / COVERAGE)
+    if (not isinstance(baseline, dict)
+            or type(baseline.get("coverage_ratio")) not in (float, int)
+            or not math.isfinite(baseline["coverage_ratio"])):
+        raise ValueError("invalid tracked parse-coverage baseline")
     regression = ratio + 0.0000005 < baseline["coverage_ratio"]
-    draft = {**baseline, "patch": version, **{key: summary[key] for key in (*COUNTS, "coverage_ratio")}}
+    base_without_patch = {key: value for key, value in baseline.items() if key != "patch"}
+    draft = {**base_without_patch, **{key: summary[key] for key in (*COUNTS, "coverage_ratio")}}
     return draft, {"before": baseline, "after": summary, "regression": regression,
                    "note_requires_review": True}
 
@@ -212,7 +179,7 @@ def collect(root, out, skip, run=subprocess.run):
               "manual_review": [
                   "Review every draft; this command never applies or accepts it.",
                   "Explain coverage changes and update baseline notes; a decrease is never approved here.",
-                  "Attribute every L2 row before adopting the freshly measured snapshot.",
+                  "When L2 outputs change, attribute every row before adopting drafts/output-snapshot.json; zero-diff locks need no re-record.",
                   "Check inline data assertions, WASM translation canaries and inherited fallbacks.",
                   "For a new patch family, check tree_version and compatibility labels; do not guess them.",
                   "Keep PoB2 references and historical Web fixtures bound to their original identities.",
@@ -237,21 +204,17 @@ def collect(root, out, skip, run=subprocess.run):
         env.update({"POBR_DATA_ROOT": str(work / "data"), "POBR_DATA_VERSION": version,
                     "CARGO_TARGET_DIR": str(root / "target"), "CARGO_NET_OFFLINE": "true"})
 
-        def pins():
-            path = out / "measurements/pins.json"
-            command("pins", ["cargo", "test", "--locked", "-q", "-p", "pobr-build", "--test", "skills",
-                             "repository_migration_pins", "--", "--ignored", "--nocapture"],
-                    {**env, "POBR_MIGRATION_PINS": str(path)})
-            draft, summary = pin_draft(root, read_json(path), version, digest)
-            write_json(out / "drafts/repository-test-pins.json", draft)
-            return summary
-
         def config():
             draft = config_relevance.web_manifest(data)
             before = read_json(root / CONFIG)
-            summary = {"before_version": before["data_version"], "after_version": version,
-                       "rule_changed": before.get("rule") != draft.get("rule"),
-                       "differences": differences(before["excluded"], draft["excluded"])}
+            if not isinstance(before, dict) or not isinstance(before.get("excluded"), dict):
+                raise ValueError("invalid tracked configGameRelevance.json")
+            if not isinstance(draft, dict) or not isinstance(draft.get("excluded"), dict):
+                raise ValueError("invalid candidate configGameRelevance.json")
+            diffs = differences(before["excluded"], draft["excluded"])
+            rule_changed = before.get("rule") != draft.get("rule")
+            summary = {"rule_changed": rule_changed, "differences": diffs,
+                       "changed": bool(rule_changed or diffs)}
             write_json(out / "drafts/configGameRelevance.json", draft, sort_keys=False, ensure_ascii=True)
             return summary
 
@@ -269,7 +232,7 @@ def collect(root, out, skip, run=subprocess.run):
                                  "--data", str(coverage_data), "--report"], env)
             raw = read_json(coverage_data / "generated/parse-coverage.json")
             write_json(out / "measurements/parse-coverage.json", raw)
-            draft, summary = coverage_draft(root, raw, version)
+            draft, summary = coverage_draft(root, raw)
             if not summary["regression"]:
                 write_json(out / "drafts/parse-coverage-baseline.json", draft)
             return summary
@@ -285,7 +248,9 @@ def collect(root, out, skip, run=subprocess.run):
                      "POBR_MIGRATION_SNAPSHOT": str(candidate_path)})
             raw, candidate = read_json(path), read_json(candidate_path)
             summary = validate_l2(root, raw, candidate, identity)
-            write_json(out / "drafts/output-snapshot.json", candidate)
+            if summary["changed_stats"] > 0:
+                write_json(out / "drafts/output-snapshot.json", candidate)
+            summary["draft_written"] = summary["changed_stats"] > 0
             lines = ["| Build | Stat | Before | After | Attribution | Reason |",
                      "| --- | --- | --- | --- | --- | --- |"]
             for row in raw["differences"]:
@@ -293,10 +258,24 @@ def collect(root, out, skip, run=subprocess.run):
                 lines.append("| " + " | ".join(str(value).replace("|", "\\|")
                                               if value is not None else "(absent)"
                                               for value in values) + " |")
+            root_causes = raw.get("root_causes")
+            if isinstance(root_causes, dict) and (root_causes.get("groups") or root_causes.get("unattributed")):
+                lines.extend(["", "## Grouped Root-Cause Summary", ""])
+                for group in root_causes.get("groups", []):
+                    fields = ", ".join(group.get("changed_fields", [])) or "(value)"
+                    builds = ", ".join(group.get("builds", []))
+                    stats = ", ".join(group.get("stats", []))
+                    lines.append(
+                        f"- `{group['domain']}` `{group['stable_id']}` ({fields}): "
+                        f"builds=[{builds}]; stats=[{stats}]"
+                    )
+                unattributed = root_causes.get("unattributed", [])
+                if unattributed:
+                    lines.append(f"- Unattributed rows requiring manual review: {len(unattributed)}")
             (out / "measurements/l2.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
             return summary
 
-        for name, action in (("pins", pins), ("config", config), ("coverage", coverage), ("l2", l2)):
+        for name, action in (("config", config), ("coverage", coverage), ("l2", l2)):
             print(f"data:migrate — {name}", flush=True)
             if name in skip:
                 report["steps"][name] = {"status": "SKIPPED"}
@@ -326,7 +305,7 @@ def collect(root, out, skip, run=subprocess.run):
 def main(argv=None, root=ROOT, run=subprocess.run):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", help="fresh direct child of .cache/data-migrate (default: unique run)")
-    parser.add_argument("--skip", action="append", choices=("pins", "coverage", "l2"), default=[],
+    parser.add_argument("--skip", action="append", choices=("coverage", "l2"), default=[],
                         help="skip a measurement; result is INCOMPLETE and exits nonzero")
     args = parser.parse_args(argv)
     out = None

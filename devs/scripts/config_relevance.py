@@ -152,7 +152,7 @@ def relevance(directory, options=None):
 
 
 def web_manifest(directory):
-    return {"data_version": directory.name, "rule": RULE,
+    return {"rule": RULE,
             "excluded": {var: row for var, row in relevance(directory).items()
                          if row["class"] == "not_in_game"}}
 

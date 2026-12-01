@@ -66,10 +66,9 @@ mise run data:bump ackness/repoe game/<patch>-<n> ackness/poe2-zh-cn-stats local
 
 | 文件 | 何时改 | 怎么改 |
 | --- | --- | --- |
-| `crates/pobr-gamedata/tests/fixtures/repository-test-pins.json` | 任何新游戏包，包括同一补丁 | 按测试报出的实际值重绑该版本的 `game_manifest_sha256`，审阅变化的计数后更新 `pins`；只换语言不用改 |
-| `web/src/lib/configGameRelevance.json` | 新游戏包 | `mise exec -- python3 devs/scripts/config_relevance.py` |
-| `devs/ci/parse-coverage-baseline.json` | 新补丁，或覆盖率改变 | 按文件 `_meta.regen` 运行 `mise exec -- bash devs/scripts/regen-check.sh` 后更新 |
-| `examples/output-snapshot.json` | 任何 `runtime_identity` 改变，包括只换语言 | 审阅并填写 L2 每行归因后，`mise run snapshot:record`；与锁一起提交，即使输出没有变化也重绑身份 |
+| `web/src/lib/configGameRelevance.json` | 新游戏包且排除集合改变时 | `mise exec -- python3 devs/scripts/config_relevance.py` |
+| `devs/ci/parse-coverage-baseline.json` | 解析覆盖率改变时 | 按文件 `_meta.regen` 运行 `mise exec -- bash devs/scripts/regen-check.sh` 后更新 |
+| `examples/output-snapshot.json` | 任何构筑计算输出值改变时 | 0 数值差异时无需重录（`output_snapshot_matches` 允许 `runtime_identity` 变化自动通过）；有输出变化时审阅并填写 L2 每行归因后运行 `mise run snapshot:record` |
 | `devs/reference-sources.json` 的 `pob2.data_version` 和 PoB2 golden（如 `examples/demo-bd-test/panel-golden.json`） | PoB2 跟上当前补丁时 | 核实 pin 的游戏版本，用对应 PoB2 重抓参考；落后期间保留旧身份，不给旧 golden 重贴新版本 |
 
 按[维护者指南的 L2 / L3 规则](docs/maintainer-guide.md#parity-体系回归基准)逐行归因并接受数据变化；
@@ -116,7 +115,7 @@ git switch -c chore/data-bump-locale-<patch>-<m> origin/master
 mise run data:bump ackness/poe2-zh-cn-stats locale/<patch>-<m>
 ```
 
-只换语言不需要重绑游戏测试 pins；运行身份改变时仍按 §2 重录 L2。
+只换语言或 0 数值变化的新游戏包无需重录 L2；有计算输出变化时按 §2 归因并重录。
 
 **只换游戏包。** RePoE 在同一补丁上发布 `game/<patch>-<n+1>`，只 bump 游戏 owner：
 
@@ -125,7 +124,7 @@ git switch -c chore/data-bump-game-<patch>-<n+1> origin/master
 mise run data:bump ackness/repoe game/<patch>-<n+1>
 ```
 
-任何新游戏包都要按 §2 的表重绑测试基线。
+新游戏包按 §2 的表检查并迁移发生变化的消费者。
 
 ## 已知目标的本地回放
 

@@ -198,7 +198,7 @@ mise run audit:display [--release <tag>] <构筑集>  # 不开浏览器看网页
 | 层 | 证据 | 门禁 |
 | --- | --- | --- |
 | L1 机制 | 合成输入和按游戏规则推导的断言；golden / dual-run 固定中间值与配置含义 | 默认执行；仍读游戏数据的夹具尚需逐步去版本化 |
-| L2 输出快照 | [output_snapshot.rs](../crates/pobr-build/tests/parity/output_snapshot.rs) 计算 demo 与 tuned 语料的 PoBR 原生输出 | 默认 `output_snapshot_matches` 按下述格式精确比较；与当前锁身份不同先报“re-record under this lock”，不输出数值 diff |
+| L2 输出快照 | [output_snapshot.rs](../crates/pobr-build/tests/parity/output_snapshot.rs) 计算 demo 与 tuned 语料的 PoBR 原生输出 | 默认 `output_snapshot_matches` 在计算前验证实际加载的 `GameData` 身份与活动锁一致，并按指标精确比较；所有指标 0 差异时不因 `runtime_identity` 变动而失败，有输出变化时输出差异表与（提供 `POBR_SNAPSHOT_BASELINE_DATA` 时的）事实差异分组根因摘要 |
 | L3 PoB2 | `ninja_parity` 的 EFFECTIVE / COMBAT 吻合率与 `reference_agreement_does_not_regress` 的分组构筑数、行数 | 固定 PoB2 与当前数据版本匹配时断言基线；不匹配时仍计算并打印报告，跳过吻合率断言 |
 | L4 线上反馈 | 未计入的词缀和机制、数据版本、玩家报告 | 提供修复线索，不作数值门禁 |
 
@@ -208,13 +208,13 @@ mise run audit:display [--release <tag>] <构筑集>  # 不开浏览器看网页
 - `new content unsupported`（新内容不支持）：进入覆盖率报告并开后续任务；
 - `unexplained`（说不清）：开 issue 调查，不阻塞数据合并。
 
-`snapshot:report` 与 `data:bump` 只生成待填写的归因栏，不自动推断原因。归因与证据贴进 PR，不把临时报告存入仓库。triage 的 `engine` / `both` 指向引擎调查，`reference` 指向参考版本，`known` 指向已有解释；这些是定位线索，不等于游戏变化的证据。需持续保留的有意 PoB2 差异仍登记到 `known-differences.json`。同 PR 迁移数据派生的测试 pins、覆盖率基线和 L2 快照算数据轴。
+`snapshot:report` 与 `data:bump` 只生成待填写的归因栏，不自动推断原因（提供 `POBR_SNAPSHOT_BASELINE_DATA` 时可附带按事实差异分组的候选摘要，证据不足的行保持待归因）。归因与证据贴进 PR，不把临时报告存入仓库。triage 的 `engine` / `both` 指向引擎调查，`reference` 指向参考版本，`known` 指向已有解释；这些是定位线索，不等于游戏变化的证据。需持续保留的有意 PoB2 差异仍登记到 `known-differences.json`。同 PR 迁移数据派生的配置相关性清单、覆盖率基线和有变化的 L2 快照算数据轴。
 
 L2 的 [examples/output-snapshot.json](../examples/output-snapshot.json) 记录锁的 `runtime_identity`、录制时 workspace 应用版本 `engine_version`，以及 `demo-bd-test/builds/*/code.txt` 和 `reference-builds/tuned/builds/*/code.txt` 的输出；不读 holdout 或 PoB2 参考值。使用 `against_reference_enemy()`（Pinnacle 首领、EFFECTIVE、全部引擎模型和自有规则开启），按构筑码选定的主技能计算。录制前验证实际 `GameData::identity()` 与锁一致，避免其他数据目录或本地 patch 被贴上当前锁身份。应用发版不要求重录；`engine_version` 是录制来源，不是相等断言。
 
 稳定字段列表由测试的 `STATS` 维护：DPS 家族（`TotalDPS`、`CombinedDPS`、`WithDotDPS`、`TotalDotDPS`、Ignite / Poison / Bleed）、AverageDamage、ActionRate、CritChance / CritMultiplier；Life / EnergyShield / Mana / Spirit 及未保留资源；Armour / Evasion、四抗及上限、Block / SpellBlock / Evade / Deflect；TotalEHP 与五类 MaxHit；三资源的 RegenRecovery / NetRegen、Life / Mana LeechGainRate；Str / Dex / Int。另录主技能的 `MinionTotalDPS` / `MinionLife`（没有召唤生物时为 0）。单位与 Calcs 显示 catalog 相同，概率为百分数。有限数按小数点后六位舍入（不是六位有效数字），负零归零；同一舍入区间内小于 `0.000001` 的变化可能不报告。无穷显式存为 `Infinity` / `-Infinity`；`NaN` 是计算错误，即使两边相同也拒绝验证、报告与录制。值用字符串避免 JSON 数字精度和无穷歧义；构筑与 stat 按键排序，增删也报告。重录和报告命令见[开发工作流](development-workflow.md#l2-输出快照命令)。
 
-L3 的版本对应关系由 [devs/reference-sources.json](../devs/reference-sources.json) 中 `pob2.data_version` 明确声明，指该 commit 验证过的游戏补丁号，精确匹配活动 `data_version()`；不由 commit 日期推断。更新 pin 时核实并同步该字段，PoB2 落后时保留旧值与旧 golden 身份。固定 PoB2 参考仍为 `0.5.5.5`，与活动数据 `0.5.5.8` 不匹配，因此仍计算并打印 L3 报告，按既有规则跳过吻合率断言。匹配时 COMBAT golden 还必须声明同一版本。恢复同版本参考后重新测量 L3；引擎 PR 不能为通过检查随意降低基线，只有游戏文本或数据证明参考有误时才按证据调整，在常量旁写明构筑、stat 与依据。L3 门禁防退步，不证明正确。`tools/pob2-oracle` 为 `compare` 与 `triage` 提供逐分量分解。
+L3 的版本对应关系由 [devs/reference-sources.json](../devs/reference-sources.json) 中 `pob2.data_version` 明确声明，指该 commit 验证过的游戏补丁号，精确匹配活动 `data_version()`；不由 commit 日期推断。更新 pin 时核实并同步该字段，PoB2 落后时保留旧值与旧 golden 身份。当固定 PoB2 参考版本与活动数据版本不匹配时，仍计算并打印 L3 报告，按既有规则跳过吻合率断言。匹配时 COMBAT golden 还必须声明同一版本。恢复同版本参考后重新测量 L3；引擎 PR 不能为通过检查随意降低基线，只有游戏文本或数据证明参考有误时才按证据调整，在常量旁写明构筑、stat 与依据。L3 门禁防退步，不证明正确。`tools/pob2-oracle` 为 `compare` 与 `triage` 提供逐分量分解。
 
 - 与构筑码参考值比较的入口统一用 `DataOrchestratorOptions::reference_conditions()` = `against_reference_enemy()`（有效口径、Pinnacle 首领、引擎模型全开）+ `on_reference_basis()`（关掉导出工具没有的模型）。新增导出工具没有的**模型**时把开关加进 `on_reference_basis()`；单条**词条规则**用 `exporter` 字段，不逐构筑降基线。模型本身用游戏数值的测试验证，不靠参考值。
 - 语料：`examples/demo-bd-test/builds/`（2026-06 抓取，parity 门禁）；`examples/wasm-benchmark/builds/`（8 个）与 `examples/reference-builds/tuned/`（找差异、修引擎）；`examples/reference-builds/holdout/`（**只测量**：不对它运行 `triage` / `diagnose` / `compare`，不按它的差异挑选要修的内容）。`ninja-top10-2026-10-26/`、`batch-2026-10-27/` 等额外批次不在默认门禁里，见 [reference-builds](../examples/reference-builds/README.md)。

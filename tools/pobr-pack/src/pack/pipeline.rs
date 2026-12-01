@@ -577,7 +577,7 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
     // 11. Optional `web/src/lib/configGameRelevance.json`.
     if let Some(ref rel_out) = args.config_relevance_out {
         let relevance_bytes =
-            config_relevance::generate(&version, &snapshot, args.owned_config_options.as_deref())?;
+            config_relevance::generate(&snapshot, args.owned_config_options.as_deref())?;
         write_file(rel_out, &relevance_bytes)?;
     }
 

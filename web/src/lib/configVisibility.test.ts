@@ -2,7 +2,6 @@ import { expect, test } from 'vitest';
 import { readFileSync } from 'node:fs';
 import type { ConfigContext, ConfigOption } from '../api/types';
 import { configApplicability, configExistsInGame, configVisibilityInputs, showConfigOption } from './configVisibility';
-import gameRelevance from './configGameRelevance.json' with { type: 'json' };
 
 const dataVersion = readFileSync(new URL('../../../data/CURRENT', import.meta.url), 'utf8').trim();
 
@@ -12,16 +11,17 @@ const context: ConfigContext = { main_skill: 'spark', skill_types: ['Spell'], pr
   if_cond: { LowLife: true, KilledRecently: false }, if_stat: { Life: true }, if_flag: { attack: false, spell: true },
 } };
 
-test('game-data exclusions apply before all-options and saved-input visibility', () => {
+test('game-data exclusions apply to the audited version while unknown or unloaded versions stay visible', () => {
   const brand: ConfigOption = { var: 'ActiveBrands', input_type: 'count' };
   const saved = { ActiveBrands: 3 };
   expect(showConfigOption(brand, 'unknown', saved, true)).toBe(true);
-  expect(configExistsInGame(brand, gameRelevance.data_version)).toBe(false);
+  expect(configExistsInGame(brand, dataVersion)).toBe(false);
+  expect(configExistsInGame(brand, '0.99.0')).toBe(true);
   expect(saved).toEqual({ ActiveBrands: 3 });
-  expect(configExistsInGame(brand, 'a-new-snapshot')).toBe(true);
   expect(configExistsInGame(brand, undefined)).toBe(true);
+  expect(configExistsInGame(brand, null)).toBe(true);
   for (const var_ of ['conditionShockEffect', 'detonateDeadCorpseLife', 'SecondsSinceInevitableCrit', 'conditionUnravelling']) {
-    expect(configExistsInGame({ var: var_, input_type: 'count' }, gameRelevance.data_version)).toBe(true);
+    expect(configExistsInGame({ var: var_, input_type: 'count' }, dataVersion)).toBe(true);
   }
 });
 

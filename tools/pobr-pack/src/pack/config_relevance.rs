@@ -133,7 +133,6 @@ struct Classification {
 
 #[derive(Serialize)]
 struct WebManifest {
-    data_version: String,
     rule: &'static str,
     excluded: BTreeMap<String, Classification>,
 }
@@ -500,7 +499,6 @@ fn catalog_options(
 
 /// Generate `web/src/lib/configGameRelevance.json` bytes from in-memory snapshot files.
 pub(crate) fn generate(
-    version: &str,
     snapshot_files: &BTreeMap<String, Vec<u8>>,
     owned_config_options_dir: Option<&Path>,
 ) -> Result<Vec<u8>, String> {
@@ -518,7 +516,6 @@ pub(crate) fn generate(
         }
     }
     let manifest = WebManifest {
-        data_version: version.to_owned(),
         rule: RULE,
         excluded,
     };

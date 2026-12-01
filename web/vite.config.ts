@@ -8,6 +8,8 @@ import tailwindcss from '@tailwindcss/vite';
 const cargoManifest = readFileSync(resolve(process.cwd(), '../Cargo.toml'), 'utf8');
 const appVersion = cargoManifest.match(/\[workspace\.package\]\s*\nversion\s*=\s*"([^"]+)"/)?.[1];
 if (!appVersion) throw new Error('Missing [workspace.package].version in Cargo.toml');
+const configDataVersion = readFileSync(resolve(process.cwd(), '../data/CURRENT'), 'utf8').trim();
+if (!configDataVersion) throw new Error('Missing active data version in data/CURRENT');
 
 // Use the production Pages handler in dev and preview, including upstream limits.
 function importService(): Plugin {
@@ -59,7 +61,10 @@ function panelStyles(): Plugin {
 }
 
 export default defineConfig({
-  define: { __POBR_APP_VERSION__: JSON.stringify(appVersion) },
+  define: {
+    __POBR_APP_VERSION__: JSON.stringify(appVersion),
+    __POBR_CONFIG_DATA_VERSION__: JSON.stringify(configDataVersion),
+  },
   plugins: [panelStyles(), react(), tailwindcss(), importService()],
   resolve: { tsconfigPaths: true },
   test: {

@@ -45,17 +45,12 @@ mod tests {
     }
 
     fn real_data() -> GameData {
-        // Section counts and vendor-commit samples change with each extraction;
-        // they are checked against the active version's blessed test pins.
         GameData::new(data_dir())
     }
 
-    /// Repo real data: every section's entry count matches the blessed
-    /// snapshot (a consumer-side mirror of the count self-check). Counts
-    /// grow with vendor extraction — the actual numbers live in
-    /// the reviewed repository test-pin fixture (bound to the external manifest,
-    /// see [`crate::test_pins`]); this function only keeps
-    /// the structural guard (core form ids must be present).
+    /// Repo real data: every parser section is populated and preserves core
+    /// form IDs, unsupported sentinels, and damage-type vocabulary without
+    /// pinning exact vendor row counts.
     #[test]
     fn real_data_section_counts() {
         let doc = real_data()
@@ -64,13 +59,36 @@ mod tests {
             .expect("the repo data pack should have a mod_parser_rules domain");
         let forms: std::collections::BTreeSet<&str> =
             doc.forms.iter().map(|f| f.form.as_str()).collect();
-        // flag_types includes a pobr-added entry `hindered`→`Condition:Hindered`,
-        // so the count is always vendor + 1.
-        crate::test_pins::assert_repository_pin(
-            &data_dir(),
-            "parser_rules.section_counts",
-            crate::test_pins::parser_section_counts(&doc),
+        let counts = crate::test_pins::parser_section_counts(&doc);
+        for section in [
+            "forms",
+            "name_map",
+            "flag_phrases",
+            "pre_flags",
+            "tag_phrases",
+            "suffix_types",
+            "damage_types",
+            "pen_types",
+            "regen_types",
+            "degen_types",
+            "cost_types_map",
+            "base_cost_types",
+            "flag_types",
+            "distinct_forms",
+        ] {
+            let len = counts[section].as_u64().expect("numeric section count");
+            assert!(len > 0, "parser section `{section}` must be non-empty");
+        }
+        assert!(
+            doc.forms.len() > forms.len(),
+            "multiple patterns map to core forms"
         );
+        assert!(
+            doc.damage_types.len() >= 5,
+            "all five damage types must be mapped"
+        );
+        assert!(doc.unsupported.iter().any(|s| s == "mirrored"));
+        assert!(doc.unsupported_pobr_extra.iter().any(|s| s == "split"));
         // Structural guard: a missing core form id means the extraction
         // channel is broken — it shouldn't drift with the data.
         for id in [
@@ -244,20 +262,14 @@ mod tests {
     }
 
     /// The number of handler fallbacks from probe-inferred entries stays
-    /// within budget (≤15, a structural guard); the exact count drifts
-    /// with vendor and lives in the blessed snapshot.
+    /// within budget (≤15, a structural guard).
     #[test]
     fn handler_fallback_within_budget() {
         let doc = real_data().mod_parser_rules().unwrap().unwrap();
         let handlers = crate::test_pins::parser_handler_fallbacks(&doc);
         assert!(
             handlers <= 15,
-            "handler fallbacks {handlers} exceed the blueprint budget of ≤15"
-        );
-        crate::test_pins::assert_repository_pin(
-            &data_dir(),
-            "parser_rules.handler_fallbacks",
-            handlers,
+            "handler fallbacks {handlers} must stay within the blueprint budget of ≤15"
         );
     }
 }
