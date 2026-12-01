@@ -462,18 +462,11 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
         insert_unique(&mut snapshot, rel, bytes)?;
     }
 
-    let crafting_dir = if let Some(ref c) = crafting_root {
-        c.path().to_path_buf()
-    } else if facts_root.path().join("crafting.json").is_file() {
-        facts_root.path().to_path_buf()
-    } else if facts_dir.join("crafting.json").is_file() {
-        facts_dir.clone()
-    } else {
-        return Err(
-            "missing crafting facts (pass --crafting <dir|zip> or include crafting.json in facts)"
-                .into(),
-        );
-    };
+    let crafting_dir = resolve_crafting_dir(
+        crafting_root.as_ref().map(InputDir::path),
+        facts_root.path(),
+        &facts_dir,
+    )?;
     let crafting_bytes = projections::crafting_catalog::project(
         &crafting_dir,
         &facts_manifest_sha256,
@@ -615,6 +608,31 @@ fn insert_unique(
     require(
         map.insert(key.clone(), bytes).is_none(),
         &format!("duplicate snapshot member emitted: {key}"),
+    )
+}
+
+fn resolve_crafting_dir(
+    explicit: Option<&Path>,
+    facts_root: &Path,
+    facts_dir: &Path,
+) -> Result<PathBuf, String> {
+    if let Some(path) = explicit {
+        return Ok(path.to_path_buf());
+    }
+    let bundled = facts_root.join("crafting");
+    if bundled.is_dir() {
+        // The unified archive keeps the crafting manifest beside its payload.
+        return Ok(bundled);
+    }
+    if facts_root.join("crafting.json").is_file() {
+        return Ok(facts_root.to_path_buf());
+    }
+    if facts_dir.join("crafting.json").is_file() {
+        return Ok(facts_dir.to_path_buf());
+    }
+    Err(
+        "missing crafting facts (pass --crafting <dir|zip> or include crafting.json in facts)"
+            .into(),
     )
 }
 
@@ -807,4 +825,70 @@ fn write_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
         fs::create_dir_all(parent).map_err(|e| format!("create {}: {e}", parent.display()))?;
     }
     fs::write(path, bytes).map_err(|e| format!("write {}: {e}", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_crafting_dir;
+    use std::fs;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(label: &str) -> Self {
+            let id = COUNTER.fetch_add(1, Ordering::Relaxed);
+            let dir = std::env::temp_dir().join(format!(
+                "pobr-pack-pipeline-{label}-{}-{id}",
+                std::process::id()
+            ));
+            fs::create_dir(&dir).expect("create fresh temp dir");
+            Self(dir)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn resolve_crafting_dir_prefers_explicit_then_unified_then_flat_fallbacks() {
+        let tmp = TempDir::new("crafting");
+        let facts_root = tmp.0.join("archive");
+        let facts_dir = facts_root.join("facts");
+        let explicit = tmp.0.join("explicit-crafting");
+        fs::create_dir_all(&facts_dir).unwrap();
+        fs::create_dir_all(&explicit).unwrap();
+
+        assert!(resolve_crafting_dir(None, &facts_root, &facts_dir).is_err());
+
+        fs::write(facts_dir.join("crafting.json"), b"{}").unwrap();
+        assert_eq!(
+            resolve_crafting_dir(None, &facts_root, &facts_dir).unwrap(),
+            facts_dir
+        );
+
+        fs::write(facts_root.join("crafting.json"), b"{}").unwrap();
+        assert_eq!(
+            resolve_crafting_dir(None, &facts_root, &facts_dir).unwrap(),
+            facts_root
+        );
+
+        let unified = facts_root.join("crafting");
+        fs::create_dir_all(&unified).unwrap();
+        assert_eq!(
+            resolve_crafting_dir(None, &facts_root, &facts_dir).unwrap(),
+            unified
+        );
+
+        assert_eq!(
+            resolve_crafting_dir(Some(&explicit), &facts_root, &facts_dir).unwrap(),
+            explicit
+        );
+    }
 }
