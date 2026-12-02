@@ -1,8 +1,7 @@
-import { loadGemDescriptionIndex, type GemDescriptionIndex } from '../lib/gemDescriptions';
-import { GameTextLocalizer, type GameDisplayName } from '../lib/localizedGameText';
-import { nativeDisplayTexts, type DisplayText } from '../lib/nativeDisplayTexts';
-import { NativeNameIndex, itemClassNames, nativeClassNames, nativeCraftBaseNames, nativeGemNames, type GemNameLink, type GemNameOverride } from '../lib/nativeDisplayNames';
-import { lineTemplateLocale, setGameLocales } from '../lib/gameLocales';
+import type { GemDescriptionIndex } from '../lib/gemDescriptions';
+import type { DisplayText } from '../lib/nativeDisplayTexts';
+import { setGameLocales } from '../lib/gameLocales';
+import { applyLocalizedTexts, encodeNameRequests, type WasmLocalizedText } from '../lib/scriptFallback.mjs';
 import type { Lang } from '../locales';
 import type { UniqueEntry, UniqueDraft } from './uniques';
 import type { CraftingMetadata } from './itemCrafting';
@@ -14,9 +13,7 @@ import type { CraftingMetadata } from './itemCrafting';
  * Data path: `/data/` (synced from repo `data/`, gitignored).
  */
 
-import { dataUrl, loadDataPack, type DataManifest } from './dataPack';
-import { fetchReleaseFile, validateRelease, type RuntimeRelease } from './runtimeRelease';
-import { nativeDigest } from './dataIntegrity';
+import { loadDataPack, type DataManifest } from './dataPack';
 import { EXPECTED_SCHEMA_VERSION } from './types';
 import type {
   AttributionRequest,
@@ -27,8 +24,8 @@ import type {
   SelectedLoadoutJson,
   CalculateBuildRequest,
   CalculateBuildResponse,
+  ConfigOption,
   DisplayCatalogEntry,
-  ConfigCatalogFile,
   SkillMetricsResponse,
   GemCatalogEntry,
   MinionCatalog,
@@ -40,7 +37,12 @@ import type {
   RuneCatalogEntry,
   ItemAugmentInfo,
 } from './types';
-import type { JewelBase, PobrBackend } from './backend';
+import type {
+  JewelBase,
+  PobrBackend,
+  ReconcileJewelAllocationResult,
+  TreeConnectivityResult,
+} from './backend';
 import type { EnemyPresets } from './enemyPresets';
 import { serveEditorSession, type EditorSessionTransport } from './editorSession';
 
@@ -76,8 +78,7 @@ interface WasmModule {
   minionCatalogJson(): string;
   /** English mod lines -> `lang` display lines (JSON arrays); lines nothing recognizes come back as given. */
   translateLines(lang: string, linesJson: string): string;
-  /** `translateLines` as JSON `[{text, origin}]` (origin of the translation library's supplement text, or null).
-   * Optional: a WASM build older than the export lacks it, and its texts are then official. */
+  /** `translateLines` as JSON `[{text, origin}]` (origin of the translation library's supplement text, or null). */
   translateLinesDetailed?(lang: string, linesJson: string): string;
   classifyItemLinesJson(text: string): string;
   runeCatalogJson(itemText: string): string;
@@ -92,6 +93,18 @@ interface WasmModule {
   previewTreeEditJson(requestJson: string): string;
   optimizeVariantsJson(requestJson: string): string;
   supportGroupsCompatibleJson(requestJson: string): string;
+  tradeCatalogJson(): string;
+  jewelBasesJson(): string;
+  passiveTreeJson(treeVersion: string): string;
+  passiveTreeMetaJson(): string;
+  configOptionsJson(): string;
+  enemyPresetsJson(): string;
+  classNamesJson(): string;
+  gemDescriptionsJson(): string;
+  localizeLinesDetailedJson(lang: string, linesJson: string): string;
+  localizeNamesDetailedJson(lang: string, requestsJson: string): string;
+  reconcileJewelAllocationJson(requestJson: string): string;
+  checkTreeConnectivityJson(requestJson: string): string;
 }
 
 async function fetchText(url: string): Promise<string> {
@@ -108,28 +121,6 @@ async function fetchBytes(url: string): Promise<Uint8Array> {
     throw new Error(`fetch ${url}: ${res.status} ${res.statusText}`);
   }
   return new Uint8Array(await res.arrayBuffer());
-}
-
-/**
- * Data files the page reads again after start-up (the planners, catalogs and name
- * tables), kept as the bytes that were staged. Every other file is released once the
- * engine has built its data: it holds its own copy, and a file not kept here is simply
- * fetched again if something asks for it.
- */
-function readAgainAfterBoot(rel: string): boolean {
-  return rel.startsWith('base/passive_trees/')
-    || /^i18n\/[^/]+\/(?:classes|base_items|words|display_texts)\.json$/.test(rel)
-    || [
-      'base/base_items.json',
-      'base/skill_gems.json',
-      'base/enemy_presets.json',
-      'base/passive_tree.json',
-      'base/passive_tree_meta.json',
-      'overlay/trade_catalog.json',
-      'overlay/config_options.json',
-      'overlay/gem_effects.json',
-      'overlay/item_class_names.json',
-    ].includes(rel);
 }
 
 export async function createWasmBackend(): Promise<PobrBackend> {
@@ -156,36 +147,12 @@ export async function createWasmBackend(): Promise<PobrBackend> {
     );
   }
 
-  let manifest: DataManifest | null = null;
   let dataInfo: import('./types').DataInfo | undefined;
-  const fetchedFiles = new Map<string, Promise<string>>();
-  /** Staged bytes of the files in `readAgainAfterBoot`, by url, until they are first read as text. */
-  const keptBytes = new Map<string, Uint8Array>();
-  const fetchVersionFile = (version: string, rel: string): Promise<string> => {
-    const url = `/data/${version}/${rel}`;
-    const existing = fetchedFiles.get(url);
-    if (existing) return existing;
-    const kept = keptBytes.get(url);
-    if (kept) keptBytes.delete(url);
-    // Asked for by its digest where the manifest has one, so the browser keeps it.
-    const pending = kept
-      ? Promise.resolve(new TextDecoder().decode(kept))
-      : manifest?.schema !== undefined
-        ? (async () => {
-          const digest = nativeDigest();
-          if (!digest) throw new Error('Runtime blocks require SHA-256 support');
-          const release = await validateRelease(manifest, digest);
-          return new TextDecoder().decode(await fetchReleaseFile(release, rel, fetchBytes, digest));
-        })()
-        : fetchText(dataUrl({ version, digests: manifest?.digests }, rel));
-    pending.catch(() => fetchedFiles.delete(url));
-    fetchedFiles.set(url, pending);
-    return pending;
-  };
   // Single-flight guard: `init` may be invoked concurrently (React dev StrictMode runs mount effects twice).
   // Parallel staging calls would let the first `initStagedData()` clear wasm staging while the second builds
   // with a partial file set -> "file not in memory data". Share one Promise to prevent the race.
   let initPromise: Promise<void> | null = null;
+  let descriptionIndex: Promise<GemDescriptionIndex | null> | undefined;
 
   /** Hands the loaded pack's locales and fallbacks to the game-text chain, once per load. */
   let localesSynced = false;
@@ -199,8 +166,7 @@ export async function createWasmBackend(): Promise<PobrBackend> {
   const doInit = async (onProgress?: (message: string) => void): Promise<void> => {
     if (wasm.isDataReady()) { syncGameLocales(); return; }
     onProgress?.('加载数据清单…');
-    manifest = JSON.parse(await fetchText('/data/manifest.json')) as DataManifest;
-    const { version } = manifest;
+    const manifest = JSON.parse(await fetchText('/data/manifest.json')) as DataManifest;
     // Each file is compared with the snapshot manifest's digest as it arrives and handed to the
     // engine, then let go; the browser's SHA-256 does the hashing in a fraction of the time WASM
     // takes. Where it cannot (no secure context, an older manifest) the engine compares itself.
@@ -208,7 +174,6 @@ export async function createWasmBackend(): Promise<PobrBackend> {
       manifest,
       fetchBytes,
       stage: (rel, bytes) => wasm.stageDataBytes(rel, bytes),
-      keep: readAgainAfterBoot,
       onProgress: (done, total) => {
         if (done % 20 === 0 || done === total) onProgress?.(`加载游戏数据 ${done}/${total}…`);
       },
@@ -216,68 +181,17 @@ export async function createWasmBackend(): Promise<PobrBackend> {
     onProgress?.('构建数据索引…');
     if (pack.verified) wasm.initStagedDataVerified();
     else wasm.initStagedData();
-    for (const [rel, bytes] of pack.kept) keptBytes.set(`/data/${version}/${rel}`, bytes);
+    descriptionIndex = undefined;
     localesSynced = false;
     syncGameLocales();
     onProgress?.('就绪');
   };
 
-  let nativeCatalogs: ReturnType<typeof loadNativeCatalogs> | undefined;
-  const loadNativeCatalogs = async () => {
-    if (!manifest) manifest = JSON.parse(await fetchText('/data/manifest.json')) as DataManifest;
-    const { version, files } = manifest;
-    const catalogs = await Promise.all((['zh-CN', 'zh-TW'] as const).map(async locale => {
-      const rel = `i18n/${locale}/display_texts.json`;
-      return files.includes(rel)
-        ? nativeDisplayTexts(JSON.parse(await fetchVersionFile(version, rel)), version, locale) : null;
-    }));
-    return catalogs.filter(value => value !== null);
-  };
-  const displayCatalogs = () => nativeCatalogs ??= loadNativeCatalogs().catch((error: unknown) => {
-    nativeCatalogs = undefined;
-    throw error;
-  });
-
-  let descriptionIndex: Promise<GemDescriptionIndex | null> | undefined;
   const descriptions = () => descriptionIndex ??= (async () => {
-    if (!manifest) manifest = JSON.parse(await fetchText('/data/manifest.json')) as DataManifest;
-    return loadGemDescriptionIndex(manifest.files, async path => {
-      const url = `/data/${manifest!.version}/${path}`;
-      try { return JSON.parse(await fetchVersionFile(manifest!.version, path)) as unknown; }
-      finally {
-        // Keep only id -> active_skill in the index, not this large raw array/string.
-        if (path === 'base/granted_effects.json') fetchedFiles.delete(url);
-      }
-    }, displayCatalogs);
+    await backend.init();
+    return JSON.parse(wasm.gemDescriptionsJson()) as GemDescriptionIndex | null;
   })().catch((error: unknown) => {
     descriptionIndex = undefined;
-    throw error;
-  });
-
-  let displayLocalizer: Promise<{ localizer: GameTextLocalizer; names: NativeNameIndex }> | undefined;
-  const loadDisplayLocalizer = async () => {
-    if (!manifest) manifest = JSON.parse(await fetchText('/data/manifest.json')) as DataManifest;
-    const { version, files } = manifest;
-    const optionalJson = async <T,>(path: string, fallback: T): Promise<T> =>
-      files.includes(path) ? JSON.parse(await fetchVersionFile(version, path)) as T : fallback;
-    const [bases, cnBases, twBases, cnWords, catalogs, classes] = await Promise.all([
-      optionalJson<Array<{ id: string; name: string }>>('base/base_items.json', []),
-      optionalJson<Record<string, string>>('i18n/zh-CN/base_items.json', {}),
-      optionalJson<Record<string, string>>('i18n/zh-TW/base_items.json', {}),
-      optionalJson<Record<string, string>>('i18n/zh-CN/words.json', {}),
-      displayCatalogs(),
-      optionalJson<unknown>('overlay/item_class_names.json', undefined).then(value => value === undefined ? undefined
-        : itemClassNames(value, version, manifest!.schema === undefined ? undefined : (manifest as RuntimeRelease).target)),
-    ]);
-    const names: GameDisplayName[] = [
-      ...Object.entries(cnWords).map(([name, name_zh_cn]) => ({ name, name_zh_cn })),
-      ...bases.map(base => ({ name: base.name, name_zh_cn: cnBases[base.id], name_zh_tw: twBases[base.id] })),
-      ...JSON.parse(wasm.gemCatalogJson()) as GemCatalogEntry[],
-    ];
-    return { localizer: new GameTextLocalizer(names, catalogs), names: new NativeNameIndex(catalogs, bases, classes) };
-  };
-  const display = () => displayLocalizer ??= loadDisplayLocalizer().catch((error: unknown) => {
-    displayLocalizer = undefined;
     throw error;
   });
 
@@ -339,61 +253,49 @@ export async function createWasmBackend(): Promise<PobrBackend> {
     },
     async loadTradeCatalog() {
       await backend.init();
-      // Reuse the exact bytes staged into WASM, including after a new deployment.
-      return JSON.parse(await fetchVersionFile(manifest!.version, 'overlay/trade_catalog.json'));
+      return JSON.parse(wasm.tradeCatalogJson());
     },
     async loadJewelBases() {
       await backend.init();
-      const bases = JSON.parse(await fetchVersionFile(manifest!.version, 'base/base_items.json')) as (JewelBase & { item_class: string })[];
-      return bases.filter(base => base.item_class === 'Jewel').map(({ name, drop_level, tags, implicits }) => ({ name, drop_level, tags, implicits }));
+      return JSON.parse(wasm.jewelBasesJson()) as JewelBase[];
     },
     async loadPassiveTree(treeVersion) {
       await backend.init();
-      if (!manifest) manifest = JSON.parse(await fetchText('/data/manifest.json')) as DataManifest;
-      const currentTree = dataInfo!.tree_version;
-      const rel = treeVersion && treeVersion !== currentTree && treeVersion !== 'Default'
-        ? `base/passive_trees/${treeVersion}.json` : 'base/passive_tree.json';
-      if (!manifest!.files.includes(rel)) throw new Error(`Passive tree ${treeVersion} is unavailable in the loaded data.`);
-      return JSON.parse(await fetchVersionFile(manifest!.version, rel)) as PassiveNode[];
+      return JSON.parse(wasm.passiveTreeJson(treeVersion ?? '')) as PassiveNode[];
+    },
+    async reconcileJewelAllocation(request) {
+      await backend.init();
+      return JSON.parse(wasm.reconcileJewelAllocationJson(JSON.stringify(request))) as ReconcileJewelAllocationResult;
+    },
+    async checkTreeConnectivity(request) {
+      await backend.init();
+      return JSON.parse(wasm.checkTreeConnectivityJson(JSON.stringify(request))) as TreeConnectivityResult;
     },
     async minionCatalog() {
       return JSON.parse(wasm.minionCatalogJson()) as MinionCatalog;
     },
     gemDescriptions: descriptions,
     async gemCatalog() {
-      const entries = JSON.parse(wasm.gemCatalogJson()) as GemCatalogEntry[];
-      const catalogs = await displayCatalogs();
-      if (!catalogs.length || !manifest!.files.includes('base/skill_gems.json')) return entries;
-      const gems = JSON.parse(await fetchVersionFile(manifest!.version, 'base/skill_gems.json')) as GemNameLink[];
-      const overrides = manifest!.files.includes('overlay/gem_effects.json')
-        ? (JSON.parse(await fetchVersionFile(manifest!.version, 'overlay/gem_effects.json')) as { gems: GemNameOverride[] }).gems : [];
-      return nativeGemNames(entries, gems, overrides, catalogs);
+      return JSON.parse(wasm.gemCatalogJson()) as GemCatalogEntry[];
     },
     async translateLines(lines, lang: Lang = 'zh-CN') {
       if (lang === 'en-US' || lines.length === 0) return [...lines];
       return (await backend.translateLinesDetailed(lines, lang)).map(line => line.text);
     },
-    async translateLinesDetailed(lines, lang: Lang = 'zh-CN') {
+    async translateLinesDetailed(lines, lang: Lang = 'zh-CN'): Promise<DisplayText[]> {
       if (lang === 'en-US' || lines.length === 0) return lines.map(text => ({ text, origin: null }));
-      // Mod lines render in the first locale of `lang`'s chain whose pack has templates;
-      // the localizer then writes them in `lang`'s script and names.
-      syncGameLocales();
-      const templates = lineTemplateLocale(lang);
-      const rendered: DisplayText[] = !templates ? lines.map(text => ({ text, origin: null }))
-        : wasm.translateLinesDetailed ? JSON.parse(wasm.translateLinesDetailed(templates, JSON.stringify(lines))) as DisplayText[]
-          : (JSON.parse(wasm.translateLines(templates, JSON.stringify(lines))) as string[]).map(text => ({ text, origin: null }));
-      const { localizer } = await display();
-      return localizer.localizeLinesDetailed(lines, rendered, lang);
+      await backend.init();
+      const raw = JSON.parse(wasm.localizeLinesDetailedJson(lang, JSON.stringify(lines))) as WasmLocalizedText[];
+      return applyLocalizedTexts(raw, lang);
     },
     async translateNames(requests, lang: Lang = 'zh-CN') {
       return (await backend.translateNamesDetailed(requests, lang)).map(name => name.text);
     },
-    async translateNamesDetailed(requests, lang: Lang = 'zh-CN') {
+    async translateNamesDetailed(requests, lang: Lang = 'zh-CN'): Promise<DisplayText[]> {
       if (lang === 'en-US' || requests.length === 0) return requests.map(request => ({ text: request.name, origin: null }));
-      const { names } = await display();
-      // Only names the locale's id-scoped catalog does not own take the text path.
-      const { pending, mergeDetailed } = names.split(requests, lang);
-      return mergeDetailed(pending.length ? await backend.translateLinesDetailed(pending, lang) : []);
+      await backend.init();
+      const raw = JSON.parse(wasm.localizeNamesDetailedJson(lang, encodeNameRequests(requests))) as WasmLocalizedText[];
+      return applyLocalizedTexts(raw, lang);
     },
     async gameLocales() {
       syncGameLocales();
@@ -432,8 +334,7 @@ export async function createWasmBackend(): Promise<PobrBackend> {
     async uniqueCatalog() { return JSON.parse(wasm.uniqueCatalogJson()) as UniqueEntry[]; },
     async uniqueItemDraft(selection) { return JSON.parse(wasm.uniqueItemDraftJson(JSON.stringify(selection))) as UniqueDraft; },
     async itemCraftingCatalog() {
-      const data = JSON.parse(wasm.itemCraftingCatalogJson()) as CraftingMetadata;
-      return nativeCraftBaseNames(data, await displayCatalogs());
+      return JSON.parse(wasm.itemCraftingCatalogJson()) as CraftingMetadata;
     },
     async normalizeItemDraft(text) {
       return (JSON.parse(wasm.normalizeItemDraftJson(text)) as { text: string }).text;
@@ -445,36 +346,20 @@ export async function createWasmBackend(): Promise<PobrBackend> {
       return out.text;
     },
     async loadConfigOptions() {
-      if (!manifest) {
-        manifest = JSON.parse(await fetchText('/data/manifest.json')) as DataManifest;
-      }
-      const text = await fetchVersionFile(manifest.version, 'overlay/config_options.json');
-      return (JSON.parse(text) as ConfigCatalogFile).options;
+      await backend.init();
+      return JSON.parse(wasm.configOptionsJson()) as ConfigOption[];
     },
     async loadEnemyPresets() {
-      if (!manifest) manifest = JSON.parse(await fetchText('/data/manifest.json')) as DataManifest;
-      const path = 'base/enemy_presets.json';
-      return manifest.files.includes(path)
-        ? JSON.parse(await fetchVersionFile(manifest.version, path)) as EnemyPresets : null;
+      await backend.init();
+      return JSON.parse(wasm.enemyPresetsJson()) as EnemyPresets | null;
     },
     async loadClassNames() {
-      if (!manifest) {
-        manifest = JSON.parse(await fetchText('/data/manifest.json')) as DataManifest;
-      }
-      const legacy = manifest.files.includes('i18n/zh-CN/classes.json')
-        ? JSON.parse(await fetchVersionFile(manifest.version, 'i18n/zh-CN/classes.json')) as ClassNames
-        : { classes: {}, ascendancies: {} };
-      const catalogs = await displayCatalogs();
-      if (!catalogs.length || !manifest.files.includes('base/passive_tree_meta.json')) return legacy;
-      const meta = JSON.parse(await fetchVersionFile(manifest.version, 'base/passive_tree_meta.json')) as PassiveTreeMeta;
-      return nativeClassNames(legacy, meta, catalogs);
+      await backend.init();
+      return JSON.parse(wasm.classNamesJson()) as ClassNames;
     },
     async loadTreeMeta() {
-      if (!manifest) {
-        manifest = JSON.parse(await fetchText('/data/manifest.json')) as DataManifest;
-      }
-      const text = await fetchVersionFile(manifest.version, 'base/passive_tree_meta.json');
-      return JSON.parse(text) as PassiveTreeMeta;
+      await backend.init();
+      return JSON.parse(wasm.passiveTreeMetaJson()) as PassiveTreeMeta;
     },
   };
   return backend;

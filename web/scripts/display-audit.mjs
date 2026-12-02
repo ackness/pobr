@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // What the Web would show for real builds, checked without a browser: the frontend's own engine
-// path (WASM exports + the display modules in web/src/lib) run over build codes, reporting
+// path (WASM exports + scriptFallback.mjs + UI locale tables) run over build codes, reporting
 // errors, raw ids in names, untranslated text and unsupported lines.
 //
 //   node web/scripts/display-audit.mjs [--release <tag> | --package <dir | .tar.gz> | --data-root <dir>]
@@ -17,12 +17,12 @@
 // <name>/code.txt, a build dir or code files. --strict exits 1 on errors or raw-id names.
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { registerHooks } from 'node:module';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { gunzipSync } from 'node:zlib';
 import { snapshotFiles } from './sync-data.mjs';
+import { applyLocalizedTexts, chineseScript, encodeNameRequests } from '../src/lib/scriptFallback.mjs';
 
 const repoRoot = fileURLToPath(new URL('../../', import.meta.url));
 const webDir = join(repoRoot, 'web');
@@ -49,23 +49,30 @@ const SAMPLES = Number(opt.samples);
 if (!Number.isInteger(SAMPLES) || SAMPLES < 0) { console.error(`--samples must be a whole number, got ${opt.samples}`); process.exit(2); }
 const LANGS = opt.langs.split(',');
 
-// ---- the Web's display modules, loaded as the browser bundle runs them ----
-// Web sources import without extensions ('./chinese'); resolve them like Vite does.
-registerHooks({
-  resolve(specifier, context, next) {
-    try { return next(specifier, context); } catch (error) {
-      if (!specifier.startsWith('.') || !context.parentURL?.endsWith('.ts')) throw error;
-      for (const suffix of ['.ts', '.tsx', '/index.ts']) {
-        try { return next(specifier + suffix, context); } catch {}
-      }
-      throw error;
-    }
-  },
-});
-const webLib = name => import(pathToFileURL(join(webDir, 'src/lib', `${name}.ts`)).href);
-const [{ NativeNameIndex, classDisplayName, nativeClassNames, nativeGemNames }, { nativeDisplayTexts }, { skillDisplayName },
-  { setGameLocales, lineTemplateLocale }, { GameTextLocalizer }, { isContinuation }] = await Promise.all(
-  ['nativeDisplayNames', 'nativeDisplayTexts', 'skillNames', 'gameLocales', 'localizedGameText', 'continuedLines'].map(webLib));
+// ---- UI locale tables and pure display formatters (matches web/src/lib) ----
+const SOURCE_LANG = 'en-US';
+const LOCALE_TABLES = Object.fromEntries(
+  ['en-US', 'zh-CN', 'zh-TW'].map(code => [
+    code,
+    JSON.parse(readFileSync(join(webDir, 'src/locales', `${code}.json`), 'utf8')),
+  ]),
+);
+const SYNTHETIC_SKILL_LABELS = {
+  ThornsPlayer: 'skill.synthetic.ThornsPlayer',
+  EnemyExplode: 'skill.synthetic.EnemyExplode',
+};
+function formatMessage(template, values) {
+  return template.replace(/\{(\w+)\}/g, (match, key) => (Object.hasOwn(values, key) ? String(values[key]) : match));
+}
+function uiText(lang, key, values) {
+  const table = LOCALE_TABLES[lang] ?? LOCALE_TABLES[SOURCE_LANG];
+  const template = table?.ui?.[key] ?? LOCALE_TABLES[SOURCE_LANG]?.ui?.[key];
+  if (template === undefined) return key;
+  return values ? formatMessage(template, values) : template;
+}
+function isContinuation(source, translated) {
+  return translated === '' && source.trim() !== '';
+}
 
 // ---- engine and data ----
 function extract(archive) {
@@ -125,27 +132,101 @@ function loadEngineSource() {
 const source = loadEngineSource();
 const engine = await import(pathToFileURL(join(source.dir, 'pobr_wasm.js')).href);
 engine.initSync({ module: readFileSync(join(source.dir, 'pobr_wasm_bg.wasm')) });
-// The display modules come from this checkout; they must speak the engine's JSON schema.
 const expectedSchema = Number(readFileSync(join(webDir, 'src/api/types.ts'), 'utf8')
   .match(/EXPECTED_SCHEMA_VERSION\s*=\s*(\d+)/)?.[1]);
 const engineSchema = typeof engine.schemaVersion === 'function' ? engine.schemaVersion() : undefined;
 if (engineSchema !== expectedSchema) {
   const message = `engine schema ${engineSchema ?? 'unknown'} != this checkout's web schema ${expectedSchema}`;
   if (source.local) throw new Error(`${message}: web/src/wasm/pkg is stale, rebuild it with \`mise run web build\``);
-  console.error(`warning: ${message}; names come from this checkout's web/src/lib, not that release's`);
+  console.error(`warning: ${message}`);
+}
+for (const exportName of ['localizeLinesDetailedJson', 'localizeNamesDetailedJson', 'classNamesJson', 'passiveTreeJson']) {
+  if (typeof engine[exportName] !== 'function') {
+    throw new Error(`engine lacks ${exportName} (schema ${engineSchema ?? 'unknown'}): rebuild WASM or audit with a schema >= 23 package`);
+  }
 }
 for (const [path, content] of Object.entries(source.files)) engine.stageDataFile(path, content);
 engine.initStagedData();
 if (!engine.isDataReady()) throw new Error('game data init failed');
-const file = rel => (rel in source.files ? JSON.parse(source.files[rel]) : undefined);
 const availableLocales = JSON.parse(engine.availableLocales());
-setGameLocales(availableLocales);
+const declaredLocales = new Map(availableLocales.map(locale => [locale.code, locale]));
 // English is built in. Other requested languages need both a loaded locale
 // and its native display catalog, not just English fallback with no raw IDs.
 const missingLanguages = source.dataRoot ? LANGS.filter(lang => lang !== 'en-US'
   && (!availableLocales.some(locale => locale.code === lang)
     || !Object.hasOwn(source.files, `i18n/${lang}/display_texts.json`))) : [];
 if (missingLanguages.length) console.error(`Missing candidate display languages: ${missingLanguages.join(', ')}`);
+
+function gameTextChain(lang) {
+  if (lang === SOURCE_LANG) return [];
+  const extra = (LOCALE_TABLES[lang]?.language?.gameTextFallback ?? []).filter(code => code !== lang && code !== SOURCE_LANG);
+  const seen = new Set();
+  const chain = [];
+  const pending = [...extra].reverse();
+  pending.push(lang);
+  while (pending.length) {
+    const code = pending.pop();
+    if (seen.has(code) || code === SOURCE_LANG) continue;
+    seen.add(code);
+    chain.push(code);
+    pending.push(...[...(declaredLocales.get(code)?.fallback ?? [])].reverse());
+  }
+  return chain;
+}
+function legacyGameLocale(lang) {
+  if (lang === 'zh-CN' || lang === 'zh-TW') return lang;
+  return gameTextChain(lang).find(code => code === 'zh-CN' || code === 'zh-TW');
+}
+function localizedName(lang, english, zhCN, zhTW) {
+  const names = { 'zh-CN': zhCN, 'zh-TW': zhTW };
+  for (const code of gameTextChain(lang)) {
+    const name = names[code]?.trim();
+    if (name) return code === lang ? name : chineseScript(name, lang);
+  }
+  return english;
+}
+function classDisplayName(names, english, lang, kind) {
+  if (lang === SOURCE_LANG) return english;
+  const groups = kind ? [kind] : ['ascendancies', 'classes'];
+  const locale = legacyGameLocale(lang);
+  for (const group of groups) {
+    const map = locale && names.locales?.[locale]?.[group];
+    if (map && Object.hasOwn(map, english)) return map[english] ?? english;
+  }
+  const legacy = groups.map(group => names[group]?.[english]).find(Boolean);
+  return localizedName(lang, english, legacy);
+}
+function prettySkillId(id) {
+  return id.replace(/Player(Two)?$/, '').replace(/^Support/, '').replace(/([a-z0-9])([A-Z])/g, '$1 $2');
+}
+function normalizeGemName(name) {
+  return name.replace(/\s*([IVX]+)$/, (match, tier, offset) => (offset > 0 ? ` ${tier}` : match));
+}
+function markUntranslated(name, original, lang) {
+  return lang !== SOURCE_LANG && name === original && /[A-Za-z]/.test(original)
+    ? uiText(lang, 'skills.untranslated', { name }) : name;
+}
+function gemDisplayName(entry, lang) {
+  const name = localizedName(lang, entry.name, entry.name_zh_cn, entry.name_zh_tw);
+  const cleaned = normalizeGemName(name.replace(/[:：]\s*\{0\}$/, '').trim());
+  return markUntranslated(cleaned, normalizeGemName(entry.name.replace(/[:：]\s*\{0\}$/, '').trim()), lang);
+}
+function skillDisplayName(id, lang, byId, originalName) {
+  const primary = byId.get(id);
+  if (primary) return gemDisplayName(primary, lang);
+  if (lang !== SOURCE_LANG) {
+    for (const gem of byId.values()) {
+      const index = gem.additional_skill_ids?.indexOf(id) ?? -1;
+      if (index < 0) continue;
+      const kind = uiText(lang, id.startsWith('Triggered') ? 'skills.triggeredEffect' : 'skills.additionalEffect');
+      const detail = gem.additional_skill_ids.length > 1 ? `${kind} ${index + 1}` : kind;
+      return uiText(lang, 'format.parenthetical', { label: gemDisplayName(gem, lang), detail });
+    }
+  }
+  if (Object.hasOwn(SYNTHETIC_SKILL_LABELS, id)) return uiText(lang, SYNTHETIC_SKILL_LABELS[id]);
+  const fallback = normalizeGemName(originalName || prettySkillId(id));
+  return byId.size ? markUntranslated(fallback, fallback, lang) : fallback;
+}
 
 /** Calls one export; a thrown error or an `{error:…}` JSON body both count as failures. */
 function call(name, ...args) {
@@ -159,53 +240,29 @@ function call(name, ...args) {
   } catch (error) { return { error: String(error?.message ?? error) }; }
 }
 
-// The gem catalog as wasmBackend.gemCatalog builds it.
-const catalogs = ['zh-CN', 'zh-TW'].flatMap(locale => {
-  const json = file(`i18n/${locale}/display_texts.json`);
-  return json ? [nativeDisplayTexts(json, source.version, locale)] : [];
-});
-const rawGems = JSON.parse(engine.gemCatalogJson());
-const gems = catalogs.length && file('base/skill_gems.json')
-  ? nativeGemNames(rawGems, file('base/skill_gems.json'), file('overlay/gem_effects.json')?.gems ?? [], catalogs)
-  : rawGems;
+// All catalog, passive-tree, and localization queries run directly through WASM, matching wasmBackend.ts.
+const gems = JSON.parse(engine.gemCatalogJson());
 const byId = new Map(gems.map(entry => [entry.skill_id, entry]));
+const classNames = JSON.parse(engine.classNamesJson());
+const tree = new Map(JSON.parse(engine.passiveTreeJson('')).map(node => [node.skill, node]));
 
-// The line localizer as wasmBackend.loadDisplayLocalizer + translateLines build it.
-const bases = file('base/base_items.json') ?? [];
-const cnBases = file('i18n/zh-CN/base_items.json') ?? {}, twBases = file('i18n/zh-TW/base_items.json') ?? {};
-const localizer = new GameTextLocalizer([
-  ...Object.entries(file('i18n/zh-CN/words.json') ?? {}).map(([name, name_zh_cn]) => ({ name, name_zh_cn })),
-  ...bases.map(base => ({ name: base.name, name_zh_cn: cnBases[base.id], name_zh_tw: twBases[base.id] })),
-  ...rawGems,
-], catalogs);
-// Each text with its origin: null for official text, 'agent' / 'human' for the translation
-// repository's own supplement. A package without translateLinesDetailed has only official text.
 function translate(lines, lang) {
-  const official = text => ({ text, origin: null });
-  if (lang === 'en-US' || !lines.length) return lines.map(official);
-  const templates = lineTemplateLocale(lang);
-  const rendered = !templates ? lines.map(official)
-    : engine.translateLinesDetailed ? JSON.parse(engine.translateLinesDetailed(templates, JSON.stringify(lines)))
-      : JSON.parse(engine.translateLines(templates, JSON.stringify(lines))).map(official);
-  return localizer.localizeLinesDetailed(lines, rendered, lang);
+  if (lang === SOURCE_LANG || !lines.length) return lines.map(text => ({ text, origin: null }));
+  const raw = JSON.parse(engine.localizeLinesDetailedJson(lang, JSON.stringify(lines)));
+  return applyLocalizedTexts(raw, lang);
 }
-// Names of known identity as wasmBackend.translateNames shows them: passive node names by
-// PassiveSkills id, classified base lines by base identity, the rest through translate().
-const nameIndex = new NativeNameIndex(catalogs, bases);
+function translateNames(requests, lang) {
+  if (lang === SOURCE_LANG || !requests.length) return requests.map(req => ({ text: req.name, origin: null }));
+  const raw = JSON.parse(engine.localizeNamesDetailedJson(lang, encodeNameRequests(requests)));
+  return applyLocalizedTexts(raw, lang);
+}
 function translateEntries(entries, lang) {
   const named = entries.filter(entry => entry.name).map(entry => entry.name);
-  const { pending, mergeDetailed } = nameIndex.split(named, lang);
-  const names = lang === 'en-US' ? named.map(name => ({ text: name.name, origin: null })) : mergeDetailed(translate(pending, lang));
+  const names = translateNames(named, lang);
   const texts = translate(entries.filter(entry => !entry.name).map(entry => entry.text), lang);
   let n = 0, t = 0;
-  return entries.map(entry => entry.name ? names[n++] : texts[t++]);
+  return entries.map(entry => (entry.name ? names[n++] : texts[t++]));
 }
-// Class labels as wasmBackend.loadClassNames + classDisplayName build them.
-const treeMeta = file('base/passive_tree_meta.json');
-const classNames = catalogs.length && treeMeta
-  ? nativeClassNames(file('i18n/zh-CN/classes.json') ?? { classes: {}, ascendancies: {} }, treeMeta, catalogs)
-  : file('i18n/zh-CN/classes.json') ?? { classes: {}, ascendancies: {} };
-const tree = new Map((file('base/passive_tree.json') ?? []).map(node => [node.skill, node]));
 
 // ---- checks ----
 const CJK = /[㐀-鿿]/;
@@ -298,8 +355,10 @@ function auditBuild(name, code) {
     if (why) add(`minion name is ${why}`, `${minion.minion_id} → "${minion.name}"`);
     if (!(minion.life > 0)) add('minion Life <= 0', `${minion.name} life=${minion.life}`);
     // Calcs shows the MonsterVarieties.Name record of the minion's variety, else minion.name.
-    const shown = LANGS.filter(lang => lang !== 'en-US').map(lang => [lang, nameIndex.resolveDetailed(
-      { kind: 'monster', id: minion.monster_variety_id, name: minion.name ?? '' }, lang) ?? { text: minion.name ?? '', origin: null }]);
+    const shown = LANGS.filter(lang => lang !== 'en-US').map(lang => [
+      lang,
+      translateNames([{ kind: 'monster', id: minion.monster_variety_id, name: minion.name ?? '' }], lang)[0],
+    ]);
     if (shown.some(([, name]) => untranslated(name.text))) {
       add('minion name shown in English', `${minion.minion_id} → "${minion.name}"`);
     }
@@ -325,10 +384,11 @@ function auditBuild(name, code) {
   const metrics = call('skillMetricsJson', JSON.stringify(request));
   if (metrics.error) add('skillMetrics error', metrics.error);
 
-  // Item and passive lines through translateLines + the localizer, batched as the Web sends them:
-  // one item's lines together (a line the display does not translate, or translates locally, is
-  // sent blank and separates its neighbours), one node's lines together. Adjacent lines of one
-  // multi-line description translate as one, never across items or nodes.
+  // Item and passive lines through WASM localizeLinesDetailedJson / localizeNamesDetailedJson,
+  // batched as the Web sends them: one item's lines together (a line the display does not
+  // translate, or translates locally, is sent blank and separates its neighbours), one node's
+  // lines together. Adjacent lines of one multi-line description translate as one, never across
+  // items or nodes.
   if (!opt['no-lines']) {
     const itemGroups = [];
     for (const item of [...(build.items?.equipped ?? []), ...(build.items?.flasks ?? []), ...(build.items?.limbs ?? []),

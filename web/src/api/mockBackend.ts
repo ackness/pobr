@@ -6,6 +6,7 @@
 
 import type { PobrBackend } from './backend';
 import type { CalculateBuildResponse, DisplayCatalogEntry } from './types';
+import { allocationAccess, buildPassiveGraph, connectedAllocation } from '../lib/passiveGraph';
 import {
   mockAttribution,
   mockBreakdownDescriptors,
@@ -97,6 +98,28 @@ export function createMockBackend(): PobrBackend {
     },
     async loadPassiveTree() {
       return mockTree;
+    },
+    async reconcileJewelAllocation(request) {
+      if (!request.before_grants.length) return { retained: [...request.remaining] };
+      const graph = buildPassiveGraph(mockTree);
+      const previous = connectedAllocation(graph, new Set(request.allocated), request.root, request.before_grants);
+      const reachable = connectedAllocation(graph, new Set(request.remaining), request.root, request.after_grants);
+      return { retained: request.remaining.filter(id => !previous.has(id) || reachable.has(id)) };
+    },
+    async checkTreeConnectivity(request) {
+      if (request.root === null || !mockTree.length) return { disconnected: false, free_nodes: [] };
+      const graph = buildPassiveGraph(mockTree);
+      const byId = new Map(mockTree.map(node => [node.skill, node]));
+      const free_nodes = [...allocationAccess(graph, new Set(request.allocated), request.root, request.grants).free];
+      const exclusive = new Set(request.exclusive_nodes?.flat() ?? []);
+      const shared = request.allocated.filter(id => !exclusive.has(id));
+      const sets = request.exclusive_nodes ? request.exclusive_nodes.map(ids => [...shared, ...ids]) : [request.allocated];
+      const disconnected = sets.some(ids => {
+        const main = new Set(ids.filter(id => !byId.get(id)?.ascendancy_id));
+        const connected = connectedAllocation(graph, main, request.root, request.grants);
+        return [...main].some(id => !connected.has(id));
+      });
+      return { disconnected, free_nodes };
     },
     async loadTreeMeta() {
       return mockTreeMeta;

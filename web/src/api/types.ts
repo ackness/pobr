@@ -16,7 +16,7 @@ export type {
  * JSON contract schema version paired with Rust `pobr_wasm::SCHEMA_VERSION`.
  * Bump both on breaking shape changes; verified during boot handshake (see `wasmBackend.ts`).
  */
-export const EXPECTED_SCHEMA_VERSION = 22;
+export const EXPECTED_SCHEMA_VERSION = 23;
 
 // ---------------------------------------------------------------------------
 // Error contract (returned on Err; parsed by `./error.ts::parseApiError`)

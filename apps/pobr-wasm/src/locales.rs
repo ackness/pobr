@@ -18,7 +18,7 @@ pub(crate) fn clear() {
     LOCALES.with_borrow_mut(|slot| *slot = None);
 }
 
-fn with_session<T>(query: impl FnOnce(&mut LocaleSession) -> T) -> Option<T> {
+pub(crate) fn with_session<T>(query: impl FnOnce(&mut LocaleSession) -> T) -> Option<T> {
     LOCALES.with_borrow_mut(|slot| {
         if slot.is_none() {
             *slot = Some(LocaleSession::new(game_data().ok()?, build_data().ok()?));

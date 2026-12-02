@@ -42,9 +42,8 @@ describe('runtime release transport', () => {
     try {
       const files = new Map<string, Uint8Array>();
       const loaded = await loadDataPack({ manifest: f.manifest, fetchBytes: f.fetchBytes, digest,
-        stage: (name, raw) => files.set(name, raw), keep: name => name === 'overlay/trade_catalog.json' });
+        stage: (name, raw) => files.set(name, raw) });
       expect(loaded.verified).toBe(true);
-      expect([...loaded.kept.keys()]).toEqual(['overlay/trade_catalog.json']);
       expect([...files.keys()].sort()).toEqual(f.manifest.files);
       expect(f.requests).toHaveLength(3);
       execFileSync('python3', ['-m', 'pipeline.runtime.runtime_pack', 'materialize', '--pack', join(f.out, 'runtime-pack.zip'),
@@ -59,7 +58,7 @@ describe('runtime release transport', () => {
       expect(recovered).toEqual(files.get('base/passive_trees/0_1.json'));
       // Repeat startup requests exactly the same immutable URLs; HTTP caching
       // belongs to the browser/host and is not simulated as a timing result.
-      await loadDataPack({ manifest: f.manifest, fetchBytes: f.fetchBytes, digest, stage: () => {}, keep: () => false });
+      await loadDataPack({ manifest: f.manifest, fetchBytes: f.fetchBytes, digest, stage: () => {} });
       expect(f.requests.slice(-3)).toEqual(f.requests.slice(0, 3));
     } finally { rmSync(f.root, { recursive: true, force: true }); }
   });
@@ -67,7 +66,7 @@ describe('runtime release transport', () => {
   it('rejects corrupt blocks, mixed targets, wrong inventories and missing digest support', async () => {
     const f = fixture();
     try {
-      const options = { manifest: f.manifest, fetchBytes: f.fetchBytes, digest, stage: () => {}, keep: () => false };
+      const options = { manifest: f.manifest, fetchBytes: f.fetchBytes, digest, stage: () => {} };
       await expect(loadDataPack({ ...options, digest: null })).rejects.toThrow('require SHA-256');
       const [url, raw] = [...f.payloads][0];
       f.payloads.set(url, bytes('{}'));
@@ -110,7 +109,8 @@ describe('runtime release transport', () => {
         '--out', join(root, 'cli'), '--expected-id', release.release_id], { cwd: repoRoot });
       const requests: string[] = [];
       let count = 0;
-      const loaded = await loadDataPack({ manifest: release, digest, keep: name => name === 'overlay/trade_catalog.json',
+      let tradeBytes: Uint8Array | undefined;
+      const loaded = await loadDataPack({ manifest: release, digest,
         fetchBytes: async url => {
           requests.push(url);
           return new Uint8Array(readFileSync(join(destination, url.replace(/^\/data\//, ''))));
@@ -118,13 +118,14 @@ describe('runtime release transport', () => {
         stage: (name, raw) => {
           const path = name.startsWith('overlay-common/') ? join(root, 'cli/data', name) : join(root, 'cli/data', release.version, name);
           expect(Buffer.compare(Buffer.from(raw), readFileSync(path))).toBe(0);
+          if (name === 'overlay/trade_catalog.json') tradeBytes = raw;
           count += 1;
         },
       });
       expect(loaded.verified).toBe(true);
       expect(requests).toHaveLength(3);
       expect(count).toBe(release.files.length);
-      const trade = JSON.parse(new TextDecoder().decode(loaded.kept.get('overlay/trade_catalog.json')));
+      const trade = JSON.parse(new TextDecoder().decode(tradeBytes));
       expect(trade.gems.length).toBeGreaterThan(0);
       expect(release.files.filter(name => name.startsWith('base/passive_trees/'))).toHaveLength(4);
       expect(release.locale).toBe('zh-CN');

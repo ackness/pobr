@@ -3,9 +3,9 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 
-test('display audit loads its TypeScript display modules through native Node before opening the package', () => {
+test('display audit loads its ESM display helpers directly in Node without TypeScript hooks before opening the package', () => {
   // This directory has no WASM package. Reaching its missing data file proves
-  // the real CLI's display imports passed Node's strip-only loader.
+  // the CLI boots cleanly in plain Node with only pure ESM + JSON imports.
   const packageDir = fileURLToPath(new URL('./', import.meta.url));
   const missingData = fileURLToPath(new URL('./pobr-data.json.gz', import.meta.url));
   const result = spawnSync(process.execPath, [

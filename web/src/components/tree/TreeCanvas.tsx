@@ -200,8 +200,34 @@ export function TreeCanvas({ focusNode, consumedLocation, ascendancyFocus, alloc
 
   const byId = useMemo(() => new Map(placed.map((n) => [n.skill, n])), [placed]);
 
-  const freeNodes = useMemo(() => allocationAccess(graph, allocated, startSkill, grants).free,
+  const localFreeNodes = useMemo(() => allocationAccess(graph, allocated, startSkill, grants).free,
     [graph, allocated, startSkill, grants]);
+  const localDisconnected = useMemo(() => hasDisconnectedTreeNodes(nodes ?? [], graph, startSkill, grants,
+    session.allocatedNodes, session.weaponSwap), [nodes, graph, startSkill, grants, session.allocatedNodes, session.weaponSwap]);
+  const connectivityKey = useMemo(() => JSON.stringify([
+    session.treeVersion ?? null, session.allocatedNodes, session.weaponSwap?.exclusive_nodes ?? null, startSkill, grants,
+  ]), [session.treeVersion, session.allocatedNodes, session.weaponSwap, startSkill, grants]);
+  const [connectivityState, setConnectivityState] = useState<{ key: string; disconnected: boolean; free: Set<number> } | null>(null);
+  useEffect(() => {
+    if (!nodes?.length || startSkill === null) return;
+    let cancelled = false;
+    const generation = canvasGeneration.current;
+    getBackend()
+      .then(backend => backend.checkTreeConnectivity?.({
+        tree_version: session.treeVersion,
+        allocated: session.allocatedNodes,
+        exclusive_nodes: session.weaponSwap?.exclusive_nodes ?? null,
+        root: startSkill,
+        grants,
+      }))
+      .then(res => {
+        if (!res || cancelled || generation !== canvasGeneration.current) return;
+        setConnectivityState({ key: connectivityKey, disconnected: res.disconnected, free: new Set(res.free_nodes) });
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [connectivityKey, nodes, session.treeVersion, session.allocatedNodes, session.weaponSwap, startSkill, grants, canvasGeneration]);
+  const freeNodes = connectivityState?.key === connectivityKey ? connectivityState.free : localFreeNodes;
   /** Search match set (case-insensitive substring over node names + mods after stripping `[a|b]` tags). */
   const searchHits = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -221,8 +247,7 @@ export function TreeCanvas({ focusNode, consumedLocation, ascendancyFocus, alloc
   const hoverPreview = useTreeEditPreview(editRequest, hover?.skill ?? null, allocationMode,
     hover && allocated.has(hover.skill) ? 'refund' : 'allocate');
   const importProblem = needsTreeConversion(importCheckReason) || needsTreeConversion(editError);
-  const disconnectedImport = useMemo(() => hasDisconnectedTreeNodes(nodes ?? [], graph, startSkill, grants,
-    session.allocatedNodes, session.weaponSwap), [nodes, graph, startSkill, grants, session.allocatedNodes, session.weaponSwap])
+  const disconnectedImport = (connectivityState?.key === connectivityKey ? connectivityState.disconnected : localDisconnected)
     || isDisconnectedTree(importCheckReason) || isDisconnectedTree(editError);
   useLayoutEffect(() => { setEditError(null); }, [session.stateVersion]);
   const selectedPath = selectedPreview?.result?.added ?? [];

@@ -38,9 +38,17 @@ mod support;
 mod typescript;
 mod uniques;
 mod usage;
+mod web_data;
 pub use support::support_groups_compatible_json;
 pub use uniques::{unique_catalog_json, unique_item_draft_json};
 pub use usage::line_usage_json;
+pub(crate) use web_data::clear_web_data_caches;
+pub use web_data::{
+    check_tree_connectivity_json, class_names_json, config_options_json, enemy_presets_json,
+    gem_descriptions_json, jewel_bases_json, localize_lines_detailed_json,
+    localize_names_detailed_json, localized_gem_catalog_json, localized_item_crafting_catalog_json,
+    passive_tree_json, passive_tree_meta_json, reconcile_jewel_allocation_json, trade_catalog_json,
+};
 
 pub use analysis::{AttributionRequest, attribution_json, node_power_json, optimize_variants_json};
 pub use augments::{item_augment_info_json, reforge_runes_json, rune_catalog_json};

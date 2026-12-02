@@ -38,18 +38,16 @@ describe('dataUrl', () => {
 });
 
 describe('loadDataPack', () => {
-  it('compares each file as it arrives, stages it, and keeps only what the page reads again', async () => {
+  it('compares each file as it arrives and stages it without retaining bytes', async () => {
     const { manifest, fetchBytes, requested, files } = pack({ 'base/a.json': '[1]', 'base/b.json': '[2]', 'i18n/c.json': '{}' });
     const staged: string[] = [];
     const progress: number[] = [];
     const loaded = await loadDataPack({
       manifest, fetchBytes, digest,
       stage: (rel, data) => { expect(data).toBe(files.get(rel)); staged.push(rel); },
-      keep: (rel) => rel === 'i18n/c.json',
       onProgress: (done, total) => { expect(total).toBe(manifest.files.length); progress.push(done); },
     });
     expect(loaded.verified).toBe(true);
-    expect([...loaded.kept.keys()]).toEqual(['i18n/c.json']);
     expect(staged.sort()).toEqual(manifest.files);
     expect(progress).toEqual([1, 2, 3, 4]);
     // The snapshot manifest is asked for first, and every file by its content.
@@ -60,35 +58,35 @@ describe('loadDataPack', () => {
   it('rejects a file that does not match its digest, with the engine\'s words', async () => {
     const { manifest, fetchBytes } = pack({ 'base/a.json': '[1]', 'base/b.json': '[2]' });
     const tampered = async (url: string) => (url.includes('base/b.json') ? bytes('[3]') : fetchBytes(url));
-    await expect(loadDataPack({ manifest, fetchBytes: tampered, digest, stage: () => {}, keep: () => false }))
+    await expect(loadDataPack({ manifest, fetchBytes: tampered, digest, stage: () => {} }))
       .rejects.toThrow('SHA-256 mismatch: base/b.json');
   });
 
   it('rejects a pack that lacks a file the manifest lists', async () => {
     const { manifest, fetchBytes } = pack({ 'base/a.json': '[1]', 'base/b.json': '[2]' });
     const missing = { ...manifest, files: manifest.files.filter((rel) => rel !== 'base/b.json') };
-    await expect(loadDataPack({ manifest: missing, fetchBytes, digest, stage: () => {}, keep: () => false }))
+    await expect(loadDataPack({ manifest: missing, fetchBytes, digest, stage: () => {} }))
       .rejects.toThrow('file not in memory data: base/b.json');
   });
 
   it('leaves the comparison to the engine where there is no digest to make it with', async () => {
     const { manifest, fetchBytes } = pack({ 'base/a.json': '[1]' });
     const staged: string[] = [];
-    const loaded = await loadDataPack({ manifest, fetchBytes, digest: null, stage: (rel) => staged.push(rel), keep: () => false });
+    const loaded = await loadDataPack({ manifest, fetchBytes, digest: null, stage: (rel) => staged.push(rel) });
     expect(loaded.verified).toBe(false);
     expect(staged.sort()).toEqual(manifest.files);
   });
 
   it('leaves it to the engine for an older schema, which lists no digests', async () => {
     const { manifest, fetchBytes } = pack({ 'base/a.json': '[1]' }, { schema_version: 2 });
-    const loaded = await loadDataPack({ manifest, fetchBytes, digest, stage: () => {}, keep: () => false });
+    const loaded = await loadDataPack({ manifest, fetchBytes, digest, stage: () => {} });
     expect(loaded.verified).toBe(false);
   });
 
   it('works from a manifest without digests, with plain URLs', async () => {
     const { manifest, fetchBytes, requested } = pack({ 'base/a.json': '[1]' });
     const plain: DataManifest = { version: manifest.version, files: manifest.files };
-    const loaded = await loadDataPack({ manifest: plain, fetchBytes, digest, stage: () => {}, keep: () => false });
+    const loaded = await loadDataPack({ manifest: plain, fetchBytes, digest, stage: () => {} });
     expect(loaded.verified).toBe(true);
     expect(requested.every((url) => url.startsWith('/data/1.2/'))).toBe(true);
   });
@@ -105,7 +103,7 @@ describe('loadDataPack', () => {
       inFlight -= 1;
       return fetchBytes(url);
     };
-    await loadDataPack({ manifest, fetchBytes: slow, digest, stage: () => {}, keep: () => false, concurrency: 3 });
+    await loadDataPack({ manifest, fetchBytes: slow, digest, stage: () => {}, concurrency: 3 });
     expect(peak).toBeLessThanOrEqual(3);
   });
 });

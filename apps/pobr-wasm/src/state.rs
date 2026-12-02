@@ -125,6 +125,7 @@ pub fn response_cache_hits() -> u64 {
 fn clear_data_caches() {
     crate::build_api::clear_snapshots();
     crate::build_api::clear_edit_session();
+    crate::build_api::clear_web_data_caches();
     crate::locales::clear();
     TIER_INDEX.with_borrow_mut(|slot| *slot = None);
     SPECIAL_AFFIX_POOLS.with_borrow_mut(|slot| *slot = None);

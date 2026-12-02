@@ -8,7 +8,7 @@ import { useCallback, useRef } from 'react';
 import type { AttributeChoice, BuildJson, CalculateBuildRequest, CalculateBuildResponse, JewelInput } from '../../api/types';
 import { getBackend } from '../../api/backend';
 import { formatApiError } from '../../api/error';
-import { reconcileJewelAllocation } from '../../lib/passiveGraph';
+import { classStartSkill, reconcileJewelAllocation } from '../../lib/passiveGraph';
 import { applyTreeAllocation, switchWeapons } from '../../lib/weaponSets';
 import { convertedTreeState, prepareTreePlan, toRequest } from './serialization';
 import type { SessionCore } from './core';
@@ -110,7 +110,8 @@ export function useTreeActions(core: SessionCore) {
       setPendingOperations(count => count + 1);
       setOperationError(null);
       getBackend().then(async backend => {
-        const nodes = await backend.loadPassiveTree(current.treeVersion);
+        const reconcile = backend.reconcileJewelAllocation?.bind(backend);
+        const nodes = reconcile ? null : await backend.loadPassiveTree(current.treeVersion);
         const active = current.weaponSwap?.active ?? 1;
         const sets: (1 | 2)[] = inactive ? [active, active === 1 ? 2 : 1] : [active];
         const removed = new Set<number>();
@@ -129,9 +130,30 @@ export function useTreeActions(core: SessionCore) {
         while (changed) {
           const count = removed.size;
           for (const { previous, candidate, before, after } of views) {
-            const kept = new Set(reconcileJewelAllocation(nodes, previous.allocatedNodes,
-              current.character.class_name, before.tree_effects, after.tree_effects,
-              candidate.allocatedNodes.filter(id => !removed.has(id))));
+            const remaining = candidate.allocatedNodes.filter(id => !removed.has(id));
+            let retained: number[];
+            if (reconcile) {
+              const beforeGrants = before.tree_effects?.allocation_grants ?? [];
+              const root = classStartSkill(before.tree_effects, current.character.class_name);
+              if (!beforeGrants.length || !after.tree_effects || root === null) {
+                retained = remaining;
+              } else {
+                const response = await reconcile({
+                  tree_version: current.treeVersion,
+                  allocated: previous.allocatedNodes,
+                  remaining,
+                  root,
+                  before_grants: beforeGrants,
+                  after_grants: after.tree_effects.allocation_grants,
+                });
+                if (jewelSeqRef.current !== seq || stateRef.current !== current) return;
+                retained = response.retained;
+              }
+            } else {
+              retained = reconcileJewelAllocation(nodes!, previous.allocatedNodes,
+                current.character.class_name, before.tree_effects, after.tree_effects, remaining);
+            }
+            const kept = new Set(retained);
             previous.allocatedNodes.forEach(id => { if (!kept.has(id)) removed.add(id); });
           }
           changed = removed.size !== count;

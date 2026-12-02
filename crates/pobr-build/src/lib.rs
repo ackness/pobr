@@ -58,6 +58,7 @@ pub mod snapshot;
 pub mod support;
 pub mod tree_convert;
 pub mod usage;
+pub mod web_data;
 pub mod wegame;
 pub mod xml_build;
 pub mod xml_merge;
