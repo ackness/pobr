@@ -35,7 +35,7 @@ use pobr_data::catalog::value_expr::{EffectTag, EffectTarget};
 use pobr_data::modifier::{ModFlags, ModType};
 use pobr_data::source::{ModifierSource, SourceId, SourceKind};
 
-use crate::modifier::{ActorRef, ModTag, ModValue, Modifier};
+use crate::model::modifier::{ActorRef, ModTag, ModValue, Modifier};
 use crate::rules::registry::{HandlerCtx, HandlerRegistry};
 use crate::rules::value_expr;
 

@@ -12,7 +12,7 @@
 
 use pobr_core::calc::env_finalize::merge_flasks_charms;
 use pobr_core::calc::{Actor, ActorBaseStats, Env, MinimalInput};
-use pobr_core::item::{ItemIngest, ingest_flask_charm_with_ctx};
+use pobr_core::ingest::item::{ItemIngest, ingest_flask_charm_with_ctx};
 
 /// Engine-side flask/charm ingest (signature matches the legacy `ingest_flask_charm`).
 fn ingest_flask_charm(slot_name: &str, item: &Item) -> ItemIngest {

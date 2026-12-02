@@ -1242,7 +1242,7 @@ fn read_snapshot_names_the_queries_and_what_they_counted() {
 
 #[test]
 fn read_snapshot_distinguishes_resistance_expansion_scopes() {
-    use pobr_core::modifier::ModExpansion;
+    use pobr_core::model::modifier::ModExpansion;
 
     let plain = Modifier::number("FireResistance", ModType::Base, 30.0);
     let mut expanded = plain.clone();

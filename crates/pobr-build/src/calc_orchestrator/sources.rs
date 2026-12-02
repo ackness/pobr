@@ -5,9 +5,9 @@
 //! completed CalculationSession returned by finish_sources.
 
 use pobr_core::calc::{BuffSpec, CalculationSession};
-use pobr_core::mod_parser::ParseError;
-use pobr_core::passive::AllocatedNode;
-use pobr_core::skill_source::GemModSource;
+use pobr_core::ingest::passive::AllocatedNode;
+use pobr_core::ingest::skill_source::GemModSource;
+use pobr_core::parse::mod_parser::ParseError;
 use pobr_core::{ItemModSection, Modifier};
 use pobr_data::item::{EquipmentSlot, Item, LimbSlot};
 use pobr_data::monster::EnemyTier;
@@ -128,7 +128,7 @@ impl SourceWriter {
             (ItemModSection::Enchant, &item.enchant_texts),
         ] {
             let source = holder.source(section);
-            for text in pobr_core::item::join_loreweave_rarity(texts) {
+            for text in pobr_core::ingest::item::join_loreweave_rarity(texts) {
                 self.note_line(&source, &text, LineFate::Parsed);
             }
         }
@@ -178,7 +178,7 @@ impl SourceWriter {
 
     pub fn add_flask_charm(&mut self, slot: &str, item: &Item) {
         if self.received.is_some() {
-            let source = pobr_core::item::flask_charm_source(slot);
+            let source = pobr_core::ingest::item::flask_charm_source(slot);
             for text in item
                 .implicit_texts
                 .iter()
@@ -194,7 +194,8 @@ impl SourceWriter {
     pub fn add_passive_nodes(&mut self, nodes: &[AllocatedNode]) -> Result<(), ParseError> {
         if self.received.is_some() {
             for node in nodes {
-                let source = pobr_core::passive::node_source(node.node_id.0, node.ascendancy);
+                let source =
+                    pobr_core::ingest::passive::node_source(node.node_id.0, node.ascendancy);
                 for text in &node.modifier_texts {
                     let fate = if node.native.is_some() {
                         LineFate::ReadBy("PoBR native passive stat rule (rules::passive_stats)")
@@ -210,7 +211,7 @@ impl SourceWriter {
 
     pub fn record_native_passive_diagnostic(
         &mut self,
-        issue: pobr_core::passive::NativePassiveDiagnostic,
+        issue: pobr_core::ingest::passive::NativePassiveDiagnostic,
     ) {
         self.session.record_native_passive_diagnostic(issue);
     }

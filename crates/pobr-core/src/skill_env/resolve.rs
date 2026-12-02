@@ -242,7 +242,7 @@ pub fn granted_passive_stats(texts: &[String], data: &dyn GrantedPassiveLookup) 
     };
     let mut granted: Vec<String> = Vec::new();
     for text in texts {
-        let outcome = crate::mod_parser::parse_mod_engine(text, rules);
+        let outcome = crate::parse::mod_parser::parse_mod_engine(text, rules);
         for m in outcome.mods {
             if m.name.as_str() == "GrantedPassive"
                 && let ModValue::Text(name) = &m.value

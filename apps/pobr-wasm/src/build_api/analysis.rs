@@ -11,7 +11,7 @@ use pobr_build::build::GemSkillRef;
 use pobr_build::{
     Build, BuildData, DataOrchestratorOptions, decode_pob_code, parse_build_with_allocated_nodes,
 };
-use pobr_core::item_text::parse_pob_xml_item;
+use pobr_core::ingest::item_text::parse_pob_xml_item;
 use pobr_data::passive_tree::NodeId;
 use serde::{Deserialize, Serialize};
 

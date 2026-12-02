@@ -5,7 +5,7 @@
 //! (I4 assertions split into three groups) / C3 (I1 hard invariant) / C4
 //! (pass_filter semantics).
 
-use pobr_core::attribution::{AttributionMode, AttributionRequest, attribute};
+use pobr_core::attribute::attribution::{AttributionMode, AttributionRequest, attribute};
 use pobr_core::{CombineMode, CritTag, HandTag, PassId, TraceGraph, TraceOperation};
 use pobr_data::prelude::*;
 
@@ -82,7 +82,7 @@ fn i4_linear_graph_direct_sums_to_output() {
     let request = AttributionRequest::new(DisplayStatId::from("TotalDPS"))
         .with_mode(AttributionMode::Direct)
         .with_sources([src("weapon1"), src("weapon2"), src("global")]);
-    let report = pobr_core::attribution::AttributionReport::direct(
+    let report = pobr_core::attribute::attribution::AttributionReport::direct(
         &request,
         combined_value,
         &trace,
@@ -306,13 +306,14 @@ fn pass_filter_restricts_direct_to_matching_pass_inputs() {
         .with_mode(AttributionMode::Direct)
         .with_sources([src("ring")]);
 
-    let all = pobr_core::attribution::AttributionReport::direct(&base, 20.0, &trace, combined);
+    let all =
+        pobr_core::attribute::attribution::AttributionReport::direct(&base, 20.0, &trace, combined);
     assert_eq!(
         all.entries[0].value, 20.0,
         "no filter: both passes accumulate"
     );
 
-    let mh_only = pobr_core::attribution::AttributionReport::direct(
+    let mh_only = pobr_core::attribute::attribution::AttributionReport::direct(
         &base.clone().with_pass_filter(MH_PASS),
         20.0,
         &trace,
@@ -323,7 +324,7 @@ fn pass_filter_restricts_direct_to_matching_pass_inputs() {
         "MH filter counts only the MH Input"
     );
 
-    let oh_only = pobr_core::attribution::AttributionReport::direct(
+    let oh_only = pobr_core::attribute::attribution::AttributionReport::direct(
         &base.clone().with_pass_filter(OH_PASS),
         20.0,
         &trace,
@@ -496,7 +497,7 @@ fn nested_crit_blend_inside_hand_combine_amortizes_through_both_layers() {
     let request = AttributionRequest::new(DisplayStatId::from("AverageDamage"))
         .with_mode(AttributionMode::Direct)
         .with_sources([src("weapon1"), src("weapon2")]);
-    let report = pobr_core::attribution::AttributionReport::direct(
+    let report = pobr_core::attribute::attribution::AttributionReport::direct(
         &request,
         combined_value,
         &trace,
@@ -511,7 +512,7 @@ fn nested_crit_blend_inside_hand_combine_amortizes_through_both_layers() {
     assert!((report.entries[0].value + report.entries[1].value - combined_value).abs() < 1e-12);
 
     // node_for_pass shape reserved for the offence side; here we just verify pass stamps can filter by subgraph.
-    let mh_scoped = pobr_core::attribution::AttributionReport::direct(
+    let mh_scoped = pobr_core::attribute::attribution::AttributionReport::direct(
         &request.clone().with_pass_filter(MH_PASS),
         combined_value,
         &trace,
@@ -521,7 +522,7 @@ fn nested_crit_blend_inside_hand_combine_amortizes_through_both_layers() {
     // MH's Inputs live in the Crit/NonCrit sub-passes; the Blended layer has no Input of its
     // own, so this is 0 (per-pass queries bucket by exact PassId).
     assert_eq!(mh_scoped.entries[0].value, 0.0);
-    let mh_crit_scoped = pobr_core::attribution::AttributionReport::direct(
+    let mh_crit_scoped = pobr_core::attribute::attribution::AttributionReport::direct(
         &request
             .clone()
             .with_pass_filter(PassId::new(HandTag::MainHand, CritTag::Crit)),

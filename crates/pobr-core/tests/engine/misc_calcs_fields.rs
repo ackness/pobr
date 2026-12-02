@@ -390,7 +390,7 @@ fn effective_loot_rarity_is_the_increase_and_more_factor() {
 fn loreweave_rarity_preserves_only_the_combined_source_in_both_modes() {
     use pobr_core::ModTag;
     use pobr_core::calc::MinimalInput;
-    use pobr_core::item::ingest_item_with_ctx;
+    use pobr_core::ingest::item::ingest_item_with_ctx;
 
     let rarity = "84% increased Rarity of Items found";
     let exclusion = "Your other Modifiers to Rarity of Items found do not apply";

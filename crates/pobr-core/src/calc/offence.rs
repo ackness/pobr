@@ -526,7 +526,7 @@ fn shared_fire_resistance(db: &ModDb, cfg: &CalcConfig, element: &str) -> Shared
             })
             .filter(|row| {
                 row.modifier.expanded_from
-                    != Some(crate::modifier::ModExpansion::AllElementalResistance)
+                    != Some(crate::model::modifier::ModExpansion::AllElementalResistance)
             })
             .filter_map(|row| row.value)
             .sum()

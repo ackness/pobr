@@ -1,6 +1,6 @@
 //! Parser and stat-map regressions against the active release.
-use pobr_core::mod_parser::{CompiledParserRules, ParseStatus, compiled, parse_mod_engine};
-use pobr_core::modifier::{ActorRef, ModExpansion, ModTag, ModValue};
+use pobr_core::model::modifier::{ActorRef, ModExpansion, ModTag, ModValue};
+use pobr_core::parse::mod_parser::{CompiledParserRules, ParseStatus, compiled, parse_mod_engine};
 use pobr_core::rules::stat_map_engine::{MappedItem, MappedOutcome, StatMapCatalog, map_stat};
 use pobr_data::catalog::parser_rules::ModParserRulesDoc;
 use pobr_data::modifier::ModType;
@@ -231,7 +231,7 @@ fn enemies_you_verb_stem_normalizes_to_past_participle_enemy_condition() {
 
 #[test]
 fn real_vendor_parent_condition_reads_the_parent_snapshot() {
-    use pobr_core::mod_parser::{CompiledParserRules, parse_mod_engine};
+    use pobr_core::parse::mod_parser::{CompiledParserRules, parse_mod_engine};
     use pobr_core::{CalcConfig, ModDb};
     use pobr_data::catalog::parser_rules::{ModParserRulesDoc, SpecialModsDef};
     let file = test_data_dir().join("generated/special_vendor.json");

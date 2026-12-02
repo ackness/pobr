@@ -41,7 +41,7 @@ use pobr_build::{
     calculate_with_data_report, parse_build_from_code,
 };
 use pobr_core::calc::{MinimalInput, OutputTable};
-use pobr_core::modifier::{ModTag, Modifier};
+use pobr_core::model::modifier::{ModTag, Modifier};
 use pobr_core::rules::stat_map_engine::{
     self, MappedItem, MappedOutcome, StatMapCatalog, translate_mod_name, translate_tag,
 };

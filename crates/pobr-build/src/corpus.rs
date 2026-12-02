@@ -13,7 +13,7 @@
 
 use std::collections::BTreeMap;
 
-use pobr_core::mod_parser::ParseStatus;
+use pobr_core::parse::mod_parser::ParseStatus;
 
 /// Template normalization: numbers → `#`, whitespace collapsed, lowercased, PoB2 bracket
 /// markers stripped (`[A|B]`→`B`). Lines with the same template but different values
@@ -118,9 +118,9 @@ pub enum EngineLineClass {
 /// silently-dropped tags.
 pub fn classify_line_engine(
     text: &str,
-    rules: &pobr_core::mod_parser::CompiledParserRules,
+    rules: &pobr_core::parse::mod_parser::CompiledParserRules,
 ) -> (EngineLineClass, u16) {
-    let (outcome, diag) = pobr_core::mod_parser::parse_mod_engine_diag(text, rules);
+    let (outcome, diag) = pobr_core::parse::mod_parser::parse_mod_engine_diag(text, rules);
     let class = match outcome.status {
         ParseStatus::Parsed if outcome.unparsed.is_none() => EngineLineClass::Parsed,
         ParseStatus::Parsed => EngineLineClass::Partial,
@@ -185,7 +185,7 @@ impl EngineCorpusReport {
 /// counts aggregated by normalized template.
 pub fn build_report_engine(
     lines: &[CorpusLine],
-    rules: &pobr_core::mod_parser::CompiledParserRules,
+    rules: &pobr_core::parse::mod_parser::CompiledParserRules,
 ) -> EngineCorpusReport {
     struct Agg {
         builds: std::collections::BTreeSet<String>,
@@ -283,7 +283,7 @@ mod tests {
 
     #[test]
     fn classify_line_engine_distinguishes_classes() {
-        let rules = pobr_core::mod_parser::synthetic_compiled_rules();
+        let rules = pobr_core::parse::mod_parser::synthetic_compiled_rules();
         // Parsed: standard form.
         assert_eq!(
             classify_line_engine("20% increased Fire Damage", &rules).0,
@@ -298,7 +298,7 @@ mod tests {
 
     #[test]
     fn report_sorts_gaps_by_frequency() {
-        let rules = pobr_core::mod_parser::synthetic_compiled_rules();
+        let rules = pobr_core::parse::mod_parser::synthetic_compiled_rules();
         let lines = vec![
             CorpusLine {
                 text: "frobnicate the widget 5 times".into(),
@@ -338,7 +338,7 @@ mod tests {
 
     #[test]
     fn empty_corpus_is_zero_rate() {
-        let rules = pobr_core::mod_parser::synthetic_compiled_rules();
+        let rules = pobr_core::parse::mod_parser::synthetic_compiled_rules();
         let report = build_report_engine(&[], &rules);
         assert_eq!(report.total_lines, 0);
         assert_eq!(report.gap_rate(), 0.0);

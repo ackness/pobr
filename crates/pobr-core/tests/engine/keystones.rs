@@ -7,7 +7,7 @@ fn parsed(text: &str) -> Vec<Modifier> {
     let parsed = crate::support::parse_mod(text).unwrap();
     assert_eq!(
         parsed.status,
-        pobr_core::mod_parser::ParseStatus::Parsed,
+        pobr_core::parse::mod_parser::ParseStatus::Parsed,
         "{text}: {parsed:?}"
     );
     parsed.mods

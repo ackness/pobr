@@ -158,8 +158,8 @@ fn catalog_free_raw_totals_replace_the_fallback_once() {
 
 #[test]
 fn item_additions_keep_the_native_total_or_the_default_base() {
-    static RULES: LazyLock<Arc<pobr_core::mod_parser::CompiledParserRules>> =
-        LazyLock::new(|| Arc::new(pobr_core::mod_parser::test_compiled_rules()));
+    static RULES: LazyLock<Arc<pobr_core::parse::mod_parser::CompiledParserRules>> =
+        LazyLock::new(|| Arc::new(pobr_core::parse::mod_parser::test_compiled_rules()));
     let item = Item {
         base: ItemBaseId::from("Ring"),
         rarity: ItemRarity::Rare,

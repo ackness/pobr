@@ -10,7 +10,7 @@ use pobr_data::source::{ModifierSource, SourceId, SourceKind};
 
 use crate::Modifier;
 use crate::calc::{BuffKind, BuffSpec, WarcrySpec};
-use crate::modifier::mark_resistance_expansions;
+use crate::model::modifier::mark_resistance_expansions;
 use crate::rules::skill_stats::{self, BuffSkill};
 use crate::rules::stat_map_engine;
 use crate::skill_env::buff_stat_map::map_aura_buff_stat;

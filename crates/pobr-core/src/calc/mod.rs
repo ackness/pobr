@@ -38,6 +38,7 @@ pub mod mageblood;
 pub mod minion;
 pub mod offence;
 pub mod output;
+pub mod pass_vars;
 pub mod perform;
 pub mod periodic;
 mod player_debuffs;
@@ -119,6 +120,7 @@ pub use offence::{
     calculate_minimal_traced_vs_enemy, calculate_minimal_vs_enemy,
 };
 pub use output::{HandOutput, MinionOutput, OutputTable, StoredDamageRange};
+pub use pass_vars::{PassCondition, PassMultiplier};
 pub use perform::perform;
 pub use pool_damage::{
     AllyLayer, POB2_DAMAGE_ORDER, PoolCtx, PoolState, PoolsAfter, TypedDamage,

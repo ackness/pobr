@@ -18,7 +18,7 @@
 use std::sync::{Arc, LazyLock};
 
 use pobr_core::CampaignProgress;
-use pobr_core::modifier::{ModTag, ModValue, Modifier};
+use pobr_core::model::modifier::{ModTag, ModValue, Modifier};
 use pobr_core::rules::config_interpreter::{ConfigInputValue, ConfigOutcome};
 use pobr_core::rules::{Handler, HandlerOutcome, HandlerRegistry};
 use pobr_data::modifier::ModType;

@@ -4,16 +4,16 @@
 //! implicit / explicit / enchant sections), and verifies that feeding the result into
 //! `ingest_item` yields modifiers with the correct [`SourceKind`].
 
-use pobr_core::item::{ItemIngest, ingest_item_with_ctx};
+use pobr_core::ingest::item::{ItemIngest, ingest_item_with_ctx};
 
 /// Engine-facing ingest (signature matches the historical `ingest_item`, wired to the real rules).
 fn ingest_item(
     slot: EquipmentSlot,
     item: &Item,
-) -> Result<ItemIngest, pobr_core::mod_parser::ParseError> {
+) -> Result<ItemIngest, pobr_core::parse::mod_parser::ParseError> {
     ingest_item_with_ctx(slot, item, crate::support::ctx())
 }
-use pobr_core::item_text::{
+use pobr_core::ingest::item_text::{
     ItemTextError, parse_item_text, parse_pob_xml_item, strip_pob_annotations,
 };
 use pobr_data::prelude::*;
@@ -200,8 +200,11 @@ fn xml_entry_accepts_clipboard_utility_items_without_structural_modifiers() {
         assert_eq!(item.base.to_string(), base);
         assert_eq!(item.quality, 20);
         assert_eq!(item.modifier_texts, ["Also grants 102 Guard"]);
-        let ingest =
-            pobr_core::item::ingest_flask_charm_with_ctx("Charm 1", &item, crate::support::ctx());
+        let ingest = pobr_core::ingest::item::ingest_flask_charm_with_ctx(
+            "Charm 1",
+            &item,
+            crate::support::ctx(),
+        );
         // Guard is recognized through an exporter-absent game rule.
         assert!(ingest.unsupported.is_empty());
         let old_editor = parse_pob_xml_item(&format!(

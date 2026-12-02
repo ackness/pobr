@@ -20,7 +20,7 @@
 
 use pobr_data::modifier::ModType;
 
-use crate::modifier::Modifier;
+use crate::model::modifier::Modifier;
 use crate::rules::registry::{DuplicateHandlerError, HandlerCtx, HandlerOutcome, HandlerRegistry};
 
 /// The handler's stable id.

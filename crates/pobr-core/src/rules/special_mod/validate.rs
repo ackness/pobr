@@ -351,7 +351,7 @@ mod tests {
 
     #[test]
     fn rejects_invalid_scope_operations_and_captures_recursively() {
-        let skill_type_table = crate::mod_parser::synthetic_skill_type_table();
+        let skill_type_table = crate::parse::mod_parser::synthetic_skill_type_table();
         for (change, field) in [
             (json!({"flags":["Speel"]}), "flags"),
             (json!({"keyword_flags":["Arorw"]}), "keyword_flags"),
@@ -489,7 +489,7 @@ mod tests {
     #[test]
     fn conditional_operator_chain_reaches_calculation_and_preserves_source() {
         use crate::calc::{CalculationSession, MinimalInput};
-        use crate::mod_parser::{CompiledParserRules, parse_mod_engine};
+        use crate::parse::mod_parser::{CompiledParserRules, parse_mod_engine};
         use pobr_data::catalog::parser_rules::ModParserRulesDoc;
         let definition = rule(
             json!({"name":"MaximumLife","type":"BASE","value":{"ref":"$1","ops":[{"base":5},{"mult":2},{"clamp":{"min":0,"max":30}},{"base":10}]},"tags":[{"type":"Condition","var":"RuleActive"}]}),

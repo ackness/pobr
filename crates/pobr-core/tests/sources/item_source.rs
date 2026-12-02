@@ -1,12 +1,12 @@
 use pobr_core::calc::MinimalInput;
-use pobr_core::item::{ItemIngest, ingest_item_with_ctx};
+use pobr_core::ingest::item::{ItemIngest, ingest_item_with_ctx};
 
 /// Engine-backed ingest (keeps the historical `ingest_item` signature, wires in the
 /// real rules).
 fn ingest_item(
     slot: EquipmentSlot,
     item: &Item,
-) -> Result<ItemIngest, pobr_core::mod_parser::ParseError> {
+) -> Result<ItemIngest, pobr_core::parse::mod_parser::ParseError> {
     ingest_item_with_ctx(slot, item, crate::support::ctx())
 }
 use pobr_core::{CalcConfig, ModDb, ModTag};
@@ -372,7 +372,7 @@ fn catalyst_scaling_is_deferred_no_field_in_model() {
 
 // flask / charm payload wiring
 
-use pobr_core::item::{
+use pobr_core::ingest::item::{
     CHARM_BUFF_LIST_NAME, FLASK_BUFF_LIST_NAME, LOCAL_UTILITY_EFFECT_NAME, UtilityItemKind,
     classify_utility_item, ingest_flask_charm_with_ctx,
 };

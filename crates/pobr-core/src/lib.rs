@@ -45,20 +45,7 @@ pub mod skill_env;
 
 pub mod display_catalog;
 
-// Backward-compat aliases: keep the pre-reorg `pobr_core::<module>::` /
-// `crate::<module>::` paths resolving. Downstream crates / integration tests /
-// benches heavily reference the old flat module paths (modifier::, mod_db::,
-// mod_parser::, etc.); these root re-exports let them keep working unchanged
-// while the new layered paths (model::modifier::, etc.) also stay reachable.
-// `calc` / `rules` were never moved — they're already at the root, so no alias
-// is needed for them.
-pub use aggregate::mod_db;
-pub use attribute::{attribution, trace};
-pub use ingest::{campaign, character, item, item_text, passive, skill_source};
-pub use model::{config, modifier};
-pub use parse::{apply_range, mod_cache, mod_parser};
-
-// Public API re-exports (names match the pre-reorg layout; paths point into the new layers)
+// Public API re-exports (types and entry points from the layered modules)
 pub use aggregate::mod_db::{
     HighPrecisionRules, ModContribution, ModDb, ModEvaluation, ModList, ReadSnapshot,
 };

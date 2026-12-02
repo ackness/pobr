@@ -17,7 +17,7 @@ use pobr_build::{
     import_build_with_allocated_nodes, radius_jewel_from_text,
 };
 use pobr_core::calc::{CompletedCalculationSession, MinimalInput};
-use pobr_core::item_text::{ItemTextError, parse_pob_xml_item};
+use pobr_core::ingest::item_text::{ItemTextError, parse_pob_xml_item};
 use pobr_core::rules::config_interpreter::ConfigInputValue;
 use pobr_data::build_config::CustomModifierBlock;
 use pobr_data::display_stat::{DisplayStatCategory, DisplayStatId, DisplayStatValue};

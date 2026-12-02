@@ -36,7 +36,7 @@ use quick_xml::events::{BytesRef, BytesStart, Event};
 
 use crate::build_config::BuildConfig;
 use pobr_core::CampaignProgress;
-use pobr_core::item_text::parse_pob_xml_item;
+use pobr_core::ingest::item_text::parse_pob_xml_item;
 use pobr_core::rules::config_interpreter::{ConfigInputValue, RawConfigInputs};
 use pobr_data::build_config::CustomModifierBlock;
 use pobr_data::item::{EquipmentSlot, Item, LimbSlot};

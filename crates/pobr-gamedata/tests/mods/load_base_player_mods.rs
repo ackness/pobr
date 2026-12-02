@@ -21,8 +21,8 @@
 
 use pobr_core::CharacterBase;
 use pobr_core::calc::survivability::{DEFAULT_CHARGE_DURATION_SECONDS, DEFAULT_MAX_CHARGES};
-use pobr_core::campaign::CampaignProgress;
-use pobr_core::modifier::ModValue;
+use pobr_core::ingest::campaign::CampaignProgress;
+use pobr_core::model::modifier::ModValue;
 use pobr_data::catalog::base_player_mods::{BasePlayerModDef, BasePlayerModTag};
 use pobr_data::catalog::character_constants::CharacterConstantsDef;
 use pobr_data::constants::PLAYER_BASE_CRIT_DAMAGE_BONUS;

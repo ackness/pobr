@@ -351,7 +351,7 @@ pub trait GemDefLookup {
 pub trait ParserRulesLookup {
     /// Returns the compiled parser rules, or `None` when the domain is missing
     /// (an old data pack — every line parses to whole-line Unsupported).
-    fn parser_rules(&self) -> Option<&crate::mod_parser::CompiledParserRules>;
+    fn parser_rules(&self) -> Option<&crate::parse::mod_parser::CompiledParserRules>;
 }
 
 /// Stat-map catalog lookup (the `stat_map_catalog` domain).

@@ -39,7 +39,7 @@ use pobr_item::local::{
 
 pub use pobr_item::calculation::join_loreweave_rarity;
 
-use crate::mod_parser::{ParseCtx, ParseError};
+use crate::parse::mod_parser::{ParseCtx, ParseError};
 use crate::{ModTag, Modifier};
 
 /// An item modifier's section, which determines the attributed [`SourceKind`] and `SourceId` suffix.

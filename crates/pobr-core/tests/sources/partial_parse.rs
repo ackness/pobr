@@ -19,15 +19,15 @@
 
 use pobr_core::Modifier;
 use pobr_core::calc::MinimalInput;
-use pobr_core::item::{
+use pobr_core::ingest::item::{
     FLASK_BUFF_LIST_NAME, ItemIngest, ingest_flask_charm_with_ctx, ingest_item_with_ctx,
 };
-use pobr_core::mod_parser::ParseStatus;
-use pobr_core::passive::{AllocatedNode, ingest_passive_nodes_with_ctx};
-use pobr_core::skill_source::{
+use pobr_core::ingest::passive::{AllocatedNode, ingest_passive_nodes_with_ctx};
+use pobr_core::ingest::skill_source::{
     ActiveSkillSpec, GemModSource, SupportGemSpec, ingest_active_gem_with_ctx, ingest_gem_with_ctx,
     ingest_support_gem_with_ctx,
 };
+use pobr_core::parse::mod_parser::ParseStatus;
 use pobr_data::prelude::*;
 use std::collections::HashSet;
 

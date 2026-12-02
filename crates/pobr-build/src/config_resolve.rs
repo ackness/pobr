@@ -33,7 +33,7 @@
 
 use std::collections::HashMap;
 
-use pobr_core::modifier::Modifier;
+use pobr_core::model::modifier::Modifier;
 use pobr_core::rules::config_interpreter::{ConfigInputValue, ConfigOutcome, interpret};
 use pobr_data::modifier::ModType;
 use pobr_gamedata::ruleset::ConfigCatalog;

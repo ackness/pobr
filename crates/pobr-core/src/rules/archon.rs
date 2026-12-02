@@ -75,7 +75,7 @@ pub fn expand(db: &ModDb, cfg: &CalcConfig, combat: bool) -> Vec<Modifier> {
                 expanded.value = ModValue::Number(value * effect);
                 if input == "ArchonElementalResistance" {
                     expanded.expanded_from =
-                        Some(crate::modifier::ModExpansion::AllElementalResistance);
+                        Some(crate::model::modifier::ModExpansion::AllElementalResistance);
                 }
                 expanded.tags.clear();
                 mods.push(expanded);

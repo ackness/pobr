@@ -56,9 +56,9 @@ AdditionalRingSlot、GemlingQuality 由构筑预处理读天赋原文，分别�
 ### 条件未设置不一定是缺陷
 
 计算会在条件成立时才写入某些值，其他 BD 没有这些条件是正常现象。
-`calc/session.rs::CONDITIONS_SET_BY_A_PASS` 登记计算阶段条件，如主副手、怒气、战斗、暴击分支、
+`calc/pass_vars.rs` 中的强类型枚举 `PassCondition` / `PassMultiplier` 登记计算阶段条件与倍率，如主副手、怒气、战斗、暴击分支、
 敌人冰缓／感电、诅咒／标记、Elusive、Surrounded、武器组、内建 buff、AffectedBy*、Using*Flask／Using*Charm。
-`diagnosis.rs::SET_BY_THE_ORCHESTRATION` 登记由构筑决定的条件，如武器类型、盾、主技能、首领、
+`diagnosis.rs::OrchestrationCondition` 登记由构筑决定的条件，如武器类型、盾、主技能、首领、
 同伴、普通胸甲、辅助颜色。新增条件须登记，避免其他构筑误报。
 
 其余条件有配置入口时显示 `config: off`，由用户决定。没有任何来源时才是缺输入线索。

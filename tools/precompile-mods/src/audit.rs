@@ -4,9 +4,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use pobr_core::apply_range::apply_range;
-use pobr_core::item_text::{parse_pob_xml_item, strip_pob_annotations};
-use pobr_core::mod_parser::{ParseStatus, parse_mod_engine_diag};
+use pobr_core::ingest::item_text::{parse_pob_xml_item, strip_pob_annotations};
+use pobr_core::parse::apply_range::apply_range;
+use pobr_core::parse::mod_parser::{ParseStatus, parse_mod_engine_diag};
 use pobr_core::skill_env::parse_gem_property_bonus;
 use pobr_data::text::strip_display_markup;
 use serde::{Deserialize, Serialize};
@@ -347,10 +347,11 @@ fn vendor_results(path: &Path) -> Result<BTreeMap<String, Status>, String> {
 fn parse_entry(
     text: &str,
     sources: BTreeSet<String>,
-    rules: &pobr_core::mod_parser::CompiledParserRules,
+    rules: &pobr_core::parse::mod_parser::CompiledParserRules,
     vendor_status: Option<Status>,
 ) -> Entry {
-    let radius_grant = pobr_core::passive::parse_grant_line(text).map(|(_, payload)| payload);
+    let radius_grant =
+        pobr_core::ingest::passive::parse_grant_line(text).map(|(_, payload)| payload);
     let parsed_text = radius_grant.as_deref().unwrap_or(text);
     let (outcome, diag) = parse_mod_engine_diag(parsed_text, rules);
     let text_channel = if parse_gem_property_bonus(parsed_text).is_some() {
@@ -390,7 +391,7 @@ fn parse_entry(
         Status::Parsed
     };
     let matching_special_rules =
-        pobr_core::mod_parser::engine::matching_special_entry_ids(parsed_text, rules)
+        pobr_core::parse::mod_parser::engine::matching_special_entry_ids(parsed_text, rules)
             .into_iter()
             .map(str::to_owned)
             .collect();

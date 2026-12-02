@@ -478,7 +478,7 @@ mod weapon_condition_tests {
 
         let doc = game.mod_parser_rules().unwrap().unwrap();
         data.parser_rules = Some(Arc::new(
-            pobr_core::mod_parser::CompiledParserRules::compile_for_tables(
+            pobr_core::parse::mod_parser::CompiledParserRules::compile_for_tables(
                 &doc,
                 &[],
                 &data.constants.weapon_types,

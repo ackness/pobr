@@ -27,7 +27,7 @@ fn calculate(extra: &[&str]) -> OutputTable {
         let parsed = crate::support::parse_mod(text).unwrap();
         assert_eq!(
             parsed.status,
-            pobr_core::mod_parser::ParseStatus::Parsed,
+            pobr_core::parse::mod_parser::ParseStatus::Parsed,
             "{text}: {parsed:?}"
         );
         env.player.mod_db.add_list(parsed.mods);
@@ -128,7 +128,10 @@ fn skill_speed_fanout_has_real_consumers_without_double_counting() {
 fn outgoing_slow_mods() -> Vec<Modifier> {
     let parsed =
         crate::support::parse_mod("Debuffs you inflict have 20% increased Slow Magnitude").unwrap();
-    assert_eq!(parsed.status, pobr_core::mod_parser::ParseStatus::Parsed);
+    assert_eq!(
+        parsed.status,
+        pobr_core::parse::mod_parser::ParseStatus::Parsed
+    );
     assert_eq!(parsed.mods.len(), 1);
     let rule = parsed.mods[0].exporter_rule.as_ref().unwrap();
     assert_eq!(rule.game_source, "base_debuff_slow_magnitude_+%");

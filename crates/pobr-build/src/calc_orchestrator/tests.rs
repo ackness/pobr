@@ -8,7 +8,7 @@ use crate::build::{Build, CharacterIdentity, RadiusJewel, SocketGroup};
 use crate::build_data::{BuildData, ClassBaseAttributes, ResolvedSkillLevel};
 use pobr_core::CampaignProgress;
 use pobr_core::calc::{CalculationSession, MinimalInput};
-use pobr_core::mod_parser::ParseCtx;
+use pobr_core::parse::mod_parser::ParseCtx;
 use pobr_core::skill_env::unarmed_contribution;
 use pobr_data::item::{EquipmentSlot, Item, ItemBaseId, ItemRarity, RolledDefence};
 use pobr_data::modifier::ModFlags;
@@ -18,11 +18,13 @@ use std::collections::HashMap;
 
 #[cfg(test)]
 /// Shared engine rules for tests (synthetic data, reused across the whole test binary).
-pub(crate) fn test_parser_rules() -> std::sync::Arc<pobr_core::mod_parser::CompiledParserRules> {
-    static RULES: std::sync::LazyLock<std::sync::Arc<pobr_core::mod_parser::CompiledParserRules>> =
-        std::sync::LazyLock::new(|| {
-            std::sync::Arc::new(pobr_core::mod_parser::synthetic_compiled_rules())
-        });
+pub(crate) fn test_parser_rules()
+-> std::sync::Arc<pobr_core::parse::mod_parser::CompiledParserRules> {
+    static RULES: std::sync::LazyLock<
+        std::sync::Arc<pobr_core::parse::mod_parser::CompiledParserRules>,
+    > = std::sync::LazyLock::new(|| {
+        std::sync::Arc::new(pobr_core::parse::mod_parser::synthetic_compiled_rules())
+    });
     RULES.clone()
 }
 
@@ -124,7 +126,7 @@ mod ring3_tests {
 /// Engine parse context for tests (synthetic rules, compiled once and shared across the process).
 fn test_ctx() -> ParseCtx<'static> {
     use std::sync::LazyLock;
-    static RULES: LazyLock<std::sync::Arc<pobr_core::mod_parser::CompiledParserRules>> =
+    static RULES: LazyLock<std::sync::Arc<pobr_core::parse::mod_parser::CompiledParserRules>> =
         LazyLock::new(test_parser_rules);
     ParseCtx::with_engine(&RULES)
 }
@@ -186,9 +188,9 @@ fn life_item(amount: &str) -> Item {
 /// Use nonzero, synthetic per-level scales without loading unrelated game domains.
 fn data_with_monster_scaling() -> BuildData {
     let mut data = BuildData::empty();
-    data.skill_type_table = pobr_core::mod_parser::synthetic_skill_type_table();
+    data.skill_type_table = pobr_core::parse::mod_parser::synthetic_skill_type_table();
     std::sync::Arc::make_mut(&mut data.constants).monster_scaling =
-        pobr_core::mod_parser::synthetic_monster_scaling();
+        pobr_core::parse::mod_parser::synthetic_monster_scaling();
     data
 }
 

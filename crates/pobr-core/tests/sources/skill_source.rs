@@ -1,5 +1,5 @@
 use pobr_core::calc::MinimalInput;
-use pobr_core::skill_source::{
+use pobr_core::ingest::skill_source::{
     ActiveSkillJudgeInput, ActiveSkillSpec, GemIngest, GemModSource, SkillGatingError,
     SupportGemSpec, SupportIngestError, SupportJudgeInput, can_support, ingest_active_gem_with_ctx,
     ingest_gem_leveled, ingest_gem_with_ctx, ingest_support_gem_with_ctx, judge_support,
@@ -7,12 +7,12 @@ use pobr_core::skill_source::{
 use std::collections::HashSet;
 
 /// Engine-backed ingest (signature matches the historical ctx-less entry points, but wired to the real rules).
-fn ingest_gem(gem: &GemModSource) -> Result<GemIngest, pobr_core::mod_parser::ParseError> {
+fn ingest_gem(gem: &GemModSource) -> Result<GemIngest, pobr_core::parse::mod_parser::ParseError> {
     ingest_gem_with_ctx(gem, crate::support::ctx())
 }
 fn ingest_active_gem(
     spec: &ActiveSkillSpec,
-) -> Result<GemIngest, pobr_core::mod_parser::ParseError> {
+) -> Result<GemIngest, pobr_core::parse::mod_parser::ParseError> {
     ingest_active_gem_with_ctx(spec, crate::support::ctx())
 }
 fn ingest_support_gem(

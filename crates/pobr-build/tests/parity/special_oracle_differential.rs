@@ -23,7 +23,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::process::Command;
 
-use pobr_core::mod_parser::{parse_mod_engine, test_compiled_rules};
+use pobr_core::parse::mod_parser::{parse_mod_engine, test_compiled_rules};
 use pobr_data::catalog::parser_rules::{SpecialModsDef, SpecialTemplateDef};
 
 fn repo_root() -> PathBuf {

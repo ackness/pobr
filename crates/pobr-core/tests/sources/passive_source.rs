@@ -1,10 +1,10 @@
 use pobr_core::calc::MinimalInput;
-use pobr_core::passive::{AllocatedNode, PassiveIngest, ingest_passive_nodes_with_ctx};
+use pobr_core::ingest::passive::{AllocatedNode, PassiveIngest, ingest_passive_nodes_with_ctx};
 
 /// Engine-facing passive ingest (signature matches the historical `ingest_passive_nodes`).
 fn ingest_passive_nodes(
     nodes: &[AllocatedNode],
-) -> Result<PassiveIngest, pobr_core::mod_parser::ParseError> {
+) -> Result<PassiveIngest, pobr_core::parse::mod_parser::ParseError> {
     ingest_passive_nodes_with_ctx(nodes, crate::support::ctx())
 }
 use pobr_core::{CalcConfig, ModDb};
@@ -135,7 +135,7 @@ fn native_node() -> AllocatedNode {
     AllocatedNode {
         node_id: NodeId(def.skill),
         modifier_texts: def.stats,
-        native: Some(pobr_core::passive::NativePassiveInput {
+        native: Some(pobr_core::ingest::passive::NativePassiveInput {
             packet: def.native_stats.unwrap(),
             ineligible: None,
         }),
@@ -158,7 +158,7 @@ fn native_passive_without_parser_reaches_resistance_and_preserves_provenance() {
     let origin = mods[0].origin.as_ref().unwrap();
     assert_eq!(
         origin.source_id,
-        pobr_core::passive::node_source(62518, false)
+        pobr_core::ingest::passive::node_source(62518, false)
     );
     assert_eq!(origin.raw_text.as_ref(), Some(&node.modifier_texts[0]));
     assert_eq!(origin.stat_id, Some("FireResistance".into()));
@@ -177,7 +177,7 @@ fn native_passive_without_display_text_uses_complete_facts_and_keeps_empty_fallb
     let expected = node.native.as_ref().unwrap().packet.stats[0].clone();
     let ingest = ingest_passive_nodes_with_ctx(
         std::slice::from_ref(&node),
-        pobr_core::mod_parser::ParseCtx::none(),
+        pobr_core::parse::mod_parser::ParseCtx::none(),
     )
     .unwrap();
     assert_eq!(ingest.modifiers.len(), 1);
@@ -191,7 +191,8 @@ fn native_passive_without_display_text_uses_complete_facts_and_keeps_empty_fallb
     // A missing formatter must not hide a rejected numeric packet either.
     node.native.as_mut().unwrap().packet.stats[0].value = i64::MAX;
     let rejected =
-        ingest_passive_nodes_with_ctx(&[node], pobr_core::mod_parser::ParseCtx::none()).unwrap();
+        ingest_passive_nodes_with_ctx(&[node], pobr_core::parse::mod_parser::ParseCtx::none())
+            .unwrap();
     assert!(rejected.modifiers.is_empty());
     assert!(rejected.unsupported.is_empty());
     assert_eq!(rejected.native_diagnostics.len(), 1);
@@ -216,8 +217,10 @@ fn native_passive_with_an_unknown_stat_is_the_text_path_without_diagnostic() {
         input.ineligible = ineligible;
         let mut legacy = node.clone();
         legacy.native = None;
-        let contexts: [fn() -> pobr_core::mod_parser::ParseCtx<'static>; 2] =
-            [crate::support::ctx, pobr_core::mod_parser::ParseCtx::none];
+        let contexts: [fn() -> pobr_core::parse::mod_parser::ParseCtx<'static>; 2] = [
+            crate::support::ctx,
+            pobr_core::parse::mod_parser::ParseCtx::none,
+        ];
         for ctx in contexts {
             let ingest = ingest_passive_nodes_with_ctx(std::slice::from_ref(&node), ctx()).unwrap();
             let text = ingest_passive_nodes_with_ctx(std::slice::from_ref(&legacy), ctx()).unwrap();
@@ -280,7 +283,7 @@ fn native_passive_rejections_fall_back_whole_and_keep_diagnostics_without_parser
         }
         for ctx in [
             crate::support::ctx(),
-            pobr_core::mod_parser::ParseCtx::none(),
+            pobr_core::parse::mod_parser::ParseCtx::none(),
         ] {
             let ingest = ingest_passive_nodes_with_ctx(std::slice::from_ref(&node), ctx).unwrap();
             assert_eq!(ingest.native_diagnostics.len(), 1);
@@ -307,7 +310,7 @@ fn native_passive_signed_zero_and_exact_conversion_edges() {
         // Synthetic mapping boundaries, not new claims about the source passive.
         node.native.as_mut().unwrap().packet.stats[0].value = value;
         let ingest =
-            ingest_passive_nodes_with_ctx(&[node], pobr_core::mod_parser::ParseCtx::none())
+            ingest_passive_nodes_with_ctx(&[node], pobr_core::parse::mod_parser::ParseCtx::none())
                 .unwrap();
         assert_eq!(ingest.modifiers.len(), 1, "{value}");
         assert_eq!(ingest.modifiers[0].value.as_number(), Some(value as f64));
@@ -328,7 +331,7 @@ fn native_passive_signed_zero_and_exact_conversion_edges() {
         let mut node = native_node();
         node.native.as_mut().unwrap().packet.stats[0].value = value;
         let ingest =
-            ingest_passive_nodes_with_ctx(&[node], pobr_core::mod_parser::ParseCtx::none())
+            ingest_passive_nodes_with_ctx(&[node], pobr_core::parse::mod_parser::ParseCtx::none())
                 .unwrap();
         assert!(ingest.modifiers.is_empty());
         assert_eq!(
@@ -347,9 +350,11 @@ fn native_passive_does_not_dispatch_by_node_name_number_or_value() {
     input.packet.node_slug = "synthetic_equal_effect".into();
     input.packet.stats[0].provenance.passive_id = input.packet.node_slug.clone();
     let second = native_node();
-    let ingest =
-        ingest_passive_nodes_with_ctx(&[first, second], pobr_core::mod_parser::ParseCtx::none())
-            .unwrap();
+    let ingest = ingest_passive_nodes_with_ctx(
+        &[first, second],
+        pobr_core::parse::mod_parser::ParseCtx::none(),
+    )
+    .unwrap();
     let mut db = ModDb::new();
     db.add_list(ingest.modifiers);
     let contributions = db.contributions(

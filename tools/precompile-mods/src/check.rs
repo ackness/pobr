@@ -9,7 +9,7 @@ use std::path::Path;
 
 use serde::de::DeserializeOwned;
 
-use pobr_core::mod_parser::CompiledParserRules;
+use pobr_core::parse::mod_parser::CompiledParserRules;
 use pobr_core::rules::{HandlerRegistry, SpecialModRules, register_special_handlers};
 use pobr_data::catalog::parser_rules::{ModParserRulesDoc, SpecialModsDef};
 use pobr_gamedata::{GameData, sha256_hex};
@@ -184,7 +184,7 @@ pub fn inspect(data_dir: &Path) -> Result<ValidationReport, String> {
             Ok(rules) => {
                 for entry in &special_entries {
                     for example in &entry.examples {
-                        if !pobr_core::mod_parser::engine::matching_special_entry_ids(
+                        if !pobr_core::parse::mod_parser::engine::matching_special_entry_ids(
                             example, &rules,
                         )
                         .contains(&entry.id.as_str())
@@ -428,7 +428,7 @@ mod tests {
         let rules = crate::parsed::compile_parser_rules(&data).unwrap();
         assert_eq!(rules.weapon_types.0.len(), 1);
         assert_eq!(rules.weapon_types.0[0].flag, "Rapier");
-        let parsed = pobr_core::mod_parser::parse_mod_engine(
+        let parsed = pobr_core::parse::mod_parser::parse_mod_engine(
             "37% increased Damage while wielding a Rapier",
             &rules,
         );
@@ -438,11 +438,11 @@ mod tests {
                 .tags
                 .contains(&pobr_core::ModTag::condition("UsingRapier", false))
         );
-        let parsed = pobr_core::mod_parser::parse_mod_engine("Gain [Life]", &rules);
+        let parsed = pobr_core::parse::mod_parser::parse_mod_engine("Gain [Life]", &rules);
         assert_eq!(parsed.mods[0].value.as_number(), Some(4.0));
         assert_eq!(parsed.special_meta.unwrap().entry_id, "shared");
         assert_eq!(
-            pobr_core::mod_parser::engine::matching_special_entry_ids("Gain [Life]", &rules),
+            pobr_core::parse::mod_parser::engine::matching_special_entry_ids("Gain [Life]", &rules),
             ["shared", "later"]
         );
 

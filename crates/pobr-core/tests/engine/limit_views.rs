@@ -496,7 +496,7 @@ fn full_life_percentage_defaults_to_the_whole_pool_and_takes_the_override() {
     .unwrap();
     assert_eq!(
         parsed.status,
-        pobr_core::mod_parser::ParseStatus::Parsed,
+        pobr_core::parse::mod_parser::ParseStatus::Parsed,
         "{parsed:?}"
     );
     let session = run(parsed.mods, Vec::new());
@@ -519,7 +519,7 @@ fn full_mana_percentage_defaults_to_the_whole_pool_and_takes_the_override() {
     .unwrap();
     assert_eq!(
         parsed.status,
-        pobr_core::mod_parser::ParseStatus::Parsed,
+        pobr_core::parse::mod_parser::ParseStatus::Parsed,
         "{parsed:?}"
     );
     let session = run(parsed.mods, Vec::new());
@@ -595,7 +595,7 @@ fn strike_targets_count_the_enemy_hit_plus_the_additional_targets_without_changi
             .unwrap();
     assert_eq!(
         parsed.status,
-        pobr_core::mod_parser::ParseStatus::Parsed,
+        pobr_core::parse::mod_parser::ParseStatus::Parsed,
         "{parsed:?}"
     );
     let extra = strike_session(strike, parsed.mods);

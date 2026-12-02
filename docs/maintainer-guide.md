@@ -261,7 +261,7 @@ PoBR 主要计算静态构筑及选定条件下的结果，不追求还原游戏
 - modifier 的读取必须能被诊断追踪。按名字读取、数据库外消费和按状态读取的登记方法见
   [新读取方怎样登记](diagnostics.md#新读取方怎样登记)。
 - 在 ModDb 之外拿走或丢弃词条行（剥离本地词条、按文本读取）时调用 `SourceWriter::note_line` 写明读取方。
-- 由计算阶段或编排设置的新条件登记进 `calc/session.rs::CONDITIONS_SET_BY_A_PASS` 或 `diagnosis.rs::SET_BY_THE_ORCHESTRATION`，否则其他构筑会误报它。
+- 由计算阶段或编排设置的新条件登记进 `calc/pass_vars.rs::PassCondition`（倍率记入 `PassMultiplier`）或 `diagnosis.rs::OrchestrationCondition`，否则其他构筑会误报它。
 - 宝石等级与品质加成按文本读取（`skill::resolve::gem_property_bonuses`）；新增一条文本通道时同时接入它。
 - 只读懂一部分的行（`Parsed` 但有 `unparsed` 余文）不应用，按原文记为未解析；只是显示残留的余文在规则里修。
 - 不影响任何输出的词条登记为 `"batch": "S0"`；识别了但机制未建模的登记为 `"batch": "unmodelled"` 并写明缺的模型。不能用 S0 掩盖未实现的机制。

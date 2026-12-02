@@ -14,9 +14,9 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use crate::config::CalcConfig;
-use crate::mod_db::ModDb;
-use crate::modifier::Modifier;
+use crate::aggregate::mod_db::ModDb;
+use crate::model::config::CalcConfig;
+use crate::model::modifier::Modifier;
 
 /// Input context handed to a handler.
 ///

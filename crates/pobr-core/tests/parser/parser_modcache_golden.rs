@@ -11,7 +11,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use crate::support::parse_mod;
-use pobr_core::mod_parser::ParseStatus;
+use pobr_core::parse::mod_parser::ParseStatus;
 use pobr_core::{ModValue, Modifier};
 use pobr_data::modifier::ModType;
 use serde_json::{Map, Value, json};

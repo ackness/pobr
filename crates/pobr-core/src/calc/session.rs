@@ -8,14 +8,17 @@ use std::sync::Arc;
 use pobr_data::catalog::buffs::BuffDef;
 use pobr_data::prelude::*;
 
-use crate::item::{ingest_item_with_ctx, ingest_limb_with_ctx};
-use crate::mod_parser::{ParseCtx, ParseError};
-use crate::passive::{AllocatedNode, ingest_passive_nodes_with_ctx};
+use crate::ingest::item::{ingest_item_with_ctx, ingest_limb_with_ctx};
+use crate::ingest::passive::{AllocatedNode, ingest_passive_nodes_with_ctx};
+use crate::ingest::skill_source::{GemModSource, ingest_gem_with_ctx};
+use crate::parse::mod_parser::{ParseCtx, ParseError};
 use crate::rules::HandlerRegistry;
-use crate::skill_source::{GemModSource, ingest_gem_with_ctx};
 use crate::{CalcConfig, Modifier};
 
-use super::{Actor, ActorBaseStats, Env, MinimalInput, MinimalOutput, OutputTable, perform};
+use super::{
+    Actor, ActorBaseStats, Env, MinimalInput, MinimalOutput, OutputTable, PassCondition,
+    PassMultiplier, perform,
+};
 
 /// The nine buff skill dispatch categories.
 ///
@@ -115,7 +118,7 @@ pub struct SkillDotMods<'a> {
 pub struct CalculationSession {
     env: Env,
     unsupported_modifier_texts: Vec<String>,
-    native_passive_diagnostics: Vec<crate::passive::NativePassiveDiagnostic>,
+    native_passive_diagnostics: Vec<crate::ingest::passive::NativePassiveDiagnostic>,
     /// Data-driven parser engine rules: once injected, all ingest
     /// (item/passive/gem/flask/`add_modifier_texts`) mod parsing goes
     /// through [`parse_mod_engine`] (the sole parser; legacy was removed at
@@ -125,10 +128,10 @@ pub struct CalculationSession {
     ///
     /// Always injected by the orchestration layer (pobr-build orchestrator) via [`set_parser_rules`].
     ///
-    /// [`parse_mod_engine`]: crate::mod_parser::parse_mod_engine
+    /// [`parse_mod_engine`]: crate::parse::mod_parser::parse_mod_engine
     /// [`set_parser_rules`]: CalculationSession::set_parser_rules
     /// [`unsupported_modifier_texts`]: CalculationSession::unsupported_modifier_texts
-    parser_rules: Option<Arc<crate::mod_parser::CompiledParserRules>>,
+    parser_rules: Option<Arc<crate::parse::mod_parser::CompiledParserRules>>,
 }
 
 /// A completed calculation with its original inputs and derived state retained.
@@ -242,9 +245,9 @@ impl CalculationSession {
     /// is collected as whole-line Unsupported (see [`ParseCtx::parse`]),
     /// neither taking effect nor silently dropped.
     ///
-    /// [`parse_mod_engine`]: crate::mod_parser::parse_mod_engine
-    /// [`CompiledParserRules::special`]: crate::mod_parser::CompiledParserRules
-    pub fn set_parser_rules(&mut self, rules: Arc<crate::mod_parser::CompiledParserRules>) {
+    /// [`parse_mod_engine`]: crate::parse::mod_parser::parse_mod_engine
+    /// [`CompiledParserRules::special`]: crate::parse::mod_parser::CompiledParserRules
+    pub fn set_parser_rules(&mut self, rules: Arc<crate::parse::mod_parser::CompiledParserRules>) {
         self.parser_rules = Some(rules);
     }
 
@@ -432,10 +435,10 @@ impl CalculationSession {
     /// Wires in a **weapon** item (the caller has determined the base is a
     /// weapon): same as [`Self::add_item`], additionally converts unflagged
     /// crit damage mods into per-hand conditions per vendor `Item.lua:1954-1961`
-    /// (see [`crate::item::apply_weapon_hand_conditions`]).
+    /// (see [`crate::ingest::item::apply_weapon_hand_conditions`]).
     pub fn add_weapon_item(&mut self, slot: EquipmentSlot, item: &Item) -> Result<(), ParseError> {
         let mut ingest = ingest_item_with_ctx(slot, item, self.parse_ctx())?;
-        crate::item::apply_weapon_hand_conditions(&mut ingest.modifiers, slot);
+        crate::ingest::item::apply_weapon_hand_conditions(&mut ingest.modifiers, slot);
         self.env.player.mod_db.add_list(ingest.modifiers);
         self.unsupported_modifier_texts.extend(ingest.unsupported);
         Ok(())
@@ -463,31 +466,34 @@ impl CalculationSession {
                 slot: slot.into(),
                 base: base.clone(),
                 quality: item.quality as f64,
-                is_charm: crate::item::classify_utility_item(item)
-                    == crate::item::UtilityItemKind::Charm,
+                is_charm: crate::ingest::item::classify_utility_item(item)
+                    == crate::ingest::item::UtilityItemKind::Charm,
                 rarity: item.rarity,
             });
     }
 
     /// Stores local properties and retains unselected flask payloads for constant effects.
     pub fn add_inactive_utility_properties(&mut self, slot_name: &str, item: &Item) {
-        let ingest = crate::item::ingest_flask_charm_with_ctx(slot_name, item, self.parse_ctx());
+        let ingest =
+            crate::ingest::item::ingest_flask_charm_with_ctx(slot_name, item, self.parse_ctx());
         for mut modifier in ingest.modifiers {
-            if modifier.name.as_str() == crate::item::FLASK_BUFF_LIST_NAME {
-                modifier.name = ModName::from(crate::item::INACTIVE_FLASK_BUFF_LIST_NAME);
+            if modifier.name.as_str() == crate::ingest::item::FLASK_BUFF_LIST_NAME {
+                modifier.name = ModName::from(crate::ingest::item::INACTIVE_FLASK_BUFF_LIST_NAME);
             } else if !modifier.name.as_str().starts_with("LocalUtility:") {
                 continue;
             }
             self.env.player.mod_db.add_mod(modifier);
         }
         // Inactive flasks may still apply constantly; do not lose unsupported lines.
-        if crate::item::classify_utility_item(item) == crate::item::UtilityItemKind::Flask {
+        if crate::ingest::item::classify_utility_item(item)
+            == crate::ingest::item::UtilityItemKind::Flask
+        {
             self.unsupported_modifier_texts.extend(ingest.unsupported);
         }
     }
 
     /// Wires in an **active-state** flask/charm: its mods are packed by
-    /// [`crate::item::ingest_flask_charm`] into a `FlaskBuff`/`CharmBuff`
+    /// [`crate::ingest::item::ingest_flask_charm`] into a `FlaskBuff`/`CharmBuff`
     /// payload List mod and injected (List mods don't participate in
     /// sum/more/flag aggregation → zero direct effect before merging), then
     /// merged into the calculation by env_finalize stage 3's
@@ -497,7 +503,8 @@ impl CalculationSession {
     /// CalcSetup.lua:1014-1028); unparseable mods are collected into
     /// `unsupported_modifier_texts`.
     pub fn add_flask_charm(&mut self, slot_name: &str, item: &Item) {
-        let ingest = crate::item::ingest_flask_charm_with_ctx(slot_name, item, self.parse_ctx());
+        let ingest =
+            crate::ingest::item::ingest_flask_charm_with_ctx(slot_name, item, self.parse_ctx());
         self.env.player.mod_db.add_list(ingest.modifiers);
         self.unsupported_modifier_texts.extend(ingest.unsupported);
     }
@@ -747,17 +754,14 @@ impl CalculationSession {
     ///
     /// [`reduce_enemy_exposure`]: super::setup_env::reduce_enemy_exposure
     pub fn apply_enemy_exposure(&mut self, elements: [bool; 3], magnitude: f64) {
-        for (on, element) in elements.iter().zip(super::setup_env::EXPOSURE_ELEMENTS) {
+        for (on, (element, condition)) in elements.iter().zip(super::setup_env::EXPOSURE_ELEMENTS) {
             if *on {
                 self.env.enemy.mod_db.add_list([Modifier::number(
                     ModName::from(format!("{element}Exposure")),
                     ModType::Base,
                     magnitude,
                 )
-                .with_tag(crate::ModTag::condition(
-                    super::setup_env::can_apply_exposure(element),
-                    false,
-                ))
+                .with_tag(crate::ModTag::condition(condition.as_str(), false))
                 .with_source("config exposure")]);
             }
         }
@@ -789,14 +793,14 @@ impl CalculationSession {
     }
 
     /// Rejected native packets and their whole-node text fallback inputs.
-    pub fn native_passive_diagnostics(&self) -> &[crate::passive::NativePassiveDiagnostic] {
+    pub fn native_passive_diagnostics(&self) -> &[crate::ingest::passive::NativePassiveDiagnostic] {
         &self.native_passive_diagnostics
     }
 
     /// Records rejections discovered before the build's legacy text filtering.
     pub fn record_native_passive_diagnostic(
         &mut self,
-        issue: crate::passive::NativePassiveDiagnostic,
+        issue: crate::ingest::passive::NativePassiveDiagnostic,
     ) {
         self.native_passive_diagnostics.push(issue);
     }
@@ -903,16 +907,10 @@ impl CalculationSession {
     pub fn unprovided_multipliers(&self) -> Vec<(&str, &Modifier)> {
         // Worked out by a calculation pass, so neither the config nor a
         // stored modifier ever holds them.
-        const SET_BY_A_PASS: [&str; 2] = [
-            // `calc::offence`: what the accuracy check gives beyond a certain hit.
-            "ExcessHitChance",
-            // The lowest of the three attributes, set while the character is prepared.
-            "LowestAttribute",
-        ];
         let db = &self.env.player.mod_db;
         let cfg = &self.env.cfg;
         let provided = |var: &str| {
-            SET_BY_A_PASS.contains(&var)
+            PassMultiplier::contains(var)
                 || cfg.multipliers.contains_key(var)
                 || db.has_name(&format!("Multiplier:{var}"))
         };
@@ -941,7 +939,7 @@ impl CalculationSession {
             .filter(|&(var, player_side, _)| {
                 if player_side {
                     !in_player_snapshot(var)
-                        && !SET_BY_A_PASS.contains(&var)
+                        && !PassMultiplier::contains(var)
                         && !cfg.multipliers.contains_key(var)
                 } else {
                     !provided(var)
@@ -2018,65 +2016,13 @@ fn ailment_of(stat: &str) -> Option<AilmentType> {
     }
 }
 
-/// Conditions a pass of the calculation works out for itself, for the hit
-/// or hand it is computing or from what the character has in effect. Absent
-/// from the condition map, they do not hold; nothing is missing.
-pub const CONDITIONS_SET_BY_A_PASS: [&str; 29] = [
-    // `calc::offence` and `calc::crit_pass`: the critical and the
-    // non-critical half of a hit.
-    "CriticalStrike",
-    // `calc::hand_pass`: the main-hand and the off-hand pass of an attack.
-    "MainHandAttack",
-    "OffHandAttack",
-    // Projected by `calc::rage` and the charge counts for their own queries;
-    // the orchestration bridges the config entries gated on combat.
-    "Combat",
-    "CanGainRage",
-    "HaveMaximumRage",
-    // `calc::ailment_apply`: Chill and Shock on the enemy.
-    "EnemyChilled",
-    "EnemyShocked",
-    // `calc::buff_pass`: curses and marks on the enemy.
-    "EnemyCursed",
-    "EnemyMarked",
-    // `env_finalize`: states granted by active enemy-side modifiers.
-    "EnemyIntimidated",
-    "EnemyCrushed",
-    "EnemyHindered",
-    "EnemyBleedAggravated",
-    // `calc::armour_break`: derived from the enemy's remaining Armour.
-    "EnemyArmourBroken",
-    "EnemyArmourFullyBroken",
-    // `rules::buff_expander`: the Elusive handler.
-    "Elusive",
-    // `bridge_player_conditions`: from the flag of what grants it.
-    "CanUseBondedModifiers",
-    "CanBeElusive",
-    "BallistaSkill",
-    "SorceryWard",
-    "CeremonialAblution",
-    // Set while the character is prepared (`session/preparation.rs`).
-    "Surrounded",
-    // The weapon set in use, set from the build before the calculation; the
-    // other set's modifiers are not meant to apply.
-    "WeaponSet1",
-    "WeaponSet2",
-    // `calc::perform`: a minion using a Command skill.
-    crate::rules::skill_stats::COMMAND_SKILL,
-    // `setup_env::reduce_enemy_exposure`: the character can apply exposure of
-    // an element, which the configured exposure waits for.
-    "CanApplyFireExposure",
-    "CanApplyColdExposure",
-    "CanApplyLightningExposure",
-];
-
 /// Whether a pass of the calculation sets `var` when it holds:
-/// [`CONDITIONS_SET_BY_A_PASS`], a condition a built-in buff sets alongside
+/// [`PassCondition`], a condition a built-in buff sets alongside
 /// itself, each aura or buff in effect (`calc::buff_pass`: `AffectedByAura`,
 /// `AffectedBy<name>`) and each flask or charm in use (`env_finalize`:
 /// `UsingFlask`, `UsingLifeFlask`, `Using<base>`).
 fn condition_set_by_a_pass(var: &str, buffs: &[BuffDef]) -> bool {
-    CONDITIONS_SET_BY_A_PASS.contains(&var)
+    PassCondition::contains(var)
         || buffs
             .iter()
             .any(|buff| buff.conditions_set.iter().any(|set| set == var))

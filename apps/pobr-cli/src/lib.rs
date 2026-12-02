@@ -7,8 +7,8 @@
 //! - [`calculate`]: builds a [`CalculationSession`] from a base [`MinimalInput`]
 //!   plus modifier text, and returns the key fields plus unsupported text after `perform_minimal`.
 //! - [`parse_mod`]: the data-driven engine parses a single modifier line, returning a serializable parse report.
-//! - [`parse_item`]: calls [`pobr_core::item_text::parse_item_text`] plus
-//!   [`pobr_core::item::ingest_item_with_ctx`] to actually parse raw item
+//! - [`parse_item`]: calls [`pobr_core::ingest::item_text::parse_item_text`] plus
+//!   [`pobr_core::ingest::item::ingest_item_with_ctx`] to actually parse raw item
 //!   text, outputting JSON (the parsed modifiers / sections / unsupported text).
 //! - [`encode_code`] / [`decode_code`]: wrap PoB Build Code encoding/decoding.
 //! - [`calculate_build_detailed`]: a full build from its code, with the
@@ -24,9 +24,9 @@ use pobr_build::{
     parse_build_from_code,
 };
 use pobr_core::calc::{CalculationSession, MinimalInput, MinimalOutput, OutputTable};
-use pobr_core::item::ingest_item_with_ctx;
-use pobr_core::item_text::{ItemTextError, parse_item_text};
-use pobr_core::mod_parser::{CompiledParserRules, ParseCtx, ParseStatus, parse_mod_engine};
+use pobr_core::ingest::item::ingest_item_with_ctx;
+use pobr_core::ingest::item_text::{ItemTextError, parse_item_text};
+use pobr_core::parse::mod_parser::{CompiledParserRules, ParseCtx, ParseStatus, parse_mod_engine};
 use pobr_core::{ActorRef, ModTag, ModValue, Modifier};
 use pobr_data::item::EquipmentSlot;
 use pobr_data::modifier::{KeywordFlags, ModFlags, ModType};
@@ -50,7 +50,7 @@ pub use locale::{
 /// The unified error type for the CLI library layer.
 #[derive(Debug, Error)]
 pub enum CliError {
-    /// Modifier text couldn't be parsed (from `pobr_core::mod_parser`).
+    /// Modifier text couldn't be parsed (from `pobr_core::parse::mod_parser`).
     #[error("modifier parse error: {0}")]
     ModParse(String),
     /// Build Code encoding/decoding failed.
@@ -835,9 +835,9 @@ pub struct ParseItemReport {
 /// Parses raw item text, outputting a structured [`ParseItemReport`].
 ///
 /// Internally calls:
-/// 1. [`pobr_core::item_text::parse_item_text`] — segments the text
+/// 1. [`pobr_core::ingest::item_text::parse_item_text`] — segments the text
 ///    (rarity / sections / annotation stripping) into an `Item`;
-/// 2. [`pobr_core::item::ingest_item_with_ctx`] — turns the `Item`'s mod
+/// 2. [`pobr_core::ingest::item::ingest_item_with_ctx`] — turns the `Item`'s mod
 ///    lines into an attributed `Modifier` list (using the default data
 ///    directory's engine rules).
 ///

@@ -312,7 +312,7 @@ pub fn merge_flasks_charms(env: &mut Env) {
     use std::collections::BTreeMap;
 
     use crate::ModValue;
-    use crate::item::{
+    use crate::ingest::item::{
         CHARM_BUFF_LIST_NAME, FLASK_BUFF_LIST_NAME, INACTIVE_FLASK_BUFF_LIST_NAME,
         LOCAL_UTILITY_EFFECT_NAME,
     };
@@ -396,7 +396,7 @@ pub fn merge_flasks_charms(env: &mut Env) {
         let is_charm = carrier.name.as_str() == CHARM_BUFF_LIST_NAME;
         let spec = env.utility_items.iter().find(|item| {
             carrier.origin.as_ref().is_some_and(|origin| {
-                origin.source_id == crate::item::flask_charm_source(&item.slot)
+                origin.source_id == crate::ingest::item::flask_charm_source(&item.slot)
             })
         });
         let constant = spec.is_some_and(|item| item.has_constant_life_effect(db, cfg));
@@ -839,7 +839,7 @@ mod forward_enemy_modifiers_tests {
             base_action_rate: 1.0,
             ..Default::default()
         };
-        let rules = std::sync::Arc::new(crate::mod_parser::synthetic_compiled_rules());
+        let rules = std::sync::Arc::new(crate::parse::mod_parser::synthetic_compiled_rules());
         let dps = |enemy_cursed: bool| {
             let cfg = CalcConfig::attack()
                 .with_damage_type(DamageType::Physical)

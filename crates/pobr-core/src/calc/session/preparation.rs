@@ -65,8 +65,8 @@ impl CalculationSession {
         // "per 5 of your lowest Attribute" (Jack of all Trades): the least of
         // the three final attributes.
         let lowest = str_total.min(dex_total).min(int_total);
-        self.set_multiplier("LowestAttribute", lowest);
-        self.set_stat("LowestAttribute", lowest);
+        self.set_multiplier(PassMultiplier::LowestAttribute.as_str(), lowest);
+        self.set_stat(PassMultiplier::LowestAttribute.as_str(), lowest);
         // Snapshot Life and Mana before Spirit so PerStat(Life/Mana -> Spirit) modifiers
         // see the pools first (matching PoB2 CalcDefence.lua:87 Life -> Mana -> Spirit order).
         let (life_total, mana_total) = life_mana_pools(&self.env);

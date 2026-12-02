@@ -408,9 +408,21 @@ impl CalcConfig {
         self
     }
 
+    pub fn with_pass_condition(self, condition: crate::calc::PassCondition, enabled: bool) -> Self {
+        self.with_condition(condition.as_str(), enabled)
+    }
+
+    pub fn set_pass_condition(&mut self, condition: crate::calc::PassCondition, enabled: bool) {
+        self.conditions.insert(condition.as_str().into(), enabled);
+    }
+
     pub fn with_multiplier(mut self, name: impl Into<String>, value: f64) -> Self {
         self.multipliers.insert(name.into(), value);
         self
+    }
+
+    pub fn with_pass_multiplier(self, multiplier: crate::calc::PassMultiplier, value: f64) -> Self {
+        self.with_multiplier(multiplier.as_str(), value)
     }
 
     /// Sets the effective-DPS mode toggle (see [`CalcConfig::mode_effective`]).

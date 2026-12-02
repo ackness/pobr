@@ -6,7 +6,7 @@ pub fn body_armour_crit_rule_has_effective_common_provenance() {
         let data = pobr_gamedata::repo_data_root().join(&version);
         let report = inspect(&data).unwrap();
         let rules = crate::parsed::compile_parser_rules(&data).unwrap();
-        let parsed = pobr_core::mod_parser::parse_mod_engine(
+        let parsed = pobr_core::parse::mod_parser::parse_mod_engine(
             "Body Armour grants Hits against you have 50% reduced Critical Damage Bonus",
             &rules,
         );

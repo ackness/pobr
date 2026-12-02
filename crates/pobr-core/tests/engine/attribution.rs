@@ -9,7 +9,7 @@
 //! plus gear + a passive); marginal recompute is done via a `ModDb` filtered by `SourceId` +
 //! `calculate_minimal`.
 
-use pobr_core::attribution::{
+use pobr_core::attribute::attribution::{
     AttributionEntry, AttributionMode, AttributionReport, AttributionRequest, attribute,
 };
 use pobr_core::calc::{MinimalInput, calculate_minimal, calculate_minimal_traced};

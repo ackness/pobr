@@ -4,7 +4,7 @@
 
 use pobr_data::modifier::{KeywordFlags, ModFlags, ModType};
 
-use crate::modifier::{ModTag, Modifier};
+use crate::model::modifier::{ModTag, Modifier};
 use crate::rules::{DuplicateHandlerError, HandlerCtx, HandlerOutcome, HandlerRegistry};
 
 pub fn register(registry: &mut HandlerRegistry) -> Result<(), DuplicateHandlerError> {

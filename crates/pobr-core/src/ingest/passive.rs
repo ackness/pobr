@@ -12,7 +12,7 @@
 use pobr_data::prelude::*;
 
 use crate::Modifier;
-use crate::mod_parser::ParseError;
+use crate::parse::mod_parser::ParseError;
 use crate::rules::passive_stats::{self, NativePassiveRejection};
 use pobr_data::native_stat::{NativePassiveContext, NativePassiveStats};
 
@@ -141,7 +141,7 @@ pub fn select_native_passive(
 
 /// Result of ingesting a set of passive nodes: parsed modifiers + raw text that couldn't be parsed.
 ///
-/// Mirrors [`crate::item::ItemIngest`].
+/// Mirrors [`crate::ingest::item::ItemIngest`].
 #[derive(Debug, Clone, Default)]
 pub struct PassiveIngest {
     pub modifiers: Vec<Modifier>,
@@ -174,7 +174,7 @@ pub fn node_source(node: u32, ascendancy: bool) -> SourceId {
 /// through `ctx`.
 pub fn ingest_passive_nodes_with_ctx(
     nodes: &[AllocatedNode],
-    ctx: crate::mod_parser::ParseCtx<'_>,
+    ctx: crate::parse::mod_parser::ParseCtx<'_>,
 ) -> Result<PassiveIngest, ParseError> {
     let mut ingest = PassiveIngest::default();
     for node in nodes {

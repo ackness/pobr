@@ -1974,8 +1974,10 @@ fn brutality_iii_ailment_destinations_preserve_scope_and_trace() {
             "Chaos Damage from Fire Spells Contributes to Flammability and Ignite Magnitudes",
             "Ignite inflicted with Fire Spells deals Chaos Damage instead of Fire Damage",
         ] {
-            let parsed =
-                pobr_core::mod_parser::parse_mod_engine(text, data.parser_rules.as_ref().unwrap());
+            let parsed = pobr_core::parse::mod_parser::parse_mod_engine(
+                text,
+                data.parser_rules.as_ref().unwrap(),
+            );
             assert!(parsed.is_complete());
             player.add_list(parsed.mods.into_iter().map(|m| {
                 m.with_origin(

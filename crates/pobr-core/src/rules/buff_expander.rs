@@ -23,9 +23,9 @@ use pobr_data::skill::SkillTypes;
 use pobr_data::source::{ModifierSource, SourceId, SourceKind};
 use pobr_data::stat::StatId;
 
-use crate::config::CalcConfig;
-use crate::mod_db::ModDb;
-use crate::modifier::{ModTag, ModValue, Modifier};
+use crate::aggregate::mod_db::ModDb;
+use crate::model::config::CalcConfig;
+use crate::model::modifier::{ModTag, ModValue, Modifier};
 use crate::rules::registry::{
     DuplicateHandlerError, Handler, HandlerCtx, HandlerOutcome, HandlerRegistry, MainSkillCtx,
 };

@@ -1,8 +1,8 @@
 //! collect — collecting character base / passive nodes / jewel radius expansion / keystones / items·gems.
 
 use pobr_core::Modifier;
-use pobr_core::mod_parser::ParseCtx;
-use pobr_core::skill_source::GemModSource;
+use pobr_core::ingest::skill_source::GemModSource;
+use pobr_core::parse::mod_parser::ParseCtx;
 use pobr_data::item::Item;
 use pobr_data::modifier::ModType;
 use pobr_data::source::{ModifierSource, SourceId, SourceKind};
@@ -14,14 +14,14 @@ use crate::build::RadiusJewel;
 use crate::build_data::BuildData;
 use crate::error::BuildError;
 use pobr_core::CharacterBase;
-use pobr_core::passive::{
+use pobr_core::ingest::passive::{
     AllocatedNode, NativePassiveDiagnostic, NativePassiveInput, select_native_passive,
 };
 use pobr_core::rules::passive_stats::NativePassiveRejection;
 use pobr_tree::{collect_allocated_mods_for_class, compute_radius_jewel_effect_with_radii};
 
 use super::skill::resolve::{parse_gem_property_bonus, small_passive_effect_inc};
-pub(crate) use pobr_core::passive::{GrantTargetKind, parse_grant_line};
+pub(crate) use pobr_core::ingest::passive::{GrantTargetKind, parse_grant_line};
 
 /// The increase, in percent, a jewel's socket gives everything the jewel
 /// grants. One of the tree's own jewel sockets takes The Adorned's increase
@@ -238,7 +238,7 @@ pub(crate) fn resolve_passive_nodes(
                 && !nodes.get(&node_id.0).is_some_and(|def| {
                     def.native_stats
                         .as_ref()
-                        .is_some_and(pobr_core::passive::native_packet_known)
+                        .is_some_and(pobr_core::ingest::passive::native_packet_known)
                         && !matches!(
                             def.kind,
                             pobr_data::catalog::PassiveNodeKind::JewelSocket
@@ -518,7 +518,7 @@ pub(crate) fn keystone_mod_map(
             modifier_texts: combine_wrapped_then_filter(def.stats.clone(), engine_ctx(data)),
         };
         // A keystone that fails to parse (hard error) / produces zero mods doesn't enter the map (merge silently skips it, safely under-counting).
-        let Ok(ingest) = pobr_core::passive::ingest_passive_nodes_with_ctx(
+        let Ok(ingest) = pobr_core::ingest::passive::ingest_passive_nodes_with_ctx(
             std::slice::from_ref(&node),
             engine_ctx(data),
         ) else {
@@ -881,7 +881,7 @@ pub(crate) fn passive_effect_copies(
             continue;
         }
         let scale = 1.0 + inc / 100.0;
-        let ingest = pobr_core::passive::ingest_passive_nodes_with_ctx(
+        let ingest = pobr_core::ingest::passive::ingest_passive_nodes_with_ctx(
             std::slice::from_ref(node),
             engine_ctx(data),
         )
@@ -988,7 +988,7 @@ pub(crate) fn filter_item_parseable(
         // Loreweave's first line already parses alone, so combine_wrapped
         // would accept it and drop its exclusion. Keep that exact pair whole
         // before the ordinary gates, with the same raw origin as core ingest.
-        let paired = pobr_core::item::join_loreweave_rarity(texts)
+        let paired = pobr_core::ingest::item::join_loreweave_rarity(texts)
             .map(std::borrow::Cow::into_owned)
             .collect();
         let (merged, dropped) = combine_wrapped(paired, ctx);
@@ -1096,7 +1096,7 @@ pub(crate) fn collect_item_texts(build: &Build) -> Vec<String> {
 mod tests {
     use std::sync::Arc;
 
-    use pobr_core::mod_parser::CompiledParserRules;
+    use pobr_core::parse::mod_parser::CompiledParserRules;
     use pobr_data::catalog::parser_rules::ModParserRulesDoc;
     use pobr_data::catalog::{PassiveNodeDef, PassiveNodeKind};
 

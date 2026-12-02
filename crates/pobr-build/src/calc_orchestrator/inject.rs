@@ -1147,9 +1147,9 @@ pub(super) fn inject_self_buff_exposure(
     //      A skill group inflicting exposure lets the configured exposure on
     //      the enemy hold, whichever skill is being calculated.
     if pobr_core::skill_env::groups_inflict_exposure(&mut context.stat_map_ctx(), build, data) {
-        use pobr_core::calc::setup_env::{EXPOSURE_ELEMENTS, can_apply_exposure};
-        for element in EXPOSURE_ELEMENTS {
-            session.set_condition(can_apply_exposure(element), true);
+        use pobr_core::calc::setup_env::EXPOSURE_ELEMENTS;
+        for (_, condition) in EXPOSURE_ELEMENTS {
+            session.set_condition(condition.as_str(), true);
         }
     }
     // 4c''. Infliction by any enabled skill makes the configured enemy
@@ -1470,7 +1470,7 @@ pub(super) fn stage_inject_passives(
         let ascendancy = tree_nodes
             .get(&node)
             .is_some_and(|def| def.ascendancy_id.is_some());
-        let source = pobr_core::passive::node_source(node, ascendancy);
+        let source = pobr_core::ingest::passive::node_source(node, ascendancy);
         // A gem level or quality bonus is read from the node's text
         // (`gem_property_bonuses`), whether or not a rule parses it, and so is
         // what the node says about the socket it holds.
@@ -1498,7 +1498,7 @@ pub(super) fn stage_inject_passives(
     // A gem level or quality bonus a rule also recognises is still read from
     // the node's text, where gem levels are settled.
     for node in &passive_nodes {
-        let source = pobr_core::passive::node_source(node.node_id.0, node.ascendancy);
+        let source = pobr_core::ingest::passive::node_source(node.node_id.0, node.ascendancy);
         for line in &node.modifier_texts {
             if parse_gem_property_bonus(line).is_some() {
                 session.note_line(&source, line, LineFate::ReadBy(GEM_PROPERTY_READER));
@@ -1551,7 +1551,7 @@ mod tests {
     use std::sync::Arc;
 
     use pobr_core::calc::{BuffKind, BuffSpec, MinimalInput};
-    use pobr_core::mod_parser::CompiledParserRules;
+    use pobr_core::parse::mod_parser::CompiledParserRules;
     use pobr_data::catalog::BaseItemDef;
     use pobr_data::catalog::parser_rules::ModParserRulesDoc;
     use pobr_data::item::{ItemBaseId, ItemRarity, RolledDefence};

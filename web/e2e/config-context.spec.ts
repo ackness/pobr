@@ -111,25 +111,34 @@ type ObservedWindow = Window & { contextRequests: ContextRequest[] };
 test('read tracking is requested only while Config is open, including edits and restore', async ({ page }) => {
   await page.addInitScript(() => {
     const requests: ContextRequest[] = [];
+    let session: ContextRequest | undefined;
     (window as unknown as ObservedWindow).contextRequests = requests;
     const observe = (value: unknown) => {
       if (value && typeof value === 'object' && 'character' in value
         && 'socket_groups' in value && 'config_inputs' in value) {
         const request = value as { character: { level: number }; config_context?: boolean };
-        requests.push({ configContext: request.config_context === true, level: request.character.level });
+        session = { configContext: request.config_context === true, level: request.character.level };
+        requests.push({ ...session });
       }
     };
-    // The engine runs in a worker: its calculations are requested by a message from the page.
+    const observePatch = (value: unknown) => {
+      if (session && value && typeof value === 'object' && 'op' in value) {
+        requests.push({ ...session });
+      }
+    };
+    // The engine runs in a worker: calculations use calculateBuild or stateful startBuildSession/patchBuildSession.
     const post = Worker.prototype.postMessage;
     Worker.prototype.postMessage = function (this: Worker, message: unknown, ...rest: unknown[]) {
       const call = message as { method?: string; args?: unknown[] } | null;
-      if (call?.method === 'calculateBuild') observe(call.args?.[0]);
+      if (call?.method === 'calculateBuild' || call?.method === 'startBuildSession') observe(call.args?.[0]);
+      else if (call?.method === 'patchBuildSession') observePatch(call.args?.[1]);
       return Reflect.apply(post, this, [message, ...rest]);
     } as typeof Worker.prototype.postMessage;
     // On a page where the worker cannot start, the engine runs on the page's own thread instead.
     const stringify = JSON.stringify;
     JSON.stringify = ((value: unknown, ...args: unknown[]) => {
       observe(value);
+      observePatch(value);
       return Reflect.apply(stringify, JSON, [value, ...args]);
     }) as typeof JSON.stringify;
   });

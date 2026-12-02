@@ -1,7 +1,7 @@
 //! Build-wide attribute requirements, before global requirement modifiers.
 use std::collections::BTreeMap;
 
-use pobr_core::{CalcConfig, ModDb, mod_parser::parse_mod_engine};
+use pobr_core::{CalcConfig, ModDb, parse::mod_parser::parse_mod_engine};
 use pobr_data::prelude::*;
 
 use crate::{build::Build, build_data::BuildData};

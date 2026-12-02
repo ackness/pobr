@@ -181,7 +181,7 @@ fn fire_resistance_sharing_excludes_all_elemental_and_truncates_the_total() {
 
 #[test]
 fn fire_resistance_sharing_uses_item_scope_without_display_text() {
-    use pobr_core::{ingest_item_with_ctx, modifier::ModExpansion, parse_item_text};
+    use pobr_core::{ingest_item_with_ctx, model::modifier::ModExpansion, parse_item_text};
 
     for (line, expansion, expected) in [
         (

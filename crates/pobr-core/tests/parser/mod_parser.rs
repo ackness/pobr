@@ -1,6 +1,6 @@
 use crate::support::parse_mod;
-use pobr_core::mod_cache::ModCache;
-use pobr_core::mod_parser::{ParseOutcome, ParseStatus};
+use pobr_core::parse::mod_cache::ModCache;
+use pobr_core::parse::mod_parser::{ParseOutcome, ParseStatus};
 use pobr_core::{CalcConfig, ModDb, ModTag, ModValue};
 use pobr_data::prelude::*;
 
@@ -74,7 +74,7 @@ fn elemental_resistance_inversion_chance_is_a_fraction() {
 
 #[test]
 fn splinter_poison_rules_remain_local_until_the_weapon_slot_is_known() {
-    use pobr_core::item::apply_weapon_hand_conditions;
+    use pobr_core::ingest::item::apply_weapon_hand_conditions;
     use pobr_data::item::EquipmentSlot;
     use pobr_data::skill::SkillTypes;
 
@@ -2508,7 +2508,7 @@ fn equipped_defence_and_recharge_text_keep_their_scope_and_reader_names() {
 
 #[test]
 fn focus_special_rule_precedes_the_generic_offhand_phrase() {
-    use pobr_core::mod_parser::{CompiledParserRules, parse_mod_engine};
+    use pobr_core::parse::mod_parser::{CompiledParserRules, parse_mod_engine};
     use pobr_data::catalog::parser_rules::ModParserRulesDoc;
     use pobr_data::source::ExporterCoverage;
 
@@ -2605,7 +2605,7 @@ fn utility_followup_rules_preserve_game_amounts_and_distinguish_missing_models()
 /// Synthetic next-version rows extend the same parser vocabulary as equipment.
 #[test]
 fn weapon_rows_add_wielding_conditions_without_inventing_type_bits() {
-    use pobr_core::mod_parser::{CompiledParserRules, parse_mod_engine};
+    use pobr_core::parse::mod_parser::{CompiledParserRules, parse_mod_engine};
     use pobr_data::catalog::WeaponTypeTable;
     use pobr_data::catalog::parser_rules::{
         FlagPhraseDef, ModParserRulesDoc, PreFlagDef, RuleEffectsDef, StatMapValue, TagTemplate,
@@ -2718,7 +2718,7 @@ fn weapon_rows_add_wielding_conditions_without_inventing_type_bits() {
 
 #[test]
 fn weapon_aliases_do_not_capture_existing_non_weapon_scopes() {
-    use pobr_core::mod_parser::{CompiledParserRules, parse_mod_engine};
+    use pobr_core::parse::mod_parser::{CompiledParserRules, parse_mod_engine};
     use pobr_data::catalog::WeaponTypeTable;
     use pobr_data::catalog::parser_rules::ModParserRulesDoc;
 
@@ -2794,7 +2794,7 @@ fn stat_threshold_phrases_compile_into_mod_tags() {
 
 #[test]
 fn grants_and_removes_emit_hand_attack_placeholder() {
-    use pobr_core::item::apply_weapon_hand_conditions;
+    use pobr_core::ingest::item::apply_weapon_hand_conditions;
     use pobr_data::item::EquipmentSlot;
 
     for (text, expected_value) in [("Grants 5 Accuracy", 5.0), ("Removes 5 Accuracy", -5.0)] {

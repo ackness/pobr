@@ -596,7 +596,7 @@ mod tests {
                 let mut env = Env::new(Actor::new(1, ActorBaseStats::default()));
                 env.cfg = CalcConfig::attack().with_damage_type(damage_type);
                 env.cfg.constants = std::sync::Arc::new(pobr_data::catalog::RuntimeConstants {
-                    monster_scaling: crate::mod_parser::synthetic_monster_scaling(),
+                    monster_scaling: crate::parse::mod_parser::synthetic_monster_scaling(),
                     ..Default::default()
                 });
                 for bound in ["Min", "Max"] {

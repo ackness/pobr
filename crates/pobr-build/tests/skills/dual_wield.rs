@@ -725,7 +725,7 @@ fn weapon_local_added_damage_stays_on_its_own_hand() {
     );
     // Exercise the same parser as imported builds, not just pre-filled items.
     let imported_weapon = |base: &str, line: &str| {
-        pobr_core::item_text::parse_pob_xml_item(&format!(
+        pobr_core::ingest::item_text::parse_pob_xml_item(&format!(
             "Rarity: NORMAL\n{base}\nImplicits: 0\n{line}"
         ))
         .unwrap()

@@ -11,7 +11,7 @@
 use std::path::PathBuf;
 
 use criterion::{Criterion, criterion_group, criterion_main};
-use pobr_core::mod_parser::{CompiledParserRules, parse_mod_engine};
+use pobr_core::parse::mod_parser::{CompiledParserRules, parse_mod_engine};
 use pobr_data::catalog::parser_rules::ModParserRulesDoc;
 
 #[path = "../src/parse/mod_parser/test_data.rs"]

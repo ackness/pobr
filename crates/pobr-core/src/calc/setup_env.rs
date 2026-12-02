@@ -621,14 +621,13 @@ pub fn reduce_enemy_exposure(db: &mut ModDb, player_db: &ModDb, cfg: &CalcConfig
 /// How much Physical Damage Reduction a Crushed target loses.
 const CRUSHED_PHYSICAL_DAMAGE_REDUCTION: f64 = 15.0;
 
-/// The elements exposure lowers the resistance of.
-pub const EXPOSURE_ELEMENTS: [&str; 3] = ["Fire", "Cold", "Lightning"];
-
-/// The condition the configured exposure of `element` waits for: the
-/// character can apply exposure of that element.
-pub fn can_apply_exposure(element: &str) -> String {
-    format!("CanApply{element}Exposure")
-}
+/// The elements exposure lowers the resistance of, paired with the
+/// calculation-pass condition each configured exposure waits for.
+pub const EXPOSURE_ELEMENTS: [(&str, super::PassCondition); 3] = [
+    ("Fire", super::PassCondition::CanApplyFireExposure),
+    ("Cold", super::PassCondition::CanApplyColdExposure),
+    ("Lightning", super::PassCondition::CanApplyLightningExposure),
+];
 
 /// `cfg` with `CanApply<Element>Exposure` set for each element the character
 /// can apply exposure of. Exposure is a debuff the character inflicts, so the
@@ -646,16 +645,24 @@ fn with_exposure_sources(db: &ModDb, player_db: &ModDb, cfg: &CalcConfig) -> Cal
             &cfg,
             &[crate::rules::skill_stats::ELEMENTAL_EXPOSURE_PER_1000_ARMOUR],
         ) > 0.0;
-    for (var, chance_name, exposure_name) in [
-        ("CanApplyFireExposure", "FireExposureChance", "FireExposure"),
-        ("CanApplyColdExposure", "ColdExposureChance", "ColdExposure"),
+    for (cond, chance_name, exposure_name) in [
         (
-            "CanApplyLightningExposure",
+            super::PassCondition::CanApplyFireExposure,
+            "FireExposureChance",
+            "FireExposure",
+        ),
+        (
+            super::PassCondition::CanApplyColdExposure,
+            "ColdExposureChance",
+            "ColdExposure",
+        ),
+        (
+            super::PassCondition::CanApplyLightningExposure,
             "LightningExposureChance",
             "LightningExposure",
         ),
     ] {
-        if cfg.condition(var) {
+        if cfg.condition(cond.as_str()) {
             continue;
         }
         let can_apply = inflicts_any
@@ -664,7 +671,7 @@ fn with_exposure_sources(db: &ModDb, player_db: &ModDb, cfg: &CalcConfig) -> Cal
             // itself does not count.
             || db.max_of_by_name(ModType::Base, &cfg, &[exposure_name]) > 0.0;
         if can_apply {
-            cfg.conditions.insert(var.to_string(), true);
+            cfg.set_pass_condition(cond, true);
         }
     }
     cfg

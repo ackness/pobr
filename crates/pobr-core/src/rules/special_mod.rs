@@ -42,7 +42,7 @@ use pobr_data::modifier::{KeywordFlags, ModFlags, ModType};
 use pobr_data::skill::{SkillTypeTable, SkillTypes};
 use regex::{Regex, RegexSet};
 
-use crate::modifier::{ActorRef, ModTag, ModValue, Modifier};
+use crate::model::modifier::{ActorRef, ModTag, ModValue, Modifier};
 use crate::parse::mod_parser::template::{
     normalize_attribute_var, normalize_enemy_cond_var, normalize_perstat_slot_suffix,
     slot_name_to_id,

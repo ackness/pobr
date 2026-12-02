@@ -14,7 +14,7 @@ mod test_data;
 #[allow(unused_imports)]
 pub use test_data::{test_constants, test_data_dir, test_monster_scaling, test_skill_type_table};
 
-use pobr_core::mod_parser::{
+use pobr_core::parse::mod_parser::{
     CompiledParserRules, ParseCtx, ParseError, ParseOutcome, parse_mod_engine,
 };
 use pobr_data::catalog::parser_rules::{ModParserRulesDoc, SpecialModsDef, SpecialTemplateDef};
@@ -74,7 +74,7 @@ pub fn ctx() -> ParseCtx<'static> {
 }
 
 /// Engine-backed single-line parse (signature matches the historical
-/// `pobr_core::mod_parser::parse_mod`; the engine never returns `Err` — unrecognized
+/// `pobr_core::parse::mod_parser::parse_mod`; the engine never returns `Err` — unrecognized
 /// text becomes a whole-line Unsupported).
 #[allow(dead_code)]
 pub fn parse_mod(text: &str) -> Result<ParseOutcome, ParseError> {

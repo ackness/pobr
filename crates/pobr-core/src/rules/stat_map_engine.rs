@@ -52,7 +52,7 @@ use pobr_data::catalog::stat_map::{SkillStatMapDef, StatMapEntry, StatMapMod, St
 use pobr_data::modifier::{KeywordFlags, ModFlags, ModType};
 use pobr_data::skill::{SkillTypeTable, SkillTypes};
 
-use crate::modifier::{ModTag, Modifier};
+use crate::model::modifier::{ModTag, Modifier};
 
 /// Fixed scalar value (the vendor `checkForScalarMultiplier` mod_db lookup
 /// isn't wired up yet; entries with a scalar field are Unsupported wholesale.
@@ -1827,7 +1827,7 @@ mod tests {
         super::map_entry(
             entry,
             value,
-            &crate::mod_parser::synthetic_skill_type_table(),
+            &crate::parse::mod_parser::synthetic_skill_type_table(),
         )
     }
 
@@ -2019,13 +2019,21 @@ mod tests {
         tag.insert("type".into(), StatMapValue::Text("SkillType".into()));
         tag.insert("skillType".into(), StatMapValue::Text("Minion".into()));
         assert_eq!(
-            translate_tag(&tag, &crate::mod_parser::synthetic_skill_type_table()).unwrap(),
+            translate_tag(
+                &tag,
+                &crate::parse::mod_parser::synthetic_skill_type_table()
+            )
+            .unwrap(),
             ModTag::SkillTypes(SkillTypes::MINION)
         );
         tag.insert("skillType".into(), StatMapValue::Text("Channel".into()));
         tag.insert("neg".into(), StatMapValue::Bool(true));
         assert_eq!(
-            translate_tag(&tag, &crate::mod_parser::synthetic_skill_type_table()).unwrap(),
+            translate_tag(
+                &tag,
+                &crate::parse::mod_parser::synthetic_skill_type_table()
+            )
+            .unwrap(),
             ModTag::SkillTypesNeg(SkillTypes::CHANNEL)
         );
     }
@@ -3081,7 +3089,7 @@ mod tests {
                 MappedItem::Modifier(m) => {
                     assert_eq!(
                         m.expanded_from,
-                        Some(crate::modifier::ModExpansion::AllElementalResistance)
+                        Some(crate::model::modifier::ModExpansion::AllElementalResistance)
                     );
                     m.name.as_str()
                 }

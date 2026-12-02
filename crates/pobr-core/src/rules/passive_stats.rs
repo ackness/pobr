@@ -60,7 +60,7 @@ mod tests {
         CalcConfig, ModDb,
         calc::damage::{aggregate_inc_more, calculate_components},
         ingest::passive::{AllocatedNode, NativePassiveInput, ingest_passive_nodes_with_ctx},
-        mod_parser::ParseCtx,
+        parse::mod_parser::ParseCtx,
     };
 
     const FIXTURE: &str = include_str!(concat!(

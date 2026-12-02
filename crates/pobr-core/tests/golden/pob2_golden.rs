@@ -11,7 +11,7 @@
 
 use crate::support::parse_mod;
 use pobr_core::calc::{CalculationSession, MinimalInput, calculate_minimal};
-use pobr_core::mod_parser::ParseStatus;
+use pobr_core::parse::mod_parser::ParseStatus;
 use pobr_core::{CalcConfig, ModDb, Modifier};
 use pobr_data::prelude::*;
 

@@ -498,7 +498,7 @@ fn assert_variant_rolls(headers: &str, rolls: [&str; 2], active: [bool; 2]) {
             );
         }
     }
-    let item = pobr_core::item_text::parse_pob_xml_item(&text).unwrap();
+    let item = pobr_core::ingest::item_text::parse_pob_xml_item(&text).unwrap();
     let active_values: Vec<_> = values
         .into_iter()
         .zip(active)

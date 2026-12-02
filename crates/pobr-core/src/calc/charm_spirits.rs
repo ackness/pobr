@@ -8,7 +8,7 @@
 //! Periodic spirit attacks, maim and on-hit armour break are not simulated.
 use pobr_data::prelude::*;
 
-use crate::modifier::ModExpansion;
+use crate::model::modifier::ModExpansion;
 use crate::{ModValue, Modifier};
 
 use super::Env;

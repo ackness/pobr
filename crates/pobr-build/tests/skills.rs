@@ -21,7 +21,7 @@ fn empty_data_with_monster_scaling() -> pobr_build::BuildData {
     let mut data = pobr_build::BuildData::empty();
     data.skill_type_table = test_data().skill_type_table.clone();
     std::sync::Arc::make_mut(&mut data.constants).monster_scaling =
-        pobr_core::mod_parser::test_monster_scaling();
+        pobr_core::parse::mod_parser::test_monster_scaling();
     data
 }
 

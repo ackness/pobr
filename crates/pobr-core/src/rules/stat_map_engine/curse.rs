@@ -373,7 +373,8 @@ fn collect_curse_mod(
             Modifier::number(translated, mod_type, merged_value)
         };
         if name == "ElementalResist" {
-            modifier.expanded_from = Some(crate::modifier::ModExpansion::AllElementalResistance);
+            modifier.expanded_from =
+                Some(crate::model::modifier::ModExpansion::AllElementalResistance);
         }
         modifier.unscalable = unscalable;
         for tag in &tags {

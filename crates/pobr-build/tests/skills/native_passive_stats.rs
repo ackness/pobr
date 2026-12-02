@@ -40,7 +40,7 @@ fn data(parser: bool) -> BuildData {
     );
     if parser {
         data.parser_rules = Some(std::sync::Arc::new(
-            pobr_core::mod_parser::test_compiled_rules(),
+            pobr_core::parse::mod_parser::test_compiled_rules(),
         ));
     }
     data
@@ -704,7 +704,7 @@ fn the_load_keeps_only_native_packets_the_engine_maps() {
         .filter(|node| {
             node.native_stats
                 .as_ref()
-                .is_some_and(pobr_core::passive::native_packet_known)
+                .is_some_and(pobr_core::ingest::passive::native_packet_known)
         })
         .map(|node| node.skill)
         .collect();

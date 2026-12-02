@@ -31,7 +31,7 @@ pub mod template;
 mod weapons;
 
 // Re-export the shared parser output types from `outcome` (keeps the
-// caller-facing path `pobr_core::mod_parser::*` unchanged).
+// caller-facing path `pobr_core::parse::mod_parser::*` unchanged).
 pub use dispatch::ParseCtx;
 pub use outcome::{ParseError, ParseOutcome, ParseStatus, SpecialMatchMeta};
 

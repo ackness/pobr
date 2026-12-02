@@ -105,7 +105,7 @@ pub use xml_serde::{ParsedBuildHeader, is_pob_xml, parse_build_header};
 
 #[cfg(test)]
 fn synthetic_game() -> pobr_gamedata::GameData {
-    pobr_gamedata::GameData::new(pobr_core::mod_parser::synthetic_pack_dir())
+    pobr_gamedata::GameData::new(pobr_core::parse::mod_parser::synthetic_pack_dir())
 }
 
 #[cfg(test)]

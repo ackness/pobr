@@ -10,8 +10,8 @@
 use pobr_build::handlers::{build_registry, campaign_progress_from_config, enemy_tier_from_config};
 use pobr_build::xml_build::{parse_config_inputs, parse_custom_modifier_blocks};
 use pobr_core::CampaignProgress;
-use pobr_core::mod_parser::ParseStatus;
-use pobr_core::modifier::Modifier;
+use pobr_core::model::modifier::Modifier;
+use pobr_core::parse::mod_parser::ParseStatus;
 use pobr_core::rules::config_interpreter::{ConfigInputValue, ConfigOutcome, interpret};
 use pobr_data::modifier::ModType;
 use pobr_data::monster::EnemyTier;
@@ -112,11 +112,11 @@ fn custom_blocks_preserve_selected_group_text_and_legacy_migration() {
 /// Single-line parse via the engine (real rules, signature matches the historical `parse_mod`; the engine never returns `Err`).
 fn parse_mod(
     text: &str,
-) -> Result<pobr_core::mod_parser::ParseOutcome, pobr_core::mod_parser::ParseError> {
+) -> Result<pobr_core::parse::mod_parser::ParseOutcome, pobr_core::parse::mod_parser::ParseError> {
     use std::sync::LazyLock;
-    static RULES: LazyLock<pobr_core::mod_parser::CompiledParserRules> =
-        LazyLock::new(pobr_core::mod_parser::test_compiled_rules);
-    Ok(pobr_core::mod_parser::parse_mod_engine(text, &RULES))
+    static RULES: LazyLock<pobr_core::parse::mod_parser::CompiledParserRules> =
+        LazyLock::new(pobr_core::parse::mod_parser::test_compiled_rules);
+    Ok(pobr_core::parse::mod_parser::parse_mod_engine(text, &RULES))
 }
 
 fn fixtures_dir() -> PathBuf {
@@ -348,7 +348,7 @@ fn custom_mods_feed_calculation_end_to_end() {
     // The per-level monster table has no Rust copy, so it is injected separately.
     let mut empty = BuildData::empty();
     std::sync::Arc::make_mut(&mut empty.constants).monster_scaling =
-        pobr_core::mod_parser::test_monster_scaling();
+        pobr_core::parse::mod_parser::test_monster_scaling();
     let empty_with = calculate_with_data(&build, &empty, &opts).expect("calc empty");
     let empty_plain = calculate_with_data(&plain, &empty, &opts).expect("calc empty");
     assert_eq!(

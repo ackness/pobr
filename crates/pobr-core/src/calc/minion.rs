@@ -903,7 +903,7 @@ mod tests {
     use crate::CalcConfig;
 
     fn scaling() -> MonsterScalingTable {
-        crate::mod_parser::synthetic_monster_scaling()
+        crate::parse::mod_parser::synthetic_monster_scaling()
     }
 
     #[test]

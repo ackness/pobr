@@ -191,7 +191,7 @@ fn body_armour_granted_crit_reduction_requires_normal_chest() {
                 let line = format!(
                     "Body Armour grants Hits against you have {percent}% reduced Critical Damage Bonus"
                 );
-                let parsed = pobr_core::mod_parser::ParseCtx::with_engine(
+                let parsed = pobr_core::parse::mod_parser::ParseCtx::with_engine(
                     data.parser_rules.as_deref().unwrap(),
                 )
                 .parse(&line)
@@ -862,7 +862,7 @@ fn real_equipment_unknown_affix_remains_visible() {
     );
     let partial = "+100 to maximum Life with an unrecognized suffix";
     let parsed =
-        pobr_core::mod_parser::ParseCtx::with_engine(data.parser_rules.as_deref().unwrap())
+        pobr_core::parse::mod_parser::ParseCtx::with_engine(data.parser_rules.as_deref().unwrap())
             .parse(partial)
             .unwrap();
     assert!(

@@ -1,7 +1,7 @@
 use super::BuildData;
 
 impl pobr_core::skill_env::ParserRulesLookup for BuildData {
-    fn parser_rules(&self) -> Option<&pobr_core::mod_parser::CompiledParserRules> {
+    fn parser_rules(&self) -> Option<&pobr_core::parse::mod_parser::CompiledParserRules> {
         self.parser_rules.as_deref()
     }
 }

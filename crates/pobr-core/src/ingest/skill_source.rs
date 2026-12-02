@@ -86,7 +86,7 @@ use std::collections::HashSet;
 
 use pobr_data::prelude::*;
 
-use crate::mod_parser::ParseError;
+use crate::parse::mod_parser::ParseError;
 use crate::rules::skill_type_expr;
 use crate::{ModTag, Modifier};
 
@@ -512,7 +512,7 @@ pub fn can_support(support: &SupportJudgeInput<'_>, active: &ActiveSkillJudgeInp
 /// semantics.
 pub fn ingest_gem_with_ctx(
     gem: &GemModSource,
-    ctx: crate::mod_parser::ParseCtx<'_>,
+    ctx: crate::parse::mod_parser::ParseCtx<'_>,
 ) -> Result<GemIngest, ParseError> {
     let source_id = gem.source_id();
     let parent_source_id = gem.parent_source_id();
@@ -543,7 +543,7 @@ pub fn ingest_gem_with_ctx(
 /// attributed to `SourceKind::SkillGem`. Modifier parsing goes through `ctx`.
 pub fn ingest_active_gem_with_ctx(
     spec: &ActiveSkillSpec,
-    ctx: crate::mod_parser::ParseCtx<'_>,
+    ctx: crate::parse::mod_parser::ParseCtx<'_>,
 ) -> Result<GemIngest, ParseError> {
     let source_id = spec.source_id();
     let mut ingest = GemIngest::default();
@@ -623,7 +623,7 @@ impl std::error::Error for SupportIngestError {
 pub fn ingest_support_gem_with_ctx(
     spec: &SupportGemSpec,
     active_skill_types: &HashSet<String>,
-    ctx: crate::mod_parser::ParseCtx<'_>,
+    ctx: crate::parse::mod_parser::ParseCtx<'_>,
 ) -> Result<GemIngest, SupportIngestError> {
     // skill-type-gating (PoB2's four-stage decision, CalcTools.lua:84-110)
     judge_support(

@@ -214,9 +214,9 @@ pub struct BuildData {
     /// `mod_parser_rules` domain is missing (old data pack) — no parser: every mod is
     /// collected wholesale as Unsupported.
     ///
-    /// [`CompiledParserRules::compile_with_special`]: pobr_core::mod_parser::CompiledParserRules::compile_with_special
+    /// [`CompiledParserRules::compile_with_special`]: pobr_core::parse::mod_parser::CompiledParserRules::compile_with_special
     /// [`CalculationSession::set_parser_rules`]: pobr_core::calc::CalculationSession::set_parser_rules
-    pub parser_rules: Option<Arc<pobr_core::mod_parser::CompiledParserRules>>,
+    pub parser_rules: Option<Arc<pobr_core::parse::mod_parser::CompiledParserRules>>,
     /// The monster each totem-summoning skill places, keyed by its
     /// `GrantedEffects.Id` (`overlay-common/totem_varieties.json`, curated from
     /// the game's `ActiveSkills` / `SkillTotemVariations` / `MonsterVarieties`),
@@ -499,14 +499,14 @@ fn totem_defs(
 /// and writes one entry per line for the rest; every reader of `stats` parses
 /// an entry as one modifier line, so a packed entry parsed as nothing.
 /// Drops a node's native stat packet when this engine does not map every
-/// stat in it ([`pobr_core::passive::native_packet_known`]). Such a packet is
+/// stat in it ([`pobr_core::ingest::passive::native_packet_known`]). Such a packet is
 /// never used (the node is parsed from its text either way), so keeping it
 /// would only hold dead data for the life of the [`BuildData`].
 fn without_unmapped_native_packet(mut node: PassiveNodeDef) -> PassiveNodeDef {
     if node
         .native_stats
         .as_ref()
-        .is_some_and(|packet| !pobr_core::passive::native_packet_known(packet))
+        .is_some_and(|packet| !pobr_core::ingest::passive::native_packet_known(packet))
     {
         node.native_stats = None;
     }
@@ -812,7 +812,7 @@ impl BuildData {
         // are collected wholesale as Unsupported); compile failure still propagates as normal.
         let parser_rules = match data.mod_parser_rules()? {
             Some(doc) => Some(Arc::new(
-                pobr_core::mod_parser::CompiledParserRules::compile_for_tables(
+                pobr_core::parse::mod_parser::CompiledParserRules::compile_for_tables(
                     &doc,
                     &special_entries,
                     &constants.weapon_types,
@@ -965,10 +965,10 @@ mod tests {
 
     #[test]
     fn build_data_compiles_skill_types_per_package() {
-        use pobr_core::{CalcConfig, ModTag, mod_parser::parse_mod_engine};
+        use pobr_core::{CalcConfig, ModTag, parse::mod_parser::parse_mod_engine};
         use pobr_data::skill::SkillTypes;
 
-        let root = pobr_core::mod_parser::synthetic_pack_dir();
+        let root = pobr_core::parse::mod_parser::synthetic_pack_dir();
         let source = GameData::new(&root);
         let mut manifest = source.manifest().unwrap();
         let mut files: BTreeMap<String, Vec<u8>> = manifest

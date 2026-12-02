@@ -200,7 +200,7 @@ pub fn passive_jewel_state(build: &Build, data: &BuildData) -> PassiveJewelState
                     return None;
                 };
                 let text = &raw[prefix.len()..];
-                let parsed = pobr_core::mod_parser::ParseCtx {
+                let parsed = pobr_core::parse::mod_parser::ParseCtx {
                     engine: data.parser_rules.as_deref(),
                 }
                 .parse(text)

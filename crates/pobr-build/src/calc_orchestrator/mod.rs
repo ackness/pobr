@@ -237,9 +237,9 @@ pub use pobr_core::skill_env::StatMapMode;
 /// everything as Unsupported). The data-carrying primary path
 /// ([`calculate_with_data`]) doesn't go through this function (its rules are compiled alongside [`BuildData::load`]).
 fn default_parser_rules()
--> Result<std::sync::Arc<pobr_core::mod_parser::CompiledParserRules>, BuildError> {
+-> Result<std::sync::Arc<pobr_core::parse::mod_parser::CompiledParserRules>, BuildError> {
     use std::sync::{Arc, LazyLock};
-    static RULES: LazyLock<Result<Arc<pobr_core::mod_parser::CompiledParserRules>, String>> =
+    static RULES: LazyLock<Result<Arc<pobr_core::parse::mod_parser::CompiledParserRules>, String>> =
         LazyLock::new(|| {
             let data = pobr_gamedata::GameData::new(pobr_gamedata::current_data_dir());
             let doc = data
@@ -257,7 +257,7 @@ fn default_parser_rules()
                 data.weapon_types()
                     .map_err(|e| format!("failed to load weapon_types.json: {e}"))?,
             );
-            pobr_core::mod_parser::CompiledParserRules::compile_for_tables(
+            pobr_core::parse::mod_parser::CompiledParserRules::compile_for_tables(
                 &doc,
                 &special,
                 &weapons,
@@ -319,7 +319,7 @@ fn text_session_with_data(
     build: &Build,
     options: &OrchestratorOptions,
     constants: std::sync::Arc<pobr_data::catalog::RuntimeConstants>,
-    rules: std::sync::Arc<pobr_core::mod_parser::CompiledParserRules>,
+    rules: std::sync::Arc<pobr_core::parse::mod_parser::CompiledParserRules>,
 ) -> Result<CalculationSession, BuildError> {
     let cfg = build
         .config
@@ -472,7 +472,7 @@ pub fn calculate_skill_metrics(
 /// The caller loads [`BuildData`] (node table / gem table / class attributes) via
 /// [`pobr_gamedata::GameData`] first, then passes it to this function; this function
 /// does zero additional I/O. Each source is injected into [`CalculationSession`]
-/// through its own attribution entry point, letting [`pobr_core::trace::TraceGraph`]
+/// through its own attribution entry point, letting [`pobr_core::attribute::trace::TraceGraph`]
 /// trace outputs back to an equipment slot / passive node / gem / character base /
 /// enemy configuration.
 ///

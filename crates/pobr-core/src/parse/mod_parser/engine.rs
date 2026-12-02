@@ -30,7 +30,7 @@ use super::compiled::CompiledParserRules;
 use super::forms::{FormReject, eval_form};
 use super::outcome::{ParseOutcome, ParseStatus, SpecialMatchMeta};
 use super::template::{compile_flags, compile_keyword_flags, compile_tag};
-use crate::modifier::{mark_resistance_expansions, resistance_expansion};
+use crate::model::modifier::{mark_resistance_expansions, resistance_expansion};
 use crate::{ModTag, ModValue, Modifier};
 use pobr_data::modifier::{KeywordFlags, ModFlags};
 use pobr_data::skill::{SkillTypeTable, SkillTypes};
@@ -859,7 +859,7 @@ mod tests {
 
     #[test]
     fn inc_fire_damage() {
-        let r = crate::mod_parser::synthetic_compiled_rules();
+        let r = crate::parse::mod_parser::synthetic_compiled_rules();
         let o = parse_mod_engine("50% increased Fire Damage", &r);
         assert_eq!(o.status, ParseStatus::Parsed, "unparsed={:?}", o.unparsed);
         assert_eq!(o.mods.len(), 1);
@@ -870,7 +870,7 @@ mod tests {
 
     #[test]
     fn flat_max_life() {
-        let r = crate::mod_parser::synthetic_compiled_rules();
+        let r = crate::parse::mod_parser::synthetic_compiled_rules();
         let o = parse_mod_engine("+50 to maximum Life", &r);
         assert_eq!(o.status, ParseStatus::Parsed, "unparsed={:?}", o.unparsed);
         // .3 route B: after extraction-time normalization, the engine produces PoBR StatId
@@ -882,14 +882,14 @@ mod tests {
 
     #[test]
     fn unsupported_garbage() {
-        let r = crate::mod_parser::synthetic_compiled_rules();
+        let r = crate::parse::mod_parser::synthetic_compiled_rules();
         let o = parse_mod_engine("this is not a modifier xyzzy", &r);
         assert_eq!(o.status, ParseStatus::Unsupported);
     }
 
     #[test]
     fn mirrored_is_unsupported() {
-        let r = crate::mod_parser::synthetic_compiled_rules();
+        let r = crate::parse::mod_parser::synthetic_compiled_rules();
         let o = parse_mod_engine("Mirrored", &r);
         assert_eq!(o.status, ParseStatus::Unsupported);
     }

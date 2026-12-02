@@ -5,12 +5,12 @@
 //! crit-flag-no-crit-multiplier / crit-flag-lucky / crit-flag-bifurcate /
 //! crit-flag-inevitable / crit-enemy-selfcrit / crit-traced-inc-more-untraced.
 
+use pobr_core::attribute::trace::TraceGraph;
 use pobr_core::calc::crit::resolve_crit;
 use pobr_core::calc::{
     MinimalInput, calculate_minimal, calculate_minimal_traced, calculate_minimal_vs_enemy,
     resolve_crit_traced,
 };
-use pobr_core::trace::TraceGraph;
 use pobr_core::{CalcConfig, ModDb, Modifier};
 use pobr_data::prelude::*;
 

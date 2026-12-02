@@ -9,7 +9,7 @@ use pobr_core::calc::{
     MitigationCtx, MitigationInputs, armour_applies_pct, build_mitigation_ctx, damage_shift_table,
     effective_applied_armour, taken_hit_from_damage,
 };
-use pobr_core::mod_parser::ParseStatus;
+use pobr_core::parse::mod_parser::ParseStatus;
 use pobr_core::{CalcConfig, ModDb, Modifier};
 use pobr_data::prelude::*;
 

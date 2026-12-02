@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use crate::mod_parser::{ParseCtx, ParseError, ParseOutcome};
+use crate::parse::mod_parser::{ParseCtx, ParseError, ParseOutcome};
 
 #[derive(Debug, Clone, Default)]
 pub struct ModCache {

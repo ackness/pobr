@@ -673,7 +673,7 @@ pub fn aura_gem_injects_defensive_buff() {
 }
 
 pub fn all_elemental_aura_modifiers_retain_expansion_scope() {
-    use pobr_core::modifier::ModExpansion;
+    use pobr_core::model::modifier::ModExpansion;
 
     let mut data = repo_data();
     // Current game auras grant individual resistances. Exercise the existing

@@ -11,7 +11,7 @@
 //! modifier has no effect but is collected into the unsupported report;
 //! it's never silently dropped or miscalculated).
 //!
-//! [`parse_mod_engine`]: crate::mod_parser::parse_mod_engine
+//! [`parse_mod_engine`]: crate::parse::mod_parser::parse_mod_engine
 
 use super::outcome::{ParseError, ParseOutcome, ParseStatus};
 
@@ -23,15 +23,15 @@ use super::outcome::{ParseError, ParseOutcome, ParseStatus};
 /// (orchestrator / wasm / CLI) always compile [`CompiledParserRules`] from
 /// `mod_parser_rules.json` and inject it.
 ///
-/// [`CompiledParserRules`]: crate::mod_parser::CompiledParserRules
+/// [`CompiledParserRules`]: crate::parse::mod_parser::CompiledParserRules
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ParseCtx<'a> {
     /// Data-driven parser engine rules. When `Some`, [`ParseCtx::parse`]
     /// goes through [`parse_mod_engine`]; when `None`, every line returns
     /// Unsupported.
     ///
-    /// [`parse_mod_engine`]: crate::mod_parser::parse_mod_engine
-    pub engine: Option<&'a crate::mod_parser::CompiledParserRules>,
+    /// [`parse_mod_engine`]: crate::parse::mod_parser::parse_mod_engine
+    pub engine: Option<&'a crate::parse::mod_parser::CompiledParserRules>,
 }
 
 impl<'a> ParseCtx<'a> {
@@ -45,9 +45,9 @@ impl<'a> ParseCtx<'a> {
     /// [`parse`](Self::parse) goes through [`parse_mod_engine`] (the special
     /// channel is already compiled into [`CompiledParserRules::special`]).
     ///
-    /// [`parse_mod_engine`]: crate::mod_parser::parse_mod_engine
-    /// [`CompiledParserRules::special`]: crate::mod_parser::CompiledParserRules
-    pub fn with_engine(engine: &'a crate::mod_parser::CompiledParserRules) -> Self {
+    /// [`parse_mod_engine`]: crate::parse::mod_parser::parse_mod_engine
+    /// [`CompiledParserRules::special`]: crate::parse::mod_parser::CompiledParserRules
+    pub fn with_engine(engine: &'a crate::parse::mod_parser::CompiledParserRules) -> Self {
         Self {
             engine: Some(engine),
         }
@@ -63,10 +63,10 @@ impl<'a> ParseCtx<'a> {
     ///   but it lands in the unsupported collection (visible to the session
     ///   / reports) rather than being silently swallowed as if parsed.
     ///
-    /// [`parse_mod_engine`]: crate::mod_parser::parse_mod_engine
+    /// [`parse_mod_engine`]: crate::parse::mod_parser::parse_mod_engine
     pub fn parse(&self, text: &str) -> Result<ParseOutcome, ParseError> {
         match self.engine {
-            Some(engine) => Ok(crate::mod_parser::parse_mod_engine(text, engine)),
+            Some(engine) => Ok(crate::parse::mod_parser::parse_mod_engine(text, engine)),
             None => Ok(ParseOutcome {
                 mods: Vec::new(),
                 status: ParseStatus::Unsupported,

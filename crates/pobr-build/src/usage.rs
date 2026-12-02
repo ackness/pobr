@@ -853,7 +853,7 @@ fn missing_slot_base_gate(
 /// A flask/charm payload is explicitly counted by the effect merge only after
 /// selection, constant-effect eligibility and player/slot gates pass.
 fn utility_carrier_gate(modifier: &Modifier) -> Option<ReadGate> {
-    use pobr_core::item::{
+    use pobr_core::ingest::item::{
         CHARM_BUFF_LIST_NAME, FLASK_BUFF_LIST_NAME, INACTIVE_FLASK_BUFF_LIST_NAME,
     };
     (modifier.mod_type == ModType::List
@@ -1189,7 +1189,7 @@ fn holder_name(
             .utility_slots
             .iter()
             .chain(&build.inactive_utility_slots)
-            .find(|(name, _)| pobr_core::item::flask_charm_source(name).id == id)
+            .find(|(name, _)| pobr_core::ingest::item::flask_charm_source(name).id == id)
             .map(|(_, item)| item.base.to_string());
     }
     if let Some(index) = id

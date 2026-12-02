@@ -9,7 +9,7 @@
 //! differently. `status`/`unparsed` are compared too.
 
 use super::outcome::{ParseOutcome, ParseStatus};
-use crate::modifier::ModValue;
+use crate::model::modifier::ModValue;
 use crate::{ModTag, Modifier};
 
 /// Canonicalizes one line's parse result into a comparable string.
