@@ -86,7 +86,7 @@ runs:
       shell: bash
       working-directory: ${{ github.workspace }}
       run: |
-        bash devs/scripts/driver.sh deps
+        python3 -m devtools dev deps
         echo "$GITHUB_WORKSPACE/.cache/runtime/bin" >> "$GITHUB_PATH"
     - name: Pinned GitHub CLI
       if: inputs.gh == 'true'

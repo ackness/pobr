@@ -8,7 +8,7 @@ description: "Choose and run PoBR development commands through mise: setup, focu
 Run from the repository root through `mise run <task> [args]`; use `mise tasks`
 for the current task list. Keep command implementation in `mise.toml` and
 `devs/scripts`, rather than duplicating environment versions or CI policy here.
-The existing `driver.sh` in this skill is a compatibility forwarder.
+The existing `driver.sh` in this skill is a compatibility forwarder to `python3 -m devtools dev`.
 
 Choose only the relevant source:
 

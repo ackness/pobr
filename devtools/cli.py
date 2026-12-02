@@ -11,6 +11,7 @@ from pathlib import Path
 from . import ROOT, ascendancy, benchmarks, diagnostics, ingest
 
 COMMANDS = {
+    "dev": ("devtools.dev", "Repository development commands: Cargo wrappers, gate, warm, deps, vendor, data status"),
     "ci-plan": ("devtools.ci_plan", "Select CI checks from the changed file range"),
     "check-pr": ("devtools.check_pr", "Run offline local PR checks plus affected-crate Rust tests"),
     "e2e": ("devtools.e2e", "Run tiered local Playwright suites and release receipts"),
@@ -43,6 +44,8 @@ def main(argv=None):
         argv = argv[2:]
     if argv and argv[0] in COMMANDS:
         module = importlib.import_module(COMMANDS[argv[0]][0])
+        if argv[0] == "dev":
+            return module.main(argv[1:], caller=caller) or 0
         return module.main(argv[1:]) or 0
     if len(argv) >= 2:
         group, mode = argv[:2]

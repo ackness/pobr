@@ -109,66 +109,25 @@ Release 不存在时创建，已有说明则保留。tag 必须与 Cargo workspa
 `wasm-size.json` / `wasm-size.md` 记录原始字节数、gzip level 9 估算、实际归档大小，
 以及按哈希固定的 pob-web 实测参考。
 `devs/ci/pob-web-wasm-size-baseline.json` 保存获取与测量日期、原始和 gzip 字节、
-产物哈希、压缩运行时。CI 读取这份已提交快照，不下载会变化的上游产物。
+产物哈希、压缩运行时。这是历史测量的一次性快照：获取与测量脚本已随竞品对比工具移除，
+基线本身仍由 `package-wasm.mjs` 读取作为参考。CI 读取这份已提交快照，不下载会变化的上游产物。
 参考部署的二进制与数据源码版本未知；包装层 / shims 的提交不能替代产物来源版本。
 
-获取并测量参考包，再打包、运行 PoBR：
+打包并运行 PoBR：
 
 ```bash
-mise exec -- node web/scripts/benchmark-pob-web.mjs --prepare
-mise exec -- node web/scripts/measure-pob-web-size.mjs --output devs/ci/pob-web-wasm-size-baseline.json
 mise run web package-wasm
 mise run web smoke-wasm-package
-mise exec -- node --test web/scripts/measure-pob-web-size.test.mjs web/scripts/package-wasm.test.mjs
+mise exec -- node --test web/scripts/package-wasm.test.mjs
 ```
 
 参考数据包只压缩一次，使用 gzip level 9；传输估算另压缩 WASM 和 JS，不重复压缩数据 gzip。
 PoBR 完整发布归档还含类型、文档、示例和 skill；参考快照没有同等发布归档，
 因此只比较其运行组件，不能虚构一个参考归档大小。
 
-[pob-web 的 Lua 打包脚本](https://github.com/krauthaufen/pob-web/blob/master/packages/pob-data/bundle-lua.mjs)
-把 PoB Lua 源码、游戏数据和运行库一起打包；其
-[WASM 构建](https://github.com/krauthaufen/pob-web/blob/master/packages/lua-wasm/scripts/build.mjs)
-编译的是 Lua 解释器。PoBR 则把计算代码直接编译到 WASM。
 报告比较 WASM + JS + 压缩数据，并另算全 gzip 传输估算。
 数据内容、机制支持和压缩方式不同，大小对比或打包冒烟测试不能证明数值一致。
 这里测的是磁盘与传输大小，不是运行时内存。
-
-<a id="runtime-performance-comparison"></a>
-
-## 运行性能对照
-
-性能测量是按需实验，不是每次提交的门禁。先用 `mise run setup` 准备开发环境，
-构建 WASM 并同步数据；报告写入忽略的 `.cache/`，不要把一次主机测量当成当前版本的性能承诺。
-
-`mise exec -- node web/scripts/benchmark-pob-web.mjs --prepare` 获取本地参考快照，保留上游许可证，
-固定包装层、shims 和加载补丁，并校验哈希。部署产物的二进制 / 数据源码版本未知。
-后续准备只离线校验原快照；测新部署应使用新目录。
-
-构建 WASM、同步数据后，在仓库根运行：
-`mise exec -- node web/scripts/bench-pob-web.mjs --iterations 9 --warmup 2`。
-完整结果写入 `.cache/pob-web-performance.json`；失败案例保留错误、不报耗时比，
-并使退出码为 1。加 `--pobr-only` 可不依赖参考快照，单独测量全部 PoBR 构筑，
-结果写入 `.cache/pobr-performance.json`，不提供跨引擎耗时比。
-
-脚本显式选择共享 parity 语料中的七个历史构筑，并发现
-`examples/wasm-benchmark/builds/` 的全部样本。
-历史性能组曾排除失败或不稳定的构筑，它们仍在 parity 语料中。
-该性能组经过结果筛选，不能当作无偏样本。
-新 poe.ninja 抓取保留真实赛季、快照、角色 URL、获取日期和构筑码哈希，不自动变成 parity golden。
-样本来源见各构筑目录的 `meta.json`。
-
-基准报告生成后，用 `mise exec -- node web/scripts/snapshot-pob-web-benchmark.mjs --output <file>`
-保存到 `.cache/` 下的精简记录，保留原始采样和诊断、去掉完整分解响应。
-`--output` 必填，避免默认覆盖旧记录。脚本回归检查：
-
-```bash
-mise exec -- node --test web/scripts/benchmark-comparison.test.mjs web/scripts/benchmark-builds.test.mjs web/scripts/benchmark-pob-web.test.mjs
-```
-
-Lua 计时包含 Node Worker 宿主、适配检查和上游无界面 UI 状态准备。
-两侧实现、JSON 响应和支持机制不同。这些测试不能推导纯计算内核速度、增量编辑延迟、
-浏览器表现、内存占用或数值一致性。
 
 <a id="web-data-load-comparison"></a>
 

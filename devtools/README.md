@@ -51,7 +51,7 @@ oracle 任务的 `setup:oracle` 准备在参数解析之后执行。
 旧的 `devs/scripts/` 重复入口与独立 poe.ninja 包装脚本已收拢移除。
 `examples/demo-bd-test/tools/make_fixture.py` 复用本包的 PoB 码解码与元数据提取，其 CLI 不变；
 `pipeline/diagnostics/diff_data.py` 保留为薄兼容入口；
-`devs/scripts/driver.sh` 保留 Cargo/shell 包装子命令与兼容转发；`diagnose`/`accuracy`/`snapshot` 的
+`devtools/dev.py` 实现 Cargo/shell 包装子命令（`devs/scripts/driver.sh` 只剩 pipeline 兼容转发）；`diagnose`/`accuracy`/`snapshot` 的
 实现仍是 `pobr-build` parity 测试，本包只转发参数与环境变量并透传退出码。
 
 ## 布局与工作树绑定

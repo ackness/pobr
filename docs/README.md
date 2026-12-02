@@ -42,7 +42,7 @@
 | 了解数据来源、仓库职责与存储边界 | [数据架构](data-architecture.md) |
 | 查看活动组合、各领域缺口与近期顺序 | [数据现状](data-status.md) |
 | 使用参考引擎对照 | [PoB2 oracle](../tools/pob2-oracle/README.md) |
-| 测量性能或发布包体积 | [按需性能检查](development-workflow.md#慢构建与按需报告)、[WASM 测量](wasm-package.md#runtime-performance-comparison) |
+| 测量性能或发布包体积 | [按需性能检查](development-workflow.md#慢构建与按需报告)、[WASM 测量](wasm-package.md) |
 
 ## 资料与文档维护
 

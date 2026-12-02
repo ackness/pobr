@@ -223,7 +223,7 @@ def main(argv=None):
                     help="Also write the semantic diff as JSON")
     if argv == ["--help"]:
         # The report adapter documents this module through `mise run data:diff`.
-        print("usage: driver.sh diff <verA> <verB> [--domain tree|mods|bases|skill_levels|skill_stats|special_mods|uniques] [--limit N]")
+        print("usage: mise run data:diff <verA> <verB> [--domain tree|mods|bases|skill_levels|skill_stats|special_mods|uniques] [--limit N]")
         return 0
     args = ap.parse_args(argv)
 

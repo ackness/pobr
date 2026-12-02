@@ -416,7 +416,7 @@ sys.exit(int(os.environ.get("MISE_EXIT", "0")))
             with self.subTest(command=command, option=option):
                 result = self.run_script("devs/scripts/driver.sh", command, option)
                 self.assertEqual((result.returncode, result.stderr), (0, ""), result.stderr)
-                expected = {"gap": "usage: gaps.py", "diff": "usage: driver.sh diff"}.get(command, "usage: mise run")
+                expected = {"gap": "usage: gaps.py", "diff": "usage: mise run data:diff"}.get(command, "usage: mise run")
                 self.assertIn(expected, result.stdout)
                 self.assertFalse((self.root / "calls.jsonl").exists())
         result = self.run_script("devs/scripts/driver.sh", "lookup", "Query")
@@ -713,6 +713,8 @@ sys.exit(int(os.environ.get("AUDIT_EXIT", "0")))
     def reference_audit(self, actual):
         (self.root / "devs/scripts").mkdir(parents=True)
         shutil.copyfile(REPO / "devs/scripts/driver.sh", self.root / "devs/scripts/driver.sh")
+        shutil.copytree(REPO / "devtools", self.root / "devtools",
+                        ignore=shutil.ignore_patterns("__pycache__", "tests"))
         pin = {"schema_version": 1, "pob2": {"commit": "a" * 40,
                "repository": "https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2.git",
                "protocol": "pob2-oracle/v1"}}
@@ -752,6 +754,8 @@ class VendorRepositoryIsolationTests(unittest.TestCase):
         self.real_git = shutil.which("git")
         assert self.real_git is not None
         self.write("devs/scripts/driver.sh", (REPO / "devs/scripts/driver.sh").read_text(encoding="utf-8"))
+        shutil.copytree(REPO / "devtools", self.root / "devtools",
+                        ignore=shutil.ignore_patterns("__pycache__", "tests"))
         self.write("data/CURRENT", "1.2.3\n")
         self.sha = "a" * 40
         self.write("devs/reference-sources.json", json.dumps({"schema_version": 1, "pob2": {
@@ -870,6 +874,8 @@ class OracleRuntimeTests(unittest.TestCase):
             dest = self.root / rel
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(REPO / rel, dest)
+        shutil.copytree(REPO / "devtools", self.root / "devtools",
+                        ignore=shutil.ignore_patterns("__pycache__", "tests"))
         # Keep macOS developer runtimes out of these isolated resolution tests.
         resolver = self.root / "devs/scripts/pob2-luajit.sh"
         resolver.write_text(resolver.read_text(encoding="utf-8").replace(

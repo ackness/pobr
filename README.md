@@ -146,7 +146,7 @@ game data and start Vite. The [maintainer guide](docs/maintainer-guide.md) sets
 the validation and review rules, the [development workflow](docs/development-workflow.md)
 covers commands and CI, and [RELEASING.md](RELEASING.md) the data-bump and release
 steps. See the
-[WASM package guide](docs/wasm-package.md#runtime-performance-comparison) for
+[WASM package guide](docs/wasm-package.md) for
 optional performance measurements and their limits.
 
 Rust **edition 2024**; apps and tools inherit the workspace release version.

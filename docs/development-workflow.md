@@ -4,7 +4,7 @@
 
 开发命令是根 `mise.toml` 中的 mise task：`mise tasks` 列出全部，`mise run <task> [参数]` 执行，
 任务名之后的参数原样传递。Python 开发与工作流任务直接进入统一 Python 包 `devtools/`
-（`python3 -m devtools ...`），其余 shell/Cargo 包装任务转发到 `devs/scripts/driver.sh`；
+（`python3 -m devtools ...`）；Cargo/shell 包装任务由 `devtools/dev.py` 实现（`devs/scripts/driver.sh` 仅保留为 pipeline 兼容转发）；
 run skill 正本在 `.agents/skills/`，`.claude/skills/` 下的同名软链仅保留为兼容入口。
 游戏 CLI（`mise exec -- cargo run -p pobr-cli`，二进制 `pobr`）只提供游戏计算命令，不包含任何开发命令。
 本文维护构建、测试、缓存、CI、合并与发版机制；验证范围、review 取舍与计算约定见 [maintainer-guide.md](maintainer-guide.md)，
@@ -647,7 +647,7 @@ mise exec -- cargo run -p pobr-cli -- calculate-build --file <code.txt> --breakd
 ## 其他按需检查
 
 - `mise run smoke`：聚合、解析、Build Code 的代表测试，不先构建整个工作区；不能替代完整门禁。
-- `.claude/skills/run-pobr/driver.sh` 是指向 `.agents` 正本的兼容软链；`.agents/skills/` 之外的本地 agent 配置仍不入库。`smoke` 是环境检查，已有相关测试通过后无需再补一次。
+- `.agents/skills/run-pobr/driver.sh` 是指向 `python3 -m devtools dev` 的兼容转发；`.agents/skills/` 之外的本地 agent 配置仍不入库。`smoke` 是环境检查，已有相关测试通过后无需再补一次。
 - `mise exec -- python3 devs/scripts/test_workflows.py`：检查脚本失败传递、临时目录清理与工作区保护，以及 `compare` 的来源对齐和 `lookup` 的查找（用合成数据），不调用真实 Cargo。
 - `devs/scripts/regen-check.sh`（CI 步骤 “Parse-coverage ratchet”）在已准备数据的隔离副本中运行 `precompile-mods --report`，解析覆盖率不得低于 `devs/ci/parse-coverage-baseline.json`。它不写入或恢复工作区文件。`generated/special_derived.json` 随 owner 包导入，它与天赋树的逐字节一致由 RePoE 的 `mise run adapter:keystones` 检查。
 - `mise exec -- node web/scripts/bench-calc.mjs`：用三个已提交构筑测真实 WASM 的非缓存计算和 16 项批量计算。
