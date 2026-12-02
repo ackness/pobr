@@ -83,7 +83,7 @@ fn benchmark_dark_consequences_pays_life_at_witchtoad_frequency() {
             extra_modifier_texts: vec!["100% increased Cast Speed".into()],
             ..Default::default()
         },
-        DataOrchestratorOptions::reference_conditions(),
+        DataOrchestratorOptions::against_reference_enemy(),
     ] {
         let other = calculate_with_data(&build, data(), &options).unwrap();
         assert_eq!(other.action_rate, out.action_rate);

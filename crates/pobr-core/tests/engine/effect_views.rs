@@ -147,11 +147,6 @@ fn pin_gem_stats_share_the_application_model() {
         ("support_pin_pin_duration_+%_final", 50.0),
     ] {
         let modifiers = pobr_core::rules::skill_stats::skill_modifiers(stat, value).unwrap();
-        assert!(modifiers.iter().all(|m| {
-            m.exporter_rule
-                .as_ref()
-                .is_some_and(|rule| rule.game_source == stat)
-        }));
         s.add_modifiers(modifiers);
     }
     s.perform_minimal().unwrap();

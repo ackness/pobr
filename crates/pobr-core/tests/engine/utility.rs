@@ -228,11 +228,7 @@ fn laviangas_constant_flask_has_zero_uses_and_retains_recovery_per_second() {
     assert!((out["Flask2RecoveryPerSecond"] - 27.75).abs() < 1e-9);
 }
 
-fn possession(
-    spirit: &str,
-    enabled: bool,
-    include_absent: bool,
-) -> pobr_core::calc::CalculationSession {
+fn possession(spirit: &str, enabled: bool) -> pobr_core::calc::CalculationSession {
     use pobr_core::{CalcConfig, Modifier};
     let mut session = super::support::session(MinimalInput {
         base_life: 1000.0,
@@ -242,7 +238,6 @@ fn possession(
         ..Default::default()
     })
     .with_config(CalcConfig::attack().with_mode_combat(true));
-    session.set_exporter_rules(include_absent, Default::default());
     session.add_modifiers([
         Modifier::number("CharmLimit", ModType::Base, 3.0),
         Modifier::number("Armour", ModType::Base, 100.0),
@@ -262,20 +257,20 @@ fn possession(
 
 #[test]
 fn spirit_bear_grants_20_percent_life_and_20_percent_reduced_damage_taken() {
-    let session = possession("Bear", true, true);
+    let session = possession("Bear", true);
     assert_eq!(session.output().life, 1200.0);
     assert_eq!(session.output().taken_multi_physical, 0.8);
 }
 #[test]
 fn spirit_boar_grants_20_percent_extra_fire_and_always_bleeds() {
-    let session = possession("Boar", true, true);
+    let session = possession("Boar", true);
     assert_eq!(session.base_sum("DamageGainAsFire"), 20.0);
     assert_eq!(session.base_sum("BleedChance"), 100.0);
     assert_eq!(session.output().total_hit_avg, 120.0);
 }
 #[test]
 fn spirit_ox_grants_60_percent_armour_and_20_percent_reduced_damage_taken() {
-    let session = possession("Ox", true, true);
+    let session = possession("Ox", true);
     assert_eq!(session.output().armour, 160.0);
     // 1000 Life / 2 * (1 + 60% from SpiritOfTheOxPossessedPlayer).
     assert_eq!(session.output().ailment_threshold, 800.0);
@@ -283,13 +278,13 @@ fn spirit_ox_grants_60_percent_armour_and_20_percent_reduced_damage_taken() {
 }
 #[test]
 fn spirit_cat_grants_60_percent_evasion_and_dex_family_speed() {
-    let session = possession("Cat", true, true);
+    let session = possession("Cat", true);
     assert_eq!(session.output().evasion, 160.0);
     assert_eq!(session.output().action_rate, 2.6);
 }
 #[test]
 fn spirit_stag_grants_20_percent_extra_lightning_and_30_elemental_resistance() {
-    let session = possession("Stag", true, true);
+    let session = possession("Stag", true);
     assert_eq!(session.output().total_hit_avg, 120.0);
     assert_eq!(session.output().fire_resistance, 30.0);
     assert_eq!(session.output().cold_resistance, 30.0);
@@ -304,7 +299,6 @@ fn spirit_stag_resistance_is_not_shared_by_coal_stoker() {
     for (active, expected) in [(false, 0.0), (true, 30.0)] {
         let mut session = super::support::session(MinimalInput::default())
             .with_config(CalcConfig::attack().with_mode_combat(true));
-        session.set_exporter_rules(true, Default::default());
         session.add_modifiers([Modifier::number("CharmLimit", ModType::Base, 3.0)]);
         session
             .add_modifier_texts(&[
@@ -327,19 +321,18 @@ fn spirit_stag_resistance_is_not_shared_by_coal_stoker() {
 
 #[test]
 fn spirit_wolf_grants_30_percent_skill_speed_only_when_source_is_active() {
-    assert_eq!(possession("Wolf", true, true).output().action_rate, 2.6);
-    assert_eq!(possession("Wolf", false, true).output().action_rate, 2.0);
-    assert_eq!(possession("Wolf", true, false).output().action_rate, 2.0);
+    assert_eq!(possession("Wolf", true).output().action_rate, 2.6);
+    assert_eq!(possession("Wolf", false).output().action_rate, 2.0);
 }
 #[test]
 fn spirit_owl_grants_60_percent_es_80_percent_damage_and_20_percent_extra_cold() {
-    let session = possession("Owl", true, true);
+    let session = possession("Owl", true);
     assert_eq!(session.output().energy_shield, 160.0);
     assert_eq!(session.output().total_hit_avg, 216.0);
 }
 #[test]
 fn spirit_primate_grants_80_percent_damage_and_all_damage_can_chill() {
-    let session = possession("Primate", true, true);
+    let session = possession("Primate", true);
     assert_eq!(session.output().total_hit_avg, 180.0);
     for name in [
         "PhysicalCanChill",
@@ -352,7 +345,7 @@ fn spirit_primate_grants_80_percent_damage_and_all_damage_can_chill() {
 }
 #[test]
 fn spirit_serpent_grants_80_percent_damage_and_always_poisons_with_all_types() {
-    let session = possession("Serpent", true, true);
+    let session = possession("Serpent", true);
     assert_eq!(session.output().total_hit_avg, 180.0);
     assert_eq!(session.base_sum("PoisonChance"), 100.0);
     for name in ["FireCanPoison", "ColdCanPoison", "LightningCanPoison"] {
@@ -496,20 +489,18 @@ fn all_possession_modifiers_have_readers_except_documented_heavy_stun_buildup() 
 fn charm_guard_uses_strongest_active_grant_life_cap_and_existing_hit_pool() {
     use pobr_core::{CalcConfig, Modifier};
     // CharmGuardWhileActive6: 355..500 Guard; rank 5: 265..350.
-    for (life, enabled, include_absent, limit, effect, expected) in [
-        (1000.0, true, true, 3.0, 0.0, 500.0),
-        (100.0, true, true, 3.0, 0.0, 200.0), // 200% maximum Life cap.
-        (1000.0, false, true, 3.0, 0.0, 0.0),
-        (1000.0, true, false, 3.0, 0.0, 0.0),
-        (1000.0, true, true, 1.0, 0.0, 350.0), // Second slot unavailable.
-        (1000.0, true, true, 3.0, 20.0, 600.0), // Charm effect, not quality.
+    for (life, enabled, limit, effect, expected) in [
+        (1000.0, true, 3.0, 0.0, 500.0),
+        (100.0, true, 3.0, 0.0, 200.0), // 200% maximum Life cap.
+        (1000.0, false, 3.0, 0.0, 0.0),
+        (1000.0, true, 1.0, 0.0, 350.0),  // Second slot unavailable.
+        (1000.0, true, 3.0, 20.0, 600.0), // Charm effect, not quality.
     ] {
         let mut session = super::support::session(MinimalInput {
             base_life: life,
             ..Default::default()
         })
         .with_config(CalcConfig::default().with_mode_combat(true));
-        session.set_exporter_rules(include_absent, Default::default());
         session.add_modifiers([
             Modifier::number("CharmLimit", ModType::Base, limit),
             Modifier::number("CharmEffect", ModType::Inc, effect),
@@ -529,7 +520,7 @@ fn charm_guard_uses_strongest_active_grant_life_cap_and_existing_hit_pool() {
         session.track_modifier_reads();
         session.perform_minimal().unwrap();
         assert_eq!(session.output().physical_max_hit, life + expected);
-        if enabled && include_absent {
+        if enabled {
             assert!(
                 session
                     .read_modifier_names()

@@ -143,7 +143,7 @@ fn pounce_wolves_exist_only_for_the_selected_summon_effect() {
         ))
         .unwrap()
     };
-    let options = DataOrchestratorOptions::reference_conditions();
+    let options = DataOrchestratorOptions::against_reference_enemy();
     for (enemy, count) in [
         (r#"<Input name="enemyIsBoss" string="None"/>"#, 1.0),
         (
@@ -156,7 +156,7 @@ fn pounce_wolves_exist_only_for_the_selected_summon_effect() {
         let session = pobr_build::calculate_with_data_session(&build, &data, &options).unwrap();
         let output = session.output();
         assert_eq!(output.minions.len(), 1, "only the selected group summons");
-        let wolf = pobr_build::reference_check::main_skill_minion(&build, &data, output)
+        let wolf = pobr_build::main_skill_minion(&build, &data, output)
             .expect("the additional summon effect has a main minion");
         assert_eq!(wolf.minion_id, "WolfMinion");
         assert_eq!(wolf.summoned_by, "WolfPounceSummonWolfPlayer");
@@ -196,7 +196,7 @@ fn pounce_wolves_exist_only_for_the_selected_summon_effect() {
     let output = calculate_with_data(
         &other_set,
         &data,
-        &DataOrchestratorOptions::reference_conditions(),
+        &DataOrchestratorOptions::against_reference_enemy(),
     )
     .unwrap();
     assert_eq!(
@@ -1061,7 +1061,7 @@ fn minion_hit_supports_respect_summoner_exclusions() {
 #[test]
 fn summoned_attacks_use_their_skill_and_summoning_stats() {
     let data = load_data();
-    let opts = DataOrchestratorOptions::against_reference_enemy().on_reference_basis();
+    let opts = DataOrchestratorOptions::against_reference_enemy();
     for (summon, attack, expected) in [
         (
             "SupportingFirePlayer",
@@ -1437,7 +1437,6 @@ Companions gain added Attack Damage equal to 60% of your main hand Weapon's Dama
                 assert_eq!(actual.value, Some(weapon_damage * percent / 100.0));
                 assert_eq!(actual.modifier.origin.as_ref(), Some(&expected));
                 assert_eq!(actual.modifier.source.as_ref(), source_text);
-                assert_eq!(actual.modifier.exporter_rule, source.exporter_rule);
                 // Also require the source text itself, not merely a matching id.
                 assert!(
                     expected

@@ -24,9 +24,9 @@
 //! [`panel_mode_no_regression`], so a convention regression can't go
 //! unnoticed.
 
-use pobr_build::corpus::{CorpusLine, LineSource};
 use pobr_build::{BuildData, DataOrchestratorOptions, calculate_with_data, parse_build_from_code};
 use pobr_core::calc::OutputTable;
+use pobr_parity::corpus::{CorpusLine, LineSource};
 use std::path::{Path, PathBuf};
 
 fn builds_dir() -> PathBuf {
@@ -56,7 +56,7 @@ fn discover_builds() -> Vec<PathBuf> {
 
 fn load_data() -> &'static BuildData {
     // Both modes calculate current data; historical references keep their own identity.
-    super::test_data()
+    super::parity_data().reference_data()
 }
 
 /// Reads meta.json::player_stats (PoB2 golden values).
@@ -124,7 +124,7 @@ fn run_build_mode(dir: &Path, data: &BuildData, mode_effective: bool) -> Option<
     let build = parse_build_from_code(code.trim()).ok()?;
     let opts = DataOrchestratorOptions {
         mode_effective,
-        ..DataOrchestratorOptions::reference_conditions()
+        ..pobr_parity::reference_conditions()
     };
     calculate_with_data(&build, data, &opts).ok()
 }
@@ -1479,7 +1479,7 @@ fn collect_corpus_lines(dir: &Path, data: &BuildData) -> Vec<CorpusLine> {
 #[test]
 fn corpus_unsupported_report() {
     let builds = discover_builds();
-    let data = load_data();
+    let data = super::parity_data().full_data();
     let mut all_lines: Vec<CorpusLine> = Vec::new();
     for dir in &builds {
         all_lines.extend(collect_corpus_lines(dir, &data));
@@ -1489,7 +1489,7 @@ fn corpus_unsupported_report() {
     // (a migration candidate); dropped-tags = pre_flag silently drops a tag (a scope-widening
     // over-apply risk that was previously completely invisible).
     if let Some(rules) = data.parser_rules.as_deref() {
-        use pobr_build::corpus::build_report_engine;
+        use pobr_parity::corpus::build_report_engine;
         let er = build_report_engine(&all_lines, rules);
         // The vendor-verdict source: ModCache golden (vendor's pre-parsed cache of the full corpus, dumped to disk).
         // Gap templates are checked precisely against samples (lowercase after stripping brackets) --
@@ -1498,7 +1498,7 @@ fn corpus_unsupported_report() {
         // parsed" = a real gap (the migration target list).
         let vendor_verdict: std::collections::HashMap<String, bool> = {
             let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../pobr-core/tests/fixtures/modcache_golden.json");
+                .join("../../crates/pobr-core/tests/fixtures/modcache_golden.json");
             std::fs::read_to_string(&path)
                 .ok()
                 .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
@@ -1559,7 +1559,7 @@ fn corpus_unsupported_report() {
             "non-keystone passive skills in medium radius",
             "projectiles deal #% more hit damage to targets in the first",
         ];
-        let verdict_of = |t: &pobr_build::corpus::EngineTemplateStat| -> &'static str {
+        let verdict_of = |t: &pobr_parity::corpus::EngineTemplateStat| -> &'static str {
             if t.template.starts_with("+# to level of all") {
                 return "modeled-elsewhere";
             }
@@ -1574,7 +1574,7 @@ fn corpus_unsupported_report() {
             }
             let mut any_hit = false;
             for s in &t.samples {
-                let key = pobr_build::corpus::strip_brackets(s)
+                let key = pobr_parity::corpus::strip_brackets(s)
                     .trim()
                     .to_ascii_lowercase();
                 if deferred.contains(&key) {

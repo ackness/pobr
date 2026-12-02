@@ -666,7 +666,7 @@ fn capture_with_refs(identity: String) -> (Snapshot, BTreeMap<String, BuildRefs>
                     )
                 })
                 .collect();
-            let minion = pobr_build::reference_check::main_skill_minion(&build, &data, &output);
+            let minion = pobr_build::main_skill_minion(&build, &data, &output);
             stats.insert(
                 "MinionTotalDPS".into(),
                 number(minion.map_or_default(|m| m.dps)),
@@ -797,88 +797,6 @@ fn output_snapshot_matches() {
     };
     require_unchanged(&expected, &actual, summary.as_ref())
         .unwrap_or_else(|error| panic!("{error}"));
-}
-
-#[test]
-#[ignore = "use mise run snapshot:record or snapshot:report"]
-fn snapshot_update() {
-    let path = snapshot_path();
-    let mode = std::env::var("POBR_SNAPSHOT_MODE").expect("snapshot command mode");
-    std::assert_matches!(mode.as_str(), "record" | "report");
-    let migration_snapshot = std::env::var_os("POBR_MIGRATION_SNAPSHOT").map(PathBuf::from);
-    assert!(
-        migration_snapshot.is_none() || mode == "report",
-        "POBR_MIGRATION_SNAPSHOT is only allowed in report mode"
-    );
-    if let Some(candidate) = &migration_snapshot {
-        assert!(
-            !candidate.exists(),
-            "POBR_MIGRATION_SNAPSHOT must be a fresh file"
-        );
-    }
-    let before = if path.exists() {
-        Some(read_snapshot(&path))
-    } else {
-        None
-    };
-    assert!(
-        before.is_some() || mode == "record",
-        "missing snapshot; record the old lock before bumping"
-    );
-    let (after, build_refs) = capture_with_refs(lock_identity());
-    let empty = Snapshot {
-        builds: BTreeMap::new(),
-        ..after.clone()
-    };
-    let before = before.as_ref().unwrap_or(&empty);
-    let changed = changes(before, &after);
-    let root_causes = if changed.is_empty() {
-        RootCauseSummary::default()
-    } else {
-        let facts = baseline_data_dir()
-            .map(|old| diff_fact_domains(&old, &pobr_gamedata::current_data_dir()))
-            .unwrap_or_default();
-        group_root_causes(&changed, &build_refs, &facts)
-    };
-    eprintln!(
-        "L2 lock: {} → {}\nEngine: {} → {}\n{}{}",
-        before.runtime_identity,
-        after.runtime_identity,
-        before.engine_version,
-        after.engine_version,
-        table(&changed),
-        format_root_causes(&root_causes)
-    );
-    eprintln!(
-        "Attribution: game changed / new content unsupported / unexplained; add evidence or an issue in reason."
-    );
-    if let Some(path) = std::env::var_os("POBR_SNAPSHOT_REPORT") {
-        let mut report = serde_json::json!({
-            "schema": "pobr-output-diff/v1",
-            "before": {"runtime_identity": before.runtime_identity, "engine_version": before.engine_version},
-            "after": {"runtime_identity": after.runtime_identity, "engine_version": after.engine_version},
-            "differences": changed,
-        });
-        if !root_causes.groups.is_empty() || !root_causes.unattributed.is_empty() {
-            report["root_causes"] = serde_json::to_value(&root_causes).unwrap();
-        }
-        std::fs::write(path, serde_json::to_string_pretty(&report).unwrap() + "\n")
-            .expect("write diff report");
-    }
-    if let Some(candidate) = migration_snapshot {
-        write_migration_snapshot(&mode, &candidate, &after).unwrap_or_else(|error| {
-            panic!("write migration snapshot {}: {error}", candidate.display())
-        });
-    }
-    if mode == "record" {
-        std::fs::write(&path, serde_json::to_string_pretty(&after).unwrap() + "\n")
-            .expect("write snapshot");
-        eprintln!(
-            "Recorded {} builds in {}",
-            after.builds.len(),
-            path.display()
-        );
-    }
 }
 
 #[test]

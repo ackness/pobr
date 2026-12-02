@@ -239,8 +239,8 @@ def collect(root, out, skip, run=subprocess.run):
         def l2():
             path = out / "measurements/l2.json"
             candidate_path = work / "output-snapshot.json"
-            command("l2", ["cargo", "test", "--locked", "-q", "-p", "pobr-build", "--test", "parity",
-                           "output_snapshot::snapshot_update", "--", "--exact", "--ignored", "--nocapture"],
+            command("l2", ["cargo", "run", "--locked", "-q", "-p", "pobr-parity", "--",
+                           "snapshot", "report"],
                     {**env, "POBR_SNAPSHOT_MODE": "report", "POBR_SNAPSHOT_REPORT": str(path),
                      "POBR_SNAPSHOT_LOCK": str(root / "pipeline/data.lock.json"),
                      "POBR_OUTPUT_SNAPSHOT": str(root / SNAPSHOT),

@@ -1,7 +1,7 @@
 use pobr_build::{DataOrchestratorOptions, calculate_with_data_session, parse_build};
 
 #[test]
-fn prevented_recoup_carrier_values_apply_only_on_game_basis() {
+fn prevented_recoup_carrier_values_scale_linearly_with_percent() {
     let data = crate::test_data();
     let build = parse_build(
         r#"<PathOfBuilding2><Build level="80" className="Warrior"/></PathOfBuilding2>"#,
@@ -17,11 +17,8 @@ fn prevented_recoup_carrier_values_apply_only_on_game_basis() {
             ..Default::default()
         };
         let game = calculate_with_data_session(&build, &data, &options).unwrap();
-        let reference =
-            calculate_with_data_session(&build, &data, &options.on_reference_basis()).unwrap();
         assert!(game.unsupported_modifier_texts().is_empty());
         assert!(game.output().life_recoup_rate > 0.0);
-        assert_eq!(reference.output().life_recoup_rate, 0.0);
         if percent == 5 {
             made_to_last_rate = game.output().life_recoup_rate;
         } else {

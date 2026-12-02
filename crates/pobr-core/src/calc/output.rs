@@ -582,10 +582,9 @@ pub struct OutputTable {
     pub cull_multiplier: f64,
     /// How much sooner an enemy with reserved Life dies (1 without it).
     pub reservation_dps_multiplier: f64,
-    // Per-hand sub-tables (decision D4: strongly-typed sub-tables, with the
-    // flat PoB key `MainHand.X` resolved through display_catalog's pob_key).
-    // The existing top-level fields' semantics = after combineStat (a
-    // single-hand build passes through the OR mode unchanged).
+    // Per-hand sub-tables (strongly-typed sub-tables; the existing top-level
+    // fields' semantics = after combineStat, and a single-hand build passes
+    // through the OR mode unchanged).
     /// Main hand pass sub-result. None for non-attack skills; Some for
     /// attacks (a single-hand attack has off_hand=None).
     pub main_hand: Option<HandOutput>,
@@ -617,12 +616,11 @@ pub struct StoredDamageRange {
 }
 
 /// A single hand's pass output (the field set = combineStat's input
-/// surface, **frozen** -- per review C6c: crossbow fields
-/// (FiringRate/ReloadTime family) and ailment extension fields are appended
-/// in their own separate future commits, avoiding repeated pob_key changes
-/// in display_catalog. `accuracy` isn't on the current MinimalOutput
-/// surface; it'll be appended alongside its own commit once display needs it.
-///  `stored_ranges` was appended per the C6c convention -- the min/max input surface for ailment magnitude).
+/// surface; crossbow fields (FiringRate/ReloadTime family) and ailment
+/// extension fields are appended in separate commits. `accuracy` isn't on the
+/// current MinimalOutput surface; it'll be appended alongside its own commit
+/// once display needs it. `stored_ranges` provides the min/max input surface
+/// for ailment magnitude).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct HandOutput {
     pub hit_calcs: HitCalcs,
@@ -984,8 +982,7 @@ impl Default for OutputTable {
             mana_cost: 0.0,
             life_cost: 0.0,
             spirit_reserved: 0.0,
-            // Defence extensions (W0.2): all neutral 0 until wired up
-            // (ParityStatus=Planned, not included in extract_display_values).
+            // Defence extensions: all neutral 0 until wired up.
             spirit: 0.0,
             spirit_unreserved: 0.0,
             block_chance_max: 0.0,

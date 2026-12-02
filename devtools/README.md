@@ -44,7 +44,7 @@ oracle 任务的 `setup:oracle` 准备在参数解析之后执行。
 | `devtools check-docs` | 跟踪文档链接、锚点与过时引用检查（由 `mise run check:workflows` 调用） |
 | `devtools translation-coverage` | 游戏文本各语言缺译统计（`mise run i18n:coverage` 与 CI web job） |
 | `devtools config-coverage` / `config-relevance` | 配置控件覆盖统计与游戏相关性过滤表生成 |
-| `devtools output-coverage` | `display_catalog.pob_key` 对照 oracle 完整输出的覆盖统计 |
+| `devtools output-coverage` | `pobr-parity pob-keys --json` 对照 oracle 完整输出的覆盖统计 |
 | `devtools cache-report` | `.cache/`、`target/` 等本地缓存体积只读汇总（`mise run cache`） |
 
 `mise.toml` 与 GitHub Actions 中的 Python 开发任务直接调用 `python3 -m devtools ...`；
@@ -52,7 +52,7 @@ oracle 任务的 `setup:oracle` 准备在参数解析之后执行。
 `examples/demo-bd-test/tools/make_fixture.py` 复用本包的 PoB 码解码与元数据提取，其 CLI 不变；
 `pipeline/diagnostics/diff_data.py` 保留为薄兼容入口；
 `devtools/dev.py` 实现 Cargo/shell 包装子命令（`devs/scripts/driver.sh` 只剩 pipeline 兼容转发）；`diagnose`/`accuracy`/`snapshot` 的
-实现仍是 `pobr-build` parity 测试，本包只转发参数与环境变量并透传退出码。
+实现位于独立的离线工具 crate `tools/pobr-parity`，本包只转发参数并透传退出码。
 
 ## 布局与工作树绑定
 

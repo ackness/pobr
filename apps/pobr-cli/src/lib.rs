@@ -20,8 +20,7 @@ use std::path::PathBuf;
 
 use pobr_build::{
     Build, BuildData, DataOrchestratorOptions, ImportedBuild, calculate_with_data_session,
-    compare_build_to_reference, diagnose_tree_version, import_build_from_code,
-    parse_build_from_code,
+    diagnose_tree_version, import_build_from_code, parse_build_from_code,
 };
 use pobr_core::calc::{CalculationSession, MinimalInput, MinimalOutput, OutputTable};
 use pobr_core::ingest::item::ingest_item_with_ctx;
@@ -1126,47 +1125,6 @@ pub struct MissingItem {
     pub reason: String,
 }
 
-/// A stat that differs from the value the build code was exported with.
-#[derive(Debug, Clone, Serialize)]
-pub struct ReferenceDifference {
-    /// Display stat id.
-    pub stat: String,
-    /// The exporting tool's name for it.
-    pub pob_key: String,
-    pub pobr: f64,
-    pub reference: f64,
-    /// `pobr / reference`; absent when the reference is zero or not finite.
-    pub ratio: Option<f64>,
-}
-
-/// The result against the `<PlayerStat>` values the build code carries. Those
-/// are the exporting tool's numbers at export time (usually PoB2's): a
-/// reference, not the game's values. A difference says the tools disagree.
-#[derive(Debug, Clone, Serialize)]
-pub struct ReferenceCheck {
-    pub tolerance: f64,
-    /// `true` when the rows compare the main skill at its own rate of use
-    /// because the exporter lacks its trigger model. `output` retains the
-    /// modelled trigger rate, or zero when the event rate is unmodelled, so
-    /// its DPS and action rate can differ from the reference rows' values.
-    pub at_own_rate_of_use: bool,
-    /// `true` when the main skill is a rain and the rows below count a hit
-    /// whenever the enemy can be hit again, as the exporter does; `output`
-    /// counts the hits of the arrows that land (`output.rain`).
-    pub rain_hits_whenever_allowed: bool,
-    /// `true` when the reference assumes continuous orb/storm exposure;
-    /// `output` can instead be limited by duration and casting frequency.
-    pub periodic_hits_assume_sustained: bool,
-    /// Absent parser/stat rules are omitted only from this reference block.
-    pub exporter_absent_rules_omitted: bool,
-    pub compared: usize,
-    pub agreeing: usize,
-    pub differing: Vec<ReferenceDifference>,
-}
-
-/// Relative difference above which a stat is listed in [`ReferenceCheck::differing`].
-pub const REFERENCE_TOLERANCE: f64 = 0.05;
-
 /// The `calculate-build` report: Build summary plus calc output plus passive-tree version reconciliation diagnostics.
 #[derive(Debug, Clone, Serialize)]
 pub struct CalculateBuildReport {
@@ -1179,16 +1137,7 @@ pub struct CalculateBuildReport {
     pub missing_items: Vec<MissingItem>,
     pub build: BuildSummary,
     pub output: CalculateBuildOutput,
-    /// Absent when the code carries no reference values, or when the request
-    /// overrides the conditions they were exported under (panel basis, an
-    /// explicit enemy level, or an enemy tier other than PoB2's default).
-    pub reference: Option<ReferenceCheck>,
     pub tree_version: TreeVersionDiag,
-    /// `true` when calculated on the reference's basis
-    /// ([`BuildDetail::reference_basis`]): `output` and the breakdowns then
-    /// leave out the models the reference's exporter lacks.
-    #[serde(skip_serializing_if = "is_false")]
-    pub reference_basis: bool,
     /// The stats asked for with [`BuildDetail::breakdown`], in that order.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub breakdowns: Vec<StatBreakdownEntry>,
@@ -1197,14 +1146,9 @@ pub struct CalculateBuildReport {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub main_skill: Option<pobr_build::breakdown::MainSkillBreakdown>,
     /// With [`BuildDetail::usage`]: what the calculation did with each of the
-    /// build's lines. Always of the calculation with every model on, also
-    /// on the reference's basis: a model that basis turns off reads lines,
-    /// which would otherwise be reported as unused.
+    /// build's lines.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub usage: Option<pobr_build::usage::LineUsage>,
-    /// With --usage: isolated per-rule differences on the reference model basis.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub beyond_pob2: Vec<pobr_build::exporter_impact::ExporterRuleImpact>,
     /// The texts above shown in a `--lang` locale that are not official:
     /// rendered text -> who wrote it (`agent` / `human`, the translation
     /// repository's own supplement). Absent when every shown text is official.
@@ -1212,23 +1156,14 @@ pub struct CalculateBuildReport {
     pub origins: Origins,
 }
 
-fn is_false(value: &bool) -> bool {
-    !*value
-}
-
 /// Computes end-to-end from a PoB Build Code: decode -> [`parse_build_from_code`]
 /// -> [`BuildData::load`] -> [`calculate_with_data_session`], returning a Build summary plus the key output fields.
-///
-/// This is the CLI entry point for build-layer integration: it drives every
-/// source (equipment / passive tree / skill gems / character base / enemy)
-/// into the REAL calc engine, producing scalars that can be compared
-/// directly against PoB2's panel.
 pub fn calculate_build(req: &CalculateBuildRequest) -> Result<CalculateBuildReport, CliError> {
     calculate_build_detailed(req, &BuildDetail::default())
 }
 
 /// [`calculate_build`] with what `detail` asks for beyond the default
-/// output: the breakdowns of some stats, and the reference's basis.
+/// output: the breakdowns of some stats and the usage ledger.
 pub fn calculate_build_detailed(
     req: &CalculateBuildRequest,
     detail: &BuildDetail,
@@ -1255,8 +1190,6 @@ pub fn calculate_build_detailed(
                 .any(|s| matches!(s.as_str(), "FullDPS" | "FullDotDPS")),
         ..Default::default()
     };
-    // The ledger of lines comes from a diagnosis, which calculates exactly as
-    // a plain calculation does; with every model on, that is the report's.
     let diagnosis = detail
         .usage
         .then(|| pobr_build::diagnose(&build, &build_data, &opts))
@@ -1264,15 +1197,8 @@ pub fn calculate_build_detailed(
     let usage = diagnosis
         .as_ref()
         .map(|diagnosis| pobr_build::usage::line_usage(diagnosis, &build, &build_data));
-    // On the reference's basis the models its exporter lacks are off for the
-    // whole report, so the output and the breakdowns answer its question.
-    let opts = if detail.reference_basis {
-        opts.on_reference_basis()
-    } else {
-        opts
-    };
     let session = match diagnosis {
-        Some(diagnosis) if !detail.reference_basis && !opts.full_dps => diagnosis.session,
+        Some(diagnosis) if !opts.full_dps => diagnosis.session,
         _ => calculate_with_data_session(&build, &build_data, &opts)?,
     };
     let out = session.output();
@@ -1369,91 +1295,18 @@ pub fn calculate_build_detailed(
             .collect(),
     };
 
-    // The reference was exported on the effective basis against the build's
-    // own enemy; any other request compares two different questions.
-    let same_conditions =
-        req.mode_effective && req.enemy_level == 0 && req.enemy_tier == EnemyTier::Pinnacle;
-    let compares = same_conditions && !import.reference_stats.is_empty();
-    // The exporter has no Energy model: its numbers for a spell in a meta gem
-    // are at the spell's own rate of use. It counts a rain's hits whenever
-    // the enemy can be hit again. The comparison asks the same questions, so
-    // it is made on that basis, not at the rates the output above reports.
-    let event_rate_unmodelled = session.has_flag(pobr_core::calc::trigger::EVENT_RATE_UNMODELLED);
-    let at_own_rate = compares
-        && (event_rate_unmodelled
-            || out
-                .energy_trigger
-                .as_ref()
-                .is_some_and(|terms| !terms.at_own_rate));
-    let rain_hits_whenever_allowed = compares && output.rain.is_some();
-    let periodic_hits_assume_sustained = compares && session.has_periodic_hits();
-    let exporter_absent_rules_omitted = compares
-        && session
-            .exporter_rules()
-            .any(|rule| rule.exporter == pobr_data::source::ExporterCoverage::Absent);
-    let on_basis = (!detail.reference_basis
-        && (at_own_rate
-            || rain_hits_whenever_allowed
-            || periodic_hits_assume_sustained
-            || exporter_absent_rules_omitted))
-        .then(|| {
-            calculate_with_data_session(&build, &build_data, &opts.clone().on_reference_basis())
-        })
-        .transpose()?;
-    let reference = compares.then(|| {
-        let reference_out = on_basis.as_ref().map_or(out, |session| session.output());
-        let rows = compare_build_to_reference(&build, &build_data, reference_out, &import);
-        let differing: Vec<ReferenceDifference> = rows
-            .iter()
-            .filter(|row| !row.agrees(REFERENCE_TOLERANCE))
-            .map(|row| ReferenceDifference {
-                stat: row.id.clone(),
-                pob_key: row.pob_key.clone(),
-                pobr: row.pobr,
-                reference: row.reference,
-                ratio: row.ratio(),
-            })
-            .collect();
-        ReferenceCheck {
-            tolerance: REFERENCE_TOLERANCE,
-            at_own_rate_of_use: at_own_rate,
-            rain_hits_whenever_allowed,
-            periodic_hits_assume_sustained,
-            exporter_absent_rules_omitted,
-            compared: rows.len(),
-            agreeing: rows.len() - differing.len(),
-            differing,
-        }
-    });
-
     let stats = breakdown::requested_stats(&detail.breakdown);
-    let breakdown_rows = if compares {
-        compare_build_to_reference(&build, &build_data, out, &import)
-    } else {
-        Vec::new()
-    };
     let main_minion = pobr_build::main_skill_minion(&build, &build_data, out).and_then(|minion| {
         out.minions
             .iter()
             .position(|other| std::ptr::eq(other, minion))
             .map(|index| (index, minion))
     });
-    let breakdowns = breakdown::breakdown_entries(&session, &stats, &breakdown_rows, main_minion);
+    let breakdowns = breakdown::breakdown_entries(&session, &stats, main_minion);
     let main_skill = (!stats.is_empty())
         .then(|| pobr_build::breakdown::main_skill_breakdown(&build, &build_data, out))
         .flatten();
 
-    let beyond_pob2 = if detail.usage && compares {
-        pobr_build::exporter_impact::exporter_rule_impacts(
-            &build,
-            &build_data,
-            &opts,
-            &import,
-            on_basis.as_ref().unwrap_or(&session),
-        )?
-    } else {
-        Vec::new()
-    };
     Ok(CalculateBuildReport {
         data_version: game_data.manifest()?.poe_version,
         provenance: pobr_build::provenance::CalculationProvenance::from_data(
@@ -1472,17 +1325,14 @@ pub fn calculate_build_detailed(
             .collect(),
         build: summary,
         output,
-        reference,
         tree_version: TreeVersionDiag {
             build_tree_version: tree_report.build_tree_version,
             unknown_node_count: tree_report.unknown_nodes.len(),
             unknown_nodes: tree_report.unknown_nodes,
         },
-        reference_basis: detail.reference_basis,
         breakdowns,
         main_skill,
         usage,
-        beyond_pob2,
         origins: Default::default(),
     })
 }

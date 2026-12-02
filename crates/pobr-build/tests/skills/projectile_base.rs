@@ -269,7 +269,7 @@ fn selected_sets_and_support_groups_keep_independent_bases() {
 }
 
 #[test]
-fn owned_totals_keep_priority_and_exporter_policy_with_catalog_fallback() {
+fn owned_totals_keep_priority_with_catalog_fallback() {
     let mut data = data(Some(4.0));
     data.stat_map_catalog = Some(catalog());
     data.skill_stat_sets
@@ -289,43 +289,30 @@ fn owned_totals_keep_priority_and_exporter_policy_with_catalog_fallback() {
         1,
         2,
     ));
-    for (include_absent, override_rule, enabled) in [
-        (true, None, true),
-        (false, None, false),
-        (false, Some(true), true),
-        (true, Some(false), false),
-    ] {
-        let mut options = DataOrchestratorOptions {
-            exporter_absent_rules: include_absent,
-            stat_map_mode: StatMapMode::Compare,
-            ..options()
-        };
-        if let Some(value) = override_rule {
-            options
-                .exporter_rule_overrides
-                .insert("base_spell_mana_cost_efficiency_+%".into(), value);
-        }
-        let report = calculate_with_data_report(&selected, &data, &options).unwrap();
-        assert_eq!(
-            report.session.output().projectile_count,
-            6.0,
-            "owned rule beats rejected per-set catalog entry"
-        );
-        assert_eq!(
-            !report.session.mods_named("ManaCostEfficiency").is_empty(),
-            enabled
-        );
-        assert!(
-            report
-                .stat_map_records
-                .iter()
-                .any(|record| record.stat == "base_number_of_projectiles"
-                    && record.classification == "mapped")
-        );
-    }
+    let options = DataOrchestratorOptions {
+        stat_map_mode: StatMapMode::Compare,
+        ..options()
+    };
+    let report = calculate_with_data_report(&selected, &data, &options).unwrap();
+    assert_eq!(
+        report.session.output().projectile_count,
+        6.0,
+        "owned rule beats rejected per-set catalog entry"
+    );
+    assert!(
+        !report.session.mods_named("ManaCostEfficiency").is_empty(),
+        "owned efficiency stat applies on game basis"
+    );
+    assert!(
+        report
+            .stat_map_records
+            .iter()
+            .any(|record| record.stat == "base_number_of_projectiles"
+                && record.classification == "mapped")
+    );
     // The old catalog's -1 offset is also bypassed for the primary set.
     assert_eq!(
-        calculate_with_data_session(&build(), &data, &options())
+        calculate_with_data_session(&build(), &data, &options)
             .unwrap()
             .output()
             .projectile_count,

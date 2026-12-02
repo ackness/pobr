@@ -446,65 +446,35 @@ fn onslaught_only_applies_during_the_source_items_effect() {
 }
 
 #[test]
-fn reference_basis_filters_nested_onslaught_and_stat_rules() {
+fn nested_onslaught_and_spell_mana_cost_efficiency_apply_in_combat() {
     use pobr_core::calc::skill_mechanics::calc_mana_cost;
     use pobr_core::rules::skill_stats;
     use pobr_data::catalog::buffs::BuffDefinitionsDef;
     let path = crate::support::test_data_dir().join("../overlay-common/buff_definitions.json");
     let definitions: BuffDefinitionsDef =
         serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
-    for (include_absent, expected_rate, expected_cost) in [(true, 2.4, 100.0), (false, 2.0, 139.0)]
-    {
-        let mut session = crate::support::session(MinimalInput {
-            base_action_rate: 2.0,
-            ..MinimalInput::default()
-        })
-        .with_config(CalcConfig::spell().with_mode_combat(true));
-        session.set_exporter_rules(include_absent, Default::default());
-        session.set_buff_definitions(definitions.buffs.clone());
-        session.add_modifiers([Modifier::number("CharmLimit", ModType::Base, 1.0)]);
-        session.add_modifiers(carrier_for(
-            "Charm 1",
-            "Silver Charm",
-            &["Grants Onslaught during effect"],
-        ));
-        session.add_modifiers(
-            skill_stats::skill_modifiers("base_spell_mana_cost_efficiency_+%", 39.0).unwrap(),
-        );
-        assert_eq!(
-            session.perform_minimal().unwrap().action_rate,
-            expected_rate
-        );
-        // Game Onslaught: 20% Skill Speed and 10% Movement Speed.
-        assert_eq!(
-            session.stat_totals("MovementSpeed").1,
-            if include_absent { 10.0 } else { 0.0 }
-        );
-        assert_eq!(
-            calc_mana_cost(session.mod_db(), &CalcConfig::spell(), 139.0).final_cost,
-            expected_cost
-        );
-        assert_eq!(session.mod_db().exporter_rules().count(), 2);
-    }
-}
-
-#[test]
-fn exporter_differs_rule_stays_in_reference_mode() {
-    use pobr_data::source::{ExporterCoverage, ExporterRule};
-    let mut modifier = Modifier::number("Life", ModType::Base, 123.0);
-    modifier.exporter_rule = Some(std::sync::Arc::new(ExporterRule {
-        id: "test_differs".into(),
-        exporter: ExporterCoverage::Differs,
-        game_source: "+123 to maximum Life".into(),
-    }));
-    let mut db = ModDb::new();
-    db.set_exporter_rules(false, Default::default());
-    db.add_mod(modifier);
-    assert_eq!(
-        db.sum(ModType::Base, &CalcConfig::new(), &[ModName::from("Life")]),
-        123.0
+    let mut session = crate::support::session(MinimalInput {
+        base_action_rate: 2.0,
+        ..MinimalInput::default()
+    })
+    .with_config(CalcConfig::spell().with_mode_combat(true));
+    session.set_buff_definitions(definitions.buffs.clone());
+    session.add_modifiers([Modifier::number("CharmLimit", ModType::Base, 1.0)]);
+    session.add_modifiers(carrier_for(
+        "Charm 1",
+        "Silver Charm",
+        &["Grants Onslaught during effect"],
+    ));
+    session.add_modifiers(
+        skill_stats::skill_modifiers("base_spell_mana_cost_efficiency_+%", 39.0).unwrap(),
     );
-    assert_eq!(db.exporter_rules().count(), 1);
+    assert_eq!(session.perform_minimal().unwrap().action_rate, 2.4);
+    // Game Onslaught: 20% Skill Speed and 10% Movement Speed.
+    assert_eq!(session.stat_totals("MovementSpeed").1, 10.0);
+    assert_eq!(
+        calc_mana_cost(session.mod_db(), &CalcConfig::spell(), 139.0).final_cost,
+        100.0
+    );
 }
 
 /// Game stat `local_flask_damage_taken_goes_to_life_over_4_seconds_%_during_effect`

@@ -511,10 +511,13 @@ fn unmodelled_meta_gems_report_their_gain_stats_instead_of_self_casting() {
             gain_stats.join(", "),
         )));
 
-        // The reference exporter uses the spell's own rate, with no Energy model.
-        let reference_options = DataOrchestratorOptions::reference_conditions();
+        // With the Energy trigger model disabled, the spell uses its own rate.
+        let own_rate_options = DataOrchestratorOptions {
+            energy_triggers: false,
+            ..DataOrchestratorOptions::against_reference_enemy()
+        };
         let reference =
-            pobr_build::calculate_with_data_session(&build, &data, &reference_options).unwrap();
+            pobr_build::calculate_with_data_session(&build, &data, &own_rate_options).unwrap();
         assert!(!reference.has_flag(EVENT_RATE_UNMODELLED), "{meta}");
         assert!(
             reference
@@ -530,7 +533,7 @@ fn unmodelled_meta_gems_report_their_gain_stats_instead_of_self_casting() {
             .skill_types
             .retain(|kind| kind != "Meta");
         let own =
-            pobr_build::calculate_with_data_session(&build, &own_data, &reference_options).unwrap();
+            pobr_build::calculate_with_data_session(&build, &own_data, &own_rate_options).unwrap();
         assert!(reference.output().dps > 0.0, "{meta}");
         assert_eq!(reference.output(), own.output(), "{meta}");
     }
@@ -594,12 +597,12 @@ fn reference_meta_selection_skips_newly_recognized_gems_before_cast_on_crit() {
             &format!(r#"mainActiveSkill="3">{}"#, gem(first, first)),
         );
         let build = parse_build(&xml).unwrap();
-        let reference = pobr_build::calculate_with_data_session(
-            &build,
-            &data,
-            &DataOrchestratorOptions::reference_conditions(),
-        )
-        .unwrap();
+        let own_rate_options = DataOrchestratorOptions {
+            energy_triggers: false,
+            ..DataOrchestratorOptions::against_reference_enemy()
+        };
+        let reference =
+            pobr_build::calculate_with_data_session(&build, &data, &own_rate_options).unwrap();
         assert!(!reference.has_flag(EVENT_RATE_UNMODELLED), "{first}");
         assert!(!reference.has_flag("TriggerSourceGlobal"), "{first}");
         assert!(
@@ -608,11 +611,7 @@ fn reference_meta_selection_skips_newly_recognized_gems_before_cast_on_crit() {
                 .iter()
                 .all(|limit| !limit.starts_with("MetaTrigger:"))
         );
-        let original = calculate(
-            &data,
-            &build_xml(&[], &[spark()], COMET),
-            &DataOrchestratorOptions::reference_conditions(),
-        );
+        let original = calculate(&data, &build_xml(&[], &[spark()], COMET), &own_rate_options);
         assert_eq!(reference.output().dps, original.dps, "{first}");
         assert_eq!(
             reference.output().action_rate,
@@ -826,7 +825,7 @@ fn energy_triggered_periodic_payloads_keep_their_hit_cadence() {
         );
         assert_eq!(unknown.action_rate, own.action_rate);
         assert_eq!(unknown.dps, own.dps);
-        // Reference mode never applies the Energy cadence, even with an explicit zero.
+        // With energy_triggers disabled, the Energy cadence is skipped even with an explicit zero.
         let reference = calculate(
             &data,
             &meta_xml(
@@ -835,7 +834,11 @@ fn energy_triggered_periodic_payloads_keep_their_hit_cadence() {
                 &[("energyIncomingHitRate", 0.0)],
             )
             .replace("CometPlayer", skill),
-            &opts.clone().on_reference_basis(),
+            &DataOrchestratorOptions {
+                energy_triggers: false,
+                periodic_uptime: false,
+                ..opts.clone()
+            },
         );
         assert_eq!(reference.energy_trigger, None);
         assert_rate(reference.action_rate, active_rate);
@@ -1114,15 +1117,11 @@ fn energy_meta_worked_builds_keep_reference_dps_and_expose_game_rates() {
         let options = DataOrchestratorOptions::against_reference_enemy();
         let session = pobr_build::calculate_with_data_session(&build, &data, &options).unwrap();
         let game = session.output();
-        let reference =
-            calculate_with_data(&build, &data, &options.clone().on_reference_basis()).unwrap();
         let own = calculate_with_data(
             &build,
             &data,
             &DataOrchestratorOptions {
                 energy_triggers: false,
-                // Own-use comparison also omits the exporter's missing charm rule.
-                exporter_absent_rules: false,
                 ..options
             },
         )
@@ -1134,21 +1133,8 @@ fn energy_meta_worked_builds_keep_reference_dps_and_expose_game_rates() {
             "{meta}: {:?}",
             game.energy_trigger
         );
-        assert!(game.dps != reference.dps, "{meta}");
-        assert_eq!(reference.dps, own.dps, "{meta}");
-        let expected_reference = match meta {
-            "MetaCastOnElementalAilmentPlayer" => 419_890.254_016_925,
-            "MetaCastOnBlockPlayer" => 102_277.722_856_159,
-            "MetaSpellslingerPlayer" => 173_633.921_810_672,
-            "MetaCastOnMinionDeathPlayer" => 522_250.578_473_133,
-            _ => unreachable!(),
-        };
-        assert!(
-            (reference.dps / expected_reference - 1.0).abs() < 1e-9,
-            "{meta}: {}",
-            reference.dps
-        );
-        assert_eq!(reference.energy_trigger, None);
+        assert!(game.dps != own.dps, "{meta}");
+        assert_eq!(own.energy_trigger, None);
         if matches!(
             meta,
             "MetaCastOnBlockPlayer" | "MetaCastOnMinionDeathPlayer"
@@ -1168,7 +1154,7 @@ fn energy_meta_worked_builds_keep_reference_dps_and_expose_game_rates() {
             .unwrap();
             assert!(unset.energy_trigger.as_ref().unwrap().at_own_rate, "{meta}");
             assert_eq!(unset.energy_trigger_source, None, "{meta}");
-            assert_eq!(unset.dps, reference.dps, "{meta}");
+            assert_eq!(unset.dps, own.dps, "{meta}");
         }
         assert!(session.derived_detail("SkillTriggerRate").is_some());
         let steps = session.stat_formula("TotalDPS").expect("trigger DPS steps");
@@ -1180,9 +1166,9 @@ fn energy_meta_worked_builds_keep_reference_dps_and_expose_game_rates() {
                 .any(|step| step.op == pobr_core::calc::FormulaOp::EnergyTrigger)
         );
         eprintln!(
-            "{meta} {spell}: game TotalDPS={} reference TotalDPS={}, maximum={}, energy/event={}, rate={}",
+            "{meta} {spell}: game TotalDPS={} own-rate TotalDPS={}, maximum={}, energy/event={}, rate={}",
             game.dps,
-            reference.dps,
+            own.dps,
             game.energy_trigger_maximum,
             game.energy_per_trigger_event,
             game.skill_trigger_rate
@@ -1207,7 +1193,14 @@ fn meta_gems_keep_their_own_rate_and_explain_missing_energy_sources() {
         let session =
             pobr_build::calculate_with_data_session(&build, &data, &options(BOSS.0, &[])).unwrap();
         let game = session.output();
-        let own = calculate(&data, &xml, &options(BOSS.0, &[]).on_reference_basis());
+        let own = calculate(
+            &data,
+            &xml,
+            &DataOrchestratorOptions {
+                energy_triggers: false,
+                ..options(BOSS.0, &[])
+            },
+        );
         assert!(own.dps > 0.0, "{meta}");
         assert_eq!(own.energy_trigger, None, "{meta}");
         assert_eq!(game.dps, own.dps, "{meta}");

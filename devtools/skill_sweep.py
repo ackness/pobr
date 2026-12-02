@@ -12,7 +12,7 @@ are only inventoried. Pure movement, command-only and empty effects are skipped.
 
 XML, build codes and oracle JSON live in .cache/skill-sweep; oracle keys include
 XML, vendor commit and wrapper contents. --refresh recalculates the oracle;
-PoBR always runs again. --no-build reuses target/debug/pobr. Output defaults to
+PoBR always runs again. --no-build reuses target/debug/pobr-parity. Output defaults to
 .cache/skill-sweep/report.json and report.txt for a full sweep; --skill writes
 report-selected.json and report-selected.txt so focused runs retain the last full
 inventory. Explicit --json/--text paths override these defaults. Standard library only.
@@ -632,12 +632,12 @@ def main(argv=None, *, prepare=None):
             parser.error("unknown active effect IDs: " + ", ".join(sorted(unknown)))
         cases = [c for c in cases if c["skill_id"] in args.skill or case_label(c) in args.skill]
         skipped = [c for c in skipped if c["skill_id"] in args.skill or case_label(c) in args.skill]
-    binary = Path(os.environ["POBR_BIN"]).resolve() if os.environ.get("POBR_BIN") else REPO / "target/debug/pobr"
+    binary = Path(os.environ["POBR_BIN"]).resolve() if os.environ.get("POBR_BIN") else REPO / "target/debug/pobr-parity"
     if not args.no_build and not os.environ.get("POBR_BIN"):
         env = {**os.environ, "CARGO_BUILD_JOBS": "2", "RUST_TEST_THREADS": "2", "CARGO_TARGET_DIR": str(REPO / "target")}
-        subprocess.run(["cargo", "build", "-q", "-p", "pobr-cli"], cwd=REPO, env=env, check=True)
+        subprocess.run(["cargo", "build", "-q", "-p", "pobr-parity"], cwd=REPO, env=env, check=True)
     if not binary.is_file():
-        parser.error("missing target/debug/pobr; omit --no-build")
+        parser.error("missing target/debug/pobr-parity; omit --no-build")
     wrapper = b"".join(p.read_bytes() for p in sorted((REPO / "tools/pob2-oracle").rglob("*")) if p.is_file())
     bases = read_json(directory / "base/base_items.json")
     started = time.monotonic()

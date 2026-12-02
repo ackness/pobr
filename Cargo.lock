@@ -525,6 +525,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "pobr-parity"
+version = "0.0.58"
+dependencies = [
+ "clap",
+ "pobr-build",
+ "pobr-core",
+ "pobr-data",
+ "pobr-gamedata",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "pobr-tree"
 version = "0.0.29"
 dependencies = [

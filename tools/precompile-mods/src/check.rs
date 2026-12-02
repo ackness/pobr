@@ -341,7 +341,13 @@ fn deserialize_strict<T: DeserializeOwned>(
         let p = p.to_string();
         // `_meta` is the generator/provenance header, absent from the consumer
         // schema on purpose — not a contributor mistake.
-        if p != "_meta" && !p.starts_with("_meta.") {
+        // `entries.<n>.exporter` is an offline parity-classification annotation
+        // consumed by `tools/pobr-parity`, absent from the production schema.
+        let is_exporter_annotation = p
+            .strip_prefix("entries.")
+            .and_then(|rest| rest.strip_suffix(".exporter"))
+            .is_some_and(|idx| !idx.is_empty() && idx.bytes().all(|b| b.is_ascii_digit()));
+        if p != "_meta" && !p.starts_with("_meta.") && !is_exporter_annotation {
             unknown.push(p);
         }
     });

@@ -11,63 +11,6 @@ use pobr_data::prelude::*;
 
 use crate::{CalcConfig, ModTag, ModValue, Modifier};
 
-/// Coverage of PoBR-owned stat rules. Unlisted game stats retain `same`.
-/// The stat id itself is the game source; use the same metadata for every channel.
-fn exporter_rule(stat: &str) -> Option<std::sync::Arc<pobr_data::source::ExporterRule>> {
-    static RULES: std::sync::LazyLock<Vec<std::sync::Arc<pobr_data::source::ExporterRule>>> =
-        std::sync::LazyLock::new(|| {
-            [
-                "base_spell_mana_cost_efficiency_+%",
-                "active_skill_damaging_ailment_effect_+%_final",
-                "base_skill_buff_banner_attack_speed_+%_to_apply",
-                // The per-hit Armour Break, debuff uptime, curse delay and
-                // remnant views (`calc::effect_views`).
-                "armour_break_physical_damage_%_dealt_as_armour_break",
-                "armour_break_fire_damage_%_dealt_as_armour_break",
-                "chaos_damage_%_dealt_as_armour_break",
-                "armour_break_damage_%_dealt_as_armour_break",
-                "support_increased_armour_break_armour_break_amount_+%_final",
-                "base_chance_to_daze_%",
-                "maim_on_hit_%",
-                "global_maim_on_hit",
-                "attacks_chance_to_blind_on_hit_%",
-                "cannot_daze",
-                "cannot_inflict_maim",
-                "cannot_inflict_blind",
-                "curse_delay_duration_ms",
-                "chance_%_to_create_additional_remnant",
-                "pin_almost_pinned_enemies",
-                "pin_duration_+%",
-                "support_pin_pin_duration_+%_final",
-                "support_ancestral_call_damage_+%_final",
-                "ancestral_cry_empowered_attacks_strike_X_additional_enemies",
-                "ancestral_cry_non_skill_physical_to_fire_convert_%",
-                "gem_quality_ancestral_cry_global_fire_damage_granted_+%_final",
-                "cast_on_dodge_dodge_roll_distance_granted_+",
-            ]
-            .into_iter()
-            .map(|stat| (stat, pobr_data::source::ExporterCoverage::Absent))
-            .map(|(stat, exporter)| {
-                std::sync::Arc::new(pobr_data::source::ExporterRule {
-                    id: stat.to_string(),
-                    exporter,
-                    game_source: stat.to_string(),
-                })
-            })
-            .collect()
-        });
-    RULES.iter().find(|rule| rule.id == stat).cloned()
-}
-
-fn with_exporter_rule(stat: &str, mut mods: Vec<Modifier>) -> Vec<Modifier> {
-    if let Some(rule) = exporter_rule(stat) {
-        for modifier in &mut mods {
-            modifier.set_exporter_rule(&rule);
-        }
-    }
-    mods
-}
-
 /// The ailment each element builds up on its own.
 const ELEMENTAL_AILMENTS: [(&str, &str); 3] = [
     ("Fire", "Ignite"),
@@ -213,7 +156,7 @@ pub struct SummonedMinions {
 /// applies to it, grants that skill's minions at `value`, when this table
 /// defines the stat. The skill itself gets nothing from it.
 pub fn minion_modifiers(stat: &str, value: f64, minions: SummonedMinions) -> Option<Vec<Modifier>> {
-    minion_modifiers_impl(stat, value, minions).map(|mods| with_exporter_rule(stat, mods))
+    minion_modifiers_impl(stat, value, minions)
 }
 
 fn minion_modifiers_impl(
@@ -369,7 +312,7 @@ pub fn crushes_on_hit(stat: &str) -> bool {
 /// it, grants that skill at `value`, when this table defines the stat. `None`
 /// leaves the stat to the extracted stat map.
 pub fn skill_modifiers(stat: &str, value: f64) -> Option<Vec<Modifier>> {
-    skill_modifiers_impl(stat, value).map(|mods| with_exporter_rule(stat, mods))
+    skill_modifiers_impl(stat, value)
 }
 
 fn skill_modifiers_impl(stat: &str, value: f64) -> Option<Vec<Modifier>> {
@@ -934,7 +877,7 @@ fn while_using_weapon_set(set: u8) -> ModTag {
 /// active skill that the same gem grants. `stats` is every stat of the
 /// support. Empty when this table has nothing to say about the stat.
 pub fn granted_skill_modifiers(stat: &str, value: f64, stats: &[SkillDamageStat]) -> Vec<Modifier> {
-    with_exporter_rule(stat, granted_skill_modifiers_impl(stat, value, stats))
+    granted_skill_modifiers_impl(stat, value, stats)
 }
 
 fn granted_skill_modifiers_impl(
@@ -986,7 +929,7 @@ const OIL_EXPOSURE: &str = "skill_base_oil_exposure_-_to_total_elemental_resista
 /// skill's debuff (`skill_env::buff_specs::buff_skill_specs`). `None` leaves
 /// the stat to the extracted stat map.
 pub fn debuff_modifiers(stat: &str, value: f64) -> Option<Vec<Modifier>> {
-    debuff_modifiers_impl(stat, value).map(|mods| with_exporter_rule(stat, mods))
+    debuff_modifiers_impl(stat, value)
 }
 
 fn debuff_modifiers_impl(stat: &str, value: f64) -> Option<Vec<Modifier>> {
@@ -1015,7 +958,7 @@ pub fn minion_curse_modifiers(
     value: f64,
     stats: &[SkillDamageStat],
 ) -> Option<Vec<Modifier>> {
-    minion_curse_modifiers_impl(stat, value, stats).map(|mods| with_exporter_rule(stat, mods))
+    minion_curse_modifiers_impl(stat, value, stats)
 }
 
 fn minion_curse_modifiers_impl(
@@ -1064,7 +1007,7 @@ fn minion_curse_modifiers_impl(
 /// skill, each with its quality added. `None` leaves the stat to the
 /// extracted stat map.
 pub fn curse_modifiers(stat: &str, value: f64, stats: &[SkillDamageStat]) -> Option<Vec<Modifier>> {
-    curse_modifiers_impl(stat, value, stats).map(|mods| with_exporter_rule(stat, mods))
+    curse_modifiers_impl(stat, value, stats)
 }
 
 fn curse_modifiers_impl(
@@ -1155,7 +1098,7 @@ pub(crate) fn flame_wall_projectile_modifier(
 /// when this table defines the stat. `None` leaves the stat to the extracted
 /// stat map.
 pub fn player_buff_modifiers(stat: &str, value: f64, skill: BuffSkill) -> Option<Vec<Modifier>> {
-    player_buff_modifiers_impl(stat, value, skill).map(|mods| with_exporter_rule(stat, mods))
+    player_buff_modifiers_impl(stat, value, skill)
 }
 
 fn player_buff_modifiers_impl(stat: &str, value: f64, skill: BuffSkill) -> Option<Vec<Modifier>> {

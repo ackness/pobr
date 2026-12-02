@@ -2,14 +2,13 @@
 //!
 //! Maps calculation results ([`OutputTable`](crate::calc::OutputTable)) to the
 //! stable [`DisplayStatDefinition`] / [`DisplayStatValue`] (pobr-data
-//! contract) consumed by upstream UI / parity checks. Calculations use only
+//! contract) consumed by upstream UI and tooling. Calculations use only
 //! stable IDs internally; display text goes through i18n.
 //!
 //! - [`display_catalog`]: statically declares every display field (id /
-//!   category / value type / higher-is-better / PoB key). Computed fields are
-//!   marked `Computed`, not-yet-landed ones `Planned`.
+//!   category / value type / higher-is-better).
 //! - [`extract_display_values`]: extracts the current value of every
-//!   `Computed` field from an `OutputTable`.
+//!   declared field from an `OutputTable`.
 
 use pobr_data::prelude::*;
 
@@ -34,2660 +33,714 @@ fn build_display_catalog() -> Vec<DisplayStatDefinition> {
     use DisplayStatCategory as Cat;
     use StatValueType as Vt;
 
-    let computed = |id: &str, cat: Cat, vt: Vt, pob: &str| {
-        DisplayStatDefinition::computed(id, cat, vt).with_pob_key(pob)
-    };
+    let computed = |id: &str, cat: Cat, vt: Vt| DisplayStatDefinition::computed(id, cat, vt);
     let mut catalog = vec![
         DisplayStatDefinition::computed("CadiroArrowReturn", Cat::Offence, Vt::Number),
         DisplayStatDefinition::computed("CadiroArrowKillRarity", Cat::Offence, Vt::Percent),
-        computed("PhysicalMin", Cat::Offence, Vt::Number, "PhysicalMin"),
-        computed("PhysicalMax", Cat::Offence, Vt::Number, "PhysicalMax"),
-        computed(
-            "PhysicalEffMult",
-            Cat::Offence,
-            Vt::Number,
-            "PhysicalEffMult",
-        ),
-        computed("FireMin", Cat::Offence, Vt::Number, "FireMin"),
-        computed("FireMax", Cat::Offence, Vt::Number, "FireMax"),
-        computed("FireEffMult", Cat::Offence, Vt::Number, "FireEffMult"),
-        computed("ColdMin", Cat::Offence, Vt::Number, "ColdMin"),
-        computed("ColdMax", Cat::Offence, Vt::Number, "ColdMax"),
-        computed("ColdEffMult", Cat::Offence, Vt::Number, "ColdEffMult"),
-        computed("LightningMin", Cat::Offence, Vt::Number, "LightningMin"),
-        computed("LightningMax", Cat::Offence, Vt::Number, "LightningMax"),
-        computed(
-            "LightningEffMult",
-            Cat::Offence,
-            Vt::Number,
-            "LightningEffMult",
-        ),
-        computed("ChaosMin", Cat::Offence, Vt::Number, "ChaosMin"),
-        computed("ChaosMax", Cat::Offence, Vt::Number, "ChaosMax"),
-        computed("ChaosEffMult", Cat::Offence, Vt::Number, "ChaosEffMult"),
-        computed("TotalMin", Cat::Offence, Vt::Number, "TotalMin"),
-        computed("TotalMax", Cat::Offence, Vt::Number, "TotalMax"),
-        computed("CritEffect", Cat::Offence, Vt::Number, "CritEffect"),
-        computed("DpsMultiplier", Cat::Offence, Vt::Number, "DpsMultiplier"),
-        computed(
-            "MainHandPhysicalMin",
-            Cat::Offence,
-            Vt::Number,
-            "MainHand.PhysicalMin",
-        ),
-        computed(
-            "MainHandPhysicalMax",
-            Cat::Offence,
-            Vt::Number,
-            "MainHand.PhysicalMax",
-        ),
-        computed(
-            "MainHandPhysicalEffMult",
-            Cat::Offence,
-            Vt::Number,
-            "MainHand.PhysicalEffMult",
-        ),
-        computed(
-            "MainHandFireMin",
-            Cat::Offence,
-            Vt::Number,
-            "MainHand.FireMin",
-        ),
-        computed(
-            "MainHandFireMax",
-            Cat::Offence,
-            Vt::Number,
-            "MainHand.FireMax",
-        ),
-        computed(
-            "MainHandFireEffMult",
-            Cat::Offence,
-            Vt::Number,
-            "MainHand.FireEffMult",
-        ),
-        computed(
-            "MainHandColdMin",
-            Cat::Offence,
-            Vt::Number,
-            "MainHand.ColdMin",
-        ),
-        computed(
-            "MainHandColdMax",
-            Cat::Offence,
-            Vt::Number,
-            "MainHand.ColdMax",
-        ),
-        computed(
-            "MainHandColdEffMult",
-            Cat::Offence,
-            Vt::Number,
-            "MainHand.ColdEffMult",
-        ),
-        computed(
-            "MainHandLightningMin",
-            Cat::Offence,
-            Vt::Number,
-            "MainHand.LightningMin",
-        ),
-        computed(
-            "MainHandLightningMax",
-            Cat::Offence,
-            Vt::Number,
-            "MainHand.LightningMax",
-        ),
-        computed(
-            "MainHandLightningEffMult",
-            Cat::Offence,
-            Vt::Number,
-            "MainHand.LightningEffMult",
-        ),
-        computed(
-            "MainHandChaosMin",
-            Cat::Offence,
-            Vt::Number,
-            "MainHand.ChaosMin",
-        ),
-        computed(
-            "MainHandChaosMax",
-            Cat::Offence,
-            Vt::Number,
-            "MainHand.ChaosMax",
-        ),
-        computed(
-            "MainHandChaosEffMult",
-            Cat::Offence,
-            Vt::Number,
-            "MainHand.ChaosEffMult",
-        ),
-        computed(
-            "MainHandTotalMin",
-            Cat::Offence,
-            Vt::Number,
-            "MainHand.TotalMin",
-        ),
-        computed(
-            "MainHandTotalMax",
-            Cat::Offence,
-            Vt::Number,
-            "MainHand.TotalMax",
-        ),
-        computed(
-            "MainHandCritEffect",
-            Cat::Offence,
-            Vt::Number,
-            "MainHand.CritEffect",
-        ),
-        computed(
-            "MainHandDpsMultiplier",
-            Cat::Offence,
-            Vt::Number,
-            "MainHand.DpsMultiplier",
-        ),
-        computed(
-            "OffHandPhysicalMin",
-            Cat::Offence,
-            Vt::Number,
-            "OffHand.PhysicalMin",
-        ),
-        computed(
-            "OffHandPhysicalMax",
-            Cat::Offence,
-            Vt::Number,
-            "OffHand.PhysicalMax",
-        ),
-        computed(
-            "OffHandPhysicalEffMult",
-            Cat::Offence,
-            Vt::Number,
-            "OffHand.PhysicalEffMult",
-        ),
-        computed(
-            "OffHandFireMin",
-            Cat::Offence,
-            Vt::Number,
-            "OffHand.FireMin",
-        ),
-        computed(
-            "OffHandFireMax",
-            Cat::Offence,
-            Vt::Number,
-            "OffHand.FireMax",
-        ),
-        computed(
-            "OffHandFireEffMult",
-            Cat::Offence,
-            Vt::Number,
-            "OffHand.FireEffMult",
-        ),
-        computed(
-            "OffHandColdMin",
-            Cat::Offence,
-            Vt::Number,
-            "OffHand.ColdMin",
-        ),
-        computed(
-            "OffHandColdMax",
-            Cat::Offence,
-            Vt::Number,
-            "OffHand.ColdMax",
-        ),
-        computed(
-            "OffHandColdEffMult",
-            Cat::Offence,
-            Vt::Number,
-            "OffHand.ColdEffMult",
-        ),
-        computed(
-            "OffHandLightningMin",
-            Cat::Offence,
-            Vt::Number,
-            "OffHand.LightningMin",
-        ),
-        computed(
-            "OffHandLightningMax",
-            Cat::Offence,
-            Vt::Number,
-            "OffHand.LightningMax",
-        ),
-        computed(
-            "OffHandLightningEffMult",
-            Cat::Offence,
-            Vt::Number,
-            "OffHand.LightningEffMult",
-        ),
-        computed(
-            "OffHandChaosMin",
-            Cat::Offence,
-            Vt::Number,
-            "OffHand.ChaosMin",
-        ),
-        computed(
-            "OffHandChaosMax",
-            Cat::Offence,
-            Vt::Number,
-            "OffHand.ChaosMax",
-        ),
-        computed(
-            "OffHandChaosEffMult",
-            Cat::Offence,
-            Vt::Number,
-            "OffHand.ChaosEffMult",
-        ),
-        computed(
-            "OffHandTotalMin",
-            Cat::Offence,
-            Vt::Number,
-            "OffHand.TotalMin",
-        ),
-        computed(
-            "OffHandTotalMax",
-            Cat::Offence,
-            Vt::Number,
-            "OffHand.TotalMax",
-        ),
-        computed(
-            "OffHandCritEffect",
-            Cat::Offence,
-            Vt::Number,
-            "OffHand.CritEffect",
-        ),
-        computed(
-            "OffHandDpsMultiplier",
-            Cat::Offence,
-            Vt::Number,
-            "OffHand.DpsMultiplier",
-        ),
-        computed("Repeats", Cat::Offence, Vt::Number, "Repeats"),
-        computed(
-            "TotalNumberOfHits",
-            Cat::Defence,
-            Vt::Number,
-            "TotalNumberOfHits",
-        ),
-        computed(
-            "ExposureEffectOnSelf",
-            Cat::Defence,
-            Vt::Percent,
-            "ExposureEffectOnSelf",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "WitherEffectOnSelf",
-            Cat::Defence,
-            Vt::Percent,
-            "WitherEffectOnSelf",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "SelfBleedEffect",
-            Cat::Defence,
-            Vt::Percent,
-            "SelfBleedEffect",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "SelfIgniteEffect",
-            Cat::Defence,
-            Vt::Percent,
-            "SelfIgniteEffect",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "SelfChillEffect",
-            Cat::Defence,
-            Vt::Percent,
-            "SelfChillEffect",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "SelfFreezeEffect",
-            Cat::Defence,
-            Vt::Percent,
-            "SelfFreezeEffect",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "SelfPoisonEffect",
-            Cat::Defence,
-            Vt::Percent,
-            "SelfPoisonEffect",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "SelfBlindDuration",
-            Cat::Defence,
-            Vt::Percent,
-            "SelfBlindDuration",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "DebuffExpirationModifier",
-            Cat::Defence,
-            Vt::Percent,
-            "DebuffExpirationModifier",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "CurseEffectOnSelf",
-            Cat::Defence,
-            Vt::Percent,
-            "CurseEffectOnSelf",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "SelfBleedDuration",
-            Cat::Defence,
-            Vt::Percent,
-            "SelfBleedDuration",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "SelfPoisonDuration",
-            Cat::Defence,
-            Vt::Percent,
-            "SelfPoisonDuration",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "SelfIgniteDuration",
-            Cat::Defence,
-            Vt::Percent,
-            "SelfIgniteDuration",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "SelfChillDuration",
-            Cat::Defence,
-            Vt::Percent,
-            "SelfChillDuration",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "SelfFreezeDuration",
-            Cat::Defence,
-            Vt::Percent,
-            "SelfFreezeDuration",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "SelfShockDuration",
-            Cat::Defence,
-            Vt::Percent,
-            "SelfShockDuration",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "CorruptedBloodImmunity",
-            Cat::Defence,
-            Vt::Bool,
-            "CorruptedBloodImmunity",
-        ),
-        computed("MaimImmunity", Cat::Defence, Vt::Bool, "MaimImmunity"),
-        computed("HinderImmunity", Cat::Defence, Vt::Bool, "HinderImmunity"),
-        computed(
-            "IgniteChancePerHit",
-            Cat::Ailment,
-            Vt::Percent,
-            "IgniteChancePerHit",
-        ),
-        computed(
-            "IgniteDuration",
-            Cat::Ailment,
-            Vt::TimeSeconds,
-            "IgniteDuration",
-        ),
-        computed("IgniteEffMult", Cat::Ailment, Vt::Number, "IgniteEffMult"),
-        computed(
-            "IgniteMagnitudeEffect",
-            Cat::Ailment,
-            Vt::Number,
-            "IgniteMagnitudeEffect",
-        ),
-        computed(
-            "IgniteRollAverage",
-            Cat::Ailment,
-            Vt::Percent,
-            "IgniteRollAverage",
-        ),
-        computed(
-            "IgniteStacksMax",
-            Cat::Ailment,
-            Vt::Number,
-            "IgniteStacksMax",
-        ),
-        computed(
-            "IgniteStackPotentialPercent",
-            Cat::Ailment,
-            Vt::Percent,
-            "IgniteStackPotentialPercent",
-        ),
-        computed("IgniteFireMin", Cat::Ailment, Vt::Number, "IgniteFireMin"),
-        computed("IgniteFireMax", Cat::Ailment, Vt::Number, "IgniteFireMax"),
-        computed("IgniteColdMin", Cat::Ailment, Vt::Number, "IgniteColdMin"),
-        computed("IgniteColdMax", Cat::Ailment, Vt::Number, "IgniteColdMax"),
-        computed(
-            "IgniteLightningMin",
-            Cat::Ailment,
-            Vt::Number,
-            "IgniteLightningMin",
-        ),
-        computed(
-            "IgniteLightningMax",
-            Cat::Ailment,
-            Vt::Number,
-            "IgniteLightningMax",
-        ),
-        computed("BleedChance", Cat::Ailment, Vt::Percent, "BleedChance"),
-        computed(
-            "BleedDuration",
-            Cat::Ailment,
-            Vt::TimeSeconds,
-            "BleedDuration",
-        ),
-        computed("BleedEffMult", Cat::Ailment, Vt::Number, "BleedEffMult"),
-        computed(
-            "BleedMagnitudeEffect",
-            Cat::Ailment,
-            Vt::Number,
-            "BleedMagnitudeEffect",
-        ),
-        computed(
-            "BleedRollAverage",
-            Cat::Ailment,
-            Vt::Percent,
-            "BleedRollAverage",
-        ),
-        computed("BleedStacksMax", Cat::Ailment, Vt::Number, "BleedStacksMax"),
-        computed(
-            "BleedStackPotentialPercent",
-            Cat::Ailment,
-            Vt::Percent,
-            "BleedStackPotentialPercent",
-        ),
-        computed(
-            "BleedPhysicalMin",
-            Cat::Ailment,
-            Vt::Number,
-            "BleedPhysicalMin",
-        ),
-        computed(
-            "BleedPhysicalMax",
-            Cat::Ailment,
-            Vt::Number,
-            "BleedPhysicalMax",
-        ),
-        computed("PoisonChance", Cat::Ailment, Vt::Percent, "PoisonChance"),
-        computed(
-            "PoisonDuration",
-            Cat::Ailment,
-            Vt::TimeSeconds,
-            "PoisonDuration",
-        ),
-        computed("PoisonEffMult", Cat::Ailment, Vt::Number, "PoisonEffMult"),
-        computed(
-            "PoisonMagnitudeEffect",
-            Cat::Ailment,
-            Vt::Number,
-            "PoisonMagnitudeEffect",
-        ),
-        computed(
-            "PoisonRollAverage",
-            Cat::Ailment,
-            Vt::Percent,
-            "PoisonRollAverage",
-        ),
-        computed(
-            "PoisonStacksMax",
-            Cat::Ailment,
-            Vt::Number,
-            "PoisonStacksMax",
-        ),
-        computed(
-            "PoisonStackPotentialPercent",
-            Cat::Ailment,
-            Vt::Percent,
-            "PoisonStackPotentialPercent",
-        ),
-        computed(
-            "PoisonPhysicalMin",
-            Cat::Ailment,
-            Vt::Number,
-            "PoisonPhysicalMin",
-        ),
-        computed(
-            "PoisonPhysicalMax",
-            Cat::Ailment,
-            Vt::Number,
-            "PoisonPhysicalMax",
-        ),
-        computed("PoisonChaosMin", Cat::Ailment, Vt::Number, "PoisonChaosMin"),
-        computed("PoisonChaosMax", Cat::Ailment, Vt::Number, "PoisonChaosMax"),
-        computed("ShockChance", Cat::Ailment, Vt::Percent, "ShockChance"),
-        computed("DecayDPS", Cat::DotDamage, Vt::Number, "DecayDPS"),
-        computed(
-            "MirageBurningGroundDPS",
-            Cat::DotDamage,
-            Vt::Number,
-            "MirageBurningGroundDPS",
-        ),
-        computed("ReservationDPS", Cat::Offence, Vt::Number, "ReservationDPS"),
-        computed("NetWardRegen", Cat::Recovery, Vt::Number, "NetWardRegen"),
-        computed("MirageDPS", Cat::Offence, Vt::Number, "MirageDPS"),
-        computed(
-            "BurningGroundDPS",
-            Cat::DotDamage,
-            Vt::Number,
-            "BurningGroundDPS",
-        ),
-        computed(
-            "EffectiveMovementSpeedMod",
-            Cat::Defence,
-            Vt::Number,
-            "EffectiveMovementSpeedMod",
-        ),
+        computed("PhysicalMin", Cat::Offence, Vt::Number),
+        computed("PhysicalMax", Cat::Offence, Vt::Number),
+        computed("PhysicalEffMult", Cat::Offence, Vt::Number),
+        computed("FireMin", Cat::Offence, Vt::Number),
+        computed("FireMax", Cat::Offence, Vt::Number),
+        computed("FireEffMult", Cat::Offence, Vt::Number),
+        computed("ColdMin", Cat::Offence, Vt::Number),
+        computed("ColdMax", Cat::Offence, Vt::Number),
+        computed("ColdEffMult", Cat::Offence, Vt::Number),
+        computed("LightningMin", Cat::Offence, Vt::Number),
+        computed("LightningMax", Cat::Offence, Vt::Number),
+        computed("LightningEffMult", Cat::Offence, Vt::Number),
+        computed("ChaosMin", Cat::Offence, Vt::Number),
+        computed("ChaosMax", Cat::Offence, Vt::Number),
+        computed("ChaosEffMult", Cat::Offence, Vt::Number),
+        computed("TotalMin", Cat::Offence, Vt::Number),
+        computed("TotalMax", Cat::Offence, Vt::Number),
+        computed("CritEffect", Cat::Offence, Vt::Number),
+        computed("DpsMultiplier", Cat::Offence, Vt::Number),
+        computed("MainHandPhysicalMin", Cat::Offence, Vt::Number),
+        computed("MainHandPhysicalMax", Cat::Offence, Vt::Number),
+        computed("MainHandPhysicalEffMult", Cat::Offence, Vt::Number),
+        computed("MainHandFireMin", Cat::Offence, Vt::Number),
+        computed("MainHandFireMax", Cat::Offence, Vt::Number),
+        computed("MainHandFireEffMult", Cat::Offence, Vt::Number),
+        computed("MainHandColdMin", Cat::Offence, Vt::Number),
+        computed("MainHandColdMax", Cat::Offence, Vt::Number),
+        computed("MainHandColdEffMult", Cat::Offence, Vt::Number),
+        computed("MainHandLightningMin", Cat::Offence, Vt::Number),
+        computed("MainHandLightningMax", Cat::Offence, Vt::Number),
+        computed("MainHandLightningEffMult", Cat::Offence, Vt::Number),
+        computed("MainHandChaosMin", Cat::Offence, Vt::Number),
+        computed("MainHandChaosMax", Cat::Offence, Vt::Number),
+        computed("MainHandChaosEffMult", Cat::Offence, Vt::Number),
+        computed("MainHandTotalMin", Cat::Offence, Vt::Number),
+        computed("MainHandTotalMax", Cat::Offence, Vt::Number),
+        computed("MainHandCritEffect", Cat::Offence, Vt::Number),
+        computed("MainHandDpsMultiplier", Cat::Offence, Vt::Number),
+        computed("OffHandPhysicalMin", Cat::Offence, Vt::Number),
+        computed("OffHandPhysicalMax", Cat::Offence, Vt::Number),
+        computed("OffHandPhysicalEffMult", Cat::Offence, Vt::Number),
+        computed("OffHandFireMin", Cat::Offence, Vt::Number),
+        computed("OffHandFireMax", Cat::Offence, Vt::Number),
+        computed("OffHandFireEffMult", Cat::Offence, Vt::Number),
+        computed("OffHandColdMin", Cat::Offence, Vt::Number),
+        computed("OffHandColdMax", Cat::Offence, Vt::Number),
+        computed("OffHandColdEffMult", Cat::Offence, Vt::Number),
+        computed("OffHandLightningMin", Cat::Offence, Vt::Number),
+        computed("OffHandLightningMax", Cat::Offence, Vt::Number),
+        computed("OffHandLightningEffMult", Cat::Offence, Vt::Number),
+        computed("OffHandChaosMin", Cat::Offence, Vt::Number),
+        computed("OffHandChaosMax", Cat::Offence, Vt::Number),
+        computed("OffHandChaosEffMult", Cat::Offence, Vt::Number),
+        computed("OffHandTotalMin", Cat::Offence, Vt::Number),
+        computed("OffHandTotalMax", Cat::Offence, Vt::Number),
+        computed("OffHandCritEffect", Cat::Offence, Vt::Number),
+        computed("OffHandDpsMultiplier", Cat::Offence, Vt::Number),
+        computed("Repeats", Cat::Offence, Vt::Number),
+        computed("TotalNumberOfHits", Cat::Defence, Vt::Number),
+        computed("ExposureEffectOnSelf", Cat::Defence, Vt::Percent)
+            .with_higher_is_better(Some(false)),
+        computed("WitherEffectOnSelf", Cat::Defence, Vt::Percent)
+            .with_higher_is_better(Some(false)),
+        computed("SelfBleedEffect", Cat::Defence, Vt::Percent).with_higher_is_better(Some(false)),
+        computed("SelfIgniteEffect", Cat::Defence, Vt::Percent).with_higher_is_better(Some(false)),
+        computed("SelfChillEffect", Cat::Defence, Vt::Percent).with_higher_is_better(Some(false)),
+        computed("SelfFreezeEffect", Cat::Defence, Vt::Percent).with_higher_is_better(Some(false)),
+        computed("SelfPoisonEffect", Cat::Defence, Vt::Percent).with_higher_is_better(Some(false)),
+        computed("SelfBlindDuration", Cat::Defence, Vt::Percent).with_higher_is_better(Some(false)),
+        computed("DebuffExpirationModifier", Cat::Defence, Vt::Percent)
+            .with_higher_is_better(Some(false)),
+        computed("CurseEffectOnSelf", Cat::Defence, Vt::Percent).with_higher_is_better(Some(false)),
+        computed("SelfBleedDuration", Cat::Defence, Vt::Percent).with_higher_is_better(Some(false)),
+        computed("SelfPoisonDuration", Cat::Defence, Vt::Percent)
+            .with_higher_is_better(Some(false)),
+        computed("SelfIgniteDuration", Cat::Defence, Vt::Percent)
+            .with_higher_is_better(Some(false)),
+        computed("SelfChillDuration", Cat::Defence, Vt::Percent).with_higher_is_better(Some(false)),
+        computed("SelfFreezeDuration", Cat::Defence, Vt::Percent)
+            .with_higher_is_better(Some(false)),
+        computed("SelfShockDuration", Cat::Defence, Vt::Percent).with_higher_is_better(Some(false)),
+        computed("CorruptedBloodImmunity", Cat::Defence, Vt::Bool),
+        computed("MaimImmunity", Cat::Defence, Vt::Bool),
+        computed("HinderImmunity", Cat::Defence, Vt::Bool),
+        computed("IgniteChancePerHit", Cat::Ailment, Vt::Percent),
+        computed("IgniteDuration", Cat::Ailment, Vt::TimeSeconds),
+        computed("IgniteEffMult", Cat::Ailment, Vt::Number),
+        computed("IgniteMagnitudeEffect", Cat::Ailment, Vt::Number),
+        computed("IgniteRollAverage", Cat::Ailment, Vt::Percent),
+        computed("IgniteStacksMax", Cat::Ailment, Vt::Number),
+        computed("IgniteStackPotentialPercent", Cat::Ailment, Vt::Percent),
+        computed("IgniteFireMin", Cat::Ailment, Vt::Number),
+        computed("IgniteFireMax", Cat::Ailment, Vt::Number),
+        computed("IgniteColdMin", Cat::Ailment, Vt::Number),
+        computed("IgniteColdMax", Cat::Ailment, Vt::Number),
+        computed("IgniteLightningMin", Cat::Ailment, Vt::Number),
+        computed("IgniteLightningMax", Cat::Ailment, Vt::Number),
+        computed("BleedChance", Cat::Ailment, Vt::Percent),
+        computed("BleedDuration", Cat::Ailment, Vt::TimeSeconds),
+        computed("BleedEffMult", Cat::Ailment, Vt::Number),
+        computed("BleedMagnitudeEffect", Cat::Ailment, Vt::Number),
+        computed("BleedRollAverage", Cat::Ailment, Vt::Percent),
+        computed("BleedStacksMax", Cat::Ailment, Vt::Number),
+        computed("BleedStackPotentialPercent", Cat::Ailment, Vt::Percent),
+        computed("BleedPhysicalMin", Cat::Ailment, Vt::Number),
+        computed("BleedPhysicalMax", Cat::Ailment, Vt::Number),
+        computed("PoisonChance", Cat::Ailment, Vt::Percent),
+        computed("PoisonDuration", Cat::Ailment, Vt::TimeSeconds),
+        computed("PoisonEffMult", Cat::Ailment, Vt::Number),
+        computed("PoisonMagnitudeEffect", Cat::Ailment, Vt::Number),
+        computed("PoisonRollAverage", Cat::Ailment, Vt::Percent),
+        computed("PoisonStacksMax", Cat::Ailment, Vt::Number),
+        computed("PoisonStackPotentialPercent", Cat::Ailment, Vt::Percent),
+        computed("PoisonPhysicalMin", Cat::Ailment, Vt::Number),
+        computed("PoisonPhysicalMax", Cat::Ailment, Vt::Number),
+        computed("PoisonChaosMin", Cat::Ailment, Vt::Number),
+        computed("PoisonChaosMax", Cat::Ailment, Vt::Number),
+        computed("ShockChance", Cat::Ailment, Vt::Percent),
+        computed("DecayDPS", Cat::DotDamage, Vt::Number),
+        computed("MirageBurningGroundDPS", Cat::DotDamage, Vt::Number),
+        computed("ReservationDPS", Cat::Offence, Vt::Number),
+        computed("NetWardRegen", Cat::Recovery, Vt::Number),
+        computed("MirageDPS", Cat::Offence, Vt::Number),
+        computed("BurningGroundDPS", Cat::DotDamage, Vt::Number),
+        computed("EffectiveMovementSpeedMod", Cat::Defence, Vt::Number),
         computed(
             "MovementSpeedWhileUsingSkill",
             Cat::SkillMechanics,
             Vt::Number,
-            "MovementSpeedWhileUsingSkill",
         ),
-        computed(
-            "PresenceRadiusMetres",
-            Cat::Defence,
-            Vt::Number,
-            "PresenceRadiusMetres",
-        ),
+        computed("PresenceRadiusMetres", Cat::Defence, Vt::Number),
         // Limits, speed and recovery multipliers (neutral 1), and ailment
         // maximums; values come from the stages that resolve them.
-        computed("PresenceRadius", Cat::Defence, Vt::Number, "PresenceRadius"),
-        computed("CharmLimit", Cat::Utility, Vt::Number, "CharmLimit"),
-        computed(
-            "EnemyCurseLimit",
-            Cat::SkillMechanics,
-            Vt::Number,
-            "EnemyCurseLimit",
-        ),
-        computed(
-            "EnemyMarkLimit",
-            Cat::SkillMechanics,
-            Vt::Number,
-            "EnemyMarkLimit",
-        ),
-        computed(
-            "ActiveHazardLimit",
-            Cat::SkillMechanics,
-            Vt::Number,
-            "ActiveHazardLimit",
-        ),
-        computed("ActionSpeedMod", Cat::Defence, Vt::Number, "ActionSpeedMod"),
-        computed(
-            "MovementSpeedMod",
-            Cat::Defence,
-            Vt::Number,
-            "MovementSpeedMod",
-        ),
-        computed("LightRadiusMod", Cat::Misc, Vt::Number, "LightRadiusMod"),
-        computed(
-            "FreezeThreshold",
-            Cat::Defence,
-            Vt::Number,
-            "FreezeThreshold",
-        ),
-        computed(
-            "FreezeThresholdAdded",
-            Cat::Defence,
-            Vt::Number,
-            "FreezeThresholdAdded",
-        ),
-        computed(
-            "FreezeThresholdMod",
-            Cat::Defence,
-            Vt::Number,
-            "FreezeThresholdMod",
-        ),
-        computed("GemLevel", Cat::Misc, Vt::Number, "GemLevel"),
-        computed(
-            "EffectiveLootRarityMod",
-            Cat::Misc,
-            Vt::Number,
-            "EffectiveLootRarityMod",
-        ),
-        computed(
-            "LifeRecoveryRateMod",
-            Cat::Recovery,
-            Vt::Number,
-            "LifeRecoveryRateMod",
-        ),
-        computed(
-            "ManaRecoveryRateMod",
-            Cat::Recovery,
-            Vt::Number,
-            "ManaRecoveryRateMod",
-        ),
-        computed(
-            "EnergyShieldRecoveryRateMod",
-            Cat::Recovery,
-            Vt::Number,
-            "EnergyShieldRecoveryRateMod",
-        ),
-        computed(
-            "LowLifePercentage",
-            Cat::Resource,
-            Vt::Percent,
-            "LowLifePercentage",
-        ),
-        computed(
-            "LifeCancellableReservation",
-            Cat::Resource,
-            Vt::Percent,
-            "LifeCancellableReservation",
-        ),
-        computed(
-            "ManaCancellableReservation",
-            Cat::Resource,
-            Vt::Percent,
-            "ManaCancellableReservation",
-        ),
-        computed(
-            "FullLifePercentage",
-            Cat::Resource,
-            Vt::Percent,
-            "FullLifePercentage",
-        ),
-        computed(
-            "FullManaPercentage",
-            Cat::Resource,
-            Vt::Percent,
-            "FullManaPercentage",
-        ),
-        computed(
-            "DurationMod",
-            Cat::SkillMechanics,
-            Vt::Number,
-            "DurationMod",
-        ),
-        computed(
-            "StrikeTargets",
-            Cat::SkillMechanics,
-            Vt::Number,
-            "StrikeTargets",
-        ),
-        computed(
-            "LowestAttribute",
-            Cat::Resource,
-            Vt::Number,
-            "LowestAttribute",
-        ),
+        computed("PresenceRadius", Cat::Defence, Vt::Number),
+        computed("CharmLimit", Cat::Utility, Vt::Number),
+        computed("EnemyCurseLimit", Cat::SkillMechanics, Vt::Number),
+        computed("EnemyMarkLimit", Cat::SkillMechanics, Vt::Number),
+        computed("ActiveHazardLimit", Cat::SkillMechanics, Vt::Number),
+        computed("ActionSpeedMod", Cat::Defence, Vt::Number),
+        computed("MovementSpeedMod", Cat::Defence, Vt::Number),
+        computed("LightRadiusMod", Cat::Misc, Vt::Number),
+        computed("FreezeThreshold", Cat::Defence, Vt::Number),
+        computed("FreezeThresholdAdded", Cat::Defence, Vt::Number),
+        computed("FreezeThresholdMod", Cat::Defence, Vt::Number),
+        computed("GemLevel", Cat::Misc, Vt::Number),
+        computed("EffectiveLootRarityMod", Cat::Misc, Vt::Number),
+        computed("LifeRecoveryRateMod", Cat::Recovery, Vt::Number),
+        computed("ManaRecoveryRateMod", Cat::Recovery, Vt::Number),
+        computed("EnergyShieldRecoveryRateMod", Cat::Recovery, Vt::Number),
+        computed("LowLifePercentage", Cat::Resource, Vt::Percent),
+        computed("LifeCancellableReservation", Cat::Resource, Vt::Percent),
+        computed("ManaCancellableReservation", Cat::Resource, Vt::Percent),
+        computed("FullLifePercentage", Cat::Resource, Vt::Percent),
+        computed("FullManaPercentage", Cat::Resource, Vt::Percent),
+        computed("DurationMod", Cat::SkillMechanics, Vt::Number),
+        computed("StrikeTargets", Cat::SkillMechanics, Vt::Number),
+        computed("LowestAttribute", Cat::Resource, Vt::Number),
         computed(
             "GlobalGemAttributeRequirements",
             Cat::Requirement,
             Vt::Number,
-            "GlobalGemAttributeRequirements",
         ),
         computed(
             "GlobalItemAttributeRequirements",
             Cat::Requirement,
             Vt::Number,
-            "GlobalItemAttributeRequirements",
         ),
         computed(
             "GlobalWeaponAttributeRequirements",
             Cat::Requirement,
             Vt::Number,
-            "GlobalWeaponAttributeRequirements",
         ),
-        computed("MaximumChill", Cat::Ailment, Vt::Percent, "MaximumChill"),
-        computed("MaximumShock", Cat::Ailment, Vt::Percent, "MaximumShock"),
-        computed("CurrentChill", Cat::Ailment, Vt::Percent, "CurrentChill"),
-        computed("CurrentShock", Cat::Ailment, Vt::Percent, "CurrentShock"),
-        computed(
-            "AuraEffectMod",
-            Cat::SkillMechanics,
-            Vt::Number,
-            "AuraEffectMod",
-        ),
-        computed(
-            "CurseEffectMod",
-            Cat::SkillMechanics,
-            Vt::Number,
-            "CurseEffectMod",
-        ),
-        computed(
-            "ActiveMinionLimit",
-            Cat::SkillMechanics,
-            Vt::Number,
-            "ActiveMinionLimit",
-        ),
-        computed("ExplodeChance", Cat::Offence, Vt::Percent, "ExplodeChance"),
-        computed(
-            "CombinedAvgToMonsterLife",
-            Cat::Offence,
-            Vt::Percent,
-            "CombinedAvgToMonsterLife",
-        ),
-        computed("CritBifurcates", Cat::Offence, Vt::Number, "CritBifurcates"),
+        computed("MaximumChill", Cat::Ailment, Vt::Percent),
+        computed("MaximumShock", Cat::Ailment, Vt::Percent),
+        computed("CurrentChill", Cat::Ailment, Vt::Percent),
+        computed("CurrentShock", Cat::Ailment, Vt::Percent),
+        computed("AuraEffectMod", Cat::SkillMechanics, Vt::Number),
+        computed("CurseEffectMod", Cat::SkillMechanics, Vt::Number),
+        computed("ActiveMinionLimit", Cat::SkillMechanics, Vt::Number),
+        computed("ExplodeChance", Cat::Offence, Vt::Percent),
+        computed("CombinedAvgToMonsterLife", Cat::Offence, Vt::Percent),
+        computed("CritBifurcates", Cat::Offence, Vt::Number),
         // Damage and accuracy views
-        computed("AverageDamage", Cat::Offence, Vt::Number, "AverageDamage"),
-        computed(
-            "AverageBurstDamage",
-            Cat::Offence,
-            Vt::Number,
-            "AverageBurstDamage",
-        ),
-        computed(
-            "AverageBurstHits",
-            Cat::Offence,
-            Vt::Number,
-            "AverageBurstHits",
-        ),
-        computed("CombinedAvg", Cat::Offence, Vt::Number, "CombinedAvg"),
-        computed("HitSpeed", Cat::SkillMechanics, Vt::Number, "HitSpeed"),
-        computed("IgniteDamage", Cat::DotDamage, Vt::Number, "IgniteDamage"),
-        computed("BleedDamage", Cat::DotDamage, Vt::Number, "BleedDamage"),
-        computed("PoisonDamage", Cat::DotDamage, Vt::Number, "PoisonDamage"),
-        computed("WithIgniteDPS", Cat::Offence, Vt::Number, "WithIgniteDPS"),
-        computed("WithBleedDPS", Cat::Offence, Vt::Number, "WithBleedDPS"),
-        computed("WithPoisonDPS", Cat::Offence, Vt::Number, "WithPoisonDPS"),
-        computed(
-            "MainHandAccuracy",
-            Cat::Offence,
-            Vt::Number,
-            "MainHand.Accuracy",
-        ),
-        computed(
-            "OffHandAccuracy",
-            Cat::Offence,
-            Vt::Number,
-            "OffHand.Accuracy",
-        ),
-        computed(
-            "AccuracyHitChance",
-            Cat::Offence,
-            Vt::Percent,
-            "AccuracyHitChance",
-        ),
-        computed(
-            "AccuracyHitChanceUncapped",
-            Cat::Offence,
-            Vt::Percent,
-            "AccuracyHitChanceUncapped",
-        ),
-        computed(
-            "QuantityMultiplier",
-            Cat::SkillMechanics,
-            Vt::Number,
-            "QuantityMultiplier",
-        ),
-        computed("Duration", Cat::SkillMechanics, Vt::TimeSeconds, "Duration"),
-        computed(
-            "DurationSecondary",
-            Cat::SkillMechanics,
-            Vt::TimeSeconds,
-            "DurationSecondary",
-        ),
-        computed(
-            "AuraDuration",
-            Cat::SkillMechanics,
-            Vt::TimeSeconds,
-            "AuraDuration",
-        ),
-        computed(
-            "ReserveDuration",
-            Cat::SkillMechanics,
-            Vt::TimeSeconds,
-            "ReserveDuration",
-        ),
-        computed(
-            "AreaOfEffectRadiusMetres",
-            Cat::SkillMechanics,
-            Vt::Number,
-            "AreaOfEffectRadiusMetres",
-        ),
-        computed(
-            "PierceCount",
-            Cat::SkillMechanics,
-            Vt::Number,
-            "PierceCountString",
-        ),
-        computed(
-            "ForkCount",
-            Cat::SkillMechanics,
-            Vt::Number,
-            "ForkCountString",
-        ),
-        computed(
-            "ChainMax",
-            Cat::SkillMechanics,
-            Vt::Number,
-            "ChainMaxString",
-        ),
-        computed(
-            "SplitCount",
-            Cat::SkillMechanics,
-            Vt::Number,
-            "SplitCountString",
-        ),
-        computed(
-            "BounceCount",
-            Cat::SkillMechanics,
-            Vt::Number,
-            "BounceCount",
-        ),
-        computed("ReqStr", Cat::Requirement, Vt::Number, "ReqStr")
+        computed("AverageDamage", Cat::Offence, Vt::Number),
+        computed("AverageBurstDamage", Cat::Offence, Vt::Number),
+        computed("AverageBurstHits", Cat::Offence, Vt::Number),
+        computed("CombinedAvg", Cat::Offence, Vt::Number),
+        computed("HitSpeed", Cat::SkillMechanics, Vt::Number),
+        computed("IgniteDamage", Cat::DotDamage, Vt::Number),
+        computed("BleedDamage", Cat::DotDamage, Vt::Number),
+        computed("PoisonDamage", Cat::DotDamage, Vt::Number),
+        computed("WithIgniteDPS", Cat::Offence, Vt::Number),
+        computed("WithBleedDPS", Cat::Offence, Vt::Number),
+        computed("WithPoisonDPS", Cat::Offence, Vt::Number),
+        computed("MainHandAccuracy", Cat::Offence, Vt::Number),
+        computed("OffHandAccuracy", Cat::Offence, Vt::Number),
+        computed("AccuracyHitChance", Cat::Offence, Vt::Percent),
+        computed("AccuracyHitChanceUncapped", Cat::Offence, Vt::Percent),
+        computed("QuantityMultiplier", Cat::SkillMechanics, Vt::Number),
+        computed("Duration", Cat::SkillMechanics, Vt::TimeSeconds),
+        computed("DurationSecondary", Cat::SkillMechanics, Vt::TimeSeconds),
+        computed("AuraDuration", Cat::SkillMechanics, Vt::TimeSeconds),
+        computed("ReserveDuration", Cat::SkillMechanics, Vt::TimeSeconds),
+        computed("AreaOfEffectRadiusMetres", Cat::SkillMechanics, Vt::Number),
+        computed("PierceCount", Cat::SkillMechanics, Vt::Number),
+        computed("ForkCount", Cat::SkillMechanics, Vt::Number),
+        computed("ChainMax", Cat::SkillMechanics, Vt::Number),
+        computed("SplitCount", Cat::SkillMechanics, Vt::Number),
+        computed("BounceCount", Cat::SkillMechanics, Vt::Number),
+        computed("ReqStr", Cat::Requirement, Vt::Number).with_higher_is_better(Some(false)),
+        computed("ReqDex", Cat::Requirement, Vt::Number).with_higher_is_better(Some(false)),
+        computed("ReqInt", Cat::Requirement, Vt::Number).with_higher_is_better(Some(false)),
+        computed("ManaPercentCost", Cat::SkillMechanics, Vt::Percent)
             .with_higher_is_better(Some(false)),
-        computed("ReqDex", Cat::Requirement, Vt::Number, "ReqDex")
+        computed("ManaPercentPerSecondCost", Cat::SkillMechanics, Vt::Percent)
             .with_higher_is_better(Some(false)),
-        computed("ReqInt", Cat::Requirement, Vt::Number, "ReqInt")
+        computed("ManaPerSecondCost", Cat::SkillMechanics, Vt::Number)
             .with_higher_is_better(Some(false)),
-        computed(
-            "ManaPercentCost",
-            Cat::SkillMechanics,
-            Vt::Percent,
-            "ManaPercentCost",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "ManaPercentPerSecondCost",
-            Cat::SkillMechanics,
-            Vt::Percent,
-            "ManaPercentPerSecondCost",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "ManaPerSecondCost",
-            Cat::SkillMechanics,
-            Vt::Number,
-            "ManaPerSecondCost",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "LifePercentCost",
-            Cat::SkillMechanics,
-            Vt::Percent,
-            "LifePercentCost",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "LifePercentPerSecondCost",
-            Cat::SkillMechanics,
-            Vt::Percent,
-            "LifePercentPerSecondCost",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "LifePerSecondCost",
-            Cat::SkillMechanics,
-            Vt::Number,
-            "LifePerSecondCost",
-        )
-        .with_higher_is_better(Some(false)),
-        computed("ESCost", Cat::SkillMechanics, Vt::Number, "ESCost")
+        computed("LifePercentCost", Cat::SkillMechanics, Vt::Percent)
             .with_higher_is_better(Some(false)),
-        computed(
-            "ESPercentCost",
-            Cat::SkillMechanics,
-            Vt::Percent,
-            "ESPercentCost",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "ESPercentPerSecondCost",
-            Cat::SkillMechanics,
-            Vt::Percent,
-            "ESPercentPerSecondCost",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "ESPerSecondCost",
-            Cat::SkillMechanics,
-            Vt::Number,
-            "ESPerSecondCost",
-        )
-        .with_higher_is_better(Some(false)),
-        computed("WardCost", Cat::SkillMechanics, Vt::Number, "WardCost")
+        computed("LifePercentPerSecondCost", Cat::SkillMechanics, Vt::Percent)
             .with_higher_is_better(Some(false)),
-        computed(
-            "WardPercentCost",
-            Cat::SkillMechanics,
-            Vt::Percent,
-            "WardPercentCost",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "WardPercentPerSecondCost",
-            Cat::SkillMechanics,
-            Vt::Percent,
-            "WardPercentPerSecondCost",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "WardPerSecondCost",
-            Cat::SkillMechanics,
-            Vt::Number,
-            "WardPerSecondCost",
-        )
-        .with_higher_is_better(Some(false)),
-        computed("RageCost", Cat::SkillMechanics, Vt::Number, "RageCost")
+        computed("LifePerSecondCost", Cat::SkillMechanics, Vt::Number)
             .with_higher_is_better(Some(false)),
-        computed(
-            "RagePerSecondCost",
-            Cat::SkillMechanics,
-            Vt::Number,
-            "RagePerSecondCost",
-        )
-        .with_higher_is_better(Some(false)),
+        computed("ESCost", Cat::SkillMechanics, Vt::Number).with_higher_is_better(Some(false)),
+        computed("ESPercentCost", Cat::SkillMechanics, Vt::Percent)
+            .with_higher_is_better(Some(false)),
+        computed("ESPercentPerSecondCost", Cat::SkillMechanics, Vt::Percent)
+            .with_higher_is_better(Some(false)),
+        computed("ESPerSecondCost", Cat::SkillMechanics, Vt::Number)
+            .with_higher_is_better(Some(false)),
+        computed("WardCost", Cat::SkillMechanics, Vt::Number).with_higher_is_better(Some(false)),
+        computed("WardPercentCost", Cat::SkillMechanics, Vt::Percent)
+            .with_higher_is_better(Some(false)),
+        computed("WardPercentPerSecondCost", Cat::SkillMechanics, Vt::Percent)
+            .with_higher_is_better(Some(false)),
+        computed("WardPerSecondCost", Cat::SkillMechanics, Vt::Number)
+            .with_higher_is_better(Some(false)),
+        computed("RageCost", Cat::SkillMechanics, Vt::Number).with_higher_is_better(Some(false)),
+        computed("RagePerSecondCost", Cat::SkillMechanics, Vt::Number)
+            .with_higher_is_better(Some(false)),
         computed(
             "TotalTotemPlacementTime",
             Cat::SkillMechanics,
             Vt::TimeSeconds,
-            "TotemPlacementTime",
         )
         .with_higher_is_better(Some(false)),
-        computed("TotemLife", Cat::SkillMechanics, Vt::Number, "TotemLife"),
-        computed(
-            "TotemArmour",
-            Cat::SkillMechanics,
-            Vt::Number,
-            "TotemArmour",
-        ),
-        computed(
-            "ActiveTotemLimit",
-            Cat::SkillMechanics,
-            Vt::Number,
-            "ActiveTotemLimit",
-        ),
-        computed(
-            "TotemEvasion",
-            Cat::SkillMechanics,
-            Vt::Number,
-            "TotemEvasion",
-        ),
-        computed(
-            "TotemEnergyShield",
-            Cat::SkillMechanics,
-            Vt::Number,
-            "TotemEnergyShield",
-        ),
-        computed(
-            "TotemDurationMod",
-            Cat::SkillMechanics,
-            Vt::Number,
-            "TotemDurationMod",
-        ),
-        computed(
-            "TotemFireResist",
-            Cat::SkillMechanics,
-            Vt::Percent,
-            "TotemFireResist",
-        ),
-        computed(
-            "TotemColdResist",
-            Cat::SkillMechanics,
-            Vt::Percent,
-            "TotemColdResist",
-        ),
-        computed(
-            "TotemLightningResist",
-            Cat::SkillMechanics,
-            Vt::Percent,
-            "TotemLightningResist",
-        ),
-        computed(
-            "TotemChaosResist",
-            Cat::SkillMechanics,
-            Vt::Percent,
-            "TotemChaosResist",
-        ),
-        computed(
-            "TotemFireResistTotal",
-            Cat::SkillMechanics,
-            Vt::Percent,
-            "TotemFireResistTotal",
-        ),
-        computed(
-            "TotemColdResistTotal",
-            Cat::SkillMechanics,
-            Vt::Percent,
-            "TotemColdResistTotal",
-        ),
+        computed("TotemLife", Cat::SkillMechanics, Vt::Number),
+        computed("TotemArmour", Cat::SkillMechanics, Vt::Number),
+        computed("ActiveTotemLimit", Cat::SkillMechanics, Vt::Number),
+        computed("TotemEvasion", Cat::SkillMechanics, Vt::Number),
+        computed("TotemEnergyShield", Cat::SkillMechanics, Vt::Number),
+        computed("TotemDurationMod", Cat::SkillMechanics, Vt::Number),
+        computed("TotemFireResist", Cat::SkillMechanics, Vt::Percent),
+        computed("TotemColdResist", Cat::SkillMechanics, Vt::Percent),
+        computed("TotemLightningResist", Cat::SkillMechanics, Vt::Percent),
+        computed("TotemChaosResist", Cat::SkillMechanics, Vt::Percent),
+        computed("TotemFireResistTotal", Cat::SkillMechanics, Vt::Percent),
+        computed("TotemColdResistTotal", Cat::SkillMechanics, Vt::Percent),
         computed(
             "TotemLightningResistTotal",
             Cat::SkillMechanics,
             Vt::Percent,
-            "TotemLightningResistTotal",
         ),
-        computed(
-            "TotemChaosResistTotal",
-            Cat::SkillMechanics,
-            Vt::Percent,
-            "TotemChaosResistTotal",
-        ),
-        computed(
-            "MissingTotemFireResist",
-            Cat::SkillMechanics,
-            Vt::Percent,
-            "MissingTotemFireResist",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "MissingTotemColdResist",
-            Cat::SkillMechanics,
-            Vt::Percent,
-            "MissingTotemColdResist",
-        )
-        .with_higher_is_better(Some(false)),
+        computed("TotemChaosResistTotal", Cat::SkillMechanics, Vt::Percent),
+        computed("MissingTotemFireResist", Cat::SkillMechanics, Vt::Percent)
+            .with_higher_is_better(Some(false)),
+        computed("MissingTotemColdResist", Cat::SkillMechanics, Vt::Percent)
+            .with_higher_is_better(Some(false)),
         computed(
             "MissingTotemLightningResist",
             Cat::SkillMechanics,
             Vt::Percent,
-            "MissingTotemLightningResist",
         )
         .with_higher_is_better(Some(false)),
-        computed(
-            "MissingTotemChaosResist",
-            Cat::SkillMechanics,
-            Vt::Percent,
-            "MissingTotemChaosResist",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "TrapThrowingTime",
-            Cat::SkillMechanics,
-            Vt::TimeSeconds,
-            "TrapThrowingTime",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "TrapThrowCount",
-            Cat::SkillMechanics,
-            Vt::Number,
-            "TrapThrowCount",
-        ),
-        computed(
-            "MineLayingTime",
-            Cat::SkillMechanics,
-            Vt::TimeSeconds,
-            "MineLayingTime",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "MineThrowCount",
-            Cat::SkillMechanics,
-            Vt::Number,
-            "MineThrowCount",
-        ),
-        computed(
-            "WarcryCastTime",
-            Cat::SkillMechanics,
-            Vt::TimeSeconds,
-            "WarcryCastTime",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "ChannelTime",
-            Cat::SkillMechanics,
-            Vt::TimeSeconds,
-            "ChannelTime",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "ChannelTimeToTrigger",
-            Cat::SkillMechanics,
-            Vt::TimeSeconds,
-            "ChannelTimeToTrigger",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "ArchonDuration",
-            Cat::SkillMechanics,
-            Vt::TimeSeconds,
-            "ArchonDuration",
-        ),
-        computed(
-            "ArchonRecoveryPeriod",
-            Cat::SkillMechanics,
-            Vt::TimeSeconds,
-            "ArchonRecoveryPeriod",
-        ),
+        computed("MissingTotemChaosResist", Cat::SkillMechanics, Vt::Percent)
+            .with_higher_is_better(Some(false)),
+        computed("TrapThrowingTime", Cat::SkillMechanics, Vt::TimeSeconds)
+            .with_higher_is_better(Some(false)),
+        computed("TrapThrowCount", Cat::SkillMechanics, Vt::Number),
+        computed("MineLayingTime", Cat::SkillMechanics, Vt::TimeSeconds)
+            .with_higher_is_better(Some(false)),
+        computed("MineThrowCount", Cat::SkillMechanics, Vt::Number),
+        computed("WarcryCastTime", Cat::SkillMechanics, Vt::TimeSeconds)
+            .with_higher_is_better(Some(false)),
+        computed("ChannelTime", Cat::SkillMechanics, Vt::TimeSeconds)
+            .with_higher_is_better(Some(false)),
+        computed("ChannelTimeToTrigger", Cat::SkillMechanics, Vt::TimeSeconds)
+            .with_higher_is_better(Some(false)),
+        computed("ArchonDuration", Cat::SkillMechanics, Vt::TimeSeconds),
+        computed("ArchonRecoveryPeriod", Cat::SkillMechanics, Vt::TimeSeconds),
         // Offence
-        computed("TotalDPS", Cat::Offence, Vt::Number, "TotalDPS"),
-        computed("TotalHitAvg", Cat::HitDamage, Vt::Number, "AverageHit"),
-        computed("FullDPS", Cat::Offence, Vt::Number, "FullDPS"),
-        computed("FullDotDPS", Cat::DotDamage, Vt::Number, "FullDotDPS"),
-        computed("CombinedDPS", Cat::Offence, Vt::Number, "CombinedDPS"),
-        computed("Accuracy", Cat::Offence, Vt::Number, "Accuracy"),
-        computed("HitChance", Cat::Offence, Vt::Percent, "HitChance"),
-        computed("ActionRate", Cat::SkillMechanics, Vt::Number, "Speed"),
-        computed(
-            "EffectiveActionRate",
-            Cat::SkillMechanics,
-            Vt::Number,
-            "Speed",
-        ),
-        computed("CritChance", Cat::Offence, Vt::Percent, "CritChance"),
-        computed("CritMultiplier", Cat::Offence, Vt::Number, "CritMultiplier"),
+        computed("TotalDPS", Cat::Offence, Vt::Number),
+        computed("TotalHitAvg", Cat::HitDamage, Vt::Number),
+        computed("FullDPS", Cat::Offence, Vt::Number),
+        computed("FullDotDPS", Cat::DotDamage, Vt::Number),
+        computed("CombinedDPS", Cat::Offence, Vt::Number),
+        computed("Accuracy", Cat::Offence, Vt::Number),
+        computed("HitChance", Cat::Offence, Vt::Percent),
+        computed("ActionRate", Cat::SkillMechanics, Vt::Number),
+        computed("EffectiveActionRate", Cat::SkillMechanics, Vt::Number),
+        computed("CritChance", Cat::Offence, Vt::Percent),
+        computed("CritMultiplier", Cat::Offence, Vt::Number),
         // DoT / Ailment
-        computed("TotalDotDPS", Cat::DotDamage, Vt::Number, "TotalDotDPS"),
-        computed("BleedDPS", Cat::DotDamage, Vt::Number, "BleedDPS"),
-        computed("IgniteDPS", Cat::DotDamage, Vt::Number, "IgniteDPS"),
-        computed("PoisonDPS", Cat::DotDamage, Vt::Number, "PoisonDPS"),
-        computed("ShockEffect", Cat::Ailment, Vt::Number, "ShockEffectMod"),
+        computed("TotalDotDPS", Cat::DotDamage, Vt::Number),
+        computed("BleedDPS", Cat::DotDamage, Vt::Number),
+        computed("IgniteDPS", Cat::DotDamage, Vt::Number),
+        computed("PoisonDPS", Cat::DotDamage, Vt::Number),
+        computed("ShockEffect", Cat::Ailment, Vt::Number),
         // Resource
-        computed("Life", Cat::Resource, Vt::Number, "Life"),
-        computed("Mana", Cat::Resource, Vt::Number, "Mana"),
-        computed("EnergyShield", Cat::Resource, Vt::Number, "EnergyShield"),
-        computed("LifeReserved", Cat::Resource, Vt::Number, "LifeReserved")
-            .with_higher_is_better(Some(false)),
-        computed(
-            "LifeUnreserved",
-            Cat::Resource,
-            Vt::Number,
-            "LifeUnreserved",
-        ),
-        computed("ManaReserved", Cat::Resource, Vt::Number, "ManaReserved")
-            .with_higher_is_better(Some(false)),
-        computed(
-            "ManaUnreserved",
-            Cat::Resource,
-            Vt::Number,
-            "ManaUnreserved",
-        ),
+        computed("Life", Cat::Resource, Vt::Number),
+        computed("Mana", Cat::Resource, Vt::Number),
+        computed("EnergyShield", Cat::Resource, Vt::Number),
+        computed("LifeReserved", Cat::Resource, Vt::Number).with_higher_is_better(Some(false)),
+        computed("LifeUnreserved", Cat::Resource, Vt::Number),
+        computed("ManaReserved", Cat::Resource, Vt::Number).with_higher_is_better(Some(false)),
+        computed("ManaUnreserved", Cat::Resource, Vt::Number),
         // Recovery
-        computed(
-            "LifeRegenRecovery",
-            Cat::Recovery,
-            Vt::Number,
-            "LifeRegenRecovery",
-        ),
-        computed(
-            "ManaRegenRecovery",
-            Cat::Recovery,
-            Vt::Number,
-            "ManaRegenRecovery",
-        ),
-        computed(
-            "EnergyShieldRegenRecovery",
-            Cat::Recovery,
-            Vt::Number,
-            "EnergyShieldRegenRecovery",
-        ),
-        computed(
-            "WardRegenRecovery",
-            Cat::Recovery,
-            Vt::Number,
-            "WardRegenRecovery",
-        ),
-        computed(
-            "RageRegenRecovery",
-            Cat::Recovery,
-            Vt::Number,
-            "RageRegenRecovery",
-        ),
-        computed("NetLifeRegen", Cat::Recovery, Vt::Number, "NetLifeRegen"),
-        computed("NetManaRegen", Cat::Recovery, Vt::Number, "NetManaRegen"),
-        computed(
-            "NetEnergyShieldRegen",
-            Cat::Recovery,
-            Vt::Number,
-            "NetEnergyShieldRegen",
-        ),
-        computed("TotalNetRegen", Cat::Recovery, Vt::Number, "TotalNetRegen"),
-        computed(
-            "TotalBuildDegen",
-            Cat::Recovery,
-            Vt::Number,
-            "TotalBuildDegen",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "LifeLeechGainRate",
-            Cat::Recovery,
-            Vt::Number,
-            "LifeLeechGainRate",
-        ),
-        computed(
-            "ManaLeechGainRate",
-            Cat::Recovery,
-            Vt::Number,
-            "ManaLeechGainRate",
-        ),
-        computed(
-            "EnergyShieldLeechGainRate",
-            Cat::Recovery,
-            Vt::Number,
-            "EnergyShieldLeechGainRate",
-        ),
-        computed(
-            "LifeLeechGainPerHit",
-            Cat::Recovery,
-            Vt::Number,
-            "LifeLeechGainPerHit",
-        ),
-        computed(
-            "ManaLeechGainPerHit",
-            Cat::Recovery,
-            Vt::Number,
-            "ManaLeechGainPerHit",
-        ),
-        computed(
-            "EnergyShieldLeechGainPerHit",
-            Cat::Recovery,
-            Vt::Number,
-            "EnergyShieldLeechGainPerHit",
-        ),
-        computed("LifeRegen", Cat::Recovery, Vt::Number, "LifeRegen"),
-        computed("ManaRegen", Cat::Recovery, Vt::Number, "ManaRegen"),
-        computed(
-            "EnergyShieldRegen",
-            Cat::Recovery,
-            Vt::Number,
-            "EnergyShieldRegen",
-        ),
+        computed("LifeRegenRecovery", Cat::Recovery, Vt::Number),
+        computed("ManaRegenRecovery", Cat::Recovery, Vt::Number),
+        computed("EnergyShieldRegenRecovery", Cat::Recovery, Vt::Number),
+        computed("WardRegenRecovery", Cat::Recovery, Vt::Number),
+        computed("RageRegenRecovery", Cat::Recovery, Vt::Number),
+        computed("NetLifeRegen", Cat::Recovery, Vt::Number),
+        computed("NetManaRegen", Cat::Recovery, Vt::Number),
+        computed("NetEnergyShieldRegen", Cat::Recovery, Vt::Number),
+        computed("TotalNetRegen", Cat::Recovery, Vt::Number),
+        computed("TotalBuildDegen", Cat::Recovery, Vt::Number).with_higher_is_better(Some(false)),
+        computed("LifeLeechGainRate", Cat::Recovery, Vt::Number),
+        computed("ManaLeechGainRate", Cat::Recovery, Vt::Number),
+        computed("EnergyShieldLeechGainRate", Cat::Recovery, Vt::Number),
+        computed("LifeLeechGainPerHit", Cat::Recovery, Vt::Number),
+        computed("ManaLeechGainPerHit", Cat::Recovery, Vt::Number),
+        computed("EnergyShieldLeechGainPerHit", Cat::Recovery, Vt::Number),
+        computed("LifeRegen", Cat::Recovery, Vt::Number),
+        computed("ManaRegen", Cat::Recovery, Vt::Number),
+        computed("EnergyShieldRegen", Cat::Recovery, Vt::Number),
         // Defence / Mitigation
-        computed("Armour", Cat::Defence, Vt::Number, "Armour"),
-        computed("Evasion", Cat::Defence, Vt::Number, "Evasion"),
-        computed("FireResist", Cat::Resistance, Vt::Percent, "FireResist"),
-        computed("ColdResist", Cat::Resistance, Vt::Percent, "ColdResist"),
-        computed(
-            "LightningResist",
-            Cat::Resistance,
-            Vt::Percent,
-            "LightningResist",
-        ),
-        computed("ChaosResist", Cat::Resistance, Vt::Percent, "ChaosResist"),
-        computed(
-            "FireResistMax",
-            Cat::Resistance,
-            Vt::Percent,
-            "FireResistMax",
-        ),
-        computed(
-            "ColdResistMax",
-            Cat::Resistance,
-            Vt::Percent,
-            "ColdResistMax",
-        ),
-        computed(
-            "LightningResistMax",
-            Cat::Resistance,
-            Vt::Percent,
-            "LightningResistMax",
-        ),
-        computed(
-            "ChaosResistMax",
-            Cat::Resistance,
-            Vt::Percent,
-            "ChaosResistMax",
-        ),
-        computed("BlockChance", Cat::Avoidance, Vt::Percent, "BlockChance"),
-        computed(
-            "SpellBlockChance",
-            Cat::Avoidance,
-            Vt::Percent,
-            "SpellBlockChance",
-        ),
+        computed("Armour", Cat::Defence, Vt::Number),
+        computed("Evasion", Cat::Defence, Vt::Number),
+        computed("FireResist", Cat::Resistance, Vt::Percent),
+        computed("ColdResist", Cat::Resistance, Vt::Percent),
+        computed("LightningResist", Cat::Resistance, Vt::Percent),
+        computed("ChaosResist", Cat::Resistance, Vt::Percent),
+        computed("FireResistMax", Cat::Resistance, Vt::Percent),
+        computed("ColdResistMax", Cat::Resistance, Vt::Percent),
+        computed("LightningResistMax", Cat::Resistance, Vt::Percent),
+        computed("ChaosResistMax", Cat::Resistance, Vt::Percent),
+        computed("BlockChance", Cat::Avoidance, Vt::Percent),
+        computed("SpellBlockChance", Cat::Avoidance, Vt::Percent),
         // EHP / max hit
-        computed("TotalEHP", Cat::Mitigation, Vt::Number, "TotalEHP"),
-        computed(
-            "PhysicalMaxHit",
-            Cat::Mitigation,
-            Vt::Number,
-            "PhysicalMaximumHitTaken",
-        ),
-        computed(
-            "FireMaxHit",
-            Cat::Mitigation,
-            Vt::Number,
-            "FireMaximumHitTaken",
-        ),
-        computed(
-            "ColdMaxHit",
-            Cat::Mitigation,
-            Vt::Number,
-            "ColdMaximumHitTaken",
-        ),
-        computed(
-            "LightningMaxHit",
-            Cat::Mitigation,
-            Vt::Number,
-            "LightningMaximumHitTaken",
-        ),
-        computed(
-            "ChaosMaxHit",
-            Cat::Mitigation,
-            Vt::Number,
-            "ChaosMaximumHitTaken",
-        ),
+        computed("TotalEHP", Cat::Mitigation, Vt::Number),
+        computed("PhysicalMaxHit", Cat::Mitigation, Vt::Number),
+        computed("FireMaxHit", Cat::Mitigation, Vt::Number),
+        computed("ColdMaxHit", Cat::Mitigation, Vt::Number),
+        computed("LightningMaxHit", Cat::Mitigation, Vt::Number),
+        computed("ChaosMaxHit", Cat::Mitigation, Vt::Number),
         // ES Recharge (Wave 2)
-        computed(
-            "EsRechargeRate",
-            Cat::Recovery,
-            Vt::Number,
-            "EnergyShieldRechargeRate",
-        ),
-        computed(
-            "EsRechargeDelay",
-            Cat::Recovery,
-            Vt::TimeSeconds,
-            "EnergyShieldRechargeDelay",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "EsRechargePerSecond",
-            Cat::Recovery,
-            Vt::Number,
-            "EnergyShieldRechargePerSecond",
-        ),
+        computed("EsRechargeRate", Cat::Recovery, Vt::Number),
+        computed("EsRechargeDelay", Cat::Recovery, Vt::TimeSeconds)
+            .with_higher_is_better(Some(false)),
+        computed("EsRechargePerSecond", Cat::Recovery, Vt::Number),
         // Avoidance (Wave 2)
-        computed(
-            "AvoidAllDamageFromHits",
-            Cat::Avoidance,
-            Vt::Percent,
-            "AvoidAllDamageFromHits",
-        ),
-        computed(
-            "AvoidProjectileDamage",
-            Cat::Avoidance,
-            Vt::Percent,
-            "AvoidProjectileDamage",
-        ),
-        computed("AvoidStun", Cat::Avoidance, Vt::Percent, "AvoidStun"),
-        computed("AvoidIgnite", Cat::Avoidance, Vt::Percent, "AvoidIgnite"),
-        computed("AvoidShock", Cat::Avoidance, Vt::Percent, "AvoidShock"),
-        computed("AvoidChill", Cat::Avoidance, Vt::Percent, "AvoidChill"),
-        computed("AvoidFreeze", Cat::Avoidance, Vt::Percent, "AvoidFreeze"),
-        computed("AvoidPoison", Cat::Avoidance, Vt::Percent, "AvoidPoison"),
-        computed(
-            "AvoidBleeding",
-            Cat::Avoidance,
-            Vt::Percent,
-            "AvoidBleeding",
-        ),
+        computed("AvoidAllDamageFromHits", Cat::Avoidance, Vt::Percent),
+        computed("AvoidProjectileDamage", Cat::Avoidance, Vt::Percent),
+        computed("AvoidStun", Cat::Avoidance, Vt::Percent),
+        computed("AvoidIgnite", Cat::Avoidance, Vt::Percent),
+        computed("AvoidShock", Cat::Avoidance, Vt::Percent),
+        computed("AvoidChill", Cat::Avoidance, Vt::Percent),
+        computed("AvoidFreeze", Cat::Avoidance, Vt::Percent),
+        computed("AvoidPoison", Cat::Avoidance, Vt::Percent),
+        computed("AvoidBleeding", Cat::Avoidance, Vt::Percent),
         // Taken multipliers (Wave 2)
-        computed(
-            "TakenMultiPhysical",
-            Cat::Mitigation,
-            Vt::Number,
-            "PhysicalDamageTakenMultiplier",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "TakenMultiFire",
-            Cat::Mitigation,
-            Vt::Number,
-            "FireDamageTakenMultiplier",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "TakenMultiCold",
-            Cat::Mitigation,
-            Vt::Number,
-            "ColdDamageTakenMultiplier",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "TakenMultiLightning",
-            Cat::Mitigation,
-            Vt::Number,
-            "LightningDamageTakenMultiplier",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "TakenMultiChaos",
-            Cat::Mitigation,
-            Vt::Number,
-            "ChaosDamageTakenMultiplier",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "CritExtraDamageReduction",
-            Cat::Mitigation,
-            Vt::Percent,
-            "CritExtraDamageReduction",
-        ),
-        computed(
-            "EnemyCritEffect",
-            Cat::Mitigation,
-            Vt::Number,
-            "EnemyCritEffect",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "EnemyCritChance",
-            Cat::Mitigation,
-            Vt::Percent,
-            "EnemyCritChance",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "SecondMinimalMaximumHitTaken",
-            Cat::Mitigation,
-            Vt::Number,
-            "SecondMinimalMaximumHitTaken",
-        ),
+        computed("TakenMultiPhysical", Cat::Mitigation, Vt::Number)
+            .with_higher_is_better(Some(false)),
+        computed("TakenMultiFire", Cat::Mitigation, Vt::Number).with_higher_is_better(Some(false)),
+        computed("TakenMultiCold", Cat::Mitigation, Vt::Number).with_higher_is_better(Some(false)),
+        computed("TakenMultiLightning", Cat::Mitigation, Vt::Number)
+            .with_higher_is_better(Some(false)),
+        computed("TakenMultiChaos", Cat::Mitigation, Vt::Number).with_higher_is_better(Some(false)),
+        computed("CritExtraDamageReduction", Cat::Mitigation, Vt::Percent),
+        computed("EnemyCritEffect", Cat::Mitigation, Vt::Number).with_higher_is_better(Some(false)),
+        computed("EnemyCritChance", Cat::Mitigation, Vt::Percent)
+            .with_higher_is_better(Some(false)),
+        computed("SecondMinimalMaximumHitTaken", Cat::Mitigation, Vt::Number),
         // Charges (Wave 2 / Lane A)
-        computed(
-            "ChargePowerCurrent",
-            Cat::Utility,
-            Vt::Number,
-            "PowerCharges",
-        ),
-        computed(
-            "ChargePowerMaximum",
-            Cat::Utility,
-            Vt::Number,
-            "PowerChargesMax",
-        ),
-        computed(
-            "ChargeFrenzyCurrent",
-            Cat::Utility,
-            Vt::Number,
-            "FrenzyCharges",
-        ),
-        computed(
-            "ChargeFrenzyMaximum",
-            Cat::Utility,
-            Vt::Number,
-            "FrenzyChargesMax",
-        ),
-        computed(
-            "ChargeEnduranceCurrent",
-            Cat::Utility,
-            Vt::Number,
-            "EnduranceCharges",
-        ),
-        computed(
-            "ChargeEnduranceMaximum",
-            Cat::Utility,
-            Vt::Number,
-            "EnduranceChargesMax",
-        ),
-        computed(
-            "PowerChargesDuration",
-            Cat::Utility,
-            Vt::TimeSeconds,
-            "PowerChargesDuration",
-        ),
-        computed(
-            "FrenzyChargesDuration",
-            Cat::Utility,
-            Vt::TimeSeconds,
-            "FrenzyChargesDuration",
-        ),
-        computed(
-            "EnduranceChargesDuration",
-            Cat::Utility,
-            Vt::TimeSeconds,
-            "EnduranceChargesDuration",
-        ),
+        computed("ChargePowerCurrent", Cat::Utility, Vt::Number),
+        computed("ChargePowerMaximum", Cat::Utility, Vt::Number),
+        computed("ChargeFrenzyCurrent", Cat::Utility, Vt::Number),
+        computed("ChargeFrenzyMaximum", Cat::Utility, Vt::Number),
+        computed("ChargeEnduranceCurrent", Cat::Utility, Vt::Number),
+        computed("ChargeEnduranceMaximum", Cat::Utility, Vt::Number),
+        computed("PowerChargesDuration", Cat::Utility, Vt::TimeSeconds),
+        computed("FrenzyChargesDuration", Cat::Utility, Vt::TimeSeconds),
+        computed("EnduranceChargesDuration", Cat::Utility, Vt::TimeSeconds),
         // Leech / Recoup (Wave 2 / Lane A)
-        computed("LifeLeechRate", Cat::Recovery, Vt::Number, "LifeLeechRate"),
-        computed("ManaLeechRate", Cat::Recovery, Vt::Number, "ManaLeechRate"),
-        computed(
-            "EsLeechRate",
-            Cat::Recovery,
-            Vt::Number,
-            "EnergyShieldLeechRate",
-        ),
-        computed(
-            "MaxLifeLeechRate",
-            Cat::Recovery,
-            Vt::Number,
-            "MaxLifeLeechRate",
-        ),
-        computed(
-            "MaxManaLeechRate",
-            Cat::Recovery,
-            Vt::Number,
-            "MaxManaLeechRate",
-        ),
-        computed(
-            "MaxEnergyShieldLeechRate",
-            Cat::Recovery,
-            Vt::Number,
-            "MaxEnergyShieldLeechRate",
-        ),
-        computed(
-            "MaxLifeLeechRatePercent",
-            Cat::Recovery,
-            Vt::Percent,
-            "MaxLifeLeechRatePercent",
-        ),
-        computed(
-            "LifeRecoupRate",
-            Cat::Recovery,
-            Vt::Number,
-            "LifeRecoupRate",
-        ),
-        computed(
-            "ManaRecoupRate",
-            Cat::Recovery,
-            Vt::Number,
-            "ManaRecoupRate",
-        ),
-        computed(
-            "EsRecoupRate",
-            Cat::Recovery,
-            Vt::Number,
-            "EnergyShieldRecoupRate",
-        ),
-        computed(
-            "AilmentThreshold",
-            Cat::Defence,
-            Vt::Number,
-            "AilmentThreshold",
-        ),
-        computed("LifeOnKill", Cat::Recovery, Vt::Number, "LifeOnKill"),
-        computed("ManaOnKill", Cat::Recovery, Vt::Number, "ManaOnKill"),
-        computed(
-            "EnergyShieldOnKill",
-            Cat::Recovery,
-            Vt::Number,
-            "EnergyShieldOnKill",
-        ),
-        computed(
-            "HeavyStunBuildupAvg",
-            Cat::Ailment,
-            Vt::Percent,
-            "HeavyStunBuildupAvg",
-        ),
-        computed("PinBuildupAvg", Cat::Ailment, Vt::Percent, "PinBuildupAvg"),
+        computed("LifeLeechRate", Cat::Recovery, Vt::Number),
+        computed("ManaLeechRate", Cat::Recovery, Vt::Number),
+        computed("EsLeechRate", Cat::Recovery, Vt::Number),
+        computed("MaxLifeLeechRate", Cat::Recovery, Vt::Number),
+        computed("MaxManaLeechRate", Cat::Recovery, Vt::Number),
+        computed("MaxEnergyShieldLeechRate", Cat::Recovery, Vt::Number),
+        computed("MaxLifeLeechRatePercent", Cat::Recovery, Vt::Percent),
+        computed("LifeRecoupRate", Cat::Recovery, Vt::Number),
+        computed("ManaRecoupRate", Cat::Recovery, Vt::Number),
+        computed("EsRecoupRate", Cat::Recovery, Vt::Number),
+        computed("AilmentThreshold", Cat::Defence, Vt::Number),
+        computed("LifeOnKill", Cat::Recovery, Vt::Number),
+        computed("ManaOnKill", Cat::Recovery, Vt::Number),
+        computed("EnergyShieldOnKill", Cat::Recovery, Vt::Number),
+        computed("HeavyStunBuildupAvg", Cat::Ailment, Vt::Percent),
+        computed("PinBuildupAvg", Cat::Ailment, Vt::Percent),
         DisplayStatDefinition::computed("PinBuildupRequired", Cat::Ailment, Vt::Percent)
             .with_higher_is_better(Some(false)),
         DisplayStatDefinition::computed("PinDuration", Cat::Ailment, Vt::TimeSeconds),
-        computed("DazeChance", Cat::Ailment, Vt::Percent, "DazeChance"),
-        computed(
-            "FullyBrokenArmourEffect",
-            Cat::Ailment,
-            Vt::Percent,
-            "FullyBrokenArmourEffect",
-        ),
+        computed("DazeChance", Cat::Ailment, Vt::Percent),
+        computed("FullyBrokenArmourEffect", Cat::Ailment, Vt::Percent),
         // On-hit effect views (`calc::effect_views`): reported only; the
         // configured enemy state still decides each effect.
-        computed(
-            "ArmourBreakPerHit",
-            Cat::Ailment,
-            Vt::Number,
-            "ArmourBreakPerHit",
-        ),
-        computed(
-            "HitsToFullyBreakArmour",
-            Cat::Ailment,
-            Vt::Number,
-            "HitsToFullyBreakArmour",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "TimeToFullyBreakArmour",
-            Cat::Ailment,
-            Vt::TimeSeconds,
-            "TimeToFullyBreakArmour",
-        )
-        .with_higher_is_better(Some(false)),
-        computed("DazeUptime", Cat::Ailment, Vt::Percent, "DazeUptime"),
-        computed("MaimUptime", Cat::Ailment, Vt::Percent, "MaimUptime"),
-        computed("BlindUptime", Cat::Ailment, Vt::Percent, "BlindUptime"),
-        computed(
-            "MaximumFireInfusions",
-            Cat::SkillMechanics,
-            Vt::Number,
-            "MaximumFireInfusions",
-        ),
-        computed(
-            "MaximumColdInfusions",
-            Cat::SkillMechanics,
-            Vt::Number,
-            "MaximumColdInfusions",
-        ),
-        computed(
-            "MaximumLightningInfusions",
-            Cat::SkillMechanics,
-            Vt::Number,
-            "MaximumLightningInfusions",
-        ),
-        computed(
-            "SurroundedRadiusMetres",
-            Cat::Defence,
-            Vt::Number,
-            "SurroundedRadiusMetres",
-        ),
-        computed(
-            "CurseActivationDelay",
-            Cat::SkillMechanics,
-            Vt::TimeSeconds,
-            "CurseActivationDelay",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "RemnantsPerUse",
-            Cat::SkillMechanics,
-            Vt::Number,
-            "RemnantsPerUse",
-        ),
+        computed("ArmourBreakPerHit", Cat::Ailment, Vt::Number),
+        computed("HitsToFullyBreakArmour", Cat::Ailment, Vt::Number)
+            .with_higher_is_better(Some(false)),
+        computed("TimeToFullyBreakArmour", Cat::Ailment, Vt::TimeSeconds)
+            .with_higher_is_better(Some(false)),
+        computed("DazeUptime", Cat::Ailment, Vt::Percent),
+        computed("MaimUptime", Cat::Ailment, Vt::Percent),
+        computed("BlindUptime", Cat::Ailment, Vt::Percent),
+        computed("MaximumFireInfusions", Cat::SkillMechanics, Vt::Number),
+        computed("MaximumColdInfusions", Cat::SkillMechanics, Vt::Number),
+        computed("MaximumLightningInfusions", Cat::SkillMechanics, Vt::Number),
+        computed("SurroundedRadiusMetres", Cat::Defence, Vt::Number),
+        computed("CurseActivationDelay", Cat::SkillMechanics, Vt::TimeSeconds)
+            .with_higher_is_better(Some(false)),
+        computed("RemnantsPerUse", Cat::SkillMechanics, Vt::Number),
         // Ailment extensions (Wave 2 / Lane B)
-        computed("ChillEffect", Cat::Ailment, Vt::Percent, "ChillEffect"),
-        computed("ChillEffectMod", Cat::Ailment, Vt::Number, "ChillEffectMod"),
-        computed(
-            "ChillDuration",
-            Cat::Ailment,
-            Vt::TimeSeconds,
-            "ChillDuration",
-        ),
-        computed(
-            "ShockDuration",
-            Cat::Ailment,
-            Vt::TimeSeconds,
-            "ShockDuration",
-        ),
-        computed(
-            "FreezeDuration",
-            Cat::Ailment,
-            Vt::TimeSeconds,
-            "FreezeDuration",
-        ),
-        computed(
-            "FreezeBuildupAvg",
-            Cat::Ailment,
-            Vt::Percent,
-            "FreezeBuildupAvg",
-        ),
-        computed(
-            "FreezeBuildupPct",
-            Cat::Ailment,
-            Vt::Percent,
-            "FreezeBuildupPerHit",
-        ),
-        computed(
-            "ElectrocuteBuildupPct",
-            Cat::Ailment,
-            Vt::Percent,
-            "ElectrocuteBuildupPerHit",
-        ),
-        computed(
-            "BleedStackedDPS",
-            Cat::DotDamage,
-            Vt::Number,
-            "BleedStackedDPS",
-        ),
-        computed(
-            "BleedActiveStacks",
-            Cat::DotDamage,
-            Vt::Number,
-            "BleedActiveStacks",
-        ),
-        computed(
-            "PoisonStackedDPS",
-            Cat::DotDamage,
-            Vt::Number,
-            "PoisonStackedDPS",
-        ),
-        computed(
-            "PoisonActiveStacks",
-            Cat::DotDamage,
-            Vt::Number,
-            "PoisonActiveStacks",
-        ),
+        computed("ChillEffect", Cat::Ailment, Vt::Percent),
+        computed("ChillEffectMod", Cat::Ailment, Vt::Number),
+        computed("ChillDuration", Cat::Ailment, Vt::TimeSeconds),
+        computed("ShockDuration", Cat::Ailment, Vt::TimeSeconds),
+        computed("FreezeDuration", Cat::Ailment, Vt::TimeSeconds),
+        computed("FreezeBuildupAvg", Cat::Ailment, Vt::Percent),
+        computed("FreezeBuildupPct", Cat::Ailment, Vt::Percent),
+        computed("ElectrocuteBuildupPct", Cat::Ailment, Vt::Percent),
+        computed("BleedStackedDPS", Cat::DotDamage, Vt::Number),
+        computed("BleedActiveStacks", Cat::DotDamage, Vt::Number),
+        computed("PoisonStackedDPS", Cat::DotDamage, Vt::Number),
+        computed("PoisonActiveStacks", Cat::DotDamage, Vt::Number),
         // Skill mechanics (Wave 2 / Lane C)
-        computed("AoeRadius", Cat::SkillMechanics, Vt::Number, "AreaOfEffect"),
-        computed(
-            "AoeAreaMod",
-            Cat::SkillMechanics,
-            Vt::Number,
-            "AreaOfEffectMod",
-        ),
-        computed(
-            "ProjectileCount",
-            Cat::SkillMechanics,
-            Vt::Number,
-            "ProjectileCount",
-        ),
-        computed("Cooldown", Cat::SkillMechanics, Vt::TimeSeconds, "Cooldown")
+        computed("AoeRadius", Cat::SkillMechanics, Vt::Number),
+        computed("AoeAreaMod", Cat::SkillMechanics, Vt::Number),
+        computed("ProjectileCount", Cat::SkillMechanics, Vt::Number),
+        computed("Cooldown", Cat::SkillMechanics, Vt::TimeSeconds)
             .with_higher_is_better(Some(false)),
-        computed(
-            "CooldownStoredUses",
-            Cat::SkillMechanics,
-            Vt::Number,
-            "CooldownStoredUses",
-        ),
-        computed("ManaCost", Cat::Cost, Vt::Number, "ManaCost").with_higher_is_better(Some(false)),
-        computed("LifeCost", Cat::Cost, Vt::Number, "LifeCost").with_higher_is_better(Some(false)),
-        computed("SpiritReserved", Cat::Cost, Vt::Number, "SpiritReserved")
-            .with_higher_is_better(Some(false)),
+        computed("CooldownStoredUses", Cat::SkillMechanics, Vt::Number),
+        computed("ManaCost", Cat::Cost, Vt::Number).with_higher_is_better(Some(false)),
+        computed("LifeCost", Cat::Cost, Vt::Number).with_higher_is_better(Some(false)),
+        computed("SpiritReserved", Cat::Cost, Vt::Number).with_higher_is_better(Some(false)),
         // Trigger (Wave 2 / Lane 4)
-        computed(
-            "TriggerRateCap",
-            Cat::SkillMechanics,
-            Vt::Number,
-            "TriggerRateCap",
-        ),
-        computed(
-            "SkillTriggerRate",
-            Cat::SkillMechanics,
-            Vt::Number,
-            "SkillTriggerRate",
-        ),
+        computed("TriggerRateCap", Cat::SkillMechanics, Vt::Number),
+        computed("SkillTriggerRate", Cat::SkillMechanics, Vt::Number),
         // --- Defence extensions (entered the catalog in W0.2 → flipped to
         //     Computed in F-3; golden compares against the matching key in
         //     meta.json::player_stats) ---
         // The Spirit pool (Track D wiring).
-        computed("Spirit", Cat::Resource, Vt::Number, "Spirit"),
-        computed(
-            "SpiritUnreserved",
-            Cat::Resource,
-            Vt::Number,
-            "SpiritUnreserved",
-        ),
+        computed("Spirit", Cat::Resource, Vt::Number),
+        computed("SpiritUnreserved", Cat::Resource, Vt::Number),
         // The Block family (Track D; CalcDefence.lua:961-1058).
-        computed(
-            "BlockChanceMax",
-            Cat::Avoidance,
-            Vt::Percent,
-            "BlockChanceMax",
-        ),
-        computed(
-            "SpellBlockChanceMax",
-            Cat::Avoidance,
-            Vt::Percent,
-            "SpellBlockChanceMax",
-        ),
-        computed(
-            "EffectiveBlockChance",
-            Cat::Avoidance,
-            Vt::Percent,
-            "EffectiveBlockChance",
-        ),
-        computed(
-            "EffectiveSpellBlockChance",
-            Cat::Avoidance,
-            Vt::Percent,
-            "EffectiveSpellBlockChance",
-        ),
+        computed("BlockChanceMax", Cat::Avoidance, Vt::Percent),
+        computed("SpellBlockChanceMax", Cat::Avoidance, Vt::Percent),
+        computed("EffectiveBlockChance", Cat::Avoidance, Vt::Percent),
+        computed("EffectiveSpellBlockChance", Cat::Avoidance, Vt::Percent),
         // The percentage of incoming hit damage prevented by a block.
-        computed("BlockEffect", Cat::Mitigation, Vt::Percent, "BlockEffect"),
+        computed("BlockEffect", Cat::Mitigation, Vt::Percent),
         // Deflection (Track D; CalcDefence.lua:48-54, :1487-1506).
-        computed(
-            "DeflectionRating",
-            Cat::Avoidance,
-            Vt::Number,
-            "DeflectionRating",
-        ),
-        computed(
-            "DeflectChance",
-            Cat::Avoidance,
-            Vt::Percent,
-            "DeflectChance",
-        ),
-        computed(
-            "DeflectEffect",
-            Cat::Avoidance,
-            Vt::Percent,
-            "DeflectEffect",
-        ),
+        computed("DeflectionRating", Cat::Avoidance, Vt::Number),
+        computed("DeflectChance", Cat::Avoidance, Vt::Percent),
+        computed("DeflectEffect", Cat::Avoidance, Vt::Percent),
         // The four Evade subtypes + the combined figure (Track E; CalcDefence.lua:1396-1466).
-        computed("EvadeChance", Cat::Avoidance, Vt::Percent, "EvadeChance"),
-        computed(
-            "MeleeEvadeChance",
-            Cat::Avoidance,
-            Vt::Percent,
-            "MeleeEvadeChance",
-        ),
-        computed(
-            "ProjectileEvadeChance",
-            Cat::Avoidance,
-            Vt::Percent,
-            "ProjectileEvadeChance",
-        ),
-        computed(
-            "SpellEvadeChance",
-            Cat::Avoidance,
-            Vt::Percent,
-            "SpellEvadeChance",
-        ),
-        computed(
-            "SpellProjectileEvadeChance",
-            Cat::Avoidance,
-            Vt::Percent,
-            "SpellProjectileEvadeChance",
-        ),
+        computed("EvadeChance", Cat::Avoidance, Vt::Percent),
+        computed("MeleeEvadeChance", Cat::Avoidance, Vt::Percent),
+        computed("ProjectileEvadeChance", Cat::Avoidance, Vt::Percent),
+        computed("SpellEvadeChance", Cat::Avoidance, Vt::Percent),
+        computed("SpellProjectileEvadeChance", Cat::Avoidance, Vt::Percent),
         // The Stun system (Track E; CalcDefence.lua:2525-2643).
-        computed("StunThreshold", Cat::Defence, Vt::Number, "StunThreshold"),
-        computed(
-            "SelfStunChance",
-            Cat::Defence,
-            Vt::Percent,
-            "SelfStunChance",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "StunDuration",
-            Cat::Defence,
-            Vt::TimeSeconds,
-            "StunDuration",
-        )
-        .with_higher_is_better(Some(false)),
+        computed("StunThreshold", Cat::Defence, Vt::Number),
+        computed("SelfStunChance", Cat::Defence, Vt::Percent).with_higher_is_better(Some(false)),
+        computed("StunDuration", Cat::Defence, Vt::TimeSeconds).with_higher_is_better(Some(false)),
         // The Ward pool (Track D; CalcDefence.lua:1144-1273).
-        computed("Ward", Cat::Resource, Vt::Number, "Ward"),
-        computed("WardRegen", Cat::Recovery, Vt::Number, "WardRegen"),
+        computed("Ward", Cat::Resource, Vt::Number),
+        computed("WardRegen", Cat::Recovery, Vt::Number),
         // Pool-value semantics (Track F; the pool snapshot values consumed by the EHP loop).
-        computed(
-            "LifeRecoverable",
-            Cat::Resource,
-            Vt::Number,
-            "LifeRecoverable",
-        ),
-        computed(
-            "EnergyShieldRecoveryCap",
-            Cat::Resource,
-            Vt::Number,
-            "EnergyShieldRecoveryCap",
-        ),
-        computed(
-            "PhysicalDamageReduction",
-            Cat::Mitigation,
-            Vt::Percent,
-            "PhysicalDamageReduction",
-        ),
+        computed("LifeRecoverable", Cat::Resource, Vt::Number),
+        computed("EnergyShieldRecoveryCap", Cat::Resource, Vt::Number),
+        computed("PhysicalDamageReduction", Cat::Mitigation, Vt::Percent),
         // The new EHP semantics (Track F; CalcDefence.lua:2979-3153, :3246-3247, :3322).
-        computed(
-            "NumberOfDamagingHits",
-            Cat::Mitigation,
-            Vt::Number,
-            "NumberOfDamagingHits",
-        ),
-        computed(
-            "NumberOfMitigatedHits",
-            Cat::Mitigation,
-            Vt::Number,
-            "NumberOfMitigatedDamagingHits",
-        ),
+        computed("NumberOfDamagingHits", Cat::Mitigation, Vt::Number),
+        computed("NumberOfMitigatedHits", Cat::Mitigation, Vt::Number),
         // Retained EHP hit terms; totals and ratios are views of the same snapshot.
-        computed(
-            "PhysicalEnemyDamage",
-            Cat::Mitigation,
-            Vt::Number,
-            "PhysicalEnemyDamage",
-        ),
-        computed(
-            "FireEnemyDamage",
-            Cat::Mitigation,
-            Vt::Number,
-            "FireEnemyDamage",
-        ),
-        computed(
-            "ColdEnemyDamage",
-            Cat::Mitigation,
-            Vt::Number,
-            "ColdEnemyDamage",
-        ),
-        computed(
-            "LightningEnemyDamage",
-            Cat::Mitigation,
-            Vt::Number,
-            "LightningEnemyDamage",
-        ),
-        computed(
-            "ChaosEnemyDamage",
-            Cat::Mitigation,
-            Vt::Number,
-            "ChaosEnemyDamage",
-        ),
-        computed(
-            "PhysicalTakenDamage",
-            Cat::Mitigation,
-            Vt::Number,
-            "PhysicalTakenDamage",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "FireTakenDamage",
-            Cat::Mitigation,
-            Vt::Number,
-            "FireTakenDamage",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "ColdTakenDamage",
-            Cat::Mitigation,
-            Vt::Number,
-            "ColdTakenDamage",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "LightningTakenDamage",
-            Cat::Mitigation,
-            Vt::Number,
-            "LightningTakenDamage",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "ChaosTakenDamage",
-            Cat::Mitigation,
-            Vt::Number,
-            "ChaosTakenDamage",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "PhysicalTakenHit",
-            Cat::Mitigation,
-            Vt::Number,
-            "PhysicalTakenHit",
-        )
-        .with_higher_is_better(Some(false)),
-        computed("FireTakenHit", Cat::Mitigation, Vt::Number, "FireTakenHit")
+        computed("PhysicalEnemyDamage", Cat::Mitigation, Vt::Number),
+        computed("FireEnemyDamage", Cat::Mitigation, Vt::Number),
+        computed("ColdEnemyDamage", Cat::Mitigation, Vt::Number),
+        computed("LightningEnemyDamage", Cat::Mitigation, Vt::Number),
+        computed("ChaosEnemyDamage", Cat::Mitigation, Vt::Number),
+        computed("PhysicalTakenDamage", Cat::Mitigation, Vt::Number)
             .with_higher_is_better(Some(false)),
-        computed("ColdTakenHit", Cat::Mitigation, Vt::Number, "ColdTakenHit")
+        computed("FireTakenDamage", Cat::Mitigation, Vt::Number).with_higher_is_better(Some(false)),
+        computed("ColdTakenDamage", Cat::Mitigation, Vt::Number).with_higher_is_better(Some(false)),
+        computed("LightningTakenDamage", Cat::Mitigation, Vt::Number)
             .with_higher_is_better(Some(false)),
-        computed(
-            "LightningTakenHit",
-            Cat::Mitigation,
-            Vt::Number,
-            "LightningTakenHit",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "ChaosTakenHit",
-            Cat::Mitigation,
-            Vt::Number,
-            "ChaosTakenHit",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "PhysicalTakenHitMult",
-            Cat::Mitigation,
-            Vt::Number,
-            "PhysicalTakenHitMult",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "FireTakenHitMult",
-            Cat::Mitigation,
-            Vt::Number,
-            "FireTakenHitMult",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "ColdTakenHitMult",
-            Cat::Mitigation,
-            Vt::Number,
-            "ColdTakenHitMult",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "LightningTakenHitMult",
-            Cat::Mitigation,
-            Vt::Number,
-            "LightningTakenHitMult",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "ChaosTakenHitMult",
-            Cat::Mitigation,
-            Vt::Number,
-            "ChaosTakenHitMult",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "PhysicalEnergyShieldBypass",
-            Cat::Mitigation,
-            Vt::Percent,
-            "PhysicalEnergyShieldBypass",
-        ),
-        computed(
-            "FireEnergyShieldBypass",
-            Cat::Mitigation,
-            Vt::Percent,
-            "FireEnergyShieldBypass",
-        ),
-        computed(
-            "ColdEnergyShieldBypass",
-            Cat::Mitigation,
-            Vt::Percent,
-            "ColdEnergyShieldBypass",
-        ),
-        computed(
-            "LightningEnergyShieldBypass",
-            Cat::Mitigation,
-            Vt::Percent,
-            "LightningEnergyShieldBypass",
-        ),
-        computed(
-            "ChaosEnergyShieldBypass",
-            Cat::Mitigation,
-            Vt::Percent,
-            "ChaosEnergyShieldBypass",
-        ),
-        computed(
-            "FireDamageReduction",
-            Cat::Mitigation,
-            Vt::Percent,
-            "FireDamageReduction",
-        ),
-        computed(
-            "ColdDamageReduction",
-            Cat::Mitigation,
-            Vt::Percent,
-            "ColdDamageReduction",
-        ),
-        computed(
-            "LightningDamageReduction",
-            Cat::Mitigation,
-            Vt::Percent,
-            "LightningDamageReduction",
-        ),
-        computed(
-            "totalEnemyDamage",
-            Cat::Mitigation,
-            Vt::Number,
-            "totalEnemyDamage",
-        ),
-        computed(
-            "totalTakenDamage",
-            Cat::Mitigation,
-            Vt::Number,
-            "totalTakenDamage",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "totalTakenHit",
-            Cat::Mitigation,
-            Vt::Number,
-            "totalTakenHit",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "ConfiguredDamageChance",
-            Cat::Mitigation,
-            Vt::Percent,
-            "ConfiguredDamageChance",
-        ),
-        computed(
-            "ConfiguredNotHitChance",
-            Cat::Mitigation,
-            Vt::Percent,
-            "ConfiguredNotHitChance",
-        ),
-        computed(
-            "DamageTakenOnBlock",
-            Cat::Mitigation,
-            Vt::Percent,
-            "DamageTakenOnBlock",
-        )
-        .with_higher_is_better(Some(false)),
+        computed("ChaosTakenDamage", Cat::Mitigation, Vt::Number)
+            .with_higher_is_better(Some(false)),
+        computed("PhysicalTakenHit", Cat::Mitigation, Vt::Number)
+            .with_higher_is_better(Some(false)),
+        computed("FireTakenHit", Cat::Mitigation, Vt::Number).with_higher_is_better(Some(false)),
+        computed("ColdTakenHit", Cat::Mitigation, Vt::Number).with_higher_is_better(Some(false)),
+        computed("LightningTakenHit", Cat::Mitigation, Vt::Number)
+            .with_higher_is_better(Some(false)),
+        computed("ChaosTakenHit", Cat::Mitigation, Vt::Number).with_higher_is_better(Some(false)),
+        computed("PhysicalTakenHitMult", Cat::Mitigation, Vt::Number)
+            .with_higher_is_better(Some(false)),
+        computed("FireTakenHitMult", Cat::Mitigation, Vt::Number)
+            .with_higher_is_better(Some(false)),
+        computed("ColdTakenHitMult", Cat::Mitigation, Vt::Number)
+            .with_higher_is_better(Some(false)),
+        computed("LightningTakenHitMult", Cat::Mitigation, Vt::Number)
+            .with_higher_is_better(Some(false)),
+        computed("ChaosTakenHitMult", Cat::Mitigation, Vt::Number)
+            .with_higher_is_better(Some(false)),
+        computed("PhysicalEnergyShieldBypass", Cat::Mitigation, Vt::Percent),
+        computed("FireEnergyShieldBypass", Cat::Mitigation, Vt::Percent),
+        computed("ColdEnergyShieldBypass", Cat::Mitigation, Vt::Percent),
+        computed("LightningEnergyShieldBypass", Cat::Mitigation, Vt::Percent),
+        computed("ChaosEnergyShieldBypass", Cat::Mitigation, Vt::Percent),
+        computed("FireDamageReduction", Cat::Mitigation, Vt::Percent),
+        computed("ColdDamageReduction", Cat::Mitigation, Vt::Percent),
+        computed("LightningDamageReduction", Cat::Mitigation, Vt::Percent),
+        computed("totalEnemyDamage", Cat::Mitigation, Vt::Number),
+        computed("totalTakenDamage", Cat::Mitigation, Vt::Number)
+            .with_higher_is_better(Some(false)),
+        computed("totalTakenHit", Cat::Mitigation, Vt::Number).with_higher_is_better(Some(false)),
+        computed("ConfiguredDamageChance", Cat::Mitigation, Vt::Percent),
+        computed("ConfiguredNotHitChance", Cat::Mitigation, Vt::Percent),
+        computed("DamageTakenOnBlock", Cat::Mitigation, Vt::Percent)
+            .with_higher_is_better(Some(false)),
         // Further retained EHP terms: enemy assembly, the mitigation snapshot and hit pools.
-        computed(
-            "PhysicalEnemyDamageMult",
-            Cat::Mitigation,
-            Vt::Number,
-            "PhysicalEnemyDamageMult",
-        ),
-        computed(
-            "FireEnemyDamageMult",
-            Cat::Mitigation,
-            Vt::Number,
-            "FireEnemyDamageMult",
-        ),
-        computed(
-            "ColdEnemyDamageMult",
-            Cat::Mitigation,
-            Vt::Number,
-            "ColdEnemyDamageMult",
-        ),
-        computed(
-            "LightningEnemyDamageMult",
-            Cat::Mitigation,
-            Vt::Number,
-            "LightningEnemyDamageMult",
-        ),
-        computed(
-            "ChaosEnemyDamageMult",
-            Cat::Mitigation,
-            Vt::Number,
-            "ChaosEnemyDamageMult",
-        ),
-        computed(
-            "PhysicalEnemyPen",
-            Cat::Mitigation,
-            Vt::Percent,
-            "PhysicalEnemyPen",
-        ),
-        computed("FireEnemyPen", Cat::Mitigation, Vt::Percent, "FireEnemyPen"),
-        computed("ColdEnemyPen", Cat::Mitigation, Vt::Percent, "ColdEnemyPen"),
-        computed(
-            "LightningEnemyPen",
-            Cat::Mitigation,
-            Vt::Percent,
-            "LightningEnemyPen",
-        ),
-        computed(
-            "ChaosEnemyPen",
-            Cat::Mitigation,
-            Vt::Percent,
-            "ChaosEnemyPen",
-        ),
-        computed(
-            "PhysicalResistTakenHitMulti",
-            Cat::Mitigation,
-            Vt::Number,
-            "PhysicalResistTakenHitMulti",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "FireResistTakenHitMulti",
-            Cat::Mitigation,
-            Vt::Number,
-            "FireResistTakenHitMulti",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "ColdResistTakenHitMulti",
-            Cat::Mitigation,
-            Vt::Number,
-            "ColdResistTakenHitMulti",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "LightningResistTakenHitMulti",
-            Cat::Mitigation,
-            Vt::Number,
-            "LightningResistTakenHitMulti",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "ChaosResistTakenHitMulti",
-            Cat::Mitigation,
-            Vt::Number,
-            "ChaosResistTakenHitMulti",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "PhysicalAttackTakenHitMult",
-            Cat::Mitigation,
-            Vt::Number,
-            "PhysicalAttackTakenHitMult",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "FireAttackTakenHitMult",
-            Cat::Mitigation,
-            Vt::Number,
-            "FireAttackTakenHitMult",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "ColdAttackTakenHitMult",
-            Cat::Mitigation,
-            Vt::Number,
-            "ColdAttackTakenHitMult",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "LightningAttackTakenHitMult",
-            Cat::Mitigation,
-            Vt::Number,
-            "LightningAttackTakenHitMult",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "ChaosAttackTakenHitMult",
-            Cat::Mitigation,
-            Vt::Number,
-            "ChaosAttackTakenHitMult",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "PhysicalSpellTakenHitMult",
-            Cat::Mitigation,
-            Vt::Number,
-            "PhysicalSpellTakenHitMult",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "FireSpellTakenHitMult",
-            Cat::Mitigation,
-            Vt::Number,
-            "FireSpellTakenHitMult",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "ColdSpellTakenHitMult",
-            Cat::Mitigation,
-            Vt::Number,
-            "ColdSpellTakenHitMult",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "LightningSpellTakenHitMult",
-            Cat::Mitigation,
-            Vt::Number,
-            "LightningSpellTakenHitMult",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "ChaosSpellTakenHitMult",
-            Cat::Mitigation,
-            Vt::Number,
-            "ChaosSpellTakenHitMult",
-        )
-        .with_higher_is_better(Some(false)),
+        computed("PhysicalEnemyDamageMult", Cat::Mitigation, Vt::Number),
+        computed("FireEnemyDamageMult", Cat::Mitigation, Vt::Number),
+        computed("ColdEnemyDamageMult", Cat::Mitigation, Vt::Number),
+        computed("LightningEnemyDamageMult", Cat::Mitigation, Vt::Number),
+        computed("ChaosEnemyDamageMult", Cat::Mitigation, Vt::Number),
+        computed("PhysicalEnemyPen", Cat::Mitigation, Vt::Percent),
+        computed("FireEnemyPen", Cat::Mitigation, Vt::Percent),
+        computed("ColdEnemyPen", Cat::Mitigation, Vt::Percent),
+        computed("LightningEnemyPen", Cat::Mitigation, Vt::Percent),
+        computed("ChaosEnemyPen", Cat::Mitigation, Vt::Percent),
+        computed("PhysicalResistTakenHitMulti", Cat::Mitigation, Vt::Number)
+            .with_higher_is_better(Some(false)),
+        computed("FireResistTakenHitMulti", Cat::Mitigation, Vt::Number)
+            .with_higher_is_better(Some(false)),
+        computed("ColdResistTakenHitMulti", Cat::Mitigation, Vt::Number)
+            .with_higher_is_better(Some(false)),
+        computed("LightningResistTakenHitMulti", Cat::Mitigation, Vt::Number)
+            .with_higher_is_better(Some(false)),
+        computed("ChaosResistTakenHitMulti", Cat::Mitigation, Vt::Number)
+            .with_higher_is_better(Some(false)),
+        computed("PhysicalAttackTakenHitMult", Cat::Mitigation, Vt::Number)
+            .with_higher_is_better(Some(false)),
+        computed("FireAttackTakenHitMult", Cat::Mitigation, Vt::Number)
+            .with_higher_is_better(Some(false)),
+        computed("ColdAttackTakenHitMult", Cat::Mitigation, Vt::Number)
+            .with_higher_is_better(Some(false)),
+        computed("LightningAttackTakenHitMult", Cat::Mitigation, Vt::Number)
+            .with_higher_is_better(Some(false)),
+        computed("ChaosAttackTakenHitMult", Cat::Mitigation, Vt::Number)
+            .with_higher_is_better(Some(false)),
+        computed("PhysicalSpellTakenHitMult", Cat::Mitigation, Vt::Number)
+            .with_higher_is_better(Some(false)),
+        computed("FireSpellTakenHitMult", Cat::Mitigation, Vt::Number)
+            .with_higher_is_better(Some(false)),
+        computed("ColdSpellTakenHitMult", Cat::Mitigation, Vt::Number)
+            .with_higher_is_better(Some(false)),
+        computed("LightningSpellTakenHitMult", Cat::Mitigation, Vt::Number)
+            .with_higher_is_better(Some(false)),
+        computed("ChaosSpellTakenHitMult", Cat::Mitigation, Vt::Number)
+            .with_higher_is_better(Some(false)),
         computed(
             "PhysicalAfterReductionTakenHitMulti",
             Cat::Mitigation,
             Vt::Number,
-            "PhysicalAfterReductionTakenHitMulti",
         )
         .with_higher_is_better(Some(false)),
         computed(
             "FireAfterReductionTakenHitMulti",
             Cat::Mitigation,
             Vt::Number,
-            "FireAfterReductionTakenHitMulti",
         )
         .with_higher_is_better(Some(false)),
         computed(
             "ColdAfterReductionTakenHitMulti",
             Cat::Mitigation,
             Vt::Number,
-            "ColdAfterReductionTakenHitMulti",
         )
         .with_higher_is_better(Some(false)),
         computed(
             "LightningAfterReductionTakenHitMulti",
             Cat::Mitigation,
             Vt::Number,
-            "LightningAfterReductionTakenHitMulti",
         )
         .with_higher_is_better(Some(false)),
         computed(
             "ChaosAfterReductionTakenHitMulti",
             Cat::Mitigation,
             Vt::Number,
-            "ChaosAfterReductionTakenHitMulti",
         )
         .with_higher_is_better(Some(false)),
-        computed(
-            "PhysicalBaseTakenHitMult",
-            Cat::Mitigation,
-            Vt::Number,
-            "PhysicalBaseTakenHitMult",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "FireBaseTakenHitMult",
-            Cat::Mitigation,
-            Vt::Number,
-            "FireBaseTakenHitMult",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "ColdBaseTakenHitMult",
-            Cat::Mitigation,
-            Vt::Number,
-            "ColdBaseTakenHitMult",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "LightningBaseTakenHitMult",
-            Cat::Mitigation,
-            Vt::Number,
-            "LightningBaseTakenHitMult",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "ChaosBaseTakenHitMult",
-            Cat::Mitigation,
-            Vt::Number,
-            "ChaosBaseTakenHitMult",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "PhysicalDamageReductionMax",
-            Cat::Mitigation,
-            Vt::Percent,
-            "PhysicalDamageReductionMax",
-        ),
-        computed(
-            "FireDamageReductionMax",
-            Cat::Mitigation,
-            Vt::Percent,
-            "FireDamageReductionMax",
-        ),
-        computed(
-            "ColdDamageReductionMax",
-            Cat::Mitigation,
-            Vt::Percent,
-            "ColdDamageReductionMax",
-        ),
-        computed(
-            "LightningDamageReductionMax",
-            Cat::Mitigation,
-            Vt::Percent,
-            "LightningDamageReductionMax",
-        ),
-        computed(
-            "ChaosDamageReductionMax",
-            Cat::Mitigation,
-            Vt::Percent,
-            "ChaosDamageReductionMax",
-        ),
-        computed(
-            "PhysicalManaEffectiveLife",
-            Cat::Resource,
-            Vt::Number,
-            "PhysicalManaEffectiveLife",
-        ),
-        computed(
-            "FireManaEffectiveLife",
-            Cat::Resource,
-            Vt::Number,
-            "FireManaEffectiveLife",
-        ),
-        computed(
-            "ColdManaEffectiveLife",
-            Cat::Resource,
-            Vt::Number,
-            "ColdManaEffectiveLife",
-        ),
-        computed(
-            "LightningManaEffectiveLife",
-            Cat::Resource,
-            Vt::Number,
-            "LightningManaEffectiveLife",
-        ),
-        computed(
-            "ChaosManaEffectiveLife",
-            Cat::Resource,
-            Vt::Number,
-            "ChaosManaEffectiveLife",
-        ),
-        computed(
-            "PhysicalMoMHitPool",
-            Cat::Resource,
-            Vt::Number,
-            "PhysicalMoMHitPool",
-        ),
-        computed(
-            "FireMoMHitPool",
-            Cat::Resource,
-            Vt::Number,
-            "FireMoMHitPool",
-        ),
-        computed(
-            "ColdMoMHitPool",
-            Cat::Resource,
-            Vt::Number,
-            "ColdMoMHitPool",
-        ),
-        computed(
-            "LightningMoMHitPool",
-            Cat::Resource,
-            Vt::Number,
-            "LightningMoMHitPool",
-        ),
-        computed(
-            "ChaosMoMHitPool",
-            Cat::Resource,
-            Vt::Number,
-            "ChaosMoMHitPool",
-        ),
-        computed(
-            "PhysicalTotalHitPool",
-            Cat::Resource,
-            Vt::Number,
-            "PhysicalTotalHitPool",
-        ),
-        computed(
-            "FireTotalHitPool",
-            Cat::Resource,
-            Vt::Number,
-            "FireTotalHitPool",
-        ),
-        computed(
-            "ColdTotalHitPool",
-            Cat::Resource,
-            Vt::Number,
-            "ColdTotalHitPool",
-        ),
-        computed(
-            "LightningTotalHitPool",
-            Cat::Resource,
-            Vt::Number,
-            "LightningTotalHitPool",
-        ),
-        computed(
-            "ChaosTotalHitPool",
-            Cat::Resource,
-            Vt::Number,
-            "ChaosTotalHitPool",
-        ),
-        computed(
-            "DamageReductionMax",
-            Cat::Mitigation,
-            Vt::Percent,
-            "DamageReductionMax",
-        ),
-        computed("LifeHitPool", Cat::Resource, Vt::Number, "LifeHitPool"),
-        computed(
-            "FireResistTotal",
-            Cat::Resistance,
-            Vt::Percent,
-            "FireResistTotal",
-        ),
-        computed(
-            "ColdResistTotal",
-            Cat::Resistance,
-            Vt::Percent,
-            "ColdResistTotal",
-        ),
-        computed(
-            "LightningResistTotal",
-            Cat::Resistance,
-            Vt::Percent,
-            "LightningResistTotal",
-        ),
-        computed(
-            "ChaosResistTotal",
-            Cat::Resistance,
-            Vt::Percent,
-            "ChaosResistTotal",
-        ),
-        computed(
-            "FireResistOverTime",
-            Cat::Resistance,
-            Vt::Percent,
-            "FireResistOverTime",
-        ),
-        computed(
-            "ColdResistOverTime",
-            Cat::Resistance,
-            Vt::Percent,
-            "ColdResistOverTime",
-        ),
-        computed(
-            "LightningResistOverTime",
-            Cat::Resistance,
-            Vt::Percent,
-            "LightningResistOverTime",
-        ),
-        computed(
-            "ChaosResistOverTime",
-            Cat::Resistance,
-            Vt::Percent,
-            "ChaosResistOverTime",
-        ),
-        computed(
-            "PhysicalTakenDotMult",
-            Cat::Mitigation,
-            Vt::Number,
-            "PhysicalTakenDotMult",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "FireTakenDotMult",
-            Cat::Mitigation,
-            Vt::Number,
-            "FireTakenDotMult",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "ColdTakenDotMult",
-            Cat::Mitigation,
-            Vt::Number,
-            "ColdTakenDotMult",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "LightningTakenDotMult",
-            Cat::Mitigation,
-            Vt::Number,
-            "LightningTakenDotMult",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "ChaosTakenDotMult",
-            Cat::Mitigation,
-            Vt::Number,
-            "ChaosTakenDotMult",
-        )
-        .with_higher_is_better(Some(false)),
-        computed(
-            "PhysicalTotalPool",
-            Cat::Resource,
-            Vt::Number,
-            "PhysicalTotalPool",
-        ),
-        computed("FireTotalPool", Cat::Resource, Vt::Number, "FireTotalPool"),
-        computed("ColdTotalPool", Cat::Resource, Vt::Number, "ColdTotalPool"),
-        computed(
-            "LightningTotalPool",
-            Cat::Resource,
-            Vt::Number,
-            "LightningTotalPool",
-        ),
-        computed(
-            "ChaosTotalPool",
-            Cat::Resource,
-            Vt::Number,
-            "ChaosTotalPool",
-        ),
-        computed(
-            "PhysicalDotEHP",
-            Cat::Mitigation,
-            Vt::Number,
-            "PhysicalDotEHP",
-        ),
-        computed("FireDotEHP", Cat::Mitigation, Vt::Number, "FireDotEHP"),
-        computed("ColdDotEHP", Cat::Mitigation, Vt::Number, "ColdDotEHP"),
-        computed(
-            "LightningDotEHP",
-            Cat::Mitigation,
-            Vt::Number,
-            "LightningDotEHP",
-        ),
-        computed("ChaosDotEHP", Cat::Mitigation, Vt::Number, "ChaosDotEHP"),
-        computed(
-            "EHPSurvivalTime",
-            Cat::Mitigation,
-            Vt::TimeSeconds,
-            "EHPSurvivalTime",
-        ),
+        computed("PhysicalBaseTakenHitMult", Cat::Mitigation, Vt::Number)
+            .with_higher_is_better(Some(false)),
+        computed("FireBaseTakenHitMult", Cat::Mitigation, Vt::Number)
+            .with_higher_is_better(Some(false)),
+        computed("ColdBaseTakenHitMult", Cat::Mitigation, Vt::Number)
+            .with_higher_is_better(Some(false)),
+        computed("LightningBaseTakenHitMult", Cat::Mitigation, Vt::Number)
+            .with_higher_is_better(Some(false)),
+        computed("ChaosBaseTakenHitMult", Cat::Mitigation, Vt::Number)
+            .with_higher_is_better(Some(false)),
+        computed("PhysicalDamageReductionMax", Cat::Mitigation, Vt::Percent),
+        computed("FireDamageReductionMax", Cat::Mitigation, Vt::Percent),
+        computed("ColdDamageReductionMax", Cat::Mitigation, Vt::Percent),
+        computed("LightningDamageReductionMax", Cat::Mitigation, Vt::Percent),
+        computed("ChaosDamageReductionMax", Cat::Mitigation, Vt::Percent),
+        computed("PhysicalManaEffectiveLife", Cat::Resource, Vt::Number),
+        computed("FireManaEffectiveLife", Cat::Resource, Vt::Number),
+        computed("ColdManaEffectiveLife", Cat::Resource, Vt::Number),
+        computed("LightningManaEffectiveLife", Cat::Resource, Vt::Number),
+        computed("ChaosManaEffectiveLife", Cat::Resource, Vt::Number),
+        computed("PhysicalMoMHitPool", Cat::Resource, Vt::Number),
+        computed("FireMoMHitPool", Cat::Resource, Vt::Number),
+        computed("ColdMoMHitPool", Cat::Resource, Vt::Number),
+        computed("LightningMoMHitPool", Cat::Resource, Vt::Number),
+        computed("ChaosMoMHitPool", Cat::Resource, Vt::Number),
+        computed("PhysicalTotalHitPool", Cat::Resource, Vt::Number),
+        computed("FireTotalHitPool", Cat::Resource, Vt::Number),
+        computed("ColdTotalHitPool", Cat::Resource, Vt::Number),
+        computed("LightningTotalHitPool", Cat::Resource, Vt::Number),
+        computed("ChaosTotalHitPool", Cat::Resource, Vt::Number),
+        computed("DamageReductionMax", Cat::Mitigation, Vt::Percent),
+        computed("LifeHitPool", Cat::Resource, Vt::Number),
+        computed("FireResistTotal", Cat::Resistance, Vt::Percent),
+        computed("ColdResistTotal", Cat::Resistance, Vt::Percent),
+        computed("LightningResistTotal", Cat::Resistance, Vt::Percent),
+        computed("ChaosResistTotal", Cat::Resistance, Vt::Percent),
+        computed("FireResistOverTime", Cat::Resistance, Vt::Percent),
+        computed("ColdResistOverTime", Cat::Resistance, Vt::Percent),
+        computed("LightningResistOverTime", Cat::Resistance, Vt::Percent),
+        computed("ChaosResistOverTime", Cat::Resistance, Vt::Percent),
+        computed("PhysicalTakenDotMult", Cat::Mitigation, Vt::Number)
+            .with_higher_is_better(Some(false)),
+        computed("FireTakenDotMult", Cat::Mitigation, Vt::Number)
+            .with_higher_is_better(Some(false)),
+        computed("ColdTakenDotMult", Cat::Mitigation, Vt::Number)
+            .with_higher_is_better(Some(false)),
+        computed("LightningTakenDotMult", Cat::Mitigation, Vt::Number)
+            .with_higher_is_better(Some(false)),
+        computed("ChaosTakenDotMult", Cat::Mitigation, Vt::Number)
+            .with_higher_is_better(Some(false)),
+        computed("PhysicalTotalPool", Cat::Resource, Vt::Number),
+        computed("FireTotalPool", Cat::Resource, Vt::Number),
+        computed("ColdTotalPool", Cat::Resource, Vt::Number),
+        computed("LightningTotalPool", Cat::Resource, Vt::Number),
+        computed("ChaosTotalPool", Cat::Resource, Vt::Number),
+        computed("PhysicalDotEHP", Cat::Mitigation, Vt::Number),
+        computed("FireDotEHP", Cat::Mitigation, Vt::Number),
+        computed("ColdDotEHP", Cat::Mitigation, Vt::Number),
+        computed("LightningDotEHP", Cat::Mitigation, Vt::Number),
+        computed("ChaosDotEHP", Cat::Mitigation, Vt::Number),
+        computed("EHPSurvivalTime", Cat::Mitigation, Vt::TimeSeconds),
         // The old lowest-max-hit semantics are kept as a supplementary metric
         // (still comparable after F switches total_ehp's semantics).
-        computed(
-            "TotalEHPLowestMaxHit",
-            Cat::Mitigation,
-            Vt::Number,
-            "TotalEHPLowestMaxHit",
-        ),
+        computed("TotalEHPLowestMaxHit", Cat::Mitigation, Vt::Number),
         // Additional sidebar views of the calculation's existing results.
-        computed("Str", Cat::Requirement, Vt::Number, "Str"),
-        computed("Dex", Cat::Requirement, Vt::Number, "Dex"),
-        computed("Int", Cat::Requirement, Vt::Number, "Int"),
-        computed("Rage", Cat::Resource, Vt::Number, "Rage"),
-        computed(
-            "FireResistOverCap",
-            Cat::Resistance,
-            Vt::Percent,
-            "FireResistOverCap",
-        ),
-        computed(
-            "ColdResistOverCap",
-            Cat::Resistance,
-            Vt::Percent,
-            "ColdResistOverCap",
-        ),
-        computed(
-            "LightningResistOverCap",
-            Cat::Resistance,
-            Vt::Percent,
-            "LightningResistOverCap",
-        ),
-        computed(
-            "ChaosResistOverCap",
-            Cat::Resistance,
-            Vt::Percent,
-            "ChaosResistOverCap",
-        ),
-        computed(
-            "LifeUnreservedPercent",
-            Cat::Resource,
-            Vt::Percent,
-            "LifeUnreservedPercent",
-        ),
-        computed(
-            "ManaUnreservedPercent",
-            Cat::Resource,
-            Vt::Percent,
-            "ManaUnreservedPercent",
-        ),
-        computed(
-            "SpiritUnreservedPercent",
-            Cat::Resource,
-            Vt::Percent,
-            "SpiritUnreservedPercent",
-        ),
-        computed(
-            "PreEffectiveCritChance",
-            Cat::Offence,
-            Vt::Percent,
-            "PreEffectiveCritChance",
-        ),
-        computed(
-            "PreEffectiveCritMultiplier",
-            Cat::Offence,
-            Vt::Number,
-            "PreEffectiveCritMultiplier",
-        ),
-        computed("StoredUses", Cat::SkillMechanics, Vt::Number, "StoredUses"),
-        computed("TotalDot", Cat::DotDamage, Vt::Number, "TotalDot"),
-        computed("WithDotDPS", Cat::Offence, Vt::Number, "WithDotDPS"),
-        computed("FiringRate", Cat::SkillMechanics, Vt::Number, "FiringRate"),
-        computed(
-            "ReloadTime",
-            Cat::SkillMechanics,
-            Vt::TimeSeconds,
-            "ReloadTime",
-        )
-        .with_higher_is_better(Some(false)),
-        computed("CullingDPS", Cat::Offence, Vt::Number, "CullingDPS"),
-        computed("CullMultiplier", Cat::Offence, Vt::Number, "CullMultiplier"),
-        computed(
-            "EnemyAilmentThreshold",
-            Cat::Offence,
-            Vt::Number,
-            "EnemyAilmentThreshold",
-        ),
-        computed(
-            "ReservationDpsMultiplier",
-            Cat::Offence,
-            Vt::Number,
-            "ReservationDpsMultiplier",
-        ),
-        computed(
-            "ProjectileSpeedMod",
-            Cat::SkillMechanics,
-            Vt::Number,
-            "ProjectileSpeedMod",
-        ),
+        computed("Str", Cat::Requirement, Vt::Number),
+        computed("Dex", Cat::Requirement, Vt::Number),
+        computed("Int", Cat::Requirement, Vt::Number),
+        computed("Rage", Cat::Resource, Vt::Number),
+        computed("FireResistOverCap", Cat::Resistance, Vt::Percent),
+        computed("ColdResistOverCap", Cat::Resistance, Vt::Percent),
+        computed("LightningResistOverCap", Cat::Resistance, Vt::Percent),
+        computed("ChaosResistOverCap", Cat::Resistance, Vt::Percent),
+        computed("LifeUnreservedPercent", Cat::Resource, Vt::Percent),
+        computed("ManaUnreservedPercent", Cat::Resource, Vt::Percent),
+        computed("SpiritUnreservedPercent", Cat::Resource, Vt::Percent),
+        computed("PreEffectiveCritChance", Cat::Offence, Vt::Percent),
+        computed("PreEffectiveCritMultiplier", Cat::Offence, Vt::Number),
+        computed("StoredUses", Cat::SkillMechanics, Vt::Number),
+        computed("TotalDot", Cat::DotDamage, Vt::Number),
+        computed("WithDotDPS", Cat::Offence, Vt::Number),
+        computed("FiringRate", Cat::SkillMechanics, Vt::Number),
+        computed("ReloadTime", Cat::SkillMechanics, Vt::TimeSeconds)
+            .with_higher_is_better(Some(false)),
+        computed("CullingDPS", Cat::Offence, Vt::Number),
+        computed("CullMultiplier", Cat::Offence, Vt::Number),
+        computed("EnemyAilmentThreshold", Cat::Offence, Vt::Number),
+        computed("ReservationDpsMultiplier", Cat::Offence, Vt::Number),
+        computed("ProjectileSpeedMod", Cat::SkillMechanics, Vt::Number),
     ];
     for id in crate::calc::beira_ground::STATS {
         catalog.push(DisplayStatDefinition::computed(
@@ -2745,7 +798,6 @@ fn build_display_catalog() -> Vec<DisplayStatDefinition> {
             } else {
                 Vt::Number
             },
-            id,
         ));
     }
     for (kind, count) in [("Flask", 2), ("Charm", 3)] {
@@ -2785,22 +837,6 @@ fn build_display_catalog() -> Vec<DisplayStatDefinition> {
                 let definition = DisplayStatDefinition::computed(id.as_str(), category, vt);
                 let definition = if matches!(
                     *field,
-                    "GuardAfterEffect"
-                        | "GuardDuration"
-                        | "ConsecratedGroundDuration"
-                        | "ConsecratedGroundRadiusMetres"
-                        | "IgnitedGroundDuration"
-                        | "IgnitedGroundRadiusMetres"
-                        | "IgnitedGroundSourceDamage"
-                        | "IgnitedGroundIgniteDPS"
-                        | "IgnitedGroundIgniteDuration"
-                ) {
-                    definition
-                } else {
-                    definition.with_pob_key(id.as_str())
-                };
-                let definition = if matches!(
-                    *field,
                     "ChargesUsed" | "ManaRemovedOnUse" | "LifeRemovedOnUse"
                 ) {
                     definition.with_higher_is_better(Some(false))
@@ -2817,12 +853,11 @@ fn build_display_catalog() -> Vec<DisplayStatDefinition> {
     catalog
 }
 
-/// Extracts the current value of every `Computed` display field from an
+/// Extracts the current value of every declared display field from an
 /// `OutputTable`, in the same order as [`display_catalog`].
 pub fn extract_display_values(output: &OutputTable) -> Vec<DisplayStatValue> {
     display_catalog_ref()
         .iter()
-        .filter(|def| def.parity_status == ParityStatus::Computed)
         .filter(|def| {
             output.full_dps.is_some() || !matches!(def.id.as_str(), "FullDPS" | "FullDotDPS")
         })

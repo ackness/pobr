@@ -103,20 +103,8 @@ fn remnant_pickup_current_passives_separate_collector_recovery_and_creator_effec
         assert!(
             pobr_core::display_catalog()
                 .iter()
-                .find(|d| d.id.as_str() == *id)
-                .unwrap()
-                .pob_key
-                .is_none()
+                .any(|d| d.id.as_str() == *id)
         );
-    }
-    let reference = calculate_with_data_session(
-        &build("FireballPlayer", "46124,40985", input),
-        &d,
-        &DataOrchestratorOptions::default().on_reference_basis(),
-    )
-    .unwrap();
-    for id in STATS {
-        close(value(&reference, id), 0.0);
     }
 }
 

@@ -31,12 +31,7 @@ pub fn skill_modifiers(stat: &str, value: f64) -> Option<Vec<Modifier>> {
         "support_combo_finisher_required_number_of_combo_stacks" => FINISHER_REQUIRED,
         _ => REQUIRED,
     };
-    let mut capacity = Modifier::number(name, ModType::Base, value);
-    capacity.set_exporter_rule(&std::sync::Arc::new(pobr_data::source::ExporterRule {
-        id: format!("combo_generation:{stat}"),
-        exporter: pobr_data::source::ExporterCoverage::Absent,
-        game_source: stat.into(),
-    }));
+    let capacity = Modifier::number(name, ModType::Base, value);
     let mut mods = vec![capacity];
     if stat == "skill_maximum_number_of_combo_stacks" {
         mods.push(Modifier::number(

@@ -2,7 +2,7 @@
 
     mise run triage [set dir | build dir ...] [--jobs N] [--refresh] [--top N] [--json FILE]
 
-Runs the engine (`pobr calculate-build --breakdown all --json
+Runs the parity engine (`pobr-parity calculate-build --breakdown all --json
 --reference-basis --usage`) and the PoB2 oracle once for each build of the
 sets, the benchmark and tuned sets by default, several builds at a time. Each
 reference row that differs falls in one class by what the pinned PoB2 says
@@ -623,10 +623,11 @@ def cache_root() -> Path:
 
 
 def engine_binary() -> Path:
-    """Builds the CLI once; every build then runs the binary directly.
+    """Builds `pobr-parity` once; every build then runs the binary directly.
 
-    `POBR_BIN` names an already built CLI instead (for example the main
-    checkout's `target/debug/pobr`), so a new worktree does not compile one.
+    `POBR_BIN` names an already built `pobr-parity` binary instead (for example
+    the main checkout's `target/debug/pobr-parity`), so a new worktree does not
+    compile one.
     """
     given = os.environ.get("POBR_BIN")
     if given:
@@ -634,11 +635,11 @@ def engine_binary() -> Path:
         if not path.is_file():
             raise SystemExit(f"triage: POBR_BIN={given} is not a file")
         return path
-    result = subprocess.run(["cargo", "build", "-q", "-p", "pobr-cli"], cwd=REPO)
+    result = subprocess.run(["cargo", "build", "-q", "-p", "pobr-parity"], cwd=REPO)
     if result.returncode != 0:
-        raise SystemExit(f"triage: building the CLI failed ({result.returncode})")
+        raise SystemExit(f"triage: building pobr-parity failed ({result.returncode})")
     target = Path(os.environ.get("CARGO_TARGET_DIR") or "target")
-    return (target if target.is_absolute() else REPO / target) / "debug" / "pobr"
+    return (target if target.is_absolute() else REPO / target) / "debug" / "pobr-parity"
 
 
 def build_dirs(paths) -> list:
@@ -698,7 +699,7 @@ def cache_usage(folder: Path, report: dict, token: str):
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = {key: report.get(key) for key in ("usage", "unsupported_modifiers")}
     if not isinstance(payload["usage"], dict):
-        raise ValueError("the engine returned no usage ledger; rebuild pobr-cli")
+        raise ValueError("the engine returned no usage ledger; rebuild pobr-parity")
     with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
                                      suffix=".tmp", delete=False) as handle:
         temporary = Path(handle.name)

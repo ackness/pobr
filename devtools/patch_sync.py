@@ -572,8 +572,8 @@ def run_l2_verification(root, candidate_data_dir, patch, full_snapshot_runtime_i
         if baseline_patch_dir is not None:
             env["POBR_SNAPSHOT_BASELINE_DATA"] = str(baseline_patch_dir)
         cmd = [
-            "cargo", "test", "--locked", "-q", "-p", "pobr-build", "--test", "parity",
-            "output_snapshot::snapshot_update", "--", "--exact", "--ignored", "--nocapture",
+            "cargo", "run", "--locked", "-q", "-p", "pobr-parity", "--",
+            "snapshot", "report",
         ]
         proc = runner(cmd, cwd=root, env=env, capture_output=True, text=True, check=False)
     l2_log.write_text((proc.stdout or "") + (proc.stderr or ""), encoding="utf-8")

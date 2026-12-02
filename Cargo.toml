@@ -12,6 +12,7 @@ members = [
     # Tools
     "tools/precompile-mods",
     "tools/pobr-pack",
+    "tools/pobr-parity",
 ]
 resolver = "2"
 

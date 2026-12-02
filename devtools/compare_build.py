@@ -2,8 +2,8 @@
 
     mise run compare <build dir | code file | committed build name fragment> [Stat ...]
 
-Calculates the build once with the engine (`pobr calculate-build --breakdown
-all --json --reference-basis`) and once with the PoB2 oracle
+Calculates the build once with the parity engine (`pobr-parity calculate-build
+--breakdown all --json --reference-basis`) and once with the PoB2 oracle
 (`tools/pob2-oracle/run.sh`), then prints for each stat both totals and their
 ratio, the BASE / INC / MORE sums on each side, and the modifier lines only
 one side has or has with another value. Lines are matched by where they come
@@ -574,7 +574,7 @@ def run_engine(code_file: Path, stats) -> dict:
             raise SystemExit(f"compare: POBR_BIN={given} is not a file")
         launcher = [str(binary)]
     else:
-        launcher = ["cargo", "run", "-q", "-p", "pobr-cli", "--"]
+        launcher = ["cargo", "run", "-q", "-p", "pobr-parity", "--"]
     command = [*launcher, "calculate-build",
                "--file", str(code_file), "--breakdown", breakdown, "--json", "--reference-basis"]
     print(f"compare: calculating with the engine ({' '.join(launcher)} ...)", file=sys.stderr)

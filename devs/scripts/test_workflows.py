@@ -607,24 +607,28 @@ sys.exit(int(os.environ.get("CARGO_STATUS", "0")))
         res = run_from_sub("diagnose", "local-build")
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertEqual(json.loads(res.stdout), {
-            "diag": str(sub / "local-build"), "ref": None, "snapshot": None,
-            "args": ["test", "-q", "-p", "pobr-build", "--test", "parity",
-                     "diagnose_build::diagnose_build", "--", "--ignored", "--nocapture"],
+            "diag": None, "ref": None, "snapshot": None,
+            "args": ["run", "--locked", "-q", "-p", "pobr-parity", "--",
+                     "diagnose", str(sub / "local-build")],
             "cwd": str(self.root),
         })
         res = run_from_sub("accuracy", "local-build")
         self.assertEqual(res.returncode, 0, res.stderr)
-        self.assertEqual(json.loads(res.stdout)["ref"], str(sub / "local-build"))
+        self.assertEqual(json.loads(res.stdout)["args"],
+                         ["run", "--locked", "-q", "-p", "pobr-parity", "--",
+                          "accuracy", str(sub / "local-build")])
         res = run_from_sub("accuracy", "missing-build")
-        self.assertEqual(json.loads(res.stdout)["ref"], str(sub / "missing-build"))
+        self.assertEqual(json.loads(res.stdout)["args"],
+                         ["run", "--locked", "-q", "-p", "pobr-parity", "--",
+                          "accuracy", str(sub / "missing-build")])
         res = run_from_sub("snapshot:report")
         self.assertEqual(res.returncode, 0, res.stderr)
-        self.assertEqual(json.loads(res.stdout)["snapshot"], "report")
-        self.assertEqual(json.loads(res.stdout)["args"][-4:], ["--", "--exact", "--ignored", "--nocapture"])
+        self.assertEqual(json.loads(res.stdout)["args"],
+                         ["run", "--locked", "-q", "-p", "pobr-parity", "--", "snapshot", "report"])
         self.env["CARGO_STATUS"] = "37"
         res = run_from_sub("diagnose", "name-fragment")
         self.assertEqual(res.returncode, 37, res.stderr)
-        self.assertEqual(json.loads(res.stdout)["diag"], "name-fragment")
+        self.assertEqual(json.loads(res.stdout)["args"][-2:], ["diagnose", "name-fragment"])
         res = run_from_sub("warm", "other-wt")
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertEqual((self.root / "target/debug/deps/lib.rlib").read_text(), "debug")
@@ -1281,7 +1285,7 @@ class CompareBuildTests(unittest.TestCase):
                         os.environ["POBR_BIN"] = given
                     self.assertEqual(self.compare.run_engine(code, ["Life", "TotalDPS"]), report)
                     launcher = ([str(binary.resolve())] if given else
-                                ["cargo", "run", "-q", "-p", "pobr-cli", "--"])
+                                ["cargo", "run", "-q", "-p", "pobr-parity", "--"])
                     run.assert_called_once_with([
                         *launcher, "calculate-build", "--file", str(code),
                         "--breakdown", "all,Life,TotalDPS", "--json", "--reference-basis"],
@@ -2506,7 +2510,7 @@ class SkillSweepTests(unittest.TestCase):
             (root / "devs/reference-sources.json").write_text(json.dumps({"schema_version": 1,
                 "pob2": {"commit": commit, "protocol": "pob2-oracle/v1"}}))
             (root / "target/debug").mkdir(parents=True)
-            (root / "target/debug/pobr").touch()
+            (root / "target/debug/pobr-parity").touch()
             for suffix in ("json", "txt"):
                 (cache / f"report.{suffix}").write_text("previous full inventory")
             for name, value in (("REPO", root), ("CACHE", cache), ("VENDOR", vendor)):
@@ -2706,10 +2710,10 @@ class OutputCoverageTests(unittest.TestCase):
         self.coverage = output_coverage
 
     def test_catalog_aliases_and_sidebar_exclusions(self):
-        catalog = self.coverage.catalog_stats('''
-            computed("TotalHitAvg", Cat::HitDamage, Vt::Number, "AverageHit"),
-            computed("Life", Cat::Resource, Vt::Number, "Life"),
-        ''')
+        catalog = self.coverage.catalog_stats(json.dumps({
+            "TotalHitAvg": "AverageHit",
+            "Life": "Life",
+        }))
         self.assertEqual(catalog, {"TotalHitAvg": "AverageHit", "Life": "Life"})
         sidebar = self.coverage.sidebar_stats('''
             { stat = "Life" },

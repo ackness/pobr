@@ -131,31 +131,23 @@ pub struct DataOrchestratorOptions {
     /// (already loaded alongside the data pack by `BuildData::load`); when neither is
     /// present, the data channel treats everything as a miss.
     pub stat_map_catalog: Option<std::sync::Arc<StatMapCatalog>>,
-    /// Whether a spell in a meta gem that fills with Energy
-    /// is used as often as the gem triggers it. Defaults to `true`, which is
-    /// what happens in the game. `false` gives the spell its own rate of use:
-    /// the basis of a build code's reference values, whose exporter has no
-    /// Energy model, so a comparison with them asks the same question.
+    /// Whether a spell in a meta gem that fills with Energy is used as often
+    /// as the gem triggers it. Defaults to `true` (game behaviour); `false`
+    /// evaluates the spell at its own rate of use.
     pub energy_triggers: bool,
     /// Whether a rain or storm hits an enemy with the first arrow or bolt to
-    /// land once the enemy can be hit again, so that the hits come in steps
-    /// of the landing interval. Defaults to `true`, which is what the game's
-    /// numbers give. `false` counts a hit whenever the enemy can be hit
-    /// again, as if an arrow landed then: the basis of a build code's
-    /// reference values.
+    /// land once the enemy can be hit again, so that hits come in steps of the
+    /// landing interval. Defaults to `true` (game behaviour); `false` counts a
+    /// hit whenever the enemy can be hit again.
     pub rain_landings: bool,
     /// Limit maintained orb/storm uptime by its duration and the use rate.
-    /// The reference exporter assumes continuous exposure.
+    /// Defaults to `true`; `false` assumes continuous exposure.
     pub periodic_uptime: bool,
     /// Resolve Ancestral Boost for an explicitly selected attack snapshot.
-    /// Reference mode retains the former always-boosted support state.
+    /// Defaults to `true`; `false` retains the always-boosted support state.
     pub ancestral_boost_snapshots: bool,
     /// Evaluate all groups marked includeInFullDPS. Defaults to false.
     pub full_dps: bool,
-    /// Include rules missing from the reference exporter (the game default).
-    pub exporter_absent_rules: bool,
-    /// Per-rule diagnostic overrides, used to measure isolated rule impact.
-    pub exporter_rule_overrides: std::collections::BTreeMap<String, bool>,
 }
 
 impl Default for DataOrchestratorOptions {
@@ -174,52 +166,19 @@ impl Default for DataOrchestratorOptions {
             periodic_uptime: true,
             ancestral_boost_snapshots: true,
             full_dps: false,
-            exporter_absent_rules: true,
-            exporter_rule_overrides: Default::default(),
         }
     }
 }
 
 impl DataOrchestratorOptions {
-    /// The enemy and mode a build code's reference values (its `<PlayerStat>`
-    /// rows) were exported under: the exporter's main panel is its EFFECTIVE
-    /// mode against its default enemy, a Pinnacle boss. Everything the engine
-    /// models stays on; this is the build as the game plays it against that
-    /// enemy.
+    /// Effective DPS against the standard Pinnacle boss enemy, with every
+    /// game-mechanics model enabled.
     pub fn against_reference_enemy() -> Self {
         Self {
             enemy_tier: EnemyTier::Pinnacle,
             mode_effective: true,
             ..Self::default()
         }
-    }
-
-    /// These options with the models the exporter of a build code's reference
-    /// values does not have turned off, so that a comparison with those values
-    /// asks the question they answer. The exporter has no Energy model: a
-    /// spell in a meta gem is counted at the spell's own rate of use. It
-    /// counts a rain's hits as often as an enemy can be hit, whenever the
-    /// arrows land.
-    ///
-    /// Orb/storm uptime is also assumed continuous by the exporter.
-    /// Ancestral supports retain the earlier boosted snapshot in this basis.
-    /// A model added here is verified by its own tests, not by the reference.
-    pub fn on_reference_basis(self) -> Self {
-        Self {
-            exporter_absent_rules: false,
-            exporter_rule_overrides: Default::default(),
-            energy_triggers: false,
-            rain_landings: false,
-            periodic_uptime: false,
-            ancestral_boost_snapshots: false,
-            ..self
-        }
-    }
-
-    /// What a build code's reference values are compared under: their enemy
-    /// and mode, on their basis.
-    pub fn reference_conditions() -> Self {
-        Self::against_reference_enemy().on_reference_basis()
     }
 }
 
@@ -1093,10 +1052,6 @@ fn stage_create_session(ctx: &StageCtx<'_>, cfg: CalcConfig) -> SourceWriter {
     // The injection pipeline: injects the runtime constants bundle loaded by GameData
     // into calc (must come after with_config — with_config replaces cfg wholesale).
     session.set_constants(data.constants.clone());
-    session.set_exporter_rules(
-        ctx.options.exporter_absent_rules,
-        ctx.options.exporter_rule_overrides.clone(),
-    );
     // The selected skill's intrinsic count is already a total. Only skills
     // without that stat need one base projectile; item/support additions must
     // still add to it. Match primary mapping's zero-value skip before sources
@@ -1258,6 +1213,75 @@ fn stage_debug_dumps(session: &CalculationSession) {
             );
         }
     }
+}
+
+/// The minion of the main skill: the monster its gem chose, if it chose one,
+/// otherwise the first minion the skill summoned.
+pub fn main_skill_minion<'a>(
+    build: &Build,
+    data: &BuildData,
+    output: &'a OutputTable,
+) -> Option<&'a pobr_core::calc::MinionOutput> {
+    if output.minions.is_empty() {
+        return None;
+    }
+    let prepared = prepared_build_view(build, data, &Default::default());
+    main_skill_minion_in_view(&prepared, data, output)
+}
+
+/// [`main_skill_minion`] for the view [`calculate_with_data_session_prepared`]
+/// returned: the minion is found in the view the calculation used, so the
+/// answer follows the calculation's own options, and the build is not prepared
+/// again.
+pub fn main_skill_minion_in_view<'a>(
+    prepared: &Build,
+    data: &BuildData,
+    output: &'a OutputTable,
+) -> Option<&'a pobr_core::calc::MinionOutput> {
+    if output.minions.is_empty() {
+        return None;
+    }
+    let (group_index, ordinal, skill_id) = main_skill_selection_in_view(prepared, data)?;
+    let group = prepared.socket_groups.get(group_index)?;
+    if !group.enabled {
+        return None;
+    }
+    let effect = pobr_core::skill_env::group_active_effects_with_sets(
+        group.gem_skills.iter().map(|gem| {
+            (
+                gem.skill_id.as_str(),
+                gem.gem_level,
+                gem.quality,
+                gem.stat_set_index,
+                Some(&gem.stat_set_indexes),
+            )
+        }),
+        data,
+    )
+    .nth(ordinal.checked_sub(1)?)?;
+    let chosen = group
+        .gem_skills
+        .get(effect.gem_index)
+        .and_then(|gem| gem.minion.as_deref());
+    let origin = (
+        prepared.socket_groups[..group_index]
+            .iter()
+            .filter(|group| group.enabled)
+            .count(),
+        effect.gem_index,
+    );
+    let summoned = |minion: &&pobr_core::calc::MinionOutput| {
+        minion.summoned_by == skill_id && minion.summoner.is_none_or(|summoner| summoner == origin)
+    };
+    chosen
+        .and_then(|id| {
+            output
+                .minions
+                .iter()
+                .filter(summoned)
+                .find(|minion| minion.minion_id == id)
+        })
+        .or_else(|| output.minions.iter().find(summoned))
 }
 
 /// Returns a calc view with the locked Ring 3 item removed; avoids cloning the Build when no gating is needed.

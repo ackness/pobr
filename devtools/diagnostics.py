@@ -1,4 +1,4 @@
-"""Command adapters for the existing Python reports and Rust parity tests."""
+"""Command adapters for the existing Python reports and pobr-parity CLI."""
 
 import argparse
 import os
@@ -56,10 +56,8 @@ def run(command, **env):
     return 128 - status if status < 0 else status
 
 
-def parity(test, *, exact=False, **env):
-    options = ["--exact"] if exact else []
-    return run(["cargo", "test", "-q", "-p", "pobr-build", "--test", "parity", test,
-                "--", *options, "--ignored", "--nocapture"], **env)
+def parity(*subcommand, **env):
+    return run(["cargo", "run", "--locked", "-q", "-p", "pobr-parity", "--", *subcommand], **env)
 
 
 def usage(command, *, file=sys.stderr):
@@ -90,8 +88,7 @@ def execute(command, args, caller, root, prepare):
     if command == "diff":
         return data_diff(args, root)
     if command == "diagnose":
-        return parity("diagnose_build::diagnose_build",
-                      POBR_DIAGNOSE=resolve_existing(args[0], caller, root))
+        return parity("diagnose", resolve_existing(args[0], caller, root))
     if command == "compare":
         from . import compare_build
 
@@ -112,11 +109,9 @@ def execute(command, args, caller, root, prepare):
 
         return skill_sweep.main(args, prepare=prepare)
     if command == "accuracy":
-        env = {}
-        if args and args[0]:
-            env["POBR_REFERENCE_BUILDS"] = str(caller / resolve_existing(args[0], caller, root))
-        return parity("reference_report::reference_report", **env)
-    return parity("output_snapshot::snapshot_update", exact=True, POBR_SNAPSHOT_MODE=command.split(":")[1])
+        extra = [str(caller / resolve_existing(args[0], caller, root))] if args and args[0] else []
+        return parity("accuracy", *extra)
+    return parity("snapshot", command.split(":")[1])
 
 
 def main(group, command, args, *, caller=None, setup_oracle=False):

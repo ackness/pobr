@@ -571,7 +571,7 @@ fn a_quest_reward_is_reported_only_when_its_line_is_not_understood() {
 #[test]
 fn armour_defends_more_while_not_on_low_energy_shield() {
     let data = data();
-    let options = DataOrchestratorOptions::reference_conditions();
+    let options = DataOrchestratorOptions::against_reference_enemy();
     let reduction = |lines: &str, config: &str| {
         let build = build(
             LEVEL_20,

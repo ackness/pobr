@@ -408,67 +408,64 @@ fn loreweave_rarity_preserves_only_the_combined_source_in_both_modes() {
         parsed_stats: vec![],
     };
     for split in [false, true] {
-        for native in [false, true] {
-            for enabled in [false, true] {
-                let mut lines = vec!["10% increased Rarity of Items found".to_string()];
-                lines.extend(if split {
-                    vec![rarity.into(), exclusion.into()]
-                } else {
-                    vec![combined.clone()]
-                });
-                let armour = item(lines.clone());
-                let mut ingest =
-                    ingest_item_with_ctx(EquipmentSlot::BodyArmour, &armour, crate::support::ctx())
-                        .unwrap();
-                assert!(ingest.unsupported.is_empty(), "{:?}", ingest.unsupported);
-                assert_eq!(armour.modifier_texts, lines);
-                let marker = ingest
-                    .modifiers
-                    .iter_mut()
-                    .find(|m| m.name.as_str() == "LootRarityExclusive")
+        for enabled in [false, true] {
+            let mut lines = vec!["10% increased Rarity of Items found".to_string()];
+            lines.extend(if split {
+                vec![rarity.into(), exclusion.into()]
+            } else {
+                vec![combined.clone()]
+            });
+            let armour = item(lines.clone());
+            let mut ingest =
+                ingest_item_with_ctx(EquipmentSlot::BodyArmour, &armour, crate::support::ctx())
                     .unwrap();
-                marker
-                    .tags
-                    .push(ModTag::condition("ExclusiveRarity", false));
-                let marker_origin = marker.origin.as_ref().unwrap().clone();
-                let allowed = ingest
-                    .modifiers
-                    .iter()
-                    .find(|m| m.name.as_str() == "LootRarity" && m.value.as_number() == Some(84.0))
-                    .unwrap();
-                let origin = allowed.origin.as_ref().unwrap();
-                assert_eq!(origin.source_id, marker_origin.source_id);
-                assert_eq!(origin.source_id.id, "item.bodyarmour.explicit");
-                assert_eq!(origin.raw_text.as_deref(), Some(combined.as_str()));
-                assert_eq!(origin.raw_text, marker_origin.raw_text);
-                assert_ne!(origin.mod_type, marker_origin.mod_type);
-                assert_ne!(origin.stat_id, marker_origin.stat_id);
-                let mut session = crate::support::session(MinimalInput::default()).with_config(
-                    crate::support::with_game_tables(
-                        CalcConfig::attack().with_condition("ExclusiveRarity", enabled),
-                    ),
-                );
-                session.set_exporter_rules(native, Default::default());
-                session.add_modifiers(ingest.modifiers);
-                session.add_modifiers([Modifier::number("LootRarity", ModType::Inc, 15.0)
-                    .with_origin(
-                        ModifierSource::new(SourceId::new(SourceKind::Flask, "flask.charm3"))
-                            .with_slot("charm3")
-                            .with_raw_text("15% increased Rarity of Items found"),
-                    )]);
-                session.perform_minimal().unwrap();
-                near(
-                    session.output().effective_loot_rarity_mod,
-                    if enabled { 1.84 } else { 2.09 },
-                );
-                let groups = session.detail_sources("EffectiveLootRarityMod");
-                let group = groups.iter().find(|g| g.name == "LootRarity").unwrap();
-                near(group.totals.1, if enabled { 84.0 } else { 109.0 });
-                assert_eq!(group.rows.len(), 3);
-                for row in &group.rows {
-                    assert_eq!(row.active, !enabled || row.value == Some(84.0));
-                    assert!(row.modifier.origin.is_some());
-                }
+            assert!(ingest.unsupported.is_empty(), "{:?}", ingest.unsupported);
+            assert_eq!(armour.modifier_texts, lines);
+            let marker = ingest
+                .modifiers
+                .iter_mut()
+                .find(|m| m.name.as_str() == "LootRarityExclusive")
+                .unwrap();
+            marker
+                .tags
+                .push(ModTag::condition("ExclusiveRarity", false));
+            let marker_origin = marker.origin.as_ref().unwrap().clone();
+            let allowed = ingest
+                .modifiers
+                .iter()
+                .find(|m| m.name.as_str() == "LootRarity" && m.value.as_number() == Some(84.0))
+                .unwrap();
+            let origin = allowed.origin.as_ref().unwrap();
+            assert_eq!(origin.source_id, marker_origin.source_id);
+            assert_eq!(origin.source_id.id, "item.bodyarmour.explicit");
+            assert_eq!(origin.raw_text.as_deref(), Some(combined.as_str()));
+            assert_eq!(origin.raw_text, marker_origin.raw_text);
+            assert_ne!(origin.mod_type, marker_origin.mod_type);
+            assert_ne!(origin.stat_id, marker_origin.stat_id);
+            let mut session = crate::support::session(MinimalInput::default()).with_config(
+                crate::support::with_game_tables(
+                    CalcConfig::attack().with_condition("ExclusiveRarity", enabled),
+                ),
+            );
+            session.add_modifiers(ingest.modifiers);
+            session.add_modifiers([Modifier::number("LootRarity", ModType::Inc, 15.0)
+                .with_origin(
+                    ModifierSource::new(SourceId::new(SourceKind::Flask, "flask.charm3"))
+                        .with_slot("charm3")
+                        .with_raw_text("15% increased Rarity of Items found"),
+                )]);
+            session.perform_minimal().unwrap();
+            near(
+                session.output().effective_loot_rarity_mod,
+                if enabled { 1.84 } else { 2.09 },
+            );
+            let groups = session.detail_sources("EffectiveLootRarityMod");
+            let group = groups.iter().find(|g| g.name == "LootRarity").unwrap();
+            near(group.totals.1, if enabled { 84.0 } else { 109.0 });
+            assert_eq!(group.rows.len(), 3);
+            for row in &group.rows {
+                assert_eq!(row.active, !enabled || row.value == Some(84.0));
+                assert!(row.modifier.origin.is_some());
             }
         }
     }

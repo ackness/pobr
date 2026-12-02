@@ -223,15 +223,6 @@ fn volatility_passive_source_xml_json_native_and_reference_basis_agree() {
         display_value(run(&native, &data).output(), "VolatilityRestoredPerSecond"),
         3.75,
     );
-    let reference = calculate_with_data_session(
-        &with_source,
-        &data,
-        &DataOrchestratorOptions::default().on_reference_basis(),
-    )
-    .unwrap();
-    for id in STATS {
-        close(display_value(reference.output(), id), 0.0);
-    }
     let no_source = run(&build(xml, false, true), &data);
     for id in STATS {
         close(display_value(no_source.output(), id), 0.0);
@@ -320,11 +311,11 @@ fn volatility_details_rebuild_values_and_retain_source_and_config_wiring() {
     let locale: serde_json::Value =
         serde_json::from_str(include_str!("../../../../web/src/locales/en-US.json")).unwrap();
     for id in STATS {
-        let entry = pobr_core::display_catalog()
-            .into_iter()
-            .find(|s| s.id.as_str() == *id)
-            .unwrap();
-        assert!(entry.pob_key.is_none());
+        assert!(
+            pobr_core::display_catalog()
+                .into_iter()
+                .any(|s| s.id.as_str() == *id)
+        );
         assert!(locale["detail"][*id].is_string(), "{id}");
         let detail = pobr_build::breakdown::detail::stat_detail(&session, id).unwrap();
         if *id == "VolatilityRefreshChance" {

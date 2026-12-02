@@ -12,7 +12,7 @@ fn run(data: &BuildData, skill: &str, config: &str, lines: &[&str]) -> Completed
         data,
         &DataOrchestratorOptions {
             extra_modifier_texts: lines.iter().map(|s| s.to_string()).collect(),
-            ..DataOrchestratorOptions::reference_conditions()
+            ..DataOrchestratorOptions::against_reference_enemy()
         },
     )
     .unwrap();

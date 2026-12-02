@@ -1,10 +1,20 @@
-//! Archon shared bonuses are opt-in and excluded from exporter-reference runs.
+//! Archon shared bonuses are opt-in via config.
 use pobr_build::{DataOrchestratorOptions, calculate_with_data_session, parse_build};
 use pobr_core::display_value;
 
 #[test]
-fn archon_config_applies_shared_bonuses_and_reference_basis_omits_absent_rules() {
+fn archon_config_applies_shared_bonuses() {
     let data = crate::test_data();
+    let base_build = parse_build(
+        r#"<PathOfBuilding2>
+<Build level="80" className="Witch"/>
+<Config><Input name="conditionAffectedByArchon" boolean="false"/></Config>
+</PathOfBuilding2>"#,
+    )
+    .unwrap();
+    let plain =
+        calculate_with_data_session(&base_build, &data, &DataOrchestratorOptions::default())
+            .unwrap();
     let options = DataOrchestratorOptions {
         extra_modifier_texts: [
             "Archon Buffs also grant 10% increased Movement Speed",
@@ -27,24 +37,15 @@ fn archon_config_applies_shared_bonuses_and_reference_basis_omits_absent_rules()
         ))
         .unwrap();
         let game = calculate_with_data_session(&build, &data, &options).unwrap();
-        let reference =
-            calculate_with_data_session(&build, &data, &options.clone().on_reference_basis())
-                .unwrap();
         assert!(game.unsupported_modifier_texts().is_empty());
         let expected_movement = if active { 1.11 } else { 1.0 };
         assert!(
             (display_value(game.output(), "EffectiveMovementSpeedMod") - expected_movement).abs()
                 < 1e-9
         );
-        assert_eq!(
-            display_value(reference.output(), "EffectiveMovementSpeedMod"),
-            1.0
-        );
         assert_eq!(display_value(game.output(), "ArchonDuration"), 13.0);
-        assert_eq!(display_value(reference.output(), "ArchonDuration"), 10.0);
         for stat in ["FireResist", "ColdResist", "LightningResist"] {
-            let bonus =
-                display_value(game.output(), stat) - display_value(reference.output(), stat);
+            let bonus = display_value(game.output(), stat) - display_value(plain.output(), stat);
             assert_eq!(bonus, if active { 22.0 } else { 0.0 });
         }
     }

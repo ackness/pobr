@@ -61,7 +61,10 @@ fn solar_orb_duration_limits_uptime_only_on_the_game_basis() {
     let reference = calculate_with_data_session(
         &build("SolarOrbPlayer"),
         data(),
-        &options.on_reference_basis(),
+        &DataOrchestratorOptions {
+            periodic_uptime: false,
+            ..options
+        },
     )
     .unwrap();
     assert!((reference.output().action_rate - 1.0 / 1.4).abs() < 1e-6);

@@ -1421,12 +1421,11 @@ pub(crate) fn translated_mod_name_parts<'a>(
         "WarcryPowerPer" | "WarcryPowerCap" | "InfernalExtraFireDamageMultiplier" => {
             base_name
         }
-        // Concoct / Ambrosia supports: percentage of equipped Life/Mana Flask
-        // maximum charges consumed on skill use, resolved into
-        // `LifeFlaskChargeConsumed` / `ManaFlaskChargeConsumed` multipliers.
-        "Multiplier:LifeFlaskMaxChargesPercent" | "Multiplier:ManaFlaskMaxChargesPercent" => {
-            base_name
-        }
+        // Concoct / Ambrosia supports and Culmination combo stack cap: skill
+        // stats that map directly to `Multiplier:*` BASE entries in `ModDb`.
+        "Multiplier:LifeFlaskMaxChargesPercent"
+        | "Multiplier:ManaFlaskMaxChargesPercent"
+        | "Multiplier:ComboStacksMax" => base_name,
         // Unleash seal mechanics (SupportUnleashPlayer / SupportZarokhsRevoltPlayer):
         // consumed by `calc::perform::apply_unleash_seal_dps` and `BurstTerms::Seals`.
         "HasSeals" | "SealCount" | "SealGainFrequency" | "SealRepeatPenalty" => base_name,

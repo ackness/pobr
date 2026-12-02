@@ -136,26 +136,18 @@ fn final_static_loreweave_exclusivity_requires_its_paired_rarity_source() {
             for modifier in &parsed.mods {
                 assert_eq!(modifier.source.as_deref(), Some(text.as_str()));
                 assert!(modifier.tags.is_empty());
-                let rule = modifier.exporter_rule.as_ref().unwrap();
-                assert_eq!(rule.exporter, pobr_data::source::ExporterCoverage::Differs);
-                assert_eq!(rule.game_source, "unique_body_armour_item_rarity_only_+%");
             }
-            // Coverage belongs to the combined rule. Reference mode must keep
-            // its supported numeric increase as well as the native exclusion.
-            for include_absent in [true, false] {
-                let mut db = ModDb::new();
-                db.set_exporter_rules(include_absent, Default::default());
-                db.add_list(parsed.mods.clone());
-                assert_eq!(
-                    db.sum(
-                        ModType::Inc,
-                        &CalcConfig::new(),
-                        &[ModName::from("LootRarity")]
-                    ),
-                    value.parse::<f64>().unwrap()
-                );
-                assert!(db.flag(&CalcConfig::new(), "LootRarityExclusive"));
-            }
+            let mut db = ModDb::new();
+            db.add_list(parsed.mods.clone());
+            assert_eq!(
+                db.sum(
+                    ModType::Inc,
+                    &CalcConfig::new(),
+                    &[ModName::from("LootRarity")]
+                ),
+                value.parse::<f64>().unwrap()
+            );
+            assert!(db.flag(&CalcConfig::new(), "LootRarityExclusive"));
         }
         let ordinary = parse_mod(&rarity).unwrap();
         assert!(
@@ -197,7 +189,6 @@ fn final_static_crimson_assault_overrides_only_the_bleeding_base_duration() {
         assert_eq!(modifier.value, ModValue::Number(duration));
         assert_eq!(modifier.source.as_deref(), Some(text));
         assert!(modifier.tags.is_empty());
-        assert!(modifier.exporter_rule.is_none()); // The pinned exporter implements this stat.
     }
     let other_ailment = parse_mod("Base Ignite Duration is 1 second").unwrap();
     assert!(
@@ -223,7 +214,6 @@ fn coordinated_static_watch_how_i_do_it_is_a_nested_ally_grant() {
         assert_eq!(aura.name.as_str(), "ExtraAura");
         assert_eq!(aura.mod_type, ModType::List);
         assert!(aura.tags.is_empty()); // Allies includes non-Companion recipients.
-        assert!(aura.exporter_rule.is_none()); // Pinned exporter also implements it.
         let ModValue::NestedMods(inner) = &aura.value else {
             panic!("expected an ally aura payload");
         };
@@ -259,12 +249,6 @@ fn coordinated_static_companion_damage_retains_the_distinct_type_multiplier() {
             assert_eq!(modifier.effective_number(&CalcConfig::new()), Some(0.0));
             let cfg = CalcConfig::new().with_multiplier("DifferentCompanionsInPresence", 2.0);
             assert_eq!(modifier.effective_number(&cfg), Some(value * 2.0));
-            let rule = modifier.exporter_rule.as_ref().unwrap();
-            assert_eq!(rule.exporter, pobr_data::source::ExporterCoverage::Absent);
-            assert_eq!(
-                rule.game_source,
-                "damage_+%_per_different_companion_in_presence"
-            );
         }
     }
 }
@@ -294,12 +278,6 @@ fn coordinated_static_resistances_retain_the_qualifying_equipped_item_multiplier
             let cfg =
                 CalcConfig::new().with_multiplier("EquippedItemsWithLightningResistance", 2.0);
             assert_eq!(modifier.effective_number(&cfg), Some(value * 2.0));
-            let rule = modifier.exporter_rule.as_ref().unwrap();
-            assert_eq!(rule.exporter, pobr_data::source::ExporterCoverage::Absent);
-            assert_eq!(
-                rule.game_source,
-                "fire_and_cold_resist_+_per_equipped_item_with_a_lightning_resistance_mod"
-            );
         }
     }
 }
@@ -883,7 +861,6 @@ fn flask_damage_taken_recouped_as_life_is_life_recoup() {
             m.tags.contains(&ModTag::condition("UsingFlask", false)),
             "{text}: missing UsingFlask condition"
         );
-        assert!(m.exporter_rule.is_some(), "{text}: exporter-absent rule");
     }
     let o = parse_mod("29% of Damage taken during effect Recouped as Life").unwrap();
     assert_eq!(o.mods[0].value, ModValue::Number(29.0));
@@ -910,7 +887,6 @@ fn flask_more_recovery_if_used_on_low_pool_is_a_conditional_more() {
             m.tags.contains(&ModTag::condition(condition, false)),
             "{text}: missing {condition} condition"
         );
-        assert!(m.exporter_rule.is_some(), "{text}: exporter-absent rule");
     }
 }
 
@@ -942,7 +918,6 @@ fn flask_removes_recovery_from_the_other_resource_stores_its_own_property() {
         assert_eq!(m.name, ModName::from(name), "{text}");
         assert_eq!(m.mod_type, ModType::Base, "{text}");
         assert_eq!(m.value, ModValue::Number(15.0), "{text}");
-        assert!(m.exporter_rule.is_some(), "{text}: exporter-absent rule");
         let meta = o.special_meta.unwrap();
         assert_eq!(meta.entry_id, entry, "{text}");
         assert!(!meta.no_effect, "{text}");
@@ -976,7 +951,6 @@ fn charm_chaos_damage_prevented_recouped_as_life_and_mana_stores_both_resources(
         for m in &o.mods {
             assert_eq!(m.mod_type, ModType::Base, "{text}");
             assert_eq!(m.value, ModValue::Number(50.0), "{text}");
-            assert!(m.exporter_rule.is_some(), "{text}: exporter-absent rule");
         }
         let meta = o.special_meta.unwrap();
         assert_eq!(
@@ -2121,9 +2095,6 @@ fn charm_mana_on_use_is_an_amount_with_game_provenance() {
     assert_eq!(modifier.name.as_str(), "UtilityManaOnUse");
     assert_eq!(modifier.mod_type, ModType::Base);
     assert_eq!(modifier.value, ModValue::Number(300.0));
-    let rule = modifier.exporter_rule.as_ref().unwrap();
-    assert_eq!(rule.exporter, pobr_data::source::ExporterCoverage::Absent);
-    assert!(rule.game_source.contains("charm_recover_X_mana_when_used"));
 }
 
 #[test]
@@ -2148,16 +2119,10 @@ fn kill_charge_chance_reports_chance_for_configured_kill_rate() {
     assert_eq!(modifier.name.as_str(), "FlaskChargeOnKillChance");
     assert_eq!(modifier.mod_type, ModType::Base);
     assert_eq!(modifier.value, ModValue::Number(35.0));
-    let rule = modifier.exporter_rule.as_ref().unwrap();
-    assert_eq!(rule.exporter, pobr_data::source::ExporterCoverage::Absent);
-    assert!(
-        rule.game_source
-            .contains("local_%_chance_to_gain_flask_charge_on_kill")
-    );
 }
 
 #[test]
-fn slowing_potency_uses_the_game_stat_and_marks_exporter_absence() {
+fn slowing_potency_uses_the_game_stat() {
     for (text, value) in [
         ("30% reduced Slowing Potency of Debuffs on You", -30.0),
         (
@@ -2173,9 +2138,6 @@ fn slowing_potency_uses_the_game_stat_and_marks_exporter_absence() {
         assert_eq!(modifier.name.as_str(), "SlowEffectOnSelf");
         assert_eq!(modifier.mod_type, ModType::Inc);
         assert_eq!(modifier.value, ModValue::Number(value));
-        let rule = modifier.exporter_rule.as_ref().unwrap();
-        assert_eq!(rule.exporter, pobr_data::source::ExporterCoverage::Absent);
-        assert_eq!(rule.game_source, "base_slow_potency_+%");
     }
 }
 
@@ -2510,7 +2472,6 @@ fn equipped_defence_and_recharge_text_keep_their_scope_and_reader_names() {
 fn focus_special_rule_precedes_the_generic_offhand_phrase() {
     use pobr_core::parse::mod_parser::{CompiledParserRules, parse_mod_engine};
     use pobr_data::catalog::parser_rules::ModParserRulesDoc;
-    use pobr_data::source::ExporterCoverage;
 
     // The extracted phrase scopes any off-hand. The curated game rule adds
     // the Focus requirement without changing the generic compiler or its data.
@@ -2555,27 +2516,14 @@ fn focus_special_rule_precedes_the_generic_offhand_phrase() {
                 .tags
                 .contains(&ModTag::condition("UsingFocus", false))
         );
-        let rule = modifier.exporter_rule.as_ref().unwrap();
-        assert_eq!(rule.exporter, ExporterCoverage::Differs);
-        assert_eq!(rule.game_source, "energy_shield_from_focus_+%");
     }
 }
 
 #[test]
 fn utility_followup_rules_preserve_game_amounts_and_distinguish_missing_models() {
-    for (text, name, value, stat) in [
-        (
-            "Recover 350 Life when Used",
-            "UtilityLifeOnUse",
-            350.0,
-            "charm_recover_X_life_when_used",
-        ),
-        (
-            "Also grants 500 Guard",
-            "CharmGuard",
-            500.0,
-            "charm_gain_X_guard_for_duration",
-        ),
+    for (text, name, value) in [
+        ("Recover 350 Life when Used", "UtilityLifeOnUse", 350.0),
+        ("Also grants 500 Guard", "CharmGuard", 500.0),
     ] {
         let parsed = parse_mod(text).unwrap();
         assert_eq!(parsed.status, ParseStatus::Parsed);
@@ -2584,9 +2532,6 @@ fn utility_followup_rules_preserve_game_amounts_and_distinguish_missing_models()
         assert_eq!(modifier.name.as_str(), name);
         assert_eq!(modifier.mod_type, ModType::Base);
         assert_eq!(modifier.value, ModValue::Number(value));
-        let rule = modifier.exporter_rule.as_ref().unwrap();
-        assert_eq!(rule.exporter, pobr_data::source::ExporterCoverage::Absent);
-        assert!(rule.game_source.contains(stat));
     }
     let doubled = parse_mod("Your Totem Limit is doubled").unwrap();
     assert_eq!(doubled.status, ParseStatus::Parsed);

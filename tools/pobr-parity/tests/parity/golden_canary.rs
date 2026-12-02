@@ -17,7 +17,7 @@
 //! covered by `skill_dot_golden` instead (the DoT pipeline's deviation is too
 //! large to fold into the canary).
 
-use pobr_build::{BuildData, DataOrchestratorOptions, calculate_with_data, parse_build_from_code};
+use pobr_build::{BuildData, calculate_with_data, parse_build_from_code};
 use pobr_core::calc::OutputTable;
 use std::path::{Path, PathBuf};
 
@@ -30,7 +30,7 @@ fn builds_dir() -> PathBuf {
 
 fn load_data() -> &'static BuildData {
     // PoB2 reference values are recaptured for the active data version on every data update.
-    super::test_data()
+    super::parity_data().reference_data()
 }
 
 fn golden_stat(name: &str, key: &str) -> f64 {
@@ -51,7 +51,7 @@ fn run(name: &str, data: &BuildData) -> OutputTable {
     let code =
         std::fs::read_to_string(builds_dir().join(name).join("code.txt")).expect("read code.txt");
     let build = parse_build_from_code(code.trim()).expect("parse build");
-    let opts = DataOrchestratorOptions::reference_conditions();
+    let opts = pobr_parity::reference_conditions();
     calculate_with_data(&build, data, &opts).expect("calculate")
 }
 

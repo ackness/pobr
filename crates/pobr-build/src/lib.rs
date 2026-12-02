@@ -22,7 +22,6 @@
 //! - [`breakdown`] — how a finished calculation arrives at a displayed stat (steps and
 //!   modifier lines), serializable; shared by the web contract and the CLI.
 //! - [`comparison`] — scalar field diff between two [`pobr_core::calc::OutputTable`]s.
-//! - [`reference_check`] — a calculation against reference values recorded under PoB2 output names.
 //! - [`usage`] — what a calculation did with each of a build's lines: applied, left out and
 //!   why, never read, or not parsed; serializable, shared by the web contract and the CLI.
 //!
@@ -40,9 +39,7 @@ pub mod calc_cache;
 pub mod calc_orchestrator;
 pub mod comparison;
 pub(crate) mod config_resolve;
-pub mod corpus;
 pub mod error;
-pub mod exporter_impact;
 pub mod handlers;
 pub mod import_detect;
 pub mod import_report;
@@ -53,7 +50,6 @@ pub mod locale;
 pub mod party;
 pub mod planner_file;
 pub mod provenance;
-pub mod reference_check;
 pub mod snapshot;
 pub mod support;
 pub mod tree_convert;
@@ -78,7 +74,8 @@ pub use calc_orchestrator::{
     StatMapMode, TreeVersionReport, UnmappedStat, UnsetCondition, calculate,
     calculate_skill_metrics, calculate_with_data, calculate_with_data_report,
     calculate_with_data_session, calculate_with_data_session_prepared, diagnose,
-    diagnose_tree_version, resolve_main_skill_selection,
+    diagnose_tree_version, main_skill_minion, main_skill_minion_in_view,
+    resolve_main_skill_selection,
 };
 pub use comparison::{FieldDiff, OutputComparison, compare_outputs};
 pub use error::{BuildCodeError, BuildError, XmlError};
@@ -87,10 +84,6 @@ pub use import_report::{ImportReport, ImportedBuild, SkippedItem, UnmodelledSlot
 pub use item_edit::ItemEditError;
 pub use loadout::{
     BuildSets, Loadout, SetRef, SetSelection, active_selection, derive_loadouts, select_sets,
-};
-pub use reference_check::{
-    ReferenceRow, compare_build_to_reference, compare_minion_to_reference, compare_to_reference,
-    damage_row, main_skill_minion, main_skill_minion_in_view,
 };
 pub use snapshot::BuildSnapshot;
 pub use xml_build::{

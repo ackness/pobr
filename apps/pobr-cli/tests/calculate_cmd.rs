@@ -334,54 +334,7 @@ fn calculate_build_reports_an_item_it_could_not_read() {
     );
 }
 
-/// The code's own exported stats are compared only under the conditions they
-/// were exported with.
-#[test]
-fn calculate_build_compares_with_the_reference_the_code_carries() {
-    let exported = CalculateBuildRequest {
-        code: DEADEYE_CODE.to_string(),
-        data_dir: repo_data_dir(),
-        enemy_level: 0,
-        enemy_tier: EnemyTier::Pinnacle,
-        mode_effective: true,
-    };
-    let reference = calculate_build(&exported)
-        .unwrap()
-        .reference
-        .expect("the code carries PlayerStat values");
-    assert!(reference.compared > 20, "{}", reference.compared);
-    assert_eq!(
-        reference.agreeing + reference.differing.len(),
-        reference.compared
-    );
-    assert!(
-        reference
-            .differing
-            .iter()
-            .all(|row| row.pobr != row.reference)
-    );
-
-    for other in [
-        CalculateBuildRequest {
-            mode_effective: false,
-            ..exported.clone()
-        },
-        CalculateBuildRequest {
-            enemy_level: 80,
-            ..exported.clone()
-        },
-        CalculateBuildRequest {
-            enemy_tier: EnemyTier::Boss,
-            ..exported.clone()
-        },
-    ] {
-        assert!(calculate_build(&other).unwrap().reference.is_none());
-    }
-}
-
-/// A spell in a Cast on Critical is reported at the rate the gem triggers it,
-/// and compared with the code's reference at its own rate of use: the
-/// exporter has no Energy model.
+/// A spell in a Cast on Critical is reported at the rate the gem triggers it.
 #[test]
 fn calculate_build_reports_a_triggered_spell_at_the_rate_of_triggers() {
     let report = calculate_build(&CalculateBuildRequest {
@@ -405,22 +358,7 @@ fn calculate_build_reports_a_triggered_spell_at_the_rate_of_triggers() {
     assert!(trigger.triggers_per_second > 0.0);
     assert_eq!(report.output.action_rate, trigger.triggers_per_second);
 
-    let reference = report
-        .reference
-        .expect("the code carries PlayerStat values");
-    assert!(reference.at_own_rate_of_use);
-    // The exporter's Speed is the Comet's own cast rate, and so is the value
-    // compared with it.
-    assert!(
-        reference
-            .differing
-            .iter()
-            .all(|row| row.stat != "ActionRate"),
-        "{:?}",
-        reference.differing
-    );
-
-    // A skill used by hand is compared as it is reported.
+    // A skill used by hand has no energy trigger.
     let by_hand = calculate_build(&CalculateBuildRequest {
         code: DEADEYE_CODE.to_string(),
         data_dir: repo_data_dir(),
@@ -430,16 +368,12 @@ fn calculate_build_reports_a_triggered_spell_at_the_rate_of_triggers() {
     })
     .unwrap();
     assert!(by_hand.output.energy_trigger.is_none());
-    assert!(!by_hand.reference.unwrap().at_own_rate_of_use);
 }
 
 #[test]
-fn calculate_build_compares_unmodelled_meta_triggers_at_their_own_rate() {
+fn calculate_build_reports_unmodelled_meta_triggers_as_unsupported() {
     let xml = r#"<PathOfBuilding2>
-<Build level="90" className="Sorceress" ascendClassName="None" mainSocketGroup="1">
-  <PlayerStat stat="TotalDPS" value="277.98"/>
-  <PlayerStat stat="Speed" value="0.5"/>
-</Build>
+<Build level="90" className="Sorceress" ascendClassName="None" mainSocketGroup="1"/>
 <Skills><Skill enabled="true" mainActiveSkill="2">
   <Gem skillId="MetaCastWhenStunnedPlayer" level="20" quality="0" enabled="true"/>
   <Gem skillId="CometPlayer" level="20" quality="0" enabled="true"/>
@@ -462,16 +396,9 @@ fn calculate_build_compares_unmodelled_meta_triggers_at_their_own_rate() {
             .iter()
             .any(|limit| limit.starts_with("MetaTrigger:MetaCastWhenStunnedPlayer:"))
     );
-    let reference = report.reference.as_ref().expect("exported reference rows");
-    assert_eq!(reference.compared, 2);
-    assert_eq!(reference.agreeing, 2, "{:?}", reference.differing);
-    assert!(reference.differing.is_empty());
-    assert_eq!(json(&report)["reference"]["at_own_rate_of_use"], true);
 }
 
-/// A rain is reported at the hits its landing arrows give, and compared with
-/// the code's reference by the exporter's count: a hit whenever the enemy can
-/// be hit again.
+/// A rain is reported at the hits its landing arrows give.
 #[test]
 fn calculate_build_reports_a_rain_by_its_landing_arrows() {
     let report = calculate_build(&CalculateBuildRequest {
@@ -494,21 +421,6 @@ fn calculate_build_reports_a_rain_by_its_landing_arrows() {
     assert_eq!(rain.hit_interval, 0.12);
     assert_eq!(rain.arrows_per_hit, 6.0);
     assert_eq!(report.output.action_rate, rain.hits_per_second);
-
-    let reference = report
-        .reference
-        .expect("the code carries PlayerStat values");
-    assert!(reference.rain_hits_whenever_allowed);
-    assert!(!reference.at_own_rate_of_use);
-    // The exporter's hit rate, 1 / 0.12 s, is the one compared with it.
-    assert!(
-        reference
-            .differing
-            .iter()
-            .all(|row| row.stat != "ActionRate"),
-        "{:?}",
-        reference.differing
-    );
 }
 
 /// `--breakdown` lists the stats asked for in that order, each with the
@@ -542,9 +454,6 @@ fn calculate_build_breaks_down_the_stats_asked_for() {
 
     let life = &report.breakdowns[1];
     assert_eq!(life.value, Some(report.output.life));
-    assert_eq!(life.pob_key.as_deref(), Some("Life"));
-    // The code carries the exporter's Life and the report compares with it.
-    assert!(life.reference.is_some());
     let breakdown = life.breakdown.as_ref().expect("Life has lines");
     let formula = breakdown.formula.as_ref().expect("Life has steps");
     assert!(
@@ -564,11 +473,9 @@ fn calculate_build_breaks_down_the_stats_asked_for() {
 
     let dps = &report.breakdowns[0];
     assert_eq!(dps.value, Some(report.output.dps));
-    assert_eq!(dps.pob_key.as_deref(), Some("TotalDPS"));
 
     let unknown = &report.breakdowns[2];
     assert!(unknown.value.is_none());
-    assert!(unknown.pob_key.is_none());
     assert!(unknown.breakdown.is_none());
 
     let main = report
@@ -600,55 +507,19 @@ fn calculate_build_breaks_down_the_stats_asked_for() {
     assert!(plain.main_skill.is_none());
     assert_eq!(plain.output.life, report.output.life);
     let json = serde_json::to_value(&plain).unwrap();
-    for key in ["breakdowns", "main_skill", "reference_basis"] {
+    for key in [
+        "breakdowns",
+        "main_skill",
+        "reference",
+        "reference_basis",
+        "beyond_pob2",
+    ] {
         assert!(json.get(key).is_none(), "{key}");
     }
 }
 
-/// On the reference's basis the whole report leaves out the models the
-/// exporter lacks: a Comet in a Cast on Critical is at its own rate of use,
-/// in the output and in its breakdown.
-#[test]
-fn calculate_build_on_the_reference_basis_answers_the_exporters_question() {
-    let request = CalculateBuildRequest {
-        code: GEMLING_COMET_CODE.trim().to_string(),
-        data_dir: repo_data_dir(),
-        enemy_level: 0,
-        enemy_tier: EnemyTier::Pinnacle,
-        mode_effective: true,
-    };
-    let triggered = calculate_build(&request).unwrap();
-    let report = calculate_build_detailed(
-        &request,
-        &BuildDetail {
-            breakdown: vec!["ActionRate".into()],
-            reference_basis: true,
-            ..BuildDetail::default()
-        },
-    )
-    .unwrap();
-    assert!(report.reference_basis);
-    assert!(report.output.energy_trigger.is_none());
-    assert_ne!(report.output.action_rate, triggered.output.action_rate);
-    let reference = report
-        .reference
-        .as_ref()
-        .expect("the code carries PlayerStat values");
-    assert!(!reference.at_own_rate_of_use);
-    assert!(
-        reference
-            .differing
-            .iter()
-            .all(|row| row.stat != "ActionRate"),
-        "{:?}",
-        reference.differing
-    );
-    assert_eq!(report.breakdowns[0].value, Some(report.output.action_rate));
-}
-
 /// `--usage` adds what the calculation did with each line of the build and
-/// changes nothing else. On the reference's basis the ledger is still of the
-/// calculation with every model on, whose readers of lines that basis lacks.
+/// changes nothing else.
 #[test]
 fn calculate_build_reports_what_became_of_each_line() {
     let request = CalculateBuildRequest {
@@ -676,18 +547,6 @@ fn calculate_build_reports_what_became_of_each_line() {
     );
     let text = render_breakdowns(&report);
     assert!(text.contains("== line usage"), "{text}");
-
-    let on_basis = calculate_build_detailed(
-        &request,
-        &BuildDetail {
-            usage: true,
-            reference_basis: true,
-            ..BuildDetail::default()
-        },
-    )
-    .unwrap();
-    assert_ne!(json(&on_basis.output), json(&report.output));
-    assert_eq!(json(&on_basis.usage), json(&report.usage));
 }
 
 /// A value as the JSON report carries it, for comparing.
@@ -783,12 +642,7 @@ fn calculate_build_reports_the_minion_of_the_main_skill() {
 
     let entry = &report.breakdowns[0];
     assert_eq!(entry.stat, "Minion:Life");
-    assert_eq!(entry.pob_key.as_deref(), Some("Minion:Life"));
     assert_eq!(entry.value, Some(minion.life));
-    assert!(
-        entry.reference.is_some(),
-        "the code carries the minion's Life"
-    );
     let breakdown = entry.breakdown.as_ref().expect("the minion's Life lines");
     assert!(breakdown.formula.is_some());
     assert!(
@@ -798,23 +652,12 @@ fn calculate_build_reports_the_minion_of_the_main_skill() {
             .any(|line| line.origin_id.as_deref() == Some("minion.base.life")),
         "{breakdown:#?}"
     );
-    let reference = report.reference.as_ref().expect("compared");
-    assert!(
-        reference
-            .differing
-            .iter()
-            .all(|row| row.stat != "MinionLife"),
-        "the beast's Life agrees: {reference:#?}"
-    );
 }
 
 #[test]
-fn periodic_spells_compare_on_continuous_exposure_despite_short_duration() {
+fn periodic_spells_limit_action_rate_by_short_duration() {
     let xml = r#"<PathOfBuilding2>
-<Build level="90" className="Sorceress" ascendClassName="None" mainSocketGroup="1">
-  <PlayerStat stat="Speed" value="1.25"/>
-  <PlayerStat stat="HitSpeed" value="0.7142857142857143"/>
-</Build>
+<Build level="90" className="Sorceress" ascendClassName="None" mainSocketGroup="1"/>
 <Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1">
   <Gem gemId="Metadata/Items/Gem/SkillGemSolarOrb" skillId="SolarOrbPlayer" level="20" quality="0" enabled="true"/>
 </Skill></SkillSet></Skills>
@@ -829,25 +672,6 @@ fn periodic_spells_compare_on_continuous_exposure_despite_short_duration() {
     };
     let game = calculate_build(&request).unwrap();
     assert!((game.output.action_rate - 0.125 / 1.4).abs() < 1e-6);
-    let reference = game.reference.as_ref().unwrap();
-    assert!(reference.periodic_hits_assume_sustained);
-    assert!(reference.compared > 0);
-    assert!(
-        reference
-            .differing
-            .iter()
-            .all(|row| row.stat != "ActionRate")
-    );
-    let on_basis = calculate_build_detailed(
-        &request,
-        &BuildDetail {
-            reference_basis: true,
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    assert!((on_basis.output.action_rate - 1.0 / 1.4).abs() < 1e-6);
-    assert!(render_breakdowns(&game).contains("exporter's basis"));
 }
 
 #[test]
@@ -913,43 +737,6 @@ Makeshift Crossbow
     let json = serde_json::to_value(report).unwrap();
     assert!(json["output"]["firing_rate"].as_f64().unwrap() > 0.0);
     assert!(json["output"]["reload_time"].as_f64().unwrap() > 0.0);
-}
-
-#[test]
-fn exporter_absent_rules_are_reported_without_changing_reference_agreement() {
-    let request = CalculateBuildRequest {
-        code: GEMLING_COMET_CODE.trim().to_string(),
-        data_dir: repo_data_dir(),
-        enemy_level: 0,
-        enemy_tier: EnemyTier::Pinnacle,
-        mode_effective: true,
-    };
-    let report = calculate_build_detailed(
-        &request,
-        &BuildDetail {
-            usage: true,
-            reference_basis: true,
-            ..BuildDetail::default()
-        },
-    )
-    .unwrap();
-    let reference = report.reference.as_ref().unwrap();
-    assert!(reference.exporter_absent_rules_omitted);
-    assert!(reference.differing.iter().all(|row| row.stat != "ManaCost"));
-    assert!(
-        report
-            .beyond_pob2
-            .iter()
-            .any(|rule| rule.rule_id == "spell_mana_cost_efficiency" && rule.changed_rows > 0)
-    );
-    let usage = serde_json::to_string(report.usage.as_ref().unwrap()).unwrap();
-    assert!(
-        usage.contains("ManaCostEfficiency"),
-        "game-mode usage keeps the absent rule"
-    );
-    let text = render_breakdowns(&report);
-    assert!(text.contains("== beyond PoB2"), "{text}");
-    assert!(text.contains("spell_mana_cost_efficiency"), "{text}");
 }
 
 #[test]

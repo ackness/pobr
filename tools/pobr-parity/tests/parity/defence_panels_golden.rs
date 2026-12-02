@@ -20,7 +20,7 @@ fn builds_dir() -> PathBuf {
 
 fn load_data() -> &'static BuildData {
     // PoB2 reference values are recaptured for the active data version on every data update.
-    super::test_data()
+    super::parity_data().reference_data()
 }
 
 fn golden_stat(dir: &Path, key: &str) -> Option<f64> {
@@ -37,7 +37,8 @@ fn run_build(name: &str, data: &BuildData) -> OutputTable {
     let dir = builds_dir().join(name);
     let code = std::fs::read_to_string(dir.join("code.txt")).expect("read code.txt");
     let build = parse_build_from_code(code.trim()).expect("parse build");
-    let opts = DataOrchestratorOptions {
+    // Compare the exporter's values without absent charm possession rules.
+    let opts = pobr_parity::on_reference_basis(DataOrchestratorOptions {
         base_input: MinimalInput::default(),
         inject_character_base: true,
         enemy_level: 0,
@@ -45,9 +46,7 @@ fn run_build(name: &str, data: &BuildData) -> OutputTable {
         mode_effective: false,
         extra_modifier_texts: vec![],
         ..Default::default()
-    }
-    // Compare the exporter's values without absent charm possession rules.
-    .on_reference_basis();
+    });
     calculate_with_data(&build, data, &opts).expect("calculate")
 }
 

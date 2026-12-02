@@ -87,7 +87,10 @@ fn ancestral_boost_reference_retains_supported_strike_targets() {
     let out = calculate_with_data(
         &build,
         data(),
-        &DataOrchestratorOptions::default().on_reference_basis(),
+        &DataOrchestratorOptions {
+            ancestral_boost_snapshots: false,
+            ..Default::default()
+        },
     )
     .unwrap();
     assert_eq!(display_value(&out, "StrikeTargets"), 3.0);
@@ -124,7 +127,10 @@ fn ancestral_snapshot(
         &parse_build(&xml).unwrap(),
         data(),
         &if reference {
-            options.on_reference_basis()
+            DataOrchestratorOptions {
+                ancestral_boost_snapshots: false,
+                ..options
+            }
         } else {
             options
         },

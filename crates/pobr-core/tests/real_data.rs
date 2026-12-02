@@ -181,11 +181,6 @@ fn parses_dodge_roll_distance_modifiers() {
             expected_tag.into_iter().collect::<Vec<_>>(),
             "{line}"
         );
-        assert_eq!(
-            m.exporter_rule.as_ref().map(|rule| rule.exporter),
-            Some(pobr_data::source::ExporterCoverage::Absent),
-            "{line}"
-        );
     }
 }
 

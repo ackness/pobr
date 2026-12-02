@@ -45,7 +45,7 @@ fn between<'a>(s: &'a str, start: &str, end: &str) -> Option<&'a str> {
 
 fn load_data() -> &'static BuildData {
     // PoB2 reference values are recaptured for the active data version on every data update.
-    super::test_data()
+    super::parity_data().reference_data()
 }
 
 /// (display label, PoB2 key, PoBR value)
@@ -71,7 +71,8 @@ fn report(name: &str, code: &str, data: &BuildData) -> (OutputTable, HashMap<Str
     let pob2 = parse_player_stats(&xml);
     let build = parse_build_from_code(code).expect("parse build");
     // Panel convention (PoB2's PlayerStat defence/attribute values are panel values; DPS is a separate case, see below).
-    let opts = DataOrchestratorOptions {
+    // Compare the exporter's values without absent charm possession rules.
+    let opts = pobr_parity::on_reference_basis(DataOrchestratorOptions {
         base_input: MinimalInput::default(),
         inject_character_base: true,
         enemy_level: 0,
@@ -79,9 +80,7 @@ fn report(name: &str, code: &str, data: &BuildData) -> (OutputTable, HashMap<Str
         mode_effective: false,
         extra_modifier_texts: vec![],
         ..Default::default()
-    }
-    // Compare the exporter's values without absent charm possession rules.
-    .on_reference_basis();
+    });
     let out = calculate_with_data(&build, data, &opts).expect("calc");
 
     eprintln!("\n===== {name} :: PoBR vs PoB2 (embedded) =====");

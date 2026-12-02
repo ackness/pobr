@@ -91,7 +91,8 @@ mise run data:prepare && mise run data:check      # 导入固定 owner 数据；
 mise run data:bump <owner> <tag> [<owner> <tag>]  # 换数据：锁改到 owner 的 Release 并导入，打印身份差异（步骤见 RELEASING.md）
 mise run gate [--only 步骤,...]                   # 批次门禁
 
-mise exec -- cargo run -p pobr-cli -- calculate-build --file <code.txt> [--breakdown TotalDPS,Life] [--usage] [--full-dps] [--reference-basis] [--json]
+mise exec -- cargo run -p pobr-cli -- calculate-build --file <code.txt> [--breakdown TotalDPS,Life] [--usage] [--full-dps] [--json]
+mise exec -- cargo run -p pobr-parity -- calculate-build --file <code.txt> [--breakdown TotalDPS,Life] [--usage] [--reference-basis] [--json]
 mise exec -- cargo run -p pobr-cli -- decode-code <pob_code>   # 另有 encode-code / parse-mod / explain-mod / parse-item / calculate
 
 mise run triage [组或构筑目录 ...]                 # 数值不对的第一步：全部参与修复的构筑对照参考值与固定 PoB2，跨构筑汇总原因
@@ -115,7 +116,7 @@ mise run audit:display [--release <tag>] <构筑集>  # 不开浏览器看网页
 
 ## Workspace 结构
 
-以根 [Cargo.toml](../Cargo.toml)、各 crate 的 `src/lib.rs` 和契约 / 回归测试为准。10 个成员：7 个库、2 个应用、1 个 Rust 工具（`tools/precompile-mods`）；`web/` 与 Lua oracle 不在 Cargo workspace 里。把 RePoE 事实转换成运行 JSON 的 `pobr-data-adapter` 及其领域政策在 [ackness/repoe](https://github.com/ackness/repoe/tree/master/tools/pobr-data-adapter)，经不可移动的 tag `contract/<n>.<m>` 依赖本仓库的数据契约 `pobr-data`。改动数据包类型、加载解释或数据仓库调用的 `pobr-data` 代码前，先读[数据契约版本](data-architecture.md#31-数据契约版本)：何时把 `CONTRACT_VERSION` 加 1、何时打 tag 只在那里规定；只改引擎不需要 tag。
+以根 [Cargo.toml](../Cargo.toml)、各 crate 的 `src/lib.rs` 和契约 / 回归测试为准。12 个成员：7 个库、2 个应用、3 个 Rust 工具（`tools/precompile-mods`、`tools/pobr-pack`、`tools/pobr-parity`）；`web/` 与 Lua oracle 不在 Cargo workspace 里。把 RePoE 事实转换成运行 JSON 的 `pobr-data-adapter` 及其领域政策在 [ackness/repoe](https://github.com/ackness/repoe/tree/master/tools/pobr-data-adapter)，经不可移动的 tag `contract/<n>.<m>` 依赖本仓库的数据契约 `pobr-data`。改动数据包类型、加载解释或数据仓库调用的 `pobr-data` 代码前，先读[数据契约版本](data-architecture.md#31-数据契约版本)：何时把 `CONTRACT_VERSION` 加 1、何时打 tag 只在那里规定；只改引擎不需要 tag。
 
 | 成员 | 职责 |
 |------|------|
@@ -129,6 +130,7 @@ mise run audit:display [--release <tag>] <构筑集>  # 不开浏览器看网页
 | `apps/pobr-cli` | CLI `pobr`：`calculate` / `calculate-build` / `parse-mod` / `explain-mod` / `parse-item` / `decode-code` / `encode-code`，全局 `--lang <code>` 按数据包语言包读入与显示词条行；命令逻辑在 lib |
 | `apps/pobr-wasm` | `build_api/` 的 JSON 契约；默认 features 可在宿主测试，`wasm` 启用绑定，`diagnostics` 启用计时与 fixture 生成目标 |
 | `tools/precompile-mods` | 词条规则离线预编译、语料覆盖与审计（`generated/parsed_mods.json`、`modifier-audit.json`；`--check` 校验运行时合并后的规则集） |
+| `tools/pobr-parity` | 离线 PoB2 对账、exporter 规则裁剪、语料诊断（`calculate-build` / `diagnose` / `accuracy` / `snapshot` / `pob-keys`），严格不进入 `pobr-cli` / `pobr-wasm` 依赖树 |
 | `tools/pob2-oracle` | 非 workspace 成员（Lua wrapper）：无界面启动固定版本 PoB2，把完整计算分解输出为 JSON |
 
 依赖方向：`pobr-data` 在最底层；`pobr-build` 组合计算、物品、树与数据加载；应用层使用它们。生产计算核心不读文件；测试辅助（`pobr-core` 的 `test-rules`、`pobr-gamedata` 的 `test-pins`、`pobr-data` 的 `test-fixtures`）在 feature 后面，只由 dev-dependencies 启用。

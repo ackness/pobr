@@ -342,7 +342,10 @@ def gate_step(root, step):
         return run(["cargo", "test", "-q", "-p", "pobr-build", "--lib", "--test", "skills",
                     "--test", "codec", "--test", "dualrun", "--test", "tree_convert"])
     if step == "parity":
-        return run(["cargo", "test", "-q", "-p", "pobr-build", "--test", "parity"])
+        result = run(["cargo", "test", "-q", "-p", "pobr-build", "--test", "parity"])
+        if result:
+            return result
+        return run(["cargo", "test", "-q", "-p", "pobr-parity"])
     if step == "apps":
         return run(["cargo", "test", "-q", "-p", "pobr-data", "-p", "pobr-gamedata", "-p", "pobr-i18n",
                     "-p", "pobr-tree", "-p", "pobr-item", "-p", "pobr-wasm", "-p", "pobr-cli"])

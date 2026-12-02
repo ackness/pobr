@@ -1,15 +1,4 @@
-//! Modifier text corpus statistics and unsupported-line classification (/A-2; after
-//! cleanup, only the engine production classification remains).
-//!
-//! Source of truth for "migrate in batches ordered by ninja hit frequency": runs the
-//! full modifier text of the build fixtures through the data-driven engine's
-//! classification, then sorts by normalized-template frequency. This classifies
-//! the raw lines directly, without the calculation's gate on what it stores, so
-//! every gap in the corpus is counted.
-//!
-//! Reuse note: this module lives in pobr-build so it's reachable (the ninja_parity
-//! report section calls it directly). Zero I/O — corpus lines are collected and passed
-//! in by the caller.
+//! Offline modifier text corpus classification and template statistics.
 
 use std::collections::BTreeMap;
 

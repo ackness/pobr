@@ -751,9 +751,7 @@ fn normalize_pobr_name(
     }
 }
 
-/// PoBR-owned Rust modifier rules that are absent from the frozen upstream
-/// parser tables. Each emitted modifier carries an `ExporterRule` so the
-/// reference basis omits it cleanly and `beyond_pob2` attributes it.
+/// PoBR-owned Rust modifier rules for lines outside the data-driven parser tables.
 fn try_match_pobr_rule(lower: &str, original: &str) -> Option<ParseOutcome> {
     parse_dodge_roll_distance(lower, original)
 }
@@ -785,15 +783,6 @@ fn parse_dodge_roll_distance(lower: &str, original: &str) -> Option<ParseOutcome
         }
         _ => return None,
     };
-    static RULE: std::sync::LazyLock<std::sync::Arc<pobr_data::source::ExporterRule>> =
-        std::sync::LazyLock::new(|| {
-            std::sync::Arc::new(pobr_data::source::ExporterRule {
-                id: "dodge_roll_distance".to_string(),
-                exporter: pobr_data::source::ExporterCoverage::Absent,
-                game_source: "dodge_roll_base_travel_distance; dodge_roll_travel_distance_*"
-                    .to_string(),
-            })
-        });
     let mut modifier = Modifier::number(
         crate::calc::energy::DODGE_ROLL_DISTANCE,
         ModType::Base,
@@ -803,7 +792,6 @@ fn parse_dodge_roll_distance(lower: &str, original: &str) -> Option<ParseOutcome
     if let Some(tag) = tag {
         modifier = modifier.with_tag(tag);
     }
-    modifier.set_exporter_rule(&RULE);
     Some(ParseOutcome {
         mods: vec![modifier],
         status: ParseStatus::Parsed,

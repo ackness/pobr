@@ -74,11 +74,14 @@ fn the_hits_come_with_the_first_arrow_after_the_hit_interval() {
     assert!((hits - 6.25).abs() < 1e-6, "{hits}");
 }
 
-/// The reference's exporter counts a hit whenever the enemy can be hit again.
+/// With rain landings disabled, a hit is counted whenever the enemy can be hit again.
 #[test]
 fn on_the_reference_basis_the_enemy_is_hit_whenever_it_can_be() {
     let data = data();
-    let options = DataOrchestratorOptions::default().on_reference_basis();
+    let options = DataOrchestratorOptions {
+        rain_landings: false,
+        ..Default::default()
+    };
     let (hits, per_hit) = rate(&data, &options, &[]);
     assert_eq!(per_hit, 1.0);
     assert!((hits - 1.0 / 0.12).abs() < 1e-6, "{hits}");
@@ -103,7 +106,7 @@ Makeshift Crossbow
     let run = |speed: &str, projectiles: bool, reference: bool| {
         let mut options = DataOrchestratorOptions::default();
         if reference {
-            options = options.on_reference_basis();
+            options.rain_landings = false;
         }
         options.extra_modifier_texts.push(speed.into());
         if projectiles {

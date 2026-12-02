@@ -118,7 +118,7 @@ fn conduit_redirects_gains_and_preserves_minimum_charges() {
     // supplies the test's +1% Critical Hit Chance per Power Charge: three charges
     // add 3 percentage points, zero adds none, and minimum one retains 1 point.
     for minimum in [0, 1] {
-        let calculate = |conduit: bool, resonance: bool, reference: bool| {
+        let calculate = |conduit: bool, resonance: bool| {
             let nodes = if conduit { "33979" } else { "" };
             let build = parse_build(&format!(
                 r#"<PathOfBuilding2>
@@ -148,19 +148,11 @@ fn conduit_redirects_gains_and_preserves_minimum_charges() {
                     "Gain Power Charges instead of Frenzy Charges".into(),
                 ]);
             }
-            if reference {
-                options = options.on_reference_basis();
-            }
             calculate_with_data_session(&build, &data, &options).unwrap()
         };
-        let baseline = calculate(false, false, false);
-        let reference = calculate(true, false, true);
-        assert_eq!(
-            baseline.output().crit_chance,
-            reference.output().crit_chance
-        );
+        let baseline = calculate(false, false);
         for resonance in [false, true] {
-            let conduit = calculate(true, resonance, false);
+            let conduit = calculate(true, resonance);
             assert!(conduit.unsupported_modifier_texts().is_empty());
             for stat in [
                 "ChargePowerCurrent",
@@ -168,7 +160,6 @@ fn conduit_redirects_gains_and_preserves_minimum_charges() {
                 "ChargeEnduranceCurrent",
             ] {
                 assert_eq!(pobr_core::display_value(baseline.output(), stat), 3.0);
-                assert_eq!(pobr_core::display_value(reference.output(), stat), 3.0);
                 assert_eq!(
                     pobr_core::display_value(conduit.output(), stat),
                     f64::from(minimum)

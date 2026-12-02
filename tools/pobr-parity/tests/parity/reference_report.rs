@@ -22,15 +22,10 @@
 //! is only ever measured, so its total says how PoBR does on builds nobody
 //! has worked on.
 
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use pobr_build::{
-    DataOrchestratorOptions, ImportedBuild, ReferenceRow, calculate_with_data_session,
-    compare_build_to_reference, damage_row, import_build_from_code,
-};
-
-const TOL: f64 = 0.05;
+use pobr_build::{ImportedBuild, calculate_with_data_session, import_build_from_code};
+use pobr_parity::accuracy::{Agreement, corpus_agreement as accuracy_corpus_agreement};
 
 fn repo_path(relative: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -87,102 +82,10 @@ fn build_codes_carry_their_reference_stats() {
     }
 }
 
-/// How a corpus compares with the reference its codes carry.
-#[derive(Default)]
-struct Agreement {
-    /// Builds that carry a reference and calculated.
-    builds: usize,
-    /// Of those, the builds whose damage agrees ([`damage_row`]: the
-    /// minion's `TotalDPS` when the main skill's minion has damage).
-    dps_builds: usize,
-    rows: usize,
-    agreeing_rows: usize,
-    /// stat id -> (agreeing builds, compared builds)
-    per_stat: BTreeMap<String, (usize, usize)>,
-    // (coverage, present builds, changed builds, changed rows); no holdout identities.
-    beyond: BTreeMap<String, (pobr_data::source::ExporterCoverage, usize, usize, usize)>,
-}
-
 /// Compares every build under `root`; `verbose` prints each build's misses.
 fn corpus_agreement(root: &Path, verbose: bool, impact: bool) -> Agreement {
-    let verbose = verbose && !root.components().any(|part| part.as_os_str() == "holdout");
-    let data = super::test_data();
-    // The same convention as `ninja_parity`: the conditions the references
-    // were exported under.
-    let options = DataOrchestratorOptions::reference_conditions();
-
-    let mut total = Agreement::default();
-    for dir in builds_in(root) {
-        let name = dir.file_name().unwrap().to_string_lossy().to_string();
-        let ImportedBuild { build, report } = import(&dir);
-        if report.reference_stats.is_empty() {
-            if verbose {
-                eprintln!("\n##### {name} :: no reference stats in the code #####");
-            }
-            continue;
-        }
-        let session = match calculate_with_data_session(&build, &data, &options) {
-            Ok(session) => session,
-            Err(error) => {
-                if verbose {
-                    eprintln!("\n##### {name} :: calculation failed: {error} #####");
-                }
-                continue;
-            }
-        };
-        if impact {
-            for rule in pobr_build::exporter_impact::exporter_rule_impacts(
-                &build, &data, &options, &report, &session,
-            )
-            .expect("rule impact")
-            {
-                let entry = total
-                    .beyond
-                    .entry(rule.rule_id)
-                    .or_insert((rule.exporter, 0, 0, 0));
-                entry.1 += 1;
-                entry.2 += usize::from(rule.changed_rows > 0);
-                entry.3 += rule.changed_rows;
-            }
-        }
-        let rows = compare_build_to_reference(&build, &data, session.output(), &report);
-        let misses: Vec<&ReferenceRow> = rows.iter().filter(|row| !row.agrees(TOL)).collect();
-        total.builds += 1;
-        total.rows += rows.len();
-        total.agreeing_rows += rows.len() - misses.len();
-        for row in &rows {
-            let entry = total.per_stat.entry(row.id.clone()).or_default();
-            entry.0 += usize::from(row.agrees(TOL));
-            entry.1 += 1;
-        }
-        total.dps_builds += usize::from(damage_row(&rows).is_some_and(|row| row.agrees(TOL)));
-        if !verbose {
-            continue;
-        }
-
-        eprintln!(
-            "\n##### {name} :: {}/{} agree, {} unsupported lines #####",
-            rows.len() - misses.len(),
-            rows.len(),
-            session.unsupported_modifier_texts().len(),
-        );
-        for item in report.missing_items() {
-            eprintln!(
-                "  ! missing item {:?} ({}): {}",
-                item.used_in, item.name, item.reason
-            );
-        }
-        for row in misses {
-            let ratio = row
-                .ratio()
-                .map_or_else(|| "—".to_string(), |ratio| format!("{ratio:.2}x"));
-            eprintln!(
-                "    {:<28}{:>16.2}{:>16.2}{:>9}",
-                row.id, row.pobr, row.reference, ratio
-            );
-        }
-    }
-    total
+    accuracy_corpus_agreement(root, super::parity_data(), verbose, impact)
+        .unwrap_or_else(|e| panic!("{}: {e}", root.display()))
 }
 
 /// A committed set of build codes and its agreement when last raised: builds
@@ -569,8 +472,8 @@ fn amulet_granted_skills_do_not_overdraw_spirit() {
         "warrior-titan-his-scattering-calamity",
         "witch-blood-mage-impending-doom",
     ];
-    let data = super::test_data();
-    let options = DataOrchestratorOptions::reference_conditions();
+    let data = super::parity_data().reference_data();
+    let options = pobr_parity::reference_conditions();
     let mut checked = 0;
     for dir in builds_in(&repo_path("examples/wasm-benchmark/builds")) {
         let name = dir.file_name().unwrap().to_string_lossy().to_string();
@@ -592,8 +495,8 @@ fn amulet_granted_skills_do_not_overdraw_spirit() {
 
 #[test]
 fn sanguimantic_rituals_regeneration_matches_build_references() {
-    let data = super::test_data();
-    let options = DataOrchestratorOptions::reference_conditions();
+    let data = super::parity_data().reference_data();
+    let options = pobr_parity::reference_conditions();
     for (path, life, mana) in [
         (
             "examples/wasm-benchmark/builds/ninja-2026-10-11-druid-oracle-lightning-bolt-950c9ad4451d",
@@ -635,80 +538,5 @@ fn sanguimantic_rituals_regeneration_matches_build_references() {
                     < 0.15
             );
         }
-    }
-}
-
-fn print_beyond(total: &Agreement) {
-    eprintln!(
-        "  beyond PoB2 (each absent rule enabled alone on reference basis; differs stays enabled):"
-    );
-    for (id, (coverage, present, builds, rows)) in &total.beyond {
-        eprintln!(
-            "    {id} [{coverage:?}]: {present} present builds; {builds} changed builds, {rows} changed rows"
-        );
-    }
-}
-
-fn percent(part: usize, whole: usize) -> f64 {
-    100.0 * part as f64 / whole.max(1) as f64
-}
-
-/// One set with each build's differences (`POBR_REFERENCE_BUILDS`), or the
-/// totals of every committed set.
-#[test]
-#[ignore = "reference dashboard; run explicitly with --ignored --nocapture"]
-fn reference_report() {
-    let Ok(root) = std::env::var("POBR_REFERENCE_BUILDS").map(PathBuf::from) else {
-        eprintln!(
-            "\n================ REFERENCE SUMMARY (tol {:.0}%) ================",
-            TOL * 100.0
-        );
-        eprintln!(
-            "{:<44}{:>8}{:>14}{:>20}",
-            "set", "builds", "TotalDPS", "rows"
-        );
-        for set in BASELINES {
-            let total = corpus_agreement(&repo_path(set.corpus), false, true);
-            eprintln!(
-                "{:<44}{:>8}{:>8} {:>4.0}%{:>11}/{:<5}{:>5.1}%",
-                set.corpus,
-                total.builds,
-                total.dps_builds,
-                percent(total.dps_builds, total.builds),
-                total.agreeing_rows,
-                total.rows,
-                percent(total.agreeing_rows, total.rows)
-            );
-            print_beyond(&total);
-        }
-        return;
-    };
-    let total = corpus_agreement(&root, true, true);
-
-    eprintln!(
-        "\n================ REFERENCE SUMMARY (tol {:.0}%) ================",
-        TOL * 100.0
-    );
-    eprintln!("corpus: {}", root.display());
-    eprintln!(
-        "builds: {}; TotalDPS agrees on {}",
-        total.builds, total.dps_builds
-    );
-    eprintln!(
-        "rows: {}/{} = {:.1}%",
-        total.agreeing_rows,
-        total.rows,
-        percent(total.agreeing_rows, total.rows)
-    );
-    print_beyond(&total);
-    eprintln!("stats that disagree on at least one build (agree/compared):");
-    let mut stats: Vec<_> = total
-        .per_stat
-        .into_iter()
-        .filter(|(_, (agree, compared))| agree < compared)
-        .collect();
-    stats.sort_by_key(|(id, (agree, compared))| (*agree * 1000 / *compared, id.clone()));
-    for (id, (agree, compared)) in stats {
-        eprintln!("    {id:<28}{agree}/{compared}");
     }
 }

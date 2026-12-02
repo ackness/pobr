@@ -609,7 +609,6 @@ pub(crate) fn defence_resource_terms_and_totals(
                 let mut source = Modifier::number(total_name, ModType::Base, value);
                 source.source = m.source.clone();
                 source.origin = m.origin.clone();
-                source.exporter_rule = m.exporter_rule.clone();
                 Some(source)
             })
             .collect();

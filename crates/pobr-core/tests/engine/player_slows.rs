@@ -133,9 +133,6 @@ fn outgoing_slow_mods() -> Vec<Modifier> {
         pobr_core::parse::mod_parser::ParseStatus::Parsed
     );
     assert_eq!(parsed.mods.len(), 1);
-    let rule = parsed.mods[0].exporter_rule.as_ref().unwrap();
-    assert_eq!(rule.game_source, "base_debuff_slow_magnitude_+%");
-    assert_eq!(rule.exporter, pobr_data::source::ExporterCoverage::Absent);
     parsed.mods
 }
 
@@ -190,12 +187,11 @@ fn outgoing_debuff_slow_scales_only_active_chill_sources_before_the_cap() {
 
     // An explicit modeled Chill source, gated like an enemy debuff. The
     // outgoing line neither supplies that source nor activates its condition.
-    for (effective, active, include_absent, raw, expected) in [
-        (false, true, true, 30.0, 0.0),
-        (true, false, true, 30.0, 0.0),
-        (true, true, false, 30.0, 36.0),
-        (true, true, true, 30.0, 42.0),
-        (true, true, true, 45.0, 50.0),
+    for (effective, active, raw, expected) in [
+        (false, true, 30.0, 0.0),
+        (true, false, 30.0, 0.0),
+        (true, true, 30.0, 42.0),
+        (true, true, 45.0, 50.0),
     ] {
         let mut env = Env::new(Actor::new(80, ActorBaseStats::default()));
         env.cfg = crate::support::with_game_tables(
@@ -204,9 +200,6 @@ fn outgoing_debuff_slow_scales_only_active_chill_sources_before_the_cap() {
                 .with_mode_effective(effective)
                 .with_condition("EnemyChilled", active),
         );
-        env.player
-            .mod_db
-            .set_exporter_rules(include_absent, Default::default());
         env.player.mod_db.add_list(outgoing_slow_mods());
         env.player.mod_db.add_list([
             Modifier::number("ChillBase", ModType::Base, raw)

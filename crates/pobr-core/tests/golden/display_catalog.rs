@@ -140,22 +140,16 @@ fn catalog_comparison_directions_match_costs_damage_and_duration_semantics() {
     }
 }
 
-/// Reference keys are optional for game mechanics the exporter does not expose.
-/// When a key is supplied, it must identify a real, nonempty comparison field.
+/// Every display catalog entry must have a non-empty id and label.
 #[test]
-fn catalog_entries_have_known_status_and_valid_optional_reference_keys() {
+fn catalog_entries_have_non_empty_ids_and_labels() {
     let catalog = display_catalog();
     for def in &catalog {
-        std::assert_matches!(
-            def.parity_status,
-            ParityStatus::Computed | ParityStatus::Planned,
-            "{} has an unexpected status",
-            def.id.as_str()
-        );
-        if let Some(key) = &def.pob_key {
+        assert!(!def.id.as_str().trim().is_empty(), "empty stat id");
+        if let Some(label) = &def.label {
             assert!(
-                !key.trim().is_empty(),
-                "{} has an empty pob_key",
+                !label.trim().is_empty(),
+                "{} has an empty label",
                 def.id.as_str()
             );
         }
@@ -228,11 +222,7 @@ fn sidebar_views_preserve_units_and_zero_pool_semantics() {
 #[test]
 fn catalog_defines_m2_defence_extension_stats_computed() {
     let catalog = display_catalog();
-    let computed_ids: Vec<&str> = catalog
-        .iter()
-        .filter(|d| d.parity_status == ParityStatus::Computed)
-        .map(|d| d.id.as_str())
-        .collect();
+    let catalog_ids: Vec<&str> = catalog.iter().map(|d| d.id.as_str()).collect();
     for id in [
         "Spirit",
         "SpiritUnreserved",
@@ -259,20 +249,14 @@ fn catalog_defines_m2_defence_extension_stats_computed() {
         "NumberOfMitigatedHits",
         "TotalEHPLowestMaxHit",
     ] {
-        assert!(computed_ids.contains(&id), "missing computed entry {id}");
+        assert!(catalog_ids.contains(&id), "missing catalog entry {id}");
     }
-    // Spot-check PoB2 golden key alignment (NumberOfMitigatedHits -> NumberOfMitigatedDamagingHits).
     let entry = |id: &str| {
         catalog
             .iter()
             .find(|d| d.id.as_str() == id)
             .unwrap_or_else(|| panic!("{id} not found"))
     };
-    assert_eq!(
-        entry("NumberOfMitigatedHits").pob_key.as_deref(),
-        Some("NumberOfMitigatedDamagingHits")
-    );
-    assert_eq!(entry("Spirit").pob_key.as_deref(), Some("Spirit"));
     // BlockEffect is damage prevented; stun-taken stats are lower-is-better.
     assert_eq!(entry("BlockEffect").higher_is_better, Some(true));
     assert_eq!(entry("SelfStunChance").higher_is_better, Some(false));
@@ -337,10 +321,7 @@ fn sparse_display_values_preserve_percentage_units_and_unknown_defaults() {
 
 #[test]
 fn extract_covers_every_computed_catalog_entry() {
-    let computed = display_catalog()
-        .iter()
-        .filter(|def| def.parity_status == ParityStatus::Computed)
-        .count();
+    let total = display_catalog().len();
     let mut output = OutputTable {
         full_dps: Some(Default::default()),
         ..Default::default()
@@ -359,7 +340,7 @@ fn extract_covers_every_computed_catalog_entry() {
         }
     }
     let values = extract_display_values(&output);
-    assert_eq!(values.len(), computed);
+    assert_eq!(values.len(), total);
 }
 
 // Wave 2 field coverage tests
@@ -734,7 +715,6 @@ fn ehp_catalog_fields_have_neutral_defaults_and_preserve_units() {
     // `further_ehp_catalog_fields_have_units_and_neutral_defaults`.
     for (id, unit) in ids {
         let def = catalog.iter().find(|d| d.id.as_str() == id).unwrap();
-        assert_eq!(def.pob_key.as_deref(), Some(id.as_str()));
         assert_eq!(def.value_type, unit);
         assert_eq!(def.category, DisplayStatCategory::Mitigation);
         assert_eq!(display_value(&OutputTable::default(), &id), 0.0);
@@ -863,7 +843,6 @@ fn further_ehp_catalog_fields_have_units_and_neutral_defaults() {
     }
     for (id, unit, category) in ids {
         let def = catalog.iter().find(|d| d.id.as_str() == id).unwrap();
-        assert_eq!(def.pob_key.as_deref(), Some(id.as_str()));
         assert_eq!(def.value_type, unit, "{id}");
         assert_eq!(def.category, category, "{id}");
         assert_eq!(display_value(&OutputTable::default(), &id), 0.0, "{id}");
@@ -958,7 +937,6 @@ fn remaining_calcs_fields_have_units_and_neutral_defaults() {
             .iter()
             .find(|d| d.id.as_str() == id)
             .unwrap_or_else(|| panic!("{id} is in the catalog"));
-        assert_eq!(def.pob_key.as_deref(), Some(id));
         assert_eq!(def.value_type, unit, "{id}");
         assert_eq!(def.category, category, "{id}");
         assert_eq!(display_value(&OutputTable::default(), id), default, "{id}");

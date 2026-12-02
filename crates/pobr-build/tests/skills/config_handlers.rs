@@ -284,22 +284,6 @@ fn configured_action_speed_slow_reads_potency_and_preserves_reference_basis() {
     assert_eq!(slowed.effective_movement_speed_mod, 0.5);
     assert_eq!(reduced.effective_movement_speed_mod, 0.65);
     assert_eq!(unaffected.effective_movement_speed_mod, 1.0);
-
-    let build = parse_build(&format!(
-        r#"<PathOfBuilding2><Build level="80" className="Witch" mainSocketGroup="1"/>
-<Skills><Skill enabled="true"><Gem skillId="FireballPlayer" level="20" enabled="true"/></Skill></Skills>
-<Config>{config}</Config></PathOfBuilding2>"#
-    ))
-    .unwrap();
-    let mut options = DataOrchestratorOptions::reference_conditions();
-    let reference = calculate_with_data(&build, &data, &options).unwrap();
-    options.extra_modifier_texts = vec!["30% reduced Slowing Potency of Debuffs on You".into()];
-    let omitted = calculate_with_data(&build, &data, &options).unwrap();
-    assert_eq!(omitted.action_rate, reference.action_rate);
-    assert_eq!(
-        omitted.effective_movement_speed_mod,
-        reference.effective_movement_speed_mod
-    );
 }
 
 #[test]
@@ -488,43 +472,12 @@ fn consecrated_ground_creation_properties_are_local_even_when_the_charm_is_inact
                         let detail = session.derived_detail(&id).unwrap();
                         assert_eq!(detail.formula, input);
                         assert_eq!(detail.inputs, vec![(input.into(), expected)]);
-                        assert!(
-                            display_catalog()
-                                .iter()
-                                .find(|d| d.id.as_str() == id)
-                                .unwrap()
-                                .pob_key
-                                .is_none()
-                        );
+                        assert!(display_catalog().iter().any(|d| d.id.as_str() == id));
                     }
                 }
             }
         }
     }
-    // The exporter does not model Sanguis's creation properties. Reference
-    // basis excludes those local stats without excluding explicit ground state.
-    let mut session = CalculationSession::new(MinimalInput::default());
-    session.set_parser_rules(data.parser_rules.as_ref().unwrap().clone());
-    session.set_exporter_rules(false, Default::default());
-    session
-        .add_modifier_texts(&["Creates Consecrated Ground on use"])
-        .unwrap();
-    assert!(
-        session
-            .exporter_rules()
-            .any(|rule| rule.id == "sanguis_consecrated_ground_on_use")
-    );
-    assert!(
-        session
-            .mods_named("UtilityConsecratedGroundDuration")
-            .is_empty()
-    );
-    assert!(
-        session
-            .mods_named("UtilityConsecratedGroundRadiusMetres")
-            .is_empty()
-    );
-    assert!(!session.has_flag("Condition:OnConsecratedGround"));
 }
 
 const ARSONISTS: &str = "SummonSkeletalArsonistsPlayer";
@@ -996,14 +949,7 @@ mod beira_ignited_ground {
                                     "{id}"
                                 );
                                 assert!(s.derived_detail(&id).is_some());
-                                assert!(
-                                    display_catalog()
-                                        .iter()
-                                        .find(|d| d.id.as_str() == id)
-                                        .unwrap()
-                                        .pob_key
-                                        .is_none()
-                                );
+                                assert!(display_catalog().iter().any(|d| d.id.as_str() == id));
                                 assert_eq!(
                                     pobr_build::breakdown::detail::detail_kind(&id),
                                     pobr_build::breakdown::detail::DetailKind::Derived
@@ -1177,20 +1123,6 @@ mod beira_ignited_ground {
                 .ignite_stacked_dps
                 .max(stacked.output().ignite_dps)
         );
-        let cfg = CalcConfig::new()
-            .with_mode_combat(true)
-            .with_condition("BeiraIgniteActive", true);
-        let mut s = setup(&data, cfg, false, false);
-        s.set_exporter_rules(false, Default::default());
-        s.add_modifier_texts(&[LINE]).unwrap();
-        assert!(
-            s.exporter_rules()
-                .any(|r| r.id == "beira_ignited_ground_on_use")
-        );
-        assert!(s.mods_named("UtilityIgnitedGroundDuration").is_empty());
-        assert!(s.mods_named("UtilityIgnitedGroundLifePercent").is_empty());
-        s.perform_minimal().unwrap();
-        assert_eq!(display_value(s.output(), "BeiraIgniteDPS"), 0.0);
     }
 
     #[test]

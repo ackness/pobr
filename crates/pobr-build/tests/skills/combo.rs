@@ -85,11 +85,11 @@ fn combo_global_gain_is_additive_once_per_eligible_event_and_has_no_dps_effect()
             .any(|(key, _)| key == "ComboSameBoundWeapon")
     );
     for id in combo::STATS {
-        let def = display_catalog::display_catalog()
-            .into_iter()
-            .find(|def| def.id.as_str() == *id)
-            .unwrap();
-        assert!(def.pob_key.is_none());
+        assert!(
+            display_catalog::display_catalog()
+                .into_iter()
+                .any(|def| def.id.as_str() == *id)
+        );
         assert!(pobr_core::calc::session::detail::DERIVED_STATS.contains(id));
         assert!(with.derived_detail(id).is_some());
         assert_eq!(
@@ -244,7 +244,7 @@ fn combo_finality_snapshot_and_explicit_false_retire_imported_state() {
 }
 
 #[test]
-fn combo_absent_rules_are_excluded_on_reference_basis_and_ledger_reads_are_truthful() {
+fn combo_ledger_reads_are_truthful_and_culmination_sets_combo_stacks_max() {
     let data = data();
     let config = r#"<CustomModifierBlock enabled="true">50% chance to build an additional Combo on Hit</CustomModifierBlock>"#;
     for (skill, has_receiver) in [("TempestBellPlayer", true), ("TempestFlurryPlayer", false)] {
@@ -253,26 +253,14 @@ fn combo_absent_rules_are_excluded_on_reference_basis_and_ledger_reads_are_truth
         let usage = pobr_build::usage::line_usage(&diagnosis, &build, &data);
         assert_eq!(usage.reads.contains_key(combo::CHANCE), has_receiver);
         assert_eq!(usage.condition_reads.contains("Finality"), has_receiver);
-        let reference = calculate_with_data_session(
-            &build,
-            &data,
-            &DataOrchestratorOptions::default().on_reference_basis(),
-        )
-        .unwrap();
-        assert_eq!(value(&reference, "ComboMaximum"), 0.0);
-        assert_eq!(value(&reference, "ComboGainPerEligibleEvent"), 0.0);
     }
     let build = build("TempestFlurryPlayer", "SupportCulminationPlayer", "", "");
-    let reference = calculate_with_data_session(
-        &build,
-        &data,
-        &DataOrchestratorOptions::default().on_reference_basis(),
-    )
-    .unwrap();
+    let game =
+        calculate_with_data_session(&build, &data, &DataOrchestratorOptions::default()).unwrap();
     assert_eq!(
-        reference.mod_db().sum(
+        game.mod_db().sum(
             ModType::Base,
-            reference.config(),
+            game.config(),
             &["Multiplier:ComboStacksMax".into()]
         ),
         10.0

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Measure display-stat breadth and agreement on the worked build sets.
 
-Build `cargo build -p pobr-cli` first, then run this script. Oracle caches are
+Build `cargo build -p pobr-parity` first, then run this script. Oracle caches are
 read only; --refresh-missing writes missing entries to this worktree's cache.
 No holdout build may be used. Standard library only.
 """
@@ -29,15 +29,25 @@ EXCLUDED = re.compile(
 )
 
 
-def catalog_stats(source):
-    """Read the literal computed declarations, retaining id -> PoB-key aliases."""
-    entries = re.findall(
-        r'computed\(\s*"([^"]+)"\s*,\s*Cat::\w+\s*,\s*Vt::\w+\s*,\s*"([^"]+)"',
-        source,
-    )
-    if not entries or len({key for key, _ in entries}) != len(entries):
-        raise ValueError("missing or duplicate computed display-stat declarations")
-    return dict(entries)
+def catalog_stats(source_or_binary):
+    """Load DisplayStatId -> PoB2 key aliases from `pobr-parity pob-keys --json`
+    (when passed a binary Path) or a JSON object string."""
+    if isinstance(source_or_binary, Path):
+        result = subprocess.run(
+            [str(source_or_binary), "pob-keys", "--json"],
+            cwd=REPO, capture_output=True, text=True,
+        )
+        if result.returncode:
+            raise RuntimeError(f"pob-keys failed ({result.returncode}): {result.stderr[-2000:]}")
+        raw = result.stdout
+    else:
+        raw = source_or_binary
+    parsed = json.loads(raw)
+    if (not isinstance(parsed, dict) or not parsed
+            or not all(isinstance(key, str) and isinstance(val, str) and key and val
+                       for key, val in parsed.items())):
+        raise ValueError("missing or invalid pob-keys JSON declarations")
+    return parsed
 
 
 def sidebar_stats(source):
@@ -154,13 +164,13 @@ def measure(binary, code_file, catalog, cache_dirs, commit, refresh):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("paths", nargs="*", help="worked set/build directory or code.txt")
-    parser.add_argument("--binary", type=Path, default=Path(os.environ.get("POBR_BIN") or REPO / "target/debug/pobr"))
+    parser.add_argument("--binary", type=Path, default=Path(os.environ.get("POBR_BIN") or REPO / "target/debug/pobr-parity"))
     parser.add_argument("--oracle-cache", action="append", type=Path, default=[])
     parser.add_argument("--refresh-missing", action="store_true")
     parser.add_argument("--json", type=Path)
     parser.add_argument("--worst", type=int, default=3)
     args = parser.parse_args(argv)
-    catalog = catalog_stats((REPO / "crates/pobr-core/src/display_catalog.rs").read_text())
+    catalog = catalog_stats(args.binary.resolve())
     sidebar = sidebar_stats((compare.VENDOR / "src/Modules/BuildDisplayStats.lua").read_text())
     files = build_files(args.paths or [REPO / path for path in DEFAULT_SETS])
     caches = [Path(os.environ.get("POBR_CACHE_DIR") or REPO / ".cache").resolve() / "pob2-oracle", *[p.resolve() for p in args.oracle_cache]]
