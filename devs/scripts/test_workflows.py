@@ -373,18 +373,12 @@ sys.exit(int(os.environ.get("MISE_EXIT", "0")))
                 shutil.copy2(uv, bin_dir / "uv")
         result = None
         if (bin_dir / "uv").is_file():
-            for extra in (["--offline"], []):
-                result = subprocess.run([str(bin_dir / "uv"), "pip", "install", *extra, "--python",
-                                         str(bin_dir / "python"), str(archive)],
-                                        capture_output=True, text=True, timeout=60)
-                if result.returncode == 0:
-                    break
+            result = subprocess.run([str(bin_dir / "uv"), "pip", "install", "--offline", "--python",
+                                     str(bin_dir / "python"), str(archive)],
+                                    capture_output=True, text=True, timeout=60)
         if (result is None or result.returncode != 0) and (bin_dir / "pip").is_file():
-            for extra in (["--no-index"], []):
-                result = subprocess.run([str(bin_dir / "pip"), "install", *extra, str(archive)],
-                                        capture_output=True, text=True, timeout=60)
-                if result.returncode == 0:
-                    break
+            result = subprocess.run([str(bin_dir / "pip"), "install", "--no-index", str(archive)],
+                                    capture_output=True, text=True, timeout=60)
         self.assertIsNotNone(result, "neither uv nor pip is available to install devtools")
         self.assertEqual(result.returncode, 0, result.stderr)
         environment = {key: value for key, value in self.env.items()
