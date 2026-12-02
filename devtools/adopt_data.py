@@ -6,11 +6,11 @@ from pathlib import Path
 
 from devtools import ROOT
 from devtools.patch_sync_pr import compare_against_existing, lock_order_from_doc
-from pipeline.imports.data_imports import encoded, pinned, regular, replace_atomically, require
+from pipeline.imports.data_imports import encoded, pinned, regular, replace_atomically, require, validate_pin
 from pipeline.runtime import build_data, data_bundle as bundle, data_snapshot, runtime_pack, v3_lock
 
 
-def adoption_lock(previous, reviewed, receipt):
+def adoption_lock(previous, reviewed, receipt, *, baseline_snapshot=None):
     previous_patch = build_data.validate(previous)
     patch = v3_lock.validate(reviewed)
     require(tuple(map(int, patch.split('.'))) >= tuple(map(int, previous_patch.split('.'))), "Refusing patch downgrade")
@@ -28,6 +28,11 @@ def adoption_lock(previous, reviewed, receipt):
         require(checks[key]['ran'] is True and checks[key]['passed'] is True, f"Missing successful {key} evidence")
     require(checks['l2']['report_valid'] is True and checks['l2']['l2_zero_diff'] is True,
             "Numeric changes need a separately reviewed L2 migration")
+    receipt_baseline = checks['l2'].get('baseline_snapshot')
+    validate_pin(receipt_baseline)
+    if baseline_snapshot is not None:
+        require(receipt_baseline == baseline_snapshot,
+                "L2 receipt does not match current examples/output-snapshot.json")
     for key in ('facts', 'locale', 'compat_seed'):
         entry = reviewed['inputs'][key] if key != 'compat_seed' else reviewed[key]
         require(all(receipt['inputs'][key][k] == entry[k] for k in ('bytes', 'sha256')), f"Different reviewed {key}")
@@ -51,11 +56,14 @@ def main():
     originals = [regular(path) for path in paths]
     review_path = ROOT / 'pipeline/data.lock.v3.json'
     review_raw = regular(review_path)
+    snapshot_path = ROOT / 'examples/output-snapshot.json'
+    snapshot_raw = regular(snapshot_path)
+    baseline_pin = {'bytes': len(snapshot_raw), 'sha256': bundle.sha256(snapshot_raw)}
     require(regular(run / 'data.lock.v3.json') == review_raw, 'Replay differs from the tracked review lock')
     receipt = bundle.decode(regular(run / 'build-receipt.json'))
     old = bundle.decode(originals[0]); reviewed = bundle.decode(review_raw)
     require(originals[1] == (old['target']['game_patch'] + '\n').encode(), 'Active lock disagrees with CURRENT')
-    doc = adoption_lock(old, reviewed, receipt)
+    doc = adoption_lock(old, reviewed, receipt, baseline_snapshot=baseline_pin)
     version = reviewed['target']['game_patch']
     pinned(regular(run / 'data' / version / 'manifest.json'), doc['snapshot_manifest'])
     require(bundle.data_inputs(run / 'data', version)[1] == doc['runtime_identity'], 'Replay snapshot changed')
@@ -63,7 +71,8 @@ def main():
     relevance = pinned(regular(run / 'configGameRelevance.json'), receipt['outputs']['config_relevance'])
     new = [encoded(doc), (version + '\n').encode(), relevance]
     with data_snapshot.workspace_lock(ROOT):
-        require(regular(review_path) == review_raw and [regular(p) for p in paths] == originals,
+        require(regular(review_path) == review_raw and regular(snapshot_path) == snapshot_raw
+                and [regular(p) for p in paths] == originals,
                 'Tracked inputs changed during adoption')
         changed = []
         try:

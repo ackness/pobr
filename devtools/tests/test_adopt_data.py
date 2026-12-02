@@ -115,6 +115,8 @@ class AdoptDataTests(unittest.TestCase):
         (self.replay / "configGameRelevance.json").write_bytes(self.relevance_raw)
         (self.replay / "data.lock.v3.json").write_bytes(v3_lock.encoded(self.reviewed))
 
+        self.snapshot_raw = b'{"schema":"pobr-output-snapshot/v1","builds":{}}\n'
+        self.baseline_pin = make_pin(self.snapshot_raw)
         self.receipt = {
             "schema": "pobr-patch-sync-receipt/v1",
             "mode": "formal",
@@ -140,7 +142,10 @@ class AdoptDataTests(unittest.TestCase):
                 "snapshot_integrity": {"ran": True, "passed": True},
                 "web_pack_verify": {"ran": True, "passed": True},
                 "display_audit": {"ran": True, "passed": True},
-                "l2": {"ran": True, "passed": True, "report_valid": True, "l2_zero_diff": True},
+                "l2": {
+                    "ran": True, "passed": True, "report_valid": True, "l2_zero_diff": True,
+                    "baseline_snapshot": self.baseline_pin,
+                },
             },
         }
         (self.replay / "build-receipt.json").write_bytes(encoded(self.receipt))
@@ -180,6 +185,15 @@ class AdoptDataTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Missing successful display_audit"):
             adopt_data.adoption_lock(self.previous_v2, self.reviewed, no_display)
 
+        # Stale L2 baseline snapshot is refused
+        with self.assertRaisesRegex(ValueError, "output-snapshot.json"):
+            adopt_data.adoption_lock(self.previous_v2, self.reviewed, self.receipt,
+                                     baseline_snapshot=make_pin(b'{"changed":true}\n'))
+        no_baseline = copy.deepcopy(self.receipt)
+        no_baseline["verifications"]["l2"].pop("baseline_snapshot")
+        with self.assertRaisesRegex(ValueError, "Invalid input pin"):
+            adopt_data.adoption_lock(self.previous_v2, self.reviewed, no_baseline)
+
         # Replacing fixture pin is refused
         bad_reviewed = {**self.reviewed, "test_fixtures": {**self.fixtures_spec, "sha256": "f" * 64}}
         with self.assertRaisesRegex(ValueError, "independent fixture pin"):
@@ -189,14 +203,17 @@ class AdoptDataTests(unittest.TestCase):
         (self.root / "pipeline").mkdir(parents=True)
         (self.root / "data").mkdir(parents=True)
         (self.root / "web/src/lib").mkdir(parents=True)
+        (self.root / "examples").mkdir(parents=True)
         lock_path = self.root / "pipeline/data.lock.json"
         review_path = self.root / "pipeline/data.lock.v3.json"
         current_path = self.root / "data/CURRENT"
         rel_path = self.root / "web/src/lib/configGameRelevance.json"
+        snapshot_path = self.root / "examples/output-snapshot.json"
         lock_path.write_bytes(encoded(self.previous_v2))
         review_path.write_bytes(v3_lock.encoded(self.reviewed))
         current_path.write_text(f"{self.old_patch}\n", encoding="utf-8")
         rel_path.write_bytes(b'{"rule":"old","excluded":{}}\n')
+        snapshot_path.write_bytes(self.snapshot_raw)
 
         # Simulate partial write failure -> must restore lock_path and current_path
         real_replace = adopt_data.replace_atomically
