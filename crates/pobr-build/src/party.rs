@@ -1,9 +1,9 @@
 //! PoB2 Party transport. Text blocks remain editable and round-trip verbatim.
 use std::collections::BTreeMap;
 
-use pobr_core::calc::session::PartyBuffSpec;
-use pobr_core::calc::{BuffKind, BuffSpec};
-use pobr_core::{ModValue, Modifier};
+use pobr_calc::calc::session::PartyBuffSpec;
+use pobr_calc::calc::{BuffKind, BuffSpec};
+use pobr_calc::{ModValue, Modifier};
 use pobr_data::prelude::*;
 use quick_xml::{Reader, events::Event};
 use serde::{Deserialize, Serialize};
@@ -12,6 +12,7 @@ use crate::{BuildData, BuildError, DataOrchestratorOptions, XmlError};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct Party {
     pub members: Vec<PartyMember>,
     /// The source build's outgoing blocks, never applied to itself.
@@ -20,6 +21,7 @@ pub struct Party {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct PartyMember {
     pub id: String,
     pub name: String,
@@ -196,7 +198,11 @@ pub struct PartyEffects {
     pub lines: Vec<(SourceId, String, bool)>,
 }
 
-pub fn member_effects(member: &PartyMember, index: usize) -> PartyEffects {
+pub fn member_effects(
+    member: &PartyMember,
+    index: usize,
+    skill_type_table: &pobr_data::skill::SkillTypeTable,
+) -> PartyEffects {
     let mut out = PartyEffects {
         buffs: Vec::new(),
         enemy: Vec::new(),
@@ -308,7 +314,8 @@ pub fn member_effects(member: &PartyMember, index: usize) -> PartyEffects {
                 let strength = fields.next().and_then(|v| v.parse::<f64>().ok());
                 let payload = fields.next();
                 if let (Some(strength), Some(payload), Some(template)) = (strength, payload, &spec)
-                    && let Some(modifier) = parse_modifier(payload, &source, &stats)
+                    && let Some(modifier) =
+                        parse_modifier(payload, &source, &stats, skill_type_table)
                 {
                     let mut buff = template.clone();
                     buff.name = name.into();
@@ -325,7 +332,7 @@ pub fn member_effects(member: &PartyMember, index: usize) -> PartyEffects {
                 out.lines.push((source.clone(), line.into(), false));
                 continue;
             }
-            let parsed = parse_modifier(line, &source, &stats);
+            let parsed = parse_modifier(line, &source, &stats, skill_type_table);
             out.lines.push((
                 parsed
                     .as_ref()
@@ -361,9 +368,10 @@ fn parse_modifier(
     line: &str,
     source: &SourceId,
     stats: &BTreeMap<String, f64>,
+    skill_type_table: &pobr_data::skill::SkillTypeTable,
 ) -> Option<Modifier> {
-    use pobr_core::rules::stat_map_engine::translate_tag;
     use pobr_data::catalog::stat_map::StatMapValue;
+    use pobr_rules::rules::stat_map_engine::translate_tag;
     let fields: Vec<_> = line.split('|').collect();
     if fields.len() != 7 {
         return None;
@@ -490,7 +498,9 @@ fn parse_modifier(
             }
             continue;
         }
-        modifier.tags.push(translate_tag(&map).ok()?);
+        modifier
+            .tags
+            .push(translate_tag(&map, skill_type_table).ok()?);
     }
     let id = SourceId::new(SourceKind::Buff, format!("{}.{}", source.id, fields[1]));
     modifier.origin = Some(ModifierSource::new(id).with_raw_text(line));

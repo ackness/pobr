@@ -18,8 +18,8 @@ PoBR 把不同来源的角色方案（BD）转换为同一个 `Build`。各格�
 | 分享链接 | `web/public/build-import.mjs` 的固定站点与路径白名单 | Pages Worker 取回原始码，再交给普通 PoB2 解码器 |
 | WeGame 分享链接 | `www.wegame.com.cn/helper/poe2/#/share/<key>` | Worker 合并五个公开接口，`build_api/wegame.rs` 读取结果 |
 | WeGame 分享 JSON | 对象含 `format` 字段，再校验格式、版本和角色 | 同上 |
-| 游戏 Build Planner v1 `.build` | 没有 `items`，有 `name`，再校验 Planner 结构 | `build_api/planner_file.rs` |
-| 旧国服 `.build` | 有 `items`，且 `passives`、`items`、`skills` 都是数组 | `build_api/decode.rs` |
+| 游戏 Build Planner v1 `.build` | 没有 `items`，有 `name`，再校验 Planner 结构 | `pobr-build/src/planner_file.rs` |
+| 旧国服 `.build` | 有 `items`，且 `passives`、`items`、`skills` 都是数组 | `pobr-build/src/build_file.rs` |
 | PoBR 单阶段存档、全部阶段文件、工作区备份 | 由存档加载器校验版本及 `state`／`workspace` 等结构 | 从文件导入，不交给 `.build` 解码器猜测 |
 
 ### 在 BD 库选择入口

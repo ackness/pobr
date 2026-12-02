@@ -7,7 +7,7 @@ fn calculate(
     skill: &str,
     set: u32,
     extra: &[&str],
-) -> pobr_core::calc::OutputTable {
+) -> pobr_calc::calc::OutputTable {
     let xml = format!(
         r#"<PathOfBuilding2>
 <Build level="90" className="Witch" mainSocketGroup="1"/>
@@ -90,13 +90,13 @@ fn conductive_runes_reports_its_rune_limit() {
     for set in [1, 2] {
         let runes = calculate(&data, "ConductiveRunesPlayer", set, &[]);
         assert_eq!(
-            pobr_core::display_value(&runes, "ActiveHazardLimit"),
+            pobr_build::display_value(&runes, "ActiveHazardLimit"),
             20.0,
             "set {set}"
         );
     }
     let other = calculate(&data, "RollingSlamPlayer", 1, &[]);
-    assert_eq!(pobr_core::display_value(&other, "ActiveHazardLimit"), 0.0);
+    assert_eq!(pobr_build::display_value(&other, "ActiveHazardLimit"), 0.0);
 }
 
 #[test]

@@ -250,8 +250,11 @@ pub struct ModTemplateDef {
 }
 
 /// A single special mod-line template (`SpecialTemplateDef`).
+///
+/// Offline parity metadata (such as `"exporter"` in curated `special_mods.json`)
+/// is intentionally ignored during production deserialization and parsed only
+/// by `tools/pobr-parity`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct SpecialTemplateDef {
     /// Stable id (snake_case; referenced by diffs / reports / oracle
     /// reconciliation. A rename counts as delete+add).
@@ -271,13 +274,7 @@ pub struct SpecialTemplateDef {
     /// key in vendor; see `source_note` for its origin).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vendor_pattern: Option<String>,
-    /// Missing coverage preserves the extracted exporter's semantics.
-    #[serde(
-        default,
-        skip_serializing_if = "crate::source::ExporterCoverage::is_same"
-    )]
-    pub exporter: crate::source::ExporterCoverage,
-    /// Required for absent/different rules: game stat id, text, or link.
+    /// Game stat id, text, or link documenting the rule's provenance.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub game_source: Option<String>,
     /// Template paths (mutually exclusive with `handler_id`; both absent

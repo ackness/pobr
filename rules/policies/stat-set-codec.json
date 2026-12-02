@@ -1,0 +1,62 @@
+{
+  "raw_ownership_exceptions": [
+    {
+      "key": {
+        "set_id": "ExsanguinateDotPlayer",
+        "set_index": 2,
+        "skill": "ExsanguinatePlayer"
+      },
+      "reason": "The pinned legacy export retains ExsanguinateDotPlayer at index 2. It is absent from this owner in both pre-merge runtime bases and from current raw ownership; preserve the record without remapping to ExsanguinatePlayer."
+    },
+    {
+      "key": {
+        "set_id": "SupportMetaCastOnElementalAilmentPlayer",
+        "set_index": 1,
+        "skill": "SupportMetaCastOnElementalAilmentPlayer"
+      },
+      "reason": "The pinned legacy export uses the owner ID as its set ID at index 1, while current raw ownership names SupportMetaCastOnIgnitePlayer. This record is unbound in both pre-merge bases; retain it without substituting the current primary set."
+    },
+    {
+      "key": {
+        "set_id": "SupportHaemocrystalsPlayer",
+        "set_index": 1,
+        "skill": "TriggeredHaemocrystalsPlayer"
+      },
+      "reason": "The pinned legacy export retains SupportHaemocrystalsPlayer at index 1, while current raw ownership names TriggeredHaemocrystalsPlayer. This record is unbound in both pre-merge bases; preserve its original stable identity and index."
+    }
+  ],
+  "schema": "pobr-ordinary-stat-set-codec-policy/v1",
+  "source": {
+    "metadata": {
+      "extracted_files": [
+        "Data/Skills/act_dex.lua",
+        "Export/Skills/act_dex.txt",
+        "Data/Skills/act_int.lua",
+        "Export/Skills/act_int.txt",
+        "Data/Skills/act_str.lua",
+        "Export/Skills/act_str.txt",
+        "Data/Skills/minion.lua",
+        "Export/Skills/minion.txt",
+        "Data/Skills/other.lua",
+        "Export/Skills/other.txt",
+        "Data/Skills/spectre.lua",
+        "Export/Skills/spectre.txt",
+        "Data/Skills/sup_dex.lua",
+        "Export/Skills/sup_dex.txt",
+        "Data/Skills/sup_int.lua",
+        "Export/Skills/sup_int.txt",
+        "Data/Skills/sup_str.lua",
+        "Export/Skills/sup_str.txt"
+      ],
+      "generator": "sync-pob-catalog extract-lua",
+      "regen_command": "cargo run -p sync-pob-catalog -- extract-lua --what stat-set-labels --vendor-root vendor/PathOfBuilding-PoE2/src --files act_dex,act_int,act_str,minion,other,spectre,sup_dex,sup_int,sup_str --out data/0.5.5.4.2/overlay/stat_set_labels.json",
+      "schema": "stat_set_labels/v1",
+      "vendor": "PathOfBuilding-PoE2",
+      "vendor_commit": "bb52d6b368307457eb9c54bb13f1829993d390b1",
+      "vendor_commit_subject": "bb52d6b368307457eb9c54bb13f1829993d390b1"
+    },
+    "path": "data/0.5.5.4.2/overlay/stat_set_labels.json",
+    "snapshot_version": "0.5.5.4.2"
+  },
+  "statement": "Retain all bytes and all 1364 records of this exact legacy 0.5.5.4.2 codec snapshot as a disclosed compatibility input for the pinned target F. The source comparison found 1358 stable bindings in both bases and six unbound in both before prepared skill_overrides/minion merges, with no binding-state change. Raw ownership exceptions below retain original records only. This does not certify prepared runtime selection, all BDs, every newer exporter, target numeric values, source acquisition approval or complete package adoption."
+}

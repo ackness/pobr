@@ -103,7 +103,7 @@ fn duplicate_effect_instances_keep_the_selected_stat_set_mapping() {
         .add_socket_group(SocketGroup::new().with_gem_skill_stat_set("EarthquakePlayer", 20, 2))
         .with_main_socket_group(1);
     let options = DataOrchestratorOptions {
-        base_input: pobr_core::calc::MinimalInput {
+        base_input: pobr_calc::calc::MinimalInput {
             base_hit_min: 100.0,
             base_hit_max: 100.0,
             base_action_rate: 1.0,
@@ -222,7 +222,7 @@ fn complete_effect_ordinals_preserve_provenance_and_skip_support_effects() {
         ("MissingEffectPlayer", 7, 3, None),
     ];
     let effects: Vec<_> =
-        pobr_core::skill_env::group_active_effects(gems.into_iter(), &data).collect();
+        pobr_rules::skill_env::group_active_effects(gems.into_iter(), &data).collect();
     assert_eq!(effects.len(), 3);
     assert_eq!(effects[0].skill_id, "ElementalWeaknessPlayer");
     assert_eq!(effects[0].active_skill_index, 1);

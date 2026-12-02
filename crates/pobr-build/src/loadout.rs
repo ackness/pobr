@@ -25,6 +25,11 @@
 //!   groups on an old-version tree fail to match. Here we only match on the plain
 //!   `title` — behavior is identical when the tree version is always the latest.
 
+use crate::build::Build;
+use crate::build_code::decode_pob_code;
+use crate::error::{BuildCodeError, XmlError};
+use crate::xml_build::{parse_build, parse_build_sets};
+
 /// A reference to one set: its XML document order (1-based, matching the value
 /// semantics of `activeSpec` / `activeItemSet` / `activeSkillSet`) plus its display name.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -215,6 +220,50 @@ impl From<&Loadout> for SetSelection {
     }
 }
 
+/// Failure to read a share code or select a configuration/skill set in it.
+#[derive(Debug, thiserror::Error)]
+pub enum LoadoutDecodeError {
+    #[error("decode build code: {0}")]
+    Code(#[source] BuildCodeError),
+    #[error(transparent)]
+    SetList(XmlError),
+    #[error("config set does not exist")]
+    MissingConfig,
+    #[error("skill set does not exist")]
+    MissingSkill,
+    #[error("parse build xml: {0}")]
+    Xml(#[source] XmlError),
+}
+
+/// Decodes a share code, applies the requested sets, and returns the build and its edited XML.
+pub fn decode_selected_build(
+    code: &str,
+    sel: &SetSelection,
+) -> Result<(Build, String), LoadoutDecodeError> {
+    let raw = decode_pob_code(code.trim()).map_err(LoadoutDecodeError::Code)?;
+    let mut selection = sel.clone();
+    if let Some(id) = sel.config {
+        let sets = parse_build_sets(&raw).map_err(LoadoutDecodeError::SetList)?;
+        if !(sets.configs.iter().any(|set| set.id == id) || sets.configs.is_empty() && id == 1) {
+            return Err(LoadoutDecodeError::MissingConfig);
+        }
+    }
+    if let Some(id) = sel.skill {
+        let sets = parse_build_sets(&raw).map_err(LoadoutDecodeError::SetList)?;
+        if !(sets.skills.iter().any(|set| set.id == id) || sets.skills.is_empty() && id == 1) {
+            return Err(LoadoutDecodeError::MissingSkill);
+        }
+        // A flat legacy Skills section already is its sole set; adding an
+        // active marker without a wrapper would hide those legacy groups.
+        if sets.skills.is_empty() {
+            selection.skill = None;
+        }
+    }
+    let xml = select_sets(&raw, &selection);
+    let build = parse_build(&xml).map_err(LoadoutDecodeError::Xml)?;
+    Ok((build, xml))
+}
+
 /// Rewrites the selected active attributes in the build XML and returns the new XML —
 /// **this is how switching a loadout is implemented**.
 ///
@@ -310,6 +359,25 @@ pub(crate) fn set_tag_attr(xml: &str, elem: &str, attr: &str, n: usize) -> Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn decode_selected_build_selects_stable_skill_and_config_ids() {
+        let xml = r#"<PathOfBuilding2><Build level="1" className="Witch"/>
+<Skills activeSkillSet="2"><SkillSet id="2"/><SkillSet id="7"><Skill><Gem skillId="FireballPlayer"/></Skill></SkillSet></Skills>
+<Config activeConfigSet="3"><ConfigSet id="3"/><ConfigSet id="9"/></Config></PathOfBuilding2>"#;
+        let code = crate::encode_pob_code(xml).unwrap();
+        let (_, selected) = decode_selected_build(
+            &code,
+            &SetSelection {
+                skill: Some(7),
+                config: Some(9),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(active_selection(&selected).skill, Some(7));
+        assert_eq!(active_selection(&selected).config, Some(9));
+    }
 
     fn set(id: usize, title: &str) -> SetRef {
         SetRef {

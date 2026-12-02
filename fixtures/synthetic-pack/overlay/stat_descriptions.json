@@ -1,0 +1,11 @@
+{
+  "scopes": {
+    "stat_descriptions": {
+      "single": {
+        "synthetic_life": [
+          "+1 to maximum Life"
+        ]
+      }
+    }
+  }
+}

@@ -2,8 +2,8 @@
 //! indices only select a runtime set; they never identify a native position.
 
 use super::BuildData;
-use pobr_core::skill_env::QualityApplicabilityIssue;
 use pobr_data::catalog::SkillDamageStat;
+use pobr_rules::skill_env::QualityApplicabilityIssue;
 
 impl BuildData {
     fn quality_scope(&self, effect_id: &str, alt: bool) -> Result<Option<&[u32]>, String> {

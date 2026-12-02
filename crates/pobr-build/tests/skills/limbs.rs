@@ -7,8 +7,8 @@ use pobr_build::{
     Build, BuildData, CharacterIdentity, DataOrchestratorOptions, SocketGroup,
     calculate_with_data_session,
 };
-use pobr_core::calc::CompletedCalculationSession;
 use pobr_data::item::{EquipmentSlot, Item, ItemBaseId, ItemRarity, LimbSlot, RolledDefence};
+use pobr_rules::session::CompletedCalculationSession;
 
 use crate::test_data as data;
 

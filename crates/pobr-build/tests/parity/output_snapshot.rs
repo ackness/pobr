@@ -1,12 +1,16 @@
 //! L2: native PoBR outputs, independent of PoB2 references. See the maintainer guide.
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use pobr_build::{BuildData, DataOrchestratorOptions, calculate_with_data, parse_build_from_code};
-use pobr_core::extract_display_values;
+use pobr_build::extract_display_values;
+use pobr_build::{
+    Build, BuildData, DataOrchestratorOptions, calculate_with_data, parse_build_from_code,
+};
 use pobr_gamedata::GameData;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 // Stable display IDs; values use the same units as Calcs (including percent chances).
 const STATS: &[&str] = &[
@@ -85,6 +89,45 @@ struct Change {
     reason: String,
 }
 
+#[derive(Clone, Debug, Default)]
+struct BuildRefs {
+    skill_ids: BTreeSet<String>,
+    passive_ids: BTreeSet<String>,
+    base_items: BTreeSet<String>,
+    minion_ids: BTreeSet<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct FactChange {
+    domain: String,
+    stable_id: String,
+    match_keys: BTreeSet<String>,
+    changed_fields: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+struct RootCauseGroup {
+    domain: String,
+    stable_id: String,
+    changed_fields: Vec<String>,
+    builds: Vec<String>,
+    stats: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+struct UnattributedChange {
+    build: String,
+    stat: String,
+    before: Option<String>,
+    after: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+struct RootCauseSummary {
+    groups: Vec<RootCauseGroup>,
+    unattributed: Vec<UnattributedChange>,
+}
+
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
@@ -94,6 +137,12 @@ fn snapshot_path() -> PathBuf {
         || root().join("examples/output-snapshot.json"),
         PathBuf::from,
     )
+}
+
+fn baseline_data_dir() -> Option<PathBuf> {
+    std::env::var_os("POBR_SNAPSHOT_BASELINE_DATA")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
 }
 
 fn read_snapshot(path: &Path) -> Snapshot {
@@ -130,17 +179,6 @@ fn lock_identity() -> String {
         .to_owned()
 }
 
-fn require_lock(snapshot: &Snapshot, identity: &str) -> Result<(), String> {
-    if snapshot.runtime_identity == identity {
-        Ok(())
-    } else {
-        Err(format!(
-            "L2 snapshot lock {} differs from current lock {identity}; re-record under this lock with `mise run snapshot:record` after attributing `mise run snapshot:report` changes",
-            snapshot.runtime_identity
-        ))
-    }
-}
-
 fn number(value: f64) -> String {
     if value.is_nan() {
         "NaN".into()
@@ -158,16 +196,444 @@ fn number(value: f64) -> String {
     }
 }
 
-fn capture(identity: String) -> Snapshot {
+fn verify_loaded_identity(game: &GameData, expected: &str) -> Result<(), String> {
+    let actual = game
+        .identity()
+        .map_err(|e| format!("loaded data identity: {e}"))?
+        .sha256
+        .as_str();
+    if actual != expected {
+        return Err(format!(
+            "prepared data does not match the lock ({actual} != {expected}); run `mise run data:prepare` and clear data overrides/patches"
+        ));
+    }
+    Ok(())
+}
+
+fn collect_build_refs(
+    build: &Build,
+    data: &BuildData,
+    passive_slugs: &BTreeMap<u32, String>,
+) -> BuildRefs {
+    let mut refs = BuildRefs::default();
+    for group in build.socket_groups.iter().filter(|group| group.enabled) {
+        if let Some(active) = &group.active_skill_id
+            && !active.is_empty()
+        {
+            refs.skill_ids.insert(active.clone());
+            for minion in data.effect_minion_list(active) {
+                refs.minion_ids.insert(minion.clone());
+            }
+        }
+        for gem in group.gem_skills.iter().filter(|gem| gem.enabled) {
+            if !gem.skill_id.is_empty() {
+                refs.skill_ids.insert(gem.skill_id.clone());
+                for minion in data.effect_minion_list(&gem.skill_id) {
+                    refs.minion_ids.insert(minion.clone());
+                }
+            }
+            if let Some(minion) = &gem.minion
+                && !minion.is_empty()
+            {
+                refs.minion_ids.insert(minion.clone());
+            }
+        }
+    }
+    for node in build
+        .tree
+        .allocated_nodes
+        .iter()
+        .chain(build.other_weapon_set_nodes.iter().flatten())
+    {
+        if let Some(slug) = passive_slugs.get(&node.0) {
+            refs.passive_ids.insert(slug.clone());
+        }
+        refs.passive_ids.insert(node.0.to_string());
+    }
+    for item in build
+        .items
+        .values()
+        .chain(build.other_weapons.values())
+        .chain(build.limbs.values())
+        .chain(build.utility_slots.iter().map(|(_, item)| item))
+        .chain(build.jewels.iter().map(|(_, item)| item))
+    {
+        let base = item.base.to_string();
+        if !base.is_empty() {
+            refs.base_items.insert(base);
+        }
+    }
+    refs
+}
+
+fn read_json_optional(path: &Path) -> Option<Value> {
+    let bytes = std::fs::read(path).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+fn object_changed_fields(old: &Value, new: &Value, fields: &[&str]) -> Vec<String> {
+    let (Some(old_obj), Some(new_obj)) = (old.as_object(), new.as_object()) else {
+        return if old != new {
+            vec!["value".into()]
+        } else {
+            Vec::new()
+        };
+    };
+    fields
+        .iter()
+        .filter(|&&field| old_obj.get(field) != new_obj.get(field))
+        .map(|&field| field.to_owned())
+        .collect()
+}
+
+fn level_rows_changed_fields(old: &Value, new: &Value) -> Vec<String> {
+    let (Some(old_rows), Some(new_rows)) = (old.as_array(), new.as_array()) else {
+        return vec!["levels".into()];
+    };
+    let mut fields = BTreeSet::new();
+    if old_rows.len() != new_rows.len() {
+        fields.insert("level_count".to_owned());
+    }
+    for (old_row, new_row) in old_rows.iter().zip(new_rows.iter()) {
+        if old_row == new_row {
+            continue;
+        }
+        if let (Some(o), Some(n)) = (old_row.as_object(), new_row.as_object()) {
+            for key in o.keys().chain(n.keys()) {
+                if o.get(key) != n.get(key) {
+                    fields.insert(key.clone());
+                }
+            }
+        } else {
+            fields.insert("levels".to_owned());
+        }
+    }
+    if fields.is_empty() {
+        fields.insert("levels".to_owned());
+    }
+    fields.into_iter().collect()
+}
+
+fn diff_indexed_records(
+    domain: &str,
+    old_map: &BTreeMap<String, &Value>,
+    new_map: &BTreeMap<String, &Value>,
+    compare_fields: &[&str],
+    extra_keys: impl Fn(&Value) -> Vec<String>,
+    out: &mut Vec<FactChange>,
+) {
+    let all_ids: BTreeSet<&String> = old_map.keys().chain(new_map.keys()).collect();
+    for id in all_ids {
+        match (old_map.get(id), new_map.get(id)) {
+            (Some(old_val), Some(new_val)) => {
+                let changed_fields = object_changed_fields(old_val, new_val, compare_fields);
+                if !changed_fields.is_empty() {
+                    let mut match_keys = BTreeSet::from([id.clone()]);
+                    match_keys.extend(extra_keys(old_val));
+                    match_keys.extend(extra_keys(new_val));
+                    out.push(FactChange {
+                        domain: domain.to_owned(),
+                        stable_id: id.clone(),
+                        match_keys,
+                        changed_fields,
+                    });
+                }
+            }
+            (None, Some(val)) => {
+                let mut match_keys = BTreeSet::from([id.clone()]);
+                match_keys.extend(extra_keys(val));
+                out.push(FactChange {
+                    domain: domain.to_owned(),
+                    stable_id: id.clone(),
+                    match_keys,
+                    changed_fields: vec!["added".into()],
+                });
+            }
+            (Some(val), None) => {
+                let mut match_keys = BTreeSet::from([id.clone()]);
+                match_keys.extend(extra_keys(val));
+                out.push(FactChange {
+                    domain: domain.to_owned(),
+                    stable_id: id.clone(),
+                    match_keys,
+                    changed_fields: vec!["removed".into()],
+                });
+            }
+            (None, None) => {}
+        }
+    }
+}
+
+fn index_array<'a>(value: &'a Value, key_field: &str) -> BTreeMap<String, &'a Value> {
+    let mut map = BTreeMap::new();
+    if let Some(items) = value.as_array() {
+        for item in items {
+            if let Some(id) = item.get(key_field).and_then(Value::as_str) {
+                map.insert(id.to_owned(), item);
+            }
+        }
+    }
+    map
+}
+
+fn diff_fact_domains(old_dir: &Path, new_dir: &Path) -> Vec<FactChange> {
+    let mut out = Vec::new();
+
+    if let (Some(old), Some(new)) = (
+        read_json_optional(&old_dir.join("base/granted_effect_levels.json")),
+        read_json_optional(&new_dir.join("base/granted_effect_levels.json")),
+    ) && let (Some(old_obj), Some(new_obj)) = (old.as_object(), new.as_object())
+    {
+        let keys: BTreeSet<&String> = old_obj
+            .keys()
+            .chain(new_obj.keys())
+            .filter(|k| k.as_str() != "_meta")
+            .collect();
+        for key in keys {
+            match (old_obj.get(key), new_obj.get(key)) {
+                (Some(o), Some(n)) if o != n => out.push(FactChange {
+                    domain: "skill_levels".into(),
+                    stable_id: key.clone(),
+                    match_keys: BTreeSet::from([key.clone()]),
+                    changed_fields: level_rows_changed_fields(o, n),
+                }),
+                (None, Some(_)) => out.push(FactChange {
+                    domain: "skill_levels".into(),
+                    stable_id: key.clone(),
+                    match_keys: BTreeSet::from([key.clone()]),
+                    changed_fields: vec!["added".into()],
+                }),
+                (Some(_), None) => out.push(FactChange {
+                    domain: "skill_levels".into(),
+                    stable_id: key.clone(),
+                    match_keys: BTreeSet::from([key.clone()]),
+                    changed_fields: vec!["removed".into()],
+                }),
+                _ => {}
+            }
+        }
+    }
+
+    if let (Some(old), Some(new)) = (
+        read_json_optional(&old_dir.join("base/granted_effect_stat_sets.json")),
+        read_json_optional(&new_dir.join("base/granted_effect_stat_sets.json")),
+    ) {
+        diff_indexed_records(
+            "skill_stat_sets",
+            &index_array(&old, "effect_id"),
+            &index_array(&new, "effect_id"),
+            &["sets"],
+            |_| Vec::new(),
+            &mut out,
+        );
+    }
+
+    if let (Some(old), Some(new)) = (
+        read_json_optional(&old_dir.join("base/passive_tree.json")),
+        read_json_optional(&new_dir.join("base/passive_tree.json")),
+    ) {
+        diff_indexed_records(
+            "passive_tree",
+            &index_array(&old, "id"),
+            &index_array(&new, "id"),
+            &["name", "kind", "stats", "native_stats", "variants"],
+            |node| {
+                node.get("skill")
+                    .and_then(Value::as_u64)
+                    .map(|skill| vec![skill.to_string()])
+                    .unwrap_or_default()
+            },
+            &mut out,
+        );
+    }
+
+    if let (Some(old), Some(new)) = (
+        read_json_optional(&old_dir.join("base/base_items.json")),
+        read_json_optional(&new_dir.join("base/base_items.json")),
+    ) {
+        diff_indexed_records(
+            "base_items",
+            &index_array(&old, "id"),
+            &index_array(&new, "id"),
+            &[
+                "name",
+                "item_class",
+                "tags",
+                "implicits",
+                "weapon",
+                "armour",
+                "spirit",
+            ],
+            |item| {
+                item.get("name")
+                    .and_then(Value::as_str)
+                    .map(|name| vec![name.to_owned()])
+                    .unwrap_or_default()
+            },
+            &mut out,
+        );
+    }
+
+    for (domain, rel) in [
+        ("minions", "overlay/minions.json"),
+        ("spectres", "overlay/spectres.json"),
+    ] {
+        if let (Some(old), Some(new)) = (
+            read_json_optional(&old_dir.join(rel)),
+            read_json_optional(&new_dir.join(rel)),
+        ) && let (Some(old_list), Some(new_list)) = (old.get("minions"), new.get("minions"))
+        {
+            diff_indexed_records(
+                domain,
+                &index_array(old_list, "id"),
+                &index_array(new_list, "id"),
+                &[
+                    "life",
+                    "damage",
+                    "armour",
+                    "evasion",
+                    "energy_shield",
+                    "attack_time",
+                    "skill_list",
+                    "mod_list",
+                ],
+                |_| Vec::new(),
+                &mut out,
+            );
+        }
+    }
+
+    out
+}
+
+fn fact_matches_build(fact: &FactChange, refs: &BuildRefs) -> bool {
+    let target = match fact.domain.as_str() {
+        "skill_levels" | "skill_stat_sets" => &refs.skill_ids,
+        "passive_tree" => &refs.passive_ids,
+        "base_items" => &refs.base_items,
+        "minions" | "spectres" => &refs.minion_ids,
+        _ => return false,
+    };
+    fact.match_keys.iter().any(|key| target.contains(key))
+}
+
+fn group_root_causes(
+    changes: &[Change],
+    build_refs: &BTreeMap<String, BuildRefs>,
+    fact_changes: &[FactChange],
+) -> RootCauseSummary {
+    let mut grouped: BTreeMap<(String, String, Vec<String>), (BTreeSet<String>, BTreeSet<String>)> =
+        BTreeMap::new();
+    let mut unattributed = Vec::new();
+
+    for row in changes {
+        let matched: Vec<&FactChange> = build_refs
+            .get(&row.build)
+            .map(|refs| {
+                fact_changes
+                    .iter()
+                    .filter(|fact| fact_matches_build(fact, refs))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if matched.is_empty() {
+            unattributed.push(UnattributedChange {
+                build: row.build.clone(),
+                stat: row.stats[0].clone(),
+                before: row.before.clone(),
+                after: row.after.clone(),
+            });
+            continue;
+        }
+        for fact in matched {
+            let entry = grouped
+                .entry((
+                    fact.domain.clone(),
+                    fact.stable_id.clone(),
+                    fact.changed_fields.clone(),
+                ))
+                .or_default();
+            entry.0.insert(row.build.clone());
+            entry.1.insert(row.stats[0].clone());
+        }
+    }
+
+    let mut groups: Vec<RootCauseGroup> = grouped
+        .into_iter()
+        .map(
+            |((domain, stable_id, changed_fields), (builds, stats))| RootCauseGroup {
+                domain,
+                stable_id,
+                changed_fields,
+                builds: builds.into_iter().collect(),
+                stats: stats.into_iter().collect(),
+            },
+        )
+        .collect();
+    groups.sort_by(|a, b| {
+        (Reverse(a.builds.len()), &a.domain, &a.stable_id).cmp(&(
+            Reverse(b.builds.len()),
+            &b.domain,
+            &b.stable_id,
+        ))
+    });
+
+    RootCauseSummary {
+        groups,
+        unattributed,
+    }
+}
+
+fn format_root_causes(summary: &RootCauseSummary) -> String {
+    if summary.groups.is_empty() && summary.unattributed.is_empty() {
+        return String::new();
+    }
+    let mut text = String::from("\nGrouped fact-diff root-cause candidates:\n");
+    for group in &summary.groups {
+        let fields = if group.changed_fields.is_empty() {
+            "(value)".to_owned()
+        } else {
+            group.changed_fields.join(", ")
+        };
+        text.push_str(&format!(
+            "- `{}` `{}` (changed: {}) → {} build(s) [{}]; stats: [{}]\n",
+            group.domain,
+            group.stable_id,
+            fields,
+            group.builds.len(),
+            group.builds.join(", "),
+            group.stats.join(", "),
+        ));
+    }
+    if !summary.unattributed.is_empty() {
+        text.push_str(&format!(
+            "- Unattributed ({} row(s), insufficient fact evidence; review manually):\n",
+            summary.unattributed.len()
+        ));
+        for row in &summary.unattributed {
+            text.push_str(&format!(
+                "  - {} / {}: {} → {}\n",
+                row.build,
+                row.stat,
+                row.before.as_deref().unwrap_or("(absent)"),
+                row.after.as_deref().unwrap_or("(absent)"),
+            ));
+        }
+    }
+    text
+}
+
+fn capture_with_refs(identity: String) -> (Snapshot, BTreeMap<String, BuildRefs>) {
     let game = GameData::new(pobr_gamedata::current_data_dir());
-    assert_eq!(
-        game.identity().expect("loaded data identity").sha256,
-        identity,
-        "prepared data does not match the lock; run `mise run data:prepare` and clear data overrides/patches"
-    );
+    verify_loaded_identity(&game, &identity).unwrap_or_else(|error| panic!("{error}"));
     let data = BuildData::load(&game).expect("load BuildData");
+    let passive_slugs: BTreeMap<u32, String> = game
+        .passive_nodes()
+        .map(|nodes| nodes.into_iter().map(|n| (n.skill, n.id)).collect())
+        .unwrap_or_default();
     let options = DataOrchestratorOptions::against_reference_enemy();
     let mut builds = BTreeMap::new();
+    let mut build_refs = BTreeMap::new();
     for corpus in CORPORA {
         let mut dirs: Vec<_> = std::fs::read_dir(root().join(corpus))
             .unwrap_or_else(|e| panic!("read {corpus}: {e}"))
@@ -200,7 +666,7 @@ fn capture(identity: String) -> Snapshot {
                     )
                 })
                 .collect();
-            let minion = pobr_build::reference_check::main_skill_minion(&build, &data, &output);
+            let minion = pobr_build::main_skill_minion(&build, &data, &output);
             stats.insert(
                 "MinionTotalDPS".into(),
                 number(minion.map_or_default(|m| m.dps)),
@@ -208,6 +674,10 @@ fn capture(identity: String) -> Snapshot {
             stats.insert(
                 "MinionLife".into(),
                 number(minion.map_or_default(|m| m.life)),
+            );
+            build_refs.insert(
+                name.clone(),
+                collect_build_refs(&build, &data, &passive_slugs),
             );
             builds.insert(name, stats);
         }
@@ -225,12 +695,15 @@ fn capture(identity: String) -> Snapshot {
         .expect("workspace version")
         .trim_matches('"')
         .to_owned();
-    Snapshot {
-        schema: SCHEMA.into(),
-        runtime_identity: identity,
-        engine_version,
-        builds,
-    }
+    (
+        Snapshot {
+            schema: SCHEMA.into(),
+            runtime_identity: identity,
+            engine_version,
+            builds,
+        },
+        build_refs,
+    )
 }
 
 fn changes(before: &Snapshot, after: &Snapshot) -> Vec<Change> {
@@ -289,88 +762,41 @@ fn table(changes: &[Change]) -> String {
     text
 }
 
-#[test]
-fn output_snapshot_matches() {
-    let expected = read_snapshot(&snapshot_path());
-    let identity = lock_identity();
-    require_lock(&expected, &identity).unwrap_or_else(|e| panic!("{e}"));
-    let actual = capture(identity);
-    let changed = changes(&expected, &actual);
-    assert!(
-        changed.is_empty(),
-        "{}\nReview intentional changes, then run `mise run snapshot:record`.",
-        table(&changed)
-    );
+/// The stored runtime identity records provenance, not output equality.
+/// `capture_with_refs` still proves the loaded data matches the active lock before calculating.
+fn require_unchanged(
+    expected: &Snapshot,
+    actual: &Snapshot,
+    root_causes: Option<&RootCauseSummary>,
+) -> Result<(), String> {
+    let changed = changes(expected, actual);
+    if changed.is_empty() {
+        return Ok(());
+    }
+    let grouped = root_causes.map(format_root_causes).unwrap_or_default();
+    Err(format!(
+        "L2 lock: {} → {}\n{}{grouped}\nReview intentional changes, then run `mise run snapshot:record`.",
+        expected.runtime_identity,
+        actual.runtime_identity,
+        table(&changed),
+    ))
 }
 
 #[test]
-#[ignore = "use mise run snapshot:record or snapshot:report"]
-fn snapshot_update() {
-    let path = snapshot_path();
-    let mode = std::env::var("POBR_SNAPSHOT_MODE").expect("snapshot command mode");
-    std::assert_matches!(mode.as_str(), "record" | "report");
-    let migration_snapshot = std::env::var_os("POBR_MIGRATION_SNAPSHOT").map(PathBuf::from);
-    assert!(
-        migration_snapshot.is_none() || mode == "report",
-        "POBR_MIGRATION_SNAPSHOT is only allowed in report mode"
-    );
-    if let Some(candidate) = &migration_snapshot {
-        assert!(
-            !candidate.exists(),
-            "POBR_MIGRATION_SNAPSHOT must be a fresh file"
-        );
-    }
-    let before = if path.exists() {
-        Some(read_snapshot(&path))
-    } else {
+fn output_snapshot_matches() {
+    let expected = read_snapshot(&snapshot_path());
+    let (actual, build_refs) = capture_with_refs(lock_identity());
+    let changed = changes(&expected, &actual);
+    let summary = if changed.is_empty() {
         None
+    } else {
+        let facts = baseline_data_dir()
+            .map(|old| diff_fact_domains(&old, &pobr_gamedata::current_data_dir()))
+            .unwrap_or_default();
+        Some(group_root_causes(&changed, &build_refs, &facts))
     };
-    assert!(
-        before.is_some() || mode == "record",
-        "missing snapshot; record the old lock before bumping"
-    );
-    let after = capture(lock_identity());
-    let empty = Snapshot {
-        builds: BTreeMap::new(),
-        ..after.clone()
-    };
-    let before = before.as_ref().unwrap_or(&empty);
-    let changed = changes(before, &after);
-    eprintln!(
-        "L2 lock: {} → {}\nEngine: {} → {}\n{}",
-        before.runtime_identity,
-        after.runtime_identity,
-        before.engine_version,
-        after.engine_version,
-        table(&changed)
-    );
-    eprintln!(
-        "Attribution: game changed / new content unsupported / unexplained; add evidence or an issue in reason."
-    );
-    if let Some(path) = std::env::var_os("POBR_SNAPSHOT_REPORT") {
-        let report = serde_json::json!({
-            "schema": "pobr-output-diff/v1",
-            "before": {"runtime_identity": before.runtime_identity, "engine_version": before.engine_version},
-            "after": {"runtime_identity": after.runtime_identity, "engine_version": after.engine_version},
-            "differences": changed,
-        });
-        std::fs::write(path, serde_json::to_string_pretty(&report).unwrap() + "\n")
-            .expect("write diff report");
-    }
-    if let Some(candidate) = migration_snapshot {
-        write_migration_snapshot(&mode, &candidate, &after).unwrap_or_else(|error| {
-            panic!("write migration snapshot {}: {error}", candidate.display())
-        });
-    }
-    if mode == "record" {
-        std::fs::write(&path, serde_json::to_string_pretty(&after).unwrap() + "\n")
-            .expect("write snapshot");
-        eprintln!(
-            "Recorded {} builds in {}",
-            after.builds.len(),
-            path.display()
-        );
-    }
+    require_unchanged(&expected, &actual, summary.as_ref())
+        .unwrap_or_else(|error| panic!("{error}"));
 }
 
 #[test]
@@ -416,7 +842,7 @@ fn migration_snapshot_export_preserves_existing_files_and_requires_report_mode()
 }
 
 #[test]
-fn comparison_reports_changed_added_and_removed_stats_and_rejects_other_locks() {
+fn comparison_reports_changed_added_and_removed_stats_across_locks() {
     let before = Snapshot {
         schema: SCHEMA.into(),
         runtime_identity: "old".into(),
@@ -445,11 +871,14 @@ fn comparison_reports_changed_added_and_removed_stats_and_rejects_other_locks() 
     assert!(table(&changed).contains("50.000000 → (absent)"));
     assert!(table(&changed).contains("(absent) → 1.000000"));
     assert!(
-        require_lock(&before, "new")
+        require_unchanged(&before, &after, None)
             .unwrap_err()
-            .contains("re-record under this lock")
+            .contains("3 stats")
     );
-    assert!(require_lock(&before, "old").is_ok());
+
+    let mut same_outputs = before.clone();
+    same_outputs.runtime_identity = "new".into();
+    assert!(require_unchanged(&before, &same_outputs, None).is_ok());
     assert_eq!(number(-0.0000001), "0.000000");
     assert_eq!(number(1.1234567), "1.123457");
     assert_eq!(number(f64::INFINITY), "Infinity");
@@ -470,4 +899,184 @@ fn comparison_reports_changed_added_and_removed_stats_and_rejects_other_locks() 
     let huge_dps = 1_000_000_000_000.0;
     assert_ne!(number(huge_dps), number(huge_dps + 0.001));
     assert_ne!(number(f64::INFINITY), number(f64::NEG_INFINITY));
+}
+
+#[test]
+fn loaded_identity_mismatch_is_rejected_before_calculation() {
+    let game = GameData::new(pobr_gamedata::current_data_dir());
+    let actual = game
+        .identity()
+        .expect("prepared data identity")
+        .sha256
+        .clone();
+    assert!(verify_loaded_identity(&game, &actual).is_ok());
+    let wrong = "0".repeat(64);
+    let err = verify_loaded_identity(&game, &wrong).unwrap_err();
+    assert!(
+        err.contains("prepared data does not match the lock"),
+        "{err}"
+    );
+    assert!(err.contains(&wrong), "{err}");
+}
+
+#[test]
+fn root_cause_grouping_links_fact_changes_and_preserves_unattributed_rows() {
+    let dir =
+        std::env::temp_dir().join(format!("pobr-l2-fact-diff-grouping-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let old_dir = dir.join("old");
+    let new_dir = dir.join("new");
+    std::fs::create_dir_all(old_dir.join("base")).unwrap();
+    std::fs::create_dir_all(new_dir.join("base")).unwrap();
+
+    std::fs::write(
+        old_dir.join("base/granted_effect_levels.json"),
+        serde_json::to_vec(&serde_json::json!({
+            "SparkPlayer": [{"level": 20, "crit_chance": 7.0}],
+            "ArcPlayer": [{"level": 20, "crit_chance": 9.0}]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    std::fs::write(
+        new_dir.join("base/granted_effect_levels.json"),
+        serde_json::to_vec(&serde_json::json!({
+            "SparkPlayer": [{"level": 20, "crit_chance": 8.0}],
+            "ArcPlayer": [{"level": 20, "crit_chance": 9.0}]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    std::fs::write(
+        old_dir.join("base/passive_tree.json"),
+        serde_json::to_vec(&serde_json::json!([
+            {"skill": 101, "id": "notable_alpha", "name": "Alpha", "kind": "notable", "stats": ["+10 to maximum Life"]}
+        ]))
+        .unwrap(),
+    )
+    .unwrap();
+    std::fs::write(
+        new_dir.join("base/passive_tree.json"),
+        serde_json::to_vec(&serde_json::json!([
+            {"skill": 101, "id": "notable_alpha", "name": "Alpha", "kind": "notable", "stats": ["+20 to maximum Life"]}
+        ]))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let fact_changes = diff_fact_domains(&old_dir, &new_dir);
+    assert_eq!(fact_changes.len(), 2);
+
+    let before = Snapshot {
+        schema: SCHEMA.into(),
+        runtime_identity: "old-lock".into(),
+        engine_version: "test".into(),
+        builds: BTreeMap::from([
+            (
+                "spark-a".into(),
+                BTreeMap::from([("TotalDPS".into(), number(100.0))]),
+            ),
+            (
+                "spark-b".into(),
+                BTreeMap::from([("TotalDPS".into(), number(200.0))]),
+            ),
+            (
+                "life-c".into(),
+                BTreeMap::from([("Life".into(), number(1000.0))]),
+            ),
+            (
+                "mystery-d".into(),
+                BTreeMap::from([("Armour".into(), number(500.0))]),
+            ),
+        ]),
+    };
+    let after = Snapshot {
+        schema: SCHEMA.into(),
+        runtime_identity: "new-lock".into(),
+        engine_version: "test".into(),
+        builds: BTreeMap::from([
+            (
+                "spark-a".into(),
+                BTreeMap::from([("TotalDPS".into(), number(110.0))]),
+            ),
+            (
+                "spark-b".into(),
+                BTreeMap::from([("TotalDPS".into(), number(220.0))]),
+            ),
+            (
+                "life-c".into(),
+                BTreeMap::from([("Life".into(), number(1010.0))]),
+            ),
+            (
+                "mystery-d".into(),
+                BTreeMap::from([("Armour".into(), number(520.0))]),
+            ),
+        ]),
+    };
+
+    let build_refs = BTreeMap::from([
+        (
+            "spark-a".into(),
+            BuildRefs {
+                skill_ids: BTreeSet::from(["SparkPlayer".into()]),
+                ..Default::default()
+            },
+        ),
+        (
+            "spark-b".into(),
+            BuildRefs {
+                skill_ids: BTreeSet::from(["SparkPlayer".into()]),
+                ..Default::default()
+            },
+        ),
+        (
+            "life-c".into(),
+            BuildRefs {
+                passive_ids: BTreeSet::from(["notable_alpha".into()]),
+                ..Default::default()
+            },
+        ),
+        (
+            "mystery-d".into(),
+            BuildRefs {
+                skill_ids: BTreeSet::from(["ArcPlayer".into()]),
+                ..Default::default()
+            },
+        ),
+    ]);
+
+    let changed = changes(&before, &after);
+    let summary = group_root_causes(&changed, &build_refs, &fact_changes);
+    assert_eq!(summary.groups.len(), 2);
+    assert_eq!(summary.groups[0].domain, "skill_levels");
+    assert_eq!(summary.groups[0].stable_id, "SparkPlayer");
+    assert_eq!(summary.groups[0].changed_fields, vec!["crit_chance"]);
+    assert_eq!(summary.groups[0].builds, vec!["spark-a", "spark-b"]);
+    assert_eq!(summary.groups[1].domain, "passive_tree");
+    assert_eq!(summary.groups[1].stable_id, "notable_alpha");
+    assert_eq!(summary.groups[1].changed_fields, vec!["stats"]);
+    assert_eq!(summary.groups[1].builds, vec!["life-c"]);
+    assert_eq!(summary.unattributed.len(), 1);
+    assert_eq!(summary.unattributed[0].build, "mystery-d");
+    assert_eq!(summary.unattributed[0].stat, "Armour");
+
+    let err = require_unchanged(&before, &after, Some(&summary)).unwrap_err();
+    assert!(
+        err.contains("`skill_levels` `SparkPlayer` (changed: crit_chance)"),
+        "{err}"
+    );
+    assert!(
+        err.contains("`passive_tree` `notable_alpha` (changed: stats)"),
+        "{err}"
+    );
+    assert!(err.contains("Unattributed (1 row(s)"), "{err}");
+    assert!(err.contains("mystery-d / Armour"), "{err}");
+
+    // Without fact-diff evidence, every changed row remains unattributed rather than guessed.
+    let no_facts = group_root_causes(&changed, &build_refs, &[]);
+    assert!(no_facts.groups.is_empty());
+    assert_eq!(no_facts.unattributed.len(), 4);
+
+    let _ = std::fs::remove_dir_all(&dir);
 }

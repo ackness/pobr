@@ -6,6 +6,7 @@
 //! increased Cast Speed", "25% increased Totem Damage". The same lines say
 //! nothing of a spell the character casts.
 
+use pobr_build::SessionDetailExt;
 #[path = "dark_effigy.rs"]
 mod dark_effigy;
 
@@ -334,7 +335,7 @@ fn totem_details_reconstruct_their_values() {
         let total = session
             .derived_detail(&format!("Totem{element}ResistTotal"))
             .expect("total detail");
-        let input = |detail: &pobr_core::calc::session::detail::DerivedDetail, id: &str| {
+        let input = |detail: &pobr_build::display::detail::DerivedDetail, id: &str| {
             detail.inputs.iter().find(|(name, _)| name == id).unwrap().1
         };
         let rebuilt = (input(&total, "TotemResistanceFlat")

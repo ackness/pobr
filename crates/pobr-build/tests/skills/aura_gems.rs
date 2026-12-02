@@ -56,7 +56,6 @@ fn cold_resistance(data: &BuildData, build: &Build) -> f64 {
 #[test]
 fn planted_war_banner_native_speed_reaches_attacks_once_with_its_source() {
     use pobr_build::calculate_with_data_session;
-    use pobr_data::source::ExporterCoverage;
 
     const STAT: &str = "base_skill_buff_banner_attack_speed_+%_to_apply";
     let data = crate::test_data();
@@ -89,20 +88,15 @@ Wooden Club
         ],
         ..Default::default()
     };
-    let calc = |build: &Build, reference: bool| {
-        let opts = if reference {
-            options.clone().on_reference_basis()
-        } else {
-            options.clone()
-        };
-        let session = calculate_with_data_session(build, data, &opts).unwrap();
+    let calc = |build: &Build| {
+        let session = calculate_with_data_session(build, data, &options).unwrap();
         assert!(session.unsupported_modifier_texts().is_empty());
         session
     };
     for main in ["Melee1HMacePlayer", "FireballPlayer"] {
         let build = make(main, true, true);
-        let game = calc(&build, false);
-        let reference = calc(&build, true);
+        let game = calc(&build);
+        let unplanted = calc(&make(main, true, false));
         // 25 * 1.39 AuraEffect * 2.21 Magnitude = 76.7975 -> 76.
         assert_eq!(game.stat_totals("AttackSpeed").1, 76.0);
         assert_eq!(game.minion_stat_totals(0, "AttackSpeed").1, 76.0);
@@ -111,7 +105,7 @@ Wooden Club
             2.2
         );
         assert_eq!(
-            reference
+            unplanted
                 .minion_stat_formula(0, "ActionRate")
                 .unwrap()
                 .value,
@@ -119,10 +113,10 @@ Wooden Club
         );
         if main == "Melee1HMacePlayer" {
             assert!(
-                (game.output().action_rate / reference.output().action_rate - 1.76).abs() < 1e-9
+                (game.output().action_rate / unplanted.output().action_rate - 1.76).abs() < 1e-9
             );
         } else {
-            assert_eq!(game.output().action_rate, reference.output().action_rate);
+            assert_eq!(game.output().action_rate, unplanted.output().action_rate);
             assert_eq!(game.stat_totals("CastSpeed").1, 0.0);
         }
         let player = game.mods_named("AttackSpeed");
@@ -130,30 +124,16 @@ Wooden Club
         let origin = player[0].origin.as_ref().unwrap();
         assert_eq!(origin.source_id.id, format!("buff.WarBannerPlayer.{STAT}"));
         assert!(origin.raw_text.as_ref().unwrap().contains(STAT));
-        let rule = player[0].exporter_rule.as_ref().unwrap();
-        assert_eq!(rule.id, STAT);
-        assert_eq!(rule.game_source, STAT);
-        assert_eq!(rule.exporter, ExporterCoverage::Absent);
         let minion = game.minion_stat_mods(0, "AttackSpeed");
         assert_eq!(minion.len(), 1);
         assert!(minion[0].active);
         assert_eq!(minion[0].value, Some(76.0));
         assert_eq!(minion[0].modifier.origin.as_ref(), Some(origin));
-        assert_eq!(minion[0].modifier.exporter_rule, player[0].exporter_rule);
-        // Only the missing speed stat is omitted on the reference basis.
-        assert!(reference.mods_named("AttackSpeed").is_empty());
-        assert_eq!(reference.minion_stat_totals(0, "AttackSpeed").1, 0.0);
-        for stat in ["Damage", "Accuracy"] {
-            assert_eq!(
-                game.minion_stat_totals(0, stat),
-                reference.minion_stat_totals(0, stat)
-            );
-        }
-        assert_eq!(reference.minion_stat_totals(0, "Damage").2, 1.76);
-        assert_eq!(reference.minion_stat_totals(0, "Accuracy").1, 153.0);
+        assert_eq!(game.minion_stat_totals(0, "Damage").2, 1.76);
+        assert_eq!(game.minion_stat_totals(0, "Accuracy").1, 153.0);
 
         for inactive in [make(main, true, false), make(main, false, true)] {
-            let session = calc(&inactive, false);
+            let session = calc(&inactive);
             assert_eq!(session.stat_totals("AttackSpeed").1, 0.0);
             assert_eq!(session.minion_stat_totals(0, "AttackSpeed").1, 0.0);
             assert_eq!(
@@ -172,9 +152,7 @@ Wooden Club
                 ..Default::default()
             });
         assert_eq!(
-            calc(&unsupported, false)
-                .minion_stat_totals(0, "AttackSpeed")
-                .1,
+            calc(&unsupported).minion_stat_totals(0, "AttackSpeed").1,
             76.0
         );
     }
@@ -316,7 +294,7 @@ fn item_grant_keeps_an_api_created_manual_gem_independent() {
 #[test]
 fn a_buff_has_the_name_the_game_shows() {
     let data = crate::test_data();
-    let name = |skill| pobr_core::skill_env::buff_skill_name(data, skill);
+    let name = |skill| pobr_rules::skill_env::buff_skill_name(data, skill);
     assert_eq!(name("SnipersMarkPlayer"), "Sniper's Mark");
     assert_eq!(name("ArcticArmourPlayer"), "Arctic Armour");
     assert_eq!(name("SummonBeastPlayer"), "Summon Beast");

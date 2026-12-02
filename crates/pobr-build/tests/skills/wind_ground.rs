@@ -8,10 +8,11 @@ use pobr_build::{
     Build, BuildData, CharacterIdentity, DataOrchestratorOptions, SocketGroup,
     calculate_with_data_session,
 };
-use pobr_core::calc::{CalculationSession, CompletedCalculationSession, MinimalInput};
+use pobr_calc::calc::MinimalInput;
 use pobr_data::item::{EquipmentSlot, Item, ItemBaseId, ItemRarity, RolledDefence};
 use pobr_data::monster::EnemyTier;
 use pobr_data::prelude::*;
+use pobr_rules::session::{CalculationSession, CompletedCalculationSession};
 
 use crate::test_data as data;
 

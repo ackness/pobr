@@ -1,0 +1,40 @@
+//! PoB2 XML bytes and errors at the JSON export boundary.
+
+use serde_json::{Value, json};
+
+fn init() {
+    pobr_wasm::init_data_from_dir(&pobr_gamedata::current_data_dir().to_string_lossy()).unwrap();
+}
+
+#[test]
+fn edit_export_keeps_single_set_xml_bytes() {
+    init();
+    let request = include_str!("fixtures/xml-export-request.json");
+    let code = pobr_wasm::encode_build_json(request).unwrap();
+    let xml = pobr_build::decode_pob_code(&code).unwrap();
+    assert_eq!(xml, include_str!("fixtures/xml-export-expected.xml"));
+}
+
+#[test]
+fn invalid_export_requests_keep_structured_errors() {
+    init();
+    let error = |request: &str| -> Value {
+        serde_json::from_str(&pobr_wasm::encode_build_json(request).unwrap_err()).unwrap()
+    };
+    let malformed = error("{");
+    assert_eq!(malformed["code"], "bad_request");
+    assert!(
+        malformed["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("invalid request json:")
+    );
+    assert_eq!(
+        error(r#"{"character":{"class_name":"Witch"},"socket_groups":[{"weapon_set":3}]}"#),
+        json!({ "code": "bad_request", "message": "weapon set must be 1 or 2" })
+    );
+    assert_eq!(
+        error(r#"{"character":{"class_name":"Witch"},"flasks":[{"slot":"Charm 4","text":"raw"}]}"#),
+        json!({ "code": "bad_request", "message": "unknown flask/charm slot: Charm 4", "slot": "Charm 4" })
+    );
+}

@@ -4,10 +4,14 @@ import gameRelevance from './configGameRelevance.json' with { type: 'json' };
 
 export type Applicability = 'applicable' | 'not_applicable' | 'unknown';
 
-/** Generated from the same game-data rule as config:coverage. Unknown versions
- * stay visible until their snapshot has been audited. Saved inputs are separate. */
-export function configExistsInGame(option: ConfigOption, dataVersion: string | null | undefined): boolean {
-  return dataVersion !== gameRelevance.data_version || !Object.hasOwn(gameRelevance.excluded, option.var);
+const auditedDataVersion = typeof __POBR_CONFIG_DATA_VERSION__ === 'string'
+  ? __POBR_CONFIG_DATA_VERSION__
+  : null;
+
+/** Generated from the same game-data rule as config:coverage. Unknown or
+ * unloaded snapshot versions stay visible until audited; saved inputs are separate. */
+export function configExistsInGame(option: ConfigOption, dataVersion?: string | null): boolean {
+  return !auditedDataVersion || dataVersion !== auditedDataVersion || !Object.hasOwn(gameRelevance.excluded, option.var);
 }
 
 /** Resolve dependencies against defaults without turning defaults into saved values. */

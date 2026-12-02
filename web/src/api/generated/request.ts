@@ -1,13 +1,130 @@
-// Generated from Rust request DTOs by ts-rs. Do not edit manually.
-// Regenerate: cargo test -p pobr-wasm --lib export_typescript_contract -- --ignored
+// Generated from Rust WASM JSON DTOs by ts-rs. Do not edit.
+// Regenerate: mise run schema:generate
 
-export type SlotIssue = {
+export type AttributeChoice = "str" | "dex" | "int";
+
+export type BreakdownActor = { "kind": "player" } | { "kind": "minion", index: number, };
+
+export type CalculateBuildRequest = {
 /**
- * The equipment slot id / `Flask N`·`Charm N` slot name / `Jewel@<socket_node>`.
+ * Omitted: legacy defaults; empty: no detail work; otherwise only these ids.
  */
-slot: string, message: string, };
+breakdowns?: Array<string>,
+/**
+ * Select an actor for requested ids; omitted keeps the player (legacy defaults include minions).
+ */
+breakdown_actor?: BreakdownActor,
+/**
+ * Put `breakdown_descriptors` in the response. It is left out by default: the table
+ * depends only on the engine build and is about a third of a response, so a client
+ * takes it once from `breakdown_descriptors_json` instead. No other field changes.
+ */
+include_descriptors?: boolean,
+/**
+ * Collect visibility facts for Config; ordinary calculations keep read tracking off.
+ */
+config_context?: boolean,
+/**
+ * Opt in to evaluating all included effects; ordinary edits stay on the main-skill path.
+ */
+full_dps?: boolean,
+/**
+ * The weapon set in use (`active`, which calculation reads), plus the
+ * editable inactive weapons and weapon-set passives that export writes.
+ * `None` keeps the set of the code's active item set (a new build: 1).
+ */
+weapon_swap?: WeaponSwap | null, pob_code?: string,
+/**
+ * Preserve the imported passive tree instead of implicitly migrating it.
+ */
+tree_version?: string | null,
+/**
+ * The character-identity override (level / class / ascendancy; each field optional).
+ */
+character?: CharacterOverride,
+/**
+ * The allocated-node-set override (interactive point allocation:
+ * wholesale replaces the build's allocated_nodes).
+ */
+allocated_nodes?: Array<number>,
+/**
+ * The attribute-choice small-node override (node skill id ->
+ * `"str"|"dex"|"int"`; wholesale replaces them).
+ */
+attribute_choices?: { [key in string]: AttributeChoice },
+/**
+ * The skill-group override (manual editing: wholesale replaces them;
+ * `None` = keep the code's decoded result).
+ */
+socket_groups?: Array<SocketGroupInput>,
+/**
+ * The equipment override (manual editing: wholesale replaces every equipment slot).
+ */
+items?: Array<SlotItemInput>,
+/**
+ * Equipped utilities: omission keeps both imported collections; an explicit
+ * list replaces both, partitioned by selection. Empty clears every utility.
+ */
+flasks?: Array<UtilitySlotInput>,
+/**
+ * The Transcendent limb override (wholesale replaces `limbs`; slots are
+ * `arm1`, `arm2`, `leg1`, `leg2`).
+ */
+limbs?: Array<SlotItemInput>,
+/**
+ * The tree-socket jewel override (including radius jewels: `in Radius
+ * also grant` lines rewrite passive mod lines via geometric expansion).
+ */
+jewels?: Array<JewelInput>,
+/**
+ * Equipment-socket jewels, by exact PoB ItemSet slot name. An explicit
+ * empty list clears these; omission retains imported equipment jewels.
+ */
+equipment_jewels?: Array<SlotItemInput>,
+/**
+ * The main-socket-group override (0-based, used for switching the main skill on the Skills page).
+ */
+main_socket_group?: number,
+/**
+ * The effective-DPS basis (defaults to true, matching PoB2's main panel basis).
+ */
+mode_effective?: boolean,
+/**
+ * The enemy-tier override (`"none" | "boss" | "pinnacle" | "uber"`).
+ */
+enemy_tier?: EnemyTier,
+/**
+ * Extra global modifier text (for debugging / hypothetical analysis).
+ */
+extra_modifiers?: Array<string>,
+/**
+ * Editable PoB groups. `None` keeps the legacy request behavior; an
+ * explicit empty array clears imported custom modifiers.
+ */
+custom_modifier_blocks?: Array<CustomModifierBlock>, party?: Party,
+/**
+ * The `<Config>` input override (Config page toggles; bool/number/string).
+ */
+config_inputs?: { [key in string]: ConfigInputValue },
+/**
+ * Notes (only written into `<Notes>` by `encode_build_json`; ignored by the calculation path).
+ */
+notes?: string | null,
+/**
+ * The original build code at import time (used only by
+ * `encode_build_json`): the output is based on it, replacing only the
+ * currently active set, with every other loadout preserved as-is.
+ * Defaults to generating a single set from scratch.
+ */
+base_code?: string, };
 
 export type CharacterOverride = { level?: number, class_name?: string, ascendancy_name?: string, };
+
+export type ConfigInputValue = boolean | number | string;
+
+export type CustomModifierBlock = { title: string, enabled: boolean, text: string, };
+
+export type EnemyTier = "none" | "boss" | "pinnacle" | "uber";
 
 export type GemInput = { enabled?: boolean, count?: number | null, enable_global_1?: boolean | null, enable_global_2?: boolean | null, skill_id: string, level: number, quality: number,
 /**
@@ -33,6 +150,24 @@ minion?: string | null,
  */
 minion_skill?: number | null, };
 
+export type JewelInput = { socket_node: number, text: string, };
+
+export type Party = { members: Array<PartyMember>,
+/**
+ * The source build's outgoing blocks, never applied to itself.
+ */
+exports: { [key in string]: string }, };
+
+export type PartyMember = { id: string, name: string, enabled: boolean, blocks: { [key in string]: string }, warnings: Array<string>, };
+
+export type SlotIssue = {
+/**
+ * The equipment slot id / `Flask N`·`Charm N` slot name / `Jewel@<socket_node>`.
+ */
+slot: string, message: string, };
+
+export type SlotItemInput = { slot: string, text: string, };
+
 export type SocketGroupInput = {
 /**
  * Legacy clients used this before masking enabled by weapon set. New
@@ -48,8 +183,6 @@ main_active_skill?: number | null,
  * through from decode; `None` for a manual group).
  */
 source?: string | null, gems: Array<GemInput>, };
-
-export type SlotItemInput = { slot: string, text: string, };
 
 export type UtilitySlotInput = { slot: string, text: string, active?: boolean, };
 
@@ -67,5 +200,3 @@ alternate_items: Array<SlotItemInput>,
  * The passives allocated in only one set, per set (export only).
  */
 exclusive_nodes: [Array<number>, Array<number>], };
-
-export type JewelInput = { socket_node: number, text: string, };

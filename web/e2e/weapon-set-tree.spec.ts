@@ -3,13 +3,13 @@ import { busy, openItemsAfterImport, pageLink } from './shell';
 import { choose, generateShareCode } from './treePage';
 import { openImport } from './buildLibrary';
 import { readFileSync } from 'node:fs';
+import { dataFile } from './gameData';
 import { deflateSync } from 'node:zlib';
 import type { PassiveNode } from '../src/api/types';
 import type { SavedSession } from '../src/hooks/useBuildSession';
 
-const version = readFileSync(new URL('../../data/CURRENT', import.meta.url), 'utf8').trim();
-const nodes: PassiveNode[] = JSON.parse(readFileSync(new URL(`../../data/${version}/base/passive_tree.json`, import.meta.url), 'utf8'));
-const catalog = JSON.parse(readFileSync(new URL(`../../data/${version}/overlay/passive_jewels.json`, import.meta.url), 'utf8'));
+const nodes: PassiveNode[] = JSON.parse(readFileSync(dataFile('base/passive_tree.json'), 'utf8'));
+const catalog = JSON.parse(readFileSync(dataFile('overlay/passive_jewels.json'), 'utf8'));
 const root = nodes.find(node => node.id === catalog.class_starts.warrior)!;
 const adjacent = nodes.filter(node => !node.ascendancy_id && node.kind === 'normal'
   && (root.connections?.includes(node.skill) || node.connections?.includes(root.skill))).sort((a,b) => a.skill - b.skill);

@@ -3,8 +3,18 @@ name = "pobr-item"
 version = "0.0.29"
 edition.workspace = true
 
+[features]
+# Host-only TypeScript contract generation (dev/test builds only).
+ts-rs = ["dep:ts-rs", "pobr-data/ts-rs"]
+
 [dependencies]
 pobr-data.workspace = true
+regex.workspace = true
+serde.workspace = true
+ts-rs = { workspace = true, optional = true }
+
+[dev-dependencies]
+serde_json.workspace = true
 
 [lints]
 workspace = true

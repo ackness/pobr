@@ -33,6 +33,7 @@ pub struct StatDef {
 /// weight = 0 means it can't roll (same semantics as PoB2's
 /// `Item:GetModSpawnWeight`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct SpawnWeight {
     /// The base tag this matches (resolves `Tags.Id`, e.g. `ring` /
     /// `str_armour`; `default` is the catch-all).

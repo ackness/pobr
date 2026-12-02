@@ -4,7 +4,7 @@
 
 ```bash
 mise exec -- cargo bench -p pobr-build --features benchmarks --bench perform_bench
-mise exec -- cargo bench -p pobr-core --features benchmarks --bench mod_db_bench
+mise exec -- cargo bench -p pobr-calc --features benchmarks --bench mod_db_bench
 ```
 
 Criterion 将同一 checkout 的历史结果保存在 `target/criterion/`。比较时保留相同工具链、

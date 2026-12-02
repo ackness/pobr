@@ -39,7 +39,7 @@ def validate_candidate(data_root, version):
     # Preserve the upgrade path's existing bypass for an unreliable local wrapper.
     env["CARGO_BUILD_RUSTC_WRAPPER"] = ""
     env.pop("POBR_BLESS_PINS", None)
-    for command in (["bash", "devs/scripts/driver.sh", "versions"],
+    for command in (["python3", "-m", "devtools", "dev", "versions"],
                     ["cargo", "test", "--locked", "--quiet", "-p", "pobr-gamedata", "--lib", "--tests"],
                     ["cargo", "test", "--locked", "--quiet", "-p", "pobr-build", "--test", "parity", "parity_no_regression"]):
         subprocess.run(command, cwd=ROOT, env=env, stdout=sys.stderr, check=True)

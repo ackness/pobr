@@ -11,7 +11,7 @@
 //! reserves 100 / 1.12 = 89.
 
 use pobr_build::{BuildData, DataOrchestratorOptions, calculate_with_data, parse_build};
-use pobr_core::calc::OutputTable;
+use pobr_calc::calc::OutputTable;
 
 const ARCHMAGE: &str = r#"<Gem gemId="Metadata/Items/Gem/SkillGemArchmage" skillId="ArchmagePlayer" nameSpec="Archmage" level="20" quality="20" enabled="true"/>"#;
 

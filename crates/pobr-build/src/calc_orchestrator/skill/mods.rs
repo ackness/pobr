@@ -4,13 +4,13 @@ use super::super::DataOrchestratorOptions;
 use super::super::context::CalculationContext;
 use super::super::skill::resolve::config_enemy_level;
 
-use pobr_core::Modifier;
-use pobr_core::rules::config_interpreter::ConfigInputValue;
-use pobr_core::rules::stat_map_engine::{self, MappedItem, MappedOutcome};
-use pobr_core::skill_env::StatSetLookup;
+use pobr_calc::Modifier;
 use pobr_data::modifier::ModType;
 use pobr_data::monster::EnemyTier;
 use pobr_data::source::{ModifierSource, SourceId, SourceKind};
+use pobr_rules::rules::config_interpreter::ConfigInputValue;
+use pobr_rules::rules::stat_map_engine::{self, MappedItem, MappedOutcome};
+use pobr_rules::skill_env::StatSetLookup;
 
 use crate::build::{Build, SocketGroup};
 use crate::build_data::{BuildData, ResolvedSkillLevel};
@@ -24,7 +24,7 @@ use crate::build_data::{BuildData, ResolvedSkillLevel};
 ///
 /// Use time isn't handled here (it goes through `base_input.base_action_rate`, see
 /// [`calculate_with_data`]). `set_key` = the selected statSet's per-set override key
-/// (wired through to [`pobr_core::skill_env::mapped_effect_stat_modifiers`]).
+/// (wired through to [`pobr_rules::skill_env::mapped_effect_stat_modifiers`]).
 pub(crate) fn skill_base_modifiers(
     context: &mut CalculationContext,
     skill: &ResolvedSkillLevel,
@@ -33,7 +33,7 @@ pub(crate) fn skill_base_modifiers(
     quality: u32,
     quality_stats: Vec<pobr_data::catalog::SkillDamageStat>,
 ) -> Vec<Modifier> {
-    let mut mods = pobr_core::skill_env::skill_base_modifiers(
+    let mut mods = pobr_rules::skill_env::skill_base_modifiers(
         skill_id,
         skill.cooldown_s,
         skill.stored_uses,
@@ -41,10 +41,10 @@ pub(crate) fn skill_base_modifiers(
         skill.crit_chance,
         skill.skill_attack_speed_more,
     );
-    mods.extend(pobr_core::skill_env::additional_resource_cost_modifiers(
+    mods.extend(pobr_rules::skill_env::additional_resource_cost_modifiers(
         &skill.costs,
     ));
-    mods.extend(pobr_core::calc::channel::skill_modifiers(
+    mods.extend(pobr_calc::calc::channel::skill_modifiers(
         skill_id,
         skill.use_time_s,
         skill
@@ -63,14 +63,14 @@ pub(crate) fn skill_base_modifiers(
         .filter(|ds| !is_off_hand_weapon_base_stat(&ds.stat))
         .cloned()
         .collect();
-    let stats = pobr_core::skill_env::EffectStats {
+    let stats = pobr_rules::skill_env::EffectStats {
         base: base_damage,
         quality: quality_stats
             .into_iter()
             .filter(|stat| !is_off_hand_weapon_base_stat(&stat.stat))
             .collect(),
     };
-    mods.extend(pobr_core::skill_env::mapped_effect_stat_modifiers(
+    mods.extend(pobr_rules::skill_env::mapped_effect_stat_modifiers(
         &mut context.stat_map_ctx(),
         &stats,
         SourceId::new(SourceKind::SkillGem, "skill"),
@@ -100,7 +100,7 @@ pub(crate) fn dot_flag_modifiers(
         .filter(|effect| effect.skill_id == skill_id)
         .and_then(|effect| effect.stat_set_index);
     let flags = data.selected_set_dot_flags(skill_id, set_index);
-    let mut mods = pobr_core::skill_env::dot_flag_modifiers(flags, skill_id);
+    let mut mods = pobr_rules::skill_env::dot_flag_modifiers(flags, skill_id);
     if skill_id == "TriggeredDecayingHexPlayer" {
         mods.push(Modifier::flag("ProfaneDecay"));
     }
@@ -161,7 +161,7 @@ pub(crate) fn corpse_explosion_modifiers(
     // cloud) and deals no damage of its own does not hit, so it cannot
     // critically hit; its explosion, with base Fire damage, does.
     let without_hit = skill.base_damage.iter().any(|ds| {
-        ds.value != 0.0 && pobr_core::rules::skill_stats::corpse_damage_without_hit(&ds.stat)
+        ds.value != 0.0 && pobr_rules::rules::skill_stats::corpse_damage_without_hit(&ds.stat)
     }) && !skill.base_damage.iter().any(|ds| {
         ds.value != 0.0 && ds.stat.contains("minimum_base_") && ds.stat.ends_with("_damage")
     });
@@ -181,7 +181,7 @@ pub(crate) fn corpse_explosion_modifiers(
             continue;
         }
         let Some((damage_type, share)) =
-            pobr_core::rules::skill_stats::corpse_explosion_damage(&ds.stat, ds.value)
+            pobr_rules::rules::skill_stats::corpse_explosion_damage(&ds.stat, ds.value)
         else {
             continue;
         };
@@ -259,22 +259,22 @@ pub(crate) fn resolved_enemy_level(
 ///
 /// `ReloadSpeed`/`ChanceToNotConsumeAmmo`/`InstantReloadChance` mods go through the
 /// generic modifier bus, aggregated on the calc side (`fill_crossbow_reload`).
-pub(crate) fn crossbow_reload_modifiers(
-    build: &Build,
-    data: &BuildData,
+pub(in crate::calc_orchestrator) fn crossbow_reload_modifiers(
+    scope: super::super::SelectionScope<'_>,
     group: &SocketGroup,
     skill: &ResolvedSkillLevel,
     skill_id: &str,
 ) -> Vec<Modifier> {
+    let (build, data) = (scope.build, scope.data);
     let mut gems = group.gem_inputs();
     if let (Some(selected), Some((gem_level, bonus_levels))) = (
         super::resolve::selected_group_effect(data, group),
-        super::resolve::selected_effect_levels(build, data, group),
+        super::resolve::selected_effect_levels(scope, group),
     ) && let Some(gem) = gems.get_mut(selected.gem_index)
     {
         gem.gem_level = gem_level.saturating_add(bonus_levels);
     }
-    let mut mods = pobr_core::skill_env::crossbow_reload_modifiers(
+    let mut mods = pobr_rules::skill_env::crossbow_reload_modifiers(
         data,
         data,
         build,
@@ -283,7 +283,7 @@ pub(crate) fn crossbow_reload_modifiers(
         skill_id,
         super::resolve::gemling_quality_flag(build, data),
     );
-    mods.extend(pobr_core::skill_env::crossbow_ammo_cost_modifiers(
+    mods.extend(pobr_rules::skill_env::crossbow_ammo_cost_modifiers(
         data,
         &gems,
         skill_id,
@@ -450,7 +450,7 @@ pub(crate) fn unselected_set_global_modifiers(
 /// weapon source by `non_weapon_attack_contribution`, so excluded from the stat-map
 /// injection path to avoid double-counting).
 pub(crate) fn is_off_hand_weapon_base_stat(stat: &str) -> bool {
-    pobr_core::skill_env::is_off_hand_weapon_base_stat(stat)
+    pobr_rules::skill_env::is_off_hand_weapon_base_stat(stat)
 }
 
 /// Maps the **compatible support gems'** per-level stats in the main skill's group
@@ -480,7 +480,7 @@ pub(crate) fn support_modifiers(
     let eg = group.enabled_group(&gems);
     let mut limits = Vec::new();
     let mut ctx = context.stat_map_ctx();
-    let mods = pobr_core::skill_env::support_modifiers_with_limits(
+    let mods = pobr_rules::skill_env::support_modifiers_with_limits(
         &mut ctx,
         &eg,
         data,
@@ -505,9 +505,8 @@ pub(crate) fn support_modifiers(
 /// with the level from the game's `MinionGemLevelScaling` (2 × gem level)
 /// for that gem's effective level. The totem uses no other minion table:
 /// this is the same scaling minions use, without an in-game measurement.
-pub(crate) fn totem_base_modifiers(
-    build: &Build,
-    data: &BuildData,
+pub(in crate::calc_orchestrator) fn totem_base_modifiers(
+    scope: super::super::SelectionScope<'_>,
     group: &SocketGroup,
     skill_id: &str,
     final_types: &[String],
@@ -518,6 +517,7 @@ pub(crate) fn totem_base_modifiers(
     {
         return Vec::new();
     }
+    let (build, data) = (scope.build, scope.data);
     let gem = group
         .gem_skills
         .iter()
@@ -536,14 +536,14 @@ pub(crate) fn totem_base_modifiers(
     let level = gem
         .gem_level
         .saturating_add(gem.global_level_bonus.unwrap_or_else(|| {
-            super::resolve::additional_gem_levels(build, data, &gem.skill_id, gem.corrupted)
+            super::resolve::additional_gem_levels(scope, &gem.skill_id, gem.corrupted)
         }))
         .saturating_add(super::resolve::support_granted_gem_levels(
             group,
             data,
             &gem.skill_id,
         ));
-    let monster_level = pobr_core::calc::minion_level_from_gem_level(level);
+    let monster_level = pobr_calc::calc::minion_level_from_gem_level(level);
     let ally_life = data.constants.monster_scaling.ally_life_at(monster_level);
     let life = (f64::from(ally_life) * totem.life_multiplier).floor();
     let origin = |name: &str, text: String| {
@@ -733,7 +733,7 @@ pub(crate) fn skill_timing_modifiers(
                 ))
                 .with_raw_text(stat.stat.clone());
                 modifiers.extend(
-                    pobr_core::rules::skill_stats::granted_skill_modifiers(
+                    pobr_rules::rules::skill_stats::granted_skill_modifiers(
                         &stat.stat, stat.value, &all,
                     )
                     .into_iter()

@@ -1,5 +1,5 @@
 use pobr_build::{BuildData, DataOrchestratorOptions, calculate_with_data_session, parse_build};
-use pobr_core::calc::CompletedCalculationSession;
+use pobr_rules::session::CompletedCalculationSession;
 
 fn run(data: &BuildData, skill: &str, config: &str, lines: &[&str]) -> CompletedCalculationSession {
     let xml = format!(
@@ -12,7 +12,7 @@ fn run(data: &BuildData, skill: &str, config: &str, lines: &[&str]) -> Completed
         data,
         &DataOrchestratorOptions {
             extra_modifier_texts: lines.iter().map(|s| s.to_string()).collect(),
-            ..DataOrchestratorOptions::reference_conditions()
+            ..DataOrchestratorOptions::against_reference_enemy()
         },
     )
     .unwrap();

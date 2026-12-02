@@ -3,10 +3,10 @@ use pobr_build::{
     Build, CharacterIdentity, DataOrchestratorOptions, calculate_with_data_session, import_build,
     radius_jewel_from_text,
 };
-use pobr_core::parse_pob_xml_item;
 use pobr_data::catalog::PassiveNodeDef;
 use pobr_data::item::EquipmentSlot;
 use pobr_data::passive_tree::{AttributeChoice, NodeId, PassiveTreeSpec};
+use pobr_rules::parse_pob_xml_item;
 use serde_json::json;
 
 use crate::test_data as data;

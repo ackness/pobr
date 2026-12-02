@@ -7,8 +7,8 @@
 //! - [`calculate`]: builds a [`CalculationSession`] from a base [`MinimalInput`]
 //!   plus modifier text, and returns the key fields plus unsupported text after `perform_minimal`.
 //! - [`parse_mod`]: the data-driven engine parses a single modifier line, returning a serializable parse report.
-//! - [`parse_item`]: calls [`pobr_core::item_text::parse_item_text`] plus
-//!   [`pobr_core::item::ingest_item_with_ctx`] to actually parse raw item
+//! - [`parse_item`]: calls [`pobr_rules::ingest::item_text::parse_item_text`] plus
+//!   [`pobr_rules::ingest::item::ingest_item_with_ctx`] to actually parse raw item
 //!   text, outputting JSON (the parsed modifiers / sections / unsupported text).
 //! - [`encode_code`] / [`decode_code`]: wrap PoB Build Code encoding/decoding.
 //! - [`calculate_build_detailed`]: a full build from its code, with the
@@ -20,18 +20,18 @@ use std::path::PathBuf;
 
 use pobr_build::{
     Build, BuildData, DataOrchestratorOptions, ImportedBuild, calculate_with_data_session,
-    compare_build_to_reference, diagnose_tree_version, import_build_from_code,
-    parse_build_from_code,
+    diagnose_tree_version, import_build_from_code, parse_build_from_code,
 };
-use pobr_core::calc::{CalculationSession, MinimalInput, MinimalOutput, OutputTable};
-use pobr_core::item::ingest_item_with_ctx;
-use pobr_core::item_text::{ItemTextError, parse_item_text};
-use pobr_core::mod_parser::{CompiledParserRules, ParseCtx, ParseStatus, parse_mod_engine};
-use pobr_core::{ActorRef, ModTag, ModValue, Modifier};
+use pobr_calc::calc::{MinimalInput, MinimalOutput, OutputTable};
+use pobr_calc::{ActorRef, ModTag, ModValue, Modifier};
 use pobr_data::item::EquipmentSlot;
 use pobr_data::modifier::{KeywordFlags, ModFlags, ModType};
 use pobr_data::monster::EnemyTier;
 use pobr_gamedata::GameData;
+use pobr_rules::ingest::item::ingest_item_with_ctx;
+use pobr_rules::ingest::item_text::{ItemTextError, parse_item_text};
+use pobr_rules::parse::mod_parser::{CompiledParserRules, ParseCtx, ParseStatus, parse_mod_engine};
+use pobr_rules::session::CalculationSession;
 use serde::Serialize;
 use thiserror::Error;
 
@@ -50,7 +50,7 @@ pub use locale::{
 /// The unified error type for the CLI library layer.
 #[derive(Debug, Error)]
 pub enum CliError {
-    /// Modifier text couldn't be parsed (from `pobr_core::mod_parser`).
+    /// Modifier text couldn't be parsed (from `pobr_rules::parse::mod_parser`).
     #[error("modifier parse error: {0}")]
     ModParse(String),
     /// Build Code encoding/decoding failed.
@@ -246,9 +246,13 @@ impl ParseModRules {
         })?;
         let special_entries = data.load_ruleset()?.special_mods.unwrap_or_default();
         let weapon_types = pobr_data::catalog::WeaponTypeTable(data.weapon_types()?);
-        let rules =
-            CompiledParserRules::compile_with_weapon_types(&doc, &special_entries, &weapon_types)
-                .map_err(|e| CliError::ModParse(format!("parser rule compilation failed: {e:?}")))?;
+        let rules = CompiledParserRules::compile_for_tables(
+            &doc,
+            &special_entries,
+            &weapon_types,
+            data.skill_type_table()?.clone(),
+        )
+        .map_err(|e| CliError::ModParse(format!("parser rule compilation failed: {e:?}")))?;
         Ok(Self {
             rules: std::sync::Arc::new(rules),
         })
@@ -831,9 +835,9 @@ pub struct ParseItemReport {
 /// Parses raw item text, outputting a structured [`ParseItemReport`].
 ///
 /// Internally calls:
-/// 1. [`pobr_core::item_text::parse_item_text`] — segments the text
+/// 1. [`pobr_rules::ingest::item_text::parse_item_text`] — segments the text
 ///    (rarity / sections / annotation stripping) into an `Item`;
-/// 2. [`pobr_core::item::ingest_item_with_ctx`] — turns the `Item`'s mod
+/// 2. [`pobr_rules::ingest::item::ingest_item_with_ctx`] — turns the `Item`'s mod
 ///    lines into an attributed `Modifier` list (using the default data
 ///    directory's engine rules).
 ///
@@ -965,7 +969,7 @@ pub struct CalculateBuildOutput {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub full_dot_dps: Option<f64>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub full_dps_skills: Vec<pobr_core::calc::output::FullDpsSkill>,
+    pub full_dps_skills: Vec<pobr_calc::calc::output::FullDpsSkill>,
     pub life: f64,
     pub mana: f64,
     pub energy_shield: f64,
@@ -1053,7 +1057,7 @@ pub struct EnergyTriggerOutput {
     /// Legacy name for Energy per event. Prefer `terms.energy_per_event`.
     pub energy_per_critical_hit: f64,
     /// Generic event terms; the critical-hit field above remains for JSON compatibility.
-    pub terms: Option<pobr_core::calc::energy::EnergyTriggerTerms>,
+    pub terms: Option<pobr_calc::calc::energy::EnergyTriggerTerms>,
     pub triggers_per_second: f64,
 }
 
@@ -1071,7 +1075,7 @@ pub struct RainOutput {
     pub hits_per_second: f64,
 }
 
-/// The terms behind `TotalEHP` (`pobr_core::calc::EhpTerms`).
+/// The terms behind `TotalEHP` (`pobr_calc::calc::EhpTerms`).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct EhpOutput {
     /// Per damage type (`Physical`, `Fire`, `Cold`, `Lightning`, `Chaos`).
@@ -1122,47 +1126,6 @@ pub struct MissingItem {
     pub reason: String,
 }
 
-/// A stat that differs from the value the build code was exported with.
-#[derive(Debug, Clone, Serialize)]
-pub struct ReferenceDifference {
-    /// Display stat id.
-    pub stat: String,
-    /// The exporting tool's name for it.
-    pub pob_key: String,
-    pub pobr: f64,
-    pub reference: f64,
-    /// `pobr / reference`; absent when the reference is zero or not finite.
-    pub ratio: Option<f64>,
-}
-
-/// The result against the `<PlayerStat>` values the build code carries. Those
-/// are the exporting tool's numbers at export time (usually PoB2's): a
-/// reference, not the game's values. A difference says the tools disagree.
-#[derive(Debug, Clone, Serialize)]
-pub struct ReferenceCheck {
-    pub tolerance: f64,
-    /// `true` when the rows compare the main skill at its own rate of use
-    /// because the exporter lacks its trigger model. `output` retains the
-    /// modelled trigger rate, or zero when the event rate is unmodelled, so
-    /// its DPS and action rate can differ from the reference rows' values.
-    pub at_own_rate_of_use: bool,
-    /// `true` when the main skill is a rain and the rows below count a hit
-    /// whenever the enemy can be hit again, as the exporter does; `output`
-    /// counts the hits of the arrows that land (`output.rain`).
-    pub rain_hits_whenever_allowed: bool,
-    /// `true` when the reference assumes continuous orb/storm exposure;
-    /// `output` can instead be limited by duration and casting frequency.
-    pub periodic_hits_assume_sustained: bool,
-    /// Absent parser/stat rules are omitted only from this reference block.
-    pub exporter_absent_rules_omitted: bool,
-    pub compared: usize,
-    pub agreeing: usize,
-    pub differing: Vec<ReferenceDifference>,
-}
-
-/// Relative difference above which a stat is listed in [`ReferenceCheck::differing`].
-pub const REFERENCE_TOLERANCE: f64 = 0.05;
-
 /// The `calculate-build` report: Build summary plus calc output plus passive-tree version reconciliation diagnostics.
 #[derive(Debug, Clone, Serialize)]
 pub struct CalculateBuildReport {
@@ -1175,16 +1138,7 @@ pub struct CalculateBuildReport {
     pub missing_items: Vec<MissingItem>,
     pub build: BuildSummary,
     pub output: CalculateBuildOutput,
-    /// Absent when the code carries no reference values, or when the request
-    /// overrides the conditions they were exported under (panel basis, an
-    /// explicit enemy level, or an enemy tier other than PoB2's default).
-    pub reference: Option<ReferenceCheck>,
     pub tree_version: TreeVersionDiag,
-    /// `true` when calculated on the reference's basis
-    /// ([`BuildDetail::reference_basis`]): `output` and the breakdowns then
-    /// leave out the models the reference's exporter lacks.
-    #[serde(skip_serializing_if = "is_false")]
-    pub reference_basis: bool,
     /// The stats asked for with [`BuildDetail::breakdown`], in that order.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub breakdowns: Vec<StatBreakdownEntry>,
@@ -1193,14 +1147,9 @@ pub struct CalculateBuildReport {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub main_skill: Option<pobr_build::breakdown::MainSkillBreakdown>,
     /// With [`BuildDetail::usage`]: what the calculation did with each of the
-    /// build's lines. Always of the calculation with every model on, also
-    /// on the reference's basis: a model that basis turns off reads lines,
-    /// which would otherwise be reported as unused.
+    /// build's lines.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub usage: Option<pobr_build::usage::LineUsage>,
-    /// With --usage: isolated per-rule differences on the reference model basis.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub beyond_pob2: Vec<pobr_build::exporter_impact::ExporterRuleImpact>,
     /// The texts above shown in a `--lang` locale that are not official:
     /// rendered text -> who wrote it (`agent` / `human`, the translation
     /// repository's own supplement). Absent when every shown text is official.
@@ -1208,23 +1157,14 @@ pub struct CalculateBuildReport {
     pub origins: Origins,
 }
 
-fn is_false(value: &bool) -> bool {
-    !*value
-}
-
 /// Computes end-to-end from a PoB Build Code: decode -> [`parse_build_from_code`]
 /// -> [`BuildData::load`] -> [`calculate_with_data_session`], returning a Build summary plus the key output fields.
-///
-/// This is the CLI entry point for build-layer integration: it drives every
-/// source (equipment / passive tree / skill gems / character base / enemy)
-/// into the REAL calc engine, producing scalars that can be compared
-/// directly against PoB2's panel.
 pub fn calculate_build(req: &CalculateBuildRequest) -> Result<CalculateBuildReport, CliError> {
     calculate_build_detailed(req, &BuildDetail::default())
 }
 
 /// [`calculate_build`] with what `detail` asks for beyond the default
-/// output: the breakdowns of some stats, and the reference's basis.
+/// output: the breakdowns of some stats and the usage ledger.
 pub fn calculate_build_detailed(
     req: &CalculateBuildRequest,
     detail: &BuildDetail,
@@ -1251,8 +1191,6 @@ pub fn calculate_build_detailed(
                 .any(|s| matches!(s.as_str(), "FullDPS" | "FullDotDPS")),
         ..Default::default()
     };
-    // The ledger of lines comes from a diagnosis, which calculates exactly as
-    // a plain calculation does; with every model on, that is the report's.
     let diagnosis = detail
         .usage
         .then(|| pobr_build::diagnose(&build, &build_data, &opts))
@@ -1260,15 +1198,8 @@ pub fn calculate_build_detailed(
     let usage = diagnosis
         .as_ref()
         .map(|diagnosis| pobr_build::usage::line_usage(diagnosis, &build, &build_data));
-    // On the reference's basis the models its exporter lacks are off for the
-    // whole report, so the output and the breakdowns answer its question.
-    let opts = if detail.reference_basis {
-        opts.on_reference_basis()
-    } else {
-        opts
-    };
     let session = match diagnosis {
-        Some(diagnosis) if !detail.reference_basis && !opts.full_dps => diagnosis.session,
+        Some(diagnosis) if !opts.full_dps => diagnosis.session,
         _ => calculate_with_data_session(&build, &build_data, &opts)?,
     };
     let out = session.output();
@@ -1365,91 +1296,18 @@ pub fn calculate_build_detailed(
             .collect(),
     };
 
-    // The reference was exported on the effective basis against the build's
-    // own enemy; any other request compares two different questions.
-    let same_conditions =
-        req.mode_effective && req.enemy_level == 0 && req.enemy_tier == EnemyTier::Pinnacle;
-    let compares = same_conditions && !import.reference_stats.is_empty();
-    // The exporter has no Energy model: its numbers for a spell in a meta gem
-    // are at the spell's own rate of use. It counts a rain's hits whenever
-    // the enemy can be hit again. The comparison asks the same questions, so
-    // it is made on that basis, not at the rates the output above reports.
-    let event_rate_unmodelled = session.has_flag(pobr_core::calc::trigger::EVENT_RATE_UNMODELLED);
-    let at_own_rate = compares
-        && (event_rate_unmodelled
-            || out
-                .energy_trigger
-                .as_ref()
-                .is_some_and(|terms| !terms.at_own_rate));
-    let rain_hits_whenever_allowed = compares && output.rain.is_some();
-    let periodic_hits_assume_sustained = compares && session.has_periodic_hits();
-    let exporter_absent_rules_omitted = compares
-        && session
-            .exporter_rules()
-            .any(|rule| rule.exporter == pobr_data::source::ExporterCoverage::Absent);
-    let on_basis = (!detail.reference_basis
-        && (at_own_rate
-            || rain_hits_whenever_allowed
-            || periodic_hits_assume_sustained
-            || exporter_absent_rules_omitted))
-        .then(|| {
-            calculate_with_data_session(&build, &build_data, &opts.clone().on_reference_basis())
-        })
-        .transpose()?;
-    let reference = compares.then(|| {
-        let reference_out = on_basis.as_ref().map_or(out, |session| session.output());
-        let rows = compare_build_to_reference(&build, &build_data, reference_out, &import);
-        let differing: Vec<ReferenceDifference> = rows
-            .iter()
-            .filter(|row| !row.agrees(REFERENCE_TOLERANCE))
-            .map(|row| ReferenceDifference {
-                stat: row.id.clone(),
-                pob_key: row.pob_key.clone(),
-                pobr: row.pobr,
-                reference: row.reference,
-                ratio: row.ratio(),
-            })
-            .collect();
-        ReferenceCheck {
-            tolerance: REFERENCE_TOLERANCE,
-            at_own_rate_of_use: at_own_rate,
-            rain_hits_whenever_allowed,
-            periodic_hits_assume_sustained,
-            exporter_absent_rules_omitted,
-            compared: rows.len(),
-            agreeing: rows.len() - differing.len(),
-            differing,
-        }
-    });
-
     let stats = breakdown::requested_stats(&detail.breakdown);
-    let breakdown_rows = if compares {
-        compare_build_to_reference(&build, &build_data, out, &import)
-    } else {
-        Vec::new()
-    };
     let main_minion = pobr_build::main_skill_minion(&build, &build_data, out).and_then(|minion| {
         out.minions
             .iter()
             .position(|other| std::ptr::eq(other, minion))
             .map(|index| (index, minion))
     });
-    let breakdowns = breakdown::breakdown_entries(&session, &stats, &breakdown_rows, main_minion);
+    let breakdowns = breakdown::breakdown_entries(&session, &stats, main_minion);
     let main_skill = (!stats.is_empty())
         .then(|| pobr_build::breakdown::main_skill_breakdown(&build, &build_data, out))
         .flatten();
 
-    let beyond_pob2 = if detail.usage && compares {
-        pobr_build::exporter_impact::exporter_rule_impacts(
-            &build,
-            &build_data,
-            &opts,
-            &import,
-            on_basis.as_ref().unwrap_or(&session),
-        )?
-    } else {
-        Vec::new()
-    };
     Ok(CalculateBuildReport {
         data_version: game_data.manifest()?.poe_version,
         provenance: pobr_build::provenance::CalculationProvenance::from_data(
@@ -1468,17 +1326,14 @@ pub fn calculate_build_detailed(
             .collect(),
         build: summary,
         output,
-        reference,
         tree_version: TreeVersionDiag {
             build_tree_version: tree_report.build_tree_version,
             unknown_node_count: tree_report.unknown_nodes.len(),
             unknown_nodes: tree_report.unknown_nodes,
         },
-        reference_basis: detail.reference_basis,
         breakdowns,
         main_skill,
         usage,
-        beyond_pob2,
         origins: Default::default(),
     })
 }
@@ -1800,10 +1655,21 @@ pub fn explain_mod_with_marginal_json(
 mod explain_tests {
     use super::*;
 
+    fn rules() -> &'static ParseModRules {
+        static RULES: std::sync::LazyLock<ParseModRules> = std::sync::LazyLock::new(|| {
+            ParseModRules::from_game_data(&GameData::new(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../fixtures/synthetic-pack"
+            )))
+            .unwrap()
+        });
+        &RULES
+    }
+
     /// An unconditional / unscaled flat mod line: no tags, correct value and bucket.
     #[test]
     fn flat_modifier_has_no_tags() {
-        let report = explain_mod("+50 to maximum Life", default_rules().unwrap()).unwrap();
+        let report = explain_mod("+50 to maximum Life", rules()).unwrap();
         assert_eq!(report.status, "Parsed");
         assert_eq!(report.mods.len(), 1);
         let m = &report.mods[0];
@@ -1818,11 +1684,7 @@ mod explain_tests {
     /// Condition and DamageType tags (parse-mod drops these).
     #[test]
     fn conditional_modifier_surfaces_condition_and_damage_type_tags() {
-        let report = explain_mod(
-            "25% increased Fire Damage while on Full Life",
-            default_rules().unwrap(),
-        )
-        .unwrap();
+        let report = explain_mod("25% increased Fire Damage while on Full Life", rules()).unwrap();
         assert_eq!(report.status, "Parsed");
         let m = report
             .mods
@@ -1848,11 +1710,7 @@ mod explain_tests {
     /// A mod line scaled by "per N resource": lays out the Multiplier tag.
     #[test]
     fn per_stat_modifier_surfaces_multiplier_tag() {
-        let report = explain_mod(
-            "1% increased Attack Damage per 10 Strength",
-            default_rules().unwrap(),
-        )
-        .unwrap();
+        let report = explain_mod("1% increased Attack Damage per 10 Strength", rules()).unwrap();
         assert_eq!(report.status, "Parsed");
         let m = report
             .mods
@@ -1881,11 +1739,7 @@ mod explain_tests {
     /// Smoke test for the text renderer: contains the raw text, status, and tag sections.
     #[test]
     fn render_explain_smoke() {
-        let report = explain_mod(
-            "25% increased Fire Damage while on Full Life",
-            default_rules().unwrap(),
-        )
-        .unwrap();
+        let report = explain_mod("25% increased Fire Damage while on Full Life", rules()).unwrap();
         let text = render_explain(&report);
         assert!(text.contains("Raw text:"));
         assert!(text.contains("Parsed"));
@@ -1897,57 +1751,6 @@ mod explain_tests {
 #[cfg(test)]
 mod marginal_tests {
     use super::*;
-
-    /// A real demo build code (shared with the calculate-build integration test).
-    const DEADEYE_CODE: &str = include_str!("../../../examples/demo-bd-test/ninja-bd-deadeye.txt");
-
-    fn deadeye_request(mod_texts: Vec<String>) -> MarginalRequest {
-        MarginalRequest {
-            build_code: DEADEYE_CODE.to_string(),
-            data_dir: pobr_gamedata::current_data_dir(),
-            enemy_level: 0,
-            enemy_tier: EnemyTier::Pinnacle,
-            mode_effective: true,
-            mod_texts,
-        }
-    }
-
-    /// Adding a maximum Life mod line: Life rises, and thanks to the
-    /// build's increased Life% multiplier, the delta is >= the base value.
-    #[test]
-    fn adding_life_raises_life_through_increase_multipliers() {
-        let report =
-            marginal_contribution(&deadeye_request(vec!["+500 to maximum Life".to_string()]))
-                .unwrap();
-        let life = report
-            .deltas
-            .iter()
-            .find(|d| d.key == "Life")
-            .expect("Life should have changed");
-        assert!(life.after > life.before, "Life should rise");
-        // The base +500 gets amplified by the increased Life% multiplier ->
-        // the actual delta is >= 500 (proving it went through the real aggregation pipeline).
-        assert!(
-            life.delta >= 500.0,
-            "Life delta should be amplified by the increased% multiplier, actual {}",
-            life.delta
-        );
-    }
-
-    /// Adding an increased Damage mod line: DPS and Avg Hit rise (a positive marginal contribution).
-    #[test]
-    fn adding_increased_damage_raises_dps() {
-        let report =
-            marginal_contribution(&deadeye_request(vec!["40% increased Damage".to_string()]))
-                .unwrap();
-        let dps = report
-            .deltas
-            .iter()
-            .find(|d| d.key == "DPS (hit)")
-            .expect("DPS should have changed");
-        assert!(dps.delta > 0.0, "a damage-increasing mod should raise DPS");
-        assert!(dps.pct.unwrap() > 0.0);
-    }
 
     /// When the marginal report's deltas are empty, the text renderer emits
     /// a "no visible impact" note (independent of parsing / the build).
@@ -1986,33 +1789,190 @@ mod marginal_tests {
 }
 
 #[cfg(test)]
-mod calculate_tests {
-    use super::*;
+mod shared_build_api_tests {
+    use std::collections::BTreeMap;
+    use std::path::Path;
+    use std::rc::Rc;
 
-    /// `pobr calculate` injects the imported runtime constants: the
-    /// monster-level ailment and poise tables have no Rust copy, so without
-    /// them the enemy's thresholds are 0. Its enemy is level 1, whose
-    /// `base/monster_scaling.json` ailment threshold is 15.
+    use pobr_build::api::{calculate, decode, encode};
+    use pobr_build::xml_write::{XmlInput, write_build_xml};
+    use pobr_build::{BuildData, encode_pob_code};
+    use pobr_gamedata::GameData;
+    use serde_json::{Value, json};
+
+    fn load_synthetic() -> (Rc<GameData>, Rc<BuildData>) {
+        let dir = Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../fixtures/synthetic-pack"
+        ));
+        let game = Rc::new(GameData::new(dir));
+        let data = Rc::new(BuildData::load(&game).expect("load synthetic BuildData"));
+        (game, data)
+    }
+
     #[test]
-    fn calculate_reads_the_imported_monster_tables() {
-        let req = CalculateRequest {
-            input: MinimalInput {
-                base_hit_min: 100.0,
-                base_hit_max: 200.0,
-                base_action_rate: 1.0,
-                ..MinimalInput::default()
-            },
-            modifier_texts: vec![
-                "Adds 100 to 200 Cold Damage".into(),
-                "Adds 100 to 200 Fire Damage".into(),
-                "100% chance to Ignite".into(),
-            ],
+    fn cli_reuses_shared_api_xml_write_and_multiformat_codecs_directly() {
+        let (game, data) = load_synthetic();
+        let ring = "Rarity: RARE\nMoon Band\nMoonstone Loop\nImplicits: 0\n+25 to maximum Life";
+        let tree_version = game.tree_version().expect("synthetic tree version");
+
+        // 1. Direct xml_write -> PoB code -> api::decode::decode_build_json
+        let xml = write_build_xml(&XmlInput {
+            active_weapon_set: 1,
+            weapon_set_nodes: &[Vec::new(), Vec::new()],
+            level: 50,
+            class_name: "Moonkeeper",
+            ascendancy_name: "",
+            tree_version,
+            allocated_nodes: &[1, 2, 3],
+            attribute_choices: &BTreeMap::new(),
+            items: vec![("Ring 1".to_string(), ring.to_string())],
+            flasks: Vec::new(),
+            jewels: Vec::new(),
+            socket_groups: Vec::new(),
+            main_socket_group: None,
+            config_inputs: BTreeMap::new(),
+            custom_modifier_blocks: &[],
+            notes: Some("cli direct xml_write"),
+            party: &Default::default(),
+        });
+        let direct_code = encode_pob_code(&xml).expect("encode direct xml");
+        let decoded: Value = serde_json::from_str(
+            &decode::decode_build_json(&direct_code).expect("decode direct build"),
+        )
+        .unwrap();
+        assert_eq!(decoded["character"]["class_name"], "Moonkeeper");
+        assert_eq!(decoded["character"]["level"], 50);
+        assert_eq!(decoded["tree"]["allocated_nodes"], json!([1, 2, 3]));
+        assert_eq!(decoded["notes"], "cli direct xml_write");
+
+        // 2. api::encode::encode_build_json -> api::calculate::calculate_build_json
+        let bare_code = encode::encode_build_json(
+            &json!({
+                "character": {"level": 50, "class_name": "Moonkeeper"},
+            })
+            .to_string(),
+            || Ok(Rc::clone(&data)),
+            || Ok(Rc::clone(&game)),
+            str::to_owned,
+        )
+        .expect("encode bare build via pobr_build::api");
+        let request = json!({
+            "character": {"level": 50, "class_name": "Moonkeeper"},
+            "allocated_nodes": [1, 2, 3],
+            "items": [{"slot": "ring1", "text": ring}],
+            "notes": "cli direct api",
+            "breakdowns": []
+        });
+        let encoded_code = encode::encode_build_json(
+            &request.to_string(),
+            || Ok(Rc::clone(&data)),
+            || Ok(Rc::clone(&game)),
+            str::to_owned,
+        )
+        .expect("encode build via pobr_build::api");
+
+        let bare_calc: Value = serde_json::from_str(
+            &calculate::calculate_build_json(
+                &json!({"pob_code": bare_code, "breakdowns": []}).to_string(),
+                || Ok(Rc::clone(&data)),
+                || Ok(Rc::clone(&game)),
+                env!("CARGO_PKG_VERSION"),
+                str::to_owned,
+            )
+            .expect("calculate bare build"),
+        )
+        .unwrap();
+        let geared_calc: Value = serde_json::from_str(
+            &calculate::calculate_build_json(
+                &json!({"pob_code": encoded_code, "breakdowns": []}).to_string(),
+                || Ok(Rc::clone(&data)),
+                || Ok(Rc::clone(&game)),
+                env!("CARGO_PKG_VERSION"),
+                str::to_owned,
+            )
+            .expect("calculate encoded build"),
+        )
+        .unwrap();
+        let direct_calc: Value = serde_json::from_str(
+            &calculate::calculate_build_json(
+                &json!({"pob_code": direct_code, "breakdowns": []}).to_string(),
+                || Ok(Rc::clone(&data)),
+                || Ok(Rc::clone(&game)),
+                env!("CARGO_PKG_VERSION"),
+                str::to_owned,
+            )
+            .expect("calculate direct xml build"),
+        )
+        .unwrap();
+        let life_of = |resp: &Value| {
+            resp["stats"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["id"] == "Life")
+                .unwrap()["value"]
+                .as_f64()
+                .unwrap()
         };
-        let mut session = minimal_session(&req).expect("session");
-        session.perform_minimal().expect("perform");
-        let out = session.output();
-        assert_eq!(out.enemy_ailment_threshold, 15.0);
-        assert!(out.ignite_dps > 0.0, "ignite_dps={}", out.ignite_dps);
-        assert!(out.freeze_buildup_pct > 0.0);
+        assert!(
+            life_of(&geared_calc) >= life_of(&bare_calc) + 55.0,
+            "node 3 (+30 Life) + ring (+25 Life) must raise Life by at least 55 (bare={}, geared={})",
+            life_of(&bare_calc),
+            life_of(&geared_calc)
+        );
+        assert!(
+            (life_of(&geared_calc) - life_of(&direct_calc)).abs() < 1e-6,
+            "api::encode::encode_build_json must match direct xml_write output"
+        );
+
+        // 3. Multi-format .build encode/decode via api::decode::{encode_build_file_json, decode_build_file_json}
+        let planner_export: Value = serde_json::from_str(
+            &decode::encode_build_file_json(
+                &json!({"code": encoded_code, "name": "CLI Planner Roundtrip"}).to_string(),
+                || Ok(Rc::clone(&data)),
+                || Ok(Rc::clone(&game)),
+            )
+            .expect("export planner .build"),
+        )
+        .unwrap();
+        let planner_content = planner_export["files"][0]["content"]
+            .as_str()
+            .expect("planner .build content");
+        let planner_decoded: Value = serde_json::from_str(
+            &decode::decode_build_file_json(
+                planner_content,
+                || Ok(Rc::clone(&data)),
+                || Ok(Rc::clone(&game)),
+                |_| None,
+            )
+            .expect("decode planner .build"),
+        )
+        .unwrap();
+        assert!(planner_content.contains("CLI Planner Roundtrip"));
+        assert_eq!(planner_decoded["tree"]["allocated_nodes"], json!([1, 2, 3]));
+
+        let legacy_decoded: Value = serde_json::from_str(
+            &decode::decode_build_file_json(
+                &json!({
+                    "name": "Legacy Test",
+                    "passives": [{"id": "synthetic_node_1"}, {"id": "synthetic_node_3"}],
+                    "items": [],
+                    "skills": []
+                })
+                .to_string(),
+                || Ok(Rc::clone(&data)),
+                || Ok(Rc::clone(&game)),
+                |_| None,
+            )
+            .expect("decode legacy .build"),
+        )
+        .unwrap();
+        assert_eq!(legacy_decoded["tree"]["allocated_nodes"], json!([1, 3]));
     }
 }
+
+#[cfg(all(feature = "test-real-data", not(test)))]
+#[doc(hidden)]
+#[path = "../tests/real_data/test_real_data.rs"]
+pub mod test_real_data;

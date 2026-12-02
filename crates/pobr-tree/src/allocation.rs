@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-rs", ts(rename = "TreeAllocation"))]
 pub struct Allocation {
     pub shared: BTreeSet<u32>,
     pub exclusive: [BTreeSet<u32>; 2],
@@ -29,12 +31,15 @@ pub struct Grant {
 }
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-rs", ts(rename = "TreeEditAction"))]
 pub enum EditAction {
     Allocate,
     Refund,
     Promote,
 }
 #[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct AllocationPoints {
     pub points_used: u32,
     pub points_max: u32,
@@ -42,6 +47,8 @@ pub struct AllocationPoints {
 }
 
 #[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-rs", ts(rename = "TreeEditResult"))]
 pub struct EditResult {
     pub allocation: Allocation,
     pub added: Vec<u32>,

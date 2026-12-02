@@ -1,13 +1,13 @@
 import { expect, test } from '@playwright/test';
 import { readFileSync } from 'node:fs';
+import { dataFile } from './gameData';
 import type { PassiveNode } from '../src/api/types';
 import { buildPassiveGraph } from '../src/lib/passiveGraph';
 import { choose, goTo, settled } from './buildLibrary';
 import { importBuild } from './skillsAndCalcs';
 
 const code = readFileSync(new URL('../../examples/poe-ninja/2.txt', import.meta.url), 'utf8').trim();
-const version = readFileSync(new URL('../../data/CURRENT', import.meta.url), 'utf8').trim();
-const nodes: PassiveNode[] = JSON.parse(readFileSync(new URL(`../../data/${version}/base/passive_tree.json`, import.meta.url), 'utf8'));
+const nodes: PassiveNode[] = JSON.parse(readFileSync(dataFile('base/passive_tree.json'), 'utf8'));
 const graph = buildPassiveGraph(nodes);
 
 test('refunding an allocated leaf marks the computed heat map stale', async ({ page }) => {

@@ -74,6 +74,26 @@ runs:
       env:
         ACTIONLINT_VERSION: ${{ steps.versions.outputs.actionlint }}
       run: python3 devs/scripts/install-tool.py actionlint "$ACTIONLINT_VERSION"
+    - name: Offline Python build dependencies
+      if: inputs.scripts == 'true'
+      shell: bash
+      working-directory: ${{ github.action_path }}/../../..
+      run: |
+        wheel_dir="$RUNNER_TEMP/python-build-wheels"
+        mkdir -p "$wheel_dir"
+        python3 - "$wheel_dir" <<'PY'
+        import subprocess
+        import sys
+        import tomllib
+        from pathlib import Path
+
+        reqs = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))["build-system"]["requires"]
+        subprocess.run(
+            [sys.executable, "-m", "pip", "download", "--only-binary=:all:", "--dest", sys.argv[1], *reqs],
+            check=True,
+        )
+        PY
+        echo "PIP_FIND_LINKS=$wheel_dir" >> "$GITHUB_ENV"
     # Upstream LuaJIT has no official binaries for this pin. Retain only its
     # executable, not the source tree, and compile once on a genuine cache miss.
     - uses: actions/cache@v6
@@ -86,7 +106,7 @@ runs:
       shell: bash
       working-directory: ${{ github.workspace }}
       run: |
-        bash devs/scripts/driver.sh deps
+        python3 -m devtools dev deps
         echo "$GITHUB_WORKSPACE/.cache/runtime/bin" >> "$GITHUB_PATH"
     - name: Pinned GitHub CLI
       if: inputs.gh == 'true'

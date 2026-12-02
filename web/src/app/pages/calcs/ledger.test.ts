@@ -72,7 +72,7 @@ describe('lineText', () => {
     expect(ledgerDisplayText({ ...config, text: '10% increased Damage' }, 'zh-CN')).toBe('10% increased Damage');
     expect(ledgerDisplayText({ ...config, source_id: 'config.future' }, 'zh-CN')).toBe('配置：缺少配置名称');
     const generated = { ...config, source_id: 'config.raiseSpectreEnableCurses', text: 'SpectreCursesEnabled',
-      modifiers: [{ name: 'SpectreCursesEnabled', mod_type: 'FLAG', value: true, applied: null,
+      modifiers: [{ name: 'SpectreCursesEnabled', mod_type: 'FLAG' as const, value: true, applied: null,
         status: 'unread' as const, reason: null, used_in: [] }] };
     expect(ledgerDisplayText(generated, 'zh-CN', {
       raiseSpectreEnableCurses: configLabel('zh-CN', { var: 'raiseSpectreEnableCurses', label: 'Enable curses:' }),

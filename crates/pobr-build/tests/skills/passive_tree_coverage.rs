@@ -36,7 +36,7 @@ fn wildsurge_native_block_changes_only_storm_and_plant_spells() {
         let plain = run(false);
         let allocated = run(true);
         for (name, factor) in [("Damage", 1.5), ("Cost", 0.5), ("Duration", 0.25)] {
-            let query = |session: &pobr_core::calc::CompletedCalculationSession| {
+            let query = |session: &pobr_rules::session::CompletedCalculationSession| {
                 session
                     .mod_db()
                     .more(session.config(), &[ModName::from(name)])

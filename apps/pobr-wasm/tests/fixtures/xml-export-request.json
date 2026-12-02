@@ -1,0 +1,20 @@
+{
+    "character": { "level": 85, "class_name": "Sorceress" },
+    "tree_version": "test_tree",
+    "allocated_nodes": [3, 1],
+    "attribute_choices": { "3": "str", "1": "dex" },
+    "items": [{ "slot": "ring1", "text": "Rarity: NORMAL\nA & B Ring\n\n" }],
+    "flasks": [{ "slot": "Charm 1", "text": "Rarity: NORMAL\nRuby Charm", "active": false }],
+    "jewels": [{ "socket_node": 3, "text": "Rarity: NORMAL\nEmerald" }],
+    "main_socket_group": 0,
+    "socket_groups": [{
+        "enabled": false, "weapon_set": 2, "slot": "weapon1", "source": "Item:7:A & B",
+        "main_active_skill": 1,
+        "gems": [{ "skill_id": "", "name_spec": "Unknown <\"slot\"> & 'name'", "level": 0,
+                   "quality": 17, "stat_set_index": 2, "enable_global_2": false }]
+    }],
+    "config_inputs": { "array": [1], "boolean": false, "large": 9007199254740993,
+                       "scaled": 1.0, "text": "<B> & \"C\"" },
+    "custom_modifier_blocks": [{ "title": "A > B", "enabled": false, "text": "<test> & test" }],
+    "notes": "<notes> & notes"
+}

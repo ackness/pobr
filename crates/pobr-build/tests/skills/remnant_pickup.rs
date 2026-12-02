@@ -1,14 +1,17 @@
 //! Remnant collector recovery does not inherit creator-owned duplicate effects.
+use pobr_build::SessionDetailExt;
+use pobr_build::display_value;
 use pobr_build::{
     Build, BuildData, DataOrchestratorOptions, calculate_with_data_session, parse_build,
 };
-use pobr_core::calc::{
-    CalculationSession, CompletedCalculationSession, MinimalInput,
+use pobr_calc::calc::{
+    MinimalInput,
     remnant_pickup::{CONFIG_INPUTS, STATS},
 };
-use pobr_core::rules::config_interpreter::ConfigInputValue;
-use pobr_core::{CalcConfig, Modifier, display_value};
+use pobr_calc::{CalcConfig, Modifier};
 use pobr_data::prelude::*;
+use pobr_rules::rules::config_interpreter::ConfigInputValue;
+use pobr_rules::session::{CalculationSession, CompletedCalculationSession};
 
 use crate::test_data as data;
 fn build(skill: &str, nodes: &str, config: &str) -> Build {
@@ -101,22 +104,10 @@ fn remnant_pickup_current_passives_separate_collector_recovery_and_creator_effec
             assert!(detail.derived.is_some(), "{id}");
         }
         assert!(
-            pobr_core::display_catalog()
+            pobr_build::display_catalog()
                 .iter()
-                .find(|d| d.id.as_str() == *id)
-                .unwrap()
-                .pob_key
-                .is_none()
+                .any(|d| d.id.as_str() == *id)
         );
-    }
-    let reference = calculate_with_data_session(
-        &build("FireballPlayer", "46124,40985", input),
-        &d,
-        &DataOrchestratorOptions::default().on_reference_basis(),
-    )
-    .unwrap();
-    for id in STATS {
-        close(value(&reference, id), 0.0);
     }
 }
 
@@ -195,7 +186,7 @@ fn remnant_pickup_rates_require_explicit_frequency_and_recovery_respects_missing
 
 #[test]
 fn remnant_pickup_reuses_generation_without_collecting_or_changing_configured_flame_stacks() {
-    let remnants = SkillTypes::from_pob2_name("GeneratesRemnants").unwrap();
+    let remnants = SkillTypes::GENERATES_REMNANTS;
     let cfg = CalcConfig::spell()
         .with_mode_combat(true)
         .with_skill_types(remnants);

@@ -1,12 +1,13 @@
 import { expect, test } from '@playwright/test';
 import { readFileSync } from 'node:fs';
+import { dataVersion as relevanceVersion } from './gameData';
 import { choose, configGroupNames, go, idle, nativeSelect, noMotion, openConfigGroup, savedState } from './configPage';
 import { EXTENDED } from './tags';
 
 test.use(noMotion);
 
-// Controls the data audit found not to exist in this game version are not offered on the page.
-const gameRelevance: { data_version: string; excluded: Record<string, unknown> } =
+// Controls the data audit found not to exist in the audited game version are not offered on the page.
+const gameRelevance: { excluded: Record<string, unknown> } =
   JSON.parse(readFileSync('src/lib/configGameRelevance.json', 'utf8'));
 
 // The full catalog sweep takes over two minutes, so it is split into shares that run on separate workers: share k
@@ -26,7 +27,7 @@ for (let share = 0; share < SHARES; share++) {
     const { version } = await (await page.request.get('/data/manifest.json')).json();
     const catalog: { options: { var: string }[] } = await (await page.request.get(`/data/${version}/overlay/config_options.json`)).json();
     // Repeated catalog definitions resolve to one control per saved key.
-    const absent = new Set(gameRelevance.data_version === version ? Object.keys(gameRelevance.excluded) : []);
+    const absent = new Set(relevanceVersion === version ? Object.keys(gameRelevance.excluded) : []);
     const expectedKeys = [...new Set(catalog.options.map(option => option.var))]
       .filter(key => key !== 'customMods' && key !== 'enemyIsBoss' && !absent.has(key)).sort();
     const visitedKeys: string[] = [];

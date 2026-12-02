@@ -3,21 +3,21 @@
 use pobr_data::item::{EquipmentSlot, Item};
 use pobr_data::modifier::ModType;
 
-use super::super::collect::{granted_passive_defs, radius_jewel_grant_modifiers};
+use super::super::collect::granted_passive_defs;
 use super::super::item::weapon::clean_item_text;
 use super::super::scale_trunc_2dp;
+use super::super::selection_memo::SelectionScope;
 use super::super::skill::resolve::clean_grant_text;
 use crate::build::Build;
-use crate::build_data::BuildData;
 
 /// Scale each scalable numeric item bonus once using PoB2's `HighPrecisionRules`,
 /// including bonuses granted to another actor. Keep `unscalable` modifiers, LIST
 /// wrappers, flags, text, conditions and attribution intact. A delta copy is not
 /// equivalent for MORE or OVERRIDE modifiers.
 pub(crate) fn scale_item_bonuses(
-    modifiers: &mut [pobr_core::Modifier],
+    modifiers: &mut [pobr_calc::Modifier],
     scale: f64,
-    rules: &pobr_core::HighPrecisionRules,
+    rules: &pobr_calc::HighPrecisionRules,
 ) {
     if scale == 1.0 {
         return;
@@ -27,12 +27,12 @@ pub(crate) fn scale_item_bonuses(
             continue;
         }
         match &mut modifier.value {
-            pobr_core::ModValue::Number(value) => {
+            pobr_calc::ModValue::Number(value) => {
                 *value =
                     rules.scale_number(modifier.name.as_str(), modifier.mod_type, *value, scale);
             }
-            pobr_core::ModValue::NestedMods(inner) => scale_item_bonuses(inner, scale, rules),
-            pobr_core::ModValue::Bool(_) | pobr_core::ModValue::Text(_) => {}
+            pobr_calc::ModValue::NestedMods(inner) => scale_item_bonuses(inner, scale, rules),
+            pobr_calc::ModValue::Bool(_) | pobr_calc::ModValue::Text(_) => {}
         }
     }
 }
@@ -64,29 +64,12 @@ pub(crate) fn kalandra_reflected_ring<'a>(
     Some(other)
 }
 
-/// Parses a GemProperty mod (extended; matching vendor ModParser.lua:3468's
-/// `([%+%-]%d+)%%? to (%a+) of all ?([%a%-' ]*) skills? ?w?i?t?h? ?a?n?
-/// ?(%a+) ?r?e?q?u?i?r?e?m?e?n?t?`):
-/// - `+N to Level of all [<category> ]Skills` → Level
-/// - `+N% to Quality of all [<category> ]Skills` → Quality (the tree's "Skill Gem
-///   Quality" small passive / the Gemling ascendancy etc.)
-/// - the suffix `with a <Strength|Dexterity|Intelligence> requirement` →
-///   `attr_req` (vendor's gemRequirements)
-///
-/// First strips `{fractured}` braces and `[internal name|display name]` bracket markers
-/// and lowercases via [`clean_grant_text`] (the `[Quality]` shape a tree stat can take).
-/// Returns `None` for any other form.
-pub(crate) fn slot_bonus_effect_scales(
-    build: &Build,
-    data: &BuildData,
+/// Collects the bonus effect each slot gains from the character's modifiers.
+pub(in crate::calc_orchestrator) fn slot_bonus_effect_scales(
+    scope: SelectionScope<'_>,
 ) -> Vec<(EquipmentSlot, f64)> {
-    super::super::selection_memo::slot_bonus_scales(build, data, || {
-        compute_slot_bonus_effect_scales(build, data)
-    })
-}
-
-fn compute_slot_bonus_effect_scales(build: &Build, data: &BuildData) -> Vec<(EquipmentSlot, f64)> {
     use EquipmentSlot::{Amulet, Ring1, Ring2, Ring3, Weapon2};
+    let (build, data) = (scope.build, scope.data);
     let mut scales: Vec<(EquipmentSlot, f64)> = Vec::new();
     let mut add = |slots: &[EquipmentSlot], inc: f64| {
         for s in slots {
@@ -120,7 +103,7 @@ fn compute_slot_bonus_effect_scales(build: &Build, data: &BuildData) -> Vec<(Equ
     // Only a line saying "bonuses gained from" can scale a slot, so the others are
     // dropped before they are cleaned and lowercased. Link markup may wrap a noun of
     // the phrase ("[Bonuses|bonuses]"), never the verb, so "gained from" is required.
-    let relevant = |text: &str| pobr_core::skill_env::contains_ascii_ci(text, "gained from");
+    let relevant = |text: &str| pobr_rules::skill_env::contains_ascii_ci(text, "gained from");
     let mut texts: Vec<String> = Vec::new();
     let nodes = data.passive_nodes_for(build.tree_version.as_deref());
     for id in &build.tree.allocated_nodes {
@@ -153,7 +136,7 @@ fn compute_slot_bonus_effect_scales(build: &Build, data: &BuildData) -> Vec<(Equ
     }
     // Radius grants have already been scaled as structured modifiers, including
     // the data-driven precision rules. Read stable stat IDs instead of rebuilding text.
-    for modifier in radius_jewel_grant_modifiers(build, data) {
+    for modifier in scope.radius_jewel_grants() {
         if modifier.mod_type != ModType::Inc {
             continue;
         }
@@ -184,7 +167,8 @@ fn compute_slot_bonus_effect_scales(build: &Build, data: &BuildData) -> Vec<(Equ
     }
     // Ordinary socketed jewels enter the same global ModDb as equipment. Match
     // their injection scaling (including The Adorned) before scaling the quiver.
-    let jewel_effect = pobr_core::skill_env::CorruptedJewelEffect::from_jewels(build.jewel_items());
+    let jewel_effect =
+        pobr_rules::skill_env::CorruptedJewelEffect::from_jewels(build.jewel_items());
     for (socket, jewel) in &build.jewels {
         let inc = super::super::collect::jewel_socket_increase(*socket, build, data, || {
             jewel_effect.increase_for(jewel)
@@ -246,10 +230,11 @@ fn compute_slot_bonus_effect_scales(build: &Build, data: &BuildData) -> Vec<(Equ
 
 #[cfg(test)]
 mod tests {
-    use super::{scale_item_bonuses, slot_bonus_effect_scales};
+    use super::super::super::SelectionMemo;
+    use super::scale_item_bonuses;
     use crate::build::Build;
     use crate::build_data::BuildData;
-    use pobr_core::{ModTag, ModValue, Modifier};
+    use pobr_calc::{ModTag, ModValue, Modifier};
     use pobr_data::catalog::BaseItemDef;
     use pobr_data::item::{EquipmentSlot, Item, ItemBaseId, ItemRarity, RolledDefence};
     use pobr_data::modifier::ModType;
@@ -320,7 +305,7 @@ mod tests {
             .with_tag(ModTag::condition("TestCondition", false))
             .with_origin(origin.clone())
         };
-        let rules = pobr_core::HighPrecisionRules::default();
+        let rules = pobr_calc::HighPrecisionRules::default();
         for (scale, expected) in [
             (1.0, payload(3.0, -20.0, 100.0)),
             (1.5, payload(4.0, -30.0, 150.0)),
@@ -343,7 +328,7 @@ mod tests {
             map.insert(mod_type.to_string(), precision);
             map
         };
-        let rules = pobr_core::HighPrecisionRules::from_def(HighPrecisionModsDef {
+        let rules = pobr_calc::HighPrecisionRules::from_def(HighPrecisionModsDef {
             default_high_precision: 1,
             more_default_round_decimals: 2,
             mods: BTreeMap::from([
@@ -410,7 +395,8 @@ mod tests {
                     ],
                 ),
             );
-        let scales = slot_bonus_effect_scales(&quiver_build, &data);
+        let memo = SelectionMemo::new(&data);
+        let scales = memo.scoped_to(&quiver_build).slot_bonus_scales();
         let scale_of = |slot: EquipmentSlot| {
             scales
                 .iter()
@@ -436,7 +422,8 @@ mod tests {
                     ],
                 ),
             );
-        let focus_scales = slot_bonus_effect_scales(&focus_build, &data);
+        let memo = SelectionMemo::new(&data);
+        let focus_scales = memo.scoped_to(&focus_build).slot_bonus_scales();
         let focus_scale = focus_scales
             .iter()
             .find(|(s, _)| *s == EquipmentSlot::Weapon2)

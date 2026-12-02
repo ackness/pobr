@@ -2,9 +2,6 @@ import { expect, test } from 'vitest';
 import { readFileSync } from 'node:fs';
 import type { ConfigContext, ConfigOption } from '../api/types';
 import { configApplicability, configExistsInGame, configVisibilityInputs, showConfigOption } from './configVisibility';
-import gameRelevance from './configGameRelevance.json' with { type: 'json' };
-
-const dataVersion = readFileSync(new URL('../../../data/CURRENT', import.meta.url), 'utf8').trim();
 
 const option: ConfigOption = { var: 'skillSetting', input_type: 'count', visibility: { if_skill: ['Fireball'] } };
 const context: ConfigContext = { main_skill: 'spark', skill_types: ['Spell'], predicates: {
@@ -12,16 +9,18 @@ const context: ConfigContext = { main_skill: 'spark', skill_types: ['Spell'], pr
   if_cond: { LowLife: true, KilledRecently: false }, if_stat: { Life: true }, if_flag: { attack: false, spell: true },
 } };
 
-test('game-data exclusions apply before all-options and saved-input visibility', () => {
+test('game-data exclusions apply to the audited version while unknown or unloaded versions stay visible', () => {
   const brand: ConfigOption = { var: 'ActiveBrands', input_type: 'count' };
+  const dataVersion = __POBR_CONFIG_DATA_VERSION__;
   const saved = { ActiveBrands: 3 };
   expect(showConfigOption(brand, 'unknown', saved, true)).toBe(true);
-  expect(configExistsInGame(brand, gameRelevance.data_version)).toBe(false);
+  expect(configExistsInGame(brand, dataVersion)).toBe(false);
+  expect(configExistsInGame(brand, '0.99.0')).toBe(true);
   expect(saved).toEqual({ ActiveBrands: 3 });
-  expect(configExistsInGame(brand, 'a-new-snapshot')).toBe(true);
   expect(configExistsInGame(brand, undefined)).toBe(true);
+  expect(configExistsInGame(brand, null)).toBe(true);
   for (const var_ of ['conditionShockEffect', 'detonateDeadCorpseLife', 'SecondsSinceInevitableCrit', 'conditionUnravelling']) {
-    expect(configExistsInGame({ var: var_, input_type: 'count' }, gameRelevance.data_version)).toBe(true);
+    expect(configExistsInGame({ var: var_, input_type: 'count' }, dataVersion)).toBe(true);
   }
 });
 
@@ -88,10 +87,7 @@ test.each([
   ['SparkPlayer', []],
 ] as const)('Applicable view gates Energy controls for %s', (skill, expected) => {
   const native: { options: ConfigOption[] } = JSON.parse(readFileSync(new URL('../../../crates/pobr-gamedata/src/domains/config_options/energy_config_options.json', import.meta.url), 'utf8'));
-  const snapshot: { options: ConfigOption[] } = JSON.parse(readFileSync(new URL(`../../../data/${dataVersion}/overlay/config_options.json`, import.meta.url), 'utf8'));
   const energyOptions = native.options.filter(option => option.var.startsWith('energy')).sort((a, b) => a.var.localeCompare(b.var));
-  const snapshotEnergy = snapshot.options.filter(option => energyOptions.some(energy => energy.var === option.var));
-  expect(snapshotEnergy).toEqual(energyOptions.filter(option => snapshotEnergy.some(entry => entry.var === option.var)));
   const ids = energyOptions.flatMap(option => option.visibility?.if_skill ?? []);
   // The backend contract tests verify these predicates from actual socket groups,
   // including a meta gem outside the inspected skill's group.

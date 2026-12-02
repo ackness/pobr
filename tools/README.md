@@ -5,7 +5,8 @@ enter through [mise tasks](../mise.toml); game-facing commands live in `apps/`.
 
 | Directory | Responsibility |
 | --- | --- |
-| `precompile-mods/` | Generate and audit precompiled modifier rules |
+| `pobr-pack/` | Offline fact/locale packer (`pobr-pack`) for v3 patch-sync workflows |
+| `pobr-parity/` | Offline PoB2 parity diagnostics, L2 snapshots, `pob-keys`, and modifier rule audit (`mod-audit`) |
 | [pob2-oracle/](pob2-oracle/README.md) | Run the pinned Lua reference through a headless bridge |
 
 Data acquisition, source publication and the domain adapter that turns RePoE facts

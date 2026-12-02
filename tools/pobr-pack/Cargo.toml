@@ -1,0 +1,23 @@
+[package]
+name = "pobr-pack"
+version.workspace = true
+edition.workspace = true
+publish = false
+description = "Compiles neutral RePoE client facts, evergreen PoBR rules, and locale packages into PoBR runtime snapshots and compact Web blocks"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+crc32fast = "1"
+flate2 = "1"
+pobr-data = { workspace = true }
+regex = { workspace = true }
+serde = { workspace = true }
+# Raw PSG coordinates must round-trip exactly.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+sha2 = { workspace = true }
+
+[dev-dependencies]
+pobr-gamedata = { workspace = true }
+
+[lints]
+workspace = true

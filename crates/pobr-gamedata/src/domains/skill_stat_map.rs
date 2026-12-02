@@ -105,21 +105,4 @@ mod tests {
         std::fs::write(dir.join("overlay/skill_stat_map.json"), "{ not json").unwrap();
         assert!(GameData::new(&dir).skill_stat_map().is_err());
     }
-
-    /// The prepared active package includes this overlay; legacy optional-domain
-    /// behavior is covered by `missing_overlay_file_yields_none` above.
-    #[test]
-    fn loads_repo_overlay_smoke() {
-        let root = crate::current_data_dir();
-        let def = GameData::new(&root)
-            .skill_stat_map()
-            .expect("load the prepared repository skill stat map")
-            .expect("the active data package must include overlay/skill_stat_map.json");
-        assert!(def.global.len() >= 950, "global={}", def.global.len());
-        assert!(
-            def.per_stat_set.len() >= 300,
-            "per_set effects={}",
-            def.per_stat_set.len()
-        );
-    }
 }

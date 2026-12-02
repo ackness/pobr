@@ -10,8 +10,8 @@ use std::io::Read;
 use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
+use pobr_calc::calc::MinimalInput;
 use pobr_cli::{CalculateBuildRequest, CalculateRequest, ParseItemRequest};
-use pobr_core::calc::MinimalInput;
 use pobr_data::monster::EnemyTier;
 
 #[derive(Debug, Parser)]
@@ -123,11 +123,6 @@ struct CalculateBuildArgs {
     /// With --breakdown or --usage, print the JSON report instead of text.
     #[arg(long)]
     json: bool,
-    /// Calculate on the basis of the code's reference values: the models their
-    /// exporter lacks (Energy triggering, a rain's landing arrows) are off, for
-    /// the output and the breakdowns alike.
-    #[arg(long)]
-    reference_basis: bool,
     /// Report what the calculation did with each of the build's lines: applied
     /// (and the stats each reaches), left out and why, never read, or not
     /// parsed, with the item, node or config holding it. As text, the lines not
@@ -259,7 +254,6 @@ fn run(cli: Cli) -> Result<String, Box<dyn std::error::Error>> {
             let detail = pobr_cli::BuildDetail {
                 full_dps: args.full_dps,
                 breakdown: args.breakdown.clone(),
-                reference_basis: args.reference_basis,
                 usage: args.usage,
             };
             let req = build_calc_build_request(args)?;
@@ -447,7 +441,6 @@ mod tests {
             "calculate-build",
             "--file",
             "code.txt",
-            "--reference-basis",
             "--full-dps",
             "--enemy-level",
             "80",
@@ -456,7 +449,6 @@ mod tests {
         let Command::CalculateBuild(args) = cli.command else {
             panic!("calculate-build must keep its own command");
         };
-        assert!(args.reference_basis);
         assert!(args.full_dps);
         assert_eq!(args.enemy_level, 80);
         assert_eq!(args.enemy_tier, "pinnacle");

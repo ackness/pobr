@@ -1,0 +1,956 @@
+//! Calculation request DTOs plus shared request handling (decode/create a
+//! build, apply overrides, orchestration options, session execution).
+
+use std::cell::OnceCell;
+use std::collections::BTreeMap;
+
+use pobr_calc::calc::MinimalInput;
+#[cfg(feature = "ts-rs")]
+use pobr_data::build_config::ConfigInputJson;
+use pobr_data::build_config::CustomModifierBlock;
+use pobr_data::display_stat::{DisplayStatCategory, DisplayStatId, DisplayStatValue};
+use pobr_data::item::{EquipmentSlot, Item};
+use pobr_data::monster::EnemyTier;
+use pobr_data::passive_tree::{AttributeChoice, NodeId};
+use pobr_rules::ingest::item_text::{ItemTextError, parse_pob_xml_item};
+use pobr_rules::rules::config_interpreter::ConfigInputValue;
+use pobr_rules::session::CompletedCalculationSession;
+use serde::{Deserialize, Serialize};
+
+use super::{ApiError, limb_slot_from_id, slot_from_id};
+use crate::build::GemSkillRef;
+use crate::build_session::EquipmentTarget;
+use crate::{
+    Build, BuildData, CharacterIdentity, DataOrchestratorOptions, SocketGroup, WeaponSet,
+    calculate_with_data_session_prepared, decode_pob_code, import_build,
+    import_build_with_allocated_nodes, radius_jewel_from_text,
+};
+
+/// A degraded record for a single source item's **text** failing to parse:
+/// that item is skipped and the calculation continues, with this going into
+/// the response's `item_errors`; the frontend uses it to flag that slot in
+/// red without aborting the whole calculation. Structural errors (an
+/// unknown slot name, etc. — client bugs) still go through the hard error
+/// [`ApiError::bad_request`].
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+pub struct SlotIssue {
+    /// The equipment slot id / `Flask N`·`Charm N` slot name / `Jewel@<socket_node>`.
+    pub slot: String,
+    pub message: String,
+}
+
+/// Keep request order even for successfully parsed slots. The public issue DTO
+/// does not distinguish the two weapon sets and its array order is observable.
+#[derive(Clone)]
+pub struct EquipmentEntry {
+    pub slot: EquipmentSlot,
+    pub issue: Option<SlotIssue>,
+}
+
+#[derive(Default, Clone)]
+pub struct BuildOverrideIssues {
+    pub items: Option<Vec<EquipmentEntry>>,
+    pub alternate_items: Option<Vec<EquipmentEntry>>,
+    pub rest: Vec<SlotIssue>,
+}
+
+impl BuildOverrideIssues {
+    pub fn with_imported(&self, imported: Vec<SlotIssue>) -> Vec<SlotIssue> {
+        let mut issues = imported;
+        issues.extend(
+            self.items
+                .iter()
+                .chain(&self.alternate_items)
+                .flatten()
+                .filter_map(|entry| entry.issue.clone()),
+        );
+        issues.extend_from_slice(&self.rest);
+        issues
+    }
+}
+
+pub fn equipment_slot(id: &str, target: EquipmentTarget) -> Result<EquipmentSlot, ApiError> {
+    let slot = slot_from_id(id).map_err(|e| ApiError::bad_request(e).with_slot(id))?;
+    if matches!(target, EquipmentTarget::Alternate)
+        && !matches!(slot, EquipmentSlot::Weapon1 | EquipmentSlot::Weapon2)
+    {
+        return Err(
+            ApiError::bad_request("alternate_items must contain only weapons").with_slot(id),
+        );
+    }
+    Ok(slot)
+}
+
+pub fn parse_equipment_with_parser(
+    slot: EquipmentSlot,
+    text: &str,
+    localize: impl Fn(&str) -> String,
+    parse_item: impl Fn(&str) -> Result<Item, ItemTextError>,
+) -> (Option<Item>, EquipmentEntry) {
+    let (item, issue) = match parse_item(&localize(text)) {
+        Ok(item) => (Some(item), None),
+        Err(e) => (
+            None,
+            Some(SlotIssue {
+                slot: slot.id().to_owned(),
+                message: format!("{e:?}"),
+            }),
+        ),
+    };
+    (item, EquipmentEntry { slot, issue })
+}
+
+pub fn parse_equipment_with(
+    slot: EquipmentSlot,
+    text: &str,
+    localize: impl Fn(&str) -> String,
+) -> (Option<Item>, EquipmentEntry) {
+    parse_equipment_with_parser(slot, text, localize, parse_pob_xml_item)
+}
+
+pub fn parse_attribute_choice(s: &str) -> Result<AttributeChoice, String> {
+    match s {
+        "str" => Ok(AttributeChoice::Strength),
+        "dex" => Ok(AttributeChoice::Dexterity),
+        "int" => Ok(AttributeChoice::Intelligence),
+        other => Err(format!("unknown attribute choice: {other}")),
+    }
+}
+
+/// A character-identity override (the necessary surface for starting a
+/// build from scratch / changing level and class after import).
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-rs", ts(optional_fields))]
+pub struct CharacterOverride {
+    pub level: Option<u32>,
+    pub class_name: Option<String>,
+    pub ascendancy_name: Option<String>,
+}
+
+/// A gem entry for a manual skill group (either active or support; the
+/// first one in the group is the active skill, matching XML import
+/// semantics). `gem_id` isn't sent up — it's reverse-looked-up from the
+/// `gem_effects` table by `skill_id` (support classification depends on the gem id).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-rs", ts(optional_fields = nullable))]
+pub struct GemInput {
+    #[cfg_attr(feature = "ts-rs", ts(as = "Option<bool>", optional))]
+    pub enabled: bool,
+    pub count: Option<f64>,
+    pub enable_global_1: Option<bool>,
+    pub enable_global_2: Option<bool>,
+    pub skill_id: String,
+    pub level: u32,
+    pub quality: u32,
+    /// PoB stat-set selection (1-based); omitted selects the primary form.
+    pub stat_set_index: Option<u32>,
+    /// Source display metadata for unresolved slots; never used to resolve calculation effects.
+    pub name_spec: Option<String>,
+    /// Whether the gem is corrupted; omitted means it is not.
+    #[cfg_attr(feature = "ts-rs", ts(as = "Option<bool>", optional))]
+    pub corrupted: bool,
+    /// The monster a minion gem summons (PoB `skillMinion`); a Companion's
+    /// beast and a Spectre's monster set the Spirit it reserves.
+    pub minion: Option<String>,
+    /// Which of the minion's skills it uses (PoB `skillMinionSkill`,
+    /// 1-based); omitted is the first.
+    pub minion_skill: Option<u32>,
+}
+
+impl Default for GemInput {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            count: None,
+            enable_global_1: None,
+            enable_global_2: None,
+            skill_id: String::new(),
+            level: 20,
+            quality: 0,
+            stat_set_index: None,
+            name_spec: None,
+            corrupted: false,
+            minion: None,
+            minion_skill: None,
+        }
+    }
+}
+
+/// A manual skill group (wholesale replaces the build's socket_groups).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-rs", ts(optional_fields = nullable))]
+pub struct SocketGroupInput {
+    /// Legacy clients used this before masking enabled by weapon set. New
+    /// requests preserve user enablement independently of weapon-set activity.
+    pub full_dps_enabled: Option<bool>,
+    #[cfg_attr(feature = "ts-rs", ts(as = "Option<bool>", optional))]
+    pub include_in_full_dps: bool,
+    pub group_count: Option<f64>,
+    #[cfg_attr(feature = "ts-rs", ts(optional = nullable, type = "1 | 2 | null"))]
+    pub weapon_set: Option<u8>,
+    pub slot: Option<String>,
+    pub enabled: bool,
+    /// PoB's 1-based selection among non-support gems; absent selects the first.
+    pub main_active_skill: Option<usize>,
+    /// The source marker for an equipment-granted skill group (passed
+    /// through from decode; `None` for a manual group).
+    pub source: Option<String>,
+    pub gems: Vec<GemInput>,
+}
+
+impl Default for SocketGroupInput {
+    fn default() -> Self {
+        Self {
+            full_dps_enabled: None,
+            include_in_full_dps: false,
+            group_count: None,
+            weapon_set: None,
+            slot: None,
+            enabled: true,
+            main_active_skill: None,
+            source: None,
+            gems: Vec::new(),
+        }
+    }
+}
+
+/// Manual equipment (a raw PoB text block, using the same parser as the
+/// import path; wholesale replaces the equipment slot).
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+pub struct SlotItemInput {
+    pub slot: String,
+    pub text: String,
+}
+
+/// An equipped flask/charm and its selection, independent of effective application.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+pub struct UtilitySlotInput {
+    pub slot: String,
+    pub text: String,
+    #[serde(default = "utility_active_default")]
+    #[cfg_attr(feature = "ts-rs", ts(as = "Option<bool>", optional))]
+    pub active: bool,
+}
+
+fn utility_active_default() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-rs", ts(rename = "WeaponSwap"))]
+pub struct WeaponSwapInput {
+    /// The weapon set in use, 1 or 2.
+    #[cfg_attr(feature = "ts-rs", ts(type = "1 | 2"))]
+    pub active: u8,
+    /// The other set's weapons. A group bound to that set (a skill one of
+    /// them grants) is used with them.
+    pub alternate_items: Vec<SlotItemInput>,
+    /// The passives allocated in only one set, per set (export only).
+    pub exclusive_nodes: [Vec<u32>; 2],
+}
+
+/// A manual tree-socket jewel (wholesale replaces them; only takes effect
+/// if the socket node is allocated, matching XML import gating).
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+pub struct JewelInput {
+    pub socket_node: u32,
+    pub text: String,
+}
+
+/// A calculation request: at least one of `pob_code` and `character` must
+/// be given — with a code, it's decoded as the baseline and overrides are
+/// applied on top; without one, `character` starts an empty build from
+/// scratch (PoB2's "new build" semantics).
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-rs", ts(optional_fields))]
+pub struct CalculateBuildRequest {
+    /// Omitted: legacy defaults; empty: no detail work; otherwise only these ids.
+    pub breakdowns: Option<Vec<String>>,
+    /// Select an actor for requested ids; omitted keeps the player (legacy defaults include minions).
+    pub breakdown_actor: Option<crate::breakdown::BreakdownActor>,
+    /// Put `breakdown_descriptors` in the response. It is left out by default: the table
+    /// depends only on the engine build and is about a third of a response, so a client
+    /// takes it once from `breakdown_descriptors_json` instead. No other field changes.
+    #[cfg_attr(feature = "ts-rs", ts(as = "Option<bool>", optional))]
+    pub include_descriptors: bool,
+    /// Collect visibility facts for Config; ordinary calculations keep read tracking off.
+    #[cfg_attr(feature = "ts-rs", ts(as = "Option<bool>", optional))]
+    pub config_context: bool,
+    /// Opt in to evaluating all included effects; ordinary edits stay on the main-skill path.
+    #[cfg_attr(feature = "ts-rs", ts(as = "Option<bool>", optional))]
+    pub full_dps: bool,
+    /// The weapon set in use (`active`, which calculation reads), plus the
+    /// editable inactive weapons and weapon-set passives that export writes.
+    /// `None` keeps the set of the code's active item set (a new build: 1).
+    #[cfg_attr(feature = "ts-rs", ts(optional = nullable))]
+    pub weapon_swap: Option<WeaponSwapInput>,
+    #[cfg_attr(feature = "ts-rs", ts(as = "Option<String>", optional))]
+    pub pob_code: String,
+    /// Preserve the imported passive tree instead of implicitly migrating it.
+    #[cfg_attr(feature = "ts-rs", ts(optional = nullable))]
+    pub tree_version: Option<String>,
+    /// The character-identity override (level / class / ascendancy; each field optional).
+    pub character: Option<CharacterOverride>,
+    /// The allocated-node-set override (interactive point allocation:
+    /// wholesale replaces the build's allocated_nodes).
+    pub allocated_nodes: Option<Vec<u32>>,
+    /// The attribute-choice small-node override (node skill id ->
+    /// `"str"|"dex"|"int"`; wholesale replaces them).
+    #[cfg_attr(
+        feature = "ts-rs",
+        ts(as = "Option<BTreeMap<String, pobr_data::passive_tree::AttributeChoice>>")
+    )]
+    pub attribute_choices: Option<BTreeMap<u32, String>>,
+    /// The skill-group override (manual editing: wholesale replaces them;
+    /// `None` = keep the code's decoded result).
+    pub socket_groups: Option<Vec<SocketGroupInput>>,
+    /// The equipment override (manual editing: wholesale replaces every equipment slot).
+    pub items: Option<Vec<SlotItemInput>>,
+    /// Equipped utilities: omission keeps both imported collections; an explicit
+    /// list replaces both, partitioned by selection. Empty clears every utility.
+    pub flasks: Option<Vec<UtilitySlotInput>>,
+    /// The Transcendent limb override (wholesale replaces `limbs`; slots are
+    /// `arm1`, `arm2`, `leg1`, `leg2`).
+    pub limbs: Option<Vec<SlotItemInput>>,
+    /// The tree-socket jewel override (including radius jewels: `in Radius
+    /// also grant` lines rewrite passive mod lines via geometric expansion).
+    pub jewels: Option<Vec<JewelInput>>,
+    /// Equipment-socket jewels, by exact PoB ItemSet slot name. An explicit
+    /// empty list clears these; omission retains imported equipment jewels.
+    pub equipment_jewels: Option<Vec<SlotItemInput>>,
+    /// The main-socket-group override (0-based, used for switching the main skill on the Skills page).
+    pub main_socket_group: Option<usize>,
+    /// The effective-DPS basis (defaults to true, matching PoB2's main panel basis).
+    pub mode_effective: Option<bool>,
+    /// The enemy-tier override (`"none" | "boss" | "pinnacle" | "uber"`).
+    #[cfg_attr(feature = "ts-rs", ts(as = "Option<EnemyTier>"))]
+    pub enemy_tier: Option<String>,
+    /// Extra global modifier text (for debugging / hypothetical analysis).
+    #[cfg_attr(feature = "ts-rs", ts(as = "Option<Vec<String>>", optional))]
+    pub extra_modifiers: Vec<String>,
+    /// Editable PoB groups. `None` keeps the legacy request behavior; an
+    /// explicit empty array clears imported custom modifiers.
+    pub custom_modifier_blocks: Option<Vec<CustomModifierBlock>>,
+    pub party: Option<crate::party::Party>,
+    /// The `<Config>` input override (Config page toggles; bool/number/string).
+    #[cfg_attr(
+        feature = "ts-rs",
+        ts(as = "Option<BTreeMap<String, ConfigInputJson>>", optional)
+    )]
+    pub config_inputs: BTreeMap<String, serde_json::Value>,
+    /// Notes (only written into `<Notes>` by `encode_build_json`; ignored by the calculation path).
+    #[cfg_attr(feature = "ts-rs", ts(optional = nullable))]
+    pub notes: Option<String>,
+    /// The original build code at import time (used only by
+    /// `encode_build_json`): the output is based on it, replacing only the
+    /// currently active set, with every other loadout preserved as-is.
+    /// Defaults to generating a single set from scratch.
+    #[serde(default)]
+    pub base_code: Option<String>,
+}
+
+pub fn validate_utilities(utilities: &[UtilitySlotInput]) -> Result<(), ApiError> {
+    let mut slots = std::collections::HashSet::new();
+    for utility in utilities {
+        if !matches!(
+            utility.slot.as_str(),
+            "Flask 1" | "Flask 2" | "Charm 1" | "Charm 2" | "Charm 3"
+        ) {
+            return Err(ApiError::bad_request(format!(
+                "unknown flask/charm slot: {}",
+                utility.slot
+            ))
+            .with_slot(utility.slot.as_str()));
+        }
+        if !slots.insert(utility.slot.as_str()) {
+            return Err(ApiError::bad_request(format!(
+                "duplicate flask/charm slot: {}",
+                utility.slot
+            ))
+            .with_slot(utility.slot.as_str()));
+        }
+    }
+    Ok(())
+}
+
+pub fn validate_equipment_jewels(jewels: &[SlotItemInput]) -> Result<(), ApiError> {
+    let mut slots = std::collections::HashSet::new();
+    for jewel in jewels {
+        if !crate::xml_build::is_equipment_jewel_slot(&jewel.slot)
+            || !slots.insert(jewel.slot.as_str())
+        {
+            return Err(ApiError::bad_request(format!(
+                "invalid or duplicate equipment jewel slot: {}",
+                jewel.slot
+            ))
+            .with_slot(jewel.slot.as_str()));
+        }
+    }
+    Ok(())
+}
+
+fn parse_enemy_tier(s: &str) -> Result<EnemyTier, String> {
+    match s {
+        "none" => Ok(EnemyTier::None),
+        "boss" => Ok(EnemyTier::Boss),
+        "pinnacle" => Ok(EnemyTier::Pinnacle),
+        "uber" => Ok(EnemyTier::Uber),
+        other => Err(format!("unknown enemy_tier: {other}")),
+    }
+}
+
+pub fn json_to_config_value(v: &serde_json::Value) -> Result<ConfigInputValue, String> {
+    match v {
+        serde_json::Value::Bool(b) => Ok(ConfigInputValue::Bool(*b)),
+        serde_json::Value::Number(n) => Ok(ConfigInputValue::Number(n.as_f64().unwrap_or(0.0))),
+        serde_json::Value::String(s) => Ok(ConfigInputValue::Text(s.clone())),
+        other => Err(format!("unsupported config value: {other}")),
+    }
+}
+
+/// A manual skill group -> [`SocketGroup`]: the active skill is the first
+/// non-support gem in the group (determined by a data-table lookup, more
+/// robust than XML's "the first one is active"); the gem id is
+/// reverse-looked-up from the `gem_effects` table by effect id (support classification depends on it).
+pub fn socket_group_from_input(input: &SocketGroupInput, data: &BuildData) -> SocketGroup {
+    let mut group = SocketGroup {
+        include_in_full_dps: input.include_in_full_dps,
+        group_count: input.group_count,
+        weapon_set: input.weapon_set,
+        slot: input.slot.clone(),
+        enabled: input.enabled,
+        main_active_skill: input.main_active_skill,
+        source: input.source.clone(),
+        ..SocketGroup::default()
+    };
+    for gem in &input.gems {
+        if gem.skill_id.is_empty() {
+            continue;
+        }
+        let gem_id = data
+            .gem_effects
+            .get(&gem.skill_id)
+            .map(|e| e.gem_id.clone());
+        let is_support = gem_id
+            .as_deref()
+            .and_then(|id| data.is_support_gem(id))
+            .unwrap_or(false);
+        if gem.enabled && group.active_skill_id.is_none() && !is_support {
+            group.active_skill_id = Some(gem.skill_id.clone());
+            group.active_gem_level = Some(gem.level);
+            group.active_gem_quality = Some(gem.quality);
+        }
+        group.gem_skills.push(GemSkillRef {
+            enabled: gem.enabled,
+            count: gem.count,
+            enable_global_1: gem.enable_global_1,
+            enable_global_2: gem.enable_global_2,
+            skill_id: gem.skill_id.clone(),
+            gem_level: gem.level,
+            global_level_bonus: None,
+            quality: gem.quality,
+            stat_set_index: gem.stat_set_index,
+            name_spec: None,
+            corrupted: gem.corrupted,
+            minion: gem.minion.clone(),
+            minion_skill: gem.minion_skill,
+            ..Default::default()
+        });
+        if let Some(gem_id) = gem_id {
+            group.gem_ids.push(gem_id);
+        }
+    }
+    group
+}
+
+/// Applies the request's overrides to a decoded/newly-created build
+/// (character / tree / skill groups / equipment and its weapon set / main
+/// socket group / config).
+pub fn apply_request_overrides_with(
+    build: &mut Build,
+    req: &CalculateBuildRequest,
+    data: &BuildData,
+    localize: impl Fn(&str) -> String + Copy,
+) -> Result<Vec<SlotIssue>, ApiError> {
+    apply_request_overrides_with_parser(build, req, data, localize, parse_pob_xml_item)
+}
+
+pub fn apply_request_overrides_with_parser(
+    build: &mut Build,
+    req: &CalculateBuildRequest,
+    data: &BuildData,
+    localize: impl Fn(&str) -> String + Copy,
+    parse_item: impl Fn(&str) -> Result<Item, ItemTextError> + Copy,
+) -> Result<Vec<SlotIssue>, ApiError> {
+    let issues = apply_build_overrides_with_parser(build, req, data, localize, parse_item)?;
+    config_overrides(req)?.apply(&mut build.config, localize);
+    Ok(issues.with_imported(Vec::new()))
+}
+
+/// Bulk overrides independent of configuration, also applied once when opening an edit session.
+pub fn apply_build_overrides_with(
+    build: &mut Build,
+    req: &CalculateBuildRequest,
+    data: &BuildData,
+    localize: impl Fn(&str) -> String + Copy,
+) -> Result<BuildOverrideIssues, ApiError> {
+    apply_build_overrides_with_parser(build, req, data, localize, parse_pob_xml_item)
+}
+
+pub fn apply_build_overrides_with_parser(
+    build: &mut Build,
+    req: &CalculateBuildRequest,
+    data: &BuildData,
+    localize: impl Fn(&str) -> String + Copy,
+    parse_item: impl Fn(&str) -> Result<Item, ItemTextError> + Copy,
+) -> Result<BuildOverrideIssues, ApiError> {
+    let mut issues = BuildOverrideIssues::default();
+    if let Some(version) = &req.tree_version {
+        build.tree_version = Some(version.clone());
+    }
+    if let Some(ch) = &req.character {
+        if let Some(level) = ch.level {
+            build.character.level = level;
+        }
+        if let Some(class_name) = &ch.class_name {
+            build.character.class_name = class_name.clone();
+        }
+        if let Some(ascendancy_name) = &ch.ascendancy_name {
+            build.character.ascendancy_name = ascendancy_name.clone();
+        }
+    }
+    if let Some(nodes) = &req.allocated_nodes {
+        build.tree.allocated_nodes = nodes.iter().map(|&n| NodeId(n)).collect();
+    }
+    if let Some(choices) = &req.attribute_choices {
+        build.tree.attribute_overrides = choices
+            .iter()
+            .map(|(&node, choice)| Ok((NodeId(node), parse_attribute_choice(choice)?)))
+            .collect::<Result<_, String>>()
+            .map_err(ApiError::bad_request)?;
+    }
+    if let Some(groups) = &req.socket_groups {
+        build.socket_groups = groups
+            .iter()
+            .map(|g| socket_group_from_input(g, data))
+            .collect();
+    }
+    if let Some(items) = &req.items {
+        build.items.clear();
+        let entries = issues.items.insert(Vec::with_capacity(items.len()));
+        for item in items {
+            let slot = equipment_slot(&item.slot, EquipmentTarget::Active)?;
+            let (parsed, entry) =
+                parse_equipment_with_parser(slot, &item.text, localize, parse_item);
+            if let Some(parsed) = parsed {
+                build.items.insert(slot, parsed);
+            }
+            entries.push(entry);
+        }
+    }
+    // The weapon set in use decides modifiers "while using Weapon Set 1/2".
+    // Without `weapon_swap` the build keeps its own set.
+    if let Some(swap) = &req.weapon_swap {
+        let active = swap.active;
+        build.weapon_set = WeaponSet::from_number(active).ok_or_else(|| {
+            ApiError::bad_request(format!("weapon_swap.active must be 1 or 2, got {active}"))
+        })?;
+        let mut other_nodes: Vec<_> = build
+            .tree
+            .allocated_nodes
+            .iter()
+            .copied()
+            .filter(|node| !swap.exclusive_nodes[usize::from(active - 1)].contains(&node.0))
+            .collect();
+        for &node in &swap.exclusive_nodes[usize::from(2 - active)] {
+            if !other_nodes.contains(&NodeId(node)) {
+                other_nodes.push(NodeId(node));
+            }
+        }
+        build.other_weapon_set_nodes = Some(other_nodes);
+        build.other_weapons.clear();
+        let entries = issues
+            .alternate_items
+            .insert(Vec::with_capacity(swap.alternate_items.len()));
+        for item in &swap.alternate_items {
+            let slot = equipment_slot(&item.slot, EquipmentTarget::Alternate)?;
+            let (parsed, entry) =
+                parse_equipment_with_parser(slot, &item.text, localize, parse_item);
+            if let Some(parsed) = parsed {
+                build.other_weapons.insert(slot, parsed);
+            }
+            entries.push(entry);
+        }
+    }
+    if let Some(flasks) = &req.flasks {
+        validate_utilities(flasks)?;
+        build.utility_slots.clear();
+        build.inactive_utility_slots.clear();
+        for flask in flasks {
+            let text = localize(&flask.text);
+            match parse_item(&text) {
+                Ok(parsed) => {
+                    let slots = if flask.active {
+                        &mut build.utility_slots
+                    } else {
+                        &mut build.inactive_utility_slots
+                    };
+                    slots.push((flask.slot.clone(), parsed));
+                }
+                Err(e) => issues.rest.push(SlotIssue {
+                    slot: flask.slot.clone(),
+                    message: format!("{e:?}"),
+                }),
+            }
+        }
+    }
+    if let Some(limbs) = &req.limbs {
+        build.limbs.clear();
+        for limb in limbs {
+            let slot = limb_slot_from_id(&limb.slot)
+                .map_err(|e| ApiError::bad_request(e).with_slot(limb.slot.as_str()))?;
+            let text = localize(&limb.text);
+            match parse_item(&text) {
+                Ok(parsed) => {
+                    build.limbs.insert(slot, parsed);
+                }
+                Err(e) => issues.rest.push(SlotIssue {
+                    slot: limb.slot.clone(),
+                    message: format!("{e:?}"),
+                }),
+            }
+        }
+    }
+    if let Some(jewels) = &req.equipment_jewels {
+        validate_equipment_jewels(jewels)?;
+        build
+            .jewels
+            .retain(|(socket, _)| *socket != crate::build::JewelSocket::Equipment);
+        for jewel in jewels {
+            let text = localize(&jewel.text);
+            match parse_item(&text) {
+                Ok(parsed) => build
+                    .jewels
+                    .push((crate::build::JewelSocket::Equipment, parsed)),
+                Err(error) => issues.rest.push(SlotIssue {
+                    slot: jewel.slot.clone(),
+                    message: format!("{error:?}"),
+                }),
+            }
+        }
+    }
+    if let Some(jewels) = &req.jewels {
+        // Explicit allocations can be resolved now. Item-granted sockets are
+        // resolved against the selected tree by the shared calculation path.
+        let allocated: std::collections::HashSet<u32> =
+            build.tree.allocated_nodes.iter().map(|n| n.0).collect();
+        let mut plain = Vec::new();
+        let mut radius = Vec::new();
+        build.granted_socket_jewels.clear();
+        for jewel in jewels {
+            let text = localize(&jewel.text);
+            let parsed = match parse_item(&text) {
+                Ok(p) => p,
+                Err(e) => {
+                    issues.rest.push(SlotIssue {
+                        slot: format!("Jewel@{}", jewel.socket_node),
+                        message: format!("{e:?}"),
+                    });
+                    continue;
+                }
+            };
+            let radius_jewel = radius_jewel_from_text(jewel.socket_node, &text);
+            if !allocated.contains(&jewel.socket_node) {
+                build
+                    .granted_socket_jewels
+                    .push((jewel.socket_node, parsed, radius_jewel));
+                continue;
+            }
+            plain.push((crate::build::JewelSocket::Node(jewel.socket_node), parsed));
+            if let Some(rj) = radius_jewel {
+                radius.push(rj);
+            }
+        }
+        build
+            .jewels
+            .retain(|(socket, _)| *socket == crate::build::JewelSocket::Equipment);
+        build.jewels.extend(plain);
+        build.radius_jewels = radius;
+    }
+    if let Some(main) = req.main_socket_group {
+        // The contract is 0-based (web index semantics); Build's internal
+        // representation matches PoB XML's 1-based indexing.
+        build.main_socket_group = Some(main + 1);
+    }
+    if let Some(party) = &req.party {
+        build.party = party.clone();
+    }
+    Ok(issues)
+}
+
+pub fn config_overrides(
+    req: &CalculateBuildRequest,
+) -> Result<crate::build_session::ConfigOverrides, ApiError> {
+    Ok(crate::build_session::ConfigOverrides {
+        inputs: req
+            .config_inputs
+            .iter()
+            .map(|(key, value)| {
+                Ok((
+                    key.clone(),
+                    json_to_config_value(value).map_err(ApiError::bad_request)?,
+                ))
+            })
+            .collect::<Result<_, ApiError>>()?,
+        custom_modifier_blocks: req.custom_modifier_blocks.clone(),
+    })
+}
+
+pub fn orchestrator_options_with(
+    req: &CalculateBuildRequest,
+    localize: impl Fn(&str) -> String,
+) -> Result<DataOrchestratorOptions, ApiError> {
+    Ok(DataOrchestratorOptions {
+        base_input: MinimalInput::default(),
+        inject_character_base: true,
+        mode_effective: req.mode_effective.unwrap_or(true),
+        enemy_tier: req
+            .enemy_tier
+            .as_deref()
+            .map(parse_enemy_tier)
+            .transpose()
+            .map_err(ApiError::bad_request)?
+            .unwrap_or_default(),
+        extra_modifier_texts: req
+            .extra_modifiers
+            .iter()
+            .map(|line| localize(line))
+            .collect(),
+        ..Default::default()
+    })
+}
+
+pub fn parse_build_from_request(req: &CalculateBuildRequest) -> Result<Build, ApiError> {
+    Ok(import_build_from_request(req)?.0)
+}
+
+/// The request's baseline build, with an issue for each item its code uses
+/// that could not be read and that the request does not replace. Without
+/// this a `{ pob_code }` request is calculated minus that gear, silently.
+pub fn import_build_from_request(
+    req: &CalculateBuildRequest,
+) -> Result<(Build, Vec<SlotIssue>), ApiError> {
+    if req.pob_code.trim().is_empty() {
+        // Starting a build from scratch (PoB2's "new build" semantics): an
+        // empty build with no equipment/skill groups, with character
+        // identity coming from the character override (class is required, level defaults to 1).
+        let ch = req
+            .character
+            .as_ref()
+            .ok_or_else(|| ApiError::bad_request("either pob_code or character is required"))?;
+        let class_name = ch.class_name.clone().ok_or_else(|| {
+            ApiError::bad_request("character.class_name is required for a scratch build")
+        })?;
+        // Quest rewards aren't injected here: they're uniformly rebuilt by
+        // apply_request_overrides from the merged config inputs (the XML
+        // and direct-construction paths share one basis, and rewards can be changed on the Config page after import).
+        let build = Build::new().with_character(CharacterIdentity {
+            level: ch.level.unwrap_or(1),
+            class_name,
+            ascendancy_name: ch.ascendancy_name.clone().unwrap_or_default(),
+        });
+        return Ok((build, Vec::new()));
+    }
+    let xml = decode_pob_code(req.pob_code.trim())
+        .map_err(|e| ApiError::decode_error(format!("decode: {e}")))?;
+    let imported = if let Some(nodes) = &req.allocated_nodes {
+        import_build_with_allocated_nodes(&xml, nodes)
+    } else {
+        import_build(&xml)
+    }
+    .map_err(|e| ApiError::decode_error(format!("parse build: {e}")))?;
+
+    let mut issues = Vec::new();
+    for item in imported.report.missing_items() {
+        for used in &item.used_in {
+            // The request's own section replaces the code's; its items are
+            // reported by `apply_request_overrides`.
+            let (replaced, slot) = if let Some(node) = used.strip_prefix("socket:") {
+                (req.jewels.is_some(), format!("Jewel@{node}"))
+            } else if used == "jewel" {
+                (req.jewels.is_some(), "Jewel".to_string())
+            } else if used.starts_with("Flask ") || used.starts_with("Charm ") {
+                (req.flasks.is_some(), used.clone())
+            } else {
+                (req.items.is_some(), used.clone())
+            };
+            if !replaced {
+                issues.push(SlotIssue {
+                    slot,
+                    message: item.reason.clone(),
+                });
+            }
+        }
+    }
+    Ok((imported.build, issues))
+}
+
+/// The display stat id for the hit DPS of one minion summoned by the calculated
+/// skill. The display catalog reads only the player's output, and which minion
+/// is the calculated skill's is known from the prepared build, so this API adds
+/// it: to `calculate_build_json`'s stats, and as a stat the what-if endpoints
+/// (node power, variants, attribution) can measure.
+pub const MAIN_MINION_DPS: &str = "MainMinionDPS";
+
+/// A finished calculation with the facts its stat reads need from the build view
+/// it used.
+pub struct CalculatedBuild {
+    pub session: CompletedCalculationSession,
+    pub main_minion_index: Option<usize>,
+    display_values: OnceCell<Vec<DisplayStatValue>>,
+}
+
+impl CalculatedBuild {
+    pub fn new(session: CompletedCalculationSession, prepared: &Build, data: &BuildData) -> Self {
+        let output = session.output();
+        let main_minion = crate::main_skill_minion_in_view(prepared, data, output);
+        let main_minion_index = main_minion.and_then(|main| {
+            output
+                .minions
+                .iter()
+                .position(|minion| std::ptr::eq(main, minion))
+        });
+        Self {
+            session,
+            main_minion_index,
+            display_values: OnceCell::new(),
+        }
+    }
+
+    pub fn display_values(&self) -> &[DisplayStatValue] {
+        self.display_values.get_or_init(|| {
+            let mut values = crate::extract_display_values(self.session.output());
+            if let Some(value) = self.stat_value(MAIN_MINION_DPS) {
+                values.push(DisplayStatValue {
+                    id: DisplayStatId::new(MAIN_MINION_DPS),
+                    value,
+                    category: DisplayStatCategory::Offence,
+                });
+            }
+            values
+        })
+    }
+
+    /// One display stat, by display catalog id or [`MAIN_MINION_DPS`] (0 without
+    /// a main minion, as the catalog reads 0 for an absent output).
+    /// Does not build the full display list.
+    pub fn stat(&self, id: &str) -> f64 {
+        self.stat_value(id).unwrap_or(0.0)
+    }
+
+    fn stat_value(&self, id: &str) -> Option<f64> {
+        let output = self.session.output();
+        if id == MAIN_MINION_DPS {
+            return self
+                .main_minion_index
+                .map(|index| output.minions[index].dps);
+        }
+        Some(crate::display_value(output, id))
+    }
+}
+
+/// Calculates a build and keeps what [`CalculatedBuild::stat`] reads.
+pub fn calculate_build(
+    build: &Build,
+    data: &BuildData,
+    opts: &DataOrchestratorOptions,
+) -> Result<CalculatedBuild, crate::BuildError> {
+    let (session, prepared) = calculate_with_data_session_prepared(build, data, opts)?;
+    Ok(CalculatedBuild::new(session, &prepared, data))
+}
+
+pub fn run_session_for_build(
+    build: &Build,
+    data: &BuildData,
+    req: &CalculateBuildRequest,
+    localize: impl Fn(&str) -> String,
+) -> Result<CalculatedBuild, ApiError> {
+    let opts = orchestrator_options_with(req, localize)?;
+    Ok(calculate_build(build, data, &opts).map_err(|e| format!("calculate: {e}"))?)
+}
+
+pub fn full_dps_for_build(
+    build: &Build,
+    data: &BuildData,
+    req: &CalculateBuildRequest,
+    localize: impl Fn(&str) -> String,
+) -> Result<pobr_calc::calc::output::FullDpsOutput, ApiError> {
+    let mut full_build = build.clone();
+    for (group, input) in full_build
+        .socket_groups
+        .iter_mut()
+        .zip(req.socket_groups.iter().flatten())
+    {
+        group.enabled = input.full_dps_enabled.unwrap_or(input.enabled);
+    }
+    Ok(crate::calc_orchestrator::full_dps::calculate(
+        &full_build,
+        data,
+        &orchestrator_options_with(req, localize)?,
+    )
+    .map_err(|e| format!("Full DPS: {e}"))?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stat_reads_do_not_build_the_display_list() {
+        let data = crate::synthetic_build_data();
+        let build = Build::new().with_character(CharacterIdentity {
+            level: 80,
+            class_name: "Moonkeeper".into(),
+            ascendancy_name: String::new(),
+        });
+        let calculated = calculate_build(&build, &data, &Default::default()).unwrap();
+        assert!(calculated.display_values.get().is_none());
+        assert!(calculated.stat("Life") > 0.0);
+        assert_eq!(calculated.stat("Life"), calculated.session.output().life);
+        assert_eq!(calculated.stat(MAIN_MINION_DPS), 0.0);
+        assert_eq!(calculated.stat("UnknownStat"), 0.0);
+        assert!(calculated.display_values.get().is_none());
+
+        let values = calculated.display_values();
+        assert!(calculated.display_values.get().is_some());
+        assert!(std::ptr::eq(values, calculated.display_values()));
+        assert_eq!(
+            serde_json::to_string(values).unwrap(),
+            serde_json::to_string(&crate::extract_display_values(calculated.session.output()))
+                .unwrap()
+        );
+        for value in values {
+            assert_eq!(
+                calculated.stat(value.id.as_str()).to_bits(),
+                value.value.to_bits()
+            );
+        }
+    }
+}

@@ -1,7 +1,6 @@
-/** Mirrors build_api/crafting.rs. Spawn weights are ordered, including zero exclusions. */
-export interface CraftingMetadata {
-  bases: { id: string; name: string; item_class: string; tags: string[]; mod_domain: number;
-    display_names?: Partial<Record<'zh-CN' | 'zh-TW', string>> }[];
-  mods: { id: string; domain: number; kind: 'prefix' | 'suffix'; level: number; group: string;
-    spawn_weights: { tag: string; weight: number }[] }[];
-}
+import type { CraftBase, CraftCatalog } from './generated/catalog.js';
+
+/** Web display names are added from locale data after reading the WASM catalog. */
+export type CraftingMetadata = Omit<CraftCatalog, 'bases'> & {
+  bases: (CraftBase & { display_names?: Partial<Record<'zh-CN' | 'zh-TW', string>> })[];
+};

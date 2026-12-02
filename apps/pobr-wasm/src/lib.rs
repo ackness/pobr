@@ -17,7 +17,6 @@ pub mod build_api;
 pub mod locales;
 pub mod session;
 pub mod state;
-mod xml_write;
 
 pub use build_api::{
     attribution_json, available_locales_json, breakdown_descriptors_json, calculate_build_json,
@@ -31,7 +30,12 @@ pub use build_api::{
     unique_item_draft_json,
 };
 pub use build_api::{
-    preview_tree_conversion_json, preview_tree_edit_json, support_groups_compatible_json,
+    check_tree_connectivity_json, class_names_json, config_options_json, enemy_presets_json,
+    gem_descriptions_json, jewel_bases_json, localize_lines_detailed_json,
+    localize_names_detailed_json, localized_gem_catalog_json, localized_item_crafting_catalog_json,
+    passive_tree_json, passive_tree_meta_json, preview_tree_conversion_json,
+    preview_tree_edit_json, reconcile_jewel_allocation_json, support_groups_compatible_json,
+    trade_catalog_json,
 };
 pub use session::calculate_json;
 pub use state::{
@@ -45,7 +49,7 @@ pub use state::{
 /// compares them at boot (see [`wasm::schema_version`]); a mismatch prompts
 /// a hard refresh — closing the door on "stale frontend cache + new wasm
 /// assets" silently breaking.
-pub const SCHEMA_VERSION: u32 = 22;
+pub const SCHEMA_VERSION: u32 = 23;
 
 /// wasm-bindgen bindings: compiled only under the `wasm` feature, exposing
 /// functions with the same names as the host API to JS.
@@ -116,6 +120,17 @@ pub mod wasm {
         crate::build_api::calculate_build_json(request_json).map_err(|err| JsError::new(&err))
     }
 
+    #[wasm_bindgen(js_name = startBuildSessionJson)]
+    pub fn start_build_session_json(request_json: &str) -> Result<String, JsError> {
+        crate::build_api::start_build_session_json(request_json).map_err(|err| JsError::new(&err))
+    }
+
+    #[wasm_bindgen(js_name = applyBuildPatchJson)]
+    pub fn apply_build_patch_json(revision: u32, patch_json: &str) -> Result<String, JsError> {
+        crate::build_api::apply_build_patch_json(revision, patch_json)
+            .map_err(|err| JsError::new(&err))
+    }
+
     /// JS entry point: batch group compatibility for the editor and support planner.
     #[wasm_bindgen(js_name = supportGroupsCompatibleJson)]
     pub fn support_groups_compatible_json(input: &str) -> Result<String, JsError> {
@@ -165,10 +180,11 @@ pub mod wasm {
         crate::build_api::line_usage_json(request_json).map_err(|err| JsError::new(&err))
     }
 
-    /// JS entry point: `gemCatalogJson() -> string` (the gem picker's catalog).
+    /// JS entry point: `gemCatalogJson() -> string` (the gem picker's catalog,
+    /// with native `BaseItemTypes.Name` display names merged when present).
     #[wasm_bindgen(js_name = gemCatalogJson)]
     pub fn gem_catalog_json() -> Result<String, JsError> {
-        crate::build_api::gem_catalog_json().map_err(|err| JsError::new(&err))
+        crate::build_api::localized_gem_catalog_json().map_err(|err| JsError::new(&err))
     }
 
     #[wasm_bindgen(js_name = minionCatalogJson)]
@@ -276,7 +292,7 @@ pub mod wasm {
 
     #[wasm_bindgen(js_name = itemCraftingCatalogJson)]
     pub fn item_crafting_catalog_json() -> Result<String, JsError> {
-        crate::build_api::item_crafting_catalog_json().map_err(|err| JsError::new(&err))
+        crate::build_api::localized_item_crafting_catalog_json().map_err(|err| JsError::new(&err))
     }
 
     #[wasm_bindgen(js_name = normalizeItemDraftJson)]
@@ -314,5 +330,84 @@ pub mod wasm {
     #[wasm_bindgen(js_name = optimizeVariantsJson)]
     pub fn optimize_variants_json(request_json: &str) -> Result<String, JsError> {
         crate::build_api::optimize_variants_json(request_json).map_err(|err| JsError::new(&err))
+    }
+
+    /// JS entry point: `tradeCatalogJson() -> string` (`overlay/trade_catalog.json`).
+    #[wasm_bindgen(js_name = tradeCatalogJson)]
+    pub fn trade_catalog_json() -> Result<String, JsError> {
+        crate::build_api::trade_catalog_json().map_err(|err| JsError::new(&err))
+    }
+
+    /// JS entry point: `jewelBasesJson() -> string` (`Jewel` entries from `base/base_items.json`).
+    #[wasm_bindgen(js_name = jewelBasesJson)]
+    pub fn jewel_bases_json() -> Result<String, JsError> {
+        crate::build_api::jewel_bases_json().map_err(|err| JsError::new(&err))
+    }
+
+    /// JS entry point: `passiveTreeJson(treeVersion) -> string` (in-memory passive tree projection).
+    #[wasm_bindgen(js_name = passiveTreeJson)]
+    pub fn passive_tree_json(tree_version: &str) -> Result<String, JsError> {
+        crate::build_api::passive_tree_json(tree_version).map_err(|err| JsError::new(&err))
+    }
+
+    /// JS entry point: `passiveTreeMetaJson() -> string` (`base/passive_tree_meta.json`).
+    #[wasm_bindgen(js_name = passiveTreeMetaJson)]
+    pub fn passive_tree_meta_json() -> Result<String, JsError> {
+        crate::build_api::passive_tree_meta_json().map_err(|err| JsError::new(&err))
+    }
+
+    /// JS entry point: `configOptionsJson() -> string` (`overlay/config_options.json` options array).
+    #[wasm_bindgen(js_name = configOptionsJson)]
+    pub fn config_options_json() -> Result<String, JsError> {
+        crate::build_api::config_options_json().map_err(|err| JsError::new(&err))
+    }
+
+    /// JS entry point: `enemyPresetsJson() -> string` (`base/enemy_presets.json` or `"null"`).
+    #[wasm_bindgen(js_name = enemyPresetsJson)]
+    pub fn enemy_presets_json() -> Result<String, JsError> {
+        crate::build_api::enemy_presets_json().map_err(|err| JsError::new(&err))
+    }
+
+    /// JS entry point: `classNamesJson() -> string` (class/ascendancy names with native scopes).
+    #[wasm_bindgen(js_name = classNamesJson)]
+    pub fn class_names_json() -> Result<String, JsError> {
+        crate::build_api::class_names_json().map_err(|err| JsError::new(&err))
+    }
+
+    /// JS entry point: `gemDescriptionsJson() -> string` (compact gem description index or `"null"`).
+    #[wasm_bindgen(js_name = gemDescriptionsJson)]
+    pub fn gem_descriptions_json() -> Result<String, JsError> {
+        crate::build_api::gem_descriptions_json().map_err(|err| JsError::new(&err))
+    }
+
+    /// JS entry point: `localizeLinesDetailedJson(lang, linesJson) -> string`.
+    #[wasm_bindgen(js_name = localizeLinesDetailedJson)]
+    pub fn localize_lines_detailed_json(lang: &str, lines_json: &str) -> Result<String, JsError> {
+        crate::build_api::localize_lines_detailed_json(lang, lines_json)
+            .map_err(|err| JsError::new(&err))
+    }
+
+    /// JS entry point: `localizeNamesDetailedJson(lang, requestsJson) -> string`.
+    #[wasm_bindgen(js_name = localizeNamesDetailedJson)]
+    pub fn localize_names_detailed_json(
+        lang: &str,
+        requests_json: &str,
+    ) -> Result<String, JsError> {
+        crate::build_api::localize_names_detailed_json(lang, requests_json)
+            .map_err(|err| JsError::new(&err))
+    }
+
+    /// JS entry point: `reconcileJewelAllocationJson(requestJson) -> string`.
+    #[wasm_bindgen(js_name = reconcileJewelAllocationJson)]
+    pub fn reconcile_jewel_allocation_json(request_json: &str) -> Result<String, JsError> {
+        crate::build_api::reconcile_jewel_allocation_json(request_json)
+            .map_err(|err| JsError::new(&err))
+    }
+
+    /// JS entry point: `checkTreeConnectivityJson(requestJson) -> string`.
+    #[wasm_bindgen(js_name = checkTreeConnectivityJson)]
+    pub fn check_tree_connectivity_json(request_json: &str) -> Result<String, JsError> {
+        crate::build_api::check_tree_connectivity_json(request_json)
+            .map_err(|err| JsError::new(&err))
     }
 }

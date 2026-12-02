@@ -1,0 +1,55 @@
+{
+  "schema_version": 3,
+  "contract_version": 1,
+  "poe_version": "0.5.synthetic",
+  "domains": {
+    "base": [
+      "active_skill_types",
+      "base_items",
+      "cost_types",
+      "granted_effect_levels",
+      "granted_effect_stat_sets",
+      "granted_effects",
+      "mods",
+      "monster_scaling",
+      "passive_tree",
+      "passive_tree_meta",
+      "skill_gems",
+      "weapon_types"
+    ],
+    "overlay": [
+      "mod_parser_rules",
+      "special_mods",
+      "stat_descriptions"
+    ],
+    "generated": []
+  },
+  "languages": [
+    "zh-CN",
+    "zh-TW"
+  ],
+  "files": {
+    "base/active_skill_types.json": "7cb357981ccae767fe7fe225c5ad0b82ceb52d4cf72cd02d7c571b68d251dcb1",
+    "base/base_items.json": "bf4162435a6e4de7a66924c2d320f00fee6ae2d218a0dcfcf171ef00a3bf2b2f",
+    "base/cost_types.json": "62e446919fce435dc4a407c1e251585569ef584c151d748de1911498e9a3aae1",
+    "base/granted_effect_levels.json": "53ad41fb8cacd436e915e637202e73f9676c8603699d94f807370602f8b51408",
+    "base/granted_effect_stat_sets.json": "a605006579b3911f3d76cccb233b972d33de64c4d29216cab3a1ff77942e0fdb",
+    "base/granted_effects.json": "a99da79f6ba5a05f8f1d84ad0be757ae8f6b83ae9f52556cd720e24dfb5a8a0c",
+    "base/mods.json": "541aa1912aabc9a864357d0c34c0794e2173e1695ea16ad33239dfe3e743417b",
+    "base/monster_scaling.json": "2e71161b4d6401ee2bc1d90f043a4f1983087bc65af6874f4f701727063910b8",
+    "base/passive_tree.json": "55e7aa256778fd49900e473d0ba2817bcb086416711a64b952c49af760d139f1",
+    "base/passive_tree_meta.json": "d81d23f3b50daae0e0d9d732089048a9d689e8165b60ac88f2db754a456f2e99",
+    "base/skill_gems.json": "5be272e8f70bee1845bd1535b027d25f32a7572ae5c45ba15f8453ccd2b99264",
+    "base/weapon_types.json": "ca310b50d8b6ad3bea1bb0cd738812fe4575cfbf0c8653fb66dab245c7b766f2",
+    "overlay/mod_parser_rules.json": "67882ffbade2ee81c01ccc0bc1f0c304bc84f5587a14c0922fba2d90c8597747",
+    "overlay/special_mods.json": "a359ef612ccecd9b40a48ea925a2f1ecaa110363e08e44067e5625d755a42d58",
+    "overlay/stat_descriptions.json": "5ba83ac61f28686e920ce1912f76891890bd2c75fd8605d6945a0c12fed53ada",
+    "i18n/zh-CN/_meta.json": "2959c3f01b275fca95d4d28a9e84391efc604826b7b7e93cdbd2e85c3cafb927",
+    "i18n/zh-CN/base_items.json": "9118489214e6400b971e1d4d7a849f275c2f8632ccd0aa66ee32ef49be65e181",
+    "i18n/zh-CN/passive_names.json": "4d31261232a4e15c1c2d661d882c001159f6f7f5a054506547024bb7c85b3812",
+    "i18n/zh-CN/stat_lines.json": "3f3496a0a83925891979efbc8af6319794103df5c417eded6eea4e6fbe0d1f34",
+    "i18n/zh-TW/_meta.json": "2959c3f01b275fca95d4d28a9e84391efc604826b7b7e93cdbd2e85c3cafb927",
+    "i18n/zh-TW/base_items.json": "6c50dc9c79740547c0af9c7f19689c65bf1fe602fd06387932be8edb62a487cb",
+    "i18n/zh-TW/stat_lines.json": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570"
+  }
+}

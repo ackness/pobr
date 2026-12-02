@@ -16,12 +16,12 @@ fn test_data() -> &'static pobr_build::BuildData {
     &DATA
 }
 
-/// Empty synthetic data with the imported per-level monster table, which has no
-/// Rust copy: `setup_enemy` needs it.
+/// Empty synthetic data with the package type names and per-level monster table.
 fn empty_data_with_monster_scaling() -> pobr_build::BuildData {
     let mut data = pobr_build::BuildData::empty();
+    data.skill_type_table = test_data().skill_type_table.clone();
     std::sync::Arc::make_mut(&mut data.constants).monster_scaling =
-        pobr_core::mod_parser::test_monster_scaling();
+        pobr_rules::parse::mod_parser::test_monster_scaling();
     data
 }
 
@@ -121,8 +121,6 @@ mod projectile_base;
 mod quarterstaff_conditions;
 #[path = "skills/rain.rs"]
 mod rain;
-#[path = "skills/repository_pins.rs"]
-mod repository_pins;
 #[path = "skills/runic_ward.rs"]
 mod runic_ward;
 #[path = "skills/shield_block.rs"]

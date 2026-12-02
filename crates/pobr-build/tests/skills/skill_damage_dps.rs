@@ -12,7 +12,7 @@
 use pobr_build::{
     Build, CharacterIdentity, DataOrchestratorOptions, SocketGroup, calculate_with_data,
 };
-use pobr_core::calc::MinimalInput;
+use pobr_calc::calc::MinimalInput;
 use pobr_data::item::{EquipmentSlot, Item, ItemBaseId, ItemRarity, RolledDefence};
 use pobr_data::monster::EnemyTier;
 

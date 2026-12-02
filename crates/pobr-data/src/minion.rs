@@ -11,7 +11,7 @@
 //! Sources:
 //! - PoB2 `src/Data/Minions.lua` (each minion's normalization multipliers +
 //!   limit + reservation amount).
-//! - agent-docs/minions.md §1 (monster-style scaling), §4.1 (count caps),
+//! - docs/mechanics/reference/minions.md §1 (monster-style scaling), §4.1 (count caps),
 //!   §4.2 (reservation).
 //! - PoB2 `src/Modules/CalcActiveSkill.lua` (virtualWeapon / limit /
 //!   hiddenDamageFixup).
@@ -29,7 +29,7 @@ use serde::{Deserialize, Serialize};
 /// `Multiplier:SummonedMinion` (referenced by per-minion mods).
 ///
 /// Source: PoB2 `src/Data/SkillStatMap.lua` / `CalcPerform.lua`;
-/// agent-docs/minions.md §4.1.
+/// docs/mechanics/reference/minions.md §4.1.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum MinionLimitId {
     /// Raised Zombie cap.
@@ -165,7 +165,7 @@ impl MinionCategory {
 /// - `spectre_reservation` / `companion_reservation`: the Spirit/companion
 ///   reservation a single minion consumes.
 ///
-/// Source: PoB2 `src/Data/Minions.lua`; agent-docs/minions.md §1 / §4.
+/// Source: PoB2 `src/Data/Minions.lua`; docs/mechanics/reference/minions.md §1 / §4.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MinionDef {
     /// Stable ID (the key of Lua's `minions["<Id>"]`, e.g. `RaisedZombie`).
@@ -299,7 +299,7 @@ pub use fixtures::*;
 /// `pobr-core::calc::minion::MinionData::from_def`. Doesn't introduce a
 /// dependency on `pobr-core` (the data layer doesn't depend on core).
 ///
-/// Source: agent-docs/minions.md §1; PoB2 CalcActiveSkill.lua `minionData.*`.
+/// Source: docs/mechanics/reference/minions.md §1; PoB2 CalcActiveSkill.lua `minionData.*`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MinionScaling {
     pub life: f64,
@@ -326,7 +326,7 @@ impl MinionDef {
     /// The caller (`pobr-core` / `pobr-build`) is responsible for copying
     /// the struct's fields into `MinionData`.
     ///
-    /// Source: agent-docs/minions.md §1; PoB2 CalcActiveSkill.lua `minionData.*`.
+    /// Source: docs/mechanics/reference/minions.md §1; PoB2 CalcActiveSkill.lua `minionData.*`.
     pub fn scaling(&self) -> MinionScaling {
         MinionScaling {
             life: self.life,

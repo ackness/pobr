@@ -13,7 +13,8 @@ path = "src/main.rs"
 
 [dependencies]
 pobr-data.workspace = true
-pobr-core.workspace = true
+pobr-calc = { workspace = true, features = ["serde"] }
+pobr-rules.workspace = true
 pobr-build.workspace = true
 pobr-gamedata.workspace = true
 pobr-i18n.workspace = true
@@ -24,3 +25,10 @@ thiserror.workspace = true
 
 [lints]
 workspace = true
+
+[features]
+# Test-only access to private assertions in the real_data target.
+test-real-data = []
+
+[dev-dependencies]
+pobr-cli = { path = ".", features = ["test-real-data"] }

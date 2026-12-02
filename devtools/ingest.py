@@ -1,0 +1,90 @@
+"""Convert poe.ninja character API JSON into a normalized test fixture.
+
+Input: a JSON file with compact fields from `/poe2/api/builds/<snapshot>/character`:
+  account/name/league/class/level/lastSeenUtc/keystones/defensiveStats/skills/pob
+
+Output: builds/<class>-<ascendancy>-<main-skill>/
+  code.txt   = PoB code
+  stats.json = poe.ninja Stats snapshot (defensiveStats + skill DPS + keystones)
+  meta.json / decoded.xml = generated via make_fixture.py
+  notes.md   = auto-generated summary
+"""
+
+import json
+import urllib.parse
+import xml.etree.ElementTree as ET
+from datetime import date
+
+from .ninja_api import slug, sha256
+from .pobcode import decode_pob_code, extract_meta
+
+
+def collect(args):
+    char_json = args.character_json
+    c = json.loads(char_json.read_text())
+    code = c.pop("pob").strip()
+    xml = decode_pob_code(code)
+    if ET.fromstring(xml).tag != "PathOfBuilding2":
+        raise ValueError("export is not PathOfBuilding2 XML")
+    m = extract_meta(xml)
+    ch = m["character"]
+    name = "-".join(
+        filter(None, [slug(ch["class"] or ""), slug(ch["ascendancy"] or ""), slug(ch["main_skill"] or "unknown")])
+    )
+    d = args.output / name
+    # Disambiguate different characters with the same class and main skill by appending a suffix.
+    n = 2
+    while d.exists() and (d / "code.txt").exists() and (d / "code.txt").read_text().strip() != code:
+        d = args.output / f"{name}-{n}"
+        n += 1
+    name = d.name
+    d.mkdir(parents=True, exist_ok=True)
+
+    (d / "code.txt").write_text(code + "\n")
+    (d / "decoded.xml").write_bytes(xml)
+
+    url = (
+        "https://poe.ninja/poe2/builds/runesofaldur/character/"
+        + urllib.parse.quote(c["account"]) + "/" + urllib.parse.quote(c["name"])
+    )
+    meta = {
+        "name": name,
+        "source": {
+            "site": "poe.ninja",
+            "url": url,
+            "account": c["account"],
+            "character": c["name"],
+            "league": c.get("league"),
+            "game_version": "0.5.0",
+            "fetched_at": date.today().isoformat(),
+        },
+    }
+    meta.update(m)
+    meta["pob"]["code_sha256"] = sha256(code.encode())
+    meta["pob"]["code_chars"] = len(code)
+    meta["pob"]["decoded_bytes"] = len(xml)
+    (d / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2) + "\n")
+
+    stats = {k: c.get(k) for k in ("defensiveStats", "skills", "keystones", "level", "class", "lastSeenUtc", "updatedUtc")}
+    (d / "stats.json").write_text(json.dumps(stats, ensure_ascii=False, indent=2) + "\n")
+
+    dps_lines = []
+    for s in c.get("skills", []):
+        for dd in s.get("dps", []):
+            dps_lines.append(f"  - {dd['name']}: DPS {dd['dps']:,} (DoT {dd['dotDps']:,})")
+    ds = c.get("defensiveStats", {})
+    notes = f"""# {ch['class']} / {ch['ascendancy']} — {ch['main_skill']}
+
+- **Source**: [{c['account']} / {c['name']}]({url})
+- **League**: {c.get('league')} (0.5.0 Runes of Aldur), fetched {date.today().isoformat()}
+- **Level**: {ch['level']}
+- **Main skill**: {ch['main_skill']} (see meta.json `skill_groups`)
+- **Defence** (poe.ninja Stats): Life {ds.get('life')} / ES {ds.get('energyShield')} / EHP {ds.get('effectiveHealthPool')}, Res {ds.get('fireResistance')}/{ds.get('coldResistance')}/{ds.get('lightningResistance')}/{ds.get('chaosResistance')}
+- **Skill DPS** (poe.ninja):
+{chr(10).join(dps_lines) if dps_lines else '  - None'}
+- **Keystones**: {', '.join(c.get('keystones') or []) or 'None'}
+"""
+    (d / "notes.md").write_text(notes)
+    print(name)
+
+

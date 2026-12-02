@@ -1,0 +1,119 @@
+[
+  {
+    "attack_rate": 1.6501650165016502,
+    "class_id": 0,
+    "class_name": "Marauder",
+    "crit_chance": 0.05,
+    "physical_max": 8.0,
+    "physical_min": 2.0,
+    "weapon_type": "None"
+  },
+  {
+    "attack_rate": 1.6501650165016502,
+    "class_id": 1,
+    "class_name": "Witch",
+    "crit_chance": 0.05,
+    "physical_max": 5.0,
+    "physical_min": 2.0,
+    "weapon_type": "None"
+  },
+  {
+    "attack_rate": 1.6501650165016502,
+    "class_id": 2,
+    "class_name": "Ranger",
+    "crit_chance": 0.05,
+    "physical_max": 5.0,
+    "physical_min": 2.0,
+    "weapon_type": "None"
+  },
+  {
+    "attack_rate": 1.6501650165016502,
+    "class_id": 3,
+    "class_name": "Duelist",
+    "crit_chance": 0.05,
+    "physical_max": 6.0,
+    "physical_min": 2.0,
+    "weapon_type": "None"
+  },
+  {
+    "attack_rate": 1.6501650165016502,
+    "class_id": 4,
+    "class_name": "Shadow",
+    "crit_chance": 0.05,
+    "physical_max": 5.0,
+    "physical_min": 2.0,
+    "weapon_type": "None"
+  },
+  {
+    "attack_rate": 1.6501650165016502,
+    "class_id": 5,
+    "class_name": "Templar",
+    "crit_chance": 0.05,
+    "physical_max": 6.0,
+    "physical_min": 2.0,
+    "weapon_type": "None"
+  },
+  {
+    "attack_rate": 1.6501650165016502,
+    "class_id": 6,
+    "class_name": "Warrior",
+    "crit_chance": 0.05,
+    "physical_max": 8.0,
+    "physical_min": 2.0,
+    "weapon_type": "None"
+  },
+  {
+    "attack_rate": 1.6501650165016502,
+    "class_id": 7,
+    "class_name": "Sorceress",
+    "crit_chance": 0.05,
+    "physical_max": 5.0,
+    "physical_min": 2.0,
+    "weapon_type": "None"
+  },
+  {
+    "attack_rate": 1.6501650165016502,
+    "class_id": 8,
+    "class_name": "Huntress",
+    "crit_chance": 0.05,
+    "physical_max": 5.0,
+    "physical_min": 2.0,
+    "weapon_type": "None"
+  },
+  {
+    "attack_rate": 1.6501650165016502,
+    "class_id": 9,
+    "class_name": "Mercenary",
+    "crit_chance": 0.05,
+    "physical_max": 6.0,
+    "physical_min": 2.0,
+    "weapon_type": "None"
+  },
+  {
+    "attack_rate": 1.6501650165016502,
+    "class_id": 10,
+    "class_name": "Monk",
+    "crit_chance": 0.05,
+    "physical_max": 5.0,
+    "physical_min": 2.0,
+    "weapon_type": "None"
+  },
+  {
+    "attack_rate": 1.6501650165016502,
+    "class_id": 11,
+    "class_name": "Druid",
+    "crit_chance": 0.05,
+    "physical_max": 6.0,
+    "physical_min": 2.0,
+    "weapon_type": "None"
+  },
+  {
+    "attack_rate": 1.65,
+    "class_id": 0,
+    "class_name": "Scion",
+    "crit_chance": 0.05,
+    "physical_max": 6.0,
+    "physical_min": 2.0,
+    "weapon_type": "None"
+  }
+]

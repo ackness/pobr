@@ -17,7 +17,7 @@
 //! conditions and multipliers modifiers wait for that nothing set.
 //!
 //! It reads a [`Diagnosis`]: what was counted comes from the read log its
-//! calculation kept ([`pobr_core::ReadSnapshot`]). A query that reads a name in
+//! calculation kept ([`pobr_calc::ReadSnapshot`]). A query that reads a name in
 //! another context than the main skill's (one hand, an ailment, a damage
 //! type) is judged by that query, so a modifier it counted is applied however
 //! the main skill's context sees it. Reasons for hit-keyword modifiers reuse
@@ -28,13 +28,13 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use pobr_core::calc::CalculationSession;
-use pobr_core::skill_env::StatSetLookup;
-use pobr_core::{EvalContext, ModEvaluation, ModValue, Modifier, ReadSnapshot, ReadVariables};
+use pobr_calc::calc::CalculationSession;
+use pobr_calc::{EvalContext, ModEvaluation, ModValue, Modifier, ReadSnapshot, ReadVariables};
 use pobr_data::catalog::PassiveNodeDef;
 use pobr_data::item::Item;
 use pobr_data::modifier::{KeywordFlags, ModName, ModType};
 use pobr_data::source::SourceKind;
+use pobr_rules::skill_env::StatSetLookup;
 use serde::Serialize;
 
 use crate::breakdown::BREAKDOWN_STATS;
@@ -48,6 +48,7 @@ use crate::{Build, BuildData, Diagnosis, LineFate, ModifierRef};
 /// One build's input lines and what the calculation did with each. See the
 /// module docs.
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct LineUsage {
     /// Counts of what is below.
     pub summary: UsageSummary,
@@ -71,10 +72,15 @@ pub struct LineUsage {
     /// Config setters for referenced conditions, including states already set
     /// (even to false) or normally derived by a pass, absent from `conditions`.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    #[cfg_attr(
+        feature = "ts-rs",
+        ts(as = "Option<BTreeMap<String, String>>", optional)
+    )]
     pub condition_configs: BTreeMap<String, String>,
     /// Referenced conditions set from the build or derived by a calc pass,
     /// including ones this build does not meet.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    #[cfg_attr(feature = "ts-rs", ts(as = "Option<BTreeSet<String>>", optional))]
     pub condition_states: BTreeSet<String>,
     /// Multipliers modifiers scale by, or are gated on, that nothing provided.
     pub multipliers: Vec<MultiplierUsage>,
@@ -94,6 +100,7 @@ pub struct LineUsage {
 
 /// An active effect and the level and quality it runs at.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct SkillLevel {
     pub skill_id: String,
     /// The effect's actual data level after gem bonuses and row selection.
@@ -105,6 +112,7 @@ pub struct SkillLevel {
 
 /// Counts of a [`LineUsage`].
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct UsageSummary {
     /// Every line, and the lines by [`LineStatus`].
     pub lines: usize,
@@ -139,6 +147,7 @@ pub struct UsageSummary {
 /// out of this calculation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub enum LineStatus {
     Applied,
     Partial,
@@ -164,6 +173,7 @@ pub enum LineStatus {
 /// What became of a stored modifier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub enum ModifierStatus {
     /// A query counted it with an effect. Or every reader of its name
     /// inspects the modifiers itself (`NAMED`) or lists them (`EVAL`), and it
@@ -180,6 +190,7 @@ pub enum ModifierStatus {
 
 /// One line and the modifiers parsed from it.
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct UsageLine {
     /// The attribution source category (`SourceKind`'s name: `ItemAffix`,
     /// `PassiveNode`, `SkillGem` …). `null` for modifiers that carry no
@@ -206,9 +217,14 @@ pub struct UsageLine {
 
 /// One stored modifier and what became of it.
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct UsageModifier {
     pub name: String,
     /// `BASE` / `INC` / `MORE` / `FLAG` / `OVERRIDE` / `LIST`.
+    #[cfg_attr(
+        feature = "ts-rs",
+        ts(type = "'BASE' | 'INC' | 'MORE' | 'FLAG' | 'OVERRIDE' | 'LIST'")
+    )]
     pub mod_type: &'static str,
     /// The value as stored: a number, `true` / `false`, a text, or `[nested N]`.
     pub value: UsageValue,
@@ -223,6 +239,7 @@ pub struct UsageModifier {
     pub reason: Option<String>,
     /// A registered reader whose state this calculation did not reach.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-rs", ts(optional))]
     pub read_gate: Option<ReadGate>,
     /// The breakdown stats ([`BREAKDOWN_STATS`]) whose lines list it as
     /// applied, active and not 0.
@@ -232,6 +249,7 @@ pub struct UsageModifier {
 /// A stored value.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(untagged)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub enum UsageValue {
     Number(f64),
     Bool(bool),
@@ -240,6 +258,7 @@ pub enum UsageValue {
 
 /// A line no rule parses.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct UnparsedLine {
     /// The line, without the `Tree:<node>:` or `Config:` the calculation
     /// records it under.
@@ -256,9 +275,14 @@ pub struct UnparsedLine {
 
 /// Where an unparsed line came from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct LineSource {
     /// `PassiveNode`, `Config`, `Item` (an equipped item), `Limb` (a
     /// Transcendent limb), `Flask` (a flask or charm), `Jewel`.
+    #[cfg_attr(
+        feature = "ts-rs",
+        ts(type = "'PassiveNode' | 'Config' | 'Item' | 'Limb' | 'Flask' | 'Jewel'")
+    )]
     pub kind: &'static str,
     /// The node id; the equipment or limb slot id; the flask or charm slot;
     /// for a jewel its socket's kind and position among the build's jewels,
@@ -270,6 +294,7 @@ pub struct LineSource {
 
 /// A gem stat the engine could not apply.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct GemStatUsage {
     pub stat: String,
     /// The gem or support it belongs to.
@@ -278,12 +303,14 @@ pub struct GemStatUsage {
     /// `reason`. `unknown`: no entry at all; most are display or animation
     /// data, so this is where a missing mechanic of the skill in use shows,
     /// not a list of gaps.
+    #[cfg_attr(feature = "ts-rs", ts(type = "'unmapped' | 'unknown'"))]
     pub status: &'static str,
     pub reason: Option<String>,
 }
 
 /// A condition modifiers wait for that the calculation never set.
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct ConditionUsage {
     pub condition: String,
     /// The config option that sets it, which the build leaves off. `null`:
@@ -297,6 +324,7 @@ pub struct ConditionUsage {
 
 /// A multiplier modifiers scale by, or are gated on, that nothing provided.
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct MultiplierUsage {
     pub multiplier: String,
     pub modifiers: Vec<UsageRef>,
@@ -304,8 +332,13 @@ pub struct MultiplierUsage {
 
 /// A stored modifier as a diagnostic names it ([`ModifierRef`]).
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct UsageRef {
     pub name: String,
+    #[cfg_attr(
+        feature = "ts-rs",
+        ts(type = "'BASE' | 'INC' | 'MORE' | 'FLAG' | 'OVERRIDE' | 'LIST'")
+    )]
     pub mod_type: &'static str,
     pub value: String,
     /// Source kind and id, and the line: `ItemAffix:item.ring1.explicit | <line>`.
@@ -787,8 +820,8 @@ fn slot_defence_bases(session: &CalculationSession) -> BTreeSet<(String, String)
 /// Distance thresholds use a configured multiplier, not an unknown condition.
 /// Only attach this gate when the distance is the missing requirement; a
 /// different weapon or skill must keep its own mismatch classification.
-fn enemy_distance_gate(modifier: &Modifier, cfg: &pobr_core::CalcConfig) -> Option<ReadGate> {
-    let distance_tag = |tag: &pobr_core::ModTag| matches!(tag, pobr_core::ModTag::MultiplierThreshold { var, .. } if var == "enemyDistance");
+fn enemy_distance_gate(modifier: &Modifier, cfg: &pobr_calc::CalcConfig) -> Option<ReadGate> {
+    let distance_tag = |tag: &pobr_calc::ModTag| matches!(tag, pobr_calc::ModTag::MultiplierThreshold { var, .. } if var == "enemyDistance");
     if !modifier.tags.iter().any(distance_tag) || modifier.matches(cfg) {
         return None;
     }
@@ -853,7 +886,7 @@ fn missing_slot_base_gate(
 /// A flask/charm payload is explicitly counted by the effect merge only after
 /// selection, constant-effect eligibility and player/slot gates pass.
 fn utility_carrier_gate(modifier: &Modifier) -> Option<ReadGate> {
-    use pobr_core::item::{
+    use pobr_rules::ingest::item::{
         CHARM_BUFF_LIST_NAME, FLASK_BUFF_LIST_NAME, INACTIVE_FLASK_BUFF_LIST_NAME,
     };
     (modifier.mod_type == ModType::List
@@ -912,7 +945,7 @@ fn multiplier_zero_gate(
     ctx: &EvalContext<'_>,
     data: &BuildData,
 ) -> Option<ReadGate> {
-    use pobr_core::ModTag;
+    use pobr_calc::ModTag;
 
     let catalog = data.config_catalog.as_deref()?;
     // A missing condition, skill mismatch or stored zero is not a zero count
@@ -960,10 +993,10 @@ fn multiplier_zero_gate(
 /// conflicting requirements therefore keep their original classification.
 fn multiplier_threshold_gate(
     modifier: &Modifier,
-    cfg: &pobr_core::CalcConfig,
+    cfg: &pobr_calc::CalcConfig,
     data: &BuildData,
 ) -> Option<ReadGate> {
-    use pobr_core::ModTag;
+    use pobr_calc::ModTag;
 
     if matches!(
         modifier.value,
@@ -1189,7 +1222,7 @@ fn holder_name(
             .utility_slots
             .iter()
             .chain(&build.inactive_utility_slots)
-            .find(|(name, _)| pobr_core::item::flask_charm_source(name).id == id)
+            .find(|(name, _)| pobr_rules::ingest::item::flask_charm_source(name).id == id)
             .map(|(_, item)| item.base.to_string());
     }
     if let Some(index) = id
@@ -1238,7 +1271,7 @@ fn stats_reached(modifiers: &[UsageModifier]) -> Vec<&'static str> {
 /// enabled groups whose gems are of the kind it names, or `Unread` when no
 /// gem is. `None` for a line that is no such bonus.
 fn gem_bonus_reach(text: &str, build: &Build, data: &BuildData) -> Option<(LineStatus, String)> {
-    use pobr_core::skill_env::{
+    use pobr_rules::skill_env::{
         EffectLookup, GemPropertyKind, gem_property_applies, parse_gem_property_bonus,
     };
     let bonus = parse_gem_property_bonus(text)?;
@@ -1686,7 +1719,7 @@ mod tests {
 
     #[test]
     fn numeric_multiplier_threshold_gates_preserve_other_requirements() {
-        use pobr_core::{CalcConfig, ModTag};
+        use pobr_calc::{CalcConfig, ModTag};
         use pobr_data::modifier::ModFlags;
         use pobr_gamedata::ruleset::ConfigCatalog;
 
@@ -1756,7 +1789,7 @@ mod tests {
 
     #[test]
     fn multiplier_gates_follow_zero_scaling_tags() {
-        use pobr_core::{CalcConfig, ModTag};
+        use pobr_calc::{CalcConfig, ModTag};
         use pobr_gamedata::ruleset::ConfigCatalog;
 
         let option = serde_json::from_value(serde_json::json!({
@@ -1855,7 +1888,7 @@ mod tests {
 
     #[test]
     fn missing_slot_base_gate_covers_all_armour_slots() {
-        use pobr_core::ModTag;
+        use pobr_calc::ModTag;
 
         let empty = BTreeSet::new();
         for (slot, stat, expected) in [
@@ -1950,8 +1983,9 @@ mod tests {
 
     #[test]
     fn hit_keyword_modifier_reports_applied_value_and_skill_level_saturates() {
-        use pobr_core::CalcConfig;
-        use pobr_core::calc::MinimalInput;
+        use pobr_calc::CalcConfig;
+        use pobr_calc::calc::MinimalInput;
+        use pobr_rules::session::CalculationSession;
 
         let mut session = CalculationSession::new(MinimalInput {
             base_hit_min: 10.0,

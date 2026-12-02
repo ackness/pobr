@@ -6,7 +6,7 @@
 //! Quarterstaff".
 
 use pobr_build::{BuildData, DataOrchestratorOptions, calculate_with_data, parse_build};
-use pobr_core::calc::OutputTable;
+use pobr_calc::calc::OutputTable;
 
 const WHILE_WIELDING: &str =
     "30% increased Armour, Evasion and Energy Shield while wielding a Quarterstaff";

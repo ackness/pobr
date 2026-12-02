@@ -8,11 +8,12 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-use pobr_core::rules::config_interpreter::RawConfigInputs;
-use pobr_core::{CalcConfig, CampaignProgress};
+use pobr_calc::CalcConfig;
 use pobr_data::build_config::BanditChoice;
 use pobr_data::monster::EnemyTier;
 use pobr_data::prelude::{DamageType, ModFlags, SkillTypes};
+use pobr_rules::CampaignProgress;
+use pobr_rules::rules::config_interpreter::RawConfigInputs;
 
 /// Build-level configuration corresponding to PoB's "Configuration" panel.
 ///

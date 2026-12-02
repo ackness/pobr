@@ -18,7 +18,7 @@
 //!   actually consumes dotIsSpell to verify.
 
 use pobr_build::{BuildData, DataOrchestratorOptions, calculate_with_data, parse_build_from_code};
-use pobr_core::calc::MinimalInput;
+use pobr_calc::calc::MinimalInput;
 use pobr_data::monster::EnemyTier;
 use std::path::{Path, PathBuf};
 
@@ -45,7 +45,7 @@ fn golden_stat(dir: &Path, key: &str) -> Option<f64> {
     json.get("player_stats")?.get(key)?.as_f64()
 }
 
-fn run_build(dir: &Path, data: &BuildData) -> pobr_core::calc::OutputTable {
+fn run_build(dir: &Path, data: &BuildData) -> pobr_calc::calc::OutputTable {
     let code = std::fs::read_to_string(dir.join("code.txt")).expect("read code.txt");
     let build = parse_build_from_code(code.trim()).expect("parse build");
     let opts = DataOrchestratorOptions {

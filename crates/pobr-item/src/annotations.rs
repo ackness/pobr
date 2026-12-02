@@ -1,10 +1,8 @@
 //! **Fidelity-preserving** parsing and reconstruction of per-line mod
 //! annotations (`{key:value}` / `{key}` prefixes).
 //!
-//! Unlike `pobr-core::item_text::strip_pob_annotations` (which strips
-//! annotations, losing their semantics, to feed the calc engine), this
-//! module **preserves** every annotation to support edit-view round-tripping
-//! (the BuildRaw contract). Annotation order and naming strictly mirror PoB2
+//! The edit view keeps annotation values for BuildRaw, while the calculation
+//! view strips or resolves them. Annotation order and naming follow PoB2
 //! `Classes/Item.lua` `writeModLine` (1345-1389): `{range}` -> `{corruptedRange}`
 //! -> `{rune}` -> `{enchant}` -> `{custom}` -> `{fractured}` -> `{desecrated}`
 //! -> `{mutated}` -> `{crafted}` -> `{unscalable}` -> `{variant:...}` ->
@@ -42,6 +40,8 @@ pub struct ModLineAnnotations {
     pub groups: Option<Vec<u32>>,
     /// `{tags:a,b}` — unmodeled annotations, kept verbatim.
     pub tags: Vec<String>,
+    /// Unknown `{key:value}` contents, retained as their own annotations.
+    pub unknown_valued: Vec<String>,
 }
 
 impl ModLineAnnotations {
@@ -62,6 +62,7 @@ impl ModLineAnnotations {
             && self.bases.is_none()
             && self.groups.is_none()
             && self.tags.is_empty()
+            && self.unknown_valued.is_empty()
     }
 
     /// Rebuilds the annotation prefix string (without the body text), in PoB2 `writeModLine` order.
@@ -115,6 +116,11 @@ impl ModLineAnnotations {
         if !self.tags.is_empty() {
             out.push_str(&format!("{{tags:{}}}", self.tags.join(",")));
         }
+        for annotation in &self.unknown_valued {
+            out.push('{');
+            out.push_str(annotation);
+            out.push('}');
+        }
         out
     }
 }
@@ -127,32 +133,24 @@ fn parse_u32_list(value: Option<&str>) -> Vec<u32> {
         .collect()
 }
 
-/// Parses a single mod line: strips **every** leading `{...}` annotation
-/// into a structured [`ModLineAnnotations`], returning `(annotations, clean_text)`.
-///
-/// PoB2's `ParseRaw` scans annotations one at a time with patterns like
-/// `for varSpec in line:gmatch("{variant:([%d,]+)}")`; this implementation is
-/// equivalent, looping over leading `{key[:value]}` segments. Unrecognized
-/// `{key}` annotations fall back into [`ModLineAnnotations::tags`] (so
-/// round-tripping never loses bytes) — but known keys (range/variant/version/
-/// base/group/the booleans) go to their dedicated fields.
+/// Yields each complete leading annotation and the remaining line after it.
+/// Both views stop at the first unpaired `{` or the first non-annotation.
+pub(crate) fn leading_annotations(line: &str) -> impl Iterator<Item = (&str, &str)> {
+    let mut rest = line;
+    std::iter::from_fn(move || {
+        let (inner, after) = rest.trim_start().strip_prefix('{')?.split_once('}')?;
+        rest = after;
+        Some((inner, after))
+    })
+}
+
+/// Parses leading annotations for editing. Unknown flag annotations retain
+/// their legacy `tags` representation; unknown valued annotations remain
+/// separate because a future reader may need the value as well as the key.
 pub fn parse_mod_line(line: &str) -> (ModLineAnnotations, String) {
     let mut ann = ModLineAnnotations::default();
     let mut rest = line;
-
-    loop {
-        let trimmed = rest.trim_start();
-        if !trimmed.starts_with('{') {
-            rest = trimmed;
-            break;
-        }
-        let Some(close) = trimmed.find('}') else {
-            rest = trimmed;
-            break;
-        };
-        let inner = &trimmed[1..close];
-        let after = &trimmed[close + 1..];
-
+    for (inner, after) in leading_annotations(line) {
         let (key, value) = match inner.split_once(':') {
             Some((k, v)) => (k, Some(v)),
             None => (inner, None),
@@ -184,8 +182,7 @@ pub fn parse_mod_line(line: &str) -> (ModLineAnnotations, String) {
                         .filter(|s| !s.is_empty()),
                 );
             }
-            // Unknown key: push back into tags verbatim to stay lossless
-            // (so future PoB2 keys never lose bytes).
+            _ if value.is_some() => ann.unknown_valued.push(inner.to_string()),
             other => ann.tags.push(other.to_string()),
         }
         rest = after;

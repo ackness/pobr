@@ -1,7 +1,7 @@
 //! Game stat mark_effect_+% scales Mark skills, including their self buffs.
 
 use pobr_build::{Build, DataOrchestratorOptions, SocketGroup, calculate_with_data};
-use pobr_core::calc::OutputTable;
+use pobr_calc::calc::OutputTable;
 use pobr_data::prelude::DamageType;
 
 fn calculate(mark: &str, effect: u32, duplicate: bool) -> OutputTable {

@@ -1,3 +1,5 @@
+@layer theme, base, panels, components, utilities, app;
+@layer panels {
 .item-slot {
   font-size: var(--text-xs);
   text-transform: uppercase;
@@ -387,3 +389,4 @@
 .library-source { margin: 0 .75rem .5rem; overflow-wrap: anywhere; color: var(--muted-foreground); font-size: var(--text-sm); }
 .item-contribution { margin-block: .75rem; min-width: 0; }
 .item-contribution h4 { margin-block: .5rem; }
+}

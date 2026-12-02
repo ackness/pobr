@@ -2,14 +2,14 @@
 
 use super::context::CalculationContext;
 
-use pobr_core::Modifier;
+use pobr_calc::Modifier;
 
 use crate::build::{Build, SocketGroup};
 use crate::build_data::BuildData;
 
 /// A single mapping-level outcome observation record produced by Compare mode.
 /// Re-exported from `pobr-core::skill_env`.
-pub use pobr_core::skill_env::StatMapCompareRecord;
+pub use pobr_rules::skill_env::StatMapCompareRecord;
 
 /// The injection surface for exposure-effect supports outside the main group (noted as
 /// h3, same root cause as Potent Exposure).
@@ -63,5 +63,5 @@ pub(crate) fn exposure_support_modifiers(
             .position(|g| std::ptr::eq(g, mg))
     });
     let mut ctx = context.stat_map_ctx();
-    pobr_core::skill_env::exposure_support_modifiers(&mut ctx, build, data, main_index)
+    pobr_rules::skill_env::exposure_support_modifiers(&mut ctx, build, data, main_index)
 }

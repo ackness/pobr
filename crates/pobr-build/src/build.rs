@@ -82,7 +82,7 @@ impl GemSkillRef {
     /// Resolves the stat-set index only for an explicit `<StatSetIndex>` entry
     /// or an exact primary-effect `skill_id` match.
     pub fn stat_set_index_for_exact(&self, effect_id: &str) -> Option<u32> {
-        pobr_core::skill_env::resolve_gem_stat_set_index(
+        pobr_rules::skill_env::resolve_gem_stat_set_index(
             &self.skill_id,
             self.stat_set_index,
             Some(&self.stat_set_indexes),
@@ -189,12 +189,12 @@ impl SocketGroup {
     }
 
     /// The `GemInput` view of this group's gem list (the engine-semantics adapter:
-    /// every pobr-build caller that feeds a group into `pobr_core::skill_env`
+    /// every pobr-build caller that feeds a group into `pobr_rules::skill_env`
     /// functions builds this list; collecting it into a Vec keeps the borrow local).
-    pub fn gem_inputs(&self) -> Vec<pobr_core::skill_env::GemInput> {
+    pub fn gem_inputs(&self) -> Vec<pobr_rules::skill_env::GemInput> {
         self.gem_skills
             .iter()
-            .map(|g| pobr_core::skill_env::GemInput {
+            .map(|g| pobr_rules::skill_env::GemInput {
                 skill_id: g.skill_id.clone(),
                 gem_level: g.gem_level,
                 global_level_bonus: g.global_level_bonus,
@@ -212,9 +212,9 @@ impl SocketGroup {
     /// lives as long as that Vec is alive).
     pub fn enabled_group<'a>(
         &'a self,
-        gems: &'a [pobr_core::skill_env::GemInput],
-    ) -> pobr_core::skill_env::EnabledGroup<'a> {
-        pobr_core::skill_env::EnabledGroup {
+        gems: &'a [pobr_rules::skill_env::GemInput],
+    ) -> pobr_rules::skill_env::EnabledGroup<'a> {
+        pobr_rules::skill_env::EnabledGroup {
             gems,
             active_in_weapon_set: true,
             from_gem: self.from_gem(),
@@ -599,7 +599,7 @@ impl Build {
     }
 }
 
-impl pobr_core::skill_env::EquipmentView for Build {
+impl pobr_rules::skill_env::EquipmentView for Build {
     fn item(&self, slot: pobr_data::item::EquipmentSlot) -> Option<&pobr_data::item::Item> {
         self.items.get(&slot)
     }
@@ -609,8 +609,8 @@ impl pobr_core::skill_env::EquipmentView for Build {
     }
 }
 
-impl pobr_core::skill_env::SocketGroupView for Build {
-    fn for_each_enabled_group(&self, f: &mut dyn FnMut(pobr_core::skill_env::EnabledGroup<'_>)) {
+impl pobr_rules::skill_env::SocketGroupView for Build {
+    fn for_each_enabled_group(&self, f: &mut dyn FnMut(pobr_rules::skill_env::EnabledGroup<'_>)) {
         for group in self.enabled_socket_groups() {
             let gems = group.gem_inputs();
             let mut enabled = group.enabled_group(&gems);
@@ -620,7 +620,7 @@ impl pobr_core::skill_env::SocketGroupView for Build {
     }
 }
 
-impl pobr_core::skill_env::GemPropertyScanView for Build {
+impl pobr_rules::skill_env::GemPropertyScanView for Build {
     fn for_each_scanned_text(&self, f: &mut dyn FnMut(&str)) {
         for (slot, item) in self.equipped_items() {
             // Kalandra's Touch mirrors the opposite ring's mods (including "+N to

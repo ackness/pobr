@@ -12,8 +12,7 @@ demo-bd-test/
 ├── ninja-bd-marial-artist.txt    # 同上（其结构化版本 = builds/monk-martial-artist-flicker-strike）
 ├── raw/                          # poe.ninja character API 原始抓取 JSON（可重新 ingest）
 ├── tools/
-│   ├── make_fixture.py           # code → decoded.xml + meta.json 生成器
-│   └── ingest_ninja.py           # poe.ninja 抓取 JSON → 完整 fixture（含 stats.json/notes.md）
+│   └── make_fixture.py           # code → decoded.xml + meta.json 生成器（poe.ninja JSON 导入请用 `python3 -m devtools ninja ingest`）
 └── builds/                       # 统一格式样本，每个构筑一个子文件夹
     └── <class>-<ascendancy>-<main-skill>/
         ├── code.txt              # 原始 PoB2 code（单行，URL-safe Base64(zlib(XML))）
@@ -67,7 +66,7 @@ mise exec -- cargo run -p pobr-cli -- decode-code "$(cat examples/demo-bd-test/b
 mise exec -- python3 examples/demo-bd-test/tools/make_fixture.py examples/demo-bd-test/builds/<name> --code "<pob2_code>"
 
 # 从 poe.ninja 原始 JSON 重新 ingest（raw/ 下保留历史抓取的原始数据）
-mise exec -- python3 examples/demo-bd-test/tools/ingest_ninja.py <character.json>
+mise exec -- python3 -m devtools ninja ingest <character.json> --output .cache/demo-ingest
 ```
 
 ## 样本清单（2026-06-08，Runes of Aldur）

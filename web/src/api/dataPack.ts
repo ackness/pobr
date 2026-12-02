@@ -5,9 +5,9 @@
  * visit has to ask the network for.
  *
  * - The pack is tens of megabytes. Each file is compared with its digest and handed to the
- *   engine as soon as it arrives, and its bytes are dropped; only the few files the page
- *   reads again are kept. Waiting for every file before checking any of them keeps a second
- *   copy of the whole pack in the page's memory beside the engine's.
+ *   engine as soon as it arrives, and its bytes are immediately dropped; the engine owns all
+ *   post-boot catalog, passive-tree, and localization queries. Waiting for every file before
+ *   checking any of them keeps a second copy of the whole pack in the page's memory beside the engine's.
  * - A file is asked for under a path that names its content (`/data/h/<digest>/<file>`), so the
  *   browser can keep it for good (the host marks those responses immutable). A repeat visit
  *   then fetches the manifest and nothing else.
@@ -67,10 +67,8 @@ function readInventory(manifestBytes: Uint8Array): Map<string, string> | null {
 export interface LoadDataPackOptions {
   manifest: DataManifest;
   fetchBytes: (url: string) => Promise<Uint8Array>;
-  /** Hands a file to the engine (which copies it). */
+  /** Hands a file to the engine (which copies it); bytes are not retained on the JS side. */
   stage: (rel: string, bytes: Uint8Array) => void;
-  /** The files the page reads again after start-up. Every other file's bytes are dropped once staged. */
-  keep: (rel: string) => boolean;
   /** The platform's SHA-256; `null` where there is none. Defaults to the platform's own. */
   digest?: DigestFn | null;
   concurrency?: number;
@@ -83,8 +81,6 @@ export interface LoadedDataPack {
    * the comparison. `false`: it must do it itself.
    */
   verified: boolean;
-  /** The bytes of the files `keep` asked for. */
-  kept: Map<string, Uint8Array>;
 }
 
 /**
@@ -93,12 +89,11 @@ export interface LoadedDataPack {
  * a listed file does not match or was not in the pack.
  */
 export async function loadDataPack(options: LoadDataPackOptions): Promise<LoadedDataPack> {
-  const { manifest, fetchBytes, stage, keep, onProgress } = options;
+  const { manifest, fetchBytes, stage, onProgress } = options;
   const digest = options.digest === undefined ? nativeDigest() ?? null : options.digest;
   if (manifest.schema !== undefined) {
     if (!digest) throw new Error('Runtime blocks require SHA-256 support');
     const release = await validateRelease(manifest, digest);
-    const kept = new Map<string, Uint8Array>();
     let done = 0;
     // Sequential blocks bound transport memory to one block. The original
     // strings become exactly the same per-path bytes as CLI materialization.
@@ -108,20 +103,17 @@ export async function loadDataPack(options: LoadDataPackOptions): Promise<Loaded
       if (snapshot) validateSnapshot(release, snapshot);
       for (const [rel, bytes] of files) {
         stage(rel, bytes);
-        if (keep(rel)) kept.set(rel, bytes);
         onProgress?.(++done, release.files.length);
         files.delete(rel);
       }
     }
-    return { verified: true, kept };
+    return { verified: true };
   }
   const concurrency = options.concurrency ?? 8;
   const total = manifest.files.length;
-  const kept = new Map<string, Uint8Array>();
   let done = 0;
   const take = (rel: string, bytes: Uint8Array) => {
     stage(rel, bytes);
-    if (keep(rel)) kept.set(rel, bytes);
     done += 1;
     onProgress?.(done, total);
   };
@@ -156,5 +148,5 @@ export async function loadDataPack(options: LoadDataPackOptions): Promise<Loaded
       if (!seen.has(rel)) throw new Error(`file not in memory data: ${rel}`);
     }
   }
-  return { verified: inventory !== null, kept };
+  return { verified: inventory !== null };
 }

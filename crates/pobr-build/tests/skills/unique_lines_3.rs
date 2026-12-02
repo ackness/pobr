@@ -1,6 +1,6 @@
 //! Output coverage for the ranked item/passive wording batch.
 use pobr_build::{BuildData, DataOrchestratorOptions, calculate_with_data_session, parse_build};
-use pobr_core::calc::CompletedCalculationSession;
+use pobr_rules::session::CompletedCalculationSession;
 
 use crate::test_data as data;
 
@@ -79,7 +79,7 @@ fn body_armour_grants_require_a_normal_chest_and_change_the_named_outputs() {
                 "{line}: {:?}",
                 result.unsupported_modifier_texts()
             );
-            let get = |out: &pobr_core::calc::OutputTable| match line {
+            let get = |out: &pobr_calc::calc::OutputTable| match line {
                 "Body Armour grants 30% increased Spirit" => out.spirit,
                 "Body Armour grants 20% increased Strength" => out.strength,
                 "Body Armour grants +75% to Fire Resistance" => out.fire_resistance,

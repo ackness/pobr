@@ -6,6 +6,8 @@
  * CI runs this spec whenever `pipeline/data.lock.json` changes (ci.yml, step
  * "Data-bump smoke"); locally it needs what every spec needs: `pnpm build-wasm`,
  * `pnpm sync-data` and a build (the preview server serves dist/).
+ * For a candidate, serve its verified Web pack, set POBR_E2E_PACK_MANIFEST to the
+ * source pack manifest, and point POBR_DATA_ROOT at the matching full snapshot.
  *
  * It checks that each step works and that the data resolves (every imported gem is in
  * the gem catalog, the crafter lists bases and affixes, a node next to the build's tree
@@ -13,8 +15,10 @@
  * unless something a player uses broke. Numerical agreement is the parity suites' job.
  */
 
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type Response } from '@playwright/test';
 import { readFileSync } from 'node:fs';
+import { dataFile, dataVersion as version } from './gameData';
+import { blockUrl, type RuntimeRelease } from '../src/api/runtimeRelease';
 import type { PassiveNode } from '../src/api/types';
 import { buildPassiveGraph } from '../src/lib/passiveGraph';
 import { busy, statValue } from './shell';
@@ -23,8 +27,31 @@ import { stableText } from './buildLibrary';
 import { SMOKE } from './tags';
 
 const code = readFileSync(new URL('../../examples/demo-bd-test/builds/monk-invoker-frost-bomb/code.txt', import.meta.url), 'utf8').trim();
-const version = readFileSync(new URL('../../data/CURRENT', import.meta.url), 'utf8').trim();
-const nodes: PassiveNode[] = JSON.parse(readFileSync(new URL(`../../data/${version}/base/passive_tree.json`, import.meta.url), 'utf8'));
+const nodes: PassiveNode[] = JSON.parse(readFileSync(dataFile('base/passive_tree.json'), 'utf8'));
+
+/** Capture responses from the app and its Worker during a cold import. */
+function observeCandidatePack(page: Page, manifestPath: string) {
+  const raw = readFileSync(manifestPath);
+  const release: RuntimeRelease = JSON.parse(raw.toString('utf8'));
+  expect(release.version).toBe(version);
+  expect(release.blocks.map(block => block.path)).toEqual(['blocks/core.json', 'blocks/rules.json', 'blocks/locale.json']);
+  const paths = new Set(['/data/manifest.json', ...release.blocks.map(blockUrl)]);
+  const received = new Map<string, Response>();
+  const observe = (response: Response) => {
+    const url = new URL(response.url());
+    if (url.origin === new URL(page.url()).origin && paths.has(url.pathname)) received.set(url.pathname, response);
+  };
+  page.context().on('response', observe);
+  return async () => {
+    page.context().off('response', observe);
+    expect([...received.keys()].sort()).toEqual([...paths].sort());
+    for (const [path, response] of received) expect(response.status(), path).toBe(200);
+    // The loader checks the full SHA-256 of each block against this exact manifest
+    // before staging it. Chromium may already have evicted large response bodies.
+    const manifest = received.get('/data/manifest.json')!;
+    expect(Buffer.compare(await manifest.body(), raw), 'candidate manifest bytes').toBe(0);
+  };
+}
 
 const savedState = (page: Page) => page.evaluate(() =>
   JSON.parse(localStorage.getItem('pobr-v2-build-state')!).state as { allocatedNodes: number[] });
@@ -71,8 +98,11 @@ test('after a data bump: import, skills and supports, crafting, passives, save a
   await page.emulateMedia({ reducedMotion: 'reduce' });
 
   // 1. Import a real build code: it calculates and lands on the Overview with results.
+  const manifestPath = process.env.POBR_E2E_PACK_MANIFEST;
+  const verifyPack = manifestPath && observeCandidatePack(page, manifestPath);
   await importBuild(page, code);
   await settled(page);
+  if (verifyPack) await verifyPack();
   // The header's data version comes from the active engine's dataInfo response.
   const calculationVersion = await page.locator('.shell-brand-version').getAttribute('title');
   expect(calculationVersion?.split(' · ')[1]).toBe(version);

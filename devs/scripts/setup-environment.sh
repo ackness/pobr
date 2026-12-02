@@ -8,7 +8,5 @@ done
 if [[ "$(uname -s)" == Darwin ]]; then
   xcode-select -p >/dev/null || { echo "setup: macOS requires Apple's Command Line Tools (xcode-select --install)" >&2; exit 1; }
 fi
-python3 devs/scripts/tool-versions.py --check
 pnpm --dir web install --frozen-lockfile
-python3 devs/scripts/tool-versions.py
 echo "Everyday environment ready. Oracle, browser and artwork tools are prepared by their own tasks."

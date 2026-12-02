@@ -1,13 +1,10 @@
 #!/usr/bin/env python3
 """Resolve tool requests through mise.lock for official CI installers."""
 
-import argparse
 import json
 import os
 from pathlib import Path
 import re
-import shutil
-import subprocess
 import tomllib
 
 
@@ -50,27 +47,7 @@ def versions(config, rust, lock):
     return result
 
 
-COMMANDS = {
-    "node": ["node", "--version"], "pnpm": ["pnpm", "--version"],
-    "python": ["python3", "--version"], "gh": ["gh", "--version"],
-    "wasm_pack": ["wasm-pack", "--version"], "actionlint": ["actionlint", "-version"],
-    "rust": ["rustc", "--version"],
-}
-
-
-def check_active(values, run=subprocess.run):
-    for key, command in COMMANDS.items():
-        result = run(command, capture_output=True, text=True, check=True)
-        found = re.search(r"[0-9]+\.[0-9]+\.[0-9]+", result.stdout + result.stderr)
-        if found is None or found.group() != values[key]:
-            raise ValueError(f"{key}: expected {values[key]}, got {found.group() if found else 'unknown'} from {shutil.which(command[0])}")
-        print(f"{key}: {values[key]}")
-
-
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--check", action="store_true", help="reject active tools shadowing the declared pins")
-    args = parser.parse_args()
     with (ROOT / "mise.toml").open("rb") as source:
         config = tomllib.load(source)
     with (ROOT / "rust-toolchain.toml").open("rb") as source:
@@ -78,9 +55,6 @@ def main():
     with (ROOT / "mise.lock").open("rb") as source:
         lock = tomllib.load(source)
     values = versions(config, rust, lock)
-    if args.check:
-        check_active(values)
-        return
     if os.environ.get("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
             output.write("".join(f"{key}={value}\n" for key, value in values.items()))

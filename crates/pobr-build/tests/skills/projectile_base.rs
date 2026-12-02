@@ -9,10 +9,10 @@ use pobr_build::{
     Build, BuildData, DataOrchestratorOptions, SocketGroup, calculate_with_data_report,
     calculate_with_data_session,
 };
-use pobr_core::rules::stat_map_engine::StatMapCatalog;
-use pobr_core::skill_env::StatMapMode;
 use pobr_data::catalog::{QualityStat, SkillStatSetDef, StatSetDef};
 use pobr_data::item::{EquipmentSlot, Item, ItemBaseId, ItemRarity, RolledDefence};
+use pobr_rules::rules::stat_map_engine::StatMapCatalog;
+use pobr_rules::skill_env::StatMapMode;
 use serde_json::json;
 
 fn stat_set(id: &str, index: u32, stats: &[(&str, f64)]) -> StatSetDef {
@@ -158,8 +158,8 @@ fn catalog_free_raw_totals_replace_the_fallback_once() {
 
 #[test]
 fn item_additions_keep_the_native_total_or_the_default_base() {
-    static RULES: LazyLock<Arc<pobr_core::mod_parser::CompiledParserRules>> =
-        LazyLock::new(|| Arc::new(pobr_core::mod_parser::test_compiled_rules()));
+    static RULES: LazyLock<Arc<pobr_rules::parse::mod_parser::CompiledParserRules>> =
+        LazyLock::new(|| Arc::new(pobr_rules::parse::mod_parser::test_compiled_rules()));
     let item = Item {
         base: ItemBaseId::from("Ring"),
         rarity: ItemRarity::Rare,
@@ -269,7 +269,7 @@ fn selected_sets_and_support_groups_keep_independent_bases() {
 }
 
 #[test]
-fn owned_totals_keep_priority_and_exporter_policy_with_catalog_fallback() {
+fn owned_totals_keep_priority_with_catalog_fallback() {
     let mut data = data(Some(4.0));
     data.stat_map_catalog = Some(catalog());
     data.skill_stat_sets
@@ -289,43 +289,30 @@ fn owned_totals_keep_priority_and_exporter_policy_with_catalog_fallback() {
         1,
         2,
     ));
-    for (include_absent, override_rule, enabled) in [
-        (true, None, true),
-        (false, None, false),
-        (false, Some(true), true),
-        (true, Some(false), false),
-    ] {
-        let mut options = DataOrchestratorOptions {
-            exporter_absent_rules: include_absent,
-            stat_map_mode: StatMapMode::Compare,
-            ..options()
-        };
-        if let Some(value) = override_rule {
-            options
-                .exporter_rule_overrides
-                .insert("base_spell_mana_cost_efficiency_+%".into(), value);
-        }
-        let report = calculate_with_data_report(&selected, &data, &options).unwrap();
-        assert_eq!(
-            report.session.output().projectile_count,
-            6.0,
-            "owned rule beats rejected per-set catalog entry"
-        );
-        assert_eq!(
-            !report.session.mods_named("ManaCostEfficiency").is_empty(),
-            enabled
-        );
-        assert!(
-            report
-                .stat_map_records
-                .iter()
-                .any(|record| record.stat == "base_number_of_projectiles"
-                    && record.classification == "mapped")
-        );
-    }
+    let options = DataOrchestratorOptions {
+        stat_map_mode: StatMapMode::Compare,
+        ..options()
+    };
+    let report = calculate_with_data_report(&selected, &data, &options).unwrap();
+    assert_eq!(
+        report.session.output().projectile_count,
+        6.0,
+        "owned rule beats rejected per-set catalog entry"
+    );
+    assert!(
+        !report.session.mods_named("ManaCostEfficiency").is_empty(),
+        "owned efficiency stat applies on game basis"
+    );
+    assert!(
+        report
+            .stat_map_records
+            .iter()
+            .any(|record| record.stat == "base_number_of_projectiles"
+                && record.classification == "mapped")
+    );
     // The old catalog's -1 offset is also bypassed for the primary set.
     assert_eq!(
-        calculate_with_data_session(&build(), &data, &options())
+        calculate_with_data_session(&build(), &data, &options)
             .unwrap()
             .output()
             .projectile_count,
@@ -377,8 +364,8 @@ Adds 10 to 20 Physical Damage
             assert!(on.output().total_hit_avg > 0.0);
             assert_eq!(on.output().total_hit_avg, off.output().total_hit_avg);
             assert_eq!(
-                pobr_core::display_value(on.output(), "TotalDPS"),
-                pobr_core::display_value(off.output(), "TotalDPS")
+                pobr_build::display_value(on.output(), "TotalDPS"),
+                pobr_build::display_value(off.output(), "TotalDPS")
             );
         }
     }

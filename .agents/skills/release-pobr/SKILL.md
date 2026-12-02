@@ -96,15 +96,13 @@ mise run ci release/v0.x.y
 ```
 
 Immediately run the full local browser release suite (increase `--workers` on
-dedicated multi-core hosts, e.g., `--workers 6` or `8`; `--workers` is handled
-by `e2e.py` and preserves release receipt generation):
+dedicated multi-core hosts, e.g., `--workers 6` or `8`):
 
 ```bash
 mise run e2e release --workers 6
-mise run release:e2e-check HEAD   # must print PASS
 ```
 
-- Never mark the PR ready or merge until BOTH local `release:e2e-check` AND
+- Never mark the PR ready or merge until BOTH local `mise run e2e release` AND
   cloud `Contribution checks` + `Full validation` succeed.
 - If `e2e release` fails: close or keep the draft PR parked, inspect
   `.cache/e2e/runs/<suite>/report.json`, land the fix in a separate PR against
@@ -116,11 +114,11 @@ mise run release:e2e-check HEAD   # must print PASS
 
 ```bash
 gh pr ready <PR#>
-mise run pr-ready <PR#> --require-full
+gh pr checks <PR#>                              # verify PR gate on <head-sha>
+mise run ci-status --branch release/v0.x.y      # verify workflow_dispatch Full gate matches <head-sha>
 gh pr merge <PR#> --merge --match-head-commit <head-sha> --delete-branch
 git fetch origin
-git log -1 --format='%H %s' origin/master      # must be the release PR merge commit
-mise run release:e2e-check origin/master       # must PASS (if master moved, detach & re-run e2e release)
+git log -1 --format='%H %s' origin/master      # must be the release PR merge commit (if master moved, detach & re-run e2e release)
 git tag -a v0.x.y -m "Release v0.x.y" <merge-sha>
 git push origin v0.x.y
 ```
@@ -169,7 +167,7 @@ git push origin v0.x.y
 7. **macOS Playwright keyboard shortcuts:** Browser-native paste/select must use
    `ControlOrMeta+...`, never hardcoded `Control+...`.
 8. **Missing Full CI gate on release PR:** `Cargo.toml`/`Cargo.lock` edits
-   require `mise run ci release/v0.x.y` and `mise run pr-ready <PR#> --require-full`.
+   require a green `mise run ci release/v0.x.y` (`Full gate`) on the current head before merge.
 9. **Transient GitHub API HTTP 502 during `gh run watch`:** Simply re-run
    `gh run watch <run-id> --exit-status`; do not treat a 502 watch drop as CI failure.
 10. **`builds:fetch` fails upstream (`missing or ambiguous latest-season snapshot` / 429):**

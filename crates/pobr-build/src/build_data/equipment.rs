@@ -46,31 +46,31 @@ impl BuildData {
     }
 }
 
-impl pobr_core::skill_env::ArmourBaseLookup for BuildData {
+impl pobr_rules::skill_env::ArmourBaseLookup for BuildData {
     fn armour_base(&self, base_name: &str) -> Option<&ArmourBaseStats> {
         self.armour_base(base_name)
     }
 }
 
-impl pobr_core::skill_env::BaseItemLookup for BuildData {
+impl pobr_rules::skill_env::BaseItemLookup for BuildData {
     fn base_item(&self, base_name: &str) -> Option<&BaseItemDef> {
         self.base_item(base_name)
     }
 }
 
-impl pobr_core::skill_env::WeaponTypeLookup for BuildData {
+impl pobr_rules::skill_env::WeaponTypeLookup for BuildData {
     fn weapon_type_info(&self, item_class: &str) -> Option<&pobr_data::catalog::WeaponTypeDef> {
         self.constants.weapon_types.get_by_item_class(item_class)
     }
 }
 
-impl pobr_core::skill_env::UnarmedDataLookup for BuildData {
+impl pobr_rules::skill_env::UnarmedDataLookup for BuildData {
     fn unarmed_for_class(&self, class_name: &str) -> Option<&pobr_data::catalog::UnarmedWeaponDef> {
         self.constants.unarmed_data.for_class(class_name)
     }
 }
 
-impl pobr_core::skill_env::WeaponBaseLookup for BuildData {
+impl pobr_rules::skill_env::WeaponBaseLookup for BuildData {
     fn weapon_base(&self, base_name: &str) -> Option<&WeaponBaseStats> {
         self.weapon_base(base_name)
     }

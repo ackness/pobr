@@ -35,13 +35,13 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use quick_xml::events::{BytesRef, BytesStart, Event};
 
 use crate::build_config::BuildConfig;
-use pobr_core::CampaignProgress;
-use pobr_core::item_text::parse_pob_xml_item;
-use pobr_core::rules::config_interpreter::{ConfigInputValue, RawConfigInputs};
 use pobr_data::build_config::CustomModifierBlock;
 use pobr_data::item::{EquipmentSlot, Item, LimbSlot};
 use pobr_data::monster::EnemyTier;
 use pobr_data::passive_tree::{AttributeChoice, NodeId, PassiveTreeSpec};
+use pobr_rules::CampaignProgress;
+use pobr_rules::ingest::item_text::parse_pob_xml_item;
+use pobr_rules::rules::config_interpreter::{ConfigInputValue, RawConfigInputs};
 
 use crate::build::{
     Build, CharacterIdentity, GemSkillRef, JewelSocket, RadiusJewel, SocketGroup, WeaponSet,
@@ -335,7 +335,7 @@ pub fn default_quest_stat_reward_texts(
 
 /// Extracts every `<Config>` `<Input name bool|number|string>` into typed raw
 /// key-values (this function does **no semantic interpretation** — interpretation
-/// goes uniformly through `pobr_core::rules::config_interpreter::interpret` +
+/// goes uniformly through `pobr_rules::rules::config_interpreter::interpret` +
 /// `ConfigCatalog`).
 ///
 /// Walks every `Input` element in the selected `<ConfigSet>` (or directly under
@@ -2306,7 +2306,7 @@ Item Level: 80
         assert!(!build.config.raw_inputs.values.contains_key("enemyLevel"));
         assert_eq!(
             build.config.raw_inputs.placeholders.get("enemyLevel"),
-            Some(&pobr_core::rules::config_interpreter::ConfigInputValue::Number(82.0))
+            Some(&pobr_rules::rules::config_interpreter::ConfigInputValue::Number(82.0))
         );
     }
 

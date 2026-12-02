@@ -1,6 +1,6 @@
 // Package the same WASM and data inputs used by the Web gate. No rebuild or download.
 import { execFileSync } from 'node:child_process';
-import { cpSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -91,8 +91,10 @@ export function packageWasm({ root = repoRoot, outDir = join(root, '.cache/wasm-
     ]) cpSync(join(root, source), join(stage, dest));
     // Ship shared contract types; the display catalog is web-internal (consumers call displayCatalogJson()).
     mkdirSync(join(stage, 'generated'), { recursive: true });
-    cpSync(join(root, 'web/src/api/generated/request.ts'), join(stage, 'generated/request.ts'));
-    cpSync(join(root, 'web/src/api/generated/dataInfo.ts'), join(stage, 'generated/dataInfo.ts'));
+    const generated = join(root, 'web/src/api/generated');
+    for (const file of readdirSync(generated).filter(name => name.endsWith('.ts')).sort()) {
+      cpSync(join(generated, file), join(stage, 'generated', file));
+    }
     cpSync(join(root, '.agents/skills/use-pobr-wasm'), join(stage, 'skills/use-pobr-wasm'), { recursive: true });
     const commit = build.commit;
     const manifest = { packageVersion: pkg.version, schemaVersion, dataVersion: version, commit, build,

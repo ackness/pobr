@@ -68,7 +68,7 @@ fn phase_timing() {
         sessions.push(session_time);
 
         let started = Instant::now();
-        let _stats = pobr_core::extract_display_values(session.output());
+        let _stats = pobr_build::extract_display_values(session.output());
         let display_time = started.elapsed();
         displays.push(display_time);
 

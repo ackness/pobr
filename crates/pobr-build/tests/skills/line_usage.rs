@@ -2,6 +2,7 @@
 //! the calculation received is listed once with what became of it, and a line
 //! that left no modifier says why.
 
+use pobr_build::SessionDetailExt;
 use pobr_build::usage::{LineStatus, LineUsage, ModifierStatus, UsageLine};
 use pobr_build::{BuildData, DataOrchestratorOptions, diagnose, parse_build};
 
@@ -47,10 +48,7 @@ Has 3 Charm Slots
             .unwrap()
             .modifier_texts = raw.clone();
         let combined = format!("{rarity}\n{exclusion}");
-        for options in [
-            DataOrchestratorOptions::default(),
-            DataOrchestratorOptions::default().on_reference_basis(),
-        ] {
+        for options in [DataOrchestratorOptions::default()] {
             let diagnosis = diagnose(&build, &data, &options).unwrap();
             assert!((diagnosis.session.output().effective_loot_rarity_mod - 1.84).abs() < 1e-9);
             assert_eq!(build.items[&EquipmentSlot::BodyArmour].modifier_texts, raw);
@@ -314,7 +312,7 @@ fn focused_thrust_requires_spear_projectile_hits_and_configured_distance() {
     // while no enemies are within 3 m. enemyDistance uses 10 units per metre:
     // unset/20/29.9 is inactive, 30 and 40 are active. The other 75% melee
     // line is separate and must not leak this projectile bonus into melee.
-    let run = |skill: &str, weapon: &str, distance: Option<f64>, line: &str, reference: bool| {
+    let run = |skill: &str, weapon: &str, distance: Option<f64>, line: &str| {
         let config = distance.map_or_else(String::new, |distance| {
             format!(r#"<Input name="enemyDistance" number="{distance}"/>"#)
         });
@@ -329,7 +327,7 @@ Implicits: 0
 <Config>{config}</Config></PathOfBuilding2>"#
         ))
         .unwrap();
-        let mut options = DataOrchestratorOptions {
+        let options = DataOrchestratorOptions {
             mode_effective: true,
             extra_modifier_texts: [line]
                 .into_iter()
@@ -338,9 +336,6 @@ Implicits: 0
                 .collect(),
             ..Default::default()
         };
-        if reference {
-            options = options.on_reference_basis();
-        }
         let diagnosis = diagnose(&build, &data, &options).unwrap();
         let usage = pobr_build::usage::line_usage(&diagnosis, &build, &data);
         (diagnosis.session, usage)
@@ -357,9 +352,8 @@ Implicits: 0
         let line = format!(
             "{amount}% increased Projectile Damage with Spears while there are no Enemies within {metres}m"
         );
-        let (plain, _) = run("TwisterPlayer", "Hardwood Spear", distance, "", false);
-        let (bonus, usage) = run("TwisterPlayer", "Hardwood Spear", distance, &line, false);
-        let (reference, _) = run("TwisterPlayer", "Hardwood Spear", distance, &line, true);
+        let (plain, _) = run("TwisterPlayer", "Hardwood Spear", distance, "");
+        let (bonus, usage) = run("TwisterPlayer", "Hardwood Spear", distance, &line);
         let active = distance.is_some_and(|d| d >= metres * 10.0);
         let expected_hit = if active {
             run(
@@ -367,7 +361,6 @@ Implicits: 0
                 "Hardwood Spear",
                 distance,
                 &format!("{amount}% increased Projectile Damage with Hits"),
-                false,
             )
             .0
             .output()
@@ -377,10 +370,6 @@ Implicits: 0
         };
         assert!(plain.output().total_hit_avg > 0.0);
         assert!((bonus.output().total_hit_avg - expected_hit).abs() < 1e-6);
-        assert_eq!(
-            reference.output().total_hit_avg,
-            plain.output().total_hit_avg
-        );
         let damage = bonus
             .mod_db()
             .named("Damage")
@@ -388,7 +377,7 @@ Implicits: 0
                 modifier.tags.iter().any(|tag| {
                     matches!(
                         tag,
-                        pobr_core::ModTag::MultiplierThreshold { var, .. } if var == "enemyDistance"
+                        pobr_calc::ModTag::MultiplierThreshold { var, .. } if var == "enemyDistance"
                     )
                 })
             })
@@ -430,8 +419,8 @@ Implicits: 0
         ("FireballPlayer", "Hardwood Spear"),
     ] {
         for distance in [20.0, 40.0] {
-            let (plain, _) = run(skill, weapon, Some(distance), "", false);
-            let (bonus, usage) = run(skill, weapon, Some(distance), line, false);
+            let (plain, _) = run(skill, weapon, Some(distance), "");
+            let (bonus, usage) = run(skill, weapon, Some(distance), line);
             assert_eq!(bonus.output().total_hit_avg, plain.output().total_hit_avg);
             let row = usage
                 .lines
@@ -1283,7 +1272,7 @@ Implicits: 0
         .unwrap();
         build.config.raw_inputs.values.insert(
             "testDefenceConversion".into(),
-            pobr_core::rules::config_interpreter::ConfigInputValue::Bool(convert),
+            pobr_rules::rules::config_interpreter::ConfigInputValue::Bool(convert),
         );
         let options = DataOrchestratorOptions {
             extra_modifier_texts: vec![text.into()],
@@ -1481,7 +1470,7 @@ Has 1 Charm Slot
     assert_eq!(row.modifiers[0].status, ModifierStatus::Applied, "{row:?}");
     let session = pobr_build::calculate_with_data_session(&build, &data, &options).unwrap();
     assert_eq!(
-        pobr_core::display_value(session.output(), "EsRechargeDelay"),
+        pobr_build::display_value(session.output(), "EsRechargeDelay"),
         0.0
     );
 }
@@ -1565,7 +1554,7 @@ fn consumed_power_charge_bonus_has_existing_config_controls() {
 
 #[test]
 fn every_charge_multiplier_input_has_an_off_on_ledger_fixture() {
-    use pobr_core::calc::survivability::{CHARGE_MULTIPLIER_INPUTS, ChargeKind};
+    use pobr_calc::calc::survivability::{CHARGE_MULTIPLIER_INPUTS, ChargeKind};
     let data = data();
     for &(kind, _, _) in CHARGE_MULTIPLIER_INPUTS {
         let (charge, use_option, override_option) = match kind {
@@ -2030,7 +2019,7 @@ fn partially_parsed_extra_text_is_unparsed_and_applies_nothing() {
         };
         let session = pobr_build::calculate_with_data_session(&build, &data, &options).unwrap();
         (
-            pobr_core::display_value(session.output(), "Life"),
+            pobr_build::display_value(session.output(), "Life"),
             session.unsupported_modifier_texts().to_vec(),
         )
     };

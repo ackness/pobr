@@ -47,7 +47,7 @@ fn generate_stat_detail_fixtures() {
             .unwrap();
     let mut inputs: std::collections::BTreeSet<String> = descriptors
         .keys()
-        .flat_map(|id| pobr_core::calc::session::detail::source_names(id))
+        .flat_map(|id| pobr_build::display::detail::source_names(id))
         .collect();
     let fixtures = repo_data_root().join("../examples/demo-bd-test/builds");
     let mut responses = vec![

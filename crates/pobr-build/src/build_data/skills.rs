@@ -106,7 +106,7 @@ impl BuildData {
         gem_level: u32,
         set_index: Option<u32>,
     ) -> Option<ResolvedSkillLevel> {
-        pobr_core::skill_env::resolve_skill_level(self, skill_id, gem_level, set_index)
+        pobr_rules::skill_env::resolve_skill_level(self, skill_id, gem_level, set_index)
     }
 
     /// Fetches all mappable stats of a granted effect at a given (gem level, quality,
@@ -307,7 +307,11 @@ impl BuildData {
     }
 }
 
-impl pobr_core::skill_env::EffectLookup for BuildData {
+impl pobr_rules::skill_env::EffectLookup for BuildData {
+    fn skill_type_table(&self) -> &pobr_data::skill::SkillTypeTable {
+        &self.skill_type_table
+    }
+
     fn effect_display_order(&self, primary_id: &str) -> &[usize] {
         self.gem_effects
             .get(primary_id)
@@ -327,16 +331,16 @@ impl pobr_core::skill_env::EffectLookup for BuildData {
     }
 }
 
-impl pobr_core::skill_env::StatSetLookup for BuildData {
+impl pobr_rules::skill_env::StatSetLookup for BuildData {
     fn effect_stats(
         &self,
         effect_id: &str,
         level: u32,
         quality: u32,
         set_index: Option<u32>,
-    ) -> pobr_core::skill_env::EffectStats {
+    ) -> pobr_rules::skill_env::EffectStats {
         let es = self.effect_stats(effect_id, level, quality, set_index);
-        pobr_core::skill_env::EffectStats {
+        pobr_rules::skill_env::EffectStats {
             base: es.base,
             quality: es.quality,
         }
@@ -347,9 +351,9 @@ impl pobr_core::skill_env::StatSetLookup for BuildData {
         effect_id: &str,
         level: u32,
         user_level: u32,
-    ) -> pobr_core::skill_env::EffectStats {
+    ) -> pobr_rules::skill_env::EffectStats {
         let mut stats =
-            pobr_core::skill_env::StatSetLookup::effect_stats(self, effect_id, level, 0, None);
+            pobr_rules::skill_env::StatSetLookup::effect_stats(self, effect_id, level, 0, None);
         let Some(set) = self.select_stat_set(effect_id, None) else {
             return stats;
         };
@@ -361,7 +365,7 @@ impl pobr_core::skill_env::StatSetLookup for BuildData {
         else {
             return stats;
         };
-        for resolved in pobr_core::calc::minion::stats_at_user_level(set, row, user_level) {
+        for resolved in pobr_calc::calc::minion::stats_at_user_level(set, row, user_level) {
             if let Some(slot) = stats.base.iter_mut().find(|s| s.stat == resolved.stat) {
                 slot.value = resolved.value;
             }
@@ -418,7 +422,7 @@ impl pobr_core::skill_env::StatSetLookup for BuildData {
         effect_id: &str,
         quality: u32,
         use_alt_quality: bool,
-    ) -> Vec<pobr_core::skill_env::QualityApplicabilityIssue> {
+    ) -> Vec<pobr_rules::skill_env::QualityApplicabilityIssue> {
         self.quality_applicability_issues(effect_id, quality, use_alt_quality)
     }
 
@@ -428,10 +432,10 @@ impl pobr_core::skill_env::StatSetLookup for BuildData {
         level: u32,
         quality: u32,
         set_index: Option<u32>,
-    ) -> Vec<pobr_core::skill_env::UnselectedSetStats> {
+    ) -> Vec<pobr_rules::skill_env::UnselectedSetStats> {
         self.unselected_set_stats(effect_id, level, quality, set_index)
             .into_iter()
-            .map(|s| pobr_core::skill_env::UnselectedSetStats {
+            .map(|s| pobr_rules::skill_env::UnselectedSetStats {
                 set_key: s.set_key,
                 set_id: s.set_id,
                 stats: s.stats,
@@ -444,25 +448,25 @@ impl pobr_core::skill_env::StatSetLookup for BuildData {
         effect_id: &str,
         level: u32,
         set_index: Option<u32>,
-    ) -> Option<pobr_core::skill_env::SelectedSetLevelRow> {
+    ) -> Option<pobr_rules::skill_env::SelectedSetLevelRow> {
         let set = self.select_stat_set(effect_id, set_index)?;
         let row = set
             .levels
             .iter()
             .rfind(|l| l.gem_level <= level)
             .or(set.levels.first())?;
-        Some(pobr_core::skill_env::SelectedSetLevelRow {
+        Some(pobr_rules::skill_env::SelectedSetLevelRow {
             damage_multiplier: row.damage_multiplier,
             skill_attack_speed_more: set.skill_attack_speed_more,
         })
     }
 }
 
-impl pobr_core::skill_env::CostTypeLookup for BuildData {
-    fn cost_type(&self, index: usize) -> Option<pobr_core::skill_env::CostTypeRef<'_>> {
+impl pobr_rules::skill_env::CostTypeLookup for BuildData {
+    fn cost_type(&self, index: usize) -> Option<pobr_rules::skill_env::CostTypeRef<'_>> {
         self.cost_types
             .get(index)
-            .map(|def| pobr_core::skill_env::CostTypeRef {
+            .map(|def| pobr_rules::skill_env::CostTypeRef {
                 id: def.id.as_str(),
                 divisor: def.divisor,
                 per_minute: def.per_minute,
@@ -470,7 +474,7 @@ impl pobr_core::skill_env::CostTypeLookup for BuildData {
     }
 }
 
-impl pobr_core::skill_env::GemDefLookup for BuildData {
+impl pobr_rules::skill_env::GemDefLookup for BuildData {
     fn gem_def_for_effect(&self, effect_id: &str) -> Option<&SkillGemDef> {
         self.gem_effects
             .get(effect_id)
@@ -478,7 +482,7 @@ impl pobr_core::skill_env::GemDefLookup for BuildData {
     }
 }
 
-impl pobr_core::skill_env::MinionLookup for BuildData {
+impl pobr_rules::skill_env::MinionLookup for BuildData {
     fn minion_def(&self, id: &str) -> Option<&MinionDef> {
         self.minion_def(id)
     }
@@ -488,7 +492,7 @@ impl pobr_core::skill_env::MinionLookup for BuildData {
     }
 }
 
-impl pobr_core::skill_env::TriggerConfigLookup for BuildData {
+impl pobr_rules::skill_env::TriggerConfigLookup for BuildData {
     fn trigger_config(&self, effect_id: &str) -> Option<&TriggerConfigDef> {
         self.trigger_configs.get(effect_id)
     }
@@ -497,8 +501,8 @@ impl pobr_core::skill_env::TriggerConfigLookup for BuildData {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pobr_core::skill_env::StatSetLookup;
     use pobr_data::catalog::QualityStat;
+    use pobr_rules::skill_env::StatSetLookup;
 
     #[test]
     fn stat_set_trait_preserves_quality_truncation_and_inherent_result() {

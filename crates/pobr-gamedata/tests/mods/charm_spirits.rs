@@ -1,5 +1,5 @@
 //! Fail on game-data upgrades that invalidate the fixed possession buff values.
-use pobr_core::calc::charm_spirits::{SPIRIT_DEFINITIONS, SPIRIT_FAMILY_STATS};
+use pobr_calc::calc::charm_spirits::{SPIRIT_DEFINITIONS, SPIRIT_FAMILY_STATS};
 use pobr_data::{catalog::ModDef, modifier::ModType};
 use pobr_gamedata::{GameData, current_data_dir};
 

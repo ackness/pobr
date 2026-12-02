@@ -1,0 +1,38 @@
+[
+  {
+    "id": "MoonBolt",
+    "is_support": false,
+    "displayed_name": "Moon Bolt",
+    "active_skill": "moonbolt",
+    "cast_time": 720,
+    "skill_types": [
+      "Spell",
+      "Projectile",
+      "Triggerable"
+    ],
+    "require_skill_types": []
+  },
+  {
+    "id": "PebbleStrike",
+    "is_support": false,
+    "displayed_name": "Pebble Strike",
+    "active_skill": "pebblestrike",
+    "cast_time": null,
+    "skill_types": [
+      "Attack",
+      "Melee"
+    ],
+    "require_skill_types": []
+  },
+  {
+    "id": "EchoLesson",
+    "is_support": true,
+    "displayed_name": "Echo Lesson",
+    "active_skill": null,
+    "cast_time": null,
+    "skill_types": [],
+    "require_skill_types": [
+      "Spell"
+    ]
+  }
+]

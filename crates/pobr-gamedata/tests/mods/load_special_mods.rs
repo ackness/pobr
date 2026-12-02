@@ -310,47 +310,29 @@ fn both_layers_absent_yields_none() {
     assert!(GameData::new(&ver_dir).special_mods().unwrap().is_none());
 }
 
+/// Production `GameData::special_mods` ignores legacy `"exporter"` annotations
+/// left on disk in `special_mods.json` (offline PoB2 coverage checks live in
+/// `tools/pobr-parity`).
 #[test]
-fn exporter_coverage_requires_a_game_source() {
-    use pobr_data::source::ExporterCoverage;
-    let (root, version) = temp_data_root("exporter");
+fn production_loader_ignores_exporter_annotations_on_disk() {
+    let (root, version) = temp_data_root("exporter_ignored");
     let path = version.join("overlay/special_mods.json");
-    for coverage in ["absent", "differs"] {
-        for source in [
-            None,
-            Some(""),
-            Some("  "),
-            Some("base_spell_mana_cost_efficiency_+%"),
-        ] {
-            let body = serde_json::json!({"entries": [{
-                "id": "coverage_test", "pattern": "test", "batch": "S2",
-                "exporter": coverage, "game_source": source
-            }]});
-            std::fs::write(&path, body.to_string()).unwrap();
-            let result = GameData::new(&version).special_mods();
-            assert_eq!(
-                result.is_ok(),
-                source.is_some_and(|value| !value.trim().is_empty()),
-                "{body}"
-            );
-        }
-    }
-    write_special(&path, &[("vnd_test", "test")]);
-    assert_eq!(
-        GameData::new(&version)
+    for coverage in ["absent", "differs", "same"] {
+        let body = serde_json::json!({"entries": [{
+            "id": "coverage_test",
+            "pattern": "test",
+            "batch": "S2",
+            "exporter": coverage,
+            "game_source": "base_spell_mana_cost_efficiency_+%"
+        }]});
+        std::fs::write(&path, body.to_string()).unwrap();
+        let def = GameData::new(&version)
             .special_mods()
-            .unwrap()
-            .unwrap()
-            .entries[0]
-            .exporter,
-        ExporterCoverage::Same
-    );
-    std::fs::write(
-        &path,
-        r#"{"entries":[{"id":"bad","pattern":"test","batch":"S2","exporter":"typo"}]}"#,
-    )
-    .unwrap();
-    assert!(GameData::new(&version).special_mods().is_err());
+            .expect("production loader ignores exporter field")
+            .expect("entries present");
+        assert_eq!(def.entries.len(), 1);
+        assert_eq!(def.entries[0].id, "coverage_test");
+    }
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -358,60 +340,34 @@ fn exporter_coverage_requires_a_game_source() {
 /// shared chaos immunity / charm recharge paths) keep their game sources.
 #[test]
 fn modelled_effect_view_lines_keep_their_game_sources() {
-    use pobr_data::source::ExporterCoverage;
     let def = load();
-    for (id, stat, exporter) in [
+    for (id, stat) in [
         (
             "additional_remnant_chance",
             "chance_%_to_create_additional_remnant",
-            ExporterCoverage::Absent,
         ),
-        (
-            "break_increased_armour",
-            "armour_break_amount_+%",
-            ExporterCoverage::Absent,
-        ),
+        ("break_increased_armour", "armour_break_amount_+%"),
         (
             "hits_break_increased_armour_on_ailmented_targets",
             "armour_break_amount_+%_vs_enemies_affected_by_ailments",
-            ExporterCoverage::Absent,
         ),
-        (
-            "daze_duration_unmodelled",
-            "daze_duration_+%",
-            ExporterCoverage::Absent,
-        ),
-        (
-            "attack_maim_chance_unmodelled",
-            "maim_on_hit_%",
-            ExporterCoverage::Absent,
-        ),
+        ("daze_duration_unmodelled", "daze_duration_+%"),
+        ("attack_maim_chance_unmodelled", "maim_on_hit_%"),
         (
             "attack_blind_chance_unmodelled",
             "attacks_chance_to_blind_on_hit_%",
-            ExporterCoverage::Absent,
         ),
-        (
-            "double_activation_delay_of_curses",
-            "keystone_hex_master",
-            ExporterCoverage::Absent,
-        ),
+        ("double_activation_delay_of_curses", "keystone_hex_master"),
         (
             "charm_energy_shield_recharge_starts_when_used",
             "charm_energy_shield_recharge_starts_when_used",
-            ExporterCoverage::Absent,
         ),
-        (
-            "immune_to_chaos_damage",
-            "chaos_immunity",
-            ExporterCoverage::Differs,
-        ),
+        ("immune_to_chaos_damage", "chaos_immunity"),
     ] {
         let entry = def.entries.iter().find(|entry| entry.id == id).unwrap();
         assert_ne!(entry.batch, "unmodelled", "{id}");
         assert!(!entry.mods.is_empty(), "{id}");
         assert!(entry.game_source.as_deref().unwrap().contains(stat), "{id}");
-        assert_eq!(entry.exporter, exporter, "{id}");
     }
 }
 
@@ -439,5 +395,4 @@ fn primed_pin_keeps_game_provenance_and_application_conventions() {
             .unwrap()
             .contains("PinBuildupRequired")
     );
-    assert_eq!(entry.exporter, pobr_data::source::ExporterCoverage::Absent);
 }

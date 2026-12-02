@@ -351,7 +351,7 @@
     {
       "build": "ranger-deadeye-ice-shot-b6ce7b3a4329",
       "stats": ["TotalDPS", "CombinedDPS", "TotalDotDPS", "IgniteDPS", "AverageDamage", "AverageBurstDamage", "WithIgniteDPS", "WithBleedDPS", "WithPoisonDPS"],
-      "reason": "Minion Pact II takes the Rhoa of Rhoa Mount as the nearby minion (baseline note, crates/pobr-build/tests/parity/reference_report.rs)"
+      "reason": "Minion Pact II takes the Rhoa of Rhoa Mount as the nearby minion (baseline note, tools/pobr-parity/tests/parity/reference_report.rs)"
     },
     {
       "build": "druid-oracle-lightning-bolt",

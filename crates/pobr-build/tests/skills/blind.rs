@@ -6,7 +6,7 @@
 //! evade and to deflect.
 
 use pobr_build::{BuildData, DataOrchestratorOptions, calculate_with_data, parse_build};
-use pobr_core::calc::OutputTable;
+use pobr_calc::calc::OutputTable;
 
 const ICE_SHOT: &str = r#"<Gem gemId="Metadata/Items/Gem/SkillGemIceShot" skillId="IceShotPlayer" nameSpec="Ice Shot" level="20" quality="0" enabled="true"/>"#;
 
@@ -197,7 +197,7 @@ fn compatible_minion_attacks_can_supply_the_strongest_blind() {
         ))
         .unwrap();
         assert_eq!(
-            pobr_core::skill_env::strongest_skill_blind(&disabled, data),
+            pobr_rules::skill_env::strongest_skill_blind(&disabled, data),
             None
         );
     }
@@ -210,7 +210,7 @@ fn compatible_minion_attacks_can_supply_the_strongest_blind() {
 
 #[test]
 fn minion_blind_does_not_combine_supports_from_different_attacks() {
-    use pobr_core::skill_env::strongest_skill_blind;
+    use pobr_rules::skill_env::strongest_skill_blind;
 
     let mut data = data().clone();
     let minion_id = data.effect_minion_list("WolfPackPlayer")[0].clone();

@@ -8,7 +8,7 @@ use pobr_build::{
     Build, BuildData, CharacterIdentity, DataOrchestratorOptions, SocketGroup,
     calculate_with_data_session,
 };
-use pobr_core::calc::{CalculationSession, CompletedCalculationSession};
+use pobr_rules::session::{CalculationSession, CompletedCalculationSession};
 
 const UMBRAL_WELL: &str = "Skeletal Minions you would create instead grant you Umbral Souls for each Minion you would have created";
 

@@ -13,7 +13,7 @@
 use std::fs;
 
 use pobr_build::{BuildData, DataOrchestratorOptions, calculate_with_data, parse_build_from_code};
-use pobr_core::calc::MinimalInput;
+use pobr_calc::calc::MinimalInput;
 use pobr_data::monster::EnemyTier;
 use pobr_gamedata::{GameData, repo_data_root};
 

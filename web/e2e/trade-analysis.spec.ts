@@ -31,13 +31,15 @@ Implicits: 0
   </Items>
 </PathOfBuilding2>`).toString('base64url');
 
-async function openTrade(page: Page, rings = 1) {
+async function openTrade(page: Page, rings = 1, catalogMode: 'bounded' | 'shipped' = 'bounded') {
   await page.route('**/api/trade/leagues?realm=*', route => route.fulfill({ json: { leagues: ['Standard'] } }));
-  await installTradeCatalogFixture(page, catalog => {
-    catalog.mods = categoryAffixPool(catalog, 'accessory.ring', 88, 70).filter(mod =>
-      mod.lines.some(line => /to maximum Life|to Fire Resistance/.test(line))).slice(0, 10);
-    catalog.search_mods = [];
-  });
+  if (catalogMode === 'bounded') {
+    await installTradeCatalogFixture(page, catalog => {
+      catalog.mods = categoryAffixPool(catalog, 'accessory.ring', 88, 70).filter(mod =>
+        mod.lines.some(line => /to maximum Life|to Fire Resistance/.test(line))).slice(0, 10);
+      catalog.search_mods = [];
+    });
+  }
   await page.goto('/build');
   await expect(page.getByRole('heading', { name: 'Character', exact: true })).toBeVisible({ timeout: 90_000 });
   await page.getByRole('textbox', { name: 'Build code', exact: true }).fill(code(rings));
@@ -74,7 +76,7 @@ async function pauseScoringClock(page: Page) {
 
 test('item details hand off the slot, goal and baseline to step 4 without page overflow', SMOKE, async ({ page }) => {
   await reduceMotion(page);
-  await openTrade(page, 2);
+  await openTrade(page, 2, 'shipped');
   await completeAll(page);
   await goTo(page, 'Items');
   await page.locator('.doll-cell[data-slot="ring2"] .doll-slot').click();

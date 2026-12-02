@@ -8,7 +8,7 @@
 //! Usage: cargo run -p pobr-build --example dump_components [build-dir-name]
 
 use pobr_build::{BuildData, DataOrchestratorOptions, calculate_with_data, parse_build_from_code};
-use pobr_core::calc::MinimalInput;
+use pobr_calc::calc::MinimalInput;
 use pobr_data::monster::EnemyTier;
 use pobr_gamedata::GameData;
 use std::path::Path;

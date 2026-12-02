@@ -3,7 +3,8 @@
 # 开发与 CI 工作流
 
 开发命令是根 `mise.toml` 中的 mise task：`mise tasks` 列出全部，`mise run <task> [参数]` 执行，
-任务名之后的参数原样传递。它们转发到 `devs/scripts/driver.sh`；
+任务名之后的参数原样传递。Python 开发与工作流任务直接进入统一 Python 包 `devtools/`
+（`python3 -m devtools ...`）；Cargo/shell 包装任务由 `devtools/dev.py` 实现；
 run skill 正本在 `.agents/skills/`，`.claude/skills/` 下的同名软链仅保留为兼容入口。
 游戏 CLI（`mise exec -- cargo run -p pobr-cli`，二进制 `pobr`）只提供游戏计算命令，不包含任何开发命令。
 本文维护构建、测试、缓存、CI、合并与发版机制；验证范围、review 取舍与计算约定见 [maintainer-guide.md](maintainer-guide.md)，
@@ -35,7 +36,7 @@ mise run setup
 
 支持当前 Unix 工具链：macOS 与 Debian/Ubuntu。主机包由 mise 原生 bootstrap 声明，
 setup 检查 Git、make、C 编译器；macOS 的 Apple SDK/Command Line Tools 仍由系统提供。
-工具核验会拒绝 PATH 中遮蔽 mise 版本的旧程序。setup 安装 Web 的 frozen lockfile，
+mise 按工具锁安装版本，setup 按 Web 的依赖锁安装包，
 不下载浏览器、不编译 CLI、不默认获取大型参考数据。
 
 按工作需要自动准备额外依赖：
@@ -62,7 +63,7 @@ PoB2 的固定仓库与 commit 由 `devs/reference-sources.json` 管理，独立
 ```bash
 mise lock --bump --platform linux-x64,macos-arm64 node pnpm python gh actionlint aqua:wasm-bindgen/wasm-pack
 mise install --locked
-mise exec -- python3 devs/scripts/tool-versions.py --check
+mise current
 ```
 
 检查并提交新的 `mise.lock`；这不会修改 npm/pnpm/uv 的依赖锁或历史来源收据。
@@ -72,13 +73,13 @@ mise exec -- python3 devs/scripts/tool-versions.py --check
 
 ## 日常命令
 
-推送前运行 `mise run check:pr`：复用 `ci-plan.py` 的区域规则，检查
+推送前运行 `mise run check:pr`：复用 `devtools/ci_plan.py` 的区域规则，检查
 `merge-base(origin/master, HEAD)` 到 HEAD 的全部变更，加上暂存、未暂存和未跟踪文件；
 纯文档改动立即结束。Rust 先检查格式，失败即停，再检查 workspace、对涉及的 crate 及其所有传递反向依赖
 运行完整 CI 同样的 Clippy flags（启用所选 crate 的 benchmarks/diagnostics）和测试。
 依赖关系从离线 Cargo metadata 读取；`mise run check:pr --plan-only` 只打印区域和包，不执行检查。
 数据、共享输入及 full 改动检查所有 crate，full 还运行全部本地区域。
-Web 运行 i18n、类型、单测与 Worker 检查，脚本运行离线自动化契约。
+Web 运行 i18n、类型、单测（含真实数据套件 `test:real-data`）与 Worker 检查，脚本运行离线自动化契约。`*.real-data.test.ts` 套件依赖 `data:prepare` 的快照与导入的 API fixtures，不属于默认 `pnpm test`：全新源码副本无需任何生成物即可 typecheck 与运行默认单测；CI 在 prepare-data 后显式运行两套件。
 任务跳过依赖安装、数据下载和远端 tag 校验，使用已准备的依赖、WASM 和 fixtures，缺失时检查失败并显示原因。
 编辑中的快速检查用 `mise run check:pr --quick`：Rust 只查格式并对涉及的包运行 `cargo check`（不跑 Clippy 与测试），
 Web 运行 i18n、类型与变更文件相关的单测（`vitest run --changed origin/master`，含未提交文件），不运行 Worker 测试与自动化契约；
@@ -91,7 +92,7 @@ pre-push hook 会自动执行上述检查；同一 clone 的所有 worktree **�
 `core.hooksPath` 会取代 `.git/hooks` 中的所有 hook。
 Rust、data 或 pipeline 改动合并前须有绿色的 `mise run ci <branch>`：
 PR gate 不运行 Clippy 或 Rust 测试，本地检查也不代替完整集成 CI。
-这是 review 规则，`pr-ready` 不强制执行。
+这是 review 规则，合并前须单独核对当前 head 上的完整 CI 结果。
 
 ```bash
 mise run check:pr                             # Before pushing: changed areas, offline
@@ -119,9 +120,9 @@ mise run warm <warm checkout>                 # New worktree: copy its target/de
 默认调用 RePoE 的 `client:version` 实现观察官方 endpoint，选择其广告补丁号；观察不可用时回退到本地锁，并明确报告未知。显式 `<patch>` 不受广告版本改变影响。第一版只检查 `poe2 / international` 目标。
 
 ```sh
-mise run patch:status 0.5.5.8
+mise run patch:status <patch>
 mise run patch:status --offline --json
-mise run patch:status 0.5.5.8 --repoe /path/to/repoe --locale /path/to/poe2-zh-cn-stats
+mise run patch:status <patch> --repoe /path/to/repoe --locale /path/to/poe2-zh-cn-stats
 ```
 
 - `--pobr` 指定要检查的 PoBR checkout，默认是命令所在树；两个 owner 默认在 PoBR 主 checkout 的同级目录，也可显式指定。无需借用另一棵树的数据。
@@ -131,12 +132,12 @@ mise run patch:status 0.5.5.8 --repoe /path/to/repoe --locale /path/to/poe2-zh-c
 - 应用 Release 的附件只核对必需名称及 uploaded 状态，不声称验证了它们的摘要/字节。上线状态绑定最高稳定 v0 tag 的锁和该 tag 的真实部署步骤；站点仅比较其公布的普通数据清单与锁的 `runtime_identity`。站点没有独立的应用版本 JSON 接口，因此不声称核对了页面版本、资源实际字节或浏览器行为。
 - `--json` 向 stdout 输出 `pobr-patch-status/v1`，含观察时间、目标、checkout/远端身份、所选包、分阶段证据和 `first_incomplete`/`next`；`attention` 单列未核验的较新 tag、本地/producer 声明等问题，不因旧的发布链完整而隐去它们。可重定向到忽略目录保存交接。`--offline` 禁止网络及官方观察，远端结论保留未知。报告正常生成退出 0（即使有未知/阻断项）；参数或无法选出目标时退出 2，不能用退出 0 当验收通过。
 
-该报告不替代 owner 发布资格检查（包括 D40）、ZIP 重现、L2 逐行归因、本地 `e2e release` 回执和发布后的严格显示审计。正式采用及上线仍按 [RELEASING.md](../RELEASING.md) 执行。
+该报告不替代 owner 发布资格检查（包括 D40）、ZIP 重现、L2 逐行归因、本地 `e2e release` 和发布后的严格显示审计。正式采用及上线仍按 [RELEASING.md](../RELEASING.md) 执行。
 
 基准和手动诊断按需编译，普通测试不编译 Criterion 或八个 WASM 诊断/fixture 生成目标：
 
 ```bash
-mise exec -- cargo bench -p pobr-core --features benchmarks --bench mod_db_bench
+mise exec -- cargo bench -p pobr-calc --features benchmarks --bench mod_db_bench
 mise exec -- cargo bench -p pobr-build --features benchmarks --bench perform_bench
 mise exec -- cargo test -p pobr-wasm --features diagnostics --test perf_timing -- --ignored --nocapture
 ```
@@ -148,16 +149,22 @@ mise exec -- cargo test -p pobr-wasm --features diagnostics --test perf_timing -
 本节只说明命令。本地 `mise run verify`、`mise run gate` 和 `mise run full` 都是按需工具，
 不与相同输入的云端结果固定串联。
 
-短参数 `build` 对应 `pobr-build`，`core` 对应 `pobr-core`；完整包名也可用。
+短参数 `build` 对应 `pobr-build`，`calc` 对应 `pobr-calc`，`rules` 对应 `pobr-rules`；完整包名也可用。
 `lib` 选择单元测试，其他名字选择 `--test <suite>`。不传目标会显示用法并退出。
 需要检查一个 Rust 包或明确执行测试时，例如：
 
 ```bash
-mise exec -- cargo check --locked -p pobr-core --lib  # Optional; dependencies/macros may still compile
-mise run test core parser mod_parser::               # Runtime assertions when useful
+mise exec -- cargo check --locked -p pobr-calc --lib  # Optional; dependencies/macros may still compile
+mise run test rules parser mod_parser::              # Runtime assertions when useful
 mise run verify build skills <filter>                # Tests, fmt and Clippy for one target
 mise run check:workflows                             # Automation contracts; no Rust build
 ```
+
+### Rust 单元测试与真实数据集成测试
+
+安装 Rust 工具链并缓存 Cargo 依赖后，`CARGO_NET_OFFLINE=true cargo test --workspace --lib` 可在断网环境运行，不需要 mise、`data:prepare` 或生成 Web JSON。需要游戏数据形状的单元测试使用[合成包](../fixtures/synthetic-pack/README.md)；它不是运行时缺数据时的回退包。
+
+真实技能、规则、翻译与运行包断言位于各包的 `real_data` 集成目标，真实构筑仍由 `pobr-build` 的 `skills`、`parity` 等目标覆盖。先在当前工作树运行 `mise run data:prepare`，再以 `mise exec -- cargo test --locked --workspace --test real_data` 运行新增的真实数据套件。缺少发布数据时这些目标会失败，不会以跳过代替验证。完整 CI 每个 Rust 分片先准备锁定数据，再运行按包选择、不限制测试目标的 `cargo test`，因此会同时收集库测试和这些集成目标。
 
 <a id="repository-layout"></a>
 
@@ -173,8 +180,8 @@ mise run check:workflows                             # Automation contracts; no 
 | [devs/](../devs/README.md) | 开发/CI 命令、有效基线与 fixtures |
 | [data/](data-directory.md) | 活动版本指针与自有规则；外部完整数据按锁临时准备 |
 | [examples/](../examples/README.md) | 构筑输入、来源和回归语料；保留仍被动态遍历的组 |
-| [docs/](README.md)、[agent-docs/](../agent-docs/README.md) | 当前指南/契约，以及保留出处的早期机制资料 |
-| [.assets/](../.assets/README.md)、[docs/screenshots/](screenshots/README.md)、`web/public/` | README 图片、带来源的界面说明、应用静态资源；不是临时截图目录 |
+| [docs/](README.md)（含保留出处的早期机制资料 `mechanics/reference/`） | 当前指南与契约 |
+| [docs/assets/](assets/README.md)、`web/public/` | README 图片、带来源的界面说明、应用静态资源；不是临时截图目录 |
 | `.github/`、`.agents/skills/` | CI 与贡献流程、可复现的代理操作入口 |
 
 下面这些是本地准备物，不随 PoBR Git 提交。它们仍可能是下一次开发或验证需要的输入，
@@ -230,7 +237,7 @@ mise run check:workflows                             # Automation contracts; no 
 并在剩余空间不足两倍时拒绝；不使用硬链接或符号链接，也不复制 `incremental/`。已有 `target/debug` 时不覆盖。
 Cargo 复用输入未变的依赖，路径不同的 workspace crate 仍会重编译（实测 Rust 测试套件冷 61 s、预热 42 s）。
 WASM 构建和 `target/release` 不预热：WASM 的 LTO 与 wasm-opt 主导耗时，实测冷热都约 90–100 s。
-分析工具（`gap`、`gaps`、`triage`、`compare`、`config:coverage`、`skills:sweep`、`output-coverage.py`）
+分析工具（`gap`、`gaps`、`triage`、`compare`、`config:coverage`、`skills:sweep`、`devtools output-coverage`）
 默认会准备 CLI，并把台账与 PoB2 结果缓存在本 checkout 的 `.cache/`。设 `POBR_BIN=<checkout>/target/debug/pobr`
 使用已编译的 CLI，设 `POBR_CACHE_DIR=<checkout>/.cache` 共用已有缓存（台账按程序内容、PoB2 结果按构筑码与 vendor 失效）。
 `POBR_BIN` 运行的是那份 checkout 的引擎，用于读取游戏数据、台账和 PoB2 结果，不用于测量本 worktree 的改动。
@@ -340,11 +347,11 @@ PR 新提交替换旧运行；master 每个增量 push 独立，后续文档提�
 master 的普通 Markdown/文档图片通过事件路径过滤，不创建 CI；fixture Markdown 仍保留触发。
 PR 不在 workflow 层过滤文档，以免必需检查永久 pending：只运行轻量选路与成功结束的 `PR gate`。
 
-[ci-plan.py](../devs/scripts/ci-plan.py) 是事件和路径选路的唯一实现：
+[ci_plan.py](../devtools/ci_plan.py) 是事件和路径选路的唯一实现：
 
 | 变更 | PR 自动检查 | master push |
 | --- | --- | --- |
-| Rust / 数据 / 构筑输入 | fmt、`cargo check --locked --workspace --all-targets`；数据另含脚本契约 | 完整集成 |
+| Rust / 规则 / 数据 / 构筑输入 | fmt、`cargo check --locked --workspace --all-targets`；`crates/` 与 `rules/` 非文档改动同时运行 Web job（含 `display-audit.mjs --strict`）；数据另含脚本契约 | 完整集成 |
 | Web | typecheck、Vitest、Worker；脚本和静态资源另含自动化契约 | 完整集成 |
 | 开发脚本 | shell/Actions/Python/Node 契约，不编译 Rust | 完整集成 |
 | manifest、lockfile、工具链、工作流、数据管线、共享或未知输入 | 上述全部轻量区域 | 完整集成 |
@@ -355,11 +362,6 @@ PR 不在 workflow 层过滤文档，以免必需检查永久 pending：只运�
 分片 `fail-fast: false`，一个失败不会取消其他组；完整 gate 必须收到所有分片成功才通过。
 每个分片先用固定 Python 临时导入当前数据。
 格式、Clippy、Web 与自动化契约彼此独立；产物发布仍等待全部验证。
-
-排查耗时可运行 `mise exec -- python3 devs/scripts/actions-timings.py --output .cache/ci-performance/latest`。
-默认用 `gh` 拉最近 50 次运行和每个 job/step/log，输出原始 JSON、逐 job CSV 与中位数汇总；
-也可用 `--run <id>` 选择实验。排队从 job 创建到启动计算，依赖等待另列；准备包含工具、编译和产物处理，
-测试/检查步骤单列，Cargo test 日志可用时把编译时间从测试步骤拆出。不要将失败/取消的短运行计入提速成绩。
 
 `PR gate` 要求检测器与每个选中的 job 成功，拒绝失败、取消、缺失与意外跳过。
 它在 PR 中证明轻量检查通过；master 中还要求完整 job 成功。
@@ -374,7 +376,7 @@ PR 不在 workflow 层过滤文档，以免必需检查永久 pending：只运�
 云端不运行 Playwright 套件（全矩阵在 2 个 worker 上超出 web 作业的 45 分钟），浏览器测试在本地运行（见[浏览器测试](#浏览器测试)）。
 例外是数据 bump：完整 CI 的范围改动了 `pipeline/data.lock.json`（master push，或对分支 `mise run ci <ref>`、
 其数据锁与默认分支不同）时，只运行一个冒烟 spec [data-bump-smoke.spec.ts](../web/e2e/data-bump-smoke.spec.ts)：
-导入构筑码、技能与辅助、打造器、加点（恰好退一点再加一点）、刷新重开（加点、辅助、能量护盾与 DPS 不变）。选择由 `ci-plan.py --data-smoke` 决定；
+导入构筑码、技能与辅助、打造器、加点（恰好退一点再加一点）、刷新重开（加点、辅助、能量护盾与 DPS 不变）。选择规则与 `python3 -m devtools.ci_plan --data-smoke` 一致（由 `ci.yml` 的 `Select data-bump smoke` 步骤执行并由回归测试核对）；
 tag 与 nightly 不选，分支范围无法比较时保守选中。它不进入 PR gate，因此数据 bump PR 合并前须有绿色的 `mise run ci <分支>`。
 
 默认 Playwright 配置（[playwright.config.ts](../web/playwright.config.ts)）不运行带标签的用例，标签定义在
@@ -389,7 +391,9 @@ tag 与 nightly 不选，分支范围无法比较时保守选中。它不进入 
 
 ### 浏览器测试
 
-`mise run e2e [层级] [--workers N] [Playwright 参数]`（[e2e.py](../devs/scripts/e2e.py)）按层级运行 Playwright：
+验收补丁候选时，在已准备 Web 依赖、当前源码的 WASM 包和 Playwright Chromium 的工作树运行 `mise exec -- node web/scripts/test-candidate.mjs <patch:sync 输出目录>`。命令读取候选回执、快照和配置相关性文件，在独立目录构建站点并同步三个 Web 分块。浏览器测试核对实际响应的清单与分块地址，再用真实构筑验证导入、计算、工艺、天赋和重开存档。在输出目录参数后追加 `--smoke` 可在同一候选上运行所有 `@smoke` 用例。v3 候选 PR 的 CI 使用 `--smoke`，不安装生产 v2 锁。L2 报告缺失或身份错误时立即失败；报告有效但数值有变化时，仍执行浏览器测试，然后将该次候选检查标为失败，保留逐项差异和浏览器日志供审阅。每次结果保存在 `.cache/browser-candidates/`。
+
+`mise run e2e [层级] [--workers N] [Playwright 参数]`（[e2e.py](../devtools/e2e.py)）按层级运行 Playwright：
 
 | 层级 | 运行什么 | 何时用 |
 | --- | --- | --- |
@@ -412,13 +416,9 @@ worktree 的 Rust `target/` 为空时提示 `mise run warm`。无法廉价修复
 需要 `visual.spec.ts` 的审图截图时设置 `POBR_E2E_SCREENSHOTS=1`（或 `LAYOUT_REVIEW_PHASE`），截图写入 `web/e2e/screenshots/`；失败截图不受影响。
 跨平台键盘测试（如粘贴、全选）须用 `ControlOrMeta+...`，避免硬编码 `Control+...` 在 macOS 上失败。
 
-`release` 在干净工作树上全部通过时写回执 `.cache/e2e/release-<tree>.json`（commit、tree、数据锁 SHA-256、Playwright 版本、
-worker 数、各套件计数与耗时、起止时间）；有未提交改动（`git status --porcelain --untracked-files=normal` 非空；`web/public/` 下未跟踪目录还会进入 `dist/`）、额外 Playwright 参数或失败时不写。回执以 tree 哈希为键：
-master 未前进时 release PR 的合并提交与 PR 头 tree 相同，分支上的回执仍然匹配。`mise run release:e2e-check [<rev>]`
-只读检查 `<rev>`（默认 HEAD）的 tree 是否有通过的回执（本 checkout 与同一 clone 的其他 worktree），没有时给出要运行的命令；
-它不在任何 workflow 里。`mise run web:e2e` 仍是直接调用 Playwright 的旧入口，不做上述检查。
+`mise run web:e2e` 仍是直接调用 Playwright 的旧入口，不做上述准备检查。
 
-PR 与完整 CI 的 web 作业在作业摘要里打印游戏文本缺译统计（`devs/scripts/translation-coverage.py`）：
+PR 与完整 CI 的 web 作业在作业摘要里打印游戏文本缺译统计（`devtools/translation_coverage.py`）：
 每种语言的名词表、词条模板（与英文 stat 描述模板逐字对照）与原生显示文本覆盖率，缺译只报告、不使检查失败；
 读不了的表、语言或快照打印为 `unreadable: <原因>`，脚本仍以 0 退出，CI 步骤另设 `continue-on-error`。缺译在 Web／WASM 中显示英文（`translationFallback.test.ts`、pobr-i18n 渲染测试）。
 
@@ -472,14 +472,13 @@ mise run web:preview --port 4180 --tunnel --allow-wegame # 额外允许 WeGame �
 的写作提示，不由 CI 强制正文格式。只写实际执行的命令与结果；界面变化按需要给出前后证据，
 机制依据以游戏数据/stat ID 为准。draft 可用于提前获得反馈，不把它当作额外流程阶段。
 
-授权合并前可以运行 `mise run pr-ready <N>`（需要同时核对当前 head commit 上的 `Full gate`（含 `mise run ci <branch>` 的 `workflow_dispatch` 运行）时可加 `--require-full`）：它只读 PR 当前状态、`PR gate`、其他失败/待定检查
-与冲突，并再次核对 head/base，输出带 `--match-head-commit` 的准确命令。它不评论、不合并、
-不验证“是否有独立推理”。这是减少误操作的辅助入口；维护者也可以直接核对同样的事实。
+授权合并前用 `gh pr view <N>` 与 `gh pr checks <N>` 核对 PR 当前状态、`PR gate`、冲突及精确的 head/base commit；
+由于 `gh pr checks` 不一定展示 `workflow_dispatch` 触发的完整 CI，另用 `mise run ci-status --branch <branch>` 或 `gh run view <run-id>` 核对精确的 `headSha`、结论与 `Full gate`，
+确认无误后再用 `gh pr merge <N> --merge --match-head-commit <head-sha>` 合并。
 合并默认用 merge commit，让分支原始提交继续可从 master 到达：review 证据与 `--match-head-commit`
 引用的 head SHA 在删除分支后仍能取回。其他仓库引用的 PoBR 提交（`contract/<n>.<m>`）由不可变 tag 保留，不依赖合并方式。
 Rust、data 或 pipeline 改动合并前须有绿色的 `mise run ci <branch>`，其他改动按风险选择。
-这是 review 规则，`pr-ready` 默认不强制执行（可显式传 `--require-full` 核对当前 head 的 `Full gate`）。单独核对该 run 的
-`head_sha`、结果与当前 base；分支 head 的结果不证明之后变化的 merge commit。
+这是 review 规则，合并前单独核对该 run 的 `head_sha`、结果（`Full gate`）与当前 base；分支 head 的结果不证明之后变化的 merge commit。
 base 更新后的保障取决于已配置的服务端规则和必要复验，不能从本地文件推断 strict 已启用。
 
 ## Issue 与自动化维护
@@ -576,15 +575,13 @@ mise run snapshot:record                    # 同一份比较，审阅后重录�
 `mise run data:migrate` 在 `data:bump` 后、`data:accept` 前离线核对本地数据与当前锁，
 收集迁移候选，不修改已跟踪文件。默认写入新的 `.cache/data-migrate/<timestamp>-<id>/`；
 可用 `mise run data:migrate -- --out <path>` 指定本 worktree 的 `.cache/data-migrate/` 下尚不存在的直接子目录。
-可重复传入 `--skip pins`、`--skip coverage` 或 `--skip l2`，跳过任一项都会使结果不完整。
+可传入 `--skip l2`，跳过该项会使结果不完整。
 
 报告目录包含 `report.json`、`inputs.json`、`README.md`、`measurements/` 和 `drafts/`：
-忽略的 Rust 集成测试采集器重算全部五类测试 pins，配置使用共享算法，解析覆盖率来自新的隔离预编译，
-L2 重算并比较，归因和原因留空（`measurements/l2.json` 与 `l2.md`）。
-`drafts/` 包含完整的 `repository-test-pins.json` fixture（只改当前版本）、`configGameRelevance.json`、
-保留 notes 的 `parse-coverage-baseline.json` 和候选 `output-snapshot.json`；覆盖率下降只保留测量，不生成基线草稿。
+配置使用共享算法，L2 重算并比较，归因和原因留空（`measurements/l2.json` 与 `l2.md`；设置 `POBR_SNAPSHOT_BASELINE_DATA` 指向旧数据目录时附带按事实差异分组的根因候选摘要）。
+`drafts/` 包含 `configGameRelevance.json`，以及仅当 L2 构筑指标实际变化时才生成的候选 `output-snapshot.json`（0 数值差异时跳过快照草稿）。
 
-退出码 0 只表示收集完成、可供审阅，不代表接受；覆盖率下降为 `REVIEW_REQUIRED` 并以非零退出，
+退出码 0 只表示收集完成、可供审阅，不代表接受；
 缺失、失败或跳过为 `INCOMPLETE` 并以非零退出。候选不会自动应用；树标签由人核实，
 不猜测，也不改写 PoB2 或参考身份。Cargo 固定使用本 worktree 的 `target/` 并离线运行，
 需要先安装锁定依赖；失败时查看 `logs/`。
@@ -643,10 +640,9 @@ mise exec -- cargo run -p pobr-cli -- calculate-build --file <code.txt> --breakd
 
 ## 其他按需检查
 
-- `mise run smoke`：聚合、解析、Build Code 的代表测试，不先构建整个工作区；不能替代完整门禁。
-- `.claude/skills/run-pobr/driver.sh` 是指向 `.agents` 正本的兼容软链；`.agents/skills/` 之外的本地 agent 配置仍不入库。`smoke` 是环境检查，已有相关测试通过后无需再补一次。
+- `mise run smoke`：聚合、解析、Build Code 的代表测试，不先构建整个工作区；不能替代完整门禁。`smoke` 是环境检查，已有相关测试通过后无需再补一次。
 - `mise exec -- python3 devs/scripts/test_workflows.py`：检查脚本失败传递、临时目录清理与工作区保护，以及 `compare` 的来源对齐和 `lookup` 的查找（用合成数据），不调用真实 Cargo。
-- `devs/scripts/regen-check.sh`（CI 步骤 “Parse-coverage ratchet”）在已准备数据的隔离副本中运行 `precompile-mods --report`，解析覆盖率不得低于 `devs/ci/parse-coverage-baseline.json`。它不写入或恢复工作区文件。`generated/special_derived.json` 随 owner 包导入，它与天赋树的逐字节一致由 RePoE 的 `mise run adapter:keystones` 检查。
+- `generated/special_derived.json` 随 owner 包导入，它与天赋树的逐字节一致由 RePoE 的 `mise run adapter:keystones` 检查；合并后的词条规则校验与审计通过 `pobr-parity mod-audit`（或 `pipeline/diagnostics/modifier-audit.sh`）执行。
 - `mise exec -- node web/scripts/bench-calc.mjs`：用三个已提交构筑测真实 WASM 的非缓存计算和 16 项批量计算。
   需要先构建 WASM、同步数据；`--reference <old-pkg>` 另检查完整输出是否一致，适用于保持行为的优化。
   v2 报告另记录数据读取/校验、WASM 初始化各阶段、任何预热前的首次计算、实际构建收据和进程峰值 RSS。

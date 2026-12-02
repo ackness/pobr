@@ -1,5 +1,7 @@
-// Generated from Rust data-info DTOs by ts-rs. Do not edit manually.
-// Regenerate: cargo test -p pobr-wasm --lib export_typescript_contract -- --ignored
+// Generated from Rust WASM JSON DTOs by ts-rs. Do not edit.
+// Regenerate: mise run schema:generate
+
+export type DataInfo = { data_version: string, tree_version: string, locales: Array<LocaleInfo>, };
 
 export type LocaleInfo = {
 /**
@@ -20,5 +22,3 @@ chain: Array<string>,
  * Whether its own pack publishes mod-line templates (`stat_lines.json`).
  */
 templates: boolean, };
-
-export type DataInfo = { data_version: string, tree_version: string, locales: Array<LocaleInfo>, };

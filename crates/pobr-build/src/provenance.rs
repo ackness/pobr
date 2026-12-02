@@ -8,6 +8,7 @@ use serde::Serialize;
 /// It identifies input bytes, not equality of calculated results. Development
 /// builds of the same release still need their source revision to be reproduced.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct CalculationProvenance {
     pub engine_version: String,
     pub data_version: Option<String>,

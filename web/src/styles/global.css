@@ -1,5 +1,6 @@
+@layer theme, base, panels, components, utilities, app;
 @import './tokens.css' layer(panels);
-
+@layer panels {
 * {
   box-sizing: border-box;
 }
@@ -357,4 +358,5 @@ a:focus-visible, summary:focus-visible { outline: 2px solid var(--accent-gold); 
   .config-reset, .app-select-trigger {
     min-height: 44px;
   }
+}
 }

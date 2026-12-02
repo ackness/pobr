@@ -1,3 +1,5 @@
+@layer theme, base, panels, components, utilities, app;
+@layer panels {
 /* Shared diagnostic text must wrap before the Calculations page has ever been loaded. */
 .modifier-fallback { display: block; color: var(--muted-foreground); font-size: var(--text-xs); }
 .unincluded-modifiers { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
@@ -6,3 +8,4 @@
 .unincluded-lines { margin-block: .4rem; padding-left: 1rem; }
 .unincluded-raw { min-width: 0; max-width: 100%; margin-block: .5rem; }
 :is(.modifier-raw, .unincluded-raw) > pre { max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--text-xs); }
+}

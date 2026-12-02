@@ -205,6 +205,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1d07550c9036bf2ae0c684c4297d503f838287c83c53686d05370d0e139ae570"
 
 [[package]]
+name = "const-oid"
+version = "0.10.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "be95d4a884358a21a199689323c29e9256b4a1b315e22f183d155422041d3a9a"
+
+[[package]]
 name = "cpufeatures"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -277,6 +283,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f1dd6dbb5841937940781866fa1281a1ff7bd3bf827091440879f9994983d5c2"
 dependencies = [
  "block-buffer",
+ "const-oid",
  "crypto-common",
 ]
 
@@ -416,14 +423,31 @@ dependencies = [
  "base64",
  "criterion",
  "flate2",
- "pobr-core",
+ "pobr-build",
+ "pobr-calc",
  "pobr-data",
  "pobr-gamedata",
+ "pobr-i18n",
+ "pobr-item",
+ "pobr-rules",
  "pobr-tree",
  "quick-xml",
  "serde",
  "serde_json",
  "thiserror",
+ "ts-rs",
+]
+
+[[package]]
+name = "pobr-calc"
+version = "0.0.29"
+dependencies = [
+ "criterion",
+ "pobr-data",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "ts-rs",
 ]
 
 [[package]]
@@ -432,26 +456,15 @@ version = "0.0.58"
 dependencies = [
  "clap",
  "pobr-build",
- "pobr-core",
+ "pobr-calc",
+ "pobr-cli",
  "pobr-data",
  "pobr-gamedata",
  "pobr-i18n",
+ "pobr-rules",
  "serde",
  "serde_json",
  "thiserror",
-]
-
-[[package]]
-name = "pobr-core"
-version = "0.0.29"
-dependencies = [
- "aho-corasick",
- "criterion",
- "pobr-data",
- "regex",
- "regex-syntax",
- "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -460,14 +473,16 @@ version = "0.0.29"
 dependencies = [
  "serde",
  "serde_json",
+ "ts-rs",
 ]
 
 [[package]]
 name = "pobr-gamedata"
 version = "0.0.29"
 dependencies = [
- "pobr-core",
+ "pobr-calc",
  "pobr-data",
+ "pobr-rules",
  "pobr-tree",
  "serde",
  "serde_json",
@@ -488,6 +503,56 @@ name = "pobr-item"
 version = "0.0.29"
 dependencies = [
  "pobr-data",
+ "regex",
+ "serde",
+ "serde_json",
+ "ts-rs",
+]
+
+[[package]]
+name = "pobr-pack"
+version = "0.0.58"
+dependencies = [
+ "clap",
+ "crc32fast",
+ "flate2",
+ "pobr-data",
+ "pobr-gamedata",
+ "regex",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
+name = "pobr-parity"
+version = "0.0.58"
+dependencies = [
+ "clap",
+ "pobr-build",
+ "pobr-calc",
+ "pobr-data",
+ "pobr-gamedata",
+ "pobr-rules",
+ "serde",
+ "serde_ignored",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
+name = "pobr-rules"
+version = "0.0.29"
+dependencies = [
+ "aho-corasick",
+ "criterion",
+ "pobr-calc",
+ "pobr-data",
+ "pobr-item",
+ "regex",
+ "regex-syntax",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -498,6 +563,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+ "ts-rs",
 ]
 
 [[package]]
@@ -505,28 +571,18 @@ name = "pobr-wasm"
 version = "0.0.58"
 dependencies = [
  "pobr-build",
- "pobr-core",
+ "pobr-calc",
  "pobr-data",
  "pobr-gamedata",
  "pobr-i18n",
  "pobr-item",
+ "pobr-rules",
  "pobr-tree",
+ "pobr-wasm",
  "serde",
  "serde_json",
  "ts-rs",
  "wasm-bindgen",
-]
-
-[[package]]
-name = "precompile-mods"
-version = "0.0.58"
-dependencies = [
- "pobr-core",
- "pobr-data",
- "pobr-gamedata",
- "serde",
- "serde_ignored",
- "serde_json",
 ]
 
 [[package]]

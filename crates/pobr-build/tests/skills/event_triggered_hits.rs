@@ -1,7 +1,7 @@
 //! Secondary hits retain damage independently of an unmodelled event rate.
 
 use pobr_build::{BuildData, DataOrchestratorOptions, calculate_with_data, parse_build};
-use pobr_core::calc::OutputTable;
+use pobr_calc::calc::OutputTable;
 
 use crate::test_data as data;
 

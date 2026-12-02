@@ -22,7 +22,7 @@
 use pobr_build::{
     Build, BuildData, CharacterIdentity, DataOrchestratorOptions, SocketGroup, calculate_with_data,
 };
-use pobr_core::calc::MinimalInput;
+use pobr_calc::calc::MinimalInput;
 use pobr_data::item::{EquipmentSlot, Item, ItemBaseId, ItemRarity, RolledDefence};
 use pobr_data::monster::EnemyTier;
 
@@ -207,7 +207,7 @@ fn crossbow_firing_skill_inherits_ammo_sibling_mana_cost() {
 /// via `multiplierBoltsReloadedPer8Seconds`).
 #[test]
 fn fresh_clip_scales_crossbow_damage_and_respects_override() {
-    use pobr_core::rules::config_interpreter::ConfigInputValue;
+    use pobr_rules::rules::config_interpreter::ConfigInputValue;
 
     let data = load_build_data();
     let mut effective_opts = opts();
