@@ -35,7 +35,7 @@ def compile_bundle(lock, stage, temp, cache, shared, offline, *, root=None, runn
     })
     for name in v3_lock.OWNED_SHARED:
         require(bundle.read_file(shared, name) == regular(root / "rules/common" / name),
-                f"Owned runtime rule differs from compiler input: {name}")
+                f"Owned runtime rule differs from compiler input: keep data/overlay-common/{name} and rules/common/{name} identical")
     # Cargo checks the source freshness, even if an old executable exists. Use
     # this checkout's target; only the hash-verified input cache may be shared.
     target = root / "target"
