@@ -8,8 +8,8 @@
 
 pub mod detail;
 
-use pobr_core::ModEvaluation;
-use pobr_core::calc::{CalculationSession, OutputTable, StatFormula};
+use pobr_calc::ModEvaluation;
+use pobr_calc::calc::{CalculationSession, OutputTable, StatFormula};
 use serde::Serialize;
 
 use crate::{Build, BuildData};
@@ -444,7 +444,7 @@ pub struct BreakdownFormulaStep {
     /// `no_crit_bonus` / `main_hand` / `off_hand_average` / `off_hand_added` /
     /// `off_hand_either` / `off_hand_alternating` / `stronger_hand` /
     /// `stronger_share` / `weaker_hand` / `reload` / `hit_interval`.
-    #[cfg_attr(feature = "ts-rs", ts(as = "pobr_core::calc::FormulaOp"))]
+    #[cfg_attr(feature = "ts-rs", ts(as = "pobr_calc::calc::FormulaOp"))]
     pub op: &'static str,
     /// The amount the step applies (percentage points for `increased`,
     /// `converted`, `hit_chance`, `enemy_block`, `inevitable_penalty`,
@@ -621,11 +621,11 @@ fn hit_mitigation_rows(session: &CalculationSession, pass: usize) -> Option<Vec<
     )
 }
 
-fn hand_label(hand: pobr_core::HandTag) -> &'static str {
+fn hand_label(hand: pobr_calc::HandTag) -> &'static str {
     match hand {
-        pobr_core::HandTag::MainHand => "main_hand",
-        pobr_core::HandTag::OffHand => "off_hand",
-        pobr_core::HandTag::Single => "skill",
+        pobr_calc::HandTag::MainHand => "main_hand",
+        pobr_calc::HandTag::OffHand => "off_hand",
+        pobr_calc::HandTag::Single => "skill",
     }
 }
 

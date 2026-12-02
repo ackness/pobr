@@ -5,11 +5,11 @@ use std::path::PathBuf;
 
 use pobr_build::usage::{LineStatus, line_usage};
 use pobr_build::{Build, BuildData, DataOrchestratorOptions, Diagnosis, diagnose, parse_build};
-use pobr_core::rules::passive_stats::NativePassiveRejection as Reason;
 use pobr_data::catalog::{PassiveNodeDef, PassiveNodeKind, PassiveNodeVariant};
 use pobr_data::native_stat::NativePassiveContext;
 use pobr_data::passive_tree::{AttributeChoice, NodeId};
 use pobr_gamedata::GameData;
+use pobr_rules::rules::passive_stats::NativePassiveRejection as Reason;
 
 const NODE: u32 = 62518;
 const TEXT: &str = "+5% to [Resistances|Fire Resistance]";
@@ -40,7 +40,7 @@ fn data(parser: bool) -> BuildData {
     );
     if parser {
         data.parser_rules = Some(std::sync::Arc::new(
-            pobr_core::parse::mod_parser::test_compiled_rules(),
+            pobr_rules::parse::mod_parser::test_compiled_rules(),
         ));
     }
     data
@@ -509,7 +509,7 @@ fn native_passive_jewel_replacement_even_identical_text_invalidates_source() {
             def.y = Some(0.0);
             let raw = "Rarity: UNIQUE\nSynthetic Jewel\nDiamond\nRadius: Very Large\nImplicits: 0\nGlorifying the defilement of 8000 souls in tribute to Amanamu\nPassives in radius are Conquered by the Abyssals\nHistoric";
             let allocated = build("62518,99")
-                .with_jewels(vec![pobr_core::parse_pob_xml_item(raw).unwrap()])
+                .with_jewels(vec![pobr_rules::parse_pob_xml_item(raw).unwrap()])
                 .with_radius_jewels(vec![pobr_build::radius_jewel_from_text(99, raw).unwrap()]);
             let state = pobr_build::jewel_tree::passive_jewel_state(&allocated, &data);
             assert!(state.conquered.contains(&NODE));
@@ -704,7 +704,7 @@ fn the_load_keeps_only_native_packets_the_engine_maps() {
         .filter(|node| {
             node.native_stats
                 .as_ref()
-                .is_some_and(pobr_core::ingest::passive::native_packet_known)
+                .is_some_and(pobr_rules::ingest::passive::native_packet_known)
         })
         .map(|node| node.skill)
         .collect();

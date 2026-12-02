@@ -9,9 +9,9 @@ use std::cell::OnceCell;
 
 use crate::build::Build;
 use crate::build_data::BuildData;
-use pobr_core::Modifier;
-use pobr_core::skill_env::GemPropertyBonus;
+use pobr_calc::Modifier;
 use pobr_data::item::EquipmentSlot;
+use pobr_rules::skill_env::GemPropertyBonus;
 
 /// Owned by one calculation or a batch of selections on the same prepared build.
 /// A different build or equipment view needs a fresh memo, even with the same data.

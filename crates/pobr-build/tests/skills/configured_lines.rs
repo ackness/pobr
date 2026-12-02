@@ -112,7 +112,7 @@ fn the_gem_level_output_adds_the_bonus_levels_to_the_gems_level() {
         let output = calculate_with_data(&with_custom_modifiers(LEVEL_20, lines), &data, &options)
             .expect("calculate");
         assert_eq!(
-            pobr_core::display_value(&output, "GemLevel"),
+            pobr_build::display_value(&output, "GemLevel"),
             output.gem_level
         );
         output.gem_level

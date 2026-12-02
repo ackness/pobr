@@ -6,7 +6,7 @@
 use pobr_build::{
     Build, BuildData, CharacterIdentity, DataOrchestratorOptions, SocketGroup, calculate_with_data,
 };
-use pobr_core::calc::OutputTable;
+use pobr_calc::calc::OutputTable;
 use pobr_data::item::{EquipmentSlot, Item, ItemBaseId, ItemRarity, RolledDefence};
 use pobr_data::prelude::DamageType;
 

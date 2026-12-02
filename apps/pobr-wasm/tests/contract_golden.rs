@@ -4942,7 +4942,7 @@ fn minion_selection_catalog_output_and_actor_breakdowns_round_trip() {
         .abs()
             < 1e-6
     );
-    for id in pobr_core::calc::minion::MINION_RESISTANCE_STATS {
+    for id in pobr_calc::calc::minion::MINION_RESISTANCE_STATS {
         assert!(
             main["stats"][id].is_number(),
             "missing minion resistance {id}"

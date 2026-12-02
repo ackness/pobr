@@ -4,11 +4,11 @@
 //! The snapshot is opt-in; neither the wall's ignite nor an infusion is assumed.
 
 use pobr_build::{Build, DataOrchestratorOptions, SocketGroup, calculate_with_data_session};
-use pobr_core::calc::CompletedCalculationSession;
-use pobr_core::calc::damage::SourceTerms;
-use pobr_core::rules::config_interpreter::ConfigInputValue;
+use pobr_calc::calc::damage::SourceTerms;
 use pobr_data::prelude::DamageType;
 use pobr_data::source::SourceKind;
+use pobr_rules::rules::config_interpreter::ConfigInputValue;
+use pobr_rules::session::CompletedCalculationSession;
 
 fn wall(level: u32) -> SocketGroup {
     SocketGroup::new().with_gem_skill("FlameWallPlayer", level)
@@ -203,10 +203,11 @@ fn infused_flame_wall_damage_keeps_projectile_level_support_and_copy_scope() {
 
 #[test]
 fn infused_flame_wall_uses_the_buff_mode_gate_and_shares_only_with_projectiles() {
-    use pobr_core::CalcConfig;
-    use pobr_core::calc::{CalculationSession, MinimalInput};
-    use pobr_core::skill_env::flame_wall_buff_specs;
+    use pobr_calc::CalcConfig;
+    use pobr_calc::calc::MinimalInput;
     use pobr_data::modifier::ModFlags;
+    use pobr_rules::session::CalculationSession;
+    use pobr_rules::skill_env::flame_wall_buff_specs;
 
     let build = infused(build("FrostDartsPlayer", Some(true), vec![wall(27)]), true);
     for mode_buffs in [false, true] {

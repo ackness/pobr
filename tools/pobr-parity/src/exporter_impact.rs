@@ -8,7 +8,7 @@
 //! with zero changed rows.
 
 use pobr_build::{Build, DataOrchestratorOptions, ImportReport, calculate_with_data_session};
-use pobr_core::calc::CalculationSession;
+use pobr_rules::session::CalculationSession;
 use serde::Serialize;
 
 use crate::basis::on_reference_basis;

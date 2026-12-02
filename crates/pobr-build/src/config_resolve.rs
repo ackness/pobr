@@ -33,10 +33,10 @@
 
 use std::collections::HashMap;
 
-use pobr_core::model::modifier::Modifier;
-use pobr_core::rules::config_interpreter::{ConfigInputValue, ConfigOutcome, interpret};
+use pobr_calc::model::modifier::Modifier;
 use pobr_data::modifier::ModType;
 use pobr_gamedata::ruleset::ConfigCatalog;
+use pobr_rules::rules::config_interpreter::{ConfigInputValue, ConfigOutcome, interpret};
 
 use crate::build::Build;
 use crate::build_config::BuildConfig;
@@ -121,11 +121,11 @@ fn resolve_volatility_inputs(config: &mut BuildConfig) {
     for (input, multiplier) in [
         (
             "volatilityExplosionQuantity",
-            pobr_core::calc::volatility_events::QUANTITY,
+            pobr_calc::calc::volatility_events::QUANTITY,
         ),
         (
             "volatilityExplosionsPerSecond",
-            pobr_core::calc::volatility_events::RATE,
+            pobr_calc::calc::volatility_events::RATE,
         ),
     ] {
         if let Some(value) = config.raw_inputs.values.get(input) {
@@ -160,7 +160,7 @@ pub(crate) fn resolve_config(build: &Build, catalog: Option<&ConfigCatalog>) -> 
             ConfigInputValue::Bool(_) => 0.0,
         };
         config.multipliers.insert(
-            pobr_core::calc::cadiro_arrows::SELECTION.into(),
+            pobr_calc::calc::cadiro_arrows::SELECTION.into(),
             if selected.is_finite() && (0.0..=6.0).contains(&selected) && selected.fract() == 0.0 {
                 selected
             } else {
@@ -204,7 +204,7 @@ pub(crate) fn resolve_config(build: &Build, catalog: Option<&ConfigCatalog>) -> 
     {
         config
             .multipliers
-            .insert(pobr_core::calc::ehp::ENEMY_ACTION_TIME.into(), *ms);
+            .insert(pobr_calc::calc::ehp::ENEMY_ACTION_TIME.into(), *ms);
     }
 
     if !config.multipliers.contains_key("EnergyIncomingHitRate")
@@ -290,7 +290,7 @@ pub(crate) fn resolve_config(build: &Build, catalog: Option<&ConfigCatalog>) -> 
         let mut wrapped = Modifier::new(
             "MinionModifier",
             ModType::List,
-            pobr_core::ModValue::NestedMods(vec![modifier.clone()]),
+            pobr_calc::ModValue::NestedMods(vec![modifier.clone()]),
         );
         wrapped.origin = modifier.origin.clone();
         wrapped.source = modifier.source.clone();
@@ -358,7 +358,7 @@ fn merge_multipliers(multipliers: &mut HashMap<String, f64>, outcome: &ConfigOut
 /// (the enemy-side SelfCritChance feeding into crit chance base material around
 /// CalcOffence.lua:3677).
 fn bridge_enemy_conditions(conditions: &mut HashMap<String, bool>, outcome: &ConfigOutcome) {
-    use pobr_core::ModTag;
+    use pobr_calc::ModTag;
     use std::collections::HashSet;
 
     // The set of vars referenced by enemy-side numeric mods' Condition tags (same actor; cross-actor tags aren't this semantic).
@@ -381,7 +381,7 @@ fn bridge_enemy_conditions(conditions: &mut HashMap<String, bool>, outcome: &Con
         let Some(var) = modifier.name.as_str().strip_prefix("Condition:") else {
             continue;
         };
-        let enabled = matches!(modifier.value, pobr_core::ModValue::Bool(true));
+        let enabled = matches!(modifier.value, pobr_calc::ModValue::Bool(true));
         conditions.entry(format!("Enemy{var}")).or_insert(enabled);
         if referenced.contains(var) {
             conditions.entry(var.to_string()).or_insert(enabled);
@@ -406,7 +406,7 @@ fn bridge_combat_player_conditions(
     conditions: &mut HashMap<String, bool>,
     outcome: &ConfigOutcome,
 ) {
-    use pobr_core::ModTag;
+    use pobr_calc::ModTag;
     for modifier in &outcome.player_mods {
         if modifier.mod_type != ModType::Flag {
             continue;
@@ -428,7 +428,7 @@ fn bridge_combat_player_conditions(
         if !combat_gated_only {
             continue;
         }
-        let enabled = matches!(modifier.value, pobr_core::ModValue::Bool(true));
+        let enabled = matches!(modifier.value, pobr_calc::ModValue::Bool(true));
         conditions.entry(var.to_string()).or_insert(enabled);
     }
 }
@@ -446,7 +446,7 @@ fn apply_explicit_boolean_conditions(conditions: &mut HashMap<String, bool>, bui
         );
     }
     for (input_name, cond_var) in EXPLICIT_BOOLEAN_CONDITIONS {
-        if let Some(pobr_core::rules::config_interpreter::ConfigInputValue::Bool(enabled)) =
+        if let Some(pobr_rules::rules::config_interpreter::ConfigInputValue::Bool(enabled)) =
             build.config.raw_inputs.values.get(*input_name)
         {
             if let Some(condition) = conditions.get_mut(*cond_var) {
@@ -469,7 +469,7 @@ fn reassert_configured_enemy_ailments(
 ) {
     for modifier in &outcome.enemy_mods {
         if modifier.mod_type != ModType::Flag
-            || !matches!(modifier.value, pobr_core::ModValue::Bool(true))
+            || !matches!(modifier.value, pobr_calc::ModValue::Bool(true))
         {
             continue;
         }
@@ -494,7 +494,7 @@ fn is_quest_mod(modifier: &Modifier) -> bool {
 
 // These optional event snapshots are shared by native, XML and JSON callers.
 fn apply_remnant_inputs(config: &mut BuildConfig) {
-    for (input, multiplier) in pobr_core::calc::remnant_pickup::CONFIG_INPUTS {
+    for (input, multiplier) in pobr_calc::calc::remnant_pickup::CONFIG_INPUTS {
         if let Some(raw) = config.raw_inputs.values.get(*input) {
             let value = match raw {
                 ConfigInputValue::Number(n) => *n,
@@ -516,9 +516,9 @@ fn apply_remnant_inputs(config: &mut BuildConfig) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pobr_core::CampaignProgress;
-    use pobr_core::rules::config_interpreter::RawConfigInputs;
     use pobr_data::monster::EnemyTier;
+    use pobr_rules::CampaignProgress;
+    use pobr_rules::rules::config_interpreter::RawConfigInputs;
 
     fn build_with_inputs(inputs: RawConfigInputs) -> Build {
         let mut build = Build::new();

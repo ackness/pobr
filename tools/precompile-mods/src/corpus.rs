@@ -19,8 +19,8 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use pobr_core::ingest::item_text::strip_pob_annotations;
 use pobr_gamedata::GameData;
+use pobr_rules::ingest::item_text::strip_pob_annotations;
 
 /// Corpus source markers (a bit set, so one line can belong to multiple sources).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

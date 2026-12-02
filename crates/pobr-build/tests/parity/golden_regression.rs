@@ -7,7 +7,7 @@
 use pobr_build::{
     Build, CharacterIdentity, OrchestratorOptions, calculate, decode_pob_code, parse_build_header,
 };
-use pobr_core::calc::MinimalInput;
+use pobr_calc::calc::MinimalInput;
 
 /// A real PoB2 ninja Deadeye build code.
 const DEADEYE_CODE: &str = include_str!("../../../../examples/demo-bd-test/ninja-bd-deadeye.txt");

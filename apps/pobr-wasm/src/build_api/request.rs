@@ -1,8 +1,8 @@
 //! Thin re-export of [`pobr_build::api::request`] DTOs plus the real-data test
 //! item-parse counter used by `tests/real_data/edit_session.rs`.
 
-use pobr_core::ingest::item_text::{ItemTextError, parse_pob_xml_item};
 use pobr_data::item::Item;
+use pobr_rules::ingest::item_text::{ItemTextError, parse_pob_xml_item};
 
 pub use pobr_build::api::request::{
     CalculateBuildRequest, CharacterOverride, GemInput, JewelInput, SlotItemInput,

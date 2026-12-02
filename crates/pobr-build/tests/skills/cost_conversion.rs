@@ -11,8 +11,9 @@
 //! - Archmage: "Non-Channelling Spells cost an additional N% of your maximum
 //!   Mana" (`archmage_max_mana_permyriad_to_add_to_non_channelled_spell_mana_cost`).
 
+use pobr_build::SessionDetailExt;
 use pobr_build::{BuildData, DataOrchestratorOptions, calculate_with_data, parse_build};
-use pobr_core::calc::OutputTable;
+use pobr_calc::calc::OutputTable;
 
 const EFFICIENCY: &str = r#"<Gem gemId="Metadata/Items/Gems/SupportGemInspirationTwo" skillId="SupportEfficiencyPlayerTwo" nameSpec="Efficiency II" level="1" quality="0" enabled="true"/>"#;
 const ZENITH: &str = r#"<Gem gemId="Metadata/Items/Gem/SupportGemZenithTwo" skillId="SupportZenithPlayerTwo" nameSpec="Zenith II" level="1" quality="0" enabled="true"/>"#;

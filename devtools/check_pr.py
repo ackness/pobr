@@ -11,7 +11,8 @@ import time
 
 from . import ROOT, ci_plan as planner
 CLIPPY_FEATURES = {
-    "pobr-core": ("benchmarks",),
+    "pobr-calc": ("benchmarks",),
+    "pobr-rules": ("benchmarks",),
     "pobr-build": ("benchmarks",),
     "pobr-wasm": ("diagnostics", "wasm"),
 }

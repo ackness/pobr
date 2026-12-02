@@ -18,14 +18,16 @@ HERE = Path(__file__).resolve().parent
 
 def metadata_result():
     paths = {
-        "pobr-core": "crates/pobr-core",
+        "pobr-calc": "crates/pobr-calc",
+        "pobr-rules": "crates/pobr-rules",
         "pobr-build": "crates/pobr-build",
         "pobr-cli": "apps/pobr-cli",
         "pobr-wasm": "apps/pobr-wasm",
         "pobr-data": "crates/pobr-data",
     }
     dependencies = {
-        "pobr-build": [("pobr-core", "dev")],
+        "pobr-rules": [("pobr-calc", None)],
+        "pobr-build": [("pobr-calc", None), ("pobr-rules", "dev")],
         "pobr-cli": [("pobr-build", None)],
         "pobr-wasm": [("pobr-build", "build")],
     }
@@ -88,17 +90,18 @@ class LocalPlannerTests(unittest.TestCase):
 
     @patch.object(check.subprocess, "run", return_value=metadata_result())
     def test_touched_crate_features_and_reverse_dependents(self, metadata):
-        files = ["crates/pobr-core/src/lib.rs", "crates/pobr-build/README.md"]
+        files = ["crates/pobr-calc/src/lib.rs", "crates/pobr-build/README.md"]
         packages = check.touched_packages(files)
         steps = check.steps_for(check.planner.classify(files), packages)
         self.assertEqual(packages,
-                         ["pobr-build", "pobr-cli", "pobr-core", "pobr-wasm"])
+                         ["pobr-build", "pobr-calc", "pobr-cli", "pobr-rules", "pobr-wasm"])
         metadata.assert_called_with(
             ["cargo", "metadata", "--offline", "--no-deps", "--format-version", "1"],
             cwd=check.ROOT, capture_output=True, text=True,
         )
         clippy = next(command for label, _, command in steps if label == "Rust clippy")
-        self.assertIn("pobr-core/benchmarks", clippy[clippy.index("--features") + 1])
+        self.assertIn("pobr-calc/benchmarks", clippy[clippy.index("--features") + 1])
+        self.assertIn("pobr-rules/benchmarks", clippy[clippy.index("--features") + 1])
         self.assertIn("pobr-build/benchmarks", clippy[clippy.index("--features") + 1])
         self.assertIn("pobr-wasm/diagnostics", clippy[clippy.index("--features") + 1])
         self.assertIn("pobr-wasm/wasm", clippy[clippy.index("--features") + 1])
@@ -110,7 +113,7 @@ class LocalPlannerTests(unittest.TestCase):
         for label, _, command in steps:
             if label in {"Rust clippy", "Rust tests"}:
                 self.assertEqual([command[i + 1] for i, arg in enumerate(command) if arg == "-p"],
-                                 ["pobr-build", "pobr-cli", "pobr-core", "pobr-wasm"])
+                                 ["pobr-build", "pobr-calc", "pobr-cli", "pobr-rules", "pobr-wasm"])
 
     @patch.object(check.subprocess, "run", return_value=metadata_result())
     def test_nested_non_member_maps_to_enclosing_crate(self, _metadata):
@@ -127,7 +130,7 @@ class LocalPlannerTests(unittest.TestCase):
         for path in ("crates/deleted/src/lib.rs", "data/CURRENT", "examples/build.xml"):
             with self.subTest(path=path):
                 self.assertEqual(check.touched_packages([path]),
-                                 ["pobr-build", "pobr-cli", "pobr-core", "pobr-data", "pobr-wasm"])
+                                 ["pobr-build", "pobr-calc", "pobr-cli", "pobr-data", "pobr-rules", "pobr-wasm"])
 
     @patch.object(check.subprocess, "run", return_value=metadata_result())
     def test_wasm_schema_files_select_pobr_wasm_only(self, _metadata):
@@ -169,17 +172,17 @@ class LocalPlannerTests(unittest.TestCase):
 
     @patch.object(check.subprocess, "run", return_value=metadata_result())
     def test_plan_only_prints_packages_without_executing_checks(self, _metadata):
-        with patch.object(check.planner, "local_changed_files", return_value=["crates/pobr-core/src/lib.rs"]), \
+        with patch.object(check.planner, "local_changed_files", return_value=["crates/pobr-calc/src/lib.rs"]), \
                 patch.object(sys, "argv", ["check-pr.py", "--plan-only"]), \
                 patch.object(check, "run_steps") as run, contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertEqual(check.main(), 0)
         run.assert_not_called()
         self.assertIn("Local plan (1 changed files): rust", out.getvalue())
-        self.assertIn("Rust packages: pobr-build, pobr-cli, pobr-core, pobr-wasm", out.getvalue())
+        self.assertIn("Rust packages: pobr-build, pobr-calc, pobr-cli, pobr-rules, pobr-wasm", out.getvalue())
 
     def test_metadata_failure_fails_planning_without_running_checks(self):
         failed = subprocess.CompletedProcess([], 1, "", "invalid workspace member")
-        with patch.object(check.planner, "local_changed_files", return_value=["crates/pobr-core/src/lib.rs"]), \
+        with patch.object(check.planner, "local_changed_files", return_value=["crates/pobr-calc/src/lib.rs"]), \
                 patch.object(check.subprocess, "run", return_value=failed), \
                 patch.object(check, "run_steps") as run, contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertEqual(check.main(), 1)

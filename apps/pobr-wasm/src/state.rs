@@ -229,7 +229,7 @@ pub fn init_data_from_dir(version_dir: &str) -> Result<(), String> {
     // A debug build can run the whole test suite on the data the way the browser holds it
     // (staged bytes, released as parsed): `POBR_DBG_RELEASE_BACKEND=1 cargo test -p pobr-wasm`.
     // It is never set in a release build, where `dbg_env!` is always `None`.
-    let data = if pobr_core::dbg_env!("POBR_DBG_RELEASE_BACKEND").is_some() {
+    let data = if pobr_calc::dbg_env!("POBR_DBG_RELEASE_BACKEND").is_some() {
         GameData::from_memory_releasing(read_pack_dir(std::path::Path::new(version_dir))?, true)
     } else {
         GameData::new(version_dir)

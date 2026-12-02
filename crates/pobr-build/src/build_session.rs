@@ -2,10 +2,10 @@
 
 use std::collections::BTreeMap;
 
-use pobr_core::rules::config_interpreter::ConfigInputValue;
 use pobr_data::build_config::CustomModifierBlock;
 use pobr_data::item::{EquipmentSlot, Item};
 use pobr_data::passive_tree::{AttributeChoice, NodeId};
+use pobr_rules::rules::config_interpreter::ConfigInputValue;
 
 use crate::build::{CharacterIdentity, JewelSocket, RadiusJewel, SocketGroup, WeaponSet};
 use crate::{Build, BuildConfig, default_quest_stat_reward_texts, quest_reward_lines};
@@ -435,7 +435,7 @@ mod tests {
     use super::*;
 
     fn test_item() -> Item {
-        pobr_core::ingest::item_text::parse_pob_xml_item(
+        pobr_rules::ingest::item_text::parse_pob_xml_item(
             "Rarity: RARE\nTest Ring\nSapphire Ring\nImplicits: 0\n+50 to maximum Life",
         )
         .unwrap()

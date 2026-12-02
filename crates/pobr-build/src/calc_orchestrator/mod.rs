@@ -17,7 +17,7 @@
 //!    - skill gems → classified active/support via [`BuildData`] →
 //!      [`CalculationSession::add_skill_gem`] / [`CalculationSession::add_support_gem`]
 //!      (gem-level attribution);
-//!    - character base (level + class-derived attributes) → [`pobr_core::CharacterBase`]
+//!    - character base (level + class-derived attributes) → [`pobr_calc::CharacterBase`]
 //!      → [`CalculationSession::add_modifiers`] (CharacterBase attribution);
 //!    - enemy + effective DPS → [`CalculationSession::setup_enemy`] + `mode_effective`.
 //!
@@ -39,13 +39,14 @@
 
 use std::borrow::Cow;
 
-use pobr_core::calc::{CalculationSession, CompletedCalculationSession, MinimalInput, OutputTable};
-use pobr_core::rules::stat_map_engine::StatMapCatalog;
-use pobr_core::{CalcConfig, CharacterBase, Modifier};
+use pobr_calc::calc::{MinimalInput, OutputTable};
+use pobr_calc::{CalcConfig, CharacterBase, Modifier};
 use pobr_data::item::EquipmentSlot;
 use pobr_data::modifier::{ModFlags, ModType};
 use pobr_data::monster::EnemyTier;
 use pobr_data::source::{ModifierSource, SourceId, SourceKind};
+use pobr_rules::rules::stat_map_engine::StatMapCatalog;
+use pobr_rules::session::{CalculationSession, CompletedCalculationSession};
 
 use crate::build::Build;
 use crate::build_data::BuildData;
@@ -185,7 +186,7 @@ impl DataOrchestratorOptions {
 /// The statmap mapping channel selection (a dual-run framework, contract C3; a
 /// deliberate decision: Compare is kept as a long-term comparison tool — config /
 /// parser dual-runs reuse the same pattern). Re-exported from `pobr-core::skill_env`.
-pub use pobr_core::skill_env::StatMapMode;
+pub use pobr_rules::skill_env::StatMapMode;
 
 /// The default parse rules for the text-only path ([`calculate`]): loaded and compiled
 /// once from the repo data directory (`pobr_gamedata::current_data_dir()`), cached
@@ -196,35 +197,34 @@ pub use pobr_core::skill_env::StatMapMode;
 /// everything as Unsupported). The data-carrying primary path
 /// ([`calculate_with_data`]) doesn't go through this function (its rules are compiled alongside [`BuildData::load`]).
 fn default_parser_rules()
--> Result<std::sync::Arc<pobr_core::parse::mod_parser::CompiledParserRules>, BuildError> {
+-> Result<std::sync::Arc<pobr_rules::parse::mod_parser::CompiledParserRules>, BuildError> {
     use std::sync::{Arc, LazyLock};
-    static RULES: LazyLock<Result<Arc<pobr_core::parse::mod_parser::CompiledParserRules>, String>> =
-        LazyLock::new(|| {
-            let data = pobr_gamedata::GameData::new(pobr_gamedata::current_data_dir());
-            let doc = data
-                .mod_parser_rules()
-                .map_err(|e| format!("failed to load mod_parser_rules.json: {e}"))?
-                .ok_or_else(|| {
-                    "data directory is missing overlay/mod_parser_rules.json".to_string()
-                })?;
-            let special = data
-                .load_ruleset()
-                .map_err(|e| format!("failed to load ruleset: {e}"))?
-                .special_mods
-                .unwrap_or_default();
-            let weapons = pobr_data::catalog::WeaponTypeTable(
-                data.weapon_types()
-                    .map_err(|e| format!("failed to load weapon_types.json: {e}"))?,
-            );
-            pobr_core::parse::mod_parser::CompiledParserRules::compile_for_tables(
-                &doc,
-                &special,
-                &weapons,
-                data.skill_type_table().map_err(|e| e.to_string())?.clone(),
-            )
-            .map(Arc::new)
-            .map_err(|e| format!("parser rule compilation failed: {e:?}"))
-        });
+    static RULES: LazyLock<
+        Result<Arc<pobr_rules::parse::mod_parser::CompiledParserRules>, String>,
+    > = LazyLock::new(|| {
+        let data = pobr_gamedata::GameData::new(pobr_gamedata::current_data_dir());
+        let doc = data
+            .mod_parser_rules()
+            .map_err(|e| format!("failed to load mod_parser_rules.json: {e}"))?
+            .ok_or_else(|| "data directory is missing overlay/mod_parser_rules.json".to_string())?;
+        let special = data
+            .load_ruleset()
+            .map_err(|e| format!("failed to load ruleset: {e}"))?
+            .special_mods
+            .unwrap_or_default();
+        let weapons = pobr_data::catalog::WeaponTypeTable(
+            data.weapon_types()
+                .map_err(|e| format!("failed to load weapon_types.json: {e}"))?,
+        );
+        pobr_rules::parse::mod_parser::CompiledParserRules::compile_for_tables(
+            &doc,
+            &special,
+            &weapons,
+            data.skill_type_table().map_err(|e| e.to_string())?.clone(),
+        )
+        .map(Arc::new)
+        .map_err(|e| format!("parser rule compilation failed: {e:?}"))
+    });
     RULES.clone().map_err(BuildError::Parse)
 }
 
@@ -278,7 +278,7 @@ fn text_session_with_data(
     build: &Build,
     options: &OrchestratorOptions,
     constants: std::sync::Arc<pobr_data::catalog::RuntimeConstants>,
-    rules: std::sync::Arc<pobr_core::parse::mod_parser::CompiledParserRules>,
+    rules: std::sync::Arc<pobr_rules::parse::mod_parser::CompiledParserRules>,
 ) -> Result<CalculationSession, BuildError> {
     let cfg = build
         .config
@@ -431,7 +431,7 @@ pub fn calculate_skill_metrics(
 /// The caller loads [`BuildData`] (node table / gem table / class attributes) via
 /// [`pobr_gamedata::GameData`] first, then passes it to this function; this function
 /// does zero additional I/O. Each source is injected into [`CalculationSession`]
-/// through its own attribution entry point, letting [`pobr_core::attribute::trace::TraceGraph`]
+/// through its own attribution entry point, letting [`pobr_calc::attribute::trace::TraceGraph`]
 /// trace outputs back to an equipment slot / passive node / gem / character base /
 /// enemy configuration.
 ///
@@ -1115,14 +1115,14 @@ fn stage_hand_sources(session: &mut SourceWriter, ctx: &StageCtx<'_>) {
             .iter()
             .any(|kind| kind == "NonWeaponAttack");
         let sources = if is_off_hand_source {
-            vec![pobr_core::calc::HandSource::off_hand(wb)]
+            vec![pobr_calc::calc::HandSource::off_hand(wb)]
         } else if let Some(ohb) = ctx.weapons.off_hand_weapon {
             vec![
-                pobr_core::calc::HandSource::main_hand(wb),
-                pobr_core::calc::HandSource::off_hand(ohb),
+                pobr_calc::calc::HandSource::main_hand(wb),
+                pobr_calc::calc::HandSource::off_hand(ohb),
             ]
         } else {
-            vec![pobr_core::calc::HandSource::main_hand(wb)]
+            vec![pobr_calc::calc::HandSource::main_hand(wb)]
         };
         // A skill with its own base critical chance keeps that source. Otherwise
         // each hand uses its own weapon's locally modified base, before global
@@ -1135,7 +1135,7 @@ fn stage_hand_sources(session: &mut SourceWriter, ctx: &StageCtx<'_>) {
             .is_some_and(|(skill, _, _)| skill.crit_chance.is_some_and(|c| c > 0.0));
         if !skill_has_own_crit {
             for source in &sources {
-                let off_hand = source.label == pobr_core::HandTag::OffHand;
+                let off_hand = source.label == pobr_calc::HandTag::OffHand;
                 let slot = if off_hand { "weapon2" } else { "weapon1" };
                 let origin =
                     ModifierSource::new(SourceId::new(SourceKind::Item, format!("{slot}.base")))
@@ -1147,7 +1147,7 @@ fn stage_hand_sources(session: &mut SourceWriter, ctx: &StageCtx<'_>) {
                         ModType::Base,
                         source.weapon.crit_chance,
                     )
-                    .with_tag(pobr_core::ModTag::condition("OffHandAttack", !off_hand))
+                    .with_tag(pobr_calc::ModTag::condition("OffHandAttack", !off_hand))
                     .with_origin(origin.clone()),
                 ]);
                 // Weapon-base overrides do not replace an unarmed, shield or
@@ -1155,7 +1155,7 @@ fn stage_hand_sources(session: &mut SourceWriter, ctx: &StageCtx<'_>) {
                 if source.weapon.flags.intersects(ModFlags::WEAPON) {
                     session.add_modifiers(vec![
                         Modifier::flag("UsesWeaponBaseCritChance")
-                            .with_tag(pobr_core::ModTag::condition("OffHandAttack", !off_hand))
+                            .with_tag(pobr_calc::ModTag::condition("OffHandAttack", !off_hand))
                             .with_origin(origin),
                     ]);
                 }
@@ -1178,13 +1178,13 @@ fn stage_cooldown_bypass(session: &mut SourceWriter, ctx: &StageCtx<'_>) {
 /// Vendor's `ModStore:ScaleAddMod` numeric scaling semantics (ModStore.lua:70-79):
 /// `m_modf(round(v × scale, 2))` — rounds to 2 decimal places first, then truncates.
 fn scale_trunc_2dp(value: f64, scale: f64) -> f64 {
-    pobr_core::skill_env::scale_trunc_2dp(value, scale)
+    pobr_rules::skill_env::scale_trunc_2dp(value, scale)
 }
 
 /// Diagnostic dumps (gated by env vars, for parity investigation; read-only, doesn't mutate session).
 fn stage_debug_dumps(session: &CalculationSession) {
     // Diagnostic: POBR_DBG_UNSUPPORTED=1 dumps every unparsed modifier text (for parity investigation).
-    if pobr_core::dbg_env!("POBR_DBG_UNSUPPORTED").is_some() {
+    if pobr_calc::dbg_env!("POBR_DBG_UNSUPPORTED").is_some() {
         for t in session.unsupported_modifier_texts() {
             eprintln!("[POBR_UNSUP] {t}");
         }
@@ -1192,7 +1192,7 @@ fn stage_debug_dumps(session: &CalculationSession) {
     // Diagnostic: POBR_DBG_ALLMODS=1 dumps the entire player ModDb (for diffing the
     // full mod set between engine and legacy ingest; used to locate fork(a) ingest
     // divergences). Sorted by name prefix to make sort+diff easy.
-    if pobr_core::dbg_env!("POBR_DBG_ALLMODS").is_some() {
+    if pobr_calc::dbg_env!("POBR_DBG_ALLMODS").is_some() {
         for m in session.all_mods() {
             eprintln!(
                 "[POBR_ALLMOD] {:?} {:?} {:?} flags={:?} kw={:?} tags={:?}",
@@ -1201,7 +1201,7 @@ fn stage_debug_dumps(session: &CalculationSession) {
         }
     }
     // Diagnostic: POBR_DBG_STAT=<ModName> dumps every modifier for that stat, per source (for parity investigation).
-    if let Some(stat) = pobr_core::dbg_env!("POBR_DBG_STAT") {
+    if let Some(stat) = pobr_calc::dbg_env!("POBR_DBG_STAT") {
         for m in session.mods_named(stat) {
             eprintln!(
                 "[POBR_DBG] {stat} {:?} {:?} tags={:?} src={:?} origin={:?}",
@@ -1221,7 +1221,7 @@ pub fn main_skill_minion<'a>(
     build: &Build,
     data: &BuildData,
     output: &'a OutputTable,
-) -> Option<&'a pobr_core::calc::MinionOutput> {
+) -> Option<&'a pobr_calc::calc::MinionOutput> {
     if output.minions.is_empty() {
         return None;
     }
@@ -1237,7 +1237,7 @@ pub fn main_skill_minion_in_view<'a>(
     prepared: &Build,
     data: &BuildData,
     output: &'a OutputTable,
-) -> Option<&'a pobr_core::calc::MinionOutput> {
+) -> Option<&'a pobr_calc::calc::MinionOutput> {
     if output.minions.is_empty() {
         return None;
     }
@@ -1246,7 +1246,7 @@ pub fn main_skill_minion_in_view<'a>(
     if !group.enabled {
         return None;
     }
-    let effect = pobr_core::skill_env::group_active_effects_with_sets(
+    let effect = pobr_rules::skill_env::group_active_effects_with_sets(
         group.gem_skills.iter().map(|gem| {
             (
                 gem.skill_id.as_str(),
@@ -1270,7 +1270,7 @@ pub fn main_skill_minion_in_view<'a>(
             .count(),
         effect.gem_index,
     );
-    let summoned = |minion: &&pobr_core::calc::MinionOutput| {
+    let summoned = |minion: &&pobr_calc::calc::MinionOutput| {
         minion.summoned_by == skill_id && minion.summoner.is_none_or(|summoner| summoner == origin)
     };
     chosen

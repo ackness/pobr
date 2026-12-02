@@ -1,11 +1,13 @@
 //! Game KeywordPopups for Cadiro's six arrows; one selected hit, no random average.
+use pobr_build::display_value;
 use pobr_build::{
     Build, BuildData, DataOrchestratorOptions, calculate_with_data_session, parse_build,
 };
-use pobr_core::calc::{CalculationSession, CompletedCalculationSession, MinimalInput};
-use pobr_core::rules::config_interpreter::ConfigInputValue;
-use pobr_core::{CalcConfig, Modifier, display_value};
+use pobr_calc::calc::MinimalInput;
+use pobr_calc::{CalcConfig, Modifier};
 use pobr_data::prelude::*;
+use pobr_rules::rules::config_interpreter::ConfigInputValue;
+use pobr_rules::session::{CalculationSession, CompletedCalculationSession};
 
 const LINE: &str =
     "Each Arrow fired is a Crescendo, Splinter, Reversing, Diamond, Covetous, or Blunt Arrow";
@@ -148,7 +150,7 @@ fn cadiro_six_arrows_have_distinct_effects_without_extra_hits() {
                         .any(|s| s.base_total > 0.0 && !s.mods.is_empty())
                 );
                 assert!(
-                    pobr_core::display_catalog()
+                    pobr_build::display_catalog()
                         .iter()
                         .any(|d| d.id.as_str() == stat)
                 );
@@ -307,11 +309,11 @@ fn cadiro_native_no_combat_no_source_and_guaranteed_crit_priority() {
     close(display_value(prohibited.output(), "CritBifurcates"), 1.0);
     // A landed Diamond arrow is critical even with poor accuracy; it does not
     // make the first accuracy roll succeed, or suffer a second evasion roll.
-    let mut db = pobr_core::ModDb::new();
+    let mut db = pobr_calc::ModDb::new();
     db.add_mod(Modifier::flag("AlwaysCrit"));
-    let result = pobr_core::calc::resolve_crit(
+    let result = pobr_calc::calc::resolve_crit(
         &db,
-        &pobr_core::ModDb::new(),
+        &pobr_calc::ModDb::new(),
         &CalcConfig::attack(),
         0.2,
         0.05,

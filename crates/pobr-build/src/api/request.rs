@@ -4,9 +4,7 @@
 use std::cell::OnceCell;
 use std::collections::BTreeMap;
 
-use pobr_core::calc::{CompletedCalculationSession, MinimalInput};
-use pobr_core::ingest::item_text::{ItemTextError, parse_pob_xml_item};
-use pobr_core::rules::config_interpreter::ConfigInputValue;
+use pobr_calc::calc::MinimalInput;
 #[cfg(feature = "ts-rs")]
 use pobr_data::build_config::ConfigInputJson;
 use pobr_data::build_config::CustomModifierBlock;
@@ -14,6 +12,9 @@ use pobr_data::display_stat::{DisplayStatCategory, DisplayStatId, DisplayStatVal
 use pobr_data::item::{EquipmentSlot, Item};
 use pobr_data::monster::EnemyTier;
 use pobr_data::passive_tree::{AttributeChoice, NodeId};
+use pobr_rules::ingest::item_text::{ItemTextError, parse_pob_xml_item};
+use pobr_rules::rules::config_interpreter::ConfigInputValue;
+use pobr_rules::session::CompletedCalculationSession;
 use serde::{Deserialize, Serialize};
 
 use super::{ApiError, limb_slot_from_id, slot_from_id};
@@ -845,7 +846,7 @@ impl CalculatedBuild {
 
     pub fn display_values(&self) -> &[DisplayStatValue] {
         self.display_values.get_or_init(|| {
-            let mut values = pobr_core::extract_display_values(self.session.output());
+            let mut values = crate::extract_display_values(self.session.output());
             if let Some(value) = self.stat_value(MAIN_MINION_DPS) {
                 values.push(DisplayStatValue {
                     id: DisplayStatId::new(MAIN_MINION_DPS),
@@ -871,7 +872,7 @@ impl CalculatedBuild {
                 .main_minion_index
                 .map(|index| output.minions[index].dps);
         }
-        Some(pobr_core::display_value(output, id))
+        Some(crate::display_value(output, id))
     }
 }
 
@@ -900,7 +901,7 @@ pub fn full_dps_for_build(
     data: &BuildData,
     req: &CalculateBuildRequest,
     localize: impl Fn(&str) -> String,
-) -> Result<pobr_core::calc::output::FullDpsOutput, ApiError> {
+) -> Result<pobr_calc::calc::output::FullDpsOutput, ApiError> {
     let mut full_build = build.clone();
     for (group, input) in full_build
         .socket_groups
@@ -942,10 +943,8 @@ mod tests {
         assert!(std::ptr::eq(values, calculated.display_values()));
         assert_eq!(
             serde_json::to_string(values).unwrap(),
-            serde_json::to_string(&pobr_core::extract_display_values(
-                calculated.session.output()
-            ))
-            .unwrap()
+            serde_json::to_string(&crate::extract_display_values(calculated.session.output()))
+                .unwrap()
         );
         for value in values {
             assert_eq!(

@@ -1,6 +1,6 @@
-use pobr_core::rules::config_interpreter::{ConfigInputValue, RawConfigInputs};
 use pobr_data::source::SourceKind;
 use pobr_gamedata::{GameData, repo_data_root};
+use pobr_rules::rules::config_interpreter::{ConfigInputValue, RawConfigInputs};
 
 use super::*;
 

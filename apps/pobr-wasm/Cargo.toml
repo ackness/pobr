@@ -7,7 +7,8 @@ edition.workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-pobr-core.workspace = true
+pobr-calc.workspace = true
+pobr-rules.workspace = true
 pobr-tree.workspace = true
 pobr-build.workspace = true
 pobr-item.workspace = true
@@ -25,7 +26,7 @@ pobr-wasm = { path = ".", features = ["test-real-data"] }
 # Host-only contract generation; never linked into the shipped WASM engine.
 ts-rs.workspace = true
 pobr-data = { workspace = true, features = ["ts-rs"] }
-pobr-core = { workspace = true, features = ["ts-rs"] }
+pobr-calc = { workspace = true, features = ["ts-rs"] }
 pobr-tree = { workspace = true, features = ["ts-rs"] }
 pobr-item = { workspace = true, features = ["ts-rs"] }
 pobr-build = { workspace = true, features = ["ts-rs"] }

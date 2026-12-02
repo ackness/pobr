@@ -1,6 +1,7 @@
+use pobr_build::SessionDetailExt;
+use pobr_build::display_value;
 use pobr_build::usage::{LineStatus, ModifierStatus};
 use pobr_build::{DataOrchestratorOptions, diagnose, parse_build};
-use pobr_core::display_value;
 
 #[test]
 fn charge_durations_scale_game_base_and_reconstruct_without_changing_other_outputs() {

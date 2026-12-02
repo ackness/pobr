@@ -1,4 +1,5 @@
 //! Repeated spell hits come from the game's timing stats, not cast speed.
+use pobr_build::SessionDetailExt;
 use pobr_build::{
     Build, CharacterIdentity, DataOrchestratorOptions, SocketGroup, calculate_with_data_session,
 };

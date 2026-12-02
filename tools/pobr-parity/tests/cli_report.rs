@@ -415,7 +415,7 @@ fn calculate_build_reports_the_minion_of_the_main_skill() {
         .find(|minion| minion.minion_id == beast)
         .expect("the main skill's beast");
     assert_eq!(minion.summoned_by, "SummonBeastPlayer");
-    for id in pobr_core::calc::minion::MINION_RESISTANCE_STATS {
+    for id in pobr_calc::calc::minion::MINION_RESISTANCE_STATS {
         assert!(
             minion.stats.contains_key(id),
             "missing CLI minion stat {id}"

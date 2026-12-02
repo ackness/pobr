@@ -5,8 +5,8 @@ use pobr_build::{
     Build, BuildConfig, BuildData, CharacterIdentity, DataOrchestratorOptions, SocketGroup,
     calculate_with_data,
 };
-use pobr_core::calc::{Actor, ActorBaseStats, BuffKind, BuffSpec, Env, OutputTable, perform};
-use pobr_core::{CalcConfig, Modifier};
+use pobr_calc::calc::{Actor, ActorBaseStats, BuffKind, BuffSpec, Env, OutputTable, perform};
+use pobr_calc::{CalcConfig, Modifier};
 use pobr_data::item::{EquipmentSlot, Item, ItemBaseId, ItemRarity, RolledDefence};
 use pobr_data::prelude::*;
 
@@ -24,7 +24,7 @@ fn build(skill: &str) -> Build {
 
 fn calc(data: &BuildData, build: &Build, lines: &[&str]) -> OutputTable {
     for line in lines {
-        let parsed = pobr_core::parse::mod_parser::parse_mod_engine(
+        let parsed = pobr_rules::parse::mod_parser::parse_mod_engine(
             line,
             data.parser_rules.as_ref().unwrap(),
         );
@@ -290,7 +290,7 @@ fn hexproof_bypass_restores_the_hex_effect_on_damage() {
         env.enemy.mod_db.add_mod(Modifier::flag("Hexproof"));
         if bypass {
             env.player.mod_db.add_list(
-                pobr_core::parse::mod_parser::parse_mod_engine(
+                pobr_rules::parse::mod_parser::parse_mod_engine(
                     "Curses you inflict can affect Hexproof Enemies",
                     data.parser_rules.as_ref().unwrap(),
                 )

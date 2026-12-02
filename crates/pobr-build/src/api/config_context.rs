@@ -3,7 +3,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use pobr_core::{ModTag, calc::CalculationSession};
+use pobr_calc::ModTag;
+use pobr_rules::session::CalculationSession;
 use serde::Serialize;
 
 use crate::{Build, BuildData};
@@ -59,7 +60,7 @@ pub fn collect(build: &Build, data: &BuildData, session: &CalculationSession) ->
                 skills.extend(names.iter().map(|name| name.to_lowercase()));
             }
         }
-        for active in pobr_core::skill_env::group_active_effects_with_sets(
+        for active in pobr_rules::skill_env::group_active_effects_with_sets(
             group.gem_skills.iter().map(|gem| {
                 (
                     gem.skill_id.as_str(),

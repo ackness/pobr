@@ -1,6 +1,6 @@
 use pobr_build::calc_orchestrator::*;
 use pobr_build::{Build, BuildData, CharacterIdentity, SocketGroup};
-use pobr_core::calc::MinimalInput;
+use pobr_calc::calc::MinimalInput;
 use pobr_data::item::{EquipmentSlot, Item, ItemBaseId, ItemRarity, RolledDefence};
 use pobr_data::monster::EnemyTier;
 use pobr_data::passive_tree::{NodeId, PassiveTreeSpec};

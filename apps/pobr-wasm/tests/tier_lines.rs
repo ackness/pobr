@@ -498,7 +498,7 @@ fn assert_variant_rolls(headers: &str, rolls: [&str; 2], active: [bool; 2]) {
             );
         }
     }
-    let item = pobr_core::ingest::item_text::parse_pob_xml_item(&text).unwrap();
+    let item = pobr_rules::ingest::item_text::parse_pob_xml_item(&text).unwrap();
     let active_values: Vec<_> = values
         .into_iter()
         .zip(active)
@@ -594,7 +594,7 @@ Implicits: 0
         draft,
         pobr_item::ItemDraft::parse(&draft.build_raw()).unwrap()
     );
-    let calc_item = pobr_core::ingest::item_text::parse_pob_xml_item(text).unwrap();
+    let calc_item = pobr_rules::ingest::item_text::parse_pob_xml_item(text).unwrap();
     assert_eq!(
         calc_item.modifier_texts,
         ["Adds 26 to 38 Cold damage to Attacks"]

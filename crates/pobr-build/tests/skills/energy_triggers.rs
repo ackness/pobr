@@ -6,11 +6,12 @@
 //! Energy on reaching maximum Energy", which is "10 maximum Energy per 0.1
 //! seconds of base cast time of Socketed Spells". Comet's base cast time is
 //! 1 second and it adds 1 second to its total cast time, which counts twice:
-//! 300 Energy. `pobr_core::calc::energy` has the rules and their sources.
+//! 300 Energy. `pobr_calc::calc::energy` has the rules and their sources.
 
+use pobr_build::SessionDetailExt;
 use pobr_build::{BuildData, DataOrchestratorOptions, calculate_with_data, parse_build};
-use pobr_core::calc::OutputTable;
-use pobr_core::calc::trigger::EVENT_RATE_UNMODELLED;
+use pobr_calc::calc::OutputTable;
+use pobr_calc::calc::trigger::EVENT_RATE_UNMODELLED;
 use pobr_data::monster::EnemyTier;
 
 /// Enemy level of every calculation here: the lowest a Pinnacle boss has.
@@ -906,9 +907,10 @@ fn energy_triggered_periodic_payloads_keep_their_hit_cadence() {
 
 #[test]
 fn energy_trigger_cadence_reuses_rain_limits_and_summary() {
-    use pobr_core::calc::{CalculationSession, MinimalInput, energy, rain};
-    use pobr_core::{CalcConfig, Modifier};
+    use pobr_calc::calc::{MinimalInput, energy, rain};
+    use pobr_calc::{CalcConfig, Modifier};
     use pobr_data::prelude::ModType;
+    use pobr_rules::session::CalculationSession;
 
     // Exercise the shared rain conversion directly; this does not assert that
     // a particular attack can be socketed in a spell-only meta gem.
@@ -1105,7 +1107,7 @@ fn energy_meta_worked_builds_keep_reference_dps_and_expose_game_rates() {
         for (name, value) in inputs {
             build.config.raw_inputs.values.insert(
                 name.into(),
-                pobr_core::rules::config_interpreter::ConfigInputValue::Number(value),
+                pobr_rules::rules::config_interpreter::ConfigInputValue::Number(value),
             );
         }
         assert_eq!(
@@ -1163,7 +1165,7 @@ fn energy_meta_worked_builds_keep_reference_dps_and_expose_game_rates() {
             steps
                 .steps
                 .iter()
-                .any(|step| step.op == pobr_core::calc::FormulaOp::EnergyTrigger)
+                .any(|step| step.op == pobr_calc::calc::FormulaOp::EnergyTrigger)
         );
         eprintln!(
             "{meta} {spell}: game TotalDPS={} own-rate TotalDPS={}, maximum={}, energy/event={}, rate={}",

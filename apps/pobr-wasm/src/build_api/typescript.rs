@@ -304,7 +304,7 @@ fn string_unions_match_runtime_serialization() {
     .collect();
     assert_eq!(union_literals::<pobr_data::catalog::TextOrigin>(), origins);
 
-    let formula_source = include_str!("../../../../crates/pobr-core/src/calc/formula.rs");
+    let formula_source = include_str!("../../../../crates/pobr-calc/src/calc/formula.rs");
     let as_str_body = formula_source
         .split("pub fn as_str(self) -> &'static str")
         .nth(1)
@@ -320,7 +320,7 @@ fn string_unions_match_runtime_serialization() {
         })
         .collect();
     assert_eq!(
-        union_literals::<pobr_core::calc::FormulaOp>(),
+        union_literals::<pobr_calc::calc::FormulaOp>(),
         runtime_ops,
         "FormulaOp TS union diverged from FormulaOp::as_str()"
     );

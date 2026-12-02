@@ -7,7 +7,7 @@
 //! enemies". The character never casts it: it is used once per Witchtoad.
 
 use pobr_build::{BuildData, DataOrchestratorOptions, calculate_with_data, parse_build};
-use pobr_core::calc::OutputTable;
+use pobr_calc::calc::OutputTable;
 
 /// A curse supported by Doedre's Undoing, calculating the group's
 /// `main_active_skill`-th skill: 1 is the curse, 2 is Dark Consequences.

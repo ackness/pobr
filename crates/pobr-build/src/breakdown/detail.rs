@@ -1,6 +1,7 @@
 //! Descriptor catalog and opt-in explanations, shared by API consumers.
 use super::{BREAKDOWN_STATS, BreakdownMod, StatBreakdown, mod_entries, stat_breakdown};
-use pobr_core::calc::CalculationSession;
+use crate::display::detail::SessionDetailExt;
+use pobr_calc::calc::CalculationSession;
 use serde::Serialize;
 use std::collections::BTreeMap;
 
@@ -17,13 +18,13 @@ pub enum DetailKind {
 /// A descriptor exists for every catalog id, including explicit `none` entries.
 /// The legacy list is only the default request, not the supported surface.
 pub fn detail_kind(stat: &str) -> DetailKind {
-    if pobr_core::calc::utility::item_stat(stat).is_some() {
+    if pobr_calc::calc::utility::item_stat(stat).is_some() {
         return DetailKind::Derived;
     }
     if BREAKDOWN_STATS.contains(&stat) {
         return DetailKind::Steps;
     }
-    if pobr_core::calc::session::detail::DERIVED_STATS.contains(&stat) {
+    if crate::display::detail::DERIVED_STATS.contains(&stat) {
         return DetailKind::Derived;
     }
     match stat {
@@ -92,9 +93,7 @@ pub fn detail_kind(stat: &str) -> DetailKind {
         | "RagePerSecondCost"
         | "AreaOfEffectRadiusMetres"
         | "TotalEHP" => DetailKind::Derived,
-        _ if !pobr_core::calc::session::detail::source_names(stat).is_empty() => {
-            DetailKind::Sources
-        }
+        _ if !crate::display::detail::source_names(stat).is_empty() => DetailKind::Sources,
         _ => DetailKind::None,
     }
 }
@@ -108,7 +107,7 @@ pub fn detail_descriptors() -> BTreeMap<String, DetailKind> {
 pub fn detail_descriptors_ref() -> &'static BTreeMap<String, DetailKind> {
     static DESCRIPTORS: std::sync::LazyLock<BTreeMap<String, DetailKind>> =
         std::sync::LazyLock::new(|| {
-            pobr_core::display_catalog_ref()
+            crate::display_catalog_ref()
                 .iter()
                 .map(|stat| {
                     let kind = detail_kind(stat.id.as_str());
@@ -263,7 +262,7 @@ pub fn minion_detail_descriptors() -> BTreeMap<String, DetailKind> {
         )
     })
     .chain(
-        pobr_core::calc::minion::MINION_RESISTANCE_STATS
+        pobr_calc::calc::minion::MINION_RESISTANCE_STATS
             .into_iter()
             .map(|id| {
                 (

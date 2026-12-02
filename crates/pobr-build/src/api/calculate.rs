@@ -51,10 +51,10 @@ pub struct CalculateBuildResponse<'a> {
     /// Absent unless requested. Rows include counts and their allocated DPS.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-rs", ts(optional))]
-    pub full_dps: Option<&'a pobr_core::calc::output::FullDpsOutput>,
+    pub full_dps: Option<&'a pobr_calc::calc::output::FullDpsOutput>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-rs", ts(optional))]
-    pub energy_trigger: Option<&'a pobr_core::calc::energy::EnergyTriggerTerms>,
+    pub energy_trigger: Option<&'a pobr_calc::calc::energy::EnergyTriggerTerms>,
     /// The main skill's meta gem cannot supply a modelled Energy event rate.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-rs", ts(optional))]
@@ -145,7 +145,7 @@ pub struct MinionOutputJson {
 }
 
 fn minion_outputs(
-    session: &pobr_core::calc::CalculationSession,
+    session: &pobr_rules::session::CalculationSession,
     data: &BuildData,
     req: &CalculateBuildRequest,
 ) -> Vec<MinionOutputJson> {
@@ -180,7 +180,7 @@ fn minion_outputs(
                         .map(|id| {
                             (
                                 id.clone(),
-                                pobr_core::display_catalog::display_value(output, id),
+                                crate::display::catalog::display_value(output, id),
                             )
                         })
                         .collect()
@@ -290,7 +290,7 @@ pub fn snapshot_from_build<G>(
         &Build,
         &BuildData,
         &CalculateBuildRequest,
-    ) -> Result<pobr_core::calc::output::FullDpsOutput, ApiError>,
+    ) -> Result<pobr_calc::calc::output::FullDpsOutput, ApiError>,
 ) -> Result<CalculationSnapshot, ApiError>
 where
     G: std::ops::Deref<Target = GameData>,
@@ -343,7 +343,7 @@ pub fn calculate_snapshot<D, G>(
         &Build,
         &BuildData,
         &CalculateBuildRequest,
-    ) -> Result<pobr_core::calc::output::FullDpsOutput, ApiError>,
+    ) -> Result<pobr_calc::calc::output::FullDpsOutput, ApiError>,
 ) -> Result<CalculationSnapshot, ApiError>
 where
     D: std::ops::Deref<Target = BuildData>,

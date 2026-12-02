@@ -5,7 +5,7 @@
 //! - [`build_code`] — PoB Build Code codec (URL-safe Base64 + zlib, padding-tolerant + bomb guard).
 //! - [`import_detect`] — quick-import recognition (Build Code / XML / pobb.in link / raw item).
 //! - [`import_report`] — what an import dropped, and the reference values a build code carries.
-//! - [`build_config`] — [`BuildConfig`] + `to_calc_config` (adapts to REAL [`pobr_core::CalcConfig`]).
+//! - [`build_config`] — [`BuildConfig`] + `to_calc_config` (adapts to REAL [`pobr_calc::CalcConfig`]).
 //! - [`build`] — [`Build`] in-memory state (uses REAL `pobr_data` types + a simplified [`SocketGroup`]).
 //! - [`xml_serde`] — PoB Build XML header parsing (quick-xml).
 //! - [`xml_write`] — deterministic PoB Build XML export from edit state.
@@ -16,12 +16,12 @@
 //! - [`xml_build`] — PoB Build XML → full [`Build`] (passive tree / item slots / skill gem groups).
 //! - [`snapshot`] — read-only snapshot of calculation input + deterministic content hash.
 //! - [`build_data`] — projects [`pobr_gamedata::GameData`] into the in-memory indexes the orchestrator needs (nodes/gems/class attributes).
-//! - [`calc_orchestrator`] — drives a [`Build`] through [`pobr_core::calc::CalculationSession`]
+//! - [`calc_orchestrator`] — drives a [`Build`] through [`pobr_calc::calc::CalculationSession`]
 //!   (text-only `calculate` + end-to-end attribution `calculate_with_data`).
 //! - [`calc_cache`] — result cache keyed by content hash.
 //! - [`breakdown`] — how a finished calculation arrives at a displayed stat (steps and
 //!   modifier lines), serializable; shared by the web contract and the CLI.
-//! - [`comparison`] — scalar field diff between two [`pobr_core::calc::OutputTable`]s.
+//! - [`comparison`] — scalar field diff between two [`pobr_calc::calc::OutputTable`]s.
 //! - [`usage`] — what a calculation did with each of a build's lines: applied, left out and
 //!   why, never read, or not parsed; serializable, shared by the web contract and the CLI.
 //!
@@ -40,6 +40,7 @@ pub mod calc_cache;
 pub mod calc_orchestrator;
 pub mod comparison;
 pub(crate) mod config_resolve;
+pub mod display;
 pub mod error;
 pub mod handlers;
 pub mod import_detect;
@@ -79,6 +80,11 @@ pub use calc_orchestrator::{
     resolve_main_skill_selection,
 };
 pub use comparison::{FieldDiff, OutputComparison, compare_outputs};
+pub use display::catalog as display_catalog;
+pub use display::catalog::{
+    display_catalog, display_catalog_ref, display_value, extract_display_values,
+};
+pub use display::detail::SessionDetailExt;
 pub use error::{BuildCodeError, BuildError, XmlError};
 pub use import_detect::{ImportKind, ShareService, detect_import};
 pub use import_report::{ImportReport, ImportedBuild, SkippedItem, UnmodelledSlot};
@@ -100,7 +106,7 @@ pub use xml_serde::{ParsedBuildHeader, is_pob_xml, parse_build_header};
 
 #[cfg(test)]
 fn synthetic_game() -> pobr_gamedata::GameData {
-    pobr_gamedata::GameData::new(pobr_core::parse::mod_parser::synthetic_pack_dir())
+    pobr_gamedata::GameData::new(pobr_rules::parse::mod_parser::synthetic_pack_dir())
 }
 
 #[cfg(test)]

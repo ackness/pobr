@@ -21,7 +21,7 @@ fn member(aura: &str, curse: &str) -> PartyMember {
         ..Default::default()
     }
 }
-fn calc(build: &Build) -> pobr_core::calc::OutputTable {
+fn calc(build: &Build) -> pobr_calc::calc::OutputTable {
     calculate_with_data(
         build,
         data(),

@@ -9,7 +9,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
-use pobr_core::calc::OutputTable;
+use pobr_calc::calc::OutputTable;
 
 use crate::build::Build;
 use crate::build_data::BuildData;
@@ -196,7 +196,7 @@ impl<'a> DataCalcCache<'a> {
 /// Child computations only: a source build is the exact post-selection input.
 /// No failed result is inserted. The recursive child context has memo disabled.
 pub(crate) struct TriggerMemo {
-    entries: VecDeque<(Build, pobr_core::calc::TriggerSourceStats, Vec<String>)>,
+    entries: VecDeque<(Build, pobr_calc::calc::TriggerSourceStats, Vec<String>)>,
     capacity: usize,
     pub hits: u64,
     pub misses: u64,
@@ -214,7 +214,7 @@ impl TriggerMemo {
     pub fn get(
         &mut self,
         build: &Build,
-    ) -> Option<(pobr_core::calc::TriggerSourceStats, Vec<String>)> {
+    ) -> Option<(pobr_calc::calc::TriggerSourceStats, Vec<String>)> {
         if let Some(pos) = self
             .entries
             .iter()
@@ -234,7 +234,7 @@ impl TriggerMemo {
     pub fn insert(
         &mut self,
         build: Build,
-        stats: pobr_core::calc::TriggerSourceStats,
+        stats: pobr_calc::calc::TriggerSourceStats,
         support_limits: Vec<String>,
     ) {
         if self.capacity == 0 {
@@ -267,7 +267,7 @@ fn same_options(a: &OrchestratorOptions, b: &OrchestratorOptions) -> bool {
 }
 
 fn option_bits(options: &OrchestratorOptions) -> [u64; 10] {
-    let pobr_core::calc::MinimalInput {
+    let pobr_calc::calc::MinimalInput {
         base_life,
         base_mana,
         base_fire_resistance,
@@ -312,7 +312,7 @@ fn combined_key(snapshot_hash: u64, options_hash: u64) -> u64 {
 mod tests {
     use super::*;
     use crate::build::CharacterIdentity;
-    use pobr_core::calc::MinimalInput;
+    use pobr_calc::calc::MinimalInput;
 
     use crate::calc_orchestrator::synthetic_calculate;
 
@@ -486,7 +486,7 @@ mod tests {
         assert_eq!(other.misses(), 1);
         let catalog_options = DataOrchestratorOptions {
             stat_map_catalog: Some(std::sync::Arc::new(
-                pobr_core::rules::stat_map_engine::StatMapCatalog::new(
+                pobr_rules::rules::stat_map_engine::StatMapCatalog::new(
                     serde_json::from_str(r#"{"global":{}}"#).unwrap(),
                 ),
             )),
@@ -525,7 +525,7 @@ mod tests {
     #[test]
     fn placeholders_invalidate_output_and_trigger_keys() {
         use crate::build::SocketGroup;
-        use pobr_core::rules::config_interpreter::ConfigInputValue;
+        use pobr_rules::rules::config_interpreter::ConfigInputValue;
         let data = crate::synthetic_build_data();
         let options = DataOrchestratorOptions {
             mode_effective: true,
@@ -566,7 +566,7 @@ mod tests {
         let mut memo = TriggerMemo::new(4);
         memo.insert(
             first,
-            pobr_core::calc::TriggerSourceStats {
+            pobr_calc::calc::TriggerSourceStats {
                 action_rate: 1.0,
                 hit_chance: 100.0,
                 crit_chance: 5.0,
@@ -583,11 +583,11 @@ mod tests {
         let mut memo = TriggerMemo::new(2);
         let first = build(80);
         let second = build(81);
-        let stats_v1 = pobr_core::calc::TriggerSourceStats {
+        let stats_v1 = pobr_calc::calc::TriggerSourceStats {
             action_rate: 1.5,
             ..Default::default()
         };
-        let stats_v2 = pobr_core::calc::TriggerSourceStats {
+        let stats_v2 = pobr_calc::calc::TriggerSourceStats {
             action_rate: 2.5,
             ..Default::default()
         };

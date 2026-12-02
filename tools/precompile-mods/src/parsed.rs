@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use pobr_core::parse::mod_parser::{CompiledParserRules, ParseStatus, parse_mod_engine};
 use pobr_gamedata::GameData;
+use pobr_rules::parse::mod_parser::{CompiledParserRules, ParseStatus, parse_mod_engine};
 
 use crate::canonical::CanonMod;
 use crate::corpus::Corpus;

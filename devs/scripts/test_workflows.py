@@ -339,7 +339,7 @@ sys.exit(int(os.environ.get("GH_EXIT", "0")))
         self.assertEqual(self.calls(), [
             ["fmt", "--all", "--check"],
             ["clippy", "--workspace", "--lib", "--tests", "--", "-D", "warnings"],
-            ["test", "-q", "-p", "pobr-core"],
+            ["test", "-q", "-p", "pobr-calc", "-p", "pobr-rules"],
         ])
         self.assertIn("FAIL fmt", result.stdout)
         self.assertIn("ok   clippy", result.stdout)

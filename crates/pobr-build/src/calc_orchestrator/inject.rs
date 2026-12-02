@@ -14,12 +14,13 @@
 
 // The orchestration backbone's (`mod.rs`) types and sibling-module helpers are brought
 // in via glob import — matching the style of the rest of the `calc_orchestrator::*` submodules.
-use pobr_core::calc::CalculationSession;
-use pobr_core::{ItemModSection, Modifier};
+use pobr_calc::Modifier;
 use pobr_data::item::{EquipmentSlot, Item};
 use pobr_data::modifier::ModType;
 use pobr_data::monster::EnemyTier;
 use pobr_data::source::{ModifierSource, SourceId, SourceKind};
+use pobr_rules::ItemModSection;
+use pobr_rules::session::CalculationSession;
 
 use super::EXPOSURE_MAGNITUDE;
 use super::collect::{
@@ -53,8 +54,8 @@ use super::{DataOrchestratorOptions, SelectionScope, StageCtx};
 use crate::build::{Build, SocketGroup};
 use crate::build_data::BuildData;
 use crate::error::BuildError;
-use pobr_core::CampaignProgress;
-use pobr_core::skill_env::{
+use pobr_rules::CampaignProgress;
+use pobr_rules::skill_env::{
     item_per_level_defence, parse_has_per_level_defence, parse_local_defence_flat,
     parse_local_defence_inc,
 };
@@ -229,7 +230,7 @@ pub(super) fn inject_buffs_and_heralds(
     for spec in buff_specs {
         session.add_buff_skill(spec);
     }
-    for spec in pobr_core::skill_env::flame_wall_buff_specs(
+    for spec in pobr_rules::skill_env::flame_wall_buff_specs(
         build,
         data,
         scope.gem_property_bonuses(),
@@ -273,7 +274,7 @@ pub(super) fn inject_buffs_and_heralds(
     }
 }
 
-fn apply_buff_multiplier_backfill(session: &mut SourceWriter, specs: &[pobr_core::calc::BuffSpec]) {
+fn apply_buff_multiplier_backfill(session: &mut SourceWriter, specs: &[pobr_calc::calc::BuffSpec]) {
     let mut by_buff: std::collections::BTreeMap<(&str, &str), f64> =
         std::collections::BTreeMap::new();
     for spec in specs {
@@ -626,7 +627,7 @@ pub(super) fn inject_enemy(
     // Config "Disable EHP gain on block/suppress" (vendor CalcDefence.lua:3261).
     if matches!(
         build.config.raw_inputs.values.get("DisableEHPGainOnBlock"),
-        Some(pobr_core::rules::config_interpreter::ConfigInputValue::Bool(true))
+        Some(pobr_rules::rules::config_interpreter::ConfigInputValue::Bool(true))
     ) {
         session.set_condition("DisableEHPGainOnBlock", true);
     }
@@ -735,7 +736,7 @@ pub(super) fn inject_main_skill_mods(
             .iter()
             .any(|kind| kind == "NonWeaponAttack")
         {
-            session.add_modifiers(pobr_core::skill_env::shield_elemental_damage_modifiers(
+            session.add_modifiers(pobr_rules::skill_env::shield_elemental_damage_modifiers(
                 skill_id, skill, build, data,
             ));
         }
@@ -788,20 +789,20 @@ fn ancestral_boost_modifiers() -> Vec<Modifier> {
     .with_raw_text("Ancestral Boost: 2 additional Strike targets; 30% more Slam damage and 25% increased Slam area");
     let mut mods = vec![
         Modifier::number("AdditionalStrikeTarget", ModType::Base, 1.0)
-            .with_tag(pobr_core::ModTag::multiplier(
+            .with_tag(pobr_calc::ModTag::multiplier(
                 "AncestralBoostStrikeTargets",
                 1.0,
                 None,
             ))
-            .with_tag(pobr_core::ModTag::multiplier(
+            .with_tag(pobr_calc::ModTag::multiplier(
                 "AncestralBoostEffect",
                 1.0,
                 None,
             ))
-            .with_tag(pobr_core::ModTag::SkillTypes(
+            .with_tag(pobr_calc::ModTag::SkillTypes(
                 pobr_data::skill::SkillTypes::MELEE_SINGLE_TARGET,
             ))
-            .with_tag(pobr_core::ModTag::condition("AncestrallyBoosted", false))
+            .with_tag(pobr_calc::ModTag::condition("AncestrallyBoosted", false))
             .with_origin(origin.clone()),
     ];
     for (name, kind, value) in [
@@ -810,15 +811,15 @@ fn ancestral_boost_modifiers() -> Vec<Modifier> {
     ] {
         mods.push(
             Modifier::number(name, kind, value)
-                .with_tag(pobr_core::ModTag::multiplier(
+                .with_tag(pobr_calc::ModTag::multiplier(
                     "AncestralBoostEffect",
                     1.0,
                     None,
                 ))
-                .with_tag(pobr_core::ModTag::SkillTypes(
+                .with_tag(pobr_calc::ModTag::SkillTypes(
                     pobr_data::skill::SkillTypes::SLAM,
                 ))
-                .with_tag(pobr_core::ModTag::condition(
+                .with_tag(pobr_calc::ModTag::condition(
                     "AncestralBoostSnapshot",
                     false,
                 ))
@@ -853,7 +854,7 @@ pub(super) fn inject_character_base(
                     .mana_regeneration_rate_per_minute_pct
                     / 60.0,
             )
-            .with_tag(pobr_core::ModTag::condition("NoInherentManaRegen", true))
+            .with_tag(pobr_calc::ModTag::condition("NoInherentManaRegen", true))
             .with_origin(
                 ModifierSource::new(SourceId::new(
                     SourceKind::CharacterBase,
@@ -977,7 +978,7 @@ pub(super) fn inject_items(
                     parse_local_defence_inc(&c).is_some()
                         || parse_local_defence_flat(&c).is_some()
                         || parse_has_per_level_defence(&c).is_some()
-                        || pobr_core::skill_env::parse_local_ward_inc(&c).is_some()
+                        || pobr_rules::skill_env::parse_local_ward_inc(&c).is_some()
                 },
             );
             // "+N to maximum Runic Ward" of the item's own modifiers is part
@@ -989,8 +990,9 @@ pub(super) fn inject_items(
                 }
                 let source = LineHolder::Slot(slot.id()).source(section);
                 texts.retain(|text| {
-                    let local = pobr_core::skill_env::parse_local_ward_flat(&clean_item_text(text))
-                        .is_some();
+                    let local =
+                        pobr_rules::skill_env::parse_local_ward_flat(&clean_item_text(text))
+                            .is_some();
                     if local {
                         session.note_line(
                             &source,
@@ -1012,7 +1014,7 @@ pub(super) fn inject_items(
                 slot,
                 &mut filtered,
                 LineFate::ReadBy("the shield's own Block chance (shield_block_modifiers)"),
-                |t| pobr_core::skill_env::parse_local_block_chance(&clean_item_text(t)).is_some(),
+                |t| pobr_rules::skill_env::parse_local_block_chance(&clean_item_text(t)).is_some(),
             );
         }
         // An item with a Spirit base (a weapon): strips local `increased Spirit` /
@@ -1056,10 +1058,10 @@ pub(super) fn inject_items(
         // Parse once after local stripping and reflection, then preserve the
         // weapon's hand conditions while scaling numeric bonuses in place.
         // Keep the original source text for the received-line ledger.
-        let mut ingest = pobr_core::ingest_item_with_ctx(slot, &filtered, engine_ctx(data))
+        let mut ingest = pobr_rules::ingest_item_with_ctx(slot, &filtered, engine_ctx(data))
             .map_err(|e| BuildError::Parse(e.to_string()))?;
         if is_weapon_item {
-            pobr_core::apply_weapon_hand_conditions(&mut ingest.modifiers, slot);
+            pobr_rules::apply_weapon_hand_conditions(&mut ingest.modifiers, slot);
         }
         if let Some(&(_, scale)) = bonus_scales
             .iter()
@@ -1146,8 +1148,8 @@ pub(super) fn inject_self_buff_exposure(
     ));
     //      A skill group inflicting exposure lets the configured exposure on
     //      the enemy hold, whichever skill is being calculated.
-    if pobr_core::skill_env::groups_inflict_exposure(&mut context.stat_map_ctx(), build, data) {
-        use pobr_core::calc::setup_env::EXPOSURE_ELEMENTS;
+    if pobr_rules::skill_env::groups_inflict_exposure(&mut context.stat_map_ctx(), build, data) {
+        use pobr_calc::calc::setup_env::EXPOSURE_ELEMENTS;
         for (_, condition) in EXPOSURE_ELEMENTS {
             session.set_condition(condition.as_str(), true);
         }
@@ -1156,12 +1158,12 @@ pub(super) fn inject_self_buff_exposure(
     //      stacks available to every skill being calculated.
     for (skill_id, flag, source) in [
         (
-            pobr_core::skill_env::skill_inflicting_withered(build, data),
-            pobr_core::calc::withered::CAN_WITHER,
+            pobr_rules::skill_env::skill_inflicting_withered(build, data),
+            pobr_calc::calc::withered::CAN_WITHER,
             "inflicts_withered",
         ),
         (
-            pobr_core::skill_env::skill_inflicting_incision(build, data),
+            pobr_rules::skill_env::skill_inflicting_incision(build, data),
             "Condition:CanInflictIncision",
             "inflicts_incision",
         ),
@@ -1176,7 +1178,7 @@ pub(super) fn inject_self_buff_exposure(
         session.add_modifiers(vec![Modifier::flag(flag).with_origin(origin)]);
     }
     //      Likewise a skill whose hits Crush leaves the enemy Crushed.
-    if let Some(skill_id) = pobr_core::skill_env::skill_crushing_on_hit(build, data) {
+    if let Some(skill_id) = pobr_rules::skill_env::skill_crushing_on_hit(build, data) {
         let origin = ModifierSource::new(SourceId::new(
             SourceKind::SkillGem,
             format!("skill.{skill_id}.crushes_on_hit"),
@@ -1185,7 +1187,7 @@ pub(super) fn inject_self_buff_exposure(
             Modifier::new(
                 "EnemyModifier",
                 ModType::List,
-                pobr_core::ModValue::NestedMods(vec![Modifier::flag("Condition:Crushed")]),
+                pobr_calc::ModValue::NestedMods(vec![Modifier::flag("Condition:Crushed")]),
             )
             .with_origin(origin),
         ]);
@@ -1194,18 +1196,18 @@ pub(super) fn inject_self_buff_exposure(
     //       skills inflict: the effect a skill and its supports give its
     //       Blinds (Blind II's "20% increased Blind Effect") is the enemy's,
     //       as the character's own "increased Blind Effect" is.
-    if let Some((skill_id, increase)) = pobr_core::skill_env::strongest_skill_blind(build, data) {
+    if let Some((skill_id, increase)) = pobr_rules::skill_env::strongest_skill_blind(build, data) {
         let origin = ModifierSource::new(SourceId::new(
             SourceKind::SkillGem,
             format!("skill.{skill_id}.blind_effect"),
         ));
         let effect = Modifier::number("BlindEffect", ModType::Inc, increase)
-            .with_tag(pobr_core::ModTag::condition("Effective", false));
+            .with_tag(pobr_calc::ModTag::condition("Effective", false));
         session.add_modifiers(vec![
             Modifier::new(
                 "EnemyModifier",
                 ModType::List,
-                pobr_core::ModValue::NestedMods(vec![effect]),
+                pobr_calc::ModValue::NestedMods(vec![effect]),
             )
             .with_origin(origin),
         ]);
@@ -1236,7 +1238,7 @@ pub(super) fn stage_inject_jewels(
     ctx: &StageCtx<'_>,
 ) -> Result<(), BuildError> {
     let jewel_effect =
-        pobr_core::skill_env::CorruptedJewelEffect::from_jewels(ctx.scope.build.jewel_items());
+        pobr_rules::skill_env::CorruptedJewelEffect::from_jewels(ctx.scope.build.jewel_items());
     // Radius directives are consumed by geometry, not the global mod parser.
     // Exempt only validated directives with available socket geometry; unknown
     // nested grants must remain visible to the trade optimizer's safety gate.
@@ -1316,7 +1318,7 @@ pub(super) fn stage_inject_jewels(
                 jewel_effect.increase_for(jewel)
             })
             .map(|inc| 1.0 + inc / 100.0);
-        let mut mods: Vec<pobr_core::Modifier> = Vec::new();
+        let mut mods: Vec<pobr_calc::Modifier> = Vec::new();
         for text in texts {
             let outcome = parse_ctx
                 .parse(text)
@@ -1470,7 +1472,7 @@ pub(super) fn stage_inject_passives(
         let ascendancy = tree_nodes
             .get(&node)
             .is_some_and(|def| def.ascendancy_id.is_some());
-        let source = pobr_core::ingest::passive::node_source(node, ascendancy);
+        let source = pobr_rules::ingest::passive::node_source(node, ascendancy);
         // A gem level or quality bonus is read from the node's text
         // (`gem_property_bonuses`), whether or not a rule parses it, and so is
         // what the node says about the socket it holds.
@@ -1498,7 +1500,7 @@ pub(super) fn stage_inject_passives(
     // A gem level or quality bonus a rule also recognises is still read from
     // the node's text, where gem levels are settled.
     for node in &passive_nodes {
-        let source = pobr_core::ingest::passive::node_source(node.node_id.0, node.ascendancy);
+        let source = pobr_rules::ingest::passive::node_source(node.node_id.0, node.ascendancy);
         for line in &node.modifier_texts {
             if parse_gem_property_bonus(line).is_some() {
                 session.note_line(&source, line, LineFate::ReadBy(GEM_PROPERTY_READER));
@@ -1550,11 +1552,11 @@ pub(super) fn stage_inject_extra_texts(
 mod tests {
     use std::sync::Arc;
 
-    use pobr_core::calc::{BuffKind, BuffSpec, MinimalInput};
-    use pobr_core::parse::mod_parser::CompiledParserRules;
+    use pobr_calc::calc::{BuffKind, BuffSpec, MinimalInput};
     use pobr_data::catalog::BaseItemDef;
     use pobr_data::catalog::parser_rules::ModParserRulesDoc;
     use pobr_data::item::{ItemBaseId, ItemRarity, RolledDefence};
+    use pobr_rules::parse::mod_parser::CompiledParserRules;
 
     use super::*;
 

@@ -2,10 +2,10 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use pobr_core::ingest::item_text::ItemTextError;
 use pobr_data::item::{EquipmentSlot, Item};
 use pobr_data::passive_tree::NodeId;
 use pobr_gamedata::GameData;
+use pobr_rules::ingest::item_text::ItemTextError;
 use serde::Deserialize;
 use serde_json::Value;
 

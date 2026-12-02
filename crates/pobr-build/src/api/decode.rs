@@ -1,8 +1,8 @@
 //! Build decoding and loadout management: PoB Build Code -> structured build JSON
 //! (`decode_build_json`), loadout switching/management, and `.build`/WeGame dispatch.
 
-use pobr_core::rules::config_interpreter::ConfigInputValue;
 use pobr_gamedata::GameData;
+use pobr_rules::rules::config_interpreter::ConfigInputValue;
 use serde::{Deserialize, Serialize};
 
 use super::ApiError;

@@ -4,10 +4,10 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use pobr_build::extract_display_values;
 use pobr_build::{
     Build, BuildData, DataOrchestratorOptions, calculate_with_data, parse_build_from_code,
 };
-use pobr_core::extract_display_values;
 use pobr_gamedata::GameData;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

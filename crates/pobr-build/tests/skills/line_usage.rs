@@ -2,6 +2,7 @@
 //! the calculation received is listed once with what became of it, and a line
 //! that left no modifier says why.
 
+use pobr_build::SessionDetailExt;
 use pobr_build::usage::{LineStatus, LineUsage, ModifierStatus, UsageLine};
 use pobr_build::{BuildData, DataOrchestratorOptions, diagnose, parse_build};
 
@@ -376,7 +377,7 @@ Implicits: 0
                 modifier.tags.iter().any(|tag| {
                     matches!(
                         tag,
-                        pobr_core::ModTag::MultiplierThreshold { var, .. } if var == "enemyDistance"
+                        pobr_calc::ModTag::MultiplierThreshold { var, .. } if var == "enemyDistance"
                     )
                 })
             })
@@ -1271,7 +1272,7 @@ Implicits: 0
         .unwrap();
         build.config.raw_inputs.values.insert(
             "testDefenceConversion".into(),
-            pobr_core::rules::config_interpreter::ConfigInputValue::Bool(convert),
+            pobr_rules::rules::config_interpreter::ConfigInputValue::Bool(convert),
         );
         let options = DataOrchestratorOptions {
             extra_modifier_texts: vec![text.into()],
@@ -1469,7 +1470,7 @@ Has 1 Charm Slot
     assert_eq!(row.modifiers[0].status, ModifierStatus::Applied, "{row:?}");
     let session = pobr_build::calculate_with_data_session(&build, &data, &options).unwrap();
     assert_eq!(
-        pobr_core::display_value(session.output(), "EsRechargeDelay"),
+        pobr_build::display_value(session.output(), "EsRechargeDelay"),
         0.0
     );
 }
@@ -1553,7 +1554,7 @@ fn consumed_power_charge_bonus_has_existing_config_controls() {
 
 #[test]
 fn every_charge_multiplier_input_has_an_off_on_ledger_fixture() {
-    use pobr_core::calc::survivability::{CHARGE_MULTIPLIER_INPUTS, ChargeKind};
+    use pobr_calc::calc::survivability::{CHARGE_MULTIPLIER_INPUTS, ChargeKind};
     let data = data();
     for &(kind, _, _) in CHARGE_MULTIPLIER_INPUTS {
         let (charge, use_option, override_option) = match kind {
@@ -2018,7 +2019,7 @@ fn partially_parsed_extra_text_is_unparsed_and_applies_nothing() {
         };
         let session = pobr_build::calculate_with_data_session(&build, &data, &options).unwrap();
         (
-            pobr_core::display_value(session.output(), "Life"),
+            pobr_build::display_value(session.output(), "Life"),
             session.unsupported_modifier_texts().to_vec(),
         )
     };

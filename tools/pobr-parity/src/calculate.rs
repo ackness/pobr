@@ -12,6 +12,7 @@ use pobr_build::breakdown::{
     HitMitigationRow, MainSkillBreakdown, SkillDotRow, StatBreakdown, main_skill_breakdown,
     minion_stat_breakdown, stat_breakdown,
 };
+use pobr_build::display_catalog::{display_catalog_ref, display_value};
 use pobr_build::usage::{
     LineStatus, LineUsage, ModifierStatus, UsageLine, UsageModifier, UsageRef, UsageValue,
     line_usage,
@@ -20,10 +21,10 @@ use pobr_build::{
     Build, BuildError, DataOrchestratorOptions, ImportedBuild, calculate_with_data_session,
     diagnose_tree_version, import_build_from_code, main_skill_minion,
 };
-use pobr_core::calc::{CalculationSession, MinimalInput, MinionOutput as CoreMinionOutput};
-use pobr_core::display_catalog::{display_catalog_ref, display_value};
+use pobr_calc::calc::{MinimalInput, MinionOutput as CoreMinionOutput};
 use pobr_data::monster::EnemyTier;
 use pobr_gamedata::{GameData, LoadError};
+use pobr_rules::session::CalculationSession;
 use serde::Serialize;
 use thiserror::Error;
 
@@ -85,7 +86,7 @@ pub struct CalculateBuildOutput {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub full_dot_dps: Option<f64>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub full_dps_skills: Vec<pobr_core::calc::output::FullDpsSkill>,
+    pub full_dps_skills: Vec<pobr_calc::calc::output::FullDpsSkill>,
     pub life: f64,
     pub mana: f64,
     pub energy_shield: f64,
@@ -143,7 +144,7 @@ pub struct EnergyTriggerOutput {
     pub maximum_energy: f64,
     pub source_skill: Option<String>,
     pub energy_per_critical_hit: f64,
-    pub terms: Option<pobr_core::calc::energy::EnergyTriggerTerms>,
+    pub terms: Option<pobr_calc::calc::energy::EnergyTriggerTerms>,
     pub triggers_per_second: f64,
 }
 
@@ -326,7 +327,7 @@ pub fn calculate_build_detailed(
         Vec::new()
     };
 
-    let event_rate_unmodelled = session.has_flag(pobr_core::calc::trigger::EVENT_RATE_UNMODELLED);
+    let event_rate_unmodelled = session.has_flag(pobr_calc::calc::trigger::EVENT_RATE_UNMODELLED);
     let at_own_rate = compares
         && (event_rate_unmodelled
             || out

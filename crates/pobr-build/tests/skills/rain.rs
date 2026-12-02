@@ -1,4 +1,4 @@
-//! Rain of Arrows hits as its arrows land (`pobr_core::calc::rain`): one
+//! Rain of Arrows hits as its arrows land (`pobr_calc::calc::rain`): one
 //! arrow every 0.08 seconds, which projectile speed hastens, and an enemy
 //! can be hit once every 0.12 seconds.
 

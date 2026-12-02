@@ -17,7 +17,7 @@
 //! conditions and multipliers modifiers wait for that nothing set.
 //!
 //! It reads a [`Diagnosis`]: what was counted comes from the read log its
-//! calculation kept ([`pobr_core::ReadSnapshot`]). A query that reads a name in
+//! calculation kept ([`pobr_calc::ReadSnapshot`]). A query that reads a name in
 //! another context than the main skill's (one hand, an ailment, a damage
 //! type) is judged by that query, so a modifier it counted is applied however
 //! the main skill's context sees it. Reasons for hit-keyword modifiers reuse
@@ -28,13 +28,13 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use pobr_core::calc::CalculationSession;
-use pobr_core::skill_env::StatSetLookup;
-use pobr_core::{EvalContext, ModEvaluation, ModValue, Modifier, ReadSnapshot, ReadVariables};
+use pobr_calc::calc::CalculationSession;
+use pobr_calc::{EvalContext, ModEvaluation, ModValue, Modifier, ReadSnapshot, ReadVariables};
 use pobr_data::catalog::PassiveNodeDef;
 use pobr_data::item::Item;
 use pobr_data::modifier::{KeywordFlags, ModName, ModType};
 use pobr_data::source::SourceKind;
+use pobr_rules::skill_env::StatSetLookup;
 use serde::Serialize;
 
 use crate::breakdown::BREAKDOWN_STATS;
@@ -820,8 +820,8 @@ fn slot_defence_bases(session: &CalculationSession) -> BTreeSet<(String, String)
 /// Distance thresholds use a configured multiplier, not an unknown condition.
 /// Only attach this gate when the distance is the missing requirement; a
 /// different weapon or skill must keep its own mismatch classification.
-fn enemy_distance_gate(modifier: &Modifier, cfg: &pobr_core::CalcConfig) -> Option<ReadGate> {
-    let distance_tag = |tag: &pobr_core::ModTag| matches!(tag, pobr_core::ModTag::MultiplierThreshold { var, .. } if var == "enemyDistance");
+fn enemy_distance_gate(modifier: &Modifier, cfg: &pobr_calc::CalcConfig) -> Option<ReadGate> {
+    let distance_tag = |tag: &pobr_calc::ModTag| matches!(tag, pobr_calc::ModTag::MultiplierThreshold { var, .. } if var == "enemyDistance");
     if !modifier.tags.iter().any(distance_tag) || modifier.matches(cfg) {
         return None;
     }
@@ -886,7 +886,7 @@ fn missing_slot_base_gate(
 /// A flask/charm payload is explicitly counted by the effect merge only after
 /// selection, constant-effect eligibility and player/slot gates pass.
 fn utility_carrier_gate(modifier: &Modifier) -> Option<ReadGate> {
-    use pobr_core::ingest::item::{
+    use pobr_rules::ingest::item::{
         CHARM_BUFF_LIST_NAME, FLASK_BUFF_LIST_NAME, INACTIVE_FLASK_BUFF_LIST_NAME,
     };
     (modifier.mod_type == ModType::List
@@ -945,7 +945,7 @@ fn multiplier_zero_gate(
     ctx: &EvalContext<'_>,
     data: &BuildData,
 ) -> Option<ReadGate> {
-    use pobr_core::ModTag;
+    use pobr_calc::ModTag;
 
     let catalog = data.config_catalog.as_deref()?;
     // A missing condition, skill mismatch or stored zero is not a zero count
@@ -993,10 +993,10 @@ fn multiplier_zero_gate(
 /// conflicting requirements therefore keep their original classification.
 fn multiplier_threshold_gate(
     modifier: &Modifier,
-    cfg: &pobr_core::CalcConfig,
+    cfg: &pobr_calc::CalcConfig,
     data: &BuildData,
 ) -> Option<ReadGate> {
-    use pobr_core::ModTag;
+    use pobr_calc::ModTag;
 
     if matches!(
         modifier.value,
@@ -1222,7 +1222,7 @@ fn holder_name(
             .utility_slots
             .iter()
             .chain(&build.inactive_utility_slots)
-            .find(|(name, _)| pobr_core::ingest::item::flask_charm_source(name).id == id)
+            .find(|(name, _)| pobr_rules::ingest::item::flask_charm_source(name).id == id)
             .map(|(_, item)| item.base.to_string());
     }
     if let Some(index) = id
@@ -1271,7 +1271,7 @@ fn stats_reached(modifiers: &[UsageModifier]) -> Vec<&'static str> {
 /// enabled groups whose gems are of the kind it names, or `Unread` when no
 /// gem is. `None` for a line that is no such bonus.
 fn gem_bonus_reach(text: &str, build: &Build, data: &BuildData) -> Option<(LineStatus, String)> {
-    use pobr_core::skill_env::{
+    use pobr_rules::skill_env::{
         EffectLookup, GemPropertyKind, gem_property_applies, parse_gem_property_bonus,
     };
     let bonus = parse_gem_property_bonus(text)?;
@@ -1719,7 +1719,7 @@ mod tests {
 
     #[test]
     fn numeric_multiplier_threshold_gates_preserve_other_requirements() {
-        use pobr_core::{CalcConfig, ModTag};
+        use pobr_calc::{CalcConfig, ModTag};
         use pobr_data::modifier::ModFlags;
         use pobr_gamedata::ruleset::ConfigCatalog;
 
@@ -1789,7 +1789,7 @@ mod tests {
 
     #[test]
     fn multiplier_gates_follow_zero_scaling_tags() {
-        use pobr_core::{CalcConfig, ModTag};
+        use pobr_calc::{CalcConfig, ModTag};
         use pobr_gamedata::ruleset::ConfigCatalog;
 
         let option = serde_json::from_value(serde_json::json!({
@@ -1888,7 +1888,7 @@ mod tests {
 
     #[test]
     fn missing_slot_base_gate_covers_all_armour_slots() {
-        use pobr_core::ModTag;
+        use pobr_calc::ModTag;
 
         let empty = BTreeSet::new();
         for (slot, stat, expected) in [
@@ -1983,8 +1983,9 @@ mod tests {
 
     #[test]
     fn hit_keyword_modifier_reports_applied_value_and_skill_level_saturates() {
-        use pobr_core::CalcConfig;
-        use pobr_core::calc::MinimalInput;
+        use pobr_calc::CalcConfig;
+        use pobr_calc::calc::MinimalInput;
+        use pobr_rules::session::CalculationSession;
 
         let mut session = CalculationSession::new(MinimalInput {
             base_hit_min: 10.0,

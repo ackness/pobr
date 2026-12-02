@@ -5,11 +5,12 @@
 //! Energy Shield while you have an Endurance Charge" and "25% increased Skill
 //! Speed while you have a Frenzy Charge".
 
+use pobr_build::SessionDetailExt;
 use pobr_build::{
     BuildData, DataOrchestratorOptions, calculate_with_data, calculate_with_data_session,
     parse_build,
 };
-use pobr_core::calc::OutputTable;
+use pobr_calc::calc::OutputTable;
 
 const FIREBALL: &str = r#"<Gem gemId="Metadata/Items/Gem/SkillGemFireball" skillId="FireballPlayer" nameSpec="Fireball" level="20" quality="0" enabled="true"/>"#;
 const CHARGE_REGULATION: &str = r#"<Gem gemId="Metadata/Items/Gem/SkillGemChargeInfusion" skillId="ChargeRegulationPlayer" nameSpec="Charge Regulation" level="20" quality="0" enabled="true"/>"#;
@@ -159,9 +160,9 @@ fn conduit_redirects_gains_and_preserves_minimum_charges() {
                 "ChargeFrenzyCurrent",
                 "ChargeEnduranceCurrent",
             ] {
-                assert_eq!(pobr_core::display_value(baseline.output(), stat), 3.0);
+                assert_eq!(pobr_build::display_value(baseline.output(), stat), 3.0);
                 assert_eq!(
-                    pobr_core::display_value(conduit.output(), stat),
+                    pobr_build::display_value(conduit.output(), stat),
                     f64::from(minimum)
                 );
                 // The existing detail reads the resolved charge snapshot.

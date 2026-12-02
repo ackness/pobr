@@ -13,7 +13,8 @@ path = "src/main.rs"
 
 [dependencies]
 pobr-data.workspace = true
-pobr-core.workspace = true
+pobr-calc = { workspace = true, features = ["serde"] }
+pobr-rules.workspace = true
 pobr-build.workspace = true
 pobr-gamedata.workspace = true
 pobr-i18n.workspace = true

@@ -1,11 +1,13 @@
 //! Real item/jewel source tests for current trade affixes, not parser-only probes.
+use pobr_build::SessionDetailExt;
 use pobr_build::{
     Build, BuildData, CharacterIdentity, DataOrchestratorOptions, SocketGroup,
     calculate_with_data_session,
 };
-use pobr_core::calc::{CompletedCalculationSession, MinimalInput};
+use pobr_calc::calc::MinimalInput;
 use pobr_data::item::{EquipmentSlot, Item, ItemBaseId, ItemRarity, RolledDefence};
 use pobr_data::monster::EnemyTier;
+use pobr_rules::session::CompletedCalculationSession;
 
 use crate::test_data as data;
 
@@ -191,7 +193,7 @@ fn body_armour_granted_crit_reduction_requires_normal_chest() {
                 let line = format!(
                     "Body Armour grants Hits against you have {percent}% reduced Critical Damage Bonus"
                 );
-                let parsed = pobr_core::parse::mod_parser::ParseCtx::with_engine(
+                let parsed = pobr_rules::parse::mod_parser::ParseCtx::with_engine(
                     data.parser_rules.as_deref().unwrap(),
                 )
                 .parse(&line)
@@ -200,7 +202,7 @@ fn body_armour_granted_crit_reduction_requires_normal_chest() {
                     parsed.special_meta.unwrap().entry_id,
                     "body_armour_grants_reduced_crit_damage_bonus_100"
                 );
-                let imported = pobr_core::parse_pob_xml_item(&format!(
+                let imported = pobr_rules::parse_pob_xml_item(&format!(
                     "Rarity: RARE\nRule Acceptance Ring\nSapphire Ring\nImplicits: 0\n{line}"
                 ))
                 .unwrap();
@@ -275,7 +277,7 @@ fn extracted_ring_effects_preserve_left_and_right_slot_scaling() {
 
 #[test]
 fn ring_bonus_effect_scales_nested_enemy_payloads_and_reflections() {
-    use pobr_core::ModValue;
+    use pobr_calc::ModValue;
     use pobr_data::passive_tree::{NodeId, PassiveTreeSpec};
 
     let data = data();
@@ -798,8 +800,8 @@ fn totem_child_damage_does_not_leech_resources_to_the_player() {
 
     // Check the other proxy type markers at the shared consumer boundary.
     // Merely being eligible for traps/mines is still an ordinary self attack.
-    let mut mods = pobr_core::ModDb::new();
-    mods.add_mod(pobr_core::Modifier::number(
+    let mut mods = pobr_calc::ModDb::new();
+    mods.add_mod(pobr_calc::Modifier::number(
         "PhysicalDamageLifeLeech",
         pobr_data::modifier::ModType::Base,
         10.0,
@@ -812,19 +814,19 @@ fn totem_child_damage_does_not_leech_resources_to_the_player() {
         ("Trappable", true),
         ("Mineable", true),
     ] {
-        let cfg = pobr_core::CalcConfig::attack().with_skill_types(
+        let cfg = pobr_calc::CalcConfig::attack().with_skill_types(
             pobr_data::skill::SkillTypes::ATTACK
                 | crate::test_data()
                     .skill_type_table
                     .from_name(skill_type)
                     .unwrap(),
         );
-        let result = pobr_core::calc::calc_leech_from_db(
+        let result = pobr_calc::calc::calc_leech_from_db(
             &mods,
             &cfg,
             1000.0,
             100.0,
-            pobr_core::calc::LeechResource::Life,
+            pobr_calc::calc::LeechResource::Life,
         );
         assert_eq!(
             result.display_rate_per_second > 0.0,
@@ -862,7 +864,7 @@ fn real_equipment_unknown_affix_remains_visible() {
     );
     let partial = "+100 to maximum Life with an unrecognized suffix";
     let parsed =
-        pobr_core::parse::mod_parser::ParseCtx::with_engine(data.parser_rules.as_deref().unwrap())
+        pobr_rules::parse::mod_parser::ParseCtx::with_engine(data.parser_rules.as_deref().unwrap())
             .parse(partial)
             .unwrap();
     assert!(
@@ -887,7 +889,7 @@ fn real_equipment_unknown_affix_remains_visible() {
 #[test]
 fn clipboard_metadata_and_locally_consumed_defences_are_not_unsupported() {
     let data = data();
-    let helmet = pobr_core::parse_pob_xml_item(
+    let helmet = pobr_rules::parse_pob_xml_item(
         "Rarity: RARE\nSynthetic Circlet\nCirclet\n--------\nEnergy Shield: 200\n--------\nRequirements:\nLevel: 72\nInt: 50\n--------\nItem Level: 85\n--------\n100% increased Energy Shield\n+100 to maximum Life",
     )
     .unwrap();
@@ -958,7 +960,7 @@ fn time_lost_jewels_use_selected_geometry_radius_upgrades_and_combined_effects()
         run(
             &base
                 .clone()
-                .with_jewels(vec![pobr_core::parse_pob_xml_item(&text).unwrap()])
+                .with_jewels(vec![pobr_rules::parse_pob_xml_item(&text).unwrap()])
                 .with_radius_jewels(vec![jewel]),
             &data,
         )
@@ -1039,7 +1041,7 @@ fn the_adorned_scales_what_a_radius_jewel_grants() {
         let mut build = base.clone().with_jewels(vec![adorned.clone()]);
         build
             .jewels
-            .push((socket, pobr_core::parse_pob_xml_item(&text).unwrap()));
+            .push((socket, pobr_rules::parse_pob_xml_item(&text).unwrap()));
         let result = run(&build.with_radius_jewels(vec![radius]), &data);
         assert!(
             result.unsupported_modifier_texts().is_empty(),
@@ -1093,7 +1095,7 @@ fn time_lost_scaling_preserves_fractional_recovery_and_both_damage_endpoints() {
     });
     let text = "Rarity: RARE\nReference\nTime-Lost Sapphire\nRadius: Small\nImplicits: 0\n50% increased Effect of Notable Passive Skills in Radius\nNotable Passive Skills in Radius also grant Regenerate 0.07% of maximum Life per second\nNotable Passive Skills in Radius also grant Adds 2 to 5 Cold Damage to Spells";
     let equipped = base
-        .with_jewels(vec![pobr_core::parse_pob_xml_item(text).unwrap()])
+        .with_jewels(vec![pobr_rules::parse_pob_xml_item(text).unwrap()])
         .with_radius_jewels(vec![
             pobr_build::radius_jewel_from_text(900020, text).unwrap(),
         ]);
@@ -1154,7 +1156,7 @@ fn overlapping_time_lost_jewels_share_the_last_local_effect_per_node() {
         / 100.0;
     let jewels: Vec<_> = [(900031, 25, 3), (900032, 50, 5)].into_iter().map(|(socket, effect, value)| {
         let text = format!("Rarity: RARE\nReference\nTime-Lost Ruby\nRadius: Small\nImplicits: 0\n{effect}% increased Effect of Small Passive Skills in Radius\nSmall Passive Skills in Radius also grant +{value} to maximum Life");
-        (pobr_core::parse_pob_xml_item(&text).unwrap(), pobr_build::radius_jewel_from_text(socket, &text).unwrap())
+        (pobr_rules::parse_pob_xml_item(&text).unwrap(), pobr_build::radius_jewel_from_text(socket, &text).unwrap())
     }).collect();
     for (order, expected) in [([0, 1], 14.0), ([1, 0], 10.0)] {
         let equipped = base
@@ -1453,7 +1455,7 @@ fn virtuous_barrier_counts_purity_of_fires_attribute_requirement() {
 
 #[test]
 fn spell_echo_area_uses_the_selected_repeat_view() {
-    use pobr_core::rules::config_interpreter::ConfigInputValue;
+    use pobr_rules::rules::config_interpreter::ConfigInputValue;
 
     let data = data();
     let mut base = build("FrostBombPlayer");
@@ -1730,8 +1732,8 @@ fn static_defences_strong_chin_uses_local_helmet_defences() {
 
 #[test]
 fn static_defences_projectile_bulwark_uses_incoming_attack_category() {
-    use pobr_core::rules::config_interpreter::ConfigInputValue;
     use pobr_data::passive_tree::{NodeId, PassiveTreeSpec};
+    use pobr_rules::rules::config_interpreter::ConfigInputValue;
     let data = data();
     let mut without = data.clone();
     without
@@ -1830,7 +1832,7 @@ fn static_defences_projectile_bulwark_uses_incoming_attack_category() {
                         }
                         _ => unreachable!(),
                     };
-                    close(pobr_core::display_value(with.output(), stat), expected);
+                    close(pobr_build::display_value(with.output(), stat), expected);
                 }
             } else {
                 close(

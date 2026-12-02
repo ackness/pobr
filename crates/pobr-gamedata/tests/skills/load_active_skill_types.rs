@@ -77,22 +77,22 @@ fn missing_companion_is_a_ruleset_load_diagnostic() {
     for row in rows {
         assert!(!table.intersects(&table.from_index(row.index), SkillTypes::COMPANION));
     }
-    let cfg = pobr_core::CalcConfig::attack()
+    let cfg = pobr_calc::CalcConfig::attack()
         .with_skill_type_table(table.clone())
         .with_skill_types(SkillTypes::ATTACK | SkillTypes::COMPANION);
     let mixed = SkillTypes::ATTACK | SkillTypes::COMPANION;
     for (tag, expected) in [
-        (pobr_core::ModTag::SkillTypes(SkillTypes::NONE), true),
-        (pobr_core::ModTag::SkillTypes(SkillTypes::COMPANION), false),
+        (pobr_calc::ModTag::SkillTypes(SkillTypes::NONE), true),
+        (pobr_calc::ModTag::SkillTypes(SkillTypes::COMPANION), false),
         (
-            pobr_core::ModTag::SkillTypesNeg(SkillTypes::COMPANION),
+            pobr_calc::ModTag::SkillTypesNeg(SkillTypes::COMPANION),
             true,
         ),
-        (pobr_core::ModTag::SkillTypes(mixed.clone()), true),
-        (pobr_core::ModTag::SkillTypesNeg(mixed), false),
+        (pobr_calc::ModTag::SkillTypes(mixed.clone()), true),
+        (pobr_calc::ModTag::SkillTypesNeg(mixed), false),
     ] {
         let modifier =
-            pobr_core::Modifier::number("Damage", pobr_data::modifier::ModType::Inc, 10.0)
+            pobr_calc::Modifier::number("Damage", pobr_data::modifier::ModType::Inc, 10.0)
                 .with_tag(tag);
         assert_eq!(modifier.matches(&cfg), expected, "{modifier:?}");
     }

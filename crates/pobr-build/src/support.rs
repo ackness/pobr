@@ -3,12 +3,12 @@
 use std::collections::HashSet;
 
 use crate::{BuildData, SocketGroup};
-use pobr_core::skill_env::{CompatibleSupport, GroupSupportJudgement, SupportCandidate};
+use pobr_rules::skill_env::{CompatibleSupport, GroupSupportJudgement, SupportCandidate};
 
 /// Runs **support-applicability judgement + the addSkillTypes fixed point** on a socket
 /// group (matching PoB2 `Modules/CalcActiveSkill.lua:179-210`, contract C2).
 ///
-/// This is the orchestrator's thin wrapper around [`pobr_core::skill_env::judge_group_supports`]:
+/// This is the orchestrator's thin wrapper around [`pobr_rules::skill_env::judge_group_supports`]:
 /// it assembles the candidate list from `SocketGroup`/`BuildData` and delegates the
 /// four-stage judgement + fixed-point convergence to the engine-semantics layer.
 ///
@@ -61,7 +61,7 @@ pub fn judge_group_supports(
         })
         .collect();
 
-    pobr_core::skill_env::judge_group_supports(
+    pobr_rules::skill_env::judge_group_supports(
         &active_skill_types,
         cannot_be_supported,
         from_gem,

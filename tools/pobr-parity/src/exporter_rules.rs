@@ -18,14 +18,14 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use pobr_build::BuildData;
-use pobr_core::calc::CalculationSession;
-use pobr_core::parse::mod_parser::{CompiledParserRules, ParseStatus, parse_mod_engine};
-use pobr_core::rules::stat_map_engine::StatMapCatalog;
-use pobr_core::{ModDb, ModValue, Modifier};
+use pobr_calc::{ModDb, ModValue, Modifier};
 use pobr_data::catalog::parser_rules::{ModParserRulesDoc, SpecialTemplateDef};
 use pobr_data::catalog::stat_map::{SkillStatMapDef, StatMapEntry, StatMapMod};
 use pobr_data::catalog::weapon_types::WeaponTypeTable;
 use pobr_gamedata::{GameData, LoadError};
+use pobr_rules::parse::mod_parser::{CompiledParserRules, ParseStatus, parse_mod_engine};
+use pobr_rules::rules::stat_map_engine::StatMapCatalog;
+use pobr_rules::session::CalculationSession;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -80,17 +80,17 @@ pub const ABSENT_COMBO_STATS: &[(&str, &str, &str)] = &[
     (
         "combo_generation:skill_maximum_number_of_combo_stacks",
         "skill_maximum_number_of_combo_stacks",
-        pobr_core::calc::combo::MAXIMUM,
+        pobr_calc::calc::combo::MAXIMUM,
     ),
     (
         "combo_generation:support_combo_finisher_required_number_of_combo_stacks",
         "support_combo_finisher_required_number_of_combo_stacks",
-        pobr_core::calc::combo::FINISHER_REQUIRED,
+        pobr_calc::calc::combo::FINISHER_REQUIRED,
     ),
     (
         "combo_generation:active_skill_required_number_of_combo_stacks",
         "active_skill_required_number_of_combo_stacks",
-        pobr_core::calc::combo::REQUIRED,
+        pobr_calc::calc::combo::REQUIRED,
     ),
 ];
 
@@ -510,7 +510,7 @@ impl ParityData {
             && outcome
                 .mods
                 .iter()
-                .any(|m| m.name.as_str() == pobr_core::calc::energy::DODGE_ROLL_DISTANCE)
+                .any(|m| m.name.as_str() == pobr_calc::calc::energy::DODGE_ROLL_DISTANCE)
         {
             Some(ExporterRule {
                 id: DODGE_ROLL_DISTANCE_RULE_ID.to_string(),

@@ -14,7 +14,7 @@ pub(crate) use pobr_item::local::parse_adds_with_suffix;
 
 /// An attack skill's weapon base contribution: physical hit damage (quality already
 /// applied) + attack rate + crit chance. Re-exported from `pobr-core::skill_env`.
-pub(crate) use pobr_core::skill_env::WeaponContribution;
+pub(crate) use pobr_rules::skill_env::WeaponContribution;
 
 /// Resolves the main weapon's (Weapon1) base contribution to an **attack skill**,
 /// mirroring PoB2's `CalcSetup.lua` weaponData assembly. Returns `None` for a spell
@@ -34,7 +34,7 @@ pub(crate) fn weapon_contribution(
     main_skill_id: &str,
     skill: &ResolvedSkillLevel,
 ) -> Option<WeaponContribution> {
-    pobr_core::skill_env::weapon_contribution(
+    pobr_rules::skill_env::weapon_contribution(
         build,
         data,
         &build.character.class_name,
@@ -63,7 +63,7 @@ pub(crate) fn dual_wield_off_hand_contribution(
     data: &BuildData,
     main_effect: Option<&pobr_data::catalog::GrantedEffectDef>,
 ) -> Option<WeaponContribution> {
-    pobr_core::skill_env::dual_wield_off_hand_contribution_with_giants_blood(
+    pobr_rules::skill_env::dual_wield_off_hand_contribution_with_giants_blood(
         build,
         data,
         main_effect,

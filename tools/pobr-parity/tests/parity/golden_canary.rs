@@ -18,7 +18,7 @@
 //! large to fold into the canary).
 
 use pobr_build::{BuildData, calculate_with_data, parse_build_from_code};
-use pobr_core::calc::OutputTable;
+use pobr_calc::calc::OutputTable;
 use std::path::{Path, PathBuf};
 
 fn builds_dir() -> PathBuf {

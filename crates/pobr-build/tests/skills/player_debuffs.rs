@@ -1,5 +1,6 @@
+use pobr_build::SessionDetailExt;
 use pobr_build::{BuildData, DataOrchestratorOptions, calculate_with_data, parse_build};
-use pobr_core::calc::OutputTable;
+use pobr_calc::calc::OutputTable;
 
 fn calculate(data: &BuildData, inputs: &str, extra: &[&str]) -> OutputTable {
     let xml = format!(
@@ -75,14 +76,14 @@ fn self_duration_support_buffs_reach_the_display_views() {
         "SelfFreezeDuration",
         "SelfShockDuration",
     ] {
-        assert_eq!(pobr_core::display_value(&out, id), 40.0, "{id}");
+        assert_eq!(pobr_build::display_value(&out, id), 40.0, "{id}");
     }
     for id in [
         "SelfBleedDuration",
         "SelfPoisonDuration",
         "SelfChillDuration",
     ] {
-        assert_eq!(pobr_core::display_value(&out, id), 80.0, "{id}");
+        assert_eq!(pobr_build::display_value(&out, id), 80.0, "{id}");
     }
 }
 
@@ -91,7 +92,7 @@ fn freeze_poison_and_blind_self_views_read_their_game_stats() {
     let data = crate::test_data();
     let plain = calculate(&data, "", &[]);
     for id in ["SelfFreezeEffect", "SelfPoisonEffect", "SelfBlindDuration"] {
-        assert_eq!(pobr_core::display_value(&plain, id), 100.0, "{id}");
+        assert_eq!(pobr_build::display_value(&plain, id), 100.0, "{id}");
     }
     // non_damaging_ailment_effect_+%_on_self: 100 - 35 = 65% Freeze effect.
     // unaffected_by_damaging_ailments: Poison magnitude on you is 0.
@@ -105,9 +106,9 @@ fn freeze_poison_and_blind_self_views_read_their_game_stats() {
             "Debuffs on you expire 10% faster",
         ],
     );
-    assert_eq!(pobr_core::display_value(&out, "SelfFreezeEffect"), 65.0);
-    assert_eq!(pobr_core::display_value(&out, "SelfPoisonEffect"), 0.0);
-    assert!((pobr_core::display_value(&out, "SelfBlindDuration") - 100.0 / 1.1).abs() < 1e-9);
+    assert_eq!(pobr_build::display_value(&out, "SelfFreezeEffect"), 65.0);
+    assert_eq!(pobr_build::display_value(&out, "SelfPoisonEffect"), 0.0);
+    assert!((pobr_build::display_value(&out, "SelfBlindDuration") - 100.0 / 1.1).abs() < 1e-9);
 }
 
 #[test]
@@ -137,14 +138,14 @@ fn inflicted_shock_and_chill_durations_reconstruct_from_their_detail() {
         let plain = diagnose(&build, &data, &options).unwrap();
         // Game keyword: Shock and Chill last 8 seconds on non-players.
         assert_eq!(
-            pobr_core::display_value(plain.session.output(), stat),
+            pobr_build::display_value(plain.session.output(), stat),
             8.0,
             "{stat}"
         );
         options.extra_modifier_texts = vec![line.into()];
         let result = diagnose(&build, &data, &options).unwrap();
         assert!(result.session.unsupported_modifier_texts().is_empty());
-        let value = pobr_core::display_value(result.session.output(), stat);
+        let value = pobr_build::display_value(result.session.output(), stat);
         // 8 * (1 + 20 / 100) = 9.6, before any enemy debuff expiration.
         let detail = result.session.derived_detail(stat).unwrap();
         let input = |id| detail.inputs.iter().find(|(name, _)| name == id).unwrap().1;

@@ -315,13 +315,14 @@ def candidates(data, text):
     """Keyword suggestions, with locations, rather than claims of rule support."""
     wanted = words(text)
     names, rules = {}, []
-    for path in sorted((REPO / "crates/pobr-core/src").rglob("*.rs")):
-        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-            for name in re.findall(r'"([A-Z][A-Za-z0-9_:]+)"', line):
-                overlap = wanted & words(name)
-                if overlap:
-                    entry = names.setdefault(name, {"name": name, "score": len(overlap), "locations": []})
-                    entry["locations"].append(f"{path.relative_to(REPO)}:{number}")
+    for src_dir in ("crates/pobr-calc/src", "crates/pobr-rules/src"):
+        for path in sorted((REPO / src_dir).rglob("*.rs")):
+            for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                for name in re.findall(r'"([A-Z][A-Za-z0-9_:]+)"', line):
+                    overlap = wanted & words(name)
+                    if overlap:
+                        entry = names.setdefault(name, {"name": name, "score": len(overlap), "locations": []})
+                        entry["locations"].append(f"{path.relative_to(REPO)}:{number}")
     for path, section, rule in rule_records(data):
         pattern = rule.get("pattern") or rule.get("literal") or ""
         overlap = wanted & words(pattern)

@@ -23,8 +23,8 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::process::Command;
 
-use pobr_core::parse::mod_parser::{parse_mod_engine, test_compiled_rules};
 use pobr_data::catalog::parser_rules::{SpecialModsDef, SpecialTemplateDef};
+use pobr_rules::parse::mod_parser::{parse_mod_engine, test_compiled_rules};
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")

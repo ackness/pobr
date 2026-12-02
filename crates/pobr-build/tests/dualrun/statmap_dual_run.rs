@@ -40,15 +40,15 @@ use pobr_build::{
     BuildData, DataOrchestratorOptions, StatMapMode, calculate_with_data,
     calculate_with_data_report, parse_build_from_code,
 };
-use pobr_core::calc::{MinimalInput, OutputTable};
-use pobr_core::model::modifier::{ModTag, Modifier};
-use pobr_core::rules::stat_map_engine::{
-    self, MappedItem, MappedOutcome, StatMapCatalog, translate_mod_name, translate_tag,
-};
+use pobr_calc::calc::{MinimalInput, OutputTable};
+use pobr_calc::model::modifier::{ModTag, Modifier};
 use pobr_data::catalog::stat_map::StatMapValue;
 use pobr_data::modifier::ModType;
 use pobr_data::monster::EnemyTier;
 use pobr_gamedata::{GameData, repo_data_root};
+use pobr_rules::rules::stat_map_engine::{
+    self, MappedItem, MappedOutcome, StatMapCatalog, translate_mod_name, translate_tag,
+};
 
 /// Report output directory (`target/statmap-diff/`).
 fn report_dir() -> PathBuf {

@@ -1,7 +1,7 @@
 //! buffs — herald/aura/buff specs + spirit reservation (pure migration, no logic change).
 
-use pobr_core::Modifier;
-use pobr_core::calc::BuffSpec;
+use pobr_calc::Modifier;
+use pobr_calc::calc::BuffSpec;
 
 use super::super::context::CalculationContext;
 use super::super::selection_memo::SelectionScope;
@@ -18,7 +18,7 @@ use crate::build_data::BuildData;
 /// `buff.name:gsub(" ","")` condition naming ("Herald of Plague" →
 /// `AffectedByHeraldofPlague`, matching the shape of oracle condVars).
 pub(crate) fn herald_skill_names(build: &Build, data: &BuildData) -> Vec<String> {
-    pobr_core::skill_env::herald_skill_names(build, data)
+    pobr_rules::skill_env::herald_skill_names(build, data)
 }
 
 /// Builds every **enabled aura / curse skill** into a [`BuffSpec`] (per the contract),
@@ -71,12 +71,12 @@ pub(in crate::calc_orchestrator) fn buff_skill_specs(
         .and_then(|item| data.base_item(&item.base.to_string()))
         .map(|base| base.item_class.as_str());
     let mut specs =
-        pobr_core::skill_env::buff_skill_specs(&mut ctx, build, data, bonuses, use_alt_quality);
+        pobr_rules::skill_env::buff_skill_specs(&mut ctx, build, data, bonuses, use_alt_quality);
     // A weapon-restricted debuff skill (e.g. Oil Grenade requiring a Crossbow,
     // Oil Barrage requiring a Talisman) cannot apply its debuff when the active
     // weapon set does not hold a compatible weapon.
     specs.retain(|spec| {
-        if spec.kind != pobr_core::calc::BuffKind::Debuff {
+        if spec.kind != pobr_calc::calc::BuffKind::Debuff {
             return true;
         }
         let Some(effect) = data.granted_effects.get(&spec.skill_id) else {
@@ -124,7 +124,7 @@ pub(crate) fn support_buff_specs(
         .and_then(|item| data.base_item(&item.base.to_string()))
         .map(|base| base.item_class.as_str());
     let mut ctx = context.stat_map_ctx();
-    pobr_core::skill_env::support_buff_specs_filtered(
+    pobr_rules::skill_env::support_buff_specs_filtered(
         &mut ctx,
         build,
         data,
@@ -155,13 +155,13 @@ pub(crate) fn support_buff_specs(
 /// double injection.
 #[cfg(all(feature = "test-real-data", not(test)))]
 pub(crate) fn self_buff_offensive_modifiers(build: &Build, data: &BuildData) -> Vec<Modifier> {
-    pobr_core::skill_env::self_buff_offensive_modifiers(build, data)
+    pobr_rules::skill_env::self_buff_offensive_modifiers(build, data)
 }
 
 /// Aggregates the Spirit reservation of every **enabled persistent-reservation effect**
 /// into a `SkillSpiritReservationBase` BASE modifier (one per effect, SkillGem
 /// attributed), summed by perform's `fill_skill_mechanics` into
-/// [`pobr_core::OutputTable`]'s `spirit_reserved`. Overload is only **reported, not
+/// [`pobr_calc::OutputTable`]'s `spirit_reserved`. Overload is only **reported, not
 /// blocked**: the requested total is not capped at the Spirit pool. PoB2 caps
 /// its displayed `SpiritReserved`, while retaining the uncapped skill rows
 /// and a negative `SpiritUnreserved`.
@@ -189,8 +189,8 @@ pub(crate) fn self_buff_offensive_modifiers(build: &Build, data: &BuildData) -> 
 /// T3.6 compatible-list merge lands).
 pub(in crate::calc_orchestrator) fn spirit_reservation_modifiers(
     scope: SelectionScope<'_>,
-    db: &pobr_core::ModDb,
-    character: &pobr_core::CalcConfig,
+    db: &pobr_calc::ModDb,
+    character: &pobr_calc::CalcConfig,
 ) -> Vec<Modifier> {
     // GemlingQuality (the Gemling ascendancy's "Gem Quality grants Socketed Skills an
     // additional effect"): when active, a gem's altQualityStats quality stats apply
@@ -200,7 +200,7 @@ pub(in crate::calc_orchestrator) fn spirit_reservation_modifiers(
     let (build, data) = (scope.build, scope.data);
     let use_alt_quality = super::resolve::gemling_quality_flag(build, data);
     let bonuses = scope.gem_property_bonuses();
-    pobr_core::skill_env::spirit_reservation_modifiers(
+    pobr_rules::skill_env::spirit_reservation_modifiers(
         build,
         data,
         db,
@@ -211,7 +211,7 @@ pub(in crate::calc_orchestrator) fn spirit_reservation_modifiers(
 }
 
 /// (Pre-existing #9) Builds every **enabled warcry active skill** into a
-/// [`pobr_core::calc::WarcrySpec`], injected via `session.add_warcry_skill` and
+/// [`pobr_calc::calc::WarcrySpec`], injected via `session.add_warcry_skill` and
 /// consumed by pobr-core's `calc::warcry` (before perform's hand pass), scaled by
 /// uptime (matching vendor CalcOffence.lua:3203-3256 + CalcPerform.lua:2116-2142; see
 /// warcry.rs's module doc for the mechanic breakdown and oracle-pinned values).
@@ -237,11 +237,11 @@ pub(in crate::calc_orchestrator) fn spirit_reservation_modifiers(
 pub(in crate::calc_orchestrator) fn warcry_skill_specs(
     context: &mut CalculationContext,
     scope: SelectionScope<'_>,
-) -> Vec<pobr_core::calc::WarcrySpec> {
+) -> Vec<pobr_calc::calc::WarcrySpec> {
     let (build, data) = (scope.build, scope.data);
     let bonuses = scope.gem_property_bonuses();
     let mut ctx = context.stat_map_ctx();
-    pobr_core::skill_env::warcry_skill_specs(
+    pobr_rules::skill_env::warcry_skill_specs(
         &mut ctx,
         build,
         data,

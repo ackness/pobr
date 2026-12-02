@@ -19,15 +19,15 @@
 //! See each assertion's comment for the vendor cross-reference line number
 //! (`vendor/PathOfBuilding-PoE2/src/Modules/CalcSetup.lua`).
 
-use pobr_core::CharacterBase;
-use pobr_core::calc::survivability::{DEFAULT_CHARGE_DURATION_SECONDS, DEFAULT_MAX_CHARGES};
-use pobr_core::ingest::campaign::CampaignProgress;
-use pobr_core::model::modifier::ModValue;
+use pobr_calc::CharacterBase;
+use pobr_calc::calc::survivability::{DEFAULT_CHARGE_DURATION_SECONDS, DEFAULT_MAX_CHARGES};
+use pobr_calc::model::modifier::ModValue;
 use pobr_data::catalog::base_player_mods::{BasePlayerModDef, BasePlayerModTag};
 use pobr_data::catalog::character_constants::CharacterConstantsDef;
 use pobr_data::constants::PLAYER_BASE_CRIT_DAMAGE_BONUS;
 use pobr_data::modifier::ModType;
 use pobr_gamedata::{GameData, repo_data_root};
+use pobr_rules::ingest::campaign::CampaignProgress;
 
 fn version() -> String {
     pobr_gamedata::data_version()
@@ -117,7 +117,7 @@ fn charge_baselines_match_survivability_constants() {
 /// :649 (same for `EnemyMarkLimit`).
 #[test]
 fn curse_and_mark_limit_baselines_match_buff_pass_constants() {
-    use pobr_core::calc::buff_pass::{DEFAULT_ENEMY_CURSE_LIMIT, DEFAULT_ENEMY_MARK_LIMIT};
+    use pobr_calc::calc::buff_pass::{DEFAULT_ENEMY_CURSE_LIMIT, DEFAULT_ENEMY_MARK_LIMIT};
 
     let mods = load();
     let curse = entry(&mods, "enemy_curse_limit");

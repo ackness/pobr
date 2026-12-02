@@ -34,7 +34,7 @@ pub struct DisplayCatalogEntry<'a> {
 
 /// Static display metadata; no game data initialization is needed.
 pub fn display_catalog_json() -> Result<String, ApiError> {
-    let entries: Vec<_> = pobr_core::display_catalog::display_catalog_ref()
+    let entries: Vec<_> = crate::display::catalog::display_catalog_ref()
         .iter()
         .map(|definition| DisplayCatalogEntry {
             id: &definition.id,
@@ -134,7 +134,7 @@ where
     let tiers = if let Some((index, tags, domain, draft)) = tier_ctx {
         let allowed_sources =
             get_special_affix_ids(&draft.header.base_name).map_err(ApiError::from)?;
-        let selection = pobr_core::ingest::item_text::ItemSelection::new(text);
+        let selection = pobr_rules::ingest::item_text::ItemSelection::new(text);
         let source_lines: Vec<_> = text.lines().collect();
         let catalyst = display_catalyst(&draft.catalyst, get_catalyst_display_data);
         inferred_tag = catalyst
@@ -537,7 +537,7 @@ pub fn gem_catalog_entries(
             .unwrap_or_else(|| gem.additional_granted_effect_ids.clone());
         additional_skill_ids.sort();
         additional_skill_ids.dedup();
-        let active_effect_ids: Vec<String> = pobr_core::skill_env::group_active_effects(
+        let active_effect_ids: Vec<String> = pobr_rules::skill_env::group_active_effects(
             std::iter::once((skill_id, 1, 0, None)),
             data,
         )
@@ -772,7 +772,7 @@ mod tests {
             .map(|entry| entry["id"].as_str().unwrap())
             .collect();
         assert_eq!(ids.len(), entries.len(), "duplicate display stat id");
-        let catalog = pobr_core::display_catalog::display_catalog_ref();
+        let catalog = crate::display::catalog::display_catalog_ref();
         assert_eq!(entries.len(), catalog.len());
         for (entry, definition) in entries.iter().zip(catalog) {
             assert_eq!(

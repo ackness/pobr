@@ -1,7 +1,8 @@
 [workspace]
 members = [
     "crates/pobr-data",
-    "crates/pobr-core",
+    "crates/pobr-calc",
+    "crates/pobr-rules",
     "crates/pobr-gamedata",
     "crates/pobr-i18n",
     "crates/pobr-tree",
@@ -23,7 +24,8 @@ edition = "2024"
 
 [workspace.dependencies]
 pobr-data = { path = "crates/pobr-data" }
-pobr-core = { path = "crates/pobr-core" }
+pobr-calc = { path = "crates/pobr-calc" }
+pobr-rules = { path = "crates/pobr-rules" }
 pobr-gamedata = { path = "crates/pobr-gamedata" }
 pobr-i18n = { path = "crates/pobr-i18n" }
 pobr-tree = { path = "crates/pobr-tree" }

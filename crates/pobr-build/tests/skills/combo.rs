@@ -2,13 +2,14 @@
 use pobr_build::{
     Build, BuildData, DataOrchestratorOptions, calculate_with_data_session, diagnose, parse_build,
 };
-use pobr_core::rules::config_interpreter::ConfigInputValue;
-use pobr_core::{
+use pobr_build::{SessionDetailExt, display_catalog};
+use pobr_calc::{
     CalcConfig, Modifier,
-    calc::{CalculationSession, MinimalInput, combo},
-    display_catalog,
+    calc::{MinimalInput, combo},
 };
 use pobr_data::prelude::ModType;
+use pobr_rules::rules::config_interpreter::ConfigInputValue;
+use pobr_rules::session::{CalculationSession, CompletedCalculationSession};
 
 use crate::test_data as data;
 
@@ -29,11 +30,7 @@ Implicits: 0
 <Config>{config}</Config></PathOfBuilding2>"#)).unwrap()
 }
 
-fn calculate(
-    data: &BuildData,
-    build: &Build,
-    lines: &[&str],
-) -> pobr_core::calc::CompletedCalculationSession {
+fn calculate(data: &BuildData, build: &Build, lines: &[&str]) -> CompletedCalculationSession {
     calculate_with_data_session(
         build,
         data,
@@ -90,7 +87,7 @@ fn combo_global_gain_is_additive_once_per_eligible_event_and_has_no_dps_effect()
                 .into_iter()
                 .any(|def| def.id.as_str() == *id)
         );
-        assert!(pobr_core::calc::session::detail::DERIVED_STATS.contains(id));
+        assert!(pobr_build::display::detail::DERIVED_STATS.contains(id));
         assert!(with.derived_detail(id).is_some());
         assert_eq!(
             pobr_build::breakdown::detail::detail_kind(id),

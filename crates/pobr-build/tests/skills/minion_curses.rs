@@ -1,7 +1,7 @@
 //! Monster curses use their own stats and caster, sharing target curse slots.
 
 use pobr_build::{BuildData, DataOrchestratorOptions, calculate_with_data, parse_build};
-use pobr_core::calc::OutputTable;
+use pobr_calc::calc::OutputTable;
 
 const SHAMAN: &str = "Metadata/Monsters/SerpentClanMonster/SerpentClanCaster";
 const RIBRATTLE: &str = "Metadata/Monsters/PitifulFabrications/Canopy/PitifulFabrication02";

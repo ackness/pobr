@@ -13,17 +13,17 @@ use super::*;
 use super::{calculate_with_data, calculate_with_data_report, calculate_with_data_session};
 use crate::build::{Build, CharacterIdentity, SocketGroup};
 use crate::build_data::{BuildData, ResolvedSkillLevel};
-use pobr_core::Modifier;
-use pobr_core::calc::BuffKind;
-use pobr_core::calc::CalculationSession;
-use pobr_core::calc::MinimalInput;
-use pobr_core::rules::stat_map_engine::StatMapCatalog;
+use pobr_calc::Modifier;
+use pobr_calc::calc::BuffKind;
+use pobr_calc::calc::MinimalInput;
 use pobr_data::item::{EquipmentSlot, Item, ItemBaseId, ItemRarity, RolledDefence};
 use pobr_data::modifier::ModType;
 use pobr_data::monster::EnemyTier;
 use pobr_data::passive_tree::{NodeId, PassiveTreeSpec};
 use pobr_data::source::SourceKind;
 use pobr_gamedata::{GameData, repo_data_root};
+use pobr_rules::rules::stat_map_engine::StatMapCatalog;
+use pobr_rules::session::CalculationSession;
 
 fn life_item(amount: &str) -> Item {
     Item {
@@ -451,7 +451,7 @@ pub fn support_granted_effect_takes_the_level_of_the_supported_skill() {
         .add_socket_group(group)
         .with_main_socket_group(1);
     let at = |level| {
-        pobr_core::skill_env::resolve_skill_level(&data, "ChaosFrogExplosionPlayer", level, None)
+        pobr_rules::skill_env::resolve_skill_level(&data, "ChaosFrogExplosionPlayer", level, None)
             .expect("level row")
     };
     assert_ne!(at(1), at(17), "the effect scales with level");
@@ -673,7 +673,7 @@ pub fn aura_gem_injects_defensive_buff() {
 }
 
 pub fn all_elemental_aura_modifiers_retain_expansion_scope() {
-    use pobr_core::model::modifier::ModExpansion;
+    use pobr_calc::model::modifier::ModExpansion;
 
     let mut data = repo_data();
     // Current game auras grant individual resistances. Exercise the existing
@@ -859,7 +859,7 @@ pub fn buff_skill_specs_apply_alt_quality_stats() {
     let convert = |use_alt_quality: bool| -> f64 {
         let mut context = test_context(&data);
         let mut ctx = context.stat_map_ctx();
-        pobr_core::skill_env::buff_skill_specs(&mut ctx, &build, &data, bonuses, use_alt_quality)
+        pobr_rules::skill_env::buff_skill_specs(&mut ctx, &build, &data, bonuses, use_alt_quality)
             .iter()
             .flat_map(|spec| &spec.mods)
             .filter(|m| m.name.as_str() == "PhysicalDamageConvertToRandom")
@@ -906,7 +906,7 @@ pub fn buff_skill_specs_maps_banner_accuracy_from_statmap() {
     assert_eq!(acc.value.as_number(), Some(expected));
     assert!(
         acc.tags
-            .contains(&pobr_core::ModTag::condition("BannerPlanted", false)),
+            .contains(&pobr_calc::ModTag::condition("BannerPlanted", false)),
         "Condition:BannerPlanted is preserved as a literal translation, got {:?}",
         acc.tags
     );
@@ -1483,7 +1483,7 @@ fn trigger_boundary_build(source_skill: &str) -> Build {
 /// What the calculation holds of the one skill that fills the meta gem: its
 /// uses per second, chance to hit and chance to hit critically.
 fn trigger_source_values(session: &CalculationSession) -> [f64; 3] {
-    use pobr_core::calc::energy;
+    use pobr_calc::calc::energy;
     let sources = session.mods_named(energy::ENERGY_SOURCE);
     let [source] = sources.as_slice() else {
         panic!("one Energy source, got {}", sources.len());
@@ -1495,7 +1495,7 @@ fn trigger_source_values(session: &CalculationSession) -> [f64; 3] {
         origin.source_id.id,
         format!("trigger.{}", energy::ENERGY_SOURCE)
     );
-    let pobr_core::ModValue::NestedMods(stats) = &source.value else {
+    let pobr_calc::ModValue::NestedMods(stats) = &source.value else {
         panic!("an Energy source lists its skill's numbers");
     };
     [
@@ -1882,7 +1882,7 @@ pub fn trigger_subcalc_recursion_guards() {
 
 pub mod imported_condition_edits {
     use super::*;
-    use pobr_core::rules::config_interpreter::ConfigInputValue;
+    use pobr_rules::rules::config_interpreter::ConfigInputValue;
 
     const CASES: &[(&str, &str)] = &[
         ("usePowerCharges", "Fireball"),
@@ -1919,7 +1919,7 @@ pub mod imported_condition_edits {
         .expect("parse synthetic condition build")
     }
 
-    fn output(build: &Build, data: &BuildData) -> pobr_core::calc::OutputTable {
+    fn output(build: &Build, data: &BuildData) -> pobr_calc::calc::OutputTable {
         calculate_with_data_session(
             build,
             data,

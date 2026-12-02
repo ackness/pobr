@@ -1,6 +1,6 @@
 //! conditions — skill_types→flags/conditions conversion, damage keyword derivation, weapon type conditions.
 
-use pobr_core::CalcConfig;
+use pobr_calc::CalcConfig;
 use pobr_data::item::EquipmentSlot;
 use pobr_data::modifier::ModFlags;
 
@@ -156,7 +156,7 @@ pub(crate) fn weapon_type_conditions(build: &Build, data: &BuildData) -> Vec<Str
     // shields, quivers, and unmapped bases aren't second weapon sources.
     // Giant's Blood is settled after source injection, including keystones
     // granted by an item. Category/grip conditions above retain base identity.
-    if pobr_core::skill_env::can_dual_wield(build, data, false) {
+    if pobr_rules::skill_env::can_dual_wield(build, data, false) {
         vars.push("DualWielding".into());
     }
     vars
@@ -176,7 +176,7 @@ pub(crate) fn weapon_type_conditions(build: &Build, data: &BuildData) -> Vec<Str
 /// Skill type name (`ActiveSkillType.Id`) → cfg damage flags. Used by damage
 /// aggregation to pull `<Projectile|Area|Spell|Melee>Damage` boosts by skill category.
 pub(crate) fn skill_type_flags(skill_types: &[String]) -> ModFlags {
-    pobr_core::skill_env::skill_type_flags(skill_types)
+    pobr_rules::skill_env::skill_type_flags(skill_types)
 }
 
 /// Whether any enabled skill summons a companion (`SkillType.CreatesCompanion`) —
@@ -234,7 +234,7 @@ pub(crate) fn grenade_type_count(build: &Build, data: &BuildData) -> f64 {
 /// - `Channel` → `Channelling` (read by offence's channelling branch);
 /// - `Shapeshift`, a skill that shapeshifts its user → `Shapeshifted`, and with
 ///   `Bear`, the form it takes → `BearForm` (what the form gives:
-///   [`pobr_core::calc::bear_form`]).
+///   [`pobr_calc::calc::bear_form`]).
 ///
 /// A skill a totem uses ([`used_by_totem`]) is not the character attacking or
 /// casting. For it to be in use the character has summoned the totem, so it
@@ -280,13 +280,13 @@ pub(crate) fn combat_conditions(
     if has("Shapeshift") {
         conds.push("Shapeshifted");
         if has("Bear") {
-            conds.push(pobr_core::calc::bear_form::BEAR_FORM);
+            conds.push(pobr_calc::calc::bear_form::BEAR_FORM);
         }
         if has("Wolf") {
-            conds.push(pobr_core::calc::bear_form::WOLF_FORM);
+            conds.push(pobr_calc::calc::bear_form::WOLF_FORM);
         }
         if has("Wyvern") {
-            conds.push(pobr_core::calc::bear_form::WYVERN_FORM);
+            conds.push(pobr_calc::calc::bear_form::WYVERN_FORM);
         }
     }
     conds
@@ -463,7 +463,7 @@ mod weapon_condition_tests {
         assert!(conditions.iter().any(|name| name == "UsingOneHandedMelee"));
         let flags = ModFlags::WEAPON | ModFlags::WEAPON_1H | ModFlags::WEAPON_MELEE;
         assert_eq!(weapon_cfg_flags(&build, &data), flags);
-        let contribution = pobr_core::skill_env::weapon_item_contribution(
+        let contribution = pobr_rules::skill_env::weapon_item_contribution(
             &build.items[&EquipmentSlot::Weapon1],
             &data,
         )
@@ -478,7 +478,7 @@ mod weapon_condition_tests {
 
         let doc = game.mod_parser_rules().unwrap().unwrap();
         data.parser_rules = Some(Arc::new(
-            pobr_core::parse::mod_parser::CompiledParserRules::compile_for_tables(
+            pobr_rules::parse::mod_parser::CompiledParserRules::compile_for_tables(
                 &doc,
                 &[],
                 &data.constants.weapon_types,

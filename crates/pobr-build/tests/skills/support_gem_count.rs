@@ -9,7 +9,7 @@
 //! "not active" — a fail-safe under-count semantics).
 
 use pobr_build::{DataOrchestratorOptions, calculate_with_data, parse_build};
-use pobr_core::calc::MinimalInput;
+use pobr_calc::calc::MinimalInput;
 use pobr_data::monster::EnemyTier;
 
 use crate::test_data as load_build_data;
@@ -126,7 +126,7 @@ fn integrated_efficiency_scales_with_connected_supports() {
 
 /// A Fireball connected to Fork and Pierce (green), Magnified Effect (blue)
 /// and Inspiration (red), with or without `lines`.
-fn fireball_with_connected_supports(lines: &[&str]) -> pobr_core::calc::OutputTable {
+fn fireball_with_connected_supports(lines: &[&str]) -> pobr_calc::calc::OutputTable {
     let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
 <PathOfBuilding2>
   <Build level="90" className="Sorceress" ascendClassName="" mainSocketGroup="1"/>

@@ -302,8 +302,8 @@ def full():
 
 def smoke():
     say("Quick smoke: aggregation, parser and Build Code roundtrip")
-    for command in (["cargo", "test", "-p", "pobr-core", "--test", "aggregation", "mod_db::"],
-                    ["cargo", "test", "-p", "pobr-core", "--test", "parser", "mod_parser::"],
+    for command in (["cargo", "test", "-p", "pobr-calc", "--test", "aggregation", "mod_db::"],
+                    ["cargo", "test", "-p", "pobr-rules", "--test", "parser", "mod_parser::"],
                     ["cargo", "test", "-p", "pobr-build", "--test", "codec", "build_code::"]):
         result = run(command)
         if result:
@@ -337,10 +337,10 @@ def gate_step(root, step):
     if step == "clippy":
         return run(["cargo", "clippy", "--workspace", "--lib", "--tests", "--", "-D", "warnings"])
     if step == "core":
-        return run(["cargo", "test", "-q", "-p", "pobr-core"])
+        return run(["cargo", "test", "-q", "-p", "pobr-calc", "-p", "pobr-rules"])
     if step == "build":
         return run(["cargo", "test", "-q", "-p", "pobr-build", "--lib", "--test", "skills",
-                    "--test", "codec", "--test", "dualrun", "--test", "tree_convert"])
+                    "--test", "display", "--test", "codec", "--test", "dualrun", "--test", "tree_convert"])
     if step == "parity":
         result = run(["cargo", "test", "-q", "-p", "pobr-build", "--test", "parity"])
         if result:
@@ -585,7 +585,7 @@ PoBR development commands (mise tasks; `python3 -m devtools dev` accepts the sam
   mise run targets                          List Rust suites without compiling
   mise run cache                            Report cache size and file counts (read-only)
   mise run verify build skills [filter]      Targeted test + fmt + Clippy
-  mise run test core parser [filter]         Test one suite (or use 'lib')
+  mise run test rules parser [filter]         Test one suite (or use 'lib')
   mise run lint build skills                fmt + targeted Clippy
   mise run timings build parity             Compile only, with HTML timings
   mise run diagnose <build>                 One build: import losses, reference differences, dropped inputs

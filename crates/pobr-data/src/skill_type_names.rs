@@ -236,10 +236,9 @@ mod tests {
     }
 
     pub(super) fn synthetic_rows() -> Vec<ActiveSkillTypeDef> {
-        serde_json::from_str(include_str!(
-            "../../../fixtures/synthetic-pack/base/active_skill_types.json"
-        ))
-        .unwrap()
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/synthetic-pack/base/active_skill_types.json");
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
     }
 
     fn synthetic_table() -> SkillTypeTable {

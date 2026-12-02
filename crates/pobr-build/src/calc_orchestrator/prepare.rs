@@ -1,7 +1,7 @@
 //! Resolve build inputs before constructing the calculation session.
 
-use pobr_core::CalcConfig;
-use pobr_core::calc::MinimalInput;
+use pobr_calc::CalcConfig;
+use pobr_calc::calc::MinimalInput;
 use pobr_data::item::EquipmentSlot;
 use pobr_data::modifier::{ModFlags, ModType};
 use pobr_data::monster::EnemyTier;
@@ -40,8 +40,8 @@ pub(super) struct ResolvedMainSkill<'a> {
 pub(super) struct ResolvedWeapons {
     pub base_input: MinimalInput,
     pub dmg_mult: f64,
-    pub hand_weapon: Option<pobr_core::calc::WeaponBase>,
-    pub off_hand_weapon: Option<pobr_core::calc::WeaponBase>,
+    pub hand_weapon: Option<pobr_calc::calc::WeaponBase>,
+    pub off_hand_weapon: Option<pobr_calc::calc::WeaponBase>,
     pub requires_giants_blood: bool,
     pub bypasses_cooldown: bool,
 }
@@ -128,14 +128,14 @@ pub(super) fn stage_resolve_main_skill(scope: SelectionScope<'_>) -> ResolvedMai
         .filter(|_| data.stat_sets_mark_hits)
         .and_then(|(_, _, skill_id)| data.select_stat_set(skill_id, main_stat_set_index));
     let skill_flags = match main_stat_set {
-        Some(set) => pobr_core::skill_env::stat_set_hit_flags(skill_flags, &set.implicit_stats),
+        Some(set) => pobr_rules::skill_env::stat_set_hit_flags(skill_flags, &set.implicit_stats),
         None => skill_flags,
     };
     // Main skill type → `cfg.skill_types` classification bits: `is_attack()` drives the
     // hit-chance check (only attacks do an accuracy/evasion check, vendor
     // CalcOffence.lua:2611); the type mapping comes from this snapshot.
     let skill_type_bits = main_effect
-        .map(|_| pobr_core::skill_env::skill_type_bits(&main_skill_types, &data.skill_type_table))
+        .map(|_| pobr_rules::skill_env::skill_type_bits(&main_skill_types, &data.skill_type_table))
         .unwrap_or(SkillTypes::NONE);
     ResolvedMainSkill {
         main_skill,
@@ -153,9 +153,9 @@ pub(super) fn stage_resolve_main_skill(scope: SelectionScope<'_>) -> ResolvedMai
 fn connected_support_colours(
     group: &SocketGroup,
     data: &BuildData,
-    compatible: &[pobr_core::skill_env::CompatibleSupport],
+    compatible: &[pobr_rules::skill_env::CompatibleSupport],
 ) -> [u32; 3] {
-    use pobr_core::skill_env::GemDefLookup;
+    use pobr_rules::skill_env::GemDefLookup;
     let mut counts = [0; 3];
     for support in compatible {
         let colour = group
@@ -225,10 +225,10 @@ pub(super) fn stage_resolve_config(
             if m.mod_type == ModType::Base
                 && let Some(var) = m.name.as_str().strip_prefix("Multiplier:")
                 && !counted_by_input(var)
-                && let pobr_core::ModValue::Number(n) = m.value
+                && let pobr_calc::ModValue::Number(n) = m.value
                 && !m.tags.is_empty()
                 && m.tags.iter().all(|t| {
-                    matches!(t, pobr_core::ModTag::Condition { var, negated: false, actor: None } if var == "Effective" || var == "Combat")
+                    matches!(t, pobr_calc::ModTag::Condition { var, negated: false, actor: None } if var == "Effective" || var == "Combat")
                 })
             {
                 *base_cfg.multipliers.entry(var.to_string()).or_insert(0.0) += n;
@@ -324,7 +324,7 @@ pub(super) fn stage_build_cfg(
     // What the main skill is a skill of: "Damage with Warcries", "with Fire
     // Skills" and "Curse Skills" ask its types.
     cfg.keyword_flags = cfg.keyword_flags
-        | pobr_core::skill_env::skill_keyword_flags(&main.skill_type_bits, &cfg.skill_type_table);
+        | pobr_rules::skill_env::skill_keyword_flags(&main.skill_type_bits, &cfg.skill_type_table);
     // SkillStatMap's skill_can_fire_arrows -> skillFlags.arrow ->
     // CalcActiveSkill's KeywordFlag.Arrow. Use the selected stat set, since
     // secondary projectiles need not be arrows even when fired from a bow.
@@ -348,7 +348,7 @@ pub(super) fn stage_build_cfg(
     // totem gem is not modelled, so nothing here assumes it is reached.
     let configured_totems = resolved_config.player_mods.iter().find_map(|m| {
         match (m.name.as_str(), m.mod_type, &m.value) {
-            ("TotemsSummoned", ModType::Override, pobr_core::ModValue::Number(n)) => Some(*n),
+            ("TotemsSummoned", ModType::Override, pobr_calc::ModValue::Number(n)) => Some(*n),
             _ => None,
         }
     });
@@ -438,7 +438,7 @@ pub(super) fn stage_build_cfg(
         .items
         .get(&EquipmentSlot::Helmet)
         .and_then(|item| {
-            pobr_core::skill_env::item_local_defences(item, data, build.character.level)
+            pobr_rules::skill_env::item_local_defences(item, data, build.character.level)
         })
         .unwrap_or_default();
     cfg = cfg
@@ -522,7 +522,7 @@ pub(super) fn stage_build_cfg(
 
 /// Stage 4: weapon base assembly — main skill's use_time → action rate, skill damage
 /// multiplier, main-/off-hand weapon base contribution converted into
-/// [`pobr_core::calc::WeaponBase`] for HandSource, cooldown-bypass determination.
+/// [`pobr_calc::calc::WeaponBase`] for HandSource, cooldown-bypass determination.
 /// Depends on stage 1's main skill output; must run before session creation (base_input goes into `CalculationSession::new`).
 pub(super) fn stage_weapon_bases(
     build: &Build,
@@ -534,7 +534,7 @@ pub(super) fn stage_weapon_bases(
         && let Some(use_time) = skill.use_time_s
         && use_time > 0.0
     {
-        if pobr_core::dbg_env!("POBR_DBG_SPEED").is_some() {
+        if pobr_calc::dbg_env!("POBR_DBG_SPEED").is_some() {
             eprintln!("[POBR_DBG_SPEED] main skill_id={skill_id} use_time={use_time}");
         }
         base_input.base_action_rate = 1.0 / use_time;
@@ -574,7 +574,7 @@ pub(super) fn stage_weapon_bases(
         .as_ref()
         .and_then(|(s, _, _)| s.attack_speed_multiplier)
         .map_or(1.0, |m| 1.0 + m / 100.0);
-    let to_hand_base = |w: &WeaponContribution| pobr_core::calc::WeaponBase {
+    let to_hand_base = |w: &WeaponContribution| pobr_calc::calc::WeaponBase {
         hit_min: w.phys_min * dmg_mult,
         hit_max: w.phys_max * dmg_mult,
         attack_rate: (w.attack_rate > 0.0).then_some(w.attack_rate * asm),
@@ -583,8 +583,8 @@ pub(super) fn stage_weapon_bases(
     };
     let hand_weapon = weapon.as_ref().map(to_hand_base);
     let off_hand_weapon = off_weapon.as_ref().map(to_hand_base);
-    let requires_giants_blood = pobr_core::skill_env::can_dual_wield(build, data, true)
-        && !pobr_core::skill_env::can_dual_wield(build, data, false);
+    let requires_giants_blood = pobr_rules::skill_env::can_dual_wield(build, data, true)
+        && !pobr_rules::skill_env::can_dual_wield(build, data, false);
 
     // Cooldown-limited rate: PoB's order — first fully compute every speed inc/more,
     // then apply `min(rate, 1/effective_cooldown)` (effective_cooldown shortened via

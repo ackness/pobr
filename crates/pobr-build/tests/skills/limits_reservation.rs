@@ -2,14 +2,15 @@
 //! on complete builds.
 
 use pobr_build::calc_orchestrator::calculate_with_data_session_tracked;
+use pobr_build::display_value;
 use pobr_build::{
     DataOrchestratorOptions, calculate_with_data, calculate_with_data_session, parse_build,
     parse_build_from_code,
 };
-use pobr_core::calc::{CompletedCalculationSession, MinimalInput, OutputTable};
-use pobr_core::display_value;
-use pobr_core::rules::config_interpreter::ConfigInputValue;
+use pobr_calc::calc::{MinimalInput, OutputTable};
 use pobr_data::prelude::{DamageType, ModName, ModType};
+use pobr_rules::rules::config_interpreter::ConfigInputValue;
+use pobr_rules::session::CompletedCalculationSession;
 
 use crate::test_data as data;
 

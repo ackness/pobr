@@ -4,8 +4,8 @@ use pobr_build::{
     Build, CharacterIdentity, DataOrchestratorOptions, SocketGroup, WeaponSet,
     calculate_with_data_session, parse_build,
 };
-use pobr_core::calc::CompletedCalculationSession;
 use pobr_data::item::{EquipmentSlot, Item, ItemBaseId, ItemRarity, RolledDefence};
+use pobr_rules::session::CompletedCalculationSession;
 
 use crate::test_data as data;
 

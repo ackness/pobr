@@ -1,15 +1,17 @@
 //! Instability restores only the explicit explosion snapshot; never loops events.
+use pobr_build::display_value;
 use pobr_build::{
     Build, BuildData, DataOrchestratorOptions, calculate_with_data_session, parse_build,
 };
-use pobr_core::calc::{
-    CalculationSession, CompletedCalculationSession, MinimalInput,
+use pobr_calc::calc::{
+    MinimalInput,
     volatility_events::{QUANTITY, RATE, STATS},
 };
-use pobr_core::rules::config_interpreter::ConfigInputValue;
-use pobr_core::{CalcConfig, Modifier, display_value};
+use pobr_calc::{CalcConfig, Modifier};
 use pobr_data::prelude::*;
 use pobr_gamedata::{GameData, data_version, repo_data_root};
+use pobr_rules::rules::config_interpreter::ConfigInputValue;
+use pobr_rules::session::{CalculationSession, CompletedCalculationSession};
 
 use crate::test_data as data;
 fn build(config: &str, source: bool, cap: bool) -> Build {
@@ -312,7 +314,7 @@ fn volatility_details_rebuild_values_and_retain_source_and_config_wiring() {
         serde_json::from_str(include_str!("../../../../web/src/locales/en-US.json")).unwrap();
     for id in STATS {
         assert!(
-            pobr_core::display_catalog()
+            pobr_build::display_catalog()
                 .into_iter()
                 .any(|s| s.id.as_str() == *id)
         );

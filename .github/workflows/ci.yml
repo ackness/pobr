@@ -43,7 +43,7 @@ jobs:
       - name: Format
         run: cargo fmt --all --check
       - name: Clippy
-        run: cargo clippy --locked --workspace --all-targets --features pobr-core/benchmarks,pobr-build/benchmarks,pobr-wasm/diagnostics,pobr-wasm/wasm -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets --features pobr-calc/benchmarks,pobr-rules/benchmarks,pobr-build/benchmarks,pobr-wasm/diagnostics,pobr-wasm/wasm -- -D warnings
 
   ci:
     name: Rust tests (${{ matrix.shard }})

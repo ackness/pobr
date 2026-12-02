@@ -16,10 +16,11 @@
 //! Wooden Club (One Hand Mace): physical 6-10, 690ms, 5% crit;
 //! Shortsword (One Hand Sword): physical 6-9, 645ms, 5% crit.
 
+use pobr_build::SessionDetailExt;
 use pobr_build::{
     Build, CharacterIdentity, DataOrchestratorOptions, SocketGroup, calculate_with_data,
 };
-use pobr_core::calc::MinimalInput;
+use pobr_calc::calc::MinimalInput;
 use pobr_data::item::{EquipmentSlot, Item, ItemBaseId, ItemRarity, RolledDefence};
 use pobr_data::monster::EnemyTier;
 
@@ -82,8 +83,8 @@ const SPLINTER_POISON: [&str; 2] = [
 #[test]
 fn splinter_poison_follows_the_inflicting_hand_and_keeps_finite_calcs() {
     use pobr_build::calculate_with_data_session;
-    use pobr_core::HandTag;
-    use pobr_core::display_catalog::display_value;
+    use pobr_build::display::catalog::display_value;
+    use pobr_calc::HandTag;
 
     let data = load_build_data();
     for (slot, base, hand) in [
@@ -152,7 +153,7 @@ fn splinter_poison_follows_the_inflicting_hand_and_keeps_finite_calcs() {
 #[test]
 fn splinter_mixed_hand_cap_display_uses_the_merged_ceiling() {
     use pobr_build::calculate_with_data_session;
-    use pobr_core::display_catalog::display_value;
+    use pobr_build::display::catalog::display_value;
 
     let data = load_build_data();
     for (slot, base) in [
@@ -299,7 +300,7 @@ fn mana_added_cold_and_mace_conversion_keep_their_weapon_scope() {
     let base = dual_build(Some(weapon("Shortsword", &[])));
     let run =
         |build: &Build, extra: &[&str]| calculate_with_data(build, &data, &opts(extra)).unwrap();
-    let cold = |hand: &pobr_core::calc::HandOutput| {
+    let cold = |hand: &pobr_calc::calc::HandOutput| {
         hand.damage_components
             .iter()
             .filter(|c| c.damage_type == DamageType::Cold)
@@ -725,7 +726,7 @@ fn weapon_local_added_damage_stays_on_its_own_hand() {
     );
     // Exercise the same parser as imported builds, not just pre-filled items.
     let imported_weapon = |base: &str, line: &str| {
-        pobr_core::ingest::item_text::parse_pob_xml_item(&format!(
+        pobr_rules::ingest::item_text::parse_pob_xml_item(&format!(
             "Rarity: NORMAL\n{base}\nImplicits: 0\n{line}"
         ))
         .unwrap()
@@ -892,12 +893,12 @@ fn giants_blood_grip_accepts_only_eligible_weapon_bases_in_either_hand() {
                 .set_item(EquipmentSlot::Weapon1, weapon(main, &[]));
             let ordinary = main == "Wooden Club" && off == "Wooden Club";
             assert_eq!(
-                pobr_core::skill_env::can_dual_wield(&build, data, true),
+                pobr_rules::skill_env::can_dual_wield(&build, data, true),
                 eligible,
                 "equipment grip: {main} / {off}"
             );
             assert_eq!(
-                pobr_core::skill_env::can_dual_wield(&build, data, false),
+                pobr_rules::skill_env::can_dual_wield(&build, data, false),
                 ordinary
             );
             // The current skill data does not expose weapon allowlists.
@@ -986,11 +987,12 @@ fn giants_blood_sources_and_local_offhand_mods_do_not_leak() {
     // Native conditional flags are evaluated, not accepted merely because
     // their name exists in the modifier store.
     for enabled in [false, true] {
-        use pobr_core::calc::{CalculationSession, HandSource, WeaponBase};
+        use pobr_calc::calc::{HandSource, WeaponBase};
+        use pobr_rules::session::CalculationSession;
         let mut session = CalculationSession::new(MinimalInput::default())
-            .with_config(pobr_core::CalcConfig::default().with_condition("TestGrip", enabled));
-        session.add_modifiers([pobr_core::Modifier::flag("GiantsBlood")
-            .with_tag(pobr_core::ModTag::condition("TestGrip", false))]);
+            .with_config(pobr_calc::CalcConfig::default().with_condition("TestGrip", enabled));
+        session.add_modifiers([pobr_calc::Modifier::flag("GiantsBlood")
+            .with_tag(pobr_calc::ModTag::condition("TestGrip", false))]);
         session.set_hand_sources(
             vec![
                 HandSource::main_hand(WeaponBase::default()),

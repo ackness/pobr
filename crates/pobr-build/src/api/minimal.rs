@@ -2,7 +2,8 @@
 //! JSON payload (minimal input plus a list of modifier text) through
 //! [`CalculationSession`], returning a JSON string of [`MinimalOutput`]'s key fields.
 
-use pobr_core::calc::{CalculationSession, MinimalInput, MinimalOutput};
+use pobr_calc::calc::{MinimalInput, MinimalOutput};
+use pobr_rules::session::CalculationSession;
 use serde::{Deserialize, Serialize};
 
 use crate::BuildData;

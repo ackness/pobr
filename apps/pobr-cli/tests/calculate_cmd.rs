@@ -7,8 +7,8 @@ use pobr_cli::{
 };
 use pobr_data::monster::EnemyTier;
 
-fn base_input() -> pobr_core::calc::MinimalInput {
-    pobr_core::calc::MinimalInput {
+fn base_input() -> pobr_calc::calc::MinimalInput {
+    pobr_calc::calc::MinimalInput {
         base_life: 1000.0,
         ..Default::default()
     }
@@ -620,7 +620,7 @@ fn calculate_build_reports_the_minion_of_the_main_skill() {
         .find(|minion| minion.minion_id == beast)
         .expect("the main skill's beast");
     assert_eq!(minion.summoned_by, "SummonBeastPlayer");
-    for id in pobr_core::calc::minion::MINION_RESISTANCE_STATS {
+    for id in pobr_calc::calc::minion::MINION_RESISTANCE_STATS {
         assert!(
             minion.stats.contains_key(id),
             "missing CLI minion stat {id}"
@@ -1075,7 +1075,7 @@ fn lang_never_joins_lines_whose_repeated_values_differ() {
         "玩家及其召唤生物附加 3 - 4 冰霜伤害",
     ];
     let request = |texts: &[&str]| CalculateRequest {
-        input: pobr_core::calc::MinimalInput {
+        input: pobr_calc::calc::MinimalInput {
             base_hit_min: 1.0,
             base_hit_max: 1.0,
             base_action_rate: 1.0,

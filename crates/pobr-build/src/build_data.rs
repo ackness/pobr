@@ -16,8 +16,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 
-use pobr_core::HighPrecisionRules;
-use pobr_core::rules::stat_map_engine::StatMapCatalog;
+use pobr_calc::HighPrecisionRules;
 use pobr_data::catalog::buffs::BuffDef;
 use pobr_data::catalog::curse_priority::CursePriorityDef;
 use pobr_data::catalog::item_granted_skills::ItemGrantedSkillVariant;
@@ -30,6 +29,7 @@ use pobr_data::catalog::{
 use pobr_data::minion::MinionDef;
 use pobr_gamedata::ruleset::ConfigCatalog;
 use pobr_gamedata::{GameData, LoadError};
+use pobr_rules::rules::stat_map_engine::StatMapCatalog;
 
 mod equipment;
 mod passives;
@@ -37,7 +37,7 @@ mod quality;
 mod rules;
 mod skills;
 
-/// Class base attributes (PoE2 starting str/dex/int), used to derive [`pobr_core::CharacterBase`].
+/// Class base attributes (PoE2 starting str/dex/int), used to derive [`pobr_calc::CharacterBase`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ClassBaseAttributes {
     pub strength: i32,
@@ -48,19 +48,19 @@ pub struct ClassBaseAttributes {
 /// Calc-relevant parameters resolved for an active skill at a given level (all time
 /// units are seconds). Re-exported from `pobr-core::skill_env` (the engine-semantics
 /// layer owns the resolution; `BuildData` implements its lookup traits).
-pub use pobr_core::skill_env::ResolvedSkillLevel;
+pub use pobr_rules::skill_env::ResolvedSkillLevel;
 
 /// A granted effect's mappable stats at a given (gem level, quality), split into
 /// `base`/`quality` segments by source (contract C1). Re-exported from
 /// `pobr-core::skill_env`.
-pub use pobr_core::skill_env::EffectStats;
+pub use pobr_rules::skill_env::EffectStats;
 
 /// A stat snapshot for one **unselected statSet** of a granted effect (the data
 /// source for global-only merge). Re-exported from `pobr-core::skill_env`.
-pub use pobr_core::skill_env::UnselectedSetStats;
+pub use pobr_rules::skill_env::UnselectedSetStats;
 
 /// One resolved skill resource cost. Re-exported from `pobr-core::skill_env`.
-pub use pobr_core::skill_env::ResolvedCost;
+pub use pobr_rules::skill_env::ResolvedCost;
 
 /// In-memory indexes projected from [`GameData`] for the orchestrator's calculations.
 ///
@@ -214,9 +214,9 @@ pub struct BuildData {
     /// `mod_parser_rules` domain is missing (old data pack) — no parser: every mod is
     /// collected wholesale as Unsupported.
     ///
-    /// [`CompiledParserRules::compile_with_special`]: pobr_core::parse::mod_parser::CompiledParserRules::compile_with_special
-    /// [`CalculationSession::set_parser_rules`]: pobr_core::calc::CalculationSession::set_parser_rules
-    pub parser_rules: Option<Arc<pobr_core::parse::mod_parser::CompiledParserRules>>,
+    /// [`CompiledParserRules::compile_with_special`]: pobr_rules::parse::mod_parser::CompiledParserRules::compile_with_special
+    /// [`CalculationSession::set_parser_rules`]: pobr_calc::calc::CalculationSession::set_parser_rules
+    pub parser_rules: Option<Arc<pobr_rules::parse::mod_parser::CompiledParserRules>>,
     /// The monster each totem-summoning skill places, keyed by its
     /// `GrantedEffects.Id` (`overlay-common/totem_varieties.json`, curated from
     /// the game's `ActiveSkills` / `SkillTotemVariations` / `MonsterVarieties`),
@@ -499,14 +499,14 @@ fn totem_defs(
 /// and writes one entry per line for the rest; every reader of `stats` parses
 /// an entry as one modifier line, so a packed entry parsed as nothing.
 /// Drops a node's native stat packet when this engine does not map every
-/// stat in it ([`pobr_core::ingest::passive::native_packet_known`]). Such a packet is
+/// stat in it ([`pobr_rules::ingest::passive::native_packet_known`]). Such a packet is
 /// never used (the node is parsed from its text either way), so keeping it
 /// would only hold dead data for the life of the [`BuildData`].
 fn without_unmapped_native_packet(mut node: PassiveNodeDef) -> PassiveNodeDef {
     if node
         .native_stats
         .as_ref()
-        .is_some_and(|packet| !pobr_core::ingest::passive::native_packet_known(packet))
+        .is_some_and(|packet| !pobr_rules::ingest::passive::native_packet_known(packet))
     {
         node.native_stats = None;
     }
@@ -618,7 +618,7 @@ impl BuildData {
             .any(|set| {
                 set.implicit_stats
                     .iter()
-                    .any(|stat| stat == pobr_core::skill_env::STAT_IS_PROJECTILE)
+                    .any(|stat| stat == pobr_rules::skill_env::STAT_IS_PROJECTILE)
             });
 
         // Quality stat slopes (overlay domain): missing file = empty table (quality produces no stats, backward compatible).
@@ -812,7 +812,7 @@ impl BuildData {
         // are collected wholesale as Unsupported); compile failure still propagates as normal.
         let parser_rules = match data.mod_parser_rules()? {
             Some(doc) => Some(Arc::new(
-                pobr_core::parse::mod_parser::CompiledParserRules::compile_for_tables(
+                pobr_rules::parse::mod_parser::CompiledParserRules::compile_for_tables(
                     &doc,
                     &special_entries,
                     &constants.weapon_types,
@@ -965,10 +965,11 @@ mod tests {
 
     #[test]
     fn build_data_compiles_skill_types_per_package() {
-        use pobr_core::{CalcConfig, ModTag, parse::mod_parser::parse_mod_engine};
+        use pobr_calc::{CalcConfig, ModTag};
         use pobr_data::skill::SkillTypes;
+        use pobr_rules::parse::mod_parser::parse_mod_engine;
 
-        let root = pobr_core::parse::mod_parser::synthetic_pack_dir();
+        let root = pobr_rules::parse::mod_parser::synthetic_pack_dir();
         let source = GameData::new(&root);
         let mut manifest = source.manifest().unwrap();
         let mut files: BTreeMap<String, Vec<u8>> = manifest

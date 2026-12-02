@@ -9,8 +9,8 @@
 use pobr_build::{
     Build, BuildData, CharacterIdentity, DataOrchestratorOptions, SocketGroup, calculate_with_data,
 };
-use pobr_core::calc::build_minion_context_from_def;
-use pobr_core::calc::minion::{
+use pobr_calc::calc::build_minion_context_from_def;
+use pobr_calc::calc::minion::{
     AttributeInfusion, minion_level_from_gem_level, resolve_minion_level,
 };
 
@@ -419,9 +419,10 @@ fn storm_mage_quality_gains_es_from_its_own_life() {
 /// A synthetic Life-scaled damage line detects an inherited player snapshot.
 #[test]
 fn storm_mage_quality_life_snapshot_matches_offence_details() {
-    use pobr_core::calc::{CalculationSession, MinimalInput, MinionModifierEntry, MinionOrigin};
-    use pobr_core::{ModTag, Modifier};
+    use pobr_calc::calc::{MinimalInput, MinionModifierEntry, MinionOrigin};
+    use pobr_calc::{ModTag, Modifier};
     use pobr_data::modifier::ModType;
+    use pobr_rules::session::CalculationSession;
 
     let data = load_data();
     let calculate = |with_life_damage| {
@@ -653,11 +654,11 @@ fn adorned_scales_nested_companion_modifiers() {
             ascendancy_name: String::new(),
         })
         .add_socket_group(group);
-    let jewel = pobr_core::parse_pob_xml_item(
+    let jewel = pobr_rules::parse_pob_xml_item(
         "Rarity: RARE\nFixture\nSapphire\nImplicits: 0\nMinions deal 13% increased Damage\nMinions have 6% increased Attack and Cast Speed\nMinions have 33% increased Critical Hit Chance\nMinions have 23% increased Critical Damage Bonus\n+100 to maximum Life\nCorrupted",
     ).unwrap();
     let run = |named: &str, effect: u32, rarity, corrupted, socket| {
-        let adorned = pobr_core::parse_pob_xml_item(&format!(
+        let adorned = pobr_rules::parse_pob_xml_item(&format!(
             "Rarity: UNIQUE\nThe Adorned\nDiamond\nImplicits: 0\n{effect}% increased Effect of Jewel Socket Passive Skills\ncontaining Corrupted {named} Jewels"
         )).unwrap();
         let mut jewel = jewel.clone();
@@ -781,7 +782,7 @@ const QUADRILLA: &str = "Metadata/Monsters/Quadrilla/Quadrilla";
 
 /// The minions of a Huntress with one tamed beast's gem, `lines` on her
 /// amulet.
-fn tamed_beast_minions(data: &BuildData, lines: &[&str]) -> Vec<pobr_core::calc::MinionOutput> {
+fn tamed_beast_minions(data: &BuildData, lines: &[&str]) -> Vec<pobr_calc::calc::MinionOutput> {
     let xml = format!(
         r#"<PathOfBuilding2>
 <Build level="90" className="Huntress" ascendClassName="None"/>
@@ -830,7 +831,7 @@ fn quadrilla(
     skill: Option<u32>,
     amulet: &[&str],
     spear: bool,
-) -> pobr_core::calc::MinionOutput {
+) -> pobr_calc::calc::MinionOutput {
     let skill = skill
         .map(|index| format!(r#" skillMinionSkill="{index}""#))
         .unwrap_or_default();
@@ -883,7 +884,7 @@ fn a_minion_attacks_with_the_skill_its_gem_picks() {
 
 /// The Water Djinn Navira, the Last Mirage summons, using `skill` (the
 /// gem's `skillMinionSkill`), with Bidding II in the group or not.
-fn water_djinn(data: &BuildData, skill: u32, bidding: bool) -> pobr_core::calc::MinionOutput {
+fn water_djinn(data: &BuildData, skill: u32, bidding: bool) -> pobr_calc::calc::MinionOutput {
     let support = if bidding {
         r#"<Gem skillId="SupportBiddingPlayerTwo" level="1" quality="0" enabled="true"/>"#
     } else {
@@ -927,7 +928,7 @@ fn djinn_with_hit_supports(
     minion: &str,
     skill: u32,
     supports: &[&str],
-) -> pobr_core::calc::CompletedCalculationSession {
+) -> pobr_rules::session::CompletedCalculationSession {
     let supports: String = supports
         .iter()
         .map(|id| format!(r#"<Gem skillId="{id}" level="1" quality="0" enabled="true"/>"#))
@@ -949,7 +950,7 @@ fn djinn_with_hit_supports(
 
 #[test]
 fn minion_hit_supports_use_selected_damage() {
-    use pobr_core::skill_env::EffectLookup;
+    use pobr_rules::skill_env::EffectLookup;
 
     let data = load_data();
     let raw_types = &data.effect("LivingBombFireDjinn").unwrap().skill_types;
@@ -1108,7 +1109,7 @@ fn manifested_weapon(
     data: &BuildData,
     weapon: &str,
     level: u32,
-) -> Vec<pobr_core::calc::MinionOutput> {
+) -> Vec<pobr_calc::calc::MinionOutput> {
     let xml = format!(
         r#"<PathOfBuilding2>
 <Build level="90" className="Witch"/>
@@ -1188,7 +1189,7 @@ fn a_companion_attacks_with_what_the_character_gives_it() {
 fn loyal_companions(
     data: &BuildData,
     beasts: &[&str],
-) -> pobr_core::calc::CompletedCalculationSession {
+) -> pobr_rules::session::CompletedCalculationSession {
     let groups: String = beasts
         .iter()
         .map(|beast| {
@@ -1365,7 +1366,7 @@ Companions gain added Attack Damage equal to 60% of your main hand Weapon's Dama
 </Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/><Slot name="Ring 1" itemId="2"/></ItemSet></Items>
 </PathOfBuilding2>"#)).unwrap();
         build.tree.allocated_nodes.push(NodeId(16249));
-        let weapon = pobr_core::skill_env::weapon_item_contribution(
+        let weapon = pobr_rules::skill_env::weapon_item_contribution(
             &build.items[&EquipmentSlot::Weapon1],
             data,
         )
@@ -1382,7 +1383,7 @@ Companions gain added Attack Damage equal to 60% of your main hand Weapon's Dama
             .expect("Watch How I Do It aura source");
         let legacy = session.mods_named("Multiplier:MainHandDamageToAllies");
         assert_eq!(legacy.len(), 1);
-        let pobr_core::ModValue::NestedMods(payload) = &aura.value else {
+        let pobr_calc::ModValue::NestedMods(payload) = &aura.value else {
             panic!("Watch How I Do It must carry an ally payload");
         };
         let aura_text = payload
@@ -1457,9 +1458,10 @@ Companions gain added Attack Damage equal to 60% of your main hand Weapon's Dama
 
 #[test]
 fn main_hand_shares_evaluate_sources_once_in_their_own_actor_scope() {
-    use pobr_core::calc::{CalculationSession, MinimalInput, MinionOrigin, MinionSkill};
-    use pobr_core::{CalcConfig, ModTag, ModValue, Modifier};
+    use pobr_calc::calc::{MinimalInput, MinionOrigin, MinionSkill};
+    use pobr_calc::{CalcConfig, ModTag, ModValue, Modifier};
     use pobr_data::{minion::minion_def_zombie, prelude::*};
+    use pobr_rules::session::CalculationSession;
 
     for inactive in [false, true] {
         let source = |id: &str| {
@@ -1610,7 +1612,7 @@ Gold Ring
         );
         result
     };
-    let hit = |session: &pobr_core::calc::CompletedCalculationSession| {
+    let hit = |session: &pobr_rules::session::CompletedCalculationSession| {
         session.minion_stat_formula(0, "TotalHitAvg").unwrap().value
     };
     for (summon, monster, attack_multiplier) in [
@@ -1682,8 +1684,8 @@ Gold Ring
 
     // HiddenMonster is an actor flag, not a supported monster-table modifier.
     // Exercise that recipient gate on prepared actors directly.
-    use pobr_core::calc::{Actor, ActorBaseStats, Env, perform};
-    use pobr_core::{CalcConfig, ModValue, Modifier};
+    use pobr_calc::calc::{Actor, ActorBaseStats, Env, perform};
+    use pobr_calc::{CalcConfig, ModValue, Modifier};
     use pobr_data::prelude::{DamageType, ModType};
     let actor = Actor::new(
         90,

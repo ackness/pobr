@@ -424,13 +424,26 @@ dependencies = [
  "criterion",
  "flate2",
  "pobr-build",
- "pobr-core",
+ "pobr-calc",
  "pobr-data",
  "pobr-gamedata",
  "pobr-i18n",
  "pobr-item",
+ "pobr-rules",
  "pobr-tree",
  "quick-xml",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "ts-rs",
+]
+
+[[package]]
+name = "pobr-calc"
+version = "0.0.29"
+dependencies = [
+ "criterion",
+ "pobr-data",
  "serde",
  "serde_json",
  "thiserror",
@@ -443,29 +456,15 @@ version = "0.0.58"
 dependencies = [
  "clap",
  "pobr-build",
+ "pobr-calc",
  "pobr-cli",
- "pobr-core",
  "pobr-data",
  "pobr-gamedata",
  "pobr-i18n",
+ "pobr-rules",
  "serde",
  "serde_json",
  "thiserror",
-]
-
-[[package]]
-name = "pobr-core"
-version = "0.0.29"
-dependencies = [
- "aho-corasick",
- "criterion",
- "pobr-data",
- "pobr-item",
- "regex",
- "regex-syntax",
- "serde",
- "serde_json",
- "ts-rs",
 ]
 
 [[package]]
@@ -481,8 +480,9 @@ dependencies = [
 name = "pobr-gamedata"
 version = "0.0.29"
 dependencies = [
- "pobr-core",
+ "pobr-calc",
  "pobr-data",
+ "pobr-rules",
  "pobr-tree",
  "serde",
  "serde_json",
@@ -530,12 +530,28 @@ version = "0.0.58"
 dependencies = [
  "clap",
  "pobr-build",
- "pobr-core",
+ "pobr-calc",
  "pobr-data",
  "pobr-gamedata",
+ "pobr-rules",
  "serde",
  "serde_json",
  "thiserror",
+]
+
+[[package]]
+name = "pobr-rules"
+version = "0.0.29"
+dependencies = [
+ "aho-corasick",
+ "criterion",
+ "pobr-calc",
+ "pobr-data",
+ "pobr-item",
+ "regex",
+ "regex-syntax",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -554,11 +570,12 @@ name = "pobr-wasm"
 version = "0.0.58"
 dependencies = [
  "pobr-build",
- "pobr-core",
+ "pobr-calc",
  "pobr-data",
  "pobr-gamedata",
  "pobr-i18n",
  "pobr-item",
+ "pobr-rules",
  "pobr-tree",
  "pobr-wasm",
  "serde",
@@ -571,9 +588,10 @@ dependencies = [
 name = "precompile-mods"
 version = "0.0.58"
 dependencies = [
- "pobr-core",
+ "pobr-calc",
  "pobr-data",
  "pobr-gamedata",
+ "pobr-rules",
  "precompile-mods",
  "serde",
  "serde_ignored",

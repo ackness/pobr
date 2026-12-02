@@ -1,7 +1,10 @@
+use pobr_build::SessionDetailExt;
+use pobr_build::display_value;
 use pobr_build::{Build, DataOrchestratorOptions, calculate_with_data_session, parse_build};
-use pobr_core::calc::{CalculationSession, CompletedCalculationSession, MinimalInput};
-use pobr_core::{CalcConfig, Modifier, display_value};
+use pobr_calc::calc::MinimalInput;
+use pobr_calc::{CalcConfig, Modifier};
 use pobr_data::prelude::*;
+use pobr_rules::session::{CalculationSession, CompletedCalculationSession};
 
 const SUPPORT: &str = "SupportOisinsOathPlayer";
 const STAT: &str = "mana_leech_from_elemental_instead";

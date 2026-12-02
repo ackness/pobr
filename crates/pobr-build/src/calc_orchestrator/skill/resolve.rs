@@ -7,7 +7,7 @@ use crate::build::{Build, SocketGroup};
 use crate::build_data::{BuildData, ResolvedSkillLevel};
 
 pub(crate) fn config_enemy_level(build: &Build) -> Option<u32> {
-    use pobr_core::rules::config_interpreter::ConfigInputValue;
+    use pobr_rules::rules::config_interpreter::ConfigInputValue;
     let raw = &build.config.raw_inputs;
     let read = |m: &std::collections::BTreeMap<String, ConfigInputValue>| match m.get("enemyLevel")
     {
@@ -21,7 +21,7 @@ pub(crate) fn config_enemy_level(build: &Build) -> Option<u32> {
 pub(crate) fn group_active_effects<'a>(
     data: &'a BuildData,
     group: &'a SocketGroup,
-) -> impl Iterator<Item = pobr_core::skill_env::ActiveEffect<'a>> + 'a {
+) -> impl Iterator<Item = pobr_rules::skill_env::ActiveEffect<'a>> + 'a {
     let gems = group.gem_skills.iter().map(|gem| {
         (
             gem.skill_id.as_str(),
@@ -44,13 +44,13 @@ pub(crate) fn group_active_effects<'a>(
                 None,
             )
         });
-    pobr_core::skill_env::group_active_effects_with_sets(gems.chain(builder), data)
+    pobr_rules::skill_env::group_active_effects_with_sets(gems.chain(builder), data)
 }
 
 pub(crate) fn selected_group_effect<'a>(
     data: &'a BuildData,
     group: &'a SocketGroup,
-) -> Option<pobr_core::skill_env::ActiveEffect<'a>> {
+) -> Option<pobr_rules::skill_env::ActiveEffect<'a>> {
     group_active_effects(data, group).nth(group.main_active_skill.unwrap_or(1).checked_sub(1)?)
 }
 
@@ -67,7 +67,7 @@ pub(crate) fn pick_group_main_skill<'a>(
 fn resolved_group_skill<'a>(
     scope: SelectionScope<'a>,
     group: &'a SocketGroup,
-) -> Option<(ResolvedSkillLevel, pobr_core::skill_env::ActiveEffect<'a>)> {
+) -> Option<(ResolvedSkillLevel, pobr_rules::skill_env::ActiveEffect<'a>)> {
     let effect = selected_group_effect(scope.data, group)?;
     let resolved = resolve_skill_level_with_gem_bonus(scope, group, effect)?;
     Some((resolved, effect))
@@ -132,7 +132,7 @@ pub fn main_skill_selection_in_view(
 fn level_source<'a>(
     scope: SelectionScope<'_>,
     group: &'a SocketGroup,
-    effect: &pobr_core::skill_env::ActiveEffect<'a>,
+    effect: &pobr_rules::skill_env::ActiveEffect<'a>,
 ) -> (&'a str, u32, u32) {
     let data = scope.data;
     let (gem_id, gem_level, corrupted, global) = source_gem(data, group, effect);
@@ -154,7 +154,7 @@ pub(crate) fn from_corrupted_gem(data: &BuildData, group: &SocketGroup) -> bool 
 fn source_gem<'a>(
     data: &BuildData,
     group: &'a SocketGroup,
-    effect: &pobr_core::skill_env::ActiveEffect<'a>,
+    effect: &pobr_rules::skill_env::ActiveEffect<'a>,
 ) -> (&'a str, u32, bool, Option<u32>) {
     let own = group
         .gem_skills
@@ -202,7 +202,7 @@ fn supported_skill<'a>(
     support_index: usize,
 ) -> Option<&'a crate::build::GemSkillRef> {
     let gems = group.gem_inputs();
-    let index = pobr_core::skill_env::supported_gem_index(
+    let index = pobr_rules::skill_env::supported_gem_index(
         &group.enabled_group(&gems),
         data,
         support_index,
@@ -283,15 +283,15 @@ pub(crate) fn skill_summaries(prepared: &Build, data: &BuildData) -> Vec<MainSki
 fn resolve_skill_level_with_gem_bonus(
     scope: SelectionScope<'_>,
     group: &SocketGroup,
-    effect: pobr_core::skill_env::ActiveEffect<'_>,
+    effect: pobr_rules::skill_env::ActiveEffect<'_>,
 ) -> Option<ResolvedSkillLevel> {
     let skill_id = effect.skill_id;
     let data = scope.data;
     let (_, base_level, bonus) = level_source(scope, group, &effect);
-    if pobr_core::dbg_env!("POBR_DBG_GEMLVL").is_some() {
+    if pobr_calc::dbg_env!("POBR_DBG_GEMLVL").is_some() {
         eprintln!("[POBR_GEMLVL] {skill_id} base={base_level} bonus={bonus}");
     }
-    let mut resolved = pobr_core::skill_env::resolve_skill_level(
+    let mut resolved = pobr_rules::skill_env::resolve_skill_level(
         data,
         skill_id,
         base_level.saturating_add(bonus),
@@ -314,7 +314,7 @@ fn adopt_support_cooldown(
     skill_id: &str,
     resolved: &mut ResolvedSkillLevel,
 ) {
-    use pobr_core::skill_env::StatSetLookup;
+    use pobr_rules::skill_env::StatSetLookup;
     let judgement = crate::support::judge_group_supports(group, data, skill_id, group.from_gem());
     let row = judgement.compatible.iter().find_map(|support| {
         let level = group.gem_skills.get(support.gem_index)?.gem_level;
@@ -355,7 +355,7 @@ pub(crate) fn support_granted_gem_levels(
         return 0;
     }
     let gems = group.gem_inputs();
-    pobr_core::skill_env::support_granted_gem_levels(
+    pobr_rules::skill_env::support_granted_gem_levels(
         &gem_judgements(group, data, skill_id),
         &gems,
         data,
@@ -369,9 +369,9 @@ fn gem_judgements(
     group: &SocketGroup,
     data: &BuildData,
     skill_id: &str,
-) -> Vec<pobr_core::skill_env::GroupSupportJudgement> {
+) -> Vec<pobr_rules::skill_env::GroupSupportJudgement> {
     let gems = group.gem_inputs();
-    pobr_core::skill_env::gem_judgements(&group.enabled_group(&gems), data, skill_id)
+    pobr_rules::skill_env::gem_judgements(&group.enabled_group(&gems), data, skill_id)
 }
 
 /// The quality half of [`support_granted_gem_levels`] (same scope and compatibility rules).
@@ -388,7 +388,7 @@ pub(crate) fn support_granted_gem_quality(
         return 0;
     }
     let gems = group.gem_inputs();
-    pobr_core::skill_env::support_granted_gem_quality(
+    pobr_rules::skill_env::support_granted_gem_quality(
         &gem_judgements(group, data, skill_id),
         &gems,
         data,
@@ -404,7 +404,7 @@ pub(crate) fn support_granted_gem_quality(
 pub(in crate::calc_orchestrator) fn gem_property_bonuses(
     scope: SelectionScope<'_>,
 ) -> Vec<GemPropertyBonus> {
-    use pobr_core::rules::config_interpreter::{ConfigInputValue, custom_modifier_lines};
+    use pobr_rules::rules::config_interpreter::{ConfigInputValue, custom_modifier_lines};
     let (build, data) = (scope.build, scope.data);
     // A notable an item allocates ("Allocates <name>") counts like an
     // allocated one, e.g. the "+5% to Quality of all Skills" of Paragon.
@@ -416,7 +416,7 @@ pub(in crate::calc_orchestrator) fn gem_property_bonuses(
         .flat_map(|def| def.stats.iter().cloned())
         .collect();
     let allocated_ids: Vec<u32> = build.tree.allocated_nodes.iter().map(|id| id.0).collect();
-    let mut bonuses = pobr_core::skill_env::gem_property_bonuses(
+    let mut bonuses = pobr_rules::skill_env::gem_property_bonuses(
         build,
         &allocated_ids,
         &granted_stats,
@@ -648,7 +648,7 @@ pub(crate) fn gemling_quality_flag(build: &Build, data: &BuildData) -> bool {
         .flat_map(|def| def.stats.iter().cloned())
         .collect();
     let allocated_ids: Vec<u32> = build.tree.allocated_nodes.iter().map(|id| id.0).collect();
-    pobr_core::skill_env::gemling_quality_flag(
+    pobr_rules::skill_env::gemling_quality_flag(
         &allocated_ids,
         &granted_stats,
         data.passive_nodes_for(build.tree_version.as_deref()),
@@ -665,7 +665,7 @@ pub(crate) fn gem_property_applies(
     skill_id: &str,
     corrupted: bool,
 ) -> bool {
-    pobr_core::skill_env::gem_property_applies(bonus, data, skill_types, skill_id, corrupted)
+    pobr_rules::skill_env::gem_property_applies(bonus, data, skill_types, skill_id, corrupted)
 }
 
 /// The sum of "`+N to Level of all <X> Skills`" level bonuses that apply to the main
@@ -676,7 +676,7 @@ pub(in crate::calc_orchestrator) fn additional_gem_levels(
     skill_id: &str,
     corrupted: bool,
 ) -> u32 {
-    pobr_core::skill_env::additional_gem_levels(
+    pobr_rules::skill_env::additional_gem_levels(
         scope.gem_property_bonuses(),
         scope.data,
         skill_id,
@@ -771,7 +771,7 @@ pub(crate) fn additional_ring_slot_allocated(build: &Build, data: &BuildData) ->
 /// modDB `Sum("INC")`, CalcPerform.lua:1326). Text is stripped of `{tag}`/`[A|B]`
 /// markers first, then compared lowercase.
 pub(crate) fn clean_grant_text(text: &str) -> String {
-    pobr_core::skill_env::clean_grant_text(text)
+    pobr_rules::skill_env::clean_grant_text(text)
 }
 
 /// Total INC for small-passive effect (the "N% increased effect of Small Passive
@@ -803,7 +803,7 @@ fn small_passive_effect_in<'a>(stats: impl Iterator<Item = &'a str>) -> f64 {
         // Few lines name it; the rest are not cleaned and lowercased at all. The
         // line may carry link markup inside the phrase ("effect of
         // [SmallPassive|Small Passive] Skills"), so only "small" is required.
-        if !pobr_core::skill_env::contains_ascii_ci(s, "small") {
+        if !pobr_rules::skill_env::contains_ascii_ci(s, "small") {
             continue;
         }
         let t = clean_grant_text(s);
@@ -856,10 +856,10 @@ mod small_passive_effect_tests {
 /// slot Kalandra's Touch is in).
 /// A GemProperty mod's attribute dimension (matching vendor `ModParser.lua:3468`'s
 /// `(%a+)` property capture: `level` / `quality`).
-pub(crate) use pobr_core::skill_env::{GemPropertyBonus, GemPropertyKind};
+pub(crate) use pobr_rules::skill_env::{GemPropertyBonus, GemPropertyKind};
 
 pub(crate) fn parse_gem_property_bonus(text: &str) -> Option<GemPropertyBonus> {
-    pobr_core::skill_env::parse_gem_property_bonus(text)
+    pobr_rules::skill_env::parse_gem_property_bonus(text)
 }
 
 /// Compatibility shim for the old call surface: `+N to Level of all <category> Skills`
@@ -867,7 +867,7 @@ pub(crate) fn parse_gem_property_bonus(text: &str) -> Option<GemPropertyBonus> {
 /// [`parse_gem_property_bonus`].
 #[cfg(test)]
 pub(crate) fn parse_gem_level_bonus(text: &str) -> Option<(u32, String)> {
-    pobr_core::skill_env::parse_gem_level_bonus(text)
+    pobr_rules::skill_env::parse_gem_level_bonus(text)
 }
 
 /// Derives a skill's display name from its granted effect id (lowercase, CamelCase
@@ -877,7 +877,7 @@ pub(crate) fn parse_gem_level_bonus(text: &str) -> Option<(u32, String)> {
 /// an actor suffix), used by `gem_level_category_matches`'s skill-name category branch
 /// (equivalent to `gemIdLookup`).
 pub(crate) fn skill_name_from_id(skill_id: &str) -> String {
-    pobr_core::skill_env::skill_name_from_id(skill_id)
+    pobr_rules::skill_env::skill_name_from_id(skill_id)
 }
 
 #[cfg(test)]
@@ -936,7 +936,7 @@ mod gem_level_tests {
         GemPropertyBonus, GemPropertyKind, parse_gem_level_bonus, parse_gem_property_bonus,
         skill_name_from_id,
     };
-    use pobr_core::skill_env::gem_level_category_matches;
+    use pobr_rules::skill_env::gem_level_category_matches;
 
     fn types(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()

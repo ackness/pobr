@@ -440,7 +440,7 @@ fn full_dps_uses_the_triggered_spell_rate_and_counted_totems() {
         .with_main_socket_group(1);
     let options = DataOrchestratorOptions {
         extra_modifier_texts: vec!["10000% increased Spell Damage".into()],
-        base_input: pobr_core::calc::MinimalInput {
+        base_input: pobr_calc::calc::MinimalInput {
             base_hit_min: 100.0,
             base_hit_max: 100.0,
             ..Default::default()

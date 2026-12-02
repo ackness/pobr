@@ -39,7 +39,7 @@
 - 新 worktree 需要本地编译时，用 `mise run warm <已编译的 checkout>` 复制缓存：优先写时复制，否则做保留时间戳的整份复制（细则见[本地复用](development-workflow.md#本地复用)）。分析工具设 `POBR_BIN` / `POBR_CACHE_DIR` 复用那份 CLI、台账与 PoB2 结果（见[改动配方](recipes.md#working-in-a-new-worktree)）。
 - 新增构建缓存、大批构建或排查磁盘不足时，用 `mise run cache` 与 `mise exec -- df -h .` 确认占用和剩余空间。其他 worktree、全局工具与包存储需另计；按[存储决策](development-workflow.md#storage-decisions)复用和清理，不把清缓存当作环境准备或验证步骤。
 - 根 `Cargo.toml` 的 dev/test profile（第三方依赖 `opt-level = 3`、`debug = "line-tables-only"`、`incremental = false`）是有意的设置。不要为“统一”或“加速”改它，也不要自动 `cargo clean`、改 features / `RUSTFLAGS`：这些都会让缓存失效。原因与临时调试变量见[缓存与磁盘占用](development-workflow.md#缓存与磁盘占用)。
-- Rust edition 2024。根 `[workspace.package].version` 是应用发布版本（与 `v0.x` tag 同步）；七个 `crates/` 库各自保留版本，应用发版不改库版本。
+- Rust edition 2024。根 `[workspace.package].version` 是应用发布版本（与 `v0.x` tag 同步）；各 `crates/` 库各自保留版本，应用发版不改库版本。
 
 <a id="验证分层本地提交默认定向验证"></a>
 
@@ -116,24 +116,26 @@ mise run audit:display [--release <tag>] <构筑集>  # 不开浏览器看网页
 
 ## Workspace 结构
 
-以根 [Cargo.toml](../Cargo.toml)、各 crate 的 `src/lib.rs` 和契约 / 回归测试为准。12 个成员：7 个库、2 个应用、3 个 Rust 工具（`tools/precompile-mods`、`tools/pobr-pack`、`tools/pobr-parity`）；`web/` 与 Lua oracle 不在 Cargo workspace 里。把 RePoE 事实转换成运行 JSON 的 `pobr-data-adapter` 及其领域政策在 [ackness/repoe](https://github.com/ackness/repoe/tree/master/tools/pobr-data-adapter)，经不可移动的 tag `contract/<n>.<m>` 依赖本仓库的数据契约 `pobr-data`。改动数据包类型、加载解释或数据仓库调用的 `pobr-data` 代码前，先读[数据契约版本](data-architecture.md#31-数据契约版本)：何时把 `CONTRACT_VERSION` 加 1、何时打 tag 只在那里规定；只改引擎不需要 tag。
+以根 [Cargo.toml](../Cargo.toml)、各 crate 的 `src/lib.rs` 和契约 / 回归测试为准。14 个成员：9 个库、2 个应用、3 个 Rust 工具（`tools/precompile-mods`、`tools/pobr-pack`、`tools/pobr-parity`）；`web/` 与 Lua oracle 不在 Cargo workspace 里。把 RePoE 事实转换成运行 JSON 的 `pobr-data-adapter` 及其领域政策在 [ackness/repoe](https://github.com/ackness/repoe/tree/master/tools/pobr-data-adapter)，经不可移动的 tag `contract/<n>.<m>` 依赖本仓库的数据契约 `pobr-data`。改动数据包类型、加载解释或数据仓库调用的 `pobr-data` 代码前，先读[数据契约版本](data-architecture.md#31-数据契约版本)：何时把 `CONTRACT_VERSION` 加 1、何时打 tag 只在那里规定；只改引擎不需要 tag。
 
 | 成员 | 职责 |
 |------|------|
 | `crates/pobr-data` | 纯数据定义（入库 JSON 格式在 `catalog/`，另有 damage / build_config / display_stat / stat / monster 等类型，以及数据仓库 adapter 也用的纯文本工具 `text`），不含计算或 I/O，是所有 crate 的底层 |
-| `crates/pobr-core` | Modifier 解析、存储、汇总、计算与来源归因；不做 I/O |
+| `crates/pobr-calc` | 纯数学计算内核：`model/`、`aggregate/`（`ModDb`）、`calc/`、`attribute/`（`TraceGraph`）；只依赖 `pobr-data` 与 `thiserror`，不做文本解析或 I/O |
+| `crates/pobr-rules` | 词条文本解析（`parse/`）、规则与统一 `HandlerRegistry`（`rules/`、`handlers/`）、来源接入（`ingest/`）、技能环境（`skill_env/`）与带规则会话（`session`）；不做 I/O |
+| `crates/pobr-core` | 临时零逻辑兼容重导出层，仅供 `apps/pobr-wasm` 过渡期使用；迁移完成后删除 |
 | `crates/pobr-gamedata` | 运行时数据加载器；计算所需游戏数据的文件 I/O 集中在此：`GameData::new(version_dir)` 按域懒加载，WASM 用 `GameData::from_memory` |
 | `crates/pobr-i18n` | 与语言无关的游戏文本引擎：`LocalePack` 读入一种语言的翻译库语言包（调用方传入内容，不做 I/O），回退链由语言包 `_meta.json` 的 `fallback` 声明；`lines::LineParser`（目标语言词条行 → 英文规范行）与 `LineRenderer`（英文 → 目标语言显示）按语言包模板匹配，是否为目标语言也由模板与名词判断；只依赖 `pobr-data` |
 | `crates/pobr-tree` | 天赋树拓扑、已分配节点的词条收集、范围珠宝、加点编辑（`allocation::AllocationTree::edit`） |
 | `crates/pobr-build` | Build 状态、PoB 构筑码编解码与 XML 读写（`xml_build` / `xml_write`）、游戏 Planner `.build` 导入导出（`planner_file`）、导入识别、计算编排、诊断和构筑对比；`locale` 为 CLI 严格加载语言链，为 WASM 按快照惰性加载并缓存，两端复用语言表读取和回退规则 |
-| `crates/pobr-item` | `ParsedItem` 共享物品原文分段；编辑视图（`ItemDraft`）保留注解与未选变体，计算视图解析已选词条与局部属性。`pobr-core` 负责词条规则映射、来源归因和计算 |
+| `crates/pobr-item` | `ParsedItem` 共享物品原文分段；编辑视图（`ItemDraft`）保留注解与未选变体，计算视图解析已选词条与局部属性。`pobr-rules` 负责词条规则映射与来源接入，`pobr-calc` 负责汇总与计算 |
 | `apps/pobr-cli` | CLI `pobr`：`calculate` / `calculate-build` / `parse-mod` / `explain-mod` / `parse-item` / `decode-code` / `encode-code`，全局 `--lang <code>` 按数据包语言包读入与显示词条行；命令逻辑在 lib |
 | `apps/pobr-wasm` | `build_api/` 的 JSON 契约；默认 features 可在宿主测试，`wasm` 启用绑定，`diagnostics` 启用计时与 fixture 生成目标 |
 | `tools/precompile-mods` | 词条规则离线预编译、语料覆盖与审计（`generated/parsed_mods.json`、`modifier-audit.json`；`--check` 校验运行时合并后的规则集） |
 | `tools/pobr-parity` | 离线 PoB2 对账、exporter 规则裁剪、语料诊断（`calculate-build` / `diagnose` / `accuracy` / `snapshot` / `pob-keys`），严格不进入 `pobr-cli` / `pobr-wasm` 依赖树 |
 | `tools/pob2-oracle` | 非 workspace 成员（Lua wrapper）：无界面启动固定版本 PoB2，把完整计算分解输出为 JSON |
 
-依赖方向：`pobr-data` 在最底层；`pobr-build` 组合计算、物品、树与数据加载；应用层使用它们。生产计算核心不读文件；测试辅助（`pobr-core` 的 `test-rules`、`pobr-gamedata` 的 `test-pins`、`pobr-data` 的 `test-fixtures`）在 feature 后面，只由 dev-dependencies 启用。
+依赖方向：`pobr-data` 在最底层；`pobr-build` 组合计算、物品、树与数据加载；应用层使用它们。生产计算核心不读文件；测试辅助（`pobr-rules` 的 `test-rules`、`pobr-gamedata` 的 `test-pins`、`pobr-data` 的 `test-fixtures`）在 feature 后面，只由 dev-dependencies 启用。
 
 其他目录：`web/`（React / TypeScript / Vite；`src/api/` 定义 JSON 边界并默认在 module Worker 中运行 WASM，`public/` 是静态资源、同步数据与 Pages Worker，另有 `e2e/` 与 `worker-tests/`）、`data/`（Git 只跟踪 `CURRENT` 与两份自有规则；版本目录和七份外部 shared 输入按 `pipeline/data.lock.json` 临时准备）、`pipeline/`（固定输入声明、导入、组包、候选与诊断）、`examples/`（回归与参考语料）、`devs/`（开发脚本、CI 基线与 fixtures；差异登记在 `scripts/known-differences.json`）、`docs/mechanics/reference/`（被代码引用的早期机制研究）。当前行为契约集中在 `docs/`。
 
@@ -151,7 +153,7 @@ mise run audit:display [--release <tag>] <构筑集>  # 不开浏览器看网页
 
 ## 计算引擎架构
 
-`pobr-core` 按 Modifier 的生命周期分目录（见 [lib.rs](../crates/pobr-core/src/lib.rs)）：
+计算引擎按 Modifier 的生命周期拆分为 `pobr-calc`、`pobr-rules` 与 `pobr-build::display`：
 
 | 目录 | 职责 |
 |------|------|
@@ -163,7 +165,7 @@ mise run audit:display [--release <tag>] <构筑集>  # 不开浏览器看网页
 | `aggregate/` | `ModDb`：sum / more / flag / override / list 与带 trace 的查询 |
 | `calc/` | `CalculationSession` / `Env` 与 offence、defence、ailment、buff、EHP、恢复等阶段；`perform.rs` 执行各阶段 |
 | `attribute/` | TraceGraph 与 direct / marginal / interaction 归因 |
-| `display_catalog.rs` | 可展示字段、单位、PoB key 与明细种类 |
+| `pobr-build::display` | 可展示字段目录（`catalog.rs`）、单位、PoB key、面板视图与明细来源（`SessionDetailExt`） |
 
 数据流：数据 / 文本 → 解析与规则映射 → 来源接入 → ModDb → calc → OutputTable / Breakdown / Trace / Attribution。旧的 `pobr_core::mod_parser`、`mod_db`、`modifier` 等公共路径由 `lib.rs` 重导出保留，不代表源码仍在根目录。
 
@@ -185,8 +187,8 @@ mise run audit:display [--release <tag>] <构筑集>  # 不开浏览器看网页
 
 方向（项目所有者，2026-10）：PoBR 是独立实现的引擎，不是 PoB2 的移植。PoB2 构筑码的导入导出是要保留的产品功能；它的代码和数据是要逐步减少的依赖。“逐步”是约束的一部分：不做一次性重写，每一步都保持门禁通过。
 
-- 机制以游戏自己的定义为依据：`data/<版本>/base/` 的 stat id、技能数据和常量，词条文本，官方 patch notes。代码和测试的出处写这些（例如 `attack_damage_final_permyriad_per_rage = 100`，范例见 `crates/pobr-core/src/calc/rage.rs`）；PoB2 只用于交叉核对。
-- 技能 stat 的含义写进 `crates/pobr-core/src/rules/skill_stats.rs`：以游戏 stat id 为键，用引擎自己的 modifier 表达。这张表先于随 owner 包导入、由 PoB2 转换的 `skill_stat_map.json` 查询；抽取映射拒绝或缺失的 stat（`mise run diagnose` 第 4 节）优先在这里补，不扩充按 PoB2 名称写的白名单。
+- 机制以游戏自己的定义为依据：`data/<版本>/base/` 的 stat id、技能数据和常量，词条文本，官方 patch notes。代码和测试的出处写这些（例如 `attack_damage_final_permyriad_per_rage = 100`，范例见 `crates/pobr-calc/src/calc/rage.rs`）；PoB2 只用于交叉核对。
+- 技能 stat 的含义写进 `crates/pobr-rules/src/rules/skill_stats.rs`：以游戏 stat id 为键，用引擎自己的 modifier 表达。这张表先于随 owner 包导入、由 PoB2 转换的 `skill_stat_map.json` 查询；抽取映射拒绝或缺失的 stat（`mise run diagnose` 第 4 节）优先在这里补，不扩充按 PoB2 名称写的白名单。
 - 不新增“因为 vendor `X.lua:行号` 这样写”式的注释：行号随 vendor 升级失效，也说明不了游戏规则。改到旧代码时顺手换成规则本身的描述。
 - 结果不同时，先按游戏词条和数据判断谁对，不默认 PoB2 正确。PoBR 自有的词条规则声明 `exporter: "absent"`（导出工具没有实现）或 `"differs"`（口径不同），并填 `game_source`；absent 规则在参考口径下自动排除。确认的有意差异写进 [pob2-differences.md](pob2-differences.md)，逐行登记到 `devs/scripts/known-differences.json`。
 - 普通技能、树、基底、符文、actor 与描述已逐批由目标事实接回原消费者；parser、config、special、部分 stat-map／关系、传奇与兼容字段仍保留固定 PoB2／社区解释。按字段区分自主事实、策展与历史 codec，不把整个已迁域重新归为 PoB2 导出依赖。现存依赖和退出顺序见 [pob2-differences.md](pob2-differences.md#数据来源现状与退出顺序)；自有规则仍以游戏依据和实际输出需求实现。
@@ -222,7 +224,7 @@ L3 的版本对应关系由 [devs/reference-sources.json](../devs/reference-sour
 - 语料：`examples/demo-bd-test/builds/`（2026-06 抓取，parity 门禁）；`examples/wasm-benchmark/builds/`（8 个）与 `examples/reference-builds/tuned/`（找差异、修引擎）；`examples/reference-builds/holdout/`（**只测量**：不对它运行 `triage` / `diagnose` / `compare`，不按它的差异挑选要修的内容）。`ninja-top10-2026-10-26/`、`batch-2026-10-27/` 等额外批次不在默认门禁里，见 [reference-builds](../examples/reference-builds/README.md)。
 - 依赖本地 vendor 的对照可能跳过，要如实记录，不能把跳过当作公式已验证。
 
-集成测试目标：`pobr-build` 是 `codec`、`dualrun`、`parity`、`skills`、`tree_convert`；`pobr-core` 是 `aggregation`、`ailments`、`defence`、`engine`、`golden`、`offence`、`parser`、`sources`。子目录里的文件是这些目标的模块，`--test` 用汇总目标名。参考口径的细节见 [diagnostics.md](diagnostics.md#参考口径导出工具规则与语料)。
+集成测试目标：`pobr-calc` 是 `aggregation`、`defence`、`engine`、`offence`；`pobr-rules` 是 `aggregation`、`defence`、`engine`、`golden`、`offence`、`parser`、`real_data`、`sources`；`pobr-build` 是 `codec`、`display`、`dualrun`、`parity`、`real_data`、`skills`、`tree_convert`。子目录里的文件是这些目标的模块，`--test` 用汇总目标名。参考口径的细节见 [diagnostics.md](diagnostics.md#参考口径导出工具规则与语料)。
 
 ## 排查数值差异（诊断闭环）
 

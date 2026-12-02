@@ -9,10 +9,10 @@ use pobr_build::{
     Build, BuildConfig, BuildData, CharacterIdentity, DataOrchestratorOptions, SocketGroup,
     calculate_with_data,
 };
-use pobr_core::calc::MinimalInput;
-use pobr_core::rules::config_interpreter::ConfigInputValue;
+use pobr_calc::calc::MinimalInput;
 use pobr_data::monster::EnemyTier;
 use pobr_data::prelude::DamageType;
+use pobr_rules::rules::config_interpreter::ConfigInputValue;
 
 use crate::test_data as load_build_data;
 

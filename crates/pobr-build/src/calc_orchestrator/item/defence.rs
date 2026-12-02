@@ -1,6 +1,6 @@
 //! defence — armour/evasion/ES/ward/spirit/block + per-slot defence scaling.
 
-use pobr_core::Modifier;
+use pobr_calc::Modifier;
 use pobr_data::item::{EquipmentSlot, Item};
 use pobr_data::modifier::ModType;
 use pobr_data::source::{ModifierSource, SourceId, SourceKind};
@@ -13,8 +13,8 @@ use super::weapon::{clean_item_text, weapon_mod_texts};
 
 use crate::build::Build;
 use crate::build_data::BuildData;
-use pobr_core::ModTag;
-use pobr_core::skill_env::item_local_defences;
+use pobr_calc::ModTag;
+use pobr_rules::skill_env::item_local_defences;
 
 /// Injects each item's local defence values as slot-tagged BASE modifiers.
 /// Known bases are recomputed from the game's base value, local flat/increased
@@ -162,14 +162,14 @@ fn item_local_ward(item: &Item, data: &BuildData) -> Option<f64> {
     let base = armour.map_or_default(|a| a.ward);
     // Elsewhere, on a weapon, the line is the character's.
     let flat = if armour.is_some() {
-        pobr_core::skill_env::item_local_ward_flat(item)
+        pobr_rules::skill_env::item_local_ward_flat(item)
     } else {
         0.0
     };
     if base > 0 || flat > 0.0 {
         Some(
             ((f64::from(base) + flat)
-                * (1.0 + pobr_core::skill_env::item_local_ward_inc(item) / 100.0)
+                * (1.0 + pobr_rules::skill_env::item_local_ward_inc(item) / 100.0)
                 * (1.0 + f64::from(item.quality) / 100.0))
                 .round(),
         )

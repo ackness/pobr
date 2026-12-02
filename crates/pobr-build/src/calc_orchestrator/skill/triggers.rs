@@ -1,6 +1,6 @@
 //! Build wiring for trigger recognition, source calculations and limitations.
 
-use pobr_core::Modifier;
+use pobr_calc::Modifier;
 
 use super::super::DataOrchestratorOptions;
 use super::super::calculate_prepared_in_scope;
@@ -24,7 +24,7 @@ pub(in crate::calc_orchestrator) fn trigger_source_stats(
     group: &SocketGroup,
     source_gem: &crate::build::GemSkillRef,
     main_skill_id: &str,
-) -> Option<pobr_core::calc::TriggerSourceStats> {
+) -> Option<pobr_calc::calc::TriggerSourceStats> {
     if source_gem.skill_id == main_skill_id || context.is_trigger_source {
         return None;
     }
@@ -41,7 +41,7 @@ pub(in crate::calc_orchestrator) fn trigger_source_stats(
         scope,
         options,
     };
-    pobr_core::skill_env::TriggerSubCalc::source_stats(&mut sub, group_index, gem_index)
+    pobr_rules::skill_env::TriggerSubCalc::source_stats(&mut sub, group_index, gem_index)
 }
 
 /// Whether `main_skill_id` or another gem in `group` matches a `trigger_configs`
@@ -54,10 +54,10 @@ pub(crate) fn recognize_trigger_config(
 ) -> bool {
     let gems = group.gem_inputs();
     let eg = group.enabled_group(&gems);
-    pobr_core::skill_env::recognize_trigger_config(data, &eg, main_skill_id).is_some()
+    pobr_rules::skill_env::recognize_trigger_config(data, &eg, main_skill_id).is_some()
 }
 
-/// The orchestrator's [`pobr_core::skill_env::TriggerSubCalc`] implementation: clones
+/// The orchestrator's [`pobr_rules::skill_env::TriggerSubCalc`] implementation: clones
 /// the prepared build, points `main_socket_group`/`main_active_skill` at the source gem,
 /// and runs a one-level-deep calculation (trigger relations stripped inside
 /// via `context.trigger_source()`).
@@ -67,12 +67,12 @@ struct OrchestratorSubCalc<'a> {
     options: &'a DataOrchestratorOptions,
 }
 
-impl pobr_core::skill_env::TriggerSubCalc for OrchestratorSubCalc<'_> {
+impl pobr_rules::skill_env::TriggerSubCalc for OrchestratorSubCalc<'_> {
     fn source_stats(
         &mut self,
         group_index: usize,
         gem_index: usize,
-    ) -> Option<pobr_core::calc::TriggerSourceStats> {
+    ) -> Option<pobr_calc::calc::TriggerSourceStats> {
         // The engine enumerates enabled groups; Build selection stores positions
         // in the complete list, including disabled groups.
         let (build, data) = (self.scope.build, self.scope.data);
@@ -130,7 +130,7 @@ impl pobr_core::skill_env::TriggerSubCalc for OrchestratorSubCalc<'_> {
         if action_rate <= 0.0 {
             return None;
         }
-        let stats = pobr_core::calc::TriggerSourceStats {
+        let stats = pobr_calc::calc::TriggerSourceStats {
             action_rate,
             hit_chance: out.hit_chance,
             crit_chance: out.crit_chance,
@@ -147,7 +147,7 @@ impl pobr_core::skill_env::TriggerSubCalc for OrchestratorSubCalc<'_> {
     }
 }
 
-/// Delegates recognition and modifiers to [`pobr_core::skill_env::trigger_modifiers`].
+/// Delegates recognition and modifiers to [`pobr_rules::skill_env::trigger_modifiers`].
 /// Sources run through [`OrchestratorSubCalc`]; unmodelled mechanics join the
 /// session's existing limitation channel. `energy_triggers` selects the game or
 /// reference basis for both rates and limitations.
@@ -178,7 +178,7 @@ pub(in crate::calc_orchestrator) fn trigger_modifiers(
         scope,
         options,
     };
-    let mut ctx = pobr_core::skill_env::TriggerCtx {
+    let mut ctx = pobr_rules::skill_env::TriggerCtx {
         groups: build,
         equipment: build,
         sub_calc: &mut sub,
@@ -188,7 +188,7 @@ pub(in crate::calc_orchestrator) fn trigger_modifiers(
         energy_triggers: options.energy_triggers,
         limits: &mut limits,
     };
-    let mods = pobr_core::skill_env::trigger_modifiers(
+    let mods = pobr_rules::skill_env::trigger_modifiers(
         &mut ctx,
         data,
         bonuses,
@@ -213,7 +213,7 @@ mod support_judgement_tests {
     use super::super::mods::support_modifiers;
     use crate::build::SocketGroup;
     use crate::support::judge_group_supports;
-    use pobr_core::skill_env::GroupSupportJudgement;
+    use pobr_rules::skill_env::GroupSupportJudgement;
     use std::collections::HashMap;
 
     /// Constructs a minimal GrantedEffectDef (judgement-relevant fields configurable, rest default).
@@ -451,7 +451,7 @@ mod trigger_memo_tests {
         let mut expected_sub = build.clone();
         expected_sub.main_socket_group = Some(1);
         expected_sub.socket_groups[0].main_active_skill = Some(1);
-        let cached_stats = pobr_core::calc::TriggerSourceStats {
+        let cached_stats = pobr_calc::calc::TriggerSourceStats {
             action_rate: 2.5,
             hit_chance: 1.0,
             crit_chance: 0.5,

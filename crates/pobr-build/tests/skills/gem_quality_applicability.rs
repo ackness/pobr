@@ -4,9 +4,9 @@ use pobr_build::{
     Build, BuildData, DataOrchestratorOptions, SocketGroup, calculate_with_data_report,
     calculate_with_data_session,
 };
-use pobr_core::skill_env::{StatMapCtx, StatMapMode, StatSetLookup, buff_skill_specs};
 use pobr_data::catalog::{GemQualityMetadata, QualityStatSetScopes};
 use pobr_data::passive_tree::NodeId;
+use pobr_rules::skill_env::{StatMapCtx, StatMapMode, StatSetLookup, buff_skill_specs};
 
 const NODE: u32 = 14429;
 const RADIUS: &str = "active_skill_base_area_of_effect_radius";
@@ -528,7 +528,7 @@ fn warcry_own_additional_quality_reaches_existing_cooldown_modifier() {
     for quality in [0, 20, 26] {
         let build = selected("WolfLunarBlessingPlayer", quality, 1, false);
         for alt in [false, true] {
-            let specs = pobr_core::skill_env::warcry_skill_specs(
+            let specs = pobr_rules::skill_env::warcry_skill_specs(
                 &mut StatMapCtx::data(data.stat_map_catalog.as_deref()),
                 &build,
                 data,

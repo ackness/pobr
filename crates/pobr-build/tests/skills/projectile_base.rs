@@ -9,10 +9,10 @@ use pobr_build::{
     Build, BuildData, DataOrchestratorOptions, SocketGroup, calculate_with_data_report,
     calculate_with_data_session,
 };
-use pobr_core::rules::stat_map_engine::StatMapCatalog;
-use pobr_core::skill_env::StatMapMode;
 use pobr_data::catalog::{QualityStat, SkillStatSetDef, StatSetDef};
 use pobr_data::item::{EquipmentSlot, Item, ItemBaseId, ItemRarity, RolledDefence};
+use pobr_rules::rules::stat_map_engine::StatMapCatalog;
+use pobr_rules::skill_env::StatMapMode;
 use serde_json::json;
 
 fn stat_set(id: &str, index: u32, stats: &[(&str, f64)]) -> StatSetDef {
@@ -158,8 +158,8 @@ fn catalog_free_raw_totals_replace_the_fallback_once() {
 
 #[test]
 fn item_additions_keep_the_native_total_or_the_default_base() {
-    static RULES: LazyLock<Arc<pobr_core::parse::mod_parser::CompiledParserRules>> =
-        LazyLock::new(|| Arc::new(pobr_core::parse::mod_parser::test_compiled_rules()));
+    static RULES: LazyLock<Arc<pobr_rules::parse::mod_parser::CompiledParserRules>> =
+        LazyLock::new(|| Arc::new(pobr_rules::parse::mod_parser::test_compiled_rules()));
     let item = Item {
         base: ItemBaseId::from("Ring"),
         rarity: ItemRarity::Rare,
@@ -364,8 +364,8 @@ Adds 10 to 20 Physical Damage
             assert!(on.output().total_hit_avg > 0.0);
             assert_eq!(on.output().total_hit_avg, off.output().total_hit_avg);
             assert_eq!(
-                pobr_core::display_value(on.output(), "TotalDPS"),
-                pobr_core::display_value(off.output(), "TotalDPS")
+                pobr_build::display_value(on.output(), "TotalDPS"),
+                pobr_build::display_value(off.output(), "TotalDPS")
             );
         }
     }

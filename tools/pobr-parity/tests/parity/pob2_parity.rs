@@ -14,7 +14,7 @@
 use pobr_build::{
     BuildData, DataOrchestratorOptions, calculate_with_data, decode_pob_code, parse_build_from_code,
 };
-use pobr_core::calc::{MinimalInput, OutputTable};
+use pobr_calc::calc::{MinimalInput, OutputTable};
 use pobr_data::monster::EnemyTier;
 use std::collections::HashMap;
 

@@ -259,10 +259,10 @@ fn same_config(a: &crate::build_config::BuildConfig, b: &crate::build_config::Bu
 }
 
 fn same_raw_inputs(
-    a: &pobr_core::rules::config_interpreter::RawConfigInputs,
-    b: &pobr_core::rules::config_interpreter::RawConfigInputs,
+    a: &pobr_rules::rules::config_interpreter::RawConfigInputs,
+    b: &pobr_rules::rules::config_interpreter::RawConfigInputs,
 ) -> bool {
-    use pobr_core::rules::config_interpreter::{ConfigInputValue, RawConfigInputs};
+    use pobr_rules::rules::config_interpreter::{ConfigInputValue, RawConfigInputs};
     fn same_values(
         a: &std::collections::BTreeMap<String, ConfigInputValue>,
         b: &std::collections::BTreeMap<String, ConfigInputValue>,

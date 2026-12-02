@@ -35,7 +35,7 @@ from .worktree import checkout
 
 REPO = checkout() or Path.cwd()
 # The engine's own meaning of skill stats, keyed by the game's stat id.
-SKILL_STATS_RS = REPO / "crates/pobr-core/src/rules/skill_stats.rs"
+SKILL_STATS_RS = REPO / "crates/pobr-rules/src/rules/skill_stats.rs"
 # How many records of a kind, and how many names of a list, are printed.
 LIMIT = 10
 # A unique's search tags in PoB2's item text.

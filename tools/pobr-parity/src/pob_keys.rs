@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use pobr_core::display_catalog::display_catalog_ref;
+use pobr_build::display_catalog::display_catalog_ref;
 
 /// Display stats whose PoB2 output key differs from PoBR's display stat id.
 const NON_IDENTITY_KEYS: &[(&str, &str)] = &[
@@ -110,15 +110,15 @@ const UNMAPPED_UTILITY_SUFFIXES: &[&str] = &[
 /// Whether `id` is one of the display stats that has no PoB2 key.
 pub fn has_no_pob_key(id: &str) -> bool {
     if UNMAPPED_LITERAL_STATS.contains(&id)
-        || pobr_core::calc::beira_ground::STATS.contains(&id)
-        || pobr_core::calc::combo::STATS.contains(&id)
-        || pobr_core::calc::remnant_pickup::STATS.contains(&id)
-        || pobr_core::calc::volatility_events::STATS.contains(&id)
-        || pobr_core::calc::charge_generation::STATS.contains(&id)
+        || pobr_calc::calc::beira_ground::STATS.contains(&id)
+        || pobr_calc::calc::combo::STATS.contains(&id)
+        || pobr_calc::calc::remnant_pickup::STATS.contains(&id)
+        || pobr_calc::calc::volatility_events::STATS.contains(&id)
+        || pobr_calc::calc::charge_generation::STATS.contains(&id)
     {
         return true;
     }
-    if let Some((_, field)) = pobr_core::calc::utility::item_stat(id) {
+    if let Some((_, field)) = pobr_calc::calc::utility::item_stat(id) {
         return UNMAPPED_UTILITY_SUFFIXES.contains(&field);
     }
     false
@@ -166,8 +166,8 @@ pub fn sidebar_catalog_pob_keys() -> Vec<(String, String)> {
         .iter()
         .filter(|def| {
             let id = def.id.as_str();
-            pobr_core::calc::utility::item_stat(id).is_none()
-                && !pobr_core::calc::utility::GLOBAL_STATS
+            pobr_calc::calc::utility::item_stat(id).is_none()
+                && !pobr_calc::calc::utility::GLOBAL_STATS
                     .iter()
                     .any(|(global_id, _)| *global_id == id)
         })
@@ -200,7 +200,7 @@ mod tests {
         for &id in UNMAPPED_LITERAL_STATS {
             assert_eq!(pob_key(id), None, "{id} should have no PoB2 key");
         }
-        for &id in pobr_core::calc::combo::STATS {
+        for &id in pobr_calc::calc::combo::STATS {
             assert_eq!(pob_key(id), None, "{id} should have no PoB2 key");
         }
         assert_eq!(pob_key("Flask1GuardAfterEffect"), None);

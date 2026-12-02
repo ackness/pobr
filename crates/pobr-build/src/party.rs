@@ -1,9 +1,9 @@
 //! PoB2 Party transport. Text blocks remain editable and round-trip verbatim.
 use std::collections::BTreeMap;
 
-use pobr_core::calc::session::PartyBuffSpec;
-use pobr_core::calc::{BuffKind, BuffSpec};
-use pobr_core::{ModValue, Modifier};
+use pobr_calc::calc::session::PartyBuffSpec;
+use pobr_calc::calc::{BuffKind, BuffSpec};
+use pobr_calc::{ModValue, Modifier};
 use pobr_data::prelude::*;
 use quick_xml::{Reader, events::Event};
 use serde::{Deserialize, Serialize};
@@ -370,8 +370,8 @@ fn parse_modifier(
     stats: &BTreeMap<String, f64>,
     skill_type_table: &pobr_data::skill::SkillTypeTable,
 ) -> Option<Modifier> {
-    use pobr_core::rules::stat_map_engine::translate_tag;
     use pobr_data::catalog::stat_map::StatMapValue;
+    use pobr_rules::rules::stat_map_engine::translate_tag;
     let fields: Vec<_> = line.split('|').collect();
     if fields.len() != 7 {
         return None;

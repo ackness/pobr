@@ -294,7 +294,7 @@ fn item_grant_keeps_an_api_created_manual_gem_independent() {
 #[test]
 fn a_buff_has_the_name_the_game_shows() {
     let data = crate::test_data();
-    let name = |skill| pobr_core::skill_env::buff_skill_name(data, skill);
+    let name = |skill| pobr_rules::skill_env::buff_skill_name(data, skill);
     assert_eq!(name("SnipersMarkPlayer"), "Sniper's Mark");
     assert_eq!(name("ArcticArmourPlayer"), "Arctic Armour");
     assert_eq!(name("SummonBeastPlayer"), "Summon Beast");

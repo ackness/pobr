@@ -21,13 +21,13 @@ function constantStrings(source: string, constant: string): string[] {
 // Inspect declarations without building Cargo or relying only on the subset
 // present in a frozen build. Dynamic utility slots and shared STATS are included.
 function displayIds(): Set<string> {
-  const source = read('crates/pobr-core/src/display_catalog.rs');
+  const source = read('crates/pobr-build/src/display/catalog.rs');
   const ids = new Set([...source.matchAll(/computed\(\s*"([^"]+)"/g)].map(match => match[1]));
   expect(ids.size).toBeGreaterThan(500);
-  for (const match of source.matchAll(/for id in crate::calc::(\w+)::STATS/g)) {
-    for (const id of constantStrings(read(`crates/pobr-core/src/calc/${match[1]}.rs`), 'STATS')) ids.add(id);
+  for (const match of source.matchAll(/for id in pobr_calc::calc::(\w+)::STATS/g)) {
+    for (const id of constantStrings(read(`crates/pobr-calc/src/calc/${match[1]}.rs`), 'STATS')) ids.add(id);
   }
-  const utility = read('crates/pobr-core/src/calc/utility.rs');
+  const utility = read('crates/pobr-calc/src/calc/utility.rs');
   const global = utility.match(/pub const GLOBAL_STATS:[^=]*=\s*&\[([\s\S]*?)\];/)![1];
   for (const match of global.matchAll(/\(\s*"([^"]+)"/g)) ids.add(match[1]);
   const common = constantStrings(utility, 'ITEM_STATS');

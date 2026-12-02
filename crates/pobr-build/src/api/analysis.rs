@@ -7,8 +7,8 @@
 
 use std::collections::BTreeMap;
 
-use pobr_core::ingest::item_text::parse_pob_xml_item;
 use pobr_data::passive_tree::NodeId;
+use pobr_rules::ingest::item_text::parse_pob_xml_item;
 use serde::{Deserialize, Serialize};
 
 use super::request::{

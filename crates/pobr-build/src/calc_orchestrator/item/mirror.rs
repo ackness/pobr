@@ -15,9 +15,9 @@ use crate::build::Build;
 /// wrappers, flags, text, conditions and attribution intact. A delta copy is not
 /// equivalent for MORE or OVERRIDE modifiers.
 pub(crate) fn scale_item_bonuses(
-    modifiers: &mut [pobr_core::Modifier],
+    modifiers: &mut [pobr_calc::Modifier],
     scale: f64,
-    rules: &pobr_core::HighPrecisionRules,
+    rules: &pobr_calc::HighPrecisionRules,
 ) {
     if scale == 1.0 {
         return;
@@ -27,12 +27,12 @@ pub(crate) fn scale_item_bonuses(
             continue;
         }
         match &mut modifier.value {
-            pobr_core::ModValue::Number(value) => {
+            pobr_calc::ModValue::Number(value) => {
                 *value =
                     rules.scale_number(modifier.name.as_str(), modifier.mod_type, *value, scale);
             }
-            pobr_core::ModValue::NestedMods(inner) => scale_item_bonuses(inner, scale, rules),
-            pobr_core::ModValue::Bool(_) | pobr_core::ModValue::Text(_) => {}
+            pobr_calc::ModValue::NestedMods(inner) => scale_item_bonuses(inner, scale, rules),
+            pobr_calc::ModValue::Bool(_) | pobr_calc::ModValue::Text(_) => {}
         }
     }
 }
@@ -103,7 +103,7 @@ pub(in crate::calc_orchestrator) fn slot_bonus_effect_scales(
     // Only a line saying "bonuses gained from" can scale a slot, so the others are
     // dropped before they are cleaned and lowercased. Link markup may wrap a noun of
     // the phrase ("[Bonuses|bonuses]"), never the verb, so "gained from" is required.
-    let relevant = |text: &str| pobr_core::skill_env::contains_ascii_ci(text, "gained from");
+    let relevant = |text: &str| pobr_rules::skill_env::contains_ascii_ci(text, "gained from");
     let mut texts: Vec<String> = Vec::new();
     let nodes = data.passive_nodes_for(build.tree_version.as_deref());
     for id in &build.tree.allocated_nodes {
@@ -167,7 +167,8 @@ pub(in crate::calc_orchestrator) fn slot_bonus_effect_scales(
     }
     // Ordinary socketed jewels enter the same global ModDb as equipment. Match
     // their injection scaling (including The Adorned) before scaling the quiver.
-    let jewel_effect = pobr_core::skill_env::CorruptedJewelEffect::from_jewels(build.jewel_items());
+    let jewel_effect =
+        pobr_rules::skill_env::CorruptedJewelEffect::from_jewels(build.jewel_items());
     for (socket, jewel) in &build.jewels {
         let inc = super::super::collect::jewel_socket_increase(*socket, build, data, || {
             jewel_effect.increase_for(jewel)
@@ -233,7 +234,7 @@ mod tests {
     use super::scale_item_bonuses;
     use crate::build::Build;
     use crate::build_data::BuildData;
-    use pobr_core::{ModTag, ModValue, Modifier};
+    use pobr_calc::{ModTag, ModValue, Modifier};
     use pobr_data::catalog::BaseItemDef;
     use pobr_data::item::{EquipmentSlot, Item, ItemBaseId, ItemRarity, RolledDefence};
     use pobr_data::modifier::ModType;
@@ -304,7 +305,7 @@ mod tests {
             .with_tag(ModTag::condition("TestCondition", false))
             .with_origin(origin.clone())
         };
-        let rules = pobr_core::HighPrecisionRules::default();
+        let rules = pobr_calc::HighPrecisionRules::default();
         for (scale, expected) in [
             (1.0, payload(3.0, -20.0, 100.0)),
             (1.5, payload(4.0, -30.0, 150.0)),
@@ -327,7 +328,7 @@ mod tests {
             map.insert(mod_type.to_string(), precision);
             map
         };
-        let rules = pobr_core::HighPrecisionRules::from_def(HighPrecisionModsDef {
+        let rules = pobr_calc::HighPrecisionRules::from_def(HighPrecisionModsDef {
             default_high_precision: 1,
             more_default_round_decimals: 2,
             mods: BTreeMap::from([

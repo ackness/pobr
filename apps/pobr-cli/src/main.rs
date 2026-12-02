@@ -10,8 +10,8 @@ use std::io::Read;
 use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
+use pobr_calc::calc::MinimalInput;
 use pobr_cli::{CalculateBuildRequest, CalculateRequest, ParseItemRequest};
-use pobr_core::calc::MinimalInput;
 use pobr_data::monster::EnemyTier;
 
 #[derive(Debug, Parser)]

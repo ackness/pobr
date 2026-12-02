@@ -14,9 +14,9 @@
 
 use std::borrow::Cow;
 
-use pobr_core::calc::survivability::charge_multiplier_use_condition;
-use pobr_core::calc::{CalculationSession, CompletedCalculationSession};
-use pobr_core::{Modifier, ReadSnapshot, ReadVariables};
+use pobr_calc::calc::survivability::charge_multiplier_use_condition;
+use pobr_calc::{Modifier, ReadSnapshot, ReadVariables};
+use pobr_rules::session::{CalculationSession, CompletedCalculationSession};
 
 use super::sources::ReceivedLine;
 use pobr_data::catalog::value_expr::EffectTarget;
@@ -44,10 +44,10 @@ pub struct ModifierRef {
 impl ModifierRef {
     fn of(modifier: &Modifier) -> Self {
         let value = match &modifier.value {
-            pobr_core::ModValue::Number(number) => number.to_string(),
-            pobr_core::ModValue::Bool(flag) => flag.to_string(),
-            pobr_core::ModValue::Text(text) => text.clone(),
-            pobr_core::ModValue::NestedMods(_) => "[nested]".to_string(),
+            pobr_calc::ModValue::Number(number) => number.to_string(),
+            pobr_calc::ModValue::Bool(flag) => flag.to_string(),
+            pobr_calc::ModValue::Text(text) => text.clone(),
+            pobr_calc::ModValue::NestedMods(_) => "[nested]".to_string(),
         };
         let source = match &modifier.origin {
             Some(origin) => {
@@ -528,7 +528,7 @@ pub(crate) fn read_from_build_structure(
     active.then_some(reader)
 }
 
-pobr_core::define_pass_registry! {
+pobr_calc::define_pass_registry! {
     /// Conditions the orchestration sets from what a build has before the
     /// calculation. One it set for this build is in the calculation's condition
     /// map; one listed here it would have set for another build (another weapon,
@@ -587,7 +587,7 @@ pobr_core::define_pass_registry! {
 pub(crate) fn condition_set_from_build(condition: &str, data: &BuildData) -> bool {
     weapon_condition_from_data(condition, data)
         || OrchestrationCondition::contains(condition)
-        || pobr_core::calc::PassCondition::contains(condition)
+        || pobr_calc::calc::PassCondition::contains(condition)
         // `condition_set_by_a_pass` also recognises the family emitted for
         // enabled buffs/auras, including each Herald's display name.
         || condition.starts_with("AffectedBy")

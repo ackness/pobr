@@ -4,7 +4,7 @@
 //! and Coming Calamity's three 40% Herald bonuses (passive 28044).
 
 use pobr_build::{Build, BuildData, DataOrchestratorOptions, calculate_with_data, parse_build};
-use pobr_core::calc::OutputTable;
+use pobr_calc::calc::OutputTable;
 
 use crate::test_data as data;
 
@@ -44,8 +44,8 @@ fn close(actual: f64, expected: f64) {
 #[test]
 fn arc_remaining_chain_quality_scales_the_selected_hit() {
     use pobr_build::calculate_with_data_session;
-    use pobr_core::rules::config_interpreter::ConfigInputValue;
     use pobr_data::passive_tree::NodeId;
+    use pobr_rules::rules::config_interpreter::ConfigInputValue;
 
     let mut build = build("ArcPlayer", "", "");
     build.socket_groups[0].gem_skills[0].quality = 20;

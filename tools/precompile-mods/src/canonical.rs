@@ -21,7 +21,7 @@
 
 use serde::Serialize;
 
-use pobr_core::Modifier;
+use pobr_calc::Modifier;
 use pobr_data::modifier::ModType;
 
 /// Canonical form of one modifier. Fixed field order; f64 uses serde_json's
@@ -84,7 +84,7 @@ pub enum CanonValue {
 impl CanonMod {
     /// Extract the canonical form from a runtime `Modifier` (drops `source`/`origin`).
     pub fn from_mod(m: &Modifier) -> Self {
-        use pobr_core::ModValue;
+        use pobr_calc::ModValue;
         let value = match &m.value {
             ModValue::Number(n) => CanonValue::Number(*n),
             ModValue::Bool(b) => CanonValue::Bool(*b),

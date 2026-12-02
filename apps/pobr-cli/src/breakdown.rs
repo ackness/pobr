@@ -10,8 +10,9 @@ use pobr_build::breakdown::{
     AilmentBreakdown, BREAKDOWN_STATS, BreakdownFormula, BreakdownMod, HitDamageTable,
     HitMitigationRow, SkillDotRow, StatBreakdown, minion_stat_breakdown, stat_breakdown,
 };
-use pobr_core::calc::{CalculationSession, MinionOutput};
-use pobr_core::display_catalog::{display_catalog, display_value};
+use pobr_build::display_catalog::{display_catalog, display_value};
+use pobr_calc::calc::MinionOutput;
+use pobr_rules::session::CalculationSession;
 use serde::Serialize;
 
 use crate::CalculateBuildReport;

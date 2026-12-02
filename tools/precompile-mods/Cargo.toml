@@ -5,7 +5,8 @@ edition.workspace = true
 
 [dependencies]
 pobr-data.workspace = true
-pobr-core.workspace = true
+pobr-calc.workspace = true
+pobr-rules.workspace = true
 pobr-gamedata.workspace = true
 serde.workspace = true
 serde_ignored = "0.1"

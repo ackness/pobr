@@ -25,7 +25,7 @@
 //! unnoticed.
 
 use pobr_build::{BuildData, DataOrchestratorOptions, calculate_with_data, parse_build_from_code};
-use pobr_core::calc::OutputTable;
+use pobr_calc::calc::OutputTable;
 use pobr_parity::corpus::{CorpusLine, LineSource};
 use std::path::{Path, PathBuf};
 
@@ -609,7 +609,7 @@ fn compute_tallies(verbose: bool) -> (Tally, Tally, Tally, Tally, Vec<String>) {
 // item ES is recomputed from the current base, local modifiers and quality:
 // the display line can lag across data versions. Titan ES 41->55, stormweaver
 // ES 986->1120, each with ESRecoveryCap following. See
-// pobr_core::skill_env::item_local_defences.
+// pobr_rules::skill_env::item_local_defences.
 // **Re-recorded for 0.5.4b #4 Communion/LowLife + Voices (+2 @5% core-8
 // 138->140)**: huntress-ritualist SpiritUnres -13.00x->1.00x / LifeUnres
 // 12.74x->1.01x -- once Atziri's Communion's Spirit->Life reservation
@@ -1498,7 +1498,7 @@ fn corpus_unsupported_report() {
         // parsed" = a real gap (the migration target list).
         let vendor_verdict: std::collections::HashMap<String, bool> = {
             let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../crates/pobr-core/tests/fixtures/modcache_golden.json");
+                .join("../../crates/pobr-rules/tests/fixtures/modcache_golden.json");
             std::fs::read_to_string(&path)
                 .ok()
                 .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())

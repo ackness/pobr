@@ -28,7 +28,8 @@ use std::path::{Path, PathBuf};
 /// Crates whose `src/` is scanned, relative to the workspace root.
 const SCANNED_CRATES: &[&str] = &[
     "crates/pobr-data",
-    "crates/pobr-core",
+    "crates/pobr-calc",
+    "crates/pobr-rules",
     "crates/pobr-build",
     "crates/pobr-tree",
 ];
@@ -51,7 +52,7 @@ struct Allowed {
 
 /// Files allowed past the literal-run threshold.
 const LONG_TABLES: &[Allowed] = &[Allowed {
-    file: "crates/pobr-core/src/calc/session/detail_views.rs",
+    file: "crates/pobr-build/src/display/detail_views.rs",
     item: "DERIVED_STATS",
     reason: "engine output ids of derived detail views, not game data",
     removed_by: "stays: engine output contract",
@@ -70,44 +71,44 @@ const SMALL_TABLES: &[Allowed] = &[
         removed_by: "roadmap 4.2: once RePoE exports the player's inherent stats",
     },
     Allowed {
-        file: "crates/pobr-core/src/calc/charm_spirits.rs",
+        file: "crates/pobr-calc/src/calc/charm_spirits.rs",
         item: "SPIRIT_DEFINITIONS",
         reason: "the engine's modifiers for the Rite of Passage possession buffs; the values are \
                  the Mods rows' stats, checked against base/mods.json by a test",
         removed_by: "roadmap 4.4: a stat-to-modifier mapping for these Mods rows",
     },
     Allowed {
-        file: "crates/pobr-core/src/calc/charm_spirits.rs",
+        file: "crates/pobr-calc/src/calc/charm_spirits.rs",
         item: "SPIRIT_FAMILY_STATS",
         reason: "the engine's modifiers for the Rite of Passage family bonuses (Mods rows)",
         removed_by: "roadmap 4.4: a stat-to-modifier mapping for these Mods rows",
     },
     Allowed {
-        file: "crates/pobr-core/src/calc/mageblood.rs",
+        file: "crates/pobr-calc/src/calc/mageblood.rs",
         item: "LEGACIES",
         reason: "Mageblood legacy effects; no pinned RePoE table carries them",
         removed_by: "roadmap 4.4: needs a client source",
     },
     Allowed {
-        file: "crates/pobr-core/src/rules/umbral_souls.rs",
+        file: "crates/pobr-rules/src/rules/umbral_souls.rs",
         item: "SOULS",
         reason: "Soul buffs by summoning skill; no client table pairs the skill with its buff",
         removed_by: "roadmap 4.4: needs a client source",
     },
     Allowed {
-        file: "crates/pobr-core/src/calc/effect_views.rs",
+        file: "crates/pobr-calc/src/calc/effect_views.rs",
         item: "DAZE_BASE_DURATION",
         reason: "KeywordPopups base duration; KeywordPopups is not a pinned RePoE input",
         removed_by: "roadmap 4.4: pin KeywordPopups in RePoE",
     },
     Allowed {
-        file: "crates/pobr-core/src/calc/effect_views.rs",
+        file: "crates/pobr-calc/src/calc/effect_views.rs",
         item: "MAIM_BASE_DURATION",
         reason: "KeywordPopups base duration; KeywordPopups is not a pinned RePoE input",
         removed_by: "roadmap 4.4: pin KeywordPopups in RePoE",
     },
     Allowed {
-        file: "crates/pobr-core/src/calc/effect_views.rs",
+        file: "crates/pobr-calc/src/calc/effect_views.rs",
         item: "BLIND_BASE_DURATION",
         reason: "KeywordPopups base duration; KeywordPopups is not a pinned RePoE input",
         removed_by: "roadmap 4.4: pin KeywordPopups in RePoE",

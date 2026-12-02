@@ -1,11 +1,11 @@
 //! skill/minions — summoning-gem recognition and minion wiring.
 //!
-//! Thin wrapper: the semantics moved to `pobr_core::skill_env::spawn_minions` (the
+//! Thin wrapper: the semantics moved to `pobr_rules::skill_env::spawn_minions` (the
 //! engine-semantics layer); this assembles the GemProperty level bonuses from
 //! `Build`/`BuildData` and delegates. What the character grants its minions
 //! is read from its modifiers, which every source has written by then.
 
-use pobr_core::calc::CalculationSession;
+use pobr_rules::session::CalculationSession;
 
 use super::super::selection_memo::SelectionScope;
 
@@ -23,7 +23,7 @@ pub(in crate::calc_orchestrator) fn spawn_minions(
             let effect = super::resolve::selected_group_effect(data, selected_group)?;
             Some((group_index, effect))
         });
-    pobr_core::skill_env::spawn_minions(
+    pobr_rules::skill_env::spawn_minions(
         session,
         build,
         data,
@@ -35,8 +35,8 @@ pub(in crate::calc_orchestrator) fn spawn_minions(
     // "... equal to ... your main hand Weapon's damage" includes its local
     // elemental and chaos damage, as well as physical damage.
     if let Some(item) =
-        pobr_core::skill_env::EquipmentView::item(build, pobr_data::item::EquipmentSlot::Weapon1)
-        && let Some(weapon) = pobr_core::skill_env::weapon_item_contribution(item, data)
+        pobr_rules::skill_env::EquipmentView::item(build, pobr_data::item::EquipmentSlot::Weapon1)
+        && let Some(weapon) = pobr_rules::skill_env::weapon_item_contribution(item, data)
     {
         use pobr_data::constants::DamageType;
         let mut damage = vec![(DamageType::Physical, weapon.phys_min, weapon.phys_max)];

@@ -6,9 +6,9 @@
 
 use std::collections::BTreeMap;
 
+use pobr_build::display_catalog::{display_catalog_ref, display_value};
 use pobr_build::{Build, BuildData, ImportReport, main_skill_minion};
-use pobr_core::calc::{MinionOutput, OutputTable};
-use pobr_core::display_catalog::{display_catalog_ref, display_value};
+use pobr_calc::calc::{MinionOutput, OutputTable};
 
 use crate::pob_keys::pob_key_for_catalog_id;
 

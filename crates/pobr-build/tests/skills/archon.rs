@@ -1,6 +1,6 @@
 //! Archon shared bonuses are opt-in via config.
+use pobr_build::display_value;
 use pobr_build::{DataOrchestratorOptions, calculate_with_data_session, parse_build};
-use pobr_core::display_value;
 
 #[test]
 fn archon_config_applies_shared_bonuses() {
