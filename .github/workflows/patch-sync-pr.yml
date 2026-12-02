@@ -1,0 +1,104 @@
+name: Sync v3 data review PR
+
+on:
+  repository_dispatch:
+    types: [pobr-locale-published]
+  workflow_dispatch:
+    inputs:
+      patch:
+        description: PoE2 patch number (e.g. 0.5.5.10)
+        required: true
+        type: string
+      facts:
+        description: Optional published facts/<patch>-<n> Release tag
+        required: false
+        default: ''
+        type: string
+      locale:
+        description: Optional published locale/<patch>-<m> Release tag
+        required: false
+        default: ''
+        type: string
+      dry_run:
+        description: Verify and generate data-lock.patch without pushing or opening a PR
+        required: false
+        default: true
+        type: boolean
+
+# Least privilege: GITHUB_TOKEN is read-only here. Pushing the automation branch and
+# opening/updating the PR use POBR_PATCH_PR_TOKEN so pull_request checks (pr.yml) fire.
+permissions:
+  contents: read
+
+concurrency:
+  group: patch-sync-pr-master
+  cancel-in-progress: false
+
+jobs:
+  sync-pr:
+    name: Prepare v3 lock review PR
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/setup-tools
+        with:
+          rust: 'true'
+          python: 'true'
+          gh: 'true'
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: host-check
+          cache-bin: 'false'
+          save-if: 'false'
+      - name: Build snapshot compiler
+        run: cargo build --locked --release -p pobr-pack
+      - name: Prepare or open v3 lock review PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          POBR_PATCH_PR_TOKEN: ${{ secrets.POBR_PATCH_PR_TOKEN }}
+          PATCH: ${{ inputs.patch || github.event.client_payload.patch }}
+          FACTS_TAG: ${{ inputs.facts || github.event.client_payload.facts }}
+          LOCALE_TAG: ${{ inputs.locale || github.event.client_payload.locale }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+          OUT_DIR: .cache/patch-sync-pr/run-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          [[ "$PATCH" =~ ^[0-9]+(\.[0-9]+)+$ ]] || { echo "Invalid patch: $PATCH" >&2; exit 2; }
+          args=(--patch "$PATCH" --out "$OUT_DIR")
+          if [[ -n "$FACTS_TAG" ]]; then
+            [[ "$FACTS_TAG" =~ ^facts/[0-9]+(\.[0-9]+)+-[1-9][0-9]*$ ]] || { echo "Invalid facts tag: $FACTS_TAG" >&2; exit 2; }
+            args+=(--facts "$FACTS_TAG")
+          fi
+          if [[ -n "$LOCALE_TAG" ]]; then
+            [[ "$LOCALE_TAG" =~ ^locale/[0-9]+(\.[0-9]+)+-[1-9][0-9]*$ ]] || { echo "Invalid locale tag: $LOCALE_TAG" >&2; exit 2; }
+            args+=(--locale "$LOCALE_TAG")
+          fi
+          if [[ "$DRY_RUN" == true ]]; then
+            args+=(--dry-run)
+          fi
+          if command -v mise >/dev/null 2>&1; then
+            mise run patch:sync:pr -- "${args[@]}"
+          elif [[ -f devtools/patch_sync_pr.py ]]; then
+            python3 -B -m devtools.patch_sync_pr "${args[@]}"
+          else
+            python3 -IB devs/scripts/patch_sync_pr.py "${args[@]}"
+          fi
+      - name: Retain review patch and receipt
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: patch-sync-pr-evidence
+          path: |
+            .cache/patch-sync-pr/run-${{ github.run_id }}-${{ github.run_attempt }}/data.lock.v3.json
+            .cache/patch-sync-pr/run-${{ github.run_id }}-${{ github.run_attempt }}/data-lock.patch
+            .cache/patch-sync-pr/run-${{ github.run_id }}-${{ github.run_attempt }}/pr-body.md
+            .cache/patch-sync-pr/run-${{ github.run_id }}-${{ github.run_attempt }}/build-receipt.json
+            .cache/patch-sync-pr/run-${{ github.run_id }}-${{ github.run_attempt }}/diff-report.md
+            .cache/patch-sync-pr/run-${{ github.run_id }}-${{ github.run_attempt }}/pack.log
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 7

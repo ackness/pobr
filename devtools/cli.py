@@ -19,6 +19,7 @@ COMMANDS = {
     "data:migrate": ("devtools.data_migrate", "Collect data migration measurements and review-only drafts"),
     "patch:status": ("devtools.patch_status", "Read-only cross-repository patch handoff evidence"),
     "patch:sync": ("devtools.patch_sync", "Build a candidate v3 lock and offline runtime snapshot in .cache/"),
+    "patch:sync:pr": ("devtools.patch_sync_pr", "Verify published owner Releases and prepare or open a v3 review PR"),
     "check-docs": ("devtools.check_docs", "Check Markdown relative links and heading anchors offline"),
     "translation-coverage": ("devtools.translation_coverage", "Report game-text translation coverage per language"),
     "config-coverage": ("devtools.config_coverage", "Audit config option consumers across worked builds"),
