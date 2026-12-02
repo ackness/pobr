@@ -416,36 +416,31 @@ pub fn spawn_minions(
             // What the character grants this skill's minions: every
             // `MinionModifier` from its items, tree, jewels and
             // configuration whose own tags hold for this skill.
-            let skill_types = data
-                .effect(&skill_id)
-                .map_or(SkillTypes::NONE, |e| e.skill_type_bits());
+            let skill_types = data.effect(&skill_id).map_or(SkillTypes::NONE, |e| {
+                e.skill_type_bits(data.skill_type_table())
+            });
             let mut group_minion_modifiers = session.minion_modifiers_for(skill_types.clone());
             if let Some(item) = copied_item {
                 for text in crate::skill_env::item_text::weapon_mod_texts(item) {
                     let text = crate::skill_env::item_text::clean_item_text(text);
-                    for kind in ["Fire", "Cold", "Lightning", "Chaos"] {
-                        if let Some((min, max)) =
-                            crate::skill_env::item_text::parse_adds_with_suffix(
-                                &text,
-                                &format!("{} damage", kind.to_lowercase()),
-                            )
-                        {
-                            for (bound, value) in [("Min", min), ("Max", max)] {
-                                group_minion_modifiers.push(MinionModifierEntry {
-                                    inner: crate::Modifier::number(
-                                        format!("{kind}Damage{bound}"),
-                                        pobr_data::modifier::ModType::Base,
-                                        value,
-                                    )
-                                    .with_origin(stat_origin(
-                                        &skill_id,
-                                        SourceKind::SkillGem,
-                                        "copied_weapon",
-                                        value,
-                                    )),
-                                    minion_type: None,
-                                });
-                            }
+                    if let Some((kind, min, max)) = pobr_item::local::parse_bare_added_damage(&text)
+                        && kind != pobr_data::constants::DamageType::Physical
+                    {
+                        for (bound, value) in [("Min", min), ("Max", max)] {
+                            group_minion_modifiers.push(MinionModifierEntry {
+                                inner: crate::Modifier::number(
+                                    format!("{kind:?}Damage{bound}"),
+                                    pobr_data::modifier::ModType::Base,
+                                    value,
+                                )
+                                .with_origin(stat_origin(
+                                    &skill_id,
+                                    SourceKind::SkillGem,
+                                    "copied_weapon",
+                                    value,
+                                )),
+                                minion_type: None,
+                            });
                         }
                     }
                 }
@@ -541,7 +536,10 @@ pub fn spawn_minions(
                     // temporary_minion_limit_+: a minion skill with a
                     // duration summons temporary minions, unlike a
                     // persistent reservation with no duration.
-                    let extra = if skill_types.contains(SkillTypes::DURATION) {
+                    let extra = if data
+                        .skill_type_table()
+                        .contains(&skill_types, SkillTypes::DURATION)
+                    {
                         session.base_sum("TemporaryMinionLimit").max(0.0) as u32
                     } else {
                         0
@@ -782,7 +780,7 @@ fn minion_skill(
             crate::calc::MinionSkill {
                 id: (*id).clone(),
                 types: effect.skill_types.clone(),
-                skill_types: effect.skill_type_bits(),
+                skill_types: effect.skill_type_bits(data.skill_type_table()),
                 projectile_hit,
                 cast_time: effect.cast_time.map_or_default(|ms| f64::from(ms) / 1000.0),
                 damage_multiplier: {

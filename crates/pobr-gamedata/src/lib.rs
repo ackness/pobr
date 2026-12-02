@@ -214,6 +214,7 @@ pub struct GameData {
     snapshot: std::sync::Arc<std::sync::OnceLock<Result<Option<DataManifest>, String>>>,
     /// Effective input-pack fingerprint, fixed on first request and shared by clones.
     identity: std::sync::Arc<std::sync::OnceLock<Result<DataIdentity, String>>>,
+    skill_type_table: std::sync::Arc<std::sync::OnceLock<pobr_data::skill::SkillTypeTable>>,
     tree_version: std::sync::Arc<std::sync::OnceLock<&'static str>>,
     /// The caller has already compared every inventoried file with its manifest
     /// digest ([`Self::from_memory_prechecked`]), so validation skips that
@@ -229,6 +230,7 @@ impl GameData {
             files: None,
             snapshot: Default::default(),
             identity: Default::default(),
+            skill_type_table: Default::default(),
             tree_version: Default::default(),
             prechecked: false,
         }
@@ -258,6 +260,7 @@ impl GameData {
             ))),
             snapshot: Default::default(),
             identity: Default::default(),
+            skill_type_table: Default::default(),
             tree_version: Default::default(),
             prechecked,
         }
@@ -782,24 +785,24 @@ impl GameData {
         }
     }
 
-    /// Installs the data pack's `ActiveSkillType` table as the process-wide
-    /// skill type names ([`pobr_data::skill::install_skill_type_names`]).
-    /// Refuses a pack without the table, a table the engine cannot read, and
-    /// one that differs from a table this process already installed from
-    /// another pack.
-    pub fn install_skill_type_names(&self) -> Result<(), LoadError> {
+    /// The validated skill type mapping for this snapshot, shared by its clones.
+    pub fn skill_type_table(&self) -> Result<&pobr_data::skill::SkillTypeTable, LoadError> {
+        if let Some(table) = self.skill_type_table.get() {
+            return Ok(table);
+        }
         let rows = self.active_skill_types()?;
-        pobr_data::skill::install_skill_type_names(&rows).map_err(|message| LoadError::Integrity {
-            path: self.domain_path("active_skill_types.json"),
-            message,
-        })
+        let table = pobr_data::skill::SkillTypeTable::new(&rows).map_err(|message| {
+            LoadError::Integrity {
+                path: self.domain_path("active_skill_types.json"),
+                message,
+            }
+        })?;
+        Ok(self.skill_type_table.get_or_init(|| table))
     }
 
-    /// Warnings for engine skill types absent from this package. Installation
-    /// succeeds in this case; callers should retain these load diagnostics.
+    /// Named engine types absent from this snapshot.
     pub fn skill_type_diagnostics(&self) -> Result<Vec<String>, LoadError> {
-        self.install_skill_type_names()?;
-        Ok(pobr_data::skill::skill_type_diagnostics().to_vec())
+        Ok(self.skill_type_table()?.diagnostics().to_vec())
     }
 
     /// Loads the active-skill display-name sidecar for a language

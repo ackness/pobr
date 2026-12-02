@@ -1,0 +1,11 @@
+{
+  "tree": "Moon Garden",
+  "classes": [
+    {
+      "name": "Moonkeeper",
+      "base_str": 17,
+      "base_dex": 9,
+      "base_int": 13
+    }
+  ]
+}

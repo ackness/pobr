@@ -13,12 +13,15 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import venv
 import xml.etree.ElementTree as ET
 from unittest.mock import patch
 import zlib
 
 
 REPO = Path(__file__).resolve().parents[2]
+if __name__ == "__main__":
+    sys.path.insert(0, str(REPO))
 
 
 class WorkflowTests(unittest.TestCase):
@@ -37,7 +40,12 @@ class WorkflowTests(unittest.TestCase):
             dest = self.root / rel
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(REPO / rel, dest)
+        shutil.copytree(REPO / "devtools", self.root / "devtools",
+                        ignore=shutil.ignore_patterns("__pycache__"))
+        self.write("mise.toml", "")
+        self.write("pipeline/data.lock.json", "{}")
         self.write("Cargo.toml", "")
+        self.write("pyproject.toml", (REPO / "pyproject.toml").read_text(encoding="utf-8"))
         self.write("data/CURRENT", "test")
         self.write("data/test/base/passive_tree.json", "[]")
         self.write("data/test/generated/special_derived.json", "{}")
@@ -191,7 +199,7 @@ sys.exit(int(os.environ.get("GH_EXIT", "0")))
         self.assertEqual(self.calls(), [["build", "-p", "pobr-cli"]])
 
     def test_skill_sweep_forwards_options_without_running_cargo_in_driver(self):
-        self.write("devs/scripts/skill-sweep.py", "import json, sys; print(json.dumps(sys.argv[1:]))\n")
+        self.write("devtools/skill_sweep.py", "import json\ndef main(args, *, prepare): print(json.dumps(args))\n")
         result = self.run_script("devs/scripts/driver.sh", "skills:sweep", "--jobs", "4",
                                  "--json", "report with spaces.json")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -313,7 +321,7 @@ sys.exit(int(os.environ.get("GH_EXIT", "0")))
             self.assertEqual(line, f"save-if: {expected}")
         pr_lines = [line.strip() for line in (REPO / ".github/workflows/pr.yml").read_text(encoding="utf-8").splitlines()
                     if line.strip().startswith("save-if:")]
-        self.assertEqual(pr_lines, ["save-if: 'false'"])
+        self.assertEqual(pr_lines, ["save-if: 'false'", "save-if: 'false'"])
 
     def test_full_stops_at_failure_without_retrying_tests(self):
         for command in ["fmt", "clippy", "test"]:
@@ -353,6 +361,122 @@ sys.exit(int(os.environ.get("GH_EXIT", "0")))
              str(self.root / "data/test"), "--report"],
             ["test", "-q", "-p", "precompile-mods"],
         ])
+
+    def test_oracle_prepare_runs_after_parse_and_propagates_failure(self):
+        self.write("devtools/compare_build.py", """import json
+def main(args, *, prepare):
+    status = prepare() if prepare else None
+    if status:
+        return status
+    print(json.dumps({"args": args, "prepare": status}))
+""")
+        self.write("bin/mise", """#!/usr/bin/env python3
+import json, os, sys
+with open(os.environ["CALLS"], "a", encoding="utf-8") as out:
+    out.write(json.dumps(["mise", *sys.argv[1:]]) + "\\n")
+sys.exit(int(os.environ.get("MISE_EXIT", "0")))
+""")
+        (self.root / "bin/mise").chmod(0o755)
+        # The driver compatibility path keeps the report's own behavior: no implicit prepare.
+        result = self.run_script("devs/scripts/driver.sh", "compare", "some-build")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), {"args": ["some-build"], "prepare": None})
+        self.assertFalse((self.root / "calls.jsonl").exists())
+        # The mise task path prepares the oracle only after the report's args parse.
+        run = subprocess.run(["python3", "-m", "devtools", "--setup-oracle", "diag", "compare", "some-build"],
+                             cwd=self.root, env=self.env, capture_output=True, text=True, timeout=10)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(json.loads(run.stdout), {"args": ["some-build"], "prepare": 0})
+        self.assertEqual(self.calls(), [["mise", "run", "setup:oracle"]])
+        self.env["MISE_EXIT"] = "17"
+        (self.root / "calls.jsonl").unlink()
+        run = subprocess.run(["python3", "-m", "devtools", "--setup-oracle", "diag", "compare", "some-build"],
+                             cwd=self.root, env=self.env, capture_output=True, text=True, timeout=10)
+        self.assertEqual(run.returncode, 17, run.stderr)
+        self.assertEqual(run.stdout, "")
+        self.assertEqual(self.calls(), [["mise", "run", "setup:oracle"]])
+
+    def test_diag_usage_uses_stderr_and_rejects_flag_first_targets(self):
+        cases = [
+            (["diagnose"], "usage: mise run diagnose <build dir | code file | committed build name fragment>\n"),
+            (["diagnose", "--x"], "usage: mise run diagnose <build dir | code file | committed build name fragment>\n"),
+            (["compare", "--refresh"], "usage: mise run compare <build dir | code file | committed build name fragment> [Stat ...] [--refresh]\n"),
+            (["accuracy", "--x"], "usage: mise run accuracy [dir of */code.txt; default: totals of every committed set]\n"),
+            (["lookup"], "usage: mise run lookup <skill id | stat id | base item | passive node | unique> [--level N] [--version V]\n"),
+            (["snapshot:record", "x"], "usage: mise run snapshot:<record|report>\n"),
+        ]
+        for args, expected in cases:
+            with self.subTest(args=args):
+                result = self.run_script("devs/scripts/driver.sh", *args)
+                self.assertEqual((result.returncode, result.stderr, result.stdout), (2, expected, ""), result.stderr)
+                self.assertFalse((self.root / "calls.jsonl").exists())
+
+    def test_diag_help_needs_no_prepared_data_or_cargo(self):
+        shutil.rmtree(self.root / "data")
+        for command, option in [("compare", "-h"), ("compare", "--help"), ("triage", "--help"),
+                                ("lookup", "--help"), ("gap", "--help"), ("diff", "--help")]:
+            with self.subTest(command=command, option=option):
+                result = self.run_script("devs/scripts/driver.sh", command, option)
+                self.assertEqual((result.returncode, result.stderr), (0, ""), result.stderr)
+                expected = {"gap": "usage: gaps.py", "diff": "usage: driver.sh diff"}.get(command, "usage: mise run")
+                self.assertIn(expected, result.stdout)
+                self.assertFalse((self.root / "calls.jsonl").exists())
+        result = self.run_script("devs/scripts/driver.sh", "lookup", "Query")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("names no version", result.stderr)
+
+    def test_diag_missing_checkout_reports_an_error(self):
+        (self.root / "mise.toml").unlink()
+        shutil.rmtree(self.root / "data")
+        result = self.run_script("devs/scripts/driver.sh", "lookup", "Query")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("run inside a PoBR checkout", result.stderr)
+        result = self.run_script("devs/scripts/driver.sh", "compare", "--help")
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+
+    def test_installed_devtools_binds_the_containing_worktree(self):
+        archive = self.root / "archive"
+        shutil.copytree(self.root / "devtools", archive / "devtools", ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copyfile(self.root / "pyproject.toml", archive / "pyproject.toml")
+        worktree = self.root / "other-checkout"
+        (worktree / "data/1.2.3").mkdir(parents=True)
+        (worktree / "mise.toml").write_text("", encoding="utf-8")
+        (worktree / "pipeline").mkdir()
+        (worktree / "pipeline/data.lock.json").write_text("{}", encoding="utf-8")
+        (worktree / "data/CURRENT").write_text("1.2.3\n", encoding="utf-8")
+        bin_dir = self.root / "installed/bin"
+        if not (bin_dir / "uv").is_file():
+            venv.create(bin_dir.parent, with_pip=True, system_site_packages=True)
+            uv = shutil.which("uv")
+            if uv is not None:
+                shutil.copy2(uv, bin_dir / "uv")
+        result = None
+        if (bin_dir / "uv").is_file():
+            for extra in (["--offline"], []):
+                result = subprocess.run([str(bin_dir / "uv"), "pip", "install", *extra, "--python",
+                                         str(bin_dir / "python"), str(archive)],
+                                        capture_output=True, text=True, timeout=60)
+                if result.returncode == 0:
+                    break
+        if (result is None or result.returncode != 0) and (bin_dir / "pip").is_file():
+            for extra in (["--no-index"], []):
+                result = subprocess.run([str(bin_dir / "pip"), "install", *extra, str(archive)],
+                                        capture_output=True, text=True, timeout=60)
+                if result.returncode == 0:
+                    break
+        self.assertIsNotNone(result, "neither uv nor pip is available to install devtools")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        environment = {key: value for key, value in self.env.items()
+                       if key not in ("PATH", "POBR_PATCH", "SOURCE_DATA")}
+        executable = str(bin_dir / "devtools")
+        result = subprocess.run([executable, "data", "lookup", "Query"],
+                                cwd=worktree, env=environment, capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("data 1.2.3", result.stdout)
+        self.assertEqual(result.stderr, "")
+        result = subprocess.run([executable, "diag", "compare", "--help"],
+                                cwd=worktree, env=environment, capture_output=True, text=True, timeout=15)
+        self.assertEqual((result.returncode, result.stderr), (0, ""), result.stderr)
 
     def test_warm_needs_a_source_cache_and_keeps_an_existing_target(self):
         source = self.root / "source tree"
@@ -455,13 +579,16 @@ sys.exit(int(os.environ.get("GH_EXIT", "0")))
         self.write("nested/work/other-wt/target/debug/deps/lib.rlib", "debug")
         self.write("examples/root-build/code.txt", "root")
         self.write("data/CURRENT", "  test \r\n")
-        # Stub compare-build.py and triage.py to echo resolved arguments.
-        self.write("devs/scripts/compare-build.py", "import json, sys; print(json.dumps(sys.argv[1:]))\n")
-        self.write("devs/scripts/triage.py", "import json, sys; print(json.dumps(sys.argv[1:]))\n")
+        # Observe the arguments delivered to the report parsers.
+        for module in ("compare_build", "triage"):
+            self.write(f"devtools/{module}.py", "import json\ndef main(args, *, prepare): print(json.dumps(args))\n")
         self.write("bin/cargo", '''#!/usr/bin/env python3
 import json, os, sys
 print(json.dumps({"diag": os.environ.get("POBR_DIAGNOSE"),
-                  "ref": os.environ.get("POBR_REFERENCE_BUILDS"), "args": sys.argv[1:]}))
+                  "ref": os.environ.get("POBR_REFERENCE_BUILDS"),
+                  "snapshot": os.environ.get("POBR_SNAPSHOT_MODE"), "args": sys.argv[1:],
+                  "cwd": os.getcwd()}))
+sys.exit(int(os.environ.get("CARGO_STATUS", "0")))
 ''')
         (self.root / "bin/cargo").chmod(0o755)
         def run_from_sub(*args):
@@ -481,10 +608,25 @@ print(json.dumps({"diag": os.environ.get("POBR_DIAGNOSE"),
         self.assertEqual(json.loads(res.stdout), [str(sub / "local-build"), "--jobs", "2"])
         res = run_from_sub("diagnose", "local-build")
         self.assertEqual(res.returncode, 0, res.stderr)
-        self.assertEqual(json.loads(res.stdout)["diag"], str(sub / "local-build"))
+        self.assertEqual(json.loads(res.stdout), {
+            "diag": str(sub / "local-build"), "ref": None, "snapshot": None,
+            "args": ["test", "-q", "-p", "pobr-build", "--test", "parity",
+                     "diagnose_build::diagnose_build", "--", "--ignored", "--nocapture"],
+            "cwd": str(self.root),
+        })
         res = run_from_sub("accuracy", "local-build")
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertEqual(json.loads(res.stdout)["ref"], str(sub / "local-build"))
+        res = run_from_sub("accuracy", "missing-build")
+        self.assertEqual(json.loads(res.stdout)["ref"], str(sub / "missing-build"))
+        res = run_from_sub("snapshot:report")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(json.loads(res.stdout)["snapshot"], "report")
+        self.assertEqual(json.loads(res.stdout)["args"][-4:], ["--", "--exact", "--ignored", "--nocapture"])
+        self.env["CARGO_STATUS"] = "37"
+        res = run_from_sub("diagnose", "name-fragment")
+        self.assertEqual(res.returncode, 37, res.stderr)
+        self.assertEqual(json.loads(res.stdout)["diag"], "name-fragment")
         res = run_from_sub("warm", "other-wt")
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertEqual((self.root / "target/debug/deps/lib.rlib").read_text(), "debug")
@@ -919,10 +1061,9 @@ class ReferenceBuildSelectionTests(unittest.TestCase):
     """The selection never depends on a calculation, and never repeats a character."""
 
     def setUp(self):
-        spec = importlib.util.spec_from_file_location(
-            "fetch_reference_builds", REPO / "devs/scripts/fetch-reference-builds.py")
-        self.fetch = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(self.fetch)
+        from devtools import ascendancy
+
+        self.fetch = ascendancy
         self.rows = [{"account": account, "character": name}
                      for account, name in (("a", "one"), ("b", "two"), ("c", "three"))]
 
@@ -972,10 +1113,9 @@ class CompareBuildTests(unittest.TestCase):
     differs between them is reported."""
 
     def setUp(self):
-        spec = importlib.util.spec_from_file_location(
-            "compare_build", REPO / "devs/scripts/compare-build.py")
-        self.compare = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(self.compare)
+        from devtools import compare_build
+
+        self.compare = compare_build
 
     def test_action_rate_uses_hit_speed_when_present(self):
         entry = {"stat": "ActionRate", "value": 4.0, "pob_key": "Speed"}
@@ -1317,9 +1457,9 @@ class TriageTests(unittest.TestCase):
     pinned PoB2 says today, and gathers what explains the engine's rows."""
 
     def setUp(self):
-        spec = importlib.util.spec_from_file_location("triage", REPO / "devs/scripts/triage.py")
-        self.triage = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(self.triage)
+        from devtools import triage
+
+        self.triage = triage
 
     def test_beyond_pob2_aggregates_rule_impact_without_conflating_agreement(self):
         results = []
@@ -1638,9 +1778,9 @@ class LookupTests(unittest.TestCase):
     engine reads, and the names that contain it when nothing is exact."""
 
     def setUp(self):
-        spec = importlib.util.spec_from_file_location("lookup", REPO / "devs/scripts/lookup.py")
-        self.lookup = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(self.lookup)
+        from devtools import lookup
+
+        self.lookup = lookup
         temp = tempfile.TemporaryDirectory(prefix="pobr lookup tests ")
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
@@ -1739,9 +1879,9 @@ class GapsTests(unittest.TestCase):
     """Small game-text fixtures exercise the queue and research joins without Cargo."""
 
     def setUp(self):
-        spec = importlib.util.spec_from_file_location("gaps", REPO / "devs/scripts/gaps.py")
-        self.gaps = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(self.gaps)
+        from devtools import gaps
+
+        self.gaps = gaps
         temp = tempfile.TemporaryDirectory(prefix="pobr gaps tests ")
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
@@ -2034,9 +2174,9 @@ class GapsTests(unittest.TestCase):
 class SkillSweepTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        spec = importlib.util.spec_from_file_location("skill_sweep", REPO / "devs/scripts/skill-sweep.py")
-        cls.sweep = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(cls.sweep)
+        from devtools import skill_sweep
+
+        cls.sweep = skill_sweep
         root = REPO / "data"
         cls.data = root / (root / "CURRENT").read_text().strip()
         cls.bases = cls.sweep.read_json(cls.data / "base/base_items.json")

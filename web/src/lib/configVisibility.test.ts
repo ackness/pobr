@@ -3,8 +3,6 @@ import { readFileSync } from 'node:fs';
 import type { ConfigContext, ConfigOption } from '../api/types';
 import { configApplicability, configExistsInGame, configVisibilityInputs, showConfigOption } from './configVisibility';
 
-const dataVersion = readFileSync(new URL('../../../data/CURRENT', import.meta.url), 'utf8').trim();
-
 const option: ConfigOption = { var: 'skillSetting', input_type: 'count', visibility: { if_skill: ['Fireball'] } };
 const context: ConfigContext = { main_skill: 'spark', skill_types: ['Spell'], predicates: {
   if_skill: { Spark: true, Fireball: false }, if_skill_type: { Spell: true, Attack: false },
@@ -13,6 +11,7 @@ const context: ConfigContext = { main_skill: 'spark', skill_types: ['Spell'], pr
 
 test('game-data exclusions apply to the audited version while unknown or unloaded versions stay visible', () => {
   const brand: ConfigOption = { var: 'ActiveBrands', input_type: 'count' };
+  const dataVersion = __POBR_CONFIG_DATA_VERSION__;
   const saved = { ActiveBrands: 3 };
   expect(showConfigOption(brand, 'unknown', saved, true)).toBe(true);
   expect(configExistsInGame(brand, dataVersion)).toBe(false);
@@ -88,10 +87,7 @@ test.each([
   ['SparkPlayer', []],
 ] as const)('Applicable view gates Energy controls for %s', (skill, expected) => {
   const native: { options: ConfigOption[] } = JSON.parse(readFileSync(new URL('../../../crates/pobr-gamedata/src/domains/config_options/energy_config_options.json', import.meta.url), 'utf8'));
-  const snapshot: { options: ConfigOption[] } = JSON.parse(readFileSync(new URL(`../../../data/${dataVersion}/overlay/config_options.json`, import.meta.url), 'utf8'));
   const energyOptions = native.options.filter(option => option.var.startsWith('energy')).sort((a, b) => a.var.localeCompare(b.var));
-  const snapshotEnergy = snapshot.options.filter(option => energyOptions.some(energy => energy.var === option.var));
-  expect(snapshotEnergy).toEqual(energyOptions.filter(option => snapshotEnergy.some(entry => entry.var === option.var)));
   const ids = energyOptions.flatMap(option => option.visibility?.if_skill ?? []);
   // The backend contract tests verify these predicates from actual socket groups,
   // including a meta gem outside the inspected skill's group.

@@ -142,7 +142,7 @@ fn blackflame_covenant_converts_only_fire_spells_and_preserves_ignite_magnitude(
     use pobr_core::calc::ailment::{AilmentSource, ignite_traced};
     use pobr_core::calc::{Actor, ActorBaseStats, Env, perform};
 
-    let fire_type = SkillTypes::from_pob2_name("Fire").unwrap();
+    let fire_type = SkillTypes::FIRE;
     let lines = [
         "Fire Spells Convert 100% of Fire Damage to Chaos Damage",
         "Chaos Damage from Fire Spells Contributes to Flammability and Ignite Magnitudes",
@@ -371,7 +371,7 @@ fn minimal_calculation_respects_damage_context() {
 
 /// PoE2 crit expected-value test (PoE2's base crit damage bonus is +100%, not PoE1's +50%).
 ///
-/// PoE2 formula (agent-docs/critical-hits.md §Crit Damage Bonus, CalcOffence.lua):
+/// PoE2 formula (docs/mechanics/reference/critical-hits.md §Crit Damage Bonus, CalcOffence.lua):
 ///   crit_mult = 1 + max(0, (PLAYER_BASE_CRIT_DAMAGE_BONUS=100 + base_mod=50) / 100) = 2.5
 ///   crit_avg_factor = 1 + 0.1 * (2.5 - 1.0) = 1.15
 ///   total_hit_avg = 100 * 1.15 = 115
@@ -589,7 +589,7 @@ fn traced_minimal_calculation_links_total_dps_to_damage_speed_and_accuracy_sourc
 
 /// Bug#2 test: the crit-multiplier INC bucket applies.
 ///
-/// Source: agent-docs/critical-hits.md §Crit Damage Bonus, CalcOffence.lua
+/// Source: docs/mechanics/reference/critical-hits.md §Crit Damage Bonus, CalcOffence.lua
 ///   `extraDamage = Sum("BASE","CritMultiplier")/100 * (1+inc/100) * more`
 #[test]
 fn crit_multiplier_scales_with_inc() {
@@ -647,7 +647,7 @@ fn crit_multiplier_scales_with_more() {
 
 /// Bug#4 test: spells always hit (skip the accuracy pipeline, hit_chance = 1.0).
 ///
-/// Source: agent-docs/accuracy-and-enemy.md §3
+/// Source: docs/mechanics/reference/accuracy-and-enemy.md §3
 ///   `if not isAttack then output.AccuracyHitChance = 100`.
 #[test]
 fn spell_always_hits_regardless_of_evasion() {

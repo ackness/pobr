@@ -1,0 +1,19 @@
+{
+  "MoonBolt": [
+    {
+      "level": 1
+    }
+  ],
+  "PebbleStrike": [
+    {
+      "level": 1,
+      "base_multiplier": 1.2,
+      "attack_time_ms": 650
+    }
+  ],
+  "EchoLesson": [
+    {
+      "level": 1
+    }
+  ]
+}

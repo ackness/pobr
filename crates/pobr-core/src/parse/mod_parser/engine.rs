@@ -33,7 +33,7 @@ use super::template::{compile_flags, compile_keyword_flags, compile_tag};
 use crate::modifier::{mark_resistance_expansions, resistance_expansion};
 use crate::{ModTag, ModValue, Modifier};
 use pobr_data::modifier::{KeywordFlags, ModFlags};
-use pobr_data::skill::SkillTypes;
+use pobr_data::skill::{SkillTypeTable, SkillTypes};
 use pobr_data::text::strip_display_markup;
 
 /// Silent-degradation diagnostics from engine parsing (surfaced for A2): returned alongside
@@ -164,8 +164,9 @@ fn parse_mod_engine_impl(
                 // def@5% / -9 @10% in practice. Scope tightening will land incrementally as
                 // downstream per-skill cfg rolls out (same treatment as tag_phrase). The drop
                 // count is recorded in diag (A2 report).
-                diag.dropped_pre_flag_tags += effects_acc.absorb_pre_flag(payload, &_m.captures);
-                if effects_acc.unknown_flags {
+                diag.dropped_pre_flag_tags +=
+                    effects_acc.absorb_pre_flag(payload, &_m.captures, &rules.skill_type_table);
+                if effects_acc.unknown_scope {
                     return unsupported(text);
                 }
                 work = rest;
@@ -193,8 +194,12 @@ fn parse_mod_engine_impl(
                     // Handler-backed: not wired up this batch, stop the tag scan (conservative).
                     break;
                 }
-                let dropped = effects_acc.absorb_tag_phrase(&payload.effects, &m.captures);
-                if effects_acc.unknown_flags {
+                let dropped = effects_acc.absorb_tag_phrase(
+                    &payload.effects,
+                    &m.captures,
+                    &rules.skill_type_table,
+                );
+                if effects_acc.unknown_scope {
                     return unsupported(text);
                 }
                 work = rest;
@@ -231,7 +236,7 @@ fn parse_mod_engine_impl(
     //     entries — e.g. the DamageType tag on each damage-type special name, or the Poison kw
     //     on `magnitude of poison you inflict`).
     if let Some(name_eff) = &form_result.name_effects {
-        effects_acc.absorb_effects(name_eff, &[]);
+        effects_acc.absorb_effects(name_eff, &[], &rules.skill_type_table);
     }
 
     // 7. modFlagList scan (plain).
@@ -239,13 +244,13 @@ fn parse_mod_engine_impl(
         let lw = work.to_ascii_lowercase();
         if let Some((idx, rest)) = rules.flag_phrases.scan(&lw, &work) {
             let eff = rules.flag_phrases.payload(idx);
-            effects_acc.absorb_effects(eff, &[]);
+            effects_acc.absorb_effects(eff, &[], &rules.skill_type_table);
             work = rest;
         }
     }
 
-    // Unknown weapon bits must not disappear and turn a scoped line global.
-    if effects_acc.unknown_flags {
+    // Unknown weapon flags or skill types must not turn a scoped line global.
+    if effects_acc.unknown_scope {
         return unsupported(text);
     }
 
@@ -282,7 +287,7 @@ fn parse_mod_engine_impl(
     // are unaffected).
     let has_triggered = tags
         .iter()
-        .any(|t| matches!(t, ModTag::SkillTypes(st) if st.intersects(SkillTypes::TRIGGERED)));
+        .any(|t| matches!(t, ModTag::SkillTypes(st) if rules.skill_type_table.intersects(st, SkillTypes::TRIGGERED)));
 
     let expanded_from = resistance_expansion(form_result.names.iter().map(String::as_str));
     let mut mods = Vec::with_capacity(form_result.names.len());
@@ -386,7 +391,7 @@ fn parse_mod_engine_impl(
 #[derive(Default)]
 struct EffectsAccumulator {
     flags: ModFlags,
-    unknown_flags: bool,
+    unknown_scope: bool,
     keyword_flags: KeywordFlags,
     tags: Vec<ModTag>,
     add_to_minion: bool,
@@ -410,8 +415,13 @@ impl EffectsAccumulator {
     /// Absorb one RuleEffectsDef (flags/kw/tags + minion/enemy wrapping directives). Returns
     /// the **number of dropped tags** (>0 = a tag type pobr has no landing point for;
     /// surfaced in the A2 report).
-    fn absorb_effects(&mut self, eff: &RuleEffectsDef, captures: &[String]) -> u16 {
-        self.unknown_flags |= eff
+    fn absorb_effects(
+        &mut self,
+        eff: &RuleEffectsDef,
+        captures: &[String],
+        skill_type_table: &SkillTypeTable,
+    ) -> u16 {
+        self.unknown_scope |= eff
             .flags
             .iter()
             .any(|name| super::template::flag_bit(name).is_none());
@@ -419,18 +429,23 @@ impl EffectsAccumulator {
         self.keyword_flags = self.keyword_flags | compile_keyword_flags(&eff.keyword_flags);
         let mut dropped: u16 = 0;
         for tag in &eff.tags {
-            self.unknown_flags |= tag_has_unknown_flags(tag);
-            match compile_tag(tag, captures) {
+            self.unknown_scope |= tag_has_unknown_flags(tag);
+            match compile_tag(tag, captures, skill_type_table) {
                 Some(t) => self.tags.push(t),
-                None => dropped += 1,
+                None => {
+                    self.unknown_scope |= tag.tag_type == "SkillType";
+                    dropped += 1;
+                }
             }
         }
         // minion wrapping directives.
         self.add_to_minion |= eff.add_to_minion;
         for tag in &eff.add_to_minion_tags {
-            self.unknown_flags |= tag_has_unknown_flags(tag);
-            if let Some(t) = compile_tag(tag, captures) {
+            self.unknown_scope |= tag_has_unknown_flags(tag);
+            if let Some(t) = compile_tag(tag, captures, skill_type_table) {
                 self.add_to_minion_tags.push(t);
+            } else {
+                self.unknown_scope |= tag.tag_type == "SkillType";
             }
         }
         // enemy wrapping directives (applyToEnemy / actorEnemy both go through EnemyModifier
@@ -449,12 +464,18 @@ impl EffectsAccumulator {
         &mut self,
         payload: &super::compiled::PreFlagPayload,
         captures: &[String],
+        skill_type_table: &SkillTypeTable,
     ) -> u16 {
-        self.absorb_effects(&payload.effects, captures)
+        self.absorb_effects(&payload.effects, captures, skill_type_table)
     }
 
-    fn absorb_tag_phrase(&mut self, eff: &RuleEffectsDef, captures: &[String]) -> u16 {
-        self.absorb_effects(eff, captures)
+    fn absorb_tag_phrase(
+        &mut self,
+        eff: &RuleEffectsDef,
+        captures: &[String],
+        skill_type_table: &SkillTypeTable,
+    ) -> u16 {
+        self.absorb_effects(eff, captures, skill_type_table)
     }
 
     /// misc wrapping: turn the produced mods into LIST-wrapped mods (vendor :6680-6750).
@@ -833,30 +854,12 @@ fn normalize_spaces(text: &str) -> String {
 
 /// Test helper: path to the real rule table.
 #[cfg(test)]
-pub mod test_support {
-    use std::path::PathBuf;
-
-    /// Path to the repo's real mod_parser_rules.json.
-    pub fn real_rules_path() -> PathBuf {
-        crate::mod_parser::test_data_dir().join("overlay/mod_parser_rules.json")
-    }
-}
-
-#[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modifier::ModExpansion;
-    use pobr_data::catalog::parser_rules::ModParserRulesDoc;
-
-    fn real_rules() -> CompiledParserRules {
-        let json = std::fs::read_to_string(test_support::real_rules_path()).unwrap();
-        let doc: ModParserRulesDoc = serde_json::from_str(&json).unwrap();
-        CompiledParserRules::compile(&doc).unwrap()
-    }
 
     #[test]
     fn inc_fire_damage() {
-        let r = real_rules();
+        let r = crate::mod_parser::synthetic_compiled_rules();
         let o = parse_mod_engine("50% increased Fire Damage", &r);
         assert_eq!(o.status, ParseStatus::Parsed, "unparsed={:?}", o.unparsed);
         assert_eq!(o.mods.len(), 1);
@@ -867,7 +870,7 @@ mod tests {
 
     #[test]
     fn flat_max_life() {
-        let r = real_rules();
+        let r = crate::mod_parser::synthetic_compiled_rules();
         let o = parse_mod_engine("+50 to maximum Life", &r);
         assert_eq!(o.status, ParseStatus::Parsed, "unparsed={:?}", o.unparsed);
         // .3 route B: after extraction-time normalization, the engine produces PoBR StatId
@@ -879,188 +882,15 @@ mod tests {
 
     #[test]
     fn unsupported_garbage() {
-        let r = real_rules();
+        let r = crate::mod_parser::synthetic_compiled_rules();
         let o = parse_mod_engine("this is not a modifier xyzzy", &r);
         assert_eq!(o.status, ParseStatus::Unsupported);
     }
 
     #[test]
     fn mirrored_is_unsupported() {
-        let r = real_rules();
+        let r = crate::mod_parser::synthetic_compiled_rules();
         let o = parse_mod_engine("Mirrored", &r);
         assert_eq!(o.status, ParseStatus::Unsupported);
-    }
-
-    #[test]
-    fn special_resistance_expansions_retain_scope_through_actor_wrappers() {
-        let rules = crate::mod_parser::test_compiled_rules();
-        for line in [
-            "Elemental Resistances are Zero",
-            "You have no Elemental Resistances",
-            "Enemies in your Presence have no Elemental Resistances",
-        ] {
-            let outcome = parse_mod_engine(line, &rules);
-            assert!(outcome.is_complete(), "{line}: {outcome:?}");
-            assert_eq!(parse_mod_engine(line, &rules), outcome, "cached {line}");
-            let modifiers: Vec<_> = outcome
-                .mods
-                .iter()
-                .flat_map(|modifier| {
-                    modifier
-                        .value
-                        .as_nested_mods()
-                        .unwrap_or(std::slice::from_ref(modifier))
-                })
-                .collect();
-            assert_eq!(modifiers.len(), 3, "{line}");
-            for modifier in modifiers {
-                assert_eq!(modifier.mod_type, ModType::Override, "{line}");
-                assert_eq!(
-                    modifier.expanded_from,
-                    Some(ModExpansion::AllElementalResistance),
-                    "{line}: {modifier:?}",
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn life_convert_to_es_strips_maximum_prefix() {
-        // Vendor's "N% of Maximum Life Converted to Energy Shield" leading name gets aliased
-        // by extraction-time normalization to `MaximumLife`, but the pool-conversion families
-        // `ConvertTo<Dst>`/`GainAs<Dst>` need vendor's short pool name `Life`
-        // (calc/defence.rs rebuilds the lookup name as `{src}ConvertTo{dst}` with src=`Life`;
-        // vendor CalcDefence.lua:92). The engine must produce `LifeConvertToEnergyShield`, not
-        // `MaximumLifeConvertToEnergyShield` (the latter misses the conversion matrix lookup →
-        // the conversion is silently dropped).
-        let r = real_rules();
-        let o = parse_mod_engine("5% of Maximum Life Converted to Energy Shield", &r);
-        assert_eq!(o.status, ParseStatus::Parsed, "unparsed={:?}", o.unparsed);
-        assert!(
-            o.mods
-                .iter()
-                .any(|m| m.name.as_str() == "LifeConvertToEnergyShield"),
-            "should produce LifeConvertToEnergyShield: {:?}",
-            o.mods
-        );
-        assert!(
-            !o.mods
-                .iter()
-                .any(|m| m.name.as_str() == "MaximumLifeConvertToEnergyShield"),
-            "should not leave MaximumLifeConvertToEnergyShield behind: {:?}",
-            o.mods
-        );
-    }
-
-    #[test]
-    fn attack_and_cast_speed_splits_to_attack_cast() {
-        // Vendor's "attack and cast speed" maps to the generic name `Speed` (no attack/cast
-        // flag); PoBR's speed bucket aggregates by name over [AttackSpeed,CastSpeed,SkillSpeed]
-        // and doesn't consume a bare `Speed`, so it's split into AttackSpeed + CastSpeed
-        // (matching legacy's expand_compound, legacy.rs:735).
-        let r = real_rules();
-        let o = parse_mod_engine("8% increased Attack and Cast Speed", &r);
-        assert_eq!(o.status, ParseStatus::Parsed, "unparsed={:?}", o.unparsed);
-        assert!(
-            o.mods.iter().any(|m| m.name.as_str() == "AttackSpeed"
-                && m.mod_type == ModType::Inc
-                && m.value == ModValue::Number(8.0)),
-            "should produce AttackSpeed Inc 8: {:?}",
-            o.mods
-        );
-        assert!(
-            o.mods
-                .iter()
-                .any(|m| m.name.as_str() == "CastSpeed" && m.value == ModValue::Number(8.0)),
-            "should produce CastSpeed Inc 8: {:?}",
-            o.mods
-        );
-        assert!(
-            !o.mods.iter().any(|m| m.name.as_str() == "Speed"),
-            "should not leave a bare Speed behind: {:?}",
-            o.mods
-        );
-    }
-
-    #[test]
-    fn parses_dodge_roll_distance_modifiers() {
-        let r = real_rules();
-        for (line, expected, expected_tag) in [
-            ("+0.3 metres to Dodge Roll distance", 0.3, None),
-            ("+1 metre to Dodge Roll distance", 1.0, None),
-            (
-                "+0.5 metres to Dodge Roll distance while [Surrounded]",
-                0.5,
-                Some(ModTag::condition("Surrounded", false)),
-            ),
-            (
-                "+2 metres to Dodge Roll distance if you haven't Dodge Rolled Recently",
-                2.0,
-                Some(ModTag::condition("DodgeRolledRecently", true)),
-            ),
-            (
-                "-1 metre to Dodge Roll distance if you've Dodge Rolled Recently",
-                -1.0,
-                Some(ModTag::condition("DodgeRolledRecently", false)),
-            ),
-        ] {
-            let o = parse_mod_engine(line, &r);
-            assert_eq!(o.status, ParseStatus::Parsed, "{line}: {:?}", o.unparsed);
-            assert_eq!(o.mods.len(), 1, "{line}: {:?}", o.mods);
-            let m = &o.mods[0];
-            assert_eq!(m.name.as_str(), crate::calc::energy::DODGE_ROLL_DISTANCE);
-            assert_eq!(m.mod_type, ModType::Base);
-            assert_eq!(m.value, ModValue::Number(expected), "{line}");
-            assert_eq!(
-                m.tags,
-                expected_tag.into_iter().collect::<Vec<_>>(),
-                "{line}"
-            );
-            assert_eq!(
-                m.exporter_rule.as_ref().map(|rule| rule.exporter),
-                Some(pobr_data::source::ExporterCoverage::Absent),
-                "{line}"
-            );
-        }
-    }
-
-    #[test]
-    fn enemies_you_verb_stem_normalizes_to_past_participle_enemy_condition() {
-        let r = real_rules();
-        for (line, expected_stat, expected_cond) in [
-            (
-                "Enemies you Curse have -5% to Chaos Resistance",
-                "ChaosResistance",
-                "EnemyCursed",
-            ),
-            (
-                "Enemies you Shock have -10% to Lightning Resistance",
-                "LightningResistance",
-                "EnemyShocked",
-            ),
-        ] {
-            let o = parse_mod_engine(line, &r);
-            assert_eq!(o.status, ParseStatus::Parsed, "{line}: {:?}", o.unparsed);
-            let outer = o
-                .mods
-                .iter()
-                .find(|m| m.name.as_str() == "EnemyModifier")
-                .unwrap_or_else(|| panic!("expected EnemyModifier for {line}: {:?}", o.mods));
-            let inner = outer
-                .value
-                .as_nested_mods()
-                .expect("EnemyModifier should carry nested mods");
-            let m = inner
-                .iter()
-                .find(|m| m.name.as_str() == expected_stat)
-                .unwrap_or_else(|| panic!("expected {expected_stat} in {inner:?}"));
-            assert!(
-                m.tags.iter().any(
-                    |t| matches!(t, ModTag::Condition { var, negated: false, .. } if var == expected_cond)
-                ),
-                "{line} should tag with {expected_cond}, got {:?}",
-                m.tags
-            );
-        }
     }
 }

@@ -62,8 +62,13 @@ pub fn map_debuff_stat(
     };
     let mut items = Vec::new();
     for element in entry.mods.iter().filter(|e| is_debuff_effect(e)) {
-        if let Err(reason) = collect_debuff_element(element, &entry_params, stat_value, &mut items)
-        {
+        if let Err(reason) = collect_debuff_element(
+            element,
+            &entry_params,
+            stat_value,
+            &mut items,
+            &catalog.skill_type_table,
+        ) {
             // Same rule as map_curse_stat: any debuff element that can't be
             // translated skips the whole entry (grouped semantics).
             return MappedOutcome::Unsupported(reason);
@@ -95,6 +100,7 @@ fn collect_debuff_element(
     params: &MergeParams,
     stat_value: f64,
     items: &mut Vec<MappedItem>,
+    skill_type_table: &SkillTypeTable,
 ) -> Result<(), UnsupportedReason> {
     if element.scalar.is_some() {
         return Err(UnsupportedReason::ScalarMultiplier);
@@ -116,11 +122,11 @@ fn collect_debuff_element(
                 },
             };
             for nested in element.mods.iter().filter(|e| is_debuff_effect(e)) {
-                collect_debuff_element(nested, &group_params, stat_value, items)?;
+                collect_debuff_element(nested, &group_params, stat_value, items, skill_type_table)?;
             }
             Ok(())
         }
-        "mod" => collect_debuff_mod(element, params.merge(stat_value), items),
+        "mod" => collect_debuff_mod(element, params.merge(stat_value), items, skill_type_table),
         other => Err(UnsupportedReason::UnsupportedKind(format!(
             "debuff payload is not a mod: {other}"
         ))),
@@ -133,6 +139,7 @@ fn collect_debuff_mod(
     element: &StatMapMod,
     merged_value: f64,
     items: &mut Vec<MappedItem>,
+    skill_type_table: &SkillTypeTable,
 ) -> Result<(), UnsupportedReason> {
     let Some(name) = element.name.as_deref() else {
         return Err(UnsupportedReason::UnknownModName("<missing name>".into()));
@@ -187,7 +194,7 @@ fn collect_debuff_mod(
             }
             continue;
         }
-        tags.push(translate_tag(tag)?);
+        tags.push(translate_tag(tag, skill_type_table)?);
     }
     for translated in translate_debuff_mod_name(name)? {
         let mut modifier = if mod_type == ModType::Flag {

@@ -54,7 +54,7 @@ fn energy_shield_adds_to_elemental_pool_but_half_for_chaos() {
 /// Bug#10 test: Chaos Inoculation build EHP.
 ///
 /// CI: maximum life becomes 1, ES is used as the life pool, and chaos immunity is granted.
-/// Source: agent-docs/active-defences.md §5 Keystone table.
+/// Source: docs/mechanics/reference/active-defences.md §5 Keystone table.
 #[test]
 fn chaos_inoculation_uses_es_as_life_pool_and_grants_chaos_immunity() {
     use pobr_core::calc::ehp::{EhpOptions, ResistanceSuite, calc_ehp_with_opts};

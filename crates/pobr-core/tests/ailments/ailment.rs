@@ -447,7 +447,7 @@ fn poison_magnitude_scales_with_ailment_magnitude() {
 /// Shock effect range for PoE2 0.5.0.
 ///
 /// **Bug#9 fix**: shock's minimum is 20% (not PoE1's 5%), max is 100% (not PoE1's 50%).
-/// Source: agent-docs/ailments.md §Shock `BaseShockMagnitude=20, max=100`;
+/// Source: docs/mechanics/reference/ailments.md §Shock `BaseShockMagnitude=20, max=100`;
 ///         PoB2 `nonDamagingAilmentsConfig.Shock, clamp [20, 100]`.
 #[test]
 fn shock_effect_is_clamped_between_20_and_100_percent_poe2() {
@@ -683,7 +683,7 @@ fn ignite_traced_chance_scales_with_threshold() {
 
 /// Chill minimum threshold: returns 0 (discarded) below 30% magnitude, PoE2 0.5.0.
 ///
-/// Source: agent-docs/ailments.md §Chill, PoB2 `nonDamagingAilmentsConfig.Chill` clamp [30,50],
+/// Source: docs/mechanics/reference/ailments.md §Chill, PoB2 `nonDamagingAilmentsConfig.Chill` clamp [30,50],
 ///   `chillMinimumThreshold = enemyThreshold / ChillEffectMultiplier` (discarded below 30%).
 #[test]
 fn chill_effect_below_min_is_discarded() {
@@ -700,7 +700,7 @@ fn chill_effect_below_min_is_discarded() {
 
 /// Chill floor: hit at exactly 30% of threshold → effect is exactly 30% (the minimum apply threshold).
 ///
-/// Source: agent-docs/ailments.md §Chill `min=30`.
+/// Source: docs/mechanics/reference/ailments.md §Chill `min=30`.
 #[test]
 fn chill_effect_at_minimum_threshold() {
     // ratio = 300/1000 = 0.3 → raw = 100 * 0.3 = 30.0 → clamp [30,50] → 30
@@ -713,7 +713,7 @@ fn chill_effect_at_minimum_threshold() {
 
 /// Chill ceiling: damage above 50% of threshold clamps to 50%.
 ///
-/// Source: agent-docs/ailments.md §Chill `max=50 (ChillMaxEffect)`,
+/// Source: docs/mechanics/reference/ailments.md §Chill `max=50 (ChillMaxEffect)`,
 ///   PoB2 `data.gameConstants["ChillMaxEffect"] = 50`.
 #[test]
 fn chill_effect_clamped_at_maximum() {
@@ -753,7 +753,7 @@ fn chill_effect_linear_scaling() {
 
 /// Chill with effectMod: +100% AilmentMagnitude doubles the effect (if under the cap).
 ///
-/// Source: agent-docs/ailments.md §`effectMod`.
+/// Source: docs/mechanics/reference/ailments.md §`effectMod`.
 #[test]
 fn chill_effect_with_mods_scales_with_effect_mod() {
     // base ratio = 0.30 → raw = 30, effectMod = 2.0 → raw = 60 → clamp 50
@@ -819,7 +819,7 @@ fn chill_traced_with_ailment_magnitude_mod() {
 /// Freeze poise buildup decreases monotonically with the poise threshold: lower
 /// threshold → higher buildup % per hit.
 ///
-/// Source: agent-docs/ailments.md §Freeze buildup:
+/// Source: docs/mechanics/reference/ailments.md §Freeze buildup:
 ///   `poiseBuildup = FREEZE_DAMAGE_SCALE / enemyPoiseThreshold * inc_more * 100`
 ///   `FREEZE_DAMAGE_SCALE = 2.1`.
 #[test]
@@ -945,7 +945,7 @@ fn electrocute_poise_buildup_traced_with_mod() {
 
 /// Default single stack (StackConfig::single()): DPS = single_layer_dps × 1.
 ///
-/// Source: agent-docs/ailments.md §Stacking `ailmentDPS = baseVal * activeAilments * ...`.
+/// Source: docs/mechanics/reference/ailments.md §Stacking `ailmentDPS = baseVal * activeAilments * ...`.
 #[test]
 fn stacking_ailment_dps_single_layer() {
     let cfg = StackConfig::single();
@@ -959,7 +959,7 @@ fn stacking_ailment_dps_single_layer() {
 /// Stacked DPS grows linearly with active_stacks (replaces the Wave1d single-layer
 /// expected-value simplification).
 ///
-/// Source: agent-docs/ailments.md §Stacking `activeAilments` multiplier.
+/// Source: docs/mechanics/reference/ailments.md §Stacking `activeAilments` multiplier.
 #[test]
 fn stacking_ailment_dps_scales_with_active_stacks() {
     let cfg = StackConfig::new(5, 3.0);
@@ -1113,7 +1113,7 @@ fn stacking_ailment_dps_traced_writes_trace() {
 /// Bleed stacking DPS integration test: verifies the full chain from bleed_instance +
 /// stacking (bleed/poison stacking).
 ///
-/// Source: agent-docs/ailments.md §Stacking and weighted average (bleed defaults to 5
+/// Source: docs/mechanics/reference/ailments.md §Stacking and weighted average (bleed defaults to 5
 /// max stacks, 3 active).
 #[test]
 fn bleed_stacking_dps_integration() {
@@ -1381,7 +1381,7 @@ fn apply_effect_and_rate_mod_traced_writes_nodes() {
 
 /// Default: a fire hit does not apply bleed — only a physical hit counts as a bleed source.
 ///
-/// Source: agent-docs/ailments.md §elemental/non-elemental classification; Bleed defaults
+/// Source: docs/mechanics/reference/ailments.md §elemental/non-elemental classification; Bleed defaults
 /// to ScalesFrom=Physical.
 #[test]
 fn cross_type_source_hit_defaults_to_physical_for_bleed() {
@@ -1403,7 +1403,7 @@ fn cross_type_source_hit_defaults_to_physical_for_bleed() {
 
 /// `FireCanBleed` flag: fire damage now also counts toward the bleed source hit.
 ///
-/// Source: agent-docs/ailments.md §exceptions that rewrite the application rules
+/// Source: docs/mechanics/reference/ailments.md §exceptions that rewrite the application rules
 ///   (Blood Barbs' FireCanBleed etc.), PoB2 `canDoAilment` l.4806
 ///   `skillModList:Flag(cfg, type.."Can"..damagingAilment)`.
 #[test]
@@ -1427,7 +1427,7 @@ fn cross_type_source_hit_fire_can_bleed_adds_fire_damage() {
 
 /// `ChaosCanShock` flag: chaos damage now also counts toward the shock source.
 ///
-/// Source: agent-docs/ailments.md §exceptions (Voltaxic Rift: ChaosCanShock),
+/// Source: docs/mechanics/reference/ailments.md §exceptions (Voltaxic Rift: ChaosCanShock),
 ///   PoB2 l.4806 `type.."Can"..damagingAilment`.
 #[test]
 fn cross_type_source_hit_chaos_can_shock() {

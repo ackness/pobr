@@ -1,16 +1,13 @@
 use std::ops::{BitOr, BitOrAssign};
 
-/// Missing engine type names in the installed package, in name order.
-pub use crate::skill_type_names::diagnostics as skill_type_diagnostics;
-/// Installs a package's name-to-runtime-bit mapping once per process.
-pub use crate::skill_type_names::install as install_skill_type_names;
+pub use crate::skill_type_names::SkillTypeTable;
 
 // Retain the current package's five-word serialization and allocation-free masks.
 pub(crate) const LEGACY_WORDS: usize = 5;
 
 /// Skill types in engine bit order. Named constants have stable engine bits;
-/// package row indices are translated by name when the table is installed.
-/// Additional words grow with the installed table, without a fixed capacity.
+/// package row indices are translated by name through a [`SkillTypeTable`].
+/// Additional words grow with the table, without a fixed capacity.
 ///
 /// Debug retains `SkillTypes(2)` for low-word masks and the historical five-word
 /// array for higher bits, preserving existing precompiled modifier cache bytes.
@@ -171,35 +168,17 @@ impl SkillTypes {
         found
     }
 
-    /// Resolves a 1-based index in the installed package's ActiveSkillType table.
-    /// Zero and indices outside that table match nothing. Without a table, only
-    /// the historical indices of named engine constants are available.
-    pub fn from_pob2_index(index: u32) -> Self {
-        crate::skill_type_names::from_index(index)
-    }
-
-    /// Resolves a type by name. Missing named engine types retain a reserved bit
-    /// so a rule naming one cannot become an unrestricted empty type filter.
-    /// No installed row is assigned that bit; the load diagnostic reports it.
-    /// Other unknown names return None. Before installation, named constants
-    /// are available, and other names require loading a data package first.
-    pub fn from_pob2_name(name: &str) -> Option<Self> {
-        crate::skill_type_names::lookup(name)
-    }
-
-    /// Installed names in this set, sorted by name.
-    pub fn names(&self) -> Vec<&'static str> {
-        crate::skill_type_names::table().names(self)
-    }
-
     pub fn is_empty(&self) -> bool {
         self.words.iter().chain(&self.extra).all(|word| *word == 0)
     }
 
-    /// Tests shared installed types; a missing named constant never matches.
+    /// Tests raw bit overlap, without a package. Use [`SkillTypeTable::intersects`]
+    /// for package-aware matching.
     pub fn intersects(&self, other: impl std::borrow::Borrow<Self>) -> bool {
-        let other = other.borrow();
-        let missing = crate::skill_type_names::missing_words();
+        self.intersects_masked(other.borrow(), &[0; LEGACY_WORDS])
+    }
+
+    pub(crate) fn intersects_masked(&self, other: &Self, missing: &[u64; LEGACY_WORDS]) -> bool {
         self.words
             .iter()
             .zip(other.words)
@@ -208,10 +187,13 @@ impl SkillTypes {
             || self.extra.iter().zip(&other.extra).any(|(a, b)| a & b != 0)
     }
 
-    /// Tests that every requested type is installed and present in this set.
+    /// Tests raw bit containment, without a package. Use [`SkillTypeTable::contains`]
+    /// for package-aware matching.
     pub fn contains(&self, other: impl std::borrow::Borrow<Self>) -> bool {
-        let other = other.borrow();
-        let missing = crate::skill_type_names::missing_words();
+        self.contains_masked(other.borrow(), &[0; LEGACY_WORDS])
+    }
+
+    pub(crate) fn contains_masked(&self, other: &Self, missing: &[u64; LEGACY_WORDS]) -> bool {
         self.words
             .iter()
             .zip(other.words)

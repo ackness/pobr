@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
+import { dataFile } from './gameData';
 import type { PassiveNode, PassiveTreeMeta } from '../src/api/types';
 import { defaultStarterSession } from '../src/lib/buildWorkspace';
 import { allocationRoutes, buildPassiveGraph } from '../src/lib/passiveGraph';
@@ -7,9 +8,8 @@ import { hasPosition, isAttributeNode, treeExtent } from '../src/lib/treeGeometr
 import { busy, pageLink } from './shell';
 import { choose } from './treePage';
 
-const version = readFileSync(new URL('../../data/CURRENT', import.meta.url), 'utf8').trim();
-const nodes: PassiveNode[] = JSON.parse(readFileSync(new URL(`../../data/${version}/base/passive_tree.json`, import.meta.url), 'utf8'));
-const metadata: PassiveTreeMeta = JSON.parse(readFileSync(new URL(`../../data/${version}/base/passive_tree_meta.json`, import.meta.url), 'utf8'));
+const nodes: PassiveNode[] = JSON.parse(readFileSync(dataFile('base/passive_tree.json'), 'utf8'));
+const metadata: PassiveTreeMeta = JSON.parse(readFileSync(dataFile('base/passive_tree_meta.json'), 'utf8'));
 const characterClass = metadata.classes.find(entry => (entry.ascendancies?.length ?? 0) >= 2)!;
 const [firstAscendancy, secondAscendancy] = characterClass.ascendancies!;
 const svg = (page: Page) => page.locator('.tree-canvas svg');
@@ -23,7 +23,7 @@ function overview(ascendancy = '') {
 }
 
 function routeToSocket() {
-  const { class_starts: classStarts } = JSON.parse(readFileSync(new URL(`../../data/${version}/overlay/passive_jewels.json`, import.meta.url), 'utf8')) as { class_starts: Record<string, string> };
+  const { class_starts: classStarts } = JSON.parse(readFileSync(dataFile('overlay/passive_jewels.json'), 'utf8')) as { class_starts: Record<string, string> };
   const startIds = new Set(Object.values(classStarts));
   const root = Math.min(...nodes.filter(node => node.id === classStarts[characterClass.name.toLowerCase()]).map(node => node.skill));
   const graph = buildPassiveGraph(nodes.filter(node => !node.ascendancy_id && node.kind !== 'mastery' && !node.unlock_constraint
@@ -89,6 +89,40 @@ async function deferTreeLoad(page: Page) {
 }
 
 test.use({ viewport: { width: 1440, height: 1000 } });
+
+test.describe('touch tree gestures', () => {
+  test.use({ hasTouch: true });
+
+  test('dragging from a node pans without allocating it', async ({ page }) => {
+    await seed(page, '');
+    await page.goto('/tree');
+    await ready(page);
+    const canvas = svg(page);
+    await canvas.scrollIntoViewIfNeeded();
+    const before = await canvas.getAttribute('viewBox');
+    const allocations = () => page.evaluate(() => JSON.parse(localStorage.getItem('pobr-v2-build-state')!).state.allocatedNodes);
+    const saved = await allocations();
+    const point = await canvas.evaluate(element => {
+      const rect = element.getBoundingClientRect();
+      for (const node of element.querySelectorAll('circle[data-skill-id]:not(.node-allocated)')) {
+        const box = node.getBoundingClientRect();
+        const x = box.x + box.width / 2, y = box.y + box.height / 2;
+        if (x > rect.left + 100 && x < rect.right - 120 && y > rect.top + 100
+          && y < rect.bottom - 100 && document.elementFromPoint(x, y) === node) return { x, y };
+      }
+      throw new Error('No visible unallocated node to start dragging from');
+    });
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: point.x + 90, y: point.y + 30 }] });
+    await expect(canvas).toHaveClass(/is-dragging/);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await expect(canvas).not.toHaveClass(/is-dragging/);
+    await expect(canvas).not.toHaveAttribute('viewBox', before!);
+    expect(await allocations()).toEqual(saved);
+    await expect(canvas.locator('.node-allocated')).toHaveCount(saved.length);
+  });
+});
 
 test('a loaded tree opens at the overview and explicit focus, reset and locating still navigate', async ({ page }) => {
   const { node: socket, route } = routeToSocket();

@@ -6,7 +6,7 @@
 //! ## Structure
 //!
 //! ### §1  Cooldown-gated trigger rate cap
-//! Corresponds to agent-docs/triggers.md §3: `TriggerRateCap = 1/(ceil(cd × ServerTickRate)/ServerTickRate)`,
+//! Corresponds to docs/mechanics/reference/triggers.md §3: `TriggerRateCap = 1/(ceil(cd × ServerTickRate)/ServerTickRate)`,
 //! double-gated by `SkillTriggerRate = min(cap, sourceRate)`, with ICDR shortening the trigger
 //! cooldown as a divisor.
 //! Source: PoB2 `CalcTriggers.lua` (`modActionCooldown / rateCapAdjusted / SkillTriggerRate`),
@@ -21,7 +21,7 @@
 //! - When trigger chance < 100%, the actual trigger rate is converted using the geometric
 //!   distribution's expected value.
 //!
-//! Source: agent-docs/triggers.md §5; PoB2 `CalcTriggers.lua::calcMultiSpellRotationImpact`.
+//! Source: docs/mechanics/reference/triggers.md §5; PoB2 `CalcTriggers.lua::calcMultiSpellRotationImpact`.
 //!
 //! ### §4  CWC (Cast While Channelling)
 //! Channelling trigger: `triggerTime` (the channel fires once every N seconds, rounded to the
@@ -29,7 +29,7 @@
 //! Optional `SpellCastTimeAddedToCooldownIfTriggered` (adds cast time to the cooldown).
 //! `TriggeredDamage` INC/MORE act as a Damage factor on the triggered skill (not injected here,
 //! left for the integration layer to reference).
-//! Source: agent-docs/triggers.md §4.2; PoB2 `CalcTriggers.lua::CWCHandler`.
+//! Source: docs/mechanics/reference/triggers.md §4.2; PoB2 `CalcTriggers.lua::CWCHandler`.
 
 use super::round;
 
@@ -51,7 +51,7 @@ pub fn server_tick_rate(tick_seconds: f64) -> f64 {
 ///
 /// Triggers can only happen on frame boundaries, so the real cooldown gets rounded up to the
 /// next frame. This is the root cause of the "stair-step" pattern in trigger rates.
-/// Source: agent-docs/triggers.md §3.2; PoB2 CalcTriggers.lua.
+/// Source: docs/mechanics/reference/triggers.md §3.2; PoB2 CalcTriggers.lua.
 pub fn round_cooldown_to_tick(cooldown: f64, tick_rate: f64) -> f64 {
     if cooldown <= 0.0 || tick_rate <= 0.0 {
         return 0.0;
@@ -64,7 +64,7 @@ pub fn round_cooldown_to_tick(cooldown: f64, tick_rate: f64) -> f64 {
 /// `cd` is the actual action cooldown (already the result of `max(triggeredCD, triggerCD/icdr)`);
 /// `tick_rate` is the server tick rate (defaults to `server_tick_rate(SERVER_TICK_SECONDS)`).
 /// Returns the trigger cap in triggers/second.
-/// Source: agent-docs/triggers.md §3.1; PoB2 CalcTriggers.lua
+/// Source: docs/mechanics/reference/triggers.md §3.1; PoB2 CalcTriggers.lua
 /// `TriggerRateCap = 1/(ceil(modActionCooldown × ServerTickRate)/ServerTickRate)`.
 pub fn trigger_rate_cap(cooldown: f64, tick_rate: f64) -> f64 {
     let rounded = round_cooldown_to_tick(cooldown, tick_rate);
@@ -82,7 +82,7 @@ pub fn trigger_rate_cap(cooldown: f64, tick_rate: f64) -> f64 {
 /// - `icdr`: the cooldown-recovery-rate factor (`CooldownRecovery`, the multiplier after
 ///   folding INC/MORE, ≥0), used as a **divisor** to shorten the trigger gem's cooldown.
 ///
-/// Source: agent-docs/triggers.md §3.1; PoB2 CalcTriggers.lua
+/// Source: docs/mechanics/reference/triggers.md §3.1; PoB2 CalcTriggers.lua
 /// `modActionCooldown = max(triggeredCD, triggerCD / icdrSkill)`.
 pub fn action_cooldown(trigger_cd: f64, triggered_cd: f64, icdr: f64) -> f64 {
     let effective_trigger = if icdr > 0.0 {
@@ -113,7 +113,7 @@ pub struct TriggerRate {
 ///
 /// `SkillTriggerRate = min(TriggerRateCap, EffectiveSourceRate)` — no matter how high the damage,
 /// if the source attack speed is low or the cooldown is long, the trigger rate is still slow
-/// (double gating). Source: agent-docs/triggers.md §3.3; PoB2 CalcTriggers.lua.
+/// (double gating). Source: docs/mechanics/reference/triggers.md §3.3; PoB2 CalcTriggers.lua.
 pub fn resolve_trigger_rate(
     trigger_cd: f64,
     triggered_cd: f64,
@@ -152,7 +152,7 @@ pub fn resolve_trigger_rate(
 ///
 /// Each trigger opportunity fires the first skill (in rotation order) that has left cooldown;
 /// if all skills are on cooldown, that opportunity is wasted.
-/// Source: agent-docs/triggers.md §5; PoB2 CalcTriggers.lua `calcMultiSpellRotationImpact`.
+/// Source: docs/mechanics/reference/triggers.md §5; PoB2 CalcTriggers.lua `calcMultiSpellRotationImpact`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RotationSkill {
     /// The skill's effective cooldown (seconds; already includes the ICDR division and
@@ -160,10 +160,10 @@ pub struct RotationSkill {
     /// pass that result straight in.
     pub effective_cd: f64,
     /// The trigger chance per trigger opportunity (0.0–1.0; 1.0 = always triggers).
-    /// Source: agent-docs/triggers.md §5 "Chance conversion — geometric distribution expectation".
+    /// Source: docs/mechanics/reference/triggers.md §5 "Chance conversion — geometric distribution expectation".
     pub trigger_chance: f64,
     /// Extra cooldown added (SpellCastTimeAddedToCooldownIfTriggered, seconds; pass 0 if none).
-    /// Source: agent-docs/triggers.md §4.3; PoB2 CalcTriggers.lua `addsCastTime`.
+    /// Source: docs/mechanics/reference/triggers.md §4.3; PoB2 CalcTriggers.lua `addsCastTime`.
     pub added_cooldown: f64,
 }
 
@@ -218,7 +218,7 @@ pub struct RotationResult {
 /// when trigger_chance < 1 it substitutes the expected value for random sampling (no random
 /// numbers), matching PoB2 exactly at chance=1.0 and approximating it in expectation for chance < 1.
 ///
-/// Source: agent-docs/triggers.md §5; PoB2 CalcTriggers.lua L460-520 (calcMultiSpellRotationImpact).
+/// Source: docs/mechanics/reference/triggers.md §5; PoB2 CalcTriggers.lua L460-520 (calcMultiSpellRotationImpact).
 ///
 /// # Parameters
 /// - `skills`: the skills in the rotation (ordered list; rotation follows this order).
@@ -314,7 +314,7 @@ pub fn calc_multi_spell_rotation(
 ///
 /// CWC's base cadence is set by the channelling interval `triggerTime` (rounded up to the
 /// server tick), further clamped by the triggered skill's cooldown.
-/// Source: agent-docs/triggers.md §4.2; PoB2 CalcTriggers.lua `CWCHandler`.
+/// Source: docs/mechanics/reference/triggers.md §4.2; PoB2 CalcTriggers.lua `CWCHandler`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CwcTriggerRate {
     /// The channelling trigger interval (seconds) after rounding to the server tick =
@@ -344,7 +344,7 @@ pub struct CwcTriggerRate {
 ///    - Pass 0 if there is no such addition.
 /// 4. `TriggerRateCap = min(channelingRate, 1/ceil(effTriggeredCD × rate)/rate)`.
 ///
-/// Source: agent-docs/triggers.md §4.2; PoB2 `CalcTriggers.lua::CWCHandler`:
+/// Source: docs/mechanics/reference/triggers.md §4.2; PoB2 `CalcTriggers.lua::CWCHandler`:
 /// ```lua
 /// adjTriggerInterval = ceil(triggerTime × ServerTickRate) / ServerTickRate
 /// triggerRateOfTrigger = 1 / adjTriggerInterval
@@ -413,7 +413,7 @@ pub fn calc_cwc_trigger_rate(
 /// spells trigger more slowly:
 /// `adds_cast_time = base_cast_time / cast_speed_multiplier`.
 ///
-/// Source: agent-docs/triggers.md §4.3; PoB2 `CalcTriggers.lua::processAddedCastTime`.
+/// Source: docs/mechanics/reference/triggers.md §4.3; PoB2 `CalcTriggers.lua::processAddedCastTime`.
 ///
 /// # Parameters
 /// - `base_cast_time`: the triggered spell's base cast time (seconds).
@@ -435,7 +435,7 @@ use pobr_data::prelude::{SourceId, SourceKind};
 ///
 /// Returns `(TriggerRate, skill_trigger_rate_node)`. Callers can chain downstream nodes (e.g. DPS)
 /// off this node.
-/// Source: agent-docs/triggers.md §"Implications for pobr" #5 (attributing trigger rate to a SourceId).
+/// Source: docs/mechanics/reference/triggers.md §"Implications for pobr" #5 (attributing trigger rate to a SourceId).
 pub fn resolve_trigger_rate_traced(
     trigger_cd: f64,
     triggered_cd: f64,

@@ -114,18 +114,13 @@ fn resonance_rotates_configured_gains_once_and_preserves_capacities_and_minima()
 
 #[test]
 fn event_horizon_loses_three_percent_per_player_chaos_use_not_per_repeat_or_hit() {
-    let chaos = SkillTypes::from_pob2_name("Chaos").unwrap();
+    let chaos = SkillTypes::CHAOS;
     for (types, triggered, expected_life, expected_es) in [
         (chaos.clone(), false, -30.0, -12.0),
         (SkillTypes::default(), false, 0.0, 0.0),
         (chaos.clone() | SkillTypes::TRIGGERED, false, 0.0, 0.0),
         (chaos.clone(), true, 0.0, 0.0),
-        (
-            chaos | SkillTypes::from_pob2_name("UsedByTotem").unwrap(),
-            false,
-            0.0,
-            0.0,
-        ),
+        (chaos | SkillTypes::USED_BY_TOTEM, false, 0.0, 0.0),
     ] {
         let mut cfg = CalcConfig::spell();
         cfg.skill_types = types;

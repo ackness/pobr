@@ -423,9 +423,12 @@ dependencies = [
  "base64",
  "criterion",
  "flate2",
+ "pobr-build",
  "pobr-core",
  "pobr-data",
  "pobr-gamedata",
+ "pobr-i18n",
+ "pobr-item",
  "pobr-tree",
  "quick-xml",
  "serde",
@@ -439,6 +442,7 @@ version = "0.0.58"
 dependencies = [
  "clap",
  "pobr-build",
+ "pobr-cli",
  "pobr-core",
  "pobr-data",
  "pobr-gamedata",
@@ -455,6 +459,7 @@ dependencies = [
  "aho-corasick",
  "criterion",
  "pobr-data",
+ "pobr-item",
  "regex",
  "regex-syntax",
  "serde",
@@ -495,6 +500,9 @@ name = "pobr-item"
 version = "0.0.29"
 dependencies = [
  "pobr-data",
+ "regex",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -533,6 +541,7 @@ dependencies = [
  "pobr-i18n",
  "pobr-item",
  "pobr-tree",
+ "pobr-wasm",
  "serde",
  "serde_json",
  "ts-rs",
@@ -546,6 +555,7 @@ dependencies = [
  "pobr-core",
  "pobr-data",
  "pobr-gamedata",
+ "precompile-mods",
  "serde",
  "serde_ignored",
  "serde_json",

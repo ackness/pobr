@@ -237,12 +237,11 @@ Warcry、Movement、Aura、AppliesCurse、伤害类型等限制各自技能；�
 ### 单轮复用与输出缓存
 
 逐技能总览和 Full DPS 对各主动效果独立重算，触发来源也会克隆 Build 重算。
-`selection_memo.rs::SelectionScope` 只在这一轮复用不依赖技能选择的纯函数结果，
-目前为 `gem_property_bonuses`、`radius_jewel_grants`、`slot_bonus_scales`。
-作用域按构筑／数据地址区分，关闭即失效；其他装备或武器视图不共用。
-`calculate_prepared_with_context`、`attributes_without_skills` 用 enter_unless_named 开作用域；
-触发克隆只在计算期间 adopt，进触发缓存前撤销地址。
-作用域期间只可改技能选择，不能移动构筑。函数注释列出所读字段，debug 每次命中会重算核对。
+`selection_memo.rs::SelectionMemo` 由一次普通计算或逐技能批次持有，惰性复用三个不依赖技能选择的结果：
+宝石等级与品质加成、范围珠宝授予的词条、装备槽位加成的缩放系数。
+`SelectionScope` 显式借用当前选定的构筑、游戏数据及这轮 memo。触发子计算只改变技能选择，借用父轮 memo；
+换装、切换武器组、准备阶段的独立属性计算或开始新计算时，使用各自的 memo。
+函数注释列出所读字段；debug 构建每次命中都用当前计算视图重算核对。
 每个效果仍写入完整来源：插入顺序、来源字符串所有权、support_limits 等副作用不能省掉。
 这不是依赖追踪，也没有跨天赋变体复用触发来源。
 
@@ -266,6 +265,15 @@ BuildData 保留平铺公共字段／构造器，查询分在 build_data/{skills
 Worker 起不来则回退页面线程，`?engine=main` 或构建时 VITE_POBR_WORKER=0 强制回退。
 Web 的 api/types.ts 镜像 JSON 接口，contract_golden.rs 约束其形状。
 Pages Worker 只处理受限 HTTP，Rust 计算仍在浏览器。
+
+编辑器按最近已确认的请求串行同步构筑：`startBuildSessionJson` 返回完整结果与 revision，随后其余计算输入不变时可用 `applyBuildPatchJson(revision, patch)`：
+
+- `{op: "config_input", key, value}`：改一个配置覆盖项。`value: null` 恢复导入值或默认值。
+- `{op: "equipment_slot", target, slot, text, index}`：改一个显式装备槽。`target: "active"` 指 `items`；`"alternate"` 指 `weapon_swap.alternate_items`，只接受武器槽。`index` 是修改后该槽在列表中的位置，用于保持 `item_errors` 的顺序。`text: null` 移除该槽，不传 `index`。
+
+Rust 只本地化并解码变更槽的装备原文，重新计算时复用其他已解析装备。无效装备文本仍按全量接口的规则跳过该件并报告 `item_errors`；结构、计算或渲染失败不提交变更，也不替换当前 revision。数据成功重载时丢弃会话。Worker 只把结果变化回传页面，页面还原与 `calculateBuild` 相同的完整结果；补丁失败时用本次编辑的完整请求重建基线。
+
+武器组切换、多槽变更、隐式继承的装备列表以及天赋等其他编辑仍走全量请求。旧版 WASM、导出、规划与明细查询继续使用原有计算接口。
 
 启动按以下顺序加载：
 

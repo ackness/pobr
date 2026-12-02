@@ -835,7 +835,7 @@ pub(crate) fn hit_chance_terms(
     #[cfg(test)]
     super::hit_read_probe::dependency("hit chance/target");
     let accuracy = accuracy_terms(db, cfg, input).value;
-    // PoE2 hit chance (agent-docs/accuracy-and-enemy.md §2, §3):
+    // PoE2 hit chance (docs/mechanics/reference/accuracy-and-enemy.md §2, §3):
     // - Non-attacks always hit (matching vendor CalcOffence.lua:2611-2612's
     //   `if not isAttack then output.AccuracyHitChance = 100`): spells/DoT/
     //   minions and every other non-attack skip the accuracy check entirely.
@@ -1202,7 +1202,7 @@ impl HitPass {
 /// damage-taken chain/block only take effect under `cfg.mode_effective == true`
 /// (the panel view never introduces enemy interaction, keeping it consistent with historical output).
 ///
-/// Source: agent-docs/accuracy-and-enemy.md §2.2, §2.3, §6, §7;
+/// Source: docs/mechanics/reference/accuracy-and-enemy.md §2.2, §2.3, §6, §7;
 ///       PoB2 `CalcOffence.lua` (`enemyDB:Sum/More DamageTaken`, `enemyBlockChance`, `CannotEvade`).
 pub fn calculate_minimal_vs_enemy(
     db: &ModDb,
@@ -2028,10 +2028,7 @@ fn enemy_taken_inc_only_names(type_cfg: &CalcConfig, damage_type: DamageType) ->
             names.len += 1;
         }
     }
-    if type_cfg
-        .skill_types
-        .intersects(SkillTypes::TRAPPED | SkillTypes::REMOTE_MINED)
-    {
+    if type_cfg.skill_types_intersect(SkillTypes::TRAPPED | SkillTypes::REMOTE_MINED) {
         names.buf[names.len] = "TrapMineDamageTaken";
         names.len += 1;
     }
@@ -2344,7 +2341,7 @@ fn penetration_value(player_db: &ModDb, type_cfg: &CalcConfig, damage_type: Dama
 /// `ChanceToIgnoreEnemyPhysicalDamageReduction` + the MIN/MAX config mode
 /// (`:4088-4094`), `PartialIgnoreEnemyPhysicalDamageReduction` (`:4096`).
 ///
-/// Source: agent-docs/damage-scaling.md §Overwhelm; PoB2 CalcOffence.lua:4074-4096.
+/// Source: docs/mechanics/reference/damage-scaling.md §Overwhelm; PoB2 CalcOffence.lua:4074-4096.
 #[cfg(test)]
 fn enemy_physical_multiplier(
     player_db: &ModDb,

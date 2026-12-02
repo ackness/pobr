@@ -11,18 +11,15 @@ on:
       - '**'
       - '!**/*.md'
       - '**/fixtures/**/*.md'
+      - 'fixtures/**/*.md'
       - '!**/fixtures/**/README*.md'
+      - '!fixtures/**/README*.md'
       - '!apps/pobr-wasm/tests/fixtures/pob2-planner.md'
       - '!docs/**/*.png'
       - '!docs/**/*.jpg'
       - '!docs/**/*.jpeg'
       - '!docs/**/*.svg'
       - '!docs/**/*.webp'
-      - '!.assets/**/*.png'
-      - '!.assets/**/*.jpg'
-      - '!.assets/**/*.jpeg'
-      - '!.assets/**/*.svg'
-      - '!.assets/**/*.webp'
 
 permissions:
   contents: read
@@ -47,13 +44,14 @@ jobs:
       web: ${{ steps.plan.outputs.web }}
       scripts: ${{ steps.plan.outputs.scripts }}
       full: ${{ steps.plan.outputs.full }}
+      candidate: ${{ steps.plan.outputs.candidate }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
           sparse-checkout: |
-            devs/scripts
+            devs/scripts/release-policy.py
             Cargo.toml
             Cargo.lock
             CHANGELOG.md
@@ -65,7 +63,109 @@ jobs:
           sparse-checkout-cone-mode: false
       # Routing uses only the runner's stdlib, before installing test toolchains.
       - id: plan
-        run: python3 devs/scripts/ci-plan.py
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          import subprocess
+
+          AREAS = ("rust", "web", "scripts", "full", "candidate")
+          REVIEW_LOCK = "pipeline/data.lock.v3.json"
+          FULL_FILES = {
+              "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "mise.toml", "mise.lock",
+              "web/package.json", "web/pnpm-lock.yaml", "web/pnpm-workspace.yaml",
+              ".github/dependabot.yml", "devs/scripts/release-policy.py",
+              "devs/scripts/release-check.sh", "devs/scripts/check-workflows.sh",
+              "devs/scripts/driver.sh", "devs/scripts/tool-versions.py",
+              "devs/scripts/install-tool.py", "devs/scripts/ci-rust-tests.py",
+              "devs/scripts/setup-environment.sh", "devs/scripts/pob2-luajit.sh",
+              "devs/ci/parse-coverage-baseline.json",
+          }
+          DOC_SIDECARS = {"apps/pobr-wasm/tests/fixtures/pob2-planner.md"}
+          DATA_DERIVED_WEB = {"web/src/lib/configGameRelevance.json"}
+          INERT_FILES = {".github/pull_request_template.md", ".gitignore", "LICENSE", "LICENSE.md"}
+
+          def is_doc(name):
+              if name.endswith(".md"):
+                  in_fixtures = "/fixtures/" in name or name.startswith("fixtures/")
+                  return (not in_fixtures
+                          or Path(name).name.lower().startswith("readme")
+                          or name in DOC_SIDECARS)
+              return name.startswith("docs/") and name.endswith((".png", ".jpg", ".jpeg", ".svg", ".webp"))
+
+          def classify(files):
+              plan = dict.fromkeys(AREAS, False)
+              for name in files:
+                  if is_doc(name) or name == REVIEW_LOCK:
+                      continue
+                  if (name in FULL_FILES or name.endswith("/Cargo.toml")
+                          or name.startswith((".github/workflows/", ".github/actions/", ".cargo/", "pipeline/"))):
+                      plan["full"] = True
+                  elif name.startswith(("crates/", "apps/", "tools/", "rules/", "fixtures/", "data/", "examples/")):
+                      plan["rust"] = True
+                      if name.startswith(("apps/pobr-wasm/", "fixtures/")):
+                          plan["web"] = True
+                      if (name.startswith(("data/", "tools/pob2-oracle/"))
+                              or (name.startswith("crates/pobr-gamedata/src/domains/config_options/")
+                                  and name.endswith(".json"))):
+                          plan["scripts"] = True
+                  elif name.startswith(("devs/scripts/", "devs/ci/", "devtools/")) or name == "pyproject.toml":
+                      plan["scripts"] = True
+                  elif name.startswith("web/"):
+                      if name in {"web/README.md", "web/README.zh-CN.md"}:
+                          continue
+                      plan["web"] = True
+                      if (name.startswith(("web/scripts/", "web/public/", "web/worker-tests/"))
+                              or name in DATA_DERIVED_WEB):
+                          plan["scripts"] = True
+                  elif name.startswith(".github/ISSUE_TEMPLATE/") or name in INERT_FILES:
+                      continue
+                  else:
+                      plan["full"] = True
+              return {a: a == "full" for a in AREAS} if plan["full"] else plan
+
+          def changed_files(base, head="HEAD"):
+              if not base or set(base) == {"0"}:
+                  return None
+              proc = subprocess.run(
+                  ["git", "diff", "--no-renames", "--name-only", "-z", base, head, "--"],
+                  capture_output=True,
+              )
+              if proc.returncode:
+                  return None
+              return [n.decode("utf-8", errors="surrogateescape") for n in proc.stdout.split(b"\0") if n]
+
+          event_name = os.environ.get("GITHUB_EVENT_NAME")
+          event_path = os.environ.get("GITHUB_EVENT_PATH")
+          event = json.loads(Path(event_path).read_text(encoding="utf-8")) if event_path else {}
+          if event_name == "pull_request":
+              files = changed_files("HEAD^1", "HEAD")
+              if files is None:
+                  raise SystemExit("PR comparison base unavailable; cannot select checks safely")
+              plan = classify(files)
+              if plan["full"]:
+                  plan = {a: a in ("rust", "web", "scripts") for a in AREAS}
+              plan["candidate"] = REVIEW_LOCK in files
+          elif event_name == "push":
+              files = changed_files(event.get("before"), event.get("after", "HEAD"))
+              if files is None:
+                  plan = {a: a == "full" for a in AREAS}
+              else:
+                  affected = classify(files)
+                  plan = {a: a == "full" and any(affected.values()) for a in AREAS}
+          else:
+              plan = {a: a == "full" for a in AREAS}
+
+          lines = [f"{k}={str(v).lower()}" for k, v in plan.items()]
+          print("\n".join(lines))
+          if os.environ.get("GITHUB_OUTPUT"):
+              with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+                  out.write("\n".join(lines) + "\n")
+          if os.environ.get("GITHUB_STEP_SUMMARY"):
+              with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as out:
+                  out.write("### Selected checks\n\n" + "\n".join(f"- `{line}`" for line in lines) + "\n")
+          PY
       - name: Validate version bump
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -78,11 +178,11 @@ jobs:
           fi
 
   rust:
-    name: Rust format + check
+    name: Rust fmt + clippy + unit + L2
     needs: changes
     if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -90,21 +190,32 @@ jobs:
       - uses: ./.github/actions/setup-tools
         with:
           rust: 'true'
-          python: 'false'
+          python: 'true'
       - uses: Swatinem/rust-cache@v2.9.3
         with:
           shared-key: host-check
           cache-bin: 'false'
           save-if: 'false'
-      - run: cargo fmt --all --check
-      - run: cargo check --locked --workspace --all-targets --features pobr-wasm/wasm
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: cargo clippy --locked --workspace --all-targets --features pobr-core/benchmarks,pobr-build/benchmarks,pobr-wasm/diagnostics,pobr-wasm/wasm -- -D warnings
+      - name: Workspace unit tests (data-free)
+        run: cargo test --locked --workspace --lib
+      - name: Prepare pinned external data
+        uses: ./.github/actions/prepare-data
+      - name: L2 output snapshot and real-data tests
+        run: |
+          cargo test --locked -p pobr-build --test parity output_snapshot_matches
+          cargo test --locked -p pobr-build --test real_data
+          cargo test --locked -p pobr-wasm --test real_data
 
   web:
-    name: web typecheck + unit + worker
+    name: web checks + WASM + @smoke
     needs: changes
     if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: web
@@ -114,9 +225,27 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-tools
         with:
+          rust: 'true'
           node: 'true'
+          wasm: 'true'
           python: 'true'
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          cache-bin: 'false'
+          cache-directories: ~/.cache/.wasm-pack
+          save-if: 'false'
+      - name: WASM build identity
+        id: wasm-key
+        run: node scripts/wasm-cache-key.mjs
+      - uses: actions/cache@v6
+        with:
+          path: web/src/wasm/pkg
+          key: pr-wasm-${{ runner.os }}-${{ runner.arch }}-${{ steps.wasm-key.outputs.key }}
       - run: pnpm install --frozen-lockfile
+      - run: pnpm i18n:check
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm test:worker
       - name: Prepare pinned external data
         uses: ./.github/actions/prepare-data
       - name: Game-text translation coverage (report only)
@@ -128,10 +257,29 @@ jobs:
           python3 devs/scripts/translation-coverage.py > "$RUNNER_TEMP/translation-coverage.md"
           cat "$RUNNER_TEMP/translation-coverage.md" >> "$GITHUB_STEP_SUMMARY"
           cat "$RUNNER_TEMP/translation-coverage.md"
-      - run: pnpm i18n:check
-      - run: pnpm typecheck
-      - run: pnpm test
-      - run: pnpm test:worker
+      - run: pnpm test:real-data
+      - name: Build WASM
+        env:
+          BINARYEN_CORES: '1'
+        run: node scripts/build-wasm.mjs
+      - run: pnpm sync-data
+      - run: pnpm test:wasm-contract
+      - run: pnpm exec vite build
+      - name: Strict display audit
+        working-directory: .
+        run: node web/scripts/display-audit.mjs --strict examples/demo-bd-test/builds examples/reference-builds/tuned/builds examples/wasm-benchmark/builds
+      - name: Install Chromium for @smoke
+        run: pnpm exec playwright install --with-deps chromium
+      - name: Playwright @smoke
+        run: pnpm exec playwright test --grep @smoke
+      - name: Upload E2E failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: playwright-pr-failure
+          path: web/test-results
+          if-no-files-found: ignore
+          retention-days: 7
 
   scripts:
     name: automation contracts
@@ -161,21 +309,77 @@ jobs:
     if: github.event_name == 'push' && needs.changes.outputs.full == 'true'
     uses: ./.github/workflows/ci.yml
 
-  gate:
-    name: PR gate
-    needs: [changes, rust, web, scripts, full]
-    if: always()
+  candidate:
+    name: v3 data lock preview
+    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.outputs.candidate == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: |
-            devs/scripts/ci-gate.py
-            devs/scripts/ci-plan.py
-          sparse-checkout-cone-mode: false
+      - uses: ./.github/actions/setup-tools
+        with:
+          rust: 'true'
+          node: 'true'
+          wasm: 'true'
+      - name: Fetch locked build dependencies
+        run: cargo fetch --locked
+      - name: Build snapshot compiler
+        run: cargo build --locked --release -p pobr-pack
+      - name: Build WASM for candidate display audit
+        env:
+          BINARYEN_CORES: '1'
+        run: |
+          pnpm --dir web install --frozen-lockfile
+          cd web
+          node scripts/build-wasm.mjs
+      - name: Rebuild the proposed lock and require display and L2 evidence
+        run: |
+          bash devs/scripts/driver.sh patch:sync --lock pipeline/data.lock.v3.json \
+            --fetch --strict --verify-display --verify-l2 --out .cache/ci-v3-preview
+      - name: Install Chromium for candidate smoke
+        working-directory: web
+        run: pnpm exec playwright install --with-deps chromium
+      - name: Exercise the proposed lock in the browser
+        shell: bash
+        run: node web/scripts/test-candidate.mjs .cache/ci-v3-preview --smoke 2>&1 | tee .cache/ci-v3-preview/browser.log
+      - name: Require zero numeric changes after browser verification
+        run: jq -e '.verifications.l2 | .report_valid == true and .l2_zero_diff == true' .cache/ci-v3-preview/build-receipt.json
+      - name: Retain candidate review evidence
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: v3-data-review
+          path: |
+            .cache/ci-v3-preview/*.json
+            .cache/ci-v3-preview/*.md
+            .cache/ci-v3-preview/*.log
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 7
+
+  gate:
+    name: PR gate
+    needs: [changes, rust, web, scripts, full, candidate]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
       - name: Require every planned check
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
-        run: python3 devs/scripts/ci-gate.py pr
+        run: |
+          jq -e '
+            . as $n
+            | ($n | keys | sort) == ["candidate", "changes", "full", "rust", "scripts", "web"]
+            | . and $n.changes.result == "success"
+            | . and (["rust", "web", "scripts", "full", "candidate"] | all(. as $a | ($n.changes.outputs[$a] == "true" or $n.changes.outputs[$a] == "false")))
+            | . and (($n.changes.outputs.full == "true" and (["rust", "web", "scripts"] | any(. as $a | $n.changes.outputs[$a] == "true"))) | not)
+            | . and (["rust", "web", "scripts", "full", "candidate"] | all(. as $a |
+                if $n.changes.outputs[$a] == "true" then $n[$a].result == "success"
+                else ($n[$a].result == "skipped" or $n[$a].result == "success")
+                end
+              ))
+          ' <<< "$NEEDS_JSON" > /dev/null

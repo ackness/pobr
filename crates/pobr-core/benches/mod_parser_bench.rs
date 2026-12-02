@@ -75,7 +75,10 @@ fn corpus() -> Vec<String> {
 
 fn bench_parse(c: &mut Criterion) {
     let doc = load_doc();
-    let rules = CompiledParserRules::compile(&doc).expect("compile the rule table");
+    let table = test_data::test_skill_type_table();
+    let weapons = Default::default();
+    let compile = |doc| CompiledParserRules::compile_for_tables(doc, &[], &weapons, table.clone());
+    let rules = compile(&doc).expect("compile the rule table");
     let lines = corpus();
     assert!(!lines.is_empty(), "bench corpus should not be empty");
 
@@ -90,7 +93,7 @@ fn bench_parse(c: &mut Criterion) {
     group.finish();
 
     c.bench_function("compile_rules", |b| {
-        b.iter(|| std::hint::black_box(CompiledParserRules::compile(std::hint::black_box(&doc))))
+        b.iter(|| std::hint::black_box(compile(std::hint::black_box(&doc))))
     });
 }
 

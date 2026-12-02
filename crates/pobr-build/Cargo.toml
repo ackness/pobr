@@ -5,26 +5,33 @@ edition.workspace = true
 
 [features]
 benchmarks = []
+# Narrow access to private assertions in the real_data integration target.
+test-real-data = []
+# Allows application contract tests to inspect the lazy cache.
+locale-diagnostics = []
 
 [dependencies]
 pobr-data.workspace = true
 pobr-core.workspace = true
+pobr-item.workspace = true
 pobr-tree.workspace = true
 pobr-gamedata.workspace = true
+pobr-i18n.workspace = true
 base64 = "0.23"
 flate2 = "1"
 quick-xml = "0.42"
 thiserror.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 
 [dev-dependencies]
+pobr-build = { path = ".", features = ["test-real-data"] }
 # Test-only: hand-written MinionDef fixtures.
 pobr-data = { workspace = true, features = ["test-fixtures"] }
 # Tests load compiled parser rules from the repo data directory; enabled only for test builds.
 pobr-core = { workspace = true, features = ["test-rules"] }
 # Snapshot pins for data-count assertions; test builds only.
 pobr-gamedata = { workspace = true, features = ["test-pins"] }
-serde_json.workspace = true
 criterion = { version = "0.8", default-features = false }
 
 [[bench]]

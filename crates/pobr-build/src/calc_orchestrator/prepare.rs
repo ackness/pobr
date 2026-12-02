@@ -11,7 +11,7 @@ use super::DataOrchestratorOptions;
 use super::conditions::{apply_condition_implications, build_has_companion_skill};
 use super::conditions::{
     attacks_with_weapon, combat_conditions, damage_keywords, main_hand_offhand_is_shield,
-    skill_type_bits, skill_type_flags, weapon_cfg_flags, weapon_type_conditions, weapon_type_info,
+    skill_type_flags, weapon_cfg_flags, weapon_type_conditions, weapon_type_info,
 };
 use crate::build::{Build, SocketGroup};
 use crate::build_data::{BuildData, ResolvedSkillLevel};
@@ -21,6 +21,7 @@ use pobr_data::catalog::GrantedEffectDef;
 use super::item::weapon::{
     WeaponContribution, dual_wield_off_hand_contribution, weapon_contribution,
 };
+use super::selection_memo::SelectionScope;
 use super::skill::resolve::resolve_main_skill;
 use super::skill::triggers::recognize_trigger_config;
 
@@ -50,14 +51,12 @@ pub(super) struct ResolvedWeapons {
 /// bits. Must run first: the action rate needs to go into base_input
 /// (stage_weapon_bases), and the type flags / combat conditions need to go into cfg
 /// (stage_build_cfg) — both consume this stage's output.
-pub(super) fn stage_resolve_main_skill<'a>(
-    build: &'a Build,
-    data: &'a BuildData,
-) -> ResolvedMainSkill<'a> {
+pub(super) fn stage_resolve_main_skill(scope: SelectionScope<'_>) -> ResolvedMainSkill<'_> {
+    let data = scope.data;
     // The main skill's per-level parameters (cast/attack time → action rate; cost /
     // cooldown injected via BASE mods). Resolved before building the session, so the
     // action rate can be written into base_input + the cfg damage flags can be set based on its type.
-    let resolved = resolve_main_skill(build, data);
+    let resolved = resolve_main_skill(scope);
     let main_stat_set_index = resolved.as_ref().and_then(|(_, _, _, set)| *set);
     let main_skill = resolved.map(|(skill, group, id, _)| (skill, group, id));
 
@@ -134,9 +133,9 @@ pub(super) fn stage_resolve_main_skill<'a>(
     };
     // Main skill type → `cfg.skill_types` classification bits: `is_attack()` drives the
     // hit-chance check (only attacks do an accuracy/evasion check, vendor
-    // CalcOffence.lua:2611); see skill_type_bits's doc.
+    // CalcOffence.lua:2611); the type mapping comes from this snapshot.
     let skill_type_bits = main_effect
-        .map(|_| skill_type_bits(&main_skill_types))
+        .map(|_| pobr_core::skill_env::skill_type_bits(&main_skill_types, &data.skill_type_table))
         .unwrap_or(SkillTypes::NONE);
     ResolvedMainSkill {
         main_skill,
@@ -184,7 +183,10 @@ pub(super) fn stage_resolve_config(
 ) -> (crate::config_resolve::ResolvedConfig, CalcConfig) {
     let resolved_config =
         crate::config_resolve::resolve_config(build, data.config_catalog.as_deref());
-    let mut base_cfg = resolved_config.config.to_calc_config();
+    let mut base_cfg = resolved_config
+        .config
+        .to_calc_config()
+        .with_skill_type_table(data.skill_type_table.clone());
     // The config multiplier bridge for the Effective gate: the interpreter's bare-effect
     // Condition bridge only accepts "tagless" entries, so a count-type placeholder for
     // `Multiplier:<X>` carrying a `Condition:Effective` tag (e.g. vendor
@@ -321,8 +323,8 @@ pub(super) fn stage_build_cfg(
     cfg = cfg.with_skill_distance(skill_distance);
     // What the main skill is a skill of: "Damage with Warcries", "with Fire
     // Skills" and "Curse Skills" ask its types.
-    cfg.keyword_flags =
-        cfg.keyword_flags | pobr_core::skill_env::skill_keyword_flags(&main.skill_type_bits);
+    cfg.keyword_flags = cfg.keyword_flags
+        | pobr_core::skill_env::skill_keyword_flags(&main.skill_type_bits, &cfg.skill_type_table);
     // SkillStatMap's skill_can_fire_arrows -> skillFlags.arrow ->
     // CalcActiveSkill's KeywordFlag.Arrow. Use the selected stat set, since
     // secondary projectiles need not be arrows even when fired from a bow.

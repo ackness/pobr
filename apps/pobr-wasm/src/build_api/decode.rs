@@ -4,13 +4,13 @@
 
 use std::collections::BTreeMap;
 
+use pobr_build::loadout::{LoadoutDecodeError, decode_selected_build};
 use pobr_build::{
-    Build, BuildData, SetKind, SetSelection, active_selection, decode_pob_code, derive_loadouts,
-    duplicate_set, parse_build, parse_build_sets, parse_notes, parse_raw_items_view, remove_set,
-    rename_set, select_sets,
+    Build, SetKind, SetSelection, active_selection, decode_pob_code, derive_loadouts,
+    duplicate_set, parse_build_sets, parse_notes, parse_raw_items_view, remove_set, rename_set,
+    select_sets,
 };
 use pobr_core::rules::config_interpreter::ConfigInputValue;
-use pobr_data::passive_tree::AttributeChoice;
 use serde::{Deserialize, Serialize};
 
 use crate::state;
@@ -37,14 +37,6 @@ struct TreeJson {
     tree_version: Option<String>,
     /// Attribute-choice small nodes (node skill id -> `"str"|"dex"|"int"`).
     attribute_choices: BTreeMap<u32, &'static str>,
-}
-
-fn attribute_choice_str(choice: AttributeChoice) -> &'static str {
-    match choice {
-        AttributeChoice::Strength => "str",
-        AttributeChoice::Dexterity => "dex",
-        AttributeChoice::Intelligence => "int",
-    }
 }
 
 #[derive(Debug, Serialize)]
@@ -265,7 +257,7 @@ fn build_to_json(build: &Build, xml: &str) -> Result<BuildJson, String> {
                 .tree
                 .attribute_overrides
                 .iter()
-                .map(|(node, choice)| (node.0, attribute_choice_str(*choice)))
+                .map(|(node, choice)| (node.0, choice.as_str()))
                 .collect(),
         },
         items: ItemsJson {
@@ -573,375 +565,57 @@ fn manage_loadout_impl(request_json: &str) -> Result<String, super::ApiError> {
 }
 
 fn decode_selected(code: &str, sel: &SetSelection) -> Result<(BuildJson, String), super::ApiError> {
-    let raw = decode_pob_code(code.trim())
-        .map_err(|e| super::ApiError::decode_error(format!("decode build code: {e}")))?;
-    let mut selection = sel.clone();
-    if let Some(id) = sel.config {
-        let sets =
-            parse_build_sets(&raw).map_err(|e| super::ApiError::decode_error(e.to_string()))?;
-        if !(sets.configs.iter().any(|set| set.id == id) || sets.configs.is_empty() && id == 1) {
-            return Err(super::ApiError::bad_request("config set does not exist"));
+    let (build, xml) = decode_selected_build(code, sel).map_err(|error| match error {
+        LoadoutDecodeError::MissingConfig | LoadoutDecodeError::MissingSkill => {
+            super::ApiError::bad_request(error.to_string())
         }
-    }
-    if let Some(id) = sel.skill {
-        let sets =
-            parse_build_sets(&raw).map_err(|e| super::ApiError::decode_error(e.to_string()))?;
-        if !(sets.skills.iter().any(|set| set.id == id) || sets.skills.is_empty() && id == 1) {
-            return Err(super::ApiError::bad_request("skill set does not exist"));
-        }
-        // A flat legacy Skills section already is its sole set; adding an
-        // active marker without a wrapper would hide those legacy groups.
-        if sets.skills.is_empty() {
-            selection.skill = None;
-        }
-    }
-    let xml = select_sets(&raw, &selection);
-    let build = parse_build(&xml)
-        .map_err(|e| super::ApiError::decode_error(format!("parse build xml: {e}")))?;
+        _ => super::ApiError::decode_error(error.to_string()),
+    })?;
     let json = build_to_json(&build, &xml)?;
     Ok((json, xml))
 }
 
-// decode_build_file_json (a China-server exported `.build` file -> BuildJson)
+// decode_build_file_json (any supported JSON build document -> BuildJson)
 
-/// The shape of a China-server `.build` file (exported from PoE2's
-/// China-server marketplace: JSON, passives as string slugs, equipment with
-/// only Simplified Chinese mod lines, and gems as base metadata ids with no level/quality).
-#[derive(Debug, Deserialize)]
-struct CnBuildFile {
-    #[serde(default)]
-    name: String,
-    #[serde(default)]
-    ascendancy: Option<String>,
-    // Required collections identify a legacy export; empty arrays are valid.
-    passives: Vec<CnPassive>,
-    items: Vec<CnItem>,
-    skills: Vec<CnSkill>,
-}
-
-#[derive(Debug, Deserialize)]
-struct CnPassive {
-    id: String,
-    #[serde(default)]
-    weapon_set: Option<u8>,
-}
-
-#[derive(Debug, Deserialize)]
-struct CnItem {
-    inventory_id: String,
-    #[serde(default)]
-    additional_text: String,
-}
-
-#[derive(Debug, Deserialize)]
-struct CnSkill {
-    id: String,
-    #[serde(default)]
-    weapon_set: Option<u8>,
-    #[serde(default)]
-    support_skills: Vec<CnPassive>,
-}
-
-/// `.build` slot -> our active equipment slot id (weapon set 1).
-fn cn_inventory_slot(inventory_id: &str) -> Option<&'static str> {
-    Some(match inventory_id {
-        "Weapon1" => "weapon1",
-        "Offhand1" => "weapon2",
-        "Helm1" => "helmet",
-        "BodyArmour1" => "bodyarmour",
-        "Gloves1" => "gloves",
-        "Boots1" => "boots",
-        "Amulet1" => "amulet",
-        "Ring1" => "ring1",
-        "Ring2" => "ring2",
-        "Belt1" => "belt",
-        _ => return None,
-    })
-}
-
-/// `.build` weapon set 2 slot -> our weapon slot id in `weapon_swap.alternate_items`.
-fn cn_alternate_slot(inventory_id: &str) -> Option<&'static str> {
-    Some(match inventory_id {
-        "Weapon2" => "weapon1",
-        "Offhand2" => "weapon2",
-        _ => return None,
-    })
-}
-
-/// Gem base metadata id -> the primary granted effect id (`.build` mixes
-/// both `Gem`/`Gems` prefixes; normalized before looking up the skill_gems table).
-fn cn_gem_effect_id(data: &BuildData, gem_id: &str) -> Option<String> {
-    let lookup = |id: &str| {
-        data.skill_gems
-            .get(id)
-            .and_then(|g| g.granted_effect_id.clone())
-    };
-    lookup(gem_id)
-        .or_else(|| lookup(&gem_id.replace("/Gems/", "/Gem/")))
-        .or_else(|| lookup(&gem_id.replace("/Gem/", "/Gems/")))
-}
-
-/// Parses a China-server `.build` file into JSON isomorphic to [`BuildJson`]
-/// (requires game data to be initialized first: both passive slug -> numeric
-/// id and gem base id -> effect id need table lookups).
-///
-/// Known limitations: equipment has no base name/rarity (constructed as
-/// RARE plus a placeholder name, with base defence values missing); gems
-/// have no level/quality (defaulted to 20/0).
+/// 0.2: decodes any supported JSON build document (WeGame share bundle,
+/// Build Planner v1 `.build`, or legacy China-server `.build`) into the
+/// canonical build JSON. Format dispatch order, identity checks, and
+/// decode logic all live in [`pobr_build::build_file::decode_build_file`];
+/// this entry point only wires the host's data accessors and locale
+/// translator, and maps the domain error onto the JSON contract.
 pub fn decode_build_file_json(content: &str) -> Result<String, String> {
     decode_build_file_impl(content).map_err(super::ApiError::into_json)
 }
 
 fn decode_build_file_impl(content: &str) -> Result<String, super::ApiError> {
-    let value: serde_json::Value = serde_json::from_str(content)
-        .map_err(|e| super::ApiError::decode_error(format!("invalid build json: {e}")))?;
-    if !value.is_object() {
-        return Err(super::ApiError::decode_error(
-            "build json must be an object",
-        ));
-    }
-    if value.get("format").is_some() {
-        return wegame::decode(value);
-    }
-    if value.get("items").is_none() && value.get("name").is_some() {
-        return planner_file::decode(value);
-    }
-    let file: CnBuildFile = serde_json::from_value(value)
-        .map_err(|e| super::ApiError::decode_error(format!("invalid .build json: {e}")))?;
-    if file
-        .passives
-        .iter()
-        .any(|p| p.weapon_set.is_some_and(|s| s > 2))
-        || file
-            .skills
-            .iter()
-            .any(|s| s.weapon_set.is_some_and(|w| w > 2))
-    {
-        return Err(super::ApiError::decode_error(
-            "invalid .build weapon_set (must be 0, 1, or 2)",
-        ));
-    }
-    let data = state::build_data().map_err(super::ApiError::not_initialized)?;
-    let game = state::game_data().map_err(super::ApiError::not_initialized)?;
+    pobr_build::build_file::decode_build_file(
+        content,
+        || state::build_data().map_err(super::ApiError::not_initialized),
+        || state::game_data().map_err(super::ApiError::not_initialized),
+        translate_wegame_line,
+    )
+    .map_err(build_file_api_error)
+}
 
-    // Level: from `Lv.98` in the build name.
-    let level = file
-        .name
-        .split("Lv")
-        .nth(1)
-        .and_then(|rest| {
-            let digits: String = rest
-                .chars()
-                .skip_while(|c| !c.is_ascii_digit())
-                .take_while(char::is_ascii_digit)
-                .collect();
-            digits.parse::<u32>().ok()
-        })
-        .unwrap_or(1);
+/// A `zh-CN` (WeGame/Tencent-client) line -> canonical English, when the
+/// installed data pack carries that locale's parser tables.
+fn translate_wegame_line(line: &str) -> Option<String> {
+    crate::locales::line_parser(pobr_build::wegame::WEGAME_LOCALE)?.translate_line(line)
+}
 
-    // Ascendancy id (e.g. `Sorceress3`) -> class name plus ascendancy name.
-    let mut class_name = String::new();
-    let mut ascendancy_name = String::new();
-    if let Some(asc_id) = &file.ascendancy {
-        let meta = game
-            .passive_tree_meta()
-            .map_err(|e| format!("load tree meta: {e}"))?;
-        for class in &meta.classes {
-            if let Some(asc) = class.ascendancies.iter().find(|a| &a.id == asc_id) {
-                class_name = class.name.clone();
-                ascendancy_name = asc.name.clone();
-                break;
-            }
-        }
-        if class_name.is_empty() {
-            return Err(super::ApiError::decode_error(format!(
-                "unknown ascendancy id: {asc_id}"
-            )));
-        }
+/// Maps [`pobr_build::build_file::BuildFileError`] onto the contract's
+/// `{code, message}` shape. `Host` errors are this adapter's own
+/// [`super::ApiError`]s and pass through unchanged, so data-access
+/// failures keep their original classification.
+fn build_file_api_error(
+    error: pobr_build::build_file::BuildFileError<super::ApiError>,
+) -> super::ApiError {
+    use pobr_build::build_file::BuildFileError;
+    match error {
+        BuildFileError::Decode(message) => super::ApiError::decode_error(message),
+        BuildFileError::BadRequest(message) => super::ApiError::bad_request(message),
+        BuildFileError::Load(error) => super::ApiError::from(error),
+        BuildFileError::Internal(message) => super::ApiError::from(message),
+        BuildFileError::Host(error) => error,
     }
-
-    // Passive slug -> numeric skill id.
-    let slug_to_skill: std::collections::HashMap<&str, u32> = data
-        .passive_nodes
-        .values()
-        .map(|n| (n.id.as_str(), n.skill))
-        .collect();
-    let mut allocated_nodes: Vec<u32> = Vec::new();
-    let mut exclusive_nodes = [Vec::<u32>::new(), Vec::new()];
-    let mut unknown_passives = 0usize;
-    for p in &file.passives {
-        match slug_to_skill.get(p.id.as_str()) {
-            Some(&skill) => match p.weapon_set {
-                Some(set @ 1..=2) => {
-                    exclusive_nodes[usize::from(set - 1)].push(skill);
-                    if set == 1 {
-                        allocated_nodes.push(skill);
-                    }
-                }
-                _ => allocated_nodes.push(skill),
-            },
-            None => unknown_passives += 1,
-        }
-    }
-    for nodes in &mut exclusive_nodes {
-        nodes.sort_unstable();
-        nodes.dedup();
-    }
-    if exclusive_nodes[0]
-        .iter()
-        .any(|id| exclusive_nodes[1].contains(id))
-    {
-        return Err(super::ApiError::decode_error(
-            "passive appears in both exclusive weapon sets",
-        ));
-    }
-    allocated_nodes.retain(|id| !exclusive_nodes[1].contains(id));
-    allocated_nodes.sort_unstable();
-    allocated_nodes.dedup();
-
-    // Equipment: only mod lines are available -> construct PoB text (RARE
-    // plus a placeholder name; Chinese mod lines are handled by the calc-side translation layer).
-    let mut equipped: Vec<SlotItemJson> = Vec::new();
-    let mut alternate_items: Vec<super::request::SlotItemInput> = Vec::new();
-    for item in &file.items {
-        let text = format!(
-            "Rarity: RARE\nImported Item\n{}",
-            item.additional_text.trim()
-        );
-        if let Some(slot) = cn_inventory_slot(&item.inventory_id) {
-            equipped.push(SlotItemJson {
-                slot: slot.to_string(),
-                text,
-            });
-        } else if let Some(slot) = cn_alternate_slot(&item.inventory_id) {
-            alternate_items.push(super::request::SlotItemInput {
-                slot: slot.to_string(),
-                text,
-            });
-        }
-    }
-
-    // Skill groups: gem base id -> effect id (level/quality default to 20/0).
-    let mut unknown_gems = 0usize;
-    let socket_groups: Vec<SocketGroupJson> = file
-        .skills
-        .iter()
-        .filter_map(|group| {
-            let active = match cn_gem_effect_id(&data, &group.id) {
-                Some(id) => id,
-                None => {
-                    unknown_gems += 1;
-                    return None;
-                }
-            };
-            let mut gems = vec![GemJson {
-                count: None,
-                enable_global_1: None,
-                enable_global_2: None,
-                skill_id: active.clone(),
-                level: 20,
-                quality: 0,
-                enabled: true,
-                stat_set_index: None,
-                name_spec: None,
-                corrupted: false,
-                minion: None,
-                minion_skill: None,
-            }];
-            for support in &group.support_skills {
-                match cn_gem_effect_id(&data, &support.id) {
-                    Some(id) => gems.push(GemJson {
-                        count: None,
-                        enable_global_1: None,
-                        enable_global_2: None,
-                        skill_id: id,
-                        level: 20,
-                        quality: 0,
-                        enabled: true,
-                        stat_set_index: None,
-                        name_spec: None,
-                        corrupted: false,
-                        minion: None,
-                        minion_skill: None,
-                    }),
-                    None => unknown_gems += 1,
-                }
-            }
-            Some(SocketGroupJson {
-                include_in_full_dps: false,
-                group_count: None,
-                weapon_set: group.weapon_set.filter(|set| matches!(*set, 1 | 2)),
-                slot: None,
-                enabled: true,
-                main_active_skill: None,
-                source: None,
-                active_skill_id: Some(active),
-                gems,
-            })
-        })
-        .collect();
-
-    let weapon_swap = (!alternate_items.is_empty()
-        || exclusive_nodes.iter().any(|nodes| !nodes.is_empty()))
-    .then_some(super::request::WeaponSwapInput {
-        active: 1,
-        alternate_items,
-        exclusive_nodes,
-    });
-
-    let json = BuildJson {
-        party: Default::default(),
-        weapon_swap,
-        character: CharacterJson {
-            level,
-            class_name,
-            ascendancy_name,
-        },
-        tree: TreeJson {
-            allocated_nodes,
-            tree_version: None,
-            attribute_choices: BTreeMap::new(),
-        },
-        items: ItemsJson {
-            equipped,
-            jewels: Vec::new(),
-            socket_jewels: Vec::new(),
-            equipment_jewels: Vec::new(),
-            flasks: Vec::new(),
-            limbs: Vec::new(),
-        },
-        socket_groups,
-        main_socket_group: None,
-        config_inputs: BTreeMap::new(),
-        config_sets: vec![NamedSetJson { id: 1, title: "Default".into() }],
-        active_config_set: 1,
-        skill_sets: vec![NamedSetJson { id: 1, title: "Default".into() }],
-        active_skill_set: 1,
-        custom_modifier_blocks: Vec::new(),
-        notes: (!file.name.trim().is_empty()).then(|| {
-            let mut note = file.name.trim().to_string();
-            if unknown_passives + unknown_gems > 0 {
-                note.push_str(&format!(
-                    "\n[import] skipped: {unknown_passives} unknown passives, {unknown_gems} unknown gems"
-                ));
-            }
-            if file.passives.iter().any(|p| p.id.starts_with("jewel_slot")) {
-                note.push_str(
-                    "\n[import] .build has no jewel body (only socket allocations) -- add jewels manually on the passive tree page",
-                );
-            }
-            note
-        }),
-        // A China-server `.build` has no multi-set concept: give it one
-        // fully-exempt Default entry, so the frontend's dropdown shape stays consistent.
-        loadouts: vec![LoadoutJson {
-            name: "Default".to_string(),
-            tree: 1,
-            item: None,
-            skill: None,
-            config: None,
-        }],
-        active_loadout: Some(0),
-    };
-    Ok(serde_json::to_string(&json).map_err(|e| format!("serialize: {e}"))?)
 }

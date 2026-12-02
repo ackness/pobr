@@ -42,6 +42,7 @@ import type {
 } from './types';
 import type { JewelBase, PobrBackend } from './backend';
 import type { EnemyPresets } from './enemyPresets';
+import { serveEditorSession, type EditorSessionTransport } from './editorSession';
 
 interface WasmModule {
   dataInfo(): string;
@@ -61,6 +62,8 @@ interface WasmModule {
   decodeBuildFileJson(content: string): string;
   importTradeItemsJson(input: string): string;
   calculateBuildJson(requestJson: string): string;
+  startBuildSessionJson?(requestJson: string): string;
+  applyBuildPatchJson?(revision: number, patchJson: string): string;
   /** Static: the detail kind of every display stat. */
   breakdownDescriptorsJson(): string;
   displayCatalogJson(): string;
@@ -278,7 +281,8 @@ export async function createWasmBackend(): Promise<PobrBackend> {
     throw error;
   });
 
-  const backend: PobrBackend = {
+  const backend: PobrBackend & EditorSessionTransport = {
+    ...serveEditorSession(wasm),
     get dataVersion() {
       return dataInfo?.data_version;
     },

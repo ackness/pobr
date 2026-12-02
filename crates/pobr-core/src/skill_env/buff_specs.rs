@@ -541,7 +541,7 @@ pub fn buff_skill_specs(
                             })
                             .sum(),
                             local_effect_more: 1.0,
-                            skill_types: effect.skill_type_bits(),
+                            skill_types: effect.skill_type_bits(data.skill_type_table()),
                         });
                     }
                     continue;
@@ -614,7 +614,7 @@ pub fn buff_skill_specs(
                         // matches domain-scoped mods — e.g. the SkillTypes(Banner) tag
                         // on "Banner Skills have N% increased Aura Magnitudes" — against
                         // this effect's own type bits).
-                        skill_types: effect.skill_type_bits(),
+                        skill_types: effect.skill_type_bits(data.skill_type_table()),
                     });
                 } else {
                     // Curse effect mods: statset stats mapped through the statmap curse
@@ -638,7 +638,7 @@ pub fn buff_skill_specs(
                                 ignore_curse_limit: false,
                                 local_effect_inc: 0.0,
                                 local_effect_more: 1.0,
-                                skill_types: effect.skill_type_bits(),
+                                skill_types: effect.skill_type_bits(data.skill_type_table()),
                             });
                         }
                     }
@@ -937,7 +937,7 @@ fn curse_local_effect_scale(
             .final_skill_types
             .iter()
             .fold(pobr_data::skill::SkillTypes::NONE, |acc, name| {
-                match pobr_data::skill::SkillTypes::from_pob2_name(name) {
+                match data.skill_type_table().from_name(name) {
                     Some(st) => acc | st,
                     None => {
                         debug_assert!(false, "unknown SkillType name: {name}");
@@ -1248,7 +1248,7 @@ pub fn warcry_skill_specs(
                 skill_id: gem.skill_id.clone(),
                 cooldown_base_s,
                 stored_uses,
-                skill_types: effect.skill_type_bits(),
+                skill_types: effect.skill_type_bits(data.skill_type_table()),
                 mods,
             });
         }

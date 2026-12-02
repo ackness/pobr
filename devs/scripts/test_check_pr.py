@@ -143,7 +143,7 @@ class LocalPlannerTests(unittest.TestCase):
         self.assertNotIn("--all-targets", tests)  # Preserve doctests.
         for name in packages:
             self.assertIn(name, tests)
-        for task in ("i18n:check", "typecheck", "test:worker"):
+        for task in ("i18n:check", "typecheck", "test:real-data", "test:worker"):
             self.assertIn(["pnpm", task], commands)
         self.assertIn(["bash", "devs/scripts/check-workflows.sh"], commands)
 

@@ -44,12 +44,15 @@ fn load_entries() -> Vec<SpecialTemplateDef> {
 fn raw_curated_layers_compile_clean() {
     let layers = load_layers();
     assert!(layers.iter().any(|(_, doc)| !doc.entries.is_empty()));
-    crate::support::install_test_skill_types();
     let mut registry = HandlerRegistry::new();
     pobr_core::rules::register_special_handlers(&mut registry).expect("register special handlers");
     for (path, doc) in layers {
-        let rules = SpecialModRules::compile(&doc.entries, &registry)
-            .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        let rules = SpecialModRules::compile_with_skill_types(
+            &doc.entries,
+            &registry,
+            crate::support::test_skill_type_table(),
+        )
+        .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         assert_eq!(rules.len(), doc.entries.len(), "{}", path.display());
     }
 }

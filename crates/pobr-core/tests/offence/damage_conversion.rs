@@ -5,7 +5,7 @@
 //! hit-dot-split-missing-in-damagecomponent, gain-as-extra.
 //!
 //! Reference: PoB2 `CalcOffence.lua` (`processDamageConversion` / `calcConvertedDamage`
-//! / `buildGainTable` / `calcGainedDamage`), agent-docs/damage-scaling.md §damage conversion.
+//! / `buildGainTable` / `calcGainedDamage`), docs/mechanics/reference/damage-scaling.md §damage conversion.
 
 use pobr_core::calc::damage::DAMAGE_TYPES;
 use pobr_core::calc::{DamageComponent, MinimalInput, calculate_minimal};

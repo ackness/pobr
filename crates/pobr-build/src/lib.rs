@@ -8,6 +8,11 @@
 //! - [`build_config`] — [`BuildConfig`] + `to_calc_config` (adapts to REAL [`pobr_core::CalcConfig`]).
 //! - [`build`] — [`Build`] in-memory state (uses REAL `pobr_data` types + a simplified [`SocketGroup`]).
 //! - [`xml_serde`] — PoB Build XML header parsing (quick-xml).
+//! - [`xml_write`] — deterministic PoB Build XML export from edit state.
+//! - [`build_file`] — decoded build DTOs, legacy China-server `.build` decoder, and `.build`/WeGame dispatch.
+//! - [`planner_file`] — game planner `.build` import/export interpretation (grammar, validation, hints).
+//! - [`wegame`] — public WeGame share and trade/profile item JSON import domain.
+//! - [`item_edit`] — shared item augment, rune reforge, unique draft, and crafting orchestration.
 //! - [`xml_build`] — PoB Build XML → full [`Build`] (passive tree / item slots / skill gem groups).
 //! - [`snapshot`] — read-only snapshot of calculation input + deterministic content hash.
 //! - [`build_data`] — projects [`pobr_gamedata::GameData`] into the in-memory indexes the orchestrator needs (nodes/gems/class attributes).
@@ -29,6 +34,8 @@ pub mod build;
 pub mod build_code;
 pub mod build_config;
 pub mod build_data;
+pub mod build_file;
+pub mod build_session;
 pub mod calc_cache;
 pub mod calc_orchestrator;
 pub mod comparison;
@@ -39,18 +46,23 @@ pub mod exporter_impact;
 pub mod handlers;
 pub mod import_detect;
 pub mod import_report;
+pub mod item_edit;
 pub mod jewel_tree;
 pub mod loadout;
+pub mod locale;
 pub mod party;
+pub mod planner_file;
 pub mod provenance;
 pub mod reference_check;
 pub mod snapshot;
 pub mod support;
 pub mod tree_convert;
 pub mod usage;
+pub mod wegame;
 pub mod xml_build;
 pub mod xml_merge;
 pub mod xml_serde;
+pub mod xml_write;
 
 pub use build::{Build, CharacterIdentity, SocketGroup, WeaponSet};
 pub use build_code::{decode_pob_code, encode_pob_code};
@@ -71,6 +83,7 @@ pub use comparison::{FieldDiff, OutputComparison, compare_outputs};
 pub use error::{BuildCodeError, BuildError, XmlError};
 pub use import_detect::{ImportKind, ShareService, detect_import};
 pub use import_report::{ImportReport, ImportedBuild, SkippedItem, UnmodelledSlot};
+pub use item_edit::ItemEditError;
 pub use loadout::{
     BuildSets, Loadout, SetRef, SetSelection, active_selection, derive_loadouts, select_sets,
 };
@@ -89,3 +102,24 @@ pub use xml_merge::{
     SetKind, duplicate_set, manage_named_set, merge_active_sets, remove_set, rename_set,
 };
 pub use xml_serde::{ParsedBuildHeader, is_pob_xml, parse_build_header};
+
+#[cfg(test)]
+fn synthetic_game() -> pobr_gamedata::GameData {
+    pobr_gamedata::GameData::new(pobr_core::mod_parser::synthetic_pack_dir())
+}
+
+#[cfg(test)]
+fn synthetic_build_data() -> BuildData {
+    static DATA: std::sync::LazyLock<BuildData> = std::sync::LazyLock::new(|| {
+        BuildData::load(&synthetic_game()).expect("load the synthetic game pack")
+    });
+    DATA.clone()
+}
+
+// Integration assertions that need private calculation state; not a runtime API.
+#[cfg(all(feature = "test-real-data", not(test)))]
+#[doc(hidden)]
+pub mod real_data {
+    pub use crate::calc_orchestrator::real_data as orchestrator;
+    pub use crate::config_resolve::real_data as config;
+}

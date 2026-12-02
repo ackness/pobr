@@ -1,4 +1,4 @@
-//! Skill use time and action rate (08-mechanics §2.1, §3.2; `agent-docs/skill-speed.md`).
+//! Skill use time and action rate (08-mechanics §2.1, §3.2; `docs/mechanics/reference/skill-speed.md`).
 //!
 //! - AttackSpeed / CastSpeed / SkillSpeed all belong to one additive Inc speed bucket.
 //! - ActionSpeed is a separate multiplicative factor applied to the final rate.
@@ -98,7 +98,7 @@ pub fn speed_names() -> [ModName; 3] {
 
 /// Zero-allocation static slice behind [`speed_names_for`].
 pub(crate) fn speed_names_slice(cfg: &CalcConfig) -> &'static [&'static str] {
-    if cfg.skill_types.intersects(SkillTypes::WARCRY) {
+    if cfg.skill_types_intersect(SkillTypes::WARCRY) {
         return &["WarcrySpeed"];
     }
     // Attack/spell detection accepts either ModFlags (injected by the
@@ -107,9 +107,9 @@ pub(crate) fn speed_names_slice(cfg: &CalcConfig) -> &'static [&'static str] {
     // enough, to be compatible with both assembly paths.
     let is_attack = cfg.flags.intersects(ModFlags::ATTACK) || cfg.is_attack();
     let is_spell = cfg.flags.intersects(ModFlags::SPELL) || cfg.is_spell();
-    let separate_timing = cfg
-        .skill_types
-        .intersects(SkillTypes::SUMMONS_TOTEM | SkillTypes::TRAPPED | SkillTypes::REMOTE_MINED);
+    let separate_timing = cfg.skill_types_intersect(
+        SkillTypes::SUMMONS_TOTEM | SkillTypes::TRAPPED | SkillTypes::REMOTE_MINED,
+    );
     let include_cast = is_spell || (!is_attack && !separate_timing);
     match (is_attack, include_cast) {
         (true, true) => &SPEED_BUCKET,

@@ -31,7 +31,7 @@ fn capped_chance_clamps_to_cap() {
 
 /// PoE2 block cap test (Bug#11: the cap changed from 75% to 90%).
 ///
-/// Source: agent-docs/block.md §Passive Block `BlockChanceCap = 90`;
+/// Source: docs/mechanics/reference/block.md §Passive Block `BlockChanceCap = 90`;
 ///         PoB2 DeepWiki `data.misc.BlockChanceCap = 90`.
 #[test]
 fn block_caps_at_90_poe2() {

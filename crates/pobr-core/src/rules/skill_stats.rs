@@ -2357,7 +2357,7 @@ mod tests {
             let mut cfg = CalcConfig::new();
             cfg.stats.insert("Mana".into(), 4000.0);
             for name in types {
-                cfg.skill_types |= SkillTypes::from_pob2_name(name).unwrap();
+                cfg.skill_types |= cfg.skill_type_table.from_name(name).unwrap();
             }
             db.sum(ModType::Base, &cfg, &[ModName::from("ManaCostNoMult")])
         };

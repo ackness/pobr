@@ -222,7 +222,7 @@ pub fn dps_end_factors(
     // additionalProjectiles → attack speed penalty ReplaceMod) has no fixture
     // coverage and is not implemented for now.
     let barrage_repeats_more = {
-        let barrageable = cfg.skill_types.intersects(SkillTypes::BARRAGEABLE)
+        let barrageable = cfg.skill_types_intersect(SkillTypes::BARRAGEABLE)
             && db.flag(cfg, "SequentialProjectiles")
             && !db.flag(cfg, "OneShotProj")
             && !db.flag(cfg, "NoAdditionalProjectiles")

@@ -39,7 +39,7 @@ use pobr_data::catalog::value_expr::ValueExpr;
 use pobr_data::constants::DamageType;
 use pobr_data::item::EquipmentSlot;
 use pobr_data::modifier::{KeywordFlags, ModFlags, ModType};
-use pobr_data::skill::SkillTypes;
+use pobr_data::skill::{SkillTypeTable, SkillTypes};
 use regex::{Regex, RegexSet};
 
 use crate::modifier::{ActorRef, ModTag, ModValue, Modifier};
@@ -248,6 +248,7 @@ impl LazyRegex {
 /// Compiled special rule set (compiled at load time, read-only at runtime).
 #[derive(Debug)]
 pub struct SpecialModRules {
+    skill_type_table: SkillTypeTable,
     set: RegexSet,
     entries: Vec<CompiledEntry>,
 }
@@ -259,6 +260,14 @@ impl SpecialModRules {
     pub fn compile(
         defs: &[SpecialTemplateDef],
         registry: &HandlerRegistry,
+    ) -> Result<Self, SpecialCompileError> {
+        Self::compile_with_skill_types(defs, registry, SkillTypeTable::default())
+    }
+
+    pub fn compile_with_skill_types(
+        defs: &[SpecialTemplateDef],
+        registry: &HandlerRegistry,
+        skill_type_table: SkillTypeTable,
     ) -> Result<Self, SpecialCompileError> {
         let mut seen_ids = std::collections::BTreeSet::new();
         let mut entries = Vec::with_capacity(defs.len());
@@ -289,7 +298,12 @@ impl SpecialModRules {
                     reason: e.to_string(),
                 }
             })?;
-            validate::entry(def, parsed.properties().explicit_captures_len(), registry)?;
+            validate::entry(
+                def,
+                parsed.properties().explicit_captures_len(),
+                registry,
+                &skill_type_table,
+            )?;
             let regex = LazyRegex::new(anchored.clone());
             patterns.push(anchored);
 
@@ -304,7 +318,7 @@ impl SpecialModRules {
             let template = if def.mods.is_empty() {
                 None
             } else {
-                Some(compile_template(def, &enums)?)
+                Some(compile_template(def, &enums, &skill_type_table)?)
             };
 
             entries.push(CompiledEntry {
@@ -335,13 +349,18 @@ impl SpecialModRules {
                 reason: e.to_string(),
             })?;
 
-        Ok(Self { set, entries })
+        Ok(Self {
+            set,
+            entries,
+            skill_type_table,
+        })
     }
 
     /// Empty rule set (no entries; `try_match` always returns `None`) — the
     /// "no data loaded" branch.
     pub fn empty() -> Self {
         Self {
+            skill_type_table: SkillTypeTable::default(),
             set: RegexSet::empty(),
             entries: Vec::new(),
         }
@@ -438,7 +457,13 @@ impl SpecialModRules {
                     unregistered_handler: None,
                 });
             };
-            let mut mods = instantiate_template(template, &captures, &entry.enums, line);
+            let mut mods = instantiate_template(
+                template,
+                &captures,
+                &entry.enums,
+                line,
+                &self.skill_type_table,
+            );
             for modifier in &mut mods {
                 if let Some(rule) = &entry.exporter_rule {
                     modifier.set_exporter_rule(rule);
@@ -509,6 +534,7 @@ fn ascii_digits(pattern: &str) -> String {
 fn compile_template(
     def: &SpecialTemplateDef,
     enums: &BTreeMap<u32, BTreeMap<String, String>>,
+    skill_type_table: &SkillTypeTable,
 ) -> Result<CompiledTemplate, SpecialCompileError> {
     let mut mods = Vec::with_capacity(def.mods.len());
     for m in &def.mods {
@@ -542,7 +568,11 @@ fn compile_template(
         };
         let flags = compile_flags(&flag_names);
         let keyword_flags = compile_keyword_flags(&m.keyword_flags);
-        let tags = m.tags.iter().filter_map(compile_tag).collect();
+        let tags = m
+            .tags
+            .iter()
+            .filter_map(|tag| compile_tag(tag, skill_type_table))
+            .collect();
         mods.push(CompiledModTemplate {
             name,
             mod_type,
@@ -659,7 +689,7 @@ fn compile_keyword_flags(names: &[String]) -> KeywordFlags {
 /// **Unmappable** (no pobr counterpart): `ItemCondition` / `GlobalEffect` /
 /// a `Multiplier` with a `$n`-captured field value — returns `None`, and the
 /// validator rejects the entry before instantiation.
-fn compile_tag(tag: &TemplateTagDef) -> Option<CompiledTag> {
+fn compile_tag(tag: &TemplateTagDef, skill_type_table: &SkillTypeTable) -> Option<CompiledTag> {
     if tag.tag_type == "PercentStat"
         && let Some(TemplateScalarDef::Text(capture)) = tag.fields.get("percent")
         && capture_index(capture).is_some_and(|index| index > 0)
@@ -675,10 +705,10 @@ fn compile_tag(tag: &TemplateTagDef) -> Option<CompiledTag> {
             capture: capture.clone(),
         });
     }
-    compile_literal_tag(tag).map(CompiledTag::Literal)
+    compile_literal_tag(tag, skill_type_table).map(CompiledTag::Literal)
 }
 
-fn compile_literal_tag(tag: &TemplateTagDef) -> Option<ModTag> {
+fn compile_literal_tag(tag: &TemplateTagDef, skill_type_table: &SkillTypeTable) -> Option<ModTag> {
     match tag.tag_type.as_str() {
         "Condition" => {
             let var = scalar_text(tag.fields.get("var")?)?;
@@ -725,12 +755,12 @@ fn compile_literal_tag(tag: &TemplateTagDef) -> Option<ModTag> {
         }
         "SkillType" => {
             // Full enum table (data-driven A1, single source of truth
-            // `SkillTypes::from_pob2_name`): special_vendor names come from
+            // `SkillTypeTable::from_name`): special_vendor names come from
             // a reverse lookup on vendor's enum, so a miss means corrupt
             // data; validation rejects it in debug and release builds.
             let lookup = |name: &str| {
                 let bare = name.trim_prefix("SkillType:");
-                SkillTypes::from_pob2_name(bare)
+                skill_type_table.from_name(bare)
             };
             // `neg`: the skill has none of the types ("Non-Channelling Spells").
             let neg = tag.fields.get("neg").and_then(scalar_bool).unwrap_or(false);
@@ -972,8 +1002,8 @@ fn translate_vendor_name(name: &str, flags: &[String]) -> (String, Vec<String>) 
 /// skip entries with unsupported tags;
 /// emitting a modifier without its scope would broaden its effect. The same
 /// field validation runs when compiling the resulting rules.
-pub fn tag_is_mappable(tag: &TemplateTagDef) -> bool {
-    validate::tag(tag, usize::MAX).is_ok()
+pub fn tag_is_mappable(tag: &TemplateTagDef, skill_type_table: &SkillTypeTable) -> bool {
+    validate::tag(tag, usize::MAX, skill_type_table).is_ok()
 }
 
 /// Same precheck: whether a ModFlags bit name can be mapped ([`flag_bit`]).
@@ -1078,6 +1108,7 @@ fn instantiate_template(
     captures: &[String],
     enums: &BTreeMap<u32, BTreeMap<String, String>>,
     source: &str,
+    skill_type_table: &SkillTypeTable,
 ) -> Vec<Modifier> {
     let mut out = Vec::with_capacity(template.mods.len());
     'modifiers: for m in &template.mods {
@@ -1091,6 +1122,7 @@ fn instantiate_template(
             enums,
             source,
             name == "EnemyModifier",
+            skill_type_table,
         ) {
             Some(v) => v,
             None => continue,
@@ -1124,6 +1156,7 @@ fn instantiate_mod_def(
     enums: &BTreeMap<u32, BTreeMap<String, String>>,
     source: &str,
     in_enemy_modifier: bool,
+    skill_type_table: &SkillTypeTable,
 ) -> Option<Modifier> {
     let mod_type = def.mod_type.parse::<ModType>().ok()?;
     let name = resolve_name(&def.name, captures, enums).filter(|n| !n.is_empty())?;
@@ -1137,6 +1170,7 @@ fn instantiate_mod_def(
         enums,
         source,
         in_enemy_modifier || name == "EnemyModifier",
+        skill_type_table,
     )?;
     let mut modifier = Modifier::new(name, mod_type, value).with_source(source);
     let flags = compile_flags(&flag_names);
@@ -1147,7 +1181,11 @@ fn instantiate_mod_def(
     if !keyword_flags.is_empty() {
         modifier = modifier.with_keyword_flags(keyword_flags);
     }
-    for tag in def.tags.iter().filter_map(compile_tag) {
+    for tag in def
+        .tags
+        .iter()
+        .filter_map(|tag| compile_tag(tag, skill_type_table))
+    {
         let mut tag = tag.instantiate(captures)?;
         // Inside an EnemyModifier payload, bare Condition tags (excluding
         // view gates like Effective/Combat) describe the enemy's own state,
@@ -1197,6 +1235,7 @@ fn instantiate_value(
     enums: &BTreeMap<u32, BTreeMap<String, String>>,
     source: &str,
     in_enemy_modifier: bool,
+    skill_type_table: &SkillTypeTable,
 ) -> Option<ModValue> {
     match value {
         TemplateValueDef::Flag(b) => Some(ModValue::Bool(*b)),
@@ -1226,7 +1265,16 @@ fn instantiate_value(
         TemplateValueDef::Nested { mods } => {
             let nested: Vec<Modifier> = mods
                 .iter()
-                .filter_map(|m| instantiate_mod_def(m, captures, enums, source, in_enemy_modifier))
+                .filter_map(|m| {
+                    instantiate_mod_def(
+                        m,
+                        captures,
+                        enums,
+                        source,
+                        in_enemy_modifier,
+                        skill_type_table,
+                    )
+                })
                 .collect();
             if nested.is_empty() {
                 None
@@ -1440,7 +1488,10 @@ mod tests {
                 {"name":"StunThreshold","type":"BASE","value":1,
                  "tags":[{"type":"PercentStat","stat":"EnergyShield","percent":"$1"}]}],"batch":"V2"}"#,
         );
-        assert!(tag_is_mappable(&d.mods[0].tags[0]));
+        assert!(tag_is_mappable(
+            &d.mods[0].tags[0],
+            &SkillTypeTable::default()
+        ));
         let r = rules(vec![d]);
         for percent in [2.0, 8.0, 13.0, 13.5] {
             let m = r

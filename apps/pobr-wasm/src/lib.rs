@@ -17,7 +17,6 @@ pub mod build_api;
 pub mod locales;
 pub mod session;
 pub mod state;
-mod xml_write;
 
 pub use build_api::{
     attribution_json, available_locales_json, breakdown_descriptors_json, calculate_build_json,
@@ -114,6 +113,17 @@ pub mod wasm {
     #[wasm_bindgen(js_name = calculateBuildJson)]
     pub fn calculate_build_json(request_json: &str) -> Result<String, JsError> {
         crate::build_api::calculate_build_json(request_json).map_err(|err| JsError::new(&err))
+    }
+
+    #[wasm_bindgen(js_name = startBuildSessionJson)]
+    pub fn start_build_session_json(request_json: &str) -> Result<String, JsError> {
+        crate::build_api::start_build_session_json(request_json).map_err(|err| JsError::new(&err))
+    }
+
+    #[wasm_bindgen(js_name = applyBuildPatchJson)]
+    pub fn apply_build_patch_json(revision: u32, patch_json: &str) -> Result<String, JsError> {
+        crate::build_api::apply_build_patch_json(revision, patch_json)
+            .map_err(|err| JsError::new(&err))
     }
 
     /// JS entry point: batch group compatibility for the editor and support planner.

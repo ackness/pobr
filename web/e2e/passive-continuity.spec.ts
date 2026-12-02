@@ -2,15 +2,15 @@ import { openImport } from './buildLibrary';
 import { headlineDps } from './skillsAndCalcs';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
+import { dataFile } from './gameData';
 import { deflateSync } from 'node:zlib';
 import type { AttributeChoice, JewelInput, PassiveNode, SlotItemInput, SocketGroupInput } from '../src/api/types';
 import { buildPassiveGraph, shortestAllocationPath } from '../src/lib/passiveGraph';
 import { busy, pageLink, statValue } from './shell';
 import { choose } from './treePage';
 
-const version = readFileSync('../data/CURRENT', 'utf8').trim();
-const nodes: PassiveNode[] = JSON.parse(readFileSync(`../data/${version}/base/passive_tree.json`, 'utf8'));
-const catalog = JSON.parse(readFileSync(`../data/${version}/overlay/passive_jewels.json`, 'utf8'));
+const nodes: PassiveNode[] = JSON.parse(readFileSync(dataFile('base/passive_tree.json'), 'utf8'));
+const catalog = JSON.parse(readFileSync(dataFile('overlay/passive_jewels.json'), 'utf8'));
 const starts = new Set<string>(Object.values(catalog.class_starts));
 const root = nodes.find(node => node.id === catalog.class_starts.witch)!.skill;
 const graph = buildPassiveGraph(nodes.filter(node => !node.ascendancy_id && (!starts.has(node.id) || node.skill === root)));

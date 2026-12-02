@@ -3,7 +3,8 @@
 # 开发与 CI 工作流
 
 开发命令是根 `mise.toml` 中的 mise task：`mise tasks` 列出全部，`mise run <task> [参数]` 执行，
-任务名之后的参数原样传递。它们转发到 `devs/scripts/driver.sh`；
+任务名之后的参数原样传递。诊断与数据查询任务直接进入统一 Python 包 `devtools/`
+（`python3 -m devtools data|diag|ninja`），其余任务仍转发到 `devs/scripts/driver.sh`；
 run skill 正本在 `.agents/skills/`，`.claude/skills/` 下的同名软链仅保留为兼容入口。
 游戏 CLI（`mise exec -- cargo run -p pobr-cli`，二进制 `pobr`）只提供游戏计算命令，不包含任何开发命令。
 本文维护构建、测试、缓存、CI、合并与发版机制；验证范围、review 取舍与计算约定见 [maintainer-guide.md](maintainer-guide.md)，
@@ -35,7 +36,7 @@ mise run setup
 
 支持当前 Unix 工具链：macOS 与 Debian/Ubuntu。主机包由 mise 原生 bootstrap 声明，
 setup 检查 Git、make、C 编译器；macOS 的 Apple SDK/Command Line Tools 仍由系统提供。
-工具核验会拒绝 PATH 中遮蔽 mise 版本的旧程序。setup 安装 Web 的 frozen lockfile，
+mise 按工具锁安装版本，setup 按 Web 的依赖锁安装包，
 不下载浏览器、不编译 CLI、不默认获取大型参考数据。
 
 按工作需要自动准备额外依赖：
@@ -62,7 +63,7 @@ PoB2 的固定仓库与 commit 由 `devs/reference-sources.json` 管理，独立
 ```bash
 mise lock --bump --platform linux-x64,macos-arm64 node pnpm python gh actionlint aqua:wasm-bindgen/wasm-pack
 mise install --locked
-mise exec -- python3 devs/scripts/tool-versions.py --check
+mise current
 ```
 
 检查并提交新的 `mise.lock`；这不会修改 npm/pnpm/uv 的依赖锁或历史来源收据。
@@ -78,7 +79,7 @@ mise exec -- python3 devs/scripts/tool-versions.py --check
 运行完整 CI 同样的 Clippy flags（启用所选 crate 的 benchmarks/diagnostics）和测试。
 依赖关系从离线 Cargo metadata 读取；`mise run check:pr --plan-only` 只打印区域和包，不执行检查。
 数据、共享输入及 full 改动检查所有 crate，full 还运行全部本地区域。
-Web 运行 i18n、类型、单测与 Worker 检查，脚本运行离线自动化契约。
+Web 运行 i18n、类型、单测（含真实数据套件 `test:real-data`）与 Worker 检查，脚本运行离线自动化契约。`*.real-data.test.ts` 套件依赖 `data:prepare` 的快照与导入的 API fixtures，不属于默认 `pnpm test`：全新源码副本无需任何生成物即可 typecheck 与运行默认单测；CI 在 prepare-data 后显式运行两套件。
 任务跳过依赖安装、数据下载和远端 tag 校验，使用已准备的依赖、WASM 和 fixtures，缺失时检查失败并显示原因。
 编辑中的快速检查用 `mise run check:pr --quick`：Rust 只查格式并对涉及的包运行 `cargo check`（不跑 Clippy 与测试），
 Web 运行 i18n、类型与变更文件相关的单测（`vitest run --changed origin/master`，含未提交文件），不运行 Worker 测试与自动化契约；
@@ -159,6 +160,12 @@ mise run verify build skills <filter>                # Tests, fmt and Clippy for
 mise run check:workflows                             # Automation contracts; no Rust build
 ```
 
+### Rust 单元测试与真实数据集成测试
+
+安装 Rust 工具链并缓存 Cargo 依赖后，`CARGO_NET_OFFLINE=true cargo test --workspace --lib` 可在断网环境运行，不需要 mise、`data:prepare` 或生成 Web JSON。需要游戏数据形状的单元测试使用[合成包](../fixtures/synthetic-pack/README.md)；它不是运行时缺数据时的回退包。
+
+真实技能、规则、翻译与运行包断言位于各包的 `real_data` 集成目标，真实构筑仍由 `pobr-build` 的 `skills`、`parity` 等目标覆盖。先在当前工作树运行 `mise run data:prepare`，再以 `mise exec -- cargo test --locked --workspace --test real_data` 运行新增的真实数据套件。缺少发布数据时这些目标会失败，不会以跳过代替验证。完整 CI 每个 Rust 分片先准备锁定数据，再运行按包选择、不限制测试目标的 `cargo test`，因此会同时收集库测试和这些集成目标。
+
 <a id="repository-layout"></a>
 
 ## 目录用途
@@ -173,8 +180,8 @@ mise run check:workflows                             # Automation contracts; no 
 | [devs/](../devs/README.md) | 开发/CI 命令、有效基线与 fixtures |
 | [data/](data-directory.md) | 活动版本指针与自有规则；外部完整数据按锁临时准备 |
 | [examples/](../examples/README.md) | 构筑输入、来源和回归语料；保留仍被动态遍历的组 |
-| [docs/](README.md)、[agent-docs/](../agent-docs/README.md) | 当前指南/契约，以及保留出处的早期机制资料 |
-| [.assets/](../.assets/README.md)、[docs/screenshots/](screenshots/README.md)、`web/public/` | README 图片、带来源的界面说明、应用静态资源；不是临时截图目录 |
+| [docs/](README.md)（含保留出处的早期机制资料 `mechanics/reference/`） | 当前指南与契约 |
+| [docs/assets/](assets/README.md)、`web/public/` | README 图片、带来源的界面说明、应用静态资源；不是临时截图目录 |
 | `.github/`、`.agents/skills/` | CI 与贡献流程、可复现的代理操作入口 |
 
 下面这些是本地准备物，不随 PoBR Git 提交。它们仍可能是下一次开发或验证需要的输入，
@@ -388,6 +395,8 @@ tag 与 nightly 不选，分支范围无法比较时保守选中。它不进入 
 `test.describe.configure({ mode: 'default' })` 退出并写明原因。三个独立配置保持各自的 worker 设置。
 
 ### 浏览器测试
+
+验收补丁候选时，在已准备 Web 依赖、当前源码的 WASM 包和 Playwright Chromium 的工作树运行 `mise exec -- node web/scripts/test-candidate.mjs <patch:sync 输出目录>`。命令读取候选回执、快照和配置相关性文件，在独立目录构建站点并同步三个 Web 分块。浏览器测试核对实际响应的清单与分块地址，再用真实构筑验证导入、计算、工艺、天赋和重开存档。在输出目录参数后追加 `--smoke` 可在同一候选上运行所有 `@smoke` 用例。v3 候选 PR 的 CI 使用 `--smoke`，不安装生产 v2 锁。L2 报告缺失或身份错误时立即失败；报告有效但数值有变化时，仍执行浏览器测试，然后将该次候选检查标为失败，保留逐项差异和浏览器日志供审阅。每次结果保存在 `.cache/browser-candidates/`。
 
 `mise run e2e [层级] [--workers N] [Playwright 参数]`（[e2e.py](../devs/scripts/e2e.py)）按层级运行 Playwright：
 

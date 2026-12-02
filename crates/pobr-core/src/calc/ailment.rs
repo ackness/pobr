@@ -1,4 +1,4 @@
-//! Ailment and debuff DoT calculation (08-mechanics §2.4, §2.5; `agent-docs/ailments.md`).
+//! Ailment and debuff DoT calculation (08-mechanics §2.4, §2.5; `docs/mechanics/reference/ailments.md`).
 //!
 //! Damaging ailments' magnitude is based on the pre-mitigation hit: bleed/poison use
 //! physical/chaos, ignite uses fire. Magnitude is then scaled by the corresponding ailment
@@ -27,7 +27,7 @@
 //!   still kept separately.
 //!
 //! Source: PoB2 `src/Modules/CalcOffence.lua` (`calcAilmentDamage` / `calcDamagingAilmentOutputs`
-//!       / `Calculate scaling threshold ailment chance` / the effMult section), agent-docs/ailments.md.
+//!       / `Calculate scaling threshold ailment chance` / the effMult section), docs/mechanics/reference/ailments.md.
 
 use std::borrow::Cow;
 
@@ -632,7 +632,7 @@ pub fn poison_instance(pre_mitigation_hit: f64, db: &ModDb, cfg: &CalcConfig) ->
 /// **Bug#9 fix (shock-min-clamp-bug)**:
 /// PoE2 0.5.0's `BaseShockMagnitude = 20`, so shock's minimum effective value is **20%** (not
 /// PoE1's 5%). The maximum is 100% (`ShockMaxEffect = 100`, well above the usual achievable 50%).
-/// Source: agent-docs/ailments.md §Shock, PoB2 `nonDamagingAilmentsConfig.Shock`:
+/// Source: docs/mechanics/reference/ailments.md §Shock, PoB2 `nonDamagingAilmentsConfig.Shock`:
 ///   `Shock.effect = 50 * (damage/enemyThreshold)^0.4 * effectMod, clamp [min=20, max=100]`
 /// `min_effect_pct` is injected by the caller from the constant pack
 /// (`cfg.constants.game().shock_min_effect`, fallback == the old const = 20, value unchanged).
@@ -679,7 +679,7 @@ pub fn shock_effect_with_mods(
 /// **on the player themself**) = `maxLife × 0.5`.
 ///
 /// **Bug fix (player-ailment-threshold-bug)**: PoE2's player ailment threshold is 50% of max
-/// life (`PlayerAilmentThresholdLifeFactor = 0.5`), not full life. Source: agent-docs/ailments.md
+/// life (`PlayerAilmentThresholdLifeFactor = 0.5`), not full life. Source: docs/mechanics/reference/ailments.md
 /// §Ailment threshold and the game keyword Elemental Ailment Threshold
 /// (https://poe2db.tw/us/Keywords).
 pub fn player_ailment_threshold(max_life: f64) -> f64 {
@@ -1549,7 +1549,7 @@ pub(crate) fn effect_mod_factors(
 ///
 /// Source: PoB2 `CalcOffence.lua` `nonDamagingAilmentsConfig.Chill`:
 ///   `Chill.effect = ChillEffectMultiplier * (damage/enemyThreshold) * effectMod, clamp [30,50]`
-/// agent-docs/ailments.md §Chill effect.
+/// docs/mechanics/reference/ailments.md §Chill effect.
 pub fn chill_effect(damage: f64, enemy_threshold: f64) -> f64 {
     chill_effect_with_mods(damage, enemy_threshold, 1.0)
 }
@@ -2002,7 +2002,7 @@ pub(crate) fn pin_terms(
 /// `enemy_poise_threshold` should be the poise threshold after applying the
 /// `PoiseThreshold`/`FreezeThreshold`/`EnemyAilmentThreshold` mods and flooring.
 ///
-/// Source: agent-docs/ailments.md §Freeze/Electrocute buildup, PoB2 `CalcOffence.lua` poise buildup section.
+/// Source: docs/mechanics/reference/ailments.md §Freeze/Electrocute buildup, PoB2 `CalcOffence.lua` poise buildup section.
 pub fn freeze_poise_buildup(enemy_poise_threshold: f64, inc: f64, more: f64) -> f64 {
     poise_buildup_inner(FREEZE_DAMAGE_SCALE, enemy_poise_threshold, inc, more)
 }
@@ -2013,7 +2013,7 @@ pub fn freeze_poise_buildup(enemy_poise_threshold: f64, inc: f64, more: f64) -> 
 ///
 /// inc/more come from `ElectrocuteBuildup`/`EnemyElectrocuteBuildup` and the shared immobilisation modifiers.
 ///
-/// Source: agent-docs/ailments.md §Electrocute buildup, PoB2 `CalcOffence.lua` poise buildup section.
+/// Source: docs/mechanics/reference/ailments.md §Electrocute buildup, PoB2 `CalcOffence.lua` poise buildup section.
 pub fn electrocute_poise_buildup(enemy_poise_threshold: f64, inc: f64, more: f64) -> f64 {
     poise_buildup_inner(ELECTROCUTE_DAMAGE_SCALE, enemy_poise_threshold, inc, more)
 }
@@ -2311,7 +2311,7 @@ pub fn roll_average(cfg: &StackConfig) -> f64 {
 /// (replacing Wave1d's single-stack-expected-value simplification). The `rateMod`
 /// (Faster/Slower) dimension is deferred until the full stacking implementation is added.
 ///
-/// Source: agent-docs/ailments.md §Stacking and weighted average, PoB2 `CalcOffence.lua` ailmentDPS section.
+/// Source: docs/mechanics/reference/ailments.md §Stacking and weighted average, PoB2 `CalcOffence.lua` ailmentDPS section.
 pub fn stacking_ailment_dps(single_layer_dps: f64, stack_cfg: &StackConfig) -> f64 {
     let active = stack_cfg.estimated_stacks();
     round(single_layer_dps * active)
@@ -2496,7 +2496,7 @@ pub fn apply_effect_and_rate_mod_traced(
 /// returns the combined pre-mitigation source hit value.
 ///
 /// Source: PoB2 `CalcOffence.lua` l.4809-4825 `canDoAilment` + l.5453-5456 which handles the
-///   `type.."Can"..damagingAilment` flag; agent-docs/ailments.md §Exceptions to the application rules.
+///   `type.."Can"..damagingAilment` flag; docs/mechanics/reference/ailments.md §Exceptions to the application rules.
 pub fn cross_type_source_hit(
     ailment: AilmentType,
     damage_components: &[DamageComponent],

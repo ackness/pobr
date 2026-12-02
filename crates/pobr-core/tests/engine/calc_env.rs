@@ -754,7 +754,7 @@ fn perform_writes_defence_output_and_breakdown() {
     assert_eq!(env.player.output.energy_shield, 250.0);
     // The defence side (monster hitting the player) uses monster_hit_chance (PoE2's
     // two sides use asymmetric formulas).
-    // Source: agent-docs/accuracy-and-enemy.md §2 note, CalcDefence.lua calcs.monsterHitChance
+    // Source: docs/mechanics/reference/accuracy-and-enemy.md §2 note, CalcDefence.lua calcs.monsterHitChance
     assert_eq!(
         env.player.output.chance_to_be_hit,
         monster_hit_chance(env.player.output.evasion, 600.0)
@@ -781,7 +781,7 @@ fn armour_reduction_uses_armour_against_raw_hit() {
 
 /// Bug#3 test: PoE2's attack-side hit-chance formula (accuracy*1.25/(accuracy+evasion*0.3)).
 ///
-/// Source: agent-docs/accuracy-and-enemy.md §2, CalcDefence.lua `calcs.hitChance`.
+/// Source: docs/mechanics/reference/accuracy-and-enemy.md §2, CalcDefence.lua `calcs.hitChance`.
 #[test]
 fn poe2_attack_hit_chance_formula() {
     // accuracy=1000, evasion=1000
@@ -796,7 +796,7 @@ fn poe2_attack_hit_chance_formula() {
 
 /// Bug#3 test: the defence-side formula is different (monster hitting the player).
 ///
-/// Source: agent-docs/accuracy-and-enemy.md §2 note, CalcDefence.lua `calcs.monsterHitChance`.
+/// Source: docs/mechanics/reference/accuracy-and-enemy.md §2 note, CalcDefence.lua `calcs.monsterHitChance`.
 #[test]
 fn poe2_monster_hit_chance_formula() {
     // evasion=1000, accuracy=1000

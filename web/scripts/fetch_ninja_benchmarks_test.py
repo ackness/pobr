@@ -1,14 +1,15 @@
 """Offline regression coverage; run with python3 -m unittest discover -s web/scripts -p '*_test.py'."""
 import base64
-import importlib.util
+import json
+import os
+import subprocess
+import sys
 import tempfile
 import unittest
 import zlib
 from pathlib import Path
 
-SPEC = importlib.util.spec_from_file_location("fetch_ninja_benchmarks", Path(__file__).with_name("fetch-ninja-benchmarks.py"))
-collector = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(collector)
+from devtools import ninja_api as collector
 
 XML = b'''<PathOfBuilding2>
 <Build className="Warrior" ascendClassName="Titan" level="100" mainSocketGroup="1" targetVersion="0_1"/>
@@ -79,7 +80,6 @@ class ExportTests(unittest.TestCase):
             collector.save_fixture(output, code, meta)
             with self.assertRaisesRegex(ValueError, "overwrite"):
                 collector.save_fixture(output, code + "A", meta)
-            import json
             path = output / meta["name"] / "meta.json"
             damaged = json.loads(path.read_text())
             damaged["pob"]["code_sha256"] = "0" * 64
@@ -103,6 +103,101 @@ class IndexTests(unittest.TestCase):
         for bad in (b"", b"\x0a\x7fX", missing, mismatched):
             with self.subTest(binary=bad), self.assertRaises(ValueError):
                 collector.index_candidates(bad)
+
+
+class CliTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix="ninja CLI ")
+        self.addCleanup(temp.cleanup)
+        self.work = Path(temp.name)
+        self.repo = Path(__file__).resolve().parents[2]
+        self.env = {**os.environ, "PATH": f"{self.work}{os.pathsep}{os.environ['PATH']}"}
+        self.curl = self.work / "curl"
+        self.curl.write_text("#!/bin/sh\nexit 97\n")
+        self.curl.chmod(0o755)
+
+    def run_cli(self, *args, script=None):
+        command = ["-m", "devtools", "ninja"] if script is None else ["-I", str(self.repo / script)]
+        return subprocess.run([sys.executable, *command, *map(str, args)],
+                              cwd=self.repo if script is None else self.work,
+                              env=self.env, capture_output=True, text=True, timeout=15)
+
+    def test_ingest_preserves_demo_schema_and_rejects_poe1(self):
+        source = self.work / "character input.json"
+        output = self.work / "demo output"
+        source.write_text(json.dumps({"account": "public-1234", "name": "Example",
+                                      "league": "Runes of Aldur", "pob": CODE}))
+        result = self.run_cli("ingest", source, "--output", output)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        fixture = output / "warrior-titan-resonating-shield"
+        self.assertEqual({p.name for p in fixture.iterdir()},
+                         {"code.txt", "decoded.xml", "meta.json", "stats.json", "notes.md"})
+        self.assertEqual((fixture / "decoded.xml").read_bytes(), XML)
+        self.assertEqual(json.loads((fixture / "meta.json").read_text())["source"]["game_version"], "0.5.0")
+        poe1 = base64.urlsafe_b64encode(zlib.compress(XML.replace(b"PathOfBuilding2", b"PathOfBuilding"))).decode()
+        source.write_text(json.dumps({"pob": poe1}))
+        result = self.run_cli(source.name, "--output", "rejected",
+                              script="examples/demo-bd-test/tools/ingest_ninja.py")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("PathOfBuilding2", result.stderr)
+        self.assertFalse((self.work / "rejected").exists())
+
+    def test_ascendancy_replay_uses_only_the_pinned_character_request(self):
+        manifest = {**MANIFEST, "selection": "ascendancy-last-v1",
+                    "candidates": [CANDIDATE], "failures": []}
+        folder = self.work / "holdout set"
+        folder.mkdir()
+        selection = folder / "selection.json"
+        selection.write_text(json.dumps(manifest))
+        self.curl.write_text("#!/bin/sh\nfor arg do url=$arg; done\n"
+                             "case \"$url\" in\n"
+                             "'https://poe.ninja/poe2/api/builds/pinned/character?account=public-1234&name=Example&overview=forbidden-rites')\n"
+                             "  printf '%s' '" + json.dumps(DATA) + "';;\n"
+                             "*) exit 97;;\nesac\n")
+        result = self.run_cli(folder.name, "--replay", "--timeout", 5,
+                              script="devs/scripts/fetch-reference-builds.py")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        result = json.loads(selection.read_text())
+        self.assertEqual(result["snapshot"], MANIFEST["snapshot"])
+        self.assertEqual(result["candidates"], [CANDIDATE])
+        meta = folder / "builds" / result["fixtures"][0]["fixture"] / "meta.json"
+        self.assertEqual(json.loads(meta.read_text())["source"]["selection"], "ascendancy-last-v1")
+
+    def test_benchmark_replay_writes_eight_fixtures_from_pinned_snapshot(self):
+        candidates = []
+        responses = {}
+        for base, ascendancy in collector.REPRESENTATIVES:
+            candidate = {**CANDIDATE, "character": base, "base_class": base,
+                         "index_ascendancy": ascendancy}
+            candidates.append(candidate)
+            xml = XML.replace(b'"Warrior"', f'"{base}"'.encode()).replace(
+                b'"Titan"', f'"{ascendancy}"'.encode())
+            responses[base] = {**DATA, "name": base, "pathOfBuildingExport":
+                               base64.urlsafe_b64encode(zlib.compress(xml)).decode()}
+        selection = self.work / "pinned selection.json"
+        selection.write_text(json.dumps({**MANIFEST, "selection": collector.SELECTION,
+                                         "candidates": candidates}))
+        cases = []
+        for name, response in responses.items():
+            url = f"https://poe.ninja/poe2/api/builds/pinned/character?account=public-1234&name={name}&overview=forbidden-rites"
+            cases.append(f"'{url}') printf '%s' '{json.dumps(response)}';;")
+        self.curl.write_text('#!/bin/sh\nfor arg do url=$arg; done\ncase "$url" in\n'
+                             + "\n".join(cases) + "\n*) exit 97;;\nesac\n")
+        result = self.run_cli("--selection-file", selection.name, "--manifest", "manifest.json",
+                              "--output", "fixtures", "--cache", "cache",
+                              script="web/scripts/fetch-ninja-benchmarks.py")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        manifest = json.loads((self.work / "manifest.json").read_text())
+        self.assertEqual(manifest["candidates"], candidates)
+        self.assertEqual(manifest["failures"], [])
+        self.assertEqual(len(manifest["fixtures"]), 8)
+        for fixture in manifest["fixtures"]:
+            self.assertTrue((self.work / "fixtures" / fixture["fixture"] / "meta.json").is_file())
+
+    def test_benchmark_wrapper_validates_forwarded_argv(self):
+        result = self.run_cli("--timeout", 0, script="web/scripts/fetch-ninja-benchmarks.py")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("--timeout must be between 1 and 120 seconds", result.stderr)
 
 
 if __name__ == "__main__":

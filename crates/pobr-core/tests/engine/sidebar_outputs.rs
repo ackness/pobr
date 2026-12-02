@@ -584,7 +584,7 @@ fn attack_channel_display_reuses_the_use_cycles_stage_time() {
 #[test]
 fn movement_penalty_and_presence_use_independent_modifier_groups() {
     let mut env = Env::new(Actor::new(1, ActorBaseStats::default()));
-    env.cfg.skill_types = SkillTypes::from_pob2_name("UsableWhileMoving").unwrap();
+    env.cfg.skill_types = SkillTypes::USABLE_WHILE_MOVING;
     env.player.mod_db.add_list(vec![
         Modifier::number("MovementSpeed", ModType::Inc, 30.0),
         Modifier::number("ActionSpeed", ModType::Inc, 10.0),
@@ -603,7 +603,7 @@ fn movement_penalty_and_presence_use_independent_modifier_groups() {
 #[test]
 fn selected_skill_magnitudes_and_minion_limit_do_not_leak() {
     let mut env = Env::new(Actor::new(1, ActorBaseStats::default()));
-    env.cfg.skill_types = SkillTypes::AURA | SkillTypes::from_pob2_name("AppliesCurse").unwrap();
+    env.cfg.skill_types = SkillTypes::AURA | SkillTypes::APPLIES_CURSE;
     env.cfg.skill_name = Some("test".into());
     env.player.mod_db.add_list(vec![
         Modifier::number("AuraEffect", ModType::Inc, 50.0),
@@ -773,7 +773,7 @@ fn slower_buff_expiry_divides_elapsed_time_and_does_not_change_non_buff_duration
     for buff in [false, true] {
         let mut cfg = CalcConfig::new();
         if buff {
-            cfg.skill_types = SkillTypes::from_pob2_name("Buff").unwrap();
+            cfg.skill_types = SkillTypes::BUFF;
         }
         let mut session = super::support::session(MinimalInput::default())
             .with_config(crate::support::with_game_tables(cfg));

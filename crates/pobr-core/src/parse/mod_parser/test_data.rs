@@ -22,23 +22,15 @@ pub fn test_data_dir() -> PathBuf {
     root.join(version.trim())
 }
 
-/// Installs the prepared data package's skill type names
-/// (`base/active_skill_types.json`) for the rest of the test process, as
-/// `GameData::load_ruleset` / `BuildData::load` do. Tests that resolve a
-/// skill type name outside the engine's named constants without loading
-/// `GameData` call this first. Idempotent.
+/// Loads the real package's type mapping for integration tests.
 #[allow(dead_code)]
-pub fn install_test_skill_types() {
-    static INSTALLED: std::sync::Once = std::sync::Once::new();
-    INSTALLED.call_once(|| {
-        let path = test_data_dir().join("base/active_skill_types.json");
-        let json = std::fs::read_to_string(&path).unwrap_or_else(|e| {
-            panic!("read {}: {e} (run `mise run data:prepare`)", path.display())
-        });
-        let rows: pobr_data::catalog::skill_types::ActiveSkillTypesDef =
-            serde_json::from_str(&json).expect("deserialize base/active_skill_types.json");
-        pobr_data::skill::install_skill_type_names(&rows).expect("install the skill type names");
-    });
+pub fn test_skill_type_table() -> pobr_data::skill::SkillTypeTable {
+    let path = test_data_dir().join("base/active_skill_types.json");
+    let json = std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("read {}: {e} (run `mise run data:prepare`)", path.display()));
+    let rows: pobr_data::catalog::skill_types::ActiveSkillTypesDef =
+        serde_json::from_str(&json).expect("deserialize base/active_skill_types.json");
+    pobr_data::skill::SkillTypeTable::new(&rows).expect("valid package skill types")
 }
 
 /// The imported per-level monster table (`base/monster_scaling.json`) for
@@ -56,9 +48,32 @@ pub fn test_monster_scaling() -> pobr_data::catalog::monster_scaling::MonsterSca
 /// ([`test_monster_scaling`]) for tests that compute enemies or minions.
 #[allow(dead_code)]
 pub fn test_constants() -> pobr_data::catalog::RuntimeConstants {
-    install_test_skill_types();
     pobr_data::catalog::RuntimeConstants {
         monster_scaling: test_monster_scaling(),
         ..Default::default()
     }
+}
+
+/// Small, authored snapshot for unit tests. Never used as a fallback for game data.
+#[allow(dead_code)]
+pub fn synthetic_pack_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/synthetic-pack")
+}
+
+/// Installs the authored vocabulary for tests that exercise name lookup.
+#[allow(dead_code)]
+pub fn synthetic_skill_type_table() -> pobr_data::skill::SkillTypeTable {
+    let rows: pobr_data::catalog::skill_types::ActiveSkillTypesDef = serde_json::from_str(
+        include_str!("../../../../../fixtures/synthetic-pack/base/active_skill_types.json"),
+    )
+    .unwrap();
+    pobr_data::skill::SkillTypeTable::new(&rows).unwrap()
+}
+
+#[allow(dead_code)]
+pub fn synthetic_monster_scaling() -> pobr_data::catalog::monster_scaling::MonsterScalingTable {
+    serde_json::from_str(include_str!(
+        "../../../../../fixtures/synthetic-pack/base/monster_scaling.json"
+    ))
+    .unwrap()
 }

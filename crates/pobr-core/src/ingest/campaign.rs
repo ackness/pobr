@@ -6,7 +6,7 @@
 //! [`SourceKind::CampaignReward`], which feed into `ModDb`, participate in
 //! standard aggregation, and remain traceable.
 //!
-//! Data source: `agent-docs/campaign-rewards.md` (PoE2 0.5.0, cross-checked
+//! Data source: `docs/mechanics/reference/campaign-rewards.md` (PoE2 0.5.0, cross-checked
 //! against PoB-PoE2's `QuestRewards.lua` / `CalcSetup.lua`).
 
 use pobr_data::prelude::*;
@@ -96,7 +96,7 @@ impl CampaignProgress {
 /// A recorded choice of permanent / respeccable campaign reward.
 ///
 /// Currently covers the fixed resistance rewards in
-/// `agent-docs/campaign-rewards.md`; other respeccable / multi-choice rewards
+/// `docs/mechanics/reference/campaign-rewards.md`; other respeccable / multi-choice rewards
 /// extend with the same pattern.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CampaignReward {
@@ -140,7 +140,7 @@ impl CampaignReward {
 /// Aggregated campaign state: current progress penalty + chosen rewards.
 ///
 /// Corresponds to the `CampaignState` suggested in
-/// `agent-docs/campaign-rewards.md`. `modifiers()` flattens the penalty and
+/// `docs/mechanics/reference/campaign-rewards.md`. `modifiers()` flattens the penalty and
 /// all rewards into a single modifier list that can be fed directly into the
 /// calc entry point.
 #[derive(Debug, Clone, PartialEq)]

@@ -259,17 +259,17 @@ pub(crate) fn resolved_enemy_level(
 ///
 /// `ReloadSpeed`/`ChanceToNotConsumeAmmo`/`InstantReloadChance` mods go through the
 /// generic modifier bus, aggregated on the calc side (`fill_crossbow_reload`).
-pub(crate) fn crossbow_reload_modifiers(
-    build: &Build,
-    data: &BuildData,
+pub(in crate::calc_orchestrator) fn crossbow_reload_modifiers(
+    scope: super::super::SelectionScope<'_>,
     group: &SocketGroup,
     skill: &ResolvedSkillLevel,
     skill_id: &str,
 ) -> Vec<Modifier> {
+    let (build, data) = (scope.build, scope.data);
     let mut gems = group.gem_inputs();
     if let (Some(selected), Some((gem_level, bonus_levels))) = (
         super::resolve::selected_group_effect(data, group),
-        super::resolve::selected_effect_levels(build, data, group),
+        super::resolve::selected_effect_levels(scope, group),
     ) && let Some(gem) = gems.get_mut(selected.gem_index)
     {
         gem.gem_level = gem_level.saturating_add(bonus_levels);
@@ -505,9 +505,8 @@ pub(crate) fn support_modifiers(
 /// with the level from the game's `MinionGemLevelScaling` (2 × gem level)
 /// for that gem's effective level. The totem uses no other minion table:
 /// this is the same scaling minions use, without an in-game measurement.
-pub(crate) fn totem_base_modifiers(
-    build: &Build,
-    data: &BuildData,
+pub(in crate::calc_orchestrator) fn totem_base_modifiers(
+    scope: super::super::SelectionScope<'_>,
     group: &SocketGroup,
     skill_id: &str,
     final_types: &[String],
@@ -518,6 +517,7 @@ pub(crate) fn totem_base_modifiers(
     {
         return Vec::new();
     }
+    let (build, data) = (scope.build, scope.data);
     let gem = group
         .gem_skills
         .iter()
@@ -536,7 +536,7 @@ pub(crate) fn totem_base_modifiers(
     let level = gem
         .gem_level
         .saturating_add(gem.global_level_bonus.unwrap_or_else(|| {
-            super::resolve::additional_gem_levels(build, data, &gem.skill_id, gem.corrupted)
+            super::resolve::additional_gem_levels(scope, &gem.skill_id, gem.corrupted)
         }))
         .saturating_add(super::resolve::support_granted_gem_levels(
             group,

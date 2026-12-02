@@ -1,6 +1,6 @@
 //! Skill functionality-panel mechanics: AoE radius, projectiles, cooldown, cost/reservation.
 //!
-//! Implemented per `agent-docs/skill-mechanics.md` + PoB2 `CalcOffence.lua`
+//! Implemented per `docs/mechanics/reference/skill-mechanics.md` + PoB2 `CalcOffence.lua`
 //! (the calcRadius / calcSkillCooldown / ProjectileCount / cost sections),
 //! with no I/O dependency, pure functions + determinism.
 //!
@@ -34,7 +34,7 @@ use super::round;
 /// - `radius`: the final circular skill radius (integer steps, using PoB2's `calcRadius` formula).
 /// - `base_radius_input`: the base radius passed in (for breakdown display).
 ///
-/// Source: `agent-docs/skill-mechanics.md` §Radius;
+/// Source: `docs/mechanics/reference/skill-mechanics.md` §Radius;
 ///       PoB2 `CalcOffence.lua::calcRadius` (`floor(baseRadius * floor(100 * sqrt(areaMod)) / 100)`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AoeResult {
@@ -67,7 +67,7 @@ pub fn calc_radius(base_radius: f64, area_mod: f64) -> f64 {
 /// `base_radius + extra_base` is calcRadius's input.
 ///
 /// The skill's radius stats and area modifiers determine its circular area;
-/// echoes use the selected repeat view (`agent-docs/skill-mechanics.md` §AoE).
+/// echoes use the selected repeat view (`docs/mechanics/reference/skill-mechanics.md` §AoE).
 pub fn calc_aoe(db: &ModDb, cfg: &CalcConfig, base_radius: f64, extra_base: f64) -> AoeResult {
     let aoe_names = ["AreaOfEffect", "AreaOfEffectPrimary"];
     // Spell Echo's area bonus belongs to echoes only. The Average view
@@ -154,7 +154,7 @@ pub fn calc_aoe_traced_value(
 ///
 /// A single collision can only trigger one behavior; a piercing or forking
 /// projectile doesn't chain off enemies (but can still chain off terrain).
-/// Source: `agent-docs/skill-mechanics.md` §Projectile behavior priority; PoE2 wiki/chain.
+/// Source: `docs/mechanics/reference/skill-mechanics.md` §Projectile behavior priority; PoE2 wiki/chain.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProjectileBehavior {
     /// Split: splits into N new projectiles on first hit.
@@ -232,7 +232,7 @@ pub struct ProjectileBehaviorResult {
 /// only applies to chaining off enemies; terrain-chaining logic is
 /// **deferred** at this stage.
 ///
-/// Source: `agent-docs/skill-mechanics.md` §Projectile behavior priority; PoB2 `CalcOffence.lua` L1298-1344.
+/// Source: `docs/mechanics/reference/skill-mechanics.md` §Projectile behavior priority; PoB2 `CalcOffence.lua` L1298-1344.
 pub fn resolve_projectile_behavior(
     input: &ProjectileBehaviorInput,
     additional_projectile_count: u32,
@@ -345,7 +345,7 @@ pub struct ProjectileCountResult {
 ///
 /// Forces a return of 1 shot when the `NoAdditionalProjectiles` flag is true (PoB2 L1286-1287).
 ///
-/// Source: `agent-docs/skill-mechanics.md` §Projectile count; PoB2 `CalcOffence.lua` L1286-1291.
+/// Source: `docs/mechanics/reference/skill-mechanics.md` §Projectile count; PoB2 `CalcOffence.lua` L1286-1291.
 pub fn calc_projectile_count(db: &ModDb, cfg: &CalcConfig) -> ProjectileCountResult {
     if let Some(count) = db.override_(cfg, super::dark_effigy::PROJECTILES) {
         // Vile Effusion's per-target count comes only from distinct Chaos
@@ -388,7 +388,7 @@ pub fn calc_projectile_count(db: &ModDb, cfg: &CalcConfig) -> ProjectileCountRes
 
 /// Cooldown calculation result.
 ///
-/// Source: `agent-docs/skill-mechanics.md` §Cooldown;
+/// Source: `docs/mechanics/reference/skill-mechanics.md` §Cooldown;
 ///       PoB2 `CalcOffence.lua::calcSkillCooldown` (L325-346).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CooldownResult {
@@ -530,7 +530,7 @@ fn finalize_cooldown(raw_cd: f64, stored_uses: u32, tick_seconds: f64) -> (f64, 
 /// (the support gem cost multiplier is applied to the base and rounded
 /// before inc/more; each factor is rounded step by step, matching PoB2's stepwise rounding logic).
 ///
-/// Source: `agent-docs/skill-mechanics.md` §Cost;
+/// Source: `docs/mechanics/reference/skill-mechanics.md` §Cost;
 ///       PoB2 `CalcOffence.lua` L2040+ (`ManaCost / LifeCost / ESCost`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SkillCostResult {
@@ -998,7 +998,7 @@ pub fn duration_terms(db: &ModDb, enemy: &ModDb, cfg: &CalcConfig, stat: &str) -
         modifier: duration_modifier_terms(db, cfg, scope).value(),
         expiration: if db.flag(cfg, debuff) {
             super::ailment::debuff_duration_mult(enemy, cfg)
-        } else if cfg.skill_types.intersects(SkillTypes::BUFF) {
+        } else if cfg.skill_types_intersect(SkillTypes::BUFF) {
             buff_expiration_mult(db, cfg)
         } else {
             1.0
@@ -1113,7 +1113,7 @@ pub fn projectile_behavior_counts(db: &ModDb, enemy: &ModDb, cfg: &CalcConfig) -
         })
     .max(0.0);
     let pierce = (sum("PierceCount") + sum("PierceChance") / 100.0).max(0.0);
-    let projectile_number = cfg.skill_types.intersects(SkillTypes::PROJECTILE_NUMBER);
+    let projectile_number = cfg.skill_types_intersect(SkillTypes::PROJECTILE_NUMBER);
     let input = ProjectileBehaviorInput {
         cannot_split: !projectile || flag("CannotSplit") || projectile_number,
         split_count: split.ceil() as u32,

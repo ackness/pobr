@@ -356,8 +356,8 @@ pub(crate) fn engine_ctx(data: &BuildData) -> ParseCtx<'_> {
 /// Parses every equipment/jewel mod line's `GrantedPassive` (`Allocates <name>`
 /// enchant), matching them by name against Notable node definitions and returning them
 /// deduplicated (shared parsing logic for [`append_granted_passives`],
-/// [`gem_property_bonuses`] and [`radius_jewel_expansions`]; see the first for
-/// the semantics).
+/// [`gem_property_bonuses`](super::skill::resolve::gem_property_bonuses) and
+/// [`radius_jewel_expansions`]; see the first for the semantics).
 pub(crate) fn granted_passive_defs<'d>(
     build: &Build,
     data: &'d BuildData,
@@ -736,13 +736,7 @@ pub(crate) fn radius_jewel_expansions<'a>(
 /// Parse each radius grant once and scale its modifiers for each allocated node.
 /// Structured scaling preserves multiple values and the data pack's precision
 /// rules; rewriting only the first number in the source text loses both.
-pub(crate) fn radius_jewel_grant_modifiers(build: &Build, data: &BuildData) -> Vec<Modifier> {
-    super::selection_memo::radius_jewel_grants(build, data, || {
-        compute_radius_jewel_grant_modifiers(build, data)
-    })
-}
-
-fn compute_radius_jewel_grant_modifiers(build: &Build, data: &BuildData) -> Vec<Modifier> {
+pub(super) fn radius_jewel_grant_modifiers(build: &Build, data: &BuildData) -> Vec<Modifier> {
     let mut mods = Vec::new();
     let expansions = radius_jewel_expansions(build, data);
     if expansions.is_empty() {

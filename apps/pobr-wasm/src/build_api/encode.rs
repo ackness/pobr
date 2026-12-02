@@ -2,6 +2,9 @@
 
 use std::collections::BTreeMap;
 
+use pobr_build::xml_write::{
+    XmlConfigValue, XmlGem, XmlInput, XmlSkillGroup, XmlUtility, write_build_xml,
+};
 use pobr_build::{decode_pob_code, encode_pob_code, merge_active_sets};
 use pobr_data::build_config::CustomModifierBlock;
 use pobr_data::item::EquipmentSlot;
@@ -177,13 +180,13 @@ fn encode_build_impl(request_json: &str) -> Result<String, super::ApiError> {
         .iter()
         .map(|j| (j.socket_node, j.text.clone()))
         .collect();
-    let socket_groups: Vec<crate::xml_write::XmlSkillGroup> = req
+    let socket_groups: Vec<XmlSkillGroup> = req
         .socket_groups
         .as_deref()
         .unwrap_or_default()
         .iter()
         .map(|g| {
-            let mut gems: Vec<crate::xml_write::XmlGem> = g
+            let mut gems: Vec<XmlGem> = g
                 .gems
                 .iter()
                 .map(|gem| {
@@ -192,7 +195,7 @@ fn encode_build_impl(request_json: &str) -> Result<String, super::ApiError> {
                         .get(&gem.skill_id)
                         .map(|e| e.gem_id.clone())
                         .unwrap_or_default();
-                    crate::xml_write::XmlGem {
+                    XmlGem {
                         count: gem.count,
                         enable_global_1: gem.enable_global_1,
                         enable_global_2: gem.enable_global_2,
@@ -228,7 +231,7 @@ fn encode_build_impl(request_json: &str) -> Result<String, super::ApiError> {
                     }
                 }
             }
-            crate::xml_write::XmlSkillGroup {
+            XmlSkillGroup {
                 include_in_full_dps: g.include_in_full_dps,
                 group_count: g.group_count,
                 weapon_set: g.weapon_set,
@@ -324,24 +327,6 @@ fn encode_build_impl(request_json: &str) -> Result<String, super::ApiError> {
             .map_err(super::ApiError::from)?
             .to_string(),
     };
-    let xml = crate::xml_write::write_build_xml(&crate::xml_write::XmlInput {
-        active_weapon_set,
-        weapon_set_nodes,
-        level: ch.level.unwrap_or(1),
-        class_name: &class_name,
-        ascendancy_name: ch.ascendancy_name.as_deref().unwrap_or(""),
-        tree_version: &tree_version,
-        allocated_nodes: &allocated_nodes,
-        attribute_choices: req.attribute_choices.as_ref().unwrap_or(&empty_choices),
-        items,
-        flasks,
-        jewels,
-        socket_groups,
-        main_socket_group: req.main_socket_group,
-        config_inputs: &config_inputs,
-        custom_modifier_blocks: &custom_modifier_blocks,
-        notes: req.notes.as_deref(),
-    });
     let party = req
         .party
         .clone()
@@ -352,13 +337,42 @@ fn encode_build_impl(request_json: &str) -> Result<String, super::ApiError> {
                 .and_then(|xml| pobr_build::party::parse_party(&xml).ok())
         })
         .unwrap_or_default();
-    let xml = xml.replace(
-        "</PathOfBuilding2>",
-        &format!(
-            "{}\n</PathOfBuilding2>",
-            pobr_build::party::party_xml(&party)
-        ),
-    );
+    let xml = write_build_xml(&XmlInput {
+        active_weapon_set,
+        weapon_set_nodes,
+        level: ch.level.unwrap_or(1),
+        class_name: &class_name,
+        ascendancy_name: ch.ascendancy_name.as_deref().unwrap_or(""),
+        tree_version: &tree_version,
+        allocated_nodes: &allocated_nodes,
+        attribute_choices: req.attribute_choices.as_ref().unwrap_or(&empty_choices),
+        items,
+        flasks: flasks
+            .iter()
+            .map(|utility| XmlUtility {
+                slot: &utility.slot,
+                text: &utility.text,
+                active: utility.active,
+            })
+            .collect(),
+        jewels,
+        socket_groups,
+        main_socket_group: req.main_socket_group,
+        config_inputs: config_inputs
+            .iter()
+            .map(|(name, value)| {
+                let value = match value {
+                    serde_json::Value::Bool(value) => XmlConfigValue::Bool(*value),
+                    serde_json::Value::Number(value) => XmlConfigValue::Number(value.to_string()),
+                    other => XmlConfigValue::Text(other.as_str().unwrap_or_default()),
+                };
+                (name.as_str(), value)
+            })
+            .collect(),
+        custom_modifier_blocks: &custom_modifier_blocks,
+        notes: req.notes.as_deref(),
+        party: &party,
+    });
     // With a base draft, write back the active sets and global fields, preserving
     // the other loadouts; if the base draft is corrupted, degrade to a
     // pure-edit-state output (better to lose the other sets than fail the export outright).

@@ -1,4 +1,5 @@
 import type { PobrBackend } from './backend';
+import { calculateEditor, type EditorSessionTransport } from './editorSession';
 import { createRpcClient, type Endpoint } from './rpc';
 
 /** How long a worker may take to start before it is given up on. */
@@ -30,5 +31,11 @@ export async function createWorkerBackend(): Promise<PobrBackend> {
   } finally {
     clearTimeout(timer);
   }
-  return client.backend;
+  const remote = client.backend as PobrBackend & EditorSessionTransport;
+  const edit = calculateEditor(remote);
+  return new Proxy(remote, {
+    get(target, key, receiver) {
+      return key === 'calculateEditor' ? edit : Reflect.get(target, key, receiver);
+    },
+  });
 }

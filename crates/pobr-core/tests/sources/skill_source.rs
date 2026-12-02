@@ -653,14 +653,11 @@ fn skill_types_from_pob2_index() {
             .unwrap(),
     )
     .unwrap();
-    crate::support::install_test_skill_types();
+    let table = crate::support::test_skill_type_table();
     for row in rows {
-        assert_eq!(
-            Some(SkillTypes::from_pob2_index(row.index)),
-            SkillTypes::from_pob2_name(&row.id),
-        );
+        assert_eq!(Some(table.from_index(row.index)), table.from_name(&row.id),);
     }
-    assert_eq!(SkillTypes::from_pob2_index(0), SkillTypes::NONE);
+    assert_eq!(table.from_index(0), SkillTypes::NONE);
 }
 
 /// BitOr combination.

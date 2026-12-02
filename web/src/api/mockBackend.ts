@@ -1,37 +1,25 @@
 /**
  * Mock backend: matches the wasm backend signature and returns fixture data.
  * Used for standalone UI development (no wasm build or data sync required) and vitest component tests.
- * Enable with `VITE_POBR_BACKEND=mock npm run dev`.
+ * Enable with `VITE_POBR_BACKEND=mock pnpm dev`.
  */
 
 import type { PobrBackend } from './backend';
-import type {
-  BuildJson,
-  CalculateBuildResponse,
-  DisplayCatalogEntry,
-  SkillMetricsResponse,
-  AttributionResponse,
-  ConfigOption,
-  GemCatalogEntry,
-  PassiveNode,
-  PassiveTreeMeta,
-} from './types';
-import decodeFixture from '../fixtures/decode.json' with { type: 'json' };
-import calculateFixture from '../fixtures/calculate.json' with { type: 'json' };
-import detailFixture from '../fixtures/stat_details.json' with { type: 'json' };
-import attributionFixture from '../fixtures/attribution.json' with { type: 'json' };
-import skillMetricsFixture from '../fixtures/skill_metrics.json' with { type: 'json' };
-import treeFixture from '../fixtures/tree.json' with { type: 'json' };
-import treeMetaFixture from '../fixtures/tree_meta.json' with { type: 'json' };
-import gemCatalogFixture from '../fixtures/gem_catalog.json' with { type: 'json' };
-import minionCatalogFixture from '../fixtures/minion_catalog.json' with { type: 'json' };
-import configOptionsFixture from '../fixtures/config_options.json' with { type: 'json' };
+import type { CalculateBuildResponse, DisplayCatalogEntry } from './types';
+import {
+  mockAttribution,
+  mockBreakdownDescriptors,
+  mockCalculateResponse,
+  mockConfigOptions,
+  mockDecodeBuild,
+  mockGemCatalog,
+  mockMinionCatalog,
+  mockSkillMetrics,
+  mockStatDetails,
+  mockTree,
+  mockTreeMeta,
+} from './mockFixtures';
 import displayCatalogFixture from './generated/display_catalog.json' with { type: 'json' };
-
-// Published mock fixtures can predate additive catalog metadata.
-const gemCatalog = gemCatalogFixture.map(gem => ({
-  ...gem, is_unique_only: gem.skill_id.startsWith('Unique'),
-})) as unknown as GemCatalogEntry[];
 
 /** Stronger enemies take less damage, so the mock moves when the scenario does, as the engine would. */
 const TIER_DAMAGE = { none: 1, boss: 0.85, pinnacle: 0.7, uber: 0.6 } as const;
@@ -54,34 +42,35 @@ export function createMockBackend(): PobrBackend {
       if (!pobCode.trim()) {
         throw new Error('empty build code');
       }
-      return decodeFixture as unknown as BuildJson;
+      return structuredClone(mockDecodeBuild);
     },
     async switchLoadout(code) {
-      return { ...decodeFixture as unknown as BuildJson, code };
+      return { ...structuredClone(mockDecodeBuild), code };
     },
     async manageLoadout(pobCode) {
       return pobCode;
     },
     async decodeBuildFile() {
-      return decodeFixture as unknown as BuildJson;
+      return structuredClone(mockDecodeBuild);
     },
     async breakdownDescriptors() {
-      return (calculateFixture as unknown as CalculateBuildResponse).breakdown_descriptors ?? {};
+      return mockBreakdownDescriptors;
     },
     async displayCatalog() {
       return displayCatalogFixture as DisplayCatalogEntry[];
     },
     async calculateBuild(request) {
-      const result = againstEnemy(calculateFixture as unknown as CalculateBuildResponse, request.enemy_tier);
-      if (request.breakdowns === undefined && request.breakdown_actor === undefined) return result;
-      const details = detailFixture as unknown as CalculateBuildResponse['breakdowns'];
+      const result = againstEnemy({ ...mockCalculateResponse, breakdown_descriptors: mockBreakdownDescriptors }, request.enemy_tier);
+      if (request.breakdowns === undefined && request.breakdown_actor === undefined) {
+        return structuredClone({ ...result, breakdowns: mockStatDetails });
+      }
       const filter = (rows: CalculateBuildResponse['breakdowns']) => Object.fromEntries((request.breakdowns ?? Object.keys(rows)).filter(id => rows[id]).map(id => [id, rows[id]]));
-      return { ...result,
-        breakdowns: request.breakdown_actor?.kind === 'minion' ? {} : filter(details),
+      return structuredClone({ ...result,
+        breakdowns: request.breakdown_actor?.kind === 'minion' ? {} : filter(mockStatDetails),
         minions: result.minions?.map(minion => ({ ...minion,
           breakdowns: request.breakdown_actor?.kind === 'minion' && request.breakdown_actor.index === minion.index ? filter(minion.breakdowns) : {},
         })),
-      };
+      });
     },
     async encodeBuildFile() {
       throw new Error("Build Planner export requires the WASM backend");
@@ -91,10 +80,10 @@ export function createMockBackend(): PobrBackend {
     },
     async importPartyMember() { return { id: '1', name: 'Party member', enabled: true, blocks: {}, warnings: [] }; },
     async skillMetrics() {
-      return skillMetricsFixture as SkillMetricsResponse;
+      return structuredClone(mockSkillMetrics);
     },
     async attribution() {
-      return attributionFixture as unknown as AttributionResponse;
+      return structuredClone(mockAttribution);
     },
     async lineUsage() {
       // A small realistic ledger so the Calcs "Ledger" tab can be developed without WASM.
@@ -107,21 +96,21 @@ export function createMockBackend(): PobrBackend {
       return [];
     },
     async loadPassiveTree() {
-      return treeFixture as unknown as PassiveNode[];
+      return mockTree;
     },
     async loadTreeMeta() {
-      return treeMetaFixture as unknown as PassiveTreeMeta;
+      return mockTreeMeta;
     },
     async loadClassNames() {
       return { classes: {}, ascendancies: {} };
     },
-    async minionCatalog() { return minionCatalogFixture as unknown as import('./types').MinionCatalog; },
+    async minionCatalog() { return mockMinionCatalog; },
     async gemDescriptions() { return null; },
     async gemCatalog() {
-      return gemCatalog;
+      return mockGemCatalog;
     },
     async loadConfigOptions() {
-      return configOptionsFixture as unknown as ConfigOption[];
+      return mockConfigOptions;
     },
     async loadEnemyPresets() { return null; },
     async translateLines(lines) {

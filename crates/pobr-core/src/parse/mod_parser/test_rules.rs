@@ -44,12 +44,37 @@ fn load_special(rel: &str) -> Vec<SpecialTemplateDef> {
 /// package is always present).
 pub fn test_compiled_rules() -> CompiledParserRules {
     // The rules name skill types; load_ruleset installs the package's table first.
-    super::test_data::install_test_skill_types();
     let path = test_data_dir().join("overlay/mod_parser_rules.json");
     let json = std::fs::read_to_string(&path).expect("read mod_parser_rules.json");
     let doc: ModParserRulesDoc = serde_json::from_str(&json).expect("deserialize the rule table");
     let mut special = load_special("overlay/special_mods.json");
     special.extend(load_special("generated/special_derived.json"));
     special.extend(load_special("generated/special_vendor.json"));
-    CompiledParserRules::compile_with_special(&doc, &special).expect("compile the rule table")
+    CompiledParserRules::compile_for_tables(
+        &doc,
+        &special,
+        &Default::default(),
+        super::test_data::test_skill_type_table(),
+    )
+    .expect("compile the rule table")
+}
+
+/// Compile the small authored rule tables, independently of any release snapshot.
+#[allow(dead_code)]
+pub fn synthetic_compiled_rules() -> CompiledParserRules {
+    let doc: ModParserRulesDoc = serde_json::from_str(include_str!(
+        "../../../../../fixtures/synthetic-pack/overlay/mod_parser_rules.json"
+    ))
+    .unwrap();
+    let special: SpecialModsDef = serde_json::from_str(include_str!(
+        "../../../../../fixtures/synthetic-pack/overlay/special_mods.json"
+    ))
+    .unwrap();
+    CompiledParserRules::compile_for_tables(
+        &doc,
+        &special.entries,
+        &Default::default(),
+        super::test_data::synthetic_skill_type_table(),
+    )
+    .unwrap()
 }

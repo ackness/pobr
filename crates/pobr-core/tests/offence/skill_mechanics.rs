@@ -2,7 +2,7 @@
 //!
 //! Covers four subsystems: AoE radius, projectile count/behavior, cooldown, and
 //! cost/reservation. Expected values are checked against
-//! `agent-docs/skill-mechanics.md` + PoB2 `CalcOffence.lua`.
+//! `docs/mechanics/reference/skill-mechanics.md` + PoB2 `CalcOffence.lua`.
 
 use pobr_core::calc::skill_mechanics::{
     ProjectileBehavior, ProjectileBehaviorInput, calc_aoe, calc_aoe_traced_value, calc_cooldown,

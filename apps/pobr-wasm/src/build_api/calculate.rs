@@ -317,40 +317,53 @@ fn calculate_snapshot(
     let data = state::build_data().map_err(super::ApiError::not_initialized)?;
     let (mut build, mut item_errors) = import_build_from_request(req)?;
     item_errors.extend(apply_request_overrides(&mut build, req, &data)?);
+    snapshot_from_build(&build, &data, req, item_errors, Some(request_json))
+}
+
+fn snapshot_from_build(
+    build: &pobr_build::Build,
+    data: &pobr_build::BuildData,
+    req: &CalculateBuildRequest,
+    item_errors: Vec<super::request::SlotIssue>,
+    full_dps_key: Option<&str>,
+) -> Result<CalculationSnapshot, super::ApiError> {
     let options = orchestrator_options(req)?;
     let (mut session, config_context, prepared) = if req.config_context {
         let (session, prepared) =
             pobr_build::calc_orchestrator::calculate_with_data_session_tracked(
-                &build, &data, &options,
+                build, data, &options,
             )
             .map_err(|e| format!("calculate: {e}"))?;
-        let context = super::config_context::collect(&prepared, &data, &session);
+        let context = super::config_context::collect(&prepared, data, &session);
         (session, Some(context), std::borrow::Cow::Owned(prepared))
     } else {
         let (session, prepared) =
-            pobr_build::calculate_with_data_session_prepared(&build, &data, &options)
+            pobr_build::calculate_with_data_session_prepared(build, data, &options)
                 .map_err(|e| format!("calculate: {e}"))?;
         (session, None, prepared)
     };
     if req.full_dps {
-        // Inspecting a different effect changes the main panel, not which effects
-        // Full DPS includes. Reuse the roll-up across those selection changes.
-        let full = state::cached_response_keyed(
-            "full_dps",
-            selection_cache_key(request_json, false, false),
-            || -> Result<String, super::ApiError> {
-                let full = super::request::full_dps_for_build(&build, &data, req)?;
-                serde_json::to_string(&full)
-                    .map_err(|e| super::ApiError::from(format!("serialize Full DPS: {e}")))
-            },
-        )?;
-        session = session.with_full_dps(
-            serde_json::from_str(&full).map_err(|e| format!("read cached Full DPS: {e}"))?,
-        );
+        let full = if let Some(request_json) = full_dps_key {
+            // One-shot calculations reuse this roll-up across selection changes.
+            let encoded = state::cached_response_keyed(
+                "full_dps",
+                selection_cache_key(request_json, false, false),
+                || -> Result<String, super::ApiError> {
+                    let full = super::request::full_dps_for_build(build, data, req)?;
+                    serde_json::to_string(&full)
+                        .map_err(|e| super::ApiError::from(format!("serialize Full DPS: {e}")))
+                },
+            )?;
+            serde_json::from_str(&encoded).map_err(|e| format!("read cached Full DPS: {e}"))?
+        } else {
+            // The retained build has changed since the initial full request.
+            super::request::full_dps_for_build(build, data, req)?
+        };
+        session = session.with_full_dps(full);
     }
     // The facts below are read from the view the calculation used, rather than from
     // a build prepared again for each of them.
-    let calculated = CalculatedBuild::new(session, &prepared, &data);
+    let calculated = CalculatedBuild::new(session, &prepared, data);
     let session = &calculated.session;
     let provenance = pobr_build::provenance::CalculationProvenance::from_data(
         state::game_data()
@@ -363,9 +376,9 @@ fn calculate_snapshot(
         provenance,
         config_context,
         unsupported_modifiers: session.unsupported_modifier_texts().to_vec(),
-        main_skill: main_skill_breakdown_in_view(&prepared, &data, session.output()),
+        main_skill: main_skill_breakdown_in_view(&prepared, data, session.output()),
         item_errors,
-        tree_effects: pobr_build::calc_orchestrator::passive_jewel_state_in_view(&prepared, &data),
+        tree_effects: pobr_build::calc_orchestrator::passive_jewel_state_in_view(&prepared, data),
         calculated,
     })
 }
@@ -377,6 +390,26 @@ fn calculate_build_impl(request_json: &str) -> Result<String, super::ApiError> {
     let snapshot = cached_snapshot(selection_cache_key(request_json, true, true), || {
         calculate_snapshot(request_json, &req)
     })?;
+    render_snapshot(&snapshot, &data, &req)
+}
+
+/// The edit path starts a fresh calculation without rebuilding the input or
+/// indexing either of the one-shot caches by its original request.
+pub(super) fn calculate_retained_build(
+    build: &pobr_build::Build,
+    data: &pobr_build::BuildData,
+    req: &CalculateBuildRequest,
+    item_errors: &[super::request::SlotIssue],
+) -> Result<String, super::ApiError> {
+    let snapshot = snapshot_from_build(build, data, req, item_errors.to_vec(), None)?;
+    render_snapshot(&snapshot, data, req)
+}
+
+fn render_snapshot(
+    snapshot: &CalculationSnapshot,
+    data: &pobr_build::BuildData,
+    req: &CalculateBuildRequest,
+) -> Result<String, super::ApiError> {
     let session = &snapshot.calculated.session;
     let requested: Vec<&str> = req.breakdowns.as_ref().map_or_else(
         || BREAKDOWN_STATS.to_vec(),
@@ -403,7 +436,7 @@ fn calculate_build_impl(request_json: &str) -> Result<String, super::ApiError> {
     };
     let response = CalculateBuildResponse {
         provenance: &snapshot.provenance,
-        minions: minion_outputs(session, &data, &req),
+        minions: minion_outputs(session, data, req),
         main_minion_index: snapshot.calculated.main_minion_index,
         full_dps: session.output().full_dps.as_ref(),
         energy_trigger: session.output().energy_trigger.as_ref(),

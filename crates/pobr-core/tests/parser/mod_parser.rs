@@ -21,8 +21,12 @@ fn wildsurge_requires_the_whole_block_and_scopes_each_modifier() {
     assert_eq!(parsed.mods.len(), 3);
     let mut db = ModDb::new();
     db.add_list(parsed.mods);
-    let storm = SkillTypes::from_pob2_name("Storm").unwrap();
-    let plant = SkillTypes::from_pob2_name("Plant").unwrap();
+    let storm = crate::support::test_skill_type_table()
+        .from_name("Storm")
+        .unwrap();
+    let plant = crate::support::test_skill_type_table()
+        .from_name("Plant")
+        .unwrap();
     for (types, applies) in [
         (SkillTypes::SPELL | storm.clone(), true),
         (SkillTypes::SPELL | plant.clone(), true),
@@ -102,8 +106,7 @@ fn splinter_poison_rules_remain_local_until_the_weapon_slot_is_known() {
             assert!(mods[0].matches(&attack), "{text}: {slot:?}");
             assert!(!mods[0].matches(&CalcConfig::attack().with_condition(other, true)));
             assert!(!mods[0].matches(&CalcConfig::spell().with_condition(matching, true)));
-            let shield =
-                attack.with_skill_types(SkillTypes::from_pob2_name("NonWeaponAttack").unwrap());
+            let shield = attack.with_skill_types(SkillTypes::NON_WEAPON_ATTACK);
             assert!(
                 !mods[0].matches(&shield),
                 "{text} must not apply to a shield attack"
@@ -1948,7 +1951,9 @@ fn a_bear_skills_conversion_is_for_bear_skills() {
     let parsed = parse_mod("Bear Skills Convert 80% of Physical Damage to Fire Damage").unwrap();
     assert_eq!(parsed.status, ParseStatus::Parsed, "{parsed:?}");
     assert_eq!(parsed.mods.len(), 1);
-    let bear = SkillTypes::from_pob2_name("Bear").unwrap();
+    let bear = crate::support::test_skill_type_table()
+        .from_name("Bear")
+        .unwrap();
     let modifier = &parsed.mods[0];
     assert!(
         modifier.tags.contains(&ModTag::SkillTypes(bear.clone())),
@@ -1978,15 +1983,14 @@ fn skill_keywords_restrict_to_the_skills_of_those_types() {
     assert_eq!(warcry[0].keyword_flags, KeywordFlags::WARCRY);
     assert_eq!(fire[0].keyword_flags, KeywordFlags::FIRE);
 
-    let types = |names: &[&str]| {
-        names
-            .iter()
-            .filter_map(|name| SkillTypes::from_pob2_name(name))
-            .fold(SkillTypes::NONE, |all, one| all | one)
-    };
+    let table = crate::support::test_skill_type_table();
     let skill = |names: &[&str]| {
+        let types = names
+            .iter()
+            .filter_map(|name| table.from_name(name))
+            .fold(SkillTypes::NONE, |all, one| all | one);
         CalcConfig::new()
-            .with_keyword_flags(pobr_core::skill_env::skill_keyword_flags(types(names)))
+            .with_keyword_flags(pobr_core::skill_env::skill_keyword_flags(types, &table))
     };
     let infernal_cry = skill(&["Warcry", "Fire", "Area"]);
     let detonate_dead = skill(&["Spell", "Fire", "Physical", "Area"]);

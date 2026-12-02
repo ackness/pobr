@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="85" className="Sorceress" targetVersion="0_1" mainSocketGroup="1"/>
+  <Tree activeSpec="1">
+    <Spec treeVersion="test_tree" nodes="3,1">
+      <WeaponSet1 nodes=""/>
+      <WeaponSet2 nodes=""/>
+      <AttributeOverride strNodes="3" dexNodes="1" intNodes=""/>
+      <Sockets>
+        <Socket nodeId="3" itemId="3"/>
+      </Sockets>
+    </Spec>
+  </Tree>
+  <Skills activeSkillSet="1">
+    <SkillSet id="1" mainSocketGroup="1">
+      <Skill enabled="false" set1="false" set2="true" includeInFullDPS="false" slot="weapon1" source="Item:7:A &amp; B" mainActiveSkill="1">
+        <Gem skillId="" nameSpec="Unknown &lt;&quot;slot&quot;&gt; &amp; 'name'" statSetIndex="2" enableGlobal2="false" level="0" quality="17" enabled="true"/>
+      </Skill>
+    </SkillSet>
+  </Skills>
+  <Items activeItemSet="1">
+    <Item id="1">
+Rarity: NORMAL
+A &amp; B Ring
+    </Item>
+    <Item id="2">
+Rarity: NORMAL
+Ruby Charm
+    </Item>
+    <Item id="3">
+Rarity: NORMAL
+Emerald
+    </Item>
+    <ItemSet id="1" useSecondWeaponSet="false">
+      <Slot name="Ring 1" itemId="1"/>
+      <Slot name="Charm 1" itemId="2" active="false"/>
+    </ItemSet>
+  </Items>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1" title="Default">
+      <Input name="array" string=""/>
+      <Input name="boolean" boolean="false"/>
+      <Input name="large" number="9007199254740993"/>
+      <Input name="scaled" number="1.0"/>
+      <Input name="text" string="&lt;B&gt; &amp; &quot;C&quot;"/>
+      <CustomModifierBlock title="A &gt; B" enabled="false">&lt;test&gt; &amp; test</CustomModifierBlock>
+    </ConfigSet>
+  </Config>
+  <Notes>&lt;notes&gt; &amp; notes</Notes>
+<Party></Party>
+</PathOfBuilding2>

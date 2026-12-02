@@ -2,6 +2,7 @@
 //! bonuses, and skill-name derivation.
 
 use super::super::collect::granted_passive_defs;
+use super::super::selection_memo::{SelectionMemo, SelectionScope};
 use crate::build::{Build, SocketGroup};
 use crate::build_data::{BuildData, ResolvedSkillLevel};
 
@@ -64,27 +65,26 @@ pub(crate) fn pick_group_main_skill<'a>(
 }
 
 fn resolved_group_skill<'a>(
-    build: &Build,
-    data: &'a BuildData,
+    scope: SelectionScope<'a>,
     group: &'a SocketGroup,
 ) -> Option<(ResolvedSkillLevel, pobr_core::skill_env::ActiveEffect<'a>)> {
-    let effect = selected_group_effect(data, group)?;
-    let resolved = resolve_skill_level_with_gem_bonus(build, data, group, effect)?;
+    let effect = selected_group_effect(scope.data, group)?;
+    let resolved = resolve_skill_level_with_gem_bonus(scope, group, effect)?;
     Some((resolved, effect))
 }
 
 /// Resolves the explicit main context exactly. A missing main group retains the
 /// panel's first-resolvable-group fallback within the active weapon set; an
 /// invalid explicit choice never does.
-pub(crate) fn resolve_main_skill<'a>(
-    build: &'a Build,
-    data: &'a BuildData,
+pub(in crate::calc_orchestrator) fn resolve_main_skill<'a>(
+    scope: SelectionScope<'a>,
 ) -> Option<(ResolvedSkillLevel, &'a SocketGroup, &'a str, Option<u32>)> {
+    let build = scope.build;
     let resolve = |group: &'a SocketGroup| {
         if !group.active_in_weapon_set(build.weapon_set) {
             return None;
         }
-        let (resolved, effect) = resolved_group_skill(build, data, group)?;
+        let (resolved, effect) = resolved_group_skill(scope, group)?;
         Some((resolved, group, effect.skill_id, effect.stat_set_index))
     };
     if let Some(n) = build.main_socket_group {
@@ -109,7 +109,8 @@ pub fn main_skill_selection_in_view(
     prepared: &Build,
     data: &BuildData,
 ) -> Option<(usize, usize, String)> {
-    let (_, group, skill_id, _) = resolve_main_skill(prepared, data)?;
+    let memo = SelectionMemo::new(data);
+    let (_, group, skill_id, _) = resolve_main_skill(memo.scoped_to(prepared))?;
     let index = prepared
         .socket_groups
         .iter()
@@ -129,14 +130,14 @@ pub fn main_skill_selection_in_view(
 /// the skill that support is applied to; with no such skill in the group it
 /// keeps the support's.
 fn level_source<'a>(
-    build: &Build,
-    data: &BuildData,
+    scope: SelectionScope<'_>,
     group: &'a SocketGroup,
     effect: &pobr_core::skill_env::ActiveEffect<'a>,
 ) -> (&'a str, u32, u32) {
+    let data = scope.data;
     let (gem_id, gem_level, corrupted, global) = source_gem(data, group, effect);
     let bonus = global
-        .unwrap_or_else(|| additional_gem_levels(build, data, gem_id, corrupted))
+        .unwrap_or_else(|| additional_gem_levels(scope, gem_id, corrupted))
         .saturating_add(support_granted_gem_levels(group, data, gem_id));
     (gem_id, gem_level, bonus)
 }
@@ -227,9 +228,11 @@ pub struct MainSkillSummary {
 /// The main skill as the calculation resolves it, on the prepared build view
 /// (`calc_orchestrator::prepared_build_view`).
 pub(crate) fn main_skill_summary(prepared: &Build, data: &BuildData) -> Option<MainSkillSummary> {
-    let (_, group, _, _) = resolve_main_skill(prepared, data)?;
+    let memo = SelectionMemo::new(data);
+    let scope = memo.scoped_to(prepared);
+    let (_, group, _, _) = resolve_main_skill(scope)?;
     let effect = selected_group_effect(data, group)?;
-    let (gem_id, gem_level, bonus_levels) = level_source(prepared, data, group, &effect);
+    let (gem_id, gem_level, bonus_levels) = level_source(scope, group, &effect);
     Some(MainSkillSummary {
         skill_id: effect.skill_id.to_string(),
         gem_id: gem_id.to_string(),
@@ -242,13 +245,12 @@ pub(crate) fn main_skill_summary(prepared: &Build, data: &BuildData) -> Option<M
 
 /// The selected effect of `group` as its gem's own level and the levels
 /// added to it, which the effect runs at the sum of (`GemLevel`).
-pub(crate) fn selected_effect_levels(
-    build: &Build,
-    data: &BuildData,
+pub(in crate::calc_orchestrator) fn selected_effect_levels(
+    scope: SelectionScope<'_>,
     group: &SocketGroup,
 ) -> Option<(u32, u32)> {
-    let effect = selected_group_effect(data, group)?;
-    let (_, gem_level, bonus_levels) = level_source(build, data, group, &effect);
+    let effect = selected_group_effect(scope.data, group)?;
+    let (_, gem_level, bonus_levels) = level_source(scope, group, &effect);
     Some((gem_level, bonus_levels))
 }
 
@@ -256,10 +258,12 @@ pub(crate) fn selected_effect_levels(
 /// it runs at, as [`main_skill_summary`] resolves the main one (on the same
 /// prepared build view).
 pub(crate) fn skill_summaries(prepared: &Build, data: &BuildData) -> Vec<MainSkillSummary> {
+    let memo = SelectionMemo::new(data);
+    let scope = memo.scoped_to(prepared);
     let mut skills = Vec::new();
     for group in prepared.socket_groups.iter().filter(|group| group.enabled) {
         for effect in group_active_effects(data, group) {
-            let (gem_id, gem_level, bonus_levels) = level_source(prepared, data, group, &effect);
+            let (gem_id, gem_level, bonus_levels) = level_source(scope, group, &effect);
             skills.push(MainSkillSummary {
                 skill_id: effect.skill_id.to_string(),
                 gem_id: gem_id.to_string(),
@@ -276,14 +280,14 @@ pub(crate) fn skill_summaries(prepared: &Build, data: &BuildData) -> Vec<MainSki
 /// Level bonuses belong to the originating gem, not the selected additional
 /// effect's type or a same-id gem elsewhere in the group/build. The resulting
 /// level is used to resolve this exact effect's own selected stat set.
-pub(crate) fn resolve_skill_level_with_gem_bonus(
-    build: &Build,
-    data: &BuildData,
+fn resolve_skill_level_with_gem_bonus(
+    scope: SelectionScope<'_>,
     group: &SocketGroup,
     effect: pobr_core::skill_env::ActiveEffect<'_>,
 ) -> Option<ResolvedSkillLevel> {
     let skill_id = effect.skill_id;
-    let (_, base_level, bonus) = level_source(build, data, group, &effect);
+    let data = scope.data;
+    let (_, base_level, bonus) = level_source(scope, group, &effect);
     if pobr_core::dbg_env!("POBR_DBG_GEMLVL").is_some() {
         eprintln!("[POBR_GEMLVL] {skill_id} base={base_level} bonus={bonus}");
     }
@@ -397,14 +401,11 @@ pub(crate) fn support_granted_gem_quality(
 /// "Skill Gem Quality" small passives, "Neurological Implants"), notables an
 /// item allocates, and the lines the build's configuration adds. No rule
 /// stores such a line as a modifier; this is where it counts.
-pub(crate) fn gem_property_bonuses(build: &Build, data: &BuildData) -> Vec<GemPropertyBonus> {
-    super::super::selection_memo::gem_property_bonuses(build, data, || {
-        scan_gem_property_bonuses(build, data)
-    })
-}
-
-fn scan_gem_property_bonuses(build: &Build, data: &BuildData) -> Vec<GemPropertyBonus> {
+pub(in crate::calc_orchestrator) fn gem_property_bonuses(
+    scope: SelectionScope<'_>,
+) -> Vec<GemPropertyBonus> {
     use pobr_core::rules::config_interpreter::{ConfigInputValue, custom_modifier_lines};
+    let (build, data) = (scope.build, scope.data);
     // A notable an item allocates ("Allocates <name>") counts like an
     // allocated one, e.g. the "+5% to Quality of all Skills" of Paragon.
     let allocated: std::collections::HashSet<u32> =
@@ -436,7 +437,7 @@ fn scan_gem_property_bonuses(build: &Build, data: &BuildData) -> Vec<GemProperty
         bonuses
             .extend(custom_modifier_lines(text).filter_map(|line| parse_gem_property_bonus(&line)));
     }
-    scale_slot_gem_property_bonuses(build, data, &mut bonuses);
+    scale_slot_gem_property_bonuses(scope, &mut bonuses);
     bonuses
 }
 
@@ -531,8 +532,10 @@ pub(crate) fn apply_other_weapon_set_gem_bonuses(build: &Build, data: &BuildData
         return None;
     }
     let swapped = other_weapon_set_view(build, data);
-    let here = gem_property_bonuses(build, data);
-    let there = gem_property_bonuses(&swapped, data);
+    let here_memo = SelectionMemo::new(data);
+    let there_memo = SelectionMemo::new(data);
+    let here = here_memo.scoped_to(build).gem_property_bonuses();
+    let there = there_memo.scoped_to(&swapped).gem_property_bonuses();
     let mut adjusted = build.clone();
     let mut any = false;
     for group in adjusted
@@ -566,8 +569,8 @@ pub(crate) fn apply_other_weapon_set_gem_bonuses(build: &Build, data: &BuildData
                     .map(|b| i64::from(b.value))
                     .sum()
             };
-            let change = |kind| total(&there, kind) - total(&here, kind);
-            let level_bonus = total(&there, GemPropertyKind::Level) as u32;
+            let change = |kind| total(there, kind) - total(here, kind);
+            let level_bonus = total(there, GemPropertyKind::Level) as u32;
             let quality =
                 u32::try_from((i64::from(gem.quality) + change(GemPropertyKind::Quality)).max(0))
                     .unwrap_or(gem.quality);
@@ -592,11 +595,8 @@ pub(crate) fn apply_other_weapon_set_gem_bonuses(build: &Build, data: &BuildData
 /// bonus reduced this way stays at least 1: under Instruments of Power's "50%
 /// reduced bonuses gained from Equipped Focus" a focus's +1 is still +1 and
 /// its +2 is +1 ([Instruments of Power](https://www.poe2wiki.net/wiki/Instruments_of_Power)).
-fn scale_slot_gem_property_bonuses(
-    build: &Build,
-    data: &BuildData,
-    bonuses: &mut [GemPropertyBonus],
-) {
+fn scale_slot_gem_property_bonuses(scope: SelectionScope<'_>, bonuses: &mut [GemPropertyBonus]) {
+    let build = scope.build;
     use pobr_data::item::EquipmentSlot::{Amulet, Ring1, Ring2, Ring3, Weapon2};
     let slot_bonuses = |slot| -> Vec<GemPropertyBonus> {
         build.items.get(&slot).map_or_else(Vec::new, |item| {
@@ -616,7 +616,7 @@ fn scale_slot_gem_property_bonuses(
         return;
     }
     let mut scaled = vec![false; bonuses.len()];
-    for (slot, inc) in super::super::item::mirror::slot_bonus_effect_scales(build, data) {
+    for &(slot, inc) in scope.slot_bonus_scales() {
         for bonus in slot_bonuses(slot) {
             let Some(index) = (0..bonuses.len()).find(|&i| !scaled[i] && bonuses[i] == bonus)
             else {
@@ -637,7 +637,7 @@ fn scale_slot_gem_property_bonuses(
 /// ModParser.lua:3353's "Gem Quality grants Socketed Skills an additional effect" →
 /// `env.useAltGemQualityStats`, CalcSetup.lua:835) — when active, every gem stacks its
 /// `altQualityStats` quality stats (CalcTools.lua:147-152). Scan surface = allocated
-/// tree nodes + anointed notables (same source as [`gem_property_bonuses`]; vendor's
+/// tree nodes + anointed notables (same source as [`SelectionScope::gem_property_bonuses`]; vendor's
 /// flag only checks nodesModsList).
 pub(crate) fn gemling_quality_flag(build: &Build, data: &BuildData) -> bool {
     let allocated: std::collections::HashSet<u32> =
@@ -670,15 +670,18 @@ pub(crate) fn gem_property_applies(
 
 /// The sum of "`+N to Level of all <X> Skills`" level bonuses that apply to the main
 /// skill on a gem that is `corrupted` or not (the Level dimension of
-/// [`gem_property_bonuses`], filtered against the main skill and summed).
-pub(crate) fn additional_gem_levels(
-    build: &Build,
-    data: &BuildData,
+/// [`SelectionScope::gem_property_bonuses`], filtered against the main skill and summed).
+pub(in crate::calc_orchestrator) fn additional_gem_levels(
+    scope: SelectionScope<'_>,
     skill_id: &str,
     corrupted: bool,
 ) -> u32 {
-    let bonuses = gem_property_bonuses(build, data);
-    pobr_core::skill_env::additional_gem_levels(&bonuses, data, skill_id, corrupted)
+    pobr_core::skill_env::additional_gem_levels(
+        scope.gem_property_bonuses(),
+        scope.data,
+        skill_id,
+        corrupted,
+    )
 }
 
 /// Applies gem quality bonuses (matching vendor's `applyGemMods`, which stacks
@@ -691,8 +694,11 @@ pub(crate) fn additional_gem_levels(
 ///
 /// Returns `None` when there's no Quality bonus mod at all (zero cloning overhead, behavior byte-for-byte unchanged).
 pub(crate) fn apply_gem_quality_bonuses(build: &Build, data: &BuildData) -> Option<Build> {
-    let bonuses: Vec<GemPropertyBonus> = gem_property_bonuses(build, data)
-        .into_iter()
+    let memo = SelectionMemo::new(data);
+    let bonuses: Vec<_> = memo
+        .scoped_to(build)
+        .gem_property_bonuses()
+        .iter()
         .filter(|b| b.kind == GemPropertyKind::Quality)
         .collect();
     // Per-gem additions are computed against the original build, so a support's

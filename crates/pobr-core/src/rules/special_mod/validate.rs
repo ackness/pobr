@@ -5,6 +5,7 @@ pub(super) fn entry(
     def: &SpecialTemplateDef,
     captures: usize,
     registry: &HandlerRegistry,
+    skill_type_table: &SkillTypeTable,
 ) -> Result<(), SpecialCompileError> {
     let validate = || -> Result<(), (String, String)> {
         if !def.exporter.is_same()
@@ -46,7 +47,7 @@ pub(super) fn entry(
             }
         }
         for (i, m) in def.mods.iter().enumerate() {
-            modifier(m, def, captures, &format!("mods[{i}]"))?;
+            modifier(m, def, captures, &format!("mods[{i}]"), skill_type_table)?;
         }
         Ok(())
     };
@@ -111,6 +112,7 @@ fn modifier(
     def: &SpecialTemplateDef,
     count: usize,
     path: &str,
+    skill_type_table: &SkillTypeTable,
 ) -> Result<(), (String, String)> {
     let at = |field: &str, result: Result<(), String>| {
         result.map_err(|reason| (format!("{path}.{field}"), reason))
@@ -155,7 +157,7 @@ fn modifier(
         at("target", Err("only player is supported here; use an explicit EnemyModifier/MinionModifier LIST wrapper".into()))?;
     }
     for (i, t) in m.tags.iter().enumerate() {
-        at(&format!("tags[{i}]"), tag(t, count))?;
+        at(&format!("tags[{i}]"), tag(t, count, skill_type_table))?;
     }
     let numeric = matches!(m.mod_type.as_str(), "BASE" | "INC" | "MORE" | "OVERRIDE");
     match &m.value {
@@ -204,7 +206,13 @@ fn modifier(
                 )?;
             }
             for (i, nested) in mods.iter().enumerate() {
-                modifier(nested, def, count, &format!("{path}.value.mods[{i}]"))?;
+                modifier(
+                    nested,
+                    def,
+                    count,
+                    &format!("{path}.value.mods[{i}]"),
+                    skill_type_table,
+                )?;
             }
         }
         TemplateValueDef::List(fields) => {
@@ -229,7 +237,11 @@ fn modifier(
     Ok(())
 }
 
-pub(super) fn tag(tag: &TemplateTagDef, count: usize) -> Result<(), String> {
+pub(super) fn tag(
+    tag: &TemplateTagDef,
+    count: usize,
+    skill_type_table: &SkillTypeTable,
+) -> Result<(), String> {
     let (required, allowed): (&[&str], &[&str]) = match tag.tag_type.as_str() {
         "Condition" => (&["var"], &["var", "neg"]),
         "ActorCondition" => (&["actor"], &["var", "varList", "neg", "actor"]),
@@ -323,7 +335,7 @@ pub(super) fn tag(tag: &TemplateTagDef, count: usize) -> Result<(), String> {
     {
         return Err("specify exactly one of var and varList".into());
     }
-    compile_tag(tag)
+    compile_tag(tag, skill_type_table)
         .map(|_| ())
         .ok_or_else(|| format!("unsupported {} values", tag.tag_type))
 }
@@ -339,6 +351,7 @@ mod tests {
 
     #[test]
     fn rejects_invalid_scope_operations_and_captures_recursively() {
+        let skill_type_table = crate::mod_parser::synthetic_skill_type_table();
         for (change, field) in [
             (json!({"flags":["Speel"]}), "flags"),
             (json!({"keyword_flags":["Arorw"]}), "keyword_flags"),
@@ -399,9 +412,13 @@ mod tests {
                     "mods[0].value.mods[0]",
                 ),
             ] {
-                let error = SpecialModRules::compile(&[definition], &HandlerRegistry::new())
-                    .unwrap_err()
-                    .to_string();
+                let error = SpecialModRules::compile_with_skill_types(
+                    &[definition],
+                    &HandlerRegistry::new(),
+                    skill_type_table.clone(),
+                )
+                .unwrap_err()
+                .to_string();
                 assert!(error.contains(&format!("{prefix}.{field}")), "{error}");
             }
         }
@@ -500,48 +517,6 @@ mod tests {
             session.set_parser_rules(compiled.clone());
             session.add_modifier_texts([&text]).unwrap();
             assert_eq!(session.perform_minimal().expect("perform").life, expected);
-        }
-    }
-
-    #[test]
-    fn real_vendor_parent_condition_reads_the_parent_snapshot() {
-        use crate::mod_parser::{CompiledParserRules, parse_mod_engine};
-        use crate::{CalcConfig, ModDb};
-        use pobr_data::catalog::parser_rules::{ModParserRulesDoc, SpecialModsDef};
-        let file = crate::mod_parser::test_data_dir().join("generated/special_vendor.json");
-        let data: SpecialModsDef = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
-        let definition = data
-            .entries
-            .into_iter()
-            .find(|e| e.id == "vnd_minions_deal_d_increased_damage_while_yo_3bac6e88")
-            .unwrap();
-        let id = definition.id.clone();
-        let compiled =
-            CompiledParserRules::compile_with_special(&ModParserRulesDoc::default(), &[definition])
-                .unwrap();
-        let text = "Minions deal 30% increased Damage while you are affected by a Herald";
-        let parsed = parse_mod_engine(text, &compiled);
-        assert_eq!(parsed.special_meta.unwrap().entry_id, id);
-        assert_eq!(parsed.mods.len(), 1);
-        assert_eq!(parsed.mods[0].source.as_deref(), Some(text));
-        let mut minion = ModDb::new();
-        minion.add_list(
-            parsed.mods[0]
-                .value
-                .as_nested_mods()
-                .unwrap()
-                .iter()
-                .cloned(),
-        );
-        let local = CalcConfig::new().with_condition("AffectedByHerald", true);
-        assert_eq!(minion.sum(ModType::Inc, &local, &["Damage".into()]), 0.0);
-        for (parent, expected) in [(0.0, 0.0), (1.0, 30.0)] {
-            let cfg = CalcConfig::new().with_actor_multiplier(
-                ActorRef::Parent,
-                "AffectedByHerald",
-                parent,
-            );
-            assert_eq!(minion.sum(ModType::Inc, &cfg, &["Damage".into()]), expected);
         }
     }
 }

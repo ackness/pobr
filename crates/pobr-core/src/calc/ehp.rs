@@ -212,7 +212,7 @@ fn chaos_pool(life: f64, es: f64) -> f64 {
 }
 
 /// Chaos Inoculation (CI) keystone options.
-/// Source: agent-docs/active-defences.md §5's Keystone table;
+/// Source: docs/mechanics/reference/active-defences.md §5's Keystone table;
 ///       PoB2 CalcDefence.lua: CI → maxLife=1, ES acts as the life pool, chaos damage immunity (chaos_resist = 100%).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct EhpOptions {
@@ -265,7 +265,7 @@ pub fn calc_ehp(
 ///
 /// **Bug#10 fix (ehp-chaos-inoculation-wrong)**:
 /// in a CI build, ES becomes the life pool (`life_pool = es`), with chaos
-/// damage immunity (`chaos_max_hit = ∞`). Source: agent-docs/active-defences.md
+/// damage immunity (`chaos_max_hit = ∞`). Source: docs/mechanics/reference/active-defences.md
 ///   §5 Keystone: `Chaos Inoculation: max life becomes 1; immune to chaos damage and bleed`.
 pub fn calc_ehp_with_opts(
     life: f64,

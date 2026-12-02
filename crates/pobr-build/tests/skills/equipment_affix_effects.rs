@@ -814,7 +814,10 @@ fn totem_child_damage_does_not_leech_resources_to_the_player() {
     ] {
         let cfg = pobr_core::CalcConfig::attack().with_skill_types(
             pobr_data::skill::SkillTypes::ATTACK
-                | pobr_data::skill::SkillTypes::from_pob2_name(skill_type).unwrap(),
+                | crate::test_data()
+                    .skill_type_table
+                    .from_name(skill_type)
+                    .unwrap(),
         );
         let result = pobr_core::calc::calc_leech_from_db(
             &mods,

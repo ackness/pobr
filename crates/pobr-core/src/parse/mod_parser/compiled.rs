@@ -285,6 +285,7 @@ fn splice_out(text: &str, start: usize, end: usize) -> String {
 /// All compiled parser rule tables plus their indices.
 #[derive(Debug)]
 pub struct CompiledParserRules {
+    pub(crate) skill_type_table: pobr_data::skill::SkillTypeTable,
     /// Loaded weapon vocabulary, shared by text parsing and name normalization.
     pub weapon_types: pobr_data::catalog::WeaponTypeTable,
     /// formList (pattern -> form id string).
@@ -409,6 +410,11 @@ pub struct FlagTypePayload {
 }
 
 impl CompiledParserRules {
+    /// Type vocabulary used to compile and evaluate this ruleset.
+    pub fn skill_type_table(&self) -> &pobr_data::skill::SkillTypeTable {
+        &self.skill_type_table
+    }
+
     /// Compiles all rule tables without the special channel — the special
     /// table stays empty and queries always return `None`, matching
     /// old-engine behavior. Patterns falling outside the supported subset
@@ -428,7 +434,7 @@ impl CompiledParserRules {
         doc: &ModParserRulesDoc,
         special_defs: &[SpecialTemplateDef],
     ) -> Result<Self, CompileError> {
-        Self::compile_with_weapon_types(doc, special_defs, &Default::default())
+        Self::compile_for_tables(doc, special_defs, &Default::default(), Default::default())
     }
 
     /// Compile with the snapshot's weapon vocabulary. Existing phrases retain
@@ -438,13 +444,28 @@ impl CompiledParserRules {
         special_defs: &[SpecialTemplateDef],
         weapon_types: &pobr_data::catalog::WeaponTypeTable,
     ) -> Result<Self, CompileError> {
+        Self::compile_for_tables(doc, special_defs, weapon_types, Default::default())
+    }
+
+    /// Compiles parser rules against the vocabularies of the same snapshot.
+    pub fn compile_for_tables(
+        doc: &ModParserRulesDoc,
+        special_defs: &[SpecialTemplateDef],
+        weapon_types: &pobr_data::catalog::WeaponTypeTable,
+        skill_type_table: pobr_data::skill::SkillTypeTable,
+    ) -> Result<Self, CompileError> {
         let doc = super::weapons::with_weapon_words(doc, weapon_types);
         let mut special_handlers = HandlerRegistry::new();
         register_special_handlers(&mut special_handlers)
             .map_err(|e| CompileError::Index(format!("special handler registration: {e}")))?;
-        let special = SpecialModRules::compile(special_defs, &special_handlers)
-            .map_err(|e| CompileError::Index(format!("special compile: {e}")))?;
+        let special = SpecialModRules::compile_with_skill_types(
+            special_defs,
+            &special_handlers,
+            skill_type_table.clone(),
+        )
+        .map_err(|e| CompileError::Index(format!("special compile: {e}")))?;
         Ok(Self {
+            skill_type_table,
             weapon_types: weapon_types.clone(),
             forms: compile_forms(&doc.forms)?,
             name_map: compile_name_map(&doc.name_map)?,
@@ -664,31 +685,5 @@ mod tests {
         let c = CompiledParserRules::compile(&doc).unwrap();
         assert!(c.unsupported.contains("mirrored"));
         assert!(c.unsupported.contains("split"));
-    }
-
-    /// The repository's real rule data compiles successfully across all
-    /// tables (full coverage of the pattern subset syntax — nothing falls
-    /// outside it).
-    #[test]
-    fn compiles_real_data() {
-        // Load the real rule table for the **active** data version and
-        // compile it fully — this is a version-independent sanity check:
-        // counts grow with each version (91/775/682 for 4.5.0.3.4, 95/788/686
-        // for 4.5.2.1.3), so we assert lower bounds ("sufficiently
-        // populated") rather than exact values, keeping the test valid
-        // across any data version (same approach as the multi_version smoke
-        // test).
-        let path = crate::mod_parser::engine::test_support::real_rules_path();
-        let json = std::fs::read_to_string(path).unwrap();
-        let doc: ModParserRulesDoc = serde_json::from_str(&json).unwrap();
-        let c = CompiledParserRules::compile(&doc)
-            .expect("the real rule table should compile completely");
-        assert!(c.forms.len() >= 85, "forms={}", c.forms.len());
-        assert!(c.name_map.len() >= 750, "name_map={}", c.name_map.len());
-        assert!(
-            c.tag_phrases.len() >= 650,
-            "tag_phrases={}",
-            c.tag_phrases.len()
-        );
     }
 }

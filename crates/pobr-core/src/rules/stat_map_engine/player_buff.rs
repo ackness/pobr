@@ -69,7 +69,8 @@ pub fn map_player_buff_stat(
     if entry.unextractable {
         return MappedOutcome::Unsupported(UnsupportedReason::Unextractable);
     }
-    let (items, mut failures) = translate_player_buff_entry(entry, stat_value);
+    let (items, mut failures) =
+        translate_player_buff_entry(entry, stat_value, &catalog.skill_type_table);
     if items.is_empty() && !failures.is_empty() {
         // Every matching element failed -> report Unsupported.
         return MappedOutcome::Unsupported(failures.swap_remove(0));
@@ -125,7 +126,8 @@ pub fn player_buff_rejected_elements(
     if entry.unextractable {
         return Vec::new();
     }
-    let (items, failures) = translate_player_buff_entry(entry, stat_value);
+    let (items, failures) =
+        translate_player_buff_entry(entry, stat_value, &catalog.skill_type_table);
     if items.is_empty() {
         Vec::new()
     } else {
@@ -138,6 +140,7 @@ pub fn player_buff_rejected_elements(
 fn translate_player_buff_entry(
     entry: &StatMapEntry,
     stat_value: f64,
+    skill_type_table: &SkillTypeTable,
 ) -> (Vec<MappedItem>, Vec<UnsupportedReason>) {
     let entry_params = MergeParams {
         div: entry.div,
@@ -153,7 +156,13 @@ fn translate_player_buff_entry(
         // Per-element scratch vec guards against a half-injected group (some
         // members already pushed before a later member fails).
         let mut element_items = Vec::new();
-        match collect_player_buff_element(element, &entry_params, stat_value, &mut element_items) {
+        match collect_player_buff_element(
+            element,
+            &entry_params,
+            stat_value,
+            &mut element_items,
+            skill_type_table,
+        ) {
             Ok(()) => items.append(&mut element_items),
             Err(reason) => failures.push(reason),
         }
@@ -311,6 +320,7 @@ fn collect_player_buff_element(
     params: &MergeParams,
     stat_value: f64,
     items: &mut Vec<MappedItem>,
+    skill_type_table: &SkillTypeTable,
 ) -> Result<(), UnsupportedReason> {
     if element.scalar.is_some() {
         return Err(UnsupportedReason::ScalarMultiplier);
@@ -332,12 +342,20 @@ fn collect_player_buff_element(
                 },
             };
             for nested in element.mods.iter().filter(|e| is_player_buff_effect(e)) {
-                collect_player_buff_element(nested, &group_params, stat_value, items)?;
+                collect_player_buff_element(
+                    nested,
+                    &group_params,
+                    stat_value,
+                    items,
+                    skill_type_table,
+                )?;
             }
             Ok(())
         }
-        "mod" => collect_player_buff_mod(element, params.merge(stat_value), items),
-        "flag" => collect_player_buff_flag(element, items),
+        "mod" => {
+            collect_player_buff_mod(element, params.merge(stat_value), items, skill_type_table)
+        }
+        "flag" => collect_player_buff_flag(element, items, skill_type_table),
         other => Err(UnsupportedReason::UnsupportedKind(format!(
             "player buff payload is not a mod: {other}"
         ))),
@@ -364,6 +382,7 @@ fn collect_player_buff_element(
 fn collect_player_buff_flag(
     element: &StatMapMod,
     items: &mut Vec<MappedItem>,
+    skill_type_table: &SkillTypeTable,
 ) -> Result<(), UnsupportedReason> {
     let name = element.name.as_deref().unwrap_or("?");
     // `SequentialProjectiles` (Barrage buff, act_dex.lua:219): consumer = the
@@ -409,7 +428,7 @@ fn collect_player_buff_flag(
             }
             continue;
         }
-        modifier = modifier.with_tag(translate_tag(tag)?);
+        modifier = modifier.with_tag(translate_tag(tag, skill_type_table)?);
     }
     items.push(MappedItem::Modifier(Box::new(modifier)));
     Ok(())
@@ -444,6 +463,7 @@ fn collect_player_buff_mod(
     element: &StatMapMod,
     merged_value: f64,
     items: &mut Vec<MappedItem>,
+    skill_type_table: &SkillTypeTable,
 ) -> Result<(), UnsupportedReason> {
     let Some(name) = element.name.as_deref() else {
         return Err(UnsupportedReason::UnknownModName("<missing name>".into()));
@@ -512,7 +532,7 @@ fn collect_player_buff_mod(
             }
             continue;
         }
-        tags.push(translate_tag(tag)?);
+        tags.push(translate_tag(tag, skill_type_table)?);
     }
     // A buff's `Multiplier:<X>` BASE is a stage/stack cap or threshold read
     // back through GetMultiplier (ModStore.lua:369), e.g. Sigil of Power's

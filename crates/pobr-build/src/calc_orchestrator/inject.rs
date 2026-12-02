@@ -24,8 +24,7 @@ use pobr_data::source::{ModifierSource, SourceId, SourceKind};
 use super::EXPOSURE_MAGNITUDE;
 use super::collect::{
     append_granted_passives, character_base, engine_ctx, filter_item_parseable, gate_parses,
-    keystone_mod_map, parse_grant_line, passive_effect_copies, radius_jewel_grant_modifiers,
-    resolve_gems, resolve_passive_nodes,
+    keystone_mod_map, parse_grant_line, passive_effect_copies, resolve_gems, resolve_passive_nodes,
 };
 use super::conditions::grenade_type_count;
 use super::context::CalculationContext;
@@ -34,9 +33,9 @@ use super::item::defence::{
     per_slot_defence_multipliers, per_slot_socket_multipliers, shield_base_block,
     shield_block_modifiers,
 };
-use super::item::mirror::{kalandra_reflected_ring, scale_item_bonuses, slot_bonus_effect_scales};
+use super::item::mirror::{kalandra_reflected_ring, scale_item_bonuses};
 use super::item::weapon::{
-    clean_item_text, is_weapon_local_mod, parse_adds_with_suffix, parse_weapon_local_crit,
+    clean_item_text, is_weapon_local_mod, parse_bare_added_damage, parse_weapon_local_crit,
 };
 use super::skill::buffs::{
     buff_skill_specs, herald_skill_names, spirit_reservation_modifiers, support_buff_specs,
@@ -50,7 +49,7 @@ use super::skill::resolve::parse_gem_property_bonus;
 use super::skill::triggers::trigger_modifiers;
 use super::sources::{GEM_PROPERTY_READER, LineFate, LineHolder, SourceWriter, item_sections_mut};
 use super::stat_map::exposure_support_modifiers;
-use super::{DataOrchestratorOptions, StageCtx};
+use super::{DataOrchestratorOptions, SelectionScope, StageCtx};
 use crate::build::{Build, SocketGroup};
 use crate::build_data::BuildData;
 use crate::error::BuildError;
@@ -169,9 +168,9 @@ pub(super) fn inject_skill_gems(
 pub(super) fn inject_buffs_and_heralds(
     context: &mut CalculationContext,
     session: &mut SourceWriter,
-    build: &Build,
-    data: &BuildData,
+    scope: SelectionScope<'_>,
 ) {
+    let (build, data) = (scope.build, scope.data);
     for (index, member) in build
         .party
         .members
@@ -179,7 +178,7 @@ pub(super) fn inject_buffs_and_heralds(
         .enumerate()
         .filter(|(_, m)| m.enabled)
     {
-        let effects = crate::party::member_effects(member, index);
+        let effects = crate::party::member_effects(member, index, &data.skill_type_table);
         for (source, text, parsed) in effects.lines {
             session.note_line(
                 &source,
@@ -216,7 +215,7 @@ pub(super) fn inject_buffs_and_heralds(
     //     player db; a curse goes through priority/limit/slot assignment (:2829-2896).
     //     The static direct injection `aura_buff_modifiers` used before the C5-2 switch
     //     is now off.
-    let buff_specs = buff_skill_specs(context, build, data);
+    let buff_specs = buff_skill_specs(context, scope);
     // A `Multiplier:<X>` BASE in the buff payload → bridged to cfg.multipliers
     // (matching vendor's GetMultiplier, which sums modDB's `Multiplier:<X>`
     // globally, ModStore.lua:369; PoBR's ModTag::Multiplier reads from a
@@ -233,7 +232,7 @@ pub(super) fn inject_buffs_and_heralds(
     for spec in pobr_core::skill_env::flame_wall_buff_specs(
         build,
         data,
-        &super::skill::resolve::gem_property_bonuses(build, data),
+        scope.gem_property_bonuses(),
         session.config(),
     ) {
         session.add_buff_skill(spec);
@@ -251,7 +250,7 @@ pub(super) fn inject_buffs_and_heralds(
     //     `min((exert count/main skill speed)/(cooldown+cast time), 1)`, then the
     //     warcry's offensive effect (Infernal Cry's `DamageGainAsFire`) is scaled and
     //     injected accordingly (CalcOffence.lua:3203-3256).
-    for spec in warcry_skill_specs(context, build, data) {
+    for spec in warcry_skill_specs(context, scope) {
         session.add_warcry_skill(spec);
     }
 
@@ -668,7 +667,7 @@ pub(super) fn inject_main_skill_mods(
     session: &mut SourceWriter,
     ctx: &StageCtx<'_>,
 ) {
-    let (build, data, options) = (ctx.build, ctx.data, ctx.options);
+    let (build, data, options) = (ctx.scope.build, ctx.scope.data, ctx.options);
     let main_skill = &ctx.main.main_skill;
     let dmg_mult = ctx.weapons.dmg_mult;
     // 1b. Main skill cost / cooldown / base damage + this group's support gems'
@@ -679,7 +678,7 @@ pub(super) fn inject_main_skill_mods(
         // Use the resolved instance's set: repeated effect ids can select different
         // forms, and additional effects need not have their own gem_skills entry.
         if let Some((gem_level, bonus_levels)) =
-            super::skill::resolve::selected_effect_levels(build, data, group)
+            super::skill::resolve::selected_effect_levels(ctx.scope, group)
         {
             session.set_main_skill_level(gem_level, bonus_levels);
         }
@@ -698,8 +697,7 @@ pub(super) fn inject_main_skill_mods(
             &ctx.main.main_skill_types,
         ));
         session.add_modifiers(super::skill::mods::totem_base_modifiers(
-            build,
-            data,
+            ctx.scope,
             group,
             skill_id,
             &ctx.main.main_skill_types,
@@ -730,9 +728,7 @@ pub(super) fn inject_main_skill_mods(
         //         reload_time_ms) + CrossbowBoltCount (the ammo sibling skill's stat),
         //         consumed by perform's `fill_crossbow_reload`. Returns empty for a
         //         non-crossbow/grenade skill.
-        session.add_modifiers(crossbow_reload_modifiers(
-            build, data, group, skill, skill_id,
-        ));
+        session.add_modifiers(crossbow_reload_modifiers(ctx.scope, group, skill, skill_id));
         if ctx
             .main
             .main_skill_types
@@ -763,7 +759,7 @@ pub(super) fn inject_main_skill_mods(
         // skill_trigger_rate. Returns empty with no trigger relation, keeping the panel
         // at 0 (backward compatible).
         session.add_modifiers(trigger_modifiers(
-            context, build, data, options, skill, group, skill_id,
+            context, ctx.scope, options, skill, group, skill_id,
         ));
     }
 
@@ -887,14 +883,14 @@ pub(super) fn inject_character_base(
 /// `main_weapon_active` = whether the main skill uses Weapon1 as its damage source (a weapon attack).
 pub(super) fn inject_items(
     session: &mut SourceWriter,
-    build: &Build,
-    data: &BuildData,
+    scope: SelectionScope<'_>,
     off_weapon_active: bool,
     main_weapon_active: bool,
 ) -> Result<(), BuildError> {
     // "Increased bonuses gained from" scales the corresponding item's numeric
     // modifiers, including bonuses it grants to enemies or minions.
-    let bonus_scales = slot_bonus_effect_scales(build, data);
+    let (build, data) = (scope.build, scope.data);
+    let bonus_scales = scope.slot_bonus_scales();
     let granted_skill_texts = super::granted_skills::resolved_granted_skill_texts(build, data);
     for (slot, item) in build.equipped_items() {
         // Kalandra's Touch's "Reflects opposite Ring": mirrors every mod of the ring in
@@ -942,13 +938,6 @@ pub(super) fn inject_items(
         let weapon_source_inactive = (slot == EquipmentSlot::Weapon1 && !main_weapon_active)
             || (slot == EquipmentSlot::Weapon2 && !off_weapon_active);
         if weapon_source_inactive && data.weapon_base(&item.base.to_string()).is_some() {
-            const TYPED_ADDS_SUFFIXES: [&str; 5] = [
-                "physical damage",
-                "fire damage",
-                "cold damage",
-                "lightning damage",
-                "chaos damage",
-            ];
             take_item_lines(
                 session,
                 slot,
@@ -956,12 +945,7 @@ pub(super) fn inject_items(
                 LineFate::LeftOut(
                     "added damage local to a weapon the main skill does not hit with",
                 ),
-                |t| {
-                    let clean = clean_item_text(t);
-                    TYPED_ADDS_SUFFIXES
-                        .iter()
-                        .any(|s| parse_adds_with_suffix(&clean, s).is_some())
-                },
+                |t| parse_bare_added_damage(&clean_item_text(t)).is_some(),
             );
         }
         // Armour item: strips local "increased / +flat Armour/Evasion/ES", already
@@ -1232,8 +1216,7 @@ pub(super) fn inject_self_buff_exposure(
 /// bridging, under the build's multipliers ([`inject_build_multipliers`]).
 pub(super) fn inject_spirit_reservation(
     session: &mut CalculationSession,
-    build: &Build,
-    data: &BuildData,
+    scope: SelectionScope<'_>,
 ) {
     // 4d. Spirit reservation aggregation for persistent-reservation effects →
     //     `SkillSpiritReservationBase` BASE, summed by perform's fill into
@@ -1241,7 +1224,7 @@ pub(super) fn inject_spirit_reservation(
     //     passed as a read-only view to fetch tree/item ReservationEfficiency mods (the
     //     tree/items are already ingested by this point); computed first then injected
     //     to avoid a mutable/immutable borrow conflict within the same statement.
-    let spirit_mods = spirit_reservation_modifiers(build, data, session.mod_db(), session.config());
+    let spirit_mods = spirit_reservation_modifiers(scope, session.mod_db(), session.config());
     session.add_modifiers(spirit_mods);
 }
 
@@ -1253,19 +1236,20 @@ pub(super) fn stage_inject_jewels(
     ctx: &StageCtx<'_>,
 ) -> Result<(), BuildError> {
     let jewel_effect =
-        pobr_core::skill_env::CorruptedJewelEffect::from_jewels(ctx.build.jewel_items());
+        pobr_core::skill_env::CorruptedJewelEffect::from_jewels(ctx.scope.build.jewel_items());
     // Radius directives are consumed by geometry, not the global mod parser.
     // Exempt only validated directives with available socket geometry; unknown
     // nested grants must remain visible to the trade optimizer's safety gate.
     let nodes = ctx
+        .scope
         .data
-        .passive_nodes_for(ctx.build.tree_version.as_deref());
+        .passive_nodes_for(ctx.scope.build.tree_version.as_deref());
     let mut radius_texts = Vec::new();
-    let tree_state = crate::jewel_tree::passive_jewel_state(ctx.build, ctx.data);
+    let tree_state = crate::jewel_tree::passive_jewel_state(ctx.scope.build, ctx.scope.data);
     radius_texts.extend(tree_state.handled_modifiers);
     // A transformed node's own lines are reported with every other allocated
     // node's, in `stage_inject_passives`.
-    for node in &ctx.build.tree.allocated_nodes {
+    for node in &ctx.scope.build.tree.allocated_nodes {
         if tree_state.unresolved.contains(&node.0) {
             session.record_unsupported_modifier_text(format!(
                 "Tree:{}: missing timeless jewel seed data",
@@ -1273,7 +1257,7 @@ pub(super) fn stage_inject_jewels(
             ));
         }
     }
-    for radius in &ctx.build.radius_jewels {
+    for radius in &ctx.scope.build.radius_jewels {
         if !nodes
             .get(&radius.socket_node)
             .is_some_and(|n| n.x.is_some() && n.y.is_some())
@@ -1286,7 +1270,7 @@ pub(super) fn stage_inject_jewels(
                 .iter()
                 .filter(|line| {
                     parse_grant_line(line)
-                        .is_some_and(|(_, grant)| gate_parses(engine_ctx(ctx.data), &grant))
+                        .is_some_and(|(_, grant)| gate_parses(engine_ctx(ctx.scope.data), &grant))
                 })
                 .cloned(),
         );
@@ -1304,8 +1288,8 @@ pub(super) fn stage_inject_jewels(
             radius_texts.push(format!("Upgrades Radius to {label}"));
         }
     }
-    let parse_ctx = engine_ctx(ctx.data);
-    for (index, (socket, jewel)) in ctx.build.jewels.iter().enumerate() {
+    let parse_ctx = engine_ctx(ctx.scope.data);
+    for (index, (socket, jewel)) in ctx.scope.build.jewels.iter().enumerate() {
         // A jewel's lines are attributed to it, `jewel.<n>` by its place among
         // the build's jewels.
         let source = SourceId::new(SourceKind::Jewel, format!("jewel.{}", index + 1));
@@ -1327,10 +1311,11 @@ pub(super) fn stage_inject_jewels(
         // value truncated after rounding to two places. Granted sockets (Sinister
         // sockets) and equipment sockets are not "Jewel Socket Passive Skills";
         // a passive skill that holds a socket scales its jewel by its own effect.
-        let scale = super::collect::jewel_socket_increase(*socket, ctx.build, ctx.data, || {
-            jewel_effect.increase_for(jewel)
-        })
-        .map(|inc| 1.0 + inc / 100.0);
+        let scale =
+            super::collect::jewel_socket_increase(*socket, ctx.scope.build, ctx.scope.data, || {
+                jewel_effect.increase_for(jewel)
+            })
+            .map(|inc| 1.0 + inc / 100.0);
         let mut mods: Vec<pobr_core::Modifier> = Vec::new();
         for text in texts {
             let outcome = parse_ctx
@@ -1352,7 +1337,7 @@ pub(super) fn stage_inject_jewels(
                     scale_item_bonuses(
                         std::slice::from_mut(&mut m),
                         scale,
-                        &ctx.data.high_precision,
+                        &ctx.scope.data.high_precision,
                     );
                 }
                 mods.push(m);
@@ -1369,7 +1354,7 @@ pub(super) fn stage_inject_radius_jewels(
     session: &mut SourceWriter,
     ctx: &StageCtx<'_>,
 ) -> Result<(), BuildError> {
-    session.add_modifiers(radius_jewel_grant_modifiers(ctx.build, ctx.data));
+    session.add_modifiers(ctx.scope.radius_jewel_grants().to_vec());
     Ok(())
 }
 
@@ -1381,7 +1366,7 @@ pub(super) fn stage_inject_config_mods(
     session: &mut SourceWriter,
     ctx: &StageCtx<'_>,
 ) -> Result<(), BuildError> {
-    let (data, resolved_config) = (ctx.data, &ctx.resolved_config);
+    let (data, resolved_config) = (ctx.scope.data, &ctx.resolved_config);
     // 2c. Quest rewards / global config mods (PoB2's `questRewards`): injected as
     //     **global** modifier text (permanent global boosts to attributes / resistances
     //     / defence inc etc.). Follows add_modifier_texts's error tolerance. Quest
@@ -1463,7 +1448,7 @@ pub(super) fn stage_inject_passives(
     session: &mut SourceWriter,
     ctx: &StageCtx<'_>,
 ) -> Result<(), BuildError> {
-    let (build, data) = (ctx.build, ctx.data);
+    let (build, data) = (ctx.scope.build, ctx.scope.data);
     // 3. Passive tree: NodeId → node mod text (node-level attribution).
     let mut unsupported = Vec::new();
     let mut native_diagnostics = Vec::new();
@@ -1703,7 +1688,8 @@ mod tests {
             .set_item(EquipmentSlot::Ring1, ring)
             .set_item(EquipmentSlot::Belt, belt);
         let mut session = SourceWriter::new(CalculationSession::new(MinimalInput::default()));
-        inject_items(&mut session, &build, &data, false, false).unwrap();
+        let memo = super::super::SelectionMemo::new(&data);
+        inject_items(&mut session, memo.scoped_to(&build), false, false).unwrap();
         let session = session.finish_sources();
         let fire_mods: Vec<_> = session.mod_db().named("FireDamage").collect();
         assert_eq!(fire_mods.len(), 1);

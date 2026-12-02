@@ -1,7 +1,7 @@
 //! Survivability helper calculations (reservation / regen / capped chance / charges / leech / recoup).
 //!
-//! References: `agent-docs/active-defences.md`, `agent-docs/block.md`,
-//! `agent-docs/recovery-charges-buffs.md` (PoE2 0.5.0).
+//! References: `docs/mechanics/reference/active-defences.md`, `docs/mechanics/reference/block.md`,
+//! `docs/mechanics/reference/recovery-charges-buffs.md` (PoE2 0.5.0).
 //!
 //! - **Reservation**: auras / guards reserve `Σ flat + pool * (Σ % / 100)`, clamped to [0, pool].
 //! - **Regen**: `base_flat + pool * (Σ %regen / 100)`, then the recovery rate factor (inc/more, including RecoveryRateMod).
@@ -133,7 +133,7 @@ pub fn regen(pool: f64, base_flat: f64, percent: f64, inc: f64, more: f64) -> f6
 /// externally-passed `recovery_rate_mod`, corresponding to
 /// `output.LifeRecoveryRateMod` / `ManaRecoveryRateMod` / `EnergyShieldRecoveryRateMod`).
 ///
-/// Source: agent-docs/recovery-charges-buffs.md §2.1;
+/// Source: docs/mechanics/reference/recovery-charges-buffs.md §2.1;
 ///       PoB2 `src/Modules/CalcDefence.lua`'s regen section.
 pub fn regen_with_rate(
     pool: f64,
@@ -174,7 +174,7 @@ fn regen_rate_name(stat: &str) -> Cow<'static, str> {
 /// `XRecoveryRate` (the global recovery rate), matching PoB2
 /// `CalcDefence.lua`'s "merge `XRegen` + `XRecoveryRate`" behavior.
 ///
-/// Source: agent-docs/recovery-charges-buffs.md §2.1;
+/// Source: docs/mechanics/reference/recovery-charges-buffs.md §2.1;
 ///       PoB2 `src/Modules/CalcDefence.lua`'s regen section comments.
 pub fn calc_regen(db: &ModDb, cfg: &CalcConfig, pool: f64, stat: &str) -> f64 {
     // "No inherent Mana Regeneration" removes only the character's base
@@ -336,7 +336,7 @@ pub fn capped_chance(percent_sum: f64, cap: f64) -> f64 {
 /// Block chance (PoE2's hard cap of 90%, `data.misc.BlockChanceCap = 90`).
 ///
 /// **Bug#11 fix (block-chance-cap-wrong)**: PoE2's block cap is 90%, not PoE1's 75%.
-/// Source: agent-docs/block.md §Passive block, PoB2 DeepWiki `BlockChanceCap = 90`.
+/// Source: docs/mechanics/reference/block.md §Passive block, PoB2 DeepWiki `BlockChanceCap = 90`.
 ///
 ///  The cap now comes from the injected constants pack via the caller
 /// (`cfg.constants.game().block_chance_cap`, fallback == old const, value unchanged).
@@ -348,7 +348,7 @@ pub fn block_chance(percent_sum: f64, cap: f64) -> f64 {
 
 /// Default max charge stacks (Power / Frenzy / Endurance; PoB2 `Data/Misc.lua`).
 ///
-/// Source: agent-docs/recovery-charges-buffs.md §1.3;
+/// Source: docs/mechanics/reference/recovery-charges-buffs.md §1.3;
 ///       PoB2 `src/Data/Misc.lua`: `max_power_charges = max_frenzy_charges = max_endurance_charges = 3`.
 pub const DEFAULT_MAX_CHARGES: u32 = 3;
 
@@ -403,7 +403,7 @@ impl ChargeKind {
     /// The multiplier name (queried via `CalcConfig.multipliers`, mirroring
     /// `Modifier::effective_number`'s Multiplier tag).
     ///
-    /// Source: agent-docs/recovery-charges-buffs.md §1.1;
+    /// Source: docs/mechanics/reference/recovery-charges-buffs.md §1.1;
     ///       PoB2 `CalcSetup.lua`: `modDB.multipliers["PowerCharge" | "FrenzyCharge" | "EnduranceCharge"]`.
     pub fn multiplier_key(self) -> &'static str {
         match self {
@@ -455,7 +455,7 @@ pub struct ChargeState {
 
 /// Resolves a charge kind's max stacks from the ModDb (default 3 + `+N to Maximum X Charges` BASE mods).
 ///
-/// Source: agent-docs/recovery-charges-buffs.md §1.3;
+/// Source: docs/mechanics/reference/recovery-charges-buffs.md §1.3;
 ///       PoB2 `CalcSetup.lua`: max base = 3, boosted by `XChargesMax` BASE mods.
 pub fn charge_maximum(db: &ModDb, cfg: &CalcConfig, kind: ChargeKind) -> u32 {
     let extra = db.sum_by_name(ModType::Base, cfg, &[kind.max_mod_name_str()]);
@@ -466,7 +466,7 @@ pub fn charge_maximum(db: &ModDb, cfg: &CalcConfig, kind: ChargeKind) -> u32 {
 /// Resolves a charge kind's min stacks from the ModDb (default 0; `+N to
 /// Minimum X Charges` can set a constant floor).
 ///
-/// Source: agent-docs/recovery-charges-buffs.md §1.5;
+/// Source: docs/mechanics/reference/recovery-charges-buffs.md §1.5;
 ///       PoB2 `CalcSetup.lua`: the `MinimumXChargesIsMaximumXCharges` flag can raise the minimum to the maximum.
 pub fn charge_minimum(db: &ModDb, cfg: &CalcConfig, kind: ChargeKind, maximum: u32) -> u32 {
     // MinimumXChargesIsMaximumXCharges: min charges = max charges (always at full stacks).
@@ -495,7 +495,7 @@ pub fn charge_minimum(db: &ModDb, cfg: &CalcConfig, kind: ChargeKind, maximum: u
 /// - `cfg` -- the current calculation config (`cfg.multiplier("PowerCharge")` etc. hold the current stack count).
 /// - `kind` -- charge kind (Power / Frenzy / Endurance).
 ///
-/// Source: agent-docs/recovery-charges-buffs.md §1.1 & §1.5;
+/// Source: docs/mechanics/reference/recovery-charges-buffs.md §1.1 & §1.5;
 ///       PoB2 `src/Modules/CalcSetup.lua`'s charges section.
 pub fn resolve_charge_state(db: &ModDb, cfg: &CalcConfig, kind: ChargeKind) -> ChargeState {
     let maximum = charge_maximum(db, cfg, kind);
@@ -520,7 +520,7 @@ pub struct AllChargeStates {
 impl AllChargeStates {
     /// Total stacks across all three charge kinds (used by the `TotalCharges` multiplier).
     ///
-    /// Source: agent-docs/recovery-charges-buffs.md §Charge multipliers;
+    /// Source: docs/mechanics/reference/recovery-charges-buffs.md §Charge multipliers;
     ///       PoB2 `CalcSetup.lua`: `modDB.multipliers["TotalCharges"]`.
     pub fn total(&self) -> f64 {
         self.power.current + self.frenzy.current + self.endurance.current
@@ -674,7 +674,7 @@ pub fn charge_multipliers_panel_default(db: &ModDb, cfg: &CalcConfig) -> CalcCon
 /// `leech_rate_base` and `effective_max_damage_for_leech`); they are a project
 /// compatibility convention, and no single-instance share of the pool is capped
 /// separately. `Max<Resource>LeechRate` increases and more/less modifiers scale
-/// the ceiling. See agent-docs/recovery-charges-buffs.md §2.2.
+/// the ceiling. See docs/mechanics/reference/recovery-charges-buffs.md §2.2.
 pub const LEECH_MAX_LIFE_RATE_PCT: f64 = 20.0;
 pub const LEECH_MAX_MANA_RATE_PCT: f64 = 20.0;
 pub const LEECH_MAX_ES_RATE_PCT: f64 = 10.0;
@@ -961,7 +961,7 @@ pub(crate) fn leech_percent(
 /// types use `calc_leech_for_hit` so eligibility and the whole-hit ceiling
 /// retain the original damage ratios.
 ///
-/// Source: agent-docs/recovery-charges-buffs.md §2.2;
+/// Source: docs/mechanics/reference/recovery-charges-buffs.md §2.2;
 ///       PoB2 `src/Modules/CalcDefence.lua`'s leech section.
 pub fn calc_leech_from_db(
     db: &ModDb,
@@ -996,7 +996,7 @@ pub(crate) fn calc_leech_for_hit(
         | pobr_data::skill::SkillTypes::REMOTE_MINED
         | pobr_data::skill::SkillTypes::USED_BY_TOTEM
         | pobr_data::skill::SkillTypes::USED_BY_PROXY;
-    if cfg.skill_types.intersects(proxy_types) {
+    if cfg.skill_types_intersect(proxy_types) {
         return LeechResult::zero(pool, resource);
     }
     // Restrictions belong to the receiving resource after conversion.
@@ -1039,13 +1039,13 @@ impl LeechResult {
 
 /// Recoup's default return duration (seconds).
 ///
-/// Source: agent-docs/recovery-charges-buffs.md §2.3;
+/// Source: docs/mechanics/reference/recovery-charges-buffs.md §2.3;
 ///       PoB2 `CalcPerform.lua`: defaults to 8 seconds.
 pub const RECOUP_DURATION_DEFAULT: f64 = 8.0;
 
 /// The duration corresponding to Recoup's 4-second flag.
 ///
-/// Source: agent-docs/recovery-charges-buffs.md §2.3;
+/// Source: docs/mechanics/reference/recovery-charges-buffs.md §2.3;
 ///       PoB2 `CalcPerform.lua`: `4SecondRecoup` / `4SecondLifeRecoup` flags.
 pub const RECOUP_DURATION_4S: f64 = 4.0;
 
@@ -1107,7 +1107,7 @@ pub struct RecoupResult {
 /// - `duration` -- the return duration (8 seconds or 4 seconds).
 /// - `recovery_rate_mod` -- `XRecoveryRateMod` (fraction; 1.0 = no bonus).
 ///
-/// Source: agent-docs/recovery-charges-buffs.md §2.3;
+/// Source: docs/mechanics/reference/recovery-charges-buffs.md §2.3;
 ///       PoB2 `src/Modules/CalcDefence.lua`'s Recoup section.
 pub fn calc_recoup(
     damage_taken: f64,
@@ -1135,7 +1135,7 @@ pub fn calc_recoup(
 ///   resource-specific `4SecondXRecoup` flag; either being true → 4 seconds, otherwise 8 seconds.
 /// - `recovery_rate_mod`: computed from `XRecoveryRate` INC/MORE (shares the factor with regen).
 ///
-/// Source: agent-docs/recovery-charges-buffs.md §2.3;
+/// Source: docs/mechanics/reference/recovery-charges-buffs.md §2.3;
 ///       PoB2 `src/Modules/CalcDefence.lua`'s Recoup section;
 ///       PoB2 `src/Modules/CalcPerform.lua`'s `4SecondRecoup` flag handling.
 pub(crate) struct RecoupTerms {

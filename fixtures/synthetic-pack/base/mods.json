@@ -1,0 +1,24 @@
+[
+  {
+    "id": "MoonLife",
+    "name": "Moonlit",
+    "domain": 1,
+    "generation_type": 1,
+    "level": 1,
+    "stats": [
+      {
+        "stat_id": "synthetic_life",
+        "min": 20,
+        "max": 30
+      }
+    ],
+    "tags": [],
+    "group": "SyntheticLife",
+    "spawn_weights": [
+      {
+        "tag": "ring",
+        "weight": 100
+      }
+    ]
+  }
+]

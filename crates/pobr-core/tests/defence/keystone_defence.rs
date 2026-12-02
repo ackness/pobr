@@ -123,7 +123,7 @@ fn keystones_from_injected_flags() {
 /// EHP draws from the ES pool, chaos max hit = infinity.
 ///
 /// vendor basis: CalcDefence.lua:85 (flag read) /:120-123 (Life=1); CI grants chaos
-/// immunity (agent-docs/active-defences.md §5 keystone table; EhpOptions::chaos_inoculation
+/// immunity (docs/mechanics/reference/active-defences.md §5 keystone table; EhpOptions::chaos_inoculation
 /// semantics). Before this fix (pre C-2) the flag was hardcoded false in perform:
 /// chaos_max_hit came out finite (a chaos pool of 1 + 500x0.5 = 251), and the EHP pool
 /// still used the Life reading.

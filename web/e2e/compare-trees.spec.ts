@@ -1,15 +1,15 @@
 import { waitForPageTransition } from './navigation';
 import { expect, test, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
+import { dataFile } from './gameData';
 import type { PassiveNode } from '../src/api/types';
 import { comparisonWorkspace } from './fixtures/compare-workspace';
 import { workspaceEnvelope, type BuildWorkspace } from '../src/lib/buildWorkspace';
 import { busy, pageLink } from './shell';
 import { choose, compareStageA, compareStageB, compareTab } from './treePage';
 
-const version = readFileSync(new URL('../../data/CURRENT', import.meta.url), 'utf8').trim();
-const nodes: PassiveNode[] = JSON.parse(readFileSync(new URL(`../../data/${version}/base/passive_tree.json`, import.meta.url), 'utf8'));
-const oldNodes: PassiveNode[] = JSON.parse(readFileSync(new URL(`../../data/${version}/base/passive_trees/0_4.json`, import.meta.url), 'utf8'));
+const nodes: PassiveNode[] = JSON.parse(readFileSync(dataFile('base/passive_tree.json'), 'utf8'));
+const oldNodes: PassiveNode[] = JSON.parse(readFileSync(dataFile('base/passive_trees/0_4.json'), 'utf8'));
 const root = nodes.find(node => node.name === 'RANGER')!;
 const distance = (a: PassiveNode, b: PassiveNode) => Math.hypot(a.x! - b.x!, a.y! - b.y!);
 const sockets = nodes.filter(node => node.kind === 'jewel_socket' && !node.ascendancy_id && node.x !== undefined)

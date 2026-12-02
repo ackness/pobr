@@ -71,6 +71,7 @@ pub use pobr_core::skill_env::ResolvedCost;
 /// - `class_attributes`: `class name -> base attributes` (for deriving CharacterBase).
 #[derive(Debug, Clone)]
 pub struct BuildData {
+    pub skill_type_table: pobr_data::skill::SkillTypeTable,
     /// Nonfatal package limitations, retained for callers to surface.
     pub degraded: Vec<String>,
     /// Snapshot version for binding optional native packets; absent in text-only data.
@@ -537,8 +538,8 @@ impl BuildData {
         data.tree_version()?;
         // Pin report provenance alongside the immutable data used by this build.
         data.identity()?;
-        // Skill type names before anything that parses rules or skill data.
-        let degraded = data.skill_type_diagnostics()?;
+        let skill_type_table = data.skill_type_table()?.clone();
+        let degraded = skill_type_table.diagnostics().to_vec();
         // A domain's file is released as soon as it is parsed (a data pack staged in memory to
         // release them; any other keeps its files): its bytes are not resident beside what
         // was parsed from them. Only files nothing reads after this load are released here.
@@ -595,15 +596,10 @@ impl BuildData {
             })
             .collect();
 
-        // Resolve each effect's type names now, with the pack's table installed
-        // above, so no calculation looks a skill type up by name.
         let granted_effects = data
             .granted_effects()?
             .into_iter()
-            .map(|effect| {
-                effect.skill_type_bits();
-                (effect.id.clone(), effect)
-            })
+            .map(|effect| (effect.id.clone(), effect))
             .collect();
         data.release_domain("granted_effects.json");
 
@@ -718,9 +714,9 @@ impl BuildData {
         // statmap data catalog (the data source for the default Data channel). `None`
         // when the overlay file is missing (old data pack) — the data channel misses
         // entirely; every other load/parse error still propagates as normal.
-        let stat_map_catalog = data
-            .skill_stat_map()?
-            .map(|def| Arc::new(StatMapCatalog::new(def)));
+        let stat_map_catalog = data.skill_stat_map()?.map(|def| {
+            Arc::new(StatMapCatalog::new(def).with_skill_type_table(skill_type_table.clone()))
+        });
 
         // Built-in buff definitions: missing file = empty table (no built-in buff
         // expansion, backward compatible); every other load/parse error still propagates as normal.
@@ -816,10 +812,11 @@ impl BuildData {
         // are collected wholesale as Unsupported); compile failure still propagates as normal.
         let parser_rules = match data.mod_parser_rules()? {
             Some(doc) => Some(Arc::new(
-                pobr_core::mod_parser::CompiledParserRules::compile_with_weapon_types(
+                pobr_core::mod_parser::CompiledParserRules::compile_for_tables(
                     &doc,
                     &special_entries,
                     &constants.weapon_types,
+                    skill_type_table.clone(),
                 )
                 .map_err(|e| LoadError::Overlay {
                     path: "overlay/mod_parser_rules.json".into(),
@@ -830,6 +827,7 @@ impl BuildData {
         };
 
         Ok(Self {
+            skill_type_table,
             degraded,
             native_data_version: data.identity()?.data_version.clone(),
             passive_nodes,
@@ -872,6 +870,7 @@ impl BuildData {
     /// tests or the text-only path fallback.
     pub fn empty() -> Self {
         Self {
+            skill_type_table: Default::default(),
             degraded: Vec::new(),
             native_data_version: None,
             passive_nodes: HashMap::new(),
@@ -912,12 +911,6 @@ impl BuildData {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pobr_gamedata::repo_data_root;
-
-    /// The version directory under the repo's built-in data directory (shared with the orchestrator tests).
-    pub(crate) fn repo_version_dir() -> std::path::PathBuf {
-        repo_data_root().join(pobr_gamedata::data_version())
-    }
 
     fn effect(id: &str, is_support: bool) -> pobr_data::catalog::GrantedEffectDef {
         pobr_data::catalog::GrantedEffectDef {
@@ -940,7 +933,6 @@ mod tests {
             minion_has_item_set: false,
             ignore_minion_types: false,
             skill_types: vec![],
-            skill_type_set: Default::default(),
         }
     }
 
@@ -972,31 +964,11 @@ mod tests {
     }
 
     #[test]
-    fn loads_repo_data_domains() {
-        let data = GameData::new(repo_version_dir());
-        let bd = BuildData::load(&data).expect("load repo data");
-        assert!(bd.degraded.is_empty(), "{:?}", bd.degraded);
-        assert!(!bd.passive_nodes.is_empty(), "passive nodes loaded");
-        assert!(!bd.skill_gems.is_empty(), "skill gems loaded");
-        assert!(!bd.class_attributes.is_empty(), "class attrs loaded");
-    }
+    fn build_data_compiles_skill_types_per_package() {
+        use pobr_core::{CalcConfig, ModTag, mod_parser::parse_mod_engine};
+        use pobr_data::skill::SkillTypes;
 
-    #[test]
-    fn missing_companion_remains_a_build_load_diagnostic() {
-        const CASE: &str = "POBR_BUILD_MISSING_COMPANION";
-        if std::env::var_os(CASE).is_none() {
-            let status = std::process::Command::new(std::env::current_exe().unwrap())
-                .args([
-                    "--exact",
-                    "build_data::tests::missing_companion_remains_a_build_load_diagnostic",
-                ])
-                .env(CASE, "1")
-                .status()
-                .unwrap();
-            assert!(status.success());
-            return;
-        }
-        let root = repo_version_dir();
+        let root = pobr_core::mod_parser::synthetic_pack_dir();
         let source = GameData::new(&root);
         let mut manifest = source.manifest().unwrap();
         let mut files: BTreeMap<String, Vec<u8>> = manifest
@@ -1005,7 +977,19 @@ mod tests {
             .filter(|name| !name.starts_with("i18n/"))
             .map(|name| (name.clone(), std::fs::read(root.join(name)).unwrap()))
             .collect();
+        let rules_path = "overlay/mod_parser_rules.json";
+        let mut doc: serde_json::Value = serde_json::from_slice(&files[rules_path]).unwrap();
+        doc["tag_phrases"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({
+                "pattern": "for echo skills",
+                "tags": [{"type": "SkillType", "skill_type": "SyntheticEcho"}]
+            }));
+        files.insert(rules_path.into(), serde_json::to_vec(&doc).unwrap());
+
         let mut rows = source.active_skill_types().unwrap();
+        let mut complete_files = files.clone();
         rows.retain(|row| row.id != "Companion");
         for (i, row) in rows.iter_mut().enumerate() {
             row.index = i as u32 + 1;
@@ -1021,25 +1005,34 @@ mod tests {
             "manifest.json".into(),
             serde_json::to_vec(&manifest).unwrap(),
         );
-        let loaded = BuildData::load(&GameData::from_memory(files)).unwrap();
+        complete_files.insert("manifest.json".into(), files["manifest.json"].clone());
+        let complete = BuildData::load(&GameData::from_memory(complete_files)).unwrap();
+        let degraded = BuildData::load(&GameData::from_memory(files)).unwrap();
+        assert!(complete.degraded.is_empty());
         assert_eq!(
-            loaded.degraded,
+            degraded.degraded,
             ["active_skill_types: missing engine type \"Companion\"; it matches no installed type"]
         );
-        assert!(
-            !pobr_data::skill::SkillTypes::COMPANION
-                .intersects(pobr_data::skill::SkillTypes::COMPANION)
-        );
-    }
+        let companion = |data: &BuildData| {
+            CalcConfig::new()
+                .with_skill_type_table(data.skill_type_table.clone())
+                .with_skill_types(SkillTypes::COMPANION)
+                .skill_types_intersect(SkillTypes::COMPANION)
+        };
+        assert!(companion(&complete));
+        assert!(!companion(&degraded));
 
-    #[test]
-    fn resolves_known_class_attributes() {
-        let data = GameData::new(repo_version_dir());
-        let bd = BuildData::load(&data).expect("load");
-        let ranger = bd.class_attributes("Ranger").expect("Ranger present");
-        // Ranger starting attributes: 7 str / 15 dex / 7 int (passive_tree_meta).
-        assert_eq!(ranger.dexterity, 15);
-        assert!(bd.class_attributes("NoSuchClass").is_none());
+        let echo_rule = |data: &BuildData| {
+            let rules = data.parser_rules.as_deref().unwrap();
+            let outcome = parse_mod_engine("10% increased Damage for Echo Skills", rules);
+            assert!(outcome.is_complete(), "{outcome:?}");
+            let echo = data.skill_type_table.from_name("SyntheticEcho").unwrap();
+            assert_eq!(outcome.mods[0].tags, [ModTag::SkillTypes(echo.clone())]);
+            echo
+        };
+        let complete_echo = echo_rule(&complete);
+        assert_ne!(complete_echo, echo_rule(&degraded));
+        assert_eq!(complete_echo, echo_rule(&complete));
     }
 
     /// T5.5 (final contract C1): statSet form selection — `set_index` selects a set by
@@ -1209,42 +1202,47 @@ mod tests {
         assert!(bd.unselected_set_stats("NoSuch", 1, 20, None).is_empty());
     }
 
-    /// Gem → effect links get merged into SkillGemDef via overlay/gem_effects.json,
-    /// and the meta-expansion index (gem_effects) is built keyed by primary effect id.
     #[test]
-    fn gem_effect_links_loaded_from_overlay() {
-        let data = GameData::new(repo_version_dir());
-        let bd = BuildData::load(&data).expect("load");
-        let ice = bd
-            .skill_gems
-            .get("Metadata/Items/Gems/SkillGemIceNova")
-            .expect("IceNova gem present");
-        assert_eq!(ice.granted_effect_id.as_deref(), Some("IceNovaPlayer"));
-        // The meta-expansion index is queryable by primary effect id (GemSkillRef.skill_id = the primary effect id).
-        assert!(bd.gem_effects.contains_key("IceNovaPlayer"));
-        // Additional granted-effect foreign key (18-G5): the Blasphemy gem's primary
-        // effect BlasphemyPlayer carries SupportBlasphemyPlayer alongside it (vendor
-        // Gems.lua's additionalGrantedEffectId1).
-        let blasphemy = bd.gem_effects.get("BlasphemyPlayer").expect("Blasphemy");
+    fn synthetic_pack_links_skills_equipment_and_tree() {
+        let data = crate::synthetic_build_data();
+        assert!(data.degraded.is_empty(), "{:?}", data.degraded);
+        assert_eq!(data.passive_nodes.len(), 20);
+        assert_eq!(data.passive_nodes[&3].connections, [2, 4]);
         assert_eq!(
-            blasphemy.additional_granted_effect_ids,
-            ["SupportBlasphemyPlayer"]
+            data.base_items
+                .values()
+                .filter(|base| base.mod_domain == 1)
+                .count(),
+            5
         );
+        assert_eq!(data.weapon_base("Pebble Maul").unwrap().physical_max, 19);
+        assert_eq!(data.armour_base("Moonglass Cap").unwrap().armour, 37);
+        assert_eq!(data.armour_base("Stardust Coat").unwrap().evasion, 42);
+        assert_eq!(
+            data.gem_effects["MoonBolt"].gem_id,
+            "Synthetic/Gems/MoonBolt"
+        );
+        for (skill, expected) in [("MoonBolt", true), ("PebbleStrike", false)] {
+            let group = crate::SocketGroup::new()
+                .with_gem_skill(skill, 1)
+                .with_gem_skill("EchoLesson", 1);
+            let result = crate::support::judge_group_supports(&group, &data, skill, true);
+            assert_eq!(
+                result
+                    .compatible
+                    .iter()
+                    .any(|support| support.effect_id == "EchoLesson"),
+                expected
+            );
+        }
     }
 
     #[test]
     fn classifies_support_gem() {
-        let data = GameData::new(repo_version_dir());
-        let bd = BuildData::load(&data).expect("load");
+        let bd = crate::synthetic_build_data();
         // Pick any known support gem and any active gem to assert classification.
-        let any_support = bd.skill_gems.values().find(|g| g.is_support);
-        let any_active = bd.skill_gems.values().find(|g| !g.is_support);
-        if let Some(g) = any_support {
-            assert_eq!(bd.is_support_gem(&g.id), Some(true));
-        }
-        if let Some(g) = any_active {
-            assert_eq!(bd.is_support_gem(&g.id), Some(false));
-        }
+        assert_eq!(bd.is_support_gem("Synthetic/Gems/EchoLesson"), Some(true));
+        assert_eq!(bd.is_support_gem("Synthetic/Gems/MoonBolt"), Some(false));
         assert_eq!(bd.is_support_gem("Metadata/Items/Gem/DoesNotExist"), None);
     }
 }

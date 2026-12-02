@@ -2,7 +2,7 @@
 
 [English](README.md) | **简体中文**
 
-[![PoBR：轻量、快速的流放之路 2 在线 BD 规划工具。浏览器即开即用，比较装备与辅助宝石，规划天赋升级。基于 Rust 与 WebAssembly，开源免费。](.assets/pobr-preview-zh-CN.jpg)](https://pobr.win)
+[![PoBR：轻量、快速的流放之路 2 在线 BD 规划工具。浏览器即开即用，比较装备与辅助宝石，规划天赋升级。基于 Rust 与 WebAssembly，开源免费。](docs/assets/pobr-preview-zh-CN.jpg)](https://pobr.win)
 
 **换装备、搭辅助宝石、点天赋之前，先看看你的 BD 会提升多少。**
 
@@ -21,13 +21,13 @@ PoBR（Path of Building in Rust）是一款开源的 **流放之路 2（Path of 
 
 | 装备总览与实时角色属性 | 完整物品换装比较 |
 | --- | --- |
-| [![装备布局与实时伤害、防御、抗性数据](docs/screenshots/equipment.png)](docs/screenshots/equipment.png) | [![示例戒指与两个已装备戒指的换装比较](docs/screenshots/item-comparison.png)](docs/screenshots/item-comparison.png) |
+| [![装备布局与实时伤害、防御、抗性数据](docs/assets/equipment.png)](docs/assets/equipment.png) | [![示例戒指与两个已装备戒指的换装比较](docs/assets/item-comparison.png)](docs/assets/item-comparison.png) |
 | **查看技能组与辅助宝石** | **查看天赋树与已分配节点** |
-| [![当前技能组与辅助宝石操作](docs/screenshots/support-upgrades.png)](docs/screenshots/support-upgrades.png) | [![当前天赋树与已分配节点](docs/screenshots/passive-tree.png)](docs/screenshots/passive-tree.png) |
+| [![当前技能组与辅助宝石操作](docs/assets/support-upgrades.png)](docs/assets/support-upgrades.png) | [![当前天赋树与已分配节点](docs/assets/passive-tree.png)](docs/assets/passive-tree.png) |
 
 截图于 2026 年 10 月 30 日通过 ego-lite 从线上 v0.0.43 拍摄，使用公开回归样本，
 界面语言为简体中文。它们展示功能，不是 BD 推荐。
-[截图来源和更多页面](docs/screenshots/README.md)。
+[截图来源和更多页面](docs/assets/screenshots.md)。
 
 ## 你可以用它做什么
 
@@ -125,7 +125,7 @@ Rust 使用 **edition 2024**；应用与工具继承 workspace 发布版本，�
 | 核对机制 | [机制约定](docs/mechanics/README.md)、[有意保留的差异](docs/pob2-differences.md) |
 
 工作区包含七个 Rust 库、两个应用和一个 Rust 工具，React / TypeScript 界面在 `web/`。
-维护者指南说明了架构与数据流。`agent-docs/` 中的历史研究资料需要结合当前游戏数据和测试使用，
+维护者指南说明了架构与数据流。`docs/mechanics/reference/` 中的历史研究资料需要结合当前游戏数据和测试使用，
 不能当作当前实现的说明。
 
 ## 参考与致谢

@@ -3,7 +3,6 @@
 use pobr_core::CalcConfig;
 use pobr_data::item::EquipmentSlot;
 use pobr_data::modifier::ModFlags;
-use pobr_data::skill::SkillTypes;
 
 use crate::build::Build;
 use crate::build_data::BuildData;
@@ -174,19 +173,6 @@ pub(crate) fn weapon_type_conditions(build: &Build, data: &BuildData) -> Vec<Str
 /// affected semantics this also incorrectly under-scaled crit (`:3700`'s crit
 /// double-hit-check only multiplies `AccuracyHitChance`).
 ///
-/// (Data-driven A1) Sets bits **fully**: every type name a skill carries is mapped
-/// through the single source `SkillTypes::from_pob2_name` (a generated table covering
-/// all 290 enum values from vendor's Global.lua), isomorphic to vendor's
-/// `activeSkill.skillTypes` (all types set true) — the tag side
-/// (`ModTag::SkillTypes` in template.rs / special_mod.rs) went fully data-driven in the
-/// same commit; both sides must be opened together — narrowing just one side would
-/// break existing mods that currently pass by "dropping the tag makes it apply
-/// globally". An unknown name (the data is a subset of the enum; a miss means corrupt
-/// data) panics in debug builds, ignored in release.
-pub(crate) fn skill_type_bits(skill_types: &[String]) -> SkillTypes {
-    pobr_core::skill_env::skill_type_bits(skill_types)
-}
-
 /// Skill type name (`ActiveSkillType.Id`) → cfg damage flags. Used by damage
 /// aggregation to pull `<Projectile|Area|Spell|Melee>Damage` boosts by skill category.
 pub(crate) fn skill_type_flags(skill_types: &[String]) -> ModFlags {
@@ -459,11 +445,11 @@ mod weapon_condition_tests {
     fn new_weapon_row_preserves_flags_and_applies_wielding_condition() {
         use super::super::{DataOrchestratorOptions, calculate_with_data_session};
         use pobr_data::catalog::WeaponTypeDef;
-        use pobr_gamedata::GameData;
         use std::sync::Arc;
 
-        let game = GameData::new(pobr_gamedata::current_data_dir());
-        let mut data = BuildData::load(&game).unwrap();
+        let game = crate::synthetic_game();
+        let mut data = crate::synthetic_build_data();
+        assert!(data.constants.weapon_types.get("Rapier").is_none());
         let rapier: WeaponTypeDef =
             serde_json::from_str(r#"{"id":"Rapier","flag":"Rapier","one_hand":true,"melee":true}"#)
                 .unwrap();
@@ -492,10 +478,11 @@ mod weapon_condition_tests {
 
         let doc = game.mod_parser_rules().unwrap().unwrap();
         data.parser_rules = Some(Arc::new(
-            pobr_core::mod_parser::CompiledParserRules::compile_with_weapon_types(
+            pobr_core::mod_parser::CompiledParserRules::compile_for_tables(
                 &doc,
                 &[],
                 &data.constants.weapon_types,
+                data.skill_type_table.clone(),
             )
             .unwrap(),
         ));

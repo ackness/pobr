@@ -33,7 +33,7 @@
 
 ## 构建环境
 
-- 本地与 agent 统一经 mise 安装和执行环境；首次 `mise trust && mise bootstrap --only packages,tools,task`，日常用 `mise run` / `mise exec --`。CI 可用最新稳定的原生安装 Action，读取同一份工具版本。开发命令是根 `mise.toml` 里的 mise task（`mise tasks` 查看），由 `devs/scripts/driver.sh` 实现。游戏 CLI（`apps/pobr-cli`，二进制 `pobr`）和 WASM 包只含游戏计算能力；新的开发命令加成 mise task，不加进 CLI 或 WASM 接口。
+- 本地与 agent 统一经 mise 安装和执行环境；首次 `mise trust && mise bootstrap --only packages,tools,task`，日常用 `mise run` / `mise exec --`。CI 可用最新稳定的原生安装 Action，读取同一份工具版本。开发命令是根 `mise.toml` 里的 mise task（`mise tasks` 查看），由统一 Python 包 `devtools/` 与 `devs/scripts/driver.sh` 实现。游戏 CLI（`apps/pobr-cli`，二进制 `pobr`）和 WASM 包只含游戏计算能力；新的开发命令加成 mise task，不加进 CLI 或 WASM 接口。
 - 每个 worktree 用**自己的 `./target`**。同一 worktree 的会话共用它，Cargo 命令一次一条、前台执行；不同 worktree **禁止**共享可写的 `CARGO_TARGET_DIR`（症状是长时间无输出；stderr 的 `Blocking waiting for file lock` 不要用 `| tail` 吞掉）。看到构建锁先检查已有进程，不叠加 Cargo 命令。
 - 新 worktree 与沙箱里反复出现的环境报错（缺数据或 Web fixtures、mise 信任目录只读、mise 固定的 Node 遮住全局 CLI、`check:pr` 先停在 Rust fmt）及处理见 [AGENTS.md 的 Common pitfalls](../AGENTS.md#common-pitfalls)，新的同类问题也记在那里。
 - 新 worktree 需要本地编译时，用 `mise run warm <已编译的 checkout>` 复制缓存：优先写时复制，否则做保留时间戳的整份复制（细则见[本地复用](development-workflow.md#本地复用)）。分析工具设 `POBR_BIN` / `POBR_CACHE_DIR` 复用那份 CLI、台账与 PoB2 结果（见[改动配方](recipes.md#working-in-a-new-worktree)）。
@@ -124,8 +124,8 @@ mise run audit:display [--release <tag>] <构筑集>  # 不开浏览器看网页
 | `crates/pobr-gamedata` | 运行时数据加载器；计算所需游戏数据的文件 I/O 集中在此：`GameData::new(version_dir)` 按域懒加载，WASM 用 `GameData::from_memory` |
 | `crates/pobr-i18n` | 与语言无关的游戏文本引擎：`LocalePack` 读入一种语言的翻译库语言包（调用方传入内容，不做 I/O），回退链由语言包 `_meta.json` 的 `fallback` 声明；`lines::LineParser`（目标语言词条行 → 英文规范行）与 `LineRenderer`（英文 → 目标语言显示）按语言包模板匹配，是否为目标语言也由模板与名词判断；只依赖 `pobr-data` |
 | `crates/pobr-tree` | 天赋树拓扑、已分配节点的词条收集、范围珠宝、加点编辑（`allocation::AllocationTree::edit`） |
-| `crates/pobr-build` | Build 状态、PoB 构筑码编解码、导入识别、`calc_orchestrator/` 编排（`calculate_with_data` / `calculate_skill_metrics`）、诊断与逐行台账、构筑对比；parity 测试的主战场 |
-| `crates/pobr-item` | 保留物品原文的编辑模型与序列化（`ItemDraft`，支持 BuildRaw 往返）；计算视图由 `pobr-core::item_text` + `ingest_item` 承担 |
+| `crates/pobr-build` | Build 状态、PoB 构筑码编解码与 XML 读写（`xml_build` / `xml_write`）、游戏 Planner `.build` 导入导出（`planner_file`）、导入识别、计算编排、诊断和构筑对比；`locale` 为 CLI 严格加载语言链，为 WASM 按快照惰性加载并缓存，两端复用语言表读取和回退规则 |
+| `crates/pobr-item` | `ParsedItem` 共享物品原文分段；编辑视图（`ItemDraft`）保留注解与未选变体，计算视图解析已选词条与局部属性。`pobr-core` 负责词条规则映射、来源归因和计算 |
 | `apps/pobr-cli` | CLI `pobr`：`calculate` / `calculate-build` / `parse-mod` / `explain-mod` / `parse-item` / `decode-code` / `encode-code`，全局 `--lang <code>` 按数据包语言包读入与显示词条行；命令逻辑在 lib |
 | `apps/pobr-wasm` | `build_api/` 的 JSON 契约；默认 features 可在宿主测试，`wasm` 启用绑定，`diagnostics` 启用计时与 fixture 生成目标 |
 | `tools/precompile-mods` | 词条规则离线预编译、语料覆盖与审计（`generated/parsed_mods.json`、`modifier-audit.json`；`--check` 校验运行时合并后的规则集） |
@@ -133,7 +133,7 @@ mise run audit:display [--release <tag>] <构筑集>  # 不开浏览器看网页
 
 依赖方向：`pobr-data` 在最底层；`pobr-build` 组合计算、物品、树与数据加载；应用层使用它们。生产计算核心不读文件；测试辅助（`pobr-core` 的 `test-rules`、`pobr-gamedata` 的 `test-pins`、`pobr-data` 的 `test-fixtures`）在 feature 后面，只由 dev-dependencies 启用。
 
-其他目录：`web/`（React / TypeScript / Vite；`src/api/` 定义 JSON 边界并默认在 module Worker 中运行 WASM，`public/` 是静态资源、同步数据与 Pages Worker，另有 `e2e/` 与 `worker-tests/`）、`data/`（Git 只跟踪 `CURRENT` 与两份自有规则；版本目录和七份外部 shared 输入按 `pipeline/data.lock.json` 临时准备）、`pipeline/`（固定输入声明、导入、组包、候选与诊断）、`examples/`（回归与参考语料）、`devs/`（开发脚本、CI 基线与 fixtures；差异登记在 `scripts/known-differences.json`）、`agent-docs/`（被代码引用的早期机制研究）。当前行为契约集中在 `docs/`。
+其他目录：`web/`（React / TypeScript / Vite；`src/api/` 定义 JSON 边界并默认在 module Worker 中运行 WASM，`public/` 是静态资源、同步数据与 Pages Worker，另有 `e2e/` 与 `worker-tests/`）、`data/`（Git 只跟踪 `CURRENT` 与两份自有规则；版本目录和七份外部 shared 输入按 `pipeline/data.lock.json` 临时准备）、`pipeline/`（固定输入声明、导入、组包、候选与诊断）、`examples/`（回归与参考语料）、`devs/`（开发脚本、CI 基线与 fixtures；差异登记在 `scripts/known-differences.json`）、`docs/mechanics/reference/`（被代码引用的早期机制研究）。当前行为契约集中在 `docs/`。
 
 **数据管线**：游戏与语言数据只来自 RePoE 与翻译库的不可变 Release，按唯一数据锁 `pipeline/data.lock.json` 临时导入（`mise run data:prepare`，来源缺失或 pin 不符即失败），组成 schema 3 运行包与精简发行包，经 `pobr-gamedata` 进入计算；计算所需的游戏文件访问集中在 `pobr-gamedata`。完整数据不进 PoBR Git，`mise run data:check` 离线确认 `data/` 只跟踪自有文件。缺数据或缺翻译在 owner 仓库修复并发布，不在 PoBR 内补；PoB2 vendor 只作测试参考，PoBR 不从 vendor Lua 或本地原表再生数据。设计见[数据架构](data-architecture.md)，现状见[数据现状](data-status.md)，命令见[数据管线](../pipeline/README.md)，换数据与发版步骤见 [RELEASING.md](../RELEASING.md)。
 
@@ -154,7 +154,7 @@ mise run audit:display [--release <tag>] <构筑集>  # 不开浏览器看网页
 | 目录 | 职责 |
 |------|------|
 | `model/` | Modifier / ModTag 与求值上下文 `CalcConfig` |
-| `parse/` | 文本 → Modifier：`mod_parser/`、`mod_cache.rs`、`apply_range.rs` |
+| `parse/` | 文本 → Modifier：`mod_parser/`、`mod_cache.rs` |
 | `rules/` | 规则数据 → Modifier：stat map、特殊词条、配置、buff 解释、`skill_stats.rs`、handler 契约 |
 | `ingest/` | 来源接入（item / passive / skill / character / campaign），保留 `SourceId` 归因 |
 | `skill_env/` | 技能环境：技能与 stat set、辅助判定、buff spec、召唤生物、触发、武器贡献 |
@@ -173,7 +173,7 @@ mise run audit:display [--release <tag>] <构筑集>  # 不开浏览器看网页
 - `CalculationContext` 显式传递 stat-map catalog、观察模式和触发子计算状态，不靠线程局部变量传递这些上下文；需要映射诊断时用 `calculate_with_data_report`。
 - 光环与 buff 只经 `calc/buff_pass.rs`；运行时受 `mode_buffs` 控制，curse / debuff 另受 `mode_effective` 控制。不要重新引入已删除的 `buff-pass-aura` feature 或编排层直接注入光环的通道。
 - 对 `Env` 的可变写入集中在 `perform`；并行只在只读快照上展开。
-- 逐技能总览与 Full DPS 只能在 `selection_memo.rs` 的 `SelectionScope` 里复用重复计算结果：函数在注释里列出它读取的字段，debug 构建会比对每次命中与重算的结果；一次普通计算与它的触发来源子计算共用同一个作用域（子计算的克隆经 `adopt` 并入，算完即撤销）。
+- 逐技能总览、Full DPS 与触发来源子计算只在同一构筑的技能选择之间复用结果；由编排显式传递 `SelectionScope`，不同装备或武器组不能共用 memo。
 - `DataCalcCache` 由调用方持有并显式启用。构造缓存键时逐字段解构输入，不用 `..`，
   避免新增输入被遗漏；增加字段时仍须保持这一点。
 
@@ -272,10 +272,10 @@ PoBR 主要计算静态构筑及选定条件下的结果，不追求还原游戏
 
 1. 游戏数据：`data/<版本>/base/` 的 stat、技能数据与常量，词条文本，官方 patch notes（`mise run lookup` 直接查）；
 2. PoE2 Wiki / PoE2DB；
-3. `agent-docs/`（PoE2 0.5.0 机制中文资料，版本可能落后于当前游戏版本）；
+3. `docs/mechanics/reference/`（PoE2 0.5.0 机制中文资料，版本可能落后于当前游戏版本）；
 4. vendored PoB2 Lua，用于交叉核对；结论不同时按第 1 项判断。
 
-`agent-docs/` 是开发输入资料，不是权威；与一手数据冲突时以可验证来源为准，并直接修正文档（保留来源说明）。PoB 公式多基于 PoE1，与 PoE2 有差异（例如护甲系数 `*5` vs `*10`），文档中已标注。
+`docs/mechanics/reference/` 是开发输入资料，不是权威；与一手数据冲突时以可验证来源为准，并直接修正文档（保留来源说明）。PoB 公式多基于 PoE1，与 PoE2 有差异（例如护甲系数 `*5` vs `*10`），文档中已标注。
 
 ## 关键约定
 

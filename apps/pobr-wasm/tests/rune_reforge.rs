@@ -425,3 +425,38 @@ fn swapping_defence_runes_recalculates_from_the_known_base_once() {
     let again = reforge(&out, &["Storm Rune"], 1);
     assert_eq!(calculate(&again), calculate(&out));
 }
+
+/// The 131072-byte input bound applies to the ORIGINAL clipboard bytes,
+/// before locale translation: an input within the bound whose English
+/// translation expands past it is still accepted, and an input already over
+/// the bound is rejected even if translation would shrink it.
+#[test]
+fn item_size_bound_applies_before_localization() {
+    ensure_data();
+    // Each zh-CN mod line is 11 bytes; its English form "+10 to Strength"
+    // is 16. The original fits the bound; the translated text does not.
+    let expanding = format!(
+        "Rarity: RARE\n恐皮护甲\nDeath Mail\nItem Level: 82\n{}",
+        "+10 力量\n".repeat(11_910)
+    );
+    assert!(expanding.len() <= 131_072);
+    let info: Value =
+        serde_json::from_str(&pobr_wasm::item_augment_info_json(&expanding).unwrap()).unwrap();
+    assert_eq!(info["editable"], true);
+    // Over the bound: rejected before any parsing or translation.
+    let over = format!("{expanding}+1 to X\n+1 to X\n");
+    assert!(over.len() > 131_072);
+    let error: Value =
+        serde_json::from_str(&pobr_wasm::item_augment_info_json(&over).unwrap_err()).unwrap();
+    assert_eq!(error["code"], "bad_request");
+    assert_eq!(error["message"], "item_too_large");
+    // The catalog silently drops the oversized item's context instead of erroring.
+    let catalog: Vec<Value> =
+        serde_json::from_str(&pobr_wasm::rune_catalog_json(&over).unwrap()).unwrap();
+    assert!(!catalog.is_empty());
+    assert!(
+        catalog
+            .iter()
+            .all(|entry| entry["lines"].as_array().unwrap().is_empty())
+    );
+}

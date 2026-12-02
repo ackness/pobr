@@ -308,6 +308,10 @@ impl BuildData {
 }
 
 impl pobr_core::skill_env::EffectLookup for BuildData {
+    fn skill_type_table(&self) -> &pobr_data::skill::SkillTypeTable {
+        &self.skill_type_table
+    }
+
     fn effect_display_order(&self, primary_id: &str) -> &[usize] {
         self.gem_effects
             .get(primary_id)

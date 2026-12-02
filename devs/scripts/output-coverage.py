@@ -7,7 +7,6 @@ No holdout build may be used. Standard library only.
 """
 
 import argparse
-import importlib.util
 import json
 import math
 import os
@@ -17,9 +16,8 @@ import subprocess
 import sys
 
 REPO = Path(__file__).resolve().parents[2]
-_SPEC = importlib.util.spec_from_file_location("compare_build", REPO / "devs/scripts/compare-build.py")
-compare = importlib.util.module_from_spec(_SPEC)
-_SPEC.loader.exec_module(compare)
+sys.path.insert(0, str(REPO))
+from devtools import compare_build as compare
 
 DEFAULT_SETS = (
     "examples/wasm-benchmark/builds",

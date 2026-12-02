@@ -2,7 +2,7 @@
 //! chain, strongest-of exposure, CannotBeEvaded, enemy block chance, and traceable
 //! enemy contributions.
 //!
-//! Sources: agent-docs/accuracy-and-enemy.md §二,§五,§六,§七; agent-docs/debuffs.md §曝光.
+//! Sources: docs/mechanics/reference/accuracy-and-enemy.md §二,§五,§六,§七; docs/mechanics/reference/debuffs.md §曝光.
 
 use pobr_core::calc::setup_env::{env_with_enemy, reduce_enemy_exposure, setup_enemy};
 use pobr_core::calc::{
@@ -1636,7 +1636,7 @@ fn overwhelm_can_push_pdr_negative_down_to_neg_cap() {
     // vendor CalcOffence.lua:4095: the additive sum floors at −NegArmourDmgBonusCap(−100),
     // with **no** per-source 0 floor — enemy PDR 10%, Overwhelm 50 → net −40% → a ×1.4
     // damage bonus. (The wiki's "Overwhelm can't go below 0" claim disagrees with the
-    // PoB2 implementation; parity is pinned to vendor — see agent-docs/damage-scaling.md
+    // PoB2 implementation; parity is pinned to vendor — see docs/mechanics/reference/damage-scaling.md
     // §Overwhelm note.)
     let mut player = ModDb::new();
     player.add_mod(Modifier::number(

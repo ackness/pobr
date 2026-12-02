@@ -77,6 +77,8 @@ export interface PobrBackend {
   decodeBuildFile(content: string): Promise<BuildJson>;
   importTradeItems(items: unknown[]): Promise<{ text?: string; warnings?: string[]; error?: string }[]>;
   calculateBuild(request: CalculateBuildRequest): Promise<CalculateBuildResponse>;
+  /** Interactive editor only; the worker may synchronize single-input changes incrementally. */
+  calculateEditor?(request: CalculateBuildRequest): Promise<CalculateBuildResponse>;
   /**
    * The detail kind of every display stat (the response's `breakdown_descriptors`). A
    * calculation response carries it only on request; `getBackend()` puts this table

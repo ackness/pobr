@@ -255,7 +255,7 @@ pub(in crate::calc) fn bridge_ancestral_boost(env: &mut Env) {
         // Strike target count. New Slam/Cry effects are game-only below.
         (source, 2.0)
     } else {
-        let has_type = |ty: SkillTypes| cfg.skill_types.contains(ty);
+        let has_type = |ty: SkillTypes| cfg.skill_types_contain(ty);
         let strike = has_type(SkillTypes::MELEE_SINGLE_TARGET);
         let slam = has_type(SkillTypes::SLAM);
         let special = has_type(SkillTypes::SPECIAL_ANCESTRAL_BOOST);
@@ -265,7 +265,7 @@ pub(in crate::calc) fn bridge_ancestral_boost(env: &mut Env) {
         // ActiveSkillType table does not have (no skill carries it).
         let eligible = (cfg.flags.intersects(ModFlags::ATTACK) || has_type(SkillTypes::ATTACK))
             && (strike || slam || special)
-            && !cfg.skill_types.intersects(
+            && !cfg.skill_types_intersect(
                 SkillTypes::TRIGGERED
                     | SkillTypes::USED_BY_PROXY
                     | SkillTypes::USED_BY_TOTEM

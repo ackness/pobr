@@ -13,3 +13,9 @@ serde_json.workspace = true
 
 [lints]
 workspace = true
+
+[features]
+test-real-data = []
+
+[dev-dependencies]
+precompile-mods = { path = ".", features = ["test-real-data"] }

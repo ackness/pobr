@@ -1,3 +1,5 @@
+@layer theme, base, panels, components, utilities, app;
+@layer panels {
 /* The confirm and prompt dialogs; the shell refines them in `.shell-dialog`. */
 .app-dialog-overlay { position: fixed; inset: 0; z-index: 1000; background: rgb(0 0 0 / 55%); }
 .app-dialog { position: fixed; inset: 50% auto auto 50%; transform: translate(-50%, -50%); z-index: 1001; width: min(28rem, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); overflow: auto; padding: 1.5rem; border-radius: 1.25rem; background: var(--popover, #20232c); color: var(--popover-foreground, #eee); box-shadow: 0 1rem 4rem #0006; display: grid; gap: 1rem; }
@@ -5,3 +7,4 @@
 .app-dialog p { white-space: pre-wrap; overflow-wrap: anywhere; }
 .app-dialog form { display: grid; gap: 1rem; }
 .app-dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; }
+}

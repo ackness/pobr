@@ -31,6 +31,17 @@ pub enum AttributeChoice {
     Intelligence,
 }
 
+impl AttributeChoice {
+    /// The planner / JSON contract's lowercase id.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Strength => "str",
+            Self::Dexterity => "dex",
+            Self::Intelligence => "int",
+        }
+    }
+}
+
 /// Everything the player has chosen on the passive tree.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

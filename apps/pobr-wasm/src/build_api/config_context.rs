@@ -41,8 +41,8 @@ pub(super) fn collect(
         }
     }
     let mut types: BTreeSet<String> = cfg
-        .skill_types
-        .names()
+        .skill_type_table
+        .names(&cfg.skill_types)
         .into_iter()
         .map(str::to_owned)
         .collect();
@@ -155,7 +155,7 @@ pub(super) fn collect(
                         if session.has_flag(value) || (value == "CanCull" && has_culling_grant) {
                             Some(true)
                         } else if let Some(name) = skill_type {
-                            Some(cfg.skill_types.names().contains(&name))
+                            Some(cfg.skill_type_table.names(&cfg.skill_types).contains(&name))
                         } else if value.starts_with(|c: char| c.is_uppercase())
                             && (family == "if_player_flag" || session.output().minions.is_empty())
                         {
@@ -178,8 +178,8 @@ pub(super) fn collect(
     ConfigContext {
         main_skill: cfg.skill_name.clone(),
         skill_types: cfg
-            .skill_types
-            .names()
+            .skill_type_table
+            .names(&cfg.skill_types)
             .into_iter()
             .map(str::to_owned)
             .collect(),

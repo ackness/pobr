@@ -125,7 +125,7 @@ pub enum DamageKind {
 /// An ailment type. Kept separate from [`DamageType`] to support physical
 /// DoTs like Corrupted Blood that aren't bleeding.
 ///
-/// Reference: `agent-docs/ailments.md` + `agent-docs/damage-types.md` (PoE2 0.5.0).
+/// Reference: `docs/mechanics/reference/ailments.md` + `docs/mechanics/reference/damage-types.md` (PoE2 0.5.0).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum AilmentType {
     Bleed,
@@ -182,17 +182,17 @@ impl AilmentType {
 
 /// PoE2's base crit damage bonus for player/minions (+100%; i.e. the crit
 /// damage multiplier is 2.0 when its base is 0).
-/// Source: agent-docs/critical-hits.md §crit damage, the PoE2 wiki's
+/// Source: docs/mechanics/reference/critical-hits.md §crit damage, the PoE2 wiki's
 /// Critical hit page, and CalcOffence.lua's `Sum("BASE","CritMultiplier")`
 /// defaulting to +100%.
 pub const PLAYER_BASE_CRIT_DAMAGE_BONUS: f64 = 100.0;
 
 /// Block chance hard cap (PoB2's `data.misc.BlockChanceCap = 90`,
-/// agent-docs/block.md).
+/// docs/mechanics/reference/block.md).
 pub const BLOCK_CHANCE_CAP: f64 = 90.0;
 
 /// Shock's minimum effective magnitude (PoE2 0.5.0: BaseShockMagnitude =
-/// 20, agent-docs/ailments.md §Shock).
+/// 20, docs/mechanics/reference/ailments.md §Shock).
 pub const SHOCK_MIN_EFFECT: f64 = 20.0;
 
 /// Percent more Attack damage per effective Rage: the character's inherent
@@ -274,7 +274,7 @@ pub struct GameConstants {
     pub poison_base_fraction: f64,
     pub poison_base_duration: f64,
     /// Default shock increased-damage-taken magnitude
-    /// (agent-docs/ailments.md's BaseShockMagnitude=20, 0.5.0).
+    /// (docs/mechanics/reference/ailments.md's BaseShockMagnitude=20, 0.5.0).
     pub shock_default_effect: f64,
     /// Base crit damage bonus for player/minions (PoE2 +100%; see
     /// PLAYER_BASE_CRIT_DAMAGE_BONUS).

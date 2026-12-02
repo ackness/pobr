@@ -21,8 +21,8 @@
 ## 抓取
 
 ```bash
-mise run builds:fetch examples/reference-builds/tuned --pick first
-mise run builds:fetch examples/reference-builds/holdout --pick last
+mise run builds:fetch .cache/reference-tuned --pick first
+mise run builds:fetch .cache/reference-holdout --pick last
 ```
 
 每个升华取一个角色：poe.ninja 最新赛季该升华的索引行按（账号, 角色名）排序，去掉已入库的角色，取第一个或最后一个。选择不依赖任何计算结果。导出不可用的角色记为失败，不替换。`selection.json` 记录赛季、快照和每个候选；`--replay` 按它重新抓取（快照被 poe.ninja 回收后会失败）。

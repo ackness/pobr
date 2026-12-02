@@ -155,6 +155,7 @@ pub struct CalcConfig {
     pub flags: ModFlags,
     pub keyword_flags: KeywordFlags,
     pub skill_types: SkillTypes,
+    pub skill_type_table: pobr_data::skill::SkillTypeTable,
     pub damage_type: Option<DamageType>,
     pub conditions: SharedMap<bool>,
     pub multipliers: SharedMap<f64>,
@@ -191,7 +192,7 @@ pub struct CalcConfig {
     ///   armour, subtracts enemy block, and enables the enemy's `CannotEvade`
     ///   short-circuit.
     ///
-    /// Source: agent-docs/accuracy-and-enemy.md §7 (buffMode → mode_effective
+    /// Source: docs/mechanics/reference/accuracy-and-enemy.md §7 (buffMode → mode_effective
     /// mapping table).
     pub mode_effective: bool,
     /// The "buffs" dimension of buffMode's three states (PoB2
@@ -353,14 +354,14 @@ impl CalcConfig {
     }
 
     /// Whether this is a spell (PoE2 spells always hit — no accuracy/evasion check).
-    /// Source: agent-docs/accuracy-and-enemy.md §3: `if not isAttack then output.AccuracyHitChance = 100`.
+    /// Source: docs/mechanics/reference/accuracy-and-enemy.md §3: `if not isAttack then output.AccuracyHitChance = 100`.
     pub fn is_spell(&self) -> bool {
-        self.skill_types.intersects(SkillTypes::SPELL)
+        self.skill_types_intersect(SkillTypes::SPELL)
     }
 
     /// Whether this is an attack (requires an accuracy/evasion hit check).
     pub fn is_attack(&self) -> bool {
-        self.skill_types.intersects(SkillTypes::ATTACK)
+        self.skill_types_intersect(SkillTypes::ATTACK)
     }
 
     pub fn with_flags(mut self, flags: ModFlags) -> Self {
@@ -371,6 +372,19 @@ impl CalcConfig {
     pub fn with_keyword_flags(mut self, keyword_flags: KeywordFlags) -> Self {
         self.keyword_flags = keyword_flags;
         self
+    }
+
+    pub fn with_skill_type_table(mut self, table: pobr_data::skill::SkillTypeTable) -> Self {
+        self.skill_type_table = table;
+        self
+    }
+
+    pub fn skill_types_intersect(&self, types: impl std::borrow::Borrow<SkillTypes>) -> bool {
+        self.skill_type_table.intersects(&self.skill_types, types)
+    }
+
+    pub fn skill_types_contain(&self, types: impl std::borrow::Borrow<SkillTypes>) -> bool {
+        self.skill_type_table.contains(&self.skill_types, types)
     }
 
     pub fn with_skill_types(mut self, skill_types: SkillTypes) -> Self {

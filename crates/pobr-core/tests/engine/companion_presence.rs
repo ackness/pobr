@@ -12,7 +12,7 @@ fn session(pair: bool, exclusion: &str, effect: f64) -> CalculationSession {
     // Even with a Companion summoning skill selected on the player, these
     // aura modifiers must only reach that skill's minions.
     let mut cfg = CalcConfig::attack()
-        .with_skill_types(SkillTypes::from_pob2_name("Companion").unwrap())
+        .with_skill_types(SkillTypes::COMPANION)
         .with_mode_buffs(true);
     if exclusion == "no_presence" {
         cfg.multipliers.insert("MinionPresenceCount".into(), 0.0);
@@ -50,7 +50,7 @@ fn session(pair: bool, exclusion: &str, effect: f64) -> CalculationSession {
     s.add_modifiers([Modifier::number("BuffEffectOnSelf", ModType::Inc, 100.0)]);
     for companion in [true, false] {
         let summoner_types = if companion {
-            SkillTypes::MINION | SkillTypes::from_pob2_name("Companion").unwrap()
+            SkillTypes::MINION | SkillTypes::COMPANION
         } else {
             SkillTypes::MINION
         };

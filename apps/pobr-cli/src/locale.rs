@@ -6,12 +6,13 @@
 //! pack's `i18n/<code>/` files and the fallbacks its `_meta.json` declares.
 //! Calculation itself only ever sees English; numbers and ids are unchanged.
 
-use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::path::Path;
 
+pub use pobr_build::locale::SOURCE_LANGUAGE;
+use pobr_build::locale::{LocaleLoadError, LocaleSession, PreparedLocale};
 use pobr_gamedata::GameData;
-use pobr_i18n::{LineParser, LineRenderer, LocaleMeta, LocalePack, NameKind, TextOrigin};
+use pobr_i18n::{LineParser, LineRenderer, LocalePack, TextOrigin};
 
 use crate::{CalculateBuildReport, CalculateResult, CliError, MarginalReport, ParseItemReport};
 
@@ -36,51 +37,23 @@ pub(crate) type Origins = BTreeMap<String, TextOrigin>;
 // Untranslated report lines are what the user typed already; translated ones
 // are mapped back to it ([`TypedInput`]), never re-rendered.
 
-/// The language the parser and the game data are written in. Asking for it
-/// translates nothing.
-pub const SOURCE_LANGUAGE: &str = "en-US";
-
-/// The name tables the parser or the renderer reads.
-const NAME_TABLES: [NameKind; 5] = [
-    NameKind::BaseItem,
-    NameKind::Word,
-    NameKind::PassiveNode,
-    NameKind::Affix,
-    NameKind::RareWord,
-];
-
 /// The languages `--lang` accepts for the data in `data_dir`: English, then
 /// the locales the data pack declares.
 pub fn available_languages(data_dir: &Path) -> Vec<String> {
-    let mut languages = vec![SOURCE_LANGUAGE.to_string()];
-    languages.extend(
-        GameData::new(data_dir)
-            .languages()
-            .into_iter()
-            .filter(|code| code != SOURCE_LANGUAGE),
-    );
-    languages
+    pobr_build::locale::available_languages(&GameData::new(data_dir))
 }
 
 /// One locale's mod-line parser and renderer, each built on first use.
 pub struct Locale {
     code: String,
-    /// The chain's packs (the locale, then its declared fallbacks).
-    packs: Vec<LocalePack>,
-    /// `(base item id, English name)`, since the packs key bases by id.
-    bases: Vec<(String, String)>,
-    parser: OnceCell<Option<LineParser>>,
-    renderer: OnceCell<Option<LineRenderer>>,
+    prepared: PreparedLocale,
 }
 
 impl std::fmt::Debug for Locale {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Locale")
             .field("code", &self.code)
-            .field(
-                "chain",
-                &self.packs.iter().map(LocalePack::code).collect::<Vec<_>>(),
-            )
+            .field("chain", &self.prepared.codes().collect::<Vec<_>>())
             .finish_non_exhaustive()
     }
 }
@@ -90,45 +63,19 @@ impl Locale {
     /// loads nothing and translates nothing; a code the data pack does not
     /// declare is [`CliError::UnknownLanguage`], listing the ones it does.
     pub fn load(data_dir: &Path, code: &str) -> Result<Self, CliError> {
-        let mut locale = Self {
+        let prepared = LocaleSession::load_strict(&GameData::new(data_dir), code).map_err(
+            |error| match error {
+                LocaleLoadError::Data(error) => CliError::GameData(error),
+                LocaleLoadError::Pack(error) => CliError::Locale(error.to_string()),
+                LocaleLoadError::UnknownLanguage { code, available } => {
+                    CliError::UnknownLanguage { code, available }
+                }
+            },
+        )?;
+        Ok(Self {
             code: code.to_string(),
-            packs: Vec::new(),
-            bases: Vec::new(),
-            parser: OnceCell::new(),
-            renderer: OnceCell::new(),
-        };
-        if code == SOURCE_LANGUAGE {
-            return Ok(locale);
-        }
-        let data = GameData::new(data_dir);
-        // A missing or corrupt pack is reported as what it is, not as a
-        // language it no longer lists.
-        data.validate_manifest()?;
-        let declared = data.languages();
-        if !declared.iter().any(|c| c == code) {
-            return Err(CliError::UnknownLanguage {
-                code: code.to_string(),
-                available: available_languages(data_dir),
-            });
-        }
-        let mut error = None;
-        locale.packs = pobr_i18n::resolve_chain(code, &[], |c| {
-            if error.is_some() || !declared.iter().any(|d| d == c) {
-                return None;
-            }
-            load_pack(&data, c).map_err(|e| error = Some(e)).ok()
-        });
-        if let Some(error) = error {
-            return Err(error);
-        }
-        if locale.has_templates() {
-            locale.bases = data
-                .base_items()?
-                .into_iter()
-                .map(|base| (base.id, base.name))
-                .collect();
-        }
-        Ok(locale)
+            prepared,
+        })
     }
 
     /// A locale over packs the caller loaded: `packs` is the chain (the
@@ -137,10 +84,7 @@ impl Locale {
     pub fn from_packs(code: &str, packs: Vec<LocalePack>, bases: Vec<(String, String)>) -> Self {
         Self {
             code: code.to_string(),
-            packs,
-            bases,
-            parser: OnceCell::new(),
-            renderer: OnceCell::new(),
+            prepared: PreparedLocale::from_packs(packs, bases),
         }
     }
 
@@ -152,29 +96,15 @@ impl Locale {
     /// Whether any locale in the chain publishes mod-line templates; without
     /// them no line is translated either way.
     pub fn has_templates(&self) -> bool {
-        self.packs.iter().any(|pack| !pack.stat_lines().is_empty())
-    }
-
-    fn chain(&self) -> Vec<&LocalePack> {
-        self.packs.iter().collect()
-    }
-
-    fn bases(&self) -> impl Iterator<Item = (&str, &str)> {
-        self.bases
-            .iter()
-            .map(|(id, name)| (id.as_str(), name.as_str()))
+        self.prepared.has_templates()
     }
 
     fn parser(&self) -> Option<&LineParser> {
-        self.parser
-            .get_or_init(|| LineParser::new(&self.chain(), self.bases()))
-            .as_ref()
+        self.prepared.line_parser()
     }
 
     fn renderer(&self) -> Option<&LineRenderer> {
-        self.renderer
-            .get_or_init(|| LineRenderer::new(&self.chain(), self.bases()))
-            .as_ref()
+        self.prepared.line_renderer()
     }
 
     /// The English canonical form of a line written in the locale; any other
@@ -457,21 +387,4 @@ impl TypedInput {
             }
         }
     }
-}
-
-/// `code`'s pack: its descriptor, mod-line templates and the name tables
-/// the parser and renderer read, through the game-data loader (manifest
-/// checks and the user patch layer included). A missing file is an empty
-/// table.
-fn load_pack(data: &GameData, code: &str) -> Result<LocalePack, CliError> {
-    let mut pack = LocalePack::new(code).map_err(|e| CliError::Locale(e.to_string()))?;
-    if let Some(meta) = data.locale_file::<LocaleMeta>(code, pobr_i18n::META_FILE)? {
-        pack.set_meta(meta);
-    }
-    pack.set_stat_lines(data.stat_line_templates(code)?.unwrap_or_default());
-    for kind in NAME_TABLES {
-        let table: Option<BTreeMap<String, String>> = data.locale_file(code, kind.file_name())?;
-        pack.set_names(kind, table.unwrap_or_default());
-    }
-    Ok(pack)
 }

@@ -22,27 +22,19 @@ CALLER_PWD="$PWD"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT" || exit 1
 
+# Legacy script entry points for the diagnostic tasks now owned by devtools.
+case "${1:-}" in
+  lookup|diff) exec python3 -m devtools --caller "$CALLER_PWD" data "$@" ;;
+  diagnose|compare|triage|skills:sweep|gaps|gap|accuracy|snapshot:record|snapshot:report)
+    exec python3 -m devtools --caller "$CALLER_PWD" diag "$@" ;;
+esac
+
 DATA_ROOT="${POBR_DATA_ROOT:-$ROOT/data}"
 DATA_VER="${POBR_DATA_VERSION:-}"
 if [[ -z "$DATA_VER" && -f "$DATA_ROOT/CURRENT" ]]; then
   DATA_VER="$(head -n 1 "$DATA_ROOT/CURRENT" | tr -d '[:space:]')"
 fi
 VENDOR_DIR="vendor/PathOfBuilding-PoE2"
-
-# Resolve an existing relative path against the caller's cwd first, falling back to $ROOT.
-resolve_existing_path() {
-  local target="$1"
-  if [[ "$target" != /* ]]; then
-    if [[ -e "$CALLER_PWD/$target" ]]; then
-      printf '%s\n' "$CALLER_PWD/$target"
-      return 0
-    elif [[ -e "$ROOT/$target" ]]; then
-      printf '%s\n' "$ROOT/$target"
-      return 0
-    fi
-  fi
-  printf '%s\n' "$target"
-}
 
 say() { printf '\n\033[1m== %s ==\033[0m\n' "$*"; }
 
@@ -173,99 +165,6 @@ cmd_verify() {
   cmd_test "$@" && cmd_lint "$1" "$2"
 }
 
-# One build: what its import dropped, where the result differs from the
-# reference its code carries, and every input the calculation lost on the way.
-cmd_diagnose() {
-  if [[ $# -ne 1 || "$1" == -* ]]; then
-    echo "usage: mise run diagnose <build dir | code file | committed build name fragment>" >&2
-    return 2
-  fi
-  local target="$1"
-  # A relative path is the caller's; the test binary runs from its crate.
-  target="$(resolve_existing_path "$target")"
-  POBR_DIAGNOSE="$target" cargo test -q -p pobr-build --test parity \
-    diagnose_build::diagnose_build -- --ignored --nocapture
-}
-
-# One build against the pinned PoB2, stat by stat: both totals and the
-# modifier lines only one side has or has with another value.
-cmd_compare() {
-  if [[ $# -lt 1 || "$1" == -* ]]; then
-    echo "usage: mise run compare <build dir | code file | committed build name fragment> [Stat ...] [--refresh]" >&2
-    return 2
-  fi
-  local target="$1"
-  shift
-  target="$(resolve_existing_path "$target")"
-  python3 devs/scripts/compare-build.py "$target" "$@"
-}
-
-# Every worked build (the benchmark and tuned sets by default) against its
-# reference and the pinned PoB2 at once: which differing rows are the
-# engine's, and what explains them across builds.
-cmd_triage() {
-  local args=() arg
-  for arg in "$@"; do
-    if [[ "$arg" != -* ]]; then
-      arg="$(resolve_existing_path "$arg")"
-    fi
-    args+=("$arg")
-  done
-  python3 devs/scripts/triage.py ${args[@]+"${args[@]}"}
-}
-
-# Synthetic single-skill builds against both calculators; oracle results cached.
-cmd_skill_sweep() {
-  python3 devs/scripts/skill-sweep.py "$@"
-}
-
-# The game data records an id or a name has: a granted effect, stat, base
-# item, passive node or unique.
-cmd_lookup() {
-  if [[ $# -lt 1 || "$1" == -* ]]; then
-    echo "usage: mise run lookup <skill id | stat id | base item | passive node | unique> [--level N] [--version V]" >&2
-    return 2
-  fi
-  python3 devs/scripts/lookup.py "$@"
-}
-
-# Rank missing game-text support, or show one line's complete research card.
-cmd_gaps() {
-  python3 devs/scripts/gaps.py "$@"
-}
-
-# Builds against the reference values their codes carry: the totals of every
-# committed set, or one directory with each build's differences.
-cmd_accuracy() {
-  if [[ $# -gt 1 || "${1:-}" == -* ]]; then
-    echo "usage: mise run accuracy [dir of */code.txt; default: totals of every committed set]" >&2
-    return 2
-  fi
-  local corpus="${1:-}"
-  if [[ -n "$corpus" && "$corpus" != /* ]]; then
-    if [[ -e "$CALLER_PWD/$corpus" ]]; then
-      corpus="$CALLER_PWD/$corpus"
-    elif [[ -e "$ROOT/$corpus" ]]; then
-      corpus="$ROOT/$corpus"
-    else
-      corpus="$CALLER_PWD/$corpus"
-    fi
-  fi
-  ${corpus:+env POBR_REFERENCE_BUILDS="$corpus"} cargo test -q -p pobr-build --test parity \
-    reference_report::reference_report -- --ignored --nocapture
-}
-
-cmd_snapshot() {
-  local mode="$1"
-  shift
-  if [[ $# -ne 0 ]]; then
-    echo "usage: mise run snapshot:<record|report>" >&2
-    return 2
-  fi
-  POBR_SNAPSHOT_MODE="$mode" cargo test -q -p pobr-build --test parity \
-    output_snapshot::snapshot_update -- --exact --ignored --nocapture
-}
-
 cmd_timings() {
   select_targets "$@" || return $?
   say "Compile only; Cargo writes target/cargo-timings/cargo-timing.html"
@@ -337,6 +236,8 @@ PoBR development commands (mise tasks; without mise run this script with the sam
   mise run gate [--only step,...]           Optional warm-checkout batch validation; remote CI preferred
   mise run regen                            Regenerate parser artifacts and test precompile-mods
   mise run warm [source worktree]           Copy another worktree's target/debug (clone or cp -a)
+  mise run data:diff <verA> <verB>          Diff two prepared data versions
+  mise run patch:sync --patch <ver> ...     Candidate v3 lock and offline patch-sync build into .cache/
   mise run ci <pushed-branch-or-tag>        Request full cloud CI via gh (no Playwright; see mise run e2e)
   mise run ci-status [--branch <branch>]     List cloud CI results via gh
 
@@ -464,7 +365,7 @@ gate_step() {
     apps)     cargo test -q -p pobr-data -p pobr-gamedata -p pobr-i18n -p pobr-tree -p pobr-item \
                 -p pobr-wasm -p pobr-cli ;;
     web)      pnpm --dir web i18n:check && pnpm --dir web typecheck && pnpm --dir web test ;;
-    accuracy) cmd_accuracy ;;
+    accuracy) python3 -m devtools diag accuracy ;;
   esac
 }
 
@@ -547,15 +448,8 @@ cmd_versions() {
     | grep -E "multi-version\]|test result:"
 }
 
-cmd_diff() {
-  local a="${2:-}" b="${3:-}"
-  if [ -z "$a" ] || [ -z "$b" ]; then
-    echo "usage: driver.sh diff <verA> <verB> [--domain tree|mods|bases|skill_levels|skill_stats|special_mods|uniques] [--limit N]"
-    echo "Prepared versions:"; ls -d "$DATA_ROOT"/[0-9]*/ 2>/dev/null | sed 's#/$##; s#.*/##; s/^/    /'
-    return 2
-  fi
-  say "Semantic data diff: $a -> ${b} (added/removed/changed nodes, skills, mods)"
-  python3 -m pipeline.diagnostics.diff_data "$DATA_ROOT/$a" "$DATA_ROOT/$b" --semantic "${@:4}"
+cmd_patch_sync() {
+  python3 -IB "$ROOT/devs/scripts/patch_sync.py" "$@"
 }
 
 cmd_status() {
@@ -584,15 +478,6 @@ case "${1:-}" in
   lint)      shift; cmd_lint "$@" ;;
   verify)    shift; cmd_verify "$@" ;;
   timings)   shift; cmd_timings "$@" ;;
-  diagnose)  shift; cmd_diagnose "$@" ;;
-  compare)   shift; cmd_compare "$@" ;;
-  triage)    shift; cmd_triage "$@" ;;
-  skills:sweep) shift; cmd_skill_sweep "$@" ;;
-  lookup)    shift; cmd_lookup "$@" ;;
-  gaps|gap)  cmd_gaps "$@" ;;
-  accuracy)  shift; cmd_accuracy "$@" ;;
-  snapshot:record) shift; cmd_snapshot record "$@" ;;
-  snapshot:report) shift; cmd_snapshot report "$@" ;;
   targets)   cmd_targets ;;
   cache)     shift; cmd_cache "$@" ;;
   ci)        shift; cmd_ci "$@" ;;
@@ -605,7 +490,7 @@ case "${1:-}" in
   smoke)     cmd_smoke ;;
   data)      cmd_data ;;
   versions)  cmd_versions ;;
-  diff)      cmd_diff "$@" ;;
+  patch:sync) shift; cmd_patch_sync "$@" ;;
   lua)       cmd_lua "$@" ;;
   status)    cmd_status ;;
   *) cmd_help; exit 2 ;;

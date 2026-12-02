@@ -50,7 +50,7 @@ use std::collections::BTreeMap;
 
 use pobr_data::catalog::stat_map::{SkillStatMapDef, StatMapEntry, StatMapMod, StatMapValue};
 use pobr_data::modifier::{KeywordFlags, ModFlags, ModType};
-use pobr_data::skill::SkillTypes;
+use pobr_data::skill::{SkillTypeTable, SkillTypes};
 
 use crate::modifier::{ModTag, Modifier};
 
@@ -69,12 +69,22 @@ const SCALAR_FIXED: f64 = 1.0;
 #[derive(Debug, Clone)]
 pub struct StatMapCatalog {
     def: SkillStatMapDef,
+    pub(crate) skill_type_table: SkillTypeTable,
 }
 
 impl StatMapCatalog {
     /// Constructs from a deserialized overlay document.
     pub fn new(def: SkillStatMapDef) -> Self {
-        Self { def }
+        Self {
+            def,
+            skill_type_table: SkillTypeTable::default(),
+        }
+    }
+
+    /// Associates this catalog with the type names of its owning package.
+    pub fn with_skill_type_table(mut self, skill_type_table: SkillTypeTable) -> Self {
+        self.skill_type_table = skill_type_table;
+        self
     }
 
     /// Looks up an entry: when `set_key` is given, checks
@@ -275,12 +285,16 @@ pub fn map_stat(
         }
         return MappedOutcome::Unknown;
     };
-    map_entry(entry, stat_value)
+    map_entry(entry, stat_value, &catalog.skill_type_table)
 }
 
 /// Entry-level translation (pure merge + translation after lookup; shared by
 /// `map_stat` and unit tests).
-fn map_entry(entry: &StatMapEntry, stat_value: f64) -> MappedOutcome {
+fn map_entry(
+    entry: &StatMapEntry,
+    stat_value: f64,
+    skill_type_table: &SkillTypeTable,
+) -> MappedOutcome {
     if entry.unextractable {
         return MappedOutcome::Unsupported(UnsupportedReason::Unextractable);
     }
@@ -295,7 +309,13 @@ fn map_entry(entry: &StatMapEntry, stat_value: f64) -> MappedOutcome {
     };
     let mut items = Vec::new();
     for element in &entry.mods {
-        if let Err(reason) = collect_element(element, &entry_params, stat_value, &mut items) {
+        if let Err(reason) = collect_element(
+            element,
+            &entry_params,
+            stat_value,
+            &mut items,
+            skill_type_table,
+        ) {
             // Any unsupported element skips the whole entry -- a half-injected
             // entry would break PoB2's grouped semantics.
             return MappedOutcome::Unsupported(reason);
@@ -405,7 +425,13 @@ pub fn map_stat_global_only(
     };
     let mut items = Vec::new();
     for element in entry.mods.iter().filter(|e| is_global_effect(e)) {
-        if let Err(reason) = collect_element(element, &entry_params, stat_value, &mut items) {
+        if let Err(reason) = collect_element(
+            element,
+            &entry_params,
+            stat_value,
+            &mut items,
+            &catalog.skill_type_table,
+        ) {
             // Same rule as map_entry: any retained element that can't be
             // translated skips the whole entry (grouped semantics).
             return MappedOutcome::Unsupported(reason);
@@ -569,6 +595,7 @@ fn collect_element(
     params: &MergeParams,
     stat_value: f64,
     items: &mut Vec<MappedItem>,
+    skill_type_table: &SkillTypeTable,
 ) -> Result<(), UnsupportedReason> {
     if element.scalar.is_some() {
         return Err(UnsupportedReason::ScalarMultiplier);
@@ -596,11 +623,11 @@ fn collect_element(
                 None => group_params,
             };
             for nested in &element.mods {
-                collect_element(nested, &group_params, stat_value, items)?;
+                collect_element(nested, &group_params, stat_value, items, skill_type_table)?;
             }
             Ok(())
         }
-        "mod" => collect_mod(element, params.merge(stat_value), items),
+        "mod" => collect_mod(element, params.merge(stat_value), items, skill_type_table),
         "flag" => {
             // Vendor flag(name) is mostly a skill behaviour switch
             // (projectile / unarmedMelee...) that PoBR has no consumer for,
@@ -617,12 +644,14 @@ fn collect_element(
             }
             let mut modifier = Modifier::flag(name);
             for tag in &element.tags {
-                modifier = modifier.with_tag(translate_tag(tag)?);
+                modifier = modifier.with_tag(translate_tag(tag, skill_type_table)?);
             }
             items.push(MappedItem::Modifier(Box::new(modifier)));
             Ok(())
         }
-        "skill_data" => collect_skill_data(element, params.merge(stat_value), items),
+        "skill_data" => {
+            collect_skill_data(element, params.merge(stat_value), items, skill_type_table)
+        }
         other => Err(UnsupportedReason::UnsupportedKind(other.to_string())),
     }
 }
@@ -725,6 +754,7 @@ fn collect_mod(
     element: &StatMapMod,
     merged_value: f64,
     items: &mut Vec<MappedItem>,
+    skill_type_table: &SkillTypeTable,
 ) -> Result<(), UnsupportedReason> {
     let Some(name) = element.name.as_deref() else {
         return Err(UnsupportedReason::UnknownModName("<missing name>".into()));
@@ -762,7 +792,7 @@ fn collect_mod(
         .with_flags(translated.flags)
         .with_keyword_flags(translated.keyword_flags);
     for tag in &element.tags {
-        modifier = modifier.with_tag(translate_tag(tag)?);
+        modifier = modifier.with_tag(translate_tag(tag, skill_type_table)?);
     }
     items.push(MappedItem::Modifier(Box::new(modifier)));
     Ok(())
@@ -775,6 +805,7 @@ fn collect_skill_data(
     element: &StatMapMod,
     merged_value: f64,
     items: &mut Vec<MappedItem>,
+    skill_type_table: &SkillTypeTable,
 ) -> Result<(), UnsupportedReason> {
     // skill_data's key lands in the extraction layer's value table `{key, value}`.
     let (key, value_field) = match &element.value {
@@ -796,7 +827,7 @@ fn collect_skill_data(
     // skipped wholesale).
     let mut tags = Vec::new();
     for tag in &element.tags {
-        tags.push(translate_tag(tag)?);
+        tags.push(translate_tag(tag, skill_type_table)?);
     }
     // Keep tags on numeric skill data so charge- and stage-dependent values
     // remain scoped to the skill. Radius uses internal distance units.
@@ -1452,20 +1483,25 @@ fn is_conversion_mod_name(name: &str) -> bool {
 /// dropping it would be a miscalculation). Public so the dual-run oracle
 /// comparison can use it (vendor's modList tags are compared after going
 /// through the same normalizing translation).
-pub fn translate_tag(tag: &BTreeMap<String, StatMapValue>) -> Result<ModTag, UnsupportedReason> {
-    translate_tag_internal::<true>(tag)
+pub fn translate_tag(
+    tag: &BTreeMap<String, StatMapValue>,
+    skill_type_table: &SkillTypeTable,
+) -> Result<ModTag, UnsupportedReason> {
+    translate_tag_internal::<true>(tag, skill_type_table)
         .map(|tag| tag.expect("materializing tag translation returns a tag"))
 }
 
 /// Validate with the same grammar without constructing successful owned tags.
 pub(crate) fn unsupported_tag_reason(
     tag: &BTreeMap<String, StatMapValue>,
+    skill_type_table: &SkillTypeTable,
 ) -> Option<UnsupportedReason> {
-    translate_tag_internal::<false>(tag).err()
+    translate_tag_internal::<false>(tag, skill_type_table).err()
 }
 
 fn translate_tag_internal<const MATERIALIZE: bool>(
     tag: &BTreeMap<String, StatMapValue>,
+    skill_type_table: &SkillTypeTable,
 ) -> Result<Option<ModTag>, UnsupportedReason> {
     let tag_type = match tag.get("type") {
         Some(StatMapValue::Text(t)) => t.as_str(),
@@ -1653,7 +1689,7 @@ fn translate_tag_internal<const MATERIALIZE: bool>(
         // buff's "non-channelling Spells" = Channel neg + Spell) ->
         // [`ModTag::SkillTypes`] / [`ModTag::SkillTypesNeg`] (`Modifier::matches`
         // tests via `cfg.skill_types` intersection / negated intersection).
-        // Type names go through the single-source `SkillTypes::from_pob2_name`
+        // Type names go through the single-source `SkillTypeTable::from_name`
         // (the full 290-entry enum table from A1) -- the orchestration
         // layer's `skill_type_bits` already sets every bit (conditions.rs),
         // so the old whitelist limited to Attack/Spell is obsolete. Names
@@ -1672,7 +1708,7 @@ fn translate_tag_internal<const MATERIALIZE: bool>(
                     ));
                 }
                 (Some(StatMapValue::Text(name)), None) => {
-                    let Some(bits) = SkillTypes::from_pob2_name(name) else {
+                    let Some(bits) = skill_type_table.from_name(name) else {
                         return Err(UnsupportedReason::UnsupportedTag(format!(
                             "SkillType has an unsupported type: Some({name:?})"
                         )));
@@ -1692,7 +1728,7 @@ fn translate_tag_internal<const MATERIALIZE: bool>(
                                 "SkillType skillTypeList item is not text: {item:?}"
                             )));
                         };
-                        let Some(one) = SkillTypes::from_pob2_name(name) else {
+                        let Some(one) = skill_type_table.from_name(name) else {
                             return Err(UnsupportedReason::UnsupportedTag(format!(
                                 "SkillType has an unsupported type: Some({name:?})"
                             )));
@@ -1787,6 +1823,14 @@ mod tests {
     use pobr_data::catalog::stat_map::StatMapEntry;
 
     /// Convenience constructor: a single-mod entry.
+    fn map_entry(entry: &StatMapEntry, value: f64) -> MappedOutcome {
+        super::map_entry(
+            entry,
+            value,
+            &crate::mod_parser::synthetic_skill_type_table(),
+        )
+    }
+
     fn entry_json(json: &str) -> StatMapEntry {
         serde_json::from_str(json).expect("test entry JSON should be valid")
     }
@@ -1809,28 +1853,6 @@ mod tests {
     }
 
     // flag constructor whitelist
-
-    #[test]
-    fn oisin_native_stat_keeps_both_leech_eligibility_flags() {
-        let path = crate::mod_parser::test_data_dir().join("overlay/skill_stat_map.json");
-        let catalog = catalog_json(&std::fs::read_to_string(path).unwrap());
-        let mods = expect_modifiers(map_stat(
-            &catalog,
-            "SupportOisinsOathPlayer",
-            None,
-            "mana_leech_from_elemental_instead",
-            1.0,
-        ));
-        assert_eq!(mods.len(), 2);
-        let mut db = crate::ModDb::new();
-        db.add_list(mods);
-        for flag in [
-            "ManaLeechBasedOnElementalDamage",
-            "Condition:NoManaLeechFromPhysicalDamage",
-        ] {
-            assert!(db.flag(&crate::CalcConfig::attack(), flag));
-        }
-    }
 
     /// Whitelisted flag (BifurcateCrit) + SkillType tag -> FLAG modifier +
     /// `ModTag::SkillTypes(ATTACK)` (mirrors Garukhan's
@@ -1964,7 +1986,7 @@ mod tests {
 
     /// A flag outside the whitelist is still reported as unknown; a
     /// SkillType name outside the enum skips the whole entry (names inside
-    /// the enum are admitted in full via `SkillTypes::from_pob2_name` --
+    /// the enum are admitted in full via `SkillTypeTable::from_name` --
     /// backlog #7-1).
     #[test]
     fn flag_kind_outside_whitelist_or_unknown_skill_type_unsupported() {
@@ -1987,7 +2009,7 @@ mod tests {
     }
 
     /// (Backlog #7-1) SkillType tag: every name inside the enum is admitted
-    /// via the single-source `SkillTypes::from_pob2_name`; `neg = true` ->
+    /// via the single-source `SkillTypeTable::from_name`; `neg = true` ->
     /// [`ModTag::SkillTypesNeg`] (vendor ModStore.lua:829-833's negated
     /// match, e.g. Archmage's non-channelling qualifier).
     #[test]
@@ -1997,13 +2019,13 @@ mod tests {
         tag.insert("type".into(), StatMapValue::Text("SkillType".into()));
         tag.insert("skillType".into(), StatMapValue::Text("Minion".into()));
         assert_eq!(
-            translate_tag(&tag).unwrap(),
+            translate_tag(&tag, &crate::mod_parser::synthetic_skill_type_table()).unwrap(),
             ModTag::SkillTypes(SkillTypes::MINION)
         );
         tag.insert("skillType".into(), StatMapValue::Text("Channel".into()));
         tag.insert("neg".into(), StatMapValue::Bool(true));
         assert_eq!(
-            translate_tag(&tag).unwrap(),
+            translate_tag(&tag, &crate::mod_parser::synthetic_skill_type_table()).unwrap(),
             ModTag::SkillTypesNeg(SkillTypes::CHANNEL)
         );
     }

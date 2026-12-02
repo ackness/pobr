@@ -1,27 +1,7 @@
 import { expect, test } from 'vitest';
 import { detailFormula, detailInputLabel, detailInputValue, detailEmptyKey, detailKind, StatDetailCache } from './statDetails';
 import type { CalculateBuildResponse, Breakdown } from '../api/types';
-import details from '../fixtures/stat_details.json' with { type: 'json' };
-import declaredInputs from '../fixtures/detail_inputs.json' with { type: 'json' };
-import { statNameLabel, type Lang } from './i18n';
-
-test('detail inputs and modifier groups have readable labels in every language', () => {
-  const ids = new Set(['SkillGroup2Effect1DPS', ...declaredInputs, ...Object.values(details as Record<string, Breakdown>).flatMap(detail => [
-    ...(detail.derived?.inputs ?? []).map(input => input.id),
-    ...(detail.derived?.context ?? []).map(input => input.id),
-    ...(detail.sources ?? []).map(source => source.name),
-  ])]);
-  const missing: string[] = [];
-  for (const lang of ['en-US', 'zh-TW', 'zh-CN'] as Lang[]) {
-    for (const id of ids) {
-      // Single-word English names such as Life and Ward are already readable.
-      if (lang !== 'en-US' || /[a-z][A-Z]/.test(id)) {
-        if (statNameLabel(lang, id) === id) missing.push(`${lang}: ${id}`);
-      }
-    }
-  }
-  expect(missing).toEqual([]);
-});
+import { statNameLabel } from './i18n';
 
 test('descriptors enable unopened details and explicitly distinguish none', () => {
   const calc = { breakdowns: {}, breakdown_descriptors: { Str: 'sources', AverageBurstDamage: 'derived', NumberOfDamagingHits: 'none' } } as unknown as CalculateBuildResponse;

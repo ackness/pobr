@@ -1,3 +1,5 @@
+@layer theme, base, panels, components, utilities, app;
+@layer panels {
 .item-display { container: item-display / inline-size; min-width: 0; color: var(--foreground); font-size: var(--text-base); }
 .item-display.rarity-relic { --rarity-c: var(--rarity-unique); }
 .item-display-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; margin-block: 1.25rem 1rem; }
@@ -95,4 +97,5 @@
   .item-affix-table :is(th, td) { padding-inline: .35rem; }
   .item-affix-table .item-affix-side-cell { width: 3.5rem; }
   .item-affix-table .item-affix-tier-cell { width: 2.75rem; }
+}
 }

@@ -22,7 +22,7 @@
 //!    + the inevitable less-damage term, finally `1 + max(0, extra)`
 //! 8. `crit_effect = (1-c) + c × crit_mult`
 //!
-//! Sources: agent-docs/critical-hits.md §PoB2 calculation implementation;
+//! Sources: docs/mechanics/reference/critical-hits.md §PoB2 calculation implementation;
 //!       PathOfBuilding-PoE2 `src/Modules/CalcOffence.lua`.
 
 use pobr_data::prelude::*;

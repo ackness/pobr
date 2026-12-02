@@ -1,7 +1,7 @@
 //! Minion-domain integration tests (greenfield, verifying build_minion_context's
 //! three channels + monster-style scaling).
 //!
-//! Source: agent-docs/minions.md; PoB2 CalcPerform.lua / CalcActiveSkill.lua / Misc.lua.
+//! Source: docs/mechanics/reference/minions.md; PoB2 CalcPerform.lua / CalcActiveSkill.lua / Misc.lua.
 
 use pobr_core::calc::minion::{
     AttributeInfusion, MinionData, MinionInput, MinionModifierEntry, build_minion_context,
@@ -244,7 +244,7 @@ fn energy_shield_derived_from_life_fraction() {
 }
 
 // Integration tests driven by the MinionDef catalog schema
-// Source: PoB2 src/Data/Minions.lua; agent-docs/minions.md §1 / §4.
+// Source: PoB2 src/Data/Minions.lua; docs/mechanics/reference/minions.md §1 / §4.
 
 #[test]
 fn build_context_from_zombie_def_matches_manual() {

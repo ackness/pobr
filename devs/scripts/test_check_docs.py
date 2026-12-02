@@ -1,4 +1,4 @@
-"""Unit tests for the offline Markdown link, anchor and index checker."""
+"""Unit tests for the offline Markdown link and anchor checker."""
 
 import importlib.util
 from pathlib import Path
@@ -33,7 +33,7 @@ class CheckDocsTests(unittest.TestCase):
         self.assertEqual(docs.github_slug("Foo / Bar"), "foo--bar")
         self.assertEqual(docs.github_slug("<span>Hello</span> World"), "hello-world")
 
-    def test_valid_links_anchors_images_fences_and_indexes_pass(self):
+    def test_valid_links_anchors_images_and_fences_pass(self):
         root = self.make_repo({
             "README.md": "\n".join([
                 "# Repo",
@@ -68,10 +68,11 @@ class CheckDocsTests(unittest.TestCase):
             "docs/img.png": "png",
             "docs/mechanics/README.md": "# Mechanics\n\n- [Armour](armour.md)\n",
             "docs/mechanics/armour.md": "# Armour\n",
+            "docs/mechanics/unlisted.md": "See [Armour](armour.md).\n",
         })
-        self.assertEqual(docs.check_repo(root), [])
+        self.assertEqual(docs.check_links(root), [])
 
-    def test_reports_missing_targets_anchors_escapes_and_unindexed_docs(self):
+    def test_reports_broken_links_even_in_unindexed_docs(self):
         root = self.make_repo({
             "README.md": "\n".join([
                 "[missing-file](docs/nope.md)",
@@ -84,9 +85,9 @@ class CheckDocsTests(unittest.TestCase):
             "docs/README.md": "# Docs\n\nMentions guide.md in prose without linking it.\n",
             "docs/guide.md": "# Guide\n",
             "docs/mechanics/README.md": "# Mechanics\n",
-            "docs/mechanics/unindexed.md": "# Unindexed\n",
+            "docs/mechanics/unindexed.md": "[Broken](absent.md)\n",
         })
-        errors = docs.check_repo(root)
+        errors = docs.check_links(root)
         joined = "\n".join(errors)
         self.assertIn("missing target (docs/nope.md)", joined)
         self.assertIn("missing anchor #does-not-exist in docs/guide.md", joined)
@@ -94,8 +95,7 @@ class CheckDocsTests(unittest.TestCase):
         self.assertIn("anchor on directory target (docs/#section)", joined)
         self.assertIn("root-relative link not allowed (/docs/guide.md)", joined)
         self.assertIn("missing target (docs/missing.png)", joined)
-        self.assertIn("docs/README.md: unindexed document guide.md", joined)
-        self.assertIn("docs/mechanics/README.md: unindexed document unindexed.md", joined)
+        self.assertIn("unindexed.md:1: missing target (absent.md)", joined)
 
     def test_inline_triple_backticks_do_not_start_code_fence(self):
         root = self.make_repo({
@@ -103,11 +103,11 @@ class CheckDocsTests(unittest.TestCase):
             "docs/README.md": "# Docs\n",
             "docs/mechanics/README.md": "# Mechanics\n",
         })
-        errors = docs.check_repo(root)
+        errors = docs.check_links(root)
         self.assertTrue(any("missing target (missing.md)" in err for err in errors))
 
     def test_live_repository_passes(self):
-        self.assertEqual(docs.check_repo(docs.ROOT), [])
+        self.assertEqual(docs.check_links(docs.ROOT), [])
 
     def test_check_workflows_runs_docs_checker(self):
         script = (docs.ROOT / "devs/scripts/check-workflows.sh").read_text(encoding="utf-8")

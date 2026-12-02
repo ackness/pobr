@@ -194,8 +194,13 @@ pub(crate) fn compile_parser_rules(data_dir: &Path) -> Result<CompiledParserRule
         data.weapon_types()
             .map_err(|e| format!("failed to load weapon_types.json: {e}"))?,
     );
-    CompiledParserRules::compile_with_weapon_types(&doc, &special_entries, &weapon_types)
-        .map_err(|e| format!("parser rule compilation failed: {e:?}"))
+    CompiledParserRules::compile_for_tables(
+        &doc,
+        &special_entries,
+        &weapon_types,
+        data.skill_type_table().map_err(|e| e.to_string())?.clone(),
+    )
+    .map_err(|e| format!("parser rule compilation failed: {e:?}"))
 }
 
 /// Stable pretty JSON with two-space indent and a trailing newline (matches

@@ -240,7 +240,7 @@ pub fn apply_warcry_uptime(env: &mut Env) {
     // ActiveSkillType table has no NeverExertable or OtherThingUsesSkill row
     // (`skill_type_names` tests pin their absence), so no skill carries them.
     let excluded = SkillTypes::TRIGGERED | SkillTypes::RETALIATION;
-    if env.cfg.skill_types.intersects(excluded) {
+    if env.cfg.skill_types_intersect(excluded) {
         return;
     }
     // Main skill's Speed (vendor globalOutput.Speed, :3235): resolved
@@ -275,14 +275,17 @@ pub fn apply_warcry_uptime(env: &mut Env) {
             .clone()
             .with_skill_types(spec.skill_types.clone())
             .with_flags(ModFlags::NONE)
-            .with_keyword_flags(crate::skill_env::skill_keyword_flags(&spec.skill_types));
+            .with_keyword_flags(crate::skill_env::skill_keyword_flags(
+                &spec.skill_types,
+                &env.cfg.skill_type_table,
+            ));
         let uptime = uptime_ratio(&env.player.mod_db, spec, &scope_cfg, &env.cfg, speed);
         // CalcOffence.lua:3510-3519 reads NumIntimidatingExerts from the
         // player (not the warcry's empowered attack count). Publish even a
         // zero ratio: WarcryMaxHit is gated on the active cry's presence.
         if spec.name == "Intimidating"
             && !intimidating_calculated
-            && env.cfg.skill_types.intersects(SkillTypes::MELEE)
+            && env.cfg.skill_types_intersect(SkillTypes::MELEE)
         {
             let exerts =
                 env.player
@@ -340,7 +343,7 @@ pub fn apply_warcry_uptime(env: &mut Env) {
             ModType::Base,
             "InfernalExtraFireDamageMultiplier",
         );
-        if gain > 0.0 && env.cfg.skill_types.intersects(SkillTypes::MELEE) {
+        if gain > 0.0 && env.cfg.skill_types_intersect(SkillTypes::MELEE) {
             // :3253 -- uses full uptime when `Condition:WarcryMaxHit` (config) is set.
             let uptime_used = if env.player.mod_db.flag(&env.cfg, "Condition:WarcryMaxHit")
                 || env.cfg.condition("WarcryMaxHit")

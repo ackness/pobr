@@ -186,7 +186,7 @@ pub(super) fn fill_sidebar(env: &mut Env) {
         .main_skill_level
         .map_or_default(|(level, bonus)| f64::from(level) + f64::from(bonus));
     out.effective_movement_speed_mod = (movement * action_speed * 1000.0).round() / 1000.0;
-    if cfg.skill_types.intersects(SkillTypes::USABLE_WHILE_MOVING)
+    if cfg.skill_types_intersect(SkillTypes::USABLE_WHILE_MOVING)
         || db.flag(cfg, "UsableWhileMoving")
     {
         let penalty = db
@@ -204,7 +204,7 @@ pub(super) fn fill_sidebar(env: &mut Env) {
             * factor(db, &global, &["PresenceRadius"]))
         .floor()
             / 10.0;
-    if cfg.skill_types.intersects(SkillTypes::AURA) {
+    if cfg.skill_types_intersect(SkillTypes::AURA) {
         let names: &[&str] = if db.flag(cfg, "AuraCannotAffectSelf") {
             &["AuraEffect", "SelectedAuraEffect"]
         } else {
@@ -218,7 +218,7 @@ pub(super) fn fill_sidebar(env: &mut Env) {
         out.aura_effect_mod =
             factor(db, cfg, names) * factor(db, cfg, &["Magnitude", "SelectedMagnitude"]);
     }
-    if cfg.skill_types.intersects(SkillTypes::APPLIES_CURSE) {
+    if cfg.skill_types_intersect(SkillTypes::APPLIES_CURSE) {
         out.curse_effect_mod = factor(db, cfg, &["CurseEffect", "SelectedCurseEffect"]);
     }
     out.active_minion_limit = db
@@ -306,7 +306,7 @@ fn fill_threshold_and_kill_views(env: &mut Env) {
         // view does not estimate kills or damage-over-time kill attribution.
         let gain = db.sum_by_name(ModType::Base, cfg, &[on_kill_mod]);
         *value = if super::recovery::proxy(cfg)
-            || cfg.skill_types.contains(SkillTypes::SUMMONS_TOTEM)
+            || cfg.skill_types_contain(SkillTypes::SUMMONS_TOTEM)
             || db.flag(cfg, cannot_gain_flag)
             || resource == "Life" && db.flag(cfg, "CannotRecoverLifeOutsideLeech")
         {

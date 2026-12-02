@@ -43,7 +43,7 @@ pub(super) fn apply(env: &mut Env) {
         || !(ModFlags::ATTACK | ModFlags::BOW).is_subset_of(cfg.flags)
         || !cfg.keyword_flags.intersects(KeywordFlags::ARROW)
         || env.player.minion.is_some()
-        || cfg.skill_types.intersects(excluded)
+        || cfg.skill_types_intersect(excluded)
     {
         return;
     }

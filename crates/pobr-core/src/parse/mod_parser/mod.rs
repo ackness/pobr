@@ -49,7 +49,8 @@ mod test_data;
 mod test_rules;
 #[cfg(any(test, feature = "test-rules"))]
 pub use test_data::{
-    install_test_skill_types, test_constants, test_data_dir, test_monster_scaling,
+    synthetic_monster_scaling, synthetic_pack_dir, synthetic_skill_type_table, test_constants,
+    test_data_dir, test_monster_scaling, test_skill_type_table,
 };
 #[cfg(any(test, feature = "test-rules"))]
-pub use test_rules::test_compiled_rules;
+pub use test_rules::{synthetic_compiled_rules, test_compiled_rules};

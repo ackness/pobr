@@ -246,9 +246,13 @@ impl ParseModRules {
         })?;
         let special_entries = data.load_ruleset()?.special_mods.unwrap_or_default();
         let weapon_types = pobr_data::catalog::WeaponTypeTable(data.weapon_types()?);
-        let rules =
-            CompiledParserRules::compile_with_weapon_types(&doc, &special_entries, &weapon_types)
-                .map_err(|e| CliError::ModParse(format!("parser rule compilation failed: {e:?}")))?;
+        let rules = CompiledParserRules::compile_for_tables(
+            &doc,
+            &special_entries,
+            &weapon_types,
+            data.skill_type_table()?.clone(),
+        )
+        .map_err(|e| CliError::ModParse(format!("parser rule compilation failed: {e:?}")))?;
         Ok(Self {
             rules: std::sync::Arc::new(rules),
         })
@@ -1800,10 +1804,21 @@ pub fn explain_mod_with_marginal_json(
 mod explain_tests {
     use super::*;
 
+    fn rules() -> &'static ParseModRules {
+        static RULES: std::sync::LazyLock<ParseModRules> = std::sync::LazyLock::new(|| {
+            ParseModRules::from_game_data(&GameData::new(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../fixtures/synthetic-pack"
+            )))
+            .unwrap()
+        });
+        &RULES
+    }
+
     /// An unconditional / unscaled flat mod line: no tags, correct value and bucket.
     #[test]
     fn flat_modifier_has_no_tags() {
-        let report = explain_mod("+50 to maximum Life", default_rules().unwrap()).unwrap();
+        let report = explain_mod("+50 to maximum Life", rules()).unwrap();
         assert_eq!(report.status, "Parsed");
         assert_eq!(report.mods.len(), 1);
         let m = &report.mods[0];
@@ -1818,11 +1833,7 @@ mod explain_tests {
     /// Condition and DamageType tags (parse-mod drops these).
     #[test]
     fn conditional_modifier_surfaces_condition_and_damage_type_tags() {
-        let report = explain_mod(
-            "25% increased Fire Damage while on Full Life",
-            default_rules().unwrap(),
-        )
-        .unwrap();
+        let report = explain_mod("25% increased Fire Damage while on Full Life", rules()).unwrap();
         assert_eq!(report.status, "Parsed");
         let m = report
             .mods
@@ -1848,11 +1859,7 @@ mod explain_tests {
     /// A mod line scaled by "per N resource": lays out the Multiplier tag.
     #[test]
     fn per_stat_modifier_surfaces_multiplier_tag() {
-        let report = explain_mod(
-            "1% increased Attack Damage per 10 Strength",
-            default_rules().unwrap(),
-        )
-        .unwrap();
+        let report = explain_mod("1% increased Attack Damage per 10 Strength", rules()).unwrap();
         assert_eq!(report.status, "Parsed");
         let m = report
             .mods
@@ -1881,11 +1888,7 @@ mod explain_tests {
     /// Smoke test for the text renderer: contains the raw text, status, and tag sections.
     #[test]
     fn render_explain_smoke() {
-        let report = explain_mod(
-            "25% increased Fire Damage while on Full Life",
-            default_rules().unwrap(),
-        )
-        .unwrap();
+        let report = explain_mod("25% increased Fire Damage while on Full Life", rules()).unwrap();
         let text = render_explain(&report);
         assert!(text.contains("Raw text:"));
         assert!(text.contains("Parsed"));
@@ -1897,57 +1900,6 @@ mod explain_tests {
 #[cfg(test)]
 mod marginal_tests {
     use super::*;
-
-    /// A real demo build code (shared with the calculate-build integration test).
-    const DEADEYE_CODE: &str = include_str!("../../../examples/demo-bd-test/ninja-bd-deadeye.txt");
-
-    fn deadeye_request(mod_texts: Vec<String>) -> MarginalRequest {
-        MarginalRequest {
-            build_code: DEADEYE_CODE.to_string(),
-            data_dir: pobr_gamedata::current_data_dir(),
-            enemy_level: 0,
-            enemy_tier: EnemyTier::Pinnacle,
-            mode_effective: true,
-            mod_texts,
-        }
-    }
-
-    /// Adding a maximum Life mod line: Life rises, and thanks to the
-    /// build's increased Life% multiplier, the delta is >= the base value.
-    #[test]
-    fn adding_life_raises_life_through_increase_multipliers() {
-        let report =
-            marginal_contribution(&deadeye_request(vec!["+500 to maximum Life".to_string()]))
-                .unwrap();
-        let life = report
-            .deltas
-            .iter()
-            .find(|d| d.key == "Life")
-            .expect("Life should have changed");
-        assert!(life.after > life.before, "Life should rise");
-        // The base +500 gets amplified by the increased Life% multiplier ->
-        // the actual delta is >= 500 (proving it went through the real aggregation pipeline).
-        assert!(
-            life.delta >= 500.0,
-            "Life delta should be amplified by the increased% multiplier, actual {}",
-            life.delta
-        );
-    }
-
-    /// Adding an increased Damage mod line: DPS and Avg Hit rise (a positive marginal contribution).
-    #[test]
-    fn adding_increased_damage_raises_dps() {
-        let report =
-            marginal_contribution(&deadeye_request(vec!["40% increased Damage".to_string()]))
-                .unwrap();
-        let dps = report
-            .deltas
-            .iter()
-            .find(|d| d.key == "DPS (hit)")
-            .expect("DPS should have changed");
-        assert!(dps.delta > 0.0, "a damage-increasing mod should raise DPS");
-        assert!(dps.pct.unwrap() > 0.0);
-    }
 
     /// When the marginal report's deltas are empty, the text renderer emits
     /// a "no visible impact" note (independent of parsing / the build).
@@ -1985,34 +1937,7 @@ mod marginal_tests {
     }
 }
 
-#[cfg(test)]
-mod calculate_tests {
-    use super::*;
-
-    /// `pobr calculate` injects the imported runtime constants: the
-    /// monster-level ailment and poise tables have no Rust copy, so without
-    /// them the enemy's thresholds are 0. Its enemy is level 1, whose
-    /// `base/monster_scaling.json` ailment threshold is 15.
-    #[test]
-    fn calculate_reads_the_imported_monster_tables() {
-        let req = CalculateRequest {
-            input: MinimalInput {
-                base_hit_min: 100.0,
-                base_hit_max: 200.0,
-                base_action_rate: 1.0,
-                ..MinimalInput::default()
-            },
-            modifier_texts: vec![
-                "Adds 100 to 200 Cold Damage".into(),
-                "Adds 100 to 200 Fire Damage".into(),
-                "100% chance to Ignite".into(),
-            ],
-        };
-        let mut session = minimal_session(&req).expect("session");
-        session.perform_minimal().expect("perform");
-        let out = session.output();
-        assert_eq!(out.enemy_ailment_threshold, 15.0);
-        assert!(out.ignite_dps > 0.0, "ignite_dps={}", out.ignite_dps);
-        assert!(out.freeze_buildup_pct > 0.0);
-    }
-}
+#[cfg(all(feature = "test-real-data", not(test)))]
+#[doc(hidden)]
+#[path = "../tests/real_data/test_real_data.rs"]
+pub mod test_real_data;

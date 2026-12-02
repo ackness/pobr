@@ -407,12 +407,12 @@ impl ModTag {
             }
             ModTag::DamageType(damage_type) => cfg.damage_type == Some(*damage_type),
             ModTag::SkillTypes(skill_types) => {
-                skill_types.is_empty() || skill_types.intersects(&cfg.skill_types)
+                skill_types.is_empty() || cfg.skill_types_intersect(skill_types)
             }
             // Negated: matching any bit against cfg means it does NOT apply
             // (vendor inverts neg; an empty bitset always applies, matching
             // vendor's `skillTypes[nil]=false → not false`).
-            ModTag::SkillTypesNeg(skill_types) => !skill_types.intersects(&cfg.skill_types),
+            ModTag::SkillTypesNeg(skill_types) => !cfg.skill_types_intersect(skill_types),
             // Named-skill restriction (vendor ModStore.lua:752-780): matches
             // if the main skill name hits any entry; no main skill name on
             // cfg → doesn't match (conservative).
@@ -433,7 +433,7 @@ impl ModTag {
             |actor: &Option<ActorRef>| actor.map_or_default(|a| format!("{}.", a.key()));
         let bound = |upper: bool| if upper { "at most" } else { "at least" };
         let type_names = |types: &SkillTypes| {
-            let names = types.names();
+            let names = cfg.skill_type_table.names(types);
             if names.is_empty() {
                 format!("{types:?}")
             } else {
@@ -492,12 +492,14 @@ impl ModTag {
             ModTag::SkillTypes(types) => format!("SkillType {}", type_names(types)),
             // The types of the list the skill has.
             ModTag::SkillTypesNeg(types) => {
-                let had: Vec<&str> = types
-                    .names()
+                let had: Vec<&str> = cfg
+                    .skill_type_table
+                    .names(types)
                     .into_iter()
                     .filter(|name| {
-                        SkillTypes::from_pob2_name(name)
-                            .is_some_and(|bit| bit.intersects(&cfg.skill_types))
+                        cfg.skill_type_table
+                            .from_name(name)
+                            .is_some_and(|bit| cfg.skill_types_intersect(bit))
                     })
                     .collect();
                 if had.is_empty() {

@@ -281,7 +281,7 @@ fn splinter_poison_does_not_follow_spells_shields_minions_or_inactive_weapons() 
         );
         assert!(
             session
-                .minion_modifiers_for(SkillTypes::from_pob2_name("Attack").unwrap())
+                .minion_modifiers_for(SkillTypes::ATTACK)
                 .iter()
                 .all(|entry| entry.inner.name.as_str() != name)
         );
@@ -723,27 +723,40 @@ fn weapon_local_added_damage_stays_on_its_own_hand() {
         plain.main_hand.unwrap().average_hit,
         plain.off_hand.unwrap().average_hit,
     );
+    // Exercise the same parser as imported builds, not just pre-filled items.
+    let imported_weapon = |base: &str, line: &str| {
+        pobr_core::item_text::parse_pob_xml_item(&format!(
+            "Rarity: NORMAL\n{base}\nImplicits: 0\n{line}"
+        ))
+        .unwrap()
+    };
     for kind in ["Physical", "Fire", "Cold", "Lightning", "Chaos"] {
         let line = format!("Adds 10 to 20 {kind} Damage");
-        let on_main = dual_build(Some(weapon("Shortsword", &[])))
-            .set_item(EquipmentSlot::Weapon1, weapon("Wooden Club", &[&line]));
+        let on_main = dual_build(Some(weapon("Shortsword", &[]))).set_item(
+            EquipmentSlot::Weapon1,
+            imported_weapon("Wooden Club", &line),
+        );
         let out = calculate_with_data(&on_main, &data, &opts(&[])).unwrap();
         assert!(out.main_hand.unwrap().average_hit > plain_mh, "{line}");
         assert_eq!(out.off_hand.unwrap().average_hit, plain_oh, "{line}");
 
-        let on_off = dual_build(Some(weapon("Shortsword", &[&line])));
+        let on_off = dual_build(Some(imported_weapon("Shortsword", &line)));
         let out = calculate_with_data(&on_off, &data, &opts(&[])).unwrap();
         assert_eq!(out.main_hand.unwrap().average_hit, plain_mh, "{line}");
         assert!(out.off_hand.unwrap().average_hit > plain_oh, "{line}");
     }
-    // The same wording with an attack scope is a global modifier.
-    let global = dual_build(Some(weapon("Shortsword", &[]))).set_item(
-        EquipmentSlot::Weapon1,
-        weapon("Wooden Club", &["Adds 10 to 20 Fire Damage to Attacks"]),
-    );
-    let out = calculate_with_data(&global, &data, &opts(&[])).unwrap();
-    assert!(out.main_hand.unwrap().average_hit > plain_mh);
-    assert!(out.off_hand.unwrap().average_hit > plain_oh);
+    // The same wording with an attack scope is global, regardless of slot.
+    let line = "Adds 10 to 20 Fire Damage to Attacks";
+    for (slot, base) in [
+        (EquipmentSlot::Weapon1, "Wooden Club"),
+        (EquipmentSlot::Weapon2, "Shortsword"),
+    ] {
+        let global =
+            dual_build(Some(weapon("Shortsword", &[]))).set_item(slot, imported_weapon(base, line));
+        let out = calculate_with_data(&global, &data, &opts(&[])).unwrap();
+        assert!(out.main_hand.unwrap().average_hit > plain_mh, "{slot:?}");
+        assert!(out.off_hand.unwrap().average_hit > plain_oh, "{slot:?}");
+    }
 }
 
 /// "N% reduced Attack Speed" on a weapon is the weapon's own attack speed

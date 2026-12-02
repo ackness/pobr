@@ -15,6 +15,7 @@ test-rules = ["dep:serde_json"]
 [dependencies]
 serde.workspace = true
 pobr-data.workspace = true
+pobr-item.workspace = true
 # Full-line anchored matching for special mod templates (rules::special_mod, RegexSet built on load).
 regex.workspace = true
 # Parses a special pattern to count its capture groups at load, without compiling it.

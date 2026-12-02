@@ -18,3 +18,19 @@ test('display audit loads its TypeScript display modules through native Node bef
   assert.match(result.stderr, /ENOENT/);
   assert.ok(result.stderr.includes(missingData), result.stderr);
 });
+
+test('display audit fails instead of falling back when --data-root or POBR_DATA_ROOT is missing', () => {
+  const missingRoot = fileURLToPath(new URL('./definitely-missing-candidate-data-root', import.meta.url));
+  const script = fileURLToPath(new URL('./display-audit.mjs', import.meta.url));
+
+  for (const [args, env] of [
+    [[script, '--strict', '--data-root', missingRoot, 'unused-build-code.txt'], { ...process.env }],
+    [[script, '--strict', 'unused-build-code.txt'], { ...process.env, POBR_DATA_ROOT: missingRoot }],
+  ]) {
+    const result = spawnSync(process.execPath, args, { encoding: 'utf8', timeout: 10_000, env });
+    assert.ifError(result.error);
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /ENOENT|No local WASM build found/);
+    assert.ok(result.stderr.includes(missingRoot) || result.stderr.includes('No local WASM build found'), result.stderr);
+  }
+});

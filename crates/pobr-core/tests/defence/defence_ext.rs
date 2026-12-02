@@ -1,7 +1,7 @@
 //! Lane 2 defence extension tests: ES recharge, avoidance chances, damage-taken multipliers,
 //! and crit extra damage reduction.
 //!
-//! Sources: agent-docs/energy-shield.md, active-defences.md, recovery-charges-buffs.md (PoE2 0.5.0);
+//! Sources: docs/mechanics/reference/energy-shield.md, active-defences.md, recovery-charges-buffs.md (PoE2 0.5.0);
 //!          PoB2 `src/Modules/CalcDefence.lua`, `src/Data/Misc.lua`.
 
 use pobr_core::calc::defence::{

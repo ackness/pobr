@@ -33,6 +33,11 @@
 //! deferral note in this module's tests for details.
 
 use pobr_data::prelude::*;
+use pobr_item::local::{
+    is_local_utility_duration, parse_local_effect_inc, strip_during_effect, weapon_mod_texts,
+};
+
+pub use pobr_item::calculation::join_loreweave_rarity;
 
 use crate::mod_parser::{ParseCtx, ParseError};
 use crate::{ModTag, Modifier};
@@ -134,34 +139,6 @@ fn ingest_item_in(slot: &str, item: &Item, ctx: ParseCtx<'_>) -> Result<ItemInge
     )?;
 
     Ok(ingest)
-}
-
-/// Join only the adjacent two-line Loreweave rarity stat within one item
-/// section. Ingest and the received-line ledger use this same boundary;
-/// imported text is borrowed unchanged except for the joined pair's newline.
-pub fn join_loreweave_rarity(texts: &[String]) -> impl Iterator<Item = std::borrow::Cow<'_, str>> {
-    use pobr_data::text::strip_display_markup;
-
-    static RARITY: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r"(?i)^[+-]?\d+(?:\.\d+)?% increased rarity of items found$")
-            .expect("literal Loreweave rarity pattern")
-    });
-    let mut lines = texts.iter().peekable();
-    std::iter::from_fn(move || {
-        let text = lines.next()?;
-        if lines.peek().is_some_and(|next| {
-            strip_display_markup(next.trim())
-                .eq_ignore_ascii_case("Your other Modifiers to Rarity of Items found do not apply")
-        }) && RARITY.is_match(&strip_display_markup(text.trim()))
-        {
-            Some(std::borrow::Cow::Owned(format!(
-                "{text}\n{}",
-                lines.next().unwrap()
-            )))
-        } else {
-            Some(std::borrow::Cow::Borrowed(text.as_str()))
-        }
-    })
 }
 
 /// Parses one section's modifier text and appends it to `ingest`.
@@ -403,12 +380,7 @@ pub fn ingest_flask_charm_with_ctx(slot_name: &str, item: &Item, ctx: ParseCtx<'
 
     let mut nested: Vec<Modifier> = Vec::new();
     let mut ingest = ItemIngest::default();
-    for text in item
-        .implicit_texts
-        .iter()
-        .chain(&item.modifier_texts)
-        .chain(&item.enchant_texts)
-    {
+    for text in weapon_mod_texts(item) {
         if let Some(value) = parse_local_effect_inc(text) {
             nested.push(
                 Modifier::number(LOCAL_UTILITY_EFFECT_NAME, ModType::Inc, value)
@@ -473,42 +445,4 @@ pub fn ingest_flask_charm_with_ctx(slot_name: &str, item: &Item, ctx: ParseCtx<'
         .with_origin(ModifierSource::new(source_id).with_slot(slot_key)),
     );
     ingest
-}
-
-fn is_local_utility_duration(text: &str) -> bool {
-    let lower = text.trim().to_lowercase();
-    [
-        "% increased duration",
-        "% reduced duration",
-        "% more duration",
-        "% less duration",
-    ]
-    .iter()
-    .any(|suffix| {
-        lower
-            .strip_suffix(suffix)
-            .is_some_and(|n| n.parse::<f64>().is_ok())
-    })
-}
-
-/// `N% increased effect` / `N% reduced effect` (case-insensitive) → this item's local effect inc.
-fn parse_local_effect_inc(text: &str) -> Option<f64> {
-    let lower = text.trim().to_lowercase();
-    let (number, sign) = lower
-        .strip_suffix("% increased effect")
-        .map(|n| (n, 1.0))
-        .or_else(|| lower.strip_suffix("% reduced effect").map(|n| (n, -1.0)))?;
-    number.parse::<f64>().ok().map(|value| value * sign)
-}
-
-/// Strips the `... during [flask] effect` suffix (case-insensitive), returning the remaining slice.
-fn strip_during_effect(text: &str) -> &str {
-    let trimmed = text.trim();
-    let lower = trimmed.to_lowercase();
-    for suffix in [" during flask effect", " during effect"] {
-        if lower.ends_with(suffix) {
-            return trimmed[..trimmed.len() - suffix.len()].trim_end();
-        }
-    }
-    trimmed
 }

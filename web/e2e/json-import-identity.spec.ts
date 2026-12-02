@@ -4,6 +4,7 @@ import { headlineDps } from './skillsAndCalcs';
 import { displayedRail, goTo, importInto, openBuild, openImport, openSupportSettings, selectStage, settled } from './buildLibrary';
 import { answerConfirm } from './confirmDialog';
 import { readFileSync } from 'node:fs';
+import { dataFile, dataVersion as version } from './gameData';
 import type { BuildJson, CalculateBuildRequest, CalculateBuildResponse, PassiveNode } from '../src/api/types';
 import type { SavedSession } from '../src/hooks/useBuildSession';
 import type { BuildWorkspace } from '../src/lib/buildWorkspace';
@@ -14,8 +15,7 @@ import { matrixCell } from './tags';
 
 const frostBomb = readFileSync(new URL('../../examples/demo-bd-test/builds/monk-invoker-frost-bomb/code.txt', import.meta.url), 'utf8').trim();
 const legacyBuild = readFileSync(new URL('../../examples/build-file/召唤奥黛丽黑本.build', import.meta.url), 'utf8');
-const version = readFileSync(new URL('../../data/CURRENT', import.meta.url), 'utf8').trim();
-const passiveNodes: PassiveNode[] = JSON.parse(readFileSync(new URL(`../../data/${version}/base/passive_tree.json`, import.meta.url), 'utf8'));
+const passiveNodes: PassiveNode[] = JSON.parse(readFileSync(dataFile('base/passive_tree.json'), 'utf8'));
 type Envelope = SavedSession & { workspace: BuildWorkspace };
 type Destination = 'newBuild' | 'currentStage';
 interface BuildCapture {

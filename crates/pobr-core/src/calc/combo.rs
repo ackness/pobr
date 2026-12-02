@@ -162,14 +162,14 @@ pub fn calculate(env: &mut Env) {
         // Only the player's receiver is supported. A proxy counter is not
         // charged by the player's global Combo gains.
         let proxy = env.player.minion.is_some()
-            || cfg.skill_types.intersects(
+            || cfg.skill_types_intersect(
                 SkillTypes::MINION
                     | SkillTypes::SUMMONS_TOTEM
                     | SkillTypes::TRAPPED
                     | SkillTypes::REMOTE_MINED
                     | SkillTypes::TRIGGERED,
             )
-            || cfg.skill_types.intersects(SkillTypes::USED_BY_PROXY);
+            || cfg.skill_types_intersect(SkillTypes::USED_BY_PROXY);
         terms.enabled = cfg.mode_combat && !finality && !proxy;
         if terms.enabled {
             terms.additional = db.sum_by_name(ModType::Base, cfg, &[ADDITIONAL]);

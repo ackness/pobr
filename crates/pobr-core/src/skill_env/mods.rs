@@ -171,10 +171,13 @@ pub fn support_mana_multiplier_modifier(
 ///
 /// Used by the orchestrator to translate a granted effect's `skill_types` list into
 /// the bitset consumed by `stat_map_engine::collect_skill_data`.
-pub fn skill_type_bits(skill_types: &[String]) -> pobr_data::skill::SkillTypes {
+pub fn skill_type_bits(
+    skill_types: &[String],
+    table: &pobr_data::skill::SkillTypeTable,
+) -> pobr_data::skill::SkillTypes {
     let mut bits = pobr_data::skill::SkillTypes::NONE;
     for t in skill_types {
-        match pobr_data::skill::SkillTypes::from_pob2_name(t) {
+        match table.from_name(t) {
             Some(st) => bits |= st,
             None => debug_assert!(false, "unknown SkillType name: {t}"),
         }
@@ -219,6 +222,7 @@ pub fn skill_type_flags(skill_types: &[String]) -> pobr_data::modifier::ModFlags
 /// the arrows and the totem are known.
 pub fn skill_keyword_flags(
     types: impl std::borrow::Borrow<pobr_data::skill::SkillTypes>,
+    table: &pobr_data::skill::SkillTypeTable,
 ) -> KeywordFlags {
     use pobr_data::skill::SkillTypes as T;
     let types = types.borrow();
@@ -238,7 +242,7 @@ pub fn skill_keyword_flags(
     ];
     BY_TYPE
         .iter()
-        .filter(|(ty, _)| types.intersects(ty))
+        .filter(|(ty, _)| table.intersects(types, ty))
         .fold(KeywordFlags::NONE, |flags, (_, keyword)| flags | *keyword)
 }
 

@@ -1,6 +1,6 @@
 import { waitForPageTransition } from './navigation';
 import { deflateSync } from 'node:zlib';
-import { readFileSync } from 'node:fs';
+import { dataVersion as version } from './gameData';
 import { expect, test } from '@playwright/test';
 import { comparisonWorkspace } from './fixtures/compare-workspace';
 import { busy, pageLink } from './shell';
@@ -8,7 +8,6 @@ import { choose, compareStageA, compareStageB, compareTab } from './treePage';
 import { workspaceEnvelope } from '../src/lib/buildWorkspace';
 import { SMOKE } from './tags';
 
-const version = readFileSync(new URL('../../data/CURRENT', import.meta.url), 'utf8').trim();
 
 test('compare stages without mutation, share A config, and apply one item to inactive A only', SMOKE, async ({ page }, testInfo) => {
   await page.addInitScript(raw => { if (!localStorage.getItem('pobr-v2-build-state')) localStorage.setItem('pobr-v2-build-state', raw); }, workspaceEnvelope(comparisonWorkspace()));

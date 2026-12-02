@@ -569,7 +569,7 @@ fn strike_session_with_boost(
 
 #[test]
 fn strike_targets_count_the_enemy_hit_plus_the_additional_targets_without_changing_dps() {
-    let strike = SkillTypes::from_pob2_name("MeleeSingleTarget").unwrap();
+    let strike = SkillTypes::MELEE_SINGLE_TARGET;
     // Not a Strike (a Slam, or any other skill): the view is 0.
     let plain = strike_session(SkillTypes::default(), Vec::new());
     close(value(&plain, "StrikeTargets"), 0.0, "non-strike");
@@ -631,7 +631,7 @@ fn ancestrally_boosted_strikes_target_two_additional_enemies_per_boost_effect() 
             None,
         ))
         .with_tag(pobr_core::ModTag::condition("AncestrallyBoosted", false));
-    let strike = SkillTypes::from_pob2_name("MeleeSingleTarget").unwrap();
+    let strike = SkillTypes::MELEE_SINGLE_TARGET;
     // Source presence does not select a boosted use without an explicit state.
     let available = strike_session(
         strike.clone(),

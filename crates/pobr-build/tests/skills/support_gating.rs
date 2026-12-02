@@ -1962,7 +1962,7 @@ fn brutality_iii_ailment_destinations_preserve_scope_and_trace() {
     // but only for Fire Spells. Normal Ignite remains Fire even from a
     // separately eligible non-Fire source hit.
     let data = load_build_data();
-    let fire = SkillTypes::from_pob2_name("Fire").unwrap();
+    let fire = SkillTypes::FIRE;
     for (types, covenant) in [
         (SkillTypes::SPELL | fire.clone(), true),
         (SkillTypes::SPELL, false),

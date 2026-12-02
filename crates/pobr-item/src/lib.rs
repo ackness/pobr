@@ -1,25 +1,32 @@
-//! pobr-item: **full-fidelity edit-view** parsing and reverse serialization
-//! for raw item text.
+//! Item text parsing for calculation and editing, and display-only affix tiers.
 //!
-//! Responsibility boundary:
-//! - The **calc view** (strip annotations, gate variants, resolve ranges,
-//!   then feed the calc engine) is still owned by `pobr-core::item_text` +
-//!   `pobr-core::item::ingest_item`.
-//! - The **edit view** (preserves the variant name list / per-line
-//!   annotations / unmodeled annotations that the calc view deliberately
-//!   discards) is owned by this crate's [`ItemDraft`], and supports BuildRaw round-tripping.
-//!
-//! Modifier lines remain raw text in this edit view; parsing them for
-//! calculation belongs to the build/core pipeline.
+//! [`ParsedItem`] retains the original text and supplies both the structured
+//! [`ItemDraft`] for editing and a `pobr_data::item::Item` for calculation.
+//! Local modifier text readers live in [`local`]; mapping general modifiers to
+//! rules, attributing them to equipment slots and applying them to a character
+//! remain engine responsibilities.
 
 pub mod annotations;
+pub mod apply_range;
+pub mod augments;
 pub mod build_raw;
+pub mod calculation;
+pub mod crafting;
 pub mod draft;
+pub mod edit;
+pub mod local;
+mod selection;
+mod text;
 pub mod tier;
+pub mod uniques;
 
 pub use annotations::{ModLineAnnotations, parse_mod_line, round_to};
+pub use augments::{ItemAugmentInfo, analyze_item_augments, reforge_runes, rune_catalog_entry};
 pub use draft::{
     CatalystState, DisplayLine, DisplayLineKind, DraftError, DraftHeader, ItemDraft, ItemStates,
     LineBucket, ModLineDraft, VariantState, classify_display_lines,
 };
+pub use edit::ItemEditError;
+pub use selection::ItemSelection;
+pub use text::ParsedItem;
 pub use tier::{TierIndex, TierInfo};

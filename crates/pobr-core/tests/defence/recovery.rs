@@ -1,6 +1,6 @@
 //! Extended tests for charges / leech / recoup / regen.
 //!
-//! Cross-referenced against agent-docs/recovery-charges-buffs.md + PoB2 CalcSetup.lua /
+//! Cross-referenced against docs/mechanics/reference/recovery-charges-buffs.md + PoB2 CalcSetup.lua /
 //! CalcDefence.lua / Data/Misc.lua.
 
 use pobr_core::{

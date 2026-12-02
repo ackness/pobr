@@ -356,7 +356,7 @@ Item Level: 1
 // `[augmented]`. After the fix these are stripped before the text reaches mod_parser, so
 // the lines no longer fall into Unsupported.
 //
-// Source: agent-docs/item-character-systems.md §5;
+// Source: docs/mechanics/reference/item-character-systems.md §5;
 //         PoB2 src/Classes/Item.lua BuildAndParseRaw (line 708-734, 926).
 
 /// Unit test: `strip_pob_annotations` strips each annotation style.

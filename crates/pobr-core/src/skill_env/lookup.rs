@@ -13,6 +13,9 @@ use crate::skill_env::GemInput;
 
 /// Granted-effect lookup (the `granted_effects` + `gem_effects` domains).
 pub trait EffectLookup {
+    /// Type names and indices of the same snapshot as the effects.
+    fn skill_type_table(&self) -> &pobr_data::skill::SkillTypeTable;
+
     /// Returns the granted effect definition for `id`, or `None` if unknown.
     fn effect(&self, id: &str) -> Option<&GrantedEffectDef>;
 

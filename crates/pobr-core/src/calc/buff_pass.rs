@@ -415,7 +415,10 @@ pub(crate) fn auras_on_minion(
             .cfg
             .clone()
             .with_skill_types(spec.skill_types.clone())
-            .with_keyword_flags(crate::skill_env::skill_keyword_flags(&spec.skill_types));
+            .with_keyword_flags(crate::skill_env::skill_keyword_flags(
+                &spec.skill_types,
+                &env.cfg.skill_type_table,
+            ));
         let inc = player.sum_by_name(ModType::Inc, &aura_cfg, &effect)
             + spec.local_effect_inc
             + minion_inc;
@@ -451,7 +454,10 @@ pub(crate) fn auras_on_minion(
                 .cfg
                 .clone()
                 .with_skill_types(spec.skill_types.clone())
-                .with_keyword_flags(crate::skill_env::skill_keyword_flags(&spec.skill_types));
+                .with_keyword_flags(crate::skill_env::skill_keyword_flags(
+                    &spec.skill_types,
+                    &env.cfg.skill_type_table,
+                ));
             let effect = ["BuffEffect"];
             let received = ["BuffEffectOnSelf"];
             let inc = player.sum_by_name(ModType::Inc, &buff_cfg, &effect)
@@ -566,7 +572,10 @@ pub fn buff_pass(env: &mut Env) {
         let caster_cfg = match owner {
             Some(_) => super::perform::minion_cfg(env, caster)
                 .with_skill_types(spec.skill_types.clone())
-                .with_keyword_flags(crate::skill_env::skill_keyword_flags(&spec.skill_types))
+                .with_keyword_flags(crate::skill_env::skill_keyword_flags(
+                    &spec.skill_types,
+                    &env.cfg.skill_type_table,
+                ))
                 .with_skill_name(Some(spec.name.to_lowercase())),
             None => env.cfg.clone(),
         };
@@ -584,7 +593,10 @@ pub fn buff_pass(env: &mut Env) {
                     .cfg
                     .clone()
                     .with_skill_types(spec.skill_types.clone())
-                    .with_keyword_flags(crate::skill_env::skill_keyword_flags(&spec.skill_types));
+                    .with_keyword_flags(crate::skill_env::skill_keyword_flags(
+                        &spec.skill_types,
+                        &env.cfg.skill_type_table,
+                    ));
                 let mag_names = ["Magnitude"];
                 let mult = if party.is_some() {
                     received_effect(&env.player.mod_db, &aura_cfg, true) * spec.magnitude
@@ -676,7 +688,10 @@ pub fn buff_pass(env: &mut Env) {
                     .cfg
                     .clone()
                     .with_skill_types(spec.skill_types.clone())
-                    .with_keyword_flags(crate::skill_env::skill_keyword_flags(&spec.skill_types));
+                    .with_keyword_flags(crate::skill_env::skill_keyword_flags(
+                        &spec.skill_types,
+                        &env.cfg.skill_type_table,
+                    ));
                 let mut inc = env
                     .player
                     .mod_db
@@ -687,7 +702,10 @@ pub fn buff_pass(env: &mut Env) {
                     * spec.local_effect_more;
                 // The persistent Mana Remnants buff is not a pickup effect.
                 if spec.skill_id != "ManaRemnantsPlayer"
-                    && spec.skill_types.contains(SkillTypes::GENERATES_REMNANTS)
+                    && env
+                        .cfg
+                        .skill_type_table
+                        .contains(&spec.skill_types, SkillTypes::GENERATES_REMNANTS)
                 {
                     let names = ["RemnantEffect"];
                     inc += env
@@ -728,7 +746,10 @@ pub fn buff_pass(env: &mut Env) {
                 merge_buff(player_buffs.entry(spec.name.clone()).or_default(), scaled);
             }
             BuffKind::Curse => {
-                let is_aura = spec.skill_types.contains(SkillTypes::AURA);
+                let is_aura = env
+                    .cfg
+                    .skill_type_table
+                    .contains(&spec.skill_types, SkillTypes::AURA);
                 if party.is_none()
                     && is_aura
                     && caster.mod_db.flag(&caster_cfg, "SelfAurasOnlyAffectYou")
@@ -738,7 +759,10 @@ pub fn buff_pass(env: &mut Env) {
                 let curse_cfg = caster_cfg
                     .clone()
                     .with_skill_types(spec.skill_types.clone())
-                    .with_keyword_flags(crate::skill_env::skill_keyword_flags(&spec.skill_types));
+                    .with_keyword_flags(crate::skill_env::skill_keyword_flags(
+                        &spec.skill_types,
+                        &env.cfg.skill_type_table,
+                    ));
                 // Curse gate: effective mode required for hexes unless Hexproof is ignored; Marks always apply.
                 let hexproof = env.enemy.mod_db.flag(&env.cfg, "Hexproof");
                 let ignores_hexproof = (party.is_none()
@@ -864,6 +888,7 @@ pub fn buff_pass(env: &mut Env) {
                         .with_skill_types(spec.skill_types.clone())
                         .with_keyword_flags(crate::skill_env::skill_keyword_flags(
                             &spec.skill_types,
+                            &env.cfg.skill_type_table,
                         ));
                     let names = ["DebuffEffect"];
                     let inc = caster.mod_db.sum_by_name(ModType::Inc, &debuff_cfg, &names)
@@ -1088,8 +1113,11 @@ pub(super) fn party_exports(env: &Env) -> Vec<super::session::BuffSpec> {
         if !matches!(spec.kind, BuffKind::Aura | BuffKind::Curse) {
             continue;
         }
-        let is_curse_aura =
-            spec.kind == BuffKind::Curse && spec.skill_types.contains(SkillTypes::AURA);
+        let is_curse_aura = spec.kind == BuffKind::Curse
+            && env
+                .cfg
+                .skill_type_table
+                .contains(&spec.skill_types, SkillTypes::AURA);
         if spec.kind == BuffKind::Aura
             && [
                 "SelfAurasCannotAffectAllies",
@@ -1108,7 +1136,10 @@ pub(super) fn party_exports(env: &Env) -> Vec<super::session::BuffSpec> {
             .cfg
             .clone()
             .with_skill_types(spec.skill_types.clone())
-            .with_keyword_flags(crate::skill_env::skill_keyword_flags(&spec.skill_types));
+            .with_keyword_flags(crate::skill_env::skill_keyword_flags(
+                &spec.skill_types,
+                &env.cfg.skill_type_table,
+            ));
         let names: &[&str] = if spec.kind == BuffKind::Aura {
             &["AuraEffect", "BuffEffect"]
         } else if spec.is_mark {

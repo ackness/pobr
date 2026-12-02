@@ -67,7 +67,7 @@ mise exec -- cargo run -p pobr-cli -- decode-code "$(cat examples/demo-bd-test/b
 mise exec -- python3 examples/demo-bd-test/tools/make_fixture.py examples/demo-bd-test/builds/<name> --code "<pob2_code>"
 
 # 从 poe.ninja 原始 JSON 重新 ingest（raw/ 下保留历史抓取的原始数据）
-mise exec -- python3 examples/demo-bd-test/tools/ingest_ninja.py <character.json>
+mise exec -- python3 -m devtools ninja ingest <character.json> --output .cache/demo-ingest
 ```
 
 ## 样本清单（2026-06-08，Runes of Aldur）

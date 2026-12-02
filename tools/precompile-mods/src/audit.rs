@@ -628,8 +628,11 @@ mod tests {
 
     #[test]
     fn radius_grant_audit_uses_the_runtime_target_parser_and_rejects_unknown_payloads() {
-        let rules =
-            crate::parsed::compile_parser_rules(&pobr_gamedata::current_data_dir()).unwrap();
+        let rules = crate::parsed::compile_parser_rules(std::path::Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../fixtures/synthetic-pack"
+        )))
+        .unwrap();
         for kind in ["Small", "Notable"] {
             let text = format!("{kind} Passive Skills in Radius also grant +10 to maximum Life");
             let entry = parse_entry(&text, BTreeSet::new(), &rules, None);
@@ -675,8 +678,11 @@ mod tests {
 
     #[test]
     fn separate_text_consumers_are_not_modifier_parser_gaps() {
-        let rules =
-            crate::parsed::compile_parser_rules(&pobr_gamedata::current_data_dir()).unwrap();
+        let rules = crate::parsed::compile_parser_rules(std::path::Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../fixtures/synthetic-pack"
+        )))
+        .unwrap();
         for (text, channel) in [
             ("+2 to Level of all Cold Skills", "gem_property"),
             ("+4 to Level of Despair Skills", "gem_property"),
@@ -706,7 +712,7 @@ mod tests {
             );
         }
         assert_eq!(
-            parse_entry("Allocates Paragon", BTreeSet::new(), &rules, None).status,
+            parse_entry("Allocates Moon Path", BTreeSet::new(), &rules, None).status,
             Status::Parsed
         );
     }

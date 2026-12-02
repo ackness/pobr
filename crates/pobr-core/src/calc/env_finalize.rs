@@ -839,7 +839,7 @@ mod forward_enemy_modifiers_tests {
             base_action_rate: 1.0,
             ..Default::default()
         };
-        let rules = std::sync::Arc::new(crate::mod_parser::test_compiled_rules());
+        let rules = std::sync::Arc::new(crate::mod_parser::synthetic_compiled_rules());
         let dps = |enemy_cursed: bool| {
             let cfg = CalcConfig::attack()
                 .with_damage_type(DamageType::Physical)

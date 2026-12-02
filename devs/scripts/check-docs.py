@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline checker for Markdown relative links, heading anchors and doc indexes."""
+"""Offline checker for Markdown relative links and heading anchors."""
 
 import argparse
 import os
@@ -22,10 +22,6 @@ SKIP_DIRS = frozenset({
     "dist",
     "data",
 })
-DOC_INDEXES = (
-    ("docs", "docs/README.md", ("mechanics/",)),
-    ("docs/mechanics", "docs/mechanics/README.md", ()),
-)
 EXTERNAL_SCHEMES = ("http://", "https://", "mailto:", "tel:", "data:")
 
 FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
@@ -212,56 +208,17 @@ def check_links(root, skip_dirs=SKIP_DIRS):
     return errors
 
 
-def check_doc_indexes(root, indexes=DOC_INDEXES, skip_dirs=SKIP_DIRS):
-    """Verify every document in indexed directories is linked from its index document."""
-    root_resolved = root.resolve()
-    errors = []
-    for doc_dir_rel, index_rel, ignore_prefixes in indexes:
-        doc_dir = root / doc_dir_rel
-        index_path = root / index_rel
-        if not index_path.is_file():
-            errors.append(f"{index_rel}: missing documentation index")
-            continue
-        linked = set()
-        for _, raw in extract_links(index_path):
-            token = _parse_target(raw)
-            if not token or token.startswith(EXTERNAL_SCHEMES) or token.startswith("/"):
-                continue
-            target_part = token.split("#", 1)[0]
-            if not target_part:
-                continue
-            target = (index_path.parent / unquote(target_part)).resolve()
-            if target.is_relative_to(root_resolved):
-                linked.add(target)
-        index_resolved = index_path.resolve()
-        for md_path in iter_markdown_files(doc_dir, skip_dirs=skip_dirs):
-            if md_path.resolve() == index_resolved:
-                continue
-            rel = md_path.relative_to(doc_dir).as_posix()
-            if any(rel.startswith(prefix) for prefix in ignore_prefixes):
-                continue
-            if md_path.resolve() not in linked:
-                errors.append(f"{index_rel}: unindexed document {rel}")
-    return errors
-
-
-def check_repo(root=ROOT, indexes=DOC_INDEXES, skip_dirs=SKIP_DIRS):
-    return check_links(root, skip_dirs=skip_dirs) + check_doc_indexes(
-        root, indexes=indexes, skip_dirs=skip_dirs
-    )
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=ROOT, help="repository root to check")
     args = parser.parse_args()
-    errors = check_repo(args.root)
+    errors = check_links(args.root)
     if errors:
         for error in errors:
             print(error)
         return 1
     count = len(iter_markdown_files(args.root))
-    print(f"Docs OK: {count} Markdown files, {len(DOC_INDEXES)} indexes verified.")
+    print(f"Docs OK: {count} Markdown files checked.")
     return 0
 
 

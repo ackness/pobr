@@ -94,6 +94,9 @@ def steps_for(plan, packages, root=ROOT, quick=False):
             ["i18n:check"],
             ["typecheck"],
             tests,
+            # Suites pinned to the prepared data snapshot; they are excluded from
+            # the default run so a fresh source copy needs no generated assets.
+            *([] if quick else [["test:real-data"]]),
             *([] if quick else [["test:worker"]]),
         )]
     if (plan["scripts"] or plan["full"]) and not quick:

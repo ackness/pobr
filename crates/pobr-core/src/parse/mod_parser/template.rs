@@ -13,7 +13,8 @@ use pobr_data::catalog::stat_map::StatMapValue;
 
 use crate::{ActorRef, ModTag};
 use pobr_data::modifier::{KeywordFlags, ModFlags};
-use pobr_data::prelude::{DamageType, SkillTypes};
+use pobr_data::prelude::DamageType;
+use pobr_data::skill::SkillTypeTable;
 
 /// Instantiate a placeholder string value against the captures (`$n` substitutes directly,
 /// `$n:cap` capitalizes it, `+` between segments concatenates literals; non-placeholder
@@ -134,7 +135,11 @@ fn field_number_capop(value: &StatMapValue, captures: &[String]) -> Option<f64> 
 /// **Not mappable** (no pobr landing point, returns `None`; the line can still produce other
 /// mods, but the caller uses this to treat the whole line as a conservative mismatch — see
 /// engine): `GlobalEffect` / `ItemCondition` etc.
-pub fn compile_tag(tag: &TagTemplate, captures: &[String]) -> Option<ModTag> {
+pub fn compile_tag(
+    tag: &TagTemplate,
+    captures: &[String],
+    skill_type_table: &SkillTypeTable,
+) -> Option<ModTag> {
     let f = &tag.fields;
     match tag.tag_type.as_str() {
         "Multiplier" => {
@@ -229,11 +234,8 @@ pub fn compile_tag(tag: &TagTemplate, captures: &[String]) -> Option<ModTag> {
         "SkillType" => {
             let name = f.get("skill_type").and_then(|v| field_text(v, captures))?;
             let bare = name.trim_prefix("SkillType:");
-            // Full enum table (data-driven, A1): the rule JSON's names come from a reverse
-            // lookup against the vendor enum, so a miss means corrupted data — debug builds
-            // assert loudly (surfaced for A2), release builds conservatively drop the tag.
-            let st = SkillTypes::from_pob2_name(bare);
-            debug_assert!(st.is_some(), "unknown SkillType name: {bare}");
+            // A missing dynamic type must not make a scoped rule unrestricted.
+            let st = skill_type_table.from_name(bare);
             // "Non-Channelling Spells …", "effect of Non-Curse Auras": the
             // rule names the type the skill must not have.
             let neg = f.get("neg").and_then(field_bool).unwrap_or(false);
@@ -610,6 +612,10 @@ mod tests {
     use super::*;
     use std::collections::BTreeMap;
 
+    fn compile_tag_standalone(tag: &TagTemplate, captures: &[String]) -> Option<ModTag> {
+        compile_tag(tag, captures, &SkillTypeTable::default())
+    }
+
     fn tag(ty: &str, fields: &[(&str, StatMapValue)]) -> TagTemplate {
         TagTemplate {
             tag_type: ty.to_string(),
@@ -643,7 +649,7 @@ mod tests {
                 ("div", StatMapValue::Text("$1".into())),
             ],
         );
-        let got = compile_tag(&t, &["3".into()]).unwrap();
+        let got = compile_tag_standalone(&t, &["3".into()]).unwrap();
         match got {
             ModTag::Multiplier { var, div, .. } => {
                 assert_eq!(var, "Rage");
@@ -663,7 +669,7 @@ mod tests {
                 ("actor", StatMapValue::Text("enemy".into())),
             ],
         );
-        let got = compile_tag(&t, &["10".into(), "intimidate".into()]).unwrap();
+        let got = compile_tag_standalone(&t, &["10".into(), "intimidate".into()]).unwrap();
         match got {
             ModTag::Multiplier {
                 var, div, actor, ..
@@ -683,7 +689,7 @@ mod tests {
             &[("var", StatMapValue::Text("Onslaught".into()))],
         );
         assert_eq!(
-            compile_tag(&t, &[]).unwrap(),
+            compile_tag_standalone(&t, &[]).unwrap(),
             ModTag::condition("Onslaught", false)
         );
     }
@@ -703,7 +709,7 @@ mod tests {
             )],
         );
         assert_eq!(
-            compile_tag(&t, &["shield".into()]).unwrap(),
+            compile_tag_standalone(&t, &["shield".into()]).unwrap(),
             ModTag::condition("UsingShield", false)
         );
     }
@@ -724,7 +730,7 @@ mod tests {
             )],
         );
         assert_eq!(
-            compile_tag(&t, &["claw".into(), "shield".into()]).unwrap(),
+            compile_tag_standalone(&t, &["claw".into(), "shield".into()]).unwrap(),
             ModTag::ConditionAnyOf {
                 vars: vec!["UsingClaw".into(), "UsingShield".into()],
                 negated: false,
@@ -753,7 +759,7 @@ mod tests {
             ],
         );
         assert_eq!(
-            compile_tag(&t, &[]).unwrap(),
+            compile_tag_standalone(&t, &[]).unwrap(),
             ModTag::ConditionAnyOf {
                 vars: vec!["EnemyNearbyRareOrUniqueEnemy".into(), "RareOrUnique".into()],
                 negated: false,
@@ -772,7 +778,7 @@ mod tests {
             &[("skillName", StatMapValue::Text("Grenade".into()))],
         );
         assert_eq!(
-            compile_tag(&t, &[]).unwrap(),
+            compile_tag_standalone(&t, &[]).unwrap(),
             ModTag::SkillName {
                 names: vec!["grenade".into()],
             }
@@ -786,7 +792,7 @@ mod tests {
             "GlobalEffect",
             &[("effectName", StatMapValue::Text("Buff".into()))],
         );
-        assert!(compile_tag(&t, &[]).is_none());
+        assert!(compile_tag_standalone(&t, &[]).is_none());
         assert!(!is_mappable_tag_type("GlobalEffect"));
     }
 
@@ -807,7 +813,7 @@ mod tests {
             ],
         );
         assert_eq!(
-            compile_tag(&t, &[]).unwrap(),
+            compile_tag_standalone(&t, &[]).unwrap(),
             ModTag::condition("EnemyPoisoned", true)
         );
     }
@@ -824,7 +830,7 @@ mod tests {
                 ("threshold", StatMapValue::Text("$1".into())),
             ],
         );
-        assert!(compile_tag(&t, &["5".into()]).is_none());
+        assert!(compile_tag_standalone(&t, &["5".into()]).is_none());
         // A **lower-bound** threshold (upper defaults to false) on a non-ailment, non-distance
         // var → produced without further checks (A2 batch 2: a missing key reads as 0, and
         // 0 < threshold doesn't activate, so it's safe to under-apply; once the orchestrator
@@ -840,7 +846,7 @@ mod tests {
             ],
         );
         assert_eq!(
-            compile_tag(&t2, &[]).unwrap(),
+            compile_tag_standalone(&t2, &[]).unwrap(),
             ModTag::MultiplierThreshold {
                 var: "Rage".into(),
                 threshold: 1.0,
@@ -857,7 +863,7 @@ mod tests {
                 ("upper", StatMapValue::Bool(true)),
             ],
         );
-        assert!(compile_tag(&t3, &[]).is_none());
+        assert!(compile_tag_standalone(&t3, &[]).is_none());
     }
 
     /// `MultiplierThreshold{var=enemyDistance}` ("within/further than N metres") →
@@ -874,7 +880,7 @@ mod tests {
             ],
         );
         assert_eq!(
-            compile_tag(&within, &["2".into()]).unwrap(),
+            compile_tag_standalone(&within, &["2".into()]).unwrap(),
             ModTag::MultiplierThreshold {
                 var: "enemyDistance".into(),
                 threshold: 20.0,
@@ -893,7 +899,7 @@ mod tests {
             ],
         );
         assert_eq!(
-            compile_tag(&t, &["4".into()]).unwrap(),
+            compile_tag_standalone(&t, &["4".into()]).unwrap(),
             ModTag::Multiplier {
                 var: "Stage".into(),
                 div: 1.0,
@@ -914,7 +920,7 @@ mod tests {
             ],
         );
         assert_eq!(
-            compile_tag(&bad_limit, &["4".into()]).unwrap(),
+            compile_tag_standalone(&bad_limit, &["4".into()]).unwrap(),
             ModTag::Multiplier {
                 var: "Stage".into(),
                 div: 1.0,
@@ -940,7 +946,7 @@ mod tests {
             ],
         );
         assert_eq!(
-            compile_tag(&at_least_dex, &["200".into()]).unwrap(),
+            compile_tag_standalone(&at_least_dex, &["200".into()]).unwrap(),
             ModTag::StatThreshold {
                 stat: "Dexterity".into(),
                 threshold: 200.0,
@@ -957,7 +963,7 @@ mod tests {
             ],
         );
         assert_eq!(
-            compile_tag(&below_dex, &["100".into()]).unwrap(),
+            compile_tag_standalone(&below_dex, &["100".into()]).unwrap(),
             ModTag::StatThreshold {
                 stat: "Dexterity".into(),
                 threshold: 99.0,
@@ -973,7 +979,7 @@ mod tests {
             ],
         );
         assert_eq!(
-            compile_tag(&armour_on_body, &[]).unwrap(),
+            compile_tag_standalone(&armour_on_body, &[]).unwrap(),
             ModTag::StatThreshold {
                 stat: "ArmourOnbodyarmour".into(),
                 threshold: 1.0,
@@ -990,7 +996,7 @@ mod tests {
                 ("upper", StatMapValue::Bool(true)),
             ],
         );
-        assert_eq!(compile_tag(&no_mana_reserved, &[]), None);
+        assert_eq!(compile_tag_standalone(&no_mana_reserved, &[]), None);
 
         let zero_lower_post_perform = tag(
             "StatThreshold",
@@ -999,7 +1005,7 @@ mod tests {
                 ("threshold", StatMapValue::Number(0.0)),
             ],
         );
-        assert_eq!(compile_tag(&zero_lower_post_perform, &[]), None);
+        assert_eq!(compile_tag_standalone(&zero_lower_post_perform, &[]), None);
 
         // Compound/stat-based thresholds stay unmapped so special_mods or conservative gating wins.
         let stat_list = tag(
@@ -1015,7 +1021,7 @@ mod tests {
                 ("threshold", StatMapValue::Number(1.0)),
             ],
         );
-        assert_eq!(compile_tag(&stat_list, &[]), None);
+        assert_eq!(compile_tag_standalone(&stat_list, &[]), None);
 
         let threshold_stat = tag(
             "StatThreshold",
@@ -1024,7 +1030,7 @@ mod tests {
                 ("thresholdStat", StatMapValue::Text("Dexterity".into())),
             ],
         );
-        assert_eq!(compile_tag(&threshold_stat, &[]), None);
+        assert_eq!(compile_tag_standalone(&threshold_stat, &[]), None);
     }
 
     #[test]

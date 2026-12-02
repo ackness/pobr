@@ -3,14 +3,16 @@
 // path (WASM exports + the display modules in web/src/lib) run over build codes, reporting
 // errors, raw ids in names, untranslated text and unsupported lines.
 //
-//   node web/scripts/display-audit.mjs [--release <tag> | --package <dir | .tar.gz>]
+//   node web/scripts/display-audit.mjs [--release <tag> | --package <dir | .tar.gz> | --data-root <dir>]
 //        [--refresh] [--langs en-US,zh-CN,zh-TW] [--json FILE] [--samples N] [--no-lines] [--strict]
 //        <set dir | build dir | code.txt ...>
 //
 // Engine: by default the current Web build (web/src/wasm/pkg + web/public/data, from
-// `mise run web build`); --package takes a standalone WASM package (a release asset or
-// `pnpm --dir web package-wasm` output); --release downloads that release's package once
-// (--refresh downloads it again, e.g. after a re-run replaced the asset).
+// `mise run web build`); --data-root (or POBR_DATA_ROOT) loads a candidate schema-3 snapshot
+// directory directly with the local WASM without modifying web/public/data; --package takes a
+// standalone WASM package (a release asset or `pnpm --dir web package-wasm` output); --release
+// downloads that release's package once (--refresh downloads it again, e.g. after a re-run
+// replaced the asset).
 // Builds: a set dir from `mise run builds:fetch` (builds/<name>/code.txt), a dir of
 // <name>/code.txt, a build dir or code files. --strict exits 1 on errors or raw-id names.
 import { execFileSync } from 'node:child_process';
@@ -20,6 +22,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { gunzipSync } from 'node:zlib';
+import { snapshotFiles } from './sync-data.mjs';
 
 const repoRoot = fileURLToPath(new URL('../../', import.meta.url));
 const webDir = join(repoRoot, 'web');
@@ -28,6 +31,7 @@ const { values: opt, positionals } = parseArgs({
   options: {
     package: { type: 'string' },
     release: { type: 'string' },
+    'data-root': { type: 'string' },
     json: { type: 'string' },
     langs: { type: 'string', default: 'en-US,zh-CN,zh-TW' },
     'no-lines': { type: 'boolean', default: false },
@@ -36,8 +40,9 @@ const { values: opt, positionals } = parseArgs({
     refresh: { type: 'boolean', default: false },
   },
 });
-if (!positionals.length || (opt.package && opt.release)) {
-  console.error('usage: display-audit.mjs [--release <tag> | --package <dir|.tar.gz>] [--json FILE] [--strict] <set dir | build dir | code.txt ...>');
+const sourceModes = Number(Boolean(opt.package)) + Number(Boolean(opt.release)) + Number(Boolean(opt['data-root']));
+if (!positionals.length || sourceModes > 1) {
+  console.error('usage: display-audit.mjs [--release <tag> | --package <dir|.tar.gz> | --data-root <dir>] [--json FILE] [--strict] <set dir | build dir | code.txt ...>');
   process.exit(2);
 }
 const SAMPLES = Number(opt.samples);
@@ -89,7 +94,22 @@ function loadEngineSource() {
     const manifest = JSON.parse(readFileSync(join(pkg, 'manifest.json'), 'utf8'));
     return { dir: pkg, label: `package ${manifest.packageVersion}`, version: data.version, files: data.files };
   }
-  const dir = join(webDir, 'src/wasm/pkg'), dataRoot = join(webDir, 'public/data');
+  const dir = join(webDir, 'src/wasm/pkg');
+  const explicitDataRoot = opt['data-root'] || process.env.POBR_DATA_ROOT || null;
+  if (explicitDataRoot) {
+    if (!existsSync(join(dir, 'pobr_wasm.js'))) {
+      throw new Error('No local WASM build found: run `mise run web build`, or pass --package / --release');
+    }
+    const resolvedRoot = resolve(explicitDataRoot);
+    const dataVersion = opt['data-root']
+      ? readFileSync(join(resolvedRoot, 'CURRENT'), 'utf8').trim()
+      : undefined;
+    const snapshot = snapshotFiles({ dataRoot: resolvedRoot, version: dataVersion });
+    const files = Object.fromEntries([...snapshot.copies].map(([rel, path]) => [rel, readFileSync(path, 'utf8')]));
+    const version = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')).version;
+    return { dir, dataRoot: resolvedRoot, label: `web build ${version} (data-root ${resolvedRoot})`, version: snapshot.version, files, local: true };
+  }
+  const dataRoot = join(webDir, 'public/data');
   if (!existsSync(join(dir, 'pobr_wasm.js')) || !existsSync(join(dataRoot, 'manifest.json'))) {
     throw new Error('No Web build found: run `mise run web build`, or pass --package / --release');
   }
@@ -118,7 +138,14 @@ for (const [path, content] of Object.entries(source.files)) engine.stageDataFile
 engine.initStagedData();
 if (!engine.isDataReady()) throw new Error('game data init failed');
 const file = rel => (rel in source.files ? JSON.parse(source.files[rel]) : undefined);
-setGameLocales(JSON.parse(engine.availableLocales()));
+const availableLocales = JSON.parse(engine.availableLocales());
+setGameLocales(availableLocales);
+// English is built in. Other requested languages need both a loaded locale
+// and its native display catalog, not just English fallback with no raw IDs.
+const missingLanguages = source.dataRoot ? LANGS.filter(lang => lang !== 'en-US'
+  && (!availableLocales.some(locale => locale.code === lang)
+    || !Object.hasOwn(source.files, `i18n/${lang}/display_texts.json`))) : [];
+if (missingLanguages.length) console.error(`Missing candidate display languages: ${missingLanguages.join(', ')}`);
 
 /** Calls one export; a thrown error or an `{error:…}` JSON body both count as failures. */
 function call(name, ...args) {
@@ -379,8 +406,9 @@ function codeFiles(path) {
   if (existsSync(join(dir, 'code.txt'))) return [join(dir, 'code.txt')];
   return readdirSync(dir).sort().map(entry => join(dir, entry, 'code.txt')).filter(existsSync);
 }
-const inputs = positionals.flatMap(codeFiles);
-if (!inputs.length) { console.error('no code.txt found in the given paths'); process.exit(2); }
+const groups = positionals.map(codeFiles);
+if (groups.some(paths => !paths.length)) { console.error('each input must contain at least one code.txt'); process.exit(2); }
+const inputs = [...new Set(groups.flat())];
 const results = [];
 for (const path of inputs) {
   const name = basename(path) === 'code.txt' ? basename(dirname(path)) : basename(path);
@@ -388,6 +416,7 @@ for (const path of inputs) {
   let result;
   try { result = auditBuild(name, readFileSync(path, 'utf8').trim()); }
   catch (error) { result = { name, problems: [{ kind: 'audit exception', detail: String(error?.stack ?? error) }], groups: [] }; }
+  result.input = path;
   result.ms = Date.now() - started;
   results.push(result);
   process.stderr.write(`${name}: ${result.problems.length} findings (${result.ms} ms)\n`);
@@ -434,5 +463,8 @@ for (const r of results) {
     + `${r.problems.length} findings${Object.keys(kinds).length ? ': ' : ''}`
     + Object.entries(kinds).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k, n]) => `${k} ×${n}`).join(', '));
 }
-if (opt.json) writeFileSync(opt.json, JSON.stringify({ source: source.label, data: source.version, catalogRaw, results }, null, 2));
-if (opt.strict && (strictFailures || Object.values(catalogRaw).some(ids => ids.length))) process.exit(1);
+if (opt.json) writeFileSync(opt.json, JSON.stringify({
+  source: source.label, dataRoot: source.dataRoot, data: source.version,
+  missingLanguages, catalogRaw, results,
+}, null, 2));
+if (opt.strict && (strictFailures || missingLanguages.length || Object.values(catalogRaw).some(ids => ids.length))) process.exit(1);

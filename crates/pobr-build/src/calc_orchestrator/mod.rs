@@ -81,6 +81,7 @@ pub(crate) use diagnosis::{
     read_from_build_structure, read_outside_the_database, read_under_a_state,
 };
 mod selection_memo;
+use selection_memo::{SelectionMemo, SelectionScope};
 mod sources;
 use sources::SourceWriter;
 pub use sources::{LineFate, ReceivedLine};
@@ -256,8 +257,11 @@ fn default_parser_rules()
                 data.weapon_types()
                     .map_err(|e| format!("failed to load weapon_types.json: {e}"))?,
             );
-            pobr_core::mod_parser::CompiledParserRules::compile_with_weapon_types(
-                &doc, &special, &weapons,
+            pobr_core::mod_parser::CompiledParserRules::compile_for_tables(
+                &doc,
+                &special,
+                &weapons,
+                data.skill_type_table().map_err(|e| e.to_string())?.clone(),
             )
             .map(Arc::new)
             .map_err(|e| format!("parser rule compilation failed: {e:?}"))
@@ -288,7 +292,10 @@ fn default_constants() -> Result<std::sync::Arc<pobr_data::catalog::RuntimeConst
 /// [`default_constants`] (the default data directory; missing = error).
 /// For end-to-end attribution, use [`calculate_with_data`].
 pub fn calculate(build: &Build, options: &OrchestratorOptions) -> Result<OutputTable, BuildError> {
-    let mut session = text_session(build, options)?;
+    perform_text_session(text_session(build, options)?)
+}
+
+fn perform_text_session(mut session: CalculationSession) -> Result<OutputTable, BuildError> {
     let minimal = session
         .perform_minimal()
         .map_err(|e| BuildError::Calc(e.to_string()))?;
@@ -300,10 +307,27 @@ fn text_session(
     build: &Build,
     options: &OrchestratorOptions,
 ) -> Result<CalculationSession, BuildError> {
-    let cfg = build.config.to_calc_config();
+    text_session_with_data(
+        build,
+        options,
+        default_constants()?,
+        default_parser_rules()?,
+    )
+}
+
+fn text_session_with_data(
+    build: &Build,
+    options: &OrchestratorOptions,
+    constants: std::sync::Arc<pobr_data::catalog::RuntimeConstants>,
+    rules: std::sync::Arc<pobr_core::mod_parser::CompiledParserRules>,
+) -> Result<CalculationSession, BuildError> {
+    let cfg = build
+        .config
+        .to_calc_config()
+        .with_skill_type_table(rules.skill_type_table().clone());
     let mut session = CalculationSession::new(options.base_input).with_config(cfg);
-    session.set_constants(default_constants()?);
-    session.set_parser_rules(default_parser_rules()?);
+    session.set_constants(constants);
+    session.set_parser_rules(rules);
 
     // Item mods: injected in enchant → implicit → explicit order (matching PoB's source layering).
     let item_texts = collect_item_texts(build);
@@ -394,7 +418,7 @@ pub fn calculate_skill_metrics(
     let prepared = prepared_build_view(build, data, options);
     let mut scoped = prepared.as_ref().clone();
     // Every effect is calculated from this one build, whose selection alone changes.
-    let _scope = selection_memo::SelectionScope::enter(&scoped, data);
+    let memo = SelectionMemo::new(data);
     let mut skills = Vec::new();
     for (group_index, group) in prepared.socket_groups.iter().enumerate() {
         if !group.enabled || !group.active_in_weapon_set(build.weapon_set) {
@@ -427,7 +451,7 @@ pub fn calculate_skill_metrics(
                 ));
             } else {
                 let mut context = CalculationContext::new(data, options);
-                match calculate_prepared_with_context(&scoped, data, options, &mut context) {
+                match calculate_prepared_in_scope(memo.scoped_to(&scoped), options, &mut context) {
                     Ok(session) => {
                         row.unsupported_modifiers = session.unsupported_modifier_texts().to_vec();
                         row.output = Some(session.output().clone());
@@ -634,17 +658,16 @@ fn attributes_without_skills(
     data: &BuildData,
     options: &DataOrchestratorOptions,
 ) -> [f64; 3] {
-    // Sourcing reads the character's results more than once; they are settled once for this build.
-    let _scope = selection_memo::SelectionScope::enter_unless_named(build, data);
+    let memo = SelectionMemo::new(data);
+    let scope = memo.scoped_to(build);
     let sourced = || -> Result<[f64; 3], BuildError> {
-        let main = stage_resolve_main_skill(build, data);
+        let main = stage_resolve_main_skill(scope);
         let (resolved_config, base_cfg) = stage_resolve_config(build, data, options);
         let (cfg, enemy_tier) =
             stage_build_cfg(build, data, options, &main, &resolved_config, base_cfg);
         let weapons = stage_weapon_bases(build, data, &main, options.base_input);
         let ctx = StageCtx {
-            build,
-            data,
+            scope,
             options,
             main,
             weapons,
@@ -656,8 +679,7 @@ fn attributes_without_skills(
         let main_weapon_active = conditions::attacks_with_weapon(&ctx.main.main_skill_types);
         inject_items(
             &mut session,
-            build,
-            data,
+            scope,
             ctx.weapons.off_hand_weapon.is_some(),
             main_weapon_active,
         )?;
@@ -709,25 +731,31 @@ pub(crate) fn with_extra_gem_bonuses<'a>(
     Cow::Owned(build)
 }
 
-/// Calculates a prepared build view. Trigger sources change only skill selection,
-/// so they reuse this entry point without applying additive gem quality again.
+/// Calculates a prepared build view in a fresh memo.
 fn calculate_prepared_with_context(
     build: &Build,
     data: &BuildData,
     options: &DataOrchestratorOptions,
     context: &mut CalculationContext,
 ) -> Result<CompletedCalculationSession, BuildError> {
-    // The character's own results are read once for this build and its trigger
-    // sources, whose builds differ from it in the selection alone.
-    let _scope = selection_memo::SelectionScope::enter_unless_named(build, data);
-    let main = stage_resolve_main_skill(build, data);
+    let memo = SelectionMemo::new(data);
+    calculate_prepared_in_scope(memo.scoped_to(build), options, context)
+}
+
+/// Calculates a selection of an already prepared build, without reapplying gem quality.
+fn calculate_prepared_in_scope(
+    scope: SelectionScope<'_>,
+    options: &DataOrchestratorOptions,
+    context: &mut CalculationContext,
+) -> Result<CompletedCalculationSession, BuildError> {
+    let (build, data) = (scope.build, scope.data);
+    let main = stage_resolve_main_skill(scope);
     let (resolved_config, base_cfg) = stage_resolve_config(build, data, options);
     let (cfg, enemy_tier) =
         stage_build_cfg(build, data, options, &main, &resolved_config, base_cfg);
     let weapons = stage_weapon_bases(build, data, &main, options.base_input);
     let ctx = StageCtx {
-        build,
-        data,
+        scope,
         options,
         main,
         weapons,
@@ -755,8 +783,7 @@ fn calculate_prepared_with_context(
     let main_weapon_active = conditions::attacks_with_weapon(&ctx.main.main_skill_types);
     inject_items(
         &mut session,
-        build,
-        data,
+        scope,
         ctx.weapons.off_hand_weapon.is_some(),
         main_weapon_active,
     )?;
@@ -787,7 +814,7 @@ fn calculate_prepared_with_context(
     inject_skill_gems(&mut session, build, data)?;
 
     // 4b/4b'/4b''. Aura·curse BuffSpec + support-granted buffs + herald presence count/conditions.
-    inject_buffs_and_heralds(context, &mut session, build, data);
+    inject_buffs_and_heralds(context, &mut session, scope);
 
     // Mark's self offensive buff + non-main-group exposure supports.
     inject_self_buff_exposure(
@@ -830,7 +857,7 @@ fn calculate_prepared_with_context(
         session.prepare_giants_blood_dual_wielding();
     }
     inject_build_multipliers(&mut session, build, data);
-    inject_spirit_reservation(&mut session, build, data);
+    inject_spirit_reservation(&mut session, scope);
 
     // Core owns actor-derived values; build supplies starting attributes and equipment facts.
     let class = options.inject_character_base.then(|| {
@@ -862,7 +889,7 @@ fn calculate_prepared_with_context(
     // `OutputTable.minions`. Gate: only wired in when some active skill resolves a
     // nonempty minion_list — a non-summoning build never triggers this, zero behavior
     // impact on the existing 18 builds.
-    spawn_minions(&mut session, build, data);
+    spawn_minions(&mut session, scope);
     // "for each Minion in your Presence" counts the minions just created, or
     // the configured number.
     session.bridge_minion_presence();
@@ -877,8 +904,7 @@ fn calculate_prepared_with_context(
 
 /// Fully resolved inputs used by source injection. No field is filled by a later stage.
 struct StageCtx<'a> {
-    build: &'a Build,
-    data: &'a BuildData,
+    scope: SelectionScope<'a>,
     options: &'a DataOrchestratorOptions,
     main: ResolvedMainSkill<'a>,
     weapons: ResolvedWeapons,
@@ -1062,7 +1088,7 @@ fn resolve_name_spec_gems(build: &Build, data: &BuildData) -> Option<Build> {
 /// Rule injection must precede any subsequent `add_item` / `add_passive_nodes` /
 /// `add_gem` (each injection point's comment notes the basis).
 fn stage_create_session(ctx: &StageCtx<'_>, cfg: CalcConfig) -> SourceWriter {
-    let data = ctx.data;
+    let data = ctx.scope.data;
     let mut session = CalculationSession::new(ctx.weapons.base_input).with_config(cfg);
     // The injection pipeline: injects the runtime constants bundle loaded by GameData
     // into calc (must come after with_config — with_config replaces cfg wholesale).
@@ -1254,3 +1280,22 @@ fn test_context(data: &BuildData) -> CalculationContext {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(all(feature = "test-real-data", not(test)))]
+#[doc(hidden)]
+#[path = "../../tests/real_data/orchestrator.rs"]
+pub mod real_data;
+
+#[cfg(test)]
+pub(crate) fn synthetic_calculate(
+    build: &Build,
+    options: &OrchestratorOptions,
+) -> Result<OutputTable, BuildError> {
+    let data = crate::synthetic_build_data();
+    perform_text_session(text_session_with_data(
+        build,
+        options,
+        data.constants,
+        data.parser_rules.unwrap(),
+    )?)
+}

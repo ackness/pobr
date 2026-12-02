@@ -1,7 +1,7 @@
 //! The Minion domain: base stat derivation for an independent Actor + the
 //! player→minion three-channel injection.
 //!
-//! Core mental model (agent-docs/minions.md): a minion is an **independent
+//! Core mental model (docs/mechanics/reference/minions.md): a minion is an **independent
 //! Actor** holding its own `ModDb`, and its offence/defence **reuses** the
 //! player's offence/defence pipeline -- only the Actor/ModDb is swapped for
 //! the minion's. Ordinary mods on the player **do not transfer to the
@@ -16,7 +16,7 @@
 //! `Env.minions`. It doesn't touch perform/env/actor.
 //!
 //! Sources:
-//! - agent-docs/minions.md (§1 monster-style scaling, §1.5 intrinsics, §2 transfer rules, §5 flags).
+//! - docs/mechanics/reference/minions.md (§1 monster-style scaling, §1.5 intrinsics, §2 transfer rules, §5 flags).
 //! - PoB2 `src/Modules/CalcPerform.lua` (env.minion initialization,
 //!   CritMultiplier/CannotBeEvaded, MinionModifier/attribute infusion injection, L1007/L1063/L1676).
 //! - PoB2 `src/Modules/CalcActiveSkill.lua` (minion level resolution, lifeTable/damageTable, virtual weapon).
@@ -51,7 +51,7 @@ pub const MINION_RESISTANCE_STATS: [&str; 12] = [
 /// A minion's intrinsic crit damage bonus (`playerMinionIntrinsicStats.base_critical_hit_damage_bonus`).
 /// A minion's final crit damage base = the monster base
 /// (`MONSTER_BASE_CRIT_DAMAGE_BONUS`=30) + this intrinsic (70) = 100.
-/// Source: agent-docs/minions.md §1.5; PoB2 Misc.lua / CalcPerform.lua L1007.
+/// Source: docs/mechanics/reference/minions.md §1.5; PoB2 Misc.lua / CalcPerform.lua L1007.
 pub const MINION_INTRINSIC_CRIT_DAMAGE_BONUS: f64 = 70.0;
 
 /// "spectre_tamed_beast_inherent_damage_+%_final": how much more damage a
@@ -124,7 +124,7 @@ pub fn stats_at_user_level(
 }
 
 /// A minion's virtual weapon default crit chance (`minionData.critChance`'s default value).
-/// Source: agent-docs/minions.md §1.3 / §1.5; PoB2 CalcActiveSkill.lua.
+/// Source: docs/mechanics/reference/minions.md §1.3 / §1.5; PoB2 CalcActiveSkill.lua.
 pub const MINION_DEFAULT_WEAPON_CRIT_CHANCE: f64 = 5.0;
 
 /// The minion level table (gem level → monster level): `minionLevelTable = {2,4,…,80}`.
@@ -138,7 +138,7 @@ pub const MINION_LEVEL_TABLE: [u32; 40] = [
 
 /// Maps a summoning gem's level (1..=40) to the corresponding monster level
 /// (2..=80), clamping out-of-range values to the table's edges.
-/// Source: agent-docs/minions.md §1.1; PoB2 `data.minionLevelTable`.
+/// Source: docs/mechanics/reference/minions.md §1.1; PoB2 `data.minionLevelTable`.
 pub fn minion_level_from_gem_level(gem_level: u32) -> u32 {
     let idx = (gem_level.max(1) - 1) as usize;
     let idx = idx.min(MINION_LEVEL_TABLE.len() - 1);
@@ -148,7 +148,7 @@ pub fn minion_level_from_gem_level(gem_level: u32) -> u32 {
 /// A minion's normalization multipliers (the fields of each `Minions.lua` entry). Defaults correspond to the "bare monster table".
 ///
 /// Minion base stats = the monster level baseline table × these
-/// multipliers. Source: agent-docs/minions.md §1.
+/// multipliers. Source: docs/mechanics/reference/minions.md §1.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MinionData {
     /// Life normalization coefficient (e.g. Zombie 0.7, Raging Spirit 0.25).
@@ -208,7 +208,7 @@ impl MinionData {
     /// calculation layer: `pobr-data` maintains the pure data schema, and
     /// `pobr-core` obtains normalization multipliers through this function, keeping the two layers decoupled.
     ///
-    /// Source: agent-docs/minions.md §1; PoB2 Minions.lua's fields.
+    /// Source: docs/mechanics/reference/minions.md §1; PoB2 Minions.lua's fields.
     pub fn from_def(def: &MinionDef) -> Self {
         let s = def.scaling();
         Self {
@@ -234,7 +234,7 @@ impl MinionData {
 ///
 /// A minion's attack isn't a direct damage mod, but rather a synthesized
 /// virtual weapon fed into the attack damage pipeline.
-/// Source: agent-docs/minions.md §1.3; PoB2 CalcActiveSkill.lua `weaponData1`.
+/// Source: docs/mechanics/reference/minions.md §1.3; PoB2 CalcActiveSkill.lua `weaponData1`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MinionWeaponData {
     pub physical_min: f64,
@@ -286,7 +286,7 @@ pub struct MinionInput {
 
 /// A `MinionModifier` wrapper entry: an inner mod plus an optional type restriction.
 ///
-/// Source: agent-docs/minions.md §2.2; PoB2 CalcPerform.lua L1676
+/// Source: docs/mechanics/reference/minions.md §2.2; PoB2 CalcPerform.lua L1676
 /// `if not value.type or env.minion.type == value.type then AddMod(value.mod)`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MinionModifierEntry {
@@ -451,7 +451,7 @@ impl MinionSkill {
 /// A minion's base attributes default to 0 and don't inherit the player's;
 /// only these flags infuse the player's attributes, after which the minion
 /// derives life/armour/crit through the same attribute-derivation rules.
-/// Source: agent-docs/minions.md §2.6; PoB2 CalcPerform.lua L1063
+/// Source: docs/mechanics/reference/minions.md §2.6; PoB2 CalcPerform.lua L1063
 /// (StrengthAddedToMinions / HalfStrengthAddedToMinions / DexterityAddedToMinions).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct AttributeInfusion {
@@ -482,7 +482,7 @@ pub struct MinionContext {
 /// `base/monster_scaling.json`, i.e. `cfg.constants.monster_scaling`): the
 /// minion's level is mapped via `minion_level_from_gem_level`, then looked
 /// up in the table and multiplied by the normalization multipliers.
-/// Source: agent-docs/minions.md §1; PoB2 CalcActiveSkill.lua / CalcPerform.lua.
+/// Source: docs/mechanics/reference/minions.md §1; PoB2 CalcActiveSkill.lua / CalcPerform.lua.
 pub fn derive_minion_base_stats(
     gem_level: u32,
     data: &MinionData,
@@ -684,7 +684,7 @@ pub fn build_minion_context(input: &MinionInput, scaling: &MonsterScalingTable) 
 /// `calc::perform::apply_gigantic`).
 pub const GIGANTIC: &str = "Gigantic";
 
-// Count limit / per-minion multiplier (agent-docs/minions.md §4.1)
+// Count limit / per-minion multiplier (docs/mechanics/reference/minions.md §4.1)
 
 /// Records the created population for "per Minion" and Presence modifiers.
 /// The calculation bridges these source values once before either actor is evaluated.
@@ -774,7 +774,7 @@ pub(crate) fn bridge_count_multipliers(db: &ModDb, cfg: &mut CalcConfig) {
 /// Derives the monster level corresponding to a summoning gem from
 /// `MinionDef` + skill level (Spectre uses the area level, everything else uses this table).
 ///
-/// Source: agent-docs/minions.md §1.1; PoB2 CalcActiveSkill.lua's level resolution section.
+/// Source: docs/mechanics/reference/minions.md §1.1; PoB2 CalcActiveSkill.lua's level resolution section.
 pub fn resolve_minion_level(gem_level: u32) -> u32 {
     minion_level_from_gem_level(gem_level)
 }
@@ -850,7 +850,7 @@ pub fn definition_modifiers(def: &MinionDef) -> Vec<Modifier> {
 /// converts a `MinionDef`'s (the catalog schema) normalization multipliers
 /// via [`MinionData::from_def`], then runs the same three-channel + intrinsics pipeline.
 ///
-/// Source: agent-docs/minions.md §1 / §2; PoB2 CalcPerform.lua / CalcActiveSkill.lua.
+/// Source: docs/mechanics/reference/minions.md §1 / §2; PoB2 CalcPerform.lua / CalcActiveSkill.lua.
 pub fn build_minion_context_from_def(
     def: &MinionDef,
     gem_level: u32,
@@ -903,7 +903,7 @@ mod tests {
     use crate::CalcConfig;
 
     fn scaling() -> MonsterScalingTable {
-        crate::mod_parser::test_monster_scaling()
+        crate::mod_parser::synthetic_monster_scaling()
     }
 
     #[test]

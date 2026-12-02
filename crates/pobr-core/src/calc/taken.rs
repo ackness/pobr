@@ -469,7 +469,7 @@ pub(crate) fn type_damage_reduction_max(
 /// <X>DamageReduction` (elemental types add `ElementalDamageReduction`),
 /// between 0 and the type's ceiling. It reduces hits and damage over time
 /// alike: additional Physical Damage Reduction also reduces Bleeding, where
-/// Armour does not (agent-docs/armour.md).
+/// Armour does not (docs/mechanics/reference/armour.md).
 pub(crate) fn base_damage_reduction(db: &ModDb, cfg: &CalcConfig, dt: DamageType, cap: f64) -> f64 {
     db.sum_by_name(ModType::Base, cfg, TAKEN_TYPE_NAMES[dt as usize].dr_names)
         .clamp(0.0, cap)

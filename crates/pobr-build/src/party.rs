@@ -196,7 +196,11 @@ pub struct PartyEffects {
     pub lines: Vec<(SourceId, String, bool)>,
 }
 
-pub fn member_effects(member: &PartyMember, index: usize) -> PartyEffects {
+pub fn member_effects(
+    member: &PartyMember,
+    index: usize,
+    skill_type_table: &pobr_data::skill::SkillTypeTable,
+) -> PartyEffects {
     let mut out = PartyEffects {
         buffs: Vec::new(),
         enemy: Vec::new(),
@@ -308,7 +312,8 @@ pub fn member_effects(member: &PartyMember, index: usize) -> PartyEffects {
                 let strength = fields.next().and_then(|v| v.parse::<f64>().ok());
                 let payload = fields.next();
                 if let (Some(strength), Some(payload), Some(template)) = (strength, payload, &spec)
-                    && let Some(modifier) = parse_modifier(payload, &source, &stats)
+                    && let Some(modifier) =
+                        parse_modifier(payload, &source, &stats, skill_type_table)
                 {
                     let mut buff = template.clone();
                     buff.name = name.into();
@@ -325,7 +330,7 @@ pub fn member_effects(member: &PartyMember, index: usize) -> PartyEffects {
                 out.lines.push((source.clone(), line.into(), false));
                 continue;
             }
-            let parsed = parse_modifier(line, &source, &stats);
+            let parsed = parse_modifier(line, &source, &stats, skill_type_table);
             out.lines.push((
                 parsed
                     .as_ref()
@@ -361,6 +366,7 @@ fn parse_modifier(
     line: &str,
     source: &SourceId,
     stats: &BTreeMap<String, f64>,
+    skill_type_table: &pobr_data::skill::SkillTypeTable,
 ) -> Option<Modifier> {
     use pobr_core::rules::stat_map_engine::translate_tag;
     use pobr_data::catalog::stat_map::StatMapValue;
@@ -490,7 +496,9 @@ fn parse_modifier(
             }
             continue;
         }
-        modifier.tags.push(translate_tag(&map).ok()?);
+        modifier
+            .tags
+            .push(translate_tag(&map, skill_type_table).ok()?);
     }
     let id = SourceId::new(SourceKind::Buff, format!("{}.{}", source.id, fields[1]));
     modifier.origin = Some(ModifierSource::new(id).with_raw_text(line));

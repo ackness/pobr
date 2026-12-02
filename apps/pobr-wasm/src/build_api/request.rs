@@ -10,17 +10,18 @@ use std::cell::OnceCell;
 use std::collections::BTreeMap;
 
 use pobr_build::build::GemSkillRef;
+use pobr_build::build_session::EquipmentTarget;
 use pobr_build::{
     Build, BuildData, CharacterIdentity, DataOrchestratorOptions, SocketGroup, WeaponSet,
     calculate_with_data_session_prepared, decode_pob_code, import_build,
     import_build_with_allocated_nodes, radius_jewel_from_text,
 };
 use pobr_core::calc::{CompletedCalculationSession, MinimalInput};
-use pobr_core::item_text::parse_pob_xml_item;
+use pobr_core::item_text::{ItemTextError, parse_pob_xml_item};
 use pobr_core::rules::config_interpreter::ConfigInputValue;
 use pobr_data::build_config::CustomModifierBlock;
 use pobr_data::display_stat::{DisplayStatCategory, DisplayStatId, DisplayStatValue};
-use pobr_data::item::EquipmentSlot;
+use pobr_data::item::{EquipmentSlot, Item};
 use pobr_data::monster::EnemyTier;
 use pobr_data::passive_tree::{AttributeChoice, NodeId};
 use serde::{Deserialize, Serialize};
@@ -40,6 +41,62 @@ pub(crate) struct SlotIssue {
     /// The equipment slot id / `Flask N`·`Charm N` slot name / `Jewel@<socket_node>`.
     pub(crate) slot: String,
     pub(crate) message: String,
+}
+
+/// Keep request order even for successfully parsed slots. The public issue DTO
+/// does not distinguish the two weapon sets and its array order is observable.
+#[derive(Clone)]
+pub(super) struct EquipmentEntry {
+    pub slot: EquipmentSlot,
+    pub issue: Option<SlotIssue>,
+}
+
+#[derive(Default, Clone)]
+pub(super) struct BuildOverrideIssues {
+    pub items: Option<Vec<EquipmentEntry>>,
+    pub alternate_items: Option<Vec<EquipmentEntry>>,
+    rest: Vec<SlotIssue>,
+}
+
+impl BuildOverrideIssues {
+    pub fn with_imported(&self, imported: Vec<SlotIssue>) -> Vec<SlotIssue> {
+        let mut issues = imported;
+        issues.extend(
+            self.items
+                .iter()
+                .chain(&self.alternate_items)
+                .flatten()
+                .filter_map(|entry| entry.issue.clone()),
+        );
+        issues.extend_from_slice(&self.rest);
+        issues
+    }
+}
+
+pub(super) fn equipment_slot(id: &str, target: EquipmentTarget) -> Result<EquipmentSlot, ApiError> {
+    let slot = slot_from_id(id).map_err(|e| ApiError::bad_request(e).with_slot(id))?;
+    if matches!(target, EquipmentTarget::Alternate)
+        && !matches!(slot, EquipmentSlot::Weapon1 | EquipmentSlot::Weapon2)
+    {
+        return Err(
+            ApiError::bad_request("alternate_items must contain only weapons").with_slot(id),
+        );
+    }
+    Ok(slot)
+}
+
+pub(super) fn parse_equipment(slot: EquipmentSlot, text: &str) -> (Option<Item>, EquipmentEntry) {
+    let (item, issue) = match parse_request_item(&localize_input_text(text)) {
+        Ok(item) => (Some(item), None),
+        Err(e) => (
+            None,
+            Some(SlotIssue {
+                slot: slot.id().to_owned(),
+                message: format!("{e:?}"),
+            }),
+        ),
+    };
+    (item, EquipmentEntry { slot, issue })
 }
 
 pub(crate) fn parse_attribute_choice(s: &str) -> Result<AttributeChoice, String> {
@@ -320,6 +377,17 @@ pub(crate) fn validate_equipment_jewels(jewels: &[SlotItemInput]) -> Result<(), 
     Ok(())
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(super) static ITEM_PARSE_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn parse_request_item(text: &str) -> Result<Item, ItemTextError> {
+    #[cfg(test)]
+    ITEM_PARSE_CALLS.with(|count| count.set(count.get() + 1));
+    parse_pob_xml_item(text)
+}
+
 fn parse_enemy_tier(s: &str) -> Result<EnemyTier, String> {
     match s {
         "none" => Ok(EnemyTier::None),
@@ -330,7 +398,7 @@ fn parse_enemy_tier(s: &str) -> Result<EnemyTier, String> {
     }
 }
 
-fn json_to_config_value(v: &serde_json::Value) -> Result<ConfigInputValue, String> {
+pub(super) fn json_to_config_value(v: &serde_json::Value) -> Result<ConfigInputValue, String> {
     match v {
         serde_json::Value::Bool(b) => Ok(ConfigInputValue::Bool(*b)),
         serde_json::Value::Number(n) => Ok(ConfigInputValue::Number(n.as_f64().unwrap_or(0.0))),
@@ -402,7 +470,18 @@ pub(crate) fn apply_request_overrides(
     req: &CalculateBuildRequest,
     data: &BuildData,
 ) -> Result<Vec<SlotIssue>, ApiError> {
-    let mut issues = Vec::new();
+    let issues = apply_build_overrides(build, req, data)?;
+    config_overrides(req)?.apply(&mut build.config, localize_input_text);
+    Ok(issues.with_imported(Vec::new()))
+}
+
+/// Bulk overrides independent of configuration, also applied once when opening an edit session.
+pub(super) fn apply_build_overrides(
+    build: &mut Build,
+    req: &CalculateBuildRequest,
+    data: &BuildData,
+) -> Result<BuildOverrideIssues, ApiError> {
+    let mut issues = BuildOverrideIssues::default();
     if let Some(version) = &req.tree_version {
         build.tree_version = Some(version.clone());
     }
@@ -435,21 +514,14 @@ pub(crate) fn apply_request_overrides(
     }
     if let Some(items) = &req.items {
         build.items.clear();
+        let entries = issues.items.insert(Vec::with_capacity(items.len()));
         for item in items {
-            let slot = slot_from_id(&item.slot)
-                .map_err(|e| ApiError::bad_request(e).with_slot(item.slot.as_str()))?;
-            let text = localize_input_text(&item.text);
-            // Degrade on text parse failure: skip this item and keep
-            // calculating, recording the slot and reason into issues.
-            match parse_pob_xml_item(&text) {
-                Ok(parsed) => {
-                    build.items.insert(slot, parsed);
-                }
-                Err(e) => issues.push(SlotIssue {
-                    slot: item.slot.clone(),
-                    message: format!("{e:?}"),
-                }),
+            let slot = equipment_slot(&item.slot, EquipmentTarget::Active)?;
+            let (parsed, entry) = parse_equipment(slot, &item.text);
+            if let Some(parsed) = parsed {
+                build.items.insert(slot, parsed);
             }
+            entries.push(entry);
         }
     }
     // The weapon set in use decides modifiers "while using Weapon Set 1/2".
@@ -473,24 +545,16 @@ pub(crate) fn apply_request_overrides(
         }
         build.other_weapon_set_nodes = Some(other_nodes);
         build.other_weapons.clear();
+        let entries = issues
+            .alternate_items
+            .insert(Vec::with_capacity(swap.alternate_items.len()));
         for item in &swap.alternate_items {
-            let slot = slot_from_id(&item.slot)
-                .map_err(|e| ApiError::bad_request(e).with_slot(item.slot.as_str()))?;
-            if !matches!(slot, EquipmentSlot::Weapon1 | EquipmentSlot::Weapon2) {
-                return Err(
-                    ApiError::bad_request("alternate_items must contain only weapons")
-                        .with_slot(item.slot.as_str()),
-                );
+            let slot = equipment_slot(&item.slot, EquipmentTarget::Alternate)?;
+            let (parsed, entry) = parse_equipment(slot, &item.text);
+            if let Some(parsed) = parsed {
+                build.other_weapons.insert(slot, parsed);
             }
-            match parse_pob_xml_item(&localize_input_text(&item.text)) {
-                Ok(parsed) => {
-                    build.other_weapons.insert(slot, parsed);
-                }
-                Err(e) => issues.push(SlotIssue {
-                    slot: item.slot.clone(),
-                    message: format!("{e:?}"),
-                }),
-            }
+            entries.push(entry);
         }
     }
     if let Some(flasks) = &req.flasks {
@@ -499,7 +563,7 @@ pub(crate) fn apply_request_overrides(
         build.inactive_utility_slots.clear();
         for flask in flasks {
             let text = localize_input_text(&flask.text);
-            match parse_pob_xml_item(&text) {
+            match parse_request_item(&text) {
                 Ok(parsed) => {
                     let slots = if flask.active {
                         &mut build.utility_slots
@@ -508,7 +572,7 @@ pub(crate) fn apply_request_overrides(
                     };
                     slots.push((flask.slot.clone(), parsed));
                 }
-                Err(e) => issues.push(SlotIssue {
+                Err(e) => issues.rest.push(SlotIssue {
                     slot: flask.slot.clone(),
                     message: format!("{e:?}"),
                 }),
@@ -521,11 +585,11 @@ pub(crate) fn apply_request_overrides(
             let slot = limb_slot_from_id(&limb.slot)
                 .map_err(|e| ApiError::bad_request(e).with_slot(limb.slot.as_str()))?;
             let text = localize_input_text(&limb.text);
-            match parse_pob_xml_item(&text) {
+            match parse_request_item(&text) {
                 Ok(parsed) => {
                     build.limbs.insert(slot, parsed);
                 }
-                Err(e) => issues.push(SlotIssue {
+                Err(e) => issues.rest.push(SlotIssue {
                     slot: limb.slot.clone(),
                     message: format!("{e:?}"),
                 }),
@@ -539,11 +603,11 @@ pub(crate) fn apply_request_overrides(
             .retain(|(socket, _)| *socket != pobr_build::build::JewelSocket::Equipment);
         for jewel in jewels {
             let text = localize_input_text(&jewel.text);
-            match parse_pob_xml_item(&text) {
+            match parse_request_item(&text) {
                 Ok(parsed) => build
                     .jewels
                     .push((pobr_build::build::JewelSocket::Equipment, parsed)),
-                Err(error) => issues.push(SlotIssue {
+                Err(error) => issues.rest.push(SlotIssue {
                     slot: jewel.slot.clone(),
                     message: format!("{error:?}"),
                 }),
@@ -560,10 +624,10 @@ pub(crate) fn apply_request_overrides(
         build.granted_socket_jewels.clear();
         for jewel in jewels {
             let text = localize_input_text(&jewel.text);
-            let parsed = match parse_pob_xml_item(&text) {
+            let parsed = match parse_request_item(&text) {
                 Ok(p) => p,
                 Err(e) => {
-                    issues.push(SlotIssue {
+                    issues.rest.push(SlotIssue {
                         slot: format!("Jewel@{}", jewel.socket_node),
                         message: format!("{e:?}"),
                     });
@@ -599,61 +663,25 @@ pub(crate) fn apply_request_overrides(
     if let Some(party) = &req.party {
         build.party = party.clone();
     }
-    for (key, value) in &req.config_inputs {
-        build.config.raw_inputs.values.insert(
-            key.clone(),
-            json_to_config_value(value).map_err(ApiError::bad_request)?,
-        );
-    }
-    if let Some(blocks) = &req.custom_modifier_blocks {
-        build.config.raw_inputs.values.remove("customMods");
-        let active_texts: Vec<&str> = blocks
-            .iter()
-            .filter(|block| block.enabled && !block.text.trim().is_empty())
-            .map(|block| block.text.as_str())
-            .collect();
-        if !active_texts.is_empty() {
-            build.config.raw_inputs.values.insert(
-                "customMods".into(),
-                ConfigInputValue::Text(active_texts.join("\n")),
-            );
-        }
-    }
-
-    // Localize only the calculation view. Editable group text stays raw in
-    // decode/export, and source-code requests use the same lane after reimport.
-    if let Some(ConfigInputValue::Text(text)) = build.config.raw_inputs.values.get_mut("customMods")
-    {
-        *text = localize_input_text(text);
-    }
-
-    // Quest rewards are wholesale rebuilt on top of the merged config
-    // inputs (matching PoB2's defaultState=true semantics): the effective
-    // value is the result of the XML `<Input>` capture (raw_inputs)
-    // overridden by the request's config_inputs; an omitted Stat-type value
-    // means it's been claimed, an explicit false means it's been given up,
-    // and an Options-type value (a string) injects the selected mod text.
-    // This lets switching quest rewards on the Config page after importing
-    // a build still take effect (the lines injected by the XML path at
-    // decode time get overridden here). global_modifier_texts only carries
-    // quest lines — config_resolve's interpreter channel explicitly
-    // excludes quest to avoid double-counting — so wholesale replacement is safe.
-    let values = &build.config.raw_inputs.values;
-    let mut quest_texts = pobr_build::default_quest_stat_reward_texts(|key| {
-        values.get(key).and_then(|v| match v {
-            ConfigInputValue::Bool(b) => Some(*b),
-            _ => None,
-        })
-    });
-    for (key, value) in values {
-        if key.starts_with("quest")
-            && let ConfigInputValue::Text(s) = value
-        {
-            quest_texts.extend(pobr_build::quest_reward_lines(s).map(String::from));
-        }
-    }
-    build.config.global_modifier_texts = quest_texts;
     Ok(issues)
+}
+
+pub(super) fn config_overrides(
+    req: &CalculateBuildRequest,
+) -> Result<pobr_build::build_session::ConfigOverrides, ApiError> {
+    Ok(pobr_build::build_session::ConfigOverrides {
+        inputs: req
+            .config_inputs
+            .iter()
+            .map(|(key, value)| {
+                Ok((
+                    key.clone(),
+                    json_to_config_value(value).map_err(ApiError::bad_request)?,
+                ))
+            })
+            .collect::<Result<_, ApiError>>()?,
+        custom_modifier_blocks: req.custom_modifier_blocks.clone(),
+    })
 }
 
 pub(crate) fn orchestrator_options(
@@ -859,11 +887,14 @@ mod tests {
 
     #[test]
     fn stat_reads_do_not_build_the_display_list() {
-        let game = pobr_gamedata::GameData::new(pobr_gamedata::current_data_dir());
+        let game = pobr_gamedata::GameData::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../fixtures/synthetic-pack"
+        ));
         let data = BuildData::load(&game).unwrap();
         let build = Build::new().with_character(CharacterIdentity {
             level: 80,
-            class_name: "Witch".into(),
+            class_name: "Moonkeeper".into(),
             ascendancy_name: String::new(),
         });
         let calculated = calculate_build(&build, &data, &Default::default()).unwrap();

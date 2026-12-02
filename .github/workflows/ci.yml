@@ -133,6 +133,8 @@ jobs:
         run: pnpm typecheck
       - name: Unit tests
         run: pnpm test
+      - name: Real-data unit tests
+        run: pnpm test:real-data
       - name: Worker runtime smoke
         run: pnpm test:worker
       - name: Build wasm
@@ -177,7 +179,7 @@ jobs:
       # The Playwright suite runs locally (`mise run e2e`; `mise run e2e release` before a
       # release). A range that changes the data lock (master push, or a manual run on a branch
       # whose lock differs from the default branch) runs the one data-bump spec here: the
-      # ordinary player flow on the new data. ci-plan.py decides; an unknown branch range selects it.
+      # ordinary player flow on the new data. An unknown or unreadable branch range selects it.
       - name: Select data-bump smoke
         id: data-smoke
         working-directory: .
@@ -187,19 +189,30 @@ jobs:
           PUSH_BASE: ${{ github.event.before }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
-          base=""
-          if [ "$REF_TYPE" = branch ]; then
-            case "$EVENT_NAME" in
-              push) target="$PUSH_BASE" ;;
-              workflow_dispatch) target="refs/heads/$DEFAULT_BRANCH" ;;
-              *) target="" ;;
-            esac
-            # A failed fetch leaves no base: the planner then treats the range as unknown.
-            if [ -n "$target" ] && git fetch --no-tags --depth=1 origin "$target"; then
-              base="$(git rev-parse FETCH_HEAD)"
-            fi
+          if [ "$REF_TYPE" != branch ] || { [ "$EVENT_NAME" != push ] && [ "$EVENT_NAME" != workflow_dispatch ]; }; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
-          python3 devs/scripts/ci-plan.py --data-smoke "$base"
+          base=""
+          case "$EVENT_NAME" in
+            push) target="$PUSH_BASE" ;;
+            workflow_dispatch) target="refs/heads/$DEFAULT_BRANCH" ;;
+            *) target="" ;;
+          esac
+          if [ -n "$target" ] && [[ ! "$target" =~ ^0+$ ]] && git fetch --no-tags --depth=1 origin "$target"; then
+            base="$(git rev-parse FETCH_HEAD)"
+          fi
+          if [ -z "$base" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          elif diff_out="$(git diff --no-renames --name-only "$base" HEAD -- pipeline/data.lock.json)"; then
+            if [ -n "$diff_out" ]; then
+              echo "run=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "run=false" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
       - name: Install Playwright
         if: steps.data-smoke.outputs.run == 'true'
         run: pnpm exec playwright install --with-deps chromium
@@ -301,14 +314,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7.0.1
-        with:
-          persist-credentials: false
-          sparse-checkout: |
-            devs/scripts/ci-gate.py
-            devs/scripts/ci-plan.py
-          sparse-checkout-cone-mode: false
       - name: Require every full check
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
-        run: python3 devs/scripts/ci-gate.py full
+        run: |
+          jq -e '
+            . as $n
+            | ($n | keys | sort) == ["ci", "lint", "runtime", "scripts", "web"]
+            | . and (["lint", "ci", "web", "runtime", "scripts"] | all(. as $k | $n[$k].result == "success"))
+          ' <<< "$NEEDS_JSON" > /dev/null

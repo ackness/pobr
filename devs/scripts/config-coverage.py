@@ -6,7 +6,6 @@ references are research leads, never promoted to observed modifier reads.
 """
 import argparse
 from collections import defaultdict
-import importlib.util
 import json
 from pathlib import Path
 import re
@@ -15,9 +14,8 @@ import sys
 import config_relevance
 
 REPO = Path(__file__).resolve().parents[2]
-_SPEC = importlib.util.spec_from_file_location("gaps", REPO / "devs/scripts/gaps.py")
-gaps = importlib.util.module_from_spec(_SPEC)
-_SPEC.loader.exec_module(gaps)
+sys.path.insert(0, str(REPO))
+from devtools import gaps
 CLASSES = ("read", "handler", "implied", "unread", "no_effect", "not_in_game")
 
 

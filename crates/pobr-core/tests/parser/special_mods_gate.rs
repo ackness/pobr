@@ -65,7 +65,6 @@ fn load_entries() -> Vec<SpecialTemplateDef> {
 /// All registered special handlers (`register_special_handlers`).
 /// Shared by the compilation and handler-count checks.
 fn special_registry() -> HandlerRegistry {
-    crate::support::install_test_skill_types();
     let mut registry = HandlerRegistry::new();
     pobr_core::rules::register_special_handlers(&mut registry)
         .expect("special handler registration should not conflict");
@@ -90,8 +89,12 @@ fn special_mods_compile_clean() {
         unmapped.is_empty(),
         "unmapped handler_id (needs registering in register_special_handlers): {unmapped:?}"
     );
-    let rules = SpecialModRules::compile(&entries, &registry)
-        .expect("all repo special entries should compile cleanly (pattern/mod_type/enums/id gate)");
+    let rules = SpecialModRules::compile_with_skill_types(
+        &entries,
+        &registry,
+        crate::support::test_skill_type_table(),
+    )
+    .expect("all repo special entries should compile cleanly (pattern/mod_type/enums/id gate)");
     assert_eq!(
         rules.len(),
         entries.len(),

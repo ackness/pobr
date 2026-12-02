@@ -59,6 +59,10 @@ run = "python3 -I devs/scripts/data_migrate.py"
 description = "Read-only cross-repository patch handoff evidence (`[patch] [--offline] [--json]`); never adopts or publishes"
 run = "python3 -B devs/scripts/patch_status.py"
 
+[tasks."patch:sync"]
+description = "Preview a patch under .cache/ (`--patch <ver>` discovers owner Releases, `--lock <file>` replays exact pins)"
+run = "bash devs/scripts/driver.sh patch:sync"
+
 [tasks."data:bundle"]
 description = "Seal version data and shared rules into a new portable bundle (--out required)"
 run = "python3 -m pipeline.runtime.data_snapshot bundle"
@@ -79,8 +83,8 @@ run = "bash devs/scripts/check-data.sh"
 description = "Build the compact release from prepared owner data, or verify/materialize it; no adoption (see pipeline/runtime/runtime-bundle.md)"
 run = "python3 -m pipeline.runtime.runtime_pack"
 
-# Development commands. These forward to the repository driver script; extra
-# arguments after the task name are passed through unchanged. The game CLI
+# Development commands. Extra arguments after the task name are passed through
+# unchanged to devtools or the repository driver script. The game CLI
 # (`cargo run -p pobr-cli`, binary `pobr`) contains no development commands.
 
 [tasks.targets]
@@ -113,54 +117,51 @@ run = "bash devs/scripts/driver.sh timings"
 
 [tasks.diagnose]
 description = "One build's dropped inputs and reference differences: `mise run diagnose <build dir | code file | name>`"
-run = "bash devs/scripts/driver.sh diagnose"
+run = "python3 -m devtools diag diagnose"
 
 [tasks.compare]
-depends = ["setup:oracle"]
 description = "One build against the pinned PoB2, stat by stat: `mise run compare <build dir | code file | name> [Stat ...]` (needs `mise run vendor` and LuaJIT)"
-run = "bash devs/scripts/driver.sh compare"
+run = "python3 -m devtools --setup-oracle diag compare"
 
 [tasks.triage]
-depends = ["setup:oracle"]
 description = "Every worked build against its reference and the pinned PoB2 at once, differences gathered across builds: `mise run triage [set dir | build dir ...]` (needs `mise run vendor` and LuaJIT)"
-run = "bash devs/scripts/driver.sh triage"
+run = "python3 -m devtools --setup-oracle diag triage"
 
 [tasks.lookup]
 description = "The game data records of an id or a name: `mise run lookup <skill id | stat id | base item | passive node | unique> [--level N]`"
-run = "bash devs/scripts/driver.sh lookup"
+run = "python3 -m devtools data lookup"
 
 [tasks.gaps]
 description = "Rank game-text gaps by worked builds and player sources: `mise run gaps [--json FILE] [--limit N] [--kind unique|passive|mods|...]`"
-run = "bash devs/scripts/driver.sh gaps"
+run = "python3 -m devtools diag gaps"
 
 [tasks.gap]
 description = "Research one game line: `mise run gap \"<template or text>\"` (stats, full sources, build ledger, nearby engine rules)"
-run = "bash devs/scripts/driver.sh gap"
+run = "python3 -m devtools diag gap"
 
 [tasks."config:coverage"]
 description = "Config readers across benchmark + tuned builds, registered handlers and remaining gaps: `mise run config:coverage [--json FILE]`"
 run = "python3 devs/scripts/config-coverage.py"
 
 [tasks."skills:sweep"]
-depends = ["setup:oracle"]
 description = "Every primary player active skill in a synthetic build against the pinned PoB2: `mise run skills:sweep [--jobs 4] [--refresh]`"
-run = "bash devs/scripts/driver.sh skills:sweep"
+run = "python3 -m devtools --setup-oracle diag skills:sweep"
 
 [tasks.accuracy]
 description = "Build codes against the reference values they carry: totals of every committed set, or `mise run accuracy <dir>` for one set's differences"
-run = "bash devs/scripts/driver.sh accuracy"
+run = "python3 -m devtools diag accuracy"
 
 [tasks."snapshot:record"]
 description = "Re-record native PoBR L2 outputs under the current data lock and print every changed stat"
-run = "bash devs/scripts/driver.sh snapshot:record"
+run = "python3 -m devtools diag snapshot:record"
 
 [tasks."snapshot:report"]
 description = "Report native PoBR L2 changes against the committed snapshot, with empty attribution cells"
-run = "bash devs/scripts/driver.sh snapshot:report"
+run = "python3 -m devtools diag snapshot:report"
 
 [tasks."builds:fetch"]
 description = "One poe.ninja build per ascendancy into a reference set: `mise run builds:fetch <set dir> [--pick first|last]`"
-run = "python3 devs/scripts/fetch-reference-builds.py"
+run = "python3 -m devtools ninja ascendancy"
 
 [tasks."audit:display"]
 description = "What the Web would show for real builds, without a browser: errors, raw ids in names, untranslated text and unsupported lines: `mise run audit:display [--release <tag> | --package <dir>] [--strict] <set dir | code.txt ...>`"
@@ -228,7 +229,7 @@ run = "bash devs/scripts/driver.sh data"
 
 [tasks."data:diff"]
 description = "Diff two prepared data versions: `mise run data:diff <verA> <verB> [--domain ...]`"
-run = "bash devs/scripts/driver.sh diff"
+run = "python3 -m devtools data diff"
 
 [tasks."vendor:lua"]
 description = "Search the vendored PoB2 Lua for a pattern"

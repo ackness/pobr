@@ -1,6 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import { readFileSync } from 'node:fs';
-import type { JewelBase } from '../api/backend';
 import type { CalculateBuildRequest, CalculateBuildResponse, PassiveJewelState, PassiveNode } from '../api/types';
 import type { EvaluateOptions } from './optimize';
 import { planJewelPassiveUpgrades, type JewelPassivePlannerOptions } from './jewelPassivePlanner';
@@ -163,27 +161,6 @@ describe('joint jewel and passive planning', () => {
     expect(result.plans[0].candidateId).toBe('Good');
     expect(result.diagnostics).toContain('Synergy: Jewel limit exceeded');
     expect(result.diagnostics).toContain('Error: Synthetic calculation error');
-  });
-
-  it('validates unique-only Diamond against authoritative bases without widening the crafting catalog', async () => {
-    const version = readFileSync(new URL('../../../data/CURRENT', import.meta.url), 'utf8').trim();
-    const bases = JSON.parse(readFileSync(new URL(`../../../data/${version}/base/base_items.json`, import.meta.url), 'utf8')) as (JewelBase & { item_class: string })[];
-    const trade = JSON.parse(readFileSync(new URL(`../../../data/${version}/overlay/trade_catalog.json`, import.meta.url), 'utf8')) as { bases: { name: string }[] };
-    const diamond = bases.find(base => base.item_class === 'Jewel' && base.name === 'Diamond')!;
-    expect(diamond).toBeDefined();
-    expect(trade.bases.some(base => base.name === 'Diamond')).toBe(false);
-    const { options } = setup([node(1, [2]), node(2, [], { kind: 'jewel_socket' })], { allocated_nodes: [2] }, request => wearing(request, 'Synergy') ? 130 : 100);
-    const diamondCandidate = { ...candidate(), jewel: { socket_node: 2, text: text('Synergy').replace('Ruby', 'Diamond') } };
-    const result = await planJewelPassiveUpgrades({ ...options, jewelBases: [diamond], candidates: [diamondCandidate] });
-    expect(result.plans[0].candidateId).toBe('Synergy');
-    expect(result.plans[0].jewels[0].text).toContain('Diamond');
-    expect(options.catalog!.bases.some(base => base.name === 'Diamond')).toBe(false);
-    const lowLevel = await planJewelPassiveUpgrades({ ...options, request: { ...options.request, character: { level: diamond.drop_level - 1 } },
-      jewelBases: [diamond], candidates: [diamondCandidate] });
-    expect(lowLevel.diagnostics).toContain('Synergy: item-level');
-    const unknown = await planJewelPassiveUpgrades({ ...options, jewelBases: [diamond],
-      candidates: [{ ...diamondCandidate, jewel: { socket_node: 2, text: diamondCandidate.jewel.text.replace('Diamond', 'Unknown Jewel') } }] });
-    expect(unknown.diagnostics).toContain('Synergy: unknown-base');
   });
 
   it('rejects ambiguous IDs and non-finite baseline or candidate values', async () => {

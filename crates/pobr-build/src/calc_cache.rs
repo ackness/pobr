@@ -55,6 +55,15 @@ impl CalcCache {
         build: &Build,
         options: &OrchestratorOptions,
     ) -> Result<OutputTable, BuildError> {
+        self.get_or_compute_with(build, options, calculate)
+    }
+
+    fn get_or_compute_with(
+        &mut self,
+        build: &Build,
+        options: &OrchestratorOptions,
+        compute: impl FnOnce(&Build, &OrchestratorOptions) -> Result<OutputTable, BuildError>,
+    ) -> Result<OutputTable, BuildError> {
         let key = combined_key(
             BuildSnapshot::from_build(build).content_hash(),
             options_hash(options),
@@ -69,7 +78,7 @@ impl CalcCache {
             return Ok(result);
         }
         self.misses += 1;
-        let output = calculate(build, options)?;
+        let output = compute(build, options)?;
         if self.capacity != 0 {
             if self.entries.len() == self.capacity {
                 self.entries.pop_front();
@@ -305,6 +314,8 @@ mod tests {
     use crate::build::CharacterIdentity;
     use pobr_core::calc::MinimalInput;
 
+    use crate::calc_orchestrator::synthetic_calculate;
+
     fn opts() -> OrchestratorOptions {
         OrchestratorOptions {
             base_input: MinimalInput {
@@ -317,7 +328,7 @@ mod tests {
     fn build(level: u32) -> Build {
         Build::new().with_character(CharacterIdentity {
             level,
-            class_name: "Ranger".into(),
+            class_name: "Moonkeeper".into(),
             ascendancy_name: String::new(),
         })
     }
@@ -326,8 +337,12 @@ mod tests {
         let mut cache = CalcCache::new();
         let b = build(90);
         let o = opts();
-        let first = cache.get_or_compute(&b, &o).expect("calc");
-        let second = cache.get_or_compute(&b, &o).expect("calc");
+        let first = cache
+            .get_or_compute_with(&b, &o, synthetic_calculate)
+            .expect("calc");
+        let second = cache
+            .get_or_compute_with(&b, &o, synthetic_calculate)
+            .expect("calc");
         assert_eq!(first, second);
         assert_eq!(cache.hits(), 1);
         assert_eq!(cache.misses(), 1);
@@ -337,8 +352,12 @@ mod tests {
     fn different_builds_miss() {
         let mut cache = CalcCache::new();
         let o = opts();
-        cache.get_or_compute(&build(90), &o).expect("calc");
-        cache.get_or_compute(&build(91), &o).expect("calc");
+        cache
+            .get_or_compute_with(&build(90), &o, synthetic_calculate)
+            .expect("calc");
+        cache
+            .get_or_compute_with(&build(91), &o, synthetic_calculate)
+            .expect("calc");
         assert_eq!(cache.misses(), 2);
         assert_eq!(cache.len(), 2);
     }
@@ -348,8 +367,12 @@ mod tests {
         let b = build(90);
         let mut o2 = opts();
         o2.extra_modifier_texts = vec!["+50 to maximum Life".into()];
-        cache.get_or_compute(&b, &opts()).expect("calc");
-        cache.get_or_compute(&b, &o2).expect("calc");
+        cache
+            .get_or_compute_with(&b, &opts(), synthetic_calculate)
+            .expect("calc");
+        cache
+            .get_or_compute_with(&b, &o2, synthetic_calculate)
+            .expect("calc");
         assert_eq!(cache.misses(), 2);
         assert_eq!(cache.len(), 2);
     }
@@ -368,12 +391,16 @@ mod tests {
         );
         for candidate in [&first, &second] {
             assert_eq!(
-                cache.get_or_compute(candidate, &opts()).unwrap(),
-                calculate(candidate, &opts()).unwrap()
+                cache
+                    .get_or_compute_with(candidate, &opts(), synthetic_calculate)
+                    .unwrap(),
+                synthetic_calculate(candidate, &opts()).unwrap()
             );
         }
         assert_eq!((cache.hits(), cache.misses(), cache.len()), (0, 2, 1));
-        cache.get_or_compute(&first, &opts()).unwrap();
+        cache
+            .get_or_compute_with(&first, &opts(), synthetic_calculate)
+            .unwrap();
         assert_eq!(cache.misses(), 3);
     }
 
@@ -381,15 +408,12 @@ mod tests {
     fn data_cache_equivalence_invalidation_and_eviction() {
         use crate::build::RadiusJewel;
         use crate::build::SocketGroup;
-        let data = BuildData::load(&pobr_gamedata::GameData::new(
-            pobr_gamedata::current_data_dir(),
-        ))
-        .expect("committed data");
+        let data = crate::synthetic_build_data();
         let options = DataOrchestratorOptions::default();
         let original = build(90);
         let mut gem = original.clone();
         gem.socket_groups
-            .push(SocketGroup::new().with_gem_skill_quality("SparkPlayer", 10, 20));
+            .push(SocketGroup::new().with_gem_skill_quality("MoonBolt", 10, 20));
         let mut quality = gem.clone();
         quality.socket_groups[0].gem_skills[0].quality = 21;
         let mut radius = original.clone();
@@ -406,9 +430,9 @@ mod tests {
         });
         let mut item = original.clone();
         item.items.insert(
-            pobr_data::item::EquipmentSlot::Helmet,
+            pobr_data::item::EquipmentSlot::Ring1,
             pobr_data::item::Item {
-                base: "Iron Hat".into(),
+                base: "Moonstone Loop".into(),
                 rarity: pobr_data::item::ItemRarity::Normal,
                 quality: 0,
                 corrupted: false,
@@ -423,7 +447,7 @@ mod tests {
         let mut jewel = original.clone();
         jewel.jewels.push((
             crate::build::JewelSocket::Tree,
-            item.items[&pobr_data::item::EquipmentSlot::Helmet].clone(),
+            item.items[&pobr_data::item::EquipmentSlot::Ring1].clone(),
         ));
         let mut config = original.clone();
         config
@@ -433,7 +457,7 @@ mod tests {
         let mut tree = original.clone();
         tree.tree
             .allocated_nodes
-            .push(pobr_data::passive_tree::NodeId(123));
+            .push(pobr_data::passive_tree::NodeId(3));
         let mut cache = DataCalcCache::new(&data, &options, 2);
         for candidate in [
             &original, &gem, &quality, &radius, &item, &jewel, &config, &tree,
@@ -474,7 +498,7 @@ mod tests {
             calculate_with_data(&gem, &data, &catalog_options).unwrap()
         );
         let mut other_data = data.clone();
-        other_data.class_attributes.remove("Ranger");
+        other_data.class_attributes.remove("Moonkeeper");
         let mut data_cache = DataCalcCache::new(&other_data, &options, 1);
         assert_eq!(
             data_cache.get_or_compute(&original).unwrap(),
@@ -502,16 +526,13 @@ mod tests {
     fn placeholders_invalidate_output_and_trigger_keys() {
         use crate::build::SocketGroup;
         use pobr_core::rules::config_interpreter::ConfigInputValue;
-        let data = BuildData::load(&pobr_gamedata::GameData::new(
-            pobr_gamedata::current_data_dir(),
-        ))
-        .unwrap();
+        let data = crate::synthetic_build_data();
         let options = DataOrchestratorOptions {
             mode_effective: true,
             ..Default::default()
         };
         let mut first = build(80)
-            .add_socket_group(SocketGroup::new().with_gem_skill("ArmourBreakerPlayer", 10))
+            .add_socket_group(SocketGroup::new().with_gem_skill("PebbleStrike", 10))
             .with_main_socket_group(1);
         first
             .config
@@ -599,53 +620,18 @@ mod tests {
     }
 
     #[test]
-    fn trigger_memo_reuses_exact_source_selection_only() {
-        use crate::build::SocketGroup;
-        let data = BuildData::load(&pobr_gamedata::GameData::new(
-            pobr_gamedata::current_data_dir(),
-        ))
-        .expect("data");
-        let options = DataOrchestratorOptions::default();
-        let first = build(80)
-            .add_socket_group(
-                SocketGroup::new()
-                    .with_gem_skill("ArmourBreakerPlayer", 10)
-                    .with_gem_skill("MetaCastOnCritPlayer", 10)
-                    .with_gem_skill("FireballPlayer", 10)
-                    .with_gem_skill("FireballPlayer", 10)
-                    .with_main_active_skill(3),
-            )
-            .with_main_socket_group(1);
-        let mut second = first.clone();
-        second.socket_groups[0].main_active_skill = Some(4);
-        let mut cache = DataCalcCache::new(&data, &options, 4);
-        for candidate in [&first, &second] {
-            let expected = calculate_with_data(candidate, &data, &options).unwrap();
-            assert_eq!(cache.get_or_compute(candidate).unwrap(), expected);
-        }
-        assert_eq!(cache.misses(), 2);
-        assert!(
-            cache.trigger_memo.borrow().hits > 0,
-            "second selected skill should reuse identical source subcalc"
-        );
-        let previous_hits = cache.trigger_memo.borrow().hits;
-        let mut altered = second.clone();
-        altered.socket_groups[0].gem_skills[0].gem_level += 1;
-        let expected = calculate_with_data(&altered, &data, &options).unwrap();
-        assert_eq!(cache.get_or_compute(&altered).unwrap(), expected);
-        assert_eq!(
-            cache.trigger_memo.borrow().hits,
-            previous_hits,
-            "source gem level invalidates subcalc"
-        );
-    }
-
-    #[test]
     fn clear_resets() {
         let mut cache = CalcCache::new();
-        cache.get_or_compute(&build(90), &opts()).expect("calc");
+        cache
+            .get_or_compute_with(&build(90), &opts(), synthetic_calculate)
+            .expect("calc");
         cache.clear();
         assert!(cache.is_empty());
         assert_eq!(cache.hits(), 0);
     }
 }
+
+#[cfg(all(feature = "test-real-data", not(test)))]
+#[doc(hidden)]
+#[path = "../tests/real_data/cache.rs"]
+pub mod real_data;

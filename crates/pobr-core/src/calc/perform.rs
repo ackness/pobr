@@ -529,7 +529,10 @@ pub(crate) fn minion_cfg(env: &Env, minion: &super::Actor) -> CalcConfig {
     {
         cfg = cfg
             .with_flags(skill.flags())
-            .with_keyword_flags(crate::skill_env::skill_keyword_flags(skill.type_bits()))
+            .with_keyword_flags(crate::skill_env::skill_keyword_flags(
+                skill.type_bits(),
+                &env.cfg.skill_type_table,
+            ))
             .with_skill_types(skill.type_bits())
             .with_skill_name(None)
             .with_damage_keywords(Vec::new());
@@ -1858,7 +1861,7 @@ pub(super) fn damage_view_terms(env: &Env) -> DamageViewTerms {
         BurstTerms::Repeats(repeats)
     };
     let out = &env.player.output;
-    let is_self_cast = !cfg.skill_types.intersects(
+    let is_self_cast = !cfg.skill_types_intersect(
         SkillTypes::USED_BY_TOTEM
             | SkillTypes::SUMMONS_TOTEM
             | SkillTypes::TRAPPED
@@ -1967,7 +1970,7 @@ pub(super) fn skill_dot_terms(env: &Env) -> super::skill_dot::SkillDotTerms {
 /// triggers (`Triggered` / `InbuiltTrigger` main skills), and injects `TriggerSourceRate` when
 /// there's a trigger-source skill in the group; CWC main skills get `CWCTriggerTime` +
 /// `CWCAddsCastTime` injected.**
-/// Source: agent-docs/triggers.md §3 / §4.2; the Lane B integration_spec; PoB2 CalcTriggers.lua
+/// Source: docs/mechanics/reference/triggers.md §3 / §4.2; the Lane B integration_spec; PoB2 CalcTriggers.lua
 /// L74-86 findTriggerSkill / L702-707 EffectiveSourceRate / L715-777 triggerChance;
 /// CWCHandler L262-263 (finding 03-06: CWC goes through calcMultiSpellRotationImpact).
 fn fill_trigger(env: &mut Env) {
@@ -3138,7 +3141,7 @@ fn fill_resource_cost_rates(env: &mut Env) {
     if let Some(channel) = rate_terms.channel {
         env.player.output.channel_time = round(channel.channel_time);
     } else if env.player.output.channel_time == 0.0
-        && cfg.skill_types.contains(SkillTypes::CHANNEL)
+        && cfg.skill_types_contain(SkillTypes::CHANNEL)
         && rate_terms.timed != rate_terms.scaled
         && rate_terms.uncapped > 0.0
     {

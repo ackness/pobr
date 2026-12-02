@@ -3,9 +3,10 @@
 use pobr_core::Modifier;
 
 use super::super::DataOrchestratorOptions;
-use super::super::calculate_prepared_with_context;
+use super::super::calculate_prepared_in_scope;
 use super::super::context::CalculationContext;
-use crate::build::{Build, SocketGroup};
+use super::super::selection_memo::SelectionScope;
+use crate::build::SocketGroup;
 use crate::build_data::{BuildData, ResolvedSkillLevel};
 
 /// The source skill's full sub-calculation statistics (contract 4's transport
@@ -15,11 +16,10 @@ use crate::build_data::{BuildData, ResolvedSkillLevel};
 ///
 /// Guards: source = the triggered skill itself (a cycle) → `None`; a trigger-source
 /// context → `None` (one level of depth); sub-calculation failure → `None`.
-#[cfg(test)]
-pub(crate) fn trigger_source_stats(
+#[cfg(any(test, feature = "test-real-data"))]
+pub(in crate::calc_orchestrator) fn trigger_source_stats(
     context: &mut CalculationContext,
-    build: &Build,
-    data: &BuildData,
+    scope: SelectionScope<'_>,
     options: &DataOrchestratorOptions,
     group: &SocketGroup,
     source_gem: &crate::build::GemSkillRef,
@@ -28,7 +28,8 @@ pub(crate) fn trigger_source_stats(
     if source_gem.skill_id == main_skill_id || context.is_trigger_source {
         return None;
     }
-    let group_index = build
+    let group_index = scope
+        .build
         .enabled_socket_groups()
         .position(|g| std::ptr::eq(g, group))?;
     let gem_index = group
@@ -37,8 +38,7 @@ pub(crate) fn trigger_source_stats(
         .position(|g| std::ptr::eq(g, source_gem))?;
     let mut sub = OrchestratorSubCalc {
         context,
-        build,
-        data,
+        scope,
         options,
     };
     pobr_core::skill_env::TriggerSubCalc::source_stats(&mut sub, group_index, gem_index)
@@ -63,8 +63,7 @@ pub(crate) fn recognize_trigger_config(
 /// via `context.trigger_source()`).
 struct OrchestratorSubCalc<'a> {
     context: &'a mut CalculationContext,
-    build: &'a Build,
-    data: &'a BuildData,
+    scope: SelectionScope<'a>,
     options: &'a DataOrchestratorOptions,
 }
 
@@ -76,8 +75,8 @@ impl pobr_core::skill_env::TriggerSubCalc for OrchestratorSubCalc<'_> {
     ) -> Option<pobr_core::calc::TriggerSourceStats> {
         // The engine enumerates enabled groups; Build selection stores positions
         // in the complete list, including disabled groups.
-        let (group_index, group) = self
-            .build
+        let (build, data) = (self.scope.build, self.scope.data);
+        let (group_index, group) = build
             .socket_groups
             .iter()
             .enumerate()
@@ -85,16 +84,16 @@ impl pobr_core::skill_env::TriggerSubCalc for OrchestratorSubCalc<'_> {
             .nth(group_index)?;
         // An enabled skill in the other set is not an event source for this
         // equipment context. Never calculate it with the current weapons.
-        if !group.active_in_weapon_set(self.build.weapon_set) {
+        if !group.active_in_weapon_set(build.weapon_set) {
             return None;
         }
         let source_gem = group.gem_skills.get(gem_index)?;
         // Additional effects from preceding gems occupy ordinals too.
-        let active_pos = super::resolve::group_active_effects(self.data, group)
+        let active_pos = super::resolve::group_active_effects(data, group)
             .find(|effect| effect.gem_index == gem_index && effect.skill_id == source_gem.skill_id)?
             .active_skill_index;
 
-        let mut sub_build = self.build.clone();
+        let mut sub_build = build.clone();
         sub_build.main_socket_group = Some(group_index + 1);
         sub_build.socket_groups[group_index].main_active_skill = Some(active_pos);
 
@@ -104,14 +103,12 @@ impl pobr_core::skill_env::TriggerSubCalc for OrchestratorSubCalc<'_> {
             self.context.support_limits.extend(support_limits);
             return Some(stats);
         }
-        // Only its selection differs from the build being calculated, so it reads the
-        // character's results that build has already settled.
-        let shares_results = super::super::selection_memo::adopt(self.build, &sub_build, self.data);
         let mut child = self.context.trigger_source();
-        let result =
-            calculate_prepared_with_context(&sub_build, self.data, self.options, &mut child);
-        // `sub_build` moves into the trigger memo below; its name must not outlive the calculation.
-        drop(shares_results);
+        let result = calculate_prepared_in_scope(
+            self.scope.for_trigger_source(&sub_build),
+            self.options,
+            &mut child,
+        );
         self.context.compare_records.extend(child.compare_records);
         let session = result.ok()?;
         // These limits describe the calculated trigger source, not the main host's
@@ -154,31 +151,31 @@ impl pobr_core::skill_env::TriggerSubCalc for OrchestratorSubCalc<'_> {
 /// Sources run through [`OrchestratorSubCalc`]; unmodelled mechanics join the
 /// session's existing limitation channel. `energy_triggers` selects the game or
 /// reference basis for both rates and limitations.
-pub(crate) fn trigger_modifiers(
+pub(in crate::calc_orchestrator) fn trigger_modifiers(
     context: &mut CalculationContext,
-    build: &Build,
-    data: &BuildData,
+    scope: SelectionScope<'_>,
     options: &DataOrchestratorOptions,
     main_skill: &ResolvedSkillLevel,
     group: &SocketGroup,
     main_skill_id: &str,
 ) -> Vec<Modifier> {
+    let (build, data) = (scope.build, scope.data);
     // `None` (a detached/test group not in the build's socket_groups) = the
     // sub-calculation channel is unavailable; cooldown/flag mods still inject, the
     // source rate falls back to base `1/use_time` semantics.
-    let group_index = build
+    let group_index = scope
+        .build
         .enabled_socket_groups()
         .position(|g| std::ptr::eq(g, group));
     let gems = group.gem_inputs();
     let eg = group.enabled_group(&gems);
-    let bonuses = super::resolve::gem_property_bonuses(build, data);
+    let bonuses = scope.gem_property_bonuses();
     let build_cfg = build.config.to_calc_config();
     let is_trigger_source = context.is_trigger_source;
     let mut limits = Vec::new();
     let mut sub = OrchestratorSubCalc {
         context,
-        build,
-        data,
+        scope,
         options,
     };
     let mut ctx = pobr_core::skill_env::TriggerCtx {
@@ -194,7 +191,7 @@ pub(crate) fn trigger_modifiers(
     let mods = pobr_core::skill_env::trigger_modifiers(
         &mut ctx,
         data,
-        &bonuses,
+        bonuses,
         main_skill,
         &eg,
         group_index,
@@ -250,7 +247,6 @@ mod support_judgement_tests {
             minion_has_item_set: false,
             ignore_minion_types: false,
             skill_types: v(skill_types),
-            skill_type_set: Default::default(),
         }
     }
 
@@ -433,6 +429,7 @@ mod trigger_memo_tests {
     use std::cell::RefCell;
     use std::rc::Rc;
 
+    use super::super::super::SelectionMemo;
     use super::{CalculationContext, DataOrchestratorOptions, trigger_source_stats};
     use crate::build::{Build, SocketGroup};
     use crate::build_data::BuildData;
@@ -471,8 +468,7 @@ mod trigger_memo_tests {
         context.trigger_memo = Some(Rc::clone(&memo));
         let stats = trigger_source_stats(
             &mut context,
-            &build,
-            &data,
+            SelectionMemo::new(&data).scoped_to(&build),
             &options,
             &build.socket_groups[0],
             &build.socket_groups[0].gem_skills[0],

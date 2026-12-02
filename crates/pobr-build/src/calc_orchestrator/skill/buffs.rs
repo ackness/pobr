@@ -4,6 +4,7 @@ use pobr_core::Modifier;
 use pobr_core::calc::BuffSpec;
 
 use super::super::context::CalculationContext;
+use super::super::selection_memo::SelectionScope;
 use crate::build::Build;
 use crate::build_data::BuildData;
 
@@ -56,12 +57,12 @@ pub(crate) fn herald_skill_names(build: &Build, data: &BuildData) -> Vec<String>
 /// Ordinary player Buff copies retain their values and sources for the strongest
 /// same-name modifier merge. Aura and Debuff copies keep first-by-id selection;
 /// curse copies are selected by the curse pass.
-pub(crate) fn buff_skill_specs(
+pub(in crate::calc_orchestrator) fn buff_skill_specs(
     context: &mut CalculationContext,
-    build: &Build,
-    data: &BuildData,
+    scope: SelectionScope<'_>,
 ) -> Vec<BuffSpec> {
-    let bonuses = super::resolve::gem_property_bonuses(build, data);
+    let (build, data) = (scope.build, scope.data);
+    let bonuses = scope.gem_property_bonuses();
     let mut ctx = context.stat_map_ctx();
     let use_alt_quality = super::resolve::gemling_quality_flag(build, data);
     let active_weapon_class = build
@@ -70,7 +71,7 @@ pub(crate) fn buff_skill_specs(
         .and_then(|item| data.base_item(&item.base.to_string()))
         .map(|base| base.item_class.as_str());
     let mut specs =
-        pobr_core::skill_env::buff_skill_specs(&mut ctx, build, data, &bonuses, use_alt_quality);
+        pobr_core::skill_env::buff_skill_specs(&mut ctx, build, data, bonuses, use_alt_quality);
     // A weapon-restricted debuff skill (e.g. Oil Grenade requiring a Crossbow,
     // Oil Barrage requiring a Talisman) cannot apply its debuff when the active
     // weapon set does not hold a compatible weapon.
@@ -152,7 +153,7 @@ pub(crate) fn support_buff_specs(
 /// (`*_damage_buff_damage_%_to_gain_as_<type>`). This buff is a **global** self-effect,
 /// so it iterates every enabled socket group's gem_skills, deduplicated by id to avoid
 /// double injection.
-#[cfg(test)]
+#[cfg(all(feature = "test-real-data", not(test)))]
 pub(crate) fn self_buff_offensive_modifiers(build: &Build, data: &BuildData) -> Vec<Modifier> {
     pobr_core::skill_env::self_buff_offensive_modifiers(build, data)
 }
@@ -186,9 +187,8 @@ pub(crate) fn self_buff_offensive_modifiers(build: &Build, data: &BuildData) -> 
 /// [`aura_buff_modifiers`]'s semantics); support contributions are currently taken in
 /// full per group (to be tightened along with `support_modifiers`'s semantics once the
 /// T3.6 compatible-list merge lands).
-pub(crate) fn spirit_reservation_modifiers(
-    build: &Build,
-    data: &BuildData,
+pub(in crate::calc_orchestrator) fn spirit_reservation_modifiers(
+    scope: SelectionScope<'_>,
     db: &pobr_core::ModDb,
     character: &pobr_core::CalcConfig,
 ) -> Vec<Modifier> {
@@ -197,15 +197,16 @@ pub(crate) fn spirit_reservation_modifiers(
     // (CalcTools.lua:147-152), and reservation efficiency gets some through this (e.g.
     // Mirage Archer's alt `base_reservation_efficiency_+%` ×2, Eternal Rage's alt
     // `base_spirit_reservation_efficiency_+%` ×0.75).
+    let (build, data) = (scope.build, scope.data);
     let use_alt_quality = super::resolve::gemling_quality_flag(build, data);
-    let bonuses = super::resolve::gem_property_bonuses(build, data);
+    let bonuses = scope.gem_property_bonuses();
     pobr_core::skill_env::spirit_reservation_modifiers(
         build,
         data,
         db,
         character,
         use_alt_quality,
-        &bonuses,
+        bonuses,
     )
 }
 
@@ -233,18 +234,18 @@ pub(crate) fn spirit_reservation_modifiers(
 ///
 /// The same effect appearing in multiple groups is deduplicated by id (matching
 /// vendor's `not globalOutput.<X>CryCalculated` responsibility).
-pub(crate) fn warcry_skill_specs(
+pub(in crate::calc_orchestrator) fn warcry_skill_specs(
     context: &mut CalculationContext,
-    build: &Build,
-    data: &BuildData,
+    scope: SelectionScope<'_>,
 ) -> Vec<pobr_core::calc::WarcrySpec> {
-    let bonuses = super::resolve::gem_property_bonuses(build, data);
+    let (build, data) = (scope.build, scope.data);
+    let bonuses = scope.gem_property_bonuses();
     let mut ctx = context.stat_map_ctx();
     pobr_core::skill_env::warcry_skill_specs(
         &mut ctx,
         build,
         data,
-        &bonuses,
+        bonuses,
         super::resolve::gemling_quality_flag(build, data),
     )
 }

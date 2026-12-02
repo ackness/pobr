@@ -32,7 +32,7 @@ pub fn apply_companion_damage_to_player(env: &mut Env) {
         let for_companions = outer
             .tags
             .iter()
-            .any(|tag| matches!(tag, ModTag::SkillTypes(types) if types.intersects(&companion)));
+            .any(|tag| matches!(tag, ModTag::SkillTypes(types) if env.cfg.skill_type_table.intersects(types, &companion)));
         if !for_companions || outer.mod_type != ModType::List || !outer.matches(&companion_cfg) {
             continue;
         }

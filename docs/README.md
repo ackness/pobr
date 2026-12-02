@@ -13,7 +13,7 @@
 | 在本地运行 Web 应用 | [Web 安装与使用（中文）](../web/README.zh-CN.md) / [English](../web/README.md) |
 | 粘贴分享码、从文件导入或把 BD 迁到另一台设备 | [导入和分享格式](import-formats.md)、[本地 BD 库备份范围](web-contracts.md#web-build-workspace)、[WeGame 分享链接](wegame-import.md) |
 | 理解换装、市集与珠宝搜索 | [Web 功能约定](web-contracts.md#upgrade-guidance)、[市集词缀](trade-special-affixes.md)、[珠宝搜索](jewel-search.md) |
-| 查看界面与示例输入 | [截图与来源](screenshots/README.md) |
+| 查看界面与示例输入 | [截图与来源](assets/screenshots.md) |
 | 报告问题或贡献改动 | [贡献指南](../CONTRIBUTING.md)、[安全报告](../SECURITY.md) |
 
 ## 集成计算引擎
@@ -46,8 +46,9 @@
 
 ## 资料与文档维护
 
-[机制背景资料](../agent-docs/README.md)保留源码和测试引用的早期推导与出处，
-不作为当前行为的契约。当前实现先看 `docs/mechanics/`、游戏数据和回归测试。
+[机制背景资料](mechanics/reference/README.md)保留源码和测试引用的早期推导与出处，
+不作为当前行为的契约。当前实现先看 [机制约定](mechanics/README.md)、游戏数据和回归测试。
+文档与 README 图片集中存放在 [docs/assets/](assets/README.md)。
 
 当前约定按主题维护；行为改变时直接修正对应段落。个人调研、实施计划和单机测量留在
 忽略的本地目录，避免与开发者需要的当前说明混在一起。

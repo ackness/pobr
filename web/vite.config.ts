@@ -8,8 +8,13 @@ import tailwindcss from '@tailwindcss/vite';
 const cargoManifest = readFileSync(resolve(process.cwd(), '../Cargo.toml'), 'utf8');
 const appVersion = cargoManifest.match(/\[workspace\.package\]\s*\nversion\s*=\s*"([^"]+)"/)?.[1];
 if (!appVersion) throw new Error('Missing [workspace.package].version in Cargo.toml');
-const configDataVersion = readFileSync(resolve(process.cwd(), '../data/CURRENT'), 'utf8').trim();
-if (!configDataVersion) throw new Error('Missing active data version in data/CURRENT');
+function configDataVersion(mode: string) {
+  // Unit tests exercise version gating without installing a game snapshot.
+  if (mode === 'test' && !process.env.POBR_WASM_CONTRACT) return 'synthetic-test-version';
+  const version = readFileSync(resolve(process.cwd(), '../data/CURRENT'), 'utf8').trim();
+  if (!version) throw new Error('Missing active data version in data/CURRENT');
+  return version;
+}
 
 // Use the production Pages handler in dev and preview, including upstream limits.
 function importService(): Plugin {
@@ -48,28 +53,25 @@ function importService(): Plugin {
   return { name: 'wegame-import', configureServer: middleware, configurePreviewServer: middleware };
 }
 
-// The feature panels bring their own stylesheets. They sit in a layer below Tailwind's utilities and
-// the app shell's rules (src/app, which declares its own layers), so the shell always wins over them.
-function panelStyles(): Plugin {
-  return { name: 'panel-style-layer', enforce: 'pre', transform(source, id) {
-    if (!id.endsWith('.css') || !id.includes('/src/') || id.includes('/src/app/')) return;
-    const order = '@layer theme, base, panels, components, utilities, app;';
-    if (id.endsWith('/shared/controls.css')) return { code: `${order}\n@layer app {\n${source}\n}`, map: null };
-    const imports = source.match(/@import[^;]+;/g) ?? [];
-    return { code: `${order}\n${imports.join('\n')}\n@layer panels {\n${source.replace(/@import[^;]+;/g, '')}\n}`, map: null };
-  } };
-}
-
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   define: {
     __POBR_APP_VERSION__: JSON.stringify(appVersion),
-    __POBR_CONFIG_DATA_VERSION__: JSON.stringify(configDataVersion),
+    __POBR_CONFIG_DATA_VERSION__: JSON.stringify(configDataVersion(mode)),
   },
-  plugins: [panelStyles(), react(), tailwindcss(), importService()],
+  plugins: [react(), tailwindcss(), importService()],
   resolve: { tsconfigPaths: true },
+  // The default `pnpm test` must run on a fresh source copy: no prepared game
+  // data, no imported API fixtures, no generated WASM. Suites pinned to the
+  // real data snapshot are named `*.real-data.test.ts` and run explicitly with
+  // `pnpm test:real-data` (mode real-data), which the data-preparing CI jobs collect.
   test: {
-    // e2e/ belongs to Playwright; Vitest runs only unit tests under src/.
-    include: ['src/**/*.test.{ts,tsx}'],
+    ...(mode === 'real-data'
+      ? { include: ['src/**/*.real-data.test.{ts,tsx}'] }
+      : {
+        // e2e/ belongs to Playwright; Vitest runs only unit tests under src/.
+        include: ['src/**/*.test.{ts,tsx}'],
+        exclude: ['src/**/*.real-data.test.{ts,tsx}'],
+      }),
   },
   // The wasm-pack output (src/wasm/pkg) is imported as ES modules + .wasm assets.
   assetsInclude: ['**/*.wasm'],
@@ -81,4 +83,4 @@ export default defineConfig({
       allow: ['..'],
     },
   },
-});
+}));

@@ -8,12 +8,12 @@ from pathlib import Path
 import subprocess
 
 
-AREAS = ("rust", "web", "scripts", "full")
+AREAS = ("rust", "web", "scripts", "full", "candidate")
 FULL_FILES = {
     "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "mise.toml", "mise.lock",
     "web/package.json", "web/pnpm-lock.yaml", "web/pnpm-workspace.yaml",
     ".github/dependabot.yml", "devs/scripts/ci-plan.py",
-    "devs/scripts/ci-gate.py", "devs/scripts/pr-ready.py",
+    "devs/scripts/pr-ready.py",
     "devs/scripts/release-policy.py", "devs/scripts/release-check.sh",
     "devs/scripts/check-workflows.sh", "devs/scripts/driver.sh",
     "devs/scripts/tool-versions.py", "devs/scripts/install-tool.py",
@@ -23,6 +23,7 @@ FULL_FILES = {
 }
 DOCUMENTATION_SIDECARS = {"apps/pobr-wasm/tests/fixtures/pob2-planner.md"}
 DATA_LOCK = "pipeline/data.lock.json"
+REVIEW_LOCK = "pipeline/data.lock.v3.json"
 DATA_SMOKE_EVENTS = ("push", "workflow_dispatch")
 # Web files generated from game data; the automation contracts check them
 # against the prepared snapshot (test_workflows.py).
@@ -36,13 +37,13 @@ def documentation(name):
         return ("/fixtures/" not in name
                 or Path(name).name.lower().startswith("readme")
                 or name in DOCUMENTATION_SIDECARS)
-    return name.startswith((".assets/", "docs/")) and name.endswith((".png", ".jpg", ".jpeg", ".svg", ".webp"))
+    return name.startswith("docs/") and name.endswith((".png", ".jpg", ".jpeg", ".svg", ".webp"))
 
 
 def classify(files):
     plan = dict.fromkeys(AREAS, False)
     for name in files:
-        if documentation(name):
+        if documentation(name) or name == REVIEW_LOCK:
             continue
         if (name in FULL_FILES or name.endswith("/Cargo.toml")
                 or name.startswith((".github/workflows/", ".github/actions/", ".cargo/"))
@@ -54,7 +55,7 @@ def classify(files):
                     or (name.startswith("crates/pobr-gamedata/src/domains/config_options/")
                         and name.endswith(".json"))):
                 plan["scripts"] = True
-        elif name.startswith(("devs/scripts/", "devs/ci/")):
+        elif name.startswith(("devs/scripts/", "devs/ci/", "devtools/")) or name == "pyproject.toml":
             plan["scripts"] = True
         elif name.startswith("web/"):
             # Only known documentation is inert; text/Markdown fixtures can be inputs.
@@ -85,7 +86,8 @@ def plan_for_event(files, event):
         # Shared/unknown inputs get every quick check. Integration runs on master
         # or explicitly on this pushed ref, rather than rebuilding every PR edit.
         if affected["full"]:
-            return {area: area != "full" for area in AREAS}
+            affected = {area: area in ("rust", "web", "scripts") for area in AREAS}
+        affected["candidate"] = REVIEW_LOCK in files
         return affected
     if event == "push":
         return {area: area == "full" and any(affected.values()) for area in AREAS}

@@ -390,8 +390,8 @@ fn debuff_uptimes_use_keyword_durations_and_evenly_spaced_hits() {
 
 #[test]
 fn infusion_surrounded_curse_delay_and_remnant_views() {
-    let curse = SkillTypes::from_pob2_name("AppliesCurse").unwrap();
-    let remnants = SkillTypes::from_pob2_name("GeneratesRemnants").unwrap();
+    let curse = SkillTypes::APPLIES_CURSE;
+    let remnants = SkillTypes::GENERATES_REMNANTS;
     let lines = [
         "+1 to maximum Fire Infusions",
         "+1 to maximum number of Elemental Infusions",

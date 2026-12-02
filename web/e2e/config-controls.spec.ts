@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { readFileSync } from 'node:fs';
+import { dataVersion as relevanceVersion } from './gameData';
 import { choose, configGroupNames, go, idle, nativeSelect, noMotion, openConfigGroup, savedState } from './configPage';
 import { EXTENDED } from './tags';
 
@@ -8,7 +9,6 @@ test.use(noMotion);
 // Controls the data audit found not to exist in the audited game version are not offered on the page.
 const gameRelevance: { excluded: Record<string, unknown> } =
   JSON.parse(readFileSync('src/lib/configGameRelevance.json', 'utf8'));
-const relevanceVersion = readFileSync(new URL('../../data/CURRENT', import.meta.url), 'utf8').trim();
 
 // The full catalog sweep takes over two minutes, so it is split into shares that run on separate workers: share k
 // exercises every SHARES-th control in catalog order, and every share checks that the groups cover the whole catalog.

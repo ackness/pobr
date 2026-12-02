@@ -283,7 +283,7 @@ mod tests {
 
     #[test]
     fn classify_line_engine_distinguishes_classes() {
-        let rules = pobr_core::mod_parser::test_compiled_rules();
+        let rules = pobr_core::mod_parser::synthetic_compiled_rules();
         // Parsed: standard form.
         assert_eq!(
             classify_line_engine("20% increased Fire Damage", &rules).0,
@@ -298,7 +298,7 @@ mod tests {
 
     #[test]
     fn report_sorts_gaps_by_frequency() {
-        let rules = pobr_core::mod_parser::test_compiled_rules();
+        let rules = pobr_core::mod_parser::synthetic_compiled_rules();
         let lines = vec![
             CorpusLine {
                 text: "frobnicate the widget 5 times".into(),
@@ -338,7 +338,7 @@ mod tests {
 
     #[test]
     fn empty_corpus_is_zero_rate() {
-        let rules = pobr_core::mod_parser::test_compiled_rules();
+        let rules = pobr_core::mod_parser::synthetic_compiled_rules();
         let report = build_report_engine(&[], &rules);
         assert_eq!(report.total_lines, 0);
         assert_eq!(report.gap_rate(), 0.0);

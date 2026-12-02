@@ -1,0 +1,26 @@
+[
+  {
+    "effect_id": "MoonBolt",
+    "sets": [
+      {
+        "set_id": "MoonBolt",
+        "vendor_set_index": 1,
+        "levels": [
+          {
+            "gem_level": 1,
+            "stats": [
+              {
+                "stat": "spell_minimum_base_fire_damage",
+                "value": 24
+              },
+              {
+                "stat": "spell_maximum_base_fire_damage",
+                "value": 36
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+]

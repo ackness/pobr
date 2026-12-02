@@ -7,7 +7,7 @@ use super::{Actor, Env, round};
 
 /// Output of the ES recharge rate / delay (ES recharge, gap: es-recharge-missing).
 ///
-/// Source: agent-docs/energy-shield.md §Recharge;
+/// Source: docs/mechanics/reference/energy-shield.md §Recharge;
 ///       PoB2 `src/Data/Misc.lua` (`character_inherent_energy_shield_recharge_rate_per_minute_% = 750`);
 ///       PoB2 `src/Modules/CalcDefence.lua` EnergyShieldRecharge section.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -21,7 +21,7 @@ pub struct EsRecharge {
 
 /// Aggregated avoidance-chance result (Avoidance, gap: avoidance-ailment-missing / ehp-no-avoidance-layer).
 ///
-/// Source: agent-docs/active-defences.md §3;
+/// Source: docs/mechanics/reference/active-defences.md §3;
 ///       PoB2 `src/Modules/CalcDefence.lua` avoidance section (`AvoidChanceCap=75`, ailment avoidance cap 100).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct AvoidanceResult {
@@ -53,8 +53,8 @@ pub struct AvoidanceResult {
 ///
 /// Distinguishes the "hit" (WhenHit) context from the "over time" (OverTime) context.
 /// Formula: `TakenMult = max(0, (1 + Σinc/100) × Π(1 + more/100))`.
-/// Source: agent-docs/recovery-charges-buffs.md §4.1;
-///       agent-docs/active-defences.md §PoB2 implementation;
+/// Source: docs/mechanics/reference/recovery-charges-buffs.md §4.1;
+///       docs/mechanics/reference/active-defences.md §PoB2 implementation;
 ///       PoB2 `src/Modules/CalcDefence.lua` TakenHitMult section.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TakenMultiSuite {
@@ -76,7 +76,7 @@ pub struct TakenMultiSuite {
 
 /// Crit extra damage reduction (gap: crit-extra-damage-reduction-missing).
 ///
-/// Source: agent-docs/active-defences.md §4;
+/// Source: docs/mechanics/reference/active-defences.md §4;
 ///       PoB2 `src/Modules/CalcDefence.lua`:
 ///         `CritExtraDamageReduction = min(Sum("BASE","ReduceCritExtraDamage"), 100)`
 ///         `EnemyCritEffect = 1 + enemyCritChance/100 * (enemyCritDamage/100) * (1 - reduction/100)`
@@ -105,7 +105,7 @@ pub fn calc_defence(actor: &mut Actor, cfg: &CalcConfig, enemy_accuracy: f64) ->
     let armour = resources.armour;
     let evasion = resources.evasion;
     let energy_shield = resources.energy_shield;
-    // Defensive side: monster hits the player, using monster_hit_chance (agent-docs/accuracy-and-enemy.md §2).
+    // Defensive side: monster hits the player, using monster_hit_chance (docs/mechanics/reference/accuracy-and-enemy.md §2).
     let chance_to_be_hit = monster_hit_chance(evasion, enemy_accuracy);
 
     actor.output.armour = armour;
@@ -139,7 +139,7 @@ pub fn hit_chance_uncapped_percent(evasion: f64, accuracy: f64) -> f64 {
 
 /// The player's chance to hit a monster with an attack (offensive side, `calcs.hitChance`).
 ///
-/// PoE2 formula (CalcDefence.lua `calcs.hitChance`, agent-docs/accuracy-and-enemy.md §2):
+/// PoE2 formula (CalcDefence.lua `calcs.hitChance`, docs/mechanics/reference/accuracy-and-enemy.md §2):
 /// `rawChance = accuracy * 1.25 / (accuracy + evasion * 0.3)`, clamped to `[0.05, 1.0]`.
 ///
 /// Edge cases:
@@ -148,7 +148,7 @@ pub fn hit_chance_uncapped_percent(evasion: f64, accuracy: f64) -> f64 {
 /// - accuracy > 0, evasion <= 0 → 1.0 (always hits)
 ///
 /// **Note**: spells always hit — the caller uses 1.0 directly when `cfg.is_spell()` is true and
-/// never calls this function (Bug#4 spell-must-hit, agent-docs/accuracy-and-enemy.md §3).
+/// never calls this function (Bug#4 spell-must-hit, docs/mechanics/reference/accuracy-and-enemy.md §3).
 pub fn hit_chance(evasion: f64, accuracy: f64) -> f64 {
     if accuracy <= 0.0 && evasion <= 0.0 {
         // Both zero → no evasive target → always hits.
@@ -165,7 +165,7 @@ pub fn hit_chance(evasion: f64, accuracy: f64) -> f64 {
         return 1.0;
     }
 
-    // PoE2 offensive-side hit formula (agent-docs/accuracy-and-enemy.md §2):
+    // PoE2 offensive-side hit formula (docs/mechanics/reference/accuracy-and-enemy.md §2):
     //   rawChance (fraction) = accuracy * 1.25 / (accuracy + evasion * 0.3)
     let raw = accuracy * 1.25 / (accuracy + evasion * 0.3);
     let chance = raw.clamp(0.05, 1.0);
@@ -174,7 +174,7 @@ pub fn hit_chance(evasion: f64, accuracy: f64) -> f64 {
 
 /// The monster's chance to hit the player with an attack (defensive side, `calcs.monsterHitChance`).
 ///
-/// PoE2 defensive-side formula (CalcDefence.lua, agent-docs/accuracy-and-enemy.md §2.1 note):
+/// PoE2 defensive-side formula (CalcDefence.lua, docs/mechanics/reference/accuracy-and-enemy.md §2.1 note):
 /// `raw = 1 - 0.95 * evasion / (evasion + 4 * accuracy)`, clamped to `[0.05, 1.0]`.
 /// **Asymmetric** with the offensive-side formula — do not mix them up.
 pub fn monster_hit_chance(player_evasion: f64, enemy_accuracy: f64) -> f64 {
@@ -847,7 +847,7 @@ const ES_RECHARGE_DELAY_BASE: f64 = 4.0;
 ///   `delay / (1 + faster/100)`).
 /// - `ZealotsOath` → `rate_fraction = 0` (ES relies on regen, no recharge).
 ///
-/// Source: agent-docs/energy-shield.md §Recharge;
+/// Source: docs/mechanics/reference/energy-shield.md §Recharge;
 ///       PoB2 `src/Data/Misc.lua` (constant);
 ///       PoB2 `src/Modules/CalcDefence.lua` EnergyShieldRecharge section.
 pub fn calc_es_recharge(
@@ -951,7 +951,7 @@ pub const AVOID_AILMENT_CAP: f64 = 100.0;
 /// - `energy_shield_protects_mana` — the EB keystone flag (:2555); the caller passes this in from
 ///   the C-1 `DefenceKeystones::energy_shield_protects_mana` snapshot.
 ///
-/// Source: agent-docs/active-defences.md §3.2;
+/// Source: docs/mechanics/reference/active-defences.md §3.2;
 ///       PoB2 `src/Modules/CalcDefence.lua` avoidance section + :2554-2558.
 pub(crate) fn stun_avoidance_terms(
     db: &ModDb,
@@ -1453,7 +1453,7 @@ fn taken_hit_base_names(damage_type: DamageType) -> &'static [&'static str] {
 /// - `<type>DamageTakenWhenHit` (on hit, per type)
 /// - `ElementalDamageTaken` / `ElementalDamageTakenWhenHit` (if elemental)
 ///
-/// Source: agent-docs/recovery-charges-buffs.md §4.1;
+/// Source: docs/mechanics/reference/recovery-charges-buffs.md §4.1;
 ///       PoB2 `src/Modules/CalcDefence.lua` TakenHitMult section (L2250-2263).
 pub fn taken_mult_for_type(db: &ModDb, cfg: &CalcConfig, damage_type: DamageType) -> f64 {
     taken_mult_for_type_with_source(db, cfg, damage_type, None)
@@ -1531,7 +1531,7 @@ pub fn average_taken_mult(attack: f64, spell: f64) -> f64 {
 /// Over-time damage (bleed/ignite/poison etc.) uses `DamageTaken`/`<type>DamageTaken`/`DamageTakenOverTime`
 /// rather than the `WhenHit` family.
 ///
-/// Source: agent-docs/recovery-charges-buffs.md §4.1 (the three sub-contexts: WhenHit/OverTime/Reflect);
+/// Source: docs/mechanics/reference/recovery-charges-buffs.md §4.1 (the three sub-contexts: WhenHit/OverTime/Reflect);
 ///       PoB2 `src/Modules/CalcDefence.lua`.
 pub fn taken_mult_over_time(db: &ModDb, cfg: &CalcConfig, damage_type: DamageType) -> f64 {
     let names: &[&str] = match damage_type {
@@ -1677,7 +1677,7 @@ pub fn calc_taken_multi_suite(db: &ModDb, cfg: &CalcConfig) -> TakenMultiSuite {
 /// Note: only applies to the **crit-damage bonus** portion of an enemy's crit (`enemyCritDamage`),
 /// not the base hit damage. At 100% this is equivalent to "takes no extra crit damage".
 ///
-/// Source: agent-docs/active-defences.md §4;
+/// Source: docs/mechanics/reference/active-defences.md §4;
 ///       PoB2 `src/Modules/CalcDefence.lua` CritExtraDamageReduction section.
 pub fn calc_crit_extra_reduction(db: &ModDb, cfg: &CalcConfig) -> CritExtraReduction {
     let raw = db.sum_by_name(ModType::Base, cfg, &["ReduceCritExtraDamage"]);

@@ -263,7 +263,7 @@ struct Gain {
 
 pub(super) fn proxy(cfg: &CalcConfig) -> bool {
     use pobr_data::skill::SkillTypes;
-    cfg.skill_types.intersects(
+    cfg.skill_types_intersect(
         SkillTypes::TRAPPED
             | SkillTypes::REMOTE_MINED
             | SkillTypes::USED_BY_TOTEM
@@ -481,12 +481,8 @@ pub(super) fn net_recovery_terms(env: &Env) -> NetRecoveryTerms {
     // Only the selected player-used Chaos skill contributes; triggered and
     // proxy actions are not player uses. Repeats share the original use.
     let percent = base(db, cfg, "ChaosSkillLifeAndEnergyShieldLossPercent").max(0.0);
-    let applies = cfg
-        .skill_types
-        .contains(pobr_data::skill::SkillTypes::CHAOS)
-        && !cfg
-            .skill_types
-            .contains(pobr_data::skill::SkillTypes::TRIGGERED)
+    let applies = cfg.skill_types_contain(pobr_data::skill::SkillTypes::CHAOS)
+        && !cfg.skill_types_contain(pobr_data::skill::SkillTypes::TRIGGERED)
         && !db.flag(cfg, "SkillIsTriggered")
         && out.skill_trigger_rate <= 0.0
         && !proxy(cfg);

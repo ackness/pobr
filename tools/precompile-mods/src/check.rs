@@ -144,10 +144,20 @@ pub fn inspect(data_dir: &Path) -> Result<ValidationReport, String> {
             Err(e) => errors.push(e.to_string()),
         }
     }
+    let skill_type_table =
+        if !special_entries.is_empty() || (errors.is_empty() && rules_doc.is_some()) {
+            data.skill_type_table().map_err(|e| e.to_string())?.clone()
+        } else {
+            Default::default()
+        };
     let mut registry = HandlerRegistry::new();
     register_special_handlers(&mut registry).map_err(|e| e.to_string())?;
     for entry in &special_entries {
-        if let Err(e) = SpecialModRules::compile(std::slice::from_ref(entry), &registry) {
+        if let Err(e) = SpecialModRules::compile_with_skill_types(
+            std::slice::from_ref(entry),
+            &registry,
+            skill_type_table.clone(),
+        ) {
             errors.push(format!(
                 "{}: {e}",
                 source_by_id.get(&entry.id).map_or_else(
@@ -164,7 +174,12 @@ pub fn inspect(data_dir: &Path) -> Result<ValidationReport, String> {
             data.weapon_types()
                 .map_err(|e| format!("failed to load weapon_types.json: {e}"))?,
         );
-        match CompiledParserRules::compile_with_weapon_types(doc, &special_entries, &weapon_types) {
+        match CompiledParserRules::compile_for_tables(
+            doc,
+            &special_entries,
+            &weapon_types,
+            skill_type_table,
+        ) {
             Err(e) => errors.push(format!("{}: compile failed: {e}", rules_path.display())),
             Ok(rules) => {
                 for entry in &special_entries {
@@ -353,39 +368,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn body_armour_crit_rule_has_effective_common_provenance() {
-        {
-            let version = pobr_gamedata::data_version();
-            let data = pobr_gamedata::repo_data_root().join(&version);
-            let report = inspect(&data).unwrap();
-            let rules = crate::parsed::compile_parser_rules(&data).unwrap();
-            let parsed = pobr_core::mod_parser::parse_mod_engine(
-                "Body Armour grants Hits against you have 50% reduced Critical Damage Bonus",
-                &rules,
-            );
-            let id = parsed.special_meta.unwrap().entry_id;
-            assert_eq!(id, "body_armour_grants_reduced_crit_damage_bonus_100");
-            let origin = report.effective_rules.iter().find(|r| r.id == id).unwrap();
-            assert_eq!(origin.files, ["overlay-common/special_mods.json"]);
-            assert!(origin.replaced_files.is_empty());
-            assert!(origin.non_effective_fields.is_empty());
-            assert_eq!(report.input_sha256[&origin.files[0]].len(), 64);
-        }
-    }
-
-    /// The prepared active package must pass the parser-rule check.
-    #[test]
-    fn repo_overlay_passes_check() {
-        let version = pobr_gamedata::data_version();
-        let data_dir = pobr_gamedata::repo_data_root().join(&version);
-        GameData::new(&data_dir)
-            .install_skill_type_names()
-            .expect("install the prepared package's skill type names");
-        check(&data_dir)
-            .unwrap_or_else(|e| panic!("prepared {version} JSON should pass --check: {e}"));
-    }
-
-    #[test]
     fn effective_overrides_patches_removal_and_provenance_match_runtime() {
         use serde_json::json;
         let tmp = std::env::temp_dir().join(format!("pobr-rule-layers-{}", std::process::id()));
@@ -407,12 +389,9 @@ mod tests {
         write("test/generated/special_vendor.json", json!({"entries":[]}));
         write(
             "test/base/active_skill_types.json",
-            serde_json::from_slice(
-                &std::fs::read(
-                    pobr_gamedata::current_data_dir().join("base/active_skill_types.json"),
-                )
-                .unwrap(),
-            )
+            serde_json::from_slice(include_bytes!(
+                "../../../fixtures/synthetic-pack/base/active_skill_types.json"
+            ))
             .unwrap(),
         );
         write(
@@ -546,6 +525,11 @@ mod tests {
         .unwrap();
         let base = tmp.join("base");
         std::fs::create_dir_all(&base).unwrap();
+        std::fs::write(
+            base.join("active_skill_types.json"),
+            include_bytes!("../../../fixtures/synthetic-pack/base/active_skill_types.json"),
+        )
+        .unwrap();
         std::fs::write(base.join("weapon_types.json"), "{}").unwrap();
         assert!(check(&tmp).unwrap_err().contains("weapon_types.json"));
         std::fs::write(base.join("weapon_types.json"), "[]").unwrap();
@@ -581,3 +565,8 @@ mod tests {
         std::fs::remove_dir_all(&tmp).ok();
     }
 }
+
+#[cfg(all(feature = "test-real-data", not(test)))]
+#[doc(hidden)]
+#[path = "../tests/real_data/check.rs"]
+pub mod real_data;

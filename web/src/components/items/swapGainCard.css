@@ -1,3 +1,5 @@
+@layer theme, base, panels, components, utilities, app;
+@layer panels {
 .swap-gain-card { min-width: 0; }
 .swap-gain-card .replacement-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(10rem, 100%), 1fr)); gap: .75rem; }
 .swap-gain-card .replacement-metric { display: grid; gap: .4rem; min-width: 0; }
@@ -8,3 +10,4 @@
 .swap-gain-card th { overflow-wrap: anywhere; }
 .swap-gain-card td { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .swap-gain-card .replacement-table-wrap { overflow-x: auto; }
+}

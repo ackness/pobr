@@ -7,7 +7,7 @@
 //! The Energy of a meta gem is `calc::energy`, tested there and in
 //! `pobr-build`'s `skills::energy_triggers`.
 //!
-//! Source: agent-docs/triggers.md §3-§5; PoB2 CalcTriggers.lua / Data.lua.
+//! Source: docs/mechanics/reference/triggers.md §3-§5; PoB2 CalcTriggers.lua / Data.lua.
 
 use pobr_core::TraceGraph;
 use pobr_core::calc::trigger::{

@@ -16,9 +16,11 @@ export async function withBreakdownDescriptors(backend: PobrBackend): Promise<Po
   return new Proxy(backend, {
     get(target, property, receiver) {
       if (property === 'displayCatalog') return async () => catalog;
-      if (property !== 'calculateBuild') return Reflect.get(target, property, receiver);
+      if (property !== 'calculateBuild' && property !== 'calculateEditor') return Reflect.get(target, property, receiver);
+      const calculate = target[property];
+      if (!calculate) return undefined;
       return async (request: Parameters<PobrBackend['calculateBuild']>[0]) => {
-        const response = await target.calculateBuild(request);
+        const response = await calculate.call(target, request);
         // A request that asked for the table inline already has it.
         response.breakdown_descriptors ??= table;
         return response;

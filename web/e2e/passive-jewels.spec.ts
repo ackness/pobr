@@ -1,11 +1,11 @@
 import { expect, test, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
+import { dataFile } from './gameData';
 import type { PassiveNode, WeaponSwap } from '../src/api/types';
 import { buildPassiveGraph, shortestAllocationPath } from '../src/lib/passiveGraph';
 import { statValue } from './shell';
 
-const version = readFileSync('../data/CURRENT', 'utf8').trim();
-const read = (name: string) => JSON.parse(readFileSync(`../data/${version}/${name}.json`, 'utf8'));
+const read = (name: string) => JSON.parse(readFileSync(dataFile(`${name}.json`), 'utf8'));
 const nodes: PassiveNode[] = read('base/passive_tree');
 const catalog = read('overlay/passive_jewels');
 const radii = read('base/jewel_radii');

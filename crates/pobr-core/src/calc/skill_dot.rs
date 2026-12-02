@@ -394,8 +394,8 @@ pub fn skill_dot_terms(
         dot_cfg.clone()
     };
 
-    let is_dot_aura = cfg.skill_types.intersects(SkillTypes::AURA)
-        && !cfg.skill_types.intersects(SkillTypes::REMOTE_MINED);
+    let is_dot_aura = cfg.skill_types_intersect(SkillTypes::AURA)
+        && !cfg.skill_types_intersect(SkillTypes::REMOTE_MINED);
     let aura_magnitude = if is_dot_aura {
         let names = ["Magnitude"];
         (1.0 + db.sum_by_name(ModType::Inc, cfg, &names) / 100.0) * db.more_by_name(cfg, &names)

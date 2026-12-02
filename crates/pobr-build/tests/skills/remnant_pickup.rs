@@ -195,7 +195,7 @@ fn remnant_pickup_rates_require_explicit_frequency_and_recovery_respects_missing
 
 #[test]
 fn remnant_pickup_reuses_generation_without_collecting_or_changing_configured_flame_stacks() {
-    let remnants = SkillTypes::from_pob2_name("GeneratesRemnants").unwrap();
+    let remnants = SkillTypes::GENERATES_REMNANTS;
     let cfg = CalcConfig::spell()
         .with_mode_combat(true)
         .with_skill_types(remnants);

@@ -124,6 +124,7 @@ pub fn response_cache_hits() -> u64 {
 /// Clears the response cache whenever data is (re-)initialized — results are sensitive to the data version.
 fn clear_data_caches() {
     crate::build_api::clear_snapshots();
+    crate::build_api::clear_edit_session();
     crate::locales::clear();
     TIER_INDEX.with_borrow_mut(|slot| *slot = None);
     SPECIAL_AFFIX_POOLS.with_borrow_mut(|slot| *slot = None);
@@ -316,10 +317,50 @@ pub fn special_affix_ids(base_name: &str) -> Result<BTreeMap<String, BTreeSet<St
 mod tests {
     use super::*;
 
+    fn synthetic_dir() -> &'static str {
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/synthetic-pack")
+    }
+
+    #[test]
+    fn synthetic_translations_and_affix_tier_are_not_empty_caches() {
+        init_data_from_dir(synthetic_dir()).unwrap();
+        let english = r#"["+25 to maximum Life","Moonlight lasts 7 seconds","Moonlight empowers your echo","Unknown line"]"#;
+        let translated = crate::build_api::translate_lines_json("zh-CN", english).unwrap();
+        let lines: Vec<String> = serde_json::from_str(&translated).unwrap();
+        assert_eq!(
+            lines,
+            [
+                "月辉生命 +25",
+                "月辉持续 7 秒",
+                "月辉强化回声",
+                "Unknown line"
+            ]
+        );
+        let parsed = crate::build_api::parse_localized_lines_json("zh-CN", &translated).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Vec<String>>(&parsed).unwrap(),
+            serde_json::from_str::<Vec<String>>(english).unwrap()
+        );
+        assert_eq!(
+            crate::build_api::game_name("zh-CN", "base_item", "Synthetic/Ring")
+                .unwrap()
+                .as_deref(),
+            Some("月辉指环")
+        );
+        let (tags, domain) = base_item_tags("Moonstone Loop").unwrap();
+        let tier = tier_index()
+            .unwrap()
+            .lookup("+25 to maximum Life", &tags, domain)
+            .unwrap();
+        assert_eq!(
+            (tier.mod_id.as_str(), tier.tier, tier.total),
+            ("MoonLife", 1, 1)
+        );
+    }
+
     #[test]
     fn failed_initialization_keeps_the_active_data_and_caches() {
-        let dir = pobr_gamedata::current_data_dir();
-        init_data_from_dir(&dir.to_string_lossy()).expect("ordinary data");
+        init_data_from_dir(synthetic_dir()).expect("synthetic data");
         let ordinary = build_data().unwrap();
         let game = game_data().unwrap();
         assert!(crate::locales::line_parser("zh-CN").is_some());
@@ -352,8 +393,7 @@ mod tests {
         assert!(crate::locales::line_parser("zh-CN").is_none());
         assert!(crate::locales::line_renderer("zh-CN").is_none());
         assert!(tier_index().is_none());
-        let dir = pobr_gamedata::repo_data_root().join(pobr_gamedata::data_version());
-        init_data_from_dir(dir.to_str().unwrap()).unwrap();
+        init_data_from_dir(synthetic_dir()).unwrap();
         assert!(crate::locales::line_parser("zh-CN").is_some());
         assert!(crate::locales::line_renderer("zh-CN").is_some());
         // A locale without templates has nothing to translate with.
@@ -374,7 +414,7 @@ mod tests {
         assert!(crate::locales::load_errors().is_empty());
         assert!(tier_index().is_some());
         // Reloading replaces all data-dependent caches, including cached misses.
-        init_data_from_dir(dir.to_str().unwrap()).unwrap();
+        init_data_from_dir(synthetic_dir()).unwrap();
         assert_eq!(crate::locales::cached(), (vec![], vec![]));
         TIER_INDEX.with_borrow(|slot| assert!(slot.is_none()));
     }

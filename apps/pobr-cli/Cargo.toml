@@ -24,3 +24,10 @@ thiserror.workspace = true
 
 [lints]
 workspace = true
+
+[features]
+# Test-only access to private assertions in the real_data target.
+test-real-data = []
+
+[dev-dependencies]
+pobr-cli = { path = ".", features = ["test-real-data"] }

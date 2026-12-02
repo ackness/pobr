@@ -409,16 +409,16 @@ fn skipped_support_condition(
         entry.value,
         stat.value,
     );
-    entry
-        .mods
-        .iter()
-        .find_map(|element| skipped_conditional_number(element, value, stat.value))
+    entry.mods.iter().find_map(|element| {
+        skipped_conditional_number(element, value, stat.value, &catalog.skill_type_table)
+    })
 }
 
 fn skipped_conditional_number(
     element: &pobr_data::catalog::stat_map::StatMapMod,
     value: f64,
     stat_value: f64,
+    skill_type_table: &pobr_data::skill::SkillTypeTable,
 ) -> Option<stat_map_engine::UnsupportedReason> {
     use pobr_data::catalog::stat_map::StatMapValue;
 
@@ -438,10 +438,9 @@ fn skipped_conditional_number(
             literal,
             stat_value,
         );
-        return element
-            .mods
-            .iter()
-            .find_map(|nested| skipped_conditional_number(nested, value, stat_value));
+        return element.mods.iter().find_map(|nested| {
+            skipped_conditional_number(nested, value, stat_value, skill_type_table)
+        });
     }
     if element.kind != "mod"
         || !matches!(
@@ -474,7 +473,7 @@ fn skipped_conditional_number(
         // The primary mapper stops at its first failure. Inspecting this tag
         // (not remapping the stat) prevents an unrelated routed sibling from
         // masking a later unsupported conditional number in the skipped entry.
-        stat_map_engine::unsupported_tag_reason(tag)
+        stat_map_engine::unsupported_tag_reason(tag, skill_type_table)
     })?;
     let name = element.name.as_deref()?;
     stat_map_engine::translated_mod_name_parts(name, &element.flags, &element.keyword_flags)

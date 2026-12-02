@@ -397,7 +397,9 @@ pub fn spirit_reservation_modifiers(
                 .filter(|s| EFFICIENCY_STATS.contains(&s.stat.as_str()))
                 .map(|s| s.value)
                 .sum();
-            let mut gem_cfg = crate::CalcConfig::new().with_skill_types(effect.skill_type_bits());
+            let mut gem_cfg = crate::CalcConfig::new()
+                .with_skill_type_table(data.skill_type_table().clone())
+                .with_skill_types(effect.skill_type_bits(data.skill_type_table()));
             gem_cfg.conditions.clone_from(&character.conditions);
             gem_cfg.multipliers.clone_from(&character.multipliers);
             gem_cfg.stats.clone_from(&character.stats);
