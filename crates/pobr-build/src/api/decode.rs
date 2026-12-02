@@ -1,34 +1,25 @@
-//! Build decoding: PoB Build Code -> structured build JSON
-//! (`decode_build_json`), plus current game planner and legacy China-server
-//! `.build` files (`decode_build_file_json`).
+//! Build decoding and loadout management: PoB Build Code -> structured build JSON
+//! (`decode_build_json`), loadout switching/management, and `.build`/WeGame dispatch.
 
-use pobr_build::loadout::{LoadoutDecodeError, decode_selected_build};
-use pobr_build::{
-    Build, SetKind, SetSelection, active_selection, decode_pob_code, derive_loadouts,
+use pobr_core::rules::config_interpreter::ConfigInputValue;
+use pobr_gamedata::GameData;
+use serde::{Deserialize, Serialize};
+
+use super::ApiError;
+use crate::build_file::{
+    BuildFileError, DecodedBuild as BuildJson, DecodedCharacter as CharacterJson,
+    DecodedGem as GemJson, DecodedItems as ItemsJson, DecodedLoadout as LoadoutJson,
+    DecodedNamedSet as NamedSetJson, DecodedSlotItem as SlotItemJson,
+    DecodedSocketGroup as SocketGroupJson, DecodedSocketJewel as SocketJewelJson,
+    DecodedTree as TreeJson, DecodedUtilitySlot as UtilitySlotJson, DecodedWeaponSwap,
+};
+use crate::loadout::{LoadoutDecodeError, decode_selected_build};
+use crate::planner_file::{PlannerError, encode_planner_files};
+use crate::{
+    Build, BuildData, SetKind, SetSelection, active_selection, decode_pob_code, derive_loadouts,
     duplicate_set, parse_build_sets, parse_notes, parse_raw_items_view, remove_set, rename_set,
     select_sets,
 };
-use pobr_core::rules::config_interpreter::ConfigInputValue;
-use serde::{Deserialize, Serialize};
-
-use crate::state;
-
-#[path = "planner_file.rs"]
-mod planner_file;
-#[path = "wegame.rs"]
-mod wegame;
-pub use planner_file::encode_build_file_json;
-pub use wegame::import_trade_items_json;
-
-use pobr_build::build_file::{
-    DecodedBuild as BuildJson, DecodedCharacter as CharacterJson, DecodedGem as GemJson,
-    DecodedItems as ItemsJson, DecodedLoadout as LoadoutJson, DecodedNamedSet as NamedSetJson,
-    DecodedSlotItem as SlotItemJson, DecodedSocketGroup as SocketGroupJson,
-    DecodedSocketJewel as SocketJewelJson, DecodedTree as TreeJson,
-    DecodedUtilitySlot as UtilitySlotJson, DecodedWeaponSwap,
-};
-
-// 0.1 decode_build_json
 
 /// The JSON shape for a config `<Input>` value (the three types output directly).
 fn config_value_json(value: &ConfigInputValue) -> serde_json::Value {
@@ -39,11 +30,8 @@ fn config_value_json(value: &ConfigInputValue) -> serde_json::Value {
     }
 }
 
-fn build_to_json(build: &Build, xml: &str) -> Result<BuildJson, String> {
+pub fn build_to_json(build: &Build, xml: &str) -> Result<BuildJson, String> {
     let raw_items = parse_raw_items_view(xml).map_err(|e| format!("parse items: {e}"))?;
-    // The loadout list plus the current selection: reverse-looked-up
-    // against the XML's active triple (after switching and re-decoding, the
-    // rewritten active values point at the new group, which the frontend uses to highlight it).
     let sets = parse_build_sets(xml).map_err(|e| format!("parse sets: {e}"))?;
     let active = active_selection(xml);
     let loadouts: Vec<LoadoutJson> = derive_loadouts(&sets)
@@ -205,7 +193,7 @@ fn build_to_json(build: &Build, xml: &str) -> Result<BuildJson, String> {
             .iter()
             .map(|(k, v)| (k.clone(), config_value_json(v)))
             .collect(),
-        custom_modifier_blocks: pobr_build::parse_custom_modifier_blocks(xml),
+        custom_modifier_blocks: crate::parse_custom_modifier_blocks(xml),
         notes: parse_notes(xml).map_err(|e| format!("parse notes: {e}"))?,
         loadouts,
         active_loadout,
@@ -213,59 +201,38 @@ fn build_to_json(build: &Build, xml: &str) -> Result<BuildJson, String> {
     })
 }
 
-/// 0.1: PoB Build Code -> structured build JSON (character/tree/equipment text blocks/skill groups/config).
-///
-/// Pure decoding; doesn't require game data to be initialized.
-pub fn decode_build_json(code: &str) -> Result<String, String> {
-    decode_build_impl(code).map_err(super::ApiError::into_json)
-}
-
-fn decode_build_impl(code: &str) -> Result<String, super::ApiError> {
+/// PoB Build Code -> structured build JSON (pure decoding; needs no game data).
+pub fn decode_build_json(code: &str) -> Result<String, ApiError> {
     let (build, _) = decode_selected(code, &SetSelection::default())?;
     Ok(serde_json::to_string(&build).map_err(|e| format!("serialize: {e}"))?)
 }
 
-/// 0.1b: same as [`decode_build_json`], but first switches to a specified loadout (group switching).
-///
-/// Request shape `{ "code": "...", "tree": 2, "item": 2, "skill": null }` —
-/// the three indices are taken from the `loadouts[]` entries in the
-/// response; omitted/`null` means that category is left as-is (the
-/// single-set exemption). Switching happens at the **XML level** (rewrite
-/// the three active attributes, then re-parse), so the result exactly
-/// matches manually switching all three dropdowns in PoB2.
-/// The response adds `code`, containing the selected XML for persistence and export.
-pub fn decode_build_loadout_json(request_json: &str) -> Result<String, String> {
-    state::cached_response("decode_loadout", request_json, || {
-        decode_loadout_impl(request_json).map_err(super::ApiError::into_json)
-    })
-}
-
 #[derive(Debug, Deserialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[cfg_attr(test, ts(optional_fields = nullable))]
-pub(super) struct LoadoutRequest {
-    code: String,
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-rs", ts(optional_fields = nullable))]
+pub struct LoadoutRequest {
+    pub code: String,
     #[serde(default)]
-    tree: Option<usize>,
+    pub tree: Option<usize>,
     #[serde(default)]
-    item: Option<usize>,
+    pub item: Option<usize>,
     #[serde(default)]
-    skill: Option<usize>,
+    pub skill: Option<usize>,
     #[serde(default)]
-    config: Option<usize>,
+    pub config: Option<usize>,
 }
 
 #[derive(Serialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
-pub(super) struct SelectedLoadoutJson {
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+pub struct SelectedLoadoutJson {
     #[serde(flatten)]
-    build: BuildJson,
-    code: String,
+    pub build: BuildJson,
+    pub code: String,
 }
 
-fn decode_loadout_impl(request_json: &str) -> Result<String, super::ApiError> {
+pub fn decode_build_loadout_json(request_json: &str) -> Result<String, ApiError> {
     let req: LoadoutRequest = serde_json::from_str(request_json)
-        .map_err(|e| super::ApiError::bad_request(format!("parse request: {e}")))?;
+        .map_err(|e| ApiError::bad_request(format!("parse request: {e}")))?;
     let (build, xml) = decode_selected(
         &req.code,
         &SetSelection {
@@ -277,68 +244,52 @@ fn decode_loadout_impl(request_json: &str) -> Result<String, super::ApiError> {
     )?;
     let selected = SelectedLoadoutJson {
         build,
-        code: pobr_build::encode_pob_code(&xml)
-            .map_err(|e| format!("encode selected build: {e}"))?,
+        code: crate::encode_pob_code(&xml).map_err(|e| format!("encode selected build: {e}"))?,
     };
     Ok(serde_json::to_string(&selected).map_err(|e| format!("serialize: {e}"))?)
 }
 
-/// 0.1c: group management — copies / renames / deletes a loadout, returning the **new build code**.
-///
-/// Request `{ code, op, name?, tree?, item?, skill? }`: `op` is one of
-/// `duplicate` / `rename` / `remove`; the three indices specify which set
-/// to operate on (default = the currently active one). All three set types
-/// are operated on together — a loadout is their combination, and touching
-/// only one type would misalign the bindings.
-///
-/// Copies rather than creating an empty new set (matching PoB2
-/// `CustomLoadout`'s `CopyTree`/`CopyItemSet` semantics): a new stage is
-/// always derived from the previous one, and an empty tree is useless to the user.
-pub fn manage_loadout_json(request_json: &str) -> Result<String, String> {
-    manage_loadout_impl(request_json).map_err(super::ApiError::into_json)
-}
-
 #[derive(Debug, Deserialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[cfg_attr(test, ts(rename = "ManageLoadoutRequest"))]
-#[cfg_attr(test, ts(optional_fields = nullable))]
-pub(super) struct ManageRequest {
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-rs", ts(rename = "ManageLoadoutRequest"))]
+#[cfg_attr(feature = "ts-rs", ts(optional_fields = nullable))]
+pub struct ManageRequest {
     #[serde(default)]
-    kind: Option<String>,
-    code: String,
-    op: String,
+    pub kind: Option<String>,
+    pub code: String,
+    pub op: String,
     #[serde(default)]
-    name: Option<String>,
+    pub name: Option<String>,
     #[serde(default)]
-    tree: Option<usize>,
+    pub tree: Option<usize>,
     #[serde(default)]
-    item: Option<usize>,
+    pub item: Option<usize>,
     #[serde(default)]
-    skill: Option<usize>,
+    pub skill: Option<usize>,
     #[serde(default)]
-    config: Option<usize>,
+    pub config: Option<usize>,
 }
 
-fn manage_loadout_impl(request_json: &str) -> Result<String, super::ApiError> {
+pub fn manage_loadout_json(request_json: &str) -> Result<String, ApiError> {
     let req: ManageRequest = serde_json::from_str(request_json)
-        .map_err(|e| super::ApiError::bad_request(format!("parse request: {e}")))?;
+        .map_err(|e| ApiError::bad_request(format!("parse request: {e}")))?;
     let xml = decode_pob_code(req.code.trim())
-        .map_err(|e| super::ApiError::decode_error(format!("decode build code: {e}")))?;
+        .map_err(|e| ApiError::decode_error(format!("decode build code: {e}")))?;
     let active = active_selection(&xml);
     if let Some(kind) = &req.kind {
         let (kind, id) = match kind.as_str() {
             "config" => (SetKind::Config, req.config.or(active.config).unwrap_or(1)),
             "skill" => (SetKind::Skill, req.skill.or(active.skill).unwrap_or(1)),
-            _ => return Err(super::ApiError::bad_request("unknown set kind")),
+            _ => return Err(ApiError::bad_request("unknown set kind")),
         };
         let title = req.name.as_deref().unwrap_or("").trim();
         if req.op != "remove" && title.is_empty() {
-            return Err(super::ApiError::bad_request("name is required"));
+            return Err(ApiError::bad_request("name is required"));
         }
-        let out = pobr_build::manage_named_set(&xml, kind, &req.op, id, title)
-            .map_err(super::ApiError::bad_request)?;
+        let out = crate::manage_named_set(&xml, kind, &req.op, id, title)
+            .map_err(ApiError::bad_request)?;
         return Ok(serde_json::to_string(
-            &pobr_build::encode_pob_code(&out).map_err(|e| format!("encode: {e}"))?,
+            &crate::encode_pob_code(&out).map_err(|e| format!("encode: {e}"))?,
         )
         .map_err(|e| format!("serialize: {e}"))?);
     }
@@ -363,7 +314,7 @@ fn manage_loadout_impl(request_json: &str) -> Result<String, super::ApiError> {
                 continue;
             }
             let original = active_selection(&out);
-            out = pobr_build::manage_named_set(
+            out = crate::manage_named_set(
                 &out,
                 kind,
                 &req.op,
@@ -377,7 +328,7 @@ fn manage_loadout_impl(request_json: &str) -> Result<String, super::ApiError> {
                     Err(error)
                 }
             })
-            .map_err(super::ApiError::bad_request)?;
+            .map_err(ApiError::bad_request)?;
             if req.op != "remove" {
                 out = select_sets(
                     &out,
@@ -400,87 +351,92 @@ fn manage_loadout_impl(request_json: &str) -> Result<String, super::ApiError> {
         }
         let applied = match req.op.as_str() {
             "duplicate" => {
-                let name = req.name.as_deref().ok_or_else(|| {
-                    super::ApiError::bad_request("name is required for duplicate")
-                })?;
+                let name = req
+                    .name
+                    .as_deref()
+                    .ok_or_else(|| ApiError::bad_request("name is required for duplicate"))?;
                 duplicate_set(&out, kind, index, name)
             }
             "rename" => {
                 let name = req
                     .name
                     .as_deref()
-                    .ok_or_else(|| super::ApiError::bad_request("name is required for rename"))?;
+                    .ok_or_else(|| ApiError::bad_request("name is required for rename"))?;
                 rename_set(&out, kind, index, name)
             }
             "remove" => remove_set(&out, kind, index),
             other => {
-                return Err(super::ApiError::bad_request(format!("unknown op: {other}")));
+                return Err(ApiError::bad_request(format!("unknown op: {other}")));
             }
         };
-        // Skipped when a category lacks that set (e.g. only one skill set
-        // exists) — normal under the single-set exemption.
         if let Some(next) = applied {
             out = next;
         }
     }
-    Ok(serde_json::to_string(
-        &pobr_build::encode_pob_code(&out).map_err(|e| format!("encode: {e}"))?,
+    Ok(
+        serde_json::to_string(&crate::encode_pob_code(&out).map_err(|e| format!("encode: {e}"))?)
+            .map_err(|e| format!("serialize: {e}"))?,
     )
-    .map_err(|e| format!("serialize: {e}"))?)
 }
 
-fn decode_selected(code: &str, sel: &SetSelection) -> Result<(BuildJson, String), super::ApiError> {
+fn decode_selected(code: &str, sel: &SetSelection) -> Result<(BuildJson, String), ApiError> {
     let (build, xml) = decode_selected_build(code, sel).map_err(|error| match error {
         LoadoutDecodeError::MissingConfig | LoadoutDecodeError::MissingSkill => {
-            super::ApiError::bad_request(error.to_string())
+            ApiError::bad_request(error.to_string())
         }
-        _ => super::ApiError::decode_error(error.to_string()),
+        _ => ApiError::decode_error(error.to_string()),
     })?;
     let json = build_to_json(&build, &xml)?;
     Ok((json, xml))
 }
 
-// decode_build_file_json (any supported JSON build document -> BuildJson)
-
-/// 0.2: decodes any supported JSON build document (WeGame share bundle,
-/// Build Planner v1 `.build`, or legacy China-server `.build`) into the
-/// canonical build JSON. Format dispatch order, identity checks, and
-/// decode logic all live in [`pobr_build::build_file::decode_build_file`];
-/// this entry point only wires the host's data accessors and locale
-/// translator, and maps the domain error onto the JSON contract.
-pub fn decode_build_file_json(content: &str) -> Result<String, String> {
-    decode_build_file_impl(content).map_err(super::ApiError::into_json)
+/// Decodes any supported JSON build document (WeGame share bundle, Build Planner v1
+/// `.build`, or legacy China-server `.build`) into canonical build JSON.
+pub fn decode_build_file_json(
+    content: &str,
+    get_data: impl Fn() -> Result<std::rc::Rc<BuildData>, ApiError>,
+    get_game: impl Fn() -> Result<std::rc::Rc<GameData>, ApiError>,
+    translate_line: impl Fn(&str) -> Option<String>,
+) -> Result<String, ApiError> {
+    crate::build_file::decode_build_file(content, get_data, get_game, translate_line)
+        .map_err(build_file_api_error)
 }
 
-fn decode_build_file_impl(content: &str) -> Result<String, super::ApiError> {
-    pobr_build::build_file::decode_build_file(
-        content,
-        || state::build_data().map_err(super::ApiError::not_initialized),
-        || state::game_data().map_err(super::ApiError::not_initialized),
-        translate_wegame_line,
-    )
-    .map_err(build_file_api_error)
+/// Encodes a Build Planner v1 `.build` export request.
+pub fn encode_build_file_json(
+    request: &str,
+    get_data: impl Fn() -> Result<std::rc::Rc<BuildData>, ApiError>,
+    get_game: impl Fn() -> Result<std::rc::Rc<GameData>, ApiError>,
+) -> Result<String, ApiError> {
+    encode_planner_files(request, get_data, get_game).map_err(planner_api_error)
 }
 
-/// A `zh-CN` (WeGame/Tencent-client) line -> canonical English, when the
-/// installed data pack carries that locale's parser tables.
-fn translate_wegame_line(line: &str) -> Option<String> {
-    crate::locales::line_parser(pobr_build::wegame::WEGAME_LOCALE)?.translate_line(line)
+/// Converts up to 100 GGG/WeGame trade/profile item JSON objects into canonical
+/// PoB item texts, isolating per-item errors.
+pub fn import_trade_items_json(
+    input: &str,
+    get_game: impl Fn() -> Option<std::rc::Rc<GameData>>,
+    translate_line: impl Fn(&str) -> Option<String>,
+) -> Result<String, String> {
+    crate::wegame::import_trade_items_json(input, get_game, translate_line)
 }
 
-/// Maps [`pobr_build::build_file::BuildFileError`] onto the contract's
-/// `{code, message}` shape. `Host` errors are this adapter's own
-/// [`super::ApiError`]s and pass through unchanged, so data-access
-/// failures keep their original classification.
-fn build_file_api_error(
-    error: pobr_build::build_file::BuildFileError<super::ApiError>,
-) -> super::ApiError {
-    use pobr_build::build_file::BuildFileError;
+fn planner_api_error(error: PlannerError<ApiError>) -> ApiError {
     match error {
-        BuildFileError::Decode(message) => super::ApiError::decode_error(message),
-        BuildFileError::BadRequest(message) => super::ApiError::bad_request(message),
-        BuildFileError::Load(error) => super::ApiError::from(error),
-        BuildFileError::Internal(message) => super::ApiError::from(message),
+        PlannerError::Decode(message) => ApiError::decode_error(message),
+        PlannerError::BadRequest(message) => ApiError::bad_request(message),
+        PlannerError::Load(error) => ApiError::from(error),
+        PlannerError::Internal(message) => ApiError::from(message),
+        PlannerError::Host(error) => error,
+    }
+}
+
+fn build_file_api_error(error: BuildFileError<ApiError>) -> ApiError {
+    match error {
+        BuildFileError::Decode(message) => ApiError::decode_error(message),
+        BuildFileError::BadRequest(message) => ApiError::bad_request(message),
+        BuildFileError::Load(error) => ApiError::from(error),
+        BuildFileError::Internal(message) => ApiError::from(message),
         BuildFileError::Host(error) => error,
     }
 }

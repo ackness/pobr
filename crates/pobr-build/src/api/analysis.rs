@@ -7,73 +7,72 @@
 
 use std::collections::BTreeMap;
 
-use pobr_build::build::GemSkillRef;
-use pobr_build::{
-    Build, BuildData, DataOrchestratorOptions, decode_pob_code, parse_build_with_allocated_nodes,
-};
 use pobr_core::ingest::item_text::parse_pob_xml_item;
 use pobr_data::passive_tree::NodeId;
 use serde::{Deserialize, Serialize};
 
 use super::request::{
     CalculateBuildRequest, CalculatedBuild, GemInput, JewelInput, SlotItemInput, SocketGroupInput,
-    UtilitySlotInput, apply_request_overrides, calculate_build, orchestrator_options,
+    UtilitySlotInput, apply_request_overrides_with, calculate_build, orchestrator_options_with,
     parse_build_from_request, run_session_for_build,
 };
-use super::{localize_input_text, slot_from_id};
-use crate::state;
+use super::{ApiError, slot_from_id};
+use crate::build::GemSkillRef;
+use crate::{
+    Build, BuildData, DataOrchestratorOptions, decode_pob_code, parse_build_with_allocated_nodes,
+};
 
 // node_power_json (the tree node power heatmap: a port of PoB2 CalcsTab:PowerBuilder)
 
 #[derive(Debug, Deserialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[cfg_attr(test, ts(optional_fields = nullable))]
-pub(super) struct NodePowerRequest {
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-rs", ts(optional_fields = nullable))]
+pub struct NodePowerRequest {
     /// The full calculation request (baseline).
-    request: CalculateBuildRequest,
+    pub request: CalculateBuildRequest,
     /// The target display stat id (e.g. `TotalDPS` / `Life` / `TotalEHP`).
-    power_stat: String,
+    pub power_stat: String,
     /// The max BFS depth from the allocated frontier (PoB2's nodePowerMaxDepth; defaults to 5).
-    max_depth: Option<u32>,
+    pub max_depth: Option<u32>,
     /// Explicit single-node probes for the report, at most 16 per request.
     /// The caller obtains legal route cost from the passive planner.
-    nodes: Option<Vec<u32>>,
+    pub nodes: Option<Vec<u32>>,
     /// Calculates only a slice of the candidates, so a heatmap over thousands of
     /// nodes can be asked for in steps that report progress and can be abandoned.
     /// Absent: every candidate, as before.
-    window: Option<NodePowerWindow>,
+    pub window: Option<NodePowerWindow>,
 }
 
 /// A slice of the candidate list of one request: stable between requests that
 /// differ only in their window.
 #[derive(Debug, Deserialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
-struct NodePowerWindow {
-    offset: usize,
-    limit: usize,
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+pub struct NodePowerWindow {
+    pub offset: usize,
+    pub limit: usize,
 }
 
 #[derive(Debug, Serialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
-struct NodePowerEntry {
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+pub struct NodePowerEntry {
     /// The node's skill id.
-    skill: u32,
+    pub skill: u32,
     /// The target stat's delta after a single-point trial allocation (can be negative).
-    delta: f64,
+    pub delta: f64,
     /// The distance from the frontier; 0 for an explicit probe without route discovery.
-    distance: u32,
+    pub distance: u32,
 }
 
 #[derive(Debug, Serialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
-pub(super) struct NodePowerResponse {
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+pub struct NodePowerResponse {
     /// The baseline stat value.
-    base: f64,
-    entries: Vec<NodePowerEntry>,
+    pub base: f64,
+    pub entries: Vec<NodePowerEntry>,
     /// How many candidates the whole request has; only given for a windowed request.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(test, ts(optional))]
-    total: Option<usize>,
+    #[cfg_attr(feature = "ts-rs", ts(optional))]
+    pub total: Option<usize>,
 }
 
 /// Passive node power (PoB2 heatmap semantics): runs a BFS from the
@@ -82,28 +81,30 @@ pub(super) struct NodePowerResponse {
 /// single node trial-allocated, producing the target stat's delta. Nodes
 /// are evaluated individually because radius effects depend on node identity;
 /// attribute-choice small nodes (which need a three-way choice) are skipped.
-pub fn node_power_json(request_json: &str) -> Result<String, String> {
-    state::cached_response("node_power", request_json, || {
-        node_power_impl(request_json).map_err(super::ApiError::into_json)
-    })
-}
-
-fn node_power_impl(request_json: &str) -> Result<String, super::ApiError> {
+pub fn node_power_json<D>(
+    request_json: &str,
+    get_data: impl FnOnce() -> Result<D, ApiError>,
+    localize: impl Fn(&str) -> String + Copy,
+) -> Result<String, ApiError>
+where
+    D: std::ops::Deref<Target = BuildData>,
+{
     let req: NodePowerRequest = serde_json::from_str(request_json)
-        .map_err(|e| super::ApiError::bad_request(format!("invalid request json: {e}")))?;
+        .map_err(|e| ApiError::bad_request(format!("invalid request json: {e}")))?;
     let max_depth = req.max_depth.unwrap_or(5).min(12);
     if req.nodes.as_ref().is_some_and(|nodes| nodes.len() > 16) {
-        return Err(super::ApiError::bad_request(
+        return Err(ApiError::bad_request(
             "node power accepts at most 16 explicit nodes",
         ));
     }
-    let data = state::build_data().map_err(super::ApiError::not_initialized)?;
+    let data = get_data()?;
 
     let mut base_build = parse_build_from_request(&req.request)?;
     // Degraded records don't go into this response — the main panel's
     // calculate already reports the same item_errors.
-    let _ = apply_request_overrides(&mut base_build, &req.request, &data)?;
-    let base = run_session_for_build(&base_build, &req.request)?.stat(&req.power_stat);
+    let _ = apply_request_overrides_with(&mut base_build, &req.request, &data, localize)?;
+    let base =
+        run_session_for_build(&base_build, &data, &req.request, localize)?.stat(&req.power_stat);
 
     // Topology: skill id -> node definition plus undirected adjacency.
     let mut by_skill: BTreeMap<u32, &pobr_data::catalog::PassiveNodeDef> = BTreeMap::new();
@@ -185,7 +186,7 @@ fn node_power_impl(request_json: &str) -> Result<String, super::ApiError> {
     // Where radius jewels are, two nodes are alike only if the same circles hold them.
     let circles = if interchangeable {
         let ids: Vec<u32> = candidates.iter().map(|candidate| candidate.skill).collect();
-        pobr_build::calc_orchestrator::radius_jewel_membership(&base_build, &data, &ids)
+        crate::calc_orchestrator::radius_jewel_membership(&base_build, &data, &ids)
     } else {
         BTreeMap::new()
     };
@@ -218,8 +219,9 @@ fn node_power_impl(request_json: &str) -> Result<String, super::ApiError> {
             None => {
                 let mut variant = base_build.clone();
                 variant.tree.allocated_nodes.push(NodeId(candidate.skill));
-                let delta =
-                    run_session_for_build(&variant, &req.request)?.stat(&req.power_stat) - base;
+                let delta = run_session_for_build(&variant, &data, &req.request, localize)?
+                    .stat(&req.power_stat)
+                    - base;
                 if let Some(key) = candidate.definition {
                     by_definition.insert(key, delta);
                 }
@@ -246,21 +248,8 @@ fn node_power_impl(request_json: &str) -> Result<String, super::ApiError> {
 
 /// Whether trial-allocating a node gives the same result for any two nodes with the
 /// same definition, apart from the circles of radius jewels that hold them.
-///
-/// A node's identity reaches the calculation through the tree around it and the
-/// jewels that read it: a radius jewel scales the nodes in its circle (see
-/// [`pobr_build::calc_orchestrator::radius_jewel_membership`]), and a conquering or
-/// transforming jewel rewrites nodes by their id. Without a jewel of the second kind,
-/// a node enters the calculation as its kind, name and lines of text, and the circles
-/// that hold it (its id is only the label its modifiers are attributed to).
-///
-/// The calculation reads the jewel state for the lines it rewrites (`nodes`), the
-/// directives it has handled and the nodes it could not resolve; which points a jewel
-/// lets the player allocate (`allocation_grants`, and the `rings` that show them) is
-/// only about whether a point can be taken, never about what it gives, so a build with a
-/// "can be Allocated without being connected" jewel still shares.
 fn nodes_are_interchangeable(build: &Build, data: &BuildData) -> bool {
-    let state = pobr_build::calc_orchestrator::passive_jewel_state(build, data);
+    let state = crate::calc_orchestrator::passive_jewel_state(build, data);
     state.nodes.is_empty() && state.conquered.is_empty() && state.unresolved.is_empty()
 }
 
@@ -280,92 +269,82 @@ fn definition_key(node: &pobr_data::catalog::PassiveNodeDef) -> String {
 }
 
 // optimize_variants_json (generic variant evaluation: the compute side of the optimization framework)
-//
-// Division-of-labor contract: Rust only does the expensive part — each
-// variant stacks a set of incremental changes on top of the baseline build
-// and does a full recalculation, returning display stat values; scoring /
-// constraints / sorting happen on the frontend in
-// `web/src/lib/optimize.ts`, so switching the target objective re-sorts
-// instantly with zero recalculation. Gems/equipment/passives/arbitrary mod
-// text all share this one channel.
 
 /// Appends gems to a skill group (the gem-combination optimization channel).
 #[derive(Debug, Deserialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
-struct AddGemsInput {
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+pub struct AddGemsInput {
     /// The target skill group (0-based, aligned with the request's socket_groups).
-    group_index: usize,
-    gems: Vec<GemInput>,
+    pub group_index: usize,
+    pub gems: Vec<GemInput>,
 }
 
 /// A single variant: each channel can be stacked arbitrarily; all-empty = recompute the baseline.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[cfg_attr(test, ts(optional_fields))]
-struct VariantInput {
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-rs", ts(optional_fields))]
+pub struct VariantInput {
     /// An echo label (for display in the frontend's result rows; not consumed by the calculation).
-    label: Option<String>,
-    add_gems: Option<AddGemsInput>,
+    pub label: Option<String>,
+    pub add_gems: Option<AddGemsInput>,
     /// Overrides an equipment slot (an empty `text` means unequip that slot).
-    #[cfg_attr(test, ts(as = "Option<Vec<SlotItemInput>>", optional))]
-    set_items: Vec<SlotItemInput>,
+    #[cfg_attr(feature = "ts-rs", ts(as = "Option<Vec<SlotItemInput>>", optional))]
+    pub set_items: Vec<SlotItemInput>,
     /// Whole-list replacements use the same validation and socket gating as normal edits.
-    jewels: Option<Vec<JewelInput>>,
-    flasks: Option<Vec<UtilitySlotInput>>,
-    socket_groups: Option<Vec<SocketGroupInput>>,
+    pub jewels: Option<Vec<JewelInput>>,
+    pub flasks: Option<Vec<UtilitySlotInput>>,
+    pub socket_groups: Option<Vec<SocketGroupInput>>,
     /// Additional allocated nodes (connectivity isn't validated — this is a
     /// hypothetical what-if, so pathing is the caller's responsibility).
-    #[cfg_attr(test, ts(as = "Option<Vec<u32>>", optional))]
-    allocate_nodes: Vec<u32>,
-    #[cfg_attr(test, ts(as = "Option<Vec<u32>>", optional))]
-    deallocate_nodes: Vec<u32>,
+    #[cfg_attr(feature = "ts-rs", ts(as = "Option<Vec<u32>>", optional))]
+    pub allocate_nodes: Vec<u32>,
+    #[cfg_attr(feature = "ts-rs", ts(as = "Option<Vec<u32>>", optional))]
+    pub deallocate_nodes: Vec<u32>,
     /// Arbitrary mod text (the catch-all channel: "as long as there's a mod
     /// line, it can be calculated"; Chinese lines are automatically reverse-translated to English).
-    #[cfg_attr(test, ts(as = "Option<Vec<String>>", optional))]
-    extra_modifiers: Vec<String>,
+    #[cfg_attr(feature = "ts-rs", ts(as = "Option<Vec<String>>", optional))]
+    pub extra_modifiers: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[cfg_attr(test, ts(optional_fields = nullable))]
-pub(super) struct OptimizeVariantsRequest {
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-rs", ts(optional_fields = nullable))]
+pub struct OptimizeVariantsRequest {
     /// The full calculation request (baseline; overrides apply as usual).
-    request: CalculateBuildRequest,
+    pub request: CalculateBuildRequest,
     /// The display stat ids to collect (display_catalog; an unknown id records 0).
-    stats: Vec<String>,
-    variants: Vec<VariantInput>,
+    pub stats: Vec<String>,
+    pub variants: Vec<VariantInput>,
     /// Defaults to true; the frontend turns this off in later batches when
     /// calling in batches, to skip one baseline calculation.
-    include_baseline: Option<bool>,
+    pub include_baseline: Option<bool>,
 }
 
 #[derive(Debug, Serialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[cfg_attr(test, ts(rename = "VariantStats"))]
-struct VariantStatsJson {
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-rs", ts(rename = "VariantStats"))]
+pub struct VariantStatsJson {
     /// The index within the request (lets the frontend map back to a variant's definition).
-    index: usize,
-    label: Option<String>,
+    pub index: usize,
+    pub label: Option<String>,
     /// An empty table plus an error when the calculation fails (a single
     /// variant failing doesn't take down the whole batch).
-    stats: BTreeMap<String, f64>,
-    error: Option<String>,
-    #[cfg_attr(test, ts(as = "Option<Vec<String>>", optional))]
-    unsupported: Vec<String>,
+    pub stats: BTreeMap<String, f64>,
+    pub error: Option<String>,
+    #[cfg_attr(feature = "ts-rs", ts(as = "Option<Vec<String>>", optional))]
+    pub unsupported: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
-pub(super) struct OptimizeVariantsResponse {
-    baseline: Option<BTreeMap<String, f64>>,
-    variants: Vec<VariantStatsJson>,
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+pub struct OptimizeVariantsResponse {
+    pub baseline: Option<BTreeMap<String, f64>>,
+    pub variants: Vec<VariantStatsJson>,
 }
 
-/// The cap on variants per call. wasm runs single-threaded and
-/// synchronously, so a batch that's too large makes the UI unresponsive —
-/// the frontend calls in small batches instead, yielding the main thread between them (with progress and cancellation).
-const VARIANT_CAP: usize = 512;
+/// The cap on variants per call.
+pub const VARIANT_CAP: usize = 512;
 
 /// Collects a batch of display stat values from a calculation.
 fn collect_stats(calculated: &CalculatedBuild, stat_ids: &[String]) -> BTreeMap<String, f64> {
@@ -376,13 +355,14 @@ fn collect_stats(calculated: &CalculatedBuild, stat_ids: &[String]) -> BTreeMap<
 }
 
 /// Applies a variant's incremental changes onto copies of the build/orchestration options.
-fn apply_variant(
+pub fn apply_variant(
     build: &mut Build,
     opts: &mut DataOrchestratorOptions,
     variant: &VariantInput,
     baseline_request: &CalculateBuildRequest,
     data: &BuildData,
     imported_xml: &mut Option<String>,
+    localize: impl Fn(&str) -> String + Copy,
 ) -> Result<(), String> {
     let previously_allocated: std::collections::HashSet<u32> = build
         .tree
@@ -443,7 +423,8 @@ fn apply_variant(
             .map_err(|e| format!("parse build: {e}"))?;
         let mut final_request = baseline_request.clone();
         final_request.allocated_nodes = Some(final_nodes);
-        apply_request_overrides(&mut rebuilt, &final_request, data).map_err(|e| e.into_json())?;
+        apply_request_overrides_with(&mut rebuilt, &final_request, data, localize)
+            .map_err(ApiError::into_json)?;
         *build = rebuilt;
     }
     if variant.flasks.is_some() || variant.socket_groups.is_some() {
@@ -452,7 +433,8 @@ fn apply_variant(
             socket_groups: variant.socket_groups.clone(),
             ..Default::default()
         };
-        let issues = apply_request_overrides(build, &overrides, data).map_err(|e| e.into_json())?;
+        let issues = apply_request_overrides_with(build, &overrides, data, localize)
+            .map_err(ApiError::into_json)?;
         if let Some(issue) = issues.first() {
             return Err(format!("{}: {}", issue.slot, issue.message));
         }
@@ -498,7 +480,7 @@ fn apply_variant(
         if item.text.trim().is_empty() {
             build.items.remove(&slot);
         } else {
-            let text = localize_input_text(&item.text);
+            let text = localize(&item.text);
             let parsed = parse_pob_xml_item(&text)
                 .map_err(|e| format!("parse item in slot {}: {e:?}", item.slot))?;
             build.items.insert(slot, parsed);
@@ -518,17 +500,14 @@ fn apply_variant(
             jewels: Some(jewels.to_vec()),
             ..Default::default()
         };
-        let issues = apply_request_overrides(build, &overrides, data).map_err(|e| e.into_json())?;
+        let issues = apply_request_overrides_with(build, &overrides, data, localize)
+            .map_err(ApiError::into_json)?;
         if let Some(issue) = issues.first() {
             return Err(format!("{}: {}", issue.slot, issue.message));
         }
     }
-    opts.extra_modifier_texts.extend(
-        variant
-            .extra_modifiers
-            .iter()
-            .map(|line| localize_input_text(line)),
-    );
+    opts.extra_modifier_texts
+        .extend(variant.extra_modifiers.iter().map(|line| localize(line)));
     Ok(())
 }
 
@@ -536,31 +515,32 @@ fn apply_variant(
 /// and each variant is a clone with incremental changes stacked on top for a
 /// full recalculation. An imported build is reparsed only when a variant
 /// changes a tree-socket allocation without an explicit jewel list.
-pub fn optimize_variants_json(request_json: &str) -> Result<String, String> {
-    state::cached_response("optimize_variants", request_json, || {
-        optimize_variants_impl(request_json).map_err(super::ApiError::into_json)
-    })
-}
-
-fn optimize_variants_impl(request_json: &str) -> Result<String, super::ApiError> {
+pub fn optimize_variants_json<D>(
+    request_json: &str,
+    get_data: impl FnOnce() -> Result<D, ApiError>,
+    localize: impl Fn(&str) -> String + Copy,
+) -> Result<String, ApiError>
+where
+    D: std::ops::Deref<Target = BuildData>,
+{
     let req: OptimizeVariantsRequest = serde_json::from_str(request_json)
-        .map_err(|e| super::ApiError::bad_request(format!("invalid request json: {e}")))?;
+        .map_err(|e| ApiError::bad_request(format!("invalid request json: {e}")))?;
     if req.stats.is_empty() {
-        return Err(super::ApiError::bad_request("stats must not be empty"));
+        return Err(ApiError::bad_request("stats must not be empty"));
     }
     if req.variants.len() > VARIANT_CAP {
-        return Err(super::ApiError::bad_request(format!(
+        return Err(ApiError::bad_request(format!(
             "{} variants exceed cap {VARIANT_CAP}; split into batches",
             req.variants.len()
         )));
     }
-    let data = state::build_data().map_err(super::ApiError::not_initialized)?;
+    let data = get_data()?;
 
     let mut base_build = parse_build_from_request(&req.request)?;
     // Degraded records don't go into this response — the main panel's
     // calculate already reports the same item_errors.
-    let _ = apply_request_overrides(&mut base_build, &req.request, &data)?;
-    let base_opts = orchestrator_options(&req.request)?;
+    let _ = apply_request_overrides_with(&mut base_build, &req.request, &data, localize)?;
+    let base_opts = orchestrator_options_with(&req.request, localize)?;
 
     let baseline = if req.include_baseline.unwrap_or(true) {
         let calculated = calculate_build(&base_build, &data, &base_opts)
@@ -582,6 +562,7 @@ fn optimize_variants_impl(request_json: &str) -> Result<String, super::ApiError>
             &req.request,
             &data,
             &mut imported_xml,
+            localize,
         )
         .and_then(|()| {
             calculate_build(&build, &data, &opts).map_err(|e| format!("calculate: {e}"))
@@ -614,45 +595,45 @@ fn optimize_variants_impl(request_json: &str) -> Result<String, super::ApiError>
 
 /// The attribution request: for each source (equipment slot / skill group /
 /// flask), does a "recompute after removal", reporting its marginal
-/// contribution to the specified display fields (marginal via recompute —
-/// reuses the full pipeline, zero new calculation logic). Shaped
-/// isomorphically to node_power / optimize_variants: embeds a full
-/// calculation request as the baseline.
+/// contribution to the specified display fields.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[cfg_attr(test, ts(optional_fields = nullable))]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-rs", ts(optional_fields = nullable))]
 pub struct AttributionRequest {
     /// The full calculation request (baseline; overrides apply as usual).
-    request: CalculateBuildRequest,
+    pub request: CalculateBuildRequest,
     /// The target display fields for attribution (display_catalog ids); defaults to `TotalDPS`/`Life`/`TotalEHP`.
-    #[cfg_attr(test, ts(as = "Option<Vec<String>>", optional))]
-    fields: Vec<String>,
+    #[cfg_attr(feature = "ts-rs", ts(as = "Option<Vec<String>>", optional))]
+    pub fields: Vec<String>,
 }
 
 const DEFAULT_ATTRIBUTION_FIELDS: &[&str] = &["TotalDPS", "Life", "TotalEHP"];
 
 #[derive(Debug, Serialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[cfg_attr(test, ts(rename = "AttributionEntry"))]
-struct AttributionEntryJson {
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-rs", ts(rename = "AttributionEntry"))]
+pub struct AttributionEntryJson {
     /// The source category: `item` / `socket_group` / `flask` / `limb`.
-    #[cfg_attr(test, ts(type = "'item' | 'socket_group' | 'flask' | 'limb'"))]
-    kind: &'static str,
+    #[cfg_attr(
+        feature = "ts-rs",
+        ts(type = "'item' | 'socket_group' | 'flask' | 'limb'")
+    )]
+    pub kind: &'static str,
     /// The source's stable id (equipment slot id / group index / flask slot
     /// name / limb slot id).
-    id: String,
+    pub id: String,
     /// This source's marginal contribution to each field (`baseline - the
     /// value after removal`; positive = a gain).
-    deltas: BTreeMap<String, f64>,
+    pub deltas: BTreeMap<String, f64>,
 }
 
 #[derive(Debug, Serialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
-pub(super) struct AttributionResponse {
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+pub struct AttributionResponse {
     /// The baseline (full build) value for each field.
-    baseline: BTreeMap<String, f64>,
-    entries: Vec<AttributionEntryJson>,
+    pub baseline: BTreeMap<String, f64>,
+    pub entries: Vec<AttributionEntryJson>,
 }
 
 /// The requested display fields, leaving out absent outputs.
@@ -668,19 +649,17 @@ fn display_values_map(calculated: &CalculatedBuild, fields: &[String]) -> BTreeM
         .collect()
 }
 
-/// 0.4: source-contribution attribution (a recompute-delta basis).
-///
-/// Computation cost = `1 + the number of sources` full orchestration
-/// passes; feeds the click-triggered attribution panel, and isn't called on every recalculation.
-pub fn attribution_json(request_json: &str) -> Result<String, String> {
-    state::cached_response("attribution", request_json, || {
-        attribution_impl(request_json).map_err(super::ApiError::into_json)
-    })
-}
-
-fn attribution_impl(request_json: &str) -> Result<String, super::ApiError> {
+/// Source-contribution attribution (recompute-delta basis).
+pub fn attribution_json<D>(
+    request_json: &str,
+    get_data: impl FnOnce() -> Result<D, ApiError>,
+    localize: impl Fn(&str) -> String + Copy,
+) -> Result<String, ApiError>
+where
+    D: std::ops::Deref<Target = BuildData>,
+{
     let req: AttributionRequest = serde_json::from_str(request_json)
-        .map_err(|e| super::ApiError::bad_request(format!("invalid request json: {e}")))?;
+        .map_err(|e| ApiError::bad_request(format!("invalid request json: {e}")))?;
     let fields: Vec<String> = if req.fields.is_empty() {
         DEFAULT_ATTRIBUTION_FIELDS
             .iter()
@@ -690,13 +669,16 @@ fn attribution_impl(request_json: &str) -> Result<String, super::ApiError> {
         req.fields.clone()
     };
     let calc_req = &req.request;
-    let data = state::build_data().map_err(super::ApiError::not_initialized)?;
+    let data = get_data()?;
     let mut build = parse_build_from_request(calc_req)?;
     // Degraded records don't go into this response — the main panel's
     // calculate already reports the same item_errors.
-    let _ = apply_request_overrides(&mut build, calc_req, &data)?;
+    let _ = apply_request_overrides_with(&mut build, calc_req, &data, localize)?;
 
-    let baseline = display_values_map(&run_session_for_build(&build, calc_req)?, &fields);
+    let baseline = display_values_map(
+        &run_session_for_build(&build, &data, calc_req, localize)?,
+        &fields,
+    );
 
     // The variant list: equipment slots (remove the item) / enabled skill
     // groups (disable them) / flask slots and limbs (remove them). Jewels aren't
@@ -732,7 +714,10 @@ fn attribution_impl(request_json: &str) -> Result<String, super::ApiError> {
     let entries = variants
         .into_iter()
         .map(|(kind, id, variant)| {
-            let without = display_values_map(&run_session_for_build(&variant, calc_req)?, &fields);
+            let without = display_values_map(
+                &run_session_for_build(&variant, &data, calc_req, localize)?,
+                &fields,
+            );
             let deltas = fields
                 .iter()
                 .map(|f| {
@@ -743,7 +728,7 @@ fn attribution_impl(request_json: &str) -> Result<String, super::ApiError> {
                 .collect();
             Ok(AttributionEntryJson { kind, id, deltas })
         })
-        .collect::<Result<Vec<_>, super::ApiError>>()?;
+        .collect::<Result<Vec<_>, ApiError>>()?;
 
     let response = AttributionResponse { baseline, entries };
     Ok(serde_json::to_string(&response).map_err(|e| format!("serialize: {e}"))?)

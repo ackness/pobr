@@ -28,6 +28,7 @@
 //! Design constraints: deterministic, immutable, zero network I/O (share links are only
 //! recognized and their key extracted; fetching is left to the caller).
 
+pub mod api;
 pub mod breakdown;
 pub mod build;
 pub mod build_code;

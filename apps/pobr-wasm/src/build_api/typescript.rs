@@ -4,12 +4,10 @@ use std::any::TypeId;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
-use ts_rs::{Config, TS, TypeVisitor};
-
-use super::{
-    analysis, augments, calculate, catalog, decode, edit_session, request, support, tree_convert,
-    tree_edit, uniques, usage,
+use pobr_build::api::{
+    self, analysis, calculate, catalog, decode, edit_session, item_ops, request, tree, usage,
 };
+use ts_rs::{Config, TS, TypeVisitor};
 
 const HEADER: &str = "// Generated from Rust WASM JSON DTOs by ts-rs. Do not edit.\n\
     // Regenerate: mise run schema:generate\n\n";
@@ -88,7 +86,7 @@ fn declarations() -> BTreeMap<&'static str, String> {
         request::CalculateBuildRequest,
         request::SlotIssue
     );
-    module!("dataInfo", super::DataInfo);
+    module!("dataInfo", api::DataInfo);
     module!(
         "build",
         DecodedBuild,
@@ -126,25 +124,25 @@ fn declarations() -> BTreeMap<&'static str, String> {
         ItemAugmentInfo,
         RuneCatalogEntry,
         UniqueCatalogEntry,
-        uniques::UniqueRequest,
-        uniques::UniqueDraft,
-        augments::ReforgeRequest,
-        augments::ItemTextResponse,
+        item_ops::UniqueRequest,
+        item_ops::UniqueDraft,
+        item_ops::ReforgeRequest,
+        item_ops::ItemTextResponse,
         TradeItemImportResult,
-        support::Request
+        item_ops::SupportGroupsRequest
     );
     module!(
         "tree",
-        tree_edit::EditRequest,
-        tree_edit::Response,
-        tree_convert::Request,
-        tree_convert::Response
+        tree::EditRequest,
+        tree::EditResponse,
+        tree::ConversionRequest,
+        tree::ConversionResponse
     );
     module!(
         "session",
         edit_session::BuildPatchInput,
         edit_session::BuildSessionResponse,
-        super::ApiError
+        api::ApiError
     );
 
     files

@@ -2,19 +2,21 @@
 
 use std::collections::BTreeMap;
 
-use pobr_build::xml_write::{
-    XmlConfigValue, XmlGem, XmlInput, XmlSkillGroup, XmlUtility, write_build_xml,
-};
-use pobr_build::{decode_pob_code, encode_pob_code, merge_active_sets};
 use pobr_data::build_config::CustomModifierBlock;
 use pobr_data::item::EquipmentSlot;
+use pobr_gamedata::GameData;
 
-use super::request::{CalculateBuildRequest, UtilitySlotInput, validate_utilities};
-use super::slot_from_id;
-use crate::state;
+use super::request::{
+    CalculateBuildRequest, UtilitySlotInput, validate_equipment_jewels, validate_utilities,
+};
+use super::{ApiError, limb_slot_from_id, slot_from_id};
+use crate::xml_write::{
+    XmlConfigValue, XmlGem, XmlInput, XmlSkillGroup, XmlUtility, write_build_xml,
+};
+use crate::{BuildData, decode_pob_code, encode_pob_code, merge_active_sets};
 
 /// [`EquipmentSlot`] -> PoB `<Slot name>` (the inverse of `slot_from_pob_name`, used for encoding).
-fn pob_slot_name(slot: EquipmentSlot) -> &'static str {
+pub fn pob_slot_name(slot: EquipmentSlot) -> &'static str {
     match slot {
         EquipmentSlot::Weapon1 => "Weapon 1",
         EquipmentSlot::Weapon2 => "Weapon 2",
@@ -36,30 +38,35 @@ fn pob_slot_name(slot: EquipmentSlot) -> &'static str {
 /// always sends a full override, plus optional `notes`); `character.class_name`
 /// is required. Round-trip contract: re-decoding and calculating the
 /// produced code matches calculating directly from the request with the same
-/// runtime calculation options (`contract_golden::encode_build_roundtrip`).
-/// `mode_effective` selects a calculation view and is not stored in PoB XML.
+/// runtime calculation options. `mode_effective` selects a calculation view
+/// and is not stored in PoB XML.
 ///
 /// **Multi-set preservation**: when the request carries `base_code` (the
 /// original code from import), the output is based on it, replacing only
-/// the currently active sets and editable global fields ([`merge_active_sets`]), with every other Spec
-/// / SkillSet / ItemSet — along with each one's `title` — preserved as-is;
-/// otherwise, exporting a multi-set build would leave only the set being
-/// edited, breaking every loadout binding. A hand-built build has no `base_code` and still goes through full generation.
-pub fn encode_build_json(request_json: &str) -> Result<String, String> {
-    encode_build_impl(request_json).map_err(super::ApiError::into_json)
-}
-
-fn encode_build_impl(request_json: &str) -> Result<String, super::ApiError> {
+/// the currently active sets and editable global fields ([`merge_active_sets`]),
+/// with every other Spec / SkillSet / ItemSet — along with each one's `title`
+/// — preserved as-is.
+pub fn encode_build_json<D, G>(
+    request_json: &str,
+    get_data: impl FnOnce() -> Result<D, ApiError>,
+    get_game: impl FnOnce() -> Result<G, ApiError>,
+    localize: impl Fn(&str) -> String + Copy,
+) -> Result<String, ApiError>
+where
+    D: std::ops::Deref<Target = BuildData>,
+    G: std::ops::Deref<Target = GameData>,
+{
     let req: CalculateBuildRequest = serde_json::from_str(request_json)
-        .map_err(|e| super::ApiError::bad_request(format!("invalid request json: {e}")))?;
-    let data = state::build_data().map_err(super::ApiError::not_initialized)?;
+        .map_err(|e| ApiError::bad_request(format!("invalid request json: {e}")))?;
+    let data = get_data()?;
     let ch = req
         .character
         .as_ref()
-        .ok_or_else(|| super::ApiError::bad_request("character is required to encode"))?;
-    let class_name = ch.class_name.clone().ok_or_else(|| {
-        super::ApiError::bad_request("character.class_name is required to encode")
-    })?;
+        .ok_or_else(|| ApiError::bad_request("character is required to encode"))?;
+    let class_name = ch
+        .class_name
+        .clone()
+        .ok_or_else(|| ApiError::bad_request("character.class_name is required to encode"))?;
 
     let active_weapon_set = req.weapon_swap.as_ref().map_or(1, |swap| swap.active);
     if !matches!(active_weapon_set, 1 | 2)
@@ -70,7 +77,7 @@ fn encode_build_impl(request_json: &str) -> Result<String, super::ApiError> {
             .iter()
             .any(|g| g.weapon_set.is_some_and(|s| !matches!(s, 1 | 2)))
     {
-        return Err(super::ApiError::bad_request("weapon set must be 1 or 2"));
+        return Err(ApiError::bad_request("weapon set must be 1 or 2"));
     }
     if req
         .socket_groups
@@ -80,13 +87,13 @@ fn encode_build_impl(request_json: &str) -> Result<String, super::ApiError> {
         .flat_map(|group| &group.gems)
         .any(|gem| gem.skill_id.is_empty() && gem.name_spec.as_deref().is_none_or(str::is_empty))
     {
-        return Err(super::ApiError::bad_request(
+        return Err(ApiError::bad_request(
             "unresolved gem slots require a non-empty name_spec to export",
         ));
     }
     let mut items: Vec<(String, String)> = Vec::new();
     let equipment_jewels = req.equipment_jewels.as_deref().unwrap_or_default();
-    super::request::validate_equipment_jewels(equipment_jewels)?;
+    validate_equipment_jewels(equipment_jewels)?;
     items.extend(
         equipment_jewels
             .iter()
@@ -113,7 +120,7 @@ fn encode_build_impl(request_json: &str) -> Result<String, super::ApiError> {
     if let Some(swap) = &req.weapon_swap {
         for item in &swap.alternate_items {
             if !matches!(item.slot.as_str(), "weapon1" | "weapon2") {
-                return Err(super::ApiError::bad_request(
+                return Err(ApiError::bad_request(
                     "alternate_items must contain only weapons",
                 ));
             }
@@ -132,8 +139,8 @@ fn encode_build_impl(request_json: &str) -> Result<String, super::ApiError> {
         allocated_nodes.dedup();
     }
     for limb in req.limbs.as_deref().unwrap_or_default() {
-        let slot = super::limb_slot_from_id(&limb.slot)
-            .map_err(|e| super::ApiError::bad_request(e).with_slot(limb.slot.as_str()))?;
+        let slot = limb_slot_from_id(&limb.slot)
+            .map_err(|e| ApiError::bad_request(e).with_slot(limb.slot.as_str()))?;
         items.push((slot.pob_name().into(), limb.text.clone()));
     }
     let flasks =
@@ -151,9 +158,9 @@ fn encode_build_impl(request_json: &str) -> Result<String, super::ApiError> {
                     Vec::new()
                 } else {
                     let xml = decode_pob_code(baseline)
-                        .map_err(|e| super::ApiError::decode_error(e.to_string()))?;
-                    let raw = pobr_build::parse_raw_items_view(&xml)
-                        .map_err(|e| super::ApiError::decode_error(e.to_string()))?;
+                        .map_err(|e| ApiError::decode_error(e.to_string()))?;
+                    let raw = crate::parse_raw_items_view(&xml)
+                        .map_err(|e| ApiError::decode_error(e.to_string()))?;
                     raw.flasks
                         .into_iter()
                         .map(|(slot, text)| UtilitySlotInput {
@@ -260,7 +267,7 @@ fn encode_build_impl(request_json: &str) -> Result<String, super::ApiError> {
                 text: req
                     .extra_modifiers
                     .iter()
-                    .map(|line| super::localize_input_text(line))
+                    .map(|line| localize(line))
                     .collect::<Vec<_>>()
                     .join("\n"),
             });
@@ -271,11 +278,7 @@ fn encode_build_impl(request_json: &str) -> Result<String, super::ApiError> {
         if let Some(legacy) = legacy_custom_mods {
             lines.extend(legacy.lines().map(str::to_owned));
         }
-        lines.extend(
-            req.extra_modifiers
-                .iter()
-                .map(|line| super::localize_input_text(line)),
-        );
+        lines.extend(req.extra_modifiers.iter().map(|line| localize(line)));
         let text = lines.join("\n");
         if text.is_empty() {
             Vec::new()
@@ -294,9 +297,7 @@ fn encode_build_impl(request_json: &str) -> Result<String, super::ApiError> {
             "pinnacle" => "Pinnacle",
             "uber" => "Uber",
             _ => {
-                return Err(super::ApiError::bad_request(format!(
-                    "unknown enemy_tier: {tier}"
-                )));
+                return Err(ApiError::bad_request(format!("unknown enemy_tier: {tier}")));
             }
         };
         // A raw Config Input has precedence in calculation, so preserve it
@@ -311,7 +312,7 @@ fn encode_build_impl(request_json: &str) -> Result<String, super::ApiError> {
     // Only the legacy, catalog-less direct path needs false-pinning to match
     // its uninitialized conditions after XML import. Explicit values win.
     if data.config_catalog.is_none() {
-        for key in pobr_build::default_true_condition_keys() {
+        for key in crate::default_true_condition_keys() {
             config_inputs
                 .entry(key.to_string())
                 .or_insert(serde_json::Value::Bool(false));
@@ -321,10 +322,9 @@ fn encode_build_impl(request_json: &str) -> Result<String, super::ApiError> {
     let empty_choices = BTreeMap::new();
     let tree_version = match &req.tree_version {
         Some(version) => version.clone(),
-        None => state::game_data()
-            .map_err(super::ApiError::not_initialized)?
+        None => get_game()?
             .tree_version()
-            .map_err(super::ApiError::from)?
+            .map_err(ApiError::from)?
             .to_string(),
     };
     let party = req
@@ -334,7 +334,7 @@ fn encode_build_impl(request_json: &str) -> Result<String, super::ApiError> {
             req.base_code
                 .as_deref()
                 .and_then(|code| decode_pob_code(code).ok())
-                .and_then(|xml| pobr_build::party::parse_party(&xml).ok())
+                .and_then(|xml| crate::party::parse_party(&xml).ok())
         })
         .unwrap_or_default();
     let xml = write_build_xml(&XmlInput {

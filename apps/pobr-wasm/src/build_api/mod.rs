@@ -1,45 +1,34 @@
-//! The web frontend's JSON contract: build decoding / full calculation / breakdown / attribution.
+//! Thin WASM adapter for the web frontend's JSON API contract.
 //!
-//! Contract principle: the frontend only consumes the JSON
-//! shapes defined here — it never imports Rust types and never re-implements
-//! any calculation. Every value is computed by this module calling into
-//! existing crate capabilities. JSON shapes are pinned by
-//! `tests/contract_golden.rs`. The host-only `typescript` tests generate the
-//! TypeScript DTOs in `web/src/api/generated/` and check for drift. The web WASM contract test also
-//! exercises the actual frontend request conversion against the compiled engine.
-//!
-//! Every entry point is `&str -> Result<String, String>` (JSON in, JSON
-//! out). **The Err side is also JSON**: [`ApiError`] encodes
-//! `{code, message, slot?}` (a wasm `JsError` can only carry a string), and
-//! the web side's `wasmBackend` parses it back into a typed error, dispatching by code.
-//!
-//! Split into submodules by domain: [`decode`] (build code / .build file
-//! decoding), [`request`] (calculation request DTOs plus shared assembly),
-//! [`calculate`] (full calculation / full DPS), [`analysis`] (node power /
-//! variant optimization / attribution), [`encode`] (edit state -> a share
-//! code), [`catalog`] (gem/rune catalogs, per-line coloring, translation),
-//! [`usage`] (what the calculation does with each line of a build).
-//! Small shared utilities stay in this file.
+//! Domain logic, DTOs, and error classification live in [`pobr_build::api`].
+//! This module only wires the thread-local [`crate::state`] / [`crate::locales`]
+//! runtime caches into those shared functions and formats errors as JSON strings.
 
-mod analysis;
-mod augments;
 mod calculate;
 mod catalog;
-mod config_context;
-mod crafting;
-mod decode;
 mod edit_session;
-mod encode;
 mod request;
-mod support;
 #[cfg(test)]
 mod typescript;
-mod uniques;
-mod usage;
 mod web_data;
-pub use support::support_groups_compatible_json;
-pub use uniques::{unique_catalog_json, unique_item_draft_json};
-pub use usage::line_usage_json;
+
+pub(crate) use pobr_build::api::ApiError;
+pub use pobr_build::api::DataInfo;
+pub use pobr_build::api::analysis::AttributionRequest;
+
+pub(crate) use calculate::clear_snapshots;
+pub use calculate::{breakdown_descriptors_json, calculate_build_json, skill_metrics_json};
+pub use catalog::{
+    available_locales_json, classify_item_lines_json, display_catalog_json, game_name,
+    gem_catalog_json, minion_catalog_json, parse_localized_lines_json,
+    translate_lines_detailed_json, translate_lines_json,
+};
+pub(crate) use edit_session::clear_edit_session;
+pub use edit_session::{apply_build_patch_json, start_build_session_json};
+pub use request::{
+    CalculateBuildRequest, CharacterOverride, GemInput, JewelInput, SlotItemInput,
+    SocketGroupInput, UtilitySlotInput,
+};
 pub(crate) use web_data::clear_web_data_caches;
 pub use web_data::{
     check_tree_connectivity_json, class_names_json, config_options_json, enemy_presets_json,
@@ -48,202 +37,153 @@ pub use web_data::{
     passive_tree_json, passive_tree_meta_json, reconcile_jewel_allocation_json, trade_catalog_json,
 };
 
-pub use analysis::{AttributionRequest, attribution_json, node_power_json, optimize_variants_json};
-pub use augments::{item_augment_info_json, reforge_runes_json, rune_catalog_json};
-pub(crate) use calculate::clear_snapshots;
-pub use calculate::{breakdown_descriptors_json, calculate_build_json, skill_metrics_json};
-pub use catalog::{
-    available_locales_json, classify_item_lines_json, display_catalog_json, game_name,
-    gem_catalog_json, minion_catalog_json, parse_localized_lines_json,
-    translate_lines_detailed_json, translate_lines_json,
-};
-pub use crafting::{item_crafting_catalog_json, normalize_item_draft_json};
-pub use decode::{
-    decode_build_file_json, decode_build_json, decode_build_loadout_json, encode_build_file_json,
-    import_trade_items_json, manage_loadout_json,
-};
-pub(crate) use edit_session::clear_edit_session;
-pub use edit_session::{apply_build_patch_json, start_build_session_json};
-pub use encode::encode_build_json;
-pub use request::{
-    CalculateBuildRequest, CharacterOverride, GemInput, JewelInput, SlotItemInput,
-    SocketGroupInput, UtilitySlotInput,
-};
+use pobr_build::api;
 
-use pobr_data::item::{EquipmentSlot, LimbSlot};
-use serde::Serialize;
+use crate::{locales, state};
 
-use crate::state;
-
-/// The outward-facing error contract: `{code, message, slot?}`, serialized
-/// to a JSON string on an entry point's Err side.
-///
-/// `code` values (kept in sync with web/src/api/types.ts):
-/// - `not_initialized` — game data hasn't been initialized; run the init flow first
-/// - `bad_request` — the request JSON is malformed / a field value is invalid (a client bug)
-/// - `decode_error` — PoB code / .build file decoding failed (bad user input)
-/// - `unknown_tree_version` — no PoBR tree label is registered for this game version
-/// - `tree_version_mismatch` — the imported compatibility label disagrees with PoBR's rule
-/// - `internal` — every other calculation/serialization error (the catch-all, `From<String>` lands here automatically)
-///
-/// Note: a single equipment/jewel/flask's **text** failing to parse doesn't
-/// go through Err — it degrades to `item_errors` in the response (that item
-/// is skipped and the calculation continues), see [`request::apply_request_overrides`].
-#[derive(Debug, Serialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[cfg_attr(test, ts(rename = "ApiErrorJson"))]
-pub(crate) struct ApiError {
-    #[cfg_attr(
-        test,
-        ts(
-            type = "'not_initialized' | 'bad_request' | 'decode_error' | 'internal' | 'unknown_tree_version' | 'tree_version_mismatch'"
-        )
-    )]
-    code: &'static str,
-    message: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(test, ts(optional))]
-    slot: Option<String>,
+fn build_data() -> Result<std::rc::Rc<pobr_build::BuildData>, ApiError> {
+    state::build_data().map_err(ApiError::not_initialized)
 }
 
-impl ApiError {
-    pub(crate) fn bad_request(message: impl Into<String>) -> Self {
-        Self {
-            code: "bad_request",
-            message: message.into(),
-            slot: None,
-        }
-    }
-
-    pub(crate) fn not_initialized(message: String) -> Self {
-        Self {
-            code: "not_initialized",
-            message,
-            slot: None,
-        }
-    }
-
-    pub(crate) fn decode_error(message: impl Into<String>) -> Self {
-        Self {
-            code: "decode_error",
-            message: message.into(),
-            slot: None,
-        }
-    }
-
-    pub(crate) fn with_slot(mut self, slot: impl Into<String>) -> Self {
-        self.slot = Some(slot.into());
-        self
-    }
-
-    /// Serializes at the Err boundary (falls back to the bare message if
-    /// self-serialization fails; the frontend has a non-JSON fallback for that).
-    pub(crate) fn into_json(self) -> String {
-        serde_json::to_string(&self).unwrap_or(self.message)
-    }
+fn game_data() -> Result<std::rc::Rc<pobr_gamedata::GameData>, ApiError> {
+    state::game_data().map_err(ApiError::not_initialized)
 }
 
-/// Every string error not explicitly classified lands in `internal` — this
-/// keeps existing internal code's `?` usage unchanged.
-impl From<String> for ApiError {
-    fn from(message: String) -> Self {
-        Self {
-            code: "internal",
-            message,
-            slot: None,
-        }
-    }
-}
-
-impl From<pobr_gamedata::LoadError> for ApiError {
-    fn from(error: pobr_gamedata::LoadError) -> Self {
-        let code = match &error {
-            pobr_gamedata::LoadError::UnknownTreeVersion { .. } => "unknown_tree_version",
-            pobr_gamedata::LoadError::TreeVersionMismatch { .. } => "tree_version_mismatch",
-            _ => "internal",
-        };
-        Self {
-            code,
-            message: error.to_string(),
-            slot: None,
-        }
-    }
-}
-
-#[derive(Serialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
-pub struct DataInfo {
-    pub data_version: String,
-    pub tree_version: String,
-    pub locales: Vec<crate::locales::LocaleInfo>,
-}
-
-/// The initialized pack's identity and PoBR-owned passive-tree label.
-pub fn data_info_json() -> Result<String, String> {
-    let read = || -> Result<DataInfo, ApiError> {
-        let game = state::game_data().map_err(ApiError::not_initialized)?;
-        Ok(DataInfo {
-            data_version: game.validate_manifest()?.poe_version,
-            tree_version: game.tree_version()?.to_string(),
-            locales: crate::locales::available_locales(),
-        })
-    };
-    let info = read().map_err(ApiError::into_json)?;
-    serde_json::to_string(&info).map_err(|e| ApiError::from(e.to_string()).into_json())
-}
-
-/// Stable equipment-slot id -> [`EquipmentSlot`] (the inverse of `EquipmentSlot::id()`).
-fn slot_from_id(id: &str) -> Result<EquipmentSlot, String> {
-    EquipmentSlot::ALL
-        .into_iter()
-        .find(|s| s.id() == id)
-        .ok_or_else(|| format!("unknown equipment slot: {id}"))
-}
-
-/// A Transcendent limb slot by its stable id (`arm1` … `leg2`).
-fn limb_slot_from_id(id: &str) -> Result<LimbSlot, String> {
-    LimbSlot::from_id(id).ok_or_else(|| format!("unknown limb slot: {id}"))
-}
-
-/// Localized input preprocessing: a line written in one of the data pack's
-/// locales (decided by that locale's templates and names) attempts
-/// "template reverse lookup -> canonical English" translation; if
-/// unrecognized, or no locale has templates, it's kept as-is (the parser
-/// marks it unsupported, visible to the frontend).
-///
-/// Text that no declared locale could have written (no letter English lacks,
-/// and no locale sharing English's script) is returned without loading any
-/// locale; text in which no line changes is returned byte for byte.
 fn localize_input_text(text: &str) -> String {
-    let locales = crate::locales::input_locales();
-    if locales.codes.is_empty()
-        || !pobr_i18n::lines::may_contain_localized_text(text, locales.shares_english_script)
-    {
-        return text.to_string();
-    }
-    let parsers = crate::locales::input_parsers();
-    let span = |line: &str| parsers.iter().map(|p| p.span_from(line)).max().unwrap_or(1);
-    pobr_i18n::lines::parse_text_with(text, span, |line| {
-        parsers
-            .iter()
-            .filter(|parser| parser.is_localized(line))
-            .find_map(|parser| parser.translate_line(line))
-    })
-    .into_owned()
+    locales::with_session(|session| api::localize_input_text_with_session(session, text))
+        .unwrap_or_else(|| text.to_string())
 }
 
-mod tree_edit;
-pub use tree_edit::preview_tree_edit_json;
+fn translate_wegame_line(line: &str) -> Option<String> {
+    locales::line_parser(pobr_build::wegame::WEGAME_LOCALE)?.translate_line(line)
+}
 
-mod tree_convert;
-pub use tree_convert::preview_tree_conversion_json;
+pub fn data_info_json() -> Result<String, String> {
+    game_data()
+        .and_then(|game| api::data_info_json(&game, locales::available_locales()))
+        .map_err(ApiError::into_json)
+}
 
-/// Resolves a member's outgoing party blocks from their build code.
 pub fn import_party_member_json(code: &str) -> Result<String, String> {
-    let data = state::build_data().map_err(|e| ApiError::not_initialized(e).into_json())?;
-    let member = pobr_build::party::import_member(code, &data)
-        .map_err(|e| ApiError::decode_error(e.to_string()).into_json())?;
-    serde_json::to_string(&member).map_err(|e| ApiError::from(e.to_string()).into_json())
+    build_data()
+        .and_then(|data| api::import_party_member_json(code, &data))
+        .map_err(ApiError::into_json)
+}
+
+pub fn decode_build_json(code: &str) -> Result<String, String> {
+    api::decode::decode_build_json(code).map_err(ApiError::into_json)
+}
+
+pub fn decode_build_loadout_json(request_json: &str) -> Result<String, String> {
+    api::decode::decode_build_loadout_json(request_json).map_err(ApiError::into_json)
+}
+
+pub fn manage_loadout_json(request_json: &str) -> Result<String, String> {
+    api::decode::manage_loadout_json(request_json).map_err(ApiError::into_json)
+}
+
+pub fn decode_build_file_json(content: &str) -> Result<String, String> {
+    api::decode::decode_build_file_json(content, build_data, game_data, translate_wegame_line)
+        .map_err(ApiError::into_json)
+}
+
+pub fn encode_build_file_json(request: &str) -> Result<String, String> {
+    api::decode::encode_build_file_json(request, build_data, game_data).map_err(ApiError::into_json)
+}
+
+pub fn import_trade_items_json(input: &str) -> Result<String, String> {
+    api::decode::import_trade_items_json(input, || state::game_data().ok(), translate_wegame_line)
+}
+
+pub fn encode_build_json(request_json: &str) -> Result<String, String> {
+    api::encode::encode_build_json(request_json, build_data, game_data, localize_input_text)
+        .map_err(ApiError::into_json)
+}
+
+pub fn node_power_json(request_json: &str) -> Result<String, String> {
+    state::cached_response("node_power", request_json, || {
+        api::analysis::node_power_json(request_json, build_data, localize_input_text)
+            .map_err(ApiError::into_json)
+    })
+}
+
+pub fn optimize_variants_json(request_json: &str) -> Result<String, String> {
+    state::cached_response("optimize_variants", request_json, || {
+        api::analysis::optimize_variants_json(request_json, build_data, localize_input_text)
+            .map_err(ApiError::into_json)
+    })
+}
+
+pub fn attribution_json(request_json: &str) -> Result<String, String> {
+    state::cached_response("attribution", request_json, || {
+        api::analysis::attribution_json(request_json, build_data, localize_input_text)
+            .map_err(ApiError::into_json)
+    })
+}
+
+pub fn line_usage_json(request_json: &str) -> Result<String, String> {
+    state::cached_response("line_usage", request_json, || {
+        api::usage::line_usage_json(request_json, build_data, localize_input_text)
+            .map_err(ApiError::into_json)
+    })
+}
+
+pub fn item_augment_info_json(text: &str) -> Result<String, String> {
+    (|| {
+        api::item_ops::item_augment_info_json(
+            text,
+            localize_input_text,
+            &*build_data()?,
+            &*game_data()?,
+        )
+    })()
+    .map_err(ApiError::into_json)
+}
+
+pub fn rune_catalog_json(text: &str) -> Result<String, String> {
+    (|| {
+        api::item_ops::rune_catalog_json(text, localize_input_text, &*build_data()?, &*game_data()?)
+    })()
+    .map_err(ApiError::into_json)
+}
+
+pub fn reforge_runes_json(request: &str) -> Result<String, String> {
+    api::item_ops::reforge_runes_json(request, localize_input_text, game_data, build_data)
+        .map_err(ApiError::into_json)
+}
+
+pub fn item_crafting_catalog_json() -> Result<String, String> {
+    game_data()
+        .and_then(|game| api::item_ops::item_crafting_catalog_json(&game))
+        .map_err(ApiError::into_json)
+}
+
+pub fn normalize_item_draft_json(text: &str) -> Result<String, String> {
+    api::item_ops::normalize_item_draft_json(text, build_data).map_err(ApiError::into_json)
+}
+
+pub fn unique_catalog_json() -> Result<String, String> {
+    (|| api::item_ops::unique_catalog_json(&*build_data()?, &*game_data()?))()
+        .map_err(ApiError::into_json)
+}
+
+pub fn unique_item_draft_json(request: &str) -> Result<String, String> {
+    api::item_ops::unique_item_draft_json(request, game_data, build_data)
+        .map_err(ApiError::into_json)
+}
+
+pub fn support_groups_compatible_json(input: &str) -> Result<String, String> {
+    api::item_ops::support_groups_compatible_json(input, build_data).map_err(ApiError::into_json)
+}
+
+pub fn preview_tree_edit_json(input: &str) -> Result<String, String> {
+    api::tree::preview_tree_edit_json(input, build_data, game_data, localize_input_text)
+        .map_err(ApiError::into_json)
+}
+
+pub fn preview_tree_conversion_json(input: &str) -> Result<String, String> {
+    api::tree::preview_tree_conversion_json(input, build_data, game_data)
+        .map_err(ApiError::into_json)
 }
 
 #[cfg(test)]
@@ -295,6 +235,7 @@ mod api_error_tests {
 #[doc(hidden)]
 pub mod real_data {
     pub use super::catalog::real_data as catalog;
+    pub use super::edit_session::real_data as edit_session;
 
     pub use super::real_localize as localize;
 }

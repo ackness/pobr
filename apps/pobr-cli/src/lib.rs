@@ -1787,6 +1787,190 @@ mod marginal_tests {
     }
 }
 
+#[cfg(test)]
+mod shared_build_api_tests {
+    use std::collections::BTreeMap;
+    use std::path::Path;
+    use std::rc::Rc;
+
+    use pobr_build::api::{calculate, decode, encode};
+    use pobr_build::xml_write::{XmlInput, write_build_xml};
+    use pobr_build::{BuildData, encode_pob_code};
+    use pobr_gamedata::GameData;
+    use serde_json::{Value, json};
+
+    fn load_synthetic() -> (Rc<GameData>, Rc<BuildData>) {
+        let dir = Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../fixtures/synthetic-pack"
+        ));
+        let game = Rc::new(GameData::new(dir));
+        let data = Rc::new(BuildData::load(&game).expect("load synthetic BuildData"));
+        (game, data)
+    }
+
+    #[test]
+    fn cli_reuses_shared_api_xml_write_and_multiformat_codecs_directly() {
+        let (game, data) = load_synthetic();
+        let ring = "Rarity: RARE\nMoon Band\nMoonstone Loop\nImplicits: 0\n+25 to maximum Life";
+        let tree_version = game.tree_version().expect("synthetic tree version");
+
+        // 1. Direct xml_write -> PoB code -> api::decode::decode_build_json
+        let xml = write_build_xml(&XmlInput {
+            active_weapon_set: 1,
+            weapon_set_nodes: &[Vec::new(), Vec::new()],
+            level: 50,
+            class_name: "Moonkeeper",
+            ascendancy_name: "",
+            tree_version,
+            allocated_nodes: &[1, 2, 3],
+            attribute_choices: &BTreeMap::new(),
+            items: vec![("Ring 1".to_string(), ring.to_string())],
+            flasks: Vec::new(),
+            jewels: Vec::new(),
+            socket_groups: Vec::new(),
+            main_socket_group: None,
+            config_inputs: BTreeMap::new(),
+            custom_modifier_blocks: &[],
+            notes: Some("cli direct xml_write"),
+            party: &Default::default(),
+        });
+        let direct_code = encode_pob_code(&xml).expect("encode direct xml");
+        let decoded: Value = serde_json::from_str(
+            &decode::decode_build_json(&direct_code).expect("decode direct build"),
+        )
+        .unwrap();
+        assert_eq!(decoded["character"]["class_name"], "Moonkeeper");
+        assert_eq!(decoded["character"]["level"], 50);
+        assert_eq!(decoded["tree"]["allocated_nodes"], json!([1, 2, 3]));
+        assert_eq!(decoded["notes"], "cli direct xml_write");
+
+        // 2. api::encode::encode_build_json -> api::calculate::calculate_build_json
+        let bare_code = encode::encode_build_json(
+            &json!({
+                "character": {"level": 50, "class_name": "Moonkeeper"},
+            })
+            .to_string(),
+            || Ok(Rc::clone(&data)),
+            || Ok(Rc::clone(&game)),
+            str::to_owned,
+        )
+        .expect("encode bare build via pobr_build::api");
+        let request = json!({
+            "character": {"level": 50, "class_name": "Moonkeeper"},
+            "allocated_nodes": [1, 2, 3],
+            "items": [{"slot": "ring1", "text": ring}],
+            "notes": "cli direct api",
+            "breakdowns": []
+        });
+        let encoded_code = encode::encode_build_json(
+            &request.to_string(),
+            || Ok(Rc::clone(&data)),
+            || Ok(Rc::clone(&game)),
+            str::to_owned,
+        )
+        .expect("encode build via pobr_build::api");
+
+        let bare_calc: Value = serde_json::from_str(
+            &calculate::calculate_build_json(
+                &json!({"pob_code": bare_code, "breakdowns": []}).to_string(),
+                || Ok(Rc::clone(&data)),
+                || Ok(Rc::clone(&game)),
+                env!("CARGO_PKG_VERSION"),
+                str::to_owned,
+            )
+            .expect("calculate bare build"),
+        )
+        .unwrap();
+        let geared_calc: Value = serde_json::from_str(
+            &calculate::calculate_build_json(
+                &json!({"pob_code": encoded_code, "breakdowns": []}).to_string(),
+                || Ok(Rc::clone(&data)),
+                || Ok(Rc::clone(&game)),
+                env!("CARGO_PKG_VERSION"),
+                str::to_owned,
+            )
+            .expect("calculate encoded build"),
+        )
+        .unwrap();
+        let direct_calc: Value = serde_json::from_str(
+            &calculate::calculate_build_json(
+                &json!({"pob_code": direct_code, "breakdowns": []}).to_string(),
+                || Ok(Rc::clone(&data)),
+                || Ok(Rc::clone(&game)),
+                env!("CARGO_PKG_VERSION"),
+                str::to_owned,
+            )
+            .expect("calculate direct xml build"),
+        )
+        .unwrap();
+        let life_of = |resp: &Value| {
+            resp["stats"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["id"] == "Life")
+                .unwrap()["value"]
+                .as_f64()
+                .unwrap()
+        };
+        assert!(
+            life_of(&geared_calc) >= life_of(&bare_calc) + 55.0,
+            "node 3 (+30 Life) + ring (+25 Life) must raise Life by at least 55 (bare={}, geared={})",
+            life_of(&bare_calc),
+            life_of(&geared_calc)
+        );
+        assert!(
+            (life_of(&geared_calc) - life_of(&direct_calc)).abs() < 1e-6,
+            "api::encode::encode_build_json must match direct xml_write output"
+        );
+
+        // 3. Multi-format .build encode/decode via api::decode::{encode_build_file_json, decode_build_file_json}
+        let planner_export: Value = serde_json::from_str(
+            &decode::encode_build_file_json(
+                &json!({"code": encoded_code, "name": "CLI Planner Roundtrip"}).to_string(),
+                || Ok(Rc::clone(&data)),
+                || Ok(Rc::clone(&game)),
+            )
+            .expect("export planner .build"),
+        )
+        .unwrap();
+        let planner_content = planner_export["files"][0]["content"]
+            .as_str()
+            .expect("planner .build content");
+        let planner_decoded: Value = serde_json::from_str(
+            &decode::decode_build_file_json(
+                planner_content,
+                || Ok(Rc::clone(&data)),
+                || Ok(Rc::clone(&game)),
+                |_| None,
+            )
+            .expect("decode planner .build"),
+        )
+        .unwrap();
+        assert!(planner_content.contains("CLI Planner Roundtrip"));
+        assert_eq!(planner_decoded["tree"]["allocated_nodes"], json!([1, 2, 3]));
+
+        let legacy_decoded: Value = serde_json::from_str(
+            &decode::decode_build_file_json(
+                &json!({
+                    "name": "Legacy Test",
+                    "passives": [{"id": "synthetic_node_1"}, {"id": "synthetic_node_3"}],
+                    "items": [],
+                    "skills": []
+                })
+                .to_string(),
+                || Ok(Rc::clone(&data)),
+                || Ok(Rc::clone(&game)),
+                |_| None,
+            )
+            .expect("decode legacy .build"),
+        )
+        .unwrap();
+        assert_eq!(legacy_decoded["tree"]["allocated_nodes"], json!([1, 3]));
+    }
+}
+
 #[cfg(all(feature = "test-real-data", not(test)))]
 #[doc(hidden)]
 #[path = "../tests/real_data/test_real_data.rs"]

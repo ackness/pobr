@@ -3,24 +3,21 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use pobr_build::{Build, BuildData};
 use pobr_core::{ModTag, calc::CalculationSession};
 use serde::Serialize;
 
+use crate::{Build, BuildData};
+
 #[derive(Debug, Serialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
-pub(super) struct ConfigContext {
-    main_skill: Option<String>,
-    skill_types: Vec<String>,
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+pub struct ConfigContext {
+    pub main_skill: Option<String>,
+    pub skill_types: Vec<String>,
     /// Predicate family -> catalog argument -> true/false/unknown.
-    predicates: BTreeMap<String, BTreeMap<String, Option<bool>>>,
+    pub predicates: BTreeMap<String, BTreeMap<String, Option<bool>>>,
 }
 
-pub(super) fn collect(
-    build: &Build,
-    data: &BuildData,
-    session: &CalculationSession,
-) -> ConfigContext {
+pub fn collect(build: &Build, data: &BuildData, session: &CalculationSession) -> ConfigContext {
     let cfg = session.config();
     // Capture reads before breakdown queries add unrelated display-only reads.
     let reads = session.read_variables();
