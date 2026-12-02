@@ -1,0 +1,81 @@
+{
+  "_meta": {
+    "facts_manifest_sha256": "56e71e00a72c8079d100b64861fc030206b12aaeb5ad655ccb4ab4e6726332d0",
+    "generator": "pobr-data-adapter ordinary item-grants",
+    "legacy_metadata": {
+      "audit": "On a data version change, compare with the bases whose ItemInherentSkills row has NoReservation (the pinned PoB2 exports the same flag as grantedSkillsHaveNoReservation). Recheck the four ModGrantedSkills joins and native reservations on a data version change; replace this curated subset when the adapter exports the table.",
+      "generator": "manual",
+      "notes": "The data adapter does not read ItemInherentSkills yet. Once it does, generate reservation_free_bases from that table. Generate variants separately when ModGrantedSkills is exported. The four variants retain their native skill data, including additive support reservation. Their ordinary exported effect IDs are compatibility aliases observed in frozen character item-source groups, not native FK equivalences. Item identity requires matching source metadata or an already attached native effect; a display name alone is insufficient.",
+      "schema": "item_granted_skills/v1",
+      "source": [
+        "Game table ItemInherentSkills: one row per base item with the skills it grants and a NoReservation flag. The bases below are the rows with the flag set.",
+        "The granted skill is an ordinary Spirit skill (30 Spirit from a Lament Amulet, 60 from a Portent Amulet, 100 from an Absent Amulet) whose reservation the item waives. Reported in play: https://www.pathofexile.com/forum/view-thread/3975864",
+        "Game patch 0.5.5.4.2 ModGrantedSkills rows 9/10/11 and 1 join Mods to SkillGems, then GemEffects to GrantedEffects. Native table SHA-256: b166e508602a08892da1bd89f79d6d8f44b47a3cf07ff77d25c283f6ced2ec55. Extracted from https://patch-poe2.poecdn.com/0.5.5.4.2/Bundles2/ using pathofexile-dat 15.2.0 and dat-schema commit 87624689f5168d8fdd4b1f5bdccffe19e76f5bf1."
+      ]
+    },
+    "legacy_metadata_present": true,
+    "other_fields_source_sha256": "0cfd12f28ef7261c01bb270db033ad31ca959e618ac274355a657bd495d8b087",
+    "policy_sha256": "f0c1078e9c80d930c78f799d307d173d2516e7145d5aa01f124db0e6da108dde",
+    "reservation_free_bases": "Target IsWeapon flags interpreted as NoReservation only under the pinned community policy; not official field semantics.",
+    "schema": "item_granted_skills/v1",
+    "variant_links": {
+      "compatibility_fields": "variant membership, game_mod_id selectors, item/base names, exported aliases and all unknown fields",
+      "supplement_manifest_sha256": "e2c314ef164985a9334d2f46056d5be1266bec3a32b4be18658e5e62a14e5260",
+      "target_fields": [
+        "skill_name",
+        "granted_effect_id"
+      ]
+    }
+  },
+  "reservation_free_bases": [
+    "Absent Amulet",
+    "Lament Amulet",
+    "Portent Amulet"
+  ],
+  "variants": [
+    {
+      "base_names": [
+        "Heroic Armour",
+        "Runemastered Heroic Armour"
+      ],
+      "exported_effect_id": "HeraldOfAshPlayer",
+      "game_mod_id": "UniqueGrantsHeraldOfAsh1",
+      "granted_effect_id": "UniqueHeraldOfAshPlayer",
+      "item_name": "The Coming Calamity",
+      "skill_name": "Herald of Ash"
+    },
+    {
+      "base_names": [
+        "Heroic Armour",
+        "Runemastered Heroic Armour"
+      ],
+      "exported_effect_id": "HeraldOfIcePlayer",
+      "game_mod_id": "UniqueGrantsHeraldOfIce1",
+      "granted_effect_id": "UniqueHeraldOfIcePlayer",
+      "item_name": "The Coming Calamity",
+      "skill_name": "Herald of Ice"
+    },
+    {
+      "base_names": [
+        "Heroic Armour",
+        "Runemastered Heroic Armour"
+      ],
+      "exported_effect_id": "HeraldOfThunderPlayer",
+      "game_mod_id": "UniqueGrantsHeraldOfThunder1",
+      "granted_effect_id": "UniqueHeraldOfThunderPlayer",
+      "item_name": "The Coming Calamity",
+      "skill_name": "Herald of Thunder"
+    },
+    {
+      "base_names": [
+        "Shrouded Vest",
+        "Runemastered Shrouded Vest"
+      ],
+      "exported_effect_id": "BlinkReservationPlayer",
+      "game_mod_id": "UniqueGrantsBlinkSand1",
+      "granted_effect_id": "BlinkSandPlayer",
+      "item_name": "Sands of Silk",
+      "skill_name": "Blink"
+    }
+  ]
+}

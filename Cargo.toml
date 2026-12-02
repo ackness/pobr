@@ -11,6 +11,7 @@ members = [
     "apps/pobr-wasm",
     # Tools
     "tools/precompile-mods",
+    "tools/pobr-pack",
 ]
 resolver = "2"
 

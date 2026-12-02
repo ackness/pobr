@@ -1,0 +1,20 @@
+{
+  "owner_precedence": "base-first-legacy-owner-overlay-last/v1",
+  "schema": "pobr-ordinary-gem-effects-policy/v1",
+  "source": {
+    "metadata": {
+      "extracted_files": [
+        "Data/Gems.lua"
+      ],
+      "generator": "sync-pob-catalog extract-lua",
+      "regen_command": "cargo run -p sync-pob-catalog -- extract-lua --what gem-effects --vendor-root vendor/PathOfBuilding-PoE2/src --out data/0.5.5.4.2/overlay/gem_effects.json",
+      "schema": "gem_effects/v1",
+      "vendor": "PathOfBuilding-PoE2",
+      "vendor_commit": "bb52d6b368307457eb9c54bb13f1829993d390b1",
+      "vendor_commit_subject": "bb52d6b368307457eb9c54bb13f1829993d390b1"
+    },
+    "path": "data/0.5.5.4.2/overlay/gem_effects.json",
+    "snapshot_version": "0.5.5.4.2"
+  },
+  "statement": "Derive every normal gem relationship from target F, including gems absent from the legacy codec. All 966 legacy variant/primary/ordered additional effect/additional stat-set tuples matched in the parent source comparison; the producer must independently enforce exact tuple equality without exceptions. Retain the 24 legacy display orders, including five valid partial orders, without filling or sorting them. For each primary, choose the first gem_id in existing base sort, then override with the unique legacy codec owner when present. Serialize every non-preferred gem first and every preferred gem last, each partition sorted by gem_id, so the unchanged overlay last-wins consumer retains exactly that owner without losing other gems. The legacy bytes keep their original identity in a separate sidecar. This does not certify prepared gameplay semantics, full BDs/Web selection, every later exporter, source acquisition, or complete package adoption."
+}

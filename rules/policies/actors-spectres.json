@@ -1,0 +1,101 @@
+{
+  "catalog": {
+    "domain": "spectres",
+    "output_file": "spectres.json",
+    "output_schema": "spectres/v1",
+    "variety_identity_field": "id"
+  },
+  "owned_fields": [
+    "name",
+    "monster_tags",
+    "life",
+    "damage",
+    "damage_spread",
+    "attack_time",
+    "attack_range",
+    "crit_chance",
+    "base_movement_speed",
+    "armour",
+    "evasion",
+    "energy_shield",
+    "fire_resist",
+    "cold_resist",
+    "lightning_resist",
+    "chaos_resist",
+    "companion_fire_resist",
+    "companion_cold_resist",
+    "companion_lightning_resist",
+    "companion_chaos_resist",
+    "spectre_reservation",
+    "companion_reservation",
+    "skill_list",
+    "monster_category",
+    "weapon_type1",
+    "weapon_type2",
+    "base_damage_ignores_attack_speed"
+  ],
+  "prepared_fields": {
+    "category_vocabulary": {
+      "beast": "Beast",
+      "construct": "Construct",
+      "demon": "Demon",
+      "eldritch": "Eldritch",
+      "humanoid": "Humanoid",
+      "undead": "Undead"
+    },
+    "damage_flag_interpretation": "bb52-MonsterTypes-column8-Flag0-as-BaseDamageIgnoresAttackSpeed/v1",
+    "non_weapon_classes": [
+      "Quiver"
+    ],
+    "weapon_vocabulary": {
+      "Bow": "Bow",
+      "Claw": "Claw",
+      "Crossbow": "Crossbow",
+      "Dagger": "Dagger",
+      "FishingRod": "Fishing Rod",
+      "Flail": "Flail",
+      "One Hand Axe": "One Hand Axe",
+      "One Hand Mace": "One Hand Mace",
+      "One Hand Sword": "One Hand Sword",
+      "Sceptre": "One Hand Mace",
+      "Shield": "Shield",
+      "Spear": "Spear",
+      "Staff": "Staff",
+      "Talisman": "Talisman",
+      "Two Hand Axe": "Two Hand Axe",
+      "Two Hand Mace": "Two Hand Mace",
+      "Two Hand Sword": "Two Hand Sword",
+      "Unarmed": "None",
+      "Wand": "Wand",
+      "Warstaff": "Warstaff"
+    }
+  },
+  "projection_schema": "pobr-actor-fields/target-prepared-v3",
+  "retained_compatibility_fields_observed": [
+    "accuracy",
+    "extra_flags",
+    "mod_list",
+    "spawn_location"
+  ],
+  "schema": "pobr-ordinary-actor-catalog-policy/v3",
+  "skill_list": {
+    "authored_additions": [],
+    "projection": "MonsterVarieties.GrantedEffects/ordered-v1"
+  },
+  "source": {
+    "metadata": {
+      "extracted_files": [
+        "Data/Spectres.lua"
+      ],
+      "generator": "sync-pob-catalog extract-lua",
+      "regen_command": "cargo run -p sync-pob-catalog -- extract-lua --what spectres --vendor-root vendor/PathOfBuilding-PoE2/src --out data/0.5.5.4.2/overlay/spectres.json",
+      "schema": "spectres/v1",
+      "vendor": "PathOfBuilding-PoE2",
+      "vendor_commit": "bb52d6b368307457eb9c54bb13f1829993d390b1",
+      "vendor_commit_subject": "bb52d6b368307457eb9c54bb13f1829993d390b1"
+    },
+    "path": "data/0.5.5.4.2/overlay/spectres.json",
+    "snapshot_version": "0.5.5.4.2"
+  },
+  "statement": "Regenerate declared actor fields only from target F with the existing pinned projection semantics. Preserve curated membership/aliases, accuracy, mod_list, extra flags, location/limit and every unknown non-owned field as explicit fixed community interpretation, with original source version. The archived first-resistance projection is not a new aggregation law; original normal-resistance domain/consumers remain unchanged. No old value fills missing facts, no automatic creature admission/AI/law certification, filtering, retargeting, source approval, complete runtime or adoption. Skill lists are target ordered GrantedEffects identities, including duplicates and empty lists. The pinned authored template explicitly adds no extra skills; do not infer a primary or restore removed old membership. Prepared category uses the stable category Tag identity and an explicit engine vocabulary, never localized Name or Unknown0 as an enum. Weapon fields use target class IDs through declared engine vocabulary, with null/known non-weapon classes explicit. Target MonsterTypes.Flag0 is interpreted only under the pinned community schema position/name declaration; official semantic confirmation is not claimed."
+}
