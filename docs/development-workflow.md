@@ -3,8 +3,8 @@
 # 开发与 CI 工作流
 
 开发命令是根 `mise.toml` 中的 mise task：`mise tasks` 列出全部，`mise run <task> [参数]` 执行，
-任务名之后的参数原样传递。诊断与数据查询任务直接进入统一 Python 包 `devtools/`
-（`python3 -m devtools data|diag|ninja`），其余任务仍转发到 `devs/scripts/driver.sh`；
+任务名之后的参数原样传递。Python 开发与工作流任务直接进入统一 Python 包 `devtools/`
+（`python3 -m devtools ...`），其余 shell/Cargo 包装任务转发到 `devs/scripts/driver.sh`；
 run skill 正本在 `.agents/skills/`，`.claude/skills/` 下的同名软链仅保留为兼容入口。
 游戏 CLI（`mise exec -- cargo run -p pobr-cli`，二进制 `pobr`）只提供游戏计算命令，不包含任何开发命令。
 本文维护构建、测试、缓存、CI、合并与发版机制；验证范围、review 取舍与计算约定见 [maintainer-guide.md](maintainer-guide.md)，
@@ -73,7 +73,7 @@ mise current
 
 ## 日常命令
 
-推送前运行 `mise run check:pr`：复用 `ci-plan.py` 的区域规则，检查
+推送前运行 `mise run check:pr`：复用 `devtools/ci_plan.py` 的区域规则，检查
 `merge-base(origin/master, HEAD)` 到 HEAD 的全部变更，加上暂存、未暂存和未跟踪文件；
 纯文档改动立即结束。Rust 先检查格式，失败即停，再检查 workspace、对涉及的 crate 及其所有传递反向依赖
 运行完整 CI 同样的 Clippy flags（启用所选 crate 的 benchmarks/diagnostics）和测试。
@@ -92,7 +92,7 @@ pre-push hook 会自动执行上述检查；同一 clone 的所有 worktree **�
 `core.hooksPath` 会取代 `.git/hooks` 中的所有 hook。
 Rust、data 或 pipeline 改动合并前须有绿色的 `mise run ci <branch>`：
 PR gate 不运行 Clippy 或 Rust 测试，本地检查也不代替完整集成 CI。
-这是 review 规则，`pr-ready` 不强制执行。
+这是 review 规则，合并前须单独核对当前 head 上的完整 CI 结果。
 
 ```bash
 mise run check:pr                             # Before pushing: changed areas, offline
@@ -237,7 +237,7 @@ mise run check:workflows                             # Automation contracts; no 
 并在剩余空间不足两倍时拒绝；不使用硬链接或符号链接，也不复制 `incremental/`。已有 `target/debug` 时不覆盖。
 Cargo 复用输入未变的依赖，路径不同的 workspace crate 仍会重编译（实测 Rust 测试套件冷 61 s、预热 42 s）。
 WASM 构建和 `target/release` 不预热：WASM 的 LTO 与 wasm-opt 主导耗时，实测冷热都约 90–100 s。
-分析工具（`gap`、`gaps`、`triage`、`compare`、`config:coverage`、`skills:sweep`、`output-coverage.py`）
+分析工具（`gap`、`gaps`、`triage`、`compare`、`config:coverage`、`skills:sweep`、`devtools output-coverage`）
 默认会准备 CLI，并把台账与 PoB2 结果缓存在本 checkout 的 `.cache/`。设 `POBR_BIN=<checkout>/target/debug/pobr`
 使用已编译的 CLI，设 `POBR_CACHE_DIR=<checkout>/.cache` 共用已有缓存（台账按程序内容、PoB2 结果按构筑码与 vendor 失效）。
 `POBR_BIN` 运行的是那份 checkout 的引擎，用于读取游戏数据、台账和 PoB2 结果，不用于测量本 worktree 的改动。
@@ -347,11 +347,11 @@ PR 新提交替换旧运行；master 每个增量 push 独立，后续文档提�
 master 的普通 Markdown/文档图片通过事件路径过滤，不创建 CI；fixture Markdown 仍保留触发。
 PR 不在 workflow 层过滤文档，以免必需检查永久 pending：只运行轻量选路与成功结束的 `PR gate`。
 
-[ci-plan.py](../devs/scripts/ci-plan.py) 是事件和路径选路的唯一实现：
+[ci_plan.py](../devtools/ci_plan.py) 是事件和路径选路的唯一实现：
 
 | 变更 | PR 自动检查 | master push |
 | --- | --- | --- |
-| Rust / 数据 / 构筑输入 | fmt、`cargo check --locked --workspace --all-targets`；数据另含脚本契约 | 完整集成 |
+| Rust / 规则 / 数据 / 构筑输入 | fmt、`cargo check --locked --workspace --all-targets`；`crates/` 与 `rules/` 非文档改动同时运行 Web job（含 `display-audit.mjs --strict`）；数据另含脚本契约 | 完整集成 |
 | Web | typecheck、Vitest、Worker；脚本和静态资源另含自动化契约 | 完整集成 |
 | 开发脚本 | shell/Actions/Python/Node 契约，不编译 Rust | 完整集成 |
 | manifest、lockfile、工具链、工作流、数据管线、共享或未知输入 | 上述全部轻量区域 | 完整集成 |
@@ -362,11 +362,6 @@ PR 不在 workflow 层过滤文档，以免必需检查永久 pending：只运�
 分片 `fail-fast: false`，一个失败不会取消其他组；完整 gate 必须收到所有分片成功才通过。
 每个分片先用固定 Python 临时导入当前数据。
 格式、Clippy、Web 与自动化契约彼此独立；产物发布仍等待全部验证。
-
-排查耗时可运行 `mise exec -- python3 devs/scripts/actions-timings.py --output .cache/ci-performance/latest`。
-默认用 `gh` 拉最近 50 次运行和每个 job/step/log，输出原始 JSON、逐 job CSV 与中位数汇总；
-也可用 `--run <id>` 选择实验。排队从 job 创建到启动计算，依赖等待另列；准备包含工具、编译和产物处理，
-测试/检查步骤单列，Cargo test 日志可用时把编译时间从测试步骤拆出。不要将失败/取消的短运行计入提速成绩。
 
 `PR gate` 要求检测器与每个选中的 job 成功，拒绝失败、取消、缺失与意外跳过。
 它在 PR 中证明轻量检查通过；master 中还要求完整 job 成功。
@@ -381,7 +376,7 @@ PR 不在 workflow 层过滤文档，以免必需检查永久 pending：只运�
 云端不运行 Playwright 套件（全矩阵在 2 个 worker 上超出 web 作业的 45 分钟），浏览器测试在本地运行（见[浏览器测试](#浏览器测试)）。
 例外是数据 bump：完整 CI 的范围改动了 `pipeline/data.lock.json`（master push，或对分支 `mise run ci <ref>`、
 其数据锁与默认分支不同）时，只运行一个冒烟 spec [data-bump-smoke.spec.ts](../web/e2e/data-bump-smoke.spec.ts)：
-导入构筑码、技能与辅助、打造器、加点（恰好退一点再加一点）、刷新重开（加点、辅助、能量护盾与 DPS 不变）。选择由 `ci-plan.py --data-smoke` 决定；
+导入构筑码、技能与辅助、打造器、加点（恰好退一点再加一点）、刷新重开（加点、辅助、能量护盾与 DPS 不变）。选择规则与 `python3 -m devtools.ci_plan --data-smoke` 一致（由 `ci.yml` 的 `Select data-bump smoke` 步骤执行并由回归测试核对）；
 tag 与 nightly 不选，分支范围无法比较时保守选中。它不进入 PR gate，因此数据 bump PR 合并前须有绿色的 `mise run ci <分支>`。
 
 默认 Playwright 配置（[playwright.config.ts](../web/playwright.config.ts)）不运行带标签的用例，标签定义在
@@ -398,7 +393,7 @@ tag 与 nightly 不选，分支范围无法比较时保守选中。它不进入 
 
 验收补丁候选时，在已准备 Web 依赖、当前源码的 WASM 包和 Playwright Chromium 的工作树运行 `mise exec -- node web/scripts/test-candidate.mjs <patch:sync 输出目录>`。命令读取候选回执、快照和配置相关性文件，在独立目录构建站点并同步三个 Web 分块。浏览器测试核对实际响应的清单与分块地址，再用真实构筑验证导入、计算、工艺、天赋和重开存档。在输出目录参数后追加 `--smoke` 可在同一候选上运行所有 `@smoke` 用例。v3 候选 PR 的 CI 使用 `--smoke`，不安装生产 v2 锁。L2 报告缺失或身份错误时立即失败；报告有效但数值有变化时，仍执行浏览器测试，然后将该次候选检查标为失败，保留逐项差异和浏览器日志供审阅。每次结果保存在 `.cache/browser-candidates/`。
 
-`mise run e2e [层级] [--workers N] [Playwright 参数]`（[e2e.py](../devs/scripts/e2e.py)）按层级运行 Playwright：
+`mise run e2e [层级] [--workers N] [Playwright 参数]`（[e2e.py](../devtools/e2e.py)）按层级运行 Playwright：
 
 | 层级 | 运行什么 | 何时用 |
 | --- | --- | --- |
@@ -427,7 +422,7 @@ master 未前进时 release PR 的合并提交与 PR 头 tree 相同，分支上
 只读检查 `<rev>`（默认 HEAD）的 tree 是否有通过的回执（本 checkout 与同一 clone 的其他 worktree），没有时给出要运行的命令；
 它不在任何 workflow 里。`mise run web:e2e` 仍是直接调用 Playwright 的旧入口，不做上述检查。
 
-PR 与完整 CI 的 web 作业在作业摘要里打印游戏文本缺译统计（`devs/scripts/translation-coverage.py`）：
+PR 与完整 CI 的 web 作业在作业摘要里打印游戏文本缺译统计（`devtools/translation_coverage.py`）：
 每种语言的名词表、词条模板（与英文 stat 描述模板逐字对照）与原生显示文本覆盖率，缺译只报告、不使检查失败；
 读不了的表、语言或快照打印为 `unreadable: <原因>`，脚本仍以 0 退出，CI 步骤另设 `continue-on-error`。缺译在 Web／WASM 中显示英文（`translationFallback.test.ts`、pobr-i18n 渲染测试）。
 
@@ -481,14 +476,13 @@ mise run web:preview --port 4180 --tunnel --allow-wegame # 额外允许 WeGame �
 的写作提示，不由 CI 强制正文格式。只写实际执行的命令与结果；界面变化按需要给出前后证据，
 机制依据以游戏数据/stat ID 为准。draft 可用于提前获得反馈，不把它当作额外流程阶段。
 
-授权合并前可以运行 `mise run pr-ready <N>`（需要同时核对当前 head commit 上的 `Full gate`（含 `mise run ci <branch>` 的 `workflow_dispatch` 运行）时可加 `--require-full`）：它只读 PR 当前状态、`PR gate`、其他失败/待定检查
-与冲突，并再次核对 head/base，输出带 `--match-head-commit` 的准确命令。它不评论、不合并、
-不验证“是否有独立推理”。这是减少误操作的辅助入口；维护者也可以直接核对同样的事实。
+授权合并前用 `gh pr view <N>` 与 `gh pr checks <N>` 核对 PR 当前状态、`PR gate`、冲突及精确的 head/base commit；
+由于 `gh pr checks` 不一定展示 `workflow_dispatch` 触发的完整 CI，另用 `mise run ci-status --branch <branch>` 或 `gh run view <run-id>` 核对精确的 `headSha`、结论与 `Full gate`，
+确认无误后再用 `gh pr merge <N> --merge --match-head-commit <head-sha>` 合并。
 合并默认用 merge commit，让分支原始提交继续可从 master 到达：review 证据与 `--match-head-commit`
 引用的 head SHA 在删除分支后仍能取回。其他仓库引用的 PoBR 提交（`contract/<n>.<m>`）由不可变 tag 保留，不依赖合并方式。
 Rust、data 或 pipeline 改动合并前须有绿色的 `mise run ci <branch>`，其他改动按风险选择。
-这是 review 规则，`pr-ready` 默认不强制执行（可显式传 `--require-full` 核对当前 head 的 `Full gate`）。单独核对该 run 的
-`head_sha`、结果与当前 base；分支 head 的结果不证明之后变化的 merge commit。
+这是 review 规则，合并前单独核对该 run 的 `head_sha`、结果（`Full gate`）与当前 base；分支 head 的结果不证明之后变化的 merge commit。
 base 更新后的保障取决于已配置的服务端规则和必要复验，不能从本地文件推断 strict 已启用。
 
 ## Issue 与自动化维护

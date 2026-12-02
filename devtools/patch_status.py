@@ -15,8 +15,9 @@ import sys
 import tomllib
 from urllib.request import Request, urlopen
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT))
+from . import ROOT
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 from pipeline.imports import data_imports as imports
 from pipeline.imports.data_bump import producer, same_pin
 from pipeline.runtime import build_data, data_bundle

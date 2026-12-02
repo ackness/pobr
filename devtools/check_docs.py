@@ -9,7 +9,7 @@ import unicodedata
 from urllib.parse import unquote
 
 
-ROOT = Path(__file__).resolve().parents[2]
+from . import ROOT
 SKIP_DIRS = frozenset({
     ".git",
     "node_modules",
@@ -208,10 +208,10 @@ def check_links(root, skip_dirs=SKIP_DIRS):
     return errors
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=ROOT, help="repository root to check")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     errors = check_links(args.root)
     if errors:
         for error in errors:

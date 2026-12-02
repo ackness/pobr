@@ -1,7 +1,6 @@
 """Contracts for the local E2E runner: tiers, affected mapping, ports, preflight and release receipts. No browser."""
 
 import contextlib
-import importlib.util
 import io
 import json
 import os
@@ -11,11 +10,8 @@ import subprocess
 import tempfile
 import unittest
 
+from devtools import e2e
 
-HERE = Path(__file__).resolve().parent
-spec = importlib.util.spec_from_file_location("e2e", HERE / "e2e.py")
-e2e = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(e2e)
 E2E = e2e.ROOT / "web/e2e"
 STEMS = e2e.spec_stems(E2E)
 

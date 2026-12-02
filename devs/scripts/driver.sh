@@ -192,7 +192,7 @@ cmd_cache() {
     echo "usage: mise run cache (read-only disk usage and file counts)" >&2
     return 2
   fi
-  python3 devs/scripts/cache-report.py
+  python3 -m devtools cache-report
 }
 
 cmd_ci() {
@@ -448,10 +448,6 @@ cmd_versions() {
     | grep -E "multi-version\]|test result:"
 }
 
-cmd_patch_sync() {
-  python3 -IB "$ROOT/devs/scripts/patch_sync.py" "$@"
-}
-
 cmd_status() {
   say "Readiness status"
   local runtime
@@ -490,7 +486,6 @@ case "${1:-}" in
   smoke)     cmd_smoke ;;
   data)      cmd_data ;;
   versions)  cmd_versions ;;
-  patch:sync) shift; cmd_patch_sync "$@" ;;
   lua)       cmd_lua "$@" ;;
   status)    cmd_status ;;
   *) cmd_help; exit 2 ;;

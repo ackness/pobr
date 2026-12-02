@@ -51,6 +51,8 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
           sparse-checkout: |
+            devtools/__init__.py
+            devtools/ci_plan.py
             devs/scripts/release-policy.py
             Cargo.toml
             Cargo.lock
@@ -63,109 +65,7 @@ jobs:
           sparse-checkout-cone-mode: false
       # Routing uses only the runner's stdlib, before installing test toolchains.
       - id: plan
-        run: |
-          python3 - <<'PY'
-          import json
-          import os
-          from pathlib import Path
-          import subprocess
-
-          AREAS = ("rust", "web", "scripts", "full", "candidate")
-          REVIEW_LOCK = "pipeline/data.lock.v3.json"
-          FULL_FILES = {
-              "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "mise.toml", "mise.lock",
-              "web/package.json", "web/pnpm-lock.yaml", "web/pnpm-workspace.yaml",
-              ".github/dependabot.yml", "devs/scripts/release-policy.py",
-              "devs/scripts/release-check.sh", "devs/scripts/check-workflows.sh",
-              "devs/scripts/driver.sh", "devs/scripts/tool-versions.py",
-              "devs/scripts/install-tool.py", "devs/scripts/ci-rust-tests.py",
-              "devs/scripts/setup-environment.sh", "devs/scripts/pob2-luajit.sh",
-              "devs/ci/parse-coverage-baseline.json",
-          }
-          DOC_SIDECARS = {"apps/pobr-wasm/tests/fixtures/pob2-planner.md"}
-          DATA_DERIVED_WEB = {"web/src/lib/configGameRelevance.json"}
-          INERT_FILES = {".github/pull_request_template.md", ".gitignore", "LICENSE", "LICENSE.md"}
-
-          def is_doc(name):
-              if name.endswith(".md"):
-                  in_fixtures = "/fixtures/" in name or name.startswith("fixtures/")
-                  return (not in_fixtures
-                          or Path(name).name.lower().startswith("readme")
-                          or name in DOC_SIDECARS)
-              return name.startswith("docs/") and name.endswith((".png", ".jpg", ".jpeg", ".svg", ".webp"))
-
-          def classify(files):
-              plan = dict.fromkeys(AREAS, False)
-              for name in files:
-                  if is_doc(name) or name == REVIEW_LOCK:
-                      continue
-                  if (name in FULL_FILES or name.endswith("/Cargo.toml")
-                          or name.startswith((".github/workflows/", ".github/actions/", ".cargo/", "pipeline/"))):
-                      plan["full"] = True
-                  elif name.startswith(("crates/", "apps/", "tools/", "rules/", "fixtures/", "data/", "examples/")):
-                      plan["rust"] = True
-                      if name.startswith(("apps/pobr-wasm/", "fixtures/")):
-                          plan["web"] = True
-                      if (name.startswith(("data/", "tools/pob2-oracle/"))
-                              or (name.startswith("crates/pobr-gamedata/src/domains/config_options/")
-                                  and name.endswith(".json"))):
-                          plan["scripts"] = True
-                  elif name.startswith(("devs/scripts/", "devs/ci/", "devtools/")) or name == "pyproject.toml":
-                      plan["scripts"] = True
-                  elif name.startswith("web/"):
-                      if name in {"web/README.md", "web/README.zh-CN.md"}:
-                          continue
-                      plan["web"] = True
-                      if (name.startswith(("web/scripts/", "web/public/", "web/worker-tests/"))
-                              or name in DATA_DERIVED_WEB):
-                          plan["scripts"] = True
-                  elif name.startswith(".github/ISSUE_TEMPLATE/") or name in INERT_FILES:
-                      continue
-                  else:
-                      plan["full"] = True
-              return {a: a == "full" for a in AREAS} if plan["full"] else plan
-
-          def changed_files(base, head="HEAD"):
-              if not base or set(base) == {"0"}:
-                  return None
-              proc = subprocess.run(
-                  ["git", "diff", "--no-renames", "--name-only", "-z", base, head, "--"],
-                  capture_output=True,
-              )
-              if proc.returncode:
-                  return None
-              return [n.decode("utf-8", errors="surrogateescape") for n in proc.stdout.split(b"\0") if n]
-
-          event_name = os.environ.get("GITHUB_EVENT_NAME")
-          event_path = os.environ.get("GITHUB_EVENT_PATH")
-          event = json.loads(Path(event_path).read_text(encoding="utf-8")) if event_path else {}
-          if event_name == "pull_request":
-              files = changed_files("HEAD^1", "HEAD")
-              if files is None:
-                  raise SystemExit("PR comparison base unavailable; cannot select checks safely")
-              plan = classify(files)
-              if plan["full"]:
-                  plan = {a: a in ("rust", "web", "scripts") for a in AREAS}
-              plan["candidate"] = REVIEW_LOCK in files
-          elif event_name == "push":
-              files = changed_files(event.get("before"), event.get("after", "HEAD"))
-              if files is None:
-                  plan = {a: a == "full" for a in AREAS}
-              else:
-                  affected = classify(files)
-                  plan = {a: a == "full" and any(affected.values()) for a in AREAS}
-          else:
-              plan = {a: a == "full" for a in AREAS}
-
-          lines = [f"{k}={str(v).lower()}" for k, v in plan.items()]
-          print("\n".join(lines))
-          if os.environ.get("GITHUB_OUTPUT"):
-              with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
-                  out.write("\n".join(lines) + "\n")
-          if os.environ.get("GITHUB_STEP_SUMMARY"):
-              with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as out:
-                  out.write("### Selected checks\n\n" + "\n".join(f"- `{line}`" for line in lines) + "\n")
-          PY
+        run: python3 -m devtools.ci_plan
       - name: Validate version bump
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -254,7 +154,7 @@ jobs:
         # script must not fail the job.
         continue-on-error: true
         run: |
-          python3 devs/scripts/translation-coverage.py > "$RUNNER_TEMP/translation-coverage.md"
+          python3 -m devtools translation-coverage > "$RUNNER_TEMP/translation-coverage.md"
           cat "$RUNNER_TEMP/translation-coverage.md" >> "$GITHUB_STEP_SUMMARY"
           cat "$RUNNER_TEMP/translation-coverage.md"
       - run: pnpm test:real-data
@@ -337,7 +237,7 @@ jobs:
           node scripts/build-wasm.mjs
       - name: Rebuild the proposed lock and require display and L2 evidence
         run: |
-          bash devs/scripts/driver.sh patch:sync --lock pipeline/data.lock.v3.json \
+          python3 -B -m devtools patch:sync --lock pipeline/data.lock.v3.json \
             --fetch --strict --verify-display --verify-l2 --out .cache/ci-v3-preview
       - name: Install Chromium for candidate smoke
         working-directory: web

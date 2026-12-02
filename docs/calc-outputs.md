@@ -292,7 +292,7 @@ SpiritUnreserved = Spirit − SpiritReserved 可以为负，计算器不会自�
 PoB2 显示的 SpiritReserved 截到 Spirit，但剩余值和逐技能分解未截。
 tuned Bonestorm be0d16c86268 两边逐技能均为 100 + 54 + 60 + 30 = 244，
 PoB2 总保留显示 137，双方剩余 −107。Blood Mage Comet bc750d615159 请求 355、池 200、剩余 −155。
-output-coverage.py 仍直接比较该字段，并在截断对上列 oracle_before_pool_cap。
+`devtools/output_coverage.py` 仍直接比较该字段，并在截断对上列 oracle_before_pool_cap。
 先比未截总量和逐技能，再查效率／辅助成本。
 免费项链授予和物品技能去重仍是[独立差异](pob2-differences.md#已知的有意差异)，不能用去掉显示上限解释。
 

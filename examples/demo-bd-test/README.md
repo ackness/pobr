@@ -12,8 +12,7 @@ demo-bd-test/
 ├── ninja-bd-marial-artist.txt    # 同上（其结构化版本 = builds/monk-martial-artist-flicker-strike）
 ├── raw/                          # poe.ninja character API 原始抓取 JSON（可重新 ingest）
 ├── tools/
-│   ├── make_fixture.py           # code → decoded.xml + meta.json 生成器
-│   └── ingest_ninja.py           # poe.ninja 抓取 JSON → 完整 fixture（含 stats.json/notes.md）
+│   └── make_fixture.py           # code → decoded.xml + meta.json 生成器（poe.ninja JSON 导入请用 `python3 -m devtools ninja ingest`）
 └── builds/                       # 统一格式样本，每个构筑一个子文件夹
     └── <class>-<ascendancy>-<main-skill>/
         ├── code.txt              # 原始 PoB2 code（单行，URL-safe Base64(zlib(XML))）

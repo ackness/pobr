@@ -1,6 +1,7 @@
 """Command line for PoBR developer tools."""
 import argparse
 import binascii
+import importlib
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
@@ -9,11 +10,28 @@ from pathlib import Path
 
 from . import ROOT, ascendancy, benchmarks, diagnostics, ingest
 
+COMMANDS = {
+    "ci-plan": ("devtools.ci_plan", "Select CI checks from the changed file range"),
+    "check-pr": ("devtools.check_pr", "Run offline local PR checks plus affected-crate Rust tests"),
+    "e2e": ("devtools.e2e", "Run tiered local Playwright suites and release receipts"),
+    "web-preview": ("devtools.web_preview", "Build and serve the local Web preview or Cloudflare tunnel"),
+    "data:accept": ("devtools.accept_data", "Run post-bump acceptance checks (multi-version, corpus, display, smoke)"),
+    "data:migrate": ("devtools.data_migrate", "Collect data migration measurements and review-only drafts"),
+    "patch:status": ("devtools.patch_status", "Read-only cross-repository patch handoff evidence"),
+    "patch:sync": ("devtools.patch_sync", "Build a candidate v3 lock and offline runtime snapshot in .cache/"),
+    "check-docs": ("devtools.check_docs", "Check Markdown relative links and heading anchors offline"),
+    "translation-coverage": ("devtools.translation_coverage", "Report game-text translation coverage per language"),
+    "config-coverage": ("devtools.config_coverage", "Audit config option consumers across worked builds"),
+    "config-relevance": ("devtools.config_relevance", "Regenerate web/src/lib/configGameRelevance.json from active data"),
+    "output-coverage": ("devtools.output_coverage", "Measure display-stat breadth and oracle agreement"),
+    "cache-report": ("devtools.cache_report", "Report build and cache disk usage without modifying files"),
+}
+
 
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
-    # The report parsers own their complete argv (including help and errors).
-    # Internal entry options precede the group so they cannot eat report flags.
+    # The subcommand parsers own their complete argv (including help and errors).
+    # Internal entry options precede the group so they cannot eat subcommand flags.
     caller = None
     setup_oracle = False
     if argv[:1] == ["--setup-oracle"]:
@@ -22,6 +40,9 @@ def main(argv=None):
     elif len(argv) >= 2 and argv[0] == "--caller":
         caller = Path(argv[1])
         argv = argv[2:]
+    if argv and argv[0] in COMMANDS:
+        module = importlib.import_module(COMMANDS[argv[0]][0])
+        return module.main(argv[1:]) or 0
     if len(argv) >= 2:
         group, mode = argv[:2]
         if mode in {"data": diagnostics.DATA, "diag": diagnostics.DIAG}.get(group, {}):
@@ -43,6 +64,8 @@ def main(argv=None):
             mode.add_argument("--output", type=Path, default=ROOT / "examples/demo-bd-test/builds")
         else:
             module.add_arguments(mode)
+    for name, (_, summary) in COMMANDS.items():
+        commands.add_parser(name, help=summary)
     args = parser.parse_args(argv)
     if args.mode != "ingest" and not 1 <= args.timeout <= 120:
         modes.choices[args.mode].error("--timeout must be between 1 and 120 seconds")

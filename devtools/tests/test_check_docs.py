@@ -1,15 +1,10 @@
 """Unit tests for the offline Markdown link and anchor checker."""
 
-import importlib.util
 from pathlib import Path
 import tempfile
 import unittest
 
-
-HERE = Path(__file__).resolve().parent
-SPEC = importlib.util.spec_from_file_location("check_docs", HERE / "check-docs.py")
-docs = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(docs)
+from devtools import check_docs as docs
 
 
 class CheckDocsTests(unittest.TestCase):
@@ -111,7 +106,7 @@ class CheckDocsTests(unittest.TestCase):
 
     def test_check_workflows_runs_docs_checker(self):
         script = (docs.ROOT / "devs/scripts/check-workflows.sh").read_text(encoding="utf-8")
-        self.assertIn("python3 devs/scripts/check-docs.py", script)
+        self.assertIn("python3 -m devtools check-docs", script)
 
 
 if __name__ == "__main__":

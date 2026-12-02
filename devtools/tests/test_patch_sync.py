@@ -1,4 +1,4 @@
-"""Offline unit tests for candidate `patch:sync` pipeline (`devs/scripts/patch_sync.py`)."""
+"""Offline unit tests for candidate `patch:sync` pipeline (`devtools/patch_sync.py`)."""
 
 from contextlib import redirect_stderr, redirect_stdout
 import hashlib
@@ -14,10 +14,10 @@ from unittest.mock import patch as mock_patch
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / "devs/scripts"))
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
-import patch_sync
+from devtools import patch_sync
 from pipeline.imports.data_imports import ReleaseAsset
 from pipeline.runtime import data_bundle as bundle
 from pipeline.runtime import runtime_pack
@@ -663,13 +663,10 @@ class PatchSyncTests(unittest.TestCase):
             finally:
                 v3_lock.DEFAULT_COMPAT_SEED = orig_seed
 
-    def test_mise_task_wired_via_driver(self):
+    def test_mise_task_wired_directly_to_devtools(self):
         mise = (ROOT / "mise.toml").read_text(encoding="utf-8")
-        driver = (ROOT / "devs/scripts/driver.sh").read_text(encoding="utf-8")
         self.assertIn('[tasks."patch:sync"]', mise)
-        self.assertIn("bash devs/scripts/driver.sh patch:sync", mise)
-        self.assertIn("patch:sync)", driver)
-        self.assertIn("devs/scripts/patch_sync.py", driver)
+        self.assertIn("python3 -B -m devtools patch:sync", mise)
 
 
 if __name__ == "__main__":

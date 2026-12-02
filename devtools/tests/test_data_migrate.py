@@ -11,7 +11,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-import data_migrate as migrate
+from devtools import data_migrate as migrate
 
 
 class MigrationTests(unittest.TestCase):

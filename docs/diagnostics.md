@@ -159,7 +159,7 @@ known 只适用于所选 stat set 的显示／无伤害规则、已写明的模�
 显式 --json／--text 优先。保留完整轮次再做定向。oracle 缓存键含 XML、vendor commit 和 wrapper。
 该扫描不读 holdout。
 
-`mise exec -- python3 devs/scripts/output-coverage.py` 用已构建的 target/debug/pobr，按 display_catalog.pob_key
+`mise exec -- python3 -m devtools output-coverage` 用已构建的 target/debug/pobr，按 display_catalog.pob_key
 对照 benchmark、tuned、demo 的 oracle 完整输出，拒绝 holdout。
 逐字段报告有限值样本数、非零样本、5%／10% 吻合数和最差构筑。
 --oracle-cache 只读 compare 共用缓存，--refresh-missing 补缺。

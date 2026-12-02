@@ -66,7 +66,7 @@ mise run data:bump ackness/repoe game/<patch>-<n> ackness/poe2-zh-cn-stats local
 
 | 文件 | 何时改 | 怎么改 |
 | --- | --- | --- |
-| `web/src/lib/configGameRelevance.json` | 新游戏包且排除集合改变时 | `mise exec -- python3 devs/scripts/config_relevance.py` |
+| `web/src/lib/configGameRelevance.json` | 新游戏包且排除集合改变时 | `mise exec -- python3 -m devtools config-relevance` |
 | `devs/ci/parse-coverage-baseline.json` | 解析覆盖率改变时 | 按文件 `_meta.regen` 运行 `mise exec -- bash devs/scripts/regen-check.sh` 后更新 |
 | `examples/output-snapshot.json` | 任何构筑计算输出值改变时 | 0 数值差异时无需重录（`output_snapshot_matches` 允许 `runtime_identity` 变化自动通过）；有输出变化时审阅并填写 L2 每行归因后运行 `mise run snapshot:record` |
 | `devs/reference-sources.json` 的 `pob2.data_version` 和 PoB2 golden（如 `examples/demo-bd-test/panel-golden.json`） | PoB2 跟上当前补丁时 | 核实 pin 的游戏版本，用对应 PoB2 重抓参考；落后期间保留旧身份，不给旧 golden 重贴新版本 |
@@ -99,7 +99,7 @@ mise run ci-status --branch chore/data-bump-<patch>-<n>
   核对 run 的 head SHA 与结果，dispatch 成功不等于通过。
 - 审阅身份差异：两个包的 tag 与 SHA-256 是要采用的 Release（`producer_commit` 在锁的 diff 里）；可选的
   `test_fixtures` 保留原条目并带着它们发布时的 `target`；成员的增删改与 owner 的发布说明一致。
-- PR gate 与完整 CI 都在当前 head 上通过后，用 merge commit 合并（`mise run pr-ready <N>` 可做只读预检）。
+- PR gate 与完整 CI 都在当前 head 上通过后，用 merge commit 合并（用 `gh pr checks <N>` 核对 `PR gate`，用 `mise run ci-status --branch <分支>` 或 `gh run view <run-id>` 核对当前 head 上的 `Full gate`）。
   master push 会再跑一次完整 CI，不部署。要上线，按 §4 发版。
 
 ## 3. 同一补丁上只换一个 owner
@@ -252,9 +252,10 @@ gh pr create --draft --title "chore: release v0.x.y" --body-file .cache/release-
 mise run ci release/v0.x.y
 mise run e2e release   # 须全部通过：本地完整浏览器套件，写下该提交 tree 的回执（独享多核主机可加 --workers 6）
 mise run release:e2e-check HEAD
-# 两端均绿后再转为正式 PR 并核对合并前检查：
+# 两端均绿后再转为正式 PR 并核对合并前检查（PR gate 看 gh pr checks；workflow_dispatch 的 Full gate 按 run ID / headSha 核对）：
 gh pr ready <PR号>
-mise run pr-ready <PR号> --require-full
+gh pr checks <PR号>
+mise run ci-status --branch release/v0.x.y
 ```
 
 - 浏览器套件只在本地运行（`mise run ci` 不再接受 `--e2e`）；层级、回执与端口见[浏览器测试](docs/development-workflow.md#浏览器测试)。

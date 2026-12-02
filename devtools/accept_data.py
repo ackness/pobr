@@ -14,11 +14,10 @@ from pathlib import Path
 import subprocess
 import time
 
-import e2e
-from triage import build_dirs
+from . import ROOT, e2e
+from .triage import build_dirs
 
 
-ROOT = Path(__file__).resolve().parents[2]
 STEPS = ("multi-version", "corpus", "display", "e2e")
 
 

@@ -21,13 +21,10 @@ import sys
 import tempfile
 import uuid
 
-ROOT = Path(__file__).resolve().parents[2]
+from . import ROOT, diff_data
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
-if str(ROOT / "devs/scripts") not in sys.path:
-    sys.path.insert(0, str(ROOT / "devs/scripts"))
 
-from devtools import diff_data
 from pipeline.imports import data_imports as imports
 from pipeline.imports.data_imports import encoded, regular, require, sha, write
 from pipeline.runtime import data_bundle as bundle

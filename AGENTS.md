@@ -28,7 +28,8 @@ reference pinned in `devs/reference-sources.json`. Data design:
 
 Layout: `crates/` (seven libraries), `apps/` (CLI, WASM/JSON API), `web/`
 (React/TypeScript app and Pages Worker), `pipeline/` (data lock and import),
-`devs/` (development scripts, CI baselines), `examples/` (regression corpora).
+`devtools/` (unified Python dev CLI and workflow tools),
+`devs/` (shell/CI helper scripts, CI baselines), `examples/` (regression corpora).
 See [workspace structure](docs/maintainer-guide.md#workspace-结构).
 
 ## Commands

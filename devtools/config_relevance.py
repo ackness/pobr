@@ -5,14 +5,17 @@ mechanic words in game stat/name/text records. This is lexical evidence, not
 proof of a working mechanic: Stats retains legacy entries, which we keep rather
 than silently declaring them PoE1-only. No option/mechanic exclusion list is used.
 """
+import argparse
 import json
 from pathlib import Path
 import re
 
+from . import ROOT
+
 # PoBR-owned config options, compiled into pobr-gamedata (GameData::config_options);
 # the path is relative to the repository root.
 OWNED_CONFIG_OPTIONS_PATH = "crates/pobr-gamedata/src/domains/config_options"
-OWNED_CONFIG_OPTIONS = Path(__file__).resolve().parents[2] / OWNED_CONFIG_OPTIONS_PATH
+OWNED_CONFIG_OPTIONS = ROOT / OWNED_CONFIG_OPTIONS_PATH
 RULE = ("Exclude a control if none of its required if_skill names/ids exist in "
         "base/granted_effects.json or the game's skill-gem item names; otherwise exclude only when its mechanic "
         "identifiers lack complete word evidence in base stats/skills/mods/passives or "
@@ -157,9 +160,14 @@ def web_manifest(directory):
                          if row["class"] == "not_in_game"}}
 
 
-if __name__ == "__main__":
-    root = Path(__file__).resolve().parents[2]
-    directory = root / "data" / (root / "data/CURRENT").read_text().strip()
-    destination = root / "web/src/lib/configGameRelevance.json"
-    destination.write_text(json.dumps(web_manifest(directory), indent=2) + "\n")
+def main(argv=None):
+    argparse.ArgumentParser(description=__doc__).parse_args(argv)
+    directory = ROOT / "data" / (ROOT / "data/CURRENT").read_text(encoding="utf-8").strip()
+    destination = ROOT / "web/src/lib/configGameRelevance.json"
+    destination.write_text(json.dumps(web_manifest(directory), indent=2) + "\n", encoding="utf-8")
     print(destination)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

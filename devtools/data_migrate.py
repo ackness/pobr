@@ -14,10 +14,9 @@ import sys
 import tempfile
 import uuid
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "devs/scripts"))
-sys.path.insert(0, str(ROOT))
-import config_relevance
+from . import ROOT, config_relevance
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 from pipeline.runtime import data_bundle
 from pipeline.runtime.data_snapshot import workspace_lock
 
@@ -69,7 +68,7 @@ def source_fingerprints(root):
     paths = {root / name for name in (
         "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "pipeline/data.lock.json", "devs/reference-sources.json",
         "data/CURRENT", CONFIG, COVERAGE, SNAPSHOT,
-        "devs/scripts/config_relevance.py", "devs/scripts/data_migrate.py",
+        "devtools/config_relevance.py", "devtools/data_migrate.py",
     )}
     for directory in ("crates", "tools/precompile-mods", "examples"):
         paths.update(path for path in (root / directory).rglob("*")

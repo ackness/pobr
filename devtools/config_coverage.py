@@ -11,11 +11,7 @@ from pathlib import Path
 import re
 import sys
 
-import config_relevance
-
-REPO = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(REPO))
-from devtools import gaps
+from . import ROOT as REPO, config_relevance, gaps
 CLASSES = ("read", "handler", "implied", "unread", "no_effect", "not_in_game")
 
 

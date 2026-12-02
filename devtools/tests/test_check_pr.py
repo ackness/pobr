@@ -1,7 +1,6 @@
 """Contracts for offline local planning and failure propagation."""
 
 import contextlib
-import importlib.util
 import io
 import json
 import os
@@ -12,11 +11,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from devtools import check_pr as check
 
 HERE = Path(__file__).resolve().parent
-spec = importlib.util.spec_from_file_location("check_pr", HERE / "check-pr.py")
-check = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(check)
 
 
 def metadata_result():
@@ -202,7 +199,7 @@ class LocalPlannerTests(unittest.TestCase):
             mise.chmod(0o755)
             env = {**os.environ, "PATH": directory + os.pathsep + os.environ["PATH"],
                    "POBR_SKIP_PREPUSH": "0"}
-            command = ["bash", str(HERE.parent / "hooks/pre-push")]
+            command = ["bash", str(check.ROOT / "devs/hooks/pre-push")]
             refs = ("refs/heads/test " + "a" * 40 + " refs/heads/test " + "b" * 40 + "\n").encode()
             deleted = ("(delete) " + "0" * 40 + " refs/heads/old " + "b" * 40 + "\n").encode()
             failed = subprocess.run(command, cwd=HERE, env=env, input=deleted + refs, capture_output=True)

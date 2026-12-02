@@ -15,9 +15,7 @@ import re
 import subprocess
 import sys
 
-REPO = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(REPO))
-from devtools import compare_build as compare
+from . import ROOT as REPO, compare_build as compare
 
 DEFAULT_SETS = (
     "examples/wasm-benchmark/builds",
@@ -153,7 +151,7 @@ def measure(binary, code_file, catalog, cache_dirs, commit, refresh):
             "values": {stat: row.get("value") for stat, row in entries.items()}}
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("paths", nargs="*", help="worked set/build directory or code.txt")
     parser.add_argument("--binary", type=Path, default=Path(os.environ.get("POBR_BIN") or REPO / "target/debug/pobr"))
@@ -161,7 +159,7 @@ def main():
     parser.add_argument("--refresh-missing", action="store_true")
     parser.add_argument("--json", type=Path)
     parser.add_argument("--worst", type=int, default=3)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     catalog = catalog_stats((REPO / "crates/pobr-core/src/display_catalog.rs").read_text())
     sidebar = sidebar_stats((compare.VENDOR / "src/Modules/BuildDisplayStats.lua").read_text())
     files = build_files(args.paths or [REPO / path for path in DEFAULT_SETS])

@@ -2,7 +2,6 @@
 """Run local PR checks plus affected-package Rust lints and tests, offline."""
 
 import argparse
-import importlib.util
 import json
 import os
 from pathlib import Path
@@ -10,11 +9,7 @@ import shlex
 import subprocess
 import time
 
-
-ROOT = Path(__file__).resolve().parents[2]
-spec = importlib.util.spec_from_file_location("ci_plan", ROOT / "devs/scripts/ci-plan.py")
-planner = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(planner)
+from . import ROOT, ci_plan as planner
 CLIPPY_FEATURES = {
     "pobr-core": ("benchmarks",),
     "pobr-build": ("benchmarks",),
@@ -125,13 +120,13 @@ def run_steps(steps, root=ROOT):
     return int(any(code for _, code, _ in results))
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--plan-only", action="store_true",
                         help="print selected areas and packages without running checks")
     parser.add_argument("--quick", action="store_true",
                         help="fmt + cargo check of affected packages, Web copy/typecheck and changed-file unit tests")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     plan = {}
     try:
         files = planner.local_changed_files(ROOT)

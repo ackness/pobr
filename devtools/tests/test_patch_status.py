@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-import patch_status as status
+from devtools import patch_status as status
 
 
 PATCH = "0.5.5.8"

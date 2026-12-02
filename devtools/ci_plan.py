@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Select checks from the entire tested range. Unknown inputs select full CI."""
+"""Select checks from the entire tested range. Unknown inputs select full CI.
+
+Single source of truth shared by `.github/workflows/pr.yml`, `devtools/check_pr.py`,
+and `devtools/e2e.py`. Standard library only so CI's sparse checkout can run it
+before installing project toolchains.
+"""
 
 import argparse
 import json
@@ -12,8 +17,7 @@ AREAS = ("rust", "web", "scripts", "full", "candidate")
 FULL_FILES = {
     "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "mise.toml", "mise.lock",
     "web/package.json", "web/pnpm-lock.yaml", "web/pnpm-workspace.yaml",
-    ".github/dependabot.yml", "devs/scripts/ci-plan.py",
-    "devs/scripts/pr-ready.py",
+    ".github/dependabot.yml", "devtools/ci_plan.py",
     "devs/scripts/release-policy.py", "devs/scripts/release-check.sh",
     "devs/scripts/check-workflows.sh", "devs/scripts/driver.sh",
     "devs/scripts/tool-versions.py", "devs/scripts/install-tool.py",
@@ -28,16 +32,29 @@ DATA_SMOKE_EVENTS = ("push", "workflow_dispatch")
 # Web files generated from game data; the automation contracts check them
 # against the prepared snapshot (test_workflows.py).
 DATA_DERIVED_WEB = {"web/src/lib/configGameRelevance.json"}
+INERT_FILES = {".github/pull_request_template.md", ".gitignore", "LICENSE", "LICENSE.md"}
+# Core engine crates and evergreen rules compile into WASM and runtime display output,
+# so PRs touching them must also run the `web` job (WASM contract + `display-audit.mjs --strict`).
+DISPLAY_AUDIT_PREFIXES = ("crates/", "rules/")
 
 
 def documentation(name):
     # Markdown fixtures may be executable test inputs; ordinary guides are inert
-    # regardless of whether they live under crates/, apps/, examples/ or web/.
+    # regardless of whether they live under crates/, apps/, examples/, fixtures/ or web/.
     if name.endswith(".md"):
-        return ("/fixtures/" not in name
+        in_fixtures = "/fixtures/" in name or name.startswith("fixtures/")
+        return (not in_fixtures
                 or Path(name).name.lower().startswith("readme")
                 or name in DOCUMENTATION_SIDECARS)
     return name.startswith("docs/") and name.endswith((".png", ".jpg", ".jpeg", ".svg", ".webp"))
+
+
+def requires_display_audit(files):
+    """Whether any non-documentation file affects core engine/rules display output."""
+    return any(
+        not documentation(name) and name.startswith(DISPLAY_AUDIT_PREFIXES)
+        for name in files
+    )
 
 
 def classify(files):
@@ -46,11 +63,12 @@ def classify(files):
         if documentation(name) or name == REVIEW_LOCK:
             continue
         if (name in FULL_FILES or name.endswith("/Cargo.toml")
-                or name.startswith((".github/workflows/", ".github/actions/", ".cargo/"))
-                or name.startswith("pipeline/")):
+                or name.startswith((".github/workflows/", ".github/actions/", ".cargo/", "pipeline/"))):
             plan["full"] = True
-        elif name.startswith(("crates/", "apps/", "tools/", "data/", "examples/")):
+        elif name.startswith(("crates/", "apps/", "tools/", "rules/", "fixtures/", "data/", "examples/")):
             plan["rust"] = True
+            if name.startswith(("apps/pobr-wasm/", "fixtures/")):
+                plan["web"] = True
             if (name.startswith(("data/", "tools/pob2-oracle/"))
                     or (name.startswith("crates/pobr-gamedata/src/domains/config_options/")
                         and name.endswith(".json"))):
@@ -65,9 +83,7 @@ def classify(files):
             if (name.startswith(("web/scripts/", "web/public/", "web/worker-tests/"))
                     or name in DATA_DERIVED_WEB):
                 plan["scripts"] = True
-        elif name.startswith(".github/ISSUE_TEMPLATE/") or name in {
-            ".github/pull_request_template.md", ".gitignore", "LICENSE", "LICENSE.md",
-        }:
+        elif name.startswith(".github/ISSUE_TEMPLATE/") or name in INERT_FILES:
             continue
         else:
             plan["full"] = True
@@ -87,6 +103,8 @@ def plan_for_event(files, event):
         # or explicitly on this pushed ref, rather than rebuilding every PR edit.
         if affected["full"]:
             affected = {area: area in ("rust", "web", "scripts") for area in AREAS}
+        elif requires_display_audit(files):
+            affected["web"] = True
         affected["candidate"] = REVIEW_LOCK in files
         return affected
     if event == "push":
@@ -157,20 +175,20 @@ def emit(plan, title="Selected checks"):
             out.write(f"### {title}\n\n" + "\n".join(f"- `{line}`" for line in lines) + "\n")
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--event", type=Path, default=os.environ.get("GITHUB_EVENT_PATH"))
     parser.add_argument("--data-smoke", metavar="BASE", nargs="?", const="",
                         help="instead of the check plan, decide the data-bump smoke against BASE")
-    args = parser.parse_args()
-    event = json.loads(args.event.read_text()) if args.event else {}
+    args = parser.parse_args(argv)
+    event = json.loads(args.event.read_text(encoding="utf-8")) if args.event else {}
     event_name = os.environ.get("GITHUB_EVENT_NAME")
     if args.data_smoke is not None:
         ref_type = os.environ.get("GITHUB_REF_TYPE")
         ranged = ref_type == "branch" and event_name in DATA_SMOKE_EVENTS
         files = changed_files(args.data_smoke) if ranged else []
         emit({"run": data_smoke(files, event_name, ref_type)}, "Data-bump smoke")
-        return
+        return 0
     if event_name == "pull_request":
         # HEAD is the synthetic merge under test; its first parent is its base.
         base, head = "HEAD^1", "HEAD"
@@ -183,7 +201,8 @@ def main():
         emit(plan_for_event(files, event_name))
     except ValueError as error:
         raise SystemExit(str(error)) from error
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

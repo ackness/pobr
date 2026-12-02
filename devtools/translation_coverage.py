@@ -13,7 +13,7 @@ import json
 from pathlib import Path
 import sys
 
-REPO = Path(__file__).resolve().parents[2]
+from . import ROOT as REPO
 
 
 def load(path):

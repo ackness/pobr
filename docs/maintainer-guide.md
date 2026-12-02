@@ -74,9 +74,9 @@
   浏览器测试在本地分层运行（`mise run e2e <层级>`），每次发版前运行完整的 `release` 层；云端的数据锁冒烟例外、
   各类事件的触发范围、选路、分片与缓存复用见[开发工作流](development-workflow.md#ci-的责任与触发)，
   本地层级见[浏览器测试](development-workflow.md#浏览器测试)。
-- 上述合并前完整 CI 要求是 review 规则，`pr-ready` 不强制执行。
+- 上述合并前完整 CI 要求是 review 规则，合并前须核对当前 head 的 `Full gate` 状态。
 - **推送前检查**：执行 push 的协调者在推送前运行 `mise run check:pr`（opt-in hook 与跳过方法见[开发工作流](development-workflow.md#日常命令)）；只在本地提交的 worker 不必运行。它是 push 前按变更选区的检查，不改变上面"不固定串联"的 worker 规则，也不代替合并前的完整 CI。
-- **Review 按风险选择**：复杂、跨边界或高风险改动（核心计算、持久化／导入兼容、工具链、发布）使用独立 reviewer，说明检查过的 head/base 与未验证范围，建议与阻断问题分开；文档和明显小改动不增加审计表或固定 agent。修正留在同一 PR，新提交后重看受影响的证据。合并前的核对（`mise run pr-ready`）见[开发工作流](development-workflow.md#agent-提交review-与合并)。
+- **Review 按风险选择**：复杂、跨边界或高风险改动（核心计算、持久化／导入兼容、工具链、发布）使用独立 reviewer，说明检查过的 head/base 与未验证范围，建议与阻断问题分开；文档和明显小改动不增加审计表或固定 agent。修正留在同一 PR，新提交后重看受影响的证据。合并前的核对见[开发工作流](development-workflow.md#agent-提交review-与合并)。
 - Web 纯 TS/CSS 修改复用已构建的 WASM。WASM/Rust/features/工具链变化时再重建；`mise run web build` 已含 typecheck，E2E 使用对应代码的 dist/WASM/data。
 
 ## 常用命令

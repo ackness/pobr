@@ -14,7 +14,12 @@ import tomllib
 
 
 HERE = Path(__file__).resolve().parent
-WORKFLOWS = HERE.parents[1] / ".github/workflows"
+REPO = HERE.parents[1]
+WORKFLOWS = REPO / ".github/workflows"
+if str(REPO) not in sys.path:
+    sys.path.insert(0, str(REPO))
+
+from devtools import ci_plan as plan
 
 
 def load(filename):
@@ -22,14 +27,6 @@ def load(filename):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
-
-
-def extract_pr_planner_source():
-    workflow = (WORKFLOWS / "pr.yml").read_text(encoding="utf-8")
-    match = re.search(r"python3 - <<'PY'\n(.*?)\n[ \t]*PY\n", workflow, re.S)
-    if match is None:
-        raise AssertionError("pr.yml missing inline Python planner block")
-    return textwrap.dedent(match.group(1))
 
 
 def extract_jq_gate_expr(workflow_name):
@@ -59,41 +56,20 @@ def run_jq_gate(workflow_name, needs):
     )
 
 
-plan = load("ci-plan.py")
-ready = load("pr-ready.py")
 tool_pins = load("tool-versions.py")
 tool_installer = load("install-tool.py")
 rust_tests = load("ci-rust-tests.py")
-timings = load("actions-timings.py")
-
-
-class TimingTests(unittest.TestCase):
-    def test_queue_excludes_dependencies_and_compile_excludes_test_time(self):
-        run = {"id": 1, "name": "CI", "event": "push", "head_branch": "master",
-               "head_sha": "a", "created_at": "2026-01-01T01:00:00Z"}
-        job = {"id": 2, "name": "Rust", "conclusion": "success",
-               "created_at": "2026-01-01T01:01:00Z", "started_at": "2026-01-01T01:01:03Z",
-               "completed_at": "2026-01-01T01:02:03Z", "steps": [
-                   # Deliberately different runner clock, as in the real API logs.
-                   {"name": "Workspace tests (including doctests)",
-                    "started_at": "2026-01-01T00:01:13Z", "completed_at": "2026-01-01T00:02:03Z"}]}
-        measured = timings.measure(run, job, "2026-01-01T00:01:33Z Finished `test` profile target(s) in 20s")
-        self.assertEqual(measured["queue_s"], 3)
-        self.assertEqual(measured["dependency_wait_s"], 60)
-        self.assertEqual(measured["cargo_test_compile_s"], 20)
-        self.assertEqual(measured["validation_s"], 30)
-        self.assertEqual(measured["preparation_s"], 30)
-
-    def test_package_smoke_is_validation_but_packaging_is_preparation(self):
-        self.assertTrue(timings.validation("Standalone WASM package smoke"))
-        self.assertTrue(timings.validation("Worker runtime smoke"))
-        self.assertFalse(timings.validation("Package standalone WASM and report size"))
-        self.assertFalse(timings.validation("Post Run actions/cache@v6"))
 
 
 class SparsePlannerTests(unittest.TestCase):
-    def test_release_policy_has_its_inputs_after_sparse_checkout(self):
-        root = HERE.parents[1]
+    def test_pr_workflow_uses_shared_ci_plan_module_without_inline_duplicate(self):
+        workflow = (WORKFLOWS / "pr.yml").read_text(encoding="utf-8")
+        changes = workflow.split("\n  changes:\n", 1)[1].split("\n  rust:\n", 1)[0]
+        self.assertIn("run: python3 -m devtools.ci_plan", changes)
+        self.assertNotIn("python3 - <<'PY'", changes)
+
+    def test_release_policy_and_ci_plan_have_their_inputs_after_sparse_checkout(self):
+        root = REPO
         workflow = (root / ".github/workflows/pr.yml").read_text()
         block = workflow.split("sparse-checkout: |\n", 1)[1]
         patterns = []
@@ -103,10 +79,14 @@ class SparsePlannerTests(unittest.TestCase):
             patterns.append(line.strip())
         with tempfile.TemporaryDirectory() as directory:
             checkout = Path(directory)
-            # The version-bump check reads the manifests, the lock and CHANGELOG.md.
-            files = ["Cargo.toml", "Cargo.lock", "CHANGELOG.md", *[
-                f"{member}/Cargo.toml" for member in tomllib.loads(
-                    (root / "Cargo.toml").read_text())["workspace"]["members"]]]
+            # The planner and version-bump check read devtools/ci_plan, manifests, the lock and CHANGELOG.md.
+            files = [
+                "devtools/__init__.py", "devtools/ci_plan.py",
+                "devs/scripts/release-policy.py",
+                "Cargo.toml", "Cargo.lock", "CHANGELOG.md", *[
+                    f"{member}/Cargo.toml" for member in tomllib.loads(
+                        (root / "Cargo.toml").read_text())["workspace"]["members"]],
+            ]
             for name in files:
                 dest = checkout / name
                 dest.parent.mkdir(parents=True, exist_ok=True)
@@ -117,8 +97,20 @@ class SparsePlannerTests(unittest.TestCase):
             git("init", "-q")
             git("add", ".")
             git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "fixture")
+            (checkout / "crates/pobr-core/src").mkdir(parents=True)
+            (checkout / "crates/pobr-core/src/calc.rs").write_text("// x\n", encoding="utf-8")
+            git("add", "crates/pobr-core/src/calc.rs")
+            git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "core change")
             git("sparse-checkout", "set", "--no-cone", "--stdin", input="\n".join(patterns).encode())
             self.assertTrue(all((checkout / name).is_file() for name in files))
+            # Verify `python3 -m devtools.ci_plan` executes cleanly inside the sparse checkout alone.
+            env = {k: v for k, v in os.environ.items() if k not in ("GITHUB_OUTPUT", "GITHUB_STEP_SUMMARY", "GITHUB_EVENT_PATH", "PYTHONPATH")}
+            env["GITHUB_EVENT_NAME"] = "pull_request"
+            proc = subprocess.run([sys.executable, "-m", "devtools.ci_plan"], cwd=checkout, env=env,
+                                  capture_output=True, text=True, check=False)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertIn("rust=true", proc.stdout)
+            self.assertIn("web=true", proc.stdout)
 
 
 class RustShardTests(unittest.TestCase):
@@ -263,7 +255,7 @@ class RoutingTests(unittest.TestCase):
     def test_shared_or_unknown_inputs_select_full_without_duplicate_light_checks(self):
         for name in ["Cargo.lock", "crates/new/Cargo.toml", "mise.toml", "web/package.json",
                      ".github/workflows/ci.yml", ".github/actions/prepare-data/action.yml",
-                     "devs/scripts/ci-plan.py", "devs/scripts/tool-versions.py",
+                     "devtools/ci_plan.py", "devs/scripts/tool-versions.py",
                      "devs/scripts/install-tool.py",
                      "devs/scripts/setup-environment.sh", "devs/ci/parse-coverage-baseline.json",
                      "new-runtime.conf", "docs/hidden-executable.py", "requirements.txt", "devs/notes.txt"]:
@@ -284,9 +276,12 @@ class RoutingTests(unittest.TestCase):
                 self.assertTrue(plan.classify([name])["full"])
 
     def test_pr_is_quick_and_master_integrates_the_same_code_range(self):
-        for files, areas in ((["crates/pobr-core/src/lib.rs"], {"rust"}),
+        for files, areas in ((["crates/pobr-core/src/lib.rs"], {"rust", "web"}),
+                             (["rules/policies/skill.json"], {"rust", "web"}),
+                             (["apps/pobr-cli/src/lib.rs"], {"rust"}),
+                             (["apps/pobr-wasm/src/lib.rs"], {"rust", "web"}),
                              (["web/src/App.tsx"], {"web"}),
-                             (["devs/scripts/lookup.py"], {"scripts"}),
+                             (["devs/scripts/check-data.sh"], {"scripts"}),
                              (["devtools/triage.py"], {"scripts"}),
                              (["pyproject.toml"], {"scripts"}),
                              (["data/current/base/items.json"], {"rust", "scripts"}),
@@ -300,9 +295,27 @@ class RoutingTests(unittest.TestCase):
                                  {area: area == "full" for area in plan.AREAS})
         for event in ("pull_request", "push"):
             for name in ("docs/new-guide.md", "web/worker-tests/fixtures/README.md",
-                         "apps/pobr-wasm/tests/fixtures/pob2-planner.md"):
+                         "apps/pobr-wasm/tests/fixtures/pob2-planner.md",
+                         "crates/pobr-core/README.md", "rules/README.md"):
                 self.assertFalse(any(plan.plan_for_event([name], event).values()))
             self.assertFalse(any(plan.plan_for_event([], event).values()))
+
+    def test_crates_and_rules_pr_changes_always_trigger_strict_display_audit(self):
+        # Local `classify()` keeps pure core/rules edits Rust-only so offline `check:pr` stays fast,
+        # while PR routing (`pull_request`) adds `web` so `pr.yml` runs `display-audit.mjs --strict`.
+        workflow = (WORKFLOWS / "pr.yml").read_text(encoding="utf-8")
+        web_job = workflow.split("\n  web:\n", 1)[1].split("\n  scripts:\n", 1)[0]
+        self.assertIn("node web/scripts/display-audit.mjs --strict", web_job)
+        for path in ("crates/pobr-core/src/calc/offence.rs", "rules/mod_parser_rules.json"):
+            with self.subTest(path=path):
+                local = plan.classify([path])
+                self.assertEqual({k for k, v in local.items() if v}, {"rust"})
+                pr = plan.plan_for_event([path], "pull_request")
+                self.assertEqual({k for k, v in pr.items() if v}, {"rust", "web"})
+        for doc in ("crates/pobr-core/README.md", "rules/README.md"):
+            with self.subTest(doc=doc):
+                self.assertFalse(plan.requires_display_audit([doc]))
+                self.assertFalse(any(plan.plan_for_event([doc], "pull_request").values()))
 
     def test_only_the_review_lock_selects_candidate_preview(self):
         for files, expected in (
@@ -413,11 +426,9 @@ class RoutingTests(unittest.TestCase):
         pr_workflow = (HERE.parents[1] / ".github/workflows/pr.yml").read_text()
         self.assertEqual(re.findall(r"playwright test[^\n]*", pr_workflow), ["playwright test --grep @smoke"])
 
-    def test_pr_workflow_inline_planner_routes_events_v3_lock_renames_and_missing_base(self):
-        script = extract_pr_planner_source()
-
+    def test_pr_workflow_planner_routes_events_v3_lock_renames_and_missing_base(self):
         def run_planner(repo, event_name, payload=None):
-            env = {**os.environ, "GITHUB_EVENT_NAME": event_name}
+            env = {**os.environ, "GITHUB_EVENT_NAME": event_name, "PYTHONPATH": str(REPO)}
             for key in ("GITHUB_OUTPUT", "GITHUB_STEP_SUMMARY", "GITHUB_EVENT_PATH"):
                 env.pop(key, None)
             out_file = repo / ".gh-out"
@@ -427,7 +438,7 @@ class RoutingTests(unittest.TestCase):
             if payload is not None:
                 event_file.write_text(json.dumps(payload), encoding="utf-8")
                 env["GITHUB_EVENT_PATH"] = str(event_file)
-            proc = subprocess.run([sys.executable, "-c", script], cwd=repo, env=env,
+            proc = subprocess.run([sys.executable, "-m", "devtools.ci_plan"], cwd=repo, env=env,
                                   capture_output=True, text=True, check=False)
             parsed = {}
             if out_file.exists():
@@ -481,7 +492,10 @@ class RoutingTests(unittest.TestCase):
             ("backup_v3_not_candidate", {"pipeline/backup/data.lock.v3.json": "{}\n"}, {"rust", "web", "scripts"}),
             ("docs_and_web_readme_only", {"docs/guide.md": "hi\n", "web/README.md": "hi\n", "docs/assets/a.png": "x"},
              set()),
-            ("rules_only", {"rules/policies/skill.json": "{}\n"}, {"rust"}),
+            ("crates_only", {"crates/pobr-core/src/calc.rs": "// x\n"}, {"rust", "web"}),
+            ("rules_only", {"rules/policies/skill.json": "{}\n"}, {"rust", "web"}),
+            ("crates_and_rules_readme_only", {"crates/pobr-core/README.md": "hi\n", "rules/README.md": "hi\n"}, set()),
+            ("cli_only", {"apps/pobr-cli/src/lib.rs": "// x\n"}, {"rust"}),
             ("fixtures_readme_only", {"fixtures/synthetic-pack/README.md": "hi\n"}, set()),
             ("fixtures_data", {"fixtures/synthetic-pack/base/mods.json": "[]\n"}, {"rust", "web"}),
             ("fixtures_exec_md", {"fixtures/synthetic-pack/case.md": "input\n"}, {"rust", "web"}),
@@ -518,12 +532,12 @@ class RoutingTests(unittest.TestCase):
             proc_push, push_out = run_planner(root, "push", {"before": prev, "after": head})
             self.assertEqual(proc_push.returncode, 0, proc_push.stderr)
             self.assertEqual({k for k, v in push_out.items() if v == "true"}, {"full"})
-            # Deleting a Rust source file still selects rust.
+            # Deleting a Rust source file under crates/ still selects rust + web (strict display audit).
             prev2 = commit_files(root, git, {"crates/pobr-core/src/tmp.rs": "// x\n"}, "add rs")
             head2 = commit_files(root, git, {"crates/pobr-core/src/tmp.rs": None}, "del rs")
             proc_del, del_out = run_planner(root, "pull_request")
             self.assertEqual(proc_del.returncode, 0, proc_del.stderr)
-            self.assertEqual({k for k, v in del_out.items() if v == "true"}, {"rust"})
+            self.assertEqual({k for k, v in del_out.items() if v == "true"}, {"rust", "web"})
             proc_del_push, del_push_out = run_planner(root, "push", {"before": prev2, "after": head2})
             self.assertEqual(proc_del_push.returncode, 0, proc_del_push.stderr)
             self.assertEqual({k for k, v in del_push_out.items() if v == "true"}, {"full"})
@@ -625,10 +639,10 @@ class RoutingTests(unittest.TestCase):
             git("commit", "-qm", "code after the bump")
 
             def run(base, event="workflow_dispatch", ref_type="branch"):
-                env = {**os.environ, "GITHUB_EVENT_NAME": event, "GITHUB_REF_TYPE": ref_type}
+                env = {**os.environ, "GITHUB_EVENT_NAME": event, "GITHUB_REF_TYPE": ref_type, "PYTHONPATH": str(REPO)}
                 for name in ("GITHUB_OUTPUT", "GITHUB_STEP_SUMMARY", "GITHUB_EVENT_PATH"):
                     env.pop(name, None)
-                return subprocess.check_output([sys.executable, str(HERE / "ci-plan.py"), "--data-smoke", base],
+                return subprocess.check_output([sys.executable, "-m", "devtools.ci_plan", "--data-smoke", base],
                                                cwd=root, env=env, text=True).strip()
             self.assertEqual(run(base), "run=true")
             self.assertEqual(run(bumped), "run=false")
@@ -871,151 +885,6 @@ class ActionlintInstallerTests(unittest.TestCase):
                     tool_installer.install("actionlint", "1.2.3", "X64", root,
                         lambda url: sums if url.endswith("checksums.txt") else data)
                 self.assertEqual(binary.read_bytes(), b"existing")
-
-
-class ReadyTests(unittest.TestCase):
-    def test_cli_is_read_only_and_rejects_a_head_change_during_preflight(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            gh = root / "gh"
-            gh.write_text("""#!/usr/bin/env python3
-import json, os, pathlib, sys
-args = sys.argv[1:]
-with open(os.environ["CALLS"], "a") as out: out.write(json.dumps(args) + "\\n")
-if args[:2] == ["repo", "view"]:
-    print(json.dumps({"nameWithOwner": "fixture/repo"}))
-elif args[:2] == ["pr", "checks"]:
-    print(json.dumps([{"name": "PR gate", "bucket": "pass"}]))
-elif args[:1] == ["api"]:
-    count_file = pathlib.Path(os.environ["COUNT"])
-    count = int(count_file.read_text()) if count_file.exists() else 0
-    count_file.write_text(str(count + 1))
-    head = "c" * 40 if os.environ.get("RACE") and count else "a" * 40
-    print(json.dumps({"draft": False, "state": "open", "mergeable": True,
-                      "body": "Free-form description.", "head": {"sha": head}, "base": {"sha": "b" * 40}}))
-else:
-    raise SystemExit("Unexpected write operation")
-""")
-            gh.chmod(0o755)
-            env = {"PATH": str(root) + os.pathsep + os.environ["PATH"],
-                   "CALLS": str(root / "calls"), "COUNT": str(root / "count")}
-            command = [sys.executable, str(HERE / "pr-ready.py"), "123"]
-            result = subprocess.run(command, env=env, capture_output=True, text=True)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn("a" * 40, result.stdout)
-            (root / "count").unlink()
-            result = subprocess.run(command, env={**env, "RACE": "1"}, capture_output=True, text=True)
-            self.assertNotEqual(result.returncode, 0)
-            calls = [json.loads(line) for line in (root / "calls").read_text().splitlines()]
-            self.assertTrue(all(args[0] in {"repo", "pr", "api"} and args[:2] != ["pr", "merge"] for args in calls))
-
-    def test_preflight_rejects_unknown_or_bad_required_checks(self):
-        pr = {"draft": False, "head": {"sha": "a" * 40}, "base": {"sha": "b" * 40}}
-        pr.update(state="open", mergeable=True)
-        checks = [{"name": name, "bucket": "pass"} for name in ready.REQUIRED]
-        ready.assess(pr, checks)
-        for bucket in ("skip", "pending", "cancel", "fail"):
-            with self.subTest(bucket=bucket), self.assertRaises(ValueError):
-                ready.assess(pr, [{"name": name, "bucket": bucket} for name in ready.REQUIRED])
-        with self.assertRaises(ValueError):
-            ready.assess(pr, [])
-        pr["mergeable"] = None
-        with self.assertRaises(ValueError):
-            ready.assess(pr, checks)
-
-    def test_require_full_checks_full_gate_without_changing_default(self):
-        pr = {"draft": False, "state": "open", "mergeable": True,
-              "head": {"sha": "a" * 40}, "base": {"sha": "b" * 40}}
-        pr_only = [{"name": "PR gate", "bucket": "pass"}]
-        ready.assess(pr, pr_only)
-        with self.assertRaisesRegex(ValueError, "Full gate"):
-            ready.assess(pr, pr_only, require_full=True)
-        for bucket in ("skip", "pending", "cancel", "fail"):
-            with self.subTest(bucket=bucket), self.assertRaises(ValueError):
-                ready.assess(pr, [*pr_only, {"name": "Full gate", "bucket": bucket}], require_full=True)
-        ready.assess(pr, [*pr_only, {"name": "Full gate", "bucket": "pass"}], require_full=True)
-        self.assertEqual(ready.parse_args(["123"]), ("123", False))
-        self.assertEqual(ready.parse_args(["123", "--require-full"]), ("123", True))
-        self.assertEqual(ready.parse_args(["--require-full", "123"]), ("123", True))
-        with self.assertRaises(SystemExit):
-            ready.parse_args(["123", "--unknown"])
-
-    def test_require_full_verifies_workflow_dispatch_full_gate_on_head_commit(self):
-        pr = {"draft": False, "state": "open", "mergeable": True,
-              "head": {"sha": "a" * 40}, "base": {"sha": "b" * 40}}
-        pr_only = [{"name": "PR gate", "bucket": "pass"}]
-        # Missing Full gate on head commit is rejected.
-        with self.assertRaisesRegex(ValueError, "Full gate"):
-            ready.assess(pr, pr_only, require_full=True, commit_checks=[
-                {"id": 1, "name": "PR gate", "status": "completed", "conclusion": "success"},
-            ])
-        # Retry success (higher id) after an earlier failure passes.
-        ready.assess(pr, pr_only, require_full=True, commit_checks=[
-            {"id": 10, "name": "Full gate", "status": "completed", "conclusion": "failure"},
-            {"id": 20, "name": "Full gate", "status": "completed", "conclusion": "success"},
-        ])
-        # Newer failure after an earlier success fails.
-        with self.assertRaisesRegex(ValueError, "Full gate"):
-            ready.assess(pr, pr_only, require_full=True, commit_checks=[
-                {"id": 10, "name": "Full gate", "status": "completed", "conclusion": "success"},
-                {"id": 20, "name": "Full gate", "status": "completed", "conclusion": "failure"},
-            ])
-        # Pending check-run on head commit fails even if an earlier Full gate passed.
-        with self.assertRaisesRegex(ValueError, "pending"):
-            ready.assess(pr, pr_only, require_full=True, commit_checks=[
-                {"id": 10, "name": "Full gate", "status": "completed", "conclusion": "success"},
-                {"id": 25, "name": "Rust tests (build)", "status": "in_progress", "conclusion": None},
-            ])
-        # Paginated slurp payload flattens all pages.
-        flattened = ready.flatten_check_runs([
-            {"check_runs": [{"id": 1, "name": "PR gate", "status": "completed", "conclusion": "success"}]},
-            {"check_runs": [{"id": 2, "name": "Full gate", "status": "completed", "conclusion": "success"}]},
-        ])
-        self.assertEqual([run["name"] for run in flattened], ["PR gate", "Full gate"])
-
-    def test_cli_require_full_reads_paginated_head_commit_check_runs(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            gh = root / "gh"
-            gh.write_text("""#!/usr/bin/env python3
-import json, os, sys
-args = sys.argv[1:]
-with open(os.environ["CALLS"], "a") as out: out.write(json.dumps(args) + "\\n")
-if args[:2] == ["repo", "view"]:
-    print(json.dumps({"nameWithOwner": "fixture/repo"}))
-elif args[:2] == ["pr", "checks"]:
-    # gh pr checks omits workflow_dispatch Full gate; only PR gate appears here.
-    print(json.dumps([{"name": "PR gate", "bucket": "pass"}]))
-elif args[:1] == ["api"] and any("check-runs" in arg for arg in args):
-    if os.environ.get("MISSING_FULL"):
-        print(json.dumps([{"check_runs": [{"id": 1, "name": "PR gate", "status": "completed", "conclusion": "success"}]}]))
-    else:
-        print(json.dumps([
-            {"check_runs": [{"id": 1, "name": "PR gate", "status": "completed", "conclusion": "success"}]},
-            {"check_runs": [{"id": 2, "name": "Full gate", "status": "completed", "conclusion": "success"}]},
-        ]))
-elif args[:1] == ["api"]:
-    print(json.dumps({"draft": False, "state": "open", "mergeable": True,
-                      "head": {"sha": "a" * 40}, "base": {"sha": "b" * 40}}))
-else:
-    raise SystemExit("Unexpected write operation")
-""")
-            gh.chmod(0o755)
-            env = {"PATH": str(root) + os.pathsep + os.environ["PATH"], "CALLS": str(root / "calls")}
-            command = [sys.executable, str(HERE / "pr-ready.py"), "123", "--require-full"]
-            ok = subprocess.run(command, env=env, capture_output=True, text=True)
-            self.assertEqual(ok.returncode, 0, ok.stderr)
-            self.assertIn("a" * 40, ok.stdout)
-            fail = subprocess.run(command, env={**env, "MISSING_FULL": "1"}, capture_output=True, text=True)
-            self.assertNotEqual(fail.returncode, 0)
-            self.assertIn("Full gate", fail.stderr)
-            calls = [json.loads(line) for line in (root / "calls").read_text().splitlines()]
-            self.assertTrue(any(
-                args[:3] == ["api", "--paginate", "--slurp"]
-                and args[3] == f"repos/fixture/repo/commits/{'a' * 40}/check-runs?per_page=100"
-                for args in calls
-            ))
-            self.assertTrue(all(args[0] in {"repo", "pr", "api"} and args[:2] != ["pr", "merge"] for args in calls))
 
 
 if __name__ == "__main__":

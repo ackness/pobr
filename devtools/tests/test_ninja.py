@@ -1,4 +1,4 @@
-"""Offline regression coverage; run with python3 -m unittest discover -s web/scripts -p '*_test.py'."""
+"""Offline regression coverage; run with python3 -m unittest discover -s devtools/tests -t . -p 'test_*.py'."""
 import base64
 import json
 import os
@@ -111,15 +111,18 @@ class CliTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.work = Path(temp.name)
         self.repo = Path(__file__).resolve().parents[2]
-        self.env = {**os.environ, "PATH": f"{self.work}{os.pathsep}{os.environ['PATH']}"}
+        self.env = {
+            **os.environ,
+            "PATH": f"{self.work}{os.pathsep}{os.environ['PATH']}",
+            "PYTHONPATH": str(self.repo),
+        }
         self.curl = self.work / "curl"
         self.curl.write_text("#!/bin/sh\nexit 97\n")
         self.curl.chmod(0o755)
 
-    def run_cli(self, *args, script=None):
-        command = ["-m", "devtools", "ninja"] if script is None else ["-I", str(self.repo / script)]
-        return subprocess.run([sys.executable, *command, *map(str, args)],
-                              cwd=self.repo if script is None else self.work,
+    def run_cli(self, *args, cwd=None):
+        return subprocess.run([sys.executable, "-m", "devtools", "ninja", *map(str, args)],
+                              cwd=cwd or self.work,
                               env=self.env, capture_output=True, text=True, timeout=15)
 
     def test_ingest_preserves_demo_schema_and_rejects_poe1(self):
@@ -127,7 +130,7 @@ class CliTests(unittest.TestCase):
         output = self.work / "demo output"
         source.write_text(json.dumps({"account": "public-1234", "name": "Example",
                                       "league": "Runes of Aldur", "pob": CODE}))
-        result = self.run_cli("ingest", source, "--output", output)
+        result = self.run_cli("ingest", source, "--output", output, cwd=self.repo)
         self.assertEqual(result.returncode, 0, result.stderr)
         fixture = output / "warrior-titan-resonating-shield"
         self.assertEqual({p.name for p in fixture.iterdir()},
@@ -136,8 +139,7 @@ class CliTests(unittest.TestCase):
         self.assertEqual(json.loads((fixture / "meta.json").read_text())["source"]["game_version"], "0.5.0")
         poe1 = base64.urlsafe_b64encode(zlib.compress(XML.replace(b"PathOfBuilding2", b"PathOfBuilding"))).decode()
         source.write_text(json.dumps({"pob": poe1}))
-        result = self.run_cli(source.name, "--output", "rejected",
-                              script="examples/demo-bd-test/tools/ingest_ninja.py")
+        result = self.run_cli("ingest", source.name, "--output", "rejected")
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("PathOfBuilding2", result.stderr)
         self.assertFalse((self.work / "rejected").exists())
@@ -154,8 +156,7 @@ class CliTests(unittest.TestCase):
                              "'https://poe.ninja/poe2/api/builds/pinned/character?account=public-1234&name=Example&overview=forbidden-rites')\n"
                              "  printf '%s' '" + json.dumps(DATA) + "';;\n"
                              "*) exit 97;;\nesac\n")
-        result = self.run_cli(folder.name, "--replay", "--timeout", 5,
-                              script="devs/scripts/fetch-reference-builds.py")
+        result = self.run_cli("ascendancy", folder.name, "--replay", "--timeout", 5)
         self.assertEqual(result.returncode, 0, result.stderr)
         result = json.loads(selection.read_text())
         self.assertEqual(result["snapshot"], MANIFEST["snapshot"])
@@ -183,9 +184,8 @@ class CliTests(unittest.TestCase):
             cases.append(f"'{url}') printf '%s' '{json.dumps(response)}';;")
         self.curl.write_text('#!/bin/sh\nfor arg do url=$arg; done\ncase "$url" in\n'
                              + "\n".join(cases) + "\n*) exit 97;;\nesac\n")
-        result = self.run_cli("--selection-file", selection.name, "--manifest", "manifest.json",
-                              "--output", "fixtures", "--cache", "cache",
-                              script="web/scripts/fetch-ninja-benchmarks.py")
+        result = self.run_cli("benchmarks", "--selection-file", selection.name, "--manifest", "manifest.json",
+                              "--output", "fixtures", "--cache", "cache")
         self.assertEqual(result.returncode, 0, result.stderr)
         manifest = json.loads((self.work / "manifest.json").read_text())
         self.assertEqual(manifest["candidates"], candidates)
@@ -194,8 +194,8 @@ class CliTests(unittest.TestCase):
         for fixture in manifest["fixtures"]:
             self.assertTrue((self.work / "fixtures" / fixture["fixture"] / "meta.json").is_file())
 
-    def test_benchmark_wrapper_validates_forwarded_argv(self):
-        result = self.run_cli("--timeout", 0, script="web/scripts/fetch-ninja-benchmarks.py")
+    def test_benchmark_validates_timeout_bounds(self):
+        result = self.run_cli("benchmarks", "--timeout", 0)
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn("--timeout must be between 1 and 120 seconds", result.stderr)
 

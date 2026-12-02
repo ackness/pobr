@@ -13,7 +13,6 @@ import argparse
 from datetime import UTC, datetime
 import fnmatch
 import hashlib
-import importlib.util
 import json
 import os
 from pathlib import Path
@@ -26,11 +25,7 @@ import sys
 import time
 from typing import NamedTuple
 
-
-ROOT = Path(__file__).resolve().parents[2]
-spec = importlib.util.spec_from_file_location("ci_plan", ROOT / "devs/scripts/ci-plan.py")
-planner = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(planner)
+from . import ROOT, ci_plan as planner
 
 TIERS = ("smoke", "affected", "default", "release")
 WORKERS = min(8, max(4, (os.cpu_count() or 4) // 4))  # Scale modestly with cores; each worker runs Chromium + WASM.

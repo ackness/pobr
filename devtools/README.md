@@ -35,12 +35,23 @@ oracle 任务的 `setup:oracle` 准备在参数解析之后执行。
 | `devtools ninja benchmarks` | 从 poe.ninja 当前公开索引采集每基础职业一个 WASM 基准 fixture（`base-class-first-v1` 选择，8 个职业，--selection-file 可 replay 钉定的快照与候选） |
 | `devtools ninja ascendancy` | 从 poe.ninja 当前公开索引按升华采集参考构筑（`--pick first|last`，排除 examples 已收语料，`--replay` 重放 selection.json） |
 | `devtools ninja ingest` | 把 poe.ninja character API 原始 JSON 转成本仓库的标准 fixture（code.txt / decoded.xml / meta.json / stats.json / notes.md） |
+| `devtools ci-plan` | PR / push / workflow_dispatch 的变更区域选路单一事实来源（`.github/workflows/pr.yml` 与 `check:pr` 共用） |
+| `devtools check-pr` | 推送前本地离线区域检查（`mise run check:pr`） |
+| `devtools e2e` | 本地分级 Playwright 运行器与发布级四套件回执（`mise run e2e` / `release:e2e-check`） |
+| `devtools web-preview` | 本地 Web 预览与 Cloudflare Quick Tunnel 分享（`mise run web:preview`） |
+| `devtools data:accept` / `data:migrate` | 换数据后的离线迁移收集与组合验收（`mise run data:migrate` / `data:accept`） |
+| `devtools patch:status` / `patch:sync` | 跨仓补丁状态只读报告与 v3 候选锁同步/预览（`mise run patch:status` / `patch:sync`） |
+| `devtools check-docs` | 跟踪文档链接、锚点与过时引用检查（由 `mise run check:workflows` 调用） |
+| `devtools translation-coverage` | 游戏文本各语言缺译统计（`mise run i18n:coverage` 与 CI web job） |
+| `devtools config-coverage` / `config-relevance` | 配置控件覆盖统计与游戏相关性过滤表生成 |
+| `devtools output-coverage` | `display_catalog.pob_key` 对照 oracle 完整输出的覆盖统计 |
+| `devtools cache-report` | `.cache/`、`target/` 等本地缓存体积只读汇总（`mise run cache`） |
 
-旧的脚本入口（`devs/scripts/fetch-reference-builds.py`、`web/scripts/fetch-ninja-benchmarks.py`、
-`examples/demo-bd-test/tools/ingest_ninja.py`、`devs/scripts/lookup.py`、`triage.py`、`gaps.py`、
-`compare-build.py`、`skill-sweep.py`、`pipeline/diagnostics/diff_data.py`）是薄转发器，保留原参数与默认路径；
-`examples/demo-bd-test/tools/make_fixture.py` 复用本包的 PoB 码解码与元数据提取，其 CLI 不变。
-`devs/scripts/driver.sh` 的对应子命令同样原样转发到本包；`diagnose`/`accuracy`/`snapshot` 的
+`mise.toml` 与 GitHub Actions 中的 Python 开发任务直接调用 `python3 -m devtools ...`；
+旧的 `devs/scripts/` 重复入口与独立 poe.ninja 包装脚本已收拢移除。
+`examples/demo-bd-test/tools/make_fixture.py` 复用本包的 PoB 码解码与元数据提取，其 CLI 不变；
+`pipeline/diagnostics/diff_data.py` 保留为薄兼容入口；
+`devs/scripts/driver.sh` 保留 Cargo/shell 包装子命令与兼容转发；`diagnose`/`accuracy`/`snapshot` 的
 实现仍是 `pobr-build` parity 测试，本包只转发参数与环境变量并透传退出码。
 
 ## 布局与工作树绑定
@@ -49,10 +60,14 @@ oracle 任务的 `setup:oracle` 准备在参数解析之后执行。
 - `ninja_api.py`：poe.ninja PoE2 公开索引 wire format（protobuf 字段读取、索引行、类字典）与通用采集原语。
 - `benchmarks.py` / `ascendancy.py`：`benchmarks`（性能基准语料）与 `ascendancy`（按升华取样的参考构筑）两种采集流程。
 - `ingest.py`：原始 character JSON → 原 demo-bd-test 语料 schema 的本地转换。用 `--output .cache/demo-ingest` 将新输出写入临时目录。
+- `ci_plan.py` / `check_pr.py` / `e2e.py` / `web_preview.py`：CI 选路、推送前检查、分级 E2E 与本地预览。
+- `accept_data.py` / `config_relevance.py` / `data_migrate.py` / `patch_status.py` / `patch_sync.py`：补丁状态、候选同步、迁移收集与验收。
+- `check_docs.py` / `translation_coverage.py` / `config_coverage.py` / `output_coverage.py` / `cache_report.py`：文档、翻译、配置、输出覆盖率与缓存统计。
 - `lookup.py` / `compare_build.py` / `triage.py` / `gaps.py` / `skill_sweep.py` / `diff_data.py`：
-  从 `devs/scripts/` 与 `pipeline/diagnostics/` 移入的诊断与数据差异实现；包内相互直接 import。
+  诊断与数据差异实现；包内相互直接 import。
 - `diagnostics.py`：数据/诊断命令适配层（参数校验、调用者相对路径解析、parity 转发、退出码）。
 - `worktree.py`：目标工作树绑定。仓库内运行始终绑定包所在的工作树；普通（非 editable）
   安装的 CLI 从调用者目录向上寻找带 `mise.toml` 与 `pipeline/data.lock.json` 的 checkout，
   因此可以在任一 PoBR 工作树的子目录里使用同一安装。
 - `cli.py` / `__main__.py`：唯一 CLI 组装处。
+- `tests/`：`devtools` 的离线单元测试套件（由 `mise run check:workflows` 运行）。

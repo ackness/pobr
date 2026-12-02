@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-import accept_data
+from devtools import accept_data
 
 
 class AcceptanceTests(unittest.TestCase):

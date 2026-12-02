@@ -49,19 +49,19 @@ run = "python3 -m pipeline.imports.data_bump"
 
 [tasks."data:accept"]
 description = "Accept a new patch: version smoke, L2 corpus computes, strict display audit and data-bump browser smoke (`--skip <step>` for partial runs)"
-run = "python3 devs/scripts/accept_data.py"
+run = "python3 -m devtools data:accept"
 
 [tasks."data:migrate"]
 description = "Collect fresh data migration measurements and review-only drafts; never apply or accept baselines"
-run = "python3 -I devs/scripts/data_migrate.py"
+run = "python3 -B -m devtools data:migrate"
 
 [tasks."patch:status"]
 description = "Read-only cross-repository patch handoff evidence (`[patch] [--offline] [--json]`); never adopts or publishes"
-run = "python3 -B devs/scripts/patch_status.py"
+run = "python3 -B -m devtools patch:status"
 
 [tasks."patch:sync"]
 description = "Preview a patch under .cache/ (`--patch <ver>` discovers owner Releases, `--lock <file>` replays exact pins)"
-run = "bash devs/scripts/driver.sh patch:sync"
+run = "python3 -B -m devtools patch:sync"
 
 [tasks."data:bundle"]
 description = "Seal version data and shared rules into a new portable bundle (--out required)"
@@ -101,7 +101,7 @@ run = "bash devs/scripts/driver.sh lint"
 
 [tasks."check:pr"]
 description = "Offline checks for the current PR range and local changes, plus affected-crate Clippy/tests (`--quick`: fmt, cargo check, i18n, types, changed unit tests)"
-run = "python3 devs/scripts/check-pr.py"
+run = "python3 -m devtools check-pr"
 
 [tasks."hooks:install"]
 description = "Install the pre-push check:pr hook (core.hooksPath is shared by this clone's worktrees)"
@@ -141,7 +141,7 @@ run = "python3 -m devtools diag gap"
 
 [tasks."config:coverage"]
 description = "Config readers across benchmark + tuned builds, registered handlers and remaining gaps: `mise run config:coverage [--json FILE]`"
-run = "python3 devs/scripts/config-coverage.py"
+run = "python3 -m devtools config-coverage"
 
 [tasks."skills:sweep"]
 description = "Every primary player active skill in a synthetic build against the pinned PoB2: `mise run skills:sweep [--jobs 4] [--refresh]`"
@@ -193,7 +193,7 @@ run = "bash devs/scripts/driver.sh warm"
 
 [tasks.cache]
 description = "Read-only report of cache sizes and file counts"
-run = "bash devs/scripts/driver.sh cache"
+run = "python3 -m devtools cache-report"
 
 [tasks.ci]
 description = "Request full cloud CI for a pushed ref: `mise run ci <ref>` (no Playwright; browser tests run locally with `mise run e2e`)"
@@ -236,12 +236,8 @@ description = "Search the vendored PoB2 Lua for a pattern"
 run = "bash devs/scripts/driver.sh lua"
 
 [tasks."check:workflows"]
-description = "Check CI syntax, routing, merge preflight, release policy and automation scripts without compiling Rust"
+description = "Check CI syntax, routing, release policy and automation scripts without compiling Rust"
 run = "bash devs/scripts/check-workflows.sh"
-
-[tasks.pr-ready]
-description = "Optional read-only PR preflight: current head/base, checks and mergeability"
-run = "python3 devs/scripts/pr-ready.py"
 
 [tasks.web]
 description = "Run a web package command under the project environment: mise run web <command> [args]"
@@ -249,7 +245,7 @@ run = "pnpm --dir web"
 
 [tasks."web:preview"]
 description = "Build and serve the current checkout on loopback; pass --tunnel for a public static Cloudflare preview"
-run = "python3 devs/scripts/web_preview.py"
+run = "python3 -m devtools web-preview"
 
 [tasks."setup:e2e"]
 description = "Install the locked Playwright browser and required OS libraries (explicit opt-in)"
@@ -261,7 +257,7 @@ run = "node web/scripts/check-locales.mjs"
 
 [tasks."i18n:coverage"]
 description = "Report game-text translation coverage of the prepared data per language (report only; needs data:prepare)"
-run = "python3 devs/scripts/translation-coverage.py"
+run = "python3 -m devtools translation-coverage"
 
 [tasks."web:e2e"]
 description = "Raw Playwright after installing the browser (setup:e2e); requires current dist/WASM/data. Prefer `mise run e2e`"
@@ -270,11 +266,11 @@ run = "pnpm --dir web exec playwright test"
 
 [tasks.e2e]
 description = "Browser tests in tiers after refreshing stale WASM/data/dist: `mise run e2e [smoke|affected|default|release] [--workers N] [<playwright args>]` (default affected)"
-run = "python3 devs/scripts/e2e.py"
+run = "python3 -m devtools e2e"
 
 [tasks."release:e2e-check"]
 description = "Read-only: pass when a passing `mise run e2e release` receipt exists for <rev>'s tree (default HEAD)"
-run = "python3 devs/scripts/e2e.py release-check"
+run = "python3 -m devtools e2e release-check"
 
 [tasks."setup:oracle"]
 description = "Prepare the pinned LuaJIT and PoB2 test reference automatically for oracle tasks"

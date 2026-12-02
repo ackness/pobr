@@ -116,7 +116,8 @@ mise run release:e2e-check HEAD   # must print PASS
 
 ```bash
 gh pr ready <PR#>
-mise run pr-ready <PR#> --require-full
+gh pr checks <PR#>                              # verify PR gate on <head-sha>
+mise run ci-status --branch release/v0.x.y      # verify workflow_dispatch Full gate matches <head-sha>
 gh pr merge <PR#> --merge --match-head-commit <head-sha> --delete-branch
 git fetch origin
 git log -1 --format='%H %s' origin/master      # must be the release PR merge commit
@@ -169,7 +170,7 @@ git push origin v0.x.y
 7. **macOS Playwright keyboard shortcuts:** Browser-native paste/select must use
    `ControlOrMeta+...`, never hardcoded `Control+...`.
 8. **Missing Full CI gate on release PR:** `Cargo.toml`/`Cargo.lock` edits
-   require `mise run ci release/v0.x.y` and `mise run pr-ready <PR#> --require-full`.
+   require a green `mise run ci release/v0.x.y` (`Full gate`) on the current head before merge.
 9. **Transient GitHub API HTTP 502 during `gh run watch`:** Simply re-run
    `gh run watch <run-id> --exit-status`; do not treat a 502 watch drop as CI failure.
 10. **`builds:fetch` fails upstream (`missing or ambiguous latest-season snapshot` / 429):**

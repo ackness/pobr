@@ -1,13 +1,13 @@
 """Report build storage without compiling, deleting files or following symlinks."""
 
+import argparse
 from collections import defaultdict
 import json
 import os
 from pathlib import Path
 import subprocess
 
-
-ROOT = Path(__file__).resolve().parents[2]
+from . import ROOT
 
 
 def usage(root, split=False):
@@ -49,7 +49,8 @@ def label(path):
         return str(path)
 
 
-def main():
+def main(argv=None):
+    argparse.ArgumentParser(description=__doc__).parse_args(argv)
     metadata = json.loads(subprocess.check_output(
         ["cargo", "metadata", "--no-deps", "--format-version", "1", "--locked", "--offline"],
         cwd=ROOT, text=True, encoding="utf-8",

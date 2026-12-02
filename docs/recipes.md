@@ -78,7 +78,7 @@ parity/reference 基线由远端完整 CI 验证，调查性逐行记录和 accu
 4. 如有未解决的数值疑问，用少量构筑交叉核对 PoB2，并复用已有 CLI：
    `target/debug/pobr calculate-build --file <code.txt> --json` 对照
    `.cache/pob2-oracle/<code hash>-<inputs hash>.json` 的 `calcsOutput.<PoB key>`。
-   完整 `output-coverage.py` 留给批次验证。
+   完整 `python3 -m devtools output-coverage` 留给批次验证。
 
 <a id="implement-a-missing-mechanic"></a>
 
@@ -113,7 +113,7 @@ mise run gate --only core,parity # 修复后只重跑失败项
 
 新 worktree 的 `target/` 和 `.cache/` 为空。第一次测试会重新编译依赖；分析工具
 （`gap`、`gaps`、`triage`、`compare`、`config:coverage`、`skills:sweep`、
-`output-coverage.py`）默认会准备自己的 CLI，并重算逐行使用记录和 PoB2 结果。
+`devtools output-coverage`）默认会准备自己的 CLI，并重算逐行使用记录和 PoB2 结果。
 如果确需这些工具或本地编译，再按需复用已有缓存；仅审阅或文档工作不必预热：
 
 ```bash

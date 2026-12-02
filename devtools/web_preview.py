@@ -11,7 +11,7 @@ import tarfile
 import tempfile
 from pathlib import Path
 
-from e2e import Inputs, ROOT, Stop
+from .e2e import Inputs, ROOT, Stop
 
 
 def stage_tunnel_inputs(stage):
@@ -42,12 +42,12 @@ def terminate(signum, _frame):
     raise SystemExit(128 + signum)
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=4173, help="loopback port (default: 4173)")
     parser.add_argument("--tunnel", action="store_true", help="share the Web build with a public Cloudflare Quick Tunnel")
     parser.add_argument("--allow-wegame", action="store_true", help="allow WeGame share imports through the tunnel")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.allow_wegame and not args.tunnel:
         parser.error("--allow-wegame requires --tunnel")
     if not 1 <= args.port <= 65535:

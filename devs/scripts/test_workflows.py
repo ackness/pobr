@@ -31,7 +31,7 @@ class WorkflowTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         for name in ["pipeline/runtime", "pipeline/imports"]:
             (self.root / name).mkdir(parents=True)
-        scripts = ["devs/scripts/regen-check.sh", "devs/scripts/cache-report.py",
+        scripts = ["devs/scripts/regen-check.sh",
                    "devs/scripts/driver.sh", "devs/scripts/pob2-luajit.sh",
                    ".agents/skills/run-pobr/driver.sh"]
         if (REPO / ".claude/skills/run-pobr/driver.sh").is_file():
@@ -41,7 +41,7 @@ class WorkflowTests(unittest.TestCase):
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(REPO / rel, dest)
         shutil.copytree(REPO / "devtools", self.root / "devtools",
-                        ignore=shutil.ignore_patterns("__pycache__"))
+                        ignore=shutil.ignore_patterns("__pycache__", "tests"))
         self.write("mise.toml", "")
         self.write("pipeline/data.lock.json", "{}")
         self.write("Cargo.toml", "")
@@ -295,9 +295,7 @@ sys.exit(int(os.environ.get("GH_EXIT", "0")))
                           for line in (REPO / ".github/workflows/ci.yml").read_text(encoding="utf-8").splitlines()
                           if line.strip().startswith("run: cargo clippy "))
         features = ci_command[ci_command.index("--features") + 1]
-        spec = importlib.util.spec_from_file_location("check_pr", REPO / "devs/scripts/check-pr.py")
-        check = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(check)
+        from devtools import check_pr as check
         self.assertEqual(
             ",".join(f"{name}/{feature}" for name, feats in check.CLIPPY_FEATURES.items() for feature in feats),
             features,
@@ -2540,10 +2538,8 @@ class SkillSweepTests(unittest.TestCase):
 
 class ConfigCoverageTests(unittest.TestCase):
     def setUp(self):
-        spec = importlib.util.spec_from_file_location(
-            "config_coverage", REPO / "devs/scripts/config-coverage.py")
-        self.coverage = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(self.coverage)
+        from devtools import config_coverage
+        self.coverage = config_coverage
 
     def test_all_effects_list_variants_conditions_and_handlers(self):
         def option(var, names=(), **extra):
@@ -2631,7 +2627,7 @@ class ConfigCoverageTests(unittest.TestCase):
         directory = REPO / "data" / (REPO / "data/CURRENT").read_text().strip()
         actual = json.loads((REPO / "web/src/lib/configGameRelevance.json").read_text())
         self.assertEqual(actual, self.coverage.config_relevance.web_manifest(directory),
-                         "regenerate with python3 devs/scripts/config_relevance.py")
+                         "regenerate with python3 -m devtools config-relevance")
 
     def test_owned_config_options_may_not_share_a_var(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -2700,10 +2696,8 @@ class ConfigCoverageTests(unittest.TestCase):
 
 class OutputCoverageTests(unittest.TestCase):
     def setUp(self):
-        spec = importlib.util.spec_from_file_location(
-            "output_coverage", REPO / "devs/scripts/output-coverage.py")
-        self.coverage = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(self.coverage)
+        from devtools import output_coverage
+        self.coverage = output_coverage
 
     def test_catalog_aliases_and_sidebar_exclusions(self):
         catalog = self.coverage.catalog_stats('''

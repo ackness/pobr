@@ -1,6 +1,5 @@
 """The translation coverage report counts against the English data and never fails on gaps."""
 
-import importlib.util
 import json
 from pathlib import Path
 import subprocess
@@ -8,10 +7,7 @@ import sys
 import tempfile
 import unittest
 
-HERE = Path(__file__).resolve().parent
-_spec = importlib.util.spec_from_file_location("translation_coverage", HERE / "translation-coverage.py")
-coverage = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(coverage)
+from devtools import translation_coverage as coverage
 
 
 def write(path, value):
@@ -109,9 +105,10 @@ class CoverageTests(unittest.TestCase):
         self.assertIn("| stat_lines.json | stat description templates (exact text) | 2 | absent | 0.0% | 2 | — |", text)
 
     def test_cli_reports_gaps_and_unreadable_data_without_failing(self):
-        script = HERE / "translation-coverage.py"
-        run = lambda *args: subprocess.run([sys.executable, str(script), "--data", str(self.root), *args],
-                                           capture_output=True, text=True)
+        run = lambda *args: subprocess.run(
+            [sys.executable, "-m", "devtools", "translation-coverage", "--data", str(self.root), *args],
+            cwd=coverage.REPO, capture_output=True, text=True,
+        )
         out = Path(self.temp.name) / "report.json"
         result = run("--json", str(out))
         self.assertEqual(result.returncode, 0, result.stderr)
