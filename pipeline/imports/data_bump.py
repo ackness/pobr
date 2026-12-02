@@ -199,6 +199,8 @@ def bump(lock_path, pairs, cache, shared, fetcher=None, asset=None, data_root=No
     """Write the bumped lock (and CURRENT on a target change); return the identity diff."""
     lock_raw = regular(lock_path)
     lock = bundle.decode(lock_raw)
+    require(lock.get("schema") == build_data.DATA_LOCK_SCHEMA,
+            "data:bump only supports historical v2 locks; adopt reviewed v3 inputs with data:adopt")
     build_data.validate(lock)
     cache = build_data.safe_directory(cache)
     cache.mkdir(parents=True, exist_ok=True)

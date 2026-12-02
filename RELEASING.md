@@ -17,46 +17,45 @@ CI 与 release workflow 的机制见[开发工作流](docs/development-workflow.
 
 ## 1. 新游戏补丁：owner 先发布
 
-按顺序完成 owner 发布与核对，再到 PoBR 改锁：
+按顺序完成 owner 发布与自动审阅锁 PR，再到 PoBR 正式采用：
 
-1. **RePoE 发布 `game/<patch>-<n>`。** 在 [ackness/repoe](https://github.com/ackness/repoe) 按它的
-   [RELEASING.md](https://github.com/ackness/repoe/blob/master/RELEASING.md) 声明、构建并发布游戏包
-   Release（包、`receipt.json`、`SHA256SUMS`）。新快照声明的 `contract_version` 必须等于 PoBR 的
-   `CONTRACT_VERSION`；需要新契约字段时，先在 PoBR 合并契约改动并打 `contract/<n>.<m>`，RePoE 再升级依赖
-   （[数据契约版本](docs/data-architecture.md#31-数据契约版本)）。
-2. **翻译库发布 `locale/<patch>-<n>`。** 在 [ackness/poe2-zh-cn-stats](https://github.com/ackness/poe2-zh-cn-stats)
-   按它的 [RELEASING.md](https://github.com/ackness/poe2-zh-cn-stats/blob/main/RELEASING.md)，先在配置 PR 中固定
-   `expect.package` 的 `bytes`、`sha256`，审阅合并并确认同一提交的 CI 通过后，再发布语言包。
-   宝石说明译文随语言包 `display_texts.json` 的作用域发布，英文随游戏包发布
-   （[数据架构](docs/data-architecture.md#3-发布与导入契约)）。
-3. **核对语言 Release。** 翻译库 CI 按 `locale/<patch>-<n>` → `release/<patch>-<n>.json`
-   映射新 tag 的配置，下载 Release 的 zip 和 `SHA256SUMS`，与配置 pin 及重建的 zip 核对。
-   确认不可变 Release 通过核对后，再到 PoBR 改锁。
+1. **RePoE 发布 `facts/<patch>-<n>`。** 在 [ackness/repoe](https://github.com/ackness/repoe) 运行
+   `publish-facts.yml`（先 `dry_run=true` 核对，再正式运行），发布不可变 `facts/<patch>-<n>` Release
+   （`repoe-facts-<patch>.zip` 与 `SHA256SUMS`），成功后自动派发 `repoe-facts-published`。
+2. **翻译库发布 `locale/<patch>-<m>`。** [ackness/poe2-zh-cn-stats](https://github.com/ackness/poe2-zh-cn-stats)
+   的 `publish-locale.yml` 使用固定编译器与 `config/locale-base.json` 构建并发布不可变 `locale/<patch>-<m>`
+   Release（`pobr-locale-<patch>.zip`、`receipt.json`、`SHA256SUMS`），成功后自动派发 `pobr-locale-published`。
+3. **PoBR 自动生成审阅锁 PR。** `patch-sync-pr.yml` 验证两个已发布 Release 后，自动创建只改
+   `pipeline/data.lock.v3.json` 的审阅 PR；`pr.yml` 的 `candidate` 作业对审阅锁执行真实重建、严格显示审计、
+   零差异 L2 与 Chromium 冒烟。核对并合并审阅 PR 后，再执行 §2 切换生产锁。
+
+（旧版 `pobr-data-lock/v2` 仅用于历史回放与回退；`game/<patch>-<n>` 与 `data:bump` 不再用于 v3 活动锁。）
 
 ## 2. 新游戏补丁：PoBR 改锁
 
-从最新 master 开分支，先导入当前锁（这样 bump 才能列出成员差异），再一次 bump 两个 owner：
+审阅锁（`pipeline/data.lock.v3.json`）已合入 `origin/master` 后，从最新 `master` 开分支，先对审阅锁做严格回放验证，
+再通过 `data:adopt` 写入活动生产锁（`pipeline/data.lock.json`）、`data/CURRENT` 与受影响的 `configGameRelevance.json`：
 
 ```sh
 git fetch origin
-git switch -c chore/data-bump-<patch>-<n> origin/master
+git switch -c chore/data-adopt-<patch>-<n> origin/master
+mise exec -- cargo build --locked --release -p pobr-pack
+mise exec -- node web/scripts/build-wasm.mjs
+mise exec -- python3 -B -m devtools patch:sync --lock pipeline/data.lock.v3.json \
+  --fetch --strict --verify-display --verify-l2 --out .cache/adopt-<patch>-<n>
+mise run data:adopt .cache/adopt-<patch>-<n>
 mise run data:prepare
-mise run data:bump ackness/repoe game/<patch>-<n> ackness/poe2-zh-cn-stats locale/<patch>-<m>
 ```
 
-游戏包与语言包的序号各自递增，`<n>` 与 `<m>` 不必相同。
+facts 包与语言包的序号各自递增，`<n>` 与 `<m>` 不必相同。
 
-- owner 也可简写为 `repoe`、`poe2-zh-cn-stats`。目标改变时只 bump 一个 owner 会被拒绝。
-- 命令按 `SHA256SUMS` 校验下载的附件，读取 `receipt.json`，替换两个包条目，
-  重算快照 pin、运行身份与 `release_id`，写入 `pipeline/data.lock.json` 和 `data/CURRENT`，再运行 `data:prepare`。
-  导入失败时恢复原来的锁和 `CURRENT`，以非零状态退出。
-- 标准输出是一份 `pobr-data-bump/v1` JSON：`before`／`after`（目标、快照、运行身份、`release_id`、
-  各包的 tag 与 SHA-256）、`identity_changed`，以及本地已导入旧快照时的成员差异。安装后还会在 `outputs`
-  给出 L2 的逐构筑、逐 stat 差异，并在 stderr 打印带空归因栏的 Markdown 表格。保存 JSON 与表格，贴进 PR 描述。
-  成员路径带版本目录，所以新补丁的成员差异会把每个文件都列成删除加新增；这时改看 owner receipt 里各成员的分类。
-- L2 报告失败只记 `outputs.status = "unavailable"` 和原因，不回滚已安装的锁；修好环境后运行
-  `mise run snapshot:report` 补报告。`--no-prepare` 不跑 L2。报告不替代提交前的快照验证。
-- `data:bump` 不提交、不推送，也不开 PR。
+- `patch:sync --lock pipeline/data.lock.v3.json --fetch --strict --verify-display --verify-l2` 在 `.cache/` 下隔离重建完整快照、
+  精简 Web pack 与 `configGameRelevance.json`，并写入 `build-receipt.json`（含严格显示审计与 L2 报告）。
+- `mise run data:adopt <replay-dir>` 核对回放锁与跟踪的 `pipeline/data.lock.v3.json` 一致、拒绝补丁或 owner 序号降级、
+  要求 `display_audit` 通过且 L2 为零数值差异，保留独立的 `test_fixtures` pin，然后原子写入
+  `pipeline/data.lock.json`（带 `snapshot_manifest`、`runtime_identity`、`release_id` 三个输出 pin）、`data/CURRENT` 与 `web/src/lib/configGameRelevance.json`。
+  若出现非零 L2 数值变化，`data:adopt` 会拒绝自动晋升，需先按下方 L2 规则逐行归因后再迁移。
+- `data:adopt` 不提交、不推送，也不开 PR；历史 `pobr-data-lock/v2` 锁仍保留 `mise run data:bump`（对 v3 锁会明确拒绝并指向 `data:adopt`）。
 
 运行 `mise run data:migrate` 收集离线迁移报告与候选，再审阅并应用需要的变化；
 输出位置、状态与候选内容见[数据迁移报告](docs/development-workflow.md#数据迁移报告)。
@@ -66,7 +65,7 @@ mise run data:bump ackness/repoe game/<patch>-<n> ackness/poe2-zh-cn-stats local
 
 | 文件 | 何时改 | 怎么改 |
 | --- | --- | --- |
-| `web/src/lib/configGameRelevance.json` | 新游戏包且排除集合改变时 | `mise exec -- python3 -m devtools config-relevance` |
+| `web/src/lib/configGameRelevance.json` | 新游戏包且排除集合改变时 | `data:adopt` 自动同步已验候选（也可 `mise exec -- python3 -m devtools config-relevance` 复核） |
 | `examples/output-snapshot.json` | 任何构筑计算输出值改变时 | 0 数值差异时无需重录（`output_snapshot_matches` 允许 `runtime_identity` 变化自动通过）；有输出变化时审阅并填写 L2 每行归因后运行 `mise run snapshot:record` |
 | `devs/reference-sources.json` 的 `pob2.data_version` 和 PoB2 golden（如 `examples/demo-bd-test/panel-golden.json`） | PoB2 跟上当前补丁时 | 核实 pin 的游戏版本，用对应 PoB2 重抓参考；落后期间保留旧身份，不给旧 golden 重贴新版本 |
 
@@ -86,44 +85,28 @@ mise run data:accept
 
 ```sh
 git add pipeline/data.lock.json data/CURRENT <迁移的消费者文件>
-git commit -m "chore(data): pin game/<patch>-<n> and locale/<patch>-<n>"
+git commit -m "chore(data): adopt facts/<patch>-<n> and locale/<patch>-<m>"
 git push -u origin HEAD
-gh pr create --title "chore(data): bump to <patch>" --body-file <PR 描述>   # 按 PR 模板写，附上 data:bump 的输出
-mise run ci chore/data-bump-<patch>-<n>
-mise run ci-status --branch chore/data-bump-<patch>-<n>
+gh pr create --title "chore(data): adopt <patch>" --body-file <PR 描述>   # 按 PR 模板写，附上回放收据摘要
+mise run ci chore/data-adopt-<patch>-<n>
+mise run ci-status --branch chore/data-adopt-<patch>-<n>
 ```
 
 - 分支的数据锁与 master 不同，所以完整 CI 自动加跑数据 bump 冒烟 E2E
   （[data-bump-smoke.spec.ts](web/e2e/data-bump-smoke.spec.ts)）。PR gate 不运行它，合并前必须有这次完整 CI。
   核对 run 的 head SHA 与结果，dispatch 成功不等于通过。
-- 审阅身份差异：两个包的 tag 与 SHA-256 是要采用的 Release（`producer_commit` 在锁的 diff 里）；可选的
-  `test_fixtures` 保留原条目并带着它们发布时的 `target`；成员的增删改与 owner 的发布说明一致。
+- 审阅身份差异：两个输入 Release 的 tag 与 SHA-256 与审阅锁一致，`snapshot_manifest`、`runtime_identity`、
+  `release_id` 与严格回放收据一致；可选的 `test_fixtures` 保留原条目并带着它们发布时的 `target`。
 - PR gate 与完整 CI 都在当前 head 上通过后，用 merge commit 合并（用 `gh pr checks <N>` 核对 `PR gate`，用 `mise run ci-status --branch <分支>` 或 `gh run view <run-id>` 核对当前 head 上的 `Full gate`）。
   master push 会再跑一次完整 CI，不部署。要上线，按 §4 发版。
 
 ## 3. 同一补丁上只换一个 owner
 
-目标不变时 `data/CURRENT` 也不变，其余步骤同 §2：先 `data:prepare`，bump，迁移消费者，提交、开 PR、
-`mise run ci <分支>`、审阅身份差异、合并。
+目标不变时 `data/CURRENT` 也不变，流程同样走「owner 发布新序号 → 更新审阅锁 `pipeline/data.lock.v3.json` → 严格回放并 `data:adopt` → `data:prepare` / `data:accept` → PR + `mise run ci <分支>`」。
 
-**只换语言。** 翻译库按 [§1 的语言包发布与核对步骤](#1-新游戏补丁owner-先发布)发布并核对新的
-`locale/<patch>-<m>`，游戏包不需要重新发布：
+**只换语言。** 翻译库发布并核对新的 `locale/<patch>-<m>` 后，自动审阅 PR（或手动 `patch:sync --patch <patch> --facts facts/<patch>-<n> --locale locale/<patch>-<m> --formal --prepare-pr`）更新 `pipeline/data.lock.v3.json`，审阅合并后再按 §2 运行回放与 `mise run data:adopt`。只换语言或 0 数值变化的新 facts 包无需重录 L2；有计算输出变化时按 §2 归因并重录。
 
-```sh
-git switch -c chore/data-bump-locale-<patch>-<m> origin/master
-mise run data:bump ackness/poe2-zh-cn-stats locale/<patch>-<m>
-```
-
-只换语言或 0 数值变化的新游戏包无需重录 L2；有计算输出变化时按 §2 归因并重录。
-
-**只换游戏包。** RePoE 在同一补丁上发布 `game/<patch>-<n+1>`，只 bump 游戏 owner：
-
-```sh
-git switch -c chore/data-bump-game-<patch>-<n+1> origin/master
-mise run data:bump ackness/repoe game/<patch>-<n+1>
-```
-
-新游戏包按 §2 的表检查并迁移发生变化的消费者。
+**只换 facts 包。** RePoE 在同一补丁上发布 `facts/<patch>-<n+1>` 并触发新的 `locale/<patch>-<m+1>`（语言包固定绑定对应 facts 的 SHA-256），审阅锁更新并合并后按 §2 运行回放、`mise run data:adopt` 并检查消费者变化。
 
 ## 已知目标的本地回放
 

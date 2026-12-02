@@ -442,6 +442,77 @@ class PatchStatusTests(unittest.TestCase):
             with self.assertRaises(status.Unavailable):
                 status.command_text(["git", "status"])
 
+    def test_v3_facts_locale_and_active_lock_report(self):
+        patch_v3 = "0.5.5.10"
+        target_v3 = {"game": "poe2", "game_patch": patch_v3, "realm": "international"}
+        facts_bytes = b"facts archive bytes"
+        locale_bytes = b"locale archive bytes"
+        facts_tag = f"facts/{patch_v3}-1"
+        locale_tag = f"locale/{patch_v3}-1"
+        facts_asset = f"repoe-facts-{patch_v3}.zip"
+        locale_asset = f"pobr-locale-{patch_v3}.zip"
+        self.sources.patch = patch_v3
+        self.sources.asset_release("repoe", facts_tag, {facts_asset: facts_bytes})
+        locale_receipt = {
+            "schema": "pobr-locale-facts-receipt/v1",
+            "target": target_v3,
+            "producer": {"repository": status.OWNERS["locale"][0], "commit": SHAS["locale"], "dirty": False},
+            "package": pin(locale_bytes),
+            "inputs": {"facts": {"tag": facts_tag, "sha256": pin(facts_bytes)["sha256"]}},
+        }
+        self.sources.asset_release("locale", locale_tag, {
+            locale_asset: locale_bytes, "receipt.json": encoded(locale_receipt),
+        })
+        self.sources.workflow_runs[("repoe", "verify.yml")] = successful_run(
+            101, SHAS["repoe"], status.CI_RULES_V3[("repoe", "verify.yml")])
+        self.sources.workflow_runs[("locale", "verify.yml")] = successful_run(
+            102, SHAS["locale"], status.CI_RULES_V3[("locale", "verify.yml")])
+        hashes = {"base/stats.json": "e" * 64}
+        identity = status.data_bundle.sha256(status.data_bundle.encoded(["pobr-data-pack-v1", 3, patch_v3, hashes]))
+        self.sources.site_manifest = {"version": patch_v3, "files": ["base/stats.json", "manifest.json"],
+                                      "digests": {"base/stats.json": "e" * 64, "manifest.json": "f" * 64}}
+        v3_active = {
+            "schema": status.v3_lock.SCHEMA,
+            "target": target_v3,
+            "locale": "zh-CN",
+            "inputs": {
+                "facts": {
+                    "repository": status.v3_lock.OWNERS["facts"], "tag": facts_tag, "asset": facts_asset,
+                    "url": status.v3_lock.canonical_release_url(status.v3_lock.OWNERS["facts"], facts_tag, facts_asset),
+                    **pin(facts_bytes),
+                },
+                "locale": {
+                    "repository": status.v3_lock.OWNERS["locale"], "tag": locale_tag, "asset": locale_asset,
+                    "url": status.v3_lock.canonical_release_url(status.v3_lock.OWNERS["locale"], locale_tag, locale_asset),
+                    **pin(locale_bytes),
+                },
+            },
+            "compat_seed": dict(status.v3_lock.DEFAULT_COMPAT_SEED),
+            "snapshot_manifest": pin(b"{}"),
+            "runtime_identity": identity,
+            "release_id": "1" * 64,
+        }
+        # Remove local v2 adapter so contract stage exercises v3 not-applicable path.
+        (self.paths["repoe"] / "tools/pobr-data-adapter/Cargo.toml").unlink()
+        self.write("pobr", "pipeline/data.lock.json", encoded(v3_active))
+
+        report = self.report(patch_v3)
+        self.assertIsNone(report["first_incomplete"])
+        self.assertEqual(self.stage("contract", report)["state"], "not-applicable")
+        self.assertEqual(self.stage("inputs", report)["state"], "not-applicable")
+        self.assertEqual(self.stage("game", report)["tag"], facts_tag)
+        self.assertEqual(self.stage("locale", report)["tag"], locale_tag)
+        self.assertEqual(self.stage("adoption", report)["state"], "ready")
+        self.assertEqual(self.stage("ci", report)["state"], "ready")
+        self.assertIn("data:adopt", self.stage("adoption", report)["next"])
+
+        # Mismatched locale receipt facts binding must keep adoption pending.
+        locale_receipt["inputs"]["facts"]["sha256"] = "0" * 64
+        self.sources.asset_release("locale", locale_tag, {
+            locale_asset: locale_bytes, "receipt.json": encoded(locale_receipt),
+        })
+        self.assertEqual(self.stage("adoption", self.report(patch_v3))["state"], "pending")
+
 
 if __name__ == "__main__":
     unittest.main()

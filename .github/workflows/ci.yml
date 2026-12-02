@@ -239,6 +239,12 @@ jobs:
         with:
           node: 'true'
           python: 'true'
+          rust: 'true'
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: pobr-pack
+          cache-bin: 'false'
+          save-if: ${{ github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch }}
       - name: Prepare pinned external data
         uses: ./.github/actions/prepare-data
       # The owner snapshot already holds every runtime file; PoBR only packages it.
@@ -297,7 +303,13 @@ jobs:
       - uses: ./.github/actions/setup-tools
         with:
           node: 'true'
+          rust: 'true'
           scripts: 'true'
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: pobr-pack
+          cache-bin: 'false'
+          save-if: ${{ github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch }}
       # Populate node_modules even when the pnpm store cache is an exact hit.
       - name: Install automation test dependencies
         run: pnpm --dir web install --frozen-lockfile

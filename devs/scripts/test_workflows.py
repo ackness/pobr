@@ -247,12 +247,12 @@ sys.exit(int(os.environ.get("GH_EXIT", "0")))
         expected = "${{ github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch }}"
         ci_lines = [line.strip() for line in (REPO / ".github/workflows/ci.yml").read_text(encoding="utf-8").splitlines()
                     if line.strip().startswith("save-if:")]
-        self.assertEqual(len(ci_lines), 3)
+        self.assertEqual(len(ci_lines), 5)
         for line in ci_lines:
             self.assertEqual(line, f"save-if: {expected}")
         pr_lines = [line.strip() for line in (REPO / ".github/workflows/pr.yml").read_text(encoding="utf-8").splitlines()
                     if line.strip().startswith("save-if:")]
-        self.assertEqual(pr_lines, ["save-if: 'false'", "save-if: 'false'"])
+        self.assertEqual(pr_lines, ["save-if: 'false'", "save-if: 'false'", "save-if: 'false'"])
 
     def test_full_stops_at_failure_without_retrying_tests(self):
         for command in ["fmt", "clippy", "test"]:

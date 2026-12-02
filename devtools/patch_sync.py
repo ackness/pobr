@@ -553,7 +553,9 @@ def run_l2_verification(root, candidate_data_dir, patch, full_snapshot_runtime_i
     l2_report = Path(out_dir) / "l2-report.json"
     l2_log = Path(out_dir) / "l2-verify.log"
     snapshot_path = Path(root) / "examples/output-snapshot.json"
-    expected = bundle.decode(regular(snapshot_path))
+    snapshot_raw = regular(snapshot_path)
+    expected = bundle.decode(snapshot_raw)
+    baseline_pin = {"bytes": len(snapshot_raw), "sha256": sha(snapshot_raw)}
     with tempfile.TemporaryDirectory(prefix=".l2-lock-", dir=Path(out_dir)) as temp:
         lock_file = Path(temp) / "snapshot-lock.json"
         write(lock_file, encoded({"runtime_identity": full_snapshot_runtime_identity}))
@@ -582,11 +584,15 @@ def run_l2_verification(root, candidate_data_dir, patch, full_snapshot_runtime_i
         "passed": False,
         "exit_code": proc.returncode,
         "data_root": str(candidate_data_dir),
+        "baseline_snapshot": baseline_pin,
         "report_json": str(l2_report) if l2_report.is_file() else None,
         "log": str(l2_log),
         "report_valid": False,
         "l2_zero_diff": None,
     }
+    if regular(snapshot_path) != snapshot_raw:
+        summary["error"] = "Tracked examples/output-snapshot.json changed during L2 check"
+        return summary
     if not l2_report.is_file():
         summary["error"] = "L2 check did not emit l2-report.json"
         return summary
@@ -886,21 +892,8 @@ def sync_patch(
                 "compat-seed.zip": (seed_raw, seed_spec),
             },
         )
-        cmd = [
-            str(pobr_pack_bin),
-            "build",
-            "--facts", str(staged["facts.zip"]),
-            "--compat-seed", str(staged["compat-seed.zip"]),
-            "--locale", str(staged["locale.zip"]),
-            "--rules", str(rules_dir),
-            "--owned-config-options", str(owned_config_dir),
-            "--out", str(out_data),
-            "--web-pack-out", str(out_web_pack),
-            "--web-locale", web_locale,
-            "--config-relevance-out", str(out_config_rel),
-        ]
-        if strict:
-            cmd.append("--strict")
+        cmd = v3_lock.compiler_command(pobr_pack_bin, staged, rules_dir, owned_config_dir, out_data,
+                                       out_web_pack, web_locale, out_config_rel, strict)
         proc = runner(cmd, cwd=root, capture_output=True, text=True, check=False)
         (out_dir / "pack.log").write_text((proc.stdout or "") + (proc.stderr or ""), encoding="utf-8")
         require(proc.returncode == 0,

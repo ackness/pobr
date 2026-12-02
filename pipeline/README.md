@@ -126,7 +126,7 @@ Web 的宝石选择器与辅助推荐共用说明面板，按稳定 ID 和完整
 成功观察到一个补丁号也不能认证全部原料、机制或改变 CURRENT。
 
 ```sh
-mise run data:bump ackness/repoe game/0.5.5.8-1   # 把锁改到 owner 的 Release，校验 SHA256SUMS 后导入
+mise run data:adopt .cache/<replay>     # 把严格回放通过的 v3 审阅锁写入生产锁（历史 v2 锁用 data:bump）
 mise run data:version                   # 本地选中版本
 mise run data:prepare                   # 临时导入当前固定目标，不更改 CURRENT
 mise run data:check                     # 离线检查：跟踪数据归属，导入后工作树干净

@@ -121,6 +121,13 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
     // 2. Copy the 5 frozen compatibility files from `--compat-seed`.
     for rel in COMPAT_SEED_FROZEN {
         let bytes = read_regular(&legacy_data_dir.join(rel))?;
+        // The historical generator command includes a private build-machine path.
+        // Keep it in the immutable input, not in the distributed full snapshot.
+        let bytes = if rel == "overlay/trigger_configs.json" {
+            public_trigger_configs(&bytes)?
+        } else {
+            bytes
+        };
         insert_unique(&mut snapshot, rel.to_owned(), bytes)?;
     }
 
@@ -600,6 +607,16 @@ fn record_domain(
     Ok(())
 }
 
+fn public_trigger_configs(raw: &[u8]) -> Result<Vec<u8>, String> {
+    let mut doc: Value = serde_json::from_slice(raw).map_err(|e| e.to_string())?;
+    let meta = doc
+        .get_mut("_meta")
+        .and_then(Value::as_object_mut)
+        .ok_or("Missing compatibility trigger metadata")?;
+    meta.remove("regen_command");
+    serde_json::to_vec(&doc).map_err(|e| e.to_string())
+}
+
 fn insert_unique(
     map: &mut BTreeMap<String, Vec<u8>>,
     key: String,
@@ -833,6 +850,17 @@ mod tests {
     use std::fs;
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering};
+
+    #[test]
+    fn full_snapshot_omits_generator_command_but_keeps_trigger_rules_and_provenance() {
+        let source = serde_json::json!({"configs": [{"id": 4}], "_meta": {"revision": 1, "regen_command": "private"}});
+        let bytes = super::public_trigger_configs(source.to_string().as_bytes()).unwrap();
+        let doc: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            doc,
+            serde_json::json!({"configs": [{"id": 4}], "_meta": {"revision": 1}})
+        );
+    }
 
     static COUNTER: AtomicU64 = AtomicU64::new(0);
 

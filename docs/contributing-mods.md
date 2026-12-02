@@ -38,7 +38,8 @@ PoBR 把 `35% increased Fire Damage` 这样的文本解析成 `Modifier`，再�
 | `special_mods.json` | 人工维护；Rust 正则与受限值表达式 | 添加或修复整行特殊词条 |
 | `mod_parser_rules.json` | PoB2 转换的兼容数据，随 owner 包导入；Lua pattern | 只读；用于查明通用语法，见第 3 节 |
 
-**新增人工规则通常放在 `data/overlay-common/special_mods.json`。**
+**新增人工规则通常放在 `rules/common/special_mods.json` 与 `data/overlay-common/special_mods.json`（两者须保持逐字节一致）。**
+`pobr-pack` 编译活动 v3 数据包时读取 `rules/common/`，`data:prepare` 会校验跟踪的 `data/overlay-common/{local_mods,special_mods}.json` 与之逐字节一致，且修改共享规则会改变运行身份，因此同一 PR 需同步更新 `pipeline/data.lock.json` 的输出 pin（经严格回放与 `mise run data:adopt`）。
 `pobr-gamedata` 按两层合并：
 
 1. `data/overlay-common/special_mods.json` 是跨版本共享的人工规则。
@@ -102,7 +103,7 @@ aho-corasick 预筛选使用的最长字面子串，后者记录 `^` 锚定。�
 
 ## 4. 在 `special_mods.json` 添加规则
 
-除版本专用修正外，条目放在 `data/overlay-common/special_mods.json`。
+除版本专用修正外，条目放在 `rules/common/special_mods.json` 并同步到 `data/overlay-common/special_mods.json`（两者保持逐字节一致，并在同一 PR 中刷新 `pipeline/data.lock.json` 的输出 pin）。
 每项是 `parser_rules.rs` 定义的 `SpecialTemplateDef`。解析器把输入转成小写，
 按整行匹配 `pattern`，编译时自动加上 `^…$`。这里用 **Rust 正则**：
 支持 `(\d+)` 捕获和分支，不支持前后查找或反向引用。
