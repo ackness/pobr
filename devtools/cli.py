@@ -14,7 +14,7 @@ COMMANDS = {
     "dev": ("devtools.dev", "Repository development commands: Cargo wrappers, gate, warm, deps, vendor, data status"),
     "ci-plan": ("devtools.ci_plan", "Select CI checks from the changed file range"),
     "check-pr": ("devtools.check_pr", "Run offline local PR checks plus affected-crate Rust tests"),
-    "e2e": ("devtools.e2e", "Run tiered local Playwright suites and release receipts"),
+    "e2e": ("devtools.e2e", "Run tiered local Playwright suites"),
     "web-preview": ("devtools.web_preview", "Build and serve the local Web preview or Cloudflare tunnel"),
     "data:accept": ("devtools.accept_data", "Run post-bump acceptance checks (multi-version, corpus, display, smoke)"),
     "data:migrate": ("devtools.data_migrate", "Collect data migration measurements and review-only drafts"),

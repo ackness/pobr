@@ -97,9 +97,9 @@ class SparsePlannerTests(unittest.TestCase):
             git("init", "-q")
             git("add", ".")
             git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "fixture")
-            (checkout / "crates/pobr-core/src").mkdir(parents=True)
-            (checkout / "crates/pobr-core/src/calc.rs").write_text("// x\n", encoding="utf-8")
-            git("add", "crates/pobr-core/src/calc.rs")
+            (checkout / "crates/pobr-calc/src").mkdir(parents=True)
+            (checkout / "crates/pobr-calc/src/calc.rs").write_text("// x\n", encoding="utf-8")
+            git("add", "crates/pobr-calc/src/calc.rs")
             git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "core change")
             git("sparse-checkout", "set", "--no-cone", "--stdin", input="\n".join(patterns).encode())
             self.assertTrue(all((checkout / name).is_file() for name in files))
@@ -233,13 +233,13 @@ class ExternalDataShardTests(unittest.TestCase):
 class RoutingTests(unittest.TestCase):
     def test_docs_only_and_known_areas(self):
         self.assertFalse(any(plan.classify([
-            "docs/new-guide.md", "docs/assets/pobr-preview-en.jpg", "web/README.md", "crates/pobr-core/README.md",
+            "docs/new-guide.md", "docs/assets/pobr-preview-en.jpg", "web/README.md", "crates/pobr-calc/README.md",
             "apps/pobr-wasm/README.md", "examples/reference-builds/README.md",
             "tools/pob2-oracle/README.md", ".agents/skills/workflow/SKILL.md",
             "apps/pobr-wasm/tests/fixtures/pob2-planner.md",
             "web/worker-tests/fixtures/README.md",
         ]).values()))
-        self.assertTrue(plan.classify(["crates/pobr-core/src/calc.rs"])["rust"])
+        self.assertTrue(plan.classify(["crates/pobr-calc/src/calc.rs"])["rust"])
         self.assertTrue(plan.classify(["web/src/App.tsx"])["web"])
         self.assertTrue(plan.classify(["pipeline/runtime/data_snapshot.py"])["full"])
         self.assertTrue(plan.classify(["web/public/_worker.js"])["scripts"])
@@ -259,7 +259,7 @@ class RoutingTests(unittest.TestCase):
                      ".github/workflows/ci.yml", ".github/actions/prepare-data/action.yml",
                      "devtools/ci_plan.py", "devs/scripts/tool-versions.py",
                      "devs/scripts/install-tool.py",
-                     "devs/scripts/setup-environment.sh", "devs/ci/parse-coverage-baseline.json",
+                     "devs/scripts/setup-environment.sh",
                      "new-runtime.conf", "docs/hidden-executable.py", "requirements.txt", "devs/notes.txt"]:
             with self.subTest(name=name):
                 self.assertEqual(plan.classify([name, "web/src/App.tsx"]),
@@ -271,14 +271,14 @@ class RoutingTests(unittest.TestCase):
         self.assertTrue(plan.classify(["web/worker-tests/fixtures/build-code.txt"])["scripts"])
         self.assertTrue(plan.classify(["data/test/manifest.json"])["rust"])
         self.assertTrue(plan.classify(["web/e2e/fixtures/item.md"])["web"])
-        self.assertTrue(plan.classify(["crates/pobr-core/tests/fixtures/mod.md"])["rust"])
+        self.assertTrue(plan.classify(["crates/pobr-calc/tests/fixtures/mod.md"])["rust"])
         for name in ("pipeline/runtime/fixtures/input.md", "pipeline/runtime/fixtures/input.txt",
                      "devs/fixtures/input.md", "devs/fixtures/input.txt"):
             with self.subTest(name=name):
                 self.assertTrue(plan.classify([name])["full"])
 
     def test_pr_is_quick_and_master_integrates_the_same_code_range(self):
-        for files, areas in ((["crates/pobr-core/src/lib.rs"], {"rust", "web"}),
+        for files, areas in ((["crates/pobr-calc/src/lib.rs"], {"rust", "web"}),
                              (["rules/policies/skill.json"], {"rust", "web"}),
                              (["apps/pobr-cli/src/lib.rs"], {"rust"}),
                              (["apps/pobr-wasm/src/lib.rs"], {"rust", "web"}),
@@ -301,7 +301,7 @@ class RoutingTests(unittest.TestCase):
         for event in ("pull_request", "push"):
             for name in ("docs/new-guide.md", "web/worker-tests/fixtures/README.md",
                          "apps/pobr-wasm/tests/fixtures/pob2-planner.md",
-                         "crates/pobr-core/README.md", "rules/README.md"):
+                         "crates/pobr-calc/README.md", "rules/README.md"):
                 self.assertFalse(any(plan.plan_for_event([name], event).values()))
             self.assertFalse(any(plan.plan_for_event([], event).values()))
 
@@ -311,13 +311,13 @@ class RoutingTests(unittest.TestCase):
         workflow = (WORKFLOWS / "pr.yml").read_text(encoding="utf-8")
         web_job = workflow.split("\n  web:\n", 1)[1].split("\n  scripts:\n", 1)[0]
         self.assertIn("node web/scripts/display-audit.mjs --strict", web_job)
-        for path in ("crates/pobr-core/src/calc/offence.rs", "rules/mod_parser_rules.json"):
+        for path in ("crates/pobr-calc/src/calc/offence.rs", "rules/mod_parser_rules.json"):
             with self.subTest(path=path):
                 local = plan.classify([path])
                 self.assertEqual({k for k, v in local.items() if v}, {"rust"})
                 pr = plan.plan_for_event([path], "pull_request")
                 self.assertEqual({k for k, v in pr.items() if v}, {"rust", "web"})
-        for doc in ("crates/pobr-core/README.md", "rules/README.md"):
+        for doc in ("crates/pobr-calc/README.md", "rules/README.md"):
             with self.subTest(doc=doc):
                 self.assertFalse(plan.requires_display_audit([doc]))
                 self.assertFalse(any(plan.plan_for_event([doc], "pull_request").values()))
@@ -497,9 +497,9 @@ class RoutingTests(unittest.TestCase):
             ("backup_v3_not_candidate", {"pipeline/backup/data.lock.v3.json": "{}\n"}, {"rust", "web", "scripts"}),
             ("docs_and_web_readme_only", {"docs/guide.md": "hi\n", "web/README.md": "hi\n", "docs/assets/a.png": "x"},
              set()),
-            ("crates_only", {"crates/pobr-core/src/calc.rs": "// x\n"}, {"rust", "web"}),
+            ("crates_only", {"crates/pobr-calc/src/calc.rs": "// x\n"}, {"rust", "web"}),
             ("rules_only", {"rules/policies/skill.json": "{}\n"}, {"rust", "web"}),
-            ("crates_and_rules_readme_only", {"crates/pobr-core/README.md": "hi\n", "rules/README.md": "hi\n"}, set()),
+            ("crates_and_rules_readme_only", {"crates/pobr-calc/README.md": "hi\n", "rules/README.md": "hi\n"}, set()),
             ("cli_only", {"apps/pobr-cli/src/lib.rs": "// x\n"}, {"rust"}),
             ("fixtures_readme_only", {"fixtures/synthetic-pack/README.md": "hi\n"}, set()),
             ("fixtures_data", {"fixtures/synthetic-pack/base/mods.json": "[]\n"}, {"rust", "web"}),
@@ -538,8 +538,8 @@ class RoutingTests(unittest.TestCase):
             self.assertEqual(proc_push.returncode, 0, proc_push.stderr)
             self.assertEqual({k for k, v in push_out.items() if v == "true"}, {"full"})
             # Deleting a Rust source file under crates/ still selects rust + web (strict display audit).
-            prev2 = commit_files(root, git, {"crates/pobr-core/src/tmp.rs": "// x\n"}, "add rs")
-            head2 = commit_files(root, git, {"crates/pobr-core/src/tmp.rs": None}, "del rs")
+            prev2 = commit_files(root, git, {"crates/pobr-calc/src/tmp.rs": "// x\n"}, "add rs")
+            head2 = commit_files(root, git, {"crates/pobr-calc/src/tmp.rs": None}, "del rs")
             proc_del, del_out = run_planner(root, "pull_request")
             self.assertEqual(proc_del.returncode, 0, proc_del.stderr)
             self.assertEqual({k for k, v in del_out.items() if v == "true"}, {"rust", "web"})

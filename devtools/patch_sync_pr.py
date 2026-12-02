@@ -110,12 +110,10 @@ def default_runner(root=ROOT):
 
 
 def resolve_patch_sync_command(root):
-    """Prefer `mise run patch:sync` (works across devs/scripts and devtools layouts)."""
+    """Prefer `mise run patch:sync`, falling back to `python3 -B -m devtools patch:sync`."""
     if shutil.which("mise"):
         return ["mise", "run", "patch:sync", "--"]
-    if (Path(root) / "devtools/patch_sync.py").is_file():
-        return [sys.executable, "-B", "-m", "devtools", "patch:sync"]
-    return ["bash", str(Path(root) / "devs/scripts/driver.sh"), "patch:sync"]
+    return [sys.executable, "-B", "-m", "devtools", "patch:sync"]
 
 
 def list_published_owner_releases(run, kind, patch, *, env=None):

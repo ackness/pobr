@@ -64,9 +64,8 @@ before handoff; ordinary commits do not require a local product build. Tests tha
 real game data need `mise run data:prepare` first.
 
 ```bash
-mise exec -- cargo check --locked -p pobr-core --lib  # Optional targeted compiler check
+mise exec -- cargo check --locked -p pobr-calc --lib  # Optional targeted compiler check
 mise run verify build skills <filter>                # Optional tests, fmt and Clippy
-mise run regen                                       # Once when integrating a rule batch
 mise run check:workflows                             # Automation changes; no Rust build
 mise run web test <file>
 mise run check:pr                                    # Before pushing: changed areas, offline; optional pre-push hook

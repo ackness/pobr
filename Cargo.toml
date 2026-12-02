@@ -11,7 +11,6 @@ members = [
     "apps/pobr-cli",
     "apps/pobr-wasm",
     # Tools
-    "tools/precompile-mods",
     "tools/pobr-pack",
     "tools/pobr-parity",
 ]

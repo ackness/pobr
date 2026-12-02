@@ -156,7 +156,7 @@ test('a rejected ring replacement keeps the editable draft and dependent point u
   const original = await saved(page);
   const replacement = 'Rarity: MAGIC\nRuby\nImplicits: 0\n+20 to maximum Life';
   await draftText(page).fill(replacement);
-  const pending = await holdNextWorkerCall(page, 'loadPassiveTree');
+  const pending = await holdNextWorkerCall(page, 'reconcileJewelAllocation');
   const apply = editor(page).getByRole('button', { name: 'Apply changes' });
   await apply.click();
   await expect.poll(() => pending.evaluate(call => call.held)).toBe(true);

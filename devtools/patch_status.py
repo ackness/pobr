@@ -626,7 +626,7 @@ def make_report(paths, patch=None, sources=None):
                          assets_checked="required names and uploaded state only; asset bytes/digests not verified")
         except (Unavailable, OSError, ValueError, KeyError, TypeError) as error:
             app = record("unknown", str(error), tag=app_tag, commit=app_sha, ci=proof)
-    stage("release", app, "Follow PoBR RELEASING.md §4: separate version PR, local e2e release receipt, then authorized immutable tag")
+    stage("release", app, "Follow PoBR RELEASING.md §4: separate version PR, local e2e release, then authorized immutable tag")
 
     deployment = record("unknown", "No completed exact-tag release run available", tag=app_tag)
     if release_run:
@@ -686,7 +686,7 @@ def make_report(paths, patch=None, sources=None):
             "first_incomplete": first["id"] if first else None,
             "next": first["next"] if first else stages[-1]["next"],
             "scope": "Workflow metadata observations, not approval to publish or proof of source, game semantics, ZIP reproducibility or complete live acceptance.",
-            "unverified": ["ZIP payload bytes, embedded export receipts and owner publication policies (including D40)", "L2 attribution and local e2e release receipt",
+            "unverified": ["ZIP payload bytes, embedded export receipts and owner publication policies (including D40)", "L2 attribution and local e2e release",
                            "Live application version, browser behavior and release strict display audit"]}
 
 

@@ -52,7 +52,7 @@ class LocalPlannerTests(unittest.TestCase):
         self.addCleanup(argv.stop)
 
     def test_local_entry_combines_branch_index_worktree_and_new_files(self):
-        outputs = [b"base\n", b"crates/pobr-core/src/lib.rs\0removed.rs\0",
+        outputs = [b"base\n", b"crates/pobr-calc/src/lib.rs\0removed.rs\0",
                    b"web/src/staged.ts\0", b"web/src/staged.ts\0docs/note.md\0",
                    b"devs/scripts/new file.py\0"]
         calls = []
@@ -64,7 +64,7 @@ class LocalPlannerTests(unittest.TestCase):
         with patch.object(check.planner.subprocess, "run", side_effect=git):
             files = check.planner.local_changed_files(HERE)
         self.assertEqual(files, sorted([
-            "crates/pobr-core/src/lib.rs", "removed.rs", "web/src/staged.ts",
+            "crates/pobr-calc/src/lib.rs", "removed.rs", "web/src/staged.ts",
             "docs/note.md", "devs/scripts/new file.py",
         ]))
         self.assertEqual(calls[0], ["git", "merge-base", "origin/master", "HEAD"])

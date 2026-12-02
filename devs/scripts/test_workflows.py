@@ -31,11 +31,7 @@ class WorkflowTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         for name in ["pipeline/runtime", "pipeline/imports"]:
             (self.root / name).mkdir(parents=True)
-        scripts = ["devs/scripts/regen-check.sh",
-                   "devs/scripts/driver.sh", "devs/scripts/pob2-luajit.sh",
-                   ".agents/skills/run-pobr/driver.sh"]
-        if (REPO / ".claude/skills/run-pobr/driver.sh").is_file():
-            scripts.append(".claude/skills/run-pobr/driver.sh")
+        scripts = ["devs/scripts/pob2-luajit.sh"]
         for rel in scripts:
             dest = self.root / rel
             dest.parent.mkdir(parents=True, exist_ok=True)
@@ -52,9 +48,6 @@ class WorkflowTests(unittest.TestCase):
         self.write("data/test/generated/special_vendor.json", "{}")
         self.write("data/overlay-common/special_mods.json", "{}")
         self.write("examples/demo-bd-test/builds/sample/decoded.xml", "<Build/>")
-        self.write("data/test/generated/parsed_mods.json", "canonical")
-        self.write("data/test/generated/parse-coverage.json", '{"coverage_ratio": 1.0}')
-        self.write("devs/ci/parse-coverage-baseline.json", '{"coverage_ratio": 1.0}')
         self.write("bin/cargo", '''#!/usr/bin/env python3
 import json, os, pathlib, sys
 args = sys.argv[1:]
@@ -67,16 +60,6 @@ if os.environ.get("FAIL_COMMAND") == args[0]:
     sys.exit(17)
 if os.environ.get("FAIL_TEST") and args[0] == "test":
     sys.exit(19)
-if "precompile-mods" in args and "--data" in args:
-    dest = pathlib.Path(args[args.index("--data") + 1])
-    assert dest != pathlib.Path(os.environ["SOURCE_DATA"])
-    assert (dest / "generated/special_vendor.json").is_file()
-    assert (dest.parent / "overlay-common/special_mods.json").is_file()
-    assert (dest.parent.parent / "examples/demo-bd-test/builds/sample/decoded.xml").is_file()
-    (dest / "generated/parsed_mods.json").write_text("canonical", encoding="utf-8")
-    if os.environ.get("FAIL_REGEN"):
-        sys.exit(23)
-    (dest / "generated/parse-coverage.json").write_text('{"coverage_ratio": 1.0}', encoding="utf-8")
 ''')
         (self.root / "bin/cargo").chmod(0o755)
         self.write("bin/gh", '''#!/usr/bin/env python3
@@ -95,7 +78,7 @@ sys.exit(int(os.environ.get("GH_EXIT", "0")))
             "TMPDIR": str(self.root / "tmp"),
             "POBR_PATCH": "test",
         }
-        for key in ["FAIL_COMMAND", "FAIL_TEST", "FAIL_REGEN", "GH_EXIT", "POBR_DATA_ROOT", "POBR_DATA_VERSION"]:
+        for key in ["FAIL_COMMAND", "FAIL_TEST", "GH_EXIT", "POBR_DATA_ROOT", "POBR_DATA_VERSION"]:
             self.env.pop(key, None)
 
     def write(self, rel, text):
@@ -103,58 +86,18 @@ sys.exit(int(os.environ.get("GH_EXIT", "0")))
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
 
-    def run_script(self, script, *args):
+    def run_dev(self, *args, cwd=None):
+        env = self.env
+        if cwd is not None:
+            env = {**self.env, "PYTHONPATH": str(self.root)}
         return subprocess.run(
-            ["bash", str(self.root / script), *args], cwd=self.root,
-            env=self.env, capture_output=True, text=True, timeout=10,
+            [sys.executable, "-m", "devtools", "dev", *args], cwd=cwd or self.root,
+            env=env, capture_output=True, text=True, timeout=10,
         )
-
-    def assert_regen_preserves_tree(self, expected):
-        before = {p.relative_to(self.root): p.read_bytes()
-                  for p in (self.root / "data").rglob("*") if p.is_file()}
-        result = self.run_script("devs/scripts/regen-check.sh")
-        self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
-        after = {p.relative_to(self.root): p.read_bytes()
-                 for p in (self.root / "data").rglob("*") if p.is_file()}
-        self.assertEqual(before, after)
-        self.assertEqual(list((self.root / "tmp").iterdir()), [])
-
-    def test_regen_success_preserves_sources(self):
-        self.assert_regen_preserves_tree(0)
-
-    def test_regen_runs_only_the_precompile_ratchet_without_touching_prepared_data(self):
-        # Keystone rules arrive in the owner package; RePoE checks them against its tree.
-        self.write("data/test/generated/special_derived.json", '{"changed": true}')
-        self.assert_regen_preserves_tree(0)
-        calls = self.calls()
-        self.assertTrue(any("precompile-mods" in call and "--report" in call for call in calls))
-        self.assertFalse(any("pobr-data-adapter" in call or "--emit-special-derived" in call for call in calls))
-
-    def test_regen_requires_prepared_data(self):
-        shutil.rmtree(self.root / "data/test")
-        result = self.run_script("devs/scripts/regen-check.sh")
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("data:prepare", result.stderr)
-
-    def test_regen_partial_failure_preserves_prepared_data(self):
-        self.env["FAIL_REGEN"] = "1"
-        self.assert_regen_preserves_tree(23)
-
-    def test_regen_coverage_below_baseline_fails(self):
-        self.write("devs/ci/parse-coverage-baseline.json", '{"coverage_ratio": 1.1}')
-        self.assert_regen_preserves_tree(1)
-
-    def test_regen_dereferences_output_symlinks(self):
-        artifact = self.root / "data/test/generated/parsed_mods.json"
-        artifact.unlink()
-        self.write("original-output", "prepared bytes")
-        artifact.symlink_to(self.root / "original-output")
-        self.assert_regen_preserves_tree(0)
-        self.assertEqual((self.root / "original-output").read_text(), "prepared bytes")
 
     def test_smoke_stops_on_first_failure(self):
         self.env["FAIL_TEST"] = "1"
-        result = self.run_script("devs/scripts/driver.sh", "smoke")
+        result = self.run_dev("smoke")
         self.assertEqual(result.returncode, 19, result.stdout + result.stderr)
         calls = (self.root / "calls.jsonl").read_text().splitlines()
         self.assertEqual(len(calls), 1)
@@ -162,17 +105,17 @@ sys.exit(int(os.environ.get("GH_EXIT", "0")))
 
     def test_targeted_arguments_are_forwarded_without_splitting(self):
         args = ["-p", "pobr-build", "--test", "codec", "build_code::", "--", "--exact"]
-        result = self.run_script("devs/scripts/driver.sh", "test", *args)
+        result = self.run_dev("test", *args)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(json.loads((self.root / "calls.jsonl").read_text()), ["test", *args])
 
     def test_empty_target_does_not_run_workspace(self):
-        result = self.run_script("devs/scripts/driver.sh", "test")
+        result = self.run_dev("test")
         self.assertEqual(result.returncode, 2)
         self.assertFalse((self.root / "calls.jsonl").exists())
 
     def test_short_commands_select_only_requested_suite_and_preserve_filter(self):
-        result = self.run_script("devs/scripts/driver.sh", "verify", "build", "skills", "a filter with spaces")
+        result = self.run_dev("verify", "build", "skills", "a filter with spaces")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.calls(), [
             ["test", "-p", "pobr-build", "--test", "skills", "a filter with spaces"],
@@ -182,26 +125,26 @@ sys.exit(int(os.environ.get("GH_EXIT", "0")))
 
     def test_verify_does_not_lint_after_test_failure(self):
         self.env["FAIL_TEST"] = "1"
-        result = self.run_script("devs/scripts/driver.sh", "verify", "core", "lib")
+        result = self.run_dev("verify", "calc", "lib")
         self.assertEqual(result.returncode, 19, result.stdout + result.stderr)
-        self.assertEqual(self.calls(), [["test", "-p", "pobr-core", "--lib"]])
+        self.assertEqual(self.calls(), [["test", "-p", "pobr-calc", "--lib"]])
 
     def test_timings_compiles_only_the_selected_suite(self):
-        result = self.run_script("devs/scripts/driver.sh", "timings", "pobr-build", "parity")
+        result = self.run_dev("timings", "pobr-build", "parity")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.calls(), [
             ["test", "--no-run", "--timings", "-p", "pobr-build", "--test", "parity"],
         ])
 
     def test_build_defaults_to_application_only(self):
-        result = self.run_script("devs/scripts/driver.sh", "build")
+        result = self.run_dev("build")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.calls(), [["build", "-p", "pobr-cli"]])
 
     def test_skill_sweep_forwards_options_without_running_cargo_in_driver(self):
         self.write("devtools/skill_sweep.py", "import json\ndef main(args, *, prepare): print(json.dumps(args))\n")
-        result = self.run_script("devs/scripts/driver.sh", "skills:sweep", "--jobs", "4",
-                                 "--json", "report with spaces.json")
+        result = self.run_dev("skills:sweep", "--jobs", "4",
+                              "--json", "report with spaces.json")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(json.loads(result.stdout), ["--jobs", "4", "--json", "report with spaces.json"])
         self.assertFalse((self.root / "calls.jsonl").exists())
@@ -212,7 +155,7 @@ sys.exit(int(os.environ.get("GH_EXIT", "0")))
         self.write(".cache/report.json", "local report")
         self.write("outside/secret", "must not be counted")
         (self.root / "target/debug/linked").symlink_to(self.root / "outside", target_is_directory=True)
-        result = self.run_script("devs/scripts/driver.sh", "cache")
+        result = self.run_dev("cache")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("debug/incremental", result.stdout)
         self.assertRegex(result.stdout, r"\s2  target\n")
@@ -225,24 +168,24 @@ sys.exit(int(os.environ.get("GH_EXIT", "0")))
     def test_cache_report_propagates_metadata_failure(self):
         # Substitute a failing metadata tool, keeping Cargo diagnostics visible.
         self.write("bin/cargo", "#!/bin/sh\necho 'metadata failure' >&2\nexit 17\n")
-        result = self.run_script("devs/scripts/driver.sh", "cache")
+        result = self.run_dev("cache")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("metadata failure", result.stderr)
 
     def test_short_commands_require_explicit_targets(self):
-        for args in [["test", "core"], ["lint", "core"], ["timings"],
-                     ["verify", "core"], ["verify", "core", "--workspace"],
-                     ["verify", "core", "lib", "--workspace"], ["ci"],
+        for args in [["test", "calc"], ["lint", "calc"], ["timings"],
+                     ["verify", "calc"], ["verify", "calc", "--workspace"],
+                     ["verify", "calc", "lib", "--workspace"], ["ci"],
                      ["ci", "feature/x", "--unknown"], ["compare"], ["compare", "--refresh"],
                      ["lookup"], ["lookup", "--level", "20"]]:
             with self.subTest(args=args):
-                result = self.run_script("devs/scripts/driver.sh", *args)
+                result = self.run_dev(*args)
                 self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
                 self.assertFalse((self.root / "calls.jsonl").exists())
 
     def test_ci_uses_explicit_remote_ref_and_propagates_failure(self):
         self.env["GH_EXIT"] = "31"
-        result = self.run_script("devs/scripts/driver.sh", "ci", "feature/ci-workflow")
+        result = self.run_dev("ci", "feature/ci-workflow")
         self.assertEqual(result.returncode, 31, result.stdout + result.stderr)
         self.assertEqual(self.calls(), [["gh", "workflow", "run", "ci.yml", "--ref", "feature/ci-workflow"]])
         self.assertNotIn("CI requested", result.stdout)
@@ -250,7 +193,7 @@ sys.exit(int(os.environ.get("GH_EXIT", "0")))
     def test_ci_rejects_e2e_and_points_to_the_local_runner(self):
         for args in (["feature/ci-workflow", "--e2e"], ["--e2e", "feature/ci-workflow"], ["--e2e"]):
             with self.subTest(args=args):
-                result = self.run_script("devs/scripts/driver.sh", "ci", *args)
+                result = self.run_dev("ci", *args)
                 self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
                 self.assertIn("mise run e2e", result.stderr)
                 self.assertFalse((self.root / "calls.jsonl").exists())
@@ -259,16 +202,9 @@ sys.exit(int(os.environ.get("GH_EXIT", "0")))
         return [json.loads(line) for line in
                 (self.root / "calls.jsonl").read_text(encoding="utf-8").splitlines()]
 
-    def test_agent_alias_preserves_arguments_and_failure(self):
-        self.env["FAIL_TEST"] = "1"
-        args = ["-p", "pobr-build", "--test", "skills", "a filter with spaces"]
-        result = self.run_script(".agents/skills/run-pobr/driver.sh", "test", *args)
-        self.assertEqual(result.returncode, 19, result.stdout + result.stderr)
-        self.assertEqual(self.calls(), [["test", *args]])
-
     def test_lint_only_checks_requested_targets(self):
         args = ["-p", "pobr-build", "--lib", "--test", "skills"]
-        result = self.run_script("devs/scripts/driver.sh", "lint", *args)
+        result = self.run_dev("lint", *args)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.calls(), [
             ["fmt", "--all", "--check"], ["clippy", *args, "--", "-D", "warnings"],
@@ -276,19 +212,16 @@ sys.exit(int(os.environ.get("GH_EXIT", "0")))
 
     def test_lint_stops_on_format_failure(self):
         self.env["FAIL_COMMAND"] = "fmt"
-        result = self.run_script("devs/scripts/driver.sh", "lint", "-p", "pobr-build")
+        result = self.run_dev("lint", "-p", "pobr-build")
         self.assertEqual(result.returncode, 17, result.stdout + result.stderr)
         self.assertEqual(self.calls(), [["fmt", "--all", "--check"]])
 
     def test_empty_commands_do_not_trigger_implicit_checks(self):
-        for entry in [".claude", ".agents"]:
-            if not (self.root / entry / "skills/run-pobr/driver.sh").is_file():
-                continue
-            for args in [[], ["lint"], ["test"]]:
-                with self.subTest(entry=entry, args=args):
-                    result = self.run_script(f"{entry}/skills/run-pobr/driver.sh", *args)
-                    self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
-                    self.assertFalse((self.root / "calls.jsonl").exists())
+        for args in [[], ["lint"], ["test"]]:
+            with self.subTest(args=args):
+                result = self.run_dev(*args)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertFalse((self.root / "calls.jsonl").exists())
 
     def test_full_uses_cargo_workspace_tests_including_doctests(self):
         ci_command = next(shlex.split(line.split("run:", 1)[1])
@@ -301,7 +234,7 @@ sys.exit(int(os.environ.get("GH_EXIT", "0")))
             features,
         )
         self.assertIn("pobr-wasm/wasm", features.split(","))
-        result = self.run_script("devs/scripts/driver.sh", "full")
+        result = self.run_dev("full")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.calls(), [
             ["fmt", "--all", "--check"],
@@ -326,7 +259,7 @@ sys.exit(int(os.environ.get("GH_EXIT", "0")))
             with self.subTest(command=command):
                 (self.root / "calls.jsonl").unlink(missing_ok=True)
                 self.env["FAIL_COMMAND"] = command
-                result = self.run_script("devs/scripts/driver.sh", "full")
+                result = self.run_dev("full")
                 self.assertEqual(result.returncode, 17, result.stdout + result.stderr)
                 calls = self.calls()
                 self.assertEqual(calls[-1][0], command)
@@ -334,7 +267,7 @@ sys.exit(int(os.environ.get("GH_EXIT", "0")))
 
     def test_gate_runs_every_selected_step_and_names_the_failures(self):
         self.env["FAIL_COMMAND"] = "fmt"
-        result = self.run_script("devs/scripts/driver.sh", "gate", "--only", "fmt,clippy,core")
+        result = self.run_dev("gate", "--only", "fmt,clippy,core")
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertEqual(self.calls(), [
             ["fmt", "--all", "--check"],
@@ -346,19 +279,9 @@ sys.exit(int(os.environ.get("GH_EXIT", "0")))
         self.assertIn("mise run gate --only fmt", result.stdout)
 
     def test_gate_rejects_unknown_steps_before_running_anything(self):
-        result = self.run_script("devs/scripts/driver.sh", "gate", "--only", "fmt,nightly")
+        result = self.run_dev("gate", "--only", "fmt,nightly")
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
         self.assertFalse((self.root / "calls.jsonl").exists())
-
-    def test_regen_regenerates_the_active_version_then_tests_the_generator(self):
-        self.env["SOURCE_DATA"] = str(self.root / "elsewhere")
-        result = self.run_script("devs/scripts/driver.sh", "regen")
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(self.calls(), [
-            ["run", "-q", "-p", "precompile-mods", "--", "--data",
-             str(self.root / "data/test"), "--report"],
-            ["test", "-q", "-p", "precompile-mods"],
-        ])
 
     def test_oracle_prepare_runs_after_parse_and_propagates_failure(self):
         self.write("devtools/compare_build.py", """import json
@@ -375,8 +298,8 @@ with open(os.environ["CALLS"], "a", encoding="utf-8") as out:
 sys.exit(int(os.environ.get("MISE_EXIT", "0")))
 """)
         (self.root / "bin/mise").chmod(0o755)
-        # The driver compatibility path keeps the report's own behavior: no implicit prepare.
-        result = self.run_script("devs/scripts/driver.sh", "compare", "some-build")
+        # The dev compatibility path keeps the report's own behavior: no implicit prepare.
+        result = self.run_dev("compare", "some-build")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout), {"args": ["some-build"], "prepare": None})
         self.assertFalse((self.root / "calls.jsonl").exists())
@@ -405,7 +328,7 @@ sys.exit(int(os.environ.get("MISE_EXIT", "0")))
         ]
         for args, expected in cases:
             with self.subTest(args=args):
-                result = self.run_script("devs/scripts/driver.sh", *args)
+                result = self.run_dev(*args)
                 self.assertEqual((result.returncode, result.stderr, result.stdout), (2, expected, ""), result.stderr)
                 self.assertFalse((self.root / "calls.jsonl").exists())
 
@@ -414,22 +337,22 @@ sys.exit(int(os.environ.get("MISE_EXIT", "0")))
         for command, option in [("compare", "-h"), ("compare", "--help"), ("triage", "--help"),
                                 ("lookup", "--help"), ("gap", "--help"), ("diff", "--help")]:
             with self.subTest(command=command, option=option):
-                result = self.run_script("devs/scripts/driver.sh", command, option)
+                result = self.run_dev(command, option)
                 self.assertEqual((result.returncode, result.stderr), (0, ""), result.stderr)
                 expected = {"gap": "usage: gaps.py", "diff": "usage: mise run data:diff"}.get(command, "usage: mise run")
                 self.assertIn(expected, result.stdout)
                 self.assertFalse((self.root / "calls.jsonl").exists())
-        result = self.run_script("devs/scripts/driver.sh", "lookup", "Query")
+        result = self.run_dev("lookup", "Query")
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("names no version", result.stderr)
 
     def test_diag_missing_checkout_reports_an_error(self):
         (self.root / "mise.toml").unlink()
         shutil.rmtree(self.root / "data")
-        result = self.run_script("devs/scripts/driver.sh", "lookup", "Query")
+        result = self.run_dev("lookup", "Query")
         self.assertEqual(result.returncode, 1)
         self.assertIn("run inside a PoBR checkout", result.stderr)
-        result = self.run_script("devs/scripts/driver.sh", "compare", "--help")
+        result = self.run_dev("compare", "--help")
         self.assertEqual((result.returncode, result.stderr), (0, ""))
 
     def test_installed_devtools_binds_the_containing_worktree(self):
@@ -479,11 +402,11 @@ sys.exit(int(os.environ.get("MISE_EXIT", "0")))
     def test_warm_needs_a_source_cache_and_keeps_an_existing_target(self):
         source = self.root / "source tree"
         source.mkdir()
-        result = self.run_script("devs/scripts/driver.sh", "warm", str(source))
+        result = self.run_dev("warm", str(source))
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         (source / "target/debug").mkdir(parents=True)
         self.write("target/debug/keep", "own build")
-        result = self.run_script("devs/scripts/driver.sh", "warm", str(source))
+        result = self.run_dev("warm", str(source))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual((self.root / "target/debug/keep").read_text(), "own build")
 
@@ -499,7 +422,7 @@ sys.exit(int(os.environ.get("MISE_EXIT", "0")))
                    f'for a in "$@"; do [[ "$a" == --reflink=always || "$a" == -ac ]] && exit 1; done\n'
                    f'exec {shutil.which("cp")} "$@"\n')
         (self.root / "bin/cp").chmod(0o755)
-        result = self.run_script("devs/scripts/driver.sh", "warm", str(source))
+        result = self.run_dev("warm", str(source))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("plain copy", result.stdout)
         self.assertEqual((self.root / "target/debug/deps/lib.rlib").read_text(), "debug")
@@ -521,7 +444,7 @@ sys.exit(int(os.environ.get("MISE_EXIT", "0")))
                    f'[[ "$dest" == target/debug ]] && {{ touch "{self.root}/wrote-target-debug"; exit 99; }}\n'
                    f'mkdir -p "$dest"; echo partial > "$dest/half"; exit 1\n')
         (self.root / "bin/cp").chmod(0o755)
-        result = self.run_script("devs/scripts/driver.sh", "warm", str(source))
+        result = self.run_dev("warm", str(source))
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertFalse((self.root / "wrote-target-debug").exists())
         destinations = set((self.root / "cp-dests").read_text().splitlines())
@@ -534,7 +457,7 @@ sys.exit(int(os.environ.get("MISE_EXIT", "0")))
         source = self.root / "source tree"
         self.write("source tree/target/debug/deps/lib.rlib", "debug")
         self.write("target/.debug.warm.123/x", "left by SIGKILL")
-        result = self.run_script("devs/scripts/driver.sh", "warm", str(source))
+        result = self.run_dev("warm", str(source))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(sorted(p.name for p in (self.root / "target").iterdir()), ["debug"])
         self.assertEqual((self.root / "target/debug/deps/lib.rlib").read_text(), "debug")
@@ -555,14 +478,14 @@ sys.exit(int(os.environ.get("MISE_EXIT", "0")))
                    f'done\n'
                    f'exec {shutil.which("cp")} "${{args[@]}}"\n')
         (self.root / "bin/cp").chmod(0o755)
-        result = self.run_script("devs/scripts/driver.sh", "warm", str(source))
+        result = self.run_dev("warm", str(source))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("copy-on-write clone", result.stdout)
         self.assertFalse((self.root / "target/debug/incremental").exists())
         self.assertTrue((source / "target/debug/incremental/state").is_file())
 
     def test_gate_apps_tests_remaining_libraries_and_apps(self):
-        result = self.run_script("devs/scripts/driver.sh", "gate", "--only", "apps")
+        result = self.run_dev("gate", "--only", "apps")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         [call] = self.calls()
         self.assertEqual(call[:2], ["test", "-q"])
@@ -590,10 +513,7 @@ sys.exit(int(os.environ.get("CARGO_STATUS", "0")))
 ''')
         (self.root / "bin/cargo").chmod(0o755)
         def run_from_sub(*args):
-            return subprocess.run(
-                ["bash", str(self.root / "devs/scripts/driver.sh"), *args],
-                cwd=sub, env=self.env, capture_output=True, text=True, timeout=10,
-            )
+            return self.run_dev(*args, cwd=sub)
         # Caller-relative paths win; repo-relative paths still work as fallback.
         res = run_from_sub("compare", "local-build", "Life")
         self.assertEqual(res.returncode, 0, res.stderr)
@@ -632,36 +552,6 @@ sys.exit(int(os.environ.get("CARGO_STATUS", "0")))
         res = run_from_sub("warm", "other-wt")
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertEqual((self.root / "target/debug/deps/lib.rlib").read_text(), "debug")
-
-    def test_regen_respects_data_root_and_nested_summary_json(self):
-        external = self.root / "external-data"
-        self.write("external-data/CURRENT", "  custom \r\n")
-        self.write("external-data/custom/base/passive_tree.json", "[]")
-        self.write("external-data/custom/generated/special_derived.json", "{}")
-        self.write("external-data/custom/generated/special_vendor.json", "{}")
-        self.write("external-data/overlay-common/special_mods.json", '{"from":"external"}')
-        shutil.rmtree(self.root / "data")
-        self.write("devs/ci/parse-coverage-baseline.json", '{"coverage_ratio": 0.9}')
-        self.write("bin/cargo", '''#!/usr/bin/env python3
-import json, pathlib, sys
-args = sys.argv[1:]
-dest = pathlib.Path(args[args.index("--data") + 1])
-assert json.loads((dest.parent / "overlay-common/special_mods.json").read_text()) == {"from": "external"}
-(dest / "generated").mkdir(parents=True, exist_ok=True)
-(dest / "generated/parse-coverage.json").write_text(
-    json.dumps({"summary": {"coverage_ratio": 0.95}}), encoding="utf-8")
-''')
-        (self.root / "bin/cargo").chmod(0o755)
-        self.env["POBR_DATA_ROOT"] = str(external)
-        self.env.pop("POBR_PATCH", None)
-        result = self.run_script("devs/scripts/regen-check.sh")
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("exceeds baseline", result.stdout)
-        # Dropping below baseline via nested summary fails cleanly.
-        self.write("devs/ci/parse-coverage-baseline.json", '{"coverage_ratio": 0.99}')
-        result = self.run_script("devs/scripts/regen-check.sh")
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("coverage ratchet failed", result.stdout)
 
 
 class ModifierWorkflowTests(unittest.TestCase):
@@ -715,8 +605,7 @@ sys.exit(int(os.environ.get("AUDIT_EXIT", "0")))
         self.assertEqual(self.snapshot.read_text(encoding="utf-8"), "candidate snapshot")
 
     def reference_audit(self, actual):
-        (self.root / "devs/scripts").mkdir(parents=True)
-        shutil.copyfile(REPO / "devs/scripts/driver.sh", self.root / "devs/scripts/driver.sh")
+        (self.root / "devs").mkdir(parents=True, exist_ok=True)
         shutil.copytree(REPO / "devtools", self.root / "devtools",
                         ignore=shutil.ignore_patterns("__pycache__", "tests"))
         pin = {"schema_version": 1, "pob2": {"commit": "a" * 40,
@@ -757,7 +646,6 @@ class VendorRepositoryIsolationTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.real_git = shutil.which("git")
         assert self.real_git is not None
-        self.write("devs/scripts/driver.sh", (REPO / "devs/scripts/driver.sh").read_text(encoding="utf-8"))
         shutil.copytree(REPO / "devtools", self.root / "devtools",
                         ignore=shutil.ignore_patterns("__pycache__", "tests"))
         self.write("data/CURRENT", "1.2.3\n")
@@ -812,7 +700,7 @@ pathlib.Path(sys.argv[sys.argv.index("-o") + 1]).write_text("{}", encoding="utf-
                                                  cwd=self.root, text=True).strip(), "https://example.invalid/parent.git")
 
     def test_driver_vendor_initializes_own_repo_and_propagates_fetch_failure(self):
-        result = subprocess.run(["bash", "devs/scripts/driver.sh", "vendor"], cwd=self.root,
+        result = subprocess.run([sys.executable, "-m", "devtools", "dev", "vendor"], cwd=self.root,
                                 env=self.env, capture_output=True, text=True, timeout=10)
         self.assert_failed_fetch_is_isolated(result)
         self.assertNotIn("OK:", result.stdout)
@@ -821,7 +709,7 @@ pathlib.Path(sys.argv[sys.argv.index("-o") + 1]).write_text("{}", encoding="utf-
 
     def test_reference_setup_does_not_read_production_data(self):
         shutil.rmtree(self.root / "data")
-        result = subprocess.run(["bash", "devs/scripts/driver.sh", "vendor"], cwd=self.root,
+        result = subprocess.run([sys.executable, "-m", "devtools", "dev", "vendor"], cwd=self.root,
                                 env=self.env, capture_output=True, text=True, timeout=10)
         self.assert_failed_fetch_is_isolated(result)
         self.assertNotIn("CURRENT", result.stderr)
@@ -832,7 +720,7 @@ pathlib.Path(sys.argv[sys.argv.index("-o") + 1]).write_text("{}", encoding="utf-
         subprocess.run([self.real_git, "init", "--quiet"], cwd=vendor, check=True)
         subprocess.run([self.real_git, "remote", "add", "origin",
                         "https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2"], cwd=vendor, check=True)
-        result = subprocess.run(["bash", "devs/scripts/driver.sh", "vendor"], cwd=self.root,
+        result = subprocess.run([sys.executable, "-m", "devtools", "dev", "vendor"], cwd=self.root,
                                 env=self.env, capture_output=True, text=True, timeout=10)
         self.assert_failed_fetch_is_isolated(result)
         self.assertNotIn("origin differs", result.stderr)
@@ -841,7 +729,7 @@ pathlib.Path(sys.argv[sys.argv.index("-o") + 1]).write_text("{}", encoding="utf-
         self.write("devs/reference-sources.json", json.dumps({"schema_version": 1, "pob2": {
             "commit": "latest", "repository": "https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2.git",
             "protocol": "pob2-oracle/v1"}}))
-        result = subprocess.run(["bash", "devs/scripts/driver.sh", "vendor"], cwd=self.root,
+        result = subprocess.run([sys.executable, "-m", "devtools", "dev", "vendor"], cwd=self.root,
                                 env=self.env, capture_output=True, text=True, timeout=10)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Invalid reference source", result.stderr)
@@ -858,7 +746,7 @@ pathlib.Path(sys.argv[sys.argv.index("-o") + 1]).write_text("{}", encoding="utf-
                         "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "vendor"],
                        cwd=vendor, check=True)
         (vendor / "keep.txt").write_text("user edit\n", encoding="utf-8")
-        result = subprocess.run(["bash", "devs/scripts/driver.sh", "vendor"], cwd=self.root,
+        result = subprocess.run([sys.executable, "-m", "devtools", "dev", "vendor"], cwd=self.root,
                                 env=self.env, capture_output=True, text=True, timeout=10)
         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual((vendor / "keep.txt").read_text(encoding="utf-8"), "user edit\n")
@@ -873,7 +761,7 @@ class OracleRuntimeTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory(prefix="pobr oracle runtime ")
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name).resolve()
-        for rel in ("devs/scripts/pob2-luajit.sh", "devs/scripts/driver.sh",
+        for rel in ("devs/scripts/pob2-luajit.sh",
                     "tools/pob2-oracle/run.sh", "tools/pob2-oracle/run-parsemod.sh"):
             dest = self.root / rel
             dest.parent.mkdir(parents=True, exist_ok=True)
@@ -924,6 +812,11 @@ sys.exit(int(os.environ.get("ORACLE_EXIT", "0")))
                               cwd=cwd or self.root, env=self.env, input=input,
                               capture_output=True, text=True, timeout=10)
 
+    def run_dev(self, *args):
+        return subprocess.run([sys.executable, "-m", "devtools", "dev", *args],
+                              cwd=self.root, env=self.env,
+                              capture_output=True, text=True, timeout=10)
+
     def test_old_runtime_is_rejected_before_dispatch_and_status_reports_it(self):
         self.env["LUAJIT"] = str(self.root / "bin/luajit")
         result = self.run_script("tools/pob2-oracle/run.sh", "build.xml")
@@ -931,7 +824,7 @@ sys.exit(int(os.environ.get("ORACLE_EXIT", "0")))
         self.assertEqual(result.stdout, "")
         self.assertIn("+=", result.stderr)
         self.assertIn("mise run deps", result.stderr)
-        status = self.run_script("devs/scripts/driver.sh", "status")
+        status = self.run_dev("status")
         self.assertIn("✗ compatible PoB2 LuaJIT unavailable", status.stdout)
         self.assertNotIn("✓ PoB2 LuaJIT", status.stdout)
 
@@ -941,7 +834,7 @@ sys.exit(int(os.environ.get("ORACLE_EXIT", "0")))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), str(runtime))
         for _ in range(2):
-            result = self.run_script("devs/scripts/driver.sh", "deps")
+            result = self.run_dev("deps")
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn(str(runtime), result.stdout)
 
@@ -950,7 +843,7 @@ sys.exit(int(os.environ.get("ORACLE_EXIT", "0")))
         alias = self.root / ".cache/runtime/bin/luajit"
         self.env["POBR_LUAJIT"] = str(alias)
         for _ in range(2):
-            result = self.run_script("devs/scripts/driver.sh", "deps")
+            result = self.run_dev("deps")
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertTrue(alias.is_symlink())
             self.assertEqual(alias.resolve(), runtime.resolve())
@@ -1023,7 +916,7 @@ pathlib.Path(os.environ["TARGET_CAPTURE"]).write_text(os.environ["MACOSX_DEPLOYM
             cached = self.root / self.cached
             if cached.parent.parent.exists():
                 shutil.rmtree(cached.parent.parent)
-            result = self.run_script("devs/scripts/driver.sh", "deps")
+            result = self.run_dev("deps")
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual((self.root / "deployment-target").read_text(), expected)
 
@@ -1033,7 +926,7 @@ pathlib.Path(os.environ["TARGET_CAPTURE"]).write_text(os.environ["MACOSX_DEPLOYM
             path = self.root / "bin" / name
             path.write_text("#!/usr/bin/env bash\nexit 29\n", encoding="utf-8")
             path.chmod(0o755)
-        result = self.run_script("devs/scripts/driver.sh", "deps")
+        result = self.run_dev("deps")
         self.assertEqual(result.returncode, 29, result.stdout + result.stderr)
         self.assertFalse((self.root / ".cache/runtime/bin/luajit").exists())
         self.assertEqual(list((self.root / "cache/pobr/runtimes").iterdir()), [])
@@ -1055,12 +948,12 @@ dest.chmod(0o755)
 print("compiled test runtime")
 ''', encoding="utf-8")
         make.chmod(0o755)
-        result = self.run_script("devs/scripts/driver.sh", "deps")
+        result = self.run_dev("deps")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("compiled test runtime", result.stdout)
         result = self.run_script("devs/scripts/pob2-luajit.sh")
         self.assertEqual(result.stdout.strip(), str(self.root / self.cached))
-        result = self.run_script("devs/scripts/driver.sh", "deps")
+        result = self.run_dev("deps")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("compiled test runtime", result.stdout)
 

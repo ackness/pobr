@@ -192,12 +192,8 @@ description = "Explicit full local Rust gate: fmt, Clippy, workspace tests, doct
 run = "python3 -m devtools dev full"
 
 [tasks.gate]
-description = "Optional local batch validation on a warm checkout; remote full CI is preferred. Includes fmt, rule regeneration, Clippy, tests, parity, Web and accuracy (`--only step,...` reruns failures)"
+description = "Optional local batch validation on a warm checkout; remote full CI is preferred. Includes fmt, Clippy, tests, parity, Web and accuracy (`--only step,...` reruns failures)"
 run = "python3 -m devtools dev gate"
-
-[tasks.regen]
-description = "Regenerate parser artifacts (precompile-mods --report) and test the generator"
-run = "python3 -m devtools dev regen"
 
 [tasks.warm]
 description = "Copy another worktree's target/debug into this new worktree (copy-on-write if available, else `cp -a`): `mise run warm [source worktree]`"
@@ -279,10 +275,6 @@ run = "pnpm --dir web exec playwright test"
 [tasks.e2e]
 description = "Browser tests in tiers after refreshing stale WASM/data/dist: `mise run e2e [smoke|affected|default|release] [--workers N] [<playwright args>]` (default affected)"
 run = "python3 -m devtools e2e"
-
-[tasks."release:e2e-check"]
-description = "Read-only: pass when a passing `mise run e2e release` receipt exists for <rev>'s tree (default HEAD)"
-run = "python3 -m devtools e2e release-check"
 
 [tasks."setup:oracle"]
 description = "Prepare the pinned LuaJIT and PoB2 test reference automatically for oracle tasks"

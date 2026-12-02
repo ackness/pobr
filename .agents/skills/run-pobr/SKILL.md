@@ -1,14 +1,13 @@
 ---
 name: run-pobr
-description: "Choose and run PoBR development commands through mise: setup, focused checks, rule regeneration, data tools and calculation diagnostics. Use for running/building/testing PoBR; PR/review policy is covered by the project workflow skill."
+description: "Choose and run PoBR development commands through mise: setup, focused checks, data tools and calculation diagnostics. Use for running/building/testing PoBR; PR/review policy is covered by the project workflow skill."
 ---
 
 # Run PoBR commands
 
 Run from the repository root through `mise run <task> [args]`; use `mise tasks`
 for the current task list. Keep command implementation in `mise.toml` and
-`devs/scripts`, rather than duplicating environment versions or CI policy here.
-The existing `driver.sh` in this skill is a compatibility forwarder to `python3 -m devtools dev`.
+`devtools/`, rather than duplicating environment versions or CI policy here.
 
 Choose only the relevant source:
 
@@ -27,9 +26,8 @@ mise run data:prepare                                # Import pinned owner data
 mise run data:check                                  # Offline: tracked-data ownership, clean worktree
 mise run targets
 mise run cache
-mise exec -- cargo check --locked -p pobr-core --lib  # Optional compiler check
+mise exec -- cargo check --locked -p pobr-calc --lib  # Optional compiler check
 mise run verify build skills <filter>                # Optional runtime tests/lints
-mise run regen
 mise run web test <file>
 mise run triage
 mise run compare <build> [Stat ...]

@@ -1,6 +1,6 @@
-"""Repository development commands formerly implemented by devs/scripts/driver.sh.
+"""Repository development commands (`python3 -m devtools dev`).
 
-Cargo/shell wrappers (test/lint/verify/timings/build/full/gate/regen/smoke/targets),
+Cargo/shell wrappers (test/lint/verify/timings/build/full/gate/smoke/targets),
 environment setup (deps/vendor/warm), reference lookup, data status and CI requests.
 Diagnostics (diagnose/compare/triage/...) forward to devtools.diagnostics; data lookup
 and diff forward to the data group. Everything runs with the repository root as the
@@ -311,29 +311,14 @@ def smoke():
     return 0
 
 
-def regen(root, args):
-    if args:
-        print("usage: mise run regen", file=sys.stderr)
-        return 2
-    data_root, version = data_version(root)
-    say(f"precompile-mods --report (data/{version})")
-    result = run(["cargo", "run", "-q", "-p", "precompile-mods", "--",
-                  "--data", str(data_root / version), "--report"])
-    if result:
-        return result
-    return run(["cargo", "test", "-q", "-p", "precompile-mods"])
-
-
 # -- gate ---------------------------------------------------------------------
 
-GATE_STEPS = ("fmt", "regen", "clippy", "core", "build", "parity", "apps", "web", "accuracy")
+GATE_STEPS = ("fmt", "clippy", "core", "build", "parity", "apps", "web", "accuracy")
 
 
 def gate_step(root, step):
     if step == "fmt":
         return run(["cargo", "fmt", "--all", "--check"])
-    if step == "regen":
-        return regen(root, [])
     if step == "clippy":
         return run(["cargo", "clippy", "--workspace", "--lib", "--tests", "--", "-D", "warnings"])
     if step == "core":
@@ -603,7 +588,6 @@ PoBR development commands (mise tasks; `python3 -m devtools dev` accepts the sam
   mise run smoke                            Representative environment checks
   mise run full                             Explicit full local Rust gate
   mise run gate [--only step,...]           Optional warm-checkout batch validation; remote CI preferred
-  mise run regen                            Regenerate parser artifacts and test precompile-mods
   mise run warm [source worktree]           Copy another worktree's target/debug (clone or cp -a)
   mise run data:diff <verA> <verB>          Diff two prepared data versions
   mise run patch:sync --patch <ver> ...     Candidate v3 lock and offline patch-sync build into .cache/
@@ -631,7 +615,7 @@ def main(argv=None, *, caller=None):
     try:
         command = args[0] if args else ""
         rest = args[1:]
-        # Legacy driver.sh compatibility names forward to the diagnostics adapters.
+        # Compatibility shorthand names forward to the diagnostics adapters.
         if command in DATA_FORWARD:
             return diagnostics.main("data", command, rest, caller=caller)
         if command in DIAG_FORWARD:
@@ -664,8 +648,6 @@ def main(argv=None, *, caller=None):
             return full()
         if command == "gate":
             return gate(root, rest)
-        if command == "regen":
-            return regen(root, rest)
         if command == "warm":
             return warm(root, caller, rest)
         if command == "smoke":

@@ -210,7 +210,7 @@ class LockedUpdateTests(unittest.TestCase):
         with patch.object(subprocess, 'run', run), patch.dict(update.os.environ, {'POBR_BLESS_PINS': '1'}):
             update.validate_candidate(self.root / 'candidate-data', '9.1')
         self.assertEqual(len(calls), 3)
-        self.assertEqual(calls[0][0], ['bash', 'devs/scripts/driver.sh', 'versions'])
+        self.assertEqual(calls[0][0], ['python3', '-m', 'devtools', 'dev', 'versions'])
         self.assertIn('pobr-gamedata', calls[1][0])
         self.assertIn('parity_no_regression', calls[2][0])
         for _, kwargs in calls:

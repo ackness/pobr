@@ -62,7 +62,7 @@ test('Items text, library replacement, removal and undo use single-slot worker e
   await idle(page);
   expect(await dps()).toBe(initialDps);
 
-  // A set switch changes calculation context and rebases; a later edit still patches.
+  // A set switch uses the multi-slot equipment patch; a later slot edit still uses equipment_slot.
   await page.getByRole('button', { name: 'Set 2', exact: true }).click();
   await idle(page);
   await slot('Main Hand').click();
@@ -75,12 +75,18 @@ test('Items text, library replacement, removal and undo use single-slot worker e
   expect(stored.weaponSwap.alternate_items[0].text).toContain('First Bow');
   const edits = (await calls()).slice(afterImport);
   expect(edits.map(call => call.method)).toEqual([
-    'patchBuildSession', 'patchBuildSession', 'patchBuildSession', 'patchBuildSession', 'startBuildSession', 'patchBuildSession',
+    'patchBuildSession', 'patchBuildSession', 'patchBuildSession', 'patchBuildSession', 'patchBuildSession', 'patchBuildSession',
   ]);
-  expect(edits.filter(call => call.method === 'patchBuildSession').map(call => call.args[1])).toEqual(
-    [edited, importedRing, null, importedRing, editedBow].map((text, i) => ({
-      op: 'equipment_slot', target: 'active', slot: i === 4 ? 'weapon1' : 'ring1', text,
-      ...(text === null ? {} : { index: expect.any(Number) }),
-    })),
-  );
+  const slotPatch = (slot: string, text: string | null) => ({
+    op: 'equipment_slot', target: 'active', slot, text,
+    ...(text === null ? {} : { index: expect.any(Number) }),
+  });
+  expect(edits.map(call => call.args[1])).toEqual([
+    slotPatch('ring1', edited),
+    slotPatch('ring1', importedRing),
+    slotPatch('ring1', null),
+    slotPatch('ring1', importedRing),
+    expect.objectContaining({ op: 'equipment', active: 2 }),
+    slotPatch('weapon1', editedBow),
+  ]);
 });

@@ -37,7 +37,7 @@ oracle 任务的 `setup:oracle` 准备在参数解析之后执行。
 | `devtools ninja ingest` | 把 poe.ninja character API 原始 JSON 转成本仓库的标准 fixture（code.txt / decoded.xml / meta.json / stats.json / notes.md） |
 | `devtools ci-plan` | PR / push / workflow_dispatch 的变更区域选路单一事实来源（`.github/workflows/pr.yml` 与 `check:pr` 共用） |
 | `devtools check-pr` | 推送前本地离线区域检查（`mise run check:pr`） |
-| `devtools e2e` | 本地分级 Playwright 运行器与发布级四套件回执（`mise run e2e` / `release:e2e-check`） |
+| `devtools e2e` | 本地分级 Playwright 运行器（`mise run e2e`） |
 | `devtools web-preview` | 本地 Web 预览与 Cloudflare Quick Tunnel 分享（`mise run web:preview`） |
 | `devtools data:accept` / `data:migrate` | 换数据后的离线迁移收集与组合验收（`mise run data:migrate` / `data:accept`） |
 | `devtools patch:status` / `patch:sync` | 跨仓补丁状态只读报告与 v3 候选锁同步/预览（`mise run patch:status` / `patch:sync`） |
@@ -51,7 +51,7 @@ oracle 任务的 `setup:oracle` 准备在参数解析之后执行。
 旧的 `devs/scripts/` 重复入口与独立 poe.ninja 包装脚本已收拢移除。
 `examples/demo-bd-test/tools/make_fixture.py` 复用本包的 PoB 码解码与元数据提取，其 CLI 不变；
 `pipeline/diagnostics/diff_data.py` 保留为薄兼容入口；
-`devtools/dev.py` 实现 Cargo/shell 包装子命令（`devs/scripts/driver.sh` 只剩 pipeline 兼容转发）；`diagnose`/`accuracy`/`snapshot` 的
+`devtools/dev.py` 实现 Cargo/shell 包装子命令；`diagnose`/`accuracy`/`snapshot`/`mod-audit` 的
 实现位于独立的离线工具 crate `tools/pobr-parity`，本包只转发参数并透传退出码。
 
 ## 布局与工作树绑定

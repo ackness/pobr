@@ -22,10 +22,8 @@ from pipeline.runtime.data_snapshot import workspace_lock
 
 
 CONFIG = "web/src/lib/configGameRelevance.json"
-COVERAGE = "devs/ci/parse-coverage-baseline.json"
 SNAPSHOT = "examples/output-snapshot.json"
 CORPORA = ("examples/demo-bd-test/builds", "examples/reference-builds/tuned/builds")
-COUNTS = ("total", "parsed", "unsupported", "err")
 
 
 def read_json(path):
@@ -67,10 +65,10 @@ def output_directory(root, requested):
 def source_fingerprints(root):
     paths = {root / name for name in (
         "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "pipeline/data.lock.json", "devs/reference-sources.json",
-        "data/CURRENT", CONFIG, COVERAGE, SNAPSHOT,
+        "data/CURRENT", CONFIG, SNAPSHOT,
         "devtools/config_relevance.py", "devtools/data_migrate.py",
     )}
-    for directory in ("crates", "tools/precompile-mods", "examples"):
+    for directory in ("crates", "examples"):
         paths.update(path for path in (root / directory).rglob("*")
                      if path.is_file() and (path.suffix in {".rs", ".toml", ".json"}
                                            or path.name in {"code.txt", "decoded.xml"}))
@@ -81,29 +79,6 @@ def source_fingerprints(root):
 def differences(before, after):
     return [{"key": key, "before": before.get(key), "after": after.get(key)}
             for key in sorted(before.keys() | after.keys()) if before.get(key) != after.get(key)]
-
-
-def coverage_draft(root, raw):
-    if raw.get("_meta", {}).get("schema") != "parse-coverage/v1":
-        raise ValueError("missing fresh parse coverage report")
-    summary = raw["summary"]
-    if any(type(summary.get(key)) is not int or summary[key] < 0 for key in COUNTS):
-        raise ValueError("invalid coverage counts")
-    ratio = summary.get("coverage_ratio")
-    if (not summary["total"] or summary["total"] != sum(summary[key] for key in COUNTS[1:])
-            or type(ratio) not in (float, int) or not math.isfinite(ratio)
-            or abs(ratio - summary["parsed"] / summary["total"]) > 0.00000051):
-        raise ValueError("inconsistent coverage summary")
-    baseline = read_json(root / COVERAGE)
-    if (not isinstance(baseline, dict)
-            or type(baseline.get("coverage_ratio")) not in (float, int)
-            or not math.isfinite(baseline["coverage_ratio"])):
-        raise ValueError("invalid tracked parse-coverage baseline")
-    regression = ratio + 0.0000005 < baseline["coverage_ratio"]
-    base_without_patch = {key: value for key, value in baseline.items() if key != "patch"}
-    draft = {**base_without_patch, **{key: summary[key] for key in (*COUNTS, "coverage_ratio")}}
-    return draft, {"before": baseline, "after": summary, "regression": regression,
-                   "note_requires_review": True}
 
 
 def snapshot_changes(before, after):
@@ -177,7 +152,6 @@ def collect(root, out, skip, run=subprocess.run):
               "data_version": version, "runtime_identity": identity, "steps": {},
               "manual_review": [
                   "Review every draft; this command never applies or accepts it.",
-                  "Explain coverage changes and update baseline notes; a decrease is never approved here.",
                   "When L2 outputs change, attribute every row before adopting drafts/output-snapshot.json; zero-diff locks need no re-record.",
                   "Check inline data assertions, WASM translation canaries and inherited fallbacks.",
                   "For a new patch family, check tree_version and compatibility labels; do not guess them.",
@@ -215,25 +189,6 @@ def collect(root, out, skip, run=subprocess.run):
             summary = {"rule_changed": rule_changed, "differences": diffs,
                        "changed": bool(rule_changed or diffs)}
             write_json(out / "drafts/configGameRelevance.json", draft, sort_keys=False, ensure_ascii=True)
-            return summary
-
-        def coverage():
-            if not list((root / CORPORA[0]).glob("*/decoded.xml")):
-                raise ValueError("missing decoded XML coverage corpus")
-            coverage_root = work / "coverage"
-            for name, raw in files.items():
-                path = coverage_root / name
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_bytes(raw)
-            (coverage_root / "examples").symlink_to(root / "examples", target_is_directory=True)
-            coverage_data = coverage_root / "data" / version
-            command("coverage", ["cargo", "run", "--locked", "--quiet", "-p", "precompile-mods", "--",
-                                 "--data", str(coverage_data), "--report"], env)
-            raw = read_json(coverage_data / "generated/parse-coverage.json")
-            write_json(out / "measurements/parse-coverage.json", raw)
-            draft, summary = coverage_draft(root, raw)
-            if not summary["regression"]:
-                write_json(out / "drafts/parse-coverage-baseline.json", draft)
             return summary
 
         def l2():
@@ -274,7 +229,7 @@ def collect(root, out, skip, run=subprocess.run):
             (out / "measurements/l2.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
             return summary
 
-        for name, action in (("config", config), ("coverage", coverage), ("l2", l2)):
+        for name, action in (("config", config), ("l2", l2)):
             print(f"data:migrate — {name}", flush=True)
             if name in skip:
                 report["steps"][name] = {"status": "SKIPPED"}
@@ -288,14 +243,13 @@ def collect(root, out, skip, run=subprocess.run):
     if source_fingerprints(root) != fingerprints or final_identity != identity:
         report["input_error"] = "inputs changed during collection; discard these drafts and rerun"
     elif all(step["status"] == "COLLECTED" for step in report["steps"].values()):
-        report["status"] = ("REVIEW_REQUIRED" if report["steps"]["coverage"]["regression"]
-                            else "READY_FOR_REVIEW")
+        report["status"] = "READY_FOR_REVIEW"
     write_json(out / "report.json", report)
     (out / "README.md").write_text(
         f"# Data migration: {report['status']}\n\n"
         "Nothing was accepted or applied. Inspect report.json and inputs.json, then compare drafts/ "
         "with the corresponding tracked files. Failed or skipped measurements are incomplete. "
-        "Coverage notes and every L2 attribution/reason require human review. "
+        "Every L2 attribution/reason requires human review. "
         "Retain historical identities. Run data:accept and full CI after reviewed edits.\n",
         encoding="utf-8")
     return report
@@ -304,7 +258,7 @@ def collect(root, out, skip, run=subprocess.run):
 def main(argv=None, root=ROOT, run=subprocess.run):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", help="fresh direct child of .cache/data-migrate (default: unique run)")
-    parser.add_argument("--skip", action="append", choices=("coverage", "l2"), default=[],
+    parser.add_argument("--skip", action="append", choices=("l2",), default=[],
                         help="skip a measurement; result is INCOMPLETE and exits nonzero")
     args = parser.parse_args(argv)
     out = None

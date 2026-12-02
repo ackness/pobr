@@ -4,7 +4,7 @@
 
 开发命令是根 `mise.toml` 中的 mise task：`mise tasks` 列出全部，`mise run <task> [参数]` 执行，
 任务名之后的参数原样传递。Python 开发与工作流任务直接进入统一 Python 包 `devtools/`
-（`python3 -m devtools ...`）；Cargo/shell 包装任务由 `devtools/dev.py` 实现（`devs/scripts/driver.sh` 仅保留为 pipeline 兼容转发）；
+（`python3 -m devtools ...`）；Cargo/shell 包装任务由 `devtools/dev.py` 实现；
 run skill 正本在 `.agents/skills/`，`.claude/skills/` 下的同名软链仅保留为兼容入口。
 游戏 CLI（`mise exec -- cargo run -p pobr-cli`，二进制 `pobr`）只提供游戏计算命令，不包含任何开发命令。
 本文维护构建、测试、缓存、CI、合并与发版机制；验证范围、review 取舍与计算约定见 [maintainer-guide.md](maintainer-guide.md)，
@@ -132,12 +132,12 @@ mise run patch:status <patch> --repoe /path/to/repoe --locale /path/to/poe2-zh-c
 - 应用 Release 的附件只核对必需名称及 uploaded 状态，不声称验证了它们的摘要/字节。上线状态绑定最高稳定 v0 tag 的锁和该 tag 的真实部署步骤；站点仅比较其公布的普通数据清单与锁的 `runtime_identity`。站点没有独立的应用版本 JSON 接口，因此不声称核对了页面版本、资源实际字节或浏览器行为。
 - `--json` 向 stdout 输出 `pobr-patch-status/v1`，含观察时间、目标、checkout/远端身份、所选包、分阶段证据和 `first_incomplete`/`next`；`attention` 单列未核验的较新 tag、本地/producer 声明等问题，不因旧的发布链完整而隐去它们。可重定向到忽略目录保存交接。`--offline` 禁止网络及官方观察，远端结论保留未知。报告正常生成退出 0（即使有未知/阻断项）；参数或无法选出目标时退出 2，不能用退出 0 当验收通过。
 
-该报告不替代 owner 发布资格检查（包括 D40）、ZIP 重现、L2 逐行归因、本地 `e2e release` 回执和发布后的严格显示审计。正式采用及上线仍按 [RELEASING.md](../RELEASING.md) 执行。
+该报告不替代 owner 发布资格检查（包括 D40）、ZIP 重现、L2 逐行归因、本地 `e2e release` 和发布后的严格显示审计。正式采用及上线仍按 [RELEASING.md](../RELEASING.md) 执行。
 
 基准和手动诊断按需编译，普通测试不编译 Criterion 或八个 WASM 诊断/fixture 生成目标：
 
 ```bash
-mise exec -- cargo bench -p pobr-core --features benchmarks --bench mod_db_bench
+mise exec -- cargo bench -p pobr-calc --features benchmarks --bench mod_db_bench
 mise exec -- cargo bench -p pobr-build --features benchmarks --bench perform_bench
 mise exec -- cargo test -p pobr-wasm --features diagnostics --test perf_timing -- --ignored --nocapture
 ```
@@ -149,13 +149,13 @@ mise exec -- cargo test -p pobr-wasm --features diagnostics --test perf_timing -
 本节只说明命令。本地 `mise run verify`、`mise run gate` 和 `mise run full` 都是按需工具，
 不与相同输入的云端结果固定串联。
 
-短参数 `build` 对应 `pobr-build`，`core` 对应 `pobr-core`；完整包名也可用。
+短参数 `build` 对应 `pobr-build`，`calc` 对应 `pobr-calc`，`rules` 对应 `pobr-rules`；完整包名也可用。
 `lib` 选择单元测试，其他名字选择 `--test <suite>`。不传目标会显示用法并退出。
 需要检查一个 Rust 包或明确执行测试时，例如：
 
 ```bash
-mise exec -- cargo check --locked -p pobr-core --lib  # Optional; dependencies/macros may still compile
-mise run test core parser mod_parser::               # Runtime assertions when useful
+mise exec -- cargo check --locked -p pobr-calc --lib  # Optional; dependencies/macros may still compile
+mise run test rules parser mod_parser::              # Runtime assertions when useful
 mise run verify build skills <filter>                # Tests, fmt and Clippy for one target
 mise run check:workflows                             # Automation contracts; no Rust build
 ```
@@ -416,11 +416,7 @@ worktree 的 Rust `target/` 为空时提示 `mise run warm`。无法廉价修复
 需要 `visual.spec.ts` 的审图截图时设置 `POBR_E2E_SCREENSHOTS=1`（或 `LAYOUT_REVIEW_PHASE`），截图写入 `web/e2e/screenshots/`；失败截图不受影响。
 跨平台键盘测试（如粘贴、全选）须用 `ControlOrMeta+...`，避免硬编码 `Control+...` 在 macOS 上失败。
 
-`release` 在干净工作树上全部通过时写回执 `.cache/e2e/release-<tree>.json`（commit、tree、数据锁 SHA-256、Playwright 版本、
-worker 数、各套件计数与耗时、起止时间）；有未提交改动（`git status --porcelain --untracked-files=normal` 非空；`web/public/` 下未跟踪目录还会进入 `dist/`）、额外 Playwright 参数或失败时不写。回执以 tree 哈希为键：
-master 未前进时 release PR 的合并提交与 PR 头 tree 相同，分支上的回执仍然匹配。`mise run release:e2e-check [<rev>]`
-只读检查 `<rev>`（默认 HEAD）的 tree 是否有通过的回执（本 checkout 与同一 clone 的其他 worktree），没有时给出要运行的命令；
-它不在任何 workflow 里。`mise run web:e2e` 仍是直接调用 Playwright 的旧入口，不做上述检查。
+`mise run web:e2e` 仍是直接调用 Playwright 的旧入口，不做上述准备检查。
 
 PR 与完整 CI 的 web 作业在作业摘要里打印游戏文本缺译统计（`devtools/translation_coverage.py`）：
 每种语言的名词表、词条模板（与英文 stat 描述模板逐字对照）与原生显示文本覆盖率，缺译只报告、不使检查失败；
@@ -579,15 +575,13 @@ mise run snapshot:record                    # 同一份比较，审阅后重录�
 `mise run data:migrate` 在 `data:bump` 后、`data:accept` 前离线核对本地数据与当前锁，
 收集迁移候选，不修改已跟踪文件。默认写入新的 `.cache/data-migrate/<timestamp>-<id>/`；
 可用 `mise run data:migrate -- --out <path>` 指定本 worktree 的 `.cache/data-migrate/` 下尚不存在的直接子目录。
-可重复传入 `--skip coverage` 或 `--skip l2`，跳过任一项都会使结果不完整。
+可传入 `--skip l2`，跳过该项会使结果不完整。
 
 报告目录包含 `report.json`、`inputs.json`、`README.md`、`measurements/` 和 `drafts/`：
-配置使用共享算法，解析覆盖率来自新的隔离预编译，
-L2 重算并比较，归因和原因留空（`measurements/l2.json` 与 `l2.md`；设置 `POBR_SNAPSHOT_BASELINE_DATA` 指向旧数据目录时附带按事实差异分组的根因候选摘要）。
-`drafts/` 包含 `configGameRelevance.json`、保留 notes 且不含 `"patch"` 字段的 `parse-coverage-baseline.json`，
-以及仅当 L2 构筑指标实际变化时才生成的候选 `output-snapshot.json`（0 数值差异时跳过快照草稿）；覆盖率下降只保留测量，不生成基线草稿。
+配置使用共享算法，L2 重算并比较，归因和原因留空（`measurements/l2.json` 与 `l2.md`；设置 `POBR_SNAPSHOT_BASELINE_DATA` 指向旧数据目录时附带按事实差异分组的根因候选摘要）。
+`drafts/` 包含 `configGameRelevance.json`，以及仅当 L2 构筑指标实际变化时才生成的候选 `output-snapshot.json`（0 数值差异时跳过快照草稿）。
 
-退出码 0 只表示收集完成、可供审阅，不代表接受；覆盖率下降为 `REVIEW_REQUIRED` 并以非零退出，
+退出码 0 只表示收集完成、可供审阅，不代表接受；
 缺失、失败或跳过为 `INCOMPLETE` 并以非零退出。候选不会自动应用；树标签由人核实，
 不猜测，也不改写 PoB2 或参考身份。Cargo 固定使用本 worktree 的 `target/` 并离线运行，
 需要先安装锁定依赖；失败时查看 `logs/`。
@@ -646,10 +640,9 @@ mise exec -- cargo run -p pobr-cli -- calculate-build --file <code.txt> --breakd
 
 ## 其他按需检查
 
-- `mise run smoke`：聚合、解析、Build Code 的代表测试，不先构建整个工作区；不能替代完整门禁。
-- `.agents/skills/run-pobr/driver.sh` 是指向 `python3 -m devtools dev` 的兼容转发；`.agents/skills/` 之外的本地 agent 配置仍不入库。`smoke` 是环境检查，已有相关测试通过后无需再补一次。
+- `mise run smoke`：聚合、解析、Build Code 的代表测试，不先构建整个工作区；不能替代完整门禁。`smoke` 是环境检查，已有相关测试通过后无需再补一次。
 - `mise exec -- python3 devs/scripts/test_workflows.py`：检查脚本失败传递、临时目录清理与工作区保护，以及 `compare` 的来源对齐和 `lookup` 的查找（用合成数据），不调用真实 Cargo。
-- `devs/scripts/regen-check.sh`（CI 步骤 “Parse-coverage ratchet”）在已准备数据的隔离副本中运行 `precompile-mods --report`，解析覆盖率不得低于 `devs/ci/parse-coverage-baseline.json`。它不写入或恢复工作区文件。`generated/special_derived.json` 随 owner 包导入，它与天赋树的逐字节一致由 RePoE 的 `mise run adapter:keystones` 检查。
+- `generated/special_derived.json` 随 owner 包导入，它与天赋树的逐字节一致由 RePoE 的 `mise run adapter:keystones` 检查；合并后的词条规则校验与审计通过 `pobr-parity mod-audit`（或 `pipeline/diagnostics/modifier-audit.sh`）执行。
 - `mise exec -- node web/scripts/bench-calc.mjs`：用三个已提交构筑测真实 WASM 的非缓存计算和 16 项批量计算。
   需要先构建 WASM、同步数据；`--reference <old-pkg>` 另检查完整输出是否一致，适用于保持行为的优化。
   v2 报告另记录数据读取/校验、WASM 初始化各阶段、任何预热前的首次计算、实际构建收据和进程峰值 RSS。

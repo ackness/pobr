@@ -13,6 +13,7 @@ pub mod corpus;
 pub mod diagnose;
 pub mod exporter_impact;
 pub mod exporter_rules;
+pub mod mod_audit;
 pub mod pob_keys;
 pub mod reference_check;
 pub mod snapshot;

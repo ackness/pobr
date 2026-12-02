@@ -207,7 +207,7 @@ translateLinesDetailed，旧包没有时用 translateLines）
 ### 完整解析与规则分类
 
 编译时递归校验特殊规则的 flag、tag 字段／对象、捕获、handler、运算。
-precompile-mods --check 校验运行时合并后的全规则，输出哈希、顺序和来源；
+`pobr-parity mod-audit --check` 校验运行时合并后的全规则，输出哈希、顺序和来源；
 pipeline/diagnostics/modifier-audit.sh 在审计前先执行它。StatId 是开放名，解析通过不证明计算支持。
 见[规则验证说明](contributing-mods.md#7-validate-test-and-open-a-pr)。
 

@@ -253,7 +253,7 @@ def output_report(lock_path, data_root):
                        "POBR_SNAPSHOT_REPORT": str(report)}
         # A shell override for the old patch must not redirect a freshly installed bump.
         environment.pop("POBR_DATA_VERSION", None)
-        subprocess.run(["bash", "devs/scripts/driver.sh", "snapshot:report"], cwd=ROOT,
+        subprocess.run(["python3", "-m", "devtools", "dev", "snapshot:report"], cwd=ROOT,
                        env=environment, check=True, stdout=sys.stderr)
         return bundle.decode(report.read_bytes())
 

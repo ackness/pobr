@@ -19,11 +19,10 @@ FULL_FILES = {
     "web/package.json", "web/pnpm-lock.yaml", "web/pnpm-workspace.yaml",
     ".github/dependabot.yml", "devtools/ci_plan.py",
     "devs/scripts/release-policy.py", "devs/scripts/release-check.sh",
-    "devs/scripts/check-workflows.sh", "devs/scripts/driver.sh",
+    "devs/scripts/check-workflows.sh",
     "devs/scripts/tool-versions.py", "devs/scripts/install-tool.py",
     "devs/scripts/ci-rust-tests.py",
     "devs/scripts/setup-environment.sh", "devs/scripts/pob2-luajit.sh",
-    "devs/ci/parse-coverage-baseline.json",
 }
 DOCUMENTATION_SIDECARS = {"apps/pobr-wasm/tests/fixtures/pob2-planner.md"}
 DATA_LOCK = "pipeline/data.lock.json"

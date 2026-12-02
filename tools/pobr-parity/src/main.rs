@@ -36,6 +36,8 @@ enum Command {
     Snapshot(SnapshotArgs),
     /// Print the offline DisplayStatId -> PoB2 key mapping table.
     PobKeys(PobKeysArgs),
+    /// Validate modifier rule overlays and run source-wide parser audits.
+    ModAudit(ModAuditArgs),
 }
 
 #[derive(Debug, Args)]
@@ -133,6 +135,28 @@ struct PobKeysArgs {
     /// Include dynamic utility (Flask/Charm) stats instead of static sidebar catalog only.
     #[arg(long)]
     all: bool,
+}
+
+#[derive(Debug, Args)]
+struct ModAuditArgs {
+    /// Version data directory (e.g. `data/<version>`). Defaults to `data/CURRENT`.
+    #[arg(long)]
+    data: Option<PathBuf>,
+    /// Only validate overlay JSON (deserialize + unknown fields + compile).
+    #[arg(long)]
+    check: bool,
+    /// Run source-wide parser audit and write JSON report here.
+    #[arg(long)]
+    audit: Option<PathBuf>,
+    /// Export source-wide sample lines for the PoB2 oracle.
+    #[arg(long)]
+    audit_corpus: Option<PathBuf>,
+    /// Compare audit samples with run-parsemod.sh JSONL.
+    #[arg(long)]
+    oracle_results: Option<PathBuf>,
+    /// Compare against a prior audit; regressions return nonzero.
+    #[arg(long)]
+    baseline: Option<PathBuf>,
 }
 
 fn main() -> ExitCode {
@@ -276,6 +300,42 @@ fn run(cli: Cli) -> Result<Option<String>, Box<dyn std::error::Error>> {
                 }
                 Ok(Some(out))
             }
+        }
+        Command::ModAudit(args) => {
+            if (args.oracle_results.is_some() || args.baseline.is_some()) && args.audit.is_none() {
+                return Err("--oracle-results and --baseline require --audit <file>".into());
+            }
+            if (args.audit.is_some() || args.audit_corpus.is_some()) && args.check {
+                return Err("audit mode is separate from --check".into());
+            }
+            let raw_dir = args.data.unwrap_or_else(pobr_gamedata::current_data_dir);
+            let data_dir = raw_dir.canonicalize().unwrap_or(raw_dir);
+            if !data_dir.is_dir() {
+                return Err(
+                    format!("--data directory does not exist: {}", data_dir.display()).into(),
+                );
+            }
+            if let Some(path) = &args.audit_corpus {
+                pobr_parity::mod_audit::audit::write_corpus(&data_dir, path)?;
+            }
+            if let Some(path) = &args.audit {
+                pobr_parity::mod_audit::audit::run(
+                    &data_dir,
+                    path,
+                    args.oracle_results.as_deref(),
+                    args.baseline.as_deref(),
+                )?;
+                return Ok(None);
+            }
+            if args.audit_corpus.is_some() {
+                return Ok(None);
+            }
+            let validation = pobr_parity::mod_audit::check::inspect(&data_dir)?;
+            eprintln!(
+                "pobr-parity mod-audit: overlay JSON validation passed ({})",
+                data_dir.display()
+            );
+            Ok(Some(serde_json::to_string_pretty(&validation)?))
         }
     }
 }

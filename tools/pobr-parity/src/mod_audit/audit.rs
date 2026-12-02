@@ -62,7 +62,7 @@ pub struct Audit {
     #[serde(default)]
     pub source_metadata: BTreeMap<String, Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rule_validation: Option<crate::check::ValidationReport>,
+    pub rule_validation: Option<super::check::ValidationReport>,
     pub source_counts: BTreeMap<String, usize>,
     pub summary: BTreeMap<String, usize>,
     pub entries: BTreeMap<String, Entry>,
@@ -408,9 +408,9 @@ fn parse_entry(
 }
 
 pub fn build(data: &Path, oracle: Option<&Path>) -> Result<Audit, String> {
-    let validation = crate::check::inspect(data)?;
+    let validation = super::check::inspect(data)?;
     let (corpus, source_counts) = collect(data)?;
-    let rules = crate::parsed::compile_parser_rules(data)?;
+    let rules = super::compile_parser_rules(data)?;
     let vendor = oracle.map(vendor_results).transpose()?;
     let mut entries = BTreeMap::new();
     let mut summary = BTreeMap::new();
@@ -547,7 +547,7 @@ pub fn run(
             Ok(audit)
         })
         .transpose()?;
-    std::fs::write(out, crate::parsed::serialize_pretty_stable(&current)?)
+    std::fs::write(out, super::serialize_pretty_stable(&current)?)
         .map_err(|e| format!("{}: {e}", out.display()))?;
     eprintln!(
         "modifier audit: {} samples; {:?}",
@@ -557,7 +557,7 @@ pub fn run(
     if let Some(previous) = previous {
         let delta = compare(&current, &previous);
         let delta_path = out.with_extension("delta.json");
-        std::fs::write(&delta_path, crate::parsed::serialize_pretty_stable(&delta)?)
+        std::fs::write(&delta_path, super::serialize_pretty_stable(&delta)?)
             .map_err(|e| format!("{}: {e}", delta_path.display()))?;
         eprintln!(
             "modifier audit: {} regressions, {} new gaps, {} resolved, {} removed",
@@ -629,7 +629,7 @@ mod tests {
 
     #[test]
     fn radius_grant_audit_uses_the_runtime_target_parser_and_rejects_unknown_payloads() {
-        let rules = crate::parsed::compile_parser_rules(std::path::Path::new(concat!(
+        let rules = crate::mod_audit::compile_parser_rules(std::path::Path::new(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../fixtures/synthetic-pack"
         )))
@@ -679,7 +679,7 @@ mod tests {
 
     #[test]
     fn separate_text_consumers_are_not_modifier_parser_gaps() {
-        let rules = crate::parsed::compile_parser_rules(std::path::Path::new(concat!(
+        let rules = crate::mod_audit::compile_parser_rules(std::path::Path::new(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../fixtures/synthetic-pack"
         )))

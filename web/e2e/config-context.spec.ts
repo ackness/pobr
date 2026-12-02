@@ -121,8 +121,19 @@ test('read tracking is requested only while Config is open, including edits and 
         requests.push({ ...session });
       }
     };
+    const applyPatch = (target: ContextRequest, patch: unknown) => {
+      if (!patch || typeof patch !== 'object' || !('op' in patch)) return;
+      const op = (patch as { op: unknown }).op;
+      if (op === 'character') {
+        const level = (patch as { level?: unknown }).level;
+        if (typeof level === 'number') target.level = level;
+      } else if (op === 'compound' && Array.isArray((patch as { patches?: unknown }).patches)) {
+        for (const inner of (patch as { patches: unknown[] }).patches) applyPatch(target, inner);
+      }
+    };
     const observePatch = (value: unknown) => {
       if (session && value && typeof value === 'object' && 'op' in value) {
+        applyPatch(session, value);
         requests.push({ ...session });
       }
     };

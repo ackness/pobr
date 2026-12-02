@@ -396,7 +396,7 @@ mod tests {
         write(
             "test/base/active_skill_types.json",
             serde_json::from_slice(include_bytes!(
-                "../../../fixtures/synthetic-pack/base/active_skill_types.json"
+                "../../../../fixtures/synthetic-pack/base/active_skill_types.json"
             ))
             .unwrap(),
         );
@@ -431,7 +431,7 @@ mod tests {
         );
         assert_eq!(first.replaced_files, ["overlay-common/special_mods.json"]);
         assert_eq!(report.input_sha256.len(), 5);
-        let rules = crate::parsed::compile_parser_rules(&data).unwrap();
+        let rules = crate::mod_audit::compile_parser_rules(&data).unwrap();
         assert_eq!(rules.weapon_types.0.len(), 1);
         assert_eq!(rules.weapon_types.0[0].flag, "Rapier");
         let parsed = pobr_rules::parse::mod_parser::parse_mod_engine(
@@ -536,7 +536,7 @@ mod tests {
         std::fs::create_dir_all(&base).unwrap();
         std::fs::write(
             base.join("active_skill_types.json"),
-            include_bytes!("../../../fixtures/synthetic-pack/base/active_skill_types.json"),
+            include_bytes!("../../../../fixtures/synthetic-pack/base/active_skill_types.json"),
         )
         .unwrap();
         std::fs::write(base.join("weapon_types.json"), "{}").unwrap();
@@ -574,8 +574,3 @@ mod tests {
         std::fs::remove_dir_all(&tmp).ok();
     }
 }
-
-#[cfg(all(feature = "test-real-data", not(test)))]
-#[doc(hidden)]
-#[path = "../tests/real_data/check.rs"]
-pub mod real_data;

@@ -55,7 +55,7 @@
 | 改动 | 相关验收证据 |
 |------|------|
 | Rust 局部逻辑 / 算法 | 代码与调用方审阅、能复现变化的回归断言；需要时 `mise run verify <crate> <suite> [filter]`；合并前须有绿色的 `mise run ci <branch>` |
-| 词条规则 | 填写游戏来源与 `examples`；协调者整批运行一次 `mise run regen`，解析覆盖率上升时同步抬高 `devs/ci/parse-coverage-baseline.json` |
+| 词条规则 | 填写游戏来源与 `examples`；运行 `pobr-parity mod-audit --check` 与 `cargo test -p pobr-parity --test real_data` 校验合并规则与示例 |
 | 计算 / Modifier / parser | 定向机制用例；合并前须有绿色的 `mise run ci <branch>`（含 parity / reference 基线）；调查性 accuracy/triage 按批次另选 |
 | 跨 crate API / 数据结构 | 直接使用者的契约与回归用例；合并前须有绿色的 `mise run ci <branch>` |
 | Web TS / React / Worker | typecheck、相关 Vitest / Worker 测试；交互改动运行本地 [`mise run e2e`](development-workflow.md#浏览器测试)（`@smoke` 加受影响的 spec） |
@@ -116,23 +116,22 @@ mise run audit:display [--release <tag>] <构筑集>  # 不开浏览器看网页
 
 ## Workspace 结构
 
-以根 [Cargo.toml](../Cargo.toml)、各 crate 的 `src/lib.rs` 和契约 / 回归测试为准。14 个成员：9 个库、2 个应用、3 个 Rust 工具（`tools/precompile-mods`、`tools/pobr-pack`、`tools/pobr-parity`）；`web/` 与 Lua oracle 不在 Cargo workspace 里。把 RePoE 事实转换成运行 JSON 的 `pobr-data-adapter` 及其领域政策在 [ackness/repoe](https://github.com/ackness/repoe/tree/master/tools/pobr-data-adapter)，经不可移动的 tag `contract/<n>.<m>` 依赖本仓库的数据契约 `pobr-data`。改动数据包类型、加载解释或数据仓库调用的 `pobr-data` 代码前，先读[数据契约版本](data-architecture.md#31-数据契约版本)：何时把 `CONTRACT_VERSION` 加 1、何时打 tag 只在那里规定；只改引擎不需要 tag。
+以根 [Cargo.toml](../Cargo.toml)、各 crate 的 `src/lib.rs` 和契约 / 回归测试为准。12 个成员：8 个库、2 个应用、2 个 Rust 工具（`tools/pobr-pack`、`tools/pobr-parity`）；`web/` 与 Lua oracle 不在 Cargo workspace 里。把 RePoE 事实转换成运行 JSON 的 `pobr-data-adapter` 及其领域政策在 [ackness/repoe](https://github.com/ackness/repoe/tree/master/tools/pobr-data-adapter)，经不可移动的 tag `contract/<n>.<m>` 依赖本仓库的数据契约 `pobr-data`。改动数据包类型、加载解释或数据仓库调用的 `pobr-data` 代码前，先读[数据契约版本](data-architecture.md#31-数据契约版本)：何时把 `CONTRACT_VERSION` 加 1、何时打 tag 只在那里规定；只改引擎不需要 tag。
 
 | 成员 | 职责 |
 |------|------|
 | `crates/pobr-data` | 纯数据定义（入库 JSON 格式在 `catalog/`，另有 damage / build_config / display_stat / stat / monster 等类型，以及数据仓库 adapter 也用的纯文本工具 `text`），不含计算或 I/O，是所有 crate 的底层 |
 | `crates/pobr-calc` | 纯数学计算内核：`model/`、`aggregate/`（`ModDb`）、`calc/`、`attribute/`（`TraceGraph`）；只依赖 `pobr-data` 与 `thiserror`，不做文本解析或 I/O |
 | `crates/pobr-rules` | 词条文本解析（`parse/`）、规则与统一 `HandlerRegistry`（`rules/`、`handlers/`）、来源接入（`ingest/`）、技能环境（`skill_env/`）与带规则会话（`session`）；不做 I/O |
-| `crates/pobr-core` | 临时零逻辑兼容重导出层，仅供 `apps/pobr-wasm` 过渡期使用；迁移完成后删除 |
 | `crates/pobr-gamedata` | 运行时数据加载器；计算所需游戏数据的文件 I/O 集中在此：`GameData::new(version_dir)` 按域懒加载，WASM 用 `GameData::from_memory` |
 | `crates/pobr-i18n` | 与语言无关的游戏文本引擎：`LocalePack` 读入一种语言的翻译库语言包（调用方传入内容，不做 I/O），回退链由语言包 `_meta.json` 的 `fallback` 声明；`lines::LineParser`（目标语言词条行 → 英文规范行）与 `LineRenderer`（英文 → 目标语言显示）按语言包模板匹配，是否为目标语言也由模板与名词判断；只依赖 `pobr-data` |
 | `crates/pobr-tree` | 天赋树拓扑、已分配节点的词条收集、范围珠宝、加点编辑（`allocation::AllocationTree::edit`） |
-| `crates/pobr-build` | Build 状态、PoB 构筑码编解码与 XML 读写（`xml_build` / `xml_write`）、游戏 Planner `.build` 导入导出（`planner_file`）、导入识别、计算编排、诊断和构筑对比；`locale` 为 CLI 严格加载语言链，为 WASM 按快照惰性加载并缓存，两端复用语言表读取和回退规则 |
+| `crates/pobr-build` | Build 状态、PoB 构筑码编解码与 XML 读写（`xml_build` / `xml_write`）、游戏 Planner `.build` 导入导出（`planner_file`）、导入识别、计算编排、`BuildSession` 增量编辑、共享 JSON API、展示目录与明细（`display/`）、诊断和构筑对比；`locale` 为 CLI 严格加载语言链，为 WASM 按快照惰性加载并缓存，两端复用语言表读取和回退规则 |
 | `crates/pobr-item` | `ParsedItem` 共享物品原文分段；编辑视图（`ItemDraft`）保留注解与未选变体，计算视图解析已选词条与局部属性。`pobr-rules` 负责词条规则映射与来源接入，`pobr-calc` 负责汇总与计算 |
 | `apps/pobr-cli` | CLI `pobr`：`calculate` / `calculate-build` / `parse-mod` / `explain-mod` / `parse-item` / `decode-code` / `encode-code`，全局 `--lang <code>` 按数据包语言包读入与显示词条行；命令逻辑在 lib |
-| `apps/pobr-wasm` | `build_api/` 的 JSON 契约；默认 features 可在宿主测试，`wasm` 启用绑定，`diagnostics` 启用计时与 fixture 生成目标 |
-| `tools/precompile-mods` | 词条规则离线预编译、语料覆盖与审计（`generated/parsed_mods.json`、`modifier-audit.json`；`--check` 校验运行时合并后的规则集） |
-| `tools/pobr-parity` | 离线 PoB2 对账、exporter 规则裁剪、语料诊断（`calculate-build` / `diagnose` / `accuracy` / `snapshot` / `pob-keys`），严格不进入 `pobr-cli` / `pobr-wasm` 依赖树 |
+| `apps/pobr-wasm` | 薄 WASM FFI 边界壳与 `build_api/` 的 `ts-rs` 契约导出；默认 features 可在宿主测试，`wasm` 启用绑定，`diagnostics` 启用计时与 fixture 生成目标 |
+| `tools/pobr-pack` | 离线事实与语言打包工具，服务 v3 `patch:sync` 流水线 |
+| `tools/pobr-parity` | 离线 PoB2 对账、exporter 规则裁剪、语料诊断与词条规则校验/审计（`calculate-build` / `diagnose` / `accuracy` / `snapshot` / `pob-keys` / `mod-audit`），严格不进入 `pobr-cli` / `pobr-wasm` 依赖树 |
 | `tools/pob2-oracle` | 非 workspace 成员（Lua wrapper）：无界面启动固定版本 PoB2，把完整计算分解输出为 JSON |
 
 依赖方向：`pobr-data` 在最底层；`pobr-build` 组合计算、物品、树与数据加载；应用层使用它们。生产计算核心不读文件；测试辅助（`pobr-rules` 的 `test-rules`、`pobr-gamedata` 的 `test-pins`、`pobr-data` 的 `test-fixtures`）在 feature 后面，只由 dev-dependencies 启用。

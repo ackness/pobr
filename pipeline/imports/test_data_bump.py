@@ -378,7 +378,7 @@ class OutputReportTests(unittest.TestCase):
 
     def test_report_uses_installed_data_and_shared_snapshot_command(self):
         def run(command, **kwargs):
-            self.assertEqual(command, ["bash", "devs/scripts/driver.sh", "snapshot:report"])
+            self.assertEqual(command, ["python3", "-m", "devtools", "dev", "snapshot:report"])
             environment = kwargs["env"]
             self.assertNotIn("POBR_DATA_VERSION", environment)
             self.assertEqual(environment["POBR_DATA_ROOT"], "/tmp/new-data")

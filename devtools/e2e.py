@@ -2,15 +2,12 @@
 """Run the Playwright suite locally in tiers, after checking that its inputs are current.
 
   mise run e2e [smoke|affected|default|release] [--workers N] [--plan-only] [<playwright args>]
-  mise run release:e2e-check [<rev>]
 
 `affected` (the default) runs the @smoke tests plus the specs mapped from the files changed
-against origin/master. `release` runs every matrix cell and the three isolated configs, and
-on a clean tree writes a receipt keyed by the tree hash that release:e2e-check looks for.
+against origin/master. `release` runs every matrix cell and the three isolated configs.
 """
 
 import argparse
-from datetime import UTC, datetime
 import fnmatch
 import hashlib
 import json
@@ -30,7 +27,6 @@ from . import ROOT, ci_plan as planner
 TIERS = ("smoke", "affected", "default", "release")
 WORKERS = min(8, max(4, (os.cpu_count() or 4) // 4))  # Scale modestly with cores; each worker runs Chromium + WASM.
 PORTS = range(4200, 5000)  # Outside the fixed defaults of the configs (4173, 4177, 4184, 4186).
-RECEIPT = "pobr-e2e-release/v1"
 
 
 class Suite(NamedTuple):
@@ -397,73 +393,6 @@ def summary(results, env, root=ROOT):
         print("  Traces are off locally; rerun with POBR_E2E_TRACE=1 to record them.", flush=True)
 
 
-def git(*args, root=ROOT):
-    result = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True)
-    if result.returncode:
-        raise Stop(f"git {' '.join(args)} failed: {result.stderr.strip()}")
-    return result.stdout.strip()
-
-
-def snapshot(root=ROOT):
-    """The commit, tree and clean state a release receipt is keyed by."""
-    return {"commit": git("rev-parse", "HEAD", root=root), "tree": git("rev-parse", "HEAD^{tree}", root=root),
-            "clean": git("status", "--porcelain", "--untracked-files=normal", root=root) == ""}
-
-
-def receipt_path(tree, root=ROOT):
-    return root / ".cache/e2e" / f"release-{tree}.json"
-
-
-def release_receipt(before, after, results, workers, started, finished, root=ROOT):
-    lock = (root / planner.DATA_LOCK).read_bytes()
-    version = json.loads((root / "web/node_modules/@playwright/test/package.json").read_text())["version"]
-    return {
-        "schema": RECEIPT, "passed": all(result.ok for result in results) and before == after and before["clean"],
-        "commit": before["commit"], "tree": before["tree"], "clean": before["clean"] and after["clean"],
-        "data_lock_sha256": sha256(lock), "playwright": version, "workers": workers,
-        "suites": [{"name": r.suite, "passed": r.passed, "failed": r.failed, "flaky": r.flaky,
-                    "skipped": r.skipped, "seconds": round(r.seconds, 1)} for r in results],
-        "started": started, "finished": finished,
-    }
-
-
-def passing_receipt(path, tree):
-    try:
-        receipt = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    suites = {suite.get("name"): suite for suite in receipt.get("suites", [])}
-    complete = all(name in suites and suites[name].get("failed") == 0 and suites[name].get("passed", 0) > 0
-                   for name in (suite.name for suite in RELEASE))
-    ok = receipt.get("schema") == RECEIPT and receipt.get("tree") == tree and receipt.get("passed") is True
-    return receipt if ok and complete and receipt.get("clean") is True else None
-
-
-def worktrees(root=ROOT):
-    """This checkout first, then the repository's other worktrees (the receipt stays where it ran)."""
-    listed = [Path(line.removeprefix("worktree ")) for line in
-              git("worktree", "list", "--porcelain", root=root).splitlines() if line.startswith("worktree ")]
-    return [root, *(path for path in listed if path.resolve() != root.resolve())]
-
-
-def release_check(rev, root=ROOT):
-    try:
-        tree = git("rev-parse", "--verify", f"{rev}^{{tree}}", root=root)
-        for checkout in worktrees(root):
-            receipt = passing_receipt(receipt_path(tree, checkout), tree)
-            if receipt:
-                counts = ", ".join(f"{suite['name']} {suite['passed']}" for suite in receipt["suites"])
-                print(f"PASS release E2E for {rev} (tree {tree[:12]}): commit {receipt['commit'][:12]}, "
-                      f"finished {receipt['finished']}, {counts} passed; {receipt_path(tree, checkout)}")
-                return 0
-    except Stop as error:
-        print(f"FAIL release E2E check: {error}")
-        return 1
-    print(f"FAIL no passing release E2E receipt for {rev} (tree {tree[:12]}): "
-          "run `mise run e2e release` on a clean checkout of that tree")
-    return 1
-
-
 def parse(argv):
     """Runner options, then Playwright's: after `--`, or any argument the runner does not know (mise drops `--`)."""
     if "--" in argv:
@@ -483,11 +412,6 @@ def parse(argv):
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
-    if argv[:1] == ["release-check"]:
-        if len(argv) > 2:
-            print("usage: mise run release:e2e-check [<rev>]", file=sys.stderr)
-            return 2
-        return release_check(argv[1] if len(argv) == 2 else "HEAD")
     args, extra = parse(argv)
     env = dict(os.environ)
     try:
@@ -500,27 +424,12 @@ def main(argv=None):
             print(f"  {reason}", flush=True)
         if args.plan_only or not selection.suites:
             return 0
-        before = snapshot() if args.tier == "release" else None
         Inputs(env=env).prepare()
         port = int(env["POBR_E2E_PORT"]) if env.get("POBR_E2E_PORT") else None
         if port is not None and not port_free(port):
             raise Stop(f"POBR_E2E_PORT={port} is already in use")
-        started = datetime.now(UTC).isoformat(timespec="seconds")
         results = [run_suite(suite, port or free_port(ROOT), args.workers, extra, env) for suite in selection.suites]
-        finished = datetime.now(UTC).isoformat(timespec="seconds")
         summary(results, env)
-        if before is not None:
-            receipt = release_receipt(before, snapshot(), results, args.workers, started, finished)
-            if extra:
-                print("No release receipt: extra Playwright arguments change what the release run covers.", flush=True)
-            elif not receipt["clean"]:
-                print("No release receipt: the tree had uncommitted changes (commit them and rerun).", flush=True)
-            elif receipt["passed"]:
-                path = receipt_path(before["tree"])
-                path.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
-                print(f"Release receipt: {path.relative_to(ROOT)}", flush=True)
-            else:
-                print("No release receipt: a suite failed or HEAD changed during the run.", flush=True)
         return int(not all(result.ok for result in results))
     except (Stop, ValueError) as error:
         print(f"STOP {error}", flush=True)

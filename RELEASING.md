@@ -67,7 +67,6 @@ mise run data:bump ackness/repoe game/<patch>-<n> ackness/poe2-zh-cn-stats local
 | 文件 | 何时改 | 怎么改 |
 | --- | --- | --- |
 | `web/src/lib/configGameRelevance.json` | 新游戏包且排除集合改变时 | `mise exec -- python3 -m devtools config-relevance` |
-| `devs/ci/parse-coverage-baseline.json` | 解析覆盖率改变时 | 按文件 `_meta.regen` 运行 `mise exec -- bash devs/scripts/regen-check.sh` 后更新 |
 | `examples/output-snapshot.json` | 任何构筑计算输出值改变时 | 0 数值差异时无需重录（`output_snapshot_matches` 允许 `runtime_identity` 变化自动通过）；有输出变化时审阅并填写 L2 每行归因后运行 `mise run snapshot:record` |
 | `devs/reference-sources.json` 的 `pob2.data_version` 和 PoB2 golden（如 `examples/demo-bd-test/panel-golden.json`） | PoB2 跟上当前补丁时 | 核实 pin 的游戏版本，用对应 PoB2 重抓参考；落后期间保留旧身份，不给旧 golden 重贴新版本 |
 
@@ -250,15 +249,14 @@ git commit -m "chore: release v0.x.y"
 git push -u origin HEAD
 gh pr create --draft --title "chore: release v0.x.y" --body-file .cache/release-notes.md
 mise run ci release/v0.x.y
-mise run e2e release   # 须全部通过：本地完整浏览器套件，写下该提交 tree 的回执（独享多核主机可加 --workers 6）
-mise run release:e2e-check HEAD
+mise run e2e release   # 须全部通过：本地完整浏览器套件（独享多核主机可加 --workers 6）
 # 两端均绿后再转为正式 PR 并核对合并前检查（PR gate 看 gh pr checks；workflow_dispatch 的 Full gate 按 run ID / headSha 核对）：
 gh pr ready <PR号>
 gh pr checks <PR号>
 mise run ci-status --branch release/v0.x.y
 ```
 
-- 浏览器套件只在本地运行（`mise run ci` 不再接受 `--e2e`）；层级、回执与端口见[浏览器测试](docs/development-workflow.md#浏览器测试)。
+- 浏览器套件只在本地运行（`mise run ci` 不再接受 `--e2e`）；层级与端口见[浏览器测试](docs/development-workflow.md#浏览器测试)。
   发版带新游戏补丁时，先完成 [§2 的新补丁验收](#2-新游戏补丁pobr-改锁)；仍须运行完整的 `e2e release`。
 - 若 `e2e release` 失败，**不要把修补提交到 `release/v0.x.y`**：先在针对 `origin/master` 的独立修复 PR 中修复并合入，再 `git fetch origin && git switch -C release/v0.x.y origin/master` 重建发版分支，将修复 PR 补入 `CHANGELOG.md`，重新提交、触发 `mise run ci release/v0.x.y` 并重跑 `e2e release`。
 - 完整执行要点与常见坑恢复步骤见 [release-pobr skill](.agents/skills/release-pobr/SKILL.md)。
@@ -283,12 +281,11 @@ CHANGELOG 的一节用英文写，读者依次是 pobr.win 的玩家、使用 WA
   ```sh
   git fetch origin
   git log -1 --format='%H %s' origin/master   # 应是 release/v0.x.y 的合并提交
-  mise run release:e2e-check <合并提交>        # 须 PASS
   git tag -a v0.x.y -m "Release v0.x.y" <合并提交>
   git push origin v0.x.y
   ```
 
-- `release:e2e-check` 不通过时，`git switch --detach <合并提交>` 后重跑 `mise run e2e release`，通过后再打 tag。
+- 若 `origin/master` 在合并前前进导致合并树变化，`git switch --detach <合并提交>` 后重跑 `mise run e2e release`，通过后再打 tag。
 - tag 触发 [release.yml](.github/workflows/release.yml)：`release identity` 核对 tag 等于 workspace 版本、
   `Cargo.lock` 一致、CHANGELOG 有本版一节且 tag 指向该提交；`release validation` 对该提交运行完整 CI；
   `publish standalone WASM` 创建 GitHub Release `v0.x.y`，附上同次构建的 WASM 包、体积报告和 `SHA256SUMS`，

@@ -1,4 +1,4 @@
-"""Contracts for the local E2E runner: tiers, affected mapping, ports, preflight and release receipts. No browser."""
+"""Contracts for the local E2E runner: tiers, affected mapping, ports and preflight. No browser."""
 
 import contextlib
 import io
@@ -54,7 +54,7 @@ class TierTests(unittest.TestCase):
     def test_docs_and_scripts_run_nothing_and_say_so(self):
         for files in (["docs/development-workflow.md"], ["devs/scripts/e2e.py", "RELEASING.md"],
                       ["web/src/lib/statDisplay.test.ts", "web/worker-tests/import.test.mjs",
-                       "web/scripts/bench-calc.mjs", "web/README.md"], ["crates/pobr-core/tests/aggregation.rs"]):
+                       "web/scripts/bench-calc.mjs", "web/README.md"], ["crates/pobr-calc/tests/aggregation.rs"]):
             with self.subTest(files=files):
                 selection = affected(*files)
                 self.assertEqual(selection.suites, ())
@@ -89,7 +89,7 @@ class TierTests(unittest.TestCase):
                 self.assertEqual([suite.name for suite in affected(name).suites], ["default"])
 
     def test_engine_changes_run_smoke_plus_calc_and_import_specs(self):
-        for name in ("crates/pobr-core/src/calc/offence.rs", "apps/pobr-wasm/src/lib.rs",
+        for name in ("crates/pobr-calc/src/calc/offence.rs", "apps/pobr-wasm/src/lib.rs",
                      "pipeline/data.lock.json", "Cargo.lock"):
             with self.subTest(name=name):
                 grep = main_grep(affected(name))
@@ -302,89 +302,6 @@ class PreflightTests(unittest.TestCase):
             inputs.prepare()
         self.assertIn("mise run warm /checkouts/main", out.getvalue())
         self.assertFalse(run.ran("warm"))
-
-
-class ReceiptTests(unittest.TestCase):
-    def setUp(self):
-        temp = tempfile.TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
-        self.git("init", "-q")
-        for name, text in {"pipeline/data.lock.json": "{}",
-                           "web/node_modules/@playwright/test/package.json": '{"version": "1.2.3"}'}.items():
-            (self.root / name).parent.mkdir(parents=True, exist_ok=True)
-            (self.root / name).write_text(text)
-        (self.root / ".gitignore").write_text("web/node_modules/\n.cache/\n")
-        self.commit("first")
-        self.commit("second")
-
-    def git(self, *args):
-        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=self.root,
-                              check=True, capture_output=True, text=True).stdout.strip()
-
-    def commit(self, message):
-        (self.root / "file.txt").write_text(message)
-        self.git("add", ".")
-        self.git("commit", "-qm", message)
-
-    def results(self, failed=0):
-        return [e2e.Result(suite.name, int(failed > 0), 3, failed, 0, 0, 1.5) for suite in e2e.RELEASE]
-
-    def write(self, receipt):
-        path = e2e.receipt_path(receipt["tree"], self.root)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(receipt))
-
-    def receipt(self, results=None, after=None):
-        before = e2e.snapshot(self.root)
-        return e2e.release_receipt(before, after or before, results or self.results(), 4, "s", "f", self.root)
-
-    def check(self, rev):
-        with contextlib.redirect_stdout(io.StringIO()) as out:
-            code = e2e.release_check(rev, self.root)
-        return code, out.getvalue()
-
-    def test_receipt_is_keyed_by_the_tree_and_records_the_run(self):
-        receipt = self.receipt()
-        tree = self.git("rev-parse", "HEAD^{tree}")
-        self.assertTrue(receipt["passed"])
-        self.assertEqual((receipt["tree"], receipt["commit"]), (tree, self.git("rev-parse", "HEAD")))
-        self.assertEqual(e2e.receipt_path(tree, self.root).name, f"release-{tree}.json")
-        self.assertEqual((receipt["playwright"], receipt["workers"]), ("1.2.3", 4))
-        self.assertEqual(len(receipt["data_lock_sha256"]), 64)
-        self.assertEqual([suite["name"] for suite in receipt["suites"]],
-                         ["matrix", "calcs-config", "item-display", "controls"])
-
-    def test_check_passes_for_the_tree_and_fails_for_another(self):
-        self.write(self.receipt())
-        self.assertEqual(self.check("HEAD")[0], 0)
-        code, out = self.check("HEAD~1")
-        self.assertEqual(code, 1)
-        self.assertIn("mise run e2e release", out)
-        self.assertEqual(self.check("no-such-rev")[0], 1)
-
-    def test_a_merge_commit_with_the_same_tree_matches(self):
-        self.write(self.receipt())
-        self.git("commit", "-q", "--allow-empty", "-m", "merge-like commit, same tree")
-        self.assertEqual(self.check("HEAD")[0], 0)
-
-    def test_failed_dirty_or_moved_runs_never_pass(self):
-        self.assertFalse(self.receipt(self.results(failed=1))["passed"])
-        moved = {**e2e.snapshot(self.root), "tree": "0" * 40}
-        self.assertFalse(self.receipt(after=moved)["passed"])
-        (self.root / "file.txt").write_text("uncommitted")
-        dirty = self.receipt()
-        self.assertFalse(dirty["clean"])
-        self.assertFalse(dirty["passed"])
-
-    def test_check_rejects_incomplete_or_tampered_receipts(self):
-        good = self.receipt()
-        for broken in ({**good, "suites": good["suites"][:1]}, {**good, "passed": False}, {**good, "clean": False},
-                       {**good, "schema": "other"},
-                       {**good, "suites": [{**suite, "failed": 1} for suite in good["suites"]]}):
-            with self.subTest(broken=broken):
-                self.write(broken)
-                self.assertEqual(self.check("HEAD")[0], 1)
 
 
 if __name__ == "__main__":

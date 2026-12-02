@@ -535,6 +535,7 @@ dependencies = [
  "pobr-gamedata",
  "pobr-rules",
  "serde",
+ "serde_ignored",
  "serde_json",
  "thiserror",
 ]
@@ -582,20 +583,6 @@ dependencies = [
  "serde_json",
  "ts-rs",
  "wasm-bindgen",
-]
-
-[[package]]
-name = "precompile-mods"
-version = "0.0.58"
-dependencies = [
- "pobr-calc",
- "pobr-data",
- "pobr-gamedata",
- "pobr-rules",
- "precompile-mods",
- "serde",
- "serde_ignored",
- "serde_json",
 ]
 
 [[package]]
