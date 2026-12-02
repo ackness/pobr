@@ -35,6 +35,7 @@ pub struct StatLineTemplate {
 /// whose".
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub enum TextOrigin {
     /// Drafted by a model and reviewed before shipping.
     Agent,

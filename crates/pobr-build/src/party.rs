@@ -12,6 +12,7 @@ use crate::{BuildData, BuildError, DataOrchestratorOptions, XmlError};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct Party {
     pub members: Vec<PartyMember>,
     /// The source build's outgoing blocks, never applied to itself.
@@ -20,6 +21,7 @@ pub struct Party {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct PartyMember {
     pub id: String,
     pub name: String,

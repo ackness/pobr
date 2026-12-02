@@ -21,6 +21,7 @@ use crate::{ItemDraft, LineBucket, ModLineDraft};
 ///
 /// Serde field order is part of the serialized output contract — do not reorder.
 #[derive(Debug, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct UniqueBase {
     pub item_class: String,
     pub name: String,
@@ -68,6 +69,8 @@ pub struct UniqueDraft {
 ///
 /// Serde field order is part of the serialized output contract — do not reorder.
 #[derive(Debug, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-rs", ts(rename = "UniqueEntry"))]
 pub struct UniqueCatalogEntry {
     pub bases: Vec<UniqueBase>,
     pub id: usize,

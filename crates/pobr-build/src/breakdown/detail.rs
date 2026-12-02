@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub enum DetailKind {
     Steps,
     Sources,
@@ -119,6 +120,7 @@ pub fn detail_descriptors_ref() -> &'static BTreeMap<String, DetailKind> {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct SourceDetail {
     pub name: String,
     /// None: nearest two decimals; Some(p): floor at p decimals.
@@ -130,24 +132,32 @@ pub struct SourceDetail {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct DetailInput {
     pub id: String,
+    #[cfg_attr(feature = "ts-rs", ts(type = "number | null"))]
     pub value: f64,
 }
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct DerivedDetail {
     pub formula: String,
     pub inputs: Vec<DetailInput>,
     pub context: Vec<DetailInput>,
 }
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-rs", ts(rename = "Breakdown"))]
 pub struct StatDetail {
+    #[cfg_attr(feature = "ts-rs", ts(as = "Option<DetailKind>", optional))]
     pub kind: DetailKind,
     #[serde(flatten)]
     pub breakdown: StatBreakdown,
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts-rs", ts(as = "Option<Vec<SourceDetail>>", optional))]
     pub sources: Vec<SourceDetail>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-rs", ts(optional))]
     pub derived: Option<DerivedDetail>,
 }
 

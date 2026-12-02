@@ -51,8 +51,10 @@ pub const BREAKDOWN_STATS: &[&str] = &[
 ];
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct BreakdownMod {
     /// `BASE` / `INC` / `MORE` / `FLAG` / `OVERRIDE` / `LIST`.
+    #[cfg_attr(feature = "ts-rs", ts(as = "pobr_data::modifier::ModType"))]
     pub mod_type: &'static str,
     /// The numeric view (`null` for Flag/Text mod lines). For an active
     /// BASE/INC/MORE line this is the applied number (per-stat scaling and
@@ -73,14 +75,17 @@ pub struct BreakdownMod {
 
 #[derive(Debug, Clone, serde::Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub enum BreakdownActor {
     Player,
     Minion { index: usize },
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct StatBreakdown {
     /// The actor whose modifiers and formula this breakdown describes.
+    #[cfg_attr(feature = "ts-rs", ts(as = "Option<BreakdownActor>", optional))]
     pub actor: BreakdownActor,
     /// The active BASE mod-line total (no class/base injection).
     pub base_total: f64,
@@ -95,23 +100,32 @@ pub struct StatBreakdown {
     pub formula: Option<BreakdownFormula>,
     /// `TotalHitAvg` only: how each damage type of the hit is built.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-rs", ts(optional))]
     pub damage: Option<HitDamageTable>,
     /// `TotalDPS` only: the `enemy_mitigation` step per damage type.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-rs", ts(optional))]
     pub mitigation: Option<Vec<HitMitigationRow>>,
     /// `TotalDotDPS` only: the `skill_dot` step per damage type.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-rs", ts(optional))]
     pub skill_dot: Option<Vec<SkillDotRow>>,
     /// `IgniteDPS` / `BleedDPS` / `PoisonDPS` only: the hit the ailment comes
     /// from and how many instances are active.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-rs", ts(optional))]
     pub ailment: Option<AilmentBreakdown>,
     /// `ActionRate` / `TotalDPS` only: the cycle behind the `reload` step.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-rs", ts(optional))]
     pub reload: Option<ReloadBreakdown>,
     /// `Armour` / `Evasion` / `EnergyShield` only: the `slot_scaled` step
     /// per item slot. The `extra` amounts add up to that step's operand.
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(
+        feature = "ts-rs",
+        ts(as = "Option<Vec<DefenceSlotBreakdown>>", optional)
+    )]
     pub slots: Vec<DefenceSlotBreakdown>,
     /// Two weapon passes only, for the stats each pass computes on its own
     /// (`ActionRate`, `HitChance`, `CritChance`, `CritMultiplier`,
@@ -119,13 +133,16 @@ pub struct StatBreakdown {
     /// then off hand. `formula` then holds the steps that merge the two
     /// hands' values, and `damage` / `mitigation` / `ailment` are per hand.
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts-rs", ts(as = "Option<Vec<HandBreakdown>>", optional))]
     pub hands: Vec<HandBreakdown>,
 }
 
 /// One weapon pass's own breakdown of a stat.
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct HandBreakdown {
     /// `main_hand` / `off_hand`.
+    #[cfg_attr(feature = "ts-rs", ts(type = "'main_hand' | 'off_hand'"))]
     pub hand: &'static str,
     /// The totals, lines and steps as that pass evaluates them; `formula`
     /// ends at the pass's own value (the operand of the matching
@@ -136,6 +153,7 @@ pub struct HandBreakdown {
 
 /// What the lines scoped to one item slot add to a defence.
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct DefenceSlotBreakdown {
     /// The slot name, as in `mods[].slot`.
     pub slot: String,
@@ -154,6 +172,7 @@ pub struct DefenceSlotBreakdown {
 
 /// The crossbow reload cycle: firing a magazine, then reloading.
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct ReloadBreakdown {
     /// Uses per second while firing (the value before the `reload` step).
     pub firing_rate: f64,
@@ -204,6 +223,7 @@ fn mod_entries(rows: &[ModEvaluation<'_>]) -> Vec<BreakdownMod> {
 
 /// One damage type of the main skill's hit, before the enemy's mitigation.
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct HitDamageRow {
     /// `Physical` / `Fire` / `Cold` / `Lightning` / `Chaos`.
     pub damage_type: String,
@@ -239,6 +259,7 @@ pub struct HitDamageRow {
 
 /// One damage type of the hit before conversion and gain.
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct HitDamageSource {
     /// `Physical` / `Fire` / `Cold` / `Lightning` / `Chaos`.
     pub damage_type: String,
@@ -265,6 +286,7 @@ pub struct HitDamageSource {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct HitDamageTable {
     pub rows: Vec<HitDamageRow>,
     /// Each damage type the hit starts with, before conversion and gain
@@ -280,6 +302,7 @@ pub struct HitDamageTable {
 
 /// One damage type of the average hit against the configured enemy.
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct HitMitigationRow {
     /// `Physical` / `Fire` / `Cold` / `Lightning` / `Chaos`.
     pub damage_type: String,
@@ -314,6 +337,7 @@ pub struct HitMitigationRow {
 
 /// One damage type of the skill's own damage over time (not an ailment).
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct SkillDotRow {
     /// `Physical` / `Fire` / `Cold` / `Lightning` / `Chaos`.
     pub damage_type: String,
@@ -341,6 +365,7 @@ pub struct SkillDotRow {
 
 /// What a damaging ailment's steps are built from.
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct AilmentBreakdown {
     /// The non-critical and critical hit the ailment is applied by (the
     /// damage types that can apply it, before the enemy's mitigation), taken
@@ -393,6 +418,7 @@ pub struct AilmentBreakdown {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct AilmentSourceRow {
     /// `Physical` / `Fire` / `Cold` / `Lightning` / `Chaos`.
     pub damage_type: String,
@@ -401,6 +427,7 @@ pub struct AilmentSourceRow {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct BreakdownFormulaStep {
     /// `base` / `flat` / `enemy_flat` / `converted` / `increased` / `more` / `added_time` /
     /// `action_speed` / `override` / `cap` / `cooldown_cap` /
@@ -417,6 +444,7 @@ pub struct BreakdownFormulaStep {
     /// `no_crit_bonus` / `main_hand` / `off_hand_average` / `off_hand_added` /
     /// `off_hand_either` / `off_hand_alternating` / `stronger_hand` /
     /// `stronger_share` / `weaker_hand` / `reload` / `hit_interval`.
+    #[cfg_attr(feature = "ts-rs", ts(as = "pobr_core::calc::FormulaOp"))]
     pub op: &'static str,
     /// The amount the step applies (percentage points for `increased`,
     /// `converted`, `hit_chance`, `enemy_block`, `inevitable_penalty`,
@@ -442,6 +470,7 @@ pub struct BreakdownFormulaStep {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct BreakdownFormula {
     pub steps: Vec<BreakdownFormulaStep>,
     /// The displayed stat value the steps end at.
@@ -822,6 +851,7 @@ pub fn minion_stat_breakdown(
 /// leg, player-side, before enemy damage reduction — matches PoB2's Calcs
 /// page damage-breakdown basis; `avg` is used for share display).
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct MainSkillHitPart {
     /// `Physical` / `Fire` / `Cold` / `Lightning` / `Chaos`.
     pub damage_type: String,
@@ -835,6 +865,7 @@ pub struct MainSkillHitPart {
 /// centers on) plus its damage breakdown (the counterpart to PoB2's Main
 /// Skill sidebar plus its Calcs damage-breakdown area).
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct MainSkillBreakdown {
     /// The selected skill group (0-based, aligned with the build's socket groups).
     pub group_index: usize,

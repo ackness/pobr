@@ -1,7 +1,7 @@
 //! Thin adapter over `pobr_build::item_edit`'s rune socket editing: state
 //! reads, localized-input preprocessing, JSON (de)serialization and the
 //! `ApiError` mapping. Domain logic lives in `pobr_item::augments`.
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use pobr_build::item_edit;
 use pobr_item::ItemEditError;
@@ -41,11 +41,19 @@ pub fn rune_catalog_json(text: &str) -> Result<String, String> {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ReforgeRequest {
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(optional_fields = nullable))]
+pub(super) struct ReforgeRequest {
     text: String,
     runes: Vec<String>,
     #[serde(default)]
     sockets: Option<u32>,
+}
+
+#[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub(super) struct ItemTextResponse {
+    pub(super) text: String,
 }
 
 pub fn reforge_runes_json(request: &str) -> Result<String, String> {
@@ -69,6 +77,8 @@ fn reforge(request: &str) -> Result<String, ApiError> {
         &game,
     )
     .map_err(map_edit_error)?;
-    serde_json::to_string(&serde_json::json!({ "text": draft.build_raw() }))
-        .map_err(|e| ApiError::bad_request(e.to_string()))
+    serde_json::to_string(&ItemTextResponse {
+        text: draft.build_raw(),
+    })
+    .map_err(|e| ApiError::bad_request(e.to_string()))
 }

@@ -101,6 +101,7 @@ jobs:
       - name: Clippy
         run: cargo clippy --locked --workspace --all-targets --features pobr-core/benchmarks,pobr-build/benchmarks,pobr-wasm/diagnostics,pobr-wasm/wasm -- -D warnings
       - name: Workspace unit tests (data-free)
+        # Includes the WASM TypeScript schema drift check (also selected for generated-only edits).
         run: cargo test --locked --workspace --lib
       - name: Prepare pinned external data
         uses: ./.github/actions/prepare-data

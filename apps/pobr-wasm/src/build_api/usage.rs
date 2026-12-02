@@ -13,7 +13,8 @@ use super::request::{
 use crate::state;
 
 #[derive(Debug, Serialize)]
-struct LineUsageResponse {
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub(super) struct LineUsageResponse {
     usage: LineUsage,
     /// The items whose text could not be read, as `calculate_build_json`
     /// reports them: the ledger is of a character without them.

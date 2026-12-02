@@ -2,8 +2,6 @@
 //! (`decode_build_json`), plus current game planner and legacy China-server
 //! `.build` files (`decode_build_file_json`).
 
-use std::collections::BTreeMap;
-
 use pobr_build::loadout::{LoadoutDecodeError, decode_selected_build};
 use pobr_build::{
     Build, SetKind, SetSelection, active_selection, decode_pob_code, derive_loadouts,
@@ -22,107 +20,15 @@ mod wegame;
 pub use planner_file::encode_build_file_json;
 pub use wegame::import_trade_items_json;
 
+use pobr_build::build_file::{
+    DecodedBuild as BuildJson, DecodedCharacter as CharacterJson, DecodedGem as GemJson,
+    DecodedItems as ItemsJson, DecodedLoadout as LoadoutJson, DecodedNamedSet as NamedSetJson,
+    DecodedSlotItem as SlotItemJson, DecodedSocketGroup as SocketGroupJson,
+    DecodedSocketJewel as SocketJewelJson, DecodedTree as TreeJson,
+    DecodedUtilitySlot as UtilitySlotJson, DecodedWeaponSwap,
+};
+
 // 0.1 decode_build_json
-
-#[derive(Debug, Serialize)]
-struct CharacterJson {
-    level: u32,
-    class_name: String,
-    ascendancy_name: String,
-}
-
-#[derive(Debug, Serialize)]
-struct TreeJson {
-    allocated_nodes: Vec<u32>,
-    tree_version: Option<String>,
-    /// Attribute-choice small nodes (node skill id -> `"str"|"dex"|"int"`).
-    attribute_choices: BTreeMap<u32, &'static str>,
-}
-
-#[derive(Debug, Serialize)]
-struct SlotItemJson {
-    slot: String,
-    text: String,
-}
-
-#[derive(Debug, Serialize)]
-struct UtilitySlotJson {
-    slot: String,
-    text: String,
-    active: bool,
-}
-
-#[derive(Debug, Serialize)]
-struct SocketJewelJson {
-    /// The tree node's skill id for the jewel socket.
-    socket_node: u32,
-    text: String,
-}
-
-#[derive(Debug, Serialize)]
-struct ItemsJson {
-    equipped: Vec<SlotItemJson>,
-    jewels: Vec<String>,
-    /// Tree-socketed jewels (editable: maintained per-socket on the passive tree page).
-    socket_jewels: Vec<SocketJewelJson>,
-    equipment_jewels: Vec<SlotItemJson>,
-    flasks: Vec<UtilitySlotJson>,
-    /// Transcendent limbs, by stable slot id (`arm1` … `leg2`).
-    limbs: Vec<SlotItemJson>,
-}
-
-fn is_true(value: &bool) -> bool {
-    *value
-}
-
-#[derive(Debug, Serialize)]
-struct GemJson {
-    #[serde(skip_serializing_if = "is_true")]
-    enabled: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    count: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    enable_global_1: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    enable_global_2: Option<bool>,
-    skill_id: String,
-    level: u32,
-    quality: u32,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    stat_set_index: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    name_spec: Option<String>,
-    /// Written only for a corrupted gem.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    corrupted: bool,
-    /// The monster a minion gem summons, when the build chooses one.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    minion: Option<String>,
-    /// Which of the minion's skills it uses (1-based), when the build
-    /// chooses one.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    minion_skill: Option<u32>,
-}
-
-#[derive(Debug, Serialize)]
-struct SocketGroupJson {
-    include_in_full_dps: bool,
-    group_count: Option<f64>,
-    weapon_set: Option<u8>,
-    slot: Option<String>,
-    enabled: bool,
-    /// PoB's 1-based selection among this group's active skills.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    main_active_skill: Option<usize>,
-    /// PoB `<Skill source>` (equipment-granted skill groups get `Item:<id>:<name>`); `None` = a manual group.
-    /// Must be passed through the whole chain (web state -> request ->
-    /// encode); otherwise a granted group loses its source marker after a
-    /// share-code round trip, and the engine re-synthesizes it from the
-    /// item's mod lines -> the granted skill gets double-counted.
-    source: Option<String>,
-    active_skill_id: Option<String>,
-    gems: Vec<GemJson>,
-}
 
 /// The JSON shape for a config `<Input>` value (the three types output directly).
 fn config_value_json(value: &ConfigInputValue) -> serde_json::Value {
@@ -131,54 +37,6 @@ fn config_value_json(value: &ConfigInputValue) -> serde_json::Value {
         ConfigInputValue::Number(n) => serde_json::Value::from(*n),
         ConfigInputValue::Text(t) => serde_json::Value::from(t.clone()),
     }
-}
-
-#[derive(Debug, Serialize)]
-struct BuildJson {
-    party: pobr_build::party::Party,
-    weapon_swap: Option<super::request::WeaponSwapInput>,
-    character: CharacterJson,
-    tree: TreeJson,
-    items: ItemsJson,
-    socket_groups: Vec<SocketGroupJson>,
-    /// The main socket group's index (0-based; `None` = unspecified, and
-    /// the calc side falls back to the first enabled group).
-    main_socket_group: Option<usize>,
-    /// The raw `<Config>` input key/values (the initial state shown/edited on the Config page).
-    config_inputs: BTreeMap<String, serde_json::Value>,
-    config_sets: Vec<NamedSetJson>,
-    active_config_set: usize,
-    skill_sets: Vec<NamedSetJson>,
-    active_skill_set: usize,
-    /// Editable groups from the selected ConfigSet, including disabled text.
-    custom_modifier_blocks: Vec<pobr_data::build_config::CustomModifierBlock>,
-    /// Free-text `<Notes>` (PoB's notes page; `null` if that section is absent).
-    notes: Option<String>,
-    /// The list of switchable loadouts (PoB2's loadout concept: passives /
-    /// equipment / skills bound together by a title naming convention).
-    /// A single-set build is always exactly one `Default` entry; the
-    /// frontend renders its switch dropdown from this.
-    loadouts: Vec<LoadoutJson>,
-    /// The loadout index (within `loadouts`) matching the current build; `null` if it can't be determined.
-    active_loadout: Option<usize>,
-}
-
-#[derive(Debug, Serialize)]
-struct NamedSetJson {
-    id: usize,
-    title: String,
-}
-
-/// A single switchable loadout. `tree`/`item`/`skill` are 1-based document
-/// indices; passing them back as `decodeBuildJson`'s selection switches to
-/// it; `null` means that category didn't participate in the binding (the single-set exemption).
-#[derive(Debug, Serialize)]
-struct LoadoutJson {
-    name: String,
-    tree: usize,
-    item: Option<usize>,
-    skill: Option<usize>,
-    config: Option<usize>,
 }
 
 fn build_to_json(build: &Build, xml: &str) -> Result<BuildJson, String> {
@@ -236,12 +94,12 @@ fn build_to_json(build: &Build, xml: &str) -> Result<BuildJson, String> {
                 .collect()
         },
         active_config_set: active.config.unwrap_or(1),
-        weapon_swap: Some(super::request::WeaponSwapInput {
+        weapon_swap: Some(DecodedWeaponSwap {
             active: raw_items.active_weapon_set,
             alternate_items: raw_items
                 .alternate_weapons
                 .into_iter()
-                .map(|(slot, text)| super::request::SlotItemInput { slot, text })
+                .map(|(slot, text)| SlotItemJson { slot, text })
                 .collect(),
             exclusive_nodes: raw_items.weapon_set_nodes,
         }),
@@ -351,6 +209,7 @@ fn build_to_json(build: &Build, xml: &str) -> Result<BuildJson, String> {
         notes: parse_notes(xml).map_err(|e| format!("parse notes: {e}"))?,
         loadouts,
         active_loadout,
+        planner_source: None,
     })
 }
 
@@ -382,7 +241,9 @@ pub fn decode_build_loadout_json(request_json: &str) -> Result<String, String> {
 }
 
 #[derive(Debug, Deserialize)]
-struct LoadoutRequest {
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(optional_fields = nullable))]
+pub(super) struct LoadoutRequest {
     code: String,
     #[serde(default)]
     tree: Option<usize>,
@@ -395,7 +256,8 @@ struct LoadoutRequest {
 }
 
 #[derive(Serialize)]
-struct SelectedLoadoutJson {
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub(super) struct SelectedLoadoutJson {
     #[serde(flatten)]
     build: BuildJson,
     code: String,
@@ -437,7 +299,10 @@ pub fn manage_loadout_json(request_json: &str) -> Result<String, String> {
 }
 
 #[derive(Debug, Deserialize)]
-struct ManageRequest {
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "ManageLoadoutRequest"))]
+#[cfg_attr(test, ts(optional_fields = nullable))]
+pub(super) struct ManageRequest {
     #[serde(default)]
     kind: Option<String>,
     code: String,

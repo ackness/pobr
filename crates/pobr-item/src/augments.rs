@@ -28,19 +28,24 @@ pub const MAX_INPUT_SOCKETS: u32 = 64;
 /// Serde field order is part of the serialized output contract (this struct
 /// is serialized directly, not through a sorting map) — do not reorder.
 #[derive(Debug, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct RuneCatalogEntry {
     pub name: String,
     pub name_zh_tw: Option<String>,
     pub name_zh_cn: Option<String>,
     pub is_soul_core: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-rs", ts(optional, type = "'Rune' | 'SoulCore' | 'Idol'"))]
     pub kind: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-rs", ts(optional))]
     pub required_level: Option<u32>,
     pub lines: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-rs", ts(optional))]
     pub limit: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-rs", ts(optional))]
     pub limit_id: Option<String>,
     #[serde(skip)]
     pub socket_bound: bool,
@@ -51,12 +56,14 @@ pub struct RuneCatalogEntry {
 ///
 /// Serde field order is part of the serialized output contract — do not reorder.
 #[derive(Debug, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct ItemAugmentInfo {
     pub sockets: u32,
     pub max_sockets: u32,
     pub runes: Vec<String>,
     pub editable: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-rs", ts(optional))]
     pub reason: Option<&'static str>,
     pub options: Vec<RuneCatalogEntry>,
 }

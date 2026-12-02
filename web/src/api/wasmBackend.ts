@@ -337,12 +337,12 @@ export async function createWasmBackend(): Promise<PobrBackend> {
       return JSON.parse(wasm.itemCraftingCatalogJson()) as CraftingMetadata;
     },
     async normalizeItemDraft(text) {
-      return (JSON.parse(wasm.normalizeItemDraftJson(text)) as { text: string }).text;
+      return (JSON.parse(wasm.normalizeItemDraftJson(text)) as import('./types').ItemTextResponse).text;
     },
     async reforgeRunes(text, runes, sockets) {
       const out = JSON.parse(
         wasm.reforgeRunesJson(JSON.stringify({ text, runes, sockets })),
-      ) as { text: string };
+      ) as import('./types').ItemTextResponse;
       return out.text;
     },
     async loadConfigOptions() {

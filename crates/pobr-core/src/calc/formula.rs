@@ -7,6 +7,8 @@
 
 /// What one step does to the running value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-rs", ts(rename_all = "snake_case"))]
 pub enum FormulaOp {
     /// The starting value from the class, weapon or skill (not a modifier line).
     Base,

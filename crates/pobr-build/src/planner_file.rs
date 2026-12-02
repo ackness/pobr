@@ -14,7 +14,7 @@
 use std::rc::Rc;
 
 use pobr_gamedata::GameData;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::build::Build;
@@ -383,12 +383,32 @@ fn parse_gem_hint(text: &str) -> Option<(u32, u32)> {
     (level > 0 && level <= 40 && quality <= 100).then_some((level, quality))
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+pub struct BuildPlannerExportFile {
+    pub content: String,
+    pub filename: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+pub struct BuildPlannerExport {
+    pub files: Vec<BuildPlannerExportFile>,
+    pub warnings: Vec<String>,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ExportRequest {
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "ts-rs",
+    ts(rename = "BuildPlannerExportRequest", optional_fields)
+)]
+pub struct ExportRequest {
     code: String,
     name: String,
     #[serde(default)]
+    #[cfg_attr(feature = "ts-rs", ts(as = "Option<bool>", optional))]
     all_loadouts: bool,
     source: Option<String>,
 }
@@ -477,11 +497,27 @@ pub fn encode_planner_files<E>(
                 }
             })
             .collect();
-        files.push(json!({"filename":format!("{}{}.build", if safe.trim().is_empty() { "Unnamed" } else {safe.trim()}, if req.all_loadouts {format!(" - {}", index + 1)} else {String::new()}), "content": serde_json::to_string_pretty(&file).map_err(|e| e.to_string())?}));
+        files.push(BuildPlannerExportFile {
+            content: serde_json::to_string_pretty(&file).map_err(|e| e.to_string())?,
+            filename: format!(
+                "{}{}.build",
+                if safe.trim().is_empty() {
+                    "Unnamed"
+                } else {
+                    safe.trim()
+                },
+                if req.all_loadouts {
+                    format!(" - {}", index + 1)
+                } else {
+                    String::new()
+                }
+            ),
+        });
     }
     warnings.sort();
     warnings.dedup();
-    Ok(json!({"files":files,"warnings":warnings}).to_string())
+    serde_json::to_string(&BuildPlannerExport { files, warnings })
+        .map_err(|e| PlannerError::Internal(e.to_string()))
 }
 
 fn existing(source: Option<&Value>, collection: &str, id: &str) -> Value {

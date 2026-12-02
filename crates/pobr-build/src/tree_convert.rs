@@ -13,14 +13,23 @@ use serde::Serialize;
 use crate::{BuildData, SetSelection, parse_build, select_sets};
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-rs", ts(rename = "TreeConversionNode"))]
 pub struct ConversionNode {
     pub id: u32,
     pub name: String,
     pub stats: Vec<String>,
+    #[cfg_attr(
+        feature = "ts-rs",
+        ts(
+            type = "'missing' | 'changed_identity' | 'socket_missing_or_changed' | 'disconnected' | null"
+        )
+    )]
     pub reason: Option<String>,
     pub jewel_item_id: Option<u32>,
 }
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct SpecConversion {
     pub index: usize,
     pub title: String,
@@ -33,6 +42,7 @@ pub struct SpecConversion {
     pub allocation: Allocation,
 }
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct TreeConversion {
     pub xml: String,
     pub specs: Vec<SpecConversion>,

@@ -39,22 +39,36 @@ struct CalculationSnapshot {
 }
 
 #[derive(Debug, Serialize)]
-struct CalculateBuildResponse<'a> {
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub(super) struct CalculateBuildResponse<'a> {
+    #[cfg_attr(
+        test,
+        ts(
+            as = "Option<&'a pobr_build::provenance::CalculationProvenance>",
+            optional
+        )
+    )]
     provenance: &'a pobr_build::provenance::CalculationProvenance,
+    #[cfg_attr(test, ts(as = "Option<Vec<MinionOutputJson>>", optional))]
     minions: Vec<MinionOutputJson>,
+    #[cfg_attr(test, ts(optional = nullable))]
     main_minion_index: Option<usize>,
     /// Absent unless requested. Rows include counts and their allocated DPS.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     full_dps: Option<&'a pobr_core::calc::output::FullDpsOutput>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     energy_trigger: Option<&'a pobr_core::calc::energy::EnergyTriggerTerms>,
     /// The main skill's meta gem cannot supply a modelled Energy event rate.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     unmodelled_meta_trigger: Option<UnmodelledMetaTrigger>,
     /// The full set of display_catalog Computed fields (id/value/category).
     stats: &'a [pobr_data::display_stat::DisplayStatValue],
     /// Only requested by a client displaying configuration applicability.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     config_context: Option<&'a super::config_context::ConfigContext>,
     /// Unparsed modifier text and confirmed source-specific calculation limits,
     /// preserved verbatim for display and baseline-versus-edit comparison.
@@ -64,6 +78,7 @@ struct CalculateBuildResponse<'a> {
     /// Present only when the request asks for it (`include_descriptors`); the table is
     /// otherwise available once from [`breakdown_descriptors_json`].
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     breakdown_descriptors: Option<&'static BTreeMap<String, DetailKind>>,
     /// The main skill's identity plus damage breakdown (`null` = the build has no resolvable damage main skill).
     main_skill: Option<&'a MainSkillBreakdown>,
@@ -72,10 +87,15 @@ struct CalculateBuildResponse<'a> {
     /// calculates; the frontend flags it red by slot). An empty array means
     /// everything parsed successfully.
     item_errors: &'a [super::request::SlotIssue],
+    #[cfg_attr(
+        test,
+        ts(as = "Option<&'a pobr_build::jewel_tree::PassiveJewelState>", optional)
+    )]
     tree_effects: &'a pobr_build::jewel_tree::PassiveJewelState,
 }
 
 #[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 struct UnmodelledMetaTrigger {
     meta_gem_id: String,
     host_skill_id: String,
@@ -101,12 +121,15 @@ fn unmodelled_meta_trigger(
 }
 
 #[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "MinionOutput"))]
 struct MinionOutputJson {
     index: usize,
     minion_id: String,
     /// The game's `MonsterVarieties.Id`, which display names are keyed by;
     /// absent when the data links none.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     monster_variety_id: Option<String>,
     name: String,
     summoned_by: String,
@@ -119,6 +142,7 @@ struct MinionOutputJson {
     energy_shield: f64,
     stats: BTreeMap<String, f64>,
     breakdowns: BTreeMap<String, StatDetail>,
+    #[cfg_attr(test, ts(as = "Option<BTreeMap<String, DetailKind>>", optional))]
     breakdown_descriptors: BTreeMap<String, DetailKind>,
 }
 
@@ -456,6 +480,7 @@ fn render_snapshot(
 }
 
 #[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 struct SkillMetricValues {
     hit_dps: f64,
     dot_dps: f64,
@@ -468,20 +493,25 @@ struct SkillMetricValues {
 }
 
 #[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "SkillMetricsEntry"))]
 struct SkillMetricsJson {
     group_index: usize,
     active_skill_index: usize,
     skill_id: String,
+    #[cfg_attr(test, ts(type = "'calculated' | 'unavailable'"))]
     status: &'static str,
     metrics: Option<SkillMetricValues>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     unmodelled_meta_trigger: Option<UnmodelledMetaTrigger>,
     unsupported_modifiers: Vec<String>,
     error: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
-struct SkillMetricsResponse {
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub(super) struct SkillMetricsResponse {
     skills: Vec<SkillMetricsJson>,
     item_errors: Vec<super::request::SlotIssue>,
 }

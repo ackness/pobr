@@ -3,7 +3,7 @@
 //! selection and draft generation live in `pobr_item::uniques`.
 use std::collections::BTreeMap;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use pobr_build::item_edit;
 use pobr_item::ItemEditError;
@@ -31,7 +31,10 @@ pub fn unique_catalog_json() -> Result<String, String> {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct UniqueRequest {
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "UniqueSelection"))]
+#[cfg_attr(test, ts(optional_fields))]
+pub(super) struct UniqueRequest {
     id: usize,
     #[serde(default)]
     variant: Option<u32>,
@@ -43,6 +46,14 @@ struct UniqueRequest {
     groups: BTreeMap<u32, u32>,
     #[serde(default)]
     rolls: BTreeMap<usize, f64>,
+}
+
+#[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub(super) struct UniqueDraft {
+    base: String,
+    required_level: Option<u32>,
+    text: String,
 }
 
 pub fn unique_item_draft_json(request: &str) -> Result<String, String> {
@@ -66,6 +77,10 @@ fn unique_draft(request: &str) -> Result<String, ApiError> {
     };
     let draft =
         item_edit::unique_item_draft(req.id, &selection, &data, &game).map_err(map_edit_error)?;
-    serde_json::to_string(&serde_json::json!({ "text": draft.draft.build_raw(), "base": draft.base, "required_level": draft.required_level }))
-        .map_err(|e| ApiError::bad_request(e.to_string()))
+    serde_json::to_string(&UniqueDraft {
+        base: draft.base,
+        required_level: draft.required_level,
+        text: draft.draft.build_raw(),
+    })
+    .map_err(|e| ApiError::bad_request(e.to_string()))
 }

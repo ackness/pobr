@@ -10,6 +10,7 @@ use crate::{Build, BuildConfig, default_quest_stat_reward_texts, quest_reward_li
 
 #[derive(Clone, Copy, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub enum EquipmentTarget {
     Active,
     Alternate,

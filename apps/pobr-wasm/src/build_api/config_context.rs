@@ -8,6 +8,7 @@ use pobr_core::{ModTag, calc::CalculationSession};
 use serde::Serialize;
 
 #[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub(super) struct ConfigContext {
     main_skill: Option<String>,
     skill_types: Vec<String>,

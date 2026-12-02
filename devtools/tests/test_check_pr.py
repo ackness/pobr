@@ -130,6 +130,13 @@ class LocalPlannerTests(unittest.TestCase):
                                  ["pobr-build", "pobr-cli", "pobr-core", "pobr-data", "pobr-wasm"])
 
     @patch.object(check.subprocess, "run", return_value=metadata_result())
+    def test_wasm_schema_files_select_pobr_wasm_only(self, _metadata):
+        for path in ("web/src/api/types.ts", "web/src/api/generated/calculation.ts"):
+            with self.subTest(path=path):
+                self.assertEqual(check.touched_packages([path]), ["pobr-wasm"])
+        self.assertEqual(check.touched_packages(["web/src/api/generated/display_catalog.json"]), [])
+
+    @patch.object(check.subprocess, "run", return_value=metadata_result())
     def test_full_runs_every_area_and_workspace_tests_including_doctests(self, _metadata):
         files = ["pipeline/data.lock.json"]
         plan = check.planner.classify(files)

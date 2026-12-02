@@ -91,6 +91,14 @@ run = "python3 -m pipeline.runtime.runtime_pack"
 # unchanged to devtools or the repository driver script. The game CLI
 # (`cargo run -p pobr-cli`, binary `pobr`) contains no development commands.
 
+[tasks."schema:generate"]
+description = "Regenerate the Web TypeScript contract from WASM JSON DTOs (no game data needed)"
+run = "cargo test --locked -p pobr-wasm --lib export_typescript_contract -- --ignored"
+
+[tasks."schema:check"]
+description = "Check for WASM TypeScript contract drift (also part of Rust CI)"
+run = "cargo test --locked -p pobr-wasm --lib typescript_contract_is_current"
+
 [tasks.targets]
 description = "List Rust crates and test suites without compiling"
 run = "bash devs/scripts/driver.sh targets"

@@ -68,6 +68,8 @@ impl<E> From<PlannerError<E>> for BuildFileError<E> {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-rs", ts(rename = "CharacterJson"))]
 pub struct DecodedCharacter {
     pub level: u32,
     pub class_name: String,
@@ -75,20 +77,30 @@ pub struct DecodedCharacter {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-rs", ts(rename = "TreeJson"))]
 pub struct DecodedTree {
     pub allocated_nodes: Vec<u32>,
     pub tree_version: Option<String>,
     /// Attribute-choice small nodes (node skill id -> `"str"|"dex"|"int"`).
+    #[cfg_attr(
+        feature = "ts-rs",
+        ts(as = "BTreeMap<String, pobr_data::passive_tree::AttributeChoice>")
+    )]
     pub attribute_choices: BTreeMap<u32, &'static str>,
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-rs", ts(rename = "SlotItemJson"))]
 pub struct DecodedSlotItem {
     pub slot: String,
     pub text: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-rs", ts(rename = "UtilitySlotJson"))]
 pub struct DecodedUtilitySlot {
     pub slot: String,
     pub text: String,
@@ -96,6 +108,8 @@ pub struct DecodedUtilitySlot {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-rs", ts(rename = "SocketJewelJson"))]
 pub struct DecodedSocketJewel {
     /// The tree node's skill id for the jewel socket.
     pub socket_node: u32,
@@ -103,11 +117,14 @@ pub struct DecodedSocketJewel {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-rs", ts(rename = "ItemsJson"))]
 pub struct DecodedItems {
     pub equipped: Vec<DecodedSlotItem>,
     pub jewels: Vec<String>,
     /// Tree-socketed jewels (editable: maintained per-socket on the passive tree page).
     pub socket_jewels: Vec<DecodedSocketJewel>,
+    #[cfg_attr(feature = "ts-rs", ts(as = "Option<Vec<DecodedSlotItem>>", optional))]
     pub equipment_jewels: Vec<DecodedSlotItem>,
     pub flasks: Vec<DecodedUtilitySlot>,
     /// Transcendent limbs, by stable slot id (`arm1` … `leg2`).
@@ -119,43 +136,60 @@ fn is_true(value: &bool) -> bool {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-rs", ts(rename = "GemJson"))]
 pub struct DecodedGem {
     #[serde(skip_serializing_if = "is_true")]
+    #[cfg_attr(feature = "ts-rs", ts(as = "Option<bool>", optional))]
     pub enabled: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-rs", ts(optional))]
     pub count: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-rs", ts(optional))]
     pub enable_global_1: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-rs", ts(optional))]
     pub enable_global_2: Option<bool>,
     pub skill_id: String,
     pub level: u32,
     pub quality: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-rs", ts(optional))]
     pub stat_set_index: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-rs", ts(optional))]
     pub name_spec: Option<String>,
     /// Written only for a corrupted gem.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts-rs", ts(as = "Option<bool>", optional))]
     pub corrupted: bool,
     /// The monster a minion gem summons, when the build chooses one.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-rs", ts(optional))]
     pub minion: Option<String>,
     /// Which of the minion's skills it uses (1-based), when the build
     /// chooses one.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-rs", ts(optional))]
     pub minion_skill: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-rs", ts(rename = "SocketGroupJson"))]
 pub struct DecodedSocketGroup {
+    #[cfg_attr(feature = "ts-rs", ts(as = "Option<bool>", optional))]
     pub include_in_full_dps: bool,
+    #[cfg_attr(feature = "ts-rs", ts(optional = nullable))]
     pub group_count: Option<f64>,
+    #[cfg_attr(feature = "ts-rs", ts(optional = nullable, type = "1 | 2 | null"))]
     pub weapon_set: Option<u8>,
     pub slot: Option<String>,
     pub enabled: bool,
     /// PoB's 1-based selection among this group's active skills.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-rs", ts(optional))]
     pub main_active_skill: Option<usize>,
     /// PoB `<Skill source>` (equipment-granted skill groups get `Item:<id>:<name>`); `None` = a manual group.
     pub source: Option<String>,
@@ -164,13 +198,17 @@ pub struct DecodedSocketGroup {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct DecodedWeaponSwap {
+    #[cfg_attr(feature = "ts-rs", ts(type = "1 | 2"))]
     pub active: u8,
     pub alternate_items: Vec<DecodedSlotItem>,
     pub exclusive_nodes: [Vec<u32>; 2],
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-rs", ts(rename = "NamedSetJson"))]
 pub struct DecodedNamedSet {
     pub id: usize,
     pub title: String,
@@ -179,19 +217,26 @@ pub struct DecodedNamedSet {
 /// A single switchable loadout. `tree`/`item`/`skill` are 1-based document
 /// indices; `None` means that category did not participate in the binding.
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-rs", ts(rename = "LoadoutJson"))]
 pub struct DecodedLoadout {
     pub name: String,
     pub tree: usize,
     pub item: Option<usize>,
     pub skill: Option<usize>,
+    #[cfg_attr(feature = "ts-rs", ts(optional = nullable))]
     pub config: Option<usize>,
 }
 
 /// Canonical editable build JSON contract shared across PoB XML decode,
 /// legacy `.build`, Build Planner v1 `.build`, and WeGame share imports.
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-rs", ts(rename = "BuildJson"))]
 pub struct DecodedBuild {
+    #[cfg_attr(feature = "ts-rs", ts(as = "Option<Party>", optional))]
     pub party: Party,
+    #[cfg_attr(feature = "ts-rs", ts(optional = nullable))]
     pub weapon_swap: Option<DecodedWeaponSwap>,
     pub character: DecodedCharacter,
     pub tree: DecodedTree,
@@ -200,12 +245,24 @@ pub struct DecodedBuild {
     /// The main socket group's index (0-based; `None` = unspecified).
     pub main_socket_group: Option<usize>,
     /// The raw `<Config>` input key/values.
+    #[cfg_attr(
+        feature = "ts-rs",
+        ts(as = "BTreeMap<String, pobr_data::build_config::ConfigInputJson>")
+    )]
     pub config_inputs: BTreeMap<String, Value>,
+    #[cfg_attr(feature = "ts-rs", ts(as = "Option<Vec<DecodedNamedSet>>", optional))]
     pub config_sets: Vec<DecodedNamedSet>,
+    #[cfg_attr(feature = "ts-rs", ts(as = "Option<usize>", optional))]
     pub active_config_set: usize,
+    #[cfg_attr(feature = "ts-rs", ts(as = "Option<Vec<DecodedNamedSet>>", optional))]
     pub skill_sets: Vec<DecodedNamedSet>,
+    #[cfg_attr(feature = "ts-rs", ts(as = "Option<usize>", optional))]
     pub active_skill_set: usize,
     /// Editable groups from the selected ConfigSet, including disabled text.
+    #[cfg_attr(
+        feature = "ts-rs",
+        ts(as = "Option<Vec<CustomModifierBlock>>", optional)
+    )]
     pub custom_modifier_blocks: Vec<CustomModifierBlock>,
     /// Free-text notes (`None` if absent).
     pub notes: Option<String>,
@@ -213,6 +270,10 @@ pub struct DecodedBuild {
     pub loadouts: Vec<DecodedLoadout>,
     /// Active loadout index within `loadouts`.
     pub active_loadout: Option<usize>,
+    /// Original Build Planner JSON, attached only by the planner import projection.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-rs", ts(optional))]
+    pub planner_source: Option<String>,
 }
 
 /// The shape of a legacy China-server `.build` file (exported from PoE2's
@@ -534,6 +595,7 @@ pub fn decode_legacy_build_file<E>(
             config: None,
         }],
         active_loadout: Some(0),
+        planner_source: None,
     })
 }
 

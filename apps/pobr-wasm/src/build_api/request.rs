@@ -19,6 +19,8 @@ use pobr_build::{
 use pobr_core::calc::{CompletedCalculationSession, MinimalInput};
 use pobr_core::ingest::item_text::{ItemTextError, parse_pob_xml_item};
 use pobr_core::rules::config_interpreter::ConfigInputValue;
+#[cfg(test)]
+use pobr_data::build_config::ConfigInputJson;
 use pobr_data::build_config::CustomModifierBlock;
 use pobr_data::display_stat::{DisplayStatCategory, DisplayStatId, DisplayStatValue};
 use pobr_data::item::{EquipmentSlot, Item};
@@ -268,6 +270,8 @@ pub struct JewelInput {
 /// scratch (PoB2's "new build" semantics).
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(optional_fields))]
 pub struct CalculateBuildRequest {
     /// Omitted: legacy defaults; empty: no detail work; otherwise only these ids.
     pub(crate) breakdowns: Option<Vec<String>>,
@@ -276,17 +280,23 @@ pub struct CalculateBuildRequest {
     /// Put `breakdown_descriptors` in the response. It is left out by default: the table
     /// depends only on the engine build and is about a third of a response, so a client
     /// takes it once from `breakdown_descriptors_json` instead. No other field changes.
+    #[cfg_attr(test, ts(as = "Option<bool>", optional))]
     pub(crate) include_descriptors: bool,
     /// Collect visibility facts for Config; ordinary calculations keep read tracking off.
+    #[cfg_attr(test, ts(as = "Option<bool>", optional))]
     pub(crate) config_context: bool,
     /// Opt in to evaluating all included effects; ordinary edits stay on the main-skill path.
+    #[cfg_attr(test, ts(as = "Option<bool>", optional))]
     pub(crate) full_dps: bool,
     /// The weapon set in use (`active`, which calculation reads), plus the
     /// editable inactive weapons and weapon-set passives that export writes.
     /// `None` keeps the set of the code's active item set (a new build: 1).
+    #[cfg_attr(test, ts(optional = nullable))]
     pub(crate) weapon_swap: Option<WeaponSwapInput>,
+    #[cfg_attr(test, ts(as = "Option<String>", optional))]
     pub(crate) pob_code: String,
     /// Preserve the imported passive tree instead of implicitly migrating it.
+    #[cfg_attr(test, ts(optional = nullable))]
     pub(crate) tree_version: Option<String>,
     /// The character-identity override (level / class / ascendancy; each field optional).
     pub(crate) character: Option<CharacterOverride>,
@@ -295,6 +305,10 @@ pub struct CalculateBuildRequest {
     pub(crate) allocated_nodes: Option<Vec<u32>>,
     /// The attribute-choice small-node override (node skill id ->
     /// `"str"|"dex"|"int"`; wholesale replaces them).
+    #[cfg_attr(
+        test,
+        ts(as = "Option<BTreeMap<String, pobr_data::passive_tree::AttributeChoice>>")
+    )]
     pub(crate) attribute_choices: Option<BTreeMap<u32, String>>,
     /// The skill-group override (manual editing: wholesale replaces them;
     /// `None` = keep the code's decoded result).
@@ -318,16 +332,20 @@ pub struct CalculateBuildRequest {
     /// The effective-DPS basis (defaults to true, matching PoB2's main panel basis).
     pub(crate) mode_effective: Option<bool>,
     /// The enemy-tier override (`"none" | "boss" | "pinnacle" | "uber"`).
+    #[cfg_attr(test, ts(as = "Option<EnemyTier>"))]
     pub(crate) enemy_tier: Option<String>,
     /// Extra global modifier text (for debugging / hypothetical analysis).
+    #[cfg_attr(test, ts(as = "Option<Vec<String>>", optional))]
     pub(crate) extra_modifiers: Vec<String>,
     /// Editable PoB groups. `None` keeps the legacy request behavior; an
     /// explicit empty array clears imported custom modifiers.
     pub(crate) custom_modifier_blocks: Option<Vec<CustomModifierBlock>>,
     pub(crate) party: Option<pobr_build::party::Party>,
     /// The `<Config>` input override (Config page toggles; bool/number/string).
+    #[cfg_attr(test, ts(as = "Option<BTreeMap<String, ConfigInputJson>>", optional))]
     pub(crate) config_inputs: BTreeMap<String, serde_json::Value>,
     /// Notes (only written into `<Notes>` by `encode_build_json`; ignored by the calculation path).
+    #[cfg_attr(test, ts(optional = nullable))]
     pub(crate) notes: Option<String>,
     /// The original build code at import time (used only by
     /// `encode_build_json`): the output is based on it, replacing only the

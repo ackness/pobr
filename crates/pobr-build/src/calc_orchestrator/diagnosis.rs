@@ -184,6 +184,7 @@ pub(crate) const READ_OUTSIDE_THE_DATABASE: &[(&str, &str)] = &[
 /// needs an off/on ledger regression in `tests/skills/line_usage.rs`; this is
 /// not a list of names presumed to be implemented.
 #[derive(Debug, Clone, serde::Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct ReadGate {
     pub state: Cow<'static, str>,
     pub config_option: Option<Cow<'static, str>>,

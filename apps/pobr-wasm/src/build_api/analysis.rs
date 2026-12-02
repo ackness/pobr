@@ -26,7 +26,9 @@ use crate::state;
 // node_power_json (the tree node power heatmap: a port of PoB2 CalcsTab:PowerBuilder)
 
 #[derive(Debug, Deserialize)]
-struct NodePowerRequest {
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(optional_fields = nullable))]
+pub(super) struct NodePowerRequest {
     /// The full calculation request (baseline).
     request: CalculateBuildRequest,
     /// The target display stat id (e.g. `TotalDPS` / `Life` / `TotalEHP`).
@@ -45,12 +47,14 @@ struct NodePowerRequest {
 /// A slice of the candidate list of one request: stable between requests that
 /// differ only in their window.
 #[derive(Debug, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 struct NodePowerWindow {
     offset: usize,
     limit: usize,
 }
 
 #[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 struct NodePowerEntry {
     /// The node's skill id.
     skill: u32,
@@ -61,12 +65,14 @@ struct NodePowerEntry {
 }
 
 #[derive(Debug, Serialize)]
-struct NodePowerResponse {
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub(super) struct NodePowerResponse {
     /// The baseline stat value.
     base: f64,
     entries: Vec<NodePowerEntry>,
     /// How many candidates the whole request has; only given for a windowed request.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     total: Option<usize>,
 }
 
@@ -285,6 +291,7 @@ fn definition_key(node: &pobr_data::catalog::PassiveNodeDef) -> String {
 
 /// Appends gems to a skill group (the gem-combination optimization channel).
 #[derive(Debug, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 struct AddGemsInput {
     /// The target skill group (0-based, aligned with the request's socket_groups).
     group_index: usize,
@@ -294,11 +301,14 @@ struct AddGemsInput {
 /// A single variant: each channel can be stacked arbitrarily; all-empty = recompute the baseline.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(optional_fields))]
 struct VariantInput {
     /// An echo label (for display in the frontend's result rows; not consumed by the calculation).
     label: Option<String>,
     add_gems: Option<AddGemsInput>,
     /// Overrides an equipment slot (an empty `text` means unequip that slot).
+    #[cfg_attr(test, ts(as = "Option<Vec<SlotItemInput>>", optional))]
     set_items: Vec<SlotItemInput>,
     /// Whole-list replacements use the same validation and socket gating as normal edits.
     jewels: Option<Vec<JewelInput>>,
@@ -306,15 +316,20 @@ struct VariantInput {
     socket_groups: Option<Vec<SocketGroupInput>>,
     /// Additional allocated nodes (connectivity isn't validated — this is a
     /// hypothetical what-if, so pathing is the caller's responsibility).
+    #[cfg_attr(test, ts(as = "Option<Vec<u32>>", optional))]
     allocate_nodes: Vec<u32>,
+    #[cfg_attr(test, ts(as = "Option<Vec<u32>>", optional))]
     deallocate_nodes: Vec<u32>,
     /// Arbitrary mod text (the catch-all channel: "as long as there's a mod
     /// line, it can be calculated"; Chinese lines are automatically reverse-translated to English).
+    #[cfg_attr(test, ts(as = "Option<Vec<String>>", optional))]
     extra_modifiers: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
-struct OptimizeVariantsRequest {
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(optional_fields = nullable))]
+pub(super) struct OptimizeVariantsRequest {
     /// The full calculation request (baseline; overrides apply as usual).
     request: CalculateBuildRequest,
     /// The display stat ids to collect (display_catalog; an unknown id records 0).
@@ -326,6 +341,8 @@ struct OptimizeVariantsRequest {
 }
 
 #[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "VariantStats"))]
 struct VariantStatsJson {
     /// The index within the request (lets the frontend map back to a variant's definition).
     index: usize,
@@ -334,11 +351,13 @@ struct VariantStatsJson {
     /// variant failing doesn't take down the whole batch).
     stats: BTreeMap<String, f64>,
     error: Option<String>,
+    #[cfg_attr(test, ts(as = "Option<Vec<String>>", optional))]
     unsupported: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
-struct OptimizeVariantsResponse {
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub(super) struct OptimizeVariantsResponse {
     baseline: Option<BTreeMap<String, f64>>,
     variants: Vec<VariantStatsJson>,
 }
@@ -601,18 +620,24 @@ fn optimize_variants_impl(request_json: &str) -> Result<String, super::ApiError>
 /// calculation request as the baseline.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(optional_fields = nullable))]
 pub struct AttributionRequest {
     /// The full calculation request (baseline; overrides apply as usual).
     request: CalculateBuildRequest,
     /// The target display fields for attribution (display_catalog ids); defaults to `TotalDPS`/`Life`/`TotalEHP`.
+    #[cfg_attr(test, ts(as = "Option<Vec<String>>", optional))]
     fields: Vec<String>,
 }
 
 const DEFAULT_ATTRIBUTION_FIELDS: &[&str] = &["TotalDPS", "Life", "TotalEHP"];
 
 #[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "AttributionEntry"))]
 struct AttributionEntryJson {
     /// The source category: `item` / `socket_group` / `flask` / `limb`.
+    #[cfg_attr(test, ts(type = "'item' | 'socket_group' | 'flask' | 'limb'"))]
     kind: &'static str,
     /// The source's stable id (equipment slot id / group index / flask slot
     /// name / limb slot id).
@@ -623,7 +648,8 @@ struct AttributionEntryJson {
 }
 
 #[derive(Debug, Serialize)]
-struct AttributionResponse {
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub(super) struct AttributionResponse {
     /// The baseline (full build) value for each field.
     baseline: BTreeMap<String, f64>,
     entries: Vec<AttributionEntryJson>,

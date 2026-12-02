@@ -1,0 +1,133 @@
+// Generated from Rust WASM JSON DTOs by ts-rs. Do not edit.
+// Regenerate: mise run schema:generate
+
+import type { AttributeChoice, ConfigInputValue, CustomModifierBlock, Party } from './request.js';
+
+export type BuildJson = { party?: Party, weapon_swap?: DecodedWeaponSwap | null, character: CharacterJson, tree: TreeJson, items: ItemsJson, socket_groups: Array<SocketGroupJson>,
+/**
+ * The main socket group's index (0-based; `None` = unspecified).
+ */
+main_socket_group: number | null,
+/**
+ * The raw `<Config>` input key/values.
+ */
+config_inputs: { [key in string]: ConfigInputValue }, config_sets?: Array<NamedSetJson>, active_config_set?: number, skill_sets?: Array<NamedSetJson>, active_skill_set?: number,
+/**
+ * Editable groups from the selected ConfigSet, including disabled text.
+ */
+custom_modifier_blocks?: Array<CustomModifierBlock>,
+/**
+ * Free-text notes (`None` if absent).
+ */
+notes: string | null,
+/**
+ * Switchable loadouts.
+ */
+loadouts: Array<LoadoutJson>,
+/**
+ * Active loadout index within `loadouts`.
+ */
+active_loadout: number | null,
+/**
+ * Original Build Planner JSON, attached only by the planner import projection.
+ */
+planner_source?: string, };
+
+export type BuildPlannerExport = { files: Array<BuildPlannerExportFile>, warnings: Array<string>, };
+
+export type BuildPlannerExportFile = { content: string, filename: string, };
+
+export type BuildPlannerExportRequest = { code: string, name: string, all_loadouts?: boolean, source?: string, };
+
+export type CharacterJson = { level: number, class_name: string, ascendancy_name: string, };
+
+export type DecodedWeaponSwap = { active: 1 | 2, alternate_items: Array<SlotItemJson>, exclusive_nodes: [Array<number>, Array<number>], };
+
+export type GemJson = { enabled?: boolean, count?: number, enable_global_1?: boolean, enable_global_2?: boolean, skill_id: string, level: number, quality: number, stat_set_index?: number, name_spec?: string,
+/**
+ * Written only for a corrupted gem.
+ */
+corrupted?: boolean,
+/**
+ * The monster a minion gem summons, when the build chooses one.
+ */
+minion?: string,
+/**
+ * Which of the minion's skills it uses (1-based), when the build
+ * chooses one.
+ */
+minion_skill?: number, };
+
+export type ItemsJson = { equipped: Array<SlotItemJson>, jewels: Array<string>,
+/**
+ * Tree-socketed jewels (editable: maintained per-socket on the passive tree page).
+ */
+socket_jewels: Array<SocketJewelJson>, equipment_jewels?: Array<SlotItemJson>, flasks: Array<UtilitySlotJson>,
+/**
+ * Transcendent limbs, by stable slot id (`arm1` … `leg2`).
+ */
+limbs: Array<SlotItemJson>, };
+
+export type LoadoutJson = { name: string, tree: number, item: number | null, skill: number | null, config?: number | null, };
+
+export type LoadoutRequest = { code: string, tree?: number | null, item?: number | null, skill?: number | null, config?: number | null, };
+
+export type ManageLoadoutRequest = { kind?: string | null, code: string, op: string, name?: string | null, tree?: number | null, item?: number | null, skill?: number | null, config?: number | null, };
+
+export type NamedSetJson = { id: number, title: string, };
+
+export type SelectedLoadoutJson = { code: string, party?: Party, weapon_swap?: DecodedWeaponSwap | null, character: CharacterJson, tree: TreeJson, items: ItemsJson, socket_groups: Array<SocketGroupJson>,
+/**
+ * The main socket group's index (0-based; `None` = unspecified).
+ */
+main_socket_group: number | null,
+/**
+ * The raw `<Config>` input key/values.
+ */
+config_inputs: { [key in string]: ConfigInputValue }, config_sets?: Array<NamedSetJson>, active_config_set?: number, skill_sets?: Array<NamedSetJson>, active_skill_set?: number,
+/**
+ * Editable groups from the selected ConfigSet, including disabled text.
+ */
+custom_modifier_blocks?: Array<CustomModifierBlock>,
+/**
+ * Free-text notes (`None` if absent).
+ */
+notes: string | null,
+/**
+ * Switchable loadouts.
+ */
+loadouts: Array<LoadoutJson>,
+/**
+ * Active loadout index within `loadouts`.
+ */
+active_loadout: number | null,
+/**
+ * Original Build Planner JSON, attached only by the planner import projection.
+ */
+planner_source?: string, };
+
+export type SlotItemJson = { slot: string, text: string, };
+
+export type SocketGroupJson = { include_in_full_dps?: boolean, group_count?: number | null, weapon_set?: 1 | 2 | null, slot: string | null, enabled: boolean,
+/**
+ * PoB's 1-based selection among this group's active skills.
+ */
+main_active_skill?: number,
+/**
+ * PoB `<Skill source>` (equipment-granted skill groups get `Item:<id>:<name>`); `None` = a manual group.
+ */
+source: string | null, active_skill_id: string | null, gems: Array<GemJson>, };
+
+export type SocketJewelJson = {
+/**
+ * The tree node's skill id for the jewel socket.
+ */
+socket_node: number, text: string, };
+
+export type TreeJson = { allocated_nodes: Array<number>, tree_version: string | null,
+/**
+ * Attribute-choice small nodes (node skill id -> `"str"|"dex"|"int"`).
+ */
+attribute_choices: { [key in string]: AttributeChoice }, };
+
+export type UtilitySlotJson = { slot: string, text: string, active: boolean, };

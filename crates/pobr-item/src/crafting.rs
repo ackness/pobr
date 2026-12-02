@@ -19,6 +19,7 @@ use crate::edit::ItemEditError;
 ///
 /// Serde field order is part of the serialized output contract — do not reorder.
 #[derive(Debug, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct CraftBase {
     pub id: String,
     pub item_class: String,
@@ -44,10 +45,12 @@ impl CraftBase {
 ///
 /// Serde field order is part of the serialized output contract — do not reorder.
 #[derive(Debug, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct CraftMod {
     pub domain: u32,
     pub group: String,
     pub id: String,
+    #[cfg_attr(feature = "ts-rs", ts(type = "'prefix' | 'suffix'"))]
     pub kind: &'static str,
     pub level: u32,
     pub spawn_weights: Vec<SpawnWeight>,
@@ -58,6 +61,7 @@ pub struct CraftMod {
 ///
 /// Serde field order is part of the serialized output contract — do not reorder.
 #[derive(Debug, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct CraftCatalog {
     pub bases: Vec<CraftBase>,
     pub mods: Vec<CraftMod>,

@@ -23,7 +23,12 @@ wasm-bindgen = { version = "0.2", optional = true }
 [dev-dependencies]
 pobr-wasm = { path = ".", features = ["test-real-data"] }
 # Host-only contract generation; never linked into the shipped WASM engine.
-ts-rs = "=12.0.1"
+ts-rs.workspace = true
+pobr-data = { workspace = true, features = ["ts-rs"] }
+pobr-core = { workspace = true, features = ["ts-rs"] }
+pobr-tree = { workspace = true, features = ["ts-rs"] }
+pobr-item = { workspace = true, features = ["ts-rs"] }
+pobr-build = { workspace = true, features = ["ts-rs"] }
 
 [features]
 test-real-data = ["pobr-build/locale-diagnostics"]

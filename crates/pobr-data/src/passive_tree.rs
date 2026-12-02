@@ -25,9 +25,13 @@ pub struct MasterySelection {
 /// empty mod.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub enum AttributeChoice {
+    #[cfg_attr(feature = "ts-rs", ts(rename = "str"))]
     Strength,
+    #[cfg_attr(feature = "ts-rs", ts(rename = "dex"))]
     Dexterity,
+    #[cfg_attr(feature = "ts-rs", ts(rename = "int"))]
     Intelligence,
 }
 

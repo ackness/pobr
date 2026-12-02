@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 /// when the group is disabled so exporting a build does not discard it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct CustomModifierBlock {
     pub title: String,
     pub enabled: bool,
@@ -36,4 +37,16 @@ pub enum BanditChoice {
     Kraityn,
     Alira,
     Oak,
+}
+
+// The domain config enum is externally tagged. The JSON adapter accepts only
+// these bare primitives (see json_to_config_value).
+#[cfg(feature = "ts-rs")]
+#[derive(ts_rs::TS)]
+#[ts(rename = "ConfigInputValue", untagged)]
+#[allow(dead_code)]
+pub enum ConfigInputJson {
+    Boolean(bool),
+    Number(f64),
+    Text(String),
 }

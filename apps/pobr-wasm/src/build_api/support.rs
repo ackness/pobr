@@ -5,7 +5,9 @@ use serde::Deserialize;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Request {
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "SupportGroupsRequest"))]
+pub(super) struct Request {
     groups: Vec<SocketGroupInput>,
 }
 

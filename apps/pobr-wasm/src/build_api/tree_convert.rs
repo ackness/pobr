@@ -5,13 +5,18 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Request {
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "TreeConversionRequest"))]
+pub(super) struct Request {
     code: String,
     #[serde(default)]
+    #[cfg_attr(test, ts(as = "Option<bool>", optional))]
     all_specs: bool,
 }
 #[derive(Serialize)]
-struct Response {
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "TreeConversionResponse"))]
+pub(super) struct Response {
     code: String,
     specs: Vec<pobr_build::tree_convert::SpecConversion>,
 }

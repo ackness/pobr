@@ -434,6 +434,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+ "ts-rs",
 ]
 
 [[package]]
@@ -464,6 +465,7 @@ dependencies = [
  "regex-syntax",
  "serde",
  "serde_json",
+ "ts-rs",
 ]
 
 [[package]]
@@ -472,6 +474,7 @@ version = "0.0.29"
 dependencies = [
  "serde",
  "serde_json",
+ "ts-rs",
 ]
 
 [[package]]
@@ -503,6 +506,7 @@ dependencies = [
  "regex",
  "serde",
  "serde_json",
+ "ts-rs",
 ]
 
 [[package]]
@@ -528,6 +532,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+ "ts-rs",
 ]
 
 [[package]]

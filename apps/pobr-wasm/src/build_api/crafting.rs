@@ -35,8 +35,10 @@ pub fn normalize_item_draft_json(text: &str) -> Result<String, String> {
             pobr_item::ItemDraft::parse(text).map_err(|_| ApiError::bad_request("invalid_item"))?;
         let data = state::build_data().map_err(ApiError::not_initialized)?;
         item_edit::validate_item_draft(&draft, &data).map_err(map_edit_error)?;
-        serde_json::to_string(&serde_json::json!({ "text": draft.build_raw() }))
-            .map_err(|e| ApiError::bad_request(e.to_string()))
+        serde_json::to_string(&super::augments::ItemTextResponse {
+            text: draft.build_raw(),
+        })
+        .map_err(|e| ApiError::bad_request(e.to_string()))
     })()
     .map_err(ApiError::into_json)
 }

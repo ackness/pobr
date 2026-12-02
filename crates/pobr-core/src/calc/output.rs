@@ -23,6 +23,7 @@ pub struct HitCalcs {
 /// share after stacking limits. `dps` includes count, DoT and culling, and the
 /// rows sum to FullDPS. Failures remain visible instead of disappearing.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct FullDpsSkill {
     pub group_index: usize,
     pub active_skill_index: usize,
@@ -36,6 +37,7 @@ pub struct FullDpsSkill {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct FullDpsOutput {
     pub dps: f64,
     pub dot_dps: f64,

@@ -48,6 +48,7 @@ use crate::{Build, BuildData, Diagnosis, LineFate, ModifierRef};
 /// One build's input lines and what the calculation did with each. See the
 /// module docs.
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct LineUsage {
     /// Counts of what is below.
     pub summary: UsageSummary,
@@ -71,10 +72,15 @@ pub struct LineUsage {
     /// Config setters for referenced conditions, including states already set
     /// (even to false) or normally derived by a pass, absent from `conditions`.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    #[cfg_attr(
+        feature = "ts-rs",
+        ts(as = "Option<BTreeMap<String, String>>", optional)
+    )]
     pub condition_configs: BTreeMap<String, String>,
     /// Referenced conditions set from the build or derived by a calc pass,
     /// including ones this build does not meet.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    #[cfg_attr(feature = "ts-rs", ts(as = "Option<BTreeSet<String>>", optional))]
     pub condition_states: BTreeSet<String>,
     /// Multipliers modifiers scale by, or are gated on, that nothing provided.
     pub multipliers: Vec<MultiplierUsage>,
@@ -94,6 +100,7 @@ pub struct LineUsage {
 
 /// An active effect and the level and quality it runs at.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct SkillLevel {
     pub skill_id: String,
     /// The effect's actual data level after gem bonuses and row selection.
@@ -105,6 +112,7 @@ pub struct SkillLevel {
 
 /// Counts of a [`LineUsage`].
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct UsageSummary {
     /// Every line, and the lines by [`LineStatus`].
     pub lines: usize,
@@ -139,6 +147,7 @@ pub struct UsageSummary {
 /// out of this calculation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub enum LineStatus {
     Applied,
     Partial,
@@ -164,6 +173,7 @@ pub enum LineStatus {
 /// What became of a stored modifier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub enum ModifierStatus {
     /// A query counted it with an effect. Or every reader of its name
     /// inspects the modifiers itself (`NAMED`) or lists them (`EVAL`), and it
@@ -180,6 +190,7 @@ pub enum ModifierStatus {
 
 /// One line and the modifiers parsed from it.
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct UsageLine {
     /// The attribution source category (`SourceKind`'s name: `ItemAffix`,
     /// `PassiveNode`, `SkillGem` …). `null` for modifiers that carry no
@@ -206,9 +217,14 @@ pub struct UsageLine {
 
 /// One stored modifier and what became of it.
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct UsageModifier {
     pub name: String,
     /// `BASE` / `INC` / `MORE` / `FLAG` / `OVERRIDE` / `LIST`.
+    #[cfg_attr(
+        feature = "ts-rs",
+        ts(type = "'BASE' | 'INC' | 'MORE' | 'FLAG' | 'OVERRIDE' | 'LIST'")
+    )]
     pub mod_type: &'static str,
     /// The value as stored: a number, `true` / `false`, a text, or `[nested N]`.
     pub value: UsageValue,
@@ -223,6 +239,7 @@ pub struct UsageModifier {
     pub reason: Option<String>,
     /// A registered reader whose state this calculation did not reach.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-rs", ts(optional))]
     pub read_gate: Option<ReadGate>,
     /// The breakdown stats ([`BREAKDOWN_STATS`]) whose lines list it as
     /// applied, active and not 0.
@@ -232,6 +249,7 @@ pub struct UsageModifier {
 /// A stored value.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(untagged)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub enum UsageValue {
     Number(f64),
     Bool(bool),
@@ -240,6 +258,7 @@ pub enum UsageValue {
 
 /// A line no rule parses.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct UnparsedLine {
     /// The line, without the `Tree:<node>:` or `Config:` the calculation
     /// records it under.
@@ -256,9 +275,14 @@ pub struct UnparsedLine {
 
 /// Where an unparsed line came from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct LineSource {
     /// `PassiveNode`, `Config`, `Item` (an equipped item), `Limb` (a
     /// Transcendent limb), `Flask` (a flask or charm), `Jewel`.
+    #[cfg_attr(
+        feature = "ts-rs",
+        ts(type = "'PassiveNode' | 'Config' | 'Item' | 'Limb' | 'Flask' | 'Jewel'")
+    )]
     pub kind: &'static str,
     /// The node id; the equipment or limb slot id; the flask or charm slot;
     /// for a jewel its socket's kind and position among the build's jewels,
@@ -270,6 +294,7 @@ pub struct LineSource {
 
 /// A gem stat the engine could not apply.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct GemStatUsage {
     pub stat: String,
     /// The gem or support it belongs to.
@@ -278,12 +303,14 @@ pub struct GemStatUsage {
     /// `reason`. `unknown`: no entry at all; most are display or animation
     /// data, so this is where a missing mechanic of the skill in use shows,
     /// not a list of gaps.
+    #[cfg_attr(feature = "ts-rs", ts(type = "'unmapped' | 'unknown'"))]
     pub status: &'static str,
     pub reason: Option<String>,
 }
 
 /// A condition modifiers wait for that the calculation never set.
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct ConditionUsage {
     pub condition: String,
     /// The config option that sets it, which the build leaves off. `null`:
@@ -297,6 +324,7 @@ pub struct ConditionUsage {
 
 /// A multiplier modifiers scale by, or are gated on, that nothing provided.
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct MultiplierUsage {
     pub multiplier: String,
     pub modifiers: Vec<UsageRef>,
@@ -304,8 +332,13 @@ pub struct MultiplierUsage {
 
 /// A stored modifier as a diagnostic names it ([`ModifierRef`]).
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct UsageRef {
     pub name: String,
+    #[cfg_attr(
+        feature = "ts-rs",
+        ts(type = "'BASE' | 'INC' | 'MORE' | 'FLAG' | 'OVERRIDE' | 'LIST'")
+    )]
     pub mod_type: &'static str,
     pub value: String,
     /// Source kind and id, and the line: `ItemAffix:item.ring1.explicit | <line>`.

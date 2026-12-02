@@ -27,6 +27,7 @@ impl From<String> for DisplayStatId {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub enum DisplayStatCategory {
     Offence,
     HitDamage,
@@ -49,6 +50,7 @@ pub enum DisplayStatCategory {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub enum StatValueType {
     Number,
     Percent,
@@ -136,8 +138,12 @@ impl DisplayStatDefinition {
 
 /// A display stat's concrete value (a calc result → a UI-friendly value).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct DisplayStatValue {
+    #[cfg_attr(feature = "ts-rs", ts(as = "String"))]
     pub id: DisplayStatId,
+    /// `null` = marked unavailable by the calculation side (e.g. `∞` for ChaosMaxHit).
+    #[cfg_attr(feature = "ts-rs", ts(type = "number | null"))]
     pub value: f64,
     pub category: DisplayStatCategory,
 }

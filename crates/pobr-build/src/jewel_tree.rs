@@ -6,9 +6,11 @@ use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, Default, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct PassiveJewelState {
     pub class_starts: BTreeMap<String, u32>,
     pub allocation_grants: Vec<AllocationGrant>,
+    #[cfg_attr(feature = "ts-rs", ts(as = "BTreeMap<String, JewelNodeOverride>"))]
     pub nodes: BTreeMap<u32, JewelNodeOverride>,
     pub conquered: BTreeSet<u32>,
     pub unresolved: BTreeSet<u32>,
@@ -19,6 +21,8 @@ pub struct PassiveJewelState {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-rs", ts(rename = "PassiveAllocationGrant"))]
 pub struct AllocationGrant {
     pub source: u32,
     /// These points may be allocated individually, but are not path roots.
@@ -28,6 +32,7 @@ pub struct AllocationGrant {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct JewelNodeOverride {
     pub name: String,
     pub stats: Vec<String>,
@@ -35,6 +40,7 @@ pub struct JewelNodeOverride {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct JewelRing {
     pub source: u32,
     pub center: u32,

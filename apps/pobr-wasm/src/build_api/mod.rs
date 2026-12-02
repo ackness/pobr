@@ -4,10 +4,8 @@
 //! shapes defined here — it never imports Rust types and never re-implements
 //! any calculation. Every value is computed by this module calling into
 //! existing crate capabilities. JSON shapes are pinned by
-//! `tests/contract_golden.rs`. Shared request DTOs generate
-//! `web/src/api/generated/request.ts` through the host-only `typescript` tests;
-//! remaining shapes are mirrored in `web/src/api/types.ts`. Shape changes must
-//! update their types and contract assertions. The web WASM contract test also
+//! `tests/contract_golden.rs`. The host-only `typescript` tests generate the
+//! TypeScript DTOs in `web/src/api/generated/` and check for drift. The web WASM contract test also
 //! exercises the actual frontend request conversion against the compiled engine.
 //!
 //! Every entry point is `&str -> Result<String, String>` (JSON in, JSON
@@ -92,10 +90,19 @@ use crate::state;
 /// go through Err — it degrades to `item_errors` in the response (that item
 /// is skipped and the calculation continues), see [`request::apply_request_overrides`].
 #[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "ApiErrorJson"))]
 pub(crate) struct ApiError {
+    #[cfg_attr(
+        test,
+        ts(
+            type = "'not_initialized' | 'bad_request' | 'decode_error' | 'internal' | 'unknown_tree_version' | 'tree_version_mismatch'"
+        )
+    )]
     code: &'static str,
     message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     slot: Option<String>,
 }
 

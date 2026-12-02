@@ -1,18 +1,14 @@
 import type { PobrBackend } from './backend';
-import type { CalculateBuildRequest, CalculateBuildResponse, ConfigInputValue, DisplayStatValue, SlotItemInput } from './types';
+import type { CalculateBuildRequest, CalculateBuildResponse, DisplayStatValue, SlotItemInput } from './types';
 
-type EquipmentTarget = 'active' | 'alternate';
-export type BuildPatch =
-  | { op: 'config_input'; key: string; value: ConfigInputValue | null }
-  | ({ op: 'equipment_slot'; target: EquipmentTarget; slot: string } &
-      ({ text: string; index: number } | { text: null }));
+import type { BuildPatch, BuildSessionResponse, EquipmentTarget } from './types';
+export type { BuildPatch } from './types';
 
 type View = CalculateBuildResponse;
-export interface SessionView {
+export type SessionView = Omit<BuildSessionResponse, 'revision'> & {
   /** Null when the WASM bundle predates edit sessions. */
   revision: number | null;
-  response: View;
-}
+};
 
 interface ViewDelta {
   fields: Partial<View>;
@@ -34,19 +30,19 @@ type WasmEdits = {
 
 /** Worker side: keep one acknowledged response and send only its changes. */
 export function serveEditorSession(wasm: WasmEdits): EditorSessionTransport {
-  let current: (SessionView & { revision: number }) | undefined;
+  let current: BuildSessionResponse | undefined;
   return {
     async startBuildSession(request) {
       const json = JSON.stringify(request);
       if (!wasm.startBuildSessionJson || !wasm.applyBuildPatchJson) {
         return { revision: null, response: JSON.parse(wasm.calculateBuildJson(json)) as View };
       }
-      current = JSON.parse(wasm.startBuildSessionJson(json)) as SessionView & { revision: number };
+      current = JSON.parse(wasm.startBuildSessionJson(json)) as BuildSessionResponse;
       return current;
     },
     async patchBuildSession(revision, patch) {
       if (current?.revision !== revision || !wasm.applyBuildPatchJson) throw new Error('Stale build session');
-      const next = JSON.parse(wasm.applyBuildPatchJson(revision, JSON.stringify(patch))) as SessionView & { revision: number };
+      const next = JSON.parse(wasm.applyBuildPatchJson(revision, JSON.stringify(patch))) as BuildSessionResponse;
       const delta = diffView(current.response, next.response);
       current = next;
       return { revision: next.revision, delta };

@@ -9,6 +9,8 @@ benchmarks = []
 test-real-data = []
 # Allows application contract tests to inspect the lazy cache.
 locale-diagnostics = []
+# Host-only TypeScript contract generation (dev/test builds only).
+ts-rs = ["dep:ts-rs", "pobr-data/ts-rs", "pobr-core/ts-rs", "pobr-tree/ts-rs", "pobr-item/ts-rs"]
 
 [dependencies]
 pobr-data.workspace = true
@@ -23,6 +25,7 @@ quick-xml = "0.42"
 thiserror.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+ts-rs = { workspace = true, optional = true }
 
 [dev-dependencies]
 pobr-build = { path = ".", features = ["test-real-data"] }

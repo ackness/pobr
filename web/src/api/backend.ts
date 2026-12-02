@@ -17,6 +17,8 @@ import type {
   LineUsageResponse,
   BuildJson,
   BuildPlannerExport,
+  BuildPlannerExportRequest,
+  TradeItemImportResult,
   SetSelection,
   SelectedLoadoutJson,
   CalculateBuildRequest,
@@ -98,10 +100,10 @@ export interface PobrBackend {
     target?: SetSelection & { kind?: 'config' | 'skill' },
   ): Promise<string>;
   /** Current game planner format, one file per selected source loadout. */
-  encodeBuildFile(request: { code: string; name: string; all_loadouts: boolean; source?: string }): Promise<BuildPlannerExport>;
+  encodeBuildFile(request: BuildPlannerExportRequest): Promise<BuildPlannerExport>;
   /** Current planner and legacy China-server .build JSON. */
   decodeBuildFile(content: string): Promise<BuildJson>;
-  importTradeItems(items: unknown[]): Promise<{ text?: string; warnings?: string[]; error?: string }[]>;
+  importTradeItems(items: unknown[]): Promise<TradeItemImportResult[]>;
   calculateBuild(request: CalculateBuildRequest): Promise<CalculateBuildResponse>;
   /** Interactive editor only; the worker may synchronize single-input changes incrementally. */
   calculateEditor?(request: CalculateBuildRequest): Promise<CalculateBuildResponse>;
@@ -114,7 +116,7 @@ export interface PobrBackend {
   /** Static display units, categories and comparison direction from the engine. */
   displayCatalog(): Promise<DisplayCatalogEntry[]>;
   /** Editable state -> PoB2 share code (same request as `calculateBuild` plus optional notes/base_code). */
-  encodeBuild(request: CalculateBuildRequest & { notes?: string; base_code?: string }): Promise<string>;
+  encodeBuild(request: CalculateBuildRequest): Promise<string>;
   /** Independent metrics for every active effect, including utility and unavailable skills. */
   skillMetrics(request: CalculateBuildRequest): Promise<SkillMetricsResponse>;
   importPartyMember(code: string): Promise<import('./types').PartyMember>;

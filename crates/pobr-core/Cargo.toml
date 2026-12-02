@@ -11,6 +11,8 @@ benchmarks = []
 # rule files, pulling in serde_json + fs I/O. **Off by default**: enabling it breaks
 # pobr-core's zero-I/O / no-serde_json invariant, so production builds never enable it.
 test-rules = ["dep:serde_json"]
+# Host-only TypeScript contract generation (dev/test builds only).
+ts-rs = ["dep:ts-rs", "pobr-data/ts-rs"]
 
 [dependencies]
 serde.workspace = true
@@ -24,6 +26,7 @@ regex-syntax = { version = "0.8", default-features = false, features = ["std", "
 aho-corasick.workspace = true
 # Test-rules only (deserializes rule files); omitted when the feature is off to keep zero I/O.
 serde_json = { workspace = true, optional = true }
+ts-rs = { workspace = true, optional = true }
 
 [dev-dependencies]
 pobr-data = { workspace = true, features = ["runtime-constant-query-probe", "test-fixtures"] }

@@ -62,6 +62,7 @@ struct TalentTree {
 /// Per-item outcome returned by [`import_trade_items`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(untagged)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub enum TradeItemImportResult {
     Ok {
         text: String,
@@ -923,6 +924,7 @@ pub fn decode_wegame_share<E>(
             config: None,
         }],
         active_loadout: Some(0),
+        planner_source: None,
     })
 }
 

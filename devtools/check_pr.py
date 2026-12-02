@@ -33,6 +33,9 @@ def touched_packages(files, root=ROOT, full=False):
     paths = sorted(members, key=lambda path: len(path.parts), reverse=True)
     touched = set()
     for name in files:
+        if planner.wasm_schema_input(name):
+            touched.add("pobr-wasm")
+            continue
         if not planner.classify([name])["rust"]:
             continue
         changed = (root / name).resolve()

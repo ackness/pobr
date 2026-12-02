@@ -4,10 +4,8 @@ import { isRecord as object } from './record';
 /** Who wrote a shown text that is not official: the translation library's own supplement
  * (`agent` = drafted by a model and reviewed, `human` = written by a person). Official text has
  * no origin (`null`). */
-export type TextOrigin = 'agent' | 'human';
-
-/** A shown text and who wrote it when it is not official. */
-export interface DisplayText { text: string; origin: TextOrigin | null }
+import type { TextOrigin } from '../api/types';
+export type { TextOrigin, DetailedLine as DisplayText } from '../api/types';
 
 /** Which texts of a catalog are the library's own supplement. Absent, or a text it does not
  * list, means official. Read values through {@link listedOrigin}. */

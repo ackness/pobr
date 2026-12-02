@@ -57,6 +57,12 @@ def requires_display_audit(files):
     )
 
 
+def wasm_schema_input(name):
+    return name == "web/src/api/types.ts" or (
+        name.startswith("web/src/api/generated/") and name.endswith(".ts")
+    )
+
+
 def classify(files):
     plan = dict.fromkeys(AREAS, False)
     for name in files:
@@ -80,6 +86,8 @@ def classify(files):
             if name in {"web/README.md", "web/README.zh-CN.md"}:
                 continue
             plan["web"] = True
+            if wasm_schema_input(name):
+                plan["rust"] = True
             if (name.startswith(("web/scripts/", "web/public/", "web/worker-tests/"))
                     or name in DATA_DERIVED_WEB):
                 plan["scripts"] = True

@@ -10,23 +10,30 @@ use std::collections::BTreeSet;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct EditRequest {
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "TreeEditRequest"))]
+pub(super) struct EditRequest {
     request: CalculateBuildRequest,
     node: u32,
+    #[cfg_attr(test, ts(type = "0 | 1 | 2"))]
     mode: u8,
     action: EditAction,
     /// Campaign reward points earned. Planning defaults to the complete campaign.
     #[serde(default = "campaign_points")]
+    #[cfg_attr(test, ts(as = "Option<u32>", optional))]
     quest_points: u32,
 }
 fn campaign_points() -> u32 {
     24
 }
 #[derive(Serialize)]
-struct Response {
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "TreeEditResponse"))]
+pub(super) struct Response {
     valid: bool,
     reason: Option<String>,
     result: Option<EditResult>,
+    #[cfg_attr(test, ts(optional = nullable))]
     current_points: Option<AllocationPoints>,
 }
 

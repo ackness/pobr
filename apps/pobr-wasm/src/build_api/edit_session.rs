@@ -85,17 +85,22 @@ fn start(request_json: &str) -> Result<(u32, String), ApiError> {
 
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
-enum BuildPatchInput {
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(rename = "BuildPatch", tag = "op", rename_all = "snake_case"))]
+pub(super) enum BuildPatchInput {
     // `Value` requires the field to be present; explicit null removes the override.
     ConfigInput {
         key: String,
+        #[cfg_attr(test, ts(as = "Option<pobr_data::build_config::ConfigInputJson>"))]
         value: Value,
     },
     EquipmentSlot {
         target: EquipmentTarget,
         slot: String,
+        #[cfg_attr(test, ts(type = "string | null"))]
         text: Value,
         // Request order is observable in item_errors. Omitted on removal.
+        #[cfg_attr(test, ts(optional))]
         index: Option<usize>,
     },
 }
@@ -179,6 +184,16 @@ fn patch(revision: u32, patch_json: &str) -> Result<(u32, String), ApiError> {
         edit.revision = next;
         Ok((next, response))
     })
+}
+
+// The production path embeds already-serialized calculation JSON. ts-rs
+// describes the envelope without parsing or re-serializing that response.
+#[cfg(test)]
+#[derive(ts_rs::TS)]
+#[allow(dead_code)]
+pub(super) struct BuildSessionResponse {
+    revision: u32,
+    response: super::calculate::CalculateBuildResponse<'static>,
 }
 
 fn envelope(result: Result<(u32, String), ApiError>) -> Result<String, String> {

@@ -183,11 +183,11 @@ E2E 使用当前生产 `dist`，`build` 已包含 typecheck。
 | `mise run web build-wasm` / `mise run web sync-data` | 准备 WASM／复制版本数据到 public。 |
 | `mise run web package-wasm` / `mise run web smoke-wasm-package` | 打包／验证 `.cache/wasm-release/` 中的独立包。 |
 
-七个共用请求 DTO（传输数据结构）由 Rust 经钉定的宿主开发依赖 `ts-rs` 生成到
-`src/api/generated/request.ts`。修改后运行
-`mise exec -- cargo test -p pobr-wasm --lib export_typescript_contract -- --ignored` 并提交产物。
-普通 Rust 库测试与 PR CI 检查是否过期。其余类型保留在 `src/api/types.ts`，
-由 `apps/pobr-wasm/tests/contract_golden.rs` 检查。
+跨 WASM JSON 边界的 DTO（传输数据结构）由 Rust 经钉定的宿主开发依赖 `ts-rs`
+自动生成到 `src/api/generated/*.ts`，并由 `src/api/types.ts` 统一重导出（该文件仅保留
+`EXPECTED_SCHEMA_VERSION`、纯 Web 类型及静态数据资产类型）。修改后运行
+`mise run schema:generate` 并提交产物。`mise run schema:check`、普通 Rust 库测试与
+PR／完整 CI 会检查契约漂移；序列化形态另由 `apps/pobr-wasm/tests/contract_golden.rs` 守护。
 契约变化后用 `mise exec -- cargo test -p pobr-wasm --features diagnostics --test gen_fixtures -- --ignored`
 重生成忽略的 mock 数据；完整样本应通过 RePoE 独立 artifact 发布，并更新 `pipeline/data.lock.json`，不提交到 PoBR。
 mock 只供界面开发，不验证引擎行为。

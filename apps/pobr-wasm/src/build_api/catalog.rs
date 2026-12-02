@@ -15,7 +15,9 @@ use serde::Serialize;
 use crate::state;
 
 #[derive(Debug, Serialize)]
-struct DisplayCatalogEntry<'a> {
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub(super) struct DisplayCatalogEntry<'a> {
+    #[cfg_attr(test, ts(as = "String"))]
     id: &'a DisplayStatId,
     category: &'a DisplayStatCategory,
     value_type: &'a StatValueType,
@@ -41,22 +43,34 @@ pub fn display_catalog_json() -> Result<String, String> {
 
 /// A single display line (`text` has annotations stripped; `kind` is used for frontend coloring).
 #[derive(Debug, Serialize)]
-struct ItemLineJson {
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub(super) struct ItemLineJson {
     text: String,
     /// `name` / `base` / `struct` / `implicit` / `explicit` / `enchant` / `rune` / `class_req`.
+    #[cfg_attr(
+        test,
+        ts(
+            type = "'name' | 'base' | 'struct' | 'implicit' | 'explicit' | 'enchant' | 'rune' | 'class_req'"
+        )
+    )]
     kind: &'static str,
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(test, ts(type = "Array<'crafted' | 'fractured' | 'desecrated' | 'mutated' | 'custom'>", optional = nullable))]
     modifier_sources: Vec<&'static str>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(test, ts(as = "Option<Vec<String>>", optional))]
     mod_tags: Vec<String>,
     /// The affix tier (1 = strongest in its pool; only given for rare/magic/normal explicit lines with a reverse-lookup hit).
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     tier: Option<u32>,
     /// The total number of tiers rollable on this base within the pool (paired with `tier`).
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
     tier_total: Option<u32>,
     /// The verified affix kind: `prefix` / `suffix`, independent of tier availability.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(type = "'prefix' | 'suffix'", optional = nullable))]
     affix: Option<&'static str>,
 }
 
@@ -285,16 +299,19 @@ fn display_catalyst(
 // gem_catalog_json (the gem picker's catalog for manual skill editing)
 
 #[derive(Debug, Serialize)]
-struct GemCatalogEntry {
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub(super) struct GemCatalogEntry {
     /// The granted effect id (the key sent up as [`GemInput::skill_id`]).
     skill_id: String,
     /// Ordered active effects counted by the 1-based main_active_skill ordinal.
     /// Pure support gems have no active effects; stat-set aliases are excluded.
     active_effect_ids: Vec<String>,
+    #[cfg_attr(test, ts(as = "Option<Vec<EffectForms>>", optional))]
     effect_forms: Vec<EffectForms>,
     /// Secondary effect/stat-set IDs used to localize calculated skill names.
     /// They are aliases of this gem, not additional gem-picker entries.
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(test, ts(as = "Option<Vec<String>>", optional))]
     additional_skill_ids: Vec<String>,
     /// The display name (the gem base's canonical name by id; falls back to the gem id if missing).
     name: String,
@@ -305,6 +322,7 @@ struct GemCatalogEntry {
     name_zh_cn: Option<String>,
     /// The gem's colour (`"str"` red / `"dex"` green / `"int"` blue; `null`
     /// if unknown), used for category filtering.
+    #[cfg_attr(test, ts(as = "Option<pobr_data::passive_tree::AttributeChoice>"))]
     colour: Option<&'static str>,
     is_support: bool,
     /// Whether it's a Lineage special support gem (determined from the gem
@@ -321,12 +339,14 @@ struct GemCatalogEntry {
 }
 
 #[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 struct EffectForms {
     skill_id: String,
     stat_sets: Vec<SkillForm>,
 }
 
 #[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 struct SkillForm {
     index: u32,
     id: String,
@@ -335,6 +355,7 @@ struct SkillForm {
 }
 
 #[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 struct StageControl {
     config_input: &'static str,
     min: u32,
@@ -555,7 +576,8 @@ pub fn translate_lines_json(lang: &str, lines_json: &str) -> Result<String, Stri
 /// One [`translate_lines_detailed_json`] output: the text `translate_lines_json`
 /// gives, and who wrote it when it is not official.
 #[derive(Serialize)]
-struct DetailedLine {
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub(super) struct DetailedLine {
     text: String,
     /// `agent` / `human` for the translation repository's own supplement
     /// text; `null` for official text and for a line kept as given.
@@ -632,36 +654,49 @@ fn map_lines<T: Serialize>(
     Ok(serde_json::to_string(&map(lines)).map_err(|e| format!("serialize: {e}"))?)
 }
 
+#[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+struct MinionSkill {
+    index: usize,
+    skill_id: String,
+    name: Option<String>,
+}
+#[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+struct CatalogMinion {
+    id: String,
+    /// The game's `MonsterVarieties.Id` display names are keyed by.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    monster_variety_id: Option<String>,
+    name: String,
+    beast: bool,
+    spectre: bool,
+    skills: Vec<MinionSkill>,
+}
+#[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+struct MinionSummoner {
+    skill_id: String,
+    #[cfg_attr(test, ts(type = "'beast' | 'spectre' | null"))]
+    choice: Option<&'static str>,
+    minion_ids: Vec<String>,
+}
+
+#[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub(super) struct MinionCatalog {
+    monsters: Vec<CatalogMinion>,
+    summoners: Vec<MinionSummoner>,
+}
+
 /// The engine's monster identities and the ordered skills it can resolve.
 pub fn minion_catalog_json() -> Result<String, String> {
     let data = state::build_data().map_err(|e| super::ApiError::not_initialized(e).into_json())?;
-    #[derive(Serialize)]
-    struct Skill {
-        index: usize,
-        skill_id: String,
-        name: Option<String>,
-    }
-    #[derive(Serialize)]
-    struct Monster {
-        id: String,
-        /// The game's `MonsterVarieties.Id` display names are keyed by.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        monster_variety_id: Option<String>,
-        name: String,
-        beast: bool,
-        spectre: bool,
-        skills: Vec<Skill>,
-    }
-    #[derive(Serialize)]
-    struct Summoner {
-        skill_id: String,
-        choice: Option<&'static str>,
-        minion_ids: Vec<String>,
-    }
     let mut monsters: Vec<_> = data
         .minions
         .values()
-        .map(|minion| Monster {
+        .map(|minion| CatalogMinion {
             id: minion.id.clone(),
             monster_variety_id: minion.monster_variety_id.clone(),
             name: minion.name.clone(),
@@ -673,7 +708,7 @@ pub fn minion_catalog_json() -> Result<String, String> {
                 .iter()
                 .filter_map(|id| data.granted_effects.get(id).map(|skill| (id, skill)))
                 .enumerate()
-                .map(|(index, (id, skill))| Skill {
+                .map(|(index, (id, skill))| MinionSkill {
                     index: index + 1,
                     skill_id: id.clone(),
                     name: skill.displayed_name.clone(),
@@ -691,7 +726,7 @@ pub fn minion_catalog_json() -> Result<String, String> {
                 Some("summon_spectre") => Some("spectre"),
                 _ => None,
             };
-            (!effect.minion_list.is_empty() || choice.is_some()).then(|| Summoner {
+            (!effect.minion_list.is_empty() || choice.is_some()).then(|| MinionSummoner {
                 skill_id: effect.id.clone(),
                 choice,
                 minion_ids: effect.minion_list.clone(),
@@ -699,8 +734,11 @@ pub fn minion_catalog_json() -> Result<String, String> {
         })
         .collect();
     summoners.sort_by(|a, b| a.skill_id.cmp(&b.skill_id));
-    serde_json::to_string(&serde_json::json!({"monsters": monsters, "summoners": summoners}))
-        .map_err(|e| super::ApiError::from(format!("serialize minion catalog: {e}")).into_json())
+    serde_json::to_string(&MinionCatalog {
+        monsters,
+        summoners,
+    })
+    .map_err(|e| super::ApiError::from(format!("serialize minion catalog: {e}")).into_json())
 }
 
 #[cfg(test)]

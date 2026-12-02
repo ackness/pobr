@@ -107,6 +107,7 @@ pub struct AilmentSourceStats {
 
 /// Resolved terms shared by JSON output and the trigger-rate explanation.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct EnergyTriggerTerms {
     pub maximum_energy: f64,
     pub energy_per_trigger: f64,
