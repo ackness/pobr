@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
+import { dataFile } from './gameData';
 import { deflateSync, inflateSync } from 'node:zlib';
 import type { ConfigInputValue, PassiveNode } from '../src/api/types';
 import type { SavedSession } from '../src/hooks/useBuildSession';
@@ -17,9 +18,8 @@ const raw: Record<string, ConfigInputValue> = {
   syntheticUnknownFalse: false, syntheticUnknownZero: 0,
   syntheticUnknownNumber: 7.5, syntheticUnknownString: '0042 <raw> & preserved',
 };
-const version = readFileSync('../data/CURRENT', 'utf8').trim();
-const nodes: PassiveNode[] = JSON.parse(readFileSync(`../data/${version}/base/passive_tree.json`, 'utf8'));
-const treeCatalog = JSON.parse(readFileSync(`../data/${version}/overlay/passive_jewels.json`, 'utf8'));
+const nodes: PassiveNode[] = JSON.parse(readFileSync(dataFile('base/passive_tree.json'), 'utf8'));
+const treeCatalog = JSON.parse(readFileSync(dataFile('overlay/passive_jewels.json'), 'utf8'));
 const root = nodes.find(node => node.id === treeCatalog.class_starts.witch)!.skill;
 const numeric = (text: string) => Number(text.replaceAll(',', ''));
 const saved = (page: Page): Promise<SavedSession['state']> => savedState(page);

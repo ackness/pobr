@@ -1,3 +1,5 @@
+@layer theme, base, panels, components, utilities, app;
+@layer panels {
 .node-power { margin-top: var(--space-3); padding: var(--space-3); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); background: var(--surface-panel); min-width: 0; font-size: var(--text-sm); }
 .node-power > summary { color: var(--accent-gold); font-weight: 600; cursor: pointer; }
 .node-power p { color: var(--text-secondary); line-height: 1.6; overflow-wrap: anywhere; }
@@ -17,3 +19,4 @@
 .node-power-route[open] { padding-bottom: .25rem; }
 .node-power-results small { color: var(--muted-foreground); }
 .node-power-results :is([data-status=unsupported], [data-status=error]) { color: var(--accent-gold); }
+}

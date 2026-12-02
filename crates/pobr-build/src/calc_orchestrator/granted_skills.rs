@@ -43,7 +43,7 @@ pub(crate) fn parse_grants_skill(text: &str) -> Option<(String, Option<u32>)> {
     // The cleaned line must start with "grants skill:"; most lines start otherwise,
     // and a `[` link is replaced by its text during cleanup.
     if !matches!(
-        pobr_core::skill_env::first_kept_char(text),
+        pobr_rules::skill_env::first_kept_char(text),
         Some('g' | 'G' | '[')
     ) {
         return None;

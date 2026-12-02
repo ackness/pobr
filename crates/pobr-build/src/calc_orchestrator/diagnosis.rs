@@ -14,9 +14,9 @@
 
 use std::borrow::Cow;
 
-use pobr_core::calc::survivability::charge_multiplier_use_condition;
-use pobr_core::calc::{CalculationSession, CompletedCalculationSession};
-use pobr_core::{Modifier, ReadSnapshot, ReadVariables};
+use pobr_calc::calc::survivability::charge_multiplier_use_condition;
+use pobr_calc::{Modifier, ReadSnapshot, ReadVariables};
+use pobr_rules::session::{CalculationSession, CompletedCalculationSession};
 
 use super::sources::ReceivedLine;
 use pobr_data::catalog::value_expr::EffectTarget;
@@ -44,10 +44,10 @@ pub struct ModifierRef {
 impl ModifierRef {
     fn of(modifier: &Modifier) -> Self {
         let value = match &modifier.value {
-            pobr_core::ModValue::Number(number) => number.to_string(),
-            pobr_core::ModValue::Bool(flag) => flag.to_string(),
-            pobr_core::ModValue::Text(text) => text.clone(),
-            pobr_core::ModValue::NestedMods(_) => "[nested]".to_string(),
+            pobr_calc::ModValue::Number(number) => number.to_string(),
+            pobr_calc::ModValue::Bool(flag) => flag.to_string(),
+            pobr_calc::ModValue::Text(text) => text.clone(),
+            pobr_calc::ModValue::NestedMods(_) => "[nested]".to_string(),
         };
         let source = match &modifier.origin {
             Some(origin) => {
@@ -184,6 +184,7 @@ pub(crate) const READ_OUTSIDE_THE_DATABASE: &[(&str, &str)] = &[
 /// needs an off/on ledger regression in `tests/skills/line_usage.rs`; this is
 /// not a list of names presumed to be implemented.
 #[derive(Debug, Clone, serde::Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct ReadGate {
     pub state: Cow<'static, str>,
     pub config_option: Option<Cow<'static, str>>,
@@ -527,64 +528,66 @@ pub(crate) fn read_from_build_structure(
     active.then_some(reader)
 }
 
-/// Conditions the orchestration sets from what a build has before the
-/// calculation. One it set for this build is in the calculation's condition
-/// map; one listed here it would have set for another build (another weapon,
-/// a spell instead of an attack), so its absence is not a lead.
-const SET_BY_THE_ORCHESTRATION: &[&str] = &[
-    // `conditions::weapon_type_conditions` and the shield in the off hand.
-    "UsingMeleeWeapon",
-    "UsingOneHandedMelee",
-    "UsingTwoHandedMelee",
-    "DualWielding",
-    "UsingShield",
-    "UsingFocus",
-    // `prepare::stage_build_cfg`: empty off hand, main-hand martial grip and
-    // the equipped helmet's local defence comparison.
-    "OffHandIsEmpty",
-    "UsingOneHandedWeapon",
-    "HelmetArmourHigherThanEvasion",
-    "HelmetEvasionHigherThanArmour",
-    // `conditions::combat_conditions`: what using the main skill means.
-    "HitRecently",
-    "HitSpellRecently",
-    "AttackedRecently",
-    "CastSpellRecently",
-    "UsedMovementSkillRecently",
-    "UsedMinionSkillRecently",
-    "UsedVaalSkillRecently",
-    "Channelling",
-    "Shapeshifted",
-    "BearForm",
-    "WolfForm",
-    "WyvernForm",
-    "HaveTotem",
-    "SummonedTotemRecently",
-    // `prepare::stage_build_cfg`: a boss-tier enemy, a Companion skill, a
-    // Normal body armour.
-    "Unique",
-    "RareOrUnique",
-    "CompanionInPresence",
-    "NormalBodyArmourEquipped",
-    // `inject::inject_support_gem_counts`: the colour most supports have.
-    "MostNumerousRedSocketedSupports",
-    "MostNumerousGreenSocketedSupports",
-    "MostNumerousBlueSocketedSupports",
-    "MajorityRedSocketedSupports",
-    "MajorityGreenSocketedSupports",
-    "MajorityBlueSocketedSupports",
-    // `inject::inject_self_buff_exposure`: any enabled skill inflicts Incision.
-    "CanInflictIncision",
-    // `inject::inject_enemy`: the config input of the same name.
-    "DisableEHPGainOnBlock",
-];
+pobr_calc::define_pass_registry! {
+    /// Conditions the orchestration sets from what a build has before the
+    /// calculation. One it set for this build is in the calculation's condition
+    /// map; one listed here it would have set for another build (another weapon,
+    /// a spell instead of an attack), so its absence is not a lead.
+    pub enum OrchestrationCondition {
+        // `conditions::weapon_type_conditions` and the shield in the off hand.
+        UsingMeleeWeapon => "UsingMeleeWeapon",
+        UsingOneHandedMelee => "UsingOneHandedMelee",
+        UsingTwoHandedMelee => "UsingTwoHandedMelee",
+        DualWielding => "DualWielding",
+        UsingShield => "UsingShield",
+        UsingFocus => "UsingFocus",
+        // `prepare::stage_build_cfg`: empty off hand, main-hand martial grip and
+        // the equipped helmet's local defence comparison.
+        OffHandIsEmpty => "OffHandIsEmpty",
+        UsingOneHandedWeapon => "UsingOneHandedWeapon",
+        HelmetArmourHigherThanEvasion => "HelmetArmourHigherThanEvasion",
+        HelmetEvasionHigherThanArmour => "HelmetEvasionHigherThanArmour",
+        // `conditions::combat_conditions`: what using the main skill means.
+        HitRecently => "HitRecently",
+        HitSpellRecently => "HitSpellRecently",
+        AttackedRecently => "AttackedRecently",
+        CastSpellRecently => "CastSpellRecently",
+        UsedMovementSkillRecently => "UsedMovementSkillRecently",
+        UsedMinionSkillRecently => "UsedMinionSkillRecently",
+        UsedVaalSkillRecently => "UsedVaalSkillRecently",
+        Channelling => "Channelling",
+        Shapeshifted => "Shapeshifted",
+        BearForm => "BearForm",
+        WolfForm => "WolfForm",
+        WyvernForm => "WyvernForm",
+        HaveTotem => "HaveTotem",
+        SummonedTotemRecently => "SummonedTotemRecently",
+        // `prepare::stage_build_cfg`: a boss-tier enemy, a Companion skill, a
+        // Normal body armour.
+        Unique => "Unique",
+        RareOrUnique => "RareOrUnique",
+        CompanionInPresence => "CompanionInPresence",
+        NormalBodyArmourEquipped => "NormalBodyArmourEquipped",
+        // `inject::inject_support_gem_counts`: the colour most supports have.
+        MostNumerousRedSocketedSupports => "MostNumerousRedSocketedSupports",
+        MostNumerousGreenSocketedSupports => "MostNumerousGreenSocketedSupports",
+        MostNumerousBlueSocketedSupports => "MostNumerousBlueSocketedSupports",
+        MajorityRedSocketedSupports => "MajorityRedSocketedSupports",
+        MajorityGreenSocketedSupports => "MajorityGreenSocketedSupports",
+        MajorityBlueSocketedSupports => "MajorityBlueSocketedSupports",
+        // `inject::inject_self_buff_exposure`: any enabled skill inflicts Incision.
+        CanInflictIncision => "CanInflictIncision",
+        // `inject::inject_enemy`: the config input of the same name.
+        DisableEHPGainOnBlock => "DisableEHPGainOnBlock",
+    }
+}
 
 /// A condition determined from the build or by a calculation pass, rather
 /// than a missing input. Share the diagnosis registries with the line ledger.
 pub(crate) fn condition_set_from_build(condition: &str, data: &BuildData) -> bool {
     weapon_condition_from_data(condition, data)
-        || SET_BY_THE_ORCHESTRATION.contains(&condition)
-        || pobr_core::calc::session::CONDITIONS_SET_BY_A_PASS.contains(&condition)
+        || OrchestrationCondition::contains(condition)
+        || pobr_calc::calc::PassCondition::contains(condition)
         // `condition_set_by_a_pass` also recognises the family emitted for
         // enabled buffs/auras, including each Herald's display name.
         || condition.starts_with("AffectedBy")
@@ -667,7 +670,7 @@ pub(crate) fn multiplier_option_setting(
 fn group_unset_conditions(session: &CalculationSession, data: &BuildData) -> Vec<UnsetCondition> {
     let mut conditions: Vec<UnsetCondition> = Vec::new();
     for (condition, modifier) in session.unset_conditions() {
-        if SET_BY_THE_ORCHESTRATION.contains(&condition)
+        if OrchestrationCondition::contains(condition)
             || weapon_condition_from_data(condition, data)
         {
             continue;
@@ -784,4 +787,29 @@ pub fn diagnose(
         received_lines: std::mem::take(&mut context.received_lines),
         session,
     })
+}
+
+#[cfg(test)]
+mod orchestration_condition_tests {
+    use std::collections::HashSet;
+
+    use super::OrchestrationCondition;
+
+    #[test]
+    fn orchestration_conditions_are_unique_and_round_trip() {
+        let mut seen = HashSet::new();
+        for &cond in OrchestrationCondition::ALL {
+            assert!(
+                seen.insert(cond.as_str()),
+                "duplicate OrchestrationCondition name: {}",
+                cond.as_str()
+            );
+            assert_eq!(OrchestrationCondition::from_name(cond.as_str()), Some(cond));
+            assert!(OrchestrationCondition::contains(cond.as_str()));
+        }
+        assert_eq!(
+            OrchestrationCondition::from_name("UnknownOrchestrationCondition"),
+            None
+        );
+    }
 }

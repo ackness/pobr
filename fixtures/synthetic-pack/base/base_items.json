@@ -1,0 +1,122 @@
+[
+  {
+    "id": "Synthetic/Gems/MoonBolt",
+    "name": "Moon Bolt",
+    "item_class": "Skill Gem",
+    "drop_level": 1,
+    "width": 1,
+    "height": 1,
+    "tags": [],
+    "implicits": [],
+    "mod_domain": 0
+  },
+  {
+    "id": "Synthetic/Gems/PebbleStrike",
+    "name": "Pebble Strike",
+    "item_class": "Skill Gem",
+    "drop_level": 1,
+    "width": 1,
+    "height": 1,
+    "tags": [],
+    "implicits": [],
+    "mod_domain": 0
+  },
+  {
+    "id": "Synthetic/Gems/EchoLesson",
+    "name": "Echo Lesson",
+    "item_class": "Support Gem",
+    "drop_level": 1,
+    "width": 1,
+    "height": 1,
+    "tags": [],
+    "implicits": [],
+    "mod_domain": 0
+  },
+  {
+    "id": "Synthetic/Ring",
+    "name": "Moonstone Loop",
+    "item_class": "Ring",
+    "drop_level": 1,
+    "width": 1,
+    "height": 1,
+    "tags": [
+      "ring",
+      "default"
+    ],
+    "implicits": [],
+    "mod_domain": 1
+  },
+  {
+    "id": "Synthetic/Focus",
+    "name": "Glass Focus",
+    "item_class": "Focus",
+    "drop_level": 1,
+    "width": 1,
+    "height": 1,
+    "tags": [
+      "focus",
+      "default"
+    ],
+    "implicits": [],
+    "mod_domain": 1
+  },
+  {
+    "id": "Synthetic/Mace",
+    "name": "Pebble Maul",
+    "item_class": "One Hand Mace",
+    "drop_level": 1,
+    "width": 1,
+    "height": 1,
+    "tags": [
+      "mace",
+      "default"
+    ],
+    "implicits": [],
+    "mod_domain": 1,
+    "weapon": {
+      "physical_min": 11,
+      "physical_max": 19,
+      "speed_ms": 610,
+      "crit_chance": 450,
+      "range": 80
+    }
+  },
+  {
+    "id": "Synthetic/Hat",
+    "name": "Moonglass Cap",
+    "item_class": "Helmet",
+    "drop_level": 1,
+    "width": 1,
+    "height": 1,
+    "tags": [
+      "helmet",
+      "default"
+    ],
+    "implicits": [],
+    "mod_domain": 1,
+    "armour": {
+      "armour": 37,
+      "evasion": 0,
+      "energy_shield": 0
+    }
+  },
+  {
+    "id": "Synthetic/Coat",
+    "name": "Stardust Coat",
+    "item_class": "Body Armour",
+    "drop_level": 1,
+    "width": 1,
+    "height": 1,
+    "tags": [
+      "body_armour",
+      "default"
+    ],
+    "implicits": [],
+    "mod_domain": 1,
+    "armour": {
+      "armour": 0,
+      "evasion": 42,
+      "energy_shield": 0
+    }
+  }
+]

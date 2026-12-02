@@ -3,8 +3,8 @@
 use pobr_build::{
     DataOrchestratorOptions, calculate_with_data, calculate_with_data_session, parse_build,
 };
-use pobr_core::skill_env::{off_hand_defence, per_shield_defence_scale, weapon_item_contribution};
 use pobr_data::item::EquipmentSlot;
+use pobr_rules::skill_env::{off_hand_defence, per_shield_defence_scale, weapon_item_contribution};
 
 use crate::test_data;
 

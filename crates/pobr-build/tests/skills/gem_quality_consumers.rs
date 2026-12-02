@@ -4,13 +4,14 @@
 use pobr_build::{
     Build, BuildData, DataOrchestratorOptions, SocketGroup, calculate_with_data_session,
 };
-use pobr_core::calc::damage::lucky_hit_chance;
-use pobr_core::calc::{CompletedCalculationSession, DamageComponent};
-use pobr_core::skill_env::{EffectStats, StatMapCtx, mapped_effect_stat_modifiers};
-use pobr_core::{CalcConfig, ModDb, Modifier};
+use pobr_calc::calc::DamageComponent;
+use pobr_calc::calc::damage::lucky_hit_chance;
+use pobr_calc::{CalcConfig, ModDb, Modifier};
 use pobr_data::catalog::SkillDamageStat;
 use pobr_data::passive_tree::NodeId;
 use pobr_data::prelude::*;
+use pobr_rules::session::CompletedCalculationSession;
+use pobr_rules::skill_env::{EffectStats, StatMapCtx, mapped_effect_stat_modifiers};
 
 const NODE: u32 = 14429; // Advanced Thaumaturgy, AscendancyMercenary3Notable4.
 const WIND: &str = "wind_dancer_damage_+%_final_per_stage";
@@ -312,7 +313,7 @@ fn lightning_lucky_quality_reaches_hit_rolls_without_changing_cold_or_crit_chanc
 
 #[test]
 fn blasphemy_quality_scales_only_its_compatible_enabled_curse() {
-    use pobr_core::skill_env::{buff_skill_specs, gemling_quality_flag};
+    use pobr_rules::skill_env::{buff_skill_specs, gemling_quality_flag};
     let data = crate::test_data();
     let specs = |build: &Build| {
         let ids: Vec<_> = build.tree.allocated_nodes.iter().map(|id| id.0).collect();

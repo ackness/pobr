@@ -1,15 +1,20 @@
 //! defence — armour/evasion/ES/ward/spirit/block + per-slot defence scaling.
 
-use pobr_core::Modifier;
+use pobr_calc::Modifier;
 use pobr_data::item::{EquipmentSlot, Item};
 use pobr_data::modifier::ModType;
 use pobr_data::source::{ModifierSource, SourceId, SourceKind};
 
-use super::super::item::weapon::{clean_item_text, weapon_mod_texts};
+use pobr_item::local::{parse_local_block_chance, parse_local_spirit};
+
+pub(crate) use pobr_item::local::is_local_spirit_mod;
+
+use super::weapon::{clean_item_text, weapon_mod_texts};
+
 use crate::build::Build;
 use crate::build_data::BuildData;
-use pobr_core::ModTag;
-use pobr_core::skill_env::{item_local_defences, parse_local_block_chance};
+use pobr_calc::ModTag;
+use pobr_rules::skill_env::item_local_defences;
 
 /// Injects each item's local defence values as slot-tagged BASE modifiers.
 /// Known bases are recomputed from the game's base value, local flat/increased
@@ -106,15 +111,6 @@ pub(crate) fn shield_base_block(item: &Item, data: &BuildData) -> Option<f64> {
         .filter(|&block| block > 0.0)
 }
 
-/// Determines whether a mod (cleaned text) is a per-item local Spirit mod:
-/// `N% increased spirit` / `N% reduced spirit` / `+N to spirit` (only the bare Spirit
-/// form — longer names like `spirit reservation efficiency` don't match). PoB2 folds
-/// these two forms into `item.spiritValue` on the weapon (Item.lua:1724-1727's
-/// calcLocal), so they no longer apply globally.
-pub(crate) fn is_local_spirit_mod(clean: &str) -> bool {
-    pobr_core::skill_env::is_local_spirit_mod(clean)
-}
-
 /// Per-item Spirit → a `Spirit` BASE mod (13-G11).
 ///
 /// Value semantics (PoB2 Item.lua:523/:818/:1724-1727):
@@ -137,16 +133,11 @@ pub(crate) fn item_spirit_modifiers(build: &Build, data: &BuildData) -> Vec<Modi
             None => {
                 let Some(base) = base_spirit else { continue };
                 let (mut inc, mut flat) = (0.0, 0.0);
-                for t in weapon_mod_texts(item) {
-                    let clean = clean_item_text(t);
-                    if let Some(rest) = clean.strip_suffix("% increased spirit") {
-                        inc += rest.trim().parse::<f64>().unwrap_or(0.0);
-                    } else if let Some(rest) = clean.strip_suffix("% reduced spirit") {
-                        inc -= rest.trim().parse::<f64>().unwrap_or(0.0);
-                    } else if let Some(body) = clean.strip_suffix(" to spirit")
-                        && let Some(num) = body.strip_prefix('+')
-                    {
-                        flat += num.trim().parse::<f64>().unwrap_or(0.0);
+                for text in weapon_mod_texts(item) {
+                    match parse_local_spirit(&clean_item_text(text)) {
+                        Some((ModType::Base, value)) => flat += value,
+                        Some((_, value)) => inc += value,
+                        None => {}
                     }
                 }
                 ((f64::from(base) + flat) * (1.0 + inc / 100.0)).round()
@@ -171,14 +162,14 @@ fn item_local_ward(item: &Item, data: &BuildData) -> Option<f64> {
     let base = armour.map_or_default(|a| a.ward);
     // Elsewhere, on a weapon, the line is the character's.
     let flat = if armour.is_some() {
-        pobr_core::skill_env::item_local_ward_flat(item)
+        pobr_rules::skill_env::item_local_ward_flat(item)
     } else {
         0.0
     };
     if base > 0 || flat > 0.0 {
         Some(
             ((f64::from(base) + flat)
-                * (1.0 + pobr_core::skill_env::item_local_ward_inc(item) / 100.0)
+                * (1.0 + pobr_rules::skill_env::item_local_ward_inc(item) / 100.0)
                 * (1.0 + f64::from(item.quality) / 100.0))
                 .round(),
         )

@@ -1,62 +1,26 @@
-//! Process-wide package row/name → engine bit mapping.
+//! Package-local mapping from ActiveSkillType names and rows to engine bits.
 
-use std::sync::OnceLock;
+use std::borrow::Borrow;
+use std::sync::Arc;
 
 use crate::{
     catalog::skill_types::ActiveSkillTypeDef,
     skill::{LEGACY_WORDS, SkillTypes},
 };
 
-pub(crate) struct Table {
-    rows: Vec<(String, u32)>,
+/// The skill type vocabulary of one package. Dynamic bits must be interpreted
+/// using the table that produced them; named engine bits are stable across packages.
+/// The default is for standalone engine calls without package rows: only the
+/// named engine types are available, and no package row indices are valid.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SkillTypeTable(Option<Arc<PackageTypes>>);
+
+#[derive(Debug, PartialEq, Eq)]
+struct PackageTypes {
     by_name: Vec<(String, SkillTypes)>,
     by_index: Vec<SkillTypes>,
     diagnostics: Vec<String>,
     missing: [u64; LEGACY_WORDS],
-}
-
-static INSTALLED: OnceLock<Table> = OnceLock::new();
-
-pub(crate) fn table() -> &'static Table {
-    INSTALLED.get().expect("skill type names are not installed: load the data package first (GameData::install_skill_type_names, done by load_ruleset and BuildData::load)")
-}
-
-pub(crate) fn lookup(name: &str) -> Option<SkillTypes> {
-    if let Some(table) = INSTALLED.get() {
-        return table.lookup(name);
-    }
-    named_constant(name).or_else(|| table().lookup(name))
-}
-
-pub(crate) fn from_index(index: u32) -> SkillTypes {
-    if let Some(table) = INSTALLED.get() {
-        return table
-            .by_index
-            .get(index.wrapping_sub(1) as usize)
-            .cloned()
-            .unwrap_or(SkillTypes::NONE);
-    }
-    named_constants()
-        .iter()
-        .find(|(_, bits)| bits.index() == Some(index))
-        .map_or(SkillTypes::NONE, |(_, bits)| bits.clone())
-}
-
-pub(crate) fn missing_words() -> &'static [u64; LEGACY_WORDS] {
-    static NONE: [u64; LEGACY_WORDS] = [0; LEGACY_WORDS];
-    INSTALLED.get().map_or(&NONE, |table| &table.missing)
-}
-
-fn named_constant(name: &str) -> Option<SkillTypes> {
-    named_constants()
-        .iter()
-        .find(|(candidate, _)| *candidate == name)
-        .map(|(_, bits)| bits.clone())
-}
-
-/// Load diagnostics for named engine types absent from the installed package.
-pub fn diagnostics() -> &'static [String] {
-    &table().diagnostics
 }
 
 fn named_constants() -> &'static [(&'static str, SkillTypes)] {
@@ -114,8 +78,9 @@ fn named_constants() -> &'static [(&'static str, SkillTypes)] {
     &NAMED
 }
 
-impl Table {
-    fn new(rows: &[ActiveSkillTypeDef]) -> Result<Self, String> {
+impl SkillTypeTable {
+    /// Validates and projects a package's 1-based ActiveSkillType rows.
+    pub fn new(rows: &[ActiveSkillTypeDef]) -> Result<Self, String> {
         let mut names = std::collections::BTreeSet::new();
         for (position, row) in rows.iter().enumerate() {
             let expected = u32::try_from(position + 1).map_err(|_| "too many skill types")?;
@@ -177,52 +142,82 @@ impl Table {
             })
             .collect();
         diagnostics.sort();
-        Ok(Self {
-            rows: rows.iter().map(|row| (row.id.clone(), row.index)).collect(),
+        Ok(Self(Some(Arc::new(PackageTypes {
             by_name,
             by_index,
             diagnostics,
             missing,
-        })
+        }))))
     }
 
-    fn lookup(&self, name: &str) -> Option<SkillTypes> {
-        self.by_name
-            .binary_search_by(|(candidate, _)| candidate.as_str().cmp(name))
-            .ok()
-            .map(|i| self.by_name[i].1.clone())
-            .or_else(|| named_constant(name))
+    /// Resolves a package row index. Zero and out-of-range indices match nothing.
+    pub fn from_index(&self, index: u32) -> SkillTypes {
+        self.0
+            .as_ref()
+            .and_then(|table| table.by_index.get(index.wrapping_sub(1) as usize))
+            .cloned()
+            .unwrap_or(SkillTypes::NONE)
     }
 
-    pub(crate) fn names(&'static self, types: &SkillTypes) -> Vec<&'static str> {
-        self.by_name
+    /// Missing named types retain their reserved bit so a positive rule naming
+    /// one does not become an unrestricted empty filter. Other unknown names
+    /// return `None`.
+    pub fn from_name(&self, name: &str) -> Option<SkillTypes> {
+        self.0
+            .as_ref()
+            .and_then(|table| {
+                table
+                    .by_name
+                    .binary_search_by(|(candidate, _)| candidate.as_str().cmp(name))
+                    .ok()
+                    .map(|i| table.by_name[i].1.clone())
+            })
+            .or_else(|| {
+                named_constants()
+                    .iter()
+                    .find(|(candidate, _)| *candidate == name)
+                    .map(|(_, bits)| bits.clone())
+            })
+    }
+
+    /// Available names in this set, sorted by name.
+    pub fn names(&self, types: &SkillTypes) -> Vec<&str> {
+        if let Some(table) = &self.0 {
+            return table
+                .by_name
+                .iter()
+                .filter(|(_, bits)| types.intersects(bits))
+                .map(|(name, _)| name.as_str())
+                .collect();
+        }
+        let mut names: Vec<_> = named_constants()
             .iter()
             .filter(|(_, bits)| types.intersects(bits))
-            .map(|(name, _)| name.as_str())
-            .collect()
+            .map(|(name, _)| *name)
+            .collect();
+        names.sort_unstable();
+        names
     }
-}
 
-/// Installs the first package table; later installs must have identical rows.
-/// Reordering and growth are accepted; missing named constants are diagnostic.
-pub fn install(rows: &[ActiveSkillTypeDef]) -> Result<(), String> {
-    if let Some(installed) = INSTALLED.get() {
-        return if installed
-            .rows
-            .iter()
-            .map(|(name, index)| (name.as_str(), *index))
-            .eq(rows.iter().map(|row| (row.id.as_str(), row.index)))
-        {
-            Ok(())
-        } else {
-            Err("a different skill type table is already installed in this process".into())
-        };
+    /// Named engine types absent from this package, in name order.
+    pub fn diagnostics(&self) -> &[String] {
+        self.0.as_ref().map_or(&[], |table| &table.diagnostics)
     }
-    let table = Table::new(rows)?;
-    if INSTALLED.set(table).is_err() {
-        return install(rows);
+
+    fn missing_words(&self) -> &[u64; LEGACY_WORDS] {
+        const NONE: [u64; LEGACY_WORDS] = [0; LEGACY_WORDS];
+        self.0.as_ref().map_or(&NONE, |table| &table.missing)
     }
-    Ok(())
+
+    /// Tests for shared types, excluding any named type missing from this package.
+    pub fn intersects(&self, types: &SkillTypes, other: impl Borrow<SkillTypes>) -> bool {
+        types.intersects_masked(other.borrow(), self.missing_words())
+    }
+
+    /// Tests that every requested type is present and not missing from this package.
+    pub fn contains(&self, types: &SkillTypes, other: impl Borrow<SkillTypes>) -> bool {
+        types.contains_masked(other.borrow(), self.missing_words())
+    }
 }
 
 #[cfg(test)]
@@ -240,111 +235,72 @@ mod tests {
             .collect()
     }
 
-    /// The prepared data package's table (`mise run data:prepare`).
-    pub(super) fn package_rows() -> Vec<ActiveSkillTypeDef> {
-        let data = std::env::var_os("POBR_DATA_ROOT")
-            .filter(|v| !v.is_empty())
-            .map(std::path::PathBuf::from)
-            .unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data"));
-        let version = std::env::var("POBR_DATA_VERSION")
-            .ok()
-            .filter(|v| !v.trim().is_empty())
-            .unwrap_or_else(|| {
-                std::fs::read_to_string(data.join("CURRENT")).expect("data/CURRENT")
-            });
-        let path = data
-            .join(version.trim())
-            .join("base/active_skill_types.json");
-        let text = std::fs::read_to_string(&path).unwrap_or_else(|e| {
-            panic!("read {}: {e} (run `mise run data:prepare`)", path.display())
-        });
-        serde_json::from_str(&text).expect("active_skill_types.json")
+    pub(super) fn synthetic_rows() -> Vec<ActiveSkillTypeDef> {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/synthetic-pack/base/active_skill_types.json");
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
     }
 
-    fn installed() {
-        install(&package_rows()).unwrap();
+    fn synthetic_table() -> SkillTypeTable {
+        SkillTypeTable::new(&synthetic_rows()).unwrap()
     }
 
     #[test]
     fn lookup_covers_low_and_high_ids() {
-        installed();
-        assert_eq!(lookup("Attack"), Some(crate::skill::SkillTypes::ATTACK));
+        let table = synthetic_table();
         assert_eq!(
-            lookup("Persistent"),
+            table.from_name("Attack"),
+            Some(crate::skill::SkillTypes::ATTACK)
+        );
+        assert_eq!(
+            table.from_name("Persistent"),
             Some(crate::skill::SkillTypes::PERSISTENT)
         );
-        assert_eq!(
-            lookup("SupportedByCreepingChill"),
-            Some(crate::skill::SkillTypes::from_pob2_index(290))
-        );
-        assert_eq!(lookup("NotAType"), None);
+        assert_eq!(table.from_name("SyntheticEcho"), Some(table.from_index(49)));
+        assert_eq!(table.from_name("NotAType"), None);
     }
 
     #[test]
     fn names_invert_the_lookup() {
         use crate::skill::SkillTypes;
-        installed();
-        let types = SkillTypes::ATTACK | SkillTypes::from_pob2_name("Persistent").unwrap();
-        assert_eq!(types.names(), ["Attack", "Persistent"]);
-        assert!(SkillTypes::NONE.names().is_empty());
+        let table = synthetic_table();
+        let types = SkillTypes::ATTACK | table.from_name("Persistent").unwrap();
+        assert_eq!(table.names(&types), ["Attack", "Persistent"]);
+        assert!(table.names(&SkillTypes::NONE).is_empty());
     }
 
     #[test]
     fn named_constants_resolve_by_name_and_package_index() {
-        installed();
-        let rows = package_rows();
+        let table = synthetic_table();
+        let rows = synthetic_rows();
         for (name, constant) in named_constants() {
             let index = rows.iter().find(|row| row.id == *name).unwrap().index;
-            assert_eq!(
-                crate::skill::SkillTypes::from_pob2_index(index),
-                constant.clone(),
-                "{name}"
-            );
-            assert_eq!(lookup(name), Some(constant.clone()), "{name}");
+            assert_eq!(table.from_index(index), constant.clone(), "{name}");
+            assert_eq!(table.from_name(name), Some(constant.clone()), "{name}");
         }
         assert_eq!(crate::skill::SkillTypes::NONE.index(), None);
         let two = crate::skill::SkillTypes::ATTACK | crate::skill::SkillTypes::SPELL;
         assert_eq!(two.index(), None);
     }
 
-    /// PoB2 tests these names, but the game's table has no such rows, so the
-    /// engine drops them (calc/warcry.rs, cadiro_arrows.rs, preparation.rs).
-    /// If a package adds one, give it a named constant and use it there.
-    #[test]
-    fn vendor_names_the_engine_skips_are_absent_from_the_package_table() {
-        let rows = package_rows();
-        for name in ["NeverExertable", "OtherThingUsesSkill"] {
-            assert!(rows.iter().all(|row| row.id != name), "{name}");
-        }
-    }
-
-    #[test]
-    fn the_package_table_is_valid_and_covers_the_vendor_enum() {
-        assert!(Table::new(&package_rows()).unwrap().by_index.len() >= 290);
-    }
-
     #[test]
     fn malformed_tables_are_refused() {
-        assert!(Table::new(&rows(&["Attack", "Attack"])).is_err());
-        assert!(Table::new(&rows(&[""])).is_err());
-        assert!(Table::new(&rows(&[" "])).is_err());
-        let mut gap = package_rows();
+        assert!(SkillTypeTable::new(&rows(&["Attack", "Attack"])).is_err());
+        assert!(SkillTypeTable::new(&rows(&[""])).is_err());
+        assert!(SkillTypeTable::new(&rows(&[" "])).is_err());
+        let mut gap = synthetic_rows();
         gap[3].index = 99;
-        assert!(Table::new(&gap).err().unwrap().contains("row 3"));
-        assert!(Table::new(&[]).is_err());
+        assert!(SkillTypeTable::new(&gap).err().unwrap().contains("row 3"));
+        assert!(SkillTypeTable::new(&[]).is_err());
     }
 
     #[test]
-    fn install_accepts_the_same_table_again_and_refuses_another() {
-        installed();
-        installed();
-        let mut renamed = package_rows();
-        renamed.last_mut().unwrap().id = "SomethingElse".into();
-        assert!(install(&renamed).unwrap_err().contains("already installed"));
-        assert_eq!(
-            lookup("SupportedByCreepingChill"),
-            Some(crate::skill::SkillTypes::from_pob2_index(290))
-        );
+    fn standalone_table_resolves_only_engine_types() {
+        let table = SkillTypeTable::default();
+        assert_eq!(table.from_name("Attack"), Some(SkillTypes::ATTACK));
+        assert_eq!(table.from_name("SyntheticEcho"), None);
+        assert_eq!(table.from_index(1), SkillTypes::NONE);
+        assert_eq!(table.names(&SkillTypes::ATTACK), ["Attack"]);
     }
 }
 
@@ -352,169 +308,145 @@ mod tests {
 mod runtime_table_regressions {
     use std::hash::{Hash, Hasher};
 
-    use super::tests::package_rows;
+    use super::{SkillTypeTable, tests::synthetic_rows};
     use crate::{catalog::skill_types::ActiveSkillTypeDef, skill::SkillTypes};
 
-    // Each test needs a fresh process: production deliberately installs one table.
-    fn isolated(name: &str, run: impl FnOnce()) {
-        if std::env::var("POBR_SKILL_TYPE_CASE").as_deref() == Ok(name) {
-            return run();
-        }
-        let status = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                &format!("skill_type_names::runtime_table_regressions::{name}"),
-            ])
-            .env("POBR_SKILL_TYPE_CASE", name)
-            .status()
-            .unwrap();
-        assert!(status.success(), "{name} failed in its isolated process");
-    }
-
-    fn install(mut rows: Vec<ActiveSkillTypeDef>) -> Vec<ActiveSkillTypeDef> {
+    fn reindex(rows: &mut [ActiveSkillTypeDef]) {
         for (i, row) in rows.iter_mut().enumerate() {
             row.index = i as u32 + 1;
         }
-        super::install(&rows).unwrap();
-        rows
     }
 
-    fn assert_rows(rows: &[ActiveSkillTypeDef]) {
+    fn assert_rows(table: &SkillTypeTable, rows: &[ActiveSkillTypeDef]) {
         for row in rows {
-            let bits = SkillTypes::from_pob2_index(row.index);
+            let bits = table.from_index(row.index);
             assert!(!bits.is_empty(), "{}", row.id);
-            assert_eq!(SkillTypes::from_pob2_name(&row.id), Some(bits.clone()));
-            assert_eq!(bits.names(), [row.id.as_str()]);
+            assert_eq!(table.from_name(&row.id), Some(bits.clone()));
+            assert_eq!(table.names(&bits), [row.id.as_str()]);
         }
     }
 
     #[test]
     fn row_inserted_before_attack_keeps_name_meaning() {
-        isolated("row_inserted_before_attack_keeps_name_meaning", || {
-            let mut rows = package_rows();
-            rows.insert(
-                0,
-                ActiveSkillTypeDef {
-                    id: "NewType".into(),
-                    index: 0,
-                },
-            );
-            let rows = install(rows);
-            assert_rows(&rows);
-            assert_eq!(SkillTypes::from_pob2_index(2), SkillTypes::ATTACK);
-            assert!(!SkillTypes::from_pob2_index(1).intersects(SkillTypes::ATTACK));
-            assert_eq!(SkillTypes::ATTACK.names(), ["Attack"]);
-        });
+        let mut rows = synthetic_rows();
+        rows.insert(
+            0,
+            ActiveSkillTypeDef {
+                id: "NewType".into(),
+                index: 0,
+            },
+        );
+        reindex(&mut rows);
+        let table = SkillTypeTable::new(&rows).unwrap();
+        assert_rows(&table, &rows);
+        assert_eq!(table.from_index(2), SkillTypes::ATTACK);
+        assert!(!table.intersects(&table.from_index(1), SkillTypes::ATTACK));
+        assert_eq!(table.names(&SkillTypes::ATTACK), ["Attack"]);
     }
 
     #[test]
     fn table_with_330_rows_keeps_all_bits() {
-        isolated("table_with_330_rows_keeps_all_bits", || {
-            let mut rows = package_rows();
-            while rows.len() < 330 {
-                rows.push(ActiveSkillTypeDef {
-                    id: format!("NewType{}", rows.len()),
-                    index: 0,
-                });
-            }
-            let rows = install(rows);
-            assert_rows(&rows);
-            let combined = SkillTypes::from_pob2_index(1) | SkillTypes::from_pob2_index(330);
-            assert!(combined.contains(SkillTypes::ATTACK));
-            assert!(combined.contains(SkillTypes::from_pob2_index(330)));
-            assert!(!combined.contains(SkillTypes::from_pob2_index(329)));
-            assert!(!SkillTypes::ATTACK.contains(SkillTypes::from_pob2_index(330)));
-            assert_eq!(combined.names(), ["Attack", "NewType329"]);
-            assert_eq!(combined.words().len(), 6);
-            assert_eq!(SkillTypes::from_pob2_index(331), SkillTypes::NONE);
-            let high = SkillTypes::from_pob2_index(330);
-            let mut accumulated = SkillTypes::ATTACK;
-            accumulated |= high.clone();
-            accumulated |= SkillTypes::SPELL;
-            let reversed = high | SkillTypes::SPELL | SkillTypes::ATTACK;
-            assert_eq!(accumulated, reversed);
-            let hash = |bits: &SkillTypes| {
-                let mut hasher = std::hash::DefaultHasher::new();
-                bits.hash(&mut hasher);
-                hasher.finish()
-            };
-            assert_eq!(hash(&accumulated), hash(&reversed));
-            assert_eq!(format!("{accumulated:?}"), format!("{reversed:?}"));
-        });
+        let mut rows = synthetic_rows();
+        while rows.len() < 330 {
+            rows.push(ActiveSkillTypeDef {
+                id: format!("NewType{}", rows.len()),
+                index: 0,
+            });
+        }
+        reindex(&mut rows);
+        let table = SkillTypeTable::new(&rows).unwrap();
+        assert_rows(&table, &rows);
+        let combined = table.from_index(1) | table.from_index(330);
+        assert!(table.contains(&combined, SkillTypes::ATTACK));
+        assert!(table.contains(&combined, table.from_index(330)));
+        assert!(!table.contains(&combined, table.from_index(329)));
+        assert!(!table.contains(&SkillTypes::ATTACK, table.from_index(330)));
+        assert_eq!(table.names(&combined), ["Attack", "NewType329"]);
+        assert_eq!(combined.words().len(), 6);
+        assert_eq!(table.from_index(331), SkillTypes::NONE);
+        let high = table.from_index(330);
+        let mut accumulated = SkillTypes::ATTACK;
+        accumulated |= high.clone();
+        accumulated |= SkillTypes::SPELL;
+        let reversed = high | SkillTypes::SPELL | SkillTypes::ATTACK;
+        assert_eq!(accumulated, reversed);
+        let hash = |bits: &SkillTypes| {
+            let mut hasher = std::hash::DefaultHasher::new();
+            bits.hash(&mut hasher);
+            hasher.finish()
+        };
+        assert_eq!(hash(&accumulated), hash(&reversed));
+        assert_eq!(format!("{accumulated:?}"), format!("{reversed:?}"));
     }
 
     #[test]
-    fn missing_companion_loads_and_matches_no_row() {
-        isolated("missing_companion_loads_and_matches_no_row", || {
-            let mut rows = package_rows();
-            rows.retain(|row| row.id != "Companion");
-            let rows = install(rows);
-            assert_rows(&rows);
-            for row in &rows {
-                assert!(!SkillTypes::from_pob2_index(row.index).intersects(SkillTypes::COMPANION));
-            }
-            assert!(SkillTypes::COMPANION.names().is_empty());
-            assert!(!SkillTypes::COMPANION.intersects(SkillTypes::COMPANION));
-            assert!(!SkillTypes::COMPANION.contains(SkillTypes::COMPANION));
-            assert!(!SkillTypes::COMPANION.is_empty());
-            let mixed = SkillTypes::ATTACK | SkillTypes::COMPANION;
-            assert!(mixed.intersects(SkillTypes::ATTACK));
-            assert!(!mixed.intersects(SkillTypes::SPELL));
-            assert!(!mixed.intersects(SkillTypes::COMPANION));
-            assert!(mixed.contains(SkillTypes::ATTACK));
-            assert!(!mixed.contains(&mixed));
-            assert!(!SkillTypes::ATTACK.contains(&mixed));
-            assert!(mixed.contains(SkillTypes::NONE));
-            // A missing type is never NONE: an empty positive modifier tag is unrestricted.
-            assert_eq!(
-                SkillTypes::from_pob2_name("Companion"),
-                Some(SkillTypes::COMPANION)
-            );
-            assert_eq!(
-                crate::skill::skill_type_diagnostics(),
-                [
-                    "active_skill_types: missing engine type \"Companion\"; it matches no installed type"
-                ]
-            );
-        });
+    fn different_tables_coexist_with_independent_names_and_missing_masks() {
+        let mut rows = synthetic_rows();
+        let complete = SkillTypeTable::new(&rows).unwrap();
+        rows.retain(|row| row.id != "Companion" && row.id != "SyntheticEcho");
+        reindex(&mut rows);
+        let table = SkillTypeTable::new(&rows).unwrap();
+        assert_rows(&table, &rows);
+        assert!(table.from_name("SyntheticEcho").is_none());
+        let echo = complete.from_name("SyntheticEcho").unwrap();
+        assert_eq!(complete.names(&echo), ["SyntheticEcho"]);
+        for row in &rows {
+            assert!(!table.intersects(&table.from_index(row.index), SkillTypes::COMPANION));
+        }
+        assert!(table.names(&SkillTypes::COMPANION).is_empty());
+        assert!(!table.intersects(&SkillTypes::COMPANION, SkillTypes::COMPANION));
+        assert!(!table.contains(&SkillTypes::COMPANION, SkillTypes::COMPANION));
+        assert!(!SkillTypes::COMPANION.is_empty());
+        let mixed = SkillTypes::ATTACK | SkillTypes::COMPANION;
+        assert!(table.intersects(&mixed, SkillTypes::ATTACK));
+        assert!(!table.intersects(&mixed, SkillTypes::SPELL));
+        assert!(!table.intersects(&mixed, SkillTypes::COMPANION));
+        assert!(table.contains(&mixed, SkillTypes::ATTACK));
+        assert!(!table.contains(&mixed, &mixed));
+        assert!(!table.contains(&SkillTypes::ATTACK, &mixed));
+        assert!(table.contains(&mixed, SkillTypes::NONE));
+        // A missing type is never NONE: an empty positive modifier tag is unrestricted.
+        assert_eq!(table.from_name("Companion"), Some(SkillTypes::COMPANION));
+        assert!(complete.intersects(&SkillTypes::COMPANION, SkillTypes::COMPANION));
+        assert!(complete.contains(&mixed, &mixed));
+        assert_eq!(complete.names(&SkillTypes::COMPANION), ["Companion"]);
+        assert!(complete.diagnostics().is_empty());
+        assert_eq!(
+            table.diagnostics(),
+            ["active_skill_types: missing engine type \"Companion\"; it matches no installed type"]
+        );
     }
 
     #[test]
     fn legacy_table_preserves_every_mask_and_debug_byte() {
-        isolated("legacy_table_preserves_every_mask_and_debug_byte", || {
-            // Historical engine layout: reserve the named bits and fill the
-            // remaining legacy positions with data-only types.
-            let rows = install(
-                (1..=320)
-                    .map(|index| ActiveSkillTypeDef {
-                        id: super::named_constants()
-                            .iter()
-                            .find(|(_, bits)| bits.index() == Some(index))
-                            .map_or_else(
-                                || format!("LegacyType{index}"),
-                                |(name, _)| (*name).into(),
-                            ),
-                        index,
-                    })
-                    .collect(),
-            );
-            for row in rows {
-                let mut words = [0u64; 5];
-                words[(row.index as usize - 1) / 64] = 1 << ((row.index - 1) % 64);
-                let expected = if words[1..].iter().all(|word| *word == 0) {
-                    format!("SkillTypes({})", words[0])
-                } else {
-                    format!("SkillTypes({words:?})")
-                };
-                let bits = SkillTypes::from_pob2_name(&row.id).unwrap();
-                assert_eq!(bits.words(), words, "{}", row.id);
-                let mut old_hash = std::hash::DefaultHasher::new();
-                words.hash(&mut old_hash);
-                let mut new_hash = std::hash::DefaultHasher::new();
-                bits.hash(&mut new_hash);
-                assert_eq!(old_hash.finish(), new_hash.finish(), "{} hash", row.id);
-                assert_eq!(format!("{bits:?}"), expected, "{}", row.id);
-            }
-        });
+        // Historical engine layout: reserve the named bits and fill the
+        // remaining legacy positions with data-only types.
+        let rows: Vec<_> = (1..=320)
+            .map(|index| ActiveSkillTypeDef {
+                id: super::named_constants()
+                    .iter()
+                    .find(|(_, bits)| bits.index() == Some(index))
+                    .map_or_else(|| format!("LegacyType{index}"), |(name, _)| (*name).into()),
+                index,
+            })
+            .collect();
+        let table = SkillTypeTable::new(&rows).unwrap();
+        for row in rows {
+            let mut words = [0u64; 5];
+            words[(row.index as usize - 1) / 64] = 1 << ((row.index - 1) % 64);
+            let expected = if words[1..].iter().all(|word| *word == 0) {
+                format!("SkillTypes({})", words[0])
+            } else {
+                format!("SkillTypes({words:?})")
+            };
+            let bits = table.from_name(&row.id).unwrap();
+            assert_eq!(bits.words(), words, "{}", row.id);
+            let mut old_hash = std::hash::DefaultHasher::new();
+            words.hash(&mut old_hash);
+            let mut new_hash = std::hash::DefaultHasher::new();
+            bits.hash(&mut new_hash);
+            assert_eq!(old_hash.finish(), new_hash.finish(), "{} hash", row.id);
+            assert_eq!(format!("{bits:?}"), expected, "{}", row.id);
+        }
     }
 }

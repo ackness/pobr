@@ -5,7 +5,7 @@
 //! baseline within a tolerance. Only compares [`OutputTable`]'s scalar numeric fields
 //! (not the `damage_components` vector; that gets its own dedicated comparison).
 
-use pobr_core::calc::OutputTable;
+use pobr_calc::calc::OutputTable;
 
 /// Diff for a single scalar field.
 #[derive(Debug, Clone, PartialEq)]

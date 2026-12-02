@@ -1,31 +1,30 @@
 import { expect, test } from 'vitest';
-import type { GemCatalogEntry } from '../api/types';
+import { mockGemCatalog } from '../api/mockFixtures';
 import { GameTextLocalizer } from './localizedGameText';
 import { gemDisplayName } from './skillNames';
-import gems from '../fixtures/gem_catalog.json' with { type: 'json' };
 
-const localizer = new GameTextLocalizer(gems);
+const localizer = new GameTextLocalizer([{ name: 'Mist Dancer', name_zh_cn: '雾舞者', name_zh_tw: '霧影舞者' }]);
 
 test('display lines use native requested names and convert only missing translations', () => {
-  const originals = ['Wind Dancer', 'Grants Level 20 Wind Dancer Skill', '+50 to maximum Life', 'Unrecognized debug: raw_ID'];
-  const cn = ['风舞者', '获得 20 级风舞者技能', '生命上限 +50', 'Unrecognized debug: raw_ID'];
+  const originals = ['Mist Dancer', 'Grants Level 20 Mist Dancer Skill', '+50 to maximum Life', 'Unrecognized debug: raw_ID'];
+  const cn = ['雾舞者', '获得 20 级雾舞者技能', '生命上限 +50', 'Unrecognized debug: raw_ID'];
   expect(localizer.localizeLines(originals, cn, 'en-US')).toEqual(originals);
   expect(localizer.localizeLines(originals, cn, 'zh-CN')).toEqual(cn);
   expect(localizer.localizeLines(originals, cn, 'zh-TW')).toEqual([
-    '風魔舞者', '獲得 20 級風魔舞者技能', '生命上限 +50', 'Unrecognized debug: raw_ID',
+    '霧影舞者', '獲得 20 級霧影舞者技能', '生命上限 +50', 'Unrecognized debug: raw_ID',
   ]);
-  expect(originals[0]).toBe('Wind Dancer');
-  expect(cn[0]).toBe('风舞者');
+  expect(originals[0]).toBe('Mist Dancer');
+  expect(cn[0]).toBe('雾舞者');
 });
 
 test('generic translated prose is not rewritten just because it contains a gem name', () => {
-  const names = new GameTextLocalizer([{ name: 'Wind Dancer', name_zh_cn: '风舞者', name_zh_tw: '風魔舞者' }]);
-  expect(names.localize('A different source', '风舞者测试', 'zh-TW')).toBe('風舞者測試');
-  expect(names.localize('Wind Dancers unknown plural', '风舞者测试', 'zh-TW')).toBe('風舞者測試');
+  const names = new GameTextLocalizer([{ name: 'Mist Dancer', name_zh_cn: '雾舞者', name_zh_tw: '霧影舞者' }]);
+  expect(names.localize('A different source', '雾舞者测试', 'zh-TW')).toBe('霧舞者測試');
+  expect(names.localize('Mist Dancers unknown plural', '雾舞者测试', 'zh-TW')).toBe('霧舞者測試');
 });
 
 test('missing language data converts the alternate script without claiming a native name', () => {
-  const gem = { ...(gems[0] as GemCatalogEntry), name: 'Example', name_zh_cn: '能量护盾', name_zh_tw: '' };
+  const gem = { ...mockGemCatalog[0], name: 'Example', name_zh_cn: '能量护盾', name_zh_tw: '' };
   expect(gemDisplayName(gem, 'zh-TW')).toBe('能量護盾');
   expect(gemDisplayName({ ...gem, name_zh_cn: '', name_zh_tw: '圖騰護甲' }, 'zh-CN')).toBe('图腾护甲');
   expect(gemDisplayName({ ...gem, name_zh_cn: '', name_zh_tw: '' }, 'zh-CN')).toBe('Example（未翻译）');

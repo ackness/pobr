@@ -1,0 +1,278 @@
+//! Domain-level verification of the game-planner `.build` interpretation:
+//! export goldens, export→parse round trips and the error precedence the
+//! WASM contract relies on. The WASM byte goldens in
+//! `apps/pobr-wasm/tests/planner_golden.rs` pin the same behavior across the
+//! adapter boundary.
+
+use std::path::PathBuf;
+use std::rc::Rc;
+
+use pobr_build::planner_file::{
+    PlannerError, apply_planner_import, encode_planner_files, parse_planner_file,
+    project_legacy_input,
+};
+use pobr_build::{BuildData, encode_pob_code};
+use pobr_gamedata::{GameData, current_data_dir};
+use serde_json::{Value, json};
+
+fn setup() -> (Rc<BuildData>, Rc<GameData>) {
+    let game = Rc::new(GameData::new(current_data_dir()));
+    let data = Rc::new(BuildData::load(&game).unwrap());
+    (data, game)
+}
+
+const EXPORT_XML: &str = r#"<PathOfBuilding2><Build level="50" className="Ranger" ascendClassName="Deadeye"/>
+<Tree activeSpec="1"><Spec title="A" nodes="3936,46325" treeVersion="0_5"><WeaponSet1 nodes=""/><WeaponSet2 nodes="46325"/><AttributeOverride strNodes="3936" dexNodes="" intNodes=""/></Spec></Tree>
+<Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" set1="true" set2="true"><Gem skillId="IceShotPlayer" level="17" quality="12" enabled="true"/></Skill></SkillSet></Skills>
+<Items activeItemSet="1"><ItemSet id="1" useSecondWeaponSet="false"/></Items>
+</PathOfBuilding2>"#;
+
+fn export(code: &str, extra: Value) -> Value {
+    let (data, game) = setup();
+    let mut request = json!({"code": code, "name": "Domain export"});
+    request
+        .as_object_mut()
+        .unwrap()
+        .extend(extra.as_object().unwrap().clone());
+    let response = encode_planner_files(
+        &request.to_string(),
+        || -> Result<Rc<BuildData>, String> { Ok(Rc::clone(&data)) },
+        || -> Result<Rc<GameData>, String> { Ok(Rc::clone(&game)) },
+    )
+    .unwrap();
+    serde_json::from_str(&response).unwrap()
+}
+
+#[test]
+fn export_roundtrips_through_planner_parse_and_projection() {
+    let code = encode_pob_code(EXPORT_XML).unwrap();
+    let out = export(&code, json!({}));
+    assert_eq!(out["warnings"], json!([]));
+    let file: Value = serde_json::from_str(out["files"][0]["content"].as_str().unwrap()).unwrap();
+
+    // The export is a valid planner document, and the projection carries the
+    // facts the legacy decode resolves (ids only, no levels or weapon sets).
+    let parsed = parse_planner_file::<String>(&file).unwrap();
+    let legacy = project_legacy_input(&parsed);
+    assert_eq!(legacy["items"], json!([]));
+    assert_eq!(legacy["ascendancy"], json!("Ranger1"));
+    let passives = legacy["passives"].as_array().unwrap();
+    assert_eq!(passives.len(), 2);
+    assert!(passives.iter().all(|p| p.get("weapon_set").is_none()));
+    assert_eq!(legacy["skills"][0]["id"], file["skills"][0]["id"]);
+
+    // Planner facts survive in the export: weapon sets, gem hints, attribute choice.
+    let active = file["passives"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["weapon_set"] == json!(0))
+        .unwrap();
+    assert_eq!(active["additional_text"], json!("Attribute: str"));
+    assert!(
+        file["passives"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["weapon_set"] == json!(2))
+    );
+    assert_eq!(
+        file["skills"][0]["additional_text"],
+        json!("Level 17, 12% Quality")
+    );
+    assert_eq!(file["skills"][0]["weapon_set"], json!(0));
+}
+
+#[test]
+fn export_response_matches_recorded_bytes() {
+    let code = encode_pob_code(EXPORT_XML).unwrap();
+    let (data, game) = setup();
+    let actual = encode_planner_files(
+        &json!({"code": code, "name": "Domain export"}).to_string(),
+        || -> Result<Rc<BuildData>, String> { Ok(Rc::clone(&data)) },
+        || -> Result<Rc<GameData>, String> { Ok(Rc::clone(&game)) },
+    )
+    .unwrap();
+    let path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/planner-export-golden.json");
+    if std::env::var_os("POBR_PLANNER_GOLDEN_RECORD").is_some() {
+        std::fs::write(&path, &actual).unwrap();
+        return;
+    }
+    let expected = std::fs::read_to_string(&path)
+        .expect("missing planner-export-golden.json; record with POBR_PLANNER_GOLDEN_RECORD=1");
+    assert_eq!(actual, expected);
+}
+
+/// The import overlay applied onto a legacy decode-shaped document: weapon
+/// sets, attribute choices, gem hints and notes land exactly where the WASM
+/// contract expects them.
+#[test]
+fn apply_overlays_planner_facts_onto_legacy_output() {
+    let (data, _) = setup();
+    let file = json!({
+        "name": "Overlay",
+        "author": "Someone",
+        "passives": [
+            {"id": "melee17", "additional_text": "Attribute: dex"},
+            {"id": "melee18", "weapon_set": 2}
+        ],
+        "skills": [{
+            "id": "Metadata/Items/Gem/SkillGemIceShot",
+            "weapon_set": 2,
+            "additional_text": "Level 17, 12% Quality",
+            "support_skills": [{"id": "Metadata/Items/Gem/SupportGemFastForward"}]
+        }],
+        "inventory_slots": [{"inventory_id": "Weapon1", "slot_x": 1, "unique_name": "Hint bow"}]
+    });
+    let parsed = parse_planner_file::<String>(&file).unwrap();
+    // A legacy decode-shaped output as the WASM legacy pipeline emits it for
+    // the projected input (items empty, gems at the 20/0 default).
+    let mut out = json!({
+        "character": {"level": 1},
+        "tree": {"allocated_nodes": [3936, 46325], "attribute_choices": {}},
+        "socket_groups": [{
+            "weapon_set": null,
+            "gems": [
+                {"skill_id": "IceShotPlayer", "level": 20, "quality": 0},
+                {"skill_id": "FastForwardPlayer", "level": 20, "quality": 0}
+            ]
+        }],
+        "notes": "Overlay"
+    });
+    apply_planner_import::<String>(&mut out, &parsed, &file, &data).unwrap();
+
+    // The exclusive weapon-set-2 node is pulled out of the shared allocation.
+    assert_eq!(out["tree"]["allocated_nodes"], json!([3936]));
+    assert_eq!(out["weapon_swap"]["exclusive_nodes"], json!([[], [46325]]));
+    assert_eq!(out["tree"]["attribute_choices"], json!({"3936": "dex"}));
+    // Gem hints land on main and support gems; the group keeps its weapon set.
+    assert_eq!(out["socket_groups"][0]["weapon_set"], json!(2));
+    assert_eq!(out["socket_groups"][0]["gems"][0]["level"], json!(17));
+    assert_eq!(out["socket_groups"][0]["gems"][0]["quality"], json!(12));
+    // Supports without a recognized hint keep the import default.
+    assert_eq!(out["socket_groups"][0]["gems"][1]["level"], json!(1));
+    let notes = out["notes"].as_str().unwrap();
+    assert!(notes.starts_with("Overlay\nSomeone\n[import]"));
+    assert!(notes.contains("[Weapon1 (1,0)] Hint bow"));
+    assert_eq!(
+        serde_json::from_str::<Value>(out["planner_source"].as_str().unwrap()).unwrap(),
+        file
+    );
+}
+
+/// A malformed host output (missing the positions the overlay rewrites) is an
+/// internal error, never a panic in the domain.
+#[test]
+fn malformed_legacy_output_is_an_internal_error_not_a_panic() {
+    let (data, _) = setup();
+    let file = json!({"name": "Overlay"});
+    let parsed = parse_planner_file::<String>(&file).unwrap();
+    for mut out in [
+        json!({}),
+        json!({"tree": {"allocated_nodes": "not-an-array", "attribute_choices": {}}, "socket_groups": []}),
+        json!({"tree": {"allocated_nodes": ["abc"], "attribute_choices": {}}, "socket_groups": []}),
+        json!({"tree": {"allocated_nodes": [], "attribute_choices": {}}, "socket_groups": [{"gems": {}}]}),
+    ] {
+        let error = apply_planner_import::<String>(&mut out, &parsed, &file, &data).unwrap_err();
+        assert!(
+            matches!(&error, PlannerError::Internal(message) if message.starts_with("legacy decode output")),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn conflicting_exclusive_weapon_sets_are_rejected() {
+    let (data, _) = setup();
+    let file = json!({
+        "name": "Conflict",
+        "passives": [
+            {"id": "melee17", "weapon_set": 1},
+            {"id": "melee17", "weapon_set": 2}
+        ]
+    });
+    let parsed = parse_planner_file::<String>(&file).unwrap();
+    let mut out = json!({
+        "character": {"level": 1},
+        "tree": {"allocated_nodes": [3936], "attribute_choices": {}},
+        "socket_groups": [],
+        "notes": "Conflict"
+    });
+    let error = apply_planner_import::<String>(&mut out, &parsed, &file, &data).unwrap_err();
+    assert!(
+        matches!(&error, PlannerError::Decode(message) if message == "passive appears in both exclusive weapon sets"),
+        "{error}"
+    );
+}
+
+/// The contract's error precedence: validation precedes build-code decoding,
+/// which precedes the data requirement. Accessors that panic prove they are
+/// never consulted before their turn.
+#[test]
+fn error_precedence_keeps_accessors_lazy() {
+    let panicking = || -> Result<Rc<BuildData>, String> {
+        panic!("data accessor consulted before the build code was decoded")
+    };
+    let panicking_game = || -> Result<Rc<GameData>, String> {
+        panic!("game accessor consulted before the build code was decoded")
+    };
+
+    // Malformed request JSON: a bad request, no data access.
+    let error = encode_planner_files("{not json", panicking, panicking_game).unwrap_err();
+    assert!(matches!(error, PlannerError::BadRequest(_)));
+
+    // An invalid planner source fails validation before the code is decoded.
+    let request = json!({
+        "code": "not-a-build-code", "name": "x",
+        "source": json!({"name":"s","passives":[{"id":"melee17","weapon_set":3}]}).to_string()
+    });
+    let error = encode_planner_files(&request.to_string(), panicking, panicking_game).unwrap_err();
+    assert!(
+        matches!(&error, PlannerError::Decode(message) if message == "invalid planner weapon set or level interval"),
+        "{error}"
+    );
+
+    // A corrupt build code decodes before any data access.
+    let request = json!({"code": "not-a-build-code", "name": "x"});
+    let error = encode_planner_files(&request.to_string(), panicking, panicking_game).unwrap_err();
+    assert!(
+        matches!(&error, PlannerError::Decode(message) if message.starts_with("decode build code:")),
+        "{error}"
+    );
+}
+
+/// Host errors pass through the domain unchanged: the adapter's own error
+/// values keep their identity across the boundary.
+#[test]
+fn host_errors_pass_through() {
+    let code = encode_pob_code(EXPORT_XML).unwrap();
+    let request = json!({"code": code, "name": "x"});
+    let error = encode_planner_files(
+        &request.to_string(),
+        || Err("host-failure".to_string()),
+        || Err("host-failure".to_string()),
+    )
+    .unwrap_err();
+    assert!(
+        matches!(&error, PlannerError::Host(message) if message == "host-failure"),
+        "{error}"
+    );
+}
+
+#[test]
+fn historical_trees_are_rejected_as_bad_requests() {
+    let xml = r#"<PathOfBuilding2><Build level="1" className="Ranger"/><Tree activeSpec="1"><Spec treeVersion="0_1" nodes="3936"/></Tree><Skills/><Items/></PathOfBuilding2>"#;
+    let code = encode_pob_code(xml).unwrap();
+    let (data, game) = setup();
+    let error = encode_planner_files(
+        &json!({"code": code, "name": "Old"}).to_string(),
+        || -> Result<Rc<BuildData>, String> { Ok(Rc::clone(&data)) },
+        || -> Result<Rc<GameData>, String> { Ok(Rc::clone(&game)) },
+    )
+    .unwrap_err();
+    assert!(
+        matches!(&error, PlannerError::BadRequest(message) if message.contains("historical")),
+        "{error}"
+    );
+}

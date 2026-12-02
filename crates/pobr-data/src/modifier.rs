@@ -8,6 +8,11 @@ use crate::stat::StatId;
 pub type ModName = StatId;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "ts-rs",
+    ts(rename = "BreakdownModType", rename_all = "SCREAMING_SNAKE_CASE")
+)]
 pub enum ModType {
     Base,
     Inc,

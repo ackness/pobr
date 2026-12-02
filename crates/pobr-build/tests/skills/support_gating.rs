@@ -18,7 +18,7 @@
 //! columns).
 
 use pobr_build::{BuildData, DataOrchestratorOptions, calculate_with_data, parse_build};
-use pobr_core::calc::MinimalInput;
+use pobr_calc::calc::MinimalInput;
 use pobr_data::monster::EnemyTier;
 use pobr_gamedata::repo_data_root;
 
@@ -359,7 +359,7 @@ fn support_coverage_resource_effects_are_attributed_without_inventing_costs() {
 
 #[test]
 fn support_coverage_resource_receipts_stop_when_the_stat_is_recognized() {
-    use pobr_core::rules::stat_map_engine::{MappedOutcome, StatMapCatalog, map_stat};
+    use pobr_rules::rules::stat_map_engine::{MappedOutcome, StatMapCatalog, map_stat};
     use std::sync::Arc;
 
     for (support, stat, value, _) in UNMODELED_RESOURCE_EFFECTS {
@@ -481,17 +481,17 @@ fn coverage_build(host: &str, support: Option<&str>) -> pobr_build::Build {
 fn coverage_session(
     build: &pobr_build::Build,
     data: &BuildData,
-) -> pobr_core::calc::CompletedCalculationSession {
+) -> pobr_rules::session::CompletedCalculationSession {
     pobr_build::calculate_with_data_session(build, data, &panel_opts()).unwrap()
 }
 
 // Socketed gems contribute to build-wide requirements even when inspecting
 // another group. Payload isolation compares every other output field.
 fn assert_same_skill_outputs(
-    left: &pobr_core::calc::OutputTable,
-    right: &pobr_core::calc::OutputTable,
+    left: &pobr_calc::calc::OutputTable,
+    right: &pobr_calc::calc::OutputTable,
 ) {
-    let without_requirements = |output: &pobr_core::calc::OutputTable| {
+    let without_requirements = |output: &pobr_calc::calc::OutputTable| {
         let mut output = output.clone();
         output.req_str = 0.0;
         output.req_dex = 0.0;
@@ -508,11 +508,11 @@ fn assert_same_skill_outputs(
 /// The support's own cost multiplier (when it has one) is modelled apart from the skipped number: the supported cost
 /// is the bare cost times that multiplier.
 fn assert_cost_multiplier_preserved(
-    supported: &pobr_core::calc::OutputTable,
-    bare: &pobr_core::calc::OutputTable,
+    supported: &pobr_calc::calc::OutputTable,
+    bare: &pobr_calc::calc::OutputTable,
     data: &BuildData,
 ) {
-    use pobr_core::skill_env::StatSetLookup;
+    use pobr_rules::skill_env::StatSetLookup;
     let multiplier = data
         .effect_level_row(SWIFT, 1)
         .and_then(|row| row.mana_multiplier)
@@ -526,7 +526,7 @@ fn assert_cost_multiplier_preserved(
     );
 }
 
-fn swift_receipt(session: &pobr_core::calc::CalculationSession) -> &str {
+fn swift_receipt(session: &pobr_rules::session::CalculationSession) -> &str {
     let receipts: Vec<_> = session
         .unsupported_modifier_texts()
         .iter()
@@ -564,7 +564,7 @@ fn coverage_mapping() -> pobr_data::catalog::stat_map::SkillStatMapDef {
 /// consumed flags, not only the supports exercised above.
 #[test]
 fn prohibition_stats_map_to_consumed_flags() {
-    use pobr_core::rules::stat_map_engine::{MappedItem, MappedOutcome, StatMapCatalog, map_stat};
+    use pobr_rules::rules::stat_map_engine::{MappedItem, MappedOutcome, StatMapCatalog, map_stat};
 
     let catalog = StatMapCatalog::new(coverage_mapping());
     let cases: [(&str, &[&str]); 9] = [
@@ -627,7 +627,7 @@ fn support_coverage_does_not_report_a_stat_the_engine_models() {
 
 #[test]
 fn support_coverage_normal_session_discloses_actual_swift_affliction_without_changing_numbers() {
-    use pobr_core::rules::stat_map_engine::{MappedOutcome, UnsupportedReason, map_stat};
+    use pobr_rules::rules::stat_map_engine::{MappedOutcome, UnsupportedReason, map_stat};
 
     let data = load_build_data();
     let payload = data.effect_stats(SWIFT, 1, 0, Some(1));
@@ -833,8 +833,8 @@ fn support_coverage_zero_payload_is_not_a_limit() {
 
 #[test]
 fn support_coverage_selected_set_owns_payload_value_and_identity() {
-    use pobr_core::rules::stat_map_engine::StatMapCatalog;
     use pobr_data::catalog::stat_map::SkillStatMapDef;
+    use pobr_rules::rules::stat_map_engine::StatMapCatalog;
     use std::sync::Arc;
 
     let mut data = load_build_data().clone();
@@ -950,7 +950,7 @@ fn support_coverage_multiple_groups_do_not_leak_another_hosts_payload() {
 
 #[test]
 fn support_coverage_mapped_distance_ramp_and_separately_handled_levels_are_not_limits() {
-    use pobr_core::rules::stat_map_engine::{
+    use pobr_rules::rules::stat_map_engine::{
         MappedItem, MappedOutcome, UnsupportedReason, map_stat,
     };
 
@@ -974,7 +974,7 @@ fn support_coverage_mapped_distance_ramp_and_separately_handled_levels_are_not_l
         panic!("Close Combat must really map, not be an empty negative control");
     };
     assert!(items.iter().any(|item| matches!(item,
-        MappedItem::Modifier(modifier) if modifier.tags.iter().any(|tag| matches!(tag, pobr_core::ModTag::DistanceRamp { .. }))
+        MappedItem::Modifier(modifier) if modifier.tags.iter().any(|tag| matches!(tag, pobr_calc::ModTag::DistanceRamp { .. }))
     )));
     let close_combat = coverage_session(
         &coverage_build("ArmourBreakerPlayer", Some("SupportCloseCombatPlayer")),
@@ -1043,7 +1043,7 @@ fn support_coverage_identity_uses_effective_set_and_survives_support_compaction(
 
 #[test]
 fn support_coverage_unknown_and_display_metadata_are_not_numerical_limits() {
-    use pobr_core::rules::stat_map_engine::{MappedOutcome, map_stat};
+    use pobr_rules::rules::stat_map_engine::{MappedOutcome, map_stat};
 
     let data = load_build_data();
     let catalog = data.stat_map_catalog.as_deref().unwrap();
@@ -1144,7 +1144,7 @@ fn support_coverage_real_host_forms_have_distinct_effective_identity() {
 
 #[test]
 fn support_coverage_effective_zero_conditional_number_is_not_a_limit() {
-    use pobr_core::rules::stat_map_engine::{MappedOutcome, StatMapCatalog, map_stat};
+    use pobr_rules::rules::stat_map_engine::{MappedOutcome, StatMapCatalog, map_stat};
     use std::sync::Arc;
 
     let mut data = load_build_data().clone();
@@ -1179,7 +1179,7 @@ fn support_coverage_effective_zero_conditional_number_is_not_a_limit() {
 
 #[test]
 fn support_coverage_routed_sibling_does_not_hide_a_skipped_conditional_number() {
-    use pobr_core::rules::stat_map_engine::{
+    use pobr_rules::rules::stat_map_engine::{
         MappedItem, MappedOutcome, StatMapCatalog, map_player_buff_stat,
     };
     use std::sync::Arc;
@@ -1250,9 +1250,9 @@ fn support_coverage_duplicate_active_ids_report_the_calculated_host_form() {
 mod elemental_armament {
     use super::*;
     use pobr_build::{Build, SocketGroup, calculate_with_data_session};
-    use pobr_core::calc::CalculationSession;
-    use pobr_core::rules::config_interpreter::ConfigInputValue;
     use pobr_data::prelude::{DamageType, ModType, SourceKind};
+    use pobr_rules::rules::config_interpreter::ConfigInputValue;
+    use pobr_rules::session::CalculationSession;
 
     const SUPPORT: &str = "SupportElementalArmamentPlayerThree";
     const STAT: &str =
@@ -1663,7 +1663,7 @@ fn a_support_on_a_secondary_effect_levels_the_whole_gem() {
 #[test]
 fn brutality_iii_restricts_selected_player_damage_and_preserves_support_gates() {
     use pobr_build::diagnose;
-    use pobr_core::calc::OutputTable;
+    use pobr_calc::calc::OutputTable;
     use pobr_data::prelude::{DamageType, SourceKind};
 
     let data = load_build_data();
@@ -1756,7 +1756,7 @@ Implicits: 0
         "PoisonChance",
     ] {
         assert_eq!(
-            pobr_core::display_value(supported.output(), stat),
+            pobr_build::display_value(supported.output(), stat),
             0.0,
             "{stat}"
         );
@@ -1843,7 +1843,7 @@ fn brutality_iii_restricts_linked_warrior_and_reaver_minions_only() {
         );
         let before = bare.minion_output(index).unwrap();
         let after = supported.minion_output(index).unwrap();
-        let typed = |out: &pobr_core::calc::OutputTable, ty| {
+        let typed = |out: &pobr_calc::calc::OutputTable, ty| {
             out.damage_components
                 .iter()
                 .filter(|c| c.damage_type == ty)
@@ -1881,12 +1881,12 @@ fn brutality_iii_restricts_linked_warrior_and_reaver_minions_only() {
 /// destination has neither damage nor a duration/instance to pass to stacking.
 #[test]
 fn brutality_iii_ailment_destinations_preserve_scope_and_trace() {
-    use pobr_core::calc::DamageComponent;
-    use pobr_core::calc::ailment::{
+    use pobr_calc::calc::DamageComponent;
+    use pobr_calc::calc::ailment::{
         AilmentSource, bleed_traced, cross_type_source_hit, ignite_traced, poison_traced,
         shock_traced,
     };
-    use pobr_core::{CalcConfig, ModDb, ModTag, Modifier, TraceGraph};
+    use pobr_calc::{CalcConfig, ModDb, ModTag, Modifier, TraceGraph};
     use pobr_data::prelude::*;
 
     let source = AilmentSource::new(1000.0, 1.0, 0.0, false);
@@ -1962,7 +1962,7 @@ fn brutality_iii_ailment_destinations_preserve_scope_and_trace() {
     // but only for Fire Spells. Normal Ignite remains Fire even from a
     // separately eligible non-Fire source hit.
     let data = load_build_data();
-    let fire = SkillTypes::from_pob2_name("Fire").unwrap();
+    let fire = SkillTypes::FIRE;
     for (types, covenant) in [
         (SkillTypes::SPELL | fire.clone(), true),
         (SkillTypes::SPELL, false),
@@ -1974,8 +1974,10 @@ fn brutality_iii_ailment_destinations_preserve_scope_and_trace() {
             "Chaos Damage from Fire Spells Contributes to Flammability and Ignite Magnitudes",
             "Ignite inflicted with Fire Spells deals Chaos Damage instead of Fire Damage",
         ] {
-            let parsed =
-                pobr_core::mod_parser::parse_mod_engine(text, data.parser_rules.as_ref().unwrap());
+            let parsed = pobr_rules::parse::mod_parser::parse_mod_engine(
+                text,
+                data.parser_rules.as_ref().unwrap(),
+            );
             assert!(parsed.is_complete());
             player.add_list(parsed.mods.into_iter().map(|m| {
                 m.with_origin(
@@ -2140,7 +2142,7 @@ Implicits: 0
 #[test]
 fn minion_attack_skill_hosts_fire_and_potent_exposure_supports() {
     use pobr_build::{Build, CharacterIdentity, SocketGroup};
-    use pobr_core::rules::config_interpreter::ConfigInputValue;
+    use pobr_rules::rules::config_interpreter::ConfigInputValue;
 
     let data = load_build_data();
     let mut build = Build::new()

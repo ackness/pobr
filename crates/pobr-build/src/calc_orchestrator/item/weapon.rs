@@ -1,15 +1,20 @@
-//! weapon — weapon/unarmed base contribution + local weapon mod parsing + clean_item_text.
-
-use pobr_data::item::Item;
-use pobr_data::modifier::ModType;
+//! Weapon source assembly and compatibility exports for weapon text readers.
 
 use crate::build::Build;
 use crate::build_data::{BuildData, ResolvedSkillLevel};
-use pobr_data::catalog::local_mods::WeaponLocalModsDef;
+use pobr_item::local::item_accuracy_rating;
+
+pub(crate) use pobr_item::local::{
+    clean_item_text, is_weapon_local_mod, parse_bare_added_damage, parse_weapon_local_crit,
+    weapon_mod_texts,
+};
+
+#[allow(unused_imports)] // Compatibility with the former weapon text helper path.
+pub(crate) use pobr_item::local::parse_adds_with_suffix;
 
 /// An attack skill's weapon base contribution: physical hit damage (quality already
 /// applied) + attack rate + crit chance. Re-exported from `pobr-core::skill_env`.
-pub(crate) use pobr_core::skill_env::WeaponContribution;
+pub(crate) use pobr_rules::skill_env::WeaponContribution;
 
 /// Resolves the main weapon's (Weapon1) base contribution to an **attack skill**,
 /// mirroring PoB2's `CalcSetup.lua` weaponData assembly. Returns `None` for a spell
@@ -29,7 +34,7 @@ pub(crate) fn weapon_contribution(
     main_skill_id: &str,
     skill: &ResolvedSkillLevel,
 ) -> Option<WeaponContribution> {
-    pobr_core::skill_env::weapon_contribution(
+    pobr_rules::skill_env::weapon_contribution(
         build,
         data,
         &build.character.class_name,
@@ -58,71 +63,12 @@ pub(crate) fn dual_wield_off_hand_contribution(
     data: &BuildData,
     main_effect: Option<&pobr_data::catalog::GrantedEffectDef>,
 ) -> Option<WeaponContribution> {
-    pobr_core::skill_env::dual_wield_off_hand_contribution_with_giants_blood(
+    pobr_rules::skill_env::dual_wield_off_hand_contribution_with_giants_blood(
         build,
         data,
         main_effect,
         true,
     )
-}
-
-/// Strips PoB item mod `{tag}` markers (e.g. `{desecrated}{enchant}`), returning the untagged lowercase text.
-pub(crate) fn clean_item_text(text: &str) -> String {
-    pobr_core::skill_env::clean_item_text(text)
-}
-
-/// Bare weapon critical chance is local (Item.lua `calcLocal("CritChance")`).
-/// Exact numeric forms leave global, attack/spell-specific and conditional
-/// modifiers in the global pipeline. Shared by weapon base assembly and stripping.
-pub(crate) fn parse_weapon_local_crit(text: &str) -> Option<(ModType, f64)> {
-    let clean = clean_item_text(text);
-    let prefix = clean
-        .strip_suffix("critical hit chance")
-        .or_else(|| clean.strip_suffix("critical strike chance"))?;
-    for (suffix, kind, sign) in [
-        ("% increased ", ModType::Inc, 1.0),
-        ("% reduced ", ModType::Inc, -1.0),
-        ("% to ", ModType::Base, 1.0),
-        ("% ", ModType::Base, 1.0),
-    ] {
-        if let Some(number) = prefix.strip_suffix(suffix)
-            && let Ok(value) = number.trim().parse::<f64>()
-        {
-            return Some((kind, value * sign));
-        }
-    }
-    None
-}
-
-/// Parses "adds N to M <suffix>" → (N, M) (suffix is a damage suffix with no leading
-/// space, e.g. `physical damage`). Returns `None` for any other form.
-pub(crate) fn parse_adds_with_suffix(clean: &str, suffix: &str) -> Option<(f64, f64)> {
-    let body = clean.strip_circumfix("adds ", suffix)?.strip_suffix(' ')?;
-    let (lo, hi) = body.split_once(" to ")?;
-    Some((lo.trim().parse().ok()?, hi.trim().parse().ok()?))
-}
-
-/// Iterator over the main-hand weapon's mod text (implicit + explicit + enchant).
-pub(crate) fn weapon_mod_texts(item: &Item) -> impl Iterator<Item = &String> {
-    item.implicit_texts
-        .iter()
-        .chain(&item.modifier_texts)
-        .chain(&item.enchant_texts)
-}
-
-/// The Accuracy Rating on an item: the total of its own "+N to Accuracy
-/// Rating" lines. Lines that are conditional or of another form are not the
-/// item's rating.
-pub(crate) fn item_accuracy_rating(item: &Item) -> f64 {
-    weapon_mod_texts(item)
-        .filter_map(|text| {
-            clean_item_text(text)
-                .strip_circumfix('+', " to accuracy rating")?
-                .trim()
-                .parse::<f64>()
-                .ok()
-        })
-        .sum()
 }
 
 /// The Accuracy Rating on each equipped weapon, as `AccuracyOn<slot>`: what
@@ -136,16 +82,4 @@ pub(crate) fn weapon_accuracy_multipliers(build: &crate::Build) -> Vec<(String, 
             Some((format!("AccuracyOn{}", slot.id()), rating))
         })
         .collect()
-}
-
-/// Whether a mod is a **weapon-local** mod that should be stripped from the global set
-/// (already counted in the weapon source's multiplier zone): local physical
-/// increased/added + local attack speed (the latter applies to weapon attack speed, not
-/// the global additive bucket).
-///
-/// The allowlist is injected via `rules` (`overlay/local_mods.json`, data-driven;
-/// falls back to [`WeaponLocalModsDef::default`], value-for-value matching the original
-/// hardcoded enum). The match is core's, which the weapon source folds by.
-pub(crate) fn is_weapon_local_mod(text: &str, rules: &WeaponLocalModsDef) -> bool {
-    pobr_core::skill_env::is_weapon_local_mod(text, rules)
 }

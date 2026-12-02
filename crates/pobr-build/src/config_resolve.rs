@@ -33,10 +33,10 @@
 
 use std::collections::HashMap;
 
-use pobr_core::modifier::Modifier;
-use pobr_core::rules::config_interpreter::{ConfigInputValue, ConfigOutcome, interpret};
+use pobr_calc::model::modifier::Modifier;
 use pobr_data::modifier::ModType;
 use pobr_gamedata::ruleset::ConfigCatalog;
+use pobr_rules::rules::config_interpreter::{ConfigInputValue, ConfigOutcome, interpret};
 
 use crate::build::Build;
 use crate::build_config::BuildConfig;
@@ -121,11 +121,11 @@ fn resolve_volatility_inputs(config: &mut BuildConfig) {
     for (input, multiplier) in [
         (
             "volatilityExplosionQuantity",
-            pobr_core::calc::volatility_events::QUANTITY,
+            pobr_calc::calc::volatility_events::QUANTITY,
         ),
         (
             "volatilityExplosionsPerSecond",
-            pobr_core::calc::volatility_events::RATE,
+            pobr_calc::calc::volatility_events::RATE,
         ),
     ] {
         if let Some(value) = config.raw_inputs.values.get(input) {
@@ -160,7 +160,7 @@ pub(crate) fn resolve_config(build: &Build, catalog: Option<&ConfigCatalog>) -> 
             ConfigInputValue::Bool(_) => 0.0,
         };
         config.multipliers.insert(
-            pobr_core::calc::cadiro_arrows::SELECTION.into(),
+            pobr_calc::calc::cadiro_arrows::SELECTION.into(),
             if selected.is_finite() && (0.0..=6.0).contains(&selected) && selected.fract() == 0.0 {
                 selected
             } else {
@@ -204,7 +204,7 @@ pub(crate) fn resolve_config(build: &Build, catalog: Option<&ConfigCatalog>) -> 
     {
         config
             .multipliers
-            .insert(pobr_core::calc::ehp::ENEMY_ACTION_TIME.into(), *ms);
+            .insert(pobr_calc::calc::ehp::ENEMY_ACTION_TIME.into(), *ms);
     }
 
     if !config.multipliers.contains_key("EnergyIncomingHitRate")
@@ -290,7 +290,7 @@ pub(crate) fn resolve_config(build: &Build, catalog: Option<&ConfigCatalog>) -> 
         let mut wrapped = Modifier::new(
             "MinionModifier",
             ModType::List,
-            pobr_core::ModValue::NestedMods(vec![modifier.clone()]),
+            pobr_calc::ModValue::NestedMods(vec![modifier.clone()]),
         );
         wrapped.origin = modifier.origin.clone();
         wrapped.source = modifier.source.clone();
@@ -358,7 +358,7 @@ fn merge_multipliers(multipliers: &mut HashMap<String, f64>, outcome: &ConfigOut
 /// (the enemy-side SelfCritChance feeding into crit chance base material around
 /// CalcOffence.lua:3677).
 fn bridge_enemy_conditions(conditions: &mut HashMap<String, bool>, outcome: &ConfigOutcome) {
-    use pobr_core::ModTag;
+    use pobr_calc::ModTag;
     use std::collections::HashSet;
 
     // The set of vars referenced by enemy-side numeric mods' Condition tags (same actor; cross-actor tags aren't this semantic).
@@ -381,7 +381,7 @@ fn bridge_enemy_conditions(conditions: &mut HashMap<String, bool>, outcome: &Con
         let Some(var) = modifier.name.as_str().strip_prefix("Condition:") else {
             continue;
         };
-        let enabled = matches!(modifier.value, pobr_core::ModValue::Bool(true));
+        let enabled = matches!(modifier.value, pobr_calc::ModValue::Bool(true));
         conditions.entry(format!("Enemy{var}")).or_insert(enabled);
         if referenced.contains(var) {
             conditions.entry(var.to_string()).or_insert(enabled);
@@ -406,7 +406,7 @@ fn bridge_combat_player_conditions(
     conditions: &mut HashMap<String, bool>,
     outcome: &ConfigOutcome,
 ) {
-    use pobr_core::ModTag;
+    use pobr_calc::ModTag;
     for modifier in &outcome.player_mods {
         if modifier.mod_type != ModType::Flag {
             continue;
@@ -428,7 +428,7 @@ fn bridge_combat_player_conditions(
         if !combat_gated_only {
             continue;
         }
-        let enabled = matches!(modifier.value, pobr_core::ModValue::Bool(true));
+        let enabled = matches!(modifier.value, pobr_calc::ModValue::Bool(true));
         conditions.entry(var.to_string()).or_insert(enabled);
     }
 }
@@ -446,7 +446,7 @@ fn apply_explicit_boolean_conditions(conditions: &mut HashMap<String, bool>, bui
         );
     }
     for (input_name, cond_var) in EXPLICIT_BOOLEAN_CONDITIONS {
-        if let Some(pobr_core::rules::config_interpreter::ConfigInputValue::Bool(enabled)) =
+        if let Some(pobr_rules::rules::config_interpreter::ConfigInputValue::Bool(enabled)) =
             build.config.raw_inputs.values.get(*input_name)
         {
             if let Some(condition) = conditions.get_mut(*cond_var) {
@@ -469,7 +469,7 @@ fn reassert_configured_enemy_ailments(
 ) {
     for modifier in &outcome.enemy_mods {
         if modifier.mod_type != ModType::Flag
-            || !matches!(modifier.value, pobr_core::ModValue::Bool(true))
+            || !matches!(modifier.value, pobr_calc::ModValue::Bool(true))
         {
             continue;
         }
@@ -494,7 +494,7 @@ fn is_quest_mod(modifier: &Modifier) -> bool {
 
 // These optional event snapshots are shared by native, XML and JSON callers.
 fn apply_remnant_inputs(config: &mut BuildConfig) {
-    for (input, multiplier) in pobr_core::calc::remnant_pickup::CONFIG_INPUTS {
+    for (input, multiplier) in pobr_calc::calc::remnant_pickup::CONFIG_INPUTS {
         if let Some(raw) = config.raw_inputs.values.get(*input) {
             let value = match raw {
                 ConfigInputValue::Number(n) => *n,
@@ -515,21 +515,10 @@ fn apply_remnant_inputs(config: &mut BuildConfig) {
 
 #[cfg(test)]
 mod tests {
-    use pobr_core::CampaignProgress;
-    use pobr_core::rules::config_interpreter::{ConfigInputValue, RawConfigInputs};
-    use pobr_data::monster::EnemyTier;
-    use pobr_data::source::SourceKind;
-    use pobr_gamedata::{GameData, repo_data_root};
-
     use super::*;
-
-    fn load_catalog() -> ConfigCatalog {
-        GameData::new(repo_data_root().join(pobr_gamedata::data_version()))
-            .load_ruleset()
-            .expect("load ruleset")
-            .config_catalog
-            .expect("the config_catalog domain should be wired up")
-    }
+    use pobr_data::monster::EnemyTier;
+    use pobr_rules::CampaignProgress;
+    use pobr_rules::rules::config_interpreter::RawConfigInputs;
 
     fn build_with_inputs(inputs: RawConfigInputs) -> Build {
         let mut build = Build::new();
@@ -554,7 +543,7 @@ mod tests {
     /// primary path (raw_inputs is empty → the interpreter produces no overrides).
     #[test]
     fn programmatic_config_preserved_under_catalog() {
-        let catalog = load_catalog();
+        let catalog = ConfigCatalog::default();
         let mut build = Build::new();
         build.config.conditions.insert("UsingShield".into(), true);
         build.config.multipliers.insert("PowerCharge".into(), 3.0);
@@ -570,287 +559,9 @@ mod tests {
         );
     }
 
-    /// Both ways an option gives a minion a modifier reach the minions: a
-    /// player effect wrapping it in `MinionModifier` and an effect that
-    /// targets the minion directly (`conditionMinionsOnConsecratedGround`).
-    #[test]
-    fn every_catalog_minion_modifier_is_forwarded_once_with_attribution() {
-        use pobr_data::catalog::config_def::ConfigInputType;
-        use pobr_data::catalog::value_expr::EffectTarget;
-
-        let catalog = load_catalog();
-        let mut checked = 0;
-        let mut direct = 0;
-        for def in &catalog.options {
-            let expected_count = def
-                .effects
-                .iter()
-                .filter(|effect| {
-                    (effect.target == EffectTarget::Player && effect.name == "MinionModifier")
-                        || effect.target == EffectTarget::Minion
-                })
-                .count();
-            direct += def
-                .effects
-                .iter()
-                .filter(|effect| effect.target == EffectTarget::Minion)
-                .count();
-            if expected_count == 0 {
-                continue;
-            }
-            let value = match def.input_type {
-                ConfigInputType::Check => ConfigInputValue::Bool(true),
-                ConfigInputType::Count
-                | ConfigInputType::CountAllowZero
-                | ConfigInputType::Integer
-                | ConfigInputType::Float => ConfigInputValue::Number(2.0),
-                other => panic!("{} needs a forwarding test input for {other:?}", def.var),
-            };
-            let build = build_with_inputs(RawConfigInputs::new().with(&def.var, value));
-            let outcome = interpret(
-                std::slice::from_ref(def),
-                &build.config.raw_inputs,
-                &shared_registry(),
-            );
-            assert!(
-                outcome.diagnostics.is_empty(),
-                "{}: {:?}",
-                def.var,
-                outcome.diagnostics
-            );
-            assert_eq!(outcome.minion_mods.len(), expected_count, "{}", def.var);
-
-            let resolved = resolve_config(&build, Some(&catalog));
-            let source_id = format!("config.{}", def.var);
-            let forwarded: Vec<_> = resolved
-                .player_mods
-                .iter()
-                .filter(|modifier| {
-                    modifier.name.as_str() == "MinionModifier"
-                        && modifier
-                            .origin
-                            .as_ref()
-                            .is_some_and(|origin| origin.source_id.id == source_id)
-                })
-                .collect();
-            assert_eq!(forwarded.len(), expected_count, "{}", def.var);
-            for (wrapper, inner) in forwarded.iter().zip(&outcome.minion_mods) {
-                assert_eq!(wrapper.mod_type, ModType::List, "{}", def.var);
-                assert_eq!(
-                    wrapper.value.as_nested_mods(),
-                    Some(std::slice::from_ref(inner)),
-                    "{}",
-                    def.var
-                );
-                assert_eq!(wrapper.origin, inner.origin, "{}", def.var);
-                assert_eq!(wrapper.source, inner.source, "{}", def.var);
-            }
-            checked += 1;
-        }
-        assert!(
-            checked >= 14,
-            "expected the minion config catalog, checked {checked}"
-        );
-        assert!(direct >= 1, "expected a config effect that targets minions");
-    }
-
-    /// Enemy condition bridge: `conditionEnemyChilled` → enemy bucket FLAG → cfg
-    /// `EnemyChilled` (supplied independently by the bridge when the legacy field isn't
-    /// set — the only source once the legacy path is removed).
-    #[test]
-    fn enemy_condition_bridge_supplies_legacy_var() {
-        let catalog = load_catalog();
-        let build = build_with_inputs(
-            RawConfigInputs::new().with("conditionEnemyChilled", ConfigInputValue::Bool(true)),
-        );
-        let resolved = resolve_config(&build, Some(&catalog));
-        assert_eq!(resolved.config.conditions.get("EnemyChilled"), Some(&true));
-        // The enemy bucket FLAG is injected alongside it (Effective tag gated, EnemyConfig attributed).
-        assert!(resolved.enemy_mods.iter().any(|m| {
-            m.name.as_str() == "Condition:Chilled"
-                && m.origin
-                    .as_ref()
-                    .is_some_and(|o| o.source_id.kind == SourceKind::EnemyConfig)
-        }));
-    }
-
-    /// Exposure condition bridge: `conditionEnemyFireExposure` → cfg `EnemyFireExposure`
-    /// (before the T5-E1 translation is wired up, the interpreter conservatively skips
-    /// this entry's effect, so the bridge reads straight from the raw input).
-    #[test]
-    fn exposure_bridge_supplies_condition() {
-        let catalog = load_catalog();
-        let build = build_with_inputs(
-            RawConfigInputs::new()
-                .with("conditionEnemyFireExposure", ConfigInputValue::Bool(true))
-                .with("conditionEnemyColdExposure", ConfigInputValue::Bool(false)),
-        );
-        let resolved = resolve_config(&build, Some(&catalog));
-        assert_eq!(
-            resolved.config.conditions.get("EnemyFireExposure"),
-            Some(&true)
-        );
-        assert_eq!(
-            resolved.config.conditions.get("EnemyColdExposure"),
-            Some(&false)
-        );
-        assert!(
-            !resolved
-                .config
-                .conditions
-                .contains_key("EnemyLightningExposure")
-        );
-    }
-
-    /// Scalar wrapping only overrides on explicit input: enemyIsBoss=None overrides;
-    /// when omitted, the programmatic/fallback value is kept.
-    #[test]
-    fn scalar_wrappers_only_apply_on_explicit_input() {
-        let catalog = load_catalog();
-        let build = build_with_inputs(
-            RawConfigInputs::new()
-                .with("enemyIsBoss", ConfigInputValue::Text("None".into()))
-                .with("resistancePenalty", ConfigInputValue::Number(-30.0)),
-        );
-        let resolved = resolve_config(&build, Some(&catalog));
-        assert_eq!(resolved.config.enemy_tier, Some(EnemyTier::None));
-        assert_eq!(
-            resolved.config.campaign_progress,
-            CampaignProgress::from_resistance_penalty(-30.0)
-        );
-
-        let omitted = resolve_config(&Build::new(), Some(&catalog));
-        assert_eq!(
-            omitted.config.enemy_tier, None,
-            "when omitted, keeps the existing fallback chain"
-        );
-        assert_eq!(omitted.config.campaign_progress, None);
-    }
-
-    /// Quest entries don't enter modifier injection (§3-⑤: still routed through the legacy text channel to avoid double-counting).
-    #[test]
-    fn quest_mods_excluded_from_injection() {
-        let catalog = load_catalog();
-        let build = build_with_inputs(RawConfigInputs::new().with(
-            "questAct 2Valley of the TitansMedallion",
-            ConfigInputValue::Text("30% increased Charm Charges Gained\n\t+1 Charm Slot".into()),
-        ));
-        let resolved = resolve_config(&build, Some(&catalog));
-        assert!(
-            resolved.player_mods.iter().all(|m| !is_quest_mod(m)),
-            "quest-attributed mods should not enter the injection list"
-        );
-    }
-
-    /// commit ② semantics: a count-type entry (conditionStationary, vendor
-    /// ConfigOptions.lua:120-127) produces a Multiplier plus a Condition when `>0`;
-    /// implyCond (conditionCritRecently → SkillCritRecently/CritInPast8Sec, :1130-1134)
-    /// expands into cfg; count=0 skips the whole entry (vendor's BuildModList semantics).
-    #[test]
-    fn count_and_imply_coverage_opened() {
-        let catalog = load_catalog();
-        let mut build = build_with_inputs(
-            RawConfigInputs::new()
-                .with("conditionStationary", ConfigInputValue::Number(5.0))
-                .with("conditionCritRecently", ConfigInputValue::Bool(true)),
-        );
-        // Simulates legacy-path output.
-        build.config.conditions.insert("CritRecently".into(), true);
-        let resolved = resolve_config(&build, Some(&catalog));
-        assert_eq!(
-            resolved.config.conditions.get("Stationary"),
-            Some(&true),
-            "count>0 → the condition is set true"
-        );
-        assert_eq!(
-            resolved.config.multipliers.get("StationarySeconds"),
-            Some(&5.0),
-            "count is converted to a Multiplier"
-        );
-        assert_eq!(
-            resolved.config.conditions.get("SkillCritRecently"),
-            Some(&true),
-            "implyCond is expanded"
-        );
-        assert_eq!(
-            resolved.config.conditions.get("CritInPast8Sec"),
-            Some(&true)
-        );
-        // The Combat-gated mod entry is still injected as usual (naturally inert).
-        assert!(
-            resolved
-                .player_mods
-                .iter()
-                .any(|m| m.name.as_str() == "Condition:CritRecently")
-        );
-        // Combat-gate bridge: the main condition itself (CritRecently) is set in cfg
-        // too (this orchestration path always sets mode_combat=true, so vendor's
-        // Condition:Combat ≡ true).
-        let no_legacy = build_with_inputs(
-            RawConfigInputs::new().with("conditionCritRecently", ConfigInputValue::Bool(true)),
-        );
-        let resolved = resolve_config(&no_legacy, Some(&catalog));
-        assert_eq!(
-            resolved.config.conditions.get("CritRecently"),
-            Some(&true),
-            "the Combat-gated main condition lands in cfg via the bridge (independent of the legacy field)"
-        );
-
-        // count=0 → skipped entirely per vendor's BuildModList semantics (produces neither a condition nor a multiplier).
-        let zero = build_with_inputs(
-            RawConfigInputs::new().with("conditionStationary", ConfigInputValue::Number(0.0)),
-        );
-        let resolved = resolve_config(&zero, Some(&catalog));
-        assert!(!resolved.config.conditions.contains_key("Stationary"));
-        assert!(
-            !resolved
-                .config
-                .multipliers
-                .contains_key("StationarySeconds")
-        );
-    }
-
-    /// implyCond doesn't override an explicit false (the interpreter's `or_insert` semantics are preserved through the merge channel).
-    #[test]
-    fn imply_does_not_override_explicit_false() {
-        let catalog = load_catalog();
-        let mut build = build_with_inputs(
-            RawConfigInputs::new().with("conditionCritRecently", ConfigInputValue::Bool(true)),
-        );
-        // Programmatic explicit false: the key already exists explicitly before the
-        // merge channel writes the outcome's values — outcome's imply expansion
-        // (SkillCritRecently=true) would override the same key. What's asserted here is
-        // outcome's internal or_insert ordering (explicit effects before imply); the
-        // merge side overriding the whole key is expected.
-        build
-            .config
-            .conditions
-            .insert("UsedSkillRecently".into(), false);
-        let resolved = resolve_config(&build, Some(&catalog));
-        // conditionCritRecently doesn't imply UsedSkillRecently → the explicit false is kept.
-        assert_eq!(
-            resolved.config.conditions.get("UsedSkillRecently"),
-            Some(&false)
-        );
-    }
-
-    /// Pinned ConfigOptions.lua `conditionEnemyFrozen` adds Frozen and Immobilised
-    /// only; a frozen enemy is not treated as Chilled.
-    #[test]
-    fn frozen_enemy_is_immobilised_but_not_chilled() {
-        let catalog = load_catalog();
-        let build = build_with_inputs(
-            RawConfigInputs::new().with("conditionEnemyFrozen", ConfigInputValue::Bool(true)),
-        );
-        let conditions = resolve_config(&build, Some(&catalog)).config.conditions;
-        assert_eq!(conditions.get("EnemyFrozen"), Some(&true));
-        assert_eq!(conditions.get("EnemyImmobilised"), Some(&true));
-        assert_ne!(conditions.get("EnemyChilled"), Some(&true));
-    }
-
     #[test]
     fn selected_damage_buff_inputs_override_stale_conditions_before_buff_assembly() {
-        let catalog = load_catalog();
+        let catalog = ConfigCatalog::default();
         for (input, condition) in [
             ("flameWallInfused", "FlameWallInfused"),
             ("conditionFrozenEnemyRecently", "FrozenEnemyRecently"),
@@ -876,189 +587,35 @@ mod tests {
         }
     }
 
-    /// An unchecked primary ailment input must not hide the same ailment supplied by
-    /// another enabled option, but still retires an imported legacy condition.
+    /// Scalar wrapping only overrides on explicit input: enemyIsBoss=None overrides;
+    /// when omitted, the programmatic/fallback value is kept.
     #[test]
-    fn explicit_false_ailment_yields_to_another_enabled_option() {
-        let catalog = load_catalog();
-        let mut build = build_with_inputs(
-            RawConfigInputs::new()
-                .with("conditionEnemyChilled", ConfigInputValue::Bool(false))
-                .with(
-                    "conditionEnemyOnChilledGround",
-                    ConfigInputValue::Bool(true),
-                )
-                .with("conditionEnemyShocked", ConfigInputValue::Bool(false)),
-        );
-        build.config.conditions.insert("EnemyShocked".into(), true);
-        let resolved = resolve_config(&build, Some(&catalog));
-        assert_eq!(resolved.config.conditions.get("EnemyChilled"), Some(&true));
-        assert_eq!(resolved.config.conditions.get("EnemyShocked"), Some(&false));
-    }
-
-    /// commit ③: enemy numeric overrides (BASE directly injected into the enemy bucket +
-    /// EnemyConfig attribution). Vendor's enemyFireResist: ConfigOptions.lua:2152-2154
-    /// `enemyModList:NewMod("FireResist", "BASE", val, "EnemyConfig")`.
-    #[test]
-    fn enemy_numeric_overrides_opened() {
-        let catalog = load_catalog();
+    fn scalar_wrappers_only_apply_on_explicit_input() {
+        let catalog = ConfigCatalog::new(serde_json::from_str(r#"[
+            {"var":"enemyIsBoss","input_type":"list","section":"Synthetic","handler_id":"config:enemyIsBoss"},
+            {"var":"resistancePenalty","input_type":"list","section":"Synthetic"}
+        ]"#).unwrap());
         let build = build_with_inputs(
             RawConfigInputs::new()
-                .with("enemyFireResist", ConfigInputValue::Number(75.0))
-                .with(
-                    "enemyCriticalWeaknessStacks",
-                    ConfigInputValue::Number(10.0),
-                ),
+                .with("enemyIsBoss", ConfigInputValue::Text("None".into()))
+                .with("resistancePenalty", ConfigInputValue::Number(-30.0)),
         );
         let resolved = resolve_config(&build, Some(&catalog));
-        let fire = resolved
-            .enemy_mods
-            .iter()
-            .find(|m| m.name.as_str() == "FireResist")
-            .expect("FireResist BASE should enter the enemy injection list");
-        assert_eq!(fire.mod_type, ModType::Base);
-        assert_eq!(fire.value.as_number(), Some(75.0));
+        assert_eq!(resolved.config.enemy_tier, Some(EnemyTier::None));
         assert_eq!(
-            fire.origin.as_ref().unwrap().source_id.kind,
-            SourceKind::EnemyConfig
+            resolved.config.campaign_progress,
+            CampaignProgress::from_resistance_penalty(-30.0)
         );
-        // SelfCritChance (Critical Weakness stacks → +0.5%/stack, ConfigOptions.lua:1892-1894
-        // `m_max(m_min(val, 20), 0) / 2`, carrying a Condition:ApplyCriticalWeakness tag).
-        let crit = resolved
-            .enemy_mods
-            .iter()
-            .find(|m| m.name.as_str() == "SelfCritChance")
-            .expect("SelfCritChance should enter the enemy injection list");
-        assert_eq!(crit.value.as_number(), Some(5.0), "10 stacks × 0.5%");
-        assert!(
-            !crit.tags.is_empty(),
-            "keeps the ApplyCriticalWeakness gating tag"
-        );
-    }
 
-    /// Enemy-side unprefixed condition bridge: `conditionEnemyCriticalWeakness` →
-    /// `EnemyApplyCriticalWeakness` (the existing prefixed bridge) + `ApplyCriticalWeakness`
-    /// (unprefixed, because `enemyCriticalWeaknessStacks`'s SelfCritChance mod tag
-    /// references it — vendor ConfigOptions.lua:1893 `{type="Condition",
-    /// var="ApplyCriticalWeakness"}`). Conditions not referenced by an enemy-side
-    /// numeric mod (e.g. Chilled) **don't** get the unprefixed name set (protects the
-    /// player namespace from pollution).
-    #[test]
-    fn enemy_condition_unprefixed_bridge_for_referenced_vars() {
-        let catalog = load_catalog();
-        let build = build_with_inputs(
-            RawConfigInputs::new()
-                .with(
-                    "conditionEnemyCriticalWeakness",
-                    ConfigInputValue::Bool(true),
-                )
-                .with("conditionEnemyChilled", ConfigInputValue::Bool(true)),
-        );
-        let resolved = resolve_config(&build, Some(&catalog));
+        let omitted = resolve_config(&Build::new(), Some(&catalog));
         assert_eq!(
-            resolved.config.conditions.get("EnemyApplyCriticalWeakness"),
-            Some(&true),
-            "the existing Enemy-prefixed bridge still holds"
+            omitted.config.enemy_tier, None,
+            "when omitted, keeps the existing fallback chain"
         );
-        assert_eq!(
-            resolved.config.conditions.get("ApplyCriticalWeakness"),
-            Some(&true),
-            "referenced by a SelfCritChance tag → the unprefixed condition is set"
-        );
-        assert_eq!(resolved.config.conditions.get("EnemyChilled"), Some(&true));
-        assert_eq!(
-            resolved.config.conditions.get("Chilled"),
-            None,
-            "not referenced by an enemy-side numeric mod → the unprefixed name isn't set (protects the player-side Chilled namespace)"
-        );
-        // What the unprefixed bridge feeds downstream: SelfCritChance BASE 10 (placeholder 20 stacks × 0.5).
-        let crit = resolved
-            .enemy_mods
-            .iter()
-            .find(|m| m.name.as_str() == "SelfCritChance")
-            .expect("placeholder default of 20 stacks → SelfCritChance should be in the enemy injection list");
-        assert_eq!(crit.value.as_number(), Some(10.0));
-    }
-
-    /// commit B end-to-end: the multiplierNearby* handlers take effect via the primary
-    /// path — scalar additive backfill (rare count folds into NearbyEnemies, matching
-    /// vendor ConfigOptions.lua:1108's dual-write semantics) + Combat-gated mod
-    /// injection + enemy bucket FLAG.
-    #[test]
-    fn nearby_handlers_resolve_end_to_end() {
-        let catalog = load_catalog();
-        let build = build_with_inputs(
-            RawConfigInputs::new()
-                .with("multiplierNearbyEnemies", ConfigInputValue::Number(3.0))
-                .with(
-                    "multiplierNearbyRareOrUniqueEnemies",
-                    ConfigInputValue::Number(1.0),
-                ),
-        );
-        let resolved = resolve_config(&build, Some(&catalog));
-        assert_eq!(
-            resolved.config.multipliers.get("NearbyEnemies"),
-            Some(&4.0),
-            "3 (normal) + 1 (rare aggregate, vendor :1108)"
-        );
-        assert_eq!(
-            resolved.config.multipliers.get("NearbyRareOrUniqueEnemies"),
-            Some(&1.0)
-        );
-        // Combat-gated player mod injection (naturally inert before mode_combat is wired up).
-        assert!(
-            resolved
-                .player_mods
-                .iter()
-                .any(|m| m.name.as_str() == "Multiplier:NearbyEnemies")
-        );
-        // Enemy bucket FLAG (val>=1 → true) + EnemyConfig attribution.
-        let enemy_flag = resolved
-            .enemy_mods
-            .iter()
-            .find(|m| m.name.as_str() == "Condition:NearbyRareOrUniqueEnemy")
-            .expect("the enemy bucket FLAG should be injected");
-        assert_eq!(
-            enemy_flag.origin.as_ref().unwrap().source_id.kind,
-            SourceKind::EnemyConfig
-        );
-    }
-
-    /// commit B: the inDemonForm handler sets the DemonForm condition via the primary
-    /// path (defaultState=true is active by default, matching the legacy
-    /// DEFAULT_TRUE_CONDITIONS semantics).
-    #[test]
-    fn in_demon_form_resolves_condition() {
-        let catalog = load_catalog();
-        let resolved = resolve_config(&Build::new(), Some(&catalog));
-        assert_eq!(resolved.config.conditions.get("DemonForm"), Some(&true));
-
-        // Explicit false → the entry isn't active, so the handler produces nothing (the merge doesn't force it true).
-        let build = build_with_inputs(
-            RawConfigInputs::new().with("inDemonForm", ConfigInputValue::Bool(false)),
-        );
-        let resolved = resolve_config(&build, Some(&catalog));
-        assert_ne!(resolved.config.conditions.get("DemonForm"), Some(&true));
-    }
-
-    /// commit ④: the customMods line channel passes through resolve (StripEscapes is
-    /// already done in the interpreter; vendor ConfigOptions.lua:2278-2296).
-    #[test]
-    fn custom_mod_lines_passed_through() {
-        let catalog = load_catalog();
-        let build = build_with_inputs(RawConfigInputs::new().with(
-            "customMods",
-            ConfigInputValue::Text("^x7070FF20% increased Fire Damage\n+10 to Spirit".into()),
-        ));
-        let resolved = resolve_config(&build, Some(&catalog));
-        assert_eq!(
-            resolved.custom_mod_lines,
-            vec![
-                "20% increased Fire Damage".to_string(),
-                "+10 to Spirit".to_string()
-            ]
-        );
-        // Missing catalog → the legacy path never consumes customMods, so the channel is empty.
-        assert!(resolve_config(&build, None).custom_mod_lines.is_empty());
+        assert_eq!(omitted.config.campaign_progress, None);
     }
 }
+
+#[cfg(all(feature = "test-real-data", not(test)))]
+#[path = "../tests/real_data/config.rs"]
+pub mod real_data;

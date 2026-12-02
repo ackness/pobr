@@ -40,6 +40,36 @@ fn assert_keys(value: &Value, expected: &[&str], label: &str) {
     );
 }
 
+fn display_catalog_destination() -> std::path::PathBuf {
+    std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../web/src/api/generated/display_catalog.json")
+}
+
+fn display_catalog_pretty() -> String {
+    let value: serde_json::Value =
+        serde_json::from_str(&pobr_wasm::display_catalog_json().unwrap()).unwrap();
+    serde_json::to_string_pretty(&value).unwrap() + "\n"
+}
+
+#[test]
+fn display_catalog_generated_copy_is_current() {
+    assert_eq!(
+        std::fs::read_to_string(display_catalog_destination())
+            .expect("read generated display catalog"),
+        display_catalog_pretty(),
+        "display catalog changed; run the export_display_catalog ignored test and commit the generated file"
+    );
+}
+
+/// Regenerate with `mise exec -- cargo test -p pobr-wasm --test contract_golden export_display_catalog -- --ignored`.
+#[test]
+#[ignore = "explicitly regenerate the committed web display catalog"]
+fn export_display_catalog() {
+    let path = display_catalog_destination();
+    std::fs::create_dir_all(path.parent().unwrap()).expect("create generated directory");
+    std::fs::write(path, display_catalog_pretty()).expect("write generated display catalog");
+}
+
 #[test]
 fn display_catalog_json_shape() {
     let json: Value =
@@ -58,8 +88,6 @@ fn display_catalog_json_shape() {
         assert!(entry["value_type"].is_string());
         assert!(entry["higher_is_better"].is_boolean() || entry["higher_is_better"].is_null());
     }
-    // Drift against the committed web copy is checked by
-    // `build_api::catalog::tests::display_catalog_generated_copy_is_current`.
 }
 
 #[test]
@@ -4914,7 +4942,7 @@ fn minion_selection_catalog_output_and_actor_breakdowns_round_trip() {
         .abs()
             < 1e-6
     );
-    for id in pobr_core::calc::minion::MINION_RESISTANCE_STATS {
+    for id in pobr_calc::calc::minion::MINION_RESISTANCE_STATS {
         assert!(
             main["stats"][id].is_number(),
             "missing minion resistance {id}"

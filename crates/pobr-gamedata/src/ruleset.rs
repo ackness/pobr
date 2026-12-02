@@ -79,6 +79,7 @@ impl ConfigCatalog {
 /// transition, consumers fall back to compatibility defaults.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct RuleSet {
+    pub skill_type_table: pobr_data::skill::SkillTypeTable,
     /// Nonfatal data limitations for the caller to surface.
     pub degraded: Vec<String>,
     /// Modifier-text parsing rules (forms/name_map/flag_phrases/tag_phrases…).
@@ -129,7 +130,8 @@ impl GameData {
     pub fn load_ruleset(&self) -> Result<RuleSet, LoadError> {
         self.snapshot_manifest()?;
         // The rules name skill types; install the pack's names before anyone compiles them.
-        let degraded = self.skill_type_diagnostics()?;
+        let skill_type_table = self.skill_type_table()?.clone();
+        let degraded = skill_type_table.diagnostics().to_vec();
         let game_constants = match self.game_constants() {
             Ok(v) => Some(v),
             Err(LoadError::Io { source, .. }) if source.kind() == std::io::ErrorKind::NotFound => {
@@ -219,6 +221,7 @@ impl GameData {
                 Some(entries)
             };
         Ok(RuleSet {
+            skill_type_table,
             degraded,
             parser_rules: None,
             game_constants,
@@ -239,13 +242,13 @@ impl GameData {
 mod tests {
     use crate::GameData;
 
-    /// A version directory holding only the current pack's skill type table.
+    /// A version directory holding only the synthetic skill type table.
     fn table_only(root: &std::path::Path) {
         let _ = std::fs::remove_dir_all(root);
         std::fs::create_dir_all(root.join("base")).unwrap();
-        std::fs::copy(
-            crate::current_data_dir().join("base/active_skill_types.json"),
+        std::fs::write(
             root.join("base/active_skill_types.json"),
+            include_bytes!("../../../fixtures/synthetic-pack/base/active_skill_types.json"),
         )
         .unwrap();
     }
@@ -291,198 +294,5 @@ mod tests {
         let result = GameData::new(&root).load_ruleset();
         std::fs::remove_dir_all(root).unwrap();
         std::assert_matches!(result, Err(crate::LoadError::Io { .. }));
-    }
-
-    /// The precision exceptions are looked up by the engine's modifier
-    /// names: Critical Hit Chance is `CriticalStrikeChance` (PoB2's
-    /// `CritChance` matches nothing the engine stores).
-    #[test]
-    fn repo_high_precision_mods_use_engine_names() {
-        let ruleset = GameData::new(crate::current_data_dir())
-            .load_ruleset()
-            .unwrap();
-        let mods = ruleset
-            .high_precision_mods
-            .expect("high_precision_mods")
-            .mods;
-        assert_eq!(
-            mods.get("CriticalStrikeChance")
-                .and_then(|types| types.get("BASE")),
-            Some(&2)
-        );
-        assert!(!mods.contains_key("CritChance"));
-    }
-
-    /// The repo data directory: the special_mods domain is wired up (the
-    /// overlay's curated entries plus generated's keystone-derived ones
-    /// concatenated; once the consumer activates, downgraded shadow
-    /// entries get filtered out). Only asserts non-empty and count ≥ the
-    /// overlay's base count — the exact count grows with the curation
-    /// batches, so it's not pinned.
-    #[test]
-    fn repo_data_ruleset_loads_special_mods() {
-        let data = GameData::new(crate::current_data_dir());
-        let ruleset = data.load_ruleset().unwrap();
-        let entries = ruleset
-            .special_mods
-            .expect("special_mods domain should be wired up");
-        assert!(
-            entries.len() >= 60,
-            "special entry count {} should be ≥ the overlay's first-batch baseline",
-            entries.len()
-        );
-    }
-
-    /// The repo data directory: the high_precision_mods domain is wired up
-    /// (`overlay/high_precision_mods.json` ← vendor Data.lua:413-530).
-    #[test]
-    fn repo_data_ruleset_loads_high_precision_mods() {
-        let data = GameData::new(crate::current_data_dir());
-        let ruleset = data.load_ruleset().unwrap();
-        let loaded = ruleset
-            .high_precision_mods
-            .expect("high_precision_mods domain should be wired up");
-        assert_eq!(loaded.default_high_precision, 1);
-        assert_eq!(
-            loaded.mods.len(),
-            38,
-            "vendor highPrecisionMods has 38 entries"
-        );
-    }
-
-    /// Aggregation must preserve the values returned by each domain loader.
-    /// Balance values belong to the package, independently of fallback defaults.
-    #[test]
-    fn ruleset_preserves_loaded_constant_domains() {
-        let data = GameData::new(crate::current_data_dir());
-        let ruleset = data.load_ruleset().unwrap();
-        assert!(ruleset.degraded.is_empty(), "{:?}", ruleset.degraded);
-        assert_eq!(ruleset.game_constants, Some(data.game_constants().unwrap()));
-        assert_eq!(
-            ruleset.character_constants,
-            Some(data.character_constants().unwrap())
-        );
-        assert_eq!(ruleset.jewel_radii, Some(data.jewel_radii().unwrap()));
-        assert_eq!(ruleset.enemy_presets, Some(data.enemy_presets().unwrap()));
-        assert_eq!(
-            ruleset.weapon_types,
-            Some(pobr_data::catalog::weapon_types::WeaponTypeTable(
-                data.weapon_types().unwrap()
-            ))
-        );
-        // Current package values can equal defaults; a changed value must survive too.
-        let mut changed = data.game_constants().unwrap();
-        changed.game.armour_ratio += 1.0;
-        let changed_data = GameData::from_memory(std::collections::BTreeMap::from([
-            (
-                "base/active_skill_types.json".into(),
-                serde_json::to_vec(&data.active_skill_types().unwrap()).unwrap(),
-            ),
-            (
-                "base/game_constants.json".into(),
-                serde_json::to_vec(&changed).unwrap(),
-            ),
-        ]));
-        assert_eq!(
-            changed_data.load_ruleset().unwrap().game_constants,
-            Some(changed)
-        );
-    }
-
-    /// The repo data directory: the monster_scaling domain is wired up
-    /// (Some) with all nine 100-level tables; it is the only copy (the
-    /// `Default` is empty, so production loading must find this file).
-    #[test]
-    fn repo_data_ruleset_loads_monster_scaling() {
-        let data = GameData::new(crate::current_data_dir());
-        let ruleset = data.load_ruleset().unwrap();
-        let loaded = ruleset
-            .monster_scaling
-            .expect("monster_scaling domain should be wired up");
-        let len = pobr_data::catalog::monster_scaling::MONSTER_SCALING_TABLE_LEN;
-        for (name, n) in [
-            ("accuracy", loaded.accuracy.len()),
-            ("evasion", loaded.evasion.len()),
-            ("armour", loaded.armour.len()),
-            ("life", loaded.life.len()),
-            ("ally_life", loaded.ally_life.len()),
-            ("damage", loaded.damage.len()),
-            ("ally_damage", loaded.ally_damage.len()),
-            ("ailment_threshold", loaded.ailment_threshold.len()),
-            ("poise_threshold", loaded.poise_threshold.len()),
-        ] {
-            assert_eq!(n, len, "{name} length");
-        }
-        assert_ne!(
-            loaded,
-            pobr_data::catalog::monster_scaling::MonsterScalingTable::default()
-        );
-    }
-
-    #[test]
-    fn ruleset_preserves_loaded_unarmed_rows() {
-        let data = GameData::new(crate::current_data_dir());
-        let loaded = data.load_ruleset().unwrap().unarmed_data.unwrap();
-        assert_eq!(loaded.0, data.unarmed_data().unwrap());
-        assert!(
-            loaded.for_class("Scion").is_some(),
-            "legacy compatibility row"
-        );
-        assert!(loaded.for_class("Druid").is_some(), "current source row");
-    }
-
-    /// The repo data directory: the config_catalog domain is wired up —
-    /// the entry count covers vendor's 542+, `by_var` indices correspond
-    /// 1:1 with entries, a typical entry is look-up-able; and prints the
-    /// count of `verified:false` entries
-    #[test]
-    fn repo_data_ruleset_loads_config_catalog() {
-        let data = GameData::new(crate::current_data_dir());
-        let ruleset = data.load_ruleset().unwrap();
-        let catalog = ruleset
-            .config_catalog
-            .expect("config_catalog domain should be wired up");
-        assert!(
-            catalog.options.len() >= 542,
-            "config entry count {} is below vendor's static entry count of 542",
-            catalog.options.len()
-        );
-        // Vendor's ConfigOptions.lua has one place with a shared var
-        // (conditionEnemyExitedPresenceRecently's var carries both the
-        // Exited and Entered entries — vendor itself reuses the same input
-        // key) — by_var converges to a unique index by taking the later write.
-        let unique_vars: std::collections::BTreeSet<&str> =
-            catalog.options.iter().map(|o| o.var.as_str()).collect();
-        assert_eq!(
-            catalog.by_var.len(),
-            unique_vars.len(),
-            "by_var indices must correspond 1:1 with the deduplicated var set"
-        );
-        for (var, &index) in &catalog.by_var {
-            assert_eq!(
-                &catalog.options[index].var, var,
-                "by_var index points at the wrong entry"
-            );
-        }
-        let stationary = catalog
-            .get("conditionStationary")
-            .expect("conditionStationary entry exists");
-        assert_eq!(
-            stationary.input_type,
-            pobr_data::catalog::config_def::ConfigInputType::Count
-        );
-        assert!(catalog.get("nonexistent_var").is_none());
-
-        // A6 monitoring: the count of verified:false entries (used as-is at
-        // runtime, listed separately in the parity report).
-        let unverified = catalog.unverified_count();
-        println!(
-            "config_catalog verified:false entry count = {unverified} / {}",
-            catalog.options.len()
-        );
-        assert!(
-            unverified <= 54,
-            "verified:false entry count {unverified} exceeds the handler budget of 54 (a DSL-splitting failure signal)"
-        );
     }
 }

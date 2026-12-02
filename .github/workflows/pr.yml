@@ -11,18 +11,15 @@ on:
       - '**'
       - '!**/*.md'
       - '**/fixtures/**/*.md'
+      - 'fixtures/**/*.md'
       - '!**/fixtures/**/README*.md'
+      - '!fixtures/**/README*.md'
       - '!apps/pobr-wasm/tests/fixtures/pob2-planner.md'
       - '!docs/**/*.png'
       - '!docs/**/*.jpg'
       - '!docs/**/*.jpeg'
       - '!docs/**/*.svg'
       - '!docs/**/*.webp'
-      - '!.assets/**/*.png'
-      - '!.assets/**/*.jpg'
-      - '!.assets/**/*.jpeg'
-      - '!.assets/**/*.svg'
-      - '!.assets/**/*.webp'
 
 permissions:
   contents: read
@@ -47,13 +44,16 @@ jobs:
       web: ${{ steps.plan.outputs.web }}
       scripts: ${{ steps.plan.outputs.scripts }}
       full: ${{ steps.plan.outputs.full }}
+      candidate: ${{ steps.plan.outputs.candidate }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
           sparse-checkout: |
-            devs/scripts
+            devtools/__init__.py
+            devtools/ci_plan.py
+            devs/scripts/release-policy.py
             Cargo.toml
             Cargo.lock
             CHANGELOG.md
@@ -65,7 +65,7 @@ jobs:
           sparse-checkout-cone-mode: false
       # Routing uses only the runner's stdlib, before installing test toolchains.
       - id: plan
-        run: python3 devs/scripts/ci-plan.py
+        run: python3 -m devtools.ci_plan
       - name: Validate version bump
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -78,11 +78,11 @@ jobs:
           fi
 
   rust:
-    name: Rust format + check
+    name: Rust fmt + clippy + unit + L2
     needs: changes
     if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -90,21 +90,33 @@ jobs:
       - uses: ./.github/actions/setup-tools
         with:
           rust: 'true'
-          python: 'false'
+          python: 'true'
       - uses: Swatinem/rust-cache@v2.9.3
         with:
           shared-key: host-check
           cache-bin: 'false'
           save-if: 'false'
-      - run: cargo fmt --all --check
-      - run: cargo check --locked --workspace --all-targets --features pobr-wasm/wasm
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: cargo clippy --locked --workspace --all-targets --features pobr-calc/benchmarks,pobr-rules/benchmarks,pobr-build/benchmarks,pobr-wasm/diagnostics,pobr-wasm/wasm -- -D warnings
+      - name: Workspace unit tests (data-free)
+        # Includes the WASM TypeScript schema drift check (also selected for generated-only edits).
+        run: cargo test --locked --workspace --lib
+      - name: Prepare pinned external data
+        uses: ./.github/actions/prepare-data
+      - name: L2 output snapshot and real-data tests
+        run: |
+          cargo test --locked -p pobr-build --test parity output_snapshot_matches
+          cargo test --locked -p pobr-build --test real_data
+          cargo test --locked -p pobr-wasm --test real_data
 
   web:
-    name: web typecheck + unit + worker
+    name: web checks + WASM + @smoke
     needs: changes
     if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: web
@@ -114,9 +126,27 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-tools
         with:
+          rust: 'true'
           node: 'true'
+          wasm: 'true'
           python: 'true'
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          cache-bin: 'false'
+          cache-directories: ~/.cache/.wasm-pack
+          save-if: 'false'
+      - name: WASM build identity
+        id: wasm-key
+        run: node scripts/wasm-cache-key.mjs
+      - uses: actions/cache@v6
+        with:
+          path: web/src/wasm/pkg
+          key: pr-wasm-${{ runner.os }}-${{ runner.arch }}-${{ steps.wasm-key.outputs.key }}
       - run: pnpm install --frozen-lockfile
+      - run: pnpm i18n:check
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm test:worker
       - name: Prepare pinned external data
         uses: ./.github/actions/prepare-data
       - name: Game-text translation coverage (report only)
@@ -125,13 +155,32 @@ jobs:
         # script must not fail the job.
         continue-on-error: true
         run: |
-          python3 devs/scripts/translation-coverage.py > "$RUNNER_TEMP/translation-coverage.md"
+          python3 -m devtools translation-coverage > "$RUNNER_TEMP/translation-coverage.md"
           cat "$RUNNER_TEMP/translation-coverage.md" >> "$GITHUB_STEP_SUMMARY"
           cat "$RUNNER_TEMP/translation-coverage.md"
-      - run: pnpm i18n:check
-      - run: pnpm typecheck
-      - run: pnpm test
-      - run: pnpm test:worker
+      - run: pnpm test:real-data
+      - name: Build WASM
+        env:
+          BINARYEN_CORES: '1'
+        run: node scripts/build-wasm.mjs
+      - run: pnpm sync-data
+      - run: pnpm test:wasm-contract
+      - run: pnpm exec vite build
+      - name: Strict display audit
+        working-directory: .
+        run: node web/scripts/display-audit.mjs --strict examples/demo-bd-test/builds examples/reference-builds/tuned/builds examples/wasm-benchmark/builds
+      - name: Install Chromium for @smoke
+        run: pnpm exec playwright install --with-deps chromium
+      - name: Playwright @smoke
+        run: pnpm exec playwright test --grep @smoke
+      - name: Upload E2E failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: playwright-pr-failure
+          path: web/test-results
+          if-no-files-found: ignore
+          retention-days: 7
 
   scripts:
     name: automation contracts
@@ -161,21 +210,77 @@ jobs:
     if: github.event_name == 'push' && needs.changes.outputs.full == 'true'
     uses: ./.github/workflows/ci.yml
 
-  gate:
-    name: PR gate
-    needs: [changes, rust, web, scripts, full]
-    if: always()
+  candidate:
+    name: v3 data lock preview
+    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.outputs.candidate == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: |
-            devs/scripts/ci-gate.py
-            devs/scripts/ci-plan.py
-          sparse-checkout-cone-mode: false
+      - uses: ./.github/actions/setup-tools
+        with:
+          rust: 'true'
+          node: 'true'
+          wasm: 'true'
+      - name: Fetch locked build dependencies
+        run: cargo fetch --locked
+      - name: Build snapshot compiler
+        run: cargo build --locked --release -p pobr-pack
+      - name: Build WASM for candidate display audit
+        env:
+          BINARYEN_CORES: '1'
+        run: |
+          pnpm --dir web install --frozen-lockfile
+          cd web
+          node scripts/build-wasm.mjs
+      - name: Rebuild the proposed lock and require display and L2 evidence
+        run: |
+          python3 -B -m devtools patch:sync --lock pipeline/data.lock.v3.json \
+            --fetch --strict --verify-display --verify-l2 --out .cache/ci-v3-preview
+      - name: Install Chromium for candidate smoke
+        working-directory: web
+        run: pnpm exec playwright install --with-deps chromium
+      - name: Exercise the proposed lock in the browser
+        shell: bash
+        run: node web/scripts/test-candidate.mjs .cache/ci-v3-preview --smoke 2>&1 | tee .cache/ci-v3-preview/browser.log
+      - name: Require zero numeric changes after browser verification
+        run: jq -e '.verifications.l2 | .report_valid == true and .l2_zero_diff == true' .cache/ci-v3-preview/build-receipt.json
+      - name: Retain candidate review evidence
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: v3-data-review
+          path: |
+            .cache/ci-v3-preview/*.json
+            .cache/ci-v3-preview/*.md
+            .cache/ci-v3-preview/*.log
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 7
+
+  gate:
+    name: PR gate
+    needs: [changes, rust, web, scripts, full, candidate]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
       - name: Require every planned check
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
-        run: python3 devs/scripts/ci-gate.py pr
+        run: |
+          jq -e '
+            . as $n
+            | ($n | keys | sort) == ["candidate", "changes", "full", "rust", "scripts", "web"]
+            | . and $n.changes.result == "success"
+            | . and (["rust", "web", "scripts", "full", "candidate"] | all(. as $a | ($n.changes.outputs[$a] == "true" or $n.changes.outputs[$a] == "false")))
+            | . and (($n.changes.outputs.full == "true" and (["rust", "web", "scripts"] | any(. as $a | $n.changes.outputs[$a] == "true"))) | not)
+            | . and (["rust", "web", "scripts", "full", "candidate"] | all(. as $a |
+                if $n.changes.outputs[$a] == "true" then $n[$a].result == "success"
+                else ($n[$a].result == "skipped" or $n[$a].result == "success")
+                end
+              ))
+          ' <<< "$NEEDS_JSON" > /dev/null

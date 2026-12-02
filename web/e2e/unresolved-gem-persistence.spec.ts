@@ -4,13 +4,13 @@ import { buildAction, openItemsAfterImport, pageLink, playerHitDps } from './she
 import { openImport, importInto, openBuild, openExport, selectStage as chooseStage, settled, stableText } from './buildLibrary';
 import { answerConfirm } from './confirmDialog';
 import { readFileSync } from 'node:fs';
+import { dataVersion as version } from './gameData';
 import { deflateSync, inflateSync } from 'node:zlib';
 import type { SavedSession } from '../src/hooks/useBuildSession';
 import type { BuildWorkspace } from '../src/lib/buildWorkspace';
 
 type Envelope = SavedSession & { workspace: BuildWorkspace };
 const cometCode = readFileSync(new URL('../../examples/demo-bd-test/builds/sorceress-stormweaver-comet/code.txt', import.meta.url), 'utf8').trim();
-const version = readFileSync(new URL('../../data/CURRENT', import.meta.url), 'utf8').trim();
 const hitDps = (page: Page) => playerHitDps(page);
 const mainSkill = (page: Page) => page.getByRole('combobox', { name: t('en-US', 'sidebar.mainSkill'), exact: true });
 

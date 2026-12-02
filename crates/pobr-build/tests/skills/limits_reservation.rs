@@ -2,14 +2,15 @@
 //! on complete builds.
 
 use pobr_build::calc_orchestrator::calculate_with_data_session_tracked;
+use pobr_build::display_value;
 use pobr_build::{
     DataOrchestratorOptions, calculate_with_data, calculate_with_data_session, parse_build,
     parse_build_from_code,
 };
-use pobr_core::calc::{CompletedCalculationSession, MinimalInput, OutputTable};
-use pobr_core::display_value;
-use pobr_core::rules::config_interpreter::ConfigInputValue;
+use pobr_calc::calc::{MinimalInput, OutputTable};
 use pobr_data::prelude::{DamageType, ModName, ModType};
+use pobr_rules::rules::config_interpreter::ConfigInputValue;
+use pobr_rules::session::CompletedCalculationSession;
 
 use crate::test_data as data;
 
@@ -87,7 +88,10 @@ fn ancestral_boost_reference_retains_supported_strike_targets() {
     let out = calculate_with_data(
         &build,
         data(),
-        &DataOrchestratorOptions::default().on_reference_basis(),
+        &DataOrchestratorOptions {
+            ancestral_boost_snapshots: false,
+            ..Default::default()
+        },
     )
     .unwrap();
     assert_eq!(display_value(&out, "StrikeTargets"), 3.0);
@@ -124,7 +128,10 @@ fn ancestral_snapshot(
         &parse_build(&xml).unwrap(),
         data(),
         &if reference {
-            options.on_reference_basis()
+            DataOrchestratorOptions {
+                ancestral_boost_snapshots: false,
+                ..options
+            }
         } else {
             options
         },

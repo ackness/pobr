@@ -1,8 +1,8 @@
 //! Named gems, Parry, and increases shared by unique item text.
 use pobr_build::breakdown::stat_breakdown;
 use pobr_build::{BuildData, DataOrchestratorOptions, calculate_with_data_session, parse_build};
-use pobr_core::calc::{CalculationSession, CompletedCalculationSession};
 use pobr_data::prelude::DamageType;
+use pobr_rules::session::{CalculationSession, CompletedCalculationSession};
 
 use crate::test_data as data;
 

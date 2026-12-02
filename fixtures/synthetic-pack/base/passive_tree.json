@@ -1,0 +1,262 @@
+[
+  {
+    "skill": 1,
+    "id": "synthetic_node_1",
+    "name": "Moon Path 1",
+    "kind": "normal",
+    "stats": [],
+    "x": 60,
+    "y": 0,
+    "connections": [
+      2
+    ]
+  },
+  {
+    "skill": 2,
+    "id": "synthetic_node_2",
+    "name": "Moon Path 2",
+    "kind": "normal",
+    "stats": [],
+    "x": 120,
+    "y": 0,
+    "connections": [
+      1,
+      3
+    ]
+  },
+  {
+    "skill": 3,
+    "id": "synthetic_node_3",
+    "name": "Moon Path 3",
+    "kind": "normal",
+    "stats": [
+      "+30 to maximum Life"
+    ],
+    "x": 180,
+    "y": 0,
+    "connections": [
+      2,
+      4
+    ]
+  },
+  {
+    "skill": 4,
+    "id": "synthetic_node_4",
+    "name": "Moon Path 4",
+    "kind": "normal",
+    "stats": [],
+    "x": 240,
+    "y": 0,
+    "connections": [
+      3,
+      5
+    ]
+  },
+  {
+    "skill": 5,
+    "id": "synthetic_node_5",
+    "name": "Moon Path 5",
+    "kind": "normal",
+    "stats": [],
+    "x": 300,
+    "y": 0,
+    "connections": [
+      4,
+      6
+    ]
+  },
+  {
+    "skill": 6,
+    "id": "synthetic_node_6",
+    "name": "Moon Path 6",
+    "kind": "normal",
+    "stats": [],
+    "x": 360,
+    "y": 0,
+    "connections": [
+      5,
+      7
+    ]
+  },
+  {
+    "skill": 7,
+    "id": "synthetic_node_7",
+    "name": "Moon Path 7",
+    "kind": "normal",
+    "stats": [],
+    "x": 420,
+    "y": 0,
+    "connections": [
+      6,
+      8
+    ]
+  },
+  {
+    "skill": 8,
+    "id": "synthetic_node_8",
+    "name": "Moon Path 8",
+    "kind": "normal",
+    "stats": [],
+    "x": 480,
+    "y": 0,
+    "connections": [
+      7,
+      9
+    ]
+  },
+  {
+    "skill": 9,
+    "id": "synthetic_node_9",
+    "name": "Moon Path 9",
+    "kind": "normal",
+    "stats": [],
+    "x": 540,
+    "y": 0,
+    "connections": [
+      8,
+      10
+    ]
+  },
+  {
+    "skill": 10,
+    "id": "synthetic_node_10",
+    "name": "Moon Path 10",
+    "kind": "normal",
+    "stats": [],
+    "x": 600,
+    "y": 0,
+    "connections": [
+      9,
+      11
+    ]
+  },
+  {
+    "skill": 11,
+    "id": "synthetic_node_11",
+    "name": "Moon Path 11",
+    "kind": "normal",
+    "stats": [],
+    "x": 660,
+    "y": 0,
+    "connections": [
+      10,
+      12
+    ]
+  },
+  {
+    "skill": 12,
+    "id": "synthetic_node_12",
+    "name": "Moon Path 12",
+    "kind": "normal",
+    "stats": [],
+    "x": 720,
+    "y": 0,
+    "connections": [
+      11,
+      13
+    ]
+  },
+  {
+    "skill": 13,
+    "id": "synthetic_node_13",
+    "name": "Moon Path 13",
+    "kind": "normal",
+    "stats": [],
+    "x": 780,
+    "y": 0,
+    "connections": [
+      12,
+      14
+    ]
+  },
+  {
+    "skill": 14,
+    "id": "synthetic_node_14",
+    "name": "Moon Path 14",
+    "kind": "normal",
+    "stats": [],
+    "x": 840,
+    "y": 0,
+    "connections": [
+      13,
+      15
+    ]
+  },
+  {
+    "skill": 15,
+    "id": "synthetic_node_15",
+    "name": "Moon Path 15",
+    "kind": "normal",
+    "stats": [],
+    "x": 900,
+    "y": 0,
+    "connections": [
+      14,
+      16
+    ]
+  },
+  {
+    "skill": 16,
+    "id": "synthetic_node_16",
+    "name": "Moon Path 16",
+    "kind": "normal",
+    "stats": [],
+    "x": 960,
+    "y": 0,
+    "connections": [
+      15,
+      17
+    ]
+  },
+  {
+    "skill": 17,
+    "id": "synthetic_node_17",
+    "name": "Moon Path 17",
+    "kind": "normal",
+    "stats": [],
+    "x": 1020,
+    "y": 0,
+    "connections": [
+      16,
+      18
+    ]
+  },
+  {
+    "skill": 18,
+    "id": "synthetic_node_18",
+    "name": "Moon Path 18",
+    "kind": "normal",
+    "stats": [],
+    "x": 1080,
+    "y": 0,
+    "connections": [
+      17,
+      19
+    ]
+  },
+  {
+    "skill": 19,
+    "id": "synthetic_node_19",
+    "name": "Moon Path 19",
+    "kind": "normal",
+    "stats": [],
+    "x": 1140,
+    "y": 0,
+    "connections": [
+      18,
+      20
+    ]
+  },
+  {
+    "skill": 20,
+    "id": "synthetic_node_20",
+    "name": "Moon Path 20",
+    "kind": "notable",
+    "stats": [],
+    "x": 1200,
+    "y": 0,
+    "connections": [
+      19
+    ]
+  }
+]

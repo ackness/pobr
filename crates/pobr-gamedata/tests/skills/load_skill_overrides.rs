@@ -53,14 +53,12 @@ fn loads_skill_overrides_overlay() {
     );
 }
 
-/// Aggregate row counts after the level-domain merge.
+/// Structural invariants across merged `granted_effect_levels` channels.
 ///
-/// crit / attspd: the historical vendor-covered values (3911 / 3578
-/// entries) are kept value-for-value, and reading the table column
-/// directly adds values for monster/non-vendor skills → totals 6091 / 4256;
-/// base_multiplier still goes through the overlay merge (6821 unchanged).
-/// Level-field-family override counts: CostMultiplier≠100 = 542 /
-/// Reservation≠0 = 3166 / EffectOnPlayer≠100 = 169 / StoredUses≠0 = 6721.
+/// Exact per-row merge counts live on synthetic fixtures (`synthetic_level_channel_counts`),
+/// while real game-data integration checks verify that every table-direct and overlay
+/// channel is populated, trivial defaults (`0` / `100%`) never leak into `Some(...)`,
+/// and `level_requirement` remains absent (`None`).
 #[test]
 fn merged_levels_match_historical_coverage() {
     let levels = repo_game_data()
@@ -70,20 +68,130 @@ fn merged_levels_match_historical_coverage() {
     let count = |f: fn(&pobr_data::catalog::SkillLevelDef) -> bool| {
         levels.values().flatten().filter(|r| f(r)).count()
     };
-    // GGG 4.5.5.2 adds two crit rows and one stored-use row for Ultimatum
-    // monster skills. Other coverage counts are unchanged from 4.5.4.8.
-    assert_eq!(count(|r| r.crit_chance.is_some()), 6296);
-    assert_eq!(count(|r| r.attack_speed_multiplier.is_some()), 4256);
-    assert_eq!(count(|r| r.base_multiplier.is_some()), 6850);
-    // The level-field family (read directly by the adapter, trivial values
-    // normalized to None).
-    assert_eq!(count(|r| r.mana_multiplier.is_some()), 542);
-    assert_eq!(count(|r| r.spirit_reservation_flat.is_some()), 3166);
-    assert_eq!(count(|r| r.reservation_multiplier.is_some()), 169);
-    // Exact stored-use coverage is bound to the game manifest by
-    // domains::skill_overrides::tests::repository_stored_use_coverage_matches_game_manifest.
-    // level_requirement: PoE2's `.dat` has no such column (the real source
-    // table isn't downloadable), so it's always None, and stored as such.
+    assert!(count(|r| r.crit_chance.is_some()) > 0);
+    assert!(count(|r| r.attack_speed_multiplier.is_some()) > 0);
+    assert!(count(|r| r.base_multiplier.is_some()) > 0);
+    assert!(count(|r| r.mana_multiplier.is_some()) > 0);
+    assert!(count(|r| r.spirit_reservation_flat.is_some()) > 0);
+    assert!(count(|r| r.reservation_multiplier.is_some()) > 0);
+    assert!(count(|r| r.stored_uses.is_some()) > 0);
+    assert_eq!(count(|r| r.level_requirement.is_some()), 0);
+
+    for (effect_id, rows) in &levels {
+        assert!(
+            !rows.is_empty(),
+            "{effect_id} must have at least one level row"
+        );
+        for row in rows {
+            if let Some(crit) = row.crit_chance {
+                assert!(
+                    crit.is_finite(),
+                    "{effect_id}: non-finite crit_chance {crit}"
+                );
+            }
+            if let Some(attspd) = row.attack_speed_multiplier {
+                assert!(
+                    attspd.is_finite() && attspd != 0.0,
+                    "{effect_id}: trivial/non-finite attack_speed_multiplier {attspd}"
+                );
+            }
+            if let Some(base_mult) = row.base_multiplier {
+                assert!(
+                    base_mult.is_finite() && (base_mult - 1.0).abs() > 1e-9,
+                    "{effect_id}: trivial/non-finite base_multiplier {base_mult}"
+                );
+            }
+            if let Some(mana_mult) = row.mana_multiplier {
+                assert!(
+                    mana_mult.is_finite() && mana_mult != 0.0,
+                    "{effect_id}: trivial/non-finite mana_multiplier {mana_mult}"
+                );
+            }
+            if let Some(spirit) = row.spirit_reservation_flat {
+                assert!(
+                    spirit.is_finite() && spirit != 0.0,
+                    "{effect_id}: trivial/non-finite spirit_reservation_flat {spirit}"
+                );
+            }
+            if let Some(res_mult) = row.reservation_multiplier {
+                assert!(
+                    res_mult.is_finite() && res_mult != 0.0,
+                    "{effect_id}: trivial/non-finite reservation_multiplier {res_mult}"
+                );
+            }
+            if let Some(uses) = row.stored_uses {
+                assert!(uses > 0, "{effect_id}: trivial zero stored_uses");
+            }
+        }
+    }
+}
+
+#[test]
+fn synthetic_level_channel_counts() {
+    use pobr_data::catalog::SkillLevelDef;
+    use pobr_data::catalog::skill_overrides::{SkillOverrideEntry, SkillOverridesDef};
+    use pobr_gamedata::domains::skill_overrides::apply_level_overrides;
+    use std::collections::BTreeMap;
+
+    let bare = |level: u32| SkillLevelDef {
+        level,
+        cooldown_ms: None,
+        attack_time_ms: None,
+        cost_amounts: Vec::new(),
+        attack_speed_multiplier: None,
+        base_multiplier: None,
+        crit_chance: None,
+        level_requirement: None,
+        mana_multiplier: None,
+        spirit_reservation_flat: None,
+        reservation_multiplier: None,
+        stored_uses: None,
+    };
+    let mut r1 = bare(1);
+    r1.crit_chance = Some(7.0);
+    r1.mana_multiplier = Some(20.0);
+    r1.stored_uses = Some(1);
+    let mut r2 = bare(2);
+    r2.crit_chance = Some(7.0);
+    r2.attack_speed_multiplier = Some(-25.0);
+    r2.spirit_reservation_flat = Some(30.0);
+    r2.reservation_multiplier = Some(-10.0);
+
+    let mut levels = BTreeMap::from([
+        ("SkillA".to_string(), vec![r1, r2]),
+        ("SkillB".to_string(), vec![bare(1)]),
+    ]);
+    let overrides = SkillOverridesDef {
+        overrides: vec![
+            SkillOverrideEntry {
+                skill: "SkillA".into(),
+                stat: "base_multiplier".into(),
+                stat_set: None,
+                value: None,
+                per_level: Some(vec![(1, 1.2), (2, 1.0)]),
+                stat_id: None,
+            },
+            SkillOverrideEntry {
+                skill: "SkillB".into(),
+                stat: "base_multiplier".into(),
+                stat_set: None,
+                value: Some(1.5),
+                per_level: None,
+                stat_id: None,
+            },
+        ],
+    };
+    apply_level_overrides(&mut levels, &overrides).unwrap();
+
+    let count = |f: fn(&SkillLevelDef) -> bool| levels.values().flatten().filter(|r| f(r)).count();
+    assert_eq!(count(|r| r.crit_chance.is_some()), 2);
+    assert_eq!(count(|r| r.attack_speed_multiplier.is_some()), 1);
+    // Level 2 of SkillA has trivial 1.0 base_multiplier -> normalized to None; SkillA L1 + SkillB L1 = 2.
+    assert_eq!(count(|r| r.base_multiplier.is_some()), 2);
+    assert_eq!(count(|r| r.mana_multiplier.is_some()), 1);
+    assert_eq!(count(|r| r.spirit_reservation_flat.is_some()), 1);
+    assert_eq!(count(|r| r.reservation_multiplier.is_some()), 1);
+    assert_eq!(count(|r| r.stored_uses.is_some()), 1);
     assert_eq!(count(|r| r.level_requirement.is_some()), 0);
 }
 

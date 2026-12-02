@@ -1,8 +1,9 @@
 //! Build-wide attribute requirements, before global requirement modifiers.
 use std::collections::BTreeMap;
 
-use pobr_core::{CalcConfig, ModDb, mod_parser::parse_mod_engine};
+use pobr_calc::{CalcConfig, ModDb};
 use pobr_data::prelude::*;
+use pobr_rules::parse::mod_parser::parse_mod_engine;
 
 use crate::{build::Build, build_data::BuildData};
 
@@ -169,7 +170,7 @@ fn item_attribute_requirements(raw: [f64; 3], local: &ModDb) -> [f64; 3] {
 mod tests {
     use super::*;
     use crate::build::SocketGroup;
-    use pobr_core::Modifier;
+    use pobr_calc::Modifier;
     use pobr_data::catalog::SkillGemDef;
 
     #[test]

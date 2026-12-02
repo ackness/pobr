@@ -2,6 +2,7 @@ import { openImport } from './buildLibrary';
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
+import { dataFile, dataVersion as version } from './gameData';
 import { deflateSync } from 'node:zlib';
 import type { CalculateBuildRequest, CalculateBuildResponse, PassiveNode } from '../src/api/types';
 import type { SavedSession } from '../src/hooks/useBuildSession';
@@ -17,8 +18,7 @@ import { choose, newControlContext, setLanguage } from './treePage';
 import { matrixCell } from './tags';
 
 const fixture = readFileSync(new URL('../../examples/demo-bd-test/builds/monk-invoker-frost-bomb/code.txt', import.meta.url), 'utf8').trim();
-const version = readFileSync(new URL('../../data/CURRENT', import.meta.url), 'utf8').trim();
-const nodes: PassiveNode[] = JSON.parse(readFileSync(new URL(`../../data/${version}/base/passive_tree.json`, import.meta.url), 'utf8'));
+const nodes: PassiveNode[] = JSON.parse(readFileSync(dataFile('base/passive_tree.json'), 'utf8'));
 const nav = (page: Page, name: string) => pageLink(page, name);
 const saved = (page: Page): Promise<SavedSession['state']> => page.evaluate(() => JSON.parse(localStorage.getItem('pobr-v2-build-state')!).state);
 const savedBytes = (page: Page) => page.evaluate(() => localStorage.getItem('pobr-v2-build-state'));
@@ -27,7 +27,7 @@ const savedBytes = (page: Page) => page.evaluate(() => localStorage.getItem('pob
 // the committed build intact; this is not a synthetic numerical oracle.
 const target = nodes.find(node => node.skill === 511)!;
 const attribute = nodes.find(node => node.skill === 3251)!;
-const catalog = JSON.parse(readFileSync(new URL(`../../data/${version}/overlay/passive_jewels.json`, import.meta.url), 'utf8'));
+const catalog = JSON.parse(readFileSync(dataFile('overlay/passive_jewels.json'), 'utf8'));
 const witchRoot = nodes.find(node => node.id === catalog.class_starts.witch)!.skill;
 const starts = new Set<string>(Object.values(catalog.class_starts));
 const graph = buildPassiveGraph(nodes.filter(node => !node.ascendancy_id && (!starts.has(node.id) || node.skill === witchRoot)));
@@ -702,7 +702,7 @@ test('allocating next to a disconnected island reconnects it from the class star
 });
 
 test('keyboard socket inspection is read-only and Refund matches pointer jewel dependency cleanup in both weapon sets', async ({ page, browser }) => {
-  const radii = JSON.parse(readFileSync(new URL(`../../data/${version}/base/jewel_radii.json`, import.meta.url), 'utf8'));
+  const radii = JSON.parse(readFileSync(dataFile('base/jewel_radii.json'), 'utf8'));
   const bands = radii.tree_versions[Object.keys(radii.tree_versions)
     .sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).at(-1)!];
   const band = bands[catalog.ring_sizes['only affects passives in medium ring'] - 1];
@@ -752,7 +752,7 @@ test('keyboard socket inspection is read-only and Refund matches pointer jewel d
 });
 
 test('selected conquered keystone details refresh to the real original text after jewel removal without stale translations', async ({ page }) => {
-  const radii = JSON.parse(readFileSync(new URL(`../../data/${version}/base/jewel_radii.json`, import.meta.url), 'utf8'));
+  const radii = JSON.parse(readFileSync(dataFile('base/jewel_radii.json'), 'utf8'));
   const bands = radii.tree_versions[Object.keys(radii.tree_versions)
     .sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).at(-1)!];
   const radius = bands.find((band: { label: string }) => band.label === 'Very Large').outer * radii.distance_multiplier;

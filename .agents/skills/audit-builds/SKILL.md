@@ -75,7 +75,7 @@ build the CLI, and triage the batch:
 
 ```bash
 mise exec -- cargo build -p pobr-cli
-python3 devs/scripts/triage.py --jobs 4 --json .cache/<batch>/triage-before.json .cache/<batch>/builds
+python3 -m devtools diag triage --jobs 4 --json .cache/<batch>/triage-before.json .cache/<batch>/builds
 ```
 
 Inspect `engine`, `both`, and `no oracle` rows with meaningful or large deltas
@@ -129,7 +129,7 @@ For each cluster, inspect a representative build before touching code:
    with zero newly introduced regressions:
    ```bash
    mise exec -- cargo build -p pobr-cli
-   python3 devs/scripts/triage.py --jobs 4 --json .cache/<batch>/triage-after.json .cache/<batch>/builds
+   python3 -m devtools diag triage --jobs 4 --json .cache/<batch>/triage-after.json .cache/<batch>/builds
    ```
 4. Before pushing, run workspace checks:
    ```bash

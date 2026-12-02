@@ -8,7 +8,7 @@
 //!   stack, capped by `scavenged_plating_maximum_stacks_display` (10).
 
 use pobr_build::{DataOrchestratorOptions, calculate_with_data, parse_build};
-use pobr_core::calc::OutputTable;
+use pobr_calc::calc::OutputTable;
 
 struct StackingBuff {
     gem_id: &'static str,
@@ -183,7 +183,7 @@ fn ordinary_buff_copies_keep_strongest_quality_and_source() {
 #[test]
 fn ordinary_buff_copies_preserve_wind_dancer_stack_limit() {
     use pobr_build::{Build, SocketGroup};
-    use pobr_core::rules::config_interpreter::ConfigInputValue;
+    use pobr_rules::rules::config_interpreter::ConfigInputValue;
 
     let mut build = Build::new()
         .add_socket_group(SocketGroup::new().with_gem_skill("SparkPlayer", 20))
@@ -214,8 +214,8 @@ fn ordinary_buff_copies_preserve_wind_dancer_stack_limit() {
 #[test]
 fn ice_bite_on_ice_nova_grants_conditional_cold_damage_to_frost_darts_once() {
     use pobr_build::{Build, SocketGroup, calculate_with_data_session};
-    use pobr_core::rules::config_interpreter::ConfigInputValue;
     use pobr_data::source::SourceKind;
+    use pobr_rules::rules::config_interpreter::ConfigInputValue;
 
     // Ice Bite II's game stats grant 30% of Damage as Cold for 6000 ms
     // on freezing with a supported skill. The configured recent freeze
@@ -330,9 +330,10 @@ fn ice_bite_on_ice_nova_grants_conditional_cold_damage_to_frost_darts_once() {
 #[test]
 fn ice_bite_native_buff_identity_deduplicates_without_a_catalog_and_respects_buff_mode() {
     use pobr_build::{Build, SocketGroup};
-    use pobr_core::CalcConfig;
-    use pobr_core::calc::{CalculationSession, MinimalInput};
-    use pobr_core::skill_env::{StatMapCtx, support_buff_specs};
+    use pobr_calc::CalcConfig;
+    use pobr_calc::calc::MinimalInput;
+    use pobr_rules::session::CalculationSession;
+    use pobr_rules::skill_env::{StatMapCtx, support_buff_specs};
 
     let build = Build::new()
         .add_socket_group(
@@ -380,10 +381,11 @@ fn ice_bite_native_buff_identity_deduplicates_without_a_catalog_and_respects_buf
 #[test]
 fn mana_remnants_persistent_regen_does_not_scale_with_remnant_effect() {
     use pobr_build::{Build, SocketGroup, calculate_with_data_session};
-    use pobr_core::calc::{CalculationSession, MinimalInput};
-    use pobr_core::skill_env::{StatMapCtx, buff_skill_specs};
-    use pobr_core::{CalcConfig, Modifier};
+    use pobr_calc::calc::MinimalInput;
+    use pobr_calc::{CalcConfig, Modifier};
     use pobr_data::{modifier::ModType, passive_tree::NodeId, source::SourceKind};
+    use pobr_rules::session::CalculationSession;
+    use pobr_rules::skill_env::{StatMapCtx, buff_skill_specs};
 
     const SOURCE: &str =
         "buff.ManaRemnantsPlayer.mana_remnants_global_mana_regeneration_rate_granted_+%";

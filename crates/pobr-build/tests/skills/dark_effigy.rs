@@ -11,7 +11,7 @@ use pobr_build::{
     Build, CharacterIdentity, DataOrchestratorOptions, SocketGroup, calculate_with_data, diagnose,
     parse_build,
 };
-use pobr_core::calc::OutputTable;
+use pobr_calc::calc::OutputTable;
 
 const POISON: &str = "SupportPoisonPlayerTwo";
 const DECAY: &str = "SupportDecayingHexPlayer";
@@ -173,7 +173,7 @@ fn a_supported_poison_is_one_type_and_needs_an_existing_target() {
     build.config.conditions.insert("EnemyPoisoned".into(), true);
     build.config.raw_inputs.values.insert(
         "conditionEnemyPoisoned".into(),
-        pobr_core::rules::config_interpreter::ConfigInputValue::Bool(false),
+        pobr_rules::rules::config_interpreter::ConfigInputValue::Bool(false),
     );
     assert_count(&calculate(&build), 1.0);
 }

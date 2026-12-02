@@ -1,0 +1,164 @@
+{
+  "forms": [
+    {
+      "pattern": "^(%d+)%% increased",
+      "form": "INC",
+      "anchored": true
+    },
+    {
+      "pattern": "^(%d+)%% reduced",
+      "form": "RED",
+      "anchored": true
+    },
+    {
+      "pattern": "^%+?(%-?%d+) to",
+      "form": "BASE",
+      "anchored": true
+    },
+    {
+      "pattern": "^%+?(%-?%d+)%% to",
+      "form": "BASE",
+      "anchored": true
+    },
+    {
+      "pattern": "^adds (%d+) to (%d+)",
+      "form": "DMG",
+      "anchored": true
+    }
+  ],
+  "name_map": [
+    {
+      "phrase": "maximum life",
+      "names": [
+        "MaximumLife"
+      ]
+    },
+    {
+      "phrase": "maximum mana",
+      "names": [
+        "MaximumMana"
+      ]
+    },
+    {
+      "phrase": "fire damage",
+      "names": [
+        "FireDamage"
+      ]
+    },
+    {
+      "phrase": "attack damage",
+      "names": [
+        "AttackDamage"
+      ]
+    },
+    {
+      "phrase": "damage taken",
+      "names": [
+        "DamageTaken"
+      ]
+    },
+    {
+      "phrase": "damage",
+      "names": [
+        "Damage"
+      ]
+    },
+    {
+      "phrase": "strength",
+      "names": [
+        "Strength"
+      ]
+    },
+    {
+      "phrase": "attack and cast speed",
+      "names": [
+        "Speed"
+      ]
+    },
+    {
+      "phrase": "chaos resistance",
+      "names": [
+        "ChaosResistance"
+      ]
+    },
+    {
+      "phrase": "lightning resistance",
+      "names": [
+        "LightningResistance"
+      ]
+    },
+    {
+      "phrase": "ring slot",
+      "names": [
+        "RingSlot"
+      ]
+    },
+    {
+      "phrase": "spirit",
+      "names": [
+        "Spirit"
+      ]
+    }
+  ],
+  "flag_phrases": [],
+  "pre_flags": [
+    {
+      "pattern": "^enemies you curse take ",
+      "anchored": true,
+      "apply_to_enemy": true,
+      "mod_suffix": "Taken",
+      "tags": [
+        {
+          "type": "Condition",
+          "var": "EnemyCursed"
+        }
+      ]
+    }
+  ],
+  "tag_phrases": [
+    {
+      "pattern": "while on full life",
+      "tags": [
+        {
+          "type": "Condition",
+          "var": "FullLife"
+        }
+      ]
+    },
+    {
+      "pattern": "per (%d+) strength",
+      "tags": [
+        {
+          "type": "PerStat",
+          "stat": "Strength",
+          "div": "$1"
+        }
+      ]
+    }
+  ],
+  "damage_types": [
+    {
+      "phrase": "fire",
+      "value": "Fire"
+    },
+    {
+      "phrase": "cold",
+      "value": "Cold"
+    },
+    {
+      "phrase": "lightning",
+      "value": "Lightning"
+    },
+    {
+      "phrase": "physical",
+      "value": "Physical"
+    },
+    {
+      "phrase": "chaos",
+      "value": "Chaos"
+    }
+  ],
+  "unsupported": [
+    "mirrored"
+  ]
+}

@@ -1,5 +1,5 @@
 use pobr_build::{DataOrchestratorOptions, calculate_with_data, parse_build};
-use pobr_core::calc::OutputTable;
+use pobr_calc::calc::OutputTable;
 
 use crate::test_data as data;
 

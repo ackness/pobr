@@ -30,8 +30,7 @@ Base64 payload (`^[A-Za-z0-9+/_-]+={0,2}$`) and that the inflated XML root is
 
 ## 2. Automated PoE2 Ladder / Index Acquisition (`poe.ninja` / `poe2.ninja`)
 
-PoBR ships a PoE2-only automated collector ([devs/scripts/fetch-reference-builds.py](../../../../devs/scripts/fetch-reference-builds.py)
-wrapping `web/scripts/fetch-ninja-benchmarks.py`):
+The PoE2-only [devtools collector](../../../../devtools/README.md) provides the `ninja ascendancy` mode through mise.
 
 ```bash
 mise run builds:fetch .cache/<batch> --pick first   # or --pick last

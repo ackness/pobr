@@ -67,3 +67,6 @@ pub mod parser_rules;
 
 //  61 trigger configs (overlay layer, consumer = the orchestrator's trigger section)
 pub mod trigger_configs;
+
+// Named read-only catalog queries for the Web/WASM boundary
+pub mod web_catalogs;

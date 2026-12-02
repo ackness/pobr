@@ -235,11 +235,12 @@ clearing Cargo caches.
 | `mise run web build-wasm` / `mise run web sync-data` | Prepare WASM / copy versioned data into public. |
 | `mise run web package-wasm` / `mise run web smoke-wasm-package` | Package / verify the standalone archive in `.cache/wasm-release/`. |
 
-Seven shared request DTOs are generated from Rust into `src/api/generated/request.ts`
-using the pinned host-only `ts-rs` dev dependency. After changing them, run
-`mise exec -- cargo test -p pobr-wasm --lib export_typescript_contract -- --ignored` and commit the
-output. Ordinary Rust library tests and PR CI check drift. Other types remain in
-`src/api/types.ts`, with assertions in `apps/pobr-wasm/tests/contract_golden.rs`.
+Cross-boundary WASM JSON DTOs are generated from Rust into `src/api/generated/*.ts`
+using the pinned host-only `ts-rs` dev dependency and re-exported through `src/api/types.ts`
+(which keeps only `EXPECTED_SCHEMA_VERSION`, Web-only types, and static data asset types).
+After changing DTOs, run `mise run schema:generate` and commit the output.
+`mise run schema:check`, ordinary Rust library tests, and PR/full CI check drift;
+response serialization is additionally guarded by `apps/pobr-wasm/tests/contract_golden.rs`.
 Regenerate mock fixtures after contract changes with
 `mise exec -- cargo test -p pobr-wasm --features diagnostics --test gen_fixtures -- --ignored`.
 Publish the resulting ignored samples through the independent RePoE fixture

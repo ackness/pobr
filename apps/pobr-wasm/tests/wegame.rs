@@ -461,7 +461,7 @@ fn structured_import_keeps_affix_sources_and_pairs_duplicate_descriptions() {
             "{mutated}+16 to maximum Mana",
         ]
     );
-    let parsed = pobr_core::item_text::parse_pob_xml_item(text).unwrap();
+    let parsed = pobr_rules::ingest::item_text::parse_pob_xml_item(text).unwrap();
     let applied: Vec<_> = parsed
         .modifier_texts
         .iter()
@@ -527,7 +527,7 @@ fn structured_import_uses_flags_to_disambiguate_same_text_affixes() {
             "{fractured}+10 to Strength",
         ]
     );
-    let parsed = pobr_core::item_text::parse_pob_xml_item(text).unwrap();
+    let parsed = pobr_rules::ingest::item_text::parse_pob_xml_item(text).unwrap();
     assert_eq!(
         parsed.modifier_texts,
         [
@@ -583,7 +583,7 @@ fn magic_flasks_and_charms_use_one_canonical_name_and_preserve_real_effects() {
         );
         assert!(!text.contains("Imported Item"));
         assert!(text.contains("Note: 合成前缀"));
-        let parsed = pobr_core::item_text::parse_pob_xml_item(text).unwrap();
+        let parsed = pobr_rules::ingest::item_text::parse_pob_xml_item(text).unwrap();
         assert_eq!(parsed.base.to_string(), base);
         assert_eq!(
             parsed.modifier_texts,
@@ -672,7 +672,7 @@ fn utility_tooltip_properties_and_requirements_are_retained_as_metadata() {
         assert!(text.contains(expected), "missing {expected}: {text}");
     }
     assert_eq!(text.matches("Quality:").count(), 1);
-    let parsed = pobr_core::item_text::parse_pob_xml_item(text).unwrap();
+    let parsed = pobr_rules::ingest::item_text::parse_pob_xml_item(text).unwrap();
     assert_eq!(parsed.base.to_string(), "Ultimate Mana Flask");
     assert_eq!(parsed.quality, 20);
     assert_eq!(parsed.modifier_texts, ["50% increased Amount Recovered"]);
@@ -701,7 +701,7 @@ fn magic_weapons_keep_exact_base_lookup_without_losing_named_rare_headers() {
         serde_json::from_str(&pobr_wasm::import_trade_items_json(&input.to_string()).unwrap())
             .unwrap();
     let magic = imported[0]["text"].as_str().unwrap();
-    let parsed = pobr_core::item_text::parse_pob_xml_item(magic).unwrap();
+    let parsed = pobr_rules::ingest::item_text::parse_pob_xml_item(magic).unwrap();
     assert_eq!(parsed.base.to_string(), "Crude Bow");
     assert_eq!(parsed.modifier_texts, ["Adds 5 to 10 Physical Damage"]);
     assert!(
@@ -736,7 +736,7 @@ fn importer_emits_only_occupied_runes_and_keeps_their_modifiers_once() {
     assert_eq!(text.matches("Rune:").count(), 1);
     assert!(text.contains("Rune: Perfect Body Rune"));
     assert!(!text.contains("Rune: None"));
-    let parsed = pobr_core::item_text::parse_pob_xml_item(text).unwrap();
+    let parsed = pobr_rules::ingest::item_text::parse_pob_xml_item(text).unwrap();
     assert_eq!(parsed.socketed.len(), 1);
     assert_eq!(
         parsed

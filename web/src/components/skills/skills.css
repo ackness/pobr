@@ -1,3 +1,5 @@
+@layer theme, base, panels, components, utilities, app;
+@layer panels {
 .skills-hint {
   color: var(--text-secondary);
   font-size: var(--text-sm);
@@ -551,3 +553,4 @@
 .skill-spirit-summary p { max-width: 60ch; font-size: var(--text-sm); color: var(--text-muted); }
 .skill-group[data-spirit-reserving] { border-color: var(--accent-gold); }
 .skill-spirit-cost { font-size: var(--text-sm); color: var(--accent-gold-bright); }
+}

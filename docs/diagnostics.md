@@ -56,9 +56,9 @@ AdditionalRingSlot、GemlingQuality 由构筑预处理读天赋原文，分别�
 ### 条件未设置不一定是缺陷
 
 计算会在条件成立时才写入某些值，其他 BD 没有这些条件是正常现象。
-`calc/session.rs::CONDITIONS_SET_BY_A_PASS` 登记计算阶段条件，如主副手、怒气、战斗、暴击分支、
+`crates/pobr-calc/src/calc/pass_vars.rs` 中的强类型枚举 `PassCondition` / `PassMultiplier` 登记计算阶段条件与倍率，如主副手、怒气、战斗、暴击分支、
 敌人冰缓／感电、诅咒／标记、Elusive、Surrounded、武器组、内建 buff、AffectedBy*、Using*Flask／Using*Charm。
-`diagnosis.rs::SET_BY_THE_ORCHESTRATION` 登记由构筑决定的条件，如武器类型、盾、主技能、首领、
+`diagnosis.rs::OrchestrationCondition` 登记由构筑决定的条件，如武器类型、盾、主技能、首领、
 同伴、普通胸甲、辅助颜色。新增条件须登记，避免其他构筑误报。
 
 其余条件有配置入口时显示 `config: off`，由用户决定。没有任何来源时才是缺输入线索。
@@ -72,8 +72,8 @@ AdditionalRingSlot、GemlingQuality 由构筑预处理读天赋原文，分别�
    它按共同原因汇总，先修影响多个构筑的原因，整批后再跑。
 2. 只有 triage 解释不了的行，才用 `mise run diagnose <构筑>`。
    第 1 节导入损耗，第 2 节参考差异，第 3–9 节丢输入；第 6 节含未设置条件，配置可设置者另列 config: off。
-3. 看公式用 `mise exec -- cargo run -p pobr-cli -- calculate-build --file <code.txt> --breakdown <Stat,...>`，
-   加 --reference-basis 用参考口径，--json 输出 JSON，--usage 查看逐行去向。
+3. 看游戏口径公式用 `mise exec -- cargo run -p pobr-cli -- calculate-build --file <code.txt> --breakdown <Stat,...>`；
+   需要 PoB2 参考口径或参考差异时用 `mise exec -- cargo run -p pobr-parity -- calculate-build --file <code.txt> --breakdown <Stat,...> --reference-basis [--json] [--usage]`。
    查游戏记录用 `mise run lookup <id 或名字>`。
 4. 再用 `mise run compare <构筑> [Stat ...]` 对照 PoB2 的总值、比值、BASE／INC／MORE 和逐来源词条。
    省略 stat 时取参考值中不一致的行；ActionRate 优先对 HitSpeed，否则 Speed。
@@ -159,7 +159,7 @@ known 只适用于所选 stat set 的显示／无伤害规则、已写明的模�
 显式 --json／--text 优先。保留完整轮次再做定向。oracle 缓存键含 XML、vendor commit 和 wrapper。
 该扫描不读 holdout。
 
-`mise exec -- python3 devs/scripts/output-coverage.py` 用已构建的 target/debug/pobr，按 display_catalog.pob_key
+`mise exec -- python3 -m devtools output-coverage` 用已构建的 target/debug/pobr-parity，按 `pobr-parity pob-keys --json`
 对照 benchmark、tuned、demo 的 oracle 完整输出，拒绝 holdout。
 逐字段报告有限值样本数、非零样本、5%／10% 吻合数和最差构筑。
 --oracle-cache 只读 compare 共用缓存，--refresh-missing 补缺。
@@ -207,7 +207,7 @@ translateLinesDetailed，旧包没有时用 translateLines）
 ### 完整解析与规则分类
 
 编译时递归校验特殊规则的 flag、tag 字段／对象、捕获、handler、运算。
-precompile-mods --check 校验运行时合并后的全规则，输出哈希、顺序和来源；
+`pobr-parity mod-audit --check` 校验运行时合并后的全规则，输出哈希、顺序和来源；
 pipeline/diagnostics/modifier-audit.sh 在审计前先执行它。StatId 是开放名，解析通过不证明计算支持。
 见[规则验证说明](contributing-mods.md#7-validate-test-and-open-a-pr)。
 
@@ -262,7 +262,7 @@ not_in_game 从 `(read + handler) / options` 的相关分母排除。
 config_relevance.py 核对所需技能的游戏效果 id／名称及宝石物品名；其他控件只有在基础游戏或
 继承的 overlay 物品／stat 描述都无机制词证据时才排除。overlay 来自导出工具，不是独立游戏来源。
 歧义和旧 stat 留在分母，这不证明可玩性。选项目录与 `GameData::config_options` 一致：导入目录叠加全部自有 `*_config_options.json`。
-运行该脚本可再生成版本化 Web 筛选 `web/src/lib/configGameRelevance.json`；`mise run check:workflows` 检查它与准备好的快照一致，
+运行该脚本可再生成 Web 筛选 `web/src/lib/configGameRelevance.json`（应用在构建时绑定 `data/CURRENT`）；`mise run check:workflows` 检查它与准备好的快照一致，
 CI 在数据锁、脚本或该清单变化时运行这项检查（PR 的 automation contracts）。
 ShockVal 等动态名字线索不算观察到的读取。
 
@@ -274,24 +274,23 @@ detonateDeadCorpseLife 可给现有物理／混沌尸体伤害份额
 
 ### 两种计算口径
 
-ninja_parity、reference_report、golden_canary 使用 DataOrchestratorOptions::reference_conditions()：
-against_reference_enemy() 选 EFFECTIVE、Pinnacle、全部引擎模型，
-on_reference_basis() 再关闭导出工具没有的模型。
+ninja_parity、reference_report、golden_canary 位于 `tools/pobr-parity/tests/parity/`，使用 `pobr_parity::reference_conditions()`：
+`DataOrchestratorOptions::against_reference_enemy()` 选 EFFECTIVE、Pinnacle、全部引擎模型，
+`pobr_parity::on_reference_basis()` 再关闭导出工具没有的模型，并与离线裁剪后的 `ParityData::reference_data()` 配合运行。
 参考口径让 meta 内法术按自身速率，箭雨每到允许间隔就命中，球／风暴始终覆盖目标（periodic_uptime = false）。
-新增独立模型把开关加入 on_reference_basis，单条词条用下面的 exporter 标记；模型仍需游戏数值测试。
+新增独立模型把开关加入 `tools/pobr-parity/src/basis.rs::on_reference_basis`，单条词条用下面的 exporter 标记；模型仍需游戏数值测试。
 
 `diagnose` 第 2 节用参考口径，丢输入部分用全部模型开启的 against_reference_enemy，避免误报只被新模型读取的词条。
-CLI output 用游戏口径，energy_trigger 列容量、事件来源和频率；reference 可另算并标
+生产 CLI `pobr` 只含游戏口径，energy_trigger 列容量、事件来源和频率；`pobr-parity calculate-build` 的 reference 可另算并标
 at_own_rate_of_use、rain_hits_whenever_allowed、periodic_hits_assume_sustained。
 箭雨 output.rain 保留落箭／命中间隔及每几箭命中一次。
 
 ### exporter 规则
 
 自有规则填 game_source 并声明 exporter: absent（导出工具未实现）或 differs（口径不同），
-缺省与 vnd_* 为 same。gamedata 校验 special_mods，stat-id 规则登记在 skill_stats.rs::exporter_rule，
-stat id 本身是来源。规则元数据随 modifier 共享，换 origin 或嵌套 payload 也保留。
-on_reference_basis 设置 exporter_absent_rules = false，在入库和 buff 展开前去掉 absent，保留 differs。
-游戏口径、Web、CLI output／usage 保留全部；reference.exporter_absent_rules_omitted 标明排除。
+缺省与 vnd_* 为 same。生产加载器 `pobr-gamedata` 与引擎核心不消费这些字段（直接忽略磁盘 `special_mods.json` 中的 `"exporter"`）；
+校验、stat-id 清单（`ABSENT_SKILL_STATS` / `ABSENT_COMBO_STATS`）与离线 `BuildData` 裁剪全部集中在 `tools/pobr-parity/src/exporter_rules.rs`。
+游戏口径、Web、生产 CLI `pobr` 保留全部规则；`pobr-parity` 参考口径用裁剪后的 `reference_data()` 排除 `absent`、保留 `differs`，并在 `reference.exporter_absent_rules_omitted` 标明排除。
 单条 absent 不逐构筑登记 known 或降基线，其他有意差异才写差异文档和清单。
 
 accuracy／triage 的 beyond PoB2 固定其余参考模型，每次恢复一条 absent 规则，统计出现构筑、

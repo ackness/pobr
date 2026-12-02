@@ -80,7 +80,7 @@ PoBR 采用[游戏关键词](https://poe2db.tw/us/Keywords)的一秒基础时间
 
 持续恢复按主技能平均命中频率估计覆盖，最快实例先回复，较慢实例只补其过期后的空档；不模拟随机暴击的时间序列。命中获得与瞬间偷取逐次相加。
 
-旧字段 `LifeLeechRate` 展示平均命中的单实例偷取速率。`LifeLeechGainRate` 则是持续恢复估计，计入恢复速率、命中频率、实例覆盖、瞬间偷取和命中获得；`LifeLeechGainPerHit` 是每次命中的平均恢复量，包含持续偷取总量、瞬间偷取和命中获得。魔力与 ES 的对应字段使用同样的区分。实现见 `calc/recovery.rs::fill_leech_gain`，频率与每击数值的回归见 [recovery_outputs.rs](../../crates/pobr-core/tests/engine/recovery_outputs.rs)。
+旧字段 `LifeLeechRate` 展示平均命中的单实例偷取速率。`LifeLeechGainRate` 则是持续恢复估计，计入恢复速率、命中频率、实例覆盖、瞬间偷取和命中获得；`LifeLeechGainPerHit` 是每次命中的平均恢复量，包含持续偷取总量、瞬间偷取和命中获得。魔力与 ES 的对应字段使用同样的区分。实现见 `calc/recovery.rs::fill_leech_gain`，频率与每击数值的回归见 [recovery_outputs.rs](../../crates/pobr-build/tests/display/recovery_outputs.rs)。
 
 Mystic Harvest（`life_leech_also_recovers_based_on_elemental_damage_types`）让已有生命偷取比例也可由元素伤害提供，但不赠送比例，也不解除攻击／法术限制。Essentia（`convert_all_life_leech_to_energy_shield_leech`）保留伤害类型资格，将基础生命偷取转给 ES；按[Stat Conversion](https://poe2db.tw/us/Stat_Conversion)使用目标 ES 的总量、速度、恢复、瞬间比例与禁止条件，生命命中获得仍回复生命。
 
@@ -100,7 +100,7 @@ Oisin 的 `mana_leech_from_elemental_instead` 使用元素魔力偷取并排除�
 
 该定义参考 [Iron Ward](https://poe2db.tw/us/Iron_Ward) 对护甲或其他减伤的描述，是实现假设，**没有游戏内实测**。[2024 年 bug report](https://www.pathofexile.com/forum/view-thread/3661840)和[2025 年讨论](https://www.pathofexile.com/forum/view-thread/3882155)只是待验证线索，不是开发者裁定。EHP 循环累计防止量，`survivability::life_recoup_terms` 与普通／类型限定吸纳相加，共用生命时长和恢复速率。规则为 `absent`。
 
-Forsaken Bangle 的混沌防止量沿用这一边界，但用混沌抗性与减伤，分别回复生命和魔力；具体假设见[药剂与咒符](items.md#药剂与咒符)。实现与回归见 [survivability.rs](../../crates/pobr-core/src/calc/survivability.rs)、[recovery.rs](../../crates/pobr-core/tests/defence/recovery.rs)。
+Forsaken Bangle 的混沌防止量沿用这一边界，但用混沌抗性与减伤，分别回复生命和魔力；具体假设见[药剂与咒符](items.md#药剂与咒符)。实现与回归见 [survivability.rs](../../crates/pobr-calc/src/calc/survivability.rs)、[recovery.rs](../../crates/pobr-build/tests/display/recovery.rs)。
 
 ### 能量护盾充能
 

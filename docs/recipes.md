@@ -19,9 +19,9 @@ PR 轻量检查与 master 完整 CI 的职责见[开发工作流](development-wo
 |----------|------|
 | 一行文本的游戏 stat id、完整原文、来源、逐行使用记录和附近规则 | `mise run gap "<line or template>"`；新 worktree 先设置下文的 `POBR_BIN` 和 `POBR_CACHE_DIR`，避免编译 CLI 或重算记录 |
 | 游戏数据里的技能、stat、基底、节点或传奇 | `mise run lookup <id or name>` |
-| 哪些代码读取 modifier 名称 `X` | `rg -n '"X"' crates/pobr-core/src crates/pobr-build/src`；常见读取形式是 `named("X")`、`sum(.., "X")`、`flag(.., "X")` |
+| 哪些代码读取 modifier 名称 `X` | `rg -n '"X"' crates/pobr-calc/src crates/pobr-rules/src crates/pobr-build/src`；常见读取形式是 `named("X")`、`sum(.., "X")`、`flag(.., "X")` |
 | 类似文本是否已有规则 | `rg -n -i '<a distinctive word>' data/overlay-common/special_mods.json` |
-| 技能 stat 是否已有含义映射 | `rg -n '<stat_id>' crates/pobr-core/src/rules/skill_stats.rs` |
+| 技能 stat 是否已有含义映射 | `rg -n '<stat_id>' crates/pobr-rules/src/rules/skill_stats.rs` |
 | 有哪些测试套件 | `mise run targets` |
 
 <a id="add-one-game-line-item-passive-jewel-flaskcharm-text"></a>
@@ -34,8 +34,8 @@ PR 轻量检查与 master 完整 CI 的职责见[开发工作流](development-wo
    | 情况 | 修改位置 |
    |------|----------|
    | 已有 modifier 名称，只需提供数值或条件 | `data/overlay-common/special_mods.json` 中的条目 |
-   | 技能或辅助宝石 stat | `crates/pobr-core/src/rules/skill_stats.rs` 的 stat id → modifier 映射，并用其中的 `exporter_rule` 记录来源 |
-   | JSON 无法表达的逻辑 | `crates/pobr-core/src/rules/handlers/` 中的 handler，并在条目中填写 `handler_id` |
+   | 技能或辅助宝石 stat | `crates/pobr-rules/src/rules/skill_stats.rs` 的 stat id → modifier 映射，并用其中的 `exporter_rule` 记录来源 |
+   | JSON 无法表达的逻辑 | `crates/pobr-rules/src/rules/handlers/` 中的 handler，并在条目中填写 `handler_id` |
    | 能识别，且不影响任何计算输出 | `"mods": []`、`"batch": "S0"` |
    | 能识别，但机制尚未实现 | `"mods": []`、`"batch": "unmodelled"`，用 `source_note` 说明缺少什么计算 |
 
@@ -44,41 +44,39 @@ PR 轻量检查与 master 完整 CI 的职责见[开发工作流](development-wo
    `exporter`（PoB2 未实现用 `"absent"`，行为不同用 `"differs"`，相同可省略）和
    `examples`（游戏原文）。`source_note` 记录可追溯的来源或缺失机制。
    下一步会逐条匹配 `examples`，因此它们就是解析回归样本。
-4. 协调者在整批规则汇总后运行一次 `mise run regen`：校验规则与示例，重生成
-   已准备数据（忽略目录）中的 `generated/parsed_mods.json` 和 `parse-coverage.json`，再测试
-   precompile-mods。生成文件不提交；解析覆盖率上升时同步抬高
-   `devs/ci/parse-coverage-baseline.json`。
+4. 协调者在整批规则汇总后运行 `mise exec -- cargo run -p pobr-parity -- mod-audit --data "data/$(cat data/CURRENT)" --check`
+   与 `mise exec -- cargo test -p pobr-parity --test real_data` 校验合并规则与 `examples`。
 5. 只有 modifier 名称没有读取方，或读取方需要新行为时，才添加读取代码，并在
-   `crates/pobr-core/tests/<suite>/` 最近的现有文件中补引擎测试。需要提前运行时用
-   `mise exec -- cargo test -q -p pobr-core --test <suite> <test name>`。
+   `crates/pobr-calc/tests/<suite>/` 或 `crates/pobr-rules/tests/<suite>/` 最近的现有文件中补引擎测试。需要提前运行时用
+   `mise exec -- cargo test -q -p pobr-calc --test <suite> <test name>`（或 `-p pobr-rules`）。
 6. 词条引入新的约定、假设或尚未实测的游戏行为时，在对应的
    [docs/mechanics/](mechanics/README.md) 文件写一段说明。与 PoB2 有意不同且已定位到
    构筑数值的情况，写入 [pob2-differences.md](pob2-differences.md) 和
    `devs/scripts/known-differences.json`。
 
-worker 可先提交实现和未运行用例，交接给协调者生成与验收；不手改生成产物。
+worker 可先提交实现和未运行用例，交接给协调者校验与验收；不手改生成产物。
 parity/reference 基线由远端完整 CI 验证，调查性逐行记录和 accuracy 按批次选择。
 
 <a id="add-one-calcs-display-field"></a>
 
 ## 添加一个 Calcs 展示字段
 
-1. 数值必须已经存在于 `OutputTable`（`crates/pobr-core/src/calc/output.rs`），
+1. 数值必须已经存在于 `OutputTable`（`crates/pobr-calc/src/calc/output.rs`），
    或能从计算阶段保留的中间项得到。不要重复计算已有数值。
 2. 依次修改：
-   - `crates/pobr-core/src/display_catalog.rs`：添加
+   - `crates/pobr-build/src/display/catalog.rs`：添加
      `computed("<Id>", Cat::…, Vt::…, "<PoB key>")` 和 `"<Id>" => output.<field>` 分支。
-   - 明细：在 `crates/pobr-core/src/calc/session/detail_views.rs` 添加派生公式，并把 id
+   - 明细：在 `crates/pobr-build/src/display/detail_views.rs` 添加派生公式，并把 id
      加入 `DERIVED_STATS`；公式输入必须能重建结果。也可使用与原计算相同的 ModDb 查询
      提供来源分组。`pobr_build::breakdown::detail::detail_kind` 必须与之对应。
    - 标签：`web/src/locales/<lang>.json` 的 `detail` 命名空间。
    - 不固定 catalog 的条目数。现有检查会验证活动数据版本上的 id 唯一性、标签、数值和明细连接。
 3. 添加能验证数值正确、派生输入能重建它的引擎用例。需要提前检查 catalog 时可运行
-   `mise exec -- cargo test -q -p pobr-core --test golden display_catalog`。
+   `mise exec -- cargo test -q -p pobr-build --test display display_catalog`。
 4. 如有未解决的数值疑问，用少量构筑交叉核对 PoB2，并复用已有 CLI：
    `target/debug/pobr calculate-build --file <code.txt> --json` 对照
    `.cache/pob2-oracle/<code hash>-<inputs hash>.json` 的 `calcsOutput.<PoB key>`。
-   完整 `output-coverage.py` 留给批次验证。
+   完整 `python3 -m devtools output-coverage` 留给批次验证。
 
 <a id="implement-a-missing-mechanic"></a>
 
@@ -113,7 +111,7 @@ mise run gate --only core,parity # 修复后只重跑失败项
 
 新 worktree 的 `target/` 和 `.cache/` 为空。第一次测试会重新编译依赖；分析工具
 （`gap`、`gaps`、`triage`、`compare`、`config:coverage`、`skills:sweep`、
-`output-coverage.py`）默认会准备自己的 CLI，并重算逐行使用记录和 PoB2 结果。
+`devtools output-coverage`）默认会准备自己的 CLI，并重算逐行使用记录和 PoB2 结果。
 如果确需这些工具或本地编译，再按需复用已有缓存；仅审阅或文档工作不必预热：
 
 ```bash

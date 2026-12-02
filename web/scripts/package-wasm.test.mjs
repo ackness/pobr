@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -69,12 +69,17 @@ test('archive preserves complete data, bindings and skill; hashes and size arith
   for (const [file, content] of Object.entries(data.files)) {
     assert.equal(content, readFileSync(join(root, 'web/public/data/1.2.3', file), 'utf8'));
   }
-  for (const file of ['pobr_wasm.d.ts', 'pobr_wasm_bg.wasm.d.ts', 'api-types.ts', 'generated/request.ts', 'generated/dataInfo.ts',
+  for (const file of ['pobr_wasm.d.ts', 'pobr_wasm_bg.wasm.d.ts', 'api-types.ts',
     'skills/use-pobr-wasm/SKILL.md',
     'skills/use-pobr-wasm/references/api.md', 'skills/use-pobr-wasm/scripts/demo.mjs', 'example.mjs', 'LICENSE']) {
     assert.ok(readFileSync(join(packageRoot, file)).length);
   }
-  assert.throws(() => readFileSync(join(packageRoot, 'generated/display_catalog.json')), { code: 'ENOENT' });
+  const generated = join(repo, 'web/src/api/generated');
+  const expectedTypes = readdirSync(generated).filter(name => name.endsWith('.ts')).sort();
+  assert.deepEqual(readdirSync(join(packageRoot, 'generated')).sort(), expectedTypes);
+  for (const file of expectedTypes) {
+    assert.deepEqual(readFileSync(join(packageRoot, 'generated', file)), readFileSync(join(generated, file)));
+  }
   assert.throws(() => readFileSync(join(packageRoot, 'unrelated.txt')), { code: 'ENOENT' });
   execFileSync(process.execPath, [join(repo, 'web/node_modules/typescript/bin/tsc'),
     '--noEmit', '--strict', '--module', 'NodeNext', '--target', 'ES2022', 'api-types.ts'],

@@ -1,0 +1,32 @@
+[package]
+name = "pobr-parity"
+version.workspace = true
+edition.workspace = true
+publish = false
+description = "Offline PoB2 parity comparison, exporter-rule pruning, diagnostics, and L2 snapshot runner"
+
+[lib]
+name = "pobr_parity"
+path = "src/lib.rs"
+
+[[bin]]
+name = "pobr-parity"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4.6", features = ["derive"] }
+pobr-build.workspace = true
+pobr-calc = { workspace = true, features = ["serde"] }
+pobr-rules.workspace = true
+pobr-data.workspace = true
+pobr-gamedata.workspace = true
+serde.workspace = true
+serde_ignored = "0.1"
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+pobr-rules = { workspace = true, features = ["test-rules"] }
+
+[lints]
+workspace = true

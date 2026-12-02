@@ -32,22 +32,11 @@ fn test_data() -> &'static pobr_build::BuildData {
     &DATA
 }
 
-// A) Recorded PoB2 reference (active data version)
+// A) Recorded PoB2 reference fixtures (no offline rule pruning required)
 #[path = "parity/coc_trigger_golden.rs"]
 mod coc_trigger_golden;
 #[path = "parity/crossbow_reload_golden.rs"]
 mod crossbow_reload_golden;
-#[path = "parity/defence_panels_golden.rs"]
-mod defence_panels_golden;
-#[path = "parity/golden_canary.rs"]
-// extra cross damage/defence canary calibration anchor (not a gate replacement)
-mod golden_canary;
-#[path = "parity/ninja_parity.rs"]
-mod ninja_parity;
-#[path = "parity/pob2_parity.rs"]
-mod pob2_parity;
-#[path = "parity/reference_version.rs"]
-mod reference_version;
 #[path = "parity/skill_dot_golden.rs"]
 mod skill_dot_golden;
 #[path = "parity/stored_hand_output.rs"]
@@ -55,7 +44,7 @@ mod stored_hand_output;
 
 // B) Version-independent logic / smoke / self-snapshot regression (active version / all versions)
 #[path = "parity/diagnose_build.rs"]
-// one build: import losses, reference differences, and every input the calculation dropped
+// diagnosis observer invariant across committed builds
 mod diagnose_build;
 #[path = "parity/e2e_real_build.rs"]
 // real build end-to-end: only asserts ranges/determinism/import correctness
@@ -68,9 +57,6 @@ mod golden_regression;
 mod multi_version;
 #[path = "parity/output_snapshot.rs"]
 mod output_snapshot;
-#[path = "parity/reference_report.rs"]
-// import keeps every used item; dashboard against the stats a build code carries
-mod reference_report;
 #[path = "parity/special_oracle_differential.rs"]
 // active special_mods vs live oracle (skip-guarded)
 mod special_oracle_differential;

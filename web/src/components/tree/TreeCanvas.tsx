@@ -1,0 +1,963 @@
+import { TreeNodeChanges } from './TreeNodeChanges';
+import { useTreeHover } from './useTreeHover';
+import { hasDisconnectedTreeNodes, isDisconnectedTree, isImportProblem, needsTreeConversion } from './treeImportStatus';
+import { TreeRefundNotice, type RefundReceipt } from './TreeRefundNotice';
+import { TreeHeatmap, useTreeHeatmap } from './TreeHeatmap';
+import { trackBarBottom } from './barClearance';
+import { SidebarResizeHandle } from './SidebarResizeHandle';
+import { readSideWidth, writeSideWidth } from './sidebarWidth';
+import { TreePointSummary } from './TreePointSummary';
+import { defaultReportStat, passivePointSummary, treeHoverLines } from './treePresentation';
+import { ValueText } from '../shared/ValueText';
+import { classDisplayName } from '../../lib/nativeDisplayNames';
+import { useAppDialogs } from '../shared/AppDialogs';
+import { useSessionAction } from '../shared/useSessionAction';
+import { AppButton, AppInput, AppSelectControl } from '../shared/controls';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { getBackend } from '../../api/backend';
+import type { AttributeChoice, CalculateBuildResponse, PassiveAllocationGrant, PassiveNode, TreeAllocationMode } from '../../api/types';
+import { useTreeEditPreview } from '../../hooks/useTreeEditPreview';
+import { treeAllocationRequest } from '../../lib/weaponSets';
+import type { BuildSession } from '../../hooks/useBuildSession';
+import { cleanLine, useItemDisplayNames } from '../../hooks/useLocalizedLines';
+import { bindT, messages, type Lang } from '../../lib/i18n';
+import {
+  allocationAccess,
+  type buildPassiveGraph,
+} from '../../lib/passiveGraph';
+import { isAttributeNode as isAttrNode, treeExtent, type ViewBox } from '../../lib/treeGeometry';
+import { diffStats, type DiffEntry } from '../../lib/compare';
+import { TreeHoverBenefits } from './TreeHoverBenefits';
+import { treeStatDelta, treeStatLabel, powerGain } from './treePresentation';
+import { AppSelect } from '../shared/AppSelect';
+import { TreeOptimizer, type TreeOptimizerState } from './TreeOptimizer';
+import type { PassivePlan } from '../../lib/passivePlanner';
+import { NodePowerTable } from './NodePowerTable';
+import { useTreeLocation } from './useTreeLocation';
+import { placedRouteNodes, routeViewBox, type RouteScope } from './plannedRoute';
+import { PanelRightClose, PanelRightOpen } from 'lucide-react';
+import { passiveNodeMatches, translatePassiveCard, type PassiveNodeNames } from './passiveNodeNames';
+import { TreeTooltip } from './TreeTooltip';
+import { TreeAttributePanel, allocatedAttributeNodes } from './TreeAttributePanel';
+import { TreeJewelEditor } from './TreeJewelEditor';
+import { useTreePanZoom } from './useTreePanZoom';
+import { useTreeScene } from './useTreeScene';
+
+interface RoutePreview { plan: PassivePlan }
+
+const ATTRIBUTE_KEYMAP: Record<string, AttributeChoice> = {
+  s: 'str', d: 'dex', i: 'int', '1': 'str', '2': 'dex', '3': 'int',
+};
+
+interface CanvasProps {
+  focusNode?: { nonce: number; node?: number };
+  consumedLocation: RefObject<number | undefined>;
+  ascendancyFocus: RefObject<string | null>;
+  allocationMode: TreeAllocationMode;
+  onAllocationMode: (mode: TreeAllocationMode) => void;
+  session: BuildSession;
+  lang: Lang;
+  settledCalc?: CalculateBuildResponse | null;
+  onJewelSearch?: (socket: number) => void;
+  nodes: PassiveNode[] | null;
+  nodeNames: PassiveNodeNames;
+  socketLabels: ReadonlyMap<number, string>;
+  onSearch: (query: string) => void;
+  error: string | null;
+  routePreview: RoutePreview | null;
+  graph: ReturnType<typeof buildPassiveGraph>;
+  startSkill: number | null;
+  implicitStarts: ReadonlySet<number>;
+  grants: readonly PassiveAllocationGrant[];
+  allocated: Set<number>;
+  pointSummary: ReturnType<typeof passivePointSummary>;
+  importCheckReason: string | null | undefined;
+  planner: TreeOptimizerState;
+  /** The tree-conversion controls, shown in the canvas toolbar. */
+  conversion?: ReactNode;
+  /** Counts the planner searches started; a new one replaces the heatmap's colours. */
+  overlayReset: number;
+}
+
+export function TreeCanvas({ focusNode, consumedLocation, ascendancyFocus, allocationMode, onAllocationMode, session, lang, settledCalc, onJewelSearch, nodes, nodeNames, socketLabels, onSearch, error, routePreview, graph, startSkill, implicitStarts, grants, allocated, pointSummary, importCheckReason, planner, conversion, overlayReset }: CanvasProps) {
+  const plannedNodes = routePreview?.plan ?? null;
+  const routeText = messages(lang, 'treeOptimizer');
+  const tt = bindT(lang);
+  /** Whether the planner / details column beside the canvas is shown. */
+  const [sideOpen, setSideOpen] = useState(true);
+  const [sideWidth, setSideWidth] = useState(readSideWidth);
+  const panelRef = useRef<HTMLElement>(null);
+  const commitSideWidth = useCallback((rem: number) => { setSideWidth(rem); writeSideWidth(rem); }, []);
+  const { hover, setHover, hoverNode, keepHover, leaveHover, onFocus: focusHover, onBlur: blurHover } = useTreeHover();
+  const dialogs = useAppDialogs(lang);
+  const captureAction = useSessionAction(session);
+  const displayCalc = session.calcError ? null : session.calc ?? settledCalc ?? null;
+  const treeEffects = displayCalc?.tree_effects;
+  const canvasGeneration = useRef(0);
+  useLayoutEffect(() => () => { canvasGeneration.current += 1; }, []);
+  const [hoverPos, setHoverPos] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [hoverStats, setHoverStats] = useState<string[] | null>(null);
+  /** Localized hovered node name (when matched in dictionary; null = show English name). */
+  const [hoverName, setHoverName] = useState<string | null>(null);
+  /** Node search query (substring match against name/mods; highlights matching nodes). */
+  const [search, setSearch] = useState('');
+  const [reportSearch, setReportSearch] = useState('');
+  useEffect(() => { onSearch(search.trim() || reportSearch); }, [onSearch, search, reportSearch]);
+  useEffect(() => () => onSearch(''), [onSearch]);
+  /** Cyclic index for "Next hit" (resets when search query changes). */
+  const [hitIndex, setHitIndex] = useState(0);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const nextHitRef = useRef<HTMLButtonElement>(null);
+  const detailsRef = useRef<HTMLDivElement>(null);
+  const focusDetailsRef = useRef(false);
+  const [selectedSkill, setSelectedSkill] = useState<number | null>(null);
+  // A selected node's details, and a planner opened from elsewhere, live in the side column.
+  useEffect(() => { if (selectedSkill !== null) setSideOpen(true); }, [selectedSkill]);
+  useEffect(() => { if (planner.expanded) setSideOpen(true); }, [planner.expanded]);
+  const [attributeDraft, setAttributeDraft] = useState<{
+    skill: number; saved?: AttributeChoice; choice: AttributeChoice;
+  } | null>(null);
+  /** 3-way attribute choice popover (`node` + screen coordinates). */
+  const [attrPicker, setAttrPicker] = useState<{ node: PassiveNode; x: number; y: number } | null>(
+    null,
+  );
+  /** Jewel socket editor (active socket node ID + draft text). */
+  const toolsRef = useRef<HTMLDivElement>(null);
+  const [jewelSocket, setJewelSocket] = useState<number | null>(() => {
+    const key = Object.keys(session.editorDrafts).find(key => key.startsWith('jewel:'));
+    return key ? Number(key.slice(6)) : null;
+  });
+  const jewelDraftKey = `jewel:${jewelSocket}`;
+  const socketText = session.jewels.find(jewel => jewel.socket_node === jewelSocket)?.text ?? '';
+  const draftText = session.editorDrafts[jewelDraftKey] ?? socketText;
+  const jewelEdit = useMemo(() => jewelSocket === null ? null : { socket: jewelSocket, draft: draftText },
+    [jewelSocket, draftText, session.stateVersion]);
+  const activeJewelEdit = useRef(jewelEdit);
+  useLayoutEffect(() => {
+    activeJewelEdit.current = jewelEdit;
+    return () => { activeJewelEdit.current = null; };
+  }, [jewelEdit]);
+  const openJewel = useCallback((socket: number) => {
+    setSideOpen(true);
+    setJewelSocket(socket);
+  }, []);
+  const closeJewelEditor = (focusSkill = selectedSkill ?? jewelSocket) => {
+    focusDetailsRef.current = true;
+    setSelectedSkill(focusSkill);
+    session.setEditorDraft(jewelDraftKey, null);
+    setJewelSocket(null);
+  };
+  const applySocketJewel = (text: string, focusSkill: number | null) => {
+    if (!jewelEdit) return;
+    const jewels = session.jewels.filter(jewel => jewel.socket_node !== jewelEdit.socket);
+    if (text) jewels.push({ socket_node: jewelEdit.socket, text });
+    session.setJewels(jewels, () => {
+      if (activeJewelEdit.current === jewelEdit) closeJewelEditor(focusSkill);
+    });
+  };
+  /** Allocate/refund delta for hovered node (debounced recalc, invalidated per `stateVersion`). */
+  const [refundReceipt, setRefundReceipt] = useState<RefundReceipt | null>(null);
+  const [hoverGain, setHoverGain] = useState<number | null>(null);
+  const [hoverCalculating, setHoverCalculating] = useState(false);
+  const [hoverDiff, setHoverDiff] = useState<DiffEntry[] | null>(null);
+  const [viewBox, setCameraView] = useState<ViewBox | null>(null);
+  const [routeFocus, setRouteFocus] = useState<{ preview: RoutePreview; scope: RouteScope | null }>();
+  const routeScope = routePreview && routeFocus?.preview === routePreview ? routeFocus.scope : routePreview && 'all';
+  const routeControlsRef = useRef<HTMLDivElement>(null);
+  const setViewBox = (view: ViewBox | null) => {
+    if (routePreview && routeScope) setRouteFocus({ preview: routePreview, scope: null });
+    setCameraView(view);
+  };
+  const allocatedSockets = useMemo(() => [...socketLabels.keys()].filter(id => allocated.has(id)), [socketLabels, allocated]);
+  const socketContents = useItemDisplayNames(allocatedSockets.map(id => session.jewels.find(jewel => jewel.socket_node === id)?.text), lang);
+
+  const [reportStat, setReportStat] = useState('');
+  const heat = useTreeHeatmap(session, displayCalc, canvasGeneration, overlayReset, () => planner.clearPreview());
+  const { heatStat, heatData, heatMax, heatStatOptions } = heat;
+
+  // Stable ID of active ascendancy (e.g. `Warrior3`). PoB2 semantics: render only the chosen
+  // ascendancy's cluster; hide all others (they overlap on the same main-tree plane).
+  const currentAscId = useMemo(() => {
+    const name = session.character?.ascendancy_name;
+    if (!name) return null;
+    for (const cls of session.treeMeta?.classes ?? []) {
+      const hit = (cls.ascendancies ?? []).find((a) => a.name === name);
+      if (hit) return hit.id;
+    }
+    return null;
+  }, [session.character?.ascendancy_name, session.treeMeta]);
+
+  const placed = useMemo(
+    () =>
+      (nodes ?? []).filter(
+        (n) =>
+          n.x !== undefined &&
+          n.y !== undefined &&
+          (!n.ascendancy_id || n.ascendancy_id === currentAscId),
+      ),
+    [nodes, currentAscId],
+  );
+
+  const byId = useMemo(() => new Map(placed.map((n) => [n.skill, n])), [placed]);
+
+  const localFreeNodes = useMemo(() => allocationAccess(graph, allocated, startSkill, grants).free,
+    [graph, allocated, startSkill, grants]);
+  const localDisconnected = useMemo(() => hasDisconnectedTreeNodes(nodes ?? [], graph, startSkill, grants,
+    session.allocatedNodes, session.weaponSwap), [nodes, graph, startSkill, grants, session.allocatedNodes, session.weaponSwap]);
+  const connectivityKey = useMemo(() => JSON.stringify([
+    session.treeVersion ?? null, session.allocatedNodes, session.weaponSwap?.exclusive_nodes ?? null, startSkill, grants,
+  ]), [session.treeVersion, session.allocatedNodes, session.weaponSwap, startSkill, grants]);
+  const [connectivityState, setConnectivityState] = useState<{ key: string; disconnected: boolean; free: Set<number> } | null>(null);
+  useEffect(() => {
+    if (!nodes?.length || startSkill === null) return;
+    let cancelled = false;
+    const generation = canvasGeneration.current;
+    getBackend()
+      .then(backend => backend.checkTreeConnectivity?.({
+        tree_version: session.treeVersion,
+        allocated: session.allocatedNodes,
+        exclusive_nodes: session.weaponSwap?.exclusive_nodes ?? null,
+        root: startSkill,
+        grants,
+      }))
+      .then(res => {
+        if (!res || cancelled || generation !== canvasGeneration.current) return;
+        setConnectivityState({ key: connectivityKey, disconnected: res.disconnected, free: new Set(res.free_nodes) });
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [connectivityKey, nodes, session.treeVersion, session.allocatedNodes, session.weaponSwap, startSkill, grants, canvasGeneration]);
+  const freeNodes = connectivityState?.key === connectivityKey ? connectivityState.free : localFreeNodes;
+  /** Search match set (case-insensitive substring over node names + mods after stripping `[a|b]` tags). */
+  const searchHits = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (q.length < 2) return null;
+    const hits = new Set<number>();
+    for (const node of placed) {
+      if (passiveNodeMatches(node, q, nodeNames)) hits.add(node.skill);
+    }
+    return hits;
+  }, [placed, search, nodeNames]);
+  const [editError, setEditError] = useState<string | null>(null);
+  const selectedNode = selectedSkill === null ? null : byId.get(selectedSkill) ?? null;
+  const selectedAllocated = selectedSkill !== null && allocated.has(selectedSkill);
+  const editRequest = useMemo(() => session.currentRequest(), [session.currentRequest]);
+  const selectedPreview = useTreeEditPreview(editRequest, selectedSkill, allocationMode,
+    selectedAllocated ? 'refund' : 'allocate');
+  const hoverPreview = useTreeEditPreview(editRequest, hover?.skill ?? null, allocationMode,
+    hover && allocated.has(hover.skill) ? 'refund' : 'allocate');
+  const importProblem = needsTreeConversion(importCheckReason) || needsTreeConversion(editError);
+  const disconnectedImport = (connectivityState?.key === connectivityKey ? connectivityState.disconnected : localDisconnected)
+    || isDisconnectedTree(importCheckReason) || isDisconnectedTree(editError);
+  useLayoutEffect(() => { setEditError(null); }, [session.stateVersion]);
+  const selectedPath = selectedPreview?.result?.added ?? [];
+  const previewNode = hover ?? (jewelSocket === null ? selectedNode : null);
+  const opensJewelEditor = previewNode?.kind === 'jewel_socket' && allocated.has(previewNode.skill);
+  const preview = previewNode && !opensJewelEditor ? (hover ? hoverPreview : selectedPreview) : null;
+  const previewResult = preview?.result;
+  const previewNodes = useMemo(() => ({
+    added: new Set(previewResult?.added), removed: new Set(previewResult?.removed),
+    promoted: new Set(previewResult?.promoted), path: new Set(previewResult?.path),
+  }), [previewResult]);
+  const owner = useMemo(() => new Map((session.weaponSwap?.exclusive_nodes ?? [[], []])
+    .flatMap((ids, index) => ids.map(id => [id, index + 1] as const))), [session.weaponSwap]);
+  const editPending = useRef(false);
+  const modeRef = useRef(allocationMode);
+  modeRef.current = allocationMode;
+  const selectedNeedsAttribute = Boolean(selectedNode && !selectedAllocated
+    && isAttrNode(selectedNode) && selectedPath.length === 1);
+  const selectedChoice = selectedSkill === null ? undefined : session.attributeChoices[String(selectedSkill)];
+  const pendingAttribute = attributeDraft && attributeDraft.skill === selectedSkill && attributeDraft.saved === selectedChoice
+    ? attributeDraft.choice : undefined;
+  const selectedAttributeChoices = useMemo(() => !selectedAllocated && pendingAttribute && selectedSkill !== null
+    ? { [String(selectedSkill)]: pendingAttribute } : undefined, [selectedAllocated, pendingAttribute, selectedSkill]);
+  const selectedRefundCount = selectedPreview?.result?.removed.length ?? 0;
+  const detailsLines = useMemo(() => selectedNode ? [
+    selectedNode.name ?? selectedNode.id,
+    ...(selectedNode.stats ?? []).map(cleanLine),
+  ] : [], [selectedNode]);
+  const detailsTextKey = useMemo(() => JSON.stringify([selectedSkill, lang, detailsLines]), [selectedSkill, lang, detailsLines]);
+  const [translatedDetails, setTranslatedDetails] = useState<{ key: string; lines: string[] } | null>(null);
+  const displayedDetails = lang !== 'en-US' && translatedDetails?.key === detailsTextKey
+    ? translatedDetails.lines : detailsLines;
+
+  useEffect(() => {
+    if (!selectedNode || lang === 'en-US') return;
+    let cancelled = false;
+    const generation = canvasGeneration.current;
+    getBackend()
+      .then(backend => !cancelled && generation === canvasGeneration.current
+        ? translatePassiveCard(backend, selectedNode, detailsLines.slice(1), lang) : null)
+      .then(translated => {
+        if (!translated || cancelled || generation !== canvasGeneration.current) return;
+        setTranslatedDetails({ key: detailsTextKey, lines: translated });
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [selectedNode, lang, detailsLines, detailsTextKey]);
+
+  useLayoutEffect(() => {
+    if (!focusDetailsRef.current || !selectedNode) return;
+    focusDetailsRef.current = false;
+    detailsRef.current?.focus({ preventScroll: true });
+    detailsRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [selectedNode, hitIndex, jewelSocket]);
+
+  const closeDetails = () => {
+    setSelectedSkill(null);
+    setAttributeDraft(null);
+    setHover(null);
+    focusDetailsRef.current = false;
+    (nextHitRef.current ?? searchRef.current)?.focus({ preventScroll: true });
+  };
+
+  const allocatedAttrNodes = useMemo(() => allocatedAttributeNodes(session.allocatedNodes, byId), [session.allocatedNodes, byId]);
+  const fullExtent = useMemo(() => treeExtent(placed), [placed]);
+  const { view, canvasSize, dragRef, svgRef, attachSvg, sceneRef, suppressClickRef,
+    onWheel, onPointerDown, onPointerMove, finishDrag } = useTreePanZoom(nodes, fullExtent, viewBox, setViewBox, () => setHover(null));
+  const sessionRef = useRef(session);
+  sessionRef.current = session;
+
+  /** Every manual allocation uses the same authoritative path and budget check. */
+  const actOnNode = useCallback(async (skill: number,
+    action: 'allocate' | 'refund' | 'promote' | 'attribute' | 'jewel', choice?: AttributeChoice) => {
+    const s = sessionRef.current;
+    const node = byId.get(skill);
+    if (s.busy || editPending.current || !node || importProblem) return;
+    const isAlloc = s.allocatedNodes.includes(skill);
+    if (action === 'attribute' && (!isAttrNode(node) || !choice)) return;
+    if (action === 'attribute' && isAlloc) {
+      s.setAttributeChoices({ ...s.attributeChoices, [String(skill)]: choice! });
+      setAttributeDraft(null);
+      return;
+    }
+    if (action === 'jewel' && node.kind !== 'jewel_socket') return;
+    if (action === 'jewel' && isAlloc) { openJewel(skill); return; }
+    const request = s.currentRequest();
+    if (!request) return;
+    const generation = canvasGeneration.current;
+    editPending.current = true;
+    setEditError(null);
+    try {
+      const backend = await getBackend();
+      const response = await backend.previewTreeEdit(request, skill, allocationMode,
+        action === 'refund' || action === 'promote' ? action : 'allocate');
+      if (generation !== canvasGeneration.current || modeRef.current !== allocationMode) return;
+      if (!response.valid || !response.result) { setEditError(response.reason); return; }
+      if (action !== 'refund' && response.result.added.length === 1 && isAttrNode(node) && !choice) return 'chooseAttribute';
+      if (!sessionRef.current.applyTreeEdit(response.result, request, choice ? { [String(skill)]: choice } : undefined)) {
+        setEditError('stale_edit'); return;
+      }
+      if (action === 'refund') setRefundReceipt({ version: s.stateVersion + 1, points: response.result.removed.length, baseline: s.calc });
+      else setRefundReceipt(null);
+      if (jewelSocket !== null && response.result.removed.includes(jewelSocket)) {
+        focusDetailsRef.current = true;
+        setSelectedSkill(current => current ?? jewelSocket);
+        s.setEditorDraft(`jewel:${jewelSocket}`, null); setJewelSocket(null);
+      }
+      setAttrPicker(null);
+      setAttributeDraft(null);
+      if (action !== 'refund' && node.kind === 'jewel_socket') openJewel(skill);
+    } catch { setEditError('backend_unavailable'); }
+    finally { editPending.current = false; }
+  }, [byId, allocationMode, jewelSocket, importProblem, openJewel]);
+
+  const handleNodeClick = useCallback((node: PassiveNode, e: React.MouseEvent) => {
+    if (suppressClickRef.current || dragRef.current?.moved) return;
+    const action = node.kind === 'jewel_socket' ? 'jewel'
+      : sessionRef.current.allocatedNodes.includes(node.skill) ? 'refund' : 'allocate';
+    const rect = svgRef.current?.getBoundingClientRect();
+    const pos = rect ? { x: e.clientX - rect.left, y: e.clientY - rect.top } : null;
+    void actOnNode(node.skill, action).then(result => {
+      if (result === 'chooseAttribute' && pos) setAttrPicker({ node, ...pos });
+    });
+  }, [actOnNode]);
+
+  const onNodeEnter = useCallback((node: PassiveNode, event: React.PointerEvent) => {
+    if (dragRef.current?.moved) return;
+    hoverNode(node);
+    setHoverPos({ x: event.clientX, y: event.clientY });
+  }, [dragRef, hoverNode]);
+  const onNodeMove = useCallback((event: React.PointerEvent) => {
+    // Pointer capture keeps sending events to the original node even while hit testing is disabled.
+    if (!dragRef.current) setHoverPos({ x: event.clientX, y: event.clientY });
+  }, [dragRef]);
+  const { edgesEl, previewEdgesEl, nodesEl } = useTreeScene({ placed, allocated, previewNodes,
+    jewels: session.jewels, plannedNodes, searchHits, selectedSkill, freeNodes, treeEffects, owner,
+    heatStat, heatData, heatMax, hasCanvas: Boolean(!error && nodes && view), handleNodeClick,
+    onNodeEnter, onNodeMove, leaveHover });
+
+  const routeNodes = useMemo(() => ({
+    add: placedRouteNodes(plannedNodes?.allocate ?? [], byId),
+    remove: placedRouteNodes(plannedNodes?.deallocate ?? [], byId),
+  }), [plannedNodes, byId]);
+
+  useLayoutEffect(() => {
+    const svg = svgRef.current;
+    if (!routeScope || !svg) return;
+    const { top, bottom, width, height } = svg.getBoundingClientRect();
+    let topInset = 0, bottomInset = 0;
+    const obstructions = panelRef.current?.querySelectorAll('.tree-bar-top, .tree-bar-view, .tree-side-toggle, .tree-edit-error, .asc-hint, .tree-route-preview');
+    for (const obstruction of obstructions ?? []) {
+      const rect = obstruction.getBoundingClientRect();
+      if (rect.bottom <= top || rect.top >= bottom) continue;
+      if (rect.top < top + height / 2) topInset = Math.max(topInset, rect.bottom - top);
+      else bottomInset = Math.max(bottomInset, bottom - rect.top);
+    }
+    const nodes = routeScope === 'all' ? [...routeNodes.add, ...routeNodes.remove] : routeNodes[routeScope];
+    const view = routeViewBox(nodes, width, height, topInset, bottomInset);
+    if (view) {
+      setHover(null);
+      setCameraView(view);
+    }
+  }, [routePreview, routeScope, routeNodes, canvasSize]);
+
+  useEffect(() => {
+    if (!routePreview) return;
+    const frame = requestAnimationFrame(() => {
+      const canvas = svgRef.current?.closest('.tree-canvas');
+      const rect = canvas?.getBoundingClientRect();
+      const screen = canvas?.closest('.shell-main')?.getBoundingClientRect();
+      if (rect && (rect.top < (screen?.top ?? 0) - 1 || rect.bottom > (screen?.bottom ?? window.innerHeight) + 1)) {
+        canvas?.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+        routeControlsRef.current?.focus({ preventScroll: true });
+      } else {
+        const card = planner.containerRef.current?.querySelector('.is-previewed');
+        card?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [routePreview, planner.containerRef]);
+
+  // In Chinese UI, batch-translate hovered node name and mod lines via native catalog + mod templates
+  // (async; verify the hover target still matches when late responses arrive).
+  useEffect(() => {
+    if (!hover) {
+      setHoverStats(null);
+      setHoverName(null);
+      return;
+    }
+    const raw = (hover.stats ?? []).map(cleanLine);
+    if (lang === 'en-US') {
+      setHoverStats(raw);
+      setHoverName(null);
+      return;
+    }
+    const name = hover.name ?? hover.id;
+    let cancelled = false;
+    const generation = canvasGeneration.current;
+    getBackend()
+      .then(b => !cancelled && generation === canvasGeneration.current ? translatePassiveCard(b, hover, raw, lang) : null)
+      .then((translated) => {
+        if (!translated || cancelled || generation !== canvasGeneration.current) return;
+        setHoverName(translated[0] !== name ? translated[0] : null);
+        setHoverStats(translated.slice(1));
+      })
+      .catch(() => {
+        if (cancelled || generation !== canvasGeneration.current) return;
+        setHoverStats(raw);
+        setHoverName(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [hover, lang]);
+
+  const ascExtent = useMemo((): ViewBox | null => {
+    const cluster = placed.filter((n) => n.ascendancy_id === currentAscId);
+    if (!currentAscId || cluster.length === 0) return null;
+    const xs = cluster.map((n) => n.x!);
+    const ys = cluster.map((n) => n.y!);
+    const pad = 700;
+    return {
+      x: Math.min(...xs) - pad,
+      y: Math.min(...ys) - pad,
+      w: Math.max(...xs) - Math.min(...xs) + pad * 2,
+      h: Math.max(...ys) - Math.min(...ys) + pad * 2,
+    };
+  }, [placed, currentAscId]);
+
+  useEffect(() => {
+    const selected = ascendancyFocus.current;
+    if (!selected) return;
+    if (selected !== session.character?.ascendancy_name) {
+      ascendancyFocus.current = null;
+      return;
+    }
+    if (!ascExtent) return;
+    ascendancyFocus.current = null;
+    setViewBox(ascExtent);
+  }, [ascendancyFocus, ascExtent, session.character?.ascendancy_name]);
+
+  // Preview the full validated edit, including both weapon sets and dependent refunds.
+  useEffect(() => {
+    setHoverDiff(null); setHoverGain(null); setHoverCalculating(false);
+    if (!hover || !hoverPreview?.result || session.busy || !session.calc || !editRequest) return;
+    let cancelled = false;
+    setHoverCalculating(true);
+    const timer = setTimeout(() => {
+      getBackend().then(backend => backend.calculateBuild({ ...treeAllocationRequest(editRequest, hoverPreview.result!.allocation), breakdowns: [] }))
+        .then(next => {
+          if (cancelled) return;
+          setHoverDiff(diffStats(session.calc!.stats, next.stats));
+          setHoverGain(treeStatDelta(session.calc, next, heatStat));
+        }).catch(() => {}).finally(() => { if (!cancelled) setHoverCalculating(false); });
+    }, 300);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [hover, hoverPreview, session.stateVersion, session.busy, heatStat]);
+
+  // Hotkeys S/D/I (or 1/2/3): select inside popover when open; directly allocate or switch hovered travel attribute node.
+  useLayoutEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
+      // Hover shortcuts belong to the canvas (or the page body when nothing is focused), not tools.
+      if (target && target !== document.body && !target.closest('.tree-canvas')) return;
+      const choice = ATTRIBUTE_KEYMAP[e.key.toLowerCase()];
+      if (!choice) return;
+      if (attrPicker) {
+        actOnNode(attrPicker.node.skill, 'allocate', choice);
+        e.preventDefault();
+        return;
+      }
+      if (hover && isAttrNode(hover)) {
+        actOnNode(hover.skill, 'attribute', choice);
+        e.preventDefault();
+      }
+    };
+    // Capturing, so that the key is handled (and marked so) before the shell reads 1/2/3 as page numbers.
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [attrPicker, hover, actOnNode]);
+
+
+  const focusNodeOnTree = (node: PassiveNode) => {
+    if (!view) return;
+    setSelectedSkill(node.skill); setAttributeDraft(null); setAttrPicker(null);
+    const w = Math.min(view.w, 6000), h = w / view.w * view.h;
+    setViewBox({ x: node.x! - w / 2, y: node.y! - h / 2, w, h });
+    svgRef.current?.scrollIntoView({ block: 'center' });
+    svgRef.current?.focus({ preventScroll: true });
+  };
+  const ascendancyPoints = useMemo(() => {
+    const shared = previewResult?.allocation.shared ?? [...allocated].filter(id => !owner.has(id));
+    if (shared.some(id => !byId.has(id))) return null;
+    return shared.filter(id => {
+      const node = byId.get(id);
+      return node?.ascendancy_id && node.kind !== 'ascendancy_start' && !implicitStarts.has(id);
+    }).length;
+  }, [previewResult, allocated, owner, byId, implicitStarts]);
+  useTreeLocation(focusNode, consumedLocation,
+    focusNode?.node === undefined ? undefined : byId.get(focusNode.node), Boolean(view), focusNodeOnTree);
+  if (error) return <div className="calc-error">{error}</div>;
+  if (!nodes || !view) return <div className="empty-hint">{tt('tree.loading')}</div>;
+
+  const onPanelKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key !== 'Escape' || (selectedSkill === null && !attrPicker)) return;
+    e.preventDefault();
+    setAttrPicker(null);
+    closeDetails();
+  };
+  const modeEl = (
+    <label className="tree-allocation-mode">
+          {tt('tree.allocationMode')}
+          <AppSelectControl aria-label={tt('tree.allocationMode')} value={allocationMode} disabled={session.busy}
+            onChange={e => { setEditError(null); setAttrPicker(null); setAttributeDraft(null);
+              onAllocationMode(Number(e.target.value) as TreeAllocationMode); }}>
+            <option value={0}>{tt('tree.shared')}</option>
+            <option value={1}>{tt('tree.set1')}</option>
+            <option value={2}>{tt('tree.set2')}</option>
+          </AppSelectControl>
+        </label>
+  );
+  const searchEl = (
+    <span className="tree-search">
+          <AppInput
+            ref={searchRef}
+            type="search"
+            placeholder={tt('tree.search')}
+            value={search}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setHitIndex(0);
+              setSelectedSkill(null);
+              setAttributeDraft(null);
+            }}
+            aria-label={tt('tree.search')}
+          />
+          {searchHits && (
+            <span className="tree-search-count">
+              {searchHits.size} {tt('tree.matches')}
+            </span>
+          )}
+          {searchHits && searchHits.size > 0 && (
+            <AppButton
+              ref={nextHitRef}
+              onClick={() => {
+                const sorted = [...searchHits].sort((a, b) => a - b);
+                const node = byId.get(sorted[hitIndex % sorted.length]);
+                setHitIndex((i) => i + 1);
+                if (!node) return;
+                setSelectedSkill(node.skill);
+                setAttributeDraft(null);
+                setAttrPicker(null);
+                focusDetailsRef.current = true;
+                // Pan to matched node while preserving zoom (narrowing only when zoomed too far out to see clusters).
+                const w = Math.min(view.w, 14000);
+                const h = (w / view.w) * view.h;
+                setViewBox({ x: node.x! - w / 2, y: node.y! - h / 2, w, h });
+              }}
+            >
+              {tt('tree.nextHit')}
+            </AppButton>
+          )}
+        </span>
+  );
+  const classEl = (
+    <label className="tree-asc-picker">
+          {tt('build.class')}
+          <AppSelectControl
+            value={session.character?.class_name ?? ''}
+            disabled={session.busy}
+            onChange={async (e) => {
+              const nextClass = e.target.value;
+              const valid = captureAction();
+              if (session.hasBuildContent && !await dialogs.confirm(tt('build.confirmClassChange'))) return;
+              if (valid()) session.newBuild(nextClass, '');
+            }}
+          >
+            {(session.treeMeta?.classes ?? []).map((c) => (
+              <option key={c.name} value={c.name}>
+                {classDisplayName(session.classNames, c.name, lang, 'classes')}
+              </option>
+            ))}
+          </AppSelectControl>
+        </label>
+  );
+  const ascEl = (
+    <label className="tree-asc-picker">
+          {tt('tree.ascendancy')}
+          <AppSelectControl
+            value={session.character?.ascendancy_name ?? ''}
+            disabled={session.busy}
+            onChange={event => {
+              const nextAscendancy = event.target.value;
+              ascendancyFocus.current = nextAscendancy || null;
+              session.setCharacter({ ascendancy_name: nextAscendancy });
+            }}
+          >
+            <option value="">{tt('build.none')}</option>
+            {(session.treeMeta?.classes ?? [])
+              .find((c) => c.name === session.character?.class_name)
+              ?.ascendancies?.map((a) => (
+                <option key={a.id} value={a.name}>
+                  {classDisplayName(session.classNames, a.name, lang, 'ascendancies')}
+                </option>
+              ))}
+          </AppSelectControl>
+        </label>
+  );
+  const focusAscEl = ascExtent && (
+    <AppButton onClick={() => setViewBox(ascExtent)}>{tt('tree.focusAsc')}</AppButton>
+  );
+  const resetEl = (
+    <AppButton onClick={() => setViewBox(null)}>{tt('tree.reset')}</AppButton>
+  );
+  const countEl = <TreePointSummary current={pointSummary} preview={preview} ascendancy={ascendancyPoints}
+    invalidReason={isImportProblem(preview?.reason) ? '' : treeEditError(preview?.reason ?? null, lang)} lang={lang} />;
+  const routeScale = Math.min(canvasSize.width / view.w, canvasSize.height / view.h);
+  const canvasEl = (
+    // Drag moves and ends are handled on the canvas: once the shield covers the SVG, or if the captured
+    // node is removed mid-drag, the next pointer events reach the shield instead of the SVG.
+    <div className="tree-canvas" data-route-scope={routePreview ? routeScope ?? 'all' : undefined}
+      onPointerMove={onPointerMove}
+      onPointerUp={e => finishDrag(e)}
+      onPointerCancel={e => finishDrag(e, true)}
+      onLostPointerCapture={e => finishDrag(e, true)}>
+        <svg
+          ref={attachSvg}
+          tabIndex={-1}
+          viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`}
+          onWheel={onWheel}
+          onPointerDown={onPointerDown}
+          role="img"
+          aria-label={tt('tree.title')}
+        >
+          <g ref={sceneRef} className="tree-scene">
+          {ascExtent && (
+            <circle
+              className="asc-backdrop"
+              cx={ascExtent.x + ascExtent.w / 2}
+              cy={ascExtent.y + ascExtent.h / 2}
+              r={Math.max(ascExtent.w, ascExtent.h) / 2}
+            />
+          )}
+          {(treeEffects?.rings ?? []).filter(ring => ring.source === (jewelSocket ?? selectedSkill)).map(ring => {
+            const center = byId.get(ring.center);
+            if (center?.x === undefined || center.y === undefined) return null;
+            const circle = (r: number) => `M ${center.x! + r} ${center.y} a ${r} ${r} 0 1 0 ${-2 * r} 0 a ${r} ${r} 0 1 0 ${2 * r} 0`;
+            return <path key={`${ring.source}:${ring.center}`} className="jewel-radius" data-jewel-source={ring.source}
+              fillRule="evenodd" d={`${circle(ring.outer)} ${ring.inner > 0 ? circle(ring.inner) : ''}`} />;
+          })}
+          {edgesEl}
+          {previewEdgesEl}
+          {nodesEl}
+          {plannedNodes && routeScale > 0 && <g className="tree-route-markers" aria-hidden="true">
+            {(['add', 'remove'] as const).flatMap(scope => routeNodes[scope].map(node =>
+              <g key={node.skill} data-route-node={node.skill} data-change={scope}
+                transform={`translate(${node.x} ${node.y}) scale(${1 / routeScale})`}>
+                <circle r="9" />
+                <path d={scope === 'add' ? 'M -4 0 H 4 M 0 -4 V 4' : 'M -4 0 H 4'} />
+              </g>))}
+          </g>}
+          </g>
+        </svg>
+        {routePreview && (routeNodes.add.length > 0 || routeNodes.remove.length > 0) && <div className="tree-route-preview" ref={routeControlsRef} role="group" tabIndex={-1} aria-label={routeText.routePreview}>
+          <strong>{routeText.routePreview}</strong>
+          <div className="tree-route-scope">
+            {(['all', 'add', 'remove'] as const).filter(scope => scope === 'all' || routeNodes[scope].length > 0).map(scope =>
+              <AppButton key={scope} aria-pressed={routeScope === scope} data-scope={scope}
+                onClick={() => setRouteFocus({ preview: routePreview, scope })}>
+                {scope === 'all' ? routeText.focusAll : <>
+                  <span aria-hidden="true">{scope === 'add' ? '+' : '−'}</span>
+                  {(scope === 'add' ? routeText.addPoints : routeText.refundCount).replace('{count}', String(routeNodes[scope].length))}
+                </>}
+              </AppButton>)}
+          </div>
+          <AppButton className="tree-route-back" onClick={() => {
+            const trigger = planner.containerRef.current?.querySelector<HTMLButtonElement>('.is-previewed [data-route-preview-trigger]');
+            trigger?.scrollIntoView({ block: 'center' });
+            trigger?.focus({ preventScroll: true });
+          }}>{routeText.backToPlan}</AppButton>
+          <AppButton className="tree-route-clear" onClick={() => { svgRef.current?.focus({ preventScroll: true }); planner.clearPreview(); }}>{routeText.clear}</AppButton>
+        </div>}
+        <div className="tree-drag-shield" aria-hidden="true" />
+        {hover && !attrPicker && (
+          <TreeTooltip
+            node={hover}
+            name={hoverName}
+            stats={treeHoverLines(hoverStats ?? [], session.attributeChoices[String(hover.skill)], lang)}
+            pos={hoverPos}
+            canvasRef={svgRef}
+            onPointerEnter={keepHover}
+            onPointerLeave={leaveHover}
+            onFocus={focusHover}
+            onBlur={blurHover}
+            benefit={(
+                <div className="tooltip-benefit">
+                  <span className="tooltip-benefit-title">
+                    {allocated.has(hover.skill) ? tt('diff.ifDealloc') : tt('diff.ifAlloc')}
+                  </span>
+                  {allocated.has(hover.skill) && !hoverDiff && (hoverPreview?.result?.removed.length ?? 0) > 1 && <p>{tt('tree.downstream').replace('{count}', String(hoverPreview!.result!.removed.length - 1))}</p>}
+                  {heatStat && !allocated.has(hover.skill) && <p>{tt('tree.pathGain').replace('{stat}', treeStatLabel(lang, heatStat)).replace('{value}',
+                    hoverCalculating || !hoverPreview ? tt('tree.deltaPending') : hoverGain !== null ? powerGain(hoverGain, heatStat, lang) : tt('tree.deltaUnavailable'))}</p>}
+                  {hoverDiff && <TreeHoverBenefits diffs={hoverDiff} lang={lang} refundCount={hoverPreview?.result?.removed.length} />}
+                </div>
+              )
+            }
+          />
+        )}
+        {attrPicker && (
+          <div
+            className="attr-picker"
+            role="menu"
+            style={{ left: attrPicker.x + 10, top: attrPicker.y + 10 }}
+          >
+            <div className="attr-picker-title">{tt('tree.attrPick')}</div>
+            {(['str', 'dex', 'int'] as AttributeChoice[]).map((choice) => (
+              <AppButton
+                key={choice}
+                role="menuitem"
+                className={`attr-choice attr-${choice}`}
+                disabled={session.busy}
+                onClick={() => actOnNode(attrPicker.node.skill, 'allocate', choice)}
+              >
+                {tt(`tree.attr.${choice}` as Parameters<typeof tt>[0])}
+                <kbd>{choice === 'str' ? 'S' : choice === 'dex' ? 'D' : 'I'}</kbd>
+              </AppButton>
+            ))}
+            <AppButton className="attr-cancel" aria-label={tt('tree.closeDetails')}
+              onClick={() => setAttrPicker(null)}>
+              ×
+            </AppButton>
+          </div>
+        )}
+        {!routePreview && !currentAscId &&
+          ((session.treeMeta?.classes ?? []).find(
+            (c) => c.name === session.character?.class_name,
+          )?.ascendancies?.length ?? 0) > 0 && (
+            <div className="asc-hint">{tt('tree.pickAscHint')}</div>
+          )}
+      </div>
+  );
+  const detailsEl = selectedNode && (
+        <div className="tree-node-details" ref={detailsRef} tabIndex={-1}
+          role="group" aria-label={tt('tree.nodeDetails')} data-skill-id={selectedNode.skill}>
+          <header className="tree-node-details-header">
+            <h2>{socketLabels.get(selectedNode.skill) ?? displayedDetails[0]}</h2>
+            <AppButton onClick={closeDetails}>{tt('tree.closeDetails')}</AppButton>
+          </header>
+          <p className="tree-node-details-state">
+            #{selectedNode.skill} · {tt(selectedAllocated ? 'tree.allocated' : 'tree.notAllocated')}
+            {(selectedAllocated || owner.has(selectedNode.skill)) && <> · {tt(owner.get(selectedNode.skill) === 1 ? 'tree.set1' : owner.get(selectedNode.skill) === 2 ? 'tree.set2' : 'tree.shared')}</>}
+          </p>
+          {selectedAllocated && selectedNode.kind === 'jewel_socket' && (
+            <p role="status">{socketContents[allocatedSockets.indexOf(selectedNode.skill)] || tt('tree.emptySocket')}</p>
+          )}
+          <ul className="tree-node-details-stats">
+            {displayedDetails.slice(1).map((line, index) => <li key={index}><ValueText text={line} /></li>)}
+          </ul>
+          {isAttrNode(selectedNode) && (selectedAllocated || selectedNeedsAttribute) && (
+            <label className="tree-node-attribute">
+              {tt('tree.attributeChoice')}
+              <AppSelectControl aria-label={tt('tree.attributeChoice')} disabled={session.busy}
+                value={pendingAttribute ?? selectedChoice ?? ''}
+                onChange={e => setAttributeDraft({ skill: selectedNode.skill,
+                  saved: selectedChoice, choice: e.target.value as AttributeChoice })}>
+                <option value="" disabled>{tt('tree.attrUnassigned')}</option>
+                {(['str', 'dex', 'int'] as AttributeChoice[]).map(choice => (
+                  <option key={choice} value={choice}>
+                    {tt(`tree.attr.${choice}` as Parameters<typeof tt>[0])}
+                  </option>
+                ))}
+              </AppSelectControl>
+            </label>
+          )}
+          {!selectedAllocated && selectedPreview?.valid === false && (
+            <p className="tree-hint">{tt(selectedNode.skill === startSkill ? 'tree.currentStart' : 'tree.unallocatable')}</p>
+          )}
+          {!selectedAllocated && selectedPath.length > 1 && (
+            <p className="tree-hint">{tt('tree.allocatePath')} · {selectedPath.length}</p>
+          )}
+          {selectedAllocated && selectedNode.kind !== 'jewel_socket' && selectedRefundCount > 1 && (
+            <p className="tree-hint">{tt('tree.refundPath')} · {selectedRefundCount}</p>
+          )}
+          {selectedAllocated && selectedNode.kind === 'jewel_socket' && (
+            <p className="tree-hint">{tt('tree.refundSocket')}</p>
+          )}
+          <div className="tree-node-details-actions">
+            {selectedAllocated && isAttrNode(selectedNode) && (
+              <AppButton disabled={session.busy || !pendingAttribute || pendingAttribute === selectedChoice}
+                onClick={() => {
+                  actOnNode(selectedNode.skill, 'attribute', pendingAttribute);
+                  setAttributeDraft(null);
+                }}>
+                {tt('tree.applyAttribute')}
+              </AppButton>
+            )}
+            {selectedAllocated ? (
+              <AppButton disabled={session.busy || !selectedPreview?.valid} onClick={() => actOnNode(selectedNode.skill, 'refund')}>
+                {tt('tree.refund')}
+              </AppButton>
+            ) : (
+              <AppButton disabled={session.busy || !selectedPreview?.valid
+                || (selectedNeedsAttribute && !pendingAttribute)}
+                onClick={() => actOnNode(selectedNode.skill, 'allocate', pendingAttribute || undefined)}>
+                {tt('tree.allocate')}
+              </AppButton>
+            )}
+            {owner.has(selectedNode.skill) && <AppButton disabled={session.busy}
+              onClick={() => actOnNode(selectedNode.skill, 'promote')}>{tt('tree.promote')}</AppButton>}
+            {selectedAllocated && selectedNode.kind === 'jewel_socket' && (
+              <AppButton disabled={session.busy} onClick={() => actOnNode(selectedNode.skill, 'jewel')}>
+                {tt('tree.editJewel')}
+              </AppButton>
+            )}
+          </div>
+          <TreeNodeChanges request={editRequest} preview={selectedPreview} baseline={session.calc}
+            attributeChoices={selectedAttributeChoices}
+            busy={session.busy} allocated={Boolean(selectedAllocated)} lang={lang} />
+        </div>
+      );
+  const warnEl = Boolean(treeEffects?.warnings.length) && <p className="tree-hint" role="status">{tt('tree.jewelSeedMissing')}</p>;
+  const powerEl = (
+    <NodePowerTable session={session} nodes={nodes ?? []} nodeNames={nodeNames} lang={lang}
+        stat={heatStatOptions.includes(reportStat) ? reportStat : defaultReportStat(planner.goal.preset, heatStatOptions)} stats={heatStatOptions}
+        onStat={setReportStat}
+        onSearch={setReportSearch} visible={sideOpen}
+        onFocus={focusNodeOnTree} />
+  );
+  const draftsEl = Object.keys(session.editorDrafts).filter(key => key.startsWith('jewel:')).map(key => (
+        <AppButton key={key} onClick={() => openJewel(Number(key.slice(6)))}>
+          {tt('editor.draft')} · {socketLabels.get(Number(key.slice(6))) ?? tt('tree.jewel')}
+        </AppButton>
+      ));
+  const jewelEl = jewelEdit && <TreeJewelEditor session={session} lang={lang} jewelEdit={jewelEdit}
+    socketText={socketText} socketLabel={socketLabels.get(jewelEdit.socket)} allocated={allocated.has(jewelEdit.socket)}
+    activeRef={activeJewelEdit} onApply={applySocketJewel} onUnallocate={() => actOnNode(jewelEdit.socket, 'refund')}
+    onClose={closeJewelEditor} onJewelSearch={onJewelSearch} selectedSkill={selectedSkill} />;
+  const socketPicker = allocatedSockets.length > 0 && <AppSelect ariaLabel={tt('tree.chooseSocket')} placeholder={tt('tree.chooseSocket')}
+        value={jewelSocket === null ? '' : String(jewelSocket)} disabled={session.busy || importProblem}
+        options={allocatedSockets.map((id, index) => ({ value: String(id), label: socketLabels.get(id)!,
+          hint: socketContents[index] || tt('tree.emptySocket') }))}
+        onChange={value => openJewel(Number(value))} />;
+  const toolsBody = (
+    <>
+      {socketPicker && <div className="tree-side-socket-picker">{socketPicker}</div>}
+      {jewelEl}
+      {detailsEl}
+      <TreeAttributePanel session={session} lang={lang} allocatedAttrNodes={allocatedAttrNodes} />
+      {warnEl}
+      {powerEl}
+      <TreeOptimizer planner={planner} />
+      {draftsEl}
+    </>
+  );
+
+  const toggleSide = () => {
+    if (sideOpen) { setSideOpen(false); return; }
+    setSideOpen(true);
+    requestAnimationFrame(() => toolsRef.current?.focus({ preventScroll: true }));
+  };
+  return (
+    <section ref={panelRef} className="ui-page tree-panel" aria-labelledby="tree-heading" style={{ '--tree-side-preference': `${sideWidth}rem` } as React.CSSProperties} data-side={sideOpen ? 'open' : 'closed'} onKeyDown={onPanelKeyDown}>
+      <h2 id="tree-heading" className="sr-only">{tt('tree.title')}</h2>
+      <div className="tree-stage">
+        <div ref={trackBarBottom} className="tree-bar tree-bar-top" role="group" aria-label={tt('tree.findAndAllocate')}>
+          {searchEl}
+          {modeEl}
+          <TreeHeatmap heat={heat} lang={lang} busy={session.busy} stateVersion={session.stateVersion} />
+          {socketPicker && <div className="tree-bar-socket-picker">{socketPicker}</div>}
+        </div>
+        <AppButton className="tree-side-toggle" aria-expanded={sideOpen} aria-controls="tree-side" onClick={toggleSide}>
+          {sideOpen ? <PanelRightClose aria-hidden="true" /> : <PanelRightOpen aria-hidden="true" />}
+          {tt('tree.editOptions')}
+        </AppButton>
+        {(importProblem || disconnectedImport) && <p className="tree-edit-error tree-import-notice" role="status">{tt(importProblem ? 'tree.invalidImport' : 'tree.disconnectedImport')}</p>}
+        {editError && !isImportProblem(editError) && <p className="tree-edit-error" role="alert">{treeEditError(editError, lang)}</p>}
+        <div className="tree-bar tree-bar-view" role="group" aria-label={tt('tree.viewAndBuild')}>
+          <TreeRefundNotice receipt={refundReceipt} session={session} lang={lang} onUndo={() => { session.undoTree(); setRefundReceipt(null); }} />
+          {countEl}
+          {classEl}
+          {ascEl}
+          {focusAscEl}
+          {resetEl}
+          {conversion}
+        </div>
+        {canvasEl}
+      </div>
+      {sideOpen && <SidebarResizeHandle panelRef={panelRef} width={sideWidth} label={tt('tree.resizeSidebar')} onCommit={commitSideWidth} />}
+      <aside id="tree-side" className="tree-side" hidden={!sideOpen} aria-label={tt('tree.editOptions')}>
+        <div className="tree-edit-tools" ref={toolsRef} tabIndex={-1}>
+          {toolsBody}
+          <details className="tree-legend-help"><summary className="disclosure">{tt('tree.weaponLegend')}</summary><p className="tree-hint">{tt('tree.weaponRules')}</p></details>
+        </div>
+      </aside>
+    </section>
+  );
+}
+
+function treeEditError(reason: string | null, lang: Lang): string {
+  const tt = bindT(lang);
+  if (reason === 'passive_point_budget') return tt('tree.pointLimit');
+  if (reason === 'weapon_point_budget') return tt('tree.weaponLimit');
+  if (reason === 'ascendancy_point_budget') return tt('tree.ascLimit');
+  if (reason === 'unsupported_node') return tt('tree.unsupportedNode');
+  if (reason === 'stale_edit') return tt('tree.staleEdit');
+  if (reason === 'backend_unavailable') return tt('tree.editUnavailable');
+  if (reason === 'protected_root') return tt('tree.currentStart');
+  if (reason === 'wrong_weapon_set') return tt('tree.wrongSet');
+  if (isDisconnectedTree(reason)) return tt('tree.disconnectedImport');
+  if (needsTreeConversion(reason)) return tt('tree.invalidImport');
+  return tt('tree.noLegalPath');
+}

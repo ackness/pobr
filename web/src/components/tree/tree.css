@@ -1,3 +1,5 @@
+@layer theme, base, panels, components, utilities, app;
+@layer panels {
 .tree-panel {
   height: 100%;
   display: flex;
@@ -489,3 +491,4 @@
 .tree-conversion-preview article { padding: 8px 0; border-top: 1px solid var(--border-subtle); }
 .tree-conversion-preview li { margin-bottom: 10px; }
 .tree-conversion-preview details p { overflow-wrap: anywhere; }
+}

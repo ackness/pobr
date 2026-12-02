@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
+import { dataFile } from './gameData';
 import { deflateSync, inflateSync } from 'node:zlib';
 import type { ConfigInputValue, PassiveNode } from '../src/api/types';
 import { booted, control, copyCurrentStage, currentStageName, go, hitDps, idle, importCode, noMotion, openSetting, openStage, row, savedState, setLanguage, shareCode } from './configPage';
@@ -20,9 +21,8 @@ const raw: Record<string, ConfigInputValue> = {
   syntheticUnknownFalse: false, syntheticUnknownZero: 0,
   syntheticUnknownNumber: 7.5, syntheticUnknownString: '0042 <raw> & preserved',
 };
-const version = readFileSync('../data/CURRENT', 'utf8').trim();
-const nodes: PassiveNode[] = JSON.parse(readFileSync(`../data/${version}/base/passive_tree.json`, 'utf8'));
-const treeCatalog = JSON.parse(readFileSync(`../data/${version}/overlay/passive_jewels.json`, 'utf8'));
+const nodes: PassiveNode[] = JSON.parse(readFileSync(dataFile('base/passive_tree.json'), 'utf8'));
+const treeCatalog = JSON.parse(readFileSync(dataFile('overlay/passive_jewels.json'), 'utf8'));
 const root = nodes.find(node => node.id === treeCatalog.class_starts.witch)!.skill;
 const number = (text: string) => Number(text.replaceAll(',', ''));
 const saved = savedState;
@@ -92,6 +92,36 @@ async function exportedInputs(page: Page, code: string) {
 test.beforeEach(async ({ page }) => {
   // Only unrelated league discovery is intercepted. No engine or data mocks.
   await page.route('**/api/trade/leagues?realm=*', route => route.fulfill({ json: { leagues: ['Standard'] } }));
+});
+
+test('Config edits and reset send a single input through the real engine worker', async ({ page }) => {
+  await page.addInitScript(() => {
+    const calls: { method: string; args: unknown[] }[] = [];
+    Object.assign(window, { editorCalls: calls });
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (message, options?: StructuredSerializeOptions) {
+      if (message.method === 'startBuildSession' || message.method === 'patchBuildSession') calls.push(message);
+      post.call(this, message, options);
+    };
+  });
+  const key = 'usePowerCharges';
+  await ready(page);
+  await importCode(page, syntheticCode(key, undefined, 'Fireball', 'Power'));
+  await openSetting(page, key);
+  await idle(page);
+  const baseline = await hitDps(page).innerText();
+  await edit(page, key, true);
+  expect(number(await hitDps(page).innerText())).toBeGreaterThan(number(baseline));
+  await reset(page, key);
+  await expect(hitDps(page)).toHaveText(baseline);
+  const calls = await page.evaluate(() => (window as unknown as { editorCalls: { method: string; args: unknown[] }[] }).editorCalls);
+  const last = calls.slice(-3);
+  expect(last.map(call => call.method)).toEqual(['startBuildSession', 'patchBuildSession', 'patchBuildSession']);
+  expect(last.slice(1).map(call => call.args)).toEqual([
+    [expect.any(Number), { op: 'config_input', key, value: true }],
+    [expect.any(Number), { op: 'config_input', key, value: null }],
+  ]);
+  expect(last[1].args[0]).not.toBe(last[2].args[0]);
 });
 
 for (const [key, skill, charge] of cases) {

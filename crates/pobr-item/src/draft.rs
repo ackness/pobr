@@ -3,7 +3,7 @@
 //! Mirrors the structured output of PoB2 `Classes/Item.lua::ParseRaw`
 //! (294-1253), but **drops no information**: the variant name list, per-line
 //! `{range}`/`{variant}` annotations, and unmodeled annotations
-//! (`{tags:...}`) that the calc view (`pobr-core::item_text`) deliberately
+//! (`{tags:...}`) that the calculation view deliberately
 //! discards are all preserved in this draft, to support BuildRaw round-trips
 //! ([`crate::build_raw`]).
 //!
@@ -12,12 +12,9 @@
 //! Byte-for-byte stability is not a hard requirement (PoB2's own BuildRaw
 //! doesn't guarantee it either).
 //!
-//! Note: this draft is an **edit-view** structure; the calc path is still
-//! owned by `pobr-core::item_text`. Their variant-gating / range-resolution
-//! rules will eventually get shared functions from pobr-core — pobr-item
-//! only orchestrates, it doesn't duplicate the rules.
-
-use crate::annotations::{ModLineAnnotations, parse_mod_line};
+use crate::ParsedItem;
+use crate::annotations::{ModLineAnnotations, leading_annotations, parse_mod_line};
+use crate::text::{ItemLine, StateLine, consume_implicit, has_title, rarity_value, state_line};
 
 /// The bucket a mod line belongs to — mirrors ParseRaw's `runeModLines` /
 /// `enchantModLines` / `classRequirementModLines` / `implicitModLines` /
@@ -198,18 +195,21 @@ impl ItemDraft {
     /// non-metadata line is a mod line (annotations stripped, then bucketed).
     /// Unrecognized lines never error (lossless fallback into explicit).
     pub fn parse(raw: &str) -> Result<Self, DraftError> {
-        Self::parse_with_mod_positions(raw, |_| {})
+        ParsedItem::parse(raw).draft()
+    }
+}
+
+impl ParsedItem<'_> {
+    /// Produces the editable view without selecting variants or resolving rolls.
+    pub fn draft(&self) -> Result<ItemDraft, DraftError> {
+        self.draft_with_mod_positions(|_| {})
     }
 
-    fn parse_with_mod_positions(
-        raw: &str,
+    fn draft_with_mod_positions(
+        &self,
         mut record_mod_position: impl FnMut(usize),
-    ) -> Result<Self, DraftError> {
-        let lines: Vec<&str> = raw
-            .lines()
-            .map(str::trim)
-            .filter(|l| !l.is_empty())
-            .collect();
+    ) -> Result<ItemDraft, DraftError> {
+        let lines = &self.lines;
         if lines.is_empty() {
             return Err(DraftError::Empty);
         }
@@ -218,22 +218,18 @@ impl ItemDraft {
         let mut idx = 0;
 
         // Header: Rarity / title / base
-        if let Some(rarity) = lines[idx].strip_prefix("Rarity: ") {
+        if let Some(rarity) = draft_rarity(lines[idx].text) {
             draft.header.rarity = rarity.trim().to_string();
             idx += 1;
         }
         // Title + base: rare/unique/relic get two lines (title, then base);
         // normal/magic get a single line (base only).
-        let has_title = matches!(
-            draft.header.rarity.to_ascii_uppercase().as_str(),
-            "RARE" | "UNIQUE" | "RELIC"
-        );
-        if idx < lines.len() && has_title {
-            draft.header.title = Some(lines[idx].to_string());
+        if idx < lines.len() && has_title(&draft.header.rarity) {
+            draft.header.title = Some(lines[idx].text.to_string());
             idx += 1;
         }
-        if idx < lines.len() && !is_spec_or_state_line(lines[idx]) {
-            draft.header.base_name = lines[idx].to_string();
+        if idx < lines.len() && !is_spec_or_state_line(lines[idx].text) {
+            draft.header.base_name = lines[idx].text.to_string();
             idx += 1;
         }
 
@@ -243,38 +239,33 @@ impl ItemDraft {
         let mut implicit_remaining: usize = 0;
 
         while idx < lines.len() {
-            let line = lines[idx];
+            let source = lines[idx];
             idx += 1;
 
-            if line == "--------" {
+            if source.is_separator() {
                 continue;
             }
+            let line = source.text;
             if line == "Requirements:" {
                 draft.metadata_lines.push(line.to_string());
                 continue;
             }
 
             // State lines (no value).
-            match line {
-                "Corrupted" => {
-                    draft.states.corrupted = true;
-                    continue;
+            if let Some(state) = state_line(line) {
+                match state {
+                    StateLine::Corrupted => draft.states.corrupted = true,
+                    StateLine::TwiceCorrupted => {
+                        draft.states.corrupted = true;
+                        draft.states.double_corrupted = true;
+                    }
+                    StateLine::Mirrored => draft.states.mirrored = true,
+                    StateLine::Sanctified => draft.states.sanctified = true,
                 }
-                "Twice Corrupted" => {
-                    draft.states.corrupted = true;
-                    draft.states.double_corrupted = true;
-                    continue;
-                }
-                "Mirrored" => {
-                    draft.states.mirrored = true;
-                    continue;
-                }
-                "Sanctified" => {
-                    draft.states.sanctified = true;
-                    continue;
-                }
-                "Unreleased: true" => continue,
-                _ => {}
+                continue;
+            }
+            if line == "Unreleased: true" {
+                continue;
             }
 
             // `Spec: Value` metadata line.
@@ -286,8 +277,7 @@ impl ItemDraft {
 
             // Everything else is a mod line. Strip annotations, assign a bucket.
             let (ann, text) = parse_mod_line(line);
-            let bucket = if implicit_remaining > 0 {
-                implicit_remaining -= 1;
+            let bucket = if consume_implicit(&mut implicit_remaining) {
                 bucket_from_annotations(&ann, &text)
             } else if ann.rune {
                 LineBucket::Rune
@@ -360,12 +350,9 @@ impl DisplayLine {
     }
 }
 
-fn display_mod_tags(mut line: &str) -> Vec<String> {
+fn display_mod_tags(line: &str) -> Vec<String> {
     let mut tags = Vec::new();
-    while let Some(tail) = line.trim_start().strip_prefix('{') {
-        let Some((annotation, rest)) = tail.split_once('}') else {
-            break;
-        };
+    for (annotation, _) in leading_annotations(line) {
         if let Some(value) = annotation.strip_prefix("tags:") {
             tags.extend(
                 value
@@ -377,7 +364,6 @@ fn display_mod_tags(mut line: &str) -> Vec<String> {
                     }),
             );
         }
-        line = rest;
     }
     tags.sort_unstable();
     tags.dedup();
@@ -394,36 +380,31 @@ fn display_mod_tags(mut line: &str) -> Vec<String> {
 /// lines vs. mod lines). Returns an empty list on parse failure (empty
 /// input); the caller falls back to undifferentiated rendering.
 pub fn classify_display_lines(raw: &str) -> Vec<DisplayLine> {
+    let parsed = ParsedItem::parse(raw);
     let mut mod_positions = Vec::new();
-    let Ok(draft) =
-        ItemDraft::parse_with_mod_positions(raw, |position| mod_positions.push(position))
-    else {
+    let Ok(draft) = parsed.draft_with_mod_positions(|position| mod_positions.push(position)) else {
         return Vec::new();
     };
     let mut mods = mod_positions.into_iter().zip(draft.lines).peekable();
 
-    let lines: Vec<_> = raw
-        .lines()
-        .map(str::trim)
-        .enumerate()
-        .filter(|(_, line)| !line.is_empty())
-        .collect();
+    let lines = &parsed.lines;
     let mut out = Vec::new();
     let mut idx = 0;
 
     // The Rarity line isn't displayed (the frontend drops it too).
     if lines
         .first()
-        .is_some_and(|(_, line)| line.starts_with("Rarity: "))
+        .is_some_and(|line| draft_rarity(line.text).is_some())
     {
         idx += 1;
     }
-    let has_title = matches!(
-        draft.header.rarity.to_ascii_uppercase().as_str(),
-        "RARE" | "UNIQUE" | "RELIC"
-    );
     let mut name_done = false;
-    if has_title && let Some(&(source_line, line)) = lines.get(idx) {
+    if has_title(&draft.header.rarity)
+        && let Some(&ItemLine {
+            text: line,
+            source_line,
+        }) = lines.get(idx)
+    {
         out.push(DisplayLine::structural(
             line,
             DisplayLineKind::Name,
@@ -432,7 +413,10 @@ pub fn classify_display_lines(raw: &str) -> Vec<DisplayLine> {
         name_done = true;
         idx += 1;
     }
-    if let Some(&(source_line, line)) = lines.get(idx)
+    if let Some(&ItemLine {
+        text: line,
+        source_line,
+    }) = lines.get(idx)
         && !draft.header.base_name.is_empty()
         && line == draft.header.base_name
     {
@@ -448,7 +432,14 @@ pub fn classify_display_lines(raw: &str) -> Vec<DisplayLine> {
         idx += 1;
     }
 
-    for (position, &(source_line, line)) in lines.iter().enumerate().skip(idx) {
+    for (
+        position,
+        &ItemLine {
+            text: line,
+            source_line,
+        },
+    ) in lines.iter().enumerate().skip(idx)
+    {
         let selection_header = matches!(
             line.split_once(':').map(|(key, _)| key),
             Some(
@@ -607,12 +598,15 @@ fn split_spec_line(line: &str) -> Option<(&str, &str)> {
     Some((spec.trim(), val.trim()))
 }
 
+// The draft's legacy format requires a space after the header key; the
+// stricter calculation projection validates the rarity rather than its spacing.
+fn draft_rarity(line: &str) -> Option<&str> {
+    rarity_value(line)?.strip_prefix(' ')
+}
+
 /// Whether a line is a `Spec:` or state line (used to decide the header/base boundary).
 fn is_spec_or_state_line(line: &str) -> bool {
-    matches!(
-        line,
-        "Corrupted" | "Mirrored" | "Sanctified" | "Twice Corrupted"
-    ) || split_spec_line(line).is_some()
+    state_line(line).is_some() || split_spec_line(line).is_some()
 }
 
 fn catalyst_descriptor(spec: &str) -> Option<&str> {

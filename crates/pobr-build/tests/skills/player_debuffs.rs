@@ -1,7 +1,8 @@
+use pobr_build::SessionDetailExt;
 use pobr_build::{BuildData, DataOrchestratorOptions, calculate_with_data, parse_build};
-use pobr_core::calc::OutputTable;
+use pobr_calc::calc::OutputTable;
 
-fn calculate(data: &BuildData, inputs: &str, extra: &[&str], reference: bool) -> OutputTable {
+fn calculate(data: &BuildData, inputs: &str, extra: &[&str]) -> OutputTable {
     let xml = format!(
         r#"<PathOfBuilding2>
 <Build level="80" className="Witch" ascendClassName="None" mainSocketGroup="1"/>
@@ -9,13 +10,10 @@ fn calculate(data: &BuildData, inputs: &str, extra: &[&str], reference: bool) ->
 <Config>{inputs}</Config></PathOfBuilding2>"#
     );
     let build = parse_build(&xml).unwrap();
-    let mut options = DataOrchestratorOptions {
+    let options = DataOrchestratorOptions {
         extra_modifier_texts: extra.iter().map(|text| text.to_string()).collect(),
         ..Default::default()
     };
-    if reference {
-        options = options.on_reference_basis();
-    }
     calculate_with_data(&build, data, &options).unwrap()
 }
 
@@ -26,12 +24,8 @@ fn configured_player_shock_reads_its_effect_reduction_in_game_mode() {
     let reduced = ["40% reduced effect of Shock on you"];
     // Retain the imported config's existing 15% magnitude: 15 * .6 = 9%.
     // Stormwalker's game stat is a 40% reduction, not 40 percentage points.
-    for (extra, reference, expected) in [
-        (&[][..], false, 1.15),
-        (&reduced[..], false, 1.09),
-        (&reduced[..], true, 1.15),
-    ] {
-        let output = calculate(&data, inputs, extra, reference);
+    for (extra, expected) in [(&[][..], 1.15), (&reduced[..], 1.09)] {
+        let output = calculate(&data, inputs, extra);
         assert!((output.taken_multi_physical - expected).abs() < 1e-9);
     }
 }
@@ -40,13 +34,13 @@ fn configured_player_shock_reads_its_effect_reduction_in_game_mode() {
 fn configured_chill_reaches_action_speed_only_when_active_and_supplied() {
     let data = crate::test_data();
     let reduction = ["40% reduced Effect of Chill on you"];
-    let plain = calculate(&data, "", &reduction, false);
+    let plain = calculate(&data, "", &reduction);
     for (state, speed) in [(true, 0.7), (false, 1.0)] {
         let inputs = format!(
             r#"<Input name="conditionChilled" boolean="{state}"/>
 <Input name="conditionChilledEffect" number="50"/>"#
         );
-        let output = calculate(&data, &inputs, &reduction, false);
+        let output = calculate(&data, &inputs, &reduction);
         assert!((output.action_rate / plain.action_rate - speed).abs() < 1e-5);
         assert_eq!(output.effective_movement_speed_mod, speed);
     }
@@ -54,7 +48,6 @@ fn configured_chill_reaches_action_speed_only_when_active_and_supplied() {
         &data,
         r#"<Input name="conditionChilled" boolean="true"/>"#,
         &reduction,
-        false,
     );
     assert_eq!(unspecified.action_rate, plain.action_rate);
 }
@@ -83,23 +76,23 @@ fn self_duration_support_buffs_reach_the_display_views() {
         "SelfFreezeDuration",
         "SelfShockDuration",
     ] {
-        assert_eq!(pobr_core::display_value(&out, id), 40.0, "{id}");
+        assert_eq!(pobr_build::display_value(&out, id), 40.0, "{id}");
     }
     for id in [
         "SelfBleedDuration",
         "SelfPoisonDuration",
         "SelfChillDuration",
     ] {
-        assert_eq!(pobr_core::display_value(&out, id), 80.0, "{id}");
+        assert_eq!(pobr_build::display_value(&out, id), 80.0, "{id}");
     }
 }
 
 #[test]
 fn freeze_poison_and_blind_self_views_read_their_game_stats() {
     let data = crate::test_data();
-    let plain = calculate(&data, "", &[], false);
+    let plain = calculate(&data, "", &[]);
     for id in ["SelfFreezeEffect", "SelfPoisonEffect", "SelfBlindDuration"] {
-        assert_eq!(pobr_core::display_value(&plain, id), 100.0, "{id}");
+        assert_eq!(pobr_build::display_value(&plain, id), 100.0, "{id}");
     }
     // non_damaging_ailment_effect_+%_on_self: 100 - 35 = 65% Freeze effect.
     // unaffected_by_damaging_ailments: Poison magnitude on you is 0.
@@ -112,11 +105,10 @@ fn freeze_poison_and_blind_self_views_read_their_game_stats() {
             "Unaffected by Damaging Ailments",
             "Debuffs on you expire 10% faster",
         ],
-        false,
     );
-    assert_eq!(pobr_core::display_value(&out, "SelfFreezeEffect"), 65.0);
-    assert_eq!(pobr_core::display_value(&out, "SelfPoisonEffect"), 0.0);
-    assert!((pobr_core::display_value(&out, "SelfBlindDuration") - 100.0 / 1.1).abs() < 1e-9);
+    assert_eq!(pobr_build::display_value(&out, "SelfFreezeEffect"), 65.0);
+    assert_eq!(pobr_build::display_value(&out, "SelfPoisonEffect"), 0.0);
+    assert!((pobr_build::display_value(&out, "SelfBlindDuration") - 100.0 / 1.1).abs() < 1e-9);
 }
 
 #[test]
@@ -146,14 +138,14 @@ fn inflicted_shock_and_chill_durations_reconstruct_from_their_detail() {
         let plain = diagnose(&build, &data, &options).unwrap();
         // Game keyword: Shock and Chill last 8 seconds on non-players.
         assert_eq!(
-            pobr_core::display_value(plain.session.output(), stat),
+            pobr_build::display_value(plain.session.output(), stat),
             8.0,
             "{stat}"
         );
         options.extra_modifier_texts = vec![line.into()];
         let result = diagnose(&build, &data, &options).unwrap();
         assert!(result.session.unsupported_modifier_texts().is_empty());
-        let value = pobr_core::display_value(result.session.output(), stat);
+        let value = pobr_build::display_value(result.session.output(), stat);
         // 8 * (1 + 20 / 100) = 9.6, before any enemy debuff expiration.
         let detail = result.session.derived_detail(stat).unwrap();
         let input = |id| detail.inputs.iter().find(|(name, _)| name == id).unwrap().1;

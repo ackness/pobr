@@ -28,10 +28,10 @@ VERSION="$(basename "$DATA")"
 VENDOR="$ROOT/vendor/PathOfBuilding-PoE2/src"
 REPORT_DIR="$ROOT/.cache/modifier-audit/$VERSION"
 mkdir -p "$REPORT_DIR" "$DATA/generated"
-PRECOMPILE=(cargo run --quiet -p precompile-mods -- --data "$DATA")
+PRECOMPILE=(cargo run --quiet -p pobr-parity -- mod-audit --data "$DATA")
 
 if [[ "$ORACLE" -eq 1 ]]; then
-    PIN="$(bash devs/scripts/driver.sh reference commit)"
+    PIN="$(python3 -m devtools dev reference commit)"
     ACTUAL="$(git -C "$VENDOR" rev-parse HEAD)"
     [[ "$PIN" == "$ACTUAL" ]] || {
         echo "Vendor differs from reference pin ($PIN); run mise run vendor." >&2

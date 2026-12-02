@@ -6,14 +6,13 @@
 use std::cmp::Ordering;
 use std::fmt::Write as _;
 
-use pobr_build::ReferenceRow;
 use pobr_build::breakdown::{
     AilmentBreakdown, BREAKDOWN_STATS, BreakdownFormula, BreakdownMod, HitDamageTable,
     HitMitigationRow, SkillDotRow, StatBreakdown, minion_stat_breakdown, stat_breakdown,
 };
-use pobr_core::calc::{CalculationSession, MinionOutput};
-use pobr_core::display_catalog::{display_catalog, display_value};
-use pobr_data::display_stat::ParityStatus;
+use pobr_build::display_catalog::{display_catalog, display_value};
+use pobr_calc::calc::MinionOutput;
+use pobr_rules::session::CalculationSession;
 use serde::Serialize;
 
 use crate::CalculateBuildReport;
@@ -28,12 +27,6 @@ pub struct BuildDetail {
     /// ([`BREAKDOWN_STATS`]), or modifier names, which are aggregated under
     /// their own name. Empty: no breakdowns.
     pub breakdown: Vec<String>,
-    /// Calculate on the basis of the reference values the code carries
-    /// ([`pobr_build::DataOrchestratorOptions::on_reference_basis`]): the
-    /// models their exporter lacks are off for the whole report, so the
-    /// output and the breakdowns answer the question the reference, and
-    /// PoB2, answers.
-    pub reference_basis: bool,
     /// Report what the calculation did with each of the build's lines
     /// ([`pobr_build::usage::line_usage`]).
     pub usage: bool,
@@ -46,12 +39,6 @@ pub struct StatBreakdownEntry {
     pub stat: String,
     /// The displayed value, when `stat` is a computed display stat.
     pub value: Option<f64>,
-    /// The exporting tool's (PoB2's) output name for the stat.
-    pub pob_key: Option<String>,
-    /// The value the build code carries under `pob_key`. Present only when
-    /// the report compares with the code's values
-    /// ([`CalculateBuildReport::reference`]) and the two are comparable.
-    pub reference: Option<f64>,
     /// `None` when the calculation has neither modifier lines nor steps for
     /// the stat (or it is a damaging ailment the skill does not apply).
     pub breakdown: Option<StatBreakdown>,
@@ -91,13 +78,11 @@ fn minion_value(minion: &MinionOutput, stat: &str) -> Option<f64> {
 }
 
 /// The breakdown of each stat in `stats` from the finished `session`.
-/// `rows` is the comparison with the build code's values, when the report
-/// makes it. A stat named `Minion:<stat>` is of `minion`, the main skill's
+/// A stat named `Minion:<stat>` is of `minion`, the main skill's
 /// minion and its position among the minions the calculation created.
 pub(crate) fn breakdown_entries(
     session: &CalculationSession,
     stats: &[String],
-    rows: &[ReferenceRow],
     minion: Option<(usize, &MinionOutput)>,
 ) -> Vec<StatBreakdownEntry> {
     let output = session.output();
@@ -106,29 +91,17 @@ pub(crate) fn breakdown_entries(
         .iter()
         .map(|stat| {
             if let Some(name) = stat.strip_prefix(MINION_PREFIX) {
-                let row = rows.iter().find(|row| row.pob_key == *stat);
                 return StatBreakdownEntry {
                     stat: stat.clone(),
                     value: minion.and_then(|(_, minion)| minion_value(minion, name)),
-                    pob_key: Some(stat.clone()),
-                    reference: row.map(|row| row.reference),
                     breakdown: minion
                         .and_then(|(index, _)| minion_stat_breakdown(session, index, name)),
                 };
             }
-            let def = catalog.iter().find(|def| {
-                def.id.as_str() == stat.as_str() && def.parity_status == ParityStatus::Computed
-            });
-            // The comparison picks the reference's own name where it has two
-            // (a rate of hits beside the rate of use).
-            let row = rows.iter().find(|row| row.id == *stat);
+            let def = catalog.iter().find(|def| def.id.as_str() == stat.as_str());
             StatBreakdownEntry {
                 stat: stat.clone(),
                 value: def.map(|def| display_value(output, def.id.as_str())),
-                pob_key: row
-                    .map(|row| row.pob_key.clone())
-                    .or_else(|| def.and_then(|def| def.pob_key.clone())),
-                reference: row.map(|row| row.reference),
                 breakdown: stat_breakdown(session, stat),
             }
         })
@@ -456,16 +429,8 @@ pub fn render_breakdowns(report: &CalculateBuildReport) -> String {
     let b = &report.build;
     let _ = writeln!(
         s,
-        "build: Lv{} {}/{} · data {}{}",
-        b.level,
-        b.class_name,
-        b.ascendancy_name,
-        report.data_version,
-        if report.reference_basis {
-            " · on the reference's basis"
-        } else {
-            ""
-        }
+        "build: Lv{} {}/{} · data {}",
+        b.level, b.class_name, b.ascendancy_name, report.data_version
     );
     if !report.missing_items.is_empty() {
         let _ = writeln!(
@@ -479,19 +444,6 @@ pub fn render_breakdowns(report: &CalculateBuildReport) -> String {
             s,
             "{} modifier line(s) not understood (--usage lists them with their sources)",
             report.unsupported_modifiers.len()
-        );
-    }
-    if !report.reference_basis
-        && let Some(reference) = &report.reference
-        && (reference.at_own_rate_of_use
-            || reference.rain_hits_whenever_allowed
-            || reference.periodic_hits_assume_sustained
-            || reference.exporter_absent_rules_omitted)
-    {
-        let _ = writeln!(
-            s,
-            "the code's reference counts the main skill on its exporter's basis; \
-             --reference-basis calculates on it"
         );
     }
     if let Some(main) = &report.main_skill {
@@ -558,39 +510,12 @@ pub fn render_breakdowns(report: &CalculateBuildReport) -> String {
             }
             None => header.push_str(" (aggregated under its own name)"),
         }
-        if let Some(key) = &entry.pob_key {
-            let _ = write!(header, " · PoB2 {key}");
-        }
-        if let Some(reference) = entry.reference {
-            let _ = write!(header, " · code reference {}", num(reference));
-            if let Some(value) = entry.value
-                && reference != 0.0
-            {
-                let _ = write!(header, " (ratio {})", num(value / reference));
-            }
-        }
         let _ = writeln!(s, "{header}");
         match &entry.breakdown {
             Some(breakdown) => write_breakdown(&mut s, "  ", breakdown),
             None => {
                 let _ = writeln!(s, "  no modifier lines or steps for this stat");
             }
-        }
-    }
-    let changed_rules: Vec<_> = report
-        .beyond_pob2
-        .iter()
-        .filter(|rule| rule.changed_rows > 0)
-        .collect();
-    if !changed_rules.is_empty() {
-        let _ = writeln!(s);
-        let _ = writeln!(s, "== beyond PoB2 ({} active rule(s))", changed_rules.len());
-        for rule in changed_rules {
-            let _ = writeln!(
-                s,
-                "  {} ({} reference row(s)) · {}",
-                rule.rule_id, rule.changed_rows, rule.game_source
-            );
         }
     }
     if let Some(usage) = &report.usage {

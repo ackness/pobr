@@ -60,6 +60,23 @@ for (const lang of ['en-US', 'zh-CN', 'zh-TW'] as const) {
   });
 }
 
+test('narrow Calcs moves keyboard focus to the detail and back to the selected metric', async ({ page }) => {
+  await importBuild(page, code);
+  await pageLink(page, 'Calculations').click();
+  await page.setViewportSize({ width: 720, height: 900 });
+  const row = page.locator('#breakdown-TotalDPS');
+  const detail = page.locator('#calcs-detail');
+  await expect(row).toBeVisible();
+  await expect(detail).toBeHidden();
+  await row.press('Enter');
+  await expect(detail.locator('h3')).toBeFocused();
+  await expect(row).toBeHidden();
+  await detail.locator('.calcs-back-to-list').press('Enter');
+  await expect(row).toBeFocused();
+  await expect(row).toHaveAttribute('aria-pressed', 'true');
+  await expect(detail).toBeHidden();
+});
+
 test('View minion selects its actor and default metric and focuses the detail heading', async ({ page }) => {
   await importBuild(page, code);
   await pageLink(page, 'Calculations').click();

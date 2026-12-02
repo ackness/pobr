@@ -3,22 +3,22 @@
 最后核对：2026-11-15。本页原地更新：状态变化时直接改写，不追加历史。
 长期设计与规则见[数据架构](data-architecture.md)，命令见[数据管线](../pipeline/README.md)。
 
-活动目标为 `poe2`／`0.5.5.8`／international。包、manifest、运行身份与紧凑发行身份都以[数据锁](../pipeline/data.lock.json)为准，
+活动目标、包、manifest、运行身份与紧凑发行身份都以[数据锁](../pipeline/data.lock.json)和 `data/CURRENT` 为准，
 换数据用 `mise run data:bump`。每个 owner Release 的 `receipt.json` 记录它的全部来源 pin，
 见 [RePoE Releases](https://github.com/ackness/repoe/releases)（`game/<patch>-<n>`，流程见 [RELEASING.md](https://github.com/ackness/repoe/blob/master/RELEASING.md)）
-与[翻译库 Releases](https://github.com/ackness/poe2-zh-cn-stats/releases)（`locale/<patch>-<n>`，流程见 [RELEASING.md](https://github.com/ackness/poe2-zh-cn-stats/blob/main/RELEASING.md)）；本页不复制哈希与发布记录。
+与[翻译库 Releases](https://github.com/ackness/poe2-zh-cn-stats/releases)（`locale/<patch>-<n>`，流程见 [RELEASING.md](https://github.com/ackness/poe2-zh-cn-stats/blob/main/RELEASING.md)）；本页不复制版本号、哈希与发布记录。
 PoBR 一侧的换数据、发版与回退步骤见 [RELEASING.md](../RELEASING.md)。
 
 ## 发布与采用
 
 | 能力 | 状态 | 阻塞项 |
 | --- | --- | --- |
-| 游戏包 | `game/0.5.5.8-1`，数据锁从真实 Release 固定。包含英文宝石说明、技能类型表、原生 stat packet，以及按目标 facts 投影的可选物品类别英文成员 `overlay/item_class_names.json`（`contract/1.4`）；引擎内嵌数据的保留项见 `crates/pobr-data/tests/no_embedded_data.rs` | 无 |
-| 语言包 | `locale/0.5.5.8-1`，数据锁从真实 Release 固定。沿用已登记的简中词条、宝石说明与繁中显示来源，简中和繁中均提供与目标游戏成员按稳定 ID、精确英文核对的 `ItemClasses.Name` 作用域。只换语言发布不需要新的游戏发布；锁的 `locale` 须是语言包提供的语言（当前支持英文、简中、繁中） | 无 |
-| 测试夹具 | `test_fixtures` 按 `handoff/*` tag + commit 拉取，发布时的 `target` 仍为 `0.5.5.5`；换活动目标不重贴夹具身份 | 无 |
+| 游戏包 | 由[数据锁](../pipeline/data.lock.json)从真实 Release 固定。包含英文宝石说明、技能类型表、原生 stat packet，以及按目标 facts 投影的可选物品类别英文成员 `overlay/item_class_names.json`（`contract/1.4`）；引擎内嵌数据的保留项见 `crates/pobr-data/tests/no_embedded_data.rs` | 无 |
+| 语言包 | 由[数据锁](../pipeline/data.lock.json)从真实 Release 固定。沿用已登记的简中词条、宝石说明与繁中显示来源，简中和繁中均提供与目标游戏成员按稳定 ID、精确英文核对的 `ItemClasses.Name` 作用域。只换语言发布不需要新的游戏发布；锁的 `locale` 须是语言包提供的语言（当前支持英文、简中、繁中） | 无 |
+| 测试夹具 | `test_fixtures` 按 `handoff/*` tag + commit 拉取，保留发布时的原始 `target`；换活动目标不重贴夹具身份 | 无 |
 | 运行 manifest | 按 owner 组合：游戏 snapshot 只列游戏成员，`data:prepare` 加入语言包的 `i18n/**` 并推出 `languages`。仍列语言成员的旧游戏 snapshot（`game/0.5.5.5-1` 及更早）和未声明 `contract_version` 的 schema 3 manifest 都被拒绝 | 无（已生效；真实 Release 的采用见“游戏包”） |
 | PoBR 自有规则 | `local_mods.json`、`special_mods.json` 在锁的 `shared_files`；九份构筑配置选项编译进 `crates/pobr-gamedata/src/domains/config_options/`，计入引擎身份 | 无 |
-| 采用流程 | 当前锁由真实 Release 双 owner bump 生成；固定测试绑定组合 manifest 的游戏部分，换游戏包时复核成员差异再重绑 | 每次数据 bump 须通过审阅、PR gate 与 Full CI |
+| 采用流程 | 当前锁由真实 Release 双 owner bump 生成；真实数据测试采用结构不变量（精确计数迁至合成夹具），L2 在 0 数值变化时允许跨锁自动通过 | 每次数据 bump 须通过审阅、PR gate 与 Full CI |
 | 新补丁迁移与回退 | 换目标时同步完成双包改锁、组合安装、消费者绑定迁移与四步组合验收；正式包与本地已验组合保持成员、运行及紧凑身份一致 | 线上回退须在发版窗口手动验收；数据 PR 与应用发版分别完成采用和上线 |
 | 部署 | 锁合并到 master 只跑 Full CI；生产站点只由稳定 `v0.x.y` tag 部署（[RELEASING.md](../RELEASING.md)）。线上数据是该 tag 提交上的锁（`git show v0.x.y:pipeline/data.lock.json`），站点顶栏显示版本号 | 无 |
 | 发行包 | Web 与独立 WASM 发布逐文件快照；紧凑发行身份须与当前锁重算结果一致，本地 release E2E 与 CI 验证对应应用候选 | 见下表“玩家验收与性能” |

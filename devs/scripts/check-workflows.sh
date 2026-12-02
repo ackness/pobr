@@ -11,8 +11,8 @@ while IFS= read -r -d '' script; do bash -n "$script"; done < <(
 # https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency
 actionlint -ignore 'unexpected key "queue" for "concurrency" section'
 python3 -m unittest discover -s devs/scripts -p 'test_*.py'
-python3 -m unittest discover -s web/scripts -p '*_test.py'
+python3 -m unittest discover -s devtools/tests -t . -p 'test_*.py'
 python3 -m unittest discover -s pipeline -t . -p 'test_*.py'
 python3 -m pipeline.imports.check_data_ownership
-python3 devs/scripts/check-docs.py
+python3 -m devtools check-docs
 node --test web/scripts/*.test.mjs

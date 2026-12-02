@@ -7,7 +7,7 @@
 //! meta gem; a build code can list one there, and it is then a skill the
 //! character uses itself, whose critical hits fill the gem.
 //!
-//! The rules and where they come from are in `pobr_core::calc::energy`, and
+//! The rules and where they come from are in `pobr_calc::calc::energy`, and
 //! `skills::energy_triggers` tests them against the game's own numbers. This
 //! suite pins what one build gives, so that a change to any step between the
 //! build code and the trigger rate shows: the source skill's own numbers,

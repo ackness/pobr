@@ -1,0 +1,489 @@
+"""Offline unit tests for the bot-PR sync tool (`devtools/patch_sync_pr.py`).
+
+Never touches the real network, GitHub, or a remote repository: `gh` calls are
+faked through the injected `run` callable, Git operations run for real against
+a throwaway local repo + local bare "origin", and the heavy `patch:sync`
+pipeline itself is replaced by a tiny subprocess that reuses the real
+`patch_sync.prepare_pr_files` so the single-file diff/PR-body contract stays
+exercised faithfully without needing real snapshot/pack fixtures.
+"""
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+tempfile_import = __import__("tempfile")
+import unittest
+from string import Template
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+
+from devtools import patch_sync_pr  # noqa: E402
+from pipeline.runtime import v3_lock  # noqa: E402
+
+
+PATCH = "0.5.5.8"
+FACTS_SHA = "a" * 64
+FACTS_BYTES = 1111
+LOCALE_SHA = "b" * 64
+LOCALE_BYTES = 2222
+FACTS_OWNER = v3_lock.OWNERS["facts"]
+LOCALE_OWNER = v3_lock.OWNERS["locale"]
+FACTS_ASSET = f"repoe-facts-{PATCH}.zip"
+LOCALE_ASSET = f"pobr-locale-{PATCH}.zip"
+
+FAKE_SYNC_TEMPLATE = Template('''#!/usr/bin/env python3
+import json
+import argparse
+import sys
+from pathlib import Path
+
+sys.path.insert(0, "$real_root")
+from devtools import patch_sync  # noqa: E402
+from pipeline.runtime import v3_lock  # noqa: E402
+
+FACTS_SHA = "$facts_sha"
+FACTS_BYTES = $facts_bytes
+LOCALE_SHA = "$locale_sha"
+LOCALE_BYTES = $locale_bytes
+
+parser = argparse.ArgumentParser()
+parser.add_argument("--patch", required=True)
+parser.add_argument("--facts", required=True)
+parser.add_argument("--locale", required=True)
+parser.add_argument("--formal", action="store_true")
+parser.add_argument("--prepare-pr", action="store_true")
+parser.add_argument("--out", required=True)
+parser.add_argument("--fetch", action="store_true")
+parser.add_argument("--cache")
+parser.add_argument("--pobr-pack")
+parser.add_argument("--offline", action="store_true")
+parser.add_argument("--trusted-lock")
+args, _ = parser.parse_known_args()
+
+root = Path.cwd()
+out_dir = Path(args.out)
+out_dir.mkdir(parents=True, exist_ok=True)
+
+facts_asset = "repoe-facts-{0}.zip".format(args.patch)
+locale_asset = "pobr-locale-{0}.zip".format(args.patch)
+doc = {
+    "schema": v3_lock.SCHEMA,
+    "target": {"game": "poe2", "game_patch": args.patch, "realm": "international"},
+    "locale": "zh-CN",
+    "inputs": {
+        "facts": {
+            "repository": v3_lock.OWNERS["facts"], "tag": args.facts, "asset": facts_asset,
+            "url": v3_lock.canonical_release_url(v3_lock.OWNERS["facts"], args.facts, facts_asset),
+            "bytes": FACTS_BYTES, "sha256": FACTS_SHA,
+        },
+        "locale": {
+            "repository": v3_lock.OWNERS["locale"], "tag": args.locale, "asset": locale_asset,
+            "url": v3_lock.canonical_release_url(v3_lock.OWNERS["locale"], args.locale, locale_asset),
+            "bytes": LOCALE_BYTES, "sha256": LOCALE_SHA,
+        },
+    },
+    "compat_seed": dict(v3_lock.DEFAULT_COMPAT_SEED),
+}
+v3_lock.validate(doc, allow_candidate=False)
+
+receipt = {
+    "passed": True,
+    "mode": "formal",
+    "verifications": {
+        "l2": {"ran": True, "report_valid": True, "l2_zero_diff": True},
+        "display_audit": {"ran": True, "passed": True},
+    },
+    "strict_pack": True,
+    "outputs": {
+        "full_snapshot": {"manifest": {"sha256": "f" * 64}},
+        "web_pack": {"release_id": "release-test"},
+    },
+}
+pr_info = patch_sync.prepare_pr_files(root, out_dir, doc, receipt)
+receipt["pr"] = pr_info
+
+(out_dir / "data.lock.v3.json").write_bytes(v3_lock.encoded(doc))
+(out_dir / "build-receipt.json").write_text(json.dumps(receipt, sort_keys=True), encoding="utf-8")
+''')
+
+
+def make_lock_doc(patch, facts_tag, locale_tag):
+    return {
+        "schema": v3_lock.SCHEMA,
+        "target": {"game": "poe2", "game_patch": patch, "realm": "international"},
+        "locale": "zh-CN",
+        "inputs": {
+            "facts": {
+                "repository": FACTS_OWNER, "tag": facts_tag, "asset": FACTS_ASSET,
+                "url": v3_lock.canonical_release_url(FACTS_OWNER, facts_tag, FACTS_ASSET),
+                "bytes": FACTS_BYTES, "sha256": FACTS_SHA,
+            },
+            "locale": {
+                "repository": LOCALE_OWNER, "tag": locale_tag, "asset": LOCALE_ASSET,
+                "url": v3_lock.canonical_release_url(LOCALE_OWNER, locale_tag, LOCALE_ASSET),
+                "bytes": LOCALE_BYTES, "sha256": LOCALE_SHA,
+            },
+        },
+        "compat_seed": dict(v3_lock.DEFAULT_COMPAT_SEED),
+    }
+
+
+class OwnerVerificationTests(unittest.TestCase):
+    """Unit-level coverage of tag parsing, Release listing and SHA256SUMS verification."""
+
+    def test_parse_owner_tag_and_patch_tuple_reject_malformed_input(self):
+        self.assertEqual(patch_sync_pr.parse_owner_tag("facts", f"facts/{PATCH}-5"),
+                         (PATCH, 5, FACTS_ASSET))
+        with self.assertRaisesRegex(ValueError, "Expected a published"):
+            patch_sync_pr.parse_owner_tag("facts", "facts/not-a-tag")
+        with self.assertRaisesRegex(ValueError, "disagrees with patch"):
+            patch_sync_pr.parse_owner_tag("facts", f"facts/{PATCH}-5", expected_patch="0.5.5.9")
+        with self.assertRaisesRegex(ValueError, "Invalid patch"):
+            patch_sync_pr.patch_tuple("not-a-patch")
+
+    def _gh_run(self, *, api_rows=None, view_meta=None, sums=None):
+        def run(cmd, *, cwd=None, env=None, input_bytes=None):
+            self.assertEqual(cmd[0], "gh")
+            if cmd[1] == "api":
+                lines = "\n".join(json.dumps(row) for row in (api_rows or []))
+                return subprocess.CompletedProcess(cmd, 0, (lines + "\n" if lines else "").encode(), b"")
+            if cmd[1] == "release" and cmd[2] == "view":
+                tag = cmd[3]
+                meta = (view_meta or {}).get(tag)
+                if meta is None:
+                    return subprocess.CompletedProcess(cmd, 1, b"", b"not found\n")
+                return subprocess.CompletedProcess(cmd, 0, json.dumps(meta).encode(), b"")
+            if cmd[1] == "release" and cmd[2] == "download":
+                tag = cmd[3]
+                raw = (sums or {}).get(tag)
+                if raw is None:
+                    return subprocess.CompletedProcess(cmd, 1, b"", b"missing\n")
+                return subprocess.CompletedProcess(cmd, 0, raw, b"")
+            raise AssertionError(f"Unexpected gh command: {cmd}")
+        return run
+
+    def test_list_published_owner_releases_filters_drafts_prereleases_and_rejects_duplicates(self):
+        run = self._gh_run(api_rows=[
+            {"tag_name": f"facts/{PATCH}-1", "draft": False, "prerelease": False,
+             "published_at": "2026-11-01T00:00:00Z", "assets": []},
+            {"tag_name": f"facts/{PATCH}-2", "draft": False, "prerelease": False,
+             "published_at": "2026-11-02T00:00:00Z", "assets": []},
+            {"tag_name": f"facts/{PATCH}-9", "draft": True, "prerelease": False,
+             "published_at": "2026-11-03T00:00:00Z", "assets": []},
+            {"tag_name": f"facts/{PATCH}-8", "draft": False, "prerelease": True,
+             "published_at": "2026-11-03T00:00:00Z", "assets": []},
+            {"tag_name": "facts/0.5.5.9-1", "draft": False, "prerelease": False,
+             "published_at": "2026-11-04T00:00:00Z", "assets": []},
+        ])
+        found = patch_sync_pr.list_published_owner_releases(run, "facts", PATCH)
+        self.assertEqual(found, {1: f"facts/{PATCH}-1", 2: f"facts/{PATCH}-2"})
+
+        run_dupe = self._gh_run(api_rows=[
+            {"tag_name": f"facts/{PATCH}-1", "draft": False, "prerelease": False,
+             "published_at": "2026-11-01T00:00:00Z", "assets": []},
+            {"tag_name": f"facts/{PATCH}-1", "draft": False, "prerelease": False,
+             "published_at": "2026-11-05T00:00:00Z", "assets": []},
+        ])
+        with self.assertRaisesRegex(ValueError, "Duplicate published Release"):
+            patch_sync_pr.list_published_owner_releases(run_dupe, "facts", PATCH)
+
+    def test_verify_published_owner_release_happy_path_and_failure_modes(self):
+        tag = f"facts/{PATCH}-1"
+        good_meta = {
+            "tagName": tag, "isDraft": False, "isPrerelease": False,
+            "publishedAt": "2026-11-01T00:00:00Z",
+            "assets": [
+                {"name": FACTS_ASSET, "state": "uploaded", "size": FACTS_BYTES, "digest": f"sha256:{FACTS_SHA}"},
+                {"name": "SHA256SUMS", "state": "uploaded", "size": 90},
+            ],
+        }
+        good_sums = f"{FACTS_SHA}  {FACTS_ASSET}\n".encode()
+        run = self._gh_run(view_meta={tag: good_meta}, sums={tag: good_sums})
+        result = patch_sync_pr.verify_published_owner_release(run, "facts", tag, PATCH)
+        self.assertEqual(result, {
+            "kind": "facts", "repository": FACTS_OWNER, "tag": tag, "patch": PATCH,
+            "sequence": 1, "asset": FACTS_ASSET, "bytes": FACTS_BYTES, "sha256": FACTS_SHA,
+        })
+
+        draft_meta = dict(good_meta, isDraft=True)
+        run_draft = self._gh_run(view_meta={tag: draft_meta}, sums={tag: good_sums})
+        with self.assertRaisesRegex(ValueError, "not a published non-draft"):
+            patch_sync_pr.verify_published_owner_release(run_draft, "facts", tag, PATCH)
+
+        missing_asset_meta = dict(good_meta, assets=[{"name": "SHA256SUMS", "state": "uploaded", "size": 90}])
+        run_missing = self._gh_run(view_meta={tag: missing_asset_meta}, sums={tag: good_sums})
+        with self.assertRaisesRegex(ValueError, "missing uploaded asset"):
+            patch_sync_pr.verify_published_owner_release(run_missing, "facts", tag, PATCH)
+
+        bad_sums = f"{'c' * 64}  {FACTS_ASSET}\n".encode()
+        run_bad_sums = self._gh_run(view_meta={tag: good_meta}, sums={tag: bad_sums})
+        with self.assertRaisesRegex(ValueError, "digest"):
+            patch_sync_pr.verify_published_owner_release(run_bad_sums, "facts", tag, PATCH)
+
+
+class DowngradeGuardTests(unittest.TestCase):
+    """compare_against_existing / lock_order_from_doc must block any regression."""
+
+    def test_older_patch_and_older_sequence_are_rejected_same_patch_is_allowed(self):
+        existing = make_lock_doc(PATCH, f"facts/{PATCH}-5", f"locale/{PATCH}-3")
+
+        older_patch = patch_sync_pr.compare_against_existing("0.5.5.7", 9, 9, existing, "base")
+        self.assertIsNotNone(older_patch)
+        self.assertEqual(older_patch[0], "skipped-older-than-base")
+
+        older_facts_seq = patch_sync_pr.compare_against_existing(PATCH, 4, 3, existing, "base")
+        self.assertEqual(older_facts_seq[0], "skipped-downgrade-vs-base")
+
+        older_locale_seq = patch_sync_pr.compare_against_existing(PATCH, 5, 2, existing, "open-pr")
+        self.assertEqual(older_locale_seq[0], "skipped-downgrade-vs-open-pr")
+
+        self.assertIsNone(patch_sync_pr.compare_against_existing(PATCH, 5, 3, existing, "base"))
+        self.assertIsNone(patch_sync_pr.compare_against_existing(PATCH, 6, 4, existing, "base"))
+        self.assertIsNone(patch_sync_pr.compare_against_existing("0.5.5.9", 1, 1, existing, "base"))
+
+
+class SyncPrIntegrationTests(unittest.TestCase):
+    """End-to-end `sync_pr` behaviour against a real local Git repo + fake `gh`."""
+
+    def setUp(self):
+        self._tmp = tempfile_import.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        tmp = Path(self._tmp.name)
+        self.root = tmp / "repo"
+        self.root.mkdir()
+        (self.root / "pipeline").mkdir()
+        (self.root / "pipeline/data.lock.json").write_text('{"schema":"pobr-data-lock/v2"}\n', encoding="utf-8")
+        (self.root / ".cache").mkdir()
+        self._git("init", "-q", "-b", "master")
+        self._git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "add", "-A")
+        self._git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                 "commit", "-qm", "init")
+        self.remote_dir = tmp / "remote.git"
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "master", str(self.remote_dir)], check=True)
+        self._git("remote", "add", "origin", str(self.remote_dir))
+        self._git("push", "-u", "-q", "origin", "master")
+        self.baseline_heads = self._remote_heads()
+
+        script = FAKE_SYNC_TEMPLATE.substitute(
+            real_root=str(ROOT),
+            facts_sha=FACTS_SHA, facts_bytes=FACTS_BYTES,
+            locale_sha=LOCALE_SHA, locale_bytes=LOCALE_BYTES,
+        )
+        self.script_path = tmp / "fake_patch_sync.py"
+        self.script_path.write_text(script, encoding="utf-8")
+        self.patch_sync_cmd = [sys.executable, str(self.script_path)]
+
+    def _git(self, *args, cwd=None, check=True):
+        return subprocess.run(["git", *args], cwd=cwd or self.root, check=check, capture_output=True)
+
+    def _remote_heads(self):
+        out = subprocess.run(["git", "ls-remote", "--heads", str(self.remote_dir)],
+                             check=True, capture_output=True, text=True).stdout
+        return {line.split()[1] for line in out.splitlines() if line.strip()}
+
+    def _make_runner(self, *, releases, open_prs=None, pr_create_url=None, recorded=None):
+        """`releases`: {owner: [{tag_name, draft, prerelease, published_at}]}
+        combined with per-tag Release metadata/SHA256SUMS derived from the
+        module-level FACTS_*/LOCALE_* fixtures (single patch under test)."""
+        open_prs = open_prs if open_prs is not None else []
+        asset_by_owner = {FACTS_OWNER: (FACTS_ASSET, FACTS_SHA, FACTS_BYTES),
+                          LOCALE_OWNER: (LOCALE_ASSET, LOCALE_SHA, LOCALE_BYTES)}
+
+        def run(cmd, *, cwd=None, env=None, input_bytes=None):
+            if recorded is not None:
+                recorded.append(list(cmd))
+            if cmd[0] == "git":
+                return subprocess.run(cmd, cwd=cwd, env=env, capture_output=True)
+            if cmd[0] != "gh":
+                return subprocess.run(cmd, cwd=cwd, env=env, capture_output=True)
+            if cmd[1] == "api":
+                owner = cmd[3][len("repos/"):-len("/releases")]
+                rows = releases.get(owner, [])
+                lines = "\n".join(json.dumps(dict(row, assets=[])) for row in rows)
+                return subprocess.CompletedProcess(cmd, 0, (lines + "\n" if lines else "").encode(), b"")
+            if cmd[1] == "release" and cmd[2] == "view":
+                tag = cmd[3]
+                owner = cmd[cmd.index("--repo") + 1]
+                asset, sha_hex, size = asset_by_owner[owner]
+                meta = {
+                    "tagName": tag, "isDraft": False, "isPrerelease": False,
+                    "publishedAt": "2026-11-01T00:00:00Z",
+                    "assets": [
+                        {"name": asset, "state": "uploaded", "size": size, "digest": f"sha256:{sha_hex}"},
+                        {"name": "SHA256SUMS", "state": "uploaded", "size": 90},
+                    ],
+                }
+                return subprocess.CompletedProcess(cmd, 0, json.dumps(meta).encode(), b"")
+            if cmd[1] == "release" and cmd[2] == "download":
+                tag = cmd[3]
+                owner = cmd[cmd.index("--repo") + 1]
+                asset, sha_hex, _ = asset_by_owner[owner]
+                return subprocess.CompletedProcess(cmd, 0, f"{sha_hex}  {asset}\n".encode(), b"")
+            if cmd[1] == "pr" and cmd[2] == "list":
+                return subprocess.CompletedProcess(cmd, 0, json.dumps(open_prs).encode(), b"")
+            if cmd[1] == "pr" and cmd[2] == "edit":
+                return subprocess.CompletedProcess(cmd, 0, b"", b"")
+            if cmd[1] == "pr" and cmd[2] == "create":
+                url = pr_create_url or "https://github.com/ackness/pobr/pull/42"
+                return subprocess.CompletedProcess(cmd, 0, (url + "\n").encode(), b"")
+            raise AssertionError(f"Unexpected gh command: {cmd}")
+        return run
+
+    def _default_releases(self, facts_seq=5, locale_seq=3):
+        return {
+            FACTS_OWNER: [{"tag_name": f"facts/{PATCH}-{facts_seq}", "draft": False,
+                          "prerelease": False, "published_at": "2026-11-20T00:00:00Z"}],
+            LOCALE_OWNER: [{"tag_name": f"locale/{PATCH}-{locale_seq}", "draft": False,
+                           "prerelease": False, "published_at": "2026-11-20T00:00:00Z"}],
+        }
+
+    def test_dry_run_verifies_and_stages_single_file_patch_without_pushing_or_opening_a_pr(self):
+        recorded = []
+        result = patch_sync_pr.sync_pr(
+            root=self.root, patch=PATCH, out=self.root / ".cache/out-dry",
+            dry_run=True, patch_sync_cmd=self.patch_sync_cmd,
+            runner=self._make_runner(releases=self._default_releases(), recorded=recorded),
+            environ=dict(os.environ),
+        )
+        self.assertEqual(result["action"], "dry-run")
+        self.assertTrue(result["changed"])
+        self.assertEqual(result["facts"], f"facts/{PATCH}-5")
+        self.assertEqual(result["locale"], f"locale/{PATCH}-3")
+        self.assertTrue(Path(result["patch_file"]).is_file())
+        self.assertTrue(Path(result["body_file"]).is_file())
+        # Nothing was pushed, committed, or sent to `gh pr *`.
+        self.assertEqual(self._remote_heads(), self.baseline_heads)
+        self.assertFalse(any(cmd[0] == "gh" and cmd[1] == "pr" and cmd[2] in ("create", "edit") for cmd in recorded))
+        self.assertEqual((self.root / patch_sync_pr.REVIEW_LOCK).exists(), False)
+
+    def test_non_dry_run_without_pr_token_raises_instead_of_using_default_github_token(self):
+        with self.assertRaisesRegex(ValueError, "POBR_PATCH_PR_TOKEN is not configured"):
+            patch_sync_pr.sync_pr(
+                root=self.root, patch=PATCH, out=self.root / ".cache/out-no-token",
+                dry_run=False, patch_sync_cmd=self.patch_sync_cmd,
+                runner=self._make_runner(releases=self._default_releases()),
+                environ={k: v for k, v in os.environ.items() if k != "POBR_PATCH_PR_TOKEN"},
+            )
+
+    def test_creating_pr_pushes_branch_and_calls_gh_pr_create_with_single_file_commit(self):
+        recorded = []
+        env = dict(os.environ, POBR_PATCH_PR_TOKEN="test-token")
+        result = patch_sync_pr.sync_pr(
+            root=self.root, patch=PATCH, out=self.root / ".cache/out-create",
+            dry_run=False, patch_sync_cmd=self.patch_sync_cmd,
+            runner=self._make_runner(releases=self._default_releases(), recorded=recorded),
+            environ=env,
+        )
+        self.assertEqual(result["action"], "created-pr")
+        self.assertEqual(result["pr_url"], "https://github.com/ackness/pobr/pull/42")
+        branch = f"{patch_sync_pr.BRANCH_PREFIX}{PATCH}"
+        self.assertIn(f"refs/heads/{branch}", self._remote_heads())
+        create_cmd = next(cmd for cmd in recorded if cmd[0] == "gh" and cmd[1] == "pr" and cmd[2] == "create")
+        self.assertIn(branch, create_cmd)
+        self.assertNotIn("test-token", " ".join(create_cmd))
+        # The pushed commit touches only the review lock, never the active v2 lock.
+        touched = subprocess.run(
+            ["git", "show", "--name-only", "--pretty=format:", f"origin/{branch}"],
+            cwd=self.root, check=True, capture_output=True, text=True,
+        ).stdout.split()
+        self.assertEqual(touched, [patch_sync_pr.REVIEW_LOCK])
+
+    def test_updated_pr_edits_the_matching_open_pr_instead_of_creating_a_new_one(self):
+        branch = f"{patch_sync_pr.BRANCH_PREFIX}{PATCH}"
+        recorded = []
+        env = dict(os.environ, POBR_PATCH_PR_TOKEN="test-token")
+        open_prs = [{"number": 7, "headRefName": branch,
+                    "url": "https://github.com/ackness/pobr/pull/7", "title": "old"}]
+        result = patch_sync_pr.sync_pr(
+            root=self.root, patch=PATCH, out=self.root / ".cache/out-update",
+            dry_run=False, patch_sync_cmd=self.patch_sync_cmd,
+            runner=self._make_runner(releases=self._default_releases(), open_prs=open_prs, recorded=recorded),
+            environ=env,
+        )
+        self.assertEqual(result["action"], "updated-pr")
+        self.assertEqual(result["pr_number"], 7)
+        self.assertTrue(any(cmd[0] == "gh" and cmd[1] == "pr" and cmd[2] == "edit" and cmd[3] == "7"
+                           for cmd in recorded))
+        self.assertFalse(any(cmd[0] == "gh" and cmd[1] == "pr" and cmd[2] == "create" for cmd in recorded))
+
+    def test_already_up_to_date_short_circuits_when_review_lock_already_matches(self):
+        existing = make_lock_doc(PATCH, f"facts/{PATCH}-5", f"locale/{PATCH}-3")
+        review_lock = self.root / patch_sync_pr.REVIEW_LOCK
+        review_lock.write_bytes(v3_lock.encoded(existing))
+        result = patch_sync_pr.sync_pr(
+            root=self.root, patch=PATCH, out=self.root / ".cache/out-uptodate",
+            dry_run=True, patch_sync_cmd=self.patch_sync_cmd,
+            runner=self._make_runner(releases=self._default_releases()),
+            environ=dict(os.environ),
+        )
+        self.assertEqual(result["action"], "already-up-to-date")
+        self.assertFalse(result["changed"])
+
+    def test_stale_facts_sequence_is_skipped_without_touching_anything(self):
+        result = patch_sync_pr.sync_pr(
+            root=self.root, patch=PATCH, facts=f"facts/{PATCH}-3",
+            out=self.root / ".cache/out-stale",
+            dry_run=True, patch_sync_cmd=self.patch_sync_cmd,
+            runner=self._make_runner(releases=self._default_releases(facts_seq=5)),
+            environ=dict(os.environ),
+        )
+        self.assertEqual(result["action"], "skipped-stale-facts")
+        self.assertFalse(result["changed"])
+        self.assertEqual(self._remote_heads(), self.baseline_heads)
+
+    def test_downgrade_against_base_branch_lock_is_skipped(self):
+        newer = make_lock_doc(PATCH, f"facts/{PATCH}-9", f"locale/{PATCH}-9")
+        review_lock = self.root / patch_sync_pr.REVIEW_LOCK
+        review_lock.write_bytes(v3_lock.encoded(newer))
+        self._git("add", "-A")
+        self._git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                 "commit", "-qm", "newer lock already on base")
+        self._git("push", "-q", "origin", "master")
+        result = patch_sync_pr.sync_pr(
+            root=self.root, patch=PATCH, out=self.root / ".cache/out-downgrade",
+            dry_run=True, patch_sync_cmd=self.patch_sync_cmd,
+            runner=self._make_runner(releases=self._default_releases(facts_seq=5, locale_seq=3)),
+            environ=dict(os.environ),
+        )
+        self.assertEqual(result["action"], "skipped-downgrade-vs-base")
+        self.assertFalse(result["changed"])
+
+    def test_single_file_invariant_rejects_a_patch_that_also_touches_the_active_lock(self):
+        """A corrupted/attacker-tampered data-lock.patch touching the v2 lock must abort, not push."""
+        tainted_template = Template(FAKE_SYNC_TEMPLATE.template + '''
+patch_text = Path(pr_info["patch"]).read_text(encoding="utf-8")
+patch_text += (
+    "diff --git a/pipeline/data.lock.json b/pipeline/data.lock.json\\n"
+    "index 0000000..1111111 100644\\n"
+    "--- a/pipeline/data.lock.json\\n"
+    "+++ b/pipeline/data.lock.json\\n"
+    "@@ -1 +1 @@\\n"
+    "-{\\"schema\\":\\"pobr-data-lock/v2\\"}\\n"
+    "+{\\"schema\\":\\"pobr-data-lock/v2-tampered\\"}\\n"
+)
+Path(pr_info["patch"]).write_text(patch_text, encoding="utf-8")
+''')
+        script = tainted_template.substitute(
+            real_root=str(ROOT),
+            facts_sha=FACTS_SHA, facts_bytes=FACTS_BYTES,
+            locale_sha=LOCALE_SHA, locale_bytes=LOCALE_BYTES,
+        )
+        tainted_path = Path(self._tmp.name) / "tainted_patch_sync.py"
+        tainted_path.write_text(script, encoding="utf-8")
+        env = dict(os.environ, POBR_PATCH_PR_TOKEN="test-token")
+        with self.assertRaisesRegex(ValueError, "Review PR must modify ONLY"):
+            patch_sync_pr.sync_pr(
+                root=self.root, patch=PATCH, out=self.root / ".cache/out-tainted",
+                dry_run=False, patch_sync_cmd=[sys.executable, str(tainted_path)],
+                runner=self._make_runner(releases=self._default_releases()),
+                environ=env,
+            )
+        # The tampering attempt must never reach the remote.
+        self.assertEqual(self._remote_heads(), self.baseline_heads)
+
+
+if __name__ == "__main__":
+    unittest.main()

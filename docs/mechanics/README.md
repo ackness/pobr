@@ -11,6 +11,9 @@
 | [items.md](items.md) | 装备条件、传奇与珠宝、宝石等级与品质通道、授予技能、属性需求与消耗、药剂与咒符 |
 | [snapshots.md](snapshots.md) | 配置项与敌人配置，以及按显式快照计算的事件（祖灵增幅、Archon、地面与咒符事件、箭袋、残骸、Volatility、Combo） |
 
+围绕 PoE2 0.5.0 整理的早期机制研究保留在 [reference/](reference/README.md)，
+保留出处与版本说明，不作为当前行为契约。
+
 与 PoB2 结果不同的地方另在 [pob2-differences.md](../pob2-differences.md) 登记；输出字段的含义见 [calc-outputs.md](../calc-outputs.md)。
 
 本文各页早期曾整体按提交 `81f8733e`、活动数据 `0.5.5.4.2` 核对，后续新增与修订小节已跟进至当前活动数据（如 `0.5.5.5`／`0.5.5.8`）。游戏网页可能更新；版本相关结论优先看入库的游戏 stat、技能数据和官方补丁，PoB2 只作交叉检查。已有对照数字保留其原调查日期／样本，不表示本次重跑。

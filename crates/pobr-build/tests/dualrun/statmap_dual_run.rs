@@ -40,15 +40,15 @@ use pobr_build::{
     BuildData, DataOrchestratorOptions, StatMapMode, calculate_with_data,
     calculate_with_data_report, parse_build_from_code,
 };
-use pobr_core::calc::{MinimalInput, OutputTable};
-use pobr_core::modifier::{ModTag, Modifier};
-use pobr_core::rules::stat_map_engine::{
-    self, MappedItem, MappedOutcome, StatMapCatalog, translate_mod_name, translate_tag,
-};
+use pobr_calc::calc::{MinimalInput, OutputTable};
+use pobr_calc::model::modifier::{ModTag, Modifier};
 use pobr_data::catalog::stat_map::StatMapValue;
 use pobr_data::modifier::ModType;
 use pobr_data::monster::EnemyTier;
 use pobr_gamedata::{GameData, repo_data_root};
+use pobr_rules::rules::stat_map_engine::{
+    self, MappedItem, MappedOutcome, StatMapCatalog, translate_mod_name, translate_tag,
+};
 
 /// Report output directory (`target/statmap-diff/`).
 fn report_dir() -> PathBuf {
@@ -67,6 +67,7 @@ fn load_stat_map_catalog(data: &GameData) -> StatMapCatalog {
             .expect("load skill_stat_map.json")
             .expect("overlay/skill_stat_map.json should already be in the data pack (M1-T2.1)"),
     )
+    .with_skill_type_table(data.skill_type_table().unwrap().clone())
 }
 
 // Compare observation framework
@@ -356,7 +357,10 @@ fn tag_comparable(tag: &ModTag) -> String {
 /// normalized through the engine's translation layer). Returns Err on
 /// translation failure (sample FAILs: the engine claims Mapped but the oracle
 /// form can't be normalized = a coverage mismatch).
-fn oracle_mod_comparable(mod_json: &serde_json::Value) -> Result<ComparableItem, String> {
+fn oracle_mod_comparable(
+    mod_json: &serde_json::Value,
+    skill_type_table: &pobr_data::skill::SkillTypeTable,
+) -> Result<ComparableItem, String> {
     let name = mod_json["name"].as_str().unwrap_or("?");
     let mod_type = mod_json["type"].as_str().unwrap_or("?");
     let flags_bits = mod_json["flags"].as_f64().unwrap_or(0.0) as u64;
@@ -378,7 +382,7 @@ fn oracle_mod_comparable(mod_json: &serde_json::Value) -> Result<ComparableItem,
                         let StatMapValue::Table(map) = json_to_stat_map_value(&tag_json) else {
                             return Err("tag is not an object".to_string());
                         };
-                        let tag = translate_tag(&map)
+                        let tag = translate_tag(&map, skill_type_table)
                             .map_err(|e| format!("tag translation failed: {e:?}"))?;
                         tags.push(tag_comparable(&tag));
                     }
@@ -408,7 +412,8 @@ fn oracle_mod_comparable(mod_json: &serde_json::Value) -> Result<ComparableItem,
         let StatMapValue::Table(map) = json_to_stat_map_value(&tag_json) else {
             return Err("tag is not an object".to_string());
         };
-        let tag = translate_tag(&map).map_err(|e| format!("tag translation failed: {e:?}"))?;
+        let tag = translate_tag(&map, skill_type_table)
+            .map_err(|e| format!("tag translation failed: {e:?}"))?;
         tags.push(tag_comparable(&tag));
     }
     tags.sort();
@@ -670,7 +675,7 @@ fn oracle_statmap_sampling() {
         let mut oracle_side = Vec::new();
         let mut translate_err = None;
         for mod_json in row["mods"].as_array().cloned().unwrap_or_default() {
-            match oracle_mod_comparable(&mod_json) {
+            match oracle_mod_comparable(&mod_json, &data.skill_type_table) {
                 Ok(item) => oracle_side.push(item),
                 Err(e) => {
                     translate_err = Some(e);

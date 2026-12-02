@@ -13,7 +13,7 @@ process redesign; using this adapter does not require it.
 | Need | Owner document |
 | --- | --- |
 | Validation tiers, review, conventions, accuracy loop, parallel-agent and commit rules | The full [maintainer guide](../../../docs/maintainer-guide.md) ([English digest](../../../AGENTS.md)) |
-| Commands, caches, CI routing, `pr-ready`, merge and release mechanics, external PRs | [development-workflow.md](../../../docs/development-workflow.md) |
+| Commands, caches, CI routing, merge and release mechanics, external PRs | [development-workflow.md](../../../docs/development-workflow.md) |
 | External contributor expectations and which repository owns a fix | [CONTRIBUTING.md](../../../CONTRIBUTING.md) |
 | Data bumps, releases, deployment checks and rollback | [RELEASING.md](../../../RELEASING.md) |
 | Release execution runbook (fast path & troubleshooting) | [release-pobr skill](../release-pobr/SKILL.md) (policy in [RELEASING.md](../../../RELEASING.md)) |

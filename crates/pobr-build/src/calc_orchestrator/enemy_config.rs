@@ -1,8 +1,8 @@
 //! Explicit incoming-hit inputs replace the enemy preset, including zero.
 
-use pobr_core::rules::config_interpreter::ConfigInputValue;
-use pobr_core::{ModValue, Modifier};
+use pobr_calc::{ModValue, Modifier};
 use pobr_data::prelude::*;
+use pobr_rules::rules::config_interpreter::ConfigInputValue;
 
 use crate::Build;
 

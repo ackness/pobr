@@ -4,15 +4,15 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use pobr_core::calc::AilmentStageTerms;
-use pobr_core::calc::ailment::apply_dot_dps_cap;
-use pobr_core::calc::output::{FullDpsOutput, FullDpsSkill};
+use pobr_calc::calc::AilmentStageTerms;
+use pobr_calc::calc::ailment::apply_dot_dps_cap;
+use pobr_calc::calc::output::{FullDpsOutput, FullDpsSkill};
 use pobr_data::constants::{AilmentType, DOT_DPS_CAP};
 use pobr_data::item::EquipmentSlot::{Weapon1, Weapon2};
 
 use super::{
-    CalculationContext, DataOrchestratorOptions, StatMapMode, calculate_prepared_with_context,
-    group_active_effects, prepared_build_view,
+    CalculationContext, DataOrchestratorOptions, SelectionMemo, StatMapMode,
+    calculate_prepared_in_scope, group_active_effects, prepared_build_view,
 };
 use crate::calc_cache::TriggerMemo;
 use crate::{Build, BuildData, BuildError, WeaponSet, build::JewelSocket};
@@ -51,7 +51,7 @@ pub(super) fn calculate_prepared(
         .then(|| trigger_memo.unwrap_or_else(|| Rc::new(RefCell::new(TriggerMemo::new(64)))));
     let mut primary = prepared.clone();
     // Every primary-set effect is calculated from this one build, whose selection alone changes.
-    let _primary_scope = super::selection_memo::SelectionScope::enter(&primary, data);
+    let primary_memo = SelectionMemo::new(data);
     let mut result = FullDpsOutput::default();
     let mut ailments: [Vec<StackSource>; 3] = std::array::from_fn(|_| Vec::new());
     let mut skill_dots: BTreeMap<String, Vec<StackSource>> = BTreeMap::new();
@@ -71,19 +71,17 @@ pub(super) fn calculate_prepared(
         } else {
             prepared
         };
-        // Alternate-weapon-set groups have different equipment/passives and must
-        // never be adopted into `primary`'s SelectionScope.
-        let mut other_scoped: Option<Build> = None;
-        let (_other_scope, scoped): (Option<super::selection_memo::SelectionScope>, &mut Build) =
-            if use_other {
-                let other_build = other_scoped.insert(view.clone());
-                other_build.main_socket_group = Some(group_index + 1);
-                let scope = super::selection_memo::SelectionScope::enter(other_build, data);
-                (Some(scope), other_build)
-            } else {
-                primary.main_socket_group = Some(group_index + 1);
-                (None, &mut primary)
-            };
+        // The alternate weapon set has different equipment and passives.
+        let mut other_scoped;
+        let other_memo;
+        let (scoped, memo) = if use_other {
+            other_scoped = view.clone();
+            other_memo = SelectionMemo::new(data);
+            (&mut other_scoped, &other_memo)
+        } else {
+            (&mut primary, &primary_memo)
+        };
+        scoped.main_socket_group = Some(group_index + 1);
         let saved_active_skill = scoped.socket_groups[group_index].main_active_skill;
         for effect in group_active_effects(data, &view.socket_groups[group_index]) {
             // An item's InbuiltTrigger is one intrinsic ability. Exports can retain
@@ -158,7 +156,7 @@ pub(super) fn calculate_prepared(
             let calculation = if resolved {
                 let mut context = CalculationContext::new(data, options);
                 context.trigger_memo = trigger_memo.clone();
-                calculate_prepared_with_context(scoped, data, options, &mut context)
+                calculate_prepared_in_scope(memo.scoped_to(scoped), options, &mut context)
             } else {
                 Err(BuildError::Calc(format!(
                     "Cannot resolve included effect {}",
@@ -457,7 +455,7 @@ pub(super) fn other_weapon_set(build: &Build) -> Build {
 /// Exact cull/reservation DPS multiplier for a damaging skill; returns `None` when
 /// the skill deals no hit or DoT damage so untriggered 0-DPS skills cannot donate
 /// local Culling Strike to the rest of Full DPS.
-fn skill_cull_multiplier(out: &pobr_core::calc::OutputTable) -> Option<f64> {
+fn skill_cull_multiplier(out: &pobr_calc::calc::OutputTable) -> Option<f64> {
     let uncull = out.dps + out.total_dot_dps;
     (uncull > 0.0).then_some(out.cull_multiplier * out.reservation_dps_multiplier)
 }
@@ -500,7 +498,7 @@ mod tests {
 
     #[test]
     fn skill_cull_multiplier_uses_exact_multipliers_and_ignores_zero_dps_skills() {
-        let zero_dps = pobr_core::calc::OutputTable {
+        let zero_dps = pobr_calc::calc::OutputTable {
             dps: 0.0,
             total_dot_dps: 0.0,
             cull_multiplier: 1.25,
@@ -509,7 +507,7 @@ mod tests {
         };
         assert_eq!(skill_cull_multiplier(&zero_dps), None);
 
-        let damaging = pobr_core::calc::OutputTable {
+        let damaging = pobr_calc::calc::OutputTable {
             dps: 100.0,
             total_dot_dps: 25.0,
             combined_dps: 126.0, // rounded combined_dps must not perturb exact multiplier
@@ -519,7 +517,7 @@ mod tests {
         };
         assert_eq!(skill_cull_multiplier(&damaging), Some(1.0));
 
-        let culled = pobr_core::calc::OutputTable {
+        let culled = pobr_calc::calc::OutputTable {
             dps: 100.0,
             total_dot_dps: 0.0,
             cull_multiplier: 1.25,

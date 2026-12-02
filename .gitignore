@@ -1,6 +1,5 @@
 # ── 构建产物 ──
-/target/
-**/target/
+target/
 # Legacy target directories remain ignored; new sessions reuse this worktree's target/.
 /target-gate/
 /target-master/
@@ -50,11 +49,7 @@
 /docs/reference-sources-and-engine-review.md
 /docs/wasm-performance.md
 /docs/wasm-performance.zh-CN.md
-/devs/ci/pob-web-performance-2026-10-12-m4.json
-/devs/ci/pob-web-performance-baseline.json
 /devs/ci/pob2-refresh-comparison-2026-10-12.json
-/devs/ci/pobr-only-performance-2026-10-12-m4.json
-/devs/ci/pobr-unpaired-performance-2026-10-12.json
 # Build inputs and source metadata remain versioned; generated reports do not.
 /examples/reference-builds/*/reports/
 

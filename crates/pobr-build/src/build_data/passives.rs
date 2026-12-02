@@ -17,7 +17,7 @@ impl BuildData {
     }
 }
 
-impl pobr_core::skill_env::PassiveNodeLookup for BuildData {
+impl pobr_rules::skill_env::PassiveNodeLookup for BuildData {
     fn passive_node(&self, node_id: u32) -> Option<&PassiveNodeDef> {
         self.passive_nodes.passive_node(node_id)
     }

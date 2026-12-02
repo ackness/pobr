@@ -4,14 +4,16 @@
 //! Injection helpers accept this type; reservation and minion readers require the
 //! completed CalculationSession returned by finish_sources.
 
-use pobr_core::calc::{BuffSpec, CalculationSession};
-use pobr_core::mod_parser::ParseError;
-use pobr_core::passive::AllocatedNode;
-use pobr_core::skill_source::GemModSource;
-use pobr_core::{ItemModSection, Modifier};
+use pobr_calc::Modifier;
+use pobr_calc::calc::BuffSpec;
 use pobr_data::item::{EquipmentSlot, Item, LimbSlot};
 use pobr_data::monster::EnemyTier;
 use pobr_data::source::SourceId;
+use pobr_rules::ItemModSection;
+use pobr_rules::ingest::passive::AllocatedNode;
+use pobr_rules::ingest::skill_source::GemModSource;
+use pobr_rules::parse::mod_parser::ParseError;
+use pobr_rules::session::CalculationSession;
 
 /// What became of a line of the build when a calculation received it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -128,7 +130,7 @@ impl SourceWriter {
             (ItemModSection::Enchant, &item.enchant_texts),
         ] {
             let source = holder.source(section);
-            for text in pobr_core::item::join_loreweave_rarity(texts) {
+            for text in pobr_rules::ingest::item::join_loreweave_rarity(texts) {
                 self.note_line(&source, &text, LineFate::Parsed);
             }
         }
@@ -149,7 +151,7 @@ impl SourceWriter {
         &mut self,
         slot: EquipmentSlot,
         item: &Item,
-        ingest: pobr_core::ItemIngest,
+        ingest: pobr_rules::ItemIngest,
     ) {
         self.note_item_lines(slot.id(), item);
         self.session.add_modifiers(ingest.modifiers);
@@ -178,7 +180,7 @@ impl SourceWriter {
 
     pub fn add_flask_charm(&mut self, slot: &str, item: &Item) {
         if self.received.is_some() {
-            let source = pobr_core::item::flask_charm_source(slot);
+            let source = pobr_rules::ingest::item::flask_charm_source(slot);
             for text in item
                 .implicit_texts
                 .iter()
@@ -194,7 +196,8 @@ impl SourceWriter {
     pub fn add_passive_nodes(&mut self, nodes: &[AllocatedNode]) -> Result<(), ParseError> {
         if self.received.is_some() {
             for node in nodes {
-                let source = pobr_core::passive::node_source(node.node_id.0, node.ascendancy);
+                let source =
+                    pobr_rules::ingest::passive::node_source(node.node_id.0, node.ascendancy);
                 for text in &node.modifier_texts {
                     let fate = if node.native.is_some() {
                         LineFate::ReadBy("PoBR native passive stat rule (rules::passive_stats)")
@@ -210,7 +213,7 @@ impl SourceWriter {
 
     pub fn record_native_passive_diagnostic(
         &mut self,
-        issue: pobr_core::passive::NativePassiveDiagnostic,
+        issue: pobr_rules::ingest::passive::NativePassiveDiagnostic,
     ) {
         self.session.record_native_passive_diagnostic(issue);
     }
@@ -223,7 +226,7 @@ impl SourceWriter {
         self.session.add_support_gem(gem)
     }
 
-    pub fn add_party_buff_skill(&mut self, spec: pobr_core::calc::session::PartyBuffSpec) {
+    pub fn add_party_buff_skill(&mut self, spec: pobr_calc::calc::session::PartyBuffSpec) {
         self.session.add_party_buff_skill(spec);
     }
 
@@ -231,7 +234,7 @@ impl SourceWriter {
         self.session.add_buff_skill(spec)
     }
 
-    pub fn add_warcry_skill(&mut self, spec: pobr_core::calc::WarcrySpec) {
+    pub fn add_warcry_skill(&mut self, spec: pobr_calc::calc::WarcrySpec) {
         self.session.add_warcry_skill(spec)
     }
 
@@ -243,7 +246,7 @@ impl SourceWriter {
         self.session.set_condition(name, value)
     }
 
-    pub fn config(&self) -> &pobr_core::CalcConfig {
+    pub fn config(&self) -> &pobr_calc::CalcConfig {
         self.session.config()
     }
 
@@ -257,7 +260,7 @@ impl SourceWriter {
 
     pub fn set_hand_sources(
         &mut self,
-        sources: Vec<pobr_core::calc::HandSource>,
+        sources: Vec<pobr_calc::calc::HandSource>,
         double_hits: bool,
     ) {
         self.session.set_hand_sources(sources, double_hits)

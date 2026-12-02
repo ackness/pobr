@@ -5,7 +5,7 @@ import type { PassiveNode } from '../../api/types';
 
 const hooks = await vi.hoisted(async () => {
   const { createHookHarness } = await import('../../testing/hookHarness');
-  return createHookHarness({ lazyState: false, functionalUpdates: false, refs: true, effects: 'once' });
+  return createHookHarness({ lazyState: false, functionalUpdates: false, refs: true, callback: 'identity', effects: 'once' });
 });
 vi.mock('react', async original => hooks.mockReact(await original<typeof import('react')>()));
 const node = { id: 'power', skill: 2, kind: 'notable' } as PassiveNode;

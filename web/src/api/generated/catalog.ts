@@ -1,0 +1,142 @@
+// Generated from Rust WASM JSON DTOs by ts-rs. Do not edit.
+// Regenerate: mise run schema:generate
+
+import type { DisplayStatCategory } from './calculation.js';
+import type { AttributeChoice, SocketGroupInput } from './request.js';
+
+export type CatalogMinion = { id: string,
+/**
+ * The game's `MonsterVarieties.Id` display names are keyed by.
+ */
+monster_variety_id?: string, name: string, beast: boolean, spectre: boolean, skills: Array<MinionSkill>, };
+
+export type CraftBase = { id: string, item_class: string, mod_domain: number, name: string, tags: Array<string>, };
+
+export type CraftCatalog = { bases: Array<CraftBase>, mods: Array<CraftMod>, };
+
+export type CraftMod = { domain: number, group: string, id: string, kind: 'prefix' | 'suffix', level: number, spawn_weights: Array<SpawnWeight>, };
+
+export type DetailedLine = { text: string,
+/**
+ * `agent` / `human` for the translation repository's own supplement
+ * text; `null` for official text and for a line kept as given.
+ */
+origin: TextOrigin | null, };
+
+export type DisplayCatalogEntry = { id: string, category: DisplayStatCategory, value_type: StatValueType, higher_is_better: boolean | null, };
+
+export type EffectForms = { skill_id: string, stat_sets: Array<SkillForm>, };
+
+export type GemCatalogEntry = {
+/**
+ * The granted effect id (the key sent up as [`GemInput::skill_id`]).
+ */
+skill_id: string,
+/**
+ * Ordered active effects counted by the 1-based main_active_skill ordinal.
+ * Pure support gems have no active effects; stat-set aliases are excluded.
+ */
+active_effect_ids: Array<string>, effect_forms?: Array<EffectForms>,
+/**
+ * Secondary effect/stat-set IDs used to localize calculated skill names.
+ * They are aliases of this gem, not additional gem-picker entries.
+ */
+additional_skill_ids?: Array<string>,
+/**
+ * The display name (the gem base's canonical name by id; falls back to the gem id if missing).
+ */
+name: string,
+/**
+ * The Traditional Chinese name (the `i18n/zh-TW/base_items.json` sidecar; `null` if missing).
+ */
+name_zh_tw: string | null,
+/**
+ * The Simplified Chinese name (the `i18n/zh-CN/base_items.json`
+ * sidecar, transcribed from the China-server dictionary; `null` if missing).
+ */
+name_zh_cn: string | null,
+/**
+ * The gem's colour (`"str"` red / `"dex"` green / `"int"` blue; `null`
+ * if unknown), used for category filtering.
+ */
+colour: AttributeChoice | null, is_support: boolean,
+/**
+ * Whether it's a Lineage special support gem (determined from the gem
+ * base id; used for the frontend badge plus optimizer candidate filtering).
+ */
+is_lineage: boolean,
+/**
+ * Whether this unique-granted effect is hidden by the gem picker.
+ */
+is_unique_only: boolean,
+/**
+ * Skill tags (sorted, deduplicated). For active gems, taken from the
+ * granted effect's `skill_types`; for support gems, taken from
+ * `require_skill_types` (i.e. "what it can support"), with logical
+ * connectives like `AND`/`OR`/`NOT` filtered out — those are gating-expression
+ * operators, not tags. The frontend picks readable entries to display via an allowlist.
+ */
+tags: Array<string>, };
+
+export type ItemAugmentInfo = { sockets: number, max_sockets: number, runes: Array<string>, editable: boolean, reason?: string, options: Array<RuneCatalogEntry>, };
+
+export type ItemLineJson = { text: string,
+/**
+ * `name` / `base` / `struct` / `implicit` / `explicit` / `enchant` / `rune` / `class_req`.
+ */
+kind: 'name' | 'base' | 'struct' | 'implicit' | 'explicit' | 'enchant' | 'rune' | 'class_req', modifier_sources?: Array<'crafted' | 'fractured' | 'desecrated' | 'mutated' | 'custom'>, mod_tags?: Array<string>,
+/**
+ * The affix tier (1 = strongest in its pool; only given for rare/magic/normal explicit lines with a reverse-lookup hit).
+ */
+tier?: number,
+/**
+ * The total number of tiers rollable on this base within the pool (paired with `tier`).
+ */
+tier_total?: number,
+/**
+ * The verified affix kind: `prefix` / `suffix`, independent of tier availability.
+ */
+affix?: 'prefix' | 'suffix', };
+
+export type ItemTextResponse = { text: string, };
+
+export type MinionCatalog = { monsters: Array<CatalogMinion>, summoners: Array<MinionSummoner>, };
+
+export type MinionSkill = { index: number, skill_id: string, name: string | null, };
+
+export type MinionSummoner = { skill_id: string, choice: 'beast' | 'spectre' | null, minion_ids: Array<string>, };
+
+export type ReforgeRequest = { text: string, runes: Array<string>, sockets?: number | null, };
+
+export type RuneCatalogEntry = { name: string, name_zh_tw: string | null, name_zh_cn: string | null, is_soul_core: boolean, kind?: 'Rune' | 'SoulCore' | 'Idol', required_level?: number, lines: Array<string>, limit?: number, limit_id?: string, };
+
+export type SkillForm = { index: number, id: string, label: string | null, stage: StageControl | null, };
+
+export type SpawnWeight = {
+/**
+ * The base tag this matches (resolves `Tags.Id`, e.g. `ring` /
+ * `str_armour`; `default` is the catch-all).
+ */
+tag: string,
+/**
+ * Weight value (0 = can't roll under this tag).
+ */
+weight: number, };
+
+export type StageControl = { config_input: string, min: number, max: number, default: number, };
+
+export type StatValueType = "Number" | "Percent" | "TimeSeconds" | "Text" | "Bool" | "Unknown";
+
+export type SupportGroupsRequest = { groups: Array<SocketGroupInput>, };
+
+export type TextOrigin = "agent" | "human";
+
+export type TradeItemImportResult = { text: string, warnings: Array<string>, } | { error: string, };
+
+export type UniqueBase = { item_class: string, name: string, };
+
+export type UniqueDraft = { base: string, required_level: number | null, text: string, };
+
+export type UniqueEntry = { bases: Array<UniqueBase>, id: number, item_type: string, name: string, raw: string, };
+
+export type UniqueSelection = { id: number, variant?: number, alts: Array<number>, version?: number, groups: { [key in number]: number }, rolls: { [key in number]: number }, };

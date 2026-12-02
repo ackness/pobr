@@ -1,7 +1,8 @@
 //! Config inputs must reach calculations, not only appear in a registry.
 
+use pobr_build::SessionDetailExt;
 use pobr_build::{BuildData, DataOrchestratorOptions, calculate_with_data, parse_build};
-use pobr_core::calc::OutputTable;
+use pobr_calc::calc::OutputTable;
 use pobr_gamedata::{data_version, repo_data_root};
 
 use crate::test_data as data;
@@ -148,7 +149,7 @@ fn configured_spell(
     amount: f64,
 ) -> OutputTable {
     use pobr_build::{Build, CharacterIdentity, SocketGroup};
-    use pobr_core::rules::config_interpreter::ConfigInputValue;
+    use pobr_rules::rules::config_interpreter::ConfigInputValue;
     let mut build = Build::new()
         .with_character(CharacterIdentity {
             level: 80,
@@ -207,7 +208,7 @@ fn herald_of_ash_uses_its_burning_stat_and_the_configured_overkill() {
 #[test]
 fn inexorable_critical_two_caps_both_chance_and_critical_damage_penalty() {
     use pobr_build::{Build, CharacterIdentity, SocketGroup};
-    use pobr_core::rules::config_interpreter::ConfigInputValue;
+    use pobr_rules::rules::config_interpreter::ConfigInputValue;
     let data = data();
     let run = |seconds| {
         let mut build = Build::new()
@@ -241,7 +242,7 @@ fn inexorable_critical_two_caps_both_chance_and_critical_damage_penalty() {
 #[test]
 fn unchecking_armour_break_clears_the_imported_condition() {
     use pobr_build::{Build, CharacterIdentity, SocketGroup, calculate_with_data_session};
-    use pobr_core::rules::config_interpreter::ConfigInputValue;
+    use pobr_rules::rules::config_interpreter::ConfigInputValue;
     let data = data();
     let mut build = Build::new()
         .with_character(CharacterIdentity {
@@ -284,29 +285,14 @@ fn configured_action_speed_slow_reads_potency_and_preserves_reference_basis() {
     assert_eq!(slowed.effective_movement_speed_mod, 0.5);
     assert_eq!(reduced.effective_movement_speed_mod, 0.65);
     assert_eq!(unaffected.effective_movement_speed_mod, 1.0);
-
-    let build = parse_build(&format!(
-        r#"<PathOfBuilding2><Build level="80" className="Witch" mainSocketGroup="1"/>
-<Skills><Skill enabled="true"><Gem skillId="FireballPlayer" level="20" enabled="true"/></Skill></Skills>
-<Config>{config}</Config></PathOfBuilding2>"#
-    ))
-    .unwrap();
-    let mut options = DataOrchestratorOptions::reference_conditions();
-    let reference = calculate_with_data(&build, &data, &options).unwrap();
-    options.extra_modifier_texts = vec!["30% reduced Slowing Potency of Debuffs on You".into()];
-    let omitted = calculate_with_data(&build, &data, &options).unwrap();
-    assert_eq!(omitted.action_rate, reference.action_rate);
-    assert_eq!(
-        omitted.effective_movement_speed_mod,
-        reference.effective_movement_speed_mod
-    );
 }
 
 #[test]
 fn consecrated_ground_config_and_native_state_agree_without_assuming_a_source() {
-    use pobr_core::calc::{CalculationSession, MinimalInput};
-    use pobr_core::{CalcConfig, Modifier};
+    use pobr_calc::calc::MinimalInput;
+    use pobr_calc::{CalcConfig, Modifier};
     use pobr_data::prelude::*;
+    use pobr_rules::session::CalculationSession;
     let data = data();
     for (configured, combat) in [(false, true), (true, true), (true, false)] {
         let xml_config =
@@ -373,9 +359,11 @@ fn consecrated_ground_config_and_native_state_agree_without_assuming_a_source() 
 
 #[test]
 fn consecrated_ground_creation_properties_are_local_even_when_the_charm_is_inactive() {
-    use pobr_core::calc::{CalculationSession, MinimalInput};
-    use pobr_core::{CalcConfig, Modifier, display_catalog, display_value};
+    use pobr_build::{display_catalog, display_value};
+    use pobr_calc::calc::MinimalInput;
+    use pobr_calc::{CalcConfig, Modifier};
     use pobr_data::{catalog::UtilityBaseStats, prelude::*};
+    use pobr_rules::session::CalculationSession;
     let data = data();
     // Check our fixed creation properties against the active game snapshot,
     // not an exporter tooltip or a pinned-version path.
@@ -488,43 +476,12 @@ fn consecrated_ground_creation_properties_are_local_even_when_the_charm_is_inact
                         let detail = session.derived_detail(&id).unwrap();
                         assert_eq!(detail.formula, input);
                         assert_eq!(detail.inputs, vec![(input.into(), expected)]);
-                        assert!(
-                            display_catalog()
-                                .iter()
-                                .find(|d| d.id.as_str() == id)
-                                .unwrap()
-                                .pob_key
-                                .is_none()
-                        );
+                        assert!(display_catalog().iter().any(|d| d.id.as_str() == id));
                     }
                 }
             }
         }
     }
-    // The exporter does not model Sanguis's creation properties. Reference
-    // basis excludes those local stats without excluding explicit ground state.
-    let mut session = CalculationSession::new(MinimalInput::default());
-    session.set_parser_rules(data.parser_rules.as_ref().unwrap().clone());
-    session.set_exporter_rules(false, Default::default());
-    session
-        .add_modifier_texts(&["Creates Consecrated Ground on use"])
-        .unwrap();
-    assert!(
-        session
-            .exporter_rules()
-            .any(|rule| rule.id == "sanguis_consecrated_ground_on_use")
-    );
-    assert!(
-        session
-            .mods_named("UtilityConsecratedGroundDuration")
-            .is_empty()
-    );
-    assert!(
-        session
-            .mods_named("UtilityConsecratedGroundRadiusMetres")
-            .is_empty()
-    );
-    assert!(!session.has_flag("Condition:OnConsecratedGround"));
 }
 
 const ARSONISTS: &str = "SummonSkeletalArsonistsPlayer";
@@ -536,7 +493,10 @@ const REAVERS: &str = "SummonSkeletalReaversPlayer";
 /// and the extra player lines `texts`.
 fn minion_build(
     skill: &str,
-    inputs: &[(&str, pobr_core::rules::config_interpreter::ConfigInputValue)],
+    inputs: &[(
+        &str,
+        pobr_rules::rules::config_interpreter::ConfigInputValue,
+    )],
 ) -> pobr_build::Build {
     let mut build = parse_build(&format!(
         r#"<PathOfBuilding2>
@@ -565,9 +525,12 @@ fn texts_options(texts: &[&str]) -> DataOrchestratorOptions {
 fn minion_session(
     data: &BuildData,
     skill: &str,
-    inputs: &[(&str, pobr_core::rules::config_interpreter::ConfigInputValue)],
+    inputs: &[(
+        &str,
+        pobr_rules::rules::config_interpreter::ConfigInputValue,
+    )],
     texts: &[&str],
-) -> pobr_core::calc::CompletedCalculationSession {
+) -> pobr_rules::session::CompletedCalculationSession {
     pobr_build::calculate_with_data_session(
         &minion_build(skill, inputs),
         data,
@@ -579,8 +542,8 @@ fn minion_session(
 fn minion_with_onslaught(
     data: &BuildData,
     enabled: bool,
-) -> pobr_core::calc::CompletedCalculationSession {
-    use pobr_core::rules::config_interpreter::ConfigInputValue;
+) -> pobr_rules::session::CompletedCalculationSession {
+    use pobr_rules::rules::config_interpreter::ConfigInputValue;
     minion_session(
         data,
         ARSONISTS,
@@ -590,7 +553,7 @@ fn minion_with_onslaught(
 }
 
 /// `(action rate, DPS)` of the first minion.
-fn minion_speed_and_dps(session: &pobr_core::calc::CompletedCalculationSession) -> (f64, f64) {
+fn minion_speed_and_dps(session: &pobr_rules::session::CompletedCalculationSession) -> (f64, f64) {
     let minion = session.minion_output(0).expect("minion output");
     (minion.action_rate, minion.dps)
 }
@@ -670,7 +633,7 @@ enum MinionOutcome {
 #[test]
 fn every_minion_config_option_takes_effect_on_the_minion_or_is_reported_unread() {
     use pobr_build::usage::{LineStatus, ModifierStatus};
-    use pobr_core::rules::config_interpreter::ConfigInputValue;
+    use pobr_rules::rules::config_interpreter::ConfigInputValue;
 
     let data = data();
     let on = |name: &'static str| (name, ConfigInputValue::Bool(true));
@@ -775,7 +738,7 @@ fn every_minion_config_option_takes_effect_on_the_minion_or_is_reported_unread()
 /// Rage leaves a minion's output as it was.
 #[test]
 fn the_characters_buffs_charges_and_conditions_do_not_reach_its_minions() {
-    use pobr_core::rules::config_interpreter::ConfigInputValue;
+    use pobr_rules::rules::config_interpreter::ConfigInputValue;
 
     let data = data();
     let texts: &[&str] = &[
@@ -859,7 +822,7 @@ fn consecrated_ground_minions_require_their_own_explicit_state() {
 
 #[test]
 fn consecrated_ground_unchecked_config_overrides_imported_state() {
-    use pobr_core::rules::config_interpreter::ConfigInputValue;
+    use pobr_rules::rules::config_interpreter::ConfigInputValue;
     let data = data();
     let mut build = parse_build(
         r#"<PathOfBuilding2><Build level="80" className="Warrior"/>
@@ -881,9 +844,11 @@ fn consecrated_ground_unchecked_config_overrides_imported_state() {
 
 mod beira_ignited_ground {
     use super::*;
-    use pobr_core::calc::{CalculationSession, MinimalInput};
-    use pobr_core::{CalcConfig, Modifier, display_catalog, display_value};
+    use pobr_build::{display_catalog, display_value};
+    use pobr_calc::calc::MinimalInput;
+    use pobr_calc::{CalcConfig, Modifier};
     use pobr_data::{catalog::UtilityBaseStats, prelude::*};
+    use pobr_rules::session::CalculationSession;
 
     const LINE: &str = "Creates Ignited Ground for 4 seconds when used, Igniting enemies as though dealing Fire damage equal to 500% of your maximum Life";
 
@@ -996,14 +961,7 @@ mod beira_ignited_ground {
                                     "{id}"
                                 );
                                 assert!(s.derived_detail(&id).is_some());
-                                assert!(
-                                    display_catalog()
-                                        .iter()
-                                        .find(|d| d.id.as_str() == id)
-                                        .unwrap()
-                                        .pob_key
-                                        .is_none()
-                                );
+                                assert!(display_catalog().iter().any(|d| d.id.as_str() == id));
                                 assert_eq!(
                                     pobr_build::breakdown::detail::detail_kind(&id),
                                     pobr_build::breakdown::detail::DetailKind::Derived
@@ -1067,7 +1025,7 @@ mod beira_ignited_ground {
             Modifier::number("AilmentMagnitude", ModType::More, 900.0).with_flags(ModFlags::ATTACK),
             Modifier::number("AilmentMagnitude", ModType::More, 900.0).with_flags(ModFlags::SPELL),
             Modifier::number("AilmentMagnitude", ModType::More, 900.0)
-                .with_tag(pobr_core::ModTag::condition("CriticalStrike", false)),
+                .with_tag(pobr_calc::ModTag::condition("CriticalStrike", false)),
             Modifier::number("AilmentMagnitude", ModType::More, 900.0).with_origin(
                 ModifierSource::new(SourceId::new(SourceKind::SupportGem, "test.support")),
             ),
@@ -1177,25 +1135,11 @@ mod beira_ignited_ground {
                 .ignite_stacked_dps
                 .max(stacked.output().ignite_dps)
         );
-        let cfg = CalcConfig::new()
-            .with_mode_combat(true)
-            .with_condition("BeiraIgniteActive", true);
-        let mut s = setup(&data, cfg, false, false);
-        s.set_exporter_rules(false, Default::default());
-        s.add_modifier_texts(&[LINE]).unwrap();
-        assert!(
-            s.exporter_rules()
-                .any(|r| r.id == "beira_ignited_ground_on_use")
-        );
-        assert!(s.mods_named("UtilityIgnitedGroundDuration").is_empty());
-        assert!(s.mods_named("UtilityIgnitedGroundLifePercent").is_empty());
-        s.perform_minimal().unwrap();
-        assert_eq!(display_value(s.output(), "BeiraIgniteDPS"), 0.0);
     }
 
     #[test]
     fn xml_json_and_native_flag_agree_and_explicit_false_retires_import() {
-        use pobr_core::rules::config_interpreter::ConfigInputValue;
+        use pobr_rules::rules::config_interpreter::ConfigInputValue;
         let data = data();
         let xml = format!(
             r#"<PathOfBuilding2><Build level="80" className="Warrior"/>

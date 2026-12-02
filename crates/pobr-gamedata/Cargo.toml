@@ -23,8 +23,9 @@ test-pins = []
 pobr-data = { workspace = true, features = ["test-fixtures"] }
 # Test-only: verify load_jewel_radii matches pobr-tree canonical Rust constants.
 pobr-tree.workspace = true
-# Test-only: verify load_base_player_mods matches pobr-core canonical Rust definitions.
-pobr-core.workspace = true
+# Test-only: verify load_base_player_mods matches pobr-calc / pobr-rules canonical Rust definitions.
+pobr-calc.workspace = true
+pobr-rules.workspace = true
 
 [lints]
 workspace = true

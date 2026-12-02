@@ -1,0 +1,114 @@
+{
+  "_meta": {
+    "facts_manifest_sha256": "56e71e00a72c8079d100b64861fc030206b12aaeb5ad655ccb4ab4e6726332d0",
+    "generator": "pobr-data-adapter ordinary catalysts",
+    "policy_sha256": "e54c39805df636bd76fe9f9cdc8977ba21d609534887da5837de1aee86ffc605",
+    "supplement_manifest_sha256": "edad16f5a5ed2ab78671a8cecf8d7d24724a0d679741da6752051ab3f4a4f16c"
+  },
+  "catalysts": [
+    {
+      "descriptor": "Life",
+      "id": 1,
+      "name": "Flesh",
+      "tags": [
+        "life"
+      ]
+    },
+    {
+      "descriptor": "Mana",
+      "id": 2,
+      "name": "Neural",
+      "tags": [
+        "mana"
+      ]
+    },
+    {
+      "descriptor": "Defence",
+      "id": 3,
+      "name": "Carapace",
+      "tags": [
+        "defences"
+      ]
+    },
+    {
+      "descriptor": "Physical",
+      "id": 4,
+      "name": "Uul-Netol's",
+      "tags": [
+        "physical"
+      ]
+    },
+    {
+      "descriptor": "Fire",
+      "id": 5,
+      "name": "Xoph's",
+      "tags": [
+        "fire"
+      ]
+    },
+    {
+      "descriptor": "Cold",
+      "id": 6,
+      "name": "Tul's",
+      "tags": [
+        "cold"
+      ]
+    },
+    {
+      "descriptor": "Lightning",
+      "id": 7,
+      "name": "Esh's",
+      "tags": [
+        "lightning"
+      ]
+    },
+    {
+      "descriptor": "Chaos",
+      "id": 8,
+      "name": "Chayula's",
+      "tags": [
+        "chaos"
+      ]
+    },
+    {
+      "descriptor": "Attack",
+      "id": 9,
+      "name": "Reaver",
+      "tags": [
+        "attack"
+      ]
+    },
+    {
+      "descriptor": "Caster",
+      "id": 10,
+      "name": "Sibilant",
+      "tags": [
+        "caster"
+      ]
+    },
+    {
+      "descriptor": "Speed",
+      "id": 11,
+      "name": "Skittering",
+      "tags": [
+        "speed"
+      ]
+    },
+    {
+      "descriptor": "Attribute",
+      "id": 12,
+      "name": "Adaptive",
+      "tags": [
+        "attribute"
+      ]
+    },
+    {
+      "descriptor": "Minion",
+      "id": 13,
+      "name": "Necrotic",
+      "tags": [
+        "minion"
+      ]
+    }
+  ]
+}

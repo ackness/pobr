@@ -1,11 +1,13 @@
 //! Descriptor catalog and opt-in explanations, shared by API consumers.
 use super::{BREAKDOWN_STATS, BreakdownMod, StatBreakdown, mod_entries, stat_breakdown};
-use pobr_core::calc::CalculationSession;
+use crate::display::detail::SessionDetailExt;
+use pobr_calc::calc::CalculationSession;
 use serde::Serialize;
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub enum DetailKind {
     Steps,
     Sources,
@@ -16,13 +18,13 @@ pub enum DetailKind {
 /// A descriptor exists for every catalog id, including explicit `none` entries.
 /// The legacy list is only the default request, not the supported surface.
 pub fn detail_kind(stat: &str) -> DetailKind {
-    if pobr_core::calc::utility::item_stat(stat).is_some() {
+    if pobr_calc::calc::utility::item_stat(stat).is_some() {
         return DetailKind::Derived;
     }
     if BREAKDOWN_STATS.contains(&stat) {
         return DetailKind::Steps;
     }
-    if pobr_core::calc::session::detail::DERIVED_STATS.contains(&stat) {
+    if crate::display::detail::DERIVED_STATS.contains(&stat) {
         return DetailKind::Derived;
     }
     match stat {
@@ -91,9 +93,7 @@ pub fn detail_kind(stat: &str) -> DetailKind {
         | "RagePerSecondCost"
         | "AreaOfEffectRadiusMetres"
         | "TotalEHP" => DetailKind::Derived,
-        _ if !pobr_core::calc::session::detail::source_names(stat).is_empty() => {
-            DetailKind::Sources
-        }
+        _ if !crate::display::detail::source_names(stat).is_empty() => DetailKind::Sources,
         _ => DetailKind::None,
     }
 }
@@ -107,7 +107,7 @@ pub fn detail_descriptors() -> BTreeMap<String, DetailKind> {
 pub fn detail_descriptors_ref() -> &'static BTreeMap<String, DetailKind> {
     static DESCRIPTORS: std::sync::LazyLock<BTreeMap<String, DetailKind>> =
         std::sync::LazyLock::new(|| {
-            pobr_core::display_catalog_ref()
+            crate::display_catalog_ref()
                 .iter()
                 .map(|stat| {
                     let kind = detail_kind(stat.id.as_str());
@@ -119,6 +119,7 @@ pub fn detail_descriptors_ref() -> &'static BTreeMap<String, DetailKind> {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct SourceDetail {
     pub name: String,
     /// None: nearest two decimals; Some(p): floor at p decimals.
@@ -130,24 +131,32 @@ pub struct SourceDetail {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct DetailInput {
     pub id: String,
+    #[cfg_attr(feature = "ts-rs", ts(type = "number | null"))]
     pub value: f64,
 }
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct DerivedDetail {
     pub formula: String,
     pub inputs: Vec<DetailInput>,
     pub context: Vec<DetailInput>,
 }
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-rs", ts(rename = "Breakdown"))]
 pub struct StatDetail {
+    #[cfg_attr(feature = "ts-rs", ts(as = "Option<DetailKind>", optional))]
     pub kind: DetailKind,
     #[serde(flatten)]
     pub breakdown: StatBreakdown,
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts-rs", ts(as = "Option<Vec<SourceDetail>>", optional))]
     pub sources: Vec<SourceDetail>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-rs", ts(optional))]
     pub derived: Option<DerivedDetail>,
 }
 
@@ -253,7 +262,7 @@ pub fn minion_detail_descriptors() -> BTreeMap<String, DetailKind> {
         )
     })
     .chain(
-        pobr_core::calc::minion::MINION_RESISTANCE_STATS
+        pobr_calc::calc::minion::MINION_RESISTANCE_STATS
             .into_iter()
             .map(|id| {
                 (

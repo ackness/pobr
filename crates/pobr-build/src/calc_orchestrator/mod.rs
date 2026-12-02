@@ -17,7 +17,7 @@
 //!    - skill gems → classified active/support via [`BuildData`] →
 //!      [`CalculationSession::add_skill_gem`] / [`CalculationSession::add_support_gem`]
 //!      (gem-level attribution);
-//!    - character base (level + class-derived attributes) → [`pobr_core::CharacterBase`]
+//!    - character base (level + class-derived attributes) → [`pobr_calc::CharacterBase`]
 //!      → [`CalculationSession::add_modifiers`] (CharacterBase attribution);
 //!    - enemy + effective DPS → [`CalculationSession::setup_enemy`] + `mode_effective`.
 //!
@@ -39,13 +39,14 @@
 
 use std::borrow::Cow;
 
-use pobr_core::calc::{CalculationSession, CompletedCalculationSession, MinimalInput, OutputTable};
-use pobr_core::rules::stat_map_engine::StatMapCatalog;
-use pobr_core::{CalcConfig, CharacterBase, Modifier};
+use pobr_calc::calc::{MinimalInput, OutputTable};
+use pobr_calc::{CalcConfig, CharacterBase, Modifier};
 use pobr_data::item::EquipmentSlot;
 use pobr_data::modifier::{ModFlags, ModType};
 use pobr_data::monster::EnemyTier;
 use pobr_data::source::{ModifierSource, SourceId, SourceKind};
+use pobr_rules::rules::stat_map_engine::StatMapCatalog;
+use pobr_rules::session::{CalculationSession, CompletedCalculationSession};
 
 use crate::build::Build;
 use crate::build_data::BuildData;
@@ -81,6 +82,7 @@ pub(crate) use diagnosis::{
     read_from_build_structure, read_outside_the_database, read_under_a_state,
 };
 mod selection_memo;
+use selection_memo::{SelectionMemo, SelectionScope};
 mod sources;
 use sources::SourceWriter;
 pub use sources::{LineFate, ReceivedLine};
@@ -130,31 +132,23 @@ pub struct DataOrchestratorOptions {
     /// (already loaded alongside the data pack by `BuildData::load`); when neither is
     /// present, the data channel treats everything as a miss.
     pub stat_map_catalog: Option<std::sync::Arc<StatMapCatalog>>,
-    /// Whether a spell in a meta gem that fills with Energy
-    /// is used as often as the gem triggers it. Defaults to `true`, which is
-    /// what happens in the game. `false` gives the spell its own rate of use:
-    /// the basis of a build code's reference values, whose exporter has no
-    /// Energy model, so a comparison with them asks the same question.
+    /// Whether a spell in a meta gem that fills with Energy is used as often
+    /// as the gem triggers it. Defaults to `true` (game behaviour); `false`
+    /// evaluates the spell at its own rate of use.
     pub energy_triggers: bool,
     /// Whether a rain or storm hits an enemy with the first arrow or bolt to
-    /// land once the enemy can be hit again, so that the hits come in steps
-    /// of the landing interval. Defaults to `true`, which is what the game's
-    /// numbers give. `false` counts a hit whenever the enemy can be hit
-    /// again, as if an arrow landed then: the basis of a build code's
-    /// reference values.
+    /// land once the enemy can be hit again, so that hits come in steps of the
+    /// landing interval. Defaults to `true` (game behaviour); `false` counts a
+    /// hit whenever the enemy can be hit again.
     pub rain_landings: bool,
     /// Limit maintained orb/storm uptime by its duration and the use rate.
-    /// The reference exporter assumes continuous exposure.
+    /// Defaults to `true`; `false` assumes continuous exposure.
     pub periodic_uptime: bool,
     /// Resolve Ancestral Boost for an explicitly selected attack snapshot.
-    /// Reference mode retains the former always-boosted support state.
+    /// Defaults to `true`; `false` retains the always-boosted support state.
     pub ancestral_boost_snapshots: bool,
     /// Evaluate all groups marked includeInFullDPS. Defaults to false.
     pub full_dps: bool,
-    /// Include rules missing from the reference exporter (the game default).
-    pub exporter_absent_rules: bool,
-    /// Per-rule diagnostic overrides, used to measure isolated rule impact.
-    pub exporter_rule_overrides: std::collections::BTreeMap<String, bool>,
 }
 
 impl Default for DataOrchestratorOptions {
@@ -173,18 +167,13 @@ impl Default for DataOrchestratorOptions {
             periodic_uptime: true,
             ancestral_boost_snapshots: true,
             full_dps: false,
-            exporter_absent_rules: true,
-            exporter_rule_overrides: Default::default(),
         }
     }
 }
 
 impl DataOrchestratorOptions {
-    /// The enemy and mode a build code's reference values (its `<PlayerStat>`
-    /// rows) were exported under: the exporter's main panel is its EFFECTIVE
-    /// mode against its default enemy, a Pinnacle boss. Everything the engine
-    /// models stays on; this is the build as the game plays it against that
-    /// enemy.
+    /// Effective DPS against the standard Pinnacle boss enemy, with every
+    /// game-mechanics model enabled.
     pub fn against_reference_enemy() -> Self {
         Self {
             enemy_tier: EnemyTier::Pinnacle,
@@ -192,40 +181,12 @@ impl DataOrchestratorOptions {
             ..Self::default()
         }
     }
-
-    /// These options with the models the exporter of a build code's reference
-    /// values does not have turned off, so that a comparison with those values
-    /// asks the question they answer. The exporter has no Energy model: a
-    /// spell in a meta gem is counted at the spell's own rate of use. It
-    /// counts a rain's hits as often as an enemy can be hit, whenever the
-    /// arrows land.
-    ///
-    /// Orb/storm uptime is also assumed continuous by the exporter.
-    /// Ancestral supports retain the earlier boosted snapshot in this basis.
-    /// A model added here is verified by its own tests, not by the reference.
-    pub fn on_reference_basis(self) -> Self {
-        Self {
-            exporter_absent_rules: false,
-            exporter_rule_overrides: Default::default(),
-            energy_triggers: false,
-            rain_landings: false,
-            periodic_uptime: false,
-            ancestral_boost_snapshots: false,
-            ..self
-        }
-    }
-
-    /// What a build code's reference values are compared under: their enemy
-    /// and mode, on their basis.
-    pub fn reference_conditions() -> Self {
-        Self::against_reference_enemy().on_reference_basis()
-    }
 }
 
 /// The statmap mapping channel selection (a dual-run framework, contract C3; a
 /// deliberate decision: Compare is kept as a long-term comparison tool — config /
 /// parser dual-runs reuse the same pattern). Re-exported from `pobr-core::skill_env`.
-pub use pobr_core::skill_env::StatMapMode;
+pub use pobr_rules::skill_env::StatMapMode;
 
 /// The default parse rules for the text-only path ([`calculate`]): loaded and compiled
 /// once from the repo data directory (`pobr_gamedata::current_data_dir()`), cached
@@ -236,32 +197,34 @@ pub use pobr_core::skill_env::StatMapMode;
 /// everything as Unsupported). The data-carrying primary path
 /// ([`calculate_with_data`]) doesn't go through this function (its rules are compiled alongside [`BuildData::load`]).
 fn default_parser_rules()
--> Result<std::sync::Arc<pobr_core::mod_parser::CompiledParserRules>, BuildError> {
+-> Result<std::sync::Arc<pobr_rules::parse::mod_parser::CompiledParserRules>, BuildError> {
     use std::sync::{Arc, LazyLock};
-    static RULES: LazyLock<Result<Arc<pobr_core::mod_parser::CompiledParserRules>, String>> =
-        LazyLock::new(|| {
-            let data = pobr_gamedata::GameData::new(pobr_gamedata::current_data_dir());
-            let doc = data
-                .mod_parser_rules()
-                .map_err(|e| format!("failed to load mod_parser_rules.json: {e}"))?
-                .ok_or_else(|| {
-                    "data directory is missing overlay/mod_parser_rules.json".to_string()
-                })?;
-            let special = data
-                .load_ruleset()
-                .map_err(|e| format!("failed to load ruleset: {e}"))?
-                .special_mods
-                .unwrap_or_default();
-            let weapons = pobr_data::catalog::WeaponTypeTable(
-                data.weapon_types()
-                    .map_err(|e| format!("failed to load weapon_types.json: {e}"))?,
-            );
-            pobr_core::mod_parser::CompiledParserRules::compile_with_weapon_types(
-                &doc, &special, &weapons,
-            )
-            .map(Arc::new)
-            .map_err(|e| format!("parser rule compilation failed: {e:?}"))
-        });
+    static RULES: LazyLock<
+        Result<Arc<pobr_rules::parse::mod_parser::CompiledParserRules>, String>,
+    > = LazyLock::new(|| {
+        let data = pobr_gamedata::GameData::new(pobr_gamedata::current_data_dir());
+        let doc = data
+            .mod_parser_rules()
+            .map_err(|e| format!("failed to load mod_parser_rules.json: {e}"))?
+            .ok_or_else(|| "data directory is missing overlay/mod_parser_rules.json".to_string())?;
+        let special = data
+            .load_ruleset()
+            .map_err(|e| format!("failed to load ruleset: {e}"))?
+            .special_mods
+            .unwrap_or_default();
+        let weapons = pobr_data::catalog::WeaponTypeTable(
+            data.weapon_types()
+                .map_err(|e| format!("failed to load weapon_types.json: {e}"))?,
+        );
+        pobr_rules::parse::mod_parser::CompiledParserRules::compile_for_tables(
+            &doc,
+            &special,
+            &weapons,
+            data.skill_type_table().map_err(|e| e.to_string())?.clone(),
+        )
+        .map(Arc::new)
+        .map_err(|e| format!("parser rule compilation failed: {e:?}"))
+    });
     RULES.clone().map_err(BuildError::Parse)
 }
 
@@ -288,7 +251,10 @@ fn default_constants() -> Result<std::sync::Arc<pobr_data::catalog::RuntimeConst
 /// [`default_constants`] (the default data directory; missing = error).
 /// For end-to-end attribution, use [`calculate_with_data`].
 pub fn calculate(build: &Build, options: &OrchestratorOptions) -> Result<OutputTable, BuildError> {
-    let mut session = text_session(build, options)?;
+    perform_text_session(text_session(build, options)?)
+}
+
+fn perform_text_session(mut session: CalculationSession) -> Result<OutputTable, BuildError> {
     let minimal = session
         .perform_minimal()
         .map_err(|e| BuildError::Calc(e.to_string()))?;
@@ -300,10 +266,27 @@ fn text_session(
     build: &Build,
     options: &OrchestratorOptions,
 ) -> Result<CalculationSession, BuildError> {
-    let cfg = build.config.to_calc_config();
+    text_session_with_data(
+        build,
+        options,
+        default_constants()?,
+        default_parser_rules()?,
+    )
+}
+
+fn text_session_with_data(
+    build: &Build,
+    options: &OrchestratorOptions,
+    constants: std::sync::Arc<pobr_data::catalog::RuntimeConstants>,
+    rules: std::sync::Arc<pobr_rules::parse::mod_parser::CompiledParserRules>,
+) -> Result<CalculationSession, BuildError> {
+    let cfg = build
+        .config
+        .to_calc_config()
+        .with_skill_type_table(rules.skill_type_table().clone());
     let mut session = CalculationSession::new(options.base_input).with_config(cfg);
-    session.set_constants(default_constants()?);
-    session.set_parser_rules(default_parser_rules()?);
+    session.set_constants(constants);
+    session.set_parser_rules(rules);
 
     // Item mods: injected in enchant → implicit → explicit order (matching PoB's source layering).
     let item_texts = collect_item_texts(build);
@@ -394,7 +377,7 @@ pub fn calculate_skill_metrics(
     let prepared = prepared_build_view(build, data, options);
     let mut scoped = prepared.as_ref().clone();
     // Every effect is calculated from this one build, whose selection alone changes.
-    let _scope = selection_memo::SelectionScope::enter(&scoped, data);
+    let memo = SelectionMemo::new(data);
     let mut skills = Vec::new();
     for (group_index, group) in prepared.socket_groups.iter().enumerate() {
         if !group.enabled || !group.active_in_weapon_set(build.weapon_set) {
@@ -427,7 +410,7 @@ pub fn calculate_skill_metrics(
                 ));
             } else {
                 let mut context = CalculationContext::new(data, options);
-                match calculate_prepared_with_context(&scoped, data, options, &mut context) {
+                match calculate_prepared_in_scope(memo.scoped_to(&scoped), options, &mut context) {
                     Ok(session) => {
                         row.unsupported_modifiers = session.unsupported_modifier_texts().to_vec();
                         row.output = Some(session.output().clone());
@@ -448,7 +431,7 @@ pub fn calculate_skill_metrics(
 /// The caller loads [`BuildData`] (node table / gem table / class attributes) via
 /// [`pobr_gamedata::GameData`] first, then passes it to this function; this function
 /// does zero additional I/O. Each source is injected into [`CalculationSession`]
-/// through its own attribution entry point, letting [`pobr_core::trace::TraceGraph`]
+/// through its own attribution entry point, letting [`pobr_calc::attribute::trace::TraceGraph`]
 /// trace outputs back to an equipment slot / passive node / gem / character base /
 /// enemy configuration.
 ///
@@ -634,17 +617,16 @@ fn attributes_without_skills(
     data: &BuildData,
     options: &DataOrchestratorOptions,
 ) -> [f64; 3] {
-    // Sourcing reads the character's results more than once; they are settled once for this build.
-    let _scope = selection_memo::SelectionScope::enter_unless_named(build, data);
+    let memo = SelectionMemo::new(data);
+    let scope = memo.scoped_to(build);
     let sourced = || -> Result<[f64; 3], BuildError> {
-        let main = stage_resolve_main_skill(build, data);
+        let main = stage_resolve_main_skill(scope);
         let (resolved_config, base_cfg) = stage_resolve_config(build, data, options);
         let (cfg, enemy_tier) =
             stage_build_cfg(build, data, options, &main, &resolved_config, base_cfg);
         let weapons = stage_weapon_bases(build, data, &main, options.base_input);
         let ctx = StageCtx {
-            build,
-            data,
+            scope,
             options,
             main,
             weapons,
@@ -656,8 +638,7 @@ fn attributes_without_skills(
         let main_weapon_active = conditions::attacks_with_weapon(&ctx.main.main_skill_types);
         inject_items(
             &mut session,
-            build,
-            data,
+            scope,
             ctx.weapons.off_hand_weapon.is_some(),
             main_weapon_active,
         )?;
@@ -709,25 +690,31 @@ pub(crate) fn with_extra_gem_bonuses<'a>(
     Cow::Owned(build)
 }
 
-/// Calculates a prepared build view. Trigger sources change only skill selection,
-/// so they reuse this entry point without applying additive gem quality again.
+/// Calculates a prepared build view in a fresh memo.
 fn calculate_prepared_with_context(
     build: &Build,
     data: &BuildData,
     options: &DataOrchestratorOptions,
     context: &mut CalculationContext,
 ) -> Result<CompletedCalculationSession, BuildError> {
-    // The character's own results are read once for this build and its trigger
-    // sources, whose builds differ from it in the selection alone.
-    let _scope = selection_memo::SelectionScope::enter_unless_named(build, data);
-    let main = stage_resolve_main_skill(build, data);
+    let memo = SelectionMemo::new(data);
+    calculate_prepared_in_scope(memo.scoped_to(build), options, context)
+}
+
+/// Calculates a selection of an already prepared build, without reapplying gem quality.
+fn calculate_prepared_in_scope(
+    scope: SelectionScope<'_>,
+    options: &DataOrchestratorOptions,
+    context: &mut CalculationContext,
+) -> Result<CompletedCalculationSession, BuildError> {
+    let (build, data) = (scope.build, scope.data);
+    let main = stage_resolve_main_skill(scope);
     let (resolved_config, base_cfg) = stage_resolve_config(build, data, options);
     let (cfg, enemy_tier) =
         stage_build_cfg(build, data, options, &main, &resolved_config, base_cfg);
     let weapons = stage_weapon_bases(build, data, &main, options.base_input);
     let ctx = StageCtx {
-        build,
-        data,
+        scope,
         options,
         main,
         weapons,
@@ -755,8 +742,7 @@ fn calculate_prepared_with_context(
     let main_weapon_active = conditions::attacks_with_weapon(&ctx.main.main_skill_types);
     inject_items(
         &mut session,
-        build,
-        data,
+        scope,
         ctx.weapons.off_hand_weapon.is_some(),
         main_weapon_active,
     )?;
@@ -787,7 +773,7 @@ fn calculate_prepared_with_context(
     inject_skill_gems(&mut session, build, data)?;
 
     // 4b/4b'/4b''. Aura·curse BuffSpec + support-granted buffs + herald presence count/conditions.
-    inject_buffs_and_heralds(context, &mut session, build, data);
+    inject_buffs_and_heralds(context, &mut session, scope);
 
     // Mark's self offensive buff + non-main-group exposure supports.
     inject_self_buff_exposure(
@@ -830,7 +816,7 @@ fn calculate_prepared_with_context(
         session.prepare_giants_blood_dual_wielding();
     }
     inject_build_multipliers(&mut session, build, data);
-    inject_spirit_reservation(&mut session, build, data);
+    inject_spirit_reservation(&mut session, scope);
 
     // Core owns actor-derived values; build supplies starting attributes and equipment facts.
     let class = options.inject_character_base.then(|| {
@@ -862,7 +848,7 @@ fn calculate_prepared_with_context(
     // `OutputTable.minions`. Gate: only wired in when some active skill resolves a
     // nonempty minion_list — a non-summoning build never triggers this, zero behavior
     // impact on the existing 18 builds.
-    spawn_minions(&mut session, build, data);
+    spawn_minions(&mut session, scope);
     // "for each Minion in your Presence" counts the minions just created, or
     // the configured number.
     session.bridge_minion_presence();
@@ -877,8 +863,7 @@ fn calculate_prepared_with_context(
 
 /// Fully resolved inputs used by source injection. No field is filled by a later stage.
 struct StageCtx<'a> {
-    build: &'a Build,
-    data: &'a BuildData,
+    scope: SelectionScope<'a>,
     options: &'a DataOrchestratorOptions,
     main: ResolvedMainSkill<'a>,
     weapons: ResolvedWeapons,
@@ -1062,15 +1047,11 @@ fn resolve_name_spec_gems(build: &Build, data: &BuildData) -> Option<Build> {
 /// Rule injection must precede any subsequent `add_item` / `add_passive_nodes` /
 /// `add_gem` (each injection point's comment notes the basis).
 fn stage_create_session(ctx: &StageCtx<'_>, cfg: CalcConfig) -> SourceWriter {
-    let data = ctx.data;
+    let data = ctx.scope.data;
     let mut session = CalculationSession::new(ctx.weapons.base_input).with_config(cfg);
     // The injection pipeline: injects the runtime constants bundle loaded by GameData
     // into calc (must come after with_config — with_config replaces cfg wholesale).
     session.set_constants(data.constants.clone());
-    session.set_exporter_rules(
-        ctx.options.exporter_absent_rules,
-        ctx.options.exporter_rule_overrides.clone(),
-    );
     // The selected skill's intrinsic count is already a total. Only skills
     // without that stat need one base projectile; item/support additions must
     // still add to it. Match primary mapping's zero-value skip before sources
@@ -1134,14 +1115,14 @@ fn stage_hand_sources(session: &mut SourceWriter, ctx: &StageCtx<'_>) {
             .iter()
             .any(|kind| kind == "NonWeaponAttack");
         let sources = if is_off_hand_source {
-            vec![pobr_core::calc::HandSource::off_hand(wb)]
+            vec![pobr_calc::calc::HandSource::off_hand(wb)]
         } else if let Some(ohb) = ctx.weapons.off_hand_weapon {
             vec![
-                pobr_core::calc::HandSource::main_hand(wb),
-                pobr_core::calc::HandSource::off_hand(ohb),
+                pobr_calc::calc::HandSource::main_hand(wb),
+                pobr_calc::calc::HandSource::off_hand(ohb),
             ]
         } else {
-            vec![pobr_core::calc::HandSource::main_hand(wb)]
+            vec![pobr_calc::calc::HandSource::main_hand(wb)]
         };
         // A skill with its own base critical chance keeps that source. Otherwise
         // each hand uses its own weapon's locally modified base, before global
@@ -1154,7 +1135,7 @@ fn stage_hand_sources(session: &mut SourceWriter, ctx: &StageCtx<'_>) {
             .is_some_and(|(skill, _, _)| skill.crit_chance.is_some_and(|c| c > 0.0));
         if !skill_has_own_crit {
             for source in &sources {
-                let off_hand = source.label == pobr_core::HandTag::OffHand;
+                let off_hand = source.label == pobr_calc::HandTag::OffHand;
                 let slot = if off_hand { "weapon2" } else { "weapon1" };
                 let origin =
                     ModifierSource::new(SourceId::new(SourceKind::Item, format!("{slot}.base")))
@@ -1166,7 +1147,7 @@ fn stage_hand_sources(session: &mut SourceWriter, ctx: &StageCtx<'_>) {
                         ModType::Base,
                         source.weapon.crit_chance,
                     )
-                    .with_tag(pobr_core::ModTag::condition("OffHandAttack", !off_hand))
+                    .with_tag(pobr_calc::ModTag::condition("OffHandAttack", !off_hand))
                     .with_origin(origin.clone()),
                 ]);
                 // Weapon-base overrides do not replace an unarmed, shield or
@@ -1174,7 +1155,7 @@ fn stage_hand_sources(session: &mut SourceWriter, ctx: &StageCtx<'_>) {
                 if source.weapon.flags.intersects(ModFlags::WEAPON) {
                     session.add_modifiers(vec![
                         Modifier::flag("UsesWeaponBaseCritChance")
-                            .with_tag(pobr_core::ModTag::condition("OffHandAttack", !off_hand))
+                            .with_tag(pobr_calc::ModTag::condition("OffHandAttack", !off_hand))
                             .with_origin(origin),
                     ]);
                 }
@@ -1197,13 +1178,13 @@ fn stage_cooldown_bypass(session: &mut SourceWriter, ctx: &StageCtx<'_>) {
 /// Vendor's `ModStore:ScaleAddMod` numeric scaling semantics (ModStore.lua:70-79):
 /// `m_modf(round(v × scale, 2))` — rounds to 2 decimal places first, then truncates.
 fn scale_trunc_2dp(value: f64, scale: f64) -> f64 {
-    pobr_core::skill_env::scale_trunc_2dp(value, scale)
+    pobr_rules::skill_env::scale_trunc_2dp(value, scale)
 }
 
 /// Diagnostic dumps (gated by env vars, for parity investigation; read-only, doesn't mutate session).
 fn stage_debug_dumps(session: &CalculationSession) {
     // Diagnostic: POBR_DBG_UNSUPPORTED=1 dumps every unparsed modifier text (for parity investigation).
-    if pobr_core::dbg_env!("POBR_DBG_UNSUPPORTED").is_some() {
+    if pobr_calc::dbg_env!("POBR_DBG_UNSUPPORTED").is_some() {
         for t in session.unsupported_modifier_texts() {
             eprintln!("[POBR_UNSUP] {t}");
         }
@@ -1211,7 +1192,7 @@ fn stage_debug_dumps(session: &CalculationSession) {
     // Diagnostic: POBR_DBG_ALLMODS=1 dumps the entire player ModDb (for diffing the
     // full mod set between engine and legacy ingest; used to locate fork(a) ingest
     // divergences). Sorted by name prefix to make sort+diff easy.
-    if pobr_core::dbg_env!("POBR_DBG_ALLMODS").is_some() {
+    if pobr_calc::dbg_env!("POBR_DBG_ALLMODS").is_some() {
         for m in session.all_mods() {
             eprintln!(
                 "[POBR_ALLMOD] {:?} {:?} {:?} flags={:?} kw={:?} tags={:?}",
@@ -1220,7 +1201,7 @@ fn stage_debug_dumps(session: &CalculationSession) {
         }
     }
     // Diagnostic: POBR_DBG_STAT=<ModName> dumps every modifier for that stat, per source (for parity investigation).
-    if let Some(stat) = pobr_core::dbg_env!("POBR_DBG_STAT") {
+    if let Some(stat) = pobr_calc::dbg_env!("POBR_DBG_STAT") {
         for m in session.mods_named(stat) {
             eprintln!(
                 "[POBR_DBG] {stat} {:?} {:?} tags={:?} src={:?} origin={:?}",
@@ -1232,6 +1213,75 @@ fn stage_debug_dumps(session: &CalculationSession) {
             );
         }
     }
+}
+
+/// The minion of the main skill: the monster its gem chose, if it chose one,
+/// otherwise the first minion the skill summoned.
+pub fn main_skill_minion<'a>(
+    build: &Build,
+    data: &BuildData,
+    output: &'a OutputTable,
+) -> Option<&'a pobr_calc::calc::MinionOutput> {
+    if output.minions.is_empty() {
+        return None;
+    }
+    let prepared = prepared_build_view(build, data, &Default::default());
+    main_skill_minion_in_view(&prepared, data, output)
+}
+
+/// [`main_skill_minion`] for the view [`calculate_with_data_session_prepared`]
+/// returned: the minion is found in the view the calculation used, so the
+/// answer follows the calculation's own options, and the build is not prepared
+/// again.
+pub fn main_skill_minion_in_view<'a>(
+    prepared: &Build,
+    data: &BuildData,
+    output: &'a OutputTable,
+) -> Option<&'a pobr_calc::calc::MinionOutput> {
+    if output.minions.is_empty() {
+        return None;
+    }
+    let (group_index, ordinal, skill_id) = main_skill_selection_in_view(prepared, data)?;
+    let group = prepared.socket_groups.get(group_index)?;
+    if !group.enabled {
+        return None;
+    }
+    let effect = pobr_rules::skill_env::group_active_effects_with_sets(
+        group.gem_skills.iter().map(|gem| {
+            (
+                gem.skill_id.as_str(),
+                gem.gem_level,
+                gem.quality,
+                gem.stat_set_index,
+                Some(&gem.stat_set_indexes),
+            )
+        }),
+        data,
+    )
+    .nth(ordinal.checked_sub(1)?)?;
+    let chosen = group
+        .gem_skills
+        .get(effect.gem_index)
+        .and_then(|gem| gem.minion.as_deref());
+    let origin = (
+        prepared.socket_groups[..group_index]
+            .iter()
+            .filter(|group| group.enabled)
+            .count(),
+        effect.gem_index,
+    );
+    let summoned = |minion: &&pobr_calc::calc::MinionOutput| {
+        minion.summoned_by == skill_id && minion.summoner.is_none_or(|summoner| summoner == origin)
+    };
+    chosen
+        .and_then(|id| {
+            output
+                .minions
+                .iter()
+                .filter(summoned)
+                .find(|minion| minion.minion_id == id)
+        })
+        .or_else(|| output.minions.iter().find(summoned))
 }
 
 /// Returns a calc view with the locked Ring 3 item removed; avoids cloning the Build when no gating is needed.
@@ -1254,3 +1304,22 @@ fn test_context(data: &BuildData) -> CalculationContext {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(all(feature = "test-real-data", not(test)))]
+#[doc(hidden)]
+#[path = "../../tests/real_data/orchestrator.rs"]
+pub mod real_data;
+
+#[cfg(test)]
+pub(crate) fn synthetic_calculate(
+    build: &Build,
+    options: &OrchestratorOptions,
+) -> Result<OutputTable, BuildError> {
+    let data = crate::synthetic_build_data();
+    perform_text_session(text_session_with_data(
+        build,
+        options,
+        data.constants,
+        data.parser_rules.unwrap(),
+    )?)
+}

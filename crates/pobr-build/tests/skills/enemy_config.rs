@@ -1,8 +1,10 @@
 //! Explicit enemy inputs replace presets and selected states reach damage/EHP output.
+use pobr_build::SessionDetailExt;
 use pobr_build::breakdown::detail::{DetailKind, stat_detail};
 use pobr_build::breakdown::stat_breakdown;
 use pobr_build::{BuildData, DataOrchestratorOptions, calculate_with_data_session, parse_build};
-use pobr_core::calc::{CalculationSession, CompletedCalculationSession, MinimalInput};
+use pobr_calc::calc::MinimalInput;
+use pobr_rules::session::{CalculationSession, CompletedCalculationSession};
 
 use crate::test_data as data;
 
@@ -69,7 +71,7 @@ fn offensive_build(inputs: &str, support: &str) -> pobr_build::Build {
 
 #[test]
 fn base_resistance_input_precedes_preset_exposure_and_rakiatas_hit_inversion() {
-    use pobr_core::display_value;
+    use pobr_build::display_value;
     use pobr_data::monster::EnemyTier;
 
     let data = data();
@@ -116,8 +118,8 @@ fn base_resistance_input_precedes_preset_exposure_and_rakiatas_hit_inversion() {
 
 #[test]
 fn selected_shock_defaults_only_without_a_supplied_effect_and_ignores_main_skill_prohibition() {
-    use pobr_core::display_value;
-    use pobr_core::rules::config_interpreter::ConfigInputValue;
+    use pobr_build::display_value;
+    use pobr_rules::rules::config_interpreter::ConfigInputValue;
 
     let data = data();
     for (increased, default_effect) in [(0, 20.0), (25, 25.0)] {
@@ -183,7 +185,7 @@ fn selected_shock_defaults_only_without_a_supplied_effect_and_ignores_main_skill
 
 #[test]
 fn selected_shock_adds_damage_taken_without_changing_yokes_ailment_count() {
-    use pobr_core::display_value;
+    use pobr_build::display_value;
 
     let data = data();
     let mut options = DataOrchestratorOptions {
@@ -452,7 +454,8 @@ fn unlucky_rolls_reduce_evasion_and_ehp_without_changing_the_hit() {
 #[test]
 fn ehp_calcs_fields_share_stage_terms_and_details_reconstruct() {
     use pobr_build::breakdown::detail::detail_kind;
-    use pobr_core::{Modifier, display_value};
+    use pobr_build::display_value;
+    use pobr_calc::Modifier;
     use pobr_data::prelude::ModType;
 
     let kinds = ["Physical", "Fire", "Cold", "Lightning", "Chaos"];
@@ -599,7 +602,8 @@ fn ehp_calcs_fields_share_stage_terms_and_details_reconstruct() {
 
 #[test]
 fn ehp_zero_incoming_multiplier_is_zero_even_with_flat_damage() {
-    use pobr_core::{Modifier, display_value};
+    use pobr_build::display_value;
+    use pobr_calc::Modifier;
     use pobr_data::prelude::ModType;
     let mut session = CalculationSession::new(MinimalInput::default());
     session.add_modifiers([Modifier::number("FireDamageTaken", ModType::Base, 10.0)]);
@@ -621,7 +625,8 @@ fn ehp_zero_incoming_multiplier_is_zero_even_with_flat_damage() {
 #[test]
 fn further_ehp_fields_expose_mitigation_and_pool_terms() {
     use pobr_build::breakdown::detail::detail_kind;
-    use pobr_core::{Modifier, display_value};
+    use pobr_build::display_value;
+    use pobr_calc::Modifier;
     use pobr_data::prelude::ModType;
 
     let mut session = CalculationSession::new(MinimalInput {
@@ -757,7 +762,7 @@ fn further_ehp_fields_expose_mitigation_and_pool_terms() {
     }
     // Reflect is not modelled.
     assert!(
-        !pobr_core::display_catalog()
+        !pobr_build::display_catalog()
             .iter()
             .any(|d| d.id.as_str() == "FireTakenReflect")
     );
@@ -771,7 +776,7 @@ fn further_ehp_fields_expose_mitigation_and_pool_terms() {
 /// (no hit-only Life loss prevention, with Runic Ward) and the survival time.
 #[test]
 fn defensive_damage_over_time_views_reconstruct_from_their_terms() {
-    use pobr_core::display_value;
+    use pobr_build::display_value;
 
     let data = data();
     let inputs = r#"<Input name="enemySpeed" number="1000"/>"#;
@@ -855,7 +860,7 @@ fn defensive_damage_over_time_views_reconstruct_from_their_terms() {
 /// configured enemy attack / cast time there is no survival time.
 #[test]
 fn damage_over_time_pool_has_ward_without_hit_only_layers() {
-    use pobr_core::display_value;
+    use pobr_build::display_value;
 
     let data = data();
     // The exporter's 700 ms placeholder is an assumption, not a configured time.
@@ -892,7 +897,7 @@ fn damage_over_time_pool_has_ward_without_hit_only_layers() {
         base_life: 1000.0,
         ..Default::default()
     });
-    session.add_modifiers([pobr_core::Modifier::flag("ChaosInoculation")]);
+    session.add_modifiers([pobr_calc::Modifier::flag("ChaosInoculation")]);
     session.perform_minimal().unwrap();
     close(display_value(session.output(), "ChaosTakenDotMult"), 0.0);
     assert!(display_value(session.output(), "ChaosDotEHP").is_infinite());

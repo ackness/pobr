@@ -233,7 +233,7 @@ fn channel_and_full_dps_details_use_the_selected_gem_group() {
 fn every_detail_kind_has_truthful_totals_and_derived_inputs() {
     init();
     let descriptors = detail_descriptors();
-    assert_eq!(descriptors.len(), pobr_core::display_catalog().len());
+    assert_eq!(descriptors.len(), pobr_build::display_catalog().len());
     let requested: Vec<_> = descriptors.keys().cloned().collect();
     let mut counts = std::collections::BTreeMap::new();
     for kind in descriptors.values() {
@@ -628,7 +628,7 @@ fn unticked_utility_items_keep_their_properties_without_activating_their_buffs()
             .iter()
             .filter_map(|stat| {
                 let id = stat["id"].as_str().unwrap();
-                pobr_core::calc::utility::item_stat(id)
+                pobr_calc::calc::utility::item_stat(id)
                     .map(|_| (id.to_string(), stat["value"].clone()))
             })
             .collect()

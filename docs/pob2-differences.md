@@ -6,7 +6,7 @@
 
 ## 数据来源现状与退出顺序
 
-活动目标为 `0.5.5.8`，由唯一[数据锁](../pipeline/data.lock.json)从 RePoE 与翻译库的 Release 临时导入
+活动目标由唯一[数据锁](../pipeline/data.lock.json)和 `data/CURRENT` 指定，从 RePoE 与翻译库的 Release 临时导入
 （见[构建数据](../pipeline/runtime/build-data.md)），再由[运行包组合](../pipeline/runtime/runtime-bundle.md)打成精简发行包；
 发布与采用状态见[数据现状](data-status.md)。下面的路径相对 `data/<版本>/`，共享输入位于 `data/overlay-common/`。
 `_meta.generator`／`_meta.vendor_commit` 保留原生成身份，不能单凭文件名或旧 metadata

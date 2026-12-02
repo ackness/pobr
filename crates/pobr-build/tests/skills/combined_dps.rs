@@ -4,7 +4,7 @@
 use pobr_build::{
     Build, BuildData, CharacterIdentity, DataOrchestratorOptions, SocketGroup, calculate_with_data,
 };
-use pobr_core::calc::OutputTable;
+use pobr_calc::calc::OutputTable;
 
 fn calculate(data: &BuildData, skill: &str, lines: &[&str]) -> OutputTable {
     let build = Build::new()

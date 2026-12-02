@@ -1,9 +1,8 @@
 //! conditions — skill_types→flags/conditions conversion, damage keyword derivation, weapon type conditions.
 
-use pobr_core::CalcConfig;
+use pobr_calc::CalcConfig;
 use pobr_data::item::EquipmentSlot;
 use pobr_data::modifier::ModFlags;
-use pobr_data::skill::SkillTypes;
 
 use crate::build::Build;
 use crate::build_data::BuildData;
@@ -157,7 +156,7 @@ pub(crate) fn weapon_type_conditions(build: &Build, data: &BuildData) -> Vec<Str
     // shields, quivers, and unmapped bases aren't second weapon sources.
     // Giant's Blood is settled after source injection, including keystones
     // granted by an item. Category/grip conditions above retain base identity.
-    if pobr_core::skill_env::can_dual_wield(build, data, false) {
+    if pobr_rules::skill_env::can_dual_wield(build, data, false) {
         vars.push("DualWielding".into());
     }
     vars
@@ -174,23 +173,10 @@ pub(crate) fn weapon_type_conditions(build: &Build, data: &BuildData) -> Vec<Str
 /// affected semantics this also incorrectly under-scaled crit (`:3700`'s crit
 /// double-hit-check only multiplies `AccuracyHitChance`).
 ///
-/// (Data-driven A1) Sets bits **fully**: every type name a skill carries is mapped
-/// through the single source `SkillTypes::from_pob2_name` (a generated table covering
-/// all 290 enum values from vendor's Global.lua), isomorphic to vendor's
-/// `activeSkill.skillTypes` (all types set true) — the tag side
-/// (`ModTag::SkillTypes` in template.rs / special_mod.rs) went fully data-driven in the
-/// same commit; both sides must be opened together — narrowing just one side would
-/// break existing mods that currently pass by "dropping the tag makes it apply
-/// globally". An unknown name (the data is a subset of the enum; a miss means corrupt
-/// data) panics in debug builds, ignored in release.
-pub(crate) fn skill_type_bits(skill_types: &[String]) -> SkillTypes {
-    pobr_core::skill_env::skill_type_bits(skill_types)
-}
-
 /// Skill type name (`ActiveSkillType.Id`) → cfg damage flags. Used by damage
 /// aggregation to pull `<Projectile|Area|Spell|Melee>Damage` boosts by skill category.
 pub(crate) fn skill_type_flags(skill_types: &[String]) -> ModFlags {
-    pobr_core::skill_env::skill_type_flags(skill_types)
+    pobr_rules::skill_env::skill_type_flags(skill_types)
 }
 
 /// Whether any enabled skill summons a companion (`SkillType.CreatesCompanion`) —
@@ -248,7 +234,7 @@ pub(crate) fn grenade_type_count(build: &Build, data: &BuildData) -> f64 {
 /// - `Channel` → `Channelling` (read by offence's channelling branch);
 /// - `Shapeshift`, a skill that shapeshifts its user → `Shapeshifted`, and with
 ///   `Bear`, the form it takes → `BearForm` (what the form gives:
-///   [`pobr_core::calc::bear_form`]).
+///   [`pobr_calc::calc::bear_form`]).
 ///
 /// A skill a totem uses ([`used_by_totem`]) is not the character attacking or
 /// casting. For it to be in use the character has summoned the totem, so it
@@ -294,13 +280,13 @@ pub(crate) fn combat_conditions(
     if has("Shapeshift") {
         conds.push("Shapeshifted");
         if has("Bear") {
-            conds.push(pobr_core::calc::bear_form::BEAR_FORM);
+            conds.push(pobr_calc::calc::bear_form::BEAR_FORM);
         }
         if has("Wolf") {
-            conds.push(pobr_core::calc::bear_form::WOLF_FORM);
+            conds.push(pobr_calc::calc::bear_form::WOLF_FORM);
         }
         if has("Wyvern") {
-            conds.push(pobr_core::calc::bear_form::WYVERN_FORM);
+            conds.push(pobr_calc::calc::bear_form::WYVERN_FORM);
         }
     }
     conds
@@ -459,11 +445,11 @@ mod weapon_condition_tests {
     fn new_weapon_row_preserves_flags_and_applies_wielding_condition() {
         use super::super::{DataOrchestratorOptions, calculate_with_data_session};
         use pobr_data::catalog::WeaponTypeDef;
-        use pobr_gamedata::GameData;
         use std::sync::Arc;
 
-        let game = GameData::new(pobr_gamedata::current_data_dir());
-        let mut data = BuildData::load(&game).unwrap();
+        let game = crate::synthetic_game();
+        let mut data = crate::synthetic_build_data();
+        assert!(data.constants.weapon_types.get("Rapier").is_none());
         let rapier: WeaponTypeDef =
             serde_json::from_str(r#"{"id":"Rapier","flag":"Rapier","one_hand":true,"melee":true}"#)
                 .unwrap();
@@ -477,7 +463,7 @@ mod weapon_condition_tests {
         assert!(conditions.iter().any(|name| name == "UsingOneHandedMelee"));
         let flags = ModFlags::WEAPON | ModFlags::WEAPON_1H | ModFlags::WEAPON_MELEE;
         assert_eq!(weapon_cfg_flags(&build, &data), flags);
-        let contribution = pobr_core::skill_env::weapon_item_contribution(
+        let contribution = pobr_rules::skill_env::weapon_item_contribution(
             &build.items[&EquipmentSlot::Weapon1],
             &data,
         )
@@ -492,10 +478,11 @@ mod weapon_condition_tests {
 
         let doc = game.mod_parser_rules().unwrap().unwrap();
         data.parser_rules = Some(Arc::new(
-            pobr_core::mod_parser::CompiledParserRules::compile_with_weapon_types(
+            pobr_rules::parse::mod_parser::CompiledParserRules::compile_for_tables(
                 &doc,
                 &[],
                 &data.constants.weapon_types,
+                data.skill_type_table.clone(),
             )
             .unwrap(),
         ));

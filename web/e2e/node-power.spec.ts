@@ -1,13 +1,13 @@
 import { expect, test, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
+import { dataFile } from './gameData';
 import type { PassiveNode } from '../src/api/types';
 import { allocationPaths, passivePlanningContext } from '../src/lib/passivePlanner';
 import { busy } from './shell';
 import { choose } from './treePage';
 
-const version = readFileSync(new URL('../../data/CURRENT', import.meta.url), 'utf8').trim();
-const nodes = JSON.parse(readFileSync(new URL(`../../data/${version}/base/passive_tree.json`, import.meta.url), 'utf8')) as PassiveNode[];
-const jewels = JSON.parse(readFileSync(new URL(`../../data/${version}/overlay/passive_jewels.json`, import.meta.url), 'utf8')) as { class_starts: Record<string, string> };
+const nodes = JSON.parse(readFileSync(dataFile('base/passive_tree.json'), 'utf8')) as PassiveNode[];
+const jewels = JSON.parse(readFileSync(dataFile('overlay/passive_jewels.json'), 'utf8')) as { class_starts: Record<string, string> };
 // Same resolution as the engine's tree_effects.class_starts: the lowest node skill with that id.
 const classStarts = Object.fromEntries(Object.entries(jewels.class_starts).map(([name, id]) =>
   [name, Math.min(...nodes.filter(node => node.id === id).map(node => node.skill))]));

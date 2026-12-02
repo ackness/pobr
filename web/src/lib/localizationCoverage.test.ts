@@ -1,30 +1,15 @@
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
-import type { ConfigCatalogFile, ConfigOption, GemCatalogEntry } from '../api/types';
-import gemFixture from '../fixtures/gem_catalog.json' with { type: 'json' };
-import calculateFixture from '../fixtures/calculate.json' with { type: 'json' };
-import declaredInputs from '../fixtures/detail_inputs.json' with { type: 'json' };
 import { STAT_SECTIONS, statRowLabel } from './statDisplay';
 import { statNameLabel, originKindLabel, modTypeLabel, originLabel, bootMessageLabel, messages, t, type Lang, type UiKey } from './i18n';
-import { configLabel, configListOptionLabel, configTooltip, stripConfigMarkup } from './configLabels';
+import { configLabel, configListOptionLabel, configTooltip } from './configLabels';
 import { chineseScript } from './chinese';
-import { gemDisplayName } from './skillNames';
 import helpTranslations from './configHelp.zh-CN.json' with { type: 'json' };
-import gameTerms from './configGameTerms.json' with { type: 'json' };
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const read = (path: string): string => readFileSync(join(root, path), 'utf8');
-const version = read('data/CURRENT').trim();
-const catalog = (JSON.parse(read(`data/${version}/overlay/config_options.json`)) as ConfigCatalogFile).options;
-// PoBR-owned option catalogs compiled into pobr-gamedata (GameData::config_options).
-const ownedOptions = 'crates/pobr-gamedata/src/domains/config_options';
-const ownedFiles = readdirSync(join(root, ownedOptions)).filter(file => file.endsWith('_config_options.json'));
-if (ownedFiles.length === 0) throw new Error(`no *_config_options.json under ${ownedOptions}`);
-const shared = ownedFiles
-  .flatMap(file => (JSON.parse(read(`${ownedOptions}/${file}`)) as ConfigCatalogFile).options);
-const options: ConfigOption[] = [...catalog, ...shared];
 const chinese: Lang[] = ['zh-CN', 'zh-TW'];
 
 function constantStrings(source: string, constant: string): string[] {
@@ -36,13 +21,13 @@ function constantStrings(source: string, constant: string): string[] {
 // Inspect declarations without building Cargo or relying only on the subset
 // present in a frozen build. Dynamic utility slots and shared STATS are included.
 function displayIds(): Set<string> {
-  const source = read('crates/pobr-core/src/display_catalog.rs');
+  const source = read('crates/pobr-build/src/display/catalog.rs');
   const ids = new Set([...source.matchAll(/computed\(\s*"([^"]+)"/g)].map(match => match[1]));
   expect(ids.size).toBeGreaterThan(500);
-  for (const match of source.matchAll(/for id in crate::calc::(\w+)::STATS/g)) {
-    for (const id of constantStrings(read(`crates/pobr-core/src/calc/${match[1]}.rs`), 'STATS')) ids.add(id);
+  for (const match of source.matchAll(/for id in pobr_calc::calc::(\w+)::STATS/g)) {
+    for (const id of constantStrings(read(`crates/pobr-calc/src/calc/${match[1]}.rs`), 'STATS')) ids.add(id);
   }
-  const utility = read('crates/pobr-core/src/calc/utility.rs');
+  const utility = read('crates/pobr-calc/src/calc/utility.rs');
   const global = utility.match(/pub const GLOBAL_STATS:[^=]*=\s*&\[([\s\S]*?)\];/)![1];
   for (const match of global.matchAll(/\(\s*"([^"]+)"/g)) ids.add(match[1]);
   const common = constantStrings(utility, 'ITEM_STATS');
@@ -59,43 +44,23 @@ function displayIds(): Set<string> {
   return ids;
 }
 
-describe('current data localization coverage', () => {
-  test('all declared display stats, fixture stats and detail inputs have Chinese labels', () => {
-    const ids = new Set([...displayIds(), ...declaredInputs, ...calculateFixture.stats.map(stat => stat.id)]);
+describe('source localization coverage', () => {
+  test('all declared display stats have Chinese labels', () => {
+    const ids = displayIds();
     const missing = chinese.flatMap(lang => [...ids].filter(id => !/[\u3400-\u9fff]/u.test(statNameLabel(lang, id))).map(id => `${lang}: ${id}`));
     expect(missing).toEqual([]);
   });
 
-  test('all current and shared configuration labels, help and list options are translated', () => {
-    expect(catalog.length).toBeGreaterThan(550);
-    expect(catalog.filter(option => option.tooltip).length).toBeGreaterThan(250);
-    const missing: string[] = [];
-    for (const lang of chinese) {
-      for (const option of options) {
-        if (!/[\u3400-\u9fff]/u.test(configLabel(lang, option))) missing.push(`${lang} label ${option.var}`);
-        if (option.tooltip && !/[\u3400-\u9fff]/u.test(configTooltip(lang, option.var, option.tooltip) ?? '')) missing.push(`${lang} help ${option.var}`);
-        for (const entry of option.list_options ?? []) {
-          const localized = configListOptionLabel(lang, entry.label);
-          const numeric = /^[\d.+−%-]+$/.test(entry.label);
-          if (!localized || (!numeric && !/[\u3400-\u9fff]/u.test(localized))) missing.push(`${lang} option ${entry.label}`);
-        }
-      }
-    }
-    expect(missing).toEqual([]);
-  });
-
-  test('help entries retain the exact current source as their lookup key', () => {
-    const sources = new Set(options.flatMap(option => option.tooltip ? [stripConfigMarkup(option.tooltip)] : []));
-    expect(Object.keys(helpTranslations).filter(source => !sources.has(source))).toEqual([]);
+  test('unknown configuration help and stat IDs retain their original text', () => {
     expect(configTooltip('zh-CN', 'newFutureOption', 'New diagnostic text')).toBe('New diagnostic text');
     expect(configTooltip('en-US', 'enemyLevel', 'Original help')).toBe('Original help');
+    expect(statNameLabel('zh-CN', 'UnreleasedStableStatID')).toBe('UnreleasedStableStatID');
   });
 
   test('Simplified stat/UI copy does not contain accidental Traditional text', () => {
     const labels = [
       ...Object.entries(messages('zh-CN', 'detail')),
       ...STAT_SECTIONS.flatMap(section => section.rows.map(row => [row.id, statRowLabel('zh-CN', row.id)])),
-      ...options.map(option => [option.var, configLabel('zh-CN', option)]),
       ...Object.entries(helpTranslations),
     ];
     expect(labels.filter(([, value]) => chineseScript(value, 'zh-CN') !== value).map(([id]) => id)).toEqual([]);
@@ -106,21 +71,8 @@ describe('current data localization coverage', () => {
     expect(configListOptionLabel('zh-TW', 'Projectile Spell')).toBe('投射物法術');
     expect(configListOptionLabel('zh-TW', '^x3F6DB3Chilling')).toBe('冰緩');
     expect(configLabel('zh-TW', { var: 'windDancerStacks', label: 'Wind Dancer stacks' })).toContain('風魔舞者');
-    for (const term of gameTerms) {
-      const gem = gemFixture.find(gem => gem.skill_id === term.skill_id);
-      expect(gem, term.skill_id).toMatchObject({ name_zh_cn: term.cn, name_zh_tw: term.tw });
-    }
     expect(configListOptionLabel('zh-TW', 'Crescendo Arrow')).toBe('強鳴箭');
     expect(configListOptionLabel('zh-CN', 'Crescendo Arrow')).toBe('渐强箭');
-    const copy = options.flatMap(option => [
-      configLabel('zh-TW', option),
-      configTooltip('zh-TW', option.var, option.tooltip) ?? '',
-      ...(option.list_options ?? []).map(entry => configListOptionLabel('zh-TW', entry.label) ?? ''),
-    ]);
-    // 里 is also a Traditional character in proper names. OpenCC's second
-    // pass through the transliterated Tasalio name is not idempotent.
-    const genericCopy = copy.map(text => text.replaceAll('塔薩里奧', 'Tasalio'));
-    expect(genericCopy.filter(text => chineseScript(text, 'zh-TW') !== text)).toEqual([]);
   });
 
   test('every UI dictionary entry has complete locale copy and the intended script', () => {
@@ -150,27 +102,6 @@ describe('current data localization coverage', () => {
     expect(bootMessageLabel('zh-TW', '加载游戏数据 20/350…')).toBe('載入遊戲資料 20/350…');
     expect(bootMessageLabel('en-US', '加载游戏数据 20/350…')).toBe('Loading game data 20/350…');
     expect(bootMessageLabel('zh-CN', 'fetch /data/unknown: 404')).toBe('fetch /data/unknown: 404');
-  });
-
-  test('translation does not mutate catalog labels, list values, or exported stat IDs', () => {
-    const before = JSON.stringify(options);
-    for (const option of options) {
-      configLabel('zh-TW', option);
-      configTooltip('zh-CN', option.var, option.tooltip);
-      option.list_options?.forEach(entry => configListOptionLabel('zh-TW', entry.label));
-    }
-    expect(JSON.stringify(options)).toBe(before);
-    expect(statNameLabel('zh-CN', 'UnreleasedStableStatID')).toBe('UnreleasedStableStatID');
-  });
-
-  test('gem names preserve the requested locale from the real catalog', () => {
-    for (const gem of gemFixture as GemCatalogEntry[]) {
-      for (const lang of chinese) {
-        const native = lang === 'zh-CN' ? gem.name_zh_cn : gem.name_zh_tw;
-        if (native?.trim()) expect(gemDisplayName(gem, lang).replace(/（(?:未翻译|尚未翻譯)）$/, '').replace(/\s/g, ''))
-          .toBe(native.replace(/[:：]\s*\{0\}$/, '').replace(/\s/g, ''));
-      }
-    }
   });
 
   test('all source and modifier enum variants have labels while unknown diagnostics are preserved', () => {

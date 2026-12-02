@@ -1,3 +1,5 @@
+@layer theme, base, panels, components, utilities, app;
+@layer panels {
 .replacement-affix-editor { min-width: 0; padding: var(--space-4); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); background: var(--surface-panel); }
 .replacement-affix-editor > summary { color: var(--text-primary); font-weight: 600; cursor: pointer; }
 .replacement-affix-editor p { overflow-wrap: anywhere; }
@@ -22,3 +24,4 @@
 .affix-editor-preview { padding: .625rem var(--space-3); background: var(--surface-page); border-radius: var(--radius-sm); }
 .affix-editor-preview small { color: var(--accent-gold); }
 .affix-editor-actions > button { max-width: 100%; white-space: normal; }
+}

@@ -1,0 +1,45 @@
+[
+  {
+    "id": "Synthetic/Gems/MoonBolt",
+    "gem_type": 0,
+    "gem_colour": 3,
+    "min_level_req": 1,
+    "str_pct": 0,
+    "dex_pct": 0,
+    "int_pct": 100,
+    "is_support": false,
+    "gem_effect_id": "MoonBolt",
+    "granted_effect_id": "MoonBolt",
+    "gem_tags": [
+      "spell"
+    ]
+  },
+  {
+    "id": "Synthetic/Gems/PebbleStrike",
+    "gem_type": 0,
+    "gem_colour": 3,
+    "min_level_req": 1,
+    "str_pct": 0,
+    "dex_pct": 0,
+    "int_pct": 100,
+    "is_support": false,
+    "gem_effect_id": "PebbleStrike",
+    "granted_effect_id": "PebbleStrike",
+    "gem_tags": [
+      "attack"
+    ]
+  },
+  {
+    "id": "Synthetic/Gems/EchoLesson",
+    "gem_type": 1,
+    "gem_colour": 3,
+    "min_level_req": 1,
+    "str_pct": 0,
+    "dex_pct": 0,
+    "int_pct": 100,
+    "is_support": true,
+    "gem_effect_id": "EchoLesson",
+    "granted_effect_id": "EchoLesson",
+    "gem_tags": []
+  }
+]

@@ -1,11 +1,11 @@
 //! collect — collecting character base / passive nodes / jewel radius expansion / keystones / items·gems.
 
-use pobr_core::Modifier;
-use pobr_core::mod_parser::ParseCtx;
-use pobr_core::skill_source::GemModSource;
+use pobr_calc::Modifier;
 use pobr_data::item::Item;
 use pobr_data::modifier::ModType;
 use pobr_data::source::{ModifierSource, SourceId, SourceKind};
+use pobr_rules::ingest::skill_source::GemModSource;
+use pobr_rules::parse::mod_parser::ParseCtx;
 use pobr_tree::{ClassContext, JewelRadius};
 
 use super::sources::{GEM_PROPERTY_READER, LineFate, LineHolder, SourceWriter, item_sections_mut};
@@ -13,15 +13,15 @@ use crate::build::Build;
 use crate::build::RadiusJewel;
 use crate::build_data::BuildData;
 use crate::error::BuildError;
-use pobr_core::CharacterBase;
-use pobr_core::passive::{
+use pobr_calc::CharacterBase;
+use pobr_rules::ingest::passive::{
     AllocatedNode, NativePassiveDiagnostic, NativePassiveInput, select_native_passive,
 };
-use pobr_core::rules::passive_stats::NativePassiveRejection;
+use pobr_rules::rules::passive_stats::NativePassiveRejection;
 use pobr_tree::{collect_allocated_mods_for_class, compute_radius_jewel_effect_with_radii};
 
 use super::skill::resolve::{parse_gem_property_bonus, small_passive_effect_inc};
-pub(crate) use pobr_core::passive::{GrantTargetKind, parse_grant_line};
+pub(crate) use pobr_rules::ingest::passive::{GrantTargetKind, parse_grant_line};
 
 /// The increase, in percent, a jewel's socket gives everything the jewel
 /// grants. One of the tree's own jewel sockets takes The Adorned's increase
@@ -68,13 +68,13 @@ pub(crate) const SOCKETED_JEWEL_READER: &str =
 /// non-Unique Basic Jewel into the Phylactery", or the socketed jewel's effect.
 pub(crate) fn is_socket_line(line: &str) -> bool {
     socketed_jewel_effect(line).is_some()
-        || pobr_core::skill_env::clean_grant_text(line).starts_with("can socket ")
+        || pobr_rules::skill_env::clean_grant_text(line).starts_with("can socket ")
 }
 
 /// "100% increased Effect of bonuses gained from Socketed Jewel": 100.
 pub(crate) fn socketed_jewel_effect(line: &str) -> Option<f64> {
     // Lower case, without the tree's markup.
-    let line = pobr_core::skill_env::clean_grant_text(line);
+    let line = pobr_rules::skill_env::clean_grant_text(line);
     let (number, rest) = line.split_once('%')?;
     let value: f64 = number.trim().parse().ok()?;
     match rest.trim() {
@@ -238,7 +238,7 @@ pub(crate) fn resolve_passive_nodes(
                 && !nodes.get(&node_id.0).is_some_and(|def| {
                     def.native_stats
                         .as_ref()
-                        .is_some_and(pobr_core::passive::native_packet_known)
+                        .is_some_and(pobr_rules::ingest::passive::native_packet_known)
                         && !matches!(
                             def.kind,
                             pobr_data::catalog::PassiveNodeKind::JewelSocket
@@ -356,13 +356,13 @@ pub(crate) fn engine_ctx(data: &BuildData) -> ParseCtx<'_> {
 /// Parses every equipment/jewel mod line's `GrantedPassive` (`Allocates <name>`
 /// enchant), matching them by name against Notable node definitions and returning them
 /// deduplicated (shared parsing logic for [`append_granted_passives`],
-/// [`gem_property_bonuses`] and [`radius_jewel_expansions`]; see the first for
-/// the semantics).
+/// [`gem_property_bonuses`](super::skill::resolve::gem_property_bonuses) and
+/// [`radius_jewel_expansions`]; see the first for the semantics).
 pub(crate) fn granted_passive_defs<'d>(
     build: &Build,
     data: &'d BuildData,
 ) -> Vec<&'d pobr_data::catalog::PassiveNodeDef> {
-    use pobr_core::ModValue;
+    use pobr_calc::ModValue;
 
     // Collects granted names (all three segments of equipment and limbs + jewel
     // mods; a line that fails to parse is silently skipped — matching
@@ -390,7 +390,7 @@ pub(crate) fn granted_passive_defs<'d>(
     for text in item_texts.chain(jewel_texts) {
         // Only the `allocates (.+)` rules write `GrantedPassive`, so a line without
         // the word cannot grant one: skip parsing (and cloning the memoized outcome).
-        if !pobr_core::skill_env::contains_ascii_ci(text, "allocates") {
+        if !pobr_rules::skill_env::contains_ascii_ci(text, "allocates") {
             continue;
         }
         let Ok(outcome) = ctx.parse(text) else {
@@ -466,7 +466,7 @@ pub(crate) fn combine_wrapped(texts: Vec<String>, ctx: ParseCtx<'_>) -> (Vec<Str
             }
             None => {
                 // POBR_DBG_DROPPED=1 prints each line as it is dropped.
-                if pobr_core::dbg_env!("POBR_DBG_DROPPED").is_some() {
+                if pobr_calc::dbg_env!("POBR_DBG_DROPPED").is_some() {
                     eprintln!("[POBR_DROP] {}", texts[i]);
                 }
                 dropped.push(texts[i].clone());
@@ -518,7 +518,7 @@ pub(crate) fn keystone_mod_map(
             modifier_texts: combine_wrapped_then_filter(def.stats.clone(), engine_ctx(data)),
         };
         // A keystone that fails to parse (hard error) / produces zero mods doesn't enter the map (merge silently skips it, safely under-counting).
-        let Ok(ingest) = pobr_core::passive::ingest_passive_nodes_with_ctx(
+        let Ok(ingest) = pobr_rules::ingest::passive::ingest_passive_nodes_with_ctx(
             std::slice::from_ref(&node),
             engine_ctx(data),
         ) else {
@@ -548,7 +548,7 @@ pub(crate) fn parse_jewel_radius(label: Option<&str>) -> JewelRadius {
 /// three-way-choice form. The catalog carries no isAttribute flag, so this is determined
 /// from the node's mod text (matching the text form used by pobr-tree's attribute-choice rewrite).
 pub(crate) fn is_attribute_node(def: &pobr_data::catalog::PassiveNodeDef) -> bool {
-    pobr_core::skill_env::is_attribute_node(def)
+    pobr_rules::skill_env::is_attribute_node(def)
 }
 
 /// The geometric expansion result for one radius jewel: the list of **allocated**
@@ -736,13 +736,7 @@ pub(crate) fn radius_jewel_expansions<'a>(
 /// Parse each radius grant once and scale its modifiers for each allocated node.
 /// Structured scaling preserves multiple values and the data pack's precision
 /// rules; rewriting only the first number in the source text loses both.
-pub(crate) fn radius_jewel_grant_modifiers(build: &Build, data: &BuildData) -> Vec<Modifier> {
-    super::selection_memo::radius_jewel_grants(build, data, || {
-        compute_radius_jewel_grant_modifiers(build, data)
-    })
-}
-
-fn compute_radius_jewel_grant_modifiers(build: &Build, data: &BuildData) -> Vec<Modifier> {
+pub(super) fn radius_jewel_grant_modifiers(build: &Build, data: &BuildData) -> Vec<Modifier> {
     let mut mods = Vec::new();
     let expansions = radius_jewel_expansions(build, data);
     if expansions.is_empty() {
@@ -751,7 +745,8 @@ fn compute_radius_jewel_grant_modifiers(build: &Build, data: &BuildData) -> Vec<
     let effects = radius_node_effects(&expansions);
     let global_small = small_passive_effect_inc(build, data);
     let ctx = engine_ctx(data);
-    let jewel_effect = pobr_core::skill_env::CorruptedJewelEffect::from_jewels(build.jewel_items());
+    let jewel_effect =
+        pobr_rules::skill_env::CorruptedJewelEffect::from_jewels(build.jewel_items());
     for exp in &expansions {
         // An increase to a jewel socket's effect makes everything the jewel
         // grants that much stronger, before the node it lands on scales it.
@@ -791,10 +786,10 @@ fn compute_radius_jewel_grant_modifiers(build: &Build, data: &BuildData) -> Vec<
                 .with_raw_text(granted.to_string());
                 for modifier in &parsed.mods {
                     let modifier = modifier.clone().with_origin(origin.clone());
-                    let mut by_jewel = pobr_core::ModDb::new();
+                    let mut by_jewel = pobr_calc::ModDb::new();
                     by_jewel.scale_add_mod(modifier, jewel_scale, &data.high_precision);
                     for modifier in by_jewel.iter_mods() {
-                        let mut scaled = pobr_core::ModDb::new();
+                        let mut scaled = pobr_calc::ModDb::new();
                         scaled.scale_add_mod(
                             modifier.clone(),
                             1.0 + inc / 100.0,
@@ -837,10 +832,10 @@ pub(crate) fn passive_effect_copies(
 ) -> Result<Vec<Modifier>, BuildError> {
     fn delta(m: Modifier, scale: f64, data: &BuildData) -> Option<Modifier> {
         let value = match m.value {
-            pobr_core::ModValue::Number(v)
+            pobr_calc::ModValue::Number(v)
                 if matches!(m.mod_type, ModType::Base | ModType::Inc) =>
             {
-                let extra = pobr_core::calc::buff_pass::scale_value(
+                let extra = pobr_calc::calc::buff_pass::scale_value(
                     &data.high_precision,
                     m.name.as_str(),
                     m.mod_type,
@@ -850,9 +845,9 @@ pub(crate) fn passive_effect_copies(
                 if extra == 0.0 {
                     return None;
                 }
-                pobr_core::ModValue::Number(extra)
+                pobr_calc::ModValue::Number(extra)
             }
-            pobr_core::ModValue::NestedMods(nested) => {
+            pobr_calc::ModValue::NestedMods(nested) => {
                 let nested: Vec<_> = nested
                     .into_iter()
                     .filter_map(|m| delta(m, scale, data))
@@ -860,7 +855,7 @@ pub(crate) fn passive_effect_copies(
                 if nested.is_empty() {
                     return None;
                 }
-                pobr_core::ModValue::NestedMods(nested)
+                pobr_calc::ModValue::NestedMods(nested)
             }
             _ => return None,
         };
@@ -887,7 +882,7 @@ pub(crate) fn passive_effect_copies(
             continue;
         }
         let scale = 1.0 + inc / 100.0;
-        let ingest = pobr_core::passive::ingest_passive_nodes_with_ctx(
+        let ingest = pobr_rules::ingest::passive::ingest_passive_nodes_with_ctx(
             std::slice::from_ref(node),
             engine_ctx(data),
         )
@@ -911,14 +906,14 @@ pub(crate) fn passive_effect_copies(
 /// pack), there's no parser: everything is Unsupported → everything dropped.
 pub(crate) fn gate_parses(ctx: ParseCtx<'_>, t: &str) -> bool {
     // Diagnostic: POBR_GATE_DENY=substring1,substring2 forces matching lines to be dropped (for parity bisection).
-    if let Some(deny) = pobr_core::dbg_env!("POBR_GATE_DENY")
+    if let Some(deny) = pobr_calc::dbg_env!("POBR_GATE_DENY")
         && deny.split(',').any(|p| !p.is_empty() && t.contains(p))
     {
         return false;
     }
     let pass = ctx.parse(t).is_ok_and(|o| o.is_complete());
     // Diagnostic: POBR_DBG_GATE=1 dumps lines dropped by the gate.
-    if !pass && pobr_core::dbg_env!("POBR_DBG_GATE").is_some() {
+    if !pass && pobr_calc::dbg_env!("POBR_DBG_GATE").is_some() {
         eprintln!("[GATE_DROP] {t}");
     }
     pass
@@ -957,7 +952,7 @@ pub(crate) fn filter_item_parseable(
             let joined = pair.join(" ");
             dedicated_texts.contains(&joined)
                 || (item.rarity == pobr_data::item::ItemRarity::Unique
-                    && pobr_core::skill_env::CorruptedJewelEffect::parse_line(&joined).is_some())
+                    && pobr_rules::skill_env::CorruptedJewelEffect::parse_line(&joined).is_some())
         })
         .collect();
     // The dedicated reader of one original line (a dedicated consumer's text,
@@ -980,7 +975,7 @@ pub(crate) fn filter_item_parseable(
         if dedicated_texts.contains(text) {
             Some(dedicated_reader)
         } else if item.rarity == pobr_data::item::ItemRarity::Unique
-            && pobr_core::skill_env::CorruptedJewelEffect::parse_line(text).is_some()
+            && pobr_rules::skill_env::CorruptedJewelEffect::parse_line(text).is_some()
         {
             Some(WRAPPED_LINE_READER)
         } else {
@@ -994,7 +989,7 @@ pub(crate) fn filter_item_parseable(
         // Loreweave's first line already parses alone, so combine_wrapped
         // would accept it and drop its exclusion. Keep that exact pair whole
         // before the ordinary gates, with the same raw origin as core ingest.
-        let paired = pobr_core::item::join_loreweave_rarity(texts)
+        let paired = pobr_rules::ingest::item::join_loreweave_rarity(texts)
             .map(std::borrow::Cow::into_owned)
             .collect();
         let (merged, dropped) = combine_wrapped(paired, ctx);
@@ -1102,9 +1097,9 @@ pub(crate) fn collect_item_texts(build: &Build) -> Vec<String> {
 mod tests {
     use std::sync::Arc;
 
-    use pobr_core::mod_parser::CompiledParserRules;
     use pobr_data::catalog::parser_rules::ModParserRulesDoc;
     use pobr_data::catalog::{PassiveNodeDef, PassiveNodeKind};
+    use pobr_rules::parse::mod_parser::CompiledParserRules;
 
     use super::*;
 

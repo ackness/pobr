@@ -64,9 +64,8 @@ before handoff; ordinary commits do not require a local product build. Tests tha
 real game data need `mise run data:prepare` first.
 
 ```bash
-mise exec -- cargo check --locked -p pobr-core --lib  # Optional targeted compiler check
+mise exec -- cargo check --locked -p pobr-calc --lib  # Optional targeted compiler check
 mise run verify build skills <filter>                # Optional tests, fmt and Clippy
-mise run regen                                       # Once when integrating a rule batch
 mise run check:workflows                             # Automation changes; no Rust build
 mise run web test <file>
 mise run check:pr                                    # Before pushing: changed areas, offline; optional pre-push hook
@@ -78,7 +77,8 @@ compiler check does not prove runtime assertions passed.
 
 Your PR runs the relevant quick checks automatically (`PR gate`). Changes to Rust,
 data or pipeline require a green `mise run ci <branch>` before merging; choose full
-CI for other changes by risk. This is a review rule; `pr-ready` does not enforce it.
+CI for other changes by risk. This is a review rule; verify the full CI run on the
+current head before merging.
 For a fork PR a maintainer runs it on a branch.
 Master also runs full CI after merge. CI details are in the
 [development workflow](docs/development-workflow.md#ci-的责任与触发).

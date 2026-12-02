@@ -1,221 +1,118 @@
-//! Results shared by the calculations of one build whose skill selection is the only
-//! difference between them.
+//! Results shared by calculations that differ only in skill selection.
 //!
-//! The per-skill overview and Full DPS calculate the same build once per active
-//! effect, changing only which group and effect is the main skill. A trigger's source
-//! skills are calculated the same way: one clone of the build per candidate, with the
-//! main skill pointed at the candidate. Some results are read from the character's
-//! lines, passive tree and configuration, and never from the socket groups or the
-//! selection; computing them again for every calculation is waste.
-//!
-//! A [`SelectionScope`] names the build and data those calculations share. While it
-//! is open, a result that declares itself independent of the selection is computed
-//! once for that exact build (by address) and handed out again. A build the scope does
-//! not name — a clone with other items, the other weapon set — computes its own result
-//! as before. [`adopt`] names one more build, a clone that differs from a named build
-//! in its selection only, for as long as the clone lives.
-//!
-//! The caller of [`SelectionScope::enter`] keeps the contract: between entering and
-//! dropping the scope it changes nothing of the build but its socket groups and main
-//! group, and it does not move the build. Everything a memoized function reads is
-//! listed at its use; in debug builds (so in every test) a memo hit is checked
-//! against a fresh computation.
+//! The per-skill overview, Full DPS and trigger source calculations each select
+//! a different effect in an otherwise unchanged build. Their character inputs
+//! are unchanged, so they can reuse a few selection-independent results. Every
+//! calculation still injects its own sources in the usual order.
+
+use std::cell::OnceCell;
 
 use crate::build::Build;
 use crate::build_data::BuildData;
-use pobr_core::Modifier;
-use pobr_core::skill_env::GemPropertyBonus;
+use pobr_calc::Modifier;
 use pobr_data::item::EquipmentSlot;
-use std::cell::RefCell;
+use pobr_rules::skill_env::GemPropertyBonus;
 
-struct Scope {
-    /// The build the scope was entered for, then the clones adopted into it.
-    builds: Vec<*const Build>,
-    data: *const BuildData,
-    gem_bonuses: Option<Vec<GemPropertyBonus>>,
-    radius_grants: Option<Vec<Modifier>>,
-    slot_scales: Option<Vec<(EquipmentSlot, f64)>>,
+/// Owned by one calculation or a batch of selections on the same prepared build.
+/// A different build or equipment view needs a fresh memo, even with the same data.
+pub(super) struct SelectionMemo<'data> {
+    data: &'data BuildData,
+    gem_bonuses: OnceCell<Vec<GemPropertyBonus>>,
+    radius_grants: OnceCell<Vec<Modifier>>,
+    slot_scales: OnceCell<Vec<(EquipmentSlot, f64)>>,
 }
 
-impl Scope {
-    fn names(&self, build: &Build, data: &BuildData) -> bool {
-        std::ptr::eq(self.data, data) && self.builds.iter().any(|named| std::ptr::eq(*named, build))
-    }
+/// The selected build and the memo it explicitly borrows for this calculation.
+#[derive(Clone, Copy)]
+pub(super) struct SelectionScope<'a> {
+    pub build: &'a Build,
+    pub data: &'a BuildData,
+    memo: &'a SelectionMemo<'a>,
 }
 
-thread_local! {
-    static SCOPE: RefCell<Option<Scope>> = const { RefCell::new(None) };
-}
-
-/// Keeps the memo open for one build; see the module documentation.
-pub(super) struct SelectionScope {
-    outer: Option<Scope>,
-}
-
-impl SelectionScope {
-    pub(super) fn enter(build: &Build, data: &BuildData) -> Self {
-        let scope = Scope {
-            builds: vec![build as *const Build],
-            data,
-            gem_bonuses: None,
-            radius_grants: None,
-            slot_scales: None,
-        };
+impl<'data> SelectionMemo<'data> {
+    pub fn new(data: &'data BuildData) -> Self {
         Self {
-            outer: SCOPE.with(|cell| cell.replace(Some(scope))),
+            data,
+            gem_bonuses: OnceCell::new(),
+            radius_grants: OnceCell::new(),
+            slot_scales: OnceCell::new(),
         }
     }
 
-    /// Opens a scope for `build` unless the open one already names it, so a caller
-    /// that calculates one build repeatedly under its own scope keeps that scope's
-    /// results.
-    pub(super) fn enter_unless_named(build: &Build, data: &BuildData) -> Option<Self> {
-        let named = SCOPE.with(|cell| {
-            cell.borrow()
-                .as_ref()
-                .is_some_and(|scope| scope.names(build, data))
-        });
-        (!named).then(|| Self::enter(build, data))
+    #[cfg(all(feature = "test-real-data", not(test)))]
+    pub(super) fn is_populated(&self) -> bool {
+        self.gem_bonuses.get().is_some()
+            && self.slot_scales.get().is_some()
+            && self.radius_grants.get().is_some()
     }
-}
 
-impl Drop for SelectionScope {
-    fn drop(&mut self) {
-        let outer = self.outer.take();
-        SCOPE.with(|cell| *cell.borrow_mut() = outer);
-    }
-}
-
-/// A clone named by the open scope; see [`adopt`].
-pub(super) struct Adopted {
-    child: Option<*const Build>,
-}
-
-impl Drop for Adopted {
-    fn drop(&mut self) {
-        let Some(child) = self.child.take() else {
-            return;
-        };
-        SCOPE.with(|cell| {
-            if let Some(scope) = cell.borrow_mut().as_mut()
-                && let Some(at) = scope
-                    .builds
-                    .iter()
-                    .rposition(|named| std::ptr::eq(*named, child))
-            {
-                scope.builds.remove(at);
-            }
-        });
-    }
-}
-
-/// Names `child` in the open scope for as long as the returned guard lives, if the
-/// scope names `parent`.
-///
-/// `child` must be a clone of `parent` that differs from it in nothing but its
-/// socket groups and main group, as the scope's contract allows `parent` to change.
-/// The guard has to be dropped before `child` is, or moved: the scope keeps
-/// `child`'s address, which another build could take once `child` is gone.
-pub(super) fn adopt(parent: &Build, child: &Build, data: &BuildData) -> Adopted {
-    let adopted = SCOPE.with(|cell| {
-        let mut slot = cell.borrow_mut();
-        match slot.as_mut().filter(|scope| scope.names(parent, data)) {
-            Some(scope) if !scope.names(child, data) => {
-                scope.builds.push(child as *const Build);
-                true
-            }
-            _ => false,
+    /// All builds passed to this memo may differ only in skill selection.
+    pub fn scoped_to<'a>(&'a self, build: &'a Build) -> SelectionScope<'a> {
+        SelectionScope {
+            build,
+            data: self.data,
+            memo: self,
         }
-    });
-    Adopted {
-        child: adopted.then_some(child as *const Build),
     }
 }
 
-/// Hands out the value `field` holds for the scope that names `build`, computing it
-/// the first time. `compute` may use other memoized results, so no borrow of the
-/// scope is held while it runs.
-fn memoized<T: Clone + PartialEq + std::fmt::Debug>(
-    build: &Build,
-    data: &BuildData,
-    field: fn(&mut Scope) -> &mut Option<T>,
-    compute: impl Fn() -> T,
+impl<'a> SelectionScope<'a> {
+    /// A trigger source is a reselection of the prepared build, not a new build.
+    pub fn for_trigger_source<'selected>(
+        &'selected self,
+        selected: &'selected Build,
+    ) -> SelectionScope<'selected> {
+        self.memo.scoped_to(selected)
+    }
+
+    /// Reads equipment, limbs, jewels, passive tree, tree version and configuration
+    /// lines, not socket groups. Includes the scaling from `slot_bonus_scales`.
+    pub fn gem_property_bonuses(self) -> &'a [GemPropertyBonus] {
+        memoized(
+            &self.memo.gem_bonuses,
+            || super::skill::resolve::gem_property_bonuses(self),
+            "gem bonuses",
+        )
+    }
+
+    /// Reads the passive tree, tree version, radius jewels, jewels, items and limbs
+    /// (the notables they allocate), and the game data, not socket groups.
+    pub fn radius_jewel_grants(self) -> &'a [Modifier] {
+        memoized(
+            &self.memo.radius_grants,
+            || super::collect::radius_jewel_grant_modifiers(self.build, self.data),
+            "radius jewel grants",
+        )
+    }
+
+    /// Reads passive tree, item, limb and jewel lines, radius jewel grants and
+    /// game data, not socket groups.
+    pub fn slot_bonus_scales(self) -> &'a [(EquipmentSlot, f64)] {
+        memoized(
+            &self.memo.slot_scales,
+            || super::item::mirror::slot_bonus_effect_scales(self),
+            "slot bonus scales",
+        )
+    }
+}
+
+/// Each result has its own cell: computing it may need another cached result.
+/// On a debug hit run the computation against the actual selected view, so an
+/// accidental share between different equipment or passive sets does not hide.
+fn memoized<'a, T: PartialEq + std::fmt::Debug>(
+    cell: &'a OnceCell<T>,
+    compute: impl FnOnce() -> T,
     what: &str,
-) -> T {
-    let hit = SCOPE.with(|cell| {
-        cell.borrow_mut()
-            .as_mut()
-            .filter(|scope| scope.names(build, data))
-            .and_then(|scope| field(scope).clone())
-    });
-    if let Some(hit) = hit {
+) -> &'a T {
+    if let Some(hit) = cell.get() {
         debug_assert_eq!(
-            hit,
+            *hit,
             compute(),
             "{what} depend on more than the selection scope's contract allows"
         );
-        return hit;
+        hit
+    } else {
+        cell.get_or_init(compute)
     }
-    let value = compute();
-    SCOPE.with(|cell| {
-        if let Some(scope) = cell
-            .borrow_mut()
-            .as_mut()
-            .filter(|scope| scope.names(build, data))
-        {
-            *field(scope) = Some(value.clone());
-        }
-    });
-    value
-}
-
-/// The gem level and quality bonuses of `build`. They are read from its equipment,
-/// limbs, jewels, passive tree, tree version and configuration lines; never from its
-/// socket groups.
-pub(super) fn gem_property_bonuses(
-    build: &Build,
-    data: &BuildData,
-    compute: impl Fn() -> Vec<GemPropertyBonus>,
-) -> Vec<GemPropertyBonus> {
-    memoized(
-        build,
-        data,
-        |scope| &mut scope.gem_bonuses,
-        compute,
-        "gem bonuses",
-    )
-}
-
-/// What the radius jewels of `build` grant the passives in their radius. It is read
-/// from its passive tree, tree version, radius jewels, jewels, items and limbs (the
-/// notables they allocate), and the game data; never from its socket groups.
-pub(super) fn radius_jewel_grants(
-    build: &Build,
-    data: &BuildData,
-    compute: impl Fn() -> Vec<Modifier>,
-) -> Vec<Modifier> {
-    memoized(
-        build,
-        data,
-        |scope| &mut scope.radius_grants,
-        compute,
-        "radius jewel grants",
-    )
-}
-
-/// How much each equipment slot's bonuses are scaled. They are read from the lines of
-/// its passive tree, items, limbs and jewels, its radius jewel grants, and the game
-/// data; never from its socket groups.
-pub(super) fn slot_bonus_scales(
-    build: &Build,
-    data: &BuildData,
-    compute: impl Fn() -> Vec<(EquipmentSlot, f64)>,
-) -> Vec<(EquipmentSlot, f64)> {
-    memoized(
-        build,
-        data,
-        |scope| &mut scope.slot_scales,
-        compute,
-        "slot bonus scales",
-    )
 }

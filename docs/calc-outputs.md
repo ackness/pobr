@@ -2,7 +2,7 @@
 
 本文说明 CLI `calculate-build`、WASM `calculate_build_json` 的字段，以及 Calcs／侧栏的数值与单位。
 页面行为见 [Web 契约](web-contracts.md)，机制规则见[机制约定](mechanics/README.md)。
-新增字段先在 `display_catalog` 声明单位、PoB key 和明细种类。
+新增字段先在 `display_catalog` 声明单位与明细种类（PoB2 对账键由离线 `tools/pobr-parity` 维护）。
 
 文中的 BASE 是基础或附加数值，INC 是先相加的 increased／reduced 百分比，MORE 是逐项相乘的 more／less。
 “有效模式”（effective）会计入敌人的减伤和状态。字段 id 是稳定接口名，界面翻译不能改变它。
@@ -18,13 +18,13 @@ CLI 完整构筑和 marginal（逐来源边际贡献）结果带数据版本、�
 | CLI 字段／选项 | 含义 |
 |---|---|
 | `missing_items` | 导入器无法读取的已用物品；数值来自缺少这些物品的角色。 |
-| `reference` | 与来源 PlayerStat 比较；主技能召唤生物的 MinionStat 也列出，行名 Minion*，pob_key 为 `Minion:<stat>`。只在沿用导出条件时提供。 |
+| `reference` | 与来源 PlayerStat 比较（离线 `pobr-parity calculate-build` 提供）；主技能召唤生物的 MinionStat 也列出，行名 Minion*，pob_key 为 `Minion:<stat>`。只在沿用导出条件时提供。 |
 | `output.minions` | 每个创建的召唤生物：怪物 id、召唤来源、所用 skill_id、等级、DPS、防御。 |
 | `--breakdown <stats>` | 返回 breakdowns 和 main_skill，步骤／词条来自 pobr_build::breakdown。`Minion:<stat>` 选主技能召唤生物，包含角色给它的词条。 |
 | `--full-dps` | 返回 output.full_dps、full_dot_dps、full_dps_skills；请求 FullDPS／FullDotDPS 分解也会计算。未请求时字段缺省，不拿未算的零比参考。 |
 | `output.ehp` | 实际 EHP 输入与过程量：逐类型敌人伤害（`enemy_damage`）、减免后承伤（`taken_hit`）、资源池、命中次数、伤害概率与避开概率。 |
-| `--reference-basis` | output 与分解改用参考口径，并标 reference_basis。 |
-| `--usage` | 返回逐行 usage，始终用全部模型开启的游戏口径，不随 reference-basis 改变。 |
+| `--reference-basis` | 仅由离线 `pobr-parity calculate-build` 提供；output 与分解改用参考口径，并标 reference_basis。 |
+| `--usage` | 返回逐行 usage，始终用全部模型开启的游戏口径，不随 reference-basis 改变（`beyond_pob2` 仅由 `pobr-parity` 附加）。 |
 | `--lang <code>`（全局） | 输入的词条行／物品文本若是该语言，先转成英文规范行再解析（`calculate --mod`、`parse-mod`、`explain-mod` 及其 `--build` 候选行、`parse-item`）。用户输入的行在 `unsupported`（`calculate`、`parse-item`）与 `explain-mod --build` 的 `added_mod_texts`、`unsupported_modifiers` 里按原样返回，不重新渲染。构筑自身的英文行改用该语言显示：`calculate-build` 的 `unsupported_modifiers`、`missing_items[].name`、分解的 `source_text`、usage 的 `lines[].text` 与 `unparsed[].text`，`explain-mod --build` 的 `baseline_unsupported_modifiers`，以及 `parse-item` 的 `base`。`parse-mod`／`explain-mod` 的 `unparsed` 余文、modifier 的 `source` 和说明文字保持英文。语言包来自数据包 `i18n/<code>/` 及其 `_meta.json` 声明的回退；数值、ID 与计算不变。`en-US` 不翻译；数据包缺失或损坏时报数据错误；数据包没有的语言报错并列出可用语言；该语言链上没有词条模板时警告并保持英文。 |
 
 WASM `{ pob_code }` 请求把同类失败物品放入 `item_errors`。
@@ -41,7 +41,7 @@ dps、life、armour、evasion、energy_shield，以及 stats、breakdowns、brea
 使用与角色相同的 *Resist／*ResistMax／*ResistOverCap id。四种最终抗性有逐步分解。
 未建模值缺省，不补 0。
 
-main_minion_index 由 reference_check::main_skill_minion 按提供效果的准确宝石和召唤来源定位。
+main_minion_index 由 `pobr_build::main_skill_minion` 按提供效果的准确宝石和召唤来源定位。
 同名召唤宝石各有结果，主组停用时无主召唤生物。明细均带 actor。
 stats 另含 `MainMinionDPS`（Offence）：主召唤生物单只击中 DPS，不乘数量；无主召唤生物时缺省。
 节点强度、变体比较和归因也接受这个 id。
@@ -184,7 +184,7 @@ SkillDPS 逐技能信息由总览与 Full DPS 行承担。
 
 TotalHitAvg 保留角色侧[减伤前伤害](https://poe2db.tw/us/Keywords)，包含暴击平均。
 PoB2 AverageHit 含敌人减伤、未含命中率；AverageDamage 还计命中率，三者不是同一视图。
-即使 catalog.pob_key 为 AverageHit，TotalHitAvg 仍排除参考吻合统计，不能改底层命中／DPS 来凑一致。
+即使离线映射中 `pob_key` 为 AverageHit，TotalHitAvg 仍排除参考吻合统计，不能改底层命中／DPS 来凑一致。
 Comet dd7f512456b6、Living Bomb 9a0fb35e890a 的敌人元素倍率 0.5 解释约两倍差异；
 Seismic Cry 3e588bde3126 的物理／冰霜倍率为 0.25／0.5。
 
@@ -292,7 +292,7 @@ SpiritUnreserved = Spirit − SpiritReserved 可以为负，计算器不会自�
 PoB2 显示的 SpiritReserved 截到 Spirit，但剩余值和逐技能分解未截。
 tuned Bonestorm be0d16c86268 两边逐技能均为 100 + 54 + 60 + 30 = 244，
 PoB2 总保留显示 137，双方剩余 −107。Blood Mage Comet bc750d615159 请求 355、池 200、剩余 −155。
-output-coverage.py 仍直接比较该字段，并在截断对上列 oracle_before_pool_cap。
+`devtools/output_coverage.py` 仍直接比较该字段，并在截断对上列 oracle_before_pool_cap。
 先比未截总量和逐技能，再查效率／辅助成本。
 免费项链授予和物品技能去重仍是[独立差异](pob2-differences.md#已知的有意差异)，不能用去掉显示上限解释。
 

@@ -49,15 +49,23 @@ run = "python3 -m pipeline.imports.data_bump"
 
 [tasks."data:accept"]
 description = "Accept a new patch: version smoke, L2 corpus computes, strict display audit and data-bump browser smoke (`--skip <step>` for partial runs)"
-run = "python3 devs/scripts/accept_data.py"
+run = "python3 -m devtools data:accept"
 
 [tasks."data:migrate"]
 description = "Collect fresh data migration measurements and review-only drafts; never apply or accept baselines"
-run = "python3 -I devs/scripts/data_migrate.py"
+run = "python3 -B -m devtools data:migrate"
 
 [tasks."patch:status"]
 description = "Read-only cross-repository patch handoff evidence (`[patch] [--offline] [--json]`); never adopts or publishes"
-run = "python3 -B devs/scripts/patch_status.py"
+run = "python3 -B -m devtools patch:status"
+
+[tasks."patch:sync"]
+description = "Preview a patch under .cache/ (`--patch <ver>` discovers owner Releases, `--lock <file>` replays exact pins)"
+run = "python3 -B -m devtools patch:sync"
+
+[tasks."patch:sync:pr"]
+description = "Verify published owner Releases and prepare or open a single-file v3 review PR (`--dry-run` stages without pushing)"
+run = "python3 -B -m devtools patch:sync:pr"
 
 [tasks."data:bundle"]
 description = "Seal version data and shared rules into a new portable bundle (--out required)"
@@ -79,25 +87,33 @@ run = "bash devs/scripts/check-data.sh"
 description = "Build the compact release from prepared owner data, or verify/materialize it; no adoption (see pipeline/runtime/runtime-bundle.md)"
 run = "python3 -m pipeline.runtime.runtime_pack"
 
-# Development commands. These forward to the repository driver script; extra
-# arguments after the task name are passed through unchanged. The game CLI
+# Development commands. Extra arguments after the task name are passed through
+# unchanged to devtools or the repository driver script. The game CLI
 # (`cargo run -p pobr-cli`, binary `pobr`) contains no development commands.
+
+[tasks."schema:generate"]
+description = "Regenerate the Web TypeScript contract from WASM JSON DTOs (no game data needed)"
+run = "cargo test --locked -p pobr-wasm --lib export_typescript_contract -- --ignored"
+
+[tasks."schema:check"]
+description = "Check for WASM TypeScript contract drift (also part of Rust CI)"
+run = "cargo test --locked -p pobr-wasm --lib typescript_contract_is_current"
 
 [tasks.targets]
 description = "List Rust crates and test suites without compiling"
-run = "bash devs/scripts/driver.sh targets"
+run = "python3 -m devtools dev targets"
 
 [tasks.test]
 description = "Run selected tests: `mise run test build skills [filter]` or raw Cargo arguments"
-run = "bash devs/scripts/driver.sh test"
+run = "python3 -m devtools dev test"
 
 [tasks.lint]
 description = "fmt check plus Clippy for selected targets: `mise run lint build skills`"
-run = "bash devs/scripts/driver.sh lint"
+run = "python3 -m devtools dev lint"
 
 [tasks."check:pr"]
 description = "Offline checks for the current PR range and local changes, plus affected-crate Clippy/tests (`--quick`: fmt, cargo check, i18n, types, changed unit tests)"
-run = "python3 devs/scripts/check-pr.py"
+run = "python3 -m devtools check-pr"
 
 [tasks."hooks:install"]
 description = "Install the pre-push check:pr hook (core.hooksPath is shared by this clone's worktrees)"
@@ -105,62 +121,59 @@ run = "git config core.hooksPath devs/hooks"
 
 [tasks.verify]
 description = "Selected tests, then fmt and Clippy: `mise run verify build skills [filter]`"
-run = "bash devs/scripts/driver.sh verify"
+run = "python3 -m devtools dev verify"
 
 [tasks.timings]
 description = "Compile one suite with Cargo HTML timings: `mise run timings build parity`"
-run = "bash devs/scripts/driver.sh timings"
+run = "python3 -m devtools dev timings"
 
 [tasks.diagnose]
 description = "One build's dropped inputs and reference differences: `mise run diagnose <build dir | code file | name>`"
-run = "bash devs/scripts/driver.sh diagnose"
+run = "python3 -m devtools diag diagnose"
 
 [tasks.compare]
-depends = ["setup:oracle"]
 description = "One build against the pinned PoB2, stat by stat: `mise run compare <build dir | code file | name> [Stat ...]` (needs `mise run vendor` and LuaJIT)"
-run = "bash devs/scripts/driver.sh compare"
+run = "python3 -m devtools --setup-oracle diag compare"
 
 [tasks.triage]
-depends = ["setup:oracle"]
 description = "Every worked build against its reference and the pinned PoB2 at once, differences gathered across builds: `mise run triage [set dir | build dir ...]` (needs `mise run vendor` and LuaJIT)"
-run = "bash devs/scripts/driver.sh triage"
+run = "python3 -m devtools --setup-oracle diag triage"
 
 [tasks.lookup]
 description = "The game data records of an id or a name: `mise run lookup <skill id | stat id | base item | passive node | unique> [--level N]`"
-run = "bash devs/scripts/driver.sh lookup"
+run = "python3 -m devtools data lookup"
 
 [tasks.gaps]
 description = "Rank game-text gaps by worked builds and player sources: `mise run gaps [--json FILE] [--limit N] [--kind unique|passive|mods|...]`"
-run = "bash devs/scripts/driver.sh gaps"
+run = "python3 -m devtools diag gaps"
 
 [tasks.gap]
 description = "Research one game line: `mise run gap \"<template or text>\"` (stats, full sources, build ledger, nearby engine rules)"
-run = "bash devs/scripts/driver.sh gap"
+run = "python3 -m devtools diag gap"
 
 [tasks."config:coverage"]
 description = "Config readers across benchmark + tuned builds, registered handlers and remaining gaps: `mise run config:coverage [--json FILE]`"
-run = "python3 devs/scripts/config-coverage.py"
+run = "python3 -m devtools config-coverage"
 
 [tasks."skills:sweep"]
-depends = ["setup:oracle"]
 description = "Every primary player active skill in a synthetic build against the pinned PoB2: `mise run skills:sweep [--jobs 4] [--refresh]`"
-run = "bash devs/scripts/driver.sh skills:sweep"
+run = "python3 -m devtools --setup-oracle diag skills:sweep"
 
 [tasks.accuracy]
 description = "Build codes against the reference values they carry: totals of every committed set, or `mise run accuracy <dir>` for one set's differences"
-run = "bash devs/scripts/driver.sh accuracy"
+run = "python3 -m devtools diag accuracy"
 
 [tasks."snapshot:record"]
 description = "Re-record native PoBR L2 outputs under the current data lock and print every changed stat"
-run = "bash devs/scripts/driver.sh snapshot:record"
+run = "python3 -m devtools diag snapshot:record"
 
 [tasks."snapshot:report"]
 description = "Report native PoBR L2 changes against the committed snapshot, with empty attribution cells"
-run = "bash devs/scripts/driver.sh snapshot:report"
+run = "python3 -m devtools diag snapshot:report"
 
 [tasks."builds:fetch"]
 description = "One poe.ninja build per ascendancy into a reference set: `mise run builds:fetch <set dir> [--pick first|last]`"
-run = "python3 devs/scripts/fetch-reference-builds.py"
+run = "python3 -m devtools ninja ascendancy"
 
 [tasks."audit:display"]
 description = "What the Web would show for real builds, without a browser: errors, raw ids in names, untranslated text and unsupported lines: `mise run audit:display [--release <tag> | --package <dir>] [--strict] <set dir | code.txt ...>`"
@@ -168,51 +181,47 @@ run = "node web/scripts/display-audit.mjs"
 
 [tasks.build]
 description = "Build the game CLI, or forward explicit Cargo selectors"
-run = "bash devs/scripts/driver.sh build"
+run = "python3 -m devtools dev build"
 
 [tasks.smoke]
 description = "Representative aggregation, parser and Build Code checks"
-run = "bash devs/scripts/driver.sh smoke"
+run = "python3 -m devtools dev smoke"
 
 [tasks.full]
 description = "Explicit full local Rust gate: fmt, Clippy, workspace tests, doctests"
-run = "bash devs/scripts/driver.sh full"
+run = "python3 -m devtools dev full"
 
 [tasks.gate]
-description = "Optional local batch validation on a warm checkout; remote full CI is preferred. Includes fmt, rule regeneration, Clippy, tests, parity, Web and accuracy (`--only step,...` reruns failures)"
-run = "bash devs/scripts/driver.sh gate"
-
-[tasks.regen]
-description = "Regenerate parser artifacts (precompile-mods --report) and test the generator"
-run = "bash devs/scripts/driver.sh regen"
+description = "Optional local batch validation on a warm checkout; remote full CI is preferred. Includes fmt, Clippy, tests, parity, Web and accuracy (`--only step,...` reruns failures)"
+run = "python3 -m devtools dev gate"
 
 [tasks.warm]
 description = "Copy another worktree's target/debug into this new worktree (copy-on-write if available, else `cp -a`): `mise run warm [source worktree]`"
-run = "bash devs/scripts/driver.sh warm"
+run = "python3 -m devtools dev warm"
 
 [tasks.cache]
 description = "Read-only report of cache sizes and file counts"
-run = "bash devs/scripts/driver.sh cache"
+run = "python3 -m devtools cache-report"
 
 [tasks.ci]
 description = "Request full cloud CI for a pushed ref: `mise run ci <ref>` (no Playwright; browser tests run locally with `mise run e2e`)"
-run = "bash devs/scripts/driver.sh ci"
+run = "python3 -m devtools dev ci"
 
 [tasks."ci-status"]
 description = "List cloud CI results: `mise run ci-status [--branch <branch>]`"
-run = "bash devs/scripts/driver.sh ci-status"
+run = "gh run list --workflow ci.yml"
 
 [tasks.status]
 description = "Report toolchain, vendor and data readiness"
-run = "bash devs/scripts/driver.sh status"
+run = "python3 -m devtools dev status"
 
 [tasks.deps]
 description = "Install/cache the compatible PoB2 LuaJIT runtime (requires Git, make and a C compiler)"
-run = "bash devs/scripts/driver.sh deps"
+run = "python3 -m devtools dev deps"
 
 [tasks.vendor]
 description = "Clone or align the pinned PoB2 vendor checkout"
-run = "bash devs/scripts/driver.sh vendor"
+run = "python3 -m devtools dev vendor"
 
 [tasks.bootstrap]
 description = "Finish mise bootstrap: verify tools and install frozen Web dependencies; no product build"
@@ -220,27 +229,23 @@ run = "bash devs/scripts/setup-environment.sh"
 
 [tasks.versions]
 description = "List prepared data versions and run the version-independence smoke"
-run = "bash devs/scripts/driver.sh versions"
+run = "python3 -m devtools dev versions"
 
 [tasks."data:status"]
 description = "Check the prepared data snapshot and explain the import entry points"
-run = "bash devs/scripts/driver.sh data"
+run = "python3 -m devtools dev data"
 
 [tasks."data:diff"]
 description = "Diff two prepared data versions: `mise run data:diff <verA> <verB> [--domain ...]`"
-run = "bash devs/scripts/driver.sh diff"
+run = "python3 -m devtools data diff"
 
 [tasks."vendor:lua"]
 description = "Search the vendored PoB2 Lua for a pattern"
-run = "bash devs/scripts/driver.sh lua"
+run = "python3 -m devtools dev lua"
 
 [tasks."check:workflows"]
-description = "Check CI syntax, routing, merge preflight, release policy and automation scripts without compiling Rust"
+description = "Check CI syntax, routing, release policy and automation scripts without compiling Rust"
 run = "bash devs/scripts/check-workflows.sh"
-
-[tasks.pr-ready]
-description = "Optional read-only PR preflight: current head/base, checks and mergeability"
-run = "python3 devs/scripts/pr-ready.py"
 
 [tasks.web]
 description = "Run a web package command under the project environment: mise run web <command> [args]"
@@ -248,7 +253,7 @@ run = "pnpm --dir web"
 
 [tasks."web:preview"]
 description = "Build and serve the current checkout on loopback; pass --tunnel for a public static Cloudflare preview"
-run = "python3 devs/scripts/web_preview.py"
+run = "python3 -m devtools web-preview"
 
 [tasks."setup:e2e"]
 description = "Install the locked Playwright browser and required OS libraries (explicit opt-in)"
@@ -260,7 +265,7 @@ run = "node web/scripts/check-locales.mjs"
 
 [tasks."i18n:coverage"]
 description = "Report game-text translation coverage of the prepared data per language (report only; needs data:prepare)"
-run = "python3 devs/scripts/translation-coverage.py"
+run = "python3 -m devtools translation-coverage"
 
 [tasks."web:e2e"]
 description = "Raw Playwright after installing the browser (setup:e2e); requires current dist/WASM/data. Prefer `mise run e2e`"
@@ -269,16 +274,12 @@ run = "pnpm --dir web exec playwright test"
 
 [tasks.e2e]
 description = "Browser tests in tiers after refreshing stale WASM/data/dist: `mise run e2e [smoke|affected|default|release] [--workers N] [<playwright args>]` (default affected)"
-run = "python3 devs/scripts/e2e.py"
-
-[tasks."release:e2e-check"]
-description = "Read-only: pass when a passing `mise run e2e release` receipt exists for <rev>'s tree (default HEAD)"
-run = "python3 devs/scripts/e2e.py release-check"
+run = "python3 -m devtools e2e"
 
 [tasks."setup:oracle"]
 description = "Prepare the pinned LuaJIT and PoB2 test reference automatically for oracle tasks"
 run = [
-  "bash devs/scripts/driver.sh deps",
-  "bash devs/scripts/driver.sh vendor",
+  "python3 -m devtools dev deps",
+  "python3 -m devtools dev vendor",
   "luajit -e 'local n = 1; n += 1; assert(n == 2)'",
 ]

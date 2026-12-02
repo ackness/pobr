@@ -6,7 +6,7 @@
 use pobr_build::{
     Build, BuildData, CharacterIdentity, DataOrchestratorOptions, calculate_with_data_session,
 };
-use pobr_core::parse_pob_xml_item;
+use pobr_rules::parse_pob_xml_item;
 
 use crate::test_data as data;
 

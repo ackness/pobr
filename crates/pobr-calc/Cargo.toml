@@ -1,0 +1,32 @@
+[package]
+name = "pobr-calc"
+version = "0.0.29"
+edition.workspace = true
+
+[features]
+# Gate benchmark target compilation out of ordinary tests.
+benchmarks = []
+# Optional serialization on calc output DTOs (`EnergyTriggerTerms`, `FullDpsOutput`, `FullDpsSkill`).
+# Off by default so `pobr-calc` direct normal dependencies stay strictly `{pobr-data, thiserror}`.
+serde = ["dep:serde"]
+# Host-only TypeScript contract generation (dev/test builds only).
+ts-rs = ["dep:ts-rs", "pobr-data/ts-rs"]
+
+[dependencies]
+pobr-data.workspace = true
+thiserror.workspace = true
+serde = { workspace = true, optional = true }
+ts-rs = { workspace = true, optional = true }
+
+[dev-dependencies]
+pobr-data = { workspace = true, features = ["runtime-constant-query-probe", "test-fixtures"] }
+serde_json.workspace = true
+criterion = { version = "0.8", default-features = false }
+
+[[bench]]
+name = "mod_db_bench"
+harness = false
+required-features = ["benchmarks"]
+
+[lints]
+workspace = true

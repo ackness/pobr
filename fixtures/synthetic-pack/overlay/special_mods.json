@@ -1,0 +1,25 @@
+{
+  "entries": [
+    {
+      "id": "synthetic_wrapped",
+      "pattern": "gain (\\d+)% of damage as extra fire damage for every different grenade fired in the past 8 seconds",
+      "batch": "test",
+      "mods": [
+        {
+          "name": "DamageGainAsFire",
+          "type": "BASE",
+          "value": "$1"
+        }
+      ]
+    },
+    {
+      "id": "synthetic_allocates",
+      "pattern": "allocates (.+)",
+      "batch": "test",
+      "handler_id": "special:granted_passive",
+      "handler_args": [
+        "$1"
+      ]
+    }
+  ]
+}

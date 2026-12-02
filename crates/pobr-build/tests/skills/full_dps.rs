@@ -1,7 +1,7 @@
 use pobr_build::calc_orchestrator::full_dps;
 use pobr_build::{
-    Build, CharacterIdentity, DataOrchestratorOptions, SocketGroup, calculate_with_data,
-    parse_build,
+    Build, CharacterIdentity, DataOrchestratorOptions, SocketGroup, calculate_skill_metrics,
+    calculate_with_data, parse_build,
 };
 use pobr_data::constants::{AilmentType, DOT_DPS_CAP};
 use pobr_data::item::{EquipmentSlot, Item, ItemBaseId, ItemRarity, RolledDefence};
@@ -298,6 +298,53 @@ Attuned Wand
 }
 
 #[test]
+fn full_dps_and_skill_metrics_isolate_back_to_back_builds() {
+    let mut spark = group("SparkPlayer", 1).with_gem_skill("FrostboltPlayer", 20);
+    spark.weapon_set = Some(1);
+    let mut fireball = group("FireballPlayer", 1).with_gem_skill("CometPlayer", 20);
+    fireball.weapon_set = Some(2);
+    let mut build = base_build()
+        .add_socket_group(spark)
+        .add_socket_group(fireball);
+    let wand = |level: u32| {
+        let mut wand = poison_weapon("Attuned Wand", &[]);
+        wand.modifier_texts = vec![format!("+{level} to Level of all Spell Skills")];
+        wand
+    };
+    build.items.insert(EquipmentSlot::Weapon1, wand(1));
+    build.other_weapons.insert(EquipmentSlot::Weapon1, wand(4));
+    let mut changed = build.clone();
+    changed.items.insert(EquipmentSlot::Weapon1, wand(4));
+    changed
+        .other_weapons
+        .insert(EquipmentSlot::Weapon1, wand(1));
+    let options = DataOrchestratorOptions::default();
+
+    let measure = |build: &Build| {
+        let metrics = calculate_skill_metrics(build, data(), &options).unwrap();
+        let full = full_dps::calculate(build, data(), &options).unwrap();
+        assert_eq!(metrics.skills.len(), 2);
+        assert_eq!(full.skills.len(), 4);
+        let hits: Vec<_> = full.skills.iter().map(|row| row.hit_dps).collect();
+        for (metric, row) in metrics.skills.iter().zip(&full.skills) {
+            assert_eq!(metric.skill_id, row.skill_id);
+            let mut selected = build.clone().with_main_socket_group(1);
+            selected.socket_groups[0].main_active_skill = Some(row.active_skill_index);
+            let expected = calculate_with_data(&selected, data(), &options).unwrap();
+            assert_eq!(metric.output.as_ref(), Some(&expected));
+            close(row.hit_dps, expected.dps);
+        }
+        assert!(hits.iter().all(|hit| *hit > 0.0));
+        hits
+    };
+    let before = measure(&build);
+    let after = measure(&changed);
+    assert!(after[..2].iter().zip(&before).all(|(a, b)| a > b));
+    assert!(after[2..].iter().zip(&before[2..]).all(|(a, b)| a < b));
+    assert_eq!(measure(&build), before);
+}
+
+#[test]
 fn full_dps_minion_count_uses_the_summoned_minion_output() {
     let build = base_build().add_socket_group(group("RaiseZombiePlayer", 4));
     let options = DataOrchestratorOptions::default();
@@ -393,7 +440,7 @@ fn full_dps_uses_the_triggered_spell_rate_and_counted_totems() {
         .with_main_socket_group(1);
     let options = DataOrchestratorOptions {
         extra_modifier_texts: vec!["10000% increased Spell Damage".into()],
-        base_input: pobr_core::calc::MinimalInput {
+        base_input: pobr_calc::calc::MinimalInput {
             base_hit_min: 100.0,
             base_hit_max: 100.0,
             ..Default::default()

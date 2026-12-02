@@ -172,7 +172,7 @@ pub fn minion_def_skeletal_storm_mage() -> MinionDef {
 /// In PoB2, the Spectre is a special minion whose level is locked to the
 /// area level rather than the character level; this only gives the schema
 /// shape with placeholder values — be aware the level source differs when
-/// computing with it (see agent-docs §1.1).
+/// computing with it (see docs/mechanics/reference/minions.md §1.1).
 pub fn minion_def_spectre_placeholder() -> MinionDef {
     MinionDef {
         id: "Spectre".into(),

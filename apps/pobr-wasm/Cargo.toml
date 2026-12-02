@@ -7,7 +7,8 @@ edition.workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-pobr-core.workspace = true
+pobr-calc.workspace = true
+pobr-rules.workspace = true
 pobr-tree.workspace = true
 pobr-build.workspace = true
 pobr-item.workspace = true
@@ -21,10 +22,17 @@ serde_json.workspace = true
 wasm-bindgen = { version = "0.2", optional = true }
 
 [dev-dependencies]
+pobr-wasm = { path = ".", features = ["test-real-data"] }
 # Host-only contract generation; never linked into the shipped WASM engine.
-ts-rs = "=12.0.1"
+ts-rs.workspace = true
+pobr-data = { workspace = true, features = ["ts-rs"] }
+pobr-calc = { workspace = true, features = ["ts-rs"] }
+pobr-tree = { workspace = true, features = ["ts-rs"] }
+pobr-item = { workspace = true, features = ["ts-rs"] }
+pobr-build = { workspace = true, features = ["ts-rs"] }
 
 [features]
+test-real-data = ["pobr-build/locale-diagnostics"]
 default = []
 wasm = ["dep:wasm-bindgen"]
 # Manual timing probes and fixture generators do not belong to the default gate.

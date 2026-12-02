@@ -17,6 +17,8 @@ import type {
   LineUsageResponse,
   BuildJson,
   BuildPlannerExport,
+  BuildPlannerExportRequest,
+  TradeItemImportResult,
   SetSelection,
   SelectedLoadoutJson,
   CalculateBuildRequest,
@@ -43,6 +45,32 @@ export interface JewelBase {
   drop_level: number;
   tags: string[];
   implicits: string[];
+}
+
+export interface ReconcileJewelAllocationRequest {
+  tree_version?: string | null;
+  allocated: number[];
+  remaining: number[];
+  root: number;
+  before_grants: readonly import('./types').PassiveAllocationGrant[];
+  after_grants: readonly import('./types').PassiveAllocationGrant[];
+}
+
+export interface ReconcileJewelAllocationResult {
+  retained: number[];
+}
+
+export interface TreeConnectivityRequest {
+  tree_version?: string | null;
+  allocated: number[];
+  exclusive_nodes?: [number[], number[]] | null;
+  root: number | null;
+  grants: readonly import('./types').PassiveAllocationGrant[];
+}
+
+export interface TreeConnectivityResult {
+  disconnected: boolean;
+  free_nodes: number[];
 }
 
 export interface PobrBackend {
@@ -72,11 +100,13 @@ export interface PobrBackend {
     target?: SetSelection & { kind?: 'config' | 'skill' },
   ): Promise<string>;
   /** Current game planner format, one file per selected source loadout. */
-  encodeBuildFile(request: { code: string; name: string; all_loadouts: boolean; source?: string }): Promise<BuildPlannerExport>;
+  encodeBuildFile(request: BuildPlannerExportRequest): Promise<BuildPlannerExport>;
   /** Current planner and legacy China-server .build JSON. */
   decodeBuildFile(content: string): Promise<BuildJson>;
-  importTradeItems(items: unknown[]): Promise<{ text?: string; warnings?: string[]; error?: string }[]>;
+  importTradeItems(items: unknown[]): Promise<TradeItemImportResult[]>;
   calculateBuild(request: CalculateBuildRequest): Promise<CalculateBuildResponse>;
+  /** Interactive editor only; the worker may synchronize single-input changes incrementally. */
+  calculateEditor?(request: CalculateBuildRequest): Promise<CalculateBuildResponse>;
   /**
    * The detail kind of every display stat (the response's `breakdown_descriptors`). A
    * calculation response carries it only on request; `getBackend()` puts this table
@@ -86,15 +116,19 @@ export interface PobrBackend {
   /** Static display units, categories and comparison direction from the engine. */
   displayCatalog(): Promise<DisplayCatalogEntry[]>;
   /** Editable state -> PoB2 share code (same request as `calculateBuild` plus optional notes/base_code). */
-  encodeBuild(request: CalculateBuildRequest & { notes?: string; base_code?: string }): Promise<string>;
+  encodeBuild(request: CalculateBuildRequest): Promise<string>;
   /** Independent metrics for every active effect, including utility and unavailable skills. */
   skillMetrics(request: CalculateBuildRequest): Promise<SkillMetricsResponse>;
   importPartyMember(code: string): Promise<import('./types').PartyMember>;
   attribution(request: AttributionRequest): Promise<AttributionResponse>;
   /** Trace how each modifier line entered calculation (slower than `calculateBuild`; fetch on demand). */
   lineUsage(request: CalculateBuildRequest): Promise<LineUsageResponse>;
-  /** Static passive tree data (static asset, bypasses wasm). */
+  /** Passive tree projection served from the engine's in-memory game data. */
   loadPassiveTree(treeVersion?: string | null): Promise<PassiveNode[]>;
+  /** Reconcile retained passive allocations in Rust after changing jewels. */
+  reconcileJewelAllocation?(request: ReconcileJewelAllocationRequest): Promise<ReconcileJewelAllocationResult>;
+  /** Check passive-tree connectivity and radius-free nodes in Rust. */
+  checkTreeConnectivity?(request: TreeConnectivityRequest): Promise<TreeConnectivityResult>;
   previewTreeConversion(code: string, allSpecs: boolean): Promise<TreeConversionResponse>;
   previewTreeEdit(request: CalculateBuildRequest, node: number, mode: TreeAllocationMode, action: TreeEditAction): Promise<TreeEditResponse>;
   /** Catalog from the same immutable data snapshot used by calculation. */

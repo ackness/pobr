@@ -2,7 +2,7 @@ import type { LineUsageLine, LineUsageModifier, LineUsageResponse, LineUsageStat
 
 /** A small, realistic ledger for developing the UI against the mock backend. Not engine output. */
 
-function mod(name: string, mod_type: string, value: number | boolean | string, status: LineUsageModifier['status'], extra: Partial<LineUsageModifier> = {}): LineUsageModifier {
+function mod(name: string, mod_type: LineUsageModifier['mod_type'], value: number | boolean | string, status: LineUsageModifier['status'], extra: Partial<LineUsageModifier> = {}): LineUsageModifier {
   return { name, mod_type, value, applied: status === 'applied' && typeof value === 'number' ? value : null, status, reason: null, used_in: [], ...extra };
 }
 
@@ -96,6 +96,7 @@ export function mockLineUsage(): LineUsageResponse {
       multipliers: [],
       skills: [{ skill_id: 'FrostBombPlayer', level: 20, quality: 0 }],
       reads: {},
+      condition_reads: [], multiplier_reads: [], referenced_variables: [],
     },
     item_errors: [],
   };

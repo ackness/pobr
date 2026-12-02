@@ -73,7 +73,7 @@ PoBR 不提供该命令。新词条写进 `special_mods.json`（第 4 节）；�
 本节用于查明已有文本为什么这样解析。
 
 顶层字段都是行数组；其中的 `pattern` 使用 **Lua pattern**，例如 `(%d+)`、`%%`。
-读取代码是 `crates/pobr-core/src/parse/mod_parser/compiled.rs`。
+读取代码是 `crates/pobr-rules/src/parse/mod_parser/compiled.rs`。
 
 | 字段 | vendor 表 | 用途 |
 |------|-----------|------|
@@ -209,7 +209,7 @@ aho-corasick 预筛选使用的最长字面子串，后者记录 `^` 锚定。�
 | 内嵌 modifier | `{ "mods": [ … ] }` | 对应 vendor 的 `LIST { mod = mod(...) }` |
 | 列表对象 | `{ "Key": "…" }` | 保留元数据；没有通用解释器读取，校验列为未参与计算字段 |
 
-值运算只支持以下五种，统一由 `crates/pobr-core/src/rules/value_expr.rs` 求值：
+值运算只支持以下五种，统一由 `crates/pobr-rules/src/rules/value_expr.rs` 求值：
 
 | 运算 | JSON | `v →` |
 |------|------|-------|
@@ -224,8 +224,8 @@ aho-corasick 预筛选使用的最长字面子串，后者记录 `^` 锚定。�
 ### 5b. 通用规则标签字段的内联占位符（`template.rs`）与 `handler_args`
 
 `overlay/mod_parser_rules.json` 的标签字段字符串由
-`crates/pobr-core/src/parse/mod_parser/template.rs` 解释；`special_mods.json` 的 `handler_args`
-则由 `crates/pobr-core/src/rules/special_mod/validate.rs` 与 `special_mod.rs` 解释，仅支持纯捕获 `"$1"`..`"$n"`：
+`crates/pobr-rules/src/parse/mod_parser/template.rs` 解释；`special_mods.json` 的 `handler_args`
+则由 `crates/pobr-rules/src/rules/special_mod/validate.rs` 与 `special_mod.rs` 解释，仅支持纯捕获 `"$1"`..`"$n"`：
 
 | 格式 | 适用位置 | 示例 | 结果 |
 |------|----------|------|------|
@@ -261,15 +261,15 @@ aho-corasick 预筛选使用的最长字面子串，后者记录 `^` 锚定。�
 
 注册位置：
 
-- `special:<name>`：`crates/pobr-core/src/rules/handlers/`，每个 handler 一个小模块，
+- `special:<name>`：`crates/pobr-rules/src/rules/handlers/`，每个 handler 一个小模块，
   接入该目录 `mod.rs` 的 `register_special_handlers`。最小完整例子是
   `handlers/explode.rs`：读取 `ctx.inputs`，返回 `HandlerOutcome::player_mods(...)`。
 - `config:<name>` / `buff:<name>`：属于 `overlay/config_options.json` /
   `buff_definitions.json` 的另一条入口，在
-  `crates/pobr-build/src/handlers.rs::build_registry` 注册。
+  `crates/pobr-rules/src/handlers/mod.rs` 统一注册。
 
 handler 注册数必须 `< 100`，特殊 handler 条目占全部特殊规则的比例必须 `< 10%`，
-由 `crates/pobr-core/tests/parser/special_mods_gate.rs` 检查。
+由 `crates/pobr-rules/tests/parser/special_mods_gate.rs` 检查。
 接近上限说明规则拆分需要调整，应优先改成模板。
 
 <a id="7-validate-test-and-open-a-pr"></a>
@@ -281,7 +281,7 @@ handler 注册数必须 `< 100`，特殊 handler 条目占全部特殊规则的�
 先运行这个范围较小的检查：
 
 ```bash
-mise exec -- cargo run -p precompile-mods -- --data "data/$(cat data/CURRENT)" --check
+mise exec -- cargo run -p pobr-parity -- mod-audit --data "data/$(cat data/CURRENT)" --check
 ```
 
 它检查通用解析器格式与编译，以及 common、版本、patch、derived、vendor 合并后的特殊规则。
@@ -297,7 +297,7 @@ mise exec -- cargo run -p precompile-mods -- --data "data/$(cat data/CURRENT)" -
 
 `--check` 把 JSON 报告写到 stdout，可重定向到本地文件。报告记录引擎包版本、数据版本、
 每个输入文件的 SHA-256（含 common 和 patch）、生效顺序、被替换来源及未参与计算的元数据。
-`--report` 在写解析产物前也执行这些检查。
+`--audit` 在写审计产物前也执行这些检查。
 
 检查的边界：
 
@@ -321,28 +321,28 @@ PoB2 的 `ItemCondition { Body Armour, NORMAL }` 对应现有的构筑条件
 
 [完整 Build 回归](../crates/pobr-build/tests/skills/equipment_affix_effects.rs)在活动数据上
 覆盖不穿胸甲、普通、魔法、稀有、传奇胸甲，六个 roll 值及物品 `SourceId`。
-预编译检查测试把解析规则 id 关联到共享文件哈希；WASM 契约和浏览器往返测试覆盖加载与装备编辑。
+`pobr-parity` 规则审计测试把解析规则 id 关联到共享文件哈希；WASM 契约和浏览器往返测试覆盖加载与装备编辑。
 这些断言和 parser-oracle 一致，只能证明所测范围，不能代替同版本的完整 Build 数值对照。
 
-### 第二步：重生成解析语料
+### 第二步：按需运行词条审计
 
-改动影响已有语料的解析结果时，重生成产物，例如新增特殊规则开始匹配某条已有原文：
+需要核对来源语料解析覆盖与增量变化时，运行离线审计脚本：
 
 ```bash
-mise exec -- cargo run -p precompile-mods -- --data "data/$(cat data/CURRENT)" --report
+bash pipeline/diagnostics/modifier-audit.sh --offline
 ```
 
-产物写入已准备数据的 `generated/parsed_mods.json` 和 `parse-coverage.json`，该目录被忽略，不提交。
-CI 的 regen-check 在隔离副本中重跑 `--report`，解析覆盖率不得低于
-[`devs/ci/parse-coverage-baseline.json`](../devs/ci/parse-coverage-baseline.json)；覆盖率上升时在同一 PR 抬高基线，
-预期的下降（例如语料扩面）也在同一 PR 更新并说明原因。
-运行时 `ParseCtx` 使用编译后的规则；`parsed_mods.json` 是离线回归产物，
-当前不作为运行时缓存加载。`ModCache` 是内存缓存，寿命只能覆盖一个不可变规则快照。
+产物写入 `.cache/modifier-audit/<version>/` 和已准备数据的 `generated/modifier-audit.json`（均被忽略，不提交）。
+运行时 `ParseCtx` 直接使用编译后的规则；`ModCache` 是内存缓存，寿命只覆盖一个不可变规则快照。
 
 ### 第三步：运行相关测试
 
-协调者整批可运行一次 `mise run regen`，它合并上述校验、重生成和
-`mise exec -- cargo test -p precompile-mods`，并逐规则检查 `examples`。
+运行规则与审计回归测试（逐规则校验 `examples`）：
+
+```bash
+mise exec -- cargo test -p pobr-parity --test real_data
+```
+
 只有名称新增读取方或读取逻辑改变时，才补引擎用例，见
 [添加一行词条](recipes.md#add-one-game-line-item-passive-jewel-flaskcharm-text)。
 `parity_no_regression`、`reference_report` 由远端完整 CI 统一验证；本地

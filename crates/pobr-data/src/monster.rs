@@ -218,6 +218,8 @@ pub fn chill_minimum_threshold(effective_threshold: f64) -> f64 {
 /// Source: `src/Modules/ConfigOptions.lua` (enemyIsBoss),
 /// `src/Modules/Data.lua` (bossStats/DPSMult/Pen).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-rs", ts(rename_all = "snake_case"))]
 pub enum EnemyTier {
     /// A normal monster, no extra resistance/damage-reduction bonus.
     None,

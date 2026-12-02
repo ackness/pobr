@@ -5,14 +5,13 @@ import { BreakdownTable, CalcsPanel, followedActorKey } from './CalcsPanel';
 import type { BuildSession } from '../../hooks/useBuildSession';
 import { UiProvider } from '../shared/UiContext';
 import { TooltipProvider } from '../ui/tooltip';
-import details from '../../fixtures/stat_details.json' with { type: 'json' };
+import { mockIgniteBreakdown } from '../../api/mockFixtures';
 import { bindT, type Lang, type UiKey } from '../../lib/i18n';
 
 const empty: Breakdown = { base_total: 0, inc_total: 0, more_total: 1, mods: [], formula: null };
 
 test.each([[0, '∞'], [3, '3']] as const)('ailment details show the stack ceiling %s', (cap, displayed) => {
-  const fixture = details.IgniteDPS as Breakdown;
-  const breakdown = { ...fixture, ailment: { ...fixture.ailment!, max_stacks: cap } };
+  const breakdown = { ...mockIgniteBreakdown, ailment: { ...mockIgniteBreakdown.ailment, max_stacks: cap } };
   const html = renderToStaticMarkup(<BreakdownTable breakdown={breakdown} lang="zh-CN" />);
   expect(html).toMatch(new RegExp(`class="ailment-maxStacks"><th[^>]*>[^<]*</th><td[^>]*>${displayed}</td>`));
 });

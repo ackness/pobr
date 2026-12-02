@@ -2,7 +2,7 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
-[![PoBR: lightweight, fast Path of Exile 2 build planning in your browser. Compare gear and support gems, and plan passive upgrades. Open source, powered by Rust and WebAssembly.](.assets/pobr-preview-en.jpg)](https://pobr.win)
+[![PoBR: lightweight, fast Path of Exile 2 build planning in your browser. Compare gear and support gems, and plan passive upgrades. Open source, powered by Rust and WebAssembly.](docs/assets/pobr-preview-en.jpg)](https://pobr.win)
 
 **Compare gear, support gems and passive upgrades before changing your build.**
 
@@ -23,14 +23,14 @@ WebAssembly, with English, Simplified Chinese and Traditional Chinese interfaces
 
 | Equipment and live character stats | Compare complete items |
 | --- | --- |
-| [![Equipment layout with live damage, defence and resistance stats](docs/screenshots/equipment.png)](docs/screenshots/equipment.png) | [![An example ring compared against both equipped rings](docs/screenshots/item-comparison.png)](docs/screenshots/item-comparison.png) |
+| [![Equipment layout with live damage, defence and resistance stats](docs/assets/equipment.png)](docs/assets/equipment.png) | [![An example ring compared against both equipped rings](docs/assets/item-comparison.png)](docs/assets/item-comparison.png) |
 | **Inspect skill groups and support gems** | **Inspect the allocated passive tree** |
-| [![Current skill groups and support controls](docs/screenshots/support-upgrades.png)](docs/screenshots/support-upgrades.png) | [![Current passive tree with allocated nodes](docs/screenshots/passive-tree.png)](docs/screenshots/passive-tree.png) |
+| [![Current skill groups and support controls](docs/assets/support-upgrades.png)](docs/assets/support-upgrades.png) | [![Current passive tree with allocated nodes](docs/assets/passive-tree.png)](docs/assets/passive-tree.png) |
 
 Captured from the live site with ego-lite on October 30, 2026, using release
 v0.0.43 and a public regression build. The screenshots show the Simplified Chinese
 interface. They illustrate the app, not a recommended build.
-[Capture details and more views](docs/screenshots/README.md).
+[Capture details and more views](docs/assets/screenshots.md).
 
 ## What you can do
 
@@ -146,7 +146,7 @@ game data and start Vite. The [maintainer guide](docs/maintainer-guide.md) sets
 the validation and review rules, the [development workflow](docs/development-workflow.md)
 covers commands and CI, and [RELEASING.md](RELEASING.md) the data-bump and release
 steps. See the
-[WASM package guide](docs/wasm-package.md#runtime-performance-comparison) for
+[WASM package guide](docs/wasm-package.md) for
 optional performance measurements and their limits.
 
 Rust **edition 2024**; apps and tools inherit the workspace release version.
@@ -166,7 +166,7 @@ The seven internal libraries keep independent versions.
 
 The workspace has seven Rust libraries, two apps and one Rust tool. The React /
 TypeScript app lives in `web/`. The maintainer guide describes the architecture
-and data flow. Historical research in `agent-docs/` needs checking against current
+and data flow. Historical research in `docs/mechanics/reference/` needs checking against current
 game data and tests; it is not the current behavior contract.
 
 ## References & acknowledgements
