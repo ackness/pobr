@@ -264,12 +264,14 @@ describe.skipIf(env.POBR_WASM_CONTRACT !== '1')('real TS request to WASM weapon 
       const withoutActive = await edit(removed);
       expect(withoutActive).toEqual(calculate(removed));
       expect(withoutActive.item_errors).toEqual([both.item_errors![1]]);
-      expect(await edit(alternate)).toEqual(calculate(alternate)); // two lists changed
-      expect(messages.calls.at(-1)?.method).toBe('startBuildSession');
+      expect(await edit(alternate)).toEqual(calculate(alternate)); // two lists changed, one multi-slot patch
+      expect(messages.calls.at(-1)?.method).toBe('patchBuildSession');
+      expect(messages.calls.at(-1)?.args[1]).toMatchObject({ op: 'equipment' });
 
       const switched = buildEditorRequest(switchWeapons({ ...state, params: { ...state.params, main_socket_group: 2 } }, 2), false);
       expect(await edit(switched)).toEqual(calculate(switched));
-      expect(messages.calls.at(-1)?.method).toBe('startBuildSession');
+      expect(messages.calls.at(-1)?.method).toBe('patchBuildSession');
+      expect(messages.calls.at(-1)?.args[1]).toMatchObject({ op: 'compound' });
       const setTwo = replace(switched, 'active', bow(60));
       const setTwoView = await measure('set 2 / active weapon replacement', setTwo);
       expect(stat(setTwoView, 'TotalDPS')).not.toBe(stat(calculate(switched), 'TotalDPS'));
@@ -357,7 +359,7 @@ describe.skipIf(env.POBR_WASM_CONTRACT !== '1')('real TS request to WASM weapon 
       expect(messages.calls.at(-1)?.method).toBe('patchBuildSession');
       const reequipped = { ...baseline, items: [], weapon_swap: { ...baseline.weapon_swap!, alternate_items: [] } };
       expect(await edit(reequipped)).toEqual(calculate(reequipped));
-      expect(messages.calls.at(-1)?.method).toBe('startBuildSession');
+      expect(messages.calls.at(-1)?.method).toBe('patchBuildSession');
       const next = { ...reequipped, config_inputs: updated.config_inputs };
       expect(await edit(next)).toEqual(calculate(next));
       expect(messages.calls.at(-1)?.method).toBe('patchBuildSession');
@@ -484,6 +486,229 @@ describe.skipIf(env.POBR_WASM_CONTRACT !== '1')('real TS request to WASM weapon 
       }
     }
   });
+
+
+  test('passive tree edits match full responses and cut round-trip bytes', async () => {
+    const manifest = JSON.parse(await readFile(new URL('../../public/data/manifest.json', import.meta.url), 'utf8')) as { version: string };
+    const nodes = JSON.parse(await readFile(new URL(`../../public/data/${manifest.version}/base/passive_tree.json`, import.meta.url), 'utf8')) as PassiveNode[];
+    const normal = nodes.filter(node => node.kind === 'normal').slice(0, 6).map(node => node.skill);
+    const sockets = nodes.filter(node => node.kind === 'jewel_socket').slice(0, 2).map(node => node.skill);
+    const jewel = { socket_node: sockets[0], text: 'Rarity: MAGIC\nContract Jewel\nRuby\nImplicits: 0\n+10 to maximum Life' };
+    const jewel2 = { socket_node: sockets[1], text: 'Rarity: MAGIC\nContract Jewel Two\nRuby\nImplicits: 0\n+15 to maximum Life' };
+    const connection = connectEditor();
+    const { remote, edit, messages } = connection;
+    const sizes: { label: string; fullSent: number; fullReceived: number; patchSent: number; patchReceived: number; savings: number }[] = [];
+    const measure = async (label: string, request: CalculateBuildRequest) => {
+      const patchIndex = messages.calls.length;
+      const view = await edit(request);
+      expect(messages.calls[patchIndex].method, label).toBe('patchBuildSession');
+      expect(view, label).toEqual(await remote.calculateBuild(request));
+      const [patchSent, patchReceived] = messages.bytes[patchIndex];
+      const [fullSent, fullReceived] = messages.bytes[patchIndex + 1];
+      const savings = 1 - (patchSent + patchReceived) / (fullSent + fullReceived);
+      sizes.push({ label, fullSent, fullReceived, patchSent, patchReceived, savings });
+      return view;
+    };
+    try {
+      const base: CalculateBuildRequest = {
+        character: { class_name: 'Witch', level: 70 }, allocated_nodes: [normal[0], normal[1], sockets[0]],
+        items: [], flasks: [], limbs: [], jewels: [jewel, jewel2], equipment_jewels: [], socket_groups: [],
+        weapon_swap: { active: 1, alternate_items: [], exclusive_nodes: [[normal[0]], [normal[2]]] },
+        breakdowns: [],
+      };
+      expect(await edit(base)).toEqual(calculate(base));
+      // Allocation change that activates the second tree jewel and drops the first.
+      const reallocated = { ...base, allocated_nodes: [normal[1], sockets[1], normal[3]] };
+      const view = await measure('passive tree / reallocate with jewel activation flip', reallocated);
+      expect(stat(view, 'Life')).not.toBe(stat(calculate(base), 'Life'));
+      // Attribute choices only.
+      await measure('passive tree / attribute choices', { ...reallocated, attribute_choices: { [normal[1]]: 'dex' as const } });
+      // Allocation together with weapon-set exclusive nodes (compound op).
+      const attributed = { ...reallocated, attribute_choices: { [normal[1]]: 'dex' as const } };
+      const combined = {
+        ...attributed, allocated_nodes: [normal[1], sockets[1], normal[2]],
+        weapon_swap: { ...attributed.weapon_swap!, exclusive_nodes: [[normal[0]], [normal[4]]] as [number[], number[]] },
+      };
+      await measure('passive tree / allocation with exclusive nodes', combined);
+    } finally { connection.close(); }
+    console.info('P5-A passive tree UTF-8 bytes of JSON-encoded RPC envelopes (calls + replies)', JSON.stringify(sizes));
+    for (const row of sizes) expect(row.savings, row.label).toBeGreaterThan(0);
+  }, 120_000);
+
+  test('skill edits match full responses and cut round-trip bytes', async () => {
+    const connection = connectEditor();
+    const { remote, edit, messages } = connection;
+    const sizes: { label: string; fullSent: number; fullReceived: number; patchSent: number; patchReceived: number; savings: number }[] = [];
+    const measure = async (label: string, request: CalculateBuildRequest) => {
+      const patchIndex = messages.calls.length;
+      const view = await edit(request);
+      expect(messages.calls[patchIndex].method, label).toBe('patchBuildSession');
+      expect(view, label).toEqual(await remote.calculateBuild(request));
+      const [patchSent, patchReceived] = messages.bytes[patchIndex];
+      const [fullSent, fullReceived] = messages.bytes[patchIndex + 1];
+      const savings = 1 - (patchSent + patchReceived) / (fullSent + fullReceived);
+      sizes.push({ label, fullSent, fullReceived, patchSent, patchReceived, savings });
+      return view;
+    };
+    const gemInput = (skill_id: string, extra: object = {}) => ({ enabled: true, skill_id, level: 20, quality: 0, ...extra });
+    const fireball = { enabled: true, include_in_full_dps: true, gems: [gemInput('FireballPlayer')] };
+    const iceShot = { enabled: true, include_in_full_dps: true, gems: [gemInput('IceShotPlayer')] };
+    try {
+      const base: CalculateBuildRequest = {
+        character: { class_name: 'Witch', level: 70 }, allocated_nodes: [], items: [], flasks: [], limbs: [], jewels: [],
+        equipment_jewels: [], socket_groups: [{ ...fireball }, { ...iceShot }],
+        weapon_swap: { active: 1, alternate_items: [], exclusive_nodes: [[], []] },
+        main_socket_group: 0, full_dps: true, breakdowns: [],
+      };
+      expect(await edit(base)).toEqual(calculate(base));
+      const reordered = { ...base, socket_groups: [{ ...iceShot }, { ...fireball }], main_socket_group: 1 };
+      const view = await measure('skills / replace groups and main selection', reordered);
+      expect(view.main_skill?.group_index).toBe(1);
+      // Restoring the imported default selection and retoggling Full DPS.
+      await measure('skills / clear main selection', { ...reordered, main_socket_group: undefined });
+      await measure('skills / retoggle full dps', { ...reordered, full_dps: false });
+    } finally { connection.close(); }
+    console.info('P5-A skills UTF-8 bytes of JSON-encoded RPC envelopes (calls + replies)', JSON.stringify(sizes));
+    for (const row of sizes) expect(row.savings, row.label).toBeGreaterThan(0);
+  }, 120_000);
+
+  test('multi-slot edits and weapon-set swap match full responses and cut round-trip bytes', async () => {
+    const connection = connectEditor();
+    const { remote, edit, messages } = connection;
+    const sizes: { label: string; fullSent: number; fullReceived: number; patchSent: number; patchReceived: number; savings: number }[] = [];
+    const measure = async (label: string, request: CalculateBuildRequest) => {
+      const patchIndex = messages.calls.length;
+      const view = await edit(request);
+      expect(messages.calls[patchIndex].method, label).toBe('patchBuildSession');
+      expect(view, label).toEqual(await remote.calculateBuild(request));
+      const [patchSent, patchReceived] = messages.bytes[patchIndex];
+      const [fullSent, fullReceived] = messages.bytes[patchIndex + 1];
+      const savings = 1 - (patchSent + patchReceived) / (fullSent + fullReceived);
+      sizes.push({ label, fullSent, fullReceived, patchSent, patchReceived, savings });
+      return view;
+    };
+    const ring = (name: string, life: number) => `Rarity: RARE\n${name}\nSapphire Ring\nImplicits: 0\n+${life} to maximum Life`;
+    const bow = (name: string, damage: number) => `Rarity: RARE\n${name}\nCrude Bow\nImplicits: 0\nAdds ${damage} to ${damage * 2} Physical Damage`;
+    try {
+      const base: CalculateBuildRequest = {
+        character: { class_name: 'Ranger', level: 70 }, allocated_nodes: [],
+        items: [
+          { slot: 'weapon1', text: bow('Held Bow', 10) },
+          { slot: 'ring1', text: ring('First Ring', 50) },
+          { slot: 'ring2', text: ring('Second Ring', 60) },
+        ],
+        flasks: [], limbs: [], jewels: [], equipment_jewels: [], socket_groups: [],
+        weapon_swap: { active: 1, alternate_items: [{ slot: 'weapon1', text: bow('Swap Bow', 40) }], exclusive_nodes: [[], []] },
+        breakdowns: [],
+      };
+      expect(await edit(base)).toEqual(calculate(base));
+      // Two rings change in one edit: beyond the single-slot lane.
+      const bothRings = {
+        ...base, items: [
+          { slot: 'weapon1', text: bow('Held Bow', 10) },
+          { slot: 'ring1', text: ring('First Ring', 80) },
+          { slot: 'ring2', text: ring('Second Ring', 90) },
+        ],
+      };
+      const ringView = await measure('equipment / two slots at once', bothRings);
+      expect(stat(ringView, 'Life')).toBeGreaterThan(stat(calculate(base), 'Life')!);
+      // Weapon-set swap: the bows cross positions, so each slot's text changes.
+      const manualSwap: CalculateBuildRequest = {
+        ...bothRings,
+        items: [
+          { slot: 'weapon1', text: bow('Swap Bow', 40) },
+          { slot: 'ring1', text: ring('First Ring', 80) },
+          { slot: 'ring2', text: ring('Second Ring', 90) },
+        ],
+        weapon_swap: { active: 2, alternate_items: [{ slot: 'weapon1', text: bow('Held Bow', 10) }], exclusive_nodes: [[], []] },
+      };
+      await measure('equipment / weapon-set swap', manualSwap);
+    } finally { connection.close(); }
+    console.info('P5-A multi-slot UTF-8 bytes of JSON-encoded RPC envelopes (calls + replies)', JSON.stringify(sizes));
+    for (const row of sizes) expect(row.savings, row.label).toBeGreaterThan(0);
+  }, 120_000);
+
+  test('character, custom modifier and calc option edits match full responses and cut round-trip bytes', async () => {
+    const connection = connectEditor();
+    const { remote, edit, messages } = connection;
+    const sizes: { label: string; fullSent: number; fullReceived: number; patchSent: number; patchReceived: number; savings: number }[] = [];
+    const measure = async (label: string, request: CalculateBuildRequest) => {
+      const patchIndex = messages.calls.length;
+      const view = await edit(request);
+      expect(messages.calls[patchIndex].method, label).toBe('patchBuildSession');
+      expect(view, label).toEqual(await remote.calculateBuild(request));
+      const [patchSent, patchReceived] = messages.bytes[patchIndex];
+      const [fullSent, fullReceived] = messages.bytes[patchIndex + 1];
+      const savings = 1 - (patchSent + patchReceived) / (fullSent + fullReceived);
+      sizes.push({ label, fullSent, fullReceived, patchSent, patchReceived, savings });
+      return view;
+    };
+    try {
+      const base: CalculateBuildRequest = {
+        character: { class_name: 'Witch', level: 70 }, allocated_nodes: [], items: [], flasks: [], limbs: [], jewels: [],
+        equipment_jewels: [], socket_groups: [], weapon_swap: { active: 1, alternate_items: [], exclusive_nodes: [[], []] },
+        breakdowns: [],
+      };
+      expect(await edit(base)).toEqual(calculate(base));
+      const leveled = await measure('character / level', { ...base, character: { class_name: 'Witch', level: 90 } });
+      expect(stat(leveled, 'Life')).toBeGreaterThan(stat(calculate(base), 'Life')!);
+      const modded = { ...base, custom_modifier_blocks: [{ title: 'contract', enabled: true, text: '+200 to maximum Life' }] };
+      const modView = await measure('custom modifiers / add block', modded);
+      expect(stat(modView, 'Life')).toBeGreaterThan(stat(calculate(base), 'Life')! + 150);
+      await measure('calc options / enemy tier', { ...modded, enemy_tier: 'pinnacle' });
+      await measure('calc options / mode effective', { ...modded, enemy_tier: 'pinnacle', mode_effective: false });
+      // Clearing back to the inherited defaults.
+      await measure('custom modifiers / clear', base);
+    } finally { connection.close(); }
+    console.info('P5-A character/custom-mod/calc-option UTF-8 bytes of JSON-encoded RPC envelopes (calls + replies)', JSON.stringify(sizes));
+    for (const row of sizes) expect(row.savings, row.label).toBeGreaterThan(0);
+  }, 120_000);
+
+  test('flask selection toggles match full responses and cut round-trip bytes', async () => {
+    const connection = connectEditor();
+    const { remote, edit, messages } = connection;
+    const sizes: { label: string; fullSent: number; fullReceived: number; patchSent: number; patchReceived: number; savings: number }[] = [];
+    const measure = async (label: string, request: CalculateBuildRequest) => {
+      const patchIndex = messages.calls.length;
+      const view = await edit(request);
+      expect(messages.calls[patchIndex].method, label).toBe('patchBuildSession');
+      expect(view, label).toEqual(await remote.calculateBuild(request));
+      const [patchSent, patchReceived] = messages.bytes[patchIndex];
+      const [fullSent, fullReceived] = messages.bytes[patchIndex + 1];
+      const savings = 1 - (patchSent + patchReceived) / (fullSent + fullReceived);
+      sizes.push({ label, fullSent, fullReceived, patchSent, patchReceived, savings });
+      return view;
+    };
+    const lifeFlask = 'Rarity: NORMAL\nUltimate Life Flask\nImplicits: 0\n+40% to Fire Resistance during effect';
+    const manaFlask = 'Rarity: NORMAL\nUltimate Mana Flask\nImplicits: 0';
+    const charm = 'Rarity: NORMAL\nRuby Charm\nImplicits: 0';
+    try {
+      const base: CalculateBuildRequest = {
+        character: { class_name: 'Huntress', level: 80 }, allocated_nodes: [], items: [], limbs: [], jewels: [],
+        equipment_jewels: [], socket_groups: [], weapon_swap: { active: 1, alternate_items: [], exclusive_nodes: [[], []] },
+        flasks: [
+          { slot: 'Flask 1', text: lifeFlask, active: false },
+          { slot: 'Flask 2', text: manaFlask, active: true },
+          { slot: 'Charm 1', text: charm, active: true },
+        ],
+        breakdowns: [],
+      };
+      expect(await edit(base)).toEqual(calculate(base));
+      const toggled = {
+        ...base, flasks: [
+          { slot: 'Flask 1', text: lifeFlask, active: true },
+          { slot: 'Flask 2', text: manaFlask, active: true },
+          { slot: 'Charm 1', text: charm, active: false },
+        ],
+      };
+      const view = await measure('flasks / toggle two selections', toggled);
+      expect(stat(view, 'FireResist')).not.toBe(stat(calculate(base), 'FireResist'));
+      expect(messages.calls.at(-2)?.args[1]).toMatchObject({ op: 'flask_active' });
+      await measure('flasks / toggle back', base);
+    } finally { connection.close(); }
+    console.info('P5-A flasks UTF-8 bytes of JSON-encoded RPC envelopes (calls + replies)', JSON.stringify(sizes));
+    for (const row of sizes) expect(row.savings, row.label).toBeGreaterThan(0);
+  }, 120_000);
 
   test('worked build codes agree with real frontend requests and optional native CLI', async () => {
     const directory = new URL('../../../examples/wasm-benchmark/builds/', import.meta.url);
