@@ -493,6 +493,42 @@ class V3LockZipAndAcquisitionTests(unittest.TestCase):
             self.assertEqual(got4, raw)
             self.assertEqual(source4, "remote_git")
 
+    def test_validate_active_requires_output_pins_and_default_seed(self):
+        base = sample_formal_lock()
+        active = {
+            **base,
+            "snapshot_manifest": {"bytes": 7885, "sha256": "c" * 64},
+            "runtime_identity": "d" * 64,
+            "release_id": "e" * 64,
+        }
+        self.assertEqual(v3_lock.validate_active(active), "0.5.5.8")
+        # Review lock without adoption pins must be rejected.
+        with self.assertRaisesRegex(ValueError, "Missing active v3 output pins"):
+            v3_lock.validate_active(base)
+        for key in ("snapshot_manifest", "runtime_identity", "release_id"):
+            missing = {k: v for k, v in active.items() if k != key}
+            with self.assertRaisesRegex(ValueError, "Missing active v3 output pins"):
+                v3_lock.validate_active(missing)
+        for key in ("runtime_identity", "release_id"):
+            with self.assertRaisesRegex(ValueError, f"Invalid active v3 {key}"):
+                v3_lock.validate_active({**active, key: "not-hex"})
+        wrong_seed = {**active, "compat_seed": {**active["compat_seed"], "sha256": "f" * 64}}
+        with self.assertRaisesRegex(ValueError, "Unknown compatibility seed"):
+            v3_lock.validate_active(wrong_seed)
+
+    def test_compiler_command_handles_optional_relevance_outputs(self):
+        staged = {"facts.zip": Path("/a/f.zip"), "compat-seed.zip": Path("/a/s.zip"), "locale.zip": Path("/a/l.zip")}
+        minimal = v3_lock.compiler_command(Path("/bin/pack"), staged, Path("/rules"), None,
+                                           Path("/out/data"), Path("/out/pack"), "zh-CN", None, True)
+        self.assertNotIn("--owned-config-options", minimal)
+        self.assertNotIn("--config-relevance-out", minimal)
+        self.assertIn("--strict", minimal)
+        full = v3_lock.compiler_command(Path("/bin/pack"), staged, Path("/rules"), Path("/opts"),
+                                        Path("/out/data"), Path("/out/pack"), "zh-CN", Path("/out/rel.json"), False)
+        self.assertIn("--owned-config-options", full)
+        self.assertIn("--config-relevance-out", full)
+        self.assertNotIn("--strict", full)
+
 
 if __name__ == "__main__":
     unittest.main()

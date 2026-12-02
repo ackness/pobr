@@ -268,6 +268,17 @@ def _read_lock_from_ref(run, root, ref):
     return doc, raw
 
 
+def _read_active_v3_lock_from_ref(run, root, ref):
+    raw = _git_out(run, root, "show", f"{ref}:pipeline/data.lock.json", allow_fail=True)
+    if raw is None:
+        return None
+    doc = bundle.decode(raw)
+    if not isinstance(doc, dict) or doc.get("schema") != v3_lock.SCHEMA:
+        return None
+    v3_lock.validate_active(doc)
+    return {key: value for key, value in doc.items() if key not in v3_lock.ADOPTION_PINS}
+
+
 def _resolve_base_commit(run, root, remote, base_branch):
     for ref in (f"refs/remotes/{remote}/{base_branch}", f"refs/heads/{base_branch}", "HEAD"):
         out = _git_out(run, root, "rev-parse", "--quiet", "--verify", f"{ref}^{{commit}}", allow_fail=True)
@@ -405,11 +416,17 @@ def sync_pr(
             }
     verified_locale = verify_published_owner_release(run, "locale", locale_tag, patch, env=env_map)
 
-    # 2. Prevent downgrades against base branch and any open automation PRs.
+    # 2. Prevent downgrades against base branch (review and adopted locks) and open automation PRs.
     base_ref, base_commit = _resolve_base_commit(run, root, remote, base_branch)
     base_lock_doc, _ = _read_lock_from_ref(run, root, base_commit)
     if base_lock_doc is not None:
         downgrade = compare_against_existing(patch, facts_seq, locale_seq, base_lock_doc, "base")
+        if downgrade is not None:
+            action, note = downgrade
+            return {"action": action, "changed": False, "patch": patch, "facts": facts_tag, "locale": locale_tag, "note": note}
+    active_lock_doc = _read_active_v3_lock_from_ref(run, root, base_commit)
+    if active_lock_doc is not None:
+        downgrade = compare_against_existing(patch, facts_seq, locale_seq, active_lock_doc, "active")
         if downgrade is not None:
             action, note = downgrade
             return {"action": action, "changed": False, "patch": patch, "facts": facts_tag, "locale": locale_tag, "note": note}

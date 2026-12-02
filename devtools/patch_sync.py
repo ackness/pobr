@@ -886,21 +886,8 @@ def sync_patch(
                 "compat-seed.zip": (seed_raw, seed_spec),
             },
         )
-        cmd = [
-            str(pobr_pack_bin),
-            "build",
-            "--facts", str(staged["facts.zip"]),
-            "--compat-seed", str(staged["compat-seed.zip"]),
-            "--locale", str(staged["locale.zip"]),
-            "--rules", str(rules_dir),
-            "--owned-config-options", str(owned_config_dir),
-            "--out", str(out_data),
-            "--web-pack-out", str(out_web_pack),
-            "--web-locale", web_locale,
-            "--config-relevance-out", str(out_config_rel),
-        ]
-        if strict:
-            cmd.append("--strict")
+        cmd = v3_lock.compiler_command(pobr_pack_bin, staged, rules_dir, owned_config_dir, out_data,
+                                       out_web_pack, web_locale, out_config_rel, strict)
         proc = runner(cmd, cwd=root, capture_output=True, text=True, check=False)
         (out_dir / "pack.log").write_text((proc.stdout or "") + (proc.stderr or ""), encoding="utf-8")
         require(proc.returncode == 0,

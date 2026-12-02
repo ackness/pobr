@@ -10,7 +10,9 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def check(names, lock):
-    allowed = {"data/CURRENT", *(f"data/overlay-common/{name}" for name in lock["shared_files"])}
+    from pipeline.runtime import v3_lock
+    owned = v3_lock.OWNED_SHARED if lock.get("schema") == v3_lock.SCHEMA else lock["shared_files"]
+    allowed = {"data/CURRENT", *(f"data/overlay-common/{name}" for name in owned)}
     forbidden = sorted(name for name in names if (name.startswith("data/") and name not in allowed)
                        or name == "web/src/lib/supportDescriptions.zh-CN.json"
                        or (name.startswith("web/src/fixtures/") and name.endswith(".json"))
