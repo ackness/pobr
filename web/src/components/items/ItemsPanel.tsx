@@ -25,10 +25,10 @@ import { bindT, slotLabel, type Lang } from '../../lib/i18n';
 import { shownLines } from '../../lib/continuedLines';
 import { upgradeT } from '../../lib/upgradeText';
 import { tradeAnalysisText } from '../../lib/tradeAnalysisText';
-import { useHeadlineDamage } from '../../hooks/useMainMinion';
 import { applyEquippedAugmentLimits, planReplacementAugments } from '../../lib/replacementAugments';
-import type { DisplayStatValue } from '../../api/types';
-import { SwapGainCard } from './SwapGainCard';
+import { ItemFit } from './ItemFit';
+import { fitEquipment, type EquipmentFit } from '../../lib/equipmentFitting';
+import { useCancellableJob } from '../../app/jobs/useCancellableJob';
 import { ItemContribution } from './ItemContribution';
 import { CopyButton } from '../shared/CopyButton';
 import { NoteEditor } from '../shared/NoteEditor';
@@ -86,8 +86,8 @@ function ItemRow({
       {source && <p className="library-source">{source}</p>}
       {open && (
         <div className="library-row-body">
-          <ItemDisplay text={text} lang={lang} />
           {children}
+          <ItemDisplay text={text} lang={lang} />
         </div>
       )}
     </article>
@@ -165,6 +165,7 @@ export function ItemsPanel({ session, lang, onUpgrade }: Props) {
   useEffect(() => { setEditingKey(null); }, [session.build, session.activeWeaponSet]);
 
   const select = (slot: string) => {
+    endFit();
     setSelected(slot);
     requestAnimationFrame(() => {
       const detail = detailRef.current;
@@ -334,6 +335,55 @@ export function ItemsPanel({ session, lang, onUpgrade }: Props) {
   const switcherValue =
     candidates.find((c) => c.text === selectedText)?.id ?? (selectedText ? '__current' : '');
 
+  const job = useCancellableJob<EquipmentFit>();
+  const preview = usePreview();
+  const [fitting, setFitting] = useState<{
+    anchor: string;
+    input: string | null;
+    targets: readonly string[];
+    source: BuildSession['currentRequest'];
+    version: number;
+    weapon: number;
+  } | null>(null);
+  const trigger = useRef<HTMLButtonElement | null>(null);
+  const liveFit = fitting && fitting.source === session.currentRequest && fitting.version === session.stateVersion && fitting.weapon === session.activeWeaponSet ? fitting : null;
+  const endFit = (returnFocus = false) => {
+    job.reset(); setFitting(null);
+    if (returnFocus && trigger.current?.isConnected) trigger.current.focus({ preventScroll: true });
+  };
+  useEffect(() => { if (fitting && !liveFit) endFit(); }, [fitting, liveFit]);
+  const runFit = (text: string, targets: readonly string[]) => {
+    const request = session.currentRequest();
+    if (!request || !session.calc || session.busy) return;
+    const before = session.calc.stats;
+    void job.start(({ signal }) => fitEquipment(request, before, text, targets, signal));
+  };
+  const openFit = (anchor: string, slot: string | null, opener: HTMLButtonElement, initial: string | null, libraryText?: string) => {
+    job.reset(); trigger.current = opener; preview?.clear();
+    if (anchor === 'slot') setCraftingItem(null);
+    const targets = !slot || !ALL_SLOTS.includes(slot) ? ALL_SLOTS
+      : ALL_SLOTS.filter(candidate => slot.startsWith('weapon') && anchor !== 'slot'
+        ? candidate.startsWith('weapon') : slotFamily(candidate) === slotFamily(slot));
+    setFitting({ anchor, input: initial, targets, source: session.currentRequest, version: session.stateVersion, weapon: session.activeWeaponSet });
+    if (libraryText) runFit(libraryText, targets);
+  };
+  const fitView = liveFit && <ItemFit key={liveFit.anchor} session={session} lang={lang} input={liveFit.input}
+    onCompare={text => runFit(text, liveFit.targets)} onReset={job.reset} report={job.result} pending={job.running} error={job.error}
+    preferred={selected} nameOf={slotName} onClose={() => endFit(true)} onApply={(slot, text) => {
+      if (!liveFit || session.busy || job.running || !job.result?.positions.some(row => row.slot === slot) || job.result.text !== text) return;
+      equip(slot, text);
+      const appliedDraftKey = itemDraftKey(slot, session.activeWeaponSet);
+      const appliedDraft = session.editorDrafts[appliedDraftKey];
+      // Trying on a library item must not discard an unrelated, unsaved draft in the destination slot.
+      if (liveFit.anchor === 'slot' && slot === selected && appliedDraft !== undefined && appliedDraft.trim() === text.trim()) {
+        session.setEditorDraft(appliedDraftKey, null);
+        setEditingKey(null);
+      } else if (appliedDraft === undefined && editingKey === appliedDraftKey) {
+        setEditingKey(null);
+      }
+      endFit(true);
+    }} />;
+
   const slotButton = (slot: string, label = slotLabel(lang, slot)) => {
     const text = textOf(slot);
     const name = text ? slotName(slot) : null;
@@ -415,9 +465,12 @@ export function ItemsPanel({ session, lang, onUpgrade }: Props) {
               />
             )}
             <span className="item-actions">
+              <AppButton aria-expanded={liveFit?.anchor === 'slot'} disabled={session.busy || !session.calc}
+                onClick={event => liveFit?.anchor === 'slot' ? endFit() : openFit('slot', selected, event.currentTarget, savedDraft ?? '')}>
+                {tt('items.tryOn')}</AppButton>
               {onUpgrade && !isLimbSlot(selected) && <AppButton className="item-find-upgrade" onClick={() => onUpgrade(selected)}>{tradeAnalysisText(lang, 'findBetter')}</AppButton>}
-              {!editing && (
-                <AppButton disabled={session.busy} onClick={() => setEditing(true)}>
+              {(!editing || liveFit?.anchor === 'slot') && (
+                <AppButton disabled={session.busy} onClick={() => { endFit(); setEditing(true); }}>
                   {selectedText ? tt('items.edit') : tt('items.add')}
                 </AppButton>
               )}
@@ -426,9 +479,12 @@ export function ItemsPanel({ session, lang, onUpgrade }: Props) {
                   {isEquipmentSlot(selected) && <AppButton disabled={session.busy || !craftingDraft?.base}
                     aria-label={tt('items.editInCrafter')}
                     title={!craftingDraft?.base ? craftT(lang, craftingError ? 'error' : craftingDraft ? 'editUnavailable' : 'loading') : undefined}
-                    aria-expanded={craftingItem?.slot === selected && craftingItem.text === selectedText}
-                    onClick={() => setCraftingItem(current => current?.slot === selected && current.text === selectedText
-                      ? null : { slot: selected, text: selectedText })}>
+                    aria-expanded={liveFit?.anchor !== 'slot' && craftingItem?.slot === selected && craftingItem.text === selectedText}
+                    onClick={() => {
+                      const opening = liveFit?.anchor === 'slot' || !(craftingItem?.slot === selected && craftingItem.text === selectedText);
+                      endFit();
+                      setCraftingItem(opening ? { slot: selected, text: selectedText } : null);
+                    }}>
                     {tt('items.editInCrafter')}
                   </AppButton>}
                   <CopyButton text={selectedText} lang={lang} />
@@ -445,6 +501,7 @@ export function ItemsPanel({ session, lang, onUpgrade }: Props) {
               )}
             </span>
           </header>
+          {liveFit?.anchor === 'slot' ? fitView : <>
           {craftingItem?.slot === selected && craftingItem.text === selectedText && craftingDraft?.base && (
             <EquippedItemCrafter key={`${selected}:${selectedText}`} draft={craftingDraft} session={session} lang={lang} />
           )}
@@ -544,13 +601,16 @@ export function ItemsPanel({ session, lang, onUpgrade }: Props) {
               onApply={(text) => (text === null ? removeItem() : switchTo(text))}
             />
           )}
+          </>}
         </div>
       )}
 
       <article className="ui-card items-library">
         <h3 className="section-heading">{tt('lib.title')} <span className="ui-badge">{session.library.items.filter(item => item.kind === 'item').length}</span></h3>
         {!selected && <p id="library-slot-hint" className="items-hint">{tt('lib.selectSlotFirst')}</p>}
-        <LibrarySection session={session} lang={lang} selectedSlot={selected} onEquip={switchTo} />
+        <LibrarySection session={session} lang={lang} selectedSlot={selected} onEquip={switchTo}
+          fitId={liveFit?.anchor} fitView={fitView} onCloseFit={() => endFit()}
+          onTry={(entry, opener) => openFit(entry.id, entry.slot ?? null, opener, null, entry.text)} />
       </article>
       </div>
       </div>
@@ -589,7 +649,7 @@ function JewelList({ texts, lang }: { texts: string[]; lang: Lang }) {
 /** Numbered rings share candidates; main hand and offhand remain distinct. */
 function slotFamily(slot: string): string {
   const normalized = slot.toLowerCase();
-  return /^weapon[12]$/.test(normalized) ? normalized : normalized.replace(/\s*\d+$/, '');
+  return /^(weapon|flask\s?)[12]$/.test(normalized) ? normalized : normalized.replace(/\s*\d+$/, '');
 }
 
 /** Item library: saved gear and jewels; search/filter by selected slot, compare diffs, and equip in one click. */
@@ -597,18 +657,16 @@ function LibrarySection({
   session,
   lang,
   selectedSlot,
-  onEquip,
+  onEquip, fitId, fitView, onTry, onCloseFit,
 }: {
   session: BuildSession;
   lang: Lang;
   selectedSlot: string | null;
   onEquip: (text: string) => void;
+  fitId?: string; fitView: ReactNode;
+  onTry: (entry: LibraryItem, opener: HTMLButtonElement) => void; onCloseFit: () => void;
 }) {
-  const damage = useHeadlineDamage(session.calc, lang);
   const tt = bindT(lang);
-  const [comparison, setComparison] = useState<{ id: string; slot: string;
-    source: BuildSession['currentRequest']; before: DisplayStatValue[]; after: DisplayStatValue[]; error?: string } | null>(null);
-  const diffFor = comparison?.slot === selectedSlot && comparison.source === session.currentRequest ? comparison : null;
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [slotOnly, setSlotOnly] = useState(true);
@@ -647,23 +705,17 @@ function LibrarySection({
     return { ...request, [field]: [...rest, { slot: selectedSlot, text: entry.text }] };
   };
   const preview = usePreview();
-  const compare = async (entry: LibraryItem) => {
-    const candidate = withEntry(entry);
-    if (!candidate || !selectedSlot || !session.calc || !canUse(entry)) return;
-    const origin = { id: entry.id, slot: selectedSlot, source: session.currentRequest };
-    try {
-      const before = session.calc.stats;
-      const next = await (await getBackend()).calculateBuild({ ...candidate, breakdowns: [] });
-      setComparison({ ...origin, before, after: next.stats });
-    } catch (error) {
-      setComparison({ ...origin, before: [], after: [], error: formatApiError(error) });
-    }
-  };
+  const closeFitRef = useRef(onCloseFit);
+  closeFitRef.current = onCloseFit;
+  const fitVisible = Boolean(fitId && fitId !== 'slot' && items.some(entry => entry.id === fitId));
+  useEffect(() => {
+    if (fitId && fitId !== 'slot' && !fitVisible) closeFitRef.current();
+  }, [fitId, fitVisible]);
 
   const equip = (entry: LibraryItem) => {
     if (!canUse(entry)) return;
     onEquip(entry.text);
-    setComparison(null);
+    onCloseFit();
   };
 
   if (all.length === 0) return <p className="items-hint">{tt('lib.empty')}</p>;
@@ -701,43 +753,40 @@ function LibrarySection({
           lang={lang}
           source={entry.sourceBuild ? tt('lib.sourceBuild').replace('{name}', session.workspace?.builds.find(build => build.id === entry.sourceBuild?.id)?.name || entry.sourceBuild.name || tt('lib.unnamedBuild')) : tt('lib.sourceUnknown')}
           slotTag={entry.slot ? slotLabel(lang, entry.slot) : undefined}
-          hover={preview && selectedSlot && canUse(entry) ? {
+          hover={!fitId && preview && selectedSlot && canUse(entry) ? {
             onEnter: event => preview.show({ key: `${selectedSlot}:${entry.id}`, label: `${slotLabel(lang, selectedSlot)} ← ${names[all.indexOf(entry)] ?? entry.name}`, request: () => withEntry(entry) }, event.currentTarget),
             onLeave: preview.clear,
           } : undefined}
           open={expandedId === entry.id}
-          onToggle={() => setExpandedId(expandedId === entry.id ? null : entry.id)}
+          onToggle={() => {
+            if (fitId && fitId !== 'slot') onCloseFit();
+            setExpandedId(expandedId === entry.id ? null : entry.id);
+          }}
           actions={
             <>
               <CopyButton text={entry.text} lang={lang} />
-              {canUse(entry) && <>
-                <AppButton
-                  disabled={session.busy}
-                  onClick={() => {
-                    setExpandedId(entry.id);
-                    void compare(entry);
-                  }}
-                >
-                  {tt('lib.compare')}
-                </AppButton>
-                <AppButton disabled={session.busy} onClick={() => equip(entry)}>
-                  {tt('lib.equip')}
-                </AppButton>
-              </>}
+              <AppButton disabled={session.busy || !session.calc}
+                aria-expanded={fitId === entry.id} onClick={event => {
+                  if (fitId === entry.id) { onCloseFit(); return; }
+                  setExpandedId(entry.id);
+                  onTry(entry, event.currentTarget);
+                }}>{tt('items.tryOn')}</AppButton>
+              {canUse(entry) && fitId !== entry.id && <AppButton disabled={session.busy} onClick={() => equip(entry)}>
+                {tt('lib.equip')}
+              </AppButton>}
               <AppButton
                 title={tt('lib.delete')}
-                onClick={() => session.removeLibraryItem(entry.id)}
+                onClick={() => {
+                  if (fitId === entry.id) onCloseFit();
+                  session.removeLibraryItem(entry.id);
+                }}
               >
                 {tt('lib.delete')}
               </AppButton>
             </>
           }
         >
-          {diffFor?.id === entry.id && (
-            <div className="library-diff">
-              {diffFor.error ? <p className="calc-error" role="alert">{diffFor.error}</p> : <SwapGainCard before={diffFor.before} after={diffFor.after} lang={lang} damage={damage} />}
-            </div>
-          )}
+          {fitId === entry.id && fitView}
         </ItemRow>
       ))}
     </div>

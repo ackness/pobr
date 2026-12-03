@@ -223,7 +223,7 @@ test('jewels enforce two affixes of each kind and preserve other sockets', async
 test('editor and trade utility replacements retain selection while new utilities default selected', () => {
   const flasks = [{ slot: 'Flask 1', text: 'original', active: false }, { slot: 'Charm 1', text: 'charm', active: false }];
   const edited = replaceUtility(flasks, 'Flask 1', 'edited');
-  expect(edited).toEqual([flasks[1], { slot: 'Flask 1', text: 'edited', active: false }]);
+  expect(edited).toEqual([{ slot: 'Flask 1', text: 'edited', active: false }, flasks[1]]);
   expect(tradeItemVariant({ flasks }, 'Flask 1', 'edited').flasks).toEqual(edited);
   expect(tradeItemVariant({ flasks }, 'Charm 1', 'replacement').flasks)
     .toContainEqual({ slot: 'Charm 1', text: 'replacement', active: false });
