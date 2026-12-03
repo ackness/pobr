@@ -1,6 +1,8 @@
 import { expect, test } from '@playwright/test';
 import { deflateSync } from 'node:zlib';
 import { importBuild } from './skillsAndCalcs';
+import { copyCurrentStage, go, idle, openStage } from './configPage';
+import { STORAGE } from '../src/lib/sessionStorage';
 import { SMOKE } from './tags';
 
 const code = deflateSync(`<PathOfBuilding2><Build level="80" className="Witch" mainSocketGroup="1"/>
@@ -39,6 +41,95 @@ for (const width of [390, 1440, 2560]) {
     if (width === 2560) expect(await page.locator('.ov').evaluate(element => element.getBoundingClientRect().width)).toBeGreaterThan(1600);
   });
 }
+
+const ring = (life: number) => `Rarity: RARE\nTwin Band\nSapphire Ring\nImplicits: 0\n+${life} to maximum Life`;
+const ringBuild = deflateSync(`<PathOfBuilding2><Build level="70" className="Witch" mainSocketGroup="1"/>
+<Skills><Skill enabled="true"><Gem skillId="FireballPlayer" level="16" enabled="true"/></Skill></Skills>
+<Items activeItemSet="1"><Item id="1">${ring(31)}</Item><Item id="2">${ring(73)}</Item>
+<ItemSet id="1"><Slot name="Ring 1" itemId="1"/><Slot name="Ring 2" itemId="2"/></ItemSet></Items></PathOfBuilding2>`).toString('base64url');
+
+for (const width of [390, 1440]) {
+  test(`open the exact equipped ring from Overview and return to its contribution at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 650 });
+    await importBuild(page, ringBuild);
+    await go(page, 'Items');
+    const detail = page.locator('.item-detail');
+    const doll = page.locator('.paper-doll');
+    await doll.getByRole('button', { name: 'Ring 1', exact: true }).click();
+    await detail.getByRole('button', { name: 'Edit text (advanced)' }).click();
+    const draft = ring(105);
+    await detail.getByRole('textbox', { name: 'ring1 item text' }).fill(draft);
+    const saved = () => page.evaluate(key => localStorage.getItem(key), STORAGE.workspace);
+    await expect.poll(saved).toContain('+105 to maximum Life');
+    await go(page, 'Overview');
+    const before = await saved();
+    const impact = page.locator('[aria-labelledby="ov-contribution"]');
+    const life = impact.getByRole('button', { name: 'Life', exact: true });
+    await life.click();
+    await impact.getByRole('button', { name: 'Calculate removal impact' }).click();
+    const source = impact.getByRole('button', { name: /Equipment · Ring 2/ });
+    const firstSource = impact.getByRole('button', { name: /Equipment · Ring 1/ });
+    await expect(source).toContainText('Removing this loses');
+    const firstLoss = await firstSource.locator('.ov-rank-value').innerText();
+    const secondLoss = await source.locator('.ov-rank-value').innerText();
+    expect(firstLoss).not.toBe(secondLoss);
+    await source.evaluate(el => el.scrollIntoView({ block: 'center' }));
+    await source.focus();
+    const main = page.locator('#shell-main');
+    const scrollTop = await main.evaluate(el => el.scrollTop);
+    await source.press('Enter');
+    await expect(page.getByRole('region', { name: 'Ring 2', exact: true })).toBeFocused();
+    await expect(doll.getByRole('button', { name: 'Ring 2', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(detail).toContainText('+73 to maximum Life');
+    await expect(detail.locator('.item-detail-header')).toBeInViewport();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    expect(await saved()).toBe(before);
+
+    await page.goBack();
+    await expect(source).toBeFocused();
+    await expect(source).toBeInViewport();
+    await expect(source.locator('.ov-rank-value')).toHaveText(secondLoss);
+    await expect(life).toHaveAttribute('aria-pressed', 'true');
+    await expect.poll(() => main.evaluate(el => el.scrollTop)).toBeCloseTo(scrollTop, 0);
+    expect(await saved()).toBe(before);
+    await source.click();
+    await detail.getByRole('button', { name: 'Remove', exact: true }).click();
+    await idle(page);
+    await go(page, 'Overview');
+    await expect(source).toHaveCount(0);
+    await expect(impact).toContainText('The build changed since this was measured.');
+    await impact.getByRole('button', { name: 'Measure again' }).click();
+    await expect(firstSource).toContainText('Removing this loses');
+    await expect(source).toHaveCount(0);
+    await go(page, 'Items');
+    await expect(detail.getByRole('textbox', { name: 'ring1 item text' })).toHaveValue(draft);
+  });
+}
+
+test('weapon changes invalidate removal results and another stage starts without the source selection', async ({ page }) => {
+  await importBuild(page, ringBuild);
+  const stage = page.getByRole('combobox', { name: 'Current stage', exact: true });
+  const original = (await stage.innerText()).trim();
+  await copyCurrentStage(page, 'Second loadout');
+  await go(page, 'Overview');
+  const impact = page.locator('[aria-labelledby="ov-contribution"]');
+  await impact.getByRole('button', { name: 'Life', exact: true }).click();
+  await impact.getByRole('button', { name: 'Calculate removal impact' }).click();
+  const source = impact.getByRole('button', { name: /Equipment · Ring 2/ });
+  await source.click();
+  await page.getByRole('button', { name: 'Set 2', exact: true }).click();
+  await idle(page);
+  await page.goBack();
+  await expect(source).toHaveCount(0);
+  await impact.getByRole('button', { name: 'Measure again' }).click();
+  await source.click();
+  await openStage(page, original);
+  await expect(page.locator('.item-detail')).toHaveCount(0);
+  await expect(page.locator('.doll-slot[aria-pressed="true"]')).toHaveCount(0);
+  await page.goBack();
+  await expect(impact.getByRole('button', { name: 'Calculate removal impact' })).toBeVisible();
+  await expect(source).toHaveCount(0);
+});
 
 test('a first visit focuses import/create and keeps blank character stats out of the rail', SMOKE, async ({ page }) => {
   await page.goto('/');

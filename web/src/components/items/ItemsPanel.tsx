@@ -26,6 +26,7 @@ import { shownLines } from '../../lib/continuedLines';
 import { upgradeT } from '../../lib/upgradeText';
 import { tradeAnalysisText } from '../../lib/tradeAnalysisText';
 import { applyEquippedAugmentLimits, planReplacementAugments } from '../../lib/replacementAugments';
+import { ALL_SLOTS, LIMB_SLOTS, UTILITY_SLOTS } from '../../lib/equipmentSlots';
 import { ItemFit } from './ItemFit';
 import { fitEquipment, type EquipmentFit } from '../../lib/equipmentFitting';
 import { useCancellableJob } from '../../app/jobs/useCancellableJob';
@@ -42,6 +43,7 @@ import './items.css';
 
 interface Props {
   onUpgrade?: (slot:string) => void;
+  initialSlot?: string | null;
   session: BuildSession;
   lang: Lang;
 }
@@ -94,29 +96,29 @@ function ItemRow({
   );
 }
 
-/** Display order matches the equipment and accessory groups. */
-const DOLL_SLOTS = ['weapon1', 'weapon2', 'helmet', 'bodyarmour', 'gloves', 'boots', 'amulet', 'ring1', 'ring2', 'belt'];
-
 const ITEM_TEMPLATE = 'Rarity: RARE\nNew Item\nSapphire Ring\n+50 to maximum Life';
 const FLASK_TEMPLATE = 'Rarity: MAGIC\nUltimate Life Flask';
 const CHARM_TEMPLATE = 'Rarity: MAGIC\nRuby Charm';
 
-/** Equipped PoB utility slots, including unselected items. */
-const UTILITY_SLOTS = ['Flask 1', 'Flask 2', 'Charm 1', 'Charm 2', 'Charm 3'];
 const isUtilitySlot = (slot: string) => slot.startsWith('Flask') || slot.startsWith('Charm');
-/** Graft/limb slots (matches wasm contract limb slot IDs): sibling row alongside gear, no rune sockets, excluded from trade. */
-const LIMB_SLOTS = ['arm1', 'arm2', 'leg1', 'leg2'];
 const isLimbSlot = (slot: string) => LIMB_SLOTS.includes(slot);
 /** Equipment proper: the slots with rune sockets and market searches. */
 const isEquipmentSlot = (slot: string) => !isUtilitySlot(slot) && !isLimbSlot(slot);
 const ARM_TEMPLATE = 'Rarity: NORMAL\nCombat Arm\nImplicits: 1\n6% increased Attack Speed';
 const LEG_TEMPLATE = 'Rarity: NORMAL\nEvasive Leg\nImplicits: 1\n20% increased Evasion Rating';
-const ALL_SLOTS = [...DOLL_SLOTS, ...UTILITY_SLOTS, ...LIMB_SLOTS];
 const itemDraftKey = (slot: string, weaponSet: number) =>
   `item:${slot.startsWith('weapon') ? weaponSet : 0}:${slot}`;
 
+function focusDetail(detail: HTMLDivElement | null) {
+  if (!detail) return;
+  detail.focus({ preventScroll: true });
+  const header = detail.querySelector('header')!.getBoundingClientRect();
+  const bounds = detail.closest('main')!.getBoundingClientRect();
+  if (header.top < bounds.top || header.bottom > bounds.bottom) detail.scrollIntoView({ block: 'start' });
+}
+
 /** Items page: PoB2-style paper-doll layout; clicking a slot edits PoB text below and saving recalculates. */
-export function ItemsPanel({ session, lang, onUpgrade }: Props) {
+export function ItemsPanel({ session, lang, onUpgrade, initialSlot }: Props) {
   // Slots pulse when their item changes after the page is up, never on the first render.
   const shown = useRef(false);
   useEffect(() => { shown.current = true; }, []);
@@ -124,9 +126,15 @@ export function ItemsPanel({ session, lang, onUpgrade }: Props) {
   const [uniques, setUniques] = useState(false);
   const [craftingItem, setCraftingItem] = useState<{ slot: string; text: string } | null>(null);
   const tt = bindT(lang);
-  const [selected, setSelected] = useState<string | null>(() => ALL_SLOTS
+  const [selected, setSelected] = useState<string | null>(() => initialSlot !== undefined ? initialSlot : ALL_SLOTS
     .find(slot => session.editorDrafts[itemDraftKey(slot, session.activeWeaponSet)] !== undefined) ?? null);
   const detailRef = useRef<HTMLDivElement>(null);
+  const focusOnArrival = useRef(Boolean(initialSlot));
+  useEffect(() => {
+    if (!focusOnArrival.current) return;
+    const frame = requestAnimationFrame(() => focusDetail(detailRef.current));
+    return () => cancelAnimationFrame(frame);
+  }, []);
   const [editingKey, setEditingKey] = useState<string | null>(null);
   const build = session.build;
   const items = session.items;
@@ -167,17 +175,7 @@ export function ItemsPanel({ session, lang, onUpgrade }: Props) {
   const select = (slot: string) => {
     endFit();
     setSelected(slot);
-    requestAnimationFrame(() => {
-      const detail = detailRef.current;
-      if (!detail) return;
-      detail.focus({ preventScroll: true });
-      const header = detail.querySelector('header')!.getBoundingClientRect();
-      const bounds = detail.closest('main')!.getBoundingClientRect();
-      // Inserting details above the library can move the browser's scroll anchor.
-      if (header.top < bounds.top || header.bottom > bounds.bottom) {
-        detail.scrollIntoView({ block: 'start' });
-      }
-    });
+    requestAnimationFrame(() => focusDetail(detailRef.current));
     setEditingKey(textOf(slot) === undefined ? itemDraftKey(slot, session.activeWeaponSet) : null);
   };
   const applyEdit = () => {
@@ -434,7 +432,7 @@ export function ItemsPanel({ session, lang, onUpgrade }: Props) {
       </article>
       <div className="items-collection">
       {selected && (
-        <div ref={detailRef} tabIndex={-1} className={`item-detail${selectedText ? ` rarity-${rarityOf(selectedText)}` : ''}`}>
+        <div ref={detailRef} tabIndex={-1} role="region" aria-label={slotLabel(lang, selected)} className={`item-detail${selectedText ? ` rarity-${rarityOf(selectedText)}` : ''}`}>
           <header className="item-detail-header">
             <label className="item-position"><span className="item-slot">{tt('items.position')}</span>
               <AppSelect ariaLabel={tt('items.position')} value={selected}

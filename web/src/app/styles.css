@@ -356,6 +356,7 @@
   .ov-rank li > button[aria-pressed='true'] .ov-rank-name { color: var(--primary); font-weight: 600; }
   .ov-rank-name { min-width: 0; font-size: var(--text-sm); overflow-wrap: anywhere; }
   .ov-rank-value { font-size: var(--text-sm); font-weight: 600; text-align: right; white-space: nowrap; }
+  .ov-contrib button .ov-rank-name { color: var(--primary); text-decoration: underline; text-underline-offset: .18em; }
   .ov-contrib .ov-rank-value { white-space: normal; overflow-wrap: anywhere; }
   .ov-rank-value em { font-style: normal; font-weight: 400; font-size: var(--text-xs); color: var(--muted-foreground); }
   .ov-bar { height: .4rem; border-radius: 999px; background: var(--muted); overflow: hidden; }
