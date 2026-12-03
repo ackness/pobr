@@ -1,14 +1,22 @@
 import { gemDescription } from '../../lib/gemDescriptions';
 import { useGemDescriptions } from '../../hooks/useGemDescriptions';
-import { GemDescriptionPanel } from './GemDescriptionPanel';
+import { GemDescriptionPanel, type MinionComparisonInfo } from './GemDescriptionPanel';
 import { Popover, PopoverAnchor, PopoverContent } from '../ui/popover';
 import { usePanelActive } from '../shared/UiContext';
 import { AppButton, AppInput } from '../shared/controls';
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { GemCatalogEntry } from '../../api/types';
 import { bindT, type Lang } from '../../lib/i18n';
 import { gemTagLabels, gemTagMatches } from '../../lib/gemTags';
 import { normalizeGemName, gemDisplayName } from '../../lib/skillNames';
+import {
+  DEFAULT_VISIBLE_COMPARE_COUNT,
+  VISIBLE_COMPARE_CAP,
+  formatSupportDelta,
+  type CompareSupportsResult,
+  type SupportCandidateComparison,
+  type SupportComparisonBaseline,
+} from '../../lib/supportComparison';
 export { gemDisplayName } from '../../lib/skillNames';
 
 /** Gem color -> semantic CSS variable (`tokens.css`). */
@@ -23,12 +31,64 @@ export type ColourFilter = 'all' | 'str' | 'dex' | 'int';
 const collators = new Map<Lang, Intl.Collator>();
 const skillIdCollator = new Intl.Collator();
 
+export interface SupportCompareConfig {
+  /** Stable key for build state, active weapon set, target group, and metric. */
+  contextKey: string;
+  canCompare: boolean;
+  unavailableReason?: string;
+  skillName: string;
+  metricLabel: string;
+  metricNote?: string;
+  minion?: MinionComparisonInfo;
+  weaponSetLabel: string;
+  damageStat: string;
+  evaluateSlice: (
+    skillIds: readonly string[],
+    baseline: SupportComparisonBaseline | undefined,
+    signal: AbortSignal,
+  ) => Promise<CompareSupportsResult>;
+}
+
 interface Props {
   entries: GemCatalogEntry[];
   placeholder: string;
   disabled: boolean;
   lang: Lang;
   onPick: (skillId: string) => void;
+  supportCompare?: SupportCompareConfig;
+}
+
+function visibleCompareSlice(
+  filtered: readonly GemCatalogEntry[],
+  highlight: number,
+  list: HTMLUListElement | null,
+): string[] {
+  if (!filtered.length) return [];
+  const ids: string[] = [];
+  const add = (index: number) => {
+    const id = filtered[index]?.skill_id;
+    if (id && !ids.includes(id) && ids.length < VISIBLE_COMPARE_CAP) ids.push(id);
+  };
+  add(highlight);
+
+  const rect = list?.getBoundingClientRect?.();
+  if (list && rect && rect.height > 0 && list.children.length === filtered.length) {
+    const buffer = 120;
+    const top = rect.top - buffer;
+    const bottom = rect.bottom + buffer;
+    for (let i = 0; i < filtered.length && ids.length < VISIBLE_COMPARE_CAP; i++) {
+      const childRect = list.children[i]?.getBoundingClientRect?.();
+      if (!childRect || childRect.height === 0) continue;
+      if (childRect.top > bottom) break;
+      if (childRect.bottom >= top) add(i);
+    }
+  }
+  if (ids.length <= 1 && filtered.length > 1) {
+    const start = Math.max(0, Math.min(highlight - 2, filtered.length - DEFAULT_VISIBLE_COMPARE_COUNT));
+    const end = Math.min(filtered.length, start + DEFAULT_VISIBLE_COMPARE_COUNT);
+    for (let i = start; i < end && ids.length < VISIBLE_COMPARE_CAP; i++) add(i);
+  }
+  return ids;
 }
 
 /**
@@ -57,19 +117,54 @@ export function rankGemResults(entries: GemCatalogEntry[], query: string, colour
     .map(entry => entry.gem);
 }
 
-export function GemPicker({ entries, placeholder, disabled, lang, onPick }: Props) {
-  const tt = bindT(lang);
+export function GemPicker({ entries, placeholder, disabled, lang, onPick, supportCompare }: Props) {
+  const tt = useMemo(() => bindT(lang), [lang]);
   const active = usePanelActive();
   const [open, setOpen] = useState(false);
   const descriptions = useGemDescriptions(open && !disabled && active);
   const [query, setQuery] = useState('');
   const [colour, setColour] = useState<ColourFilter>('all');
-  const [highlight, setHighlight] = useState(0);
+  const [highlightId, setHighlightId] = useState<string | null>(null);
+  const compareContextKey = supportCompare?.contextKey;
+  const [trackedContextKey, setTrackedContextKey] = useState(compareContextKey);
+  const [compareOn, setCompareOn] = useState(false);
+  const [compareCache, setCompareCache] = useState<{
+    contextKey: string;
+    baseline?: SupportComparisonBaseline;
+    results: Map<string, SupportCandidateComparison>;
+    error: string | null;
+  } | null>(null);
+  const [pendingCompare, setPendingCompare] = useState<{ contextKey: string; ids: Set<string> } | null>(null);
+  const [scrollNonce, setScrollNonce] = useState(0);
+  if (trackedContextKey !== compareContextKey) {
+    setTrackedContextKey(compareContextKey);
+    setCompareOn(false);
+    setCompareCache(null);
+    setPendingCompare(null);
+  }
   const rootRef = useRef<HTMLDivElement | null>(null);
   const listRef = useRef<HTMLUListElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const compareAbortRef = useRef<AbortController | null>(null);
+  const compareTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingRunRef = useRef<{ contextKey: string; ids: Set<string> } | null>(null);
+  const latestContextKeyRef = useRef(compareContextKey);
+  latestContextKeyRef.current = compareContextKey;
+  const previousQueryRef = useRef(query);
+  const compareCacheRef = useRef(compareCache);
+  compareCacheRef.current = compareCache;
   const listId = useId();
+
+  const cancelCompare = useCallback(() => {
+    if (compareTimerRef.current) { clearTimeout(compareTimerRef.current); compareTimerRef.current = null; }
+    if (scrollTimerRef.current) { clearTimeout(scrollTimerRef.current); scrollTimerRef.current = null; }
+    compareAbortRef.current?.abort();
+    compareAbortRef.current = null;
+    pendingRunRef.current = null;
+    setPendingCompare(null);
+  }, []);
 
   // Close on outside pointer down.
   useEffect(() => {
@@ -82,14 +177,115 @@ export function GemPicker({ entries, placeholder, disabled, lang, onPick }: Prop
   }, [open]);
 
   const filtered = useMemo(() => rankGemResults(entries, query, colour, lang), [entries, query, colour, lang]);
+  const highlight = useMemo(() => {
+    if (!filtered.length) return 0;
+    if (highlightId) {
+      const index = filtered.findIndex(entry => entry.skill_id === highlightId);
+      if (index >= 0) return index;
+    }
+    return 0;
+  }, [filtered, highlightId]);
 
   const descriptionId = open && !disabled && active && descriptions && filtered[highlight]
     && gemDescription(descriptions, filtered[highlight], lang) ? `${listId}-description` : undefined;
 
-  useEffect(() => setHighlight(0), [query, colour, open, entries]);
+  // Render-time gate prevents any stale comparison result from appearing across weapon-set or build changes.
+  const liveCache = compareContextKey && compareCache?.contextKey === compareContextKey ? compareCache : null;
+  const livePending = compareContextKey && pendingCompare?.contextKey === compareContextKey ? pendingCompare.ids : null;
+  const compareActive = Boolean(supportCompare && supportCompare.canCompare && compareOn && open && !disabled && active);
+
+  useEffect(() => setHighlightId(null), [query, colour, open]);
   useEffect(() => { if (disabled || !active) setOpen(false); }, [disabled, active]);
+  useEffect(() => {
+    cancelCompare();
+  }, [compareContextKey, cancelCompare]);
+  useEffect(() => {
+    if (!open || disabled || !active || !supportCompare?.canCompare || !compareOn) {
+      cancelCompare();
+      if (!open || !active || !supportCompare?.canCompare) setCompareOn(false);
+    }
+  }, [open, disabled, active, supportCompare?.canCompare, compareOn, cancelCompare]);
+  useEffect(() => () => cancelCompare(), [cancelCompare]);
+
+  useEffect(() => {
+    const queryChanged = previousQueryRef.current !== query;
+    previousQueryRef.current = query;
+    if (!compareActive || !supportCompare || !compareContextKey) return;
+    if (compareTimerRef.current) clearTimeout(compareTimerRef.current);
+    const cacheForContext = compareCacheRef.current?.contextKey === compareContextKey ? compareCacheRef.current : null;
+    if (cacheForContext?.error) return;
+    const slice = visibleCompareSlice(filtered, highlight, listRef.current);
+    const missing = slice.filter(id => !cacheForContext?.results.has(id));
+    if (!missing.length) return;
+    // Keep an already-running batch alive while keyboard navigation moves within the same visible window.
+    if (
+      compareAbortRef.current && !compareAbortRef.current.signal.aborted
+      && pendingRunRef.current?.contextKey === compareContextKey
+      && missing.every(id => pendingRunRef.current!.ids.has(id))
+    ) return;
+
+    const startBatch = () => {
+      compareTimerRef.current = null;
+      if (latestContextKeyRef.current !== compareContextKey) return;
+      const latestCache = compareCacheRef.current?.contextKey === compareContextKey ? compareCacheRef.current : null;
+      const needed = missing.filter(id => !latestCache?.results.has(id));
+      if (!needed.length) return;
+      compareAbortRef.current?.abort();
+      const controller = new AbortController();
+      const runKey = compareContextKey;
+      const runIds = new Set(needed);
+      compareAbortRef.current = controller;
+      pendingRunRef.current = { contextKey: runKey, ids: runIds };
+      setPendingCompare({ contextKey: runKey, ids: runIds });
+      supportCompare.evaluateSlice(needed, latestCache?.baseline, controller.signal).then(res => {
+        if (controller.signal.aborted || compareAbortRef.current !== controller || latestContextKeyRef.current !== runKey || res.aborted) {
+          return;
+        }
+        compareAbortRef.current = null;
+        pendingRunRef.current = null;
+        setPendingCompare(null);
+        setCompareCache(prev => {
+          const merged = new Map(prev?.contextKey === runKey ? prev.results : []);
+          for (const [id, entry] of res.results) merged.set(id, entry);
+          return { contextKey: runKey, baseline: res.baseline, results: merged, error: null };
+        });
+      }).catch(err => {
+        if (controller.signal.aborted || compareAbortRef.current !== controller || latestContextKeyRef.current !== runKey) {
+          return;
+        }
+        compareAbortRef.current = null;
+        pendingRunRef.current = null;
+        setPendingCompare(null);
+        const message = err instanceof Error ? err.message : tt('picker.compareError');
+        setCompareCache(prev => ({
+          contextKey: runKey,
+          baseline: prev?.contextKey === runKey ? prev.baseline : undefined,
+          results: new Map(prev?.contextKey === runKey ? prev.results : []),
+          error: message,
+        }));
+      });
+    };
+
+    if (queryChanged) {
+      compareTimerRef.current = setTimeout(startBatch, 120);
+    } else {
+      startBatch();
+    }
+  }, [compareActive, compareContextKey, supportCompare, filtered, highlight, query, scrollNonce, tt]);
+
+  const onListScroll = () => {
+    if (!compareActive) return;
+    if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
+    scrollTimerRef.current = setTimeout(() => {
+      scrollTimerRef.current = null;
+      setScrollNonce(n => n + 1);
+    }, 80);
+  };
 
   const pick = (entry: GemCatalogEntry) => {
+    cancelCompare();
+    setCompareOn(false);
+    setHighlightId(null);
     inputRef.current?.focus({ preventScroll: true });
     onPick(entry.skill_id);
     setQuery('');
@@ -100,7 +296,7 @@ export function GemPicker({ entries, placeholder, disabled, lang, onPick }: Prop
     if (disabled || e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
     if (open && e.key === 'Tab' && !e.shiftKey) {
       // The filters are drawn in the popover, after everything else in the document: lead the focus there.
-      const first = panelRef.current?.querySelector<HTMLElement>('button');
+      const first = panelRef.current?.querySelector<HTMLElement>('button:not(:disabled)');
       if (first) { e.preventDefault(); first.focus(); }
       return;
     }
@@ -115,13 +311,15 @@ export function GemPicker({ entries, placeholder, disabled, lang, onPick }: Prop
       e.preventDefault();
       const next = e.key === 'Home' ? 0 : e.key === 'End' ? filtered.length - 1 : e.key === 'ArrowDown' ? highlight + 1 : highlight - 1;
       const clamped = Math.max(0, Math.min(filtered.length - 1, next));
-      setHighlight(clamped);
-      listRef.current?.children[clamped]?.scrollIntoView({ block: 'nearest' });
+      setHighlightId(filtered[clamped]?.skill_id ?? null);
+      listRef.current?.children?.[clamped]?.scrollIntoView?.({ block: 'nearest' });
     } else if (e.key === 'Enter') {
       e.preventDefault();
       if (filtered[highlight]) pick(filtered[highlight]);
     } else if (e.key === 'Escape') {
       e.preventDefault();
+      cancelCompare();
+      setCompareOn(false);
       setOpen(false);
     }
   };
@@ -129,7 +327,7 @@ export function GemPicker({ entries, placeholder, disabled, lang, onPick }: Prop
   /** Tab walks the filters and then continues from the field, as if they were drawn right after it. */
   const onPanelKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (e.key !== 'Tab') return;
-    const buttons = [...e.currentTarget.querySelectorAll<HTMLElement>('button')];
+    const buttons = [...e.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled)')];
     if (e.shiftKey && e.target === buttons[0]) { e.preventDefault(); inputRef.current?.focus(); }
     // Focus moved to the field here, so the browser's own Tab step carries on from the field to what follows it.
     else if (!e.shiftKey && e.target === buttons.at(-1)) inputRef.current?.focus();
@@ -142,6 +340,20 @@ export function GemPicker({ entries, placeholder, disabled, lang, onPick }: Prop
     { id: 'int', label: tt('tree.attr.int'), colorVar: COLOUR_VAR.int },
   ];
 
+  const highlightedEntry = filtered[highlight];
+  const highlightedComparison = compareActive && supportCompare && highlightedEntry ? {
+    item: liveCache?.results.get(highlightedEntry.skill_id),
+    pending: Boolean(livePending?.has(highlightedEntry.skill_id)),
+    skillName: supportCompare.skillName,
+    metricLabel: supportCompare.metricLabel,
+    metricNote: supportCompare.metricNote,
+    minion: supportCompare.minion,
+    weaponSetLabel: supportCompare.weaponSetLabel,
+    damageStat: supportCompare.damageStat,
+  } : undefined;
+  const hasUnevaluatedOverflow = compareActive && filtered.length > VISIBLE_COMPARE_CAP
+    && filtered.some(entry => !liveCache?.results.has(entry.skill_id));
+
   const panelContents = <>
           <div className="gem-picker-chips" role="group" aria-label={tt('picker.colour')}>
             <div className="segmented segmented--sm">{chips.map((chip) => (
@@ -152,35 +364,72 @@ export function GemPicker({ entries, placeholder, disabled, lang, onPick }: Prop
                 className={`gem-chip${colour === chip.id ? ' is-active' : ''}`}
                 style={chip.colorVar ? { color: `var(--${chip.colorVar})` } : undefined}
                 onMouseDown={event => event.preventDefault()}
-                onClick={() => setColour(chip.id)}
+                onClick={() => { setColour(chip.id); setHighlightId(null); }}
               >
                 {chip.label}
               </AppButton>
             ))}</div>
             <span className="gem-picker-count">{tt('picker.resultCount').replace('{count}', String(filtered.length))}</span>
           </div>
+          {supportCompare && (
+            <div className="gem-picker-compare-bar">
+              <AppButton
+                type="button"
+                className={`gem-compare-toggle${compareActive ? ' is-active' : ''}`}
+                aria-pressed={compareActive}
+                disabled={!supportCompare.canCompare}
+                onMouseDown={event => event.preventDefault()}
+                onClick={() => {
+                  if (compareOn) {
+                    cancelCompare();
+                    setCompareOn(false);
+                  } else {
+                    if (liveCache?.error) setCompareCache({ ...liveCache, error: null });
+                    setCompareOn(true);
+                  }
+                }}
+              >
+                {tt('picker.compareCandidates')}
+              </AppButton>
+              {compareActive ? (
+                <span className="gem-compare-meta">
+                  {tt('picker.compareContext')
+                    .replace('{skill}', supportCompare.skillName)
+                    .replace('{metric}', supportCompare.metricLabel)
+                    .replace('{weaponSet}', supportCompare.weaponSetLabel)}
+                  {livePending && livePending.size > 0 && ` · ${tt('picker.comparing')}`}
+                </span>
+              ) : !supportCompare.canCompare && supportCompare.unavailableReason ? (
+                <span className="gem-compare-meta">{supportCompare.unavailableReason}</span>
+              ) : null}
+              {compareActive && hasUnevaluatedOverflow && (
+                <span className="gem-compare-hint">{tt('picker.compareScrollHint')}</span>
+              )}
+              {compareActive && liveCache?.error && (
+                <span className="gem-compare-error" role="alert">{liveCache.error}</span>
+              )}
+            </div>
+          )}
           {filtered.length === 0 && <p className="gem-picker-empty" role="status">{tt('picker.noResults')}</p>}
-          <ul className="gem-picker-list" role="listbox" ref={listRef} id={listId} aria-label={placeholder}>
+          <ul
+            className="gem-picker-list"
+            role="listbox"
+            ref={listRef}
+            id={listId}
+            aria-label={placeholder}
+            onScroll={compareActive ? onListScroll : undefined}
+          >
             {filtered.map((entry, idx) => {
               const primary = gemDisplayName(entry, lang);
               const secondary = primary === entry.name
                 ? (lang === 'en-US' && entry.name_zh_tw !== entry.name ? entry.name_zh_tw : null) : entry.name;
               // Cap at 3: list items are single-row flex, so more tags crowd out the gem name.
               const tags = gemTagLabels(entry.tags, lang, 3);
-              return (
-                <li
-                  key={entry.skill_id}
-                  id={`${listId}-${idx}`}
-                  role="option"
-                  aria-selected={idx === highlight}
-                  className={`gem-picker-item${idx === highlight ? ' is-highlight' : ''}`}
-                  onPointerEnter={() => {
-                    // In the stacked layout, reaching Add crosses other rows. Preserve the chosen gem.
-                    if (!descriptions || !window.matchMedia('(max-width: 719px)').matches) setHighlight(idx);
-                  }}
-                  onMouseDown={event => event.preventDefault()}
-                  onClick={() => pick(entry)}
-                >
+              const comparison = compareActive ? liveCache?.results.get(entry.skill_id) : undefined;
+              const isPendingRow = compareActive && !comparison && Boolean(livePending?.has(entry.skill_id));
+              const formatted = comparison && supportCompare ? formatSupportDelta(comparison, supportCompare.damageStat, lang) : null;
+              const identity = (
+                <>
                   <span
                     role="img" aria-label={entry.colour && ['str', 'dex', 'int'].includes(entry.colour) ? tt(`tree.attr.${entry.colour}`) : tt('picker.colour')}
                     className="gem-dot"
@@ -202,6 +451,34 @@ export function GemPicker({ entries, placeholder, disabled, lang, onPick }: Prop
                       ))}
                     </span>
                   )}
+                </>
+              );
+              return (
+                <li
+                  key={entry.skill_id}
+                  id={`${listId}-${idx}`}
+                  role="option"
+                  aria-selected={idx === highlight}
+                  className={`gem-picker-item${idx === highlight ? ' is-highlight' : ''}${compareActive ? ' is-comparing' : ''}`}
+                  onPointerEnter={() => {
+                    // In the stacked layout, reaching Add crosses other rows. Preserve the chosen gem.
+                    if (!descriptions || !window.matchMedia('(max-width: 719px)').matches) setHighlightId(entry.skill_id);
+                  }}
+                  onMouseDown={event => event.preventDefault()}
+                  onClick={() => pick(entry)}
+                >
+                  {compareActive ? (
+                    <>
+                      <span className="gem-picker-identity">{identity}</span>
+                      <span
+                        className={`gem-compare-delta${formatted ? ` is-${formatted.tone}` : isPendingRow ? ' is-pending' : ''}`}
+                        data-status={comparison?.status ?? (isPendingRow ? 'pending' : 'unmeasured')}
+                        aria-label={isPendingRow ? tt('picker.comparePending') : undefined}
+                      >
+                        {formatted ? formatted.text : isPendingRow ? '…' : ''}
+                      </span>
+                    </>
+                  ) : identity}
                 </li>
               );
             })}
@@ -213,7 +490,13 @@ export function GemPicker({ entries, placeholder, disabled, lang, onPick }: Prop
       onBlur={event => {
         if (!event.currentTarget.contains(event.relatedTarget) && !panelRef.current?.contains(event.relatedTarget)) setOpen(false);
       }}
-      onKeyDown={event => { if (event.key === 'Escape' && !event.nativeEvent.isComposing) setOpen(false); }}>
+      onKeyDown={event => {
+        if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
+          cancelCompare();
+          setCompareOn(false);
+          setOpen(false);
+        }
+      }}>
       <AppInput
         ref={inputRef}
         value={query}
@@ -227,9 +510,11 @@ export function GemPicker({ entries, placeholder, disabled, lang, onPick }: Prop
         aria-autocomplete="list"
         role="combobox"
         onKeyDown={onKeyDown}
+        onClick={() => { if (!disabled) setOpen(true); }}
         onFocus={() => setOpen(true)}
         onChange={(e) => {
           setQuery(e.target.value);
+          setHighlightId(null);
           setOpen(true);
         }}
       />
@@ -242,8 +527,9 @@ export function GemPicker({ entries, placeholder, disabled, lang, onPick }: Prop
           onInteractOutside={event => { if (rootRef.current?.contains(event.target as Node)) event.preventDefault(); }}>
           {descriptions ? <div className="gem-picker-body">
             <div className="gem-picker-options">{panelContents}</div>
-            {filtered[highlight] && <GemDescriptionPanel gem={filtered[highlight]} index={descriptions} lang={lang} descriptionId={descriptionId}
-              onAdd={() => pick(filtered[highlight])} />}
+            {highlightedEntry && <GemDescriptionPanel gem={highlightedEntry} index={descriptions} lang={lang} descriptionId={descriptionId}
+              comparison={highlightedComparison}
+              onAdd={() => pick(highlightedEntry)} />}
           </div> : panelContents}
         </PopoverContent>
       </Popover>
