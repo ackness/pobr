@@ -4,6 +4,22 @@ Notable changes to PoBR, the browser build planner at [pobr.win](https://pobr.wi
 
 Versions follow [SemVer](https://semver.org/). While the version is 0.0.x, any release may change behaviour; changes that need action from WASM, CLI or data consumers are listed under **Breaking changes**. How a release section is written: [RELEASING.md](RELEASING.md#4-发版上线).
 
+## [0.0.60] - 2026-12-03
+
+You can now try on equipment and compare support gems before changing your build. The passive tree lists matching nodes, and the build library lets you inspect a saved stage without leaving the stage you are editing.
+
+### Breaking changes
+
+- None.
+
+### Added
+
+- Paste an item into a slot or try it on from the item library. Switch between compatible slots to compare the results; your gear and stats stay unchanged until you equip it. (#429)
+- Open an equipped slot directly from its removal-impact row in Overview. Returning to Overview restores your selected metric and place in the list. (#429)
+- In the main skill group's support picker, turn on candidate comparison to see how each visible gem would change damage. Highlight a gem to inspect its resource costs and any new modifiers the engine cannot model. (#429)
+- Search the passive tree by name, modifier or node ID. Select a result with the mouse or keyboard to locate it on the canvas without allocating it. (#429)
+- Preview a saved stage's character, skills and equipment in the build library before deciding which stage to open. (#429)
+
 ## [0.0.59] - 2026-12-02
 
 The planner now uses international PoE 2 data for 0.5.5.10. Equipment, passive tree and skill edits can update the current build without sending the entire build back to the engine.
@@ -527,6 +543,7 @@ pobr.win now calculates with game data 0.5.5.5 (was 0.5.5.4.2), imported from th
 
 Notes for 0.0.43 and earlier are on [GitHub Releases](https://github.com/ackness/pobr/releases).
 
+[0.0.60]: https://github.com/ackness/pobr/compare/v0.0.59...v0.0.60
 [0.0.59]: https://github.com/ackness/pobr/compare/v0.0.58...v0.0.59
 [0.0.58]: https://github.com/ackness/pobr/compare/v0.0.57...v0.0.58
 [0.0.57]: https://github.com/ackness/pobr/compare/v0.0.56...v0.0.57
