@@ -45,7 +45,7 @@ test('scratch build: class picker, level edit, tree allocation', SMOKE, async ({
   // Level 90 gives 89 level points plus the 24 quest points.
   await expect(page.locator('.tree-count')).toContainText('Used 0 / 113 points', { timeout: 30_000 });
   // Search and center a reachable notable so the click uses a visible target.
-  await page.getByRole('searchbox', { name: 'Search nodes…' }).fill('Practiced Signs');
+  await page.getByRole('combobox', { name: 'Search nodes…' }).fill('Practiced Signs');
   const target = page.locator('.node-search-hit');
   await expect(target).toHaveCount(1);
   await page.locator('.tree-search').getByRole('button', { name: 'Next', exact: true }).click();

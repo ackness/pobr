@@ -46,7 +46,7 @@ async function allocate(page: Page, node: PassiveNode) {
   await idle(page);
 }
 async function inspect(page: Page, node: PassiveNode) {
-  await page.getByRole('searchbox', { name: 'Search nodes…', exact: true }).fill(node.name!);
+  await page.getByRole('combobox', { name: 'Search nodes…', exact: true }).fill(node.name!);
   const details = page.getByRole('group', { name: 'Node details', exact: true });
   const hits = await page.locator('circle.node-search-hit').count();
   for (let i = 0; i < hits; i++) {

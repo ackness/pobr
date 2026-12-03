@@ -80,7 +80,7 @@ const language = (page: Page, lang: Lang) => setLanguage(page, lang);
 
 async function keyboardResult(page: Page, query: string, skill: number, lang: Lang = 'en-US') {
   const tt = bindT(lang);
-  const search = page.getByRole('searchbox', { name: tt('tree.search'), exact: true });
+  const search = page.getByRole('combobox', { name: tt('tree.search'), exact: true });
   // A changed query deliberately resets result cycling and dismisses stale details.
   await search.fill('');
   await search.fill(query);
@@ -160,7 +160,7 @@ async function imported(page: Page, code = fixture) {
 test('committed current-tree keyboard search opens actual node decisions without changing saved bytes', async ({ page }) => {
   await imported(page);
   const before = await savedBytes(page);
-  const search = page.getByRole('searchbox', { name: 'Search nodes…', exact: true });
+  const search = page.getByRole('combobox', { name: 'Search nodes…', exact: true });
   await search.fill('Spell Damage');
   await search.press('Tab');
   const next = page.getByRole('button', { name: 'Next', exact: true });
@@ -251,7 +251,7 @@ for (const lang of ['en-US', 'zh-TW', 'zh-CN'] as const) {
         await expect(details).toHaveCount(0);
         expect(await savedBytes(page)).toBe(beforeBytes);
         details = await keyboardResult(page, 'Spell Damage', target.skill, lang);
-        await page.getByRole('searchbox', { name: tt('tree.search'), exact: true }).fill('no-such-keyboard-passive');
+        await page.getByRole('combobox', { name: tt('tree.search'), exact: true }).fill('no-such-keyboard-passive');
         await expect(details).toHaveCount(0);
         await expect(page.getByRole('button', { name: tt('tree.nextHit'), exact: true })).toHaveCount(0);
         expect(await savedBytes(page)).toBe(beforeBytes);
