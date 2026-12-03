@@ -4,6 +4,35 @@ Notable changes to PoBR, the browser build planner at [pobr.win](https://pobr.wi
 
 Versions follow [SemVer](https://semver.org/). While the version is 0.0.x, any release may change behaviour; changes that need action from WASM, CLI or data consumers are listed under **Breaking changes**. How a release section is written: [RELEASING.md](RELEASING.md#4-发版上线).
 
+## [0.0.59] - 2026-12-02
+
+The planner now uses international PoE 2 data for 0.5.5.10. Equipment, passive tree and skill edits can update the current build without sending the entire build back to the engine.
+
+### Breaking changes
+
+- The standalone WASM JSON API handshake is now schema 23 (previously 22). Update the bindings and WASM binary together; clients that check the schema must expect 23. (#424)
+- `pobr calculate-build` no longer accepts `--reference-basis`. For comparisons against an exporter's reference values, use `pobr-parity calculate-build --reference-basis`; ordinary build calculations still use `pobr`. (#424)
+- Rust integrations that depended on `pobr-core` must move calculation imports to `pobr-calc`, parser and rule imports to `pobr-rules`, and display catalog imports to `pobr-build`. (#424)
+- Scripts that read the production data lock must handle `pobr-data-lock/v3`. To install the pinned snapshot without parsing the lock, continue to use `mise run data:prepare`. (#427)
+
+### Changed
+
+- Item crafting fields and comparison cards reflow as text size changes, and controls on the Config and Upgrades pages align consistently. (#420)
+- The Web planner applies edits to the current build session. Standalone WASM clients can use `start_build_session_json` and `apply_build_patch_json` for revision-checked edits, including changes to equipment, skills, passives and flasks. (#424)
+
+### Data
+
+- Update international game data from 0.5.5.8 to 0.5.5.10 using `facts/0.5.5.10-1` and `locale/0.5.5.10-1`. The Web and standalone WASM distributions retain Simplified and Traditional Chinese names. Available mainland-client text comes from the earlier 0.5.5.5 capture; it is not a new mainland-client snapshot. (#426, #427)
+
+### For developers
+
+- New facts and locale releases can open a review PR automatically. Adopting those inputs into the active data lock is a separate step that verifies the compiled snapshot, compact pack, translated display and build outputs. (#424, #426, #427)
+
+### Internal
+
+- Update Rust to 1.100.1 and refresh Cargo and Web dependencies. (#421, #423, #425)
+- Document the release checks and workspace setup, add an offline Markdown link checker, and shorten browser layout tests without removing viewport coverage. (#417, #418, #419, #420)
+
 ## [0.0.58] - 2026-11-26
 
 This release ships a ~24% smaller and faster-starting WASM engine, improves responsive layouts from phones to ultrawide monitors, and fixes a batch of damage, defence, minion, totem and skill calculation discrepancies across PoE2 builds. Game data remains at 0.5.5.8.
@@ -498,6 +527,7 @@ pobr.win now calculates with game data 0.5.5.5 (was 0.5.5.4.2), imported from th
 
 Notes for 0.0.43 and earlier are on [GitHub Releases](https://github.com/ackness/pobr/releases).
 
+[0.0.59]: https://github.com/ackness/pobr/compare/v0.0.58...v0.0.59
 [0.0.58]: https://github.com/ackness/pobr/compare/v0.0.57...v0.0.58
 [0.0.57]: https://github.com/ackness/pobr/compare/v0.0.56...v0.0.57
 [0.0.56]: https://github.com/ackness/pobr/compare/v0.0.55...v0.0.56
