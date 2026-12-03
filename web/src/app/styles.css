@@ -436,11 +436,20 @@
   .bd-import-error { overflow-wrap: anywhere; }
   .bd-export .import-code { margin-top: .6rem; }
   .bd-segment { margin-left: auto; }
-  .bd-segment button, .bd-list button, .bd-chips button { min-height: 0; border: 0; background: none; font: inherit; color: inherit; text-align: left; }
+  .bd-segment button, .bd-list .bd-build-select, .bd-chips button { min-height: 0; border: 0; background: none; font: inherit; color: inherit; text-align: left; }
   .bd-segment > span { padding: .3rem .5rem; font-size: var(--text-sm); color: var(--muted-foreground); }
   .bd-list { display: grid; margin: 0; padding: 0; list-style: none; }
   .bd-list li + li { border-top: 1px solid var(--border); }
-  .bd-list > li { display: flex; align-items: center; min-width: 0; }
+  .bd-list > li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; align-content: start; min-width: 0; }
+  .bd-list .bd-preview-toggle { min-height: 2rem; padding-inline: .5rem; font-size: var(--text-sm); color: var(--muted-foreground); }
+  .bd-list .bd-preview-toggle[aria-expanded='true'] { color: var(--primary); background: var(--muted); }
+  .bd-stage-preview { grid-column: 1 / -1; margin: 0 .4rem .8rem; padding: .6rem .8rem; border-inline-start: 2px solid var(--primary); background: var(--muted); border-radius: .25rem; overflow-wrap: anywhere; }
+  .bd-stage-preview small, .bd-preview-facts dt { color: var(--muted-foreground); font-size: var(--text-xs); }
+  .bd-preview-head { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .7rem; }
+  .bd-preview-head .bd-preview-stage-select { width: auto; min-width: min(9rem, 100%); max-width: 100%; }
+  .bd-preview-facts { display: grid; grid-template-columns: fit-content(40%) minmax(0, 1fr); align-items: baseline; gap: .35rem .75rem; margin: .65rem 0; font-size: var(--text-sm); }
+  .bd-preview-facts dd { margin: 0; }
+  .bd-preview-item + .bd-preview-item { margin-block-start: .2rem; }
   .bd-list > li > [data-slot="dropdown-menu-trigger"] { display: inline-flex; width: auto; flex: 0 0 auto; }
   .bd-list .bd-build-select { display: grid; min-width: 0; grid-template-columns: 1.1rem minmax(0, 1fr); align-items: baseline; gap: .25rem .8rem; width: 100%; padding: .65rem .4rem; border-radius: .35rem; }
   .bd-list button:hover:not(:disabled) { background: var(--muted); }
