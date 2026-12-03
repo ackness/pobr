@@ -6,6 +6,8 @@ import { deflateSync, inflateSync } from 'node:zlib';
 import { readFileSync } from 'node:fs';
 import { SMOKE } from './tags';
 import { STORAGE } from '../src/lib/sessionStorage';
+import { defaultStarterSession, workspaceEnvelope, type BuildStage, type BuildWorkspace } from '../src/lib/buildWorkspace';
+import { PREFERENCES_KEY } from '../src/app/preferences';
 
 const code = (level: number, nodes: string, notes: string) => deflateSync(`<PathOfBuilding2>
 <Build level="${level}" className="Ranger" ascendClassName="Deadeye"/>
@@ -109,6 +111,100 @@ test('independent builds and stages preserve passive routes and notes across rel
   await openBuild(page);
   await expect(page.getByRole('group', { name: 'Saved builds', exact: true }).getByRole('button', { name: /Concurrent build|Temporary/ })).toHaveCount(0);
 });
+
+function previewFixture(): BuildWorkspace {
+  const stage = (id: string, name: string, skills: string[], selected: number, item: string): BuildStage => {
+    const saved = defaultStarterSession('Sorceress');
+    saved.state.character.level = 85;
+    saved.notes = name;
+    saved.state.params.main_socket_group = 0;
+    saved.state.socketGroups = [{ enabled: true, main_active_skill: selected,
+      gems: skills.map(skill_id => ({ skill_id, level: 15, quality: 0 })) }];
+    saved.state.items = [{ slot: 'weapon1', text: `Rarity: RARE\n${item}\nWithered Wand\nImplicits: 0\n20% increased Spell Damage` }];
+    return { id, name, saved, drafts: {} };
+  };
+  const fire = stage('fire', '火球开荒', ['FireballPlayer'], 1, '灰烬之枝');
+  const spark = stage('spark', '闪电速刷', ['SparkPlayer'], 1, '风暴之枝');
+  const boss = stage('boss', '首领', ['SparkPlayer', 'SupportControlledDestructionPlayer', 'IceNovaPlayer'], 2, '寒霜之枝');
+  boss.saved.state.items.unshift({ slot: 'boots', text: 'Rarity: NORMAL\nRawhide Boots' },
+    { slot: 'bodyarmour', text: 'Rarity: NORMAL\nSilk Robe' },
+    { slot: 'ring2', text: 'Rarity: UNIQUE\n霜纹\nSapphire Ring\nImplicits: 0' });
+  const unselected = stage('auto', '未指定主技能', ['FireballPlayer'], 1, '灰烬之枝');
+  delete unselected.saved.state.params.main_socket_group;
+  unselected.saved.state.items = [];
+  unselected.saved.state.socketGroups.push({ enabled: true, gems: [{ skill_id: 'ThornsPlayer', level: 1, quality: 0 }] });
+  const unresolved = stage('unknown', '旧存档', ['UnknownLegacySkill', 'FireballPlayer'], 2, '旧法杖');
+  return { version: 1, activeBuild: 'one', builds: [
+    { id: 'one', name: '元素法师 A', activeStage: 'fire', stages: [fire] },
+    { id: 'two', name: '元素法师 B', activeStage: 'spark', stages: [spark, boss, unselected, unresolved] },
+  ] };
+}
+
+for (const [width, mode] of [[1440, 'grouped'], [390, 'game'], [320, 'compact']] as const) {
+  test(`preview saved builds and stages before opening at ${width}px in ${mode} mode`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.addInitScript(({ storage, prefs, raw, mode }) => {
+      if (localStorage.getItem(storage)) return;
+      localStorage.setItem(storage, raw);
+      localStorage.setItem(prefs, JSON.stringify({ lang: 'zh-CN', displayMode: mode }));
+    }, { storage: STORAGE.workspace, prefs: PREFERENCES_KEY, raw: workspaceEnvelope(previewFixture()), mode });
+    await page.goto('/build');
+    const library = page.getByRole('group', { name: '已保存的 BD', exact: true });
+    const preview = library.locator('.bd-stage-preview:visible');
+    const previewA = library.getByRole('button', { name: '预览 元素法师 A', exact: true });
+    const previewB = library.getByRole('button', { name: '预览 元素法师 B', exact: true });
+    const bytes = () => page.evaluate(key => localStorage.getItem(key), STORAGE.workspace);
+    await expect(previewA).toBeVisible({ timeout: 90_000 });
+    await settled(page);
+    await expect(page.locator('main')).toHaveAttribute('data-display-mode', mode);
+    const before = await bytes();
+    await previewA.click();
+    await expect(preview).toContainText('火球');
+    await expect(preview).toContainText('灰烬之枝');
+    await previewB.focus();
+    await previewB.press('Enter');
+    await expect(previewA).toHaveAttribute('aria-expanded', 'false');
+    await expect(preview).toContainText('风暴之枝');
+    const mainName = await preview.locator('dd').first().innerText();
+    await expect(preview.locator('dt').first()).toHaveText('主技能');
+    await expect(preview.locator('dd').first()).not.toContainText('火球');
+    const selector = preview.getByRole('combobox', { name: '预览阶段' });
+    await selector.click();
+    await page.getByRole('option', { name: '旧存档', exact: true }).click();
+    await expect(preview.locator('dd').first()).toHaveText('未识别到技能');
+    await selector.click();
+    await page.getByRole('option', { name: '未指定主技能', exact: true }).click();
+    await expect(preview.locator('dt').first()).toHaveText('已保存技能');
+    await expect(preview.locator('dd').first()).toHaveText('火球 · 荆棘');
+    await expect(preview).toContainText('未保存装备');
+    await selector.click();
+    await page.getByRole('option', { name: '首领', exact: true }).click();
+    const gear = preview.locator('.bd-preview-item');
+    await expect(gear).toHaveCount(3);
+    await expect(gear.nth(0)).toContainText('寒霜之枝');
+    await expect(gear.nth(1)).toContainText('霜纹');
+    await expect(preview.locator('dd').first()).not.toHaveText(mainName);
+    await expect(preview.locator('dd').first()).toHaveText('冰霜新星');
+    await expect(page.getByRole('textbox', { name: '笔记', exact: true })).toHaveValue('火球开荒');
+    expect(await bytes()).toBe(before);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.screenshot({ path: test.info().outputPath(`library-preview-${width}.png`) });
+    await previewB.click();
+    await expect(preview).toHaveCount(0);
+    expect(await bytes()).toBe(before);
+    await previewB.click();
+    await selector.click();
+    await page.getByRole('option', { name: '首领', exact: true }).click();
+    await preview.getByRole('button', { name: '打开此阶段', exact: true }).click();
+    await expect(page.getByRole('textbox', { name: '笔记', exact: true })).toHaveValue('首领');
+    await settled(page);
+    const after = await snapshot(page);
+    expect(after.workspace.activeBuild).toBe('two');
+    expect(after.workspace.builds[1].activeStage).toBe('boss');
+    expect(after.state.items).toContainEqual(expect.objectContaining({ slot: 'weapon1', text: expect.stringContaining('寒霜之枝') }));
+    expect(after.state.socketGroups[0].gems[2].skill_id).toBe('IceNovaPlayer');
+  });
+}
 
 test('restoring a fresh workspace confirms success and focuses the empty overview', async ({ page }) => {
   await page.goto('/build');

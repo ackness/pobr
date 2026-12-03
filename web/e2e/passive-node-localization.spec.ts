@@ -10,7 +10,7 @@ async function language(page: Page, label: string) {
   await page.locator('.shell-settings').getByRole('button', { name: /^(Close|关闭|關閉)$/ }).click();
 }
 
-test('known passive names and Chinese search preserve raw IDs, build state and evaluated scores', async ({ page }) => {
+async function openChineseTree(page: Page) {
   await page.addInitScript(() => {
     localStorage.setItem('pobr-v2-preferences', JSON.stringify({ lang: 'zh-CN', theme: 'dark', font: 'system', fontSize: 16, density: 'comfortable' }));
     localStorage.setItem('pobr-v2-build-state', JSON.stringify({ version: 1, notes: '', state: {
@@ -22,6 +22,84 @@ test('known passive names and Chinese search preserve raw IDs, build state and e
   });
   await page.goto('/tree');
   await expect(page.locator('.tree-canvas svg')).toBeVisible({ timeout: 90_000 });
+}
+
+for (const width of [1440, 390]) {
+  test(`Chinese tree search locates and revisits a match without spending points at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.route('**/*', route => route.request().resourceType() === 'image' ? route.abort() : route.continue());
+    await openChineseTree(page);
+    const saved = () => page.evaluate(() => localStorage.getItem('pobr-v2-build-state'));
+    const before = await saved();
+    const input = page.getByRole('combobox', { name: '搜索节点…' });
+    await input.fill('暴击');
+    const list = page.getByRole('listbox', { name: '匹配的天赋节点' });
+    const rows = list.getByRole('option');
+    await expect(rows).toHaveCount(8);
+    const third = rows.nth(2);
+    await expect(third).toContainText('未加点');
+    for (let i = 0; i < 3; i++) await input.press('ArrowDown');
+    await expect(third).toHaveAttribute('aria-selected', 'true');
+    const id = await third.getAttribute('data-node-id');
+    const name = await third.locator('span').innerText();
+    await input.press('Enter');
+    await expect(list).toHaveCount(0);
+    const details = page.locator('.tree-node-details');
+    await expect(details).toHaveAttribute('data-skill-id', id!);
+    await expect(details.getByRole('heading')).toHaveText(name);
+    const marker = page.locator('.tree-located-node');
+    await expect(marker).toHaveAttribute('data-node-id', id!);
+    await expect(marker.locator('text')).toHaveText(name);
+    await expect(marker.locator('circle')).toBeInViewport();
+    const centerError = await page.locator(`circle[data-skill-id="${id}"]`).evaluate(circle => {
+      const node = circle as SVGCircleElement;
+      const view = node.ownerSVGElement!.viewBox.baseVal;
+      return Math.hypot(view.x + view.width / 2 - node.cx.baseVal.value, view.y + view.height / 2 - node.cy.baseVal.value);
+    });
+    expect(centerError).toBeLessThan(0.1);
+    for (const kind of ['start', 'keystone', 'jewel_socket']) {
+      await expect(page.locator(`.landmark-${kind}`).first()).toBeAttached();
+    }
+    await page.screenshot({ path: test.info().outputPath(`tree-located-${width}.png`) });
+    await details.getByRole('button', { name: '关闭详情' }).click();
+    await expect(input).toBeFocused();
+    await expect(input).toHaveValue('暴击');
+    await expect(list.locator('[aria-selected="true"]')).toHaveAttribute('data-node-id', id!);
+    const box = await list.boundingBox();
+    expect(box!.x).toBeGreaterThanOrEqual(0);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(width);
+    await page.screenshot({ path: test.info().outputPath(`tree-search-${width}.png`) });
+    const firstPage = await rows.first().getAttribute('data-node-id');
+    const canvas = page.locator('.tree-canvas > svg');
+    const blank = await canvas.evaluate(svg => {
+      const rect = svg.getBoundingClientRect();
+      for (let y = rect.height / 2; y < rect.height - 20; y += 14) {
+        for (let x = 20; x < rect.width - 20; x += 14) {
+          if (document.elementFromPoint(rect.left + x, rect.top + y) === svg) return { x, y };
+        }
+      }
+      throw new Error('No visible empty canvas point');
+    });
+    await canvas.click({ position: blank });
+    await expect(list).toHaveCount(0);
+    await input.click();
+    await expect(rows.first()).toHaveAttribute('data-node-id', firstPage!);
+    await input.press('Escape');
+    await expect(list).toHaveCount(0);
+    await input.click();
+    await expect(input).toHaveValue('暴击');
+    await page.locator('.tree-search-paging button').last().click();
+    await expect(rows.first()).not.toHaveAttribute('data-node-id', firstPage!);
+    const another = await rows.first().getAttribute('data-node-id');
+    await rows.first().click();
+    await expect(details).toHaveAttribute('data-skill-id', another!);
+    expect(await saved()).toBe(before);
+  });
+}
+
+test('known passive names and Chinese search preserve raw IDs, build state and evaluated scores', async ({ page }) => {
+  await openChineseTree(page);
   const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('pobr-v2-build-state')!).state);
   const before = await saved();
   const report = page.locator('.node-power');
@@ -68,7 +146,7 @@ test('known passive names and Chinese search preserve raw IDs, build state and e
   await language(page, '简体中文');
   await page.locator('.tree-search input').fill('献身卫士');
   await expect(page.locator('circle.node-search-hit[data-skill-id="28950"]')).toHaveCount(1);
-  await page.locator('.tree-search button').click();
+  await page.locator('.tree-search').getByRole('button', { name: '下一个', exact: true }).click();
   await expect(page.locator('.tree-node-details')).toHaveAttribute('data-skill-id', '28950');
   await expect(page.locator('.tree-node-details')).toContainText('献身卫士');
   expect(await saved()).toEqual(before);

@@ -46,6 +46,11 @@ export function normalizeCopiedItem(input: string): string {
 interface ComparisonDependencies {
   catalog?: TradeCatalog;
   includeEmptySlots?: boolean;
+  /** The equipment page only offers destinations visible on its paper doll. */
+  destinationSlots?: readonly string[];
+  defaultAugments?: AugmentSelection;
+  /** Optional caller-specific slot guard (inline try-on uses this without altering Trade). */
+  validateSlot?: (slot: string, base: TradeBase, findBase: (text: string) => TradeBase | undefined) => void;
   translate?: (lines: string[]) => Promise<string[]>;
   evaluate?: typeof evaluateVariants;
   classify?: (text: string) => Promise<ItemLineJson[]>;
@@ -149,13 +154,16 @@ export async function compareReplacementPositions(request: CalculateBuildRequest
   const sockets = new Set([...(dependencies.jewelSocketNodes ?? []), ...(request.jewels ?? []).map(jewel => jewel.socket_node)]);
   const emptySlots = dependencies.includeEmptySlots ? ['weapon1', 'weapon2', 'helmet', 'bodyarmour', 'gloves', 'boots',
     'amulet', 'ring1', 'ring2', 'belt', 'Flask 1', 'Flask 2', 'Charm 1', 'Charm 2', 'Charm 3'] : [];
-  const slots = [...new Set([...emptySlots, ...(request.items ?? []).map(item => item.slot), ...(request.flasks ?? []).map(item => item.slot),
+  const slots = [...new Set(dependencies.destinationSlots ?? [...emptySlots, ...(request.items ?? []).map(item => item.slot), ...(request.flasks ?? []).map(item => item.slot),
     ...[...sockets].filter(node => allocated.has(node)).sort((a, b) => a - b).map(node => `Jewel@${node}`)])]
     .filter(slot => basesForSlot(catalog, slot).includes(context.base));
   const rejected: ReplacementReport['rejected'] = [];
   const compatible = slots.filter(slot => {
-    try { validateSlot(request, slot, context.base, catalog, context.findBase); return true; }
-    catch (error) { rejected.push({ slot, reason: error instanceof Error ? error.message : 'wrong-slot' }); return false; }
+    try {
+      validateSlot(request, slot, context.base, catalog, context.findBase);
+      dependencies.validateSlot?.(slot, context.base, context.findBase);
+      return true;
+    } catch (error) { rejected.push({ slot, reason: error instanceof Error ? error.message : 'wrong-slot' }); return false; }
   });
   if (!compatible.length) throw new Error(rejected[0]?.reason ?? 'no-compatible-slot');
   const lines = await (dependencies.classify ?? backend!.classifyItemLines)(normalized);
@@ -168,7 +176,7 @@ export async function compareReplacementPositions(request: CalculateBuildRequest
   const augmentLevel = Math.max(0, ...info.runes.map(name => info.options.find(option => option.name === name)?.required_level ?? 0));
   if (augmentLevel > (request.character?.level ?? 1)) throw new Error('item-level');
   const preparations = await Promise.allSettled(compatible.map(async slot => {
-    const selection = dependencies.augmentPlans?.[slot] ?? { mode: 'inherit' as const };
+    const selection = dependencies.augmentPlans?.[slot] ?? dependencies.defaultAugments ?? { mode: 'inherit' as const };
     const currentText = request.items?.find(item => item.slot === slot)?.text;
     const current = selection.mode === 'inherit' && info.editable && !info.runes.some(Boolean) && currentText
       ? await augmentInfo(currentText) : undefined;

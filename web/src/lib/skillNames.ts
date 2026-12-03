@@ -8,6 +8,10 @@ const SYNTHETIC_SKILL_LABELS = {
   EnemyExplode: 'skill.synthetic.EnemyExplode',
 } as const;
 
+export function isSyntheticSkill(id: string): id is keyof typeof SYNTHETIC_SKILL_LABELS {
+  return Object.hasOwn(SYNTHETIC_SKILL_LABELS, id);
+}
+
 export function prettySkillId(id: string): string {
   return id.replace(/Player(Two)?$/, '').replace(/^Support/, '').replace(/([a-z0-9])([A-Z])/g, '$1 $2');
 }
@@ -56,7 +60,7 @@ export function skillDisplayName(id: string, lang: Lang, byId: ReadonlyMap<strin
       return t(lang, 'format.parenthetical', { label: gemDisplayName(gem, lang), detail });
     }
   }
-  if (Object.hasOwn(SYNTHETIC_SKILL_LABELS, id)) return t(lang, SYNTHETIC_SKILL_LABELS[id as keyof typeof SYNTHETIC_SKILL_LABELS]);
+  if (isSyntheticSkill(id)) return t(lang, SYNTHETIC_SKILL_LABELS[id]);
   const fallback = normalizeGemName(originalName || prettySkillId(id));
   // The empty catalog is also the loading state. Keep the original name until we can check it.
   return byId.size ? markUntranslated(fallback, fallback, lang) : fallback;

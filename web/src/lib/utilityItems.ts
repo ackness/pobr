@@ -1,7 +1,10 @@
 import type { UtilitySlotInput } from '../api/types';
 
-/** Text edits and replacements retain selection; a newly equipped utility is selected. */
+/** Text edits and replacements update existing slots in place and retain selection; a newly equipped utility is selected. */
 export function replaceUtility(items: UtilitySlotInput[], slot: string, text: string | null): UtilitySlotInput[] {
-  const rest = items.filter(item => item.slot !== slot);
-  return text === null ? rest : [...rest, { slot, text, active: items.find(item => item.slot === slot)?.active ?? true }];
+  if (text === null) return items.filter(item => item.slot !== slot);
+  const index = items.findIndex(item => item.slot === slot);
+  if (index < 0) return [...items, { slot, text, active: true }];
+  const updated = { slot, text, active: items[index].active ?? true };
+  return [...items.slice(0, index), updated, ...items.slice(index + 1).filter(item => item.slot !== slot)];
 }

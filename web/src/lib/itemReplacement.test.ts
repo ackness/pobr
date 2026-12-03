@@ -65,9 +65,22 @@ test('magic and localized base names are verified without interpreting modifier 
   await expect(validateReplacement(request, 'ring1', 'Rarity: RARE\nFake\nUnknown\n--------\nSapphire Ring', catalog, translate)).rejects.toThrow('unknown-base');
 });
 
-test('quiver needs a bow and coordinated weapon changes are rejected', async () => {
+test('quiver needs a bow and coordinated weapon changes are rejected while preserving existing two-hand setups', async () => {
   await expect(validateReplacement(request, 'weapon2', 'Rarity: NORMAL\nPrimed Quiver', catalog, translate)).rejects.toThrow('weapon-type');
   await expect(validateReplacement({ ...request, items: [{ slot: 'weapon1', text: 'Rarity: NORMAL\nTwin Bow' }] }, 'weapon2', 'Rarity: NORMAL\nPrimed Quiver', catalog, translate)).resolves.toEqual(catalog.bases[2]);
+  const greatclub = { name: 'Felled Greatclub', category: 'weapon.twomace', level: 1, tags: ['twohand', 'two_hand_weapon'], implicits: [] };
+  const shield = { name: 'Splintered Tower Shield', category: 'armour.shield', level: 1, tags: [], implicits: [] };
+  const weapons = { ...catalog, bases: [...catalog.bases, greatclub, shield] };
+  // Existing Giant's Blood builds (two-handed mace + shield) must remain allowed in shared Trade replacement checks.
+  const giantsBloodBuild = {
+    ...request,
+    items: [
+      { slot: 'weapon1', text: `Rarity: NORMAL\n${greatclub.name}` },
+      { slot: 'weapon2', text: `Rarity: NORMAL\n${shield.name}` },
+    ],
+  };
+  await expect(validateReplacement(giantsBloodBuild, 'weapon1', `Rarity: RARE\nUpgraded Club\n${greatclub.name}`, weapons, translate)).resolves.toEqual(greatclub);
+  await expect(validateReplacement(giantsBloodBuild, 'weapon2', `Rarity: RARE\nUpgraded Shield\n${shield.name}`, weapons, translate)).resolves.toEqual(shield);
 });
 
 test('cancelled comparisons do not evaluate or return stale results', async () => {

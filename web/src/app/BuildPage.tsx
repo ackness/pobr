@@ -15,6 +15,7 @@ import { hasPobColorCodes, parsePobColorText } from '../lib/pobColors';
 import { buildDisplayName, stageDisplayName } from '../lib/workspaceNames';
 import { workspaceText } from '../lib/workspaceText';
 import { classChangeMessage } from './classChange';
+import { BuildStagePreview } from './BuildStagePreview';
 import { download } from './BackupDownload';
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem } from '../components/ui/dropdown-menu';
 
@@ -195,6 +196,7 @@ export function BuildPage({ session, lang, onImported, claimImportFocus, notesFo
     } catch (error) { setShareError(formatApiError(error)); } finally { setGenerating(false); }
   };
 
+  const [preview, setPreview] = useState<{ buildId: string; stageId: string } | null>(null);
   const destinations: [Destination, string][] = [['newBuild', text.importNew], ['currentStage', text.importCurrent.replace('{stage}', currentStageName)]];
   const librarySection = <section className="bd-sec bd-library" aria-labelledby="bd-library-title">
       <div className="bd-sec-head"><h2 id="bd-library-title" tabIndex={-1}>{text.libraryTitle}</h2>
@@ -205,10 +207,16 @@ export function BuildPage({ session, lang, onImported, claimImportFocus, notesFo
           const active = entry.stages.find(candidate => candidate.id === entry.activeStage)!;
           const state = active.saved.state.character;
           const current = entry.id === build?.id;
+          const label = buildDisplayName(entry, index, lang);
+          const previewStage = preview?.buildId === entry.id && entry.stages.find(candidate => candidate.id === preview.stageId);
+          const previewId = `bd-preview-${entry.id}`;
           return <li key={entry.id}><button className="bd-build-select" type="button" aria-pressed={current} disabled={session.busy} onClick={() => session.selectStage(entry.id)}>
             <span className="bd-row-mark">{current && <Check />}</span>
-            <strong>{buildDisplayName(entry, index, lang)}</strong>
+            <strong>{label}</strong>
             <span className="bd-row-meta">Lv{state.level} {className(state.ascendancy_name || state.class_name)} · {entry.stages.length} {text.stages}</span></button>
+            <Button className="bd-preview-toggle" size="sm" variant="ghost" type="button"
+              aria-label={tt('build.previewNamed', { name: label })} aria-expanded={!!previewStage} aria-controls={previewId}
+              onClick={() => setPreview(previewStage ? null : { buildId: entry.id, stageId: active.id })}>{tt('build.preview')}</Button>
             <DropdownMenu><DropdownMenuTrigger asChild><Button variant="ghost" size="icon" disabled={session.busy || importing}
               ref={element => { if (element) menuTriggers.current.set(entry.id, element); else menuTriggers.current.delete(entry.id); }}
               aria-label={tt('build.actions').replace('{name}', buildDisplayName(entry, index, lang))}><MoreHorizontal /></Button></DropdownMenuTrigger>
@@ -220,7 +228,14 @@ export function BuildPage({ session, lang, onImported, claimImportFocus, notesFo
                 <DropdownMenuItem onSelect={() => beginNaming('copyBuild', entry.id)}>{tt('build.copyBuild')}</DropdownMenuItem>
                 {(workspace?.builds.length ?? 0) > 1 && <DropdownMenuItem variant="destructive" onSelect={() => void removeBuild(entry.id)}>{text.deleteBuild}</DropdownMenuItem>}
               </DropdownMenuGroup></DropdownMenuContent>
-            </DropdownMenu></li>;
+            </DropdownMenu>
+            <div className="bd-stage-preview" id={previewId} hidden={!previewStage}>
+              {previewStage && <BuildStagePreview build={entry} stage={previewStage} lang={lang} classNames={session.classNames}
+                current={current && previewStage.id === stage?.id} busy={session.busy || importing}
+                onBrowse={stageId => setPreview({ buildId: entry.id, stageId })}
+                onOpen={() => session.selectStage(entry.id, previewStage.id)} />}
+            </div>
+          </li>;
         })}
       </ul>
     </section>;

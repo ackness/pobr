@@ -12,7 +12,9 @@ import { ValueText } from '../shared/ValueText';
 import { classDisplayName } from '../../lib/nativeDisplayNames';
 import { useAppDialogs } from '../shared/AppDialogs';
 import { useSessionAction } from '../shared/useSessionAction';
-import { AppButton, AppInput, AppSelectControl } from '../shared/controls';
+import { AppButton, AppSelectControl } from '../shared/controls';
+import { TreeNodeSearch } from './TreeNodeSearch';
+import { TreeLandmarks } from './TreeLandmarks';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { getBackend } from '../../api/backend';
 import type { AttributeChoice, CalculateBuildResponse, PassiveAllocationGrant, PassiveNode, TreeAllocationMode } from '../../api/types';
@@ -104,8 +106,8 @@ export function TreeCanvas({ focusNode, consumedLocation, ascendancyFocus, alloc
   const [reportSearch, setReportSearch] = useState('');
   useEffect(() => { onSearch(search.trim() || reportSearch); }, [onSearch, search, reportSearch]);
   useEffect(() => () => onSearch(''), [onSearch]);
-  /** Cyclic index for "Next hit" (resets when search query changes). */
-  const [hitIndex, setHitIndex] = useState(0);
+  const returnToResults = useRef(false);
+  const classStarts = useMemo(() => new Set(Object.values(treeEffects?.class_starts ?? {})), [treeEffects?.class_starts]);
   const searchRef = useRef<HTMLInputElement>(null);
   const nextHitRef = useRef<HTMLButtonElement>(null);
   const detailsRef = useRef<HTMLDivElement>(null);
@@ -229,15 +231,13 @@ export function TreeCanvas({ focusNode, consumedLocation, ascendancyFocus, alloc
   }, [connectivityKey, nodes, session.treeVersion, session.allocatedNodes, session.weaponSwap, startSkill, grants, canvasGeneration]);
   const freeNodes = connectivityState?.key === connectivityKey ? connectivityState.free : localFreeNodes;
   /** Search match set (case-insensitive substring over node names + mods after stripping `[a|b]` tags). */
-  const searchHits = useMemo(() => {
+  const matches = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (q.length < 2) return null;
-    const hits = new Set<number>();
-    for (const node of placed) {
-      if (passiveNodeMatches(node, q, nodeNames)) hits.add(node.skill);
-    }
-    return hits;
+    return placed.filter(node => passiveNodeMatches(node, q, nodeNames))
+      .sort((a, b) => a.skill - b.skill);
   }, [placed, search, nodeNames]);
+  const searchHits = useMemo(() => matches && new Set(matches.map(node => node.skill)), [matches]);
   const [editError, setEditError] = useState<string | null>(null);
   const selectedNode = selectedSkill === null ? null : byId.get(selectedSkill) ?? null;
   const selectedAllocated = selectedSkill !== null && allocated.has(selectedSkill);
@@ -297,18 +297,27 @@ export function TreeCanvas({ focusNode, consumedLocation, ascendancyFocus, alloc
   }, [selectedNode, lang, detailsLines, detailsTextKey]);
 
   useLayoutEffect(() => {
-    if (!focusDetailsRef.current || !selectedNode) return;
+    if (!focusDetailsRef.current || !selectedNode || !sideOpen || !detailsRef.current) return;
     focusDetailsRef.current = false;
-    detailsRef.current?.focus({ preventScroll: true });
-    detailsRef.current?.scrollIntoView({ block: 'nearest' });
-  }, [selectedNode, hitIndex, jewelSocket]);
+    const details = detailsRef.current;
+    const canvas = svgRef.current;
+    if (returnToResults.current && canvas && details && details.getBoundingClientRect().top >= canvas.getBoundingClientRect().bottom) {
+      canvas.focus({ preventScroll: true });
+      canvas.scrollIntoView({ block: 'center' });
+    } else {
+      details?.focus({ preventScroll: true });
+      details?.scrollIntoView({ block: 'nearest' });
+    }
+  });
 
   const closeDetails = () => {
     setSelectedSkill(null);
     setAttributeDraft(null);
     setHover(null);
     focusDetailsRef.current = false;
-    (nextHitRef.current ?? searchRef.current)?.focus({ preventScroll: true });
+    const trigger = returnToResults.current ? searchRef.current : nextHitRef.current ?? searchRef.current;
+    returnToResults.current = false;
+    trigger?.focus();
   };
 
   const allocatedAttrNodes = useMemo(() => allocatedAttributeNodes(session.allocatedNodes, byId), [session.allocatedNodes, byId]);
@@ -531,11 +540,18 @@ export function TreeCanvas({ focusNode, consumedLocation, ascendancyFocus, alloc
   }, [attrPicker, hover, actOnNode]);
 
 
+  const locateNode = (node: PassiveNode, maxWidth: number) => {
+    if (!view) return;
+    setHover(null);
+    setSideOpen(true);
+    setSelectedSkill(node.skill); setAttributeDraft(null); setAttrPicker(null);
+    const w = Math.min(view.w, maxWidth), h = w / view.w * view.h;
+    setViewBox({ x: node.x! - w / 2, y: node.y! - h / 2, w, h });
+  };
   const focusNodeOnTree = (node: PassiveNode) => {
     if (!view) return;
-    setSelectedSkill(node.skill); setAttributeDraft(null); setAttrPicker(null);
-    const w = Math.min(view.w, 6000), h = w / view.w * view.h;
-    setViewBox({ x: node.x! - w / 2, y: node.y! - h / 2, w, h });
+    returnToResults.current = false;
+    locateNode(node, 6000);
     svgRef.current?.scrollIntoView({ block: 'center' });
     svgRef.current?.focus({ preventScroll: true });
   };
@@ -571,47 +587,16 @@ export function TreeCanvas({ focusNode, consumedLocation, ascendancyFocus, alloc
         </label>
   );
   const searchEl = (
-    <span className="tree-search">
-          <AppInput
-            ref={searchRef}
-            type="search"
-            placeholder={tt('tree.search')}
-            value={search}
-            onChange={(e) => {
-              setSearch(e.target.value);
-              setHitIndex(0);
-              setSelectedSkill(null);
-              setAttributeDraft(null);
-            }}
-            aria-label={tt('tree.search')}
-          />
-          {searchHits && (
-            <span className="tree-search-count">
-              {searchHits.size} {tt('tree.matches')}
-            </span>
-          )}
-          {searchHits && searchHits.size > 0 && (
-            <AppButton
-              ref={nextHitRef}
-              onClick={() => {
-                const sorted = [...searchHits].sort((a, b) => a - b);
-                const node = byId.get(sorted[hitIndex % sorted.length]);
-                setHitIndex((i) => i + 1);
-                if (!node) return;
-                setSelectedSkill(node.skill);
-                setAttributeDraft(null);
-                setAttrPicker(null);
-                focusDetailsRef.current = true;
-                // Pan to matched node while preserving zoom (narrowing only when zoomed too far out to see clusters).
-                const w = Math.min(view.w, 14000);
-                const h = (w / view.w) * view.h;
-                setViewBox({ x: node.x! - w / 2, y: node.y! - h / 2, w, h });
-              }}
-            >
-              {tt('tree.nextHit')}
-            </AppButton>
-          )}
-        </span>
+    <TreeNodeSearch query={search} matches={matches} names={nodeNames} socketLabels={socketLabels}
+      classStarts={classStarts} allocated={allocated} lang={lang} inputRef={searchRef} nextRef={nextHitRef}
+      onChange={value => {
+        setSearch(value); setSelectedSkill(null); setAttributeDraft(null);
+      }}
+      onLocate={(node, fromList) => {
+        returnToResults.current = fromList;
+        focusDetailsRef.current = true;
+        locateNode(node, fromList ? 6000 : 14000);
+      }} />
   );
   const classEl = (
     <label className="tree-asc-picker">
@@ -702,6 +687,8 @@ export function TreeCanvas({ focusNode, consumedLocation, ascendancyFocus, alloc
           {edgesEl}
           {previewEdgesEl}
           {nodesEl}
+          <TreeLandmarks placed={placed} classStarts={classStarts} selected={selectedNode} scale={routeScale}
+            names={nodeNames} socketLabels={socketLabels} jewelLabel={tt('tree.jewel')} />
           {plannedNodes && routeScale > 0 && <g className="tree-route-markers" aria-hidden="true">
             {(['add', 'remove'] as const).flatMap(scope => routeNodes[scope].map(node =>
               <g key={node.skill} data-route-node={node.skill} data-change={scope}

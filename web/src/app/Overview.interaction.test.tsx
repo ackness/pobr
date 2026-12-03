@@ -24,9 +24,9 @@ const calc = { stats: [{ id: 'NetManaRegen', value: -249.04 }, { id: 'TotalNetRe
   unsupported_modifiers: ['Some modifier'], item_errors: [], main_skill: { skill_id: 'Fireball', group_index: 1, active_skill_index: 1, combined_dps: 200 },
 } as unknown as CalculateBuildResponse;
 const focusStat = vi.fn(), onSpirit = vi.fn(), navigate = vi.fn();
-function render() {
+function render(session = baseSession) {
   h.buttons = [];
-  return renderToStaticMarkup(<Overview session={baseSession} view={{ calc, previous: null, stale: false }} lang="en-US" focusStat={focusStat} onSpirit={onSpirit} navigate={navigate} />);
+  return renderToStaticMarkup(<Overview onOpenEquipment={vi.fn()} session={session} view={{ calc, previous: null, stale: false }} lang="en-US" focusStat={focusStat} onSpirit={onSpirit} navigate={navigate} />);
 }
 function click(label: string) { h.buttons.find(button => renderToStaticMarkup(<>{button.children}</>).includes(label))!.onClick!({} as never); }
 beforeEach(() => { vi.clearAllMocks(); h.skills = null; h.contribution = null; });
@@ -80,6 +80,26 @@ it('shows the completed empty analysis when every source has zero removal loss',
   expect(html).toContain('Nothing changes this number.');
   expect(html).not.toContain('class="ov-contrib"');
   expect(html).not.toContain('run the analysis again');
+});
+
+it('only opens occupied, addressable slots of the reported source kind', () => {
+  const sources = [
+    ['item', 'ring2'], ['flask', 'Flask 1'], ['flask', 'Charm 2'], ['limb', 'arm2'],
+    ['item', 'ring1'], ['item', 'ring3'], ['limb', 'ring2'], ['flask', 'Charm 1'], ['socket_group', '0'],
+  ] as const;
+  h.contribution = { version: 2, selection: '1:1', data: { baseline: { CombinedDPS: 100 },
+    entries: sources.map(([kind, id]) => ({ kind, id, deltas: { CombinedDPS: 1 } })),
+  } };
+  const html = render({ ...baseSession, items: [{ slot: 'ring2', text: 'Ring' }, { slot: 'ring3', text: 'Legacy slot' }],
+    flasks: [{ slot: 'Flask 1', text: 'Flask' }, { slot: 'Charm 2', text: 'Charm' }, { slot: 'Charm 1', text: ' ' }],
+    limbs: [{ slot: 'arm2', text: 'Arm' }, { slot: 'ring2', text: 'Invalid limb' }],
+  });
+  const list = html.match(/<ol class="ov-rank ov-contrib">(.*?)<\/ol>/s)![1];
+  const rows = [...list.matchAll(/<li><(button|div)\b[^>]*><span class="ov-rank-name">([^<]*)/g)];
+  expect(rows).toHaveLength(sources.length);
+  expect(rows.filter(row => row[1] === 'button').map(row => row[2])).toEqual([
+    'Equipment · Ring 2', 'Equipment · Flask 1', 'Equipment · Charm 2', 'Equipment · Arm 2',
+  ]);
 });
 
 it('selects the exact active effect atomically and leaves the current row alone', () => {

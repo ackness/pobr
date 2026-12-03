@@ -12,7 +12,7 @@ import { getBackend } from '../../api/backend';
 import type { GemCatalogEntry, SocketGroupInput } from '../../api/types';
 import type { BuildSession } from '../../hooks/useBuildSession';
 import { bindT, grantedSourceLabel, type Lang } from '../../lib/i18n';
-import { GemPicker } from './GemPicker';
+import { GemPicker, type SupportCompareConfig } from './GemPicker';
 import { GemNameCopy } from './GemNameCopy';
 import { markUntranslated, skillDisplayName } from '../../lib/skillNames';
 import { activeSkillEffects, removeSkillGem, withGemCorrupted, withGemEnabled } from '../../lib/skillSelection';
@@ -22,13 +22,14 @@ import { NoteEditor } from '../shared/NoteEditor';
 import { AppSelect } from '../shared/AppSelect';
 import { loadTradeCatalog } from '../../lib/tradeOptimizer';
 import { eligibleSupports, lineageAvailable, supportSetsCompatible, supportPickerStatus, usableSupportLevel, type SupportMetadata } from '../../lib/supportOptimizer';
+import { appendSupportGem, compareSupportCandidates, supportGemInput } from '../../lib/supportComparison';
 import { supportText } from '../../lib/supportI18n';
 import { MinionSelection } from './MinionSelection';
 import { SkillFormControls } from './SkillFormControls';
 import { barShare, groupDps, topDps, type GroupDps } from '../../app/pages/skills/dps';
 import { useSkillMetrics } from '../../app/pages/skills/useSkillMetrics';
 import { formatStatValue } from '../../lib/statDisplay';
-import { mainMinion } from '../../lib/mainMinion';
+import { headlineDpsStat, mainMinion } from '../../lib/mainMinion';
 import './skills.css';
 import { useSpiritReservations } from '../../app/pages/skills/useSpiritReservations';
 import { useConsumedRequest } from '../../hooks/useConsumedRequest';
@@ -161,6 +162,10 @@ export function SkillsPanel({ session, lang, active, focusOptimizer, focusSpirit
   const dpsSnapshot = useSkillMetrics(session, active);
   // The calculated summoning skill's damage is its main minion's.
   const mainSkill = session.calc?.main_skill, minion = mainMinion(session.calc);
+  const damageStat = headlineDpsStat(session.calc);
+  const activeWeaponSet = session.activeWeaponSet ?? 1;
+  const weaponSetLabel = `${tt('weapons.set')} ${activeWeaponSet}`;
+  const metricLabel = tt(minion ? 'sidebar.minionHitDps' : 'sidebar.combinedDps');
   const calculatedMinion = mainSkill && minion ? { group_index: mainSkill.group_index, active_skill_index: mainSkill.active_skill_index, dps: minion.dps } : null;
   const dpsRows = useMemo(() => dpsSnapshot?.revision === session.socketGroupRevision
     ? groupDps(dpsSnapshot.skills, groups, calculatedMinion, id => !!byId.get(id)?.tags.includes('CreatesMinion')) : new Map<number, GroupDps>(),
@@ -221,6 +226,60 @@ export function SkillsPanel({ session, lang, active, focusOptimizer, focusSpirit
         onFocusConsumed={consumeOptimizerFocus}
       />
     );
+    const boundInactive = group.weapon_set != null && group.weapon_set !== activeWeaponSet;
+    const calculatedMainIdx = mainSkill?.group_index;
+    const isTargetMain = idx === (mainIndex ?? calculatedMainIdx);
+    const unavailableReason = !group.enabled
+      ? tt('picker.compareDisabled')
+      : boundInactive
+        ? tt('picker.compareInactiveWeaponSet').replace('{weaponSet}', `${tt('weapons.set')} ${group.weapon_set}`)
+        : !isTargetMain
+          ? tt('picker.compareNotMain')
+          : session.calcError || calculatedMainIdx !== idx
+            ? tt('picker.compareNoBaseline')
+            : undefined;
+    const compareContextKey = JSON.stringify([
+      session.stateVersion,
+      session.socketGroupRevision,
+      session.dataVersion,
+      session.treeVersion,
+      activeWeaponSet,
+      idx,
+      calculatedMainIdx ?? null,
+      mainSkill?.active_skill_index ?? null,
+      damageStat,
+    ]);
+    const minionInfo = minion
+      ? {
+          name: minion.name || tt('minion.title'),
+          varietyId: minion.monster_variety_id,
+          limit: session.calc?.stats?.find(stat => stat.id === 'ActiveMinionLimit')?.value ?? undefined,
+        }
+      : undefined;
+    const supportCompare: SupportCompareConfig = {
+      contextKey: compareContextKey,
+      canCompare: !unavailableReason,
+      unavailableReason,
+      skillName: groupTitle,
+      metricLabel,
+      minion: minionInfo,
+      weaponSetLabel,
+      damageStat,
+      evaluateSlice: async (skillIds, baseline, signal) => {
+        const request = session.currentRequest();
+        if (!request) throw new Error(tt('picker.compareNoBaseline'));
+        return compareSupportCandidates({
+          request,
+          groupIndex: idx,
+          skillIds,
+          tradeById,
+          characterLevel: session.character?.level ?? 1,
+          damageStat,
+          baseline,
+          signal,
+        });
+      },
+    };
     const supportPicker = active && isOpen && (
       <div className="skill-group-picker">
         <p className="skills-hint" role="status">{pickerState.status !== 'full' && `${tt('skills.remainingSupports').replace('{count}', String(pickerState.remaining))} `}{tt(`skills.supportPicker.${pickerState.status}`)}</p>
@@ -230,10 +289,10 @@ export function SkillsPanel({ session, lang, active, focusOptimizer, focusSpirit
           placeholder={tt('skills.addSupport')}
           disabled={session.busy || ['loading', 'error', 'unknown'].includes(pickerState.status)}
           lang={lang}
+          supportCompare={supportCompare}
           onPick={(skillId) =>
             updateGroup(idx, {
-              gems: [...group.gems, { skill_id: skillId,
-                level: usableSupportLevel(tradeById.get(skillId)!, session.character?.level ?? 1), quality: 0 }],
+              gems: appendSupportGem(group, supportGemInput(tradeById.get(skillId), skillId, session.character?.level ?? 1)).gems,
             })
           }
         />}

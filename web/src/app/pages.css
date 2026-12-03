@@ -19,6 +19,18 @@
   .shell-root .items-page .items-library { padding-top: 1.25rem; border-top: 1px solid var(--border); }
   .shell-root .items-doll { position: sticky; top: 0; max-height: calc(100dvh - 2rem); overflow-y: auto; container: doll / inline-size; scrollbar-width: none; }
 
+  .items-page .item-fit { display: grid; gap: .65rem; min-width: 0; }
+  .shell-root .items-page .library-row-body .item-fit { margin-bottom: .75rem; padding-bottom: .75rem; border-bottom: 1px solid var(--border); }
+  .item-fit :is(.fit-caption, .items-hint) { margin: 0; }
+  .item-fit .fit-caption { color: var(--muted-foreground); font-size: var(--text-sm); }
+  .item-fit .fit-caption strong { color: var(--foreground); }
+  .item-fit .fit-targets { display: flex; flex-wrap: wrap; gap: .4rem; }
+  .item-fit .fit-targets button { display: grid; justify-content: start; justify-items: start; flex: 1 1 11rem; min-width: 0; height: auto; padding: .45rem .65rem; gap: .15rem; text-align: start; white-space: normal; }
+  .item-fit .fit-targets [aria-pressed='true'] { border-color: var(--primary); }
+  .item-fit .fit-targets small { color: var(--muted-foreground); }
+  .item-fit .item-editor-actions { margin: 0; flex-wrap: wrap; }
+  .shell-root .items-page .item-detail-header .item-actions [data-slot='button'][aria-expanded='true'] { border-color: var(--primary); }
+
   .doll { display: grid; gap: 1.25rem; }
   /* The figure: slots sit where the body is, as on the game's own equipment screen. */
   .shell-root .paper-doll.doll-figure { position: relative; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: repeat(4, minmax(6rem, auto)) 3.5rem; gap: .5rem;
@@ -69,6 +81,7 @@
   .shell-root .items-page .library-row-slot { color: var(--muted-foreground); font-size: var(--text-xs); }
   .shell-root .items-page .library-row .item-actions [data-slot='button'] { border-color: transparent; background: transparent; color: var(--muted-foreground); }
   .shell-root .items-page .library-row .item-actions [data-slot='button']:hover:not(:disabled) { background: var(--muted); color: var(--foreground); }
+  .shell-root .items-page .library-row .item-actions [data-slot='button'][aria-expanded='true'] { border-color: var(--primary); color: var(--foreground); }
   .shell-root .items-page .library-row-body { padding: .5rem 0 .75rem 1.6rem; }
   .shell-root .items-page .library-search { width: 100%; margin-bottom: .75rem; }
 
