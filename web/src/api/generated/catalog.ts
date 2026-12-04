@@ -80,7 +80,11 @@ tags: Array<string>, };
 
 export type ItemAugmentInfo = { sockets: number, max_sockets: number, runes: Array<string>, editable: boolean, reason?: string, options: Array<RuneCatalogEntry>, };
 
-export type ItemLineJson = { text: string,
+export type ItemLineJson = {
+/**
+ * Half-open line range in the original item text.
+ */
+source_lines?: [number, number], text: string,
 /**
  * `name` / `base` / `struct` / `implicit` / `explicit` / `enchant` / `rune` / `class_req`.
  */

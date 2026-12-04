@@ -52,6 +52,10 @@ pub fn display_catalog_json() -> Result<String, ApiError> {
 #[derive(Debug, Serialize)]
 #[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct ItemLineJson {
+    /// Half-open line range in the original item text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-rs", ts(optional))]
+    pub source_lines: Option<[usize; 2]>,
     pub text: String,
     /// `name` / `base` / `struct` / `implicit` / `explicit` / `enchant` / `rune` / `class_req`.
     #[cfg_attr(
@@ -116,6 +120,7 @@ fn modifier_source_str(source: ModifierSource) -> &'static str {
 /// reverse lookup when the caller provides tier/base/catalyst callbacks.
 pub fn classify_item_lines_json<T, C>(
     text: &str,
+    spans: Option<&[crate::item_input::NormalizedSpan]>,
     get_tier_index: impl FnOnce() -> Option<T>,
     get_base_item_tags: impl FnOnce(&str) -> Option<(Vec<String>, u32)>,
     get_special_affix_ids: impl FnOnce(&str) -> Result<BTreeMap<String, BTreeSet<String>>, String>,
@@ -231,6 +236,13 @@ where
             }
             let tier = matched.as_ref().and_then(|matched| matched.tier.as_ref());
             ItemLineJson {
+                source_lines: Some(
+                    spans
+                        .and_then(|spans| spans.get(line.source_line))
+                        .map_or([line.source_line, line.source_line + 1], |span| {
+                            [span.start, span.end]
+                        }),
+                ),
                 text: line.text,
                 kind: display_line_kind_str(line.kind),
                 modifier_sources: line
@@ -802,6 +814,7 @@ Implicits: 2
 +34% to Cold Resistance";
         let json = classify_item_lines_json::<&pobr_item::TierIndex, &CatalystDisplayData>(
             text,
+            None,
             || None,
             |_| None,
             |_| Ok(BTreeMap::new()),
@@ -827,6 +840,7 @@ Implicits: 2
         assert_eq!(
             classify_item_lines_json::<&pobr_item::TierIndex, &CatalystDisplayData>(
                 "  \n",
+                None,
                 || None,
                 |_| None,
                 |_| Ok(BTreeMap::new()),

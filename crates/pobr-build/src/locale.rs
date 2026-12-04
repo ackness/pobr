@@ -193,6 +193,7 @@ pub struct LocaleSession {
     game: Rc<GameData>,
     build: Rc<BuildData>,
     input: Option<InputLocales>,
+    input_names: OnceCell<crate::item_input::InputNameIndex>,
     metas: BTreeMap<String, LocaleMeta>,
     packs: BTreeMap<String, LocalePack>,
     loaded: BTreeSet<(String, &'static str)>,
@@ -212,6 +213,7 @@ impl LocaleSession {
             game,
             build,
             input: None,
+            input_names: OnceCell::new(),
             metas: BTreeMap::new(),
             packs: BTreeMap::new(),
             loaded: BTreeSet::new(),
@@ -288,6 +290,27 @@ impl LocaleSession {
             });
         }
         self.input.as_ref().expect("set above").clone()
+    }
+
+    /// Converts mixed-language input for calculation and maps the result back to its source.
+    pub fn normalize_input(&mut self, text: &str) -> crate::item_input::NormalizedText {
+        let locales = self.input_locales();
+        if text.is_ascii() && !locales.shares_english_script {
+            let empty = Default::default();
+            return crate::item_input::normalize_input_text(text, &[], &|| &empty, false);
+        }
+        let parsers = self.input_parsers();
+        let names = || {
+            self.input_names.get_or_init(|| {
+                crate::item_input::InputNameIndex::build(&self.game, &self.build, &locales.codes)
+            })
+        };
+        crate::item_input::normalize_input_text(
+            text,
+            &parsers,
+            &names,
+            locales.shares_english_script,
+        )
     }
 
     /// Discovers the declared locales without compiling a translator. An
