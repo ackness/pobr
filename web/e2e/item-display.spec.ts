@@ -127,7 +127,7 @@ test('layouts preserve their reading order and wrap tags on narrow screens in bo
   }
 });
 
-test('localized fields wait for the complete translation and retain an IME edit across views', async ({ page }) => {
+test('localized fields wait for the complete translation and retain an IME edit across views', async ({ page }, testInfo) => {
   await openSettings(page);
   await page.locator('#shell-language').click();
   await page.getByRole('option', { name: '简体中文', exact: true }).click();
@@ -142,6 +142,7 @@ test('localized fields wait for the complete translation and retain an IME edit 
   await expect(attack).toHaveValue('攻击速度提高 14%');
   const quality = editor.getByRole('textbox', { name: / · 7$/ });
   await expect(quality).toHaveValue('+20%');
+  await editor.screenshot({ path: testInfo.outputPath('affix-editor-fields.png') });
   await quality.fill('+18%');
   await attack.focus();
   await attack.dispatchEvent('compositionstart');
@@ -154,6 +155,7 @@ test('localized fields wait for the complete translation and retain an IME edit 
   const expected = await page.evaluate(() => window.itemDisplayProbe.text.replace('14% increased Attack Speed', '攻擊速度提高 16%')
     .replace('Quality (Cold Modifiers): +20%', 'Quality (Cold Modifiers): +18%'));
   await expect(editor.locator('textarea')).toHaveValue(expected);
+  await editor.screenshot({ path: testInfo.outputPath('affix-editor-source.png') });
   await page.locator('.item-editor-actions').getByRole('button', { name: '应用修改', exact: true }).click();
   await page.locator('.item-detail-header').getByRole('button', { name: '编辑物品', exact: true }).click();
   await editor.getByRole('button', { name: '原始文本', exact: true }).click();
