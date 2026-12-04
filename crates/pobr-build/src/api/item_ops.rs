@@ -90,6 +90,7 @@ pub fn item_crafting_catalog_json(game: &GameData) -> Result<String, ApiError> {
 /// Canonical text for preview, library storage and export uses the same draft writer.
 pub fn normalize_item_draft_json<D>(
     text: &str,
+    localize: impl FnOnce(&str) -> String,
     get_data: impl FnOnce() -> Result<D, ApiError>,
 ) -> Result<String, ApiError>
 where
@@ -100,8 +101,8 @@ where
     }
     // Text parsing precedes the state read: a headerless input is
     // `bad_request` even before initialization, matching the contract.
-    let draft =
-        pobr_item::ItemDraft::parse(text).map_err(|_| ApiError::bad_request("invalid_item"))?;
+    let draft = pobr_item::ItemDraft::parse(&localize(text))
+        .map_err(|_| ApiError::bad_request("invalid_item"))?;
     let data = get_data()?;
     item_edit::validate_item_draft(&draft, &data).map_err(map_edit_error)?;
     serde_json::to_string(&ItemTextResponse {

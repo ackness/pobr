@@ -7,7 +7,8 @@ import { bindT, slotLabel, statNameLabel, type Lang } from '../../lib/i18n';
 import { upgradeT } from '../../lib/upgradeText';
 import { craftT } from '../../lib/itemCraftingText';
 import { formatSignedNumber } from '../../lib/statDisplay';
-import { AppButton, AppTextarea } from '../shared/controls';
+import { ItemAffixEditor } from '../affixes/ItemAffixEditor';
+import { AppButton } from '../shared/controls';
 import { UnincludedModifiers } from '../shared/UnincludedModifiers';
 import { ItemDisplay } from './ItemDisplay';
 import { SwapGainCard } from './SwapGainCard';
@@ -41,14 +42,11 @@ export function ItemFit({ session, lang, input, onCompare, onReset, report, pend
     return typeof a === 'number' && typeof b === 'number' ? formatSignedNumber(b - a) : '—';
   };
   return <section className="item-fit" aria-label={tt('items.tryOn')}
-    onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); onClose(); } }}>
+    onKeyDown={event => { if (event.key === 'Escape' && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) { event.stopPropagation(); onClose(); } }}>
     {input !== null && <div className="item-editor">
       <label htmlFor={id}>{upgradeT(lang, 'itemText')}</label>
-      <AppTextarea id={id} rows={4} autoFocus spellCheck={false} value={text} placeholder={upgradeT(lang, 'pastePlaceholder')}
-        onChange={event => change(event.target.value)} onPaste={event => {
-          const pasted = event.clipboardData.getData('text/plain'); if (!pasted) return;
-          event.preventDefault(); change(pasted); onCompare(pasted);
-        }} />
+      <ItemAffixEditor id={id} rows={4} autoFocus value={text} lang={lang} label={upgradeT(lang, 'itemText')}
+        placeholder={upgradeT(lang, 'pastePlaceholder')} onChange={change} onItemPaste={onCompare} />
     </div>}
     {pending && <p className="items-hint" role="status">{upgradeT(lang, 'comparingPositions')}</p>}
     {error && <p className="calc-error" role="alert">{fitError(error, lang)}</p>}

@@ -24,7 +24,7 @@
 //! is the caller's part ([`super::translate_runs`]).
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use pobr_data::catalog::{StatLineTemplate, TextOrigin};
 
@@ -36,6 +36,7 @@ enum Segment {
     Placeholder {
         index: usize,
         signed: bool,
+        formatted: bool,
     },
 }
 
@@ -64,7 +65,9 @@ fn parse_template(text: &str) -> Option<Vec<Segment>> {
             // `{0}` / `{0:+d}`: the numeric index precedes the colon;
             // `{:+d}` (no index, which exists in the upstream dictionary) is
             // numbered automatically in the order placeholders appear.
-            let index_part = inner.split(':').next()?;
+            let (index_part, format) = inner
+                .split_once(':')
+                .map_or((inner, None), |(i, f)| (i, Some(f)));
             let index: usize = if index_part.is_empty() {
                 auto_index
             } else {
@@ -76,7 +79,8 @@ fn parse_template(text: &str) -> Option<Vec<Segment>> {
             }
             segments.push(Segment::Placeholder {
                 index,
-                signed: inner.split_once(':').is_some_and(|(_, spec)| spec == "+d"),
+                signed: format == Some("+d"),
+                formatted: format.is_some(),
             });
             i = end + 1;
         } else {
@@ -228,28 +232,6 @@ fn is_strong_anchor(skel: &str) -> bool {
     n >= 3 || (n >= 2 && skel.chars().any(is_dense_script))
 }
 
-/// Whether a template has a formatted placeholder (`{N:...}`, e.g. `{0:+d}`)
-/// — a slot with a format spec is a pure numeric slot, so this kind of
-/// template never enters the string-fallback index, keeping numeric
-/// template behaviour completely unchanged.
-fn has_numeric_format(text: &str) -> bool {
-    let bytes = text.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'{'
-            && let Some(rel) = text[i..].find('}')
-        {
-            if text[i + 1..i + rel].contains(':') {
-                return true;
-            }
-            i += rel + 1;
-            continue;
-        }
-        i += 1;
-    }
-    false
-}
-
 /// Which captured values a match accepts besides numeric-shaped ones.
 #[derive(Debug, Clone, Copy)]
 struct Captures {
@@ -386,6 +368,100 @@ struct CompiledTemplate {
     origin: Option<TextOrigin>,
 }
 
+/// Target-side indices compiled on demand for intra-line mixed-language input
+/// parsing (`LineParser`): validates target-language captures inside a
+/// source-language template (e.g. `配置 Arcane Focus`, `羁绊：+60 to maximum Life`)
+/// and parses target-language templates holding source-language captures
+/// (e.g. `Allocates 秘术专注`, `Bonded: +60 生命上限`).
+#[derive(Debug, Clone)]
+struct MixedTargetIndex {
+    /// Exact known target names from `base_names.values()`.
+    exact_names: HashSet<String>,
+    /// ASCII-lowercased target name -> unique canonical spelling (`None` on collision).
+    ci_names: HashMap<String, Option<String>>,
+    /// Compiled target-side segments + line count, aligned with `LineTranslator::templates`.
+    en_segments: Vec<Option<(Vec<Segment>, usize)>>,
+    /// Target-side skeleton -> template indices for strict numeric-template validation.
+    numeric_buckets: HashMap<String, Vec<usize>>,
+    anchors: StringAnchors,
+    multiline_anchors: StringAnchors,
+    /// Maximum line count of any target-side template.
+    max_lines: usize,
+    /// First-line skeleton -> max target-side span.
+    first_lines: HashMap<String, usize>,
+    /// Open first-line anchors for multi-line target-side string templates.
+    open_first_lines: Vec<(String, String, usize)>,
+}
+
+/// Look up exact anchors at the byte lengths present in this dictionary. `get` skips
+/// lengths which would split a Unicode code point in the input.
+#[derive(Debug, Clone, Default)]
+struct AnchorIndex {
+    lengths: BTreeSet<usize>,
+    templates: HashMap<String, Vec<usize>>,
+}
+
+impl AnchorIndex {
+    fn insert(&mut self, segment: Option<&Segment>, index: usize) -> bool {
+        let Some(Segment::Literal(literal)) = segment else {
+            return false;
+        };
+        let key = skeleton(literal);
+        if !is_strong_anchor(&key) {
+            return false;
+        }
+        self.lengths.insert(key.len());
+        self.templates.entry(key).or_default().push(index);
+        true
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+struct StringAnchors {
+    prefix: AnchorIndex,
+    suffix: AnchorIndex,
+}
+
+impl StringAnchors {
+    fn insert(&mut self, segments: &[Segment], index: usize) -> bool {
+        let prefix = self.prefix.insert(segments.first(), index);
+        let suffix = self.suffix.insert(segments.last(), index);
+        prefix || suffix
+    }
+
+    fn candidates(&self, line: &str, templates: &[CompiledTemplate]) -> Vec<usize> {
+        let mut strongest = HashMap::<usize, usize>::new();
+        for (index, suffix) in [(&self.prefix, false), (&self.suffix, true)] {
+            for &len in index.lengths.range(..=line.len()) {
+                let key = if suffix {
+                    line.get(line.len() - len..)
+                } else {
+                    line.get(..len)
+                };
+                if let Some(key) = key
+                    && let Some(matches) = index.templates.get(key)
+                {
+                    let strength = key.chars().count();
+                    for &i in matches {
+                        let best = strongest.entry(i).or_default();
+                        *best = (*best).max(strength);
+                    }
+                }
+            }
+        }
+        // Official before supplement, then strongest anchor and original template order.
+        let mut ordered: Vec<_> = strongest.into_iter().collect();
+        ordered.sort_unstable_by_key(|&(i, strength)| {
+            (
+                templates[i].origin.is_some(),
+                std::cmp::Reverse(strength),
+                i,
+            )
+        });
+        ordered.into_iter().map(|(i, _)| i).collect()
+    }
+}
+
 /// A one-direction line translator over a set of template pairs.
 #[derive(Debug, Clone)]
 pub struct LineTranslator {
@@ -395,16 +471,8 @@ pub struct LineTranslator {
     /// Skeleton -> candidate template indices (multiple candidates sharing
     /// a skeleton are matched exactly one by one; the primary channel for numeric templates).
     buckets: HashMap<String, Vec<usize>>,
-    /// First-segment literal skeleton -> candidate indices (the prefix
-    /// anchor index for string-placeholder templates).
-    prefix_index: HashMap<String, Vec<usize>>,
-    /// Last-segment literal skeleton -> candidate indices (the suffix
-    /// anchor index; e.g. "{0} 继承").
-    suffix_index: HashMap<String, Vec<usize>>,
-    /// The anchor indices of multi-line templates, kept apart so that a
-    /// single-line text never scans them and a joined one scans only them.
-    multiline_prefix_index: HashMap<String, Vec<usize>>,
-    multiline_suffix_index: HashMap<String, Vec<usize>>,
+    anchors: StringAnchors,
+    multiline_anchors: StringAnchors,
     /// The most lines any source template has (1 when none spans lines).
     max_lines: usize,
     /// Skeleton of a multi-line template's first line -> the most lines a
@@ -442,6 +510,8 @@ pub struct LineTranslator {
     /// Whether a roll range fills a numeric slot (see
     /// [`Self::accept_range_values`]).
     range_values: bool,
+    /// Optional target-side index for intra-line mixed-language input parsing.
+    mixed: Option<MixedTargetIndex>,
 }
 
 impl LineTranslator {
@@ -456,10 +526,8 @@ impl LineTranslator {
             .chain(templates.iter().filter(|pair| pair.origin.is_some()));
         let mut compiled: Vec<CompiledTemplate> = Vec::new();
         let mut buckets: HashMap<String, Vec<usize>> = HashMap::new();
-        let mut prefix_index: HashMap<String, Vec<usize>> = HashMap::new();
-        let mut suffix_index: HashMap<String, Vec<usize>> = HashMap::new();
-        let mut multiline_prefix_index: HashMap<String, Vec<usize>> = HashMap::new();
-        let mut multiline_suffix_index: HashMap<String, Vec<usize>> = HashMap::new();
+        let mut anchors = StringAnchors::default();
+        let mut multiline_anchors = StringAnchors::default();
         let mut max_lines = 1;
         let mut first_lines: HashMap<String, usize> = HashMap::new();
         let mut open_first_lines: BTreeMap<(String, String), usize> = BTreeMap::new();
@@ -470,11 +538,6 @@ impl LineTranslator {
             };
             let lines = line_count(&src);
             max_lines = max_lines.max(lines);
-            let (prefix_index, suffix_index) = if lines > 1 {
-                (&mut multiline_prefix_index, &mut multiline_suffix_index)
-            } else {
-                (&mut prefix_index, &mut suffix_index)
-            };
             let idx = compiled.len();
             buckets
                 .entry(template_skeleton(&src_segments))
@@ -486,23 +549,22 @@ impl LineTranslator {
             let has_placeholder = src_segments
                 .iter()
                 .any(|s| matches!(s, Segment::Placeholder { .. }));
-            let mut anchored = false;
-            if has_placeholder && !has_numeric_format(&pair.src) {
-                if let Some(Segment::Literal(lit)) = src_segments.first() {
-                    let key = skeleton(lit);
-                    if is_strong_anchor(&key) {
-                        prefix_index.entry(key).or_default().push(idx);
-                        anchored = true;
-                    }
-                }
-                if let Some(Segment::Literal(lit)) = src_segments.last() {
-                    let key = skeleton(lit);
-                    if is_strong_anchor(&key) {
-                        suffix_index.entry(key).or_default().push(idx);
-                        anchored = true;
-                    }
-                }
-            }
+            let index = if lines > 1 {
+                &mut multiline_anchors
+            } else {
+                &mut anchors
+            };
+            let anchored = has_placeholder
+                && !src_segments.iter().any(|s| {
+                    matches!(
+                        s,
+                        Segment::Placeholder {
+                            formatted: true,
+                            ..
+                        }
+                    )
+                })
+                && index.insert(&src_segments, idx);
             if lines > 1
                 && let Some(first) = src.split('\n').next().and_then(parse_template)
             {
@@ -535,10 +597,8 @@ impl LineTranslator {
         Self {
             templates: compiled,
             buckets,
-            prefix_index,
-            suffix_index,
-            multiline_prefix_index,
-            multiline_suffix_index,
+            anchors,
+            multiline_anchors,
             max_lines,
             first_lines,
             open_first_lines: open_first_lines
@@ -554,7 +614,156 @@ impl LineTranslator {
             target_names: HashSet::new(),
             translated_captures_only: false,
             range_values: false,
+            mixed: None,
         }
+    }
+
+    /// Compiles target-side indices for intra-line mixed-language input
+    /// matching (enabled only on `LineParser`, never on display renderers).
+    ///
+    /// Allows two verified mixed-language patterns:
+    /// 1. Source-language template embedding a known target-language name or a
+    ///    complete target-language numeric modifier (e.g. `配置 Arcane Focus`,
+    ///    `羁绊：+60 to maximum Life`).
+    /// 2. Target-language string-placeholder template embedding a translatable
+    ///    source-language name or numeric modifier (e.g. `Allocates 秘术专注`,
+    ///    `Bonded: +60 生命上限`).
+    pub fn enable_mixed_target_matching(&mut self) {
+        let mut exact_names: HashSet<String> = HashSet::new();
+        let mut ci_names: HashMap<String, Option<String>> = HashMap::new();
+        for target_name in self.base_names.values() {
+            exact_names.insert(target_name.clone());
+            let lower = target_name.to_ascii_lowercase();
+            ci_names
+                .entry(lower)
+                .and_modify(|slot| {
+                    if slot.as_deref() != Some(target_name.as_str()) {
+                        *slot = None;
+                    }
+                })
+                .or_insert_with(|| Some(target_name.clone()));
+        }
+
+        let mut en_segments = Vec::with_capacity(self.templates.len());
+        let mut numeric_buckets: HashMap<String, Vec<usize>> = HashMap::new();
+        let mut anchors = StringAnchors::default();
+        let mut multiline_anchors = StringAnchors::default();
+        let mut max_lines = 1usize;
+        let mut first_lines: HashMap<String, usize> = HashMap::new();
+        let mut open_first_lines: BTreeMap<(String, String), usize> = BTreeMap::new();
+
+        for (idx, template) in self.templates.iter().enumerate() {
+            let Some(segments) = parse_template(&template.en) else {
+                en_segments.push(None);
+                continue;
+            };
+            let lines = line_count(&template.en);
+            max_lines = max_lines.max(lines);
+            numeric_buckets
+                .entry(template_skeleton(&segments))
+                .or_default()
+                .push(idx);
+
+            let index = if lines > 1 {
+                &mut multiline_anchors
+            } else {
+                &mut anchors
+            };
+            let anchored = segments.iter().any(|s| {
+                matches!(
+                    s,
+                    Segment::Placeholder {
+                        formatted: false,
+                        ..
+                    }
+                )
+            }) && index.insert(&segments, idx);
+            if lines > 1
+                && anchored
+                && let Some(first) = template.en.split('\n').next().and_then(parse_template)
+            {
+                let most = first_lines.entry(template_skeleton(&first)).or_default();
+                *most = (*most).max(lines);
+                if first
+                    .iter()
+                    .any(|s| matches!(s, Segment::Placeholder { .. }))
+                {
+                    let literal_skeleton = |segment: Option<&Segment>| match segment {
+                        Some(Segment::Literal(lit)) => skeleton(lit),
+                        _ => String::new(),
+                    };
+                    let ends = (
+                        literal_skeleton(first.first()),
+                        literal_skeleton(first.last()),
+                    );
+                    let most = open_first_lines.entry(ends).or_default();
+                    *most = (*most).max(lines);
+                }
+            }
+            en_segments.push(Some((segments, lines)));
+        }
+
+        self.mixed = Some(MixedTargetIndex {
+            exact_names,
+            ci_names,
+            en_segments,
+            numeric_buckets,
+            anchors,
+            multiline_anchors,
+            max_lines,
+            first_lines,
+            open_first_lines: open_first_lines
+                .into_iter()
+                .map(|((head, tail), lines)| (head, tail, lines))
+                .collect(),
+        });
+    }
+
+    /// Validates whether `line` is a complete target-language numeric modifier
+    /// matching a known template, returning its canonical target form.
+    pub fn matches_target_numeric(&self, line: &str) -> Option<String> {
+        let mixed = self.mixed.as_ref()?;
+        let trimmed = line.trim();
+        let skel = skeleton(trimmed);
+        let lines = line_count(trimmed);
+        self.match_target_numeric_with(mixed, trimmed, &skel, lines)
+    }
+
+    fn match_target_numeric_with(
+        &self,
+        mixed: &MixedTargetIndex,
+        text: &str,
+        skel: &str,
+        lines: usize,
+    ) -> Option<String> {
+        let candidates = mixed.numeric_buckets.get(skel)?;
+        candidates.iter().find_map(|&i| {
+            let (segments, en_lines) = mixed.en_segments[i].as_ref()?;
+            if *en_lines != lines {
+                return None;
+            }
+            let values = match_segments(text, segments, self.numeric_captures())?;
+            Some(render_en(&self.templates[i].en, &values))
+        })
+    }
+
+    /// Validates a non-numeric capture that is already written in the target
+    /// language: accepts only a unique dictionary name or a complete
+    /// target-language numeric modifier line.
+    fn validate_target_capture(&self, value: &str) -> Option<String> {
+        let mixed = self.mixed.as_ref()?;
+        let trimmed = value.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        if mixed.exact_names.contains(trimmed) {
+            return Some(trimmed.to_string());
+        }
+        if let Some(Some(canonical)) = mixed.ci_names.get(&trimmed.to_ascii_lowercase()) {
+            return Some(canonical.clone());
+        }
+        let skel = skeleton(trimmed);
+        self.match_target_numeric_with(mixed, trimmed, &skel, 1)
     }
 
     /// Makes a string capture that holds a letter count only when it
@@ -703,7 +912,11 @@ impl LineTranslator {
     /// rolled skeleton is looked up too).
     pub fn span_from(&self, line: &str) -> usize {
         let line = line.trim();
-        if self.max_lines == 1 || line.contains('\n') {
+        let max_lines = self
+            .mixed
+            .as_ref()
+            .map_or(self.max_lines, |mixed| self.max_lines.max(mixed.max_lines));
+        if max_lines == 1 || line.contains('\n') {
             return 1;
         }
         // Numeric values and whitespace leave no trace in a skeleton, so a
@@ -719,6 +932,17 @@ impl LineTranslator {
         for (head, tail, lines) in &self.open_first_lines {
             if *lines > span && skel.starts_with(head.as_str()) && skel.ends_with(tail.as_str()) {
                 span = *lines;
+            }
+        }
+        if let Some(mixed) = &self.mixed {
+            if let Some(&most) = mixed.first_lines.get(&skel) {
+                span = span.max(most);
+            }
+            for (head, tail, lines) in &mixed.open_first_lines {
+                if *lines > span && skel.starts_with(head.as_str()) && skel.ends_with(tail.as_str())
+                {
+                    span = *lines;
+                }
             }
         }
         span
@@ -743,7 +967,11 @@ impl LineTranslator {
         let line = normalize_line_breaks(line.trim());
         let line = line.as_ref();
         let lines = line_count(line);
-        if lines > self.max_lines {
+        let max_lines = self
+            .mixed
+            .as_ref()
+            .map_or(self.max_lines, |mixed| self.max_lines.max(mixed.max_lines));
+        if lines > max_lines {
             return None;
         }
         if lines == 1
@@ -762,6 +990,11 @@ impl LineTranslator {
         // misses (the capture contains name characters, so the skeleton no
         // longer aligns), so candidates are instead picked by strong prefix/suffix anchors.
         if let Some(out) = self.translate_string_line(line, &line_skel, lines) {
+            return Some(out);
+        }
+        // Intra-line mixed target fallback: target-language template with
+        // source-language captures (e.g. `Allocates 秘术专注`, `Bonded: +60 生命上限`).
+        if let Some(out) = self.translate_mixed_target_line(line, &line_skel, lines) {
             return Some(out);
         }
         if lines > 1 {
@@ -858,44 +1091,12 @@ impl LineTranslator {
         line_skel: &str,
         lines: usize,
     ) -> Option<(String, Option<TextOrigin>)> {
-        let (prefix_index, suffix_index) = if lines > 1 {
-            (&self.multiline_prefix_index, &self.multiline_suffix_index)
+        let anchors = if lines > 1 {
+            &self.multiline_anchors
         } else {
-            (&self.prefix_index, &self.suffix_index)
+            &self.anchors
         };
-        // idx -> the strongest anchor length seen so far (the same template
-        // can be selected by both prefix and suffix; keep the stronger one for ordering).
-        let mut candidates: HashMap<usize, usize> = HashMap::new();
-        for (key, idxs) in prefix_index {
-            if line_skel.starts_with(key.as_str()) {
-                let len = key.chars().count();
-                for &i in idxs {
-                    let entry = candidates.entry(i).or_insert(0);
-                    *entry = (*entry).max(len);
-                }
-            }
-        }
-        for (key, idxs) in suffix_index {
-            if line_skel.ends_with(key.as_str()) {
-                let len = key.chars().count();
-                for &i in idxs {
-                    let entry = candidates.entry(i).or_insert(0);
-                    *entry = (*entry).max(len);
-                }
-            }
-        }
-        if candidates.is_empty() {
-            return None;
-        }
-        // Deterministic order: every official template before any supplement (a
-        // supplement only fills what no official template renders), then the
-        // strongest anchor, ties broken by ascending index.
-        let mut ordered: Vec<(bool, usize, usize)> = candidates
-            .into_iter()
-            .map(|(i, len)| (self.templates[i].origin.is_some(), len, i))
-            .collect();
-        ordered.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)).then(a.2.cmp(&b.2)));
-        for (_, _, i) in ordered {
+        for i in anchors.candidates(line_skel, &self.templates) {
             let candidate = &self.templates[i];
             if candidate.lines != lines {
                 continue;
@@ -932,12 +1133,86 @@ impl LineTranslator {
                             *value = translated;
                             origin = TextOrigin::combine(origin, value_origin);
                         }
-                        None => untranslated_word |= value.chars().any(char::is_alphabetic),
+                        None => {
+                            if let Some(canonical) = self.validate_target_capture(value) {
+                                *value = canonical;
+                            } else {
+                                untranslated_word |= value.chars().any(char::is_alphabetic);
+                            }
+                        }
                     }
                 }
                 if untranslated_word && self.translated_captures_only {
                     continue;
                 }
+                return Some((render_en(&candidate.en, &values), origin));
+            }
+        }
+        None
+    }
+
+    /// Intra-line mixed-language fallback for target-language templates holding
+    /// source-language captures (e.g. `Allocates 秘术专注`, `Bonded: +60 生命上限`).
+    /// Requires at least one capture to translate from the source language, and
+    /// every other non-numeric capture to be a unique dictionary name or
+    /// complete target-language numeric modifier.
+    fn translate_mixed_target_line(
+        &self,
+        line: &str,
+        line_skel: &str,
+        lines: usize,
+    ) -> Option<(String, Option<TextOrigin>)> {
+        let mixed = self.mixed.as_ref()?;
+        let anchors = if lines > 1 {
+            &mixed.multiline_anchors
+        } else {
+            &mixed.anchors
+        };
+        let captures = Captures {
+            strings: true,
+            ..self.numeric_captures()
+        };
+        for i in anchors.candidates(line_skel, &self.templates) {
+            let candidate = &self.templates[i];
+            let Some((en_segments, en_lines)) = mixed.en_segments[i].as_ref() else {
+                continue;
+            };
+            if *en_lines != lines {
+                continue;
+            }
+            let Some(mut values) = match_segments(line, en_segments, captures) else {
+                continue;
+            };
+            if percent_slots(en_segments).any(|index| {
+                values
+                    .get(&index)
+                    .is_some_and(|v| v.chars().any(char::is_alphabetic))
+            }) {
+                continue;
+            }
+            if en_segments.iter().any(|segment| matches!(segment,
+                Segment::Placeholder { index, formatted: true, .. } if values.get(index).is_some_and(|v| !captures.accepts_numeric(v)))) {
+                continue;
+            }
+            let mut origin = candidate.origin;
+            let mut translated_any = false;
+            let mut valid = true;
+            for value in values.values_mut() {
+                if captures.accepts_numeric(value) {
+                    continue;
+                }
+                if let Some((translated, value_origin)) = self.translate_value(value) {
+                    *value = translated;
+                    origin = TextOrigin::combine(origin, value_origin);
+                    translated_any = true;
+                } else if let Some(canonical) = self.validate_target_capture(value) {
+                    *value = canonical;
+                } else {
+                    valid = false;
+                    break;
+                }
+            }
+            if valid && translated_any {
                 return Some((render_en(&candidate.en, &values), origin));
             }
         }

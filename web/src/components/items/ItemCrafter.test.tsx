@@ -48,13 +48,13 @@ beforeEach(() => {
   });
 });
 
-it('loads the rare base and preserves the equipped item in the draft preview', async () => {
-  expect(render()).toContain('role="status"');
+it.each([original, original.replace('Sapphire Ring', '  Sapphire Ring  ').replaceAll('\n', '\r\n')])('preserves the equipped rare item text in the draft preview', async text => {
+  expect(render(text)).toContain('role="status"');
   hooks.effect!();
   await vi.waitFor(() => expect(hooks.slots[0]).not.toBeNull());
-  expect(render()).toContain('Draft preview');
-  expect(harness.normalize).toHaveBeenCalledWith(original);
-  expect(harness.workbench).toHaveBeenLastCalledWith(expect.objectContaining({ initialText: original,
+  expect(render(text)).toContain('Draft preview');
+  expect(harness.normalize).toHaveBeenCalledWith(text);
+  expect(harness.workbench).toHaveBeenLastCalledWith(expect.objectContaining({ initialText: text,
     base: expect.objectContaining({ name: 'Sapphire Ring' }), session }));
 });
 

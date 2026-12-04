@@ -12,8 +12,12 @@ pub fn display_catalog_json() -> Result<String, String> {
 }
 
 pub fn classify_item_lines_json(text: &str) -> Result<String, String> {
+    let normalized = locales::with_session(|session| session.normalize_input(text));
     api_catalog::classify_item_lines_json(
-        text,
+        normalized
+            .as_ref()
+            .map_or(text, |input| input.text.as_str()),
+        normalized.as_ref().map(|input| input.line_spans.as_slice()),
         state::tier_index,
         state::base_item_tags,
         state::special_affix_ids,

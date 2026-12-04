@@ -28,6 +28,8 @@
 pub mod fallback;
 pub mod lines;
 pub mod pack;
+mod tc_to_sc;
+pub use tc_to_sc::traditional_to_simplified;
 
 pub use fallback::{LocaleSet, chain_codes, resolve_chain};
 pub use lines::{LineParser, LineRenderer, LineTranslator};

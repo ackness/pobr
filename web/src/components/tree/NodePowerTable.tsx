@@ -8,7 +8,7 @@ import { formatApiError } from '../../api/error';
 import { messages, type Lang } from '../../lib/i18n';
 import { passivePlanningContext, withTravelAttributes } from '../../lib/passivePlanner';
 import { evaluateNodePower, filterPowerRows, powerCandidates, rankPowerRows, type PowerRow, type PowerSort } from '../../lib/nodePower';
-import { passiveNodeMatches, passiveNodeName, type PassiveNodeNames } from './passiveNodeNames';
+import { passiveNodeMatcher, passiveNodeName, type PassiveNodeNames } from './passiveNodeNames';
 import './nodePower.css';
 import { treeStatLabel, powerGain } from './treePresentation';
 
@@ -55,8 +55,11 @@ export function NodePowerTable({ session, nodes, nodeNames, lang, stat, stats, o
   [nodes, session.allocatedNodes, session.character?.class_name, session.weaponSwap, session.jewels, ascendancy, session.calc?.tree_effects]);
   const candidates = useMemo(() => powerCandidates(nodes, context, session.allocatedNodes, ascendancy), [nodes, context, session.allocatedNodes, ascendancy]);
   const results = completed?.key === key ? completed : null;
-  const filtered = useMemo(() => filterPowerRows(candidates.map(row => results?.rows.get(row.node.skill) ?? row), '', small)
-    .filter(row => passiveNodeMatches(row.node, search, nodeNames)), [candidates, results, small, search, nodeNames]);
+  const filtered = useMemo(() => {
+    const matches = passiveNodeMatcher(search, nodeNames);
+    return filterPowerRows(candidates.map(row => results?.rows.get(row.node.skill) ?? row), '', small)
+      .filter(row => matches(row.node));
+  }, [candidates, results, small, search, nodeNames]);
   const ranked = useMemo(() => rankPowerRows(filtered, sort, ascending), [filtered, sort, ascending]);
   const pending = filtered.filter(row => row.status === 'pending').length;
   const skipped = filtered.filter(row => !['pending', 'ready'].includes(row.status)).length;

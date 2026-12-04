@@ -38,7 +38,7 @@ import { NodePowerTable } from './NodePowerTable';
 import { useTreeLocation } from './useTreeLocation';
 import { placedRouteNodes, routeViewBox, type RouteScope } from './plannedRoute';
 import { PanelRightClose, PanelRightOpen } from 'lucide-react';
-import { passiveNodeMatches, translatePassiveCard, type PassiveNodeNames } from './passiveNodeNames';
+import { passiveNodeMatcher, translatePassiveCard, type PassiveNodeNames } from './passiveNodeNames';
 import { TreeTooltip } from './TreeTooltip';
 import { TreeAttributePanel, allocatedAttributeNodes } from './TreeAttributePanel';
 import { TreeJewelEditor } from './TreeJewelEditor';
@@ -234,7 +234,7 @@ export function TreeCanvas({ focusNode, consumedLocation, ascendancyFocus, alloc
   const matches = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (q.length < 2) return null;
-    return placed.filter(node => passiveNodeMatches(node, q, nodeNames))
+    return placed.filter(passiveNodeMatcher(q, nodeNames))
       .sort((a, b) => a.skill - b.skill);
   }, [placed, search, nodeNames]);
   const searchHits = useMemo(() => matches && new Set(matches.map(node => node.skill)), [matches]);

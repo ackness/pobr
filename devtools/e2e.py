@@ -48,6 +48,8 @@ SPEC = ".spec.ts"
 TREE = ("passive-*", "tree-*", "weapon-set-tree", "compare-trees", "node-power", "scratch-build", "upgrade-guidance")
 ITEMS = ("item-*", "affix-local-properties", "unique-catalog", "market-*", "custom-modifier-blocks",
          "utility-selection", "limbs", "@item-display")
+AFFIX_EDITOR = ("equipment-session", "passive-jewels", "limbs", "item-crafter", "item-replacement",
+                "replacement-continuity", "@item-display", "@controls")
 SKILLS = ("skill-*", "support-*", "gem-corrupted", "minion-selection", "unresolved-gem-persistence", "@controls")
 CALCS = ("calcs-breakdown", "workbench", "@calcs-config")
 CONFIG = ("config-*", "party", "@calcs-config")
@@ -87,6 +89,8 @@ AFFECTED = (
     ("web/src/styles/*", LAYOUT),
     # Pages and their components.
     ("web/src/components/tree/*", TREE), ("web/src/app/pages-tree.css", TREE),
+    ("web/src/components/affixes/*", AFFIX_EDITOR), ("web/src/lib/itemTextEdit.ts", AFFIX_EDITOR),
+    ("web/src/lib/itemClipboard.ts", AFFIX_EDITOR), ("web/src/lib/marketAffixEditor.ts", AFFIX_EDITOR),
     ("web/src/components/items/*", ITEMS),
     ("web/src/components/skills/*", SKILLS), ("web/src/app/pages/skills/*", SKILLS),
     ("web/src/app/pages-skills.css", SKILLS),

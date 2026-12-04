@@ -40,7 +40,19 @@ fn classify(version_dir: &str) -> Vec<Value> {
 
 fn classified_lines(text: &str) -> Vec<Value> {
     let json = pobr_wasm::classify_item_lines_json(text).expect("classify");
-    serde_json::from_str(&json).expect("parse lines json")
+    let mut lines: Vec<Value> = serde_json::from_str(&json).expect("parse lines json");
+    // These fixtures are canonical, with one source line per classified line.
+    for line in &mut lines {
+        let span = line
+            .as_object_mut()
+            .unwrap()
+            .remove("source_lines")
+            .unwrap();
+        let start = span[0].as_u64().unwrap() as usize;
+        assert_eq!(span[1], start + 1);
+        assert!(text.lines().nth(start).is_some());
+    }
+    lines
 }
 
 fn assert_glove_tiers(lines: &[Value]) {
@@ -760,4 +772,88 @@ fn staged_releasing_data_keeps_special_tiers_available_and_resets_cached_pools()
 
     staged_pack::init(None);
     assert_eq!(classified_lines(HYBRID_GLOVES), reference);
+}
+
+#[test]
+fn mixed_item_has_the_same_tiers_stats_and_unknown_line_diagnostic() {
+    let dir = repo_data_root().join(pobr_gamedata::data_version());
+    pobr_wasm::init_data_from_dir(dir.to_str().unwrap()).unwrap();
+    let unknown = "測試用未知詞綴";
+    let english = format!(
+        "{}\n{unknown}",
+        RARE_ITEM.replace("+190", "{fractured}+190")
+    );
+    let mixed = format!(
+        "物品類別：胸甲\r\n稀有度：稀有\r\nApocalypse Pelt\r\nFalconer's Jacket\r\n物品等級：８１\r\n{{fractured}}+190 生命上限\r\n+34% to Cold Resistance\r\n{unknown}"
+    );
+    let classify = |raw| -> Vec<Value> {
+        serde_json::from_str(&pobr_wasm::classify_item_lines_json(raw).unwrap()).unwrap()
+    };
+    let mut actual = classify(&mixed);
+    let mut expected = classify(&english);
+    assert!(
+        actual
+            .iter()
+            .any(|line| line["text"] == "+190 to maximum Life"
+                && line["modifier_sources"] == json!(["fractured"])
+                && line["source_lines"] == json!([5, 6]))
+    );
+    for line in actual.iter_mut().chain(&mut expected) {
+        line.as_object_mut().unwrap().remove("source_lines");
+    }
+    assert_eq!(actual, expected);
+    let normalized = pobr_wasm::normalize_item_draft_json(&mixed).unwrap();
+    assert_eq!(
+        normalized,
+        pobr_wasm::normalize_item_draft_json(&english).unwrap()
+    );
+    let calculate = |raw: &str| -> Value {
+        let request = json!({"character":{"level":90,"class_name":"Monk"}, "items":[{"slot":"bodyarmour", "text":raw}], "socket_groups":[], "allocated_nodes":[]});
+        serde_json::from_str(&pobr_wasm::calculate_build_json(&request.to_string()).unwrap())
+            .unwrap()
+    };
+    let request = json!({"character":{"level":90,"class_name":"Monk"}, "items":[{"slot":"bodyarmour", "text":mixed}], "socket_groups":[], "allocated_nodes":[]});
+    let exported = pobr_wasm::encode_build_json(&request.to_string()).unwrap();
+    let decoded: Value =
+        serde_json::from_str(&pobr_wasm::decode_build_json(&exported).unwrap()).unwrap();
+    let exported_text = decoded["items"]["equipped"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|it| it["slot"] == "bodyarmour")
+        .unwrap()["text"]
+        .as_str()
+        .unwrap();
+    assert!(exported_text.contains("{fractured}+190 to maximum Life"));
+    assert!(exported_text.contains(unknown));
+    // Free-text drafts may append a modifier after the clipboard's final state line.
+    let mut with_state = request.clone();
+    with_state["items"][0]["text"] = json!(format!("{mixed}\r\n已腐化\r\n+10 to Strength"));
+    let code = pobr_wasm::encode_build_json(&with_state.to_string()).unwrap();
+    let restored: Value =
+        serde_json::from_str(&pobr_wasm::decode_build_json(&code).unwrap()).unwrap();
+    let classified = classify(restored["items"]["equipped"][0]["text"].as_str().unwrap());
+    assert!(
+        classified
+            .iter()
+            .any(|line| line["kind"] == "struct" && line["text"] == "Corrupted")
+    );
+    assert!(
+        classified
+            .iter()
+            .any(|line| line["kind"] == "explicit" && line["text"] == "+10 to Strength")
+    );
+
+    assert_eq!(
+        calculate(exported_text)["stats"],
+        calculate(&english)["stats"]
+    );
+    let actual = calculate(&mixed);
+    assert_eq!(actual["item_errors"], json!([]));
+    assert_eq!(actual["stats"], calculate(&english)["stats"]);
+    assert!(
+        actual["unsupported_modifiers"]
+            .to_string()
+            .contains(unknown)
+    );
 }

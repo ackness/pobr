@@ -4,7 +4,7 @@ import type { PassiveNode } from '../../api/types';
 import type { BuildSession } from '../../hooks/useBuildSession';
 import type { Lang } from '../../lib/i18n';
 import { TreePanel } from './TreePanel';
-import { passiveNodeMatches, usePassiveNodeNames, type PassiveNodeNames } from './passiveNodeNames';
+import { passiveNodeMatcher, usePassiveNodeNames, type PassiveNodeNames } from './passiveNodeNames';
 
 const backend = vi.hoisted(() => ({ loadPassiveTree: vi.fn(), translateLines: vi.fn() }));
 const hooks = await vi.hoisted(async () => {
@@ -51,7 +51,7 @@ test.each(['en-US', 'zh-CN', 'zh-TW'] as const)('equivalent node changes across 
   await flush();
   canvas = renderPanel(session, lang);
   const displayed = canvas.nodes;
-  const calls = lang === 'en-US' ? 0 : 1;
+  const calls = 1;
   expect(backend.translateLines).toHaveBeenCalledTimes(calls);
   const allocating = { ...session, allocatedNodes: [1], stateVersion: 1, busy: true, calc: null };
   canvas = renderPanel(allocating, lang);
@@ -61,7 +61,7 @@ test.each(['en-US', 'zh-CN', 'zh-TW'] as const)('equivalent node changes across 
   expect(canvas.nodes).toBe(displayed);
   await flush();
   expect(backend.translateLines).toHaveBeenCalledTimes(calls);
-  expect(passiveNodeMatches(nodes[0], '暴击', canvas.nodeNames)).toBe(lang !== 'en-US');
+  expect(passiveNodeMatcher('暴击', canvas.nodeNames)(nodes[0])).toBe(true);
 });
 
 test.each(['zh-CN', 'zh-TW'] as const)('stat cache survives recreated arrays and hidden or cleared searches in %s', async lang => {
@@ -73,17 +73,17 @@ test.each(['zh-CN', 'zh-TW'] as const)('stat cache survives recreated arrays and
   expect(backend.translateLines).not.toHaveBeenCalled();
   read(true, '暴击'); await flush();
   let names = read(true, '暴击');
-  expect(passiveNodeMatches(nodes[0], '暴击', names)).toBe(true);
+  expect(passiveNodeMatcher('暴击', names)(nodes[0])).toBe(true);
   await flush();
   names = read(false, ''); await flush();
-  expect(passiveNodeMatches(nodes[0], '暴击', names)).toBe(true);
+  expect(passiveNodeMatcher('暴击', names)(nodes[0])).toBe(true);
   read(true, 'Critical'); await flush();
   expect(backend.translateLines).toHaveBeenCalledTimes(1);
   const other = lang === 'zh-CN' ? 'zh-TW' : 'zh-CN';
   read(true, '精魂', other); await flush();
   expect(backend.translateLines).toHaveBeenCalledTimes(2);
   names = read(true, '暴击'); await flush();
-  expect(passiveNodeMatches(nodes[0], '暴击', names)).toBe(true);
+  expect(passiveNodeMatcher('暴击', names)(nodes[0])).toBe(true);
   expect(backend.translateLines).toHaveBeenCalledTimes(2);
 });
 
@@ -92,24 +92,24 @@ test('changed conquered stats refresh the cache and removing the transformation 
   renderPanel(session, 'zh-CN').onSearch('精魂');
   renderPanel(session, 'zh-CN'); await flush();
   const original = renderPanel(session, 'zh-CN');
-  expect(passiveNodeMatches(original.nodes[0], '暴击', original.nodeNames)).toBe(true);
+  expect(passiveNodeMatcher('暴击', original.nodeNames)(original.nodes[0])).toBe(true);
   const conquered = () => ({ ...session, calc: { ...session.calc!, tree_effects: { ...session.calc!.tree_effects!, nodes: {
     1: { name: 'Conquered Power', stats: ['30% increased Spirit'], replace: true },
   } } } });
   let canvas = renderPanel(conquered(), 'zh-CN');
   expect(canvas.nodes).not.toBe(original.nodes);
-  expect(passiveNodeMatches(canvas.nodes[0], '暴击', canvas.nodeNames)).toBe(false);
+  expect(passiveNodeMatcher('暴击', canvas.nodeNames)(canvas.nodes[0])).toBe(false);
   await flush();
   const transformed = renderPanel(conquered(), 'zh-CN');
-  expect(passiveNodeMatches(transformed.nodes[0], '精魂', transformed.nodeNames)).toBe(true);
+  expect(passiveNodeMatcher('精魂', transformed.nodeNames)(transformed.nodes[0])).toBe(true);
   expect(renderPanel(conquered(), 'zh-CN').nodes).toBe(transformed.nodes);
   await flush();
   expect(backend.translateLines).toHaveBeenCalledTimes(2);
   canvas = renderPanel(session, 'zh-CN');
-  expect(passiveNodeMatches(canvas.nodes[0], '精魂', canvas.nodeNames)).toBe(false);
+  expect(passiveNodeMatcher('精魂', canvas.nodeNames)(canvas.nodes[0])).toBe(false);
   await flush();
   canvas = renderPanel(session, 'zh-CN');
-  expect(passiveNodeMatches(canvas.nodes[0], '暴击', canvas.nodeNames)).toBe(true);
+  expect(passiveNodeMatcher('暴击', canvas.nodeNames)(canvas.nodes[0])).toBe(true);
   expect(backend.translateLines).toHaveBeenCalledTimes(3);
 });
 

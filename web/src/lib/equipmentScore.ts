@@ -151,7 +151,9 @@ export function tradeStatRemovals(text: string, templates: readonly StatTemplate
   return result;
 }
 
+export const ROLLED_DEFENCE_PROPERTY = /^(?:Armour|Evasion(?: Rating)?|Energy Shield|Spirit|(?:Runic )?Ward):/;
+
 /** Rolled properties already contain local affixes; probe their recalculated values instead. */
 export function itemForAffixProbes(text: string): string {
-  return text.split('\n').filter(line => !/^(?:Armour|Evasion(?: Rating)?|Energy Shield|Spirit|(?:Runic )?Ward):/.test(line.trim())).join('\n');
+  return text.split('\n').filter(line => !ROLLED_DEFENCE_PROPERTY.test(line.trim())).join('\n');
 }

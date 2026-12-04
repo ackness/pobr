@@ -57,6 +57,7 @@ vi.mock('./ItemCrafter', () => ({ ItemCrafter: (props: unknown) => { harness.new
 vi.mock('./UniqueCatalog', () => ({ UniqueCatalog: () => null }));
 vi.mock('./ItemOptimizer', () => ({ ItemOptimizer: () => null }));
 vi.mock('./ItemContribution', () => ({ ItemContribution: () => null }));
+vi.mock('../affixes/ItemAffixEditor', () => ({ ItemAffixEditor: ({ value }: { value: string }) => <textarea defaultValue={value} /> }));
 vi.mock('./ItemDisplay', () => ({ ItemDisplay: () => null }));
 vi.mock('./RuneSocketPicker', () => ({ RuneSocketPicker: ({ socket }: { socket: string }) => <button role="combobox" aria-label={socket} /> }));
 vi.mock('../shared/CopyButton', () => ({ CopyButton: () => <button>Copy</button> }));

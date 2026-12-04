@@ -1,7 +1,9 @@
+import { searchMatcher } from '../../lib/searchMatch';
+import { useSearchAliases } from '../../hooks/useSearchAliases';
 import { colon } from '../../app/text';
 import { localizedName } from '../../lib/chinese';
 import { AppButton, AppInput } from '../shared/controls';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { AppSelect } from '../shared/AppSelect';
 import { useLocalizedLines } from '../../hooks/useLocalizedLines';
 import { shownLines } from '../../lib/continuedLines';
@@ -25,7 +27,11 @@ export function ReplacementAugmentPicker({ plan, level, lang, disabled, onChange
     hint, level: option.required_level ?? 0, limit: option.limit, limitKey: option.limit_id ?? option.name,
   }; }).filter(option => option.level <= level)
     .sort((a, b) => a.group.localeCompare(b.group, lang) || a.label.localeCompare(b.label, lang));
-  const filtered = options.filter(option => `${option.label} ${option.value} ${option.hint}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
+  const entries = useMemo(() => plan.info.options.map(option => [option.name, ...option.lines]), [plan.info.options]);
+  const alternate = useSearchAliases(entries, query);
+  const byName = new Map(plan.info.options.map((option, i) => [option.name, alternate[i]]));
+  const match = searchMatcher(query);
+  const filtered = options.filter(option => match(option.label, option.value, option.hint, byName.get(option.value)));
   const custom = (sockets: number, runes = plan.runes) => onChange({ mode: 'custom', sockets, runes: runes.slice(0, sockets) });
   if (!plan.info.sockets && !plan.info.max_sockets) return null;
   return <section className="replacement-augments" aria-label={ut('augmentTitle')}>

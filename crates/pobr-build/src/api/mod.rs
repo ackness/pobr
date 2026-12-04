@@ -187,19 +187,11 @@ pub fn limb_slot_from_id(id: &str) -> Result<LimbSlot, String> {
 
 /// Localized input preprocessing using an explicit [`LocaleSession`].
 pub fn localize_input_text_with_session(session: &mut LocaleSession, text: &str) -> String {
-    let locales = session.input_locales();
-    if locales.codes.is_empty()
-        || !pobr_i18n::lines::may_contain_localized_text(text, locales.shares_english_script)
+    if text.is_ascii()
+        && !session.input_locales().shares_english_script
+        && !text.trim_start().starts_with("Item Class:")
     {
         return text.to_string();
     }
-    let parsers = session.input_parsers();
-    let span = |line: &str| parsers.iter().map(|p| p.span_from(line)).max().unwrap_or(1);
-    pobr_i18n::lines::parse_text_with(text, span, |line| {
-        parsers
-            .iter()
-            .filter(|parser| parser.is_localized(line))
-            .find_map(|parser| parser.translate_line(line))
-    })
-    .into_owned()
+    session.normalize_input(text).text
 }

@@ -84,6 +84,20 @@ stat 是游戏属性标识，stat set 是技能效果的一组数值，ModDb 是
 
 ### 完整物品、符文与复制脚本
 
+装备、药剂、咒符、超越肢体、树珠宝、珠宝规划候选和整件试穿／市集比较共用逐行编辑器。稀有度按当前语言显示，属性和词缀可用简中、繁中或英文混排填写，整件粘贴使用「原始文本」。逐行编辑按原文行范围回写，保留其余行的注解、空行和换行符。计算和 PoB 构筑码导出使用规范英文，无法识别的词缀保留原文供诊断。词缀选择器、物品库和词条台账支持空格分词，每个搜索词都须命中同一条记录，台账在分页前筛选。
+
+同一把弓的两种视图：[按词缀逐行编辑](assets/affix-editor-fields.webp) · [查看修改后的混排原文](assets/affix-editor-source.webp)。
+
+接入新的可编辑物品时，调用方持有草稿并提供一个可访问名称。以下示例中的 `draft` 是完整的 PoB 物品文本：
+
+```tsx
+import { ItemAffixEditor } from '../affixes/ItemAffixEditor';
+
+<ItemAffixEditor value={draft} lang={lang} label={itemLabel} onChange={setDraft} />
+```
+
+`onChange` 返回完整原文。保存、装备和重新试算由调用方触发。需要在整件粘贴后启动试算时可传 `onItemPaste`；一次粘贴先更新草稿，再通知调用方一次。普通逐行编辑仅更新草稿。已有格式的新物品直接使用这个入口。遇到新注解或新词缀分类时，扩展 Rust 的物品分类和来源行范围，再在 `itemTextEdit.ts` 中补对应的编辑规则与回归。需要按词缀池校验档位、等级和互斥组的页面可使用同目录的 `CraftingAffixEditor`；两种操作通过 `writeItemSource` 写回同一份原文。
+
 物品输入接受 PoB XML 文本和剪贴板分段。结构分隔符、功能物品基底名不是未支持词条；
 咒符授予 Guard 等实际未建模效果仍显示诊断，不计入生存，不能当作元数据隐藏。
 WeGame 魔法药剂／咒符只用一条标准基底行，修饰名、恢复／充能描述和额外需求保留为元数据。
@@ -468,8 +482,7 @@ Vite 从根 Cargo workspace 元数据读取应用发布版本。后端成功初�
 基底不可解析时报 `unique_base_unavailable`；未知需求等级保持未知。
 缺装备目录基底的草稿可存库，但不能预览装备。
 
-两者共用 `ItemDraftWorkbench` 和 `normalizeItemDraftJson`，通过 `ItemDraft`／`build_raw`
-规范文本，提供词缀数值编辑、符文选择、换装比较和物品库。预览／存库不换装，应用才换。
+两者共用 `ItemDraftWorkbench` 和 `normalizeItemDraftJson`，用规范文本验证草稿，按原始文本分类并记录来源行范围，提供词缀数值编辑、符文选择、换装比较和物品库。预览／存库不换装，应用才换。
 草稿可高于当前角色需求，装备预览仍拒绝不兼容物品。打造／目录可比较空槽，普通市集粘贴只发现已装备位置。
 目录存在不代表效果已计算，未支持诊断照常保留。
 
