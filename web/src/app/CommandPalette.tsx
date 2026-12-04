@@ -1,3 +1,4 @@
+import { searchMatcher } from '../lib/searchMatch';
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { CornerDownLeft } from 'lucide-react';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../components/ui/dialog';
@@ -10,6 +11,7 @@ import { paletteStats } from './paletteStats';
 import type { SettledCalc } from './motion/useSettledCalc';
 import type { Route } from './routes';
 import { matchingTiers } from './paletteTiers';
+import { pageNames } from './text';
 import { SHORTCUT_ROUTES } from './shortcuts';
 
 export interface PaletteProps {
@@ -35,7 +37,7 @@ export function CommandPalette({ open, onOpenChange, session, view, lang, pageLa
     if (open) { setQuery(''); setActiveIndex(0); }
   }
   const q = query.trim().toLowerCase();
-  const match = (...texts: string[]) => !q || texts.some(text => text.toLowerCase().includes(q));
+  const match = searchMatcher(q);
   const run = (action: () => void) => () => { onOpenChange(false); action(); };
 
   const stats = useMemo(() => paletteStats(view.calc, q, lang), [q, view.calc, lang]);
@@ -45,8 +47,8 @@ export function CommandPalette({ open, onOpenChange, session, view, lang, pageLa
     const effect = activeSkillEffects(group, catalog)[(group.main_active_skill ?? 1) - 1];
     const identity = effect?.skillId ?? JSON.stringify(group.gems);
     return { identity, index, enabled: group.enabled, label: `${index + 1}. ${effect ? skillDisplayName(effect.skillId, lang, catalog) : '—'}` };
-  }).sort((a, b) => Number(b.enabled) - Number(a.enabled)).filter(skill => { if (seenSkills.has(skill.identity)) return false; seenSkills.add(skill.identity); return match(skill.label); });
-  const pages = [...SHORTCUT_ROUTES, 'build' as Route].map((route, index) => ({ route, label: pageLabel(route), key: index < SHORTCUT_ROUTES.length ? String(index + 1) : '' })).filter(page => match(page.label));
+  }).sort((a, b) => Number(b.enabled) - Number(a.enabled)).filter(skill => { if (seenSkills.has(skill.identity)) return false; seenSkills.add(skill.identity); return match(skill.label, skill.identity, skillDisplayName(skill.identity, 'en-US', catalog), skillDisplayName(skill.identity, 'zh-CN', catalog)); });
+  const pages = [...SHORTCUT_ROUTES, 'build' as Route].map((route, index) => ({ route, label: pageLabel(route), key: index < SHORTCUT_ROUTES.length ? String(index + 1) : '' })).filter(page => match(page.label, page.route, page.route === 'overview' || page.route === 'build' ? pageNames('zh-CN')[page.route] : bindT('zh-CN')(`tab.${page.route}`)));
   const tiers = matchingTiers(query, lang);
   const actions = [
     { id: 'undo', label: tt('palette.undo'), run: () => { if (session.canUndo) session.undoEdit(); } },
@@ -76,6 +78,7 @@ export function CommandPalette({ open, onOpenChange, session, view, lang, pageLa
   }, [open, selectedIndex]);
 
   const onKeyDown = (event: KeyboardEvent) => {
+    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
     if (event.key === 'Escape') { event.preventDefault(); onOpenChange(false); return; }
     if (!entries.length) return;
     if (event.key === 'ArrowDown') { event.preventDefault(); setActiveIndex(i => (i + 1) % entries.length); }

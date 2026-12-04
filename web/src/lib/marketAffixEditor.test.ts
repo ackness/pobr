@@ -148,3 +148,17 @@ test('fractured modifiers remain fixed while still consuming their real affix sl
   value.rows = [];
   expect(() => buildAffixItem(value, pool, 80)).toThrow('fractured');
 });
+
+test('mapped Chinese rolls keep their original positions, separators and fractured lock', () => {
+  const raw = '稀有度：稀有\r\n混排\r\nSapphire Ring\r\n物品等級：８０\r\n  +80 生命上限（已分裂）\r\n\r\n{variant:1}{tags:fire} +33% 火焰抗性\r\nNote: 未知文字\r\n';
+  const parsed: ItemLineJson[] = [
+    { kind: 'explicit', text: '+80 to maximum Life', modifier_sources: ['fractured'], source_lines: [4, 5] },
+    { kind: 'explicit', text: '+33% to Fire Resistance', source_lines: [6, 7] },
+  ];
+  const value = createAffixDraft(raw, base, parsed, pool);
+  expect(value.rows.map(row => row.modId)).toEqual([life.id, fire.id]);
+  expect(value.rows[0].fractured).toBe(true);
+  expect(buildAffixItem(value, pool, 80)).toBe(raw);
+  value.rows[1] = { ...value.rows[1], edited: true, roll: 1 };
+  expect(buildAffixItem(value, pool, 80)).toContain(raw.replace('+33% 火焰抗性', '+35% to Fire Resistance'));
+});

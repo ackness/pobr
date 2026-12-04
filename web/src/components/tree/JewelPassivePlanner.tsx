@@ -3,12 +3,13 @@ import { DisclosureChevron } from '../shared/DisclosureChevron';
 import { formatSignedNumber, formatStat } from '../../lib/statDisplay';
 import { useHeadlineDamage } from '../../hooks/useMainMinion';
 import { useJobBeacon } from '../../app/jobs/useJobBeacon';
-import { AppButton, AppTextarea } from '../shared/controls';
+import { ItemAffixEditor } from '../affixes/ItemAffixEditor';
+import { AppButton } from '../shared/controls';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { AttributeChoice, CalculateBuildRequest, PassiveNode } from '../../api/types';
 import type { BuildSession } from '../../hooks/useBuildSession';
 import { messages, statNameLabel, type Lang } from '../../lib/i18n';
-import { normalizeCopiedItem } from '../../lib/itemReplacement';
+import { readCopiedItem } from '../../lib/itemClipboard';
 import {
   JEWEL_PASSIVE_CANDIDATE_LIMIT, planJewelPassiveUpgrades,
   type JewelPassiveCandidate, type JewelPassivePlan, type JewelPassivePlannerResult,
@@ -133,13 +134,13 @@ export function useJewelPassivePlanner({ session, lang, nodes, nodeLabel, onLoca
   const add = () => {
     if (!active || !selectedSocket || candidates.length >= JEWEL_PASSIVE_CANDIDATE_LIMIT) return;
     try {
-      const normalized = normalizeCopiedItem(raw);
-      if (candidates.some(candidate => candidate.jewel.socket_node === Number(selectedSocket) && candidate.jewel.text === normalized)) return;
+      const { source, normalized } = readCopiedItem(raw);
+      if (candidates.some(candidate => candidate.jewel.socket_node === Number(selectedSocket) && readCopiedItem(candidate.jewel.text).normalized === normalized)) return;
       const lines = normalized.split('\n');
       const rarity = lines.findIndex(line => /^Rarity:/i.test(line));
       const label = lines[rarity + 1] || text.text;
       setCandidates(previous => [...previous, { id: String(++sequence.current), label,
-        jewel: { socket_node: Number(selectedSocket), text: normalized } }]);
+        jewel: { socket_node: Number(selectedSocket), text: source } }]);
       setError('');
     } catch { setError(text.invalid); }
   };
@@ -223,7 +224,8 @@ export function JewelPassivePlanner({ planner }: { planner: JewelPassivePlannerS
       {text.addNodes} {applied.plan.allocate.length}{separator}{applied.plan.allocate.map(nodeLabel).join(' · ') || '—'}<br />
       {text.removeNodes} {applied.plan.deallocate.length}{separator}{applied.plan.deallocate.map(nodeLabel).join(' · ') || '—'}
     </p>}
-    <label className="jewel-plan-input">{text.text}<AppTextarea aria-label={text.text} value={raw} onChange={event => setRaw(event.target.value)} rows={5} /></label>
+    <div className="jewel-plan-input"><span>{text.text}</span>
+      <ItemAffixEditor label={text.text} value={raw} onChange={setRaw} lang={lang} rows={5} /></div>
     <div className="tree-planner-controls"><label>{text.socket}<AppSelect value={selectedSocket} ariaLabel={text.socket}
       onChange={setSocket} disabled={!sockets.length} placeholder={text.noSockets} options={sockets.map(({ node, cost }) => ({ value: String(node.skill),
         label: nodeLabel(node.skill), hint: `${text.socketCost}${separator}${cost}` }))} /></label>

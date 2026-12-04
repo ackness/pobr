@@ -1,3 +1,4 @@
+import { searchMatcher } from './searchMatch';
 import type { UniqueEntry, UniqueSelection } from '../api/uniques';
 import type { CraftingMetadata } from '../api/itemCrafting';
 import type { TradeBase, TradeCatalog } from './tradeOptimizer';
@@ -55,11 +56,11 @@ export function uniqueRolls(entry: UniqueEntry, selection: UniqueSelection) {
 
 export function filterUniques(entries: UniqueEntry[], query: string, itemClass: string, slot: string,
   catalog?: TradeCatalog, localized: ReadonlyMap<number, string> = new Map()): UniqueEntry[] {
-  const needle = query.trim().toLocaleLowerCase();
+  const match = searchMatcher(query);
   const allowed = slot && catalog ? new Set(basesForSlot(catalog, slot).map(base => base.name)) : null;
   return entries.filter(entry => (!itemClass || entry.bases.some(base => base.item_class === itemClass))
     && (!allowed || entry.bases.some(base => allowed.has(base.name)))
-    && (!needle || `${entry.name}\n${entry.raw}\n${localized.get(entry.id) ?? ''}`.toLocaleLowerCase().includes(needle)));
+    && match(entry.name, entry.raw, localized.get(entry.id)));
 }
 
 /** Unique-only bases do not belong in trade searches. Add them only to this local preview catalogue. */

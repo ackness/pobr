@@ -1,3 +1,4 @@
+import { searchMatcher } from '../../lib/searchMatch';
 import { useMemo } from 'react';
 import type { CalculateBuildResponse, DisplayStatCategory, MinionOutput } from '../../api/types';
 import { bindT, statCategoryLabel, type Lang } from '../../lib/i18n';
@@ -31,14 +32,12 @@ export function CalcSectionGrid({ calc, selectedMinion, lang, query, setQuery, c
   const sections = useMemo(() => {
     const catOf = new Map<string, DisplayStatCategory>(calc.stats.map((s) => [s.id, s.category]));
     const catalogOrder = new Map<string, number>(calc.stats.map((s, i) => [s.id, i]));
-    const q = query.trim().toLowerCase();
+    const match = searchMatcher(query);
     const names = selectedMinion ? Object.keys(selectedMinion.stats) : calc.stats.map(stat => stat.id);
     const filteredNames = names
       .filter(
         (name) =>
-          (q === '' ||
-          name.toLowerCase().includes(q) ||
-          statNameLabel(lang, name).toLowerCase().includes(q)),
+          match(name, statNameLabel(lang, name), statNameLabel('zh-CN', name)),
       )
       .sort((a, b) => {
         const ia = catalogOrder.get(a) ?? Number.MAX_SAFE_INTEGER;

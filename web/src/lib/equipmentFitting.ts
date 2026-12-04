@@ -1,6 +1,7 @@
+import { readCopiedItem } from './itemClipboard';
 import { getBackend } from '../api/backend';
 import type { CalculateBuildRequest, DisplayStatValue } from '../api/types';
-import { compareReplacementPositions, normalizeCopiedItem } from './itemReplacement';
+import { compareReplacementPositions } from './itemReplacement';
 import { evaluateVariants } from './optimize';
 import type { TradeBase } from './tradeOptimizer';
 
@@ -79,7 +80,7 @@ async function fitLimbs(
   limbSlots: readonly string[],
   signal: AbortSignal,
 ): Promise<EquipmentFit> {
-  const text = normalizeCopiedItem(raw);
+  const { source, normalized: text } = readCopiedItem(raw);
   if (/^(Unidentified|未鉴定|未鑑定)$/mi.test(text)) throw new Error('unidentified-item');
   const { backend, base } = await findLimbBase(text, signal);
   if (!base) throw new Error('unknown-base');
@@ -91,14 +92,14 @@ async function fitLimbs(
   const positions: FitPosition[] = [];
   for (const slot of targets) {
     signal.throwIfAborted();
-    const limbs = [...(request.limbs ?? []).filter(i => i.slot !== slot), { slot, text }];
+    const limbs = [...(request.limbs ?? []).filter(i => i.slot !== slot), { slot, text: source }];
     const result = await backend.calculateBuild({ ...request, limbs, breakdowns: [] });
     signal.throwIfAborted();
     const issue = result.item_errors.find(i => i.slot === slot);
     if (issue) throw new Error(issue.message);
     positions.push({ slot, after: result.stats, unsupported: result.unsupported_modifiers });
   }
-  return { text, before, positions };
+  return { text: source, before, positions };
 }
 
 /** Try the exact candidate (including its own runes), without touching the editor session. */
@@ -140,7 +141,7 @@ export async function fitEquipment(request: CalculateBuildRequest, before: Stat[
     if (error instanceof Error && error.message === 'unknown-base') {
       signal.throwIfAborted();
       if (limbSlots.length) return fitLimbs(request, before, raw, limbSlots, signal);
-      const { base } = await findLimbBase(normalizeCopiedItem(raw), signal);
+      const { base } = await findLimbBase(readCopiedItem(raw).normalized, signal);
       if (base && (base.item_class === 'IncursionArm' || base.item_class === 'IncursionLeg')) {
         throw new Error('wrong-slot');
       }

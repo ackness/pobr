@@ -1,7 +1,10 @@
+import { searchMatcher } from '../../lib/searchMatch';
+import { useSearchAliases } from '../../hooks/useSearchAliases';
 import { DisclosureChevron } from '../shared/DisclosureChevron';
 import { localizedName } from '../../lib/chinese';
 import { replaceUtility } from '../../lib/utilityItems';
-import { AppButton, AppInput, AppTextarea } from '../shared/controls';
+import { ItemAffixEditor } from '../affixes/ItemAffixEditor';
+import { AppButton, AppInput } from '../shared/controls';
 import { UniqueCatalog } from './UniqueCatalog';
 import { uniqueT } from '../../lib/uniqueCatalogText';
 import { ItemCrafter, EquippedItemCrafter, useEquippedItemDraft } from './ItemCrafter';
@@ -518,13 +521,8 @@ export function ItemsPanel({ session, lang, onUpgrade, initialSlot }: Props) {
           {editing ? (
             <div className="item-editor">
               <p className="items-hint">{tt('items.hint')}</p>
-              <AppTextarea
-                rows={10}
-                value={draft}
-                spellCheck={false}
-                aria-label={`${selected} item text`}
-                onChange={(e) => setDraft(e.target.value)}
-              />
+              <ItemAffixEditor key={draftKey} rows={10} value={draft} lang={lang}
+                label={lang === 'en-US' ? `${selected} item text` : `${slotLabel(lang, selected)} · ${tt('items.editLines')}`} onChange={setDraft} />
               <div className="item-editor-actions">
                 <AppButton className="button-primary" disabled={session.busy || !draft.trim()} onClick={applyEdit}>
                   {tt('items.apply')}
@@ -669,13 +667,15 @@ function LibrarySection({
   const [query, setQuery] = useState('');
   const [slotOnly, setSlotOnly] = useState(true);
   const [buildOnly, setBuildOnly] = useState(false);
-  const all = session.library.items.filter((i) => i.kind === 'item');
+  const all = useMemo(() => session.library.items.filter(i => i.kind === 'item'), [session.library.items]);
   // Translate `"Name·Base"` display names in batch so Chinese UI search matches both localized and English names.
   const names = useItemDisplayNames(
     all.map((i) => i.text),
     lang,
   );
-  const q = query.trim().toLowerCase();
+  const entries = useMemo(() => all.map(entry => entry.text.split('\n').map(cleanLine)), [all]);
+  const alternate = useSearchAliases(entries, query);
+  const match = searchMatcher(query);
   const items = all.filter((entry, i) => {
     if (buildOnly && (!entry.sourceBuild || entry.sourceBuild.id !== session.workspace?.activeBuild)) return false;
     // When "Selected slot only" is checked, hide legacy items lacking a recorded slot (unknown slot != matching slot).
@@ -686,10 +686,7 @@ function LibrarySection({
     ) {
       return false;
     }
-    if (!q) return true;
-    return (
-      entry.text.toLowerCase().includes(q) || (names[i] ?? '').toLowerCase().includes(q)
-    );
+    return match(entry.text, entry.name, names[i], alternate[i]);
   });
 
   const canUse = (entry: LibraryItem) => Boolean(selectedSlot && entry.slot && slotFamily(entry.slot) === slotFamily(selectedSlot));

@@ -29,7 +29,7 @@ backend.decodeBuild = async code => {
   const result = await decode(code);
   return { ...result, items: { ...result.items, equipped: [{ slot: 'weapon1', text }] } };
 };
-backend.classifyItemLines = async raw => raw === text ? lines : [];
+backend.classifyItemLines = async raw => raw === text ? lines.map((line, i) => ({ ...line, source_lines: [i + 1, i + 2] })) : [];
 const translations: Record<string, string> = {
   'Woe Rain': '灾祸 之雨', 'Seeker Bow': '寻战之弓',
   '23% increased Elemental Damage with Attacks': '攻击技能的元素伤害提高 23%',
@@ -44,8 +44,16 @@ const translations: Record<string, string> = {
   "Countess Seske's Rune of Archery": '塞丝克伯爵夫人的箭术符文',
   "Saqawal's Rune of the Sky": '萨贾沃的密空符文',
 };
-backend.translateLines = async (source, lang) => source.map(line => lang === 'en-US' ? line : translations[line] ?? line);
-const probe = { calculations: 0, text };
+let pending: Promise<void> | null = null;
+let resume: (() => void) | undefined;
+const probe = { calculations: 0, text,
+  holdTranslations() { pending = new Promise<void>(resolve => { resume = resolve; }); },
+  releaseTranslations() { resume?.(); pending = null; },
+};
+backend.translateLines = async (source, lang) => {
+  if (pending) await pending;
+  return source.map(line => lang === 'en-US' ? line : translations[line] ?? line);
+};
 // Use an independent mock: the descriptor proxy reads the current method dynamically.
 const calculate = createMockBackend().calculateBuild;
 backend.calculateBuild = request => { probe.calculations++; return calculate(request); };

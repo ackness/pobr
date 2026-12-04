@@ -1,3 +1,4 @@
+import { searchMatcher } from '../../lib/searchMatch';
 import { DisclosureChevron } from '../shared/DisclosureChevron';
 import { configListLabel } from '../../lib/configDisplay';
 import { CONFIG_FIELD_EVENT, takeConfigField } from '../../lib/configNavigation';
@@ -324,18 +325,14 @@ export function ConfigPanel({ session, lang, settledCalc }: Props) {
   };
 
   const sections = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const match = searchMatcher(query);
     const filtered = options.filter(
       (o) =>
         o.var !== 'customMods' && o.var !== 'enemyIsBoss' &&
         configExistsInGame(o, session.dataVersion) &&
         ((scope === 'modified' && modifiedEdits.has(o.var)) ||
           matchesConfigScope(o, configApplicability(o, context, visibilityInputs), inputs, scope)) &&
-        (q === '' ||
-        (o.label ?? '').toLowerCase().includes(q) ||
-        o.var.toLowerCase().includes(q) ||
-        optionLabel(lang, o).toLowerCase().includes(q) ||
-        (CONFIG_LABEL_ZH[o.var] ?? '').includes(query.trim())),
+        match(o.label, o.var, optionLabel(lang, o), CONFIG_LABEL_ZH[o.var]),
     );
     const bySection = new Map<string, ConfigOption[]>();
     for (const option of filtered) {

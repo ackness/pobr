@@ -3,7 +3,7 @@ import type { Breakdown, BreakdownMod, LineUsageLine } from '../api/types';
 import { damageChain, groupModifiers, resistanceIds } from './calcsPresentation';
 import { metricMeaning, statFormat } from './statDisplay';
 import { modifierText } from '../components/calcs/ModifierText';
-import { displayedLedgerReason, filterLedger, NO_FILTER, reasonConfigField } from '../app/pages/calcs/ledger';
+import { displayedLedgerReason, ledgerRows, NO_FILTER, reasonConfigField } from '../app/pages/calcs/ledger';
 
 const mod = (value: number, type: BreakdownMod['mod_type'], kind = 'PassiveNode', active = true): BreakdownMod =>
   ({ value, mod_type: type, origin_kind: kind, active, origin_id: null, slot: null, source_text: null });
@@ -58,8 +58,8 @@ const line = (text: string | null, reason: string | null): LineUsageLine => ({ t
 
 test('ledger hides internal entries by default while preserving an explicit advanced filter', () => {
   const rows = [line('CharmSpirit', null), line('15% increased Damage', null), line(null, null)];
-  expect(filterLedger(rows, { ...NO_FILTER, showInternal: false })).toEqual([rows[1]]);
-  expect(filterLedger(rows, { ...NO_FILTER, showInternal: true })).toHaveLength(3);
+  expect(ledgerRows(rows, { ...NO_FILTER, showInternal: false })).toEqual([rows[1]]);
+  expect(ledgerRows(rows, { ...NO_FILTER, showInternal: true })).toHaveLength(3);
 });
 
 test('ledger reasons use whole templates, with actionable config fields and preserved unknown reasons', () => {

@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { deflateSync } from 'node:zlib';
 import { pageLink } from './shell';
 
-declare global { interface Window { itemDisplayProbe: { calculations: number; text: string } } }
+declare global { interface Window { itemDisplayProbe: { calculations: number; text: string; holdTranslations(): void; releaseTranslations(): void } } }
 const code = deflateSync('<PathOfBuilding2><Build level="81" className="Ranger"/><Items/></PathOfBuilding2>').toString('base64url');
 const detail = (page: Page) => page.locator('.item-detail .item-display');
 const openSettings = (page: Page) => page.locator('.shell-settings-button').click();
@@ -125,4 +125,37 @@ test('layouts preserve their reading order and wrap tags on narrow screens in bo
       await page.setViewportSize({ width: 1280, height: 900 });
     }
   }
+});
+
+test('localized fields wait for the complete translation and retain an IME edit across views', async ({ page }) => {
+  await openSettings(page);
+  await page.locator('#shell-language').click();
+  await page.getByRole('option', { name: '简体中文', exact: true }).click();
+  await closeSettings(page);
+  await page.evaluate(() => window.itemDisplayProbe.holdTranslations());
+  await page.locator('.item-detail-header').getByRole('button', { name: '编辑物品', exact: true }).click();
+  const editor = page.locator('.item-text-editor');
+  await expect(editor.getByRole('status')).toBeVisible();
+  await expect(editor.getByRole('textbox')).toHaveCount(0);
+  await page.evaluate(() => window.itemDisplayProbe.releaseTranslations());
+  const attack = editor.getByRole('textbox', { name: '后缀 · 18', exact: true });
+  await expect(attack).toHaveValue('攻击速度提高 14%');
+  const quality = editor.getByRole('textbox', { name: / · 7$/ });
+  await expect(quality).toHaveValue('+20%');
+  await quality.fill('+18%');
+  await attack.focus();
+  await attack.dispatchEvent('compositionstart');
+  await attack.fill('攻擊速度提高 16%');
+  await attack.dispatchEvent('compositionend', { data: '攻擊速度提高 16%' });
+  await expect(attack).toBeFocused();
+  await editor.getByRole('button', { name: '添加词缀', exact: true }).click();
+  await expect(editor.getByRole('textbox').last()).toBeFocused();
+  await editor.getByRole('button', { name: '原始文本', exact: true }).click();
+  const expected = await page.evaluate(() => window.itemDisplayProbe.text.replace('14% increased Attack Speed', '攻擊速度提高 16%')
+    .replace('Quality (Cold Modifiers): +20%', 'Quality (Cold Modifiers): +18%'));
+  await expect(editor.locator('textarea')).toHaveValue(expected);
+  await page.locator('.item-editor-actions').getByRole('button', { name: '应用修改', exact: true }).click();
+  await page.locator('.item-detail-header').getByRole('button', { name: '编辑物品', exact: true }).click();
+  await editor.getByRole('button', { name: '原始文本', exact: true }).click();
+  await expect(editor.locator('textarea')).toHaveValue(expected);
 });

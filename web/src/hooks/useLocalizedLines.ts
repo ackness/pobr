@@ -5,6 +5,7 @@
  */
 
 import { useEffect, useMemo, useState } from 'react';
+import { itemHasTitle, itemRarity } from '../lib/itemClipboard';
 import { getBackend } from '../api/backend';
 import type { Lang } from '../lib/i18n';
 import { legacyGameLocale } from '../lib/gameLocales';
@@ -13,6 +14,7 @@ import type { GameNameRequest } from '../lib/nativeDisplayNames';
 
 /** PoB structural label keys -> localization (the mod-template translation layer does not handle these lines). */
 const STRUCT_LINE_KEYS: Record<string, { 'zh-TW': string; 'zh-CN': string }> = {
+  'Rarity': { 'zh-TW': '稀有度', 'zh-CN': '稀有度' },
   'Item Level': { 'zh-TW': '物品等級', 'zh-CN': '物品等级' },
   'LevelReq': { 'zh-TW': '需求等級', 'zh-CN': '需求等级' },
   'Requires Level': { 'zh-TW': '需求等級', 'zh-CN': '需求等级' },
@@ -43,6 +45,11 @@ const STRUCT_LINE_KEYS: Record<string, { 'zh-TW': string; 'zh-CN': string }> = {
 };
 
 const STRUCT_VALUES: Record<string, { 'zh-TW': string; 'zh-CN': string }> = {
+  NORMAL: { 'zh-TW': '普通', 'zh-CN': '普通' },
+  MAGIC: { 'zh-TW': '魔法', 'zh-CN': '魔法' },
+  RARE: { 'zh-TW': '稀有', 'zh-CN': '稀有' },
+  UNIQUE: { 'zh-TW': '傳奇', 'zh-CN': '传奇' },
+  RELIC: { 'zh-TW': '遺物', 'zh-CN': '遗物' },
   Small: { 'zh-TW': '小型', 'zh-CN': '小型' },
   Medium: { 'zh-TW': '中型', 'zh-CN': '中型' },
   Large: { 'zh-TW': '大型', 'zh-CN': '大型' },
@@ -66,8 +73,8 @@ function runeLineParts(line: string): { prefix: string; name: string } | null {
 
 /** Extract rarity from a raw PoB item block (`Rarity: RARE`; XML imports indent this line). */
 export function rarityOf(text: string): string {
-  const m = text.match(/^\s*Rarity:\s*(\w+)/im);
-  return (m?.[1] ?? 'normal').toLowerCase();
+  const header = text.match(/^[ \t]*(?:Rarity|稀有度)[ \t]*[:：][^\r\n]*/im)?.[0];
+  return (itemRarity(header ?? '') ?? 'NORMAL').toLowerCase();
 }
 
 /** Strip inline `{tags}` and `[A|B]` annotations (PoB internal mod markup) for display. */
@@ -84,7 +91,7 @@ export function itemLines(text: string): string[] {
   return text
     .split('\n')
     .map(cleanLine)
-    .filter((l) => l && !/^Rarity:/i.test(l));
+    .filter((l) => l && !/^(?:Rarity|稀有度|Item Class|物品类别|物品類別)\s*[:：]/i.test(l));
 }
 
 /** Display name parts: RARE/UNIQUE items = `[random name, base type]` (random name alone hides what base it is);
@@ -92,7 +99,7 @@ export function itemLines(text: string): string[] {
 export function nameParts(text: string): string[] {
   const lines = itemLines(text);
   const rarity = rarityOf(text);
-  if ((rarity === 'rare' || rarity === 'unique') && lines[1]) {
+  if (itemHasTitle(rarity.toUpperCase()) && lines[1]) {
     return [lines[0], lines[1]];
   }
   return lines[0] ? [lines[0]] : [];
@@ -193,6 +200,12 @@ export function localizedLines(lines: string[], lang: Lang, translated: readonly
   });
 }
 
+/** Empty request positions delimit descriptions; empty responses are translated continuations. */
+export async function translateLineBatch(sent: string[], lang: Lang, backend: Pick<Awaited<ReturnType<typeof getBackend>>, 'translateLines'>) {
+  const values = lang === 'en-US' || !sent.some(Boolean) ? [] : await backend.translateLines(sent, lang);
+  return sent.map((text, index) => text ? values[index] : undefined);
+}
+
 /** No answer yet: one shared array, so the memo below keeps its value across renders. */
 const NO_TRANSLATIONS: readonly (string | undefined)[] = [];
 
@@ -209,10 +222,10 @@ export function useLocalizedLines(lines: string[], lang: Lang): string[] {
     if (!sent.some(Boolean)) return;
     let cancelled = false;
     getBackend()
-      .then((b) => b.translateLines(sent, lang))
-      .then((out) => {
+      .then(backend => translateLineBatch(sent, lang, backend))
+      .then(values => {
         if (cancelled) return;
-        setResult({ key, lang, values: sent.map((text, index) => (text ? out[index] : undefined)) });
+        setResult({ key, lang, values });
       })
       .catch(() => {});
     return () => {

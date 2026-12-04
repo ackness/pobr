@@ -1,8 +1,10 @@
+import { isItemModifier } from '../../lib/itemTextEdit';
 import { UnincludedModifiers } from '../shared/UnincludedModifiers';
 import { SwapGainCard } from '../items/SwapGainCard';
 import { formatNumber, formatSignedNumber, formatStat } from '../../lib/statDisplay';
 import { useNavigateToPage } from '../../app/pages/navigate';
 import { useJobBeacon } from '../../app/jobs/useJobBeacon';
+import { ItemAffixEditor } from '../affixes/ItemAffixEditor';
 import { AppButton, AppTextarea } from '../shared/controls';
 import { usePreview } from '../shared/PreviewContext';
 import { changesFromRecords } from '../../app/preview/fromRecords';
@@ -14,7 +16,7 @@ import type { CalculateBuildRequest } from '../../api/types';
 import type { BuildSession } from '../../hooks/useBuildSession';
 import { useLocalizedLines, useLocalizedNames } from '../../hooks/useLocalizedLines';
 import { isContinuation } from '../../lib/continuedLines';
-import { compareReplacementPositions, pasteNotStarted, replacementAffixes, type ReplacementReport } from '../../lib/itemReplacement';
+import { compareReplacementPositions, pasteNotStarted, type ReplacementReport } from '../../lib/itemReplacement';
 import { compareObjectiveStats, feasibleOf, minimumDeficit, type Objective } from '../../lib/optimize';
 import type { TradeCatalog } from '../../lib/tradeOptimizer';
 import { slotLabel, statNameLabel, t, type Lang } from '../../lib/i18n';
@@ -23,7 +25,7 @@ import type { DamageHeadline } from '../../lib/mainMinion';
 import { upgradeT } from '../../lib/upgradeText';
 import type { AugmentSelection } from '../../lib/replacementAugments';
 import { ReplacementAugmentPicker } from './ReplacementAugmentPicker';
-import { ReplacementAffixEditor } from './ReplacementAffixEditor';
+import { CraftingAffixEditor } from '../affixes/CraftingAffixEditor';
 import { affixT } from '../../lib/marketAffixText';
 import { EquipmentPlanner } from './EquipmentPlanner';
 import { EQUIPMENT_CANDIDATE_LIMIT, type EquipmentCandidate } from '../../lib/equipmentPlanner';
@@ -103,7 +105,7 @@ export function ItemReplacementCheck({ session, lang, active, objective, catalog
   const best = positions[0];
   const recommended = report && best && !best.unsupported.length && !best.augments.limitWarning && feasibleOf(best.stats, objective)
     && compareObjectiveStats(best.stats, report.baseline, objective) < 0 ? best.slot : undefined;
-  const affixes = replacementAffixes(selected?.lines ?? report?.lines ?? []);
+  const affixes = (selected?.lines ?? report?.lines ?? []).filter(isItemModifier);
   const originalName = report?.lines.find(line => line.kind === 'name')?.text ?? '';
   const baseNames = useLocalizedNames(report ? [{ kind: 'base', name: report.base.name }] : [], lang);
   const name = useLocalizedLines([originalName], lang);
@@ -256,10 +258,13 @@ export function ItemReplacementCheck({ session, lang, active, objective, catalog
       <h3 id="replacement-heading">{ut('pasteAction')}</h3><p>{ut('checkHint')}</p></div><div className="replacement-context">
       <AppButton className="replacement-goal" onClick={onEditGoal}>{t(lang, 'format.parenthetical', { label: `${ut('comparisonGoal')}${colon(lang)}${goalLabel}`, detail: ut('changeGoal') })}</AppButton></div></header>}
     <div className="replacement-input"><label htmlFor="replacement-text">{ut('itemText')}</label>
-      <AppTextarea readOnly={!!candidate} ref={inputRef} id="replacement-text" rows={report ? 3 : 5} value={text} placeholder={ut('pastePlaceholder')}
-        onChange={event => { if (candidate || !latest.current.active) return; stop(); setReceipt(null); setSnapshot(null); setChosenSlot(null); setAffixDirty(false); setAugmentPlans({}); setText(event.target.value); }}
-        onPaste={event => { if (candidate || !latest.current.active) return; const copied = event.clipboardData.getData('text/plain'); if (!copied) return;
-          event.preventDefault(); stop(); setReceipt(null); setSnapshot(null); setAugmentPlans({}); setChosenSlot(null); setAffixDirty(false); setText(copied); setPendingPaste({ input: copied }); }} />
+      {candidate ? <AppTextarea readOnly ref={inputRef} id="replacement-text" rows={report ? 3 : 5} value={text} />
+        : <ItemAffixEditor sourceRef={inputRef} id="replacement-text" rows={report ? 3 : 5} lang={lang} label={ut('itemText')}
+          value={text} placeholder={ut('pastePlaceholder')}
+          onChange={next => {
+            if (!latest.current.active) return;
+            stop(); setReceipt(null); setSnapshot(null); setChosenSlot(null); setAffixDirty(false); setAugmentPlans({}); setText(next);
+          }} onItemPaste={input => { if (latest.current.active) setPendingPaste({ input }); }} />}
       <div className="replacement-actions"><AppButton className={`replacement-compare ${actionClassName}`} disabled={!active || busy || affixDirty || session.busy || !catalog || !text.trim()} onClick={() => void run(text, augmentPlans, chosenSlot ?? undefined)}>
         {busy ? ut('comparingPositions') : candidate ? craftT(lang, 'compareEquipped') : ut('compare')}</AppButton>
         {busy && <AppButton onClick={stop}>{ut('cancelCompare')}</AppButton>}</div>
@@ -296,7 +301,7 @@ export function ItemReplacementCheck({ session, lang, active, objective, catalog
         {report.lines.some(line => line.kind === 'class_req') && <p className="trade-notice">{report.lines.filter(line => line.kind === 'class_req').map(line => line.text).join('\n')}</p>}
         <p className="replacement-requirement-note">{ut('requirementsNote')}</p>
       </aside>
-      {!candidate && catalog && <ReplacementAffixEditor key={report.text} report={report} catalog={catalog} characterLevel={session.currentRequest()?.character?.level ?? 1} lang={lang}
+      {!candidate && catalog && <CraftingAffixEditor key={report.text} text={report.text} base={report.base} lines={report.lines} catalog={catalog} characterLevel={session.currentRequest()?.character?.level ?? 1} lang={lang}
         disabled={!active || busy || session.busy} onDirtyChange={setAffixDirty} onCompare={input => {
           if (!latest.current.active) return;
           setAffixDirty(false); setText(input); void run(input, augmentPlans, selected.slot);

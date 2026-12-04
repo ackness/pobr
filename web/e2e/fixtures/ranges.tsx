@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { getBackend } from '../../src/api/backend';
 import { UniqueCatalog } from '../../src/components/items/UniqueCatalog';
-import { ReplacementAffixEditor } from '../../src/components/trade/ReplacementAffixEditor';
+import { CraftingAffixEditor } from '../../src/components/affixes/CraftingAffixEditor';
 import { AppButton } from '../../src/components/shared/controls';
 import { UiProvider } from '../../src/components/shared/UiContext';
 import type { BuildSession } from '../../src/hooks/useBuildSession';
@@ -35,7 +35,7 @@ function Fixture() {
     <AppButton onClick={() => setDark(value => !value)}>Toggle theme</AppButton>
     <AppButton onClick={() => setBusy(value => !value)}>Toggle busy</AppButton>
     <UniqueCatalog session={{ busy } as BuildSession} lang="en-US" />
-    <ReplacementAffixEditor report={report} catalog={catalog} characterLevel={100} lang="en-US" disabled={busy}
+    <CraftingAffixEditor {...report} catalog={catalog} characterLevel={100} lang="en-US" disabled={busy}
       onCompare={setCompared} onDirtyChange={setDirty} />
     <output aria-label="Compared item">{compared}</output>
     <output aria-label="Dirty">{String(dirty)}</output>

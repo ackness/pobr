@@ -77,7 +77,7 @@ it('auto-compares pasted items, resets when edited, and defaults to preferred po
   } as never);
   expect(preventDefault).toHaveBeenCalledOnce();
   expect(onReset).toHaveBeenCalledTimes(1);
-  expect(onCompare).toHaveBeenCalledWith(pasted);
+  expect(onCompare).toHaveBeenCalledExactlyOnceWith(pasted);
 
   const report = {
     text: pasted,
@@ -97,4 +97,5 @@ it('auto-compares pasted items, resets when edited, and defaults to preferred po
   // Editing the textarea resets the report so stale results cannot be applied.
   ui.textareas[0].onChange!({ target: { value: `${pasted}\n+10 to Strength` } } as never);
   expect(onReset).toHaveBeenCalledTimes(2);
+  expect(onCompare).toHaveBeenCalledTimes(1);
 });

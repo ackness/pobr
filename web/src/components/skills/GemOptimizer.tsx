@@ -1,3 +1,5 @@
+import { skillDisplayName } from '../../lib/skillNames';
+import { searchMatcher } from '../../lib/searchMatch';
 import { useGemDescriptions } from '../../hooks/useGemDescriptions';
 import { GemDescriptionPanel } from './GemDescriptionPanel';
 import { DisclosureChevron } from '../shared/DisclosureChevron';
@@ -108,8 +110,8 @@ export function GemOptimizer({ session, lang, active, groupIndex, catalog, gemNa
   }, [group, catalog, session.character?.level, includeLineage, session.socketGroups, groupIndex]);
   const candidateCount = pool.gems.filter(gem => !excluded.has(gem.skill_id)).length;
   const canSearch = candidateCount > 0 || occupied > 0;
-  const query = search.trim().toLocaleLowerCase(lang);
-  const visibleGems = pool.gems.filter(gem => !query || `${gemName(gem.skill_id)} ${gem.name}`.toLocaleLowerCase(lang).includes(query));
+  const match = searchMatcher(search);
+  const visibleGems = pool.gems.filter(gem => match(gemName(gem.skill_id), gem.name, gemCatalog && skillDisplayName(gem.skill_id, 'zh-CN', gemCatalog), gemCatalog && skillDisplayName(gem.skill_id, 'zh-TW', gemCatalog)));
   const requestKey = useMemo(() => JSON.stringify(session.currentRequest()), [session.currentRequest, session.stateVersion]);
   const settingsKey = useMemo(() => JSON.stringify([requestKey, session.stateVersion, session.socketGroupRevision,
     session.dataVersion, session.treeVersion, session.activeWeaponSet, groupIndex, capacity, includeLineage, goal, excludedIds, damage.stat]),

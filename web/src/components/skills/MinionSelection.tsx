@@ -1,3 +1,4 @@
+import { hasHan, searchMatcher } from '../../lib/searchMatch';
 import { colon } from '../../app/text';
 import { AppInput } from '../shared/controls';
 import { useEffect, useMemo, useState } from 'react';
@@ -24,8 +25,11 @@ export function MinionSelection({ session, lang, groupIndex, gemIndex, gemName }
     return () => { active = false; };
   }, []);
   // Monster names by game variety id; English without a MonsterVarieties.Name record.
-  const names = useLocalizedNames(useMemo(() => (catalog?.monsters ?? []).map(row =>
-    ({ kind: 'monster' as const, id: row.monster_variety_id, name: row.name })), [catalog]), lang);
+  const requests = useMemo(() => (catalog?.monsters ?? []).map(row =>
+    ({ kind: 'monster' as const, id: row.monster_variety_id, name: row.name })), [catalog]);
+  const names = useLocalizedNames(requests, lang);
+  const aliases = useLocalizedNames(hasHan(query) ? requests : [], lang === 'zh-TW' ? 'zh-TW' : 'zh-CN');
+  const aliasesById = new Map((catalog?.monsters ?? []).map((row, i) => [row.id, aliases[i]]));
   const shownName = useMemo(() => new Map((catalog?.monsters ?? []).map((row, index) => [row.id, names[index] ?? row.name])), [catalog, names]);
   const group = session.socketGroups[groupIndex];
   const gem = group?.gems[gemIndex];
@@ -41,8 +45,8 @@ export function MinionSelection({ session, lang, groupIndex, gemIndex, gemName }
   const update = (patch: { minion?: string; minion_skill?: number }) => session.setSocketGroups(session.socketGroups.map((item, index) => index === groupIndex
     ? { ...item, gems: item.gems.map((value, indexGem) => indexGem === gemIndex ? { ...value, ...patch } : value) } : item));
   const label = (row: MinionCatalog['monsters'][number]) => shownName.get(row.id) ?? row.name;
-  const needle = query.trim().toLowerCase();
-  const visible = choices.filter(row => row.id === id || row.name.toLowerCase().includes(needle) || label(row).toLowerCase().includes(needle));
+  const match = searchMatcher(query);
+  const visible = choices.filter(row => row.id === id || match(row.name, label(row), row.id, aliasesById.get(row.id)));
   return <div className="minion-controls" role="group" aria-label={`${tt('minion.title')}${colon(lang)}${gemName}`}>
     <h4>{gemName} · {tt('minion.title')}</h4>
     {choices.length > 8 && <AppInput type="search" value={query} placeholder={tt('minion.search')} aria-label={tt('minion.search')}

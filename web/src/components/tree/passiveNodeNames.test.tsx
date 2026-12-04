@@ -3,7 +3,7 @@ import { beforeEach, expect, test, vi } from 'vitest';
 import type { PassiveNode } from '../../api/types';
 import type { Lang } from '../../lib/i18n';
 import type { GameNameRequest } from '../../lib/nativeDisplayNames';
-import { passiveNameKey, passiveNodeMatches, passiveNodeName, translatePassiveCard, translatePassiveStats, usePassiveNodeNames, usePassiveNodesBySkill } from './passiveNodeNames';
+import { passiveNameKey, passiveNodeMatcher, passiveNodeName, translatePassiveCard, translatePassiveStats, usePassiveNodeNames, usePassiveNodesBySkill } from './passiveNodeNames';
 
 const translate = vi.hoisted(() => vi.fn<(names: readonly GameNameRequest[], lang: Lang) => string[]>());
 const ui = vi.hoisted(() => ({ effects: [] as (() => void | (() => void))[], backend: {
@@ -39,9 +39,9 @@ test.each(['zh-CN', 'zh-TW', 'en-US'] as const)('searches display names, origina
   const shown = translations[lang];
   expect(passiveNodeName(node, shown)).toBe(shown.get(passiveNameKey(node)) ?? node.name);
   for (const query of ['', '  ', passiveNodeName(node, shown), ' RELENTLESS ', 'templar_druid_notable1', '6898', 'Critical Hit Chance', '[Critical|']) {
-    expect(passiveNodeMatches(node, query, shown), query).toBe(true);
+    expect(passiveNodeMatcher(query, shown)(node), query).toBe(true);
   }
-  expect(passiveNodeMatches(node, 'missing node', shown)).toBe(false);
+  expect(passiveNodeMatcher('missing node', shown)(node)).toBe(false);
   expect(node.name).toBe('Relentless Vindicator');
   expect(node.stats).toEqual(['10% increased [Critical|Critical Hit Chance]']);
 });
@@ -106,9 +106,9 @@ test.each(['zh-CN', 'zh-TW'] as const)('indexes the displayed Spirit modifier fo
   const life = { ...node, id: 'life', skill: 42, name: 'Health', stats: ['10% increased maximum Life'] };
   const backend = { translateLines: vi.fn(async (lines: string[]) => lines.map(line => line.includes('Spirit') ? '精魂提高 30%' : line)) };
   const index = await translatePassiveStats(backend, [spirit, life], lang);
-  expect(passiveNodeMatches(spirit, '精魂', index)).toBe(true);
-  expect(passiveNodeMatches(spirit, 'SPIRIT', index)).toBe(true);
-  expect(passiveNodeMatches(life, '精魂', index)).toBe(false);
+  expect(passiveNodeMatcher('精魂', index)(spirit)).toBe(true);
+  expect(passiveNodeMatcher('SPIRIT', index)(spirit)).toBe(true);
+  expect(passiveNodeMatcher('精魂', index)(life)).toBe(false);
   expect(backend.translateLines).toHaveBeenCalledWith(['30% increased Spirit', '', '10% increased maximum Life', ''], lang);
   expect(spirit.stats).toEqual(['30% increased [Spirit|Spirit]']);
 });
@@ -118,12 +118,12 @@ test('stat indexes follow skill IDs within one tree and keep multi-line descript
   const second = { ...node, skill: 2, stats: ['Second effect'] };
   const backend = { translateLines: vi.fn(async () => ['完整词条', '', '', '另一词条', '']) };
   const index = await translatePassiveStats(backend, [first, second], 'zh-CN');
-  expect(passiveNodeMatches(first, '完整词条', index)).toBe(true);
-  expect(passiveNodeMatches(second, '完整词条', index)).toBe(false);
-  expect(passiveNodeMatches(second, '另一词条', index)).toBe(true);
+  expect(passiveNodeMatcher('完整词条', index)(first)).toBe(true);
+  expect(passiveNodeMatcher('完整词条', index)(second)).toBe(false);
+  expect(passiveNodeMatcher('另一词条', index)(second)).toBe(true);
   backend.translateLines.mockClear();
   const english = await translatePassiveStats(backend, [first, second], 'en-US');
-  expect(passiveNodeMatches(first, 'First line', english)).toBe(true);
+  expect(passiveNodeMatcher('First line', english)(first)).toBe(true);
   expect(backend.translateLines).not.toHaveBeenCalled();
 });
 

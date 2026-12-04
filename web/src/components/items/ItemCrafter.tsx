@@ -6,6 +6,7 @@ import { useLocalizedLines, useLocalizedNames } from '../../hooks/useLocalizedLi
 import { shownLines } from '../../lib/continuedLines';
 import type { Lang } from '../../lib/i18n';
 import { baseDraftText, craftBaseDisplayName, craftingCatalog, defaultCraftClass, itemClassName, itemClassLabel, itemNameLabel, type CraftCatalog } from '../../lib/itemCrafting';
+import { itemHasTitle, itemRarity } from '../../lib/itemClipboard';
 import { craftT } from '../../lib/itemCraftingText';
 import { loadTradeCatalog } from '../../lib/tradeOptimizer';
 import { AppSelect } from '../shared/AppSelect';
@@ -22,11 +23,11 @@ interface EquippedItemDraft {
 /** Resolve only the item header, preserving every property and modifier line. */
 function craftingHeader(text: string, catalog: CraftCatalog) {
   const lines = text.split('\n');
-  const rarityIndex = lines.findIndex(line => /^Rarity:\s*(NORMAL|MAGIC|RARE|UNIQUE|RELIC)\s*$/i.test(line.trim()));
+  const rarityIndex = lines.findIndex(line => itemRarity(line));
   if (rarityIndex < 0) return;
-  const rarity = lines[rarityIndex].trim().split(/:\s*/)[1].toUpperCase();
+  const rarity = itemRarity(lines[rarityIndex]);
   const headers = lines.flatMap((line, index) => index > rarityIndex && line.trim() ? [index] : []);
-  const index = headers[rarity === 'NORMAL' || rarity === 'MAGIC' ? 0 : 1];
+  const index = headers[itemHasTitle(rarity) ? 1 : 0];
   if (index === undefined) return;
   const name = lines[index].trim();
   const base = catalog.bases.find(base => base.name === name)
@@ -34,8 +35,9 @@ function craftingHeader(text: string, catalog: CraftCatalog) {
       name.endsWith(` ${base.name}`) || name.startsWith(`${base.name} of `)
       || name.includes(` ${base.name} of `)) : undefined);
   if (!base) return;
-  // The normalizer accepts exact base names, including for decorated magic items.
-  lines[index] = base.name;
+  if (name === base.name) return { text, base };
+  // Only strip the affixes from a decorated magic name for the strict draft parser.
+  lines[index] = lines[index].replace(name, () => base.name);
   return { text: lines.join('\n'), base };
 }
 
@@ -52,13 +54,15 @@ export function useEquippedItemDraft(text: string | undefined) {
       loadTradeCatalog()]).then(async ([{ backend, game }, display]) => {
       if (cancelled) return;
       const catalog = craftingCatalog(game, display);
-      const header = craftingHeader(text, catalog);
-      if (!header) {
+      const originalHeader = craftingHeader(text, catalog);
+      if (!originalHeader && !/[^\x00-\x7F]/.test(text)) {
         setLoaded({ source: text, text, catalog, base: undefined });
         return;
       }
-      const normalized = await backend.normalizeItemDraft(header.text);
-      if (!cancelled) setLoaded({ source: text, text: normalized, catalog, base: header.base });
+      const input = originalHeader?.text ?? text;
+      const normalized = await backend.normalizeItemDraft(input);
+      const base = originalHeader?.base ?? craftingHeader(normalized, catalog)?.base;
+      if (!cancelled) setLoaded({ source: text, text: input, catalog, base });
     }).catch(() => { if (!cancelled) setFailed(text); });
     return () => { cancelled = true; };
   }, [text]);

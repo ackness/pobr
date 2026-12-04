@@ -1,7 +1,8 @@
+import { searchLanguage } from '../../../lib/searchMatch';
 import { ModifierText } from '../../../components/calcs/ModifierText';
 import { ConfigFieldLink } from '../../../components/config/ConfigFieldLink';
 import { bindT, modTypeLabel } from '../../../lib/i18n';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useCancellableJob } from '../../jobs/useCancellableJob';
 import { AppButton, AppInput, AppSelectControl } from '../../../components/shared/controls';
 import { getBackend } from '../../../api/backend';
@@ -17,46 +18,48 @@ import { ledgerReasonLabel, ownerLabel } from '../../../lib/diagnosticText';
 import { lineText } from '../../../lib/continuedLines';
 import type { ConfigOption } from '../../../api/types';
 import {
-  ATTENTION, NO_FILTER, SOURCE_GROUPS, STATUS_ORDER, filterLedger, ledgerDisplayText, displayedLedgerReason, reasonConfigField, sourceGroupLabel, statusHint, statusLabel,
+  ATTENTION, NO_FILTER, SOURCE_GROUPS, STATUS_ORDER, ledgerRows, searchLedger, ledgerDisplayText, displayedLedgerReason, reasonConfigField, sourceGroupLabel, statusHint, statusLabel,
   statusTone, summarise, toggleStatus, type LedgerFilter, type SourceGroup,
 } from './ledger';
 
 const PAGE = 80;
 const NO_NODE_IDS: ReadonlyMap<number, string> = new Map();
 
+const translationKey = (item: string | GameNameRequest) => typeof item === 'string' ? item : JSON.stringify(item);
+const english = (item: string | GameNameRequest) => typeof item === 'string' ? item : item.name;
+
 /** Lines are translated in batches the way Calcs does for modifier lines; English is shown as is.
  * A text item goes through `translateLines`, a name of known identity through `translateNames`. */
 function useTranslated(items: readonly (string | GameNameRequest)[], lang: Lang): (item: string | GameNameRequest) => string {
   const [cache, setCache] = useState<{ lang: Lang; map: Record<string, string> }>({ lang, map: {} });
-  const id = (item: string | GameNameRequest) => typeof item === 'string' ? item : JSON.stringify(item);
-  const english = (item: string | GameNameRequest) => typeof item === 'string' ? item : item.name;
-  const key = items.map(id).join('\n');
+  const key = useMemo(() => items.map(translationKey).join('\n'), [items]);
   useEffect(() => {
     if (lang === 'en-US') return;
     const known = cache.lang === lang ? cache.map : {};
-    const pending = [...new Map(items.map(item => [id(item), item])).values()]
-      .filter(item => english(item) && !(id(item) in known));
+    const pending = [...new Map(items.map(item => [translationKey(item), item])).values()]
+      .filter(item => english(item) && !(translationKey(item) in known));
     if (pending.length === 0) return;
     const texts = pending.filter(item => typeof item === 'string');
     const names = pending.filter(item => typeof item !== 'string');
     let cancelled = false;
     getBackend().then(backend => Promise.all([
-      texts.length ? backend.translateLines(texts, lang) : [],
+      texts.length ? backend.translateLines(texts.flatMap(text => [text, '']), lang) : [],
       names.length ? backend.translateNames(names, lang) : [],
     ])).then(([translatedTexts, translatedNames]) => {
       if (cancelled) return;
       setCache(previous => {
         const base = previous.lang === lang ? previous.map : {};
         const map = { ...base };
-        texts.forEach((text, index) => { map[text] = lineText(text, translatedTexts[index]); });
-        names.forEach((name, index) => { map[id(name)] = translatedNames[index] ?? name.name; });
+        texts.forEach((text, index) => { map[text] = lineText(text, translatedTexts[index * 2]); });
+        names.forEach((name, index) => { map[translationKey(name)] = translatedNames[index] ?? name.name; });
         return { lang, map };
       });
     }).catch(() => {});
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, lang]);
-  return item => lang === 'en-US' || cache.lang !== lang ? english(item) : cache.map[id(item)] ?? english(item);
+  return useCallback((item: string | GameNameRequest) => lang === 'en-US' || cache.lang !== lang
+    ? english(item) : cache.map[translationKey(item)] ?? english(item), [lang, cache]);
 }
 
 /** A holder is a passive node's name for `node.<skill>` sources and the item's base type otherwise
@@ -100,14 +103,28 @@ export function LedgerView({ session, lang }: { session: BuildSession; lang: Lan
   const stale = done !== null && done.version !== stateVersion;
   const usage = done?.response.usage ?? null;
   const summary = useMemo(() => usage ? summarise(usage) : null, [usage]);
-  const shown = useMemo(() => usage ? filterLedger(usage.lines, filter) : [], [usage, filter]);
   // Rows keep their place in the engine's list, so an opened row stays open while the filters change.
   const position = useMemo(() => new Map((usage?.lines ?? []).map((line, index) => [line, index])), [usage]);
-  const visible = shown.slice(0, limit);
   const configLabels = useMemo(() => Object.fromEntries((done?.options ?? [])
     .map(option => [option.var, configLabel(lang, option)])), [done?.options, lang]);
   const nodeIds = done?.nodeIds ?? NO_NODE_IDS;
-  const translate = useTranslated(visible.flatMap(line => [ledgerDisplayText(line, lang, configLabels), holderName(line, nodeIds) ?? '']), lang);
+  const { statuses, group, showInternal, query } = filter;
+  const rows = useMemo(() => ledgerRows(usage?.lines ?? [], { statuses, group, showInternal }), [usage, statuses, group, showInternal]);
+  const searching = Boolean(query.trim());
+  const allText = useMemo(() => (searching ? rows : rows.slice(0, limit))
+    .flatMap(line => [ledgerDisplayText(line, lang, configLabels), holderName(line, nodeIds) ?? '']),
+  [rows, limit, searching, lang, configLabels, nodeIds]);
+  const translate = useTranslated(allText, lang);
+  const searchLang = searchLanguage(lang, query);
+  const other = useTranslated(searchLang === lang ? [] : allText, searchLang);
+  const shown = useMemo(() => searchLedger(rows, query, line => {
+    const text = ledgerDisplayText(line, lang, configLabels);
+    const holder = holderName(line, nodeIds);
+    return [translate(text), other(text), holder && translate(holder), holder && other(holder),
+      sourceLabel(searchLang, line, configLabels), statusLabel(searchLang, line.status), displayedLedgerReason(line, searchLang).text,
+      ...line.used_in.map(id => statNameLabel(searchLang, id))].filter(Boolean).join(' ');
+  }), [rows, query, lang, configLabels, nodeIds, translate, other, searchLang]);
+  const visible = shown.slice(0, limit);
 
   const run = () => {
     if (running || session.busy || !session.calc) return;
