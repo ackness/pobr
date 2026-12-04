@@ -295,7 +295,7 @@ impl LocaleSession {
     /// Converts mixed-language input for calculation and maps the result back to its source.
     pub fn normalize_input(&mut self, text: &str) -> crate::item_input::NormalizedText {
         let locales = self.input_locales();
-        if text.is_ascii() && !locales.shares_english_script {
+        if !pobr_i18n::lines::may_contain_localized_text(text, locales.shares_english_script) {
             let empty = Default::default();
             return crate::item_input::normalize_input_text(text, &[], &|| &empty, false);
         }

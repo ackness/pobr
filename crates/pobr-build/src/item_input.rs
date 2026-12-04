@@ -424,7 +424,16 @@ pub fn normalize_input_text<'a>(
                     seen_base: false,
                 },
             };
-            out.push(format!("Rarity: {rarity}"), idx, idx + 1);
+            // An English rarity is already valid PoB input, regardless of value casing.
+            let line = if trimmed
+                .strip_prefix("Rarity:")
+                .is_some_and(|value| value.trim().eq_ignore_ascii_case(rarity))
+            {
+                raw_line.to_string()
+            } else {
+                format!("Rarity: {rarity}")
+            };
+            out.push(line, idx, idx + 1);
             continue;
         }
 
@@ -457,10 +466,32 @@ pub fn normalize_input_text<'a>(
         // 4. Item header name / base lines directly following `Rarity:`.
         match header {
             HeaderState::Titled(2) => {
-                // Title line (rare random name or unique name): keep verbatim.
-                header = HeaderState::Titled(1);
-                out.push(raw_line.to_string(), idx, idx + 1);
-                continue;
+                // Item fragments can omit the title, or even both name lines. Only
+                // reserve a title when the following nonblank line is a known base;
+                // otherwise leave adjacent modifiers together for multi-line parsing.
+                if raw_lines[idx + 1..]
+                    .iter()
+                    .map(|line| line.trim())
+                    .find(|line| !line.is_empty())
+                    .is_some_and(|next| names().resolve_base(next, false).is_some())
+                {
+                    header = HeaderState::Titled(1);
+                    out.push(raw_line.to_string(), idx, idx + 1);
+                    continue;
+                }
+                header = HeaderState::None;
+                if let Some(base) = names().resolve_base(trimmed, false) {
+                    out.push(
+                        if base == trimmed {
+                            raw_line.to_string()
+                        } else {
+                            base
+                        },
+                        idx,
+                        idx + 1,
+                    );
+                    continue;
+                }
             }
             HeaderState::Titled(1) => {
                 // Base item line of RARE/UNIQUE/RELIC item.
