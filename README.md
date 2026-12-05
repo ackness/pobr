@@ -2,22 +2,36 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
-[![PoBR: lightweight, fast Path of Exile 2 build planning in your browser. Compare gear and support gems, and plan passive upgrades. Open source, powered by Rust and WebAssembly.](docs/assets/pobr-preview-en.jpg)](https://pobr.win)
+**Try your next upgrade before changing your build in game.**
 
-**Compare gear, support gems and passive upgrades before changing your build.**
+PoBR is an open-source **Path of Exile 2 build planner that runs in your browser**.
+Import a PoB2 build code or a WeGame PoE2 share link without installing a desktop
+app. Try different gear, support gems and passive routes, and see what each
+change does to your damage and defences.
 
-PoBR (Path of Building in Rust) is an open-source **Path of Exile 2 build planner
-that runs in your browser**. Import a PoB2 build code or WeGame share link, inspect
-your damage and defences, and preview your next upgrade. Powered by Rust and
-WebAssembly, with English, Simplified Chinese and Traditional Chinese interfaces.
-
-**[Try PoBR in your browser](https://pobr.win)** ·
+**[Open the build planner](https://pobr.win)** ·
 [Pages fallback](https://pobr-web.pages.dev) ·
 [Release notes](https://github.com/ackness/pobr/releases) ·
 [Report a problem](https://github.com/ackness/pobr/issues)
 
-> **Beta:** ready to try, with incomplete game-mechanic coverage. Check unsupported
-> effects and combat settings before relying on an upgrade comparison.
+[![PoBR: Plan Path of Exile 2 builds in your browser with fast recalculation. Import PoB2 build codes, WeGame share links or .build files.](docs/assets/pobr-preview-en.png)](https://pobr.win)
+
+> **Beta:** Game-mechanic coverage is still incomplete. Check the combat settings
+> and any effects left out of the calculation before relying on a comparison.
+
+## What you can do
+
+- **Try gear before you buy it.** Paste complete item text from the trade site
+  to compare damage per second (DPS), effective hit pool (EHP) and resistances
+  across compatible equipped slots and allocated jewel sockets.
+- **Try a different support setup.** Compare evaluated gem combinations, exclude
+  supports you don't want to use, and preview level or quality upgrades.
+- **Make your passive points count.** See which nodes you need to reach a target,
+  what the route costs and how it changes your stats before applying it.
+- **Narrow the trade search to your build and budget.** Generate links to the
+  official PoE2 trade site with affix weights, level requirements and a price limit.
+- **See where your stats come from.** Inspect damage breakdowns and modifier
+  sources as you edit gear, skills and combat settings.
 
 ## The current app
 
@@ -27,24 +41,8 @@ WebAssembly, with English, Simplified Chinese and Traditional Chinese interfaces
 | **Inspect skill groups and support gems** | **Inspect the allocated passive tree** |
 | [![Current skill groups and support controls](docs/assets/support-upgrades.png)](docs/assets/support-upgrades.png) | [![Current passive tree with allocated nodes](docs/assets/passive-tree.png)](docs/assets/passive-tree.png) |
 
-Captured from the live site with ego-lite on October 30, 2026, using release
-v0.0.43 and a public regression build. The screenshots show the Simplified Chinese
-interface. They illustrate the app, not a recommended build.
-[Capture details and more views](docs/assets/screenshots.md).
-
-## What you can do
-
-- **Compare an item before buying.** Paste a complete item copied from the market
-  and see its effect on damage per second (DPS), effective hit pool (EHP) and
-  resistances across compatible equipped slots and allocated jewel sockets.
-- **Find support combinations for your skill.** Compare evaluated gem sets,
-  exclude supports you do not want to use, and preview level or quality upgrades.
-- **Plan your next passive points.** Explore connected routes that include travel
-  costs, preview node changes, then apply a plan when you choose.
-- **Search the market for your build.** Generate official PoE2 market links with
-  relevant affix weights, character-level requirements and a budget filter.
-- **Understand the numbers.** Inspect damage breakdowns and modifier sources while
-  editing equipment, skills and combat configuration.
+These screenshots show v0.0.43 in Simplified Chinese, using a public regression
+build rather than a build recommendation. [Capture details and more views](docs/assets/screenshots.md).
 
 ## Try it with your build
 
@@ -107,9 +105,11 @@ release notifications.
 
 ## For developers
 
-The calculation engine is written in Rust and shared by the WebAssembly app and
-CLI. Modifier parsing supports offline precompilation; calculation tracing and
-source attribution are exposed through `TraceGraph` and `AttributionReport`.
+PoBR stands for Path of Building in Rust. The Rust calculation engine is shared by
+its WebAssembly app and CLI. The web interface is available in English, Simplified
+Chinese and Traditional Chinese. Modifier parsing supports offline precompilation;
+calculation tracing and source attribution are exposed through `TraceGraph` and
+`AttributionReport`.
 Stable IDs separate calculation from translated display text. PoB2 parity tests
 guard the recorded regression baseline; they do not imply complete mechanic
 coverage.
