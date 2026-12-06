@@ -2,7 +2,6 @@ import type { CalculateBuildRequest, GemInput, SocketGroupInput, VariantInput } 
 import { bindT, type Lang } from './i18n';
 import { evaluateVariants } from './optimize';
 import { formatNumber, formatStat, signedPercent } from './statDisplay';
-import { usableSupportLevel, type SupportMetadata } from './supportOptimizer';
 
 export const DEFAULT_VISIBLE_COMPARE_COUNT = 16;
 export const VISIBLE_COMPARE_CAP = 24;
@@ -36,8 +35,7 @@ export interface CompareSupportsOptions {
   request: CalculateBuildRequest;
   groupIndex: number;
   skillIds: readonly string[];
-  tradeById: ReadonlyMap<string, SupportMetadata>;
-  characterLevel: number;
+  candidateGems: ReadonlyMap<string, GemInput>;
   damageStat: string;
   baseline?: SupportComparisonBaseline;
   signal?: AbortSignal;
@@ -57,19 +55,6 @@ export interface FormattedSupportDelta {
 
 function finiteOrUndefined(value: number | undefined): number | undefined {
   return value !== undefined && Number.isFinite(value) ? value : undefined;
-}
-
-/** Exact GemInput appended when manually picking a support gem. */
-export function supportGemInput(
-  meta: SupportMetadata | undefined,
-  skillId: string,
-  characterLevel: number,
-): GemInput {
-  return {
-    skill_id: skillId,
-    level: meta ? usableSupportLevel(meta, characterLevel) : 1,
-    quality: 0,
-  };
 }
 
 /** Append one support to the end of a socket group without reordering existing gems or active selection. */
@@ -243,13 +228,14 @@ export function formatManaChange(before: number, after: number): string {
  * The first evaluation for a context probes `{}` to separate baseline diagnostics.
  */
 export async function compareSupportCandidates(options: CompareSupportsOptions): Promise<CompareSupportsResult> {
-  const { request, groupIndex, tradeById, characterLevel, damageStat, signal } = options;
+  const { request, groupIndex, candidateGems, damageStat, signal } = options;
   signal?.throwIfAborted();
-  const uniqueIds = [...new Set(options.skillIds)].slice(0, VISIBLE_COMPARE_CAP);
+  const candidates = [...new Set(options.skillIds)].flatMap(id => {
+    const gem = candidateGems.get(id);
+    return gem ? [gem] : [];
+  }).slice(0, VISIBLE_COMPARE_CAP);
   const needsIdentity = !options.baseline;
-  const candidateVariants = uniqueIds.map(skillId =>
-    appendSupportVariant(request, groupIndex, supportGemInput(tradeById.get(skillId), skillId, characterLevel)),
-  );
+  const candidateVariants = candidates.map(gem => appendSupportVariant(request, groupIndex, gem));
   const variants: VariantInput[] = needsIdentity ? [{}, ...candidateVariants] : candidateVariants;
   if (!variants.length) {
     return {
@@ -284,7 +270,7 @@ export async function compareSupportCandidates(options: CompareSupportsOptions):
   const offset = needsIdentity ? 1 : 0;
   const rowsByIndex = new Map(response.results.map(row => [row.index, row]));
   const results = new Map<string, SupportCandidateComparison>();
-  uniqueIds.forEach((skillId, idx) => {
+  candidates.forEach(({ skill_id: skillId }, idx) => {
     results.set(
       skillId,
       classifySupportRow(skillId, resolvedBaseline.stats, baselineUnsupportedSet, rowsByIndex.get(idx + offset), damageStat),

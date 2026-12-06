@@ -355,9 +355,12 @@ pub struct GemCatalogEntry {
     )]
     pub colour: Option<&'static str>,
     pub is_support: bool,
-    /// Whether it's a Lineage special support gem (determined from the gem
-    /// base id; used for the frontend badge plus optimizer candidate filtering).
+    /// Whether this Lineage support has the native lineage tag or legacy base id.
     pub is_lineage: bool,
+    /// Known minimum character level for using this support at gem level one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-rs", ts(optional))]
+    pub support_level_requirement: Option<u32>,
     /// Whether this unique-granted effect is hidden by the gem picker.
     pub is_unique_only: bool,
     /// Skill tags (sorted, deduplicated). For active gems, taken from the
@@ -517,9 +520,18 @@ pub fn gem_catalog_entries(
     }
     let mut entries = Vec::with_capacity(by_skill.len());
     for (skill_id, gem) in by_skill {
-        let mut tags = data
-            .granted_effects
-            .get(skill_id)
+        let effect = data.granted_effects.get(skill_id);
+        let support_level_requirement = gem
+            .level_requirement(1)
+            .filter(|_| {
+                gem.is_support
+                    && effect.is_some_and(|effect| effect.is_support)
+                    && gem.gem_tags.iter().any(|tag| tag == "support")
+                    && has_display_name(&gem.id)
+            })
+            .map(|level| level.max(gem.min_level_req))
+            .filter(|level| *level > 0);
+        let mut tags = effect
             .map(|effect| {
                 if gem.is_support {
                     effect
@@ -576,7 +588,9 @@ pub fn gem_catalog_entries(
                 _ => None,
             },
             is_support: gem.is_support,
-            is_lineage: gem.id.contains("Lineage"),
+            is_lineage: gem.gem_tags.iter().any(|tag| tag == "lineage")
+                || gem.id.contains("Lineage"),
+            support_level_requirement,
             is_unique_only: is_unique_only_skill(skill_id),
             tags,
         });
@@ -774,6 +788,44 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gem_catalog_only_projects_evidenced_support_levels() {
+        let mut data = BuildData::empty();
+        let gem: pobr_data::catalog::SkillGemDef = serde_json::from_value(serde_json::json!({
+            "id": "SupportBase",
+            "gem_type": 1,
+            "is_support": true,
+            "min_level_req": 65,
+            "str_pct": 0, "dex_pct": 0, "int_pct": 0,
+            "granted_effect_id": "SupportEffect",
+            "gem_tags": ["support", "lineage"],
+            "level_requirements": [0],
+        }))
+        .unwrap();
+        let effect: pobr_data::catalog::GrantedEffectDef =
+            serde_json::from_value(serde_json::json!({
+                "id": "SupportEffect",
+                "is_support": true,
+            }))
+            .unwrap();
+        data.base_item_names
+            .insert(gem.id.clone(), "Known Support".into());
+        data.skill_gems.insert(gem.id.clone(), gem);
+        let catalog =
+            |data: &BuildData| gem_catalog_entries(data, &BTreeMap::new(), &BTreeMap::new());
+        assert_eq!(catalog(&data)[0].support_level_requirement, None);
+        data.granted_effects.insert(effect.id.clone(), effect);
+        let entries = catalog(&data);
+        assert!(entries[0].is_lineage);
+        assert_eq!(entries[0].support_level_requirement, Some(65));
+        data.skill_gems
+            .get_mut("SupportBase")
+            .unwrap()
+            .level_requirements
+            .clear();
+        assert_eq!(catalog(&data)[0].support_level_requirement, None);
+    }
 
     #[test]
     fn display_catalog_export_preserves_every_definition_once() {

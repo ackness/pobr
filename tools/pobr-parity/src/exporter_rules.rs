@@ -285,6 +285,7 @@ pub struct ParityData {
     all_absent_ids: BTreeSet<String>,
     mod_parser_rules: Option<ModParserRulesDoc>,
     raw_special_entries: Vec<SpecialTemplateDef>,
+    raw_special_vendor_start: usize,
     weapon_types: WeaponTypeTable,
     base_stat_map_def: Option<SkillStatMapDef>,
     /// Cache: `rule_id -> CompiledParserRules` where all absent rules EXCEPT
@@ -300,6 +301,7 @@ impl ParityData {
         let special_exporter_rules = load_special_mod_exporter_rules(data_dir)?;
         let ruleset = game.load_ruleset()?;
         let mod_parser_rules = game.mod_parser_rules()?;
+        let raw_special_vendor_start = ruleset.special_vendor_start;
         let raw_special_entries = ruleset.special_mods.unwrap_or_default();
         let weapon_types = ruleset.weapon_types.unwrap_or_default();
         let base_stat_map_def = game.skill_stat_map()?;
@@ -322,7 +324,7 @@ impl ParityData {
             &full_data,
             &all_absent_ids,
             mod_parser_rules.as_ref(),
-            &raw_special_entries,
+            raw_special_entries.split_at(raw_special_vendor_start),
             &weapon_types,
             base_stat_map_def.as_ref(),
             None,
@@ -336,6 +338,7 @@ impl ParityData {
             all_absent_ids,
             mod_parser_rules,
             raw_special_entries,
+            raw_special_vendor_start,
             weapon_types,
             base_stat_map_def,
             single_rule_parser_cache: Mutex::new(HashMap::new()),
@@ -385,7 +388,8 @@ impl ParityData {
             &self.full_data,
             &disabled,
             self.mod_parser_rules.as_ref(),
-            &self.raw_special_entries,
+            self.raw_special_entries
+                .split_at(self.raw_special_vendor_start),
             &self.weapon_types,
             self.base_stat_map_def.as_ref(),
             cached_parser,
@@ -542,7 +546,7 @@ fn build_pruned_data(
     full_data: &BuildData,
     disabled_ids: &BTreeSet<String>,
     mod_parser_rules: Option<&ModParserRulesDoc>,
-    raw_special_entries: &[SpecialTemplateDef],
+    (primary_raw, vendor_raw): (&[SpecialTemplateDef], &[SpecialTemplateDef]),
     weapon_types: &WeaponTypeTable,
     base_stat_map_def: Option<&SkillStatMapDef>,
     reuse_parser_rules: Option<Arc<CompiledParserRules>>,
@@ -553,25 +557,24 @@ fn build_pruned_data(
     if let Some(reused) = reuse_parser_rules {
         data.parser_rules = Some(reused);
     } else if let Some(doc) = mod_parser_rules {
-        let mut entries: Vec<SpecialTemplateDef> = raw_special_entries
-            .iter()
-            .map(|entry| {
-                if disabled_ids.contains(&entry.id) {
-                    let mut suppressed = entry.clone();
-                    suppressed.mods.clear();
-                    suppressed.handler_id = None;
-                    suppressed.handler_args.clear();
-                    suppressed.enums.clear();
-                    suppressed.batch = "S0".to_string();
-                    suppressed
-                } else {
-                    entry.clone()
-                }
-            })
-            .collect();
+        let suppress = |entry: &SpecialTemplateDef| {
+            if disabled_ids.contains(&entry.id) {
+                let mut suppressed = entry.clone();
+                suppressed.mods.clear();
+                suppressed.handler_id = None;
+                suppressed.handler_args.clear();
+                suppressed.enums.clear();
+                suppressed.batch = "S0".to_string();
+                suppressed
+            } else {
+                entry.clone()
+            }
+        };
+        let mut primary: Vec<SpecialTemplateDef> = primary_raw.iter().map(suppress).collect();
+        let vendor: Vec<SpecialTemplateDef> = vendor_raw.iter().map(suppress).collect();
 
         if disabled_ids.contains(DODGE_ROLL_DISTANCE_RULE_ID) {
-            entries.push(SpecialTemplateDef {
+            primary.push(SpecialTemplateDef {
                 id: "__pobr_parity_suppress_dodge_roll_distance".to_string(),
                 pattern: DODGE_ROLL_SUPPRESS_PATTERN.to_string(),
                 vendor_pattern: None,
@@ -587,9 +590,10 @@ fn build_pruned_data(
             });
         }
 
-        let compiled = CompiledParserRules::compile_for_tables(
+        let compiled = CompiledParserRules::compile_for_tables_with_vendor(
             doc,
-            &entries,
+            &primary,
+            &vendor,
             weapon_types,
             data.skill_type_table.clone(),
         )

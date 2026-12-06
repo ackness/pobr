@@ -2,14 +2,9 @@
 //!
 //! [`resolve_config`] is the **single entry point** `calculate_with_data` uses to
 //! consume build config:
-//! - When a `ConfigCatalog` is available (`data/<ver>/overlay/config_options.json` is
-//!   loaded) → primary path: `build.config.raw_inputs` (the three-typed `<Input>`
-//!   key-values captured losslessly by `parse_config_inputs`) is interpreted via
-//!   `config_interpreter::interpret`, producing conditions / multipliers / scalars
-//!   (enemyIsBoss, resistancePenalty wrapping) / player·enemy modifiers / a customMods
-//!   line channel;
-//! - When the catalog is missing (old data pack / [`BuildData::empty`](crate::BuildData::empty))
-//!   → falls back to the fields populated on `build.config` at import time.
+//! - The interpreter applies PoBR calculation options to `build.config.raw_inputs`,
+//!   alongside any compatibility entries loaded from `overlay/config_options.json`.
+//! - Imported `BuildConfig` fields provide fallback for options without a loaded definition.
 //! - In both paths, explicit booleans for charge use, elemental exposure and elemental
 //!   ailments override imported conditions. Absent inputs retain existing fallback behavior.
 //!
@@ -26,15 +21,15 @@
 //!   interpreter's declarative quest mods follow vendor spelling (`Life`/`Str`/`ColdResist`),
 //!   which hasn't been unified with the parser's namespace (`MaximumLife`/`Strength`/`ColdResistance`)
 //!   yet; switching now would split the same stat under two names.
-//! - **scalars**: enemyIsBoss / resistancePenalty go through the handler wrapper
-//!   ([`enemy_tier_from_config`] / [`campaign_progress_from_config`]) when the XML gives
-//!   them **explicitly**; when omitted, they keep the existing fallback chain
-//!   (orchestrator option tier / Endgame -60), matching the catalog's defaultIndex.
+//! - **scalars**: explicit `enemyIsBoss` and `resistancePenalty` use
+//!   [`enemy_tier_from_config`] and [`campaign_progress_from_config`].
+//!   Omitted inputs preserve the existing tier and campaign fallbacks.
 
 use std::collections::HashMap;
 
 use pobr_calc::model::modifier::Modifier;
 use pobr_data::modifier::ModType;
+use pobr_gamedata::domains::config_options::owned_config_options;
 use pobr_gamedata::ruleset::ConfigCatalog;
 use pobr_rules::rules::config_interpreter::{ConfigInputValue, ConfigOutcome, interpret};
 
@@ -86,8 +81,7 @@ pub(crate) const ENEMY_ELEMENTAL_AILMENT_CONDITIONS: [&str; 5] = [
     "EnemyElectrocuted",
 ];
 
-/// The config consumption view for `calculate_with_data` (sourced from either the
-/// primary interpreter path or the legacy fallback).
+/// The config consumption view for `calculate_with_data`.
 #[derive(Default)]
 pub(crate) struct ResolvedConfig {
     /// A copy of [`BuildConfig`] with conditions / multipliers / campaign_progress /
@@ -97,15 +91,12 @@ pub(crate) struct ResolvedConfig {
     pub config: BuildConfig,
     /// Player modifiers produced by the interpreter (`SourceKind::Config` attribution;
     /// excludes quest entries, see module doc §3-⑤). Combat-gated entries (the
-    /// `Condition:Combat` tag) are naturally inert when `mode_combat=false` (D5). Empty
-    /// when the catalog is missing.
+    /// `Condition:Combat` tag) are naturally inert when `mode_combat=false` (D5).
     pub player_mods: Vec<Modifier>,
     /// Enemy modifiers produced by the interpreter (`SourceKind::EnemyConfig` attribution):
     /// - FLAG: actor-ized enemy condition entries (carrying a `Condition:Effective` tag);
-    /// - numeric (from commit ③ on): direct BASE injection of enemy resistance /
-    ///   SelfCritChance / ailment stack counts (matching vendor's
-    ///   `enemyModList:NewMod(..., "BASE", val, "EnemyConfig")` shape,
-    ///   ConfigOptions.lua:2143-2157 / 1892-1894 / 1782-1842).
+    /// - numeric: BASE values for enemy resistance, block, physical damage reduction,
+    ///   SelfCritChance and ailment stack counts.
     pub enemy_mods: Vec<Modifier>,
     /// The build's custom modifiers: one modifier a line, colour codes stripped
     /// by the interpreter. The calculation stores the lines a rule parses whole,
@@ -232,15 +223,9 @@ pub(crate) fn resolve_config(build: &Build, catalog: Option<&ConfigCatalog>) -> 
             .insert("AncestralBoostElapsedSeconds".into(), *seconds);
     }
 
-    let Some(catalog) = catalog else {
-        // Keep legacy fields without a catalog, except for the explicit booleans below.
-        apply_explicit_boolean_conditions(&mut config.conditions, build);
-        return ResolvedConfig {
-            config,
-            player_mods: Vec::new(),
-            enemy_mods: Vec::new(),
-            custom_mod_lines: Vec::new(),
-        };
+    let definitions = match catalog {
+        Some(catalog) => catalog.options.as_slice(),
+        None => owned_config_options(),
     };
 
     // This default needs skill information, unavailable to the generic
@@ -251,7 +236,7 @@ pub(crate) fn resolve_config(build: &Build, catalog: Option<&ConfigCatalog>) -> 
         .values
         .entry("companionInPresence".into())
         .or_insert(ConfigInputValue::Bool(false));
-    let outcome = interpret(&catalog.options, &inputs, &shared_registry());
+    let outcome = interpret(definitions, &inputs, &shared_registry());
 
     merge_conditions(&mut config.conditions, &outcome);
     merge_multipliers(&mut config.multipliers, &outcome);
@@ -265,13 +250,17 @@ pub(crate) fn resolve_config(build: &Build, catalog: Option<&ConfigCatalog>) -> 
     // Scalar wrapping (only overrides on explicit input; omitted = keep the existing
     // fallback chain, see module doc).
     if build.config.raw_inputs.values.contains_key("enemyIsBoss") {
-        config.enemy_tier = enemy_tier_from_config(&outcome);
+        let tier = enemy_tier_from_config(&outcome);
+        if catalog.is_some() || tier.is_some() {
+            config.enemy_tier = tier;
+        }
     }
-    if build
-        .config
-        .raw_inputs
-        .values
-        .contains_key("resistancePenalty")
+    if catalog.is_some()
+        && build
+            .config
+            .raw_inputs
+            .values
+            .contains_key("resistancePenalty")
     {
         config.campaign_progress = campaign_progress_from_config(&outcome);
     }
@@ -526,17 +515,30 @@ mod tests {
         build
     }
 
-    /// Missing catalog → legacy path fallback: config unchanged, zero modifiers.
+    /// Imported fields remain the fallback for compatibility-only options.
     #[test]
     fn missing_catalog_falls_back_to_legacy_config() {
         let mut build = Build::new();
         build.config.conditions.insert("EnemyChilled".into(), true);
         build.config.enemy_tier = Some(EnemyTier::Uber);
+        build.config.campaign_progress = Some(CampaignProgress::Act1);
+        build.config.raw_inputs = RawConfigInputs::new()
+            .with("enemyIsBoss", ConfigInputValue::Text("unknown".into()))
+            .with("resistancePenalty", ConfigInputValue::Number(-60.0))
+            .with(
+                "customMods",
+                ConfigInputValue::Text("+5 to Strength".into()),
+            );
         let resolved = resolve_config(&build, None);
         assert_eq!(resolved.config.conditions.get("EnemyChilled"), Some(&true));
         assert_eq!(resolved.config.enemy_tier, Some(EnemyTier::Uber));
+        assert_eq!(
+            resolved.config.campaign_progress,
+            Some(CampaignProgress::Act1)
+        );
         assert!(resolved.player_mods.is_empty());
         assert!(resolved.enemy_mods.is_empty());
+        assert!(resolved.custom_mod_lines.is_empty());
     }
 
     /// Programmatically-set conditions / multipliers / scalars are kept as-is under the
@@ -605,6 +607,10 @@ mod tests {
         assert_eq!(
             resolved.config.campaign_progress,
             CampaignProgress::from_resistance_penalty(-30.0)
+        );
+        assert_eq!(
+            resolve_config(&build, None).config.enemy_tier,
+            Some(EnemyTier::None)
         );
 
         let omitted = resolve_config(&Build::new(), Some(&catalog));

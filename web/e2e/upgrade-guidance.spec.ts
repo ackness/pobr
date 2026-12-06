@@ -1,10 +1,14 @@
 import { readFileSync } from 'node:fs';
+import { deflateSync } from 'node:zlib';
 import { t } from '../src/lib/i18n';
 import { expect, test, type Page } from '@playwright/test';
 import { openItemsAfterImport } from './shell';
-import { importBuild } from './skillsAndCalcs';
+import { detailValue, importBuild, openStat } from './skillsAndCalcs';
 import { headlineDpsValue, goTo, openOptimizerSettings, settledNumber, settledText } from './upgradesPage';
 import { SMOKE } from './tags';
+import { installTradeCatalogFixture } from './tradeCatalogFixture';
+import { savedState } from './configPage';
+import type { SavedSession } from '../src/hooks/useBuildSession';
 
 async function caster(page: Page) {
   await page.route('**/api/trade/leagues?realm=*', route => route.fulfill({ json: { leagues: ['Standard'] } }));
@@ -436,4 +440,57 @@ test('support picker follows the selected group with shared engine compatibility
   await groups.nth(1).locator('.skill-group-title').click();
   await groups.nth(0).locator('.skill-group-title').click();
   await check(0, 'Rapid Casting', 'Rapid Attacks');
+});
+
+test('a native support missing from trade survives reload and affects only a compatible skill', async ({ page }) => {
+  const support = 'SupportRapidAttacksPlayer';
+  await installTradeCatalogFixture(page, catalog => {
+    catalog.gems = catalog.gems?.filter(gem => gem.skill_id !== support);
+  });
+  const code = (supportFireball = false) => deflateSync(`<PathOfBuilding2>
+<Build level="85" className="Ranger" mainSocketGroup="1"/>
+<Skills activeSkillSet="1"><SkillSet id="1">
+  <Skill enabled="true" mainActiveSkill="1"><Gem skillId="FireballPlayer" level="20"/>${supportFireball
+    ? `<Gem gemId="Metadata/Items/Gems/SupportGemMartialTempo" skillId="${support}" level="5"/>` : ''}</Skill>
+  <Skill enabled="true" mainActiveSkill="1"><Gem skillId="IceShotPlayer" level="20"/></Skill>
+</SkillSet></Skills>
+<Items activeItemSet="1"><Item id="1">Rarity: NORMAL
+Crude Bow
+</Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet></Items>
+</PathOfBuilding2>`).toString('base64url');
+  const actionRate = async () => settledNumber(detailValue(await openStat(page, 'ActionRate')));
+  const picker = page.locator('.skill-group-picker input');
+  const option = page.getByRole('option', { name: /\bRapid Attacks I\b/ });
+  const bowGroup = page.locator('.skill-group').filter({ hasText: 'Ice Shot' });
+
+  await importBuild(page, code());
+  const fireballBaseline = await actionRate();
+  await goTo(page, 'Skills');
+  await expect(picker).toBeEnabled();
+  await picker.fill('Rapid Attacks I');
+  await expect(option).toHaveCount(0);
+
+  await bowGroup.locator('.skill-main-toggle').click();
+  await bowGroup.locator('.skill-group-title').click();
+  await expect(bowGroup.locator('.skill-main-toggle')).toHaveAttribute('aria-pressed', 'true');
+  const bowBaseline = await actionRate();
+  await goTo(page, 'Skills');
+  await expect(picker).toBeEnabled();
+  await picker.fill('Rapid Attacks I');
+  await option.click();
+  const savedGems = async () => (await savedState<SavedSession['state']>(page)).socketGroups[1].gems;
+  await expect.poll(savedGems).toContainEqual({ skill_id: support, level: 1, quality: 0 });
+  const supportedRate = await actionRate();
+  expect(supportedRate).toBeGreaterThan(bowBaseline);
+  expect(supportedRate).toBeCloseTo(bowBaseline * 1.15, 1);
+  await page.reload();
+  await goTo(page, 'Skills');
+  await expect(page.locator('.skill-detail')).toContainText('Rapid Attacks I');
+  await expect.poll(savedGems).toContainEqual({ skill_id: support, level: 1, quality: 0 });
+  expect(await actionRate()).toBe(supportedRate);
+
+  await importBuild(page, code(true));
+  const imported = await savedState<SavedSession['state']>(page);
+  expect(imported.socketGroups[0].gems).toContainEqual(expect.objectContaining({ skill_id: support, level: 5 }));
+  expect(await actionRate()).toBe(fireballBaseline);
 });

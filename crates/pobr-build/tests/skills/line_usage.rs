@@ -215,6 +215,17 @@ Implicits: 0
                 .contains("skill::resolve::")
         );
         if name == "AdditionalRingSlot" {
+            let parsed = pobr_rules::parse::mod_parser::parse_mod_engine(
+                text,
+                data.parser_rules.as_deref().unwrap(),
+            );
+            assert!(
+                parsed.special_meta.is_none(),
+                "the historical special must not win"
+            );
+            assert_eq!(parsed.mods.len(), 1);
+            assert_eq!(parsed.mods[0].name.as_str(), name);
+            assert_eq!(parsed.mods[0].source.as_deref(), Some(text));
             let (without_ring, _) = run(true, false, false);
             assert!(active.session.output().life > without_ring.session.output().life);
         } else {
@@ -234,6 +245,13 @@ Implicits: 0
         for allocated in [false, true] {
             let (fake, usage) = run(allocated, true, true);
             assert!(fake.unread_modifiers.iter().any(|m| m.name == name));
+            if name == "AdditionalRingSlot" && !allocated {
+                let (without_ring, _) = run(false, true, false);
+                assert_eq!(
+                    fake.session.output().life,
+                    without_ring.session.output().life
+                );
+            }
             let custom = usage
                 .lines
                 .iter()

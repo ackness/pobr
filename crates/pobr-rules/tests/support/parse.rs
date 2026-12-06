@@ -45,11 +45,12 @@ static RULES: LazyLock<std::sync::Arc<CompiledParserRules>> = LazyLock::new(|| {
         }
     }
     special.extend(load_special("generated/special_derived.json"));
-    special.extend(load_special("generated/special_vendor.json"));
+    let vendor = load_special("generated/special_vendor.json");
     std::sync::Arc::new(
-        CompiledParserRules::compile_for_tables(
+        CompiledParserRules::compile_for_tables_with_vendor(
             &doc,
             &special,
+            &vendor,
             &Default::default(),
             test_skill_type_table(),
         )

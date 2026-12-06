@@ -302,6 +302,7 @@ test('combined DPS adds the damage over time to the hits', async ({ page }) => {
   await expect(page.locator('#calcs-detail-heading')).toHaveText('Combined DPS');
   await expect(page.locator('#breakdown-CombinedDPS')).toHaveAttribute('aria-pressed', 'true');
   const combined = page.locator('#calcs-detail');
+  await expect(combined.locator('details.formula-steps > summary').first()).toBeVisible({ timeout: 90_000 });
   await expandFormulaDetails(combined);
   await expect(combined.locator('tr.formula-hit_dps')).toBeVisible({ timeout: 90_000 });
   expect(await stepResult(combined.locator('tr.formula-dot_dps'))).toBeCloseTo(total, 1);
