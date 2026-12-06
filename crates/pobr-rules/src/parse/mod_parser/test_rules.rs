@@ -49,10 +49,11 @@ pub fn test_compiled_rules() -> CompiledParserRules {
     let doc: ModParserRulesDoc = serde_json::from_str(&json).expect("deserialize the rule table");
     let mut special = load_special("overlay/special_mods.json");
     special.extend(load_special("generated/special_derived.json"));
-    special.extend(load_special("generated/special_vendor.json"));
-    CompiledParserRules::compile_for_tables(
+    let vendor = load_special("generated/special_vendor.json");
+    CompiledParserRules::compile_for_tables_with_vendor(
         &doc,
         &special,
+        &vendor,
         &Default::default(),
         super::test_data::test_skill_type_table(),
     )

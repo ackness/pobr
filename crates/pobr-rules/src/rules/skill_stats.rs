@@ -747,6 +747,9 @@ fn skill_modifiers_impl(stat: &str, value: f64) -> Option<Vec<Modifier>> {
             Some(Vec::new())
         }
         "all_damage_gained_as_cold_instead" => Some(vec![Modifier::flag(GAINS_ONLY_COLD)]),
+        // Rapid Casting grants increased cast speed to the supported spell.
+        // The stat value is already a percentage, not a time or a MORE factor.
+        "base_cast_speed_+%" => Some(vec![Modifier::number("CastSpeed", ModType::Inc, value)]),
         // "{0}% increased Projectile Speed" (Spark's quality), Twister's
         // additional quality, and Projectile Acceleration's more speed.
         "base_projectile_speed_+%" => Some(vec![Modifier::number(
@@ -868,6 +871,293 @@ fn skill_modifiers_impl(stat: &str, value: f64) -> Option<Vec<Modifier>> {
         } else {
             Vec::new()
         }),
+        _ => global_skill_modifiers(stat, value),
+    }
+}
+
+/// Unconditional global skill/support stats verified directly against game stat
+/// definitions and consumer ModNames (no per-stat-set override, no GlobalEffect).
+fn global_skill_modifiers(stat: &str, value: f64) -> Option<Vec<Modifier>> {
+    let single = match stat {
+        // Spell, secondary, weapon, and added attack base damage bounds
+        "spell_minimum_base_physical_damage"
+        | "secondary_minimum_base_physical_damage"
+        | "attack_minimum_added_physical_damage"
+        | "main_hand_weapon_minimum_physical_damage" => ("PhysicalDamageMin", ModType::Base, value),
+        "spell_maximum_base_physical_damage"
+        | "secondary_maximum_base_physical_damage"
+        | "attack_maximum_added_physical_damage"
+        | "main_hand_weapon_maximum_physical_damage" => ("PhysicalDamageMax", ModType::Base, value),
+        "secondary_minimum_base_fire_damage"
+        | "attack_minimum_added_fire_damage"
+        | "main_hand_weapon_minimum_fire_damage" => ("FireDamageMin", ModType::Base, value),
+        "secondary_maximum_base_fire_damage"
+        | "attack_maximum_added_fire_damage"
+        | "main_hand_weapon_maximum_fire_damage" => ("FireDamageMax", ModType::Base, value),
+        "secondary_minimum_base_cold_damage"
+        | "attack_minimum_added_cold_damage"
+        | "main_hand_weapon_minimum_cold_damage" => ("ColdDamageMin", ModType::Base, value),
+        "secondary_maximum_base_cold_damage"
+        | "attack_maximum_added_cold_damage"
+        | "main_hand_weapon_maximum_cold_damage" => ("ColdDamageMax", ModType::Base, value),
+        "secondary_minimum_base_lightning_damage"
+        | "attack_minimum_added_lightning_damage"
+        | "main_hand_weapon_minimum_lightning_damage" => {
+            ("LightningDamageMin", ModType::Base, value)
+        }
+        "secondary_maximum_base_lightning_damage"
+        | "attack_maximum_added_lightning_damage"
+        | "main_hand_weapon_maximum_lightning_damage" => {
+            ("LightningDamageMax", ModType::Base, value)
+        }
+        "spell_minimum_base_chaos_damage"
+        | "secondary_minimum_base_chaos_damage"
+        | "attack_minimum_added_chaos_damage" => ("ChaosDamageMin", ModType::Base, value),
+        "spell_maximum_base_chaos_damage"
+        | "secondary_maximum_base_chaos_damage"
+        | "attack_maximum_added_chaos_damage" => ("ChaosDamageMax", ModType::Base, value),
+
+        // Base damage over time per minute -> per second
+        "base_physical_damage_to_deal_per_minute" => ("PhysicalDot", ModType::Base, value / 60.0),
+        "base_fire_damage_to_deal_per_minute" => ("FireDot", ModType::Base, value / 60.0),
+        "base_cold_damage_to_deal_per_minute" => ("ColdDot", ModType::Base, value / 60.0),
+        "base_chaos_damage_to_deal_per_minute" => ("ChaosDot", ModType::Base, value / 60.0),
+
+        // Skill conversions and damage gained as extra
+        "active_skill_base_physical_damage_%_to_convert_to_fire" => {
+            ("SkillPhysicalDamageConvertToFire", ModType::Base, value)
+        }
+        "active_skill_base_physical_damage_%_to_convert_to_cold" => {
+            ("SkillPhysicalDamageConvertToCold", ModType::Base, value)
+        }
+        "active_skill_base_physical_damage_%_to_convert_to_lightning" => (
+            "SkillPhysicalDamageConvertToLightning",
+            ModType::Base,
+            value,
+        ),
+        "active_skill_base_physical_damage_%_to_convert_to_chaos" => {
+            ("SkillPhysicalDamageConvertToChaos", ModType::Base, value)
+        }
+        "active_skill_base_cold_damage_%_to_convert_to_fire" => {
+            ("SkillColdDamageConvertToFire", ModType::Base, value)
+        }
+        "active_skill_base_cold_damage_%_to_convert_to_chaos" => {
+            ("SkillColdDamageConvertToChaos", ModType::Base, value)
+        }
+        "active_skill_base_fire_damage_%_to_convert_to_chaos" => {
+            ("SkillFireDamageConvertToChaos", ModType::Base, value)
+        }
+        "active_skill_base_lightning_damage_%_to_convert_to_chaos" => {
+            ("SkillLightningDamageConvertToChaos", ModType::Base, value)
+        }
+        "non_skill_base_all_damage_%_to_gain_as_fire" => ("DamageGainAsFire", ModType::Base, value),
+        "non_skill_base_all_damage_%_to_gain_as_cold" => ("DamageGainAsCold", ModType::Base, value),
+        "non_skill_base_all_damage_%_to_gain_as_lightning" => {
+            ("DamageGainAsLightning", ModType::Base, value)
+        }
+        "non_skill_base_all_damage_%_to_gain_as_chaos" => {
+            ("DamageGainAsChaos", ModType::Base, value)
+        }
+        "non_skill_base_physical_damage_%_to_gain_as_chaos" => {
+            ("PhysicalDamageGainAsChaos", ModType::Base, value)
+        }
+        "non_skill_base_fire_damage_%_to_gain_as_chaos" => {
+            ("FireDamageGainAsChaos", ModType::Base, value)
+        }
+        "non_skill_base_cold_damage_%_to_gain_as_chaos" => {
+            ("ColdDamageGainAsChaos", ModType::Base, value)
+        }
+        "non_skill_base_lightning_damage_%_to_gain_as_chaos" => {
+            ("LightningDamageGainAsChaos", ModType::Base, value)
+        }
+
+        // Duration, action time, speed, cooldown, area, crit, penetration, general damage
+        "base_secondary_skill_effect_duration" => {
+            ("SkillDurationSecondaryBase", ModType::Base, value / 1000.0)
+        }
+        "total_attack_time_+_ms" => ("TotalAttackTime", ModType::Base, value / 1000.0),
+        "total_cast_time_+_ms" => ("TotalCastTime", ModType::Base, value / 1000.0),
+        "attack_speed_+%" => ("AttackSpeed", ModType::Inc, value),
+        "active_skill_attack_speed_+%_final"
+        | "supplementary_stat_container_attack_speed_+%_final" => {
+            ("AttackSpeed", ModType::More, value)
+        }
+        "active_skill_cast_speed_+%_final" => ("CastSpeed", ModType::More, value),
+        "base_cooldown_speed_+%"
+        | "support_cooldown_reduction_cooldown_recovery_+%"
+        | "grenade_skill_cooldown_speed_+%" => ("CooldownRecovery", ModType::Inc, value),
+        "base_cooldown_speed_+%_final" => ("CooldownRecovery", ModType::More, value),
+        "active_skill_area_of_effect_+%_final" => ("AreaOfEffect", ModType::More, value),
+        "active_skill_area_of_effect_radius_+%_final" => {
+            ("AreaOfEffectRadius", ModType::More, value)
+        }
+        "damage_+%" => ("Damage", ModType::Inc, value),
+        "base_critical_strike_multiplier_+" => ("CriticalStrikeMultiplier", ModType::Inc, value),
+        "additional_base_critical_strike_chance" => {
+            ("CriticalStrikeChance", ModType::Base, value / 100.0)
+        }
+        "base_reduce_enemy_fire_resistance_%" => ("FirePenetration", ModType::Base, value),
+        "base_reduce_enemy_cold_resistance_%" => ("ColdPenetration", ModType::Base, value),
+        "base_reduce_enemy_lightning_resistance_%" => {
+            ("LightningPenetration", ModType::Base, value)
+        }
+        "treat_enemy_resistances_as_negated_on_elemental_damage_hit_%_chance" => {
+            ("HitsInvertEleResChance", ModType::Base, value / 100.0)
+        }
+
+        // Projectiles, chaining, piercing, splitting, seals
+        "number_of_additional_projectiles" => ("ProjectileCount", ModType::Base, value),
+        "number_of_chains" => ("ChainCountMax", ModType::Base, value),
+        "projectile_base_number_of_targets_to_pierce" => ("PierceCount", ModType::Base, value),
+        "projectile_number_to_split" => ("SplitCount", ModType::Base, value),
+        "base_maximum_seals_for_skill" => ("SealCount", ModType::Base, value),
+        "support_%_of_total_cast_time_as_base_skill_seal_gain_interval" => {
+            ("SealGainFrequency", ModType::Base, value)
+        }
+        "support_spell_rapid_fire_repeat_use_damage_+%_final" => {
+            ("SealRepeatPenalty", ModType::More, value)
+        }
+
+        // Ailment chances, buildup, magnitudes, durations
+        "base_chance_to_poison_on_hit_%" => ("PoisonChance", ModType::Base, value),
+        "global_poison_on_hit" => ("PoisonChance", ModType::Base, 100.0),
+        "base_chance_to_inflict_bleeding_%" => ("BleedChance", ModType::Base, value),
+        "global_bleed_on_hit" => ("BleedChance", ModType::Base, 100.0),
+        "always_ignite" => ("EnemyIgniteChance", ModType::Base, 100.0),
+        "always_shock" => ("EnemyShockChance", ModType::Base, 100.0),
+        "base_chance_to_shock_%" => ("EnemyShockChance", ModType::Base, value),
+        "ignite_chance_+%" => ("EnemyIgniteChance", ModType::Inc, value),
+        "shock_chance_+%" => ("EnemyShockChance", ModType::Inc, value),
+        "active_skill_ignite_chance_+%_final" => ("EnemyIgniteChance", ModType::More, value),
+        "active_skill_shock_chance_+%_final" => ("EnemyShockChance", ModType::More, value),
+        "active_skill_hit_damage_freeze_multiplier_+%_final"
+        | "support_hypothermia_hit_damage_freeze_multiplier_+%_final" => {
+            ("EnemyFreezeBuildup", ModType::More, value)
+        }
+        "hit_damage_freeze_multiplier_+%" => ("EnemyFreezeBuildup", ModType::Inc, value),
+        "active_skill_chill_effect_+%_final" => ("EnemyChillMagnitude", ModType::More, value),
+        "shock_effect_+%" => ("EnemyShockMagnitude", ModType::Inc, value),
+        "active_skill_shock_effect_+%_final" => ("EnemyShockMagnitude", ModType::More, value),
+        "ignite_duration_+%" => ("IgniteDuration", ModType::Inc, value),
+        "active_skill_ignite_duration_+%_final" => ("IgniteDuration", ModType::More, value),
+        "base_bleed_duration_+%" => ("BleedDuration", ModType::Inc, value),
+        "shock_duration_+%" => ("EnemyShockDuration", ModType::Inc, value),
+        "freeze_duration_+%" => ("EnemyFreezeDuration", ModType::Inc, value),
+
+        // Totems, warcry power, grenades
+        "totem_elemental_resistance_%" => ("TotemElementalResist", ModType::Base, value),
+        "totem_chaos_resistance_%" => ("TotemChaosResist", ModType::Base, value),
+        "totem_maximum_all_elemental_resistances_%" => {
+            ("TotemElementalResistMax", ModType::Base, value)
+        }
+        "base_totem_duration" => ("TotemDuration", ModType::Base, value / 1000.0),
+        "summon_totem_cast_speed_+%" => ("TotemPlacementSpeed", ModType::Inc, value),
+        "warcry_empowers_per_X_monster_power" => ("WarcryPowerPer", ModType::Base, value),
+        "warcry_empowers_per_X_monster_power_mp_cap" => ("WarcryPowerCap", ModType::Base, value),
+        "grenade_skill_%_chance_to_explode_twice" => ("GrenadeActivateTwice", ModType::Base, value),
+        _ => return global_skill_flag_or_compound_modifiers(stat, value),
+    };
+    Some(vec![Modifier::number(single.0, single.1, single.2)])
+}
+
+fn global_skill_flag_or_compound_modifiers(stat: &str, value: f64) -> Option<Vec<Modifier>> {
+    let flags: &[&str] = match stat {
+        "spell_damage_modifiers_apply_to_skill_dot" => &["DotIsSpell"],
+        "projectile_damage_modifiers_apply_to_skill_dot" => &["DotIsProjectile"],
+        "poison_duration_is_skill_duration" => &["PoisonDurationIsSkillDuration"],
+        "hits_ignore_enemy_fire_resistance" => &["IgnoreFireResistance"],
+        "always_pierce" => &["PierceAllTargets"],
+        "cannot_pierce" => &["CannotPierce"],
+        "projectiles_cannot_fork" => &["CannotFork"],
+        "base_projectiles_cannot_chain" => &["CannotChain"],
+        "projectiles_cannot_split" | "projectile_behaviour_only_explode" => &["CannotSplit"],
+        "number_of_projectiles_cannot_be_modified"
+        | "base_modifiers_to_projectile_count_do_not_apply" => &["NoAdditionalProjectiles"],
+        "modifiers_to_number_of_projectiles_instead_apply_to_splitting" => &[
+            "NoAdditionalProjectiles",
+            "AdditionalProjectilesAddSplitsInstead",
+        ],
+        "projectile_speed_additive_modifiers_also_apply_to_projectile_damage" => {
+            &["ProjectileSpeedAppliesToProjectileDamage"]
+        }
+        "base_skill_is_sealed_skill" => &["HasSeals"],
+        "global_cannot_crit" => &["NeverCrit"],
+        "never_shock" => &["CannotShock"],
+        "never_freeze" => &["CannotFreeze"],
+        "never_ignite" => &["CannotIgnite"],
+        "never_chill" => &["CannotChill"],
+        "cannot_cause_bleeding" => &["CannotBleed"],
+        "never_freeze_or_chill" => &["CannotFreeze", "CannotChill"],
+        "active_skill_never_freeze_shock_ignite" => {
+            &["CannotFreeze", "CannotShock", "CannotIgnite"]
+        }
+        "cannot_inflict_status_ailments" => {
+            &["CannotShock", "CannotChill", "CannotFreeze", "CannotIgnite"]
+        }
+        "cannot_inflict_elemental_ailments" => &[
+            "CannotShock",
+            "CannotChill",
+            "CannotFreeze",
+            "CannotIgnite",
+            "CannotElectrocute",
+        ],
+        "base_deal_no_chaos_damage" => &["DealNoChaos"],
+        "deal_no_elemental_damage" => &["DealNoFire", "DealNoCold", "DealNoLightning"],
+        "base_chaos_damage_can_ignite" => &["ChaosCanIgnite"],
+        "chaos_damage_can_freeze" => &["ChaosCanFreeze"],
+        "chaos_damage_can_shock" => &["ChaosCanShock"],
+        "physical_damage_can_freeze" => &["PhysicalCanFreeze"],
+        _ => &[],
+    };
+    if !flags.is_empty() {
+        return Some(flags.iter().copied().map(Modifier::flag).collect());
+    }
+    match stat {
+        "curse_area_of_effect_+%" => Some(vec![
+            Modifier::number("AreaOfEffect", ModType::Inc, value)
+                .with_keyword_flags(KeywordFlags::CURSE),
+        ]),
+        "base_curse_duration_+%" => Some(vec![
+            Modifier::number("Duration", ModType::Inc, value)
+                .with_keyword_flags(KeywordFlags::CURSE),
+        ]),
+        "bleed_on_hit_with_attacks_%" => Some(vec![
+            Modifier::number("BleedChance", ModType::Base, value).with_flags(ModFlags::ATTACK),
+        ]),
+        "attacks_inflict_bleeding_on_hit" => Some(vec![
+            Modifier::number("BleedChance", ModType::Base, 100.0).with_flags(ModFlags::ATTACK),
+        ]),
+        "base_ignite_effect_+%" => Some(vec![
+            Modifier::number("AilmentMagnitude", ModType::Inc, value)
+                .with_keyword_flags(KeywordFlags::IGNITE),
+        ]),
+        "active_skill_ignite_effect_+%_final" => Some(vec![
+            Modifier::number("AilmentMagnitude", ModType::More, value)
+                .with_keyword_flags(KeywordFlags::IGNITE),
+        ]),
+        "active_skill_bleeding_effect_+%_final" => Some(vec![
+            Modifier::number("AilmentMagnitude", ModType::More, value)
+                .with_keyword_flags(KeywordFlags::BLEED),
+        ]),
+        "projectiles_fork" => Some(vec![
+            Modifier::flag("ForkOnce"),
+            Modifier::number("ForkCountMax", ModType::Base, value),
+        ]),
+        "support_swift_affliction_skill_effect_and_damaging_ailment_duration_+%_final" => {
+            Some(vec![
+                Modifier::number("Duration", ModType::More, value),
+                Modifier::number("DamagingAilmentDuration", ModType::More, value),
+            ])
+        }
+        "exposure_effect_+%" => Some(vec![
+            Modifier::number("FireExposureEffect", ModType::Inc, value),
+            Modifier::number("ColdExposureEffect", ModType::Inc, value),
+            Modifier::number("LightningExposureEffect", ModType::Inc, value),
+        ]),
+        "base_skill_ward_cost_as_%_of_life_and_mana_cost" => Some(vec![
+            Modifier::number("WardCostAsPercentOfManaCost", ModType::Base, value),
+            Modifier::number("WardCostAsPercentOfLifeCost", ModType::Base, value),
+        ]),
         _ => None,
     }
 }

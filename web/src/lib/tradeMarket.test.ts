@@ -6,6 +6,7 @@ vi.mock('../api/backend', () => ({ getBackend: async () => ({
   supportGroupsCompatible: async (groups: unknown[]) => groups.map(() => true),
   gemCatalog: async () => [
     { skill_id: 'Fireball', active_effect_ids: ['Fireball'] },
+    { skill_id: 'NativeOnly', is_support: true, active_effect_ids: [] },
     ...['Old', 'Ordinary', 'Lineage', 'Attack', 'Unmodeled', 'Unknown'].map(skill_id => ({ skill_id, active_effect_ids: [] })),
   ],
 }) }));
@@ -66,6 +67,14 @@ test('gem planning checks compatibility, current sockets, overlapping families a
   expect(plans.map(plan => plan.gem.skill_id)).toEqual(['Lineage', 'Ordinary']);
   expect(plans.map(plan => plan.acquisition)).toEqual(['market-lineage', 'skill-adjustment']);
   expect(plans[1].variant.socket_groups![0].gems.map(gem => gem.skill_id)).toEqual(['Fireball', 'Ordinary']);
+
+  const native = { ...request, socket_groups: [{ enabled: true, gems: [
+    request.socket_groups[0].gems[0], { skill_id: 'NativeOnly', level: 1, quality: 0 },
+  ] }] };
+  const evaluateNative = vi.fn(evaluate);
+  expect(await planGemUpgrades(native, catalog, 0, { stat: 'TotalDPS', constraints: [] }, undefined, undefined, evaluateNative))
+    .toEqual([]);
+  expect(evaluateNative).not.toHaveBeenCalled();
 });
 
 test('level and quality upgrades preserve the current skill form without transferring it to other gems', () => {

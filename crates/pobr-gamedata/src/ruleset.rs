@@ -107,14 +107,27 @@ pub struct RuleSet {
     /// precision, wired up; consumed by pobr-core's `HighPrecisionRules`).
     pub high_precision_mods: Option<HighPrecisionModsDef>,
     /// Special mod-line templates (the concatenation of
-    /// `overlay/special_mods.json` + `generated/special_derived.json`,
-    /// wired into the data plane). Consumer (the orchestrator): compiles
-    /// once via `SpecialModRules::compile`, then does a whole-line lookup
-    /// through `parse_mod_with_rules`; a missing table → `None` (the
-    /// consumer falls back to pure generic parsing, unchanged behavior).
-    /// The two tables' entries are concatenated in order; an id collision
-    /// is a fail-fast at compile time.
+    /// `overlay/special_mods.json` + `generated/special_derived.json` +
+    /// `generated/special_vendor.json`, wired into the data plane). Consumer
+    /// (the orchestrator): compiles via
+    /// `CompiledParserRules::compile_for_tables_with_vendor` using
+    /// [`Self::special_mod_slices`] so curated/derived entries outrank native
+    /// Rust rules while `special_vendor.json` stays a fallback.
     pub special_mods: Option<Vec<SpecialTemplateDef>>,
+    /// Index in [`Self::special_mods`] where `generated/special_vendor.json`
+    /// entries begin (entries before this offset come from curated overlays or
+    /// `generated/special_derived.json`).
+    pub special_vendor_start: usize,
+}
+
+impl RuleSet {
+    /// Splits [`Self::special_mods`] into `(primary, vendor_fallback)`.
+    pub fn special_mod_slices(&self) -> (&[SpecialTemplateDef], &[SpecialTemplateDef]) {
+        let Some(entries) = self.special_mods.as_deref() else {
+            return (&[], &[]);
+        };
+        entries.split_at(self.special_vendor_start.min(entries.len()))
+    }
 }
 
 impl GameData {
@@ -211,14 +224,26 @@ impl GameData {
         let special_overlay = self.special_mods()?;
         let special_derived = self.special_derived()?;
         let special_vendor = self.special_vendor()?;
-        let special_mods =
+        let (special_mods, special_vendor_start) =
             if special_overlay.is_none() && special_derived.is_none() && special_vendor.is_none() {
-                None
+                (None, 0)
             } else {
                 let mut entries = special_overlay.map_or_default(|d| d.entries);
                 entries.extend(special_derived.map_or_default(|d| d.entries));
-                entries.extend(special_vendor.map_or_default(|d| d.entries));
-                Some(entries)
+                let mut vendor_entries = Vec::new();
+                if let Some(vendor) = special_vendor {
+                    let patched_ids = self.patched_special_vendor_ids()?;
+                    for entry in vendor.entries {
+                        if patched_ids.contains(&entry.id) {
+                            entries.push(entry);
+                        } else {
+                            vendor_entries.push(entry);
+                        }
+                    }
+                }
+                let vendor_start = entries.len();
+                entries.extend(vendor_entries);
+                (Some(entries), vendor_start)
             };
         Ok(RuleSet {
             skill_type_table,
@@ -234,6 +259,7 @@ impl GameData {
             config_catalog,
             high_precision_mods,
             special_mods,
+            special_vendor_start,
         })
     }
 }
@@ -294,5 +320,42 @@ mod tests {
         let result = GameData::new(&root).load_ruleset();
         std::fs::remove_dir_all(root).unwrap();
         std::assert_matches!(result, Err(crate::LoadError::Io { .. }));
+    }
+
+    #[test]
+    fn ruleset_splits_unmodified_vendor_specials_and_promotes_patched_entries() {
+        let root =
+            std::env::temp_dir().join(format!("pobr-ruleset-special-tiers-{}", std::process::id()));
+        table_only(&root);
+        let write = |rel: &str, body: &str| {
+            let p = root.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, body).unwrap();
+        };
+        write(
+            "overlay/special_mods.json",
+            r#"{"entries":[{"id":"ov_a","pattern":"a","batch":"S1"}]}"#,
+        );
+        write(
+            "generated/special_derived.json",
+            r#"{"entries":[{"id":"der_b","pattern":"b","batch":"D1"}]}"#,
+        );
+        write(
+            "generated/special_vendor.json",
+            r#"{"entries":[{"id":"vnd_keep","pattern":"c","batch":"V0"},{"id":"vnd_patched","pattern":"d","batch":"V0"}]}"#,
+        );
+        write(
+            "patch/generated/special_vendor.json",
+            r#"{"entries":[{"id":"vnd_patched","pattern":"d_new","batch":"V0"}]}"#,
+        );
+
+        let ruleset = GameData::new(&root).load_ruleset().unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+        let (primary, vendor) = ruleset.special_mod_slices();
+        let primary_ids: Vec<&str> = primary.iter().map(|e| e.id.as_str()).collect();
+        let vendor_ids: Vec<&str> = vendor.iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(primary_ids, vec!["ov_a", "der_b", "vnd_patched"]);
+        assert_eq!(primary[2].pattern, "d_new");
+        assert_eq!(vendor_ids, vec!["vnd_keep"]);
     }
 }

@@ -94,6 +94,37 @@ impl GameData {
             Err(e) => Err(e),
         }
     }
+
+    /// Entry IDs present in `patch/generated/special_vendor.json` so user-patched
+    /// vendor entries stay in the primary tier above PoBR's native Rust rules.
+    pub(crate) fn patched_special_vendor_ids(
+        &self,
+    ) -> Result<std::collections::BTreeSet<String>, LoadError> {
+        let patch_path = self
+            .root()
+            .join("patch")
+            .join("generated/special_vendor.json");
+        if !self.file_exists(&patch_path) {
+            return Ok(std::collections::BTreeSet::new());
+        }
+        let bytes = self
+            .read_bytes(&patch_path)
+            .map_err(|source| LoadError::Io {
+                path: patch_path.clone(),
+                source,
+            })?;
+        let value: serde_json::Value =
+            serde_json::from_slice(&bytes).map_err(|source| LoadError::Parse {
+                path: patch_path,
+                source,
+            })?;
+        Ok(value["entries"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|e| e["id"].as_str().map(str::to_owned))
+            .collect())
+    }
 }
 
 /// Merges the two curation layers: `common` (a version-independent

@@ -41,6 +41,8 @@ export async function planGemUpgrades(request: CalculateBuildRequest, catalog: T
   const gems: SupportMetadata[] = (catalog.gems ?? []).flatMap(gem => effects.has(gem.skill_id)
     ? [{ ...gem, active_effect_ids: effects.get(gem.skill_id)! }] : []);
   const byId = new Map(gems.map(gem => [gem.skill_id, gem]));
+  const nativeSupports = new Set(effectCatalog.filter(gem => gem.is_support).map(gem => gem.skill_id));
+  const hasUncataloguedSupport = current.gems.some(gem => nativeSupports.has(gem.skill_id) && !byId.get(gem.skill_id)?.is_support);
   const plans: GemPlan[] = [];
   const supports = current.gems.flatMap((gem, index) => byId.get(gem.skill_id)?.is_support ? [index] : []);
   // Imported groups expose occupied sockets, not the unlocked capacity. Only the two
@@ -48,6 +50,7 @@ export async function planGemUpgrades(request: CalculateBuildRequest, catalog: T
   const capacity = Math.max(2, Math.min(5, supports.length));
   const characterLevel = request.character?.level ?? 1;
   const add = (gem: SupportMetadata, position: number, level: number, quality: number) => {
+    if (gem.is_support && hasUncataloguedSupport) return;
     const variant = gemVariant(request, group, position, gem, level, quality);
     const replacement = preserveSkillSelection(current, variant.socket_groups![group], byId);
     if (!replacement) return;

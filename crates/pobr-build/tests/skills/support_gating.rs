@@ -146,6 +146,58 @@ fn compatible_support_still_injects() {
     );
 }
 
+/// Rapid Casting: "Supports Spells, causing them to cast faster." Its native
+/// stat is an increase to cast speed, not to the rate of attacks.
+#[test]
+fn rapid_casting_uses_the_skill_stat_without_a_compatibility_catalog() {
+    use pobr_build::{Build, SocketGroup, diagnose};
+    use pobr_data::modifier::ModType;
+    use pobr_data::source::SourceKind;
+
+    let mut data = load_build_data().clone();
+    data.stat_map_catalog = None;
+    let support = "SupportRapidCastingPlayer";
+    let stat = "base_cast_speed_+%";
+    let increase = data
+        .effect_stats(support, 1, 0, None)
+        .base
+        .into_iter()
+        .find(|s| s.stat == stat)
+        .unwrap()
+        .value;
+    assert!(increase > 0.0);
+    for (skill, is_spell) in [("FireballPlayer", true), ("IceShotPlayer", false)] {
+        let group = SocketGroup::new().with_gem_skill(skill, 20);
+        let run = |g| diagnose(&Build::new().add_socket_group(g), &data, &panel_opts()).unwrap();
+        let bare = run(group.clone()).session.output().action_rate;
+        let supported = run(group.with_gem_skill(support, 1));
+        assert!(bare > 0.0, "{skill} must have a measurable baseline");
+        let source = format!("{support}.{stat}");
+        let mods: Vec<_> = supported
+            .session
+            .mod_db()
+            .iter_mods()
+            .filter(|m| {
+                m.origin.as_ref().is_some_and(|o| {
+                    o.source_id.kind == SourceKind::SupportGem && o.source_id.id == source
+                })
+            })
+            .collect();
+        let rate = supported.session.output().action_rate;
+        if is_spell {
+            assert_eq!(mods.len(), 1);
+            assert_eq!(mods[0].name.as_str(), "CastSpeed");
+            assert_eq!(mods[0].mod_type, ModType::Inc);
+            assert_eq!(mods[0].value.as_number(), Some(increase));
+            let expected = bare * (1.0 + increase / 100.0);
+            assert!((rate - expected).abs() < 1e-8, "{rate} vs {expected}");
+        } else {
+            assert!(mods.is_empty());
+            assert_eq!(rate, bare);
+        }
+    }
+}
+
 /// Pinned PoB2 Controlled Destruction supplies 25% more hit damage and
 /// global_cannot_crit. The downside belongs only to its supported group.
 #[test]
@@ -2175,5 +2227,255 @@ fn minion_attack_skill_hosts_fire_and_potent_exposure_supports() {
         "Ancestral Spirits + Fire/Potent Exposure should apply -12% Fire Exposure (1.24x): {} vs {}",
         exposed.dps,
         without_host.dps
+    );
+}
+
+#[test]
+fn native_global_skill_stats_match_extracted_stat_map_and_keep_boundaries() {
+    use pobr_data::modifier::ModType;
+    use pobr_rules::Modifier;
+    use pobr_rules::rules::skill_stats::skill_modifiers;
+    use pobr_rules::rules::stat_map_engine::{
+        MappedItem, MappedOutcome, StatMapCatalog, is_global_effect, map_stat,
+    };
+    use std::collections::HashSet;
+
+    let mapping = coverage_mapping();
+    let per_set_stats: HashSet<&str> = mapping
+        .per_stat_set
+        .values()
+        .flat_map(|sets| sets.values())
+        .flat_map(|stats| stats.keys().map(String::as_str))
+        .collect();
+    let catalog = StatMapCatalog::new(mapping.clone());
+
+    // Pre-existing PoBR-specific overrides in `skill_modifiers` that intentionally
+    // diverge from `overlay/skill_stat_map.json` or handle GlobalEffect / custom SkillData.
+    const PREEXISTING_GLOBAL_EFFECT: &[&str] = &[
+        "apply_X_incision_on_hit",
+        "armour_break_fire_damage_%_dealt_as_armour_break",
+        "armour_break_physical_damage_%_dealt_as_armour_break",
+        "chaos_damage_%_dealt_as_armour_break",
+        "skill_base_oil_exposure_-_to_total_elemental_resistance",
+    ];
+    const INTENTIONAL_DIVERGENCES: &[&str] = &[
+        "aura_effect_+%",
+        "base_number_of_projectiles",
+        "corpse_explosion_monster_life_%",
+        "corpse_explosion_monster_life_permillage_physical",
+        "skill_maximum_number_of_combo_stacks",
+        "totem_skill_cast_speed_+%",
+    ];
+
+    let mut matched = 0usize;
+    let mut mismatches = Vec::new();
+    for (stat, entry) in &mapping.global {
+        if skill_modifiers(stat, 25.0).is_none() {
+            continue;
+        }
+        if per_set_stats.contains(stat.as_str()) {
+            mismatches.push(format!("{stat}: has per_stat_set override"));
+            continue;
+        }
+        if entry.mods.iter().any(is_global_effect) {
+            if !PREEXISTING_GLOBAL_EFFECT.contains(&stat.as_str()) {
+                mismatches.push(format!("{stat}: carries GlobalEffect"));
+            }
+            continue;
+        }
+        if INTENTIONAL_DIVERGENCES.contains(&stat.as_str()) {
+            continue;
+        }
+        // Skip stats that legacy stat_map_engine cannot map (e.g. Unsupported minion/wither/flag
+        // entries) — native skill_modifiers is strictly more capable on those.
+        if !matches!(
+            map_stat(&catalog, "AnySkill", None, stat, 25.0),
+            MappedOutcome::Mapped(_)
+        ) {
+            continue;
+        }
+        let mut ok = true;
+        for probe in [25.0, -10.0, 1.0, 37.0] {
+            let Some(native) = skill_modifiers(stat, probe) else {
+                mismatches.push(format!("{stat}: returned None at {probe}"));
+                ok = false;
+                break;
+            };
+            let MappedOutcome::Mapped(items) = map_stat(&catalog, "AnySkill", None, stat, probe)
+            else {
+                mismatches.push(format!("{stat}: non-Mapped legacy outcome at {probe}"));
+                ok = false;
+                break;
+            };
+            let mut unexpected_key = None;
+            let legacy: Vec<Modifier> = items
+                .into_iter()
+                .filter_map(|item| match item {
+                    MappedItem::Modifier(modifier) => Some(*modifier),
+                    MappedItem::SkillData { key, value } => {
+                        let name = match key.as_str() {
+                            "duration" => "SkillDurationBase",
+                            "durationSecondary" => "SkillDurationSecondaryBase",
+                            "auraDuration" => "SkillAuraDurationBase",
+                            "reserveDuration" => "SkillReserveDurationBase",
+                            other => {
+                                unexpected_key = Some(other.to_owned());
+                                return None;
+                            }
+                        };
+                        Some(Modifier::number(name, ModType::Base, value))
+                    }
+                })
+                .collect();
+            if let Some(other) = unexpected_key {
+                mismatches.push(format!("{stat}: unexpected SkillData key {other}"));
+                ok = false;
+                break;
+            }
+            if native != legacy {
+                mismatches.push(format!(
+                    "{stat} @ {probe}: native={native:?} != legacy={legacy:?}"
+                ));
+                ok = false;
+                break;
+            }
+        }
+        if ok {
+            matched += 1;
+        }
+    }
+    assert!(
+        mismatches.is_empty(),
+        "unexpected native vs extracted skill_stat_map mismatches:\n{}",
+        mismatches.join("\n")
+    );
+    assert!(
+        matched >= 151,
+        "expected at least 151 natively matched global skill stats, got {matched}"
+    );
+
+    // Preserve Unsupported diagnostics for unconsumed flags and keep per-set overridden stats out.
+    assert!(skill_modifiers("cannot_break_armour", 1.0).is_none());
+    std::assert_matches!(
+        map_stat(&catalog, "AnySkill", None, "cannot_break_armour", 1.0),
+        MappedOutcome::Unsupported(_)
+    );
+    for overridden in [
+        "base_skill_area_of_effect_+%",
+        "base_skill_show_average_damage_instead_of_dps",
+        "faster_burn_%",
+    ] {
+        assert!(
+            skill_modifiers(overridden, 10.0).is_none(),
+            "{overridden} must remain under per-set stat-map lookup"
+        );
+    }
+}
+
+#[test]
+fn native_global_skill_stats_calculate_real_skills_without_stat_map_catalog() {
+    use pobr_build::{Build, SocketGroup, diagnose};
+    use pobr_data::item::{EquipmentSlot, Item, ItemBaseId, ItemRarity, RolledDefence};
+    use pobr_data::prelude::DamageType;
+
+    let with_catalog = load_build_data();
+    let mut without_catalog = with_catalog.clone();
+    without_catalog.stat_map_catalog = None;
+
+    for skill in [
+        "BoneCagePlayer",
+        "EssenceDrainPlayer",
+        "ContagionPlayer",
+        "ArcPlayer",
+    ] {
+        let build = Build::new().add_socket_group(SocketGroup::new().with_gem_skill(skill, 20));
+        let ref_diag = diagnose(&build, with_catalog, &panel_opts()).unwrap();
+        let native_diag = diagnose(&build, &without_catalog, &panel_opts()).unwrap();
+        let ref_out = ref_diag.session.output();
+        let native_out = native_diag.session.output();
+        assert_eq!(
+            native_out.total_hit_avg, ref_out.total_hit_avg,
+            "{skill} hit"
+        );
+        assert_eq!(native_out.dps, ref_out.dps, "{skill} dps");
+        assert_eq!(
+            native_out.total_dot_dps, ref_out.total_dot_dps,
+            "{skill} dot"
+        );
+        assert!(
+            native_out.dps > 0.0 || native_out.total_dot_dps > 0.0,
+            "{skill} must produce positive damage without stat_map_catalog"
+        );
+        if skill == "ArcPlayer" {
+            assert!(!native_diag.session.mods_named("ChainCountMax").is_empty());
+            assert!(
+                !native_diag
+                    .session
+                    .mods_named("EnemyShockMagnitude")
+                    .is_empty()
+            );
+        }
+    }
+
+    // Secondary duration & global_cannot_crit on Frost Bomb + Controlled Destruction without catalog.
+    let fb_bare =
+        Build::new().add_socket_group(SocketGroup::new().with_gem_skill("FrostBombPlayer", 20));
+    let fb_cd = Build::new().add_socket_group(
+        SocketGroup::new()
+            .with_gem_skill("FrostBombPlayer", 20)
+            .with_gem_skill("SupportControlledDestructionPlayer", 1),
+    );
+    let fb_bare_diag = diagnose(&fb_bare, &without_catalog, &panel_opts()).unwrap();
+    let fb_cd_diag = diagnose(&fb_cd, &without_catalog, &panel_opts()).unwrap();
+    assert!(
+        !fb_bare_diag
+            .session
+            .mods_named("SkillDurationSecondaryBase")
+            .is_empty()
+    );
+    assert!(fb_bare_diag.session.output().crit_chance > 0.0);
+    assert_eq!(fb_cd_diag.session.output().crit_chance, 0.0);
+
+    // Physical-to-cold conversion and chill/freeze multipliers on Ice Shot without catalog.
+    let bow = Item {
+        base: ItemBaseId::from("Crude Bow"),
+        rarity: ItemRarity::Normal,
+        quality: 0,
+        corrupted: false,
+        implicit_texts: vec![],
+        modifier_texts: vec![],
+        enchant_texts: vec![],
+        rolled_defence: RolledDefence::default(),
+        socketed: Vec::new(),
+        parsed_stats: vec![],
+    };
+    let ice_shot = Build::new()
+        .set_item(EquipmentSlot::Weapon1, bow)
+        .add_socket_group(SocketGroup::new().with_gem_skill("IceShotPlayer", 20));
+    let ref_ice = diagnose(&ice_shot, with_catalog, &panel_opts()).unwrap();
+    let native_ice = diagnose(&ice_shot, &without_catalog, &panel_opts()).unwrap();
+    assert_eq!(
+        native_ice.session.output().damage_components,
+        ref_ice.session.output().damage_components
+    );
+    assert!(
+        native_ice
+            .session
+            .output()
+            .damage_components
+            .iter()
+            .any(|c| c.damage_type == DamageType::Cold && c.avg() > 0.0)
+    );
+    assert!(
+        !native_ice
+            .session
+            .mods_named("EnemyChillMagnitude")
+            .is_empty()
+    );
+    assert!(
+        !native_ice
+            .session
+            .mods_named("EnemyFreezeBuildup")
+            .is_empty()
     );
 }

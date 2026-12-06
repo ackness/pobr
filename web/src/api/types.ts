@@ -31,7 +31,7 @@ export type TreeAllocationMode = import('./generated/tree.js').TreeEditRequest['
 export type SetSelection = Omit<import('./generated/build.js').LoadoutRequest, 'code'>;
 
 // Paired with Rust's SCHEMA_VERSION; checked by the generator and boot handshake.
-export const EXPECTED_SCHEMA_VERSION = 24;
+export const EXPECTED_SCHEMA_VERSION = 25;
 
 // Web optimizer state (not a WASM argument).
 export interface StatConstraint {

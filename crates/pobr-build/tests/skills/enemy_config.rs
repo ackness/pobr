@@ -117,6 +117,103 @@ fn base_resistance_input_precedes_preset_exposure_and_rakiatas_hit_inversion() {
 }
 
 #[test]
+fn enemy_encounter_outputs_without_compatibility_options() {
+    use std::{collections::BTreeMap, sync::Arc};
+
+    use pobr_data::prelude::{DamageType, EnemyTier, ModType, SourceKind};
+    use pobr_gamedata::{GameData, ruleset::ConfigCatalog};
+    use pobr_rules::rules::config_interpreter::ConfigInputValue;
+
+    let replaced = [
+        "enemyFireResist",
+        "enemyColdResist",
+        "enemyLightningResist",
+        "enemyChaosResist",
+        "enemyPhysicalReduction",
+        "enemyBlockChance",
+        "enemyIsBoss",
+    ];
+    let mut legacy = GameData::new(pobr_gamedata::current_data_dir())
+        .raw_config_options()
+        .unwrap();
+    let original_count = legacy.len();
+    legacy.retain(|option| !replaced.contains(&option["var"].as_str().unwrap()));
+    assert_eq!(original_count - legacy.len(), replaced.len());
+    let game = GameData::from_memory(BTreeMap::from([(
+        "overlay/config_options.json".into(),
+        serde_json::to_vec(&serde_json::json!({ "options": legacy })).unwrap(),
+    )]));
+    let partial = ConfigCatalog::new(game.config_options().unwrap().options);
+    let mut data = data().clone();
+    let options = DataOrchestratorOptions {
+        enemy_tier: EnemyTier::None,
+        mode_effective: true,
+        extra_modifier_texts: [
+            "Adds 100000 to 100000 Physical Damage to Spells",
+            "Adds 100 to 100 Cold Damage to Spells",
+            "Adds 100 to 100 Lightning Damage to Spells",
+            "Adds 100 to 100 Chaos Damage to Spells",
+        ]
+        .map(str::to_owned)
+        .to_vec(),
+        ..Default::default()
+    };
+    let no_resistances = r#"<Placeholder name="enemyFireResist" number="75"/>"#;
+    let configured = r#"<Input name="enemyFireResist" number="0"/>
+<Input name="enemyColdResist" number="-20"/>
+<Input name="enemyLightningResist" number="15"/>
+<Input name="enemyChaosResist" number="25"/>
+<Input name="enemyPhysicalReduction" number="10"/>
+<Input name="enemyBlockChance" number="20"/>"#;
+    let build = |inputs| {
+        let mut build = offensive_build(inputs, "SupportElementalFocusPlayer");
+        assert_eq!(build.config.enemy_tier, None);
+        build
+            .config
+            .raw_inputs
+            .values
+            .insert("enemyIsBoss".into(), ConfigInputValue::Text("Boss".into()));
+        build
+    };
+    let reduction = |session: &CompletedCalculationSession, damage_type| {
+        session
+            .output()
+            .hit_calcs
+            .effective
+            .iter()
+            .find(|terms| terms.damage_type == damage_type)
+            .unwrap_or_else(|| panic!("no hit mitigation for {damage_type:?}"))
+            .reduction
+    };
+    for catalog in [None, Some(Arc::new(partial))] {
+        data.config_catalog = catalog;
+        let preset = calculate_with_data_session(&build(no_resistances), &data, &options).unwrap();
+        let custom = calculate_with_data_session(&build(configured), &data, &options).unwrap();
+        for (damage_type, name, preset_resist, custom_resist) in [
+            (DamageType::Fire, "FireResist", 30.0, 0.0),
+            (DamageType::Cold, "ColdResist", 30.0, -20.0),
+            (DamageType::Lightning, "LightningResist", 30.0, 15.0),
+            (DamageType::Chaos, "ChaosResist", 0.0, 25.0),
+        ] {
+            close(reduction(&preset, damage_type), preset_resist);
+            close(reduction(&custom, damage_type), custom_resist);
+            let rows: Vec<_> = custom.enemy_mod_db().named(name).collect();
+            assert_eq!(rows.len(), 1, "{name}");
+            assert_eq!(rows[0].mod_type, ModType::Base);
+            let source = &rows[0].origin.as_ref().unwrap().source_id;
+            assert_eq!(source.kind, SourceKind::EnemyConfig);
+            assert_eq!(source.id, format!("config.enemy{name}"));
+        }
+        close(
+            reduction(&custom, DamageType::Physical) - reduction(&preset, DamageType::Physical),
+            10.0,
+        );
+        assert_eq!(preset.output().hit_chance, 1.0);
+        assert_eq!(custom.output().hit_chance, 0.8);
+    }
+}
+
+#[test]
 fn selected_shock_defaults_only_without_a_supplied_effect_and_ignores_main_skill_prohibition() {
     use pobr_build::display_value;
     use pobr_rules::rules::config_interpreter::ConfigInputValue;

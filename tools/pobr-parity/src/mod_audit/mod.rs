@@ -27,18 +27,18 @@ pub fn compile_parser_rules(data_dir: &Path) -> Result<CompiledParserRules, Stri
                 data_dir.display()
             )
         })?;
-    let special_entries = data
+    let ruleset = data
         .load_ruleset()
-        .map_err(|e| format!("failed to load ruleset (special entries): {e}"))?
-        .special_mods
-        .unwrap_or_default();
+        .map_err(|e| format!("failed to load ruleset (special entries): {e}"))?;
+    let (special_primary, special_vendor) = ruleset.special_mod_slices();
     let weapon_types = pobr_data::catalog::WeaponTypeTable(
         data.weapon_types()
             .map_err(|e| format!("failed to load weapon_types.json: {e}"))?,
     );
-    CompiledParserRules::compile_for_tables(
+    CompiledParserRules::compile_for_tables_with_vendor(
         &doc,
-        &special_entries,
+        special_primary,
+        special_vendor,
         &weapon_types,
         data.skill_type_table().map_err(|e| e.to_string())?.clone(),
     )

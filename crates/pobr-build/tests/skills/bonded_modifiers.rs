@@ -10,8 +10,11 @@
 //! reservation of 100 Spirit. 20% quality reserves 100 / 1.10 = 91, 25%
 //! reserves 100 / 1.12 = 89.
 
-use pobr_build::{BuildData, DataOrchestratorOptions, calculate_with_data, parse_build};
+use pobr_build::{
+    BuildData, DataOrchestratorOptions, calculate_with_data, item_edit::reforge_runes, parse_build,
+};
 use pobr_calc::calc::OutputTable;
+use pobr_gamedata::GameData;
 
 const ARCHMAGE: &str = r#"<Gem gemId="Metadata/Items/Gem/SkillGemArchmage" skillId="ArchmagePlayer" nameSpec="Archmage" level="20" quality="20" enabled="true"/>"#;
 
@@ -40,6 +43,10 @@ fn calculate(data: &BuildData, socketed: &[&str], lines: &[&str], tree: &str) ->
         armour.push_str(line);
         armour.push('\n');
     }
+    calculate_armour(data, &armour, tree)
+}
+
+fn calculate_armour(data: &BuildData, armour: &str, tree: &str) -> OutputTable {
     let xml = format!(
         r#"<PathOfBuilding2>
 <Build level="80" className="Sorceress" ascendClassName="None" mainSocketGroup="1"/>
@@ -107,4 +114,45 @@ fn the_passive_gives_the_bonded_modifiers_of_runes_too() {
     assert!(without.life < expected.life && without.mana < expected.mana);
     assert_eq!(with.life, expected.life);
     assert_eq!(with.mana, expected.mana);
+}
+
+#[test]
+fn reforged_iron_rune_bonds_life_and_mana_only_with_the_passive() {
+    let data = data();
+    let game = GameData::new(pobr_gamedata::current_data_dir());
+    let rune = data
+        .base_items
+        .values()
+        .find(|base| base.id == "Metadata/Items/SoulCores/RuneEnhance")
+        .expect("target rune base");
+    let armour = "Rarity: RARE\nTest Piece\nSacrificial Regalia\nSockets: S\nImplicits: 0";
+    let draft = reforge_runes(
+        armour,
+        std::slice::from_ref(&rune.name),
+        None,
+        str::to_owned,
+        data,
+        &game,
+    )
+    .expect("socket the target rune");
+    let reforged = draft.build_raw();
+    assert!(reforged.contains("Bonded: +20 to maximum Life"));
+    assert!(reforged.contains("Bonded: +20 to maximum Mana"));
+
+    let tree = format!(
+        r#"<Tree activeSpec="1"><Spec nodes="{WISDOM_OF_THE_MAJI}" treeVersion="0_4"/></Tree>"#
+    );
+    let plain = calculate_armour(data, armour, "");
+    let plain_with_passive = calculate_armour(data, armour, &tree);
+    let without = calculate_armour(data, &reforged, "");
+    let with = calculate_armour(data, &reforged, &tree);
+    let ordinary = calculate_armour(data, &reforged.replace("Bonded: ", ""), &tree);
+    assert_eq!(without.life, plain.life);
+    assert_eq!(without.mana, plain.mana);
+    assert!(with.life > plain_with_passive.life);
+    assert!(with.mana > plain_with_passive.mana);
+    assert_eq!(with.life, ordinary.life);
+    assert_eq!(with.mana, ordinary.mana);
+    assert!(without.energy_shield > plain.energy_shield);
+    assert_eq!(with.energy_shield, without.energy_shield);
 }

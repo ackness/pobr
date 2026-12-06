@@ -109,12 +109,17 @@ fn parse_mod_engine_impl(
         };
     }
 
-    // 2b. specialModList channel (vendor `parseMod` looks up the whole-line specialModList
-    //     table before formList, ModParser.lua:6151-6160). A match returns already-instantiated
-    //     mods directly (with source text attached uniformly), matching vendor's
-    //     specialModList anchor priority. When no data is injected, rules.special is always
-    //     empty, so this branch never matches (behaviour = conv1 engine).
-    if let Some(mut matched) = rules.special.try_match(&lower, &rules.special_handlers) {
+    // 2b. Whole-line special rules. Curated/derived entries (and explicit
+    // overrides compiled as primary) outrank PoBR's Rust rules; imported
+    // vendor entries are only a fallback. All special entries are searched
+    // once, so the first-match and audit ordering stay identical.
+    let matched = rules.special.try_match(&lower, &rules.special_handlers);
+    if matched.as_ref().is_none_or(|m| m.vendor_fallback)
+        && let Some(outcome) = try_match_pobr_rule(&lower, original)
+    {
+        return outcome;
+    }
+    if let Some(mut matched) = matched {
         mark_resistance_expansions(matched.mods.iter_mut());
         let mods: Vec<Modifier> = matched
             .mods
@@ -124,9 +129,8 @@ fn parse_mod_engine_impl(
                 inner
             })
             .collect();
-        // A vendor specialModList match consumes the whole line — no leftover unparsed. An
-        // empty mods result (pure recognition) is still Parsed under
-        // vendor semantics (recognized but produced nothing).
+        // A special match consumes the whole line. An empty mods result is
+        // still Parsed (pure recognition), with no leftover text.
         return ParseOutcome {
             mods,
             status: ParseStatus::Parsed,
@@ -137,10 +141,6 @@ fn parse_mod_engine_impl(
                 no_effect: matched.no_effect,
             }),
         };
-    }
-
-    if let Some(outcome) = try_match_pobr_rule(&lower, original) {
-        return outcome;
     }
 
     // working line: vendor appends a trailing space before form scanning, `line = line .. " "`.
@@ -753,6 +753,16 @@ fn normalize_pobr_name(
 
 /// PoBR-owned Rust modifier rules for lines outside the data-driven parser tables.
 fn try_match_pobr_rule(lower: &str, original: &str) -> Option<ParseOutcome> {
+    // Unfurled Finger's text describes a flag. Slot eligibility is checked
+    // separately against allocated passives, never granted by parsing alone.
+    if lower == "+1 ring slot" {
+        return Some(ParseOutcome {
+            mods: vec![Modifier::flag("AdditionalRingSlot").with_source(original)],
+            status: ParseStatus::Parsed,
+            unparsed: None,
+            special_meta: None,
+        });
+    }
     parse_dodge_roll_distance(lower, original)
 }
 
@@ -844,6 +854,59 @@ fn normalize_spaces(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unfurled_finger_needs_no_special_template() {
+        let rules = CompiledParserRules::compile(&Default::default()).unwrap();
+        let text = "+1 Ring Slot";
+        let parsed = parse_mod_engine(text, &rules);
+        assert_eq!(parsed.status, ParseStatus::Parsed);
+        assert_eq!(
+            parsed.mods,
+            vec![Modifier::flag("AdditionalRingSlot").with_source(text)]
+        );
+        assert!(parse_mod_engine("+2 Ring Slots", &rules).mods.is_empty());
+    }
+
+    #[test]
+    fn unfurled_finger_respects_an_explicit_override_of_the_old_entry() {
+        let id = "vnd_1_ring_slot_0faa9afb";
+        let entry: pobr_data::catalog::parser_rules::SpecialTemplateDef =
+            serde_json::from_value(serde_json::json!({
+                "id": id, "batch": "V0", "pattern": r"\+1 ring slot",
+                "mods": [{"name": "MaximumLife", "type": "BASE", "value": 10}]
+            }))
+            .unwrap();
+        let text = "+1 Ring Slot";
+
+        // Vendor tier: PoBR's native rule wins over the unmodified vendor entry,
+        // while matching_special_entry_ids still surfaces the shadowed vendor ID for audits.
+        let vendor_rules = CompiledParserRules::compile_for_tables_with_vendor(
+            &Default::default(),
+            &[],
+            std::slice::from_ref(&entry),
+            &Default::default(),
+            Default::default(),
+        )
+        .unwrap();
+        let vendor_parsed = parse_mod_engine(text, &vendor_rules);
+        assert!(vendor_parsed.special_meta.is_none());
+        assert_eq!(
+            vendor_parsed.mods,
+            vec![Modifier::flag("AdditionalRingSlot").with_source(text)]
+        );
+        assert_eq!(matching_special_entry_ids(text, &vendor_rules), vec![id]);
+
+        // Primary tier: an explicit override (curated/derived/user patch) outranks PoBR's rule.
+        let rules =
+            CompiledParserRules::compile_with_special(&Default::default(), &[entry]).unwrap();
+        let parsed = parse_mod_engine(text, &rules);
+        assert_eq!(parsed.special_meta.unwrap().entry_id, id);
+        assert_eq!(
+            parsed.mods,
+            vec![Modifier::number("MaximumLife", ModType::Base, 10.0).with_source(text)]
+        );
+    }
 
     #[test]
     fn inc_fire_damage() {

@@ -253,7 +253,14 @@ fn custom_mods_is_text_handler() {
 /// presetBossSkills etc. read build/env state).
 #[test]
 fn known_real_logic_entries_are_handlers() {
-    let doc = load();
+    let raw = GameData::new(repo_data_root().join(version()))
+        .raw_config_options()
+        .expect("compatibility config should load");
+    let options = raw
+        .into_iter()
+        .map(|option| serde_json::from_value(option).unwrap())
+        .collect();
+    let doc = ConfigOptionsDef { options };
     for var in ["enemyIsBoss", "presetBossSkills", "enemySizePreset"] {
         let def = find(&doc, var);
         assert!(

@@ -186,6 +186,33 @@ impl<'a> Renderer<'a> {
         Ok(values)
     }
 
+    pub fn render_with_compound_zero(
+        &self,
+        stats: &[(String, i64)],
+        member: &str,
+        descriptor_sha256: &str,
+    ) -> Result<(Vec<String>, Vec<Value>), String> {
+        let Some([(record, _)]) = self.descriptions.get(member).map(Vec::as_slice) else {
+            return Err(format!(
+                "missing or ambiguous compound CSD owner for {member}"
+            ));
+        };
+        if record["kind"] != "description"
+            || record["raw_slice_sha256"] != descriptor_sha256
+            || record["ids"].as_array().is_none_or(|ids| ids.len() < 2)
+        {
+            return Err(format!("compound CSD binding changed for {member}"));
+        }
+        if stats.iter().any(|(id, _)| id == member) {
+            return Err(format!(
+                "compound CSD member {member} is present in the packet"
+            ));
+        }
+        let mut completed = stats.to_vec();
+        completed.push((member.into(), 0));
+        self.render(&completed)
+    }
+
     pub fn render(&self, stats: &[(String, i64)]) -> Result<(Vec<String>, Vec<Value>), String> {
         let values = Self::stat_values(stats)?;
         let mut consumed = BTreeSet::new();
@@ -584,5 +611,58 @@ fn strip_positions(value: &mut Value) {
         }
         Value::Array(values) => values.iter_mut().for_each(strip_positions),
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn socketable_compound_zero_requires_the_bound_owner_and_an_absent_member() {
+        let scope = SCOPES[1];
+        let descriptor_sha256 = "4bc49d72e045f54569085ec20187621b00708a885580405254dcdbe2e49be663";
+        let physical_damage = "local_physical_damage_+%";
+        let no_physical_damage = "local_weapon_no_physical_damage";
+        let document = json!({"files": {scope: {"path": scope, "records": [{
+            "kind": "description",
+            "ids": [physical_damage, no_physical_damage],
+            "raw_slice_sha256": descriptor_sha256,
+            "groups": [{"language_origin": "implicit-default", "declared_language": null, "branches": [{
+                "condition_tokens_raw": ["1|#", "0"],
+                "restrictions_raw": [],
+                "template_syntax_diagnostics": [],
+                "quantifiers_lexical": [{"name_raw": "canonical_line", "argument_tokens_raw": []}],
+                "quantifier_tokens_raw": ["canonical_line"],
+                "template_raw": "{0}% increased [Physical] Damage"
+            }]}]
+        }]}}});
+        let renderer = Renderer::global(&document).unwrap();
+        let packet = [(physical_damage.into(), 16)];
+        assert!(renderer.render(&packet).is_err());
+        let (lines, evidence) = renderer
+            .render_with_compound_zero(&packet, no_physical_damage, descriptor_sha256)
+            .unwrap();
+        assert_eq!(lines, ["16% increased [Physical] Damage"]);
+        assert_eq!(evidence[0]["values"], json!([16, 0]));
+        assert!(
+            renderer
+                .render_with_compound_zero(&packet, no_physical_damage, "changed")
+                .is_err()
+        );
+        assert!(
+            renderer
+                .render_with_compound_zero(&[], no_physical_damage, descriptor_sha256)
+                .is_err()
+        );
+        assert!(
+            renderer
+                .render_with_compound_zero(
+                    &[(physical_damage.into(), 16), (no_physical_damage.into(), 1)],
+                    no_physical_damage,
+                    descriptor_sha256,
+                )
+                .is_err()
+        );
     }
 }

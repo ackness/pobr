@@ -1,21 +1,38 @@
 import { getBackend } from '../api/backend';
-import type { CalculateBuildRequest, GemInput, SocketGroupInput, VariantInput } from '../api/types';
+import type { CalculateBuildRequest, GemCatalogEntry, GemInput, SocketGroupInput, VariantInput } from '../api/types';
 import { COLLECT_STATS, compareObjectiveStats, evaluateVariants, feasibleOf, scoreOf, type EvaluateOptions, type Objective } from './optimize';
 import type { TradeGem } from './tradeOptimizer';
-import { preserveSkillSelection } from './skillSelection';
+import { activeSkillEffects, preserveSkillSelection } from './skillSelection';
 
-/** Exact postfix expressions and type additions come from the pinned PoB catalog. */
 export interface SupportMetadata extends TradeGem {
   active_effect_ids: string[];
-  is_lineage?: boolean;
-  compatibility_known?: boolean;
-  skill_types?: string[];
-  require_skill_types?: string[];
-  exclude_skill_types?: string[];
-  add_skill_types?: string[];
-  support_gems_only?: boolean;
-  cannot_be_supported?: boolean;
-  families?: string[];
+}
+
+export function skillSupportCatalog(entries: GemCatalogEntry[], trade: TradeGem[]): SupportMetadata[] {
+  const tradeById = new Map(trade.map(gem => [gem.skill_id, gem]));
+  return entries.map(entry => {
+    const old = tradeById.get(entry.skill_id);
+    const legacy = old?.is_support === entry.is_support ? old : undefined;
+    const minimum = entry.support_level_requirement;
+    const levelRequirements = legacy?.level_requirements?.length ? legacy.level_requirements.map(
+      level => minimum === undefined ? level : Math.max(minimum, level))
+      : minimum === undefined ? undefined : [minimum];
+    return {
+      ...legacy,
+      skill_id: entry.skill_id,
+      name: entry.name,
+      family: legacy?.family ?? '',
+      is_support: entry.is_support,
+      is_lineage: entry.is_lineage || legacy?.is_lineage === true,
+      max_level: legacy?.max_level ?? 1,
+      level_requirements: levelRequirements,
+      compatibility_known: entry.is_support
+        ? !entry.is_unique_only && (minimum !== undefined || legacy?.compatibility_known === true)
+        : legacy?.compatibility_known ?? entry.active_effect_ids.includes(entry.skill_id),
+      skill_types: legacy?.skill_types ?? (entry.is_support ? undefined : entry.tags),
+      active_effect_ids: entry.active_effect_ids,
+    };
+  });
 }
 
 export function usableSupportLevel(gem: TradeGem, characterLevel: number): number {
@@ -33,17 +50,42 @@ export function sameSupportFamily(a: SupportMetadata, b: SupportMetadata): boole
   return a.skill_id === b.skill_id || aFamilies.some(family => bFamilies.includes(family));
 }
 
+function hasSupportFamily(gem: SupportMetadata): boolean {
+  return Boolean(gem.family || gem.families?.length);
+}
+
 /** Local candidate policy only; the engine owns skill-type compatibility. */
-function supportSetAllowed(gems: GemInput[], catalog: SupportMetadata[]): boolean {
-  const entries = gems.map(input => catalog.find(gem => gem.skill_id === input.skill_id));
-  if (entries.some(gem => !known(gem) || !gem.is_support)) return false;
-  return !entries.some((gem, index) => entries.slice(0, index).some(other => sameSupportFamily(gem!, other!)));
+function supportSetAllowed(gems: GemInput[], byId: ReadonlyMap<string, SupportMetadata>): boolean {
+  const entries = gems.map(input => byId.get(input.skill_id));
+  if (!entries.every((gem): gem is SupportMetadata => known(gem) && gem.is_support)) return false;
+  return entries.length < 2 || entries.every((gem, index) => hasSupportFamily(gem)
+    && !entries.slice(0, index).some(other => sameSupportFamily(gem, other)));
 }
 
 /** Reordering supports must not silently select a different active effect. */
 function groupWithSupports(group: SocketGroupInput, supports: GemInput[], catalog: ReadonlyMap<string, SupportMetadata>): SocketGroupInput | null {
   const gems = [...group.gems.filter(gem => !catalog.get(gem.skill_id)?.is_support), ...supports];
   return preserveSkillSelection(group, { ...group, gems }, catalog);
+}
+
+async function compatibleGroups(groups: SocketGroupInput[], signal?: AbortSignal): Promise<boolean[]> {
+  signal?.throwIfAborted();
+  if (!groups.length) return [];
+  const backend = await getBackend();
+  const result: boolean[] = [];
+  for (let start = 0; start < groups.length; start += 512) {
+    signal?.throwIfAborted();
+    // Imported unresolved gems have no effect ID. They cannot participate in a
+    // compatibility judgement, but must remain in the build and its diagnostics.
+    // Otherwise one unresolved gem (e.g. Atziri's Communion in a trigger group)
+    // makes the endpoint reject every otherwise legal support.
+    const batch = groups.slice(start, start + 512).map(group => ({ ...group, gems: group.gems.filter(gem => gem.skill_id) }));
+    const compatible = await backend.supportGroupsCompatible(batch);
+    signal?.throwIfAborted();
+    if (compatible.length !== batch.length) throw new Error('Invalid support compatibility response.');
+    result.push(...compatible);
+  }
+  return result;
 }
 
 /** Batch the authoritative group judgement before scoring, preserving candidate order. */
@@ -53,25 +95,34 @@ export async function supportSetsCompatible(group: SocketGroupInput, sets: GemIn
   const result = sets.map(() => false);
   const byId = new Map(catalog.map(gem => [gem.skill_id, gem]));
   const eligible = sets.flatMap((gems, index) => {
-    if (!supportSetAllowed(gems, catalog)) return [];
+    if (!supportSetAllowed(gems, byId)) return [];
     const candidate = groupWithSupports(group, gems, byId);
-    // Imported unresolved gems have no effect ID. They cannot participate in a
-    // compatibility judgement, but must remain in the build and its diagnostics.
-    // Otherwise one unresolved gem (e.g. Atziri's Communion in a trigger group)
-    // makes the endpoint reject every otherwise legal support.
-    return candidate ? [{ candidate: { ...candidate, gems: candidate.gems.filter(gem => gem.skill_id) }, index }] : [];
+    return candidate ? [{ candidate, index }] : [];
   });
-  if (!eligible.length) return result;
-  const backend = await getBackend();
-  for (let start = 0; start < eligible.length; start += 512) {
-    signal?.throwIfAborted();
-    const batch = eligible.slice(start, start + 512);
-    const compatible = await backend.supportGroupsCompatible(batch.map(({ candidate }) => candidate));
-    signal?.throwIfAborted();
-    if (compatible.length !== batch.length) throw new Error('Invalid support compatibility response.');
-    batch.forEach(({ index }, i) => { result[index] = compatible[i]; });
-  }
+  const compatible = await compatibleGroups(eligible.map(({ candidate }) => candidate), signal);
+  eligible.forEach(({ index }, position) => { result[index] = compatible[position]; });
   return result;
+}
+
+export async function compatibleSupportAdds(groups: SocketGroupInput[], groupIndex: number,
+  byId: ReadonlyMap<string, SupportMetadata>, characterLevel: number, signal?: AbortSignal): Promise<Map<string, GemInput>> {
+  const group = groups[groupIndex];
+  const equipped = group.gems.filter(gem => byId.get(gem.skill_id)?.is_support);
+  if (equipped.length >= 5 || !activeSkillEffects(group, byId)[(group.main_active_skill ?? 1) - 1]) return new Map();
+  if (!group.gems.some(gem => {
+    const entry = byId.get(gem.skill_id);
+    return gem.enabled !== false && known(entry) && !entry.is_support;
+  })) return new Map();
+  const candidates: GemInput[] = [];
+  for (const gem of byId.values()) {
+    if (!gem.is_support || !known(gem) || !lineageAvailable(gem, groups, groupIndex)) continue;
+    const level = usableSupportLevel(gem, characterLevel);
+    if (!level) continue;
+    const candidate = { skill_id: gem.skill_id, level, quality: 0 };
+    if (supportSetAllowed([...equipped, candidate], byId)) candidates.push(candidate);
+  }
+  const compatible = await compatibleGroups(candidates.map(gem => ({ ...group, gems: [...group.gems, gem] })), signal);
+  return new Map(candidates.filter((_, position) => compatible[position]).map(gem => [gem.skill_id, gem]));
 }
 
 export type SupportPickerStatus = 'loading' | 'error' | 'full' | 'unknown' | 'empty' | 'ready';

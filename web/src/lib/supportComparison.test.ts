@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { CalculateBuildRequest } from '../api/types';
-import type { SupportMetadata } from './supportOptimizer';
+import type { CalculateBuildRequest, GemInput } from '../api/types';
 import {
   VISIBLE_COMPARE_CAP,
   appendSupportGem,
@@ -8,17 +7,12 @@ import {
   classifySupportRow,
   compareSupportCandidates,
   formatSupportDelta,
-  supportGemInput,
 } from './supportComparison';
 
-const makeMeta = (skill_id: string, max_level = 1, level_requirements = [1]): SupportMetadata => ({
+const candidate = (skill_id: string, level = 1): GemInput => ({
   skill_id,
-  name: skill_id,
-  family: skill_id,
-  is_support: true,
-  max_level,
-  level_requirements,
-  active_effect_ids: [],
+  level,
+  quality: 0,
 });
 
 const baseRequest: CalculateBuildRequest = {
@@ -38,11 +32,9 @@ const baseRequest: CalculateBuildRequest = {
   ],
 };
 
-describe('appendSupportVariant & supportGemInput', () => {
+describe('appendSupportVariant', () => {
   it('appends the candidate at the end without reordering gems or changing active selection', () => {
-    const meta = makeMeta('SupportRapidCasting', 3, [1, 45, 72]);
-    const gem = supportGemInput(meta, meta.skill_id, 60);
-    expect(gem).toEqual({ skill_id: 'SupportRapidCasting', level: 2, quality: 0 });
+    const gem = candidate('SupportRapidCasting', 2);
 
     const variant = appendSupportVariant(baseRequest, 0, gem);
     expect(variant.socket_groups).toHaveLength(1);
@@ -131,11 +123,7 @@ describe('classifySupportRow & formatSupportDelta', () => {
 
 describe('compareSupportCandidates', () => {
   it('probes identity on first call to separate baseline diagnostics, reuses baseline on follow-up, and caps slice size', async () => {
-    const tradeById = new Map<string, SupportMetadata>([
-      ['SupA', makeMeta('SupA', 1, [1])],
-      ['SupB', makeMeta('SupB', 1, [1])],
-      ['SupC', makeMeta('SupC', 1, [1])],
-    ]);
+    const candidateGems = new Map(['SupA', 'SupB', 'SupC'].map(id => [id, candidate(id, 2)]));
     const evaluate = vi.fn()
       .mockResolvedValueOnce({
         baseline: { CombinedDPS: 500, TotalEHP: 2000 },
@@ -157,15 +145,16 @@ describe('compareSupportCandidates', () => {
     const first = await compareSupportCandidates({
       request: baseRequest,
       groupIndex: 0,
-      skillIds: ['SupA', 'SupB'],
-      tradeById,
-      characterLevel: 80,
+      skillIds: ['SupA', 'Unknown', 'SupB'],
+      candidateGems,
       damageStat: 'CombinedDPS',
       evaluate,
     });
     expect(evaluate).toHaveBeenCalledTimes(1);
     expect(evaluate.mock.calls[0][0].variants).toHaveLength(3);
     expect(evaluate.mock.calls[0][0].variants[0]).toEqual({});
+    expect(evaluate.mock.calls[0][0].variants[1].socket_groups[0].gems.at(-1)).toEqual(candidate('SupA', 2));
+    expect(first.results.has('Unknown')).toBe(false);
     expect(first.baseline.unsupported).toEqual(['Baseline limit']);
     expect(first.results.get('SupA')?.status).toBe('gain');
     expect(first.results.get('SupA')?.newUnsupported).toEqual([]);
@@ -176,8 +165,7 @@ describe('compareSupportCandidates', () => {
       request: baseRequest,
       groupIndex: 0,
       skillIds: ['SupC'],
-      tradeById,
-      characterLevel: 80,
+      candidateGems,
       damageStat: 'CombinedDPS',
       baseline: first.baseline,
       evaluate,
@@ -196,8 +184,7 @@ describe('compareSupportCandidates', () => {
       request: baseRequest,
       groupIndex: 0,
       skillIds: manyIds,
-      tradeById,
-      characterLevel: 80,
+      candidateGems: new Map(manyIds.map(id => [id, candidate(id)])),
       damageStat: 'CombinedDPS',
       baseline: first.baseline,
       evaluate: evaluateCap,

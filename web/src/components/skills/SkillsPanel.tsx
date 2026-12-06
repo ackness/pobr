@@ -9,7 +9,7 @@ import { WeaponSetControl } from '../shared/WeaponSetControl';
 import { PageHeader } from '../shared/PageHeader';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { getBackend } from '../../api/backend';
-import type { GemCatalogEntry, SocketGroupInput } from '../../api/types';
+import type { GemCatalogEntry, GemInput, SocketGroupInput } from '../../api/types';
 import type { BuildSession } from '../../hooks/useBuildSession';
 import { bindT, grantedSourceLabel, type Lang } from '../../lib/i18n';
 import { GemPicker, type SupportCompareConfig } from './GemPicker';
@@ -20,9 +20,9 @@ export { prettySkillId } from '../../lib/skillNames';
 import { GemOptimizer } from './GemOptimizer';
 import { NoteEditor } from '../shared/NoteEditor';
 import { AppSelect } from '../shared/AppSelect';
-import { loadTradeCatalog } from '../../lib/tradeOptimizer';
-import { eligibleSupports, lineageAvailable, supportSetsCompatible, supportPickerStatus, usableSupportLevel, type SupportMetadata } from '../../lib/supportOptimizer';
-import { appendSupportGem, compareSupportCandidates, supportGemInput } from '../../lib/supportComparison';
+import { loadTradeCatalog, type TradeGem } from '../../lib/tradeOptimizer';
+import { compatibleSupportAdds, skillSupportCatalog, supportPickerStatus } from '../../lib/supportOptimizer';
+import { appendSupportGem, compareSupportCandidates } from '../../lib/supportComparison';
 import { supportText } from '../../lib/supportI18n';
 import { MinionSelection } from './MinionSelection';
 import { SkillFormControls } from './SkillFormControls';
@@ -52,28 +52,28 @@ function itemSourceName(source: SocketGroupInput['source']): string | undefined 
 
 export function SkillsPanel({ session, lang, active, focusOptimizer, focusSpirit, onFullDps }: Props) {
   const tt = bindT(lang);
-  const [catalog, setCatalog] = useState<GemCatalogEntry[]>([]);
-  const [tradeGems, setTradeGems] = useState<SupportMetadata[]>([]);
+  const [entries, setEntries] = useState<GemCatalogEntry[]>([]);
+  const [trade, setTrade] = useState<TradeGem[]>();
   const [catalogError, setCatalogError] = useState(false);
   const [showAllGroups, setShowAllGroups] = useState(false);
   useEffect(() => {
     let active = true;
-    Promise.all([getBackend().then(backend => backend.gemCatalog()), loadTradeCatalog()])
-      .then(([entries, trade]) => {
-        if (!active) return;
-        const metadata = new Map(trade.gems?.map(gem => [gem.skill_id, gem]));
-        const effects = new Map(entries.map(entry => [entry.skill_id, entry.active_effect_ids]));
-        setTradeGems((trade.gems ?? []).flatMap(gem => effects.has(gem.skill_id)
-          ? [{ ...gem, active_effect_ids: effects.get(gem.skill_id)! }] : []));
-        setCatalog(entries.map(entry => ({ ...entry, is_lineage: metadata.get(entry.skill_id)?.is_lineage ?? entry.is_lineage })));
-      }).catch(() => { if (active) setCatalogError(true); });
+    getBackend().then(backend => backend.gemCatalog())
+      .then(gems => { if (active) setEntries(gems); })
+      .catch(() => { if (active) setCatalogError(true); });
+    loadTradeCatalog().then(loaded => { if (active) setTrade(loaded.gems ?? []); })
+      .catch(() => { if (active) setTrade([]); });
     return () => { active = false; };
   }, []);
 
+  const supportCatalog = useMemo(() => skillSupportCatalog(entries, trade ?? []), [entries, trade]);
+  const supportById = useMemo(() => new Map(supportCatalog.map(gem => [gem.skill_id, gem])), [supportCatalog]);
+  const catalog = useMemo(() => entries.map(entry => ({
+    ...entry, is_lineage: supportById.get(entry.skill_id)!.is_lineage === true,
+  })), [entries, supportById]);
   const byId = useMemo(() => new Map(catalog.map((e) => [e.skill_id, e])), [catalog]);
   const actives = useMemo(() => catalog.filter((e) => !e.is_support), [catalog]);
   const supports = useMemo(() => catalog.filter((e) => e.is_support), [catalog]);
-  const tradeById = useMemo(() => new Map(tradeGems.map(gem => [gem.skill_id, gem])), [tradeGems]);
   const gemName = (skillId: string) => skillDisplayName(skillId, lang, byId);
   const gemLabel = (gem: SocketGroupInput['gems'][number]) => gem.skill_id ? skillDisplayName(gem.skill_id, lang, byId, gem.name_spec ?? undefined)
     : gem.name_spec ? `${gem.name_spec} · ${tt('skills.unresolved')}` : tt('skills.unresolved');
@@ -126,29 +126,26 @@ export function SkillsPanel({ session, lang, active, focusOptimizer, focusSpirit
   const supportPickerKey = useMemo(() => JSON.stringify([session.socketGroupRevision, session.dataVersion, session.treeVersion,
     openIdx, groups, session.character?.level]),
   [session.socketGroupRevision, session.dataVersion, session.treeVersion, openIdx, groups, session.character?.level]);
-  const [compatibleSupports, setCompatibleSupports] = useState<{ key: string; catalog: SupportMetadata[]; ids: Set<string> }>();
+  const [compatibleSupports, setCompatibleSupports] = useState<{ key: string; catalog: typeof supportById; gems?: Map<string, GemInput> }>();
+  const pickerResult = compatibleSupports?.key === supportPickerKey && compatibleSupports.catalog === supportById
+    ? compatibleSupports : undefined;
+  const characterLevel = session.character?.level ?? 1;
   useLayoutEffect(() => {
-    if (!active || !pickerGroup || openIdx === null || !tradeGems.length) return;
-    if (compatibleSupports?.key === supportPickerKey && compatibleSupports.catalog === tradeGems) return;
+    if (!active || !pickerGroup || openIdx === null || !trade || !entries.length || pickerResult?.gems) return;
     const controller = new AbortController();
-    const currentSupports = pickerGroup.gems.filter(gem => tradeById.get(gem.skill_id)?.is_support);
-    const pool = eligibleSupports(pickerGroup, tradeGems, session.character?.level ?? 1).gems
-      .filter(gem => lineageAvailable(gem, groups, openIdx));
-    const candidates = pool.map(gem => [...currentSupports,
-      { skill_id: gem.skill_id, level: usableSupportLevel(gem, session.character?.level ?? 1), quality: 0 }]);
-    supportSetsCompatible(pickerGroup, candidates, tradeGems, controller.signal).then(compatible => {
-      if (controller.signal.aborted) return;
-      setCompatibleSupports({ key: supportPickerKey, catalog: tradeGems,
-        ids: new Set(pool.filter((_, index) => compatible[index]).map(gem => gem.skill_id)) });
-    }).catch(() => { if (!controller.signal.aborted) setCatalogError(true); });
+    compatibleSupportAdds(groups, openIdx, supportById, characterLevel, controller.signal)
+      .then(gems => {
+        if (!controller.signal.aborted) setCompatibleSupports({ key: supportPickerKey, catalog: supportById, gems });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setCompatibleSupports({ key: supportPickerKey, catalog: supportById });
+      });
     return () => controller.abort();
-  }, [active, supportPickerKey, tradeGems]);
+  }, [active, supportPickerKey, supportById, trade]);
 
-  const availableSupports = useMemo(() => supports.filter(gem => compatibleSupports?.key === supportPickerKey
-    && compatibleSupports.catalog === tradeGems && compatibleSupports.ids.has(gem.skill_id)),
-  [supports, compatibleSupports, supportPickerKey, tradeGems]);
+  const availableSupports = useMemo(() => supports.filter(gem => pickerResult?.gems?.has(gem.skill_id)), [supports, pickerResult]);
   const optimizerSkillKeys = useMemo(() => groups.map(group => JSON.stringify(group.gems
-    .filter(gem => !tradeById.get(gem.skill_id)?.is_support).map(gem => gem.skill_id).sort())), [groups, tradeById]);
+    .filter(gem => !supportById.get(gem.skill_id)?.is_support).map(gem => gem.skill_id).sort())), [groups, supportById]);
 
   const updateGroup = (idx: number, patch: Partial<SocketGroupInput>) => {
     session.setSocketGroups(groups.map((g, i) => (i === idx ? { ...g, ...patch } : g)));
@@ -202,8 +199,8 @@ export function SkillsPanel({ session, lang, active, focusOptimizer, focusSpirit
     const groupTitle = selectedId ? gemName(selectedId) : tt(`skills.${noActiveState}`);
     const activeGem = selectedEffect ? group.gems[selectedEffect.gemIndex] : undefined;
     const supportGems = group.gems.filter(gem => gem !== activeGem);
-    const pickerState = supportPickerStatus(group, tradeGems,
-      compatibleSupports?.key === supportPickerKey && compatibleSupports.catalog === tradeGems ? isOpen ? availableSupports.length : 0 : undefined, catalogError);
+    const pickerState = supportPickerStatus(group, supportCatalog, isOpen ? pickerResult?.gems?.size : undefined,
+      catalogError || Boolean(pickerResult && !pickerResult.gems));
     const trigger = group.gems.find(gem => gem.enabled !== false && byId.get(gem.skill_id)?.tags.includes('Meta'));
     const optimizerSkillKey = optimizerSkillKeys[idx];
     const dps = dpsRows.get(idx);
@@ -219,7 +216,7 @@ export function SkillsPanel({ session, lang, active, focusOptimizer, focusSpirit
         lang={lang}
         active={active}
         groupIndex={idx}
-        catalog={tradeGems}
+        catalog={supportCatalog}
         gemCatalog={byId}
         gemName={gemName}
         focusNonce={focusNonce}
@@ -267,13 +264,12 @@ export function SkillsPanel({ session, lang, active, focusOptimizer, focusSpirit
       damageStat,
       evaluateSlice: async (skillIds, baseline, signal) => {
         const request = session.currentRequest();
-        if (!request) throw new Error(tt('picker.compareNoBaseline'));
+        if (!request || !pickerResult?.gems) throw new Error(tt('picker.compareNoBaseline'));
         return compareSupportCandidates({
           request,
           groupIndex: idx,
           skillIds,
-          tradeById,
-          characterLevel: session.character?.level ?? 1,
+          candidateGems: pickerResult.gems,
           damageStat,
           baseline,
           signal,
@@ -290,11 +286,10 @@ export function SkillsPanel({ session, lang, active, focusOptimizer, focusSpirit
           disabled={session.busy || ['loading', 'error', 'unknown'].includes(pickerState.status)}
           lang={lang}
           supportCompare={supportCompare}
-          onPick={(skillId) =>
-            updateGroup(idx, {
-              gems: appendSupportGem(group, supportGemInput(tradeById.get(skillId), skillId, session.character?.level ?? 1)).gems,
-            })
-          }
+          onPick={(skillId) => {
+            const gem = pickerResult?.gems?.get(skillId);
+            if (gem) updateGroup(idx, { gems: appendSupportGem(group, gem).gems });
+          }}
         />}
       </div>
     );
@@ -350,7 +345,7 @@ export function SkillsPanel({ session, lang, active, focusOptimizer, focusSpirit
               <label className="gem-enabled"><AppInput type="checkbox" aria-label={tt('skills.gemEnabled')}
                 checked={gem.enabled !== false} disabled={session.busy}
                 onChange={event => updateGroup(idx, withGemEnabled(group, gemIdx, event.target.checked, byId))} />{tt('skills.gemEnabled')}</label>
-              <label className="gem-number gem-level">{tt('skills.level')}{meta?.is_support && (tradeById.get(gem.skill_id)?.max_level ?? 1) === 1 ? <span aria-label={tt('skills.notApplicable')}>—</span> : <AppInput
+              <label className="gem-number gem-level">{tt('skills.level')}{meta?.is_support && (supportById.get(gem.skill_id)?.max_level ?? 1) === 1 ? <span aria-label={tt('skills.notApplicable')}>—</span> : <AppInput
                 type="number"
                 min={1}
                 max={40}

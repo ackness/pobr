@@ -1,8 +1,8 @@
 import { expect, test, vi } from 'vitest';
-import type { CalculateBuildRequest, GemInput, MinionOutput, SocketGroupInput } from '../api/types';
+import type { CalculateBuildRequest, GemCatalogEntry, GemInput, MinionOutput, SocketGroupInput } from '../api/types';
 import type { EvaluateOptions } from './optimize';
 import { resolveDamageObjective } from './mainMinion';
-import { applySupportPlan, eligibleSupports, lineageAvailable, optimizeSupports, sameSupportFamily, supportPickerStatus, supportSetCompatible, supportSetsCompatible, supportVariant,
+import { applySupportPlan, compatibleSupportAdds, eligibleSupports, lineageAvailable, optimizeSupports, sameSupportFamily, skillSupportCatalog, supportPickerStatus, supportSetCompatible, supportSetsCompatible, supportVariant,
   type SupportMetadata } from './supportOptimizer';
 
 // Canned engine decisions for the synthetic search fixtures. Rule semantics and
@@ -27,6 +27,37 @@ const active = gem('Fireball', { is_support: false, skill_types: ['Spell', 'Proj
 const input = (id: string): GemInput => ({ skill_id: id, level: 1, quality: 0 });
 const group = (ids: string[] = []): SocketGroupInput => ({ enabled: true, gems: [input('Fireball'), ...ids.map(input)] });
 const objective = { stat: 'TotalDPS', constraints: [] };
+
+test('native picker probes exact append inputs and keeps level, lineage and family restrictions', async () => {
+  const entry = (skill_id: string, extra: Partial<GemCatalogEntry> = {}): GemCatalogEntry => ({
+    skill_id, name: skill_id, name_zh_cn: null, name_zh_tw: null, colour: null, is_support: true,
+    is_lineage: false, is_unique_only: false, tags: [], active_effect_ids: [], ...extra,
+  });
+  const catalog = skillSupportCatalog([
+    entry('Fireball', { is_support: false, active_effect_ids: ['Fireball'] }),
+    entry('Native', { support_level_requirement: 40 }),
+    entry('NativeLineage', { support_level_requirement: 65, is_lineage: true }),
+    entry('Unknown'),
+    entry('GemOnly', { support_level_requirement: 1 }),
+    entry('Legacy'),
+  ], [gem('Legacy')]);
+  const byId = new Map(catalog.map(gem => [gem.skill_id, gem]));
+  const granted = { ...group(), source: 'Item:weapon1', main_active_skill: 1 };
+  const levelBlocked = await compatibleSupportAdds([granted], 0, byId, 39);
+  expect([...levelBlocked.keys()]).toEqual(['Legacy']);
+  const candidates = await compatibleSupportAdds([granted], 0, byId, 40);
+  expect([...candidates.values()]).toEqual([input('Native'), input('Legacy')]);
+  expect(engine.judge).toHaveBeenLastCalledWith([
+    { ...granted, gems: [...granted.gems, input('Native')] },
+    { ...granted, gems: [...granted.gems, input('GemOnly')] },
+    { ...granted, gems: [...granted.gems, input('Legacy')] },
+  ]);
+  expect((await compatibleSupportAdds([group()], 0, byId, 65)).has('NativeLineage')).toBe(true);
+  expect((await compatibleSupportAdds([group(), { ...group(['NativeLineage']), enabled: false }], 0, byId, 65))
+    .has('NativeLineage')).toBe(false);
+  expect((await compatibleSupportAdds([group(['Legacy'])], 0, byId, 100)).size).toBe(0);
+  expect(await supportSetCompatible(group(), [input('Native'), input('Legacy')], catalog)).toBe(false);
+});
 
 test('the resolved summoner goal ranks a minion-only support gain above player damage', async () => {
   const request = { character: { level: 100 }, socket_groups: [group()] };

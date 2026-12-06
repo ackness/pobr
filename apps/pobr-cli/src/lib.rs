@@ -244,11 +244,13 @@ impl ParseModRules {
                     .into(),
             )
         })?;
-        let special_entries = data.load_ruleset()?.special_mods.unwrap_or_default();
+        let ruleset = data.load_ruleset()?;
+        let (special_primary, special_vendor) = ruleset.special_mod_slices();
         let weapon_types = pobr_data::catalog::WeaponTypeTable(data.weapon_types()?);
-        let rules = CompiledParserRules::compile_for_tables(
+        let rules = CompiledParserRules::compile_for_tables_with_vendor(
             &doc,
-            &special_entries,
+            special_primary,
+            special_vendor,
             &weapon_types,
             data.skill_type_table()?.clone(),
         )

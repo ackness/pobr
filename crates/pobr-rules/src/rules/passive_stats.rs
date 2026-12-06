@@ -1,6 +1,6 @@
 //! PoBR-owned exact-ID mapping for the bounded ordinary-passive native channel.
 
-use pobr_data::modifier::ModType;
+use pobr_data::modifier::{ModFlags, ModType};
 use pobr_data::native_stat::NativeStat;
 
 use crate::Modifier;
@@ -22,20 +22,66 @@ pub enum NativePassiveRejection {
 /// # Errors
 /// Rejects unknown IDs and values not exactly representable by the engine's f64.
 pub fn map_stat(stat: &NativeStat) -> Result<Modifier, NativePassiveRejection> {
-    // Fixed client 0.5.5.5 and its CSD branches distinguish additive resistance
-    // points from increased damage. Native Semantic/Category values do not
-    // choose the aggregation type. See the source-backed native_passive_damage
-    // fixture for all eight damage IDs and the passive-specific description.
-    let (name, mod_type) = match stat.id.as_str() {
-        "base_fire_damage_resistance_%" => ("FireResistance", ModType::Base),
-        "physical_damage_+%" => ("PhysicalDamage", ModType::Inc),
-        "fire_damage_+%" => ("FireDamage", ModType::Inc),
-        "cold_damage_+%" => ("ColdDamage", ModType::Inc),
-        "lightning_damage_+%" => ("LightningDamage", ModType::Inc),
-        "chaos_damage_+%" => ("ChaosDamage", ModType::Inc),
-        "elemental_damage_+%" => ("ElementalDamage", ModType::Inc),
-        "spell_damage_+%" => ("SpellDamage", ModType::Inc),
-        "projectile_damage_+%" => ("ProjectileDamage", ModType::Inc),
+    // Each entry maps one unconditional player passive stat ID verified against
+    // the current pack's passive text and calculation consumers.
+    let (name, mod_type, flags) = match stat.id.as_str() {
+        // Resistances
+        "base_fire_damage_resistance_%" => ("FireResistance", ModType::Base, ModFlags::NONE),
+        "base_cold_damage_resistance_%" => ("ColdResistance", ModType::Base, ModFlags::NONE),
+        "base_lightning_damage_resistance_%" => {
+            ("LightningResistance", ModType::Base, ModFlags::NONE)
+        }
+        "base_chaos_damage_resistance_%" => ("ChaosResistance", ModType::Base, ModFlags::NONE),
+        // Base attributes
+        "base_strength" => ("Strength", ModType::Base, ModFlags::NONE),
+        "base_dexterity" => ("Dexterity", ModType::Base, ModFlags::NONE),
+        "base_intelligence" => ("Intelligence", ModType::Base, ModFlags::NONE),
+        // Regeneration & recoup
+        "life_regeneration_rate_+%" => ("LifeRegen", ModType::Inc, ModFlags::NONE),
+        "mana_regeneration_rate_+%" => ("ManaRegen", ModType::Inc, ModFlags::NONE),
+        "damage_taken_goes_to_life_over_4_seconds_%" => {
+            ("LifeRecoup", ModType::Base, ModFlags::NONE)
+        }
+        // Defences & thresholds
+        "physical_damage_reduction_rating_+%" => ("Armour", ModType::Inc, ModFlags::NONE),
+        "evasion_rating_+%" => ("Evasion", ModType::Inc, ModFlags::NONE),
+        "maximum_energy_shield_+%" => ("EnergyShield", ModType::Inc, ModFlags::NONE),
+        "base_maximum_energy_shield" => ("EnergyShield", ModType::Base, ModFlags::NONE),
+        "block_chance_+%" => ("BlockChance", ModType::Inc, ModFlags::NONE),
+        "stun_threshold_+%" => ("StunThreshold", ModType::Inc, ModFlags::NONE),
+        "ailment_threshold_+%" => ("AilmentThreshold", ModType::Inc, ModFlags::NONE),
+        // Damage
+        "damage_+%" => ("Damage", ModType::Inc, ModFlags::NONE),
+        "physical_damage_+%" => ("PhysicalDamage", ModType::Inc, ModFlags::NONE),
+        "fire_damage_+%" => ("FireDamage", ModType::Inc, ModFlags::NONE),
+        "cold_damage_+%" => ("ColdDamage", ModType::Inc, ModFlags::NONE),
+        "lightning_damage_+%" => ("LightningDamage", ModType::Inc, ModFlags::NONE),
+        "chaos_damage_+%" => ("ChaosDamage", ModType::Inc, ModFlags::NONE),
+        "elemental_damage_+%" => ("ElementalDamage", ModType::Inc, ModFlags::NONE),
+        "spell_damage_+%" => ("SpellDamage", ModType::Inc, ModFlags::NONE),
+        "projectile_damage_+%" => ("ProjectileDamage", ModType::Inc, ModFlags::NONE),
+        "attack_damage_+%" => ("AttackDamage", ModType::Inc, ModFlags::NONE),
+        "melee_damage_+%" => ("Damage", ModType::Inc, ModFlags::MELEE),
+        // Speed, crit, accuracy, area, duration, penetration
+        "attack_speed_+%" => ("AttackSpeed", ModType::Inc, ModFlags::NONE),
+        "base_cast_speed_+%" => ("CastSpeed", ModType::Inc, ModFlags::NONE),
+        "critical_strike_chance_+%" => ("CriticalStrikeChance", ModType::Inc, ModFlags::NONE),
+        "base_critical_strike_multiplier_+" => {
+            ("CriticalStrikeMultiplier", ModType::Inc, ModFlags::NONE)
+        }
+        "spell_critical_strike_chance_+%" => {
+            ("CriticalStrikeChance", ModType::Inc, ModFlags::SPELL)
+        }
+        "accuracy_rating_+%" => ("Accuracy", ModType::Inc, ModFlags::NONE),
+        "attack_area_of_effect_+%" => ("AreaOfEffect", ModType::Inc, ModFlags::ATTACK),
+        "skill_effect_duration_+%" => ("Duration", ModType::Inc, ModFlags::NONE),
+        "base_projectile_speed_+%" => ("ProjectileSpeed", ModType::Inc, ModFlags::NONE),
+        "base_cooldown_speed_+%" => ("CooldownRecovery", ModType::Inc, ModFlags::NONE),
+        "base_reduce_enemy_fire_resistance_%" => ("FirePenetration", ModType::Base, ModFlags::NONE),
+        "base_reduce_enemy_cold_resistance_%" => ("ColdPenetration", ModType::Base, ModFlags::NONE),
+        "base_reduce_enemy_lightning_resistance_%" => {
+            ("LightningPenetration", ModType::Base, ModFlags::NONE)
+        }
         _ => return Err(NativePassiveRejection::UnknownStat),
     };
     let value = stat.value as f64;
@@ -43,7 +89,12 @@ pub fn map_stat(stat: &NativeStat) -> Result<Modifier, NativePassiveRejection> {
     if value as i128 != i128::from(stat.value) {
         return Err(NativePassiveRejection::InexactValue);
     }
-    Ok(Modifier::number(name, mod_type, value))
+    let modifier = Modifier::number(name, mod_type, value);
+    Ok(if flags.is_empty() {
+        modifier
+    } else {
+        modifier.with_flags(flags)
+    })
 }
 
 #[cfg(test)]

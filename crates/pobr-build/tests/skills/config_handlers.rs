@@ -767,6 +767,13 @@ fn the_characters_buffs_charges_and_conditions_do_not_reach_its_minions() {
 #[test]
 fn consecrated_ground_minions_require_their_own_explicit_state() {
     let data = data();
+    check_consecrated_ground_actor_scope(data);
+    let mut without_catalog = data.clone();
+    without_catalog.config_catalog = None;
+    check_consecrated_ground_actor_scope(&without_catalog);
+}
+
+fn check_consecrated_ground_actor_scope(data: &BuildData) {
     for player_ground in [false, true] {
         for minion_ground in [false, true] {
             let xml = format!(
@@ -779,8 +786,7 @@ fn consecrated_ground_minions_require_their_own_explicit_state() {
             );
             let build = parse_build(&xml).unwrap();
             let session =
-                pobr_build::calculate_with_data_session(&build, &data, &Default::default())
-                    .unwrap();
+                pobr_build::calculate_with_data_session(&build, data, &Default::default()).unwrap();
             let output = session.output();
             assert!(
                 (output.life_regen
