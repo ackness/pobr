@@ -703,6 +703,22 @@ pub(super) fn inject_main_skill_mods(
             skill_id,
             &ctx.main.main_skill_types,
         ));
+        if data.constants.poe_1_0_enemy_rules
+            && ctx.main.main_skill_types.iter().any(|t| t == "UsedByTotem")
+            && !ctx
+                .main
+                .main_skill_types
+                .iter()
+                .any(|t| t == "SummonsTotem")
+            && data
+                .granted_effects
+                .get(*skill_id)
+                .is_some_and(|effect| effect.cost_types.is_empty())
+        {
+            context.support_limits.push(format!(
+                "{skill_id}: no separate resource cost data for the skill the totem uses"
+            ));
+        }
         // 1b-i-g. Main skill's unselected statSet global-only merge (CalcActiveSkill.lua:124-140).
         session.add_modifiers(unselected_set_global_modifiers(
             context,

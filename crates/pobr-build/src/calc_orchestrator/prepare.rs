@@ -602,14 +602,14 @@ pub(super) fn stage_weapon_bases(
     //
     // Whether the main skill bypasses cooldown (used the instant a charge is consumed,
     // e.g. Flicker) → injects `CooldownBypass` (single source).
-    let bypasses_cooldown = main
-        .main_effect
-        .map(|e| {
+    // Consuming a player's Charges does not supply an ongoing cooldown reset.
+    let bypasses_cooldown = !(data.constants.poe_1_0_enemy_rules
+        && super::conditions::used_by_totem(&main.main_skill_types))
+        && main.main_effect.is_some_and(|e| {
             e.skill_types
                 .iter()
                 .any(|t| t == "SkillConsumesPowerChargesOnUse")
-        })
-        .unwrap_or(false);
+        });
     ResolvedWeapons {
         base_input,
         dmg_mult,

@@ -3100,11 +3100,26 @@ fn physical_pdr_fraction(db: &ModDb, cfg: &CalcConfig) -> f64 {
     (pct / 100.0).max(0.0)
 }
 
+/// How often the selected skill uses its cooldown, not how often it hits or pays an ammo cost.
+pub fn skill_cooldown_use_rate(env: &Env) -> Option<f64> {
+    let out = &env.player.output;
+    if out.skill_trigger_rate > 0.0 || out.trigger_rate_cap > 0.0 {
+        return None;
+    }
+    let rate = own_skill_use_rate(env) / super::offence::repeats(&env.player.mod_db, &env.cfg);
+    Some(env.crossbow_reload.as_ref().map_or(rate, |reload| {
+        rate * reload.effective_rate / out.firing_rate
+    }))
+}
+
 /// Costs are paid at uses, reloads, or triggers, not at every projectile hit.
 pub fn resource_cost_use_rate(env: &Env) -> f64 {
     let (cfg, input) = main_hand_scope(env).unwrap_or_else(|| (env.cfg.clone(), player_input(env)));
-    let terms = super::offence::action_rate_terms(&env.player.mod_db, &cfg, &input);
-    let mut rate = terms.uses;
+    let mut rate = if cfg.constants.poe_1_0_enemy_rules && env.hand_sources.len() == 2 {
+        own_skill_use_rate(env)
+    } else {
+        super::offence::resolve_use_rate(&env.player.mod_db, &cfg, &input)
+    };
     if env.player.output.skill_trigger_rate > 0.0 {
         rate = env.player.output.skill_trigger_rate;
     } else if let Some(reload) = &env.crossbow_reload {
@@ -3123,13 +3138,22 @@ pub fn resource_cost_use_rate(env: &Env) -> f64 {
     {
         rate = 0.0;
     }
-    // Totem placement speed sets totem cost cadence even when the totem's
-    // own attack/spell carries a cooldown; trap/mine/warcry placements cap
-    // directly against cooldown.
+    // In 1.0, the player pays for the totem's skill each time the totem uses it.
+    // Keep its cost cadence separate from placing the totem.
+    let totem_use = cfg.constants.poe_1_0_enemy_rules
+        && cfg.skill_types_contain(SkillTypes::USED_BY_TOTEM)
+        && !cfg.skill_types_contain(SkillTypes::SUMMONS_TOTEM);
     let placement = [
         (env.player.output.mine_laying_time, true),
         (env.player.output.trap_throwing_time, true),
-        (env.player.output.total_totem_placement_time, false),
+        (
+            if totem_use {
+                0.0
+            } else {
+                env.player.output.total_totem_placement_time
+            },
+            cfg.constants.poe_1_0_enemy_rules,
+        ),
         (env.player.output.warcry_cast_time, true),
     ]
     .into_iter()

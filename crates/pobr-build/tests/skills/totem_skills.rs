@@ -259,7 +259,8 @@ fn a_totems_cast_is_not_the_characters() {
 
 #[test]
 fn placement_reads_the_summoning_gems_cast_time() {
-    let data = data();
+    let mut data = data().clone();
+    std::sync::Arc::make_mut(&mut data.constants).poe_1_0_enemy_rules = false;
     assert_eq!(
         data.granted_effects["SummonMetaTotemSpellTotemPlayer"].cast_time,
         Some(500)
@@ -273,9 +274,75 @@ fn placement_reads_the_summoning_gems_cast_time() {
     };
     let output = calculate_with_data(&build(true, ""), &data, &options).unwrap();
     assert_eq!(output.total_totem_placement_time, 0.25);
-    assert!((output.mana_per_second_cost - output.mana_cost * 4.0).abs() < 1e-6);
+    assert!(output.ward_cost > 0.0);
+    assert_ratio(output.ward_per_second_cost, output.ward_cost, 4.0);
     let own = calculate_with_data(&build(false, ""), &data, &options).unwrap();
     assert_eq!(own.total_totem_placement_time, 0.0);
+}
+
+#[test]
+fn the_player_pays_the_selected_totem_skill_at_its_own_use_rate_in_1_0() {
+    let mut data = data().clone();
+    std::sync::Arc::make_mut(&mut data.constants).poe_1_0_enemy_rules = true;
+    let socketed = build(true, "");
+    let mut placement = socketed.clone();
+    placement.socket_groups[0].main_active_skill = Some(1);
+    let calculate = |build, lines: &[&str]| {
+        calculate_with_data(
+            build,
+            &data,
+            &DataOrchestratorOptions {
+                extra_modifier_texts: lines.iter().map(|line| line.to_string()).collect(),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    };
+    let placed = calculate(&placement, &[]);
+    let used = calculate(&socketed, &[]);
+    assert!(placed.mana_cost > 0.0);
+    assert!(used.ward_cost > 0.0);
+    assert_eq!(placed.ward_cost, 0.0);
+    assert_eq!(used.mana_cost, 0.0);
+    assert_ratio(placed.mana_per_second_cost, placed.mana_cost, 2.0);
+    assert_ratio(used.ward_per_second_cost, used.ward_cost, used.action_rate);
+
+    let speed = ["100% increased Totem Placement speed"];
+    assert_ratio(
+        calculate(&placement, &speed).mana_per_second_cost,
+        placed.mana_per_second_cost,
+        2.0,
+    );
+    assert_eq!(
+        calculate(&socketed, &speed).ward_per_second_cost,
+        used.ward_per_second_cost
+    );
+    let cast_speed = ["100% increased Cast Speed"];
+    let faster = calculate(&socketed, &cast_speed);
+    assert!(faster.ward_per_second_cost > used.ward_per_second_cost);
+    assert_ratio(
+        faster.ward_per_second_cost,
+        faster.ward_cost,
+        faster.action_rate,
+    );
+}
+
+#[test]
+fn a_builtin_totem_skill_does_not_inherit_the_placement_cost_in_1_0() {
+    let mut data = data().clone();
+    std::sync::Arc::make_mut(&mut data.constants).poe_1_0_enemy_rules = true;
+    let mut build = build(false, "");
+    build.socket_groups[0] = pobr_build::SocketGroup::new().with_gem_skill("DarkEffigyPlayer", 20);
+    let options = DataOrchestratorOptions::default();
+    let placement = calculate_with_data(&build, &data, &options).unwrap();
+    assert!(placement.mana_cost > 0.0);
+    build.socket_groups[0].main_active_skill = Some(2);
+    let child = pobr_build::calculate_with_data_session(&build, &data, &options).unwrap();
+    assert_eq!(child.output().mana_cost, 0.0);
+    assert_eq!(child.output().mana_per_second_cost, 0.0);
+    assert!(child.unsupported_modifier_texts().iter().any(|text| {
+        text.starts_with("DarkEffigyProjectilePlayer: no separate resource cost data")
+    }));
 }
 
 /// The Spell Totem's defences: game `MinionGemLevelScaling` gives a level-20
@@ -505,20 +572,17 @@ fn the_totem_limit_comes_from_the_totem_gem_and_its_modifiers() {
     );
 }
 
-#[test]
-fn ballista_skills_apply_their_own_bonuses_and_limit() {
-    let data = data();
-    let mortar = |in_totem: bool| {
-        let (host, main) = if in_totem {
-            (
-                r#"<Gem skillId="MetaMortarCannonPlayer" enabled="true" level="20" quality="20"/>"#,
-                2,
-            )
-        } else {
-            ("", 1)
-        };
-        parse_build(&format!(
-            r#"<PathOfBuilding2>
+fn mortar(in_totem: bool) -> Build {
+    let (host, main) = if in_totem {
+        (
+            r#"<Gem skillId="MetaMortarCannonPlayer" enabled="true" level="20" quality="20"/>"#,
+            2,
+        )
+    } else {
+        ("", 1)
+    };
+    parse_build(&format!(
+        r#"<PathOfBuilding2>
 <Build level="80" className="Warrior" ascendClassName="None" mainSocketGroup="1"/>
 <Tree activeSpec="1"><Spec nodes="" treeVersion="0_5"/></Tree>
 <Items activeItemSet="1"><Item id="1">Rarity: NORMAL
@@ -527,9 +591,76 @@ Makeshift Crossbow
 <Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="{main}">
 {host}<Gem skillId="ClusterGrenadePlayer" enabled="true" level="20" quality="0"/>
 </Skill></SkillSet></Skills></PathOfBuilding2>"#
-        ))
-        .expect("parse mortar build")
+    ))
+    .expect("parse mortar build")
+}
+
+#[test]
+fn full_dps_counts_one_shared_cooldown_per_totem_skill_row_in_1_0() {
+    use pobr_build::calc_orchestrator::full_dps;
+
+    let mut data = data().clone();
+    let options = DataOrchestratorOptions {
+        extra_modifier_texts: vec!["100% chance to Poison on Hit".into()],
+        ..DataOrchestratorOptions::default()
     };
+    let mut build = mortar(true);
+    build.socket_groups[0].include_in_full_dps = true;
+    build.socket_groups[0].gem_skills[1].count = Some(2.0);
+    std::sync::Arc::make_mut(&mut data.constants).poe_1_0_enemy_rules = false;
+    let legacy_two = full_dps::calculate(&build, &data, &options).unwrap();
+    let mut legacy_one = build.clone();
+    legacy_one.socket_groups[0].gem_skills[1].count = Some(1.0);
+    let legacy_one = full_dps::calculate(&legacy_one, &data, &options).unwrap();
+    std::sync::Arc::make_mut(&mut data.constants).poe_1_0_enemy_rules = true;
+    let selected = calculate_with_data(&build, &data, &options).unwrap();
+    assert!(selected.cooldown > 0.0 && selected.mana_cost > 0.0);
+    assert!(
+        (selected.mana_per_second_cost / selected.mana_cost - 1.0 / selected.cooldown).abs() < 1e-8
+    );
+    let two = full_dps::calculate(&build, &data, &options).unwrap();
+    build.socket_groups[0].gem_skills[1].count = Some(1.0);
+    let one = full_dps::calculate(&build, &data, &options).unwrap();
+    let grenade = |out: &pobr_calc::calc::output::FullDpsOutput| {
+        let row = out
+            .skills
+            .iter()
+            .find(|row| row.skill_id == "ClusterGrenadePlayer")
+            .unwrap();
+        (row.count, row.hit_dps * row.count, row.dot_dps)
+    };
+    let (one_count, one_hit, one_dot) = grenade(&one);
+    let (two_count, two_hit, two_dot) = grenade(&two);
+    assert_eq!((one_count, two_count), (1.0, 2.0));
+    assert!(one_hit > 0.0 && one_dot > 0.0);
+    assert!((two_hit - one_hit).abs() <= 1e-8 * one_hit);
+    assert!((two_dot - one_dot).abs() <= 1e-8 * one_dot);
+    assert_eq!(grenade(&legacy_one).1, one_hit);
+    assert_eq!(grenade(&legacy_two).1, 2.0 * one_hit);
+
+    let mut self_cast = mortar(false).socket_groups.remove(0);
+    self_cast.include_in_full_dps = true;
+    build.socket_groups.push(self_cast);
+    let mixed = full_dps::calculate(&build, &data, &options).unwrap();
+    let mut grenade_rows = mixed
+        .skills
+        .iter()
+        .filter(|row| row.skill_id == "ClusterGrenadePlayer");
+    assert_eq!(
+        grenade_rows
+            .by_ref()
+            .filter(|row| row
+                .unsupported_modifiers
+                .iter()
+                .any(|text| { text.contains("does not allocate shared totem cooldown") }))
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn ballista_skills_apply_their_own_bonuses_and_limit() {
+    let data = data();
     for (build, ballista) in [
         (mortar(true), true),
         (mortar(false), false),
