@@ -52,7 +52,6 @@ use pobr_data::skill::SkillTypes;
 use crate::{CalcConfig, ModDb, Modifier};
 
 use super::env::Env;
-use super::offence::MinimalInput;
 
 /// Injection spec for one warcry active skill (built by the orchestration
 /// layer's `warcry_skill_specs`, written into `Env::warcry_skills` via
@@ -243,24 +242,8 @@ pub fn apply_warcry_uptime(env: &mut Env) {
     if env.cfg.skill_types_intersect(excluded) {
         return;
     }
-    // Main skill's Speed (vendor globalOutput.Speed, :3235): resolved
-    // identically to the hand pass's main-hand scope (vendor computes uptime
-    // per-pass when dual wielding -- this takes the main hand, see the
-    // hand_scope docs).
-    let input = MinimalInput::from(env.player.base);
-    let speed = match env
-        .hand_sources
-        .iter()
-        .find(|h| matches!(h.label, crate::HandTag::MainHand | crate::HandTag::Single))
-        .or(env.hand_sources.first())
-    {
-        Some(hand) => {
-            let (cfg, input) =
-                super::hand_pass::hand_scope(&env.player.mod_db, hand, &env.cfg, &input);
-            super::offence::resolve_use_rate(&env.player.mod_db, &cfg, &input)
-        }
-        None => super::offence::resolve_use_rate(&env.player.mod_db, &env.cfg, &input),
-    };
+    // Exerts are consumed per skill use, not per weapon hit.
+    let speed = super::perform::own_skill_use_rate(env);
 
     let dbg = dbg_env!("POBR_DBG_WARCRY").is_some();
     let mut gain_mods: Vec<Modifier> = Vec::new();

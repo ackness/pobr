@@ -316,6 +316,22 @@ pub fn skill_modifiers(stat: &str, value: f64) -> Option<Vec<Modifier>> {
     skill_modifiers_impl(stat, value)
 }
 
+pub(super) fn simultaneous_dual_wield_modifiers() -> [Modifier; 2] {
+    use pobr_calc::calc::{PassCondition, hand_pass::SIMULTANEOUS_DUAL_WIELD_ATTACK};
+
+    [
+        Modifier::flag(SIMULTANEOUS_DUAL_WIELD_ATTACK),
+        // Legacy hand passes average their theoretical DPS; this counts both
+        // hits until the hand pass itself accounts for the two contributions.
+        Modifier::number("DPS", ModType::More, 100.0)
+            .with_tag(ModTag::condition("DualWielding", false))
+            .with_tag(ModTag::condition(
+                PassCondition::ScheduledDualWieldHits.as_str(),
+                true,
+            )),
+    ]
+}
+
 fn skill_modifiers_impl(stat: &str, value: f64) -> Option<Vec<Modifier>> {
     if let Some(mods) = pobr_calc::calc::combo::skill_modifiers(stat, value) {
         return Some(mods);
@@ -702,12 +718,8 @@ fn skill_modifiers_impl(stat: &str, value: f64) -> Option<Vec<Modifier>> {
         "ancestral_cry_empowered_attacks_strike_X_additional_enemies"
         | "ancestral_cry_non_skill_physical_to_fire_convert_%"
         | "gem_quality_ancestral_cry_global_fire_damage_granted_+%_final" => Some(Vec::new()),
-        // Mace Strike hits once with each weapon. Keep each hit's damage and
-        // critical chance, but count both hits when dual wielding.
-        "skill_double_hits_when_dual_wielding" => Some(vec![
-            Modifier::number("DPS", ModType::More, 100.0)
-                .with_tag(ModTag::condition("DualWielding", false)),
-        ]),
+        // Mace Strike hits once with each weapon.
+        "skill_double_hits_when_dual_wielding" => Some(simultaneous_dual_wield_modifiers().into()),
         // Reap: "Culling Strike" (`calc::skill_dot::cull_multiplier`).
         "kill_enemy_on_hit_if_under_10%_life" => Some(vec![Modifier::flag("CanCull")]),
         // Culling Strike I/II: "Supported Skills have Culling Strike

@@ -48,18 +48,46 @@ pub fn main_hand_scope(env: &Env) -> Option<(CalcConfig, MinimalInput)> {
 /// them: one per weapon hand (at most two), or the single skill pass.
 pub fn pass_scopes(env: &Env) -> Vec<(crate::HandTag, CalcConfig, MinimalInput)> {
     let input = player_input(env);
-    if env.hand_sources.is_empty() {
-        return vec![(crate::HandTag::Single, env.cfg.clone(), input)];
+    let db = &env.player.mod_db;
+    match env.hand_sources.as_slice() {
+        [] => vec![(crate::HandTag::Single, env.cfg.clone(), input)],
+        [hand] => {
+            let (cfg, input) = super::hand_pass::hand_scope(db, hand, &env.cfg, &input);
+            vec![(hand.label, cfg, input)]
+        }
+        [first, second, ..] => super::hand_pass::dual_hand_scopes(
+            db,
+            &env.cfg,
+            [first, second],
+            &input,
+            env.double_hits_when_dual_wielding,
+        )
+        .into(),
     }
-    env.hand_sources
-        .iter()
-        .take(2)
-        .map(|hand| {
-            let (cfg, input) =
-                super::hand_pass::hand_scope(&env.player.mod_db, hand, &env.cfg, &input);
-            (hand.label, cfg, input)
-        })
-        .collect()
+}
+
+pub(crate) fn own_skill_use_rate(env: &Env) -> f64 {
+    let use_rate = |cfg: &CalcConfig, input: &MinimalInput| {
+        super::offence::resolve_use_rate(&env.player.mod_db, cfg, input)
+    };
+    if env.cfg.constants.poe_1_0_enemy_rules && env.hand_sources.len() == 2 {
+        let scopes = pass_scopes(env);
+        if let [(_, mh, mh_input), (_, oh, oh_input)] = scopes.as_slice()
+            && let Some(cadence) = mh.hand_cadence.as_deref()
+        {
+            if let Some(rate) = cadence.shared_rate {
+                return rate.uses;
+            }
+            return crate::CombineMode::HarmonicMean
+                .combine(&[use_rate(mh, mh_input), use_rate(oh, oh_input)])
+                .unwrap();
+        }
+    }
+    if let Some((cfg, input)) = main_hand_scope(env) {
+        use_rate(&cfg, &input)
+    } else {
+        use_rate(&env.cfg, &player_input(env))
+    }
 }
 
 pub fn perform(env: &mut Env) -> Result<(), CalcError> {
@@ -255,9 +283,7 @@ pub fn perform(env: &mut Env) -> Result<(), CalcError> {
     // uptime-scaled warcry offensive effect (Infernal's `DamageGainAsFire`) into the player db
     // **before** hand pass — vendor likewise writes into skillModList before the damage section,
     // so both hits and their derived DoT (ignite) get this bonus. The main skill's Speed uses the
-    // same resolve_action_rate pre-resolution as the main-hand pass, bit-for-bit (speed is a
-    // deterministic function of (db,cfg,input); injecting gain-as doesn't feed back into speed,
-    // so there's no self-reference).
+    // same use cadence as the offence passes. Gain-as does not feed back into speed.
     super::warcry::apply_warcry_uptime(env);
 
     super::skill_mechanics::snapshot_remaining_chains(
@@ -2760,21 +2786,25 @@ fn fill_ailments(env: &mut Env, fallback_ranges: &[StoredDamageRange]) {
             .iter()
             .filter_map(|ctx| {
                 let pass_cfg = &scopes.iter().find(|(hand, _)| *hand == ctx.hand)?.1;
-                let speed =
-                    if kind == AilmentType::Poison && has_unlimited_poison && passes.len() == 2 {
-                        // Alternating attacks use each weapon every second action;
-                        // simultaneous dual hits use both each action. Summing
-                        // uncapped instances must not double the application rate.
-                        hit_speed
-                            * ailment_dps_mult
-                            * if env.double_hits_when_dual_wielding {
-                                1.0
-                            } else {
-                                0.5
-                            }
-                    } else {
-                        ctx.speed
-                    };
+                let speed = if let Some(cadence) = pass_cfg.hand_cadence.as_deref() {
+                    cadence.dps_rate.max(0.0)
+                        * super::scaled_damage::dps_end_factors(player, pass_cfg, None)
+                            .dps_multiplier
+                            .max(0.0)
+                } else if kind == AilmentType::Poison && has_unlimited_poison && passes.len() == 2 {
+                    // Alternating attacks use each weapon every second action;
+                    // simultaneous dual hits use both each action. Summing
+                    // uncapped instances must not double the application rate.
+                    hit_speed
+                        * ailment_dps_mult
+                        * if env.double_hits_when_dual_wielding {
+                            1.0
+                        } else {
+                            0.5
+                        }
+                } else {
+                    ctx.speed
+                };
                 damaging_ailment_for_pass(
                     kind,
                     ctx,

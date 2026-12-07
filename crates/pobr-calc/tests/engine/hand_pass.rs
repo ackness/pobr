@@ -279,6 +279,55 @@ fn double_hits_dps_is_sum_not_halved() {
     assert!((double.combined.crit_chance - expected).abs() < 1e-9);
 }
 
+#[test]
+fn simultaneous_dual_wielding_averages_scaled_speed_before_added_attack_time() {
+    let mut cfg = CalcConfig::attack();
+    std::sync::Arc::make_mut(&mut cfg.constants).poe_1_0_enemy_rules = true;
+    let mut db = ModDb::new();
+    db.add_mod(Modifier::flag("CannotBeEvaded"));
+    db.add_mod(
+        Modifier::number("AttackSpeed", ModType::Inc, 50.0)
+            .with_tag(ModTag::condition("OffHandAttack", false)),
+    );
+    let weapon = |damage, speed| WeaponBase {
+        hit_min: damage,
+        hit_max: damage,
+        attack_rate: Some(speed),
+        ..WeaponBase::default()
+    };
+    let hands = [
+        HandSource::main_hand(weapon(10.0, 1.0)),
+        HandSource::off_hand(weapon(30.0, 2.0)),
+    ];
+    let run = |db: &ModDb, cfg: &CalcConfig, double_hits| {
+        run_hand_passes(
+            db,
+            &ModDb::new(),
+            cfg,
+            &hands,
+            &MinimalInput::default(),
+            double_hits,
+        )
+    };
+    let simultaneous = run(&db, &cfg, true);
+    assert_eq!(simultaneous.combined.action_rate, 2.0);
+    assert_eq!(simultaneous.main_hand.unwrap().total_dps, 20.0);
+    assert_eq!(simultaneous.off_hand.unwrap().total_dps, 60.0);
+    assert_eq!(simultaneous.combined.dps, 80.0);
+    let alternating = run(&db, &cfg, false);
+    assert_eq!(alternating.combined.action_rate, 1.5);
+    assert_eq!(alternating.main_hand.unwrap().total_dps, 7.5);
+    assert_eq!(alternating.off_hand.unwrap().total_dps, 22.5);
+    assert_eq!(alternating.combined.dps, 30.0);
+    assert_eq!(run(&db, &CalcConfig::attack(), false).combined.dps, 50.0);
+
+    db.add_mod(Modifier::number("TotalAttackTime", ModType::Base, 0.5));
+    let timed = run(&db, &cfg, true);
+    // Average the two scoped speeds (1/s and 3/s), then add 0.5s to one use.
+    assert_eq!(timed.combined.action_rate, 1.0);
+    assert_eq!(timed.combined.dps, 40.0);
+}
+
 /// Per-hand weapon-flag routing: a mod carrying a weapon flag (the MACE flag produced by
 /// dual-writing `with Maces`) only routes to the hand whose weapon matches — the MH mace leg
 /// gets the damage bonus, the OH sword leg does not (vendor weapon1Cfg/weapon2Cfg flags are

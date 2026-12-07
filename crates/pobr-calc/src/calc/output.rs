@@ -638,7 +638,7 @@ pub struct HandOutput {
     pub crit_multiplier: f64,
     /// This hand's crit damage multiplier before bifurcate and the enemy's crit weakness.
     pub pre_effective_crit_multiplier: f64,
-    /// This hand's attack speed (vendor `Speed`, the HARMONICMEAN input).
+    /// This hand's action rate when it attacks (shared if it hits alongside the other hand).
     pub speed: f64,
     /// This hand's per-type hit components (before merging).
     pub damage_components: Vec<DamageComponent>,
@@ -646,7 +646,7 @@ pub struct HandOutput {
     pub average_hit: f64,
     /// After × hit_chance (vendor `AverageDamage`, the DPS input).
     pub average_damage: f64,
-    /// This hand's own DPS (before merging; vendor `TotalDPS`, the DPS input).
+    /// This hand's hit DPS; in 1.0 its contribution at the skill's actual cadence.
     pub total_dps: f64,
     /// The `Stored<Type>CritAvg` family (a resolved value; vendor
     /// `:4047-4057`, the ailment magnitude input -- pre-resist, includes

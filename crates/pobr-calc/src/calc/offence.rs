@@ -590,6 +590,7 @@ pub(crate) struct ActionRateTerms {
     base: f64,
     inc: f64,
     more: f64,
+    weapon_speeds: Option<[f64; 2]>,
     /// After the speed inc/more scaling.
     pub(crate) scaled: f64,
     /// After the added cast/attack time.
@@ -621,7 +622,12 @@ impl ActionRateTerms {
             return periodic.formula(self.value);
         }
         let mut steps = FormulaBuilder::default();
-        steps.scaled(self.base, 0.0, self.inc, self.more);
+        if let Some([main, off]) = self.weapon_speeds {
+            steps.set(FormulaOp::MainHand, main, main);
+            steps.set(FormulaOp::OffHandAverage, off, self.scaled);
+        } else {
+            steps.scaled(self.base, 0.0, self.inc, self.more);
+        }
         if self.timed != self.scaled {
             steps.set(
                 FormulaOp::AddedTime,
@@ -657,7 +663,30 @@ pub(crate) fn action_rate_terms(
     cfg: &CalcConfig,
     input: &MinimalInput,
 ) -> ActionRateTerms {
-    let mut terms = use_rate_terms(db, cfg, input);
+    if let Some(shared) = cfg
+        .hand_cadence
+        .as_deref()
+        .and_then(|cadence| cadence.shared_rate)
+    {
+        return shared;
+    }
+    action_rate_from_uses(db, cfg, use_rate_terms(db, cfg, input, None))
+}
+
+pub(crate) fn shared_action_rate_terms(
+    db: &ModDb,
+    cfg: &CalcConfig,
+    input: &MinimalInput,
+    weapon_speeds: [f64; 2],
+) -> ActionRateTerms {
+    action_rate_from_uses(db, cfg, use_rate_terms(db, cfg, input, Some(weapon_speeds)))
+}
+
+fn action_rate_from_uses(
+    db: &ModDb,
+    cfg: &CalcConfig,
+    mut terms: ActionRateTerms,
+) -> ActionRateTerms {
     terms.rain = super::rain::rain_hits(db, cfg, terms.uses);
     terms.periodic = super::periodic::periodic_hits(db, cfg, terms.uses);
     if let Some(rain) = &terms.rain {
@@ -668,8 +697,26 @@ pub(crate) fn action_rate_terms(
     terms
 }
 
+fn skill_speed_modifiers(db: &ModDb, cfg: &CalcConfig) -> (f64, f64) {
+    let names = super::skill_use_time::speed_names_slice(cfg);
+    (
+        db.sum_by_name(ModType::Inc, cfg, names),
+        db.more_by_name(cfg, names),
+    )
+}
+
+pub(crate) fn scaled_skill_rate(db: &ModDb, cfg: &CalcConfig, input: &MinimalInput) -> f64 {
+    let (inc, more) = skill_speed_modifiers(db, cfg);
+    input.base_action_rate * (1.0 + inc / 100.0) * more
+}
+
 /// How often the skill is used.
-fn use_rate_terms(db: &ModDb, cfg: &CalcConfig, input: &MinimalInput) -> ActionRateTerms {
+fn use_rate_terms(
+    db: &ModDb,
+    cfg: &CalcConfig,
+    input: &MinimalInput,
+    weapon_speeds: Option<[f64; 2]>,
+) -> ActionRateTerms {
     if let Some(rate) = fixed_use_rate(db, cfg) {
         let cooled = apply_cooldown_cap(db, cfg, rate);
         let ticked = apply_server_tick_cap(db, cfg, cooled);
@@ -677,6 +724,7 @@ fn use_rate_terms(db: &ModDb, cfg: &CalcConfig, input: &MinimalInput) -> ActionR
             base: rate,
             inc: 0.0,
             more: 1.0,
+            weapon_speeds: None,
             scaled: rate,
             timed: rate,
             action_speed: 1.0,
@@ -690,11 +738,17 @@ fn use_rate_terms(db: &ModDb, cfg: &CalcConfig, input: &MinimalInput) -> ActionR
             value: round(ticked),
         };
     }
-    let speed_names = super::skill_use_time::speed_names_slice(cfg);
-    let inc_speed = db.sum_by_name(ModType::Inc, cfg, speed_names);
-    let more_speed = db.more_by_name(cfg, speed_names);
+    let (inc_speed, more_speed, inc_more_rate) = if let Some([main, off]) = weapon_speeds {
+        (0.0, 1.0, (main + off) / 2.0)
+    } else {
+        let (inc, more) = skill_speed_modifiers(db, cfg);
+        (
+            inc,
+            more,
+            input.base_action_rate * (1.0 + inc / 100.0) * more,
+        )
+    };
     let action_speed_mod = super::skill_use_time::action_speed_factor(db, cfg);
-    let inc_more_rate = input.base_action_rate * (1.0 + inc_speed / 100.0) * more_speed;
     let scaled_rate = apply_total_time(db, cfg, inc_more_rate);
     let uncapped_action_rate = scaled_rate * action_speed_mod;
     if dbg_env!("POBR_DBG_SPEED").is_some() {
@@ -705,7 +759,7 @@ fn use_rate_terms(db: &ModDb, cfg: &CalcConfig, input: &MinimalInput) -> ActionR
             more_speed,
             action_speed_mod,
             scaled_rate,
-            speed_names
+            super::skill_use_time::speed_names_slice(cfg)
         );
     }
     let channel = super::channel::cycle(db, cfg, uncapped_action_rate);
@@ -716,6 +770,7 @@ fn use_rate_terms(db: &ModDb, cfg: &CalcConfig, input: &MinimalInput) -> ActionR
         base: input.base_action_rate,
         inc: inc_speed,
         more: more_speed,
+        weapon_speeds,
         scaled: inc_more_rate,
         timed: scaled_rate,
         action_speed: action_speed_mod,
@@ -954,6 +1009,7 @@ pub struct HitPass {
     pub cfg: CalcConfig,
     pub effective: Vec<super::output::HitEffectiveTerms>,
     pub action_rate: f64,
+    dps_rate: f64,
     pub hit: HitChanceTerms,
     pub crit: super::CritOutcome,
     /// The double / triple damage factor both crit legs are multiplied by.
@@ -975,6 +1031,10 @@ pub(crate) fn hit_cfg(db: &ModDb, enemy_db: &ModDb, cfg: &CalcConfig) -> CalcCon
 
 pub fn hit_pass(db: &ModDb, enemy_db: &ModDb, cfg: &CalcConfig, input: &MinimalInput) -> HitPass {
     let action_rate = resolve_action_rate(db, cfg, input);
+    let dps_rate = cfg
+        .hand_cadence
+        .as_deref()
+        .map_or(action_rate, |cadence| cadence.dps_rate);
     let hit_terms = hit_chance_terms(db, enemy_db, cfg, input);
     let accuracy_hit_chance = hit_terms.accuracy_chance;
     let hit_chance = hit_terms.value;
@@ -1035,7 +1095,7 @@ pub fn hit_pass(db: &ModDb, enemy_db: &ModDb, cfg: &CalcConfig, input: &MinimalI
     let end = dps_end_factors(db, cfg, None);
     let dps = round(
         total_hit_avg_for_dps
-            * action_rate
+            * dps_rate
             * hit_chance
             * end.dps_multiplier
             * end.quantity_multiplier,
@@ -1045,6 +1105,7 @@ pub fn hit_pass(db: &ModDb, enemy_db: &ModDb, cfg: &CalcConfig, input: &MinimalI
         cfg: hit_cfg,
         effective,
         action_rate,
+        dps_rate,
         hit: hit_terms,
         crit,
         damage_effect: scaled.effect,
@@ -1177,8 +1238,8 @@ impl HitPass {
         }
         steps.set(
             FormulaOp::UsesPerSecond,
-            self.action_rate,
-            steps.current() * self.action_rate,
+            self.dps_rate,
+            steps.current() * self.dps_rate,
         );
         steps.set(
             FormulaOp::ChanceToHit,
