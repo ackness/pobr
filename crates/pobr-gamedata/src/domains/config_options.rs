@@ -171,77 +171,50 @@ impl GameData {
                             && effects[0]["name"] == "Multiplier:CorruptingCryStageAfterFirst"
                     })
             });
-            for (var, stat, label, tooltip) in [
-                (
-                    "selfCorruptedBloodStored",
-                    "SelfCorruptedBloodStored",
-                    "Corrupted Blood already on you:",
-                    "Stored amount before the configured hit, capped at half maximum Life. See Total Hit Damage Taken details. This single hit does not change sustained EHP.",
-                ),
-                (
-                    "selfCorruptedBloodExcessRecovery",
-                    "SelfCorruptedBloodExcessRecovery",
-                    "Excess Life recovery before the hit:",
-                    "Only Life recovery in excess of missing Life clears stored Corrupted Blood. Enter the excess, not total recovery.",
-                ),
-                (
-                    "incomingCorruptedBloodApplied",
-                    "IncomingCorruptedBloodApplied",
-                    "Corrupted Blood applied by this hit:",
-                    "A hit applying Corrupted Blood cannot also consume it. Leave at zero for a subsequent ordinary hit.",
-                ),
-            ] {
-                if !rows.iter().any(|row| row["var"] == var) {
-                    rows.push(json!({"var":var, "input_type":"count", "section":"Enemy Stats", "label":label, "tooltip":tooltip, "verified":true, "effects":[{"target":"player", "name":stat, "mod_type":"BASE", "value":{"kind":"input"}}]}));
+            #[derive(serde::Deserialize)]
+            struct PatchOptions {
+                options: Vec<serde_json::Value>,
+                tooltips: BTreeMap<String, String>,
+            }
+            let patch: PatchOptions =
+                serde_json::from_str(include_str!("config_options/poe_1_0.json"))
+                    .expect("bundled 1.0 config options are valid");
+            for option in patch.options {
+                if !rows.iter().any(|row| row["var"] == option["var"]) {
+                    rows.push(option);
                 }
             }
             for row in &mut rows {
-                match row["var"].as_str() {
-                    Some("enemyCriticalWeaknessStacks") => {
-                        // Preserve custom effects and their UI if the original debuff was replaced.
-                        let Some(effect) = row
-                            .get_mut("effects")
-                            .and_then(|v| v.as_array_mut())
-                            .and_then(|effects| {
-                                effects.iter_mut().find(|e| {
-                                    e["target"] == "enemy"
-                                        && e["name"] == "SelfCritChance"
-                                        && e["mod_type"] == "BASE"
-                                        && e["source"] == "Critical Weakness"
-                                })
+                let Some((var, tooltip)) = row["var"]
+                    .as_str()
+                    .and_then(|var| patch.tooltips.get_key_value(var))
+                else {
+                    continue;
+                };
+                if var == "enemyCriticalWeaknessStacks" {
+                    // Preserve custom effects and their UI if the original debuff was replaced.
+                    let Some(effect) = row
+                        .get_mut("effects")
+                        .and_then(|v| v.as_array_mut())
+                        .and_then(|effects| {
+                            effects.iter_mut().find(|e| {
+                                e["target"] == "enemy"
+                                    && e["name"] == "SelfCritChance"
+                                    && e["mod_type"] == "BASE"
+                                    && e["source"] == "Critical Weakness"
                             })
-                        else {
-                            continue;
-                        };
-                        effect["name"] = json!("CriticalWeaknessFinalChance");
-                        effect["value"] =
-                            json!({"kind":"clamp", "min":0, "max":10, "inner":{"kind":"input"}});
-                        row["tooltip"] = json!(
-                            "Each stack adds 1 percentage point to total critical hit chance against this enemy, up to 10 stacks. Lasts 8 seconds."
-                        );
-                        if let Some(defaults) =
-                            row.get_mut("default").and_then(|v| v.as_object_mut())
-                        {
-                            defaults.insert("placeholder_number".into(), json!(10));
-                        }
+                        })
+                    else {
+                        continue;
+                    };
+                    effect["name"] = json!("CriticalWeaknessFinalChance");
+                    effect["value"] =
+                        json!({"kind":"clamp", "min":0, "max":10, "inner":{"kind":"input"}});
+                    if let Some(defaults) = row.get_mut("default").and_then(|v| v.as_object_mut()) {
+                        defaults.insert("placeholder_number".into(), json!(10));
                     }
-                    Some("conditionEnemyArmourBroken") => {
-                        row["tooltip"] = json!(
-                            "Armour Break removes Armour. Fully Broken Armour makes the enemy take 25% increased Physical Damage from Hits. Base duration: 15 seconds."
-                        )
-                    }
-                    Some("multiplierWitheredStackCount") => {
-                        row["tooltip"] = json!(
-                            "Withered makes the enemy take 5% increased Damage over Time per stack, up to 10 stacks."
-                        )
-                    }
-                    Some("multiplierWitheredStackCountSelf") => {
-                        row["tooltip"] = json!(
-                            "Withered increases damage over time taken. PoBR does not calculate the damage taken from Withered on you."
-                        )
-                    }
-                    _ => {}
                 }
+                row["tooltip"] = json!(tooltip);
             }
         }
         Ok(rows)
