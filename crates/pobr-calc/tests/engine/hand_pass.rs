@@ -326,6 +326,13 @@ fn simultaneous_dual_wielding_averages_scaled_speed_before_added_attack_time() {
     // Average the two scoped speeds (1/s and 3/s), then add 0.5s to one use.
     assert_eq!(timed.combined.action_rate, 1.0);
     assert_eq!(timed.combined.dps, 40.0);
+
+    db.add_mod(Modifier::number("AttackSpeed", ModType::Base, 0.25));
+    let timed = run(&db, &cfg, true);
+    // Hand rates are 1/(1+0.25) and 1.5/(0.5+0.25), averaging 1.4/s.
+    // Add the final 0.5s once per simultaneous action: 1/(1/1.4+0.5) = 14/17.
+    assert!((timed.combined.action_rate - 14.0 / 17.0).abs() < 1e-8);
+    assert!((timed.combined.dps - 40.0 * 14.0 / 17.0).abs() < 1e-6);
 }
 
 /// Per-hand weapon-flag routing: a mod carrying a weapon flag (the MACE flag produced by

@@ -134,6 +134,21 @@ pub fn speed_names_for(cfg: &CalcConfig) -> Vec<ModName> {
         .collect()
 }
 
+/// In 1.0, `additional_weapon_base_attack_time_ms` adds to the weapon interval
+/// before Attack Speed scales it. Its `AttackSpeed BASE` value is in seconds,
+/// unlike `TotalAttackTime`, which is added after the speed bucket.
+pub(super) fn added_base_attack_time(db: &ModDb, cfg: &CalcConfig) -> f64 {
+    if cfg.constants.poe_1_0_enemy_rules
+        && (cfg.is_attack() || cfg.flags.intersects(ModFlags::ATTACK))
+        && !cfg.skill_types_intersect(SkillTypes::NON_WEAPON_ATTACK)
+    {
+        db.sum_by_name(ModType::Base, cfg, &["AttackSpeed"])
+            .max(0.0)
+    } else {
+        0.0
+    }
+}
+
 /// Calculates skill use time and effective action rate.
 pub fn calc_skill_use_time(
     db: &ModDb,
@@ -144,12 +159,25 @@ pub fn calc_skill_use_time(
 ) -> SkillUseTime {
     #[cfg(test)]
     super::hit_read_probe::dependency("skill use time/server tick");
-    let total_skill_speed = db.sum_by_name(ModType::Inc, cfg, speed_names_slice(cfg));
+    let speed_names = speed_names_slice(cfg);
+    let total_skill_speed = db.sum_by_name(ModType::Inc, cfg, speed_names);
     let action_factor = action_speed_factor(db, cfg);
     let total_action_speed = (action_factor - 1.0) * 100.0;
 
+    let added_time = if base_use_time > 0.0 {
+        added_base_attack_time(db, cfg)
+    } else {
+        0.0
+    };
+    let base_use_time = base_use_time + added_time;
     let tooltip_use_time = if base_use_time > 0.0 {
-        base_use_time / (1.0 + total_skill_speed / 100.0) + use_time_penalty
+        let mut speed_factor = 1.0 + total_skill_speed / 100.0;
+        // Match offence's full speed bucket for these attacks without changing
+        // the legacy tooltip calculation for unrelated skills.
+        if added_time > 0.0 {
+            speed_factor *= db.more_by_name(cfg, speed_names);
+        }
+        base_use_time / speed_factor + use_time_penalty
     } else {
         use_time_penalty
     };

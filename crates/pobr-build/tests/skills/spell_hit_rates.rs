@@ -286,3 +286,112 @@ Makeshift Crossbow
         .expect("TotalAttackTime in ChannelTime detail sources");
     assert_eq!(total_attack_time.totals.0, 2.0);
 }
+
+#[test]
+fn mace_added_attack_time_uses_skill_data_and_scales_before_speed() {
+    use pobr_calc::calc::FormulaOp;
+    use pobr_data::catalog::SkillDamageStat;
+    use std::sync::Arc;
+
+    const SKILL: &str = "ArmourBreakerPlayer";
+    const BASE_TIME: &str = "additional_weapon_base_attack_time_ms";
+    const TOTAL_TIME: &str = "total_attack_time_+_ms";
+    const MORE_SPEED: &str = "active_skill_attack_speed_+%_final";
+    let build = pobr_build::parse_build(&format!(
+        r#"<PathOfBuilding2><Build className="Warrior" level="90" mainSocketGroup="1"/>
+<Skills><Skill mainActiveSkill="1"><Gem skillId="{SKILL}" level="20"/></Skill></Skills>
+<Items activeItemSet="1"><Item id="1">Rarity: NORMAL
+Wooden Club
+</Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet></Items></PathOfBuilding2>"#,
+    ))
+    .unwrap();
+    let mut data = data().clone();
+    data.stat_map_catalog = None;
+    data.base_items
+        .get_mut("Wooden Club")
+        .unwrap()
+        .weapon
+        .as_mut()
+        .unwrap()
+        .speed_ms = 1000;
+    // The pinned 0.5.5.10 pack has the old 80%-of-base skill but no rows with
+    // BASE_TIME. The 1.0 examples and the cross-version controls are synthetic.
+    for (modern, base_ms, total_ms, more_speed, panel_time) in [
+        (false, 0.0, 0.0, 0.0, 0.625),
+        (false, 200.0, 0.0, 0.0, 0.625),
+        (false, 0.0, 200.0, 0.0, 0.825),
+        (true, 0.0, 0.0, 0.0, 0.5),
+        (true, 200.0, 0.0, 0.0, 0.6),
+        (true, 0.0, 200.0, 0.0, 0.7),
+        (true, 200.0, 200.0, 0.0, 0.8),
+        (true, 200.0, 0.0, 50.0, 0.8),
+    ] {
+        let options = DataOrchestratorOptions {
+            extra_modifier_texts: if more_speed == 0.0 {
+                vec!["100% increased Attack Speed".into()]
+            } else {
+                vec![]
+            },
+            ..Default::default()
+        };
+        Arc::make_mut(&mut data.constants).poe_1_0_enemy_rules = modern;
+        for row in data.granted_effect_levels.get_mut(SKILL).unwrap() {
+            row.attack_speed_multiplier = (!modern).then_some(-20.0);
+        }
+        let stats = &mut data.skill_stat_sets.get_mut(SKILL).unwrap().sets[0].constant_stats;
+        stats.retain(|row| ![BASE_TIME, TOTAL_TIME, MORE_SPEED].contains(&row.stat.as_str()));
+        for (stat, value) in [
+            (BASE_TIME, base_ms),
+            (TOTAL_TIME, total_ms),
+            (MORE_SPEED, more_speed),
+        ] {
+            if value > 0.0 {
+                stats.push(SkillDamageStat {
+                    stat: stat.into(),
+                    value,
+                });
+            }
+        }
+        let session = calculate_with_data_session(&build, &data, &options).unwrap();
+        let out = session.output();
+        let case = (modern, base_ms, total_ms, more_speed);
+        assert!(
+            (out.action_rate - 1.0 / panel_time).abs() < 1e-8,
+            "{case:?}: {}",
+            out.action_rate
+        );
+        assert_eq!(out.effective_action_rate, out.action_rate, "{case:?}");
+        if total_ms == 0.0 {
+            assert!(
+                (out.skill_use_time.unwrap().tooltip_use_time - panel_time).abs() < 1e-8,
+                "{case:?}"
+            );
+        }
+        let formula = session.stat_formula("ActionRate").unwrap();
+        assert_eq!(formula.value, out.action_rate);
+        let timing_steps: Vec<_> = formula
+            .steps
+            .iter()
+            .filter_map(|step| {
+                matches!(
+                    step.op,
+                    FormulaOp::AddedTime | FormulaOp::Increased | FormulaOp::More
+                )
+                .then_some(step.op)
+            })
+            .collect();
+        let mut expected = Vec::new();
+        if modern && base_ms > 0.0 {
+            expected.push(FormulaOp::AddedTime);
+        }
+        expected.push(if more_speed == 0.0 {
+            FormulaOp::Increased
+        } else {
+            FormulaOp::More
+        });
+        if total_ms > 0.0 {
+            expected.push(FormulaOp::AddedTime);
+        }
+        assert_eq!(timing_steps, expected, "{case:?}");
+    }
+}

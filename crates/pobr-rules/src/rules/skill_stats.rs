@@ -988,6 +988,7 @@ fn global_skill_modifiers(stat: &str, value: f64) -> Option<Vec<Modifier>> {
         "base_secondary_skill_effect_duration" => {
             ("SkillDurationSecondaryBase", ModType::Base, value / 1000.0)
         }
+        "additional_weapon_base_attack_time_ms" => ("AttackSpeed", ModType::Base, value / 1000.0),
         "total_attack_time_+_ms" => ("TotalAttackTime", ModType::Base, value / 1000.0),
         "total_cast_time_+_ms" => ("TotalCastTime", ModType::Base, value / 1000.0),
         "attack_speed_+%" => ("AttackSpeed", ModType::Inc, value),
