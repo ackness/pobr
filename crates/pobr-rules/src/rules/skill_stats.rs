@@ -6,6 +6,7 @@
 //! a rule here is not looked up in the stat map extracted from PoB2: this is
 //! where that map is replaced, one stat at a time.
 
+use pobr_calc::calc::constants::{SORCERY_WARD_AEGIS, SORCERY_WARD_ELEMENTAL_AEGIS};
 use pobr_data::catalog::SkillDamageStat;
 use pobr_data::prelude::*;
 
@@ -1671,24 +1672,21 @@ pub const SORCERY_WARD: &str = "SorceryWard";
 /// `CalculationSession::bridge_player_conditions`).
 pub const CEREMONIAL_ABLUTION: &str = "CeremonialAblution";
 
-/// Sorcery Ward: "Elemental Damage from Hits is taken from the Barrier before
-/// your Life, Mana or Energy Shield. Barrier can take Elemental Damage equal
-/// to {0}% of your Armour and Evasion Rating, up to a maximum of 32,000".
-/// With "Sorcery Ward's Barrier can also take Physical and Chaos Damage from
-/// Hits" the same Barrier takes every type of damage. The engine's aegis pools
-/// take the strongest source, so a second Sorcery Ward does not add to it. The
-/// maximum of 32,000 is not applied: no tag caps a percentage of a stat.
+/// The skill stat supplies the percentage of total Armour and Evasion,
+/// including quality. Ceremonial Ablution lets the same Barrier also take
+/// Physical and Chaos Damage from Hits. Pool setup applies the versioned cap
+/// before comparing the Barrier with other Aegis sources.
 fn sorcery_ward_barrier(percent: f64) -> Vec<Modifier> {
     let of_armour_and_evasion = || ModTag::PercentStat {
         stat: "Armour|Evasion".into(),
         percent: Some(1.0),
     };
     vec![
-        Modifier::number("ElementalAegisValue", ModType::Base, percent)
+        Modifier::number(SORCERY_WARD_ELEMENTAL_AEGIS, ModType::Base, percent)
             .with_tag(ModTag::condition(SORCERY_WARD, false))
             .with_tag(ModTag::condition(CEREMONIAL_ABLUTION, true))
             .with_tag(of_armour_and_evasion()),
-        Modifier::number("AegisValue", ModType::Base, percent)
+        Modifier::number(SORCERY_WARD_AEGIS, ModType::Base, percent)
             .with_tag(ModTag::condition(SORCERY_WARD, false))
             .with_tag(ModTag::condition(CEREMONIAL_ABLUTION, false))
             .with_tag(of_armour_and_evasion()),
@@ -2604,36 +2602,54 @@ mod tests {
         assert_eq!(added(&["Spell", "Channel"]), 0.0);
     }
 
-    /// Sorcery Ward at 31% of 18000 Armour and Evasion Rating: a 5580
-    /// Barrier for Elemental Damage, or for every type of damage once
-    /// "Sorcery Ward's Barrier can also take Physical and Chaos Damage from
-    /// Hits".
     #[test]
     fn sorcery_ward_barrier_is_a_share_of_armour_and_evasion() {
+        use pobr_calc::calc::{PoolBaseStats, build_pool_state};
+
         let mut db = ModDb::new();
+        // 30% from the stat set plus 1 percentage point at 4 quality.
         db.add_list(
             player_buff_modifiers(SORCERY_WARD_BARRIER, 31.0, BuffSkill::default())
                 .expect("a rule"),
         );
-        // (Barrier for Elemental Damage, Barrier for every type of damage).
-        let barrier = |cfg: &CalcConfig| {
-            let strongest = |name: &str| db.max_of(ModType::Base, cfg, &[ModName::from(name)]);
-            (strongest("ElementalAegisValue"), strongest("AegisValue"))
+        let barrier = |db: &ModDb, cfg: &CalcConfig| {
+            let pools = build_pool_state(db, cfg, &PoolBaseStats::default(), 0.0);
+            (pools.aegis_shared_elemental, pools.aegis_shared)
         };
         let granted = || CalcConfig::new().with_condition(SORCERY_WARD, true);
-        let armour = granted().with_stat("Armour", 18000.0);
-        assert_eq!(barrier(&armour), (5580.0, 0.0));
+        let modern = |mut cfg: CalcConfig| {
+            std::sync::Arc::make_mut(&mut cfg.constants).poe_1_0_enemy_rules = true;
+            cfg
+        };
+        let armour = granted().with_stat("Armour", 18_000.0);
+        assert_eq!(barrier(&db, &armour), (5_580.0, 0.0));
         let split = granted()
-            .with_stat("Armour", 9000.0)
-            .with_stat("Evasion", 9000.0);
-        assert_eq!(barrier(&split), (5580.0, 0.0));
+            .with_stat("Armour", 9_000.0)
+            .with_stat("Evasion", 9_000.0);
+        assert_eq!(barrier(&db, &split), (5_580.0, 0.0));
+        assert_eq!(barrier(&db, &modern(split)), (5_000.0, 0.0));
         let ablution = armour.with_condition(CEREMONIAL_ABLUTION, true);
-        assert_eq!(barrier(&ablution), (0.0, 5580.0));
+        assert_eq!(barrier(&db, &ablution), (0.0, 5_580.0));
+        assert_eq!(barrier(&db, &modern(ablution)), (0.0, 5_000.0));
+        // Below the cap, quality still contributes.
+        let below_cap = modern(granted().with_stat("Armour", 10_000.0));
+        assert_eq!(barrier(&db, &below_cap), (3_100.0, 0.0));
         // No defences, no Barrier.
-        assert_eq!(barrier(&granted()), (0.0, 0.0));
+        assert_eq!(barrier(&db, &granted()), (0.0, 0.0));
+        assert_eq!(barrier(&db, &modern(granted())), (0.0, 0.0));
         // A skill group that lists the gem without the grant: no Barrier.
-        let listed_only = CalcConfig::new().with_stat("Armour", 18000.0);
-        assert_eq!(barrier(&listed_only), (0.0, 0.0));
+        let listed_only = CalcConfig::new().with_stat("Armour", 18_000.0);
+        assert_eq!(barrier(&db, &listed_only), (0.0, 0.0));
+        assert_eq!(barrier(&db, &modern(listed_only)), (0.0, 0.0));
+
+        db.add_list([
+            Modifier::number("ElementalAegisValue", ModType::Base, 7_000.0),
+            Modifier::number("AegisValue", ModType::Base, 8_000.0),
+        ]);
+        let independent = modern(granted().with_stat("Armour", 30_000.0));
+        assert_eq!(barrier(&db, &independent), (7_000.0, 8_000.0));
+        let independent = independent.with_condition(CEREMONIAL_ABLUTION, true);
+        assert_eq!(barrier(&db, &independent), (7_000.0, 8_000.0));
     }
 
     /// Magma Barrier's buff is increased Block chance, which multiplies a

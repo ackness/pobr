@@ -1210,6 +1210,43 @@ fn not_hit_suite_combines_evade_and_avoidance() {
 
 // End to end: perform dual-run invariant + new field outputs
 
+#[test]
+fn sorcery_ward_uses_the_same_cap_for_hit_pool_max_hit_and_ehp() {
+    use pobr_rules::rules::skill_stats::{BuffSkill, SORCERY_WARD, player_buff_modifiers};
+
+    for (modern, expected) in [(false, 6_400.0), (true, 6_000.0)] {
+        let mut mods = player_buff_modifiers(
+            "aegis_unique_shield_max_value_from_%_armour_evasion",
+            30.0,
+            BuffSkill::default(),
+        )
+        .unwrap();
+        mods.push(Modifier::flag("CannotEvade"));
+        let mut env = player_with(
+            ActorBaseStats {
+                life: 1_000.0,
+                armour: 18_000.0,
+                ..Default::default()
+            },
+            mods,
+        );
+        env.cfg.conditions.insert(SORCERY_WARD.into(), true);
+        std::sync::Arc::make_mut(&mut env.cfg.constants).poe_1_0_enemy_rules = modern;
+        env.enemy.mod_db.add_list([
+            Modifier::number("EnemyFireDamage", ModType::Base, 10_000.0),
+            Modifier::flag("NeverCrit"),
+        ]);
+        perform(&mut env).unwrap();
+
+        let out = &env.player.output;
+        let terms = out.ehp_terms.as_ref().unwrap();
+        assert_eq!(terms.total_hit_pool[DamageType::Fire as usize], expected);
+        assert_eq!(terms.total_hit_pool[DamageType::Chaos as usize], 1_000.0);
+        assert_eq!(out.fire_max_hit, expected);
+        assert_eq!(out.total_ehp, expected);
+    }
+}
+
 /// End to end (setup_enemy injects the placeholder → perform): all new fields are
 /// produced, and the F-3 switchover invariant holds — canonical `total_ehp` ==
 /// `total_ehp_pob2`.
