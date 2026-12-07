@@ -18,6 +18,14 @@ Raise Shield 的说明 “Release immediately after Blocking when an enemy is cl
 
 [Parry 的天赋文本](https://poe2db.tw/us/Parry)中，命中范围与晕眩累积只属于 Parry 技能本身。当前规则按技能名匹配：`Parry Hit Area of Effect` 给 `AreaOfEffect`，`Parry has ... Stun Buildup` 给 `EnemyHeavyStunBuildup`，不会作用到其他技能。对应游戏 stat 为 `parry_hit_area_of_effect_+%`、`parry_stun_buildup_+%`，两条规则均为 `exporter: "absent"`。它们与“正在招架时”的防御、“成功招架后的下一次攻击”不同：后两类仍缺招架事件模型，台账保留 `unmodelled`。规则与回归见 `special_mods.json` 和 [passive_tree_coverage.rs](../../crates/pobr-build/tests/skills/passive_tree_coverage.rs)。
 
+## 1.0 技能使用频率与冻结消耗
+
+1.0 数据包下，交替双持的一轮包括主手和副手各一次攻击，耗时为两手攻击时间之和。同时用两把武器击中的技能先分别计算两手攻速，再取算术平均。锤技的 `additional_weapon_base_attack_time_ms` 先加到各手的基础间隔，再应用该手的攻速修正。`total_attack_time_+_ms` 最后加到一次动作的耗时。例如两手基础间隔为 1 秒和 0.5 秒，副手攻速提高 50%，各加 0.25 秒基础时间时，两手攻速为每秒 0.8 和 2 次。同时攻击的平均攻速为每秒 1.4 次，再加 0.5 秒最终时间，得到每秒 14/17 次动作。
+
+图腾的放置和图腾使用的技能各自计算每次消耗及使用频率。同一行多个图腾共用该技能的冷却；若多行使用同一冷却技能，Full DPS 会提示总量可能重复计入。内置技能缺少独立消耗数据时，计算明细会说明缺失的来源。
+
+Glacial Cascade 只有最终爆发能消耗已配置在敌人身上的冻结。按 1.0 兼容值，消耗冻结使这次爆发造成 250% 更多伤害，各稀有度相同。数据包提供统一的消耗加成时使用包内数值。冻结条件描述本次命中，持续作战中的覆盖率仍需另行确定。规则出处与版本选择见[1.0 敌方减益与旧版兼容](ailments.md#10-敌方减益与旧版兼容)。
+
 ## 伤害转换、获得与限制
 
 “Gain #% of Physical Damage as Chaos Damage”（`PhysicalDamageAsChaos`，不带 extra）与 “as extra Chaos Damage” 一样是额外获得的伤害，进入同一张 gain 表（`calc/damage.rs::gain_names`），来源伤害不减少。Embitter（`all_damage_gained_as_cold_instead`，“causing all sources of Damage Gained to instead be treated as Damage Gained as extra Cold”）把这张表里每一行获得的额外伤害都记为冰（`skill_stats::GAINS_ONLY_COLD`）。
