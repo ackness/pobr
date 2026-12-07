@@ -10,6 +10,9 @@
 //! without a real enemy damage value, the display baseline is used; EHP's
 //! weighting scheme (lowest vs type-weighted) takes lowest, flagged as pending a product decision.
 
+mod corrupted_blood;
+pub use corrupted_blood::CorruptedBloodHit;
+
 use pobr_data::prelude::*;
 
 use crate::calc::defence::armour_reduction;
@@ -426,6 +429,8 @@ pub struct EhpTerms {
     pub enemy_damage: [f64; 5],
     /// The damage of each type taken from that hit (`<X>TakenHit`).
     pub taken_hit: [f64; 5],
+    /// Optional single-hit Life loss scenario; not a recurring incoming DPS source.
+    pub corrupted_blood: Option<CorruptedBloodHit>,
     /// Incoming damage after taken-as conversion, before mitigation.
     pub taken_damage: [f64; 5],
     /// Resolved taken-as fractions, indexed by source and destination type.
@@ -1879,6 +1884,7 @@ pub fn fill_ehp_pob2(
             terms: EhpTerms {
                 enemy_damage: by_type(&enemy_in.damage),
                 taken_hit: by_type(&taken_hit),
+                corrupted_blood: corrupted_blood::configured_hit(db, cfg, &pools, &ctx, &taken_hit),
                 taken_damage: hit.damage,
                 damage_shift: mit.shift,
                 damage_reduction: hit.reduction,

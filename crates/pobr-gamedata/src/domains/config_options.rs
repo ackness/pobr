@@ -158,12 +158,112 @@ fn encounter_option(var: &str, input_type: ConfigInputType) -> ConfigOptionDef {
 }
 
 impl GameData {
+    /// Pack order and extension fields are preserved for the configuration UI.
+    pub fn effective_config_rows(&self) -> Result<Vec<serde_json::Value>, LoadError> {
+        use serde_json::json;
+        let mut rows = self.raw_config_options()?;
+        if self.uses_1_0_enemy_rules()? {
+            // Old build codes keep the saved stack count, not a fictional amount of stored Life.
+            rows.retain(|row| {
+                row["var"] != "conditionCorruptingCryStages"
+                    || !row["effects"].as_array().is_some_and(|effects| {
+                        effects.len() == 1
+                            && effects[0]["name"] == "Multiplier:CorruptingCryStageAfterFirst"
+                    })
+            });
+            for (var, stat, label, tooltip) in [
+                (
+                    "selfCorruptedBloodStored",
+                    "SelfCorruptedBloodStored",
+                    "Corrupted Blood already on you:",
+                    "Stored amount before the configured hit, capped at half maximum Life. See Total Hit Damage Taken details. This single hit does not change sustained EHP.",
+                ),
+                (
+                    "selfCorruptedBloodExcessRecovery",
+                    "SelfCorruptedBloodExcessRecovery",
+                    "Excess Life recovery before the hit:",
+                    "Only Life recovery in excess of missing Life clears stored Corrupted Blood. Enter the excess, not total recovery.",
+                ),
+                (
+                    "incomingCorruptedBloodApplied",
+                    "IncomingCorruptedBloodApplied",
+                    "Corrupted Blood applied by this hit:",
+                    "A hit applying Corrupted Blood cannot also consume it. Leave at zero for a subsequent ordinary hit.",
+                ),
+            ] {
+                if !rows.iter().any(|row| row["var"] == var) {
+                    rows.push(json!({"var":var, "input_type":"count", "section":"Enemy Stats", "label":label, "tooltip":tooltip, "verified":true, "effects":[{"target":"player", "name":stat, "mod_type":"BASE", "value":{"kind":"input"}}]}));
+                }
+            }
+            for row in &mut rows {
+                match row["var"].as_str() {
+                    Some("enemyCriticalWeaknessStacks") => {
+                        // Preserve custom effects and their UI if the original debuff was replaced.
+                        let Some(effect) = row
+                            .get_mut("effects")
+                            .and_then(|v| v.as_array_mut())
+                            .and_then(|effects| {
+                                effects.iter_mut().find(|e| {
+                                    e["target"] == "enemy"
+                                        && e["name"] == "SelfCritChance"
+                                        && e["mod_type"] == "BASE"
+                                        && e["source"] == "Critical Weakness"
+                                })
+                            })
+                        else {
+                            continue;
+                        };
+                        effect["name"] = json!("CriticalWeaknessFinalChance");
+                        effect["value"] =
+                            json!({"kind":"clamp", "min":0, "max":10, "inner":{"kind":"input"}});
+                        row["tooltip"] = json!(
+                            "Each stack adds 1 percentage point to total critical hit chance against this enemy, up to 10 stacks. Lasts 8 seconds."
+                        );
+                        if let Some(defaults) =
+                            row.get_mut("default").and_then(|v| v.as_object_mut())
+                        {
+                            defaults.insert("placeholder_number".into(), json!(10));
+                        }
+                    }
+                    Some("conditionEnemyArmourBroken") => {
+                        row["tooltip"] = json!(
+                            "Armour Break removes Armour. Fully Broken Armour makes the enemy take 25% increased Physical Damage from Hits. Base duration: 15 seconds."
+                        )
+                    }
+                    Some("multiplierWitheredStackCount") => {
+                        row["tooltip"] = json!(
+                            "Withered makes the enemy take 5% increased Damage over Time per stack, up to 10 stacks."
+                        )
+                    }
+                    Some("multiplierWitheredStackCountSelf") => {
+                        row["tooltip"] = json!(
+                            "Withered increases damage over time taken. PoBR does not calculate the damage taken from Withered on you."
+                        )
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Ok(rows)
+    }
+
     /// Loads the compatibility catalog and applies PoBR's calculation options.
     /// Callers that tolerate a missing table can use [`owned_config_options`]
     /// alongside their legacy fallback.
     pub fn config_options(&self) -> Result<ConfigOptionsDef, LoadError> {
-        let catalog: ConfigOptionsDef =
-            self.load_json_at(self.overlay_path("config_options.json"))?;
+        let catalog: ConfigOptionsDef = if self.uses_1_0_enemy_rules()? {
+            let rows = self.effective_config_rows()?;
+            ConfigOptionsDef {
+                options: serde_json::from_value(rows.into()).map_err(|source| {
+                    LoadError::Parse {
+                        path: self.overlay_path("config_options.json"),
+                        source,
+                    }
+                })?,
+            }
+        } else {
+            self.load_json_at(self.overlay_path("config_options.json"))?
+        };
         Ok(ConfigOptionsDef {
             options: calculation_options(catalog.options),
         })

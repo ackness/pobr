@@ -317,14 +317,38 @@ pub(crate) fn main_skill_modifiers(
         data.quality_applicability_issues(skill_id, quality, use_alt_quality),
     );
     let set_key = data.selected_set_key(skill_id, set_index);
-    skill_base_modifiers(
+    let mut mods = skill_base_modifiers(
         context,
         skill,
         skill_id,
         set_key.as_deref(),
         quality,
         quality_stats,
-    )
+    );
+    // These old stat sets describe Corrupted Blood in damage/minute, not stored Life.
+    if data.constants.poe_1_0_enemy_rules
+        && matches!(
+            skill_id,
+            "TriggeredCorruptingCryPlayer"
+                | "TriggeredCorruptingCryTwoPlayer"
+                | "TriggeredCorruptingCryThreePlayer"
+        )
+        && skill.base_damage.iter().any(|s| {
+            s.stat == "add_buff_to_target_skill_number_of_corrupted_blood_debuffs_to_inflict"
+        })
+    {
+        mods.retain(|m| {
+            !(m.name.as_str() == "PhysicalDot"
+                && m.origin.as_ref().is_some_and(|origin| {
+                    origin
+                        .source_id
+                        .id
+                        .ends_with(".base_physical_damage_to_deal_per_minute")
+                }))
+        });
+        context.support_limits.push(format!("{skill_id}: legacy Corrupted Blood stacks and physical damage per minute cannot supply the 1.0 stored amount"));
+    }
+    mods
 }
 
 /// The main skill's **unselected statSet** global-only merge (matching PoB2's

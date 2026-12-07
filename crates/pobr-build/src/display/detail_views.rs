@@ -412,6 +412,16 @@ pub(super) fn derived_view(session: &CalculationSession, stat: &str) -> Option<D
         }
         "totalEnemyDamage" | "totalTakenDamage" | "totalTakenHit" => {
             let t = session.ehp_terms()?;
+            if stat == "totalTakenHit"
+                && let Some(blood) = t.corrupted_blood
+            {
+                context.extend([
+                    ("CorruptedBloodBeforeHit".into(), blood.stored_before_hit),
+                    ("LifeLostToHitDamage".into(), blood.life_lost_to_damage),
+                    ("CorruptedBloodExtraLifeLost".into(), blood.extra_life_lost),
+                    ("CorruptedBloodAfterHit".into(), blood.stored_after_hit),
+                ]);
+            }
             let (suffix, values) = match stat {
                 "totalEnemyDamage" => ("EnemyDamage", t.enemy_damage),
                 "totalTakenDamage" => ("TakenDamage", t.taken_damage),

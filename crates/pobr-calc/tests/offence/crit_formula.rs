@@ -57,6 +57,47 @@ fn enemy_increase_to_crit_chance_is_its_own_step() {
     assert_eq!(formula.value, session.output().crit_chance * 100.0);
 }
 
+#[test]
+fn critical_weakness_final_points_do_not_move_other_enemy_bonuses_or_bypass_caps() {
+    let mut cfg = CalcConfig::spell().with_mode_effective(true);
+    std::sync::Arc::make_mut(&mut cfg.constants).poe_1_0_enemy_rules = true;
+    for (cap, prohibited, expected) in [
+        (100.0, false, 74.0),
+        (70.0, false, 70.0),
+        (100.0, true, 0.0),
+    ] {
+        let mut player = vec![
+            Modifier::number("CriticalStrikeChance", ModType::Base, 10.0),
+            Modifier::number("CriticalStrikeChance", ModType::Inc, 200.0),
+            Modifier::number("CriticalStrikeChance", ModType::More, 100.0),
+            Modifier::number("CritChanceCap", ModType::Override, cap),
+        ];
+        if prohibited {
+            player.push(Modifier::flag("NeverCrit"));
+        }
+        let s = session(
+            cfg.clone(),
+            player,
+            vec![
+                Modifier::number("SelfCritChance", ModType::Base, 2.0),
+                Modifier::number("CriticalWeaknessFinalChance", ModType::Base, 2.0),
+            ],
+        );
+        let f = s.stat_formula("CritChance").unwrap();
+        assert!((s.output().crit_chance * 100.0 - expected).abs() < 1e-8);
+        assert!((f.value - expected).abs() < 1e-8);
+        if !prohibited {
+            let enemy_steps: Vec<_> = f
+                .steps
+                .iter()
+                .filter(|s| s.op == FormulaOp::EnemyFlat)
+                .map(|s| s.result)
+                .collect();
+            assert_eq!(enemy_steps, [12.0, 74.0]);
+        }
+    }
+}
+
 /// `NeverCrit` zeroes the chance and the multiplier whatever the lines say.
 #[test]
 fn a_skill_that_cannot_crit_says_so() {

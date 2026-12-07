@@ -102,7 +102,7 @@ fn non_damaging_detail(env: &Env, stat: &str) -> DerivedDetail {
             ("AilmentDurationMore".into(), t.duration.more),
             ("EnemyDebuffDuration".into(), t.enemy_duration),
         ],
-        context: Vec::new(),
+        context: super::effect_views::consumption_context(env, kind == AilmentType::Freeze && env.player.output.freeze_duration > 0.0),
     }
 }
 

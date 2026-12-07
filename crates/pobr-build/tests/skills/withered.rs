@@ -104,6 +104,11 @@ fn a_chance_for_spells_counts_for_a_spell() {
 fn withered_changes_chaos_damage_only() {
     let data = data();
     assert!((gain(&data, FIREBALL, "", 10, &[INFLICTS]) - 1.0).abs() < 1e-9);
+    let mut modern = data.clone();
+    std::sync::Arc::make_mut(&mut modern.constants).poe_1_0_enemy_rules = true;
+    for skill in [HEXBLAST, FIREBALL] {
+        assert!((gain(&modern, skill, "", 10, &[INFLICTS]) - 1.0).abs() < 1e-9);
+    }
 }
 
 /// 20% increased magnitude makes a stack 6%; 10% leaves it at a whole 5%.

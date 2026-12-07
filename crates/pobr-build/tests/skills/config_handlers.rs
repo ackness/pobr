@@ -74,6 +74,67 @@ fn armour_break_config_changes_physical_damage_and_respects_the_effective_view()
     );
 }
 
+fn config_for_patch(patch: &str) -> (BuildData, Vec<serde_json::Value>) {
+    use pobr_gamedata::{GameData, ruleset::ConfigCatalog};
+    use std::{collections::BTreeMap, sync::Arc};
+    let mut data = data().clone();
+    let rows = include_bytes!("../../../../rules/engine/overlay/config_options.json");
+    let game = GameData::from_memory(BTreeMap::from([
+        ("manifest.json".into(), serde_json::to_vec(&serde_json::json!({"schema_version":2, "poe_version":patch, "languages":[], "domains":{"base":[], "overlay":[]}})).unwrap()),
+        ("overlay/config_options.json".into(), rows.to_vec()),
+        ("base/active_skill_types.json".into(), std::fs::read(pobr_gamedata::current_data_dir().join("base/active_skill_types.json")).unwrap()),
+        ("base/monster_scaling.json".into(), serde_json::to_vec(&data.constants.monster_scaling).unwrap()),
+    ]));
+    let constants = pobr_build::load_runtime_constants(&game).unwrap();
+    Arc::make_mut(&mut data.constants).poe_1_0_enemy_rules = constants.poe_1_0_enemy_rules;
+    data.config_catalog = Some(Arc::new(ConfigCatalog::new(
+        game.config_options().unwrap().options,
+    )));
+    (data, game.effective_config_rows().unwrap())
+}
+
+#[test]
+fn critical_weakness_follows_the_pack_not_the_imported_build() {
+    for (patch, modern) in [("0.5.5.10", false), ("1.0.0.1", true)] {
+        let (data, options) = config_for_patch(patch);
+        assert_eq!(data.constants.poe_1_0_enemy_rules, modern);
+        let shown = options
+            .iter()
+            .find(|r| r["var"] == "enemyCriticalWeaknessStacks")
+            .unwrap();
+        assert_eq!(
+            shown["default"]["placeholder_number"].as_f64(),
+            Some(if modern { 10.0 } else { 20.0 })
+        );
+        let lines = [
+            "Base Critical Hit Chance for Attacks with Weapons is 10%",
+            "200% increased Critical Hit Chance",
+        ];
+        for (enabled, stacks, old, new) in [
+            (false, Some(2), 30.0, 30.0),
+            (true, Some(0), 30.0, 30.0),
+            (true, Some(2), 33.0, 32.0),
+            (true, Some(30), 60.0, 40.0),
+            (true, None, 60.0, 40.0),
+        ] {
+            let mut config =
+                format!(r#"<Input name="conditionEnemyCriticalWeakness" boolean="{enabled}"/>"#);
+            if let Some(n) = stacks {
+                config.push_str(&format!(
+                    r#"<Input name="enemyCriticalWeaknessStacks" number="{n}"/>"#
+                ));
+            }
+            // Before the attack's independent accuracy confirmation roll.
+            let actual = calculate(&data, &config, true, &lines).pre_effective_crit_chance * 100.0;
+            assert!(
+                (actual - if modern { new } else { old }).abs() < 1e-8,
+                "{patch}, {config}: {actual}"
+            );
+            assert!((calculate(&data, &config, false, &lines).crit_chance - 0.30).abs() < 1e-8);
+        }
+    }
+}
+
 #[test]
 fn blind_effect_override_scales_the_enemy_ratings() {
     let data = data();
@@ -171,6 +232,118 @@ fn configured_spell(
         },
     )
     .unwrap()
+}
+
+#[test]
+fn corrupted_blood_uses_only_life_actually_lost_to_a_later_hit() {
+    let (modern, options) = config_for_patch("1.0.0");
+    let (old, old_options) = config_for_patch("0.5.5.10");
+    for (rows, new) in [(options, true), (old_options, false)] {
+        assert_eq!(
+            rows.iter().any(|r| r["var"] == "selfCorruptedBloodStored"),
+            new
+        );
+        assert_eq!(
+            rows.iter()
+                .any(|r| r["var"] == "conditionCorruptingCryStages"),
+            !new
+        );
+    }
+    let hit = r#"<Input name="enemyPhysicalDamage" number="100"/><Input name="enemyFireDamage" number="0"/><Input name="enemyColdDamage" number="0"/><Input name="enemyLightningDamage" number="0"/><Input name="enemyChaosDamage" number="0"/><Input name="enemyCritChance" number="0"/>"#;
+    let scenario = |data: &BuildData, stored, recovered, applied, mods: &[&str]| {
+        calculate(
+            data,
+            &format!(
+                r#"{hit}<Input name="selfCorruptedBloodStored" number="{stored}"/><Input name="selfCorruptedBloodExcessRecovery" number="{recovered}"/><Input name="incomingCorruptedBloodApplied" number="{applied}"/>"#
+            ),
+            true,
+            mods,
+        )
+    };
+    let plain = scenario(&modern, 0, 0, 0, &[]);
+    let view = |out: &OutputTable| out.ehp_terms.unwrap().corrupted_blood;
+    assert!(view(&plain).is_none());
+    assert!(view(&scenario(&old, 60, 0, 0, &[])).is_none());
+    for (stored, recovered, applied, mods, before, lost, extra, remaining) in [
+        (60, 0, 0, &[][..], 60.0, 100.0, 60.0, 0.0),
+        (60, 20, 0, &[], 40.0, 100.0, 40.0, 0.0),
+        (60, 0, 30, &[], 60.0, 100.0, 0.0, 90.0),
+        (
+            60,
+            0,
+            0,
+            &["+150 to maximum Energy Shield"],
+            60.0,
+            0.0,
+            0.0,
+            60.0,
+        ),
+        (
+            60,
+            0,
+            30,
+            &["Immune to Corrupted Blood"],
+            0.0,
+            100.0,
+            0.0,
+            0.0,
+        ),
+        (
+            10000,
+            0,
+            50,
+            &[],
+            plain.life * 0.5,
+            100.0,
+            0.0,
+            plain.life * 0.5,
+        ),
+    ] {
+        let out = scenario(&modern, stored, recovered, applied, mods);
+        let blood = view(&out).unwrap();
+        assert_eq!(
+            (
+                blood.stored_before_hit,
+                blood.life_lost_to_damage,
+                blood.extra_life_lost,
+                blood.stored_after_hit
+            ),
+            (before, lost, extra, remaining)
+        );
+        assert_eq!(out.total_build_degen, plain.total_build_degen);
+        if mods.is_empty() {
+            assert_eq!(out.total_ehp, plain.total_ehp);
+        }
+    }
+}
+
+#[test]
+fn corrupted_cry_does_not_convert_legacy_dot_into_stored_life() {
+    use pobr_build::{Build, SocketGroup, calculate_with_data_session};
+    let mut data = data().clone();
+    for id in [
+        "TriggeredCorruptingCryPlayer",
+        "TriggeredCorruptingCryTwoPlayer",
+        "TriggeredCorruptingCryThreePlayer",
+    ] {
+        let build = Build::new().add_socket_group(SocketGroup::new().with_gem_skill(id, 20));
+        for modern in [false, true] {
+            std::sync::Arc::make_mut(&mut data.constants).poe_1_0_enemy_rules = modern;
+            let session = calculate_with_data_session(&build, &data, &Default::default()).unwrap();
+            assert_eq!(
+                session.output().skill_total_dot > 0.0,
+                !modern,
+                "{id} {modern}"
+            );
+            assert_eq!(
+                session
+                    .unsupported_modifier_texts()
+                    .iter()
+                    .any(|text| text.contains("1.0 stored amount")),
+                modern
+            );
+        }
+    }
 }
 
 #[test]

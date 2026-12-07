@@ -1,8 +1,8 @@
-//! Withered: a debuff that makes its target take more Chaos damage.
+//! Withered: increased Chaos damage taken in early access; increased damage over time taken in 1.0.
 //!
 //! The rules, as the game defines the debuff:
 //!
-//! - Each stack makes the target take 5% increased Chaos Damage, and a target
+//! - Each stack makes the target take 5% increased damage in that category, and a target
 //!   holds at most 10 stacks ([`WITHERED_CHAOS_DAMAGE_TAKEN_PER_STACK`],
 //!   [`WITHERED_MAXIMUM_STACKS`]).
 //! - "Withered Magnitude" (`withered_magnitude_+%`) scales what a stack does.
@@ -13,8 +13,7 @@
 //!   its Presence, or with a minion it has. "Minions have 10% chance to
 //!   inflict Withered on Hit" does nothing for a character without minions.
 //!
-//! The stage writes the enemy's increased Chaos Damage taken, which hits and
-//! damage over time read like any other damage-taken modifier.
+//! The debuff uses one damage-taken channel; a Chaos DoT never gets both.
 
 use pobr_data::constants::{WITHERED_CHAOS_DAMAGE_TAKEN_PER_STACK, WITHERED_MAXIMUM_STACKS};
 use pobr_data::prelude::*;
@@ -42,11 +41,16 @@ pub fn apply_withered(env: &mut Env) {
             .minions
             .iter()
             .any(|minion| minion.mod_db.flag(cfg, CAN_WITHER));
+    let taken = if cfg.constants.poe_1_0_enemy_rules {
+        "DamageTakenOverTime"
+    } else {
+        "ChaosDamageTaken"
+    };
     if !can_wither
         || env
             .enemy
             .mod_db
-            .named("ChaosDamageTaken")
+            .named(taken)
             .any(|modifier| modifier.source.as_deref() == Some(WITHERED_SOURCE))
     {
         return;
@@ -68,7 +72,7 @@ pub fn apply_withered(env: &mut Env) {
     let origin = ModifierSource::new(SourceId::new(SourceKind::Buff, "debuff.Withered"))
         .with_raw_text(format!("{stacks} Withered"));
     env.enemy.mod_db.add_mod(
-        Modifier::number("ChaosDamageTaken", ModType::Inc, stacks * per_stack)
+        Modifier::number(taken, ModType::Inc, stacks * per_stack)
             .with_source(WITHERED_SOURCE)
             .with_origin(origin),
     );
@@ -112,6 +116,36 @@ mod tests {
     fn each_stack_is_five_percent_increased_chaos_damage_taken() {
         assert_eq!(chaos_taken(&run(1.0, vec![can_wither()], true)), 5.0);
         assert_eq!(chaos_taken(&run(7.0, vec![can_wither()], true)), 35.0);
+    }
+
+    #[test]
+    fn new_withered_scales_fire_and_chaos_dots_once() {
+        use crate::calc::{ailment::effmult_for_ailment, skill_dot::calc_skill_dot};
+        let mut env = run(0.0, vec![can_wither()], true);
+        std::sync::Arc::make_mut(&mut env.cfg.constants).poe_1_0_enemy_rules = true;
+        env.enemy.mod_db.add_mod(Modifier::number(
+            "Multiplier:WitheredStack",
+            ModType::Base,
+            12.0,
+        ));
+        apply_withered(&mut env);
+        apply_withered(&mut env);
+        for (ty, stat) in [
+            (DamageType::Fire, "FireDot"),
+            (DamageType::Chaos, "ChaosDot"),
+        ] {
+            assert_eq!(
+                effmult_for_ailment(&env.enemy.mod_db, &env.cfg, ty, true),
+                1.5
+            );
+            let mut source = crate::ModDb::new();
+            source.add_mod(Modifier::number(stat, ModType::Base, 100.0));
+            assert_eq!(
+                calc_skill_dot(&source, &env.enemy.mod_db, &env.cfg, &Default::default())
+                    .skill_total_dot,
+                150.0
+            );
+        }
     }
 
     #[test]

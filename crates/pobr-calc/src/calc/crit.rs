@@ -331,6 +331,8 @@ pub(crate) struct CritChanceTerms {
     player_flat: f64,
     /// Enemy `SelfCritChance` BASE (effective mode only).
     enemy_flat: f64,
+    /// Critical Weakness in 1.0 adds points after increases and more, before the cap.
+    enemy_final: f64,
     player_inc: f64,
     /// Enemy `SelfCritChance` INC (effective mode only).
     enemy_inc: f64,
@@ -351,7 +353,8 @@ impl CritChanceTerms {
         }
         let base_pct = self.base_pct().max(0.0);
         let inc = self.player_inc + self.enemy_inc;
-        let crit_pct = (base_pct * (1.0 + inc / 100.0) * self.more).min(self.cap);
+        let crit_pct =
+            (base_pct * (1.0 + inc / 100.0) * self.more + self.enemy_final).min(self.cap);
         crit_pct.max(0.0)
     }
 
@@ -383,6 +386,13 @@ impl CritChanceTerms {
             );
         }
         steps.more(self.more);
+        if self.enemy_final != 0.0 {
+            steps.set(
+                FormulaOp::EnemyFlat,
+                self.enemy_final,
+                steps.current() + self.enemy_final,
+            );
+        }
         steps.at_most(FormulaOp::Cap, self.cap);
         steps.at_least(0.0);
         if let Some(hit_chance) = adjust.hit_chance
@@ -448,7 +458,7 @@ pub(crate) fn crit_chance_terms(
         .override_(cfg, "CritChanceBase")
         .unwrap_or(source_base_pct);
 
-    // Base sum (including enemy crit weakness SelfCritChance, mode_effective only).
+    // Enemy base bonuses (including early-access Critical Weakness) precede scaling.
     // The source base and mod contributions are both in percentage points;
     // all arithmetic stays in percentage-point space (matching PoB2).
     let player_flat = player.sum_by_name(ModType::Base, cfg, &crit_chance_names);
@@ -468,6 +478,11 @@ pub(crate) fn crit_chance_terms(
         source_base,
         player_flat,
         enemy_flat,
+        enemy_final: enemy
+            .filter(|_| cfg.constants.poe_1_0_enemy_rules)
+            .map_or_default(|db| {
+                db.sum_by_name(ModType::Base, cfg, &["CriticalWeaknessFinalChance"])
+            }),
         player_inc,
         enemy_inc,
         more: player.more_by_name(cfg, &crit_chance_names),
@@ -830,6 +845,16 @@ fn record_trace(
             "enemy SelfCritChance BASE sum",
         );
         trace.add_edge(enemy_chance.node_id, crit_node);
+        if cfg.constants.poe_1_0_enemy_rules {
+            let weakness = enemy.sum_traced_by_name(
+                ModType::Base,
+                cfg,
+                &["CriticalWeaknessFinalChance"],
+                trace,
+                "Critical Weakness final chance",
+            );
+            trace.add_edge(weakness.node_id, crit_node);
+        }
         let enemy_mult = enemy.sum_traced_by_name(
             ModType::Base,
             cfg,
