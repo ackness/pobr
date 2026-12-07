@@ -50,6 +50,9 @@ use super::weapon_types::WeaponTypeTable;
 /// domain except `monster_scaling`, which is empty (no Rust copy).
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct RuntimeConstants {
+    /// Derived from the loaded snapshot's patch, not from the build's tree or the app version.
+    #[serde(default)]
+    pub poe_1_0_enemy_rules: bool,
     /// The three-section global game constants table (`base/game_constants.json`).
     pub game_constants: GameConstantsDef,
     /// Character level/attribute-derived constants
