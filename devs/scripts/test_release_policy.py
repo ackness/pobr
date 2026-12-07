@@ -426,6 +426,29 @@ version.workspace = true
         self.assertEqual(result.stdout, "release=false\n")
         self.assertEqual((self.root / "github-output").read_text(), "earlier=value\nrelease=false\n")
 
+    def test_bump_rejects_data_lock_change_in_same_pr(self):
+        self.write("pipeline/data.lock.json", '{"schema": "pobr-data-lock/v3", "target": {"game_patch": "0.5.5.10"}}\n')
+        self.git("add", "pipeline/data.lock.json")
+        self.git("commit", "-qm", "add data lock")
+        base_with_lock = self.git("rev-parse", "HEAD")
+        self.write("pipeline/data.lock.json", '{"schema": "pobr-data-lock/v3", "target": {"game_patch": "0.5.5.11"}}\n')
+        self.git("add", "pipeline/data.lock.json")
+        self.set_version("0.0.10")
+        self.assert_error(self.run_policy("bump", base_with_lock), "must not modify pipeline/data.lock.json")
+
+    def test_changelog_rejects_bad_subsection_order_and_wrapped_bullets(self):
+        self.set_version("0.0.10")
+        self.write_changelog(
+            "0.0.10",
+            body="### Breaking changes\n\n- None.\n\n### Fixed\n\n- Bug.\n\n### Added\n\n- Late.\n",
+        )
+        self.assert_error(self.run_policy("bump", self.base), "out of order")
+        self.write_changelog(
+            "0.0.10",
+            body="### Breaking changes\n\n- First line\n  wrapped continuation.\n",
+        )
+        self.assert_error(self.run_policy("bump", self.base), "hard-wrapped bullet")
+
 
 if __name__ == "__main__":
     unittest.main()

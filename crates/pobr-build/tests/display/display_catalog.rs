@@ -953,3 +953,36 @@ fn remaining_calcs_fields_have_units_and_neutral_defaults() {
         assert_eq!(display_value(&OutputTable::default(), id), 0.0, "{id}");
     }
 }
+
+/// Fields with no active PoE2 mechanic must not appear in the display catalog
+/// as constant/guessed placeholders (replaces prose table in docs/calc-outputs.md).
+#[test]
+fn catalog_excludes_unmodeled_and_legacy_pob2_fields() {
+    let catalog = display_catalog();
+    let ids: std::collections::BTreeSet<&str> = catalog.iter().map(|d| d.id.as_str()).collect();
+    for forbidden in [
+        "ActiveTrapLimit",
+        "ActiveMineLimit",
+        "BloodCharges",
+        "BloodChargesMax",
+        "InspirationCharges",
+        "InspirationChargesMax",
+        "PhysicalTakenReflect",
+        "FireTakenReflect",
+        "ColdTakenReflect",
+        "LightningTakenReflect",
+        "ChaosTakenReflect",
+        "AnyTakenReflect",
+        "OffensiveWarcryEffect",
+        "MaxOffensiveWarcryEffect",
+        "AilmentWarcryEffect",
+        "RallyingHitEffect",
+        "LifeLeechInstanceRate",
+        "MaxLifeLeechInstance",
+    ] {
+        assert!(
+            !ids.contains(forbidden),
+            "unmodeled/legacy field `{forbidden}` must not be exposed in display_catalog"
+        );
+    }
+}

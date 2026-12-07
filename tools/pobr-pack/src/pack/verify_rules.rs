@@ -191,10 +191,19 @@ mod tests {
 
     #[test]
     fn repo_rules_directory_satisfies_all_evergreen_invariants() {
-        let rules_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../rules");
+        let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let rules_dir = repo_root.join("rules");
         let summary = verify_rules_dir(&rules_dir).expect("rules/ must pass verify-rules");
         assert!(summary.contains("15 policies"));
         assert!(summary.contains("14 engine files"));
         assert!(summary.contains("9 common overlays"));
+        for shared in ["local_mods.json", "special_mods.json"] {
+            let a = fs::read(rules_dir.join("common").join(shared)).expect(shared);
+            let b = fs::read(repo_root.join("data/overlay-common").join(shared)).expect(shared);
+            assert_eq!(
+                a, b,
+                "rules/common/{shared} and data/overlay-common/{shared} must remain byte-identical"
+            );
+        }
     }
 }

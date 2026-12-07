@@ -20,8 +20,26 @@ def check(names, lock):
     require(not forbidden, "External data cannot be tracked in PoBR: " + ", ".join(forbidden))
 
 
+def check_owned_shared_sync(root, owned):
+    rules_common = root / "rules/common"
+    if not rules_common.is_dir():
+        return
+    for name in owned:
+        a = rules_common / name
+        b = root / "data/overlay-common" / name
+        if a.is_file() and b.is_file():
+            require(
+                a.read_bytes() == b.read_bytes(),
+                f"rules/common/{name} and data/overlay-common/{name} differ; keep tracked shared rules identical",
+            )
+
+
 if __name__ == "__main__":
     names = subprocess.check_output(["git", "ls-files", "-z", "--", "data",
                                      "web/src/lib/supportDescriptions.zh-CN.json", "web/src/fixtures",
                                      "web/public/data"], cwd=ROOT).decode().split("\0")
-    check([name for name in names if name], decode(regular(ROOT / "pipeline/data.lock.json")))
+    lock = decode(regular(ROOT / "pipeline/data.lock.json"))
+    check([name for name in names if name], lock)
+    from pipeline.runtime import v3_lock
+    owned = v3_lock.OWNED_SHARED if lock.get("schema") == v3_lock.SCHEMA else lock["shared_files"]
+    check_owned_shared_sync(ROOT, owned)
