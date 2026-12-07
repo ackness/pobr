@@ -1921,6 +1921,7 @@ mod tests {
             let mut records = Vec::new();
             let modifiers = mapped_stat_modifiers(
                 &mut StatMapCtx {
+                    poe_1_0_enemy_rules: false,
                     catalog: None,
                     mode: StatMapMode::Compare,
                     records: Some(&mut records),
@@ -2080,6 +2081,7 @@ mod tests {
         let mut records = Vec::new();
         let mapped = player_buff_stat_modifiers(
             &mut StatMapCtx {
+                poe_1_0_enemy_rules: false,
                 catalog: Some(&catalog),
                 mode: StatMapMode::Compare,
                 records: Some(&mut records),
@@ -2199,6 +2201,7 @@ mod tests {
         let mut records = Vec::new();
         let modifiers = mapped_stat_modifiers(
             &mut StatMapCtx {
+                poe_1_0_enemy_rules: false,
                 catalog: None,
                 mode: StatMapMode::Compare,
                 records: Some(&mut records),

@@ -74,6 +74,7 @@ fn owned_mapping_feeds_both_legs_and_retains_source_to_query_evidence() {
     let mut records = Vec::new();
     let modifiers = mapped_stat_modifiers(
         &mut StatMapCtx {
+            poe_1_0_enemy_rules: false,
             catalog: None,
             mode: StatMapMode::Compare,
             records: Some(&mut records),
