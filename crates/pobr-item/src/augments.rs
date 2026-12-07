@@ -99,6 +99,15 @@ pub struct AugmentAnalysisInput<'a> {
     pub runes: &'a dyn Fn() -> Result<Option<RunesDef>, String>,
 }
 
+/// A base name in a magic item's title must match whole words in a spaced script.
+pub fn matches_base_alias(name: &str, alias: &str, unspaced: impl Fn(&str) -> bool) -> bool {
+    name.match_indices(alias).any(|(at, found)| {
+        unspaced(found)
+            || ((at == 0 || name[..at].ends_with(' '))
+                && (at + found.len() == name.len() || name[at + found.len()..].starts_with(' ')))
+    })
+}
+
 /// Canonicalizes an item text's header: trims lines, drops anything before
 /// `Rarity:`, uppercases the rarity, and resolves a localized or affixed
 /// base/run name line against the known bases (multi-language clipboard
@@ -162,14 +171,7 @@ pub fn normalize_item_header(
                         .filter_map(|map| map.get(&base.id).map(String::as_str)),
                 );
                 aliases
-                    .filter(|alias| {
-                        name.match_indices(alias).any(|(at, found)| {
-                            unspaced(found)
-                                || (at == 0 || name[..at].ends_with(' '))
-                                    && (at + found.len() == name.len()
-                                        || name[at + found.len()..].starts_with(' '))
-                        })
-                    })
+                    .filter(|alias| matches_base_alias(name, alias, unspaced))
                     .map(|alias| (alias.len(), base.name.clone()))
                     .max_by_key(|(length, _)| *length)
             })

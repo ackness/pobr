@@ -22,7 +22,7 @@ test('refunding an allocated leaf marks the computed heat map stale', async ({ p
   expect(graph.get(43082)?.filter(skill => allocated.includes(skill))).toEqual([3431]);
   const leaf = page.locator('circle[data-skill-id="43082"]');
   await expect(leaf).toHaveClass(/node-allocated/);
-  await page.getByRole('searchbox', { name: 'Search nodes…', exact: true }).fill('Acceleration');
+  await page.getByRole('combobox', { name: 'Search nodes…', exact: true }).fill('Acceleration');
   await expect(page.locator('circle.node-search-hit')).toHaveCount(1);
   await page.locator('.tree-search').getByRole('button', { name: 'Next', exact: true }).click();
 

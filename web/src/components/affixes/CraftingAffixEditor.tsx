@@ -1,29 +1,32 @@
+import { searchMatcher } from '../../lib/searchMatch';
+import { useEntryTranslations, useSearchAliases } from '../../hooks/useSearchAliases';
 import { AppButton, AppInput } from '../shared/controls';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { ReplacementReport } from '../../lib/itemReplacement';
+import type { ItemLineJson } from '../../api/types';
 import type { Lang } from '../../lib/i18n';
 import { lineText, shownLines } from '../../lib/continuedLines';
-import type { TradeCatalog } from '../../lib/tradeOptimizer';
+import type { TradeBase, TradeCatalog } from '../../lib/tradeOptimizer';
 import { useLocalizedLines } from '../../hooks/useLocalizedLines';
 import { affixRollLines, affixTier, availableAffixes, buildAffixItem, createAffixDraft, editableAffixPool, validateAffixDraft, type AffixDraft } from '../../lib/marketAffixEditor';
 import { affixT } from '../../lib/marketAffixText';
 import { AppSelect } from '../shared/AppSelect';
 import { AppRange } from '../shared/AppRange';
-import './replacementAffixEditor.css';
+import './craftingAffixEditor.css';
 
 /** Draft edits are local to the candidate; only the caller can run or apply a comparison. */
-export function ReplacementAffixEditor({ report, catalog, characterLevel, lang, disabled, onCompare, onDirtyChange, initiallyOpen = false, compareLabel }: {
-  report: Pick<ReplacementReport, 'text' | 'base' | 'lines'>; catalog: TradeCatalog; characterLevel: number; lang: Lang; disabled: boolean;
+export function CraftingAffixEditor({ text, base, lines, catalog, characterLevel, lang, disabled, onCompare, onDirtyChange, initiallyOpen = false, compareLabel }: {
+  text: string; base: TradeBase; lines: ItemLineJson[]; catalog: TradeCatalog; characterLevel: number; lang: Lang; disabled: boolean;
   initiallyOpen?: boolean; compareLabel?: string;
   onCompare: (text: string) => void; onDirtyChange: (dirty: boolean) => void;
 }) {
   const t = (key: Parameters<typeof affixT>[1]) => affixT(lang, key);
-  const pool = useMemo(() => editableAffixPool(catalog, report.base), [catalog, report.base]);
+  const pool = useMemo(() => editableAffixPool(catalog, base), [catalog, base]);
   const labels = useMemo(() => [...new Set(pool.flatMap(mod => mod.lines))], [pool]);
-  const translated = useLocalizedLines(labels, lang);
+  const labelEntries = useMemo(() => labels.map(line => [line]), [labels]);
+  const translated = useEntryTranslations(labelEntries, lang);
   const aliases = useMemo(() => new Map(labels.map((line, index) => [line, lineText(line, translated[index])])), [labels, translated]);
   const tiers = useMemo(() => new Map(pool.map(mod => [mod.id, affixTier(mod, pool)])), [pool]);
-  const initial = useMemo(() => createAffixDraft(report.text, report.base, report.lines, pool, aliases), [report.text, report.base, report.lines, pool, aliases]);
+  const initial = useMemo(() => createAffixDraft(text, base, lines, pool, aliases), [text, base, lines, pool, aliases]);
   const [draft, setDraft] = useState<AffixDraft | null>(null);
   const [query, setQuery] = useState('');
   const [kind, setKind] = useState<'prefix' | 'suffix'>('prefix');
@@ -34,8 +37,12 @@ export function ReplacementAffixEditor({ report, catalog, characterLevel, lang, 
   const nextId = useRef(0);
   const selectedMods = current.rows.flatMap(row => pool.find(mod => mod.id === row.modId) ?? []);
   const issue = validateAffixDraft(current, pool, characterLevel);
+  const modLines = useMemo(() => pool.map(mod => mod.lines), [pool]);
+  const alternate = useSearchAliases(modLines, query);
+  const searchable = new Map(pool.map((mod, i) => [mod.id, alternate[i]]));
+  const match = searchMatcher(query);
   const options = availableAffixes(current, pool, characterLevel, replacing)
-    .filter(mod => mod.kind === kind && `${mod.id} ${mod.lines.join(' ')} ${mod.lines.map(line => aliases.get(line)).join(' ')}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
+    .filter(mod => mod.kind === kind && match(mod.id, ...mod.lines, ...mod.lines.map(line => aliases.get(line)), searchable.get(mod.id)))
     .sort((a, b) => a.group.localeCompare(b.group) || b.level - a.level || a.id.localeCompare(b.id));
   const choice = options.find(mod => mod.id === picked);
   const selectedLines = current.rows.flatMap(row => row.edited && row.modId
@@ -50,7 +57,7 @@ export function ReplacementAffixEditor({ report, catalog, characterLevel, lang, 
   const add = () => {
     if (!choice) return;
     const row = { key: replacing ?? `new-${++nextId.current}`, modId: choice.id,
-      indices: [], original: [], roll: 0.5, edited: true };
+      indices: current.rows.find(row => row.key === replacing)?.indices ?? [], original: [], roll: 0.5, edited: true };
     update({ ...current, rows: replacing ? current.rows.map(existing => existing.key === replacing ? row : existing) : [...current.rows, row] });
     setReplacing(undefined); setPicked('');
   };
@@ -89,7 +96,7 @@ export function ReplacementAffixEditor({ report, catalog, characterLevel, lang, 
         <AppInput type="search" value={query} placeholder={t('search')} aria-label={t('search')} onChange={event => setQuery(event.target.value)} />
         <AppSelect value={choice?.id ?? ''} placeholder={t('choose')} ariaLabel={t('choose')} disabled={disabled || !options.length}
           options={options.map(mod => ({ value: mod.id, label: `${mod.lines.map(line => aliases.get(line) ?? line).join(' / ')} · T${tiers.get(mod.id)}`,
-            hint: `${t('itemLevel')} ${mod.level} · ${t('requirement')} ${Math.max(report.base.level, Math.floor(mod.level * 0.8))}` }))} onChange={setPicked} />
+            hint: `${t('itemLevel')} ${mod.level} · ${t('requirement')} ${Math.max(base.level, Math.floor(mod.level * 0.8))}` }))} onChange={setPicked} />
         {!options.length && <p className="affix-editor-hint">{t('noOptions')}</p>}
         {!!preview.length && <div className="affix-editor-preview">{shownLines(choice?.roll_lines ?? [], ranges).map((line, index) => <p key={`range-${index}`}>{t('range')}: {line}</p>)}<small>{t('midpoint')}</small>{shownLines(previewLines, preview).map((line, index) => <p key={index}>{line}</p>)}</div>}
         <AppButton className="trade-primary" disabled={disabled || !choice} onClick={add}>{t(replacing ? 'replace' : 'add')}</AppButton>

@@ -20,7 +20,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 from pipeline.imports import data_imports as imports
 from pipeline.imports.data_bump import producer, same_pin
-from pipeline.runtime import build_data, data_bundle
+from pipeline.runtime import build_data, data_bundle, v3_lock
 
 _spec = importlib.util.spec_from_file_location("patch_release_policy", ROOT / "devs/scripts/release-policy.py")
 policy = importlib.util.module_from_spec(_spec)
@@ -53,6 +53,10 @@ CI_RULES = {
         "release validation / Full gate": ("Require every full check",),
         "publish standalone WASM": ("Attach verified assets to version release",),
     },
+}
+CI_RULES_V3 = {
+    ("repoe", "verify.yml"): {"verify": ("Check schema, lock, code and offline tests",)},
+    ("locale", "verify.yml"): {"verify": ("Run mise run check",)},
 }
 
 
@@ -219,6 +223,10 @@ def candidates(path, owner, patch):
 
 def declaration_evidence(path, owner, tag, value, receipt):
     """A dirty or stale checkout must never invalidate immutable publication evidence."""
+    if tag and tag.startswith("facts/"):
+        return record("not-applicable", "v3 facts Release is published directly without a per-patch declaration")
+    if receipt and receipt.get("schema") == "pobr-locale-facts-receipt/v1":
+        return record("not-applicable", "v3 locale receipt uses fixed base config, not a per-patch declaration")
     if not receipt:
         return record("unknown", "Published receipt unavailable; producer declaration not checked")
     patch = tag.split("/")[1].rsplit("-", 1)[0]
@@ -251,6 +259,9 @@ def declaration_evidence(path, owner, tag, value, receipt):
 
 
 def local_declaration_evidence(candidate, value, receipt):
+    if (value.get("tag") or "").startswith("facts/") or (
+            receipt and receipt.get("schema") == "pobr-locale-facts-receipt/v1"):
+        return record("not-applicable", "v3 releases do not require per-patch local declarations")
     if not candidate:
         return record("unknown", "No matching local declaration")
     if candidate.get("error"):
@@ -310,8 +321,12 @@ def release_evidence(sources, owner, tag, refs, expected=None, receipt=True):
         sums_raw = sources.metadata(owner, tag, "SHA256SUMS")
         imports.pinned(sums_raw, asset_pin(sums_asset))
         sums = imports.parse_sums(sums_raw)
-        required = ({f"pobr-{'game' if owner == 'repoe' else 'locale'}-{tag.split('/')[1].rsplit('-', 1)[0]}.zip", "receipt.json"}
-                    if receipt else set(expected or {}) or {name for name in assets if name.endswith(".zip")})
+        if receipt:
+            required = {f"pobr-{'game' if owner == 'repoe' else 'locale'}-{tag.split('/')[1].rsplit('-', 1)[0]}.zip", "receipt.json"}
+        elif tag.startswith("facts/"):
+            required = {f"repoe-facts-{tag.split('/')[1].rsplit('-', 1)[0]}.zip"}
+        else:
+            required = set(expected or {}) or {name for name in assets if name.endswith(".zip")}
         if not required or not required <= assets.keys() or not required <= sums.keys():
             raise ValueError(f"Required Release assets/checksums missing: {sorted(required)}")
         pins = {}
@@ -329,7 +344,7 @@ def release_evidence(sources, owner, tag, refs, expected=None, receipt=True):
             imports.pinned(raw, pins["receipt.json"])
             document = json_object(raw)
             schemas = {"repoe": {"repoe-release-receipt/v1", "repoe-release-receipt/v2"},
-                       "locale": {"poe2-locale-release-receipt/v1"}}
+                       "locale": {"poe2-locale-release-receipt/v1", "pobr-locale-facts-receipt/v1"}}
             if document.get("schema") not in schemas[owner]:
                 raise Unavailable(f"Unsupported receipt schema: {document.get('schema')}")
             commit, contract = producer(document, OWNERS[owner][0])
@@ -347,7 +362,7 @@ def release_evidence(sources, owner, tag, refs, expected=None, receipt=True):
         return record("blocked", str(error), tag=tag, commit=sha), None
 
 
-def ci_evidence(sources, owner, workflow, sha, branch=None):
+def ci_evidence(sources, owner, workflow, sha, branch=None, *, rules=None):
     if not sha:
         return record("unknown", "No exact commit available", workflow=workflow), None
     try:
@@ -370,7 +385,7 @@ def ci_evidence(sources, owner, workflow, sha, branch=None):
         if run.get("conclusion") != "success":
             return record("blocked", f"Exact-SHA run conclusion: {run.get('conclusion')}", **evidence), None
         jobs = {job["name"]: job for job in run.get("jobs", [])}
-        for name, required_steps in CI_RULES[(owner, workflow)].items():
+        for name, required_steps in (rules or CI_RULES)[(owner, workflow)].items():
             job = jobs.get(name)
             if not job:
                 raise Unavailable(f"Required job evidence absent: {name}")
@@ -464,14 +479,23 @@ def make_report(paths, patch=None, sources=None):
                              advertised_patch=observed_patch, cdn=observation.get("cdn"), matches_target=observed_patch == patch)
           if observed_patch else record("unknown", observation_error or "No official observation"),
           f"In RePoE: mise run client:version; selected target remains {patch}")
+    main_sha = (refs["pobr"] or {}).get("refs/heads/master")
+    main_lock, main_error = safely(read_lock, paths["pobr"], main_sha) if main_sha else (None, "Remote master SHA unavailable")
+    facts_tags = ordered_tags("facts", patch, refs["repoe"] or {})
+    game_tags = ordered_tags("game", patch, refs["repoe"] or {})
+    use_facts = bool(facts_tags) or (not game_tags and any(
+        lock and lock.get("schema") == v3_lock.SCHEMA for lock in (main_lock, local_lock)))
+    repoe_prefix = "facts" if use_facts else "game"
+    v3_mode = repoe_prefix == "facts" or (main_lock is not None and main_lock.get("schema") == v3_lock.SCHEMA)
     published, receipts, declarations = {}, {}, {}
-    for owner, prefix in (("repoe", "game"), ("locale", "locale")):
-        local = candidates(paths[owner], owner, patch)
+    for owner, prefix in (("repoe", repoe_prefix), ("locale", "locale")):
+        local = {} if prefix == "facts" else candidates(paths[owner], owner, patch)
         tags = ordered_tags(prefix, patch, refs[owner] or {})
         alternatives = []
         value, receipt = None, None
+        want_receipt = prefix != "facts"
         for tag in tags:
-            candidate_value, candidate_receipt = release_evidence(sources, owner, tag, refs[owner])
+            candidate_value, candidate_receipt = release_evidence(sources, owner, tag, refs[owner], receipt=want_receipt)
             if candidate_receipt and candidate_receipt.get("target") != {"game": "poe2", "game_patch": patch, "realm": "international"}:
                 candidate_value["state"], candidate_value["detail"] = "blocked", "Receipt target is not the selected international patch"
                 candidate_receipt = None
@@ -481,11 +505,11 @@ def make_report(paths, patch=None, sources=None):
             alternatives.append(candidate_value)
         if value is None:
             value = alternatives[0] if alternatives else release_evidence(
-                sources, owner, select_tag(prefix, patch, {}, local), refs[owner])[0]
+                sources, owner, select_tag(prefix, patch, {}, local), refs[owner], receipt=want_receipt)[0]
         selected = value.get("tag")
         declaration = local.get(selected, {})
         declarations[owner] = declaration
-        value["newer_tags"] = alternatives if receipt else alternatives[1:]
+        value["newer_tags"] = alternatives if value["state"] == "ready" else alternatives[1:]
         value["local_declaration"] = local_declaration_evidence(declaration, value, receipt)
         value["local_candidates"] = [{"tag": tag, "remote_tag_exists": None if refs[owner] is None else f"refs/tags/{tag}" in refs[owner],
                                       **{key: val for key, val in item.items() if key != "document"}}
@@ -525,6 +549,8 @@ def make_report(paths, patch=None, sources=None):
         else:
             published_contract = record("ready", "Published game receipt contract tag/commit match remote", **receipt_contract)
         value = {**published_contract, "local_adapter": value}
+    elif v3_mode and value["state"] == "unknown":
+        value = record("not-applicable", "v3 facts are compiled locally by PoBR pobr-pack; no external adapter contract")
     else:
         value["detail"] += "; no published game contract receipt available"
     stage("contract", value, "Check the published game receipt contract and local adapter dependency; do not tag unchanged contracts")
@@ -543,26 +569,48 @@ def make_report(paths, patch=None, sources=None):
     inputs = [release_evidence(sources, "repoe", tag, refs["repoe"], pins, receipt=False)[0]
               for tag, pins in sorted(input_pins.items())]
     stage("inputs", aggregate(inputs, "Input Release metadata; embedded export receipts are not inspected") if inputs else
+          record("not-applicable", "v3 facts Release supersedes separate inputs/<patch>-<n> archives") if v3_mode else
           record("unknown" if refs["repoe"] is None else "pending", "No target inputs Release found"),
           "In RePoE follow RELEASING.md: export from clean master, then review release:inputs (no automatic publication)")
-    stage("game", published["repoe"], "In RePoE: review mise run release:build -- --fetch --check and release:publish dry-run")
-    stage("locale", published["locale"], "In locale owner: review release:build -- --fetch --check and release:regenerate -- --fetch")
+    stage("game", published["repoe"],
+          f"In RePoE: run publish-facts.yml for facts/{patch}-<n>" if v3_mode else
+          "In RePoE: review mise run release:build -- --fetch --check and release:publish dry-run")
+    stage("locale", published["locale"],
+          f"In locale owner: run publish-locale.yml (or mise run locale:publish -- --patch {patch})" if v3_mode else
+          "In locale owner: review release:build -- --fetch --check and release:regenerate -- --fetch")
 
-    main_sha = (refs["pobr"] or {}).get("refs/heads/master")
-    main_lock, main_error = safely(read_lock, paths["pobr"], main_sha) if main_sha else (None, "Remote master SHA unavailable")
     desired = {"game": published["repoe"], "language": published["locale"]}
-    adoption = record("unknown", main_error) if not main_lock else record(
-        "pending", "Remote master has not adopted the selected package pair", commit=main_sha,
-        target=main_lock["target"], packages=main_lock["packages"], runtime_identity=main_lock["runtime_identity"])
+    if not main_lock:
+        adoption = record("unknown", main_error)
+    elif main_lock.get("schema") == v3_lock.SCHEMA:
+        adoption = record(
+            "pending", "Remote master has not adopted the selected package pair", commit=main_sha,
+            target=main_lock["target"], inputs=main_lock["inputs"],
+            runtime_identity=main_lock["runtime_identity"], release_id=main_lock["release_id"])
+    else:
+        adoption = record(
+            "pending", "Remote master has not adopted the selected package pair", commit=main_sha,
+            target=main_lock["target"], packages=main_lock["packages"], runtime_identity=main_lock["runtime_identity"])
     if main_lock and all(value["state"] == "ready" for value in desired.values()):
         try:
-            for role, value in desired.items():
-                spec = main_lock["packages"][role]
-                if spec["tag"] != value["tag"] or spec.get("producer_commit") != value["commit"]:
-                    raise ValueError(f"Remote master still pins a different {role} tag/producer")
-                for name, pin in ((spec["asset"], spec), ("receipt.json", spec["receipt"])):
-                    if not same_pin(value["assets"].get(name), pin):
-                        raise ValueError(f"Remote master pins different {role} bytes: {name}")
+            if main_lock.get("schema") == v3_lock.SCHEMA:
+                for role, value in (("facts", published["repoe"]), ("locale", published["locale"])):
+                    spec = main_lock["inputs"][role]
+                    if spec["tag"] != value["tag"]:
+                        raise ValueError(f"Remote master still pins a different {role} tag")
+                    if not same_pin(value["assets"].get(spec["asset"]), spec):
+                        raise ValueError(f"Remote master pins different {role} bytes: {spec['asset']}")
+                locale_facts = (receipts["locale"] or {}).get("inputs", {}).get("facts")
+                if not isinstance(locale_facts, dict) or locale_facts.get("sha256") != main_lock["inputs"]["facts"]["sha256"]:
+                    raise ValueError("Published locale receipt binds a different facts archive")
+            else:
+                for role, value in desired.items():
+                    spec = main_lock["packages"][role]
+                    if spec["tag"] != value["tag"] or spec.get("producer_commit") != value["commit"]:
+                        raise ValueError(f"Remote master still pins a different {role} tag/producer")
+                    for name, pin in ((spec["asset"], spec), ("receipt.json", spec["receipt"])):
+                        if not same_pin(value["assets"].get(name), pin):
+                            raise ValueError(f"Remote master pins different {role} bytes: {name}")
             if main_lock["target"]["game_patch"] != patch:
                 raise ValueError("Remote master target differs")
             adoption["state"], adoption["detail"] = "ready", "Remote master lock matches selected published packages and receipt pins"
@@ -575,15 +623,23 @@ def make_report(paths, patch=None, sources=None):
             adoption["state"], adoption["detail"] = "pending", "Selected published pair is not available for adoption"
     adoption["local_lock"] = {"error": lock_error, "target": local_lock.get("target") if local_lock else None,
                               "differs_from_master": local_lock != main_lock if local_lock and main_lock else None}
-    bump = (f"mise run data:bump ackness/repoe {published['repoe']['tag']} "
-            f"ackness/poe2-zh-cn-stats {published['locale']['tag']}"
-            if published['repoe'].get('tag') and published['locale'].get('tag') else "wait for both owner Releases")
-    stage("adoption", adoption, f"In PoBR: data:prepare; {bump}; migrate consumers, data:accept, then a reviewed data PR")
+    if v3_mode:
+        next_adoption = ("In PoBR: verify pipeline/data.lock.v3.json with patch:sync --verify-display --verify-l2 "
+                         "--require-zero-l2, then mise run data:adopt and data:accept")
+    else:
+        bump = (f"mise run data:bump ackness/repoe {published['repoe']['tag']} "
+                f"ackness/poe2-zh-cn-stats {published['locale']['tag']}"
+                if published['repoe'].get('tag') and published['locale'].get('tag') else "wait for both owner Releases")
+        next_adoption = f"In PoBR: data:prepare; {bump}; migrate consumers, data:accept, then a reviewed data PR"
+    stage("adoption", adoption, next_adoption)
 
     ci = []
-    for owner, workflows in (("repoe", ("verify.yml", "release-build.yml")), ("locale", ("verify.yml",))):
+    owner_workflows = (("repoe", ("verify.yml",)), ("locale", ("verify.yml",))) if v3_mode else (
+        ("repoe", ("verify.yml", "release-build.yml")), ("locale", ("verify.yml",)))
+    owner_rules = CI_RULES_V3 if v3_mode else CI_RULES
+    for owner, workflows in owner_workflows:
         for workflow in workflows:
-            proof, _ = ci_evidence(sources, owner, workflow, published[owner].get("commit"))
+            proof, _ = ci_evidence(sources, owner, workflow, published[owner].get("commit"), rules=owner_rules)
             ci.append({"repository": OWNERS[owner][0], **proof})
     ci.append({"repository": OWNERS["pobr"][0], **master_ci_evidence(sources, main_sha)})
     stage("ci", aggregate(ci, "Producer-commit and remote-master CI evidence; never substitute another SHA"),

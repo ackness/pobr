@@ -1,8 +1,10 @@
 /// <reference lib="es2024.promise" />
+import { readCopiedItem } from './itemClipboard';
+import { isItemModifier } from './itemTextEdit';
 import { expect, test, vi } from 'vitest';
-import { compareReplacementPositions, normalizeCopiedItem, pasteNotStarted, replacementAffixes, validateReplacement } from './itemReplacement';
+import { compareReplacementPositions, pasteNotStarted, validateReplacement } from './itemReplacement';
 import type { TradeCatalog } from './tradeOptimizer';
-import type { CalculateBuildRequest, ItemAugmentInfo, RuneCatalogEntry } from '../api/types';
+import type { CalculateBuildRequest, ItemAugmentInfo, ItemLineJson, RuneCatalogEntry } from '../api/types';
 import type { EvaluateOptions, EvaluateResult } from './optimize';
 import { getBackend } from '../api/backend';
 
@@ -25,8 +27,16 @@ const request: CalculateBuildRequest = { character: { level: 72, class_name: 'Ra
 };
 const translate = async (lines: string[]) => lines.map(line => line === 'Sapphire Ring' ? '蓝玉戒指' : line);
 
+test.each(['Rarity: RELIC', '稀有度：遗物', '稀有度：遺物'])('accepts relic clipboard header %s without rewriting the candidate', async header => {
+  const raw = `${header}\r\nTest Relic\r\nSapphire Ring\r\n{custom}+20 生命上限\r\n`;
+  const { source, normalized } = readCopiedItem(raw);
+  expect(source).toBe(raw);
+  expect(normalized.startsWith('Rarity: RELIC\nTest Relic\nSapphire Ring')).toBe(true);
+  await expect(validateReplacement(request, 'ring1', raw, catalog, translate)).resolves.toEqual(catalog.bases[0]);
+});
+
 test('clipboard CN headers retain effects and map short attribute requirements', () => {
-  const normalized = normalizeCopiedItem('物品类别: 戒指\n稀有度：稀有\n升级\n蓝玉戒指\n--------\n需求等级: 60\n力量: 10\n敏捷: 20\n智慧: 30\n--------\n+40 最大生命');
+  const normalized = readCopiedItem('物品类别: 戒指\n稀有度：稀有\n升级\n蓝玉戒指\n--------\n需求等级: 60\n力量: 10\n敏捷: 20\n智慧: 30\n--------\n+40 最大生命').normalized;
   expect(normalized).toContain('Rarity: RARE\n升级\n蓝玉戒指');
   expect(normalized).toContain('Level: 60\nStr: 10\nDex: 20\nInt: 30');
   expect(normalized).toContain('+40 最大生命');
@@ -34,7 +44,7 @@ test('clipboard CN headers retain effects and map short attribute requirements',
 
 test('legacy userscript pseudo mods become metadata while genuine unknown effects remain visible', () => {
   const raw = `${copied}\nUnmodeled market effect (pseudoMods): Sum: 369.1\nUnmodeled market effect (pseudoMods): +120% total Elemental Resistance\nUnmodeled market effect (unknownMods): +50 to maximum Life\nSum: custom text to review`;
-  const normalized = normalizeCopiedItem(raw);
+  const normalized = readCopiedItem(raw).normalized;
   expect(normalized).toContain('Note: Sum: 369.1');
   expect(normalized).toContain('Note: +120% total Elemental Resistance');
   expect(normalized).not.toContain('Unmodeled market effect (pseudoMods)');
@@ -65,9 +75,22 @@ test('magic and localized base names are verified without interpreting modifier 
   await expect(validateReplacement(request, 'ring1', 'Rarity: RARE\nFake\nUnknown\n--------\nSapphire Ring', catalog, translate)).rejects.toThrow('unknown-base');
 });
 
-test('quiver needs a bow and coordinated weapon changes are rejected', async () => {
+test('quiver needs a bow and coordinated weapon changes are rejected while preserving existing two-hand setups', async () => {
   await expect(validateReplacement(request, 'weapon2', 'Rarity: NORMAL\nPrimed Quiver', catalog, translate)).rejects.toThrow('weapon-type');
   await expect(validateReplacement({ ...request, items: [{ slot: 'weapon1', text: 'Rarity: NORMAL\nTwin Bow' }] }, 'weapon2', 'Rarity: NORMAL\nPrimed Quiver', catalog, translate)).resolves.toEqual(catalog.bases[2]);
+  const greatclub = { name: 'Felled Greatclub', category: 'weapon.twomace', level: 1, tags: ['twohand', 'two_hand_weapon'], implicits: [] };
+  const shield = { name: 'Splintered Tower Shield', category: 'armour.shield', level: 1, tags: [], implicits: [] };
+  const weapons = { ...catalog, bases: [...catalog.bases, greatclub, shield] };
+  // Existing Giant's Blood builds (two-handed mace + shield) must remain allowed in shared Trade replacement checks.
+  const giantsBloodBuild = {
+    ...request,
+    items: [
+      { slot: 'weapon1', text: `Rarity: NORMAL\n${greatclub.name}` },
+      { slot: 'weapon2', text: `Rarity: NORMAL\n${shield.name}` },
+    ],
+  };
+  await expect(validateReplacement(giantsBloodBuild, 'weapon1', `Rarity: RARE\nUpgraded Club\n${greatclub.name}`, weapons, translate)).resolves.toEqual(greatclub);
+  await expect(validateReplacement(giantsBloodBuild, 'weapon2', `Rarity: RARE\nUpgraded Shield\n${shield.name}`, weapons, translate)).resolves.toEqual(shield);
 });
 
 test('cancelled comparisons do not evaluate or return stale results', async () => {
@@ -138,19 +161,19 @@ test('invalid items, missing positions, changed weapon family and excessive requ
 });
 
 test('Chinese combined requirements and separate magic clipboard bases are recognized', async () => {
-  const cn = normalizeCopiedItem('稀有度: 稀有\n升级\n蓝玉戒指\n--------\n需求：等级80，90敏捷\n--------\n+40 最大生命');
+  const cn = readCopiedItem('稀有度: 稀有\n升级\n蓝玉戒指\n--------\n需求：等级80，90敏捷\n--------\n+40 最大生命').normalized;
   await expect(validateReplacement(request, 'ring1', cn, catalog, translate)).rejects.toThrow('item-level');
   await expect(validateReplacement(request, 'ring1', 'Rarity: MAGIC\nMagic Name\nSapphire Ring\n--------\n+40 to maximum Life', catalog, translate)).resolves.toEqual(catalog.bases[0]);
-  expect(() => normalizeCopiedItem(`${copied}\n${copied}`)).toThrow('invalid-item');
+  expect(() => readCopiedItem(`${copied}\n${copied}`)).toThrow('invalid-item');
 });
 
 test('parsed affix lists exclude metadata and equip restrictions even when legacy classifier tags are imprecise', () => {
-  expect(replacementAffixes([
+  expect(([
     { kind: 'name', text: 'Name' }, { kind: 'base', text: 'Sapphire Ring' }, { kind: 'struct', text: 'Level: 60' },
     { kind: 'explicit', text: '--------' }, { kind: 'explicit', text: 'Quality: 20%' },
     { kind: 'class_req', text: 'Requires a special ascendancy' }, { kind: 'implicit', text: '+30% to Cold Resistance' },
     { kind: 'explicit', text: '+40 to maximum Life' }, { kind: 'rune', text: '+20% to Fire Resistance' },
-  ]).map(row => row.text)).toEqual(['+30% to Cold Resistance', '+40 to maximum Life', '+20% to Fire Resistance']);
+  ] satisfies ItemLineJson[]).filter(isItemModifier).map(row => row.text)).toEqual(['+30% to Cold Resistance', '+40 to maximum Life', '+20% to Fire Resistance']);
 });
 
 test('cancellation during parsing never sends the item to the calculator', async () => {

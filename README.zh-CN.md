@@ -2,20 +2,29 @@
 
 [English](README.md) | **简体中文**
 
-[![PoBR：轻量、快速的流放之路 2 在线 BD 规划工具。浏览器即开即用，比较装备与辅助宝石，规划天赋升级。基于 Rust 与 WebAssembly，开源免费。](docs/assets/pobr-preview-zh-CN.jpg)](https://pobr.win)
+**把你的 BD 导进浏览器，先算再改。**
 
-**换装备、搭辅助宝石、点天赋之前，先看看你的 BD 会提升多少。**
+PoBR 是开源的**流放之路 2 在线 BD 规划工具**，无需安装桌面应用。粘贴 PoB2 分享码或
+WeGame PoE2 分享链接，就能试换装备、调整辅助宝石、改天赋路线，
+看看伤害和防御怎么变，再决定要不要在游戏里改。
 
-PoBR（Path of Building in Rust）是一款开源的 **流放之路 2（Path of Exile 2 / PoE2）
-在线 BD 规划工具**。在浏览器里导入 PoB2 代码或 WeGame 分享链接，查看伤害与防御，
-比较下一步升级。使用 Rust + WebAssembly 计算，支持简体中文、繁体中文和英文界面。
-
-**[打开在线版](https://pobr.win)** ·
+**[打开 BD 规划工具](https://pobr.win)** ·
 [Pages 备用地址](https://pobr-web.pages.dev) ·
 [更新记录](https://github.com/ackness/pobr/releases) ·
 [反馈问题](https://github.com/ackness/pobr/issues)
 
-> **测试版：** 已可体验，游戏机制覆盖仍不完整。比较升级收益前，请核对未支持效果和战斗配置。
+[![PoBR：在浏览器里规划流放之路 2 BD，换装或改天赋后快速重算。支持 PoB2 分享码、WeGame 分享链接和 .build 文件。](docs/assets/pobr-preview-zh-CN.png)](https://pobr.win)
+
+> **测试版：** 还不能计算所有游戏机制。比较升级收益前，请核对战斗配置和未计入的效果。
+
+## 你可以用它做什么
+
+- **买之前先试穿。** 粘贴市集的完整物品文本，比较所有兼容的已装备位置或已分配珠宝孔，
+  看看每秒伤害（DPS）、有效承伤量（EHP）和抗性怎么变。
+- **给主技能换套辅助。** 比较已计算的宝石搭配，排除不想用的辅助，看看升等级或提品质有多少收益。
+- **算清天赋的过路点。** 预览一条路线要经过哪些节点、花几点、能提升什么，再决定要不要应用。
+- **按 BD 和预算逛市集。** 生成带词缀权重、等级要求和预算筛选的 PoE2 官方市集链接。
+- **看看数值从哪来。** 改装备、技能或战斗配置时，查看伤害是怎么算的、哪些词条影响了结果。
 
 ## 现在的界面
 
@@ -25,18 +34,8 @@ PoBR（Path of Building in Rust）是一款开源的 **流放之路 2（Path of 
 | **查看技能组与辅助宝石** | **查看天赋树与已分配节点** |
 | [![当前技能组与辅助宝石操作](docs/assets/support-upgrades.png)](docs/assets/support-upgrades.png) | [![当前天赋树与已分配节点](docs/assets/passive-tree.png)](docs/assets/passive-tree.png) |
 
-截图于 2026 年 10 月 30 日通过 ego-lite 从线上 v0.0.43 拍摄，使用公开回归样本，
-界面语言为简体中文。它们展示功能，不是 BD 推荐。
+截图展示 v0.0.43 的简体中文界面，使用公开回归样本，不作 BD 推荐。
 [截图来源和更多页面](docs/assets/screenshots.md)。
-
-## 你可以用它做什么
-
-- **买装备前比较换装。** 粘贴从市集复制的完整物品，在适用的装备位置比较每秒伤害（DPS）、
-  有效承伤量（EHP）与抗性变化，自动比较已装备的兼容位置和已分配的珠宝孔。
-- **为主技能挑辅助宝石。** 比较已计算的整套搭配，排除不想用的辅助，并预览等级、品质升级。
-- **规划接下来的天赋点。** 寻找包含过路点成本的连通路线，预览节点变化，再决定是否应用。
-- **按自己的 BD 搜装备。** 生成带词缀权重、角色等级要求和预算筛选的 PoE2 官方市集链接。
-- **看懂数值来源。** 编辑装备、技能与战斗配置，同时查看伤害分解和词条来源。
 
 ## 用你的 BD 试一试
 
@@ -79,7 +78,8 @@ PoBR 是以 [Path of Building for PoE2](https://github.com/PathOfBuildingCommuni
 
 ## 开发者入口
 
-Rust 计算引擎由 WebAssembly 应用和 CLI 共用，支持词条离线预编译，并通过 `TraceGraph`
+PoBR 全称为 Path of Building in Rust。Rust 计算引擎由 WebAssembly 应用和 CLI 共用，
+网页版提供简体中文、繁体中文和英文界面。引擎支持词条离线预编译，并通过 `TraceGraph`
 和 `AttributionReport` 提供计算追踪与来源归因。计算使用稳定 ID，与显示翻译分离。
 PoB2 parity 测试保护已记录的回归基线，不代表所有机制均已覆盖。
 

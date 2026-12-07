@@ -1,3 +1,4 @@
+import { useEntryTranslations, useSearchAliases } from '../../hooks/useSearchAliases';
 import { colon } from '../../app/text';
 import { AppButton, AppInput } from '../shared/controls';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -50,11 +51,13 @@ export function UniqueCatalog({ session, lang, selectedSlot, onJewelDraft }: {
   const baseLabel = (name: string) => itemNameLabel(name, bases[baseNames.indexOf(name)], lang);
   const names = useLocalizedLines(data?.entries.map(entry => entry.name) ?? [], lang);
   const lineLabels = useMemo(() => [...new Set(data?.entries.flatMap(entry => entry.raw.split('\n').map(line => line.replace(/\{[^}]*\}/g, ''))) ?? [])], [data]);
-  const translatedLines = useLocalizedLines(lineLabels, lang);
+  const entries = useMemo(() => lineLabels.map(line => [line]), [lineLabels]);
+  const translatedLines = useEntryTranslations(entries, lang);
+  const alt = useSearchAliases(entries, query);
   const localized = useMemo(() => {
-    const lines = new Map(lineLabels.map((line, index) => [line, lineText(line, translatedLines[index])]));
+    const lines = new Map(lineLabels.map((line, index) => [line, [lineText(line, translatedLines[index]), alt[index]].join(' ')]));
     return new Map(data?.entries.map((entry, i) => [entry.id, `${names[i]}\n${entry.bases.map(base => bases[baseNames.indexOf(base.name)]).join('\n')}\n${entry.raw.split('\n').map(line => lines.get(line.replace(/\{[^}]*\}/g, '')) ?? '').join('\n')}`]) ?? []);
-  }, [data, names, lineLabels, translatedLines, bases, baseNames]);
+  }, [data, names, lineLabels, translatedLines, bases, baseNames, alt]);
   const classes = useMemo(() => [...new Set(data?.entries.flatMap(entry => entry.bases.map(base => base.item_class)) ?? [])].sort(), [data]);
   const classNames = useLocalizedNames(classes.map(name => ({ kind: 'itemClass' as const, name: itemClassName(name) })), lang);
   const slotsByBase = useMemo(() => {

@@ -1944,10 +1944,32 @@ fn manual_skills_and_items_without_code() {
             "colour",
             "is_support",
             "is_lineage",
+            "support_level_requirement",
             "is_unique_only",
             "tags",
         ],
-        "gem catalog entry",
+        "gem catalog support entry",
+    );
+    let active_entry = entries
+        .iter()
+        .find(|e| e["is_support"] == false && e.get("additional_skill_ids").is_none())
+        .expect("at least one active gem entry without additional_skill_ids");
+    assert_keys(
+        active_entry,
+        &[
+            "skill_id",
+            "active_effect_ids",
+            "effect_forms",
+            "name",
+            "name_zh_tw",
+            "name_zh_cn",
+            "colour",
+            "is_support",
+            "is_lineage",
+            "is_unique_only",
+            "tags",
+        ],
+        "gem catalog active entry",
     );
     // The Simplified Chinese name sidecar (Phase 7.2) is wired up: most gems should have a zh-CN name.
     let cn_count = entries

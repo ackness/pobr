@@ -1,7 +1,7 @@
+import { ROLLED_DEFENCE_PROPERTY } from './equipmentScore';
 import type { ItemLineJson } from '../api/types';
-import { itemForAffixProbes } from './equipmentScore';
-import { replacementAffixes } from './itemReplacement';
-import { cleanLineText } from './modifierText';
+import { cleanAffixText, isFracturedLine, isItemModifier, locateItemLines, sourceRecords, writeItemSource, type ItemSourceEdit } from './itemTextEdit';
+import { rarityOf } from '../hooks/useLocalizedLines';
 import { normalizeTradeLine } from './trade';
 import { combinationLegal, type TradeAffix, type TradeBase, type TradeCatalog } from './tradeOptimizer';
 import { affixRollLines } from './affixTiers';
@@ -10,6 +10,8 @@ export { affixRollLines, affixTier } from './affixTiers';
 export interface EditableAffix {
   key: string;
   modId?: string;
+  originalModId?: string;
+  originalLineSpans?: [number, number][];
   indices: number[];
   original: string[];
   /** A common position in each independent numeric range, not a spawn probability. */
@@ -22,15 +24,17 @@ export interface AffixDraft {
   base: TradeBase;
   rows: EditableAffix[];
   sourceIndices: number[];
+  lockedIndices: number[];
+  canonicalProperties: Map<number, string>;
   itemLevel: number | null;
+  itemLevelLine?: number;
   limit: number;
   locked?: 'rarity' | 'corrupted' | 'classification';
 }
 export type AffixAliases = ReadonlyMap<string, string>;
-const clean = (line: string) => cleanLineText(line.replace(/\{[^}]*\}/g, ''))
-  .replace(/\s*\((?:implicit|enchant|crafted|fractured|rune|tier:\s*\d+)\)/gi, '').trim();
-const signature = (line: string) => normalizeTradeLine(clean(line)).toLocaleLowerCase().replace(/\s+/g, ' ');
-const numbers = (line: string) => [...clean(line).matchAll(/-?\d+(?:\.\d+)?/g)].map(match => Number(match[0]));
+const staleProperty = new RegExp(`${ROLLED_DEFENCE_PROPERTY.source}|^(?:Physical Damage|Elemental Damage|Chaos Damage|Critical Hit Chance|Attacks per Second|LevelReq|Prefix|Suffix):`, 'i');
+const signature = (line: string) => normalizeTradeLine(cleanAffixText(line)).toLocaleLowerCase().replace(/\s+/g, ' ');
+const numbers = (line: string) => [...cleanAffixText(line).matchAll(/-?\d+(?:\.\d+)?/g)].map(match => Number(match[0]));
 
 /** Full tier pool: the trade-search pool intentionally retains only its strongest tiers. */
 export function editableAffixPool(catalog: TradeCatalog, base: TradeBase): TradeAffix[] {
@@ -126,22 +130,36 @@ function mergedAffixIndices(explicit: { index: number; text: string }[], pool: T
 
 /** Ambiguous combined/hybrid stats remain unknown. Never infer empty affix capacity from line count. */
 export function createAffixDraft(text: string, base: TradeBase, classified: ItemLineJson[], pool: TradeAffix[], aliases: AffixAliases = new Map()): AffixDraft {
-  const source = text.split('\n');
-  const level = text.match(/^Item Level:\s*(\d+)/mi);
-  const rarity = text.match(/^Rarity:\s*(\w+)/mi)?.[1].toUpperCase();
-  const draft: AffixDraft = { text, base, rows: [], sourceIndices: [], itemLevel: level ? Number(level[1]) : null,
+  const source = sourceRecords(text);
+  const rarity = rarityOf(text).toUpperCase();
+  const draft: AffixDraft = { text, base, rows: [], sourceIndices: [], lockedIndices: [], canonicalProperties: new Map(), itemLevel: null,
     limit: rarity === 'MAGIC' ? 1 : base.affix_limit ?? 3 };
-  if (!['RARE', 'MAGIC'].includes(rarity ?? '')) draft.locked = 'rarity';
-  if (/^(?:(?:Twice )?Corrupted|Sanctified|Mirrored|Unidentified|已腐化|已镜像|已鏡像|未鉴定|未鑑定)$/mi.test(text)) draft.locked = 'corrupted';
-  const allowed = new Set(replacementAffixes(classified).filter(line => line.kind === 'explicit'));
+  if (rarity !== 'RARE' && rarity !== 'MAGIC') draft.locked = 'rarity';
+  if (/^(?:(?:Twice )?Corrupted|Sanctified|Mirrored|Unidentified|已腐化|已镜像|已鏡像|未鉴定|未鑑定|已汙染|已污染|二次腐化|二次汙染|已圣化|已聖化|已複製|已复制)\s*$/mi.test(text)) draft.locked = 'corrupted';
   const explicit: { index: number; text: string }[] = [];
-  let cursor = 0;
-  for (const line of classified) {
-    const index = source.findIndex((raw, i) => i >= cursor && clean(raw) === clean(line.text));
-    if (index < 0) { if (allowed.has(line)) draft.locked = 'classification'; continue; }
-    cursor = index + 1;
-    if (allowed.has(line)) explicit.push({ index, text: line.text });
+  const ranges = new Map<number, [number, number]>();
+  for (const { line, span } of locateItemLines(source, classified)) {
+    const editable = line.kind === 'explicit' && isItemModifier(line);
+    if (!span) { if (editable) draft.locked = 'classification'; continue; }
+    const [start, end] = span;
+    if (line.kind === 'struct') draft.canonicalProperties.set(start, line.text);
+    if (!editable) continue;
+    if (ranges.has(start)) draft.locked = 'classification';
+    ranges.set(start, span);
+    if (isFracturedLine(line, source[start].body)) {
+      for (let i = start; i < end; i++) draft.lockedIndices.push(i);
+    }
+    explicit.push({ index: start, text: line.text });
   }
+  // Prefer canonical structural lines. Older classifiers may leave metadata in the source only.
+  source.forEach(({ body }, i) => {
+    const property = draft.canonicalProperties.get(i) ?? body;
+    const level = property.normalize('NFKC').match(/^\s*(?:Item Level|物品等[级級])\s*:\s*(\d*)/i);
+    if (level) {
+      draft.itemLevelLine ??= i;
+      if (level[1]) draft.itemLevel ??= Number(level[1]);
+    }
+  });
   const eligible = pool.filter(mod => draft.itemLevel === null || mod.level <= draft.itemLevel);
   const ambiguous = mergedAffixIndices(explicit, eligible, draft.limit, aliases);
   const candidates = eligible.flatMap(mod => {
@@ -151,7 +169,7 @@ export function createAffixDraft(text: string, base: TradeBase, classified: Item
       if (matches.length !== 1) return [];
       selected.push(matches[0].index);
     }
-    return [{ mod, indices: selected.sort((a, b) => a - b) }];
+    return [{ mod, startsInModOrder: selected, indices: [...selected].sort((a, b) => a - b) }];
   });
   const used = new Set<number>();
   for (const row of explicit) {
@@ -161,13 +179,15 @@ export function createAffixDraft(text: string, base: TradeBase, classified: Item
     const chosen = keys.size === 1 ? matches.sort((a, b) => b.mod.level - a.mod.level || b.mod.id.localeCompare(a.mod.id))[0] : undefined;
     const unique = chosen && chosen.indices.every(index => !ambiguous.has(index) && candidates.filter(candidate => candidate.indices.includes(index))
       .every(candidate => `${candidate.mod.kind}:${candidate.mod.group}:${candidate.indices.join(',')}` === [...keys][0]));
-    const indices = unique ? chosen.indices : [row.index];
-    indices.forEach(index => used.add(index));
-    draft.rows.push({ key: `original-${row.index}`, ...(unique ? { modId: chosen.mod.id } : {}),
-      indices, original: indices.map(index => source[index]), roll: 0.5, edited: false,
-      fractured: indices.some(index => /\{fractured\}|\(fractured\)/i.test(source[index])) });
+    const starts = unique ? chosen.indices : [row.index];
+    starts.forEach(index => used.add(index));
+    const indices = starts.flatMap(start => Array.from({ length: ranges.get(start)![1] - start }, (_, offset) => start + offset));
+    draft.sourceIndices.push(...indices);
+    draft.rows.push({ key: `original-${row.index}`, ...(unique ? { modId: chosen.mod.id, originalModId: chosen.mod.id,
+        originalLineSpans: chosen.startsInModOrder.map(start => ranges.get(start)!) } : {}),
+      indices, original: indices.map(index => source[index].body), roll: 0.5, edited: false,
+      fractured: indices.some(index => draft.lockedIndices.includes(index)) });
   }
-  draft.sourceIndices = explicit.map(row => row.index);
   return draft;
 }
 
@@ -185,9 +205,8 @@ export function availableAffixes(draft: AffixDraft, pool: TradeAffix[], characte
 
 export function validateAffixDraft(draft: AffixDraft, pool: TradeAffix[], characterLevel: number): string | undefined {
   if (draft.locked) return draft.locked;
-  const source = draft.text.split('\n');
-  if (draft.sourceIndices.some(index => /\{fractured\}|\(fractured\)/i.test(source[index])
-    && !draft.rows.some(row => row.indices.includes(index) && !row.edited && row.original.includes(source[index])))) return 'fractured';
+  const source = sourceRecords(draft.text);
+  if (draft.lockedIndices.some(index => !draft.rows.some(row => row.indices.includes(index) && !row.edited && row.original.includes(source[index].body)))) return 'fractured';
   if (draft.itemLevel === null || !Number.isInteger(draft.itemLevel) || draft.itemLevel < 1 || draft.itemLevel > 100) return 'item-level';
   const mods = draft.rows.map(row => pool.find(mod => mod.id === row.modId));
   if (mods.some(mod => !mod)) return 'unknown';
@@ -202,18 +221,32 @@ export function buildAffixItem(draft: AffixDraft, pool: TradeAffix[], characterL
   const issue = validateAffixDraft(draft, pool, characterLevel);
   if (issue) throw new Error(issue);
   const mods = draft.rows.map(row => pool.find(mod => mod.id === row.modId)!);
-  // Include source rows explicitly removed by the player, not just retained rows.
-  const removed = new Set(draft.sourceIndices);
-  const generated = draft.rows.flatMap((row, index) => row.edited ? affixRollLines(mods[index], row.roll) : row.original);
-  const source = draft.text.split('\n');
-  const at = Math.min(...removed, source.length);
-  const raw = [...source.slice(0, at).filter((_, index) => !removed.has(index)), ...generated,
-    ...source.slice(at).filter((_, index) => !removed.has(index + at))].join('\n');
+  const source = sourceRecords(draft.text);
+  const edits = new Map<number, ItemSourceEdit>(draft.sourceIndices.map(i => [i, { end: i + 1, lines: [] }]));
+  const added: string[] = [];
+  for (const [index, row] of draft.rows.entries()) {
+    if (!row.edited) { row.indices.forEach(i => edits.delete(i)); continue; }
+    const lines = affixRollLines(mods[index], row.roll);
+    if (row.originalModId === row.modId && row.originalLineSpans) {
+      lines.forEach((value, i) => {
+        const [start, end] = row.originalLineSpans![i];
+        edits.set(start, { end, lines: [value], keepTags: true });
+      });
+    } else if (row.indices.length) edits.set(row.indices[0], { end: row.indices[0] + 1, lines });
+    else added.push(...lines);
+  }
+  const oldLevel = draft.itemLevelLine === undefined ? undefined : source[draft.itemLevelLine];
+  const sameLevel = oldLevel && Number(oldLevel.body.normalize('NFKC').split(':')[1]) === draft.itemLevel;
+  if (!edits.size && !added.length && sameLevel) return draft.text;
   const requiredLevel = Math.max(draft.base.level, ...mods.map(mod => Math.floor(mod.level * 0.8)),
-    ...[...draft.text.matchAll(/(?:^|,|Requirements:)\s*(?:Requires\s+)?(?:Level|LevelReq):?\s*(\d+)/gmi)].map(match => Number(match[1])));
-  const rebuilt = itemForAffixProbes(raw).split('\n').filter(line => !/^(?:Physical Damage|Elemental Damage|Chaos Damage|Critical Hit Chance|Attacks per Second|LevelReq|Prefix|Suffix):/i.test(line.trim()))
-    .map(line => /^Item Level:/i.test(line) ? `Item Level: ${draft.itemLevel}` : line);
-  if (!rebuilt.some(line => /^Item Level:/i.test(line))) rebuilt.push(`Item Level: ${draft.itemLevel}`);
-  rebuilt.push(`LevelReq: ${requiredLevel}`);
-  return rebuilt.join('\n');
+    ...[...draft.text.matchAll(/(?:^|,|Requirements:)\s*(?:Requires\s+)?(?:Level|LevelReq|需求等[级級])[:：]?\s*(\d+)/gmi)].map(match => Number(match[1])));
+
+  source.forEach((record, i) => {
+    if (edits.has(i)) return;
+    if (staleProperty.test(draft.canonicalProperties.get(i) ?? record.body.trim())) edits.set(i, { end: i + 1, lines: [] });
+    else if (record === oldLevel && !sameLevel) edits.set(i, { end: i + 1, lines: [record.body.replace(/[0-9０-９]+/, String(draft.itemLevel))] });
+  });
+  if (!oldLevel) added.push(`Item Level: ${draft.itemLevel}`);
+  added.push(`LevelReq: ${requiredLevel}`);
+  return writeItemSource(source, edits, added);
 }

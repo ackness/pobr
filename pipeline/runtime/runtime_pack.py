@@ -269,7 +269,12 @@ def build_release(lock_path, data, output, expected_id=None):
     adopted, the release identity.
     """
     lock = bundle.decode(regular(lock_path))
-    require(lock.get("schema") == "pobr-data-lock/v2", "Release build requires the data lock")
+    from pipeline.runtime import v3_lock
+    if lock.get("schema") == v3_lock.SCHEMA:
+        v3_lock.validate_active(lock)
+        require(expected_id in (None, lock["release_id"]), "Explicit identity differs from active lock")
+    else:
+        require(lock.get("schema") == "pobr-data-lock/v2", "Release build requires the data lock")
     target, locale = lock["target"], lock["locale"]
     version = target["game_patch"]
     files, runtime_identity = bundle.data_inputs(data, version)

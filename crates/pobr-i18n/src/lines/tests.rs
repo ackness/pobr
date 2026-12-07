@@ -792,6 +792,14 @@ fn a_parsed_line_requires_its_word_captures_to_translate() {
         ("有 4 个插槽", "Has 4 Sockets"),
         ("配置 霸体", "Allocates Iron Reflexes"),
         ("羁绊：伤害提高 12%", "Bonded: 12% increased Damage"),
+        // Mixed-language lines with verified target captures (complete English numeric
+        // modifier or unique dictionary name) and target templates with source captures.
+        ("羁绊：12% increased Damage", "Bonded: 12% increased Damage"),
+        ("配置 Iron Reflexes", "Allocates Iron Reflexes"),
+        ("Allocates 霸体", "Allocates Iron Reflexes"),
+        ("Bonded: 伤害提高 12%", "Bonded: 12% increased Damage"),
+        // Fullwidth/halfwidth punctuation fallback.
+        ("羁绊: 伤害提高 12％", "Bonded: 12% increased Damage"),
         // Unformatted string slots still preserve ranges without words.
         ("伤害提高 (10-12)%", "(10-12)% increased Damage"),
     ] {
@@ -801,13 +809,18 @@ fn a_parsed_line_requires_its_word_captures_to_translate() {
         "有 4 Augment 个插槽",
         "有 4 深渊 个插槽",
         "伤害提高 Minions deal (10-12)%",
-        "羁绊：12% increased Damage",
+        "羁绊：12% increased UnknownStat",
         "配置 Unknown Passive",
+        "Allocates 未知天赋",
+        "Bonded: 未知词缀 12%",
     ] {
         assert_eq!(parser.parse_line(line), None, "{line}");
         assert_eq!(parser.translate_line(line), None, "{line}");
         assert_eq!(parser.parse_text(line), line, "{line}");
     }
+    // Pure English lines are never rewritten by the mixed-language fallback.
+    assert_eq!(parser.parse_line("Allocates Iron Reflexes"), None);
+    assert_eq!(parser.translate_line("Allocates Iron Reflexes"), None);
 }
 
 #[test]

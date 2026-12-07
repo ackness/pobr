@@ -451,6 +451,28 @@ class SyncPrIntegrationTests(unittest.TestCase):
         self.assertEqual(result["action"], "skipped-downgrade-vs-base")
         self.assertFalse(result["changed"])
 
+    def test_downgrade_against_active_v3_lock_on_base_branch_is_skipped(self):
+        active_newer = {
+            **make_lock_doc(PATCH, f"facts/{PATCH}-9", f"locale/{PATCH}-9"),
+            "snapshot_manifest": {"bytes": 123, "sha256": "c" * 64},
+            "runtime_identity": "d" * 64,
+            "release_id": "e" * 64,
+        }
+        active_lock = self.root / "pipeline/data.lock.json"
+        active_lock.write_bytes(v3_lock.encoded(active_newer))
+        self._git("add", "-A")
+        self._git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                  "commit", "-qm", "newer active v3 lock on base")
+        self._git("push", "-q", "origin", "master")
+        result = patch_sync_pr.sync_pr(
+            root=self.root, patch=PATCH, out=self.root / ".cache/out-downgrade-active",
+            dry_run=True, patch_sync_cmd=self.patch_sync_cmd,
+            runner=self._make_runner(releases=self._default_releases(facts_seq=5, locale_seq=3)),
+            environ=dict(os.environ),
+        )
+        self.assertEqual(result["action"], "skipped-downgrade-vs-active")
+        self.assertFalse(result["changed"])
+
     def test_single_file_invariant_rejects_a_patch_that_also_touches_the_active_lock(self):
         """A corrupted/attacker-tampered data-lock.patch touching the v2 lock must abort, not push."""
         tainted_template = Template(FAKE_SYNC_TEMPLATE.template + '''

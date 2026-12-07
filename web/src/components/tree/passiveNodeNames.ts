@@ -1,7 +1,8 @@
+import { searchLanguage, searchMatcher } from '../../lib/searchMatch';
 import { useEffect, useMemo, useState } from 'react';
 import { getBackend, type PobrBackend } from '../../api/backend';
 import type { PassiveNode } from '../../api/types';
-import { cleanLine, linesToTranslate, localizedLines, useLocalizedNames } from '../../hooks/useLocalizedLines';
+import { cleanLine, linesToTranslate, localizedLines, translateLineBatch, useLocalizedNames } from '../../hooks/useLocalizedLines';
 import { shownLines } from '../../lib/continuedLines';
 import type { Lang } from '../../lib/i18n';
 import { cleanLineText } from '../../lib/modifierText';
@@ -51,8 +52,7 @@ export async function translatePassiveStats(backend: Pick<PobrBackend, 'translat
   // A blank separator prevents a multi-line description from spanning two nodes.
   const lines = nodes.flatMap(node => [...(node.stats ?? []).map(cleanLine), '']);
   const sent = linesToTranslate(lines, lang);
-  const translated = lang === 'en-US' || !sent.some(Boolean) ? [] : await backend.translateLines(sent, lang);
-  const localized = localizedLines(lines, lang, sent.map((line, index) => line ? translated[index] : undefined));
+  const localized = localizedLines(lines, lang, await translateLineBatch(sent, lang, backend));
   const result = new Map<string, string>();
   let offset = 0;
   for (const node of nodes) {
@@ -70,32 +70,35 @@ export function usePassiveNodeNames(nodes: readonly PassiveNode[], lang: Lang, a
     if (active) for (const node of nodes) for (const request of passiveNameRequest(node)) byKey.set(passiveNameKey(node), request);
     return { keys: [...byKey.keys()], requests: [...byKey.values()] };
   }, [nodes, active]);
-  const translated = useLocalizedNames(unique.requests, lang);
   // Callers may recreate display arrays without changing the stats or their skill identities.
   const statsKey = useMemo(() => JSON.stringify(nodes.map(node => [node.skill, node.stats ?? []])), [nodes]);
   const cache = useMemo(() => new Map<Lang, Promise<PassiveNodeNames>>(), [statsKey]);
   const [stats, setStats] = useState<{ key: string; values: ReadonlyMap<Lang, PassiveNodeNames> } | null>(null);
   const searching = Boolean(search.trim());
+  const searchLang = searchLanguage(lang, search);
+  const altNames = useLocalizedNames(searchLang !== lang ? unique.requests : [], searchLang);
+  const translated = useLocalizedNames(unique.requests, lang);
   useEffect(() => {
-    if (!active || !searching || lang === 'en-US' || !nodes.length) return;
-    let pending = cache.get(lang);
+    if (!active || !searching || searchLang === 'en-US' || !nodes.length) return;
+    let pending = cache.get(searchLang);
     if (!pending) {
-      pending = getBackend().then(backend => translatePassiveStats(backend, nodes, lang));
-      cache.set(lang, pending);
-      pending.catch(() => { cache.delete(lang); });
+      pending = getBackend().then(backend => translatePassiveStats(backend, nodes, searchLang));
+      cache.set(searchLang, pending);
+      pending.catch(() => { cache.delete(searchLang); });
     }
     let cancelled = false;
     pending.then(values => {
-      if (!cancelled) setStats(current => current?.key === statsKey && current.values.get(lang) === values ? current
-        : { key: statsKey, values: new Map([...(current?.key === statsKey ? current.values : []), [lang, values]]) });
+      if (!cancelled) setStats(current => current?.key === statsKey && current.values.get(searchLang) === values ? current
+        : { key: statsKey, values: new Map([...(current?.key === statsKey ? current.values : []), [searchLang, values]]) });
     }).catch(() => {});
     return () => { cancelled = true; };
-  }, [nodes, statsKey, lang, active, searching, cache]);
+  }, [nodes, statsKey, searchLang, active, searching, cache]);
   return useMemo(() => {
     const result = new Map(unique.keys.map((key, index) => [key, translated[index] ?? unique.requests[index].name]));
-    if (stats?.key === statsKey) for (const [key, value] of stats.values.get(lang) ?? []) result.set(key, value);
+    unique.keys.forEach((key, i) => { if (altNames[i]) result.set(`search:${key}`, altNames[i]); });
+    if (stats?.key === statsKey) for (const [key, value] of stats.values.get(searchLang) ?? []) result.set(key, value);
     return result;
-  }, [unique, translated, statsKey, lang, stats]);
+  }, [unique, translated, statsKey, searchLang, stats, altNames]);
 }
 
 /** One node's heading (`node.name`, or its id when unnamed) and modifier lines for a tooltip or
@@ -117,10 +120,12 @@ export function passiveNodeName(node: PassiveNode, names: PassiveNodeNames): str
 }
 
 /** Keep original names, stable IDs and English modifiers searchable alongside display names. */
-export function passiveNodeMatches(node: PassiveNode, query: string, names: PassiveNodeNames): boolean {
-  const normalized = query.trim().toLocaleLowerCase();
-  if (!normalized) return true;
-  const raw = [passiveNodeName(node, names), node.name, node.id, node.skill, names.get(passiveStatsKey(node)), ...(node.stats ?? [])].join('\n');
-  const displayed = cleanLineText(raw).toLocaleLowerCase();
-  return raw.toLocaleLowerCase().includes(normalized) || displayed.includes(normalized);
+export function passiveNodeMatcher(query: string, names: PassiveNodeNames): (node: PassiveNode) => boolean {
+  if (!query.trim()) return () => true;
+  const match = searchMatcher(query);
+  return node => {
+    const raw = [passiveNodeName(node, names), names.get(`search:${passiveNameKey(node)}`), node.name, node.id, node.skill,
+      names.get(passiveStatsKey(node)), ...(node.stats ?? [])].join('\n');
+    return match(raw, cleanLineText(raw));
+  };
 }

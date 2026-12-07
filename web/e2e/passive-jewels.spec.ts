@@ -1,9 +1,9 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { dataFile } from './gameData';
 import type { PassiveNode, WeaponSwap } from '../src/api/types';
 import { buildPassiveGraph, shortestAllocationPath } from '../src/lib/passiveGraph';
-import { statValue } from './shell';
+import { pageLink, statValue } from './shell';
 
 const read = (name: string) => JSON.parse(readFileSync(dataFile(`${name}.json`), 'utf8'));
 const nodes: PassiveNode[] = read('base/passive_tree');
@@ -213,6 +213,13 @@ test('replaces a jewel by its Chinese name from the narrow tree toolbar and conf
   await page.locator(`[role="option"][data-value="${socket.skill}"]`).click();
   const apply = editor(page).getByRole('button', { name: '应用修改' });
   await expect(apply).toBeDisabled();
+  const lifeLine = editor(page).locator('input').filter({ visible: true });
+  await expect.poll(() => lifeLine.evaluateAll(nodes => nodes.map(node => node.value))).toContain('+20 生命上限');
+  const field = editor(page).getByRole('textbox', { name: /4$/ });
+  await field.fill('+21 生命上限');
+  const sourceButton = editor(page).getByRole('button', { name: '原始文本', exact: true });
+  await sourceButton.click();
+  await expect(editor(page).locator('textarea')).toHaveValue('Rarity: MAGIC\nRuby\nImplicits: 0\n+21 生命上限');
   await editor(page).getByRole('button', { name: '选择传奇珠宝' }).click();
   await editor(page).getByRole('searchbox').fill('浮华');
   await editor(page).getByRole('button', { name: /浮华/ }).click();
@@ -413,4 +420,53 @@ test('Upgrades drops a retained jewel position when its socket is unallocated on
   await nav('Upgrades').click();
   await expect(position).toHaveCount(0);
   await expect(page.locator('.trade-position[aria-pressed="true"] strong')).toHaveText('Main Hand');
+});
+
+test('socket, equipment and try-on editors preserve the same mixed modifier block', async ({ page }) => {
+  const item = (base: string) => ['稀有度：稀有', 'Shared draft', base, '物品等級：85', 'Implicits: 0',
+    '  {fractured}+12 to maximum Mana', '', '  {custom}+20 生命上限', '未知詞綴', ''].join('\r\n');
+  const edited = (raw: string) => raw.replace('+20 生命上限', '+24 to maximum Life');
+  const paste = async (container: Locator, raw: string) => {
+    await container.locator('textarea').evaluate((element, source) => {
+      element.select();
+      const clipboardData = new DataTransfer();
+      clipboardData.setData('text/plain', source);
+      element.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+    }, raw);
+  };
+  const edit = async (container: Locator) => {
+    await container.getByRole('button', { name: 'Edit by line', exact: true }).click();
+    await expect(container.getByRole('textbox', { name: / · 6$/ })).toHaveAttribute('readonly', '');
+    const life = container.getByRole('textbox', { name: / · 8$/ });
+    await expect(life).toHaveValue('+20 to maximum Life');
+    await life.fill('+24 to maximum Life');
+  };
+  const jewel = item('Ruby');
+  await start(page, jewel);
+  await chooseSocket(page, socket.skill);
+  await edit(editor(page).locator('.item-text-editor'));
+  await editor(page).getByRole('button', { name: 'Apply changes', exact: true }).click();
+  await expect.poll(async () => (await saved(page)).jewels.find((row: { socket_node: number }) => row.socket_node === socket.skill)?.text).toBe(edited(jewel));
+
+  await pageLink(page, 'Items').click();
+  const detail = page.locator('.item-detail');
+  const ring = item('Sapphire Ring');
+  const equipped = async () => (await saved(page)).items.find((row: { slot: string }) => row.slot === 'ring1')?.text;
+  await page.locator('.paper-doll').getByRole('button', { name: 'Ring 1', exact: true }).click();
+  const equipmentEditor = detail.locator('.item-editor .item-text-editor');
+  await paste(equipmentEditor, ring);
+  await edit(equipmentEditor);
+  await detail.getByRole('button', { name: 'Apply changes', exact: true }).click();
+  await expect.poll(equipped).toBe(edited(ring));
+
+  await detail.getByRole('button', { name: 'Try on', exact: true }).click();
+  const fit = detail.locator('.item-fit');
+  await paste(fit, ring);
+  await expect(fit.locator('.swap-gain-card')).toBeVisible();
+  await edit(fit);
+  await expect(fit.locator('.swap-gain-card')).toHaveCount(0);
+  await fit.getByRole('button', { name: 'Try on', exact: true }).click();
+  await fit.getByRole('button', { name: 'Equip in Ring 1', exact: true }).click();
+  await expect(fit).toHaveCount(0);
+  expect(await equipped()).toBe(edited(ring));
 });

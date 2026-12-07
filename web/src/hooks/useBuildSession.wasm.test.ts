@@ -487,6 +487,34 @@ describe.skipIf(env.POBR_WASM_CONTRACT !== '1')('real TS request to WASM weapon 
     }
   });
 
+  test('replacing the first active charm under CharmLimit 1 keeps slot order and does not activate the second charm', () => {
+    const belt = 'Rarity: NORMAL\nRawhide Belt\nCharm Slots: 1\nImplicits: 1\nHas 1 Charm Slot';
+    const ruby = 'Rarity: NORMAL\nRuby Charm\nImplicits: 0';
+    const sapphire = 'Rarity: NORMAL\nSapphire Charm\nImplicits: 0';
+    const topaz = 'Rarity: NORMAL\nTopaz Charm\nImplicits: 0';
+    const base: CalculateBuildRequest = {
+      character: { class_name: 'Ranger', level: 80 },
+      items: [{ slot: 'belt', text: belt }],
+      flasks: [
+        { slot: 'Charm 1', text: ruby, active: true },
+        { slot: 'Charm 2', text: sapphire, active: true },
+      ],
+      breakdowns: [],
+    };
+    const before = calculate(base);
+    expect(stat(before, 'CharmLimit')).toBe(1);
+    const fireBefore = stat(before, 'FireResist')!;
+    const coldBefore = stat(before, 'ColdResist')!;
+    const lightningBefore = stat(before, 'LightningResist')!;
+
+    const previewed = calculate({ ...base, ...tradeItemVariant(base, 'Charm 1', topaz) });
+    const applied = calculate({ ...base, flasks: replaceUtility(base.flasks!, 'Charm 1', topaz) });
+    expect(applied).toEqual(previewed);
+    expect(stat(applied, 'FireResist')).toBe(fireBefore - 25);
+    expect(stat(applied, 'LightningResist')).toBe(lightningBefore + 25);
+    expect(stat(applied, 'ColdResist')).toBe(coldBefore);
+  });
+
 
   test('passive tree edits match full responses and cut round-trip bytes', async () => {
     const manifest = JSON.parse(await readFile(new URL('../../public/data/manifest.json', import.meta.url), 'utf8')) as { version: string };

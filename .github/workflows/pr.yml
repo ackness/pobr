@@ -195,7 +195,13 @@ jobs:
       - uses: ./.github/actions/setup-tools
         with:
           node: 'true'
+          rust: 'true'
           scripts: 'true'
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: pobr-pack
+          cache-bin: 'false'
+          save-if: 'false'
       # setup-node restores the pnpm store, not the linked node_modules tree.
       # The package contract test invokes the project's TypeScript compiler.
       - name: Install automation test dependencies

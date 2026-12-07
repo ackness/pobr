@@ -454,12 +454,25 @@ impl CompiledParserRules {
         weapon_types: &pobr_data::catalog::WeaponTypeTable,
         skill_type_table: pobr_data::skill::SkillTypeTable,
     ) -> Result<Self, CompileError> {
+        Self::compile_for_tables_with_vendor(doc, special_defs, &[], weapon_types, skill_type_table)
+    }
+
+    /// Like [`Self::compile_for_tables`], but retains the boundary between
+    /// curated/derived primary entries and the compatibility-only vendor layer.
+    pub fn compile_for_tables_with_vendor(
+        doc: &ModParserRulesDoc,
+        special_defs: &[SpecialTemplateDef],
+        vendor_defs: &[SpecialTemplateDef],
+        weapon_types: &pobr_data::catalog::WeaponTypeTable,
+        skill_type_table: pobr_data::skill::SkillTypeTable,
+    ) -> Result<Self, CompileError> {
         let doc = super::weapons::with_weapon_words(doc, weapon_types);
         let mut special_handlers = HandlerRegistry::new();
         register_special_handlers(&mut special_handlers)
             .map_err(|e| CompileError::Index(format!("special handler registration: {e}")))?;
-        let special = SpecialModRules::compile_with_skill_types(
+        let special = SpecialModRules::compile_with_vendor(
             special_defs,
+            vendor_defs,
             &special_handlers,
             skill_type_table.clone(),
         )

@@ -132,27 +132,31 @@ pub fn inspect(data_dir: &Path) -> Result<ValidationReport, String> {
     // Use the runtime loader's common -> version -> patch merge. Generated
     // domains are concatenated, so their ID conflicts remain errors.
     let data = GameData::new(data_dir);
-    let mut special_entries = Vec::new();
-    for result in [
-        data.special_mods(),
-        data.special_derived(),
-        data.special_vendor(),
-    ] {
+    let mut primary_entries = Vec::new();
+    for result in [data.special_mods(), data.special_derived()] {
         match result {
-            Ok(Some(def)) => special_entries.extend(def.entries),
+            Ok(Some(def)) => primary_entries.extend(def.entries),
             Ok(None) => {}
             Err(e) => errors.push(e.to_string()),
         }
     }
-    let skill_type_table =
-        if !special_entries.is_empty() || (errors.is_empty() && rules_doc.is_some()) {
-            data.skill_type_table().map_err(|e| e.to_string())?.clone()
-        } else {
-            Default::default()
-        };
+    let mut vendor_entries = Vec::new();
+    match data.special_vendor() {
+        Ok(Some(def)) => vendor_entries.extend(def.entries),
+        Ok(None) => {}
+        Err(e) => errors.push(e.to_string()),
+    }
+    let skill_type_table = if !primary_entries.is_empty()
+        || !vendor_entries.is_empty()
+        || (errors.is_empty() && rules_doc.is_some())
+    {
+        data.skill_type_table().map_err(|e| e.to_string())?.clone()
+    } else {
+        Default::default()
+    };
     let mut registry = HandlerRegistry::new();
     register_special_handlers(&mut registry).map_err(|e| e.to_string())?;
-    for entry in &special_entries {
+    for entry in primary_entries.iter().chain(vendor_entries.iter()) {
         if let Err(e) = SpecialModRules::compile_with_skill_types(
             std::slice::from_ref(entry),
             &registry,
@@ -174,15 +178,16 @@ pub fn inspect(data_dir: &Path) -> Result<ValidationReport, String> {
             data.weapon_types()
                 .map_err(|e| format!("failed to load weapon_types.json: {e}"))?,
         );
-        match CompiledParserRules::compile_for_tables(
+        match CompiledParserRules::compile_for_tables_with_vendor(
             doc,
-            &special_entries,
+            &primary_entries,
+            &vendor_entries,
             &weapon_types,
             skill_type_table,
         ) {
             Err(e) => errors.push(format!("{}: compile failed: {e}", rules_path.display())),
             Ok(rules) => {
-                for entry in &special_entries {
+                for entry in primary_entries.iter().chain(vendor_entries.iter()) {
                     for example in &entry.examples {
                         if !pobr_rules::parse::mod_parser::engine::matching_special_entry_ids(
                             example, &rules,
@@ -206,7 +211,11 @@ pub fn inspect(data_dir: &Path) -> Result<ValidationReport, String> {
             data_version: data_dir.file_name().unwrap_or_default().to_string_lossy().into(),
             scope: "Special-rule schemas, handlers, captures, operations and scopes; generic parser schema/compile. StatId is open; recognition is not calculation support. Overlap audit covers sampled source text only.".into(),
             input_sha256,
-            effective_rules: special_entries.iter().map(|e| source_by_id[&e.id].clone()).collect(),
+            effective_rules: primary_entries
+                .iter()
+                .chain(vendor_entries.iter())
+                .map(|e| source_by_id[&e.id].clone())
+                .collect(),
         })
     } else {
         Err(errors.join("\n"))

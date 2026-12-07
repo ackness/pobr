@@ -1,6 +1,6 @@
 import { DataVersionNotice } from './DataVersionNotice';
 import { buildDisplayName, stageDisplayName } from '../lib/workspaceNames';
-import { Fragment, lazy, Suspense, useCallback, useEffect, useRef, useState, type MouseEvent } from 'react';
+import { Activity, Fragment, lazy, Suspense, useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
 import { LayoutDashboard, Library, Network, Gem, Swords, TrendingUp, Calculator, SlidersHorizontal, Columns2, Settings2, Menu, Undo2, Redo2, PanelRightOpen, PanelLeftClose, PanelLeftOpen, Search, Check, LoaderCircle, Download, BookmarkPlus } from 'lucide-react';
 import { useBuildSession, type SyncNotice } from '../hooks/useBuildSession';
 import { UpgradeGoalProvider } from '../hooks/useUpgradeGoal';
@@ -13,6 +13,7 @@ import { Button } from '../components/ui/button';
 import { Skeleton } from '../components/ui/skeleton';
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '../components/ui/sheet';
 import { ItemsPanel } from '../components/items/ItemsPanel';
+import { hasEquippedSource, type EquipmentSource } from '../lib/equipmentSlots';
 import { SkillsPanel } from '../components/skills/SkillsPanel';
 import { ConfigPanel } from '../components/config/ConfigPanel';
 import { bindT, bootErrorLabel, bootMessageLabel, messages, t, type Lang } from '../lib/i18n';
@@ -134,6 +135,9 @@ function Workspace({ preferences, onPreferences, preferencesFailed }: { preferen
   const [visited, setVisited] = useState<{ scope?: string; pages: Route[] }>(() => ({ scope: stageKey, pages: [route] }));
   const [calcsFocus, setCalcsFocus] = useState<{ id: string } | null>(null);
   const [upgradeFocus, setUpgradeFocus] = useState<{ slot: string; nonce: number; jewelType?: 'base' | 'radius' }>();
+  const [equipmentVisit, setEquipmentVisit] = useState<{
+    source: EquipmentSource; version: number; trigger: HTMLButtonElement; scrollTop: number;
+  } | null>(null);
   const [skillFocus, setSkillFocus] = useState<{ group: number; nonce: number }>();
   const [spiritFocus, setSpiritFocus] = useState<number>();
   const [treeFocus, setTreeFocus] = useState<{ nonce: number; node?: number }>();
@@ -153,11 +157,13 @@ function Workspace({ preferences, onPreferences, preferencesFailed }: { preferen
   }
   if (stageChanged) {
     setPrevStage(stageKey);
+    setEquipmentVisit(null);
     setSpiritFocus(undefined); setCalcsFocus(null); setUpgradeFocus(undefined); setSkillFocus(undefined); setTreeFocus(undefined);
     setStatsOpen(false); setInspect(null); setNotesFocusRequest(undefined); setShareFocusRequest(undefined);
   }
   if (prevRoute !== route) {
     setPrevRoute(route);
+    if (route !== 'items' && route !== 'overview') setEquipmentVisit(null);
     if (route !== 'build') { setNotesFocusRequest(undefined); setShareFocusRequest(undefined); }
     if (route === 'config') setReviewStage(null);
   }
@@ -167,7 +173,18 @@ function Workspace({ preferences, onPreferences, preferencesFailed }: { preferen
     const pop = () => { setRoute(readRoute(location.pathname)); setMenuOpen(false); setStatsOpen(false); };
     addEventListener('popstate', pop); return () => removeEventListener('popstate', pop);
   }, []);
-  useEffect(() => { main.current?.scrollTo(0, 0); document.title = `${pageNames(lang)[route]} · PoBR`; }, [route, lang]);
+  useEffect(() => { document.title = `${pageNames(lang)[route]} · PoBR`; }, [route, lang]);
+  const restorePagePosition = useEffectEvent(() => {
+    if (route === 'overview' && equipmentVisit) {
+      main.current?.scrollTo(0, equipmentVisit.scrollTop);
+      const target = equipmentVisit.trigger.isConnected ? equipmentVisit.trigger
+        : main.current?.querySelector<HTMLButtonElement>('.ov-compute-actions button');
+      target?.focus({ preventScroll: true });
+      target?.scrollIntoView({ block: 'nearest' });
+      setEquipmentVisit(null);
+    } else main.current?.scrollTo(0, 0);
+  });
+  useLayoutEffect(() => { restorePagePosition(); }, [route]);
   useEffect(() => {
     if (route !== 'overview' || !focusImportedBuild.current || !stageKey || reviewStage?.scope !== stageKey) return;
     const heading = main.current?.querySelector<HTMLElement>('#ov-title[tabindex]');
@@ -194,6 +211,15 @@ function Workspace({ preferences, onPreferences, preferencesFailed }: { preferen
     setReviewStage({ scope: null });
     navigate('overview');
   };
+  const openEquipment = (source: EquipmentSource, trigger: HTMLButtonElement) => {
+    setEquipmentVisit({ source, version: session.stateVersion, trigger, scrollTop: main.current?.scrollTop ?? 0 });
+    navigate('items');
+  };
+  let initialEquipmentSlot: string | null | undefined;
+  if (equipmentVisit) {
+    initialEquipmentSlot = equipmentVisit.version === session.stateVersion && hasEquippedSource(equipmentVisit.source, session)
+      ? equipmentVisit.source.id : null;
+  }
   const openPlanner = () => { setTreeFocus({ nonce: Date.now() }); navigate('tree'); };
   const openSupportPlanner = (group: number) => { setSkillFocus({ group, nonce: Date.now() }); navigate('skills'); };
   const focusStat = (id: string) => { setCalcsFocus({ id }); setInspect(null); navigate('calcs'); };
@@ -286,11 +312,12 @@ function Workspace({ preferences, onPreferences, preferencesFailed }: { preferen
         {session.calcError && <div className="shell-alert" role="alert"><strong>{tt('shell.calculationUnavailable')}</strong><p>{session.calcError}</p></div>}
         {session.operationError && <div className="shell-alert" role="alert">{buildImportErrorMessage(session.operationError, lang)}</div>}
         <UiProvider lang={lang} displayMode={pageDisplayMode(preferences, route)}><div className="shell-page-content" data-page={route}>
-          {route === 'overview' && <PageErrorBoundary lang={lang} exportWorkspace={session.exportWorkspace}><Overview session={session} view={view} lang={lang} navigate={navigate} focusStat={inspectStat}
-            importNotice={importNotice} onImport={openImport} onShare={openShare} onPlanTree={openPlanner} onPlanSupports={openSupportPlanner}
-            onSpirit={() => { setSpiritFocus(Date.now()); navigate('skills'); }} /></PageErrorBoundary>}
+          {(route === 'overview' || (route === 'items' && equipmentVisit)) && <Activity mode={route === 'overview' ? 'visible' : 'hidden'}>
+            <PageErrorBoundary lang={lang} exportWorkspace={session.exportWorkspace}><Overview session={session} view={view} lang={lang} navigate={navigate} focusStat={inspectStat}
+              importNotice={importNotice} onImport={openImport} onShare={openShare} onPlanTree={openPlanner} onPlanSupports={openSupportPlanner} onOpenEquipment={openEquipment}
+              onSpirit={() => { setSpiritFocus(Date.now()); navigate('skills'); }} /></PageErrorBoundary></Activity>}
           {route === 'build' && <PageErrorBoundary lang={lang} exportWorkspace={session.exportWorkspace}><BuildPage session={session} lang={lang} claimImportFocus={claimImportFocus} notesFocusRequest={notesFocusRequest} shareFocusRequest={shareFocusRequest} onImported={onImported} /></PageErrorBoundary>}
-          {route === 'items' && <PageErrorBoundary lang={lang} exportWorkspace={session.exportWorkspace}><ItemsPanel session={session} lang={lang} onUpgrade={slot => { setUpgradeFocus({ slot, nonce: Date.now() }); navigate('trade'); }} /></PageErrorBoundary>}
+          {route === 'items' && <PageErrorBoundary lang={lang} exportWorkspace={session.exportWorkspace}><ItemsPanel session={session} lang={lang} initialSlot={initialEquipmentSlot} onUpgrade={slot => { setUpgradeFocus({ slot, nonce: Date.now() }); navigate('trade'); }} /></PageErrorBoundary>}
           {route === 'config' && <PageErrorBoundary lang={lang} exportWorkspace={session.exportWorkspace}><ConfigPanel session={session} lang={lang} settledCalc={view.calc} /></PageErrorBoundary>}
           {/* Separate Suspense and error boundaries keep retained planners mounted when another page loads or fails. */}
             {route === 'calcs' && <PageErrorBoundary lang={lang} exportWorkspace={session.exportWorkspace}><Suspense fallback={panelLoading}><CalcsPanel session={session} lang={lang} settledCalc={view.calc} focus={stageChanged ? null : calcsFocus} onFocusConsumed={() => setCalcsFocus(null)} /></Suspense></PageErrorBoundary>}

@@ -173,10 +173,8 @@ pub struct BuildData {
     /// pack) — the consumer falls back to all weights being 0 (tolerant of a missing table).
     pub curse_priority: Option<CursePriorityDef>,
     /// config option catalog (`overlay/config_options.json`).
-    /// Consumed by `calculate_with_data` via `crate::config_resolve::resolve_config` —
-    /// `Some` goes through the `config_interpreter::interpret` primary path; `None` (old
-    /// data pack / [`BuildData::empty`]) falls back to the fields populated on
-    /// `BuildConfig` at import time (tolerant of a missing table).
+    /// When absent, calculation interprets PoBR's bundled options and keeps the
+    /// imported `BuildConfig` fallback for the remaining options.
     pub config_catalog: Option<Arc<ConfigCatalog>>,
     /// Trigger config recognition index: granted effect id (from `match_effect_ids`) →
     /// `overlay/trigger_configs.json` entry (transcribed from vendor
@@ -803,8 +801,10 @@ impl BuildData {
                     .collect()
             })
             .unwrap_or_default();
-        // The special entry array (RuleSet's three-source concatenation) — compiled into the engine's special channel.
+        // The special entry slices (curated/derived/patched primary vs unmodified vendor fallback).
         let special_entries = ruleset.special_mods.unwrap_or_default();
+        let (special_primary, special_vendor) =
+            special_entries.split_at(ruleset.special_vendor_start.min(special_entries.len()));
 
         // Compiles the data-driven ModParser engine rules (the sole parser).
         // gamedata only loads the `mod_parser_rules.json` doc; compilation happens in
@@ -812,9 +812,10 @@ impl BuildData {
         // are collected wholesale as Unsupported); compile failure still propagates as normal.
         let parser_rules = match data.mod_parser_rules()? {
             Some(doc) => Some(Arc::new(
-                pobr_rules::parse::mod_parser::CompiledParserRules::compile_for_tables(
+                pobr_rules::parse::mod_parser::CompiledParserRules::compile_for_tables_with_vendor(
                     &doc,
-                    &special_entries,
+                    special_primary,
+                    special_vendor,
                     &constants.weapon_types,
                     skill_type_table.clone(),
                 )

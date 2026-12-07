@@ -136,10 +136,10 @@
   .shell-root [data-display-mode='compact'] .bd-chips { display: grid; grid-template-columns: minmax(0, 1fr); }
   .shell-root [data-display-mode='compact'] .bd-chips button { grid-template-columns: minmax(0, 1fr) auto; width: 100%; text-align: left; }
   .shell-root [data-display-mode='game'] .bd-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: .75rem; }
-  .shell-root [data-display-mode='game'] .bd-list button { display: grid; grid-template-columns: 1.5rem minmax(0, 1fr); align-content: start; gap: .3rem .5rem; width: 100%; height: 100%; padding: 1rem; background: var(--card); border: 1px solid var(--border); border-radius: .6rem; }
-  .shell-root [data-display-mode='game'] .bd-list button[aria-pressed='true'] { border-color: var(--primary); }
-  .shell-root [data-display-mode='game'] .bd-list button > :not(.bd-row-mark) { grid-column: 2; }
-  .shell-root [data-display-mode='game'] .bd-list button > strong { color: var(--primary); }
+  .shell-root [data-display-mode='game'] .bd-list .bd-build-select { display: grid; grid-template-columns: 1.5rem minmax(0, 1fr); align-content: start; gap: .3rem .5rem; width: 100%; height: 100%; padding: 1rem; background: var(--card); border: 1px solid var(--border); border-radius: .6rem; }
+  .shell-root [data-display-mode='game'] .bd-list .bd-build-select[aria-pressed='true'] { border-color: var(--primary); }
+  .shell-root [data-display-mode='game'] .bd-list .bd-build-select > :not(.bd-row-mark) { grid-column: 2; }
+  .shell-root [data-display-mode='game'] .bd-list .bd-build-select > strong { color: var(--primary); }
   .shell-root [data-display-mode='game'] .bd-chips button { background: var(--card); border-radius: .5rem; padding: .8rem 1rem; }
 
   /* The tree canvas stays put; only its details and planning results change. */

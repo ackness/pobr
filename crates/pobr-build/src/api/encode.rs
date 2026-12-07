@@ -97,7 +97,7 @@ where
     items.extend(
         equipment_jewels
             .iter()
-            .map(|jewel| (jewel.slot.clone(), jewel.text.clone())),
+            .map(|jewel| (jewel.slot.clone(), localize(&jewel.text))),
     );
     for item in req.items.as_deref().unwrap_or_default() {
         let slot = slot_from_id(&item.slot)?;
@@ -108,7 +108,7 @@ where
             } else {
                 name.into()
             },
-            item.text.clone(),
+            localize(&item.text),
         ));
     }
     let mut allocated_nodes = req.allocated_nodes.clone().unwrap_or_default();
@@ -131,7 +131,7 @@ where
                 } else {
                     name.into()
                 },
-                item.text.clone(),
+                localize(&item.text),
             ));
         }
         allocated_nodes.extend(weapon_set_nodes.iter().flatten());
@@ -141,9 +141,9 @@ where
     for limb in req.limbs.as_deref().unwrap_or_default() {
         let slot = limb_slot_from_id(&limb.slot)
             .map_err(|e| ApiError::bad_request(e).with_slot(limb.slot.as_str()))?;
-        items.push((slot.pob_name().into(), limb.text.clone()));
+        items.push((slot.pob_name().into(), localize(&limb.text)));
     }
-    let flasks =
+    let mut flasks =
         match &req.flasks {
             Some(flasks) => flasks.clone(),
             None => {
@@ -180,12 +180,15 @@ where
             }
         };
     validate_utilities(&flasks)?;
+    for utility in &mut flasks {
+        utility.text = localize(&utility.text);
+    }
     let jewels: Vec<(u32, String)> = req
         .jewels
         .as_deref()
         .unwrap_or_default()
         .iter()
-        .map(|j| (j.socket_node, j.text.clone()))
+        .map(|j| (j.socket_node, localize(&j.text)))
         .collect();
     let socket_groups: Vec<XmlSkillGroup> = req
         .socket_groups

@@ -261,6 +261,36 @@ def validate(lock, *, allow_candidate=False, release_base="https://github.com"):
     return patch
 
 
+# Review locks select immutable inputs. An adopted lock additionally seals the
+# outputs independently of the compiler being run during installation.
+ADOPTION_PINS = frozenset({"snapshot_manifest", "runtime_identity", "release_id"})
+OWNED_SHARED = frozenset({"local_mods.json", "special_mods.json"})
+
+
+def validate_active(lock):
+    require(isinstance(lock, dict) and ADOPTION_PINS <= lock.keys(), "Missing active v3 output pins")
+    version = validate({key: value for key, value in lock.items() if key not in ADOPTION_PINS})
+    require(lock["compat_seed"] == DEFAULT_COMPAT_SEED, "Unknown compatibility seed")
+    validate_pin(lock["snapshot_manifest"])
+    for key in ("runtime_identity", "release_id"):
+        require(isinstance(lock[key], str) and HEX64_RE.fullmatch(lock[key]), f"Invalid active v3 {key}")
+    return version
+
+
+def compiler_command(binary, staged, rules, options, data, web_pack, locale, relevance, strict):
+    cmd = [str(binary), "build", "--facts", str(staged["facts.zip"]),
+           "--compat-seed", str(staged["compat-seed.zip"]), "--locale", str(staged["locale.zip"]),
+           "--rules", str(rules), "--out", str(data),
+           "--web-pack-out", str(web_pack), "--web-locale", locale]
+    if options is not None:
+        cmd.extend(["--owned-config-options", str(options)])
+    if relevance is not None:
+        cmd.extend(["--config-relevance-out", str(relevance)])
+    if strict:
+        cmd.append("--strict")
+    return cmd
+
+
 def inspect_zip_safe(archive_bytes):
     """Verify a ZIP archive contains only safe regular files with unique canonical paths."""
     require(isinstance(archive_bytes, (bytes, bytearray)) and len(archive_bytes) > 0,

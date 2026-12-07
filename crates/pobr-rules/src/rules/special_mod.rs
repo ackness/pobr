@@ -143,6 +143,9 @@ impl std::error::Error for SpecialCompileError {}
 struct CompiledEntry {
     id: String,
     regex: LazyRegex,
+    /// Loaded from `generated/special_vendor.json`; yields to PoBR-owned Rust
+    /// rules while curated overlays and derived entries still outrank them.
+    vendor_fallback: bool,
     verified: bool,
     /// Registered as changing nothing a calculation reports (batch `S0`).
     /// Batch `unmodelled` entries are recognised too, but their mechanic is
@@ -209,6 +212,9 @@ pub struct SpecialMatch {
     /// Set when `handler_id` isn't registered (the match still hits but
     /// produces empty mods; used for reporting, never panics).
     pub unregistered_handler: Option<String>,
+    /// True when the winning entry came from `generated/special_vendor.json`
+    /// rather than curated overlays, derived entries, or explicit overrides.
+    pub vendor_fallback: bool,
 }
 
 /// Cache the set's lazy DFA may grow to. The default (2 MiB) is too small for about
@@ -268,11 +274,29 @@ impl SpecialModRules {
         registry: &HandlerRegistry,
         skill_type_table: SkillTypeTable,
     ) -> Result<Self, SpecialCompileError> {
-        let mut seen_ids = std::collections::BTreeSet::new();
-        let mut entries = Vec::with_capacity(defs.len());
-        let mut patterns = Vec::with_capacity(defs.len());
+        Self::compile_with_vendor(defs, &[], registry, skill_type_table)
+    }
 
-        for def in defs {
+    /// Compiles primary (curated / derived / override) entries together with
+    /// PoB2-derived `vendor_defs` into a single [`RegexSet`]. Primary entries
+    /// sit ahead of vendor entries so they always win first-match order and
+    /// outrank PoBR's native Rust rules, while vendor entries yield to them.
+    pub fn compile_with_vendor(
+        defs: &[SpecialTemplateDef],
+        vendor_defs: &[SpecialTemplateDef],
+        registry: &HandlerRegistry,
+        skill_type_table: SkillTypeTable,
+    ) -> Result<Self, SpecialCompileError> {
+        let total = defs.len() + vendor_defs.len();
+        let mut seen_ids = std::collections::BTreeSet::new();
+        let mut entries = Vec::with_capacity(total);
+        let mut patterns = Vec::with_capacity(total);
+
+        for (def, vendor_fallback) in defs
+            .iter()
+            .map(|d| (d, false))
+            .chain(vendor_defs.iter().map(|d| (d, true)))
+        {
             if !seen_ids.insert(def.id.clone()) {
                 return Err(SpecialCompileError::DuplicateId {
                     entry_id: def.id.clone(),
@@ -323,6 +347,7 @@ impl SpecialModRules {
             entries.push(CompiledEntry {
                 id: def.id.clone(),
                 regex,
+                vendor_fallback,
                 verified: def.verified,
                 no_effect: def.batch == "S0",
                 template,
@@ -411,6 +436,7 @@ impl SpecialModRules {
                         verified: entry.verified,
                         no_effect: entry.no_effect,
                         unregistered_handler: Some(handler_id.clone()),
+                        vendor_fallback: entry.vendor_fallback,
                     });
                 };
                 let nums: Vec<f64> = entry
@@ -431,6 +457,7 @@ impl SpecialModRules {
                     verified: entry.verified,
                     no_effect: entry.no_effect,
                     unregistered_handler: None,
+                    vendor_fallback: entry.vendor_fallback,
                 });
             }
 
@@ -444,6 +471,7 @@ impl SpecialModRules {
                     verified: entry.verified,
                     no_effect: entry.no_effect,
                     unregistered_handler: None,
+                    vendor_fallback: entry.vendor_fallback,
                 });
             };
             let mods = instantiate_template(
@@ -459,6 +487,7 @@ impl SpecialModRules {
                 verified: entry.verified,
                 no_effect: entry.no_effect,
                 unregistered_handler: None,
+                vendor_fallback: entry.vendor_fallback,
             });
         }
         None

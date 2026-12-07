@@ -1,4 +1,6 @@
-import { Fragment, useState } from 'react';
+import { searchMatcher } from '../../lib/searchMatch';
+import { useSearchAliases } from '../../hooks/useSearchAliases';
+import { Fragment, useMemo, useState } from 'react';
 import { bindT, type Lang } from '../../lib/i18n';
 import { upgradeT } from '../../lib/upgradeText';
 import { AppButton, AppInput } from '../shared/controls';
@@ -20,8 +22,10 @@ export function RuneSocketPicker({ lang, socket, destination, current, options, 
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [value, setValue] = useState(current.value);
-  const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const visible = terms.length ? options.filter(option => terms.every(term => option.searchText.includes(term))) : options;
+  const entries = useMemo(() => options.map(option => [option.value, ...option.effects]), [options]);
+  const alternate = useSearchAliases(entries, query);
+  const match = searchMatcher(query);
+  const visible = options.filter((option, i) => match(option.searchText, alternate[i]));
   const candidate = options.find(option => option.value === value);
   const changed = candidate && candidate.value !== current.value;
   const searchLabel = tt('items.augmentSearch');

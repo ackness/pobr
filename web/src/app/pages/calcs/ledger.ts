@@ -1,3 +1,4 @@
+import { searchMatcher } from '../../../lib/searchMatch';
 import { plainModifierReason } from '../../../lib/diagnosticText';
 import { cleanLineText } from '../../../lib/modifierText';
 import { bindT, formatMessage, originLabel, t, translated, type Lang, type UiKey } from '../../../lib/i18n';
@@ -171,12 +172,9 @@ function searchable(line: LineUsageLine): string {
   ].filter(Boolean).join('\n').toLowerCase();
 }
 
-export function matchesFilter(line: LineUsageLine, filter: LedgerFilter): boolean {
-  if (filter.showInternal === false && isInternalLine(line)) return false;
-  if (filter.statuses && !filter.statuses.has(line.status)) return false;
-  if (filter.group !== 'all' && sourceGroup(line) !== filter.group) return false;
-  const query = filter.query.trim().toLowerCase();
-  return query === '' || searchable(line).includes(query);
+export function ledgerRows(lines: readonly LineUsageLine[], filter: Omit<LedgerFilter, 'query'>): LineUsageLine[] {
+  return sortLedger(lines.filter(line => (filter.showInternal !== false || !isInternalLine(line))
+    && (!filter.statuses || filter.statuses.has(line.status)) && (filter.group === 'all' || sourceGroup(line) === filter.group)));
 }
 
 /** Attention-first order. Within a status, the engine's own order (which follows the build) is kept. */
@@ -186,8 +184,10 @@ export function sortLedger(lines: readonly LineUsageLine[]): LineUsageLine[] {
     .map(entry => entry.line);
 }
 
-export function filterLedger(lines: readonly LineUsageLine[], filter: LedgerFilter): LineUsageLine[] {
-  return sortLedger(lines.filter(line => matchesFilter(line, filter)));
+export function searchLedger(rows: LineUsageLine[], query: string, aliases?: (line: LineUsageLine) => string): LineUsageLine[] {
+  if (!query.trim()) return rows;
+  const match = searchMatcher(query);
+  return rows.filter(line => match(searchable(line), line.status, aliases?.(line)));
 }
 
 export interface LedgerSummary {

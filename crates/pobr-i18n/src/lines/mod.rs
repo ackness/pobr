@@ -33,6 +33,7 @@ fn sorted_bases<'a>(
 /// Localized line -> English canonical line.
 #[derive(Debug, Clone)]
 pub struct LineParser {
+    has_chinese_templates: bool,
     translator: LineTranslator,
 }
 
@@ -79,7 +80,13 @@ impl LineParser {
         translator.require_translated_captures();
         translator
             .enable_source_detection(packs.iter().any(|pack| pack.meta().shares_english_script));
-        Some(Self { translator })
+        translator.enable_mixed_target_matching();
+        Some(Self {
+            translator,
+            has_chinese_templates: packs
+                .iter()
+                .any(|pack| pack.code() == "zh-CN" && !pack.stat_lines().is_empty()),
+        })
     }
 
     /// Whether `line` is written in the chain's language (see
@@ -91,22 +98,57 @@ impl LineParser {
     /// The English canonical form of a localized line; `None` for a line that
     /// is not localized or that no template recognizes.
     pub fn parse_line(&self, line: &str) -> Option<String> {
-        if !self.is_localized(line) {
-            return None;
+        if self.is_localized(line) {
+            return self.translate_line(line);
         }
-        self.translator.translate_line(line)
+        if self.has_chinese_templates {
+            let converted = crate::traditional_to_simplified(line)?;
+            return self.translate_exact_or_punctuation(&converted);
+        }
+        None
     }
 
     /// Translates any line the templates recognize, without first deciding
     /// whether it is localized (for input known to come from the locale's client).
+    /// Retries with common fullwidth/halfwidth punctuation normalization only
+    /// when the exact input does not match.
     pub fn translate_line(&self, line: &str) -> Option<String> {
-        self.translator.translate_line(line)
+        self.translate_exact_or_punctuation(line).or_else(|| {
+            if !self.has_chinese_templates {
+                return None;
+            }
+            self.translate_exact_or_punctuation(&crate::traditional_to_simplified(line)?)
+        })
+    }
+
+    fn translate_exact_or_punctuation(&self, line: &str) -> Option<String> {
+        if let Some(hit) = self.translator.translate_line(line) {
+            return Some(hit);
+        }
+        for variant in punctuation_variants(line) {
+            if let Some(hit) = self.translator.translate_line(&variant) {
+                return Some(hit);
+            }
+        }
+        None
+    }
+
+    /// Validates whether `line` is a complete canonical English numeric
+    /// modifier known to the parser's templates, returning its canonical form.
+    pub fn matches_english_numeric(&self, line: &str) -> Option<String> {
+        self.translator.matches_target_numeric(line)
     }
 
     /// The most lines a template beginning with `line` spans (see
     /// [`LineTranslator::span_from`]).
     pub fn span_from(&self, line: &str) -> usize {
-        self.translator.span_from(line)
+        let direct = self.translator.span_from(line);
+        if self.has_chinese_templates
+            && let Some(sc) = crate::traditional_to_simplified(line)
+        {
+            return direct.max(self.translator.span_from(&sc));
+        }
+        direct
     }
 
     /// [`Self::parse_line`] over adjacent lines, joining those that one
@@ -421,6 +463,73 @@ impl LineRenderer {
             })
             .collect()
     }
+}
+
+/// Generates a small, deterministic list of punctuation-normalized fallback
+/// variants for input lines when exact matching fails (fullwidth digits/signs,
+/// CJK vs ASCII colon/comma/parentheses, and spacing around colons).
+fn punctuation_variants(line: &str) -> Vec<String> {
+    let mut base = String::with_capacity(line.len());
+    for ch in line.chars() {
+        match ch {
+            '０'..='９' => base.push((b'0' + (ch as u32 - '０' as u32) as u8) as char),
+            '％' => base.push('%'),
+            '＋' => base.push('+'),
+            '－' | '−' => base.push('-'),
+            '\u{3000}' | '\u{00A0}' => base.push(' '),
+            other => base.push(other),
+        }
+    }
+    let mut variants = Vec::new();
+    let mut push = |candidate: String| {
+        if candidate != line && !variants.contains(&candidate) {
+            variants.push(candidate);
+        }
+    };
+    push(base.clone());
+
+    if base.contains([':', '：', ',', '，', '(', ')', '（', '）']) {
+        let ascii_punct: String = base
+            .chars()
+            .map(|ch| match ch {
+                '：' => ':',
+                '，' => ',',
+                '（' => '(',
+                '）' => ')',
+                other => other,
+            })
+            .collect();
+        push(ascii_punct.clone());
+
+        let cjk_punct: String = base
+            .chars()
+            .map(|ch| match ch {
+                ':' => '：',
+                ',' => '，',
+                '(' => '（',
+                ')' => '）',
+                other => other,
+            })
+            .collect();
+        push(cjk_punct.clone());
+
+        // CJK templates frequently mix ASCII `:` with CJK `，` (e.g. `获得技能: ...，...`)
+        // or fullwidth `：` with/without a following space (e.g. `羁绊： {0:d} ...`).
+        if base.contains('：') {
+            push(base.replace("： ", "："));
+            push(base.replace('：', "： ").replace("：  ", "： "));
+            push(base.replace('：', ": "));
+            push(base.replace('：', ":"));
+        }
+        if base.contains(':') {
+            push(base.replace(": ", "： "));
+            push(base.replace(':', "："));
+        }
+        if ascii_punct.contains(": ") || ascii_punct.contains(':') {
+            push(ascii_punct.replace(':', ": ").replace(":  ", ": "));
+        }
+    }
+    variants
 }
 
 #[cfg(test)]

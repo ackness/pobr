@@ -28,7 +28,7 @@ vi.mock('../shared/controls', () => ({
   AppButton: (props: ComponentProps<'button'>) => { ui.buttons.push(props); return <button {...props} />; },
   AppTextarea: (props: ComponentProps<'textarea'>) => { ui.input = props; return <textarea {...props} />; },
 }));
-vi.mock('./ReplacementAffixEditor', () => ({ ReplacementAffixEditor: () => null }));
+vi.mock('../affixes/CraftingAffixEditor', () => ({ CraftingAffixEditor: () => null }));
 vi.mock('./ReplacementAugmentPicker', () => ({ ReplacementAugmentPicker: () => null }));
 vi.mock('./EquipmentPlanner', () => ({ EquipmentPlanner: (props: unknown) => { ui.equipment(props); return null; } }));
 

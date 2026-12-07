@@ -46,6 +46,7 @@ pub mod handlers;
 pub mod import_detect;
 pub mod import_report;
 pub mod item_edit;
+pub mod item_input;
 pub mod jewel_tree;
 pub mod loadout;
 pub mod locale;

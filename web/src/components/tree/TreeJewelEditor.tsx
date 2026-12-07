@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef } from 'react';
 import type { BuildSession } from '../../hooks/useBuildSession';
 import { useItemDisplayNames } from '../../hooks/useLocalizedLines';
 import { bindT, type Lang } from '../../lib/i18n';
-import { AppButton, AppTextarea } from '../shared/controls';
+import { ItemAffixEditor } from '../affixes/ItemAffixEditor';
+import { AppButton } from '../shared/controls';
 import { AppSelect } from '../shared/AppSelect';
 import { NoteEditor } from '../shared/NoteEditor';
 import { JewelDraftSources } from './JewelDraftSources';
@@ -132,15 +133,8 @@ export function TreeJewelEditor({ session, lang, jewelEdit, socketText, socketLa
       )}
       {onJewelSearch && session.allocatedNodes.includes(jewelEdit.socket) && <AppButton
         onClick={() => onJewelSearch(jewelEdit.socket)}>{tt('trade.radiusJewel')}</AppButton>}
-      <AppTextarea
-        rows={7}
-        placeholder={JEWEL_TEMPLATE}
-        value={jewelEdit.draft}
-        spellCheck={false}
-        aria-label={tt('tree.jewel')}
-        onChange={(e) => session.setEditorDraft(jewelDraftKey,
-          e.target.value === socketText ? null : e.target.value)}
-      />
+      <ItemAffixEditor key={jewelEdit.socket} rows={7} placeholder={JEWEL_TEMPLATE} value={jewelEdit.draft}
+        lang={lang} label={tt('tree.jewel')} onChange={text => session.setEditorDraft(jewelDraftKey, text === socketText ? null : text)} />
     </div>
   );
 }

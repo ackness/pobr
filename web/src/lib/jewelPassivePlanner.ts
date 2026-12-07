@@ -1,6 +1,7 @@
 import { getBackend, type JewelBase } from '../api/backend';
 import type { AttributeChoice, CalculateBuildRequest, CalculateBuildResponse, JewelInput, PassiveJewelState, PassiveNode } from '../api/types';
-import { normalizeCopiedItem, validateReplacement } from './itemReplacement';
+import { itemRarity, readCopiedItem } from './itemClipboard';
+import { replacementValidator } from './itemReplacement';
 import { COLLECT_STATS, compareObjectiveStats, evaluateVariants, feasibleOf, type EvaluateOptions, type EvaluateResult, type Objective } from './optimize';
 import { allocationRoutes, connectedAllocation } from './passiveGraph';
 import { allocationPaths, passivePlanningContext, refundableBranches, PASSIVE_POINT_LIMIT, type PassivePlan } from './passivePlanner';
@@ -49,6 +50,12 @@ const key = (plan: PassivePlan) => `${[...plan.allocate].sort((a, b) => a - b)}/
 const statsOf = (response: CalculateBuildResponse) => Object.fromEntries(response.stats
   .filter(stat => COLLECT_STATS.includes(stat.id) && stat.value !== null).map(stat => [stat.id, stat.value as number]));
 
+function uniqueName(text: string): string | undefined {
+  const lines = text.split('\n');
+  const header = lines.findIndex(line => itemRarity(line) === 'UNIQUE');
+  return header < 0 ? undefined : lines[header + 1]?.trim();
+}
+
 /** Search each jewel against its own engine-derived topology, then verify exact complete states. */
 export async function planJewelPassiveUpgrades(options: JewelPassivePlannerOptions): Promise<JewelPassivePlannerResult> {
   const { request, objective, signal } = options;
@@ -73,6 +80,7 @@ export async function planJewelPassiveUpgrades(options: JewelPassivePlannerOptio
     catalog = { ...catalog, bases: [...catalog.bases, ...bases.filter(base => !catalog!.bases.some(existing => existing.name === base.name))
       .map(base => ({ name: base.name, category: 'jewel', level: base.drop_level, tags: base.tags, implicits: base.implicits }))] };
   }
+  const validate = catalog && replacementValidator(catalog, translate);
   const before = await calculate(request);
   result.evaluated += 1;
   result.baseline = statsOf(before);
@@ -131,11 +139,10 @@ export async function planJewelPassiveUpgrades(options: JewelPassivePlannerOptio
         const route = allocationRoutes(originalContext.graph, originalContext.allocated, originalContext.root, originalContext.grants, budget).get(socket!);
         if (!route) { issue(label, 'Socket is outside the point budget'); continue; }
         path = route;
-        const text = normalizeCopiedItem(choice.jewel.text);
-        await validateReplacement({ ...request, allocated_nodes: [...original, ...path] }, `Jewel@${socket}`, text, catalog!, translate);
+        const { source, normalized: text } = readCopiedItem(choice.jewel.text);
+        await validate!({ ...request, allocated_nodes: [...original, ...path] }, `Jewel@${socket}`, text);
         if (signal?.aborted) return cancel();
-        jewels = [...currentJewels.filter(jewel => jewel.socket_node !== socket), { socket_node: socket!, text }];
-        const uniqueName = (raw: string) => raw.match(/^Rarity:\s*UNIQUE\s*\n([^\n]+)/im)?.[1].trim();
+        jewels = [...currentJewels.filter(jewel => jewel.socket_node !== socket), { socket_node: socket!, text: source }];
         const limitLine = text.match(/^Limited to:\s*(.+)$/im)?.[1].trim();
         if (limitLine) {
           const limit = /^\d+$/.test(limitLine) ? Number(limitLine) : null;

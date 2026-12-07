@@ -170,10 +170,8 @@ fn connected_support_colours(
     counts
 }
 
-/// Stage 2: closes out config consumption (the primary-path switch) — goes through
-/// `config_interpreter::interpret` when a ConfigCatalog is available (raw_inputs →
-/// conditions/multipliers/scalar wrapping/Config-attributed modifiers); falls back to
-/// the fields populated on `BuildConfig` at import time when the catalog is missing.
+/// Stage 2: interprets raw inputs using PoBR's bundled calculation options
+/// and any compatibility catalog entries, retaining imported fallback fields.
 /// Produces the base cfg (including backfilling the config multiplier bridge
 /// for the Effective gate); stage_build_cfg layers skill-derived pieces on top of it.
 pub(super) fn stage_resolve_config(

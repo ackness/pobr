@@ -58,7 +58,21 @@
   .shell-root .tree-panel .tree-bar label { display: inline-flex; align-items: center; gap: .4rem; font-size: var(--text-xs); color: var(--muted-foreground); }
   .shell-root .tree-panel .tree-bar [data-slot='select-trigger'] { width: auto; min-width: 5.5rem; max-width: 11rem; color: var(--foreground); }
   .shell-root .tree-panel .tree-bar .app-checkbox { flex: none; }
-  .shell-root .tree-panel .tree-search { display: inline-flex; flex: 0 1 auto; flex-wrap: nowrap; align-items: center; gap: .4rem; }
+  .tree-landmark { fill: none; stroke: var(--accent-gold-dim); stroke-width: 13; }
+  .landmark-start { stroke: var(--accent-gold-bright); stroke-width: 18; }
+  .landmark-jewel_socket { stroke: var(--color-cold); }
+  .tree-located-node circle { fill: none; stroke: var(--color-cold); stroke-width: 2; }
+  .tree-nearby-landmark { fill: #c3bbac; stroke: #101113; stroke-width: 3; paint-order: stroke; font-size: 11px; }
+  .tree-located-node text { fill: #fff; stroke: #101113; stroke-width: 3; paint-order: stroke; font-size: 13px; font-weight: 600; }
+  .tree-search-popup { position: absolute; z-index: 1; inset: calc(100% + .35rem) auto auto 0; width: min(22rem, calc(100vw - 3rem)); max-width: max(100%, 16rem); color: var(--popover-foreground); background: var(--popover); border: 1px solid var(--input); border-radius: .5rem; box-shadow: 0 .4rem 1rem rgb(0 0 0 / .28); }
+  .tree-search-popup ul { list-style: none; margin: 0; padding: .25rem; max-height: min(18rem, 36dvh); overflow-y: auto; overscroll-behavior: contain; }
+  .tree-search-popup li { display: grid; gap: .1rem; padding: .35rem .55rem; border-radius: .3rem; cursor: pointer; overflow-wrap: anywhere; }
+  .tree-search-popup li:is(:hover, [aria-selected='true']) { background: var(--accent); color: var(--accent-foreground); }
+  .tree-search-popup li[aria-selected='true'] { box-shadow: inset 2px 0 var(--ring); }
+  .tree-search-popup small, .tree-search-paging { color: var(--muted-foreground); font-size: var(--text-xs); }
+  .tree-search-paging { display: flex; align-items: center; justify-content: space-between; gap: .25rem; padding: .25rem; border-top: 1px solid var(--border); }
+  .shell-root .tree-panel .tree-bar-top:has(.tree-search-popup) { z-index: 8; }
+  .shell-root .tree-panel .tree-search { position: relative; display: inline-flex; flex: 0 1 auto; flex-wrap: nowrap; align-items: center; gap: .4rem; }
   .shell-root .tree-panel .tree-search input { width: 10rem; max-width: 100%; flex: 0 1 10rem; }
   .shell-root .tree-panel .tree-search-count { font-size: var(--text-xs); white-space: nowrap; color: var(--color-cold); }
   .shell-root .tree-panel .tree-heat { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .4rem; font-size: var(--text-xs); color: var(--muted-foreground); }

@@ -1,0 +1,10 @@
+.item-text-editor, .item-edit-fields { display: grid; gap: var(--space-2); min-width: 0; }
+.item-text-editor > .segmented, .item-edit-fields > button { justify-self: start; }
+.item-edit-field { display: grid; grid-template-columns: minmax(5rem, auto) minmax(0, 1fr) auto; align-items: baseline; gap: var(--space-2); }
+.item-edit-field > span { color: var(--text-muted); font-size: var(--text-xs); }
+.item-edit-field input, .item-edit-field textarea { width: 100%; min-width: 0; }
+.item-edit-field .item-edit-remove { padding: .2rem .5rem; }
+@media (max-width: 600px) {
+  .item-edit-field { grid-template-columns: minmax(0, 1fr) auto; gap: .125rem; }
+  .item-edit-field > span { grid-column: 1 / -1; }
+}

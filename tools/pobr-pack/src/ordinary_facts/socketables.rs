@@ -35,6 +35,8 @@ struct Policy {
     import_aliases: BTreeMap<String, Vec<String>>,
     excluded: BTreeMap<String, String>,
     compatibility: BTreeMap<String, Compatibility>,
+    #[serde(default)]
+    normal_compound_zeroes: BTreeMap<String, CompoundZero>,
     statement: String,
 }
 
@@ -43,6 +45,14 @@ struct Policy {
 struct Compatibility {
     name: String,
     effects_sha256: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CompoundZero {
+    category: String,
+    member: String,
+    descriptor_sha256: String,
 }
 
 #[expect(
@@ -308,6 +318,7 @@ fn project(
     let mut seen = BTreeSet::new();
     let mut names = BTreeSet::new();
     let mut exclusions_used = BTreeSet::new();
+    let mut unused_compound_zeroes: BTreeSet<_> = policy.normal_compound_zeroes.keys().collect();
     for source_row in 0..tables.len("SoulCores") {
         let raw = tables.row("SoulCores", source_row)?;
         let id = resolve(tables, "BaseItemTypes", &raw["BaseItemType"], "Id")?;
@@ -357,6 +368,7 @@ fn project(
         let mut slots = BTreeMap::<String, RuneSlotDef>::new();
         let mut selected = Vec::new();
         let mut failed = Vec::new();
+        let compound_zero = policy.normal_compound_zeroes.get(&id);
         for (row, p) in &packets {
             let category = text(&p["category"])?;
             let targets = policy
@@ -373,12 +385,33 @@ fn project(
             for (key, prefix) in [("normal", ""), ("bonded", "Bonded: ")] {
                 let values: Vec<(String, i64)> =
                     serde_json::from_value(p[key].clone()).map_err(|e| e.to_string())?;
-                match renderer.render(&values) {
+                let completion =
+                    compound_zero.filter(|rule| key == "normal" && rule.category == category);
+                let rendered = if let Some(rule) = completion {
+                    if !unused_compound_zeroes.remove(&id) {
+                        return Err(format!(
+                            "multiple packets for socketable compound binding: {id}"
+                        ));
+                    }
+                    renderer.render_with_compound_zero(
+                        &values,
+                        &rule.member,
+                        &rule.descriptor_sha256,
+                    )
+                } else {
+                    renderer.render(&values)
+                };
+                match rendered {
                     Ok((text, evidence)) => {
                         lines.extend(text.into_iter().map(|line| {
                             format!("{prefix}{}", pobr_data::text::strip_display_markup(&line))
                         }));
-                        selected.push(json!({"source_row":row,"packet":key,"prefix":prefix,"evidence":evidence}));
+                        let mut selection = json!({"source_row":row,"packet":key,"prefix":prefix,"evidence":evidence});
+                        if let Some(rule) = completion {
+                            selection["completed_compound_stat"] =
+                                json!({"id":rule.member,"value":0});
+                        }
+                        selected.push(selection);
                     }
                     Err(error) => failed.push(json!({"source_row":row,"packet":key,"error":error})),
                 }
@@ -394,6 +427,11 @@ fn project(
         let mode = if failed.is_empty() {
             "target-csd"
         } else {
+            if compound_zero.is_some() {
+                return Err(format!(
+                    "unrenderable socketable with compound binding {id}: {failed:?}"
+                ));
+            }
             let binding = policy
                 .compatibility
                 .get(&id)
@@ -456,6 +494,11 @@ fn project(
     }
     if exclusions_used.len() != policy.excluded.len() {
         return Err("unused socketable exclusion".into());
+    }
+    if !unused_compound_zeroes.is_empty() {
+        return Err(format!(
+            "unused socketable compound bindings: {unused_compound_zeroes:?}"
+        ));
     }
     if alias_ids.len() != policy.import_aliases.len() {
         return Err("unused socketable import alias".into());

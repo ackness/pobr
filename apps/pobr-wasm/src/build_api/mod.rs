@@ -159,7 +159,8 @@ pub fn item_crafting_catalog_json() -> Result<String, String> {
 }
 
 pub fn normalize_item_draft_json(text: &str) -> Result<String, String> {
-    api::item_ops::normalize_item_draft_json(text, build_data).map_err(ApiError::into_json)
+    api::item_ops::normalize_item_draft_json(text, localize_input_text, build_data)
+        .map_err(ApiError::into_json)
 }
 
 pub fn unique_catalog_json() -> Result<String, String> {

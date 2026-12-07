@@ -11,6 +11,7 @@ import { headlineDpsStat, minionDpsNote } from '../lib/mainMinion';
 import { classDisplayName } from '../lib/nativeDisplayNames';
 import { bindT, damageTypeLabel, enemyTierLabel, grantedSourceLabel, slotLabel, statNameLabel, type Lang } from '../lib/i18n';
 import { contributionLabel, removalChange } from '../lib/sourceContributions';
+import { hasEquippedSource, type EquipmentSource } from '../lib/equipmentSlots';
 import { activeSkillEffects } from '../lib/skillSelection';
 import { skillDisplayName } from '../lib/skillNames';
 import { unmodelledMetaTriggerNote } from '../lib/triggerNotes';
@@ -51,10 +52,11 @@ function describe(finding: Finding, lang: Lang, catalog: ReadonlyMap<string, Gem
   }
 }
 
-export function Overview({ session, view, lang, navigate, focusStat, onSpirit, onImport, importNotice, onShare, onPlanTree, onPlanSupports }: {
+export function Overview({ session, view, lang, navigate, focusStat, onSpirit, onImport, importNotice, onShare, onPlanTree, onPlanSupports, onOpenEquipment }: {
   session: BuildSession; view: SettledCalc; lang: Lang; navigate: (route: Route) => void; focusStat: (id: string) => void;
   onSpirit?: () => void; onImport?: () => void; importNotice?: ReactNode; onShare?: () => void;
   onPlanTree?: () => void; onPlanSupports?: (group: number) => void;
+  onOpenEquipment?: (source: EquipmentSource, trigger: HTMLButtonElement) => void;
 }) {
   const tt = bindT(lang);
   const enemy = resolveEnemyTier(session.calcParams.enemy_tier, session.calcParams.config_inputs);
@@ -269,10 +271,16 @@ export function Overview({ session, view, lang, navigate, focusStat, onSpirit, o
               <div className="ov-compute-actions"><Button variant="outline" disabled={contributionBusy || !calc} onClick={computeContribution}>{contributionBusy ? tt('overview.measuring') : contribution ? tt('overview.measureAgain') : tt('calcs.runAttribution')}</Button>
                 {contributionBusy && <Button variant="ghost" onClick={job.cancel}>{tt('common.cancel')}</Button>}</div>{job.error && <p className="ov-muted" role="alert">{job.error}</p>}</div>
             : entries.length === 0 ? <p className="ov-muted">{tt('overview.contributionEmpty')}</p>
-              : <ol className="ov-rank ov-contrib">{entries.map(({ entry, delta }) => <li key={`${entry.kind}:${entry.id}`}><div>
-                <span className="ov-rank-name">{entry.kind === 'socket_group' ? groupName(Number(entry.id)) : contributionLabel(lang, entry.kind, entry.id)}</span>
-                <span className="ov-bar" data-sign={removalChange(delta) < 0 ? 'neg' : 'pos'}><span style={{ width: `${(Math.abs(delta) / biggest) * 100}%` }} /></span>
-                <span className="ov-rank-value">{tt(delta > 0 ? 'calcs.removalLoss' : 'calcs.removalGain').replace('{value}', formatStat(fieldStat, Math.abs(delta), lang))}{baseline > 0 && <em>{tt('format.parentheticalSuffix', { detail: `${formatNumber((Math.abs(delta) / baseline) * 100, 1, 1)}%` })}</em>}</span></div></li>)}</ol>}
+              : <ol className="ov-rank ov-contrib">{entries.map(({ entry, delta }) => {
+                const content = <>
+                  <span className="ov-rank-name">{entry.kind === 'socket_group' ? groupName(Number(entry.id)) : contributionLabel(lang, entry.kind, entry.id)}</span>
+                  <span className="ov-bar" data-sign={removalChange(delta) < 0 ? 'neg' : 'pos'}><span style={{ width: `${(Math.abs(delta) / biggest) * 100}%` }} /></span>
+                  <span className="ov-rank-value">{tt(delta > 0 ? 'calcs.removalLoss' : 'calcs.removalGain').replace('{value}', formatStat(fieldStat, Math.abs(delta), lang))}{baseline > 0 && <em>{tt('format.parentheticalSuffix', { detail: `${formatNumber((Math.abs(delta) / baseline) * 100, 1, 1)}%` })}</em>}</span>
+                </>;
+                return <li key={`${entry.kind}:${entry.id}`}>{onOpenEquipment && hasEquippedSource(entry, session)
+                  ? <button type="button" title={tt('overview.viewEquipment')} onClick={event => onOpenEquipment(entry, event.currentTarget)}>{content}</button>
+                  : <div>{content}</div>}</li>;
+              })}</ol>}
         </section>
 
         <section className="ov-sec" aria-labelledby="ov-trust">

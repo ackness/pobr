@@ -207,18 +207,18 @@ fn default_parser_rules()
             .mod_parser_rules()
             .map_err(|e| format!("failed to load mod_parser_rules.json: {e}"))?
             .ok_or_else(|| "data directory is missing overlay/mod_parser_rules.json".to_string())?;
-        let special = data
+        let ruleset = data
             .load_ruleset()
-            .map_err(|e| format!("failed to load ruleset: {e}"))?
-            .special_mods
-            .unwrap_or_default();
+            .map_err(|e| format!("failed to load ruleset: {e}"))?;
+        let (special_primary, special_vendor) = ruleset.special_mod_slices();
         let weapons = pobr_data::catalog::WeaponTypeTable(
             data.weapon_types()
                 .map_err(|e| format!("failed to load weapon_types.json: {e}"))?,
         );
-        pobr_rules::parse::mod_parser::CompiledParserRules::compile_for_tables(
+        pobr_rules::parse::mod_parser::CompiledParserRules::compile_for_tables_with_vendor(
             &doc,
-            &special,
+            special_primary,
+            special_vendor,
             &weapons,
             data.skill_type_table().map_err(|e| e.to_string())?.clone(),
         )

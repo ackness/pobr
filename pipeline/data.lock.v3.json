@@ -1,0 +1,35 @@
+{
+  "schema": "pobr-data-lock/v3",
+  "target": {
+    "game": "poe2",
+    "game_patch": "0.5.5.10",
+    "realm": "international"
+  },
+  "locale": "zh-CN",
+  "inputs": {
+    "facts": {
+      "repository": "ackness/repoe",
+      "tag": "facts/0.5.5.10-1",
+      "asset": "repoe-facts-0.5.5.10.zip",
+      "url": "https://github.com/ackness/repoe/releases/download/facts/0.5.5.10-1/repoe-facts-0.5.5.10.zip",
+      "bytes": 42849998,
+      "sha256": "d297cc919ca57187b0878cf739750547e98c7bcefcf7e7fceb9f622e3d44ea1d"
+    },
+    "locale": {
+      "repository": "ackness/poe2-zh-cn-stats",
+      "tag": "locale/0.5.5.10-1",
+      "asset": "pobr-locale-0.5.5.10.zip",
+      "url": "https://github.com/ackness/poe2-zh-cn-stats/releases/download/locale/0.5.5.10-1/pobr-locale-0.5.5.10.zip",
+      "bytes": 8473652,
+      "sha256": "ff19efe352cdb7806093c73353d9cef7c02f82467b4ebf7d96c6ef2000ba9651"
+    }
+  },
+  "compat_seed": {
+    "repository": "ackness/repoe",
+    "tag": "handoff/rollback-0.5.5.4.2-20261101",
+    "revision": "86f655bea4d9ca1ea95eec184c4217ca0912cefc",
+    "path": "handoff/rollback-0.5.5.4.2/game-build-part.zip",
+    "bytes": 3699436,
+    "sha256": "c93d17a4bb5f55a531712489a81d3800bf74c43350b6154ee226a0f5b5da4c64"
+  }
+}

@@ -3,9 +3,12 @@ import type { LineUsageLine, LineUsageStatus } from '../../../api/types';
 import { configLabel } from '../../../lib/configLabels';
 import { cleanLineText } from '../../../lib/modifierText';
 import {
-  ATTENTION, NO_FILTER, STATUS_ORDER, filterLedger, ledgerDisplayText, ledgerReason, lineText, sortLedger, sourceGroup, statusHint, statusLabel,
+  ATTENTION, NO_FILTER, STATUS_ORDER, ledgerRows, searchLedger, ledgerDisplayText, ledgerReason, lineText, sortLedger, sourceGroup, statusHint, statusLabel,
   statusRank, statusTone, summarise, toggleStatus,
 } from './ledger';
+
+const filterLedger = (lines: Parameters<typeof ledgerRows>[0], filter: typeof NO_FILTER, aliases?: Parameters<typeof searchLedger>[2]) =>
+  searchLedger(ledgerRows(lines, filter), filter.query, aliases);
 
 function line(status: LineUsageStatus, extra: Partial<LineUsageLine> = {}): LineUsageLine {
   return { source_kind: 'ItemAffix', source_id: 'item.helmet.explicit', slot: 'Helmet', holder: 'Hubris Circlet', text: `text of ${status}`,
@@ -194,4 +197,11 @@ describe('toggleStatus', () => {
     expect([...two!].sort()).toEqual(['inactive', 'unparsed']);
     expect(toggleStatus(toggleStatus(two, 'unparsed'), 'inactive')).toBeNull();
   });
+});
+
+it('searches translated rows beyond the first page with mixed-language terms', () => {
+  const firstPage = Array.from({ length: 80 }, () => line('applied', { text: 'Fire Damage' }));
+  const target = line('applied', { text: 'Critical Damage Bonus' });
+  expect(filterLedger([...firstPage, target], { ...NO_FILTER, query: '暴擊 damage' },
+    row => row === target ? '暴击伤害加成' : '火焰伤害')).toEqual([target]);
 });

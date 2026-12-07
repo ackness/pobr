@@ -6,7 +6,9 @@ import { ItemsPanel } from './ItemsPanel';
 
 // Replay native handlers with state retained across SSR renders, without a browser dependency.
 const harness = vi.hoisted(() => ({ buttons: [] as ComponentProps<'button'>[],
-  toolKeys: [] as { name: string; key: string | null }[], inputs: [] as ComponentProps<'input'>[], compare: vi.fn(), newCrafter: vi.fn(), crafter: vi.fn(), reforge: vi.fn(), craftUnavailable: false, craftLoading: false }));
+  toolKeys: [] as { name: string; key: string | null }[], inputs: [] as ComponentProps<'input'>[],
+  compare: vi.fn(), fit: vi.fn(), newCrafter: vi.fn(), crafter: vi.fn(), reforge: vi.fn(),
+  previewShow: vi.fn(), previewClear: vi.fn(), usePreview: false, craftUnavailable: false, craftLoading: false }));
 // Observe React's reconciliation identity at the real parent boundary; child
 // state tests alone cannot catch a parent resetting the entire tool via its key.
 vi.mock('react/jsx-runtime', async original => {
@@ -46,6 +48,7 @@ vi.mock('../../hooks/useLocalizedLines', async original => ({ ...await original<
   useLocalizedNames: (names: { name: string }[]) => names.map(entry => entry.name),
 }));
 vi.mock('../../api/backend', () => ({ getBackend: async () => ({ reforgeRunes: harness.reforge, calculateBuild: harness.compare }) }));
+vi.mock('../../lib/equipmentFitting', () => ({ fitEquipment: (...args: unknown[]) => harness.fit(...args) }));
 vi.mock('./ItemCrafter', () => ({ ItemCrafter: (props: unknown) => { harness.newCrafter(props); return null; },
   useEquippedItemDraft: (text: string | undefined) => ({ error: false,
     draft: text && !harness.craftLoading ? { source: text, text, base: harness.craftUnavailable ? undefined : { name: 'Sapphire Ring' }, catalog: {} } : null }),
@@ -54,13 +57,14 @@ vi.mock('./ItemCrafter', () => ({ ItemCrafter: (props: unknown) => { harness.new
 vi.mock('./UniqueCatalog', () => ({ UniqueCatalog: () => null }));
 vi.mock('./ItemOptimizer', () => ({ ItemOptimizer: () => null }));
 vi.mock('./ItemContribution', () => ({ ItemContribution: () => null }));
+vi.mock('../affixes/ItemAffixEditor', () => ({ ItemAffixEditor: ({ value }: { value: string }) => <textarea defaultValue={value} /> }));
 vi.mock('./ItemDisplay', () => ({ ItemDisplay: () => null }));
 vi.mock('./RuneSocketPicker', () => ({ RuneSocketPicker: ({ socket }: { socket: string }) => <button role="combobox" aria-label={socket} /> }));
 vi.mock('../shared/CopyButton', () => ({ CopyButton: () => <button>Copy</button> }));
 vi.mock('../shared/NoteEditor', () => ({ NoteEditor: () => null }));
 vi.mock('../shared/WeaponSetControl', () => ({ WeaponSetControl: () => null }));
 vi.mock('../shared/AppSelect', () => ({ AppSelect: () => null }));
-vi.mock('../shared/PreviewContext', () => ({ usePreview: () => null }));
+vi.mock('../shared/PreviewContext', () => ({ usePreview: () => harness.usePreview ? { state: null, show: harness.previewShow, showChanges: vi.fn(), clear: harness.previewClear } : null }));
 
 const text = 'Rarity: RARE\nVictory Ring\nSapphire Ring\n+50 to maximum Life';
 function session() {
@@ -86,8 +90,12 @@ beforeEach(() => {
   hooks.reset();
   harness.craftUnavailable = false;
   harness.craftLoading = false;
+  harness.usePreview = false;
   harness.crafter.mockClear();
   harness.compare.mockReset();
+  harness.fit.mockReset();
+  harness.previewShow.mockClear();
+  harness.previewClear.mockClear();
   harness.newCrafter.mockClear();
   vi.stubGlobal('requestAnimationFrame', (callback: () => void) => callback());
 });
@@ -107,7 +115,7 @@ it('offers trade search in item details and hands off the inspected slot without
 it('shows one library slot cue and only renders replacement actions for compatible items', () => {
   const current = session();
   const html = render(current);
-  expect(html.match(/Select an equipment slot first/g)).toHaveLength(1);
+  expect(html.match(/Try on library items here/g)).toHaveLength(1);
   expect(html).toContain('Victory Ring');
   expect(harness.buttons.some(props => props.children === 'Compare' || props.children === 'Equip')).toBe(false);
   button('Ring 1').onClick!({} as never);
@@ -197,35 +205,102 @@ it('passes the selected main-hand slot into the new-item crafter', () => {
   expect(harness.newCrafter).toHaveBeenLastCalledWith(expect.objectContaining({ selectedSlot: 'weapon1' }));
 });
 
-it('renders library comparisons through the shared before/after card and invalidates them on build changes', async () => {
+it('renders library comparisons through the shared before/after card, switches slots without editing, applies only the chosen slot, and invalidates on build changes', async () => {
   const current = session();
-  current.calc = { stats: [{ id: 'CombinedDPS', value: 100 }, { id: 'TotalEHP', value: 200 }, { id: 'Life', value: 50 }] } as BuildSession['calc'];
-  harness.compare.mockResolvedValue({ stats: [{ id: 'CombinedDPS', value: 150 }, { id: 'TotalEHP', value: 180 }, { id: 'Life', value: 100 }] });
-  render(current); button('Ring 1').onClick!({} as never);
-  render(current); button('Compare').onClick!({} as never);
-  await vi.waitFor(() => expect(harness.compare).toHaveBeenCalledWith(expect.objectContaining({ breakdowns: [] })));
+  const secondRing = text.replace('Victory Ring', 'Second Ring');
+  const candidate = text.replace('Victory Ring', 'Candidate Ring').replace('+50', '+90');
+  current.items = [{ slot: 'ring1', text }, { slot: 'ring2', text: secondRing }];
+  current.library.items = [{ id: 'cand', kind: 'item', slot: 'ring1', name: 'Candidate Ring', text: candidate }];
+  const before = [{ id: 'CombinedDPS', value: 100 }, { id: 'TotalEHP', value: 200 }, { id: 'Life', value: 50 }];
+  current.calc = { stats: before } as BuildSession['calc'];
+  harness.fit.mockResolvedValue({
+    text: candidate,
+    before,
+    positions: [
+      { slot: 'ring1', after: [{ id: 'CombinedDPS', value: 150 }, { id: 'TotalEHP', value: 180 }, { id: 'Life', value: 100 }], unsupported: [] },
+      { slot: 'ring2', after: [{ id: 'CombinedDPS', value: 170 }, { id: 'TotalEHP', value: 220 }, { id: 'Life', value: 120 }], unsupported: [] },
+    ],
+  });
+  render(current);
+  // Library try-on starts directly from the item row without selecting a paper-doll slot first.
+  button('Try on').onClick!({ currentTarget: {} } as never);
+  await vi.waitFor(() => expect(harness.fit).toHaveBeenCalledWith(
+    expect.any(Object), before, candidate, ['ring1', 'ring2'], expect.any(AbortSignal),
+  ));
   await Promise.resolve();
   const html = render(current);
   expect(html).toContain('data-stat="CombinedDPS"');
   expect(html).toContain('+50.0%');
   expect(html).toContain('100</span> → <b class="swap-after">150');
+  expect(current.setItems).not.toHaveBeenCalled();
+
+  // Switching ring destinations updates the preview without touching equipped items.
+  const ring2Choice = harness.buttons.find(props => !props['aria-label'] && props['aria-pressed'] === false && JSON.stringify(props.children).includes('Ring 2'));
+  expect(ring2Choice).toBeDefined();
+  ring2Choice!.onClick!({} as never);
+  const switched = render(current);
+  expect(switched).toContain('+70.0%');
+  expect(switched).toContain('100</span> → <b class="swap-after">170');
+  expect(current.setItems).not.toHaveBeenCalled();
+
+  // Confirming writes only the chosen slot and preserves the other ring.
+  button('Equip in Ring 2').onClick!({} as never);
+  expect(current.setItems).toHaveBeenCalledTimes(1);
+  expect(current.setItems).toHaveBeenCalledWith([
+    { slot: 'ring1', text },
+    { slot: 'ring2', text: candidate },
+  ]);
+
+  // Changing the build invalidates any active try-on preview immediately.
+  render(current);
+  button('Try on').onClick!({ currentTarget: {} } as never);
+  await vi.waitFor(() => expect(harness.fit).toHaveBeenCalledTimes(2));
+  await Promise.resolve();
+  expect(render(current)).toContain('class="swap-gain-card"');
   current.currentRequest = () => ({ items: [] });
   expect(render(current)).not.toContain('class="swap-gain-card"');
 });
 
 it('passes the main minion headline and per-minion note to a saved-item comparison', async () => {
   const current = session();
-  current.calc = { stats: [{ id: 'CombinedDPS', value: 0 }, { id: 'MainMinionDPS', value: 100 }],
-    main_minion_index: 2, minions: [{ index: 2, name: 'Wolf' }] } as BuildSession['calc'];
-  harness.compare.mockResolvedValue({ stats: [{ id: 'CombinedDPS', value: 0 }, { id: 'MainMinionDPS', value: 150 }] });
-  render(current); button('Ring 1').onClick!({} as never);
-  render(current); button('Compare').onClick!({} as never);
-  await vi.waitFor(() => expect(harness.compare).toHaveBeenCalledOnce());
+  const before = [{ id: 'CombinedDPS', value: 0 }, { id: 'MainMinionDPS', value: 100 }];
+  current.calc = { stats: before, main_minion_index: 2, minions: [{ index: 2, name: 'Wolf' }] } as BuildSession['calc'];
+  harness.fit.mockResolvedValue({
+    text,
+    before,
+    positions: [{ slot: 'ring1', after: [{ id: 'CombinedDPS', value: 0 }, { id: 'MainMinionDPS', value: 150 }], unsupported: [] }],
+  });
+  render(current);
+  button('Try on').onClick!({ currentTarget: {} } as never);
+  await vi.waitFor(() => expect(harness.fit).toHaveBeenCalledOnce());
   await Promise.resolve();
   const html = render(current);
   expect(html).toContain('data-stat="MainMinionDPS"');
   expect(html).toContain('+50.0%');
   expect(html).toContain('Wolf · per minion');
+});
+
+it('clears hover previews when starting try-on and lets legacy unslotted library items try on across all slots', async () => {
+  const current = session();
+  harness.usePreview = true;
+  current.calc = { stats: [{ id: 'CombinedDPS', value: 100 }] } as BuildSession['calc'];
+  current.library.items = [{ id: 'legacy', kind: 'item', name: 'Legacy Ring', text }];
+  harness.fit.mockResolvedValue({
+    text,
+    before: current.calc!.stats,
+    positions: [{ slot: 'ring1', after: [{ id: 'CombinedDPS', value: 120 }], unsupported: [] }],
+  });
+
+  render(current);
+  button('Try on').onClick!({ currentTarget: {} } as never);
+  await vi.waitFor(() => expect(harness.fit).toHaveBeenCalledWith(
+    expect.any(Object), current.calc!.stats, text, expect.arrayContaining(['helmet', 'ring1', 'ring2', 'Flask 1', 'Charm 1', 'arm1', 'leg2']), expect.any(AbortSignal),
+  ));
+  expect(harness.previewClear).toHaveBeenCalled();
+  await Promise.resolve();
+  const html = render(current);
+  expect(html).toContain('class="item-fit"');
+  expect(html).toContain('Preview only');
 });
 
 

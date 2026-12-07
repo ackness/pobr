@@ -16,7 +16,7 @@ import sys
 import tempfile
 
 from pipeline.runtime import data_bundle as bundle
-from pipeline.runtime import data_snapshot
+from pipeline.runtime import data_snapshot, v3_lock
 from pipeline.imports import data_imports
 from pipeline.imports.data_imports import (OwnerInputs, acquire, encoded, pinned, regular, replace_atomically,
                                            require, source_address, unpack, validate_pin, write)
@@ -95,6 +95,8 @@ RETIRED_LOCK_FIELDS = frozenset({"generation", "previous_id", "owner_publication
 
 
 def validate(lock):
+    if lock.get("schema") == v3_lock.SCHEMA:
+        return v3_lock.validate_active(lock)
     require(lock.get("schema") == DATA_LOCK_SCHEMA, "Unknown build data lock")
     # The RePoE game part carries the crafting catalog; PoBR projects nothing.
     require("crafting" not in lock, "Crafting facts are not a PoBR input; the game part carries the catalog")
@@ -162,6 +164,14 @@ def prepare(lock_path, output, cache, shared_root=ROOT / "data/overlay-common",
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".build-data-", dir=output.parent) as temporary:
         temp = Path(temporary)
+        if lock.get("schema") == v3_lock.SCHEMA:
+            from pipeline.runtime import active_data
+            require(not local_parts and expect_identity, "Active v3 data requires formal inputs and output pins")
+            stage = temp / "result"
+            receipt = active_data.compile_bundle(lock, stage, temp, cache, shared_root, offline)
+            require(regular(lock_path) == lock_raw, "Build data lock changed during prepare")
+            stage.rename(output)
+            return receipt
         fetcher = fetcher or OwnerInputs(temp / "git")
         files = {}
         for kind, spec in lock["packages"].items():
@@ -381,7 +391,8 @@ def main():
         from pipeline.imports import api_fixtures
         fixtures = api_fixtures.prepare(args.lock, args.cache, args.offline)
         if args.install:
-            owned = set(bundle.decode(regular(args.lock))["shared_files"])
+            selected = bundle.decode(regular(args.lock))
+            owned = v3_lock.OWNED_SHARED if selected["schema"] == v3_lock.SCHEMA else set(selected["shared_files"])
             install(output, args.install, owned)
             if args.install.resolve() == (ROOT / "data").resolve():
                 api_fixtures.install(fixtures)

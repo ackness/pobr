@@ -721,3 +721,211 @@ fn the_load_keeps_only_native_packets_the_engine_maps() {
         .collect();
     assert_eq!(loaded, mapped);
 }
+
+/// Every mapped native passive node in the current pack must match the legacy
+/// text parser on name, mod type, value, flags, keyword flags, and tags
+/// (modulo the parser's C5 DamageType metadata tag on typed damage names).
+#[test]
+fn every_mapped_native_passive_in_current_pack_matches_text_parser() {
+    use pobr_rules::ModTag;
+    use pobr_rules::ingest::passive::{AllocatedNode, NativePassiveInput, select_native_passive};
+    use pobr_rules::parse::mod_parser::{ParseCtx, ParseStatus};
+
+    let data = super::test_data();
+    let rules = data
+        .parser_rules
+        .as_deref()
+        .expect("current pack parser rules");
+    let ctx = ParseCtx::with_engine(rules);
+    let mut checked_nodes = 0usize;
+    let mut checked_ids = std::collections::BTreeSet::new();
+    let mut mismatches = Vec::new();
+
+    for node in data.passive_nodes.values() {
+        let Some(packet) = node.native_stats.as_ref() else {
+            continue;
+        };
+        if node.ascendancy_id.is_some() {
+            continue;
+        }
+        let allocated = AllocatedNode {
+            node_id: NodeId(node.skill),
+            ascendancy: false,
+            modifier_texts: node.stats.clone(),
+            native: Some(NativePassiveInput {
+                packet: packet.clone(),
+                ineligible: None,
+            }),
+        };
+        let native_mod = match select_native_passive(&allocated) {
+            Some(Ok(m)) => m,
+            Some(Err(diag)) => {
+                mismatches.push(format!(
+                    "node {}: native rejected: {:?}",
+                    node.skill, diag.reason
+                ));
+                continue;
+            }
+            None => continue,
+        };
+        let stat_id = &packet.stats[0].id;
+        checked_nodes += 1;
+        checked_ids.insert(stat_id.clone());
+
+        let origin = native_mod.origin.as_ref().expect("native origin");
+        assert_eq!(origin.source_id.id, format!("node.{}", node.skill));
+        assert_eq!(origin.native_stat.as_ref(), Some(&packet.stats[0]));
+
+        if node.stats.len() != 1 {
+            mismatches.push(format!(
+                "node {} ({stat_id}): expected 1 line, got {:?}",
+                node.skill, node.stats
+            ));
+            continue;
+        }
+        let parsed = ctx.parse(&node.stats[0]).unwrap();
+        if parsed.status != ParseStatus::Parsed
+            || parsed.unparsed.is_some()
+            || parsed.mods.len() != 1
+        {
+            mismatches.push(format!(
+                "node {} ({stat_id}) {:?}: parser status={:?} unparsed={:?} mods={}",
+                node.skill,
+                node.stats[0],
+                parsed.status,
+                parsed.unparsed,
+                parsed.mods.len()
+            ));
+            continue;
+        }
+        let text_mod = &parsed.mods[0];
+        let text_tags_non_dt: Vec<_> = text_mod
+            .tags
+            .iter()
+            .filter(|t| !matches!(t, ModTag::DamageType(_)))
+            .cloned()
+            .collect();
+        let same = native_mod.name == text_mod.name
+            && native_mod.mod_type == text_mod.mod_type
+            && native_mod.value == text_mod.value
+            && native_mod.flags == text_mod.flags
+            && native_mod.keyword_flags == text_mod.keyword_flags
+            && native_mod.tags == text_tags_non_dt;
+        if !same {
+            mismatches.push(format!(
+                "node {} ({stat_id}) {:?}: native=({}, {:?}, {:?}, flags={:?}, kw={:?}, tags={:?}) != text=({}, {:?}, {:?}, flags={:?}, kw={:?}, tags={:?})",
+                node.skill,
+                node.stats[0],
+                native_mod.name,
+                native_mod.mod_type,
+                native_mod.value,
+                native_mod.flags,
+                native_mod.keyword_flags,
+                native_mod.tags,
+                text_mod.name,
+                text_mod.mod_type,
+                text_mod.value,
+                text_mod.flags,
+                text_mod.keyword_flags,
+                text_tags_non_dt,
+            ));
+        }
+    }
+
+    assert!(
+        mismatches.is_empty(),
+        "native passive parity mismatches ({}):\n{}",
+        mismatches.len(),
+        mismatches.join("\n")
+    );
+    assert!(
+        checked_nodes > 500 && checked_ids.len() >= 30,
+        "expected broad verified passive coverage, got {checked_nodes} nodes / {} ids",
+        checked_ids.len()
+    );
+}
+
+/// Newly mapped native passive families (attributes, resistances, defences,
+/// regen) produce real calculated output even when the text parser is absent.
+#[test]
+fn native_passive_newly_mapped_families_calculate_without_parser() {
+    let mut no_parser = super::test_data().clone();
+    no_parser.parser_rules = None;
+    let sample_ids = [
+        "base_strength",
+        "base_dexterity",
+        "base_intelligence",
+        "base_cold_damage_resistance_%",
+        "base_lightning_damage_resistance_%",
+        "base_chaos_damage_resistance_%",
+        "life_regeneration_rate_+%",
+        "mana_regeneration_rate_+%",
+        "physical_damage_reduction_rating_+%",
+        "evasion_rating_+%",
+        "maximum_energy_shield_+%",
+        "block_chance_+%",
+    ];
+    let chosen: Vec<u32> = sample_ids
+        .iter()
+        .map(|stat_id| {
+            no_parser
+                .passive_nodes
+                .values()
+                .find(|n| {
+                    n.kind == PassiveNodeKind::Normal
+                        && n.ascendancy_id.is_none()
+                        && n.unlock_constraint.is_none()
+                        && n.variants.is_empty()
+                        && n.native_stats
+                            .as_ref()
+                            .is_some_and(|p| p.stats.len() == 1 && p.stats[0].id == *stat_id)
+                })
+                .unwrap_or_else(|| panic!("expected a node for {stat_id} in current pack"))
+                .skill
+        })
+        .collect();
+    let nodes_csv = chosen
+        .iter()
+        .map(u32::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
+    let build_0_5 = |nodes: &str| {
+        let mut b = build(nodes);
+        b.tree_version = Some("0_5".into());
+        b
+    };
+    let baseline = run(&build_0_5(""), &no_parser);
+    let diagnosis = run(&build_0_5(&nodes_csv), &no_parser);
+    assert!(
+        diagnosis.unparsed_lines.is_empty(),
+        "unparsed={:?}, diagnostics={:?}",
+        diagnosis.unparsed_lines,
+        diagnosis.session.native_passive_diagnostics()
+    );
+    assert!(diagnosis.session.native_passive_diagnostics().is_empty());
+    let base_out = baseline.session.output();
+    let out = diagnosis.session.output();
+    assert!(out.strength > base_out.strength);
+    assert!(out.dexterity > base_out.dexterity);
+    assert!(out.intelligence > base_out.intelligence);
+    assert!(out.cold_resistance > base_out.cold_resistance);
+    assert!(out.lightning_resistance > base_out.lightning_resistance);
+    assert!(out.chaos_resistance > base_out.chaos_resistance);
+    for mod_name in [
+        "LifeRegen",
+        "ManaRegen",
+        "Armour",
+        "Evasion",
+        "EnergyShield",
+        "BlockChance",
+    ] {
+        let mods = diagnosis.session.mods_named(mod_name);
+        assert!(
+            !mods.is_empty()
+                && mods
+                    .iter()
+                    .all(|m| m.origin.as_ref().unwrap().native_stat.is_some()),
+            "expected native modifier for {mod_name}"
+        );
+    }
+}

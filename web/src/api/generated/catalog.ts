@@ -61,10 +61,13 @@ name_zh_cn: string | null,
  */
 colour: AttributeChoice | null, is_support: boolean,
 /**
- * Whether it's a Lineage special support gem (determined from the gem
- * base id; used for the frontend badge plus optimizer candidate filtering).
+ * Whether this Lineage support has the native lineage tag or legacy base id.
  */
 is_lineage: boolean,
+/**
+ * Known minimum character level for using this support at gem level one.
+ */
+support_level_requirement?: number,
 /**
  * Whether this unique-granted effect is hidden by the gem picker.
  */
@@ -80,7 +83,11 @@ tags: Array<string>, };
 
 export type ItemAugmentInfo = { sockets: number, max_sockets: number, runes: Array<string>, editable: boolean, reason?: string, options: Array<RuneCatalogEntry>, };
 
-export type ItemLineJson = { text: string,
+export type ItemLineJson = {
+/**
+ * Half-open line range in the original item text.
+ */
+source_lines?: [number, number], text: string,
 /**
  * `name` / `base` / `struct` / `implicit` / `explicit` / `enchant` / `rune` / `class_req`.
  */

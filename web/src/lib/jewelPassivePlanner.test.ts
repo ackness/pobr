@@ -99,10 +99,15 @@ describe('joint jewel and passive planning', () => {
 
   it('rejects invalid item types and level requirements without silently calculating them', async () => {
     const { options } = setup([node(1, [2]), node(2, [], { kind: 'jewel_socket' })], { allocated_nodes: [2] }, () => 100);
-    const result = await planJewelPassiveUpgrades({ ...options, candidates: [
-      { ...candidate(), jewel: { socket_node: 2, text: `${text('Synergy')}\nLevelReq: 99` } },
-      { ...candidate('Wrong'), jewel: { socket_node: 2, text: 'Rarity: NORMAL\nUnknown' } },
+    const batches: string[][] = [];
+    const result = await planJewelPassiveUpgrades({ ...options, translate: async lines => {
+      batches.push(lines);
+      return lines.map(name => name === 'Ruby' ? '红玉' : name);
+    }, candidates: [
+      { ...candidate(), jewel: { socket_node: 2, text: `${text('Synergy').replace('Ruby', '红玉')}\nLevelReq: 99` } },
+      { ...candidate('Wrong'), jewel: { socket_node: 2, text: 'Rarity: NORMAL\n未知基底' } },
     ] });
+    expect(batches).toEqual([['Ruby'], ['Ruby']]);
     expect(result.diagnostics.join(' ')).toContain('item-level');
     expect(result.diagnostics.join(' ')).toContain('unknown-base');
     expect(result.plans).toEqual([]);

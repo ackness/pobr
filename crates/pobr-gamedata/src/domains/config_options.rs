@@ -1,12 +1,13 @@
-//! `overlay/config_options.json` loader — the config options catalog
-//! (542+ entries of declarative effects DSL plus handler_id exceptions),
-//! schema in [`pobr_data::catalog::config_def`].
-//!
-//! PoB2-derived compatibility data (probe-based induction of
-//! ConfigOptions.lua's apply closures) imported from the RePoE owner
-//! package; consumer = `pobr-core::rules::config_interpreter`.
+//! PoBR calculation options and the optional `overlay/config_options.json`
+//! compatibility catalog, both using [`pobr_data::catalog::config_def`].
 
-use pobr_data::catalog::config_def::ConfigOptionsDef;
+use std::collections::BTreeMap;
+use std::sync::LazyLock;
+
+use pobr_data::catalog::config_def::{
+    ConfigEffect, ConfigInputType, ConfigOptionDef, ConfigOptionsDef,
+};
+use pobr_data::catalog::value_expr::{EffectTarget, ValueExpr};
 
 use crate::{GameData, LoadError};
 
@@ -56,27 +57,116 @@ const OWNED_CONFIG_OPTIONS: &[(&str, &str)] = &[
     ),
 ];
 
-impl GameData {
-    /// Loads the config options catalog (always resolved under
-    /// `overlay/`; `_meta` is ignored by serde) and applies the PoBR-owned
-    /// options on top of it.
-    ///
-    /// When the table is missing, the caller tolerates it and falls back
-    /// to the fields populated on `BuildConfig` at import time.
-    pub fn config_options(&self) -> Result<ConfigOptionsDef, LoadError> {
-        let mut catalog: ConfigOptionsDef =
-            self.load_json_at(self.overlay_path("config_options.json"))?;
-        // The imported catalog repeats `conditionEnemyExitedPresenceRecently`
-        // (PoB2 gives the "exited" and "entered" Presence checks one input).
-        // Keep one entry per var; the later entry wins.
-        catalog.options = crate::paths::merge_by_key(Vec::new(), catalog.options, |o| &o.var);
-        for (name, text) in OWNED_CONFIG_OPTIONS {
-            let own: ConfigOptionsDef = serde_json::from_str(text)
-                .unwrap_or_else(|err| panic!("bundled {name} is invalid: {err}"));
-            catalog.options = crate::paths::merge_by_key(catalog.options, own.options, |o| &o.var);
+/// Calculation options available without a compatibility catalog.
+pub fn owned_config_options() -> &'static [ConfigOptionDef] {
+    static OPTIONS: LazyLock<Vec<ConfigOptionDef>> =
+        LazyLock::new(|| calculation_options(Vec::new()));
+    OPTIONS.as_slice()
+}
+
+fn calculation_options(compatibility: Vec<ConfigOptionDef>) -> Vec<ConfigOptionDef> {
+    let mut options: BTreeMap<_, _> = compatibility
+        .into_iter()
+        .map(|option| (option.var.clone(), option))
+        .collect();
+    for (name, text) in OWNED_CONFIG_OPTIONS {
+        let owned: ConfigOptionsDef = serde_json::from_str(text)
+            .unwrap_or_else(|err| panic!("bundled {name} is invalid: {err}"));
+        for option in owned.options {
+            options.insert(option.var.clone(), option);
         }
-        catalog.options.sort_by(|a, b| a.var.cmp(&b.var));
-        Ok(catalog)
+    }
+    for mut option in enemy_encounter_options() {
+        if let Some(display) = options.remove(&option.var) {
+            option.section = display.section;
+            option.label = display.label;
+            option.tooltip = display.tooltip;
+            option.list_options = display.list_options;
+            option.visibility = display.visibility;
+        }
+        options.insert(option.var.clone(), option);
+    }
+    options.into_values().collect()
+}
+
+/// Interpret an explicitly configured opponent using the game stat families
+/// `base_{fire,cold,lightning,chaos}_damage_resistance_%`, `monster_base_block_%`
+/// and `additional_physical_damage_reduction_%`. Resistances supply the base
+/// before debuffs. The tier selector chooses a PoBR encounter preset.
+fn enemy_encounter_options() -> impl Iterator<Item = ConfigOptionDef> {
+    use ConfigInputType::{CountAllowZero, Integer, List};
+
+    [
+        ("enemyFireResist", CountAllowZero, "FireResist", true),
+        ("enemyColdResist", CountAllowZero, "ColdResist", true),
+        (
+            "enemyLightningResist",
+            CountAllowZero,
+            "LightningResist",
+            true,
+        ),
+        ("enemyChaosResist", CountAllowZero, "ChaosResist", true),
+        ("enemyBlockChance", CountAllowZero, "BlockChance", false),
+        (
+            "enemyPhysicalReduction",
+            Integer,
+            "PhysicalDamageReduction",
+            true,
+        ),
+    ]
+    .map(|(var, input_type, name, enemy_source)| ConfigOptionDef {
+        effects: vec![ConfigEffect {
+            target: EffectTarget::Enemy,
+            name: name.into(),
+            mod_type: "BASE".into(),
+            value: Some(ValueExpr::input()),
+            value_bool: None,
+            value_text: None,
+            list_value: None,
+            emit_if: None,
+            tags: Vec::new(),
+            flags: Vec::new(),
+            keyword_flags: Vec::new(),
+            source: enemy_source.then(|| "EnemyConfig".into()),
+        }],
+        ..encounter_option(var, input_type)
+    })
+    .into_iter()
+    .chain(std::iter::once(ConfigOptionDef {
+        handler_id: Some("config:enemyIsBoss".into()),
+        ..encounter_option("enemyIsBoss", List)
+    }))
+}
+
+fn encounter_option(var: &str, input_type: ConfigInputType) -> ConfigOptionDef {
+    ConfigOptionDef {
+        var: var.into(),
+        input_type,
+        section: "Enemy Stats".into(),
+        label: None,
+        tooltip: None,
+        default: None,
+        list_options: Vec::new(),
+        visibility: Default::default(),
+        imply_conditions: Vec::new(),
+        effects: Vec::new(),
+        option_effects: BTreeMap::new(),
+        handler_id: None,
+        handler_reason: None,
+        verified: true,
+    }
+}
+
+impl GameData {
+    /// Loads the compatibility catalog and applies PoBR's calculation options.
+    /// Callers that tolerate a missing table can use [`owned_config_options`]
+    /// alongside their legacy fallback.
+    pub fn config_options(&self) -> Result<ConfigOptionsDef, LoadError> {
+        let catalog: ConfigOptionsDef =
+            self.load_json_at(self.overlay_path("config_options.json"))?;
+        Ok(ConfigOptionsDef {
+            options: calculation_options(catalog.options),
+        })
     }
 }
 
@@ -143,5 +233,34 @@ mod tests {
         assert_eq!(options.iter().filter(|o| o.var == "zzRepeated").count(), 1);
         assert_eq!(label("zzRepeated").as_deref(), Some("second"));
         assert!(options.array_windows().all(|[a, b]| a.var <= b.var));
+    }
+
+    #[test]
+    fn encounter_calculation_replaces_compatibility_effects_and_keeps_display_conditions() {
+        let catalog = r#"{"options":[{
+            "var":"enemyFireResist","input_type":"count","section":"Custom",
+            "label":"a display label","visibility":{"if_cond":["Visible"]},
+            "default":{"state_number":80},
+            "effects":[{"target":"player","name":"MaximumLife","mod_type":"BASE","value":{"kind":"input"}}]
+        }]}"#;
+        let data = GameData::from_memory(std::collections::BTreeMap::from([(
+            "overlay/config_options.json".to_owned(),
+            catalog.as_bytes().to_vec(),
+        )]));
+        let options = data.config_options().unwrap().options;
+        let expected = super::owned_config_options()
+            .iter()
+            .find(|option| option.var == "enemyFireResist")
+            .unwrap();
+        let mut fire = options
+            .into_iter()
+            .find(|option| option.var == "enemyFireResist")
+            .unwrap();
+        assert_eq!(fire.section, "Custom");
+        assert_eq!(fire.label.take().as_deref(), Some("a display label"));
+        assert_eq!(fire.visibility.if_cond, ["Visible"]);
+        fire.section.clone_from(&expected.section);
+        fire.visibility = Default::default();
+        assert_eq!(&fire, expected);
     }
 }
