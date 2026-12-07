@@ -868,14 +868,26 @@ fn a_banner_applies_exposure_per_thousand_armour() {
     ));
     let mut cfg = effective_attack();
     cfg.stats.insert("Armour".into(), 30_323.0);
-    reduce_enemy_exposure(&mut env.enemy.mod_db, &env.player.mod_db, &cfg);
-    for resist in ["FireResist", "ColdResist", "LightningResist"] {
-        let value = env
-            .enemy
-            .mod_db
-            .sum(ModType::Base, &cfg, &[ModName::from(resist)]);
-        assert!((value - 20.0).abs() < 1e-6, "{resist}: {value}");
+    for (modern, expected) in [(false, 20.0), (true, 25.0)] {
+        std::sync::Arc::make_mut(&mut cfg.constants).poe_1_0_enemy_rules = modern;
+        let mut enemy = env.enemy.mod_db.clone();
+        reduce_enemy_exposure(&mut enemy, &env.player.mod_db, &cfg);
+        for resist in ["FireResist", "ColdResist", "LightningResist"] {
+            let value = enemy.sum(ModType::Base, &cfg, &[ModName::from(resist)]);
+            assert_eq!(value, expected, "{resist}");
+        }
     }
+    // The cap belongs to the banner, not every source of exposure.
+    env.enemy
+        .mod_db
+        .add_mod(Modifier::number("FireExposure", ModType::Base, 70.0));
+    reduce_enemy_exposure(&mut env.enemy.mod_db, &env.player.mod_db, &cfg);
+    assert_eq!(
+        env.enemy
+            .mod_db
+            .sum_by_name(ModType::Base, &cfg, &["FireResist"]),
+        15.0
+    );
 }
 
 // Exposure effect scaling (vendor CalcPerform.lua:3222-3227).
