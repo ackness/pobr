@@ -750,6 +750,12 @@
     "value_type": "Number"
   },
   {
+    "category": "Utility",
+    "higher_is_better": true,
+    "id": "CharmSlotCap",
+    "value_type": "Number"
+  },
+  {
     "category": "SkillMechanics",
     "higher_is_better": true,
     "id": "EnemyCurseLimit",
@@ -3915,6 +3921,276 @@
     "category": "DotDamage",
     "higher_is_better": true,
     "id": "Charm3IgnitedGroundIgniteDuration",
+    "value_type": "TimeSeconds"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
+    "id": "Charm4Duration",
+    "value_type": "TimeSeconds"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
+    "id": "Charm4ChargesMax",
+    "value_type": "Number"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": false,
+    "id": "Charm4ChargesUsed",
+    "value_type": "Number"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
+    "id": "Charm4Uses",
+    "value_type": "Number"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
+    "id": "Charm4ChargeGen",
+    "value_type": "Number"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
+    "id": "Charm4ChargesGained",
+    "value_type": "Number"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
+    "id": "Charm4LifeRecoveryOnUse",
+    "value_type": "Number"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
+    "id": "Charm4ManaRecoveryOnUse",
+    "value_type": "Number"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
+    "id": "Charm4ConsecratedGroundDuration",
+    "value_type": "TimeSeconds"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
+    "id": "Charm4ConsecratedGroundRadiusMetres",
+    "value_type": "Number"
+  },
+  {
+    "category": "DotDamage",
+    "higher_is_better": true,
+    "id": "Charm4IgnitedGroundDuration",
+    "value_type": "TimeSeconds"
+  },
+  {
+    "category": "DotDamage",
+    "higher_is_better": true,
+    "id": "Charm4IgnitedGroundRadiusMetres",
+    "value_type": "Number"
+  },
+  {
+    "category": "DotDamage",
+    "higher_is_better": true,
+    "id": "Charm4IgnitedGroundSourceDamage",
+    "value_type": "Number"
+  },
+  {
+    "category": "DotDamage",
+    "higher_is_better": true,
+    "id": "Charm4IgnitedGroundIgniteDPS",
+    "value_type": "Number"
+  },
+  {
+    "category": "DotDamage",
+    "higher_is_better": true,
+    "id": "Charm4IgnitedGroundIgniteDuration",
+    "value_type": "TimeSeconds"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
+    "id": "Charm5Duration",
+    "value_type": "TimeSeconds"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
+    "id": "Charm5ChargesMax",
+    "value_type": "Number"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": false,
+    "id": "Charm5ChargesUsed",
+    "value_type": "Number"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
+    "id": "Charm5Uses",
+    "value_type": "Number"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
+    "id": "Charm5ChargeGen",
+    "value_type": "Number"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
+    "id": "Charm5ChargesGained",
+    "value_type": "Number"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
+    "id": "Charm5LifeRecoveryOnUse",
+    "value_type": "Number"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
+    "id": "Charm5ManaRecoveryOnUse",
+    "value_type": "Number"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
+    "id": "Charm5ConsecratedGroundDuration",
+    "value_type": "TimeSeconds"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
+    "id": "Charm5ConsecratedGroundRadiusMetres",
+    "value_type": "Number"
+  },
+  {
+    "category": "DotDamage",
+    "higher_is_better": true,
+    "id": "Charm5IgnitedGroundDuration",
+    "value_type": "TimeSeconds"
+  },
+  {
+    "category": "DotDamage",
+    "higher_is_better": true,
+    "id": "Charm5IgnitedGroundRadiusMetres",
+    "value_type": "Number"
+  },
+  {
+    "category": "DotDamage",
+    "higher_is_better": true,
+    "id": "Charm5IgnitedGroundSourceDamage",
+    "value_type": "Number"
+  },
+  {
+    "category": "DotDamage",
+    "higher_is_better": true,
+    "id": "Charm5IgnitedGroundIgniteDPS",
+    "value_type": "Number"
+  },
+  {
+    "category": "DotDamage",
+    "higher_is_better": true,
+    "id": "Charm5IgnitedGroundIgniteDuration",
+    "value_type": "TimeSeconds"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
+    "id": "Charm6Duration",
+    "value_type": "TimeSeconds"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
+    "id": "Charm6ChargesMax",
+    "value_type": "Number"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": false,
+    "id": "Charm6ChargesUsed",
+    "value_type": "Number"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
+    "id": "Charm6Uses",
+    "value_type": "Number"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
+    "id": "Charm6ChargeGen",
+    "value_type": "Number"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
+    "id": "Charm6ChargesGained",
+    "value_type": "Number"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
+    "id": "Charm6LifeRecoveryOnUse",
+    "value_type": "Number"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
+    "id": "Charm6ManaRecoveryOnUse",
+    "value_type": "Number"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
+    "id": "Charm6ConsecratedGroundDuration",
+    "value_type": "TimeSeconds"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
+    "id": "Charm6ConsecratedGroundRadiusMetres",
+    "value_type": "Number"
+  },
+  {
+    "category": "DotDamage",
+    "higher_is_better": true,
+    "id": "Charm6IgnitedGroundDuration",
+    "value_type": "TimeSeconds"
+  },
+  {
+    "category": "DotDamage",
+    "higher_is_better": true,
+    "id": "Charm6IgnitedGroundRadiusMetres",
+    "value_type": "Number"
+  },
+  {
+    "category": "DotDamage",
+    "higher_is_better": true,
+    "id": "Charm6IgnitedGroundSourceDamage",
+    "value_type": "Number"
+  },
+  {
+    "category": "DotDamage",
+    "higher_is_better": true,
+    "id": "Charm6IgnitedGroundIgniteDPS",
+    "value_type": "Number"
+  },
+  {
+    "category": "DotDamage",
+    "higher_is_better": true,
+    "id": "Charm6IgnitedGroundIgniteDuration",
     "value_type": "TimeSeconds"
   }
 ]

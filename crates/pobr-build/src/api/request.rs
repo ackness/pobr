@@ -369,10 +369,9 @@ pub struct CalculateBuildRequest {
 pub fn validate_utilities(utilities: &[UtilitySlotInput]) -> Result<(), ApiError> {
     let mut slots = std::collections::HashSet::new();
     for utility in utilities {
-        if !matches!(
-            utility.slot.as_str(),
-            "Flask 1" | "Flask 2" | "Charm 1" | "Charm 2" | "Charm 3"
-        ) {
+        if !matches!(utility.slot.as_str(), "Flask 1" | "Flask 2")
+            && !pobr_calc::calc::utility::CHARM_SLOTS.contains(&utility.slot.as_str())
+        {
             return Err(ApiError::bad_request(format!(
                 "unknown flask/charm slot: {}",
                 utility.slot

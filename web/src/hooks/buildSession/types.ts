@@ -54,7 +54,7 @@ export interface BuildState {
   socketGroups: SocketGroupInput[];
   /** Raw text per equipment slot (same full-replacement semantics). */
   items: SlotItemInput[];
-  /** Equipped flasks/charms and active flags (slots `Flask 1/2`, `Charm 1..3` + PoB text; full replacement). */
+  /** Equipped flasks/charms and active flags (slots `Flask 1/2`, `Charm 1..6` + PoB text; full replacement). */
   flasks: UtilitySlotInput[];
   /** Graft/limb slots (`arm1`/`arm2`/`leg1`/`leg2` + PoB text; sibling group alongside gear, full replacement). */
   limbs: SlotItemInput[];

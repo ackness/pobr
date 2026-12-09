@@ -61,7 +61,7 @@ export function ItemFit({ session, lang, input, onCompare, onReset, report, pend
         </AppButton>)}
       </div> : <p className="items-hint">{slotLabel(lang, selected.slot)} · {nameOf(selected.slot) ?? tt('items.empty')}</p>}
       {report.rejected?.map(row => <p key={row.slot} className="items-hint">{slotLabel(lang, row.slot)} · {fitError(row.reason, lang)}</p>)}
-      {selected.charmLimit !== undefined && <p className="items-hint">{tt('items.charmOverLimit', { slot: slotLabel(lang, selected.slot), limit: selected.charmLimit })}</p>}
+      {selected.charmLimit !== undefined && <p className="items-hint">{tt(selected.outsidePack ? 'items.charmOutsidePack' : 'items.charmOverLimit', { slot: slotLabel(lang, selected.slot), limit: selected.charmLimit })}</p>}
       {selected.unchecked && <p className="items-hint">{tt(selected.slot.startsWith('Flask ') ? 'items.flaskUnselected' : 'items.utilityUnselected', { slot: slotLabel(lang, selected.slot) })}</p>}
       <SwapGainCard before={report.before} after={selected.after} lang={lang} damage={damage} />
       {input !== null && <details><summary className="disclosure">{upgradeT(lang, 'parsedItem')}</summary><ItemDisplay text={report.text} lang={lang} /></details>}

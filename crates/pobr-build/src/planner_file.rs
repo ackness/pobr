@@ -722,7 +722,12 @@ fn export_build<E>(
             "Charm 1" => 2,
             "Charm 2" => 3,
             "Charm 3" => 4,
-            _ => continue,
+            _ => {
+                warnings.push(format!(
+                    "Utility slot {slot} has no verified planner mapping and was omitted."
+                ));
+                continue;
+            }
         };
         let hints = out["inventory_slots"].as_array_mut().unwrap();
         hints.retain(|h| h["inventory_id"] != "Flask1" || h["slot_x"].as_u64().unwrap_or(0) != x);

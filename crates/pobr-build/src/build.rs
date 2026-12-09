@@ -466,7 +466,7 @@ pub struct Build {
     /// grant" (see `calc_orchestrator`).
     pub radius_jewels: Vec<RadiusJewel>,
     /// **Active** flask/charm slot-name + item pairs:
-    /// `("Flask 1"|"Charm 1..3", Item)`, in XML document order, only slots with
+    /// `("Flask 1"|"Charm 1..6", Item)`, in XML document order, only slots with
     /// `active="true"` are included (matches vendor CalcSetup.lua:1014-1028's
     /// `slot.active` gate). The slot name feeds the flask/charm structured pipeline's
     /// `SourceId(Flask, "flask.<slot>")` attribution and flask/charm classification, and

@@ -298,7 +298,7 @@ describe('saved-session validation', () => {
 
   test('preserves future tier and slot strings for WASM validation without changing storage shape', () => {
     const patch = { params: { config_inputs: {}, enemy_tier: 'apex' },
-      items: [{ slot: 'relic', text: 'Future item' }], flasks: [{ slot: 'Charm 4', text: 'Future charm', active: false }],
+      items: [{ slot: 'relic', text: 'Future item' }], flasks: [{ slot: 'Charm 7', text: 'Future charm', active: false }],
       limbs: [{ slot: 'arm3', text: 'Future limb' }], equipmentJewels: [{ slot: 'Relic Socket', text: 'Future socket' }] };
     const restored = parseState(patch)!;
     expect(restored).not.toBeNull();
@@ -312,7 +312,7 @@ describe('saved-session validation', () => {
   test.each([
     { params: { config_inputs: {}, enemy_tier: 'apex' } },
     { items: [{ slot: 'relic', text: 'Future item' }] },
-    { flasks: [{ slot: 'Charm 4', text: 'Future charm', active: false }] },
+    { flasks: [{ slot: 'Charm 7', text: 'Future charm', active: false }] },
     { limbs: [{ slot: 'arm3', text: 'Future limb' }] },
     { equipmentJewels: [{ slot: 'Relic Socket', text: 'Future socket' }] },
     { weaponSwap: { active: 1, alternate_items: [{ slot: 'weapon3', text: 'Future weapon' }], exclusive_nodes: [[], []] } },

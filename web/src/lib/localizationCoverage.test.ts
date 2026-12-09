@@ -33,7 +33,7 @@ function displayIds(): Set<string> {
   const common = constantStrings(utility, 'ITEM_STATS');
   const charms = constantStrings(utility, 'CHARM_STATS');
   const flasks = constantStrings(utility, 'FLASK_STATS');
-  for (const [kind, count, fields] of [['Flask', 2, flasks], ['Charm', 3, charms]] as const) {
+  for (const [kind, count, fields] of [['Flask', 2, flasks], ['Charm', 6, charms]] as const) {
     for (let slot = 1; slot <= count; slot++) {
       for (const field of [...common, ...fields]) {
         if (kind === 'Charm' && field.includes('Recovery') && !charms.includes(field)) continue;

@@ -14,6 +14,7 @@ use super::{Env, ailment_apply::AppliedAilments, survivability::RecoupResource};
 pub struct LimitViews {
     /// Usable Charm slots (`charm_slots`).
     pub charm_limit: f64,
+    pub charm_slot_cap: f64,
     /// The player's own curse and mark limits. `OutputTable::enemy_curse_limit`
     /// is the largest limit among all curse casters, so it can be higher.
     pub enemy_curse_limit: f64,
@@ -77,6 +78,7 @@ pub(super) fn fill(env: &mut Env) {
     let cfg = &env.cfg;
     let [gem, item, weapon] = super::skill_mechanics::global_requirement_modifiers(db, cfg);
     let views = &mut env.player.output.limit_views;
+    views.charm_slot_cap = cfg.constants.game().charm_limit_cap;
     views.charm_limit = super::env_finalize::charm_slots(db, cfg);
     views.enemy_curse_limit = super::buff_pass::player_curse_limit(db, cfg);
     views.enemy_mark_limit = super::buff_pass::player_mark_limit(db, cfg);

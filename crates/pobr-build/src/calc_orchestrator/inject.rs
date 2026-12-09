@@ -15,6 +15,7 @@
 // The orchestration backbone's (`mod.rs`) types and sibling-module helpers are brought
 // in via glob import — matching the style of the rest of the `calc_orchestrator::*` submodules.
 use pobr_calc::Modifier;
+use pobr_calc::calc::utility::charm_slot_in_pack;
 use pobr_data::item::{EquipmentSlot, Item};
 use pobr_data::modifier::ModType;
 use pobr_data::monster::EnemyTier;
@@ -90,6 +91,11 @@ pub(super) fn inject_flasks_charms(session: &mut SourceWriter, build: &Build, da
             .iter()
             .map(|item| (false, item)),
     ) {
+        if slot_name.starts_with("Charm ")
+            && !charm_slot_in_pack(slot_name, data.constants.game().charm_limit_cap)
+        {
+            continue;
+        }
         // A charm base's inherent buff (e.g. Ruby Charm's `+25% to Fire Resistance`) is
         // **not in the item text** — it's a base attribute (vendor's
         // `Item.lua:838-844` folds `base.charm.buff` line by line into
@@ -485,13 +491,12 @@ pub(super) fn inject_build_multipliers(
     let (idols, others) = augments_in_equipment(build, data);
     session.set_multiplier("IdolsInEquipment", idols as f64);
     session.set_multiplier("NonIdolAugmentsInEquipment", others as f64);
-    // "for each of your empty Charm slots": the charms in the Charm slots.
-    // The build keeps only the charms a PoB2 build marks active, so an
-    // unticked charm's slot counts as empty, as PoB2 counts it.
+    // An equipped charm occupies its slot even when its effect is unselected.
     let charms = build
         .utility_slots
         .iter()
-        .filter(|(slot, _)| slot.starts_with("Charm "))
+        .chain(&build.inactive_utility_slots)
+        .filter(|(slot, _)| charm_slot_in_pack(slot, data.constants.game().charm_limit_cap))
         .count();
     session.set_empty_charm_slots(charms);
     // GrenadeTypes (matching vendor CalcPerform.lua:1238-1242: counts the number of

@@ -714,23 +714,33 @@ describe.skipIf(env.POBR_WASM_CONTRACT !== '1')('real TS request to WASM weapon 
       const base: CalculateBuildRequest = {
         character: { class_name: 'Huntress', level: 80 }, allocated_nodes: [], items: [], limbs: [], jewels: [],
         equipment_jewels: [], socket_groups: [], weapon_swap: { active: 1, alternate_items: [], exclusive_nodes: [[], []] },
+        custom_modifier_blocks: [{ enabled: true, title: 'Shaman', text: '+2 Charm Slots\n+40 to Spirit for each of your empty Charm slots' }],
         flasks: [
           { slot: 'Flask 1', text: lifeFlask, active: false },
           { slot: 'Flask 2', text: manaFlask, active: true },
           { slot: 'Charm 1', text: charm, active: true },
+          { slot: 'Charm 6', text: 'Rarity: NORMAL\nSapphire Charm', active: false },
         ],
         breakdowns: [],
       };
-      expect(await edit(base)).toEqual(calculate(base));
+      const original = calculate(base);
+      expect(await edit(base)).toEqual(original);
+      const highSlot = { ...base, flasks: base.flasks!.map(item => item.slot === 'Charm 6' ? { ...item, active: true } : item) };
+      expect(await measure('flasks / toggle stored slot 6', highSlot)).toEqual(original);
+      expect(messages.calls.at(-2)?.args[1]).toMatchObject({ op: 'flask_active', slots: expect.arrayContaining([{ slot: 'Charm 6', active: true }]) });
       const toggled = {
         ...base, flasks: [
           { slot: 'Flask 1', text: lifeFlask, active: true },
           { slot: 'Flask 2', text: manaFlask, active: true },
           { slot: 'Charm 1', text: charm, active: false },
+          highSlot.flasks[3],
         ],
       };
       const view = await measure('flasks / toggle two selections', toggled);
-      expect(stat(view, 'FireResist')).not.toBe(stat(calculate(base), 'FireResist'));
+      expect(stat(view, 'FireResist')).not.toBe(stat(original, 'FireResist'));
+      expect(stat(view, 'Spirit')).toBe(stat(original, 'Spirit'));
+      const removed = calculate({ ...toggled, flasks: toggled.flasks.filter(item => item.slot !== 'Charm 1') });
+      expect(stat(removed, 'Spirit')).toBe(stat(view, 'Spirit')! + 40);
       expect(messages.calls.at(-2)?.args[1]).toMatchObject({ op: 'flask_active' });
       await measure('flasks / toggle back', base);
     } finally { connection.close(); }

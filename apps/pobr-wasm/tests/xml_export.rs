@@ -34,7 +34,7 @@ fn invalid_export_requests_keep_structured_errors() {
         json!({ "code": "bad_request", "message": "weapon set must be 1 or 2" })
     );
     assert_eq!(
-        error(r#"{"character":{"class_name":"Witch"},"flasks":[{"slot":"Charm 4","text":"raw"}]}"#),
-        json!({ "code": "bad_request", "message": "unknown flask/charm slot: Charm 4", "slot": "Charm 4" })
+        error(r#"{"character":{"class_name":"Witch"},"flasks":[{"slot":"Charm 7","text":"raw"}]}"#),
+        json!({ "code": "bad_request", "message": "unknown flask/charm slot: Charm 7", "slot": "Charm 7" })
     );
 }

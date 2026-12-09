@@ -128,6 +128,14 @@ test('one copied ring compares both occupied ring positions in one batch without
   expect(request).toEqual(original);
 });
 
+test.each([3, 6])('empty charm destinations follow the loaded %i-slot pack', async cap => {
+  const charm = { name: 'Ruby Charm', category: 'flask', domain: 'charm', tags: [], level: 1, implicits: [] };
+  const result = await compareReplacementPositions(request, 'Rarity: NORMAL\nRuby Charm', undefined, {
+    catalog: { bases: [charm], mods: [] }, translate, classify, evaluate: evaluatePositions, includeEmptySlots: true, charmSlotCap: cap,
+  });
+  expect(result.positions.map(row => row.slot)).toEqual(Array.from({ length: cap }, (_, i) => `Charm ${i + 1}`));
+});
+
 test('jewel discovery includes allocated empty sockets and never treats ordinary nodes or unallocated sockets as destinations', async () => {
   const build = { ...request, allocated_nodes: [12, 13, 16] };
   const result = await compareReplacementPositions(build, 'Rarity: MAGIC\nRuby', undefined,

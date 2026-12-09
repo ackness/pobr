@@ -1,3 +1,4 @@
+import { charmSlotCap, DOLL_SLOTS, utilitySlotsFor } from '../../lib/equipmentSlots';
 import { useEntryTranslations, useSearchAliases } from '../../hooks/useSearchAliases';
 import { colon } from '../../app/text';
 import { AppButton, AppInput } from '../shared/controls';
@@ -18,7 +19,6 @@ import { AppRange } from '../shared/AppRange';
 import { ItemDraftWorkbench } from './ItemDraftWorkbench';
 import './itemCrafter.css';
 
-const slots = ['weapon1', 'weapon2', 'helmet', 'bodyarmour', 'gloves', 'boots', 'amulet', 'ring1', 'ring2', 'belt', 'Flask 1', 'Flask 2', 'Charm 1', 'Charm 2', 'Charm 3', 'Jewel@catalogue'];
 
 export function UniqueCatalog({ session, lang, selectedSlot, onJewelDraft }: {
   session: BuildSession; lang: Lang; selectedSlot?: string | null; onJewelDraft?: (text: string) => void;
@@ -30,6 +30,8 @@ export function UniqueCatalog({ session, lang, selectedSlot, onJewelDraft }: {
   const [itemClass, setItemClass] = useState('');
   // Null follows slot inspection; any catalogue interaction pins the filter.
   const [slot, setSlot] = useState<string | null>(null);
+  const cap = charmSlotCap(session.calc?.stats);
+  const slots = useMemo(() => [...DOLL_SLOTS, ...utilitySlotsFor(cap, session.flasks), 'Jewel@catalogue'], [cap, session.flasks]);
   const currentSlot = slot ?? (selectedSlot && slots.includes(selectedSlot) ? selectedSlot : '');
   const [picked, setPicked] = useState<number | null>(null);
   const jewelsOnly = !!onJewelDraft;
@@ -67,7 +69,7 @@ export function UniqueCatalog({ session, lang, selectedSlot, onJewelDraft }: {
       map.set(base.name, [...matched, slot]);
     }
     return map;
-  }, [data]);
+  }, [data, slots]);
   const results = useMemo(() => data ? filterUniques(data.entries, query, itemClass, currentSlot, data.catalog, localized) : [], [data, query, itemClass, currentSlot, localized]);
   const entry = results.find(entry => entry.id === picked);
   if (error) return <p role="alert">{t('error')}</p>;
