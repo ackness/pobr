@@ -1,0 +1,110 @@
+import AxeBuilder from '@axe-core/playwright';
+import { expect, test, type Page } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+import { animationsSettled } from './buildLibrary';
+import { waitForPageTransition } from './navigation';
+import { busy, pageLink } from './shell';
+import { goTo, importBuild } from './skillsAndCalcs';
+import { SMOKE } from './tags';
+
+const demoCode = readFileSync(
+  new URL('../../examples/demo-bd-test/builds/monk-invoker-frost-bomb/code.txt', import.meta.url),
+  'utf8',
+).trim();
+
+function baselineCspHeader(): string {
+  const headers = readFileSync(new URL('../public/_headers', import.meta.url), 'utf8');
+  let inGlobal = false;
+  for (const rawLine of headers.split('\n')) {
+    const trimmed = rawLine.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    if (/^\S/.test(rawLine)) {
+      inGlobal = trimmed === '/*';
+      continue;
+    }
+    if (inGlobal && trimmed.toLowerCase().startsWith('content-security-policy:')) {
+      return trimmed.slice('content-security-policy:'.length).trim();
+    }
+  }
+  throw new Error('Missing /* Content-Security-Policy header in web/public/_headers');
+}
+
+function formatViolations(view: string, violations: Awaited<ReturnType<AxeBuilder['analyze']>>['violations']) {
+  return `${view} reported ${violations.length} axe violation(s):\n` + violations.map(v =>
+    `- [${v.impact ?? 'unknown'}] ${v.id}: ${v.help} (${v.helpUrl})\n`
+    + v.nodes.slice(0, 5).map(n => `    target: ${n.target.join(' ')} | ${n.failureSummary?.replace(/\s+/g, ' ')}`).join('\n'),
+  ).join('\n');
+}
+
+async function analyzeView(page: Page, view: string) {
+  await expect(busy(page)).toHaveCount(0, { timeout: 90_000 });
+  await animationsSettled(page);
+  const results = await new AxeBuilder({ page })
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
+    .analyze();
+  expect(results.violations, formatViolations(view, results.violations)).toEqual([]);
+}
+
+test('live CSP from public/_headers allows WASM boot and navigation without violations', SMOKE, async ({ page, baseURL }) => {
+  const csp = baselineCspHeader();
+  const appOrigin = new URL(baseURL ?? 'http://127.0.0.1:4173').origin;
+  const cspViolations: string[] = [];
+  const pageErrors: string[] = [];
+
+  await page.addInitScript(() => {
+    const violations: string[] = [];
+    Object.assign(window, { __pobrCspViolations: violations });
+    document.addEventListener('securitypolicyviolation', event => {
+      violations.push(`${event.effectiveDirective}: ${event.blockedURI}`);
+    });
+  });
+  page.on('pageerror', error => pageErrors.push(error.message));
+
+  await page.route('**/*', async route => {
+    const url = new URL(route.request().url());
+    if (url.origin !== appOrigin) {
+      await route.continue();
+      return;
+    }
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      headers: { ...response.headers(), 'content-security-policy': csp },
+    });
+  });
+
+  await importBuild(page, demoCode);
+  await expect(busy(page)).toHaveCount(0, { timeout: 90_000 });
+  await goTo(page, 'Skills');
+  await waitForPageTransition(page);
+  await pageLink(page, 'Items').click();
+  await waitForPageTransition(page);
+  await expect(busy(page)).toHaveCount(0, { timeout: 90_000 });
+
+  cspViolations.push(...await page.evaluate(() =>
+    (window as unknown as { __pobrCspViolations?: string[] }).__pobrCspViolations ?? []));
+  expect(cspViolations, `CSP violations: ${cspViolations.join('; ')}`).toEqual([]);
+  expect(pageErrors, `Page errors under CSP: ${pageErrors.join('; ')}`).toEqual([]);
+});
+
+test('core workspace views pass axe-core WCAG 2.2 AA checks', SMOKE, async ({ page }) => {
+  await importBuild(page, demoCode);
+  await analyzeView(page, 'Overview');
+
+  for (const [label, path] of [
+    ['Skills', '/skills'],
+    ['Items', '/items'],
+    ['Tree', '/tree'],
+    ['Calculations', '/calcs'],
+    ['Configuration', '/config'],
+  ] as const) {
+    await goTo(page, label);
+    await expect(page).toHaveURL(new RegExp(`${path}$`));
+    await waitForPageTransition(page);
+    await analyzeView(page, label);
+  }
+
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await analyzeView(page, 'Settings dialog');
+});
