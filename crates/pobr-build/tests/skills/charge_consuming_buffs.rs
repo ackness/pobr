@@ -14,6 +14,7 @@ const PINNACLE: &str = r#"<Gem gemId="Metadata/Items/Gem/SkillGemPinnacleOfPower
 /// "Benefits from consuming Charges for Supported Skill have 20% chance to be
 /// doubled" (`chance_%_to_double_effect_of_removing_charges = 20`).
 const HEIGHTENED_CHARGES: &str = r#"<Gem gemId="Metadata/Items/Gem/SupportGemTwofold" skillId="SupportHeightenedChargesPlayer" nameSpec="Heightened Charges" level="1" quality="0" enabled="true"/>"#;
+const INHIBITOR: &str = r#"<Gem gemId="Metadata/Items/Gem/SupportGemInhibitor" skillId="SupportChargeInhibitionPlayer" nameSpec="Inhibitor" level="1" quality="0" enabled="true"/>"#;
 
 /// The average hit of `main_gem` beside a socket group holding `buff_gems`.
 fn average_hit(
@@ -116,5 +117,34 @@ fn a_chance_to_double_consumed_charge_benefits_applies_to_the_supported_skill() 
     assert!(
         (beside_the_main_skill - 1.45).abs() < 1e-9,
         "{beside_the_main_skill}"
+    );
+}
+
+#[test]
+fn inhibitor_blocks_pinnacle_of_power_only_when_linked_to_pinnacle() {
+    let data = data();
+    // Case A: Inhibitor on Pinnacle of Power prevents it from consuming Power Charges.
+    let inhibited_buff = gain_from(&data, FIREBALL, &[PINNACLE, INHIBITOR], true, &[]);
+    assert!((inhibited_buff - 1.0).abs() < 1e-9, "{inhibited_buff}");
+
+    // Case B: Inhibitor on Fireball does not disable uninhibited Pinnacle of Power,
+    // while Fireball itself still gains Inhibitor's 4% more damage for held Power Charges.
+    let main_inhibited_with_buff = average_hit(
+        &data,
+        &[FIREBALL, INHIBITOR].concat(),
+        &[PINNACLE],
+        true,
+        &[],
+    );
+    let main_inhibited_no_buff =
+        average_hit(&data, &[FIREBALL, INHIBITOR].concat(), &[], true, &[]);
+    let main_plain_no_buff = average_hit(&data, FIREBALL, &[], true, &[]);
+    assert!(
+        (main_inhibited_no_buff / main_plain_no_buff - 1.04).abs() < 1e-9,
+        "Inhibitor 4% more damage per held charge type must remain active"
+    );
+    assert!(
+        (main_inhibited_with_buff / main_inhibited_no_buff - 1.45).abs() < 1e-9,
+        "Inhibitor on main skill must not suppress uninhibited Pinnacle of Power"
     );
 }

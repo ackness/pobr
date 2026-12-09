@@ -31,6 +31,8 @@ pub struct BuffSkill {
     /// doubled: [`CONSUMED_CHARGE_BENEFIT_DOUBLE_CHANCE`] summed over the
     /// skill and its supports.
     pub consumed_charge_benefit_double_chance: f64,
+    /// Whether this skill (or a support linked to it) carries `CannotConsumeCharges`.
+    pub cannot_consume_charges: bool,
 }
 
 impl BuffSkill {
@@ -1598,34 +1600,52 @@ fn player_buff_modifiers_impl(stat: &str, value: f64, skill: BuffSkill) -> Optio
         // buildup". The skill consumes every Power Charge the character can
         // lose, so the count is the charges above the minimum. The damage is
         // by damage type: Fire, Cold and Lightning, whatever the skill.
-        "elemental_power_elemental_damage_+%_final_per_power_charge" => Some(
-            std::iter::once(
-                Modifier::number(
-                    "ElementalDamage",
-                    ModType::More,
-                    value * skill.consumed_charge_benefit(),
+        "elemental_power_elemental_damage_+%_final_per_power_charge" => {
+            if skill.cannot_consume_charges {
+                Some(Vec::new())
+            } else {
+                Some(
+                    std::iter::once(
+                        Modifier::number(
+                            "ElementalDamage",
+                            ModType::More,
+                            value * skill.consumed_charge_benefit(),
+                        )
+                        .with_tag(ModTag::multiplier(
+                            "RemovablePowerCharge",
+                            1.0,
+                            None,
+                        )),
+                    )
+                    .chain(every_element_contributes_to_every_elemental_ailment())
+                    .collect(),
                 )
-                .with_tag(ModTag::multiplier("RemovablePowerCharge", 1.0, None)),
-            )
-            .chain(every_element_contributes_to_every_elemental_ailment())
-            .collect(),
-        ),
+            }
+        }
         // Charged Staff: "Buff grants {0} to {1} Added Quarterstaff Attack
         // Lightning damage per Power Charge Consumed, up to your maximum
         // Power Charges".
         "charged_staff_attack_minimum_added_lightning_damage_per_stack" => {
-            Some(vec![charged_staff_added_lightning(
-                "LightningDamageMin",
-                value,
-                skill,
-            )])
+            if skill.cannot_consume_charges {
+                Some(Vec::new())
+            } else {
+                Some(vec![charged_staff_added_lightning(
+                    "LightningDamageMin",
+                    value,
+                    skill,
+                )])
+            }
         }
         "charged_staff_attack_maximum_added_lightning_damage_per_stack" => {
-            Some(vec![charged_staff_added_lightning(
-                "LightningDamageMax",
-                value,
-                skill,
-            )])
+            if skill.cannot_consume_charges {
+                Some(Vec::new())
+            } else {
+                Some(vec![charged_staff_added_lightning(
+                    "LightningDamageMax",
+                    value,
+                    skill,
+                )])
+            }
         }
         // "Buff duration is {0} seconds per Power Charge Consumed": how long
         // the buff lasts, with no effect on what it grants while it is up.
@@ -1635,14 +1655,24 @@ fn player_buff_modifiers_impl(stat: &str, value: f64, skill: BuffSkill) -> Optio
         // consumes every Frenzy Charge the character can lose, so the count is
         // the charges above the minimum; a consumed charge whose benefit is
         // doubled adds twice the repeats.
-        "empower_barrage_number_of_barrage_repeats_per_frenzy_charge" => Some(vec![
-            Modifier::number(
-                "BarrageRepeats",
-                ModType::Base,
-                value * skill.consumed_charge_benefit(),
-            )
-            .with_tag(ModTag::multiplier("RemovableFrenzyCharge", 1.0, None)),
-        ]),
+        "empower_barrage_number_of_barrage_repeats_per_frenzy_charge" => {
+            if skill.cannot_consume_charges {
+                Some(Vec::new())
+            } else {
+                Some(vec![
+                    Modifier::number(
+                        "BarrageRepeats",
+                        ModType::Base,
+                        value * skill.consumed_charge_benefit(),
+                    )
+                    .with_tag(ModTag::multiplier(
+                        "RemovableFrenzyCharge",
+                        1.0,
+                        None,
+                    )),
+                ])
+            }
+        }
         _ => None,
     }
 }
@@ -2417,6 +2447,7 @@ mod tests {
         let more = |chance: f64| {
             more_elemental_damage(BuffSkill {
                 consumed_charge_benefit_double_chance: chance,
+                ..Default::default()
             })
             .more(&four_consumed(), &[ModName::from("ElementalDamage")])
         };
@@ -2833,5 +2864,25 @@ mod tests {
             skill_modifiers(DANSE_MACABRE_OFFERING_BUFF_EFFECT, 30.0),
             Some(Vec::new())
         );
+    }
+
+    #[test]
+    fn cannot_consume_charges_suppresses_charge_consumption_buff_stats() {
+        let suppressed = BuffSkill {
+            cannot_consume_charges: true,
+            ..Default::default()
+        };
+        for stat in [
+            "elemental_power_elemental_damage_+%_final_per_power_charge",
+            "charged_staff_attack_minimum_added_lightning_damage_per_stack",
+            "charged_staff_attack_maximum_added_lightning_damage_per_stack",
+            "empower_barrage_number_of_barrage_repeats_per_frenzy_charge",
+        ] {
+            assert_eq!(
+                player_buff_modifiers(stat, 10.0, suppressed),
+                Some(Vec::new()),
+                "{stat} must not grant bonuses when CannotConsumeCharges applies"
+            );
+        }
     }
 }

@@ -504,3 +504,122 @@ fn mana_remnants_persistent_regen_does_not_scale_with_remnant_effect() {
     assert_eq!(applied[0].value.as_number(), Some(42.0));
     assert_eq!(session.base_sum("DamageGainAsChaos"), 126.0);
 }
+
+#[test]
+fn inhibitor_blocks_barrage_and_flicker_strike_charge_consumption() {
+    let data = crate::test_data();
+    let options = DataOrchestratorOptions {
+        mode_effective: true,
+        ..Default::default()
+    };
+    let spear_calc = |main_inhibited: bool, barrage_enabled: bool, barrage_inhibited: bool| {
+        let main_sup = if main_inhibited {
+            r#"<Gem gemId="Metadata/Items/Gem/SupportGemInhibitor" skillId="SupportChargeInhibitionPlayer" nameSpec="Inhibitor" level="1" quality="0" enabled="true"/>"#
+        } else {
+            ""
+        };
+        let barrage_group = if barrage_enabled {
+            let barrage_sup = if barrage_inhibited {
+                r#"<Gem gemId="Metadata/Items/Gem/SupportGemInhibitor" skillId="SupportChargeInhibitionPlayer" nameSpec="Inhibitor" level="1" quality="0" enabled="true"/>"#
+            } else {
+                ""
+            };
+            format!(
+                r#"<Skill enabled="true"><Gem gemId="Metadata/Items/Gems/SkillGemBarrage" skillId="BarragePlayer" nameSpec="Barrage" level="20" quality="0" enabled="true"/>{barrage_sup}</Skill>"#
+            )
+        } else {
+            String::new()
+        };
+        let xml = format!(
+            r#"<PathOfBuilding2>
+<Build level="80" className="Ranger" ascendClassName="None" mainSocketGroup="1"/>
+<Skills defaultGemLevel="20" activeSkillSet="1"><SkillSet id="1">
+  <Skill enabled="true" mainActiveSkill="1">
+    <Gem gemId="Metadata/Items/Gems/SkillGemLightningSpear" skillId="LightningSpearPlayer" nameSpec="Lightning Spear" level="20" quality="0" enabled="true"/>
+    {main_sup}
+  </Skill>
+  {barrage_group}
+</SkillSet></Skills>
+<Items activeItemSet="1"><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet><Item id="1">Rarity: Normal
+Hardwood Spear
+</Item></Items>
+<Config><Input name="useFrenzyCharges" boolean="true"/><Input name="overrideFrenzyCharges" number="3"/></Config>
+</PathOfBuilding2>"#
+        );
+        let build = parse_build(&xml).expect("parse build");
+        calculate_with_data(&build, &data, &options).expect("calculate")
+    };
+
+    let plain = spear_calc(false, false, false);
+    assert!(plain.dps > 0.0);
+
+    // Barrage without Inhibitor adds 2 base repeats + 3 Frenzy-consumed repeats.
+    let with_barrage = spear_calc(false, true, false);
+    assert!(with_barrage.dps > plain.dps);
+
+    // Case A: Inhibitor on Barrage suppresses Barrage's 3 Frenzy-consumed repeats (keeps 2 base
+    // repeats).
+    let with_inhibited_barrage = spear_calc(false, true, true);
+    assert!(
+        with_inhibited_barrage.dps > plain.dps && with_inhibited_barrage.dps < with_barrage.dps,
+        "inhibited Barrage ({}) should keep base repeats (> {}) without Frenzy-consumed repeats (< {})",
+        with_inhibited_barrage.dps,
+        plain.dps,
+        with_barrage.dps,
+    );
+
+    // Case B: Inhibitor on Lightning Spear keeps uninhibited Barrage's Frenzy repeats intact
+    // while retaining Inhibitor's 4% MORE damage for held Frenzy Charges.
+    let main_inhibited_no_barrage = spear_calc(true, false, false);
+    let main_inhibited_with_barrage = spear_calc(true, true, false);
+    let barrage_multiplier = with_barrage.dps / plain.dps;
+    let inhibited_barrage_multiplier =
+        main_inhibited_with_barrage.dps / main_inhibited_no_barrage.dps;
+    assert!(
+        (inhibited_barrage_multiplier - barrage_multiplier).abs() < 1e-3,
+        "Inhibitor on main skill must not suppress uninhibited Barrage: {inhibited_barrage_multiplier} vs {barrage_multiplier}"
+    );
+    assert!(
+        (main_inhibited_no_barrage.total_hit_avg / plain.total_hit_avg - 1.04).abs() < 1e-2,
+        "Inhibitor held-charge 4% MORE damage must stay active ({} vs {})",
+        main_inhibited_no_barrage.total_hit_avg,
+        plain.total_hit_avg
+    );
+
+    // Case C: Flicker Strike + Inhibitor loses RemovablePowerCharge flicker burst (7 -> 1)
+    // while keeping Inhibitor's 4% MORE for held Power Charges.
+    let flicker_calc = |with_inhibitor: bool| {
+        let sup = if with_inhibitor {
+            r#"<Gem gemId="Metadata/Items/Gem/SupportGemInhibitor" skillId="SupportChargeInhibitionPlayer" nameSpec="Inhibitor" level="1" quality="0" enabled="true"/>"#
+        } else {
+            ""
+        };
+        let xml = format!(
+            r#"<PathOfBuilding2>
+<Build level="80" className="Monk" ascendClassName="None" mainSocketGroup="1"/>
+<Skills defaultGemLevel="20" activeSkillSet="1"><SkillSet id="1">
+  <Skill enabled="true" mainActiveSkill="1">
+    <Gem gemId="Metadata/Items/Gems/SkillGemFlickerStrike" skillId="FlickerStrikePlayer" nameSpec="Flicker Strike" level="20" quality="0" enabled="true"/>
+    {sup}
+  </Skill>
+</SkillSet></Skills>
+<Items activeItemSet="1"><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet><Item id="1">Rarity: Normal
+Wrapped Quarterstaff
+</Item></Items>
+<Config><Input name="usePowerCharges" boolean="true"/><Input name="overridePowerCharges" number="3"/></Config>
+</PathOfBuilding2>"#
+        );
+        let build = parse_build(&xml).expect("parse build");
+        calculate_with_data(&build, &data, &options).expect("calculate")
+    };
+    let flicker_plain = flicker_calc(false);
+    let flicker_inhibited = flicker_calc(true);
+    assert_eq!(flicker_plain.average_burst_hits, 7.0);
+    assert_eq!(flicker_inhibited.average_burst_hits, 1.0);
+    assert!(
+        (flicker_inhibited.total_hit_avg / flicker_plain.total_hit_avg - 1.04).abs() < 1e-2,
+        "Flicker Strike with Inhibitor ({}) should keep 1.04x held MORE over baseline ({})",
+        flicker_inhibited.total_hit_avg,
+        flicker_plain.total_hit_avg
+    );
+}

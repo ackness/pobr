@@ -213,3 +213,77 @@ fn one_zero_added_and_minimum_attack_time_apply_to_attacks() {
     let formula = session.stat_formula("ActionRate").unwrap();
     assert!(formula.steps.iter().any(|s| s.op == FormulaOp::Cap));
 }
+
+#[test]
+fn cannot_consume_charges_blocks_removable_charge_consumption_only() {
+    use pobr_calc::ModTag;
+    use pobr_calc::calc::{CalculationSession, MinimalInput};
+
+    let run_with_types = |skill_types: SkillTypes| {
+        let cfg = CalcConfig::attack()
+            .with_multiplier("PowerCharge", 3.0)
+            .with_multiplier("RemovablePowerCharge", 3.0)
+            .with_skill_types(skill_types);
+        let mut session = CalculationSession::new(MinimalInput {
+            base_hit_min: 100.0,
+            base_hit_max: 100.0,
+            base_action_rate: 1.0,
+            ..Default::default()
+        })
+        .with_config(cfg);
+        session.add_modifiers([
+            Modifier::flag("CannotBeEvaded"),
+            Modifier::number("AdditionalFlickersPerPowerCharge", ModType::Base, 2.0),
+            Modifier::number("Damage", ModType::More, 20.0).with_tag(ModTag::multiplier(
+                "RemovablePowerCharge",
+                1.0,
+                None,
+            )),
+            Modifier::number("Damage", ModType::More, 10.0).with_tag(ModTag::MultiplierThreshold {
+                var: "RemovablePowerCharge".into(),
+                threshold: 1.0,
+                upper: false,
+            }),
+            Modifier::number("Damage", ModType::More, 4.0).with_tag(ModTag::multiplier(
+                "PowerCharge",
+                1.0,
+                None,
+            )),
+            Modifier::number("Damage", ModType::More, 50.0)
+                .with_tag(ModTag::multiplier("RemovablePowerCharge", 1.0, None))
+                .with_origin(ModifierSource::new(SourceId::new(
+                    SourceKind::SkillGem,
+                    "buff.Pinnacle.test",
+                ))),
+        ]);
+        session.perform_minimal().unwrap();
+        let out = session.output();
+        (out.total_hit_avg, out.average_burst_damage)
+    };
+
+    let (base_hit, base_burst) = run_with_types(SkillTypes::ATTACK);
+    let (inhibited_hit, inhibited_burst) =
+        run_with_types(SkillTypes::ATTACK | SkillTypes::CANNOT_CONSUME_CHARGES);
+
+    // Without CannotConsumeCharges: 100 * 1.6 * 1.1 * 1.12 * 2.5 = 492.8 -> rounded to 493, burst = 7 * 493.
+    let expected_base = (100.0 * 1.6 * 1.1 * 1.12 * 2.5_f64).round();
+    assert!(
+        (base_hit - expected_base).abs() < 1e-6,
+        "unexpected base_hit={base_hit}"
+    );
+    assert!(
+        (base_burst - (7.0 * base_hit).round()).abs() < 1e-6,
+        "unexpected base_burst={base_burst} vs base_hit={base_hit}"
+    );
+
+    // With CannotConsumeCharges: main-skill RemovablePowerCharge mods and flicker burst are zeroed,
+    // while held PowerCharge (1.12) and the independent buff origin (2.5) stay intact.
+    assert!(
+        (inhibited_hit - 100.0 * 1.12 * 2.5).abs() < 1e-6,
+        "unexpected inhibited_hit={inhibited_hit}"
+    );
+    assert!(
+        (inhibited_burst - inhibited_hit).abs() < 1e-6,
+        "unexpected inhibited_burst={inhibited_burst} vs inhibited_hit={inhibited_hit}"
+    );
+}

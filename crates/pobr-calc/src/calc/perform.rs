@@ -1842,7 +1842,11 @@ pub fn damage_view_terms(env: &Env) -> DamageViewTerms {
     let cfg = &env.cfg;
     let repeats = super::offence::repeats(db, cfg);
     let flickers = db.sum_by_name(ModType::Base, cfg, &["AdditionalFlickersPerPowerCharge"]);
-    let removable = cfg.multiplier("RemovablePowerCharge");
+    let removable = if cfg.skill_types_intersect(SkillTypes::CANNOT_CONSUME_CHARGES) {
+        0.0
+    } else {
+        cfg.multiplier("RemovablePowerCharge")
+    };
     let burst = if flickers > 0.0 && removable > 0.0 {
         let extra = db.sum_by_name(
             ModType::Base,

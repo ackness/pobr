@@ -559,6 +559,9 @@ pub fn buff_skill_specs(
                             level,
                             skill_stats::CONSUMED_CHARGE_BENEFIT_DOUBLE_CHANCE,
                         ),
+                        cannot_consume_charges: group_judgement(&group, data, skill_id)
+                            .final_skill_types
+                            .contains("CannotConsumeCharges"),
                     };
                     let buff_mods = player_buff_stat_modifiers(
                         ctx,
