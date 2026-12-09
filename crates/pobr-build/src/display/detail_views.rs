@@ -1156,11 +1156,12 @@ pub(super) fn derived_view(session: &CalculationSession, stat: &str) -> Option<D
             use pobr_calc::calc::survivability::life_recoup_terms;
             let terms = session.ehp_terms()?;
             let t = life_recoup_terms(db, cfg, terms.recoupable_by_type, terms.prevented());
-            ("round((RecoupableDamage * RecoupPercent + TypedRecoup + PhysicalDamagePrevented * PreventedRecoupPercent + ChaosDamagePrevented * ChaosPreventedRecoupPercent) / 100 / RecoupDuration * RecoupRecovery, 9)".into(), vec![
+            ("round((RecoupableDamage * RecoupPercent + TypedRecoup + PhysicalDamagePrevented * PreventedRecoupPercent + ElementalPreventedRecoup + ChaosDamagePrevented * ChaosPreventedRecoupPercent) / 100 / RecoupDuration * RecoupRecovery, 9)".into(), vec![
                         ("RecoupableDamage".into(), t.damage), ("RecoupPercent".into(), t.percent),
                         ("TypedRecoup".into(), t.typed_amount),
                         ("PhysicalDamagePrevented".into(), t.physical_prevented),
                         ("PreventedRecoupPercent".into(), t.physical_prevented_percent),
+                        ("ElementalPreventedRecoup".into(), t.elemental_prevented_amount),
                         ("ChaosDamagePrevented".into(), t.chaos_prevented),
                         ("ChaosPreventedRecoupPercent".into(), t.chaos_prevented_percent),
                         ("RecoupDuration".into(), t.duration), ("RecoupRecovery".into(), t.recovery),

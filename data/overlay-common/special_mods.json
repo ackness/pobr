@@ -8675,6 +8675,251 @@
       "examples": [
         "Hits with this Weapon Penetrate 50% Lightning Resistance against Shocked Enemies"
       ]
+    },
+    {
+      "id": "every_rage_also_grants_life_on_kill",
+      "pattern": "^every rage also grants (\\d+(?:\\.\\d+)?) life gained per enemy killed$",
+      "mods": [
+        {
+          "name": "LifeOnKill",
+          "type": "BASE",
+          "value": "$1",
+          "tags": [{"type": "Multiplier", "var": "RageEffect"}]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "PoE2DB 1.0 preview unique (Every Rage also grants 1 Life gained per enemy killed)",
+      "source_note": "Matches special_mods 'every rage also grants' convention by scaling LifeOnKill BASE with Multiplier:RageEffect.",
+      "examples": [
+        "Every Rage also grants 1 Life gained per enemy killed"
+      ]
+    },
+    {
+      "id": "life_leech_recovers_based_on_your_cold_damage_as_well_as_physical",
+      "pattern": "^life leech recovers based on (?:your )?cold damage as well as physical damage$",
+      "mods": [
+        {
+          "name": "LifeLeechBasedOnColdDamage",
+          "type": "FLAG",
+          "value": true
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "PoE2DB 1.0 preview unique (Life Leech recovers based on your Cold damage as well as Physical damage)",
+      "source_note": "Symmetric with life_leech_recovers_based_on_your_lightning_damage_as_well_as_physical; consumed by calc::survivability leech source checks.",
+      "examples": [
+        "Life Leech recovers based on your Cold damage as well as Physical damage"
+      ]
+    },
+    {
+      "id": "life_leech_recovers_based_on_your_fire_damage_as_well_as_physical",
+      "pattern": "^life leech recovers based on (?:your )?fire damage as well as physical damage$",
+      "mods": [
+        {
+          "name": "LifeLeechBasedOnFireDamage",
+          "type": "FLAG",
+          "value": true
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "PoE2DB 1.0 preview unique Fire variant",
+      "source_note": "Symmetric with Lightning/Cold Life Leech damage-type extension rules; consumed by calc::survivability.",
+      "examples": [
+        "Life Leech recovers based on your Fire damage as well as Physical damage"
+      ]
+    },
+    {
+      "id": "life_leech_recovers_based_on_your_chaos_damage_as_well_as_physical",
+      "pattern": "^life leech recovers based on (?:your )?chaos damage as well as physical damage$",
+      "mods": [
+        {
+          "name": "LifeLeechBasedOnChaosDamage",
+          "type": "FLAG",
+          "value": true
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "PoE2DB 1.0 preview Chaos Life Leech variant",
+      "source_note": "Symmetric with Lightning/Cold/Fire Life Leech damage-type extension rules; consumed by calc::survivability.",
+      "examples": [
+        "Life Leech recovers based on your Chaos damage as well as Physical damage"
+      ]
+    },
+    {
+      "id": "fire_damage_prevented_recouped_as_life",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% of fire damage prevented recouped as life$",
+      "mods": [
+        {
+          "name": "FireDamagePreventedLifeRecoup",
+          "type": "BASE",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "PoE2DB 1.0 preview unique (10% of Fire Damage prevented Recouped as Life)",
+      "source_note": "Consumed by calc::ehp mitigated hit accumulation and calc::survivability::life_recoup_terms.",
+      "examples": [
+        "10% of Fire Damage prevented Recouped as Life"
+      ]
+    },
+    {
+      "id": "cold_damage_prevented_recouped_as_life",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% of cold damage prevented recouped as life$",
+      "mods": [
+        {
+          "name": "ColdDamagePreventedLifeRecoup",
+          "type": "BASE",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "Symmetric Cold variant of prevented elemental damage Life recoup",
+      "source_note": "Consumed by calc::ehp mitigated hit accumulation and calc::survivability::life_recoup_terms.",
+      "examples": [
+        "10% of Cold Damage prevented Recouped as Life"
+      ]
+    },
+    {
+      "id": "lightning_damage_prevented_recouped_as_life",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% of lightning damage prevented recouped as life$",
+      "mods": [
+        {
+          "name": "LightningDamagePreventedLifeRecoup",
+          "type": "BASE",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "Symmetric Lightning variant of prevented elemental damage Life recoup",
+      "source_note": "Consumed by calc::ehp mitigated hit accumulation and calc::survivability::life_recoup_terms.",
+      "examples": [
+        "10% of Lightning Damage prevented Recouped as Life"
+      ]
+    },
+    {
+      "id": "elemental_damage_prevented_recouped_as_life",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% of elemental damage prevented recouped as life$",
+      "mods": [
+        {
+          "name": "FireDamagePreventedLifeRecoup",
+          "type": "BASE",
+          "value": "$1"
+        },
+        {
+          "name": "ColdDamagePreventedLifeRecoup",
+          "type": "BASE",
+          "value": "$1"
+        },
+        {
+          "name": "LightningDamagePreventedLifeRecoup",
+          "type": "BASE",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "Elemental variant of prevented elemental damage Life recoup",
+      "source_note": "Expands to Fire/Cold/LightningDamagePreventedLifeRecoup BASE so each element's mitigated hit accumulation feeds Life recoup.",
+      "examples": [
+        "10% of Elemental Damage prevented Recouped as Life"
+      ]
+    },
+    {
+      "id": "cannot_increase_loot_rarity",
+      "pattern": "^you cannot increase the rarity of items found$",
+      "mods": [
+        {
+          "name": "CannotIncreaseLootRarity",
+          "type": "FLAG",
+          "value": true
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "PoE2DB 1.0 preview unique (You cannot increase the Rarity of Items found)",
+      "source_note": "Caps effective_loot_rarity_mod at 1.0 in calc::sidebar while preserving reductions below 1.0.",
+      "examples": [
+        "You cannot increase the Rarity of Items found"
+      ]
+    },
+    {
+      "id": "you_have_no_lightning_resistance",
+      "pattern": "^you have no lightning resistance$",
+      "mods": [
+        {
+          "name": "LightningResist",
+          "type": "OVERRIDE",
+          "value": 0.0
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "PoE2DB 1.0 preview unique (You have no Lightning Resistance)",
+      "source_note": "Matches you_have_no_mana OVERRIDE 0 convention; consumed by offence::resolve_resistance and defence mitigation.",
+      "examples": [
+        "You have no Lightning Resistance"
+      ]
+    },
+    {
+      "id": "you_have_no_fire_resistance",
+      "pattern": "^you have no fire resistance$",
+      "mods": [
+        {
+          "name": "FireResist",
+          "type": "OVERRIDE",
+          "value": 0.0
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "Symmetric Fire variant of zero-resistance override",
+      "source_note": "Matches you_have_no_lightning_resistance OVERRIDE 0 convention.",
+      "examples": [
+        "You have no Fire Resistance"
+      ]
+    },
+    {
+      "id": "you_have_no_cold_resistance",
+      "pattern": "^you have no cold resistance$",
+      "mods": [
+        {
+          "name": "ColdResist",
+          "type": "OVERRIDE",
+          "value": 0.0
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "Symmetric Cold variant of zero-resistance override",
+      "source_note": "Matches you_have_no_lightning_resistance OVERRIDE 0 convention.",
+      "examples": [
+        "You have no Cold Resistance"
+      ]
+    },
+    {
+      "id": "you_have_no_chaos_resistance",
+      "pattern": "^you have no chaos resistance$",
+      "mods": [
+        {
+          "name": "ChaosResist",
+          "type": "OVERRIDE",
+          "value": 0.0
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "Symmetric Chaos variant of zero-resistance override",
+      "source_note": "Matches you_have_no_lightning_resistance OVERRIDE 0 convention.",
+      "examples": [
+        "You have no Chaos Resistance"
+      ]
     }
   ]
 }

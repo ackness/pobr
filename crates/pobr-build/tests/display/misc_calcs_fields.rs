@@ -516,3 +516,31 @@ fn gem_level_is_the_gem_level_with_its_bonus_levels() {
     assert_eq!(env.player.output.gem_level, 23.0);
     assert_eq!(display_value(&env.player.output, "GemLevel"), 23.0);
 }
+
+#[test]
+fn cannot_increase_loot_rarity_caps_increases_without_blocking_reductions() {
+    let run = |lines: &[&str]| {
+        let mut session = crate::support::session(pobr_calc::calc::MinimalInput::default());
+        session.add_modifier_texts(lines).unwrap();
+        assert!(session.unsupported_modifier_texts().is_empty());
+        session.perform_minimal().unwrap();
+        session
+    };
+
+    let uncapped = run(&["80% increased Rarity of Items found"]);
+    near(uncapped.output().effective_loot_rarity_mod, 1.8);
+
+    let capped = run(&[
+        "80% increased Rarity of Items found",
+        "You cannot increase the Rarity of Items found",
+    ]);
+    near(capped.output().effective_loot_rarity_mod, 1.0);
+    let groups = capped.detail_sources("EffectiveLootRarityMod");
+    assert!(groups.iter().any(|g| g.name == "CannotIncreaseLootRarity"));
+
+    let reduced = run(&[
+        "20% reduced Rarity of Items found",
+        "You cannot increase the Rarity of Items found",
+    ]);
+    near(reduced.output().effective_loot_rarity_mod, 0.8);
+}

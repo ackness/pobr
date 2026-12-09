@@ -3131,3 +3131,89 @@ fn hits_with_weapon_penetrate_resistance_against_ailment_enemies_rules() {
         assert!(!mods[0].matches(&hit_cfg.with_condition("MainHandAttack", true)));
     }
 }
+
+#[test]
+fn parses_1_0_preview_curated_rules_without_unparsed_text() {
+    let rage = parse_mod("Every Rage also grants 1 Life gained per enemy killed").unwrap();
+    assert!(rage.is_complete());
+    assert_eq!(rage.mods.len(), 1);
+    assert_eq!(rage.mods[0].name.as_str(), "LifeOnKill");
+    assert_eq!(rage.mods[0].mod_type, ModType::Base);
+    assert_eq!(rage.mods[0].value, ModValue::Number(1.0));
+    assert_eq!(
+        rage.mods[0].tags,
+        vec![ModTag::multiplier("RageEffect", 1.0, None)]
+    );
+
+    for (line, mod_name) in [
+        (
+            "Life Leech recovers based on your Cold damage as well as Physical damage",
+            "LifeLeechBasedOnColdDamage",
+        ),
+        (
+            "Life Leech recovers based on your Fire damage as well as Physical damage",
+            "LifeLeechBasedOnFireDamage",
+        ),
+        (
+            "Life Leech recovers based on your Chaos damage as well as Physical damage",
+            "LifeLeechBasedOnChaosDamage",
+        ),
+        (
+            "You cannot increase the Rarity of Items found",
+            "CannotIncreaseLootRarity",
+        ),
+    ] {
+        let out = parse_mod(line).unwrap();
+        assert!(out.is_complete(), "{line}: {out:?}");
+        assert_eq!(out.mods.len(), 1, "{line}");
+        assert_eq!(out.mods[0].name.as_str(), mod_name);
+        assert_eq!(out.mods[0].mod_type, ModType::Flag);
+        assert_eq!(out.mods[0].value, ModValue::Bool(true));
+    }
+
+    for (line, expected) in [
+        (
+            "10% of Fire Damage prevented Recouped as Life",
+            vec![("FireDamagePreventedLifeRecoup", 10.0)],
+        ),
+        (
+            "12% of Cold Damage prevented Recouped as Life",
+            vec![("ColdDamagePreventedLifeRecoup", 12.0)],
+        ),
+        (
+            "15% of Lightning Damage prevented Recouped as Life",
+            vec![("LightningDamagePreventedLifeRecoup", 15.0)],
+        ),
+        (
+            "8% of Elemental Damage prevented Recouped as Life",
+            vec![
+                ("FireDamagePreventedLifeRecoup", 8.0),
+                ("ColdDamagePreventedLifeRecoup", 8.0),
+                ("LightningDamagePreventedLifeRecoup", 8.0),
+            ],
+        ),
+    ] {
+        let out = parse_mod(line).unwrap();
+        assert!(out.is_complete(), "{line}: {out:?}");
+        let actual: Vec<(&str, f64)> = out
+            .mods
+            .iter()
+            .map(|m| (m.name.as_str(), m.value.as_number().unwrap()))
+            .collect();
+        assert_eq!(actual, expected, "{line}");
+    }
+
+    for (line, mod_name) in [
+        ("You have no Lightning Resistance", "LightningResist"),
+        ("You have no Fire Resistance", "FireResist"),
+        ("You have no Cold Resistance", "ColdResist"),
+        ("You have no Chaos Resistance", "ChaosResist"),
+    ] {
+        let out = parse_mod(line).unwrap();
+        assert!(out.is_complete(), "{line}: {out:?}");
+        assert_eq!(out.mods.len(), 1, "{line}");
+        assert_eq!(out.mods[0].name.as_str(), mod_name);
+        assert_eq!(out.mods[0].mod_type, ModType::Override);
+        assert_eq!(out.mods[0].value, ModValue::Number(0.0));
+    }
+}

@@ -269,7 +269,11 @@ pub fn source_names(stat: &str) -> Vec<String> {
             "AuraCannotAffectSelf",
         ],
         "CurseEffectMod" => &["CurseEffect", "SelectedCurseEffect"],
-        "EffectiveLootRarityMod" => &["LootRarity", "LootRarityExclusive"],
+        "EffectiveLootRarityMod" => &[
+            "LootRarity",
+            "LootRarityExclusive",
+            "CannotIncreaseLootRarity",
+        ],
         "CadiroArrowReturn" => &["CadiroArrowReturn"],
         "CadiroArrowKillRarity" => &["CadiroArrowKillRarity"],
         "ActiveMinionLimit" => &["SelectedMinionLimit"],
