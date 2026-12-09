@@ -60,7 +60,7 @@ test('independent builds and stages preserve passive routes and notes across rel
   await page.reload();
   await ready(page);
   await expect(page.getByLabel('Level', { exact: true })).toHaveValue('55');
-  await page.getByRole('group', { name: 'Saved builds', exact: true }).getByRole('button', { name: /^Ice Shot/ }).click();
+  await page.getByRole('list', { name: 'Saved builds', exact: true }).getByRole('button', { name: /^Ice Shot/ }).click();
   await expect(page.getByLabel('Level', { exact: true })).toHaveValue('30');
   await expect(page.locator('.shell-save-state[data-busy]')).toHaveCount(0);
   await selectStage(page, 'Endgame');
@@ -109,7 +109,7 @@ test('independent builds and stages preserve passive routes and notes across rel
   expect((await snapshot(page)).workspace.builds.map((build: { id: string }) => build.id)).toEqual(restoredIds);
   await page.reload();
   await openBuild(page);
-  await expect(page.getByRole('group', { name: 'Saved builds', exact: true }).getByRole('button', { name: /Concurrent build|Temporary/ })).toHaveCount(0);
+  await expect(page.getByRole('list', { name: 'Saved builds', exact: true }).getByRole('button', { name: /Concurrent build|Temporary/ })).toHaveCount(0);
 });
 
 function previewFixture(): BuildWorkspace {
@@ -149,7 +149,7 @@ for (const [width, mode] of [[1440, 'grouped'], [390, 'game'], [320, 'compact']]
       localStorage.setItem(prefs, JSON.stringify({ lang: 'zh-CN', displayMode: mode }));
     }, { storage: STORAGE.workspace, prefs: PREFERENCES_KEY, raw: workspaceEnvelope(previewFixture()), mode });
     await page.goto('/build');
-    const library = page.getByRole('group', { name: '已保存的 BD', exact: true });
+    const library = page.getByRole('list', { name: '已保存的 BD', exact: true });
     const preview = library.locator('.bd-stage-preview:visible');
     const previewA = library.getByRole('button', { name: '预览 元素法师 A', exact: true });
     const previewB = library.getByRole('button', { name: '预览 元素法师 B', exact: true });
@@ -436,7 +436,7 @@ test('new imports keep the current build and replacement requires an explicit de
   // The top bar names the build and stage now open; the loadouts of an imported file live on the Build page only.
   await expect(page.getByRole('combobox', { name: 'Current build', exact: true })).not.toContainText('Keep this build');
   await expect(page.locator('.shell-topbar').getByLabel('PoB loadout', { exact: true })).toHaveCount(0);
-  await page.getByRole('group', { name: 'Saved builds', exact: true }).getByRole('button', { name: /^Keep this build/ }).click();
+  await page.getByRole('list', { name: 'Saved builds', exact: true }).getByRole('button', { name: /^Keep this build/ }).click();
   await expect(page.getByRole('combobox', { name: 'Current build', exact: true })).toContainText('Keep this build');
   await expect(page.getByLabel('Level', { exact: true })).toHaveValue('42');
   await expect(page.getByRole('textbox', { name: 'Notes', exact: true })).toHaveValue('My original notes');

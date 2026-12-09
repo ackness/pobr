@@ -2,8 +2,9 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { animationsSettled } from './buildLibrary';
+import { setLanguage } from './configPage';
 import { waitForPageTransition } from './navigation';
-import { busy, pageLink } from './shell';
+import { bdLibraryButton, busy, pageLink } from './shell';
 import { goTo, importBuild } from './skillsAndCalcs';
 import { SMOKE } from './tags';
 
@@ -75,6 +76,10 @@ test('live CSP from public/_headers allows WASM boot and navigation without viol
 
   await importBuild(page, demoCode);
   await expect(busy(page)).toHaveCount(0, { timeout: 90_000 });
+  // Exercise lazy-loaded OpenCC chunks under the live CSP before navigating back in English.
+  await setLanguage(page, 'zh-TW');
+  await expect(busy(page)).toHaveCount(0, { timeout: 90_000 });
+  await setLanguage(page, 'en-US');
   await goTo(page, 'Skills');
   await waitForPageTransition(page);
   await pageLink(page, 'Items').click();
@@ -91,12 +96,19 @@ test('core workspace views pass axe-core WCAG 2.2 AA checks', SMOKE, async ({ pa
   await importBuild(page, demoCode);
   await analyzeView(page, 'Overview');
 
+  await bdLibraryButton(page).click();
+  await expect(page).toHaveURL(/\/build$/);
+  await waitForPageTransition(page);
+  await analyzeView(page, 'Build library');
+
   for (const [label, path] of [
     ['Skills', '/skills'],
     ['Items', '/items'],
     ['Tree', '/tree'],
     ['Calculations', '/calcs'],
     ['Configuration', '/config'],
+    ['Upgrades', '/trade'],
+    ['Compare', '/compare'],
   ] as const) {
     await goTo(page, label);
     await expect(page).toHaveURL(new RegExp(`${path}$`));
@@ -105,6 +117,29 @@ test('core workspace views pass axe-core WCAG 2.2 AA checks', SMOKE, async ({ pa
   }
 
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
-  await expect(page.getByRole('dialog')).toBeVisible();
-  await analyzeView(page, 'Settings dialog');
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toBeVisible();
+  await analyzeView(page, 'Settings dialog (dark)');
+
+  await dialog.getByRole('button', { name: 'Light', exact: true }).click();
+  await expect(page.locator('html')).not.toHaveClass(/\bdark\b/);
+  await analyzeView(page, 'Settings dialog (light)');
+
+  await page.keyboard.press('Escape');
+  await expect(page.locator('[data-slot="sheet-overlay"], [data-slot="sheet-content"]')).toHaveCount(0);
+
+  await goTo(page, 'Overview');
+  await expect(page).toHaveURL(/\/$/);
+  await waitForPageTransition(page);
+  await analyzeView(page, 'Overview (light)');
+
+  await bdLibraryButton(page).click();
+  await expect(page).toHaveURL(/\/build$/);
+  await waitForPageTransition(page);
+  await analyzeView(page, 'Build library (light)');
+
+  await goTo(page, 'Items');
+  await expect(page).toHaveURL(/\/items$/);
+  await waitForPageTransition(page);
+  await analyzeView(page, 'Items (light)');
 });

@@ -82,7 +82,7 @@ async function selectStage(page: Page, name: string) {
 }
 
 async function selectBuild(page: Page, name: string) {
-  await page.getByRole('group', { name: 'Saved builds', exact: true })
+  await page.getByRole('list', { name: 'Saved builds', exact: true })
     .getByRole('button', { name: new RegExp(`^${name}\\b`) }).click();
   await idle(page);
 }

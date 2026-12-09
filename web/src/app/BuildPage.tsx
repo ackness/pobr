@@ -202,7 +202,7 @@ export function BuildPage({ session, lang, onImported, claimImportFocus, notesFo
       <div className="bd-sec-head"><h2 id="bd-library-title" tabIndex={-1}>{text.libraryTitle}</h2>
         <div className="bd-actions"><Button variant="ghost" size="sm" disabled={session.busy} onClick={() => beginNaming('newBuild')}><Plus />{text.newBuild}</Button></div></div>
       {nameForm(['newBuild', 'renameBuild', 'copyBuild'])}
-      <ul className="bd-list" role="group" aria-label={text.libraryTitle}>
+      <ul className="bd-list" aria-label={text.libraryTitle}>
         {workspace?.builds.map((entry, index) => {
           const active = entry.stages.find(candidate => candidate.id === entry.activeStage)!;
           const state = active.saved.state.character;
@@ -281,7 +281,7 @@ export function BuildPage({ session, lang, onImported, claimImportFocus, notesFo
           <Button variant="ghost" size="sm" disabled={session.busy} onClick={() => beginNaming('renameStage')}>{text.renameStage}</Button>
           {(build?.stages.length ?? 0) > 1 && <Button className="bd-danger" variant="ghost" size="sm" disabled={session.busy || importing} onClick={() => void removeStage()}><Trash2 />{text.deleteStage}</Button>}</div></div>
       {nameForm(['copyStage', 'renameStage'])}
-      <ul className="bd-chips" role="group" aria-label={text.stagesTitle}>
+      <ul className="bd-chips" aria-label={text.stagesTitle}>
         {build?.stages.map((entry, index) => <li key={entry.id}><button type="button" aria-pressed={entry.id === stage?.id} disabled={session.busy} onClick={() => session.selectStage(build.id, entry.id)}>
           {stageDisplayName(entry, index, lang)}<small>Lv{entry.saved.state.character.level} · {tt('build.savedNodes').replace('{count}', String(entry.saved.state.allocatedNodes.length))}</small></button></li>)}
       </ul>

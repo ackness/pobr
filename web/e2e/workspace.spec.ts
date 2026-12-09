@@ -94,7 +94,7 @@ test('tabs of one browser follow each other and merge what a tab missed', SMOKE,
   await other.goto('/build');
   await expect(other.locator('#build-heading')).toBeVisible({ timeout: 90_000 });
   // The list on the Build page shows what each tab holds; the header's select only renders the open one.
-  const shown = (tab: Page) => tab.getByRole('group', { name: 'Saved builds', exact: true }).locator('li strong');
+  const shown = (tab: Page) => tab.getByRole('list', { name: 'Saved builds', exact: true }).locator('li strong');
   const names = (tab: Page, list: string[]) => expect(shown(tab)).toHaveText(list.map((name, index) => name || `Build ${index + 1}`));
   const notice = (tab: Page) => tab.locator('.shell-notice[data-sync]');
   const create = async (tab: Page, value: string) => {
@@ -114,7 +114,7 @@ test('tabs of one browser follow each other and merge what a tab missed', SMOKE,
   await expect(notice(other)).toHaveAttribute('data-sync', 'updated');
 
   // Deleting the build the other tab has open: that tab moves on to one that is still there.
-  await other.getByRole('group', { name: 'Saved builds', exact: true }).locator('.bd-build-select').filter({ hasText: 'Made here' }).click();
+  await other.getByRole('list', { name: 'Saved builds', exact: true }).locator('.bd-build-select').filter({ hasText: 'Made here' }).click();
   await expect(other.locator('.shell-save-state')).toHaveText('Saved in this browser');
   await openBuilds(page);
   await buildAction(page, 'Delete build');
