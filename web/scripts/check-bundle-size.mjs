@@ -9,9 +9,9 @@ import { parseArgs } from 'node:util';
 import { gzipSync } from 'node:zlib';
 
 export const DEFAULT_BUDGETS_KB = {
-  entryGzipKb: 1200,
-  workerGzipKb: 850,
-  totalJsGzipKb: 2200,
+  entryGzipKb: 650,
+  workerGzipKb: 100,
+  totalJsGzipKb: 2000,
   totalCssGzipKb: 100,
   wasmGzipKb: 3200,
 };

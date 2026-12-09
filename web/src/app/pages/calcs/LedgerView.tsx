@@ -1,4 +1,5 @@
 import { searchLanguage } from '../../../lib/searchMatch';
+import { useChineseScriptVersion } from '../../../hooks/useChineseScriptVersion';
 import { ModifierText } from '../../../components/calcs/ModifierText';
 import { ConfigFieldLink } from '../../../components/config/ConfigFieldLink';
 import { bindT, modTypeLabel } from '../../../lib/i18n';
@@ -87,6 +88,7 @@ function sourceLabel(lang: Lang, line: LineUsageLine, configLabels: Readonly<Rec
 
 export function LedgerView({ session, lang }: { session: BuildSession; lang: Lang }) {
   const tt = bindT(lang);
+  const scriptVersion = useChineseScriptVersion();
   const skillName = useSkillName(lang);
   const [done, setDone] = useState<{ version: number; response: LineUsageResponse; options: ConfigOption[]; nodeIds: ReadonlyMap<number, string> } | null>(null);
   const job = useCancellableJob<void>();
@@ -117,13 +119,16 @@ export function LedgerView({ session, lang }: { session: BuildSession; lang: Lan
   const translate = useTranslated(allText, lang);
   const searchLang = searchLanguage(lang, query);
   const other = useTranslated(searchLang === lang ? [] : allText, searchLang);
-  const shown = useMemo(() => searchLedger(rows, query, line => {
+  const shown = useMemo(() => {
+    void scriptVersion;
+    return searchLedger(rows, query, line => {
     const text = ledgerDisplayText(line, lang, configLabels);
     const holder = holderName(line, nodeIds);
     return [translate(text), other(text), holder && translate(holder), holder && other(holder),
       sourceLabel(searchLang, line, configLabels), statusLabel(searchLang, line.status), displayedLedgerReason(line, searchLang).text,
       ...line.used_in.map(id => statNameLabel(searchLang, id))].filter(Boolean).join(' ');
-  }), [rows, query, lang, configLabels, nodeIds, translate, other, searchLang]);
+  });
+  }, [rows, query, lang, configLabels, nodeIds, translate, other, searchLang, scriptVersion]);
   const visible = shown.slice(0, limit);
 
   const run = () => {

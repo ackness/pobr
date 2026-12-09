@@ -1,4 +1,5 @@
 import { searchMatcher } from '../lib/searchMatch';
+import { useChineseScriptVersion } from '../hooks/useChineseScriptVersion';
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { CornerDownLeft } from 'lucide-react';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../components/ui/dialog';
@@ -27,6 +28,7 @@ interface PaletteGroup { id: string; heading: string; items: PaletteEntry[] }
 export function CommandPalette({ open, onOpenChange, session, view, lang, pageLabel, onNavigate, onInspect, onOpenImport, onSettings, onToggleTheme, themeLabel }: PaletteProps) {
   const tt = bindT(lang);
   const catalog = useSkillCatalog();
+  const scriptVersion = useChineseScriptVersion();
   const baseId = useId();
   const listRef = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useState('');
@@ -40,7 +42,7 @@ export function CommandPalette({ open, onOpenChange, session, view, lang, pageLa
   const match = searchMatcher(q);
   const run = (action: () => void) => () => { onOpenChange(false); action(); };
 
-  const stats = useMemo(() => paletteStats(view.calc, q, lang), [q, view.calc, lang]);
+  const stats = useMemo(() => { void scriptVersion; return paletteStats(view.calc, q, lang); }, [q, view.calc, lang, scriptVersion]);
 
   const seenSkills = new Set<string>();
   const skills = session.socketGroups.map((group, index) => {

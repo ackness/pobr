@@ -1,4 +1,6 @@
 import { DataVersionNotice } from './DataVersionNotice';
+import { ensureChineseScript } from '../lib/scriptFallback.mjs';
+import { useChineseScriptVersion } from '../hooks/useChineseScriptVersion';
 import { buildDisplayName, stageDisplayName } from '../lib/workspaceNames';
 import { Activity, Fragment, lazy, Suspense, useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
 import { LayoutDashboard, Library, Network, Gem, Swords, TrendingUp, Calculator, SlidersHorizontal, Columns2, Settings2, Menu, Undo2, Redo2, PanelRightOpen, PanelLeftClose, PanelLeftOpen, Search, Check, LoaderCircle, Download, BookmarkPlus } from 'lucide-react';
@@ -93,7 +95,11 @@ function usePreferences() {
 }
 
 export default function App() {
+  useChineseScriptVersion();
   const { preferences, update, saveError } = usePreferences();
+  useEffect(() => {
+    if (preferences.lang !== 'en-US') void ensureChineseScript(preferences.lang);
+  }, [preferences.lang]);
   const [migration] = useState(() => {
     try { return { result: initializeStorage(localStorage), error: '' }; }
     catch (error) { return { result: '', error: error instanceof Error ? error.message : String(error) }; }

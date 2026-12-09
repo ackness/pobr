@@ -65,6 +65,7 @@ export default defineConfig(({ mode }) => ({
   // real data snapshot are named `*.real-data.test.ts` and run explicitly with
   // `pnpm test:real-data` (mode real-data), which the data-preparing CI jobs collect.
   test: {
+    setupFiles: ['src/testing/vitestSetup.ts'],
     ...(mode === 'real-data'
       ? { include: ['src/**/*.real-data.test.{ts,tsx}'] }
       : {

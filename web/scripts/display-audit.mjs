@@ -29,7 +29,7 @@ import {
   linesToTranslateForLocale,
   localizedLinesDetailedForLocale,
 } from '../src/lib/itemLineLocalization.mjs';
-import { applyLocalizedTexts, chineseScript, encodeNameRequests } from '../src/lib/scriptFallback.mjs';
+import { applyLocalizedTexts, chineseScript, encodeNameRequests, ensureChineseScript } from '../src/lib/scriptFallback.mjs';
 import { gemDisplayNameWith, markUntranslatedWith, skillDisplayNameWith } from '../src/lib/skillDisplayCore.mjs';
 
 const repoRoot = fileURLToPath(new URL('../../', import.meta.url));
@@ -350,6 +350,7 @@ export async function runCli(argv = process.argv.slice(2)) {
   const cleanupDirs = [];
   try {
     const source = loadEngineSource(opt, cleanupDirs);
+    await Promise.all(LANGS.map(ensureChineseScript));
     const engine = await import(pathToFileURL(join(source.dir, 'pobr_wasm.js')).href);
     engine.initSync({ module: readFileSync(join(source.dir, 'pobr_wasm_bg.wasm')) });
     const expectedSchema = Number(readFileSync(join(webDir, 'src/api/types.ts'), 'utf8')
