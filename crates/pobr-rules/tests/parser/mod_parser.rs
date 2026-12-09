@@ -2753,6 +2753,128 @@ fn inevitable_attack_critical_hits_parses_with_attack_flag() {
 }
 
 #[test]
+fn one_zero_target_and_two_metres_fallbacks_preserve_existing_rules_and_sources() {
+    use pobr_calc::{ModTag, ModValue};
+
+    // Noun forms Target / Targets / Target's fall back to Enemy / Enemies / Enemy's
+    // while keeping the original source string.
+    let targets = parse_mod("25% increased Damage with Hits against Targets").unwrap();
+    let enemies = parse_mod("25% increased Damage with Hits against Enemies").unwrap();
+    assert_eq!(targets.status, ParseStatus::Parsed);
+    assert_eq!(targets.mods.len(), enemies.mods.len());
+    assert_eq!(targets.mods[0].name, enemies.mods[0].name);
+    assert_eq!(targets.mods[0].value, enemies.mods[0].value);
+    assert_eq!(
+        targets.mods[0].source.as_deref(),
+        Some("25% increased Damage with Hits against Targets")
+    );
+
+    let targets_crit = parse_mod("+20% to Critical Hit Chance against Targets").unwrap();
+    let enemy_crit = parse_mod("+20% to Critical Hit Chance against Enemies").unwrap();
+    assert_eq!(targets_crit.status, ParseStatus::Parsed);
+    assert_eq!(targets_crit.mods[0].name, enemy_crit.mods[0].name);
+    assert_eq!(
+        targets_crit.mods[0].source.as_deref(),
+        Some("+20% to Critical Hit Chance against Targets")
+    );
+
+    // NestedMods (e.g. EnemyModifier) also restore original source text recursively.
+    let nested_src = "Targets in your Presence have at least 10% of Life Reserved";
+    let nested = parse_mod(nested_src).unwrap();
+    assert_eq!(nested.status, ParseStatus::Parsed, "{nested:?}");
+    assert_eq!(nested.mods[0].name.as_str(), "EnemyModifier");
+    assert_eq!(nested.mods[0].source.as_deref(), Some(nested_src));
+    let ModValue::NestedMods(inner) = &nested.mods[0].value else {
+        panic!("expected NestedMods payload: {nested:?}");
+    };
+    assert_eq!(inner[0].source.as_deref(), Some(nested_src));
+
+    // Primary-pass lines using "target" (existing rules) keep their exact primary parse.
+    let existing =
+        parse_mod("Spell Hits Gain 30% of Damage as Extra Physical Damage per Curse on target")
+            .unwrap();
+    assert_eq!(existing.status, ParseStatus::Parsed);
+    assert!(!existing.mods.is_empty());
+
+    // Verb forms ("target 1 additional ...", "can target ...", "target up to ...") must NOT
+    // be rewritten to "enemy".
+    for verb_line in [
+        "Skills target 1 additional Target",
+        "Skills can target 2 additional Enemies",
+        "Projectiles target up to 2 Enemies",
+    ] {
+        let out = parse_mod(verb_line).unwrap();
+        assert_eq!(
+            out.status,
+            ParseStatus::Unsupported,
+            "verb-form line should not rewrite 'target': {verb_line} -> {out:?}"
+        );
+    }
+
+    // "within 2 metres" / "within 2m" -> AtCloseRange, while "per enemy/target within 2 metres" -> per enemy in close range.
+    for close_line in [
+        "25% increased Attack Damage within 2 metres",
+        "25% increased Attack Damage within 2m",
+        "25% increased Attack Damage within 2 metres of you",
+        "25% increased Attack Damage against Enemies within 2 metres of you",
+        "25% increased Attack Damage against Targets within 2 metres of you",
+    ] {
+        let out = parse_mod(close_line).unwrap();
+        assert_eq!(out.status, ParseStatus::Parsed, "{close_line}: {out:?}");
+        assert!(
+            out.mods.iter().any(|m| {
+                m.tags.iter().any(|t| {
+                    matches!(
+                        t,
+                        ModTag::Condition {
+                            var,
+                            negated: false,
+                            ..
+                        } if var == "AtCloseRange"
+                    )
+                })
+            }),
+            "{close_line}: {out:?}"
+        );
+        assert_eq!(out.mods[0].source.as_deref(), Some(close_line));
+    }
+
+    let direct_per = parse_mod("10% increased Attack Damage per enemy in close range").unwrap();
+    assert_eq!(direct_per.status, ParseStatus::Parsed);
+    for per_line in [
+        "10% increased Attack Damage per enemy within 2 metres",
+        "10% increased Attack Damage per target within 2m of you",
+    ] {
+        let out = parse_mod(per_line).unwrap();
+        assert_eq!(out.status, ParseStatus::Parsed, "{per_line}: {out:?}");
+        assert_eq!(out.mods.len(), direct_per.mods.len(), "{per_line}");
+        assert_eq!(out.mods[0].name, direct_per.mods[0].name, "{per_line}");
+        assert_eq!(out.mods[0].tags, direct_per.mods[0].tags, "{per_line}");
+        assert_eq!(out.mods[0].source.as_deref(), Some(per_line));
+    }
+
+    // Distance-gated rules ("against enemies within N metres", Mauling Stuns) stay on primary
+    // MultiplierThreshold when rewritten by Target->Enemy BEFORE Close Range fallback!
+    for distance_gated in [
+        "25% increased Attack Damage against Targets within 2 metres",
+        "40% increased Stun Buildup against enemies within 2 metres",
+        "40% increased Stun Buildup against Targets within 2 metres",
+    ] {
+        let out = parse_mod(distance_gated).unwrap();
+        assert_eq!(out.status, ParseStatus::Parsed, "{distance_gated}: {out:?}");
+        assert!(
+            out.mods.iter().any(|m| {
+                m.tags
+                    .iter()
+                    .any(|t| matches!(t, ModTag::MultiplierThreshold { var, .. } if var == "enemyDistance"))
+            }),
+            "expected MultiplierThreshold on {distance_gated}: {out:?}"
+        );
+        assert_eq!(out.mods[0].source.as_deref(), Some(distance_gated));
+    }
+}
+
+#[test]
 fn grants_and_removes_emit_hand_attack_placeholder() {
     use pobr_data::item::EquipmentSlot;
     use pobr_rules::ingest::item::apply_weapon_hand_conditions;
