@@ -168,7 +168,12 @@ jobs:
       - run: pnpm exec vite build
       - name: Strict display audit
         working-directory: .
-        run: node web/scripts/display-audit.mjs --strict examples/demo-bd-test/builds examples/reference-builds/tuned/builds examples/wasm-benchmark/builds
+        run: |
+          status=0
+          node web/scripts/display-audit.mjs --strict examples/demo-bd-test/builds examples/reference-builds/tuned/builds examples/wasm-benchmark/builds > "$RUNNER_TEMP/display-audit.md" || status=$?
+          cat "$RUNNER_TEMP/display-audit.md"
+          sed '/^## Per build$/,$d' "$RUNNER_TEMP/display-audit.md" >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
       - name: Install Chromium for @smoke
         run: pnpm exec playwright install --with-deps chromium
       - name: Playwright @smoke

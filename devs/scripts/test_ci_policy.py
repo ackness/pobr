@@ -209,6 +209,15 @@ class ExternalDataShardTests(unittest.TestCase):
             self.assertNotIn("pipeline.runtime.build_data --install data", workflow, filename)
             self.assertNotIn("pipeline.legacy", workflow, filename)
 
+    def test_full_ci_runs_strict_display_audit_before_upload_and_publishes_summary(self):
+        workflow = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
+        web_job = workflow.split("\n  web:\n", 1)[1].split("\n  runtime:\n", 1)[0]
+        audit = web_job.split("- name: Strict display audit\n", 1)[1].split("      - name:", 1)[0]
+        command = "node web/scripts/display-audit.mjs --strict examples/demo-bd-test/builds examples/reference-builds/tuned/builds examples/wasm-benchmark/builds"
+        self.assertIn(command, audit)
+        self.assertIn('>> "$GITHUB_STEP_SUMMARY"', audit)
+        self.assertLess(web_job.index(command), web_job.index("- name: Upload dist for deploy"))
+
     def test_pr_workflow_runs_data_free_checks_before_prepare_data_and_keeps_master_full_ci(self):
         workflow = (WORKFLOWS / "pr.yml").read_text(encoding="utf-8")
         rust_job = workflow.split("\n  rust:\n", 1)[1].split("\n  web:\n", 1)[0]
