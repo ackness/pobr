@@ -40,9 +40,13 @@ describe('legal affix pool', () => {
     expect(affixPool(catalog, base, 80).map(mod => mod.id)).toEqual(['strong']);
   });
   test('excludes wrong slots and mutually exclusive/over-cap affixes', () => {
-    const catalog = { bases: [base, { ...base, name: 'Bow', category: 'weapon.bow' }], mods: [] };
-    expect(basesForSlot(catalog, 'weapon2')).toEqual([base]);
-    expect(basesForSlot(catalog, 'weapon1')[0].category).toBe('weapon.bow');
+    const ring = { ...base, name: 'Ruby Ring', category: 'accessory.ring' };
+    const offhands = ['weapon.claw', 'weapon.dagger', 'weapon.onesword', 'weapon.oneaxe']
+      .map(category => ({ ...base, name: category, category }));
+    const catalog = { bases: [base, { ...base, name: 'Bow', category: 'weapon.bow' }, ring, ...offhands], mods: [] };
+    expect(basesForSlot(catalog, 'weapon2')).toEqual([base, ...offhands]);
+    expect(basesForSlot(catalog, 'ring3')).toEqual([ring]);
+    expect(basesForSlot(catalog, 'weapon1').some(b => b.category === 'weapon.bow')).toBe(true);
     expect(combinationLegal([affix('a'), affix('b', 'suffix', 'a')])).toBe(false);
     expect(combinationLegal(['a', 'b', 'c', 'd'].map(id => affix(id)))).toBe(false);
   });

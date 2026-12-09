@@ -80,10 +80,22 @@ impl GameData {
     /// a historical tree label or an unknown patch cannot opt into the new rules.
     pub fn uses_1_0_enemy_rules(&self) -> Result<bool, LoadError> {
         Ok(self.snapshot_manifest()?.is_some_and(|manifest| {
-            let mut parts = manifest.poe_version.split('.');
-            parts.next() == Some("1")
-                && parts.next() == Some("0")
-                && parts.all(|part| !part.is_empty() && part.bytes().all(|c| c.is_ascii_digit()))
+            let mut parts = manifest.poe_version.split('.').peekable();
+            if parts.next() != Some("1") || parts.next() != Some("0") {
+                return false;
+            }
+            while let Some(part) = parts.next() {
+                let digits = if parts.peek().is_none() {
+                    part.strip_suffix(|c: char| c.is_ascii_lowercase())
+                        .unwrap_or(part)
+                } else {
+                    part
+                };
+                if digits.is_empty() || !digits.bytes().all(|c| c.is_ascii_digit()) {
+                    return false;
+                }
+            }
+            true
         }))
     }
 
@@ -653,6 +665,14 @@ mod tests {
         for (patch, selected) in [
             ("1.0", true),
             ("1.0.0", true),
+            ("1.0.0b", true),
+            ("1.0.1c", true),
+            ("1.0.0.1b", true),
+            ("1.0b", false),
+            ("1.0.b", false),
+            ("1.0.0bb", false),
+            ("1.0.0B", false),
+            ("1.0.0b.1", false),
             ("1.01.0", false),
             ("1.0.", false),
             ("1.0.preview", false),
