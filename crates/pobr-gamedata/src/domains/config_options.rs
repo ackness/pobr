@@ -60,16 +60,20 @@ const OWNED_CONFIG_OPTIONS: &[(&str, &str)] = &[
 /// Calculation options available without a compatibility catalog.
 pub fn owned_config_options() -> &'static [ConfigOptionDef] {
     static OPTIONS: LazyLock<Vec<ConfigOptionDef>> =
-        LazyLock::new(|| calculation_options(Vec::new()));
+        LazyLock::new(|| calculation_options(Vec::new(), false));
     OPTIONS.as_slice()
 }
 
-fn calculation_options(compatibility: Vec<ConfigOptionDef>) -> Vec<ConfigOptionDef> {
+fn calculation_options(compatibility: Vec<ConfigOptionDef>, poe_1_0: bool) -> Vec<ConfigOptionDef> {
     let mut options: BTreeMap<_, _> = compatibility
         .into_iter()
         .map(|option| (option.var.clone(), option))
         .collect();
     for (name, text) in OWNED_CONFIG_OPTIONS {
+        let file_name: &str = name;
+        if poe_1_0 && file_name == "volatility_config_options.json" {
+            continue;
+        }
         let owned: ConfigOptionsDef = serde_json::from_str(text)
             .unwrap_or_else(|err| panic!("bundled {name} is invalid: {err}"));
         for option in owned.options {
@@ -164,12 +168,14 @@ impl GameData {
         let mut rows = self.raw_config_options()?;
         if self.uses_1_0_enemy_rules()? {
             // Old build codes keep the saved stack count, not a fictional amount of stored Life.
+            // Qimah Seven Pillars rewards were removed in 1.0.0.
             rows.retain(|row| {
-                row["var"] != "conditionCorruptingCryStages"
-                    || !row["effects"].as_array().is_some_and(|effects| {
-                        effects.len() == 1
-                            && effects[0]["name"] == "Multiplier:CorruptingCryStageAfterFirst"
-                    })
+                row["var"] != "questInterlude 2QimahSeven Pillars"
+                    && (row["var"] != "conditionCorruptingCryStages"
+                        || !row["effects"].as_array().is_some_and(|effects| {
+                            effects.len() == 1
+                                && effects[0]["name"] == "Multiplier:CorruptingCryStageAfterFirst"
+                        }))
             });
             #[derive(serde::Deserialize)]
             struct PatchOptions {
@@ -213,6 +219,28 @@ impl GameData {
                     if let Some(defaults) = row.get_mut("default").and_then(|v| v.as_object_mut()) {
                         defaults.insert("placeholder_number".into(), json!(10));
                     }
+                } else if let Some(exposure_name) = exposure_mod_name(var) {
+                    let Some(value) = row
+                        .get_mut("effects")
+                        .and_then(|v| v.as_array_mut())
+                        .and_then(|effects| {
+                            effects.iter_mut().find(|e| {
+                                e["target"] == "enemy"
+                                    && e["name"] == exposure_name
+                                    && e["mod_type"] == "BASE"
+                                    && e["value"]["kind"] == "literal"
+                            })
+                        })
+                        .and_then(|effect| effect.get_mut("value"))
+                        .and_then(|value| value.get_mut("value"))
+                    else {
+                        continue;
+                    };
+                    match value.as_f64() {
+                        Some(v) if (v - 20.0).abs() < 1e-9 => *value = json!(30.0),
+                        Some(v) if (v - 30.0).abs() < 1e-9 => {}
+                        _ => continue,
+                    }
                 }
                 row["tooltip"] = json!(tooltip);
             }
@@ -224,7 +252,8 @@ impl GameData {
     /// Callers that tolerate a missing table can use [`owned_config_options`]
     /// alongside their legacy fallback.
     pub fn config_options(&self) -> Result<ConfigOptionsDef, LoadError> {
-        let catalog: ConfigOptionsDef = if self.uses_1_0_enemy_rules()? {
+        let poe_1_0 = self.uses_1_0_enemy_rules()?;
+        let catalog: ConfigOptionsDef = if poe_1_0 {
             let rows = self.effective_config_rows()?;
             ConfigOptionsDef {
                 options: serde_json::from_value(rows.into()).map_err(|source| {
@@ -238,8 +267,17 @@ impl GameData {
             self.load_json_at(self.overlay_path("config_options.json"))?
         };
         Ok(ConfigOptionsDef {
-            options: calculation_options(catalog.options),
+            options: calculation_options(catalog.options, poe_1_0),
         })
+    }
+}
+
+fn exposure_mod_name(var: &str) -> Option<&'static str> {
+    match var {
+        "conditionEnemyColdExposure" => Some("ColdExposure"),
+        "conditionEnemyFireExposure" => Some("FireExposure"),
+        "conditionEnemyLightningExposure" => Some("LightningExposure"),
+        _ => None,
     }
 }
 

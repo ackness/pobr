@@ -1529,3 +1529,108 @@ Implicits: 0
         }
     }
 }
+
+#[test]
+fn one_zero_updates_exposure_default_retires_qimah_and_keeps_other_interludes() {
+    use pobr_gamedata::{GameData, data_version, repo_data_root};
+    use pobr_rules::rules::config_interpreter::{ConfigInputValue, RawConfigInputs, interpret};
+    use pobr_rules::rules::registry::HandlerRegistry;
+
+    let overlay_bytes = std::fs::read(
+        repo_data_root()
+            .join(data_version())
+            .join("overlay/config_options.json"),
+    )
+    .unwrap();
+    let pack = |patch: &str, overlay: Vec<u8>| {
+        let mut files = std::collections::BTreeMap::new();
+        files.insert(
+            "manifest.json".to_string(),
+            serde_json::to_vec(&serde_json::json!({
+                "schema_version": 2,
+                "poe_version": patch,
+                "languages": [],
+                "domains": {"base": [], "overlay": ["config_options.json"]},
+            }))
+            .unwrap(),
+        );
+        files.insert("overlay/config_options.json".to_string(), overlay);
+        GameData::from_memory(files)
+    };
+
+    let old_game = pack("0.5.5.10", overlay_bytes.clone());
+    let old_rows = old_game.effective_config_rows().unwrap();
+    assert!(
+        old_rows
+            .iter()
+            .any(|row| row["var"] == "questInterlude 2QimahSeven Pillars")
+    );
+
+    let new_game = pack("1.0.0", overlay_bytes.clone());
+    let new_rows = new_game.effective_config_rows().unwrap();
+    assert!(
+        !new_rows
+            .iter()
+            .any(|row| row["var"] == "questInterlude 2QimahSeven Pillars")
+    );
+    for retained in [
+        "questInterlude 2Khari CrossingMolten Shrine",
+        "questInterlude 3Kriar VillageLythara",
+    ] {
+        assert!(
+            new_rows.iter().any(|row| row["var"] == retained),
+            "expected {retained} to remain in 1.0"
+        );
+    }
+
+    for (game, expected_pct, label) in [(&old_game, 20.0, "-20%"), (&new_game, 30.0, "-30%")] {
+        let rows = game.effective_config_rows().unwrap();
+        let options = game.config_options().unwrap().options;
+        let registry = HandlerRegistry::default();
+        for (var, mod_name) in [
+            ("conditionEnemyColdExposure", "ColdExposure"),
+            ("conditionEnemyFireExposure", "FireExposure"),
+            ("conditionEnemyLightningExposure", "LightningExposure"),
+        ] {
+            let row = rows.iter().find(|r| r["var"] == var).unwrap();
+            assert!(
+                row["tooltip"].as_str().unwrap().contains(label),
+                "{var} tooltip should contain {label}: {}",
+                row["tooltip"]
+            );
+            let value = row["effects"][0]["value"]["value"].as_f64().unwrap();
+            assert_eq!(value, expected_pct, "{var}");
+            let raw = RawConfigInputs::new().with(var, ConfigInputValue::Bool(true));
+
+            let out = interpret(&options, &raw, &registry);
+            let exposure_mod = out
+                .enemy_mods
+                .iter()
+                .find(|m| {
+                    m.name.as_str() == mod_name
+                        && matches!(m.mod_type, pobr_data::prelude::ModType::Base)
+                })
+                .unwrap();
+            assert_eq!(exposure_mod.value.as_number(), Some(expected_pct));
+        }
+    }
+
+    // Custom pack Exposure values other than the legacy 20% default must not be overwritten.
+    let mut custom_json: serde_json::Value = serde_json::from_slice(&overlay_bytes).unwrap();
+    let cold = custom_json["options"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|row| row["var"] == "conditionEnemyColdExposure")
+        .unwrap();
+    cold["tooltip"] = serde_json::json!("Custom -15% Cold Resistance.");
+    cold["effects"][0]["value"]["value"] = serde_json::json!(15.0);
+    let custom_game = pack("1.0.0", serde_json::to_vec(&custom_json).unwrap());
+    let custom_rows = custom_game.effective_config_rows().unwrap();
+    let custom_cold = custom_rows
+        .iter()
+        .find(|r| r["var"] == "conditionEnemyColdExposure")
+        .unwrap();
+    assert_eq!(custom_cold["effects"][0]["value"]["value"], 15.0);
+    assert_eq!(custom_cold["tooltip"], "Custom -15% Cold Resistance.");
+}

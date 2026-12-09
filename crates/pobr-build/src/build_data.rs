@@ -275,8 +275,10 @@ fn runtime_constants_from(
     if let Some(game_constants) = ruleset.game_constants.take() {
         constants.game_constants = game_constants;
     } else if constants.poe_1_0_enemy_rules {
-        // 1.0 patch notes give BasePoisonDuration when the pack has no constants table.
-        constants.game_constants.game.poison_base_duration = 3.0;
+        // 1.0 patch notes give Poison/Ignite base durations and Bleed rate when the pack has no constants table.
+        constants.game_constants.game.poison_base_duration = 4.0;
+        constants.game_constants.game.ignite_base_duration = 5.0;
+        constants.game_constants.game.bleed_base_fraction = 0.30;
     }
     if let Some(character_constants) = ruleset.character_constants.take() {
         constants.character_constants = character_constants;

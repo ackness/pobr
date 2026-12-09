@@ -62,7 +62,7 @@ fn poison_terms(out: &pobr_calc::calc::OutputTable) -> &pobr_calc::calc::Ailment
 #[test]
 fn unlimited_poison_keeps_all_instances_without_strongest_roll_or_crit_bias() {
     use pobr_calc::calc::perform;
-    for (patch, seconds, stacks) in [("0.5.5.10", 2.0, 4.0), ("1.0.0", 3.0, 6.0)] {
+    for (patch, seconds, stacks) in [("0.5.5.10", 2.0, 4.0), ("1.0.0", 4.0, 8.0)] {
         let mut env = weapon_poison_env(false);
         env.cfg.constants = ailment_pack_constants(patch, Some(seconds)).into();
         env.hand_sources[0].weapon.hit_max = 300.0;
@@ -484,12 +484,105 @@ fn ailment_total_damage_is_dps_times_duration() {
     );
 }
 
+#[test]
+fn one_zero_ailment_fallbacks_cover_poison_bleed_and_ignite() {
+    use pobr_calc::calc::{Actor, ActorBaseStats, Env, perform};
+    use pobr_data::catalog::game_constants::GameConstantsDef;
+
+    let override_table = {
+        let mut t = GameConstantsDef::default();
+        t.game.poison_base_duration = 3.5;
+        t.game.ignite_base_duration = 4.5;
+        t.game.bleed_base_fraction = 0.25;
+        t
+    };
+
+    for (patch, table, exp_poison_dur, exp_ignite_dur, exp_bleed_dps, exp_bleed_dur) in [
+        ("0.5.5.10", None, 2.0, 4.0, 15.0, 5.0),
+        ("1.0.0", None, 4.0, 5.0, 30.0, 8.0),
+        ("1.0.0", Some(override_table), 3.5, 4.5, 25.0, 8.0),
+    ] {
+        let constants = ailment_pack_constants_table(patch, table);
+
+        let mut phys_env = Env::new(Actor::new(
+            80,
+            ActorBaseStats {
+                hit_min: 100.0,
+                hit_max: 100.0,
+                action_rate: 1.0,
+                ..Default::default()
+            },
+        ));
+        phys_env.cfg = CalcConfig::attack()
+            .with_damage_type(DamageType::Physical)
+            .with_constants(constants.clone());
+        phys_env.player.mod_db.add_list([
+            Modifier::flag("NeverCrit"),
+            Modifier::flag("CannotBeEvaded"),
+            Modifier::number("PoisonChance", ModType::Base, 100.0),
+            Modifier::number("BleedChance", ModType::Base, 100.0),
+        ]);
+        perform(&mut phys_env).unwrap();
+        let p_out = &phys_env.player.output;
+        assert!((p_out.poison_dps - 20.0).abs() < 1e-9, "{patch}");
+        assert!(
+            (p_out.poison_damage - 20.0 * exp_poison_dur).abs() < 1e-9,
+            "{patch}"
+        );
+        assert!((p_out.bleed_dps - exp_bleed_dps).abs() < 1e-9, "{patch}");
+        assert!(
+            (p_out.bleed_damage - exp_bleed_dps * exp_bleed_dur).abs() < 1e-9,
+            "{patch}"
+        );
+
+        let mut fire_env = Env::new(Actor::new(
+            80,
+            ActorBaseStats {
+                action_rate: 1.0,
+                ..Default::default()
+            },
+        ));
+        fire_env.cfg = CalcConfig::attack()
+            .with_damage_type(DamageType::Fire)
+            .with_constants(constants);
+        fire_env.player.mod_db.add_list([
+            Modifier::flag("NeverCrit"),
+            Modifier::flag("CannotBeEvaded"),
+            Modifier::number("FireDamageMin", ModType::Base, 100.0),
+            Modifier::number("FireDamageMax", ModType::Base, 100.0),
+            Modifier::number("IgniteChance", ModType::Base, 100.0),
+        ]);
+        perform(&mut fire_env).unwrap();
+        let f_out = &fire_env.player.output;
+        assert!((f_out.ignite_dps - 20.0).abs() < 1e-9, "{patch}");
+        assert!(
+            (f_out.ignite_damage - 20.0 * exp_ignite_dur).abs() < 1e-9,
+            "{patch}"
+        );
+    }
+}
+
 /// Load the same small encounter with the selected patch and optional GameConstants table.
 fn ailment_pack_constants(
     patch: &str,
     poison_base: Option<f64>,
 ) -> pobr_data::catalog::RuntimeConstants {
     use pobr_data::catalog::game_constants::GameConstantsDef;
+
+    ailment_pack_constants_table(
+        patch,
+        poison_base.map(|seconds| {
+            let mut table = GameConstantsDef::default();
+            table.game.poison_base_duration = seconds;
+            table
+        }),
+    )
+}
+
+fn ailment_pack_constants_table(
+    patch: &str,
+    game_constants: Option<pobr_data::catalog::game_constants::GameConstantsDef>,
+) -> pobr_data::catalog::RuntimeConstants {
     use pobr_gamedata::GameData;
     use std::collections::BTreeMap;
 
@@ -513,9 +606,7 @@ fn ailment_pack_constants(
                 .to_vec(),
         ),
     ]);
-    if let Some(seconds) = poison_base {
-        let mut table = GameConstantsDef::default();
-        table.game.poison_base_duration = seconds;
+    if let Some(table) = game_constants {
         files.insert(
             "base/game_constants.json".into(),
             serde_json::to_vec(&table).unwrap(),
@@ -530,14 +621,14 @@ fn poison_and_monster_bleed_durations_follow_the_pack() {
     use pobr_calc::calc::MinimalInput;
     use pobr_rules::session::CalculationSession;
 
-    // 1.0 patch notes: poison lasts 3s, bleeding on monsters lasts 8s.
-    // An explicit BasePoisonDuration from game data takes priority over the fallback.
-    for (patch, packed_poison, poison, bleed) in [
-        ("0.5.5.10", Some(2.0), 2.0, 5.0),
-        ("0.5.5.10", None, 2.0, 5.0),
-        ("1.0.0", Some(3.0), 3.0, 8.0),
-        ("1.0.0", None, 3.0, 8.0),
-        ("1.0.1", Some(2.0), 2.0, 8.0),
+    // 1.0 patch notes: poison lasts 4s, bleeding on monsters lasts 8s (at 30%/s), ignite lasts 5s.
+    // An explicit game_constants table from game data takes priority over the fallback.
+    for (patch, packed_poison, poison, bleed, bleed_dps) in [
+        ("0.5.5.10", Some(2.0), 2.0, 5.0, 15.0),
+        ("0.5.5.10", None, 2.0, 5.0, 15.0),
+        ("1.0.0", Some(3.0), 3.0, 8.0, 15.0),
+        ("1.0.0", None, 4.0, 8.0, 30.0),
+        ("1.0.1", Some(2.0), 2.0, 8.0, 15.0),
     ] {
         let mut session = CalculationSession::new(MinimalInput {
             base_hit_min: 100.0,
@@ -555,7 +646,7 @@ fn poison_and_monster_bleed_durations_follow_the_pack() {
         ]);
         session.perform_minimal().unwrap();
         let out = session.output();
-        for (prefix, seconds, dps) in [("Poison", poison, 20.0), ("Bleed", bleed, 15.0)] {
+        for (prefix, seconds, dps) in [("Poison", poison, 20.0), ("Bleed", bleed, bleed_dps)] {
             let id = format!("{prefix}DPS");
             let terms = &session.ailment_stage_terms(&id).unwrap().passes[0].1;
             let duration_id = format!("{prefix}Duration");
