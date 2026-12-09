@@ -32,6 +32,8 @@ Glacial Cascade 只有最终爆发能消耗已配置在敌人身上的冻结。�
 
 必然暴击（`InevitableCriticalHits`，包括仅限攻击的 `Inevitable Attack Critical Hits`）在 1.0 将每次未暴击重掷的暴击伤害加成惩罚由总降 30% 提高到总降 50%（重掷 2 次及以上为 0），双分暴击仍沿用既有倍率缩放；旧版规则保留原有四项几何级数。
 
+弩弹药技能的每秒消耗（`calc::perform::resource_cost_use_rate`）在 1.0 改为按每次使用结算（使用 `reload.effective_rate` 并正常除以 `repeats`，不再在 `ChanceToNotConsumeAmmo >= 100` 时把每秒费用清零）；旧版规则仍按每轮装填一次计算费用。
+
 ## 伤害转换、获得与限制
 
 “Gain #% of Physical Damage as Chaos Damage”（`PhysicalDamageAsChaos`，不带 extra）与 “as extra Chaos Damage” 一样是额外获得的伤害，进入同一张 gain 表（`calc/damage.rs::gain_names`），来源伤害不减少。Embitter（`all_damage_gained_as_cold_instead`，“causing all sources of Damage Gained to instead be treated as Damage Gained as extra Cold”）把这张表里每一行获得的额外伤害都记为冰（`skill_stats::GAINS_ONLY_COLD`）。

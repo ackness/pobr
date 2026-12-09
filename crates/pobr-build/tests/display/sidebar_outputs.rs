@@ -480,6 +480,76 @@ fn cost_rate_counts_casts_and_reloads_instead_of_projectile_hits() {
     env.cfg = crate::support::with_game_tables(CalcConfig::attack());
     perform(&mut env).unwrap();
     assert_eq!(env.player.output.mana_per_second_cost, 5.0);
+
+    // 1.0: crossbow ammo skills pay costs per shot (`reload.effective_rate`) instead of per reload,
+    // divide by `repeats`, and no longer waive costs at `ChanceToNotConsumeAmmo >= 100`.
+    {
+        let mut one_zero_constants = env.cfg.constants.clone();
+        std::sync::Arc::make_mut(&mut one_zero_constants).poe_1_0_enemy_rules = true;
+
+        let mut reload_1_0 = Actor::new(
+            1,
+            ActorBaseStats {
+                action_rate: 2.0,
+                ..Default::default()
+            },
+        );
+        reload_1_0.mod_db.add_list(vec![
+            Modifier::number("SkillManaCostBase", ModType::Base, 10.0),
+            Modifier::number("CrossbowReloadTimeBase", ModType::Base, 1.0),
+            Modifier::number("CrossbowBoltCount", ModType::Base, 2.0),
+        ]);
+        let mut env_1_0 = Env::new(reload_1_0);
+        env_1_0.cfg = crate::support::with_game_tables(CalcConfig::attack())
+            .with_constants(one_zero_constants.clone());
+        perform(&mut env_1_0).unwrap();
+        assert_eq!(env_1_0.player.output.mana_per_second_cost, 10.0);
+
+        // RepeatCount divides per-second cost in 1.0 even while reloading.
+        let mut repeated_1_0 = env_1_0.player.clone();
+        repeated_1_0
+            .mod_db
+            .add_mod(Modifier::number("RepeatCount", ModType::Base, 1.0));
+        let mut repeated_env = Env::new(repeated_1_0);
+        repeated_env.cfg = env_1_0.cfg.clone();
+        perform(&mut repeated_env).unwrap();
+        let expected_repeated = repeated_env
+            .crossbow_reload
+            .as_ref()
+            .unwrap()
+            .effective_rate
+            / 2.0
+            * 10.0;
+        assert!(
+            (repeated_env.player.output.mana_per_second_cost - expected_repeated).abs() < 1e-9,
+            "1.0 repeating reload cost: {} vs {expected_repeated}",
+            repeated_env.player.output.mana_per_second_cost
+        );
+
+        // ChanceToNotConsumeAmmo >= 100 waives reload cost pre-1.0, but still pays per use in 1.0.
+        let make_no_consume = |constants| {
+            let mut a = Actor::new(
+                1,
+                ActorBaseStats {
+                    action_rate: 2.0,
+                    ..Default::default()
+                },
+            );
+            a.mod_db.add_list(vec![
+                Modifier::number("SkillManaCostBase", ModType::Base, 10.0),
+                Modifier::number("CrossbowReloadTimeBase", ModType::Base, 1.0),
+                Modifier::number("CrossbowBoltCount", ModType::Base, 2.0),
+                Modifier::number("ChanceToNotConsumeAmmo", ModType::Base, 100.0),
+            ]);
+            let mut e = Env::new(a);
+            e.cfg =
+                crate::support::with_game_tables(CalcConfig::attack()).with_constants(constants);
+            perform(&mut e).unwrap();
+            e.player.output.mana_per_second_cost
+        };
+        assert_eq!(make_no_consume(env.cfg.constants.clone()), 0.0);
+        assert_eq!(make_no_consume(one_zero_constants), 20.0);
+    }
 }
 
 #[test]

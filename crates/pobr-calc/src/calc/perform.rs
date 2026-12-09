@@ -3163,13 +3163,18 @@ pub fn resource_cost_use_rate(env: &Env) -> f64 {
     if env.player.output.skill_trigger_rate > 0.0 {
         rate = env.player.output.skill_trigger_rate;
     } else if let Some(reload) = &env.crossbow_reload {
-        let cycle = reload.total_firing_time + reload.effective_reload_time;
-        rate = if cycle > 0.0 { 1.0 / cycle } else { 0.0 };
-    } else if env
-        .player
-        .mod_db
-        .sum_by_name(ModType::Base, &cfg, &["CrossbowReloadTimeBase"])
-        > 0.0
+        rate = if cfg.constants.poe_1_0_enemy_rules {
+            reload.effective_rate
+        } else {
+            let cycle = reload.total_firing_time + reload.effective_reload_time;
+            if cycle > 0.0 { 1.0 / cycle } else { 0.0 }
+        };
+    } else if !cfg.constants.poe_1_0_enemy_rules
+        && env
+            .player
+            .mod_db
+            .sum_by_name(ModType::Base, &cfg, &["CrossbowReloadTimeBase"])
+            > 0.0
         && env
             .player
             .mod_db
@@ -3212,7 +3217,7 @@ pub fn resource_cost_use_rate(env: &Env) -> f64 {
             .mod_db
             .sum_by_name(ModType::Base, &cfg, &["RepeatCount"])
             .max(0.0);
-    if env.crossbow_reload.is_none() {
+    if env.crossbow_reload.is_none() || cfg.constants.poe_1_0_enemy_rules {
         rate /= repeats;
     }
     rate
