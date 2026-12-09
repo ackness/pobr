@@ -257,8 +257,7 @@ fn every_detail_kind_has_truthful_totals_and_derived_inputs() {
             codes.push(std::fs::read_to_string(path).unwrap());
         }
     }
-    for code in codes {
-        let result = calculate(json!({"pob_code":code,"breakdowns":requested,"full_dps":true}));
+    let mut verify_result = |result: &Value| {
         let stats: std::collections::BTreeMap<_, _> = result["stats"]
             .as_array()
             .unwrap()
@@ -311,10 +310,61 @@ fn every_detail_kind_has_truthful_totals_and_derived_inputs() {
                 DetailKind::None => panic!("none descriptor produced work: {id}"),
             }
         }
+    };
+    for code in codes {
+        let result = calculate(json!({"pob_code":code,"breakdowns":requested,"full_dps":true}));
+        verify_result(&result);
     }
-    for (id, kind) in descriptors {
-        if kind == DetailKind::Derived {
-            assert!(seen.contains(&id), "no fixture checks {id}");
+    let grenade_code = std::fs::read_to_string(pobr_gamedata::repo_data_root().join(
+        "../examples/demo-bd-test/builds/mercenary-gemling-legionnaire-explosive-grenade/code.txt",
+    ))
+    .unwrap();
+    let grenade_result = std::thread::spawn(move || {
+        fn stage_json_tree(root: &std::path::Path, dir: &std::path::Path, prefix: &str) {
+            for entry in std::fs::read_dir(dir).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    stage_json_tree(root, &path, prefix);
+                    continue;
+                }
+                if path.extension().is_none_or(|ext| ext != "json") {
+                    continue;
+                }
+                let rel = format!(
+                    "{prefix}{}",
+                    path.strip_prefix(root)
+                        .unwrap()
+                        .to_string_lossy()
+                        .replace('\\', "/")
+                );
+                let mut bytes = std::fs::read(&path).unwrap();
+                if rel == "manifest.json" {
+                    let mut manifest: Value = serde_json::from_slice(&bytes).unwrap();
+                    manifest["poe_version"] = json!("1.0.0");
+                    bytes = serde_json::to_vec(&manifest).unwrap();
+                } else if rel == "overlay/passive_jewels.json" {
+                    let mut jewels: Value = serde_json::from_slice(&bytes).unwrap();
+                    jewels["tree_version"] = json!("1_0");
+                    bytes = serde_json::to_vec(&jewels).unwrap();
+                }
+                pobr_wasm::stage_data_bytes(&rel, bytes);
+            }
+        }
+        let version = pobr_gamedata::current_data_dir();
+        stage_json_tree(&version, &version, "");
+        let common = version.parent().unwrap().join("overlay-common");
+        stage_json_tree(&common, &common, "overlay-common/");
+        pobr_wasm::init_staged_data_verified().unwrap();
+        calculate(
+            json!({"pob_code": grenade_code, "breakdowns": ["GrenadesPerSecondFromCooldown"]}),
+        )
+    })
+    .join()
+    .unwrap();
+    verify_result(&grenade_result);
+    for (id, kind) in &descriptors {
+        if *kind == DetailKind::Derived {
+            assert!(seen.contains(id), "no fixture checks {id}");
         }
     }
 }
