@@ -274,6 +274,19 @@ pub(super) fn mapped_stat_modifiers_observed(
         // stat map is consulted only for the stats it does not define.
         let native = match (effect_id, set_key, ds.stat.as_str()) {
             (
+                _,
+                _,
+                stat @ ("active_skill_requires_X_glory" | "support_glory_required_+%_final"),
+            ) if ctx.poe_1_0_enemy_rules => {
+                use pobr_data::modifier::ModType;
+                let kind = if stat == "active_skill_requires_X_glory" {
+                    ModType::Base
+                } else {
+                    ModType::More
+                };
+                Some(vec![Modifier::number("SkillGloryRequired", kind, ds.value)])
+            }
+            (
                 "GlacialCascadePlayer",
                 Some("2"),
                 "active_skill_consume_enemy_freeze_to_gain_damage_+%_final",

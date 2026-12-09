@@ -12,5 +12,6 @@
 pub mod buffs;
 pub mod minions;
 pub mod mods;
+pub(super) mod mortar;
 pub mod resolve;
 pub mod triggers;

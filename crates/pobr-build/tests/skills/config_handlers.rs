@@ -94,6 +94,143 @@ fn config_for_patch(patch: &str) -> (BuildData, Vec<serde_json::Value>) {
 }
 
 #[test]
+fn frostfire_uses_explicit_freezes_for_one_ignite_only() {
+    use pobr_data::catalog::SkillDamageStat;
+
+    const SUPPORT: &str = "SupportFrostfirePlayer";
+    const INPUT: &str = "frostfireFreezesConsumed";
+    let (mut modern, modern_options) = config_for_patch("1.0.0");
+    let (old, old_options) = config_for_patch("0.5.5.10");
+    assert!(modern_options.iter().any(|r| r["var"] == INPUT));
+    assert!(!old_options.iter().any(|r| r["var"] == INPUT));
+
+    let snapshot = modern.skill_stat_sets.get_mut(SUPPORT).unwrap();
+    // Pin the historical compatibility layout independently of future data packs.
+    snapshot.sets.truncate(1);
+    let set = &mut snapshot.sets[0];
+    set.levels.clear();
+    set.constant_stats = [
+        ("ignite_effect_+%_final_against_frozen_enemies", 50.0),
+        (
+            "support_frostfire_ignite_effect_+%_final_vs_frozen_unique_enemies",
+            25.0,
+        ),
+    ]
+    .map(|(stat, value)| SkillDamageStat {
+        stat: stat.into(),
+        value,
+    })
+    .into();
+    set.implicit_stats = vec!["never_freeze".into(), "remove_freeze_on_ignite".into()];
+
+    let run = |data: &BuildData, skill: &str, supported, frozen, effective, enemy, count: &str| {
+        let count = if count.is_empty() {
+            String::new()
+        } else {
+            format!(r#"<Input name="{INPUT}" {count}/>"#)
+        };
+        let build = parse_build(&format!(r#"<PathOfBuilding2>
+<Build level="80" className="Warrior" mainSocketGroup="1"/>
+<Skills><Skill enabled="true"><Gem skillId="{skill}" level="20" enabled="true"/><Gem skillId="{SUPPORT}" level="1" enabled="{supported}"/></Skill></Skills>
+<Items activeItemSet="1"><Item id="1">Rarity: NORMAL
+Wooden Club
+Implicits: 0
+</Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet></Items>
+<Config><Input name="enemyIsBoss" string="{enemy}"/><Input name="conditionEnemyFrozen" boolean="{frozen}"/>{count}</Config>
+</PathOfBuilding2>"#)).unwrap();
+        pobr_build::calculate_with_data_session(
+            &build,
+            data,
+            &DataOrchestratorOptions {
+                mode_effective: effective,
+                extra_modifier_texts: [
+                    "Adds 100 to 100 Fire Damage to Attacks",
+                    "100% chance to Ignite",
+                    "100% chance to Poison on Hit",
+                    "100% chance to inflict Bleeding on Hit",
+                ]
+                .map(str::to_owned)
+                .into(),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    };
+    let armor_breaker = "ArmourBreakerPlayer";
+    let compare = |base: &OutputTable, changed: &OutputTable, factor: f64| {
+        assert!(base.ignite_dps > 0.0);
+        assert!((changed.ignite_dps / base.ignite_dps - factor).abs() < 1e-6);
+        assert_eq!(changed.total_hit_avg, base.total_hit_avg);
+        assert_eq!(changed.poison_dps, base.poison_dps);
+        assert_eq!(changed.bleed_dps, base.bleed_dps);
+    };
+    let six = r#"number="6""#;
+    for enemy in ["None", "Pinnacle"] {
+        let baseline = run(&modern, armor_breaker, true, true, true, enemy, "");
+        assert!(baseline.output().poison_dps > 0.0 && baseline.output().bleed_dps > 0.0);
+        let bare = run(&modern, armor_breaker, false, true, true, enemy, "");
+        compare(bare.output(), baseline.output(), 1.0);
+        for (count, factor) in [
+            (r#"number="0""#, 1.0),
+            (r#"number="-1""#, 1.0),
+            (r#"number="1.5""#, 1.0),
+            (r#"boolean="true""#, 1.0),
+            (r#"number="1""#, 1.50),
+            (r#"number="2""#, 1.75),
+            (six, 2.75),
+        ] {
+            let changed = run(&modern, armor_breaker, true, true, true, enemy, count);
+            compare(baseline.output(), changed.output(), factor);
+        }
+    }
+    for (skill, supported, frozen, effective) in [
+        (armor_breaker, false, true, true),
+        (armor_breaker, true, false, true),
+        (armor_breaker, true, true, false),
+    ] {
+        let baseline = run(&modern, skill, supported, frozen, effective, "None", "");
+        let changed = run(&modern, skill, supported, frozen, effective, "None", six);
+        compare(baseline.output(), changed.output(), 1.0);
+    }
+    // The enabled support cannot override a host's native Freeze consumption gate.
+    modern
+        .granted_effects
+        .get_mut(armor_breaker)
+        .unwrap()
+        .skill_types
+        .push("SkillConsumesIgnite".into());
+    let excluded = run(&modern, armor_breaker, true, true, true, "None", six);
+    let baseline = run(&modern, armor_breaker, false, true, true, "None", "");
+    compare(baseline.output(), excluded.output(), 1.0);
+    modern
+        .granted_effects
+        .get_mut(armor_breaker)
+        .unwrap()
+        .skill_types
+        .pop();
+
+    let legacy = run(&old, armor_breaker, true, true, true, "None", "");
+    let ignored = run(&old, armor_breaker, true, true, true, "None", six);
+    compare(legacy.output(), ignored.output(), 1.0);
+
+    // A changed layout follows mapped data alone; the previous bonuses cannot stack.
+    modern.skill_stat_sets.get_mut(SUPPORT).unwrap().sets[0]
+        .constant_stats
+        .push(SkillDamageStat {
+            stat: "active_skill_ignite_effect_+%_final".into(),
+            value: 40.0,
+        });
+    let changed = run(&modern, armor_breaker, true, true, true, "None", six);
+    compare(baseline.output(), changed.output(), 1.40);
+    assert!(
+        changed
+            .unsupported_modifier_texts()
+            .iter()
+            .any(|line| line.contains("unrecognized Frostfire stat layout"))
+    );
+}
+
+#[test]
 fn critical_weakness_follows_the_pack_not_the_imported_build() {
     for (patch, modern) in [("0.5.5.10", false), ("1.0.0.1", true)] {
         let (data, options) = config_for_patch(patch);

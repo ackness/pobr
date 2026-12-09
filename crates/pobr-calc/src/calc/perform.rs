@@ -2256,13 +2256,53 @@ fn fill_skill_mechanics(env: &mut Env) {
     // Cooldown: needs the skill's base cooldown (SkillCooldownBase or CooldownRecovery BASE, seconds). Skipped if absent.
     let base_cd = db.sum_by_name(ModType::Base, cfg, &["SkillCooldownBase"]);
     let extra_cd = db.sum_by_name(ModType::Base, cfg, &["CooldownRecovery"]);
-    if base_cd > 0.0 || extra_cd > 0.0 {
+    if let Some(cd) = super::skill_mechanics::socketed_grenade_cooldown(db, cfg) {
+        env.player.output.cooldown = cd;
+        if cd > 0.0 {
+            env.player.output.cooldown_stored_uses = db
+                .sum_by_name(ModType::Base, cfg, &["SkillStoredUsesBase"])
+                .max(1.0) as u32
+                + db.sum_by_name(ModType::Base, cfg, &["AdditionalCooldownUses"]) as u32;
+        }
+    } else if base_cd > 0.0 || extra_cd > 0.0 {
         let stored = db
             .sum_by_name(ModType::Base, cfg, &["SkillStoredUsesBase"])
             .max(1.0) as u32;
         let cd = calc_cooldown(db, cfg, base_cd, stored);
         env.player.output.cooldown = cd.cooldown;
         env.player.output.cooldown_stored_uses = cd.stored_uses;
+    }
+
+    let out = &mut env.player.output;
+    if cfg.condition("CrossbowGrenadeSpendsCooldownPerProjectile")
+        && !db.flag(cfg, "CooldownBypass")
+        && out.cooldown > 0.0
+        && out.cooldown.is_finite()
+    {
+        // One naturally recovered cooldown use funds one launch, regardless of stock.
+        out.grenade_recharge_rate = Some(out.cooldown.recip());
+        // The generic projectile display rounds an expected count. It cannot say
+        // how many launches a proc requests, or whether a redirected extra fires.
+        if out.projectile_count > 0.0
+            && ![
+                "AdditionalProjectilesAddChainsInstead",
+                "AdditionalProjectilesAddSplitsInstead",
+                "AdditionalProjectilesAddBouncesInstead",
+            ]
+            .iter()
+            .any(|name| db.flag(cfg, name))
+            && [
+                "TwoAdditionalProjectilesChance",
+                "SurpassingProjectileChance",
+            ]
+            .iter()
+            .all(|name| db.sum_by_name(ModType::Base, cfg, &[*name]) == 0.0)
+        {
+            out.grenades_from_full_stock = Some(
+                out.projectile_count
+                    .min(f64::from(out.cooldown_stored_uses)),
+            );
+        }
     }
 
     // Cost: each resource needs a base cost, its own or one moved to it; one

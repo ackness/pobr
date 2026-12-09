@@ -7,6 +7,16 @@
   },
   "options": [
     {
+      "var": "frostfireFreezesConsumed",
+      "input_type": "count",
+      "section": "For Effective DPS",
+      "label": "Consumable Freezes for Frostfire:",
+      "tooltip": "Enter the number of Freezes Frostfire can consume on the configured Frozen enemy for one Ignite. Blank or zero gives no bonus. Does not infer remaining Freezes from enemy rarity or estimate uptime.",
+      "visibility": { "if_option": ["conditionEnemyFrozen"], "if_mult": ["FrostfireIgniteBonusUnits"] },
+      "verified": true,
+      "effects": []
+    },
+    {
       "var": "selfCorruptedBloodStored",
       "input_type": "count",
       "section": "Enemy Stats",

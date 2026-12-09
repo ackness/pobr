@@ -4113,6 +4113,46 @@
       "source_note": "Game text of The Wicked Quill. Only the character's spells inflict the Withered, so the flag carries the Spell flag and is read under the calculated skill's flags by calc::withered::apply_withered. The chance and the duration say how fast stacks build, which the stated stack count (config) stands for."
     },
     {
+      "id": "blackflame_withered_fire_hits",
+      "pattern": "withered you inflict also increases (?:fire damage taken|fire hit damage taken by enemies)",
+      "mods": [
+        {
+          "name": "WitheredFireHits",
+          "type": "FLAG",
+          "value": true
+        }
+      ],
+      "verified": false,
+      "batch": "S2",
+      "exporter": "absent",
+      "game_source": "wither_inflicted_also_does_fire; Blackflame (UniqueWitherInflictedAlsoIncreasesFireDamageTaken1); https://poe2db.tw/us/Version_1.0.0",
+      "examples": [
+        "Withered you inflict also increases Fire Damage taken",
+        "Withered you inflict also increases Fire Hit damage taken by enemies"
+      ],
+      "source_note": "Accept the stored early-access item line and the 1.0 patch-note wording without the temporal qualifier. Only the 1.0 rule is modeled; it applies to Fire Hits from player-inflicted Withered."
+    },
+    {
+      "id": "withering_disintegration_withered_chaos_hits",
+      "pattern": "withered you inflict also increase[ds] chaos hit damage taken(?: by enemies)?",
+      "mods": [
+        {
+          "name": "WitheredChaosHits",
+          "type": "FLAG",
+          "value": true
+        }
+      ],
+      "verified": false,
+      "batch": "S2",
+      "exporter": "absent",
+      "game_source": "Withering Disintegration; https://poe2db.tw/us/Version_1.0.0",
+      "examples": [
+        "Withered you inflict also increases Chaos Hit Damage Taken",
+        "Withered you inflict also increased Chaos Hit Damage Taken"
+      ],
+      "source_note": "1.0 Withering Disintegration keystone wording (accepting both present tense and patch-note past tense). Only the 1.0 rule is modeled; it applies to Chaos Hits from player-inflicted Withered."
+    },
+    {
       "id": "evasion_from_helmet_gloves_boots_doubled",
       "pattern": "evasion rating from equipped helmet, gloves and boots is doubled",
       "mods": [

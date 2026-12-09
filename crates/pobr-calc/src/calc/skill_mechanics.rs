@@ -419,6 +419,18 @@ pub const FLAT_COOLDOWN: &str = "CooldownRecoveryFromTemporalis";
 /// keeps it, which has not been measured in the game.
 pub const FLAT_COOLDOWN_MINIMUM: f64 = 0.1;
 
+/// Already recovered and tick-rounded in the linked grenade's scope; neither its
+/// charges nor a second round of placement-side cooldown modifiers are inherited.
+pub(crate) fn socketed_grenade_cooldown(db: &ModDb, cfg: &CalcConfig) -> Option<f64> {
+    if cfg.constants.poe_1_0_enemy_rules
+        && cfg.skill_types_contain(pobr_data::skill::SkillTypes::SUMMONS_TOTEM)
+    {
+        db.override_(cfg, "SocketedGrenadeCooldown")
+    } else {
+        None
+    }
+}
+
 /// Calculates skill cooldown.
 ///
 /// `base_cooldown_s`: the skill's inherent cooldown (seconds, 0 means no cooldown).

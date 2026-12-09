@@ -143,6 +143,7 @@ Infernalist Comet d7afa87a05ea 的生命／MoM 池随[符文原文差异](pob2-d
 | `PreEffectiveCritMultiplier` | Bifurcate／敌人暴击减免前，1 + max(0, 暴击伤害加成)，含基础、附加、INC、MORE、覆盖；不能暴击或禁用额外暴击伤害时为 1。CritMultiplierTerms 分 Primary／Secondary。 |
 | `AccuracyHitChance` | 敌人格挡前的命中判定百分比；非攻击或 CannotBeEvaded／global_always_hit 为 100，输入为 Primary／SecondaryAccuracyChance。 |
 | `AverageBurstHits` | 一次使用中的重复命中数，BurstTerms::hits，与 AverageBurstDamage 同源。 |
+| `GrenadesPerSecondFromCooldown` | 1.0 [弩发射榴弹](mechanics/offence.md#弩发射榴弹)时显示：自然回充每秒可供给的榴弹数，即有效冷却秒数的倒数，不是实际发射、命中或动作频率。明细单列每颗的消耗；发射需求确定时还列出满储存能供给的发数。 |
 | `CullMultiplier` | 100／(100 − Culling Strike 阈值)，无机制时为 1，与 CullingDPS 同源。 |
 | `ReservationDpsMultiplier` | 100／(100 − 敌人保留生命比例)，无机制时为 1，与 ReservationDPS 同源。 |
 | `EnemyAilmentThreshold` | monster_scaling.json 的等级阈值乘敌人侧 INC／MORE。 |

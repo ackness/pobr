@@ -456,6 +456,10 @@ pub struct OutputTable {
     /// Cooldown (seconds; 0 = no cooldown) and the number of storable uses.
     pub cooldown: f64,
     pub cooldown_stored_uses: u32,
+    /// Grenades supplied per second by natural cooldown recovery, not a hit or action rate.
+    pub grenade_recharge_rate: Option<f64>,
+    /// Grenades funded for one action by full storage alone, if the launch count is known.
+    pub grenades_from_full_stock: Option<f64>,
     /// Resource cost (final_cost; 0 without a base configuration).
     pub mana_cost: f64,
     pub life_cost: f64,
@@ -981,6 +985,8 @@ impl Default for OutputTable {
             projectile_speed_mod: 0.0,
             cooldown: 0.0,
             cooldown_stored_uses: 0,
+            grenade_recharge_rate: None,
+            grenades_from_full_stock: None,
             mana_cost: 0.0,
             life_cost: 0.0,
             spirit_reserved: 0.0,

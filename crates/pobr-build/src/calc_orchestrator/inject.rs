@@ -1172,12 +1172,20 @@ pub(super) fn inject_self_buff_exposure(
     }
     // 4c''. Infliction by any enabled skill makes the configured enemy
     //      stacks available to every skill being calculated.
-    for (skill_id, flag, source) in [
+    use pobr_calc::calc::withered::{CAN_WITHER, MINION_SKILLS_CAN_WITHER};
+    use pobr_rules::skill_env::skill_inflicting_withered;
+    let (wither_skill, wither_flag) = if !data.constants.poe_1_0_enemy_rules {
+        (skill_inflicting_withered(build, data, true), CAN_WITHER)
+    } else if let Some(skill) = skill_inflicting_withered(build, data, false) {
+        (Some(skill), CAN_WITHER)
+    } else {
         (
-            pobr_rules::skill_env::skill_inflicting_withered(build, data),
-            pobr_calc::calc::withered::CAN_WITHER,
-            "inflicts_withered",
-        ),
+            skill_inflicting_withered(build, data, true),
+            MINION_SKILLS_CAN_WITHER,
+        )
+    };
+    for (skill_id, flag, source) in [
+        (wither_skill, wither_flag, "inflicts_withered"),
         (
             pobr_rules::skill_env::skill_inflicting_incision(build, data),
             "Condition:CanInflictIncision",

@@ -737,6 +737,49 @@ fn every_registered_state_reader_is_inactive_off_and_applied_on() {
     use pobr_build::calc_orchestrator::READ_UNDER_A_STATE;
     let data = data();
     for &(name, ref gate) in READ_UNDER_A_STATE {
+        if matches!(
+            name,
+            pobr_calc::calc::withered::WITHERED_FIRE_HITS
+                | pobr_calc::calc::withered::WITHERED_CHAOS_HITS
+        ) {
+            use super::withered::{
+                BLACKFLAME_OLD_LINE, WITHERING_DISINTEGRATION_LINE, blackflame_build,
+            };
+            let line_text = if name == pobr_calc::calc::withered::WITHERED_FIRE_HITS {
+                BLACKFLAME_OLD_LINE
+            } else {
+                WITHERING_DISINTEGRATION_LINE
+            };
+            let mut modern = data.clone();
+            std::sync::Arc::make_mut(&mut modern.constants).poe_1_0_enemy_rules = true;
+            for stacks in [0, 10] {
+                let build = blackflame_build(line_text, None, true, stacks);
+                let diagnosis = diagnose(
+                    &build,
+                    &modern,
+                    &DataOrchestratorOptions {
+                        mode_effective: true,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+                let usage = pobr_build::usage::line_usage(&diagnosis, &build, &modern);
+                let row = line(&usage, "item.ring1.explicit", line_text);
+                let modifier = &row.modifiers[0];
+                assert_eq!(modifier.name, name);
+                if stacks == 0 {
+                    assert_eq!(modifier.status, ModifierStatus::Inactive);
+                    assert_eq!(
+                        modifier.read_gate.as_ref().unwrap().config_option,
+                        gate.config_option
+                    );
+                } else {
+                    assert_eq!(modifier.status, ModifierStatus::Applied);
+                    assert!(usage.reads.contains_key(name));
+                }
+            }
+            continue;
+        }
         let text = match name {
             "ArmourBreakFireDamageTaken" => {
                 "Fully Broken Armour you inflict also increases Fire Damage Taken from Hits"

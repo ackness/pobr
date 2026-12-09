@@ -29,6 +29,17 @@ test('Consecrated Ground labels and help keep actor state explicit in both Chine
 });
 
 
+test('Frostfire requires an explicit count and describes one Ignite in each locale', () => {
+  const options: ConfigOption[] = JSON.parse(readFileSync(new URL('../../../crates/pobr-gamedata/src/domains/config_options/poe_1_0.json', import.meta.url), 'utf8')).options;
+  const option = options.find(row => row.var === 'frostfireFreezesConsumed')!;
+  expect(configDefaultValue(option)).toBeUndefined();
+  expect(CONFIG_LABEL_ZH[option.var]).toContain('冻结次数');
+  expect(CONFIG_LABEL_ZH_TW[option.var]).toContain('冰凍次數');
+  expect(configTooltip('zh-CN', option.var, option.tooltip)).toContain('一次点燃');
+  expect(configTooltip('zh-TW', option.var, option.tooltip)).toContain('一次點燃');
+  expect(configTooltip('en-US', option.var, option.tooltip)).toBe(option.tooltip);
+});
+
 test('Cadiro defaults to unspecified and uses each locale’s game arrow names', async () => {
   const { configListOptionLabel } = await import('./configLabels');
   const arrow: ConfigOption = JSON.parse(readFileSync(new URL('../../../crates/pobr-gamedata/src/domains/config_options/cadiro_config_options.json', import.meta.url), 'utf8')).options[0];

@@ -2614,6 +2614,13 @@ fn apply_total_time(db: &ModDb, cfg: &CalcConfig, scaled_rate: f64) -> f64 {
 /// `pub(crate)`: perform's fill stage (`effective_action_rate`, consumed by
 /// ailment/reload) and offence's main chain share this same cooldown cap (a single source across the whole chain).
 pub(crate) fn apply_cooldown_cap(db: &ModDb, cfg: &CalcConfig, uncapped_rate: f64) -> f64 {
+    if let Some(cd) = super::skill_mechanics::socketed_grenade_cooldown(db, cfg) {
+        return if cd > 0.0 {
+            uncapped_rate.min(repeats(db, cfg) / cd)
+        } else {
+            uncapped_rate
+        };
+    }
     if db.flag(cfg, "CooldownBypass") {
         return uncapped_rate;
     }

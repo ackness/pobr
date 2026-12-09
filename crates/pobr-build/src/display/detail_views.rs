@@ -311,6 +311,7 @@ pub const DERIVED_STATS: &[&str] = &[
     "SurroundedRadiusMetres",
     "CurseActivationDelay",
     "RemnantsPerUse",
+    "GrenadesPerSecondFromCooldown",
     "TotemLife",
     "TotemArmour",
     "ActiveTotemLimit",
@@ -354,6 +355,26 @@ pub(super) fn derived_view(session: &CalculationSession, stat: &str) -> Option<D
     let mut context = Vec::new();
     let one = |id: &str, value| (id.to_string(), vec![(id.to_string(), value)]);
     let (formula, inputs) = match stat {
+        "GrenadesPerSecondFromCooldown" => {
+            out.grenade_recharge_rate?;
+            context.push((
+                "CooldownStoredUses".into(),
+                f64::from(out.cooldown_stored_uses),
+            ));
+            if let Some(funded) = out.grenades_from_full_stock {
+                context.extend([
+                    ("GrenadesRequestedPerAction".into(), out.projectile_count),
+                    ("GrenadesFundedByFullStock".into(), funded),
+                ]);
+            }
+            (
+                "1 / (Cooldown * CooldownUsesPerGrenade)".into(),
+                vec![
+                    ("Cooldown".into(), out.cooldown),
+                    ("CooldownUsesPerGrenade".into(), 1.0),
+                ],
+            )
+        }
         "HeavyStunBuildupAvg" => {
             let t = env.heavy_stun_terms.as_ref()?;
             if !t.enabled || t.threshold <= 0.0 {

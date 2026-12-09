@@ -240,7 +240,7 @@ fn selection_scope_keeps_nested_calculations_and_snapshots_isolated() {
 
         let mut child = outer.clone();
         child.main_socket_group = Some(1);
-        let child_scope = outer_scope.for_trigger_source(&child);
+        let child_scope = outer_scope.reselect(&child);
         assert!(std::ptr::eq(cached, child_scope.gem_property_bonuses()));
 
         // The fresh entry point re-enters the pipeline while the outer memo is live.

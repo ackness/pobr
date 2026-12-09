@@ -596,6 +596,117 @@ Makeshift Crossbow
 }
 
 #[test]
+fn mortar_placement_inherits_only_the_socketed_grenades_final_cooldown_in_1_0() {
+    let mut data = data().clone();
+    let mut build = mortar(true);
+    for release in [false, true] {
+        std::sync::Arc::make_mut(&mut data.constants).poe_1_0_enemy_rules = release;
+        for (grenade, expected) in [
+            ("ClusterGrenadePlayer", [5.016, 4.026]),
+            ("ExplosiveGrenadePlayer", [2.5, 2.0]),
+        ] {
+            build.socket_groups[0].gem_skills[1].skill_id = grenade.into();
+            for recovery in [false, true] {
+                let options = DataOrchestratorOptions {
+                    extra_modifier_texts: if recovery {
+                        vec!["50% increased Cooldown Recovery Rate".into()]
+                    } else {
+                        vec![]
+                    },
+                    ..Default::default()
+                };
+                build.socket_groups[0].main_active_skill = Some(2);
+                let fired = calculate_with_data(&build, &data, &options).unwrap();
+                // The cannon's support half gives the grenade its own recovery bonus.
+                assert_eq!(fired.cooldown, expected[usize::from(recovery)]);
+                build.socket_groups[0].main_active_skill = Some(1);
+                let placed = calculate_with_data(&build, &data, &options).unwrap();
+                assert_eq!(placed.cooldown, if release { fired.cooldown } else { 0.0 });
+                if release {
+                    assert_eq!(placed.cooldown_stored_uses, 1);
+                    assert!(
+                        placed.mana_cost > 0.0
+                            && placed.total_totem_placement_time < placed.cooldown
+                    );
+                    assert!(
+                        (placed.mana_per_second_cost - placed.mana_cost / placed.cooldown).abs()
+                            < 1e-8
+                    );
+                }
+            }
+        }
+    }
+    let mut missing = data.clone();
+    missing
+        .granted_effect_levels
+        .remove("ExplosiveGrenadePlayer");
+    let without_data =
+        pobr_build::calculate_with_data_session(&build, &missing, &Default::default()).unwrap();
+    assert!(
+        without_data
+            .unsupported_modifier_texts()
+            .iter()
+            .any(|text| text.contains("missing level data for ExplosiveGrenadePlayer"))
+    );
+    // Disabled or ambiguous sockets must not supply a cooldown, nor may a different group.
+    let second = build.socket_groups[0].gem_skills[1].clone();
+    build
+        .socket_groups
+        .push(mortar(false).socket_groups.remove(0));
+    build.socket_groups[0].gem_skills[1].enabled = false;
+    for ambiguous in [false, true] {
+        if ambiguous {
+            build.socket_groups[0].gem_skills[1].enabled = true;
+            build.socket_groups[0].gem_skills.push(second.clone());
+        }
+        let session =
+            pobr_build::calculate_with_data_session(&build, &data, &Default::default()).unwrap();
+        assert_eq!(session.output().cooldown, 0.0);
+        assert!(
+            session
+                .unsupported_modifier_texts()
+                .iter()
+                .any(|text| text.contains("exactly one supported Grenade"))
+        );
+    }
+}
+
+#[test]
+fn mortar_mana_costs_use_the_host_and_support_rows_once() {
+    let mut data = data().clone();
+    std::sync::Arc::make_mut(&mut data.constants).poe_1_0_enemy_rules = true;
+    let mut linked = mortar(true);
+    let own = mortar(false);
+    // Model owner-data changes, not an extra hard-coded half-cost after calculation.
+    let costs = |build: &Build, data: &BuildData| {
+        calculate_with_data(build, data, &Default::default())
+            .unwrap()
+            .mana_cost
+    };
+    let unlinked = costs(&own, &data);
+    assert!(unlinked > 0.0);
+    assert_eq!(costs(&linked, &data), unlinked);
+    for row in data
+        .granted_effect_levels
+        .get_mut("MetaMortarCannonPlayer")
+        .unwrap()
+    {
+        row.cost_amounts = vec![60];
+    }
+    for row in data
+        .granted_effect_levels
+        .get_mut("SupportMortarCannonPlayer")
+        .unwrap()
+    {
+        row.mana_multiplier = Some(-50.0);
+    }
+    assert_eq!(costs(&linked, &data), (unlinked / 2.0).floor());
+    assert_eq!(costs(&own, &data), unlinked);
+    linked.socket_groups[0].main_active_skill = Some(1);
+    assert_eq!(costs(&linked, &data), 60.0);
+}
+
+#[test]
 fn full_dps_counts_one_shared_cooldown_per_totem_skill_row_in_1_0() {
     use pobr_build::calc_orchestrator::full_dps;
 

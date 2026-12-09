@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use pobr_calc::ModTag;
+use pobr_calc::calc::withered::{CAN_WITHER, MINION_SKILLS_CAN_WITHER};
 use pobr_rules::session::CalculationSession;
 use serde::Serialize;
 
@@ -151,7 +152,12 @@ pub fn collect(build: &Build, data: &BuildData, session: &CalculationSession) ->
                             "totem" => Some("SummonsTotem"),
                             _ => None,
                         };
-                        if session.has_flag(value) || (value == "CanCull" && has_culling_grant) {
+                        if session.has_flag(value)
+                            || (value == "CanCull" && has_culling_grant)
+                            || (family == "if_flag"
+                                && value == CAN_WITHER
+                                && session.has_flag(MINION_SKILLS_CAN_WITHER))
+                        {
                             Some(true)
                         } else if let Some(name) = skill_type {
                             Some(cfg.skill_type_table.names(&cfg.skill_types).contains(&name))

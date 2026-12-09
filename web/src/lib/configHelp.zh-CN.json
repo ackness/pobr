@@ -3,6 +3,7 @@
   "Stored amount before the configured hit, capped at half maximum Life. See Total Hit Damage Taken details. This single hit does not change sustained EHP.": "设定这次受击前已有的腐化之血，最多为生命上限的一半。结果见「总击中承伤」明细。此次额外失血不会算入持续受击的有效生命。",
   "Only Life recovery in excess of missing Life clears stored Corrupted Blood. Enter the excess, not total recovery.": "只有溢出的生命回复才能清除已有的腐化之血。请填写溢出量，而不是回复总量。",
   "A hit applying Corrupted Blood cannot also consume it. Leave at zero for a subsequent ordinary hit.": "施加腐化之血的击中不能同时消耗它。要计算后续普通击中，请填 0。",
+  "Enter the number of Freezes Frostfire can consume on the configured Frozen enemy for one Ignite. Blank or zero gives no bonus. Does not infer remaining Freezes from enemy rarity or estimate uptime.": "填写霜火在一次点燃中可从已设为冻结的敌人身上消耗的冻结次数。留空或填 0 不提供加成。不按敌人稀有度推算剩余次数，也不估算加成覆盖率。",
   "Amount of stacks of Chill applied to the enemy.": "施加在敌人身上的冰缓层数。",
   "Sets the EHP calc to not apply gain on block and suppress effects": "有效生命计算不计入格挡和法术压制带来的回复效果。",
   "This option prevents EE from being reset by the hit damage of your main skill.": "阻止计算技能的击中伤害重置元素之相。",
