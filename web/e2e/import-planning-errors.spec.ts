@@ -146,7 +146,7 @@ async function syntheticWitch(page: Page, lang: Lang = 'en-US') {
     allocatedNodes: allocated, attributeChoices: originalChoices,
     socketGroups: [{ enabled: true, gems: [{ skill_id: 'FireballPlayer', level: 16, quality: 0 }] }],
     items: [{ slot: 'ring1', text: 'Rarity: RARE\nSynthetic Import Planning Ring\nSapphire Ring\nImplicits: 0\n40% increased Fire Damage\n+80 to maximum Life' }],
-    flasks: [], jewels: [{ socket_node: socket.skill, text: 'Rarity: MAGIC\nRuby\nImplicits: 0\n+1 to maximum Life' }],
+    flasks: [], limbs: [], jewels: [{ socket_node: socket.skill, text: 'Rarity: MAGIC\nRuby\nImplicits: 0\n+1 to maximum Life' }],
     annotations: { 'skill:0': 'Keep source metadata' },
     params: { config_inputs: { enemyLevel: '82', overridePowerCharges: 2.5, buffOnslaught: false } },
   } };

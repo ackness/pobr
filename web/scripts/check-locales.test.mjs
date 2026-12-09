@@ -5,12 +5,12 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { checkLocales } from './check-locales.mjs';
 
-function locales(files, { registry = Object.keys(files), allowMissing = false } = {}) {
+function locales(files, { registry = Object.keys(files), allowMissing = false, filesBlock = '' } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'pobr-locales-'));
   for (const [name, content] of Object.entries(files)) {
     writeFileSync(join(dir, name), typeof content === 'string' ? content : JSON.stringify(content));
   }
-  const index = registry.map((name, i) => `import l${i} from './${name}';`).join('\n');
+  const index = registry.map((name, i) => `import l${i} from './${name}';`).join('\n') + filesBlock;
   try {
     return checkLocales(dir, { registry: index, allowMissing });
   } finally {
@@ -78,4 +78,17 @@ test('every file must be registered and named by its language tag', () => {
   const badName = locales({ 'en-US.json': en, 'chinese.json': en });
   assert.deepEqual(badName.errors, ['chinese.json: file name is not a language tag such as zh-CN']);
   assert.deepEqual(locales({ 'zh-CN.json': {} }).errors, ['en-US.json is missing']);
+});
+
+test('empty and whitespace-only strings are errors', () => {
+  const { errors } = locales({ 'en-US.json': en, 'ja-JP.json': { ...en, ui: { hello: '', bye: ' \t\n' } } });
+  assert.ok(errors.includes('ja-JP.json: ui/hello is empty'));
+  assert.ok(errors.includes('ja-JP.json: ui/bye is empty'));
+});
+
+test('imports must be included in FILES when it exists', () => {
+  const files = { 'en-US.json': en, 'ja-JP.json': en };
+  assert.deepEqual(locales(files, { filesBlock: '\nconst FILES = { l0 };' }).errors,
+    ['ja-JP.json: imported in index.ts but not registered in FILES']);
+  assert.deepEqual(locales(files, { filesBlock: '\nconst FILES = { l0, l1 };' }).errors, []);
 });

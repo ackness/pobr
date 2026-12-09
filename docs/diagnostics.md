@@ -167,38 +167,37 @@ known 只适用于所选 stat set 的显示／无伤害规则、已写明的模�
 
 ### 前端显示审计
 
-`mise run audit:display [--release <tag> | --package <目录或 .tar.gz>] [--strict] <构筑集 | 构筑目录 | code.txt ...>`
+`mise run audit:display [--release <tag> | --package <目录或 .tar.gz> | --data-root <目录>] [--strict] <构筑集 | 构筑目录 | code.txt ...>`（也可用 `POBR_DATA_ROOT`）
 不开浏览器，检查网页对真实构筑会显示什么。
-它运行前端自己的路径：WASM 导出（decode、calculate、lineUsage、skillMetrics、gemCatalog、
-translateLinesDetailed，旧包没有时用 translateLines）
-加上 `web/src/lib` 的显示模块（`nativeGemNames`、`skillDisplayName`、`GameTextLocalizer`，
-以及 `translateNames` 用的 `NativeNameIndex`：天赋节点名按节点 ID、物品基底行按基底身份，职业与升华名用 `nativeClassNames`），
-所以报告里的名字就是界面上的名字。
+它运行前端自己的路径：WASM 导出（`decodeBuildJson`、`calculateBuildJson`、`lineUsageJson`、`skillMetricsJson`、`gemCatalogJson`、`classNamesJson`、`passiveTreeJson`、`classifyItemLinesJson`、`localizeLinesDetailedJson`、`localizeNamesDetailedJson`；要求 schema >= 23）
+加上 `web/src/lib` 的纯 ESM 显示模块（`scriptFallback.mjs`、`itemLineLocalization.mjs`）与 `web/src/locales/*.json`，
+所以报告里的名字、物品行与天赋行直接对应界面显示路径。
 
 - 引擎来源：
   - 默认用本地 `mise run web build` 的结果（`web/src/wasm/pkg` 与 `web/public/data`）；
     构建过旧（schema 与本 checkout 的 `EXPECTED_SCHEMA_VERSION` 不符）时直接报错。
-  - `--package` 用独立 WASM 包。
-  - `--release v0.x.y` 下载该 Release 的包到 `.cache/display-audit/`，即线上版本；
+  - `--data-root <目录>` 或 `POBR_DATA_ROOT` 用本地 WASM 搭配指定数据快照目录（找不到时直接报错，不回退到默认路径）。
+  - `--package` 用独立 WASM 包（目录或 `.tar.gz`，解压前校验 tar 路径与链接，并在退出时清理临时目录）。
+  - `--release v0.x.y` 下载该 Release 的包与 `SHA256SUMS` 到 `.cache/display-audit/` 并校验 SHA-256；
     `--refresh` 重新下载（重跑覆盖了附件之后）。
-  - 名字总是由本 checkout 的 `web/src/lib` 生成；审计旧 Release 时 schema 不同会给出警告。
+  - 界面文案与显示包装由本 checkout 的 `web/src/lib` 与 `web/src/locales/*.json` 生成；审计旧 Release 时 schema 不同会给出警告。
 - 构筑：`mise run builds:fetch <集合目录>` 抓的 poe.ninja 构筑（每个升华一个），或任何含 `<名字>/code.txt` 的目录。
-- 报告分节，严重的在前：
-  - Errors：导出报错、物品错误、主技能无法解析、非有限数值、生命与护盾都不大于 0、召唤生物生命不大于 0。
-  - Raw ids：名字里出现原始 ID 或占位文本，按 en-US／zh-CN／zh-TW 分别检查。
+- 报告覆盖已装备物品、副武器切换物品（`weapon_swap.alternate_items`）、药剂、肢体与珠宝（含 `class_req` 与 `Bonded:` 续行合并）、已点天赋与武器切换专属节点（`weapon_swap.exclusive_nodes`，按构筑 `tree_version` 加载对应天赋树）、`skillMetrics` 技能名与有限值、职业／升华名以及按语言的召唤生物名；分节输出，严重的在前：
+  - Errors：导出报错、物品错误、缺少物品文本、主技能无法解析、非有限数值（含 `skillMetrics` 非有限值）、生命与护盾都不大于 0、召唤生物生命不大于 0。
+  - Raw ids：名字、物品行或天赋行里出现原始 ID、占位文本或泄漏值（如 `undefined`、`null`、`NaN`、`[object Object]`、`{0}` 占位泄漏），按 `en-US`／`zh-CN`／`zh-TW` 分别检查。
   - 未翻译的名字与词条行：天赋节点名（passive name）与天赋词条行（passive line）分开统计，另有职业／升华名；
-    召唤生物名按网页的显示（`MonsterVarieties.Name` 按 variety id）检查。
-  - 补译文本（Supplement）：已翻译、但译文来自翻译仓库补译（origin 为 agent／human）的物品行、天赋名与行、召唤生物名，
+    召唤生物名按 `monster_variety_id` 检查对应语言显示（回退仍为英文时记为 `minion name shown in English [lang]`）。
+  - 补译文本（Supplement）：已翻译、但译文来自翻译仓库补译（origin 为 `agent`／`human`）的物品行、天赋名与行、召唤生物名，
     与官方文本分开列出，不算失败；`--json` 的 `counts` 在有补译时多 `<item|passive>_supplement_lines_<lang>`
     （补译行数／已翻译行数）。当数据不含补译时，这一节不出现。
-  - 计算覆盖：未支持与未解析的行、未用上的宝石 stat；主技能、召唤生物与 Full DPS 合计为 0（主组是 buff／光环时属正常）。
+  - 计算覆盖：未支持与未解析的行、未用上的宝石 stat；主技能、召唤生物与 Full DPS 合计为 0（主组是 buff／光环或未建模 meta 触发时属正常）。
   - 其他：未解析的宝石（技能页显示 “(unresolved)”）、目录里没有的技能。
-- `--strict`：Errors 或 Raw ids 非空，或宝石目录（全部技能，不限于这些构筑）里有原始 ID 名时，以 1 退出。
-  `--json` 写出逐构筑明细；`--langs` 限定语言，`--samples N` 每项示例数，`--no-lines` 跳过逐行翻译检查。
+- `--strict`：当 `strictFailures > 0`（Errors 或 Raw ids，含 `leaked value`／`{0}` 占位泄漏）、请求语言缺失（`missingLanguages` 非空）或宝石目录（全部技能，不限于这些构筑）存在原始 ID 时，以 1 退出。
+  `--json` 写出逐构筑明细，每条问题附带 `strict` 布尔标记，顶层附带 `strictFailures`、`missingLanguages`、`catalogRaw` 字段；`--langs` 限定语言，`--samples N` 每项示例数，`--no-lines` 跳过逐行翻译检查。
 - 局限：
   - 计算请求只带 `pob_code`，不重建网页会话里的完整请求。
   - 数据从内存读取，不经过浏览器的摘要路径（`h/<digest>/`）和发行块加载。
-  - 天赋行由脚本自己从 `passive_tree.json` 生成（去掉 `[a|b]` 标记），与界面送去翻译的文本可能略有不同。
+  - 天赋行经 WASM `passiveTreeJson` 按节点属性与共享 `cleanLine` 生成，与完整天赋面板文本可能略有不同。
   - “未翻译”是启发式判断：没有中文字符、含拉丁单词。
   - 配置页、交易和对比界面不在检查范围内。
 

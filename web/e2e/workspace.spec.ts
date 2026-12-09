@@ -387,7 +387,7 @@ test('real WASM details stay lazy and configuration tracking follows the active 
     observed.calcRequests = [];
     const record = (value: unknown) => {
       if (value && typeof value === 'object' && 'character' in value && 'socket_groups' in value && 'config_inputs' in value) {
-        observed.calcRequests.push(value);
+        observed.calcRequests.push(value as unknown as { breakdowns?: string[]; config_context?: boolean });
       }
     };
     // On the page's own thread a request is stringified for the engine; with the engine in a Worker it is posted as an RPC call.

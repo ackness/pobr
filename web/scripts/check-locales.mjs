@@ -47,6 +47,7 @@ function parse(file, errors) {
     }
     for (const [key, value] of Object.entries(table)) {
       if (typeof value !== 'string') errors.push(`${basename(file)}: ${ns}/${key} is not a string`);
+      else if (!value.trim()) errors.push(`${basename(file)}: ${ns}/${key} is empty`);
       else entries.set(`${ns}/${key}`, value);
     }
   }
@@ -59,6 +60,12 @@ export function checkLocales(dir, { registry = readFileSync(join(dir, 'index.ts'
   const warnings = [];
   const files = readdirSync(dir).filter(name => name.endsWith('.json')).sort();
   const registered = new Set([...registry.matchAll(/from\s+['"]\.\/([^'"/]+\.json)['"]/g)].map(match => match[1]));
+  const filesBlock = registry.match(/const\s+FILES\s*=\s*\{([\s\S]*?)\}/)?.[1];
+  if (filesBlock !== undefined) {
+    for (const [, ident, file] of registry.matchAll(/import\s+([A-Za-z_$][\w$]*)\s+from\s+['"]\.\/([^'"/]+\.json)['"]/g)) {
+      if (!new RegExp(`\\b${ident}\\b`).test(filesBlock)) errors.push(`${file}: imported in index.ts but not registered in FILES`);
+    }
+  }
   for (const name of files) if (!registered.has(name)) errors.push(`${name}: not registered in index.ts`);
   for (const name of registered) if (!files.includes(name)) errors.push(`${name}: registered in index.ts but missing`);
   if (!files.includes(`${SOURCE}.json`)) return { errors: [...errors, `${SOURCE}.json is missing`], warnings, summary: [] };

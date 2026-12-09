@@ -99,10 +99,10 @@ test('Config edits and reset send a single input through the real engine worker'
     const calls: { method: string; args: unknown[] }[] = [];
     Object.assign(window, { editorCalls: calls });
     const post = Worker.prototype.postMessage;
-    Worker.prototype.postMessage = function (message, options?: StructuredSerializeOptions) {
+    Worker.prototype.postMessage = function (this: Worker, message: any, options?: StructuredSerializeOptions) {
       if (message.method === 'startBuildSession' || message.method === 'patchBuildSession') calls.push(message);
       post.call(this, message, options);
-    };
+    } as typeof Worker.prototype.postMessage;
   });
   const key = 'usePowerCharges';
   await ready(page);

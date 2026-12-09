@@ -21,10 +21,10 @@ test('Items text, library replacement, removal and undo use single-slot worker e
     const calls: { method: string; args: unknown[] }[] = [];
     Object.assign(window, { equipmentEditorCalls: calls });
     const post = Worker.prototype.postMessage;
-    Worker.prototype.postMessage = function (message, options?: StructuredSerializeOptions) {
+    Worker.prototype.postMessage = function (this: Worker, message: any, options?: StructuredSerializeOptions) {
       if (message.method === 'startBuildSession' || message.method === 'patchBuildSession') calls.push(message);
       post.call(this, message, options);
-    };
+    } as typeof Worker.prototype.postMessage;
   });
   await importAndOpen(page, code);
   await idle(page);

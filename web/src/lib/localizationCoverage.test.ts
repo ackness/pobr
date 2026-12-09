@@ -3,7 +3,9 @@ import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { STAT_SECTIONS, statRowLabel } from './statDisplay';
-import { statNameLabel, originKindLabel, modTypeLabel, originLabel, bootMessageLabel, messages, t, type Lang, type UiKey } from './i18n';
+import { statNameLabel, originKindLabel, modTypeLabel, originLabel, bootMessageLabel, messages, t, type Lang } from './i18n';
+import enUS from '../locales/en-US.json' with { type: 'json' };
+import type { Namespace } from '../locales';
 import { configLabel, configListOptionLabel, configTooltip } from './configLabels';
 import { chineseScript } from './chinese';
 import helpTranslations from './configHelp.zh-CN.json' with { type: 'json' };
@@ -75,17 +77,19 @@ describe('source localization coverage', () => {
     expect(configListOptionLabel('zh-CN', 'Crescendo Arrow')).toBe('渐强箭');
   });
 
-  test('every UI dictionary entry has complete locale copy and the intended script', () => {
-    const keys = Object.keys(messages('en-US', 'ui')) as UiKey[];
+  test('every dictionary entry has complete locale copy and the intended script', () => {
+    const keys = Object.keys(messages('en-US', 'ui'));
     expect(keys.length).toBeGreaterThan(700);
     const wrongScript: string[] = [];
-    for (const key of keys) {
-      for (const lang of ['en-US', ...chinese] as Lang[]) {
-        const copy = t(lang, key);
-        expect(copy.trim(), `${key}: ${lang}`).not.toBe('');
-        // Retain the audited Traditional description verbatim (OpenCC rewrites 台).
-        if (lang === 'zh-TW' && key === 'shell.mobileNavigationHint' && copy === '選擇工作台頁面') continue;
-        if (chineseScript(copy, lang) !== copy) wrongScript.push(`${key}: ${lang}`);
+    for (const ns of (Object.keys(enUS) as Namespace[]).filter(ns => ns !== 'language')) {
+      for (const key of Object.keys(messages('en-US', ns))) {
+        for (const lang of ['en-US', ...chinese] as Lang[]) {
+          const copy = (messages(lang, ns) as Record<string, string>)[key];
+          expect(copy.trim(), `${ns}/${key}: ${lang}`).not.toBe('');
+          // Retain the audited Traditional description verbatim (OpenCC rewrites 台).
+          if (lang === 'zh-TW' && ns === 'ui' && key === 'shell.mobileNavigationHint' && copy === '選擇工作台頁面') continue;
+          if (chineseScript(copy, lang) !== copy) wrongScript.push(`${ns}/${key}: ${lang}`);
+        }
       }
     }
     expect(wrongScript).toEqual([]);
