@@ -1232,6 +1232,9 @@ pub(crate) fn recoup_terms(
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct PreventedDamage {
     pub physical: f64,
+    pub fire: f64,
+    pub cold: f64,
+    pub lightning: f64,
     pub chaos: f64,
 }
 
@@ -1248,6 +1251,8 @@ pub struct PreventedRecoupTerms {
     pub typed_amount: f64,
     pub physical_prevented: f64,
     pub physical_prevented_percent: f64,
+    /// Sum of `element_prevented * element_prevented_percent` across Fire, Cold, and Lightning.
+    pub elemental_prevented_amount: f64,
     pub chaos_prevented: f64,
     pub chaos_prevented_percent: f64,
     pub duration: f64,
@@ -1258,6 +1263,9 @@ pub struct PreventedRecoupTerms {
 /// The modifier names that give a resource's recoup of prevented damage.
 struct PreventedRecoupNames<'a> {
     physical: Option<&'a str>,
+    fire: Option<&'a str>,
+    cold: Option<&'a str>,
+    lightning: Option<&'a str>,
     chaos: &'a str,
 }
 
@@ -1277,6 +1285,14 @@ fn prevented_recoup_terms(
     let chaos_prevented = prevented.chaos.max(0.0);
     let prevented_percent = |name: &str| db.sum_by_name(ModType::Base, cfg, &[name]).max(0.0);
     let physical_prevented_percent = physical_mod.map_or_default(prevented_percent);
+    let elemental_prevented_amount = [
+        (prevented.fire, names.fire),
+        (prevented.cold, names.cold),
+        (prevented.lightning, names.lightning),
+    ]
+    .into_iter()
+    .map(|(amount, name)| amount.max(0.0) * name.map_or_default(prevented_percent))
+    .sum();
     let chaos_prevented_percent = prevented_percent(chaos_mod);
     let duration = recoup_duration(db, cfg, resource);
     let recovery = recoup_recovery_rate(db, cfg, resource).max(0.0);
@@ -1284,6 +1300,7 @@ fn prevented_recoup_terms(
     let total = (damage * percent
         + typed_amount
         + physical_prevented * physical_prevented_percent
+        + elemental_prevented_amount
         + chaos_prevented * chaos_prevented_percent)
         / 100.0;
     PreventedRecoupTerms {
@@ -1292,6 +1309,7 @@ fn prevented_recoup_terms(
         typed_amount,
         physical_prevented,
         physical_prevented_percent,
+        elemental_prevented_amount,
         chaos_prevented,
         chaos_prevented_percent,
         duration,
@@ -1301,9 +1319,10 @@ fn prevented_recoup_terms(
 }
 
 /// Life recoup: damage taken, Physical damage prevented
-/// (`PhysicalDamagePreventedLifeRecoup`) and Chaos damage prevented
-/// (`ChaosDamagePreventedLifeRecoup`), over Life's recoup duration at Life's
-/// recovery rate.
+/// (`PhysicalDamagePreventedLifeRecoup`), Elemental damage prevented
+/// (`Fire/Cold/LightningDamagePreventedLifeRecoup`), and Chaos damage
+/// prevented (`ChaosDamagePreventedLifeRecoup`), over Life's recoup duration
+/// at Life's recovery rate.
 ///
 /// `recoupable_by_type` is Physical/Fire/Cold/Lightning/Chaos. The generic Life recoup applies to every type;
 /// "N% of Physical Damage taken Recouped as Life" and the elemental form (`PhysicalLifeRecoup`,
@@ -1336,6 +1355,9 @@ pub fn life_recoup_terms(
         prevented,
         PreventedRecoupNames {
             physical: Some("PhysicalDamagePreventedLifeRecoup"),
+            fire: Some("FireDamagePreventedLifeRecoup"),
+            cold: Some("ColdDamagePreventedLifeRecoup"),
+            lightning: Some("LightningDamagePreventedLifeRecoup"),
             chaos: "ChaosDamagePreventedLifeRecoup",
         },
     )
@@ -1343,7 +1365,7 @@ pub fn life_recoup_terms(
 
 /// Mana recoup: damage taken (`ManaRecoup`) and Chaos damage prevented
 /// (`ChaosDamagePreventedManaRecoup`), over Mana's recoup duration at Mana's
-/// recovery rate. No Physical prevented recoup returns Mana.
+/// recovery rate. No Physical or Elemental prevented recoup returns Mana.
 pub fn mana_recoup_terms(
     db: &ModDb,
     cfg: &CalcConfig,
@@ -1359,6 +1381,9 @@ pub fn mana_recoup_terms(
         prevented,
         PreventedRecoupNames {
             physical: None,
+            fire: None,
+            cold: None,
+            lightning: None,
             chaos: "ChaosDamagePreventedManaRecoup",
         },
     )

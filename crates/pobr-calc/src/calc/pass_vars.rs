@@ -66,6 +66,8 @@ define_pass_registry! {
         // `calc::hand_pass`: the main-hand and the off-hand pass of an attack.
         MainHandAttack => "MainHandAttack",
         OffHandAttack => "OffHandAttack",
+        // `calc::hand_pass`: each hand contributes at its own actual cadence.
+        ScheduledDualWieldHits => "ScheduledDualWieldHits",
         // Projected by `calc::rage` and the charge counts for their own queries;
         // the orchestration bridges the config entries gated on combat.
         Combat => "Combat",

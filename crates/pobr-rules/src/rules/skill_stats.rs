@@ -6,6 +6,7 @@
 //! a rule here is not looked up in the stat map extracted from PoB2: this is
 //! where that map is replaced, one stat at a time.
 
+use pobr_calc::calc::constants::{SORCERY_WARD_AEGIS, SORCERY_WARD_ELEMENTAL_AEGIS};
 use pobr_data::catalog::SkillDamageStat;
 use pobr_data::prelude::*;
 
@@ -23,6 +24,12 @@ const ELEMENTAL_AILMENTS: [(&str, &str); 3] = [
 pub const CONSUMED_CHARGE_BENEFIT_DOUBLE_CHANCE: &str =
     "chance_%_to_double_effect_of_removing_charges";
 
+/// Average benefit multiplier from consuming a charge given the chance (%) to
+/// double its effect (`1.0` when `0%`, `1.2` when `20%`, capped at `2.0`).
+pub fn consumed_charge_benefit_multiplier(double_chance: f64) -> f64 {
+    1.0 + double_chance.clamp(0.0, 100.0) / 100.0
+}
+
 /// What the rules for a buff skill's stats need to know about that skill.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct BuffSkill {
@@ -30,13 +37,15 @@ pub struct BuffSkill {
     /// doubled: [`CONSUMED_CHARGE_BENEFIT_DOUBLE_CHANCE`] summed over the
     /// skill and its supports.
     pub consumed_charge_benefit_double_chance: f64,
+    /// Whether this skill (or a support linked to it) carries `CannotConsumeCharges`.
+    pub cannot_consume_charges: bool,
 }
 
 impl BuffSkill {
     /// The average benefit of a consumed charge, relative to a charge whose
     /// benefit is never doubled.
     fn consumed_charge_benefit(self) -> f64 {
-        1.0 + self.consumed_charge_benefit_double_chance.clamp(0.0, 100.0) / 100.0
+        consumed_charge_benefit_multiplier(self.consumed_charge_benefit_double_chance)
     }
 }
 
@@ -312,7 +321,85 @@ pub fn crushes_on_hit(stat: &str) -> bool {
 /// it, grants that skill at `value`, when this table defines the stat. `None`
 /// leaves the stat to the extracted stat map.
 pub fn skill_modifiers(stat: &str, value: f64) -> Option<Vec<Modifier>> {
-    skill_modifiers_impl(stat, value)
+    skill_modifiers_with_charge_benefit(stat, value, 0.0)
+}
+
+/// Like [`skill_modifiers`], also scaling consumed-charge effect stats by
+/// [`consumed_charge_benefit_multiplier`] when `double_chance > 0`.
+pub fn skill_modifiers_with_charge_benefit(
+    stat: &str,
+    value: f64,
+    double_chance: f64,
+) -> Option<Vec<Modifier>> {
+    let scaled = value * consumed_charge_benefit_multiplier(double_chance);
+    let can_consume = || ModTag::condition("CannotConsumeCharges", true);
+    let has_frenzy = || ModTag::MultiplierThreshold {
+        var: "RemovableFrenzyCharge".into(),
+        threshold: 1.0,
+        upper: false,
+    };
+    match stat {
+        "lightning_spear_additional_number_to_split_when_charged" => Some(vec![
+            Modifier::number("SplitCount", ModType::Base, scaled)
+                .with_tag(has_frenzy())
+                .with_tag(can_consume()),
+        ]),
+        "rain_of_arrows_projectile_count_multiplier_per_frenzy_charge" => Some(vec![
+            Modifier::number("ProjectileCount", ModType::More, scaled)
+                .with_tag(has_frenzy())
+                .with_tag(can_consume()),
+        ]),
+        "spiral_volley_X_chains_per_frenzy_charge_consumed" => Some(vec![
+            Modifier::number("ChainCountMax", ModType::Base, scaled)
+                .with_tag(ModTag::multiplier("RemovableFrenzyCharge", 1.0, None))
+                .with_tag(can_consume()),
+        ]),
+        "spiral_volley_damage_+%_final_per_frenzy_charge_consumed" => Some(vec![
+            Modifier::number("Damage", ModType::More, scaled)
+                .with_tag(ModTag::multiplier("RemovableFrenzyCharge", 1.0, None))
+                .with_tag(can_consume()),
+        ]),
+        "spiral_volley_damage_+%_final_when_frenzy_charges_consumed" => Some(vec![
+            Modifier::number("Damage", ModType::More, scaled)
+                .with_tag(has_frenzy())
+                .with_tag(can_consume()),
+        ]),
+        "skill_consume_frenzy_charge_to_gain_skill_speed_+%_final" => Some(vec![
+            Modifier::number("SkillSpeed", ModType::More, scaled)
+                .with_tag(has_frenzy())
+                .with_tag(can_consume()),
+            Modifier::number("WarcrySpeed", ModType::More, scaled)
+                .with_keyword_flags(KeywordFlags::WARCRY)
+                .with_tag(has_frenzy())
+                .with_tag(can_consume()),
+            Modifier::number("TotemPlacementSpeed", ModType::More, scaled)
+                .with_tag(has_frenzy())
+                .with_tag(can_consume()),
+        ]),
+        "lightning_strike_damage_+%_final_per_power_charge" => Some(vec![
+            Modifier::number("Damage", ModType::More, scaled)
+                .with_flags(ModFlags::PROJECTILE)
+                .with_tag(ModTag::multiplier("RemovablePowerCharge", 1.0, None))
+                .with_tag(can_consume()),
+        ]),
+        _ => skill_modifiers_impl(stat, value),
+    }
+}
+
+pub(super) fn simultaneous_dual_wield_modifiers() -> [Modifier; 2] {
+    use pobr_calc::calc::{PassCondition, hand_pass::SIMULTANEOUS_DUAL_WIELD_ATTACK};
+
+    [
+        Modifier::flag(SIMULTANEOUS_DUAL_WIELD_ATTACK),
+        // Legacy hand passes average their theoretical DPS; this counts both
+        // hits until the hand pass itself accounts for the two contributions.
+        Modifier::number("DPS", ModType::More, 100.0)
+            .with_tag(ModTag::condition("DualWielding", false))
+            .with_tag(ModTag::condition(
+                PassCondition::ScheduledDualWieldHits.as_str(),
+                true,
+            )),
+    ]
 }
 
 fn skill_modifiers_impl(stat: &str, value: f64) -> Option<Vec<Modifier>> {
@@ -701,12 +788,8 @@ fn skill_modifiers_impl(stat: &str, value: f64) -> Option<Vec<Modifier>> {
         "ancestral_cry_empowered_attacks_strike_X_additional_enemies"
         | "ancestral_cry_non_skill_physical_to_fire_convert_%"
         | "gem_quality_ancestral_cry_global_fire_damage_granted_+%_final" => Some(Vec::new()),
-        // Mace Strike hits once with each weapon. Keep each hit's damage and
-        // critical chance, but count both hits when dual wielding.
-        "skill_double_hits_when_dual_wielding" => Some(vec![
-            Modifier::number("DPS", ModType::More, 100.0)
-                .with_tag(ModTag::condition("DualWielding", false)),
-        ]),
+        // Mace Strike hits once with each weapon.
+        "skill_double_hits_when_dual_wielding" => Some(simultaneous_dual_wield_modifiers().into()),
         // Reap: "Culling Strike" (`calc::skill_dot::cull_multiplier`).
         "kill_enemy_on_hit_if_under_10%_life" => Some(vec![Modifier::flag("CanCull")]),
         // Culling Strike I/II: "Supported Skills have Culling Strike
@@ -975,6 +1058,7 @@ fn global_skill_modifiers(stat: &str, value: f64) -> Option<Vec<Modifier>> {
         "base_secondary_skill_effect_duration" => {
             ("SkillDurationSecondaryBase", ModType::Base, value / 1000.0)
         }
+        "additional_weapon_base_attack_time_ms" => ("AttackSpeed", ModType::Base, value / 1000.0),
         "total_attack_time_+_ms" => ("TotalAttackTime", ModType::Base, value / 1000.0),
         "total_cast_time_+_ms" => ("TotalCastTime", ModType::Base, value / 1000.0),
         "attack_speed_+%" => ("AttackSpeed", ModType::Inc, value),
@@ -1584,34 +1668,52 @@ fn player_buff_modifiers_impl(stat: &str, value: f64, skill: BuffSkill) -> Optio
         // buildup". The skill consumes every Power Charge the character can
         // lose, so the count is the charges above the minimum. The damage is
         // by damage type: Fire, Cold and Lightning, whatever the skill.
-        "elemental_power_elemental_damage_+%_final_per_power_charge" => Some(
-            std::iter::once(
-                Modifier::number(
-                    "ElementalDamage",
-                    ModType::More,
-                    value * skill.consumed_charge_benefit(),
+        "elemental_power_elemental_damage_+%_final_per_power_charge" => {
+            if skill.cannot_consume_charges {
+                Some(Vec::new())
+            } else {
+                Some(
+                    std::iter::once(
+                        Modifier::number(
+                            "ElementalDamage",
+                            ModType::More,
+                            value * skill.consumed_charge_benefit(),
+                        )
+                        .with_tag(ModTag::multiplier(
+                            "RemovablePowerCharge",
+                            1.0,
+                            None,
+                        )),
+                    )
+                    .chain(every_element_contributes_to_every_elemental_ailment())
+                    .collect(),
                 )
-                .with_tag(ModTag::multiplier("RemovablePowerCharge", 1.0, None)),
-            )
-            .chain(every_element_contributes_to_every_elemental_ailment())
-            .collect(),
-        ),
+            }
+        }
         // Charged Staff: "Buff grants {0} to {1} Added Quarterstaff Attack
         // Lightning damage per Power Charge Consumed, up to your maximum
         // Power Charges".
         "charged_staff_attack_minimum_added_lightning_damage_per_stack" => {
-            Some(vec![charged_staff_added_lightning(
-                "LightningDamageMin",
-                value,
-                skill,
-            )])
+            if skill.cannot_consume_charges {
+                Some(Vec::new())
+            } else {
+                Some(vec![charged_staff_added_lightning(
+                    "LightningDamageMin",
+                    value,
+                    skill,
+                )])
+            }
         }
         "charged_staff_attack_maximum_added_lightning_damage_per_stack" => {
-            Some(vec![charged_staff_added_lightning(
-                "LightningDamageMax",
-                value,
-                skill,
-            )])
+            if skill.cannot_consume_charges {
+                Some(Vec::new())
+            } else {
+                Some(vec![charged_staff_added_lightning(
+                    "LightningDamageMax",
+                    value,
+                    skill,
+                )])
+            }
         }
         // "Buff duration is {0} seconds per Power Charge Consumed": how long
         // the buff lasts, with no effect on what it grants while it is up.
@@ -1621,14 +1723,24 @@ fn player_buff_modifiers_impl(stat: &str, value: f64, skill: BuffSkill) -> Optio
         // consumes every Frenzy Charge the character can lose, so the count is
         // the charges above the minimum; a consumed charge whose benefit is
         // doubled adds twice the repeats.
-        "empower_barrage_number_of_barrage_repeats_per_frenzy_charge" => Some(vec![
-            Modifier::number(
-                "BarrageRepeats",
-                ModType::Base,
-                value * skill.consumed_charge_benefit(),
-            )
-            .with_tag(ModTag::multiplier("RemovableFrenzyCharge", 1.0, None)),
-        ]),
+        "empower_barrage_number_of_barrage_repeats_per_frenzy_charge" => {
+            if skill.cannot_consume_charges {
+                Some(Vec::new())
+            } else {
+                Some(vec![
+                    Modifier::number(
+                        "BarrageRepeats",
+                        ModType::Base,
+                        value * skill.consumed_charge_benefit(),
+                    )
+                    .with_tag(ModTag::multiplier(
+                        "RemovableFrenzyCharge",
+                        1.0,
+                        None,
+                    )),
+                ])
+            }
+        }
         _ => None,
     }
 }
@@ -1671,24 +1783,21 @@ pub const SORCERY_WARD: &str = "SorceryWard";
 /// `CalculationSession::bridge_player_conditions`).
 pub const CEREMONIAL_ABLUTION: &str = "CeremonialAblution";
 
-/// Sorcery Ward: "Elemental Damage from Hits is taken from the Barrier before
-/// your Life, Mana or Energy Shield. Barrier can take Elemental Damage equal
-/// to {0}% of your Armour and Evasion Rating, up to a maximum of 32,000".
-/// With "Sorcery Ward's Barrier can also take Physical and Chaos Damage from
-/// Hits" the same Barrier takes every type of damage. The engine's aegis pools
-/// take the strongest source, so a second Sorcery Ward does not add to it. The
-/// maximum of 32,000 is not applied: no tag caps a percentage of a stat.
+/// The skill stat supplies the percentage of total Armour and Evasion,
+/// including quality. Ceremonial Ablution lets the same Barrier also take
+/// Physical and Chaos Damage from Hits. Pool setup applies the versioned cap
+/// before comparing the Barrier with other Aegis sources.
 fn sorcery_ward_barrier(percent: f64) -> Vec<Modifier> {
     let of_armour_and_evasion = || ModTag::PercentStat {
         stat: "Armour|Evasion".into(),
         percent: Some(1.0),
     };
     vec![
-        Modifier::number("ElementalAegisValue", ModType::Base, percent)
+        Modifier::number(SORCERY_WARD_ELEMENTAL_AEGIS, ModType::Base, percent)
             .with_tag(ModTag::condition(SORCERY_WARD, false))
             .with_tag(ModTag::condition(CEREMONIAL_ABLUTION, true))
             .with_tag(of_armour_and_evasion()),
-        Modifier::number("AegisValue", ModType::Base, percent)
+        Modifier::number(SORCERY_WARD_AEGIS, ModType::Base, percent)
             .with_tag(ModTag::condition(SORCERY_WARD, false))
             .with_tag(ModTag::condition(CEREMONIAL_ABLUTION, false))
             .with_tag(of_armour_and_evasion()),
@@ -1910,6 +2019,8 @@ mod tests {
             let mut records = Vec::new();
             let modifiers = mapped_stat_modifiers(
                 &mut StatMapCtx {
+                    poe_1_0_enemy_rules: false,
+                    consumed_charge_benefit_double_chance: 0.0,
                     catalog: None,
                     mode: StatMapMode::Compare,
                     records: Some(&mut records),
@@ -2069,6 +2180,8 @@ mod tests {
         let mut records = Vec::new();
         let mapped = player_buff_stat_modifiers(
             &mut StatMapCtx {
+                poe_1_0_enemy_rules: false,
+                consumed_charge_benefit_double_chance: 0.0,
                 catalog: Some(&catalog),
                 mode: StatMapMode::Compare,
                 records: Some(&mut records),
@@ -2188,6 +2301,8 @@ mod tests {
         let mut records = Vec::new();
         let modifiers = mapped_stat_modifiers(
             &mut StatMapCtx {
+                poe_1_0_enemy_rules: false,
+                consumed_charge_benefit_double_chance: 0.0,
                 catalog: None,
                 mode: StatMapMode::Compare,
                 records: Some(&mut records),
@@ -2403,6 +2518,7 @@ mod tests {
         let more = |chance: f64| {
             more_elemental_damage(BuffSkill {
                 consumed_charge_benefit_double_chance: chance,
+                ..Default::default()
             })
             .more(&four_consumed(), &[ModName::from("ElementalDamage")])
         };
@@ -2604,36 +2720,54 @@ mod tests {
         assert_eq!(added(&["Spell", "Channel"]), 0.0);
     }
 
-    /// Sorcery Ward at 31% of 18000 Armour and Evasion Rating: a 5580
-    /// Barrier for Elemental Damage, or for every type of damage once
-    /// "Sorcery Ward's Barrier can also take Physical and Chaos Damage from
-    /// Hits".
     #[test]
     fn sorcery_ward_barrier_is_a_share_of_armour_and_evasion() {
+        use pobr_calc::calc::{PoolBaseStats, build_pool_state};
+
         let mut db = ModDb::new();
+        // 30% from the stat set plus 1 percentage point at 4 quality.
         db.add_list(
             player_buff_modifiers(SORCERY_WARD_BARRIER, 31.0, BuffSkill::default())
                 .expect("a rule"),
         );
-        // (Barrier for Elemental Damage, Barrier for every type of damage).
-        let barrier = |cfg: &CalcConfig| {
-            let strongest = |name: &str| db.max_of(ModType::Base, cfg, &[ModName::from(name)]);
-            (strongest("ElementalAegisValue"), strongest("AegisValue"))
+        let barrier = |db: &ModDb, cfg: &CalcConfig| {
+            let pools = build_pool_state(db, cfg, &PoolBaseStats::default(), 0.0);
+            (pools.aegis_shared_elemental, pools.aegis_shared)
         };
         let granted = || CalcConfig::new().with_condition(SORCERY_WARD, true);
-        let armour = granted().with_stat("Armour", 18000.0);
-        assert_eq!(barrier(&armour), (5580.0, 0.0));
+        let modern = |mut cfg: CalcConfig| {
+            std::sync::Arc::make_mut(&mut cfg.constants).poe_1_0_enemy_rules = true;
+            cfg
+        };
+        let armour = granted().with_stat("Armour", 18_000.0);
+        assert_eq!(barrier(&db, &armour), (5_580.0, 0.0));
         let split = granted()
-            .with_stat("Armour", 9000.0)
-            .with_stat("Evasion", 9000.0);
-        assert_eq!(barrier(&split), (5580.0, 0.0));
+            .with_stat("Armour", 9_000.0)
+            .with_stat("Evasion", 9_000.0);
+        assert_eq!(barrier(&db, &split), (5_580.0, 0.0));
+        assert_eq!(barrier(&db, &modern(split)), (5_000.0, 0.0));
         let ablution = armour.with_condition(CEREMONIAL_ABLUTION, true);
-        assert_eq!(barrier(&ablution), (0.0, 5580.0));
+        assert_eq!(barrier(&db, &ablution), (0.0, 5_580.0));
+        assert_eq!(barrier(&db, &modern(ablution)), (0.0, 5_000.0));
+        // Below the cap, quality still contributes.
+        let below_cap = modern(granted().with_stat("Armour", 10_000.0));
+        assert_eq!(barrier(&db, &below_cap), (3_100.0, 0.0));
         // No defences, no Barrier.
-        assert_eq!(barrier(&granted()), (0.0, 0.0));
+        assert_eq!(barrier(&db, &granted()), (0.0, 0.0));
+        assert_eq!(barrier(&db, &modern(granted())), (0.0, 0.0));
         // A skill group that lists the gem without the grant: no Barrier.
-        let listed_only = CalcConfig::new().with_stat("Armour", 18000.0);
-        assert_eq!(barrier(&listed_only), (0.0, 0.0));
+        let listed_only = CalcConfig::new().with_stat("Armour", 18_000.0);
+        assert_eq!(barrier(&db, &listed_only), (0.0, 0.0));
+        assert_eq!(barrier(&db, &modern(listed_only)), (0.0, 0.0));
+
+        db.add_list([
+            Modifier::number("ElementalAegisValue", ModType::Base, 7_000.0),
+            Modifier::number("AegisValue", ModType::Base, 8_000.0),
+        ]);
+        let independent = modern(granted().with_stat("Armour", 30_000.0));
+        assert_eq!(barrier(&db, &independent), (7_000.0, 8_000.0));
+        let independent = independent.with_condition(CEREMONIAL_ABLUTION, true);
+        assert_eq!(barrier(&db, &independent), (7_000.0, 8_000.0));
     }
 
     /// Magma Barrier's buff is increased Block chance, which multiplies a
@@ -2800,6 +2934,128 @@ mod tests {
         assert_eq!(
             skill_modifiers(DANSE_MACABRE_OFFERING_BUFF_EFFECT, 30.0),
             Some(Vec::new())
+        );
+    }
+
+    #[test]
+    fn cannot_consume_charges_suppresses_charge_consumption_buff_stats() {
+        let suppressed = BuffSkill {
+            cannot_consume_charges: true,
+            ..Default::default()
+        };
+        for stat in [
+            "elemental_power_elemental_damage_+%_final_per_power_charge",
+            "charged_staff_attack_minimum_added_lightning_damage_per_stack",
+            "charged_staff_attack_maximum_added_lightning_damage_per_stack",
+            "empower_barrage_number_of_barrage_repeats_per_frenzy_charge",
+        ] {
+            assert_eq!(
+                player_buff_modifiers(stat, 10.0, suppressed),
+                Some(Vec::new()),
+                "{stat} must not grant bonuses when CannotConsumeCharges applies"
+            );
+        }
+    }
+
+    #[test]
+    fn consumed_charge_skill_stats_scale_with_double_chance_and_respect_cannot_consume() {
+        let frenzy_cfg = |charges: f64| {
+            CalcConfig::new()
+                .with_flags(ModFlags::ATTACK | ModFlags::PROJECTILE)
+                .with_multiplier("RemovableFrenzyCharge", charges)
+        };
+        let blocked_cfg = || {
+            frenzy_cfg(3.0).with_skill_types(pobr_data::skill::SkillTypes::CANNOT_CONSUME_CHARGES)
+        };
+
+        let mut db = ModDb::new();
+        for (stat, val) in [
+            (
+                "lightning_spear_additional_number_to_split_when_charged",
+                3.0,
+            ),
+            (
+                "rain_of_arrows_projectile_count_multiplier_per_frenzy_charge",
+                150.0,
+            ),
+            ("spiral_volley_X_chains_per_frenzy_charge_consumed", 1.0),
+            (
+                "spiral_volley_damage_+%_final_per_frenzy_charge_consumed",
+                30.0,
+            ),
+            (
+                "spiral_volley_damage_+%_final_when_frenzy_charges_consumed",
+                100.0,
+            ),
+            (
+                "skill_consume_frenzy_charge_to_gain_skill_speed_+%_final",
+                40.0,
+            ),
+        ] {
+            db.add_list(skill_modifiers_with_charge_benefit(stat, val, 20.0).unwrap());
+        }
+        assert!(
+            (db.sum(
+                ModType::Base,
+                &frenzy_cfg(3.0),
+                &[ModName::from("SplitCount")]
+            ) - 3.6)
+                .abs()
+                < 1e-12
+        );
+        assert!(
+            (db.sum(
+                ModType::Base,
+                &frenzy_cfg(3.0),
+                &[ModName::from("ChainCountMax")]
+            ) - 3.6)
+                .abs()
+                < 1e-12
+        );
+        assert!(
+            (db.more(&frenzy_cfg(3.0), &[ModName::from("ProjectileCount")]) - 2.8).abs() < 1e-12
+        );
+        assert!((db.more(&frenzy_cfg(3.0), &[ModName::from("SkillSpeed")]) - 1.48).abs() < 1e-12);
+        assert!((db.more(&frenzy_cfg(3.0), &[ModName::from("Damage")]) - 4.58).abs() < 1e-12);
+
+        assert_eq!(
+            db.sum(
+                ModType::Base,
+                &frenzy_cfg(0.0),
+                &[ModName::from("SplitCount")]
+            ),
+            0.0
+        );
+        assert_eq!(
+            db.sum(
+                ModType::Base,
+                &blocked_cfg(),
+                &[ModName::from("ChainCountMax")]
+            ),
+            0.0
+        );
+        assert_eq!(db.more(&blocked_cfg(), &[ModName::from("Damage")]), 1.0);
+        assert_eq!(db.more(&blocked_cfg(), &[ModName::from("SkillSpeed")]), 1.0);
+
+        let mut power_db = ModDb::new();
+        power_db.add_list(
+            skill_modifiers_with_charge_benefit(
+                "lightning_strike_damage_+%_final_per_power_charge",
+                50.0,
+                20.0,
+            )
+            .unwrap(),
+        );
+        let power_cfg = CalcConfig::new()
+            .with_flags(ModFlags::ATTACK | ModFlags::PROJECTILE)
+            .with_multiplier("RemovablePowerCharge", 3.0);
+        assert!((power_db.more(&power_cfg, &[ModName::from("Damage")]) - 2.8).abs() < 1e-12);
+        assert_eq!(
+            power_db.more(
+                &power_cfg.with_skill_types(pobr_data::skill::SkillTypes::CANNOT_CONSUME_CHARGES),
+                &[ModName::from("Damage")],
+            ),
+            1.0
         );
     }
 }

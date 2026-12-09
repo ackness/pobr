@@ -28,6 +28,9 @@ fn tree_labels_cover_all_shipped_trees() {
         ("0.3.0", "0_3"),
         ("0.4.0", "0_4"),
         ("0.5.5.5", "0_5"),
+        ("1.0", "1_0"),
+        ("1.0.0", "1_0"),
+        ("1.0.0b", "1_0"),
     ] {
         assert_eq!(tree_data(version, None).tree_version().unwrap(), expected);
         assert_eq!(
@@ -52,7 +55,7 @@ fn tree_labels_cover_all_shipped_trees() {
 
 #[test]
 fn unknown_game_versions_are_named_errors_even_with_a_compatibility_label() {
-    for version in ["1.0.0.1", "0.10.0", "0.50.1", "invalid"] {
+    for version in ["2.0.0.1", "0.10.0", "0.50.1", "invalid"] {
         for compatibility in [None, Some("0_5")] {
             let error = tree_data(version, compatibility)
                 .tree_version()

@@ -58,8 +58,8 @@ impl<'data> SelectionMemo<'data> {
 }
 
 impl<'a> SelectionScope<'a> {
-    /// A trigger source is a reselection of the prepared build, not a new build.
-    pub fn for_trigger_source<'selected>(
+    /// Select another effect of the same prepared build without reapplying gem bonuses.
+    pub fn reselect<'selected>(
         &'selected self,
         selected: &'selected Build,
     ) -> SelectionScope<'selected> {

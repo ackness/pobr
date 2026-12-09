@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 pub(super) struct CalculationContext {
     pub mode: StatMapMode,
+    poe_1_0_enemy_rules: bool,
     pub catalog: Option<Arc<StatMapCatalog>>,
     pub compare_records: Vec<StatMapCompareRecord>,
     /// Whole calculated support-payload limits, including explicitly scoped trigger sources.
@@ -33,6 +34,8 @@ impl CalculationContext {
         pobr_rules::skill_env::StatMapCtx {
             catalog: self.catalog.as_deref(),
             mode: self.mode,
+            poe_1_0_enemy_rules: self.poe_1_0_enemy_rules,
+            consumed_charge_benefit_double_chance: 0.0,
             records: if self.mode == StatMapMode::Compare {
                 Some(&mut self.compare_records)
             } else {
@@ -44,6 +47,7 @@ impl CalculationContext {
     pub fn new(data: &BuildData, options: &DataOrchestratorOptions) -> Self {
         Self {
             mode: options.stat_map_mode,
+            poe_1_0_enemy_rules: data.constants.poe_1_0_enemy_rules,
             catalog: options
                 .stat_map_catalog
                 .clone()
@@ -60,6 +64,7 @@ impl CalculationContext {
     pub fn trigger_source(&self) -> Self {
         Self {
             mode: self.mode,
+            poe_1_0_enemy_rules: self.poe_1_0_enemy_rules,
             catalog: self.catalog.clone(),
             compare_records: Vec::new(),
             support_limits: Vec::new(),

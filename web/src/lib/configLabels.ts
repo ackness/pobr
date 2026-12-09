@@ -82,6 +82,7 @@ const CONFIG_LABEL_TW_OVERRIDES: Record<string, string> = {
   conditionEnemyDazed: '敵人處於目眩狀態？',
   conditionEnemyExitedPresenceRecently: '敵人近期離開過你的存在範圍？',
   conditionEnemyFrozen: '敵人被冰凍？',
+  frostfireFreezesConsumed: '霜火可消耗的冰凍次數：',
   conditionEnemyHeavyStunned: '敵人處於沉重暈眩？',
   conditionEnemyHindered: '敵人受阻礙？',
   conditionEnemyImmobilised: '敵人受禁錮？',
@@ -194,6 +195,8 @@ const CONFIG_HELP_TW_OVERRIDES: Record<string, string> = {
     '設定屍體爆破及類似技能的目標屍體生命上限。作為參考，70 級怪物基礎生命為 11148，80 級為 31065。',
   '10 units equals 1 metre\nPlayer and Minion Attacks incur an Accuracy penalty based on distance from the origin of the damage to the target,\nwith no penalty for targets within 2 metres and up to 90% less Accuracy for targets further than 12 metres away-':
     '10 個距離單位等於 1 公尺。玩家與召喚物的攻擊會依傷害起點到目標的距離受到命中值懲罰：2 公尺以內無懲罰，超過 12 公尺時命中值最多總降 90%。',
+  'Enter the number of Freezes Frostfire can consume on the configured Frozen enemy for one Ignite. Blank or zero gives no bonus. Does not infer remaining Freezes from enemy rarity or estimate uptime.':
+    '填寫霜火在一次點燃中可從已設為冰凍的敵人身上消耗的冰凍次數。留空或填 0 不提供加成。不依敵人稀有度推算剩餘次數，也不估算加成覆蓋率。',
   'Number of seconds the enemy has been in your presence.':
     '敵人已處於你存在範圍內的秒數。',
   'Leave empty to estimate immediate use whenever enough Energy is available, limited by the Invocation cooldown. Set 0 to disable manual activations.':
@@ -642,11 +645,15 @@ export const CONFIG_LABEL_ZH: Record<string, string> = {
   enemyCriticalWeaknessStacks: '暴击弱点层数：',
   enemyDamageRollRange: '敌方技能伤害掷值范围 %：',
   enemyDamageType: '敌人伤害类型：',
+  selfCorruptedBloodStored: '你身上已有的腐化之血：',
+  selfCorruptedBloodExcessRecovery: '受击前溢出的生命回复量：',
+  incomingCorruptedBloodApplied: '本次击中施加的腐化之血：',
   enemyDistance: '与敌人的距离：',
   enemyEvasion: '敌人基础闪避：',
   enemyFireDamage: '敌方技能火焰伤害：',
   enemyFirePen: '敌方技能火焰穿透：',
   enemyFireResist: '敌人火焰抗性：',
+  frostfireFreezesConsumed: '霜火可消耗的冻结次数：',
   enemyInRFOrScorchingRay: '敌人处于正义之火或灼热光线中：',
   enemyIsBoss: '敌人是首领？',
   enemyLevel: '敌人等级：',

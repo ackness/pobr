@@ -815,6 +815,76 @@ fn mace_strike_counts_both_weapon_hits() {
     assert!((single.dps - hand.average_hit * hand.speed * hand.hit_chance).abs() < 1e-6);
 }
 
+#[test]
+fn dual_wield_1_0_counts_hits_on_each_weapons_actual_cadence() {
+    let mut data = load_build_data().clone();
+    // 1/s main hand, 2/s off hand before the off-hand's 50% local attack speed.
+    for (name, milliseconds) in [("Wooden Club", 1000), ("Slim Mace", 500)] {
+        data.base_items
+            .get_mut(name)
+            .unwrap()
+            .weapon
+            .as_mut()
+            .unwrap()
+            .speed_ms = milliseconds;
+    }
+    let base = dual_build(Some(weapon("Slim Mace", &["50% increased Attack Speed"])));
+    let near = |actual: f64, expected: f64| {
+        assert!((actual - expected).abs() < 1e-6, "{actual} vs {expected}");
+    };
+    for (skill, level, simultaneous) in [
+        ("AxeChopPlayer", 1, false),
+        ("MeleeMaceMacePlayer", 20, true),
+    ] {
+        let mut build = base.clone();
+        build.socket_groups = vec![SocketGroup::new().with_active_skill(skill, level)];
+        std::sync::Arc::make_mut(&mut data.constants).poe_1_0_enemy_rules = false;
+        let mut options = opts(&[]);
+        options.enemy_level = 1;
+        let legacy = calculate_with_data(&build, &data, &options).unwrap();
+        let old_mh = legacy.main_hand.as_ref().unwrap();
+        let old_oh = legacy.off_hand.as_ref().unwrap();
+        assert!(old_mh.speed > 0.0 && old_mh.speed < old_oh.speed);
+        let alternating_rate = 2.0 / (1.0 / old_mh.speed + 1.0 / old_oh.speed);
+        near(legacy.action_rate, alternating_rate);
+        near(legacy.dps, (old_mh.total_dps + old_oh.total_dps) / 2.0);
+        assert!(old_oh.average_damage > old_mh.average_damage);
+
+        std::sync::Arc::make_mut(&mut data.constants).poe_1_0_enemy_rules = true;
+        let session = pobr_build::calculate_with_data_session(&build, &data, &options).unwrap();
+        let out = session.output();
+        let mh = out.main_hand.as_ref().unwrap();
+        let oh = out.off_hand.as_ref().unwrap();
+        let cadence = if simultaneous {
+            (old_mh.speed + old_oh.speed) / 2.0
+        } else {
+            alternating_rate
+        };
+        let hand_cadence = cadence * if simultaneous { 1.0 } else { 0.5 };
+        near(out.action_rate, cadence);
+        near(out.effective_action_rate, cadence);
+        near(session.own_skill_use_rate(), cadence);
+        near(mh.speed, if simultaneous { cadence } else { old_mh.speed });
+        near(oh.speed, if simultaneous { cadence } else { old_oh.speed });
+        near(mh.average_damage, old_mh.average_damage);
+        near(oh.average_damage, old_oh.average_damage);
+        near(mh.total_dps, mh.average_damage * hand_cadence);
+        near(oh.total_dps, oh.average_damage * hand_cadence);
+        near(
+            out.dps,
+            (mh.average_damage + oh.average_damage) * hand_cadence,
+        );
+        for (stat, total, main, off) in [
+            ("ActionRate", out.action_rate, mh.speed, oh.speed),
+            ("TotalDPS", out.dps, mh.total_dps, oh.total_dps),
+        ] {
+            near(session.stat_formula(stat).unwrap().value, total);
+            near(session.hand_stat_formula(stat, 0).unwrap().value, main);
+            near(session.hand_stat_formula(stat, 1).unwrap().value, off);
+        }
+    }
+}
+
 /// Giant's Blood permits a second two-handed mace without changing either
 /// weapon's two-handed damage identity.
 #[test]

@@ -325,6 +325,7 @@ fn extract_covers_every_computed_catalog_entry() {
     let total = display_catalog().len();
     let mut output = OutputTable {
         full_dps: Some(Default::default()),
+        grenade_recharge_rate: Some(Default::default()),
         ..Default::default()
     };
     // Per-slot figures are absent until that slot holds an item.

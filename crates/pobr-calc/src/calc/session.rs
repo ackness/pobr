@@ -905,14 +905,7 @@ impl CalculationSession {
     /// The selected skill's own use cadence, before uses become rain or periodic
     /// hits. Trigger sources such as Spellslinger count casts at this rate.
     pub fn own_skill_use_rate(&self) -> f64 {
-        let env = &self.env;
-        let input = perform::player_input(env);
-        let hand = perform::main_hand_scope(env);
-        let (cfg, input) = match &hand {
-            Some((cfg, input)) => (cfg, input),
-            None => (&env.cfg, &input),
-        };
-        super::offence::resolve_use_rate(&env.player.mod_db, cfg, input)
+        perform::own_skill_use_rate(&self.env)
     }
 
     /// Incoming enemy inputs used by EHP and maximum-hit calculations.
@@ -1139,6 +1132,15 @@ impl CalculationSession {
             let scopes = perform::pass_scopes(env);
             let formula = match scopes.as_slice() {
                 [(_, cfg, input)] => self.pass_formula(stat, cfg, input)?,
+                [(_, cfg, input), ..]
+                    if stat == "ActionRate"
+                        && cfg
+                            .hand_cadence
+                            .as_deref()
+                            .is_some_and(|cadence| cadence.shared_rate.is_some()) =>
+                {
+                    self.pass_formula(stat, cfg, input)?
+                }
                 _ => {
                     let main_hand = self.hand_stat_formula(stat, 0)?.value;
                     let off_hand = self.hand_stat_formula(stat, 1)?.value;
@@ -1147,6 +1149,9 @@ impl CalculationSession {
                         main_hand,
                         off_hand,
                         env.double_hits_when_dual_wielding,
+                        scopes
+                            .first()
+                            .is_some_and(|(_, cfg, _)| cfg.hand_cadence.is_some()),
                     )?;
                     let merged = steps.current();
                     steps.finish(merged)

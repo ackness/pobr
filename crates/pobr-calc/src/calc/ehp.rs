@@ -10,6 +10,9 @@
 //! without a real enemy damage value, the display baseline is used; EHP's
 //! weighting scheme (lowest vs type-weighted) takes lowest, flagged as pending a product decision.
 
+mod corrupted_blood;
+pub use corrupted_blood::CorruptedBloodHit;
+
 use pobr_data::prelude::*;
 
 use crate::calc::defence::armour_reduction;
@@ -426,6 +429,8 @@ pub struct EhpTerms {
     pub enemy_damage: [f64; 5],
     /// The damage of each type taken from that hit (`<X>TakenHit`).
     pub taken_hit: [f64; 5],
+    /// Optional single-hit Life loss scenario; not a recurring incoming DPS source.
+    pub corrupted_blood: Option<CorruptedBloodHit>,
     /// Incoming damage after taken-as conversion, before mitigation.
     pub taken_damage: [f64; 5],
     /// Resolved taken-as fractions, indexed by source and destination type.
@@ -465,6 +470,11 @@ pub struct EhpTerms {
     /// Physical damage prevented by Armour plus additional physical reduction,
     /// accumulated alongside damage-taken recoup in the mitigated hit loop.
     pub physical_prevented: f64,
+    /// Fire, Cold, and Lightning damage prevented by resistance and Armour-applies-to-elemental
+    /// mitigation, accumulated in the mitigated hit loop.
+    pub fire_prevented: f64,
+    pub cold_prevented: f64,
+    pub lightning_prevented: f64,
     /// Chaos damage prevented by Chaos resistance plus Chaos damage reduction,
     /// accumulated in the same loop (Forsaken Bangle's prevented-damage recoup).
     pub chaos_prevented: f64,
@@ -881,11 +891,14 @@ fn taken_hit_terms(enemy_damage: &TypedDamage, mit: &MitigationCtx) -> TakenHitT
 }
 
 impl EhpTerms {
-    /// The Physical and Chaos damage the mitigated hit loop saw prevented,
-    /// which the prevented-damage recoup returns.
+    /// All per-type damage the mitigated hit loop saw prevented, which the
+    /// prevented-damage recoup returns.
     pub fn prevented(&self) -> super::survivability::PreventedDamage {
         super::survivability::PreventedDamage {
             physical: self.physical_prevented,
+            fire: self.fire_prevented,
+            cold: self.cold_prevented,
+            lightning: self.lightning_prevented,
             chaos: self.chaos_prevented,
         }
     }
@@ -1016,8 +1029,11 @@ pub fn number_of_hits_to_die_tracked(
     (hits, recoup.by_type)
 }
 
-/// Index of Physical and Chaos in the per-type arrays below.
+/// Per-type indices into the mitigated recoup arrays.
 const PHYSICAL: usize = 0;
+const FIRE: usize = 1;
+const COLD: usize = 2;
+const LIGHTNING: usize = 3;
 const CHAOS: usize = 4;
 
 /// Damage-taken recoup and prevented-damage accumulation of the top-level hits.
@@ -1705,6 +1721,9 @@ pub fn fill_ehp_pob2(
         let any_recoup = [
             "LifeRecoup",
             "PhysicalDamagePreventedLifeRecoup",
+            "FireDamagePreventedLifeRecoup",
+            "ColdDamagePreventedLifeRecoup",
+            "LightningDamagePreventedLifeRecoup",
             "ChaosDamagePreventedLifeRecoup",
             "ChaosDamagePreventedManaRecoup",
             "ManaRecoup",
@@ -1755,14 +1774,19 @@ pub fn fill_ehp_pob2(
         let physical_prevented_per_hit = physical_before_reduction
             * (1.0 - physical_reduction.taken_multiplier())
             * landed(PHYSICAL);
-        let chaos_prevented_per_hit = chaos_prevented_by_mitigation(
-            hit.damage[CHAOS],
-            mit.resist_taken_multi[CHAOS],
-            hit.reduction[CHAOS],
-        ) * landed(CHAOS);
+        let prevented_for = |i: usize| {
+            chaos_prevented_by_mitigation(
+                hit.damage[i],
+                mit.resist_taken_multi[i],
+                hit.reduction[i],
+            ) * landed(i)
+        };
         let mut prevented_per_hit = [0.0_f64; 5];
         prevented_per_hit[PHYSICAL] = physical_prevented_per_hit;
-        prevented_per_hit[CHAOS] = chaos_prevented_per_hit;
+        prevented_per_hit[FIRE] = prevented_for(FIRE);
+        prevented_per_hit[COLD] = prevented_for(COLD);
+        prevented_per_hit[LIGHTNING] = prevented_for(LIGHTNING);
+        prevented_per_hit[CHAOS] = prevented_for(CHAOS);
         let (n_mitigated, recoup) = if (configured_damage_chance - 100.0).abs() > f64::EPSILON
             || any_recoup
             || prevented_total
@@ -1879,6 +1903,7 @@ pub fn fill_ehp_pob2(
             terms: EhpTerms {
                 enemy_damage: by_type(&enemy_in.damage),
                 taken_hit: by_type(&taken_hit),
+                corrupted_blood: corrupted_blood::configured_hit(db, cfg, &pools, &ctx, &taken_hit),
                 taken_damage: hit.damage,
                 damage_shift: mit.shift,
                 damage_reduction: hit.reduction,
@@ -1900,6 +1925,9 @@ pub fn fill_ehp_pob2(
                 enemy_damage_in: enemy_in.total_in,
                 physical_reduction,
                 physical_prevented: recoup.prevented[PHYSICAL],
+                fire_prevented: recoup.prevented[FIRE],
+                cold_prevented: recoup.prevented[COLD],
+                lightning_prevented: recoup.prevented[LIGHTNING],
                 chaos_prevented: recoup.prevented[CHAOS],
                 recoupable_total,
                 recoupable_by_type,

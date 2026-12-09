@@ -48,18 +48,46 @@ pub fn main_hand_scope(env: &Env) -> Option<(CalcConfig, MinimalInput)> {
 /// them: one per weapon hand (at most two), or the single skill pass.
 pub fn pass_scopes(env: &Env) -> Vec<(crate::HandTag, CalcConfig, MinimalInput)> {
     let input = player_input(env);
-    if env.hand_sources.is_empty() {
-        return vec![(crate::HandTag::Single, env.cfg.clone(), input)];
+    let db = &env.player.mod_db;
+    match env.hand_sources.as_slice() {
+        [] => vec![(crate::HandTag::Single, env.cfg.clone(), input)],
+        [hand] => {
+            let (cfg, input) = super::hand_pass::hand_scope(db, hand, &env.cfg, &input);
+            vec![(hand.label, cfg, input)]
+        }
+        [first, second, ..] => super::hand_pass::dual_hand_scopes(
+            db,
+            &env.cfg,
+            [first, second],
+            &input,
+            env.double_hits_when_dual_wielding,
+        )
+        .into(),
     }
-    env.hand_sources
-        .iter()
-        .take(2)
-        .map(|hand| {
-            let (cfg, input) =
-                super::hand_pass::hand_scope(&env.player.mod_db, hand, &env.cfg, &input);
-            (hand.label, cfg, input)
-        })
-        .collect()
+}
+
+pub(crate) fn own_skill_use_rate(env: &Env) -> f64 {
+    let use_rate = |cfg: &CalcConfig, input: &MinimalInput| {
+        super::offence::resolve_use_rate(&env.player.mod_db, cfg, input)
+    };
+    if env.cfg.constants.poe_1_0_enemy_rules && env.hand_sources.len() == 2 {
+        let scopes = pass_scopes(env);
+        if let [(_, mh, mh_input), (_, oh, oh_input)] = scopes.as_slice()
+            && let Some(cadence) = mh.hand_cadence.as_deref()
+        {
+            if let Some(rate) = cadence.shared_rate {
+                return rate.uses;
+            }
+            return crate::CombineMode::HarmonicMean
+                .combine(&[use_rate(mh, mh_input), use_rate(oh, oh_input)])
+                .unwrap();
+        }
+    }
+    if let Some((cfg, input)) = main_hand_scope(env) {
+        use_rate(&cfg, &input)
+    } else {
+        use_rate(&env.cfg, &player_input(env))
+    }
 }
 
 pub fn perform(env: &mut Env) -> Result<(), CalcError> {
@@ -255,9 +283,7 @@ pub fn perform(env: &mut Env) -> Result<(), CalcError> {
     // uptime-scaled warcry offensive effect (Infernal's `DamageGainAsFire`) into the player db
     // **before** hand pass — vendor likewise writes into skillModList before the damage section,
     // so both hits and their derived DoT (ignite) get this bonus. The main skill's Speed uses the
-    // same resolve_action_rate pre-resolution as the main-hand pass, bit-for-bit (speed is a
-    // deterministic function of (db,cfg,input); injecting gain-as doesn't feed back into speed,
-    // so there's no self-reference).
+    // same use cadence as the offence passes. Gain-as does not feed back into speed.
     super::warcry::apply_warcry_uptime(env);
 
     super::skill_mechanics::snapshot_remaining_chains(
@@ -1816,7 +1842,11 @@ pub fn damage_view_terms(env: &Env) -> DamageViewTerms {
     let cfg = &env.cfg;
     let repeats = super::offence::repeats(db, cfg);
     let flickers = db.sum_by_name(ModType::Base, cfg, &["AdditionalFlickersPerPowerCharge"]);
-    let removable = cfg.multiplier("RemovablePowerCharge");
+    let removable = if cfg.skill_types_intersect(SkillTypes::CANNOT_CONSUME_CHARGES) {
+        0.0
+    } else {
+        cfg.multiplier("RemovablePowerCharge")
+    };
     let burst = if flickers > 0.0 && removable > 0.0 {
         let extra = db.sum_by_name(
             ModType::Base,
@@ -2230,13 +2260,53 @@ fn fill_skill_mechanics(env: &mut Env) {
     // Cooldown: needs the skill's base cooldown (SkillCooldownBase or CooldownRecovery BASE, seconds). Skipped if absent.
     let base_cd = db.sum_by_name(ModType::Base, cfg, &["SkillCooldownBase"]);
     let extra_cd = db.sum_by_name(ModType::Base, cfg, &["CooldownRecovery"]);
-    if base_cd > 0.0 || extra_cd > 0.0 {
+    if let Some(cd) = super::skill_mechanics::socketed_grenade_cooldown(db, cfg) {
+        env.player.output.cooldown = cd;
+        if cd > 0.0 {
+            env.player.output.cooldown_stored_uses = db
+                .sum_by_name(ModType::Base, cfg, &["SkillStoredUsesBase"])
+                .max(1.0) as u32
+                + db.sum_by_name(ModType::Base, cfg, &["AdditionalCooldownUses"]) as u32;
+        }
+    } else if base_cd > 0.0 || extra_cd > 0.0 {
         let stored = db
             .sum_by_name(ModType::Base, cfg, &["SkillStoredUsesBase"])
             .max(1.0) as u32;
         let cd = calc_cooldown(db, cfg, base_cd, stored);
         env.player.output.cooldown = cd.cooldown;
         env.player.output.cooldown_stored_uses = cd.stored_uses;
+    }
+
+    let out = &mut env.player.output;
+    if cfg.condition("CrossbowGrenadeSpendsCooldownPerProjectile")
+        && !db.flag(cfg, "CooldownBypass")
+        && out.cooldown > 0.0
+        && out.cooldown.is_finite()
+    {
+        // One naturally recovered cooldown use funds one launch, regardless of stock.
+        out.grenade_recharge_rate = Some(out.cooldown.recip());
+        // The generic projectile display rounds an expected count. It cannot say
+        // how many launches a proc requests, or whether a redirected extra fires.
+        if out.projectile_count > 0.0
+            && ![
+                "AdditionalProjectilesAddChainsInstead",
+                "AdditionalProjectilesAddSplitsInstead",
+                "AdditionalProjectilesAddBouncesInstead",
+            ]
+            .iter()
+            .any(|name| db.flag(cfg, name))
+            && [
+                "TwoAdditionalProjectilesChance",
+                "SurpassingProjectileChance",
+            ]
+            .iter()
+            .all(|name| db.sum_by_name(ModType::Base, cfg, &[*name]) == 0.0)
+        {
+            out.grenades_from_full_stock = Some(
+                out.projectile_count
+                    .min(f64::from(out.cooldown_stored_uses)),
+            );
+        }
     }
 
     // Cost: each resource needs a base cost, its own or one moved to it; one
@@ -2760,21 +2830,25 @@ fn fill_ailments(env: &mut Env, fallback_ranges: &[StoredDamageRange]) {
             .iter()
             .filter_map(|ctx| {
                 let pass_cfg = &scopes.iter().find(|(hand, _)| *hand == ctx.hand)?.1;
-                let speed =
-                    if kind == AilmentType::Poison && has_unlimited_poison && passes.len() == 2 {
-                        // Alternating attacks use each weapon every second action;
-                        // simultaneous dual hits use both each action. Summing
-                        // uncapped instances must not double the application rate.
-                        hit_speed
-                            * ailment_dps_mult
-                            * if env.double_hits_when_dual_wielding {
-                                1.0
-                            } else {
-                                0.5
-                            }
-                    } else {
-                        ctx.speed
-                    };
+                let speed = if let Some(cadence) = pass_cfg.hand_cadence.as_deref() {
+                    cadence.dps_rate.max(0.0)
+                        * super::scaled_damage::dps_end_factors(player, pass_cfg, None)
+                            .dps_multiplier
+                            .max(0.0)
+                } else if kind == AilmentType::Poison && has_unlimited_poison && passes.len() == 2 {
+                    // Alternating attacks use each weapon every second action;
+                    // simultaneous dual hits use both each action. Summing
+                    // uncapped instances must not double the application rate.
+                    hit_speed
+                        * ailment_dps_mult
+                        * if env.double_hits_when_dual_wielding {
+                            1.0
+                        } else {
+                            0.5
+                        }
+                } else {
+                    ctx.speed
+                };
                 damaging_ailment_for_pass(
                     kind,
                     ctx,
@@ -3070,21 +3144,41 @@ fn physical_pdr_fraction(db: &ModDb, cfg: &CalcConfig) -> f64 {
     (pct / 100.0).max(0.0)
 }
 
+/// How often the selected skill uses its cooldown, not how often it hits or pays an ammo cost.
+pub fn skill_cooldown_use_rate(env: &Env) -> Option<f64> {
+    let out = &env.player.output;
+    if out.skill_trigger_rate > 0.0 || out.trigger_rate_cap > 0.0 {
+        return None;
+    }
+    let rate = own_skill_use_rate(env) / super::offence::repeats(&env.player.mod_db, &env.cfg);
+    Some(env.crossbow_reload.as_ref().map_or(rate, |reload| {
+        rate * reload.effective_rate / out.firing_rate
+    }))
+}
+
 /// Costs are paid at uses, reloads, or triggers, not at every projectile hit.
 pub fn resource_cost_use_rate(env: &Env) -> f64 {
     let (cfg, input) = main_hand_scope(env).unwrap_or_else(|| (env.cfg.clone(), player_input(env)));
-    let terms = super::offence::action_rate_terms(&env.player.mod_db, &cfg, &input);
-    let mut rate = terms.uses;
+    let mut rate = if cfg.constants.poe_1_0_enemy_rules && env.hand_sources.len() == 2 {
+        own_skill_use_rate(env)
+    } else {
+        super::offence::resolve_use_rate(&env.player.mod_db, &cfg, &input)
+    };
     if env.player.output.skill_trigger_rate > 0.0 {
         rate = env.player.output.skill_trigger_rate;
     } else if let Some(reload) = &env.crossbow_reload {
-        let cycle = reload.total_firing_time + reload.effective_reload_time;
-        rate = if cycle > 0.0 { 1.0 / cycle } else { 0.0 };
-    } else if env
-        .player
-        .mod_db
-        .sum_by_name(ModType::Base, &cfg, &["CrossbowReloadTimeBase"])
-        > 0.0
+        rate = if cfg.constants.poe_1_0_enemy_rules {
+            reload.effective_rate
+        } else {
+            let cycle = reload.total_firing_time + reload.effective_reload_time;
+            if cycle > 0.0 { 1.0 / cycle } else { 0.0 }
+        };
+    } else if !cfg.constants.poe_1_0_enemy_rules
+        && env
+            .player
+            .mod_db
+            .sum_by_name(ModType::Base, &cfg, &["CrossbowReloadTimeBase"])
+            > 0.0
         && env
             .player
             .mod_db
@@ -3093,13 +3187,22 @@ pub fn resource_cost_use_rate(env: &Env) -> f64 {
     {
         rate = 0.0;
     }
-    // Totem placement speed sets totem cost cadence even when the totem's
-    // own attack/spell carries a cooldown; trap/mine/warcry placements cap
-    // directly against cooldown.
+    // In 1.0, the player pays for the totem's skill each time the totem uses it.
+    // Keep its cost cadence separate from placing the totem.
+    let totem_use = cfg.constants.poe_1_0_enemy_rules
+        && cfg.skill_types_contain(SkillTypes::USED_BY_TOTEM)
+        && !cfg.skill_types_contain(SkillTypes::SUMMONS_TOTEM);
     let placement = [
         (env.player.output.mine_laying_time, true),
         (env.player.output.trap_throwing_time, true),
-        (env.player.output.total_totem_placement_time, false),
+        (
+            if totem_use {
+                0.0
+            } else {
+                env.player.output.total_totem_placement_time
+            },
+            cfg.constants.poe_1_0_enemy_rules,
+        ),
         (env.player.output.warcry_cast_time, true),
     ]
     .into_iter()
@@ -3118,7 +3221,7 @@ pub fn resource_cost_use_rate(env: &Env) -> f64 {
             .mod_db
             .sum_by_name(ModType::Base, &cfg, &["RepeatCount"])
             .max(0.0);
-    if env.crossbow_reload.is_none() {
+    if env.crossbow_reload.is_none() || cfg.constants.poe_1_0_enemy_rules {
         rate /= repeats;
     }
     rate

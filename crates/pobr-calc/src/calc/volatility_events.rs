@@ -88,7 +88,7 @@ pub(super) fn calculate(env: &mut Env) {
     let quantity = env.cfg.multiplier_if_set(QUANTITY).unwrap_or(0.0);
     let rate = env.cfg.multiplier_if_set(RATE).unwrap_or(0.0);
     env.player.output.volatility_events = VolatilityEvents::default();
-    if env.player.minion.is_some() {
+    if env.player.minion.is_some() || env.cfg.constants.poe_1_0_enemy_rules {
         return;
     }
     let cfg = query_config(&env.cfg);

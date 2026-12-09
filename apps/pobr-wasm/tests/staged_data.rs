@@ -76,7 +76,7 @@ fn invalid_tree_versions_cannot_initialize_or_replace_the_active_pack() {
         for code in ["unknown_tree_version", "tree_version_mismatch"] {
             let mut manifest = manifest.clone();
             if code == "unknown_tree_version" {
-                manifest["poe_version"] = serde_json::json!("1.0.0.1");
+                manifest["poe_version"] = serde_json::json!("2.0.0.1");
             }
             for (path, bytes) in staged_pack::pack() {
                 pobr_wasm::stage_data_bytes(

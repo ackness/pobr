@@ -281,14 +281,33 @@ pub(super) fn stage_build_cfg(
         // setting (combat_conditions below) + env_finalize stage 3's flask/charm merge +
         // stage 6's buff_expander.
         .with_mode_combat(true);
-    // A disabled group may remain selected for the ordinary skill preview;
-    // it cannot be an active Combo receiver.
-    if main
+    // A disabled group may remain selected for the ordinary skill preview,
+    // but cannot receive Combo or consume Freezes.
+    let disabled = main
         .main_skill
         .as_ref()
-        .is_some_and(|(_, group, _)| !group.enabled)
-    {
+        .is_some_and(|(_, group, _)| !group.enabled);
+    if disabled {
         cfg = cfg.with_condition("ComboReceiverDisabled", true);
+    }
+    if data.constants.poe_1_0_enemy_rules {
+        // Only a player-entered, positive whole number describes an actual consumption;
+        // never infer remaining Freezes from a placeholder, rarity, or a stale multiplier.
+        let units = match build
+            .config
+            .raw_inputs
+            .values
+            .get("frostfireFreezesConsumed")
+        {
+            Some(pobr_rules::rules::config_interpreter::ConfigInputValue::Number(n))
+                if !disabled && *n > 0.0 && n.fract() == 0.0 && ((n + 1.0) * 25.0).is_finite() =>
+            {
+                n + 1.0
+            }
+            _ => 0.0,
+        };
+        cfg.multipliers
+            .insert("FrostfireIgniteBonusUnits".into(), units);
     }
     cfg.periodic_hits_assume_sustained = !options.periodic_uptime;
     cfg.ancestral_boost_assume_supported = !options.ancestral_boost_snapshots;
@@ -515,6 +534,18 @@ pub(super) fn stage_build_cfg(
     {
         cfg.flags |= weapon_bits;
     }
+    // 1.0 crossbow-fired Grenade skills spend one cooldown use per projectile fired.
+    if data.constants.poe_1_0_enemy_rules
+        && cfg.flags.intersects(ModFlags::CROSSBOW)
+        && main.main_skill_types.iter().any(|kind| kind == "Grenade")
+        && main.main_skill_types.iter().any(|kind| kind == "Cooldown")
+        && !main
+            .main_skill_types
+            .iter()
+            .any(|kind| matches!(kind.as_str(), "UsedByTotem" | "UsedByProxy" | "Triggered"))
+    {
+        cfg = cfg.with_condition("CrossbowGrenadeSpendsCooldownPerProjectile", true);
+    }
     (cfg, enemy_tier)
 }
 
@@ -602,14 +633,14 @@ pub(super) fn stage_weapon_bases(
     //
     // Whether the main skill bypasses cooldown (used the instant a charge is consumed,
     // e.g. Flicker) → injects `CooldownBypass` (single source).
-    let bypasses_cooldown = main
-        .main_effect
-        .map(|e| {
+    // Consuming a player's Charges does not supply an ongoing cooldown reset.
+    let bypasses_cooldown = !(data.constants.poe_1_0_enemy_rules
+        && super::conditions::used_by_totem(&main.main_skill_types))
+        && main.main_effect.is_some_and(|e| {
             e.skill_types
                 .iter()
                 .any(|t| t == "SkillConsumesPowerChargesOnUse")
-        })
-        .unwrap_or(false);
+        });
     ResolvedWeapons {
         base_input,
         dmg_mult,

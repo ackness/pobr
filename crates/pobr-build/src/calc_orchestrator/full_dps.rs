@@ -9,6 +9,7 @@ use pobr_calc::calc::ailment::apply_dot_dps_cap;
 use pobr_calc::calc::output::{FullDpsOutput, FullDpsSkill};
 use pobr_data::constants::{AilmentType, DOT_DPS_CAP};
 use pobr_data::item::EquipmentSlot::{Weapon1, Weapon2};
+use pobr_data::skill::SkillTypes;
 
 use super::{
     CalculationContext, DataOrchestratorOptions, SelectionMemo, StatMapMode,
@@ -53,6 +54,7 @@ pub(super) fn calculate_prepared(
     // Every primary-set effect is calculated from this one build, whose selection alone changes.
     let primary_memo = SelectionMemo::new(data);
     let mut result = FullDpsOutput::default();
+    let mut cooldown_rows: BTreeMap<&str, Vec<(usize, bool)>> = BTreeMap::new();
     let mut ailments: [Vec<StackSource>; 3] = std::array::from_fn(|_| Vec::new());
     let mut skill_dots: BTreeMap<String, Vec<StackSource>> = BTreeMap::new();
     let mut cull: f64 = 1.0;
@@ -199,7 +201,33 @@ pub(super) fn calculate_prepared(
                     if !minions.is_empty() {
                         row.hit_dps = minions.iter().map(|minion| minion.dps).sum();
                     } else {
-                        row.hit_dps = out.dps;
+                        let mut effective_count = count;
+                        if data.constants.poe_1_0_enemy_rules && out.cooldown > 0.0 {
+                            let cfg = session.config();
+                            let totem_use = cfg.skill_types_contain(SkillTypes::USED_BY_TOTEM)
+                                && !cfg.skill_types_contain(SkillTypes::SUMMONS_TOTEM);
+                            let active_skill = data.granted_effects[effect.skill_id]
+                                .active_skill
+                                .as_deref()
+                                .unwrap_or(effect.skill_id);
+                            cooldown_rows
+                                .entry(active_skill)
+                                .or_default()
+                                .push((index, totem_use));
+                            if totem_use && count > 1.0 {
+                                match pobr_calc::calc::perform::skill_cooldown_use_rate(session.env()) {
+                                    Some(use_rate) if use_rate > 0.0 => {
+                                        // One actor is already cooldown-limited; stored uses affect bursts only.
+                                        effective_count = count.min((1.0 / out.cooldown / use_rate).max(1.0));
+                                    }
+                                    None => row.unsupported_modifiers.push(format!(
+                                        "{}: shared totem cooldown is not modelled for triggered uses", effect.skill_id
+                                    )),
+                                    _ => {}
+                                }
+                            }
+                        }
+                        row.hit_dps = out.dps * (effective_count / count);
                         for (sources, (kind, dps, stacked, active, cap)) in
                             ailments.iter_mut().zip([
                                 (
@@ -237,7 +265,7 @@ pub(super) fn calculate_prepared(
                                 sources.extend(uncapped_ailment_sources(
                                     stage,
                                     index,
-                                    count,
+                                    effective_count,
                                     stacked.max(dps),
                                 ));
                                 continue;
@@ -254,21 +282,21 @@ pub(super) fn calculate_prepared(
                                 sources.push(StackSource {
                                     index,
                                     dps: stacked / affecting,
-                                    stacks: active * count,
+                                    stacks: active * effective_count,
                                     cap: if cap == 0.0 { 0.0 } else { cap.max(1.0) },
                                 });
                             } else if dps > 0.0 {
                                 sources.push(StackSource {
                                     index,
                                     dps,
-                                    stacks: if cap == 0.0 { count } else { 1.0 },
+                                    stacks: if cap == 0.0 { effective_count } else { 1.0 },
                                     cap: if cap == 0.0 { 0.0 } else { cap.max(1.0) },
                                 });
                             }
                         }
                         if out.skill_total_dot > 0.0 {
                             if session.mod_db().flag(session.config(), "DotCanStack") {
-                                row.dot_dps += out.skill_total_dot * count;
+                                row.dot_dps += out.skill_total_dot * effective_count;
                             } else {
                                 // Reapplying the same non-stacking skill debuff only
                                 // replaces it. Different skills' debuffs remain distinct,
@@ -293,6 +321,17 @@ pub(super) fn calculate_prepared(
             result.skills.push(row);
         }
         scoped.socket_groups[group_index].main_active_skill = saved_active_skill;
+    }
+    // Repeated rows can compete for the same cooldown. The rows are independent
+    // upper bounds until the build can specify how that budget is divided.
+    for (skill, rows) in cooldown_rows {
+        if rows.len() > 1 && rows.iter().any(|(_, totem_use)| *totem_use) {
+            for (index, _) in rows {
+                result.skills[index].unsupported_modifiers.push(format!(
+                    "{skill}: Full DPS does not allocate shared totem cooldown across rows; the total may count the same cooldown twice"
+                ));
+            }
+        }
     }
     // Cross-source multi-Ignite budgets are unverified, as in the selected
     // skill view. Ordinary Ignites compete for one enemy-wide instance.

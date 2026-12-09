@@ -47,6 +47,17 @@ fn armour_break_inputs(t: &ArmourBreakTerms) -> (String, Vec<(String, f64)>) {
     )
 }
 
+pub(super) fn consumption_context(env: &Env, applies: bool) -> Vec<(String, f64)> {
+    if applies && env.cfg.constants.poe_1_0_enemy_rules {
+        vec![(
+            "BaseImmobilisationConsumptions".into(),
+            pobr_calc::calc::effect_views::base_immobilisation_consumptions(env).into(),
+        )]
+    } else {
+        Vec::new()
+    }
+}
+
 pub(crate) fn detail(env: &Env, stat: &str) -> Option<DerivedDetail> {
     let terms = &env.player.output.effect_terms;
     let (formula, inputs): (String, Vec<(String, f64)>) = match stat {
@@ -160,6 +171,6 @@ pub(crate) fn detail(env: &Env, stat: &str) -> Option<DerivedDetail> {
     Some(DerivedDetail {
         formula,
         inputs,
-        context: Vec::new(),
+        context: consumption_context(env, stat == "PinDuration" && terms.pin.duration() > 0.0),
     })
 }

@@ -269,7 +269,11 @@ pub fn source_names(stat: &str) -> Vec<String> {
             "AuraCannotAffectSelf",
         ],
         "CurseEffectMod" => &["CurseEffect", "SelectedCurseEffect"],
-        "EffectiveLootRarityMod" => &["LootRarity", "LootRarityExclusive"],
+        "EffectiveLootRarityMod" => &[
+            "LootRarity",
+            "LootRarityExclusive",
+            "CannotIncreaseLootRarity",
+        ],
         "CadiroArrowReturn" => &["CadiroArrowReturn"],
         "CadiroArrowKillRarity" => &["CadiroArrowKillRarity"],
         "ActiveMinionLimit" => &["SelectedMinionLimit"],
@@ -459,6 +463,7 @@ pub fn source_names(stat: &str) -> Vec<String> {
         ],
         "ProjectileSpeedMod" => &["ProjectileSpeed"],
         "Cooldown" | "CooldownStoredUses" => &[
+            "SocketedGrenadeCooldown",
             "SkillCooldownBase",
             "CooldownRecovery",
             "CooldownRecoveryFromTemporalis",
@@ -893,6 +898,23 @@ impl SessionDetailExt for CalculationSession {
                 vec![("ResolvedTriggerRateCap".into(), out.trigger_rate_cap)],
             ),
             "Duration" | "DurationSecondary" | "AuraDuration" | "ReserveDuration" => {
+                let env = self.env();
+                if stat == "Duration"
+                    && env.cfg.constants.poe_1_0_enemy_rules
+                    && env
+                        .cfg
+                        .skill_types_contain(pobr_data::skill::SkillTypes::BANNER)
+                {
+                    let names = ["SkillGloryRequired"];
+                    let db = &env.player.mod_db;
+                    let base = db.sum_by_name(pobr_data::modifier::ModType::Base, &env.cfg, &names);
+                    if base > 0.0 {
+                        context.push((
+                            "BannerGloryRequired".into(),
+                            base * db.more_by_name(&env.cfg, &names),
+                        ));
+                    }
+                }
                 let t = pobr_calc::calc::skill_mechanics::duration_terms(
                     &self.env().player.mod_db,
                     &self.env().enemy.mod_db,

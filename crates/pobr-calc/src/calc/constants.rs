@@ -18,6 +18,10 @@ pub const SORCERY_WARD: &str = "SorceryWard";
 /// Condition set when Ceremonial Ablution is active.
 pub const CEREMONIAL_ABLUTION: &str = "CeremonialAblution";
 
+// Keep Sorcery Ward separate from other Aegis sources so only it is capped.
+pub const SORCERY_WARD_AEGIS: &str = "SorceryWardAegisValue";
+pub const SORCERY_WARD_ELEMENTAL_AEGIS: &str = "SorceryWardElementalAegisValue";
+
 /// Modifier name for banner Elemental Exposure per 1000 Armour.
 pub const ELEMENTAL_EXPOSURE_PER_1000_ARMOUR: &str = "BannerElementalExposurePer1000Armour";
 

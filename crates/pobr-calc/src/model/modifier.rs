@@ -347,7 +347,7 @@ impl ModTag {
     /// Whether this tag lets its modifier apply in `cfg`: the tag part of
     /// [`Modifier::matches`].
     #[inline]
-    fn holds(&self, cfg: &CalcConfig) -> bool {
+    fn holds(&self, cfg: &CalcConfig, block_charge_consumption: bool) -> bool {
         match self {
             ModTag::Condition {
                 var,
@@ -361,7 +361,10 @@ impl ModTag {
                 // player's own conditions are not read here: the exposure
                 // config entries depend on that (see `config_resolve`).
                 let enabled = match actor {
-                    None => cfg.condition(var),
+                    None => {
+                        cfg.condition(var)
+                            || (block_charge_consumption && var == "CannotConsumeCharges")
+                    }
                     Some(actor) => cfg.actor_snapshot(*actor, var) != 0.0,
                 };
                 if *negated { !enabled } else { enabled }
@@ -385,7 +388,7 @@ impl ModTag {
                 threshold,
                 upper,
             } => {
-                let stat = cfg.multiplier(var);
+                let stat = multiplier_for_tag(cfg, None, var, block_charge_consumption);
                 if *upper {
                     stat <= *threshold
                 } else {
@@ -428,7 +431,7 @@ impl ModTag {
 
     /// What this tag requires, for one that does not [`hold`](Self::holds)
     /// in `cfg`, with what `cfg` has instead where that helps.
-    fn unmet(&self, cfg: &CalcConfig) -> String {
+    fn unmet(&self, cfg: &CalcConfig, block_charge_consumption: bool) -> String {
         let actor_key =
             |actor: &Option<ActorRef>| actor.map_or_default(|a| format!("{}.", a.key()));
         let bound = |upper: bool| if upper { "at most" } else { "at least" };
@@ -473,7 +476,7 @@ impl ModTag {
                 upper,
             } => format!(
                 "Multiplier {var} is {}, needs {} {threshold}",
-                cfg.multiplier(var),
+                multiplier_for_tag(cfg, None, var, block_charge_consumption),
                 bound(*upper)
             ),
             ModTag::StatThreshold {
@@ -515,6 +518,41 @@ impl ModTag {
             // The tags that always hold.
             other => format!("{other:?}"),
         }
+    }
+}
+
+fn is_removable_charge_var(var: &str) -> bool {
+    matches!(
+        var,
+        "RemovablePowerCharge"
+            | "RemovableFrenzyCharge"
+            | "RemovableEnduranceCharge"
+            | "RemovableTotalCharges"
+    )
+}
+
+/// Independent buffs enforce their own `CannotConsumeCharges` skill type in
+/// `skill_stats` / `buff_specs`; main-skill `CannotConsumeCharges` must not
+/// zero out `Removable*Charge` tags on modifiers originating from a separate buff.
+fn blocks_charge_consumption(origin: Option<&ModifierSource>, cfg: &CalcConfig) -> bool {
+    let from_independent_buff = origin.is_some_and(|src| {
+        src.source_id.kind == SourceKind::Buff || src.source_id.id.starts_with("buff.")
+    });
+    !from_independent_buff && cfg.skill_types_intersect(SkillTypes::CANNOT_CONSUME_CHARGES)
+}
+
+fn multiplier_for_tag(
+    cfg: &CalcConfig,
+    actor: Option<ActorRef>,
+    var: &str,
+    block_charge_consumption: bool,
+) -> f64 {
+    if actor.is_none() && block_charge_consumption && is_removable_charge_var(var) {
+        return 0.0;
+    }
+    match actor {
+        None => cfg.multiplier(var),
+        Some(actor) => cfg.actor_multiplier(actor, var),
     }
 }
 
@@ -658,7 +696,8 @@ impl Modifier {
             return false;
         }
 
-        self.tags.iter().all(|tag| tag.holds(cfg))
+        let block_charges = blocks_charge_consumption(self.origin.as_ref(), cfg);
+        self.tags.iter().all(|tag| tag.holds(cfg, block_charges))
     }
 
     /// Why a query in `ctx` would not count this modifier, or `None` when it
@@ -685,8 +724,9 @@ impl Modifier {
                 format!("needs a keyword of {keywords}")
             });
         }
-        if let Some(tag) = self.tags.iter().find(|tag| !tag.holds(cfg)) {
-            return Some(tag.unmet(cfg));
+        let block_charges = blocks_charge_consumption(self.origin.as_ref(), cfg);
+        if let Some(tag) = self.tags.iter().find(|tag| !tag.holds(cfg, block_charges)) {
+            return Some(tag.unmet(cfg, block_charges));
         }
         let stored = self.value.as_number()?;
         match self.effective_number_ref(ctx) {
@@ -722,12 +762,10 @@ impl Modifier {
                 ModTag::Multiplier {
                     var, div, actor, ..
                 } => {
+                    let block_charges = blocks_charge_consumption(self.origin.as_ref(), cfg);
                     let base: f64 = var
                         .split('|')
-                        .map(|v| match actor {
-                            None => cfg.multiplier(v),
-                            Some(actor) => cfg.actor_multiplier(*actor, v),
-                        })
+                        .map(|v| multiplier_for_tag(cfg, *actor, v, block_charges))
                         .sum();
                     zero_count(base, *div)
                         .then(|| per(format!("Multiplier {}{var}", actor_key(actor)), base, *div))
@@ -808,10 +846,8 @@ impl Modifier {
                     // PerStat's `statList`, see the mod_parser template): sum the
                     // per-component reads, then divide by div (vendor
                     // ModStore.lua:445-452 accumulates statList entries via GetStat).
-                    let lookup = |v: &str| match actor {
-                        None => cfg.multiplier(v),
-                        Some(actor) => cfg.actor_multiplier(*actor, v),
-                    };
+                    let block_charges = blocks_charge_consumption(self.origin.as_ref(), cfg);
+                    let lookup = |v: &str| multiplier_for_tag(cfg, *actor, v, block_charges);
                     let base = if var.contains('|') {
                         var.split('|').map(&lookup).sum()
                     } else {

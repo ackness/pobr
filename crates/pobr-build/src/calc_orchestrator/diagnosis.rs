@@ -230,6 +230,21 @@ pub const READ_UNDER_A_STATE: &[(&str, ReadGate)] = &[
             config_option: Some(Cow::Borrowed("conditionEnemyArmourBroken")),
         },
     ),
+    // `calc::withered::apply_withered` extends player-inflicted Withered.
+    (
+        pobr_calc::calc::withered::WITHERED_FIRE_HITS,
+        ReadGate {
+            state: Cow::Borrowed("an effective enemy has player-inflicted Withered in 1.0"),
+            config_option: Some(Cow::Borrowed("multiplierWitheredStackCount")),
+        },
+    ),
+    (
+        pobr_calc::calc::withered::WITHERED_CHAOS_HITS,
+        ReadGate {
+            state: Cow::Borrowed("an effective enemy has player-inflicted Withered in 1.0"),
+            config_option: Some(Cow::Borrowed("multiplierWitheredStackCount")),
+        },
+    ),
     // `calc::taken::effective_applied_armour_for_category` uses the enemy hit category.
     (
         "ArmourDefenseAgainstProjectileAttacks",
@@ -547,6 +562,7 @@ pobr_calc::define_pass_registry! {
         UsingOneHandedWeapon => "UsingOneHandedWeapon",
         HelmetArmourHigherThanEvasion => "HelmetArmourHigherThanEvasion",
         HelmetEvasionHigherThanArmour => "HelmetEvasionHigherThanArmour",
+        CrossbowGrenadeSpendsCooldownPerProjectile => "CrossbowGrenadeSpendsCooldownPerProjectile",
         // `conditions::combat_conditions`: what using the main skill means.
         HitRecently => "HitRecently",
         HitSpellRecently => "HitSpellRecently",

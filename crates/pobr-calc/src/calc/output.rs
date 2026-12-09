@@ -456,6 +456,10 @@ pub struct OutputTable {
     /// Cooldown (seconds; 0 = no cooldown) and the number of storable uses.
     pub cooldown: f64,
     pub cooldown_stored_uses: u32,
+    /// Grenades supplied per second by natural cooldown recovery, not a hit or action rate.
+    pub grenade_recharge_rate: Option<f64>,
+    /// Grenades funded for one action by full storage alone, if the launch count is known.
+    pub grenades_from_full_stock: Option<f64>,
     /// Resource cost (final_cost; 0 without a base configuration).
     pub mana_cost: f64,
     pub life_cost: f64,
@@ -638,7 +642,7 @@ pub struct HandOutput {
     pub crit_multiplier: f64,
     /// This hand's crit damage multiplier before bifurcate and the enemy's crit weakness.
     pub pre_effective_crit_multiplier: f64,
-    /// This hand's attack speed (vendor `Speed`, the HARMONICMEAN input).
+    /// This hand's action rate when it attacks (shared if it hits alongside the other hand).
     pub speed: f64,
     /// This hand's per-type hit components (before merging).
     pub damage_components: Vec<DamageComponent>,
@@ -646,7 +650,7 @@ pub struct HandOutput {
     pub average_hit: f64,
     /// After × hit_chance (vendor `AverageDamage`, the DPS input).
     pub average_damage: f64,
-    /// This hand's own DPS (before merging; vendor `TotalDPS`, the DPS input).
+    /// This hand's hit DPS; in 1.0 its contribution at the skill's actual cadence.
     pub total_dps: f64,
     /// The `Stored<Type>CritAvg` family (a resolved value; vendor
     /// `:4047-4057`, the ailment magnitude input -- pre-resist, includes
@@ -981,6 +985,8 @@ impl Default for OutputTable {
             projectile_speed_mod: 0.0,
             cooldown: 0.0,
             cooldown_stored_uses: 0,
+            grenade_recharge_rate: None,
+            grenades_from_full_stock: None,
             mana_cost: 0.0,
             life_cost: 0.0,
             spirit_reserved: 0.0,

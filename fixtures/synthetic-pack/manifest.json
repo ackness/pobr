@@ -29,7 +29,7 @@
     "zh-TW"
   ],
   "files": {
-    "base/active_skill_types.json": "7cb357981ccae767fe7fe225c5ad0b82ceb52d4cf72cd02d7c571b68d251dcb1",
+    "base/active_skill_types.json": "8922017074bbdcde194d966bf0620b015b0c4d461830dd31a107ed2bfb384c57",
     "base/base_items.json": "bf4162435a6e4de7a66924c2d320f00fee6ae2d218a0dcfcf171ef00a3bf2b2f",
     "base/cost_types.json": "62e446919fce435dc4a407c1e251585569ef584c151d748de1911498e9a3aae1",
     "base/granted_effect_levels.json": "53ad41fb8cacd436e915e637202e73f9676c8603699d94f807370602f8b51408",

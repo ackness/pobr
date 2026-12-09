@@ -121,10 +121,9 @@ pub enum FormulaOp {
     NoCritBonus,
     /// Starts from the main-hand pass's value, `operand`.
     MainHand,
-    /// The skill alternates weapons: the average with the off-hand pass's
-    /// value `operand`, `(value + operand) / 2`.
+    /// Averages with the off-hand value `operand`: `(value + operand) / 2`.
     OffHandAverage,
-    /// Both weapons hit at once: adds the off-hand pass's value `operand`.
+    /// Adds the off-hand pass's value `operand`.
     OffHandAdded,
     /// Both weapons hit at once and either can crit:
     /// `value + operand − value × operand / 100`.

@@ -32,17 +32,31 @@
 //!    empty (a non-weapon-attack source), it identically passes through the
 //!    upstream flags unchanged. See the `ModFlags::replace_weapon_flags` docs for the equivalence proof.
 
-use pobr_data::prelude::ModFlags;
+use pobr_data::prelude::{ModFlags, SkillTypes};
 
 use crate::{CalcConfig, CombineMode, HandTag, ModDb};
 
+use super::PassCondition;
 use super::formula::{FormulaBuilder, FormulaOp};
-use super::offence::{MinimalInput, MinimalOutput, calculate_minimal_vs_enemy};
+use super::offence::{
+    ActionRateTerms, MinimalInput, MinimalOutput, calculate_minimal_vs_enemy, resolve_action_rate,
+    scaled_skill_rate, shared_action_rate_terms,
+};
 use super::output::HandOutput;
 use super::{BreakdownStep, round};
 
 /// The stat a hand's Accuracy Rating is read by ("per 400 Accuracy Rating").
 const HAND_ACCURACY: &str = "Accuracy";
+
+/// The selected skill hits with both weapons on each use instead of alternating.
+pub const SIMULTANEOUS_DUAL_WIELD_ATTACK: &str = "SimultaneousDualWieldAttack";
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct HandCadence {
+    pub(crate) shared_rate: Option<ActionRateTerms>,
+    /// How often this hand actually attacks, not how fast it could attack alone.
+    pub(crate) dps_rate: f64,
+}
 
 /// One hand's weapon base contribution (assembled by the orchestration
 /// layer, already folded to exactly the same semantics as the current
@@ -163,8 +177,13 @@ pub(crate) fn combined_steps(
     main_hand: f64,
     off_hand: f64,
     double_hits: bool,
+    scheduled: bool,
 ) -> Option<FormulaBuilder> {
-    let mode = combine_mode_for(stat, double_hits)?;
+    let mode = if scheduled && stat == "TotalDPS" {
+        CombineMode::Add
+    } else {
+        combine_mode_for(stat, double_hits)?
+    };
     let op = match mode {
         CombineMode::Average
         | CombineMode::Crit { double_hits: false }
@@ -196,8 +215,9 @@ pub struct HandPassOutput {
 /// merges per vendor combineStat.
 ///
 /// - `passes` empty = a non-attack skill's single "Skill" pass: passes through to `calculate_minimal_vs_enemy`.
-/// - `double_hits` = skill data's `doubleHitsWhenDualWielding` (extracted
-///   incidentally by the schema; `false` until the orchestration layer wires it up).
+/// - `double_hits` selects the original double-hit merge modes for callers that
+///   already supply counted hit passes. Skill stat mappings use a flag plus a
+///   legacy DPS modifier instead.
 pub fn run_hand_passes(
     db: &ModDb,
     enemy_db: &ModDb,
@@ -228,9 +248,16 @@ pub fn run_hand_passes(
         }
         [first, second, ..] => {
             debug_assert_eq!(passes.len(), 2, "passList has at most two passes, MH/OH");
-            let mh_leg = run_single_pass(db, enemy_db, cfg, first, input);
-            let oh_leg = run_single_pass(db, enemy_db, cfg, second, input);
-            let combined = combine_legs(&mh_leg, &oh_leg, double_hits);
+            let [(_, mh_cfg, mh_input), (_, oh_cfg, oh_input)] =
+                dual_hand_scopes(db, cfg, [first, second], input, double_hits);
+            let mh_leg = calculate_minimal_vs_enemy(db, enemy_db, &mh_cfg, &mh_input);
+            let oh_leg = calculate_minimal_vs_enemy(db, enemy_db, &oh_cfg, &oh_input);
+            let combined = combine_legs(
+                &mh_leg,
+                &oh_leg,
+                double_hits,
+                mh_cfg.hand_cadence.as_deref(),
+            );
             HandPassOutput {
                 combined,
                 main_hand: Some(HandOutput::from_minimal(&mh_leg)),
@@ -238,6 +265,62 @@ pub fn run_hand_passes(
             }
         }
     }
+}
+
+pub(crate) fn dual_hand_scopes(
+    db: &ModDb,
+    cfg: &CalcConfig,
+    hands: [&HandSource; 2],
+    input: &MinimalInput,
+    double_hits: bool,
+) -> [(HandTag, CalcConfig, MinimalInput); 2] {
+    let mut scopes = hands.map(|hand| {
+        let (hand_cfg, hand_input) = hand_scope(db, hand, cfg, input);
+        (hand.label, hand_cfg, hand_input)
+    });
+    // Trigger source data does not identify a weapon hit. Its event cadence
+    // is not the time it would take to use the attack manually.
+    if !cfg.constants.poe_1_0_enemy_rules
+        || !cfg.is_attack()
+        || cfg.skill_types_intersect(SkillTypes::TRIGGERED)
+        || cfg
+            .skill_type_table
+            .from_name("InbuiltTrigger")
+            .is_some_and(|kind| cfg.skill_types_intersect(kind))
+        || db.flag(cfg, "SkillIsTriggered")
+    {
+        return scopes;
+    }
+
+    let shared_rate = (double_hits || db.flag(cfg, SIMULTANEOUS_DUAL_WIELD_ATTACK)).then(|| {
+        // 1.0.0 Player Changes: attacks that hit with both weapons at once use
+        // the average attack speed. Average the two speeds in their own weapon
+        // scopes before applying added attack time and caps to the one action.
+        let speeds = scopes
+            .each_ref()
+            .map(|(_, cfg, input)| scaled_skill_rate(db, cfg, input));
+        shared_action_rate_terms(db, cfg, input, speeds)
+    });
+    let dps_rate = shared_rate.map_or_else(
+        || {
+            // One hit from each hand in the time it takes to use both weapons.
+            let rates = scopes
+                .each_ref()
+                .map(|(_, cfg, input)| resolve_action_rate(db, cfg, input));
+            round(CombineMode::HarmonicMean.combine(&rates).unwrap()) / 2.0
+        },
+        |rate| rate.value,
+    );
+    let cadence = std::sync::Arc::new(HandCadence {
+        shared_rate,
+        dps_rate,
+    });
+    for (_, cfg, _) in &mut scopes {
+        cfg.hand_cadence = Some(cadence.clone());
+        cfg.conditions
+            .insert(PassCondition::ScheduledDualWieldHits.as_str().into(), true);
+    }
+    scopes
 }
 
 /// Runs a single hand: the weapon base is injected into a copy of
@@ -256,10 +339,8 @@ fn run_single_pass(
 
 /// Derives the per-hand calculation scope (weapon base injected into a copy
 /// of `MinimalInput` + per-hand condition flips + weapon flag segment
-/// replacement). Shared between `run_single_pass` and the warcry uptime
-/// budget (`calc::warcry` needs to resolve Speed against the main-hand scope,
-/// since vendor CalcOffence.lua:3235 reads that same pass's `globalOutput.Speed`),
-/// guaranteeing the two rates agree bit-for-bit.
+/// replacement). Dual attacks build both of these scopes before working out
+/// their actual weapon cadence.
 ///
 /// The scope's stat snapshot carries this hand's Accuracy Rating: a weapon's
 /// local accuracy and the hand's conditions make it a value of the hand, and
@@ -310,7 +391,12 @@ pub(crate) fn hand_scope(
 /// The defence/resource family (life/mana/resistances) isn't in passList
 /// (vendor computes it globally outside the hand pass), so both legs' values
 /// are always equal — takes the MH leg's value and debug-asserts they match.
-fn combine_legs(mh: &MinimalOutput, oh: &MinimalOutput, double_hits: bool) -> MinimalOutput {
+fn combine_legs(
+    mh: &MinimalOutput,
+    oh: &MinimalOutput,
+    double_hits: bool,
+    cadence: Option<&HandCadence>,
+) -> MinimalOutput {
     debug_assert_eq!(
         mh.life, oh.life,
         "the defence family isn't part of the hand-pass dimension"
@@ -352,8 +438,15 @@ fn combine_legs(mh: &MinimalOutput, oh: &MinimalOutput, double_hits: bool) -> Mi
     ));
     let total_hit_avg = round(combine("AverageDamage", mh.total_hit_avg, oh.total_hit_avg));
     let hit_chance = round(combine("HitChance", mh.hit_chance, oh.hit_chance));
-    let action_rate = round(combine("Speed", mh.action_rate, oh.action_rate));
-    let dps = round(combine("TotalDPS", mh.dps, oh.dps));
+    let action_rate = cadence.and_then(|rate| rate.shared_rate).map_or_else(
+        || round(combine("Speed", mh.action_rate, oh.action_rate)),
+        |rate| rate.value,
+    );
+    let dps = round(if cadence.is_some() {
+        mh.dps + oh.dps
+    } else {
+        combine("TotalDPS", mh.dps, oh.dps)
+    });
 
     let mut hit_calcs = mh.hit_calcs.clone();
     hit_calcs.dps.dps_multiplier = combine(

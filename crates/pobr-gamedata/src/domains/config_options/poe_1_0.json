@@ -1,0 +1,50 @@
+{
+  "tooltips": {
+    "conditionEnemyColdExposure": "This applies -30% Cold Resistance to the enemy.",
+    "conditionEnemyFireExposure": "This applies -30% Fire Resistance to the enemy.",
+    "conditionEnemyLightningExposure": "This applies -30% Lightning Resistance to the enemy.",
+    "enemyCriticalWeaknessStacks": "Each stack adds 1 percentage point to total critical hit chance against this enemy, up to 10 stacks. Lasts 8 seconds.",
+    "conditionEnemyArmourBroken": "Armour Break removes Armour. Fully Broken Armour makes the enemy take 25% increased Physical Damage from Hits. Base duration: 15 seconds.",
+    "multiplierWitheredStackCount": "Withered makes the enemy take 5% increased Damage over Time per stack, up to 10 stacks.",
+    "multiplierWitheredStackCountSelf": "Withered increases damage over time taken. PoBR does not calculate the damage taken from Withered on you."
+  },
+  "options": [
+    {
+      "var": "frostfireFreezesConsumed",
+      "input_type": "count",
+      "section": "For Effective DPS",
+      "label": "Consumable Freezes for Frostfire:",
+      "tooltip": "Enter the number of Freezes Frostfire can consume on the configured Frozen enemy for one Ignite. Blank or zero gives no bonus. Does not infer remaining Freezes from enemy rarity or estimate uptime.",
+      "visibility": { "if_option": ["conditionEnemyFrozen"], "if_mult": ["FrostfireIgniteBonusUnits"] },
+      "verified": true,
+      "effects": []
+    },
+    {
+      "var": "selfCorruptedBloodStored",
+      "input_type": "count",
+      "section": "Enemy Stats",
+      "label": "Corrupted Blood already on you:",
+      "tooltip": "Stored amount before the configured hit, capped at half maximum Life. See Total Hit Damage Taken details. This single hit does not change sustained EHP.",
+      "verified": true,
+      "effects": [{ "target": "player", "name": "SelfCorruptedBloodStored", "mod_type": "BASE", "value": { "kind": "input" } }]
+    },
+    {
+      "var": "selfCorruptedBloodExcessRecovery",
+      "input_type": "count",
+      "section": "Enemy Stats",
+      "label": "Excess Life recovery before the hit:",
+      "tooltip": "Only Life recovery in excess of missing Life clears stored Corrupted Blood. Enter the excess, not total recovery.",
+      "verified": true,
+      "effects": [{ "target": "player", "name": "SelfCorruptedBloodExcessRecovery", "mod_type": "BASE", "value": { "kind": "input" } }]
+    },
+    {
+      "var": "incomingCorruptedBloodApplied",
+      "input_type": "count",
+      "section": "Enemy Stats",
+      "label": "Corrupted Blood applied by this hit:",
+      "tooltip": "A hit applying Corrupted Blood cannot also consume it. Leave at zero for a subsequent ordinary hit.",
+      "verified": true,
+      "effects": [{ "target": "player", "name": "IncomingCorruptedBloodApplied", "mod_type": "BASE", "value": { "kind": "input" } }]
+    }
+  ]
+}
