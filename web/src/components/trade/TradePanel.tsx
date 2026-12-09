@@ -105,7 +105,10 @@ export function TradePanel({ session, lang, active, focus, onSkills, onTree, ini
   const [marketSlot, setMarketSlot] = useState<string>();
   const [jewelTypes, setJewelTypes] = useState<Record<string, JewelSearchType>>({});
   const [categories, setCategories] = useState<Record<string, string>>({});
-  const [realm, setRealm] = useState<TradeRealm>(() => readPreference(preferenceKey(REALM_KEY)) === 'cn' ? 'cn' : 'intl');
+  const [realm, setRealm] = useState<TradeRealm>(() => {
+    const saved = readPreference(preferenceKey(REALM_KEY));
+    return saved === 'cn' || (saved === null && lang === 'zh-CN' && session.importSource === 'wegame') ? 'cn' : 'intl';
+  });
   const [league, setLeague] = useState(() => readPreference(preferenceKey(leagueKey(realm))) ?? REALM_DEFAULT_LEAGUE[realm]);
   const [leagues, setLeagues] = useState(REALM_LEAGUES[realm]);
   const [leagueFallback, setLeagueFallback] = useState(false);
@@ -142,6 +145,7 @@ export function TradePanel({ session, lang, active, focus, onSkills, onTree, ini
   const abortRef = useRef<AbortController | null>(null);
   const cacheRef = useRef<Record<string, CachedTradeAnalysis<SlotResult>>>({});
   const leagueChoices = useRef<Partial<Record<TradeRealm, string>>>({});
+  const userChoseRealm = useRef(false);
   const chooseLeague = (next: string) => {
     leagueChoices.current[realm] = next;
     setLeague(next);
@@ -189,6 +193,11 @@ export function TradePanel({ session, lang, active, focus, onSkills, onTree, ini
     }).catch(() => { if (!cancelled) setLeagueFallback(true); });
     return () => { cancelled = true; };
   }, [realm]);
+  useEffect(() => {
+    if (lang !== 'zh-CN' || session.importSource !== 'wegame' || userChoseRealm.current || readPreference(preferenceKey(REALM_KEY)) !== null) return;
+    setRealm('cn');
+    setLeague(leagueChoices.current.cn ?? readPreference(preferenceKey(leagueKey('cn'))) ?? REALM_DEFAULT_LEAGUE.cn);
+  }, [lang, session.importSource]);
   // Invalidate before async work can publish against a newly committed build or goal,
   // including while hidden. Market-only changes still update links without recalculation.
   useLayoutEffect(() => {
@@ -378,7 +387,7 @@ export function TradePanel({ session, lang, active, focus, onSkills, onTree, ini
       <div className="trade-market-fields">
         <label><span className="trade-field-label">{tt('trade.realm')}</span><AppSelect value={realm} ariaLabel={tt('trade.realm')}
           options={[{ value: 'intl', label: tt('trade.realmIntl') }, { value: 'cn', label: tt('trade.realmCn') }]}
-          onChange={value => { const next = value as TradeRealm; setRealm(next); writePreference(preferenceKey(REALM_KEY), next);
+          onChange={value => { const next = value as TradeRealm; userChoseRealm.current = true; setRealm(next); writePreference(preferenceKey(REALM_KEY), next);
             setLeague(leagueChoices.current[next] ?? readPreference(preferenceKey(leagueKey(next))) ?? REALM_DEFAULT_LEAGUE[next]); }} /></label>
         <label><span className="trade-field-label">{tt('trade.league')}</span><AppSelect value={leagues.includes(league) ? league : '__custom'} ariaLabel={tt('trade.league')}
           options={[...leagues.map(name => ({ value: name, label: name })), { value: '__custom', label: tt('trade.leagueCustom') }]}

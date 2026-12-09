@@ -292,3 +292,15 @@ test.each([false, true])('gem recommendations display the headline damage gain a
   expect(chinese).toContain('有效生命 <b class="delta-pos">200 → 210</b>');
   if (summoner) expect(chinese).toContain('Wolf · 单只 · 上限 7 只');
 });
+
+test('wegame imports default to the CN trade realm in zh-CN until the user picks a realm', async () => {
+  session.importSource = 'wegame';
+  await ready();
+  const realmSelect = () => ui.selects.find(select => select.ariaLabel === bindT('en-US')('trade.realm'))!;
+  expect(realmSelect().value).toBe('intl');
+  render('zh-CN');
+  expect(ui.selects.find(select => select.ariaLabel === bindT('zh-CN')('trade.realm'))!.value).toBe('cn');
+  ui.selects.find(select => select.ariaLabel === bindT('zh-CN')('trade.realm'))!.onChange('intl');
+  await ready();
+  expect(realmSelect().value).toBe('intl');
+});

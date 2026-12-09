@@ -29,7 +29,8 @@ import {
   linesToTranslateForLocale,
   localizedLinesDetailedForLocale,
 } from '../src/lib/itemLineLocalization.mjs';
-import { applyLocalizedTexts, chineseScript, encodeNameRequests } from '../src/lib/scriptFallback.mjs';
+import { applyLocalizedTexts, chineseScript, encodeNameRequests, ensureChineseScript } from '../src/lib/scriptFallback.mjs';
+import { gemDisplayNameWith, markUntranslatedWith, skillDisplayNameWith } from '../src/lib/skillDisplayCore.mjs';
 
 const repoRoot = fileURLToPath(new URL('../../', import.meta.url));
 const webDir = join(repoRoot, 'web');
@@ -42,10 +43,6 @@ const LOCALE_TABLES = Object.fromEntries(
     JSON.parse(readFileSync(join(webDir, 'src/locales', `${code}.json`), 'utf8')),
   ]),
 );
-const SYNTHETIC_SKILL_LABELS = {
-  ThornsPlayer: 'skill.synthetic.ThornsPlayer',
-  EnemyExplode: 'skill.synthetic.EnemyExplode',
-};
 const escapeRegExp = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 function formatMessage(template, values) {
   return template.replace(/\{(\w+)\}/g, (match, key) => (Object.hasOwn(values, key) ? String(values[key]) : match));
@@ -89,6 +86,7 @@ export function validateArchiveListing(members, descriptions) {
     if (!desc.startsWith('-') && !desc.startsWith('d')) {
       throw new Error(`Archive links or special entries are forbidden: ${raw}`);
     }
+    // oxlint-disable-next-line no-control-regex -- intentionally rejects control characters in tar member paths
     if (raw.startsWith('/') || /[\\:\x00-\x1f]/.test(raw)) {
       throw new Error(`Unsafe archive path: ${raw}`);
     }
@@ -223,36 +221,26 @@ function classDisplayName(names, english, lang, kind, declaredLocales = new Map(
   const legacy = groups.map(group => names[group]?.[english]).find(Boolean);
   return localizedName(lang, english, legacy, undefined, declaredLocales);
 }
-function prettySkillId(id) {
-  return id.replace(/Player(Two)?$/, '').replace(/^Support/, '').replace(/([a-z0-9])([A-Z])/g, '$1 $2');
-}
-function normalizeGemName(name) {
-  return name.replace(/\s*([IVX]+)$/, (match, tier, offset) => (offset > 0 ? ` ${tier}` : match));
-}
 export function markUntranslated(name, original, lang) {
-  return lang !== SOURCE_LANG && name === original && /[A-Za-z]/.test(original)
-    ? uiText(lang, 'skills.untranslated', { name }) : name;
+  return markUntranslatedWith(name, original, lang, uiText);
 }
 export function gemDisplayName(entry, lang, declaredLocales = new Map()) {
-  const name = localizedName(lang, entry.name, entry.name_zh_cn, entry.name_zh_tw, declaredLocales);
-  const cleaned = normalizeGemName(name.replace(/[:：]\s*\{0\}$/, '').trim());
-  return markUntranslated(cleaned, normalizeGemName(entry.name.replace(/[:：]\s*\{0\}$/, '').trim()), lang);
+  return gemDisplayNameWith(
+    entry,
+    lang,
+    (code, english, zhCn, zhTw) => localizedName(code, english, zhCn, zhTw, declaredLocales),
+    uiText,
+  );
 }
 export function skillDisplayName(id, lang, byId, originalName, declaredLocales = new Map()) {
-  const primary = byId.get(id);
-  if (primary) return gemDisplayName(primary, lang, declaredLocales);
-  if (lang !== SOURCE_LANG) {
-    for (const gem of byId.values()) {
-      const index = gem.additional_skill_ids?.indexOf(id) ?? -1;
-      if (index < 0) continue;
-      const kind = uiText(lang, id.startsWith('Triggered') ? 'skills.triggeredEffect' : 'skills.additionalEffect');
-      const detail = gem.additional_skill_ids.length > 1 ? `${kind} ${index + 1}` : kind;
-      return uiText(lang, 'format.parenthetical', { label: gemDisplayName(gem, lang, declaredLocales), detail });
-    }
-  }
-  if (Object.hasOwn(SYNTHETIC_SKILL_LABELS, id)) return uiText(lang, SYNTHETIC_SKILL_LABELS[id]);
-  const fallback = normalizeGemName(originalName || prettySkillId(id));
-  return byId.size ? markUntranslated(fallback, fallback, lang) : fallback;
+  return skillDisplayNameWith(
+    id,
+    lang,
+    byId,
+    (code, english, zhCn, zhTw) => localizedName(code, english, zhCn, zhTw, declaredLocales),
+    uiText,
+    originalName,
+  );
 }
 
 export function unwrapSkillDisplayName(text, lang) {
@@ -362,6 +350,7 @@ export async function runCli(argv = process.argv.slice(2)) {
   const cleanupDirs = [];
   try {
     const source = loadEngineSource(opt, cleanupDirs);
+    await Promise.all(LANGS.map(ensureChineseScript));
     const engine = await import(pathToFileURL(join(source.dir, 'pobr_wasm.js')).href);
     engine.initSync({ module: readFileSync(join(source.dir, 'pobr_wasm_bg.wasm')) });
     const expectedSchema = Number(readFileSync(join(webDir, 'src/api/types.ts'), 'utf8')

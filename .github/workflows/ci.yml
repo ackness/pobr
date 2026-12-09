@@ -127,6 +127,8 @@ jobs:
           cat "$RUNNER_TEMP/translation-coverage.md"
       - name: Interface copy (locale key sets and placeholders)
         run: pnpm i18n:check
+      - name: Lint (oxlint)
+        run: pnpm lint
       - name: Typecheck (pre-wasm placeholder tolerated via ts-ignore)
         run: pnpm typecheck
       - name: Unit tests
@@ -153,6 +155,8 @@ jobs:
       # Typecheck already passed above; bundle without repeating tsc.
       - name: Build
         run: pnpm exec vite build
+      - name: Check bundle sizes
+        run: pnpm bundle:check
       - name: Strict display audit
         working-directory: .
         run: |

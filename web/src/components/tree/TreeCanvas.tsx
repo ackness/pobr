@@ -1,5 +1,6 @@
 import { TreeNodeChanges } from './TreeNodeChanges';
 import { useTreeHover } from './useTreeHover';
+import { useChineseScriptVersion } from '../../hooks/useChineseScriptVersion';
 import { hasDisconnectedTreeNodes, isDisconnectedTree, isImportProblem, needsTreeConversion } from './treeImportStatus';
 import { TreeRefundNotice, type RefundReceipt } from './TreeRefundNotice';
 import { TreeHeatmap, useTreeHeatmap } from './TreeHeatmap';
@@ -85,6 +86,7 @@ export function TreeCanvas({ focusNode, consumedLocation, ascendancyFocus, alloc
   const plannedNodes = routePreview?.plan ?? null;
   const routeText = messages(lang, 'treeOptimizer');
   const tt = bindT(lang);
+  const scriptVersion = useChineseScriptVersion();
   /** Whether the planner / details column beside the canvas is shown. */
   const [sideOpen, setSideOpen] = useState(true);
   const [sideWidth, setSideWidth] = useState(readSideWidth);
@@ -232,11 +234,12 @@ export function TreeCanvas({ focusNode, consumedLocation, ascendancyFocus, alloc
   const freeNodes = connectivityState?.key === connectivityKey ? connectivityState.free : localFreeNodes;
   /** Search match set (case-insensitive substring over node names + mods after stripping `[a|b]` tags). */
   const matches = useMemo(() => {
+    void scriptVersion;
     const q = search.trim().toLowerCase();
     if (q.length < 2) return null;
     return placed.filter(passiveNodeMatcher(q, nodeNames))
       .sort((a, b) => a.skill - b.skill);
-  }, [placed, search, nodeNames]);
+  }, [placed, search, nodeNames, scriptVersion]);
   const searchHits = useMemo(() => matches && new Set(matches.map(node => node.skill)), [matches]);
   const [editError, setEditError] = useState<string | null>(null);
   const selectedNode = selectedSkill === null ? null : byId.get(selectedSkill) ?? null;

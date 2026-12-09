@@ -1,4 +1,5 @@
 import { searchMatcher } from '../../lib/searchMatch';
+import { useChineseScriptVersion } from '../../hooks/useChineseScriptVersion';
 import { DisclosureChevron } from '../shared/DisclosureChevron';
 import { configListLabel } from '../../lib/configDisplay';
 import { CONFIG_FIELD_EVENT, takeConfigField } from '../../lib/configNavigation';
@@ -297,6 +298,7 @@ export function ConfigPanel({ session, lang, settledCalc }: Props) {
   const effective = (key: string): ConfigInputValue | undefined => inputs[key];
   const isOverridden = (key: string) => inputs[key] !== buildInputs[key];
   const resetInput = (key: string) => session.setConfigInput(key, buildInputs[key] ?? null);
+  const scriptVersion = useChineseScriptVersion();
   const visibilityInputs = useMemo(() => configVisibilityInputs(options, inputs), [options, inputs]);
   // Clearing context while an edit recalculates collapses the relevant group and
   // clamps the scroll container to its temporary height. Keep its last layout.
@@ -325,6 +327,7 @@ export function ConfigPanel({ session, lang, settledCalc }: Props) {
   };
 
   const sections = useMemo(() => {
+    void scriptVersion;
     const match = searchMatcher(query);
     const filtered = options.filter(
       (o) =>
@@ -343,7 +346,7 @@ export function ConfigPanel({ session, lang, settledCalc }: Props) {
     const known = SECTION_ORDER.filter((s) => bySection.has(s));
     const rest = [...bySection.keys()].filter((s) => !SECTION_ORDER.includes(s)).sort();
     return [...known, ...rest].map((name) => ({ name, options: bySection.get(name)! }));
-  }, [options, query, scope, lang, context, inputs, modifiedEdits, visibilityInputs, session.dataVersion]);
+  }, [options, query, scope, lang, context, inputs, modifiedEdits, visibilityInputs, session.dataVersion, scriptVersion]);
 
   // The options the calculation has confirmed for this build form their own leading group, and
   // appear nowhere else, so every control (and its #config-<var> id) is still on the page once.

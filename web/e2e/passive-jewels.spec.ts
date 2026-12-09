@@ -452,7 +452,7 @@ test('socket, equipment and try-on editors preserve the same mixed modifier bloc
   const detail = page.locator('.item-detail');
   const ring = item('Sapphire Ring');
   const equipped = async () => (await saved(page)).items.find((row: { slot: string }) => row.slot === 'ring1')?.text;
-  await page.locator('.paper-doll').getByRole('button', { name: 'Ring 1', exact: true }).click();
+  await page.locator('.paper-doll').getByRole('button', { name: /^Ring 1\b/ }).click();
   const equipmentEditor = detail.locator('.item-editor .item-text-editor');
   await paste(equipmentEditor, ring);
   await edit(equipmentEditor);

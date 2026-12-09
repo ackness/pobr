@@ -55,7 +55,7 @@ for (const width of [390, 1440]) {
     await go(page, 'Items');
     const detail = page.locator('.item-detail');
     const doll = page.locator('.paper-doll');
-    await doll.getByRole('button', { name: 'Ring 1', exact: true }).click();
+    await doll.getByRole('button', { name: /^Ring 1\b/ }).click();
     await detail.getByRole('button', { name: 'Edit text (advanced)' }).click();
     const draft = ring(105);
     await detail.getByRole('textbox', { name: 'ring1 item text' }).fill(draft);
@@ -79,7 +79,7 @@ for (const width of [390, 1440]) {
     const scrollTop = await main.evaluate(el => el.scrollTop);
     await source.press('Enter');
     await expect(page.getByRole('region', { name: 'Ring 2', exact: true })).toBeFocused();
-    await expect(doll.getByRole('button', { name: 'Ring 2', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(doll.getByRole('button', { name: /^Ring 2\b/ })).toHaveAttribute('aria-pressed', 'true');
     await expect(detail).toContainText('+73 to maximum Life');
     await expect(detail.locator('.item-detail-header')).toBeInViewport();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

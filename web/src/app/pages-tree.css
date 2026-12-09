@@ -49,7 +49,7 @@
   .shell-root .tree-panel .tree-bar, .shell-root .tree-panel .tree-side-toggle { position: absolute; z-index: 6; border: 1px solid var(--border); border-radius: .6rem; background: color-mix(in srgb, var(--card) 92%, transparent); box-shadow: 0 .25rem 1rem rgb(0 0 0 / .28); backdrop-filter: blur(8px); }
   .shell-root .tree-panel .tree-bar { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .6rem; padding: .35rem .55rem; font-size: var(--text-sm); }
   .shell-root .tree-panel .tree-bar-top { top: .75rem; left: .75rem; max-width: calc(100% - 13.75rem); }
-  .shell-root .tree-panel .tree-bar-view { bottom: .75rem; left: .75rem; max-width: calc(100% - 1.5rem); }
+  .shell-root .tree-panel .tree-bar-view { bottom: .75rem; left: .75rem; max-width: calc(100% - 1.5rem); gap: .4rem .7rem; padding: .4rem .65rem; }
   .shell-root .tree-panel .tree-side-toggle { top: .75rem; right: .75rem; display: inline-flex; align-items: center; gap: .45rem; height: auto; min-height: 2.5rem; padding: .35rem .75rem; color: var(--foreground); font-size: var(--text-sm); }
   .shell-root .tree-panel .tree-side-toggle:hover { background: var(--card); }
   .shell-root .tree-panel .tree-side-toggle svg { width: 1rem; height: 1rem; flex: none; color: var(--muted-foreground); }

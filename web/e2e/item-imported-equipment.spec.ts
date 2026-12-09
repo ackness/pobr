@@ -52,9 +52,9 @@ test('imported equipment has native bases, slot candidates and editable rune soc
   await expect(socket).toContainText('高级钢铁符文', { timeout: 30_000 });
   await expect(page.locator('.rune-editor .calc-error')).toHaveCount(0);
 
-  await page.locator('.socket-count-controls').getByRole('button', { name: '加孔', exact: true }).click();
+  await page.locator('.socket-count-controls').getByRole('button', { name: '增加插槽', exact: true }).click();
   await expect(runes).toHaveCount(4, { timeout: 30_000 });
-  await page.locator('.socket-count-controls').getByRole('button', { name: '减孔', exact: true }).click();
+  await page.locator('.socket-count-controls').getByRole('button', { name: '减少插槽', exact: true }).click();
   await expect(runes).toHaveCount(3, { timeout: 30_000 });
   await expect(page.locator('.rune-editor .calc-error')).toHaveCount(0);
 });

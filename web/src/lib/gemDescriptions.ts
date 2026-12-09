@@ -27,7 +27,7 @@ export interface GemDescriptionIndex {
 /** Game markup is rendered only at the display boundary; raw English remains source identity.
  * Only `[A]` and `[A|B]` exist: any other form (`[A|B|C]`) keeps its brackets, so the caller rejects it. */
 export function renderGemDescription(raw: string): string {
-  return raw.replace(/\[([^\[\]|]*)(?:\|([^\[\]|]*))?\]/g, (_match, a: string, b: string | undefined) => b ?? a)
+  return raw.replace(/\[([^[\]|]*)(?:\|([^[\]|]*))?\]/g, (_match, a: string, b: string | undefined) => b ?? a)
     .replace(/\r\n|\\r\\n|\\n/g, '\n').trim();
 }
 
@@ -89,14 +89,14 @@ export async function loadGemDescriptionIndex(
 
 function resolveMember(index: GemDescriptionIndex, scope: Scope, id: string, raw: string, lang: Lang): GemDescription | null {
   const text = renderGemDescription(raw);
-  if (!text || /[\[\]]/.test(text)) return null;
+  if (!text || /[[\]]/.test(text)) return null;
   const english: GemDescription = { text, lang: 'en', english: true };
   for (const code of gameTextChain(lang)) {
     const record = index.catalogs.find(catalog => catalog.locale === code)?.scopes[scope]?.[id];
     if (!record || record[0] !== raw) continue;
     if (!record[1]?.trim()) return english;
     const translated = renderGemDescription(record[1]);
-    if (/[\[\]]/.test(translated)) continue;
+    if (/[[\]]/.test(translated)) continue;
     if (!translated) return english;
     const shown = code === lang ? translated : chineseScript(translated, lang);
     return shown === text ? english : { text: shown, lang, english: false };

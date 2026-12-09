@@ -57,7 +57,7 @@ for (const width of [390, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     await start(page, monk);
     const before = await saved(page);
-    await page.getByRole('button', { name: 'Body Armour', exact: true }).click();
+    await page.locator('.paper-doll').getByRole('button', { name: /^Body Armour\b/ }).click();
     const detail = page.locator('.item-detail');
     await expect(detail).toBeFocused();
     const trigger = page.getByRole('combobox', { name: 'Equipment position', exact: true });

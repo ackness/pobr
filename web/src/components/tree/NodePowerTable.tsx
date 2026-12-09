@@ -1,5 +1,6 @@
 import { colon } from '../../app/text';
 import { useJobBeacon } from '../../app/jobs/useJobBeacon';
+import { useChineseScriptVersion } from '../../hooks/useChineseScriptVersion';
 import { AppButton, AppInput, AppSelectControl } from '../shared/controls';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { AttributeChoice, PassiveNode } from '../../api/types';
@@ -28,6 +29,7 @@ const PAGE_SIZE = 50;
 
 export function NodePowerTable({ session, nodes, nodeNames, lang, stat, stats, onStat, onFocus, onSearch, visible: tableVisible = true }: Props) {
   const t = messages(lang, 'nodePower');
+  const scriptVersion = useChineseScriptVersion();
   const separator = colon(lang);
   const [open, setOpen] = useState(true);
   const [search, setSearch] = useState('');
@@ -56,10 +58,11 @@ export function NodePowerTable({ session, nodes, nodeNames, lang, stat, stats, o
   const candidates = useMemo(() => powerCandidates(nodes, context, session.allocatedNodes, ascendancy), [nodes, context, session.allocatedNodes, ascendancy]);
   const results = completed?.key === key ? completed : null;
   const filtered = useMemo(() => {
+    void scriptVersion;
     const matches = passiveNodeMatcher(search, nodeNames);
     return filterPowerRows(candidates.map(row => results?.rows.get(row.node.skill) ?? row), '', small)
       .filter(row => matches(row.node));
-  }, [candidates, results, small, search, nodeNames]);
+  }, [candidates, results, small, search, nodeNames, scriptVersion]);
   const ranked = useMemo(() => rankPowerRows(filtered, sort, ascending), [filtered, sort, ascending]);
   const pending = filtered.filter(row => row.status === 'pending').length;
   const skipped = filtered.filter(row => !['pending', 'ready'].includes(row.status)).length;

@@ -37,6 +37,22 @@ test('static files receive baseline security headers', () => {
   assert.equal(headers['referrer-policy'], 'strict-origin-when-cross-origin');
   assert.equal(headers['permissions-policy'], 'camera=(), microphone=(), geolocation=()');
   assert.equal(headers['x-frame-options'], 'DENY');
+  const csp = headers['content-security-policy'];
+  assert.ok(csp, 'missing content-security-policy');
+  const directives = Object.fromEntries(
+    csp.split(';').map(part => part.trim()).filter(Boolean).map(part => {
+      const [name, ...values] = part.split(/\s+/);
+      return [name, values];
+    }),
+  );
+  assert.deepEqual(directives['default-src'], ["'self'"]);
+  assert.deepEqual(directives['script-src'], ["'self'", "'wasm-unsafe-eval'"]);
+  assert.deepEqual(directives['connect-src'], ["'self'"]);
+  assert.deepEqual(directives['worker-src'], ["'self'"]);
+  assert.deepEqual(directives['object-src'], ["'none'"]);
+  assert.deepEqual(directives['base-uri'], ["'self'"]);
+  assert.deepEqual(directives['form-action'], ["'self'"]);
+  assert.deepEqual(directives['frame-ancestors'], ["'none'"]);
 });
 
 test('the files that must be revalidated every visit are not matched', () => {

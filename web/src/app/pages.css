@@ -12,8 +12,15 @@
   .shell-root .items-page :is(.items-equipped, .items-library, .item-detail) { padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; }
   .shell-root .items-page .items-collection { display: grid; gap: 2rem; min-width: 0; }
   .shell-root .items-page .item-detail { padding-top: 1rem; border-top: 2px solid var(--rc, var(--border)); }
+  .shell-root .items-page .item-detail-header { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem .65rem; margin-bottom: .65rem; }
+  .shell-root .items-page .item-detail-header .item-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem; margin-inline-start: auto; }
+  .shell-root .items-page .item-detail-header .item-actions [data-slot='button']:not(.item-find-upgrade, .skill-remove) { border-color: var(--border); }
+  .shell-root .items-page .rune-editor { gap: .35rem .5rem; margin-bottom: .65rem; padding-bottom: .6rem; }
   .shell-root .items-page .item-find-upgrade { border-color: var(--primary); color: var(--primary); }
   @container shell-page (max-width: 34rem) {
+    .shell-root .items-page .page-header-actions { width: 100%; justify-content: flex-start; gap: .45rem; }
+    .shell-root .items-page .page-header-actions > .weapon-set-control { flex: 1 0 100%; }
+    .shell-root .items-page .page-header-actions > button { flex: 1 1 8rem; }
     .shell-root .items-page .item-find-upgrade { min-height: 2.75rem; font-size: var(--text-base); }
   }
   .shell-root .items-page .items-library { padding-top: 1.25rem; border-top: 1px solid var(--border); }
@@ -86,6 +93,7 @@
   .shell-root .items-page .library-search { width: 100%; margin-bottom: .75rem; }
 
   @container doll (max-width: 24rem) {
+    .shell-root .paper-doll.doll-figure { grid-template-rows: repeat(4, minmax(4.75rem, auto)) 2.5rem; }
     .shell-root .doll .doll-slot { padding: .42rem .45rem; }
     .doll .doll-item-name { font-size: var(--text-xs); }
   }
