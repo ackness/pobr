@@ -400,6 +400,31 @@ class PatchSyncTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Registered build is missing"):
                 patch_sync.run_display_verification(root, candidate, "0.5.5.8", out, runner=self._fake_runner())
 
+    def test_display_rejects_leaked_value_strict_problem(self):
+        self.assertRegex("gem name is leaked value [zh-CN]", patch_sync.STRICT_DISPLAY_RE)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._setup_workspace(tmp)
+            out = root / ".cache/preview"
+            candidate = out / "data"
+            candidate.mkdir(parents=True)
+            result = patch_sync.run_display_verification(
+                root,
+                candidate,
+                "0.5.5.8",
+                out,
+                runner=self._fake_runner(
+                    display_rc=1,
+                    display_override={
+                        "results": [{
+                            "input": str(root / BUILD / "code.txt"),
+                            "problems": [{"kind": "gem name is leaked value [zh-CN]", "detail": "g0: Foo -> \"Bar {0}\""}],
+                        }],
+                    },
+                ),
+            )
+            self.assertFalse(result["passed"])
+            self.assertEqual(result["strict_problem_count"], 1)
+
     def test_formal_mode_uses_releases_and_rejects_local_paths(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = self._setup_workspace(tmp)

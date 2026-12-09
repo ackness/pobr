@@ -428,7 +428,7 @@ def render_diff_markdown(report):
 
 STRICT_DISPLAY_RE = re.compile(
     r"(?:error|exception|unresolved$|non-finite|<= 0|missing item|"
-    r" is (?:metadata id|skill id|CamelCase id|snake_case key|placeholder|empty)| shows )"
+    r" is (?:metadata id|skill id|CamelCase id|snake_case key|placeholder|leaked value|empty)| shows )"
 )
 
 
