@@ -306,7 +306,7 @@
   .ov-muted, .ov-hint { margin: 0; font-size: var(--text-sm); color: var(--muted-foreground); line-height: 1.6; }
   .ov-hint { margin-top: .9rem; font-size: var(--text-xs); }
   .ov-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 1rem; }
-  .ov-context { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .65rem; margin-top: .3rem; color: var(--muted-foreground); font-size: var(--text-sm); }
+  .ov-context { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .45rem; margin-top: .3rem; color: var(--muted-foreground); font-size: var(--text-sm); }
   .ov-context > button { min-height: 1.75rem; height: auto; padding: 0; color: var(--muted-foreground); text-decoration: underline; text-underline-offset: .18rem; }
   .ov-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .45rem; }
   .ov-actions > button { height: auto; min-height: 2.5rem; padding-block: .4rem; white-space: normal; }
@@ -477,6 +477,10 @@
   .bd-details { margin-top: 1rem; font-size: var(--text-sm); }
   .bd-details summary, .bd-export > summary { cursor: pointer; color: var(--primary); }
   .bd-export[open] > summary { margin-bottom: .75rem; }
+  .bd .bd-import-notes { margin: .4rem 0 .65rem; padding: .6rem .85rem; border-left: 3px solid var(--primary); border-radius: .3rem; background: var(--muted); font-size: var(--text-xs); line-height: 1.55; color: var(--muted-foreground); }
+  .bd .bd-import-notes strong { display: block; margin-bottom: .25rem; color: var(--foreground); font-weight: 600; }
+  .bd .bd-import-notes ul { margin: 0; padding-left: 1.1rem; }
+  .bd .bd-import-notes li + li { margin-top: .15rem; }
   .bd .notes-editor, .bd .import-code { width: 100%; font-size: var(--text-sm); }
   .bd .notes-preview-body { margin: .5rem 0 0; padding: .75rem; white-space: pre-wrap; border-radius: .4rem; background: var(--muted); font-size: var(--text-sm); }
   @container shell-container (max-width: 40rem) {

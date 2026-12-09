@@ -95,6 +95,9 @@ test('live CSP from public/_headers allows WASM boot and navigation without viol
 test('core workspace views pass axe-core WCAG 2.2 AA checks', SMOKE, async ({ page }) => {
   await importBuild(page, demoCode);
   await analyzeView(page, 'Overview');
+  await setLanguage(page, 'zh-CN');
+  await analyzeView(page, 'Overview (zh-CN)');
+  await setLanguage(page, 'en-US');
 
   await bdLibraryButton(page).click();
   await expect(page).toHaveURL(/\/build$/);

@@ -167,6 +167,7 @@ export function Overview({ session, view, lang, navigate, focusStat, onSpirit, o
   const resource = shieldLeads ? 'EnergyShield' : 'Life';
   const otherResource = shieldLeads ? 'Life' : 'EnergyShield';
   const buildName = build?.name || tt('overview.untitledBuild');
+  const contextText = [classLabel === buildName ? '' : classLabel, session.character && `${tt('build.level')} ${session.character.level}`, stage?.name].filter(Boolean).join(' · ');
   const spiritOver = spiritFree !== null && spiritFree < 0;
   const figures = [
     minion
@@ -182,7 +183,7 @@ export function Overview({ session, view, lang, navigate, focusStat, onSpirit, o
     <header className="ov-head">
       <div><h1 id="ov-title" tabIndex={-1}>{buildName}</h1>
         <div className="ov-context">
-          <span>{[classLabel === buildName ? '' : classLabel, session.character && `${tt('build.level')} ${session.character.level}`, stage?.name].filter(Boolean).join(' · ')}</span>
+          {contextText && <><span>{contextText}</span><span className="ov-context-sep" aria-hidden="true">·</span></>}
           <Button variant="link" onClick={() => navigate('config')}>{enemyTierLabel(lang, enemy)}</Button>
         </div>
       </div>

@@ -12,6 +12,7 @@ import type { BuildSession } from '../hooks/useBuildSession';
 import { classDisplayName } from '../lib/nativeDisplayNames';
 import { bindT, type Lang } from '../lib/i18n';
 import { hasPobColorCodes, parsePobColorText } from '../lib/pobColors';
+import { extractLocalizedImportNotes } from '../lib/importNotes';
 import { buildDisplayName, stageDisplayName } from '../lib/workspaceNames';
 import { workspaceText } from '../lib/workspaceText';
 import { classChangeMessage } from './classChange';
@@ -314,6 +315,15 @@ export function BuildPage({ session, lang, onImported, claimImportFocus, notesFo
       <p className="bd-hint">{tt('build.newHint')}</p>
 
       <h3 className="bd-subtitle" id="bd-notes" ref={notesHeadingRef} tabIndex={-1}>{tt('tab.notes')}</h3>
+      {(() => {
+        const localizedImportNotes = extractLocalizedImportNotes(session.notes, lang);
+        return localizedImportNotes.length > 0 ? (
+          <div className="bd-import-notes" role="note" aria-label={tt('importNotes.title')}>
+            <strong>{tt('importNotes.title')}</strong>
+            <ul>{localizedImportNotes.map((line, index) => <li key={index}>{line}</li>)}</ul>
+          </div>
+        ) : null;
+      })()}
       <AppTextarea className="notes-editor" rows={4} spellCheck={false} value={session.notes} placeholder={tt('notes.placeholder2')} aria-label={tt('tab.notes')} onChange={event => session.setNotes(event.target.value)} />
       {hasPobColorCodes(session.notes) && <div className="notes-preview" aria-label={tt('notes.preview')}><pre className="notes-preview-body">{parsePobColorText(session.notes).map((segment, index) => <span key={index} style={segment.color ? { color: segment.color } : undefined}>{segment.text}</span>)}</pre></div>}
     </section>

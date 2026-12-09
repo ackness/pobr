@@ -289,7 +289,7 @@ function Workspace({ preferences, onPreferences, preferencesFailed }: { preferen
       </div>
       {tabs()}
       <div className="shell-topbar-actions">
-        <TopbarAction hint={t(lang, 'shell.searchHint').replace('{key}', shortcutKey)} variant="ghost" size="sm" className="shell-palette-button" aria-label={tt('palette.title')} onClick={() => setPaletteOpen(true)}><Search /><kbd>{IS_APPLE_PLATFORM ? '⌘K' : 'Ctrl K'}</kbd></TopbarAction>
+        <TopbarAction hint={t(lang, 'shell.searchHint').replace('{key}', shortcutKey)} variant="ghost" size="sm" className="shell-palette-button" aria-label={tt('palette.title')} onClick={() => setPaletteOpen(true)}><Search /><kbd aria-hidden="true">{IS_APPLE_PLATFORM ? '⌘K' : 'Ctrl K'}</kbd></TopbarAction>
         <TopbarAction hint={tt('tab.build')} variant="ghost" size="sm" className="shell-builds-button" aria-current={route === 'build' ? 'page' : undefined} onClick={() => navigate('build')}><Library /><span className="shell-quiet-label">{tt('tab.build')}</span></TopbarAction>
         <TopbarAction hint={t(lang, 'compare.saveBaseline')} aria-label={t(lang, 'compare.saveBaseline')} className="shell-baseline-button" variant="ghost" size="sm" disabled={session.busy} onClick={session.saveComparisonBaseline}><BookmarkPlus data-icon="inline-start" /><span className="shell-quiet-label">{t(lang, 'compare.saveBaseline')}</span></TopbarAction>
         <TopbarHint hint={saveState}><span tabIndex={0} className={`shell-save-state${session.storageFailed ? ' is-error' : ''}`} role="status" data-busy={session.busy || undefined}>{session.busy ? <LoaderCircle className="animate-spin" /> : <Check />}<span className="shell-quiet-label">{saveState}</span></span></TopbarHint>
