@@ -193,12 +193,14 @@ export function Overview({ session, view, lang, navigate, focusStat, onSpirit, o
     <dl className="ov-figures" aria-busy={session.busy}>
       {figures.map(figure => <div key={figure.id} className={`ov-figure is-${figure.tone}`}>
         <dt>{figure.label}</dt>
-        <dd><button type="button" aria-label={`${figure.label}${colon(lang)}${figure.format(figure.value)} · ${tt('overview.viewCalculation')}`} onClick={() => focusStat(figure.id)}>
-          <AnimatedNumber value={figure.value} format={figure.format} /><span className="ov-source">{tt('overview.sources')}</span>
+        <dd><button type="button" aria-label={`${figure.label}${colon(lang)}${figure.format(figure.value)} · ${tt('overview.sources').replace(/\s*›\s*$/, '')}`} onClick={() => focusStat(figure.id)}>
+          <AnimatedNumber value={figure.value} format={figure.format} />{' '}<span className="ov-source">{tt('overview.sources')}</span>
         </button></dd>
-        <small>{figure.sub}</small>
-        {figure.tone === 'dps' && <EnergyTriggerNote calc={calc} groups={session.socketGroups} lang={lang} />}
-        {figure.tone === 'dps' && !minion && <EnergyTriggerNote trigger={calc?.unmodelled_meta_trigger} catalog={catalog} lang={lang} />}
+        <dd className="ov-figure-note">
+          <small>{figure.sub}</small>
+          {figure.tone === 'dps' && <EnergyTriggerNote calc={calc} groups={session.socketGroups} lang={lang} />}
+          {figure.tone === 'dps' && !minion && <EnergyTriggerNote trigger={calc?.unmodelled_meta_trigger} catalog={catalog} lang={lang} />}
+        </dd>
       </div>)}
     </dl>
 

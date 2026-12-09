@@ -38,7 +38,7 @@ for (const lang of ['en-US', 'zh-CN', 'zh-TW'] as const) {
     await expect(hero).toHaveText(/^\d[\d,]*$/);
     const shown = (await hero.innerText()).trim();
     expect(num(shown)).toBeGreaterThan(1000);
-    await expect(page.locator('.ov-figure.is-dps dd')).toHaveText(`${shown}${bindT(lang)('overview.sources')}`);
+    await expect(page.locator('.ov-figure.is-dps dd button')).toHaveText(`${shown} ${bindT(lang)('overview.sources')}`);
     await hero.click();
     const inspector = page.locator('.insp');
     await expect(inspector.locator('.insp-value')).toHaveText(shown);

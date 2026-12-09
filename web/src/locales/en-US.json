@@ -947,7 +947,6 @@
     "overview.keepBaseline": "Keep current version for comparison",
     "overview.shareStage": "Share current stage",
     "overview.sources": "Calculation details ›",
-    "overview.viewCalculation": "View calculation details",
     "overview.recoveryDeficit": "Costs and ongoing losses exceed recovery under these settings.",
     "overview.skillGroup": "Group {index}",
     "overview.skillEffect": "Effect {index}",

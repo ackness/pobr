@@ -49,7 +49,7 @@ test('WeGame import preserves gem levels and ranks quiver upgrades', async ({ pa
   expect(state.socketGroups[0].gems[0]).toMatchObject({ skill_id: 'IceShotPlayer', level: 12, quality: 20 });
 
   await pageLink(page, 'Items').click();
-  await page.getByRole('button', { name: 'Off Hand', exact: true }).click();
+  await page.locator('.paper-doll').getByRole('button', { name: /^Off Hand\b/ }).click();
   await page.getByRole('button', { name: 'Edit text (advanced)', exact: true }).click();
   const editor = page.getByRole('textbox', { name: 'weapon2 item text' });
   const original = await editor.inputValue();
@@ -68,5 +68,5 @@ test('WeGame import preserves gem levels and ranks quiver upgrades', async ({ pa
   await expect(best).toContainText('Candidate Quiver');
   await expect(best.locator('.opt-delta')).toHaveText(/^\+[1-9][\d.]*%$/);
   await best.getByRole('button', { name: 'Apply', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Off Hand', exact: true })).toContainText('Candidate Quiver');
+  await expect(page.locator('.paper-doll').getByRole('button', { name: /^Off Hand\b/ })).toContainText('Candidate Quiver');
 });

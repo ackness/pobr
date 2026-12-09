@@ -947,7 +947,6 @@
     "overview.keepBaseline": "保留当前版本作对比",
     "overview.shareStage": "分享当前阶段",
     "overview.sources": "计算明细 ›",
-    "overview.viewCalculation": "查看计算明细",
     "overview.recoveryDeficit": "当前计算条件下，消耗与持续损失超过恢复。",
     "overview.skillGroup": "技能组 {index}",
     "overview.skillEffect": "效果 {index}",

@@ -275,14 +275,14 @@ test('stage switching preserves unapplied item drafts and fits a narrow viewport
   await editName(page, 'Rename stage', 'Starter');
   await editName(page, 'Copy current stage', 'Maps');
   await pageLink(page, 'Items').click();
-  await page.locator('.paper-doll').getByRole('button', { name: 'Ring 1', exact: true }).click();
+  await page.locator('.paper-doll').getByRole('button', { name: /^Ring 1\b/ }).click();
   const editor = page.getByRole('textbox', { name: 'ring1 item text' });
   await editor.fill('Rarity: NORMAL\nSapphire Ring\nImplicits: 0\n+123 to maximum Life');
   await selectStage(page, 'Starter');
   await expect(page.locator('.shell-save-state[data-busy]')).toHaveCount(0);
   await selectStage(page, 'Maps');
   await expect(page.locator('.shell-save-state[data-busy]')).toHaveCount(0);
-  await page.locator('.paper-doll').getByRole('button', { name: 'Ring 1', exact: true }).click();
+  await page.locator('.paper-doll').getByRole('button', { name: /^Ring 1\b/ }).click();
   await expect(editor).toHaveValue(/123/);
   await page.setViewportSize({ width: 320, height: 780 });
   await page.getByRole('button', { name: 'Build library', exact: true }).click();
@@ -494,7 +494,7 @@ test('automatic import collection deduplicates within a build and retains each s
   await expect(page.locator('.items-library .library-source')).toHaveCount(4);
   await page.getByRole('checkbox', { name: 'This build only', exact: true }).check();
   for (const slot of ['Ring 1', 'Ring 2']) {
-    await page.locator('.paper-doll').getByRole('button', { name: slot, exact: true }).click();
+    await page.locator('.paper-doll').getByRole('button', { name: new RegExp(`^${slot}\\b`) }).click();
     await expect(page.locator('.items-library').getByRole('button', { name: 'Equip', exact: true })).toHaveCount(2);
     await expect(page.locator('.items-library').getByRole('button', { name: 'Equip', exact: true }).first()).toBeEnabled();
   }
@@ -518,7 +518,7 @@ test('import recovers legacy library slot eligibility without deleting user-owne
   await page.goto('/build');
   await ready(page);
   await pageLink(page, 'Items').click();
-  await page.locator('.paper-doll').getByRole('button', { name: 'Ring 2', exact: true }).click();
+  await page.locator('.paper-doll').getByRole('button', { name: /^Ring 2\b/ }).click();
   await expect(page.locator('.items-library').getByRole('button', { name: 'Equip', exact: true })).toHaveCount(1);
   await page.locator('.shell-builds-button').click();
   await importCode(page, deflateSync(`<PathOfBuilding2>
@@ -531,7 +531,7 @@ test('import recovers legacy library slot eligibility without deleting user-owne
   expect(expected[1].sourceBuild).toBeUndefined();
   expect(expected[2]).toMatchObject({ text: ring, slot: 'ring2', sourceBuild: { id: (await snapshot(page)).workspace.activeBuild } });
   await pageLink(page, 'Items').click();
-  await page.locator('.paper-doll').getByRole('button', { name: 'Ring 1', exact: true }).click();
+  await page.locator('.paper-doll').getByRole('button', { name: /^Ring 1\b/ }).click();
   const equip = page.locator('.items-library').getByRole('button', { name: 'Equip', exact: true });
   await expect(equip).toHaveCount(3);
   await expect(page.locator('.items-library')).toContainText('Source unknown');
@@ -564,7 +564,7 @@ test('alternate weapon imports remain usable candidates without changing the ina
   const imported = (await snapshot(page)).state;
   expect(imported.weaponSwap.alternate_items).toEqual([{ slot: 'weapon1', text: alternate }]);
   await pageLink(page, 'Items').click();
-  await page.locator('.paper-doll').getByRole('button', { name: 'Main Hand', exact: true }).click();
+  await page.locator('.paper-doll').getByRole('button', { name: /^Main Hand\b/ }).click();
   const library = page.locator('.items-library');
   await expect(library.getByRole('button', { name: 'Equip', exact: true })).toHaveCount(2);
   await expect(library).not.toContainText('Broadhead Quiver');
@@ -598,14 +598,14 @@ test('identical weapon text retains observed main-hand and offhand library eligi
   await ready(page);
   await importCode(page, source(false));
   await pageLink(page, 'Items').click();
-  await page.locator('.paper-doll').getByRole('button', { name: 'Off Hand', exact: true }).click();
+  await page.locator('.paper-doll').getByRole('button', { name: /^Off Hand\b/ }).click();
   const library = page.locator('.items-library');
   await expect(library.getByRole('button', { name: 'Equip', exact: true })).toHaveCount(0);
   await page.locator('.shell-builds-button').click();
   await importCode(page, source(true), 'currentStage');
   const baseline = (await snapshot(page)).state;
   await pageLink(page, 'Items').click();
-  await page.locator('.paper-doll').getByRole('button', { name: 'Off Hand', exact: true }).click();
+  await page.locator('.paper-doll').getByRole('button', { name: /^Off Hand\b/ }).click();
   await expect(library.getByRole('button', { name: 'Equip', exact: true })).toHaveCount(2);
   await library.getByRole('searchbox').fill('Twin Club');
   await library.getByRole('button', { name: 'Equip', exact: true }).click();
