@@ -188,7 +188,9 @@ class ExternalDataShardTests(unittest.TestCase):
             job = workflow.split("\n  web:\n", 1)[1]
             job = re.split(r"\n  [a-z]+:", job, maxsplit=1)[0]
             self.assertIn("run: pnpm i18n:check", job, filename)
-            self.assertLess(job.index("pnpm i18n:check"), job.index("pnpm typecheck"), filename)
+            self.assertIn("run: pnpm lint", job, filename)
+            self.assertLess(job.index("pnpm i18n:check"), job.index("pnpm lint"), filename)
+            self.assertLess(job.index("pnpm lint"), job.index("pnpm typecheck"), filename)
         self.assertIn("node --test web/scripts/*.test.mjs", (root / "devs/scripts/check-workflows.sh").read_text())
         dev = (root / "devtools/dev.py").read_text()
         self.assertIn('["pnpm", "--dir", "web", "i18n:check"]', dev)

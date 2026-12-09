@@ -150,7 +150,7 @@ class LocalPlannerTests(unittest.TestCase):
         self.assertNotIn("--all-targets", tests)  # Preserve doctests.
         for name in packages:
             self.assertIn(name, tests)
-        for task in ("i18n:check", "typecheck", "test:real-data", "test:worker"):
+        for task in ("i18n:check", "lint", "typecheck", "test:real-data", "test:worker"):
             self.assertIn(["pnpm", task], commands)
         self.assertIn(["bash", "devs/scripts/check-workflows.sh"], commands)
 
@@ -160,7 +160,7 @@ class LocalPlannerTests(unittest.TestCase):
         plan = check.planner.classify(files)
         steps = check.steps_for(plan, check.touched_packages(files), quick=True)
         commands = {label: command for label, _, command in steps}
-        self.assertEqual(list(commands), ["Rust fmt", "Rust check", "Web i18n:check", "Web typecheck", "Web test"])
+        self.assertEqual(list(commands), ["Rust fmt", "Rust check", "Web i18n:check", "Web lint", "Web typecheck", "Web test"])
         self.assertEqual(commands["Rust check"], ["cargo", "check", "--offline", "--locked", "-p", "pobr-build",
                                                   "-p", "pobr-cli", "-p", "pobr-wasm", "--all-targets",
                                                   "--features", "pobr-wasm/wasm"])

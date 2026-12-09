@@ -89,6 +89,7 @@ export function validateArchiveListing(members, descriptions) {
     if (!desc.startsWith('-') && !desc.startsWith('d')) {
       throw new Error(`Archive links or special entries are forbidden: ${raw}`);
     }
+    // oxlint-disable-next-line no-control-regex -- intentionally rejects control characters in tar member paths
     if (raw.startsWith('/') || /[\\:\x00-\x1f]/.test(raw)) {
       throw new Error(`Unsafe archive path: ${raw}`);
     }

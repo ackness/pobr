@@ -2,7 +2,7 @@ import { bindT, lookup, type Lang } from './i18n';
 
 /** `[Curse|Curses]` -> `Curses`, `[Curse]` -> `Curse`: the engine keeps the game's reference markup in diagnostics. */
 export function stripReferenceMarkup(text: string): string {
-  return text.replace(/\[([^\[\]|]*)(?:\|([^\[\]]*))?\]/g, (_, key: string, label?: string) => label ?? key);
+  return text.replace(/\[([^[\]|]*)(?:\|([^[\]]*))?\]/g, (_, key: string, label?: string) => label ?? key);
 }
 
 export interface UnsupportedLine { source: string | null; text: string }

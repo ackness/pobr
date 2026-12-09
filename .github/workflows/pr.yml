@@ -144,6 +144,7 @@ jobs:
           key: pr-wasm-${{ runner.os }}-${{ runner.arch }}-${{ steps.wasm-key.outputs.key }}
       - run: pnpm install --frozen-lockfile
       - run: pnpm i18n:check
+      - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm test:worker
