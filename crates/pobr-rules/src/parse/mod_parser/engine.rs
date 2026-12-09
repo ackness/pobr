@@ -103,17 +103,18 @@ fn try_1_0_wording_fallbacks(
 ) -> Option<(ParseOutcome, EngineDiag)> {
     let target_rewritten = rewrite_target_to_enemy(normalized);
     let close_range_rewritten = rewrite_two_metres_to_close_range(normalized);
-    let mut candidates = Vec::with_capacity(3);
-    if target_rewritten != normalized {
-        candidates.push(target_rewritten.clone());
-    }
-    if close_range_rewritten != normalized {
-        candidates.push(close_range_rewritten.clone());
-    }
-    if target_rewritten != normalized {
-        let combined = rewrite_two_metres_to_close_range(&target_rewritten);
-        if combined != target_rewritten && combined != close_range_rewritten {
-            candidates.push(combined);
+    let pierce_rewritten = rewrite_have_pierced_to_contracted(normalized);
+    let mut candidates = Vec::with_capacity(6);
+    for candidate in [
+        target_rewritten.clone(),
+        close_range_rewritten.clone(),
+        pierce_rewritten,
+        rewrite_two_metres_to_close_range(&target_rewritten),
+        rewrite_have_pierced_to_contracted(&target_rewritten),
+        rewrite_have_pierced_to_contracted(&close_range_rewritten),
+    ] {
+        if candidate != normalized && !candidates.contains(&candidate) {
+            candidates.push(candidate);
         }
     }
 
@@ -220,6 +221,16 @@ fn rewrite_two_metres_to_close_range(text: &str) -> String {
     let per_replaced = PER_RE.replace_all(text, "per enemy in close range");
     AT_RE
         .replace_all(&per_replaced, "at close range")
+        .into_owned()
+}
+
+fn rewrite_have_pierced_to_contracted(text: &str) -> String {
+    static HAVE_PIERCED_RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?i)\bfor each time they have pierced\b")
+            .expect("valid have-pierced regex")
+    });
+    HAVE_PIERCED_RE
+        .replace_all(text, "for each time they've pierced")
         .into_owned()
 }
 

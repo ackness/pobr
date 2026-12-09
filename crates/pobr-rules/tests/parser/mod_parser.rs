@@ -2911,3 +2911,223 @@ fn grants_and_removes_emit_hand_attack_placeholder() {
         }
     }
 }
+
+#[test]
+fn have_pierced_fallback_parses_completely_and_preserves_source() {
+    let contracted =
+        "Projectiles deal 50% increased Damage with Hits for each time they've pierced";
+    let uncontracted =
+        "Projectiles deal 50% increased Damage with Hits for each time they have Pierced";
+    let direct = parse_mod(contracted).unwrap();
+    let out = parse_mod(uncontracted).unwrap();
+    assert!(out.is_complete(), "{out:?}");
+    assert_eq!(out.mods.len(), direct.mods.len());
+    assert_eq!(out.mods[0].name, direct.mods[0].name);
+    assert_eq!(out.mods[0].mod_type, direct.mods[0].mod_type);
+    assert_eq!(out.mods[0].value, direct.mods[0].value);
+    assert_eq!(out.mods[0].flags, direct.mods[0].flags);
+    assert_eq!(out.mods[0].tags, direct.mods[0].tags);
+    assert_eq!(out.mods[0].source.as_deref(), Some(uncontracted));
+}
+
+#[test]
+fn attacks_added_elemental_or_chaos_damage_from_max_life() {
+    for (line, min_name, max_name) in [
+        (
+            "Attacks have added Fire damage equal to 3% of maximum Life",
+            "FireDamageMin",
+            "FireDamageMax",
+        ),
+        (
+            "Attacks have added Cold damage equal to 4.5% of maximum Life",
+            "ColdDamageMin",
+            "ColdDamageMax",
+        ),
+        (
+            "Attacks have added Lightning damage equal to 2% of maximum Life",
+            "LightningDamageMin",
+            "LightningDamageMax",
+        ),
+        (
+            "Attacks have added Chaos damage equal to 3% of maximum Life",
+            "ChaosDamageMin",
+            "ChaosDamageMax",
+        ),
+    ] {
+        let out = parse_mod(line).unwrap();
+        assert!(out.is_complete(), "{line}: {out:?}");
+        assert_eq!(out.mods.len(), 2, "{line}");
+        assert_eq!(out.mods[0].name.as_str(), min_name);
+        assert_eq!(out.mods[1].name.as_str(), max_name);
+        for m in &out.mods {
+            assert_eq!(m.mod_type, ModType::Base);
+            assert_eq!(m.value, ModValue::Number(1.0));
+            assert_eq!(m.flags, ModFlags::ATTACK);
+            assert_eq!(m.source.as_deref(), Some(line));
+            assert!(m.tags.iter().any(|t| matches!(
+                t,
+                ModTag::PercentStat { stat, percent: Some(_) } if stat == "Life"
+            )));
+        }
+    }
+}
+
+#[test]
+fn elemental_spell_and_minion_ailment_magnitude_rules() {
+    for line in [
+        "20% increased Magnitude of Elemental Ailments you inflict",
+        "20% increased Magnitude of Elemental Ailments",
+    ] {
+        let out = parse_mod(line).unwrap();
+        assert!(out.is_complete(), "{line}: {out:?}");
+        assert_eq!(out.mods.len(), 3, "{line}");
+        assert_eq!(out.mods[0].name.as_str(), "AilmentMagnitude");
+        assert_eq!(out.mods[0].keyword_flags, KeywordFlags::IGNITE);
+        assert_eq!(out.mods[1].name.as_str(), "EnemyChillMagnitude");
+        assert_eq!(out.mods[2].name.as_str(), "EnemyShockMagnitude");
+        assert!(out.mods.iter().all(|m| {
+            m.mod_type == ModType::Inc
+                && m.value == ModValue::Number(20.0)
+                && m.flags == ModFlags::NONE
+                && m.source.as_deref() == Some(line)
+        }));
+    }
+
+    let spell_line = "20% increased Magnitude of Elemental Ailments you inflict with Spells";
+    let spell = parse_mod(spell_line).unwrap();
+    assert!(spell.is_complete(), "{spell:?}");
+    assert_eq!(spell.mods.len(), 3);
+    assert_eq!(spell.mods[0].name.as_str(), "AilmentMagnitude");
+    assert_eq!(spell.mods[0].flags, ModFlags::SPELL);
+    assert_eq!(spell.mods[0].keyword_flags, KeywordFlags::IGNITE);
+    assert_eq!(spell.mods[0].source.as_deref(), Some(spell_line));
+
+    let spell_ignite = CalcConfig::spell()
+        .with_keyword_flags(KeywordFlags::IGNITE | KeywordFlags::AILMENT | KeywordFlags::FIRE_DOT);
+    let attack_ignite = CalcConfig::attack()
+        .with_keyword_flags(KeywordFlags::IGNITE | KeywordFlags::AILMENT | KeywordFlags::FIRE_DOT);
+    let spell_bleed = CalcConfig::spell().with_keyword_flags(
+        KeywordFlags::BLEED | KeywordFlags::AILMENT | KeywordFlags::PHYSICAL_DOT,
+    );
+    assert!(spell.mods[0].matches(&spell_ignite));
+    assert!(!spell.mods[0].matches(&attack_ignite));
+    assert!(!spell.mods[0].matches(&spell_bleed));
+    assert!(spell.mods[1].matches(&CalcConfig::spell()));
+    assert!(!spell.mods[1].matches(&CalcConfig::attack()));
+
+    let minion_line = "Minions have 20% increased Magnitude of Damaging Ailments they inflict";
+    let minion = parse_mod(minion_line).unwrap();
+    assert!(minion.is_complete(), "{minion:?}");
+    assert_eq!(minion.mods.len(), 1);
+    assert_eq!(minion.mods[0].name.as_str(), "MinionModifier");
+    assert_eq!(minion.mods[0].mod_type, ModType::List);
+    assert_eq!(minion.mods[0].source.as_deref(), Some(minion_line));
+    let nested = minion.mods[0].value.as_nested_mods().unwrap();
+    assert_eq!(nested.len(), 1);
+    assert_eq!(nested[0].name.as_str(), "AilmentMagnitude");
+    assert_eq!(nested[0].mod_type, ModType::Inc);
+    assert_eq!(nested[0].value, ModValue::Number(20.0));
+    assert_eq!(
+        nested[0].keyword_flags,
+        KeywordFlags::POISON | KeywordFlags::BLEED | KeywordFlags::IGNITE
+    );
+}
+
+#[test]
+fn every_rage_added_melee_attack_damage_rules() {
+    for (elem, min_name, max_name) in [
+        ("Physical", "PhysicalDamageMin", "PhysicalDamageMax"),
+        ("Fire", "FireDamageMin", "FireDamageMax"),
+        ("Cold", "ColdDamageMin", "ColdDamageMax"),
+        ("Lightning", "LightningDamageMin", "LightningDamageMax"),
+        ("Chaos", "ChaosDamageMin", "ChaosDamageMax"),
+    ] {
+        let line = format!("Every Rage also grants 2 to 3 Added {elem} Damage to Melee Attacks");
+        let out = parse_mod(&line).unwrap();
+        assert!(out.is_complete(), "{line}: {out:?}");
+        assert_eq!(out.mods.len(), 2, "{line}");
+        assert_eq!(out.mods[0].name.as_str(), min_name);
+        assert_eq!(out.mods[0].value, ModValue::Number(2.0));
+        assert_eq!(out.mods[1].name.as_str(), max_name);
+        assert_eq!(out.mods[1].value, ModValue::Number(3.0));
+        let melee_cfg = CalcConfig::attack()
+            .with_flags(ModFlags::ATTACK | ModFlags::MELEE)
+            .with_multiplier("RageEffect", 5.0);
+        let bow_cfg = CalcConfig::attack().with_multiplier("RageEffect", 5.0);
+        for (idx, expected) in [(0, 10.0), (1, 15.0)] {
+            let m = &out.mods[idx];
+            assert_eq!(m.mod_type, ModType::Base);
+            assert_eq!(m.flags, ModFlags::ATTACK | ModFlags::MELEE);
+            assert_eq!(m.source.as_deref(), Some(line.as_str()));
+            assert!(
+                m.tags
+                    .iter()
+                    .any(|t| matches!(t, ModTag::Multiplier { var, .. } if var == "RageEffect"))
+            );
+            assert!(m.matches(&melee_cfg));
+            assert!(!m.matches(&bow_cfg));
+            assert_eq!(m.effective_number(&melee_cfg), Some(expected));
+        }
+    }
+}
+
+#[test]
+fn hits_with_weapon_penetrate_resistance_against_ailment_enemies_rules() {
+    use pobr_data::item::EquipmentSlot;
+    use pobr_rules::ingest::item::apply_weapon_hand_conditions;
+
+    for (line, mod_name, enemy_cond) in [
+        (
+            "Hits with this Weapon Penetrate 50% Cold Resistance against Frozen Enemies",
+            "ColdPenetration",
+            "EnemyFrozen",
+        ),
+        (
+            "Hits with this Weapon Penetrate 35% Cold Resistance against Chilled Enemies",
+            "ColdPenetration",
+            "EnemyChilled",
+        ),
+        (
+            "Hits with this Weapon Penetrate 40% Fire Resistance against Ignited Enemies",
+            "FirePenetration",
+            "EnemyIgnited",
+        ),
+        (
+            "Hits with this Weapon Penetrate 30% Lightning Resistance against Shocked Enemies",
+            "LightningPenetration",
+            "EnemyShocked",
+        ),
+    ] {
+        let out = parse_mod(line).unwrap();
+        assert!(out.is_complete(), "{line}: {out:?}");
+        assert_eq!(out.mods.len(), 1);
+        let m = &out.mods[0];
+        assert_eq!(m.name.as_str(), mod_name);
+        assert_eq!(m.mod_type, ModType::Base);
+        assert_eq!(m.flags, ModFlags::HIT);
+        assert_eq!(m.source.as_deref(), Some(line));
+        assert!(m.tags.contains(&ModTag::condition("{Hand}Attack", false)));
+        assert!(m.tags.contains(&ModTag::condition(enemy_cond, false)));
+
+        let mut mods = out.mods.clone();
+        apply_weapon_hand_conditions(&mut mods, EquipmentSlot::Weapon1);
+        let hit_cfg = CalcConfig::attack().with_flags(ModFlags::ATTACK | ModFlags::HIT);
+        assert!(
+            mods[0].matches(
+                &hit_cfg
+                    .clone()
+                    .with_condition("MainHandAttack", true)
+                    .with_condition(enemy_cond, true)
+            )
+        );
+        assert!(
+            !mods[0].matches(
+                &hit_cfg
+                    .clone()
+                    .with_condition("OffHandAttack", true)
+                    .with_condition(enemy_cond, true)
+            )
+        );
+        assert!(!mods[0].matches(&hit_cfg.with_condition("MainHandAttack", true)));
+    }
+}

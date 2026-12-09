@@ -8236,6 +8236,445 @@
       "examples": [
         "Warcries have 15% chance to Empower 3 additional Attacks"
       ]
+    },
+    {
+      "id": "attacks_added_fire_damage_from_max_life",
+      "pattern": "^attacks have added fire damage equal to (\\d+(?:\\.\\d+)?)% of maximum life$",
+      "mods": [
+        {
+          "name": "FireDamageMin",
+          "type": "BASE",
+          "value": 1,
+          "flags": ["Attack"],
+          "tags": [
+            {"type": "PercentStat", "stat": "Life", "percent": "$1"}
+          ]
+        },
+        {
+          "name": "FireDamageMax",
+          "type": "BASE",
+          "value": 1,
+          "flags": ["Attack"],
+          "tags": [
+            {"type": "PercentStat", "stat": "Life", "percent": "$1"}
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "PoB2 #2639 ModParser elemental/chaos life-scaled added attack damage",
+      "source_note": "Adds flat Fire Damage to Attacks equal to a percentage of maximum Life via PercentStat(Life), matching Bursting Decay's Physical life-scaling model.",
+      "examples": [
+        "Attacks have added Fire damage equal to 3% of maximum Life"
+      ]
+    },
+    {
+      "id": "attacks_added_cold_damage_from_max_life",
+      "pattern": "^attacks have added cold damage equal to (\\d+(?:\\.\\d+)?)% of maximum life$",
+      "mods": [
+        {
+          "name": "ColdDamageMin",
+          "type": "BASE",
+          "value": 1,
+          "flags": ["Attack"],
+          "tags": [
+            {"type": "PercentStat", "stat": "Life", "percent": "$1"}
+          ]
+        },
+        {
+          "name": "ColdDamageMax",
+          "type": "BASE",
+          "value": 1,
+          "flags": ["Attack"],
+          "tags": [
+            {"type": "PercentStat", "stat": "Life", "percent": "$1"}
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "PoB2 #2639 ModParser elemental/chaos life-scaled added attack damage",
+      "source_note": "Adds flat Cold Damage to Attacks equal to a percentage of maximum Life via PercentStat(Life).",
+      "examples": [
+        "Attacks have added Cold damage equal to 3% of maximum Life"
+      ]
+    },
+    {
+      "id": "attacks_added_lightning_damage_from_max_life",
+      "pattern": "^attacks have added lightning damage equal to (\\d+(?:\\.\\d+)?)% of maximum life$",
+      "mods": [
+        {
+          "name": "LightningDamageMin",
+          "type": "BASE",
+          "value": 1,
+          "flags": ["Attack"],
+          "tags": [
+            {"type": "PercentStat", "stat": "Life", "percent": "$1"}
+          ]
+        },
+        {
+          "name": "LightningDamageMax",
+          "type": "BASE",
+          "value": 1,
+          "flags": ["Attack"],
+          "tags": [
+            {"type": "PercentStat", "stat": "Life", "percent": "$1"}
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "PoB2 #2639 ModParser elemental/chaos life-scaled added attack damage",
+      "source_note": "Adds flat Lightning Damage to Attacks equal to a percentage of maximum Life via PercentStat(Life).",
+      "examples": [
+        "Attacks have added Lightning damage equal to 3% of maximum Life"
+      ]
+    },
+    {
+      "id": "attacks_added_chaos_damage_from_max_life",
+      "pattern": "^attacks have added chaos damage equal to (\\d+(?:\\.\\d+)?)% of maximum life$",
+      "mods": [
+        {
+          "name": "ChaosDamageMin",
+          "type": "BASE",
+          "value": 1,
+          "flags": ["Attack"],
+          "tags": [
+            {"type": "PercentStat", "stat": "Life", "percent": "$1"}
+          ]
+        },
+        {
+          "name": "ChaosDamageMax",
+          "type": "BASE",
+          "value": 1,
+          "flags": ["Attack"],
+          "tags": [
+            {"type": "PercentStat", "stat": "Life", "percent": "$1"}
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "PoB2 #2639 ModParser elemental/chaos life-scaled added attack damage",
+      "source_note": "Adds flat Chaos Damage to Attacks equal to a percentage of maximum Life via PercentStat(Life).",
+      "examples": [
+        "Attacks have added Chaos damage equal to 3% of maximum Life"
+      ]
+    },
+    {
+      "id": "elemental_ailment_magnitude_inflicted",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased magnitude of elemental ailments(?: you inflict)?$",
+      "mods": [
+        {
+          "name": "AilmentMagnitude",
+          "type": "INC",
+          "value": "$1",
+          "keyword_flags": ["Ignite"]
+        },
+        {
+          "name": "EnemyChillMagnitude",
+          "type": "INC",
+          "value": "$1"
+        },
+        {
+          "name": "EnemyShockMagnitude",
+          "type": "INC",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "PoB2 #2638 ModParser elemental ailment magnitude",
+      "source_note": "Scales Ignite via AilmentMagnitude (KeywordFlags::IGNITE) plus Chill and Shock magnitudes. Freeze buildup is not a magnitude stat in calc.",
+      "examples": [
+        "20% increased Magnitude of Elemental Ailments you inflict"
+      ]
+    },
+    {
+      "id": "elemental_ailment_magnitude_inflicted_with_spells",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased magnitude of elemental ailments(?: you inflict)? with spells$",
+      "mods": [
+        {
+          "name": "AilmentMagnitude",
+          "type": "INC",
+          "value": "$1",
+          "flags": ["Spell"],
+          "keyword_flags": ["Ignite"]
+        },
+        {
+          "name": "EnemyChillMagnitude",
+          "type": "INC",
+          "value": "$1",
+          "flags": ["Spell"]
+        },
+        {
+          "name": "EnemyShockMagnitude",
+          "type": "INC",
+          "value": "$1",
+          "flags": ["Spell"]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "PoB2 #2638 ModParser spell elemental ailment magnitude",
+      "source_note": "Uses flags=['Spell'] alongside keyword_flags=['Ignite'] on AilmentMagnitude because keyword_flags matching is ANY-overlap in PoBR; putting Spell in keyword_flags would leak onto Attack Ignites or Spell Bleeds.",
+      "examples": [
+        "20% increased Magnitude of Elemental Ailments you inflict with Spells"
+      ]
+    },
+    {
+      "id": "minions_damaging_ailment_magnitude",
+      "pattern": "^minions have (\\d+(?:\\.\\d+)?)% increased magnitude of damaging ailments(?: they inflict)?$",
+      "mods": [
+        {
+          "name": "MinionModifier",
+          "type": "LIST",
+          "value": {
+            "mods": [
+              {
+                "name": "AilmentMagnitude",
+                "type": "INC",
+                "value": "$1",
+                "keyword_flags": ["Poison", "Bleed", "Ignite"]
+              }
+            ]
+          }
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "PoB2 #2638 ModParser minion damaging ailment magnitude",
+      "source_note": "Forwards AilmentMagnitude INC scoped to Poison/Bleed/Ignite into MinionModifier LIST.",
+      "examples": [
+        "Minions have 20% increased Magnitude of Damaging Ailments they inflict"
+      ]
+    },
+    {
+      "id": "every_rage_added_physical_damage_to_melee_attacks",
+      "pattern": "^every rage also grants (\\d+(?:\\.\\d+)?) to (\\d+(?:\\.\\d+)?) added physical damage to melee attacks$",
+      "mods": [
+        {
+          "name": "PhysicalDamageMin",
+          "type": "BASE",
+          "value": "$1",
+          "flags": ["Attack", "Melee"],
+          "tags": [{"type": "Multiplier", "var": "RageEffect"}]
+        },
+        {
+          "name": "PhysicalDamageMax",
+          "type": "BASE",
+          "value": "$2",
+          "flags": ["Attack", "Melee"],
+          "tags": [{"type": "Multiplier", "var": "RageEffect"}]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "PoE2DB 1.0 preview unique (Every Rage also grants 2 to 3 Added Physical Damage to Melee Attacks)",
+      "source_note": "Matches mod_parser_rules 'every rage also grants' convention by scaling with Multiplier:RageEffect and scoping to Attack + Melee flags.",
+      "examples": [
+        "Every Rage also grants 2 to 3 Added Physical Damage to Melee Attacks"
+      ]
+    },
+    {
+      "id": "every_rage_added_fire_damage_to_melee_attacks",
+      "pattern": "^every rage also grants (\\d+(?:\\.\\d+)?) to (\\d+(?:\\.\\d+)?) added fire damage to melee attacks$",
+      "mods": [
+        {
+          "name": "FireDamageMin",
+          "type": "BASE",
+          "value": "$1",
+          "flags": ["Attack", "Melee"],
+          "tags": [{"type": "Multiplier", "var": "RageEffect"}]
+        },
+        {
+          "name": "FireDamageMax",
+          "type": "BASE",
+          "value": "$2",
+          "flags": ["Attack", "Melee"],
+          "tags": [{"type": "Multiplier", "var": "RageEffect"}]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "PoE2DB 1.0 preview unique Rage melee added damage variant",
+      "source_note": "Matches mod_parser_rules 'every rage also grants' convention by scaling with Multiplier:RageEffect and scoping to Attack + Melee flags.",
+      "examples": [
+        "Every Rage also grants 2 to 3 Added Fire Damage to Melee Attacks"
+      ]
+    },
+    {
+      "id": "every_rage_added_cold_damage_to_melee_attacks",
+      "pattern": "^every rage also grants (\\d+(?:\\.\\d+)?) to (\\d+(?:\\.\\d+)?) added cold damage to melee attacks$",
+      "mods": [
+        {
+          "name": "ColdDamageMin",
+          "type": "BASE",
+          "value": "$1",
+          "flags": ["Attack", "Melee"],
+          "tags": [{"type": "Multiplier", "var": "RageEffect"}]
+        },
+        {
+          "name": "ColdDamageMax",
+          "type": "BASE",
+          "value": "$2",
+          "flags": ["Attack", "Melee"],
+          "tags": [{"type": "Multiplier", "var": "RageEffect"}]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "PoE2DB 1.0 preview unique Rage melee added damage variant",
+      "source_note": "Matches mod_parser_rules 'every rage also grants' convention by scaling with Multiplier:RageEffect and scoping to Attack + Melee flags.",
+      "examples": [
+        "Every Rage also grants 2 to 3 Added Cold Damage to Melee Attacks"
+      ]
+    },
+    {
+      "id": "every_rage_added_lightning_damage_to_melee_attacks",
+      "pattern": "^every rage also grants (\\d+(?:\\.\\d+)?) to (\\d+(?:\\.\\d+)?) added lightning damage to melee attacks$",
+      "mods": [
+        {
+          "name": "LightningDamageMin",
+          "type": "BASE",
+          "value": "$1",
+          "flags": ["Attack", "Melee"],
+          "tags": [{"type": "Multiplier", "var": "RageEffect"}]
+        },
+        {
+          "name": "LightningDamageMax",
+          "type": "BASE",
+          "value": "$2",
+          "flags": ["Attack", "Melee"],
+          "tags": [{"type": "Multiplier", "var": "RageEffect"}]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "PoE2DB 1.0 preview unique Rage melee added damage variant",
+      "source_note": "Matches mod_parser_rules 'every rage also grants' convention by scaling with Multiplier:RageEffect and scoping to Attack + Melee flags.",
+      "examples": [
+        "Every Rage also grants 2 to 3 Added Lightning Damage to Melee Attacks"
+      ]
+    },
+    {
+      "id": "every_rage_added_chaos_damage_to_melee_attacks",
+      "pattern": "^every rage also grants (\\d+(?:\\.\\d+)?) to (\\d+(?:\\.\\d+)?) added chaos damage to melee attacks$",
+      "mods": [
+        {
+          "name": "ChaosDamageMin",
+          "type": "BASE",
+          "value": "$1",
+          "flags": ["Attack", "Melee"],
+          "tags": [{"type": "Multiplier", "var": "RageEffect"}]
+        },
+        {
+          "name": "ChaosDamageMax",
+          "type": "BASE",
+          "value": "$2",
+          "flags": ["Attack", "Melee"],
+          "tags": [{"type": "Multiplier", "var": "RageEffect"}]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "PoE2DB 1.0 preview unique Rage melee added damage variant",
+      "source_note": "Matches mod_parser_rules 'every rage also grants' convention by scaling with Multiplier:RageEffect and scoping to Attack + Melee flags.",
+      "examples": [
+        "Every Rage also grants 2 to 3 Added Chaos Damage to Melee Attacks"
+      ]
+    },
+    {
+      "id": "hits_with_weapon_penetrate_cold_against_frozen",
+      "pattern": "^hits with this weapon penetrate (\\d+(?:\\.\\d+)?)% cold resistance against frozen enemies$",
+      "mods": [
+        {
+          "name": "ColdPenetration",
+          "type": "BASE",
+          "value": "$1",
+          "flags": ["Hit"],
+          "tags": [
+            {"type": "Condition", "var": "{Hand}Attack"},
+            {"type": "ActorCondition", "actor": "enemy", "var": "Frozen"}
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "PoE2DB 1.0 preview unique (Hits with this Weapon Penetrate 50% Cold Resistance against Frozen Enemies)",
+      "source_note": "Replaces partial unparsed='Hits' parse with full Hit-flagged ColdPenetration BASE gated on {Hand}Attack and enemy Frozen state.",
+      "examples": [
+        "Hits with this Weapon Penetrate 50% Cold Resistance against Frozen Enemies"
+      ]
+    },
+    {
+      "id": "hits_with_weapon_penetrate_cold_against_chilled",
+      "pattern": "^hits with this weapon penetrate (\\d+(?:\\.\\d+)?)% cold resistance against chilled enemies$",
+      "mods": [
+        {
+          "name": "ColdPenetration",
+          "type": "BASE",
+          "value": "$1",
+          "flags": ["Hit"],
+          "tags": [
+            {"type": "Condition", "var": "{Hand}Attack"},
+            {"type": "ActorCondition", "actor": "enemy", "var": "Chilled"}
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "PoE2DB 1.0 preview unique penetration against Chilled enemies",
+      "source_note": "Full Hit-flagged ColdPenetration BASE gated on {Hand}Attack and enemy Chilled state.",
+      "examples": [
+        "Hits with this Weapon Penetrate 50% Cold Resistance against Chilled Enemies"
+      ]
+    },
+    {
+      "id": "hits_with_weapon_penetrate_fire_against_ignited",
+      "pattern": "^hits with this weapon penetrate (\\d+(?:\\.\\d+)?)% fire resistance against ignited enemies$",
+      "mods": [
+        {
+          "name": "FirePenetration",
+          "type": "BASE",
+          "value": "$1",
+          "flags": ["Hit"],
+          "tags": [
+            {"type": "Condition", "var": "{Hand}Attack"},
+            {"type": "ActorCondition", "actor": "enemy", "var": "Ignited"}
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "PoE2DB 1.0 preview unique penetration against Ignited enemies",
+      "source_note": "Full Hit-flagged FirePenetration BASE gated on {Hand}Attack and enemy Ignited state.",
+      "examples": [
+        "Hits with this Weapon Penetrate 50% Fire Resistance against Ignited Enemies"
+      ]
+    },
+    {
+      "id": "hits_with_weapon_penetrate_lightning_against_shocked",
+      "pattern": "^hits with this weapon penetrate (\\d+(?:\\.\\d+)?)% lightning resistance against shocked enemies$",
+      "mods": [
+        {
+          "name": "LightningPenetration",
+          "type": "BASE",
+          "value": "$1",
+          "flags": ["Hit"],
+          "tags": [
+            {"type": "Condition", "var": "{Hand}Attack"},
+            {"type": "ActorCondition", "actor": "enemy", "var": "Shocked"}
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "PoE2DB 1.0 preview unique penetration against Shocked enemies",
+      "source_note": "Full Hit-flagged LightningPenetration BASE gated on {Hand}Attack and enemy Shocked state.",
+      "examples": [
+        "Hits with this Weapon Penetrate 50% Lightning Resistance against Shocked Enemies"
+      ]
     }
   ]
 }
