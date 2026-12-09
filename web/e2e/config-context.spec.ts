@@ -128,7 +128,7 @@ test('read tracking is requested only while Config is open, including edits and 
         const level = (patch as { level?: unknown }).level;
         if (typeof level === 'number') target.level = level;
       } else if (op === 'compound' && Array.isArray((patch as { patches?: unknown }).patches)) {
-        for (const inner of (patch as { patches: unknown[] }).patches) applyPatch(target, inner);
+        for (const inner of (patch as unknown as { patches: unknown[] }).patches) applyPatch(target, inner);
       }
     };
     const observePatch = (value: unknown) => {

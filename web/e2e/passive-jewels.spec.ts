@@ -214,7 +214,7 @@ test('replaces a jewel by its Chinese name from the narrow tree toolbar and conf
   const apply = editor(page).getByRole('button', { name: '应用修改' });
   await expect(apply).toBeDisabled();
   const lifeLine = editor(page).locator('input').filter({ visible: true });
-  await expect.poll(() => lifeLine.evaluateAll(nodes => nodes.map(node => node.value))).toContain('+20 生命上限');
+  await expect.poll(() => lifeLine.evaluateAll(nodes => nodes.map(node => (node as HTMLInputElement).value))).toContain('+20 生命上限');
   const field = editor(page).getByRole('textbox', { name: /4$/ });
   await field.fill('+21 生命上限');
   const sourceButton = editor(page).getByRole('button', { name: '原始文本', exact: true });
@@ -428,7 +428,7 @@ test('socket, equipment and try-on editors preserve the same mixed modifier bloc
   const edited = (raw: string) => raw.replace('+20 生命上限', '+24 to maximum Life');
   const paste = async (container: Locator, raw: string) => {
     await container.locator('textarea').evaluate((element, source) => {
-      element.select();
+      (element as HTMLTextAreaElement).select();
       const clipboardData = new DataTransfer();
       clipboardData.setData('text/plain', source);
       element.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));

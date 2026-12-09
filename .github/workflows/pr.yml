@@ -163,6 +163,8 @@ jobs:
         env:
           BINARYEN_CORES: '1'
         run: node scripts/build-wasm.mjs
+      - name: Typecheck E2E specs
+        run: pnpm exec tsc -p tsconfig.e2e.json --noEmit
       - run: pnpm sync-data
       - run: pnpm test:wasm-contract
       - run: pnpm exec vite build

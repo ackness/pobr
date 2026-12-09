@@ -164,6 +164,19 @@ class ExternalDataShardTests(unittest.TestCase):
             self.assertIn("python: 'true'", setup, filename)
             self.assertIn("uses: ./.github/actions/prepare-data", job, filename)
 
+    def test_web_jobs_typecheck_e2e_after_building_wasm(self):
+        for filename in ("pr.yml", "ci.yml"):
+            with self.subTest(workflow=filename):
+                workflow = (WORKFLOWS / filename).read_text(encoding="utf-8")
+                job = workflow.split("\n  web:\n", 1)[1]
+                job = re.split(r"\n  [a-z]+:", job, maxsplit=1)[0]
+                self.assertIn(
+                    "run: node scripts/build-wasm.mjs\n"
+                    "      - name: Typecheck E2E specs\n"
+                    "        run: pnpm exec tsc -p tsconfig.e2e.json --noEmit\n",
+                    job,
+                )
+
     def test_web_jobs_check_interface_copy_with_the_mise_task_script(self):
         root = HERE.parents[1]
         task = (root / "mise.toml").read_text().split('[tasks."i18n:check"]', 1)[1].split("\n[", 1)[0]
