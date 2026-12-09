@@ -93,6 +93,7 @@ test('live CSP from public/_headers allows WASM boot and navigation without viol
 });
 
 test('core workspace views pass axe-core WCAG 2.2 AA checks', SMOKE, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
   await importBuild(page, demoCode);
   await analyzeView(page, 'Overview');
   await setLanguage(page, 'zh-CN');
@@ -145,4 +146,8 @@ test('core workspace views pass axe-core WCAG 2.2 AA checks', SMOKE, async ({ pa
   await expect(page).toHaveURL(/\/items$/);
   await waitForPageTransition(page);
   await analyzeView(page, 'Items (light)');
+
+  await page.locator('.doll-cell[data-slot="bodyarmour"] .doll-slot').click();
+  await setLanguage(page, 'zh-CN');
+  await analyzeView(page, 'Items (zh-CN)');
 });
