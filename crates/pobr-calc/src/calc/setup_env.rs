@@ -559,6 +559,18 @@ pub fn reduce_enemy_exposure(db: &mut ModDb, player_db: &ModDb, cfg: &CalcConfig
     // factor 1.0, consistent with historical output.
     let exposure_effect_on_self = db.more_by_name(cfg, &["ExposureEffectOnSelf"]);
     let cfg = &with_exposure_sources(db, player_db, cfg);
+    // Refraction's banner: whole thousands of Armour, capped at 50% in 1.0
+    // before comparing with independent sources or applying enemy debuff effect.
+    let banner_exposure = player_db.sum_by_name(
+        ModType::Base,
+        cfg,
+        &[crate::calc::constants::ELEMENTAL_EXPOSURE_PER_1000_ARMOUR],
+    ) * (cfg.stats.get("Armour").copied().unwrap_or(0.0) / 1000.0).floor();
+    let banner_exposure = if cfg.constants.poe_1_0_enemy_rules {
+        banner_exposure.min(50.0)
+    } else {
+        banner_exposure
+    };
     for (exposure_name, resist_name, extra_name, effect_name) in [
         (
             "FireExposure",
@@ -579,17 +591,9 @@ pub fn reduce_enemy_exposure(db: &mut ModDb, player_db: &ModDb, cfg: &CalcConfig
             "LightningExposureEffect",
         ),
     ] {
-        // Refraction III: "Banner applies {0}% Elemental Exposure per 1000
-        // Armour" (`support_tempered_valour_banner_applies_%_elemental_exposure_per_1000_armour`),
-        // per whole 1000 of the character's Armour.
-        let per_armour = player_db.sum_by_name(
-            ModType::Base,
-            cfg,
-            &[crate::calc::constants::ELEMENTAL_EXPOSURE_PER_1000_ARMOUR],
-        ) * (cfg.stats.get("Armour").copied().unwrap_or(0.0) / 1000.0).floor();
         let raw = db
             .max_of_by_name(ModType::Base, cfg, &[exposure_name])
-            .max(per_armour);
+            .max(banner_exposure);
         if raw <= 0.0 {
             continue;
         }

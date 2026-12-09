@@ -12,6 +12,7 @@ import type { BuildSession } from '../hooks/useBuildSession';
 import { classDisplayName } from '../lib/nativeDisplayNames';
 import { bindT, type Lang } from '../lib/i18n';
 import { hasPobColorCodes, parsePobColorText } from '../lib/pobColors';
+import { extractLocalizedImportNotes } from '../lib/importNotes';
 import { buildDisplayName, stageDisplayName } from '../lib/workspaceNames';
 import { workspaceText } from '../lib/workspaceText';
 import { classChangeMessage } from './classChange';
@@ -202,18 +203,19 @@ export function BuildPage({ session, lang, onImported, claimImportFocus, notesFo
       <div className="bd-sec-head"><h2 id="bd-library-title" tabIndex={-1}>{text.libraryTitle}</h2>
         <div className="bd-actions"><Button variant="ghost" size="sm" disabled={session.busy} onClick={() => beginNaming('newBuild')}><Plus />{text.newBuild}</Button></div></div>
       {nameForm(['newBuild', 'renameBuild', 'copyBuild'])}
-      <ul className="bd-list" role="group" aria-label={text.libraryTitle}>
+      <ul className="bd-list" aria-label={text.libraryTitle}>
         {workspace?.builds.map((entry, index) => {
           const active = entry.stages.find(candidate => candidate.id === entry.activeStage)!;
           const state = active.saved.state.character;
           const current = entry.id === build?.id;
           const label = buildDisplayName(entry, index, lang);
+          const roleLabel = className(state.ascendancy_name || state.class_name);
           const previewStage = preview?.buildId === entry.id && entry.stages.find(candidate => candidate.id === preview.stageId);
           const previewId = `bd-preview-${entry.id}`;
           return <li key={entry.id}><button className="bd-build-select" type="button" aria-pressed={current} disabled={session.busy} onClick={() => session.selectStage(entry.id)}>
             <span className="bd-row-mark">{current && <Check />}</span>
             <strong>{label}</strong>
-            <span className="bd-row-meta">Lv{state.level} {className(state.ascendancy_name || state.class_name)} · {entry.stages.length} {text.stages}</span></button>
+            <span className="bd-row-meta">Lv{state.level}{roleLabel && roleLabel !== label ? ` ${roleLabel}` : ''} · {entry.stages.length} {text.stages}</span></button>
             <Button className="bd-preview-toggle" size="sm" variant="ghost" type="button"
               aria-label={tt('build.previewNamed', { name: label })} aria-expanded={!!previewStage} aria-controls={previewId}
               onClick={() => setPreview(previewStage ? null : { buildId: entry.id, stageId: active.id })}>{tt('build.preview')}</Button>
@@ -281,7 +283,7 @@ export function BuildPage({ session, lang, onImported, claimImportFocus, notesFo
           <Button variant="ghost" size="sm" disabled={session.busy} onClick={() => beginNaming('renameStage')}>{text.renameStage}</Button>
           {(build?.stages.length ?? 0) > 1 && <Button className="bd-danger" variant="ghost" size="sm" disabled={session.busy || importing} onClick={() => void removeStage()}><Trash2 />{text.deleteStage}</Button>}</div></div>
       {nameForm(['copyStage', 'renameStage'])}
-      <ul className="bd-chips" role="group" aria-label={text.stagesTitle}>
+      <ul className="bd-chips" aria-label={text.stagesTitle}>
         {build?.stages.map((entry, index) => <li key={entry.id}><button type="button" aria-pressed={entry.id === stage?.id} disabled={session.busy} onClick={() => session.selectStage(build.id, entry.id)}>
           {stageDisplayName(entry, index, lang)}<small>Lv{entry.saved.state.character.level} · {tt('build.savedNodes').replace('{count}', String(entry.saved.state.allocatedNodes.length))}</small></button></li>)}
       </ul>
@@ -314,6 +316,15 @@ export function BuildPage({ session, lang, onImported, claimImportFocus, notesFo
       <p className="bd-hint">{tt('build.newHint')}</p>
 
       <h3 className="bd-subtitle" id="bd-notes" ref={notesHeadingRef} tabIndex={-1}>{tt('tab.notes')}</h3>
+      {(() => {
+        const localizedImportNotes = extractLocalizedImportNotes(session.notes, lang);
+        return localizedImportNotes.length > 0 ? (
+          <div className="bd-import-notes" role="note" aria-label={tt('importNotes.title')}>
+            <strong>{tt('importNotes.title')}</strong>
+            <ul>{localizedImportNotes.map((line, index) => <li key={index}>{line}</li>)}</ul>
+          </div>
+        ) : null;
+      })()}
       <AppTextarea className="notes-editor" rows={4} spellCheck={false} value={session.notes} placeholder={tt('notes.placeholder2')} aria-label={tt('tab.notes')} onChange={event => session.setNotes(event.target.value)} />
       {hasPobColorCodes(session.notes) && <div className="notes-preview" aria-label={tt('notes.preview')}><pre className="notes-preview-body">{parsePobColorText(session.notes).map((segment, index) => <span key={index} style={segment.color ? { color: segment.color } : undefined}>{segment.text}</span>)}</pre></div>}
     </section>

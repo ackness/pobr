@@ -428,7 +428,7 @@ def render_diff_markdown(report):
 
 STRICT_DISPLAY_RE = re.compile(
     r"(?:error|exception|unresolved$|non-finite|<= 0|missing item|"
-    r" is (?:metadata id|skill id|CamelCase id|snake_case key|placeholder|empty)| shows )"
+    r" is (?:metadata id|skill id|CamelCase id|snake_case key|placeholder|leaked value|empty)| shows )"
 )
 
 
@@ -517,7 +517,8 @@ def run_display_verification(root, candidate_data_dir, patch, out_dir, build_pat
         1
         for build in build_results
         for problem in build.get("problems", [])
-        if STRICT_DISPLAY_RE.search(str(problem.get("kind", "")))
+        if (problem["strict"] if isinstance(problem.get("strict"), bool)
+            else STRICT_DISPLAY_RE.search(str(problem.get("kind", ""))))
     )
     summary.update({
         "source": doc.get("source"),

@@ -588,14 +588,19 @@ pub(crate) fn resolve_use_rate(db: &ModDb, cfg: &CalcConfig, input: &MinimalInpu
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ActionRateTerms {
     base: f64,
+    added_base_attack_time: f64,
+    min_attack_time: f64,
     inc: f64,
     more: f64,
+    weapon_speeds: Option<[f64; 2]>,
     /// After the speed inc/more scaling.
     pub(crate) scaled: f64,
     /// After the added cast/attack time.
     pub(crate) timed: f64,
     action_speed: f64,
     pub(crate) uncapped: f64,
+    /// After the minimum attack time floor.
+    min_time_capped: f64,
     /// After the cooldown cap.
     cooled: f64,
     /// After the server tick cap, before rounding.
@@ -621,7 +626,21 @@ impl ActionRateTerms {
             return periodic.formula(self.value);
         }
         let mut steps = FormulaBuilder::default();
-        steps.scaled(self.base, 0.0, self.inc, self.more);
+        if let Some([main, off]) = self.weapon_speeds {
+            steps.set(FormulaOp::MainHand, main, main);
+            steps.set(FormulaOp::OffHandAverage, off, self.scaled);
+        } else {
+            steps.scaled(self.base, 0.0, 0.0, 1.0);
+            if self.base > 0.0 && self.added_base_attack_time > 0.0 {
+                steps.set(
+                    FormulaOp::AddedTime,
+                    self.added_base_attack_time,
+                    rate_with_added_base_attack_time(self.base, self.added_base_attack_time),
+                );
+            }
+            steps.increased(self.inc);
+            steps.more(self.more);
+        }
         if self.timed != self.scaled {
             steps.set(
                 FormulaOp::AddedTime,
@@ -631,6 +650,9 @@ impl ActionRateTerms {
         }
         if self.action_speed != 1.0 {
             steps.set(FormulaOp::ActionSpeed, self.action_speed, self.uncapped);
+        }
+        if self.min_attack_time > 0.0 && self.min_time_capped < self.uncapped {
+            steps.at_most(FormulaOp::Cap, self.min_time_capped);
         }
         if let Some(channel) = &self.channel {
             channel.append_formula(&mut steps);
@@ -657,7 +679,30 @@ pub(crate) fn action_rate_terms(
     cfg: &CalcConfig,
     input: &MinimalInput,
 ) -> ActionRateTerms {
-    let mut terms = use_rate_terms(db, cfg, input);
+    if let Some(shared) = cfg
+        .hand_cadence
+        .as_deref()
+        .and_then(|cadence| cadence.shared_rate)
+    {
+        return shared;
+    }
+    action_rate_from_uses(db, cfg, use_rate_terms(db, cfg, input, None))
+}
+
+pub(crate) fn shared_action_rate_terms(
+    db: &ModDb,
+    cfg: &CalcConfig,
+    input: &MinimalInput,
+    weapon_speeds: [f64; 2],
+) -> ActionRateTerms {
+    action_rate_from_uses(db, cfg, use_rate_terms(db, cfg, input, Some(weapon_speeds)))
+}
+
+fn action_rate_from_uses(
+    db: &ModDb,
+    cfg: &CalcConfig,
+    mut terms: ActionRateTerms,
+) -> ActionRateTerms {
     terms.rain = super::rain::rain_hits(db, cfg, terms.uses);
     terms.periodic = super::periodic::periodic_hits(db, cfg, terms.uses);
     if let Some(rain) = &terms.rain {
@@ -668,19 +713,53 @@ pub(crate) fn action_rate_terms(
     terms
 }
 
+struct SkillSpeed {
+    added: f64,
+    inc: f64,
+    more: f64,
+    scaled: f64,
+}
+
+fn skill_speed_terms(db: &ModDb, cfg: &CalcConfig, input: &MinimalInput) -> SkillSpeed {
+    let names = super::skill_use_time::speed_names_slice(cfg);
+    let added = super::skill_use_time::added_base_attack_time(db, cfg);
+    let inc = db.sum_by_name(ModType::Inc, cfg, names);
+    let more = db.more_by_name(cfg, names);
+    let base = rate_with_added_base_attack_time(input.base_action_rate, added);
+    SkillSpeed {
+        added,
+        inc,
+        more,
+        scaled: base * (1.0 + inc / 100.0) * more,
+    }
+}
+
+pub(crate) fn scaled_skill_rate(db: &ModDb, cfg: &CalcConfig, input: &MinimalInput) -> f64 {
+    skill_speed_terms(db, cfg, input).scaled
+}
+
 /// How often the skill is used.
-fn use_rate_terms(db: &ModDb, cfg: &CalcConfig, input: &MinimalInput) -> ActionRateTerms {
+fn use_rate_terms(
+    db: &ModDb,
+    cfg: &CalcConfig,
+    input: &MinimalInput,
+    weapon_speeds: Option<[f64; 2]>,
+) -> ActionRateTerms {
     if let Some(rate) = fixed_use_rate(db, cfg) {
         let cooled = apply_cooldown_cap(db, cfg, rate);
         let ticked = apply_server_tick_cap(db, cfg, cooled);
         return ActionRateTerms {
             base: rate,
+            added_base_attack_time: 0.0,
+            min_attack_time: 0.0,
             inc: 0.0,
             more: 1.0,
+            weapon_speeds: None,
             scaled: rate,
             timed: rate,
             action_speed: 1.0,
             uncapped: rate,
+            min_time_capped: rate,
             cooled,
             ticked,
             uses: round(ticked),
@@ -690,11 +769,21 @@ fn use_rate_terms(db: &ModDb, cfg: &CalcConfig, input: &MinimalInput) -> ActionR
             value: round(ticked),
         };
     }
-    let speed_names = super::skill_use_time::speed_names_slice(cfg);
-    let inc_speed = db.sum_by_name(ModType::Inc, cfg, speed_names);
-    let more_speed = db.more_by_name(cfg, speed_names);
+    let SkillSpeed {
+        added,
+        inc: inc_speed,
+        more: more_speed,
+        scaled: inc_more_rate,
+    } = match weapon_speeds {
+        Some([main, off]) => SkillSpeed {
+            added: 0.0,
+            inc: 0.0,
+            more: 1.0,
+            scaled: (main + off) / 2.0,
+        },
+        None => skill_speed_terms(db, cfg, input),
+    };
     let action_speed_mod = super::skill_use_time::action_speed_factor(db, cfg);
-    let inc_more_rate = input.base_action_rate * (1.0 + inc_speed / 100.0) * more_speed;
     let scaled_rate = apply_total_time(db, cfg, inc_more_rate);
     let uncapped_action_rate = scaled_rate * action_speed_mod;
     if dbg_env!("POBR_DBG_SPEED").is_some() {
@@ -705,21 +794,28 @@ fn use_rate_terms(db: &ModDb, cfg: &CalcConfig, input: &MinimalInput) -> ActionR
             more_speed,
             action_speed_mod,
             scaled_rate,
-            speed_names
+            super::skill_use_time::speed_names_slice(cfg)
         );
     }
-    let channel = super::channel::cycle(db, cfg, uncapped_action_rate);
-    let use_rate = channel.map_or(uncapped_action_rate, |cycle| 1.0 / cycle.cycle_time);
+    let min_attack_time = super::skill_use_time::min_attack_time(db, cfg);
+    let min_time_capped =
+        super::skill_use_time::apply_min_attack_time_cap(db, cfg, uncapped_action_rate);
+    let channel = super::channel::cycle(db, cfg, min_time_capped);
+    let use_rate = channel.map_or(min_time_capped, |cycle| 1.0 / cycle.cycle_time);
     let cooled = apply_cooldown_cap(db, cfg, use_rate);
     let ticked = apply_server_tick_cap(db, cfg, cooled);
     ActionRateTerms {
         base: input.base_action_rate,
+        added_base_attack_time: added,
+        min_attack_time,
         inc: inc_speed,
         more: more_speed,
+        weapon_speeds,
         scaled: inc_more_rate,
         timed: scaled_rate,
         action_speed: action_speed_mod,
         uncapped: uncapped_action_rate,
+        min_time_capped,
         cooled,
         ticked,
         uses: round(ticked),
@@ -954,6 +1050,7 @@ pub struct HitPass {
     pub cfg: CalcConfig,
     pub effective: Vec<super::output::HitEffectiveTerms>,
     pub action_rate: f64,
+    dps_rate: f64,
     pub hit: HitChanceTerms,
     pub crit: super::CritOutcome,
     /// The double / triple damage factor both crit legs are multiplied by.
@@ -975,6 +1072,10 @@ pub(crate) fn hit_cfg(db: &ModDb, enemy_db: &ModDb, cfg: &CalcConfig) -> CalcCon
 
 pub fn hit_pass(db: &ModDb, enemy_db: &ModDb, cfg: &CalcConfig, input: &MinimalInput) -> HitPass {
     let action_rate = resolve_action_rate(db, cfg, input);
+    let dps_rate = cfg
+        .hand_cadence
+        .as_deref()
+        .map_or(action_rate, |cadence| cadence.dps_rate);
     let hit_terms = hit_chance_terms(db, enemy_db, cfg, input);
     let accuracy_hit_chance = hit_terms.accuracy_chance;
     let hit_chance = hit_terms.value;
@@ -1035,7 +1136,7 @@ pub fn hit_pass(db: &ModDb, enemy_db: &ModDb, cfg: &CalcConfig, input: &MinimalI
     let end = dps_end_factors(db, cfg, None);
     let dps = round(
         total_hit_avg_for_dps
-            * action_rate
+            * dps_rate
             * hit_chance
             * end.dps_multiplier
             * end.quantity_multiplier,
@@ -1045,6 +1146,7 @@ pub fn hit_pass(db: &ModDb, enemy_db: &ModDb, cfg: &CalcConfig, input: &MinimalI
         cfg: hit_cfg,
         effective,
         action_rate,
+        dps_rate,
         hit: hit_terms,
         crit,
         damage_effect: scaled.effect,
@@ -1177,8 +1279,8 @@ impl HitPass {
         }
         steps.set(
             FormulaOp::UsesPerSecond,
-            self.action_rate,
-            steps.current() * self.action_rate,
+            self.dps_rate,
+            steps.current() * self.dps_rate,
         );
         steps.set(
             FormulaOp::ChanceToHit,
@@ -1692,12 +1794,19 @@ fn total_dps_traced(
         );
         let more_speed = more_factor_traced(db, cfg, speed_names, "Speed MORE factor", trace);
         let action_speed_mod = super::skill_use_time::action_speed_factor(db, cfg);
+        let added_base_attack_time = super::skill_use_time::added_base_attack_time(db, cfg);
+        let base_rate =
+            rate_with_added_base_attack_time(input.base_action_rate, added_base_attack_time);
         let scaled_rate = apply_total_time(
             db,
             cfg,
-            input.base_action_rate * (1.0 + inc_speed.value / 100.0) * more_speed.value,
+            base_rate * (1.0 + inc_speed.value / 100.0) * more_speed.value,
         );
-        let uncapped_rate = scaled_rate * action_speed_mod;
+        let uncapped_rate = super::skill_use_time::apply_min_attack_time_cap(
+            db,
+            cfg,
+            scaled_rate * action_speed_mod,
+        );
         let action_rate = round(apply_server_tick_cap(
             db,
             cfg,
@@ -1707,6 +1816,16 @@ fn total_dps_traced(
         trace.add_edge(base_rate_node, node);
         trace.add_edge(inc_speed.node_id, node);
         trace.add_edge(more_speed.node_id, node);
+        if input.base_action_rate > 0.0 && added_base_attack_time > 0.0 {
+            let added = db.sum_traced_by_name(
+                ModType::Base,
+                cfg,
+                &["AttackSpeed"],
+                trace,
+                "Added base attack time",
+            );
+            trace.add_edge(added.node_id, node);
+        }
         (action_rate, node)
     };
     // A rain hits as its arrows land, which projectile speed hastens
@@ -2451,6 +2570,14 @@ pub(crate) fn more_factor_traced(
     }
 }
 
+fn rate_with_added_base_attack_time(base_rate: f64, added_time: f64) -> f64 {
+    if base_rate > 0.0 && added_time > 0.0 {
+        1.0 / (1.0 / base_rate + added_time)
+    } else {
+        base_rate
+    }
+}
+
 /// Added cast/attack time (PoB2's `TotalCastTime` / `TotalAttackTime`,
 /// seconds): entered as an **additive term** in the effective-time
 /// denominator **after** the speed inc/more scaling (CalcOffence L2827:
@@ -2504,6 +2631,13 @@ fn apply_total_time(db: &ModDb, cfg: &CalcConfig, scaled_rate: f64) -> f64 {
 /// `pub(crate)`: perform's fill stage (`effective_action_rate`, consumed by
 /// ailment/reload) and offence's main chain share this same cooldown cap (a single source across the whole chain).
 pub(crate) fn apply_cooldown_cap(db: &ModDb, cfg: &CalcConfig, uncapped_rate: f64) -> f64 {
+    if let Some(cd) = super::skill_mechanics::socketed_grenade_cooldown(db, cfg) {
+        return if cd > 0.0 {
+            uncapped_rate.min(repeats(db, cfg) / cd)
+        } else {
+            uncapped_rate
+        };
+    }
     if db.flag(cfg, "CooldownBypass") {
         return uncapped_rate;
     }

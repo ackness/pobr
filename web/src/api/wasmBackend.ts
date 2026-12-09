@@ -1,7 +1,7 @@
 import type { GemDescriptionIndex } from '../lib/gemDescriptions';
 import type { DisplayText } from '../lib/nativeDisplayTexts';
-import { setGameLocales } from '../lib/gameLocales';
-import { applyLocalizedTexts, encodeNameRequests, type WasmLocalizedText } from '../lib/scriptFallback.mjs';
+import { setGameLocales } from '../lib/gameLocalesStore';
+import { applyLocalizedTextsAsync, encodeNameRequests, type WasmLocalizedText } from '../lib/scriptFallback.mjs';
 import type { Lang } from '../locales';
 import type { UniqueEntry, UniqueDraft } from './uniques';
 import type { CraftingMetadata } from './itemCrafting';
@@ -286,7 +286,7 @@ export async function createWasmBackend(): Promise<PobrBackend> {
       if (lang === 'en-US' || lines.length === 0) return lines.map(text => ({ text, origin: null }));
       await backend.init();
       const raw = JSON.parse(wasm.localizeLinesDetailedJson(lang, JSON.stringify(lines))) as WasmLocalizedText[];
-      return applyLocalizedTexts(raw, lang);
+      return applyLocalizedTextsAsync(raw, lang);
     },
     async translateNames(requests, lang: Lang = 'zh-CN') {
       return (await backend.translateNamesDetailed(requests, lang)).map(name => name.text);
@@ -295,7 +295,7 @@ export async function createWasmBackend(): Promise<PobrBackend> {
       if (lang === 'en-US' || requests.length === 0) return requests.map(request => ({ text: request.name, origin: null }));
       await backend.init();
       const raw = JSON.parse(wasm.localizeNamesDetailedJson(lang, encodeNameRequests(requests))) as WasmLocalizedText[];
-      return applyLocalizedTexts(raw, lang);
+      return applyLocalizedTextsAsync(raw, lang);
     },
     async gameLocales() {
       syncGameLocales();

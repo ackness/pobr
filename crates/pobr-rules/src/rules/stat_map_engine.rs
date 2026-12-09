@@ -913,19 +913,18 @@ fn collect_skill_data(
         return Ok(());
     }
     // Dual-wielding attacks that hit once with each weapon instead of
-    // alternating hands (`doubleHitsWhenDualWielding`, e.g. Hammer of the
-    // Gods, Rolling Slam, Sunder). Hand passes are already averaged in DPS, so
-    // counting both hits doubles DPS while DualWielding.
+    // alternating hands. Keep the explicit behaviour separate from its legacy
+    // representation as a DPS multiplier.
     if key == "doubleHitsWhenDualWielding" {
         if matches!(value_field, Some(StatMapValue::Bool(false))) {
             return Ok(());
         }
-        let mut modifier = Modifier::number("DPS", ModType::More, 100.0)
-            .with_tag(ModTag::condition("DualWielding", false));
-        for tag in tags {
-            modifier = modifier.with_tag(tag);
+        for mut modifier in super::skill_stats::simultaneous_dual_wield_modifiers() {
+            for tag in &tags {
+                modifier = modifier.with_tag(tag.clone());
+            }
+            items.push(MappedItem::Modifier(Box::new(modifier)));
         }
-        items.push(MappedItem::Modifier(Box::new(modifier)));
         return Ok(());
     }
     // skill_data whitelist (produces [`MappedItem::SkillData`], consumed by
@@ -2753,16 +2752,26 @@ mod tests {
                   "value": { "key": "doubleHitsWhenDualWielding", "value": true } }
             ] }"#,
         );
+        use pobr_calc::calc::{PassCondition, hand_pass::SIMULTANEOUS_DUAL_WIELD_ATTACK};
+
         let mods = expect_modifiers(map_entry(&entry, -30.0));
-        assert_eq!(mods.len(), 2);
+        assert_eq!(mods.len(), 3);
         assert_eq!(mods[0].name.as_str(), "Damage");
         assert_eq!(mods[0].mod_type, ModType::More);
         assert_eq!(mods[0].value.as_number(), Some(-30.0));
         assert_eq!(mods[0].tags, vec![ModTag::condition("DualWielding", false)]);
-        assert_eq!(mods[1].name.as_str(), "DPS");
-        assert_eq!(mods[1].mod_type, ModType::More);
-        assert_eq!(mods[1].value.as_number(), Some(100.0));
-        assert_eq!(mods[1].tags, vec![ModTag::condition("DualWielding", false)]);
+        assert_eq!(mods[1].name.as_str(), SIMULTANEOUS_DUAL_WIELD_ATTACK);
+        assert_eq!(mods[1].mod_type, ModType::Flag);
+        assert_eq!(mods[2].name.as_str(), "DPS");
+        assert_eq!(mods[2].mod_type, ModType::More);
+        assert_eq!(mods[2].value.as_number(), Some(100.0));
+        assert_eq!(
+            mods[2].tags,
+            vec![
+                ModTag::condition("DualWielding", false),
+                ModTag::condition(PassCondition::ScheduledDualWieldHits.as_str(), true),
+            ]
+        );
     }
 
     /// A flag constructor (a skill behaviour switch) with no consumer in the

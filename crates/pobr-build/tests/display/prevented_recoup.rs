@@ -271,3 +271,94 @@ fn chaos_prevented_recoup_counts_resistance_and_reduction_but_not_later_multipli
     close(blocked.output().life_recoup_rate, 15.0);
     close(blocked.output().mana_recoup_rate, 15.0);
 }
+
+#[test]
+fn elemental_prevented_recoup_tracks_fire_cold_lightning_mitigation_and_detail() {
+    let run_fire = |life: f64, mods: Vec<Modifier>| {
+        let mut session = super::support::session(MinimalInput {
+            base_life: life,
+            ..Default::default()
+        });
+        session
+            .add_modifier_texts(&["10% of Fire Damage prevented Recouped as Life"])
+            .unwrap();
+        assert!(session.unsupported_modifier_texts().is_empty());
+        session.add_modifiers(mods);
+        session.add_enemy_modifiers([
+            Modifier::number("EnemyFireDamage", ModType::Base, 1000.0),
+            Modifier::flag("NeverCrit"),
+        ]);
+        session.perform_minimal().unwrap();
+        session
+    };
+
+    // 40% Fire Resistance on a 1000-damage Fire hit prevents 400 damage across one hit.
+    // 10% prevented recoup over 8 s = 40 / 8 = 5.0 Life/s.
+    let base = run_fire(
+        100.0,
+        vec![Modifier::number("FireResist", ModType::Base, 40.0)],
+    );
+    close(base.ehp_terms().unwrap().fire_prevented, 400.0);
+    close(base.output().life_recoup_rate, 5.0);
+
+    // 50% recovery rate and 4-second recoup scale Fire prevented recoup (5 * 1.5 * 2 = 15/s),
+    // and LifeRecoupRate derived detail inputs reconstruct the rate cleanly.
+    let fast = run_fire(
+        100.0,
+        vec![
+            Modifier::number("FireResist", ModType::Base, 40.0),
+            Modifier::number("LifeRecoveryRate", ModType::Inc, 50.0),
+            Modifier::flag("4SecondLifeRecoup"),
+        ],
+    );
+    close(fast.output().life_recoup_rate, 15.0);
+    let detail = fast.derived_detail("LifeRecoupRate").unwrap();
+    let input = |name: &str| detail.inputs.iter().find(|(id, _)| id == name).unwrap().1;
+    close(input("ElementalPreventedRecoup"), 4000.0);
+    let rebuilt = (input("RecoupableDamage") * input("RecoupPercent")
+        + input("TypedRecoup")
+        + input("PhysicalDamagePrevented") * input("PreventedRecoupPercent")
+        + input("ElementalPreventedRecoup")
+        + input("ChaosDamagePrevented") * input("ChaosPreventedRecoupPercent"))
+        / 100.0
+        / input("RecoupDuration")
+        * input("RecoupRecovery");
+    close(rebuilt, fast.output().life_recoup_rate);
+
+    // Negative Fire Resistance prevents nothing; later FireDamageTaken multipliers do not create prevented damage.
+    let weak = run_fire(
+        100.0,
+        vec![
+            Modifier::number("FireResist", ModType::Base, -30.0),
+            Modifier::number("FireDamageTaken", ModType::More, -50.0),
+        ],
+    );
+    close(weak.ehp_terms().unwrap().fire_prevented, 0.0);
+    close(weak.output().life_recoup_rate, 0.0);
+
+    // Cold and Lightning variants work identically via Elemental prevented recoup.
+    for (line, enemy_mod) in [
+        (
+            "10% of Cold Damage prevented Recouped as Life",
+            "EnemyColdDamage",
+        ),
+        (
+            "10% of Lightning Damage prevented Recouped as Life",
+            "EnemyLightningDamage",
+        ),
+    ] {
+        let mut session = super::support::session(MinimalInput {
+            base_life: 100.0,
+            ..Default::default()
+        });
+        session.add_modifier_texts(&[line]).unwrap();
+        session.add_modifiers([Modifier::number("ElementalResist", ModType::Base, 50.0)]);
+        session.add_enemy_modifiers([
+            Modifier::number(enemy_mod, ModType::Base, 1000.0),
+            Modifier::flag("NeverCrit"),
+        ]);
+        session.perform_minimal().unwrap();
+        // 500 prevented * 10% / 8s = 6.25/s.
+        close(session.output().life_recoup_rate, 6.25);
+    }
+}

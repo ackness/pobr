@@ -1,5 +1,6 @@
 import { gemDescription } from '../../lib/gemDescriptions';
 import { useGemDescriptions } from '../../hooks/useGemDescriptions';
+import { useChineseScriptVersion } from '../../hooks/useChineseScriptVersion';
 import { GemDescriptionPanel, type MinionComparisonInfo } from './GemDescriptionPanel';
 import { Popover, PopoverAnchor, PopoverContent } from '../ui/popover';
 import { usePanelActive } from '../shared/UiContext';
@@ -119,6 +120,7 @@ export function rankGemResults(entries: GemCatalogEntry[], query: string, colour
 
 export function GemPicker({ entries, placeholder, disabled, lang, onPick, supportCompare }: Props) {
   const tt = useMemo(() => bindT(lang), [lang]);
+  const scriptVersion = useChineseScriptVersion();
   const active = usePanelActive();
   const [open, setOpen] = useState(false);
   const descriptions = useGemDescriptions(open && !disabled && active);
@@ -176,7 +178,7 @@ export function GemPicker({ entries, placeholder, disabled, lang, onPick, suppor
     return () => document.removeEventListener('pointerdown', onDown);
   }, [open]);
 
-  const filtered = useMemo(() => rankGemResults(entries, query, colour, lang), [entries, query, colour, lang]);
+  const filtered = useMemo(() => { void scriptVersion; return rankGemResults(entries, query, colour, lang); }, [entries, query, colour, lang, scriptVersion]);
   const highlight = useMemo(() => {
     if (!filtered.length) return 0;
     if (highlightId) {

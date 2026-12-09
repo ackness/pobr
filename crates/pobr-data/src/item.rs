@@ -193,3 +193,20 @@ impl LimbSlot {
         }
     }
 }
+
+/// Whether `item_class` is any shield class (including 1.0's split shield classes).
+pub fn is_shield_item_class(item_class: &str) -> bool {
+    matches!(
+        item_class,
+        "Shield"
+            | "Shields"
+            | "Tower Shield"
+            | "Tower Shields"
+            | "Crest Shield"
+            | "Crest Shields"
+            | "Targe"
+            | "Targes"
+            | "Buckler"
+            | "Bucklers"
+    )
+}

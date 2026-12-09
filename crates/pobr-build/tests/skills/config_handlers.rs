@@ -74,6 +74,204 @@ fn armour_break_config_changes_physical_damage_and_respects_the_effective_view()
     );
 }
 
+fn config_for_patch(patch: &str) -> (BuildData, Vec<serde_json::Value>) {
+    use pobr_gamedata::{GameData, ruleset::ConfigCatalog};
+    use std::{collections::BTreeMap, sync::Arc};
+    let mut data = data().clone();
+    let rows = include_bytes!("../../../../rules/engine/overlay/config_options.json");
+    let game = GameData::from_memory(BTreeMap::from([
+        ("manifest.json".into(), serde_json::to_vec(&serde_json::json!({"schema_version":2, "poe_version":patch, "languages":[], "domains":{"base":[], "overlay":[]}})).unwrap()),
+        ("overlay/config_options.json".into(), rows.to_vec()),
+        ("base/active_skill_types.json".into(), std::fs::read(pobr_gamedata::current_data_dir().join("base/active_skill_types.json")).unwrap()),
+        ("base/monster_scaling.json".into(), serde_json::to_vec(&data.constants.monster_scaling).unwrap()),
+    ]));
+    let constants = pobr_build::load_runtime_constants(&game).unwrap();
+    Arc::make_mut(&mut data.constants).poe_1_0_enemy_rules = constants.poe_1_0_enemy_rules;
+    data.config_catalog = Some(Arc::new(ConfigCatalog::new(
+        game.config_options().unwrap().options,
+    )));
+    (data, game.effective_config_rows().unwrap())
+}
+
+#[test]
+fn frostfire_uses_explicit_freezes_for_one_ignite_only() {
+    use pobr_data::catalog::SkillDamageStat;
+
+    const SUPPORT: &str = "SupportFrostfirePlayer";
+    const INPUT: &str = "frostfireFreezesConsumed";
+    let (mut modern, modern_options) = config_for_patch("1.0.0");
+    let (old, old_options) = config_for_patch("0.5.5.10");
+    assert!(modern_options.iter().any(|r| r["var"] == INPUT));
+    assert!(!old_options.iter().any(|r| r["var"] == INPUT));
+
+    let snapshot = modern.skill_stat_sets.get_mut(SUPPORT).unwrap();
+    // Pin the historical compatibility layout independently of future data packs.
+    snapshot.sets.truncate(1);
+    let set = &mut snapshot.sets[0];
+    set.levels.clear();
+    set.constant_stats = [
+        ("ignite_effect_+%_final_against_frozen_enemies", 50.0),
+        (
+            "support_frostfire_ignite_effect_+%_final_vs_frozen_unique_enemies",
+            25.0,
+        ),
+    ]
+    .map(|(stat, value)| SkillDamageStat {
+        stat: stat.into(),
+        value,
+    })
+    .into();
+    set.implicit_stats = vec!["never_freeze".into(), "remove_freeze_on_ignite".into()];
+
+    let run = |data: &BuildData, skill: &str, supported, frozen, effective, enemy, count: &str| {
+        let count = if count.is_empty() {
+            String::new()
+        } else {
+            format!(r#"<Input name="{INPUT}" {count}/>"#)
+        };
+        let build = parse_build(&format!(r#"<PathOfBuilding2>
+<Build level="80" className="Warrior" mainSocketGroup="1"/>
+<Skills><Skill enabled="true"><Gem skillId="{skill}" level="20" enabled="true"/><Gem skillId="{SUPPORT}" level="1" enabled="{supported}"/></Skill></Skills>
+<Items activeItemSet="1"><Item id="1">Rarity: NORMAL
+Wooden Club
+Implicits: 0
+</Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet></Items>
+<Config><Input name="enemyIsBoss" string="{enemy}"/><Input name="conditionEnemyFrozen" boolean="{frozen}"/>{count}</Config>
+</PathOfBuilding2>"#)).unwrap();
+        pobr_build::calculate_with_data_session(
+            &build,
+            data,
+            &DataOrchestratorOptions {
+                mode_effective: effective,
+                extra_modifier_texts: [
+                    "Adds 100 to 100 Fire Damage to Attacks",
+                    "100% chance to Ignite",
+                    "100% chance to Poison on Hit",
+                    "100% chance to inflict Bleeding on Hit",
+                ]
+                .map(str::to_owned)
+                .into(),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    };
+    let armor_breaker = "ArmourBreakerPlayer";
+    let compare = |base: &OutputTable, changed: &OutputTable, factor: f64| {
+        assert!(base.ignite_dps > 0.0);
+        assert!((changed.ignite_dps / base.ignite_dps - factor).abs() < 1e-6);
+        assert_eq!(changed.total_hit_avg, base.total_hit_avg);
+        assert_eq!(changed.poison_dps, base.poison_dps);
+        assert_eq!(changed.bleed_dps, base.bleed_dps);
+    };
+    let six = r#"number="6""#;
+    for enemy in ["None", "Pinnacle"] {
+        let baseline = run(&modern, armor_breaker, true, true, true, enemy, "");
+        assert!(baseline.output().poison_dps > 0.0 && baseline.output().bleed_dps > 0.0);
+        let bare = run(&modern, armor_breaker, false, true, true, enemy, "");
+        compare(bare.output(), baseline.output(), 1.0);
+        for (count, factor) in [
+            (r#"number="0""#, 1.0),
+            (r#"number="-1""#, 1.0),
+            (r#"number="1.5""#, 1.0),
+            (r#"boolean="true""#, 1.0),
+            (r#"number="1""#, 1.50),
+            (r#"number="2""#, 1.75),
+            (six, 2.75),
+        ] {
+            let changed = run(&modern, armor_breaker, true, true, true, enemy, count);
+            compare(baseline.output(), changed.output(), factor);
+        }
+    }
+    for (skill, supported, frozen, effective) in [
+        (armor_breaker, false, true, true),
+        (armor_breaker, true, false, true),
+        (armor_breaker, true, true, false),
+    ] {
+        let baseline = run(&modern, skill, supported, frozen, effective, "None", "");
+        let changed = run(&modern, skill, supported, frozen, effective, "None", six);
+        compare(baseline.output(), changed.output(), 1.0);
+    }
+    // The enabled support cannot override a host's native Freeze consumption gate.
+    modern
+        .granted_effects
+        .get_mut(armor_breaker)
+        .unwrap()
+        .skill_types
+        .push("SkillConsumesIgnite".into());
+    let excluded = run(&modern, armor_breaker, true, true, true, "None", six);
+    let baseline = run(&modern, armor_breaker, false, true, true, "None", "");
+    compare(baseline.output(), excluded.output(), 1.0);
+    modern
+        .granted_effects
+        .get_mut(armor_breaker)
+        .unwrap()
+        .skill_types
+        .pop();
+
+    let legacy = run(&old, armor_breaker, true, true, true, "None", "");
+    let ignored = run(&old, armor_breaker, true, true, true, "None", six);
+    compare(legacy.output(), ignored.output(), 1.0);
+
+    // A changed layout follows mapped data alone; the previous bonuses cannot stack.
+    modern.skill_stat_sets.get_mut(SUPPORT).unwrap().sets[0]
+        .constant_stats
+        .push(SkillDamageStat {
+            stat: "active_skill_ignite_effect_+%_final".into(),
+            value: 40.0,
+        });
+    let changed = run(&modern, armor_breaker, true, true, true, "None", six);
+    compare(baseline.output(), changed.output(), 1.40);
+    assert!(
+        changed
+            .unsupported_modifier_texts()
+            .iter()
+            .any(|line| line.contains("unrecognized Frostfire stat layout"))
+    );
+}
+
+#[test]
+fn critical_weakness_follows_the_pack_not_the_imported_build() {
+    for (patch, modern) in [("0.5.5.10", false), ("1.0.0.1", true)] {
+        let (data, options) = config_for_patch(patch);
+        assert_eq!(data.constants.poe_1_0_enemy_rules, modern);
+        let shown = options
+            .iter()
+            .find(|r| r["var"] == "enemyCriticalWeaknessStacks")
+            .unwrap();
+        assert_eq!(
+            shown["default"]["placeholder_number"].as_f64(),
+            Some(if modern { 10.0 } else { 20.0 })
+        );
+        let lines = [
+            "Base Critical Hit Chance for Attacks with Weapons is 10%",
+            "200% increased Critical Hit Chance",
+        ];
+        for (enabled, stacks, old, new) in [
+            (false, Some(2), 30.0, 30.0),
+            (true, Some(0), 30.0, 30.0),
+            (true, Some(2), 33.0, 32.0),
+            (true, Some(30), 60.0, 40.0),
+            (true, None, 60.0, 40.0),
+        ] {
+            let mut config =
+                format!(r#"<Input name="conditionEnemyCriticalWeakness" boolean="{enabled}"/>"#);
+            if let Some(n) = stacks {
+                config.push_str(&format!(
+                    r#"<Input name="enemyCriticalWeaknessStacks" number="{n}"/>"#
+                ));
+            }
+            // Before the attack's independent accuracy confirmation roll.
+            let actual = calculate(&data, &config, true, &lines).pre_effective_crit_chance * 100.0;
+            assert!(
+                (actual - if modern { new } else { old }).abs() < 1e-8,
+                "{patch}, {config}: {actual}"
+            );
+            assert!((calculate(&data, &config, false, &lines).crit_chance - 0.30).abs() < 1e-8);
+        }
+    }
+}
+
 #[test]
 fn blind_effect_override_scales_the_enemy_ratings() {
     let data = data();
@@ -171,6 +369,118 @@ fn configured_spell(
         },
     )
     .unwrap()
+}
+
+#[test]
+fn corrupted_blood_uses_only_life_actually_lost_to_a_later_hit() {
+    let (modern, options) = config_for_patch("1.0.0");
+    let (old, old_options) = config_for_patch("0.5.5.10");
+    for (rows, new) in [(options, true), (old_options, false)] {
+        assert_eq!(
+            rows.iter().any(|r| r["var"] == "selfCorruptedBloodStored"),
+            new
+        );
+        assert_eq!(
+            rows.iter()
+                .any(|r| r["var"] == "conditionCorruptingCryStages"),
+            !new
+        );
+    }
+    let hit = r#"<Input name="enemyPhysicalDamage" number="100"/><Input name="enemyFireDamage" number="0"/><Input name="enemyColdDamage" number="0"/><Input name="enemyLightningDamage" number="0"/><Input name="enemyChaosDamage" number="0"/><Input name="enemyCritChance" number="0"/>"#;
+    let scenario = |data: &BuildData, stored, recovered, applied, mods: &[&str]| {
+        calculate(
+            data,
+            &format!(
+                r#"{hit}<Input name="selfCorruptedBloodStored" number="{stored}"/><Input name="selfCorruptedBloodExcessRecovery" number="{recovered}"/><Input name="incomingCorruptedBloodApplied" number="{applied}"/>"#
+            ),
+            true,
+            mods,
+        )
+    };
+    let plain = scenario(&modern, 0, 0, 0, &[]);
+    let view = |out: &OutputTable| out.ehp_terms.unwrap().corrupted_blood;
+    assert!(view(&plain).is_none());
+    assert!(view(&scenario(&old, 60, 0, 0, &[])).is_none());
+    for (stored, recovered, applied, mods, before, lost, extra, remaining) in [
+        (60, 0, 0, &[][..], 60.0, 100.0, 60.0, 0.0),
+        (60, 20, 0, &[], 40.0, 100.0, 40.0, 0.0),
+        (60, 0, 30, &[], 60.0, 100.0, 0.0, 90.0),
+        (
+            60,
+            0,
+            0,
+            &["+150 to maximum Energy Shield"],
+            60.0,
+            0.0,
+            0.0,
+            60.0,
+        ),
+        (
+            60,
+            0,
+            30,
+            &["Immune to Corrupted Blood"],
+            0.0,
+            100.0,
+            0.0,
+            0.0,
+        ),
+        (
+            10000,
+            0,
+            50,
+            &[],
+            plain.life * 0.5,
+            100.0,
+            0.0,
+            plain.life * 0.5,
+        ),
+    ] {
+        let out = scenario(&modern, stored, recovered, applied, mods);
+        let blood = view(&out).unwrap();
+        assert_eq!(
+            (
+                blood.stored_before_hit,
+                blood.life_lost_to_damage,
+                blood.extra_life_lost,
+                blood.stored_after_hit
+            ),
+            (before, lost, extra, remaining)
+        );
+        assert_eq!(out.total_build_degen, plain.total_build_degen);
+        if mods.is_empty() {
+            assert_eq!(out.total_ehp, plain.total_ehp);
+        }
+    }
+}
+
+#[test]
+fn corrupted_cry_does_not_convert_legacy_dot_into_stored_life() {
+    use pobr_build::{Build, SocketGroup, calculate_with_data_session};
+    let mut data = data().clone();
+    for id in [
+        "TriggeredCorruptingCryPlayer",
+        "TriggeredCorruptingCryTwoPlayer",
+        "TriggeredCorruptingCryThreePlayer",
+    ] {
+        let build = Build::new().add_socket_group(SocketGroup::new().with_gem_skill(id, 20));
+        for modern in [false, true] {
+            std::sync::Arc::make_mut(&mut data.constants).poe_1_0_enemy_rules = modern;
+            let session = calculate_with_data_session(&build, &data, &Default::default()).unwrap();
+            assert_eq!(
+                session.output().skill_total_dot > 0.0,
+                !modern,
+                "{id} {modern}"
+            );
+            assert_eq!(
+                session
+                    .unsupported_modifier_texts()
+                    .iter()
+                    .any(|text| text.contains("1.0 stored amount")),
+                modern
+            );
+        }
+    }
 }
 
 #[test]
@@ -1218,4 +1528,109 @@ Implicits: 0
             );
         }
     }
+}
+
+#[test]
+fn one_zero_updates_exposure_default_retires_qimah_and_keeps_other_interludes() {
+    use pobr_gamedata::{GameData, data_version, repo_data_root};
+    use pobr_rules::rules::config_interpreter::{ConfigInputValue, RawConfigInputs, interpret};
+    use pobr_rules::rules::registry::HandlerRegistry;
+
+    let overlay_bytes = std::fs::read(
+        repo_data_root()
+            .join(data_version())
+            .join("overlay/config_options.json"),
+    )
+    .unwrap();
+    let pack = |patch: &str, overlay: Vec<u8>| {
+        let mut files = std::collections::BTreeMap::new();
+        files.insert(
+            "manifest.json".to_string(),
+            serde_json::to_vec(&serde_json::json!({
+                "schema_version": 2,
+                "poe_version": patch,
+                "languages": [],
+                "domains": {"base": [], "overlay": ["config_options.json"]},
+            }))
+            .unwrap(),
+        );
+        files.insert("overlay/config_options.json".to_string(), overlay);
+        GameData::from_memory(files)
+    };
+
+    let old_game = pack("0.5.5.10", overlay_bytes.clone());
+    let old_rows = old_game.effective_config_rows().unwrap();
+    assert!(
+        old_rows
+            .iter()
+            .any(|row| row["var"] == "questInterlude 2QimahSeven Pillars")
+    );
+
+    let new_game = pack("1.0.0", overlay_bytes.clone());
+    let new_rows = new_game.effective_config_rows().unwrap();
+    assert!(
+        !new_rows
+            .iter()
+            .any(|row| row["var"] == "questInterlude 2QimahSeven Pillars")
+    );
+    for retained in [
+        "questInterlude 2Khari CrossingMolten Shrine",
+        "questInterlude 3Kriar VillageLythara",
+    ] {
+        assert!(
+            new_rows.iter().any(|row| row["var"] == retained),
+            "expected {retained} to remain in 1.0"
+        );
+    }
+
+    for (game, expected_pct, label) in [(&old_game, 20.0, "-20%"), (&new_game, 30.0, "-30%")] {
+        let rows = game.effective_config_rows().unwrap();
+        let options = game.config_options().unwrap().options;
+        let registry = HandlerRegistry::default();
+        for (var, mod_name) in [
+            ("conditionEnemyColdExposure", "ColdExposure"),
+            ("conditionEnemyFireExposure", "FireExposure"),
+            ("conditionEnemyLightningExposure", "LightningExposure"),
+        ] {
+            let row = rows.iter().find(|r| r["var"] == var).unwrap();
+            assert!(
+                row["tooltip"].as_str().unwrap().contains(label),
+                "{var} tooltip should contain {label}: {}",
+                row["tooltip"]
+            );
+            let value = row["effects"][0]["value"]["value"].as_f64().unwrap();
+            assert_eq!(value, expected_pct, "{var}");
+            let raw = RawConfigInputs::new().with(var, ConfigInputValue::Bool(true));
+
+            let out = interpret(&options, &raw, &registry);
+            let exposure_mod = out
+                .enemy_mods
+                .iter()
+                .find(|m| {
+                    m.name.as_str() == mod_name
+                        && matches!(m.mod_type, pobr_data::prelude::ModType::Base)
+                })
+                .unwrap();
+            assert_eq!(exposure_mod.value.as_number(), Some(expected_pct));
+        }
+    }
+
+    // Custom pack Exposure values other than the legacy 20% default must not be overwritten.
+    let mut custom_json: serde_json::Value = serde_json::from_slice(&overlay_bytes).unwrap();
+    let cold = custom_json["options"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|row| row["var"] == "conditionEnemyColdExposure")
+        .unwrap();
+    cold["tooltip"] = serde_json::json!("Custom -15% Cold Resistance.");
+    cold["effects"][0]["value"]["value"] = serde_json::json!(15.0);
+    let custom_game = pack("1.0.0", serde_json::to_vec(&custom_json).unwrap());
+    let custom_rows = custom_game.effective_config_rows().unwrap();
+    let custom_cold = custom_rows
+        .iter()
+        .find(|r| r["var"] == "conditionEnemyColdExposure")
+        .unwrap();
+    assert_eq!(custom_cold["effects"][0]["value"]["value"], 15.0);
+    assert_eq!(custom_cold["tooltip"], "Custom -15% Cold Resistance.");
 }

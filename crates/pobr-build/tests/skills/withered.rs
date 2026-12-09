@@ -5,7 +5,11 @@
 //! It counts when one of the character's skills, its Presence or one of its
 //! minions can inflict Withered, and for nobody else.
 
-use pobr_build::{BuildData, DataOrchestratorOptions, calculate_with_data, parse_build};
+use pobr_build::{
+    Build, BuildData, DataOrchestratorOptions, calculate_with_data, calculate_with_data_session,
+    parse_build,
+};
+use pobr_data::constants::DamageType;
 
 /// A spell whose hit is Chaos damage only.
 const HEXBLAST: &str = r#"<Gem gemId="Metadata/Items/Gems/SkillGemHexblast" skillId="HexblastPlayer" nameSpec="Hexblast" level="20" quality="0" enabled="true"/>"#;
@@ -104,6 +108,124 @@ fn a_chance_for_spells_counts_for_a_spell() {
 fn withered_changes_chaos_damage_only() {
     let data = data();
     assert!((gain(&data, FIREBALL, "", 10, &[INFLICTS]) - 1.0).abs() < 1e-9);
+    let mut modern = data.clone();
+    std::sync::Arc::make_mut(&mut modern.constants).poe_1_0_enemy_rules = true;
+    for skill in [HEXBLAST, FIREBALL] {
+        assert!((gain(&modern, skill, "", 10, &[INFLICTS]) - 1.0).abs() < 1e-9);
+    }
+}
+
+pub(super) const BLACKFLAME_OLD_LINE: &str =
+    "Withered you inflict also increases Fire Damage taken";
+pub(super) const WITHERING_DISINTEGRATION_LINE: &str =
+    "Withered you inflict also increases Chaos Hit Damage Taken";
+
+pub(super) fn blackflame_build(
+    text: &str,
+    source: Option<&str>,
+    equipped: bool,
+    stacks: u32,
+) -> Build {
+    let source = source.unwrap_or(WITHERING_PRESENCE);
+    let active = if equipped { 1 } else { 2 };
+    // Use the actual affix without the ring's unrelated Ignite-to-Chaos line.
+    parse_build(&format!(
+        r#"<PathOfBuilding2>
+<Build level="80" className="Witch" mainSocketGroup="1"/>
+<Skills><Skill enabled="true">{FIREBALL}</Skill><Skill enabled="true">{source}</Skill></Skills>
+<Items activeItemSet="{active}"><Item id="1">Rarity: UNIQUE
+Blackflame
+Amethyst Ring
+Implicits: 0
+{text}
+</Item><ItemSet id="1"><Slot name="Ring 1" itemId="1"/></ItemSet><ItemSet id="2"/></Items>
+<Config><Input name="multiplierWitheredStackCount" number="{stacks}"/></Config>
+</PathOfBuilding2>"#
+    ))
+    .unwrap()
+}
+
+#[test]
+fn blackflame_extends_only_player_inflicted_withered_to_fire_hits_in_1_0() {
+    let old = BLACKFLAME_OLD_LINE;
+    const NEW_LINE: &str = "Withered you inflict also increases Fire Hit damage taken by enemies";
+    // Withering Touch can support the warrior's attack, not the summoning skill itself.
+    const MINION_ONLY: &str = r#"<Gem skillId="SummonSkeletalWarriorsPlayer" level="20" enabled="true"/><Gem gemId="Metadata/Items/Gems/SupportGemWitheringTouch" skillId="SupportWitheringTouchPlayer" level="1" enabled="true"/>"#;
+    let mut snapshot = data().clone();
+    for (modern, equipped, source, effective, text, hit, ignite) in [
+        (true, true, None, true, old, 1.5, 1.5),
+        (true, true, None, true, NEW_LINE, 1.5, 1.5),
+        (true, false, None, true, old, 1.0, 1.5),
+        (true, true, Some(MINION_ONLY), true, old, 1.0, 1.5),
+        (true, true, Some(""), true, old, 1.0, 1.0),
+        (true, true, None, false, old, 1.0, 1.0),
+        (false, true, None, true, old, 1.0, 1.0),
+    ] {
+        std::sync::Arc::make_mut(&mut snapshot.constants).poe_1_0_enemy_rules = modern;
+        let run = |stacks| {
+            let build = blackflame_build(text, source, equipped, stacks);
+            let session = calculate_with_data_session(
+                &build,
+                &snapshot,
+                &DataOrchestratorOptions {
+                    mode_effective: effective,
+                    extra_modifier_texts: vec![
+                        "100% chance to Ignite".into(),
+                        "Minions gain 20% of Physical Damage as Chaos Damage".into(),
+                    ],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            assert!(
+                !session
+                    .unsupported_modifier_texts()
+                    .iter()
+                    .any(|line| line == text)
+            );
+            assert_eq!(
+                session
+                    .hit_mitigation_mods(0, &[DamageType::Fire])
+                    .iter()
+                    .flat_map(|(_, lines)| &lines.taken)
+                    .any(|line| line.active
+                        && line.modifier.origin.as_ref().is_some_and(|origin| {
+                            origin.source_id.id == "item.ring1.explicit"
+                                && origin.raw_text.as_deref() == Some(text)
+                        })),
+                hit > 1.0 && stacks > 0
+            );
+            let output = session.output();
+            assert!(output.dps > 0.0 && output.ignite_dps > 0.0);
+            [output.dps, output.ignite_dps]
+        };
+        let base = run(0);
+        let withered = run(10);
+        for (index, expected) in [hit, ignite].into_iter().enumerate() {
+            assert!(
+                (withered[index] / base[index] - expected).abs() < 1e-8,
+                "modern={modern} equipped={equipped} source={source:?} effective={effective} index={index}: {base:?} -> {withered:?} (expected ×{expected})"
+            );
+        }
+    }
+}
+
+#[test]
+fn withering_disintegration_extends_player_inflicted_withered_to_chaos_hits_in_1_0() {
+    let mut modern = data().clone();
+    std::sync::Arc::make_mut(&mut modern.constants).poe_1_0_enemy_rules = true;
+    assert!((gain(&modern, HEXBLAST, WITHERING_PRESENCE, 10, &[]) - 1.0).abs() < 1e-9);
+    assert!(
+        (gain(
+            &modern,
+            HEXBLAST,
+            WITHERING_PRESENCE,
+            10,
+            &[WITHERING_DISINTEGRATION_LINE],
+        ) - 1.50)
+            .abs()
+            < 1e-9
+    );
 }
 
 /// 20% increased magnitude makes a stack 6%; 10% leaves it at a whole 5%.

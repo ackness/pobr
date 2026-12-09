@@ -385,7 +385,7 @@ export function ItemsPanel({ session, lang, onUpgrade, initialSlot }: Props) {
       endFit(true);
     }} />;
 
-  const slotButton = (slot: string, label = slotLabel(lang, slot)) => {
+  const slotButton = (slot: string) => {
     const text = textOf(slot);
     const name = text ? slotName(slot) : null;
     return (
@@ -396,14 +396,13 @@ export function ItemsPanel({ session, lang, onUpgrade, initialSlot }: Props) {
         }`}
         onClick={() => select(slot)}
         aria-pressed={selected === slot}
-        aria-label={label}
       >
         {shown.current && text && <span key={text} className="doll-pulse" aria-hidden="true" />}
         <span className="doll-symbol"><SlotSymbol slot={slot} /></span>
         <span className="doll-slot-label">
           {slotLabel(lang, slot)}
           {hasNote(slot) && <span className="note-dot" aria-hidden />}
-          {session.editorDrafts[itemDraftKey(slot, session.activeWeaponSet)] !== undefined && <span className="ui-badge">{tt('editor.draft')}</span>}
+          {session.editorDrafts[itemDraftKey(slot, session.activeWeaponSet)] !== undefined && <>{' '}<span className="ui-badge">{tt('editor.draft')}</span></>}
         </span>
         {name ? (
           // The name joins a rare or unique item's own name and its base with a dot; the figure shows them on two lines.
@@ -430,7 +429,7 @@ export function ItemsPanel({ session, lang, onUpgrade, initialSlot }: Props) {
       {crafting && <ItemCrafter selectedSlot={selected} session={session} lang={lang} />}
       <div className="items-workspace">
       <article className="items-equipped items-doll">
-      <PaperDoll slot={(id) => slotButton(id, isUtilitySlot(id) ? id : undefined)} utilitySlots={UTILITY_SLOTS} limbSlots={LIMB_SLOTS}
+      <PaperDoll slot={slotButton} utilitySlots={UTILITY_SLOTS} limbSlots={LIMB_SLOTS}
         limbsInUse={session.limbs.length > 0} labels={{ body: tt('items.title'), utility: tt('items.flasks'), limbs: tt('items.limbs'), limbsHint: tt('items.limbsHint') }} />
       </article>
       <div className="items-collection">

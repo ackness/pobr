@@ -737,6 +737,49 @@ fn every_registered_state_reader_is_inactive_off_and_applied_on() {
     use pobr_build::calc_orchestrator::READ_UNDER_A_STATE;
     let data = data();
     for &(name, ref gate) in READ_UNDER_A_STATE {
+        if matches!(
+            name,
+            pobr_calc::calc::withered::WITHERED_FIRE_HITS
+                | pobr_calc::calc::withered::WITHERED_CHAOS_HITS
+        ) {
+            use super::withered::{
+                BLACKFLAME_OLD_LINE, WITHERING_DISINTEGRATION_LINE, blackflame_build,
+            };
+            let line_text = if name == pobr_calc::calc::withered::WITHERED_FIRE_HITS {
+                BLACKFLAME_OLD_LINE
+            } else {
+                WITHERING_DISINTEGRATION_LINE
+            };
+            let mut modern = data.clone();
+            std::sync::Arc::make_mut(&mut modern.constants).poe_1_0_enemy_rules = true;
+            for stacks in [0, 10] {
+                let build = blackflame_build(line_text, None, true, stacks);
+                let diagnosis = diagnose(
+                    &build,
+                    &modern,
+                    &DataOrchestratorOptions {
+                        mode_effective: true,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+                let usage = pobr_build::usage::line_usage(&diagnosis, &build, &modern);
+                let row = line(&usage, "item.ring1.explicit", line_text);
+                let modifier = &row.modifiers[0];
+                assert_eq!(modifier.name, name);
+                if stacks == 0 {
+                    assert_eq!(modifier.status, ModifierStatus::Inactive);
+                    assert_eq!(
+                        modifier.read_gate.as_ref().unwrap().config_option,
+                        gate.config_option
+                    );
+                } else {
+                    assert_eq!(modifier.status, ModifierStatus::Applied);
+                    assert!(usage.reads.contains_key(name));
+                }
+            }
+            continue;
+        }
         let text = match name {
             "ArmourBreakFireDamageTaken" => {
                 "Fully Broken Armour you inflict also increases Fire Damage Taken from Hits"
@@ -1253,6 +1296,87 @@ Implicits: 0
         .find(|line| line.text.as_deref() == Some(focus))
         .unwrap();
     assert_eq!(focus_row.status, LineStatus::Inactive, "{focus_row:?}");
+}
+
+#[test]
+fn split_shield_item_classes_satisfy_using_shield_and_shield_defence_lines() {
+    use pobr_data::catalog::{ArmourBaseStats, BaseItemDef};
+
+    let mut data = data().clone();
+    let shield_line = "100% increased Armour, Evasion and Energy Shield from Equipped Shield";
+    let classes = [
+        ("TestShield", "Shield", true),
+        ("TestShieldPlural", "Shields", true),
+        ("TestTowerShield", "Tower Shield", true),
+        ("TestTowerShieldPlural", "Tower Shields", true),
+        ("TestCrestShield", "Crest Shield", true),
+        ("TestCrestShieldPlural", "Crest Shields", true),
+        ("TestTarge", "Targe", true),
+        ("TestTargePlural", "Targes", true),
+        ("TestBuckler", "Buckler", true),
+        ("TestBucklerPlural", "Bucklers", true),
+        ("TestFocus", "Focus", false),
+    ];
+    for (name, item_class, _) in classes {
+        data.base_items.insert(
+            name.into(),
+            BaseItemDef {
+                id: format!("Metadata/Items/Test/{name}"),
+                name: name.into(),
+                item_class: item_class.into(),
+                drop_level: 1,
+                width: 2,
+                height: 3,
+                tags: vec![],
+                implicits: vec![],
+                mod_domain: 1,
+                weapon: None,
+                armour: Some(ArmourBaseStats {
+                    armour: 100,
+                    evasion: 100,
+                    energy_shield: 100,
+                    ward: 0,
+                    block_chance: Some(25.0),
+                    movement_penalty: None,
+                }),
+                spirit: None,
+                charm_buff: vec![],
+                utility: None,
+                req_str: 0,
+                req_dex: 0,
+                req_int: 0,
+            },
+        );
+    }
+
+    let options = DataOrchestratorOptions {
+        extra_modifier_texts: vec![shield_line.into()],
+        ..Default::default()
+    };
+    for (name, item_class, is_shield) in classes {
+        let build = parse_build(&format!(
+            r#"<PathOfBuilding2>
+<Build level="80" className="Warrior"/>
+<Items activeItemSet="1"><Item id="1">Rarity: NORMAL
+{name}
+Implicits: 0
+</Item><ItemSet id="1"><Slot name="Weapon 2" itemId="1"/></ItemSet></Items>
+</PathOfBuilding2>"#
+        ))
+        .unwrap();
+        let diagnosis = diagnose(&build, &data, &options).unwrap();
+        let ledger = pobr_build::usage::line_usage(&diagnosis, &build, &data);
+        let row = ledger
+            .lines
+            .iter()
+            .find(|line| line.text.as_deref() == Some(shield_line))
+            .unwrap();
+        if is_shield {
+            assert_eq!(row.status, LineStatus::Applied, "{item_class}: {row:?}");
+        } else {
+            assert_eq!(row.status, LineStatus::Inactive, "{item_class}: {row:?}");
+        }
+    }
 }
 
 #[test]

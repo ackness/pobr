@@ -21,7 +21,8 @@ export const itemClassName = (name: string, lang?: Lang) => (lang ? fixedItemCla
   OneHandSword: 'One Hand Swords', TwoHandSword: 'Two Hand Swords', OneHandAxe: 'One Hand Axes',
   TwoHandAxe: 'Two Hand Axes', OneHandMace: 'One Hand Maces', TwoHandMace: 'Two Hand Maces',
   Bow: 'Bows', Crossbow: 'Crossbows', Staff: 'Staves', Wand: 'Wands', Sceptre: 'Sceptres',
-  Shield: 'Shields', Quiver: 'Quivers', Spear: 'Spears', Quarterstaff: 'Quarterstaves',
+  Shield: 'Shields', TowerShield: 'Tower Shields', CrestShield: 'Crest Shields',
+  Targe: 'Targes', Buckler: 'Bucklers', Quiver: 'Quivers', Spear: 'Spears', Quarterstaff: 'Quarterstaves',
 } as Record<string, string>)[name.replace(/\s/g, '')] ?? name;
 
 export function itemNameLabel(original: string, translated: string | undefined, lang: Lang): string {

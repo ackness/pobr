@@ -109,7 +109,7 @@ pub fn gem_judgements<'a>(
         .filter(|id| data.effect(id).is_some_and(|e| !e.is_support));
     std::iter::once(gem_skill_id)
         .chain(secondary)
-        .flat_map(|id| skill_judgements(group, data, id))
+        .flat_map(|id| skill_judgements(group, data, id, true))
         .collect()
 }
 
@@ -118,9 +118,13 @@ fn skill_judgements(
     group: &EnabledGroup<'_>,
     data: &(impl EffectLookup + MinionLookup + ?Sized),
     skill_id: &str,
+    include_minions: bool,
 ) -> impl Iterator<Item = GroupSupportJudgement> {
     std::iter::once(group_judgement(group, data, skill_id)).chain(
-        super::minions::minion_support_judgements(group, data, skill_id),
+        include_minions
+            .then(|| super::minions::minion_support_judgements(group, data, skill_id))
+            .into_iter()
+            .flatten(),
     )
 }
 
@@ -186,6 +190,56 @@ pub fn support_modifiers_with_limits(
     )
 }
 
+/// Sums [`skill_stats::CONSUMED_CHARGE_BENEFIT_DOUBLE_CHANCE`] over the active
+/// skill (if present in `group`) and every compatible support linked to it.
+pub fn group_consumed_charge_benefit_double_chance(
+    group: &EnabledGroup<'_>,
+    data: &dyn BuffEnv,
+    active_skill_id: &str,
+    host_stat_set_index: Option<u32>,
+    use_alt_quality: bool,
+) -> f64 {
+    let sum_stat = |effect_id: &str, level: u32, quality: u32, set_index: Option<u32>| -> f64 {
+        data.effect_stats_with_quality(effect_id, level, quality, set_index, use_alt_quality)
+            .all()
+            .filter(|ds| ds.stat == skill_stats::CONSUMED_CHARGE_BENEFIT_DOUBLE_CHANCE)
+            .map(|ds| ds.value)
+            .sum()
+    };
+    let own: f64 = group
+        .gems
+        .iter()
+        .find(|gem| {
+            gem.skill_id == active_skill_id
+                || data
+                    .additional_effects(&gem.skill_id)
+                    .iter()
+                    .any(|id| id == active_skill_id)
+        })
+        .map_or(0.0, |gem| {
+            sum_stat(
+                active_skill_id,
+                gem.gem_level,
+                gem.quality,
+                host_stat_set_index.or(gem.stat_set_index),
+            )
+        });
+    let supports: f64 = group_judgement(group, data, active_skill_id)
+        .compatible
+        .iter()
+        .map(|sup| {
+            let gem = &group.gems[sup.gem_index];
+            sum_stat(
+                &sup.effect_id,
+                gem.gem_level,
+                gem.quality,
+                support_stat_set_index(sup, group.gems),
+            )
+        })
+        .sum();
+    own + supports
+}
+
 fn support_modifiers_observed(
     ctx: &mut StatMapCtx<'_>,
     group: &EnabledGroup<'_>,
@@ -195,6 +249,14 @@ fn support_modifiers_observed(
     use_alt_quality: bool,
     mut limits: Option<&mut Vec<String>>,
 ) -> Vec<Modifier> {
+    let prev_double_chance = ctx.consumed_charge_benefit_double_chance;
+    ctx.consumed_charge_benefit_double_chance = group_consumed_charge_benefit_double_chance(
+        group,
+        data,
+        active_skill_id,
+        host_stat_set_index,
+        use_alt_quality,
+    );
     let judgement = group_judgement(group, data, active_skill_id);
     let mut host_set_key = None;
     let mut mods = granting_support_modifiers(group, data, active_skill_id);
@@ -221,7 +283,7 @@ fn support_modifiers_observed(
             gem.quality,
             data.quality_applicability_issues(&sup.effect_id, gem.quality, use_alt_quality),
         );
-        let stats = data.effect_stats_with_quality(
+        let mut stats = data.effect_stats_with_quality(
             &sup.effect_id,
             gem.gem_level,
             gem.quality,
@@ -257,6 +319,24 @@ fn support_modifiers_observed(
                 }
             }
         } else {
+            if ctx.poe_1_0_enemy_rules && sup.effect_id == "SupportFrostfirePlayer" {
+                let (replacement, discarded_legacy) = frostfire_1_0(&mut stats);
+                mods.extend(replacement);
+                if discarded_legacy {
+                    let detail = format!(
+                        "Support:SupportFrostfirePlayer:host={active_skill_id}: unrecognized Frostfire stat layout; obsolete frozen-enemy bonuses were not applied"
+                    );
+                    ctx.record(
+                        "ignite_effect_+%_final_against_frozen_enemies",
+                        sup.effect_id.clone(),
+                        "unsupported",
+                        detail.clone(),
+                    );
+                    if let Some(limits) = limits.as_deref_mut() {
+                        limits.push(detail);
+                    }
+                }
+            }
             mods.extend(mapped_effect_stat_modifiers_observed(
             ctx,
             &stats,
@@ -305,7 +385,63 @@ fn support_modifiers_observed(
             mods.push(m);
         }
     }
+    ctx.consumed_charge_benefit_double_chance = prev_double_chance;
     mods
+}
+
+fn frostfire_1_0(stats: &mut crate::skill_env::EffectStats) -> (Option<Modifier>, bool) {
+    use pobr_data::modifier::KeywordFlags;
+
+    const FROZEN: &str = "ignite_effect_+%_final_against_frozen_enemies";
+    const UNIQUE: &str = "support_frostfire_ignite_effect_+%_final_vs_frozen_unique_enemies";
+    const UNITS: &str = "FrostfireIgniteBonusUnits";
+    let mut frozen = false;
+    let mut unique = false;
+    // shortcut: the 1.0 patch notes replace the pinned pre-1.0 layout. Once the
+    // native rows are available, map their semantics instead of guessing new IDs.
+    let known = stats.all().all(|row| match (row.stat.as_str(), row.value) {
+        (FROZEN, 50.0) if !frozen => {
+            frozen = true;
+            true
+        }
+        (UNIQUE, 25.0) if !unique => {
+            unique = true;
+            true
+        }
+        ("never_freeze" | "remove_freeze_on_ignite", 1.0) => true,
+        _ => false,
+    }) && frozen
+        && unique;
+    let mut removed = false;
+    for segment in [&mut stats.base, &mut stats.quality] {
+        segment.retain(|row| {
+            let legacy = matches!(row.stat.as_str(), FROZEN | UNIQUE);
+            removed |= legacy;
+            !legacy
+        });
+    }
+    let modifier = known.then(|| {
+        Modifier::number("AilmentMagnitude", ModType::More, 25.0)
+            .with_keyword_flags(KeywordFlags::IGNITE)
+            .with_tag(crate::ModTag::condition("Effective", false))
+            .with_tag(crate::ModTag::condition("EnemyFrozen", false))
+            .with_tag(crate::ModTag::MultiplierThreshold {
+                var: UNITS.into(),
+                threshold: 2.0,
+                upper: false,
+            })
+            .with_tag(crate::ModTag::multiplier(UNITS, 1.0, None))
+            .with_origin(
+                ModifierSource::new(SourceId::new(
+                    SourceKind::SupportGem,
+                    format!("SupportFrostfirePlayer.{FROZEN}"),
+                ))
+                .with_raw_text(
+                    "Frostfire (1.0.0): 25% more Ignite Damage plus 25% per Freeze consumed",
+                ),
+            )
+    });
+    (modifier, removed && !known)
 }
 
 /// A shared set can describe a support-granted active effect. Classify only
@@ -482,6 +618,9 @@ pub fn buff_skill_specs(
                             level,
                             skill_stats::CONSUMED_CHARGE_BENEFIT_DOUBLE_CHANCE,
                         ),
+                        cannot_consume_charges: group_judgement(&group, data, skill_id)
+                            .final_skill_types
+                            .contains("CannotConsumeCharges"),
                     };
                     let buff_mods = player_buff_stat_modifiers(
                         ctx,
@@ -769,15 +908,19 @@ fn stat_on_skill_and_supports(
     own + supports
 }
 
-/// The first enabled active skill of the build that inflicts Withered, by
-/// its own stats or by those of a support that applies to it
-/// ([`skill_stats::inflicts_withered`]). Any of the character's skills can
-/// put Withered on the enemy the calculated skill then hits.
+/// The first enabled active skill that can inflict Withered. A support
+/// applying only to the summoned actor counts only with `include_minions`.
 pub fn skill_inflicting_withered(
     groups: &dyn SocketGroupView,
     data: &dyn BuffEnv,
+    include_minions: bool,
 ) -> Option<String> {
-    skill_with_stat(groups, data, skill_stats::inflicts_withered)
+    skill_with_stat(
+        groups,
+        data,
+        skill_stats::inflicts_withered,
+        include_minions,
+    )
 }
 
 /// The first enabled active skill that inflicts Incision, on its own or
@@ -787,7 +930,7 @@ pub fn skill_inflicting_incision(
     groups: &dyn SocketGroupView,
     data: &dyn BuffEnv,
 ) -> Option<String> {
-    skill_with_stat(groups, data, skill_stats::inflicts_incision)
+    skill_with_stat(groups, data, skill_stats::inflicts_incision, true)
 }
 
 /// The first enabled active skill of the build whose hits Crush their
@@ -795,7 +938,7 @@ pub fn skill_inflicting_incision(
 /// (Styrn's Ferocity, [`skill_stats::crushes_on_hit`]). A target is Crushed
 /// for seconds, so the calculated skill then hits a Crushed enemy.
 pub fn skill_crushing_on_hit(groups: &dyn SocketGroupView, data: &dyn BuffEnv) -> Option<String> {
-    skill_with_stat(groups, data, skill_stats::crushes_on_hit)
+    skill_with_stat(groups, data, skill_stats::crushes_on_hit, true)
 }
 
 /// The first enabled active skill of the build that has a non-zero stat
@@ -805,6 +948,7 @@ fn skill_with_stat(
     groups: &dyn SocketGroupView,
     data: &dyn BuffEnv,
     wanted: fn(&str) -> bool,
+    include_minions: bool,
 ) -> Option<String> {
     let inflicts = |effect_id: &str, level: u32, quality: u32, set_index: Option<u32>| {
         data.effect_stats(effect_id, level, quality, set_index)
@@ -827,7 +971,7 @@ fn skill_with_stat(
                     continue;
                 }
                 let by_support = || {
-                    skill_judgements(&group, data, skill_id)
+                    skill_judgements(&group, data, skill_id, include_minions)
                         .flat_map(|judgement| judgement.compatible)
                         .any(|sup| {
                             let host = &group.gems[sup.gem_index];
@@ -888,7 +1032,7 @@ pub fn strongest_skill_blind(
                 // Protector, not the non-damaging summoning action. Resolve
                 // each minion skill separately: incompatible support payloads
                 // on different attacks must not be summed into one Blind.
-                for judgement in skill_judgements(&group, data, skill_id) {
+                for judgement in skill_judgements(&group, data, skill_id, true) {
                     let by_supports: f64 = judgement
                         .compatible
                         .iter()
@@ -1294,7 +1438,7 @@ pub fn exposure_support_modifiers(
                 if data.effect(skill_id).is_none_or(|effect| effect.is_support) {
                     continue;
                 }
-                for judgement in skill_judgements(&group, data, skill_id) {
+                for judgement in skill_judgements(&group, data, skill_id, true) {
                     if !hosts_exposure(ctx, &group, data, gem, &judgement, true) {
                         continue;
                     }
@@ -1398,7 +1542,7 @@ pub fn groups_inflict_exposure(
             effect_ids.into_iter().any(|skill_id| {
                 data.effect(skill_id)
                     .is_some_and(|effect| !effect.is_support)
-                    && skill_judgements(&group, data, skill_id)
+                    && skill_judgements(&group, data, skill_id, true)
                         .into_iter()
                         .any(|judgement| hosts_exposure(ctx, &group, data, gem, &judgement, false))
             })

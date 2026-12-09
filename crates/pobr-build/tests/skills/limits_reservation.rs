@@ -63,6 +63,42 @@ fn a_permanent_life_reservation_is_reserved_but_not_cancellable() {
 }
 
 #[test]
+fn beidat_reservations_follow_each_passive_line_in_the_loaded_tree() {
+    // 1.0 changes the three passives' values, not the reservation formula.
+    let mut data = data().clone();
+    let ids = [24039, 36564, 46644];
+    let mut build = parse_build(r#"<PathOfBuilding2><Build level="80" className="Witch" ascendClassName="Infernalist"/></PathOfBuilding2>"#).unwrap();
+    for (modern, percent) in [(false, 25.0), (true, 33.0)] {
+        std::sync::Arc::make_mut(&mut data.constants).poe_1_0_enemy_rules = modern;
+        if modern {
+            for id in ids {
+                let lines = &mut data.passive_nodes.get_mut(&id).unwrap().stats;
+                *lines
+                    .iter_mut()
+                    .find(|line| line.as_str() == "[Reservation|Reserves] 25% of Life")
+                    .unwrap() = "[Reservation|Reserves] 33% of Life".into();
+            }
+        }
+        build.tree.allocated_nodes.clear();
+        for (i, id) in ids.into_iter().enumerate() {
+            build
+                .tree
+                .allocated_nodes
+                .push(pobr_data::passive_tree::NodeId(id));
+            let out = calculate_with_data(&build, &data, &Default::default()).unwrap();
+            assert_eq!(
+                display_value(&out, "LifeCancellableReservation"),
+                100.0 - (i + 1) as f64 * percent
+            );
+            assert!(
+                (out.life_unreserved - out.life * (1.0 - (i + 1) as f64 * percent / 100.0)).abs()
+                    < 1.0
+            );
+        }
+    }
+}
+
+#[test]
 fn duration_mod_is_the_duration_calculations_modifier() {
     let plain = calculate(FIREBALL, &[]);
     assert_eq!(display_value(&plain, "DurationMod"), 1.0);

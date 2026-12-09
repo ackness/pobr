@@ -93,6 +93,134 @@ fn frozen_hit_bonus_requires_the_configured_enemy_state() {
 }
 
 #[test]
+fn glacial_cascade_1_0_consumes_configured_freeze_on_final_burst_only() {
+    use pobr_data::catalog::SkillDamageStat;
+    use pobr_data::prelude::{DamageKind, DamageType};
+
+    const UNIFIED: &str = "active_skill_consume_enemy_freeze_to_gain_damage_+%_final";
+    const NON_UNIQUE: &str =
+        "active_skill_consume_enemy_freeze_to_gain_damage_against_non_unique_+%_final";
+    const UNIQUE: &str = "active_skill_consume_enemy_freeze_to_gain_damage_against_unique_+%_final";
+
+    let mut data = data().clone();
+    let last_spike = |data: &BuildData| {
+        data.effect_stats("GlacialCascadePlayer", 20, 0, Some(2))
+            .base
+    };
+    let cold_hit = |data: &BuildData, set, enemy, frozen, effective| {
+        let build = parse_build(&format!(r#"<PathOfBuilding2>
+<Build level="80" className="Monk" mainSocketGroup="1"/>
+<Skills><Skill enabled="true" mainActiveSkill="1"><Gem skillId="GlacialCascadePlayer" statSetIndex="{set}" level="20" enabled="true"/></Skill></Skills>
+<Items activeItemSet="1"><Item id="1">Rarity: NORMAL
+Wrapped Quarterstaff
+Implicits: 0
+</Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet></Items>
+<Config><Input name="enemyIsBoss" string="{enemy}"/><Input name="conditionEnemyFrozen" boolean="{frozen}"/></Config>
+</PathOfBuilding2>"#)).unwrap();
+        let out = calculate_with_data(
+            &build,
+            data,
+            &DataOrchestratorOptions {
+                mode_effective: effective,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(out.freeze_buildup_avg, 0.0);
+        let damage = out
+            .damage_components
+            .iter()
+            .filter(|row| row.kind == DamageKind::Hit && row.damage_type == DamageType::Cold)
+            .map(|row| (row.min + row.max) / 2.0)
+            .sum::<f64>();
+        assert!(damage > 0.0);
+        damage
+    };
+
+    let snapshot = data
+        .skill_stat_sets
+        .get_mut("GlacialCascadePlayer")
+        .unwrap();
+    // The modifier must stay local to the Final Burst even if the wave carries the stat.
+    snapshot.sets[0].constant_stats.push(SkillDamageStat {
+        stat: UNIFIED.into(),
+        value: 250.0,
+    });
+    let final_set = snapshot
+        .sets
+        .iter_mut()
+        .find(|set| set.set_id == "GlacialCascadeLastSpikePlayer")
+        .unwrap();
+    // Pin the historical stat layout so this test continues after the data lock advances.
+    let is_consume_stat =
+        |row: &SkillDamageStat| matches!(row.stat.as_str(), UNIFIED | NON_UNIQUE | UNIQUE);
+    for level in &mut final_set.levels {
+        level.stats.retain(|row| !is_consume_stat(row));
+    }
+    final_set.constant_stats.retain(|row| !is_consume_stat(row));
+    final_set
+        .constant_stats
+        .extend(
+            [(NON_UNIQUE, 250.0), (UNIQUE, 425.0)].map(|(stat, value)| SkillDamageStat {
+                stat: stat.into(),
+                value,
+            }),
+        );
+    std::sync::Arc::make_mut(&mut data.constants).poe_1_0_enemy_rules = false;
+    let legacy = last_spike(&data);
+    assert!(
+        legacy
+            .iter()
+            .any(|row| row.stat == UNIQUE && row.value == 425.0)
+    );
+    assert!(
+        legacy
+            .iter()
+            .any(|row| row.stat == NON_UNIQUE && row.value == 250.0)
+    );
+    assert!(!legacy.iter().any(|row| row.stat == UNIFIED));
+
+    std::sync::Arc::make_mut(&mut data.constants).poe_1_0_enemy_rules = true;
+    for enemy in ["None", "Pinnacle"] {
+        for (set, factor) in [(1, 1.0), (2, 3.5)] {
+            let normal = cold_hit(&data, set, enemy, false, true);
+            let frozen = cold_hit(&data, set, enemy, true, true);
+            close(frozen / normal, factor);
+        }
+    }
+    close(
+        cold_hit(&data, 2, "Pinnacle", true, false),
+        cold_hit(&data, 2, "Pinnacle", false, false),
+    );
+
+    // A distinguishable native value supersedes compatibility entries in the same set.
+    let final_set = data
+        .skill_stat_sets
+        .get_mut("GlacialCascadePlayer")
+        .unwrap()
+        .sets
+        .iter_mut()
+        .find(|set| set.set_id == "GlacialCascadeLastSpikePlayer")
+        .unwrap();
+    final_set.constant_stats.push(SkillDamageStat {
+        stat: UNIFIED.into(),
+        value: 300.0,
+    });
+    close(
+        cold_hit(&data, 2, "Pinnacle", true, true) / cold_hit(&data, 2, "Pinnacle", false, true),
+        4.0,
+    );
+
+    // Without a compatibility mapping, a custom legacy pack does not gain the native rule.
+    data.stat_map_catalog = None;
+    std::sync::Arc::make_mut(&mut data.constants).poe_1_0_enemy_rules = false;
+    close(
+        cold_hit(&data, 2, "Pinnacle", true, true) / cold_hit(&data, 2, "Pinnacle", false, true),
+        1.0,
+    );
+}
+
+#[test]
 fn herald_bonuses_require_the_matching_enabled_herald() {
     let data = data();
     for (skill, herald, line) in [

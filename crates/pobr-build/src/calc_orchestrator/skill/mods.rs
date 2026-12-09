@@ -32,6 +32,7 @@ pub(crate) fn skill_base_modifiers(
     set_key: Option<&str>,
     quality: u32,
     quality_stats: Vec<pobr_data::catalog::SkillDamageStat>,
+    consumed_charge_benefit_double_chance: f64,
 ) -> Vec<Modifier> {
     let mut mods = pobr_rules::skill_env::skill_base_modifiers(
         skill_id,
@@ -70,8 +71,10 @@ pub(crate) fn skill_base_modifiers(
             .filter(|stat| !is_off_hand_weapon_base_stat(&stat.stat))
             .collect(),
     };
+    let mut ctx = context.stat_map_ctx();
+    ctx.consumed_charge_benefit_double_chance = consumed_charge_benefit_double_chance;
     mods.extend(pobr_rules::skill_env::mapped_effect_stat_modifiers(
-        &mut context.stat_map_ctx(),
+        &mut ctx,
         &stats,
         SourceId::new(SourceKind::SkillGem, "skill"),
         skill_id,
@@ -317,14 +320,48 @@ pub(crate) fn main_skill_modifiers(
         data.quality_applicability_issues(skill_id, quality, use_alt_quality),
     );
     let set_key = data.selected_set_key(skill_id, set_index);
-    skill_base_modifiers(
+    let gems = group.gem_inputs();
+    let eg = group.enabled_group(&gems);
+    let double_chance = pobr_rules::skill_env::group_consumed_charge_benefit_double_chance(
+        &eg,
+        data,
+        skill_id,
+        set_index,
+        use_alt_quality,
+    );
+    let mut mods = skill_base_modifiers(
         context,
         skill,
         skill_id,
         set_key.as_deref(),
         quality,
         quality_stats,
-    )
+        double_chance,
+    );
+    // These old stat sets describe Corrupted Blood in damage/minute, not stored Life.
+    if data.constants.poe_1_0_enemy_rules
+        && matches!(
+            skill_id,
+            "TriggeredCorruptingCryPlayer"
+                | "TriggeredCorruptingCryTwoPlayer"
+                | "TriggeredCorruptingCryThreePlayer"
+        )
+        && skill.base_damage.iter().any(|s| {
+            s.stat == "add_buff_to_target_skill_number_of_corrupted_blood_debuffs_to_inflict"
+        })
+    {
+        mods.retain(|m| {
+            !(m.name.as_str() == "PhysicalDot"
+                && m.origin.as_ref().is_some_and(|origin| {
+                    origin
+                        .source_id
+                        .id
+                        .ends_with(".base_physical_damage_to_deal_per_minute")
+                }))
+        });
+        context.support_limits.push(format!("{skill_id}: legacy Corrupted Blood stacks and physical damage per minute cannot supply the 1.0 stored amount"));
+    }
+    mods
 }
 
 /// The main skill's **unselected statSet** global-only merge (matching PoB2's

@@ -17,6 +17,7 @@
 //! the **only** side that reads the ModDb; `pool_damage.rs`'s state machine
 //! only consumes the resolved value types; this file likewise never writes to `Env`.
 
+use crate::calc::constants::{SORCERY_WARD_AEGIS, SORCERY_WARD_ELEMENTAL_AEGIS};
 use crate::calc::keystones::DefenceKeystones;
 use crate::calc::pool_damage::{
     AllyLayer, PoolCtx, PoolState, apply_protected_layer, life_hit_pool_with_loss_prevention,
@@ -155,8 +156,21 @@ pub fn build_pool_state(
     deflect_chance: f64,
 ) -> PoolState {
     // Aegis (:2860-2877): modDB:Max takes the single strongest source (not a sum).
-    let aegis_shared = db.max_of_by_name(ModType::Base, cfg, &["AegisValue"]);
-    let aegis_shared_elemental = db.max_of_by_name(ModType::Base, cfg, &["ElementalAegisValue"]);
+    let sorcery_ward = |name| {
+        let value = db.max_of_by_name(ModType::Base, cfg, &[name]);
+        // 1.0.0 Obsessive Rituals: cap the Ward, not other Aegis sources.
+        if cfg.constants.poe_1_0_enemy_rules {
+            value.min(5_000.0)
+        } else {
+            value
+        }
+    };
+    let aegis_shared = db
+        .max_of_by_name(ModType::Base, cfg, &["AegisValue"])
+        .max(sorcery_ward(SORCERY_WARD_AEGIS));
+    let aegis_shared_elemental = db
+        .max_of_by_name(ModType::Base, cfg, &["ElementalAegisValue"])
+        .max(sorcery_ward(SORCERY_WARD_ELEMENTAL_AEGIS));
     let mut aegis_by_type = [0.0_f64; 5];
     for (idx, &name) in AEGIS_BY_TYPE_NAMES.iter().enumerate() {
         aegis_by_type[idx] = db.max_of_by_name(ModType::Base, cfg, &[name]);

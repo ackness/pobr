@@ -91,6 +91,7 @@ def steps_for(plan, packages, root=ROOT, quick=False):
         tests = ["test", "--changed", "origin/master", "--maxWorkers=4"] if quick else ["test", "--maxWorkers=4"]
         steps += [("Web " + args[0], root / "web", ["pnpm", *args]) for args in (
             ["i18n:check"],
+            ["lint"],
             ["typecheck"],
             tests,
             # Suites pinned to the prepared data snapshot; they are excluded from

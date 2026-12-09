@@ -74,12 +74,17 @@ pub(crate) fn enemy_armour(db: &ModDb, cfg: &CalcConfig) -> f64 {
         .max(0.0)
 }
 
-/// Game Armour Break keyword: non-player targets take 20% increased
+/// Game Armour Break keyword: non-player targets take increased
 /// Physical damage from Hits while Fully Broken (poe2db.tw/us/Keywords).
 /// `broken_armour_and_sundered_armour_debuff_effect_+%` scales that effect.
 pub(super) fn fully_broken_effect(db: &ModDb, cfg: &CalcConfig) -> f64 {
     let names = ["FullyBrokenArmourEffect"];
-    20.0 * (1.0 + db.sum_by_name(ModType::Inc, cfg, &names) / 100.0).max(0.0)
+    let base = if cfg.constants.poe_1_0_enemy_rules {
+        25.0
+    } else {
+        20.0
+    };
+    base * (1.0 + db.sum_by_name(ModType::Inc, cfg, &names) / 100.0).max(0.0)
         * db.more_by_name(cfg, &names)
 }
 

@@ -48,5 +48,6 @@
   {"id": "NonWeaponAttack", "index": 47},
   {"id": "Companion", "index": 48},
   {"id": "SyntheticEcho", "index": 49},
-  {"id": "InbuiltTrigger", "index": 50}
+  {"id": "InbuiltTrigger", "index": 50},
+  {"id": "CannotConsumeCharges", "index": 51}
 ]

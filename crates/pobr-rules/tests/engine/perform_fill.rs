@@ -1392,12 +1392,21 @@ fn crimson_assault_base_bleeding_duration_keeps_scaling_and_sources() {
     assert!(parsed.is_complete());
     let origin = ModifierSource::new(SourceId::new(SourceKind::PassiveNode, "node.9085"))
         .with_raw_text(text);
-    for enabled in [false, true] {
+    for (modern, enabled, base) in [
+        (false, false, 5.0),
+        (true, false, 8.0),
+        (false, true, 1.0),
+        (true, true, 1.0),
+    ] {
         let mut env = bleed_env(vec![
             Modifier::number("BleedDuration", ModType::Inc, 50.0),
             Modifier::number("BleedDuration", ModType::More, 20.0),
             Modifier::number("BleedFaster", ModType::More, 100.0),
         ]);
+        let constants = std::sync::Arc::make_mut(&mut env.cfg.constants);
+        constants.poe_1_0_enemy_rules = modern;
+        let poison_base = if modern { 3.0 } else { 2.0 };
+        constants.game_constants.game.poison_base_duration = poison_base;
         env.cfg.conditions.insert("CrimsonAssault".into(), enabled);
         env.player
             .mod_db
@@ -1405,7 +1414,6 @@ fn crimson_assault_base_bleeding_duration_keeps_scaling_and_sources() {
                 m.with_origin(origin.clone())
                     .with_tag(ModTag::condition("CrimsonAssault", false))
             }));
-        let base = if enabled { 1.0 } else { 5.0 };
         let duration = base * 1.5 * 1.2;
         let instance = bleed_instance(1000.0, &env.player.mod_db, &env.cfg);
         assert!((instance.duration_secs - duration).abs() < 1e-9);
@@ -1420,7 +1428,7 @@ fn crimson_assault_base_bleeding_duration_keeps_scaling_and_sources() {
         );
         assert_eq!(
             poison_instance(1000.0, &env.player.mod_db, &env.cfg).duration_secs,
-            2.0
+            poison_base
         );
         let mut session = CalculationSession::new(MinimalInput::from(env.player.base))
             .with_config(crate::support::with_game_tables(env.cfg));

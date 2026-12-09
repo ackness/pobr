@@ -15,7 +15,12 @@ export interface WasmLocalizedText {
   mentions?: WasmMentionReplacement[];
 }
 
+export function ensureChineseScript(lang: Lang): Promise<void>;
+export function subscribeChineseScript(listener: () => void): () => void;
+export function chineseScriptVersion(): number;
 export function chineseScript(text: string, lang: Lang): string;
 export function applyLocalizedText(item: WasmLocalizedText, lang: Lang): DisplayText;
 export function applyLocalizedTexts(items: readonly WasmLocalizedText[], lang: Lang): DisplayText[];
+export function needsScriptConversion(items: readonly WasmLocalizedText[]): boolean;
+export function applyLocalizedTextsAsync(items: readonly WasmLocalizedText[], lang: Lang): Promise<DisplayText[]>;
 export function encodeNameRequests(requests: readonly GameNameRequest[]): string;

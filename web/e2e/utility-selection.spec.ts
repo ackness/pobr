@@ -11,7 +11,7 @@ const utilities = (page: Page) => page.evaluate(() =>
 const selected = (page: Page) => page.getByRole('checkbox', { name: 'Selected for use', exact: true });
 const openSlot = async (page: Page, slot: string) => {
   // Flasks and charms sit in their own group beside the figure (`.paper-doll` is only the body).
-  await page.locator('.doll').getByRole('button', { name: slot, exact: true }).click();
+  await page.locator('.doll').getByRole('button', { name: new RegExp(`^${slot}\\b`) }).click();
   await expect(selected(page)).toBeEnabled();
 };
 

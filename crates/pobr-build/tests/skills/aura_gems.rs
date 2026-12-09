@@ -159,6 +159,123 @@ Wooden Club
 }
 
 #[test]
+fn two_planted_banner_types_coexist_without_stacking_a_duplicate() {
+    use pobr_build::calculate_with_data_session;
+    let mut data = crate::test_data().clone();
+    std::sync::Arc::make_mut(&mut data.constants).poe_1_0_enemy_rules = true;
+    let mut build = parse_build(r#"<PathOfBuilding2><Build className="Warrior" level="80" mainSocketGroup="1"/><Skills><Skill><Gem skillId="Melee1HMacePlayer" level="20"/></Skill><Skill><Gem skillId="WarBannerReservationPlayer" level="20"/></Skill><Skill><Gem skillId="DefianceBannerReservationPlayer" level="20"/></Skill></Skills><Config><Input name="bannerPlanted" boolean="true"/></Config></PathOfBuilding2>"#).unwrap();
+    let bonuses = |b: &Build| {
+        let session = calculate_with_data_session(b, &data, &Default::default()).unwrap();
+        (
+            session.stat_totals("AttackSpeed").1,
+            session.output().effective_movement_speed_mod,
+        )
+    };
+    let both = bonuses(&build);
+    assert!(both.0 > 0.0 && both.1 > 1.0);
+    build.socket_groups.push(build.socket_groups[1].clone());
+    assert_eq!(bonuses(&build), both);
+    build.socket_groups[2].enabled = false;
+    assert_eq!(bonuses(&build), (both.0, 1.0));
+    build.socket_groups[2].enabled = true;
+    build.config.raw_inputs.values.insert(
+        "bannerPlanted".into(),
+        pobr_rules::rules::config_interpreter::ConfigInputValue::Bool(false),
+    );
+    assert_eq!(bonuses(&build), (0.0, 1.0));
+}
+
+#[test]
+fn planted_banner_uses_its_level_radius_duration_and_glory_requirement() {
+    use pobr_build::{SessionDetailExt, calculate_with_data_session};
+    use pobr_data::catalog::SkillDamageStat;
+    const RADIUS: &str = "active_skill_base_area_of_effect_radius";
+    const GLORY: &str = "active_skill_requires_X_glory";
+    let mut data = crate::test_data().clone();
+    for (release, updated_rows) in [(false, false), (true, false), (true, true)] {
+        std::sync::Arc::make_mut(&mut data.constants).poe_1_0_enemy_rules = release;
+        if updated_rows {
+            let set = &mut data
+                .skill_stat_sets
+                .get_mut("WarBannerPlayer")
+                .unwrap()
+                .sets[0];
+            set.constant_stats.retain(|s| s.stat != RADIUS);
+            set.constant_stats
+                .iter_mut()
+                .find(|s| s.stat == GLORY)
+                .unwrap()
+                .value = 100.0;
+            for (level, radius) in [(4, 45.0), (20, 61.0)] {
+                let row = set
+                    .levels
+                    .iter_mut()
+                    .find(|r| r.gem_level == level)
+                    .unwrap();
+                row.stats
+                    .iter_mut()
+                    .find(|s| s.stat == "base_skill_effect_duration")
+                    .unwrap()
+                    .value = 10_000.0;
+                row.stats.push(SkillDamageStat {
+                    stat: RADIUS.into(),
+                    value: radius,
+                });
+            }
+        }
+        for (level, new_radius, old_duration) in [(4, 45.0, 6.6), (20, 61.0, 9.8)] {
+            let xml = format!(
+                r#"<PathOfBuilding2><Build className="Mercenary" level="90" mainSocketGroup="1"/><Skills><Skill mainActiveSkill="1"><Gem skillId="WarBannerReservationPlayer" level="{level}"/></Skill></Skills></PathOfBuilding2>"#
+            );
+            let mut build = parse_build(&xml).unwrap();
+            let selected = calculate_with_data_session(&build, &data, &Default::default()).unwrap();
+            let duration = selected.derived_detail("Duration").unwrap();
+            assert_eq!(
+                duration
+                    .inputs
+                    .iter()
+                    .find(|(k, _)| k == "BaseDuration")
+                    .unwrap()
+                    .1,
+                if updated_rows { 10.0 } else { old_duration }
+            );
+            assert_eq!(
+                selected.output().aoe_radius,
+                if updated_rows { new_radius } else { 60.0 }
+            );
+            let glory = |detail: &pobr_calc::calc::DerivedDetail| {
+                detail
+                    .context
+                    .iter()
+                    .find(|(k, _)| k == "BannerGloryRequired")
+                    .map(|(_, v)| *v)
+            };
+            assert_eq!(
+                glory(&duration),
+                release.then_some(if updated_rows { 100.0 } else { 200.0 })
+            );
+            build.socket_groups[0]
+                .gem_skills
+                .push(pobr_build::build::GemSkillRef {
+                    skill_id: "SupportDaressosPassionPlayer".into(),
+                    gem_level: 1,
+                    enabled: true,
+                    ..Default::default()
+                });
+            let linked = calculate_with_data_session(&build, &data, &Default::default()).unwrap();
+            assert_eq!(
+                glory(&linked.derived_detail("Duration").unwrap()),
+                glory(&duration).map(|base| base * 0.5)
+            );
+            assert_eq!(linked.output().duration, selected.output().duration);
+            build.socket_groups[0].main_active_skill = Some(2);
+            let reserve = calculate_with_data_session(&build, &data, &Default::default()).unwrap();
+            assert_eq!(glory(&reserve.derived_detail("Duration").unwrap()), None);
+        }
+    }
+}
+
+#[test]
 fn an_aura_gem_keeps_its_quality_and_gains_levels() {
     let data = crate::test_data();
     let without = cold_resistance(&data, &build(None));

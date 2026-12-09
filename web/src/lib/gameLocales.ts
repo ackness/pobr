@@ -1,14 +1,7 @@
 import { gameTextFallback, SOURCE_LANG, type Lang } from '../locales';
+import { getGameLocale, setGameLocales, type GameLocaleInfo } from './gameLocalesStore';
 
-/** One locale the data pack declares (WASM `availableLocales()`). */
-export type GameLocaleInfo = import('../api/generated/dataInfo').LocaleInfo;
-
-let declared = new Map<string, GameLocaleInfo>();
-
-/** Record the loaded data pack's locales (replaces any earlier pack's). */
-export function setGameLocales(locales: readonly GameLocaleInfo[]): void {
-  declared = new Map(locales.map(locale => [locale.code, locale]));
-}
+export { setGameLocales, type GameLocaleInfo };
 
 /**
  * The locales whose game text answers for `lang`, in order: `lang`, the
@@ -30,7 +23,7 @@ export function gameTextChain(lang: Lang): readonly string[] {
     if (seen.has(code) || code === SOURCE_LANG) continue;
     seen.add(code);
     chain.push(code);
-    pending.push(...[...(declared.get(code)?.fallback ?? [])].reverse());
+    pending.push(...[...(getGameLocale(code)?.fallback ?? [])].reverse());
   }
   return chain;
 }
@@ -43,5 +36,5 @@ export function legacyGameLocale(lang: Lang): 'zh-CN' | 'zh-TW' | undefined {
 
 /** The first locale in `lang`'s chain whose pack has mod-line templates, if any. */
 export function lineTemplateLocale(lang: Lang): string | undefined {
-  return gameTextChain(lang).find(code => declared.get(code)?.templates);
+  return gameTextChain(lang).find(code => getGameLocale(code)?.templates);
 }

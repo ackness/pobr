@@ -491,6 +491,11 @@ fn build_display_catalog() -> Vec<DisplayStatDefinition> {
         computed("Cooldown", Cat::SkillMechanics, Vt::TimeSeconds)
             .with_higher_is_better(Some(false)),
         computed("CooldownStoredUses", Cat::SkillMechanics, Vt::Number),
+        computed(
+            "GrenadesPerSecondFromCooldown",
+            Cat::SkillMechanics,
+            Vt::Number,
+        ),
         computed("ManaCost", Cat::Cost, Vt::Number).with_higher_is_better(Some(false)),
         computed("LifeCost", Cat::Cost, Vt::Number).with_higher_is_better(Some(false)),
         computed("SpiritReserved", Cat::Cost, Vt::Number).with_higher_is_better(Some(false)),
@@ -862,6 +867,10 @@ pub fn extract_display_values(output: &OutputTable) -> Vec<DisplayStatValue> {
             output.full_dps.is_some() || !matches!(def.id.as_str(), "FullDPS" | "FullDotDPS")
         })
         .filter(|def| {
+            output.grenade_recharge_rate.is_some()
+                || def.id.as_str() != "GrenadesPerSecondFromCooldown"
+        })
+        .filter(|def| {
             pobr_calc::calc::utility::item_stat(def.id.as_str()).is_none()
                 || output.utility_stats.contains_key(def.id.as_str())
         })
@@ -1178,6 +1187,7 @@ pub fn display_value(output: &OutputTable, id: &str) -> f64 {
         "ProjectileCount" => output.projectile_count,
         "Cooldown" => output.cooldown,
         "CooldownStoredUses" => output.cooldown_stored_uses as f64,
+        "GrenadesPerSecondFromCooldown" => output.grenade_recharge_rate.unwrap_or_default(),
         "ManaCost" => output.mana_cost,
         "LifeCost" => output.life_cost,
         "SpiritReserved" => output.spirit_reserved,

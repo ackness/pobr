@@ -23,12 +23,14 @@ const unsupportedSentinel = 'POBR_SYNTHETIC_RUNTIME_CANDIDATE_UNSUPPORTED_7B21A6
 const savedSentinelDiagnostic = `Config: ${unsupportedSentinel}`;
 
 function safeRelative(name) {
+  // oxlint-disable-next-line no-control-regex -- intentionally rejects control characters in archive member paths
   assert.ok(typeof name === 'string' && name.length && !/[\\:\x00-\x1f]/.test(name)
     && name.split('/').every(part => part && part !== '.' && part !== '..'), `Unsafe input path: ${name}`);
   return name;
 }
 
 function explicitPath(value) {
+  // oxlint-disable-next-line no-control-regex -- intentionally rejects NUL bytes in CLI path arguments
   assert.ok(typeof value === 'string' && value.length && !/[\\\x00]/.test(value)
     && !value.split('/').includes('..'), 'Explicit paths must not traverse parent directories');
   return resolve(value);

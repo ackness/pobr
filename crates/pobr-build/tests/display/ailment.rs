@@ -62,26 +62,29 @@ fn poison_terms(out: &pobr_calc::calc::OutputTable) -> &pobr_calc::calc::Ailment
 #[test]
 fn unlimited_poison_keeps_all_instances_without_strongest_roll_or_crit_bias() {
     use pobr_calc::calc::perform;
-    let mut env = weapon_poison_env(false);
-    env.hand_sources[0].weapon.hit_max = 300.0;
-    // A guarantee survives reduced chance; ordinary +100% base chance would not.
-    env.player
-        .mod_db
-        .add_mod(Modifier::number("PoisonChance", ModType::Inc, -90.0));
-    perform(&mut env).unwrap();
-    let out = &env.player.output;
-    let terms = &poison_terms(out).passes[0].1;
-    assert_eq!(terms.apply_chance, 1.0);
-    assert_eq!(terms.damage_roll, 50.0);
-    assert_eq!(terms.stack_potential, 0.0);
-    assert_eq!(terms.source_hit, 200.0);
-    assert_eq!(terms.max_stacks, 0.0); // finite wire representation of no ceiling
-    assert_eq!(terms.stacks, 4.0); // 2 hits/s × 2 seconds
-    assert_eq!(out.poison_dps, 160.0); // 200 × 20% × 4
-    assert_eq!(out.poison_stacked_dps, out.poison_dps);
-    assert_eq!(out.poison_active_stacks, 4.0);
-    assert_eq!(out.poison_max_stacks, 0.0);
-    assert_eq!(terms.formula().value, out.poison_dps);
+    for (patch, seconds, stacks) in [("0.5.5.10", 2.0, 4.0), ("1.0.0", 4.0, 8.0)] {
+        let mut env = weapon_poison_env(false);
+        env.cfg.constants = ailment_pack_constants(patch, Some(seconds)).into();
+        env.hand_sources[0].weapon.hit_max = 300.0;
+        // A guarantee survives reduced chance; ordinary +100% base chance would not.
+        env.player
+            .mod_db
+            .add_mod(Modifier::number("PoisonChance", ModType::Inc, -90.0));
+        perform(&mut env).unwrap();
+        let out = &env.player.output;
+        let terms = &poison_terms(out).passes[0].1;
+        assert_eq!(terms.apply_chance, 1.0);
+        assert_eq!(terms.damage_roll, 50.0);
+        assert_eq!(terms.stack_potential, 0.0);
+        assert_eq!(terms.source_hit, 200.0);
+        assert_eq!(terms.max_stacks, 0.0); // finite wire representation of no ceiling
+        assert_eq!(terms.stacks, stacks); // 2 hits/s × duration
+        assert_eq!(out.poison_dps, 40.0 * stacks);
+        assert_eq!(out.poison_stacked_dps, out.poison_dps);
+        assert_eq!(out.poison_active_stacks, stacks);
+        assert_eq!(out.poison_max_stacks, 0.0);
+        assert_eq!(terms.formula().value, out.poison_dps);
+    }
 
     let unbounded = StackConfig::unlimited(100.0);
     assert_eq!(roll_average(&unbounded), 50.0);
@@ -479,6 +482,192 @@ fn ailment_total_damage_is_dps_times_duration() {
         instance.total_damage(),
         instance.magnitude_dps * instance.duration_secs
     );
+}
+
+#[test]
+fn one_zero_ailment_fallbacks_cover_poison_bleed_and_ignite() {
+    use pobr_calc::calc::{Actor, ActorBaseStats, Env, perform};
+    use pobr_data::catalog::game_constants::GameConstantsDef;
+
+    let override_table = {
+        let mut t = GameConstantsDef::default();
+        t.game.poison_base_duration = 3.5;
+        t.game.ignite_base_duration = 4.5;
+        t.game.bleed_base_fraction = 0.25;
+        t
+    };
+
+    for (patch, table, exp_poison_dur, exp_ignite_dur, exp_bleed_dps, exp_bleed_dur) in [
+        ("0.5.5.10", None, 2.0, 4.0, 15.0, 5.0),
+        ("1.0.0", None, 4.0, 5.0, 30.0, 8.0),
+        ("1.0.0", Some(override_table), 3.5, 4.5, 25.0, 8.0),
+    ] {
+        let constants = ailment_pack_constants_table(patch, table);
+
+        let mut phys_env = Env::new(Actor::new(
+            80,
+            ActorBaseStats {
+                hit_min: 100.0,
+                hit_max: 100.0,
+                action_rate: 1.0,
+                ..Default::default()
+            },
+        ));
+        phys_env.cfg = CalcConfig::attack()
+            .with_damage_type(DamageType::Physical)
+            .with_constants(constants.clone());
+        phys_env.player.mod_db.add_list([
+            Modifier::flag("NeverCrit"),
+            Modifier::flag("CannotBeEvaded"),
+            Modifier::number("PoisonChance", ModType::Base, 100.0),
+            Modifier::number("BleedChance", ModType::Base, 100.0),
+        ]);
+        perform(&mut phys_env).unwrap();
+        let p_out = &phys_env.player.output;
+        assert!((p_out.poison_dps - 20.0).abs() < 1e-9, "{patch}");
+        assert!(
+            (p_out.poison_damage - 20.0 * exp_poison_dur).abs() < 1e-9,
+            "{patch}"
+        );
+        assert!((p_out.bleed_dps - exp_bleed_dps).abs() < 1e-9, "{patch}");
+        assert!(
+            (p_out.bleed_damage - exp_bleed_dps * exp_bleed_dur).abs() < 1e-9,
+            "{patch}"
+        );
+
+        let mut fire_env = Env::new(Actor::new(
+            80,
+            ActorBaseStats {
+                action_rate: 1.0,
+                ..Default::default()
+            },
+        ));
+        fire_env.cfg = CalcConfig::attack()
+            .with_damage_type(DamageType::Fire)
+            .with_constants(constants);
+        fire_env.player.mod_db.add_list([
+            Modifier::flag("NeverCrit"),
+            Modifier::flag("CannotBeEvaded"),
+            Modifier::number("FireDamageMin", ModType::Base, 100.0),
+            Modifier::number("FireDamageMax", ModType::Base, 100.0),
+            Modifier::number("IgniteChance", ModType::Base, 100.0),
+        ]);
+        perform(&mut fire_env).unwrap();
+        let f_out = &fire_env.player.output;
+        assert!((f_out.ignite_dps - 20.0).abs() < 1e-9, "{patch}");
+        assert!(
+            (f_out.ignite_damage - 20.0 * exp_ignite_dur).abs() < 1e-9,
+            "{patch}"
+        );
+    }
+}
+
+/// Load the same small encounter with the selected patch and optional GameConstants table.
+fn ailment_pack_constants(
+    patch: &str,
+    poison_base: Option<f64>,
+) -> pobr_data::catalog::RuntimeConstants {
+    use pobr_data::catalog::game_constants::GameConstantsDef;
+
+    ailment_pack_constants_table(
+        patch,
+        poison_base.map(|seconds| {
+            let mut table = GameConstantsDef::default();
+            table.game.poison_base_duration = seconds;
+            table
+        }),
+    )
+}
+
+fn ailment_pack_constants_table(
+    patch: &str,
+    game_constants: Option<pobr_data::catalog::game_constants::GameConstantsDef>,
+) -> pobr_data::catalog::RuntimeConstants {
+    use pobr_gamedata::GameData;
+    use std::collections::BTreeMap;
+
+    let manifest = serde_json::json!({
+        "schema_version": 2, "poe_version": patch, "languages": [],
+        "domains": {"base": [], "overlay": []}
+    });
+    let mut files = BTreeMap::from([
+        (
+            "manifest.json".into(),
+            serde_json::to_vec(&manifest).unwrap(),
+        ),
+        (
+            "base/active_skill_types.json".into(),
+            include_bytes!("../../../../fixtures/synthetic-pack/base/active_skill_types.json")
+                .to_vec(),
+        ),
+        (
+            "base/monster_scaling.json".into(),
+            include_bytes!("../../../../fixtures/synthetic-pack/base/monster_scaling.json")
+                .to_vec(),
+        ),
+    ]);
+    if let Some(table) = game_constants {
+        files.insert(
+            "base/game_constants.json".into(),
+            serde_json::to_vec(&table).unwrap(),
+        );
+    }
+    pobr_build::load_runtime_constants(&GameData::from_memory(files)).unwrap()
+}
+
+#[test]
+fn poison_and_monster_bleed_durations_follow_the_pack() {
+    use pobr_build::display_value;
+    use pobr_calc::calc::MinimalInput;
+    use pobr_rules::session::CalculationSession;
+
+    // 1.0 patch notes: poison lasts 4s, bleeding on monsters lasts 8s (at 30%/s), ignite lasts 5s.
+    // An explicit game_constants table from game data takes priority over the fallback.
+    for (patch, packed_poison, poison, bleed, bleed_dps) in [
+        ("0.5.5.10", Some(2.0), 2.0, 5.0, 15.0),
+        ("0.5.5.10", None, 2.0, 5.0, 15.0),
+        ("1.0.0", Some(3.0), 3.0, 8.0, 15.0),
+        ("1.0.0", None, 4.0, 8.0, 30.0),
+        ("1.0.1", Some(2.0), 2.0, 8.0, 15.0),
+    ] {
+        let mut session = CalculationSession::new(MinimalInput {
+            base_hit_min: 100.0,
+            base_hit_max: 100.0,
+            base_action_rate: 2.0,
+            ..Default::default()
+        })
+        .with_config(CalcConfig::attack().with_damage_type(DamageType::Physical));
+        session.set_constants(ailment_pack_constants(patch, packed_poison));
+        session.add_modifiers([
+            Modifier::flag("NeverCrit"),
+            Modifier::flag("CannotBeEvaded"),
+            Modifier::number("AilmentChance", ModType::Base, 100.0),
+            Modifier::number("SelfBleedDuration", ModType::Inc, -25.0),
+        ]);
+        session.perform_minimal().unwrap();
+        let out = session.output();
+        for (prefix, seconds, dps) in [("Poison", poison, 20.0), ("Bleed", bleed, bleed_dps)] {
+            let id = format!("{prefix}DPS");
+            let terms = &session.ailment_stage_terms(&id).unwrap().passes[0].1;
+            let duration_id = format!("{prefix}Duration");
+            let detail = session.derived_detail(&duration_id).unwrap();
+            assert!(
+                detail
+                    .context
+                    .contains(&("BaseAilmentDuration".into(), seconds)),
+                "{patch} {prefix}"
+            );
+            assert_eq!(display_value(out, &duration_id), seconds);
+            assert_eq!(terms.magnitude_dps, dps);
+            assert_eq!(display_value(out, &id), dps);
+            assert_eq!(
+                display_value(out, &format!("{prefix}Damage")),
+                dps * seconds
+            );
+            assert_eq!(terms.stacks, 2.0 * seconds);
+        }
+        assert_eq!(display_value(out, "SelfBleedDuration"), 75.0);
+    }
 }
 
 // Step 2: apply chance + effMult + crit weighting + player threshold + trace
@@ -1894,21 +2083,20 @@ fn critical_hit_magnitude_lines_apply_to_the_critical_share() {
 
 #[test]
 fn poison_duration_uses_skill_duration_when_flagged() {
-    let cfg = CalcConfig::attack();
     let mut db = ModDb::new();
     db.add_list(vec![
         Modifier::flag("PoisonDurationIsSkillDuration"),
-        Modifier::number("SkillDurationBase", ModType::Base, 3.0),
+        Modifier::number("SkillDurationBase", ModType::Base, 4.0),
         Modifier::number("Duration", ModType::Inc, 25.0),
         Modifier::number("PoisonDuration", ModType::Inc, 40.0),
     ]);
-    // Base 3.0s (not 2.0s) scaled by both Duration (+25%) and PoisonDuration (+40%) = 4.95s.
-    let inst = poison_instance(1000.0, &db, &cfg);
-    assert!(
-        (inst.duration_secs - 4.95).abs() < 1e-6,
-        "expected 4.95s, got {}",
-        inst.duration_secs
-    );
+    for (patch, base) in [("0.5.5.10", 2.0), ("1.0.0", 3.0)] {
+        let mut cfg = CalcConfig::attack();
+        cfg.constants = ailment_pack_constants(patch, Some(base)).into();
+        // The skill supplies 4s in both versions, scaled by 25% + 40% increased.
+        let inst = poison_instance(1000.0, &db, &cfg);
+        assert!((inst.duration_secs - 6.6).abs() < 1e-6, "{patch}: {inst:?}");
+    }
 }
 
 #[test]

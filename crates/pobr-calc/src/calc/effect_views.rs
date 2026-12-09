@@ -485,6 +485,20 @@ fn curse_delay_terms(db: &ModDb, cfg: &CalcConfig) -> ScaledTerms {
     terms
 }
 
+/// Default consumptions of a fresh Freeze or Pin, not a count of remaining uses.
+/// The 1.0 patch notes distinguish Normal/Magic, Rare and Unique monsters.
+pub fn base_immobilisation_consumptions(env: &Env) -> u8 {
+    if env.enemy.mod_db.flag(&env.cfg, "Condition:Unique") {
+        3
+    } else if env.enemy.mod_db.flag(&env.cfg, "Condition:Rare")
+        || env.enemy.mod_db.flag(&env.cfg, "Condition:RareOrUnique")
+    {
+        2
+    } else {
+        1
+    }
+}
+
 fn pin_application_terms(env: &Env, hit_rate: f64) -> PinApplicationTerms {
     let db = &env.player.mod_db;
     let enemy = &env.enemy.mod_db;

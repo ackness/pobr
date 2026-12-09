@@ -38,6 +38,8 @@ it('leaves modifier lines, unknown properties, numeric formatting and English so
   expect(localizeStructLine('Attacks per Second: 1.25', 'zh-TW')).toBe('每秒攻擊次數: 1.25');
   expect(localizeStructLine('Radius: Large', 'zh-TW')).toBe('範圍: 大型');
   expect(localizeStructLine('Corrupted', 'zh-CN')).toBe('已腐化');
+  expect(localizeStructLine('Sanctified', 'zh-CN')).toBe('已圣化');
+  expect(localizeStructLine('Sanctified', 'zh-TW')).toBe('已聖化');
 });
 
 it('removes item markup and rarity headers from display lines', () => {

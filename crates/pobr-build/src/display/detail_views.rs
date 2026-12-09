@@ -311,6 +311,7 @@ pub const DERIVED_STATS: &[&str] = &[
     "SurroundedRadiusMetres",
     "CurseActivationDelay",
     "RemnantsPerUse",
+    "GrenadesPerSecondFromCooldown",
     "TotemLife",
     "TotemArmour",
     "ActiveTotemLimit",
@@ -354,6 +355,26 @@ pub(super) fn derived_view(session: &CalculationSession, stat: &str) -> Option<D
     let mut context = Vec::new();
     let one = |id: &str, value| (id.to_string(), vec![(id.to_string(), value)]);
     let (formula, inputs) = match stat {
+        "GrenadesPerSecondFromCooldown" => {
+            out.grenade_recharge_rate?;
+            context.push((
+                "CooldownStoredUses".into(),
+                f64::from(out.cooldown_stored_uses),
+            ));
+            if let Some(funded) = out.grenades_from_full_stock {
+                context.extend([
+                    ("GrenadesRequestedPerAction".into(), out.projectile_count),
+                    ("GrenadesFundedByFullStock".into(), funded),
+                ]);
+            }
+            (
+                "1 / (Cooldown * CooldownUsesPerGrenade)".into(),
+                vec![
+                    ("Cooldown".into(), out.cooldown),
+                    ("CooldownUsesPerGrenade".into(), 1.0),
+                ],
+            )
+        }
         "HeavyStunBuildupAvg" => {
             let t = env.heavy_stun_terms.as_ref()?;
             if !t.enabled || t.threshold <= 0.0 {
@@ -412,6 +433,16 @@ pub(super) fn derived_view(session: &CalculationSession, stat: &str) -> Option<D
         }
         "totalEnemyDamage" | "totalTakenDamage" | "totalTakenHit" => {
             let t = session.ehp_terms()?;
+            if stat == "totalTakenHit"
+                && let Some(blood) = t.corrupted_blood
+            {
+                context.extend([
+                    ("CorruptedBloodBeforeHit".into(), blood.stored_before_hit),
+                    ("LifeLostToHitDamage".into(), blood.life_lost_to_damage),
+                    ("CorruptedBloodExtraLifeLost".into(), blood.extra_life_lost),
+                    ("CorruptedBloodAfterHit".into(), blood.stored_after_hit),
+                ]);
+            }
             let (suffix, values) = match stat {
                 "totalEnemyDamage" => ("EnemyDamage", t.enemy_damage),
                 "totalTakenDamage" => ("TakenDamage", t.taken_damage),
@@ -1125,11 +1156,12 @@ pub(super) fn derived_view(session: &CalculationSession, stat: &str) -> Option<D
             use pobr_calc::calc::survivability::life_recoup_terms;
             let terms = session.ehp_terms()?;
             let t = life_recoup_terms(db, cfg, terms.recoupable_by_type, terms.prevented());
-            ("round((RecoupableDamage * RecoupPercent + TypedRecoup + PhysicalDamagePrevented * PreventedRecoupPercent + ChaosDamagePrevented * ChaosPreventedRecoupPercent) / 100 / RecoupDuration * RecoupRecovery, 9)".into(), vec![
+            ("round((RecoupableDamage * RecoupPercent + TypedRecoup + PhysicalDamagePrevented * PreventedRecoupPercent + ElementalPreventedRecoup + ChaosDamagePrevented * ChaosPreventedRecoupPercent) / 100 / RecoupDuration * RecoupRecovery, 9)".into(), vec![
                         ("RecoupableDamage".into(), t.damage), ("RecoupPercent".into(), t.percent),
                         ("TypedRecoup".into(), t.typed_amount),
                         ("PhysicalDamagePrevented".into(), t.physical_prevented),
                         ("PreventedRecoupPercent".into(), t.physical_prevented_percent),
+                        ("ElementalPreventedRecoup".into(), t.elemental_prevented_amount),
                         ("ChaosDamagePrevented".into(), t.chaos_prevented),
                         ("ChaosPreventedRecoupPercent".into(), t.chaos_prevented_percent),
                         ("RecoupDuration".into(), t.duration), ("RecoupRecovery".into(), t.recovery),

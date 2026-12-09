@@ -1,6 +1,6 @@
 import { searchMatcher } from '../../lib/searchMatch';
 import { useSearchAliases } from '../../hooks/useSearchAliases';
-import { Fragment, useMemo, useState } from 'react';
+import { Fragment, useId, useMemo, useState } from 'react';
 import { bindT, type Lang } from '../../lib/i18n';
 import { upgradeT } from '../../lib/upgradeText';
 import { AppButton, AppInput } from '../shared/controls';
@@ -19,6 +19,7 @@ export function RuneSocketPicker({ lang, socket, destination, current, options, 
   disabled: boolean; onApply: (name: string) => void;
 }) {
   const tt = bindT(lang);
+  const pickerId = useId();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [value, setValue] = useState(current.value);
@@ -36,7 +37,7 @@ export function RuneSocketPicker({ lang, socket, destination, current, options, 
       setOpen(next);
     }}>
       <DialogTrigger asChild>
-        <AppButton role="combobox" aria-label={socket} disabled={disabled}>
+        <AppButton role="combobox" aria-label={socket} aria-expanded={open} aria-controls={pickerId} disabled={disabled}>
           <span className="rune-socket-number" aria-hidden="true">{socket}</span>
           {current.label}
         </AppButton>
@@ -50,7 +51,7 @@ export function RuneSocketPicker({ lang, socket, destination, current, options, 
           </span>}
         </DialogDescription>
         <AppInput type="search" aria-label={searchLabel} placeholder={searchLabel} value={query} onChange={event => setQuery(event.target.value)} />
-        <div className="rune-picker-options" role="group" aria-label={tt('items.augmentChoices')}>
+        <div id={pickerId} className="rune-picker-options" role="group" aria-label={tt('items.augmentChoices')}>
           {visible.length === 0 && <p role="status">{upgradeT(lang, 'noMatchingAugment')}</p>}
           {visible.map((option, index) => <Fragment key={option.value}>
             {option.group && option.group !== visible[index - 1]?.group && <p className="rune-picker-group">{option.group}</p>}

@@ -164,6 +164,19 @@ class ExternalDataShardTests(unittest.TestCase):
             self.assertIn("python: 'true'", setup, filename)
             self.assertIn("uses: ./.github/actions/prepare-data", job, filename)
 
+    def test_web_jobs_typecheck_e2e_after_building_wasm(self):
+        for filename in ("pr.yml", "ci.yml"):
+            with self.subTest(workflow=filename):
+                workflow = (WORKFLOWS / filename).read_text(encoding="utf-8")
+                job = workflow.split("\n  web:\n", 1)[1]
+                job = re.split(r"\n  [a-z]+:", job, maxsplit=1)[0]
+                self.assertIn(
+                    "run: node scripts/build-wasm.mjs\n"
+                    "      - name: Typecheck E2E specs\n"
+                    "        run: pnpm exec tsc -p tsconfig.e2e.json --noEmit\n",
+                    job,
+                )
+
     def test_web_jobs_check_interface_copy_with_the_mise_task_script(self):
         root = HERE.parents[1]
         task = (root / "mise.toml").read_text().split('[tasks."i18n:check"]', 1)[1].split("\n[", 1)[0]
@@ -175,7 +188,11 @@ class ExternalDataShardTests(unittest.TestCase):
             job = workflow.split("\n  web:\n", 1)[1]
             job = re.split(r"\n  [a-z]+:", job, maxsplit=1)[0]
             self.assertIn("run: pnpm i18n:check", job, filename)
-            self.assertLess(job.index("pnpm i18n:check"), job.index("pnpm typecheck"), filename)
+            self.assertIn("run: pnpm lint", job, filename)
+            self.assertIn("run: pnpm bundle:check", job, filename)
+            self.assertLess(job.index("pnpm i18n:check"), job.index("pnpm lint"), filename)
+            self.assertLess(job.index("pnpm lint"), job.index("pnpm typecheck"), filename)
+            self.assertLess(job.index("vite build"), job.index("pnpm bundle:check"), filename)
         self.assertIn("node --test web/scripts/*.test.mjs", (root / "devs/scripts/check-workflows.sh").read_text())
         dev = (root / "devtools/dev.py").read_text()
         self.assertIn('["pnpm", "--dir", "web", "i18n:check"]', dev)
@@ -208,6 +225,15 @@ class ExternalDataShardTests(unittest.TestCase):
             self.assertEqual(workflow.count("uses: ./.github/actions/prepare-data"), expected_uses, filename)
             self.assertNotIn("pipeline.runtime.build_data --install data", workflow, filename)
             self.assertNotIn("pipeline.legacy", workflow, filename)
+
+    def test_full_ci_runs_strict_display_audit_before_upload_and_publishes_summary(self):
+        workflow = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
+        web_job = workflow.split("\n  web:\n", 1)[1].split("\n  runtime:\n", 1)[0]
+        audit = web_job.split("- name: Strict display audit\n", 1)[1].split("      - name:", 1)[0]
+        command = "node web/scripts/display-audit.mjs --strict examples/demo-bd-test/builds examples/reference-builds/tuned/builds examples/wasm-benchmark/builds"
+        self.assertIn(command, audit)
+        self.assertIn('>> "$GITHUB_STEP_SUMMARY"', audit)
+        self.assertLess(web_job.index(command), web_job.index("- name: Upload dist for deploy"))
 
     def test_pr_workflow_runs_data_free_checks_before_prepare_data_and_keeps_master_full_ci(self):
         workflow = (WORKFLOWS / "pr.yml").read_text(encoding="utf-8")

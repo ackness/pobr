@@ -268,6 +268,8 @@ pub struct CalcConfig {
     /// that `with_config` overwrites cfg wholesale, so injection must happen
     /// after it).
     pub constants: std::sync::Arc<RuntimeConstants>,
+    /// Use and damage cadence attached to a scheduled dual-wield hand pass.
+    pub(crate) hand_cadence: Option<std::sync::Arc<crate::calc::hand_pass::HandCadence>>,
     /// Whether a rain hits an enemy whenever the enemy can be hit again, as
     /// if an arrow landed at that moment, instead of with the first arrow to
     /// land after it (`calc::rain`). Off by default; it is the basis of a

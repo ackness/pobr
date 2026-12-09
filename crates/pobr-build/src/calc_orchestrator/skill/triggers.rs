@@ -104,11 +104,8 @@ impl pobr_rules::skill_env::TriggerSubCalc for OrchestratorSubCalc<'_> {
             return Some(stats);
         }
         let mut child = self.context.trigger_source();
-        let result = calculate_prepared_in_scope(
-            self.scope.for_trigger_source(&sub_build),
-            self.options,
-            &mut child,
-        );
+        let result =
+            calculate_prepared_in_scope(self.scope.reselect(&sub_build), self.options, &mut child);
         self.context.compare_records.extend(child.compare_records);
         let session = result.ok()?;
         // These limits describe the calculated trigger source, not the main host's

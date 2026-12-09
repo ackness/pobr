@@ -170,7 +170,7 @@ pub(super) fn fill_sidebar(env: &mut Env) {
     out.limit_views.freeze_threshold = (out.ailment_threshold
         + out.limit_views.freeze_threshold_added)
         * out.limit_views.freeze_threshold_mod;
-    out.effective_loot_rarity_mod = if db.has_name("LootRarityExclusive") {
+    let mut loot_rarity = if db.has_name("LootRarityExclusive") {
         factor(
             &db.filtered(loot_rarity_filter(db, &global)),
             &global,
@@ -179,6 +179,10 @@ pub(super) fn fill_sidebar(env: &mut Env) {
     } else {
         factor(db, &global, &["LootRarity"])
     };
+    if db.flag(&global, "CannotIncreaseLootRarity") {
+        loot_rarity = loot_rarity.min(1.0);
+    }
+    out.effective_loot_rarity_mod = loot_rarity;
     out.gem_level = env
         .main_skill_level
         .map_or_default(|(level, bonus)| f64::from(level) + f64::from(bonus));
