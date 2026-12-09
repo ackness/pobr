@@ -170,8 +170,8 @@
   /* ── Page chrome shared by every workspace page ────────────────────────── */
   .shell-root .ui-page { max-width: none; padding-bottom: 0; }
   .shell-root .page-header { flex-wrap: wrap; align-items: flex-end; margin-bottom: 1.25rem; padding-bottom: .9rem; border-bottom: 1px solid var(--border); }
-  .shell-root .page-header > div { flex: 1 1 20rem; min-width: 0; }
-  .shell-root .page-header-actions { flex-shrink: 1; max-width: 100%; }
+  .shell-root .page-header > div:not(.page-header-actions) { flex: 1 1 20rem; min-width: 0; }
+  .shell-root .page-header-actions { flex: 0 1 auto; max-width: 100%; margin-inline-start: auto; }
   .shell-root .page-header h2 { font-size: var(--text-xl); font-weight: 600; letter-spacing: -.01em; line-height: 1.3; }
   .shell-root .page-header p { margin: .3rem 0 0; max-width: 60rem; font-size: var(--text-sm); line-height: 1.55; color: var(--muted-foreground); }
   .shell-root .page-eyebrow { letter-spacing: .08em; font-size: .6875rem; }
@@ -194,9 +194,47 @@
   .shell-mobile-navigation .shell-tab-divider { width: auto; height: 1px; margin: .5rem .75rem; }
   .shell-nav-footer { margin-top: auto; padding-top: 1.5rem; }
   .shell-nav-footer > button { justify-content: flex-start; width: 100%; }
-  .shell-stat-sheet, .shell-settings { width: min(26rem, 100vw) !important; max-width: 100vw !important; overflow: auto; overscroll-behavior: contain; }
-  .shell-settings-fields { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.5rem; padding: 0 1.5rem 2rem; min-width: 0; }
+  .shell-stat-sheet, .shell-settings { width: min(26rem, 100vw) !important; max-width: 100vw !important; overscroll-behavior: contain; }
+  .shell-stat-sheet { overflow: auto; }
+  .shell-settings { overflow: hidden; }
+  .shell-settings [data-slot='sheet-header'] { flex: none; padding-bottom: 1rem; border-bottom: 1px solid var(--border); }
+  .shell-settings-fields { flex: 1 1 auto; min-height: 0; display: block; min-width: 0; padding: 1.25rem 1.5rem 2rem; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; container-type: scroll-state; }
   .shell-settings-fields > * { min-width: 0; }
+  .shell-settings-fields > * + * { margin-top: 1.5rem; }
+  .shell-settings-fields::before,
+  .shell-settings-fields::after {
+    content: ""; display: block; position: sticky; margin-inline: -1.5rem; block-size: .85rem; z-index: 1;
+    pointer-events: none; opacity: 0; transition: opacity .2s;
+  }
+  .shell-settings-fields::before {
+    inset-block-start: -1.25rem; margin-block-end: -.85rem;
+    background: radial-gradient(farthest-side at 50% 0, rgb(0 0 0 / .16), transparent);
+  }
+  .shell-settings-fields::after {
+    inset-block-end: -2rem; margin-block-start: -.85rem;
+    background: radial-gradient(farthest-side at 50% 100%, rgb(0 0 0 / .16), transparent);
+  }
+  .dark .shell-settings-fields::before { background: radial-gradient(farthest-side at 50% 0, rgb(0 0 0 / .42), transparent); }
+  .dark .shell-settings-fields::after { background: radial-gradient(farthest-side at 50% 100%, rgb(0 0 0 / .42), transparent); }
+  @container scroll-state(scrollable: block-start) { .shell-settings-fields::before { opacity: 1; } }
+  @container scroll-state(scrollable: block-end) { .shell-settings-fields::after { opacity: 1; } }
+  @supports not (container-type: scroll-state) {
+    .shell-settings-fields::before,
+    .shell-settings-fields::after { animation: settings-scroll-shadow linear both; animation-timeline: scroll(); }
+    .shell-settings-fields::before { animation-range: 0 2rem; }
+    .shell-settings-fields::after { animation-direction: reverse; animation-range: calc(100% - 2rem) 100%; }
+  }
+  @keyframes settings-scroll-shadow { to { opacity: 1; } }
+  @supports not ((container-type: scroll-state) or (animation-timeline: scroll())) {
+    .shell-settings-fields {
+      background:
+        linear-gradient(var(--popover) 30%, transparent) top / 100% 2.5rem no-repeat local,
+        linear-gradient(transparent, var(--popover) 70%) bottom / 100% 2.5rem no-repeat local,
+        radial-gradient(farthest-side at 50% 0, rgb(0 0 0 / .16), transparent) top / 100% .85rem no-repeat,
+        radial-gradient(farthest-side at 50% 100%, rgb(0 0 0 / .16), transparent) bottom / 100% .85rem no-repeat,
+        var(--popover);
+    }
+  }
   .shell-settings-fields > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: .6rem; }
   .shell-settings-fields legend { margin-bottom: .7rem; font-size: var(--text-base); font-weight: 500; }
   .shell-settings-fields [data-slot='select-trigger'] { width: 100%; }
@@ -288,6 +326,7 @@
     .shell-main { padding: .85rem .85rem 2rem; }
     .shell-root .page-header { margin-bottom: .85rem; padding-bottom: .65rem; }
     .shell-root .page-header h2 { font-size: 1.2rem; }
+    .shell-root .page-header-actions { margin-inline-start: 0; }
   }
   /* Short desktop/laptop viewports (720–800px tall) reclaim vertical chrome above the fold. */
   @media (max-height: 820px) {
@@ -311,8 +350,8 @@
   .ov-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .45rem; }
   .ov-actions > button { height: auto; min-height: 2.5rem; padding-block: .4rem; white-space: normal; }
   .ov-actions > button:last-child { margin-inline-start: auto; }
-  .ov > .import-summary { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .35rem .65rem; margin: 0; }
-  .ov > .import-summary > button { align-self: flex-start; margin: -.2rem -.35rem -.2rem 0; }
+  .ov > .import-summary { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .25rem .65rem; margin: 0; padding: .5rem .8rem; font-size: var(--text-xs); line-height: 1.5; }
+  .ov > .import-summary > button { align-self: flex-start; margin: -.25rem -.35rem -.25rem 0; }
 
   /* Four figures read left to right; hairlines divide them, no boxes. */
   .ov-figures { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 0; border-block: 1px solid var(--border); }
@@ -407,7 +446,7 @@
   .bd { display: grid; gap: 2rem; width: 100%; max-width: var(--content-width); }
   .bd-library-import { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2rem; }
   .import-summary-body { flex: 1 1 20rem; min-width: 0; }
-  .import-summary-body p + p { margin-top: .4rem; }
+  .import-summary-body p + p { margin-top: .2rem; }
   .import-summary a, .bd-import a { color: var(--primary); text-decoration: underline; }
   @container shell-container (min-width: 62rem) {
     .bd-library-import { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
