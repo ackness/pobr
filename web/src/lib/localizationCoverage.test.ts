@@ -122,7 +122,7 @@ describe('source localization coverage', () => {
     }
     expect(modTypeLabel('zh-CN', 'INC')).toBe('提高／降低');
     expect(modTypeLabel('zh-CN', 'MORE')).toBe('总增／总降');
-    expect(t('zh-TW', 'a11y.closeDialog')).toBe('關閉對話框');
-    expect(t('zh-CN', 'a11y.closeDialog')).toBe('关闭对话框');
+    expect(t('zh-TW', 'shell.downloadBackup')).toBe('下載備份');
+    expect(t('zh-CN', 'shell.downloadBackup')).toBe('下载备份');
   });
 });
