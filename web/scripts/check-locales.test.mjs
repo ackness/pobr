@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { checkLocales } from './check-locales.mjs';
+import { checkLocales, findUnusedUiKeys } from './check-locales.mjs';
 
 function locales(files, { registry = Object.keys(files), allowMissing = false, filesBlock = '' } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'pobr-locales-'));
@@ -91,4 +91,15 @@ test('imports must be included in FILES when it exists', () => {
   assert.deepEqual(locales(files, { filesBlock: '\nconst FILES = { l0 };' }).errors,
     ['ja-JP.json: imported in index.ts but not registered in FILES']);
   assert.deepEqual(locales(files, { filesBlock: '\nconst FILES = { l0, l1 };' }).errors, []);
+});
+
+test('findUnusedUiKeys recognizes literal and dynamic template references and flags dead keys', () => {
+  const keys = ['common.close', 'tab.overview', 'tab.items', 'namedSets.createConfig', 'compare.count.items.one', 'obsolete.unusedKey'];
+  const sources = [
+    "const label = tt('common.close');",
+    "const tab = tt(`tab.${route}`);",
+    "const setLabel = tt(`namedSets.${op}${suffix}`);",
+    "const count = tt(`compare.count.${tab}.${count === 1 ? 'one' : 'other'}`);",
+  ];
+  assert.deepEqual(findUnusedUiKeys(keys, sources), ['obsolete.unusedKey']);
 });

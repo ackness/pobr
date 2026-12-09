@@ -155,6 +155,8 @@ jobs:
       # Typecheck already passed above; bundle without repeating tsc.
       - name: Build
         run: pnpm exec vite build
+      - name: Check bundle sizes
+        run: pnpm bundle:check
       - name: Strict display audit
         working-directory: .
         run: |

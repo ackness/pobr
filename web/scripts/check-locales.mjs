@@ -10,9 +10,9 @@
 //             registered file that is missing)
 //   --allow-missing reports omitted keys as warnings instead, for local work
 //   on a language that is not complete yet (they render via its fallbacks).
-// Usage: node scripts/check-locales.mjs [--allow-missing] [locales dir]
-import { readFileSync, readdirSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+// Usage: node scripts/check-locales.mjs [--allow-missing] [--unused-ui] [locales dir]
+import { readFileSync, readdirSync, realpathSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
@@ -104,17 +104,58 @@ export function checkLocales(dir, { registry = readFileSync(join(dir, 'index.ts'
   return { errors, warnings, summary };
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+/** Find UI keys in `en-US.json` not referenced literally or via dynamic template prefixes in source texts. */
+export function findUnusedUiKeys(enUiKeys, sourceTexts) {
+  const corpus = sourceTexts.join('\n');
+  const dynamicPrefixes = [...new Set(
+    [...corpus.matchAll(/`([a-zA-Z0-9_.]*)\$\{[^}]+\}/g)]
+      .map(match => match[1])
+      .filter(prefix => prefix.includes('.')),
+  )];
+  return enUiKeys.filter(key =>
+    !corpus.includes(key) && !dynamicPrefixes.some(prefix => key.startsWith(prefix)));
+}
+
+function collectLocaleConsumers(webRoot) {
+  const files = [];
+  const walk = (dir, skipDirs = new Set()) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (!skipDirs.has(entry.name)) walk(full, skipDirs);
+      } else if (/\.(?:ts|tsx|mjs|js|mts)$/.test(entry.name) && !/\.test\./.test(entry.name)) {
+        files.push(readFileSync(full, 'utf8'));
+      }
+    }
+  };
+  walk(join(webRoot, 'src'), new Set(['locales', 'fixtures', 'wasm']));
+  walk(join(webRoot, 'scripts'));
+  return files;
+}
+
+if (process.argv[1] && realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url))) {
   const { values, positionals } = parseArgs({
-    options: { 'allow-missing': { type: 'boolean' } },
+    options: {
+      'allow-missing': { type: 'boolean' },
+      'unused-ui': { type: 'boolean' },
+    },
     strict: true,
     allowPositionals: true,
   });
   const allowMissing = values['allow-missing'] === true;
-  const dir = positionals[0] ?? join(dirname(fileURLToPath(import.meta.url)), '../src/locales');
+  const checkUnusedUi = values['unused-ui'] === true;
+  const defaultLocalesDir = join(dirname(fileURLToPath(import.meta.url)), '../src/locales');
+  const dir = positionals[0] ?? defaultLocalesDir;
   const { errors, warnings, summary } = checkLocales(dir, { allowMissing });
   for (const { lang, keys, missing } of summary) console.log(`${lang}: ${keys} keys${missing ? `, ${missing} missing` : ''}`);
   for (const warning of warnings) console.warn(`warning: ${warning}`);
   for (const error of errors) console.error(`error: ${error}`);
-  process.exitCode = errors.length ? 1 : 0;
+  let unused = [];
+  if (checkUnusedUi) {
+    const en = JSON.parse(readFileSync(join(dir, `${SOURCE}.json`), 'utf8'));
+    const webRoot = dirname(fileURLToPath(import.meta.url)).replace(/\/scripts$/, '');
+    unused = findUnusedUiKeys(Object.keys(en.ui ?? {}), collectLocaleConsumers(webRoot));
+    for (const key of unused) console.error(`unused ui key: ${key}`);
+  }
+  process.exitCode = errors.length || unused.length ? 1 : 0;
 }
