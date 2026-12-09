@@ -425,6 +425,53 @@ class PatchSyncTests(unittest.TestCase):
             self.assertFalse(result["passed"])
             self.assertEqual(result["strict_problem_count"], 1)
 
+    def test_display_honors_explicit_strict_boolean_over_legacy_regex(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._setup_workspace(tmp)
+            out = root / ".cache/preview"
+            candidate = out / "data"
+            candidate.mkdir(parents=True)
+            novel_strict = patch_sync.run_display_verification(
+                root,
+                candidate,
+                "0.5.5.8",
+                out,
+                runner=self._fake_runner(
+                    display_rc=1,
+                    display_override={
+                        "results": [{
+                            "input": str(root / BUILD / "code.txt"),
+                            "problems": [
+                                {"kind": "future strict anomaly", "detail": "x", "strict": True},
+                                {"kind": "gem name untranslated [zh-CN]", "detail": "y", "strict": False},
+                            ],
+                        }],
+                    },
+                ),
+            )
+            self.assertFalse(novel_strict["passed"])
+            self.assertEqual(novel_strict["strict_problem_count"], 1)
+
+            non_strict = patch_sync.run_display_verification(
+                root,
+                candidate,
+                "0.5.5.8",
+                out,
+                runner=self._fake_runner(
+                    display_rc=0,
+                    display_override={
+                        "results": [{
+                            "input": str(root / BUILD / "code.txt"),
+                            "problems": [
+                                {"kind": "some diagnostic error label", "detail": "ignored when strict=false", "strict": False},
+                            ],
+                        }],
+                    },
+                ),
+            )
+            self.assertTrue(non_strict["passed"])
+            self.assertEqual(non_strict["strict_problem_count"], 0)
+
     def test_formal_mode_uses_releases_and_rejects_local_paths(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = self._setup_workspace(tmp)

@@ -1,7 +1,17 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
+import {
+  cleanLine,
+  isContinuation,
+  linesToTranslateForLocale,
+  localizedLinesDetailedForLocale,
+} from '../src/lib/itemLineLocalization.mjs';
+import { sha256 } from './wasm-build-inputs.mjs';
 import {
   checkMissingLanguages,
   gemDisplayName,
@@ -11,8 +21,11 @@ import {
   rawIdReason,
   sectionOf,
   skillDisplayName,
+  uiText,
   untranslated,
   unwrapSkillDisplayName,
+  validateArchiveListing,
+  verifyArchiveChecksum,
 } from './display-audit.mjs';
 
 test('display audit loads its ESM display helpers directly in Node without TypeScript hooks before opening the package', () => {
@@ -134,10 +147,21 @@ test('sectionOf classifies strict vs non-strict findings accurately', () => {
     'main skill unresolved',
     'calculate error',
     'gem name is CamelCase id [zh-TW]',
+    'non-finite skill metric',
+    'skillMetrics name is CamelCase id [zh-CN]',
+    'class name is snake_case key [zh-CN]',
+    'ascendancy name is leaked value [zh-TW]',
+    'minion name is leaked value [zh-CN]',
+    'missing item (empty text)',
   ]) {
     assert.equal(sectionOf(strictKind).strict, true, strictKind);
   }
-  for (const nonStrictKind of ['gem name untranslated [zh-CN]', 'unresolved gem']) {
+  for (const nonStrictKind of [
+    'gem name untranslated [zh-CN]',
+    'unresolved gem',
+    'minion name shown in English [zh-TW]',
+    'item rune line is supplement text [zh-TW]',
+  ]) {
     assert.notEqual(sectionOf(nonStrictKind).strict, true, nonStrictKind);
   }
 });
@@ -145,4 +169,160 @@ test('sectionOf classifies strict vs non-strict findings accurately', () => {
 test('parseLangs trims whitespace, deduplicates, and rejects empty input', () => {
   assert.deepEqual(parseLangs(' en-US, zh-CN , zh-TW, zh-CN '), ['en-US', 'zh-CN', 'zh-TW']);
   assert.throws(() => parseLangs(' , '), /--langs must specify at least one language/);
+});
+
+test('validateArchiveListing accepts safe tar listings and rejects unsafe entries', () => {
+  assert.doesNotThrow(() => validateArchiveListing(
+    ['pkg/', 'pkg/pobr_wasm.js', 'pkg/pobr-data.json.gz'],
+    [
+      'drwxr-xr-x 0/0 0 2026-01-01 00:00 pkg/',
+      '-rw-r--r-- 0/0 100 2026-01-01 00:00 pkg/pobr_wasm.js',
+      '-rw-r--r-- 0/0 200 2026-01-01 00:00 pkg/pobr-data.json.gz',
+    ],
+  ));
+
+  assert.throws(() => validateArchiveListing([], []), /Empty or ambiguous/);
+  assert.throws(
+    () => validateArchiveListing(['pkg/a'], []),
+    /Empty or ambiguous/,
+  );
+
+  for (const [members, descriptions, pattern] of [
+    [['pkg/link'], ['lrwxrwxrwx 0/0 0 2026-01-01 00:00 pkg/link -> /etc/passwd'], /links or special entries/],
+    [['pkg/hard'], ['hrw-r--r-- 0/0 0 2026-01-01 00:00 pkg/hard link to pkg/a'], /links or special entries/],
+    [['pkg/dev'], ['crw-r--r-- 0/0 1,3 2026-01-01 00:00 pkg/dev'], /links or special entries/],
+    [['/etc/passwd'], ['-rw-r--r-- 0/0 10 2026-01-01 00:00 /etc/passwd'], /Unsafe archive path/],
+    [['pkg/../evil'], ['-rw-r--r-- 0/0 10 2026-01-01 00:00 pkg/../evil'], /Unsafe archive path/],
+    [['./pkg/a'], ['-rw-r--r-- 0/0 10 2026-01-01 00:00 ./pkg/a'], /Unsafe archive path/],
+    [['pkg/bad\\name'], ['-rw-r--r-- 0/0 10 2026-01-01 00:00 pkg/bad\\name'], /Unsafe archive path/],
+    [['pkg/bad\x01name'], ['-rw-r--r-- 0/0 10 2026-01-01 00:00 pkg/badname'], /Unsafe archive path/],
+    [['pkg/a', 'pkg/a/'], ['-rw-r--r-- 0/0 10 2026-01-01 00:00 pkg/a', 'drwxr-xr-x 0/0 0 2026-01-01 00:00 pkg/a/'], /Duplicate archive entry/],
+  ]) {
+    assert.throws(() => validateArchiveListing(members, descriptions), pattern, members.join(','));
+  }
+});
+
+test('verifyArchiveChecksum validates SHA256SUMS against downloaded archive bytes', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pobr-audit-sum-'));
+  const archiveName = 'pobr-wasm-v0.0.60-web.tar.gz';
+  const payload = Buffer.from('synthetic-tar-gz-bytes');
+  const digest = sha256(payload);
+  try {
+    writeFileSync(join(dir, archiveName), payload);
+    assert.throws(() => verifyArchiveChecksum(dir, archiveName), /Missing SHA256SUMS/);
+
+    writeFileSync(join(dir, 'SHA256SUMS'), 'malformed line\n');
+    assert.throws(() => verifyArchiveChecksum(dir, archiveName), /Invalid SHA256SUMS line/);
+
+    writeFileSync(join(dir, 'SHA256SUMS'), `${digest}  other-archive.tar.gz\n`);
+    assert.throws(() => verifyArchiveChecksum(dir, archiveName), /has no entry/);
+
+    writeFileSync(join(dir, 'SHA256SUMS'), `${'0'.repeat(64)}  ${archiveName}\n`);
+    assert.throws(() => verifyArchiveChecksum(dir, archiveName), /SHA-256 mismatch/);
+
+    writeFileSync(join(dir, 'SHA256SUMS'), `${digest}  ${archiveName}\n`);
+    assert.doesNotThrow(() => verifyArchiveChecksum(dir, archiveName));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('uiText formats messages, falls back to en-US for unknown locales, and returns raw missing keys', () => {
+  assert.equal(
+    uiText('en-US', 'shell.dataVersionChanged', { saved: '0.5.4', current: '0.5.5' }),
+    'This stage was saved with game data 0.5.4. It is now calculated with 0.5.5.',
+  );
+  assert.equal(
+    uiText('zh-CN', 'shell.dataVersionChanged', { saved: '0.5.4', current: '0.5.5' }),
+    '此阶段保存时使用的游戏数据为 0.5.4，当前按 0.5.5 计算。',
+  );
+  assert.equal(
+    uiText('zh-TW', 'shell.dataVersionChanged', { saved: '0.5.4', current: '0.5.5' }),
+    '此階段儲存時使用的遊戲資料為 0.5.4，目前按 0.5.5 計算。',
+  );
+  assert.equal(uiText('zh-CN', 'skill.synthetic.ThornsPlayer'), '荆棘');
+  assert.equal(uiText('zh-TW', 'skill.synthetic.ThornsPlayer'), '荊棘');
+  assert.equal(uiText('ja-JP', 'skill.synthetic.ThornsPlayer'), 'Thorns');
+  assert.equal(uiText('zh-TW', 'nonexistent.audit.key'), 'nonexistent.audit.key');
+});
+
+test('shared itemLineLocalization helpers align display audit item and passive text with the UI', () => {
+  assert.equal(cleanLine('{tags:attack}[Hit|Hitting] enemies with [Thorns]'), 'Hitting enemies with Thorns');
+
+  const itemLines = [
+    '', // empty placeholder representing a `base` line handled by translateNames
+    'Rarity: RARE',
+    'Sanctified',
+    'Class Requirement: Sorceress',
+    'Rune: Desert Rune',
+    'Soul Core: Soul Core of Tacati',
+    'Bonded: 10% chance when collecting an Elemental Infusion to gain',
+    'an additional Elemental Infusion of the same type',
+  ];
+
+  const sentCn = linesToTranslateForLocale(itemLines, 'zh-CN');
+  assert.deepEqual(sentCn, [
+    '',
+    '',
+    '',
+    'Class Requirement: Sorceress',
+    'Desert Rune',
+    'Soul Core of Tacati',
+    'Bonded: 10% chance when collecting an Elemental Infusion to gain an additional Elemental Infusion of the same type',
+    '',
+    '',
+    '10% chance when collecting an Elemental Infusion to gain an additional Elemental Infusion of the same type',
+    '',
+    'Bonded: {0}',
+  ]);
+
+  const translatedCn = [
+    { text: '', origin: null },
+    { text: '', origin: null },
+    { text: '', origin: null },
+    { text: '职业需求：女巫', origin: null },
+    { text: '沙漠符文', origin: 'agent' },
+    { text: '塔卡提灵魂核心', origin: null },
+    // Simulate primary Bonded: line remaining untranslated so composed fallback runs.
+    { text: sentCn[6], origin: null },
+    { text: '', origin: null },
+    { text: '', origin: null },
+    { text: '收集元素灌注时有 10% 几率额外获得一个同类型的元素灌注', origin: 'agent' },
+    { text: '', origin: null },
+    { text: 'Bonded: {0}', origin: null },
+  ];
+
+  const renderedCn = localizedLinesDetailedForLocale(itemLines, 'zh-CN', 'zh-CN', translatedCn);
+  assert.deepEqual(renderedCn, [
+    { text: '', origin: null },
+    { text: '稀有度: 稀有', origin: null },
+    { text: '已圣化', origin: null },
+    { text: '职业需求：女巫', origin: null },
+    { text: '符文: 沙漠符文', origin: 'agent' },
+    { text: '灵核: 塔卡提灵魂核心', origin: null },
+    { text: '羁绊：收集元素灌注时有 10% 几率额外获得一个同类型的元素灌注', origin: 'agent' },
+    { text: '', origin: null },
+  ]);
+  assert.equal(isContinuation(itemLines[7], renderedCn[7].text), true);
+
+  const sentTw = linesToTranslateForLocale(['Sanctified', 'Bonded: Gain extra power with', 'spears'], 'zh-TW');
+  const renderedTw = localizedLinesDetailedForLocale(
+    ['Sanctified', 'Bonded: Gain extra power with', 'spears'],
+    'zh-TW',
+    'zh-TW',
+    [
+      { text: '', origin: null },
+      { text: sentTw[1], origin: null },
+      { text: '', origin: null },
+      { text: '', origin: null },
+      { text: '持長鋒時獲得額外力量', origin: null },
+      { text: '', origin: null },
+      { text: '羈絆：{0}', origin: 'human' },
+    ],
+  );
+  assert.deepEqual(renderedTw, [
+    { text: '已聖化', origin: null },
+    { text: '羈絆：持長鋒時獲得額外力量', origin: 'human' },
+    { text: '', origin: null },
+  ]);
 });

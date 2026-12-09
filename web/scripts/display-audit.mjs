@@ -16,12 +16,19 @@
 // Builds: a set dir from `mise run builds:fetch` (builds/<name>/code.txt), a dir of
 // <name>/code.txt, a build dir or code files. --strict exits 1 on errors or raw-id names.
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { gunzipSync } from 'node:zlib';
 import { snapshotFiles } from './sync-data.mjs';
+import { sha256 } from './wasm-build-inputs.mjs';
+import {
+  cleanLine,
+  isContinuation,
+  linesToTranslateForLocale,
+  localizedLinesDetailedForLocale,
+} from '../src/lib/itemLineLocalization.mjs';
 import { applyLocalizedTexts, chineseScript, encodeNameRequests } from '../src/lib/scriptFallback.mjs';
 
 const repoRoot = fileURLToPath(new URL('../../', import.meta.url));
@@ -43,14 +50,16 @@ const escapeRegExp = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 function formatMessage(template, values) {
   return template.replace(/\{(\w+)\}/g, (match, key) => (Object.hasOwn(values, key) ? String(values[key]) : match));
 }
-function uiText(lang, key, values) {
-  const table = LOCALE_TABLES[lang] ?? LOCALE_TABLES[SOURCE_LANG];
-  const template = table?.ui?.[key] ?? LOCALE_TABLES[SOURCE_LANG]?.ui?.[key];
+export function uiText(lang, key, values) {
+  const declared = LOCALE_TABLES[lang]?.language?.fallback ?? [];
+  const chain = [...new Set([lang, ...declared.filter(code => Object.hasOwn(LOCALE_TABLES, code)), SOURCE_LANG])];
+  let template;
+  for (const code of chain) {
+    template = LOCALE_TABLES[code]?.ui?.[key];
+    if (template !== undefined) break;
+  }
   if (template === undefined) return key;
   return values ? formatMessage(template, values) : template;
-}
-function isContinuation(source, translated) {
-  return translated === '' && source.trim() !== '';
 }
 
 export function parseLangs(value) {
@@ -67,28 +76,80 @@ export function checkMissingLanguages(langs, availableLocales, files) {
       || !Object.hasOwn(files, `i18n/${lang}/display_texts.json`)));
 }
 
+export function validateArchiveListing(members, descriptions) {
+  const cleanMembers = members.map(entry => entry.trimEnd()).filter(Boolean);
+  const cleanDescs = descriptions.map(entry => entry.trimEnd()).filter(Boolean);
+  if (!cleanMembers.length || cleanMembers.length !== cleanDescs.length) {
+    throw new Error('Empty or ambiguous tar archive listing');
+  }
+  const seen = new Set();
+  for (let i = 0; i < cleanMembers.length; i++) {
+    const raw = cleanMembers[i];
+    const desc = cleanDescs[i];
+    if (!desc.startsWith('-') && !desc.startsWith('d')) {
+      throw new Error(`Archive links or special entries are forbidden: ${raw}`);
+    }
+    if (raw.startsWith('/') || /[\\:\x00-\x1f]/.test(raw)) {
+      throw new Error(`Unsafe archive path: ${raw}`);
+    }
+    const normalized = raw.replace(/\/+$/, '');
+    const parts = normalized.split('/');
+    if (!normalized || parts.some(part => !part || part === '.' || part === '..')) {
+      throw new Error(`Unsafe archive path: ${raw}`);
+    }
+    if (seen.has(normalized)) {
+      throw new Error(`Duplicate archive entry: ${raw}`);
+    }
+    seen.add(normalized);
+  }
+}
+
 // ---- engine and data ----
-function extract(archive) {
-  const out = join(repoRoot, '.cache/display-audit', basename(archive).replace(/\.tar\.gz$/, ''));
-  rmSync(out, { recursive: true, force: true });
-  mkdirSync(out, { recursive: true });
-  execFileSync('tar', ['-xzf', archive, '-C', out, '--strip-components=1']);
+function extract(archive, cleanupDirs = []) {
+  const listingOpts = { maxBuffer: 64 * 1024 * 1024, timeout: 60_000, env: { ...process.env, LC_ALL: 'C' } };
+  const members = execFileSync('tar', ['-tzf', archive], listingOpts).toString('utf8').split('\n');
+  const descriptions = execFileSync('tar', ['-tvzf', archive], listingOpts).toString('utf8').split('\n');
+  validateArchiveListing(members, descriptions);
+  const baseDir = join(repoRoot, '.cache/display-audit');
+  mkdirSync(baseDir, { recursive: true });
+  const out = mkdtempSync(join(baseDir, 'extract-'));
+  cleanupDirs.push(out);
+  execFileSync('tar', ['-xzf', archive, '-C', out, '--strip-components=1'], listingOpts);
   return out;
 }
-function releasePackage(tag, refresh = false) {
+export function verifyArchiveChecksum(dir, archiveName) {
+  const sumsPath = join(dir, 'SHA256SUMS');
+  if (!existsSync(sumsPath)) throw new Error(`Missing SHA256SUMS in release cache: ${dir}`);
+  const sums = new Map();
+  for (const line of readFileSync(sumsPath, 'utf8').trim().split('\n')) {
+    if (!line.trim()) continue;
+    const match = /^([a-f0-9]{64})  (.+)$/.exec(line);
+    if (!match) throw new Error(`Invalid SHA256SUMS line: ${line}`);
+    sums.set(match[2], match[1]);
+  }
+  const expected = sums.get(archiveName);
+  if (!expected) throw new Error(`SHA256SUMS has no entry for ${archiveName}`);
+  const actual = sha256(readFileSync(join(dir, archiveName)));
+  if (actual !== expected) throw new Error(`SHA-256 mismatch for ${archiveName}: expected ${expected}, got ${actual}`);
+}
+function releasePackage(tag, refresh = false, cleanupDirs = []) {
   const dir = join(repoRoot, '.cache/display-audit', tag);
-  const archive = !refresh && existsSync(dir) && readdirSync(dir).find(name => name.endsWith('-web.tar.gz'));
-  if (!archive) {
+  const cachedArchive = !refresh && existsSync(dir) && readdirSync(dir).find(name => name.endsWith('-web.tar.gz'));
+  if (!cachedArchive || !existsSync(join(dir, 'SHA256SUMS'))) {
     rmSync(dir, { recursive: true, force: true });
     mkdirSync(dir, { recursive: true });
-    execFileSync('gh', ['release', 'download', tag, '--repo', 'ackness/pobr', '--pattern', 'pobr-wasm-*-web.tar.gz',
+    execFileSync('gh', ['release', 'download', tag, '--repo', 'ackness/pobr',
+      '--pattern', 'pobr-wasm-*-web.tar.gz', '--pattern', 'SHA256SUMS',
       '--dir', dir, '--clobber'], { stdio: 'inherit' });
   }
-  return extract(join(dir, readdirSync(dir).find(name => name.endsWith('-web.tar.gz'))));
+  const archiveName = readdirSync(dir).find(name => name.endsWith('-web.tar.gz'));
+  if (!archiveName) throw new Error(`No pobr-wasm-*-web.tar.gz downloaded for release ${tag}`);
+  verifyArchiveChecksum(dir, archiveName);
+  return extract(join(dir, archiveName), cleanupDirs);
 }
-function loadEngineSource(opt) {
-  const pkg = opt.release ? releasePackage(opt.release, opt.refresh)
-    : opt.package ? (opt.package.endsWith('.tar.gz') ? extract(resolve(opt.package)) : resolve(opt.package)) : null;
+function loadEngineSource(opt, cleanupDirs = []) {
+  const pkg = opt.release ? releasePackage(opt.release, opt.refresh, cleanupDirs)
+    : opt.package ? (opt.package.endsWith('.tar.gz') ? extract(resolve(opt.package), cleanupDirs) : resolve(opt.package)) : null;
   if (pkg) {
     const data = JSON.parse(gunzipSync(readFileSync(join(pkg, 'pobr-data.json.gz'))).toString('utf8'));
     const manifest = JSON.parse(readFileSync(join(pkg, 'manifest.json'), 'utf8'));
@@ -298,294 +359,421 @@ export async function runCli(argv = process.argv.slice(2)) {
     process.exit(2);
   }
 
-  const source = loadEngineSource(opt);
-  const engine = await import(pathToFileURL(join(source.dir, 'pobr_wasm.js')).href);
-  engine.initSync({ module: readFileSync(join(source.dir, 'pobr_wasm_bg.wasm')) });
-  const expectedSchema = Number(readFileSync(join(webDir, 'src/api/types.ts'), 'utf8')
-    .match(/EXPECTED_SCHEMA_VERSION\s*=\s*(\d+)/)?.[1]);
-  const engineSchema = typeof engine.schemaVersion === 'function' ? engine.schemaVersion() : undefined;
-  if (engineSchema !== expectedSchema) {
-    const message = `engine schema ${engineSchema ?? 'unknown'} != this checkout's web schema ${expectedSchema}`;
-    if (source.local) throw new Error(`${message}: web/src/wasm/pkg is stale, rebuild it with \`mise run web build\``);
-    console.error(`warning: ${message}`);
-  }
-  for (const exportName of ['localizeLinesDetailedJson', 'localizeNamesDetailedJson', 'classNamesJson', 'passiveTreeJson']) {
-    if (typeof engine[exportName] !== 'function') {
-      throw new Error(`engine lacks ${exportName} (schema ${engineSchema ?? 'unknown'}): rebuild WASM or audit with a schema >= 23 package`);
+  const cleanupDirs = [];
+  try {
+    const source = loadEngineSource(opt, cleanupDirs);
+    const engine = await import(pathToFileURL(join(source.dir, 'pobr_wasm.js')).href);
+    engine.initSync({ module: readFileSync(join(source.dir, 'pobr_wasm_bg.wasm')) });
+    const expectedSchema = Number(readFileSync(join(webDir, 'src/api/types.ts'), 'utf8')
+      .match(/EXPECTED_SCHEMA_VERSION\s*=\s*(\d+)/)?.[1]);
+    const engineSchema = typeof engine.schemaVersion === 'function' ? engine.schemaVersion() : undefined;
+    if (engineSchema !== expectedSchema) {
+      const message = `engine schema ${engineSchema ?? 'unknown'} != this checkout's web schema ${expectedSchema}`;
+      if (source.local) throw new Error(`${message}: web/src/wasm/pkg is stale, rebuild it with \`mise run web build\``);
+      console.error(`warning: ${message}`);
     }
-  }
-  for (const [path, content] of Object.entries(source.files)) engine.stageDataFile(path, content);
-  engine.initStagedData();
-  if (!engine.isDataReady()) throw new Error('game data init failed');
-  const availableLocales = JSON.parse(engine.availableLocales());
-  const declaredLocales = new Map(availableLocales.map(locale => [locale.code, locale]));
-  const missingLanguages = checkMissingLanguages(LANGS, availableLocales, source.files);
-  if (missingLanguages.length) console.error(`Missing display languages: ${missingLanguages.join(', ')}`);
-
-  /** Calls one export; a thrown error or an `{error:…}` JSON body both count as failures. */
-  function call(name, ...args) {
-    try {
-      const raw = engine[name](...args);
-      const value = typeof raw === 'string' && /^[[{"]/.test(raw) ? JSON.parse(raw) : raw;
-      if (value && typeof value === 'object' && !Array.isArray(value) && value.error && Object.keys(value).length <= 2) {
-        return { error: typeof value.error === 'string' ? value.error : JSON.stringify(value.error) };
-      }
-      return { value };
-    } catch (error) { return { error: String(error?.message ?? error) }; }
-  }
-
-  // All catalog, passive-tree, and localization queries run directly through WASM, matching wasmBackend.ts.
-  const gems = JSON.parse(engine.gemCatalogJson());
-  const byId = new Map(gems.map(entry => [entry.skill_id, entry]));
-  const classNames = JSON.parse(engine.classNamesJson());
-  const tree = new Map(JSON.parse(engine.passiveTreeJson('')).map(node => [node.skill, node]));
-
-  function translate(lines, lang) {
-    if (lang === SOURCE_LANG || !lines.length) return lines.map(text => ({ text, origin: null }));
-    const raw = JSON.parse(engine.localizeLinesDetailedJson(lang, JSON.stringify(lines)));
-    return applyLocalizedTexts(raw, lang);
-  }
-  function translateNames(requests, lang) {
-    if (lang === SOURCE_LANG || !requests.length) return requests.map(req => ({ text: req.name, origin: null }));
-    const raw = JSON.parse(engine.localizeNamesDetailedJson(lang, encodeNameRequests(requests)));
-    return applyLocalizedTexts(raw, lang);
-  }
-  function translateEntries(entries, lang) {
-    const named = entries.filter(entry => entry.name).map(entry => entry.name);
-    const names = translateNames(named, lang);
-    const texts = translate(entries.filter(entry => !entry.name).map(entry => entry.text), lang);
-    let n = 0, t = 0;
-    return entries.map(entry => (entry.name ? names[n++] : texts[t++]));
-  }
-
-  function auditBuild(name, code) {
-    const r = { name, problems: [], groups: [], counts: {} };
-    const add = (kind, detail) => r.problems.push({ kind, detail });
-
-    const decoded = call('decodeBuildJson', code);
-    if (decoded.error) { add('decode error', decoded.error); return r; }
-    const build = decoded.value;
-    r.character = `${build.character?.class_name}/${build.character?.ascendancy_name} L${build.character?.level}`;
-    for (const [kind, english] of [['classes', build.character?.class_name], ['ascendancies', build.character?.ascendancy_name]]) {
-      if (!english) continue;
-      for (const lang of LANGS.filter(l => l !== 'en-US')) {
-        const shown = classDisplayName(classNames, english, lang, kind, declaredLocales);
-        if (untranslated(shown)) add(`${kind === 'classes' ? 'class' : 'ascendancy'} name untranslated [${lang}]`, `${english} → "${shown}"`);
+    for (const exportName of ['localizeLinesDetailedJson', 'localizeNamesDetailedJson', 'classNamesJson', 'passiveTreeJson']) {
+      if (typeof engine[exportName] !== 'function') {
+        throw new Error(`engine lacks ${exportName} (schema ${engineSchema ?? 'unknown'}): rebuild WASM or audit with a schema >= 23 package`);
       }
     }
+    for (const [path, content] of Object.entries(source.files)) engine.stageDataFile(path, content);
+    engine.initStagedData();
+    if (!engine.isDataReady()) throw new Error('game data init failed');
+    const availableLocales = JSON.parse(engine.availableLocales());
+    const declaredLocales = new Map(availableLocales.map(locale => [locale.code, locale]));
+    const missingLanguages = checkMissingLanguages(LANGS, availableLocales, source.files);
+    if (missingLanguages.length) console.error(`Missing display languages: ${missingLanguages.join(', ')}`);
 
-    // Socket groups as the Skills page labels them.
-    const label = (gem, lang) => gem.skill_id ? skillDisplayName(gem.skill_id, lang, byId, undefined, declaredLocales)
-      : gem.name_spec ? `${gem.name_spec} · (unresolved)` : '(unresolved)';
-    build.socket_groups.forEach((group, index) => {
-      const row = { index, slot: group.slot, source: group.source, enabled: group.enabled, gems: [] };
-      for (const gem of group.gems) {
-        const names = Object.fromEntries(LANGS.map(lang => [lang, label(gem, lang)]));
-        row.gems.push({ skill_id: gem.skill_id, ...names });
-        if (!gem.skill_id) { add('unresolved gem', `g${index}: ${gem.name_spec ?? '(no name)'}`); continue; }
-        if (!byId.has(gem.skill_id)) {
-          const isSecondary = [...byId.values()].some(e => e.additional_skill_ids?.includes(gem.skill_id));
-          add(isSecondary ? 'gem shown via secondary-skill alias' : 'gem not in catalog (prettified id)',
-            `g${index}: ${gem.skill_id} → "${names[LANGS[0]]}"`);
+    /** Calls one export; a thrown error or an `{error:…}` JSON body both count as failures. */
+    function call(name, ...args) {
+      try {
+        const raw = engine[name](...args);
+        const value = typeof raw === 'string' && /^[[{"]/.test(raw) ? JSON.parse(raw) : raw;
+        if (value && typeof value === 'object' && !Array.isArray(value) && value.error && Object.keys(value).length <= 2) {
+          return { error: typeof value.error === 'string' ? value.error : JSON.stringify(value.error) };
         }
+        return { value };
+      } catch (error) { return { error: String(error?.message ?? error) }; }
+    }
+
+    // All catalog, passive-tree, and localization queries run directly through WASM, matching wasmBackend.ts.
+    const gems = JSON.parse(engine.gemCatalogJson());
+    const byId = new Map(gems.map(entry => [entry.skill_id, entry]));
+    const classNames = JSON.parse(engine.classNamesJson());
+    const trees = new Map();
+    const getTree = version => {
+      const key = version ?? '';
+      if (!trees.has(key)) {
+        const loaded = call('passiveTreeJson', key);
+        if (loaded.error) throw new Error(`passiveTreeJson(${key}): ${loaded.error}`);
+        trees.set(key, new Map(loaded.value.map(node => [node.skill, node])));
+      }
+      return trees.get(key);
+    };
+
+    function translate(lines, lang) {
+      if (lang === SOURCE_LANG || !lines.length) return lines.map(text => ({ text, origin: null }));
+      const raw = JSON.parse(engine.localizeLinesDetailedJson(lang, JSON.stringify(lines)));
+      return applyLocalizedTexts(raw, lang);
+    }
+    function translateNames(requests, lang) {
+      if (lang === SOURCE_LANG || !requests.length) return requests.map(req => ({ text: req.name, origin: null }));
+      const raw = JSON.parse(engine.localizeNamesDetailedJson(lang, encodeNameRequests(requests)));
+      return applyLocalizedTexts(raw, lang);
+    }
+
+    const AUDITED_ITEM_KINDS = new Set(['implicit', 'explicit', 'enchant', 'rune', 'name', 'base', 'class_req']);
+
+    function auditBuild(name, code) {
+      const r = { name, problems: [], groups: [], counts: {} };
+      const add = (kind, detail) => r.problems.push({ kind, detail });
+
+      const decoded = call('decodeBuildJson', code);
+      if (decoded.error) { add('decode error', decoded.error); return r; }
+      const build = decoded.value;
+      r.character = `${build.character?.class_name}/${build.character?.ascendancy_name} L${build.character?.level}`;
+      for (const [kind, english] of [['classes', build.character?.class_name], ['ascendancies', build.character?.ascendancy_name]]) {
+        if (!english) continue;
+        const kindLabel = kind === 'classes' ? 'class' : 'ascendancy';
         for (const lang of LANGS) {
-          const { core, markedUntranslated } = unwrapSkillDisplayName(names[lang], lang);
-          const why = rawIdReason(core, gem.skill_id);
-          if (why) add(`gem name is ${why} [${lang}]`, `g${index}: ${gem.skill_id} → "${names[lang]}"`);
-          else if (lang !== 'en-US' && (markedUntranslated || untranslated(core))) {
-            add(`gem name untranslated [${lang}]`, `g${index}: ${gem.skill_id} → "${names[lang]}"`);
+          const shown = classDisplayName(classNames, english, lang, kind, declaredLocales);
+          const why = rawIdReason(shown);
+          if (why) add(`${kindLabel} name is ${why} [${lang}]`, `${english} → "${shown}"`);
+          else if (lang !== 'en-US' && untranslated(shown)) add(`${kindLabel} name untranslated [${lang}]`, `${english} → "${shown}"`);
+        }
+      }
+
+      // Socket groups as the Skills page labels them.
+      const label = (gem, lang) => gem.skill_id ? skillDisplayName(gem.skill_id, lang, byId, undefined, declaredLocales)
+        : gem.name_spec ? `${gem.name_spec} · (unresolved)` : '(unresolved)';
+      build.socket_groups.forEach((group, index) => {
+        const row = { index, slot: group.slot, source: group.source, enabled: group.enabled, gems: [] };
+        for (const gem of group.gems) {
+          const names = Object.fromEntries(LANGS.map(lang => [lang, label(gem, lang)]));
+          row.gems.push({ skill_id: gem.skill_id, ...names });
+          if (!gem.skill_id) { add('unresolved gem', `g${index}: ${gem.name_spec ?? '(no name)'}`); continue; }
+          if (!byId.has(gem.skill_id)) {
+            const isSecondary = [...byId.values()].some(e => e.additional_skill_ids?.includes(gem.skill_id));
+            add(isSecondary ? 'gem shown via secondary-skill alias' : 'gem not in catalog (prettified id)',
+              `g${index}: ${gem.skill_id} → "${names[LANGS[0]]}"`);
+          }
+          for (const lang of LANGS) {
+            const { core, markedUntranslated } = unwrapSkillDisplayName(names[lang], lang);
+            const why = rawIdReason(core, gem.skill_id);
+            if (why) add(`gem name is ${why} [${lang}]`, `g${index}: ${gem.skill_id} → "${names[lang]}"`);
+            else if (lang !== 'en-US' && (markedUntranslated || untranslated(core))) {
+              add(`gem name untranslated [${lang}]`, `g${index}: ${gem.skill_id} → "${names[lang]}"`);
+            }
+          }
+        }
+        r.groups.push(row);
+      });
+
+      // The calculation the session requests after import (full DPS when any group asks for it).
+      const request = { pob_code: code, breakdowns: [],
+        ...(build.socket_groups.some(group => group.include_in_full_dps) ? { full_dps: true } : {}) };
+      const calc = call('calculateBuildJson', JSON.stringify(request));
+      if (calc.error) { add('calculate error', calc.error); return r; }
+      const out = calc.value;
+      const stats = out.stats ?? [];
+      const life = statOf(stats, 'Life'), es = statOf(stats, 'EnergyShield');
+      r.summary = { life, es, combined_dps: out.main_skill?.combined_dps, full_dps: out.full_dps?.dps,
+        main_skill: out.main_skill?.skill_id ?? null, minions: (out.minions ?? []).map(m => `${m.name}:${Math.round(m.dps)}`) };
+      if (!out.main_skill) add('main skill unresolved', `main_socket_group=${build.main_socket_group}`);
+      else {
+        for (const lang of LANGS) {
+          const shown = skillDisplayName(out.main_skill.skill_id, lang, byId, undefined, declaredLocales);
+          const { core } = unwrapSkillDisplayName(shown, lang);
+          const why = rawIdReason(core, out.main_skill.skill_id);
+          if (why) add(`main skill name is ${why} [${lang}]`, `${out.main_skill.skill_id} → "${shown}"`);
+        }
+        const minionDps = (out.minions ?? []).reduce((sum, m) => sum + (m.dps || 0), 0);
+        const trigger = out.unmodelled_meta_trigger;
+        if (trigger) {
+          const names = LANGS.map(lang => `${lang} "${skillDisplayName(trigger.meta_gem_id, lang, byId, undefined, declaredLocales)}"`).join(', ');
+          add('0 DPS explained: unmodelled meta trigger', `${trigger.host_skill_id} ← ${trigger.meta_gem_id} (${names})`);
+        } else if (!(out.main_skill.combined_dps > 0) && !(minionDps > 0) && !(out.full_dps?.dps > 0)) {
+          add('0 DPS (main, minions and full)', `${out.main_skill.skill_id} combined=${out.main_skill.combined_dps}`);
+        }
+      }
+      for (const stat of stats) {
+        if (typeof stat.value === 'number' && !Number.isFinite(stat.value)) add('non-finite stat', `${stat.id}=${stat.value}`);
+      }
+      if (!(life > 0) && !(es > 0)) add('Life and ES <= 0', `Life=${life} ES=${es}`);
+      const minions = out.minions ?? [];
+      const nonEnglishLangs = LANGS.filter(lang => lang !== 'en-US');
+      const minionLocalized = new Map(nonEnglishLangs.map(lang => [
+        lang,
+        minions.length
+          ? translateNames(minions.map(m => ({ kind: 'monster', id: m.monster_variety_id, name: m.name ?? '' })), lang)
+          : [],
+      ]));
+      minions.forEach((minion, idx) => {
+        const why = rawIdReason(minion.name, minion.minion_id);
+        if (why) add(`minion name is ${why}`, `${minion.minion_id} → "${minion.name}"`);
+        if (!(minion.life > 0)) add('minion Life <= 0', `${minion.name} life=${minion.life}`);
+        // Calcs shows the MonsterVarieties.Name record of the minion's variety, else minion.name.
+        for (const lang of nonEnglishLangs) {
+          const name = minionLocalized.get(lang)[idx];
+          const whyTranslated = rawIdReason(name.text, minion.minion_id);
+          if (whyTranslated) add(`minion name is ${whyTranslated} [${lang}]`, `${minion.minion_id} → "${name.text}"`);
+          else if (untranslated(name.text)) add(`minion name shown in English [${lang}]`, `${minion.minion_id} → "${minion.name}"`);
+          else if (name.origin) add(`minion name is supplement text [${lang}]`, `${minion.minion_id} → "${name.text}" (${name.origin})`);
+        }
+      });
+      for (const skill of out.full_dps?.skills ?? []) {
+        if (skill.error) add('full DPS skill error', `${skill.skill_id}: ${skill.error}`);
+      }
+      r.counts.unsupported = out.unsupported_modifiers?.length ?? 0;
+      for (const line of out.unsupported_modifiers ?? []) add('unsupported modifier', line);
+      for (const issue of out.item_errors ?? []) add('item error', JSON.stringify(issue));
+
+      const allItems = [
+        ...(build.items?.equipped ?? []).map(item => ({ ...item, where: item.slot })),
+        ...(build.weapon_swap?.alternate_items ?? []).map(item => ({ ...item, where: `swap:${item.slot}` })),
+        ...(build.items?.flasks ?? []).map(item => ({ ...item, where: item.slot })),
+        ...(build.items?.limbs ?? []).map(item => ({ ...item, where: item.slot })),
+        ...(build.items?.socket_jewels ?? []).map(item => ({ ...item, where: `socket ${item.socket_node}` })),
+        ...(build.items?.equipment_jewels ?? []).map(item => ({ ...item, where: item.slot })),
+      ];
+      for (const item of allItems) {
+        if (!item.text?.trim()) add('missing item (empty text)', item.where);
+      }
+
+      // Other exports the UI calls with the same request.
+      const usage = call('lineUsageJson', JSON.stringify(request));
+      if (usage.error) add('lineUsage error', usage.error);
+      else {
+        for (const u of usage.value.usage?.unparsed ?? []) add('unparsed line', u.text);
+        for (const g of usage.value.usage?.gem_stats ?? []) add(`gem stat ${g.status}`, `${g.owner}: ${g.stat}${g.reason ? ` (${g.reason})` : ''}`);
+      }
+      const metrics = call('skillMetricsJson', JSON.stringify(request));
+      if (metrics.error) add('skillMetrics error', metrics.error);
+      else {
+        for (const skill of metrics.value?.skills ?? []) {
+          for (const lang of LANGS) {
+            const shown = skillDisplayName(skill.skill_id, lang, byId, undefined, declaredLocales);
+            const { core } = unwrapSkillDisplayName(shown, lang);
+            const why = rawIdReason(core, skill.skill_id);
+            if (why) add(`skillMetrics name is ${why} [${lang}]`, `${skill.skill_id} → "${shown}"`);
+          }
+          for (const [field, value] of Object.entries(skill.metrics ?? {})) {
+            if (typeof value === 'number' && !Number.isFinite(value)) {
+              add('non-finite skill metric', `${skill.skill_id}.${field}=${value}`);
+            }
           }
         }
       }
-      r.groups.push(row);
-    });
 
-    // The calculation the session requests after import (full DPS when any group asks for it).
-    const request = { pob_code: code, breakdowns: [],
-      ...(build.socket_groups.some(group => group.include_in_full_dps) ? { full_dps: true } : {}) };
-    const calc = call('calculateBuildJson', JSON.stringify(request));
-    if (calc.error) { add('calculate error', calc.error); return r; }
-    const out = calc.value;
-    const stats = out.stats ?? [];
-    const life = statOf(stats, 'Life'), es = statOf(stats, 'EnergyShield');
-    r.summary = { life, es, combined_dps: out.main_skill?.combined_dps, full_dps: out.full_dps?.dps,
-      main_skill: out.main_skill?.skill_id ?? null, minions: (out.minions ?? []).map(m => `${m.name}:${Math.round(m.dps)}`) };
-    if (!out.main_skill) add('main skill unresolved', `main_socket_group=${build.main_socket_group}`);
-    else {
-      for (const lang of LANGS) {
-        const shown = skillDisplayName(out.main_skill.skill_id, lang, byId, undefined, declaredLocales);
-        const { core } = unwrapSkillDisplayName(shown, lang);
-        const why = rawIdReason(core, out.main_skill.skill_id);
-        if (why) add(`main skill name is ${why} [${lang}]`, `${out.main_skill.skill_id} → "${shown}"`);
-      }
-      const minionDps = (out.minions ?? []).reduce((sum, m) => sum + (m.dps || 0), 0);
-      const trigger = out.unmodelled_meta_trigger;
-      if (trigger) {
-        const names = LANGS.map(lang => `${lang} "${skillDisplayName(trigger.meta_gem_id, lang, byId, undefined, declaredLocales)}"`).join(', ');
-        add('0 DPS explained: unmodelled meta trigger', `${trigger.host_skill_id} ← ${trigger.meta_gem_id} (${names})`);
-      } else if (!(out.main_skill.combined_dps > 0) && !(minionDps > 0) && !(out.full_dps?.dps > 0)) {
-        add('0 DPS (main, minions and full)', `${out.main_skill.skill_id} combined=${out.main_skill.combined_dps}`);
-      }
-    }
-    for (const stat of stats) {
-      if (typeof stat.value === 'number' && !Number.isFinite(stat.value)) add('non-finite stat', `${stat.id}=${stat.value}`);
-    }
-    if (!(life > 0) && !(es > 0)) add('Life and ES <= 0', `Life=${life} ES=${es}`);
-    for (const minion of out.minions ?? []) {
-      const why = rawIdReason(minion.name, minion.minion_id);
-      if (why) add(`minion name is ${why}`, `${minion.minion_id} → "${minion.name}"`);
-      if (!(minion.life > 0)) add('minion Life <= 0', `${minion.name} life=${minion.life}`);
-      // Calcs shows the MonsterVarieties.Name record of the minion's variety, else minion.name.
-      const shown = LANGS.filter(lang => lang !== 'en-US').map(lang => [
-        lang,
-        translateNames([{ kind: 'monster', id: minion.monster_variety_id, name: minion.name ?? '' }], lang)[0],
-      ]);
-      if (shown.some(([, name]) => untranslated(name.text))) {
-        add('minion name shown in English', `${minion.minion_id} → "${minion.name}"`);
-      }
-      for (const [lang, name] of shown) {
-        if (name.origin && !untranslated(name.text)) add(`minion name is supplement text [${lang}]`, `${minion.minion_id} → "${name.text}" (${name.origin})`);
-      }
-    }
-    for (const skill of out.full_dps?.skills ?? []) {
-      if (skill.error) add('full DPS skill error', `${skill.skill_id}: ${skill.error}`);
-    }
-    r.counts.unsupported = out.unsupported_modifiers?.length ?? 0;
-    for (const line of out.unsupported_modifiers ?? []) add('unsupported modifier', line);
-    for (const issue of out.item_errors ?? []) add('item error', JSON.stringify(issue));
-    for (const item of build.items?.equipped ?? []) if (!item.text?.trim()) add('missing item (empty text)', item.slot);
-
-    // Other exports the UI calls with the same request.
-    const usage = call('lineUsageJson', JSON.stringify(request));
-    if (usage.error) add('lineUsage error', usage.error);
-    else {
-      for (const u of usage.value.usage?.unparsed ?? []) add('unparsed line', u.text);
-      for (const g of usage.value.usage?.gem_stats ?? []) add(`gem stat ${g.status}`, `${g.owner}: ${g.stat}${g.reason ? ` (${g.reason})` : ''}`);
-    }
-    const metrics = call('skillMetricsJson', JSON.stringify(request));
-    if (metrics.error) add('skillMetrics error', metrics.error);
-
-    // Item and passive lines through WASM localizeLinesDetailedJson / localizeNamesDetailedJson,
-    // batched as the Web sends them: one item's lines together (a line the display does not
-    // translate, or translates locally, is sent blank and separates its neighbours), one node's
-    // lines together. Adjacent lines of one multi-line description translate as one, never across
-    // items or nodes.
-    if (!opt['no-lines']) {
-      const itemGroups = [];
-      for (const item of [...(build.items?.equipped ?? []), ...(build.items?.flasks ?? []), ...(build.items?.limbs ?? []),
-        ...(build.items?.socket_jewels ?? []), ...(build.items?.equipment_jewels ?? [])]) {
-        const classified = call('classifyItemLinesJson', item.text);
-        if (classified.error) { add('classifyItemLines error', `${item.slot ?? item.socket_node}: ${classified.error}`); continue; }
-        itemGroups.push(classified.value.map(line =>
-          ['implicit', 'explicit', 'enchant', 'rune', 'name', 'base'].includes(line.kind) && line.text.trim()
-            ? { where: item.slot ?? `socket ${item.socket_node}`, kind: line.kind, text: line.text,
-              ...(line.kind === 'base' ? { name: { kind: 'base', name: line.text } } : {}) }
-            : { separator: true, text: '' }));
-      }
-      const nodeGroups = [];
-      for (const id of build.tree?.allocated_nodes ?? []) {
-        const node = tree.get(id);
-        if (!node) { add('allocated node not in tree', String(id)); continue; }
-        const where = `node ${id} ${node.id} ${node.name ?? ''}`;
-        nodeGroups.push([node.name ? { where, kind: 'passive name', text: node.name, name: { kind: 'passive', id: node.id, name: node.name } }
-          : { where, kind: 'passive name', text: node.id },
-        ...(node.stats ?? []).map(text => ({ where, kind: 'passive',
-          text: text.replace(/\[([^\]|]*)\|([^\]]*)\]/g, '$2').replace(/\[([^\]]*)\]/g, '$1') }))]);
-      }
-      for (const lang of LANGS.filter(l => l !== 'en-US')) {
-        for (const [kind, groups] of [['item', itemGroups], ['passive', nodeGroups]]) {
-          let rendered;
-          try { rendered = groups.flatMap(group => translateEntries(group, lang)); } catch (error) { add(`translateLines error [${lang}]`, String(error)); continue; }
-          const lines = groups.flat();
-          let missed = 0, counted = 0, supplement = 0;
-          rendered.forEach(({ text, origin }, i) => {
-            if (lines[i].separator) return;
-            counted++;
-            // A line a multi-line description translated into the line above shows no row.
-            if (isContinuation(lines[i].text, text)) return;
-            const why = rawIdReason(text);
-            if (why && why !== 'empty') add(`${kind} line shows ${why} [${lang}]`, `${lines[i].where}: "${text}"`);
-            else {
-              const what = kind === 'item' ? `item ${lines[i].kind} line` : lines[i].kind === 'passive name' ? 'passive name' : 'passive line';
-              if (untranslated(text)) {
-                missed++;
-                add(`${what} untranslated [${lang}]`, `${lines[i].where}: ${text}`);
-              } else if (origin) {
-                // Translated, but by the translation repository rather than the official client.
-                supplement++;
-                add(`${what} is supplement text [${lang}]`, `${lines[i].where}: ${text} (${origin})`);
+      // Item and passive lines through WASM localizeLinesDetailedJson / localizeNamesDetailedJson,
+      // batched once per build per language while keeping blank separators between items/nodes so
+      // multi-line descriptions never span across boundaries.
+      if (!opt['no-lines']) {
+        const itemRows = [];
+        for (const item of allItems) {
+          if (!item.text?.trim()) continue;
+          const classified = call('classifyItemLinesJson', item.text);
+          if (classified.error) { add('classifyItemLines error', `${item.where}: ${classified.error}`); continue; }
+          if (itemRows.length) itemRows.push({ separator: true, text: '' });
+          for (const line of classified.value) {
+            if (AUDITED_ITEM_KINDS.has(line.kind) && line.text.trim()) {
+              if (line.kind === 'base') {
+                itemRows.push({ where: item.where, kind: line.kind, text: '', original: line.text, nameRequest: { kind: 'base', name: line.text } });
+              } else {
+                itemRows.push({ where: item.where, kind: line.kind, text: line.text, original: line.text });
               }
+            } else {
+              itemRows.push({ separator: true, text: '' });
             }
-          });
-          // `translated/counted`; the supplement share of the translated lines only when there is one.
-          r.counts[`${kind}_lines_${lang}`] = `${counted - missed}/${counted}`;
-          if (supplement) r.counts[`${kind}_supplement_lines_${lang}`] = `${supplement}/${counted - missed}`;
+          }
+        }
+
+        const tree = getTree(build.tree?.tree_version ?? '');
+        const nodeIds = [];
+        const seenNodes = new Set();
+        for (const id of [
+          ...(build.tree?.allocated_nodes ?? []),
+          ...(build.weapon_swap?.exclusive_nodes?.[0] ?? []),
+          ...(build.weapon_swap?.exclusive_nodes?.[1] ?? []),
+        ]) {
+          if (seenNodes.has(id)) continue;
+          seenNodes.add(id);
+          nodeIds.push(id);
+        }
+        const passiveNameRows = [];
+        const passiveStatRows = [];
+        for (const id of nodeIds) {
+          const node = tree.get(id);
+          if (!node) { add('allocated node not in tree', String(id)); continue; }
+          const where = `node ${id} ${node.id} ${node.name ?? ''}`;
+          if (node.name) {
+            passiveNameRows.push({ where, kind: 'passive name', text: node.name, nameRequest: { kind: 'passive', id: node.id, name: node.name } });
+          } else {
+            if (passiveStatRows.length) passiveStatRows.push({ separator: true, text: '' });
+            passiveStatRows.push({ where, kind: 'passive name', text: node.id });
+          }
+          if (node.stats?.length) {
+            if (passiveStatRows.length && node.name) passiveStatRows.push({ separator: true, text: '' });
+            for (const stat of node.stats) {
+              passiveStatRows.push({ where, kind: 'passive', text: cleanLine(stat) });
+            }
+          }
+        }
+
+        const itemSourceLines = itemRows.map(row => row.text);
+        const itemBaseRequests = itemRows.flatMap(row => row.nameRequest ? [row.nameRequest] : []);
+        const passiveNameRequests = passiveNameRows.map(row => row.nameRequest);
+        const passiveStatLines = passiveStatRows.map(row => row.text);
+
+        for (const lang of nonEnglishLangs) {
+          const locale = legacyGameLocale(lang, declaredLocales);
+          // 1. Item batch (names + text lines via shared itemLineLocalization helpers)
+          let itemFailed = false;
+          let renderedBases = [];
+          let renderedItemTexts = [];
+          try {
+            const sent = linesToTranslateForLocale(itemSourceLines, locale);
+            const rawDetailed = sent.some(Boolean) ? translate(sent, lang) : sent.map(text => ({ text, origin: null }));
+            renderedItemTexts = localizedLinesDetailedForLocale(itemSourceLines, lang, locale, rawDetailed);
+            renderedBases = translateNames(itemBaseRequests, lang);
+          } catch (error) {
+            add(`translateLines error [${lang}]`, String(error));
+            itemFailed = true;
+          }
+          if (!itemFailed) {
+            let missed = 0, counted = 0, supplement = 0, baseIdx = 0;
+            itemRows.forEach((row, i) => {
+              if (row.separator) return;
+              const rendered = row.nameRequest ? renderedBases[baseIdx++] : renderedItemTexts[i];
+              counted++;
+              if (isContinuation(row.original, rendered.text)) return;
+              const why = rawIdReason(rendered.text);
+              if (why && why !== 'empty') add(`item line shows ${why} [${lang}]`, `${row.where}: "${rendered.text}"`);
+              else {
+                const what = `item ${row.kind} line`;
+                if (untranslated(rendered.text)) {
+                  missed++;
+                  add(`${what} untranslated [${lang}]`, `${row.where}: ${rendered.text}`);
+                } else if (rendered.origin) {
+                  supplement++;
+                  add(`${what} is supplement text [${lang}]`, `${row.where}: ${rendered.text} (${rendered.origin})`);
+                }
+              }
+            });
+            r.counts[`item_lines_${lang}`] = `${counted - missed}/${counted}`;
+            if (supplement) r.counts[`item_supplement_lines_${lang}`] = `${supplement}/${counted - missed}`;
+          }
+
+          // 2. Passive batch (names + cleaned stats)
+          let passiveFailed = false;
+          let renderedPassiveNames = [];
+          let renderedPassiveStats = [];
+          try {
+            renderedPassiveNames = translateNames(passiveNameRequests, lang);
+            renderedPassiveStats = translate(passiveStatLines, lang);
+          } catch (error) {
+            add(`translateLines error [${lang}]`, String(error));
+            passiveFailed = true;
+          }
+          if (!passiveFailed) {
+            let missed = 0, counted = 0, supplement = 0;
+            const inspectPassiveRow = (row, rendered) => {
+              counted++;
+              if (isContinuation(row.text, rendered.text)) return;
+              const why = rawIdReason(rendered.text);
+              if (why && why !== 'empty') add(`passive line shows ${why} [${lang}]`, `${row.where}: "${rendered.text}"`);
+              else {
+                const what = row.kind === 'passive name' ? 'passive name' : 'passive line';
+                if (untranslated(rendered.text)) {
+                  missed++;
+                  add(`${what} untranslated [${lang}]`, `${row.where}: ${rendered.text}`);
+                } else if (rendered.origin) {
+                  supplement++;
+                  add(`${what} is supplement text [${lang}]`, `${row.where}: ${rendered.text} (${rendered.origin})`);
+                }
+              }
+            };
+            passiveNameRows.forEach((row, i) => inspectPassiveRow(row, renderedPassiveNames[i]));
+            passiveStatRows.forEach((row, i) => {
+              if (!row.separator) inspectPassiveRow(row, renderedPassiveStats[i]);
+            });
+            r.counts[`passive_lines_${lang}`] = `${counted - missed}/${counted}`;
+            if (supplement) r.counts[`passive_supplement_lines_${lang}`] = `${supplement}/${counted - missed}`;
+          }
         }
       }
+      return r;
     }
-    return r;
-  }
 
-  const groups = positionals.map(codeFiles);
-  if (groups.some(paths => !paths.length)) { console.error('each input must contain at least one code.txt'); process.exit(2); }
-  const inputs = [...new Set(groups.flat())];
-  const results = [];
-  for (const path of inputs) {
-    const name = basename(path) === 'code.txt' ? basename(dirname(path)) : basename(path);
-    const started = Date.now();
-    let result;
-    try { result = auditBuild(name, readFileSync(path, 'utf8').trim()); }
-    catch (error) { result = { name, problems: [{ kind: 'audit exception', detail: String(error?.stack ?? error) }], groups: [] }; }
-    result.input = path;
-    result.ms = Date.now() - started;
-    results.push(result);
-    process.stderr.write(`${name}: ${result.problems.length} findings (${result.ms} ms)\n`);
-  }
+    const groups = positionals.map(codeFiles);
+    if (groups.some(paths => !paths.length)) { console.error('each input must contain at least one code.txt'); process.exit(2); }
+    const inputs = [...new Set(groups.flat())];
+    const results = [];
+    for (const path of inputs) {
+      const name = basename(path) === 'code.txt' ? basename(dirname(path)) : basename(path);
+      const started = Date.now();
+      let result;
+      try { result = auditBuild(name, readFileSync(path, 'utf8').trim()); }
+      catch (error) { result = { name, problems: [{ kind: 'audit exception', detail: String(error?.stack ?? error) }], groups: [] }; }
+      result.input = path;
+      result.ms = Date.now() - started;
+      results.push(result);
+      process.stderr.write(`${name}: ${result.problems.length} findings (${result.ms} ms)\n`);
+    }
 
-  // ---- report ----
-  const tally = new Map();
-  for (const r of results) {
-    for (const p of r.problems) {
-      const t = tally.get(p.kind) ?? { builds: new Set(), total: 0, examples: [] };
-      t.builds.add(r.name); t.total++;
-      if (t.examples.length < SAMPLES && !t.examples.includes(p.detail)) t.examples.push(p.detail);
-      tally.set(p.kind, t);
+    // ---- report ----
+    const tally = new Map();
+    for (const r of results) {
+      for (const p of r.problems) {
+        const t = tally.get(p.kind) ?? { builds: new Set(), total: 0, examples: [] };
+        t.builds.add(r.input); t.total++;
+        if (t.examples.length < SAMPLES && !t.examples.includes(p.detail)) t.examples.push(p.detail);
+        tally.set(p.kind, t);
+      }
     }
-  }
-  const catalogRaw = Object.fromEntries(LANGS.map(lang =>
-    [lang, gems.filter(g => isCatalogRawId(skillDisplayName(g.skill_id, lang, byId, undefined, declaredLocales), g.skill_id, lang)).map(g => g.skill_id)]));
-  console.log(`# PoBR display audit — ${source.label}, data ${source.version}, ${results.length} builds\n`);
-  console.log(`Gem catalog: ${gems.length} skills; names that are raw ids: `
-    + LANGS.map(lang => `${lang} ${catalogRaw[lang].length}`).join(', '));
-  const sample = [...new Set(Object.values(catalogRaw).flat())].slice(0, SAMPLES);
-  if (sample.length) console.log(`  e.g. ${sample.map(id => `${id} → "${skillDisplayName(id, catalogRaw[LANGS[0]].includes(id) ? LANGS[0] : LANGS.at(-1), byId, undefined, declaredLocales)}"`).join(', ')}`);
-  let strictFailures = 0;
-  for (const section of SECTIONS) {
-    const rows = [...tally].filter(([kind]) => sectionOf(kind) === section)
-      .sort((a, b) => b[1].builds.size - a[1].builds.size || b[1].total - a[1].total);
-    if (!rows.length) continue;
-    if (section.strict) strictFailures += rows.length;
-    console.log(`\n## ${section.title}\n`);
-    for (const [kind, t] of rows) {
-      console.log(`- **${kind}**: ${t.builds.size}/${results.length} builds, ${t.total} times`);
-      for (const example of t.examples) console.log(`    - ${example.slice(0, 200)}`);
+    const catalogRaw = Object.fromEntries(LANGS.map(lang =>
+      [lang, gems.filter(g => isCatalogRawId(skillDisplayName(g.skill_id, lang, byId, undefined, declaredLocales), g.skill_id, lang)).map(g => g.skill_id)]));
+    console.log(`# PoBR display audit — ${source.label}, data ${source.version}, ${results.length} builds\n`);
+    console.log(`Gem catalog: ${gems.length} skills; names that are raw ids: `
+      + LANGS.map(lang => `${lang} ${catalogRaw[lang].length}`).join(', '));
+    const sample = [...new Set(Object.values(catalogRaw).flat())].slice(0, SAMPLES);
+    if (sample.length) console.log(`  e.g. ${sample.map(id => `${id} → "${skillDisplayName(id, catalogRaw[LANGS[0]].includes(id) ? LANGS[0] : LANGS.at(-1), byId, undefined, declaredLocales)}"`).join(', ')}`);
+    for (const section of SECTIONS) {
+      const rows = [...tally].filter(([kind]) => sectionOf(kind) === section)
+        .sort((a, b) => b[1].builds.size - a[1].builds.size || b[1].total - a[1].total);
+      if (!rows.length) continue;
+      console.log(`\n## ${section.title}\n`);
+      for (const [kind, t] of rows) {
+        console.log(`- **${kind}**: ${t.builds.size}/${results.length} builds, ${t.total} times`);
+        for (const example of t.examples) console.log(`    - ${example.slice(0, 200)}`);
+      }
     }
+    console.log('\n## Per build\n');
+    for (const r of results) {
+      const kinds = {};
+      for (const p of r.problems) kinds[p.kind] = (kinds[p.kind] ?? 0) + 1;
+      const s = r.summary ?? {};
+      console.log(`- ${r.name} (${r.character ?? '?'}): main ${s.main_skill ? skillDisplayName(s.main_skill, 'en-US', byId, undefined, declaredLocales) : '-'}, `
+        + `Life ${s.life} ES ${s.es}, DPS ${s.combined_dps?.toFixed?.(0) ?? '-'} (full ${s.full_dps?.toFixed?.(0) ?? '-'}), `
+        + `${r.problems.length} findings${Object.keys(kinds).length ? ': ' : ''}`
+        + Object.entries(kinds).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k, n]) => `${k} ×${n}`).join(', '));
+    }
+    const jsonResults = results.map(r => ({
+      ...r,
+      problems: r.problems.map(p => ({ ...p, strict: Boolean(sectionOf(p.kind)?.strict) })),
+    }));
+    const strictFailures = jsonResults.reduce((sum, r) => sum + r.problems.filter(p => p.strict).length, 0);
+    if (opt.json) writeFileSync(opt.json, JSON.stringify({
+      source: source.label, dataRoot: source.dataRoot, data: source.version,
+      missingLanguages, catalogRaw, strictFailures, results: jsonResults,
+    }, null, 2));
+    if (opt.strict && (strictFailures || missingLanguages.length || Object.values(catalogRaw).some(ids => ids.length))) {
+      process.exitCode = 1;
+    }
+  } finally {
+    for (const dir of cleanupDirs) rmSync(dir, { recursive: true, force: true });
   }
-  console.log('\n## Per build\n');
-  for (const r of results) {
-    const kinds = {};
-    for (const p of r.problems) kinds[p.kind] = (kinds[p.kind] ?? 0) + 1;
-    const s = r.summary ?? {};
-    console.log(`- ${r.name} (${r.character ?? '?'}): main ${s.main_skill ? skillDisplayName(s.main_skill, 'en-US', byId, undefined, declaredLocales) : '-'}, `
-      + `Life ${s.life} ES ${s.es}, DPS ${s.combined_dps?.toFixed?.(0) ?? '-'} (full ${s.full_dps?.toFixed?.(0) ?? '-'}), `
-      + `${r.problems.length} findings${Object.keys(kinds).length ? ': ' : ''}`
-      + Object.entries(kinds).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k, n]) => `${k} ×${n}`).join(', '));
-  }
-  if (opt.json) writeFileSync(opt.json, JSON.stringify({
-    source: source.label, dataRoot: source.dataRoot, data: source.version,
-    missingLanguages, catalogRaw, results,
-  }, null, 2));
-  if (opt.strict && (strictFailures || missingLanguages.length || Object.values(catalogRaw).some(ids => ids.length))) process.exit(1);
 }
 
 if (process.argv[1] && realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url))) {
