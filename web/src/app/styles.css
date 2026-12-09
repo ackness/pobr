@@ -362,7 +362,7 @@
   .ov-figure dd { margin: 0; }
   .ov-figure dd button { padding: 0; min-height: 0; border: 0; background: none; font: inherit; color: inherit; font-size: 2.1rem; font-weight: 600; letter-spacing: -.025em; line-height: 1.2; text-align: left; overflow-wrap: anywhere; }
   .ov-figure dd button:hover { text-decoration: underline; text-underline-offset: .18em; text-decoration-thickness: 1px; }
-  .ov-figure small { font-size: var(--text-xs); color: var(--muted-foreground); overflow-wrap: anywhere; }
+  .ov-figure small { font-size: var(--text-xs); color: var(--muted-foreground); overflow-wrap: anywhere; text-wrap: pretty; }
   .ov-figure-note { display: grid; gap: .15rem; }
   .ov-figure.is-dps dd button { color: var(--primary); }
   .ov-figure.is-life dd button { color: var(--foreground); }
@@ -432,7 +432,7 @@
     .ov-head, .ov { gap: 1rem; }
     .ov-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .shell-root :is(.ov-actions, .ov-head) > button { min-height: 2.75rem; padding-inline: .55rem; font-size: var(--text-sm); }
-    .ov-actions > button:last-child { margin-inline-start: 0; }
+    .ov-actions > button:last-child { margin-inline-start: 0; border: 1px solid var(--border); }
     .ov-cols, .ov-col { gap: 1.25rem; }
     .ov-sec > h2, .ov-sec-head { margin-bottom: .3rem; }
     .ov-findings > li { gap: .35rem .55rem; }
@@ -449,7 +449,7 @@
   .import-summary-body p + p { margin-top: .2rem; }
   .import-summary a, .bd-import a { color: var(--primary); text-decoration: underline; }
   @container shell-container (min-width: 62rem) {
-    .bd-library-import { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
+    .bd-library-import:has(.bd-import[open]) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
   }
   .bd h1 { font-size: var(--text-xl); font-weight: 600; letter-spacing: -.015em; }
   .bd h2 { font-size: .6875rem; font-weight: 600; letter-spacing: .07em; text-transform: uppercase; color: var(--muted-foreground); }

@@ -209,12 +209,13 @@ export function BuildPage({ session, lang, onImported, claimImportFocus, notesFo
           const state = active.saved.state.character;
           const current = entry.id === build?.id;
           const label = buildDisplayName(entry, index, lang);
+          const roleLabel = className(state.ascendancy_name || state.class_name);
           const previewStage = preview?.buildId === entry.id && entry.stages.find(candidate => candidate.id === preview.stageId);
           const previewId = `bd-preview-${entry.id}`;
           return <li key={entry.id}><button className="bd-build-select" type="button" aria-pressed={current} disabled={session.busy} onClick={() => session.selectStage(entry.id)}>
             <span className="bd-row-mark">{current && <Check />}</span>
             <strong>{label}</strong>
-            <span className="bd-row-meta">Lv{state.level} {className(state.ascendancy_name || state.class_name)} · {entry.stages.length} {text.stages}</span></button>
+            <span className="bd-row-meta">Lv{state.level}{roleLabel && roleLabel !== label ? ` ${roleLabel}` : ''} · {entry.stages.length} {text.stages}</span></button>
             <Button className="bd-preview-toggle" size="sm" variant="ghost" type="button"
               aria-label={tt('build.previewNamed', { name: label })} aria-expanded={!!previewStage} aria-controls={previewId}
               onClick={() => setPreview(previewStage ? null : { buildId: entry.id, stageId: active.id })}>{tt('build.preview')}</Button>
