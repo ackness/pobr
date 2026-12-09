@@ -148,3 +148,171 @@ fn inhibitor_blocks_pinnacle_of_power_only_when_linked_to_pinnacle() {
         "Inhibitor on main skill must not suppress uninhibited Pinnacle of Power"
     );
 }
+
+fn weapon_output(
+    data: &BuildData,
+    weapon_base: &str,
+    gems: &str,
+    use_frenzy_charges: bool,
+) -> pobr_calc::calc::OutputTable {
+    let xml = format!(
+        r#"<PathOfBuilding2>
+<Build level="80" className="Ranger" ascendClassName="None" mainSocketGroup="1"/>
+<Skills defaultGemLevel="20" activeSkillSet="1"><SkillSet id="1">
+  <Skill enabled="true" mainActiveSkill="1">{gems}</Skill>
+</SkillSet></Skills>
+<Items activeItemSet="1"><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet><Item id="1">Rarity: Normal
+{weapon_base}
+</Item></Items>
+<Config><Input name="useFrenzyCharges" boolean="{use_frenzy_charges}"/></Config>
+</PathOfBuilding2>"#
+    );
+    let build = parse_build(&xml).expect("parse synthetic attack build");
+    calculate_with_data(&build, data, &DataOrchestratorOptions::default()).expect("calculate")
+}
+
+#[test]
+fn spiral_volley_scales_with_frenzy_charges_heightened_charges_and_inhibitor() {
+    const SPIRAL_VOLLEY: &str = r#"<Gem gemId="Metadata/Items/Gems/SkillGemSpiralVolley" skillId="SpiralVolleyPlayer" nameSpec="Spiral Volley" level="20" quality="0" enabled="true"/>"#;
+    let data = data();
+    let base = weapon_output(&data, "Crude Bow", SPIRAL_VOLLEY, false);
+    assert_eq!(base.chain_max, 0.0);
+
+    let charged = weapon_output(&data, "Crude Bow", SPIRAL_VOLLEY, true);
+    assert!(
+        (charged.chain_max - 3.0).abs() < 1e-9,
+        "{}",
+        charged.chain_max
+    );
+    assert!(
+        (charged.total_hit_avg / base.total_hit_avg - 3.8).abs() < 1e-6,
+        "{} vs {}",
+        charged.total_hit_avg,
+        base.total_hit_avg
+    );
+
+    let heightened = weapon_output(
+        &data,
+        "Crude Bow",
+        &format!("{SPIRAL_VOLLEY}{HEIGHTENED_CHARGES}"),
+        true,
+    );
+    assert!(
+        (heightened.chain_max - 3.6).abs() < 1e-9,
+        "{}",
+        heightened.chain_max
+    );
+    assert!(
+        (heightened.total_hit_avg / base.total_hit_avg - 4.58).abs() < 1e-6,
+        "{} vs {}",
+        heightened.total_hit_avg,
+        base.total_hit_avg
+    );
+
+    let inhibited = weapon_output(
+        &data,
+        "Crude Bow",
+        &format!("{SPIRAL_VOLLEY}{INHIBITOR}"),
+        true,
+    );
+    assert_eq!(inhibited.chain_max, 0.0);
+    assert!(
+        (inhibited.total_hit_avg / base.total_hit_avg - 1.04).abs() < 1e-6,
+        "Inhibitor suppresses consumed charge bonuses while keeping 4% held MORE: {} vs {}",
+        inhibited.total_hit_avg,
+        base.total_hit_avg
+    );
+}
+
+#[test]
+fn lightning_spear_and_ferocity_scale_with_frenzy_charges_and_respect_heightened_and_inhibitor() {
+    const LIGHTNING_SPEAR: &str = r#"<Gem gemId="Metadata/Items/Gems/SkillGemLightningSpear" skillId="LightningSpearPlayer" nameSpec="Lightning Spear" level="20" quality="0" enabled="true"/>"#;
+    const LIGHTNING_ARROW: &str = r#"<Gem gemId="Metadata/Items/Gems/SkillGemLightningArrow" skillId="LightningArrowPlayer" nameSpec="Lightning Arrow" level="20" quality="0" enabled="true"/>"#;
+    const FEROCITY: &str = r#"<Gem gemId="Metadata/Items/Gem/SupportGemFerocity" skillId="SupportFerocityPlayer" nameSpec="Ferocity" level="1" quality="0" enabled="true"/>"#;
+    let data = data();
+
+    // Lightning Spear consumes Frenzy Charges to gain additional Splits (+3 base, +3.6 with Heightened Charges, 0 with Inhibitor).
+    let spear_idle = weapon_output(&data, "Hardwood Spear", LIGHTNING_SPEAR, false);
+    assert_eq!(spear_idle.split_count, 0.0);
+
+    let spear_charged = weapon_output(&data, "Hardwood Spear", LIGHTNING_SPEAR, true);
+    assert!(
+        (spear_charged.split_count - 3.0).abs() < 1e-9,
+        "{}",
+        spear_charged.split_count
+    );
+
+    let spear_heightened = weapon_output(
+        &data,
+        "Hardwood Spear",
+        &format!("{LIGHTNING_SPEAR}{HEIGHTENED_CHARGES}"),
+        true,
+    );
+    assert!(
+        (spear_heightened.split_count - 3.6).abs() < 1e-9,
+        "{}",
+        spear_heightened.split_count
+    );
+
+    let spear_inhibited = weapon_output(
+        &data,
+        "Hardwood Spear",
+        &format!("{LIGHTNING_SPEAR}{INHIBITOR}"),
+        true,
+    );
+    assert_eq!(spear_inhibited.split_count, 0.0);
+
+    // Ferocity supports Attack skills that do not already consume Frenzy Charges (Lightning Arrow) and adds ConsumesCharges so Heightened Charges scales it.
+    let arrow_base = weapon_output(&data, "Crude Bow", LIGHTNING_ARROW, true);
+    let arrow_ferocity_idle = weapon_output(
+        &data,
+        "Crude Bow",
+        &format!("{LIGHTNING_ARROW}{FEROCITY}"),
+        false,
+    );
+    assert!(
+        (arrow_ferocity_idle.action_rate - arrow_base.action_rate).abs() < 1e-6,
+        "{} vs {}",
+        arrow_ferocity_idle.action_rate,
+        arrow_base.action_rate
+    );
+
+    let arrow_ferocity = weapon_output(
+        &data,
+        "Crude Bow",
+        &format!("{LIGHTNING_ARROW}{FEROCITY}"),
+        true,
+    );
+    assert!(
+        (arrow_ferocity.action_rate / arrow_base.action_rate - 1.4).abs() < 1e-6,
+        "{} vs {}",
+        arrow_ferocity.action_rate,
+        arrow_base.action_rate
+    );
+
+    let arrow_heightened = weapon_output(
+        &data,
+        "Crude Bow",
+        &format!("{LIGHTNING_ARROW}{FEROCITY}{HEIGHTENED_CHARGES}"),
+        true,
+    );
+    assert!(
+        (arrow_heightened.action_rate / arrow_base.action_rate - 1.48).abs() < 1e-6,
+        "{} vs {}",
+        arrow_heightened.action_rate,
+        arrow_base.action_rate
+    );
+
+    let arrow_inhibited = weapon_output(
+        &data,
+        "Crude Bow",
+        &format!("{LIGHTNING_ARROW}{FEROCITY}{INHIBITOR}"),
+        true,
+    );
+    assert!(
+        (arrow_inhibited.action_rate - arrow_base.action_rate).abs() < 1e-6,
+        "{} vs {}",
+        arrow_inhibited.action_rate,
+        arrow_base.action_rate
+    );
+}

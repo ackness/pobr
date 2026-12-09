@@ -924,6 +924,7 @@ fn selected_set_key_threads_per_set_override() {
         set_key.as_deref(),
         0,
         Vec::new(),
+        0.0,
     );
     let mapped: Vec<&str> = mods
         .iter()
@@ -941,6 +942,7 @@ fn selected_set_key_threads_per_set_override() {
         set_key.as_deref(),
         0,
         Vec::new(),
+        0.0,
     );
     let mapped: Vec<&str> = mods
         .iter()

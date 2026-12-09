@@ -190,6 +190,56 @@ pub fn support_modifiers_with_limits(
     )
 }
 
+/// Sums [`skill_stats::CONSUMED_CHARGE_BENEFIT_DOUBLE_CHANCE`] over the active
+/// skill (if present in `group`) and every compatible support linked to it.
+pub fn group_consumed_charge_benefit_double_chance(
+    group: &EnabledGroup<'_>,
+    data: &dyn BuffEnv,
+    active_skill_id: &str,
+    host_stat_set_index: Option<u32>,
+    use_alt_quality: bool,
+) -> f64 {
+    let sum_stat = |effect_id: &str, level: u32, quality: u32, set_index: Option<u32>| -> f64 {
+        data.effect_stats_with_quality(effect_id, level, quality, set_index, use_alt_quality)
+            .all()
+            .filter(|ds| ds.stat == skill_stats::CONSUMED_CHARGE_BENEFIT_DOUBLE_CHANCE)
+            .map(|ds| ds.value)
+            .sum()
+    };
+    let own: f64 = group
+        .gems
+        .iter()
+        .find(|gem| {
+            gem.skill_id == active_skill_id
+                || data
+                    .additional_effects(&gem.skill_id)
+                    .iter()
+                    .any(|id| id == active_skill_id)
+        })
+        .map_or(0.0, |gem| {
+            sum_stat(
+                active_skill_id,
+                gem.gem_level,
+                gem.quality,
+                host_stat_set_index.or(gem.stat_set_index),
+            )
+        });
+    let supports: f64 = group_judgement(group, data, active_skill_id)
+        .compatible
+        .iter()
+        .map(|sup| {
+            let gem = &group.gems[sup.gem_index];
+            sum_stat(
+                &sup.effect_id,
+                gem.gem_level,
+                gem.quality,
+                support_stat_set_index(sup, group.gems),
+            )
+        })
+        .sum();
+    own + supports
+}
+
 fn support_modifiers_observed(
     ctx: &mut StatMapCtx<'_>,
     group: &EnabledGroup<'_>,
@@ -199,6 +249,14 @@ fn support_modifiers_observed(
     use_alt_quality: bool,
     mut limits: Option<&mut Vec<String>>,
 ) -> Vec<Modifier> {
+    let prev_double_chance = ctx.consumed_charge_benefit_double_chance;
+    ctx.consumed_charge_benefit_double_chance = group_consumed_charge_benefit_double_chance(
+        group,
+        data,
+        active_skill_id,
+        host_stat_set_index,
+        use_alt_quality,
+    );
     let judgement = group_judgement(group, data, active_skill_id);
     let mut host_set_key = None;
     let mut mods = granting_support_modifiers(group, data, active_skill_id);
@@ -327,6 +385,7 @@ fn support_modifiers_observed(
             mods.push(m);
         }
     }
+    ctx.consumed_charge_benefit_double_chance = prev_double_chance;
     mods
 }
 

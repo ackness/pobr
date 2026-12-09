@@ -55,6 +55,8 @@ pub struct StatMapCtx<'a> {
     pub mode: StatMapMode,
     /// Whether the active data snapshot uses the 1.0 enemy rules.
     pub poe_1_0_enemy_rules: bool,
+    /// Chance (%) to double consumed charge benefits for the currently mapped skill or supports.
+    pub consumed_charge_benefit_double_chance: f64,
     /// The Compare-mode record sink (only written when `mode == Compare`).
     pub records: Option<&'a mut Vec<StatMapCompareRecord>>,
 }
@@ -66,6 +68,7 @@ impl<'a> StatMapCtx<'a> {
             catalog,
             mode: StatMapMode::Data,
             poe_1_0_enemy_rules: false,
+            consumed_charge_benefit_double_chance: 0.0,
             records: None,
         }
     }
@@ -296,7 +299,13 @@ pub(super) fn mapped_stat_modifiers_observed(
                     .with_tag(crate::ModTag::condition("EnemyFrozen", false)),
             ]),
             _ => crate::rules::spell_hits::modifiers(effect_id, set_key, &ds.stat, ds.value)
-                .or_else(|| skill_stats::skill_modifiers(&ds.stat, ds.value)),
+                .or_else(|| {
+                    skill_stats::skill_modifiers_with_charge_benefit(
+                        &ds.stat,
+                        ds.value,
+                        ctx.consumed_charge_benefit_double_chance,
+                    )
+                }),
         };
         let outcome = match (native, ctx.catalog) {
             (Some(modifiers), _) => MappedOutcome::Mapped(

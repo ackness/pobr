@@ -75,6 +75,7 @@ fn owned_mapping_feeds_both_legs_and_retains_source_to_query_evidence() {
     let modifiers = mapped_stat_modifiers(
         &mut StatMapCtx {
             poe_1_0_enemy_rules: false,
+            consumed_charge_benefit_double_chance: 0.0,
             catalog: None,
             mode: StatMapMode::Compare,
             records: Some(&mut records),

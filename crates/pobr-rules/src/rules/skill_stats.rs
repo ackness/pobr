@@ -24,6 +24,12 @@ const ELEMENTAL_AILMENTS: [(&str, &str); 3] = [
 pub const CONSUMED_CHARGE_BENEFIT_DOUBLE_CHANCE: &str =
     "chance_%_to_double_effect_of_removing_charges";
 
+/// Average benefit multiplier from consuming a charge given the chance (%) to
+/// double its effect (`1.0` when `0%`, `1.2` when `20%`, capped at `2.0`).
+pub fn consumed_charge_benefit_multiplier(double_chance: f64) -> f64 {
+    1.0 + double_chance.clamp(0.0, 100.0) / 100.0
+}
+
 /// What the rules for a buff skill's stats need to know about that skill.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct BuffSkill {
@@ -39,7 +45,7 @@ impl BuffSkill {
     /// The average benefit of a consumed charge, relative to a charge whose
     /// benefit is never doubled.
     fn consumed_charge_benefit(self) -> f64 {
-        1.0 + self.consumed_charge_benefit_double_chance.clamp(0.0, 100.0) / 100.0
+        consumed_charge_benefit_multiplier(self.consumed_charge_benefit_double_chance)
     }
 }
 
@@ -315,7 +321,69 @@ pub fn crushes_on_hit(stat: &str) -> bool {
 /// it, grants that skill at `value`, when this table defines the stat. `None`
 /// leaves the stat to the extracted stat map.
 pub fn skill_modifiers(stat: &str, value: f64) -> Option<Vec<Modifier>> {
-    skill_modifiers_impl(stat, value)
+    skill_modifiers_with_charge_benefit(stat, value, 0.0)
+}
+
+/// Like [`skill_modifiers`], also scaling consumed-charge effect stats by
+/// [`consumed_charge_benefit_multiplier`] when `double_chance > 0`.
+pub fn skill_modifiers_with_charge_benefit(
+    stat: &str,
+    value: f64,
+    double_chance: f64,
+) -> Option<Vec<Modifier>> {
+    let scaled = value * consumed_charge_benefit_multiplier(double_chance);
+    let can_consume = || ModTag::condition("CannotConsumeCharges", true);
+    let has_frenzy = || ModTag::MultiplierThreshold {
+        var: "RemovableFrenzyCharge".into(),
+        threshold: 1.0,
+        upper: false,
+    };
+    match stat {
+        "lightning_spear_additional_number_to_split_when_charged" => Some(vec![
+            Modifier::number("SplitCount", ModType::Base, scaled)
+                .with_tag(has_frenzy())
+                .with_tag(can_consume()),
+        ]),
+        "rain_of_arrows_projectile_count_multiplier_per_frenzy_charge" => Some(vec![
+            Modifier::number("ProjectileCount", ModType::More, scaled)
+                .with_tag(has_frenzy())
+                .with_tag(can_consume()),
+        ]),
+        "spiral_volley_X_chains_per_frenzy_charge_consumed" => Some(vec![
+            Modifier::number("ChainCountMax", ModType::Base, scaled)
+                .with_tag(ModTag::multiplier("RemovableFrenzyCharge", 1.0, None))
+                .with_tag(can_consume()),
+        ]),
+        "spiral_volley_damage_+%_final_per_frenzy_charge_consumed" => Some(vec![
+            Modifier::number("Damage", ModType::More, scaled)
+                .with_tag(ModTag::multiplier("RemovableFrenzyCharge", 1.0, None))
+                .with_tag(can_consume()),
+        ]),
+        "spiral_volley_damage_+%_final_when_frenzy_charges_consumed" => Some(vec![
+            Modifier::number("Damage", ModType::More, scaled)
+                .with_tag(has_frenzy())
+                .with_tag(can_consume()),
+        ]),
+        "skill_consume_frenzy_charge_to_gain_skill_speed_+%_final" => Some(vec![
+            Modifier::number("SkillSpeed", ModType::More, scaled)
+                .with_tag(has_frenzy())
+                .with_tag(can_consume()),
+            Modifier::number("WarcrySpeed", ModType::More, scaled)
+                .with_keyword_flags(KeywordFlags::WARCRY)
+                .with_tag(has_frenzy())
+                .with_tag(can_consume()),
+            Modifier::number("TotemPlacementSpeed", ModType::More, scaled)
+                .with_tag(has_frenzy())
+                .with_tag(can_consume()),
+        ]),
+        "lightning_strike_damage_+%_final_per_power_charge" => Some(vec![
+            Modifier::number("Damage", ModType::More, scaled)
+                .with_flags(ModFlags::PROJECTILE)
+                .with_tag(ModTag::multiplier("RemovablePowerCharge", 1.0, None))
+                .with_tag(can_consume()),
+        ]),
+        _ => skill_modifiers_impl(stat, value),
+    }
 }
 
 pub(super) fn simultaneous_dual_wield_modifiers() -> [Modifier; 2] {
@@ -1952,6 +2020,7 @@ mod tests {
             let modifiers = mapped_stat_modifiers(
                 &mut StatMapCtx {
                     poe_1_0_enemy_rules: false,
+                    consumed_charge_benefit_double_chance: 0.0,
                     catalog: None,
                     mode: StatMapMode::Compare,
                     records: Some(&mut records),
@@ -2112,6 +2181,7 @@ mod tests {
         let mapped = player_buff_stat_modifiers(
             &mut StatMapCtx {
                 poe_1_0_enemy_rules: false,
+                consumed_charge_benefit_double_chance: 0.0,
                 catalog: Some(&catalog),
                 mode: StatMapMode::Compare,
                 records: Some(&mut records),
@@ -2232,6 +2302,7 @@ mod tests {
         let modifiers = mapped_stat_modifiers(
             &mut StatMapCtx {
                 poe_1_0_enemy_rules: false,
+                consumed_charge_benefit_double_chance: 0.0,
                 catalog: None,
                 mode: StatMapMode::Compare,
                 records: Some(&mut records),
@@ -2884,5 +2955,107 @@ mod tests {
                 "{stat} must not grant bonuses when CannotConsumeCharges applies"
             );
         }
+    }
+
+    #[test]
+    fn consumed_charge_skill_stats_scale_with_double_chance_and_respect_cannot_consume() {
+        let frenzy_cfg = |charges: f64| {
+            CalcConfig::new()
+                .with_flags(ModFlags::ATTACK | ModFlags::PROJECTILE)
+                .with_multiplier("RemovableFrenzyCharge", charges)
+        };
+        let blocked_cfg = || {
+            frenzy_cfg(3.0).with_skill_types(pobr_data::skill::SkillTypes::CANNOT_CONSUME_CHARGES)
+        };
+
+        let mut db = ModDb::new();
+        for (stat, val) in [
+            (
+                "lightning_spear_additional_number_to_split_when_charged",
+                3.0,
+            ),
+            (
+                "rain_of_arrows_projectile_count_multiplier_per_frenzy_charge",
+                150.0,
+            ),
+            ("spiral_volley_X_chains_per_frenzy_charge_consumed", 1.0),
+            (
+                "spiral_volley_damage_+%_final_per_frenzy_charge_consumed",
+                30.0,
+            ),
+            (
+                "spiral_volley_damage_+%_final_when_frenzy_charges_consumed",
+                100.0,
+            ),
+            (
+                "skill_consume_frenzy_charge_to_gain_skill_speed_+%_final",
+                40.0,
+            ),
+        ] {
+            db.add_list(skill_modifiers_with_charge_benefit(stat, val, 20.0).unwrap());
+        }
+        assert!(
+            (db.sum(
+                ModType::Base,
+                &frenzy_cfg(3.0),
+                &[ModName::from("SplitCount")]
+            ) - 3.6)
+                .abs()
+                < 1e-12
+        );
+        assert!(
+            (db.sum(
+                ModType::Base,
+                &frenzy_cfg(3.0),
+                &[ModName::from("ChainCountMax")]
+            ) - 3.6)
+                .abs()
+                < 1e-12
+        );
+        assert!(
+            (db.more(&frenzy_cfg(3.0), &[ModName::from("ProjectileCount")]) - 2.8).abs() < 1e-12
+        );
+        assert!((db.more(&frenzy_cfg(3.0), &[ModName::from("SkillSpeed")]) - 1.48).abs() < 1e-12);
+        assert!((db.more(&frenzy_cfg(3.0), &[ModName::from("Damage")]) - 4.58).abs() < 1e-12);
+
+        assert_eq!(
+            db.sum(
+                ModType::Base,
+                &frenzy_cfg(0.0),
+                &[ModName::from("SplitCount")]
+            ),
+            0.0
+        );
+        assert_eq!(
+            db.sum(
+                ModType::Base,
+                &blocked_cfg(),
+                &[ModName::from("ChainCountMax")]
+            ),
+            0.0
+        );
+        assert_eq!(db.more(&blocked_cfg(), &[ModName::from("Damage")]), 1.0);
+        assert_eq!(db.more(&blocked_cfg(), &[ModName::from("SkillSpeed")]), 1.0);
+
+        let mut power_db = ModDb::new();
+        power_db.add_list(
+            skill_modifiers_with_charge_benefit(
+                "lightning_strike_damage_+%_final_per_power_charge",
+                50.0,
+                20.0,
+            )
+            .unwrap(),
+        );
+        let power_cfg = CalcConfig::new()
+            .with_flags(ModFlags::ATTACK | ModFlags::PROJECTILE)
+            .with_multiplier("RemovablePowerCharge", 3.0);
+        assert!((power_db.more(&power_cfg, &[ModName::from("Damage")]) - 2.8).abs() < 1e-12);
+        assert_eq!(
+            power_db.more(
+                &power_cfg.with_skill_types(pobr_data::skill::SkillTypes::CANNOT_CONSUME_CHARGES),
+                &[ModName::from("Damage")],
+            ),
+            1.0
+        );
     }
 }

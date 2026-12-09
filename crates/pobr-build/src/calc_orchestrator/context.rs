@@ -35,6 +35,7 @@ impl CalculationContext {
             catalog: self.catalog.as_deref(),
             mode: self.mode,
             poe_1_0_enemy_rules: self.poe_1_0_enemy_rules,
+            consumed_charge_benefit_double_chance: 0.0,
             records: if self.mode == StatMapMode::Compare {
                 Some(&mut self.compare_records)
             } else {

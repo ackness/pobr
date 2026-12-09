@@ -32,6 +32,7 @@ pub(crate) fn skill_base_modifiers(
     set_key: Option<&str>,
     quality: u32,
     quality_stats: Vec<pobr_data::catalog::SkillDamageStat>,
+    consumed_charge_benefit_double_chance: f64,
 ) -> Vec<Modifier> {
     let mut mods = pobr_rules::skill_env::skill_base_modifiers(
         skill_id,
@@ -70,8 +71,10 @@ pub(crate) fn skill_base_modifiers(
             .filter(|stat| !is_off_hand_weapon_base_stat(&stat.stat))
             .collect(),
     };
+    let mut ctx = context.stat_map_ctx();
+    ctx.consumed_charge_benefit_double_chance = consumed_charge_benefit_double_chance;
     mods.extend(pobr_rules::skill_env::mapped_effect_stat_modifiers(
-        &mut context.stat_map_ctx(),
+        &mut ctx,
         &stats,
         SourceId::new(SourceKind::SkillGem, "skill"),
         skill_id,
@@ -317,6 +320,15 @@ pub(crate) fn main_skill_modifiers(
         data.quality_applicability_issues(skill_id, quality, use_alt_quality),
     );
     let set_key = data.selected_set_key(skill_id, set_index);
+    let gems = group.gem_inputs();
+    let eg = group.enabled_group(&gems);
+    let double_chance = pobr_rules::skill_env::group_consumed_charge_benefit_double_chance(
+        &eg,
+        data,
+        skill_id,
+        set_index,
+        use_alt_quality,
+    );
     let mut mods = skill_base_modifiers(
         context,
         skill,
@@ -324,6 +336,7 @@ pub(crate) fn main_skill_modifiers(
         set_key.as_deref(),
         quality,
         quality_stats,
+        double_chance,
     );
     // These old stat sets describe Corrupted Blood in damage/minute, not stored Life.
     if data.constants.poe_1_0_enemy_rules
