@@ -134,18 +134,41 @@ pub fn speed_names_for(cfg: &CalcConfig) -> Vec<ModName> {
         .collect()
 }
 
-/// In 1.0, `additional_weapon_base_attack_time_ms` adds to the weapon interval
-/// before Attack Speed scales it. Its `AttackSpeed BASE` value is in seconds,
-/// unlike `TotalAttackTime`, which is added after the speed bucket.
+/// In 1.0, `additional_weapon_base_attack_time_ms` adds to the skill's base
+/// attack time (weapon interval or own base time) before Attack Speed scales
+/// it. Its `AttackSpeed BASE` value is in seconds, unlike `TotalAttackTime`,
+/// which is added after the speed bucket.
 pub(super) fn added_base_attack_time(db: &ModDb, cfg: &CalcConfig) -> f64 {
     if cfg.constants.poe_1_0_enemy_rules
         && (cfg.is_attack() || cfg.flags.intersects(ModFlags::ATTACK))
-        && !cfg.skill_types_intersect(SkillTypes::NON_WEAPON_ATTACK)
     {
         db.sum_by_name(ModType::Base, cfg, &["AttackSpeed"])
             .max(0.0)
     } else {
         0.0
+    }
+}
+
+/// In 1.0, some travel attacks enforce a minimum attack time (seconds per use)
+/// after Action Speed so extreme speed cannot bypass the floor, while slower
+/// attacks keep their actual slower rate.
+pub(super) fn min_attack_time(db: &ModDb, cfg: &CalcConfig) -> f64 {
+    if cfg.constants.poe_1_0_enemy_rules
+        && (cfg.is_attack() || cfg.flags.intersects(ModFlags::ATTACK))
+    {
+        db.sum_by_name(ModType::Base, cfg, &["MinimumAttackTime"])
+            .max(0.0)
+    } else {
+        0.0
+    }
+}
+
+pub(super) fn apply_min_attack_time_cap(db: &ModDb, cfg: &CalcConfig, rate: f64) -> f64 {
+    let min_time = min_attack_time(db, cfg);
+    if min_time > 0.0 {
+        rate.min(1.0 / min_time)
+    } else {
+        rate
     }
 }
 
@@ -187,7 +210,7 @@ pub fn calc_skill_use_time(
         0.0
     };
 
-    let uncapped_rate = tooltip_rate * action_factor;
+    let uncapped_rate = apply_min_attack_time_cap(db, cfg, tooltip_rate * action_factor);
 
     //  Server tick time now reads from the injected constants pack (fallback == old const, value unchanged).
     let server_rate = 1.0 / cfg.constants.game().server_tick_seconds;

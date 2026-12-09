@@ -394,4 +394,43 @@ Wooden Club
         }
         assert_eq!(timing_steps, expected, "{case:?}");
     }
+
+    // Own-base-time / NonWeaponAttack skills also scale Added Attack Time in 1.0.
+    let mut non_weapon = data.clone();
+    Arc::make_mut(&mut non_weapon.constants).poe_1_0_enemy_rules = true;
+    non_weapon
+        .granted_effects
+        .get_mut(SKILL)
+        .unwrap()
+        .skill_types
+        .push("NonWeaponAttack".into());
+    for row in non_weapon.granted_effect_levels.get_mut(SKILL).unwrap() {
+        row.attack_speed_multiplier = None;
+        row.attack_time_ms = None;
+    }
+    non_weapon.granted_effects.get_mut(SKILL).unwrap().cast_time = Some(1000);
+    non_weapon.skill_stat_sets.get_mut(SKILL).unwrap().sets[0]
+        .constant_stats
+        .retain(|row| ![BASE_TIME, TOTAL_TIME, MORE_SPEED].contains(&row.stat.as_str()));
+    non_weapon.skill_stat_sets.get_mut(SKILL).unwrap().sets[0]
+        .constant_stats
+        .push(SkillDamageStat {
+            stat: BASE_TIME.into(),
+            value: 400.0,
+        });
+    let session = calculate_with_data_session(
+        &build,
+        &non_weapon,
+        &DataOrchestratorOptions {
+            extra_modifier_texts: vec!["100% increased Attack Speed".into()],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    // Base 1.0s (cast_time overrides weapon) + 0.4s added, / (1 + 1.0) = 0.7s -> ~1.42857/s.
+    assert!(
+        (session.output().action_rate - 1.0 / 0.7).abs() < 1e-6,
+        "NonWeaponAttack added attack time rate: {}",
+        session.output().action_rate
+    );
 }

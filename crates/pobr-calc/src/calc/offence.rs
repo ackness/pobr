@@ -589,6 +589,7 @@ pub(crate) fn resolve_use_rate(db: &ModDb, cfg: &CalcConfig, input: &MinimalInpu
 pub(crate) struct ActionRateTerms {
     base: f64,
     added_base_attack_time: f64,
+    min_attack_time: f64,
     inc: f64,
     more: f64,
     weapon_speeds: Option<[f64; 2]>,
@@ -598,6 +599,8 @@ pub(crate) struct ActionRateTerms {
     pub(crate) timed: f64,
     action_speed: f64,
     pub(crate) uncapped: f64,
+    /// After the minimum attack time floor.
+    min_time_capped: f64,
     /// After the cooldown cap.
     cooled: f64,
     /// After the server tick cap, before rounding.
@@ -647,6 +650,9 @@ impl ActionRateTerms {
         }
         if self.action_speed != 1.0 {
             steps.set(FormulaOp::ActionSpeed, self.action_speed, self.uncapped);
+        }
+        if self.min_attack_time > 0.0 && self.min_time_capped < self.uncapped {
+            steps.at_most(FormulaOp::Cap, self.min_time_capped);
         }
         if let Some(channel) = &self.channel {
             channel.append_formula(&mut steps);
@@ -745,6 +751,7 @@ fn use_rate_terms(
         return ActionRateTerms {
             base: rate,
             added_base_attack_time: 0.0,
+            min_attack_time: 0.0,
             inc: 0.0,
             more: 1.0,
             weapon_speeds: None,
@@ -752,6 +759,7 @@ fn use_rate_terms(
             timed: rate,
             action_speed: 1.0,
             uncapped: rate,
+            min_time_capped: rate,
             cooled,
             ticked,
             uses: round(ticked),
@@ -789,13 +797,17 @@ fn use_rate_terms(
             super::skill_use_time::speed_names_slice(cfg)
         );
     }
-    let channel = super::channel::cycle(db, cfg, uncapped_action_rate);
-    let use_rate = channel.map_or(uncapped_action_rate, |cycle| 1.0 / cycle.cycle_time);
+    let min_attack_time = super::skill_use_time::min_attack_time(db, cfg);
+    let min_time_capped =
+        super::skill_use_time::apply_min_attack_time_cap(db, cfg, uncapped_action_rate);
+    let channel = super::channel::cycle(db, cfg, min_time_capped);
+    let use_rate = channel.map_or(min_time_capped, |cycle| 1.0 / cycle.cycle_time);
     let cooled = apply_cooldown_cap(db, cfg, use_rate);
     let ticked = apply_server_tick_cap(db, cfg, cooled);
     ActionRateTerms {
         base: input.base_action_rate,
         added_base_attack_time: added,
+        min_attack_time,
         inc: inc_speed,
         more: more_speed,
         weapon_speeds,
@@ -803,6 +815,7 @@ fn use_rate_terms(
         timed: scaled_rate,
         action_speed: action_speed_mod,
         uncapped: uncapped_action_rate,
+        min_time_capped,
         cooled,
         ticked,
         uses: round(ticked),
@@ -1789,7 +1802,11 @@ fn total_dps_traced(
             cfg,
             base_rate * (1.0 + inc_speed.value / 100.0) * more_speed.value,
         );
-        let uncapped_rate = scaled_rate * action_speed_mod;
+        let uncapped_rate = super::skill_use_time::apply_min_attack_time_cap(
+            db,
+            cfg,
+            scaled_rate * action_speed_mod,
+        );
         let action_rate = round(apply_server_tick_cap(
             db,
             cfg,
