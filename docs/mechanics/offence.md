@@ -30,6 +30,8 @@ Raise Shield 的说明 “Release immediately after Blocking when an enemy is cl
 
 Glacial Cascade 只有最终爆发能消耗已配置在敌人身上的冻结。按 1.0 兼容值，消耗冻结使这次爆发造成 250% 更多伤害，各稀有度相同。数据包提供统一的消耗加成时使用包内数值。冻结条件描述本次命中，持续作战中的覆盖率仍需另行确定。规则出处与版本选择见[1.0 敌方减益与旧版兼容](ailments.md#10-敌方减益与旧版兼容)。
 
+必然暴击（`InevitableCriticalHits`，包括仅限攻击的 `Inevitable Attack Critical Hits`）在 1.0 将每次未暴击重掷的暴击伤害加成惩罚由总降 30% 提高到总降 50%（重掷 2 次及以上为 0），双分暴击仍沿用既有倍率缩放；旧版规则保留原有四项几何级数。
+
 ## 伤害转换、获得与限制
 
 “Gain #% of Physical Damage as Chaos Damage”（`PhysicalDamageAsChaos`，不带 extra）与 “as extra Chaos Damage” 一样是额外获得的伤害，进入同一张 gain 表（`calc/damage.rs::gain_names`），来源伤害不减少。Embitter（`all_damage_gained_as_cold_instead`，“causing all sources of Damage Gained to instead be treated as Damage Gained as extra Cold”）把这张表里每一行获得的额外伤害都记为冰（`skill_stats::GAINS_ONLY_COLD`）。

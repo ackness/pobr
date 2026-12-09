@@ -305,6 +305,7 @@ pub(crate) fn adjust_crit_chance(
             crit_pct,
             pre_bifurcate_pct,
             bifurcate,
+            cfg.constants.poe_1_0_enemy_rules,
         ));
         crit_pct = 100.0;
     }
@@ -729,14 +730,24 @@ fn crit_chance_cap(player: &ModDb, cfg: &CalcConfig) -> f64 {
 /// final tier can crit twice, multiplied by `2·PreBifurcate/PostBifurcate`.
 ///
 /// `crit_pct` / `pre_bifurcate_pct` are both percentage points.
-fn inevitable_less_crit_bonus(crit_pct: f64, pre_bifurcate_pct: f64, bifurcate: bool) -> f64 {
+fn inevitable_less_crit_bonus(
+    crit_pct: f64,
+    pre_bifurcate_pct: f64,
+    bifurcate: bool,
+    poe_1_0: bool,
+) -> f64 {
     let crit_chance = crit_pct / 100.0;
     let non_crit = 1.0 - crit_chance;
 
-    let mut crit_bonus_multiplier = crit_chance
-        + 0.7 * non_crit * crit_chance
-        + 0.4 * non_crit.powi(2) * crit_chance
-        + 0.1 * non_crit.powi(3) * crit_chance;
+    let mut crit_bonus_multiplier = if poe_1_0 {
+        // 1.0: missed crits deal 50% less Critical Damage Bonus per miss (2+ misses deal 0).
+        crit_chance + 0.5 * non_crit * crit_chance
+    } else {
+        crit_chance
+            + 0.7 * non_crit * crit_chance
+            + 0.4 * non_crit.powi(2) * crit_chance
+            + 0.1 * non_crit.powi(3) * crit_chance
+    };
 
     if bifurcate {
         // The final tier can crit twice, scaled by that tier's expected crit count (PoB2 L3724–3729).

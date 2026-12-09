@@ -2288,6 +2288,28 @@
       "source_note": "ModParser.lua:3393（探针求值自动转写；样本：Inevitable Critical Hits）"
     },
     {
+      "id": "inevitable_attack_critical_hits",
+      "pattern": "inevitable attack critical hits",
+      "mods": [
+        {
+          "name": "InevitableCriticalHits",
+          "type": "FLAG",
+          "value": true,
+          "flags": [
+            "Attack"
+          ]
+        }
+      ],
+      "verified": false,
+      "batch": "S2",
+      "exporter": "absent",
+      "game_source": "Hinekora's Sight; https://poe2db.tw/us/Version_1.0.0",
+      "examples": [
+        "Inevitable Attack Critical Hits"
+      ],
+      "source_note": "1.0 Hinekora's Sight mod; Attack-scoped InevitableCriticalHits flag."
+    },
+    {
       "id": "inherent_life_granted_by_strength_is_halved",
       "pattern": "inherent life granted by strength is halved",
       "vendor_pattern": "inherent life granted by strength is halved",

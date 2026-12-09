@@ -2738,6 +2738,21 @@ fn stat_threshold_phrases_compile_into_mod_tags() {
 }
 
 #[test]
+fn inevitable_attack_critical_hits_parses_with_attack_flag() {
+    let global = parse_mod("Inevitable Critical Hits").unwrap();
+    assert_eq!(global.status, ParseStatus::Parsed);
+    assert_eq!(global.mods.len(), 1);
+    assert_eq!(global.mods[0].name, ModName::from("InevitableCriticalHits"));
+    assert!(global.mods[0].flags.is_empty());
+
+    let attack = parse_mod("Inevitable Attack Critical Hits").unwrap();
+    assert_eq!(attack.status, ParseStatus::Parsed);
+    assert_eq!(attack.mods.len(), 1);
+    assert_eq!(attack.mods[0].name, ModName::from("InevitableCriticalHits"));
+    assert_eq!(attack.mods[0].flags, ModFlags::ATTACK);
+}
+
+#[test]
 fn grants_and_removes_emit_hand_attack_placeholder() {
     use pobr_data::item::EquipmentSlot;
     use pobr_rules::ingest::item::apply_weapon_hand_conditions;
