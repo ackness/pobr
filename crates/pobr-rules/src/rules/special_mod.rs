@@ -308,6 +308,16 @@ impl SpecialModRules {
                 });
             }
 
+            // Reject ungrouped top-level `|` alternations before wrapping in `^...$`:
+            // `^a|b$` would anchor only the outer edges instead of the full line.
+            if has_top_level_alternation(&def.pattern) {
+                return Err(SpecialCompileError::BadPattern {
+                    entry_id: def.id.clone(),
+                    pattern: def.pattern.clone(),
+                    reason: "top-level `|` alternation must be grouped (e.g. `(a|b)`) so `^...$` anchors every branch".into(),
+                });
+            }
+
             // Whole-line anchor + lowercase input (pattern literals are
             // already lowercase, per vendor :6155-6158). Doesn't double-wrap
             // if the pattern already has `^`/`$`.
@@ -496,6 +506,39 @@ impl SpecialModRules {
 
 /// Anchors the whole line (doesn't double-wrap if the pattern already has
 /// `^`/`$`).
+/// Returns true if `pattern` has a `|` at parenthesis depth 0 outside any `[...]`
+/// character class. Wrapping such a pattern in `^...$` would yield `^a|b$`, silently
+/// matching unanchored prefixes/suffixes.
+fn has_top_level_alternation(pattern: &str) -> bool {
+    let mut depth: usize = 0;
+    let mut in_class = false;
+    let mut escaped = false;
+    for ch in pattern.chars() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if ch == '\\' {
+            escaped = true;
+            continue;
+        }
+        if in_class {
+            if ch == ']' {
+                in_class = false;
+            }
+            continue;
+        }
+        match ch {
+            '[' => in_class = true,
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            '|' if depth == 0 => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
 fn anchor_pattern(pattern: &str) -> String {
     let pattern = ascii_digits(pattern);
     let head = if pattern.starts_with('^') { "" } else { "^" };
@@ -1868,5 +1911,30 @@ mod tests {
         assert!(inner[0].tags.iter().any(
             |t| matches!(t, ModTag::Condition { var, negated: false, actor: None } if var == "Effective")
         ));
+    }
+
+    #[test]
+    fn rejects_ungrouped_top_level_alternation() {
+        let bad = def(
+            r#"{"id":"bad_alt","pattern":"foo|bar","mods":[{"name":"Life","type":"BASE","value":1}],"batch":"S2"}"#,
+        );
+        let err = SpecialModRules::compile(&[bad], &HandlerRegistry::new())
+            .expect_err("ungrouped top-level alternation must fail compile");
+        assert!(
+            matches!(err, SpecialCompileError::BadPattern { ref entry_id, .. } if entry_id == "bad_alt"),
+            "unexpected error: {err:?}"
+        );
+
+        let good = def(
+            r#"{"id":"good_alt","pattern":"(?:foo|bar)","mods":[{"name":"Life","type":"BASE","value":1}],"batch":"S2"}"#,
+        );
+        let compiled = SpecialModRules::compile(&[good], &HandlerRegistry::new())
+            .expect("grouped alternation compiles");
+        assert!(compiled.try_match("foo", &HandlerRegistry::new()).is_some());
+        assert!(
+            compiled
+                .try_match("foo extra", &HandlerRegistry::new())
+                .is_none()
+        );
     }
 }
