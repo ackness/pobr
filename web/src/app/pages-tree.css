@@ -41,6 +41,9 @@
   .shell-root .tree-panel .tooltip-stat { color: var(--color-mana); }
   .shell-root .tree-panel .tooltip-benefit { margin-top: .5rem; padding-top: .4rem; border-top: 1px solid var(--border); }
   .shell-root .tree-panel .tooltip-benefit-title { font-size: .6875rem; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted-foreground); }
+  .shell-root .tree-panel .tooltip-benefit-note { margin: .25rem 0 0; font-size: .75rem; color: var(--muted-foreground); }
+  .shell-root .tree-panel .diff-section-label { display: block; margin-top: .35rem; font-size: .6875rem; font-weight: 600; color: var(--muted-foreground); }
+  .shell-root .tree-panel .diff-per-point { font-style: normal; opacity: .82; }
   .shell-root .tree-panel .attr-picker { border-color: var(--input); background: var(--popover); color: var(--foreground); box-shadow: 0 .5rem 1.5rem rgb(0 0 0 / .35); }
   .shell-root .tree-panel .attr-picker-title, .shell-root .tree-panel .attr-picker kbd { color: var(--muted-foreground); border-color: var(--input); }
   .shell-root .tree-panel .attr-choice.attr-int { color: var(--color-mana); }
