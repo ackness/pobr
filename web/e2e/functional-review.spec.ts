@@ -31,23 +31,23 @@ async function start(page: Page, code?: string) {
 test('item drafts survive slot and page switches; cancel discards them and saving affects only the selected slot', async ({ page }) => {
   await start(page);
   await goTo(page, 'Items');
-  await page.getByRole('button', { name: 'Ring 1', exact: true }).click();
+  await page.locator('.doll').getByRole('button', { name: /^Ring 1\b/ }).click();
   await page.getByRole('textbox', { name: 'ring1 item text' }).fill(ring);
-  await page.getByRole('button', { name: 'Ring 2', exact: true }).click();
+  await page.locator('.doll').getByRole('button', { name: /^Ring 2\b/ }).click();
   await page.getByRole('textbox', { name: 'ring2 item text' }).fill(ring.replace('Draft Ring', 'Second Draft'));
   await goTo(page, 'Calculations');
   expect((await saved(page)).items).toEqual([]);
   await goTo(page, 'Items');
-  await page.getByRole('button', { name: 'Ring 1', exact: true }).click();
+  await page.locator('.doll').getByRole('button', { name: /^Ring 1\b/ }).click();
   await expect(page.getByRole('textbox', { name: 'ring1 item text' })).toHaveValue(ring);
   await page.getByRole('button', { name: 'Apply changes', exact: true }).click();
   await expect.poll(async () => (await saved(page)).items).toEqual([{ slot: 'ring1', text: ring }]);
-  await page.getByRole('button', { name: 'Ring 2', exact: true }).click();
+  await page.locator('.doll').getByRole('button', { name: /^Ring 2\b/ }).click();
   await expect(page.getByRole('textbox', { name: 'ring2 item text' })).toHaveValue(ring.replace('Draft Ring', 'Second Draft'));
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
   await page.getByRole('button', { name: 'Add', exact: true }).click();
   await expect(page.getByRole('textbox', { name: 'ring2 item text' })).not.toHaveValue(ring.replace('Draft Ring', 'Second Draft'));
-  await page.getByRole('button', { name: 'Ring 1', exact: true }).click();
+  await page.locator('.doll').getByRole('button', { name: /^Ring 1\b/ }).click();
   await page.getByRole('button', { name: 'Edit text (advanced)', exact: true }).click();
   await page.getByRole('textbox', { name: 'ring1 item text' }).fill('Cancelled change');
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
@@ -114,7 +114,7 @@ test('equipment menus in short viewports can scroll to and select the final posi
   await page.setViewportSize({ width: 390, height: 500 });
   await start(page);
   await goTo(page, 'Items');
-  await page.getByRole('button', { name: 'Ring 1', exact: true }).click();
+  await page.locator('.doll').getByRole('button', { name: /^Ring 1\b/ }).click();
   const trigger = page.getByRole('combobox', { name: 'Equipment position', exact: true });
   await trigger.click();
   // The drop-down's list is not labelled itself; the options scroll inside its viewport.
@@ -222,7 +222,7 @@ test('changing the selected skill hides stale attribution until a new calculatio
 
 test('library utilities equip into utility slots and incompatible equipment cannot be applied', async ({ page }) => {
   await start(page, monk);
-  await page.getByRole('button', { name: 'Flask 1', exact: true }).click();
+  await page.locator('.doll').getByRole('button', { name: /^Flask 1\b/ }).click();
   const original = (await saved(page)).flasks.find((item: { slot: string }) => item.slot === 'Flask 1').text;
   await page.locator('.item-detail-header').getByRole('button', { name: 'Save to item library', exact: true }).click();
   await page.locator('.item-detail-header').getByRole('button', { name: 'Remove', exact: true }).click();

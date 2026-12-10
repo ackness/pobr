@@ -80,7 +80,13 @@ describe('pinned configuration catalog localization', () => {
     if (ownedFiles.length === 0) throw new Error(`no *_config_options.json under ${ownedOptions}`);
     const shared = ownedFiles
       .flatMap(file => (JSON.parse(read(`${ownedOptions}/${file}`)) as ConfigCatalogFile).options);
-    options = [...catalog, ...shared];
+    const patch = JSON.parse(read(`${ownedOptions}/poe_1_0.json`)) as ConfigCatalogFile & { tooltips: Record<string, string> };
+    const updated = Object.entries(patch.tooltips).map(([variable, tooltip]) => {
+      const option = catalog.find(option => option.var === variable);
+      if (!option) throw new Error(`Unknown 1.0 configuration tooltip: ${variable}`);
+      return { ...option, tooltip };
+    });
+    options = [...catalog, ...shared, ...patch.options, ...updated];
   });
 
   test('all current and shared configuration labels, help and list options are translated', () => {

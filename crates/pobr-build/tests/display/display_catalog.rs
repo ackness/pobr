@@ -325,6 +325,7 @@ fn extract_covers_every_computed_catalog_entry() {
     let total = display_catalog().len();
     let mut output = OutputTable {
         full_dps: Some(Default::default()),
+        grenade_recharge_rate: Some(Default::default()),
         ..Default::default()
     };
     // Per-slot figures are absent until that slot holds an item.
@@ -951,5 +952,38 @@ fn remaining_calcs_fields_have_units_and_neutral_defaults() {
         assert_eq!(def.value_type, StatValueType::Number, "{id}");
         assert_eq!(def.category, DisplayStatCategory::Recovery, "{id}");
         assert_eq!(display_value(&OutputTable::default(), id), 0.0, "{id}");
+    }
+}
+
+/// Fields with no active PoE2 mechanic must not appear in the display catalog
+/// as constant/guessed placeholders (replaces prose table in docs/calc-outputs.md).
+#[test]
+fn catalog_excludes_unmodeled_and_legacy_pob2_fields() {
+    let catalog = display_catalog();
+    let ids: std::collections::BTreeSet<&str> = catalog.iter().map(|d| d.id.as_str()).collect();
+    for forbidden in [
+        "ActiveTrapLimit",
+        "ActiveMineLimit",
+        "BloodCharges",
+        "BloodChargesMax",
+        "InspirationCharges",
+        "InspirationChargesMax",
+        "PhysicalTakenReflect",
+        "FireTakenReflect",
+        "ColdTakenReflect",
+        "LightningTakenReflect",
+        "ChaosTakenReflect",
+        "AnyTakenReflect",
+        "OffensiveWarcryEffect",
+        "MaxOffensiveWarcryEffect",
+        "AilmentWarcryEffect",
+        "RallyingHitEffect",
+        "LifeLeechInstanceRate",
+        "MaxLifeLeechInstance",
+    ] {
+        assert!(
+            !ids.contains(forbidden),
+            "unmodeled/legacy field `{forbidden}` must not be exposed in display_catalog"
+        );
     }
 }

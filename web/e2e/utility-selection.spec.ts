@@ -11,7 +11,7 @@ const utilities = (page: Page) => page.evaluate(() =>
 const selected = (page: Page) => page.getByRole('checkbox', { name: 'Selected for use', exact: true });
 const openSlot = async (page: Page, slot: string) => {
   // Flasks and charms sit in their own group beside the figure (`.paper-doll` is only the body).
-  await page.locator('.doll').getByRole('button', { name: slot, exact: true }).click();
+  await page.locator('.doll').getByRole('button', { name: new RegExp(`^${slot}\\b`) }).click();
   await expect(selected(page)).toBeEnabled();
 };
 
@@ -44,7 +44,7 @@ test('unselected utilities survive import, text editing, undo, reload and share-
   await openSlot(page, 'Charm 6');
   await expect(selected(page)).toBeChecked();
   await expect(page.locator('#utility-selection-hint')).toContainText('this game version supports only 3 charm slots');
-  await expect(page.locator('.doll').getByRole('button', { name: /^Charm [45]$/ })).toHaveCount(0);
+  await expect(page.locator('.doll').getByRole('button', { name: /^Charm [45]\b/ })).toHaveCount(0);
   await selected(page).uncheck();
   await expect.poll(async () => (await utilities(page)).find(item => item.slot === 'Charm 6')?.active).toBe(false);
   await page.reload();

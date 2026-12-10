@@ -55,6 +55,11 @@ test('gem tiers have one space and missing translations retain their original na
 test('form labels use known forms and shared gem names, preserving unknown labels', () => {
   expect(skillFormName('Projectile', 'form', 'zh-CN', catalog)).toBe('投射物');
   expect(skillFormName('Explosion', 'form', 'zh-TW', catalog)).toBe('爆炸');
+  expect(skillFormName('Arrow', 'form', 'zh-CN', catalog)).toBe('箭矢');
+  expect(skillFormName('Arrow', 'form', 'zh-TW', catalog)).toBe('箭矢');
+  expect(skillFormName('Shockwave', 'form', 'zh-CN', catalog)).toBe('冲击波');
+  expect(skillFormName('Shockwave', 'form', 'zh-TW', catalog)).toBe('衝擊波');
+  expect(skillFormName('Cold', 'form', 'zh-CN', catalog)).toBe('冰霜');
   expect(skillFormName('Wind Dancer', wind.skill_id, 'zh-CN', new Map())).toBe('Wind Dancer');
   expect(skillFormName('Wind Dancer', wind.skill_id, 'zh-CN', catalog)).toBe('风舞者');
   expect(skillFormName('Unknown Form', 'unknown', 'zh-CN', catalog)).toBe('Unknown Form（未翻译）');

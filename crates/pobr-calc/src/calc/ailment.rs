@@ -274,12 +274,13 @@ pub fn ailment_duration_terms(
     Some(terms)
 }
 
-/// An ailment's duration before modifiers, in seconds (`None` for ailments
-/// without an inflicted-duration model). Shock and Chill use their
-/// non-player durations from the game's keyword text.
+/// Base seconds for an ailment inflicted on the enemy monster, before modifiers.
+/// The 1.0 patch notes give Bleeding a separate duration on monsters.
+/// Shock and Chill use their non-player durations from the game's keyword text.
 pub fn ailment_base_duration(ailment: AilmentType, cfg: &CalcConfig) -> Option<f64> {
     let gc = cfg.constants.game();
     match ailment {
+        AilmentType::Bleed if cfg.constants.poe_1_0_enemy_rules => Some(8.0),
         AilmentType::Bleed => Some(gc.bleed_base_duration),
         AilmentType::Ignite => Some(gc.ignite_base_duration),
         AilmentType::Poison => Some(gc.poison_base_duration),
@@ -291,7 +292,7 @@ pub fn ailment_base_duration(ailment: AilmentType, cfg: &CalcConfig) -> Option<f
 }
 
 /// The game's base duration with an applicable base replacement. Crimson
-/// Assault replaces Bleeding's five-second base with one second; skills with
+/// Assault sets Bleeding's base to one second. Skills with
 /// `poison_duration_is_skill_duration` (e.g. Poisonburst Arrow's cloud) start
 /// from the skill's own base duration; duration increases, more multipliers
 /// and damage rate still apply afterwards.
@@ -537,7 +538,7 @@ pub(crate) fn bleed_aggravated_multiplier(db: &ModDb, cfg: &CalcConfig) -> f64 {
     if aggravated || moving { 2.0 } else { 1.0 }
 }
 
-/// Bleed instance: magnitude = 15% pre-mitigation physical hit/second, lasts 5s.
+/// Bleeding on an enemy monster deals a fraction of the pre-mitigation physical hit each second.
 pub fn bleed_instance(
     pre_mitigation_phys_hit: f64,
     db: &ModDb,
@@ -607,7 +608,7 @@ fn ignite_instance_in_scope(
     }
 }
 
-/// Poison instance: magnitude = 20% pre-mitigation hit (physical+chaos)/second, chaos DoT, lasts 2s.
+/// Poison deals a fraction of the eligible pre-mitigation hit as chaos damage each second.
 pub fn poison_instance(pre_mitigation_hit: f64, db: &ModDb, cfg: &CalcConfig) -> AilmentInstance {
     let gc = cfg.constants.game();
     let base_dps = pre_mitigation_hit * gc.poison_base_fraction;

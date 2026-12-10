@@ -1,4 +1,5 @@
 import { searchMatcher } from '../../lib/searchMatch';
+import { useChineseScriptVersion } from '../../hooks/useChineseScriptVersion';
 import { useMemo } from 'react';
 import type { CalculateBuildResponse, DisplayStatCategory, MinionOutput } from '../../api/types';
 import { bindT, statCategoryLabel, type Lang } from '../../lib/i18n';
@@ -26,10 +27,12 @@ interface Props {
 export function CalcSectionGrid({ calc, selectedMinion, lang, query, setQuery, category, setCategory,
   commonOnly, setCommonOnly, open, metricValue, onSelect }: Props) {
   const tt = bindT(lang);
+  const scriptVersion = useChineseScriptVersion();
   const scope = selectedMinion ?? calc;
   // Group stats into sections by display_catalog category (unlisted stats go to "Other Stats"),
   // preserving catalog order inside each group and sorting unlisted entries by name at the end.
   const sections = useMemo(() => {
+    void scriptVersion;
     const catOf = new Map<string, DisplayStatCategory>(calc.stats.map((s) => [s.id, s.category]));
     const catalogOrder = new Map<string, number>(calc.stats.map((s, i) => [s.id, i]));
     const match = searchMatcher(query);
@@ -59,7 +62,7 @@ export function CalcSectionGrid({ calc, selectedMinion, lang, query, setQuery, c
       category,
       names: byCat.get(category)!,
     }));
-  }, [calc, query, lang, selectedMinion]);
+  }, [calc, query, lang, selectedMinion, scriptVersion]);
   const visibleSections = sections.filter(section => category === 'all' || category === section.category)
     .map(section => ({ ...section, names: commonOnly && !query.trim() && category === 'all'
       ? section.names.filter(name => COMMON_METRICS.some(id => id === name) || name === open) : section.names }))

@@ -127,6 +127,8 @@ jobs:
           cat "$RUNNER_TEMP/translation-coverage.md"
       - name: Interface copy (locale key sets and placeholders)
         run: pnpm i18n:check
+      - name: Lint (oxlint)
+        run: pnpm lint
       - name: Typecheck (pre-wasm placeholder tolerated via ts-ignore)
         run: pnpm typecheck
       - name: Unit tests
@@ -144,6 +146,8 @@ jobs:
         # Match the identity step's environment. pnpm scripts can prepend
         # invocation-specific PATH entries, invalidating a restored receipt.
         run: node scripts/build-wasm.mjs
+      - name: Typecheck E2E specs
+        run: pnpm exec tsc -p tsconfig.e2e.json --noEmit
       - name: Sync game data
         run: pnpm sync-data
       - name: Real WASM request contract
@@ -151,6 +155,16 @@ jobs:
       # Typecheck already passed above; bundle without repeating tsc.
       - name: Build
         run: pnpm exec vite build
+      - name: Check bundle sizes
+        run: pnpm bundle:check
+      - name: Strict display audit
+        working-directory: .
+        run: |
+          status=0
+          node web/scripts/display-audit.mjs --strict examples/demo-bd-test/builds examples/reference-builds/tuned/builds examples/wasm-benchmark/builds > "$RUNNER_TEMP/display-audit.md" || status=$?
+          cat "$RUNNER_TEMP/display-audit.md"
+          sed '/^## Per build$/,$d' "$RUNNER_TEMP/display-audit.md" >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
       # Hand the built site to the deploy job (path is workspace-relative,
       # unaffected by the job-level working-directory).
       - name: Upload dist for deploy

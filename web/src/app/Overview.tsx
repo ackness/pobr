@@ -167,6 +167,7 @@ export function Overview({ session, view, lang, navigate, focusStat, onSpirit, o
   const resource = shieldLeads ? 'EnergyShield' : 'Life';
   const otherResource = shieldLeads ? 'Life' : 'EnergyShield';
   const buildName = build?.name || tt('overview.untitledBuild');
+  const contextText = [classLabel === buildName ? '' : classLabel, session.character && `${tt('build.level')} ${session.character.level}`, stage?.name].filter(Boolean).join(' · ');
   const spiritOver = spiritFree !== null && spiritFree < 0;
   const figures = [
     minion
@@ -182,7 +183,7 @@ export function Overview({ session, view, lang, navigate, focusStat, onSpirit, o
     <header className="ov-head">
       <div><h1 id="ov-title" tabIndex={-1}>{buildName}</h1>
         <div className="ov-context">
-          <span>{[classLabel === buildName ? '' : classLabel, session.character && `${tt('build.level')} ${session.character.level}`, stage?.name].filter(Boolean).join(' · ')}</span>
+          {contextText && <><span>{contextText}</span><span className="ov-context-sep" aria-hidden="true">·</span></>}
           <Button variant="link" onClick={() => navigate('config')}>{enemyTierLabel(lang, enemy)}</Button>
         </div>
       </div>
@@ -193,12 +194,14 @@ export function Overview({ session, view, lang, navigate, focusStat, onSpirit, o
     <dl className="ov-figures" aria-busy={session.busy}>
       {figures.map(figure => <div key={figure.id} className={`ov-figure is-${figure.tone}`}>
         <dt>{figure.label}</dt>
-        <dd><button type="button" aria-label={`${figure.label}${colon(lang)}${figure.format(figure.value)} · ${tt('overview.viewCalculation')}`} onClick={() => focusStat(figure.id)}>
-          <AnimatedNumber value={figure.value} format={figure.format} /><span className="ov-source">{tt('overview.sources')}</span>
+        <dd><button type="button" aria-label={`${figure.label}${colon(lang)}${figure.format(figure.value)} · ${tt('overview.sources').replace(/\s*›\s*$/, '')}`} onClick={() => focusStat(figure.id)}>
+          <AnimatedNumber value={figure.value} format={figure.format} />{' '}<span className="ov-source">{tt('overview.sources')}</span>
         </button></dd>
-        <small>{figure.sub}</small>
-        {figure.tone === 'dps' && <EnergyTriggerNote calc={calc} groups={session.socketGroups} lang={lang} />}
-        {figure.tone === 'dps' && !minion && <EnergyTriggerNote trigger={calc?.unmodelled_meta_trigger} catalog={catalog} lang={lang} />}
+        <dd className="ov-figure-note">
+          <small>{figure.sub}</small>
+          {figure.tone === 'dps' && <EnergyTriggerNote calc={calc} groups={session.socketGroups} lang={lang} />}
+          {figure.tone === 'dps' && !minion && <EnergyTriggerNote trigger={calc?.unmodelled_meta_trigger} catalog={catalog} lang={lang} />}
+        </dd>
       </div>)}
     </dl>
 

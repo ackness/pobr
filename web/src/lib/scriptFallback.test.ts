@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { applyLocalizedText, applyLocalizedTexts, chineseScript, encodeNameRequests } from './scriptFallback.mjs';
+import { applyLocalizedText, applyLocalizedTexts, applyLocalizedTextsAsync, chineseScript, encodeNameRequests, needsScriptConversion } from './scriptFallback.mjs';
 
 test('whole-sentence script conversion preserves phrase context while restoring mentioned proper names', () => {
   const result = applyLocalizedText({
@@ -54,4 +54,16 @@ test('encodeNameRequests preserves explicit undefined itemClass id as null while
   expect(encoded[1].id).toBeNull();
   expect(encoded[2].id).toBe('');
   expect(encoded[3].id).toBe('Ring');
+});
+
+test('needsScriptConversion and applyLocalizedTextsAsync handle native and converted batches', async () => {
+  expect(needsScriptConversion([{ text: 'a', origin: null, script_convert: false }])).toBe(false);
+  expect(needsScriptConversion([{ text: 'a', origin: null, script_convert: true }])).toBe(true);
+  expect(needsScriptConversion([{ text: 'a', origin: null, mentions: [{ target: 'b', aliases: ['c'] }] }])).toBe(true);
+  expect(await applyLocalizedTextsAsync([{ text: '雾舞者', origin: null, script_convert: true }], 'en-US')).toEqual([
+    { text: '雾舞者', origin: null },
+  ]);
+  expect(await applyLocalizedTextsAsync([{ text: '雾舞者', origin: null, script_convert: true }], 'zh-TW')).toEqual([
+    { text: chineseScript('雾舞者', 'zh-TW'), origin: null },
+  ]);
 });

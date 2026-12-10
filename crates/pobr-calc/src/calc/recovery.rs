@@ -379,23 +379,22 @@ fn fill_leech_gain(env: &mut Env, hit: &[(DamageType, f64)], crit: &[(DamageType
     if env.hand_sources.is_empty() {
         accumulate(&env.cfg, hit, crit, out.crit_chance, out.hit_chance, 1.0);
     } else {
-        let share = if env.hand_sources.len() > 1 && !env.double_hits_when_dual_wielding {
-            0.5
-        } else {
-            1.0
-        };
-        for source in &env.hand_sources {
-            let hand = match source.label {
+        for (label, cfg, _) in super::perform::pass_scopes(env) {
+            let hand = match label {
                 HandTag::MainHand | HandTag::Single => out.main_hand.as_ref(),
                 HandTag::OffHand => out.off_hand.as_ref(),
             };
             let Some(hand) = hand else { continue };
-            let (cfg, _) = super::hand_pass::hand_scope(
-                &env.player.mod_db,
-                source,
-                &env.cfg,
-                &super::perform::player_input(env),
-            );
+            let simultaneous = env.double_hits_when_dual_wielding
+                || cfg
+                    .hand_cadence
+                    .as_deref()
+                    .is_some_and(|rate| rate.shared_rate.is_some());
+            let share = if env.hand_sources.len() > 1 && !simultaneous {
+                0.5
+            } else {
+                1.0
+            };
             accumulate(
                 &cfg,
                 &hand.stored_hit_avg,

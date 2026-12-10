@@ -164,9 +164,9 @@ pub fn passive_tree_meta(game: &GameData) -> Result<PassiveTreeMeta, WebDataErro
     Ok(game.passive_tree_meta()?)
 }
 
-/// Returns `overlay/config_options.json`'s raw `options` array in pack order.
+/// Configuration options in pack order with the loaded patch's debuff rules.
 pub fn config_options(game: &GameData) -> Result<Vec<Value>, WebDataError> {
-    Ok(game.raw_config_options()?)
+    Ok(game.effective_config_rows()?)
 }
 
 /// Returns `base/enemy_presets.json` when present in the snapshot, or `None`.

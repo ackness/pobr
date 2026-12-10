@@ -90,7 +90,7 @@ pub(crate) fn main_hand_offhand_is_shield(build: &Build, data: &BuildData) -> bo
     let Some(def) = data.base_item(&item.base.to_string()) else {
         return false;
     };
-    def.item_class.as_str().contains("Shield") || def.item_class.as_str() == "Buckler"
+    pobr_data::item::is_shield_item_class(def.item_class.as_str())
 }
 
 /// PoB2 condition implications (ConfigOptions.lua's `implyCond`/`implyCondList`): a

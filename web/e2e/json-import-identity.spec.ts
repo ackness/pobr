@@ -372,7 +372,7 @@ test('committed legacy .build keeps real character, passives, equipment and gems
   const sourceSlugs = new Set(source.passives.map(passive => passive.id));
   expect(after.envelope.state.allocatedNodes).toEqual([...new Set(passiveNodes
     .filter(node => sourceSlugs.has(node.id)).map(node => node.skill))].sort((a, b) => a - b));
-  expect(after.envelope.state.items.find(item => item.slot === 'helmet')!.text).toContain(source.items.find((item: { inventory_id: string }) => item.inventory_id === 'Helm1').additional_text);
+  expect(after.envelope.state.items.find(item => item.slot === 'helmet')!.text).toContain(source.items.find((item: { inventory_id: string }) => item.inventory_id === 'Helm1')!.additional_text);
   // Identity of real imported content, not merely collection length/no throw.
   expect(after.envelope.state.socketGroups.flatMap(group => group.gems.map(gem => gem.skill_id))).toContain('SummonSkeletalSnipersPlayer');
   await page.reload();

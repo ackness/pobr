@@ -299,11 +299,11 @@ async function installContinuationGate(page: Page, work: Work) {
   // Hold only the existing zero-delay continuation after a real WASM batch.
   // No backend result substitution, fake scoring or fake progress.
   await page.evaluate(work => {
-    const state = window as Window & { replacementHold: boolean; replacementReleases: (() => void)[] };
+    const state = window as unknown as Window & { replacementHold: boolean; replacementReleases: (() => void)[] };
     const schedule = window.setTimeout.bind(window);
     state.replacementHold = true;
     state.replacementReleases = [];
-    window.setTimeout = (callback, delay, ...args) => {
+    (window as Window).setTimeout = (callback, delay, ...args) => {
       const jointStatus = document.querySelector('.equipment-planner [role="status"]');
       const replacementBusy = document.querySelector('.replacement-compare')?.textContent === 'Comparing positions…';
       if (state.replacementHold && delay === 0 && typeof callback === 'function'
@@ -319,7 +319,7 @@ async function installContinuationGate(page: Page, work: Work) {
 
 async function releaseContinuation(page: Page, index: number) {
   await page.evaluate(async index => {
-    (window as Window & { replacementReleases: (() => void)[] }).replacementReleases[index]();
+    (window as unknown as Window & { replacementReleases: (() => void)[] }).replacementReleases[index]();
     await new Promise<void>(resolve => window.setTimeout(resolve, 0));
   }, index);
 }
@@ -334,7 +334,7 @@ for (const work of ['replacement', 'joint'] as const) {
     await installContinuationGate(page, work);
     await start.click();
     await expect.poll(() => page.evaluate(() =>
-      (window as Window & { replacementReleases: (() => void)[] }).replacementReleases.length)).toBe(1);
+      (window as unknown as Window & { replacementReleases: (() => void)[] }).replacementReleases.length)).toBe(1);
     await goTo(page, 'Calculations');
     await releaseContinuation(page, 0);
     await expect(input(page)).toHaveCount(0);
@@ -362,17 +362,17 @@ for (const work of ['replacement', 'joint'] as const) {
     await installContinuationGate(page, work);
     await start.click();
     await expect.poll(() => page.evaluate(() =>
-      (window as Window & { replacementReleases: (() => void)[] }).replacementReleases.length)).toBe(1);
+      (window as unknown as Window & { replacementReleases: (() => void)[] }).replacementReleases.length)).toBe(1);
     await goTo(page, 'Calculations');
     await goTo(page, 'Upgrades');
     await expect(jointResults(page)).toHaveCount(0);
     if (work === 'replacement') await expect(replacement(page)).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Cancel comparison', exact: true })).toHaveCount(0);
     await expect(start).toBeEnabled();
-    await page.evaluate(() => { (window as Window & { replacementHold: boolean }).replacementHold = true; });
+    await page.evaluate(() => { (window as unknown as Window & { replacementHold: boolean }).replacementHold = true; });
     await start.click();
     await expect.poll(() => page.evaluate(() =>
-      (window as Window & { replacementReleases: (() => void)[] }).replacementReleases.length)).toBe(2);
+      (window as unknown as Window & { replacementReleases: (() => void)[] }).replacementReleases.length)).toBe(2);
     const status = work === 'joint' ? planner(page).getByRole('status') : page.locator('.replacement-compare');
     const pending = await status.innerText();
     await releaseContinuation(page, 0);

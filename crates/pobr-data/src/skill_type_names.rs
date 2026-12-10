@@ -25,7 +25,7 @@ struct PackageTypes {
 
 fn named_constants() -> &'static [(&'static str, SkillTypes)] {
     use crate::skill::SkillTypes as T;
-    static NAMED: [(&str, T); 48] = [
+    static NAMED: [(&str, T); 49] = [
         ("Attack", T::ATTACK),
         ("Spell", T::SPELL),
         ("Projectile", T::PROJECTILE),
@@ -74,6 +74,7 @@ fn named_constants() -> &'static [(&'static str, SkillTypes)] {
         ("SpecialAncestralBoost", T::SPECIAL_ANCESTRAL_BOOST),
         ("NonWeaponAttack", T::NON_WEAPON_ATTACK),
         ("Companion", T::COMPANION),
+        ("CannotConsumeCharges", T::CANNOT_CONSUME_CHARGES),
     ];
     &NAMED
 }

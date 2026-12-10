@@ -69,11 +69,11 @@ function summary(stats: Record<string, number>, {
 it('shows Spirit excess, lowest maximum hit and the dominant defence resource', () => {
   const html = summary({ Life: 1000, EnergyShield: 5000, Spirit: 100, SpiritUnreserved: -109, PhysicalMaxHit: 19203 });
   expect(html).toContain('精魂超出');
-  expect(html).toContain('>109<span class="ov-source">计算明细 ›</span>');
+  expect(html).toContain('>109 <span class="ov-source">计算明细 ›</span>');
   expect(html).toContain('上限 100');
   expect(html).toContain('最怕物理：单次最多承受 19,203');
   expect(html).toContain('<dt>能量护盾</dt>');
-  expect(html).toContain('>5,000<span class="ov-source">');
+  expect(html).toContain('>5,000 <span class="ov-source">');
   expect(html).toContain('生命 1,000');
   expect(html.match(/class="ov-source"/g)).toHaveLength(4);
   const lifeBuild = summary({ Life: 5000, EnergyShield: 1000, SpiritUnreserved: 20 });
@@ -105,7 +105,7 @@ it('uses the main minion damage for the headline and source contributions with s
     minions: [{ index: 4, name: 'Wolf', dps: 12345.67 } as NonNullable<CalculateBuildResponse['minions']>[number]],
   } });
   expect(html).toContain('召唤生物击中 DPS');
-  expect(html).toContain('>12,346<span class="ov-source">');
+  expect(html).toContain('>12,346 <span class="ov-source">');
   expect(html).toContain('移除后损失 11,000');
   expect(html).toContain('单只');
   expect(html).toContain('上限 7 只');
@@ -151,7 +151,7 @@ it.each([
     unmodelled_meta_trigger: { meta_gem_id: 'MetaCastOnDodgePlayer', host_skill_id: 'CometPlayer' },
   } });
   const damage = html.match(/<div[^>]+class="ov-figure is-dps"[^]*?<\/div>/)![0];
-  expect(damage).toContain('>0<span');
+  expect(damage).toContain('>0 <span');
   expect(damage).toContain(note);
   const finding = html.match(/<ul class="ov-findings"[^]*?<\/ul>/)![0];
   expect(finding).toContain(title);

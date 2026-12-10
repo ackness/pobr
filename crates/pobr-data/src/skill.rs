@@ -130,6 +130,8 @@ impl SkillTypes {
     pub const NON_WEAPON_ATTACK: Self = Self::bit(165);
     /// The type named `Companion`.
     pub const COMPANION: Self = Self::bit(197);
+    /// The type named `CannotConsumeCharges`.
+    pub const CANNOT_CONSUME_CHARGES: Self = Self::bit(222);
 
     /// Constructs a stable engine bit, independent of package row order.
     const fn bit(index: u32) -> Self {

@@ -53,6 +53,10 @@ pub struct StatMapCtx<'a> {
     pub catalog: Option<&'a StatMapCatalog>,
     /// The mapping channel mode.
     pub mode: StatMapMode,
+    /// Whether the active data snapshot uses the 1.0 enemy rules.
+    pub poe_1_0_enemy_rules: bool,
+    /// Chance (%) to double consumed charge benefits for the currently mapped skill or supports.
+    pub consumed_charge_benefit_double_chance: f64,
     /// The Compare-mode record sink (only written when `mode == Compare`).
     pub records: Option<&'a mut Vec<StatMapCompareRecord>>,
 }
@@ -63,6 +67,8 @@ impl<'a> StatMapCtx<'a> {
         Self {
             catalog,
             mode: StatMapMode::Data,
+            poe_1_0_enemy_rules: false,
+            consumed_charge_benefit_double_chance: 0.0,
             records: None,
         }
     }
@@ -269,11 +275,39 @@ pub(super) fn mapped_stat_modifiers_observed(
         }
         // The engine's own definition of a stat comes first; the extracted
         // stat map is consulted only for the stats it does not define.
-        let outcome = match (
-            crate::rules::spell_hits::modifiers(effect_id, set_key, &ds.stat, ds.value)
-                .or_else(|| skill_stats::skill_modifiers(&ds.stat, ds.value)),
-            ctx.catalog,
-        ) {
+        let native = match (effect_id, set_key, ds.stat.as_str()) {
+            (
+                _,
+                _,
+                stat @ ("active_skill_requires_X_glory" | "support_glory_required_+%_final"),
+            ) if ctx.poe_1_0_enemy_rules => {
+                use pobr_data::modifier::ModType;
+                let kind = if stat == "active_skill_requires_X_glory" {
+                    ModType::Base
+                } else {
+                    ModType::More
+                };
+                Some(vec![Modifier::number("SkillGloryRequired", kind, ds.value)])
+            }
+            (
+                "GlacialCascadePlayer",
+                Some("2"),
+                "active_skill_consume_enemy_freeze_to_gain_damage_+%_final",
+            ) if ctx.poe_1_0_enemy_rules => Some(vec![
+                Modifier::number("Damage", pobr_data::modifier::ModType::More, ds.value)
+                    .with_tag(crate::ModTag::condition("Effective", false))
+                    .with_tag(crate::ModTag::condition("EnemyFrozen", false)),
+            ]),
+            _ => crate::rules::spell_hits::modifiers(effect_id, set_key, &ds.stat, ds.value)
+                .or_else(|| {
+                    skill_stats::skill_modifiers_with_charge_benefit(
+                        &ds.stat,
+                        ds.value,
+                        ctx.consumed_charge_benefit_double_chance,
+                    )
+                }),
+        };
+        let outcome = match (native, ctx.catalog) {
             (Some(modifiers), _) => MappedOutcome::Mapped(
                 modifiers
                     .into_iter()

@@ -65,7 +65,7 @@ export async function loadTradeCatalog(): Promise<TradeCatalog> {
 const SLOT_CATEGORIES: Record<string, string[]> = {
   helmet: ['armour.helmet'], bodyarmour: ['armour.chest'], gloves: ['armour.gloves'],
   boots: ['armour.boots'], amulet: ['accessory.amulet'], ring1: ['accessory.ring'],
-  ring2: ['accessory.ring'], belt: ['accessory.belt'],
+  ring2: ['accessory.ring'], ring3: ['accessory.ring'], belt: ['accessory.belt'],
 };
 
 export function basesForSlot(catalog: TradeCatalog, slot: string): TradeBase[] {
@@ -76,7 +76,8 @@ export function basesForSlot(catalog: TradeCatalog, slot: string): TradeBase[] {
     if (slot.startsWith('Charm ')) return base.domain === 'charm';
     if (slot === 'weapon1') return base.category.startsWith('weapon.');
     if (slot === 'weapon2') return ['armour.quiver', 'armour.shield', 'armour.buckler', 'armour.focus',
-      'weapon.onemace', 'weapon.wand', 'weapon.sceptre', 'weapon.flail', 'weapon.spear'].includes(base.category);
+      'weapon.onemace', 'weapon.wand', 'weapon.sceptre', 'weapon.flail', 'weapon.spear',
+      'weapon.claw', 'weapon.dagger', 'weapon.onesword', 'weapon.oneaxe'].includes(base.category);
     return SLOT_CATEGORIES[slot]?.includes(base.category) ?? false;
   });
 }

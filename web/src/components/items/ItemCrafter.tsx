@@ -55,6 +55,7 @@ export function useEquippedItemDraft(text: string | undefined) {
       if (cancelled) return;
       const catalog = craftingCatalog(game, display);
       const originalHeader = craftingHeader(text, catalog);
+      // oxlint-disable-next-line no-control-regex -- checks whether item text is strictly 7-bit ASCII
       if (!originalHeader && !/[^\x00-\x7F]/.test(text)) {
         setLoaded({ source: text, text, catalog, base: undefined });
         return;

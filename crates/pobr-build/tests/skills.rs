@@ -34,6 +34,9 @@ mod volatility_events;
 #[path = "skills/cadiro_arrows.rs"]
 mod cadiro_arrows;
 
+#[path = "skills/grenade_cooldown.rs"]
+mod grenade_cooldown;
+
 #[path = "skills/archon.rs"]
 mod archon;
 #[path = "skills/prevented_recoup.rs"]

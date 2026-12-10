@@ -262,16 +262,23 @@ pub fn load_runtime_constants(data: &GameData) -> Result<RuntimeConstants, LoadE
     runtime_constants_from(data, &mut data.load_ruleset()?)
 }
 
-/// Merges the RuleSet's data-driven domains into the constants bundle; optional
-/// domains that are None keep the Default fallback (equal to the JSON
-/// value-for-value). Takes the merged domains out of `ruleset`.
+/// Takes the data-driven domains out of `ruleset` and fills missing optional
+/// domains with compatibility defaults for the loaded patch.
 fn runtime_constants_from(
     data: &GameData,
     ruleset: &mut pobr_gamedata::RuleSet,
 ) -> Result<RuntimeConstants, LoadError> {
-    let mut constants = RuntimeConstants::default();
+    let mut constants = RuntimeConstants {
+        poe_1_0_enemy_rules: data.uses_1_0_enemy_rules()?,
+        ..Default::default()
+    };
     if let Some(game_constants) = ruleset.game_constants.take() {
         constants.game_constants = game_constants;
+    } else if constants.poe_1_0_enemy_rules {
+        // 1.0 patch notes give Poison/Ignite base durations and Bleed rate when the pack has no constants table.
+        constants.game_constants.game.poison_base_duration = 4.0;
+        constants.game_constants.game.ignite_base_duration = 5.0;
+        constants.game_constants.game.bleed_base_fraction = 0.30;
     }
     if let Some(character_constants) = ruleset.character_constants.take() {
         constants.character_constants = character_constants;

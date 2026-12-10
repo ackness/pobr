@@ -60,7 +60,7 @@
   .shell-root .config-page .config-group-nav > [data-slot='button']:hover { background: none; color: var(--foreground); }
   .shell-root .config-page .config-group-nav > [data-slot='button'] > span:last-child { font-size: var(--text-xs); font-variant-numeric: tabular-nums; color: var(--muted-foreground); opacity: .8; }
   /* At least a screen tall, so a short group never pulls the page back up when it replaces a long one. */
-  .shell-root .config-page .config-option-groups { min-width: 0; max-width: 48rem; min-height: calc(100dvh - var(--topbar-height) - 5rem); }
+  .shell-root .config-page .config-option-groups { min-width: 0; max-width: 42rem; min-height: calc(100dvh - var(--topbar-height) - 5rem); }
   .shell-root .config-page .config-section { margin: 0 0 2.25rem; border: 0; border-radius: 0; background: none; scroll-margin-top: 1rem; }
   .shell-root .config-page .config-section-header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; width: 100%; height: auto; min-height: 0; padding: .45rem 0; border: 0; border-bottom: 1px solid var(--border); border-radius: 0; background: none; text-align: left; color: var(--muted-foreground); }
   .shell-root .config-page .config-section-header:hover:not(:disabled) { background: none; color: var(--foreground); }
@@ -71,6 +71,7 @@
   .shell-root .config-page .config-option-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(7rem, 11rem) 1.75rem minmax(3rem, auto); align-items: center; gap: .35rem .65rem; min-width: 0; min-height: 2.75rem; padding: .45rem .5rem .45rem .75rem; border: 0; border-bottom: 1px solid var(--border); border-radius: 0; background: none; box-shadow: inset 2px 0 0 transparent; }
   .shell-root .config-page .config-option-row:last-child { border-bottom: 0; }
   .shell-root .config-page .config-option-row.is-overridden { box-shadow: inset 2px 0 0 var(--primary); }
+  .shell-root .config-page .config-option-row:hover { background: color-mix(in srgb, var(--muted) 40%, transparent); }
   .shell-root .config-page .config-option-row:focus-within { outline: none; background: color-mix(in srgb, var(--muted) 55%, transparent); }
   .shell-root .config-page .config-option-row > .config-key { grid-column: 1; grid-row: 1; min-width: 0; font-size: var(--text-base); font-weight: 500; line-height: 1.45; color: var(--foreground); overflow-wrap: anywhere; }
   .shell-root .config-page .config-option-control { grid-column: 2; grid-row: 1; min-width: 0; width: 100%; }

@@ -98,6 +98,28 @@ describe('runtime release transport', () => {
     } finally { rmSync(f.root, { recursive: true, force: true }); }
   });
 
+  it('accepts 1.0 and single-letter hotfix pack versions while rejecting malformed suffixes', async () => {
+    const f = fixture();
+    try {
+      const reSign = async (ver: string) => {
+        const next = structuredClone(f.manifest);
+        next.version = ver;
+        next.target.game_patch = ver;
+        const hashes = Object.fromEntries(Object.entries(next.digests).filter(([name]) => name !== 'manifest.json'));
+        next.runtime_identity = await digest(bytes(canonical(['pobr-data-pack-v1', 3, ver, hashes])));
+        const { release_id: _id, ...payload } = next;
+        next.release_id = await digest(bytes(canonical(payload)));
+        return next;
+      };
+      for (const valid of ['1.0', '1.0.0', '1.0.0b']) {
+        await expect(validateRelease(await reSign(valid), digest)).resolves.toMatchObject({ version: valid });
+      }
+      for (const invalid of ['1.0.0bb', '1.0.0-alpha', '1.0.0B']) {
+        await expect(validateRelease(await reSign(invalid), digest)).rejects.toThrow('Pack target mismatch');
+      }
+    } finally { rmSync(f.root, { recursive: true, force: true }); }
+  });
+
   it.skipIf(!process.env.POBR_TEST_RUNTIME_PACK)('loads the fixed actual candidate through sync and compares every staged byte with CLI materialization', async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'pobr-actual-blocks-')));
     const packRoot = resolve(process.env.POBR_TEST_RUNTIME_PACK!);

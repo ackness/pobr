@@ -162,6 +162,24 @@ impl BuildData {
                     stat: stat.clone(),
                     value: 1.0,
                 }));
+                // 1.0: the Final Burst consumes Freeze for 250% more damage at
+                // every rarity. Keep the native unified value if the pack has it.
+                if self.constants.poe_1_0_enemy_rules
+                    && set.set_id == "GlacialCascadeLastSpikePlayer"
+                {
+                    const UNIFIED: &str = "active_skill_consume_enemy_freeze_to_gain_damage_+%_final";
+                    let count = stats.len();
+                    stats.retain(|row| {
+                        !matches!(
+                            row.stat.as_str(),
+                            "active_skill_consume_enemy_freeze_to_gain_damage_against_unique_+%_final"
+                                | "active_skill_consume_enemy_freeze_to_gain_damage_against_non_unique_+%_final"
+                        )
+                    });
+                    if stats.len() < count && !stats.iter().any(|row| row.stat == UNIFIED) {
+                        stats.push(SkillDamageStat { stat: UNIFIED.into(), value: 250.0 });
+                    }
+                }
                 stats
             })
             .unwrap_or_default();

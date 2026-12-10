@@ -21,10 +21,10 @@ test('Items text, library replacement, removal and undo use single-slot worker e
     const calls: { method: string; args: unknown[] }[] = [];
     Object.assign(window, { equipmentEditorCalls: calls });
     const post = Worker.prototype.postMessage;
-    Worker.prototype.postMessage = function (message, options?: StructuredSerializeOptions) {
+    Worker.prototype.postMessage = function (this: Worker, message: any, options?: StructuredSerializeOptions) {
       if (message.method === 'startBuildSession' || message.method === 'patchBuildSession') calls.push(message);
       post.call(this, message, options);
-    };
+    } as typeof Worker.prototype.postMessage;
   });
   await importAndOpen(page, code);
   await idle(page);
@@ -37,7 +37,7 @@ test('Items text, library replacement, removal and undo use single-slot worker e
   const initialDps = await dps();
   expect(initialDps).toBeGreaterThan(0);
   const detail = page.locator('.item-detail-header');
-  const slot = (name: string) => page.locator('.paper-doll').getByRole('button', { name, exact: true });
+  const slot = (name: string) => page.locator('.paper-doll').getByRole('button', { name: new RegExp(`^${name}\\b`) });
   const edit = async (slot: string, text: string) => {
     await detail.getByRole('button', { name: 'Edit text (advanced)', exact: true }).click();
     await page.getByRole('textbox', { name: `${slot} item text`, exact: true }).fill(text);
@@ -157,7 +157,7 @@ test('inline try-on works across library rings, empty slots, flasks, charms, lim
   const dps = async () => Number((await hitDps(page).innerText()).replaceAll(',', ''));
   const initialDps = await dps();
   const initialSaved = await savedState(page);
-  const slot = (name: string) => page.locator('.paper-doll, .doll-group, .doll-limbs').getByRole('button', { name, exact: true });
+  const slot = (name: string) => page.locator('.paper-doll, .doll-group, .doll-limbs').getByRole('button', { name: new RegExp(`^${name}\\b`) });
   const detail = page.locator('.item-detail');
   const fit = page.locator('.item-fit');
 
@@ -387,7 +387,7 @@ test('inline try-on preserves existing Giant’s Blood two-hand + shield setups 
   await importAndOpen(page, giantsBloodBuildCode);
   await idle(page);
 
-  const slot = (name: string) => page.locator('.paper-doll').getByRole('button', { name, exact: true });
+  const slot = (name: string) => page.locator('.paper-doll').getByRole('button', { name: new RegExp(`^${name}\\b`) });
   const detail = page.locator('.item-detail');
   const fit = page.locator('.item-fit');
 

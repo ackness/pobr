@@ -106,7 +106,7 @@ for (const width of [390, 1440, 2560]) {
       else await goTo(page, tab);
       // Wait for lazy-loaded pages to mount before measuring overflow or taking screenshots.
       await expect(page.locator(TAB_ROOTS[tab]).first()).toBeVisible();
-      if (tab === 'Items') await page.getByRole('button', { name: 'Body Armour', exact: true }).click();
+      if (tab === 'Items') await page.locator('.paper-doll').getByRole('button', { name: /^Body Armour\b/ }).click();
       if (tab === 'Calculations') await expect(page.locator('.calcs-metric-row').first()).toBeVisible();
       if (tab === 'Skills') await page.locator('.skill-group-title').nth(4).click();
       if (width >= 1920 && tab === 'Skills') {
@@ -172,7 +172,7 @@ test('split-desktop (1200px) avoids single-column collapse and super-ultrawide (
   await expect(page.locator('.paper-doll')).toBeVisible();
 
   // 1200px narrow desktop: Items keeps the paper doll beside details, and Skills stays two-column.
-  await page.getByRole('button', { name: 'Body Armour', exact: true }).click();
+  await page.locator('.paper-doll').getByRole('button', { name: /^Body Armour\b/ }).click();
   const doll1200 = (await page.locator('.items-doll').boundingBox())!;
   const detail1200 = (await page.locator('.item-detail').boundingBox())!;
   expect(detail1200.x).toBeGreaterThanOrEqual(doll1200.x + doll1200.width);
@@ -190,7 +190,7 @@ test('split-desktop (1200px) avoids single-column collapse and super-ultrawide (
   expect(supports3440.x).toBeGreaterThanOrEqual(gems3440.x + gems3440.width);
 
   await goTo(page, 'Items');
-  await page.getByRole('button', { name: 'Body Armour', exact: true }).click();
+  await page.locator('.paper-doll').getByRole('button', { name: /^Body Armour\b/ }).click();
   await expect(page.locator('.item-detail')).toBeVisible();
   const itemDetail3440 = (await page.locator('.item-detail').boundingBox())!;
   const library3440 = (await page.locator('.items-library').boundingBox())!;

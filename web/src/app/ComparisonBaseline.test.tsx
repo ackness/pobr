@@ -9,13 +9,11 @@ const ui = vi.hoisted(() => ({ buttons: [] as ComponentProps<'button'>[] }));
 vi.mock('../components/ui/button', () => ({ Button: (props: ComponentProps<'button'>) => { ui.buttons.push(props); return <button {...props} />; } }));
 beforeEach(() => { ui.buttons = []; });
 
-test('save, compare and replace baseline actions call the session and keep the approved copy', () => {
+test('renders only after a baseline is recorded and handles compare, update, and busy state', () => {
   const workspace = createWorkspace(defaultStarterSession('Ranger'));
   const saveComparisonBaseline = vi.fn(), startBaselineComparison = vi.fn(), onNavigate = vi.fn();
   const session = { workspace, saveComparisonBaseline, startBaselineComparison, busy: false } as unknown as BuildSession;
-  expect(renderToStaticMarkup(<ComparisonBaseline session={session} lang="zh-CN" onNavigate={onNavigate} />)).toContain('记录对比基线');
-  ui.buttons[0].onClick!({} as never);
-  expect(saveComparisonBaseline).toHaveBeenCalledOnce();
+  expect(renderToStaticMarkup(<ComparisonBaseline session={session} lang="zh-CN" onNavigate={onNavigate} />)).toBe('');
   session.workspace = recordWorkspaceBaseline(workspace, 1000);
   ui.buttons = [];
   const html = renderToStaticMarkup(<ComparisonBaseline session={session} lang="zh-CN" onNavigate={onNavigate} />);
@@ -24,11 +22,12 @@ test('save, compare and replace baseline actions call the session and keep the a
   expect(startBaselineComparison).toHaveBeenCalledOnce();
   expect(onNavigate).toHaveBeenCalledWith('compare');
   ui.buttons.find(button => button.children === '更新基线')!.onClick!({} as never);
-  expect(saveComparisonBaseline).toHaveBeenCalledTimes(2);
+  expect(saveComparisonBaseline).toHaveBeenCalledOnce();
 });
 
-test('recording is disabled while calculation or loading is busy', () => {
-  const session = { workspace: createWorkspace(defaultStarterSession('Ranger')), busy: true } as unknown as BuildSession;
+test('updating baseline is disabled while calculation or loading is busy', () => {
+  const workspace = recordWorkspaceBaseline(createWorkspace(defaultStarterSession('Ranger')), 1000);
+  const session = { workspace, busy: true } as unknown as BuildSession;
   renderToStaticMarkup(<ComparisonBaseline session={session} lang="en-US" onNavigate={() => {}} />);
-  expect(ui.buttons[0].disabled).toBe(true);
+  expect(ui.buttons.find(button => button.children === 'Update baseline')!.disabled).toBe(true);
 });

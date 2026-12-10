@@ -1,17 +1,69 @@
-import { Converter as traditionalConverter } from 'opencc-js/cn2t';
-import { Converter as simplifiedConverter } from 'opencc-js/t2cn';
-
 // Script conversion is a display fallback, not an official game translation.
 // Callers must prefer the requested locale's game data before using this.
 let traditional;
 let simplified;
+let traditionalPromise;
+let simplifiedPromise;
+let version = 0;
+const listeners = new Set();
+
+function notify() {
+  version += 1;
+  for (const listener of listeners) listener();
+}
+
+export function subscribeChineseScript(listener) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+export function chineseScriptVersion() {
+  return version;
+}
+
+/** Lazy-loads the OpenCC converter required for `lang`, caching both module and error recovery. */
+export function ensureChineseScript(lang) {
+  if (lang === 'zh-TW') {
+    if (traditional) return Promise.resolve();
+    return (traditionalPromise ??= import('opencc-js/cn2t')
+      .then(({ Converter }) => {
+        traditional = Converter({ from: 'cn', to: 'tw' });
+        notify();
+      })
+      .catch(error => {
+        traditionalPromise = undefined;
+        throw error;
+      }));
+  }
+  if (lang === 'zh-CN') {
+    if (simplified) return Promise.resolve();
+    return (simplifiedPromise ??= import('opencc-js/t2cn')
+      .then(({ Converter }) => {
+        simplified = Converter({ from: 'tw', to: 'cn' });
+        notify();
+      })
+      .catch(error => {
+        simplifiedPromise = undefined;
+        throw error;
+      }));
+  }
+  return Promise.resolve();
+}
 
 const escapeRegExp = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-/** Writes `text` in `lang`'s script where a converter exists; other languages keep it as is. */
+/** Writes `text` in `lang`'s script where a converter exists; triggers lazy loading if not yet ready. */
 export function chineseScript(text, lang) {
-  if (lang === 'zh-TW') return (traditional ??= traditionalConverter({ from: 'cn', to: 'tw' }))(text);
-  if (lang === 'zh-CN') return (simplified ??= simplifiedConverter({ from: 'tw', to: 'cn' }))(text);
+  if (lang === 'zh-TW') {
+    if (traditional) return traditional(text);
+    void ensureChineseScript('zh-TW').catch(() => {});
+    return text;
+  }
+  if (lang === 'zh-CN') {
+    if (simplified) return simplified(text);
+    void ensureChineseScript('zh-CN').catch(() => {});
+    return text;
+  }
   return text;
 }
 
@@ -47,6 +99,18 @@ export function applyLocalizedText(item, lang) {
 /** Batch version of {@link applyLocalizedText}. */
 export function applyLocalizedTexts(items, lang) {
   return items.map(item => applyLocalizedText(item, lang));
+}
+
+export function needsScriptConversion(items) {
+  return items.some(item => item.script_convert || (item.mentions && item.mentions.length > 0));
+}
+
+/** Async batch helper that loads OpenCC on demand when any WASM result needs script conversion. */
+export async function applyLocalizedTextsAsync(items, lang) {
+  if ((lang === 'zh-CN' || lang === 'zh-TW') && needsScriptConversion(items)) {
+    await ensureChineseScript(lang);
+  }
+  return applyLocalizedTexts(items, lang);
 }
 
 /**

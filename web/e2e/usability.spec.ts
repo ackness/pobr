@@ -79,7 +79,7 @@ test('a long paste stays usable and the active build survives sharing and reload
   await submit.click();
   await expect(page.locator('#ov-title')).toBeFocused({ timeout: 90_000 });
   const summary = page.locator('.ov-figures');
-  await expect(summary.getByRole('button', { name: /Energy Shield: [\d,]+.*View calculation details/ })).toBeVisible();
+  await expect(summary.getByRole('button', { name: /Energy Shield: [\d,]+.*Calculation details/ })).toBeVisible();
   await page.getByRole('button', { name: 'Keep current version for comparison', exact: true }).click();
   await expect(page.locator('.ov-actions').getByRole('button', { name: 'Compare with baseline', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Share current stage', exact: true }).click();
@@ -314,7 +314,7 @@ test('open dropdowns stay within the content area on narrow and wide screens', a
 
 test('saved item notes can be edited with the keyboard', async ({ page }) => {
   await goTo(page, 'Items');
-  await page.locator('.paper-doll').getByRole('button', { name: 'Ring 1', exact: true }).click();
+  await page.locator('.paper-doll').getByRole('button', { name: /^Ring 1\b/ }).click();
   await page.getByRole('button', { name: 'Apply changes', exact: true }).click();
   await page.getByRole('button', { name: 'Add note' }).click();
   const note = page.getByRole('textbox', { name: 'Note', exact: true });

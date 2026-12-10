@@ -10,8 +10,8 @@ use pobr_data::catalog::{
     UniqueDef,
 };
 use pobr_item::augments::{
-    AugmentAnalysisInput, analyze_item_augments, normalize_item_header, reforge_runes,
-    rune_catalog_entries, slot_types,
+    AugmentAnalysisInput, analyze_item_augments, matching_slots, normalize_item_header,
+    reforge_runes, rune_catalog_entries, slot_types,
 };
 use pobr_item::crafting::{CraftBase, CraftMod, validate_item_draft};
 use pobr_item::uniques::{UniqueSelection, draft_unique_item, unique_base_lines};
@@ -184,6 +184,89 @@ fn slot_types_classify_armour_and_casters() {
     staff.item_class = "Staff".into();
     staff.armour = None;
     assert_eq!(slot_types(&staff, None), Some(("caster", "staff".into())));
+}
+
+#[test]
+fn split_shield_classes_match_shield_and_buckler_rune_slots() {
+    let rune = RuneDef {
+        name: "Test Shield Rune".into(),
+        slots: BTreeMap::from([
+            (
+                "armour".into(),
+                rune_slot("Rune", &["10% increased Armour"]),
+            ),
+            (
+                "shield".into(),
+                rune_slot("Rune", &["+15% to Fire Resistance"]),
+            ),
+            (
+                "buckler".into(),
+                rune_slot("Rune", &["+15% to Cold Resistance"]),
+            ),
+            (
+                "tower shield".into(),
+                rune_slot("Rune", &["+20 to maximum Life"]),
+            ),
+        ]),
+    };
+
+    for (item_class, expected_specific, expect_shield, expect_buckler, expect_tower) in [
+        ("Shield", "shield", true, false, false),
+        ("Shields", "shield", true, false, false),
+        ("Tower Shield", "tower shield", true, false, true),
+        ("Tower Shields", "tower shield", true, false, true),
+        ("Crest Shield", "crest shield", true, false, false),
+        ("Crest Shields", "crest shield", true, false, false),
+        ("Targe", "targe", true, false, false),
+        ("Targes", "targe", true, false, false),
+        ("Buckler", "buckler", false, true, false),
+        ("Bucklers", "buckler", false, true, false),
+    ] {
+        let mut base = armour_base(item_class);
+        base.item_class = item_class.into();
+        let (broad, specific) = slot_types(&base, Some("Armour")).unwrap();
+        assert_eq!(broad, "armour", "{item_class}");
+        assert_eq!(specific, expected_specific, "{item_class}");
+
+        let matched = matching_slots(&rune, broad, &specific);
+        let lines: Vec<&str> = matched
+            .iter()
+            .flat_map(|slot| slot.lines.iter().map(String::as_str))
+            .collect();
+        assert!(lines.contains(&"10% increased Armour"), "{item_class}");
+        assert_eq!(
+            lines.contains(&"+15% to Fire Resistance"),
+            expect_shield,
+            "{item_class}"
+        );
+        assert_eq!(
+            lines.contains(&"+15% to Cold Resistance"),
+            expect_buckler,
+            "{item_class}"
+        );
+        assert_eq!(
+            lines.contains(&"+20 to maximum Life"),
+            expect_tower,
+            "{item_class}"
+        );
+    }
+
+    // Legacy Shield with Evasion subtype still maps to buckler, not shield.
+    let mut legacy_buckler = armour_base("Legacy Buckler");
+    legacy_buckler.item_class = "Shield".into();
+    let (broad, specific) = slot_types(&legacy_buckler, Some("Evasion")).unwrap();
+    assert_eq!(specific, "buckler");
+    let matched = matching_slots(&rune, broad, &specific);
+    assert!(
+        matched
+            .iter()
+            .any(|s| s.lines == ["+15% to Cold Resistance"])
+    );
+    assert!(
+        !matched
+            .iter()
+            .any(|s| s.lines == ["+15% to Fire Resistance"])
+    );
 }
 
 #[test]

@@ -216,7 +216,10 @@ pub fn normalize_item_header(
 pub fn slot_types(base: &BaseItemDef, subtype: Option<&str>) -> Option<(&'static str, String)> {
     let specific = match (base.item_class.as_str(), subtype) {
         ("Warstaff", _) | (_, Some("Warstaff")) => "quarterstaff".into(),
-        ("Shield", Some("Evasion")) => "buckler".into(),
+        ("Shield", Some("Evasion")) | ("Buckler" | "Bucklers", _) => "buckler".into(),
+        (name, _) if pobr_data::item::is_shield_item_class(name) => {
+            name.trim_end_matches('s').to_ascii_lowercase()
+        }
         (name, _) => name.to_ascii_lowercase(),
     };
     let broad = if base.weapon.is_some() {
@@ -233,9 +236,14 @@ pub fn slot_types(base: &BaseItemDef, subtype: Option<&str>) -> Option<(&'static
 
 /// The slot entries of `rune` keyed by either the broad or the specific slot.
 pub fn matching_slots<'a>(rune: &'a RuneDef, broad: &str, specific: &str) -> Vec<&'a RuneSlotDef> {
+    let shield_fallback = matches!(specific, "tower shield" | "crest shield" | "targe");
     rune.slots
         .iter()
-        .filter(|(key, _)| key.as_str() == broad || key.as_str() == specific)
+        .filter(|(key, _)| {
+            key.as_str() == broad
+                || key.as_str() == specific
+                || (shield_fallback && key.as_str() == "shield")
+        })
         .map(|(_, slot)| slot)
         .collect()
 }

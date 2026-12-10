@@ -18,6 +18,22 @@ Raise Shield 的说明 “Release immediately after Blocking when an enemy is cl
 
 [Parry 的天赋文本](https://poe2db.tw/us/Parry)中，命中范围与晕眩累积只属于 Parry 技能本身。当前规则按技能名匹配：`Parry Hit Area of Effect` 给 `AreaOfEffect`，`Parry has ... Stun Buildup` 给 `EnemyHeavyStunBuildup`，不会作用到其他技能。对应游戏 stat 为 `parry_hit_area_of_effect_+%`、`parry_stun_buildup_+%`，两条规则均为 `exporter: "absent"`。它们与“正在招架时”的防御、“成功招架后的下一次攻击”不同：后两类仍缺招架事件模型，台账保留 `unmodelled`。规则与回归见 `special_mods.json` 和 [passive_tree_coverage.rs](../../crates/pobr-build/tests/skills/passive_tree_coverage.rs)。
 
+## 1.0 技能使用频率与冻结消耗
+
+1.0 数据包下，交替双持的一轮包括主手和副手各一次攻击，耗时为两手攻击时间之和。同时用两把武器击中的技能先分别计算两手攻速，再取算术平均。`additional_weapon_base_attack_time_ms`（Added Attack Time，包括自带基础攻击时间的技能）先加到基础间隔，再应用全局及对应手别的速度修正，而本地武器攻速只作用于武器本身的时间部分；部分位移攻击若配有最小攻击时间 `MinimumAttackTime` 下限，则在应用 Action Speed 之后封顶使用频率，较慢的攻击与更长的冷却仍按实际值限制。`total_attack_time_+_ms` 最后加到一次动作的耗时。例如两手基础间隔为 1 秒和 0.5 秒，副手攻速提高 50%，各加 0.25 秒基础时间时，两手攻速为每秒 0.8 和 2 次。同时攻击的平均攻速为每秒 1.4 次，再加 0.5 秒最终时间，得到每秒 14/17 次动作。
+
+图腾的放置和图腾使用的技能各自计算每次消耗及使用频率。同一行多个图腾共用该技能的冷却；若多行使用同一冷却技能，Full DPS 会提示总量可能重复计入。内置技能缺少独立消耗数据时，计算明细会说明缺失的来源。
+
+[迫击大炮](https://poe2db.tw/us/Version_1.0.0)的放置冷却取同组唯一受其辅助的已启用榴弹：先在榴弹自身的技能、辅助和装备条件下结算冷却，再直接用于炮台放置，不再次计算冷却恢复或服务器帧取整。放置不继承榴弹储存的使用次数。放置费用读炮台等级行，受支持榴弹的费用读自身等级行与辅助倍率，不在最终结果上额外减半。
+
+旗帜放置效果的时长明细同时显示所需荣耀（包括适用的辅助倍率）。半径、基础时长和基础荣耀按该等级的数据行读取，不从公告端点插值。旗帜的保留效果不需要这笔荣耀；所需荣耀也不代表每秒能获得多少荣耀或旗帜的覆盖率。
+
+Glacial Cascade 只有最终爆发能消耗已配置在敌人身上的冻结。按 1.0 兼容值，消耗冻结使这次爆发造成 250% 更多伤害，各稀有度相同。数据包提供统一的消耗加成时使用包内数值。冻结条件描述本次命中，持续作战中的覆盖率仍需另行确定。规则出处与版本选择见[1.0 敌方减益与旧版兼容](ailments.md#10-敌方减益与旧版兼容)。
+
+必然暴击（`InevitableCriticalHits`，包括仅限攻击的 `Inevitable Attack Critical Hits`）在 1.0 将每次未暴击重掷的暴击伤害加成惩罚由总降 30% 提高到总降 50%（重掷 2 次及以上为 0），双分暴击仍沿用既有倍率缩放；旧版规则保留原有四项几何级数。
+
+弩弹药技能的每秒消耗（`calc::perform::resource_cost_use_rate`）在 1.0 改为按每次使用结算（使用 `reload.effective_rate` 并正常除以 `repeats`，不再在 `ChanceToNotConsumeAmmo >= 100` 时把每秒费用清零）；旧版规则仍按每轮装填一次计算费用。
+
 ## 伤害转换、获得与限制
 
 “Gain #% of Physical Damage as Chaos Damage”（`PhysicalDamageAsChaos`，不带 extra）与 “as extra Chaos Damage” 一样是额外获得的伤害，进入同一张 gain 表（`calc/damage.rs::gain_names`），来源伤害不减少。Embitter（`all_damage_gained_as_cold_instead`，“causing all sources of Damage Gained to instead be treated as Damage Gained as extra Cold”）把这张表里每一行获得的额外伤害都记为冰（`skill_stats::GAINS_ONLY_COLD`）。
@@ -109,6 +125,14 @@ Focused Thrust（9227，`projectile_damage_+%_with_spears_while_there_no_enemies
 `FlameWallAddedDamage` 取已启用、当前武器组可用的 Flame Wall 投射物 buff：固定火伤始终参与；明确选择 `FlameWallInfused` 才另加其闪电伤害。先解来源有效等级，再走受益投射物自己的伤害效用和伤害流程；同名副本取最强。墙自身的伤害与辅助不能直接加到受益技能。两项开关在 buff 构造前解析，表示所选穿墙／灌注快照，不模拟穿墙事件或覆盖率。
 
 Ice Bite 的 `support_ice_bite_buff_grant_%_added_cold_attack_damage` 虽有历史 `attack_damage` 后缀，游戏效果是全局获得冰霜伤害，法术与攻击都受益。兼容的辅助来源在 `FrozenEnemyRecently` 明确选中时提供同名 Ice Bite buff，多份只取最强；不会由配置推断具体冻结来源或六秒覆盖率。
+
+### 弩发射榴弹
+
+[1.0 补丁说明](https://poe2db.tw/us/Version_1.0.0)规定弩每发射一颗榴弹消耗 1 次冷却，额外榴弹改为依次发射。[爆炸榴弹](https://poe2db.tw/us/Explosive_Grenade)的技能说明也注明按颗消耗。PoBR 在 1.0 数据规则下、角色用弩直接施放带冷却的 `Grenade` 技能时显示此明细，不套用到图腾、代理、触发技能、其他技能或普通弩弹。
+
+技能数据的 `base_number_of_projectiles` 和附加投射物词缀（如 `grenade_skill_number_of_additional_projectiles`）描述发射需求；`grenade_skill_%_chance_to_explode_twice` 让同一颗榴弹再次起爆，不多消耗冷却。若发射需求能确定，满储存次数最多能为一次动作提供 `min(发射需求, 储存次数)` 颗，不计连发过程中可能发生的回充或额外返还。自然回充每完成一次有效冷却只提供一颗榴弹的用量，与储存上限无关。
+
+缺少可信的连发间隔与命中数，因此不从这些明细推算动作频率、命中、资源消耗速率或 DPS，旧版计算不变。
 
 ### 黑暗雕像
 

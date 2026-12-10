@@ -27,7 +27,7 @@ test('limbs are a set of their own: imported, calculated, edited and exported', 
   await expect(page.locator('.paper-doll')).toBeVisible();
 
   const limbs = page.getByRole('group', { name: 'Grafted limbs', exact: true });
-  await expect(limbs.getByRole('button', { name: 'Leg 2', exact: true })).toContainText('Evasive Leg');
+  await expect(limbs.getByRole('button', { name: /^Leg 2\b/ })).toContainText('Evasive Leg');
   const imported = await saved(page);
   expect(slots(imported.limbs)).toEqual(['leg2']);
   expect(slots(imported.items)).toEqual(['bodyarmour']);
@@ -35,7 +35,7 @@ test('limbs are a set of their own: imported, calculated, edited and exported', 
   const evasion = statValue(page, /^Evasion$/).first();
   await expect(evasion).not.toHaveText('');
   const worn = await settledNumber(async () => numeric(await evasion.innerText()));
-  await limbs.getByRole('button', { name: 'Leg 2', exact: true }).click();
+  await limbs.getByRole('button', { name: /^Leg 2\b/ }).click();
   await page.locator('.item-detail-header').getByRole('button', { name: 'Remove', exact: true }).click();
   await expect.poll(async () => (await saved(page)).limbs).toEqual([]);
   await expect.poll(async () => numeric(await evasion.innerText())).toBeLessThan(worn);
@@ -47,11 +47,11 @@ test('limbs are a set of their own: imported, calculated, edited and exported', 
   await expect(section).not.toHaveAttribute('open', '');
   await section.locator('summary').click();
   // An empty arm opens on a Combat Arm to edit.
-  await limbs.getByRole('button', { name: 'Arm 1', exact: true }).click();
+  await limbs.getByRole('button', { name: /^Arm 1\b/ }).click();
   await expect(page.getByRole('textbox', { name: 'arm1 item text' })).toHaveValue(/Combat Arm/);
   await page.getByRole('button', { name: 'Apply changes', exact: true }).click();
   await expect.poll(async () => slots((await saved(page)).limbs)).toEqual(['arm1']);
-  await expect(limbs.getByRole('button', { name: 'Arm 1', exact: true })).toContainText('Combat Arm');
+  await expect(limbs.getByRole('button', { name: /^Arm 1\b/ })).toContainText('Combat Arm');
 
   const shared = await shareCode(page);
   const exported = inflateSync(Buffer.from(shared, 'base64url')).toString('utf8');

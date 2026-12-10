@@ -3,8 +3,10 @@
   .shell-palette-button { gap: .5rem; color: var(--muted-foreground); }
   .shell-palette-button kbd, .shell-palette kbd, .shell-shortcuts kbd { padding: .05rem .4rem; border: 1px solid var(--border); border-radius: .3rem; background: var(--muted); font: inherit; font-size: .6875rem; font-family: var(--font-mono); color: var(--muted-foreground); }
   .shell-rail-toggle, .shell-history-button { color: var(--muted-foreground); }
+  .shell-action-divider { flex: none; width: 1px; height: 1rem; margin-inline: .25rem; background: var(--border); }
   @container shell-container (max-width: 88rem) { .shell-brand-version, .shell-palette-button kbd { display: none; } }
-  @container shell-container (max-width: 56rem) { .shell-history-button, .shell-source-button { display: none; } }
+  @container shell-container (max-width: 56rem) { .shell-history-button, .shell-source-button, .shell-action-divider-chrome { display: none; } }
+  @container shell-container (max-width: 40rem) { .shell-action-divider { display: none; } }
   .shell-topbar-actions [aria-disabled="true"] { opacity: .5; cursor: default; }
   .shell-rail-toggle[aria-pressed='true'] { color: var(--primary); }
 
@@ -81,6 +83,11 @@
   @container shell-container (max-width: 116rem) {
     .shell-topbar-actions .shell-quiet-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
     .shell-topbar-actions .shell-save-state { margin-right: .25rem; }
+  }
+  @container shell-container (min-width: 84rem) {
+    .shell-topbar:lang(zh) .shell-builds-button .shell-quiet-label {
+      position: static; width: auto; height: auto; overflow: visible; clip-path: none; white-space: nowrap;
+    }
   }
   @container shell-container (max-width: 72rem) { .shell-rail-toggle { display: none; } }
   @media (prefers-reduced-motion: reduce) { .shell-inspector, .insp-body, .cb { animation: none; } }

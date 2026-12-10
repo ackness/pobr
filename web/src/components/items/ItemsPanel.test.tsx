@@ -1,4 +1,4 @@
-import type { ComponentProps } from 'react';
+import { isValidElement, type ComponentProps, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { BuildSession } from '../../hooks/useBuildSession';
@@ -81,8 +81,16 @@ function render(current: BuildSession, onUpgrade?: (slot: string) => void) {
   harness.toolKeys.length = 0;
   return renderToStaticMarkup(<ItemsPanel session={current} lang="en-US" onUpgrade={onUpgrade} />);
 }
+function childrenText(node: ReactNode): string {
+  if (typeof node === 'string' || typeof node === 'number') return String(node);
+  if (Array.isArray(node)) return node.map(childrenText).filter(Boolean).join(' ');
+  if (isValidElement<{ children?: ReactNode }>(node)) return childrenText(node.props.children);
+  return '';
+}
+
 function button(label: string) {
-  const found = harness.buttons.find(props => props['aria-label'] === label || props.title === label || props.children === label);
+  const found = harness.buttons.find(props => props['aria-label'] === label || props.title === label || props.children === label
+    || (props.className?.includes('doll-slot') && childrenText(props.children).startsWith(label)));
   expect(found, label).toBeDefined();
   return found!;
 }
@@ -235,7 +243,7 @@ it('renders library comparisons through the shared before/after card, switches s
   expect(current.setItems).not.toHaveBeenCalled();
 
   // Switching ring destinations updates the preview without touching equipped items.
-  const ring2Choice = harness.buttons.find(props => !props['aria-label'] && props['aria-pressed'] === false && JSON.stringify(props.children).includes('Ring 2'));
+  const ring2Choice = harness.buttons.find(props => !props.className?.includes('doll-slot') && props['aria-pressed'] === false && JSON.stringify(props.children).includes('Ring 2'));
   expect(ring2Choice).toBeDefined();
   ring2Choice!.onClick!({} as never);
   const switched = render(current);

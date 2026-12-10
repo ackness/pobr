@@ -118,7 +118,7 @@ async function seeded(page: Page, patch: Partial<SavedSession['state']> = {}) {
     socketGroups: [{ enabled: true, gems: [{ skill_id: 'FireballPlayer', level: 16, quality: 0 }] }],
     items: [{ slot: 'ring1', text: 'Rarity: RARE\nSynthetic Keyboard Boundary Ring\nSapphire Ring\nImplicits: 0\n+80 to maximum Life' }],
     jewels: [{ socket_node: socket.skill, text: 'Rarity: MAGIC\nRuby\nImplicits: 0\n+1 to maximum Life' }],
-    flasks: [], annotations: {}, params: { config_inputs: {} }, ...patch,
+    flasks: [], limbs: [], annotations: {}, params: { config_inputs: {} }, ...patch,
   };
   // Named synthetic persistence fixture only. Runtime nodes/graph/calculation and
   // planner evaluation remain shipped WASM/data. Reload never overwrites edits.

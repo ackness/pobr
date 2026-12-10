@@ -376,3 +376,47 @@ fn volatility_details_rebuild_values_and_retain_source_and_config_wiring() {
         );
     }
 }
+
+#[test]
+fn volatility_events_and_config_options_are_retired_in_1_0() {
+    let mut one_zero = data().clone();
+    std::sync::Arc::make_mut(&mut one_zero.constants).poe_1_0_enemy_rules = true;
+    let session = run(
+        &build(
+            r#"<Input name="volatilityExplosionQuantity" number="40"/><Input name="volatilityExplosionsPerSecond" number="0.5"/>"#,
+            true,
+            true,
+        ),
+        &one_zero,
+    );
+    for id in [
+        "VolatilityRestoredPerExplosion",
+        "VolatilityRestoredPerSecond",
+    ] {
+        close(display_value(session.output(), id), 0.0);
+    }
+
+    let mut files = std::collections::BTreeMap::new();
+    let root = repo_data_root().join(data_version());
+    files.insert(
+        "manifest.json".to_string(),
+        serde_json::to_vec(&serde_json::json!({
+            "schema_version": 2,
+            "poe_version": "1.0.0",
+            "languages": [],
+            "domains": {"base": [], "overlay": ["config_options.json"]},
+        }))
+        .unwrap(),
+    );
+    files.insert(
+        "overlay/config_options.json".to_string(),
+        std::fs::read(root.join("overlay/config_options.json")).unwrap(),
+    );
+    let catalog = GameData::from_memory(files).config_options().unwrap();
+    for var in [
+        "volatilityExplosionQuantity",
+        "volatilityExplosionsPerSecond",
+    ] {
+        assert!(!catalog.options.iter().any(|o| o.var == var), "{var}");
+    }
+}

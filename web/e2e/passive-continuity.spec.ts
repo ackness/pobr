@@ -492,11 +492,11 @@ for (const planner of ['route', 'joint'] as const) {
     // Hold only the existing inter-batch yield after real WASM work. Both
     // generations keep the real request, scoring and progress publication.
     await page.evaluate(() => {
-      const state = window as Window & { passiveHold: boolean; passiveReleases: (() => void)[] };
+      const state = window as unknown as Window & { passiveHold: boolean; passiveReleases: (() => void)[] };
       const schedule = window.setTimeout.bind(window);
       state.passiveHold = true;
       state.passiveReleases = [];
-      window.setTimeout = (callback, delay, ...args) => {
+      (window as Window).setTimeout = (callback, delay, ...args) => {
         const progress = document.querySelector<HTMLProgressElement>('.opt-progress progress');
         if (state.passiveHold && delay === 0 && typeof callback === 'function'
           && progress && progress.value > 0 && progress.value < progress.max) {
@@ -509,25 +509,25 @@ for (const planner of ['route', 'joint'] as const) {
     });
     await run(page, planner).click();
     await expect.poll(() => page.evaluate(() =>
-      (window as Window & { passiveReleases: (() => void)[] }).passiveReleases.length)).toBe(1);
+      (window as unknown as Window & { passiveReleases: (() => void)[] }).passiveReleases.length)).toBe(1);
     await nav(page, 'Calculations').click();
     await nav(page, 'Tree').click();
     await noReceipts(page);
-    await page.evaluate(() => { (window as Window & { passiveHold: boolean }).passiveHold = true; });
+    await page.evaluate(() => { (window as unknown as Window & { passiveHold: boolean }).passiveHold = true; });
     await run(page, planner).click();
     await expect.poll(() => page.evaluate(() =>
-      (window as Window & { passiveReleases: (() => void)[] }).passiveReleases.length)).toBe(2);
+      (window as unknown as Window & { passiveReleases: (() => void)[] }).passiveReleases.length)).toBe(2);
     const progress = page.locator('.opt-progress progress');
     const pendingValue = await progress.getAttribute('value');
     await page.evaluate(async () => {
-      (window as Window & { passiveReleases: (() => void)[] }).passiveReleases[0]();
+      (window as unknown as Window & { passiveReleases: (() => void)[] }).passiveReleases[0]();
       await new Promise<void>(resolve => window.setTimeout(resolve, 0));
     });
     await expect(progress).toHaveAttribute('value', pendingValue!);
     await expect(page.getByRole('button', { name: 'Cancel', exact: true })).toBeVisible();
     await expect(results(page, planner)).toHaveCount(0);
     await page.evaluate(() => {
-      (window as Window & { passiveReleases: (() => void)[] }).passiveReleases[1]();
+      (window as unknown as Window & { passiveReleases: (() => void)[] }).passiveReleases[1]();
     });
     await expect(results(page, planner)).toBeVisible({ timeout: 90_000 });
     await expect(page.locator('.opt-progress')).toHaveCount(0);

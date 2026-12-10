@@ -114,6 +114,43 @@ fn pin_application_uses_primed_thresholds_without_granting_buildup() {
 }
 
 #[test]
+fn release_freeze_and_pin_show_consumptions_without_extending_their_durations() {
+    for (rarity, uses) in [
+        ("Normal", 1.0),
+        ("Magic", 1.0),
+        ("Rare", 2.0),
+        ("Unique", 3.0),
+    ] {
+        for modern in [false, true] {
+            let mut cfg = CalcConfig::spell()
+                .with_damage_type(DamageType::Cold)
+                .with_mode_effective(true);
+            std::sync::Arc::make_mut(&mut cfg.constants).poe_1_0_enemy_rules = modern;
+            let mut s = session(cfg, &["Pin Enemies which are Primed for Pinning"]);
+            s.add_modifiers([Modifier::number(
+                "PhysicalDamageConvertToCold",
+                ModType::Base,
+                100.0,
+            )]);
+            s.add_enemy_modifiers([Modifier::flag(format!("Condition:{rarity}"))]);
+            s.perform_minimal().unwrap();
+            for (stat, duration) in [("PinDuration", 3.0), ("FreezeDuration", 4.0)] {
+                assert_eq!(display_value(s.output(), stat), duration);
+                let detail = s.derived_detail(stat).unwrap();
+                assert_eq!(
+                    detail
+                        .context
+                        .iter()
+                        .find(|(k, _)| k == "BaseImmobilisationConsumptions")
+                        .map(|row| row.1),
+                    modern.then_some(uses)
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn pin_duration_uses_runtime_base_modifiers_and_enemy_expiry() {
     let mut cfg = CalcConfig::spell().with_mode_effective(true);
     std::sync::Arc::make_mut(&mut cfg.constants)

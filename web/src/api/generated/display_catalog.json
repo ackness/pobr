@@ -2238,6 +2238,12 @@
     "value_type": "Number"
   },
   {
+    "category": "SkillMechanics",
+    "higher_is_better": true,
+    "id": "GrenadesPerSecondFromCooldown",
+    "value_type": "Number"
+  },
+  {
     "category": "Cost",
     "higher_is_better": false,
     "id": "ManaCost",

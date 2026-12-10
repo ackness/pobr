@@ -34,6 +34,15 @@ SEMVER = re.compile(
 )
 OBJECT_ID = re.compile(r"(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})")
 CHANGELOG = "CHANGELOG.md"
+CHANGELOG_SUBSECTIONS = (
+    "### Breaking changes",
+    "### Added",
+    "### Changed",
+    "### Fixed",
+    "### Data",
+    "### For developers",
+    "### Internal",
+)
 SECTION = re.compile(r"## \[([^\]]+)\](.*)")
 DATED = re.compile(r" - ([0-9]{4}-[0-9]{2}-[0-9]{2})")
 LINK = re.compile(r"\[([^\]]+)\]: (\S+)")
@@ -172,6 +181,40 @@ def changelog_section(version):
     if "### Breaking changes" not in (line.rstrip() for line in section):
         raise PolicyError(f"{CHANGELOG} section {version} needs a '### Breaking changes' "
                           "subsection (write '- None.' when there are none)")
+    last_order = -1
+    in_bullet = False
+    fenced_section = False
+    for line in section:
+        stripped = line.rstrip()
+        if stripped.startswith("```"):
+            fenced_section = not fenced_section
+            in_bullet = False
+            continue
+        if fenced_section:
+            continue
+        if stripped.startswith("### "):
+            in_bullet = False
+            if stripped not in CHANGELOG_SUBSECTIONS:
+                raise PolicyError(
+                    f"{CHANGELOG} section {version} has non-canonical subsection {stripped!r}; "
+                    f"expected subset of {', '.join(CHANGELOG_SUBSECTIONS)}"
+                )
+            order = CHANGELOG_SUBSECTIONS.index(stripped)
+            if order <= last_order:
+                raise PolicyError(
+                    f"{CHANGELOG} section {version} subsection {stripped!r} is out of order "
+                    f"(expected order: {', '.join(CHANGELOG_SUBSECTIONS)})"
+                )
+            last_order = order
+        elif stripped.startswith("- "):
+            in_bullet = True
+        elif not stripped:
+            in_bullet = False
+        elif in_bullet and line.startswith("  ") and not stripped.lstrip().startswith("- "):
+            raise PolicyError(
+                f"{CHANGELOG} section {version} has a hard-wrapped bullet line ({stripped!r}); "
+                "keep each bullet on one line"
+            )
     links = [match[2] for line in lines
              if (match := LINK.fullmatch(line)) and match[1] == version]
     if len(links) != 1:
@@ -203,7 +246,8 @@ def remote_tags(*patterns):
 def bump(base, allow_existing_tag=False, detect_only=False):
     manifest = read_toml(ROOT / "Cargo.toml")
     new = workspace_version(manifest)
-    old = workspace_version(tomllib.loads(git("show", f"{commit(base)}:Cargo.toml")))
+    base_sha = commit(base)
+    old = workspace_version(tomllib.loads(git("show", f"{base_sha}:Cargo.toml")))
     if detect_only:
         return "release", new != old
     current, previous = Version.parse(new), Version.parse(old)
@@ -211,6 +255,18 @@ def bump(base, allow_existing_tag=False, detect_only=False):
         return "release", False
     if current.precedence() <= previous.precedence():
         raise PolicyError(f"workspace version must increase in SemVer precedence: {old} -> {new}")
+    lock_path = ROOT / "pipeline/data.lock.json"
+    if lock_path.is_file():
+        current_lock = lock_path.read_text(encoding="utf-8")
+        try:
+            old_lock = git("show", f"{base_sha}:pipeline/data.lock.json")
+        except PolicyError:
+            old_lock = None
+        if old_lock is not None and old_lock.strip() != current_lock.strip():
+            raise PolicyError(
+                "release PR must not modify pipeline/data.lock.json alongside [workspace.package].version; "
+                "split data adoption and app release into separate PRs"
+            )
     check_lock(manifest, new)
     changelog_section(new)
     tag = f"v{new}"

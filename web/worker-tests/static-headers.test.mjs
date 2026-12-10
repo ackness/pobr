@@ -26,8 +26,33 @@ test('only content-addressed paths are kept for good', () => {
   const kept = rules().filter((rule) => /\bimmutable\b/.test(rule.headers['cache-control'] ?? '')).map((rule) => rule.pattern);
   assert.deepEqual(kept.sort(), ['/assets/*', '/data/h/*']);
   for (const rule of rules()) {
-    assert.match(rule.headers['cache-control'], /max-age=31536000/, rule.pattern);
+    if (rule.headers['cache-control'] !== undefined) assert.match(rule.headers['cache-control'], /max-age=31536000/, rule.pattern);
   }
+  assert.equal(rules().find((rule) => rule.pattern === '/*').headers['cache-control'], undefined);
+});
+
+test('static files receive baseline security headers', () => {
+  const headers = rules().find((rule) => rule.pattern === '/*').headers;
+  assert.equal(headers['x-content-type-options'], 'nosniff');
+  assert.equal(headers['referrer-policy'], 'strict-origin-when-cross-origin');
+  assert.equal(headers['permissions-policy'], 'camera=(), microphone=(), geolocation=()');
+  assert.equal(headers['x-frame-options'], 'DENY');
+  const csp = headers['content-security-policy'];
+  assert.ok(csp, 'missing content-security-policy');
+  const directives = Object.fromEntries(
+    csp.split(';').map(part => part.trim()).filter(Boolean).map(part => {
+      const [name, ...values] = part.split(/\s+/);
+      return [name, values];
+    }),
+  );
+  assert.deepEqual(directives['default-src'], ["'self'"]);
+  assert.deepEqual(directives['script-src'], ["'self'", "'wasm-unsafe-eval'"]);
+  assert.deepEqual(directives['connect-src'], ["'self'"]);
+  assert.deepEqual(directives['worker-src'], ["'self'"]);
+  assert.deepEqual(directives['object-src'], ["'none'"]);
+  assert.deepEqual(directives['base-uri'], ["'self'"]);
+  assert.deepEqual(directives['form-action'], ["'self'"]);
+  assert.deepEqual(directives['frame-ancestors'], ["'none'"]);
 });
 
 test('the files that must be revalidated every visit are not matched', () => {

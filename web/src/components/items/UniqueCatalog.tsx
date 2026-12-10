@@ -1,5 +1,6 @@
 import { charmSlotCap, DOLL_SLOTS, utilitySlotsFor } from '../../lib/equipmentSlots';
 import { useEntryTranslations, useSearchAliases } from '../../hooks/useSearchAliases';
+import { useChineseScriptVersion } from '../../hooks/useChineseScriptVersion';
 import { colon } from '../../app/text';
 import { AppButton, AppInput } from '../shared/controls';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -24,6 +25,7 @@ export function UniqueCatalog({ session, lang, selectedSlot, onJewelDraft }: {
   session: BuildSession; lang: Lang; selectedSlot?: string | null; onJewelDraft?: (text: string) => void;
 }) {
   const t = (key: Parameters<typeof uniqueT>[1]) => uniqueT(lang, key);
+  const scriptVersion = useChineseScriptVersion();
   const [data, setData] = useState<{ entries: UniqueEntry[]; catalog?: TradeCatalog } | null>(null);
   const [error, setError] = useState(false);
   const [query, setQuery] = useState('');
@@ -70,7 +72,7 @@ export function UniqueCatalog({ session, lang, selectedSlot, onJewelDraft }: {
     }
     return map;
   }, [data, slots]);
-  const results = useMemo(() => data ? filterUniques(data.entries, query, itemClass, currentSlot, data.catalog, localized) : [], [data, query, itemClass, currentSlot, localized]);
+  const results = useMemo(() => { void scriptVersion; return data ? filterUniques(data.entries, query, itemClass, currentSlot, data.catalog, localized) : []; }, [data, query, itemClass, currentSlot, localized, scriptVersion]);
   const entry = results.find(entry => entry.id === picked);
   if (error) return <p role="alert">{t('error')}</p>;
   if (!data) return <p role="status">{craftT(lang, 'loading')}</p>;

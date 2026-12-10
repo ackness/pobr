@@ -125,7 +125,7 @@ pub fn passive_tree_meta_json(game: &GameData) -> Result<String, ApiError> {
     to_json(&meta)
 }
 
-/// Returns `overlay/config_options.json`'s raw `options` array in pack order.
+/// Returns the options used for this patch in the pack's display order.
 pub fn config_options_json(game: &GameData) -> Result<String, ApiError> {
     let options = config_options(game).map_err(map_web_data_error)?;
     to_json(&options)

@@ -1,0 +1,58 @@
+// Pure ESM gem and skill display-name formatters shared between the React UI
+// (`lib/skillNames.ts`) and Node-only audits (`web/scripts/display-audit.mjs`).
+
+const SOURCE_LANG = 'en-US';
+
+/** Groups the build decoder synthesizes from PoB (not gems), so the gem catalog never has them. */
+export const SYNTHETIC_SKILL_LABELS = {
+  ThornsPlayer: 'skill.synthetic.ThornsPlayer',
+  EnemyExplode: 'skill.synthetic.EnemyExplode',
+};
+
+export function isSyntheticSkill(id) {
+  return Object.hasOwn(SYNTHETIC_SKILL_LABELS, id);
+}
+
+export function prettySkillId(id) {
+  return id.replace(/Player(Two)?$/, '').replace(/^Support/, '').replace(/([a-z0-9])([A-Z])/g, '$1 $2');
+}
+
+/** One space before a gem tier, including names imported without the space. */
+export function normalizeGemName(name) {
+  return name.replace(/\s*([IVX]+)$/, (match, tier, offset) => (offset > 0 ? ` ${tier}` : match));
+}
+
+export function markUntranslatedWith(name, original, lang, uiText) {
+  return lang !== SOURCE_LANG && name === original && /[A-Za-z]/.test(original)
+    ? uiText(lang, 'skills.untranslated', { name }) : name;
+}
+
+export function gemDisplayNameWith(entry, lang, localizeName, uiText) {
+  const name = localizeName(lang, entry.name, entry.name_zh_cn, entry.name_zh_tw);
+  // Companion and Spectre names reserve a suffix for the chosen monster.
+  // Generic gem labels omit it; the minion controls show the monster's name.
+  const cleaned = normalizeGemName(name.replace(/[:：]\s*\{0\}$/, '').trim());
+  return markUntranslatedWith(cleaned, normalizeGemName(entry.name.replace(/[:：]\s*\{0\}$/, '').trim()), lang, uiText);
+}
+
+/** Resolve secondary skills through the data's gem links, without inventing picker entries. */
+export function skillDisplayNameWith(id, lang, byId, localizeName, uiText, originalName) {
+  const primary = byId.get(id);
+  if (primary) return gemDisplayNameWith(primary, lang, localizeName, uiText);
+  if (lang !== SOURCE_LANG) {
+    for (const gem of byId.values()) {
+      const index = gem.additional_skill_ids?.indexOf(id) ?? -1;
+      if (index < 0) continue;
+      const kind = uiText(lang, id.startsWith('Triggered') ? 'skills.triggeredEffect' : 'skills.additionalEffect');
+      const detail = gem.additional_skill_ids.length > 1 ? `${kind} ${index + 1}` : kind;
+      return uiText(lang, 'format.parenthetical', {
+        label: gemDisplayNameWith(gem, lang, localizeName, uiText),
+        detail,
+      });
+    }
+  }
+  if (isSyntheticSkill(id)) return uiText(lang, SYNTHETIC_SKILL_LABELS[id]);
+  const fallback = normalizeGemName(originalName || prettySkillId(id));
+  // The empty catalog is also the loading state. Keep the original name until we can check it.
+  return byId.size ? markUntranslatedWith(fallback, fallback, lang, uiText) : fallback;
+}

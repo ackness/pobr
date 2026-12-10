@@ -103,6 +103,10 @@ it('defaults to the selected equipped class, then a compatible empty-slot class'
 it('uses whole language-pack names and marks original names instead of showing partial substitutions', () => {
   expect(itemClassName('LifeFlask')).toBe('Life Flasks');
   expect(itemClassName('BodyArmour')).toBe('Body Armours');
+  expect(itemClassName('Tower Shield')).toBe('Tower Shields');
+  expect(itemClassName('CrestShield')).toBe('Crest Shields');
+  expect(itemClassName('Targe')).toBe('Targes');
+  expect(itemClassName('Buckler')).toBe('Bucklers');
   expect(itemClassName('Body Armour', 'zh-CN')).toBe('胸甲');
   expect(itemClassName('Body Armour', 'zh-TW')).toBe('胸甲');
   expect(itemClassLabel('LifeFlask', undefined, 'en-US')).toBe('Life Flask');

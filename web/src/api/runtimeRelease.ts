@@ -48,7 +48,7 @@ export function canonical(value: unknown): string {
 export async function validateRelease(value: unknown, digest: DigestFn): Promise<RuntimeRelease> {
   requireValue(object(value) && value.schema === RELEASE_SCHEMA, 'Unknown runtime release schema');
   const { version, target, locale, files, digests, blocks, runtime_identity, release_id } = value;
-  requireValue(typeof version === 'string' && /^[0-9]+(?:\.[0-9]+)+$/.test(version)
+  requireValue(typeof version === 'string' && /^[0-9]+(?:\.[0-9]+)+[a-z]?$/.test(version)
     && object(target) && canonical(Object.keys(target).sort()) === canonical(['game', 'game_patch', 'realm'])
     && target.game === 'poe2' && target.game_patch === version
     && (target.realm === 'international' || target.realm === 'china'), 'Pack target mismatch');

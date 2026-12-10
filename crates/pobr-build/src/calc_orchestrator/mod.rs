@@ -734,6 +734,11 @@ fn calculate_prepared_in_scope(
 
     // 1b/1b-ii/1c. Main skill base/quality/unselected-set/DoT/corpse-explosion/crossbow/support/trigger + damage multiplier + weapon crit.
     inject_main_skill_mods(context, &mut session, &ctx);
+    if data.constants.poe_1_0_enemy_rules
+        && let Some((_, group, "MetaMortarCannonPlayer")) = ctx.main.main_skill.as_ref()
+    {
+        skill::mortar::inherit_grenade_cooldown(context, &mut session, &ctx, group)?;
+    }
 
     // 1d. Item base defence / shield base block / per-item Spirit / Ward → BASE mods.
     inject_defence_base(&mut session, build, data);

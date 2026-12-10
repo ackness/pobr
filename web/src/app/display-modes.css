@@ -40,6 +40,7 @@
   .shell-root [data-display-mode='compact'] .ov-figure dd { font-size: 1.1rem; text-align: right; margin: 0; }
   .shell-root [data-display-mode='compact'] .ov-figure dd button { font-size: inherit; text-align: right; }
   .shell-root [data-display-mode='compact'] .ov-figure .ov-source { margin-top: .1rem; }
+  .shell-root [data-display-mode='compact'] .ov-figure dd.ov-figure-note { font-size: inherit; text-align: left; }
   .shell-root [data-display-mode='compact'] .ov-figure small { margin: 0; }
   .shell-root [data-display-mode='compact'] .ov-rank .ov-bar { display: none; }
   .shell-root [data-display-mode='compact'] .ov-rank :is(button, li > div) { grid-template-columns: minmax(0, 1fr) auto; padding-block: .45rem; border-bottom: 1px solid var(--border); }
@@ -183,7 +184,7 @@
   @container shell-page (max-width: 34rem) {
     .shell-root [data-display-mode] .cmp-tablist { flex-wrap: wrap; width: 100%; }
     .shell-root [data-display-mode='compact'] .ov-figure { grid-template-columns: minmax(0, 1fr) auto; gap: .25rem 1rem; }
-    .shell-root [data-display-mode='compact'] .ov-figure small { grid-column: 1 / -1; }
+    .shell-root [data-display-mode='compact'] .ov-figure :is(.ov-figure-note, small) { grid-column: 1 / -1; }
     .shell-root [data-display-mode] .config-page .config-option-row { grid-template-columns: minmax(0, 1fr) minmax(4.5rem, 7.5rem) 1.75rem; padding-inline: .6rem .35rem; gap: .3rem .45rem; }
     .shell-root [data-display-mode] .config-page .config-option-row > .config-option-help { grid-column: 1 / -1; grid-row: 2; justify-self: stretch; }
     .shell-root [data-display-mode] .config-page .config-toolbar { margin-block: .5rem; }
