@@ -12,7 +12,10 @@ pub fn display_catalog_json() -> Result<String, String> {
 }
 
 pub fn classify_item_lines_json(text: &str) -> Result<String, String> {
-    let normalized = locales::with_session(|session| session.normalize_input(text));
+    // Oversized text skips normalization; the shared API rejects it.
+    let normalized = (text.len() <= pobr_item::augments::MAX_ITEM_BYTES)
+        .then(|| locales::with_session(|session| session.normalize_input(text)))
+        .flatten();
     api_catalog::classify_item_lines_json(
         normalized
             .as_ref()

@@ -130,6 +130,9 @@ where
     T: std::ops::Deref<Target = pobr_item::TierIndex>,
     C: std::ops::Deref<Target = CatalystDisplayData>,
 {
+    if text.len() > pobr_item::augments::MAX_ITEM_BYTES {
+        return Err(ApiError::bad_request("item_too_large"));
+    }
     let tier_ctx = tier_context(text, get_tier_index, get_base_item_tags);
     let classified = pobr_item::classify_display_lines(text);
     let explicit = classified
@@ -889,6 +892,17 @@ Implicits: 2
 
     #[test]
     fn classify_item_lines_json_empty_on_blank() {
+        let oversized = "+1 to Strength\n".repeat(pobr_item::augments::MAX_ITEM_BYTES / 10);
+        let error = classify_item_lines_json::<&pobr_item::TierIndex, &CatalystDisplayData>(
+            &oversized,
+            None,
+            || None,
+            |_| None,
+            |_| Ok(BTreeMap::new()),
+            || None,
+        )
+        .unwrap_err();
+        assert!(error.into_json().contains("item_too_large"));
         assert_eq!(
             classify_item_lines_json::<&pobr_item::TierIndex, &CatalystDisplayData>(
                 "  \n",

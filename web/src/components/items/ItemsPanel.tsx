@@ -13,7 +13,7 @@ import { WeaponSetControl } from '../shared/WeaponSetControl';
 import { SlotSymbol } from '../shared/SlotSymbol';
 import { PageHeader } from '../shared/PageHeader';
 import { formatApiError } from '../../api/error';
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { getBackend } from '../../api/backend';
 import type { ItemAugmentInfo, RuneCatalogEntry, SlotItemInput } from '../../api/types';
 import type { BuildSession, LibraryItem } from '../../hooks/useBuildSession';
@@ -267,19 +267,26 @@ export function ItemsPanel({ session, lang, onUpgrade, initialSlot }: Props) {
       offset += lines.length;
       const label = localizedName(lang, entry.name, entry.name_zh_cn, entry.name_zh_tw);
       const group = groups[entry.kind ?? (entry.is_soul_core ? 'SoulCore' : 'Rune')];
-      return { value: entry.name, label, group, effects,
+      return { value: entry.name, label, group, effects, aliasLines: lines,
         searchText: [entry.name, entry.name_zh_cn, entry.name_zh_tw, group, ...lines, ...effects].join(' ').toLowerCase() };
     });
     return Object.values(groups).flatMap(group => options.filter(option => option.group === group));
   }, [augmentInfo, runeLines, runeEffectLines, lang]);
 
-  const runeAllowedAt = (index: number, name: string) => {
+  const runeAllowedAt = useCallback((index: number, name: string) => {
     if (!name) return true;
     const entry = runeCatalog.find(candidate => candidate.name === name);
     return entry != null && (entry.limit == null
       || (augmentInfo?.runes.filter((rune, slot) => slot !== index &&
         (augmentInfo.options.find(option => option.name === rune)?.limit_id ?? rune) === (entry.limit_id ?? name)).length ?? 0) < entry.limit);
-  };
+  }, [runeCatalog, augmentInfo]);
+  // Stable per-socket choices, so each picker's search aliases are not rebuilt on every render.
+  const emptySocketLabel = tt('items.emptySocket');
+  const emptyRuneChoice = useMemo((): RuneChoice => ({ value: '', label: emptySocketLabel, effects: [], aliasLines: [],
+    searchText: emptySocketLabel.toLowerCase() }), [emptySocketLabel]);
+  const socketRuneOptions = useMemo(() => Array.from({ length: augmentInfo?.sockets ?? 0 }, (_, index) =>
+    [emptyRuneChoice, ...runeOptions.filter(option => runeAllowedAt(index, option.value))]),
+  [augmentInfo?.sockets, emptyRuneChoice, runeOptions, runeAllowedAt]);
 
   const reforge = async (runes: string[], sockets: number) => {
     if (!selected || !selectedText || !augmentInfo?.editable || !isEquipmentSlot(selected) || runeBusy) return;
@@ -541,14 +548,12 @@ export function ItemsPanel({ session, lang, onUpgrade, initialSlot }: Props) {
                   {Array.from({ length: augmentInfo.sockets }, (_, index) => {
                     const equipped = augmentInfo.runes[index] ?? '';
                     const label = `${upgradeT(lang, 'augmentSocket')} ${index + 1}`;
-                    const empty = tt('items.emptySocket');
-                    const emptyChoice = { value: '', label: empty, effects: [], searchText: empty.toLowerCase() };
                     return <RuneSocketPicker key={`${draftKey}:${selectedText}:${index}`}
                       lang={lang} socket={label} destination={`${slotLabel(lang, selected)} · ${label}`}
                       current={runeOptions.find(option => option.value === equipped)
-                        ?? { ...emptyChoice, value: equipped, label: equipped || empty }}
+                        ?? { ...emptyRuneChoice, value: equipped, label: equipped || emptyRuneChoice.label }}
                       disabled={session.busy || runeBusy || !augmentInfo.editable}
-                      options={[emptyChoice, ...runeOptions.filter(option => runeAllowedAt(index, option.value))]}
+                      options={socketRuneOptions[index] ?? [emptyRuneChoice]}
                       onApply={value => resocketRune(index, value)} />;
                   })}
                   {!augmentInfo.editable ? (

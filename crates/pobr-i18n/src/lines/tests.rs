@@ -1413,3 +1413,22 @@ fn parser_loads_passive_node_names_with_base_word_passive_precedence() {
         Some("Word Wins Over Passive")
     );
 }
+
+#[test]
+fn an_oversized_line_is_kept_without_matching() {
+    let pack = LocalePack::from_files(
+        "zz",
+        [(
+            "stat_lines.json",
+            r#"[{"src":"{0} 生命上限","en":"{0} to maximum Life"}]"#.as_bytes(),
+        )],
+    )
+    .unwrap();
+    let parser = LineParser::new(&[&pack], []).unwrap();
+    assert_eq!(
+        parser.parse_line("+50 生命上限").as_deref(),
+        Some("+50 to maximum Life")
+    );
+    let blob = format!("{} 生命上限", "9".repeat(5000));
+    assert_eq!(parser.parse_line(&blob), None);
+}

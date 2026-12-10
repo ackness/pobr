@@ -28,6 +28,7 @@ const STRUCT_LINE_KEYS = {
   'Block chance': { 'zh-TW': '格擋機率', 'zh-CN': '格挡几率' },
   'Block Chance': { 'zh-TW': '格擋機率', 'zh-CN': '格挡几率' },
   'Ward': { 'zh-TW': '結界', 'zh-CN': '结界' },
+  'Spirit': { 'zh-TW': '精魂', 'zh-CN': '精魂' },
   'Charm Slots': { 'zh-TW': '護符插槽', 'zh-CN': '咒符插槽' },
   'Radius': { 'zh-TW': '範圍', 'zh-CN': '范围' },
   'Limited to': { 'zh-TW': '限裝', 'zh-CN': '限装' },

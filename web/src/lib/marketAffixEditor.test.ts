@@ -162,3 +162,19 @@ test('mapped Chinese rolls keep their original positions, separators and fractur
   value.rows[1] = { ...value.rows[1], edited: true, roll: 1 };
   expect(buildAffixItem(value, pool, 80)).toContain(raw.replace('+33% 火焰抗性', '+35% to Fire Resistance'));
 });
+
+test('an empty item level line receives the supplied level and Chinese requirements keep their declared level', () => {
+  const raw = text(['+80 to maximum Life'], 'RARE', ['需求：等级 ６０']).replace('Item Level: 80', '  Item Level:');
+  const value = createAffixDraft(raw, base, classify(raw), pool);
+  expect(value.itemLevel).toBeNull();
+  value.itemLevel = 80;
+  value.rows[0] = { ...value.rows[0], edited: true, roll: 1 };
+  const rebuilt = buildAffixItem(value, pool, 80);
+  expect(rebuilt).toContain('  Item Level: 80\n');
+  expect(rebuilt.match(/^LevelReq: .*$/gm)).toEqual(['LevelReq: 60']);
+});
+
+test('a Simplified twice-corrupted state blocks ordinary crafting', () => {
+  const raw = `${text(['+80 to maximum Life'])}\n二次污染`;
+  expect(createAffixDraft(raw, base, classify(raw), pool).locked).toBe('corrupted');
+});

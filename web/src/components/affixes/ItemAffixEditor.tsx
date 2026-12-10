@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type Ref } from 'react';
+import { useEffect, useState, type Ref } from 'react';
 import { getBackend } from '../../api/backend';
 import { linesToTranslate, localizedLines, translateLineBatch } from '../../hooks/useLocalizedLines';
 import { craftT } from '../../lib/itemCraftingText';
@@ -28,15 +28,14 @@ export function ItemAffixEditor(props: ItemAffixEditorProps) {
   const [mode, setMode] = useState<'rows' | 'source'>(() => value.trim() && lang !== 'en-US' ? 'rows' : 'source');
   const [base, setBase] = useState(value);
   const [revision, setRevision] = useState(0);
-  const last = useRef(value);
-  const [language, setLanguage] = useState(lang);
-  if (value !== last.current || language !== lang) {
-    setLanguage(lang);
-    last.current = value;
+  // The last value this editor produced or adopted; a parent echoing our own edit keeps the row model.
+  const [seen, setSeen] = useState({ value, lang });
+  if (value !== seen.value || lang !== seen.lang) {
+    setSeen({ value, lang });
     setBase(value);
     setRevision(revision + 1);
   }
-  const change = (next: string) => { last.current = next; onChange(next); };
+  const change = (next: string) => { setSeen({ value: next, lang }); onChange(next); };
   return <div className="item-text-editor" role="group" aria-label={label}>
     <div className="segmented segmented--sm" role="group" aria-label={tt('items.editMode')}>
       {(['rows', 'source'] as const).map(option => <AppButton key={option} type="button" disabled={option === 'rows' && !value.trim() && mode !== 'rows'} aria-pressed={mode === option}
@@ -68,12 +67,19 @@ function ItemFields({ base, lang, onChange }: { base: string; lang: Lang; onChan
     let active = true;
     getBackend().then(async backend => {
       const rows = itemEditRows(base, await backend.classifyItemLines(base));
-      return renderEditRows(base, rows, async input => {
+      const fields = await renderEditRows(base, rows, async input => {
         if (lang === 'en-US') return input;
         const sent = linesToTranslate(input, lang);
         const values = await translateLineBatch(sent, lang, backend).catch(() => []);
         return localizedLines(input, lang, values);
       });
+      // A base line is a base identity, not a modifier: name it like the rest of the UI does.
+      const bases = fields.filter(row => row.line?.kind === 'base');
+      if (lang !== 'en-US' && bases.length) {
+        const names = await backend.translateNames(bases.map(row => ({ kind: 'base' as const, name: row.text })), lang).catch(() => []);
+        bases.forEach((row, i) => { if (names[i]) row.display = names[i]; });
+      }
+      return fields;
     }).catch(() => itemEditRows(base, []).map(row => ({ ...row, display: row.text })))
       .then(result => { if (active) setRows(result); });
     return () => { active = false; };

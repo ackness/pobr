@@ -28,6 +28,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use pobr_data::catalog::{StatLineTemplate, TextOrigin};
 
+/// Longest line [`LineTranslator`] tries to match. The longest real template
+/// is under 400 bytes; this leaves room for captured names and joined
+/// multi-line descriptions while bounding the matcher's work.
+const MAX_LINE_BYTES: usize = 4096;
+
 /// A template segment.
 #[derive(Debug, Clone)]
 enum Segment {
@@ -964,6 +969,11 @@ impl LineTranslator {
     /// [`TextOrigin::combine`] for a captured value translated by another
     /// pair). The text is exactly what [`Self::translate_line`] returns.
     pub fn translate_line_with_origin(&self, line: &str) -> Option<(String, Option<TextOrigin>)> {
+        // No template comes close to this; a pasted blob stays verbatim instead
+        // of paying the matcher's superlinear cost.
+        if line.len() > MAX_LINE_BYTES {
+            return None;
+        }
         let line = normalize_line_breaks(line.trim());
         let line = line.as_ref();
         let lines = line_count(line);

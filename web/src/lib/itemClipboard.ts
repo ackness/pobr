@@ -16,6 +16,19 @@ export function itemHasTitle(rarity?: string): boolean {
   return rarity === 'RARE' || rarity === 'UNIQUE' || rarity === 'RELIC';
 }
 
+const REQUIRED_LEVEL = /(?:^|,|Requirements:|需求:)\s*(?:Requires\s+)?(?:Level|LevelReq|需求等[级級]|等[级級])\s*:?\s*(\d+)/gmi;
+
+/** Every declared character-level requirement, in PoB, English or Chinese clipboard spelling
+ * (fullwidth digits and punctuation included). Item level is never a requirement. */
+export function declaredRequiredLevels(text: string): number[] {
+  return [...text.normalize('NFKC').matchAll(REQUIRED_LEVEL)].map(match => Number(match[1]));
+}
+
+const REQUIREMENT_KEYS: Record<string, string> = { '需求等级': 'Level', '需求等級': 'Level', '等级': 'Level', '等級': 'Level',
+  '力量': 'Str', '敏捷': 'Dex', '智慧': 'Int', '智力': 'Int' };
+const requirementValue = (value: string) => value.replace(/\s*,\s*/g, ', ')
+  .replace(/(需求等[级級]|等[级級]|力量|敏捷|智慧|智力)\s*:?\s*/g, (_, key: string) => `${REQUIREMENT_KEYS[key]}: `);
+
 /** Keep the candidate's source for editing and applying. The normalized header is for clipboard validation. */
 export function readCopiedItem(input: string) {
   if (input.length > 50000) throw new Error('invalid-item');
@@ -30,7 +43,10 @@ export function readCopiedItem(input: string) {
     const rarity = itemRarity(value);
     if (rarity) return `Rarity: ${rarity}`;
     const match = value.match(/^(Rarity|稀有度|[\u3400-\u9fff]+)\s*[:：]\s*(.*)$/i);
-    if (match && headers[match[1]]) return `${headers[match[1]]}: ${match[2]}`.replace(/^(Requirements:)\s*(等级|等級)\s*[:：]?\s*/, '$1 Level: ').replace(/，/g, ',');
+    if (match && Object.hasOwn(headers, match[1])) {
+      const key = headers[match[1]], field = match[2].normalize('NFKC');
+      return key === 'Requirements' ? `${key}: ${requirementValue(field)}`.trimEnd() : `${key}: ${field}`;
+    }
     return value === '已腐化' ? 'Corrupted' : value;
   });
   const start = lines.findIndex(line => itemRarity(line));

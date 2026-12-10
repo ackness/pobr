@@ -2,6 +2,7 @@ import { ROLLED_DEFENCE_PROPERTY } from './equipmentScore';
 import type { ItemLineJson } from '../api/types';
 import { cleanAffixText, isFracturedLine, isItemModifier, locateItemLines, sourceRecords, writeItemSource, type ItemSourceEdit } from './itemTextEdit';
 import { rarityOf } from '../hooks/useLocalizedLines';
+import { declaredRequiredLevels } from './itemClipboard';
 import { normalizeTradeLine } from './trade';
 import { combinationLegal, type TradeAffix, type TradeBase, type TradeCatalog } from './tradeOptimizer';
 import { affixRollLines } from './affixTiers';
@@ -135,7 +136,7 @@ export function createAffixDraft(text: string, base: TradeBase, classified: Item
   const draft: AffixDraft = { text, base, rows: [], sourceIndices: [], lockedIndices: [], canonicalProperties: new Map(), itemLevel: null,
     limit: rarity === 'MAGIC' ? 1 : base.affix_limit ?? 3 };
   if (rarity !== 'RARE' && rarity !== 'MAGIC') draft.locked = 'rarity';
-  if (/^(?:(?:Twice )?Corrupted|Sanctified|Mirrored|Unidentified|已腐化|已镜像|已鏡像|未鉴定|未鑑定|已汙染|已污染|二次腐化|二次汙染|已圣化|已聖化|已複製|已复制)\s*$/mi.test(text)) draft.locked = 'corrupted';
+  if (/^(?:(?:Twice )?Corrupted|Sanctified|Mirrored|Unidentified|已腐化|已镜像|已鏡像|未鉴定|未鑑定|已汙染|已污染|二次腐化|二次汙染|二次污染|已圣化|已聖化|已複製|已复制)\s*$/mi.test(text)) draft.locked = 'corrupted';
   const explicit: { index: number; text: string }[] = [];
   const ranges = new Map<number, [number, number]>();
   for (const { line, span } of locateItemLines(source, classified)) {
@@ -238,13 +239,14 @@ export function buildAffixItem(draft: AffixDraft, pool: TradeAffix[], characterL
   const oldLevel = draft.itemLevelLine === undefined ? undefined : source[draft.itemLevelLine];
   const sameLevel = oldLevel && Number(oldLevel.body.normalize('NFKC').split(':')[1]) === draft.itemLevel;
   if (!edits.size && !added.length && sameLevel) return draft.text;
-  const requiredLevel = Math.max(draft.base.level, ...mods.map(mod => Math.floor(mod.level * 0.8)),
-    ...[...draft.text.matchAll(/(?:^|,|Requirements:)\s*(?:Requires\s+)?(?:Level|LevelReq|需求等[级級])[:：]?\s*(\d+)/gmi)].map(match => Number(match[1])));
+  const requiredLevel = Math.max(draft.base.level, ...mods.map(mod => Math.floor(mod.level * 0.8)), ...declaredRequiredLevels(draft.text));
 
   source.forEach((record, i) => {
     if (edits.has(i)) return;
     if (staleProperty.test(draft.canonicalProperties.get(i) ?? record.body.trim())) edits.set(i, { end: i + 1, lines: [] });
-    else if (record === oldLevel && !sameLevel) edits.set(i, { end: i + 1, lines: [record.body.replace(/[0-9０-９]+/, String(draft.itemLevel))] });
+    // Keep the original key and indentation; an empty value (`Item Level:`) gains one.
+    else if (record === oldLevel && !sameLevel) edits.set(i, { end: i + 1, lines: [record.body.replace(/^(\s*[^:：]+[:：])([ \t]*).*$/,
+      (_, key: string, gap: string) => `${key}${gap || (key.endsWith(':') ? ' ' : '')}${draft.itemLevel}`)] });
   });
   if (!oldLevel) added.push(`Item Level: ${draft.itemLevel}`);
   added.push(`LevelReq: ${requiredLevel}`);

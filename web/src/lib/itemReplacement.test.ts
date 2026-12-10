@@ -365,3 +365,18 @@ test('only a paste whose comparison has not begun survives a change of context',
   expect(pasteNotStarted({ ...idle, hasReceipt: true })).toBe(false);
   expect(pasteNotStarted({ ...idle, failed: true })).toBe(false);
 });
+
+test('an exact base header wins over a longer alias that a magic name merely contains', async () => {
+  const bases = { ...catalog, bases: [...catalog.bases, { name: 'Ring', category: 'accessory.ring', tags: [], level: 1, implicits: [] }] };
+  const aliases = async (lines: string[]) => lines.map(line => ({ 'Sapphire Ring': '蓝玉戒指', Ring: '蓝玉戒指之环' })[line] ?? line);
+  await expect(validateReplacement(request, 'ring1', 'Rarity: MAGIC\n蓝玉戒指之环', bases, aliases)).resolves.toEqual(bases.bases.at(-1));
+  await expect(validateReplacement(request, 'ring1', 'Rarity: MAGIC\n健康的蓝玉戒指之环', bases, aliases)).resolves.toEqual(bases.bases.at(-1));
+});
+
+test('Chinese and fullwidth requirement levels gate replacements', async () => {
+  for (const requirement of ['需求：等级 ８０', '需求等级: 80', 'Requirements:\nLevel：８０']) {
+    await expect(validateReplacement(request, 'ring1', copied.replace('Requirements:\nLevel: 60', requirement), catalog, translate)).rejects.toThrow('item-level');
+  }
+  expect(readCopiedItem('稀有度：稀有\n升级\n蓝玉戒指\n需求：等级 ６０，力量 １０\n物品等级：８１').normalized)
+    .toContain('Requirements: Level: 60, Str: 10\nItem Level: 81');
+});

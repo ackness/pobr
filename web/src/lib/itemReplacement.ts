@@ -1,5 +1,5 @@
 import { DOLL_SLOTS, utilitySlotsFor } from './equipmentSlots';
-import { itemHasTitle, itemRarity, readCopiedItem } from './itemClipboard';
+import { declaredRequiredLevels, itemHasTitle, itemRarity, readCopiedItem } from './itemClipboard';
 import type { CalculateBuildRequest, ItemLineJson, VariantInput } from '../api/types';
 import { evaluateVariants } from './optimize';
 import { basesForSlot, loadTradeCatalog, tradeItemVariant, type TradeBase, type TradeCatalog } from './tradeOptimizer';
@@ -45,8 +45,12 @@ interface ComparisonDependencies {
 async function loadBaseLookup(catalog: TradeCatalog, translate: PobrBackend['translateLines'], localized: boolean) {
   const names = catalog.bases.map(base => base.name);
   const tables = localized ? await Promise.all([translate(names, 'zh-CN'), translate(names, 'zh-TW')]) : [];
-  const entries = catalog.bases.map((base, index) => ({ base, aliases: [base.name, ...tables.map(table => table[index])] }))
-    .sort((a, b) => b.base.name.length - a.base.name.length);
+  const aliases = catalog.bases.flatMap((base, index) => [base.name, ...tables.map(table => table[index])]
+    .filter(Boolean).map(name => ({ base, name })));
+  // An exact header always wins; a decorated magic name takes its longest alias in any language.
+  const exact = new Map<string, TradeBase>();
+  for (const { base, name } of aliases) if (!exact.has(name)) exact.set(name, base);
+  const affixed = [...aliases].sort((a, b) => b.name.length - a.name.length);
   return (raw: string) => {
     const lines = raw.split('\n').map(line => line.trim()).filter(Boolean);
     const start = lines.findIndex(line => /^(?:Rarity|稀有度)\s*[:：]/i.test(line));
@@ -56,10 +60,14 @@ async function loadBaseLookup(catalog: TradeCatalog, translate: PobrBackend['tra
     const magic = rarity === 'MAGIC';
     const header = [lines[start + (itemHasTitle(rarity) ? 2 : 1)] ?? ''];
     if (magic && lines[start + 3] === '--------') header.push(lines[start + 2] ?? '');
+    for (const line of header) {
+      const base = exact.get(line);
+      if (base) return base;
+    }
+    if (!magic) return;
     // Magic clipboard names may include a prefix/suffix around the base name.
-    return entries.find(({ aliases }) => aliases.some(name => name && header.some(line => line === name || (magic && (
-      line.endsWith(` ${name}`) || line.startsWith(`${name} of `) || line.includes(` ${name} of `) ||
-      (/[\u3400-\u9fff]/.test(name) && line.includes(name)))))))?.base;
+    return affixed.find(({ name }) => header.some(line => line.endsWith(` ${name}`) || line.startsWith(`${name} of `)
+      || line.includes(` ${name} of `) || (/[\u3400-\u9fff]/.test(name) && line.includes(name))))?.base;
   };
 }
 
@@ -77,8 +85,7 @@ function replacementContexts(catalog: TradeCatalog, translate: PobrBackend['tran
     const base = findBase(text);
     if (!base) throw new Error('unknown-base');
     if (base.requirement_known === false) throw new Error('unknown-required-level');
-    const requirements = [...text.matchAll(/(?:^|,|Requirements:)\s*(?:Requires\s+)?(?:Level|LevelReq):?\s*(\d+)/gmi)].map(match => Number(match[1]));
-    const requiredLevel = Math.max(base.level, ...requirements);
+    const requiredLevel = Math.max(base.level, ...declaredRequiredLevels(text));
     if (requiredLevel > (request.character?.level ?? 1)) throw new Error('item-level');
     return { base, requiredLevel, findBase };
   };

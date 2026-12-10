@@ -8,9 +8,10 @@ export interface ItemEditRow {
   line?: ItemLineJson;
 }
 
-/** Each record owns its trailing separator, including a final missing newline. */
+/** Each record owns its trailing separator, including a final missing newline. Records split like
+ * Rust `str::lines()` (the classifier's `source_lines`): on `\n` or `\r\n`, never on a lone `\r`. */
 export function sourceRecords(text: string) {
-  return Array.from(text.matchAll(/([^\r\n]*)(\r\n|\n|\r|$)/g), match => ({ body: match[1], eol: match[2] }))
+  return Array.from(text.matchAll(/((?:[^\r\n]|\r(?!\n))*)(\r\n|\n|$)/g), match => ({ body: match[1], eol: match[2] }))
     .filter(record => record.body || record.eol);
 }
 
@@ -35,8 +36,13 @@ export function isItemModifier(line: ItemLineJson): boolean {
     && !/^-{3,}$|^(?:Rarity|Item Class|Item Level|Requirements|Level|LevelReq|Str|Dex|Int|Quality|Armour|Evasion(?: Rating)?|Energy Shield|Spirit|Ward|Sockets):/i.test(line.text.trim());
 }
 
+/** Trailing modifier source tags, in PoB and localized clipboard spellings (`item_input.rs` `TRAILING_TAGS`). */
+const SOURCE_TAG = String.raw`[(（](?:implicit|enchant|crafted|fractured|rune|desecrated|mutated|基底|固有|已分裂|分裂|工艺|工藝|已附魔|附魔|符文|亵渎|褻瀆|变异|變異)[)）]`;
+const SOURCE_TAGS = new RegExp(String.raw`\s*(?:${SOURCE_TAG}|\(tier:\s*\d+\))`, 'gi');
+const TRAILING_SOURCE_TAGS = new RegExp(String.raw`(?:\s*${SOURCE_TAG})+\s*$`, 'i');
+
 export const cleanAffixText = (line: string) => cleanLineText(line.replace(/\{[^}]*\}/g, ''))
-  .replace(/\s*\((?:implicit|enchant|crafted|fractured|rune|tier:\s*\d+)\)/gi, '').trim();
+  .replace(SOURCE_TAGS, '').trim();
 
 export function isFracturedLine(line: ItemLineJson | undefined, source: string): boolean {
   return !!line?.modifier_sources?.includes('fractured') || /\{fractured\}|[(（](?:fractured|已分裂|分裂)[)）]\s*$/i.test(source);
@@ -116,7 +122,8 @@ export async function renderEditRows(source: string, rows: ItemEditRow[], transl
 /** Tags surrounding the edited effect still qualify the same modifier. */
 export function editedLineBody(original: string, value: string): string {
   const prefix = original.match(/^\s*(?:\{[^}]*\}\s*)*/)?.[0] ?? '';
-  const suffix = original.slice(prefix.length).match(/(?:\s*[(（](?:implicit|enchant|crafted|fractured|rune|基底|固有|已分裂|分裂|工艺|工藝|附魔|符文)[)）])*\s*$/i)?.[0] ?? '';
+  const rest = original.slice(prefix.length);
+  const suffix = rest.match(TRAILING_SOURCE_TAGS)?.[0] ?? rest.match(/\s*$/)?.[0] ?? '';
   return prefix + value + suffix;
 }
 
@@ -164,7 +171,7 @@ export function writeItemEdits(text: string, rows: ItemEditRow[], edits: Readonl
   const changes = new Map<number, ItemSourceEdit>();
   for (const row of rows) {
     const value = edits.get(row.start);
-    if (value !== undefined) changes.set(row.start, { end: row.end, lines: value?.trim() ? value.split(/\r\n|\n|\r/) : [], keepTags: true });
+    if (value !== undefined) changes.set(row.start, { end: row.end, lines: value?.trim() ? value.split(/\r?\n/) : [], keepTags: true });
   }
   return writeItemSource(sourceRecords(text), changes, added);
 }
