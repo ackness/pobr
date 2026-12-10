@@ -5,6 +5,7 @@ import {
   classStartSkill,
   connectedAllocation,
   shortestAllocationPath,
+  shortestPathToTarget,
   reconcileJewelAllocation,
   implicitClassStarts,
 } from './passiveGraph';
@@ -110,5 +111,55 @@ describe('passive graph', () => {
     expect(classStartSkill(undefined, 'Warrior')).toBeNull();
     expect(classStartSkill({ ...effects, class_starts: undefined } as unknown as PassiveJewelState, 'Wayfarer')).toBeNull();
     expect(implicitClassStarts()).toEqual(new Set());
+  });
+
+  it('computes shortestPathToTarget preserving the anchor node and respecting traversal guards', () => {
+    const mastery = { ...node(30, [40]), kind: 'mastery' as const };
+    const graph = buildPassiveGraph([
+      node(1, [10, 30]),
+      node(10, [11]),
+      node(11, [12]),
+      node(12, [40]),
+      mastery,
+      node(40),
+      node(50),
+    ]);
+    const blockedMastery = (skill: number) => skill !== 30;
+    expect(shortestPathToTarget(graph, new Set([1]), 1, 12, [], blockedMastery)).toEqual({
+      added: [10, 11, 12],
+      path: [1, 10, 11, 12],
+    });
+    expect(shortestPathToTarget(graph, new Set([1]), 1, 40, [], blockedMastery)).toEqual({
+      added: [10, 11, 12, 40],
+      path: [1, 10, 11, 12, 40],
+    });
+    expect(shortestPathToTarget(graph, new Set([1]), 1, 30, [], blockedMastery)).toBeNull();
+    expect(shortestPathToTarget(graph, new Set([1]), 1, 50, [{ source: 1, nodes: [50], roots: [] }])).toEqual({
+      added: [50],
+      path: [50],
+    });
+    expect(shortestPathToTarget(
+      graph,
+      new Set([1]),
+      1,
+      40,
+      [{ source: 1, nodes: [], roots: [12] }],
+      blockedMastery,
+    )).toEqual({
+      added: [40],
+      path: [12, 40],
+    });
+    // Traversing through an already-allocated disconnected radius node still requires connecting from the trunk at 0 extra cost for that node.
+    expect(shortestPathToTarget(
+      graph,
+      new Set([1, 12]),
+      1,
+      40,
+      [{ source: 1, nodes: [12], roots: [] }],
+      blockedMastery,
+    )).toEqual({
+      added: [10, 11, 40],
+      path: [1, 10, 11, 12, 40],
+    });
   });
 });

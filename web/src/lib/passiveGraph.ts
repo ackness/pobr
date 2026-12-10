@@ -116,6 +116,64 @@ export function shortestAllocationPath(
   return allocationRoutes(graph, allocated, root, grants).get(target) ?? (grants.length ? [] : [target]);
 }
 
+/** Shortest physical or radius path to an unallocated target with full route nodes preserved for preview highlighting. */
+export function shortestPathToTarget(
+  graph: PassiveGraph,
+  allocated: ReadonlySet<number>,
+  root: number | null,
+  target: number,
+  grants: readonly PassiveAllocationGrant[] = [],
+  canTraverse: (skill: number) => boolean = () => true,
+): { added: number[]; path: number[] } | null {
+  if (allocated.has(target) || !graph.has(target) || !canTraverse(target)) return null;
+  const access = allocationAccess(graph, allocated, root, grants);
+  if (access.free.has(target)) return { added: [target], path: [target] };
+
+  const dist = new Map<number, number>();
+  const parent = new Map<number, number | null>();
+  const settled = new Set<number>();
+  const buckets: number[][] = [[]];
+  for (const id of [...new Set([...access.connected, ...access.roots])]
+    .filter(id => graph.has(id))
+    .sort((a, b) => a - b)) {
+    dist.set(id, 0);
+    parent.set(id, null);
+    buckets[0].push(id);
+  }
+
+  for (let d = 0; d < buckets.length; d++) {
+    const bucket = buckets[d];
+    bucket.sort((a, b) => a - b);
+    for (let i = 0; i < bucket.length; i++) {
+      const current = bucket[i];
+      if (settled.has(current)) continue;
+      settled.add(current);
+
+      if (current === target) {
+        const path: number[] = [];
+        for (let cursor: number | null = target; cursor !== null; cursor = parent.get(cursor) ?? null) {
+          path.push(cursor);
+        }
+        path.reverse();
+        const added = path.filter(id => !allocated.has(id) && !access.roots.has(id));
+        return { added, path };
+      }
+
+      for (const next of graph.get(current) ?? []) {
+        if (settled.has(next) || !canTraverse(next)) continue;
+        const nextDist = d + (allocated.has(next) ? 0 : 1);
+        if (dist.has(next) && nextDist >= dist.get(next)!) continue;
+        dist.set(next, nextDist);
+        parent.set(next, current);
+        if (!buckets[nextDist]) buckets[nextDist] = [];
+        buckets[nextDist].push(next);
+      }
+    }
+  }
+
+  return null;
+}
+
 /** Include radius points without traversing out from their disconnected islands. */
 export function connectedAllocation(
   graph: PassiveGraph,
