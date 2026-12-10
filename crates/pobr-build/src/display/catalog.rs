@@ -172,6 +172,7 @@ fn build_display_catalog() -> Vec<DisplayStatDefinition> {
         // maximums; values come from the stages that resolve them.
         computed("PresenceRadius", Cat::Defence, Vt::Number),
         computed("CharmLimit", Cat::Utility, Vt::Number),
+        computed("CharmSlotCap", Cat::Utility, Vt::Number),
         computed("EnemyCurseLimit", Cat::SkillMechanics, Vt::Number),
         computed("EnemyMarkLimit", Cat::SkillMechanics, Vt::Number),
         computed("ActiveHazardLimit", Cat::SkillMechanics, Vt::Number),
@@ -805,7 +806,10 @@ fn build_display_catalog() -> Vec<DisplayStatDefinition> {
             },
         ));
     }
-    for (kind, count) in [("Flask", 2), ("Charm", 3)] {
+    for (kind, count) in [
+        ("Flask", 2),
+        ("Charm", pobr_calc::calc::utility::CHARM_SLOTS.len()),
+    ] {
         for slot in 1..=count {
             for field in pobr_calc::calc::utility::ITEM_STATS
                 .iter()

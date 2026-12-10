@@ -29,7 +29,7 @@ import { shownLines } from '../../lib/continuedLines';
 import { upgradeT } from '../../lib/upgradeText';
 import { tradeAnalysisText } from '../../lib/tradeAnalysisText';
 import { applyEquippedAugmentLimits, planReplacementAugments } from '../../lib/replacementAugments';
-import { ALL_SLOTS, LIMB_SLOTS, UTILITY_SLOTS } from '../../lib/equipmentSlots';
+import { charmSlotCap, DOLL_SLOTS, LIMB_SLOTS, utilitySlotsFor } from '../../lib/equipmentSlots';
 import { ItemFit } from './ItemFit';
 import { fitEquipment, type EquipmentFit } from '../../lib/equipmentFitting';
 import { useCancellableJob } from '../../app/jobs/useCancellableJob';
@@ -122,6 +122,9 @@ function focusDetail(detail: HTMLDivElement | null) {
 
 /** Items page: PoB2-style paper-doll layout; clicking a slot edits PoB text below and saving recalculates. */
 export function ItemsPanel({ session, lang, onUpgrade, initialSlot }: Props) {
+  const cap = charmSlotCap(session.calc?.stats);
+  const utilitySlots = utilitySlotsFor(cap, session.flasks);
+  const allSlots = [...DOLL_SLOTS, ...utilitySlots, ...LIMB_SLOTS];
   // Slots pulse when their item changes after the page is up, never on the first render.
   const shown = useRef(false);
   useEffect(() => { shown.current = true; }, []);
@@ -129,7 +132,7 @@ export function ItemsPanel({ session, lang, onUpgrade, initialSlot }: Props) {
   const [uniques, setUniques] = useState(false);
   const [craftingItem, setCraftingItem] = useState<{ slot: string; text: string } | null>(null);
   const tt = bindT(lang);
-  const [selected, setSelected] = useState<string | null>(() => initialSlot !== undefined ? initialSlot : ALL_SLOTS
+  const [selected, setSelected] = useState<string | null>(() => initialSlot !== undefined ? initialSlot : allSlots
     .find(slot => session.editorDrafts[itemDraftKey(slot, session.activeWeaponSet)] !== undefined) ?? null);
   const detailRef = useRef<HTMLDivElement>(null);
   const focusOnArrival = useRef(Boolean(initialSlot));
@@ -158,8 +161,8 @@ export function ItemsPanel({ session, lang, onUpgrade, initialSlot }: Props) {
     setList(text === null ? rest : [...rest, { slot, text }]);
   };
   // Item display names `"Name·Base"` on slot buttons (batched for translation; localized in Chinese UI).
-  const slotNames = useItemDisplayNames(ALL_SLOTS.map((slot) => textOf(slot)), lang);
-  const slotName = (slot: string) => slotNames[ALL_SLOTS.indexOf(slot)] || null;
+  const slotNames = useItemDisplayNames(allSlots.map((slot) => textOf(slot)), lang);
+  const slotName = (slot: string) => slotNames[allSlots.indexOf(slot)] || null;
   const templateOf = (slot: string) =>
     slot.startsWith('Charm') ? CHARM_TEMPLATE : slot.startsWith('Flask') ? FLASK_TEMPLATE
       : slot.startsWith('arm') ? ARM_TEMPLATE : slot.startsWith('leg') ? LEG_TEMPLATE : ITEM_TEMPLATE;
@@ -362,8 +365,8 @@ export function ItemsPanel({ session, lang, onUpgrade, initialSlot }: Props) {
   const openFit = (anchor: string, slot: string | null, opener: HTMLButtonElement, initial: string | null, libraryText?: string) => {
     job.reset(); trigger.current = opener; preview?.clear();
     if (anchor === 'slot') setCraftingItem(null);
-    const targets = !slot || !ALL_SLOTS.includes(slot) ? ALL_SLOTS
-      : ALL_SLOTS.filter(candidate => slot.startsWith('weapon') && anchor !== 'slot'
+    const targets = !slot || !allSlots.includes(slot) ? allSlots
+      : allSlots.filter(candidate => slot.startsWith('weapon') && anchor !== 'slot'
         ? candidate.startsWith('weapon') : slotFamily(candidate) === slotFamily(slot));
     setFitting({ anchor, input: initial, targets, source: session.currentRequest, version: session.stateVersion, weapon: session.activeWeaponSet });
     if (libraryText) runFit(libraryText, targets);
@@ -429,7 +432,7 @@ export function ItemsPanel({ session, lang, onUpgrade, initialSlot }: Props) {
       {crafting && <ItemCrafter selectedSlot={selected} session={session} lang={lang} />}
       <div className="items-workspace">
       <article className="items-equipped items-doll">
-      <PaperDoll slot={slotButton} utilitySlots={UTILITY_SLOTS} limbSlots={LIMB_SLOTS}
+      <PaperDoll slot={slotButton} utilitySlots={utilitySlots} limbSlots={LIMB_SLOTS}
         limbsInUse={session.limbs.length > 0} labels={{ body: tt('items.title'), utility: tt('items.flasks'), limbs: tt('items.limbs'), limbsHint: tt('items.limbsHint') }} />
       </article>
       <div className="items-collection">
@@ -438,7 +441,7 @@ export function ItemsPanel({ session, lang, onUpgrade, initialSlot }: Props) {
           <header className="item-detail-header">
             <label className="item-position"><span className="item-slot">{tt('items.position')}</span>
               <AppSelect ariaLabel={tt('items.position')} value={selected}
-                options={ALL_SLOTS.map(slot => ({ value: slot, label: slotLabel(lang, slot) }))}
+                options={allSlots.map(slot => ({ value: slot, label: slotLabel(lang, slot) }))}
                 onChange={select} />
             </label>
             {candidates.length > 0 && (
@@ -514,7 +517,8 @@ export function ItemsPanel({ session, lang, onUpgrade, initialSlot }: Props) {
                     ? { ...item, active: event.target.checked } : item))} />
                 {tt('items.utilitySelected')}
               </label>
-              <p id="utility-selection-hint" className="items-hint">{tt('items.utilitySelectionHint')}</p>
+              <p id="utility-selection-hint" className="items-hint">{utilitySlotsFor(cap).includes(selected)
+                ? tt('items.utilitySelectionHint') : tt('items.charmOutsidePack', { limit: cap })}</p>
             </div>
           )}
           {editing ? (

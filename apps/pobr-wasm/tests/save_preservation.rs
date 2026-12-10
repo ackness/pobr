@@ -178,6 +178,10 @@ fn utility_omission_clear_and_replacement_cover_both_baseline_collections() {
                 "slot":"Flask 1", "text":"Rarity: NORMAL\nUltimate Life Flask\nImplicits: 0\n+12% to Fire Resistance during effect", "active":false
             }]),
             json!([{"slot":"Charm 1", "text":"Rarity: NORMAL\nRuby Charm", "active":true}]),
+            json!([
+                {"slot":"Charm 4", "text":"Rarity: NORMAL\nRuby Charm", "active":true},
+                {"slot":"Charm 6", "text":"Rarity: NORMAL\nSapphire Charm", "active":false}
+            ]),
         ] {
             request["flasks"] = replacement.clone();
             let mut fresh = request.clone();
@@ -219,10 +223,19 @@ fn utility_omission_clear_and_replacement_cover_both_baseline_collections() {
                     .count()
             );
             let reopened = assert_roundtrip(&request);
-            assert_eq!(
-                reopened["items"]["flasks"].as_array().unwrap().len(),
-                entries.len()
-            );
+            let restored = reopened["items"]["flasks"].as_array().unwrap();
+            assert_eq!(restored.len(), entries.len());
+            for entry in entries {
+                let item = restored
+                    .iter()
+                    .find(|item| item["slot"] == entry["slot"])
+                    .unwrap();
+                assert_eq!(item["active"], entry["active"]);
+                assert_eq!(
+                    item["text"].as_str().unwrap().trim(),
+                    entry["text"].as_str().unwrap().trim()
+                );
+            }
         }
     }
 }
@@ -284,7 +297,7 @@ fn utility_selection_keeps_engine_gates_and_validates_legacy_inputs() {
         assert!(pobr_wasm::encode_build_json(&request.to_string()).is_err());
     }
     request["flasks"][life]["active"] = json!(false);
-    for slot in ["Flask 3", "Charm 4", "Flask 2"] {
+    for slot in ["Flask 3", "Charm 7", "Charm 06", "Flask 2"] {
         request["flasks"][life]["slot"] = json!(slot);
         assert!(
             pobr_wasm::calculate_build_json(&request.to_string()).is_err(),

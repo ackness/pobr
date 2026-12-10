@@ -1587,7 +1587,7 @@ fn parse_item_set_for_weapons(
     Ok(out)
 }
 
-/// PoB flask/charm slot names (`Flask 1`/`Flask 2`/`Charm 1..3`).
+/// PoB flask/charm slot names (`Flask 1`/`Flask 2`/`Charm 1..6`).
 fn is_flask_charm_slot(name: &str) -> bool {
     name.starts_with("Flask ") || name.starts_with("Charm ")
 }

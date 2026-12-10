@@ -1,9 +1,17 @@
 import type { AttributionSourceKind, SlotItemInput } from '../api/types';
 
 export const DOLL_SLOTS = ['weapon1', 'weapon2', 'helmet', 'bodyarmour', 'gloves', 'boots', 'amulet', 'ring1', 'ring2', 'belt'];
-export const UTILITY_SLOTS = ['Flask 1', 'Flask 2', 'Charm 1', 'Charm 2', 'Charm 3'];
+export const UTILITY_SLOTS = ['Flask 1', 'Flask 2', 'Charm 1', 'Charm 2', 'Charm 3', 'Charm 4', 'Charm 5', 'Charm 6'];
+
+export function charmSlotCap(stats?: readonly { id: string; value: number | null }[]) {
+  return stats?.find(stat => stat.id === 'CharmSlotCap')?.value ?? 3;
+}
+
+/** Keep imported slots editable even when this game version cannot use them. */
+export function utilitySlotsFor(cap: number, stored: readonly { slot: string }[] = []) {
+  return UTILITY_SLOTS.filter((slot, i) => i < 2 + cap || stored.some(item => item.slot === slot));
+}
 export const LIMB_SLOTS = ['arm1', 'arm2', 'leg1', 'leg2'];
-export const ALL_SLOTS = [...DOLL_SLOTS, ...UTILITY_SLOTS, ...LIMB_SLOTS];
 
 export type EquipmentSource = { kind: AttributionSourceKind; id: string };
 

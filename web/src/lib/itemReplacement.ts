@@ -1,3 +1,4 @@
+import { DOLL_SLOTS, utilitySlotsFor } from './equipmentSlots';
 import { itemHasTitle, itemRarity, readCopiedItem } from './itemClipboard';
 import type { CalculateBuildRequest, ItemLineJson, VariantInput } from '../api/types';
 import { evaluateVariants } from './optimize';
@@ -25,6 +26,7 @@ export function pasteNotStarted(state: {
 interface ComparisonDependencies {
   catalog?: TradeCatalog;
   includeEmptySlots?: boolean;
+  charmSlotCap?: number;
   /** The equipment page only offers destinations visible on its paper doll. */
   destinationSlots?: readonly string[];
   defaultAugments?: AugmentSelection;
@@ -145,8 +147,7 @@ export async function compareReplacementPositions(request: CalculateBuildRequest
   signal?.throwIfAborted();
   const allocated = new Set(request.allocated_nodes ?? []);
   const sockets = new Set([...(dependencies.jewelSocketNodes ?? []), ...(request.jewels ?? []).map(jewel => jewel.socket_node)]);
-  const emptySlots = dependencies.includeEmptySlots ? ['weapon1', 'weapon2', 'helmet', 'bodyarmour', 'gloves', 'boots',
-    'amulet', 'ring1', 'ring2', 'belt', 'Flask 1', 'Flask 2', 'Charm 1', 'Charm 2', 'Charm 3'] : [];
+  const emptySlots = dependencies.includeEmptySlots ? [...DOLL_SLOTS, ...utilitySlotsFor(dependencies.charmSlotCap ?? 3)] : [];
   const slots = [...new Set(dependencies.destinationSlots ?? [...emptySlots, ...(request.items ?? []).map(item => item.slot), ...(request.flasks ?? []).map(item => item.slot),
     ...[...sockets].filter(node => allocated.has(node)).sort((a, b) => a - b).map(node => `Jewel@${node}`)])]
     .filter(slot => basesForSlot(catalog, slot).includes(context.base));

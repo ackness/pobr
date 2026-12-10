@@ -109,6 +109,39 @@ fn official_shorthands_and_optional_collections_are_accepted() {
 }
 
 #[test]
+fn unmapped_charm_warns_and_preserves_known_planner_coordinates() {
+    init();
+    let source = include_str!("fixtures/utility-selection.xml");
+    let with_high = source.replace(
+        "</ItemSet>",
+        r#"<Slot name="Charm 6" itemId="6" active="true"/></ItemSet>"#,
+    );
+    let inventory = |xml: &str| {
+        let result = export(&pobr_build::encode_pob_code(xml).unwrap(), None, false);
+        let file: Value =
+            serde_json::from_str(result["files"][0]["content"].as_str().unwrap()).unwrap();
+        (file["inventory_slots"].clone(), result["warnings"].clone())
+    };
+    let (original, _) = inventory(source);
+    assert!(
+        original
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|slot| slot["inventory_id"] == "Flask1" && slot["slot_x"] == 2)
+    );
+    let (with_high, warnings) = inventory(&with_high);
+    assert_eq!(with_high, original);
+    assert!(
+        warnings
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|w| w.as_str().unwrap().contains("Charm 6"))
+    );
+}
+
+#[test]
 fn all_loadouts_get_distinct_files_and_keep_each_tree() {
     init();
     let xml = r#"<PathOfBuilding2><Build level="50" className="Ranger" ascendClassName="Deadeye"/>
