@@ -1,3 +1,4 @@
+import { charmSlotCap, DOLL_SLOTS, utilitySlotsFor } from '../../lib/equipmentSlots';
 import { jewelSocketNames } from '../tree/jewelSocketNames';
 import { usePassiveNodeNames } from '../tree/passiveNodeNames';
 import type { PassiveNode } from '../../api/types';
@@ -43,7 +44,6 @@ import './trade.css';
 
 const TRADE_OBJECTIVES = OBJECTIVE_PRESETS;
 const PRIMARY_GOALS = ['dps', 'ehp', 'balanced'];
-const TRADE_SLOTS = ['weapon1', 'weapon2', 'helmet', 'bodyarmour', 'gloves', 'boots', 'amulet', 'ring1', 'ring2', 'belt', 'Flask 1', 'Flask 2', 'Charm 1', 'Charm 2', 'Charm 3'];
 const REALM_KEY = 'pobr-trade-realm';
 const leagueKey = (realm: TradeRealm) => `pobr-trade-league-${realm}`;
 const BUDGET_KEY = 'pobr-trade-budget';
@@ -217,7 +217,7 @@ export function TradePanel({ session, lang, active, focus, onSkills, onTree, ini
     }
   }, [selected, session.allocatedNodes]);
 
-  const slots = [...TRADE_SLOTS, ...jewelSockets.filter(node => session.allocatedNodes.includes(node)).map(node => `Jewel@${node}`)];
+  const slots = [...DOLL_SLOTS, ...utilitySlotsFor(charmSlotCap(session.calc?.stats), session.flasks), ...jewelSockets.filter(node => session.allocatedNodes.includes(node)).map(node => `Jewel@${node}`)];
   const bySlot = new Map([...session.items, ...session.flasks,
     ...session.jewels.map(jewel => ({ slot: `Jewel@${jewel.socket_node}`, text: jewel.text })),
   ].map(item => [item.slot, item.text]));

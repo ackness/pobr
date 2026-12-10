@@ -72,6 +72,18 @@ test('standard equipment delegates to compareReplacementPositions with original 
   ]);
 });
 
+test.each([3, 6])('charm positions follow pack cap %i before consuming the single available use', async cap => {
+  const text = 'Rarity: NORMAL\nRuby Charm';
+  const slots = ['Charm 6', 'Charm 1'];
+  const flasks = slots.map(slot => ({ slot, text, active: true }));
+  mocks.compare.mockResolvedValue({ text, baseline: {}, positions: slots.map(slot => ({
+    slot, variant: { flasks }, stats: { CharmLimit: 1 }, unsupported: [], augments: {},
+  })) });
+  const result = await fitEquipment({ ...request, flasks }, [{ id: 'CharmSlotCap', value: cap }], text, slots, new AbortController().signal);
+  expect(result.positions.map(row => row.charmLimit)).toEqual(cap === 3 ? [3, undefined] : [undefined, 1]);
+  expect(result.positions[0].outsidePack).toBe(cap === 3 || undefined);
+});
+
 test('grafted limbs compare matching limb positions and reject wrong limb families or excessive levels', async () => {
   mocks.calculateBuild.mockImplementation(async (req: CalculateBuildRequest) => ({
     stats: [{ id: 'CombinedDPS', value: req.limbs?.some(l => l.slot === 'arm2') ? 140 : 120 }],

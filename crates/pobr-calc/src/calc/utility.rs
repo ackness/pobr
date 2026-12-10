@@ -91,11 +91,21 @@ pub const CHARM_STATS: &[&str] = &[
     "IgnitedGroundIgniteDuration",
 ];
 
+/// Slots the build format can preserve, independent of the loaded game's cap.
+pub const CHARM_SLOTS: [&str; 6] = [
+    "Charm 1", "Charm 2", "Charm 3", "Charm 4", "Charm 5", "Charm 6",
+];
+
+/// The loaded pack may support fewer slot addresses than the editor can retain.
+pub fn charm_slot_in_pack(slot: &str, cap: f64) -> bool {
+    CHARM_SLOTS.iter().take(cap as usize).any(|s| *s == slot)
+}
+
 pub fn item_stat(id: &str) -> Option<(&str, &str)> {
     let split = id.find(|c: char| c.is_ascii_digit())? + 1;
     let (slot, field) = id.split_at(split);
     let valid_slot = (1..=2).any(|i| slot == format!("Flask{i}"))
-        || (1..=3).any(|i| slot == format!("Charm{i}"));
+        || (1..=CHARM_SLOTS.len()).any(|i| slot == format!("Charm{i}"));
     (valid_slot
         && (ITEM_STATS.contains(&field)
             || (slot.starts_with("Charm") && CHARM_STATS.contains(&field))

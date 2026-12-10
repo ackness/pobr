@@ -1,3 +1,4 @@
+import { charmSlotCap, utilitySlotsFor } from './equipmentSlots';
 import { readCopiedItem } from './itemClipboard';
 import { getBackend } from '../api/backend';
 import type { CalculateBuildRequest, DisplayStatValue } from '../api/types';
@@ -13,6 +14,7 @@ export interface FitPosition {
   limitWarning?: boolean;
   unchecked?: boolean;
   charmLimit?: number;
+  outsidePack?: boolean;
 }
 export interface EquipmentFit {
   text: string;
@@ -116,6 +118,8 @@ export async function fitEquipment(request: CalculateBuildRequest, before: Stat[
       validateSlot: (slot, base, findBase) => validateFitWeaponPair(request, slot, base, findBase),
       evaluate: opts => evaluateVariants({ ...opts, stats: before.length ? before.map(s => s.id) : undefined }),
     });
+    const cap = charmSlotCap(before);
+    const validSlots = utilitySlotsFor(cap);
     return {
       text: report.text,
       before: statsOf(report.baseline),
@@ -125,7 +129,8 @@ export async function fitEquipment(request: CalculateBuildRequest, before: Stat[
         const unchecked = utilities?.some(item => item.slot === row.slot && item.active === false);
         const limit = row.stats.CharmLimit;
         // The engine admits selected charms in request order, including a newly appended charm.
-        const charmIndex = utilities?.filter(item => item.slot.startsWith('Charm ') && item.active !== false)
+        const outsidePack = row.slot.startsWith('Charm ') && !validSlots.includes(row.slot);
+        const charmIndex = utilities?.filter(item => item.slot.startsWith('Charm ') && validSlots.includes(item.slot) && item.active !== false)
           .findIndex(item => item.slot === row.slot);
         return {
           slot: row.slot,
@@ -133,7 +138,8 @@ export async function fitEquipment(request: CalculateBuildRequest, before: Stat[
           unsupported: row.unsupported,
           limitWarning: !!row.augments.limitWarning,
           unchecked,
-          charmLimit: Number.isFinite(limit) && charmIndex !== undefined && charmIndex >= 0 && charmIndex >= limit ? limit : undefined,
+          outsidePack: outsidePack || undefined,
+          charmLimit: outsidePack ? cap : Number.isFinite(limit) && charmIndex !== undefined && charmIndex >= 0 && charmIndex >= limit ? limit : undefined,
         };
       }),
     };

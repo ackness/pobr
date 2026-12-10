@@ -5,7 +5,7 @@ import { importAndOpen, shareCode } from './skillsAndCalcs';
 import { busy } from './shell';
 
 const xml = readFileSync(new URL('../../apps/pobr-wasm/tests/fixtures/utility-selection.xml', import.meta.url), 'utf8');
-const code = deflateSync(xml).toString('base64url');
+const code = deflateSync(xml.replace('</ItemSet>', '<Slot name="Charm 6" itemId="6" active="true"/></ItemSet>')).toString('base64url');
 const utilities = (page: Page) => page.evaluate(() =>
   (JSON.parse(localStorage.getItem('pobr-v2-build-state')!).state.flasks as { slot: string; text: string; active: boolean }[]));
 const selected = (page: Page) => page.getByRole('checkbox', { name: 'Selected for use', exact: true });
@@ -41,6 +41,12 @@ test('unselected utilities survive import, text editing, undo, reload and share-
   await expect(busy(page)).toHaveCount(0);
   await openSlot(page, 'Charm 1');
   await expect(selected(page)).not.toBeChecked();
+  await openSlot(page, 'Charm 6');
+  await expect(selected(page)).toBeChecked();
+  await expect(page.locator('#utility-selection-hint')).toContainText('this game version supports only 3 charm slots');
+  await expect(page.locator('.doll').getByRole('button', { name: /^Charm [45]\b/ })).toHaveCount(0);
+  await selected(page).uncheck();
+  await expect.poll(async () => (await utilities(page)).find(item => item.slot === 'Charm 6')?.active).toBe(false);
   await page.reload();
   await expect(page.locator('.paper-doll')).toBeVisible({ timeout: 90_000 });
   await expect(busy(page)).toHaveCount(0, { timeout: 90_000 });
@@ -51,6 +57,7 @@ test('unselected utilities survive import, text editing, undo, reload and share-
   const savedXml = inflateSync(Buffer.from(exported, 'base64url')).toString('utf8');
   expect(savedXml).toMatch(/<Slot name="Flask 1" itemId="\d+" active="false"\/>/);
   expect(savedXml).toMatch(/<Slot name="Charm 1" itemId="\d+" active="false"\/>/);
+  expect(savedXml).toMatch(/<Slot name="Charm 6" itemId="\d+" active="false"\/>/);
   expect(savedXml).toContain('+12% to Fire Resistance during effect');
   await importAndOpen(page, exported);
   await openSlot(page, 'Flask 1');

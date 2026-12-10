@@ -1,3 +1,4 @@
+import { UTILITY_SLOTS } from '../lib/equipmentSlots';
 import type { PobrBackend } from './backend';
 import type { BuildPatch, BuildSessionResponse, CalculateBuildRequest, CalculateBuildResponse, DisplayStatValue, EquipmentTarget, SlotItemInput, UtilitySlotInput } from './types';
 export type { BuildPatch } from './types';
@@ -126,7 +127,6 @@ function equipmentRows(before: SlotItemInput[] | undefined, after: SlotItemInput
   return rows;
 }
 
-const UTILITY_SLOTS = new Set(['Flask 1', 'Flask 2', 'Charm 1', 'Charm 2', 'Charm 3']);
 
 function flaskPatch(before: UtilitySlotInput[] | undefined, after: UtilitySlotInput[] | undefined,
   itemErrors: readonly { slot: string }[] | undefined): BuildPatch | undefined {
@@ -139,13 +139,13 @@ function flaskPatch(before: UtilitySlotInput[] | undefined, after: UtilitySlotIn
     // Text, order or identity changes reparse equipment wholesale; only the
     // selection of already-parsed rows is incremental.
     if (!previous || previous.slot !== next.slot || previous.text !== next.text) return;
-    if (!UTILITY_SLOTS.has(next.slot)) return;
+    if (!UTILITY_SLOTS.includes(next.slot)) return;
     if (previous.active !== next.active) changed = true;
     slots.push({ slot: next.slot, active: next.active !== false });
   }
   if (!changed) return;
   // A row whose text failed to parse has no item to re-partition; rebase.
-  if ((itemErrors ?? []).some(issue => UTILITY_SLOTS.has(issue.slot))) return;
+  if ((itemErrors ?? []).some(issue => UTILITY_SLOTS.includes(issue.slot))) return;
   return { op: 'flask_active', slots };
 }
 

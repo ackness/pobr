@@ -137,7 +137,7 @@ Reverie（Shaman Mantle）的 `unique_body_armour_life_flask_life_recovery_+%_fi
 
 ### 启用状态与单次使用
 
-咒符／药剂的“Used when ...”（`local_flask_use_on_*`、`local_charm_trigger_when_cursed`）按启用物品约定识别，不计算触发频率。只有启用且未超槽位的咒符才视为当前生效；`charm_effect_+%` 不放大关闭咒符。
+咒符／药剂的“Used when ...”（`local_flask_use_on_*`、`local_charm_trigger_when_cursed`）按启用物品约定识别，不计算触发频率。只有启用且未超槽位的咒符才视为当前生效；`charm_effect_+%` 不放大关闭咒符。萨满的“每个空咒符栏位 +40 精魂”按装备计数。在版本支持的槽位中，取消选用会关闭咒符效果，移除物品才会腾出栏位。
 
 `charm_recover_X_mana_when_used`（`Mods.CharmGainManaOnUse1..8`）给 `Charm<N>ManaRecoveryOnUse`；生命同类 `charm_recover_X_life_when_used`（`CharmGainLifeOnUse1..8`）给 `Charm<N>LifeRecoveryOnUse`。两者是每次使用的局部量，不受品质或再生影响。魔力药剂溢出最大魔力的 `local_unique_flask_mana_flask_recovery_can_overcap_mana_during_flask_effect` 暂不改输出，因为已有恢复量未封顶，也未模拟当前魔力。
 

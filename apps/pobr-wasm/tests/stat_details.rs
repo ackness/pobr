@@ -319,7 +319,14 @@ fn every_detail_kind_has_truthful_totals_and_derived_inputs() {
         "../examples/demo-bd-test/builds/mercenary-gemling-legionnaire-explosive-grenade/code.txt",
     ))
     .unwrap();
-    let grenade_result = std::thread::spawn(move || {
+    let six_charm_breakdowns: Vec<String> = descriptors
+        .keys()
+        .filter(|id| {
+            id.starts_with("Charm4") || id.starts_with("Charm5") || id.starts_with("Charm6")
+        })
+        .cloned()
+        .collect();
+    let (grenade_result, six_charm_result) = std::thread::spawn(move || {
         fn stage_json_tree(root: &std::path::Path, dir: &std::path::Path, prefix: &str) {
             for entry in std::fs::read_dir(dir).unwrap().flatten() {
                 let path = entry.path();
@@ -346,6 +353,10 @@ fn every_detail_kind_has_truthful_totals_and_derived_inputs() {
                     let mut jewels: Value = serde_json::from_slice(&bytes).unwrap();
                     jewels["tree_version"] = json!("1_0");
                     bytes = serde_json::to_vec(&jewels).unwrap();
+                } else if rel == "base/game_constants.json" {
+                    let mut constants: Value = serde_json::from_slice(&bytes).unwrap();
+                    constants["game"]["charm_limit_cap"] = json!(6.0);
+                    bytes = serde_json::to_vec(&constants).unwrap();
                 }
                 pobr_wasm::stage_data_bytes(&rel, bytes);
             }
@@ -355,13 +366,24 @@ fn every_detail_kind_has_truthful_totals_and_derived_inputs() {
         let common = version.parent().unwrap().join("overlay-common");
         stage_json_tree(&common, &common, "overlay-common/");
         pobr_wasm::init_staged_data_verified().unwrap();
-        calculate(
+        let grenade_result = calculate(
             json!({"pob_code": grenade_code, "breakdowns": ["GrenadesPerSecondFromCooldown"]}),
-        )
+        );
+        let six_charm_result = calculate(json!({
+            "character": {"class_name": "Witch", "level": 80},
+            "flasks": [
+                {"slot": "Charm 4", "text": "Rarity: NORMAL\nRuby Charm\nImplicits: 0\n", "active": true},
+                {"slot": "Charm 5", "text": "Rarity: NORMAL\nSapphire Charm\nImplicits: 0\n", "active": true},
+                {"slot": "Charm 6", "text": "Rarity: NORMAL\nSilver Charm\nImplicits: 0\n", "active": true},
+            ],
+            "breakdowns": six_charm_breakdowns,
+        }));
+        (grenade_result, six_charm_result)
     })
     .join()
     .unwrap();
     verify_result(&grenade_result);
+    verify_result(&six_charm_result);
     for (id, kind) in &descriptors {
         if *kind == DetailKind::Derived {
             assert!(seen.contains(id), "no fixture checks {id}");

@@ -300,7 +300,7 @@ fn dedup_seed(m: &Modifier) -> DedupSeed {
 /// the player db (repeated perform within the same Env doesn't re-merge).
 /// No-op safe: writes no state without any payload / when `mode_combat == false` (a D1 migration invariant anchor).
 /// The character's Charm slots: "Has N Charm Slots" on the belt and "+N Charm
-/// Slot" from elsewhere (`CharmLimit`), at most three; "Cannot use Charms"
+/// Slot" from elsewhere (`CharmLimit`), capped by the active game data; "Cannot use Charms"
 /// leaves none.
 pub fn charm_slots(db: &crate::ModDb, cfg: &crate::CalcConfig) -> f64 {
     db.override_(cfg, "CharmLimit")

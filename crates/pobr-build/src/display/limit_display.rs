@@ -29,6 +29,7 @@ pub(crate) fn display_value(out: &OutputTable, stat: &str) -> Option<f64> {
     let v = &out.limit_views;
     Some(match stat {
         "CharmLimit" => v.charm_limit,
+        "CharmSlotCap" => v.charm_slot_cap,
         "EnemyCurseLimit" => v.enemy_curse_limit,
         "EnemyMarkLimit" => v.enemy_mark_limit,
         "ActiveHazardLimit" => v.hazard_rune_limit,

@@ -1,6 +1,7 @@
 import { isItemModifier } from '../../lib/itemTextEdit';
 import { UnincludedModifiers } from '../shared/UnincludedModifiers';
 import { SwapGainCard } from '../items/SwapGainCard';
+import { charmSlotCap } from '../../lib/equipmentSlots';
 import { formatNumber, formatSignedNumber, formatStat } from '../../lib/statDisplay';
 import { useNavigateToPage } from '../../app/pages/navigate';
 import { useJobBeacon } from '../../app/jobs/useJobBeacon';
@@ -172,7 +173,7 @@ export function ItemReplacementCheck({ session, lang, active, objective, catalog
     if (!keepSlot) { setSnapshot(null); setChosenSlot(null); setAffixDirty(false); }
     else setChosenSlot(keepSlot);
     try {
-      const next = await compareReplacementPositions(request, input, abort.signal, { catalog, jewelSocketNodes: allocatedJewelSockets, augmentPlans: plans, includeEmptySlots: !!candidate });
+      const next = await compareReplacementPositions(request, input, abort.signal, { catalog, jewelSocketNodes: allocatedJewelSockets, augmentPlans: plans, includeEmptySlots: !!candidate, charmSlotCap: charmSlotCap(session.calc?.stats) });
       if (current()) setSnapshot({ report: next, key: nextKey, request, input, objective, catalog,
         dataVersion: session.dataVersion, treeVersion: session.treeVersion, augmentPlans: plans });
     } catch (error) {
@@ -181,7 +182,7 @@ export function ItemReplacementCheck({ session, lang, active, objective, catalog
       if (controller.current === abort) { setBusy(false); controller.current = null; }
     }
   }, [active, session.stateVersion, session.currentRequest, session.activeWeaponSet, session.dataVersion, session.treeVersion,
-    session.busy, objective, catalog, allocatedJewelSockets, stop, candidate?.kind]);
+    session.busy, session.calc, objective, catalog, allocatedJewelSockets, stop, candidate?.kind]);
   // Only an explicit paste owns a debounce; returning to this page never restarts work.
   useEffect(() => {
     if (!active || pendingPaste === null || session.busy || !catalog) return;

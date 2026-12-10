@@ -77,7 +77,7 @@ export function bootErrorLabel(lang: Lang, error: unknown): string {
 
 /** Canonical equipment slot id -> localized slot label. */
 export function slotLabel(lang: Lang, slotId: string): string {
-  const utility = /^(flask|charm)([1-3])$/i.exec(slotId);
+  const utility = /^(flask|charm)([1-6])$/i.exec(slotId);
   const canonical = utility ? `${utility[1].toLowerCase() === 'flask' ? 'Flask' : 'Charm'} ${utility[2]}` : slotId;
   return lookup(lang, 'slot', canonical) ?? slotId;
 }
@@ -149,8 +149,8 @@ export function originLabel(lang: Lang, source: string): string {
  * Fallback chain: breakdown names (`modName`) -> sidebar display catalog label -> supplementary
  * translations outside sidebar (`statExtra`, long-tail diff/Calcs entries) -> `detail` -> raw ID. */
 export function statNameLabel(lang: Lang, id: string): string {
-  const utility = /^(Flask|Charm)([1-3])(.+)$/.exec(id);
-  if (utility) {
+  const utility = /^(Flask|Charm)([1-6])(.+)$/.exec(id);
+  if (utility && (utility[1] === 'Charm' || Number(utility[2]) <= 2)) {
     const [, kind, slot, field] = utility;
     const label = lookup(lang, 'detail', `UtilityField${field}`);
     if (label) {
