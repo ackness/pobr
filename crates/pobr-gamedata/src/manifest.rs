@@ -76,12 +76,28 @@ impl GameData {
         serde_json::from_slice(&bytes).map_err(|source| LoadError::Parse { path, source })
     }
 
-    /// Enemy debuff rules described for the 1.0 patch family. A missing manifest,
-    /// a historical tree label or an unknown patch cannot opt into the new rules.
+    /// Enemy debuff and combat rules described for 1.0+ patch families (`major >= 1`).
+    /// A missing manifest, a historical tree label or an unknown patch cannot opt into them.
     pub fn uses_1_0_enemy_rules(&self) -> Result<bool, LoadError> {
+        let valid_digits =
+            |part: &str| !part.is_empty() && part.bytes().all(|c| c.is_ascii_digit());
+        let no_leading_zero = |part: &str| part.len() == 1 || !part.starts_with('0');
         Ok(self.snapshot_manifest()?.is_some_and(|manifest| {
             let mut parts = manifest.poe_version.split('.').peekable();
-            if parts.next() != Some("1") || parts.next() != Some("0") {
+            let (Some(major_str), Some(minor_str)) = (parts.next(), parts.next()) else {
+                return false;
+            };
+            if !valid_digits(major_str)
+                || !no_leading_zero(major_str)
+                || !valid_digits(minor_str)
+                || !no_leading_zero(minor_str)
+            {
+                return false;
+            }
+            let Ok(major) = major_str.parse::<u32>() else {
+                return false;
+            };
+            if major < 1 {
                 return false;
             }
             while let Some(part) = parts.next() {
@@ -91,7 +107,7 @@ impl GameData {
                 } else {
                     part
                 };
-                if digits.is_empty() || !digits.bytes().all(|c| c.is_ascii_digit()) {
+                if !valid_digits(digits) {
                     return false;
                 }
             }
@@ -668,15 +684,20 @@ mod tests {
             ("1.0.0b", true),
             ("1.0.1c", true),
             ("1.0.0.1b", true),
+            ("1.1", true),
+            ("1.1.0", true),
+            ("1.1.0b", true),
+            ("2.0.0", true),
             ("1.0b", false),
             ("1.0.b", false),
             ("1.0.0bb", false),
             ("1.0.0B", false),
             ("1.0.0b.1", false),
             ("1.01.0", false),
+            ("01.0", false),
             ("1.0.", false),
             ("1.0.preview", false),
-            ("1.1.0", false),
+            ("0.5.5.10", false),
             ("0_5", false),
         ] {
             let manifest = serde_json::json!({"schema_version": 2, "poe_version": patch, "languages": [], "domains": {"base": [], "overlay": []}});

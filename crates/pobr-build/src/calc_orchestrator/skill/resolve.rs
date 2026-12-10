@@ -426,10 +426,12 @@ pub(in crate::calc_orchestrator) fn gem_property_bonuses(
     // catalog only (as the calculation reads them), custom modifiers.
     let config = &build.config;
     bonuses.extend(
-        config
-            .global_modifier_texts
-            .iter()
-            .filter_map(|line| parse_gem_property_bonus(line)),
+        crate::config_resolve::effective_global_modifier_texts(
+            config,
+            data.constants.poe_1_0_enemy_rules,
+        )
+        .iter()
+        .filter_map(|line| parse_gem_property_bonus(line)),
     );
     if data.config_catalog.is_some()
         && let Some(ConfigInputValue::Text(text)) = config.raw_inputs.values.get("customMods")

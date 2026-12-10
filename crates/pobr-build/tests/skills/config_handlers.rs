@@ -1634,3 +1634,49 @@ fn one_zero_updates_exposure_default_retires_qimah_and_keeps_other_interludes() 
     assert_eq!(custom_cold["effects"][0]["value"]["value"], 15.0);
     assert_eq!(custom_cold["tooltip"], "Custom -15% Cold Resistance.");
 }
+
+#[test]
+fn one_zero_retires_qimah_seven_pillars_in_calculation_while_keeping_other_interludes() {
+    use pobr_build::{DataOrchestratorOptions, calculate_with_data, parse_build};
+
+    let mut data = crate::test_data().clone();
+    let xml = r#"<PathOfBuilding2>
+<Build level="50" className="Warrior" mainSocketGroup="1"/>
+<Config>
+  <Input name="questInterlude 2QimahSeven Pillars" string="5% increased Experience Gain&#10;-5% to all Elemental Resistances&#10;3% reduced Movement Speed"/>
+  <Input name="questInterlude 3Kriar VillageLythara" string="+40 to Spirit"/>
+</Config>
+</PathOfBuilding2>"#;
+    let build = parse_build(xml).expect("parse build with Qimah quest reward");
+
+    std::sync::Arc::make_mut(&mut data.constants).poe_1_0_enemy_rules = false;
+    let legacy = calculate_with_data(&build, &data, &DataOrchestratorOptions::default())
+        .expect("calculate 0.5 build");
+
+    std::sync::Arc::make_mut(&mut data.constants).poe_1_0_enemy_rules = true;
+    let one_zero = calculate_with_data(&build, &data, &DataOrchestratorOptions::default())
+        .expect("calculate 1.0 build");
+
+    assert!(
+        (one_zero.fire_resistance - legacy.fire_resistance - 5.0).abs() < 1e-6,
+        "1.0 should retire Qimah -5% ele res: legacy={}, one_zero={}",
+        legacy.fire_resistance,
+        one_zero.fire_resistance
+    );
+    assert!(
+        (one_zero.effective_movement_speed_mod - legacy.effective_movement_speed_mod - 0.03).abs()
+            < 1e-6,
+        "1.0 should retire Qimah 3% reduced movement speed: legacy={}, one_zero={}",
+        legacy.effective_movement_speed_mod,
+        one_zero.effective_movement_speed_mod
+    );
+    assert_eq!(one_zero.spirit, legacy.spirit);
+    assert!(one_zero.spirit >= 40.0, "spirit={}", one_zero.spirit);
+    assert!(
+        build
+            .config
+            .raw_inputs
+            .values
+            .contains_key("questInterlude 2QimahSeven Pillars")
+    );
+}
