@@ -138,5 +138,28 @@ describe('passive graph', () => {
       added: [50],
       path: [50],
     });
+    expect(shortestPathToTarget(
+      graph,
+      new Set([1]),
+      1,
+      40,
+      [{ source: 1, nodes: [], roots: [12] }],
+      blockedMastery,
+    )).toEqual({
+      added: [40],
+      path: [12, 40],
+    });
+    // Traversing through an already-allocated disconnected radius node still requires connecting from the trunk at 0 extra cost for that node.
+    expect(shortestPathToTarget(
+      graph,
+      new Set([1, 12]),
+      1,
+      40,
+      [{ source: 1, nodes: [12], roots: [] }],
+      blockedMastery,
+    )).toEqual({
+      added: [10, 11, 40],
+      path: [1, 10, 11, 12, 40],
+    });
   });
 });

@@ -30,8 +30,8 @@ import {
 } from '../../lib/passiveGraph';
 import { isAttributeNode as isAttrNode, treeExtent, type ViewBox } from '../../lib/treeGeometry';
 import { diffStats, type DiffEntry } from '../../lib/compare';
-import { TreeHoverBenefits } from './TreeHoverBenefits';
-import { treeStatDelta, treeStatLabel, powerGain } from './treePresentation';
+import { TreeTooltipBenefit } from './TreeTooltipBenefit';
+import { treeStatDelta } from './treePresentation';
 import { AppSelect } from '../shared/AppSelect';
 import { TreeOptimizer, type TreeOptimizerState } from './TreeOptimizer';
 import type { PassivePlan } from '../../lib/passivePlanner';
@@ -161,10 +161,12 @@ export function TreeCanvas({ focusNode, consumedLocation, ascendancyFocus, alloc
   };
   /** Allocate/refund delta for hovered node (debounced recalc, invalidated per `stateVersion`). */
   const [refundReceipt, setRefundReceipt] = useState<RefundReceipt | null>(null);
-  const [hoverGain, setHoverGain] = useState<number | null>(null);
-  const [hoverCalculating, setHoverCalculating] = useState(false);
-  const [hoverCalcFailed, setHoverCalcFailed] = useState(false);
-  const [hoverDiff, setHoverDiff] = useState<DiffEntry[] | null>(null);
+  const [hoverOutcome, setHoverOutcome] = useState<{
+    key: string;
+    diffs: DiffEntry[] | null;
+    gain: number | null;
+    failed: boolean;
+  } | null>(null);
   const [viewBox, setCameraView] = useState<ViewBox | null>(null);
   const [routeFocus, setRouteFocus] = useState<{ preview: RoutePreview; scope: RouteScope | null }>();
   const routeScope = routePreview && routeFocus?.preview === routePreview ? routeFocus.scope : routePreview && 'all';
@@ -253,34 +255,35 @@ export function TreeCanvas({ focusNode, consumedLocation, ascendancyFocus, alloc
   const importProblem = needsTreeConversion(importCheckReason) || needsTreeConversion(editError);
   const disconnectedImport = (connectivityState?.key === connectivityKey ? connectivityState.disconnected : localDisconnected)
     || isDisconnectedTree(importCheckReason) || isDisconnectedTree(editError);
-  const selectedPlan = useMemo(() => resolveTreeHoverPlan({
+  const planContext = useMemo(() => ({
     request: editRequest,
-    target: selectedSkill,
     allocated,
+    graph,
+    nodesBySkill: byId,
+    root: startSkill,
+    implicitStarts,
+    grants,
+    ascendancyId: currentAscId,
+  }), [editRequest, allocated, graph, byId, startSkill, implicitStarts, grants, currentAscId]);
+  const selectedPlan = useMemo(() => resolveTreeHoverPlan({
+    ...planContext,
+    target: selectedSkill,
     action: selectedAllocated ? 'refund' : 'allocate',
     editPreview: selectedPreview,
-    graph,
-    nodesBySkill: byId,
-    root: startSkill,
-    implicitStarts,
-    grants,
-    ascendancyId: currentAscId,
-    disconnectedImport,
-  }), [editRequest, selectedSkill, allocated, selectedAllocated, selectedPreview, graph, byId, startSkill, implicitStarts, grants, currentAscId, disconnectedImport]);
+  }), [planContext, selectedSkill, selectedAllocated, selectedPreview]);
   const hoverPlan = useMemo(() => resolveTreeHoverPlan({
-    request: editRequest,
+    ...planContext,
     target: hover?.skill ?? null,
-    allocated,
     action: hover && allocated.has(hover.skill) ? 'refund' : 'allocate',
     editPreview: hoverPreview,
-    graph,
-    nodesBySkill: byId,
-    root: startSkill,
-    implicitStarts,
-    grants,
-    ascendancyId: currentAscId,
-    disconnectedImport,
-  }), [editRequest, hover, allocated, hoverPreview, graph, byId, startSkill, implicitStarts, grants, currentAscId, disconnectedImport]);
+  }), [planContext, hover, allocated, hoverPreview]);
+  const hoverCalcKey = useMemo(
+    () => (hover && hoverPlan && session.calc && editRequest
+      ? JSON.stringify([hover.skill, hoverPlan.calculationRequest, session.stateVersion, heatStat])
+      : null),
+    [hover, hoverPlan, session.calc, editRequest, session.stateVersion, heatStat],
+  );
+  const activeHoverOutcome = hoverCalcKey && hoverOutcome?.key === hoverCalcKey ? hoverOutcome : null;
   useLayoutEffect(() => { setEditError(null); }, [session.stateVersion]);
   const selectedPath = selectedPreview?.result?.added ?? [];
   const previewNode = hover ?? (jewelSocket === null ? selectedNode : null);
@@ -535,22 +538,25 @@ export function TreeCanvas({ focusNode, consumedLocation, ascendancyFocus, alloc
 
   // Preview the full edit (validated or hypothetical over-budget / cross-set route), including dependent refunds.
   useEffect(() => {
-    setHoverDiff(null); setHoverGain(null); setHoverCalculating(false); setHoverCalcFailed(false);
-    if (!hover || !hoverPlan || session.busy || !session.calc || !editRequest) return;
+    if (!hoverCalcKey || !hoverPlan || session.busy || !session.calc) return;
     let cancelled = false;
-    setHoverCalculating(true);
+    const baselineCalc = session.calc;
     const timer = setTimeout(() => {
       getBackend().then(backend => backend.calculateBuild({ ...hoverPlan.calculationRequest, breakdowns: [] }))
         .then(next => {
           if (cancelled) return;
-          setHoverDiff(diffStats(session.calc!.stats, next.stats));
-          setHoverGain(treeStatDelta(session.calc, next, heatStat));
+          setHoverOutcome({
+            key: hoverCalcKey,
+            diffs: diffStats(baselineCalc.stats, next.stats),
+            gain: treeStatDelta(baselineCalc, next, heatStat),
+            failed: false,
+          });
         }).catch(() => {
-          if (!cancelled) setHoverCalcFailed(true);
-        }).finally(() => { if (!cancelled) setHoverCalculating(false); });
+          if (!cancelled) setHoverOutcome({ key: hoverCalcKey, diffs: null, gain: null, failed: true });
+        });
     }, 300);
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [hover, hoverPlan, session.calc, session.stateVersion, session.busy, editRequest, heatStat]);
+  }, [hoverCalcKey, hoverPlan, session.calc, session.busy, heatStat]);
 
   // Hotkeys S/D/I (or 1/2/3): select inside popover when open; directly allocate or switch hovered travel attribute node.
   useLayoutEffect(() => {
@@ -767,55 +773,23 @@ export function TreeCanvas({ focusNode, consumedLocation, ascendancyFocus, alloc
             onPointerLeave={leaveHover}
             onFocus={focusHover}
             onBlur={blurHover}
-            benefit={(() => {
-              const hoverAllocated = allocated.has(hover.skill);
-              const hoverIsStart = hover.skill === startSkill;
-              const hoverUnsupported = hover.kind === 'mastery';
-              const hoverPointCount = hoverPlan?.pointCount ?? 0;
-              const hoverPending = hoverPreview === null || (Boolean(hoverPlan) && hoverCalculating);
-              const hoverNoteKey = hoverPlan?.note === 'over_budget'
-                ? 'tree.hoverOverBudget'
-                : hoverPlan?.note === 'cross_set'
-                  ? 'tree.hoverCrossSet'
-                  : null;
-              if (hoverIsStart) return <div className="tooltip-benefit"><p className="tooltip-benefit-note">{tt('tree.currentStart')}</p></div>;
-              if (hoverUnsupported) return <div className="tooltip-benefit"><p className="tooltip-benefit-note">{tt('tree.unsupportedNode')}</p></div>;
-              return (
-                <div className="tooltip-benefit">
-                  <span className="tooltip-benefit-title">
-                    {hoverPointCount > 1
-                      ? tt(hoverAllocated ? 'diff.ifDeallocPoints' : 'diff.ifAllocPoints', { count: hoverPointCount })
-                      : tt(hoverAllocated ? 'diff.ifDealloc' : 'diff.ifAlloc')}
-                  </span>
-                  {hoverNoteKey && <p className="tooltip-benefit-note">{tt(hoverNoteKey)}</p>}
-                  {hoverAllocated && !hoverDiff && (hoverPlan?.removed.length ?? 0) > 1 && <p>{tt('tree.downstream').replace('{count}', String(hoverPlan!.removed.length - 1))}</p>}
-                  {heatStat && !hoverAllocated && (
-                    <p>
-                      {hoverGain !== null
-                        ? hoverPointCount > 1
-                          ? tt('tree.pathGainWithAvg', {
-                              count: hoverPointCount,
-                              stat: treeStatLabel(lang, heatStat),
-                              total: powerGain(hoverGain, heatStat, lang),
-                              avg: powerGain(hoverGain / hoverPointCount, heatStat, lang),
-                            })
-                          : tt('tree.pathGain').replace('{stat}', treeStatLabel(lang, heatStat)).replace('{value}', powerGain(hoverGain, heatStat, lang))
-                        : tt('tree.pathGain').replace('{stat}', treeStatLabel(lang, heatStat)).replace('{value}',
-                            hoverPending ? tt('tree.deltaPending') : tt('tree.deltaUnavailable'))}
-                    </p>
-                  )}
-                  {hoverDiff ? (
-                    <TreeHoverBenefits diffs={hoverDiff} lang={lang} refundCount={hoverPlan?.removed.length} pointCount={hoverPointCount || 1} />
-                  ) : hoverPending || (hoverPlan && !hoverCalcFailed && Boolean(session.calc) && Boolean(editRequest)) || session.busy ? (
-                    <p role="status" className="tooltip-benefit-note">{tt('tree.deltaPending')}</p>
-                  ) : !hoverPlan && hoverPreview && !hoverPreview.valid && !hoverCalcFailed ? (
-                    <p role="status" className="tooltip-benefit-note">{tt(hoverPreview.reason === 'invalid_import' ? 'tree.invalidImport' : 'tree.unallocatable')}</p>
-                  ) : (
-                    <p role="status" className="tooltip-benefit-note">{tt('tree.deltaUnavailable')}</p>
-                  )}
-                </div>
-              );
-            })()}
+            benefit={(
+              <TreeTooltipBenefit
+                node={hover}
+                allocated={allocated.has(hover.skill)}
+                startSkill={startSkill}
+                preview={hoverPreview}
+                plan={hoverPlan}
+                diffs={activeHoverOutcome?.diffs ?? null}
+                heatStat={heatStat}
+                heatGain={activeHoverOutcome?.gain ?? null}
+                calcFailed={activeHoverOutcome?.failed ?? false}
+                hasBaseline={Boolean(session.calc)}
+                hasEditRequest={Boolean(editRequest)}
+                sessionBusy={session.busy}
+                lang={lang}
+              />
+            )}
           />
         )}
         {attrPicker && (

@@ -2,6 +2,7 @@ import type { ComponentProps } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { CalculateBuildResponse, TreeEditResponse } from '../../api/types';
+import type { TreeHoverPlan } from './hoverPreviewPlan';
 import { TreeNodeChanges } from './TreeNodeChanges';
 
 const ui = vi.hoisted(() => ({ value: null as unknown, open: false, effects: [] as (() => void | (() => void))[],
@@ -113,4 +114,43 @@ test('completed changes survive pointer renders and reopening; closed pending re
   render(next);
   toggle(false, next); await flush();
   expect(ui.calculate).toHaveBeenCalledTimes(1);
+});
+
+test('hypothetical over-budget plan calculates with merged attribute choices and renders total + average changes', async () => {
+  const plan: TreeHoverPlan = {
+    added: [2, 3],
+    removed: [],
+    promoted: [],
+    path: [1, 2, 3],
+    pointCount: 2,
+    hypothetical: true,
+    note: 'over_budget',
+    calculationRequest: {
+      allocated_nodes: [1, 2, 3],
+      attribute_choices: { '1': 'int' },
+    },
+  };
+  const next = {
+    ...props,
+    request: { allocated_nodes: [1], attribute_choices: { '1': 'int' as const } },
+    allocated: false,
+    preview: { valid: false, reason: 'passive_point_budget', result: null },
+    plan,
+    attributeChoices: { '2': 'str' as const },
+  };
+  ui.calculate.mockResolvedValueOnce(result(160));
+  toggle(true, next);
+  await flush();
+  expect(ui.calculate).toHaveBeenLastCalledWith(expect.objectContaining({
+    allocated_nodes: [1, 2, 3],
+    attribute_choices: { '1': 'int', '2': 'str' },
+    breakdowns: [],
+  }));
+  const html = render(next);
+  expect(html).toContain('If allocated (2 points):');
+  expect(html).toContain('Exceeds available passive points; showing a hypothetical preview.');
+  expect(html).toContain('Total change:');
+  expect(html).toContain('Combined DPS +60 (+60.0%)');
+  expect(html).toContain('Average per point:');
+  expect(html).toContain('Combined DPS +30 (+30.0%)');
 });

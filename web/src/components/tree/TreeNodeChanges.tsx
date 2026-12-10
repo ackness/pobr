@@ -6,6 +6,7 @@ import { bindT, type Lang } from '../../lib/i18n';
 import { treeAllocationRequest } from '../../lib/weaponSets';
 import type { TreeHoverPlan } from './hoverPreviewPlan';
 import { TreeHoverBenefits } from './TreeHoverBenefits';
+import { hoverChangeTitle, hoverPlanNoteKey } from './TreeTooltipBenefit';
 
 /** The same validated (or hypothetical over-budget / cross-set) full-route changes are available from the node inspector. */
 export function TreeNodeChanges({ request, preview, plan = null, baseline, busy, allocated, lang, attributeChoices }: {
@@ -42,18 +43,11 @@ export function TreeNodeChanges({ request, preview, plan = null, baseline, busy,
     return () => { cancelled = true; clearTimeout(timer); };
   }, [key, ready, open, calculationRequest, baseline]);
   const result = ready && resolved?.key === key ? resolved : null;
-  const summaryLabel = pointCount > 1
-    ? tt(allocated ? 'diff.ifDeallocPoints' : 'diff.ifAllocPoints', { count: pointCount })
-    : tt(allocated ? 'diff.ifDealloc' : 'diff.ifAlloc');
-  const noteKey = plan?.note === 'over_budget'
-    ? 'tree.hoverOverBudget'
-    : plan?.note === 'cross_set'
-      ? 'tree.hoverCrossSet'
-      : null;
+  const noteKey = hoverPlanNoteKey(plan?.note ?? null);
   return <details className="tree-node-changes" onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary className="disclosure">{summaryLabel}</summary>
+    <summary className="disclosure">{hoverChangeTitle(allocated, pointCount, lang)}</summary>
     {noteKey && <p className="tooltip-benefit-note">{tt(noteKey)}</p>}
     {result?.diffs ? <TreeHoverBenefits diffs={result.diffs} lang={lang} refundCount={refundCount} pointCount={pointCount} />
-      : <p role="status">{busy || (!preview && !plan) || ready && !result ? tt('tree.deltaPending') : tt('tree.deltaUnavailable')}</p>}
+      : <p role="status">{busy || (Boolean(request) && !preview && !plan) || ready && !result ? tt('tree.deltaPending') : tt('tree.deltaUnavailable')}</p>}
   </details>;
 }

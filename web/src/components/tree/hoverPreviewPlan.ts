@@ -32,7 +32,6 @@ export interface ResolveTreeHoverPlanInput {
   implicitStarts?: ReadonlySet<number>;
   grants: readonly PassiveAllocationGrant[];
   ascendancyId?: string | null;
-  disconnectedImport?: boolean;
 }
 
 const BUDGET_FAILURE_REASONS = new Set([
@@ -54,7 +53,6 @@ function filterByNodes<T>(record: Record<string, T> | undefined, kept: ReadonlyS
 function buildRequestWithActiveNodes(
   request: CalculateBuildRequest,
   nextAllocated: number[],
-  stripFromOtherSet: ReadonlySet<number> = new Set(),
 ): CalculateBuildRequest {
   const kept = new Set(nextAllocated);
   const next: CalculateBuildRequest = {
@@ -63,17 +61,32 @@ function buildRequestWithActiveNodes(
     attribute_choices: filterByNodes(request.attribute_choices, kept),
     jewels: request.jewels?.filter(jewel => kept.has(jewel.socket_node)),
   };
-  if (request.weapon_swap && stripFromOtherSet.size > 0) {
+  if (request.weapon_swap) {
     const activeIndex = request.weapon_swap.active === 2 ? 1 : 0;
     const otherIndex = activeIndex === 0 ? 1 : 0;
     const exclusive: [number[], number[]] = [
       [...request.weapon_swap.exclusive_nodes[0]],
       [...request.weapon_swap.exclusive_nodes[1]],
     ];
-    exclusive[otherIndex] = exclusive[otherIndex].filter(id => !stripFromOtherSet.has(id));
+    // Preserve preview_tree_edit_json invariants: exclusive[active] ⊆ allocated and exclusive[other] ∩ allocated = ∅.
+    exclusive[activeIndex] = exclusive[activeIndex].filter(id => kept.has(id));
+    exclusive[otherIndex] = exclusive[otherIndex].filter(id => !kept.has(id));
     next.weapon_swap = { ...request.weapon_swap, exclusive_nodes: exclusive };
   }
   return next;
+}
+
+function findAscendancyRoot(
+  nodesBySkill: ReadonlyMap<number, PassiveNode>,
+  ascendancyId: string | null,
+): number | null {
+  if (!ascendancyId) return null;
+  for (const node of nodesBySkill.values()) {
+    if (node.kind === 'ascendancy_start' && node.ascendancy_id === ascendancyId) {
+      return node.skill;
+    }
+  }
+  return null;
 }
 
 /** Resolve either an authoritative WASM tree edit or a hypothetical shortest-path preview for multi-node tooltips. */
@@ -89,7 +102,6 @@ export function resolveTreeHoverPlan({
   implicitStarts = new Set(),
   grants,
   ascendancyId = null,
-  disconnectedImport = false,
 }: ResolveTreeHoverPlanInput): TreeHoverPlan | null {
   if (!request || target === null || !editPreview) return null;
 
@@ -101,7 +113,6 @@ export function resolveTreeHoverPlan({
     const nextActive = new Set([...res.allocation.shared, ...res.allocation.exclusive[activeIndex]]);
     const newlyActive = [...nextActive].filter(id => !allocated.has(id));
     if (action === 'allocate' && newlyActive.length === 0 && res.added.length > 0) {
-      const addedSet = new Set(res.added);
       const nextAllocated = [...new Set([...allocated, ...res.added])];
       return {
         added: res.added,
@@ -111,7 +122,7 @@ export function resolveTreeHoverPlan({
         pointCount: res.added.length,
         hypothetical: true,
         note: 'cross_set',
-        calculationRequest: buildRequestWithActiveNodes(request, nextAllocated, addedSet),
+        calculationRequest: buildRequestWithActiveNodes(request, nextAllocated),
       };
     }
     const pointCount = action === 'refund'
@@ -131,24 +142,40 @@ export function resolveTreeHoverPlan({
 
   const reason = editPreview.reason ?? '';
   const isBudgetBlock = BUDGET_FAILURE_REASONS.has(reason);
-  const isDisconnected = DISCONNECTED_REASONS.has(reason) || (disconnectedImport && !editPreview.result);
+  const isDisconnected = DISCONNECTED_REASONS.has(reason);
   const isRouteBlock = reason === 'no_legal_path' || reason === 'no_shared_path';
   const isWrongSet = reason === 'wrong_weapon_set';
   if (!isBudgetBlock && !isRouteBlock && !isDisconnected && !isWrongSet) return null;
 
+  const targetNode = nodesBySkill.get(target);
+
   if (action === 'refund') {
-    if ((!isDisconnected && !isWrongSet) || !allocated.has(target) || target === root) return null;
+    if ((!isDisconnected && !isWrongSet)
+      || !allocated.has(target)
+      || target === root
+      || implicitStarts.has(target)
+      || targetNode?.kind === 'ascendancy_start') {
+      return null;
+    }
     if (isWrongSet && !isDisconnected && graph) {
-      const afterTarget = new Set([...allocated].filter(id => id !== target));
-      const kept = connectedAllocation(graph, afterTarget, root, grants);
+      const mainAfter = new Set(
+        [...allocated].filter(id => id !== target && !nodesBySkill.get(id)?.ascendancy_id),
+      );
+      const keptMain = connectedAllocation(graph, mainAfter, root, grants);
+      const keptAsc = [...allocated].filter(
+        id => id !== target && Boolean(nodesBySkill.get(id)?.ascendancy_id),
+      );
+      const kept = new Set([...keptMain, ...keptAsc]);
       const removed = [...allocated].filter(id => !kept.has(id));
       const effectiveRemoved = removed.length > 0 ? removed : [target];
-      const nextAllocated = removed.length > 0 ? [...kept] : [...afterTarget];
+      const nextAllocated = removed.length > 0
+        ? [...kept]
+        : [...allocated].filter(id => id !== target);
       return {
         added: [],
         removed: effectiveRemoved,
         promoted: [],
-        path: effectiveRemoved,
+        path: [],
         pointCount: effectiveRemoved.length,
         hypothetical: true,
         note: 'cross_set',
@@ -160,7 +187,7 @@ export function resolveTreeHoverPlan({
       added: [],
       removed: [target],
       promoted: [],
-      path: [target],
+      path: [],
       pointCount: 1,
       hypothetical: true,
       note: null,
@@ -168,24 +195,35 @@ export function resolveTreeHoverPlan({
     };
   }
 
-  if (isWrongSet) return null;
+  if (isWrongSet || !graph || allocated.has(target)) return null;
+  if (!targetNode || targetNode.kind === 'ascendancy_start' || targetNode.kind === 'mastery') return null;
 
-  if (!graph || allocated.has(target)) return null;
+  const targetAsc = targetNode.ascendancy_id ?? null;
+  const ascRoot = findAscendancyRoot(nodesBySkill, ascendancyId);
+  if (targetAsc && (targetAsc !== ascendancyId || ascRoot === null)) return null;
+
+  const routeRoot = targetAsc ? ascRoot : root;
+  const routeGrants = targetAsc ? [] : grants;
 
   const canTraverse = (skill: number) => {
     const node = nodesBySkill.get(skill);
     if (!node || node.kind === 'mastery') return false;
-    if (allocated.has(skill) || skill === root) return true;
-    if (implicitStarts.has(skill)) return false;
-    if (node.ascendancy_id && node.ascendancy_id !== ascendancyId) return false;
+    if (allocated.has(skill)) return true;
+    if (targetAsc) {
+      if (skill === ascRoot) return true;
+      if (node.kind === 'ascendancy_start' || node.ascendancy_id !== targetAsc) return false;
+    } else {
+      if (skill === root) return true;
+      if (implicitStarts.has(skill) || node.ascendancy_id) return false;
+    }
     if (node.unlock_constraint?.ascendancy && node.unlock_constraint.ascendancy !== ascendancyId) return false;
+    if (node.unlock_constraint?.nodes.some(id => !allocated.has(id))) return false;
     return true;
   };
 
-  const route = shortestPathToTarget(graph, allocated, root, target, grants, canTraverse);
+  const route = shortestPathToTarget(graph, allocated, routeRoot, target, routeGrants, canTraverse);
   if (!route || route.added.length === 0) return null;
 
-  const addedSet = new Set(route.added);
   const otherExclusive = new Set(request.weapon_swap?.exclusive_nodes[otherIndex] ?? []);
   const crossesSet = route.added.some(id => otherExclusive.has(id));
   const note: HoverPreviewNote | null = isBudgetBlock ? 'over_budget' : crossesSet ? 'cross_set' : null;
@@ -199,6 +237,6 @@ export function resolveTreeHoverPlan({
     pointCount: route.added.length,
     hypothetical: true,
     note,
-    calculationRequest: buildRequestWithActiveNodes(request, nextAllocated, addedSet),
+    calculationRequest: buildRequestWithActiveNodes(request, nextAllocated),
   };
 }

@@ -10,7 +10,7 @@ const NAMED_STATS = new Set(STAT_SECTIONS.flatMap(section => section.rows.map(ro
 export function formatHoverDelta(diff: DiffEntry, lang: Lang, divisor = 1): string {
   const format = statFormat(diff.id);
   const divided = diff.delta / Math.max(1, divisor);
-  const displayFormat = divisor > 1 && format === 'int' ? 'float2' : format;
+  const displayFormat = divisor > 1 && (format === 'int' || format === 'pierce') ? 'float2' : format;
   const absolute = formatComparisonDelta(divided, displayFormat, lang);
   if (isPercentageStat(format) || !(diff.before > 0)) return absolute;
   const pct = (divided / diff.before) * 100;

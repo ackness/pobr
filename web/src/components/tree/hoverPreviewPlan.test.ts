@@ -41,7 +41,11 @@ describe('resolveTreeHoverPlan', () => {
     pnode(23, [10, 24]),
     pnode(24, [23], 'notable'),
     pnode(30, [1], 'mastery'),
-    pnode(40, [1], 'normal', { ascendancy_id: 'BloodMage' }),
+    pnode(40, [41], 'ascendancy_start', { ascendancy_id: 'BloodMage' }),
+    pnode(41, [40, 42], 'normal', { ascendancy_id: 'BloodMage' }),
+    pnode(42, [41], 'notable', { ascendancy_id: 'BloodMage' }),
+    pnode(50, [1, 51], 'normal', { unlock_constraint: { nodes: [20] } }),
+    pnode(51, [50], 'notable'),
   ];
   const graph = buildPassiveGraph(nodes);
   const bySkill = new Map(nodes.map(node => [node.skill, node]));
@@ -146,7 +150,7 @@ describe('resolveTreeHoverPlan', () => {
     })).toBeNull();
     expect(resolveTreeHoverPlan({
       request: baseRequest(),
-      target: 40,
+      target: 41,
       allocated: new Set([1, 10]),
       action: 'allocate',
       editPreview: preview,
@@ -170,13 +174,138 @@ describe('resolveTreeHoverPlan', () => {
       nodesBySkill: bySkill,
       root: 1,
       grants: [],
-      disconnectedImport: true,
     });
     expect(plan?.hypothetical).toBe(true);
     expect(plan?.removed).toEqual([10]);
+    expect(plan?.path).toEqual([]);
     expect(plan?.pointCount).toBe(1);
     expect(plan?.calculationRequest.allocated_nodes).toEqual([1]);
+    expect(plan?.calculationRequest.weapon_swap?.exclusive_nodes[1]).toEqual([]);
     expect(plan?.calculationRequest.jewels).toEqual([]);
+  });
+
+  it('rejects protected roots on disconnected refund fallbacks', () => {
+    const preview: TreeEditResponse = { valid: false, reason: 'disconnected_shared_path', result: null };
+    expect(resolveTreeHoverPlan({
+      request: baseRequest({ allocated_nodes: [1, 10, 40] }),
+      target: 40,
+      allocated: new Set([1, 10, 40]),
+      action: 'refund',
+      editPreview: preview,
+      graph,
+      nodesBySkill: bySkill,
+      root: 1,
+      grants: [],
+      ascendancyId: 'BloodMage',
+    })).toBeNull();
+    expect(resolveTreeHoverPlan({
+      request: baseRequest(),
+      target: 10,
+      allocated: new Set([1, 10]),
+      action: 'refund',
+      editPreview: { valid: false, reason: 'protected_root', result: null },
+      graph,
+      nodesBySkill: bySkill,
+      root: 1,
+      implicitStarts: new Set([10]),
+      grants: [],
+    })).toBeNull();
+  });
+
+  it('rejects overlapping_allocations and backend_unavailable failures cleanly', () => {
+    for (const reason of ['overlapping_allocations', 'shared_only_node', 'unknown_node', 'backend_unavailable', 'protected_root']) {
+      expect(resolveTreeHoverPlan({
+        request: baseRequest(),
+        target: 22,
+        allocated: new Set([1, 10]),
+        action: 'allocate',
+        editPreview: { valid: false, reason, result: null },
+        graph,
+        nodesBySkill: bySkill,
+        root: 1,
+        grants: [],
+      })).toBeNull();
+    }
+  });
+
+  it('resolves ascendancy over-budget routes from ascendancy_start for both empty and partial ascendancies', () => {
+    const preview: TreeEditResponse = { valid: false, reason: 'ascendancy_point_budget', result: null };
+    const fromStart = resolveTreeHoverPlan({
+      request: baseRequest(),
+      target: 42,
+      allocated: new Set([1, 10]),
+      action: 'allocate',
+      editPreview: preview,
+      graph,
+      nodesBySkill: bySkill,
+      root: 1,
+      grants: [],
+      ascendancyId: 'BloodMage',
+    });
+    expect(fromStart?.hypothetical).toBe(true);
+    expect(fromStart?.note).toBe('over_budget');
+    expect(fromStart?.added).toEqual([41, 42]);
+    expect(fromStart?.path).toEqual([40, 41, 42]);
+    expect(fromStart?.pointCount).toBe(2);
+
+    const fromPartial = resolveTreeHoverPlan({
+      request: baseRequest({ allocated_nodes: [1, 10, 40, 41] }),
+      target: 42,
+      allocated: new Set([1, 10, 40, 41]),
+      action: 'allocate',
+      editPreview: preview,
+      graph,
+      nodesBySkill: bySkill,
+      root: 1,
+      grants: [],
+      ascendancyId: 'BloodMage',
+    });
+    expect(fromPartial?.added).toEqual([42]);
+    expect(fromPartial?.path).toEqual([41, 42]);
+    expect(fromPartial?.pointCount).toBe(1);
+  });
+
+  it('enforces unlock_constraint.nodes on target and intermediate traversal', () => {
+    const preview: TreeEditResponse = { valid: false, reason: 'no_legal_path', result: null };
+    expect(resolveTreeHoverPlan({
+      request: baseRequest(),
+      target: 50,
+      allocated: new Set([1, 10]),
+      action: 'allocate',
+      editPreview: preview,
+      graph,
+      nodesBySkill: bySkill,
+      root: 1,
+      grants: [],
+    })).toBeNull();
+    expect(resolveTreeHoverPlan({
+      request: baseRequest(),
+      target: 51,
+      allocated: new Set([1, 10]),
+      action: 'allocate',
+      editPreview: preview,
+      graph,
+      nodesBySkill: bySkill,
+      root: 1,
+      grants: [],
+    })).toBeNull();
+
+    const unlocked = resolveTreeHoverPlan({
+      request: baseRequest({
+        allocated_nodes: [1, 10, 20],
+        weapon_swap: { active: 2, alternate_items: [], exclusive_nodes: [[21, 22], [10]] },
+      }),
+      target: 51,
+      allocated: new Set([1, 10, 20]),
+      action: 'allocate',
+      editPreview: { valid: false, reason: 'passive_point_budget', result: null },
+      graph,
+      nodesBySkill: bySkill,
+      root: 1,
+      grants: [],
+    });
+    expect(unlocked?.added).toEqual([50, 51]);
+    expect(unlocked?.pointCount).toBe(2);
   });
 
   it('resolves no_shared_path allocation fallback along the shortest path', () => {
@@ -202,7 +331,7 @@ describe('resolveTreeHoverPlan', () => {
     expect(plan?.pointCount).toBe(3);
   });
 
-  it('computes downstream active removals for wrong_weapon_set refund previews', () => {
+  it('computes downstream active removals for wrong_weapon_set refund previews without dropping ascendancy nodes', () => {
     const preview: TreeEditResponse = {
       valid: false,
       reason: 'wrong_weapon_set',
@@ -210,7 +339,7 @@ describe('resolveTreeHoverPlan', () => {
     };
     const plan = resolveTreeHoverPlan({
       request: baseRequest({
-        allocated_nodes: [1, 10, 23, 24],
+        allocated_nodes: [1, 10, 23, 24, 41, 42],
         attribute_choices: { '1': 'str', '10': 'int', '23': 'str', '24': 'dex' },
         jewels: [{ socket_node: 10, text: 'Jewel' }],
         weapon_swap: {
@@ -220,20 +349,22 @@ describe('resolveTreeHoverPlan', () => {
         },
       }),
       target: 10,
-      allocated: new Set([1, 10, 23, 24]),
+      allocated: new Set([1, 10, 23, 24, 41, 42]),
       action: 'refund',
       editPreview: preview,
       graph,
       nodesBySkill: bySkill,
       root: 1,
       grants: [],
+      ascendancyId: 'BloodMage',
     });
     expect(plan?.hypothetical).toBe(true);
     expect(plan?.note).toBe('cross_set');
     expect(plan?.removed).toEqual([10, 23, 24]);
-    expect(plan?.path).toEqual([10, 23, 24]);
+    expect(plan?.path).toEqual([]);
     expect(plan?.pointCount).toBe(3);
-    expect(plan?.calculationRequest.allocated_nodes).toEqual([1]);
+    expect(plan?.calculationRequest.allocated_nodes).toEqual([1, 41, 42]);
+    expect(plan?.calculationRequest.weapon_swap?.exclusive_nodes[1]).toEqual([]);
     expect(plan?.calculationRequest.jewels).toEqual([]);
   });
 
