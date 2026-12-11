@@ -318,9 +318,14 @@ fn energy_trigger_modifiers<S: TriggerSubCalc>(
         if !ctx.energy_triggers {
             let effect = data.effect(&gem.skill_id)?;
             if ms_per_energy.is_none()
-                || !["GeneratesEnergy", "Triggers"]
+                || !effect
+                    .skill_types
                     .iter()
-                    .all(|wanted| effect.skill_types.iter().any(|kind| kind == wanted))
+                    .any(|kind| kind == "GeneratesEnergy")
+                || !effect
+                    .skill_types
+                    .iter()
+                    .any(|kind| kind == "Triggers" || kind == "TriggersOtherSkill")
             {
                 return None;
             }
@@ -736,6 +741,7 @@ fn triggering_half<'a>(
     }
     let half = supporting_half(data, group, &meta.skill_id, skill_id)?;
     if !has("Triggers")
+        && !has("TriggersOtherSkill")
         && !energy_stats(data, bonuses, meta, half)
             .all()
             .any(|stat| stat.stat.starts_with("triggered_by_"))
@@ -786,7 +792,7 @@ fn supporting_half<'a>(
 fn hits_by_hand(effect: &pobr_data::catalog::GrantedEffectDef) -> bool {
     let has = |wanted: &str| effect.skill_types.iter().any(|kind| kind == wanted);
     !effect.is_support
-        && (has("Attack") || has("Damage"))
+        && (has("Attack") || has("Damage") || has("Hit"))
         && ![
             "Meta",
             "Triggered",

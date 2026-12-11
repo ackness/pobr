@@ -294,7 +294,7 @@ pub fn spawn_minions(
             {
                 continue;
             }
-            let granted_minions: Vec<&str> = data
+            let mut granted_minions: Vec<(&str, Option<String>)> = data
                 .additional_effects(&sup_gem.skill_id)
                 .iter()
                 .map(String::as_str)
@@ -303,8 +303,10 @@ pub fn spawn_minions(
                         .is_some_and(|effect| !effect.is_support)
                         && !summoned_minions(data, extra_id, None).is_empty()
                 })
+                .map(|extra_id| (extra_id, None))
                 .collect();
-            if granted_minions.is_empty() {
+            let sup_minions = summoned_minions(data, &sup_gem.skill_id, None);
+            if granted_minions.is_empty() && sup_minions.is_empty() {
                 continue;
             }
             let host = group.gems.iter().find(|host| {
@@ -318,7 +320,41 @@ pub fn spawn_minions(
             let Some(host) = host else {
                 continue;
             };
-            for extra_id in granted_minions {
+            if granted_minions.is_empty() {
+                let host_is_attack = data
+                    .effect(&host.skill_id)
+                    .is_some_and(|effect| effect.is_attack());
+                let triggered_id = data
+                    .additional_effects(&sup_gem.skill_id)
+                    .iter()
+                    .map(String::as_str)
+                    .filter(|extra_id| {
+                        data.effect(extra_id).is_some_and(|effect| {
+                            !effect.is_support
+                                && effect.skill_types.iter().any(|t| t == "Triggered")
+                        })
+                    })
+                    .find(|extra_id| {
+                        if host_is_attack {
+                            extra_id.contains("Attack")
+                        } else {
+                            extra_id.contains("Spell")
+                        }
+                    })
+                    .or_else(|| {
+                        data.additional_effects(&sup_gem.skill_id)
+                            .iter()
+                            .map(String::as_str)
+                            .find(|extra_id| {
+                                data.effect(extra_id)
+                                    .is_some_and(|effect| !effect.is_support)
+                            })
+                    });
+                if let Some(extra_id) = triggered_id {
+                    granted_minions.push((extra_id, Some(sup_minions[0].clone())));
+                }
+            }
+            for (extra_id, inherited_minion) in granted_minions {
                 support_summons.push((
                     sup_index,
                     GemInput {
@@ -326,6 +362,7 @@ pub fn spawn_minions(
                         gem_level: host.gem_level,
                         global_level_bonus: host.global_level_bonus,
                         corrupted: host.corrupted,
+                        minion: inherited_minion,
                         ..Default::default()
                     },
                 ));
@@ -1258,6 +1295,7 @@ fn group_judgement_with_hit(
         .unwrap_or_default();
     if has_hit_damage {
         active_skill_types.insert("Damage".into());
+        active_skill_types.insert("Hit".into());
     }
     let cannot_be_supported = data.effect(skill_id).is_some_and(|e| e.cannot_be_supported);
 

@@ -112,7 +112,13 @@ impl StatMapCatalog {
         {
             return Some(entry);
         }
-        self.def.global.get(stat)
+        self.def.global.get(stat).or_else(|| match stat {
+            "support_loyalty_parent_damage_takes_%_from_companion_life" => self
+                .def
+                .global
+                .get("companion_takes_%_damage_before_you_from_support"),
+            _ => None,
+        })
     }
 
     /// Number of entries in the global section (used by dual-run reporting).

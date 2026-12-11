@@ -171,8 +171,24 @@ pub fn inspect(data_dir: &Path) -> Result<ValidationReport, String> {
     };
     let mut registry = HandlerRegistry::new();
     register_special_handlers(&mut registry).map_err(|e| e.to_string())?;
-    for entry in primary_entries.iter().chain(vendor_entries.iter()) {
+    for entry in &primary_entries {
         if let Err(e) = SpecialModRules::compile_with_skill_types(
+            std::slice::from_ref(entry),
+            &registry,
+            skill_type_table.clone(),
+        ) {
+            errors.push(format!(
+                "{}: {e}",
+                source_by_id.get(&entry.id).map_or_else(
+                    || "effective rules".into(),
+                    |origin| origin.files.join(" + ")
+                )
+            ));
+        }
+    }
+    for entry in &vendor_entries {
+        if let Err(e) = SpecialModRules::compile_with_vendor(
+            &[],
             std::slice::from_ref(entry),
             &registry,
             skill_type_table.clone(),

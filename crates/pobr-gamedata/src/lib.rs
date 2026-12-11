@@ -716,6 +716,7 @@ impl GameData {
                 })
                 .collect();
             for def in &mut sets {
+                let mut matched_any = false;
                 for set in &mut def.sets {
                     if let Some(&(idx, label)) =
                         by_key.get(&(def.effect_id.as_str(), set.set_id.as_str()))
@@ -723,6 +724,19 @@ impl GameData {
                         set.vendor_set_index = Some(idx);
                         if set.label.is_none() {
                             set.label = Some(label.to_string());
+                        }
+                        matched_any = true;
+                    }
+                }
+                // New or renamed effects absent from the compatibility label sidecar
+                // carry native GGG labels; assign 1-based ordinals to their primary
+                // and labeled sets so multi-form skills remain selectable.
+                if !matched_any {
+                    let mut next = 1u32;
+                    for (pos, set) in def.sets.iter_mut().enumerate() {
+                        if pos == 0 || set.label.is_some() {
+                            set.vendor_set_index = Some(next);
+                            next += 1;
                         }
                     }
                 }
