@@ -29,7 +29,7 @@ use std::collections::HashMap;
 
 use pobr_calc::model::modifier::Modifier;
 use pobr_data::modifier::ModType;
-use pobr_gamedata::domains::config_options::owned_config_options;
+use pobr_gamedata::domains::config_options::owned_config_options_for_rules;
 use pobr_gamedata::ruleset::ConfigCatalog;
 use pobr_rules::rules::config_interpreter::{ConfigInputValue, ConfigOutcome, interpret};
 
@@ -137,9 +137,56 @@ fn resolve_volatility_inputs(config: &mut BuildConfig) {
     }
 }
 
+/// Returns `global_modifier_texts` with lines belonging to 1.0-retired quest
+/// inputs filtered out when `poe_1_0` is enabled.
+pub(crate) fn effective_global_modifier_texts(
+    config: &crate::BuildConfig,
+    poe_1_0: bool,
+) -> Vec<String> {
+    if !poe_1_0 {
+        return config.global_modifier_texts.clone();
+    }
+    let mut retired: Vec<&str> = pobr_gamedata::domains::config_options::RETIRED_1_0_QUEST_VARS
+        .iter()
+        .filter_map(|var| config.raw_inputs.values.get(*var))
+        .filter_map(|value| match value {
+            ConfigInputValue::Text(text) => Some(crate::xml_build::quest_reward_lines(text)),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    if retired.is_empty() {
+        return config.global_modifier_texts.clone();
+    }
+    config
+        .global_modifier_texts
+        .iter()
+        .filter(|line| {
+            if let Some(pos) = retired.iter().position(|r| *r == line.as_str()) {
+                retired.swap_remove(pos);
+                false
+            } else {
+                true
+            }
+        })
+        .cloned()
+        .collect()
+}
+
 /// Resolves the consumption view of build config (see module doc for details).
+#[cfg(any(test, feature = "test-real-data"))]
 pub(crate) fn resolve_config(build: &Build, catalog: Option<&ConfigCatalog>) -> ResolvedConfig {
+    resolve_config_with_rules(build, catalog, false)
+}
+
+/// Resolves the consumption view of build config for the active ruleset.
+pub(crate) fn resolve_config_with_rules(
+    build: &Build,
+    catalog: Option<&ConfigCatalog>,
+    poe_1_0: bool,
+) -> ResolvedConfig {
     let mut config = build.config.clone();
+    config.global_modifier_texts = effective_global_modifier_texts(&build.config, poe_1_0);
     apply_remnant_inputs(&mut config);
     resolve_volatility_inputs(&mut config);
     // One arrow selection across native, XML and JSON callers. Explicit off,
@@ -225,7 +272,7 @@ pub(crate) fn resolve_config(build: &Build, catalog: Option<&ConfigCatalog>) -> 
 
     let definitions = match catalog {
         Some(catalog) => catalog.options.as_slice(),
-        None => owned_config_options(),
+        None => owned_config_options_for_rules(poe_1_0),
     };
 
     // This default needs skill information, unavailable to the generic

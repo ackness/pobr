@@ -104,8 +104,10 @@ pub fn charm_slot_in_pack(slot: &str, cap: f64) -> bool {
 pub fn item_stat(id: &str) -> Option<(&str, &str)> {
     let split = id.find(|c: char| c.is_ascii_digit())? + 1;
     let (slot, field) = id.split_at(split);
-    let valid_slot = (1..=2).any(|i| slot == format!("Flask{i}"))
-        || (1..=CHARM_SLOTS.len()).any(|i| slot == format!("Charm{i}"));
+    let valid_slot = matches!(
+        slot,
+        "Flask1" | "Flask2" | "Charm1" | "Charm2" | "Charm3" | "Charm4" | "Charm5" | "Charm6"
+    );
     (valid_slot
         && (ITEM_STATS.contains(&field)
             || (slot.starts_with("Charm") && CHARM_STATS.contains(&field))

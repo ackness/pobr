@@ -730,7 +730,7 @@ fn skill_speed_terms(db: &ModDb, cfg: &CalcConfig, input: &MinimalInput) -> Skil
         added,
         inc,
         more,
-        scaled: base * (1.0 + inc / 100.0) * more,
+        scaled: base * (1.0 + inc / 100.0).max(0.0) * more.max(0.0),
     }
 }
 
@@ -1800,7 +1800,7 @@ fn total_dps_traced(
         let scaled_rate = apply_total_time(
             db,
             cfg,
-            base_rate * (1.0 + inc_speed.value / 100.0) * more_speed.value,
+            base_rate * (1.0 + inc_speed.value / 100.0).max(0.0) * more_speed.value.max(0.0),
         );
         let uncapped_rate = super::skill_use_time::apply_min_attack_time_cap(
             db,
@@ -1825,6 +1825,16 @@ fn total_dps_traced(
                 "Added base attack time",
             );
             trace.add_edge(added.node_id, node);
+        }
+        if uncapped_rate < scaled_rate * action_speed_mod {
+            let min_time = db.sum_traced_by_name(
+                ModType::Base,
+                cfg,
+                &["MinimumAttackTime"],
+                trace,
+                "Minimum attack time",
+            );
+            trace.add_edge(min_time.node_id, node);
         }
         (action_rate, node)
     };
@@ -2631,15 +2641,15 @@ fn apply_total_time(db: &ModDb, cfg: &CalcConfig, scaled_rate: f64) -> f64 {
 /// `pub(crate)`: perform's fill stage (`effective_action_rate`, consumed by
 /// ailment/reload) and offence's main chain share this same cooldown cap (a single source across the whole chain).
 pub(crate) fn apply_cooldown_cap(db: &ModDb, cfg: &CalcConfig, uncapped_rate: f64) -> f64 {
+    if db.flag(cfg, "CooldownBypass") {
+        return uncapped_rate;
+    }
     if let Some(cd) = super::skill_mechanics::socketed_grenade_cooldown(db, cfg) {
         return if cd > 0.0 {
             uncapped_rate.min(repeats(db, cfg) / cd)
         } else {
             uncapped_rate
         };
-    }
-    if db.flag(cfg, "CooldownBypass") {
-        return uncapped_rate;
     }
     let base_cd = db.sum_by_name(ModType::Base, cfg, &["SkillCooldownBase"]);
     let extra_cd = db.sum_by_name(ModType::Base, cfg, &["CooldownRecovery"]);

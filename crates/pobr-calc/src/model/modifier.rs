@@ -371,7 +371,9 @@ impl ModTag {
             }
             // OR condition (vendor varList): matches if any var is true, then neg applies.
             ModTag::ConditionAnyOf { vars, negated } => {
-                let enabled = vars.iter().any(|v| cfg.condition(v));
+                let enabled = vars.iter().any(|v| {
+                    cfg.condition(v) || (block_charge_consumption && v == "CannotConsumeCharges")
+                });
                 if *negated { !enabled } else { enabled }
             }
             // Value-scaling / cumulative-cap / distance-interpolation tags don't
@@ -462,7 +464,10 @@ impl ModTag {
             ModTag::ConditionAnyOf { vars, .. } => {
                 let holding: Vec<&str> = vars
                     .iter()
-                    .filter(|var| cfg.condition(var))
+                    .filter(|var| {
+                        cfg.condition(var)
+                            || (block_charge_consumption && *var == "CannotConsumeCharges")
+                    })
                     .map(String::as_str)
                     .collect();
                 format!(
@@ -535,10 +540,12 @@ fn is_removable_charge_var(var: &str) -> bool {
 /// `skill_stats` / `buff_specs`; main-skill `CannotConsumeCharges` must not
 /// zero out `Removable*Charge` tags on modifiers originating from a separate buff.
 fn blocks_charge_consumption(origin: Option<&ModifierSource>, cfg: &CalcConfig) -> bool {
-    let from_independent_buff = origin.is_some_and(|src| {
+    if !cfg.skill_types_intersect(SkillTypes::CANNOT_CONSUME_CHARGES) {
+        return false;
+    }
+    !origin.is_some_and(|src| {
         src.source_id.kind == SourceKind::Buff || src.source_id.id.starts_with("buff.")
-    });
-    !from_independent_buff && cfg.skill_types_intersect(SkillTypes::CANNOT_CONSUME_CHARGES)
+    })
 }
 
 fn multiplier_for_tag(
@@ -696,6 +703,9 @@ impl Modifier {
             return false;
         }
 
+        if self.tags.is_empty() {
+            return true;
+        }
         let block_charges = blocks_charge_consumption(self.origin.as_ref(), cfg);
         self.tags.iter().all(|tag| tag.holds(cfg, block_charges))
     }
@@ -824,6 +834,10 @@ impl Modifier {
     pub(crate) fn effective_number_ref(&self, ctx: &EvalContext<'_>) -> Option<f64> {
         let cfg = ctx.cfg;
         let mut value = self.value.as_number()?;
+        if self.tags.is_empty() {
+            return Some(value);
+        }
+        let block_charges = blocks_charge_consumption(self.origin.as_ref(), cfg);
 
         for tag in &self.tags {
             match tag {
@@ -846,7 +860,6 @@ impl Modifier {
                     // PerStat's `statList`, see the mod_parser template): sum the
                     // per-component reads, then divide by div (vendor
                     // ModStore.lua:445-452 accumulates statList entries via GetStat).
-                    let block_charges = blocks_charge_consumption(self.origin.as_ref(), cfg);
                     let lookup = |v: &str| multiplier_for_tag(cfg, *actor, v, block_charges);
                     let base = if var.contains('|') {
                         var.split('|').map(&lookup).sum()
@@ -867,10 +880,9 @@ impl Modifier {
                     // the static limit takes priority; the dynamic limit_var is
                     // read from the limit_actor dimension).
                     let effective_limit = limit.or_else(|| {
-                        limit_var.as_ref().map(|lv| match limit_actor {
-                            None => cfg.multiplier(lv),
-                            Some(actor) => cfg.actor_multiplier(*actor, lv),
-                        })
+                        limit_var
+                            .as_ref()
+                            .map(|lv| multiplier_for_tag(cfg, *limit_actor, lv, block_charges))
                     });
                     // limitTotal (vendor :370-371): limit doesn't clamp mult, it
                     // caps the final contribution after value×mult instead;
@@ -911,8 +923,11 @@ impl Modifier {
                     let count = (base / div.max(f64::EPSILON) + 0.0001).floor();
                     // vendor :461-468: limit = tag.limit or GetMultiplier(self, limitVar)
                     // → mult = min(mult, limit) (limitTotal isn't implemented in this batch, see the tag doc).
-                    let effective_limit =
-                        limit.or_else(|| limit_var.as_ref().map(|lv| cfg.multiplier(lv)));
+                    let effective_limit = limit.or_else(|| {
+                        limit_var
+                            .as_ref()
+                            .map(|lv| multiplier_for_tag(cfg, None, lv, block_charges))
+                    });
                     value *= effective_limit.map_or(count, |max| count.min(max));
                 }
                 ModTag::PercentStat { stat, percent } => {

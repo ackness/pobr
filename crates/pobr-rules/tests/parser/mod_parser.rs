@@ -2800,6 +2800,7 @@ fn one_zero_target_and_two_metres_fallbacks_preserve_existing_rules_and_sources(
     // be rewritten to "enemy".
     for verb_line in [
         "Skills target 1 additional Target",
+        "Skill targets 1 additional Target",
         "Skills can target 2 additional Enemies",
         "Projectiles target up to 2 Enemies",
     ] {
@@ -2810,6 +2811,41 @@ fn one_zero_target_and_two_metres_fallbacks_preserve_existing_rules_and_sources(
             "verb-form line should not rewrite 'target': {verb_line} -> {out:?}"
         );
     }
+
+    // Non-enemy subjects ("Minions within 2 metres of you ...") must not be
+    // rewritten into enemy Condition:AtCloseRange.
+    let minion_within_2m =
+        parse_mod("Minions within 2 metres of you deal 20% increased Damage").unwrap();
+    assert!(
+        !minion_within_2m.mods.iter().any(|m| {
+            let matches_close = |tag: &ModTag| {
+                matches!(tag, ModTag::Condition { var, .. } if var == "AtCloseRange")
+            };
+            m.tags.iter().any(matches_close)
+                || matches!(
+                    &m.value,
+                    ModValue::NestedMods(inner) if inner.iter().any(|n| n.tags.iter().any(matches_close))
+                )
+        }),
+        "minion proximity must not become AtCloseRange: {minion_within_2m:?}"
+    );
+
+    // Preserving literal `pierced targets` phrases allows combined 1.0 fallbacks
+    // (`within 2 metres of you` -> AtCloseRange) to keep matching.
+    let pierced_close =
+        parse_mod("25% increased Damage against pierced targets within 2 metres of you").unwrap();
+    assert_eq!(
+        pierced_close.status,
+        ParseStatus::Parsed,
+        "{pierced_close:?}"
+    );
+    assert!(
+        pierced_close.mods.iter().any(|m| m
+            .tags
+            .iter()
+            .any(|t| matches!(t, ModTag::Condition { var, .. } if var == "AtCloseRange"))),
+        "{pierced_close:?}"
+    );
 
     // "within 2 metres" / "within 2m" -> AtCloseRange, while "per enemy/target within 2 metres" -> per enemy in close range.
     for close_line in [

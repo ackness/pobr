@@ -1169,3 +1169,125 @@ fn hammer_of_the_gods_dual_wielding_applies_damage_penalty_and_double_hits() {
         single.dps
     );
 }
+
+#[test]
+fn dual_wield_1_0_preserves_combined_cadence_for_finite_ailments_and_per_hand_for_single_weapon() {
+    let mut data = load_build_data().clone();
+    for name in ["Wooden Club", "Shortsword"] {
+        data.base_items
+            .get_mut(name)
+            .unwrap()
+            .weapon
+            .as_mut()
+            .unwrap()
+            .speed_ms = 1000;
+    }
+    std::sync::Arc::make_mut(&mut data.constants).poe_1_0_enemy_rules = true;
+
+    // Alternating dual-wield (1.0/s combined, 0.5/s per hand): finite-cap ailments
+    // apply at 1.0/s (2 active stacks over 2s duration, not halved to 1.0 stack).
+    let alternating = dual_build(Some(weapon("Wooden Club", &[])));
+    let alt_options = opts(&[
+        "Your Hits can't be Evaded",
+        "100% chance to Poison on Hit",
+        "Targets can be affected by +3 of your Poisons at the same time",
+    ]);
+    let alt_session = pobr_build::calculate_with_data_session(&alternating, &data, &alt_options)
+        .expect("alternating finite ailments");
+    assert!(
+        alt_session.unsupported_modifier_texts().is_empty(),
+        "unsupported: {:?}",
+        alt_session.unsupported_modifier_texts()
+    );
+    let poison_stage = alt_session.ailment_stage_terms("PoisonDPS").unwrap();
+    assert_eq!(poison_stage.passes.len(), 2);
+    assert!(
+        (poison_stage.passes[0].1.hits_per_second - alt_session.output().action_rate).abs() < 1e-6
+    );
+    assert!(
+        (alt_session.output().poison_active_stacks - 2.0).abs() < 1e-6,
+        "got {}",
+        alt_session.output().poison_active_stacks
+    );
+
+    // Also verify finite-cap Bleed and Ignite under alternating dual-wield.
+    let bleed_ignite_alt = opts(&[
+        "Your Hits can't be Evaded",
+        "100% chance to cause Bleeding on Hit",
+        "100% chance to Ignite",
+        "Adds 10 to 10 Fire Damage to Attacks",
+    ]);
+    let bi_session =
+        pobr_build::calculate_with_data_session(&alternating, &data, &bleed_ignite_alt)
+            .expect("alternating bleed/ignite");
+    assert!(
+        bi_session.unsupported_modifier_texts().is_empty(),
+        "unsupported: {:?}",
+        bi_session.unsupported_modifier_texts()
+    );
+    for stat in ["BleedDPS", "IgniteDPS"] {
+        let stage = bi_session.ailment_stage_terms(stat).unwrap();
+        assert_eq!(stage.passes.len(), 2, "{stat}");
+        assert!(
+            (stage.passes[0].1.hits_per_second - bi_session.output().action_rate).abs() < 1e-6,
+            "{stat}: {} vs {}",
+            stage.passes[0].1.hits_per_second,
+            bi_session.output().action_rate
+        );
+    }
+
+    // Simultaneous dual-wield (MeleeMaceMacePlayer, 1.0/s action -> 2.0/s combined hits).
+    let mut simultaneous = dual_build(Some(weapon("Wooden Club", &[])));
+    simultaneous.socket_groups = vec![
+        SocketGroup::new()
+            .with_slot("weapon1")
+            .with_active_skill("MeleeMaceMacePlayer", 20),
+    ];
+    let sim_options = opts(&[
+        "Your Hits can't be Evaded",
+        "100% chance to Poison on Hit",
+        "Targets can be affected by +3 of your Poisons at the same time",
+    ]);
+    let sim_session = pobr_build::calculate_with_data_session(&simultaneous, &data, &sim_options)
+        .expect("simultaneous finite poison");
+    assert!(
+        sim_session.unsupported_modifier_texts().is_empty(),
+        "unsupported: {:?}",
+        sim_session.unsupported_modifier_texts()
+    );
+    let sim_stage = sim_session.ailment_stage_terms("PoisonDPS").unwrap();
+    assert_eq!(sim_stage.passes.len(), 2);
+    assert!(
+        (sim_stage.passes[0].1.hits_per_second - 2.0 * sim_session.output().action_rate).abs()
+            < 1e-6
+    );
+    // MeleeMaceMacePlayer has -30% attack speed while dual wielding (0.7/s action -> 1.4/s
+    // combined hits over 2.0s duration = 2.8 active stacks).
+    let expected_sim_stacks =
+        2.0 * sim_session.output().action_rate * sim_stage.passes[0].1.duration;
+    assert!(
+        (expected_sim_stacks - 2.8).abs() < 1e-6,
+        "expected 2.8, got {expected_sim_stacks}"
+    );
+    assert!(
+        (sim_session.output().poison_active_stacks - expected_sim_stacks).abs() < 1e-6,
+        "got {} vs expected {expected_sim_stacks}",
+        sim_session.output().poison_active_stacks
+    );
+
+    // Single-weapon finite ailment under alternating dual-wield keeps per-hand rate (0.5x action_rate).
+    let mh_only = dual_build(Some(weapon("Shortsword", &[]))).set_item(
+        EquipmentSlot::Weapon1,
+        weapon("Wooden Club", &["Always Poison on Hit with this weapon"]),
+    );
+    let mh_session = pobr_build::calculate_with_data_session(&mh_only, &data, &opts(&[]))
+        .expect("mh-only finite poison");
+    let mh_stage = mh_session.ailment_stage_terms("PoisonDPS").unwrap();
+    assert_eq!(mh_stage.passes.len(), 1);
+    assert!(
+        (mh_stage.passes[0].1.hits_per_second - 0.5 * mh_session.output().action_rate).abs() < 1e-6,
+        "single-weapon finite poison should use per-hand cadence: {} vs {}",
+        mh_stage.passes[0].1.hits_per_second,
+        0.5 * mh_session.output().action_rate
+    );
+}

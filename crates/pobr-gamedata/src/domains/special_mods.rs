@@ -97,7 +97,7 @@ impl GameData {
 
     /// Entry IDs present in `patch/generated/special_vendor.json` so user-patched
     /// vendor entries stay in the primary tier above PoBR's native Rust rules.
-    pub(crate) fn patched_special_vendor_ids(
+    pub fn patched_special_vendor_ids(
         &self,
     ) -> Result<std::collections::BTreeSet<String>, LoadError> {
         let patch_path = self

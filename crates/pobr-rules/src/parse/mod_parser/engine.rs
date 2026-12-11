@@ -70,18 +70,26 @@ pub fn parse_mod_engine_diag(
     text: &str,
     rules: &CompiledParserRules,
 ) -> (ParseOutcome, EngineDiag) {
-    let mut diag = EngineDiag::default();
-    let outcome = parse_mod_engine_impl(text, rules, &mut diag);
-    if outcome.is_complete() {
-        return (outcome, diag);
-    }
     let original = text.trim();
     if original.is_empty() {
-        return (outcome, diag);
+        return (unsupported(text), EngineDiag::default());
     }
     let normalized = normalize_spaces(&strip_display_markup(original));
     let lower = normalized.to_ascii_lowercase();
     if rules.unsupported.contains(&lower) {
+        return (
+            ParseOutcome {
+                mods: Vec::new(),
+                status: ParseStatus::Unsupported,
+                unparsed: Some(normalized),
+                special_meta: None,
+            },
+            EngineDiag::default(),
+        );
+    }
+    let mut diag = EngineDiag::default();
+    let outcome = parse_mod_engine_normalized(original, &normalized, &lower, rules, &mut diag);
+    if outcome.is_complete() {
         return (outcome, diag);
     }
     if let Some((mut cand_outcome, cand_diag)) =
@@ -95,32 +103,65 @@ pub fn parse_mod_engine_diag(
     (outcome, diag)
 }
 
+fn contains_ascii_ci(haystack: &str, needle_lower: &[u8]) -> bool {
+    haystack.as_bytes().windows(needle_lower.len()).any(|w| {
+        w.iter()
+            .zip(needle_lower)
+            .all(|(a, b)| a.to_ascii_lowercase() == *b)
+    })
+}
+
 fn try_1_0_wording_fallbacks(
     normalized: &str,
     rules: &CompiledParserRules,
     primary: &ParseOutcome,
     primary_diag: &EngineDiag,
 ) -> Option<(ParseOutcome, EngineDiag)> {
-    let target_rewritten = rewrite_target_to_enemy(normalized);
-    let close_range_rewritten = rewrite_two_metres_to_close_range(normalized);
-    let pierce_rewritten = rewrite_have_pierced_to_contracted(normalized);
-    let mut candidates = Vec::with_capacity(6);
-    for candidate in [
-        target_rewritten.clone(),
-        close_range_rewritten.clone(),
-        pierce_rewritten,
-        rewrite_two_metres_to_close_range(&target_rewritten),
-        rewrite_have_pierced_to_contracted(&target_rewritten),
-        rewrite_have_pierced_to_contracted(&close_range_rewritten),
-    ] {
-        if candidate != normalized && !candidates.contains(&candidate) {
+    let rewrites: [fn(&str) -> Option<String>; 3] = [
+        rewrite_target_to_enemy,
+        rewrite_two_metres_to_close_range,
+        rewrite_have_pierced_to_contracted,
+    ];
+    let mut candidates = Vec::new();
+    for rewrite in rewrites {
+        if let Some(candidate) = rewrite(normalized)
+            && candidate != normalized
+            && !candidates.contains(&candidate)
+        {
             candidates.push(candidate);
         }
     }
+    if candidates.is_empty() {
+        return None;
+    }
+    let mut frontier = candidates.clone();
+    for _depth in 0..2 {
+        let mut next_frontier = Vec::new();
+        for base in &frontier {
+            for rewrite in rewrites {
+                if let Some(candidate) = rewrite(base)
+                    && candidate != normalized
+                    && !candidates.contains(&candidate)
+                {
+                    candidates.push(candidate.clone());
+                    next_frontier.push(candidate);
+                }
+            }
+        }
+        if next_frontier.is_empty() {
+            break;
+        }
+        frontier = next_frontier;
+    }
 
     for candidate in candidates {
+        let cand_lower = candidate.to_ascii_lowercase();
+        if rules.unsupported.contains(&cand_lower) {
+            continue;
+        }
         let mut cand_diag = EngineDiag::default();
-        let cand_outcome = parse_mod_engine_impl(&candidate, rules, &mut cand_diag);
+        let cand_outcome =
+            parse_mod_engine_normalized(&candidate, &candidate, &cand_lower, rules, &mut cand_diag);
         let preserves_tag_quality = primary.status != ParseStatus::Parsed
             || cand_diag.dropped_pre_flag_tags <= primary_diag.dropped_pre_flag_tags;
         if cand_outcome.is_complete() && preserves_tag_quality {
@@ -130,17 +171,50 @@ fn try_1_0_wording_fallbacks(
     None
 }
 
-fn rewrite_target_to_enemy(text: &str) -> String {
+fn previous_ascii_word(text: &str, pos: usize) -> &str {
+    text[..pos]
+        .trim_end()
+        .rsplit(|c: char| !c.is_ascii_alphanumeric() && c != '\'')
+        .next()
+        .unwrap_or("")
+}
+
+fn is_literal_targets_phrase(text: &str, start: usize, end: usize) -> bool {
+    if previous_ascii_word(text, start).eq_ignore_ascii_case("pierced") {
+        return true;
+    }
+    let after = text[end..].trim_start();
+    const PHRASE: &str = "they pierce";
+    after
+        .get(..PHRASE.len())
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(PHRASE))
+        && after
+            .as_bytes()
+            .get(PHRASE.len())
+            .is_none_or(|b| !b.is_ascii_alphanumeric())
+}
+
+fn rewrite_target_to_enemy(text: &str) -> Option<String> {
+    if !contains_ascii_ci(text, b"target") {
+        return None;
+    }
     static TARGET_RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r"(?i)\b(targets|target's|target)\b").expect("valid target regex")
     });
     let mut out = String::with_capacity(text.len() + 8);
     let mut last = 0;
+    let mut changed = false;
     for m in TARGET_RE.find_iter(text) {
         out.push_str(&text[last..m.start()]);
         let raw = m.as_str();
         let upper = raw.as_bytes()[0].is_ascii_uppercase();
         let replacement = match raw.to_ascii_lowercase().as_str() {
+            "targets"
+                if is_verb_target_context(text, m.start(), m.end())
+                    || is_literal_targets_phrase(text, m.start(), m.end()) =>
+            {
+                raw
+            }
             "targets" => {
                 if upper {
                     "Enemies"
@@ -164,22 +238,21 @@ fn rewrite_target_to_enemy(text: &str) -> String {
                 }
             }
         };
+        if replacement != raw {
+            changed = true;
+        }
         out.push_str(replacement);
         last = m.end();
     }
     out.push_str(&text[last..]);
-    out
+    changed.then_some(out)
 }
 
 fn is_verb_target_context(text: &str, start: usize, end: usize) -> bool {
-    let before = text[..start].trim_end();
-    let prev_word = before
-        .rsplit(|c: char| !c.is_ascii_alphanumeric() && c != '\'')
-        .next()
-        .unwrap_or("");
+    let prev_word = previous_ascii_word(text, start);
     if matches!(
         prev_word.to_ascii_lowercase().as_str(),
-        "can" | "cannot" | "can't" | "will" | "must"
+        "can" | "cannot" | "can't" | "will" | "must" | "may" | "also" | "not"
     ) {
         return true;
     }
@@ -207,7 +280,10 @@ fn is_verb_target_context(text: &str, start: usize, end: usize) -> bool {
     false
 }
 
-fn rewrite_two_metres_to_close_range(text: &str) -> String {
+fn rewrite_two_metres_to_close_range(text: &str) -> Option<String> {
+    if !contains_ascii_ci(text, b"within 2") {
+        return None;
+    }
     static PER_RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r"(?i)\bper (?:enemy|target) within 2 ?(?:metres|m)(?: of you)?\b")
             .expect("valid per-close-range regex")
@@ -219,19 +295,62 @@ fn rewrite_two_metres_to_close_range(text: &str) -> String {
         .expect("valid close-range regex")
     });
     let per_replaced = PER_RE.replace_all(text, "per enemy in close range");
-    AT_RE
-        .replace_all(&per_replaced, "at close range")
-        .into_owned()
+    let mut changed = matches!(per_replaced, std::borrow::Cow::Owned(_));
+    let source = per_replaced.as_ref();
+    let mut out = String::with_capacity(source.len() + 16);
+    let mut last = 0;
+    for m in AT_RE.find_iter(source) {
+        out.push_str(&source[last..m.start()]);
+        let raw = m.as_str();
+        let has_against = raw
+            .get(..8)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("against "));
+        let prev = previous_ascii_word(source, m.start());
+        let non_enemy_subject = !has_against
+            && matches!(
+                prev.to_ascii_lowercase().as_str(),
+                "minion"
+                    | "minions"
+                    | "ally"
+                    | "allies"
+                    | "totem"
+                    | "totems"
+                    | "corpse"
+                    | "corpses"
+                    | "companion"
+                    | "companions"
+                    | "spectre"
+                    | "spectres"
+                    | "player"
+                    | "players"
+                    | "party"
+                    | "member"
+                    | "members"
+            );
+        if non_enemy_subject {
+            out.push_str(raw);
+        } else {
+            out.push_str("at close range");
+            changed = true;
+        }
+        last = m.end();
+    }
+    out.push_str(&source[last..]);
+    changed.then_some(out)
 }
 
-fn rewrite_have_pierced_to_contracted(text: &str) -> String {
+fn rewrite_have_pierced_to_contracted(text: &str) -> Option<String> {
+    if !contains_ascii_ci(text, b"have pierced") {
+        return None;
+    }
     static HAVE_PIERCED_RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r"(?i)\bfor each time they have pierced\b")
             .expect("valid have-pierced regex")
     });
-    HAVE_PIERCED_RE
-        .replace_all(text, "for each time they've pierced")
-        .into_owned()
+    match HAVE_PIERCED_RE.replace_all(text, "for each time they've pierced") {
+        std::borrow::Cow::Owned(s) if s != text => Some(s),
+        _ => None,
+    }
 }
 
 fn restore_modifier_source(modifier: &mut Modifier, source: &str) {
@@ -245,24 +364,27 @@ fn restore_modifier_source(modifier: &mut Modifier, source: &str) {
 
 #[cfg(test)]
 mod wording_fallback_tests {
-    use super::rewrite_target_to_enemy;
+    use super::{rewrite_target_to_enemy, rewrite_two_metres_to_close_range};
 
     #[test]
     fn rewrites_noun_targets_without_touching_verb_uses() {
+        let rewrite = |s: &str| rewrite_target_to_enemy(s).unwrap_or_else(|| s.to_string());
         assert_eq!(
-            rewrite_target_to_enemy("25% increased Damage against Targets"),
+            rewrite("25% increased Damage against Targets"),
             "25% increased Damage against Enemies"
         );
         assert_eq!(
-            rewrite_target_to_enemy("Hits against Target's Armour"),
+            rewrite("Hits against Target's Armour"),
             "Hits against Enemy's Armour"
         );
+        assert_eq!(rewrite("Target cannot Evade"), "Enemy cannot Evade");
         assert_eq!(
-            rewrite_target_to_enemy("Target cannot Evade"),
-            "Enemy cannot Evade"
+            rewrite("Projectiles deal 20% more damage to targets in the first 3.5 metres"),
+            "Projectiles deal 20% more damage to enemies in the first 3.5 metres"
         );
         for verb_sentence in [
             "Skills target 1 additional Enemy",
+            "Skill targets 1 additional Enemy",
             "Projectiles target a nearby Enemy",
             "Chains target an additional Enemy",
             "Projectiles target extra Enemies",
@@ -271,12 +393,28 @@ mod wording_fallback_tests {
             "Skills cannot target Totems",
             "Attacks will target nearby Corpses",
             "Must target a Corpse",
+            "25% increased Damage against pierced targets",
+            "25% increased Damage against targets they pierce",
         ] {
-            assert_eq!(rewrite_target_to_enemy(verb_sentence), verb_sentence);
+            assert_eq!(
+                rewrite_target_to_enemy(verb_sentence),
+                None,
+                "{verb_sentence}"
+            );
         }
         assert_eq!(
-            rewrite_target_to_enemy("Skills target 1 additional Target"),
+            rewrite("Skills target 1 additional Target"),
             "Skills target 1 additional Enemy"
+        );
+        assert_eq!(
+            rewrite("Skill targets 1 additional Target"),
+            "Skill targets 1 additional Enemy"
+        );
+        assert_eq!(
+            rewrite_two_metres_to_close_range(
+                "Minions within 2 metres of you deal 20% increased Damage"
+            ),
+            None
         );
     }
 }
@@ -289,39 +427,20 @@ pub fn matching_special_entry_ids<'a>(text: &str, rules: &'a CompiledParserRules
     rules.special.matching_entry_ids(&normalized)
 }
 
-fn parse_mod_engine_impl(
-    text: &str,
+fn parse_mod_engine_normalized(
+    original: &str,
+    normalized: &str,
+    lower: &str,
     rules: &CompiledParserRules,
     diag: &mut EngineDiag,
 ) -> ParseOutcome {
-    let original = text.trim();
-    if original.is_empty() {
-        return unsupported(text);
-    }
-
-    // 1. pre-pass: display markup stripping + whitespace normalization (keeps original
-    // case); the lowercase view is only for matching.
-    let cleaned = strip_display_markup(original);
-    let normalized = normalize_spaces(&cleaned);
-    let lower = normalized.to_ascii_lowercase();
-
-    // 2. Whole-line unsupported lookup (lowercase).
-    if rules.unsupported.contains(&lower) {
-        return ParseOutcome {
-            mods: Vec::new(),
-            status: ParseStatus::Unsupported,
-            unparsed: Some(normalized),
-            special_meta: None,
-        };
-    }
-
     // 2b. Whole-line special rules. Curated/derived entries (and explicit
     // overrides compiled as primary) outrank PoBR's Rust rules; imported
     // vendor entries are only a fallback. All special entries are searched
     // once, so the first-match and audit ordering stay identical.
-    let matched = rules.special.try_match(&lower, &rules.special_handlers);
+    let matched = rules.special.try_match(lower, &rules.special_handlers);
     if matched.as_ref().is_none_or(|m| m.vendor_fallback)
-        && let Some(outcome) = try_match_pobr_rule(&lower, original)
+        && let Some(outcome) = try_match_pobr_rule(lower, original)
     {
         return outcome;
     }
@@ -373,7 +492,7 @@ fn parse_mod_engine_impl(
                 diag.dropped_pre_flag_tags +=
                     effects_acc.absorb_pre_flag(payload, &_m.captures, &rules.skill_type_table);
                 if effects_acc.unknown_scope {
-                    return unsupported(text);
+                    return unsupported(original);
                 }
                 work = rest;
             }
@@ -406,7 +525,7 @@ fn parse_mod_engine_impl(
                     &rules.skill_type_table,
                 );
                 if effects_acc.unknown_scope {
-                    return unsupported(text);
+                    return unsupported(original);
                 }
                 work = rest;
                 if dropped > 0 {
@@ -457,7 +576,7 @@ fn parse_mod_engine_impl(
 
     // Unknown weapon flags or skill types must not turn a scoped line global.
     if effects_acc.unknown_scope {
-        return unsupported(text);
+        return unsupported(original);
     }
 
     // 8. Merge flags/kw/tags → Vec<Modifier>.
