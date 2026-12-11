@@ -141,8 +141,23 @@ pub fn inspect(data_dir: &Path) -> Result<ValidationReport, String> {
         }
     }
     let mut vendor_entries = Vec::new();
+    let patched_vendor_ids = match data.patched_special_vendor_ids() {
+        Ok(ids) => ids,
+        Err(e) => {
+            errors.push(e.to_string());
+            BTreeSet::new()
+        }
+    };
     match data.special_vendor() {
-        Ok(Some(def)) => vendor_entries.extend(def.entries),
+        Ok(Some(def)) => {
+            for entry in def.entries {
+                if patched_vendor_ids.contains(&entry.id) {
+                    primary_entries.push(entry);
+                } else {
+                    vendor_entries.push(entry);
+                }
+            }
+        }
         Ok(None) => {}
         Err(e) => errors.push(e.to_string()),
     }
@@ -507,6 +522,31 @@ mod tests {
             json!({"entries":[entry("shared",5)]}),
         );
         assert!(check(&data).unwrap_err().contains("duplicate"));
+
+        // Patched vendor overrides promote their rule IDs ahead of unpatched vendor entries.
+        write(
+            "test/generated/special_vendor.json",
+            json!({"entries":[entry("vendor_plain", 2), entry("vendor_patched", 1)]}),
+        );
+        write(
+            "test/patch/generated/special_vendor.json",
+            json!({"entries":[entry("vendor_patched", 3)]}),
+        );
+        let promoted = inspect(&data).unwrap();
+        let patched_pos = promoted
+            .effective_rules
+            .iter()
+            .position(|rule| rule.id == "vendor_patched")
+            .expect("promoted patched vendor rule");
+        let plain_pos = promoted
+            .effective_rules
+            .iter()
+            .position(|rule| rule.id == "vendor_plain")
+            .expect("unpatched vendor rule");
+        assert!(
+            patched_pos < plain_pos,
+            "patched vendor entry must rank in primary tier before vendor tier: patched={patched_pos}, plain={plain_pos}"
+        );
         std::fs::remove_dir_all(tmp).unwrap();
     }
 

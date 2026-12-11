@@ -190,23 +190,50 @@ pub fn support_modifiers_with_limits(
     )
 }
 
-/// Sums [`skill_stats::CONSUMED_CHARGE_BENEFIT_DOUBLE_CHANCE`] over the active
-/// skill (if present in `group`) and every compatible support linked to it.
-pub fn group_consumed_charge_benefit_double_chance(
+fn stat_on_skill_and_judged_supports(
+    group: &EnabledGroup<'_>,
+    data: &dyn BuffEnv,
+    skill_id: &str,
+    own_params: Option<(u32, u32, Option<u32>)>,
+    use_alt_quality: bool,
+    judgement: &GroupSupportJudgement,
+    stat: &str,
+) -> f64 {
+    let total_of = |effect_id: &str, level: u32, quality: u32, set_index: Option<u32>| -> f64 {
+        data.effect_stats_with_quality(effect_id, level, quality, set_index, use_alt_quality)
+            .all()
+            .filter(|ds| ds.stat == stat)
+            .map(|ds| ds.value)
+            .sum()
+    };
+    let own = own_params.map_or(0.0, |(level, quality, set_index)| {
+        total_of(skill_id, level, quality, set_index)
+    });
+    let supports: f64 = judgement
+        .compatible
+        .iter()
+        .map(|sup| {
+            let host = &group.gems[sup.gem_index];
+            total_of(
+                &sup.effect_id,
+                host.gem_level,
+                host.quality,
+                support_stat_set_index(sup, group.gems),
+            )
+        })
+        .sum();
+    own + supports
+}
+
+fn group_consumed_charge_benefit_double_chance_with_judgement(
     group: &EnabledGroup<'_>,
     data: &dyn BuffEnv,
     active_skill_id: &str,
     host_stat_set_index: Option<u32>,
     use_alt_quality: bool,
+    judgement: &GroupSupportJudgement,
 ) -> f64 {
-    let sum_stat = |effect_id: &str, level: u32, quality: u32, set_index: Option<u32>| -> f64 {
-        data.effect_stats_with_quality(effect_id, level, quality, set_index, use_alt_quality)
-            .all()
-            .filter(|ds| ds.stat == skill_stats::CONSUMED_CHARGE_BENEFIT_DOUBLE_CHANCE)
-            .map(|ds| ds.value)
-            .sum()
-    };
-    let own: f64 = group
+    let own_params = group
         .gems
         .iter()
         .find(|gem| {
@@ -216,28 +243,42 @@ pub fn group_consumed_charge_benefit_double_chance(
                     .iter()
                     .any(|id| id == active_skill_id)
         })
-        .map_or(0.0, |gem| {
-            sum_stat(
-                active_skill_id,
+        .map(|gem| {
+            (
                 gem.gem_level,
                 gem.quality,
                 host_stat_set_index.or(gem.stat_set_index),
             )
         });
-    let supports: f64 = group_judgement(group, data, active_skill_id)
-        .compatible
-        .iter()
-        .map(|sup| {
-            let gem = &group.gems[sup.gem_index];
-            sum_stat(
-                &sup.effect_id,
-                gem.gem_level,
-                gem.quality,
-                support_stat_set_index(sup, group.gems),
-            )
-        })
-        .sum();
-    own + supports
+    stat_on_skill_and_judged_supports(
+        group,
+        data,
+        active_skill_id,
+        own_params,
+        use_alt_quality,
+        judgement,
+        skill_stats::CONSUMED_CHARGE_BENEFIT_DOUBLE_CHANCE,
+    )
+}
+
+/// Sums [`skill_stats::CONSUMED_CHARGE_BENEFIT_DOUBLE_CHANCE`] over the active
+/// skill (if present in `group`) and every compatible support linked to it.
+pub fn group_consumed_charge_benefit_double_chance(
+    group: &EnabledGroup<'_>,
+    data: &dyn BuffEnv,
+    active_skill_id: &str,
+    host_stat_set_index: Option<u32>,
+    use_alt_quality: bool,
+) -> f64 {
+    let judgement = group_judgement(group, data, active_skill_id);
+    group_consumed_charge_benefit_double_chance_with_judgement(
+        group,
+        data,
+        active_skill_id,
+        host_stat_set_index,
+        use_alt_quality,
+        &judgement,
+    )
 }
 
 fn support_modifiers_observed(
@@ -249,15 +290,17 @@ fn support_modifiers_observed(
     use_alt_quality: bool,
     mut limits: Option<&mut Vec<String>>,
 ) -> Vec<Modifier> {
-    let prev_double_chance = ctx.consumed_charge_benefit_double_chance;
-    ctx.consumed_charge_benefit_double_chance = group_consumed_charge_benefit_double_chance(
-        group,
-        data,
-        active_skill_id,
-        host_stat_set_index,
-        use_alt_quality,
-    );
     let judgement = group_judgement(group, data, active_skill_id);
+    let prev_double_chance = ctx.consumed_charge_benefit_double_chance;
+    ctx.consumed_charge_benefit_double_chance =
+        group_consumed_charge_benefit_double_chance_with_judgement(
+            group,
+            data,
+            active_skill_id,
+            host_stat_set_index,
+            use_alt_quality,
+            &judgement,
+        );
     let mut host_set_key = None;
     let mut mods = granting_support_modifiers(group, data, active_skill_id);
     // A support on the minion's attack still changes the cost of summoning
@@ -609,16 +652,18 @@ pub fn buff_skill_specs(
                     let chaos_dot = chaos_dot::skill(&group, data, gem, skill_id, level);
                     let has_chaos_dot = chaos_dot.is_some();
                     debuff_mods.extend(chaos_dot);
+                    let judgement = group_judgement(&group, data, skill_id);
                     let buff_skill = BuffSkill {
-                        consumed_charge_benefit_double_chance: stat_on_skill_and_supports(
+                        consumed_charge_benefit_double_chance: stat_on_skill_and_judged_supports(
                             &group,
                             data,
-                            gem,
                             skill_id,
-                            level,
+                            Some((level, gem.quality, gem.stat_set_index)),
+                            use_alt_quality,
+                            &judgement,
                             skill_stats::CONSUMED_CHARGE_BENEFIT_DOUBLE_CHANCE,
                         ),
-                        cannot_consume_charges: group_judgement(&group, data, skill_id)
+                        cannot_consume_charges: judgement
                             .final_skill_types
                             .contains("CannotConsumeCharges"),
                     };
@@ -676,7 +721,15 @@ pub fn buff_skill_specs(
                                     || skill_id != "ManaRemnantsPlayer"
                             })
                             .map(|stat| {
-                                stat_on_skill_and_supports(&group, data, gem, skill_id, level, stat)
+                                stat_on_skill_and_judged_supports(
+                                    &group,
+                                    data,
+                                    skill_id,
+                                    Some((level, gem.quality, gem.stat_set_index)),
+                                    use_alt_quality,
+                                    &judgement,
+                                    stat,
+                                )
                             })
                             .sum(),
                             local_effect_more: 1.0,
@@ -870,42 +923,6 @@ fn curse_strength(spec: &BuffSpec) -> f64 {
         .map(f64::abs)
         .sum();
     size * (1.0 + spec.local_effect_inc / 100.0) * spec.local_effect_more
-}
-
-/// The total of the game stat `stat` on the active skill `skill_id` (at
-/// `level`) and on the supports in its group that apply to it: what a support
-/// says about "Supported Skills" and the skill says about itself.
-fn stat_on_skill_and_supports(
-    group: &EnabledGroup<'_>,
-    data: &dyn BuffEnv,
-    gem: &GemInput,
-    skill_id: &str,
-    level: u32,
-    stat: &str,
-) -> f64 {
-    let total_of = |effect_id: &str, level: u32, quality: u32, set_index: Option<u32>| -> f64 {
-        data.effect_stats(effect_id, level, quality, set_index)
-            .all()
-            .filter(|ds| ds.stat == stat)
-            .map(|ds| ds.value)
-            .sum()
-    };
-    let own = total_of(skill_id, level, gem.quality, gem.stat_set_index);
-    let judgement = group_judgement(group, data, skill_id);
-    let supports: f64 = judgement
-        .compatible
-        .iter()
-        .map(|sup| {
-            let host = &group.gems[sup.gem_index];
-            total_of(
-                &sup.effect_id,
-                host.gem_level,
-                host.quality,
-                support_stat_set_index(sup, group.gems),
-            )
-        })
-        .sum();
-    own + supports
 }
 
 /// The first enabled active skill that can inflict Withered. A support
