@@ -7,19 +7,29 @@
 //!
 //! Derived from OpenCC `t2cn` (Apache-2.0 / MIT).
 
+/// Phrase overrides applied before the per-character table. Their output is
+/// final: a phrase's Simplified text is never re-converted character by
+/// character (`顯著` must stay `显著`, not become `显着`).
 const PHRASES: &[(&str, &str)] = &[
     ("回覆", "回复"),
     ("復甦", "复苏"),
     ("甦醒", "苏醒"),
     ("項鍊", "项链"),
+    ("鍊甲", "链甲"),
     ("傢俱", "家具"),
     ("巨顎", "巨颚"),
-    ("迴避", "回避"),
+    ("顎骨", "颚骨"),
+    ("機率", "几率"),
+    ("反覆", "反复"),
+    ("憑藉", "凭借"),
+    ("顯著", "显著"),
+    // Identity entries protect valid Simplified words from the character table.
+    ("显著", "显著"),
 ];
 
 #[rustfmt::skip]
 const CHAR_MAP: &[(char, char)] = &[
-    ('丟', '丢'), ('並', '并'), ('么', '幺'), ('乾', '干'), ('亂', '乱'), ('亙', '亘'),
+    ('丟', '丢'), ('並', '并'), ('乾', '干'), ('亂', '乱'), ('亙', '亘'),
     ('亞', '亚'), ('佇', '伫'), ('佈', '布'), ('佔', '占'), ('併', '并'), ('來', '来'),
     ('侖', '仑'), ('侶', '侣'), ('侷', '局'), ('俁', '俣'), ('係', '系'), ('俔', '伣'),
     ('俠', '侠'), ('俥', '伡'), ('俬', '私'), ('倀', '伥'), ('倆', '俩'), ('倈', '俫'),
@@ -512,34 +522,45 @@ const CHAR_MAP: &[(char, char)] = &[
 ];
 
 /// Converts Traditional Chinese characters/phrases in `text` to Simplified
-/// Chinese. Returns `None` when `text` contains no character or phrase that
-/// changes, avoiding allocations on ASCII and already-Simplified inputs.
+/// Chinese in one left-to-right pass (a phrase wins over its characters).
+/// Returns `None` when nothing changes, without allocating for ASCII or
+/// already-Simplified input.
 pub fn traditional_to_simplified(text: &str) -> Option<String> {
-    let mut changed = false;
-    let mut working = std::borrow::Cow::Borrowed(text);
-    for &(tc, sc) in PHRASES {
-        if working.contains(tc) {
-            working = std::borrow::Cow::Owned(working.replace(tc, sc));
-            changed = true;
-        }
-    }
-    if !changed
-        && !working
-            .chars()
-            .any(|ch| CHAR_MAP.binary_search_by_key(&ch, |&(tc, _)| tc).is_ok())
-    {
+    if text.is_ascii() {
         return None;
     }
-    let mut out = String::with_capacity(working.len());
-    for ch in working.chars() {
-        if let Ok(idx) = CHAR_MAP.binary_search_by_key(&ch, |&(tc, _)| tc) {
-            out.push(CHAR_MAP[idx].1);
-            changed = true;
-        } else {
-            out.push(ch);
-        }
+    // The output buffer, created with the unchanged prefix on the first change.
+    fn buffer<'a>(out: &'a mut Option<String>, text: &str, at: usize) -> &'a mut String {
+        out.get_or_insert_with(|| {
+            let mut s = String::with_capacity(text.len());
+            s.push_str(&text[..at]);
+            s
+        })
     }
-    changed.then_some(out)
+    let mut out: Option<String> = None;
+    let mut at = 0;
+    while let Some(ch) = text[at..].chars().next() {
+        let rest = &text[at..];
+        if let Some(&(tc, sc)) = PHRASES.iter().find(|(tc, _)| rest.starts_with(tc)) {
+            if tc != sc {
+                buffer(&mut out, text, at).push_str(sc);
+            } else if let Some(out) = out.as_mut() {
+                out.push_str(sc);
+            }
+            at += tc.len();
+            continue;
+        }
+        match CHAR_MAP.binary_search_by_key(&ch, |&(tc, _)| tc) {
+            Ok(idx) => buffer(&mut out, text, at).push(CHAR_MAP[idx].1),
+            Err(_) => {
+                if let Some(out) = out.as_mut() {
+                    out.push(ch);
+                }
+            }
+        }
+        at += ch.len_utf8();
+    }
+    out
 }
 
 #[cfg(test)]
@@ -567,5 +588,47 @@ mod tests {
             traditional_to_simplified("物品等級: 81").as_deref(),
             Some("物品等级: 81")
         );
+    }
+
+    #[test]
+    fn phrases_match_zh_cn_templates_and_are_not_reconverted() {
+        for (tc, sc) in [
+            ("擊中時有 10% 機率造成流血", "击中时有 10% 几率造成流血"),
+            ("反覆施放", "反复施放"),
+            ("憑藉力量", "凭借力量"),
+            ("鍊甲", "链甲"),
+            ("顎骨", "颚骨"),
+            ("傷害顯著提高", "伤害显著提高"),
+            ("接著著地", "接着着地"),
+        ] {
+            assert_eq!(traditional_to_simplified(tc).as_deref(), Some(sc), "{tc}");
+        }
+    }
+
+    #[test]
+    fn valid_simplified_characters_are_left_alone() {
+        assert_eq!(
+            traditional_to_simplified("珍宝箱有 10% 的几率什么都没有"),
+            None
+        );
+        assert_eq!(traditional_to_simplified("伤害显著提高"), None);
+    }
+
+    #[test]
+    fn phrase_table_has_no_redundant_or_shadowed_entries() {
+        for (i, (tc, sc)) in PHRASES.iter().enumerate() {
+            let by_chars: String = tc
+                .chars()
+                .map(|ch| {
+                    CHAR_MAP
+                        .binary_search_by_key(&ch, |&(tc, _)| tc)
+                        .map_or(ch, |idx| CHAR_MAP[idx].1)
+                })
+                .collect();
+            assert_ne!(&by_chars, sc, "{tc} is already handled by CHAR_MAP");
+            for (other, _) in &PHRASES[..i] {
+                assert!(!tc.starts_with(other), "{tc} is shadowed by {other}");
+            }
+        }
     }
 }

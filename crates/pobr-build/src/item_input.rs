@@ -281,6 +281,34 @@ impl OutputLines {
     }
 }
 
+/// Whether `raw` is already canonical input that [`normalize_input_text`]
+/// returns unchanged without consulting any locale table: no localized
+/// letters, no leading `Item Class:` clipboard preamble and no fullwidth
+/// punctuation, digits or spaces to fold.
+pub fn is_canonical_input(raw: &str, shares_english_script: bool) -> bool {
+    let has_leading_item_class = raw
+        .lines()
+        .find(|line| !line.trim().is_empty())
+        .is_some_and(|line| is_item_class_line(line.trim()));
+    !has_leading_item_class
+        && !may_contain_localized_text(raw, shares_english_script)
+        && !raw.contains(|ch: char| {
+            matches!(
+                ch,
+                '：' | '（'
+                    | '）'
+                    | '，'
+                    | '％'
+                    | '＋'
+                    | '－'
+                    | '−'
+                    | '\u{3000}'
+                    | '\u{00A0}'
+                    | '０'..='９'
+            )
+        })
+}
+
 /// Normalizes multi-language / mixed-language item text or modifier text into
 /// canonical English while preserving an exact mapping from every output line
 /// to its 0-based source line range `[start, end)`.
@@ -298,16 +326,8 @@ pub fn normalize_input_text<'a>(
         };
     }
 
-    // Fast path: pure ASCII text with no shared-script locale and no leading
-    // `Item Class:` clipboard preamble needs no rewriting.
-    let has_leading_item_class = raw_lines
-        .iter()
-        .find(|line| !line.trim().is_empty())
-        .is_some_and(|line| is_item_class_line(line.trim()));
-    if !has_leading_item_class
-        && !may_contain_localized_text(raw, shares_english_script)
-        && !raw.contains(['：', '（', '）', '，', '％', '＋', '－'])
-    {
+    // Fast path: canonical text needs no rewriting.
+    if is_canonical_input(raw, shares_english_script) {
         return NormalizedText {
             text: raw.to_string(),
             line_spans: (0..raw_lines.len())
@@ -862,12 +882,18 @@ fn is_known_english_struct_key(key: &str) -> bool {
 fn split_mod_decorations(trimmed: &str) -> (String, String, Option<&'static str>) {
     let mut rest = trimmed;
     let mut prefix_end = 0usize;
-    while rest.starts_with('{') {
-        let Some(close) = rest.find('}') else {
+    // Tags may be separated by whitespace (`{crafted} {fractured}+20 ...`),
+    // as `pobr_item` annotation parsing accepts.
+    loop {
+        let after = rest.trim_start();
+        if !after.starts_with('{') {
+            break;
+        }
+        let Some(close) = after.find('}') else {
             break;
         };
-        prefix_end += close + 1;
-        rest = &rest[close + 1..];
+        prefix_end += rest.len() - after.len() + close + 1;
+        rest = &after[close + 1..];
     }
     let mut prefix = trimmed[..prefix_end].to_string();
     let mut body = rest.trim();
@@ -964,33 +990,20 @@ fn translate_mod_body<'a>(
     parsers: &[Rc<LineParser>],
     names: &impl Fn() -> &'a InputNameIndex,
 ) -> Option<String> {
-    if let Some(hit) = translate_mod_body_direct(body, parsers, names) {
-        return Some(hit);
-    }
-    // Traditional Chinese fallback: only accept when the converted text hits a
-    // real template/composite translation; otherwise return None to keep the
-    // original Traditional text untouched.
-    if let Some(sc_body) = traditional_to_simplified(body) {
-        return translate_mod_body_direct(&sc_body, parsers, names);
-    }
-    None
-}
-
-fn translate_mod_body_direct<'a>(
-    body: &str,
-    parsers: &[Rc<LineParser>],
-    names: &impl Fn() -> &'a InputNameIndex,
-) -> Option<String> {
+    // Traditional Chinese needs no second pass here: `LineParser::parse_line`,
+    // the bonded inner effect and skill-name resolution each fall back to
+    // Simplified Chinese themselves, accepting only a real template or name.
     translate_with_parsers(body, parsers)
         .or_else(|| translate_bonded_line(body, parsers))
         .or_else(|| translate_grants_skill_line(body, names))
 }
 
 /// Composes `Bonded: <effect>` when the prefix and inner effect mix languages
-/// or use an alternate localized prefix (`羁绊：` / `纽带：` / `Bonded:`).
+/// or use an alternate localized prefix (`羁绊：` / `纽带：` / `Bonded：`).
 fn translate_bonded_line(body: &str, parsers: &[Rc<LineParser>]) -> Option<String> {
-    let (prefix, inner) = body.split_once([':', '：'])?;
-    let prefix = prefix.trim();
+    let (raw_prefix, inner) = body.split_once([':', '：'])?;
+    let fullwidth_separator = body[raw_prefix.len()..].starts_with('：');
+    let prefix = raw_prefix.trim();
     let inner = inner.trim();
     if inner.is_empty() {
         return None;
@@ -1003,7 +1016,8 @@ fn translate_bonded_line(body: &str, parsers: &[Rc<LineParser>]) -> Option<Strin
     if let Some(en_inner) = translate_with_parsers(inner, parsers) {
         return Some(format!("Bonded: {en_inner}"));
     }
-    if is_local_prefix
+    // An all-English line only needs rewriting for a localized prefix or separator.
+    if (is_local_prefix || fullwidth_separator)
         && let Some(en_inner) = parsers
             .iter()
             .find_map(|parser| parser.matches_english_numeric(inner))
@@ -1013,8 +1027,38 @@ fn translate_bonded_line(body: &str, parsers: &[Rc<LineParser>]) -> Option<Strin
     None
 }
 
-/// Handles `Grants Skill: Level N <skill>` / `获得技能: 等级 N <skill>` with
-/// mixed-language or Traditional Chinese skill names.
+/// Splits `Level N <skill>` / `等级 N <skill>` / `N 级 <skill>` into the level
+/// digits and the skill part.
+fn split_skill_level(rest: &str) -> Option<(&str, &str)> {
+    fn digits(text: &str) -> Option<(&str, &str)> {
+        let len = text.bytes().take_while(u8::is_ascii_digit).count();
+        (len > 0).then(|| text.split_at(len))
+    }
+    let after_word = rest
+        .get(..6)
+        .filter(|word| word.eq_ignore_ascii_case("Level "))
+        .map(|_| &rest[6..])
+        .or_else(|| rest.strip_prefix("等级"))
+        .or_else(|| rest.strip_prefix("等級"));
+    let (level, skill) = match after_word {
+        Some(after) => digits(after.trim_start())?,
+        None => {
+            let (level, after) = digits(rest)?;
+            let after = after.trim_start();
+            (
+                level,
+                after
+                    .strip_prefix("级")
+                    .or_else(|| after.strip_prefix("級"))?,
+            )
+        }
+    };
+    let skill = skill.trim();
+    (!skill.is_empty()).then_some((level, skill))
+}
+
+/// Handles `Grants Skill: Level N <skill>` / `获得技能: 等级 N <skill>` /
+/// `获得技能：N 级 <skill>` with mixed-language or Traditional Chinese skill names.
 fn translate_grants_skill_line<'a>(
     body: &str,
     names: &impl Fn() -> &'a InputNameIndex,
@@ -1027,28 +1071,163 @@ fn translate_grants_skill_line<'a>(
         return None;
     }
     let rest = normalize_ascii_punctuation(rest.trim());
-    let after_level = rest
-        .strip_prefix("Level ")
-        .or_else(|| rest.strip_prefix("level "))
-        .or_else(|| rest.strip_prefix("等级"))
-        .or_else(|| rest.strip_prefix("等級"))?
-        .trim_start();
-    let digits_len = after_level
-        .bytes()
-        .take_while(|b| b.is_ascii_digit())
-        .count();
-    if digits_len == 0 {
-        return None;
-    }
-    let level = &after_level[..digits_len];
-    let skill_part = after_level[digits_len..].trim();
-    if skill_part.is_empty() {
-        return None;
-    }
+    let (level, skill_part) = split_skill_level(&rest)?;
     // Pure English skill lines are already canonical; avoid unnecessary rewrites.
-    if is_english && rest.starts_with("Level ") && skill_part.is_ascii() {
+    if is_english && body.is_ascii() && rest.starts_with("Level ") {
         return None;
     }
     let canonical_skill = names().resolve_skill(skill_part)?;
     Some(format!("Grants Skill: Level {level} {canonical_skill}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn names() -> InputNameIndex {
+        let english_bases: HashSet<String> = ["Sapphire Ring".to_string()].into();
+        InputNameIndex {
+            english_base_chars: english_bases.iter().flat_map(|n| n.chars()).collect(),
+            english_bases_desc: english_bases.iter().cloned().collect(),
+            english_bases,
+            skill_by_localized: [("三位一体".to_string(), "Trinity".to_string())].into(),
+            english_skills: ["Trinity".to_string()].into(),
+            english_skills_ci: [("trinity".to_string(), Some("Trinity".to_string()))].into(),
+            ..Default::default()
+        }
+    }
+
+    fn zh_parser() -> Rc<LineParser> {
+        let pack = pobr_i18n::LocalePack::from_files(
+            "zh-CN",
+            [(
+                pobr_i18n::STAT_LINES_FILE,
+                r#"[{"src":"+{0} 最大生命","en":"+{0} to maximum Life"}]"#,
+            )],
+        )
+        .unwrap();
+        Rc::new(LineParser::new(&[&pack], []).unwrap())
+    }
+
+    #[test]
+    fn canonical_input_skips_every_locale_table() {
+        assert!(is_canonical_input(
+            "Rarity: RARE\nX\n+10 to Strength",
+            false
+        ));
+        assert!(!is_canonical_input("Rarity: RARE\n+10 to Strength", true));
+        for raw in [
+            "item class: Rings\nRarity: MAGIC",
+            "Item Class：Rings\nRarity: MAGIC",
+            "Item Level: ８１",
+            "Quality: \u{2212}5%",
+            "Item\u{3000}Level: 81",
+            "+50 生命上限",
+        ] {
+            assert!(!is_canonical_input(raw, false), "{raw:?}");
+        }
+    }
+
+    #[test]
+    fn english_clipboard_magic_item_folds_its_second_base_line() {
+        let index = names();
+        let raw = "Item Class: Rings\nRarity: Magic\nHealthy Sapphire Ring of Mirth\nSapphire Ring\n+10 to Strength";
+        let out = normalize_input_text(raw, &[], &|| &index, false);
+        assert_eq!(out.text, "Rarity: Magic\nSapphire Ring\n+10 to Strength");
+        let spans: Vec<_> = out.line_spans.iter().map(|s| (s.start, s.end)).collect();
+        assert_eq!(spans, [(1, 2), (2, 4), (4, 5)]);
+    }
+
+    #[test]
+    fn mod_decorations_accept_whitespace_between_tags() {
+        let (prefix, body, suffix) = split_mod_decorations("{crafted} {range:0.5}+20 to Strength");
+        assert_eq!(prefix, "{crafted} {range:0.5}");
+        assert_eq!(body, "+20 to Strength");
+        assert_eq!(suffix, None);
+        let (prefix, body, _) = split_mod_decorations("{crafted} +20 to Strength （已分裂）");
+        assert_eq!(
+            (prefix.as_str(), body.as_str()),
+            ("{crafted}{fractured}", "+20 to Strength")
+        );
+    }
+
+    #[test]
+    fn granted_skill_levels_accept_every_client_order() {
+        let index = names();
+        let names = || &index;
+        for (line, expected) in [
+            (
+                "获得技能: 等级 5 三位一体",
+                Some("Grants Skill: Level 5 Trinity"),
+            ),
+            (
+                "获得技能：5 级 三位一体",
+                Some("Grants Skill: Level 5 Trinity"),
+            ),
+            (
+                "獲得技能：５ 級 三位一體",
+                Some("Grants Skill: Level 5 Trinity"),
+            ),
+            (
+                "Grants Skill: Level 5 三位一体",
+                Some("Grants Skill: Level 5 Trinity"),
+            ),
+            (
+                "grants skill: LEVEL 3 trinity",
+                Some("Grants Skill: Level 3 Trinity"),
+            ),
+            (
+                "Grants Skill：Level 3 Trinity",
+                Some("Grants Skill: Level 3 Trinity"),
+            ),
+            ("Grants Skill: Level 5 Trinity", None),
+            ("获得技能: 三位一体", None),
+            ("获得技能: 5 级", None),
+        ] {
+            assert_eq!(
+                translate_grants_skill_line(line, &names).as_deref(),
+                expected,
+                "{line}"
+            );
+        }
+    }
+
+    #[test]
+    fn bonded_lines_rewrite_only_localized_prefixes_or_separators() {
+        let parsers = [zh_parser()];
+        for (line, expected) in [
+            ("羁绊：+60 最大生命", Some("Bonded: +60 to maximum Life")),
+            (
+                "羈絆：+60 to maximum Life",
+                Some("Bonded: +60 to maximum Life"),
+            ),
+            ("Bonded: +60 最大生命", Some("Bonded: +60 to maximum Life")),
+            (
+                "Bonded：+60 to maximum Life",
+                Some("Bonded: +60 to maximum Life"),
+            ),
+            ("Bonded: +60 to maximum Life", None),
+            ("羁绊：未知效果", None),
+        ] {
+            assert_eq!(
+                translate_bonded_line(line, &parsers).as_deref(),
+                expected,
+                "{line}"
+            );
+        }
+    }
+
+    #[test]
+    fn traditional_mod_lines_translate_once_through_the_parser_fallback() {
+        let index = names();
+        let parsers = [zh_parser()];
+        assert_eq!(
+            translate_mod_body("+60 最大生命", &parsers, &|| &index).as_deref(),
+            Some("+60 to maximum Life")
+        );
+        assert_eq!(
+            translate_mod_body("測試用未知詞綴", &parsers, &|| &index),
+            None
+        );
+    }
 }

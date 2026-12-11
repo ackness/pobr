@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { editedProperty, editSourceText, itemEditRows, locateItemLines, renderEditRows, sourceRecords, writeItemEdits } from './itemTextEdit';
+import { cleanAffixText, editedLineBody, editedProperty, editSourceText, itemEditRows, locateItemLines, renderEditRows, sourceRecords, writeItemEdits } from './itemTextEdit';
 import { searchMatcher } from './searchMatch';
 
 const source = '物品類別：珠寶\r\nRarity: RARE\r\n珍宝\nRuby\r\n\r\n  {fractured}+20 to maximum Life  \r\n{custom}Known line\r\n{custom}continued\n未知詞綴\r\n';
@@ -55,4 +55,20 @@ test('legacy duplicate lines resolve in source order while invalid supplied rang
   const line = { kind: 'explicit' as const, text: '+20 Life' };
   const located = locateItemLines(source, [line, line, { ...line, source_lines: [5, 6] }]);
   expect(located.map(row => row.span)).toEqual([[1, 2], [2, 3], undefined]);
+});
+
+test('records split like Rust str::lines(): a lone carriage return stays inside its line', () => {
+  expect(sourceRecords('a\rb\r\nc\nd').map(row => row.body)).toEqual(['a\rb', 'c', 'd']);
+  const source = 'Rarity: RARE\r\nTitle\rcontinued\r\n+20 to Strength';
+  const rows = itemEditRows(source, [{ kind: 'explicit', text: '+20 to Strength', source_lines: [2, 3] }]);
+  expect(writeItemEdits(source, rows, new Map([[2, '+30 to Strength']]), [])).toBe(source.replace('+20', '+30'));
+});
+
+test('edits keep every trailing source tag and affix matching ignores them', () => {
+  expect(editedLineBody('{range:0.5}+20 to Strength (desecrated)', '+30 to Strength')).toBe('{range:0.5}+30 to Strength (desecrated)');
+  expect(editedLineBody('+20 力量（亵渎）（变异）  ', '+30 力量')).toBe('+30 力量（亵渎）（变异）  ');
+  expect(editedLineBody('+20 to Strength  ', '+30 to Strength')).toBe('+30 to Strength  ');
+  for (const line of ['+20 to Strength (mutated)', '{crafted}+20 to Strength (desecrated) (tier: 2)', '+20 to Strength（已附魔）']) {
+    expect(cleanAffixText(line)).toBe('+20 to Strength');
+  }
 });

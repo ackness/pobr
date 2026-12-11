@@ -518,7 +518,7 @@ fn punctuation_variants(line: &str) -> Vec<String> {
         if base.contains('：') {
             push(base.replace("： ", "："));
             push(base.replace('：', "： ").replace("：  ", "： "));
-            push(base.replace('：', ": "));
+            push(base.replace('：', ": ").replace(":  ", ": "));
             push(base.replace('：', ":"));
         }
         if base.contains(':') {

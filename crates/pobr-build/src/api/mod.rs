@@ -187,10 +187,8 @@ pub fn limb_slot_from_id(id: &str) -> Result<LimbSlot, String> {
 
 /// Localized input preprocessing using an explicit [`LocaleSession`].
 pub fn localize_input_text_with_session(session: &mut LocaleSession, text: &str) -> String {
-    if text.is_ascii()
-        && !session.input_locales().shares_english_script
-        && !text.trim_start().starts_with("Item Class:")
-    {
+    let shares_english_script = session.input_locales().shares_english_script;
+    if crate::item_input::is_canonical_input(text, shares_english_script) {
         return text.to_string();
     }
     session.normalize_input(text).text

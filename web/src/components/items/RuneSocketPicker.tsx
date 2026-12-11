@@ -11,6 +11,8 @@ export interface RuneChoice {
   label: string;
   group?: string;
   effects: string[];
+  /** English effect lines, the source the Chinese search aliases are translated from. */
+  aliasLines: string[];
   searchText: string;
 }
 
@@ -23,7 +25,7 @@ export function RuneSocketPicker({ lang, socket, destination, current, options, 
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [value, setValue] = useState(current.value);
-  const entries = useMemo(() => options.map(option => [option.value, ...option.effects]), [options]);
+  const entries = useMemo(() => options.map(option => [option.value, ...option.aliasLines]), [options]);
   const alternate = useSearchAliases(entries, query);
   const match = searchMatcher(query);
   const visible = options.filter((option, i) => match(option.searchText, alternate[i]));

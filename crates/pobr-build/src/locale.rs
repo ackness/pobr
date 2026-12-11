@@ -295,11 +295,19 @@ impl LocaleSession {
     /// Converts mixed-language input for calculation and maps the result back to its source.
     pub fn normalize_input(&mut self, text: &str) -> crate::item_input::NormalizedText {
         let locales = self.input_locales();
-        if !pobr_i18n::lines::may_contain_localized_text(text, locales.shares_english_script) {
+        if crate::item_input::is_canonical_input(text, locales.shares_english_script) {
             let empty = Default::default();
             return crate::item_input::normalize_input_text(text, &[], &|| &empty, false);
         }
-        let parsers = self.input_parsers();
+        // English clipboard text (an `Item Class:` preamble, fullwidth digits)
+        // still needs base names to fold a magic item's second base line, but
+        // no mod-line translator.
+        let parsers: Rc<[Rc<LineParser>]> =
+            if pobr_i18n::lines::may_contain_localized_text(text, locales.shares_english_script) {
+                self.input_parsers()
+            } else {
+                Rc::default()
+            };
         let names = || {
             self.input_names.get_or_init(|| {
                 crate::item_input::InputNameIndex::build(&self.game, &self.build, &locales.codes)
