@@ -68,7 +68,7 @@ test('an unmatched PoB source offers only the current stage export', async ({ pa
   await page.goto('/build');
   await expect(page.getByLabel('Level', { exact: true })).toBeEnabled({ timeout: 90_000 });
   const code = deflateSync(`<PathOfBuilding2><Build level="50" className="Ranger" ascendClassName="Deadeye"/>
-    <Tree activeSpec="1"><Spec title="A" nodes="3936" treeVersion="0_5"/></Tree>
+    <Tree activeSpec="1"><Spec title="A" nodes="3936" treeVersion="1_0"/></Tree>
     <Skills activeSkillSet="1"><SkillSet id="1" title="Map"/><SkillSet id="2" title="Boss"/></Skills><Items/>
     </PathOfBuilding2>`).toString('base64url');
   await page.getByRole('textbox', { name: 'Build code', exact: true }).fill(code);
@@ -86,7 +86,7 @@ test('an unmatched PoB source offers only the current stage export', async ({ pa
 test('all source loadouts provide separate downloadable files without switching the stage', async ({ page }) => {
   await page.goto('/build');
   await expect(page.getByLabel('Level', { exact: true })).toBeEnabled({ timeout: 90_000 });
-  const code = deflateSync('<PathOfBuilding2><Build level="50" className="Ranger" ascendClassName="Deadeye"/><Tree activeSpec="1"><Spec title="Starter" nodes="3936" treeVersion="0_5"/><Spec title="Endgame" nodes="46325" treeVersion="0_5"/></Tree><Skills/><Items/></PathOfBuilding2>').toString('base64url');
+  const code = deflateSync('<PathOfBuilding2><Build level="50" className="Ranger" ascendClassName="Deadeye"/><Tree activeSpec="1"><Spec title="Starter" nodes="3936" treeVersion="1_0"/><Spec title="Endgame" nodes="46325" treeVersion="1_0"/></Tree><Skills/><Items/></PathOfBuilding2>').toString('base64url');
   await page.getByRole('textbox', { name: 'Build code', exact: true }).fill(code);
   await page.locator('.import-submit').click();
   await openItemsAfterImport(page);

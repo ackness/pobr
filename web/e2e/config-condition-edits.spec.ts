@@ -45,7 +45,7 @@ function syntheticCode(key: string, enabled: boolean | undefined, skill = 'Fireb
     ? '\nInflict Elemental Exposure on Hit, lowering total Elemental Resistances by 5%' : '';
   return deflateSync(`<PathOfBuilding2>
     <Build level="85" className="Witch" ascendClassName="None" mainSocketGroup="1"/>
-    <Tree activeSpec="1"><Spec nodes="${root}" treeVersion="0_5"/></Tree>
+    <Tree activeSpec="1"><Spec nodes="${root}" treeVersion="1_0"/></Tree>
     <Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true">
       <Gem skillId="${skill}Player" gemId="Metadata/Items/Gems/SkillGem${skill}" level="16" quality="0" enabled="true"/>
     </Skill></SkillSet></Skills>

@@ -55,7 +55,7 @@ async function syntheticCaster(page: Page, equippedSwift: boolean) {
       explicitMods: ['40% increased Fire Damage', '+80 to maximum Life'] }],
     talent_tree: { hashes: [54447, 4739, 22419, 18407], quest_stats: [] }, jewel_data: '[]',
     skills: [{ baseType: 'Fireball', support: false, properties: [{ type: 5, values: [['16', 0]] }],
-      socketedItems: equippedSwift ? [{ baseType: 'Swift Affliction III', support: true, properties: [{ type: 5, values: [['1', 0]] }] }] : [] }],
+      socketedItems: equippedSwift ? [{ baseType: 'Acute Affliction', support: true, properties: [{ type: 5, values: [['1', 0]] }] }] : [] }],
   } }));
   await page.goto('/build');
   await expect(page.getByRole('heading', { name: 'Character', exact: true })).toBeVisible({ timeout: 90_000 });

@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import { deflateSync, inflateSync } from 'node:zlib';
+import { dataFile } from './gameData';
 import { waitForPageTransition } from './navigation';
 import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
 
@@ -48,4 +51,20 @@ export async function setLanguage(page: Page, lang: keyof typeof LANGUAGE_LABEL)
 export function newControlContext(browser: Browser, viewport?: { width: number; height: number }) {
   const use = test.info().project.use;
   return browser.newContext({ baseURL: use.baseURL, storageState: use.storageState as never, ...(viewport ? { viewport } : {}) });
+}
+
+const CURRENT_TREE_META: { version?: string } = JSON.parse(readFileSync(dataFile('base/passive_tree_meta.json'), 'utf8'));
+const CURRENT_TREE_NODES = new Set<number>(
+  (JSON.parse(readFileSync(dataFile('base/passive_tree.json'), 'utf8')) as { skill: number }[]).map(node => node.skill),
+);
+
+/** Adapt a committed historical PoB build code to the active patch's tree version and surviving nodes. */
+export function currentTreeCode(code: string, level?: number): string {
+  let xml = inflateSync(Buffer.from(code.trim(), 'base64url')).toString('utf8');
+  const filterList = (raw: string) => raw.split(',').map(s => s.trim()).filter(s => s && CURRENT_TREE_NODES.has(Number(s))).join(',');
+  xml = xml.replace(/(<Spec\b[^>]*\bnodes=")([^"]*)(")/g, (_, a, list, b) => `${a}${filterList(list)}${b}`);
+  xml = xml.replace(/(<WeaponSet[12]\b[^>]*\bnodes=")([^"]*)(")/g, (_, a, list, b) => `${a}${filterList(list)}${b}`);
+  xml = xml.replace(/(<Spec\b[^>]*\btreeVersion=")[^"]*(")/g, `$1${CURRENT_TREE_META.version ?? '1_0'}$2`);
+  if (level !== undefined) xml = xml.replace(/(<Build\b[^>]*\blevel=")[^"]*(")/, `$1${level}$2`);
+  return deflateSync(xml).toString('base64url');
 }

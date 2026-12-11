@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { dataVersion as relevanceVersion } from './gameData';
 import { choose, configGroupNames, go, idle, nativeSelect, noMotion, openConfigGroup, savedState } from './configPage';
 import { EXTENDED } from './tags';
+import * as wasmReplay from '../src/wasm/pkg/pobr_wasm.js';
 
 test.use(noMotion);
 
@@ -24,11 +25,16 @@ for (let share = 0; share < SHARES; share++) {
     await expect(page.locator('.config-section-header').first()).toBeVisible();
     await idle(page);
     const initialInputs = (await savedState(page)).params.config_inputs;
-    const { version } = await (await page.request.get('/data/manifest.json')).json();
-    const catalog: { options: { var: string }[] } = await (await page.request.get(`/data/${version}/overlay/config_options.json`)).json();
+    const { version, files } = await (await page.request.get('/data/manifest.json')).json() as { version: string; files: string[] };
+    await wasmReplay.default({ module_or_path: readFileSync(new URL('../src/wasm/pkg/pobr_wasm_bg.wasm', import.meta.url)) });
+    for (const file of files) {
+      wasmReplay.stageDataFile(file, readFileSync(new URL(`../public/data/${version}/${file}`, import.meta.url), 'utf8'));
+    }
+    wasmReplay.initStagedData();
+    const options = JSON.parse(wasmReplay.configOptionsJson()) as { var: string }[];
     // Repeated catalog definitions resolve to one control per saved key.
     const absent = new Set(relevanceVersion === version ? Object.keys(gameRelevance.excluded) : []);
-    const expectedKeys = [...new Set(catalog.options.map(option => option.var))]
+    const expectedKeys = [...new Set(options.map(option => option.var))]
       .filter(key => key !== 'customMods' && key !== 'enemyIsBoss' && !absent.has(key)).sort();
     const visitedKeys: string[] = [];
     let index = 0;

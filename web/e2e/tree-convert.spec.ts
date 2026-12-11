@@ -42,12 +42,11 @@ test('synthetic historical conversion previews, confirms, undoes and exports eac
   const undo = page.getByRole('button', { name: 'Undo tree edit', exact: true });
   const preview = page.getByRole('region', { name: 'Conversion preview', exact: true });
   await convert.click();
-  await expect(preview).toContainText('Kept 18 · Dropped 1 · Disconnected 1');
+  await expect(preview).toContainText('Kept 17 · Dropped 2 · Disconnected 2');
   await expect(preview).toContainText('Stun Threshold if no recent Stun');
   await expect(preview).toContainText("25% increased Stun Threshold if you haven't been Stunned Recently");
   await expect(preview).toContainText('Damage against Enemies on Low Life');
-  await expect(preview.locator('details').filter({ hasText: '#56118' })).toHaveCount(1);
-  await expect(preview).toContainText('Weapon set 2');
+  await expect(preview.locator('details').filter({ hasText: '#11825' })).toHaveCount(1);
   expect(await saved(page)).toEqual(before);
   await page.screenshot({ path: test.info().outputPath('tree-conversion-preview.png') });
   await preview.getByRole('button', { name: 'Cancel', exact: true }).click();
@@ -57,9 +56,10 @@ test('synthetic historical conversion previews, confirms, undoes and exports eac
   await confirm.click();
   await idle(page);
   let current = await saved(page);
-  expect(current.treeVersion).toBe('0_5');
+  expect(current.treeVersion).toBe('1_0');
   expect(current.allocatedNodes).not.toContain(8194);
-  expect(current.weaponSwap?.exclusive_nodes).toEqual([[], [56118]]);
+  expect(current.allocatedNodes).not.toContain(56118);
+  expect(current.weaponSwap?.exclusive_nodes ?? [[], []]).toEqual([[], []]);
   expect(current.jewels.map(j => j.socket_node)).toEqual([60735]);
   expect(current.jewels[0].text.trim()).toBe(before.jewels[0].text.trim());
   expect(xml(current.pobCode!).match(/treeVersion="0_4"/g)).toHaveLength(1);
@@ -88,12 +88,12 @@ test('synthetic historical conversion previews, confirms, undoes and exports eac
   expect(xml(exported)).not.toContain('treeVersion="0_4"');
   await importCode(page, exported);
   current = await saved(page);
-  expect(current.treeVersion).toBe('0_5');
-  expect(current.weaponSwap?.exclusive_nodes).toEqual([[], [56118]]);
+  expect(current.treeVersion).toBe('1_0');
+  expect(current.weaponSwap?.exclusive_nodes ?? [[], []]).toEqual([[], []]);
   expect(current.jewels[0].text.trim()).toBe(before.jewels[0].text.trim());
   await page.reload();
   await idle(page);
-  expect((await saved(page)).treeVersion).toBe('0_5');
+  expect((await saved(page)).treeVersion).toBe('1_0');
   await nav(page, 'Tree').click();
   await convert.click();
   await expect(confirm).toBeEnabled();
@@ -104,16 +104,16 @@ test('synthetic historical conversion previews, confirms, undoes and exports eac
   await expect(confirm).toBeDisabled();
   await expect(preview).toContainText('The build changed. Create a new preview.');
   expect((await saved(page)).weaponSwap?.active).toBe(2);
-  expect((await saved(page)).allocatedNodes).toContain(56118);
-  expect((await saved(page)).treeVersion).toBe('0_5');
+  expect((await saved(page)).allocatedNodes).toContain(11825);
+  expect((await saved(page)).treeVersion).toBe('1_0');
   await preview.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(preview).toHaveCount(0);
   // Explicitly refund the disconnected leaf through the normal tree editor; it stays allocated
   // until this action, and ordinary tree Undo restores it.
-  await page.locator('circle[data-skill-id="56118"]').dispatchEvent('click', { clientX: 600, clientY: 400 });
-  await expect.poll(async () => (await saved(page)).weaponSwap?.exclusive_nodes[1]).toEqual([]);
+  await page.locator('circle[data-skill-id="11825"]').dispatchEvent('click', { clientX: 600, clientY: 400 });
+  await expect.poll(async () => (await saved(page)).allocatedNodes).not.toContain(11825);
   await idle(page);
   await undo.click();
   await idle(page);
-  expect((await saved(page)).weaponSwap?.exclusive_nodes[1]).toEqual([56118]);
+  expect((await saved(page)).allocatedNodes).toContain(11825);
 });

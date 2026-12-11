@@ -119,7 +119,7 @@ test('a helmet imported from WeGame groups its desecrated resistance suffix with
   const detail = page.locator('.item-detail .item-display');
   const prefixes = detail.locator('[data-affix-group="prefix"]');
   const suffixes = detail.locator('[data-affix-group="suffix"]');
-  await expect(prefixes.locator('.item-affix-tier')).toHaveText(['T3', 'T1', 'T2']);
+  await expect(prefixes.locator('.item-affix-tier')).toHaveText(['T3', 'T1', 'T3']);
   await expect(suffixes.locator('.item-affix-tier')).toHaveText(['T3', 'T2']);
   const resistance = suffixes.locator('[data-kind="explicit"]').filter({ hasText: '+14%' });
   await expect(resistance).toHaveAttribute('data-affix', 'suffix');

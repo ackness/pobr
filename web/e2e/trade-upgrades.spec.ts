@@ -386,7 +386,7 @@ test('explicit damage skill selection, weapon binding and whole-build priority s
 test('Time-Lost jewel search scores only allocated nearby passives with real WASM', async ({ page }) => {
   const code = (nodes: string) => deflateSync(`<PathOfBuilding2>
     <Build level="85" className="Witch" mainSocketGroup="1"/>
-    <Tree activeSpec="1"><Spec nodes="${nodes}" treeVersion="0_5"><Sockets><Socket nodeId="2491" itemId="1"/></Sockets></Spec></Tree>
+    <Tree activeSpec="1"><Spec nodes="${nodes}" treeVersion="1_0"><Sockets><Socket nodeId="2491" itemId="1"/></Sockets></Spec></Tree>
     <Skills><Skill enabled="true"><Gem gemId="Metadata/Items/Gems/SkillGemFireball" skillId="FireballPlayer" level="16" quality="0" enabled="true"/></Skill></Skills>
     <Items activeItemSet="1"><Item id="1">Rarity: RARE
 Radius Reference
@@ -398,7 +398,7 @@ Small Passive Skills in Radius also grant 2% increased Spell Damage</Item><ItemS
   await page.route('**/api/trade/leagues?realm=*', route => route.fulfill({ json: { leagues: ['Standard'] } }));
   await page.goto('/build');
   await expect(page.getByRole('heading', { name: 'Character', exact: true })).toBeVisible({ timeout: 90_000 });
-  for (const nodes of ['2491,9583,47316', '2491']) {
+  for (const nodes of ['2491,15855,46565', '2491']) {
     await openImport(page);
     await page.getByRole('textbox', { name: 'Build code', exact: true }).fill(code(nodes));
     await page.locator('.import-submit').click();
@@ -410,7 +410,7 @@ Small Passive Skills in Radius also grant 2% increased Spell Damage</Item><ItemS
     await page.getByRole('button', { name: 'Combined DPS', exact: true }).click();
     await page.getByRole('button', { name: 'Calculate modifier scores', exact: true }).click();
     await expect(page.locator('.upgrade-score-reference')).toBeVisible({ timeout: 60_000 });
-    if (nodes.includes('9583')) {
+    if (nodes.includes('15855')) {
       const query = searchQuery((await page.locator('.trade-market-link').first().getAttribute('href'))!);
       const weights = query.query.stats.find((group: { type: string }) => group.type === 'weight')?.filters ?? [];
       const spell = weights.find((stat: { id: string }) => stat.id === 'explicit.stat_1137305356');

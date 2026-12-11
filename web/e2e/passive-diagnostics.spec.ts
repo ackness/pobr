@@ -15,13 +15,13 @@ const socket = nodes.find(node => node.skill === 61419)!;
 const allocated = shortestAllocationPath(graph, new Set(), root, socket.skill);
 const attributeChoices = Object.fromEntries(nodes.filter(node => node.name === 'Attribute' && allocated.includes(node.skill))
   .map(node => [String(node.skill), 'int']));
-// Pinned 4.5.5.3 topology: the allocated Vorana radius contains Attribute #46819;
-// the two-point route to Elemental Damage #5936 traverses Attribute #49512.
+// Pinned 1_0 topology: the allocated path to socket #61419 places 5 Lightning Damage
+// nodes inside the Very Large Vorana radius; the two-point route to #36293 traverses #27785.
 // Kalguur seed-dependent transformations are deliberately unresolved, not scored as zero.
 // jewel_tree.rs marks these radius nodes unresolved; calc_orchestrator/mod.rs preserves
 // the exact Tree:<id>: missing timeless jewel seed data engine diagnostic.
-const baselineReason = 'Tree:46819: missing timeless jewel seed data';
-const newReasons = ['Tree:49512: missing timeless jewel seed data', 'Tree:5936: missing timeless jewel seed data'];
+const baselineReasons = [11736, 18651, 26905, 63863, 8821].map(id => `Tree:${id}: missing timeless jewel seed data`);
+const newReasons = ['Tree:27785: missing timeless jewel seed data', 'Tree:36293: missing timeless jewel seed data'];
 const timeless = 'Rarity: UNIQUE\nHeroic Tragedy\nTimeless Jewel\nRadius: Very Large\nImplicits: 0\nRemembrancing 1234 songworthy deeds by the line of Vorana\nPassives in radius are Conquered by the Kalguur\nHistoric';
 const replacement = 'Rarity: MAGIC\nRuby\nImplicits: 0\n+20 to maximum Life';
 const nav = (page: Page, name: string) => pageLink(page, name);
@@ -74,15 +74,15 @@ async function assertPairedDiagnostics(page: Page) {
   if (await evaluation.getAttribute('open') === null) await evaluation.locator(':scope > summary').click();
   await expect(baseline(page)).toHaveCount(1);
   await baseline(page).locator(':scope > summary').click();
-  await expect(baseline(page).locator('.unincluded-lines > li')).toHaveText(['missing timeless jewel seed data']);
+  await expect(baseline(page).locator('.unincluded-lines > li')).toHaveText(baselineReasons.map(() => 'missing timeless jewel seed data'));
   await expectOriginalModifiersKeyboard(baseline(page));
-  await expect(baseline(page).locator('.unincluded-raw > pre')).toHaveText(baselineReason);
+  expect((await baseline(page).locator('.unincluded-raw > pre').textContent())?.trim().split('\n').sort()).toEqual([...baselineReasons].sort());
   for (const reason of newReasons) await expect(baseline(page)).not.toContainText(reason);
   const outer = exclusions(page).locator('..');
   await outer.locator(':scope > summary').click();
   // Match the complete allocation, not just a duplicated target name or reason elsewhere.
   const route = exclusions(page).locator(':scope > li').filter({ has: page.locator('p', {
-    hasText: /^Allocate: Attribute #49512 · Elemental Damage #5936$/,
+    hasText: /^Allocate: Lightning Penetration #27785 · Lightning Penetration #36293$/,
   }) });
   await expect(route).toHaveCount(1);
   const routeDetails = route.locator(':scope > details');
@@ -90,7 +90,7 @@ async function assertPairedDiagnostics(page: Page) {
   await expect(route.locator('.unincluded-lines > li')).toHaveCount(newReasons.length);
   await expectOriginalModifiersKeyboard(routeDetails);
   await expect(route.locator('.unincluded-raw > pre')).toHaveText(newReasons.join('\n'));
-  await expect(route).not.toContainText(baselineReason);
+  for (const reason of baselineReasons) await expect(route).not.toContainText(reason);
   await expect(route.getByRole('button', { name: 'Apply plan', exact: true })).toHaveCount(0);
   // Capture consumer-visible route/reason associations, not labels or incidental copy.
   return {

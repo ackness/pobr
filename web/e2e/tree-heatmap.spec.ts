@@ -5,8 +5,9 @@ import type { PassiveNode } from '../src/api/types';
 import { buildPassiveGraph } from '../src/lib/passiveGraph';
 import { choose, goTo, settled } from './buildLibrary';
 import { importBuild } from './skillsAndCalcs';
+import { currentTreeCode } from './treePage';
 
-const code = readFileSync(new URL('../../examples/poe-ninja/2.txt', import.meta.url), 'utf8').trim();
+const code = currentTreeCode(readFileSync(new URL('../../examples/poe-ninja/2.txt', import.meta.url), 'utf8'));
 const nodes: PassiveNode[] = JSON.parse(readFileSync(dataFile('base/passive_tree.json'), 'utf8'));
 const graph = buildPassiveGraph(nodes);
 

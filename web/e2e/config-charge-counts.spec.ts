@@ -37,7 +37,7 @@ function syntheticCode(config: Record<string, ConfigInputValue>, perCharge: read
   const consumer = perCharge.map(charge => `8% increased Damage per ${charge} Charge`).join('\n');
   return deflateSync(`<PathOfBuilding2>
     <Build level="85" className="Witch" ascendClassName="None" mainSocketGroup="1"/>
-    <Tree activeSpec="1"><Spec nodes="${root}" treeVersion="0_5"/></Tree>
+    <Tree activeSpec="1"><Spec nodes="${root}" treeVersion="1_0"/></Tree>
     <Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true">
       <Gem skillId="FireballPlayer" gemId="Metadata/Items/Gems/SkillGemFireball" level="16" quality="0" enabled="true"/>
     </Skill></SkillSet></Skills>
