@@ -134,6 +134,27 @@ for (const realm of ['intl', 'cn']) test(`Worker searches ${realm} stock with ca
   assert.equal(searches, 1); assert.equal(fetches, 2);
 });
 
+test('Worker accepts 1.0 off-hand weapon categories in trade search', async (t) => {
+  const seen = [];
+  const mf = new Miniflare({ modules: true, cf: false, compatibilityDate: '2026-07-30',
+    scriptPath: fileURLToPath(new URL('../public/_worker.js', import.meta.url)),
+    outboundService: async request => {
+      const payload = JSON.parse(await request.text());
+      seen.push(payload.query.filters.type_filters.filters.category.option);
+      return Response.json({ id: 'q1', result: [], total: 0 });
+    },
+  });
+  t.after(() => mf.dispose());
+  const categories = ['weapon.claw', 'weapon.dagger', 'weapon.onesword', 'weapon.oneaxe'];
+  for (const category of categories) {
+    const response = await mf.dispatchFetch('https://pobr.test/api/trade/search', { method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ realm: 'intl', league: 'Standard', category, weighted: [{ id: 'explicit.stat_1', weight: 1 }] }) });
+    assert.equal(response.status, 200, category);
+  }
+  assert.deepEqual(seen, categories);
+});
+
 test('Worker preserves rate-limit errors without retrying or fetching listings', async t => {
   let calls = 0;
   const mf = new Miniflare({ modules: true, cf: false, compatibilityDate: '2026-07-30',

@@ -14,6 +14,7 @@ import { SlotSymbol } from '../shared/SlotSymbol';
 import { PageHeader } from '../shared/PageHeader';
 import { formatApiError } from '../../api/error';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useChineseScriptVersion } from '../../hooks/useChineseScriptVersion';
 import { getBackend } from '../../api/backend';
 import type { ItemAugmentInfo, RuneCatalogEntry, SlotItemInput } from '../../api/types';
 import type { BuildSession, LibraryItem } from '../../hooks/useBuildSession';
@@ -258,7 +259,9 @@ export function ItemsPanel({ session, lang, onUpgrade, initialSlot }: Props) {
 
   const runeLines = useMemo(() => (augmentInfo?.options ?? []).map(entry => entry.lines.map(cleanLine)), [augmentInfo]);
   const runeEffectLines = useLocalizedLines(runeLines.flat(), lang);
+  const scriptVersion = useChineseScriptVersion();
   const runeOptions = useMemo(() => {
+    void scriptVersion;
     const groups = { Rune: upgradeT(lang, 'augmentRune'), SoulCore: upgradeT(lang, 'augmentCore'), Idol: upgradeT(lang, 'augmentIdol') };
     let offset = 0;
     const options = (augmentInfo?.options ?? []).map((entry, index): RuneChoice => {
@@ -271,7 +274,7 @@ export function ItemsPanel({ session, lang, onUpgrade, initialSlot }: Props) {
         searchText: [entry.name, entry.name_zh_cn, entry.name_zh_tw, group, ...lines, ...effects].join(' ').toLowerCase() };
     });
     return Object.values(groups).flatMap(group => options.filter(option => option.group === group));
-  }, [augmentInfo, runeLines, runeEffectLines, lang]);
+  }, [augmentInfo, runeLines, runeEffectLines, lang, scriptVersion]);
 
   const runeAllowedAt = useCallback((index: number, name: string) => {
     if (!name) return true;

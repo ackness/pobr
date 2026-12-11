@@ -51,3 +51,17 @@ test('zh-TW translates all known exact and parameterized [import] warnings', () 
     '未知珠寶插槽：PassiveJewel_9',
   ]);
 });
+
+test('planner and .build diagnostics are translated, and prototype names are not notes', () => {
+  const notes = [
+    '[import] Planner inventory entries are hints only; equipment, flasks and jewels remain empty. Character level defaults to 1. Gem level/quality default to 1/0 unless an exact Level hint is present. Level intervals and custom text are preserved for export, not evaluated. Choose a class if no ascendancy is specified.',
+    '[import] skipped: 3 unknown passives, 1 unknown gems',
+    '[import] .build has no jewel body (only socket allocations) -- add jewels manually on the passive tree page',
+    '[import] constructor',
+    '[import] toString',
+  ].join('\n');
+  const zh = extractLocalizedImportNotes(notes, 'zh-CN');
+  expect(zh).toHaveLength(3);
+  expect(zh[1]).toBe('已跳过 3 个未知天赋和 1 个未知宝石。');
+  expect(extractLocalizedImportNotes(notes, 'zh-TW')[2]).toContain('天賦樹');
+});

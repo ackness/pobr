@@ -6,10 +6,12 @@ import { getBackend } from '../../api/backend';
 import type { MinionCatalog } from '../../api/types';
 import type { BuildSession } from '../../hooks/useBuildSession';
 import { useLocalizedNames } from '../../hooks/useLocalizedLines';
+import type { GameNameRequest } from '../../lib/nativeDisplayNames';
 import { bindT, type Lang } from '../../lib/i18n';
 import { AppSelect } from '../shared/AppSelect';
 import './skills.css';
 
+const EMPTY_REQUESTS: readonly GameNameRequest[] = [];
 let catalogPromise: Promise<MinionCatalog> | undefined;
 export function MinionSelection({ session, lang, groupIndex, gemIndex, gemName }: {
   session: BuildSession; lang: Lang; groupIndex: number; gemIndex: number; gemName: string;
@@ -28,8 +30,9 @@ export function MinionSelection({ session, lang, groupIndex, gemIndex, gemName }
   const requests = useMemo(() => (catalog?.monsters ?? []).map(row =>
     ({ kind: 'monster' as const, id: row.monster_variety_id, name: row.name })), [catalog]);
   const names = useLocalizedNames(requests, lang);
-  const aliases = useLocalizedNames(hasHan(query) ? requests : [], lang === 'zh-TW' ? 'zh-TW' : 'zh-CN');
-  const aliasesById = new Map((catalog?.monsters ?? []).map((row, i) => [row.id, aliases[i]]));
+  const altLang: Lang | null = !hasHan(query) ? null : lang === 'zh-CN' ? 'zh-TW' : 'zh-CN';
+  const aliases = useLocalizedNames(altLang ? requests : EMPTY_REQUESTS, altLang ?? 'zh-CN');
+  const aliasesById = useMemo(() => new Map((catalog?.monsters ?? []).map((row, i) => [row.id, aliases[i]])), [catalog, aliases]);
   const shownName = useMemo(() => new Map((catalog?.monsters ?? []).map((row, index) => [row.id, names[index] ?? row.name])), [catalog, names]);
   const group = session.socketGroups[groupIndex];
   const gem = group?.gems[gemIndex];

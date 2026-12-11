@@ -218,7 +218,8 @@
   .dark .shell-settings-fields::after { background: radial-gradient(farthest-side at 50% 100%, rgb(0 0 0 / .42), transparent); }
   @container scroll-state(scrollable: block-start) { .shell-settings-fields::before { opacity: 1; } }
   @container scroll-state(scrollable: block-end) { .shell-settings-fields::after { opacity: 1; } }
-  @supports not (container-type: scroll-state) {
+  /* Without scroll timelines the animation would finish instantly and pin both shadows on. */
+  @supports (not (container-type: scroll-state)) and (animation-timeline: scroll()) {
     .shell-settings-fields::before,
     .shell-settings-fields::after { animation: settings-scroll-shadow linear both; animation-timeline: scroll(); }
     .shell-settings-fields::before { animation-range: 0 2rem; }

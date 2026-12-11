@@ -40,7 +40,7 @@ import { useTreeLocation } from './useTreeLocation';
 import { placedRouteNodes, routeViewBox, type RouteScope } from './plannedRoute';
 import { PanelRightClose, PanelRightOpen } from 'lucide-react';
 import { passiveNodeMatcher, translatePassiveCard, type PassiveNodeNames } from './passiveNodeNames';
-import { TreeTooltip } from './TreeTooltip';
+import { createTooltipPositionStore, TreeTooltip } from './TreeTooltip';
 import { TreeAttributePanel, allocatedAttributeNodes } from './TreeAttributePanel';
 import { TreeJewelEditor } from './TreeJewelEditor';
 import { useTreePanZoom } from './useTreePanZoom';
@@ -99,7 +99,7 @@ export function TreeCanvas({ focusNode, consumedLocation, ascendancyFocus, alloc
   const treeEffects = displayCalc?.tree_effects;
   const canvasGeneration = useRef(0);
   useLayoutEffect(() => () => { canvasGeneration.current += 1; }, []);
-  const [hoverPos, setHoverPos] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [hoverPos] = useState(createTooltipPositionStore);
   const [hoverStats, setHoverStats] = useState<string[] | null>(null);
   /** Localized hovered node name (when matched in dictionary; null = show English name). */
   const [hoverName, setHoverName] = useState<string | null>(null);
@@ -423,12 +423,12 @@ export function TreeCanvas({ focusNode, consumedLocation, ascendancyFocus, alloc
   const onNodeEnter = useCallback((node: PassiveNode, event: React.PointerEvent) => {
     if (dragRef.current?.moved) return;
     hoverNode(node);
-    setHoverPos({ x: event.clientX, y: event.clientY });
-  }, [dragRef, hoverNode]);
+    hoverPos.set(event.clientX, event.clientY);
+  }, [dragRef, hoverNode, hoverPos]);
   const onNodeMove = useCallback((event: React.PointerEvent) => {
     // Pointer capture keeps sending events to the original node even while hit testing is disabled.
-    if (!dragRef.current) setHoverPos({ x: event.clientX, y: event.clientY });
-  }, [dragRef]);
+    if (!dragRef.current) hoverPos.set(event.clientX, event.clientY);
+  }, [dragRef, hoverPos]);
   const { edgesEl, previewEdgesEl, nodesEl } = useTreeScene({ placed, allocated, previewNodes,
     jewels: session.jewels, plannedNodes, searchHits, selectedSkill, freeNodes, treeEffects, owner,
     heatStat, heatData, heatMax, hasCanvas: Boolean(!error && nodes && view), handleNodeClick,

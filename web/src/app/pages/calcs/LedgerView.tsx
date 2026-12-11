@@ -107,8 +107,10 @@ export function LedgerView({ session, lang }: { session: BuildSession; lang: Lan
   const summary = useMemo(() => usage ? summarise(usage) : null, [usage]);
   // Rows keep their place in the engine's list, so an opened row stays open while the filters change.
   const position = useMemo(() => new Map((usage?.lines ?? []).map((line, index) => [line, index])), [usage]);
-  const configLabels = useMemo(() => Object.fromEntries((done?.options ?? [])
-    .map(option => [option.var, configLabel(lang, option)])), [done?.options, lang]);
+  const configLabels = useMemo(() => {
+    void scriptVersion;
+    return Object.fromEntries((done?.options ?? []).map(option => [option.var, configLabel(lang, option)]));
+  }, [done?.options, lang, scriptVersion]);
   const nodeIds = done?.nodeIds ?? NO_NODE_IDS;
   const { statuses, group, showInternal, query } = filter;
   const rows = useMemo(() => ledgerRows(usage?.lines ?? [], { statuses, group, showInternal }), [usage, statuses, group, showInternal]);

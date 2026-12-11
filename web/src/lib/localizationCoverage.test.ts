@@ -75,6 +75,9 @@ describe('source localization coverage', () => {
     expect(configLabel('zh-TW', { var: 'windDancerStacks', label: 'Wind Dancer stacks' })).toContain('風魔舞者');
     expect(configListOptionLabel('zh-TW', 'Crescendo Arrow')).toBe('強鳴箭');
     expect(configListOptionLabel('zh-CN', 'Crescendo Arrow')).toBe('渐强箭');
+    expect(configTooltip('zh-TW', 'coldExposure', 'This applies -30% Cold Resistance to the enemy.')).toBe('使敵人的冰冷抗性 -30%。');
+    expect(configTooltip('zh-TW', 'witheredStacks', 'Withered makes the enemy take 5% increased Damage over Time per stack, up to 10 stacks.')).toBe('每層凋零使敵人承受的持續傷害提高 5%，最多 10 層。');
+    expect(configTooltip('zh-TW', 'playerWithered', 'Withered increases damage over time taken. PoBR does not calculate the damage taken from Withered on you.')).toBe('凋零會提高承受的持續傷害。PoBR 尚未計算角色自身受到的這項減益。');
   });
 
   test('every dictionary entry has complete locale copy and the intended script', () => {

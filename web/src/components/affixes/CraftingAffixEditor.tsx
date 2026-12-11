@@ -1,5 +1,6 @@
-import { searchMatcher } from '../../lib/searchMatch';
+import { compileSearchTerms, matchesSearchTerms, normalizedSearchFields } from '../../lib/searchMatch';
 import { useEntryTranslations, useSearchAliases } from '../../hooks/useSearchAliases';
+import { useChineseScriptVersion } from '../../hooks/useChineseScriptVersion';
 import { AppButton, AppInput } from '../shared/controls';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ItemLineJson } from '../../api/types';
@@ -12,6 +13,8 @@ import { affixT } from '../../lib/marketAffixText';
 import { AppSelect } from '../shared/AppSelect';
 import { AppRange } from '../shared/AppRange';
 import './craftingAffixEditor.css';
+const EMPTY_LINES: string[] = [];
+
 
 /** Draft edits are local to the candidate; only the caller can run or apply a comparison. */
 export function CraftingAffixEditor({ text, base, lines, catalog, characterLevel, lang, disabled, onCompare, onDirtyChange, initiallyOpen = false, compareLabel }: {
@@ -20,6 +23,7 @@ export function CraftingAffixEditor({ text, base, lines, catalog, characterLevel
   onCompare: (text: string) => void; onDirtyChange: (dirty: boolean) => void;
 }) {
   const t = (key: Parameters<typeof affixT>[1]) => affixT(lang, key);
+  const scriptVersion = useChineseScriptVersion();
   const pool = useMemo(() => editableAffixPool(catalog, base), [catalog, base]);
   const labels = useMemo(() => [...new Set(pool.flatMap(mod => mod.lines))], [pool]);
   const labelEntries = useMemo(() => labels.map(line => [line]), [labels]);
@@ -38,19 +42,26 @@ export function CraftingAffixEditor({ text, base, lines, catalog, characterLevel
   const selectedMods = current.rows.flatMap(row => pool.find(mod => mod.id === row.modId) ?? []);
   const issue = validateAffixDraft(current, pool, characterLevel);
   const modLines = useMemo(() => pool.map(mod => mod.lines), [pool]);
-  const alternate = useSearchAliases(modLines, query);
-  const searchable = new Map(pool.map((mod, i) => [mod.id, alternate[i]]));
-  const match = searchMatcher(query);
-  const options = availableAffixes(current, pool, characterLevel, replacing)
-    .filter(mod => mod.kind === kind && match(mod.id, ...mod.lines, ...mod.lines.map(line => aliases.get(line)), searchable.get(mod.id)))
-    .sort((a, b) => a.group.localeCompare(b.group) || b.level - a.level || a.id.localeCompare(b.id));
+  const alternate = useSearchAliases(modLines, query, lang);
+  const searchIndex = useMemo(() => {
+    void scriptVersion;
+    return new Map(pool.map((mod, i) => [mod.id, normalizedSearchFields(mod.id, ...mod.lines, ...mod.lines.map(line => aliases.get(line)), alternate[i])]));
+  }, [pool, aliases, alternate, scriptVersion]);
+  const eligible = useMemo(() => availableAffixes(current, pool, characterLevel, replacing), [current, pool, characterLevel, replacing]);
+  const options = useMemo(() => {
+    void scriptVersion;
+    const terms = compileSearchTerms(query);
+    return eligible
+      .filter(mod => mod.kind === kind && (!terms.length || matchesSearchTerms(searchIndex.get(mod.id) ?? '', terms)))
+      .sort((a, b) => a.group.localeCompare(b.group) || b.level - a.level || a.id.localeCompare(b.id));
+  }, [eligible, kind, query, searchIndex, scriptVersion]);
   const choice = options.find(mod => mod.id === picked);
-  const selectedLines = current.rows.flatMap(row => row.edited && row.modId
-    ? affixRollLines(pool.find(mod => mod.id === row.modId)!, row.roll) : row.original);
+  const selectedLines = useMemo(() => current.rows.flatMap(row => row.edited && row.modId
+    ? affixRollLines(pool.find(mod => mod.id === row.modId)!, row.roll) : row.original), [current.rows, pool]);
   const displayed = useLocalizedLines(selectedLines, lang);
-  const previewLines = choice ? affixRollLines(choice) : [];
+  const previewLines = useMemo(() => choice ? affixRollLines(choice) : EMPTY_LINES, [choice]);
   const preview = useLocalizedLines(previewLines, lang);
-  const ranges = useLocalizedLines(choice?.roll_lines ?? [], lang);
+  const ranges = useLocalizedLines(choice?.roll_lines ?? EMPTY_LINES, lang);
   useEffect(() => () => onDirtyChange(false), [onDirtyChange]);
   const update = (value: AffixDraft) => { setDraft(value); setError(''); onDirtyChange(true); };
   let lineOffset = 0;

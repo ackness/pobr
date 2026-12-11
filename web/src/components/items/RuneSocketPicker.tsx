@@ -26,7 +26,7 @@ export function RuneSocketPicker({ lang, socket, destination, current, options, 
   const [query, setQuery] = useState('');
   const [value, setValue] = useState(current.value);
   const entries = useMemo(() => options.map(option => [option.value, ...option.aliasLines]), [options]);
-  const alternate = useSearchAliases(entries, query);
+  const alternate = useSearchAliases(entries, query, lang);
   const match = searchMatcher(query);
   const visible = options.filter((option, i) => match(option.searchText, alternate[i]));
   const candidate = options.find(option => option.value === value);

@@ -121,8 +121,7 @@
   .shell-root .skills-page .skill-gem .gem-controls > .skill-remove { grid-column: 5; grid-row: 1; }
   .shell-root .skills-page .gem-number > span { font-size: var(--text-sm); padding-inline: .5rem; color: var(--muted-foreground); opacity: .55; }
   .shell-root .skills-page .gem-advanced { grid-column: 2 / -1; font-size: var(--text-xs); color: var(--muted-foreground); }
-  .shell-root .skills-page .gem-advanced summary { padding: .08rem 0; opacity: .8; }
-  .shell-root .skills-page .gem-advanced:is([open], :hover) summary { opacity: 1; }
+  .shell-root .skills-page .gem-advanced summary { padding: .08rem 0; }
   .shell-root .skills-page .gem-advanced-controls { display: flex; flex-wrap: wrap; gap: .75rem; padding-block: .5rem; }
   .shell-root .skills-page .gem-advanced-controls label { display: flex; align-items: center; gap: .4rem; }
   .shell-root .skills-page .skill-gem .gem-advanced-controls input[type='number'] { width: 4.25rem; }

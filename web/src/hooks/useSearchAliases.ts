@@ -19,10 +19,14 @@ export function useEntryTranslations(entries: string[][], lang: Lang): string[] 
   }, [entries, translated]);
 }
 
-/** Load alternate Chinese names only when the query needs them, including in an English UI. */
-export function useSearchAliases(entries: string[][], query: string) {
+/** Load alternate Chinese names only when the query needs them, skipping the script the caller already translated. */
+export function useSearchAliases(entries: string[][], query: string, currentLang?: Lang) {
   const requested = hasHan(query) ? entries : EMPTY_ENTRIES;
-  const cn = useEntryTranslations(requested, 'zh-CN');
-  const tw = useEntryTranslations(requested, 'zh-TW');
-  return useMemo(() => cn.map((value, i) => `${value}\n${tw[i]}`), [cn, tw]);
+  const cn = useEntryTranslations(currentLang === 'zh-CN' ? EMPTY_ENTRIES : requested, 'zh-CN');
+  const tw = useEntryTranslations(currentLang === 'zh-TW' ? EMPTY_ENTRIES : requested, 'zh-TW');
+  return useMemo(() => {
+    if (currentLang === 'zh-CN') return tw;
+    if (currentLang === 'zh-TW') return cn;
+    return cn.map((value, i) => `${value}\n${tw[i]}`);
+  }, [cn, tw, currentLang]);
 }

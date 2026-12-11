@@ -98,7 +98,8 @@ export default function App() {
   useChineseScriptVersion();
   const { preferences, update, saveError } = usePreferences();
   useEffect(() => {
-    if (preferences.lang !== 'en-US') void ensureChineseScript(preferences.lang);
+    // A failed converter download only leaves the fallback in the other script; it is retried on next use.
+    if (preferences.lang !== 'en-US') void ensureChineseScript(preferences.lang).catch(() => {});
   }, [preferences.lang]);
   const [migration] = useState(() => {
     try { return { result: initializeStorage(localStorage), error: '' }; }

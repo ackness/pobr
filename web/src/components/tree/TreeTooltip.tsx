@@ -1,11 +1,41 @@
+import { useSyncExternalStore } from 'react';
 import type { PassiveNode } from '../../api/types';
+
+export interface TooltipPosition {
+  x: number;
+  y: number;
+}
+
+/** Mutable cursor store so pointer moves reposition only the tooltip, not TreeCanvas. */
+export interface TooltipPositionStore {
+  get(): TooltipPosition;
+  set(x: number, y: number): void;
+  subscribe(listener: () => void): () => void;
+}
+
+export function createTooltipPositionStore(initial: TooltipPosition = { x: 0, y: 0 }): TooltipPositionStore {
+  let current = initial;
+  const listeners = new Set<() => void>();
+  return {
+    get: () => current,
+    set(x, y) {
+      if (current.x === x && current.y === y) return;
+      current = { x, y };
+      for (const listener of listeners) listener();
+    },
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+  };
+}
 
 /** Cursor-following node tooltip (offset bottom-right, flips near canvas right/bottom edges). */
 export function TreeTooltip({
   node,
   name,
   stats,
-  pos,
+  pos: posStore,
   canvasRef,
   benefit,
   onPointerEnter, onPointerLeave, onFocus, onBlur,
@@ -14,12 +44,13 @@ export function TreeTooltip({
   /** Localized node name (present when matched in dictionary; null = show English name). */
   name: string | null;
   stats: string[];
-  pos: { x: number; y: number };
+  pos: TooltipPositionStore;
   canvasRef: React.RefObject<SVGSVGElement | null>;
   benefit?: React.ReactNode;
   onPointerEnter: () => void; onPointerLeave: () => void;
   onFocus: () => void; onBlur: React.FocusEventHandler<HTMLDivElement>;
 }) {
+  const pos = useSyncExternalStore(posStore.subscribe, posStore.get, posStore.get);
   const rect = canvasRef.current?.getBoundingClientRect();
   if (!rect) return null;
   const OFFSET = 14;

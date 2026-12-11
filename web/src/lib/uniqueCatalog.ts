@@ -1,4 +1,4 @@
-import { searchMatcher } from './searchMatch';
+import { compileSearchTerms, matchesSearchTerms, searchMatcher } from './searchMatch';
 import type { UniqueEntry, UniqueSelection } from '../api/uniques';
 import type { CraftingMetadata } from '../api/itemCrafting';
 import type { TradeBase, TradeCatalog } from './tradeOptimizer';
@@ -55,12 +55,16 @@ export function uniqueRolls(entry: UniqueEntry, selection: UniqueSelection) {
 }
 
 export function filterUniques(entries: UniqueEntry[], query: string, itemClass: string, slot: string,
-  catalog?: TradeCatalog, localized: ReadonlyMap<number, string> = new Map()): UniqueEntry[] {
-  const match = searchMatcher(query);
+  catalog?: TradeCatalog, localized: ReadonlyMap<number, string> = new Map(),
+  normalizedIndex?: ReadonlyMap<number, string>): UniqueEntry[] {
+  const terms = normalizedIndex ? compileSearchTerms(query) : null;
+  const match = normalizedIndex ? null : searchMatcher(query);
   const allowed = slot && catalog ? new Set(basesForSlot(catalog, slot).map(base => base.name)) : null;
   return entries.filter(entry => (!itemClass || entry.bases.some(base => base.item_class === itemClass))
     && (!allowed || entry.bases.some(base => allowed.has(base.name)))
-    && match(entry.name, entry.raw, localized.get(entry.id)));
+    && (normalizedIndex
+      ? !terms!.length || matchesSearchTerms(normalizedIndex.get(entry.id) ?? '', terms!)
+      : match!(entry.name, entry.raw, localized.get(entry.id))));
 }
 
 /** Unique-only bases do not belong in trade searches. Add them only to this local preview catalogue. */

@@ -91,7 +91,7 @@ const NO_TRANSLATIONS: readonly (string | undefined)[] = [];
  * multi-line description covered comes back `""`, which consumers drop or replace through
  * `lib/continuedLines`. */
 export function useLocalizedLines(lines: string[], lang: Lang): string[] {
-  const key = JSON.stringify(lines);
+  const key = useMemo(() => JSON.stringify(lines), [lines]);
   const [result, setResult] = useState<{ key: string; lang: Lang; values: (string | undefined)[] } | null>(null);
   const translated = result?.key === key && result.lang === lang ? result.values : NO_TRANSLATIONS;
   useEffect(() => {
