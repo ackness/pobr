@@ -89,7 +89,7 @@ function candidate(root, expectedRuntime, inputs) {
   assert.ok(object(bundle) && bundle.schema === 'pobr-data-bundle/v1' && bundle.required_manifest_schema === 3,
     'Expected a materialized schema-3 candidate bundle');
   assert.ok(isHash(bundle.bundle_id) && object(bundle.files), 'Invalid candidate bundle identity/inventory');
-  assert.ok(typeof bundle.data_version === 'string' && /^[0-9]+(?:\.[0-9]+)+[a-z]?$/.test(bundle.data_version),
+  assert.ok(typeof bundle.data_version === 'string' && /^[0-9]+\.[0-9]+(?:\.[0-9]+(?:\.[0-9]+)*[a-z]?)?$/.test(bundle.data_version),
     'Invalid candidate data version');
   const { bundle_id, ...payload } = bundle;
   assert.equal(sha256(canonical(payload)), bundle_id, 'Candidate bundle identity mismatch');

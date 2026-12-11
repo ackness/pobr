@@ -43,8 +43,8 @@ BOT_NAME = "github-actions[bot]"
 BOT_EMAIL = "41898282+github-actions[bot]@users.noreply.github.com"
 
 OWNER_TAG_RES = {
-    "facts": re.compile(r"facts/([0-9]+(?:\.[0-9]+)+)-([1-9][0-9]*)"),
-    "locale": re.compile(r"locale/([0-9]+(?:\.[0-9]+)+)-([1-9][0-9]*)"),
+    "facts": re.compile(r"facts/([0-9]+\.[0-9]+(?:\.[0-9]+(?:\.[0-9]+)*[a-z]?)?)-([1-9][0-9]*)"),
+    "locale": re.compile(r"locale/([0-9]+\.[0-9]+(?:\.[0-9]+(?:\.[0-9]+)*[a-z]?)?)-([1-9][0-9]*)"),
 }
 OWNER_ASSET_TEMPLATES = {
     "facts": "repoe-facts-{patch}.zip",
@@ -54,8 +54,9 @@ OWNER_ASSET_TEMPLATES = {
 
 def patch_tuple(patch):
     require(isinstance(patch, str) and bool(v3_lock.PATCH_RE.fullmatch(patch)), f"Invalid patch: {patch!r}")
-    return tuple(int(part) for part in patch.split("."))
-
+    suffix = patch[-1] if patch[-1].isascii() and patch[-1].islower() else ""
+    numeric = patch[:-1] if suffix else patch
+    return (tuple(int(part) for part in numeric.split(".")), suffix)
 
 def parse_owner_tag(kind, tag, *, expected_patch=None):
     require(kind in OWNER_TAG_RES, f"Unknown owner kind: {kind!r}")

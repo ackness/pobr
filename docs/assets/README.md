@@ -7,8 +7,8 @@
 
 | 文件 | 用途 | 尺寸 |
 | --- | --- | --- |
-| [pobr-preview-en.png](pobr-preview-en.png) | 英文 README、可用于仓库社交预览 | 1280 × 640 |
-| [pobr-preview-zh-CN.png](pobr-preview-zh-CN.png) | 中文 README | 1280 × 640 |
+| [pobr-preview-en.webp](pobr-preview-en.webp) | 英文 README、可用于仓库社交预览 | 1280 × 640 |
+| [pobr-preview-zh-CN.webp](pobr-preview-zh-CN.webp) | 中文 README | 1280 × 640 |
 
 两张横幅使用 [PoBR 的项目图标](../../web/public/favicon.svg)与同一幅[黑金罗盘插画](visual-philosophy.md)。
 罗盘底图由图像模型生成，再重新配色并分别排入中英文文案；其中的路线不是实际游戏天赋树。

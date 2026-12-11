@@ -108,7 +108,7 @@ def snapshot_inputs(root, version):
 
 def data_inputs(data, version):
     """Verify an explicit data directory, preserving canonical bundle paths."""
-    if not isinstance(version, str) or not re.fullmatch(r"[0-9]+(?:\.[0-9]+)+", version):
+    if not isinstance(version, str) or not re.fullmatch(r"[0-9]+\.[0-9]+(?:\.[0-9]+(?:\.[0-9]+)*[a-z]?)?", version):
         raise ValueError(f"Invalid data version: {version!r}")
     data = Path(data)
     source = data / version

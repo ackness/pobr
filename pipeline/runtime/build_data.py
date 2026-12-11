@@ -121,7 +121,7 @@ def validate(lock):
         data_imports.valid_tag(spec.get("tag"))
     target = lock["target"]
     require(set(target) == {"game", "game_patch", "realm"} and target["game"] == "poe2"
-            and re.fullmatch(r"[0-9]+(?:\.[0-9]+)+", target["game_patch"])
+            and re.fullmatch(r"[0-9]+\.[0-9]+(?:\.[0-9]+(?:\.[0-9]+)*[a-z]?)?", target["game_patch"])
             and target["realm"] in ("international", "china"), "Invalid build target")
     validate_pin(lock["snapshot_manifest"])
     require(re.fullmatch(r"[a-f0-9]{64}", lock["runtime_identity"]), "Invalid build runtime identity")

@@ -58,7 +58,7 @@ DEFAULT_COMPAT_SEED = {
     "sha256": "c93d17a4bb5f55a531712489a81d3800bf74c43350b6154ee226a0f5b5da4c64",
 }
 
-PATCH_RE = re.compile(r"[0-9]+(?:\.[0-9]+)+")
+PATCH_RE = re.compile(r"[0-9]+\.[0-9]+(?:\.[0-9]+(?:\.[0-9]+)*[a-z]?)?")
 HEX40_RE = re.compile(r"[a-f0-9]{40}")
 HEX64_RE = re.compile(r"[a-f0-9]{64}")
 MAX_PACKAGE = 1024 * 1024 * 1024
@@ -137,7 +137,7 @@ def validate_owner_tag(kind, tag, patch=None):
         require(re.fullmatch(pattern, tag) is not None,
                 f"v3 '{kind}' tag {tag!r} does not match owner/patch pattern '{kind}/{patch}-<n>'")
     else:
-        pattern = rf"{re.escape(kind)}/[0-9]+(?:\.[0-9]+)+-[1-9][0-9]*"
+        pattern = rf"{re.escape(kind)}/[0-9]+\.[0-9]+(?:\.[0-9]+(?:\.[0-9]+)*[a-z]?)?-[1-9][0-9]*"
         require(re.fullmatch(pattern, tag) is not None,
                 f"v3 '{kind}' tag {tag!r} does not match owner tag pattern '{kind}/<patch>-<n>'")
     return tag

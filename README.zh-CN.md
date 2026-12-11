@@ -13,7 +13,7 @@ WeGame PoE2 分享链接，就能试换装备、调整辅助宝石、改天赋�
 [更新记录](https://github.com/ackness/pobr/releases) ·
 [反馈问题](https://github.com/ackness/pobr/issues)
 
-[![PoBR：在浏览器里规划流放之路 2 BD，换装或改天赋后快速重算。支持 PoB2 分享码、WeGame 分享链接和 .build 文件。](docs/assets/pobr-preview-zh-CN.png)](https://pobr.win)
+[![PoBR：在浏览器里规划流放之路 2 BD，换装或改天赋后快速重算。支持 PoB2 分享码、WeGame 分享链接和 .build 文件。](docs/assets/pobr-preview-zh-CN.webp)](https://pobr.win)
 
 > **测试版：** 还不能计算所有游戏机制。比较升级收益前，请核对战斗配置和未计入的效果。
 
@@ -124,7 +124,7 @@ Rust 使用 **edition 2024**；应用与工具继承 workspace 发布版本，�
 | 使用 JSON 接口 | [构筑模型](docs/build-model.md)、[计算输出](docs/calc-outputs.md)、[WASM 包](docs/wasm-package.md) |
 | 核对机制 | [机制约定](docs/mechanics/README.md)、[有意保留的差异](docs/pob2-differences.md) |
 
-工作区包含七个 Rust 库、两个应用和一个 Rust 工具，React / TypeScript 界面在 `web/`。
+工作区包含八个 Rust 库、两个应用和两个 Rust 工具，React / TypeScript 界面在 `web/`。
 维护者指南说明了架构与数据流。`docs/mechanics/reference/` 中的历史研究资料需要结合当前游戏数据和测试使用，
 不能当作当前实现的说明。
 

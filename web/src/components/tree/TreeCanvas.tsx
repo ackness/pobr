@@ -30,7 +30,7 @@ import {
 } from '../../lib/passiveGraph';
 import { isAttributeNode as isAttrNode, treeExtent, type ViewBox } from '../../lib/treeGeometry';
 import { diffStats, type DiffEntry } from '../../lib/compare';
-import { TreeTooltipBenefit } from './TreeTooltipBenefit';
+import { nodeUnavailableKey, TreeTooltipBenefit } from './TreeTooltipBenefit';
 import { treeStatDelta } from './treePresentation';
 import { AppSelect } from '../shared/AppSelect';
 import { TreeOptimizer, type TreeOptimizerState } from './TreeOptimizer';
@@ -250,8 +250,8 @@ export function TreeCanvas({ focusNode, consumedLocation, ascendancyFocus, alloc
   const editRequest = useMemo(() => session.currentRequest(), [session.currentRequest]);
   const selectedPreview = useTreeEditPreview(editRequest, selectedSkill, allocationMode,
     selectedAllocated ? 'refund' : 'allocate');
-  const hoverPreview = useTreeEditPreview(editRequest, hover?.skill ?? null, allocationMode,
-    hover && allocated.has(hover.skill) ? 'refund' : 'allocate');
+  const hoverOpensJewel = Boolean(hover && hover.kind === 'jewel_socket' && allocated.has(hover.skill));
+  const hoverPreview = useTreeEditPreview(editRequest, hoverOpensJewel ? null : (hover?.skill ?? null), allocationMode, hover && allocated.has(hover.skill) ? 'refund' : 'allocate');
   const importProblem = needsTreeConversion(importCheckReason) || needsTreeConversion(editError);
   const disconnectedImport = (connectivityState?.key === connectivityKey ? connectivityState.disconnected : localDisconnected)
     || isDisconnectedTree(importCheckReason) || isDisconnectedTree(editError);
@@ -273,10 +273,10 @@ export function TreeCanvas({ focusNode, consumedLocation, ascendancyFocus, alloc
   }), [planContext, selectedSkill, selectedAllocated, selectedPreview]);
   const hoverPlan = useMemo(() => resolveTreeHoverPlan({
     ...planContext,
-    target: hover?.skill ?? null,
+    target: hoverOpensJewel ? null : (hover?.skill ?? null),
     action: hover && allocated.has(hover.skill) ? 'refund' : 'allocate',
     editPreview: hoverPreview,
-  }), [planContext, hover, allocated, hoverPreview]);
+  }), [planContext, hover, hoverOpensJewel, allocated, hoverPreview]);
   const hoverCalcKey = useMemo(
     () => (hover && hoverPlan && session.calc && editRequest
       ? JSON.stringify([hover.skill, hoverPlan.calculationRequest, session.stateVersion, heatStat])
@@ -777,6 +777,7 @@ export function TreeCanvas({ focusNode, consumedLocation, ascendancyFocus, alloc
               <TreeTooltipBenefit
                 node={hover}
                 allocated={allocated.has(hover.skill)}
+                opensJewelEditor={hoverOpensJewel}
                 startSkill={startSkill}
                 preview={hoverPreview}
                 plan={hoverPlan}
@@ -858,9 +859,7 @@ export function TreeCanvas({ focusNode, consumedLocation, ascendancyFocus, alloc
               </AppSelectControl>
             </label>
           )}
-          {!selectedAllocated && selectedPreview?.valid === false && (
-            <p className="tree-hint">{tt(selectedNode.skill === startSkill ? 'tree.currentStart' : 'tree.unallocatable')}</p>
-          )}
+          {!selectedAllocated && selectedPreview?.valid === false && <p className="tree-hint">{tt(nodeUnavailableKey(selectedNode, startSkill, selectedPreview.reason))}</p>}
           {!selectedAllocated && selectedPath.length > 1 && (
             <p className="tree-hint">{tt('tree.allocatePath')} · {selectedPath.length}</p>
           )}

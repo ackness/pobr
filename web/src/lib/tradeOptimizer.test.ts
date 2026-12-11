@@ -277,6 +277,25 @@ test('weights include interactions with the equipped item without discarding sat
   expect(result.evaluated).toBe(6);
 });
 
+test('normalizes non-English equipped item text before scoring and marginal affix probes', async () => {
+  const chineseEquipped = '稀有度：稀有\n旧箭袋\n阔头箭袋\n+10 固定';
+  const canonical = `Rarity: RARE\nEquipped\n${base.name}\n10 flat`;
+  const result = await optimizeTradeAffixes({
+    request: { items: [{ slot: 'weapon2', text: chineseEquipped }] },
+    slot: 'weapon2',
+    base,
+    pool: [affix('flat'), affix('speed', 'suffix')],
+    itemLevel: 82,
+    objective,
+    combinations: false,
+    normalizeItem: async text => text === chineseEquipped ? canonical : text,
+    evaluate: evaluator(text => 100 + (text.includes('flat') ? 20 : 0) + (text.includes('speed') ? 10 : 0)),
+  });
+  expect(result.currentItemScore?.complete).toBe(true);
+  expect(result.currentItemScore?.matchedLines).toBe(1);
+  expect(result.minimumWeight).toBeGreaterThan(0);
+});
+
 test('combination references only use base-compatible affixes and obey survival constraints', async () => {
   const allowed = affix('allowed'); const impossible = affix('impossible');
   const result = await optimizeTradeAffixes({ request: { character: { level: 90, class_name: 'Ranger' } }, slot: 'weapon2', base,

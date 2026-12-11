@@ -5,7 +5,7 @@ import copy
 from pathlib import Path
 
 from devtools import ROOT
-from devtools.patch_sync_pr import compare_against_existing, lock_order_from_doc
+from devtools.patch_sync_pr import compare_against_existing, lock_order_from_doc, patch_tuple
 from pipeline.imports.data_imports import encoded, pinned, regular, replace_atomically, require, validate_pin
 from pipeline.runtime import build_data, data_bundle as bundle, data_snapshot, runtime_pack, v3_lock
 
@@ -13,7 +13,7 @@ from pipeline.runtime import build_data, data_bundle as bundle, data_snapshot, r
 def adoption_lock(previous, reviewed, receipt, *, baseline_snapshot=None):
     previous_patch = build_data.validate(previous)
     patch = v3_lock.validate(reviewed)
-    require(tuple(map(int, patch.split('.'))) >= tuple(map(int, previous_patch.split('.'))), "Refusing patch downgrade")
+    require(patch_tuple(patch) >= patch_tuple(previous_patch), "Refusing patch downgrade")
     if previous['schema'] == v3_lock.SCHEMA:
         _, facts_seq, locale_seq, _ = lock_order_from_doc(reviewed)
         old_inputs = {k: v for k, v in previous.items() if k not in v3_lock.ADOPTION_PINS}

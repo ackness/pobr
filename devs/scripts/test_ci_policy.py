@@ -260,7 +260,7 @@ class ExternalDataShardTests(unittest.TestCase):
 class RoutingTests(unittest.TestCase):
     def test_docs_only_and_known_areas(self):
         self.assertFalse(any(plan.classify([
-            "docs/new-guide.md", "docs/assets/pobr-preview-en.jpg", "web/README.md", "crates/pobr-calc/README.md",
+            "docs/new-guide.md", "docs/assets/pobr-preview-en.webp", "web/README.md", "crates/pobr-calc/README.md",
             "apps/pobr-wasm/README.md", "examples/reference-builds/README.md",
             "tools/pob2-oracle/README.md", ".agents/skills/workflow/SKILL.md",
             "apps/pobr-wasm/tests/fixtures/pob2-planner.md",

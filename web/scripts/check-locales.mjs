@@ -104,16 +104,27 @@ export function checkLocales(dir, { registry = readFileSync(join(dir, 'index.ts'
   return { errors, warnings, summary };
 }
 
-/** Find UI keys in `en-US.json` not referenced literally or via dynamic template prefixes in source texts. */
+/** Find UI keys in `en-US.json` not referenced literally or via translation-call dynamic templates. */
 export function findUnusedUiKeys(enUiKeys, sourceTexts) {
   const corpus = sourceTexts.join('\n');
-  const dynamicPrefixes = [...new Set(
-    [...corpus.matchAll(/`([a-zA-Z0-9_.]*)\$\{[^}]+\}/g)]
-      .map(match => match[1])
-      .filter(prefix => prefix.includes('.')),
-  )];
+  const dynamicMatchers = [];
+  const seen = new Set();
+  // Only match template keys passed directly to a translation helper (t/tt/text/translate/bindT),
+  // never arbitrary non-locale strings like `node.${id}` or `item.${slot}`.
+  const templateRe = /\b(?:tt?|text|translate|bindT\([^)]*\))\s*\(\s*(?:[^,)`]+\s*,\s*)?`([a-zA-Z0-9_.-]+)\$\{[^}]+\}([^`]*)`/g;
+  for (const match of corpus.matchAll(templateRe)) {
+    const prefix = match[1];
+    if (!prefix.includes('.')) continue;
+    const rest = match[2];
+    const suffix = rest.includes('${') ? '' : rest;
+    const id = `${prefix}*${suffix}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    dynamicMatchers.push({ prefix, suffix });
+  }
   return enUiKeys.filter(key =>
-    !corpus.includes(key) && !dynamicPrefixes.some(prefix => key.startsWith(prefix)));
+    !corpus.includes(key)
+    && !dynamicMatchers.some(({ prefix, suffix }) => key.startsWith(prefix) && (!suffix || key.endsWith(suffix))));
 }
 
 function collectLocaleConsumers(webRoot) {

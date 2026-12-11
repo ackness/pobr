@@ -30,7 +30,7 @@ _spec.loader.exec_module(policy)
 OWNERS = {"pobr": ("ackness/pobr", "master"), "repoe": ("ackness/repoe", "master"),
           "locale": ("ackness/poe2-zh-cn-stats", "main")}
 SITES = ("https://pobr.win", "https://pobr-web.pages.dev")
-PATCH = re.compile(r"[0-9]+(?:\.[0-9]+)+")
+PATCH = re.compile(r"[0-9]+\.[0-9]+(?:\.[0-9]+(?:\.[0-9]+)*[a-z]?)?")
 SHA = re.compile(r"[a-f0-9]{40}")
 READY = {"ready", "observed", "not-applicable"}
 CI_RULES = {

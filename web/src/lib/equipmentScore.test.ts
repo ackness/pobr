@@ -137,3 +137,19 @@ test('removes only the probed explicit effect; rolled defence is not reused afte
   expect(result.text).not.toContain('Armour: 600');
   expect(scoreEquipment(result.text, stats).contributions.map(row => row.line)).toEqual(['+70 to maximum Life']);
 });
+
+test('recognizes Chinese headers, metadata, source tags, and rolled defence lines on mixed-language items', () => {
+  const mixed = [
+    '稀有度：稀有',
+    '测试戒指',
+    '钢铁戒指',
+    '物品等级：82',
+    '护甲：600',
+    '固有词缀：1',
+    '+20% to Fire Resistance（固定）',
+    '+70 to maximum Life（亵渎）',
+    '已腐化',
+  ].join('\r\n');
+  expect(scoreEquipment(mixed, stats)).toMatchObject({ complete: true, matchedLines: 1, totalLines: 1, score: 70 * 1.235 });
+  expect(itemForAffixProbes(mixed)).not.toContain('护甲：600');
+});

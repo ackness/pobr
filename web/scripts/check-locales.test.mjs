@@ -93,13 +93,23 @@ test('imports must be included in FILES when it exists', () => {
   assert.deepEqual(locales(files, { filesBlock: '\nconst FILES = { l0, l1 };' }).errors, []);
 });
 
-test('findUnusedUiKeys recognizes literal and dynamic template references and flags dead keys', () => {
-  const keys = ['common.close', 'tab.overview', 'tab.items', 'namedSets.createConfig', 'compare.count.items.one', 'obsolete.unusedKey'];
+test('findUnusedUiKeys recognizes literal and translation-call templates while rejecting unrelated templates and wrong suffixes', () => {
+  const keys = [
+    'common.close',
+    'tab.overview',
+    'tab.items',
+    'calcs.ailment.igniteLines',
+    'calcs.ailment.unusedDead',
+    'compare.count.items.one',
+    'obsolete.unusedKey',
+  ];
   const sources = [
     "const label = tt('common.close');",
     "const tab = tt(`tab.${route}`);",
-    "const setLabel = tt(`namedSets.${op}${suffix}`);",
-    "const count = tt(`compare.count.${tab}.${count === 1 ? 'one' : 'other'}`);",
+    "const lines = tt(`calcs.ailment.${kind}Lines`);",
+    "const count = t(lang, `compare.count.${tab}.${count === 1 ? 'one' : 'other'}`);",
+    // Non-translation template must not exempt `obsolete.*` UI keys.
+    "const domId = `obsolete.${id}`;",
   ];
-  assert.deepEqual(findUnusedUiKeys(keys, sources), ['obsolete.unusedKey']);
+  assert.deepEqual(findUnusedUiKeys(keys, sources), ['calcs.ailment.unusedDead', 'obsolete.unusedKey']);
 });
