@@ -4,6 +4,41 @@ Notable changes to PoBR, the browser build planner at [pobr.win](https://pobr.wi
 
 Versions follow [SemVer](https://semver.org/). While the version is 0.0.x, any release may change behaviour; changes that need action from WASM, CLI or data consumers are listed under **Breaking changes**. How a release section is written: [RELEASING.md](RELEASING.md#4-发版上线).
 
+## [0.1.0] - 2026-12-11
+
+PoBR now supports Path of Exile 2 1.0.0.1 end to end, including the `1_0` passive tree, 1.0 skill and combat rules, six charm slots, and updated socketables. The Web planner also adds full passive-path hover previews, mixed-language item affix editing, lighter bundles, and WCAG 2.2 AA accessibility fixes.
+
+### Breaking changes
+
+- The standalone WASM JSON API handshake is now schema 26 (previously 23), covering localized item line spans, native rule metadata, and version-capped six-charm-slot payloads. Update the bindings and WASM binary together; clients that check the schema must expect 26. (#431, #433, #438)
+
+### Added
+
+- Support Path of Exile 2 1.0 combat and skill mechanics, including version-gated `1_0` passive trees, six charm slots, dual-wield alternating and simultaneous hit scheduling, crossbow ammo per-shot costs, totem per-use costs and shared cooldowns, Mortar Cannon grenade cooldown inheritance, `ConsumedChargeEffect` and `CannotConsumeCharges`, Blackflame, Frostfire, Banner Glory and armour-scaled exposure, Sorcery Ward separate aegis capping, Glacial Cascade final-burst freeze consumption, Inevitable Critical Hits missed-crit penalties, elemental prevented recoup, loot rarity caps, split shield base classes, and 1.0 preview unique modifiers. (#435, #438, #441, #445, #446, #448)
+- Hover any unallocated passive node to preview the complete path with total and per-point stat deltas before allocating points. (#440, #443)
+- Edit item affixes and search modifiers across mixed English and Chinese text while preserving original source headers and line spans. (#431, #442)
+
+### Changed
+
+- Prefer native game facts over compatibility fallbacks for passive nodes, skills, enemy configuration, ring-slot modifiers, and 1.0 socketable/quality tables. (#433, #446, #448)
+- Load Chinese script conversion (`opencc-js`) lazily and remove UI locale bundles from the WASM worker to shrink initial load size, while refining light-mode contrast, topbar and page spacing, and WCAG 2.2 AA focus and label semantics across the Web workspace. (#437, #443, #445)
+- Accept 1.0 off-hand weapon categories in trade search and unify 1.0 hotfix patch-version parsing across the pipeline and UI. (#435, #443, #445)
+
+### Fixed
+
+- Recognize `replace_off_hand_unarmed_attack_stats_with_shield_wieldable_type` and combined shield armour-and-evasion scaling so Parry and Shield Throw compute shield damage accurately, assign fallback form indices for new or renamed 1.0 multi-stat-set skills such as Shockburst Shards, expose `TotalCharges`, and scope `base_decay_to_inflict_per_minute` to Decaying Hex. (#449)
+- Harden 1.0 dual-wield ailment calculations, rule fallbacks, mixed-language item editing, Chinese script caching, Worker route guards, and strict display-audit raw-ID and locale purity checks across `en-US`, `zh-CN`, and `zh-TW`. (#436, #441, #442, #443, #444)
+- Support 1.0 `GemTypes` schema and socketable/passive-tree metadata in `pobr-pack`, and resolve historical tree conversion detection in browser smoke tests. (#444, #446, #448)
+
+### Data
+
+- Update international Path of Exile 2 game data from 0.5.5.10 to 1.0.0.1 using `facts/1.0.0.1-1` and `locale/1.0.0.1-1`, including the `1_0` passive tree, updated gems, socketables, `configGameRelevance.json`, and L2 output snapshot across 87 reference builds. (#446, #448, #449)
+
+### Internal
+
+- Sync `mise.lock` with Rust 1.100.1 and refreshed Node, pnpm, and GitHub CLI toolchains, add `oxlint`, Playwright E2E typechecking, live CSP and axe-core WCAG 2.2 AA smoke checks, bundle-size and unused-UI-key guards, update the full browser release E2E suite for 1.0.0.1, and enforce architecture, rule, web, and release invariants in CI. (#434, #436, #437, #439, #444, #445, #451)
+- Refresh bilingual README planner copy and banners. (#432)
+
 ## [0.0.60] - 2026-12-03
 
 You can now try on equipment and compare support gems before changing your build. The passive tree lists matching nodes, and the build library lets you inspect a saved stage without leaving the stage you are editing.
@@ -543,6 +578,7 @@ pobr.win now calculates with game data 0.5.5.5 (was 0.5.5.4.2), imported from th
 
 Notes for 0.0.43 and earlier are on [GitHub Releases](https://github.com/ackness/pobr/releases).
 
+[0.1.0]: https://github.com/ackness/pobr/compare/v0.0.60...v0.1.0
 [0.0.60]: https://github.com/ackness/pobr/compare/v0.0.59...v0.0.60
 [0.0.59]: https://github.com/ackness/pobr/compare/v0.0.58...v0.0.59
 [0.0.58]: https://github.com/ackness/pobr/compare/v0.0.57...v0.0.58
