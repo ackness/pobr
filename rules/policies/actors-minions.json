@@ -45,11 +45,16 @@
     },
     "damage_flag_interpretation": "bb52-MonsterTypes-column8-Flag0-as-BaseDamageIgnoresAttackSpeed/v1",
     "non_weapon_classes": [
-      "Quiver"
+      "Quiver",
+      "VisualBowArrow",
+      "VisualCrossbowBolt",
+      "VisualTrapDetonator"
     ],
     "weapon_vocabulary": {
       "Bow": "Bow",
+      "Buckler": "Shield",
       "Claw": "Claw",
+      "CrestShield": "Shield",
       "Crossbow": "Crossbow",
       "Dagger": "Dagger",
       "FishingRod": "Fishing Rod",
@@ -62,6 +67,8 @@
       "Spear": "Spear",
       "Staff": "Staff",
       "Talisman": "Talisman",
+      "Targe": "Shield",
+      "TowerShield": "Shield",
       "Two Hand Axe": "Two Hand Axe",
       "Two Hand Mace": "Two Hand Mace",
       "Two Hand Sword": "Two Hand Sword",

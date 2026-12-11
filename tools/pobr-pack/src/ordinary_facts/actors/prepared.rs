@@ -62,13 +62,23 @@ impl Policy {
         .map(|s| (s.into(), s.into()))
         .collect();
         weapon.extend([
+            ("Buckler".into(), "Shield".into()),
+            ("CrestShield".into(), "Shield".into()),
             ("FishingRod".into(), "Fishing Rod".into()),
             ("Sceptre".into(), "One Hand Mace".into()),
+            ("Targe".into(), "Shield".into()),
+            ("TowerShield".into(), "Shield".into()),
             ("Unarmed".into(), "None".into()),
         ]);
         if self.category_vocabulary != category
             || self.weapon_vocabulary != weapon
-            || self.non_weapon_classes != ["Quiver"]
+            || self.non_weapon_classes
+                != [
+                    "Quiver",
+                    "VisualBowArrow",
+                    "VisualCrossbowBolt",
+                    "VisualTrapDetonator",
+                ]
             || self.damage_flag_interpretation != FLAG_MEANING
         {
             return Err("unsupported prepared actor vocabulary/flag interpretation".into());
@@ -105,23 +115,7 @@ pub(super) fn project(
         &["MonsterCategory"],
         &json!({"name":"MonsterCategory","type":"foreignrow","array":false,"interval":false,"references":{"table":"MonsterCategories"}}),
     )?;
-    column(
-        input,
-        "MonsterTypes",
-        &["Flag0"],
-        &json!({"name":null,"type":"bool","array":false,"interval":false,"references":null}),
-    )?;
-    let flags = input.documents["tables/MonsterTypes.json"]["columns"]
-        .as_array()
-        .ok_or("missing monster type columns")?;
-    if !flags
-        .iter()
-        .any(|c| c["source_column"] == 8 && c["physical_fields"] == json!(["Flag0"]))
-    {
-        return Err(
-            "MonsterTypes.Flag0 no longer occupies declared community boolean position".into(),
-        );
-    }
+    let damage_flag_field = resolve_damage_flag_column(input)?;
     extra.column("MonsterCategories","Tag",&json!({"name":"Tag","type":"foreignrow","array":false,"interval":false,"references":{"table":"Tags"}}))?;
     // Name is retained for display provenance, never used as an engine category ID.
     extra.column("MonsterCategories","Name",&json!({"name":"Name","type":"string","array":false,"interval":false,"references":null,"localized":true}))?;
@@ -190,9 +184,9 @@ pub(super) fn project(
             "raw_reference":variety["MonsterCategory"],"source":evidence,"output":output})
     };
     let type_row = reference(tables, "MonsterTypes", &variety["MonsterType"])?;
-    let flag = tables.row("MonsterTypes", type_row)?["Flag0"]
+    let flag = tables.row("MonsterTypes", type_row)?[damage_flag_field]
         .as_bool()
-        .ok_or("MonsterTypes.Flag0 must be a boolean")?;
+        .ok_or_else(|| format!("MonsterTypes.{damage_flag_field} must be a boolean"))?;
     if flag {
         values.insert("base_damage_ignores_attack_speed".into(), json!(true));
     }
@@ -200,11 +194,34 @@ pub(super) fn project(
         values,
         receipt: json!({"weapons":weapons,"category":category,"category_rows":category_rows,
         "category_manifest":extra.manifest,"category_manifest_sha256":sha256_hex(&extra.manifest_bytes),
-        "damage_flag":{"table":"MonsterTypes","source_row":type_row,"raw_column":"Flag0","source_column":8,"raw":flag,
+        "damage_flag":{"table":"MonsterTypes","source_row":type_row,"raw_column":damage_flag_field,"source_column":8,"raw":flag,
             "interpretation":policy.damage_flag_interpretation,"authority":"fixed-community-schema-interpretation","official_semantics_certified":false,
             "schema_source":"vendor/PathOfBuilding-PoE2/src/Export/spec.lua"},
         "scope":"Name/Icon/Unknown0 stay raw. Engine category/weapon strings are explicit representation conversion, not client field names. The boolean uses a separately disclosed community interpretation; no actor OT/AI/summoning rules are inferred."}),
     })
+}
+
+pub(super) fn resolve_damage_flag_column(input: &VerifiedFacts) -> Result<&'static str, String> {
+    let flags = input.documents["tables/MonsterTypes.json"]["columns"]
+        .as_array()
+        .ok_or("missing monster type columns")?;
+    for (field, schema_name) in [
+        (
+            "BaseDamageIgnoresAttackSpeed",
+            json!("BaseDamageIgnoresAttackSpeed"),
+        ),
+        ("Flag0", json!(null)),
+    ] {
+        let contract = json!({"name":schema_name,"type":"bool","array":false,"interval":false,"references":null});
+        if column(input, "MonsterTypes", &[field], &contract).is_ok()
+            && flags
+                .iter()
+                .any(|c| c["source_column"] == 8 && c["physical_fields"] == json!([field]))
+        {
+            return Ok(field);
+        }
+    }
+    Err("MonsterTypes.BaseDamageIgnoresAttackSpeed/Flag0 no longer occupies declared community boolean position".into())
 }
 
 fn reference(tables: &Tables<'_>, table: &str, value: &Value) -> Result<usize, String> {
@@ -214,4 +231,71 @@ fn reference(tables: &Tables<'_>, table: &str, value: &Value) -> Result<usize, S
         .ok_or("actor physical reference must be usize")?;
     tables.row(table, row)?;
     Ok(row)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+    use std::path::PathBuf;
+
+    use serde_json::{Value, json};
+
+    use super::resolve_damage_flag_column;
+    use crate::facts::reader::VerifiedFacts;
+
+    fn facts_with_col(source_column: usize, field: &str, name: Value, ty: &str) -> VerifiedFacts {
+        let mut documents = BTreeMap::new();
+        documents.insert(
+            "tables/MonsterTypes.json".into(),
+            json!({
+                "columns": [{
+                    "source_column": source_column,
+                    "physical_fields": [field],
+                    "schema": {
+                        "name": name,
+                        "type": ty,
+                        "array": false,
+                        "interval": false,
+                        "references": null,
+                    }
+                }]
+            }),
+        );
+        VerifiedFacts {
+            root: PathBuf::new(),
+            manifest: json!({}),
+            manifest_bytes: Vec::new(),
+            documents,
+            bytes: BTreeMap::new(),
+        }
+    }
+
+    #[test]
+    fn damage_flag_column_accepts_1_0_name_and_legacy_flag0_at_column_8() {
+        assert_eq!(
+            resolve_damage_flag_column(&facts_with_col(
+                8,
+                "BaseDamageIgnoresAttackSpeed",
+                json!("BaseDamageIgnoresAttackSpeed"),
+                "bool",
+            )),
+            Ok("BaseDamageIgnoresAttackSpeed")
+        );
+        assert_eq!(
+            resolve_damage_flag_column(&facts_with_col(8, "Flag0", json!(null), "bool")),
+            Ok("Flag0")
+        );
+        assert!(
+            resolve_damage_flag_column(&facts_with_col(
+                7,
+                "BaseDamageIgnoresAttackSpeed",
+                json!("BaseDamageIgnoresAttackSpeed"),
+                "bool",
+            ))
+            .is_err()
+        );
+        assert!(
+            resolve_damage_flag_column(&facts_with_col(8, "Flag0", json!(null), "i32")).is_err()
+        );
+    }
 }

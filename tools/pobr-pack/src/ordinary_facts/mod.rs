@@ -292,63 +292,73 @@ pub(crate) fn run_minions(
     facts: &mut VerifiedFacts,
     codec: &CodecArgs,
     supplement: Option<&reader::selected::Input>,
+    mode: AdapterMode,
 ) -> Result<DomainOutput, String> {
     if supplement.is_some() {
         facts.ensure_tables(&actors::PREPARED_TABLES)?;
     } else {
         facts.ensure_tables(&actors::TABLES)?;
     }
-    let converted =
-        actors::convert_with_prepared(facts, codec, actors::Catalog::Minions, supplement)?;
+    let mut coverage = Coverage::new(mode, "minions");
+    let mut converted = actors::convert_with_prepared(
+        facts,
+        codec,
+        actors::Catalog::Minions,
+        supplement,
+        &mut coverage,
+    )?;
+    let issue_count = finish_coverage(coverage, &mut converted.receipt)?;
     let files = converted
         .overlay
         .into_iter()
         .map(|(k, v)| (format!("overlay/{k}"), v))
         .collect();
-    Ok(DomainOutput {
-        files,
-        issue_count: 0,
-    })
+    Ok(DomainOutput { files, issue_count })
 }
 
 pub(crate) fn run_spectres(
     facts: &mut VerifiedFacts,
     codec: &CodecArgs,
     supplement: Option<&reader::selected::Input>,
+    mode: AdapterMode,
 ) -> Result<DomainOutput, String> {
     if supplement.is_some() {
         facts.ensure_tables(&actors::PREPARED_TABLES)?;
     } else {
         facts.ensure_tables(&actors::TABLES)?;
     }
-    let converted =
-        actors::convert_with_prepared(facts, codec, actors::Catalog::Spectres, supplement)?;
+    let mut coverage = Coverage::new(mode, "spectres");
+    let mut converted = actors::convert_with_prepared(
+        facts,
+        codec,
+        actors::Catalog::Spectres,
+        supplement,
+        &mut coverage,
+    )?;
+    let issue_count = finish_coverage(coverage, &mut converted.receipt)?;
     let files = converted
         .overlay
         .into_iter()
         .map(|(k, v)| (format!("overlay/{k}"), v))
         .collect();
-    Ok(DomainOutput {
-        files,
-        issue_count: 0,
-    })
+    Ok(DomainOutput { files, issue_count })
 }
 
 pub(crate) fn run_granted_effect_minions(
     facts: &mut VerifiedFacts,
     codec: &CodecArgs,
+    mode: AdapterMode,
 ) -> Result<DomainOutput, String> {
     facts.ensure_tables(&minion_links::TABLES)?;
-    let converted = minion_links::convert(facts, codec)?;
+    let mut coverage = Coverage::new(mode, "granted-effect-minions");
+    let mut converted = minion_links::convert(facts, codec, &mut coverage)?;
+    let issue_count = finish_coverage(coverage, &mut converted.receipt)?;
     let files = converted
         .overlay
         .into_iter()
         .map(|(k, v)| (format!("overlay/{k}"), v))
         .collect();
-    Ok(DomainOutput {
-        files,
-        issue_count: 0,
-    })
+    Ok(DomainOutput { files, issue_count })
 }
 
 pub(crate) fn run_boss_poise(
@@ -406,18 +416,18 @@ pub(crate) fn run_socketables(
     facts: &mut VerifiedFacts,
     codec: &CodecArgs,
     descriptions: &Path,
+    mode: AdapterMode,
 ) -> Result<DomainOutput, String> {
     facts.ensure_tables(&socketables::TABLES)?;
-    let converted = socketables::convert(facts, codec, descriptions)?;
+    let mut coverage = Coverage::new(mode, "socketables");
+    let mut converted = socketables::convert(facts, codec, descriptions, &mut coverage)?;
+    let issue_count = finish_coverage(coverage, &mut converted.receipt)?;
     let files = converted
         .overlay
         .into_iter()
         .map(|(k, v)| (format!("overlay/{k}"), v))
         .collect();
-    Ok(DomainOutput {
-        files,
-        issue_count: 0,
-    })
+    Ok(DomainOutput { files, issue_count })
 }
 
 pub(crate) fn run_stat_descriptions(

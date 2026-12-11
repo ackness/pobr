@@ -49,6 +49,18 @@ struct Variation {
     energy_shield_from_life: i32,
 }
 
+#[derive(Serialize)]
+#[serde(untagged)]
+enum VariationRow {
+    Resolved(Variation),
+    NullVariety {
+        source_row: usize,
+        selector: u32,
+        skin_id: i32,
+        variety: Option<Reference>,
+    },
+}
+
 /// Compact source locations for large unmatched/null partitions, in physical order.
 #[derive(Default, Serialize)]
 pub(super) struct RowRanges {
@@ -88,14 +100,22 @@ pub(super) fn convert(input: &VerifiedFacts) -> Result<Converted, String> {
     let mut skin_zero = BTreeMap::new();
     for source_row in 0..tables.len("SkillTotemVariations") {
         let values = tables.row("SkillTotemVariations", source_row)?;
-        let variation = (|| {
+        let row = (|| {
             let selector = unsigned(&values["SkillTotemsKey"], "SkillTotemsKey selector")?;
             let skin_id = signed(values, "TotemSkinId")?;
+            if values["MonsterVarietiesKey"].is_null() {
+                return Ok::<_, String>(VariationRow::NullVariety {
+                    source_row,
+                    selector,
+                    skin_id,
+                    variety: None,
+                });
+            }
             let variety = resolve(&tables, "MonsterVarieties", &values["MonsterVarietiesKey"])?;
             let variety_values = tables.row("MonsterVarieties", variety.source_row)?;
             let monster_type = resolve(&tables, "MonsterTypes", &variety_values["MonsterType"])?;
             let type_values = tables.row("MonsterTypes", monster_type.source_row)?;
-            Ok::<_, String>(Variation {
+            Ok::<_, String>(VariationRow::Resolved(Variation {
                 source_row,
                 selector,
                 skin_id,
@@ -105,16 +125,19 @@ pub(super) fn convert(input: &VerifiedFacts) -> Result<Converted, String> {
                 armour: signed(type_values, "Armour")?,
                 evasion: signed(type_values, "Evasion")?,
                 energy_shield_from_life: signed(type_values, "EnergyShieldFromLife")?,
-            })
+            }))
         })()
         .map_err(|e| format!("SkillTotemVariations/{source_row}: {e}"))?;
-        if variation.skin_id == 0 && skin_zero.insert(variation.selector, source_row).is_some() {
+        if let VariationRow::Resolved(variation) = &row
+            && variation.skin_id == 0
+            && skin_zero.insert(variation.selector, source_row).is_some()
+        {
             return Err(format!(
                 "ambiguous skin-zero variations for selector {}",
                 variation.selector
             ));
         }
-        variations.push(variation);
+        variations.push(row);
     }
     let mut actives = Vec::new();
     for row in 0..tables.len("ActiveSkills") {
@@ -167,7 +190,9 @@ pub(super) fn convert(input: &VerifiedFacts) -> Result<Converted, String> {
             }
             continue;
         };
-        let variation = &variations[variation_row];
+        let VariationRow::Resolved(variation) = &variations[variation_row] else {
+            unreachable!("skin_zero only records resolved variations");
+        };
         let dto_value = |field: &str, value: i32| {
             u32::try_from(value).map_err(|_| {
                 format!(
@@ -199,15 +224,20 @@ pub(super) fn convert(input: &VerifiedFacts) -> Result<Converted, String> {
     let data = TotemVarietiesDef { totems };
     let variation_records: Vec<_> = variations
         .iter()
-        .map(|v| {
-            let status = if v.skin_id != 0 {
-                "other-skin-unapplied"
-            } else if used_variations.contains(&v.source_row) {
-                "matched-skin-zero"
-            } else {
-                "unreferenced-skin-zero"
-            };
-            json!({"source":v,"status":status})
+        .map(|row| match row {
+            VariationRow::NullVariety { .. } => {
+                json!({"source": row, "status": "null-monster-variety"})
+            }
+            VariationRow::Resolved(v) => {
+                let status = if v.skin_id != 0 {
+                    "other-skin-unapplied"
+                } else if used_variations.contains(&v.source_row) {
+                    "matched-skin-zero"
+                } else {
+                    "unreferenced-skin-zero"
+                };
+                json!({"source": v, "status": status})
+            }
         })
         .collect();
     let inputs: BTreeMap<_, _> = TABLES

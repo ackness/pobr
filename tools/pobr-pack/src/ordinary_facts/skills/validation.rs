@@ -35,7 +35,7 @@ pub(super) const FIELDS: [(&str, &str); 15] = [
     ("ActiveSkillType", "Id"),
     (
         "GrantedEffectsPerLevel",
-        "GrantedEffect Level Cooldown AttackTime CostAmounts AttackSpeedMultiplier CostMultiplier Reservation EffectOnPlayer StoredUses",
+        "GrantedEffect Level Cooldown AttackTime CostAmounts AttackSpeedMultiplier CostMultiplier Reservation StoredUses",
     ),
     (
         "GrantedEffectStatSets",
@@ -52,6 +52,7 @@ pub(super) const FIELDS: [(&str, &str); 15] = [
 
 pub(super) struct PhysicalSkills<'a> {
     pub tables: Tables<'a>,
+    pub reservation_multiplier_field: &'static str,
     pub optional_level_multiplier: bool,
     pub isolated_gems: BTreeSet<usize>,
 }
@@ -127,6 +128,14 @@ impl<'a> PhysicalSkills<'a> {
                 }
             }
         }
+        // PoE2 1.0 renamed GrantedEffectsPerLevel.EffectOnPlayer -> ReservationMultiplier.
+        let reservation_multiplier_field = check_reservation_multiplier_column(input)?;
+        for row in 0..tables.len("GrantedEffectsPerLevel") {
+            let value = &tables.row("GrantedEffectsPerLevel", row)?[reservation_multiplier_field];
+            scalar(&tables, reservation_multiplier_field, "i32", None, value).map_err(|e| {
+                format!("GrantedEffectsPerLevel/{row}.{reservation_multiplier_field}: {e}")
+            })?;
+        }
         // Legacy GPL snapshots may carry this optional fallback. F does not.
         // Check it when declared rather than requiring an invented column or
         // allowing an unvalidated value to reach the shared serde row.
@@ -166,6 +175,7 @@ impl<'a> PhysicalSkills<'a> {
         validate_joins(&tables, coverage, &mut isolated_gems)?;
         Ok(Self {
             tables,
+            reservation_multiplier_field,
             optional_level_multiplier: optional.is_some(),
             isolated_gems,
         })
@@ -187,8 +197,14 @@ impl SkillTables for PhysicalSkills<'_> {
                 for field in fields.split_whitespace() {
                     row.insert(field.into(), raw[field].clone());
                 }
-                if table == "GrantedEffectsPerLevel" && self.optional_level_multiplier {
-                    row.insert("BaseMultiplier".into(), raw["BaseMultiplier"].clone());
+                if table == "GrantedEffectsPerLevel" {
+                    row.insert(
+                        self.reservation_multiplier_field.into(),
+                        raw[self.reservation_multiplier_field].clone(),
+                    );
+                    if self.optional_level_multiplier {
+                        row.insert("BaseMultiplier".into(), raw["BaseMultiplier"].clone());
+                    }
                 }
                 // Tables::selected has already proved _row == index. Never copy a
                 // values._index over this identity, or use the stable Id as an index.
@@ -198,6 +214,25 @@ impl SkillTables for PhysicalSkills<'_> {
             })
             .collect()
     }
+}
+
+fn check_reservation_multiplier_column(input: &VerifiedFacts) -> Result<&'static str, String> {
+    for name in ["ReservationMultiplier", "EffectOnPlayer"] {
+        let contract = json!({
+            "name": name,
+            "type": "i32",
+            "array": false,
+            "interval": false,
+            "references": null,
+        });
+        if column(input, "GrantedEffectsPerLevel", &[name], &contract).is_ok() {
+            return Ok(name);
+        }
+    }
+    Err(
+        "GrantedEffectsPerLevel: source schema mismatch (expected ReservationMultiplier or EffectOnPlayer i32)"
+            .into(),
+    )
 }
 
 fn schema(field: &str) -> (&'static str, bool, Option<&'static str>) {
@@ -421,7 +456,7 @@ mod tests {
 
     use serde_json::json;
 
-    use super::scalar;
+    use super::{check_reservation_multiplier_column, scalar};
     use crate::facts::reader::{Tables, VerifiedFacts};
 
     #[test]
@@ -440,5 +475,46 @@ mod tests {
         for bad in [json!(-1), json!("active"), json!(true), json!(null)] {
             assert!(scalar(&tables, "GemType", "enumrow", None, &bad).is_err());
         }
+    }
+
+    #[test]
+    fn reservation_multiplier_column_accepts_1_0_and_legacy_names() {
+        let make = |field: &str, ty: &str| {
+            let mut documents = BTreeMap::new();
+            documents.insert(
+                "tables/GrantedEffectsPerLevel.json".into(),
+                json!({
+                    "columns": [{
+                        "physical_fields": [field],
+                        "schema": {
+                            "name": field,
+                            "type": ty,
+                            "array": false,
+                            "interval": false,
+                            "references": null,
+                        }
+                    }]
+                }),
+            );
+            VerifiedFacts {
+                root: PathBuf::new(),
+                manifest: json!({}),
+                manifest_bytes: Vec::new(),
+                documents,
+                bytes: BTreeMap::new(),
+            }
+        };
+        assert_eq!(
+            check_reservation_multiplier_column(&make("ReservationMultiplier", "i32")),
+            Ok("ReservationMultiplier")
+        );
+        assert_eq!(
+            check_reservation_multiplier_column(&make("EffectOnPlayer", "i32")),
+            Ok("EffectOnPlayer")
+        );
+        assert!(
+            check_reservation_multiplier_column(&make("ReservationMultiplier", "f32")).is_err()
+        );
+        assert!(check_reservation_multiplier_column(&make("Other", "i32")).is_err());
     }
 }

@@ -28,6 +28,7 @@ pub(super) struct Link {
 pub(super) struct Source {
     pub entries: BTreeMap<usize, Entry>,
     pub quarantined: BTreeMap<usize, String>,
+    pub excluded_rows: BTreeSet<usize>,
     pub links: BTreeMap<String, Vec<Link>>,
     pub previous_selectors: BTreeSet<String>,
     pub receipt: Value,
@@ -106,6 +107,7 @@ impl Source {
         let mut entries = BTreeMap::new();
         let mut quarantined = BTreeMap::new();
         let mut excluded = BTreeSet::new();
+        let mut excluded_rows = BTreeSet::new();
         let mut names = BTreeSet::new();
         let mut records = Vec::new();
         for row in 0..tables.len("Ascendancy") {
@@ -164,6 +166,7 @@ impl Source {
             };
             records.push(json!({"source_row":row,"raw":raw,"character_row":character_row,"character":character,"excluded":is_excluded}));
             if is_excluded {
+                excluded_rows.insert(row);
                 continue;
             }
             let name = text(&raw["Name"])?;
@@ -244,6 +247,7 @@ impl Source {
         Ok(Self {
             entries,
             quarantined,
+            excluded_rows,
             links,
             previous_selectors: previous.into_values().collect(),
             receipt: json!({

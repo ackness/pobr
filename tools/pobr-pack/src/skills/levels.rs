@@ -13,7 +13,7 @@
 //! |---|---|---|
 //! | `mana_multiplier` | `CostMultiplier` | `- 100` (== 100 -> None) |
 //! | `spirit_reservation_flat` | `Reservation` (= vendor `SpiritReservation`) | raw value (== 0 -> None) |
-//! | `reservation_multiplier` | `EffectOnPlayer` (= vendor `ReservationMultiplier`) | `- 100` (== 100 -> None) |
+//! | `reservation_multiplier` | `ReservationMultiplier` (pre-1.0: `EffectOnPlayer`) | `- 100` (== 100 -> None) |
 //! | `stored_uses` | `StoredUses` | raw value (== 0 -> None) |
 //! | `attack_speed_multiplier` | `AttackSpeedMultiplier` | raw value (== 0 -> None) |
 //! | `crit_chance` | the two crit columns on the stat-set table (see [`super::stat_sets::crit_from_statset_levels`]) | `/100`, overridden by Offhand |
@@ -56,9 +56,9 @@ struct RawGrantedEffectPerLevel {
     /// Flat Spirit reservation amount (community column name `Reservation` = vendor `SpiritReservation`).
     #[serde(rename = "Reservation")]
     spirit_reservation: Option<f64>,
-    /// Raw reservation multiplier value (community column name
-    /// `EffectOnPlayer` = vendor `ReservationMultiplier`, 100 = no multiplier).
-    #[serde(rename = "EffectOnPlayer")]
+    /// Raw reservation multiplier value (PoE2 1.0 `ReservationMultiplier`,
+    /// pre-1.0 `EffectOnPlayer`, 100 = no multiplier).
+    #[serde(rename = "ReservationMultiplier", alias = "EffectOnPlayer")]
     reservation_multiplier: Option<f64>,
     /// Number of storable uses (vendor `StoredUses`, 0 = no storage).
     #[serde(rename = "StoredUses")]
@@ -130,4 +130,21 @@ pub(super) fn adapt_levels(
         rows.sort_by_key(|r| r.level);
     }
     Ok((levels, level_rows_total))
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::RawGrantedEffectPerLevel;
+
+    #[test]
+    fn deserializes_both_1_0_reservation_multiplier_and_legacy_effect_on_player() {
+        let v1: RawGrantedEffectPerLevel =
+            serde_json::from_value(json!({"ReservationMultiplier": 130})).unwrap();
+        assert_eq!(v1.reservation_multiplier, Some(130.0));
+        let legacy: RawGrantedEffectPerLevel =
+            serde_json::from_value(json!({"EffectOnPlayer": 120})).unwrap();
+        assert_eq!(legacy.reservation_multiplier, Some(120.0));
+    }
 }

@@ -20,6 +20,10 @@
     "Buckler": [
       "buckler"
     ],
+    "Buckler or Targe": [
+      "buckler",
+      "targe"
+    ],
     "Caster Weapon": [
       "caster"
     ],
@@ -30,6 +34,9 @@
       "crossbow",
       "bow",
       "spear"
+    ],
+    "Dagger": [
+      "dagger"
     ],
     "Focus": [
       "focus"
@@ -57,12 +64,19 @@
       "wand",
       "staff"
     ],
+    "Non-parrying Shields": [
+      "tower shield",
+      "crest shield"
+    ],
     "One Hand Mace": [
       "one hand mace"
     ],
     "One Hand Mace or Quarterstaff": [
       "one hand mace",
       "quarterstaff"
+    ],
+    "One Hand Sword": [
+      "one hand sword"
     ],
     "Quarterstaff": [
       "quarterstaff"
@@ -87,11 +101,21 @@
     "Staff": [
       "staff"
     ],
+    "Sword": [
+      "one hand sword",
+      "two hand sword"
+    ],
     "Talisman": [
       "talisman"
     ],
+    "Trap": [
+      "trap"
+    ],
     "Two Hand Mace": [
       "two hand mace"
+    ],
+    "Two Hand Sword": [
+      "two hand sword"
     ],
     "Two Handed Weapon": [
       "quarterstaff",
@@ -124,6 +148,10 @@
     "Buckler": [
       "Buckler"
     ],
+    "Buckler or Targe": [
+      "Buckler",
+      "Targe"
+    ],
     "Caster Weapon": [
       "Wand",
       "Staff",
@@ -136,6 +164,9 @@
       "Spear",
       "Crossbow",
       "Bow"
+    ],
+    "Dagger": [
+      "Dagger"
     ],
     "Focus": [
       "Focus"
@@ -161,12 +192,19 @@
       "Wand",
       "Staff"
     ],
+    "Non-parrying Shields": [
+      "TowerShield",
+      "CrestShield"
+    ],
     "One Hand Mace": [
       "One Hand Mace"
     ],
     "One Hand Mace or Quarterstaff": [
       "One Hand Mace",
       "Warstaff"
+    ],
+    "One Hand Sword": [
+      "One Hand Sword"
     ],
     "Quarterstaff": [
       "Warstaff"
@@ -191,11 +229,21 @@
     "Staff": [
       "Staff"
     ],
+    "Sword": [
+      "One Hand Sword",
+      "Two Hand Sword"
+    ],
     "Talisman": [
       "Talisman"
     ],
+    "Trap": [
+      "TrapTool"
+    ],
     "Two Hand Mace": [
       "Two Hand Mace"
+    ],
+    "Two Hand Sword": [
+      "Two Hand Sword"
     ],
     "Two Handed Weapon": [
       "Warstaff",
@@ -211,6 +259,24 @@
     "Wand or Staff": [
       "Wand",
       "Staff"
+    ]
+  },
+  "category_item_classes_aliases": {
+    "Shield": [
+      [
+        "TowerShield",
+        "Targe",
+        "CrestShield",
+        "Buckler"
+      ]
+    ],
+    "Shield or Buckler": [
+      [
+        "TowerShield",
+        "Targe",
+        "CrestShield",
+        "Buckler"
+      ]
     ]
   },
   "compatibility": {

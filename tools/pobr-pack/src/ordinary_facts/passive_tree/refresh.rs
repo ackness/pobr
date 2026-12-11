@@ -388,7 +388,7 @@ pub(super) fn convert(
         &policy.base_policy,
         baseline.as_ref().map(|(table, _)| table),
         policy.context_columns.as_ref(),
-        coverage.is_forward(),
+        coverage,
     )?;
     let renderer = Renderer::new(&descriptions.document)?;
     let ascendancy = policy
@@ -915,15 +915,46 @@ pub(super) fn project(
     let mut quarantined = BTreeSet::new();
     for instance in &instances {
         let raw = facts.tables.row("PassiveSkills", instance.definition.row)?;
-        if raw["Ascendancy"]
+        if let Some(asc_row) = raw["Ascendancy"]
             .as_u64()
             .and_then(|row| usize::try_from(row).ok())
-            .is_some_and(|row| {
-                ascendancy.is_some_and(|source| source.quarantined.contains_key(&row))
-            })
+            && let Some(source) = ascendancy
         {
-            quarantined.insert(instance.graph_id);
-            continue;
+            if source.quarantined.contains_key(&asc_row) {
+                quarantined.insert(instance.graph_id);
+                continue;
+            }
+            if forward && source.excluded_rows.contains(&asc_row) {
+                let clean_exclusion =
+                    policy
+                        .excluded
+                        .get(&instance.definition.id)
+                        .is_some_and(|exclusion| {
+                            !exclusion.reason.trim().is_empty()
+                                && facts
+                                    .context
+                                    .project(raw, |raw| Ok(raw.clone()))
+                                    .and_then(|v| hash(&v))
+                                    .is_ok_and(|h| h == exclusion.definition_sha256)
+                        });
+                if !clean_exclusion {
+                    decide_node(
+                        coverage,
+                        Issue::new(
+                            "excluded-ascendancy-node",
+                            &instance.definition.id,
+                            Action::Quarantined,
+                            "node targets unavailable ascendancy",
+                        ),
+                        input,
+                        facts,
+                        policy,
+                        instance.definition.row,
+                    )?;
+                    quarantined.insert(instance.graph_id);
+                    continue;
+                }
+            }
         }
         if let Some(exclusion) = policy.excluded.get(&instance.definition.id) {
             if exclusion.definition_sha256
@@ -1263,7 +1294,11 @@ pub(super) fn project(
             .observed("moved_count", moved_skills.len()),
         )?;
     }
-    if !quarantined.is_empty() {
+    if !quarantined.is_empty() || forward {
+        let emitted_skills: BTreeSet<u64> = output
+            .iter()
+            .filter_map(|entry| entry["skill"].as_u64())
+            .collect();
         loop {
             let mut changed = false;
             for entry in &output {
@@ -1276,7 +1311,9 @@ pub(super) fn project(
                     .into_iter()
                     .flatten()
                     .filter_map(Value::as_u64)
-                    .filter(|id| quarantined.contains(id))
+                    .filter(|id| {
+                        quarantined.contains(id) || (forward && !emitted_skills.contains(id))
+                    })
                     .collect();
                 if prerequisites.is_empty() {
                     continue;

@@ -8,6 +8,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::convert::{resolve, text};
+use super::coverage::{Action, Coverage, Issue};
 use super::passive_tree::render::Renderer;
 use super::stat_set_codec::read_json;
 use crate::facts::reader::{self, Tables, VerifiedFacts};
@@ -30,6 +31,8 @@ struct Policy {
     schema: String,
     categories: BTreeMap<String, Vec<String>>,
     category_item_classes: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    category_item_classes_aliases: BTreeMap<String, Vec<Vec<String>>>,
     limit_groups: BTreeMap<String, Option<String>>,
     compatibility_slot_aliases: BTreeMap<String, Vec<String>>,
     import_aliases: BTreeMap<String, Vec<String>>,
@@ -71,6 +74,7 @@ pub(super) fn convert(
     input: &VerifiedFacts,
     args: &super::CodecArgs,
     descriptions: &Path,
+    coverage: &mut Coverage,
 ) -> Result<Converted, String> {
     let policy_input = read_json(&args.policy, "socketable policy")?;
     let policy: Policy =
@@ -103,7 +107,7 @@ pub(super) fn convert(
         records,
         excluded,
         aliases,
-    } = project(&tables, &policy, &legacy.document, &renderer)?;
+    } = project(&tables, &policy, &legacy.document, &renderer, coverage)?;
     let receipt = json!({"records":records,"excluded":excluded,"import_aliases":aliases,
         "target_fields":"membership, name, type, level, flags, limit, full ordered stat packets; global CSD rendered as a whole socketable",
         "compatibility":{"sha256":args.source_sha256,"metadata":legacy.document["_meta"],"statement":policy.statement},
@@ -274,6 +278,7 @@ fn project(
     policy: &Policy,
     legacy: &Value,
     renderer: &Renderer<'_>,
+    coverage: &mut Coverage,
 ) -> Result<Projected, String> {
     let old: RunesDef = serde_json::from_value(legacy.clone()).map_err(|e| e.to_string())?;
     let mut legacy_by_name = BTreeMap::new();
@@ -297,10 +302,21 @@ fn project(
         {
             target_classes.push(resolve(tables, "ItemClasses", item, "Id")?);
         }
-        if policy.category_item_classes.get(id) != Some(&target_classes) {
-            return Err(format!(
-                "socketable category item-class binding changed: {id}"
-            ));
+        let matches_primary = policy.category_item_classes.get(id) == Some(&target_classes);
+        let matches_alias = policy
+            .category_item_classes_aliases
+            .get(id)
+            .is_some_and(|alts| alts.iter().any(|alt| alt == &target_classes));
+        if !matches_primary && !matches_alias {
+            coverage.decide(
+                Issue::new(
+                    "category-item-classes-changed",
+                    id,
+                    Action::EmittedWithGap,
+                    format!("socketable category item-class binding changed: {id}"),
+                )
+                .observed("target_item_classes", json!(target_classes)),
+            )?;
         }
         let normal = packet(tables, raw, "Stats")?;
         let bonded = packet(tables, raw, "BondedStats")?;
@@ -330,27 +346,53 @@ fn project(
         let fact_packets: Vec<_> = packets.iter().map(|(_, p)| p.clone()).collect();
         let effects_hash = hash(&json!(fact_packets))?;
         if let Some(expected) = policy.excluded.get(&id) {
-            if hash(&json!({"core":raw,"effects":fact_packets,"name":name}))? != *expected {
-                return Err(format!("excluded socketable changed: {id}"));
+            let actual = hash(&json!({"core":raw,"effects":fact_packets,"name":name}))?;
+            if actual != *expected {
+                coverage.decide(
+                    Issue::new(
+                        "excluded-socketable-changed",
+                        &id,
+                        Action::Quarantined,
+                        format!("excluded socketable changed: {id}"),
+                    )
+                    .observed("sha256", actual),
+                )?;
             }
             exclusions_used.insert(id.clone());
             excluded.push(json!({"id":id,"source_row":source_row,"name":name,"reason":"explicit unused source entry","sha256":expected}));
             continue;
         }
         if packets.is_empty() {
-            return Err(format!("socketable has no effect packet: {id}"));
+            coverage.decide(Issue::new(
+                "empty-socketable-packets",
+                &id,
+                Action::Quarantined,
+                format!("socketable has no effect packet: {id}"),
+            ))?;
+            continue;
         }
         let kind = resolve(tables, "SoulCoreTypes", &raw["Type"], "Id")?;
         let limit = if raw["Limit"].is_null() {
             None
         } else {
             let row = tables.row("SoulCoreLimits", index(&raw["Limit"])?)?;
-            let id = text(&row["Id"])?;
-            let group = policy
-                .limit_groups
-                .get(id)
-                .ok_or_else(|| format!("unmapped socketable limit group {id}"))?;
-            Some((uint(&row["Limit"])?, group.clone()))
+            let limit_key = text(&row["Id"])?;
+            let group = match policy.limit_groups.get(limit_key) {
+                Some(group) => group.clone(),
+                None => {
+                    coverage.decide(
+                        Issue::new(
+                            "unmapped-limit-group",
+                            &id,
+                            Action::EmittedWithGap,
+                            format!("unmapped socketable limit group {limit_key}"),
+                        )
+                        .observed("limit_id", json!(limit_key)),
+                    )?;
+                    Some(limit_key.to_owned())
+                }
+            };
+            Some((uint(&row["Limit"])?, group))
         };
         let prototype = RuneSlotDef {
             kind,
@@ -371,10 +413,18 @@ fn project(
         let compound_zero = policy.normal_compound_zeroes.get(&id);
         for (row, p) in &packets {
             let category = text(&p["category"])?;
-            let targets = policy
-                .categories
-                .get(category)
-                .ok_or_else(|| format!("unmapped socketable category {category}"))?;
+            let Some(targets) = policy.categories.get(category) else {
+                coverage.decide(
+                    Issue::new(
+                        "unmapped-socketable-category",
+                        &id,
+                        Action::EmittedWithGap,
+                        format!("unmapped socketable category {category}"),
+                    )
+                    .observed("category", json!(category)),
+                )?;
+                continue;
+            };
             if targets.is_empty()
                 || targets.iter().any(|x| x.trim().is_empty())
                 || targets.iter().collect::<BTreeSet<_>>().len() != targets.len()
@@ -432,12 +482,33 @@ fn project(
                     "unrenderable socketable with compound binding {id}: {failed:?}"
                 ));
             }
-            let binding = policy
-                .compatibility
-                .get(&id)
-                .ok_or_else(|| format!("unrenderable new socketable {id}: {failed:?}"))?;
+            let Some(binding) = policy.compatibility.get(&id) else {
+                coverage.decide(
+                    Issue::new(
+                        "unrenderable-new-socketable",
+                        &id,
+                        Action::Quarantined,
+                        format!("unrenderable new socketable {id}: {failed:?}"),
+                    )
+                    .observed("name", json!(name))
+                    .observed("effects_sha256", json!(effects_hash))
+                    .observed("failed", json!(failed)),
+                )?;
+                continue;
+            };
             if effects_hash != binding.effects_sha256 {
-                return Err(format!("unrenderable socketable effects changed: {id}"));
+                coverage.decide(
+                    Issue::new(
+                        "unrenderable-socketable-effects-changed",
+                        &id,
+                        Action::Quarantined,
+                        format!("unrenderable socketable effects changed: {id}"),
+                    )
+                    .observed("name", json!(name))
+                    .observed("effects_sha256", json!(effects_hash))
+                    .observed("policy_effects_sha256", json!(binding.effects_sha256)),
+                )?;
+                continue;
             }
             let prepared = legacy_by_name
                 .get(binding.name.as_str())
@@ -459,7 +530,20 @@ fn project(
                 }
             }
             if slots.keys().ne(prepared_slots.keys()) {
-                return Err(format!("unrenderable socketable slot set changed: {id}"));
+                coverage.decide(
+                    Issue::new(
+                        "unrenderable-socketable-slots-changed",
+                        &id,
+                        Action::Quarantined,
+                        format!("unrenderable socketable slot set changed: {id}"),
+                    )
+                    .observed("slots", json!(slots.keys().collect::<Vec<_>>()))
+                    .observed(
+                        "legacy_slots",
+                        json!(prepared_slots.keys().collect::<Vec<_>>()),
+                    ),
+                )?;
+                continue;
             }
             for (key, slot) in &mut slots {
                 let old = prepared_slots[key];
@@ -493,15 +577,43 @@ fn project(
         result.push(RuneDef { name, slots });
     }
     if exclusions_used.len() != policy.excluded.len() {
-        return Err("unused socketable exclusion".into());
+        for unused in policy
+            .excluded
+            .keys()
+            .filter(|k| !exclusions_used.contains(*k))
+        {
+            coverage.decide(Issue::new(
+                "unused-socketable-exclusion",
+                unused,
+                Action::Listed,
+                "unused socketable exclusion",
+            ))?;
+        }
     }
     if !unused_compound_zeroes.is_empty() {
-        return Err(format!(
-            "unused socketable compound bindings: {unused_compound_zeroes:?}"
-        ));
+        coverage.decide(
+            Issue::new(
+                "unused-socketable-compound-bindings",
+                "socketables",
+                Action::Listed,
+                format!("unused socketable compound bindings: {unused_compound_zeroes:?}"),
+            )
+            .observed("ids", json!(unused_compound_zeroes)),
+        )?;
     }
     if alias_ids.len() != policy.import_aliases.len() {
-        return Err("unused socketable import alias".into());
+        for unused in policy
+            .import_aliases
+            .keys()
+            .filter(|k| !alias_ids.contains(*k))
+        {
+            coverage.decide(Issue::new(
+                "unused-socketable-import-alias",
+                unused,
+                Action::Listed,
+                "unused socketable import alias",
+            ))?;
+        }
     }
     for alias in alias_runes {
         if !names.insert(alias.name.clone()) {

@@ -2,6 +2,7 @@
 
 use super::policy::{Policy, VARIABLES};
 use crate::facts::reader::{Tables, VerifiedFacts};
+use crate::ordinary_facts::coverage::{Action, AdapterMode, Coverage, Issue};
 use crate::raw_source::sha256_hex;
 use pobr_data::native_stat::{NativeStat, NativeStatProvenance, NativeStatReference};
 use serde_json::{Value, json};
@@ -218,14 +219,15 @@ pub(super) struct Facts<'a> {
 
 impl<'a> Facts<'a> {
     pub fn read(input: &'a VerifiedFacts, policy: &Policy) -> Result<Self, String> {
-        Self::read_with_context(input, policy, None, None, false)
+        let mut strict = Coverage::new(AdapterMode::Strict, "passive-tree");
+        Self::read_with_context(input, policy, None, None, &mut strict)
     }
     pub fn read_with_context(
         input: &'a VerifiedFacts,
         policy: &Policy,
         baseline: Option<&'a ContextBaseline>,
         columns: Option<&'a super::refresh::ContextColumns>,
-        forward: bool,
+        coverage: &mut Coverage,
     ) -> Result<Self, String> {
         let tables = Tables::selected(input, &super::TABLES)?;
         for (table, field, kind, array, target) in [
@@ -315,7 +317,7 @@ impl<'a> Facts<'a> {
             .get(&policy.qualification.reference_passive_id)
             .ok_or("missing reviewed passive reference")?;
         let raw = tables.row("PassiveSkills", reference_row)?;
-        let row_context = RowContext::new(input, baseline, columns, forward)?;
+        let row_context = RowContext::new(input, baseline, columns, coverage.is_forward())?;
         let mut out = Self {
             tables,
             passives,
@@ -336,8 +338,21 @@ impl<'a> Facts<'a> {
             super::render::Renderer::stat_values(&stats)?;
         }
         out.reference_context = out.context.project(raw, context)?;
-        if super::refresh::hash(&out.reference_context)? != policy.qualification.context_sha256 {
-            return Err("reference context SHA256 mismatch".into());
+        let actual_context_sha256 = super::refresh::hash(&out.reference_context)?;
+        if actual_context_sha256 != policy.qualification.context_sha256 {
+            coverage.decide(
+                Issue::new(
+                    "reference-context-changed",
+                    &policy.qualification.reference_passive_id,
+                    Action::EmittedWithGap,
+                    "reference context SHA256 mismatch",
+                )
+                .observed(
+                    "expected_context_sha256",
+                    policy.qualification.context_sha256.clone(),
+                )
+                .observed("actual_context_sha256", actual_context_sha256),
+            )?;
         }
         let stats = out.stats(input, reference_row)?;
         if stats.len() != 1 || stats[0].id != "base_fire_damage_resistance_%" {
@@ -720,6 +735,20 @@ mod tests {
         assert!(
             baseline_err.contains("reference context SHA256 mismatch"),
             "unexpected baseline error: {baseline_err}"
+        );
+        // Forward mode records the reference-context drift as a coverage issue and continues.
+        let mut forward = crate::ordinary_facts::coverage::Coverage::new(
+            crate::ordinary_facts::coverage::AdapterMode::Forward,
+            "passive-tree",
+        );
+        Facts::read_with_context(&mutated, &policy, None, None, &mut forward)
+            .expect("forward mode should record reference context drift instead of aborting");
+        let mut receipt = json!({});
+        forward.finish(&mut receipt).unwrap();
+        assert_eq!(receipt["coverage"]["issues"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            receipt["coverage"]["issues"][0]["kind"],
+            "reference-context-changed"
         );
     }
 }

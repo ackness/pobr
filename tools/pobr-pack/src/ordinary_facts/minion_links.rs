@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use pobr_data::catalog::actors::GrantedEffectMinionsDef;
 use serde_json::{Value, json};
 
+use super::coverage::{Action, Coverage, Issue};
 use super::stat_set_codec::read_json;
 use super::totem_varieties::RowRanges;
 use crate::facts::reader::{self, Tables, VerifiedFacts};
@@ -31,7 +32,11 @@ pub(super) struct Converted {
     pub receipt: Value,
 }
 
-pub(super) fn convert(input: &VerifiedFacts, args: &super::CodecArgs) -> Result<Converted, String> {
+pub(super) fn convert(
+    input: &VerifiedFacts,
+    args: &super::CodecArgs,
+    coverage: &mut Coverage,
+) -> Result<Converted, String> {
     let pinned_policy = read_json(&args.policy, "minion-links policy")?;
     let policy: policy::Policy = serde_json::from_value(pinned_policy.document)
         .map_err(|e| format!("minion-links policy: {e}"))?;
@@ -70,48 +75,82 @@ pub(super) fn convert(input: &VerifiedFacts, args: &super::CodecArgs) -> Result<
     let mut aliases = BTreeMap::new();
     let mut alias_usage = vec![0_usize; policy.alias_catalog.aliases.len()];
     for (policy_row, alias) in policy.alias_catalog.aliases.iter().enumerate() {
-        let &variety_row = varieties.get(&alias.monster_variety_id).ok_or_else(|| {
-            format!(
-                "policy alias {}: missing target variety {}",
-                alias.id, alias.monster_variety_id
-            )
-        })?;
+        let Some(&variety_row) = varieties.get(&alias.monster_variety_id) else {
+            coverage.decide(
+                Issue::new(
+                    "missing-alias-variety",
+                    &alias.id,
+                    Action::Quarantined,
+                    format!(
+                        "policy alias {}: missing target variety {}",
+                        alias.id, alias.monster_variety_id
+                    ),
+                )
+                .observed("monster_variety_id", json!(alias.monster_variety_id)),
+            )?;
+            continue;
+        };
         aliases.insert(alias.id.as_str(), (policy_row, variety_row));
     }
     let mut document = legacy.document.clone();
-    let output_entries = document["entries"]
-        .as_array_mut()
-        .ok_or("entries must be an array")?;
+    let raw_output_entries = std::mem::take(
+        document["entries"]
+            .as_array_mut()
+            .ok_or("entries must be an array")?,
+    );
+    let mut kept_entries = Vec::with_capacity(raw_output_entries.len());
     let mut ids = BTreeSet::new();
     let mut records = Vec::new();
     let mut reference_count = 0;
     let mut changed = Vec::new();
-    for (source_row, (entry, output)) in dto.entries.iter().zip(output_entries).enumerate() {
+    for (source_row, (entry, mut output)) in dto.entries.iter().zip(raw_output_entries).enumerate()
+    {
         if entry.effect_id.is_empty() || !ids.insert(entry.effect_id.as_str()) {
             return Err("empty/duplicate minion-links effect_id".into());
         }
-        let &effect_row = effects
-            .get(&entry.effect_id)
-            .ok_or_else(|| format!("missing target effect {}", entry.effect_id))?;
+        let Some(&effect_row) = effects.get(&entry.effect_id) else {
+            coverage.decide(Issue::new(
+                "missing-target-effect",
+                &entry.effect_id,
+                Action::Quarantined,
+                format!("missing target effect {}", entry.effect_id),
+            ))?;
+            continue;
+        };
         let raw_flag = flags[effect_row];
         let raw_entry = &legacy.document["entries"][source_row];
         let mut occurrences = Vec::new();
+        let mut quarantined_alias = false;
         for (field, references) in [
             ("minion_list", &entry.minion_list),
             ("add_minion_list", &entry.add_minion_list),
         ] {
             for (position, id) in references.iter().enumerate() {
-                let &(policy_row, variety_row) = aliases.get(id.as_str()).ok_or_else(|| {
-                    format!(
-                        "{}.{field}[{position}]: missing policy alias {id}",
-                        entry.effect_id
-                    )
-                })?;
+                let Some(&(policy_row, variety_row)) = aliases.get(id.as_str()) else {
+                    coverage.decide(
+                        Issue::new(
+                            "missing-policy-alias",
+                            &entry.effect_id,
+                            Action::Quarantined,
+                            format!(
+                                "{}.{field}[{position}]: missing policy alias {id}",
+                                entry.effect_id
+                            ),
+                        )
+                        .observed("field", json!(field))
+                        .observed("alias_id", json!(id)),
+                    )?;
+                    quarantined_alias = true;
+                    continue;
+                };
                 alias_usage[policy_row] += 1;
                 occurrences.push(json!({"field":field,"position":position,"alias_id":id,"policy_row":policy_row,
                     "source_catalog_row":policy.alias_catalog.aliases[policy_row].source_catalog_row,
                     "variety":{"source_row":variety_row,"id":policy.alias_catalog.aliases[policy_row].monster_variety_id}}));
             }
+        }
+        if quarantined_alias {
+            continue;
         }
         reference_count += occurrences.len();
         let object = output
@@ -137,10 +176,12 @@ pub(super) fn convert(input: &VerifiedFacts, args: &super::CodecArgs) -> Result<
                 "rule":"target true emitted; target false omitted (existing DTO default false), never legacy fallback",
                 "legacy_present":raw_entry.get(OWNED).is_some(),"legacy_value":raw_entry.get(OWNED)},
             "reference_occurrences":occurrences,"retained_fields":retained,
-            "output_entry_sha256":sha256_hex(&reader::json_bytes(output)?)}));
+            "output_entry_sha256":sha256_hex(&reader::json_bytes(&output)?)}));
+        kept_entries.push(output);
     }
+    document["entries"] = Value::Array(kept_entries);
     let alias_inventory: Vec<_> = policy.alias_catalog.aliases.iter().enumerate().map(|(policy_row, alias)| {
-        json!({"policy_row":policy_row,"alias":alias,"variety_source_row":aliases[alias.id.as_str()].1,
+        json!({"policy_row":policy_row,"alias":alias,"variety_source_row":aliases.get(alias.id.as_str()).map(|x| x.1),
             "reference_occurrences":alias_usage[policy_row],"unused":alias_usage[policy_row]==0})
     }).collect();
     let mut outside_rows = RowRanges::default();
