@@ -65,17 +65,21 @@ impl<'a> PhysicalSkills<'a> {
         let mut isolated_gems = BTreeSet::new();
         for (table, fields) in FIELDS {
             for field in fields.split_whitespace() {
-                let (kind, array, target) = schema(field);
-                let references = target.map(|table| json!({"table":table}));
-                column(
-                    input,
-                    table,
-                    &[field],
-                    &json!({
-                        "name":field, "type":kind, "array":array,
-                        "interval":false, "references":references
-                    }),
-                )?;
+                let (mut kind, array, target) = schema(field);
+                if table == "SkillGems" && field == "GemType" {
+                    kind = super::super::convert::check_gem_type_column(input)?;
+                } else {
+                    let references = target.map(|table| json!({"table":table}));
+                    column(
+                        input,
+                        table,
+                        &[field],
+                        &json!({
+                            "name":field, "type":kind, "array":array,
+                            "interval":false, "references":references
+                        }),
+                    )?;
+                }
                 for row in 0..tables.len(table) {
                     let value = &tables.row(table, row)?[field];
                     let mut invalid_reference = false;
@@ -248,7 +252,7 @@ fn scalar(
         }
         "string" if value.is_string() => (),
         "bool" if value.is_boolean() => (),
-        "i32" => {
+        "i32" | "enumrow" => {
             let number = value
                 .as_i64()
                 .and_then(|v| i32::try_from(v).ok())
@@ -408,4 +412,33 @@ fn paired(table: &str, row: usize, left: &Value, right: &Value) -> Result<(), St
         return Err(format!("{table}/{row}: paired array length mismatch"));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+    use std::path::PathBuf;
+
+    use serde_json::json;
+
+    use super::scalar;
+    use crate::facts::reader::{Tables, VerifiedFacts};
+
+    #[test]
+    fn scalar_accepts_non_negative_enumrow_gem_type_and_rejects_invalid_values() {
+        let facts = VerifiedFacts {
+            root: PathBuf::new(),
+            manifest: json!({}),
+            manifest_bytes: Vec::new(),
+            documents: BTreeMap::new(),
+            bytes: BTreeMap::new(),
+        };
+        let tables = Tables::selected(&facts, &[]).unwrap();
+        for good in [json!(0), json!(1), json!(2)] {
+            assert!(scalar(&tables, "GemType", "enumrow", None, &good).is_ok());
+        }
+        for bad in [json!(-1), json!("active"), json!(true), json!(null)] {
+            assert!(scalar(&tables, "GemType", "enumrow", None, &bad).is_err());
+        }
+    }
 }

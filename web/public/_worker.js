@@ -198,11 +198,14 @@ export async function fetchTradeMarket(input, fetcher = fetch) {
     total: search.total, sampled: ids.length, search_mode, listings };
 }
 
+const API_SECURITY_HEADERS = { 'x-content-type-options': 'nosniff' };
+const API_NO_STORE = { ...API_SECURITY_HEADERS, 'cache-control': 'no-store' };
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname === '/api/import/build-code') {
-      const headers = { 'cache-control': 'no-store' };
+      const headers = API_NO_STORE;
       if (request.method !== 'POST') return new Response('Method not allowed', { status: 405, headers: { ...headers, allow: 'POST' } });
       const origin = request.headers.get('origin');
       if (origin && origin !== url.origin) return new Response('Forbidden', { status: 403, headers });
@@ -223,30 +226,36 @@ export default {
       }
     }
     if (url.pathname === '/api/trade/search') {
-      if (request.method !== 'POST') return new Response('Method not allowed', { status: 405 });
+      const headers = API_NO_STORE;
+      if (request.method !== 'POST') return new Response('Method not allowed', { status: 405, headers: { ...headers, allow: 'POST' } });
       const origin = request.headers.get('origin');
-      if (origin && origin !== url.origin) return new Response('Forbidden', { status: 403 });
+      if (origin && origin !== url.origin) return new Response('Forbidden', { status: 403, headers });
       try {
-        return Response.json(await fetchTradeMarket(await readJson(request, 32768)), { headers: { 'cache-control': 'no-store' } });
+        return Response.json(await fetchTradeMarket(await readJson(request, 32768)), { headers });
       } catch (error) {
         return Response.json({ error: error.message, retry_after: error.retry_after }, {
           status: [400, 401, 403, 429].includes(error.status) ? error.status : 502,
-          headers: { 'cache-control': 'no-store' },
+          headers,
         });
       }
     }
     if (url.pathname === '/api/trade/leagues') {
-      if (request.method !== 'GET') return new Response('Method not allowed', { status: 405 });
+      if (request.method !== 'GET') return new Response('Method not allowed', { status: 405, headers: { ...API_NO_STORE, allow: 'GET' } });
       const realm = url.searchParams.get('realm') ?? 'intl';
-      if (!['intl', 'cn'].includes(realm)) return new Response('Invalid realm', { status: 400 });
+      if (!['intl', 'cn'].includes(realm)) return new Response('Invalid realm', { status: 400, headers: API_NO_STORE });
       try {
-        return Response.json(await fetchTradeLeagues(realm), { headers: { 'cache-control': 'public, max-age=600' } });
+        return Response.json(await fetchTradeLeagues(realm), { headers: { ...API_SECURITY_HEADERS, 'cache-control': 'public, max-age=600' } });
       } catch {
-        return Response.json({ error: 'Trade league list is temporarily unavailable.' }, { status: 502 });
+        return Response.json({ error: 'Trade league list is temporarily unavailable.' }, { status: 502, headers: API_NO_STORE });
       }
     }
-    if (url.pathname !== '/api/import/wegame') return env.ASSETS.fetch(request);
-    const headers = { 'cache-control': 'no-store' };
+    if (url.pathname !== '/api/import/wegame') {
+      if (url.pathname.startsWith('/api/')) {
+        return Response.json({ error: 'Not found.' }, { status: 404, headers: API_NO_STORE });
+      }
+      return env.ASSETS.fetch(request);
+    }
+    const headers = API_NO_STORE;
     if (request.method !== 'POST') return new Response('Method not allowed', { status: 405, headers: { ...headers, allow: 'POST' } });
     const origin = request.headers.get('origin');
     if (origin && origin !== url.origin) return new Response('Forbidden', { status: 403, headers });

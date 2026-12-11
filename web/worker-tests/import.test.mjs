@@ -85,8 +85,15 @@ test('Worker loads official leagues and rejects arbitrary upstream realms', asyn
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), { leagues: ['Future League', 'Standard'] });
   assert.equal(response.headers.get('cache-control'), 'public, max-age=600');
+  assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
   const invalid = await mf.dispatchFetch('https://pobr.test/api/trade/leagues?realm=https://example.com');
   assert.equal(invalid.status, 400);
+  assert.equal(invalid.headers.get('x-content-type-options'), 'nosniff');
+  const missing = await mf.dispatchFetch('https://pobr.test/api/trade/unknown');
+  assert.equal(missing.status, 404);
+  assert.equal(missing.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(missing.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await missing.json(), { error: 'Not found.' });
   assert.equal(calls, 1);
 });
 
@@ -130,6 +137,7 @@ for (const realm of ['intl', 'cn']) test(`Worker searches ${realm} stock with ca
   assert.equal(body.sampled, 20); assert.equal(body.listings.length, 20); assert.equal(body.total, 200);
   assert.equal(JSON.stringify(body).includes('private'), false);
   assert.equal(response.headers.get('cache-control'), 'no-store');
+  assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
   assert.equal((await send({ realm: 'intl', league: 'Future League', category: '' })).status, 400);
   assert.equal(searches, 1); assert.equal(fetches, 2);
 });

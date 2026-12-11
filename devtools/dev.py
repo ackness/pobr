@@ -335,13 +335,17 @@ def gate_step(root, step):
         return run(["cargo", "test", "-q", "-p", "pobr-data", "-p", "pobr-gamedata", "-p", "pobr-i18n",
                     "-p", "pobr-tree", "-p", "pobr-item", "-p", "pobr-wasm", "-p", "pobr-cli"])
     if step == "web":
-        result = run(["pnpm", "--dir", "web", "i18n:check"])
-        if result:
-            return result
-        result = run(["pnpm", "--dir", "web", "typecheck"])
-        if result:
-            return result
-        return run(["pnpm", "--dir", "web", "test"])
+        for command in (
+            ["pnpm", "--dir", "web", "i18n:check"],
+            ["pnpm", "--dir", "web", "lint"],
+            ["pnpm", "--dir", "web", "typecheck"],
+            ["pnpm", "--dir", "web", "test"],
+            ["pnpm", "--dir", "web", "test:worker"],
+        ):
+            result = run(command)
+            if result:
+                return result
+        return 0
     if step == "accuracy":
         return diagnostics.main("diag", "accuracy", [], caller=Path.cwd())
     return 2

@@ -108,8 +108,9 @@ class LocalPlannerTests(unittest.TestCase):
         self.assertEqual(clippy[-3:], ["--", "-D", "warnings"])
         self.assertIn("--all-targets", clippy)
         for _, _, command in steps[1:]:
-            self.assertIn("--offline", command)
-            self.assertIn("--locked", command)
+            if command[0] == "cargo":
+                self.assertIn("--offline", command)
+                self.assertIn("--locked", command)
         for label, _, command in steps:
             if label in {"Rust clippy", "Rust tests"}:
                 self.assertEqual([command[i + 1] for i, arg in enumerate(command) if arg == "-p"],
@@ -169,7 +170,11 @@ class LocalPlannerTests(unittest.TestCase):
         full = [command for _, _, command in check.steps_for(plan, check.touched_packages(files))]
         self.assertIn(["pnpm", "test", "--maxWorkers=4"], full)
         self.assertNotIn("--", [arg for command in full if command[:2] == ["pnpm", "test"] for arg in command])
-
+        rust_only = check.planner.classify(["crates/pobr-calc/src/lib.rs"])
+        self.assertIn(
+            ["python3", "-m", "unittest", "devs/scripts/test_architecture.py"],
+            [command for _, _, command in check.steps_for(rust_only, ["pobr-calc"])],
+        )
     @patch.object(check.subprocess, "run", return_value=metadata_result())
     def test_plan_only_prints_packages_without_executing_checks(self, _metadata):
         with patch.object(check.planner, "local_changed_files", return_value=["crates/pobr-calc/src/lib.rs"]), \

@@ -435,7 +435,9 @@ version.workspace = true
         self.git("add", "pipeline/data.lock.json")
         self.set_version("0.0.10")
         self.assert_error(self.run_policy("bump", base_with_lock), "must not modify pipeline/data.lock.json")
-
+        # Even if a sparse checkout omits pipeline/data.lock.json on disk, HEAD:pipeline/data.lock.json is still checked.
+        (self.root / "pipeline/data.lock.json").unlink()
+        self.assert_error(self.run_policy("bump", base_with_lock), "must not modify pipeline/data.lock.json")
     def test_changelog_rejects_bad_subsection_order_and_wrapped_bullets(self):
         self.set_version("0.0.10")
         self.write_changelog(

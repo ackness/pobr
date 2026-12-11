@@ -68,7 +68,7 @@ test('the files that must be revalidated every visit are not matched', () => {
 test('Pages routes every API to the Worker and serves static files directly', () => {
   const { include, exclude } = JSON.parse(read('_routes.json'));
   const routed = (path) => include.some((pattern) => matches(pattern, path)) && !exclude.some((pattern) => matches(pattern, path));
-  for (const path of ['/', '/assets/app.js', '/assets/entry-DlLWRb60.js', `/data/h/${'a'.repeat(16)}/base/mods.json`, '/data/manifest.json']) {
+  for (const path of ['/', '/assets/app.js', '/assets/entry-DlLWRb60.js', `/data/h/${'a'.repeat(16)}/base/mods.json`, '/data/manifest.json', '/api/trade/unknown']) {
     assert.equal(routed(path), false, `${path} would be served by the worker, not by the host's headers`);
   }
   for (const path of ['/api/import/build-code', '/api/import/wegame', '/api/trade/leagues', '/api/trade/search']) {

@@ -17,7 +17,7 @@
 // <name>/code.txt, a build dir or code files. --strict exits 1 on errors or raw-id names.
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { gunzipSync } from 'node:zlib';
@@ -73,6 +73,32 @@ export function checkMissingLanguages(langs, availableLocales, files) {
       || !Object.hasOwn(files, `i18n/${lang}/display_texts.json`)));
 }
 
+const RELEASE_TAG_RE = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$/;
+const MAX_DATA_JSON_BYTES = 256 * 1024 * 1024;
+const REQUIRED_PACKAGE_MEMBERS = ['manifest.json', 'pobr-data.json.gz', 'pobr_wasm.js', 'pobr_wasm_bg.wasm'];
+
+export function validateReleaseTag(tag) {
+  if (typeof tag !== 'string' || !RELEASE_TAG_RE.test(tag)) {
+    throw new Error(`Invalid release tag: ${tag}`);
+  }
+  return tag;
+}
+
+export function releaseCacheDir(tag, root = repoRoot) {
+  const safeTag = validateReleaseTag(tag);
+  const cacheRoot = resolve(root, '.cache/display-audit');
+  const dir = resolve(cacheRoot, safeTag);
+  if (dir === cacheRoot || !dir.startsWith(`${cacheRoot}${sep}`)) {
+    throw new Error(`Release cache path escapes cache root: ${tag}`);
+  }
+  return dir;
+}
+
+/** A blank rendered line is only a valid continuation when a prior non-empty text line in the same block absorbed it. */
+export function isAuditedContinuation(source, renderedText, hasPriorLineInBlock, isNameRow = false) {
+  return !isNameRow && hasPriorLineInBlock && isContinuation(source, renderedText);
+}
+
 export function validateArchiveListing(members, descriptions) {
   const cleanMembers = members.map(entry => entry.trimEnd()).filter(Boolean);
   const cleanDescs = descriptions.map(entry => entry.trimEnd()).filter(Boolean);
@@ -80,6 +106,9 @@ export function validateArchiveListing(members, descriptions) {
     throw new Error('Empty or ambiguous tar archive listing');
   }
   const seen = new Set();
+  const seenStripped = new Set();
+  const files = new Set();
+  let topPrefix = null;
   for (let i = 0; i < cleanMembers.length; i++) {
     const raw = cleanMembers[i];
     const desc = cleanDescs[i];
@@ -95,11 +124,27 @@ export function validateArchiveListing(members, descriptions) {
     if (!normalized || parts.some(part => !part || part === '.' || part === '..')) {
       throw new Error(`Unsafe archive path: ${raw}`);
     }
+    if (parts.length < 2 && !desc.startsWith('d')) {
+      throw new Error(`Archive entries must live under a single top-level directory: ${raw}`);
+    }
+    topPrefix ??= parts[0];
+    if (parts[0] !== topPrefix) {
+      throw new Error(`Archive must have a single top-level directory (${topPrefix}): ${raw}`);
+    }
     if (seen.has(normalized)) {
       throw new Error(`Duplicate archive entry: ${raw}`);
     }
     seen.add(normalized);
+    if (parts.length >= 2) {
+      const stripped = parts.slice(1).join('/');
+      if (seenStripped.has(stripped)) {
+        throw new Error(`Duplicate stripped archive entry: ${raw}`);
+      }
+      seenStripped.add(stripped);
+      if (desc.startsWith('-')) files.add(stripped);
+    }
   }
+  return { prefix: topPrefix, files };
 }
 
 // ---- engine and data ----
@@ -107,12 +152,19 @@ function extract(archive, cleanupDirs = []) {
   const listingOpts = { maxBuffer: 64 * 1024 * 1024, timeout: 60_000, env: { ...process.env, LC_ALL: 'C' } };
   const members = execFileSync('tar', ['-tzf', archive], listingOpts).toString('utf8').split('\n');
   const descriptions = execFileSync('tar', ['-tvzf', archive], listingOpts).toString('utf8').split('\n');
-  validateArchiveListing(members, descriptions);
+  const { prefix, files } = validateArchiveListing(members, descriptions);
+  for (const name of REQUIRED_PACKAGE_MEMBERS) {
+    if (!files.has(name)) throw new Error(`Archive missing required member: ${name}`);
+  }
   const baseDir = join(repoRoot, '.cache/display-audit');
   mkdirSync(baseDir, { recursive: true });
   const out = mkdtempSync(join(baseDir, 'extract-'));
   cleanupDirs.push(out);
-  execFileSync('tar', ['-xzf', archive, '-C', out, '--strip-components=1'], listingOpts);
+  // Extract only the fixed allowlisted members to stdout so arbitrary paths never touch disk.
+  for (const name of REQUIRED_PACKAGE_MEMBERS) {
+    const bytes = execFileSync('tar', ['-xOzf', archive, `${prefix}/${name}`], listingOpts);
+    writeFileSync(join(out, name), bytes, { flag: 'wx' });
+  }
   return out;
 }
 export function verifyArchiveChecksum(dir, archiveName) {
@@ -123,7 +175,12 @@ export function verifyArchiveChecksum(dir, archiveName) {
     if (!line.trim()) continue;
     const match = /^([a-f0-9]{64})  (.+)$/.exec(line);
     if (!match) throw new Error(`Invalid SHA256SUMS line: ${line}`);
-    sums.set(match[2], match[1]);
+    const [, digest, name] = match;
+    if (basename(name) !== name || name.includes('/') || name.includes('\\')) {
+      throw new Error(`Unsafe SHA256SUMS entry: ${name}`);
+    }
+    if (sums.has(name)) throw new Error(`Duplicate SHA256SUMS entry: ${name}`);
+    sums.set(name, digest);
   }
   const expected = sums.get(archiveName);
   if (!expected) throw new Error(`SHA256SUMS has no entry for ${archiveName}`);
@@ -131,7 +188,7 @@ export function verifyArchiveChecksum(dir, archiveName) {
   if (actual !== expected) throw new Error(`SHA-256 mismatch for ${archiveName}: expected ${expected}, got ${actual}`);
 }
 function releasePackage(tag, refresh = false, cleanupDirs = []) {
-  const dir = join(repoRoot, '.cache/display-audit', tag);
+  const dir = releaseCacheDir(tag);
   const cachedArchive = !refresh && existsSync(dir) && readdirSync(dir).find(name => name.endsWith('-web.tar.gz'));
   if (!cachedArchive || !existsSync(join(dir, 'SHA256SUMS'))) {
     rmSync(dir, { recursive: true, force: true });
@@ -149,7 +206,7 @@ function loadEngineSource(opt, cleanupDirs = []) {
   const pkg = opt.release ? releasePackage(opt.release, opt.refresh, cleanupDirs)
     : opt.package ? (opt.package.endsWith('.tar.gz') ? extract(resolve(opt.package), cleanupDirs) : resolve(opt.package)) : null;
   if (pkg) {
-    const data = JSON.parse(gunzipSync(readFileSync(join(pkg, 'pobr-data.json.gz'))).toString('utf8'));
+    const data = JSON.parse(gunzipSync(readFileSync(join(pkg, 'pobr-data.json.gz')), { maxOutputLength: MAX_DATA_JSON_BYTES }).toString('utf8'));
     const manifest = JSON.parse(readFileSync(join(pkg, 'manifest.json'), 'utf8'));
     return { dir: pkg, label: `package ${manifest.packageVersion}`, version: data.version, files: data.files };
   }
@@ -615,15 +672,16 @@ export async function runCli(argv = process.argv.slice(2)) {
         const passiveNameRequests = passiveNameRows.map(row => row.nameRequest);
         const passiveStatLines = passiveStatRows.map(row => row.text);
 
-        for (const lang of nonEnglishLangs) {
+        for (const lang of LANGS) {
+          const isSource = lang === SOURCE_LANG;
           const locale = legacyGameLocale(lang, declaredLocales);
           // 1. Item batch (names + text lines via shared itemLineLocalization helpers)
           let itemFailed = false;
           let renderedBases = [];
           let renderedItemTexts = [];
           try {
-            const sent = linesToTranslateForLocale(itemSourceLines, locale);
-            const rawDetailed = sent.some(Boolean) ? translate(sent, lang) : sent.map(text => ({ text, origin: null }));
+            const sent = isSource ? itemSourceLines : linesToTranslateForLocale(itemSourceLines, locale);
+            const rawDetailed = !isSource && sent.some(Boolean) ? translate(sent, lang) : sent.map(text => ({ text, origin: null }));
             renderedItemTexts = localizedLinesDetailedForLocale(itemSourceLines, lang, locale, rawDetailed);
             renderedBases = translateNames(itemBaseRequests, lang);
           } catch (error) {
@@ -631,15 +689,18 @@ export async function runCli(argv = process.argv.slice(2)) {
             itemFailed = true;
           }
           if (!itemFailed) {
-            let missed = 0, counted = 0, supplement = 0, baseIdx = 0;
+            let missed = 0, counted = 0, supplement = 0, baseIdx = 0, hasPriorText = false;
             itemRows.forEach((row, i) => {
-              if (row.separator) return;
-              const rendered = row.nameRequest ? renderedBases[baseIdx++] : renderedItemTexts[i];
+              if (row.separator) { hasPriorText = false; return; }
+              const isName = Boolean(row.nameRequest);
+              const rendered = isName ? renderedBases[baseIdx++] : renderedItemTexts[i];
               counted++;
-              if (isContinuation(row.original, rendered.text)) return;
+              if (isAuditedContinuation(row.original, rendered.text, hasPriorText, isName)) return;
+              if (!isName && rendered.text?.trim()) hasPriorText = true;
+              else if (isName) hasPriorText = false;
               const why = rawIdReason(rendered.text);
-              if (why && why !== 'empty') add(`item line shows ${why} [${lang}]`, `${row.where}: "${rendered.text}"`);
-              else {
+              if (why) add(`item line shows ${why} [${lang}]`, `${row.where}: "${rendered.text}"`);
+              else if (!isSource) {
                 const what = `item ${row.kind} line`;
                 if (untranslated(rendered.text)) {
                   missed++;
@@ -650,8 +711,10 @@ export async function runCli(argv = process.argv.slice(2)) {
                 }
               }
             });
-            r.counts[`item_lines_${lang}`] = `${counted - missed}/${counted}`;
-            if (supplement) r.counts[`item_supplement_lines_${lang}`] = `${supplement}/${counted - missed}`;
+            if (!isSource) {
+              r.counts[`item_lines_${lang}`] = `${counted - missed}/${counted}`;
+              if (supplement) r.counts[`item_supplement_lines_${lang}`] = `${supplement}/${counted - missed}`;
+            }
           }
 
           // 2. Passive batch (names + cleaned stats)
@@ -667,12 +730,12 @@ export async function runCli(argv = process.argv.slice(2)) {
           }
           if (!passiveFailed) {
             let missed = 0, counted = 0, supplement = 0;
-            const inspectPassiveRow = (row, rendered) => {
+            const inspectPassiveRow = (row, rendered, hasPriorText, isName) => {
               counted++;
-              if (isContinuation(row.text, rendered.text)) return;
+              if (isAuditedContinuation(row.text, rendered.text, hasPriorText, isName)) return hasPriorText;
               const why = rawIdReason(rendered.text);
-              if (why && why !== 'empty') add(`passive line shows ${why} [${lang}]`, `${row.where}: "${rendered.text}"`);
-              else {
+              if (why) add(`passive line shows ${why} [${lang}]`, `${row.where}: "${rendered.text}"`);
+              else if (!isSource) {
                 const what = row.kind === 'passive name' ? 'passive name' : 'passive line';
                 if (untranslated(rendered.text)) {
                   missed++;
@@ -682,13 +745,18 @@ export async function runCli(argv = process.argv.slice(2)) {
                   add(`${what} is supplement text [${lang}]`, `${row.where}: ${rendered.text} (${rendered.origin})`);
                 }
               }
+              return !isName && Boolean(rendered.text?.trim()) ? true : hasPriorText;
             };
-            passiveNameRows.forEach((row, i) => inspectPassiveRow(row, renderedPassiveNames[i]));
+            passiveNameRows.forEach((row, i) => inspectPassiveRow(row, renderedPassiveNames[i], false, true));
+            let hasPriorStat = false;
             passiveStatRows.forEach((row, i) => {
-              if (!row.separator) inspectPassiveRow(row, renderedPassiveStats[i]);
+              if (row.separator) { hasPriorStat = false; return; }
+              hasPriorStat = inspectPassiveRow(row, renderedPassiveStats[i], hasPriorStat, row.kind === 'passive name');
             });
-            r.counts[`passive_lines_${lang}`] = `${counted - missed}/${counted}`;
-            if (supplement) r.counts[`passive_supplement_lines_${lang}`] = `${supplement}/${counted - missed}`;
+            if (!isSource) {
+              r.counts[`passive_lines_${lang}`] = `${counted - missed}/${counted}`;
+              if (supplement) r.counts[`passive_supplement_lines_${lang}`] = `${supplement}/${counted - missed}`;
+            }
           }
         }
       }

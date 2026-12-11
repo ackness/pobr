@@ -40,6 +40,15 @@ export function collectBundleStats(distDir) {
     throw new Error(`No JS entry bundle (index-*.js) found in ${assetsDir}`);
   }
   const worker = jsFiles.find(file => /^wasmWorker-.*\.js$/.test(file.name)) ?? null;
+  if (!worker) {
+    throw new Error(`No JS worker bundle (wasmWorker-*.js) found in ${assetsDir}`);
+  }
+  if (!cssFiles.length) {
+    throw new Error(`No CSS bundle (*.css) found in ${assetsDir}`);
+  }
+  if (!wasmFiles.length) {
+    throw new Error(`No WASM binary (*.wasm) found in ${assetsDir}`);
+  }
   return {
     distDir,
     files: [...files].sort((a, b) => b.gzipBytes - a.gzipBytes),

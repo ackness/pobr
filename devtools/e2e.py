@@ -49,7 +49,8 @@ TREE = ("passive-*", "tree-*", "weapon-set-tree", "compare-trees", "node-power",
 ITEMS = ("item-*", "affix-local-properties", "unique-catalog", "market-*", "custom-modifier-blocks",
          "utility-selection", "limbs", "@item-display")
 AFFIX_EDITOR = ("equipment-session", "passive-jewels", "limbs", "item-crafter", "item-replacement",
-                "replacement-continuity", "@item-display", "@controls")
+                "replacement-continuity", "market-affix-editor", "affix-local-properties",
+                "@item-display", "@controls")
 SKILLS = ("skill-*", "support-*", "gem-corrupted", "minion-selection", "unresolved-gem-persistence", "@controls")
 CALCS = ("calcs-breakdown", "workbench", "@calcs-config")
 CONFIG = ("config-*", "party", "@calcs-config")

@@ -258,6 +258,12 @@ def bump(base, allow_existing_tag=False, detect_only=False):
     lock_path = ROOT / "pipeline/data.lock.json"
     if lock_path.is_file():
         current_lock = lock_path.read_text(encoding="utf-8")
+    else:
+        try:
+            current_lock = git("show", "HEAD:pipeline/data.lock.json")
+        except PolicyError:
+            current_lock = None
+    if current_lock is not None:
         try:
             old_lock = git("show", f"{base_sha}:pipeline/data.lock.json")
         except PolicyError:

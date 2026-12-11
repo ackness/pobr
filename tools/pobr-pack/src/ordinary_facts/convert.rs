@@ -345,3 +345,100 @@ pub(super) fn column(
     }
     Ok(())
 }
+
+/// Validate `SkillGems.GemType`, accepting both the pre-1.0 `i32` column and
+/// the PoE2 1.0 `enumrow` reference to `GemTypes`.
+pub(super) fn check_gem_type_column(input: &VerifiedFacts) -> Result<&'static str, String> {
+    let legacy = json!({
+        "name": "GemType",
+        "type": "i32",
+        "array": false,
+        "interval": false,
+        "references": null,
+    });
+    if column(input, "SkillGems", &["GemType"], &legacy).is_ok() {
+        return Ok("i32");
+    }
+    let enum_v1 = json!({
+        "name": "GemType",
+        "type": "enumrow",
+        "array": false,
+        "interval": false,
+        "references": {"table": "GemTypes"},
+    });
+    column(input, "SkillGems", &["GemType"], &enum_v1)
+        .map(|()| "enumrow")
+        .map_err(|_| {
+            "SkillGems [\"GemType\"]: source schema mismatch (expected i32 or enumrow -> GemTypes)"
+                .into()
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+    use std::path::PathBuf;
+
+    use serde_json::{Value, json};
+
+    use super::check_gem_type_column;
+    use crate::facts::reader::VerifiedFacts;
+
+    fn facts_with_gem_type(schema: Value) -> VerifiedFacts {
+        let mut documents = BTreeMap::new();
+        documents.insert(
+            "tables/SkillGems.json".into(),
+            json!({
+                "columns": [
+                    {"physical_fields": ["GemType"], "schema": schema}
+                ]
+            }),
+        );
+        VerifiedFacts {
+            root: PathBuf::new(),
+            manifest: json!({}),
+            manifest_bytes: Vec::new(),
+            documents,
+            bytes: BTreeMap::new(),
+        }
+    }
+
+    #[test]
+    fn gem_type_column_accepts_legacy_i32_and_poe2_1_0_enumrow() {
+        let legacy = facts_with_gem_type(json!({
+            "name": "GemType",
+            "type": "i32",
+            "array": false,
+            "interval": false,
+            "references": null,
+        }));
+        assert_eq!(check_gem_type_column(&legacy).unwrap(), "i32");
+
+        let v1_enum = facts_with_gem_type(json!({
+            "name": "GemType",
+            "type": "enumrow",
+            "array": false,
+            "interval": false,
+            "references": {"table": "GemTypes"},
+        }));
+        assert_eq!(check_gem_type_column(&v1_enum).unwrap(), "enumrow");
+
+        let wrong_table = facts_with_gem_type(json!({
+            "name": "GemType",
+            "type": "enumrow",
+            "array": false,
+            "interval": false,
+            "references": {"table": "OtherEnum"},
+        }));
+        assert!(check_gem_type_column(&wrong_table).is_err());
+
+        let wrong_type = facts_with_gem_type(json!({
+            "name": "GemType",
+            "type": "string",
+            "array": false,
+            "interval": false,
+            "references": null,
+        }));
+        assert!(check_gem_type_column(&wrong_type).is_err());
+    }
+}
