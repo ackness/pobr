@@ -74,7 +74,12 @@ it('shows support level and quality as inapplicable and keeps count/corruption i
   // The active gem has editable level/quality; the support does not.
   expect(harness.inputs.filter(input => input['aria-label'] === 'Level')).toHaveLength(1);
   expect(harness.inputs.filter(input => input['aria-label'] === 'Quality')).toHaveLength(1);
-  expect(html).toContain('aria-label="Not applicable">—');
+  expect(html).toContain('<span class="gem-number gem-level">Level<span aria-label="Not applicable">—</span></span>');
+  expect(html).toContain('<span class="gem-number gem-quality">Quality<span aria-label="Not applicable">—</span></span>');
+  const tt = bindT('en-US');
+  expect(harness.buttons.some(button => button.className === 'skill-remove' && button['aria-label'] === tt('skills.removeGem'))).toBe(true);
+  expect(harness.buttons.some(button => button.className?.includes('skill-main-toggle') && button['aria-label'] === tt('skills.setMain'))).toBe(true);
+  expect(harness.buttons.some(button => button.className === 'skill-remove' && button['aria-label'] === tt('skills.removeGroup'))).toBe(true);
   expect(html).toContain('<details class="gem-advanced"><summary class="disclosure">Gem options</summary>');
   expect(html.indexOf('placeholder="Add a support gem…"')).toBeLessThan(html.indexOf('class="gem-optimizer"'));
   const count = harness.inputs.find(input => input['aria-label'] === 'Gem count')!;

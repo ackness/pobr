@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, test } from 'vitest';
 import { treeHoverChanges, TreeHoverBenefits } from './TreeHoverBenefits';
+import { createTooltipPositionStore } from './TreeTooltip';
 import { refundDelta, treeStatDelta } from './treePresentation';
 import type { CalculateBuildResponse } from '../../api/types';
 
@@ -44,4 +45,38 @@ test('redundant damage totals and raw unknown output keys stay in collapsed deta
     diff('WithIgniteDPS', 1e5, -1e5), unknown, diff('EnergyShield', 100, -5)]);
   expect(rows.primary.map(row => row.id)).toEqual(['CombinedDPS', 'EnergyShield']);
   expect(rows.more.map(row => row.id)).toContain('UntranslatedFutureOutput');
+});
+
+test('uses statPolarity so lower costs are positive and neutral stats omit polarity classes', () => {
+  const html = renderToStaticMarkup(
+    <TreeHoverBenefits
+      diffs={[
+        diff('CombinedDPS', 1000, 100),
+        diff('ManaCost', 30, -5),
+        diff('Flask1Duration', 4, 1),
+      ]}
+      lang="en-US"
+    />,
+  );
+  expect(html).toContain('class="diff-entry delta-pos">Combined DPS +100');
+  expect(html).toContain('class="diff-entry delta-pos">Mana Cost -5');
+  expect(html).toContain('class="diff-entry">Flask 1 · Duration +1');
+  expect(html).not.toContain('class="diff-entry delta-neg">Mana Cost -5');
+  const costUp = renderToStaticMarkup(<TreeHoverBenefits diffs={[diff('ManaCost', 30, 5)]} lang="en-US" />);
+  expect(costUp).toContain('class="diff-entry delta-neg">Mana Cost +5');
+});
+
+test('tooltip position store skips redundant updates and notifies only active subscribers', () => {
+  const store = createTooltipPositionStore({ x: 10, y: 20 });
+  let calls = 0;
+  const unsubscribe = store.subscribe(() => { calls += 1; });
+  store.set(10, 20);
+  expect(calls).toBe(0);
+  store.set(15, 25);
+  expect(calls).toBe(1);
+  expect(store.get()).toEqual({ x: 15, y: 25 });
+  unsubscribe();
+  store.set(30, 40);
+  expect(calls).toBe(1);
+  expect(store.get()).toEqual({ x: 30, y: 40 });
 });

@@ -1,4 +1,5 @@
 import { charmSlotCap, DOLL_SLOTS, utilitySlotsFor } from '../../lib/equipmentSlots';
+import { normalizedSearchFields } from '../../lib/searchMatch';
 import { useEntryTranslations, useSearchAliases } from '../../hooks/useSearchAliases';
 import { useChineseScriptVersion } from '../../hooks/useChineseScriptVersion';
 import { colon } from '../../app/text';
@@ -51,19 +52,28 @@ export function UniqueCatalog({ session, lang, selectedSlot, onJewelDraft }: {
     return () => { cancelled = true; };
   }, [jewelsOnly]);
   const baseNames = useMemo(() => [...new Set(data?.entries.flatMap(entry => entry.bases.map(base => base.name)) ?? [])], [data]);
-  const bases = useLocalizedNames(baseNames.map(name => ({ kind: 'base' as const, name })), lang);
-  const baseLabel = (name: string) => itemNameLabel(name, bases[baseNames.indexOf(name)], lang);
-  const names = useLocalizedLines(data?.entries.map(entry => entry.name) ?? [], lang);
+  const baseIndex = useMemo(() => new Map(baseNames.map((name, index) => [name, index])), [baseNames]);
+  const baseRequests = useMemo(() => baseNames.map(name => ({ kind: 'base' as const, name })), [baseNames]);
+  const bases = useLocalizedNames(baseRequests, lang);
+  const baseLabel = (name: string) => itemNameLabel(name, bases[baseIndex.get(name) ?? -1], lang);
+  const entryNames = useMemo(() => data?.entries.map(entry => entry.name) ?? [], [data]);
+  const entryIndex = useMemo(() => new Map(data?.entries.map((entry, index) => [entry.id, index]) ?? []), [data]);
+  const names = useLocalizedLines(entryNames, lang);
   const lineLabels = useMemo(() => [...new Set(data?.entries.flatMap(entry => entry.raw.split('\n').map(line => line.replace(/\{[^}]*\}/g, ''))) ?? [])], [data]);
   const entries = useMemo(() => lineLabels.map(line => [line]), [lineLabels]);
   const translatedLines = useEntryTranslations(entries, lang);
-  const alt = useSearchAliases(entries, query);
+  const alt = useSearchAliases(entries, query, lang);
   const localized = useMemo(() => {
     const lines = new Map(lineLabels.map((line, index) => [line, [lineText(line, translatedLines[index]), alt[index]].join(' ')]));
-    return new Map(data?.entries.map((entry, i) => [entry.id, `${names[i]}\n${entry.bases.map(base => bases[baseNames.indexOf(base.name)]).join('\n')}\n${entry.raw.split('\n').map(line => lines.get(line.replace(/\{[^}]*\}/g, '')) ?? '').join('\n')}`]) ?? []);
-  }, [data, names, lineLabels, translatedLines, bases, baseNames, alt]);
+    return new Map(data?.entries.map((entry, i) => [entry.id, `${names[i]}\n${entry.bases.map(base => bases[baseIndex.get(base.name) ?? -1]).join('\n')}\n${entry.raw.split('\n').map(line => lines.get(line.replace(/\{[^}]*\}/g, '')) ?? '').join('\n')}`]) ?? []);
+  }, [data, names, lineLabels, translatedLines, bases, baseIndex, alt]);
+  const searchIndex = useMemo(() => {
+    void scriptVersion;
+    return new Map(data?.entries.map(entry => [entry.id, normalizedSearchFields(entry.name, entry.raw, localized.get(entry.id))]) ?? []);
+  }, [data, localized, scriptVersion]);
   const classes = useMemo(() => [...new Set(data?.entries.flatMap(entry => entry.bases.map(base => base.item_class)) ?? [])].sort(), [data]);
-  const classNames = useLocalizedNames(classes.map(name => ({ kind: 'itemClass' as const, name: itemClassName(name) })), lang);
+  const classRequests = useMemo(() => classes.map(name => ({ kind: 'itemClass' as const, name: itemClassName(name) })), [classes]);
+  const classNames = useLocalizedNames(classRequests, lang);
   const slotsByBase = useMemo(() => {
     const map = new Map<string, string[]>();
     if (data?.catalog) for (const slot of slots) for (const base of basesForSlot(data.catalog, slot)) {
@@ -72,7 +82,7 @@ export function UniqueCatalog({ session, lang, selectedSlot, onJewelDraft }: {
     }
     return map;
   }, [data, slots]);
-  const results = useMemo(() => { void scriptVersion; return data ? filterUniques(data.entries, query, itemClass, currentSlot, data.catalog, localized) : []; }, [data, query, itemClass, currentSlot, localized, scriptVersion]);
+  const results = useMemo(() => { void scriptVersion; return data ? filterUniques(data.entries, query, itemClass, currentSlot, data.catalog, localized, searchIndex) : []; }, [data, query, itemClass, currentSlot, localized, searchIndex, scriptVersion]);
   const entry = results.find(entry => entry.id === picked);
   if (error) return <p role="alert">{t('error')}</p>;
   if (!data) return <p role="status">{craftT(lang, 'loading')}</p>;
@@ -91,7 +101,7 @@ export function UniqueCatalog({ session, lang, selectedSlot, onJewelDraft }: {
     <div className="unique-results" role="group" aria-label={t('choose')}>
       {results.map(result => <AppButton key={result.id} className="unique-result" aria-pressed={entry?.id === result.id}
         onClick={() => { setSlot(currentSlot); setPicked(result.id); }}>
-        <strong>{itemNameLabel(result.name, names[data.entries.indexOf(result)], lang)}</strong>
+        <strong>{itemNameLabel(result.name, names[entryIndex.get(result.id) ?? -1], lang)}</strong>
         <span>{result.bases.map(base => baseLabel(base.name)).join(' / ')}</span>
         {!jewelsOnly && <small>{[...new Set(result.bases.flatMap(base => slotsByBase.get(base.name) ?? []))]
           .map(slot => slot.startsWith('Jewel@') ? t('jewel') : slotLabel(lang, slot)).join(' · ') || t('slotUnknown')}</small>}

@@ -1,9 +1,14 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, test } from 'vitest';
 import { affixPool, basesForSlot, categoryAffixPool, categoryAffixTiers, categorySearchMods, referenceBase, combinationLegal, tradeItemVariant, optimizeTradeAffixes, type TradeAffix, type TradeBase, type TradeSearchMod } from './tradeOptimizer';
 import { replaceUtility } from './utilityItems';
 import type { EvaluateOptions, EvaluateResult } from './optimize';
 import { scoreEquipment } from './equipmentScore';
 import { buildTradeQuery, type WeightedStat } from './trade';
+import enUS from '../locales/en-US.json' with { type: 'json' };
+import zhCN from '../locales/zh-CN.json' with { type: 'json' };
+import zhTW from '../locales/zh-TW.json' with { type: 'json' };
 
 const base: TradeBase = { name: 'Broadhead Quiver', category: 'armour.quiver', tags: ['quiver', 'default'], level: 1, implicits: [] };
 function affix(id: string, kind: TradeAffix['kind'] = 'prefix', group = id): TradeAffix {
@@ -400,4 +405,30 @@ test('reference combinations exclude newly unmodeled drawbacks but retain baseli
   expect(result.combinations[0].score).toBe(120);
   expect(result.unsupported).toEqual(['Existing Guard']);
   expect(result.scoreWarnings).toContain('unmodeled-candidates');
+});
+
+test('every slot trade category is accepted by the Pages worker and localized in all three UI locales', () => {
+  const worker = readFileSync(fileURLToPath(new URL('../../public/_worker.js', import.meta.url)), 'utf8');
+  const workerBlock = worker.match(/const TRADE_CATEGORIES = new Set\(\[([\s\S]*?)\]\);/)?.[1];
+  expect(workerBlock).toBeDefined();
+  const allowed = new Set([...workerBlock!.matchAll(/'([^']+)'/g)].map(match => match[1]));
+  const candidates = [
+    'accessory.amulet', 'accessory.ring', 'accessory.belt',
+    'armour.chest', 'armour.helmet', 'armour.gloves', 'armour.boots',
+    'armour.quiver', 'armour.shield', 'armour.buckler', 'armour.focus',
+    'weapon.bow', 'weapon.crossbow', 'weapon.onemace', 'weapon.twomace', 'weapon.warstaff',
+    'weapon.staff', 'weapon.talisman', 'weapon.wand', 'weapon.sceptre', 'weapon.spear', 'weapon.flail',
+    'weapon.claw', 'weapon.dagger', 'weapon.onesword', 'weapon.oneaxe',
+    'jewel', 'flask.life', 'flask.mana', 'flask.charm',
+  ];
+  const catalog = { bases: candidates.map(category => ({ ...base, name: category, category })), mods: [] };
+  const offhands = basesForSlot(catalog, 'weapon2').map(entry => entry.category);
+  expect(offhands).toEqual(expect.arrayContaining(['weapon.claw', 'weapon.dagger', 'weapon.onesword', 'weapon.oneaxe']));
+  for (const category of candidates) {
+    expect(allowed.has(category), `worker missing ${category}`).toBe(true);
+    const key = `trade.category.${category}` as keyof typeof enUS.ui;
+    expect(enUS.ui[key]?.trim(), `en-US missing ${key}`).toBeTruthy();
+    expect(zhCN.ui[key]?.trim(), `zh-CN missing ${key}`).toBeTruthy();
+    expect(zhTW.ui[key]?.trim(), `zh-TW missing ${key}`).toBeTruthy();
+  }
 });

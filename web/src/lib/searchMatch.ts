@@ -12,12 +12,25 @@ export function normalizeSearchText(text: string): string {
   return hasHan(folded) ? chineseScript(folded, 'zh-CN') : folded;
 }
 
+/** Split a query into normalized search terms once before scanning a list. */
+export function compileSearchTerms(query: string): string[] {
+  return normalizeSearchText(query).trim().split(/\s+/).filter(Boolean);
+}
+
+/** Precompute a normalized searchable string from multiple fields for repeated filtering. */
+export function normalizedSearchFields(...fields: (string | undefined | null)[]): string {
+  return normalizeSearchText(fields.filter(Boolean).join('\n'));
+}
+
+export function matchesSearchTerms(normalizedText: string, terms: readonly string[]): boolean {
+  return terms.every(term => normalizedText.includes(term));
+}
+
 /** Every word must occur in this entry, in any language, field or order. */
 export function searchMatcher(query: string) {
-  const terms = normalizeSearchText(query).trim().split(/\s+/).filter(Boolean);
+  const terms = compileSearchTerms(query);
   return (...fields: (string | undefined | null)[]) => {
     if (!terms.length) return true;
-    const text = normalizeSearchText(fields.filter(Boolean).join('\n'));
-    return terms.every(term => text.includes(term));
+    return matchesSearchTerms(normalizedSearchFields(...fields), terms);
   };
 }

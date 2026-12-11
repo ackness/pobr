@@ -345,36 +345,41 @@ export function SkillsPanel({ session, lang, active, focusOptimizer, focusSpirit
               <label className="gem-enabled"><AppInput type="checkbox" aria-label={tt('skills.gemEnabled')}
                 checked={gem.enabled !== false} disabled={session.busy}
                 onChange={event => updateGroup(idx, withGemEnabled(group, gemIdx, event.target.checked, byId))} />{tt('skills.gemEnabled')}</label>
-              <label className="gem-number gem-level">{tt('skills.level')}{meta?.is_support && (supportById.get(gem.skill_id)?.max_level ?? 1) === 1 ? <span aria-label={tt('skills.notApplicable')}>—</span> : <AppInput
-                type="number"
-                min={1}
-                max={40}
-                value={gem.level}
-                disabled={session.busy}
-                aria-label={tt('skills.level')}
-                onChange={(e) => {
-                  const level = Number(e.target.value);
-                  if (!Number.isInteger(level) || level < 1) return;
-                  updateGem(idx, gemIdx, { level });
-                }}
-              />}</label>
-              <label className="gem-number gem-quality">{tt('skills.quality')}{meta?.is_support ? <span aria-label={tt('skills.notApplicable')}>—</span> : <AppInput
-                type="number"
-                min={0}
-                max={23}
-                value={gem.quality}
-                disabled={session.busy}
-                aria-label={tt('skills.quality')}
-                onChange={(e) => {
-                  const quality = Number(e.target.value);
-                  if (!Number.isInteger(quality) || quality < 0) return;
-                  updateGem(idx, gemIdx, { quality });
-                }}
-              />}</label>
+              {meta?.is_support && (supportById.get(gem.skill_id)?.max_level ?? 1) === 1
+                ? <span className="gem-number gem-level">{tt('skills.level')}<span aria-label={tt('skills.notApplicable')}>—</span></span>
+                : <label className="gem-number gem-level">{tt('skills.level')}<AppInput
+                    type="number"
+                    min={1}
+                    max={40}
+                    value={gem.level}
+                    disabled={session.busy}
+                    aria-label={tt('skills.level')}
+                    onChange={(e) => {
+                      const level = Number(e.target.value);
+                      if (!Number.isInteger(level) || level < 1) return;
+                      updateGem(idx, gemIdx, { level });
+                    }}
+                  /></label>}
+              {meta?.is_support
+                ? <span className="gem-number gem-quality">{tt('skills.quality')}<span aria-label={tt('skills.notApplicable')}>—</span></span>
+                : <label className="gem-number gem-quality">{tt('skills.quality')}<AppInput
+                    type="number"
+                    min={0}
+                    max={23}
+                    value={gem.quality}
+                    disabled={session.busy}
+                    aria-label={tt('skills.quality')}
+                    onChange={(e) => {
+                      const quality = Number(e.target.value);
+                      if (!Number.isInteger(quality) || quality < 0) return;
+                      updateGem(idx, gemIdx, { quality });
+                    }}
+                  /></label>}
               <AppButton
                 className="skill-remove"
                 disabled={session.busy || catalog.length === 0}
                 title={tt('skills.removeGem')}
+                aria-label={tt('skills.removeGem')}
                 onClick={() => updateGroup(idx, removeSkillGem(group, gemIdx, byId))}
               >
                 ×
@@ -417,6 +422,7 @@ export function SkillsPanel({ session, lang, active, focusOptimizer, focusSpirit
             aria-pressed={isMain}
             disabled={session.busy}
             title={tt('skills.setMain')}
+            aria-label={tt('skills.setMain')}
             onClick={() => session.updateParams({ main_socket_group: idx })}
           >
             ★
@@ -480,6 +486,7 @@ export function SkillsPanel({ session, lang, active, focusOptimizer, focusSpirit
             className="skill-remove"
             disabled={session.busy}
             title={tt('skills.removeGroup')}
+            aria-label={tt('skills.removeGroup')}
             onClick={() => {
               session.removeSocketGroup(idx);
               setOpenIdx(null);
@@ -599,7 +606,7 @@ export function SkillSets({ session, lang, catalog }: { session: BuildSession; l
           }}>
             {tt('sets.apply')}
           </AppButton>
-          <AppButton className="skill-remove" onClick={() => session.removeSkillSet(set.id)}>
+          <AppButton className="skill-remove" title={tt('sets.remove')} aria-label={`${tt('sets.remove')}: ${set.name}`} onClick={() => session.removeSkillSet(set.id)}>
             ×
           </AppButton>
         </span>

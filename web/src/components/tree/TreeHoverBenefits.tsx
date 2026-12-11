@@ -3,6 +3,7 @@ import { formatComparisonDelta, isPercentageStat } from '../../lib/compare';
 import { bindT, type Lang } from '../../lib/i18n';
 import { treeStatLabel } from './treePresentation';
 import { formatSignedNumber, STAT_SECTIONS, statFormat } from '../../lib/statDisplay';
+import { statPolarity } from '../../app/motion/statPolarity';
 
 const NAMED_STATS = new Set(STAT_SECTIONS.flatMap(section => section.rows.map(row => row.id)));
 
@@ -49,14 +50,18 @@ export function TreeHoverBenefits({
   const tt = bindT(lang);
   const points = Math.max(1, pointCount);
   const { primary, more } = treeHoverChanges(diffs, lang);
-  const row = (diff: DiffEntry, divisor = 1, keyPrefix = 'total') => (
-    <span key={`${keyPrefix}-${diff.id}`} className={`diff-entry ${diff.delta > 0 ? 'delta-pos' : 'delta-neg'}`}>
-      {treeStatLabel(lang, diff.id)} {formatHoverDelta(diff, lang, divisor)}
-      {keyPrefix === 'more' && points > 1 && (
-        <span className="diff-per-point">{tt('diff.perPointInline', { value: formatHoverDelta(diff, lang, points) })}</span>
-      )}
-    </span>
-  );
+  const row = (diff: DiffEntry, divisor = 1, keyPrefix = 'total') => {
+    const polarity = statPolarity(diff.id);
+    const tone = polarity === 0 ? '' : diff.delta * polarity > 0 ? ' delta-pos' : ' delta-neg';
+    return (
+      <span key={`${keyPrefix}-${diff.id}`} className={`diff-entry${tone}`}>
+        {treeStatLabel(lang, diff.id)} {formatHoverDelta(diff, lang, divisor)}
+        {keyPrefix === 'more' && points > 1 && (
+          <span className="diff-per-point">{tt('diff.perPointInline', { value: formatHoverDelta(diff, lang, points) })}</span>
+        )}
+      </span>
+    );
+  };
   return <div className="diff-list">
     {refundCount > 1 && <p>{tt('tree.downstream').replace('{count}', String(refundCount - 1))}</p>}
     {points > 1 && primary.length > 0 && <span className="diff-section-label">{tt('diff.totalChange')}</span>}

@@ -104,7 +104,8 @@ const TRADE_CATEGORIES = new Set(['accessory.amulet', 'accessory.ring', 'accesso
   'armour.chest', 'armour.helmet', 'armour.gloves', 'armour.boots', 'armour.quiver',
   'armour.shield', 'armour.focus', 'armour.buckler', 'weapon.bow', 'weapon.crossbow',
   'weapon.staff', 'weapon.warstaff', 'weapon.talisman', 'weapon.onemace', 'weapon.twomace',
-  'weapon.wand', 'weapon.sceptre', 'weapon.spear', 'weapon.flail', 'jewel', 'flask',
+  'weapon.wand', 'weapon.sceptre', 'weapon.spear', 'weapon.flail', 'weapon.claw', 'weapon.dagger',
+  'weapon.onesword', 'weapon.oneaxe', 'jewel', 'flask',
   'flask.life', 'flask.mana', 'flask.charm', 'gem']);
 
 export async function fetchTradeMarket(input, fetcher = fetch) {

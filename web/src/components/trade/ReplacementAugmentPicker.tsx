@@ -16,7 +16,8 @@ export function ReplacementAugmentPicker({ plan, level, lang, disabled, onChange
 }) {
   const ut = (key: Parameters<typeof upgradeT>[1]) => upgradeT(lang, key);
   const [query, setQuery] = useState('');
-  const effects = useLocalizedLines(plan.info.options.flatMap(option => option.lines), lang);
+  const effectLines = useMemo(() => plan.info.options.flatMap(option => option.lines), [plan.info.options]);
+  const effects = useLocalizedLines(effectLines, lang);
   let effectOffset = 0;
   const options = plan.info.options.map(option => {
     const hint = shownLines(option.lines, effects.slice(effectOffset, effectOffset + option.lines.length)).join('\n');
@@ -28,7 +29,7 @@ export function ReplacementAugmentPicker({ plan, level, lang, disabled, onChange
   }; }).filter(option => option.level <= level)
     .sort((a, b) => a.group.localeCompare(b.group, lang) || a.label.localeCompare(b.label, lang));
   const entries = useMemo(() => plan.info.options.map(option => [option.name, ...option.lines]), [plan.info.options]);
-  const alternate = useSearchAliases(entries, query);
+  const alternate = useSearchAliases(entries, query, lang);
   const byName = new Map(plan.info.options.map((option, i) => [option.name, alternate[i]]));
   const match = searchMatcher(query);
   const filtered = options.filter(option => match(option.label, option.value, option.hint, byName.get(option.value)));

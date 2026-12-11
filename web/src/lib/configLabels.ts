@@ -1,4 +1,5 @@
 import { configCopy } from './configCopy';
+import { subscribeChineseScript } from './scriptFallback.mjs';
 import { stripPobColorCodes } from './pobColors';
 import { fallbackChain, SOURCE_LANG, translated, type Lang } from '../locales';
 import type { ConfigOption } from '../api/types';
@@ -157,6 +158,12 @@ const CONFIG_HELP_TW_OVERRIDES: Record<string, string> = {
     '某些技能、物品、輔助寶石與其他效果會破壞指定數值的護甲。若因此將目標護甲降至 0，目標會完全破甲，持續 12 秒。',
   'This applies -20% Cold Resistance to the enemy.':
     '使敵人的冰冷抗性 -20%。',
+  'This applies -30% Cold Resistance to the enemy.':
+    '使敵人的冰冷抗性 -30%。',
+  'Withered makes the enemy take 5% increased Damage over Time per stack, up to 10 stacks.':
+    '每層凋零使敵人承受的持續傷害提高 5%，最多 10 層。',
+  'Withered increases damage over time taken. PoBR does not calculate the damage taken from Withered on you.':
+    '凋零會提高承受的持續傷害。PoBR 尚未計算角色自身受到的這項減益。',
   'This option sets whether or not the enemy has hit you with Cold Damage in the last 4 seconds.':
     '設定敵人是否在過去 4 秒內以冰冷傷害擊中過你。',
   'Covered in Frost applies the following to the enemy:\n\t20% increased Cold Damage taken\n\t50% less Critical Strike Chance':
@@ -1011,6 +1018,8 @@ export function stripConfigMarkup(text: string): string {
 }
 
 const zhTwLabelCache = new Map<string, string>();
+// A label converted before OpenCC finished loading is still Simplified; drop it once the converter is ready.
+subscribeChineseScript(() => zhTwLabelCache.clear());
 function zhTwLabel(id: string): string | undefined {
   if (Object.hasOwn(CONFIG_LABEL_TW_OVERRIDES, id)) return CONFIG_LABEL_TW_OVERRIDES[id];
   if (!Object.hasOwn(CONFIG_LABEL_ZH, id)) return undefined;
