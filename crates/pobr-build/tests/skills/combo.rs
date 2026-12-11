@@ -102,8 +102,8 @@ fn combo_receiving_skill_capacity_comes_from_current_game_stats_and_support_gati
     for (skill, support, expected) in [
         ("TempestBellPlayer", "", 4.0),
         ("MantraOfDestructionPlayer", "", 8.0),
-        ("TempestFlurryPlayer", "SupportComboFinisherPlayer", 3.0),
-        ("TempestFlurryPlayer", "SupportComboFinisherPlayerTwo", 5.0),
+        ("TempestFlurryPlayer", "SupportComboFinisherPlayer", 6.0),
+        ("TempestFlurryPlayer", "SupportComboFinisherPlayerTwo", 8.0),
         ("TempestFlurryPlayer", "SupportCulminationPlayer", 10.0),
         ("TempestFlurryPlayer", "SupportCulminationPlayerTwo", 10.0),
         ("TempestFlurryPlayer", "SupportVruunsInevitability", 10.0),

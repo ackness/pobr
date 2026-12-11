@@ -30,23 +30,23 @@ const GOLDEN_MAXIMUM_ENERGY: f64 = 120.0;
 const GOLDEN_ENERGY_PER_CRITICAL_HIT: f64 = 0.005642624;
 /// Fireballs per second: Armour Breaker's critical hits per second over the
 /// whole number of them that fills the gem.
-const GOLDEN_SKILL_TRIGGER_RATE: f64 = 0.000002024;
+const GOLDEN_SKILL_TRIGGER_RATE: f64 = 0.000002530;
 /// With sufficient Energy per event, each critical hit can trigger once:
-/// 1.15942029 uses/s × 0.742558559 hit chance × 0.05 crit chance.
-const GOLDEN_TRIGGER_RATE_CAP: f64 = 0.043046873;
+/// 1.449275362 uses/s × 0.742558559 hit chance × 0.05 crit chance.
+const GOLDEN_TRIGGER_RATE_CAP: f64 = 0.053808591;
 /// The Fireball's average hit at the rate above.
-const GOLDEN_DPS: f64 = 0.000159187;
+const GOLDEN_DPS: f64 = 0.000223349;
 /// The Fireball's own numbers.
 const GOLDEN_MAIN_CRIT_CHANCE: f64 = 0.07;
 const GOLDEN_MAIN_HIT_CHANCE: f64 = 1.0;
-const GOLDEN_MAIN_TOTAL_HIT_AVG: f64 = 78.645;
+const GOLDEN_MAIN_TOTAL_HIT_AVG: f64 = 88.275;
 
 /// The Fireball cast by hand: 1.2 seconds a cast.
 const GOLDEN_OWN_ACTION_RATE: f64 = 0.833333333;
-const GOLDEN_OWN_DPS: f64 = 65.537499974;
+const GOLDEN_OWN_DPS: f64 = 73.562499971;
 
 /// Armour Breaker with the Wooden Club, as when it is the selected skill.
-const GOLDEN_SRC_EFFECTIVE_ACTION_RATE: f64 = 1.15942029;
+const GOLDEN_SRC_EFFECTIVE_ACTION_RATE: f64 = 1.449275362;
 const GOLDEN_SRC_HIT_CHANCE: f64 = 0.742558559;
 const GOLDEN_SRC_CRIT_CHANCE: f64 = 0.05;
 

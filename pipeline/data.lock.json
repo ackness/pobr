@@ -2,26 +2,26 @@
   "schema": "pobr-data-lock/v3",
   "target": {
     "game": "poe2",
-    "game_patch": "0.5.5.10",
+    "game_patch": "1.0.0.1",
     "realm": "international"
   },
   "locale": "zh-CN",
   "inputs": {
     "facts": {
       "repository": "ackness/repoe",
-      "tag": "facts/0.5.5.10-1",
-      "asset": "repoe-facts-0.5.5.10.zip",
-      "url": "https://github.com/ackness/repoe/releases/download/facts/0.5.5.10-1/repoe-facts-0.5.5.10.zip",
-      "bytes": 42849998,
-      "sha256": "d297cc919ca57187b0878cf739750547e98c7bcefcf7e7fceb9f622e3d44ea1d"
+      "tag": "facts/1.0.0.1-1",
+      "asset": "repoe-facts-1.0.0.1.zip",
+      "url": "https://github.com/ackness/repoe/releases/download/facts/1.0.0.1-1/repoe-facts-1.0.0.1.zip",
+      "bytes": 48323369,
+      "sha256": "b0c68e7b01216fa328fae5050e31f5b75b6c9dc442bc94f969310e7d77536c1b"
     },
     "locale": {
       "repository": "ackness/poe2-zh-cn-stats",
-      "tag": "locale/0.5.5.10-1",
-      "asset": "pobr-locale-0.5.5.10.zip",
-      "url": "https://github.com/ackness/poe2-zh-cn-stats/releases/download/locale/0.5.5.10-1/pobr-locale-0.5.5.10.zip",
-      "bytes": 8473652,
-      "sha256": "ff19efe352cdb7806093c73353d9cef7c02f82467b4ebf7d96c6ef2000ba9651"
+      "tag": "locale/1.0.0.1-1",
+      "asset": "pobr-locale-1.0.0.1.zip",
+      "url": "https://github.com/ackness/poe2-zh-cn-stats/releases/download/locale/1.0.0.1-1/pobr-locale-1.0.0.1.zip",
+      "bytes": 8377973,
+      "sha256": "b6c5f53fb18eace65b9515ddcb8a6aae563ce436010894661a056d91217f5fd1"
     }
   },
   "compat_seed": {
@@ -33,11 +33,11 @@
     "sha256": "c93d17a4bb5f55a531712489a81d3800bf74c43350b6154ee226a0f5b5da4c64"
   },
   "snapshot_manifest": {
-    "bytes": 7885,
-    "sha256": "38283103643d402c6418b04e73df2a2fe72a3a19108e4d96be4625d310dc9917"
+    "bytes": 7981,
+    "sha256": "f02777fd68739f7bce5848489cfdab45e03fb9bb7cab5fb2ac26aa5da551d574"
   },
-  "runtime_identity": "aba95360745dd6458123b8037623e329d31f36e985543d9cbf9a44600b58e95f",
-  "release_id": "6ed1e200e03f4312871bb5764a4b0eb9bda42ccd4f907a42d167a141e21aa409",
+  "runtime_identity": "70dd59ab226b74cae98c982343a3ea10abe0efb0681b4a45d92c602574cb1bac",
+  "release_id": "491cdde29e3fa83830ecaa9216da416865113c702e4935b256991f9eebd9189e",
   "test_fixtures": {
     "repository": "ackness/repoe",
     "revision": "dbd35717c0807e42e398093d72554ea91b149809",

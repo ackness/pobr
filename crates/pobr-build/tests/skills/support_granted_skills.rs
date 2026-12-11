@@ -78,7 +78,7 @@ fn usage_reports_the_effects_actual_level_row() {
     let usage = pobr_build::usage::line_usage(&diagnosis, &build, &data);
     assert_eq!(
         usage.skills.iter().map(|s| s.level).collect::<Vec<_>>(),
-        [1, 1, 20, 40]
+        [29, 7, 20, 40]
     );
 }
 
@@ -115,7 +115,7 @@ fn secondary_effect_supports_inherit_the_host_gem_level() {
         (
             "CurseOfRepulsionPlayer",
             "SupportLivingLightningPlayerTwo",
-            "TriggeredLivingLightningPlayerTwo",
+            "TriggeredLivingLightningSpellPlayerTwo",
         ),
         (
             "WolfPouncePlayer",
@@ -151,8 +151,8 @@ fn named_levels_on_a_secondary_effect_raise_the_whole_gem() {
     use pobr_build::{Build, SocketGroup, diagnose};
     let data = data();
     let mut build = Build::new()
-        .add_socket_group(SocketGroup::new().with_gem_skill("GalvanicShardsAmmoPlayer", 20));
-    build.config.global_modifier_texts = vec!["+3 to Level of all Galvanic Shards Skills".into()];
+        .add_socket_group(SocketGroup::new().with_gem_skill("GalvanicRoundsAmmoPlayer", 20));
+    build.config.global_modifier_texts = vec!["+3 to Level of all Galvanic Rounds Skills".into()];
     let diagnosis = diagnose(&build, &data, &DataOrchestratorOptions::default()).unwrap();
     let usage = pobr_build::usage::line_usage(&diagnosis, &build, &data);
     assert_eq!(usage.skills.len(), 2);
@@ -305,7 +305,15 @@ fn minion_supports_set_gem_levels_and_reservation() {
 fn living_lightning_spawns_only_when_support_applies_to_primary_active_skill() {
     use pobr_build::{Build, SocketGroup};
 
-    let data = data();
+    // 1.0.0.1 reworked Living Lightning from minions to proxies; attach the
+    // LivingLightning minion entry to its 1.0 granted child on a cloned pack
+    // so support-granted minion gating stays covered.
+    let mut data = data().clone();
+    data.granted_effects
+        .get_mut("TriggeredLivingLightningAttackPlayerTwo")
+        .unwrap()
+        .minion_list = vec!["LivingLightning".into()];
+    let data = &data;
     let opts = DataOrchestratorOptions {
         mode_effective: true,
         ..Default::default()

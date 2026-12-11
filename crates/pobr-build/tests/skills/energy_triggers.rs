@@ -4,9 +4,9 @@
 //! with Skills, modified by the percentage of the enemy's Ailment Threshold
 //! the Critical Hit will deal" and "triggers all Socketed Spells and loses all
 //! Energy on reaching maximum Energy", which is "10 maximum Energy per 0.1
-//! seconds of base cast time of Socketed Spells". Comet's base cast time is
-//! 1 second and it adds 1 second to its total cast time, which counts twice:
-//! 300 Energy. `pobr_calc::calc::energy` has the rules and their sources.
+//! seconds of base cast time of Socketed Spells". Comet's 1.0.0.1 base cast
+//! time is 2.4 seconds: 240 Energy. `pobr_calc::calc::energy` has the rules
+//! and their sources.
 
 use pobr_build::SessionDetailExt;
 use pobr_build::{BuildData, DataOrchestratorOptions, calculate_with_data, parse_build};
@@ -35,9 +35,9 @@ fn channel_time_to_trigger_uses_the_meta_gems_energy_capacity_and_continuous_gai
         .replace("Cast on Critical", "Cast while Channelling");
     let options = options(EnemyTier::None, &[]);
     let out = calculate(&data, &xml, &options);
-    // 1 s base cast + 2 × Comet's 1 s added total cast time = 300 Energy;
+    // Comet's 2.4 s base cast time = 240 Energy;
     // cast_while_channelling_gain_X_energy_per_second_while_channelling = 60.
-    assert_eq!(out.channel_time_to_trigger, 5.0);
+    assert_eq!(out.channel_time_to_trigger, 4.0);
     let faster = calculate(
         &data,
         &xml,
@@ -49,12 +49,12 @@ fn channel_time_to_trigger_uses_the_meta_gems_energy_capacity_and_continuous_gai
             ..options.clone()
         },
     );
-    assert_eq!(faster.channel_time_to_trigger, 2.5);
+    assert_eq!(faster.channel_time_to_trigger, 2.0);
     assert_eq!(out.dps, faster.dps);
     let two_spells = xml.replace("</Skill>", &format!("{}</Skill>", spark()));
     assert_eq!(
         calculate(&data, &two_spells, &options).channel_time_to_trigger,
-        (370.0_f64 / 60.0 * 1e9).round() / 1e9
+        (310.0_f64 / 60.0 * 1e9).round() / 1e9
     );
     assert_eq!(
         comet(&data, EnemyTier::None, &[]).channel_time_to_trigger,
@@ -184,10 +184,10 @@ fn the_gem_holds_ten_energy_per_tenth_of_a_second_of_its_spells() {
     let data = data();
     let options = options(BOSS.0, &[]);
     let comet = calculate(&data, &build_xml(&[], &[spark()], COMET), &options);
-    assert_eq!(comet.energy_trigger_maximum, 300.0);
+    assert_eq!(comet.energy_trigger_maximum, 240.0);
     // Spark's base cast time is 0.7 seconds.
     let both = calculate(&data, &build_xml(&[spark()], &[spark()], COMET), &options);
-    assert_eq!(both.energy_trigger_maximum, 370.0);
+    assert_eq!(both.energy_trigger_maximum, 310.0);
 }
 
 #[test]
@@ -219,7 +219,7 @@ fn the_spell_is_used_as_often_as_critical_hits_fill_the_gem() {
         let energy = energy_per_hit(&source, power, GEM_GAIN);
         assert!(energy < 150.0, "{tier:?}: {energy}");
         assert_rate(triggered.energy_per_trigger_event, energy);
-        let rate = expected_rate(&source, power, GEM_GAIN, 300.0);
+        let rate = expected_rate(&source, power, GEM_GAIN, 240.0);
         assert_rate(triggered.skill_trigger_rate, rate);
         assert_rate(triggered.effective_action_rate, rate);
         assert_eq!(
@@ -277,7 +277,7 @@ fn a_hit_that_fills_the_gem_triggers_it_once() {
 fn modifiers_to_energy_gained_fill_the_gem_sooner() {
     let data = data();
     let source = spark_by_hand(&data, BOSS.0);
-    let plain = expected_rate(&source, BOSS.1, GEM_GAIN, 300.0);
+    let plain = expected_rate(&source, BOSS.1, GEM_GAIN, 240.0);
     for (line, gain) in [
         // 57% from the gem's level and 100%: increases add.
         ("Meta Skills gain 100% increased Energy", 2.57),
@@ -291,7 +291,7 @@ fn modifiers_to_energy_gained_fill_the_gem_sooner() {
             2.57,
         ),
     ] {
-        let rate = expected_rate(&source, BOSS.1, gain, 300.0);
+        let rate = expected_rate(&source, BOSS.1, gain, 240.0);
         assert!((rate / plain - 1.0).abs() > 0.05, "{line}: {rate}");
         assert_rate(comet(&data, BOSS.0, &[line]).skill_trigger_rate, rate);
     }
@@ -305,7 +305,7 @@ fn a_refund_of_half_the_energy_spent_shortens_the_next_round() {
     let source = spark_by_hand(&data, BOSS.0);
     let energy = energy_per_hit(&source, BOSS.1, GEM_GAIN);
     let hits_to_gain = |target: f64| (target / energy).ceil();
-    let hits_to_fill = 0.75 * hits_to_gain(300.0) + 0.25 * hits_to_gain(150.0);
+    let hits_to_fill = 0.75 * hits_to_gain(240.0) + 0.25 * hits_to_gain(120.0);
     let with = comet(
         &data,
         BOSS.0,
@@ -333,11 +333,11 @@ fn the_source_is_the_skill_that_fills_the_gem_most_often() {
     let rates = [
         (
             "SparkPlayer",
-            expected_rate(&by_hand(2), BOSS.1, GEM_GAIN, 300.0),
+            expected_rate(&by_hand(2), BOSS.1, GEM_GAIN, 240.0),
         ),
         (
             "FireballPlayer",
-            expected_rate(&by_hand(3), BOSS.1, GEM_GAIN, 300.0),
+            expected_rate(&by_hand(3), BOSS.1, GEM_GAIN, 240.0),
         ),
     ];
     assert!((rates[0].1 / rates[1].1 - 1.0).abs() > 0.01, "{rates:?}");
@@ -369,7 +369,7 @@ fn a_spell_with_nothing_to_fill_its_gem_keeps_its_own_rate() {
             ..options.clone()
         },
     );
-    assert_eq!(alone.energy_trigger_maximum, 300.0);
+    assert_eq!(alone.energy_trigger_maximum, 240.0);
     assert_eq!(alone.skill_trigger_rate, 0.0);
     assert_eq!(alone.energy_trigger_source, None);
     assert!(alone.dps > 0.0);
@@ -402,7 +402,7 @@ fn a_spell_in_another_meta_gem_is_not_a_source() {
         &build_xml(&[spark()], &[], COMET),
         &options(BOSS.0, &[]),
     );
-    assert_eq!(together.energy_trigger_maximum, 370.0);
+    assert_eq!(together.energy_trigger_maximum, 310.0);
     assert_eq!(together.energy_trigger_source, None);
 }
 
@@ -638,10 +638,10 @@ fn cast_on_block_uses_25_energy_per_block_and_configured_incoming_hits() {
     let options = options(BOSS.0, &["+50% to Block chance"]);
     let out = calculate(&data, &xml, &options);
     assert_eq!(out.effective_block_chance, 50.0);
-    assert_eq!(out.energy_trigger_maximum, 300.0);
+    assert_eq!(out.energy_trigger_maximum, 240.0);
     assert_eq!(out.energy_per_trigger_event, 25.0 * 1.57);
-    // 8 incoming hits/s × 50% block / ceil(300 / 39.25) = 0.5.
-    assert_eq!(out.skill_trigger_rate, 0.5);
+    // 8 incoming hits/s × 50% block / ceil(240 / 39.25) = 4 / 7.
+    assert_rate(out.skill_trigger_rate, 4.0 / 7.0);
     assert_eq!(out.trigger_rate_cap, 4.0);
     let zero = calculate(
         &data,
@@ -654,7 +654,10 @@ fn cast_on_block_uses_25_energy_per_block_and_configured_incoming_hits() {
     let speed = xml
         .replace("energyIncomingHitRate", "enemySpeed")
         .replace("number=\"8\"", "number=\"125\"");
-    assert_eq!(calculate(&data, &speed, &options).skill_trigger_rate, 0.5);
+    assert_rate(
+        calculate(&data, &speed, &options).skill_trigger_rate,
+        4.0 / 7.0,
+    );
     let both = meta_xml(
         "MetaCastOnBlockPlayer",
         &[],
@@ -665,7 +668,10 @@ fn cast_on_block_uses_25_energy_per_block_and_configured_incoming_hits() {
         "energyIncomingHitRate\" number=\"0",
         "energyIncomingHitRate\" number=\"4",
     );
-    assert_eq!(calculate(&data, &both, &options).skill_trigger_rate, 0.25);
+    assert_rate(
+        calculate(&data, &both, &options).skill_trigger_rate,
+        2.0 / 7.0,
+    );
     let stopped = meta_xml("MetaCastOnBlockPlayer", &[], &[("enemySpeed", 0.0)]);
     assert_eq!(calculate(&data, &stopped, &options).dps, 0.0);
     let no_block = calculate(
@@ -695,7 +701,7 @@ fn cast_on_minion_death_uses_50_energy_times_killed_minion_power() {
         ],
     );
     let out = calculate(&data, &xml, &options(BOSS.0, &[]));
-    assert_eq!(out.energy_trigger_maximum, 300.0);
+    assert_eq!(out.energy_trigger_maximum, 240.0);
     // 100 / stat value 2 = 50; 2 Power × 57% increased = 157 Energy.
     assert_eq!(out.energy_per_trigger_event, 157.0);
     assert_eq!(out.skill_trigger_rate, 3.0);
@@ -732,10 +738,10 @@ fn cast_on_elemental_ailment_uses_shocks_from_the_source_skill() {
     let options = options(BOSS.0, &["100% chance to Shock"]);
     let out = calculate(&data, &xml, &options);
     let source = calculate(&data, &build_xml(&[], &[spark()], OTHER), &options);
-    assert_eq!(out.energy_trigger_maximum, 300.0);
-    // 100 centienergy / 100 × unique Power 20 × 1.57 = 31.4/shock.
+    assert_eq!(out.energy_trigger_maximum, 240.0);
+    // 100 centienergy / 100 × unique Power 20 × 1.57 = 31.4/shock; ceil(240 / 31.4) = 8.
     assert_eq!(out.energy_per_trigger_event, 31.4);
-    assert_rate(out.skill_trigger_rate, source.effective_action_rate / 10.0);
+    assert_rate(out.skill_trigger_rate, source.effective_action_rate / 8.0);
     assert_eq!(out.energy_trigger_source.as_deref(), Some("SparkPlayer"));
 }
 
@@ -748,12 +754,12 @@ fn spellslinger_stores_500_but_spends_300_on_comet_and_gains_14_per_spark() {
     let source = calculate(&data, &build_xml(&[], &[spark()], OTHER), &options);
     let terms = out.energy_trigger.as_ref().unwrap();
     assert_eq!(out.energy_trigger_maximum, 500.0);
-    assert_eq!(terms.energy_per_trigger, 300.0);
+    assert_eq!(terms.energy_per_trigger, 240.0);
     // 20 centienergy per 10 ms = 14 per 700 ms cast, then 57% increased.
     assert_eq!(out.energy_per_trigger_event, 21.98);
     assert_rate(
         out.skill_trigger_rate,
-        source.effective_action_rate * 21.98 / 300.0,
+        source.effective_action_rate * 21.98 / 240.0,
     );
     assert!(terms.invocation);
     let stopped = meta_xml(
@@ -782,7 +788,7 @@ fn spellslinger_counts_casts_while_critical_triggers_count_periodic_hits() {
         assert_eq!(terms.source.as_deref(), Some("BallLightningPlayer"));
         assert_rate(terms.events_per_second, casts);
         assert_rate(terms.energy_per_event, 20.0 * GEM_GAIN);
-        assert_rate(out.skill_trigger_rate, casts * 20.0 * GEM_GAIN / 300.0);
+        assert_rate(out.skill_trigger_rate, casts * 20.0 * GEM_GAIN / 240.0);
 
         let critical = calculate(
             &data,
@@ -965,13 +971,13 @@ fn elemental_invocation_spends_cast_time_energy_instead_of_its_500_storage() {
     assert_eq!(out.energy_trigger_maximum, 500.0);
     assert_eq!(
         out.energy_trigger.as_ref().unwrap().energy_per_trigger,
-        300.0
+        240.0
     );
     // 1 Energy × Power 20 × 68% increased at level 20 = 33.6.
     assert_eq!(out.energy_per_trigger_event, 33.6);
     assert_rate(
         out.skill_trigger_rate,
-        source.effective_action_rate * 33.6 / 300.0,
+        source.effective_action_rate * 33.6 / 240.0,
     );
     let quality = xml.replace(
         "MetaElementalInvocationPlayer\" nameSpec=\"Cast on Critical\" level=\"20\" quality=\"0",
@@ -1003,10 +1009,10 @@ fn meta_supports_modify_energy_without_changing_the_payloads_own_rate() {
     );
     let options = options(BOSS.0, &["+50% to Block chance"]);
     let out = calculate(&data, &xml, &options);
-    // 25 × (1 + 0.57 + 0.45) = 50.5; 6 events from empty, 3 from half;
+    // 25 × (1 + 0.57 + 0.45) = 50.5; 5 events from empty (240), 3 from half (120);
     // Energy Retention refunds half in 35% of cycles.
     assert_eq!(out.energy_per_trigger_event, 50.5);
-    assert_rate(out.skill_trigger_rate, 4.0 / (0.65 * 6.0 + 0.35 * 3.0));
+    assert_rate(out.skill_trigger_rate, 4.0 / (0.65 * 5.0 + 0.35 * 3.0));
     let own = calculate(
         &data,
         &xml,
@@ -1240,8 +1246,8 @@ fn cast_on_dodge_uses_dodge_roll_distance_and_supports_zero_and_cannot_dodge() {
     let data = data();
     // Base DodgeRollPlayer travel distance = 46 decimetres (4.6 m).
     // Cast on Dodge L20: 2 Energy/m * 4.6 m * (1 + 57%) = 14.444 Energy/roll.
-    // Comet requires 300 Energy -> ceil(300 / 14.444) = 21 rolls/trigger.
-    // At 2.0 rolls/s -> 2.0 / 21.0 triggers/s.
+    // Comet requires 240 Energy -> ceil(240 / 14.444) = 17 rolls/trigger.
+    // At 2.0 rolls/s -> 2.0 / 17.0 triggers/s.
     let base_xml = meta_xml(
         "MetaCastOnDodgePlayer",
         &[],
@@ -1252,11 +1258,11 @@ fn cast_on_dodge_uses_dodge_roll_distance_and_supports_zero_and_cannot_dodge() {
     assert!(!terms.at_own_rate);
     assert_eq!(terms.source.as_deref(), Some("DodgeRoll"));
     assert!((terms.energy_per_event - 2.0 * 4.6 * 1.57).abs() < 1e-6);
-    assert!((terms.triggers_per_second - 2.0 / 21.0).abs() < 1e-6);
+    assert!((terms.triggers_per_second - 2.0 / 17.0).abs() < 1e-6);
     assert!(base.dps > 0.0);
 
     // Bonus Dodge Roll distance from equipment/runes (+0.3 m -> 4.9 m):
-    // 2 * 4.9 * 1.57 = 15.386 Energy/roll -> ceil(300 / 15.386) = 20 rolls/trigger.
+    // 2 * 4.9 * 1.57 = 15.386 Energy/roll -> ceil(240 / 15.386) = 16 rolls/trigger.
     let extended = calculate(
         &data,
         &base_xml,
@@ -1264,12 +1270,12 @@ fn cast_on_dodge_uses_dodge_roll_distance_and_supports_zero_and_cannot_dodge() {
     );
     let ext_terms = extended.energy_trigger.as_ref().unwrap();
     assert!((ext_terms.energy_per_event - 2.0 * 4.9 * 1.57).abs() < 1e-6);
-    assert!((ext_terms.triggers_per_second - 2.0 / 20.0).abs() < 1e-6);
+    assert!((ext_terms.triggers_per_second - 2.0 / 16.0).abs() < 1e-6);
     assert!(extended.dps > base.dps);
 
     // Gemling alt quality (Advanced Thaumaturgy, node 14429) on Cast on Dodge
-    // (20% Q * 0.5 = 10 decimetres = +1.0 m -> 5.6 m):
-    // 2 * 5.6 * 1.57 = 17.584 Energy/roll -> ceil(300 / 17.584) = 18 rolls/trigger.
+    // (20% Q * 0.25 = 5 decimetres = +0.5 m -> 5.1 m):
+    // 2 * 5.1 * 1.57 = 16.014 Energy/roll -> ceil(240 / 16.014) = 15 rolls/trigger.
     let mut gemling_build = parse_build(&base_xml).unwrap();
     gemling_build.socket_groups[0].gem_skills[0].quality = 20;
     gemling_build
@@ -1278,8 +1284,8 @@ fn cast_on_dodge_uses_dodge_roll_distance_and_supports_zero_and_cannot_dodge() {
         .push(pobr_data::passive_tree::NodeId(14429));
     let gemling = calculate_with_data(&gemling_build, &data, &options(BOSS.0, &[])).unwrap();
     let gemling_terms = gemling.energy_trigger.as_ref().unwrap();
-    assert!((gemling_terms.energy_per_event - 2.0 * 5.6 * 1.57).abs() < 1e-6);
-    assert!((gemling_terms.triggers_per_second - 2.0 / 18.0).abs() < 1e-6);
+    assert!((gemling_terms.energy_per_event - 2.0 * 5.1 * 1.57).abs() < 1e-6);
+    assert!((gemling_terms.triggers_per_second - 2.0 / 15.0).abs() < 1e-6);
 
     // Explicit 0 stops triggering.
     let zero_xml = meta_xml(
@@ -1332,7 +1338,7 @@ fn manual_invocation_cadence_caps_energy_throughput() {
         &options(BOSS.0, &["Meta Skills gain 10000% increased Energy"]),
     );
     assert_eq!(out.energy_trigger_maximum, 500.0);
-    assert_eq!(out.trigger_rate_cap, 0.1); // one 300-Energy cycle per activation fits in 500.
-    assert_eq!(out.skill_trigger_rate, 0.1);
+    assert_eq!(out.trigger_rate_cap, 0.2); // two 240-Energy cycles per activation fit in 500.
+    assert_eq!(out.skill_trigger_rate, 0.2);
     assert!(out.energy_trigger.as_ref().unwrap().energy_limited_rate > 0.1);
 }

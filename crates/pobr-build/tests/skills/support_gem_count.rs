@@ -119,7 +119,7 @@ fn integrated_efficiency_scales_with_connected_supports() {
         "Skills have 20% increased Critical Hit Chance per Connected Blue Support Gem",
     ]);
     let ratio = with.dps / base.dps;
-    assert!((ratio - 1.03927).abs() < 5e-4, "dps ratio = {ratio}");
+    assert!((ratio - 1.04025).abs() < 5e-4, "dps ratio = {ratio}");
     assert_eq!(with.action_rate, base.action_rate);
     assert_eq!(with.crit_chance, base.crit_chance);
 }

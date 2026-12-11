@@ -22,7 +22,7 @@ fn setup() -> (Rc<BuildData>, Rc<GameData>) {
 }
 
 const EXPORT_XML: &str = r#"<PathOfBuilding2><Build level="50" className="Ranger" ascendClassName="Deadeye"/>
-<Tree activeSpec="1"><Spec title="A" nodes="3936,46325" treeVersion="0_5"><WeaponSet1 nodes=""/><WeaponSet2 nodes="46325"/><AttributeOverride strNodes="3936" dexNodes="" intNodes=""/></Spec></Tree>
+<Tree activeSpec="1"><Spec title="A" nodes="3936,46325" treeVersion="1_0"><WeaponSet1 nodes=""/><WeaponSet2 nodes="46325"/><AttributeOverride strNodes="3936" dexNodes="" intNodes=""/></Spec></Tree>
 <Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" set1="true" set2="true"><Gem skillId="IceShotPlayer" level="17" quality="12" enabled="true"/></Skill></SkillSet></Skills>
 <Items activeItemSet="1"><ItemSet id="1" useSecondWeaponSet="false"/></Items>
 </PathOfBuilding2>"#;

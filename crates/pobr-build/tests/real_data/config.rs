@@ -308,14 +308,14 @@ pub fn enemy_numeric_overrides_opened() {
         fire.origin.as_ref().unwrap().source_id.kind,
         SourceKind::EnemyConfig
     );
-    // SelfCritChance (Critical Weakness stacks → +0.5%/stack, ConfigOptions.lua:1892-1894
-    // `m_max(m_min(val, 20), 0) / 2`, carrying a Condition:ApplyCriticalWeakness tag).
+    // CriticalWeaknessFinalChance (1.0 Critical Weakness stacks → +1% final crit chance/stack,
+    // capped at 10 stacks, carrying a Condition:ApplyCriticalWeakness tag).
     let crit = resolved
         .enemy_mods
         .iter()
-        .find(|m| m.name.as_str() == "SelfCritChance")
-        .expect("SelfCritChance should enter the enemy injection list");
-    assert_eq!(crit.value.as_number(), Some(5.0), "10 stacks × 0.5%");
+        .find(|m| m.name.as_str() == "CriticalWeaknessFinalChance")
+        .expect("CriticalWeaknessFinalChance should enter the enemy injection list");
+    assert_eq!(crit.value.as_number(), Some(10.0), "10 stacks × 1%");
     assert!(
         !crit.tags.is_empty(),
         "keeps the ApplyCriticalWeakness gating tag"
@@ -324,11 +324,10 @@ pub fn enemy_numeric_overrides_opened() {
 
 /// Enemy-side unprefixed condition bridge: `conditionEnemyCriticalWeakness` →
 /// `EnemyApplyCriticalWeakness` (the existing prefixed bridge) + `ApplyCriticalWeakness`
-/// (unprefixed, because `enemyCriticalWeaknessStacks`'s SelfCritChance mod tag
-/// references it — vendor ConfigOptions.lua:1893 `{type="Condition",
-/// var="ApplyCriticalWeakness"}`). Conditions not referenced by an enemy-side
-/// numeric mod (e.g. Chilled) **don't** get the unprefixed name set (protects the
-/// player namespace from pollution).
+/// (unprefixed, because `enemyCriticalWeaknessStacks`'s CriticalWeaknessFinalChance mod tag
+/// references it — `{type="Condition", var="ApplyCriticalWeakness"}`). Conditions not
+/// referenced by an enemy-side numeric mod (e.g. Chilled) **don't** get the unprefixed name
+/// set (protects the player namespace from pollution).
 pub fn enemy_condition_unprefixed_bridge_for_referenced_vars() {
     let catalog = load_catalog();
     let build = build_with_inputs(
@@ -348,7 +347,7 @@ pub fn enemy_condition_unprefixed_bridge_for_referenced_vars() {
     assert_eq!(
         resolved.config.conditions.get("ApplyCriticalWeakness"),
         Some(&true),
-        "referenced by a SelfCritChance tag → the unprefixed condition is set"
+        "referenced by a CriticalWeaknessFinalChance tag → the unprefixed condition is set"
     );
     assert_eq!(resolved.config.conditions.get("EnemyChilled"), Some(&true));
     assert_eq!(
@@ -356,12 +355,13 @@ pub fn enemy_condition_unprefixed_bridge_for_referenced_vars() {
         None,
         "not referenced by an enemy-side numeric mod → the unprefixed name isn't set (protects the player-side Chilled namespace)"
     );
-    // What the unprefixed bridge feeds downstream: SelfCritChance BASE 10 (placeholder 20 stacks × 0.5).
+    // What the unprefixed bridge feeds downstream: CriticalWeaknessFinalChance BASE 10
+    // (1.0 placeholder default of 10 stacks × 1%).
     let crit = resolved
         .enemy_mods
         .iter()
-        .find(|m| m.name.as_str() == "SelfCritChance")
-        .expect("placeholder default of 20 stacks → SelfCritChance should be in the enemy injection list");
+        .find(|m| m.name.as_str() == "CriticalWeaknessFinalChance")
+        .expect("placeholder default of 10 stacks → CriticalWeaknessFinalChance should be in the enemy injection list");
     assert_eq!(crit.value.as_number(), Some(10.0));
 }
 

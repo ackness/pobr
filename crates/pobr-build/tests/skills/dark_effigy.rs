@@ -107,7 +107,7 @@ fn choosing_essence_drains_dot_panel_does_not_add_or_remove_its_debuff() {
 fn dot_presence_needs_positive_game_damage_and_no_local_chaos_prohibition() {
     let blocked = effigy(
         &[],
-        [group("EssenceDrainPlayer").with_gem_skill("SupportBrutalityPlayer", 1)],
+        [group("EssenceDrainPlayer").with_gem_skill("SupportBrutalityPlayerThree", 1)],
     );
     assert_count(&calculate(&blocked), 0.0);
 
@@ -286,7 +286,9 @@ fn decay_belongs_to_a_compatible_enabled_curse_not_the_granted_child_list() {
     assert_count(
         &calculate(&effigy(
             &[],
-            [curse.clone().with_gem_skill("SupportBrutalityPlayer", 1)],
+            [curse
+                .clone()
+                .with_gem_skill("SupportBrutalityPlayerThree", 1)],
         )),
         0.0,
     );

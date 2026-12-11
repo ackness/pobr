@@ -469,7 +469,7 @@ fn the_package_table_is_valid_and_covers_the_vendor_enum() {
     assert!(table.diagnostics().is_empty());
     assert_eq!(
         table.from_name("SupportedByCreepingChill"),
-        Some(table.from_index(290))
+        Some(table.from_index(287))
     );
 }
 

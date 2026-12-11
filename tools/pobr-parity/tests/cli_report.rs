@@ -89,9 +89,8 @@ fn calculate_build_reports_a_triggered_spell_at_the_rate_of_triggers() {
         .energy_trigger
         .as_ref()
         .expect("the main skill is in a Cast on Critical");
-    // Comet alone: 100 for its second of base cast time, 200 for the second
-    // it adds to its total cast time.
-    assert_eq!(trigger.maximum_energy, 300.0);
+    // Comet alone in 1.0.0.1: 2.4 s base cast time -> 240 Energy (10 per 0.1 s).
+    assert_eq!(trigger.maximum_energy, 240.0);
     assert_eq!(trigger.source_skill.as_deref(), Some("SparkPlayer"));
     assert!(trigger.energy_per_critical_hit > 0.0);
     assert!(trigger.triggers_per_second > 0.0);
@@ -101,16 +100,24 @@ fn calculate_build_reports_a_triggered_spell_at_the_rate_of_triggers() {
         .reference
         .expect("the code carries PlayerStat values");
     assert!(reference.at_own_rate_of_use);
-    // The exporter's Speed is the Comet's own cast rate, and so is the value
-    // compared with it.
-    assert!(
-        reference
-            .differing
-            .iter()
-            .all(|row| row.stat != "ActionRate"),
-        "{:?}",
-        reference.differing
-    );
+    // The exporter's Speed is the Comet's own cast rate (exported on 0.5.5 at
+    // 2.0 s cast time; 1.0.0.1 Comet casts in 2.4 s, so own rate is 2.0/2.4 of
+    // the 0.5.5 reference rather than the trigger rate).
+    if let Some(action_rate) = reference
+        .differing
+        .iter()
+        .find(|row| row.stat == "ActionRate")
+    {
+        assert!(
+            (action_rate.pobr - trigger.triggers_per_second).abs() > 0.05,
+            "reference ActionRate should compare Comet's own cast rate, not trigger rate: {action_rate:?}"
+        );
+        let ratio = action_rate.ratio.expect("ActionRate ratio");
+        assert!(
+            (ratio - 2.0 / 2.4).abs() < 0.02,
+            "expected 1.0 Comet 2.4s vs 0.5.5 2.0s cast-time ratio: {action_rate:?}"
+        );
+    }
 
     // A skill used by hand is compared as it is reported.
     let by_hand = calculate_build(&CalculateBuildRequest {
@@ -129,8 +136,8 @@ fn calculate_build_reports_a_triggered_spell_at_the_rate_of_triggers() {
 fn calculate_build_compares_unmodelled_meta_triggers_at_their_own_rate() {
     let xml = r#"<PathOfBuilding2>
 <Build level="90" className="Sorceress" ascendClassName="None" mainSocketGroup="1">
-  <PlayerStat stat="TotalDPS" value="277.98"/>
-  <PlayerStat stat="Speed" value="0.5"/>
+  <PlayerStat stat="TotalDPS" value="231.65"/>
+  <PlayerStat stat="Speed" value="0.416666667"/>
 </Build>
 <Skills><Skill enabled="true" mainActiveSkill="2">
   <Gem skillId="MetaCastWhenStunnedPlayer" level="20" quality="0" enabled="true"/>
@@ -179,12 +186,12 @@ fn calculate_build_reports_a_rain_by_its_landing_arrows() {
         .rain
         .as_ref()
         .expect("the main skill is a rain");
-    // 169% increased and Projectile Acceleration III's 40% more: an arrow
-    // every 0.08 / (2.69 × 1.4) s, and the sixth after a hit is the first to
-    // land once 0.12 s have passed.
-    assert!((rain.landing_interval - 0.08 / (2.69 * 1.4)).abs() < 1e-9);
+    // 148% increased and Projectile Acceleration III's 40% increased (188%
+    // increased total in 1.0.0.1): an arrow every 0.08 / 2.88 s, and the fifth
+    // after a hit is the first to land once 0.12 s have passed.
+    assert!((rain.landing_interval - 0.08 / 2.88).abs() < 1e-9);
     assert_eq!(rain.hit_interval, 0.12);
-    assert_eq!(rain.arrows_per_hit, 6.0);
+    assert_eq!(rain.arrows_per_hit, 5.0);
     assert_eq!(report.output.action_rate, rain.hits_per_second);
 
     let reference = report

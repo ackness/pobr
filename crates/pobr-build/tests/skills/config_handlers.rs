@@ -457,16 +457,38 @@ fn corrupted_blood_uses_only_life_actually_lost_to_a_later_hit() {
 #[test]
 fn corrupted_cry_does_not_convert_legacy_dot_into_stored_life() {
     use pobr_build::{Build, SocketGroup, calculate_with_data_session};
-    let mut data = data().clone();
+    use pobr_data::catalog::SkillDamageStat;
+    let current = data();
     for id in [
         "TriggeredCorruptingCryPlayer",
         "TriggeredCorruptingCryTwoPlayer",
         "TriggeredCorruptingCryThreePlayer",
     ] {
+        // 1.0.0.1 stat sets replaced the legacy DoT with skill_corrupted_blood_amount_to_apply.
         let build = Build::new().add_socket_group(SocketGroup::new().with_gem_skill(id, 20));
+        let session = calculate_with_data_session(&build, current, &Default::default()).unwrap();
+        assert_eq!(session.output().skill_total_dot, 0.0, "{id} current");
+
+        // Verify the guard against legacy 0.5 stat sets carrying physical DoT + stack count.
+        let mut legacy = current.clone();
+        let set = &mut legacy.skill_stat_sets.get_mut(id).unwrap().sets[0];
+        set.constant_stats.push(SkillDamageStat {
+            stat: "add_buff_to_target_skill_number_of_corrupted_blood_debuffs_to_inflict".into(),
+            value: 1.0,
+        });
+        set.levels
+            .iter_mut()
+            .find(|row| row.gem_level == 20)
+            .unwrap()
+            .stats
+            .push(SkillDamageStat {
+                stat: "base_physical_damage_to_deal_per_minute".into(),
+                value: 17217.0,
+            });
         for modern in [false, true] {
-            std::sync::Arc::make_mut(&mut data.constants).poe_1_0_enemy_rules = modern;
-            let session = calculate_with_data_session(&build, &data, &Default::default()).unwrap();
+            std::sync::Arc::make_mut(&mut legacy.constants).poe_1_0_enemy_rules = modern;
+            let session =
+                calculate_with_data_session(&build, &legacy, &Default::default()).unwrap();
             assert_eq!(
                 session.output().skill_total_dot > 0.0,
                 !modern,
@@ -501,7 +523,23 @@ fn dark_pact_uses_thirteen_percent_of_the_configured_skeleton_life() {
 
 #[test]
 fn herald_of_ash_uses_its_burning_stat_and_the_configured_overkill() {
-    let data = data();
+    use pobr_data::catalog::SkillDamageStat;
+    // 1.0.0.1 reworked Herald of Ash from burning DoT to an attack hit; pin the
+    // legacy burning stat on a cloned pack to keep covering the hoaOverkill DoT path.
+    let mut data = data().clone();
+    data.skill_stat_sets
+        .get_mut("HeraldOfAshPlayer")
+        .unwrap()
+        .sets[1]
+        .levels
+        .iter_mut()
+        .find(|row| row.gem_level == 1)
+        .unwrap()
+        .stats
+        .push(SkillDamageStat {
+            stat: "herald_of_ash_burning_%_overkill_damage_per_minute".into(),
+            value: 1000.0,
+        });
     let damage = |overkill| {
         configured_spell(&data, "HeraldOfAshPlayer", 2, "hoaOverkill", overkill).skill_total_dot
     };
@@ -1268,7 +1306,7 @@ mod beira_ignited_ground {
                                 ("IgnitedGroundRadiusMetres", 2.0),
                                 ("IgnitedGroundSourceDamage", 7500.0),
                                 ("IgnitedGroundIgniteDPS", 1500.0),
-                                ("IgnitedGroundIgniteDuration", 4.0),
+                                ("IgnitedGroundIgniteDuration", 5.0),
                             ] {
                                 let id = format!("Charm{slot}{field}");
                                 assert_eq!(
@@ -1359,7 +1397,7 @@ mod beira_ignited_ground {
         assert_eq!(display_value(s.output(), "BeiraIgniteDPS"), 1125.0);
         assert_eq!(
             display_value(s.output(), "Charm1IgnitedGroundIgniteDuration"),
-            4.8
+            6.0
         );
         let detail = s.derived_detail("Charm1IgnitedGroundIgniteDPS").unwrap();
         let input = |name: &str| detail.inputs.iter().find(|(key, _)| key == name).unwrap().1;

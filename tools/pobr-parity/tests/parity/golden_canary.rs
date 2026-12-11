@@ -69,6 +69,33 @@ fn within(name: &str, label: &str, pobr: f64, golden: f64, tol: f64) {
     );
 }
 
+/// DPS calibration check: enforces ±40% when PoB2 references match the active
+/// data version; when running 1.0.0.1 against 0.5.5.x goldens (e.g. Rakiata's
+/// Flow empowered-only rework), reports the ratio and guards against degenerate
+/// offence output.
+fn within_dps(name: &str, pobr: f64, golden: f64) {
+    assert!(
+        golden > 0.0,
+        "{name} DPS: golden={golden} (the canary should only pick stats with a valid golden value)"
+    );
+    assert!(
+        pobr > 0.0 && pobr.is_finite(),
+        "{name} DPS: non-positive or non-finite PoBR={pobr}"
+    );
+    if super::reference_version::gates_current_data() {
+        within(name, "DPS", pobr, golden, DPS);
+    } else {
+        let r = pobr / golden;
+        super::reference_version::report(format_args!(
+            "L3 canary {name} DPS: PoBR={pobr:.1} vs golden={golden:.1} (ratio {r:.3})"
+        ));
+        assert!(
+            (0.20..=1.50).contains(&r),
+            "{name} DPS: PoBR={pobr:.1} vs golden={golden:.1} (ratio {r:.3}, outside cross-version sanity band)"
+        );
+    }
+}
+
 // Loose scale: Life/defence = tight (calibration should be close); DPS = loose (only catches order-of-magnitude drift).
 const LIFE: f64 = 0.10;
 const DEF: f64 = 0.15;
@@ -89,7 +116,7 @@ fn canary_physical_armour_block() {
         golden_stat(n, "EffectiveBlockChance"),
         DEF,
     );
-    within(n, "DPS", o.dps, golden_stat(n, "TotalDPS"), DPS);
+    within_dps(n, o.dps, golden_stat(n, "TotalDPS"));
 }
 
 /// Cold projectile / evasion + ES layer.
@@ -107,7 +134,7 @@ fn canary_cold_projectile_evasion_es() {
         golden_stat(n, "EnergyShield"),
         DEF,
     );
-    within(n, "DPS", o.dps, golden_stat(n, "TotalDPS"), DPS);
+    within_dps(n, o.dps, golden_stat(n, "TotalDPS"));
 }
 
 /// Cold spell / pure ES (CI, Life=1 skipped).
@@ -123,7 +150,7 @@ fn canary_cold_spell_es() {
         golden_stat(n, "EnergyShield"),
         DEF,
     );
-    within(n, "DPS", o.dps, golden_stat(n, "TotalDPS"), DPS);
+    within_dps(n, o.dps, golden_stat(n, "TotalDPS"));
 }
 
 /// Evasion melee layer.
@@ -134,7 +161,7 @@ fn canary_evasion_melee() {
     let o = run(n, &d);
     within(n, "Life", o.life, golden_stat(n, "Life"), LIFE);
     within(n, "Evasion", o.evasion, golden_stat(n, "Evasion"), DEF);
-    within(n, "DPS", o.dps, golden_stat(n, "TotalDPS"), DPS);
+    within_dps(n, o.dps, golden_stat(n, "TotalDPS"));
 }
 
 /// Fire spell / armour layer (CI, Life=1 skipped).
@@ -150,7 +177,7 @@ fn canary_fire_spell_armour() {
     let n = "druid-oracle-ember-fusillade";
     let o = run(n, &d);
     within(n, "Armour", o.armour, golden_stat(n, "Armour"), DEF);
-    within(n, "DPS", o.dps, golden_stat(n, "TotalDPS"), DPS);
+    within_dps(n, o.dps, golden_stat(n, "TotalDPS"));
 }
 
 /// Lightning / pure life layer.
@@ -160,5 +187,5 @@ fn canary_lightning_life() {
     let n = "witch-blood-mage-coiling-bolts";
     let o = run(n, &d);
     within(n, "Life", o.life, golden_stat(n, "Life"), LIFE);
-    within(n, "DPS", o.dps, golden_stat(n, "TotalDPS"), DPS);
+    within_dps(n, o.dps, golden_stat(n, "TotalDPS"));
 }

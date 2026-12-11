@@ -174,7 +174,7 @@ fn raging_spirit_mod_list_full_args() {
     assert!(m.tags.is_empty());
 }
 
-/// spectres.json: 617 distinct entries (vendor 0.5.4).
+/// spectres.json: 609 distinct entries (1.0.0.1).
 ///
 /// Note: vendor Data/Spectres.lua has 619 assignment blocks, 2 of which
 /// share a key — Lua table semantics means the later write wins, and
@@ -186,7 +186,7 @@ fn spectres_count() {
         .spectres()
         .unwrap()
         .expect("spectres.json should be present");
-    assert_eq!(def.minions.len(), 617);
+    assert_eq!(def.minions.len(), 609);
 }
 
 /// A spot check on Lightless Abomination (vendor Spectres.lua:10-30 +
@@ -239,11 +239,10 @@ fn granted_effect_minions_samples() {
         find("RagingSpiritsPlayer").minion_list,
         ["SummonedRagingSpirit"]
     );
-    // sup_int.lua:6250-6258 TriggeredLivingLightningPlayer.minionList
-    assert_eq!(
-        find("TriggeredLivingLightningPlayer").minion_list,
-        ["LivingLightning"]
-    );
+    // 1.0.0.1 replaced TriggeredLivingLightningPlayer with attack/spell variants;
+    // check a support-side entry and another active minion entry.
+    assert!(find("SupportLivingLightningPlayer").ignore_minion_types);
+    assert_eq!(find("UnearthPlayer").minion_list, ["UnearthBoneConstruct"]);
     // other.lua:10523/10590-10592 Manifest Weapon: minionList + borrowed weapon slot + item set
     let manifest = find("ManifestWeaponPlayer");
     assert_eq!(manifest.minion_list, ["ManifestWeapon"]);

@@ -187,21 +187,21 @@ fn socket_jewel_variants_use_the_final_allocation() {
     let upgraded = radius.replace("+50 to maximum Life", "+80 to maximum Life");
     let inactive = json!({
         "character": {"class_name": "Witch", "level": 80},
-        "allocated_nodes": [9884],
-        "jewels": [{"socket_node": 7960, "text": radius}],
+        "allocated_nodes": [15855],
+        "jewels": [{"socket_node": 2491, "text": radius}],
     });
     let mut activated = inactive.clone();
-    activated["allocated_nodes"] = json!([9884, 7960]);
+    activated["allocated_nodes"] = json!([15855, 2491]);
     let gained =
-        assert_variant_matches_final(&inactive, json!({"allocate_nodes": [7960]}), &activated);
+        assert_variant_matches_final(&inactive, json!({"allocate_nodes": [2491]}), &activated);
     assert!(gained["stats"]["Life"].as_f64().unwrap() > 0.0);
 
     let mut replaced = activated.clone();
-    replaced["jewels"] = json!([{"socket_node": 7960, "text": upgraded}]);
+    replaced["jewels"] = json!([{"socket_node": 2491, "text": upgraded}]);
     let replacement = assert_variant_matches_final(
         &inactive,
         json!({
-            "allocate_nodes": [7960], "jewels": replaced["jewels"],
+            "allocate_nodes": [2491], "jewels": replaced["jewels"],
         }),
         &replaced,
     );
@@ -210,9 +210,9 @@ fn socket_jewel_variants_use_the_final_allocation() {
     );
 
     let mut refunded = activated.clone();
-    refunded["allocated_nodes"] = json!([9884]);
+    refunded["allocated_nodes"] = json!([15855]);
     let lost =
-        assert_variant_matches_final(&activated, json!({"deallocate_nodes": [7960]}), &refunded);
+        assert_variant_matches_final(&activated, json!({"deallocate_nodes": [2491]}), &refunded);
     assert!(lost["stats"]["Life"].as_f64().unwrap() < gained["stats"]["Life"].as_f64().unwrap());
     assert!(lost["stats"]["Mana"].as_f64().unwrap() < gained["stats"]["Mana"].as_f64().unwrap());
 
@@ -267,9 +267,9 @@ fn imported_socket_edits_preserve_itemset_jewels_and_shared_item_ids() {
     for shared in [false, true] {
         for initially_allocated in [false, true] {
             let nodes = if initially_allocated {
-                "7960,9884"
+                "2491,15855"
             } else {
-                "9884"
+                "15855"
             };
             let shared_slot = if shared {
                 "<Slot name=\"Jewel 1\" itemId=\"1\"/>"
@@ -279,7 +279,7 @@ fn imported_socket_edits_preserve_itemset_jewels_and_shared_item_ids() {
             let xml = format!(
                 r#"<PathOfBuilding2><Build level="80" className="Witch"/>
                 <Tree activeSpec="1"><Spec nodes="{nodes}"><Sockets>
-                <Socket nodeId="7960" itemId="1"/></Sockets></Spec></Tree>
+                <Socket nodeId="2491" itemId="1"/></Sockets></Spec></Tree>
                 <Items activeItemSet="1">
                 <Item id="1">Rarity: RARE
 Radius Test
@@ -299,11 +299,11 @@ Implicits: 0
             let base = json!({"pob_code": code});
             let mut final_request = base.clone();
             let variant = if initially_allocated {
-                final_request["allocated_nodes"] = json!([9884]);
-                json!({"deallocate_nodes": [7960]})
+                final_request["allocated_nodes"] = json!([15855]);
+                json!({"deallocate_nodes": [2491]})
             } else {
-                final_request["allocated_nodes"] = json!([9884, 7960]);
-                json!({"allocate_nodes": [7960]})
+                final_request["allocated_nodes"] = json!([15855, 2491]);
+                json!({"allocate_nodes": [2491]})
             };
             let row = assert_variant_matches_final(&base, variant, &final_request);
             let base_calc: Value =

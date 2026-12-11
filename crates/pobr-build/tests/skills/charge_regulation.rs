@@ -86,7 +86,7 @@ fn power_charges_bring_more_critical_hit_chance() {
     let charges = ["usePowerCharges"];
     let with = calculate(&data, true, &charges);
     let without = calculate(&data, false, &charges);
-    assert!((ratio(with.crit_chance, without.crit_chance) - 1.26).abs() < 1e-3);
+    assert!((ratio(with.crit_chance, without.crit_chance) - 1.30).abs() < 1e-3);
     assert_eq!(with.armour, without.armour);
 }
 
@@ -96,8 +96,8 @@ fn frenzy_charges_bring_skill_speed() {
     let charges = ["useFrenzyCharges"];
     let with = calculate(&data, true, &charges);
     let without = calculate(&data, false, &charges);
-    // 25% increased on a caster with no other increase.
-    assert!((ratio(with.action_rate, without.action_rate) - 1.25).abs() < 1e-3);
+    // 19% increased on a caster with no other increase.
+    assert!((ratio(with.action_rate, without.action_rate) - 1.19).abs() < 1e-3);
 }
 
 #[test]

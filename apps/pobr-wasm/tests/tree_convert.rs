@@ -23,7 +23,7 @@ fn synthetic_historical_preview_and_export_keep_jewel_and_both_weapon_sets() {
     assert_eq!(one["specs"].as_array().unwrap().len(), 1);
     assert_eq!(
         one["specs"][0]["disconnected_by_set"],
-        json!([[], [], [56118]])
+        json!([[11825, 60735], [], []])
     );
     assert_eq!(one["specs"][0]["dropped"][0]["id"], 8194);
     assert_eq!(decode_pob_code(&code).unwrap(), SYNTHETIC);
@@ -32,11 +32,8 @@ fn synthetic_historical_preview_and_export_keep_jewel_and_both_weapon_sets() {
     let converted = all["code"].as_str().unwrap();
     let decoded: Value =
         serde_json::from_str(&pobr_wasm::decode_build_json(converted).unwrap()).unwrap();
-    assert_eq!(decoded["tree"]["tree_version"], "0_5");
-    assert_eq!(
-        decoded["weapon_swap"]["exclusive_nodes"],
-        json!([[], [56118]])
-    );
+    assert_eq!(decoded["tree"]["tree_version"], "1_0");
+    assert_eq!(decoded["weapon_swap"]["exclusive_nodes"], json!([[], []]));
     assert_eq!(decoded["items"]["socket_jewels"][0]["socket_node"], 60735);
     let jewels: Vec<_> = decoded["items"]["socket_jewels"]
         .as_array()
@@ -76,7 +73,9 @@ fn synthetic_historical_preview_and_export_keep_jewel_and_both_weapon_sets() {
 #[test]
 fn current_real_corpus_build_conversion_preserves_allocations_and_jewels() {
     setup();
-    let code = include_str!("../../../examples/demo-bd-test/ninja-bd-deadeye.txt").trim();
+    let historical = include_str!("../../../examples/demo-bd-test/ninja-bd-deadeye.txt").trim();
+    let converted = preview(historical, true);
+    let code = converted["code"].as_str().unwrap();
     let before: Value = serde_json::from_str(&pobr_wasm::decode_build_json(code).unwrap()).unwrap();
     let result = preview(code, true);
     assert!(

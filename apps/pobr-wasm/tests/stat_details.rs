@@ -197,7 +197,7 @@ fn channel_and_full_dps_details_use_the_selected_gem_group() {
         channel["formula"],
         "round(MaximumChannelEnergy / ChannelEnergyGain, 9)"
     );
-    assert_eq!(channel["inputs"][0]["value"], 300.0);
+    assert_eq!(channel["inputs"][0]["value"], 240.0);
     assert_eq!(channel["inputs"][1]["value"], 60.0);
     let full = &result["breakdowns"]["FullDPS"]["derived"];
     let inputs = full["inputs"].as_array().unwrap();

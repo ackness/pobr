@@ -387,7 +387,8 @@ fn mana_added_cold_and_mace_conversion_keep_their_weapon_scope() {
 /// single-hand build has no OH sub-table.
 #[test]
 fn dual_wield_produces_both_hands_and_combines_per_vendor_modes() {
-    let data = load_build_data();
+    let mut data = load_build_data().clone();
+    std::sync::Arc::make_mut(&mut data.constants).poe_1_0_enemy_rules = false;
 
     let single = calculate_with_data(&dual_build(None), &data, &opts(&[])).expect("single calc");
     assert!(
@@ -432,6 +433,25 @@ fn dual_wield_produces_both_hands_and_combines_per_vendor_modes() {
     );
     // The OH leg uses the Shortsword base (average 7.5 < Wooden Club 8) -> both legs' hit are non-zero.
     assert!(mh.average_hit > 0.0 && oh.average_hit > 0.0);
+
+    // Under 1.0 dual-wield cadence rules, each hand's total_dps already carries its
+    // alternating cadence share so combined DPS is MH + OH.
+    std::sync::Arc::make_mut(&mut data.constants).poe_1_0_enemy_rules = true;
+    let dual_1_0 = calculate_with_data(
+        &dual_build(Some(weapon("Shortsword", &[]))),
+        &data,
+        &opts(&[]),
+    )
+    .expect("dual 1.0 calc");
+    let mh_1_0 = dual_1_0.main_hand.as_ref().expect("1.0 MH");
+    let oh_1_0 = dual_1_0.off_hand.as_ref().expect("1.0 OH");
+    assert!(
+        (dual_1_0.dps - (mh_1_0.total_dps + oh_1_0.total_dps)).abs() < eps,
+        "1.0 TotalDPS = MH+OH: {} vs {}+{}",
+        dual_1_0.dps,
+        mh_1_0.total_dps,
+        oh_1_0.total_dps
+    );
 }
 
 /// Weapon2's local mod folds into the OH weapon source (an independent
@@ -548,8 +568,9 @@ fn dual_wield_golden_baseline() {
             "{label}: expected {expected}, got {actual} (relative error {rel:.2e})"
         );
     };
-    let data = load_build_data();
-    // The golden's hit and critical chances were recorded against a level-1 target.
+    let mut data = load_build_data().clone();
+    // The golden baseline pins the pre-1.0 vendor combine mode and a level-1 target.
+    std::sync::Arc::make_mut(&mut data.constants).poe_1_0_enemy_rules = false;
     let mut options = opts(&[]);
     options.enemy_level = 1;
     let out = calculate_with_data(
@@ -797,7 +818,15 @@ fn weapon_local_reduced_attack_speed_is_the_weapons_own() {
 /// weapon. DPS counts both hits; crit chance and average hit describe one hit.
 #[test]
 fn mace_strike_counts_both_weapon_hits() {
-    let data = load_build_data();
+    let mut data = load_build_data().clone();
+    // 1.0.0.1 removed `skill_double_hits_when_dual_wielding` from MeleeMaceMacePlayer;
+    // restore the implicit stat on a cloned pack to exercise simultaneous dual-wielding.
+    data.skill_stat_sets
+        .get_mut("MeleeMaceMacePlayer")
+        .unwrap()
+        .sets[0]
+        .implicit_stats
+        .push("skill_double_hits_when_dual_wielding".into());
     let build = |off_hand| {
         let mut build = dual_build(off_hand);
         build.socket_groups = vec![SocketGroup::new().with_active_skill("MeleeMaceMacePlayer", 20)];
@@ -818,6 +847,13 @@ fn mace_strike_counts_both_weapon_hits() {
 #[test]
 fn dual_wield_1_0_counts_hits_on_each_weapons_actual_cadence() {
     let mut data = load_build_data().clone();
+    // Restore simultaneous dual-wielding on MeleeMaceMacePlayer after 1.0.0.1 removed it.
+    data.skill_stat_sets
+        .get_mut("MeleeMaceMacePlayer")
+        .unwrap()
+        .sets[0]
+        .implicit_stats
+        .push("skill_double_hits_when_dual_wielding".into());
     // 1/s main hand, 2/s off hand before the off-hand's 50% local attack speed.
     for (name, milliseconds) in [("Wooden Club", 1000), ("Slim Mace", 500)] {
         data.base_items
@@ -889,7 +925,13 @@ fn dual_wield_1_0_counts_hits_on_each_weapons_actual_cadence() {
 /// weapon's two-handed damage identity.
 #[test]
 fn giants_blood_mace_strike_includes_the_second_two_handed_weapon() {
-    let data = load_build_data();
+    let mut data = load_build_data().clone();
+    data.skill_stat_sets
+        .get_mut("MeleeMaceMacePlayer")
+        .unwrap()
+        .sets[0]
+        .implicit_stats
+        .push("skill_double_hits_when_dual_wielding".into());
     let mut build = dual_build(Some(weapon("Felled Greatclub", &[])))
         .set_item(EquipmentSlot::Weapon1, weapon("Felled Greatclub", &[]));
     build.socket_groups = vec![SocketGroup::new().with_active_skill("MeleeMaceMacePlayer", 20)];
@@ -1043,10 +1085,14 @@ fn giants_blood_sources_and_local_offhand_mods_do_not_leak() {
     assert!(global.dps > run(&excluded, &[]).dps);
     let plain = run(&build, &["Giant's Blood"]);
     let boosted = run(&local, &["Giant's Blood"]);
-    assert_eq!(
-        boosted.main_hand.as_ref().unwrap(),
-        plain.main_hand.as_ref().unwrap()
-    );
+    // Under 1.0 alternating cadence, off-hand local attack speed increases the shared
+    // alternating cadence (and thus main-hand total_dps), but must never leak into
+    // main-hand's own weapon speed, hit damage, accuracy, or crit stats.
+    let plain_mh = plain.main_hand.as_ref().unwrap();
+    let mut boosted_mh = boosted.main_hand.as_ref().unwrap().clone();
+    assert!(boosted_mh.total_dps > plain_mh.total_dps);
+    boosted_mh.total_dps = plain_mh.total_dps;
+    assert_eq!(&boosted_mh, plain_mh);
     assert!(boosted.off_hand.unwrap().total_dps > plain.off_hand.unwrap().total_dps);
 
     let grant = build.clone().set_item(
@@ -1183,14 +1229,20 @@ fn dual_wield_1_0_preserves_combined_cadence_for_finite_ailments_and_per_hand_fo
             .speed_ms = 1000;
     }
     std::sync::Arc::make_mut(&mut data.constants).poe_1_0_enemy_rules = true;
+    data.skill_stat_sets
+        .get_mut("MeleeMaceMacePlayer")
+        .unwrap()
+        .sets[0]
+        .implicit_stats
+        .push("skill_double_hits_when_dual_wielding".into());
 
     // Alternating dual-wield (1.0/s combined, 0.5/s per hand): finite-cap ailments
-    // apply at 1.0/s (2 active stacks over 2s duration, not halved to 1.0 stack).
+    // apply at 1.0/s (4 active stacks over 4s 1.0 Poison duration, not halved to 2.0 stacks).
     let alternating = dual_build(Some(weapon("Wooden Club", &[])));
     let alt_options = opts(&[
         "Your Hits can't be Evaded",
         "100% chance to Poison on Hit",
-        "Targets can be affected by +3 of your Poisons at the same time",
+        "Targets can be affected by +5 of your Poisons at the same time",
     ]);
     let alt_session = pobr_build::calculate_with_data_session(&alternating, &data, &alt_options)
         .expect("alternating finite ailments");
@@ -1205,7 +1257,7 @@ fn dual_wield_1_0_preserves_combined_cadence_for_finite_ailments_and_per_hand_fo
         (poison_stage.passes[0].1.hits_per_second - alt_session.output().action_rate).abs() < 1e-6
     );
     assert!(
-        (alt_session.output().poison_active_stacks - 2.0).abs() < 1e-6,
+        (alt_session.output().poison_active_stacks - 4.0).abs() < 1e-6,
         "got {}",
         alt_session.output().poison_active_stacks
     );
@@ -1246,7 +1298,7 @@ fn dual_wield_1_0_preserves_combined_cadence_for_finite_ailments_and_per_hand_fo
     let sim_options = opts(&[
         "Your Hits can't be Evaded",
         "100% chance to Poison on Hit",
-        "Targets can be affected by +3 of your Poisons at the same time",
+        "Targets can be affected by +12 of your Poisons at the same time",
     ]);
     let sim_session = pobr_build::calculate_with_data_session(&simultaneous, &data, &sim_options)
         .expect("simultaneous finite poison");
@@ -1261,13 +1313,13 @@ fn dual_wield_1_0_preserves_combined_cadence_for_finite_ailments_and_per_hand_fo
         (sim_stage.passes[0].1.hits_per_second - 2.0 * sim_session.output().action_rate).abs()
             < 1e-6
     );
-    // MeleeMaceMacePlayer has -30% attack speed while dual wielding (0.7/s action -> 1.4/s
-    // combined hits over 2.0s duration = 2.8 active stacks).
+    // 1.0.0.1 MeleeMaceMacePlayer has +30% attack speed multiplier (1.3/s action -> 2.6/s
+    // combined hits over 4.0s Poison duration = 10.4 active stacks).
     let expected_sim_stacks =
         2.0 * sim_session.output().action_rate * sim_stage.passes[0].1.duration;
     assert!(
-        (expected_sim_stacks - 2.8).abs() < 1e-6,
-        "expected 2.8, got {expected_sim_stacks}"
+        (expected_sim_stacks - 10.4).abs() < 1e-6,
+        "expected 10.4, got {expected_sim_stacks}"
     );
     assert!(
         (sim_session.output().poison_active_stacks - expected_sim_stacks).abs() < 1e-6,

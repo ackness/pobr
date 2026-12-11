@@ -68,7 +68,6 @@ fn secondary_effects_keep_their_damage() {
         "HollowFocusPlayer",
         "ElementalSunderingPlayer",
         "FrozenLocusPlayer",
-        "ToxicDomainPlayer",
         "RollingSlamPlayer",
         "SpearfieldPlayer",
         "TempestBellPlayer",

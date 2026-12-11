@@ -48,8 +48,8 @@ fn identical_passive_text_keeps_node_specific_radius_grants() {
     pobr_wasm::init_data_from_dir(dir.to_str().unwrap()).unwrap();
     let request = json!({
         "character": { "class_name": "Witch", "level": 80 },
-        "allocated_nodes": [7960],
-        "jewels": [{ "socket_node": 7960,
+        "allocated_nodes": [2491],
+        "jewels": [{ "socket_node": 2491,
             "text": "Rarity: RARE\nRadius Test\nTime-Lost Ruby\nRadius: Small\nImplicits: 0\nSmall Passive Skills in Radius also grant +10 to maximum Mana" }],
     });
     let output: Value = serde_json::from_str(
@@ -77,10 +77,10 @@ fn identical_passive_text_keeps_node_specific_radius_grants() {
             .as_f64()
             .unwrap()
     };
-    let baseline = mana(vec![7960]);
+    let baseline = mana(vec![2491]);
     let mut deltas = Vec::new();
-    // Both nodes grant 12% increased Fire Damage. Only the first is inside the radius.
-    for node in [9884, 23091] {
+    // Both nodes grant 12% increased Damage with Swords. Only the first is inside the radius.
+    for node in [15855, 45824] {
         let delta = output["entries"]
             .as_array()
             .unwrap()
@@ -89,7 +89,7 @@ fn identical_passive_text_keeps_node_specific_radius_grants() {
             .unwrap()["delta"]
             .as_f64()
             .unwrap();
-        assert!((delta - (mana(vec![7960, node]) - baseline)).abs() < 1e-8);
+        assert!((delta - (mana(vec![2491, node]) - baseline)).abs() < 1e-8);
         deltas.push(delta);
     }
     assert!(

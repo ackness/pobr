@@ -176,7 +176,7 @@ fn wegame_places_a_jewel_by_its_slot_table_row() {
     share["jewel_data"] = json!(
         json!([{"socket_id":"PassiveJewel_4","jewel":jewel("Row Four")},
                {"socket_id":"PassiveJewel_12","jewel":jewel("Row Twelve")},
-               {"socket_id":"PassiveJewel_1","jewel":jewel("Retired Socket")},
+               {"socket_id":"PassiveJewel_1","jewel":jewel("Row One")},
                {"socket_id":"PassiveJewel_999","jewel":jewel("No Such Row")}])
         .to_string()
         .replace('"', "\\\"")
@@ -190,12 +190,9 @@ fn wegame_places_a_jewel_by_its_slot_table_row() {
         .iter()
         .map(|jewel| jewel["socket_node"].as_u64().unwrap())
         .collect();
-    assert_eq!(placed, [60735, 46882]);
+    assert_eq!(placed, [60735, 46882, 36634]);
     let notes = decoded["notes"].as_str().unwrap();
-    assert!(
-        notes.contains("Unknown jewel socket: PassiveJewel_1"),
-        "{notes}"
-    );
+    assert!(!notes.contains("PassiveJewel_1"), "{notes}");
     assert!(
         notes.contains("Unknown jewel socket: PassiveJewel_999"),
         "{notes}"

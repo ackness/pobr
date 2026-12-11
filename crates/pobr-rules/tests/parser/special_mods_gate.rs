@@ -44,22 +44,27 @@ fn read_layer(path: std::path::PathBuf) -> Option<SpecialModsDef> {
 
 /// Match runtime precedence: common entries, version overrides by id, then
 /// generated derived/vendor rules. Optional layers may be absent.
-fn load_entries() -> Vec<SpecialTemplateDef> {
-    let mut entries =
+fn load_layered_entries() -> (Vec<SpecialTemplateDef>, Vec<SpecialTemplateDef>) {
+    let mut primary =
         read_layer(overlay_common_special_mods_path()).map_or_default(|doc| doc.entries);
     let version = read_layer(special_mods_path()).expect("read prepared special_mods.json");
     for entry in version.entries {
-        match entries.iter_mut().find(|e| e.id == entry.id) {
+        match primary.iter_mut().find(|e| e.id == entry.id) {
             Some(slot) => *slot = entry,
-            None => entries.push(entry),
+            None => primary.push(entry),
         }
     }
-    for path in [special_derived_path(), special_vendor_path()] {
-        if let Some(doc) = read_layer(path) {
-            entries.extend(doc.entries);
-        }
+    if let Some(doc) = read_layer(special_derived_path()) {
+        primary.extend(doc.entries);
     }
-    entries
+    let vendor = read_layer(special_vendor_path()).map_or_default(|doc| doc.entries);
+    (primary, vendor)
+}
+
+fn load_entries() -> Vec<SpecialTemplateDef> {
+    let (mut primary, vendor) = load_layered_entries();
+    primary.extend(vendor);
+    primary
 }
 
 /// All registered special handlers (`register_special_handlers`).
@@ -73,7 +78,9 @@ fn special_registry() -> HandlerRegistry {
 
 #[test]
 fn special_mods_compile_clean() {
-    let entries = load_entries();
+    let (primary, vendor) = load_layered_entries();
+    let mut entries = primary.clone();
+    entries.extend(vendor.iter().cloned());
     report_verified_distribution(&entries);
     let registry = special_registry();
     assert!(
@@ -89,16 +96,19 @@ fn special_mods_compile_clean() {
         unmapped.is_empty(),
         "unmapped handler_id (needs registering in register_special_handlers): {unmapped:?}"
     );
-    let rules = SpecialModRules::compile_with_skill_types(
-        &entries,
+    let rules = SpecialModRules::compile_with_vendor(
+        &primary,
+        &vendor,
         &registry,
         crate::support::test_skill_type_table(),
     )
     .expect("all repo special entries should compile cleanly (pattern/mod_type/enums/id gate)");
-    assert_eq!(
+    assert!(
+        rules.len() >= primary.len() && rules.len() <= entries.len(),
+        "compiled entry count {} should include all {} primary entries and non-retired vendor entries (total {})",
         rules.len(),
+        primary.len(),
         entries.len(),
-        "compiled entry count should equal the input entry count"
     );
 }
 

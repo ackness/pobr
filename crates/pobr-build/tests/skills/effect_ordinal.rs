@@ -53,7 +53,7 @@ fn selected_crossbow_shots_keep_the_ammo_reload_modifiers() {
     for (primary, reload, bolts) in [
         ("ExplosiveShotAmmoPlayer", 0.8 / 0.7, 1.0),
         ("SiegeCascadeAmmoPlayer", 0.8 / 0.7, 1.0),
-        ("ShockburstRoundsAmmoPlayer", 0.8 / 0.8, 19.0),
+        ("GalvanicRoundsAmmoPlayer", 0.8 / 0.8, 19.0),
         ("HailstormRoundsAmmoPlayer", 0.8 / 2.5, 50.0),
     ] {
         let build = crossbow(primary);
@@ -181,7 +181,7 @@ fn shockburst_rounds_child_stat_set_index_selects_pulse_set() {
     let data = crate::test_data();
     let base = parse_build(
         r#"<PathOfBuilding2><Build className="Mercenary" level="90" mainSocketGroup="1"/>
-<Skills><Skill mainActiveSkill="1"><Gem skillId="ShockburstRoundsAmmoPlayer" level="20" statSetIndex="nil"/></Skill></Skills>
+<Skills><Skill mainActiveSkill="1"><Gem skillId="ShockburstShardsAmmoPlayer" level="20" statSetIndex="nil"/></Skill></Skills>
 <Items activeItemSet="1"><Item id="1">Rarity: NORMAL
 Makeshift Crossbow
 </Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet></Items></PathOfBuilding2>"#,
@@ -189,7 +189,7 @@ Makeshift Crossbow
     .unwrap();
     let pulse = parse_build(
         r#"<PathOfBuilding2><Build className="Mercenary" level="90" mainSocketGroup="1"/>
-<Skills><Skill mainActiveSkill="1"><Gem skillId="ShockburstRoundsAmmoPlayer" level="20" statSetIndex="nil"><StatSetIndex grantedEffect="ShockburstRoundsPlayer" index="2"/></Gem></Skill></Skills>
+<Skills><Skill mainActiveSkill="1"><Gem skillId="ShockburstShardsAmmoPlayer" level="20" statSetIndex="nil"><StatSetIndex grantedEffect="ShockburstShardsPlayer" index="2"/></Gem></Skill></Skills>
 <Items activeItemSet="1"><Item id="1">Rarity: NORMAL
 Makeshift Crossbow
 </Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet></Items></PathOfBuilding2>"#,
@@ -203,5 +203,10 @@ Makeshift Crossbow
         out_pulse.aoe_radius > 0.0,
         "expected Pulse statSet AoE radius"
     );
-    assert!(out_pulse.total_hit_avg > out_base.total_hit_avg * 2.0);
+    assert!(
+        (out_pulse.total_hit_avg / out_base.total_hit_avg - 0.47 / 0.54).abs() < 1e-3,
+        "{} vs {}",
+        out_pulse.total_hit_avg,
+        out_base.total_hit_avg
+    );
 }

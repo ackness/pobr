@@ -19,7 +19,7 @@ test('game-data exclusions apply to the audited version while unknown or unloade
   expect(saved).toEqual({ ActiveBrands: 3 });
   expect(configExistsInGame(brand, undefined)).toBe(true);
   expect(configExistsInGame(brand, null)).toBe(true);
-  for (const var_ of ['conditionShockEffect', 'detonateDeadCorpseLife', 'SecondsSinceInevitableCrit', 'conditionUnravelling']) {
+  for (const var_ of ['conditionShockEffect', 'detonateDeadCorpseLife', 'conditionUnravelling']) {
     expect(configExistsInGame({ var: var_, input_type: 'count' }, dataVersion)).toBe(true);
   }
 });

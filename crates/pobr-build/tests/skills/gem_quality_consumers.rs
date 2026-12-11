@@ -99,7 +99,7 @@ fn wind_dancer_adds_alt_quality_before_its_capped_stack_multiplier() {
             let session = run(&build(group, node), data);
             let mods = stat_mods(&session, "Damage", WIND);
             assert_eq!(mods.len(), 1, "q{quality}, node={node}");
-            let added = if node { 2.5 * f64::from(quality) } else { 0.0 };
+            let added = if node { 2.0 * f64::from(quality) } else { 0.0 };
             assert_eq!(mods[0].value.as_number(), Some(50.0 + added));
             if added != 0.0 {
                 quality_origin(
@@ -181,7 +181,7 @@ fn arc_quality_reads_remaining_chains_and_resolved_level_values() {
                 let selected = cfg.clone().with_multiplier("ChainRemaining", remaining);
                 let factor = db.more(&selected, &[ModName::from("Damage")]);
                 let value = if node {
-                    (0.15 * f64::from(quality)).trunc()
+                    (0.1 * f64::from(quality)).trunc()
                 } else {
                     0.0
                 };
@@ -214,8 +214,8 @@ fn arc_quality_reads_remaining_chains_and_resolved_level_values() {
     let session = run(&build, &data);
     let mods = stat_mods(&session, "Damage", ARC);
     assert_eq!(mods.len(), 1);
-    assert_eq!(mods[0].value.as_number(), Some(28.0));
-    quality_origin(&mods[0], "ArcPlayer", ARC, 20, 25.0, 3.0);
+    assert_eq!(mods[0].value.as_number(), Some(27.0));
+    quality_origin(&mods[0], "ArcPlayer", ARC, 20, 25.0, 2.0);
 }
 
 #[test]

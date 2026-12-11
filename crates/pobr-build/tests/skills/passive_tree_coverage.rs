@@ -184,7 +184,7 @@ fn arrow_critical_chance_grows_with_the_configured_distance() {
             format!(r#"<Input name="enemyDistance" number="{distance}"/>"#)
         });
         let tree = if node {
-            r#"<Tree activeSpec="1"><Spec nodes="11526"/></Tree>"#
+            r#"<Tree activeSpec="1"><Spec treeVersion="0_5" nodes="11526"/></Tree>"#
         } else {
             ""
         };

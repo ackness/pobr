@@ -14,7 +14,8 @@ fn setup() -> (BuildData, pobr_data::catalog::PassiveTreeMeta) {
 
 #[test]
 fn synthetic_historical_conversion_reports_diff_and_retains_disconnected_weapon_leaf() {
-    let (data, meta) = setup();
+    let (mut data, meta) = setup();
+    data.passive_nodes = data.versioned_passive_nodes["0_5"].clone();
     let preview = preview_conversion(SYNTHETIC, &data, &meta, "0_5", &[1]).unwrap();
     let spec = &preview.specs[0];
     let original = parse_build(SYNTHETIC).unwrap();

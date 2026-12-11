@@ -1,5 +1,5 @@
 //! Fail on game-data upgrades that invalidate the fixed possession buff values.
-use pobr_calc::calc::charm_spirits::{SPIRIT_DEFINITIONS, SPIRIT_FAMILY_STATS};
+use pobr_calc::calc::charm_spirits::spirit_tables;
 use pobr_data::{catalog::ModDef, modifier::ModType};
 use pobr_gamedata::{GameData, current_data_dir};
 
@@ -53,22 +53,35 @@ fn numeric_stat(name: &str) -> (&str, ModType, f64) {
         "base_resist_all_elements_%" => ("base_resist_all_elements_%", Base, 1.0),
         "DamageGainAsCold" => ("non_skill_base_all_damage_%_to_gain_as_cold", Base, 1.0),
         "EnergyShield" => ("maximum_energy_shield_+%", Inc, 1.0),
+        "EnergyShieldRecharge" => ("energy_shield_recharge_rate_+%", Inc, 1.0),
         "EnemyFreezeBuildup" => ("hit_damage_freeze_multiplier_+%", Inc, 1.0),
         "DamageTaken" => ("base_damage_taken_+%", Inc, 1.0),
         "SkillSpeed" => ("skill_speed_+%", Inc, 1.0),
         "MovementSpeed" => ("base_movement_velocity_+%", Inc, 1.0),
         "Damage" => ("damage_+%", Inc, 1.0),
+        "LifeRegen" => ("life_regeneration_rate_+%", Inc, 1.0),
+        "DamageGainAsPhysical" => ("non_skill_base_all_damage_%_to_gain_as_physical", Base, 1.0),
+        "DamageGainAsChaos" => ("non_skill_base_all_damage_%_to_gain_as_chaos", Base, 1.0),
+        "base_bleeding_effect_+%" => ("base_bleeding_effect_+%", Inc, 1.0),
+        "base_poison_effect_+%" => ("base_poison_effect_+%", Inc, 1.0),
+        "additional_maximum_all_elemental_resistances_%" => {
+            ("additional_maximum_all_elemental_resistances_%", Base, 1.0)
+        }
+        "ChaosResistance" => ("base_chaos_damage_resistance_%", Base, 1.0),
+        "ChaosResistMax" => ("base_maximum_chaos_damage_resistance_%", Base, 1.0),
+        "minion_damage_+%" => ("minion_damage_+%", Inc, 1.0),
         _ => panic!("possession modifier {name} needs a game-stat cross-check"),
     }
 }
 
 #[test]
 fn hardcoded_spirit_buffs_match_active_game_mods() {
-    let mods = GameData::new(current_data_dir())
-        .mods()
-        .expect("load active base/mods.json");
-    assert_eq!(SPIRIT_DEFINITIONS.len(), 9);
-    for &(spirit, family, stats, flags) in SPIRIT_DEFINITIONS {
+    let game = GameData::new(current_data_dir());
+    let mods = game.mods().expect("load active base/mods.json");
+    let poe_1_0 = game.uses_1_0_enemy_rules().expect("check 1.0 rules");
+    let (definitions, family_stats) = spirit_tables(poe_1_0);
+    assert_eq!(definitions.len(), 9);
+    for &(spirit, family, stats, flags) in definitions {
         let (game_spirit, expected_family) = match spirit {
             "Bear" | "Boar" | "Ox" => (spirit, 0),
             "Cat" | "Stag" | "Wolf" => (spirit, 1),
@@ -95,7 +108,7 @@ fn hardcoded_spirit_buffs_match_active_game_mods() {
             assert_game_value(modifier, stat_id, 1.0, 1.0);
         }
     }
-    for (stats, family) in SPIRIT_FAMILY_STATS.iter().zip(["Str", "Dex", "Int"]) {
+    for (stats, family) in family_stats.iter().zip(["Str", "Dex", "Int"]) {
         let modifier = game_mod(&mods, &format!("SpiritPossessed{family}Player"));
         for &(name, kind, value) in *stats {
             let (stat_id, expected_kind, scale) = numeric_stat(name);

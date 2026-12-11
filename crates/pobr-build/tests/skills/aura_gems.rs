@@ -191,36 +191,36 @@ fn planted_banner_uses_its_level_radius_duration_and_glory_requirement() {
     use pobr_data::catalog::SkillDamageStat;
     const RADIUS: &str = "active_skill_base_area_of_effect_radius";
     const GLORY: &str = "active_skill_requires_X_glory";
-    let mut data = crate::test_data().clone();
     for (release, updated_rows) in [(false, false), (true, false), (true, true)] {
+        let mut data = crate::test_data().clone();
         std::sync::Arc::make_mut(&mut data.constants).poe_1_0_enemy_rules = release;
-        if updated_rows {
+        if !updated_rows {
             let set = &mut data
                 .skill_stat_sets
                 .get_mut("WarBannerPlayer")
                 .unwrap()
                 .sets[0];
-            set.constant_stats.retain(|s| s.stat != RADIUS);
+            set.constant_stats.push(SkillDamageStat {
+                stat: RADIUS.into(),
+                value: 60.0,
+            });
             set.constant_stats
                 .iter_mut()
                 .find(|s| s.stat == GLORY)
                 .unwrap()
-                .value = 100.0;
-            for (level, radius) in [(4, 45.0), (20, 61.0)] {
+                .value = 200.0;
+            for (level, old_duration) in [(4, 6_600.0), (20, 9_800.0)] {
                 let row = set
                     .levels
                     .iter_mut()
                     .find(|r| r.gem_level == level)
                     .unwrap();
+                row.stats.retain(|s| s.stat != RADIUS);
                 row.stats
                     .iter_mut()
                     .find(|s| s.stat == "base_skill_effect_duration")
                     .unwrap()
-                    .value = 10_000.0;
-                row.stats.push(SkillDamageStat {
-                    stat: RADIUS.into(),
-                    value: radius,
-                });
+                    .value = old_duration;
             }
         }
         for (level, new_radius, old_duration) in [(4, 45.0, 6.6), (20, 61.0, 9.8)] {
@@ -465,7 +465,7 @@ Implicits: 0</Item>
                 assert_eq!(
                     value,
                     if active && additional_quality {
-                        20.0
+                        12.0
                     } else {
                         0.0
                     }

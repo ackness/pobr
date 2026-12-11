@@ -98,14 +98,15 @@ fn pinnacle_of_power_scales_elemental_damage_whatever_the_skill() {
     assert!((gain(&data, BONESTORM, true, &as_fire) - 1.225).abs() < 1e-9);
 }
 
-/// Heightened Charges gives the benefit of each consumed charge a 20% chance
-/// to be doubled: on average 15% x 1.2 per charge. It supports the skill that
-/// consumes the charges, so it does nothing from another socket group.
+/// Heightened Charges gives the benefit of each consumed charge a 25% chance
+/// to be doubled: on average 15% x 1.25 per charge (56.25% rounded to 1.56).
+/// It supports the skill that consumes the charges, so it does nothing from
+/// another socket group.
 #[test]
 fn a_chance_to_double_consumed_charge_benefits_applies_to_the_supported_skill() {
     let data = data();
     let supported = gain_from(&data, FIREBALL, &[PINNACLE, HEIGHTENED_CHARGES], true, &[]);
-    assert!((supported - 1.54).abs() < 1e-9, "{supported}");
+    assert!((supported - 1.56).abs() < 1e-9, "{supported}");
 
     let beside_the_main_skill = average_hit(
         &data,
@@ -128,7 +129,7 @@ fn inhibitor_blocks_pinnacle_of_power_only_when_linked_to_pinnacle() {
     assert!((inhibited_buff - 1.0).abs() < 1e-9, "{inhibited_buff}");
 
     // Case B: Inhibitor on Fireball does not disable uninhibited Pinnacle of Power,
-    // while Fireball itself still gains Inhibitor's 4% more damage for held Power Charges.
+    // while Fireball itself still gains Inhibitor's 15% more damage while holding a charge.
     let main_inhibited_with_buff = average_hit(
         &data,
         &[FIREBALL, INHIBITOR].concat(),
@@ -140,8 +141,8 @@ fn inhibitor_blocks_pinnacle_of_power_only_when_linked_to_pinnacle() {
         average_hit(&data, &[FIREBALL, INHIBITOR].concat(), &[], true, &[]);
     let main_plain_no_buff = average_hit(&data, FIREBALL, &[], true, &[]);
     assert!(
-        (main_inhibited_no_buff / main_plain_no_buff - 1.04).abs() < 1e-9,
-        "Inhibitor 4% more damage per held charge type must remain active"
+        (main_inhibited_no_buff / main_plain_no_buff - 1.15).abs() < 1e-9,
+        "Inhibitor 15% more damage while holding a charge must remain active"
     );
     assert!(
         (main_inhibited_with_buff / main_inhibited_no_buff - 1.45).abs() < 1e-9,
@@ -180,12 +181,12 @@ fn spiral_volley_scales_with_frenzy_charges_heightened_charges_and_inhibitor() {
 
     let charged = weapon_output(&data, "Crude Bow", SPIRAL_VOLLEY, true);
     assert!(
-        (charged.chain_max - 3.0).abs() < 1e-9,
+        (charged.chain_max - 6.0).abs() < 1e-9,
         "{}",
         charged.chain_max
     );
     assert!(
-        (charged.total_hit_avg / base.total_hit_avg - 3.8).abs() < 1e-6,
+        (charged.total_hit_avg / base.total_hit_avg - 5.6).abs() < 1e-6,
         "{} vs {}",
         charged.total_hit_avg,
         base.total_hit_avg
@@ -198,12 +199,12 @@ fn spiral_volley_scales_with_frenzy_charges_heightened_charges_and_inhibitor() {
         true,
     );
     assert!(
-        (heightened.chain_max - 3.6).abs() < 1e-9,
+        (heightened.chain_max - 7.5).abs() < 1e-9,
         "{}",
         heightened.chain_max
     );
     assert!(
-        (heightened.total_hit_avg / base.total_hit_avg - 4.58).abs() < 1e-6,
+        (heightened.total_hit_avg / base.total_hit_avg - 7.31).abs() < 1e-6,
         "{} vs {}",
         heightened.total_hit_avg,
         base.total_hit_avg
@@ -217,8 +218,8 @@ fn spiral_volley_scales_with_frenzy_charges_heightened_charges_and_inhibitor() {
     );
     assert_eq!(inhibited.chain_max, 0.0);
     assert!(
-        (inhibited.total_hit_avg / base.total_hit_avg - 1.04).abs() < 1e-6,
-        "Inhibitor suppresses consumed charge bonuses while keeping 4% held MORE: {} vs {}",
+        (inhibited.total_hit_avg / base.total_hit_avg - 1.15).abs() < 1e-6,
+        "Inhibitor suppresses consumed charge bonuses while keeping 15% held MORE: {} vs {}",
         inhibited.total_hit_avg,
         base.total_hit_avg
     );
@@ -231,7 +232,7 @@ fn lightning_spear_and_ferocity_scale_with_frenzy_charges_and_respect_heightened
     const FEROCITY: &str = r#"<Gem gemId="Metadata/Items/Gem/SupportGemFerocity" skillId="SupportFerocityPlayer" nameSpec="Ferocity" level="1" quality="0" enabled="true"/>"#;
     let data = data();
 
-    // Lightning Spear consumes Frenzy Charges to gain additional Splits (+3 base, +3.6 with Heightened Charges, 0 with Inhibitor).
+    // Lightning Spear consumes Frenzy Charges to gain additional Splits (+3 base, +3.75 with Heightened Charges, 0 with Inhibitor).
     let spear_idle = weapon_output(&data, "Hardwood Spear", LIGHTNING_SPEAR, false);
     assert_eq!(spear_idle.split_count, 0.0);
 
@@ -249,7 +250,7 @@ fn lightning_spear_and_ferocity_scale_with_frenzy_charges_and_respect_heightened
         true,
     );
     assert!(
-        (spear_heightened.split_count - 3.6).abs() < 1e-9,
+        (spear_heightened.split_count - 3.75).abs() < 1e-9,
         "{}",
         spear_heightened.split_count
     );
@@ -297,7 +298,7 @@ fn lightning_spear_and_ferocity_scale_with_frenzy_charges_and_respect_heightened
         true,
     );
     assert!(
-        (arrow_heightened.action_rate / arrow_base.action_rate - 1.48).abs() < 1e-6,
+        (arrow_heightened.action_rate / arrow_base.action_rate - 1.50).abs() < 1e-6,
         "{} vs {}",
         arrow_heightened.action_rate,
         arrow_base.action_rate

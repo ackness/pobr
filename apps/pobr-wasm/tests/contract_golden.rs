@@ -3339,6 +3339,7 @@ fn materialized_request_matches_pob_code_calculation() {
             "class_name": decoded["character"]["class_name"],
             "ascendancy_name": decoded["character"]["ascendancy_name"],
         },
+        "tree_version": decoded["tree"]["tree_version"],
         "allocated_nodes": decoded["tree"]["allocated_nodes"],
         "attribute_choices": decoded["tree"]["attribute_choices"],
         "socket_groups": socket_groups,
@@ -4441,11 +4442,11 @@ mod support_coverage {
         // One final-per-count term gives 1.60, not five compounded 1.12 terms.
         for (config, factor) in [
             (json!({}), 1.00),
-            (json!({"conditionEnemyChilled": true}), 1.12),
-            (json!({"conditionEnemyFrozen": true}), 1.12),
+            (json!({"conditionEnemyChilled": true}), 1.05),
+            (json!({"conditionEnemyFrozen": true}), 1.05),
             (
                 json!({"conditionEnemyFrozen": true, "conditionEnemyChilled": true}),
-                1.24,
+                1.10,
             ),
             (
                 json!({
@@ -4455,7 +4456,7 @@ mod support_coverage {
                     "conditionEnemyShocked": true,
                     "conditionEnemyElectrocuted": true,
                 }),
-                1.60,
+                1.25,
             ),
         ] {
             for effective in [true, false] {

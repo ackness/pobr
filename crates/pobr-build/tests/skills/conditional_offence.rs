@@ -65,9 +65,9 @@ fn arc_remaining_chain_quality_scales_the_selected_hit() {
         let remaining = (capacity - used).max(0.0);
         assert_eq!(result.config().stat("ChainRemaining"), remaining);
         assert_eq!(result.config().multiplier("ChainRemaining"), remaining);
-        // Arc's additional quality gives 3% more projectile hit damage per
+        // Arc's additional quality gives 2% more projectile hit damage per
         // remaining chain at 20 quality. Chaining does not multiply hit rate.
-        close(result.output().total_hit_avg / hit, 1.0 + 0.03 * remaining);
+        close(result.output().total_hit_avg / hit, 1.0 + 0.02 * remaining);
         assert_eq!(result.output().action_rate, plain.output().action_rate);
     }
 }

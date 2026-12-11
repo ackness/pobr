@@ -45,13 +45,13 @@ pub fn gem_catalog_names_survive_shared_base_names() {
 
     // A named base beats an unnamed one that would win on id.
     data.base_item_names
-        .remove("Metadata/Items/Gems/SupportGemEmpoweredSparks");
+        .remove("Metadata/Items/Gems/SupportGemColdPenetration");
     let entries = gem_catalog_entries(&data, &zh_names, &cn_names);
-    let sparks = entries
+    let pen = entries
         .iter()
-        .find(|row| row.skill_id == "SupportEmpoweredSparksPlayer")
+        .find(|row| row.skill_id == "SupportElementalPenetrationPlayer")
         .unwrap();
-    assert_eq!(sparks.name, "Empowered Sparks II");
+    assert_eq!(pen.name, "Elemental Penetration");
 }
 
 pub fn gem_catalog_canonical_rows_ignore_insertion_order() {

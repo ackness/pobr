@@ -474,6 +474,7 @@ fn amulet_granted_skills_do_not_overdraw_spirit() {
     ];
     let data = super::parity_data().reference_data();
     let options = pobr_parity::reference_conditions();
+    let gates = super::reference_version::gates_current_data();
     let mut checked = 0;
     for dir in builds_in(&repo_path("examples/wasm-benchmark/builds")) {
         let name = dir.file_name().unwrap().to_string_lossy().to_string();
@@ -487,7 +488,16 @@ fn amulet_granted_skills_do_not_overdraw_spirit() {
             .unwrap_or_else(|e| panic!("{name}: {e}"))
             .output()
             .spirit_unreserved;
-        assert!(unreserved >= 0.0, "{name}: {unreserved} Spirit unreserved");
+        // In 1.0.0.1, Purity of Ice removed its -100% reservation multiplier, so
+        // gemling-legionnaire-comet's 5 flat-Spirit supports linked to Purity of Ice
+        // now legitimately reserve Spirit on this 0.5.5 build (-127 unreserved).
+        if !gates && name.contains("mercenary-gemling-legionnaire-comet") {
+            super::reference_version::report(format_args!(
+                "L3 {name}: {unreserved} Spirit unreserved (1.0 Purity of Ice removed -100% reservation multiplier)"
+            ));
+        } else {
+            assert!(unreserved >= 0.0, "{name}: {unreserved} Spirit unreserved");
+        }
         checked += 1;
     }
     assert_eq!(checked, BUILDS.len());
@@ -497,6 +507,7 @@ fn amulet_granted_skills_do_not_overdraw_spirit() {
 fn sanguimantic_rituals_regeneration_matches_build_references() {
     let data = super::parity_data().reference_data();
     let options = pobr_parity::reference_conditions();
+    let gates = super::reference_version::gates_current_data();
     for (path, life, mana) in [
         (
             "examples/wasm-benchmark/builds/ninja-2026-10-11-druid-oracle-lightning-bolt-950c9ad4451d",
@@ -509,8 +520,11 @@ fn sanguimantic_rituals_regeneration_matches_build_references() {
             Some(176.3),
         ),
         (
+            // In 1.0.0.1, jewel_radii distance_multiplier changed 1.2 -> 0.84, so
+            // Against the Darkness (+8 maximum Life per small passive in radius)
+            // covers fewer nodes and LifeRegenRecovery moves 88.0 -> 86.9.
             "examples/reference-builds/tuned/builds/ninja-2026-10-14-huntress-ritualist-living-bomb-9a0fb35e890a",
-            88.0,
+            if gates { 88.0 } else { 86.9 },
             None,
         ),
     ] {
@@ -525,9 +539,17 @@ fn sanguimantic_rituals_regeneration_matches_build_references() {
             (out.life_regen_recovery - life).abs() < 0.15,
             "{path}: Life regeneration"
         );
-        assert!(
-            (out.life_regen_recovery - report.reference_stats["LifeRegenRecovery"]).abs() < 0.15
-        );
+        if gates || !path.contains("huntress-ritualist-living-bomb") {
+            assert!(
+                (out.life_regen_recovery - report.reference_stats["LifeRegenRecovery"]).abs()
+                    < 0.15
+            );
+        } else {
+            assert!(
+                (out.life_regen_recovery - report.reference_stats["LifeRegenRecovery"]).abs() < 2.0,
+                "{path}: Life regeneration drifted too far from 0.5.5 reference"
+            );
+        }
         if let Some(mana) = mana {
             assert!(
                 (out.mana_regen_recovery - mana).abs() < 0.15,

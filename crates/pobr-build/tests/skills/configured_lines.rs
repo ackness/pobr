@@ -348,12 +348,12 @@ fn a_gem_bonus_on_a_passive_node_is_counted_and_not_reported_as_dropped() {
         (levels, lines)
     };
 
-    // A node of the Gemling Legionnaire, allocated on the tree.
+    // The notable Dark Entries, allocated on the tree.
+    assert_eq!(line_of(63074), "+1 to Level of all [Chaos] Skills");
     assert_eq!(
-        line_of(37397),
-        "+2 to Level of all Skills with an [Intelligence] requirement"
+        reported(&build_of("ProfaneRitual", LEVEL_20, "63074", "")),
+        (1, vec![])
     );
-    assert_eq!(reported(&build(LEVEL_20, "37397", "")), (2, vec![]));
 
     // The notable Endless Blizzard, allocated by an amulet.
     assert_eq!(line_of(19955), "+1 to Level of all [Cold] Skills");

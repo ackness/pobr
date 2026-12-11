@@ -125,22 +125,22 @@ fn ordinary_buff_copies_keep_strongest_quality_and_source() {
     let mut alternate_disabled = alternate_only.clone();
     alternate_disabled.enabled = false;
     let cases = [
-        (vec![coc(22), coc(50)], 50.0),
-        (vec![coc(50), coc(22)], 50.0),
-        (vec![coc(50), coc(50)], 50.0),
-        (vec![group_disabled, coc(22)], 22.0),
-        (vec![coc(22), gem_disabled], 22.0),
+        (vec![coc(22), coc(50)], 25.0),
+        (vec![coc(50), coc(22)], 25.0),
+        (vec![coc(50), coc(50)], 25.0),
+        (vec![group_disabled, coc(22)], 11.0),
+        (vec![coc(22), gem_disabled], 11.0),
         // Ordinary global buffs already include enabled alternate-set sources;
         // weapon-set binding alone does not disable their persistent buff.
-        (vec![alternate_only, coc(22)], 50.0),
-        (vec![alternate_disabled, coc(22)], 22.0),
+        (vec![alternate_only, coc(22)], 25.0),
+        (vec![alternate_disabled, coc(22)], 11.0),
     ];
     for (case, (copies, expected)) in cases.into_iter().enumerate() {
         let mut build = Build::new()
             .add_socket_group(SocketGroup::new().with_gem_skill("SparkPlayer", 20))
             .with_main_socket_group(1);
         // Advanced Thaumaturgy enables CoC's additional quality effect:
-        // 1% increased global critical hit chance per quality.
+        // 0.5% increased global critical hit chance per quality.
         build.tree.allocated_nodes.push(NodeId(14429));
         build.socket_groups.extend(copies);
         let result = calculate_with_data_session(
@@ -265,7 +265,7 @@ fn ice_bite_on_ice_nova_grants_conditional_cold_damage_to_frost_darts_once() {
         (vec![skill_disabled], 0.0),
         (vec![support_disabled], 0.0),
         (
-            vec![host("WindDancerPlayer", "SupportIceBitePlayerTwo")],
+            vec![host("ChargeRegulationPlayer", "SupportIceBitePlayerTwo")],
             0.0,
         ),
         (vec![weaker.clone()], 25.0),
@@ -569,7 +569,7 @@ Hardwood Spear
     );
 
     // Case B: Inhibitor on Lightning Spear keeps uninhibited Barrage's Frenzy repeats intact
-    // while retaining Inhibitor's 4% MORE damage for held Frenzy Charges.
+    // while retaining Inhibitor's 15% MORE damage while holding a charge.
     let main_inhibited_no_barrage = spear_calc(true, false, false);
     let main_inhibited_with_barrage = spear_calc(true, true, false);
     let barrage_multiplier = with_barrage.dps / plain.dps;
@@ -580,14 +580,14 @@ Hardwood Spear
         "Inhibitor on main skill must not suppress uninhibited Barrage: {inhibited_barrage_multiplier} vs {barrage_multiplier}"
     );
     assert!(
-        (main_inhibited_no_barrage.total_hit_avg / plain.total_hit_avg - 1.04).abs() < 1e-2,
-        "Inhibitor held-charge 4% MORE damage must stay active ({} vs {})",
+        (main_inhibited_no_barrage.total_hit_avg / plain.total_hit_avg - 1.15).abs() < 1e-2,
+        "Inhibitor held-charge 15% MORE damage must stay active ({} vs {})",
         main_inhibited_no_barrage.total_hit_avg,
         plain.total_hit_avg
     );
 
     // Case C: Flicker Strike + Inhibitor loses RemovablePowerCharge flicker burst (7 -> 1)
-    // while keeping Inhibitor's 4% MORE for held Power Charges.
+    // while keeping Inhibitor's 15% MORE while holding a charge.
     let flicker_calc = |with_inhibitor: bool| {
         let sup = if with_inhibitor {
             r#"<Gem gemId="Metadata/Items/Gem/SupportGemInhibitor" skillId="SupportChargeInhibitionPlayer" nameSpec="Inhibitor" level="1" quality="0" enabled="true"/>"#
@@ -617,8 +617,8 @@ Wrapped Quarterstaff
     assert_eq!(flicker_plain.average_burst_hits, 7.0);
     assert_eq!(flicker_inhibited.average_burst_hits, 1.0);
     assert!(
-        (flicker_inhibited.total_hit_avg / flicker_plain.total_hit_avg - 1.04).abs() < 1e-2,
-        "Flicker Strike with Inhibitor ({}) should keep 1.04x held MORE over baseline ({})",
+        (flicker_inhibited.total_hit_avg / flicker_plain.total_hit_avg - 1.15).abs() < 1e-2,
+        "Flicker Strike with Inhibitor ({}) should keep 1.15x held MORE over baseline ({})",
         flicker_inhibited.total_hit_avg,
         flicker_plain.total_hit_avg
     );

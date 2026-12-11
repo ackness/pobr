@@ -173,9 +173,10 @@ fn grenade_on_crossbow_is_exempt_from_reload() {
     }
 }
 
-/// Crossbow firing effects (e.g. Galvanic Shards) have 0 own cost in game data;
-/// the Mana cost lives on the sibling CrossbowAmmoSkill and is paid once per
-/// magazine reload cycle.
+/// Crossbow firing effects in 1.0.0.1 (e.g. Galvanic Rounds) carry their own
+/// per-shot Mana cost; when a firing effect has 0 own cost and its sibling
+/// CrossbowAmmoSkill carries the cost (pre-1.0 rules), the Mana cost is
+/// inherited from the ammo sibling and paid once per magazine reload cycle.
 #[test]
 fn crossbow_firing_skill_inherits_ammo_sibling_mana_cost() {
     let data = load_build_data();
@@ -188,27 +189,62 @@ fn crossbow_firing_skill_inherits_ammo_sibling_mana_cost() {
         .add_socket_group(
             SocketGroup::new()
                 .with_slot("weapon1")
-                .with_gem("Metadata/Items/Gem/SkillGemGalvanicShards")
-                .with_gem_skill("GalvanicShardsAmmoPlayer", 20),
+                .with_gem("Metadata/Items/Gem/SkillGemShockburstRounds")
+                .with_gem_skill("GalvanicRoundsAmmoPlayer", 20),
         )
         .set_item(EquipmentSlot::Weapon1, bare_weapon("Makeshift Crossbow"));
     let out = calculate_with_data(&build, &data, &opts()).expect("calculate");
-    // GalvanicShardsAmmoPlayer level 20 base cost is 44 Mana, paid once per reload cycle.
-    assert_eq!(out.mana_cost, 44.0, "should inherit lv20 ammo mana cost");
+    // In 1.0.0.1, GalvanicRoundsPlayer level 20 carries its own 18 Mana cost, paid per shot.
+    assert_eq!(
+        out.mana_cost, 18.0,
+        "should use lv20 firing skill mana cost"
+    );
     assert!(
-        out.mana_per_second_cost > 0.0 && out.mana_per_second_cost < 44.0 * out.action_rate,
+        (out.mana_per_second_cost - 18.0 * out.effective_action_rate).abs() < 1e-3,
+        "1.0 per-second mana cost should pay per shot at effective rate: {} vs {}",
+        out.mana_per_second_cost,
+        18.0 * out.effective_action_rate
+    );
+
+    // Legacy pre-1.0 data shape: firing skill has 0 own cost and inherits the
+    // sibling CrossbowAmmoSkill's Mana cost, paid once per reload cycle.
+    let mut legacy = data.clone();
+    std::sync::Arc::make_mut(&mut legacy.constants).poe_1_0_enemy_rules = false;
+    legacy
+        .granted_effects
+        .get_mut("GalvanicRoundsAmmoPlayer")
+        .expect("GalvanicRoundsAmmoPlayer")
+        .cost_types = vec![0];
+    legacy
+        .granted_effect_levels
+        .get_mut("GalvanicRoundsAmmoPlayer")
+        .expect("GalvanicRoundsAmmoPlayer levels")[19]
+        .cost_amounts = vec![44];
+    legacy
+        .granted_effect_levels
+        .get_mut("GalvanicRoundsPlayer")
+        .expect("GalvanicRoundsPlayer levels")[19]
+        .cost_amounts
+        .clear();
+    legacy.reset_derived_indexes();
+    let legacy_out = calculate_with_data(&build, &legacy, &opts()).expect("legacy calculate");
+    assert_eq!(
+        legacy_out.mana_cost, 44.0,
+        "should inherit lv20 ammo mana cost when firing skill has 0 own cost"
+    );
+    assert!(
+        legacy_out.mana_per_second_cost > 0.0
+            && legacy_out.mana_per_second_cost < 44.0 * legacy_out.action_rate,
         "per-second mana cost should divide by the reload cycle: {}",
-        out.mana_per_second_cost
+        legacy_out.mana_per_second_cost
     );
 }
 
-/// Fresh Clip II scales crossbow damage by 1% MORE per bolt reloaded in the
-/// past 8 seconds (computed from the reload cycle by default, and overridable
-/// via `multiplierBoltsReloadedPer8Seconds`).
+/// Fresh Clip II in 1.0.0.1 scales crossbow damage by 2% MORE per bolt reloaded
+/// in the past 4 seconds (computed from the reload cycle by default, and
+/// overridable via `BoltsReloadedPastFourSeconds`).
 #[test]
 fn fresh_clip_scales_crossbow_damage_and_respects_override() {
-    use pobr_rules::rules::config_interpreter::ConfigInputValue;
-
     let data = load_build_data();
     let mut effective_opts = opts();
     effective_opts.mode_effective = true;
@@ -228,16 +264,17 @@ fn fresh_clip_scales_crossbow_damage_and_respects_override() {
         bare.dps
     );
 
-    fresh_build.config.raw_inputs.values.insert(
-        "multiplierBoltsReloadedPer8Seconds".into(),
-        ConfigInputValue::Number(50.0),
-    );
+    fresh_build
+        .config
+        .multipliers
+        .insert("BoltsReloadedPastFourSeconds".into(), 25.0);
     let overridden = calculate_with_data(&fresh_build, &data, &effective_opts).expect("override");
-    // Explicit override of 50 bolts gives +50% MORE (1.50x) over bare damage (ignoring small armour shift on higher hit).
+    // Explicit override of 25 bolts at 2% MORE each gives +50% MORE (1.50x) over bare damage
+    // (ignoring small armour shift on higher hit).
     assert!(
         overridden.total_hit_avg > bare.total_hit_avg * 1.49
             && overridden.total_hit_avg < bare.total_hit_avg * 1.51,
-        "override of 50 bolts should give 1.50x hit avg: {} vs {}",
+        "override of 25 bolts should give 1.50x hit avg: {} vs {}",
         overridden.total_hit_avg,
         bare.total_hit_avg
     );

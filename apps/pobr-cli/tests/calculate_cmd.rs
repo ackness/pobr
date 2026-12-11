@@ -350,9 +350,8 @@ fn calculate_build_reports_a_triggered_spell_at_the_rate_of_triggers() {
         .energy_trigger
         .as_ref()
         .expect("the main skill is in a Cast on Critical");
-    // Comet alone: 100 for its second of base cast time, 200 for the second
-    // it adds to its total cast time.
-    assert_eq!(trigger.maximum_energy, 300.0);
+    // Comet alone in 1.0.0.1: 2.4 s base cast time -> 240 Energy (10 per 0.1 s).
+    assert_eq!(trigger.maximum_energy, 240.0);
     assert_eq!(trigger.source_skill.as_deref(), Some("SparkPlayer"));
     assert!(trigger.energy_per_critical_hit > 0.0);
     assert!(trigger.triggers_per_second > 0.0);
@@ -414,12 +413,12 @@ fn calculate_build_reports_a_rain_by_its_landing_arrows() {
         .rain
         .as_ref()
         .expect("the main skill is a rain");
-    // 169% increased and Projectile Acceleration III's 40% more: an arrow
-    // every 0.08 / (2.69 × 1.4) s, and the sixth after a hit is the first to
-    // land once 0.12 s have passed.
-    assert!((rain.landing_interval - 0.08 / (2.69 * 1.4)).abs() < 1e-9);
+    // 148% increased and Projectile Acceleration III's 40% increased (188%
+    // increased total in 1.0.0.1): an arrow every 0.08 / 2.88 s, and the fifth
+    // after a hit is the first to land once 0.12 s have passed.
+    assert!((rain.landing_interval - 0.08 / 2.88).abs() < 1e-9);
     assert_eq!(rain.hit_interval, 0.12);
-    assert_eq!(rain.arrows_per_hit, 6.0);
+    assert_eq!(rain.arrows_per_hit, 5.0);
     assert_eq!(report.output.action_rate, rain.hits_per_second);
 }
 

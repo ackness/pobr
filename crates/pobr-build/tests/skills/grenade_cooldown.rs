@@ -15,14 +15,14 @@ const EXTRA: &[&str] = &[
     "Skills fire 2 additional Projectiles",
 ];
 
-// Keep the real pack's effects, weapons, and parser rows. The synthetic
-// manifest selects the 1.0 rule without pretending to have a 1.0 passive tree.
-fn modern_pack(legacy: &BuildData) -> BuildData {
+// Keep the real pack's effects, weapons, and parser rows while selecting the
+// pre-1.0 rule flag through a synthetic manifest.
+fn legacy_pack(modern: &BuildData) -> BuildData {
     let root = pobr_gamedata::current_data_dir();
     let files = BTreeMap::from([
         (
             "manifest.json".into(),
-            br#"{"schema_version":2,"poe_version":"1.0.0","languages":[],"domains":{"base":[],"overlay":[]}}"#.to_vec(),
+            br#"{"schema_version":2,"poe_version":"0.5.5.10","languages":[],"domains":{"base":[],"overlay":[]}}"#.to_vec(),
         ),
         (
             "base/active_skill_types.json".into(),
@@ -34,9 +34,9 @@ fn modern_pack(legacy: &BuildData) -> BuildData {
         ),
     ]);
     let view = load_runtime_constants(&GameData::from_memory(files)).unwrap();
-    let mut modern = legacy.clone();
-    Arc::make_mut(&mut modern.constants).poe_1_0_enemy_rules = view.poe_1_0_enemy_rules;
-    modern
+    let mut legacy = modern.clone();
+    Arc::make_mut(&mut legacy.constants).poe_1_0_enemy_rules = view.poe_1_0_enemy_rules;
+    legacy
 }
 
 #[test]
@@ -64,13 +64,13 @@ fn grenades_spend_cooldown_per_projectile_in_the_1_0_calcs_detail_only() {
     };
     let crossbow = "Makeshift Crossbow";
     let spell = "FrostBombPlayer";
-    let legacy = crate::test_data();
-    let modern = modern_pack(legacy);
+    let modern = crate::test_data();
+    let legacy = legacy_pack(modern);
     assert!(!legacy.constants.poe_1_0_enemy_rules);
     assert!(modern.constants.poe_1_0_enemy_rules);
-    let old = calculate(legacy, 2, crossbow, spell, EXTRA);
-    let new = calculate(&modern, 2, crossbow, spell, EXTRA);
-    let one = calculate(&modern, 2, crossbow, spell, &[]);
+    let old = calculate(&legacy, 2, crossbow, spell, EXTRA);
+    let new = calculate(modern, 2, crossbow, spell, EXTRA);
+    let one = calculate(modern, 2, crossbow, spell, &[]);
 
     let rows = |out: &pobr_calc::calc::OutputTable| {
         extract_display_values(out)
@@ -123,7 +123,7 @@ fn grenades_spend_cooldown_per_projectile_in_the_1_0_calcs_detail_only() {
     assert_eq!(one_detail.context[2].value, one.output().projectile_count);
 
     let twice = calculate(
-        &modern,
+        modern,
         2,
         crossbow,
         spell,
@@ -142,7 +142,7 @@ fn grenades_spend_cooldown_per_projectile_in_the_1_0_calcs_detail_only() {
     );
 
     let recovered = calculate(
-        &modern,
+        modern,
         2,
         crossbow,
         spell,
@@ -150,7 +150,7 @@ fn grenades_spend_cooldown_per_projectile_in_the_1_0_calcs_detail_only() {
     );
     assert_eq!(rows(recovered.output()).unwrap().value, first * 2.0);
     let stocked = calculate(
-        &modern,
+        modern,
         2,
         crossbow,
         spell,
@@ -161,14 +161,14 @@ fn grenades_spend_cooldown_per_projectile_in_the_1_0_calcs_detail_only() {
     assert_eq!(rows(stocked.output()).unwrap().value, first);
 
     // Another crossbow-fired Grenade skill with a cooldown (Flash Grenade) gets the row in 1.0.
-    let flash_grenade = calculate(&modern, 1, crossbow, "FlashGrenadePlayer", &[]);
+    let flash_grenade = calculate(modern, 1, crossbow, "FlashGrenadePlayer", &[]);
     let flash_supply = rows(flash_grenade.output()).unwrap().value;
     assert!(flash_supply > 0.0);
     assert!(stat_detail(&flash_grenade, SUPPLY).is_some());
 
     // Legacy, a cooldown spell, a grenade without an active crossbow, and a totem-supported grenade do not.
-    let no_crossbow = calculate(&modern, 2, "Wooden Club", spell, &[]);
-    let non_grenade = calculate(&modern, 1, crossbow, spell, &[]);
+    let no_crossbow = calculate(modern, 2, "Wooden Club", spell, &[]);
+    let non_grenade = calculate(modern, 1, crossbow, spell, &[]);
     let mortar_build = parse_build(
         r#"<PathOfBuilding2>
 <Build level="80" className="Mercenary" mainSocketGroup="1"/>
@@ -183,7 +183,7 @@ Makeshift Crossbow
     )
     .unwrap();
     let mortar_grenade =
-        calculate_with_data_session(&mortar_build, &modern, &Default::default()).unwrap();
+        calculate_with_data_session(&mortar_build, modern, &Default::default()).unwrap();
     for session in [old, no_crossbow, non_grenade, mortar_grenade] {
         assert!(rows(session.output()).is_none());
         assert!(stat_detail(&session, SUPPLY).is_none());

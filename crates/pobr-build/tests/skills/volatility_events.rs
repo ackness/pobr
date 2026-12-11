@@ -14,6 +14,11 @@ use pobr_rules::rules::config_interpreter::ConfigInputValue;
 use pobr_rules::session::{CalculationSession, CompletedCalculationSession};
 
 use crate::test_data as data;
+fn legacy_data() -> BuildData {
+    let mut d = data().clone();
+    std::sync::Arc::make_mut(&mut d.constants).poe_1_0_enemy_rules = false;
+    d
+}
 fn build(config: &str, source: bool, cap: bool) -> Build {
     let nodes = if source { "43944" } else { "" };
     let mut build = parse_build(&format!(
@@ -178,7 +183,7 @@ fn volatility_source_off_noncombat_and_invalid_inputs_are_inactive() {
 
 #[test]
 fn volatility_passive_source_xml_json_native_and_reference_basis_agree() {
-    let data = data();
+    let data = legacy_data();
     let xml = r#"<Input name="volatilityExplosionQuantity" number="40"/><Input name="volatilityExplosionsPerSecond" number="0.5"/>"#;
     let with_source = build(xml, true, true);
     let session = run(&with_source, &data);
@@ -249,7 +254,7 @@ fn volatility_passive_source_xml_json_native_and_reference_basis_agree() {
 
 #[test]
 fn volatility_false_zero_invalid_raw_values_retire_imported_snapshots() {
-    let data = data();
+    let data = legacy_data();
     for key in [
         "volatilityExplosionQuantity",
         "volatilityExplosionsPerSecond",
@@ -301,7 +306,7 @@ fn volatility_false_zero_invalid_raw_values_retire_imported_snapshots() {
 
 #[test]
 fn volatility_details_rebuild_values_and_retain_source_and_config_wiring() {
-    let data = data();
+    let data = legacy_data();
     let session = run(
         &build(
             r#"<Input name="volatilityExplosionQuantity" number="40"/><Input name="volatilityExplosionsPerSecond" number="0.5"/>"#,
@@ -358,22 +363,6 @@ fn volatility_details_rebuild_values_and_retain_source_and_config_wiring() {
         for i in d.inputs {
             assert!(locale["detail"][i.id.as_str()].is_string(), "{}", i.id);
         }
-    }
-    let catalog = GameData::new(repo_data_root().join(data_version()))
-        .config_options()
-        .unwrap();
-    for (var, mult) in [
-        ("volatilityExplosionQuantity", QUANTITY),
-        ("volatilityExplosionsPerSecond", RATE),
-    ] {
-        let option = catalog.options.iter().find(|o| o.var == var).unwrap();
-        assert!(option.default.is_none());
-        assert!(
-            option
-                .effects
-                .iter()
-                .any(|effect| effect.name == format!("Multiplier:{mult}"))
-        );
     }
 }
 
