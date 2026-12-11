@@ -4136,7 +4136,7 @@
     },
     {
       "id": "blackflame_withered_fire_hits",
-      "pattern": "withered you inflict also increases (?:fire damage taken|fire hit damage taken by enemies)",
+      "pattern": "withered you inflict also increase[ds] fire (?:hit )?damage taken(?: by enemies)?",
       "mods": [
         {
           "name": "WitheredFireHits",
@@ -4150,6 +4150,7 @@
       "game_source": "wither_inflicted_also_does_fire; Blackflame (UniqueWitherInflictedAlsoIncreasesFireDamageTaken1); https://poe2db.tw/us/Version_1.0.0",
       "examples": [
         "Withered you inflict also increases Fire Damage taken",
+        "Withered you inflict also increases Fire Hit Damage taken",
         "Withered you inflict also increases Fire Hit damage taken by enemies"
       ],
       "source_note": "Accept the stored early-access item line and the 1.0 patch-note wording without the temporal qualifier. Only the 1.0 rule is modeled; it applies to Fire Hits from player-inflicted Withered."
@@ -8262,6 +8263,7 @@
       ],
       "batch": "S2",
       "verified": false,
+      "exporter": "absent",
       "game_source": "PoB2 #2639 ModParser elemental/chaos life-scaled added attack damage",
       "source_note": "Adds flat Fire Damage to Attacks equal to a percentage of maximum Life via PercentStat(Life), matching Bursting Decay's Physical life-scaling model.",
       "examples": [
@@ -8293,6 +8295,7 @@
       ],
       "batch": "S2",
       "verified": false,
+      "exporter": "absent",
       "game_source": "PoB2 #2639 ModParser elemental/chaos life-scaled added attack damage",
       "source_note": "Adds flat Cold Damage to Attacks equal to a percentage of maximum Life via PercentStat(Life).",
       "examples": [
@@ -8324,6 +8327,7 @@
       ],
       "batch": "S2",
       "verified": false,
+      "exporter": "absent",
       "game_source": "PoB2 #2639 ModParser elemental/chaos life-scaled added attack damage",
       "source_note": "Adds flat Lightning Damage to Attacks equal to a percentage of maximum Life via PercentStat(Life).",
       "examples": [
@@ -8355,6 +8359,7 @@
       ],
       "batch": "S2",
       "verified": false,
+      "exporter": "absent",
       "game_source": "PoB2 #2639 ModParser elemental/chaos life-scaled added attack damage",
       "source_note": "Adds flat Chaos Damage to Attacks equal to a percentage of maximum Life via PercentStat(Life).",
       "examples": [
@@ -8384,6 +8389,7 @@
       ],
       "batch": "S2",
       "verified": false,
+      "exporter": "absent",
       "game_source": "PoB2 #2638 ModParser elemental ailment magnitude",
       "source_note": "Scales Ignite via AilmentMagnitude (KeywordFlags::IGNITE) plus Chill and Shock magnitudes. Freeze buildup is not a magnitude stat in calc.",
       "examples": [
@@ -8416,6 +8422,7 @@
       ],
       "batch": "S2",
       "verified": false,
+      "exporter": "absent",
       "game_source": "PoB2 #2638 ModParser spell elemental ailment magnitude",
       "source_note": "Uses flags=['Spell'] alongside keyword_flags=['Ignite'] on AilmentMagnitude because keyword_flags matching is ANY-overlap in PoBR; putting Spell in keyword_flags would leak onto Attack Ignites or Spell Bleeds.",
       "examples": [
@@ -8443,6 +8450,7 @@
       ],
       "batch": "S2",
       "verified": false,
+      "exporter": "absent",
       "game_source": "PoB2 #2638 ModParser minion damaging ailment magnitude",
       "source_note": "Forwards AilmentMagnitude INC scoped to Poison/Bleed/Ignite into MinionModifier LIST.",
       "examples": [
@@ -8470,6 +8478,7 @@
       ],
       "batch": "S2",
       "verified": false,
+      "exporter": "absent",
       "game_source": "PoE2DB 1.0 preview unique (Every Rage also grants 2 to 3 Added Physical Damage to Melee Attacks)",
       "source_note": "Matches mod_parser_rules 'every rage also grants' convention by scaling with Multiplier:RageEffect and scoping to Attack + Melee flags.",
       "examples": [
@@ -8497,6 +8506,7 @@
       ],
       "batch": "S2",
       "verified": false,
+      "exporter": "absent",
       "game_source": "PoE2DB 1.0 preview unique Rage melee added damage variant",
       "source_note": "Matches mod_parser_rules 'every rage also grants' convention by scaling with Multiplier:RageEffect and scoping to Attack + Melee flags.",
       "examples": [
@@ -8524,6 +8534,7 @@
       ],
       "batch": "S2",
       "verified": false,
+      "exporter": "absent",
       "game_source": "PoE2DB 1.0 preview unique Rage melee added damage variant",
       "source_note": "Matches mod_parser_rules 'every rage also grants' convention by scaling with Multiplier:RageEffect and scoping to Attack + Melee flags.",
       "examples": [
@@ -8551,6 +8562,7 @@
       ],
       "batch": "S2",
       "verified": false,
+      "exporter": "absent",
       "game_source": "PoE2DB 1.0 preview unique Rage melee added damage variant",
       "source_note": "Matches mod_parser_rules 'every rage also grants' convention by scaling with Multiplier:RageEffect and scoping to Attack + Melee flags.",
       "examples": [
@@ -8578,6 +8590,7 @@
       ],
       "batch": "S2",
       "verified": false,
+      "exporter": "absent",
       "game_source": "PoE2DB 1.0 preview unique Rage melee added damage variant",
       "source_note": "Matches mod_parser_rules 'every rage also grants' convention by scaling with Multiplier:RageEffect and scoping to Attack + Melee flags.",
       "examples": [
@@ -8601,6 +8614,7 @@
       ],
       "batch": "S2",
       "verified": false,
+      "exporter": "absent",
       "game_source": "PoE2DB 1.0 preview unique (Hits with this Weapon Penetrate 50% Cold Resistance against Frozen Enemies)",
       "source_note": "Replaces partial unparsed='Hits' parse with full Hit-flagged ColdPenetration BASE gated on {Hand}Attack and enemy Frozen state.",
       "examples": [
@@ -8624,6 +8638,7 @@
       ],
       "batch": "S2",
       "verified": false,
+      "exporter": "absent",
       "game_source": "PoE2DB 1.0 preview unique penetration against Chilled enemies",
       "source_note": "Full Hit-flagged ColdPenetration BASE gated on {Hand}Attack and enemy Chilled state.",
       "examples": [
@@ -8647,6 +8662,7 @@
       ],
       "batch": "S2",
       "verified": false,
+      "exporter": "absent",
       "game_source": "PoE2DB 1.0 preview unique penetration against Ignited enemies",
       "source_note": "Full Hit-flagged FirePenetration BASE gated on {Hand}Attack and enemy Ignited state.",
       "examples": [
@@ -8670,6 +8686,7 @@
       ],
       "batch": "S2",
       "verified": false,
+      "exporter": "absent",
       "game_source": "PoE2DB 1.0 preview unique penetration against Shocked enemies",
       "source_note": "Full Hit-flagged LightningPenetration BASE gated on {Hand}Attack and enemy Shocked state.",
       "examples": [
@@ -8689,6 +8706,7 @@
       ],
       "batch": "S2",
       "verified": false,
+      "exporter": "absent",
       "game_source": "PoE2DB 1.0 preview unique (Every Rage also grants 1 Life gained per enemy killed)",
       "source_note": "Matches special_mods 'every rage also grants' convention by scaling LifeOnKill BASE with Multiplier:RageEffect.",
       "examples": [
@@ -8707,6 +8725,7 @@
       ],
       "batch": "S2",
       "verified": false,
+      "exporter": "absent",
       "game_source": "PoE2DB 1.0 preview unique (Life Leech recovers based on your Cold damage as well as Physical damage)",
       "source_note": "Symmetric with life_leech_recovers_based_on_your_lightning_damage_as_well_as_physical; consumed by calc::survivability leech source checks.",
       "examples": [
@@ -8725,6 +8744,7 @@
       ],
       "batch": "S2",
       "verified": false,
+      "exporter": "absent",
       "game_source": "PoE2DB 1.0 preview unique Fire variant",
       "source_note": "Symmetric with Lightning/Cold Life Leech damage-type extension rules; consumed by calc::survivability.",
       "examples": [
@@ -8761,6 +8781,7 @@
       ],
       "batch": "S2",
       "verified": false,
+      "exporter": "absent",
       "game_source": "PoE2DB 1.0 preview unique (10% of Fire Damage prevented Recouped as Life)",
       "source_note": "Consumed by calc::ehp mitigated hit accumulation and calc::survivability::life_recoup_terms.",
       "examples": [
@@ -8779,6 +8800,7 @@
       ],
       "batch": "S2",
       "verified": false,
+      "exporter": "absent",
       "game_source": "Symmetric Cold variant of prevented elemental damage Life recoup",
       "source_note": "Consumed by calc::ehp mitigated hit accumulation and calc::survivability::life_recoup_terms.",
       "examples": [
@@ -8797,6 +8819,7 @@
       ],
       "batch": "S2",
       "verified": false,
+      "exporter": "absent",
       "game_source": "Symmetric Lightning variant of prevented elemental damage Life recoup",
       "source_note": "Consumed by calc::ehp mitigated hit accumulation and calc::survivability::life_recoup_terms.",
       "examples": [
@@ -8825,6 +8848,7 @@
       ],
       "batch": "S2",
       "verified": false,
+      "exporter": "absent",
       "game_source": "Elemental variant of prevented elemental damage Life recoup",
       "source_note": "Expands to Fire/Cold/LightningDamagePreventedLifeRecoup BASE so each element's mitigated hit accumulation feeds Life recoup.",
       "examples": [
@@ -8843,6 +8867,7 @@
       ],
       "batch": "S2",
       "verified": false,
+      "exporter": "absent",
       "game_source": "PoE2DB 1.0 preview unique (You cannot increase the Rarity of Items found)",
       "source_note": "Caps effective_loot_rarity_mod at 1.0 in calc::sidebar while preserving reductions below 1.0.",
       "examples": [
@@ -8861,6 +8886,7 @@
       ],
       "batch": "S2",
       "verified": false,
+      "exporter": "absent",
       "game_source": "PoE2DB 1.0 preview unique (You have no Lightning Resistance)",
       "source_note": "Matches you_have_no_mana OVERRIDE 0 convention; consumed by offence::resolve_resistance and defence mitigation.",
       "examples": [
@@ -8879,6 +8905,7 @@
       ],
       "batch": "S2",
       "verified": false,
+      "exporter": "absent",
       "game_source": "Symmetric Fire variant of zero-resistance override",
       "source_note": "Matches you_have_no_lightning_resistance OVERRIDE 0 convention.",
       "examples": [
@@ -8897,6 +8924,7 @@
       ],
       "batch": "S2",
       "verified": false,
+      "exporter": "absent",
       "game_source": "Symmetric Cold variant of zero-resistance override",
       "source_note": "Matches you_have_no_lightning_resistance OVERRIDE 0 convention.",
       "examples": [
@@ -8915,6 +8943,7 @@
       ],
       "batch": "S2",
       "verified": false,
+      "exporter": "absent",
       "game_source": "Symmetric Chaos variant of zero-resistance override",
       "source_note": "Matches you_have_no_lightning_resistance OVERRIDE 0 convention.",
       "examples": [

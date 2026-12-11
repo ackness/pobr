@@ -2826,16 +2826,29 @@ fn fill_ailments(env: &mut Env, fallback_ranges: &[StoredDamageRange]) {
 
     // Damaging ailments: bleed / ignite / poison (Stored-family per-pass + CHANCE_AILMENT merge)
     for kind in [AilmentType::Bleed, AilmentType::Ignite, AilmentType::Poison] {
-        let results: Vec<AilmentPassResult> = passes
+        let independent_poison =
+            kind == AilmentType::Poison && has_unlimited_poison && passes.len() == 2;
+        let mut surviving_scopes: Vec<(&AilmentPassCtx, &CalcConfig, Option<f64>)> = Vec::new();
+        let mut results: Vec<AilmentPassResult> = passes
             .iter()
             .filter_map(|ctx| {
                 let pass_cfg = &scopes.iter().find(|(hand, _)| *hand == ctx.hand)?.1;
-                let speed = if let Some(cadence) = pass_cfg.hand_cadence.as_deref() {
+                let cadence_rate = pass_cfg.hand_cadence.as_deref().map(|cadence| {
                     cadence.dps_rate.max(0.0)
                         * super::scaled_damage::dps_end_factors(player, pass_cfg, None)
                             .dps_multiplier
                             .max(0.0)
-                } else if kind == AilmentType::Poison && has_unlimited_poison && passes.len() == 2 {
+                });
+                let speed = if let Some(per_hand_rate) = cadence_rate {
+                    if independent_poison || passes.len() != 2 {
+                        per_hand_rate
+                    } else {
+                        // Shared-pool finite ailments merge via max/convex weighting in
+                        // merge_ailment_passes rather than summing both hands, so both-hand
+                        // estimates need the combined dual-wield application rate.
+                        2.0 * per_hand_rate
+                    }
+                } else if independent_poison {
                     // Alternating attacks use each weapon every second action;
                     // simultaneous dual hits use both each action. Summing
                     // uncapped instances must not double the application rate.
@@ -2849,7 +2862,7 @@ fn fill_ailments(env: &mut Env, fallback_ranges: &[StoredDamageRange]) {
                 } else {
                     ctx.speed
                 };
-                damaging_ailment_for_pass(
+                let result = damaging_ailment_for_pass(
                     kind,
                     ctx,
                     speed,
@@ -2859,9 +2872,31 @@ fn fill_ailments(env: &mut Env, fallback_ranges: &[StoredDamageRange]) {
                     threshold,
                     never_from_crit,
                     &mut trace,
-                )
+                )?;
+                surviving_scopes.push((ctx, pass_cfg, cadence_rate));
+                Some(result)
             })
             .collect();
+        // If only one weapon inflicts a finite-cap ailment, its true cadence is
+        // that single weapon's per-hand rate rather than the combined two-hand rate.
+        if passes.len() == 2
+            && results.len() == 1
+            && !(kind == AilmentType::Poison && has_unlimited_poison)
+            && let Some(&(ctx, pass_cfg, Some(per_hand_rate))) = surviving_scopes.first()
+            && let Some(single) = damaging_ailment_for_pass(
+                kind,
+                ctx,
+                per_hand_rate,
+                player,
+                enemy,
+                pass_cfg,
+                threshold,
+                never_from_crit,
+                &mut trace,
+            )
+        {
+            results[0] = single;
+        }
         let Some((dps, stacked, active, max_stacks, merge)) = merge_ailment_passes(&results) else {
             continue;
         };

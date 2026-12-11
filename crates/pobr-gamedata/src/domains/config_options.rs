@@ -57,11 +57,25 @@ const OWNED_CONFIG_OPTIONS: &[(&str, &str)] = &[
     ),
 ];
 
+/// Quest reward variables retired in 1.0 and excluded from UI and calculation.
+pub const RETIRED_1_0_QUEST_VARS: &[&str] = &["questInterlude 2QimahSeven Pillars"];
+
 /// Calculation options available without a compatibility catalog.
 pub fn owned_config_options() -> &'static [ConfigOptionDef] {
-    static OPTIONS: LazyLock<Vec<ConfigOptionDef>> =
+    owned_config_options_for_rules(false)
+}
+
+/// Calculation options available without a compatibility catalog for the active ruleset.
+pub fn owned_config_options_for_rules(poe_1_0: bool) -> &'static [ConfigOptionDef] {
+    static LEGACY_OPTIONS: LazyLock<Vec<ConfigOptionDef>> =
         LazyLock::new(|| calculation_options(Vec::new(), false));
-    OPTIONS.as_slice()
+    static ONE_ZERO_OPTIONS: LazyLock<Vec<ConfigOptionDef>> =
+        LazyLock::new(|| calculation_options(Vec::new(), true));
+    if poe_1_0 {
+        ONE_ZERO_OPTIONS.as_slice()
+    } else {
+        LEGACY_OPTIONS.as_slice()
+    }
 }
 
 fn calculation_options(compatibility: Vec<ConfigOptionDef>, poe_1_0: bool) -> Vec<ConfigOptionDef> {
@@ -69,6 +83,14 @@ fn calculation_options(compatibility: Vec<ConfigOptionDef>, poe_1_0: bool) -> Ve
         .into_iter()
         .map(|option| (option.var.clone(), option))
         .collect();
+    if poe_1_0 {
+        let patch: ConfigOptionsDef =
+            serde_json::from_str(include_str!("config_options/poe_1_0.json"))
+                .expect("bundled 1.0 config options are valid");
+        for option in patch.options {
+            options.entry(option.var.clone()).or_insert(option);
+        }
+    }
     for (name, text) in OWNED_CONFIG_OPTIONS {
         let file_name: &str = name;
         if poe_1_0 && file_name == "volatility_config_options.json" {
@@ -170,7 +192,9 @@ impl GameData {
             // Old build codes keep the saved stack count, not a fictional amount of stored Life.
             // Qimah Seven Pillars rewards were removed in 1.0.0.
             rows.retain(|row| {
-                row["var"] != "questInterlude 2QimahSeven Pillars"
+                row["var"]
+                    .as_str()
+                    .is_none_or(|var| !RETIRED_1_0_QUEST_VARS.contains(&var))
                     && (row["var"] != "conditionCorruptingCryStages"
                         || !row["effects"].as_array().is_some_and(|effects| {
                             effects.len() == 1
