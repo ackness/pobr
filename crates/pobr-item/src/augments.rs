@@ -237,6 +237,19 @@ pub fn slot_types(base: &BaseItemDef, subtype: Option<&str>) -> Option<(&'static
     Some((broad, specific))
 }
 
+/// Default PoE2 socket limit by item class for new bases absent from the legacy
+/// `base_item_overrides.json` snapshot (e.g. 1.0 `TrapTool`, new swords/daggers/armours).
+fn default_socket_limit(base: &BaseItemDef) -> Option<u32> {
+    match base.item_class.as_str() {
+        "Body Armour" | "Bow" | "Crossbow" | "FishingRod" | "Staff" | "Talisman" | "TrapTool"
+        | "Two Hand Axe" | "Two Hand Mace" | "Two Hand Sword" | "Warstaff" => Some(4),
+        "Boots" | "Claw" | "Dagger" | "Flail" | "Focus" | "Gloves" | "Helmet" | "One Hand Axe"
+        | "One Hand Mace" | "One Hand Sword" | "Sceptre" | "Spear" | "Wand" => Some(3),
+        name if pobr_data::item::is_shield_item_class(name) => Some(3),
+        _ => None,
+    }
+}
+
 /// The slot entries of `rune` keyed by either the broad or the specific slot.
 pub fn matching_slots<'a>(rune: &'a RuneDef, broad: &str, specific: &str) -> Vec<&'a RuneSlotDef> {
     let shield_fallback = matches!(specific, "tower shield" | "crest shield" | "targe");
@@ -409,7 +422,9 @@ pub fn analyze_item_augments(
     let base_override = overrides
         .as_ref()
         .and_then(|all| all.overrides.iter().find(|entry| entry.name == base.name));
-    let limit = base_override.and_then(|entry| entry.socket_limit);
+    let limit = base_override
+        .and_then(|entry| entry.socket_limit)
+        .or_else(|| default_socket_limit(base));
     let subtype = base_override.and_then(|entry| entry.sub_type.as_deref());
     let Some((broad, specific)) = slot_types(base, subtype) else {
         info.reject("unsupported_item_type");

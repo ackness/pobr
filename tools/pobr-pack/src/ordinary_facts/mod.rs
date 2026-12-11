@@ -20,7 +20,7 @@ mod stat_descriptions;
 mod stat_set_codec;
 mod totem_varieties;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
@@ -80,6 +80,7 @@ impl BranchCodecArgs {
 pub(crate) struct DomainOutput {
     pub files: BTreeMap<String, Vec<u8>>,
     pub issue_count: usize,
+    pub issue_kinds: BTreeSet<String>,
 }
 
 pub(crate) fn pretty_bytes(value: &impl Serialize) -> Result<Vec<u8>, String> {
@@ -88,14 +89,25 @@ pub(crate) fn pretty_bytes(value: &impl Serialize) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-fn finish_coverage(coverage: Coverage, receipt: &mut serde_json::Value) -> Result<usize, String> {
+fn finish_coverage(
+    coverage: Coverage,
+    receipt: &mut serde_json::Value,
+) -> Result<(usize, BTreeSet<String>), String> {
     coverage.finish(receipt)?;
+    let mut kinds = BTreeSet::new();
     let count = receipt
         .get("coverage")
         .and_then(|c| c.get("issues"))
         .and_then(|v| v.as_array())
-        .map_or(0, Vec::len);
-    Ok(count)
+        .map_or(0, |issues| {
+            for issue in issues {
+                if let Some(kind) = issue.get("kind").and_then(|k| k.as_str()) {
+                    kinds.insert(kind.to_owned());
+                }
+            }
+            issues.len()
+        });
+    Ok((count, kinds))
 }
 
 pub(crate) fn run_stats_mods(facts: &mut VerifiedFacts) -> Result<DomainOutput, String> {
@@ -108,6 +120,7 @@ pub(crate) fn run_stats_mods(facts: &mut VerifiedFacts) -> Result<DomainOutput, 
     Ok(DomainOutput {
         files,
         issue_count: 0,
+        issue_kinds: BTreeSet::new(),
     })
 }
 
@@ -137,6 +150,7 @@ pub(crate) fn run_base_items(
     Ok(DomainOutput {
         files,
         issue_count: 0,
+        issue_kinds: BTreeSet::new(),
     })
 }
 
@@ -147,13 +161,17 @@ pub(crate) fn run_skills(
     facts.ensure_tables(&skills::TABLES)?;
     let mut coverage = Coverage::new(mode, "skills");
     let mut converted = skills::convert(facts, &mut coverage)?;
-    let issue_count = finish_coverage(coverage, &mut converted.receipt)?;
+    let (issue_count, issue_kinds) = finish_coverage(coverage, &mut converted.receipt)?;
     let files = converted
         .base
         .into_iter()
         .map(|(k, v)| (format!("base/{k}"), v))
         .collect();
-    Ok(DomainOutput { files, issue_count })
+    Ok(DomainOutput {
+        files,
+        issue_count,
+        issue_kinds,
+    })
 }
 
 pub(crate) fn run_gem_quality(
@@ -167,13 +185,17 @@ pub(crate) fn run_gem_quality(
     facts.ensure_tables(policy.tables())?;
     let mut coverage = Coverage::new(mode, "gem-quality");
     let mut converted = quality::convert(facts, policy, &mut coverage)?;
-    let issue_count = finish_coverage(coverage, &mut converted.receipt)?;
+    let (issue_count, issue_kinds) = finish_coverage(coverage, &mut converted.receipt)?;
     let files = converted
         .overlay
         .into_iter()
         .map(|(k, v)| (format!("overlay/{k}"), v))
         .collect();
-    Ok(DomainOutput { files, issue_count })
+    Ok(DomainOutput {
+        files,
+        issue_count,
+        issue_kinds,
+    })
 }
 
 pub(crate) fn run_stat_set_codec(
@@ -184,13 +206,17 @@ pub(crate) fn run_stat_set_codec(
     facts.ensure_tables(&stat_set_codec::TABLES)?;
     let mut coverage = Coverage::new(mode, "stat-set-codec");
     let mut converted = stat_set_codec::convert(facts, codec, &mut coverage)?;
-    let issue_count = finish_coverage(coverage, &mut converted.receipt)?;
+    let (issue_count, issue_kinds) = finish_coverage(coverage, &mut converted.receipt)?;
     let files = converted
         .overlay
         .into_iter()
         .map(|(k, v)| (format!("overlay/{k}"), v))
         .collect();
-    Ok(DomainOutput { files, issue_count })
+    Ok(DomainOutput {
+        files,
+        issue_count,
+        issue_kinds,
+    })
 }
 
 pub(crate) fn run_gem_effects(
@@ -201,13 +227,17 @@ pub(crate) fn run_gem_effects(
     facts.ensure_tables(&gem_effects::TABLES)?;
     let mut coverage = Coverage::new(mode, "gem-effects");
     let mut converted = gem_effects::convert(facts, codec, &mut coverage)?;
-    let issue_count = finish_coverage(coverage, &mut converted.receipt)?;
+    let (issue_count, issue_kinds) = finish_coverage(coverage, &mut converted.receipt)?;
     let files = converted
         .overlay
         .into_iter()
         .map(|(k, v)| (format!("overlay/{k}"), v))
         .collect();
-    Ok(DomainOutput { files, issue_count })
+    Ok(DomainOutput {
+        files,
+        issue_count,
+        issue_kinds,
+    })
 }
 
 pub(crate) fn run_monster_resistances(facts: &mut VerifiedFacts) -> Result<DomainOutput, String> {
@@ -221,6 +251,7 @@ pub(crate) fn run_monster_resistances(facts: &mut VerifiedFacts) -> Result<Domai
     Ok(DomainOutput {
         files,
         issue_count: 0,
+        issue_kinds: BTreeSet::new(),
     })
 }
 
@@ -235,6 +266,7 @@ pub(crate) fn run_totem_varieties(facts: &mut VerifiedFacts) -> Result<DomainOut
     Ok(DomainOutput {
         files,
         issue_count: 0,
+        issue_kinds: BTreeSet::new(),
     })
 }
 
@@ -249,6 +281,7 @@ pub(crate) fn run_monster_scaling(facts: &mut VerifiedFacts) -> Result<DomainOut
     Ok(DomainOutput {
         files,
         issue_count: 0,
+        issue_kinds: BTreeSet::new(),
     })
 }
 
@@ -261,13 +294,17 @@ pub(crate) fn run_skill_stat_map(
     facts.ensure_tables(&skill_stat_map::TABLES)?;
     let mut coverage = Coverage::new(mode, "skill-stat-map");
     let mut converted = skill_stat_map::convert(facts, codec, branch, &mut coverage)?;
-    let issue_count = finish_coverage(coverage, &mut converted.receipt)?;
+    let (issue_count, issue_kinds) = finish_coverage(coverage, &mut converted.receipt)?;
     let files = converted
         .overlay
         .into_iter()
         .map(|(k, v)| (format!("overlay/{k}"), v))
         .collect();
-    Ok(DomainOutput { files, issue_count })
+    Ok(DomainOutput {
+        files,
+        issue_count,
+        issue_kinds,
+    })
 }
 
 pub(crate) fn run_skill_overrides(
@@ -279,13 +316,17 @@ pub(crate) fn run_skill_overrides(
     facts.ensure_tables(&skill_overrides::TABLES)?;
     let mut coverage = Coverage::new(mode, "skill-overrides");
     let mut converted = skill_overrides::convert(facts, codec, branch, &mut coverage)?;
-    let issue_count = finish_coverage(coverage, &mut converted.receipt)?;
+    let (issue_count, issue_kinds) = finish_coverage(coverage, &mut converted.receipt)?;
     let files = converted
         .overlay
         .into_iter()
         .map(|(k, v)| (format!("overlay/{k}"), v))
         .collect();
-    Ok(DomainOutput { files, issue_count })
+    Ok(DomainOutput {
+        files,
+        issue_count,
+        issue_kinds,
+    })
 }
 
 pub(crate) fn run_minions(
@@ -307,13 +348,17 @@ pub(crate) fn run_minions(
         supplement,
         &mut coverage,
     )?;
-    let issue_count = finish_coverage(coverage, &mut converted.receipt)?;
+    let (issue_count, issue_kinds) = finish_coverage(coverage, &mut converted.receipt)?;
     let files = converted
         .overlay
         .into_iter()
         .map(|(k, v)| (format!("overlay/{k}"), v))
         .collect();
-    Ok(DomainOutput { files, issue_count })
+    Ok(DomainOutput {
+        files,
+        issue_count,
+        issue_kinds,
+    })
 }
 
 pub(crate) fn run_spectres(
@@ -335,13 +380,17 @@ pub(crate) fn run_spectres(
         supplement,
         &mut coverage,
     )?;
-    let issue_count = finish_coverage(coverage, &mut converted.receipt)?;
+    let (issue_count, issue_kinds) = finish_coverage(coverage, &mut converted.receipt)?;
     let files = converted
         .overlay
         .into_iter()
         .map(|(k, v)| (format!("overlay/{k}"), v))
         .collect();
-    Ok(DomainOutput { files, issue_count })
+    Ok(DomainOutput {
+        files,
+        issue_count,
+        issue_kinds,
+    })
 }
 
 pub(crate) fn run_granted_effect_minions(
@@ -352,13 +401,17 @@ pub(crate) fn run_granted_effect_minions(
     facts.ensure_tables(&minion_links::TABLES)?;
     let mut coverage = Coverage::new(mode, "granted-effect-minions");
     let mut converted = minion_links::convert(facts, codec, &mut coverage)?;
-    let issue_count = finish_coverage(coverage, &mut converted.receipt)?;
+    let (issue_count, issue_kinds) = finish_coverage(coverage, &mut converted.receipt)?;
     let files = converted
         .overlay
         .into_iter()
         .map(|(k, v)| (format!("overlay/{k}"), v))
         .collect();
-    Ok(DomainOutput { files, issue_count })
+    Ok(DomainOutput {
+        files,
+        issue_count,
+        issue_kinds,
+    })
 }
 
 pub(crate) fn run_boss_poise(
@@ -371,6 +424,7 @@ pub(crate) fn run_boss_poise(
     Ok(DomainOutput {
         files,
         issue_count: 0,
+        issue_kinds: BTreeSet::new(),
     })
 }
 
@@ -388,6 +442,7 @@ pub(crate) fn run_runtime_constants(
     Ok(DomainOutput {
         files,
         issue_count: 0,
+        issue_kinds: BTreeSet::new(),
     })
 }
 
@@ -403,13 +458,17 @@ pub(crate) fn run_passive_tree(
     let mut coverage = Coverage::new(mode, "passive-tree");
     let mut converted =
         passive_tree::convert_with_refresh(facts, codec, Some(refresh), supplement, &mut coverage)?;
-    let issue_count = finish_coverage(coverage, &mut converted.receipt)?;
+    let (issue_count, issue_kinds) = finish_coverage(coverage, &mut converted.receipt)?;
     let files = converted
         .base
         .into_iter()
         .map(|(k, v)| (format!("base/{k}"), v))
         .collect();
-    Ok(DomainOutput { files, issue_count })
+    Ok(DomainOutput {
+        files,
+        issue_count,
+        issue_kinds,
+    })
 }
 
 pub(crate) fn run_socketables(
@@ -421,13 +480,17 @@ pub(crate) fn run_socketables(
     facts.ensure_tables(&socketables::TABLES)?;
     let mut coverage = Coverage::new(mode, "socketables");
     let mut converted = socketables::convert(facts, codec, descriptions, &mut coverage)?;
-    let issue_count = finish_coverage(coverage, &mut converted.receipt)?;
+    let (issue_count, issue_kinds) = finish_coverage(coverage, &mut converted.receipt)?;
     let files = converted
         .overlay
         .into_iter()
         .map(|(k, v)| (format!("overlay/{k}"), v))
         .collect();
-    Ok(DomainOutput { files, issue_count })
+    Ok(DomainOutput {
+        files,
+        issue_count,
+        issue_kinds,
+    })
 }
 
 pub(crate) fn run_stat_descriptions(
@@ -442,5 +505,6 @@ pub(crate) fn run_stat_descriptions(
     Ok(DomainOutput {
         files,
         issue_count: 0,
+        issue_kinds: BTreeSet::new(),
     })
 }

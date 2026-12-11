@@ -1418,6 +1418,9 @@
     },
     "Metadata/Items/SoulCores/TalismanFox": {
       "effects_sha256": "88a12aaab070e5c59551160475c3039317f548115eac29b198a5b717f8e94248",
+      "effects_sha256_aliases": [
+        "8c1f9d6ef39e1a4fa6b4a1f8831fed679ee8723c59ebe1a4f327b82e26c40d01"
+      ],
       "name": "Fox Idol"
     },
     "Metadata/Items/SoulCores/TalismanMonkey": {
@@ -1528,6 +1531,38 @@
     "AncientAugment": "AncientAugment",
     "GenericLimit1": null,
     "GenericLimit2": null
+  },
+  "normal_compound_zeroes": {
+    "Metadata/Items/SoulCores/RuneEnhance": {
+      "category": "Martial Weapon",
+      "descriptor_sha256": "4bc49d72e045f54569085ec20187621b00708a885580405254dcdbe2e49be663",
+      "member": "local_weapon_no_physical_damage",
+      "packet": "normal"
+    },
+    "Metadata/Items/SoulCores/RuneEnhanceGreater": {
+      "category": "Martial Weapon",
+      "descriptor_sha256": "4bc49d72e045f54569085ec20187621b00708a885580405254dcdbe2e49be663",
+      "member": "local_weapon_no_physical_damage",
+      "packet": "normal"
+    },
+    "Metadata/Items/SoulCores/RuneEnhanceLesser": {
+      "category": "Martial Weapon",
+      "descriptor_sha256": "4bc49d72e045f54569085ec20187621b00708a885580405254dcdbe2e49be663",
+      "member": "local_weapon_no_physical_damage",
+      "packet": "normal"
+    },
+    "Metadata/Items/SoulCores/RuneEnhancePerfect": {
+      "category": "Martial Weapon",
+      "descriptor_sha256": "4bc49d72e045f54569085ec20187621b00708a885580405254dcdbe2e49be663",
+      "member": "local_weapon_no_physical_damage",
+      "packet": "normal"
+    },
+    "Metadata/Items/SoulCores/RuneOlrothsLegacyGatecrasher": {
+      "category": "Crossbow",
+      "descriptor_sha256": "15d3a234fc49f1b6bf3523b1433304cdf2710e757bf91cc8b0bd0f4d3a2f029c",
+      "member": "quality_display_base_number_of_crossbow_bolts_is_gem",
+      "packet": "bonded"
+    }
   },
   "schema": "pobr-ordinary-socketables-policy/v1",
   "statement": "Target F 0.5.5.5 supplies membership, restrictions, names and complete numeric packets. Category/limit-group mappings adapt stable source IDs to the existing item-editor contract. Only unrenderable whole socketables may retain pinned 0.5.5.4.2 text when all target effect packets exactly match these declared baseline bindings; this is explicit historical compatibility, not target-source certification of that text. Source acquisition remains draft. Display rank/stat_order are not target game facts."

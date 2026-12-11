@@ -48,7 +48,7 @@ pub(super) fn convert(
     let stats = identities(&tables, "Stats")?;
     let mut rows = Vec::new();
     let mut owners = Vec::new();
-    let mut excluded = Vec::new();
+    let mut raw_rows = Vec::new();
     let mut source_owners = BTreeSet::new();
     for source_row in 0..tables.len("GrantedEffectQualityStats") {
         let raw = tables.row("GrantedEffectQualityStats", source_row)?;
@@ -69,37 +69,37 @@ pub(super) fn convert(
         owners
             .push(json!({"effect_id":id, "source_row":source_row, "effect_source_row":row.effect}));
         source_owners.insert(id.clone());
-        if let Some(reason) = pinned.policy.compatibility.excluded_effects.get(id) {
-            // Preserve excluded raw values as evidence, not as runtime quality.
-            let facts: BTreeMap<_, _> = FIELDS.iter().map(|name| (*name, &raw[*name])).collect();
-            excluded.push(json!({
-                "effect_id":id, "source_row":source_row, "effect_source_row":row.effect,
-                "reason":reason, "raw_fields":facts,
-                "status":"compatibility-excluded; not a claim of no effect"
-            }));
-        }
+        raw_rows.push((source_row, row.effect, id.clone(), raw));
         rows.push(row);
     }
-    // Validates both channels, including excluded owners: no unresolved references,
-    // duplicate owners or missing decisions can be hidden by policy filtering.
-    let converted = quality::convert_rows(
-        &effects,
-        &stats,
-        rows,
-        &pinned.policy.compatibility,
-        coverage,
-    )?;
-    let publication = if selected == publication::TABLES {
-        Some(publication::validate(
+    let (effective_compatibility, publication) = if selected == publication::TABLES {
+        let partition = publication::validate_and_partition(
             input,
             &tables,
             &pinned.policy.compatibility,
             &source_owners,
             coverage,
-        )?)
+        )?;
+        (partition.compatibility, Some(partition.receipt))
     } else {
-        None
+        (pinned.policy.compatibility.clone(), None)
     };
+    let mut excluded = Vec::new();
+    for (source_row, effect_row, id, raw) in raw_rows {
+        if let Some(reason) = effective_compatibility.excluded_effects.get(&id) {
+            // Preserve excluded raw values as evidence, not as runtime quality.
+            let facts: BTreeMap<_, _> = FIELDS.iter().map(|name| (*name, &raw[*name])).collect();
+            excluded.push(json!({
+                "effect_id":id, "source_row":source_row, "effect_source_row":effect_row,
+                "reason":reason, "raw_fields":facts,
+                "status":"compatibility-excluded; not a claim of no effect"
+            }));
+        }
+    }
+    // Validates both channels, including excluded owners: no unresolved references,
+    // duplicate owners or missing decisions can be hidden by policy filtering.
+    let converted =
+        quality::convert_rows(&effects, &stats, rows, &effective_compatibility, coverage)?;
     let inputs: BTreeMap<_, _> = selected
         .iter()
         .map(|table| {

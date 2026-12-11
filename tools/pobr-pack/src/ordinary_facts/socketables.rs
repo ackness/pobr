@@ -48,16 +48,29 @@ struct Policy {
 struct Compatibility {
     name: String,
     effects_sha256: String,
+    #[serde(default)]
+    effects_sha256_aliases: Vec<String>,
+}
+
+impl Compatibility {
+    fn matches_effects(&self, hash: &str) -> bool {
+        self.effects_sha256 == hash || self.effects_sha256_aliases.iter().any(|h| h == hash)
+    }
+}
+
+fn default_normal_packet() -> String {
+    "normal".into()
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CompoundZero {
     category: String,
+    #[serde(default = "default_normal_packet")]
+    packet: String,
     member: String,
     descriptor_sha256: String,
 }
-
 #[expect(
     dead_code,
     reason = "domain receipt and sidecar provenance retained from adapter converter"
@@ -347,7 +360,12 @@ fn project(
         let effects_hash = hash(&json!(fact_packets))?;
         if let Some(expected) = policy.excluded.get(&id) {
             let actual = hash(&json!({"core":raw,"effects":fact_packets,"name":name}))?;
-            if actual != *expected {
+            if actual == *expected {
+                exclusions_used.insert(id.clone());
+                excluded.push(json!({"id":id,"source_row":source_row,"name":name,"reason":"explicit unused source entry","sha256":expected}));
+                continue;
+            }
+            if crate::is_placeholder(&name) || packets.is_empty() {
                 coverage.decide(
                     Issue::new(
                         "excluded-socketable-changed",
@@ -357,10 +375,13 @@ fn project(
                     )
                     .observed("sha256", actual),
                 )?;
+                exclusions_used.insert(id.clone());
+                excluded.push(json!({"id":id,"source_row":source_row,"name":name,"reason":"explicit unused source entry","sha256":expected}));
+                continue;
             }
+            // Graduated from an unused 0.5.5 placeholder into a live released socketable
+            // (e.g. RuneOfTheAncients27..29 in 1.0): render it normally from target CSD.
             exclusions_used.insert(id.clone());
-            excluded.push(json!({"id":id,"source_row":source_row,"name":name,"reason":"explicit unused source entry","sha256":expected}));
-            continue;
         }
         if packets.is_empty() {
             coverage.decide(Issue::new(
@@ -410,7 +431,16 @@ fn project(
         let mut slots = BTreeMap::<String, RuneSlotDef>::new();
         let mut selected = Vec::new();
         let mut failed = Vec::new();
-        let compound_zero = policy.normal_compound_zeroes.get(&id);
+        let compat_matches = policy
+            .compatibility
+            .get(&id)
+            .is_some_and(|b| b.matches_effects(&effects_hash));
+        let compound_zero = if compat_matches {
+            unused_compound_zeroes.remove(&id);
+            None
+        } else {
+            policy.normal_compound_zeroes.get(&id)
+        };
         for (row, p) in &packets {
             let category = text(&p["category"])?;
             let Some(targets) = policy.categories.get(category) else {
@@ -436,7 +466,7 @@ fn project(
                 let values: Vec<(String, i64)> =
                     serde_json::from_value(p[key].clone()).map_err(|e| e.to_string())?;
                 let completion =
-                    compound_zero.filter(|rule| key == "normal" && rule.category == category);
+                    compound_zero.filter(|rule| rule.packet == key && rule.category == category);
                 let rendered = if let Some(rule) = completion {
                     if !unused_compound_zeroes.remove(&id) {
                         return Err(format!(
@@ -496,7 +526,7 @@ fn project(
                 )?;
                 continue;
             };
-            if effects_hash != binding.effects_sha256 {
+            if !binding.matches_effects(&effects_hash) {
                 coverage.decide(
                     Issue::new(
                         "unrenderable-socketable-effects-changed",
@@ -576,29 +606,31 @@ fn project(
         }
         result.push(RuneDef { name, slots });
     }
-    if exclusions_used.len() != policy.excluded.len() {
-        for unused in policy
-            .excluded
-            .keys()
-            .filter(|k| !exclusions_used.contains(*k))
-        {
-            coverage.decide(Issue::new(
-                "unused-socketable-exclusion",
-                unused,
-                Action::Listed,
-                "unused socketable exclusion",
-            ))?;
-        }
+    for unused in policy
+        .excluded
+        .keys()
+        .filter(|k| seen.contains(*k) && !exclusions_used.contains(*k))
+    {
+        coverage.decide(Issue::new(
+            "unused-socketable-exclusion",
+            unused,
+            Action::Listed,
+            "unused socketable exclusion",
+        ))?;
     }
-    if !unused_compound_zeroes.is_empty() {
+    let unused_present_compounds: BTreeSet<_> = unused_compound_zeroes
+        .into_iter()
+        .filter(|k| seen.contains(*k))
+        .collect();
+    if !unused_present_compounds.is_empty() {
         coverage.decide(
             Issue::new(
                 "unused-socketable-compound-bindings",
                 "socketables",
                 Action::Listed,
-                format!("unused socketable compound bindings: {unused_compound_zeroes:?}"),
+                format!("unused socketable compound bindings: {unused_present_compounds:?}"),
             )
-            .observed("ids", json!(unused_compound_zeroes)),
+            .observed("ids", json!(unused_present_compounds)),
         )?;
     }
     if alias_ids.len() != policy.import_aliases.len() {

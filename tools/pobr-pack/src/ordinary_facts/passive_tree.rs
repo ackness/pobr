@@ -158,12 +158,15 @@ pub(super) fn convert(input: &VerifiedFacts, args: &super::CodecArgs) -> Result<
         }
         let packet = if reasons.is_empty() {
             native_count += 1;
+            let patch = input.manifest["source_identity"]["game_patch"]
+                .as_str()
+                .ok_or("missing patch")?;
+            let tree_ver = crate::pack::pipeline::tree_version_for_patch(patch)
+                .map(str::to_owned)
+                .unwrap_or_else(|| policy.catalog.tree_compatibility_tag.clone());
             Some(NativePassiveStats {
-                data_version: input.manifest["source_identity"]["game_patch"]
-                    .as_str()
-                    .ok_or("missing patch")?
-                    .into(),
-                tree_version: Some(policy.catalog.tree_compatibility_tag.clone()),
+                data_version: patch.into(),
+                tree_version: Some(tree_ver),
                 node_id: node.skill,
                 node_slug: node.id.clone(),
                 modifier_texts: node.stats.clone(),
