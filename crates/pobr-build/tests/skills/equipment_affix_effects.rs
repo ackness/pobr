@@ -806,21 +806,47 @@ fn totem_child_damage_does_not_leech_resources_to_the_player() {
         pobr_data::modifier::ModType::Base,
         10.0,
     ));
-    for (skill_type, can_leech) in [
-        ("Trapped", false),
-        ("RemoteMined", false),
-        ("UsedByTotem", false),
-        ("UsedByProxy", false),
-        ("Trappable", true),
-        ("Mineable", true),
+    for (label, marker, can_leech) in [
+        (
+            "TriggeredByTrap",
+            crate::test_data()
+                .skill_type_table
+                .from_name("TriggeredByTrap")
+                .unwrap(),
+            false,
+        ),
+        (
+            "RemoteMined",
+            pobr_data::skill::SkillTypes::REMOTE_MINED,
+            false,
+        ),
+        (
+            "UsedByTotem",
+            crate::test_data()
+                .skill_type_table
+                .from_name("UsedByTotem")
+                .unwrap(),
+            false,
+        ),
+        (
+            "UsedByProxy",
+            crate::test_data()
+                .skill_type_table
+                .from_name("UsedByProxy")
+                .unwrap(),
+            false,
+        ),
+        (
+            "Totemable",
+            crate::test_data()
+                .skill_type_table
+                .from_name("Totemable")
+                .unwrap(),
+            true,
+        ),
     ] {
-        let cfg = pobr_calc::CalcConfig::attack().with_skill_types(
-            pobr_data::skill::SkillTypes::ATTACK
-                | crate::test_data()
-                    .skill_type_table
-                    .from_name(skill_type)
-                    .unwrap(),
-        );
+        let cfg = pobr_calc::CalcConfig::attack()
+            .with_skill_types(pobr_data::skill::SkillTypes::ATTACK | marker);
         let result = pobr_calc::calc::calc_leech_from_db(
             &mods,
             &cfg,
@@ -828,11 +854,7 @@ fn totem_child_damage_does_not_leech_resources_to_the_player() {
             100.0,
             pobr_calc::calc::LeechResource::Life,
         );
-        assert_eq!(
-            result.display_rate_per_second > 0.0,
-            can_leech,
-            "{skill_type}"
-        );
+        assert_eq!(result.display_rate_per_second > 0.0, can_leech, "{label}");
     }
 }
 
@@ -914,7 +936,7 @@ fn time_lost_jewels_use_selected_geometry_radius_upgrades_and_combined_effects()
     for (skill, kind, x, stats) in [
         (900010, "jewel_socket", 0.0, vec![]),
         (900011, "normal", 100.0, vec!["+7 to maximum Life"]),
-        (900012, "normal", 1300.0, vec!["+7 to maximum Life"]),
+        (900012, "normal", 900.0, vec!["+7 to maximum Life"]),
         (900013, "notable", 100.0, vec!["+11 to maximum Life"]),
         (900014, "normal", 100.0, vec!["+5 to any Attribute"]),
         (
@@ -1505,10 +1527,10 @@ fn chaos_max_hit_uses_the_imported_tacati_resistance() {
     // therefore deals 386 * (1 - 0.64) = 138.96, rather than 131.24.
     close(result.output().chaos_resistance, 64.0);
     close(result.ehp_terms().unwrap().taken_hit[4], 138.96);
-    // The Brass Dome's 991 local Ward, with its base, sockets and quality,
-    // contributes to 2162 Ward, which must remain in the max-hit pool.
-    close(result.output().ward, 2162.0);
-    close(result.output().chaos_max_hit, 8001.0);
+    // The Brass Dome's 117 base + 991 local Ward (1.0.0.1 Runeforged Champion Cuirass),
+    // with its sockets and quality, contributes to 2401 Ward, which must remain in the max-hit pool.
+    close(result.output().ward, 2401.0);
+    close(result.output().chaos_max_hit, 8665.0);
 }
 
 #[test]

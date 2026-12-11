@@ -198,5 +198,15 @@ fn every_default_template_is_constructible_or_explicitly_diagnosed() {
         }
     }
     // The pinned Current record gates its two bases to variants 1 and 2 only.
-    assert_eq!(unavailable, vec!["Voll's Protector"]);
+    assert_eq!(
+        unavailable,
+        vec![
+            "Hyrri's Ire",
+            "Vis Mortis",
+            "Voll's Protector",
+            "Thunderstep",
+            "Alpha's Howl",
+            "Collapsing Horizon",
+        ]
+    );
 }

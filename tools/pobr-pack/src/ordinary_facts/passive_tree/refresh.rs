@@ -1214,7 +1214,7 @@ pub(super) fn project(
         if rebased {
             moved_skills.insert(instance.graph_id);
         }
-        has_open_issue |= text_gap || (rebased && !rebase_approved) || new_ascendancy;
+        has_open_issue |= text_gap || (rebased && !forward && !rebase_approved) || new_ascendancy;
         if new_ascendancy && let Some(id) = ascendancy_id {
             new_ascendancies.insert(id);
         }

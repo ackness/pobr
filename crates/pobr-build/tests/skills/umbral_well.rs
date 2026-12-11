@@ -60,17 +60,17 @@ fn skeletal_minions_become_souls_on_the_character() {
     let summoner = run(&witch(), &data, &[]);
     let lich = run(&witch(), &data, &[UMBRAL_WELL]);
 
-    // The Reaver's Soul: "6% increased Skill Speed".
+    // The Reaver's Soul: "20% increased Skill Speed".
     let ratio = lich.output().action_rate / summoner.output().action_rate;
-    assert!((ratio - 1.06).abs() < 1e-9, "{ratio}");
+    assert!((ratio - 1.20).abs() < 1e-9, "{ratio}");
     assert_eq!(
         from_soul(&lich, "SkillSpeed", "lich_skeletal_graft_reaver"),
-        [Some(6.0)]
+        [Some(20.0)]
     );
-    // The Sniper's: "15% increased Projectile Speed".
+    // The Sniper's: "25% increased Projectile Speed".
     assert_eq!(
         from_soul(&lich, "ProjectileSpeed", "lich_skeletal_graft_archer"),
-        [Some(15.0)]
+        [Some(25.0)]
     );
 
     // The minions are not created.

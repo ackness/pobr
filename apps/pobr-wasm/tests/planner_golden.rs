@@ -76,7 +76,7 @@ fn planner_export_response_matches_recorded_bytes() {
 fn planner_export_with_loadouts_matches_recorded_bytes() {
     init();
     let xml = r#"<PathOfBuilding2><Build level="50" className="Ranger" ascendClassName="Deadeye"/>
-<Tree activeSpec="1"><Spec title="A" nodes="3936" treeVersion="0_5"/><Spec title="B" nodes="46325" treeVersion="0_5"/></Tree><Skills/><Items/></PathOfBuilding2>"#;
+<Tree activeSpec="1"><Spec title="A" nodes="3936" treeVersion="1_0"/><Spec title="B" nodes="46325" treeVersion="1_0"/></Tree><Skills/><Items/></PathOfBuilding2>"#;
     let code = pobr_build::encode_pob_code(xml).unwrap();
     let response = pobr_wasm::encode_build_file_json(
         &json!({"code":code,"name":"Golden loadout","all_loadouts":true}).to_string(),

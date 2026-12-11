@@ -74,7 +74,18 @@ fn base_resistance_input_precedes_preset_exposure_and_rakiatas_hit_inversion() {
     use pobr_build::display_value;
     use pobr_data::monster::EnemyTier;
 
-    let data = data();
+    let mut data = data().clone();
+    // 1.0.0.1 reworked Rakiata's Flow to empowered skills only; restore unconditional
+    // hit inversion on a cloned pack to exercise base resistance / exposure / hit inversion.
+    data.skill_stat_sets
+        .get_mut("SupportRakiatasFlowPlayer")
+        .unwrap()
+        .sets[0]
+        .constant_stats
+        .push(pobr_data::catalog::SkillDamageStat {
+            stat: "treat_enemy_resistances_as_negated_on_elemental_damage_hit_%_chance".into(),
+            value: 100.0,
+        });
     // Exposure is -20, halved by the selected boss. Rakiata's Flow applies
     // only to elemental hits, not ignite: explicit zero => -10 resistance,
     // +10 for the hit, so hit ×0.9 and ignite ×1.1.
@@ -99,9 +110,9 @@ fn base_resistance_input_precedes_preset_exposure_and_rakiatas_hit_inversion() {
             extra_modifier_texts: vec!["Inflict Fire Exposure on Hit".into()],
             ..Default::default()
         };
-        let panel = calculate_with_data_session(&build, data, &options).unwrap();
+        let panel = calculate_with_data_session(&build, &data, &options).unwrap();
         options.mode_effective = true;
-        let effective = calculate_with_data_session(&build, data, &options).unwrap();
+        let effective = calculate_with_data_session(&build, &data, &options).unwrap();
         assert!(panel.output().dps > 0.0 && effective.output().ignite_dps > 0.0);
         assert!(
             (effective.output().dps / panel.output().dps - hit_mult).abs() < 1e-9,

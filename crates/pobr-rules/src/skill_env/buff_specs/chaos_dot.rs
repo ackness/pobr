@@ -113,9 +113,12 @@ pub(super) fn curse(
             let decay = data.effect_stats(child, level, gem.quality, None);
             if prohibits_chaos(&decay)
                 || supports_prohibit_chaos(group, data, child)
-                || !decay
-                    .all()
-                    .any(|s| s.stat == "base_chaos_damage_to_deal_per_minute" && s.value > 0.0)
+                || !decay.all().any(|s| {
+                    matches!(
+                        s.stat.as_str(),
+                        "base_chaos_damage_to_deal_per_minute" | "base_decay_to_inflict_per_minute"
+                    ) && s.value > 0.0
+                })
             {
                 return None;
             }

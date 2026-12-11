@@ -290,6 +290,31 @@ pub(super) fn mapped_stat_modifiers_observed(
                 Some(vec![Modifier::number("SkillGloryRequired", kind, ds.value)])
             }
             (
+                "SupportFreshClipPlayer",
+                Some("1"),
+                "support_damage_+%_final_per_crossbow_bolt_reloaded_in_past_8_seconds",
+            ) if ctx.poe_1_0_enemy_rules => Some(vec![
+                Modifier::number("Damage", pobr_data::modifier::ModType::More, ds.value).with_tag(
+                    crate::ModTag::multiplier("BoltsReloadedPastEightSeconds", 1.0, None),
+                ),
+            ]),
+            (
+                "SupportFreshClipPlayerTwo",
+                Some("1"),
+                "support_damage_+%_final_per_crossbow_bolt_reloaded_in_past_4_seconds",
+            ) if ctx.poe_1_0_enemy_rules => Some(vec![
+                Modifier::number("Damage", pobr_data::modifier::ModType::More, ds.value).with_tag(
+                    crate::ModTag::multiplier("BoltsReloadedPastFourSeconds", 1.0, None),
+                ),
+            ]),
+            ("TriggeredDecayingHexPlayer", _, "base_decay_to_inflict_per_minute") => {
+                Some(vec![Modifier::number(
+                    "ChaosDot",
+                    pobr_data::modifier::ModType::Base,
+                    ds.value / 60.0,
+                )])
+            }
+            (
                 "GlacialCascadePlayer",
                 Some("2"),
                 "active_skill_consume_enemy_freeze_to_gain_damage_+%_final",

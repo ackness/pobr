@@ -18,7 +18,7 @@ pub fn skill_type_flags(skill_types: &[String]) -> ModFlags {
     }
     if skill_types
         .iter()
-        .any(|t| matches!(t.as_str(), "Attack" | "Damage" | "Projectile"))
+        .any(|t| matches!(t.as_str(), "Attack" | "Damage" | "Hit" | "Projectile"))
     {
         flags |= ModFlags::HIT;
     }

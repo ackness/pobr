@@ -229,7 +229,7 @@ fn controlled_destruction_disables_critical_hits_only_in_its_group() {
     assert_eq!(blocked.crit_multiplier, 0.0);
     let non_crit_hit: f64 = bare.damage_components.iter().map(|c| c.avg()).sum();
     assert!(
-        (blocked.total_hit_avg - non_crit_hit * 1.25).abs() < 1e-8,
+        (blocked.total_hit_avg - non_crit_hit * 1.30).abs() < 1e-8,
         "retain the damage benefit without multiplying by critical damage"
     );
 }
@@ -1467,7 +1467,7 @@ mod elemental_armament {
             .collect();
         assert_eq!(attributed.len(), 1, "one source-attributed MORE term");
         assert_eq!(attributed[0].mod_type, ModType::More);
-        assert_eq!(attributed[0].value.as_number(), Some(12.0));
+        assert_eq!(attributed[0].value.as_number(), Some(5.0));
         assert_eq!(
             attributed[0].origin.as_ref().unwrap().source_id.kind,
             SourceKind::SupportGem
@@ -1489,20 +1489,20 @@ mod elemental_armament {
                 .find(|entry| entry.stat == STAT)
                 .unwrap()
                 .value,
-            12.0
+            5.0
         );
         let effective = options(true);
         assert_supported_pair(&build(&[]), &effective, 1.00);
         for ailment in AILMENTS {
             // Frozen alone is one; Ignited's implied Burning and
             // Electrocuted's implied Immobilised do not add another type.
-            assert_supported_pair(&build(&[ailment]), &effective, 1.12);
+            assert_supported_pair(&build(&[ailment]), &effective, 1.05);
         }
         for (conditions, factor) in [
-            (&AILMENTS[1..3], 1.24), // explicit Frozen + Chilled
-            (&AILMENTS[..3], 1.36),
-            (&AILMENTS[..4], 1.48),
-            (&AILMENTS[..], 1.60), // NOT 1.12^5
+            (&AILMENTS[1..3], 1.10), // explicit Frozen + Chilled
+            (&AILMENTS[..3], 1.15),
+            (&AILMENTS[..4], 1.20),
+            (&AILMENTS[..], 1.25), // NOT 1.05^5
         ] {
             assert_supported_pair(&build(conditions), &effective, factor);
         }
@@ -1523,7 +1523,7 @@ mod elemental_armament {
         for multiplier in ["IgniteStacks", "ChillStacks", "ShockStacks", "PoisonStack"] {
             stacked.config.multipliers.insert(multiplier.into(), 100.0);
         }
-        assert_supported_pair(&stacked, &effective, 1.60);
+        assert_supported_pair(&stacked, &effective, 1.25);
         let mut counts_only = build(&[]);
         counts_only.config.multipliers = stacked.config.multipliers.clone();
         assert_supported_pair(&counts_only, &effective, 1.00);
@@ -1547,7 +1547,7 @@ mod elemental_armament {
             let mut imported = parse_build(&xml).unwrap();
             // Retain the legacy snapshot even after the live raw-input edit.
             assert_eq!(imported.config.conditions.get(ailment), Some(&true));
-            assert_supported_pair(&imported, &opts, 1.12);
+            assert_supported_pair(&imported, &opts, 1.05);
             imported
                 .config
                 .raw_inputs
@@ -2106,6 +2106,16 @@ fn weapon_restricted_support_buff_requires_compatible_equipped_weapon() {
             )
             .with_main_socket_group(1)
     };
+    let mut data = data.clone();
+    data.skill_stat_sets
+        .get_mut("SupportWindowOfOpportunityPlayerTwo")
+        .unwrap()
+        .sets[0]
+        .constant_stats
+        .push(pobr_data::catalog::SkillDamageStat {
+            stat: "gain_%_of_evasion_as_deflection_rating_on_perfect_timing_for_8_seconds".into(),
+            value: 15.0,
+        });
     let mut opts = panel_opts();
     opts.extra_modifier_texts = vec!["+1000 to Evasion Rating".into()];
 
@@ -2221,10 +2231,10 @@ fn minion_attack_skill_hosts_fire_and_potent_exposure_supports() {
     );
     let exposed = calculate_with_data(&with_spirits, &data, &opts).unwrap();
     // Pinnacle boss has 50% Fire Resist and -50% ExposureEffectOnSelf:
-    // base 20% * 1.20 (Potent Exposure) * 0.50 = 12% -> Fire res drops 50% -> 38% (0.62 / 0.50 = 1.24x).
+    // base 20% * 1.30 (Potent Exposure) * 0.50 = 13% -> Fire res drops 50% -> 37% (0.63 / 0.50 = 1.26x).
     assert!(
-        (exposed.dps / without_host.dps - 1.24).abs() < 1e-3,
-        "Ancestral Spirits + Fire/Potent Exposure should apply -12% Fire Exposure (1.24x): {} vs {}",
+        (exposed.dps / without_host.dps - 1.26).abs() < 1e-3,
+        "Ancestral Spirits + Fire/Potent Exposure should apply -13% Fire Exposure (1.26x): {} vs {}",
         exposed.dps,
         without_host.dps
     );

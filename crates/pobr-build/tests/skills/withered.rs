@@ -61,16 +61,22 @@ fn gain(data: &BuildData, main_gem: &str, other: &str, stacks: u32, modifiers: &
     dps(data, main_gem, other, stacks, modifiers) / dps(data, main_gem, other, 0, modifiers)
 }
 
+fn legacy_data() -> BuildData {
+    let mut d = data().clone();
+    std::sync::Arc::make_mut(&mut d.constants).poe_1_0_enemy_rules = false;
+    d
+}
+
 #[test]
 fn each_stack_makes_the_enemy_take_five_percent_more_chaos_damage() {
-    let data = data();
+    let data = legacy_data();
     assert!((gain(&data, HEXBLAST, "", 4, &[INFLICTS]) - 1.20).abs() < 1e-9);
     assert!((gain(&data, HEXBLAST, "", 10, &[INFLICTS]) - 1.50).abs() < 1e-9);
 }
 
 #[test]
 fn stacks_beyond_ten_do_nothing() {
-    let data = data();
+    let data = legacy_data();
     assert!((gain(&data, HEXBLAST, "", 15, &[INFLICTS]) - 1.50).abs() < 1e-9);
 }
 
@@ -92,14 +98,14 @@ fn a_chance_for_minions_to_inflict_withered_needs_minions() {
 /// calculated skill hits.
 #[test]
 fn another_skill_of_the_build_can_inflict_the_withered() {
-    let data = data();
+    let data = legacy_data();
     assert!((gain(&data, HEXBLAST, WITHERING_PRESENCE, 10, &[]) - 1.50).abs() < 1e-9);
 }
 
 /// "Spells have a 25% chance to inflict Withered" is about the spells.
 #[test]
 fn a_chance_for_spells_counts_for_a_spell() {
-    let data = data();
+    let data = legacy_data();
     let spells = ["Spells have a 25% chance to inflict Withered for 4 seconds on Hit"];
     assert!((gain(&data, HEXBLAST, "", 10, &spells) - 1.50).abs() < 1e-9);
 }
@@ -231,7 +237,7 @@ fn withering_disintegration_extends_player_inflicted_withered_to_chaos_hits_in_1
 /// 20% increased magnitude makes a stack 6%; 10% leaves it at a whole 5%.
 #[test]
 fn withered_magnitude_scales_each_stack() {
-    let data = data();
+    let data = legacy_data();
     let with = |magnitude: &str| gain(&data, HEXBLAST, "", 10, &[INFLICTS, magnitude]);
     assert!((with("20% increased Withered Magnitude") - 1.60).abs() < 1e-9);
     assert!((with("10% increased Withered Magnitude") - 1.50).abs() < 1e-9);

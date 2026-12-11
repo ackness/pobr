@@ -88,8 +88,13 @@ const ENGINE_TYPE_RENAMES: &[(&str, &str)] = &[
 ];
 
 /// Legacy 0.5 non-engine `ActiveSkillType.Id` -> 1.0 successor name used by compatibility rules.
-const LEGACY_TYPE_ALIASES: &[(&str, &str)] = &[("RequiresShield", "ShieldSkill")];
+const LEGACY_TYPE_ALIASES: &[(&str, &str)] =
+    &[("RequiresShield", "ShieldSkill"), ("Damage", "Hit")];
 
+/// Legacy PoE1-era engine-named `ActiveSkillType.Id`s removed in PoE 2 1.0.
+/// They retain their reserved bit in `missing` so positive checks still fail closed,
+/// without emitting false-alarm missing-type diagnostics on 1.0+ packages.
+const RETIRED_ENGINE_TYPES: &[&str] = &["RemoteMined", "ReservationBecomesCost"];
 impl SkillTypeTable {
     /// Validates and projects a package's 1-based ActiveSkillType rows.
     pub fn new(rows: &[ActiveSkillTypeDef]) -> Result<Self, String> {
@@ -166,7 +171,7 @@ impl SkillTypeTable {
         }
         let mut diagnostics: Vec<_> = constants
             .iter()
-            .filter(|(name, _)| !satisfied.contains(name))
+            .filter(|(name, _)| !satisfied.contains(name) && !RETIRED_ENGINE_TYPES.contains(name))
             .map(|(name, _)| {
                 format!(
                     "active_skill_types: missing engine type {name:?}; it matches no installed type"

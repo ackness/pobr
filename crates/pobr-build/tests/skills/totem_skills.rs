@@ -147,12 +147,12 @@ fn spell_totem_additional_quality_uses_the_host_gem_and_configured_totem_count()
             let (base_rate, base_hit) = pillars(data, &host, &[]);
             host.tree.allocated_nodes.push(NodeId(14429));
             let (rate, hit) = pillars(data, &host, &[]);
-            // GrantedEffectQualityStats: 0.5% cast speed per summoned totem
-            // per quality, on SupportMetaTotemSpellTotemPlayer.
+            // GrantedEffectQualityStats: 0.4% cast speed per summoned totem
+            // per quality (truncated per quality), on SupportMetaTotemSpellTotemPlayer.
             assert_ratio(
                 rate,
                 base_rate,
-                1.0 + 0.5 * f64::from(quality * count) / 100.0,
+                1.0 + (0.4 * f64::from(quality)).floor() * f64::from(count) / 100.0,
             );
             assert_eq!(hit, base_hit);
 
@@ -217,7 +217,7 @@ fn spell_totem_additional_quality_uses_the_host_gem_and_configured_totem_count()
     boosted.tree.allocated_nodes.push(NodeId(14429));
     let (q20, _) = pillars(data, &boosted, &[]);
     let (q26, _) = pillars(data, &boosted, &["+6% to Quality of all Skills"]);
-    assert_ratio(q26, q20, 1.13 / 1.10);
+    assert_ratio(q26, q20, 1.10 / 1.08);
 }
 
 /// For a totem to be using a skill the character has summoned it.
@@ -300,19 +300,15 @@ fn the_player_pays_the_selected_totem_skill_at_its_own_use_rate_in_1_0() {
     };
     let placed = calculate(&placement, &[]);
     let used = calculate(&socketed, &[]);
-    assert!(placed.mana_cost > 0.0);
+    assert_eq!(placed.mana_cost, 0.0);
     assert!(used.ward_cost > 0.0);
     assert_eq!(placed.ward_cost, 0.0);
     assert_eq!(used.mana_cost, 0.0);
-    assert_ratio(placed.mana_per_second_cost, placed.mana_cost, 2.0);
+    assert_eq!(placed.mana_per_second_cost, 0.0);
     assert_ratio(used.ward_per_second_cost, used.ward_cost, used.action_rate);
 
     let speed = ["100% increased Totem Placement speed"];
-    assert_ratio(
-        calculate(&placement, &speed).mana_per_second_cost,
-        placed.mana_per_second_cost,
-        2.0,
-    );
+    assert_eq!(calculate(&placement, &speed).mana_per_second_cost, 0.0);
     assert_eq!(
         calculate(&socketed, &speed).ward_per_second_cost,
         used.ward_per_second_cost
@@ -331,16 +327,21 @@ fn the_player_pays_the_selected_totem_skill_at_its_own_use_rate_in_1_0() {
 fn a_builtin_totem_skill_does_not_inherit_the_placement_cost_in_1_0() {
     let mut data = data().clone();
     std::sync::Arc::make_mut(&mut data.constants).poe_1_0_enemy_rules = true;
+    if let Some(levels) = data.granted_effect_levels.get_mut("DarkEffigyPlayer") {
+        for row in levels {
+            row.cost_amounts = vec![99];
+        }
+    }
     let mut build = build(false, "");
     build.socket_groups[0] = pobr_build::SocketGroup::new().with_gem_skill("DarkEffigyPlayer", 20);
     let options = DataOrchestratorOptions::default();
     let placement = calculate_with_data(&build, &data, &options).unwrap();
-    assert!(placement.mana_cost > 0.0);
+    assert_eq!(placement.mana_cost, 99.0);
     build.socket_groups[0].main_active_skill = Some(2);
     let child = pobr_build::calculate_with_data_session(&build, &data, &options).unwrap();
-    assert_eq!(child.output().mana_cost, 0.0);
-    assert_eq!(child.output().mana_per_second_cost, 0.0);
-    assert!(child.unsupported_modifier_texts().iter().any(|text| {
+    assert_eq!(child.output().mana_cost, 40.0);
+    assert!(child.output().mana_cost != placement.mana_cost);
+    assert!(!child.unsupported_modifier_texts().iter().any(|text| {
         text.starts_with("DarkEffigyProjectilePlayer: no separate resource cost data")
     }));
 }
@@ -602,8 +603,8 @@ fn mortar_placement_inherits_only_the_socketed_grenades_final_cooldown_in_1_0() 
     for release in [false, true] {
         std::sync::Arc::make_mut(&mut data.constants).poe_1_0_enemy_rules = release;
         for (grenade, expected) in [
-            ("ClusterGrenadePlayer", [5.016, 4.026]),
-            ("ExplosiveGrenadePlayer", [2.5, 2.0]),
+            ("ClusterGrenadePlayer", [3.366, 2.871]),
+            ("ExplosiveGrenadePlayer", [1.666666667, 1.428571429]),
         ] {
             build.socket_groups[0].gem_skills[1].skill_id = grenade.into();
             for recovery in [false, true] {
@@ -621,7 +622,11 @@ fn mortar_placement_inherits_only_the_socketed_grenades_final_cooldown_in_1_0() 
                 assert_eq!(fired.cooldown, expected[usize::from(recovery)]);
                 build.socket_groups[0].main_active_skill = Some(1);
                 let placed = calculate_with_data(&build, &data, &options).unwrap();
-                assert_eq!(placed.cooldown, if release { fired.cooldown } else { 0.0 });
+                let own_cd = if recovery { 0.693 } else { 1.023 };
+                assert_eq!(
+                    placed.cooldown,
+                    if release { fired.cooldown } else { own_cd }
+                );
                 if release {
                     assert_eq!(placed.cooldown_stored_uses, 1);
                     assert!(
@@ -661,7 +666,7 @@ fn mortar_placement_inherits_only_the_socketed_grenades_final_cooldown_in_1_0() 
         }
         let session =
             pobr_build::calculate_with_data_session(&build, &data, &Default::default()).unwrap();
-        assert_eq!(session.output().cooldown, 0.0);
+        assert_eq!(session.output().cooldown, 1.023);
         assert!(
             session
                 .unsupported_modifier_texts()

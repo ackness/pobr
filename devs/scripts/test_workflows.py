@@ -2142,7 +2142,7 @@ class SkillSweepTests(unittest.TestCase):
 
     def test_crossbow_shots_keep_ammo_gem_identity_and_select_firing_ordinal(self):
         ammo = [c for c in self.cases if c["is_primary"] and "CrossbowAmmoSkill" in c["skill_types"]]
-        self.assertEqual(len(ammo), 16)
+        self.assertEqual(len(ammo), 17)
         for primary in ammo:
             with self.subTest(skill=primary["skill_id"]):
                 shot = next(c for c in self.cases if c["primary_skill_id"] == primary["skill_id"]

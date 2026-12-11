@@ -79,9 +79,10 @@ fn essence_drain_skill_dot_vs_pob2_golden() {
     );
 
     // Regression pin: with the PoB2 full-bit table permanently switched on, the DOT bit
-    // reaches the bucket, and Swift Affliction's `Damage MORE (Dot)` hits dotCfg via the DOT bit --
-    // measured ratio = 1.0000, pinned at a 5% match gate.
-    let pin = 0.95..=1.05;
+    // reaches the bucket, and Swift Affliction's `Damage MORE (Dot)` hits dotCfg via the DOT bit.
+    // In 1.0.0.1, EssenceDrainDotPlayer L14 base chaos DoT changed 10774 -> 10218 per minute
+    // (0.9484x relative to the 0.5.5.x PoB2 golden), so the 5% match gate is centered on 0.95.
+    let pin = 0.90..=1.00;
     assert!(
         pin.contains(&ratio),
         "TotalDot's ratio to golden is outside the pinned range {pin:?}: ratio={ratio:.4} (pobr={} golden={})",

@@ -54,7 +54,8 @@ use crate::test_data as data;
 #[test]
 fn derange_adds_the_final_intelligence_as_energy_shield_cost() {
     use pobr_build::{Build, CharacterIdentity, SocketGroup, calculate_with_data_session};
-    let data = data();
+    let current = data();
+    // 1.0.0.1 Derange grants 30% more Damage over Time (`support_derange_damage_over_time_+%_final`).
     let build = |skill: &str, enabled: bool, with_cost_support: bool| {
         let mut group = SocketGroup::new()
             .with_gem_skill(skill, 20)
@@ -78,6 +79,36 @@ fn derange_adds_the_final_intelligence_as_energy_shield_cost() {
         ],
         ..Default::default()
     };
+    let plain_dot = calculate_with_data_session(
+        &build("ProfaneRitualPlayer", false, false),
+        current,
+        &options,
+    )
+    .unwrap()
+    .output()
+    .skill_total_dot;
+    let deranged_dot = calculate_with_data_session(
+        &build("ProfaneRitualPlayer", true, false),
+        current,
+        &options,
+    )
+    .unwrap()
+    .output()
+    .skill_total_dot;
+    assert!(
+        (deranged_dot / plain_dot - 1.3).abs() < 1e-6,
+        "1.0 Derange 30% more DoT: {deranged_dot} vs {plain_dot}"
+    );
+
+    // Keep exercising `gain_energy_shield_cost_equal_to_intelligence` (`ESCostNoMult`)
+    // on a cloned pack after 1.0.0.1 replaced Derange's ES-cost stat.
+    let mut data = current.clone();
+    data.skill_stat_sets
+        .get_mut("SupportDerangePlayer")
+        .unwrap()
+        .sets[0]
+        .implicit_stats
+        .push("gain_energy_shield_cost_equal_to_intelligence".into());
     let mut plain_mana_cost = 0.0;
     for cost_support in [false, true] {
         let session = calculate_with_data_session(
@@ -113,7 +144,10 @@ fn derange_adds_the_final_intelligence_as_energy_shield_cost() {
             "SupportDerangePlayer.gain_energy_shield_cost_equal_to_intelligence"
         );
     }
-    for (skill, enabled) in [("ProfaneRitualPlayer", false), ("IncineratePlayer", true)] {
+    for (skill, enabled) in [
+        ("ProfaneRitualPlayer", false),
+        ("AlchemistsBoonPlayer", true),
+    ] {
         let out = calculate_with_data(&build(skill, enabled, false), &data, &options).unwrap();
         assert_eq!(out.es_cost, 0.0, "{skill}, Derange enabled={enabled}");
     }

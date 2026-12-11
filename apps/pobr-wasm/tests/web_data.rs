@@ -126,11 +126,10 @@ fn real_data_releasing_mode_serves_all_web_catalogs_and_localization() {
 
         let config: Value =
             serde_json::from_str(&pobr_wasm::config_options_json().unwrap()).unwrap();
-        let raw_config: Value = serde_json::from_str(
-            &fs::read_to_string(dir.join("overlay/config_options.json")).unwrap(),
-        )
-        .unwrap();
-        assert_eq!(config, raw_config["options"]);
+        let effective_config = pobr_gamedata::GameData::new(&dir)
+            .effective_config_rows()
+            .unwrap();
+        assert_eq!(config, Value::Array(effective_config));
 
         let presets: Value =
             serde_json::from_str(&pobr_wasm::enemy_presets_json().unwrap()).unwrap();

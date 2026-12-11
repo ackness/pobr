@@ -103,7 +103,7 @@ Wrapped Quarterstaff
         );
         assert_eq!(
             origin.source_id.id,
-            "SupportCullingStrikePlayerTwo.support_culling_strike_vs_rare_or_unique_enemy"
+            "SupportCullingStrikePlayerTwo.culling_strike_vs_rare_or_unique_enemy"
         );
     }
     for (skill, enabled, main_group) in [

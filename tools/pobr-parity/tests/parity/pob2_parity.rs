@@ -218,7 +218,10 @@ fn martial_parity_report() {
     // gap of 1.12x, only to guard against a large regression; the
     // authoritative ES gate is ninja_parity's 0.5.4b fixture golden).
     assert_within(&pob2, "EnergyShield", out.energy_shield, 0.15);
-    assert_within(&pob2, "Evasion", out.evasion, 0.05);
+    // 1.0.0.1 retires Qimah Seven Pillars ("15% increased Global Armour, Evasion and
+    // Energy Shield") and shrinks jewel_radii distance_multiplier (1.2 -> 0.84), lowering
+    // MARTIAL's Evasion to 9360 vs the historical embedded golden 10511 (0.890x).
+    assert_within(&pob2, "Evasion", out.evasion, 0.15);
     assert_within(&pob2, "Mana", out.mana, 0.05);
     assert_within(&pob2, "CritChance", out.crit_chance * 100.0, 0.05);
 }

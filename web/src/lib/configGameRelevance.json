@@ -45,6 +45,15 @@
       ],
       "sources": []
     },
+    "SecondsSinceInevitableCrit": {
+      "class": "not_in_game",
+      "reason": "required_skill_absent",
+      "queries": [
+        "Inexorable Critical I",
+        "Inexorable Critical II"
+      ],
+      "sources": []
+    },
     "ShrapnelBallistaProjectileOverlap": {
       "class": "not_in_game",
       "reason": "required_skill_absent",
@@ -165,19 +174,6 @@
       ],
       "sources": []
     },
-    "bloodSandStance": {
-      "class": "not_in_game",
-      "reason": "required_skill_absent",
-      "queries": [
-        "Blood and Sand",
-        "Flesh and Stone",
-        "Lacerate",
-        "Bladestorm",
-        "Perforate",
-        "Perforate of Duality"
-      ],
-      "sources": []
-    },
     "buffPendulum": {
       "class": "not_in_game",
       "reason": "mechanic_absent",
@@ -239,6 +235,14 @@
       "reason": "required_skill_absent",
       "queries": [
         "Ravenous"
+      ],
+      "sources": []
+    },
+    "configMistRavenCount": {
+      "class": "not_in_game",
+      "reason": "required_skill_absent",
+      "queries": [
+        "Spiraling Conspiracy"
       ],
       "sources": []
     },
@@ -393,6 +397,22 @@
       ],
       "sources": []
     },
+    "multiplierBoltsReloadedPer6Seconds": {
+      "class": "not_in_game",
+      "reason": "required_skill_absent",
+      "queries": [
+        "Fresh Clip I"
+      ],
+      "sources": []
+    },
+    "multiplierBoltsReloadedPer8Seconds": {
+      "class": "not_in_game",
+      "reason": "required_skill_absent",
+      "queries": [
+        "Fresh Clip II"
+      ],
+      "sources": []
+    },
     "multiplierCorrosionStackCount": {
       "class": "not_in_game",
       "reason": "mechanic_absent",
@@ -449,14 +469,6 @@
       ],
       "sources": []
     },
-    "perforateSpikeOverlap": {
-      "class": "not_in_game",
-      "reason": "required_skill_absent",
-      "queries": [
-        "Perforate"
-      ],
-      "sources": []
-    },
     "physicalAegisDepleted": {
       "class": "not_in_game",
       "reason": "required_skill_absent",
@@ -471,6 +483,15 @@
       "queries": [
         "Pride",
         "AzmeriDemonPhysicalDamageAura"
+      ],
+      "sources": []
+    },
+    "raiseSpectreBladeVortexBladeCount": {
+      "class": "not_in_game",
+      "reason": "required_skill_absent",
+      "queries": [
+        "DemonModularBladeVortexSpectre",
+        "GhostPirateBladeVortexSpectre"
       ],
       "sources": []
     },

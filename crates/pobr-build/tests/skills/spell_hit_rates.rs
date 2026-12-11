@@ -74,8 +74,8 @@ fn solar_orb_duration_limits_uptime_only_on_the_game_basis() {
 #[test]
 fn flameblast_and_snap_respect_cooldowns_and_bonestorm_stays_unchanged() {
     for (skill, rate) in [
-        ("FlameblastPlayer", 1.0 / 10.032),
-        ("SnapPlayer", 1.0 / 4.026),
+        ("FlameblastPlayer", 1.0 / 1.09),
+        ("SnapPlayer", 1.0 / 0.75),
         ("BonestormPlayer", 8.0),
     ] {
         let session =
@@ -111,10 +111,11 @@ fn flameblast_channel_display_excludes_its_release_and_cooldown() {
         &DataOrchestratorOptions::default(),
     )
     .unwrap();
-    // base_minimum_channel_time_ms is 490; the 600-ms release and cooldown
-    // belong to the use cycle, not the time spent channelling.
+    // base_minimum_channel_time_ms is 490; the 600-ms release belongs to the
+    // use cycle, not the time spent channelling (1.0.0.1 removed Flameblast's cooldown).
     assert_eq!(session.output().channel_time, 0.49);
-    assert!(session.output().cooldown > session.output().channel_time);
+    assert_eq!(session.output().cooldown, 0.0);
+    assert!(1.0 / session.output().action_rate > session.output().channel_time);
 }
 
 #[test]
@@ -264,8 +265,18 @@ Makeshift Crossbow
 </Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet></Items></PathOfBuilding2>"#,
     )
     .unwrap();
+    let mut data = data().clone();
+    data.skill_stat_sets
+        .get_mut("PlasmaBlastPlayer")
+        .unwrap()
+        .sets[0]
+        .constant_stats
+        .push(pobr_data::catalog::SkillDamageStat {
+            stat: "total_attack_time_+_ms".into(),
+            value: 2000.0,
+        });
     let session =
-        calculate_with_data_session(&build, data(), &DataOrchestratorOptions::default()).unwrap();
+        calculate_with_data_session(&build, &data, &DataOrchestratorOptions::default()).unwrap();
     let out = session.output();
     // Base weapon attack time + 2.0s `total_attack_time_+_ms`, excluding
     // crossbow reload and release animation.

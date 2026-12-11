@@ -889,13 +889,16 @@ fn native_passive_newly_mapped_families_calculate_without_parser() {
         .map(u32::to_string)
         .collect::<Vec<_>>()
         .join(",");
-    let build_0_5 = |nodes: &str| {
+    let active_tree = pobr_gamedata::GameData::new(pobr_gamedata::current_data_dir())
+        .tree_version()
+        .unwrap();
+    let build_current = |nodes: &str| {
         let mut b = build(nodes);
-        b.tree_version = Some("0_5".into());
+        b.tree_version = Some(active_tree.to_string());
         b
     };
-    let baseline = run(&build_0_5(""), &no_parser);
-    let diagnosis = run(&build_0_5(&nodes_csv), &no_parser);
+    let baseline = run(&build_current(""), &no_parser);
+    let diagnosis = run(&build_current(&nodes_csv), &no_parser);
     assert!(
         diagnosis.unparsed_lines.is_empty(),
         "unparsed={:?}, diagnostics={:?}",

@@ -134,7 +134,7 @@ fn blind_effect_makes_the_blind_the_character_inflicts_stronger() {
     assert_eq!(unused.hit_chance, seeing.hit_chance);
 }
 
-/// Blind II gives the Blinds of the skill it supports "20% increased Blind
+/// Blind II gives the Blinds of the skill it supports "40% increased Blind
 /// Effect" (`blind_effect_+%`). Blind does not stack: the enemy carries
 /// one Blind, the strongest, so a second supported skill adds nothing.
 #[test]
@@ -142,7 +142,7 @@ fn a_support_strengthens_the_blind_of_the_skill_it_supports() {
     let data = data();
     let supported = format!("{ICE_SHOT}{BLIND_II}");
     let plain = calculate(&data, true, true, &[]);
-    let increased = calculate(&data, true, true, &["20% increased Blind Effect"]);
+    let increased = calculate(&data, true, true, &["40% increased Blind Effect"]);
     assert!(increased.evade_chance > plain.evade_chance);
 
     let one = calculate_with(&data, &[&supported], true, true, &[]);
@@ -159,7 +159,7 @@ fn a_support_strengthens_the_blind_of_the_skill_it_supports() {
 #[test]
 fn compatible_minion_attacks_can_supply_the_strongest_blind() {
     let data = data();
-    let increased = calculate(&data, true, true, &["20% increased Blind Effect"]);
+    let increased = calculate(&data, true, true, &["40% increased Blind Effect"]);
     let plain = calculate(&data, true, true, &[]);
     for skill in ["WolfPackPlayer", "WildProtectorPlayer"] {
         let summon = format!(r#"<Gem skillId="{skill}" level="20" enabled="true"/>"#);
@@ -203,7 +203,7 @@ fn compatible_minion_attacks_can_supply_the_strongest_blind() {
     }
     // A non-damaging buff cannot borrow an unrelated minion's attack types.
     let incompatible =
-        format!(r#"<Gem skillId="WindDancerPlayer" level="20" enabled="true"/>{BLIND_II}"#);
+        format!(r#"<Gem skillId="ChargeRegulationPlayer" level="20" enabled="true"/>{BLIND_II}"#);
     let unused = calculate_with(&data, &[ICE_SHOT, &incompatible], true, true, &[]);
     assert_eq!(unused.deflect_chance, plain.deflect_chance);
 }

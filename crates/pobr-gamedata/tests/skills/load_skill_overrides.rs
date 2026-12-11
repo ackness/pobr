@@ -222,17 +222,16 @@ fn merged_levels_spot_values() {
 
     // Level-field-family point values (compared line-for-line against
     // vendor Data/Skills/*.lua):
-    // Acrimony support: manaMultiplier 10 (sup_int.lua's `manaMultiplier = 10`).
+    // Acrimony support: manaMultiplier 20 (1.0.0.1 granted_effect_levels).
     let acrimony = &levels["SupportAcrimonyPlayer"];
-    assert_eq!(acrimony[0].mana_multiplier, Some(10.0));
+    assert_eq!(acrimony[0].mana_multiplier, Some(20.0));
     // Alchemist's Boon (a sustained effect): spiritReservationFlat 30.
     let boon = &levels["AlchemistsBoonPlayer"];
     assert_eq!(boon[0].spirit_reservation_flat, Some(30.0));
-    // Impurity: manaMultiplier -100 + reservationMultiplier -100 (both
-    // multipliers normalized while preserving sign).
+    // Impurity removed its -100% mana/reservation multipliers in 1.0.0.1.
     let impurity = &levels["ImpurityPlayer"];
-    assert_eq!(impurity[0].mana_multiplier, Some(-100.0));
-    assert_eq!(impurity[0].reservation_multiplier, Some(-100.0));
+    assert_eq!(impurity[0].mana_multiplier, None);
+    assert_eq!(impurity[0].reservation_multiplier, None);
 
     // statSet-level: Flicker's inherent attack speed MORE 285 (a PoB2
     // baseMods constant).

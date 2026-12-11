@@ -45,7 +45,7 @@ fn panel_opts() -> DataOrchestratorOptions {
     }
 }
 
-/// Fireball L20: base fire damage 224-336 (avg 280), DPS = avg × action rate × hit chance > 0.
+/// Fireball L20: base fire damage 266-399 (avg 332.5), DPS = avg × action rate × hit chance > 0.
 #[test]
 fn fireball_base_damage_drives_nonzero_dps() {
     let build_data = load_build_data();
@@ -58,8 +58,8 @@ fn fireball_base_damage_drives_nonzero_dps() {
         resolved
             .base_damage
             .iter()
-            .any(|d| d.stat == "spell_minimum_base_fire_damage" && d.value == 224.0),
-        "expected L20 spell_minimum_base_fire_damage = 224, got {:?}",
+            .any(|d| d.stat == "spell_minimum_base_fire_damage" && d.value == 266.0),
+        "expected L20 spell_minimum_base_fire_damage = 266, got {:?}",
         resolved.base_damage
     );
 
@@ -67,15 +67,15 @@ fn fireball_base_damage_drives_nonzero_dps() {
     let out = calculate_with_data(&build, &build_data, &panel_opts())
         .expect("calculate_with_data should succeed for Fireball build");
 
-    // No increased/more sources -> non-crit average hit = (224 + 336) / 2 = 280.
+    // No increased/more sources -> non-crit average hit = (266 + 399) / 2 = 332.5.
     let non_crit: f64 = out.damage_components.iter().map(|c| c.avg()).sum();
     assert!(
-        (non_crit - 280.0).abs() < 1.0,
-        "Fireball L20 non-crit hit should be ~280, got {non_crit}"
+        (non_crit - 332.5).abs() < 1.0,
+        "Fireball L20 non-crit hit should be ~332.5, got {non_crit}"
     );
-    // total_hit_avg includes Fireball's 7% base crit amplification (PoB2 AverageDamage is crit-weighted) -> slightly above 280.
+    // total_hit_avg includes Fireball's 7% base crit amplification (PoB2 AverageDamage is crit-weighted) -> slightly above 332.5.
     assert!(
-        out.total_hit_avg > 280.0,
+        out.total_hit_avg > 332.5,
         "Fireball average hit should include base crit, got {}",
         out.total_hit_avg
     );
@@ -215,7 +215,7 @@ fn attack_skill_uses_weapon_base_damage() {
     );
 }
 
-/// Attack/spell gating: a spell skill (Fireball) **does not use** weapon damage — hit is unchanged (still 280) whether or not a weapon is equipped.
+/// Attack/spell gating: a spell skill (Fireball) **does not use** weapon damage — hit is unchanged (still 332.5) whether or not a weapon is equipped.
 #[test]
 fn spell_skill_ignores_weapon() {
     let build_data = load_build_data();
@@ -228,11 +228,11 @@ fn spell_skill_ignores_weapon() {
     let out = calculate_with_data(&with_weapon, &build_data, &opts).expect("spell + weapon");
 
     // A spell doesn't consume weapon base damage or weapon base crit -> hit is identical
-    // with or without a weapon equipped. (Non-crit component = 280; total_hit_avg includes
+    // with or without a weapon equipped. (Non-crit component = 332.5; total_hit_avg includes
     // Fireball's 7% skill base crit, but that's independent of the weapon.)
     let non_crit: f64 = out.damage_components.iter().map(|c| c.avg()).sum();
     assert!(
-        (non_crit - 280.0).abs() < 1.0,
+        (non_crit - 332.5).abs() < 1.0,
         "spell non-crit hit should ignore weapon base damage, got {non_crit}"
     );
     assert!(
@@ -265,7 +265,7 @@ fn fireball_cost_resolves_to_mana_resource() {
     assert!(!mana.per_second, "Mana cost is instant, not per-second");
 }
 
-/// Level scaling: L1 base damage (8-12, avg 10) is far below L20 (avg 280), and both are > 0.
+/// Level scaling: L1 base damage (9-13, avg 11) is far below L20 (avg 332.5), and both are > 0.
 #[test]
 fn fireball_damage_scales_with_gem_level() {
     let build_data = load_build_data();
@@ -275,8 +275,8 @@ fn fireball_damage_scales_with_gem_level() {
     let l20 = calculate_with_data(&fireball_build(20), &build_data, &opts).expect("L20 calc");
 
     assert!(
-        (l1.total_hit_avg - 10.0).abs() < 1.0,
-        "Fireball L1 avg hit should be ~10, got {}",
+        (l1.total_hit_avg - 11.77).abs() < 1.0,
+        "Fireball L1 avg hit should be ~11.77, got {}",
         l1.total_hit_avg
     );
     assert!(

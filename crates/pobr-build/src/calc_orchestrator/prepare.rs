@@ -108,10 +108,13 @@ pub(super) fn stage_resolve_main_skill(scope: SelectionScope<'_>) -> ResolvedMai
     // `replace_off_hand_unarmed_attack_stats_with_shield_type`: shield
     // bashes replace the unarmed source, even without NonWeaponAttack.
     if main_skill.as_ref().is_some_and(|(skill, _, _)| {
-        skill
-            .base_damage
-            .iter()
-            .any(|stat| stat.stat == "replace_off_hand_unarmed_attack_stats_with_shield_type")
+        skill.base_damage.iter().any(|stat| {
+            matches!(
+                stat.stat.as_str(),
+                "replace_off_hand_unarmed_attack_stats_with_shield_type"
+                    | "replace_off_hand_unarmed_attack_stats_with_shield_wieldable_type"
+            )
+        })
     }) && !main_skill_types
         .iter()
         .any(|kind| kind == "NonWeaponAttack")

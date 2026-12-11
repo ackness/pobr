@@ -168,6 +168,16 @@ pub(super) fn convert(
             "effect_count":1 + new.additional_granted_effect_ids.len()
         }));
     }
+    // Crossbow ammunition gems list their ammo-loading skill first and firing skill second;
+    // place the firing shot first so new or renamed 1.0 crossbow gems select the firing skill.
+    for gem in target.gems.values_mut() {
+        if gem.granted_effect_display_order.is_empty()
+            && gem.granted_effect_id.ends_with("AmmoPlayer")
+            && gem.additional_granted_effect_ids.len() == 1
+        {
+            gem.granted_effect_display_order = vec![1, 0];
+        }
+    }
     let new_gems: Vec<_> = target
         .gems
         .keys()

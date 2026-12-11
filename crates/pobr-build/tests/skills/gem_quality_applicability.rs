@@ -147,7 +147,7 @@ fn empty_scope_and_legacy_metadata_are_distinct_from_unknown_native_identity() {
     for set in [1, 2] {
         assert_eq!(
             data.alt_quality_stats_for_set("WhirlingSlashPlayer", 20, Some(set))[0].value,
-            10.0
+            15.0
         );
     }
     // Missing native relations fail closed only for constrained channels.
@@ -159,7 +159,7 @@ fn empty_scope_and_legacy_metadata_are_distinct_from_unknown_native_identity() {
     );
     assert_eq!(
         data.alt_quality_stats_for_set("WhirlingSlashPlayer", 20, Some(2))[0].value,
-        10.0
+        15.0
     );
     let issues =
         StatSetLookup::quality_applicability_issues(&data, "WhirlingSlashPlayer", 20, true);
@@ -559,7 +559,7 @@ fn unrestricted_quality_does_not_require_a_projected_base_stat_set() {
             "MetaMirageArcherPlayer",
             true,
             "base_reservation_efficiency_+%",
-            40.0,
+            20.0,
         ),
     ] {
         assert!(!data.skill_stat_sets.contains_key(effect));
@@ -578,7 +578,10 @@ fn unrestricted_quality_does_not_require_a_projected_base_stat_set() {
 fn ammo_quality_reaches_shot_reload_and_magazine_consumers() {
     use pobr_data::item::{EquipmentSlot, Item, ItemBaseId, ItemRarity, RolledDefence};
     let data = super::super::test_data();
-    for ammo in ["FragmentationRoundsAmmoPlayer", "GalvanicShardsAmmoPlayer"] {
+    for ammo in [
+        "FragmentationRoundsAmmoPlayer",
+        "ShockburstShardsAmmoPlayer",
+    ] {
         for quality in [0, 20, 26] {
             let run = |alt| {
                 let build = selected(ammo, quality, 1, alt).set_item(

@@ -77,10 +77,13 @@ pub fn weapon_contribution(
     // Parry declare that source with the game's replacement stat rather than
     // the NonWeaponAttack type.
     if effect.is_non_weapon_attack()
-        || skill
-            .base_damage
-            .iter()
-            .any(|stat| stat.stat == "replace_off_hand_unarmed_attack_stats_with_shield_type")
+        || skill.base_damage.iter().any(|stat| {
+            matches!(
+                stat.stat.as_str(),
+                "replace_off_hand_unarmed_attack_stats_with_shield_type"
+                    | "replace_off_hand_unarmed_attack_stats_with_shield_wieldable_type"
+            )
+        })
     {
         return Some(non_weapon_attack_contribution(skill, equipment, data));
     }
@@ -335,6 +338,9 @@ fn typed_shield_defence_scale(
         "armour" => off_hand_defence(equipment, data, 0),
         "evasion" | "evasion_rating" => off_hand_defence(equipment, data, 1),
         "energy_shield" => off_hand_defence(equipment, data, 2),
+        "armour_and_evasion" | "armour_and_evasion_rating" => {
+            off_hand_defence(equipment, data, 0) + off_hand_defence(equipment, data, 1)
+        }
         _ => return None,
     };
     Some((is_max, (defence_value / div).floor()))

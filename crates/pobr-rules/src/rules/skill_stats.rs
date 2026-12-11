@@ -511,6 +511,13 @@ fn skill_modifiers_impl(stat: &str, value: f64) -> Option<Vec<Modifier>> {
                 percent: Some(100.0),
             }),
         ]),
+        "support_derange_damage_over_time_+%_final" => Some(vec![
+            Modifier::number("Damage", ModType::More, value).with_flags(ModFlags::DOT),
+        ]),
+        "support_charge_inhibitor_damage_+%_final_if_you_have_charge" => Some(vec![
+            Modifier::number("Damage", ModType::More, value)
+                .with_tag(while_holding("TotalCharges")),
+        ]),
         "skill_disabled_unless_cloned" => Some(vec![Modifier::flag("MirageSkill")]),
         // Native Ballista hosts and the support half that makes a socketed
         // attack Ballista-used. This is skill identity, not a combat toggle.
@@ -656,11 +663,13 @@ fn skill_modifiers_impl(stat: &str, value: f64) -> Option<Vec<Modifier>> {
             ModType::Base,
             value,
         )]),
-        "channel_end_duration_as_%_of_attack_time" => Some(vec![Modifier::number(
-            "ChannelReleaseFraction",
-            ModType::Base,
-            value,
-        )]),
+        "channel_end_duration_as_%_of_attack_time" | "channel_end_duration_as_%_of_use_time" => {
+            Some(vec![Modifier::number(
+                "ChannelReleaseFraction",
+                ModType::Base,
+                value,
+            )])
+        }
         "channel_skill_end_animation_duration_override_ms" => Some(vec![Modifier::number(
             "ChannelReleaseTime",
             ModType::Base,
@@ -754,12 +763,14 @@ fn skill_modifiers_impl(stat: &str, value: f64) -> Option<Vec<Modifier>> {
         COMMAND_SKILL_STAT => Some(Vec::new()),
         // Read by the weapon source resolver: a shield's defence replaces
         // the character's unarmed damage for Raise Shield and Parry.
-        "replace_off_hand_unarmed_attack_stats_with_shield_type" => Some(Vec::new()),
+        "replace_off_hand_unarmed_attack_stats_with_shield_type"
+        | "replace_off_hand_unarmed_attack_stats_with_shield_wieldable_type" => Some(Vec::new()),
         // "Your Hits can't be Evaded" (including the implicit stat on palms).
         "global_always_hit" => Some(vec![Modifier::flag("CannotBeEvaded")]),
         // These flags identify a boost source. Preparation resolves the
         // selected attack's state separately from the support's availability.
-        "support_ancestral_call_strike_is_ancestral_boosted" => {
+        "support_ancestral_call_strike_is_ancestral_boosted"
+        | "strikes_are_ancestrally_boosted" => {
             Some(vec![Modifier::flag("Condition:AncestrallyBoosted")])
         }
         "ancestral_call_spirit_strike_interval_ms" | "ancestral_slam_interval_duration" => {
@@ -796,7 +807,8 @@ fn skill_modifiers_impl(stat: &str, value: f64) -> Option<Vec<Modifier>> {
         // against Rare or Unique Enemies". Boss presets use the bare rarity
         // condition; explicit enemy configuration uses the prefixed one.
         // No previous cull is required for this grant.
-        "support_culling_strike_vs_rare_or_unique_enemy" => Some(vec![
+        "support_culling_strike_vs_rare_or_unique_enemy"
+        | "culling_strike_vs_rare_or_unique_enemy" => Some(vec![
             Modifier::flag("CanCull")
                 .with_tag(ModTag::condition("Effective", false))
                 .with_tag(ModTag::ConditionAnyOf {
@@ -1005,7 +1017,6 @@ fn global_skill_modifiers(stat: &str, value: f64) -> Option<Vec<Modifier>> {
         "base_fire_damage_to_deal_per_minute" => ("FireDot", ModType::Base, value / 60.0),
         "base_cold_damage_to_deal_per_minute" => ("ColdDot", ModType::Base, value / 60.0),
         "base_chaos_damage_to_deal_per_minute" => ("ChaosDot", ModType::Base, value / 60.0),
-
         // Skill conversions and damage gained as extra
         "active_skill_base_physical_damage_%_to_convert_to_fire" => {
             ("SkillPhysicalDamageConvertToFire", ModType::Base, value)
@@ -1636,6 +1647,10 @@ fn player_buff_modifiers_impl(stat: &str, value: f64, skill: BuffSkill) -> Optio
         // "{0}% more Critical Hit Chance while you have a Power Charge".
         "charge_mastery_crit_chance_+%_final_with_power_charges" => Some(vec![
             Modifier::number("CriticalStrikeChance", ModType::More, value)
+                .with_tag(while_holding("PowerCharge")),
+        ]),
+        "charge_mastery_crit_chance_+%_with_power_charges" => Some(vec![
+            Modifier::number("CriticalStrikeChance", ModType::Inc, value)
                 .with_tag(while_holding("PowerCharge")),
         ]),
         // "{0}% increased Skill Speed while you have a Frenzy Charge".

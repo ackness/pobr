@@ -952,7 +952,16 @@ fn djinn_with_hit_supports(
 fn minion_hit_supports_use_selected_damage() {
     use pobr_rules::skill_env::EffectLookup;
 
-    let data = load_data();
+    let mut data = load_data().clone();
+    data.skill_stat_sets
+        .get_mut("SupportRakiatasFlowPlayer")
+        .unwrap()
+        .sets[0]
+        .constant_stats
+        .push(pobr_data::catalog::SkillDamageStat {
+            stat: "treat_enemy_resistances_as_negated_on_elemental_damage_hit_%_chance".into(),
+            value: 100.0,
+        });
     let raw_types = &data.effect("LivingBombFireDjinn").unwrap().skill_types;
     assert!(raw_types.iter().any(|kind| kind == "Spell"));
     assert!(

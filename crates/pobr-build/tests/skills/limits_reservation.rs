@@ -64,19 +64,19 @@ fn a_permanent_life_reservation_is_reserved_but_not_cancellable() {
 
 #[test]
 fn beidat_reservations_follow_each_passive_line_in_the_loaded_tree() {
-    // 1.0 changes the three passives' values, not the reservation formula.
+    // 1.0 changes the three passives' values from 25% to 33%, not the reservation formula.
     let mut data = data().clone();
     let ids = [24039, 36564, 46644];
     let mut build = parse_build(r#"<PathOfBuilding2><Build level="80" className="Witch" ascendClassName="Infernalist"/></PathOfBuilding2>"#).unwrap();
-    for (modern, percent) in [(false, 25.0), (true, 33.0)] {
+    for (modern, percent) in [(true, 33.0), (false, 25.0)] {
         std::sync::Arc::make_mut(&mut data.constants).poe_1_0_enemy_rules = modern;
-        if modern {
+        if !modern {
             for id in ids {
                 let lines = &mut data.passive_nodes.get_mut(&id).unwrap().stats;
                 *lines
                     .iter_mut()
-                    .find(|line| line.as_str() == "[Reservation|Reserves] 25% of Life")
-                    .unwrap() = "[Reservation|Reserves] 33% of Life".into();
+                    .find(|line| line.as_str() == "[Reservation|Reserves] 33% of Life")
+                    .unwrap() = "[Reservation|Reserves] 25% of Life".into();
             }
         }
         build.tree.allocated_nodes.clear();
@@ -115,10 +115,30 @@ fn ancestral_boost_reference_retains_supported_strike_targets() {
     );
     // Invoker Flicker Strike (tuned build): the Strike hits one enemy and its
     // Ancestral Call support's boosted Strike targets 2 additional Enemies.
-    let build = parse_build_from_code(include_str!(
+    let mut build = parse_build_from_code(include_str!(
         "../../../../examples/reference-builds/tuned/builds/ninja-2026-10-13-monk-invoker-flicker-strike-e3b8bfa3a005/code.txt"
     ))
     .unwrap();
+    // In 1.0.0.1, SupportAncestralCallPlayerTwo excludes HasUsageCondition, which
+    // SupportHitAndRunPlayer adds in this 0.5 build's main socket group.
+    let out = calculate_with_data(
+        &build,
+        data(),
+        &DataOrchestratorOptions {
+            ancestral_boost_snapshots: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(display_value(&out, "StrikeTargets"), 1.0);
+
+    // Disabling Hit and Run allows Ancestral Call II to support Flicker Strike.
+    let main_group = build.main_socket_group.unwrap() - 1;
+    for gem in &mut build.socket_groups[main_group].gem_skills {
+        if gem.skill_id == "SupportHitAndRunPlayer" {
+            gem.enabled = false;
+        }
+    }
     let out = calculate_with_data(&build, data(), &DataOrchestratorOptions::default()).unwrap();
     assert_eq!(display_value(&out, "StrikeTargets"), 1.0);
     let out = calculate_with_data(
@@ -309,12 +329,6 @@ fn ancestral_boost_native_intervals_select_one_use_without_assuming_frequency() 
             "AncestralCallCooldown",
         ),
         (
-            "BoneshatterPlayer",
-            "SupportAncestralCallPlayerThree",
-            1.0,
-            "AncestralCallCooldown",
-        ),
-        (
             "EarthquakePlayer",
             "FistOfWarSupportPlayer",
             6.0,
@@ -329,7 +343,7 @@ fn ancestral_boost_native_intervals_select_one_use_without_assuming_frequency() 
         (
             "EarthquakePlayer",
             "FistOfWarSupportPlayerThree",
-            14.0,
+            10.0,
             "FistOfWarCooldown",
         ),
     ] {
@@ -372,6 +386,15 @@ fn ancestral_boost_native_intervals_select_one_use_without_assuming_frequency() 
                 .condition("AncestrallyBoosted")
         );
     }
+    // 1.0.0.1 Ancestral Call III removed its cooldown interval (permanent boost with -50% damage).
+    let call_three = ancestral_snapshot(
+        "BoneshatterPlayer",
+        r#"<Gem skillId="SupportAncestralCallPlayerThree" level="1"/>"#,
+        false,
+        "",
+        false,
+    );
+    assert_eq!(call_three.base_sum("AncestralCallCooldown"), 0.0);
 }
 
 #[test]
@@ -388,7 +411,7 @@ fn ancestral_boost_strike_targets_do_not_multiply_damage_and_slam_effect_is_doub
     );
     let third = ancestral_snapshot("BoneshatterPlayer", &call_three, false, BOOSTED, false);
     assert_eq!(display_value(third.output(), "StrikeTargets"), 3.0);
-    assert!((third.output().total_hit_avg / plain.output().total_hit_avg - 0.7).abs() < 0.001);
+    assert!((third.output().total_hit_avg / plain.output().total_hit_avg - 0.5).abs() < 0.001);
 
     let plain = ancestral_snapshot("EarthquakePlayer", "", false, "", false);
     assert!(plain.output().total_hit_avg > 0.0);

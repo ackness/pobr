@@ -784,7 +784,7 @@ pub fn exposure_support_modifiers_detects_support_granted_inflict() {
             .find(|m| m.name.as_str() == name)
             .unwrap_or_else(|| panic!("{name} should be injected globally (got {names:?})"));
         assert_eq!(m.mod_type, ModType::Inc);
-        assert_eq!(m.value.as_number(), Some(20.0), "Potent Exposure lv1 = 20");
+        assert_eq!(m.value.as_number(), Some(30.0), "Potent Exposure lv1 = 30");
     }
     // A group with no exposure ability (pure casting) gets no injection.
     let plain = Build::new().add_socket_group(
@@ -1640,7 +1640,7 @@ pub fn trigger_subcalc_applies_quality_bonuses_once() {
         .values()
         .find(|node| node.stats == ["+2% to Quality of all Skills"])
         .expect("quality-only passive");
-    let mut build = trigger_boundary_build("BoneshatterPlayer");
+    let mut build = trigger_boundary_build("IceStrikePlayer");
     build.tree_version = Some("0_4".into());
     build.tree.allocated_nodes = vec![NodeId(quality_node.skill)];
     let bonus = calculate_with_data_session(&build, &data, &options).unwrap();
@@ -1659,7 +1659,7 @@ pub fn trigger_subcalc_applies_quality_bonuses_once() {
     );
     assert_trigger_source_matches_direct(&explicit, &data, &q2);
 
-    // Boneshatter quality changes attack speed, making a second application
+    // Ice Strike quality changes attack speed, making a second application
     // observable rather than merely checking an unchanged quality-insensitive skill.
     for gem in &mut explicit.socket_groups[0].gem_skills {
         gem.quality = 4;
@@ -1751,7 +1751,7 @@ pub fn trigger_subcalc_preserves_outer_exposure_supports() {
             session
                 .mods_named(&format!("{element}ExposureEffect"))
                 .iter()
-                .any(|m| { m.mod_type == ModType::Inc && m.value.as_number() == Some(20.0) }),
+                .any(|m| { m.mod_type == ModType::Inc && m.value.as_number() == Some(30.0) }),
             "trigger source calculation must preserve the outer exposure support mapping: {element}"
         );
     }

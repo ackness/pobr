@@ -255,7 +255,7 @@ fn helmet_desecration_has_an_affix_side_without_a_natural_tier() {
     for (text, affix, tier) in [
         ("+44 to maximum Energy Shield", "prefix", 3),
         ("93% increased Energy Shield", "prefix", 1),
-        ("+135 to maximum Life", "prefix", 2),
+        ("+135 to maximum Life", "prefix", 3),
         ("+31% to Fire Resistance", "suffix", 3),
         ("+38% to Cold Resistance", "suffix", 2),
     ] {
@@ -289,7 +289,7 @@ fn catalogue_desecration_covers_weapons_and_multiline_jewel_affixes() {
         (
             "Alloy Crossbow",
             "prefix",
-            "Grenade Skills have +1 Cooldown Use",
+            "Projectiles deal 95% increased Damage with Hits against Enemies within 2m",
             false,
         ),
         (
@@ -713,7 +713,7 @@ Item Level: 79
     for (value, tier) in [
         ("+44 to maximum Energy Shield", 3),
         ("93% increased Energy Shield", 1),
-        ("+135 to maximum Life", 2),
+        ("+135 to maximum Life", 3),
     ] {
         let line = lines.iter().find(|line| line["text"] == value).unwrap();
         assert_eq!(line["affix"], "prefix", "{line}");

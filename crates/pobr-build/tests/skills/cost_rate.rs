@@ -12,10 +12,10 @@ fn oil_barrage_pays_its_explicit_drain_without_repeating_the_start_cost() {
     let options = DataOrchestratorOptions::default();
     let out = calculate_with_data(&build, data(), &options).unwrap();
     // Level 27: 69 Mana upfront, 4049 Mana/minute while channelling.
-    // The build's 110% support multiplier gives floor(69 * 1.1) = 75
-    // upfront and floor(4049 / 60 * 1.1) = 74 each second.
-    assert_eq!(out.mana_cost, 75.0);
-    assert_eq!(out.mana_per_second_cost, (4049.0_f64 / 60.0 * 1.1).floor());
+    // The build's 132% support multiplier (Fork 110% × Ricochet II 120%) gives
+    // floor(69 * 1.32) = 91 upfront and floor(4049 / 60 * 1.32) = 89 each second.
+    assert_eq!(out.mana_cost, 91.0);
+    assert_eq!(out.mana_per_second_cost, (4049.0_f64 / 60.0 * 1.32).floor());
     let fast = calculate_with_data(
         &build,
         data(),
@@ -26,7 +26,7 @@ fn oil_barrage_pays_its_explicit_drain_without_repeating_the_start_cost() {
     )
     .unwrap();
     assert!(fast.action_rate > out.action_rate);
-    assert_eq!(fast.mana_per_second_cost, 74.0);
+    assert_eq!(fast.mana_per_second_cost, 89.0);
 }
 
 #[test]

@@ -589,9 +589,9 @@ const MINION_STATED_CONDITIONS: &[&str] = &[
 /// The multipliers of an actor's own Rage and buffs that a minion holds for
 /// itself, besides its charge counts.
 const MINION_OWN_MULTIPLIERS: &[&str] = &[
+    "TotalCharges",
     "RemovableTotalCharges",
     "Rage",
-    "RageEffect",
     "RageStack",
     "UnholyMightMagnitude",
 ];
@@ -1631,6 +1631,7 @@ fn snapshot_crossbow_bolts_reloaded(env: &mut Env) {
         instant_reload,
     );
     for (var, window_s) in [
+        ("BoltsReloadedPastFourSeconds", 4.0),
         ("BoltsReloadedPastSixSeconds", 6.0),
         ("BoltsReloadedPastEightSeconds", 8.0),
     ] {
