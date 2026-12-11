@@ -221,9 +221,28 @@ export function TradePanel({ session, lang, active, focus, onSkills, onTree, ini
   const bySlot = new Map([...session.items, ...session.flasks,
     ...session.jewels.map(jewel => ({ slot: `Jewel@${jewel.socket_node}`, text: jewel.text })),
   ].map(item => [item.slot, item.text]));
+  const [normalizedEquipped, setNormalizedEquipped] = useState<Readonly<Record<string, string>>>({});
+  const pendingLocalized = [...new Set([...bySlot.values()].filter(text => /[^\t\n\r -~]/.test(text) && !Object.hasOwn(normalizedEquipped, text)))];
+  const pendingLocalizedKey = pendingLocalized.join('\0');
+  useEffect(() => {
+    if (!pendingLocalizedKey) return;
+    const batch = pendingLocalizedKey.split('\0');
+    let cancelled = false;
+    getBackend().then(async backend => {
+      const entries = await Promise.all(batch.map(async raw => [
+        raw,
+        await backend.normalizeItemDraft?.(raw).catch(() => raw) ?? raw,
+      ] as const));
+      if (!cancelled) setNormalizedEquipped(prev => ({ ...prev, ...Object.fromEntries(entries) }));
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [pendingLocalizedKey]);
   const slotNames = useItemDisplayNames(slots.map(slot => bySlot.get(slot)), lang);
   const labelOf = (slot: string) => slot === 'gems' ? tt('trade.gems') : slot.startsWith('Jewel@') ? socketLabels.get(Number(slot.slice(6))) ?? tt('trade.jewelSocket') : slotLabel(lang, slot);
-  const baseOf = (slot: string) => catalog ? referenceBase(catalog, slot, bySlot.get(slot), categories[slot], session.character?.level, jewelTypes[slot]) : undefined;
+  const baseOf = (slot: string) => {
+    const raw = bySlot.get(slot);
+    return catalog ? referenceBase(catalog, slot, raw ? (normalizedEquipped[raw] ?? raw) : undefined, categories[slot], session.character?.level, jewelTypes[slot]) : undefined;
+  };
   const hasEquipment = slots.some(slot => bySlot.has(slot));
   const visibleSlots = slots.filter(slot => showEmpty || !hasEquipment || bySlot.has(slot) || slot === selected || slot.startsWith('Jewel@'));
   const priceCap = useMemo<TradePriceCap | undefined>(() => {

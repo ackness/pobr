@@ -19,16 +19,31 @@ export function hoverPlanNoteKey(note: HoverPreviewNote | null): 'tree.hoverOver
   return null;
 }
 
-function unallocatableReasonKey(reason: string | null | undefined) {
+export function unallocatableReasonKey(reason: string | null | undefined) {
   if (reason === 'backend_unavailable') return 'tree.deltaUnavailable' as const;
   if (needsTreeConversion(reason)) return 'tree.invalidImport' as const;
   if (reason === 'protected_root') return 'tree.currentStart' as const;
   return 'tree.unallocatable' as const;
 }
 
+export function nodeUnavailableKey(
+  node: Pick<PassiveNode, 'skill' | 'kind'>,
+  startSkill: number | null,
+  reason: string | null | undefined,
+) {
+  if (node.skill === startSkill || node.kind === 'ascendancy_start' || reason === 'protected_root') {
+    return 'tree.currentStart' as const;
+  }
+  if (node.kind === 'mastery' || reason === 'unsupported_node') {
+    return 'tree.unsupportedNode' as const;
+  }
+  return unallocatableReasonKey(reason);
+}
+
 export interface TreeTooltipBenefitProps {
   node: PassiveNode;
   allocated: boolean;
+  opensJewelEditor?: boolean;
   startSkill: number | null;
   preview: TreeEditResponse | null;
   plan: TreeHoverPlan | null;
@@ -41,11 +56,11 @@ export interface TreeTooltipBenefitProps {
   sessionBusy: boolean;
   lang: Lang;
 }
-
 /** Render the benefit section for hovered passive nodes without duplicating reason/pending logic in TreeCanvas. */
 export function TreeTooltipBenefit({
   node,
   allocated,
+  opensJewelEditor = false,
   startSkill,
   preview,
   plan,
@@ -59,6 +74,9 @@ export function TreeTooltipBenefit({
   lang,
 }: TreeTooltipBenefitProps) {
   const tt = bindT(lang);
+  if (opensJewelEditor) {
+    return <div className="tooltip-benefit"><p className="tooltip-benefit-note">{tt('tree.editJewel')}</p></div>;
+  }
   if (node.skill === startSkill || node.kind === 'ascendancy_start' || preview?.reason === 'protected_root') {
     return <div className="tooltip-benefit"><p className="tooltip-benefit-note">{tt('tree.currentStart')}</p></div>;
   }

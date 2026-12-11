@@ -22,22 +22,32 @@ export interface EquipmentScore {
 type StatTemplate = TradeStatTemplate;
 interface ItemLine { index: number; line: string; namespace: string; implicitHeader?: number; uncertain?: boolean }
 
-const METADATA = /^(?:Item Class|Rarity|Item Level|Requirements|Level|LevelReq|Str|Dex|Int|Sockets|Rune|Soul Core|Charm Slots|Armour|Evasion(?: Rating)?|Energy Shield|Spirit|(?:Runic )?Ward|Block|Quality|Physical Damage|Elemental Damage|Chaos Damage|Critical Hit Chance|Attacks per Second|Weapon Range|Unique ID|Item ID|Note|Selected Variant|Variant|Radius|Talisman Tier|Limited to|Crafted|Prefix|Suffix|Catalyst|CatalystQuality):|^(?:Corrupted|Mirrored|Unidentified|Has Alt Variant|Requires\b)/;
-const sourceMarker = (line: string, source: string) => new RegExp(`\\{${source}\\}|\\(${source}\\)`, 'i').test(line);
+const RARITY_LINE = /^(?:Rarity|稀有度)\s*[:：]\s*(.+)$/i;
+const IMPLICITS_LINE = /^(?:Implicits|固有词缀|固有詞綴)\s*[:：]\s*(\d+)/i;
+const METADATA = /^(?:Item Class|Rarity|Item Level|Requirements|Level|LevelReq|Str|Dex|Int|Sockets|Rune|Soul Core|Charm Slots|Armour|Evasion(?: Rating)?|Energy Shield|Spirit|(?:Runic )?Ward|Block(?: Chance)?|Quality|Physical Damage|Elemental Damage|Chaos Damage|Critical (?:Hit|Strike) Chance|Attacks per Second|Weapon Range|Unique ID|Item ID|Note|Selected Variant|Variant|Radius|Talisman Tier|Limited to|Crafted|Prefix|Suffix|Catalyst|CatalystQuality|物品类别|物品類別|稀有度|物品等级|物品等級|需求|需求等级|需求等級|需求力量|需求敏捷|需求智慧|插槽|符文|灵核|靈魂核心|咒符插槽|護符插槽|护甲|護甲|闪避值?|閃避值?|能量护盾|能量護盾|精魂|结界|結界|格挡几率|格擋機率|品质|品質|物理伤害|物理傷害|元素伤害|元素傷害|混沌伤害|混沌傷害|暴击几率|暴擊機率|每秒攻击次数|每秒攻擊次數|武器范围|武器範圍|唯一 ID|范围|範圍|限装|限裝)\s*[:：]|^(?:Corrupted|Twice Corrupted|Mirrored|Unidentified|Split|Sanctified|Has Alt Variant|Requires\b|已腐化|已汙染|二次腐化|二次汙染|已镜像|已複製|未鉴定|未鑑定|已分割|已圣化|已聖化)/i;
+const SOURCE_CHINESE: Record<string, RegExp> = {
+  rune: /[（(](?:符文|灵核|靈魂核心)[）)]/u,
+  enchant: /[（(](?:已附魔|附魔)[）)]/u,
+  implicit: /[（(](?:固定|固有)[）)]/u,
+};
+const sourceMarker = (line: string, source: string) =>
+  new RegExp(`\\{${source}\\}|\\(${source}\\)`, 'i').test(line)
+  || Boolean(SOURCE_CHINESE[source]?.test(line));
 
 function cleanLine(line: string): string {
   return line.replace(/\{[^}]*\}/g, '').replace(/\s*\((?:[a-z]+|tier:\s*\d+)\)/gi, '')
+    .replace(/\s*（[^）]+）/gu, '')
     .replace(/\s*\[(?:augmented|crafted|fractured)\]/gi, '').trim();
 }
 
 /** Preserve original indices so an actual affix can be removed for a marginal probe. */
 function itemLines(text: string): ItemLine[] {
-  const lines = text.split('\n').map(line => line.trim());
-  const rarity = lines.findIndex(line => /^Rarity:/i.test(line));
+  const lines = text.split(/\r?\n/).map(line => line.trim());
+  const rarity = lines.findIndex(line => RARITY_LINE.test(line));
   if (rarity < 0) return [];
   const separator = lines.findIndex((line, index) => index > rarity && line === '--------');
   let start = rarity + 1;
-  const maxNames = /(?:RARE|UNIQUE)/i.test(lines[rarity]) ? 2 : 1;
+  const maxNames = /(?:RARE|UNIQUE|稀有|传奇|傳奇)/i.test(lines[rarity]) ? 2 : 1;
   for (let names = 0; start < lines.length && names < maxNames && !METADATA.test(lines[start]); start += 1) {
     if (lines[start]) names += 1;
   }
@@ -50,7 +60,7 @@ function itemLines(text: string): ItemLine[] {
   for (let index = start; index < lines.length; index += 1) {
     const raw = lines[index];
     if (!raw || raw === '--------') continue;
-    const count = raw.match(/^Implicits:\s*(\d+)/);
+    const count = raw.match(IMPLICITS_LINE);
     if (count) { implicits = Number(count[1]); implicitHeader = index; continue; }
     if (METADATA.test(raw)) continue;
     const counted = implicits > 0;
@@ -128,7 +138,7 @@ export function scoreEquipment(text: string, weighted: readonly WeightedStat[], 
     if (weight !== 0) contributions.push({ ...match, line, weight, score: match.value * weight });
   }
   return { score: contributions.reduce((sum, row) => sum + row.score, 0),
-    complete: /^\s*Rarity:/im.test(text) && unscoredLines.length === 0, matchedLines: groups.length - unscoredLines.length,
+    complete: /^\s*(?:Rarity|稀有度)\s*[:：]/im.test(text) && unscoredLines.length === 0, matchedLines: groups.length - unscoredLines.length,
     totalLines: groups.length, contributions, unscoredLines };
 }
 
@@ -143,17 +153,17 @@ export function tradeStatRemovals(text: string, templates: readonly StatTemplate
     for (const row of matched.flatMap(group => group.rows)) {
       if (row.implicitHeader !== undefined) counts.set(row.implicitHeader, (counts.get(row.implicitHeader) ?? 0) + 1);
     }
-    result.set(id, { text: text.split('\n').map((line, index) => counts.has(index)
-      ? line.replace(/(Implicits:\s*)(\d+)/, (_, prefix: string, count: string) => `${prefix}${Number(count) - counts.get(index)!}`) : line)
+    result.set(id, { text: text.split(/\r?\n/).map((line, index) => counts.has(index)
+      ? line.replace(/((?:Implicits|固有词缀|固有詞綴)\s*[:：]\s*)(\d+)/i, (_, prefix: string, count: string) => `${prefix}${Number(count) - counts.get(index)!}`) : line)
       .filter((_, index) => !removed.has(index)).join('\n'),
       value: matched.reduce((sum, group) => sum + group.match!.value, 0) });
   }
   return result;
 }
 
-export const ROLLED_DEFENCE_PROPERTY = /^(?:Armour|Evasion(?: Rating)?|Energy Shield|Spirit|(?:Runic )?Ward):/;
+export const ROLLED_DEFENCE_PROPERTY = /^(?:Armour|Evasion(?: Rating)?|Energy Shield|Spirit|(?:Runic )?Ward|护甲|護甲|闪避值?|閃避值?|能量护盾|能量護盾|精魂|结界|結界)\s*[:：]/;
 
 /** Rolled properties already contain local affixes; probe their recalculated values instead. */
 export function itemForAffixProbes(text: string): string {
-  return text.split('\n').filter(line => !ROLLED_DEFENCE_PROPERTY.test(line.trim())).join('\n');
+  return text.split(/\r?\n/).filter(line => !ROLLED_DEFENCE_PROPERTY.test(line.trim())).join('\n');
 }

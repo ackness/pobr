@@ -14,7 +14,7 @@ change does to your damage and defences.
 [Release notes](https://github.com/ackness/pobr/releases) ·
 [Report a problem](https://github.com/ackness/pobr/issues)
 
-[![PoBR: Plan Path of Exile 2 builds in your browser with fast recalculation. Import PoB2 build codes, WeGame share links or .build files.](docs/assets/pobr-preview-en.png)](https://pobr.win)
+[![PoBR: Plan Path of Exile 2 builds in your browser with fast recalculation. Import PoB2 build codes, WeGame share links or .build files.](docs/assets/pobr-preview-en.webp)](https://pobr.win)
 
 > **Beta:** Game-mechanic coverage is still incomplete. Check the combat settings
 > and any effects left out of the calculation before relying on a comparison.
@@ -150,7 +150,7 @@ steps. See the
 optional performance measurements and their limits.
 
 Rust **edition 2024**; apps and tools inherit the workspace release version.
-The seven internal libraries keep independent versions.
+The eight internal libraries keep independent versions.
 
 ## Documentation
 
@@ -164,7 +164,7 @@ The seven internal libraries keep independent versions.
 | Understand the API | [Build model](docs/build-model.md), [calculation outputs](docs/calc-outputs.md), [WASM package](docs/wasm-package.md) |
 | Check mechanics | [Mechanics](docs/mechanics/README.md), [deliberate differences](docs/pob2-differences.md) |
 
-The workspace has seven Rust libraries, two apps and one Rust tool. The React /
+The workspace has eight Rust libraries, two apps and two Rust tools. The React /
 TypeScript app lives in `web/`. The maintainer guide describes the architecture
 and data flow. Historical research in `docs/mechanics/reference/` needs checking against current
 game data and tests; it is not the current behavior contract.

@@ -35,7 +35,7 @@ def digest(path):
 
 
 def patch_version(value):
-    if not isinstance(value, str) or not re.fullmatch(r"[0-9]+(?:\.[0-9]+)+", value):
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9]+\.[0-9]+(?:\.[0-9]+(?:\.[0-9]+)*[a-z]?)?", value):
         raise ValueError(f"Invalid data patch: {value!r}")
     return value
 

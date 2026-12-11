@@ -60,7 +60,18 @@ test('live CSP from public/_headers allows WASM boot and navigation without viol
     });
   });
   page.on('pageerror', error => pageErrors.push(error.message));
-
+  page.on('console', msg => {
+    if (msg.type() === 'error' && /content security policy|securitypolicyviolation/i.test(msg.text())) {
+      cspViolations.push(`console: ${msg.text()}`);
+    }
+  });
+  page.on('worker', worker => {
+    void worker.evaluate(() => {
+      self.addEventListener('securitypolicyviolation', event => {
+        console.error(`Worker SecurityPolicyViolation: ${event.effectiveDirective}: ${event.blockedURI}`);
+      });
+    }).catch(() => {});
+  });
   await page.route('**/*', async route => {
     const url = new URL(route.request().url());
     if (url.origin !== appOrigin) {
@@ -117,6 +128,7 @@ test('core workspace views pass axe-core WCAG 2.2 AA checks', SMOKE, async ({ pa
     await goTo(page, label);
     await expect(page).toHaveURL(new RegExp(`${path}$`));
     await waitForPageTransition(page);
+    if (path === '/trade') await expect(page.locator('.trade-analyze-all')).toBeEnabled();
     await analyzeView(page, label);
   }
 
@@ -142,11 +154,25 @@ test('core workspace views pass axe-core WCAG 2.2 AA checks', SMOKE, async ({ pa
   await waitForPageTransition(page);
   await analyzeView(page, 'Build library (light)');
 
+  for (const [label, path] of [
+    ['Items', '/items'],
+    ['Skills', '/skills'],
+    ['Tree', '/tree'],
+    ['Calculations', '/calcs'],
+    ['Configuration', '/config'],
+    ['Upgrades', '/trade'],
+    ['Compare', '/compare'],
+  ] as const) {
+    await goTo(page, label);
+    await expect(page).toHaveURL(new RegExp(`${path}$`));
+    await waitForPageTransition(page);
+    if (path === '/trade') await expect(page.locator('.trade-analyze-all')).toBeEnabled();
+    await analyzeView(page, `${label} (light)`);
+  }
+
   await goTo(page, 'Items');
   await expect(page).toHaveURL(/\/items$/);
   await waitForPageTransition(page);
-  await analyzeView(page, 'Items (light)');
-
   await page.locator('.doll-cell[data-slot="bodyarmour"] .doll-slot').click();
   await setLanguage(page, 'zh-CN');
   await analyzeView(page, 'Items (zh-CN)');

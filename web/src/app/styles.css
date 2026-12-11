@@ -40,7 +40,7 @@
     --accent-gold: var(--primary); --accent-gold-bright: var(--primary); --accent-gold-dim: #9f854c;
     --color-life: #b7352a; --color-mana: #375bb8; --color-es: #1f6c88; --color-fire: #b44323;
     --color-cold: #2269a7; --color-lightning: #756108; --color-chaos: #8a3d9b;
-    --color-physical: #87564a; --color-defence: #47694a; --color-positive: #347446; --color-negative: #bb3436;
+    --color-physical: #87564a; --color-defence: #47694a; --color-positive: #2b693c; --color-negative: #bb3436;
     --rarity-normal: #56534e; --rarity-magic: #5550c6; --rarity-rare: #775f0a; --rarity-unique: #97521f; --rarity-gem: #126b63;
     --font-ui: Inter, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
     --font-mono: 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;

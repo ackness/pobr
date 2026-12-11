@@ -151,7 +151,7 @@ def inspect_release(payloads, expected_id=None):
     release = bundle.decode(payloads["manifest.json"])
     require(release.get("schema") == SCHEMA, "Unknown runtime release schema")
     version, locale, target = release["version"], release["locale"], release["target"]
-    require(isinstance(version, str) and re.fullmatch(r"[0-9]+(?:\.[0-9]+)+", version), "Invalid pack version")
+    require(isinstance(version, str) and re.fullmatch(r"[0-9]+\.[0-9]+(?:\.[0-9]+(?:\.[0-9]+)*[a-z]?)?", version), "Invalid pack version")
     target_valid(target, version)
     require(isinstance(locale, str) and bundle.LANGUAGE_TAG.fullmatch(locale), "Unsupported pack locale")
     require(expected_id is None or release.get("release_id") == expected_id, "Unexpected release identity")

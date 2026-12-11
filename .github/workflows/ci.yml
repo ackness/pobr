@@ -127,6 +127,8 @@ jobs:
           cat "$RUNNER_TEMP/translation-coverage.md"
       - name: Interface copy (locale key sets and placeholders)
         run: pnpm i18n:check
+      - name: Unused UI locale keys
+        run: node scripts/check-locales.mjs --unused-ui
       - name: Lint (oxlint)
         run: pnpm lint
       - name: Typecheck (pre-wasm placeholder tolerated via ts-ignore)

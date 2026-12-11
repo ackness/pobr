@@ -195,8 +195,9 @@ export function SkillsPanel({ session, lang, active, focusOptimizer, focusSpirit
     const selectedId = selectedEffect?.skillId;
     const disabledActive = group.gems.some(gem => gem.enabled === false && (byId.get(gem.skill_id)?.active_effect_ids.length ?? 0) > 0);
     const unresolvedGem = group.gems.some(gem => !byId.has(gem.skill_id));
-    const noActiveState = disabledActive ? 'disabledActive' : unresolvedGem ? 'unrecognisedActive' : 'missingActive';
-    const groupTitle = selectedId ? gemName(selectedId) : tt(`skills.${noActiveState}`);
+    const noActiveTitle = disabledActive ? 'skills.disabledActive' : unresolvedGem ? 'skills.unrecognisedActive' : 'skills.missingActive';
+    const noActiveHint = disabledActive ? 'skills.disabledActiveHint' : unresolvedGem ? 'skills.unrecognisedActiveHint' : 'skills.missingActiveHint';
+    const groupTitle = selectedId ? gemName(selectedId) : tt(noActiveTitle);
     const activeGem = selectedEffect ? group.gems[selectedEffect.gemIndex] : undefined;
     const supportGems = group.gems.filter(gem => gem !== activeGem);
     const pickerState = supportPickerStatus(group, supportCatalog, isOpen ? pickerResult?.gems?.size : undefined,
@@ -516,7 +517,7 @@ export function SkillsPanel({ session, lang, active, focusOptimizer, focusSpirit
             {effectControl}
           </div>}
         </header>
-        {!selectedId && <p className="skills-hint">{tt(`skills.${noActiveState}Hint`)}</p>}
+        {!selectedId && <p className="skills-hint">{tt(noActiveHint)}</p>}
         {active && <SkillFormControls session={session} lang={lang} groupIndex={idx} catalog={byId} />}
         {active && <section className="skill-gems-section" aria-label={tt('skills.groupGems')}>
           <h4 className="skill-section-label">{tt('skills.gems')}</h4>

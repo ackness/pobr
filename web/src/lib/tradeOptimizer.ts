@@ -92,7 +92,7 @@ export function jewelSearchType(base: TradeBase): JewelSearchType {
 export function referenceBase(catalog: TradeCatalog, slot: string, itemText = '', category?: string, maxLevel = 100, jewelType?: JewelSearchType): TradeBase | undefined {
   const available = basesForSlot(catalog, slot).filter(base => !jewelType || jewelSearchType(base) === jewelType)
     .sort((a, b) => slot.startsWith('Jewel@') ? a.tags.length - b.tags.length : 0);
-  const lines = new Set(itemText.split('\n').map(line => line.trim()));
+  const lines = new Set(itemText.split(/\r?\n/).map(line => line.trim()));
   const equipped = available.find(base => lines.has(base.name));
   const searchCategory = category ?? equipped?.category;
   return equipped && equipped.level <= maxLevel && (!category || equipped.category === category) ? equipped
@@ -200,6 +200,8 @@ interface SearchOptions {
   tierPool?: TradeAffix[];
   specialTierPool?: TradeAffix[];
   searchTierPool?: TradeSearchMod[];
+  /** Optional canonicalizer for non-ASCII / localized equipped item text before scoring and marginal probes. */
+  normalizeItem?: (text: string) => Promise<string>;
 }
 
 /** Whole-item evaluation preserves nonlinear interactions; beam pruning bounds browser work.
@@ -254,11 +256,18 @@ export async function optimizeTradeAffixes(options: SearchOptions): Promise<Trad
   };
   const probes = [...new Map([...templates].sort((a, b) => Math.abs(a.value) - Math.abs(b.value))
     .map(stat => [stat.id, stat])).values()];
-  const currentText = slot.startsWith('Jewel@')
+  const rawCurrentText = slot.startsWith('Jewel@')
     ? request.jewels?.find(jewel => jewel.socket_node === Number(slot.slice(6)))?.text
     : (/^(Flask|Charm) /.test(slot) ? request.flasks : request.items)?.find(item => item.slot === slot)?.text;
-  const sameBase = currentText?.split('\n').some(line => line.trim() === base.name);
-  const quality = sameBase ? currentText?.split('\n').find(line => /^Quality:/.test(line.trim())) : undefined;
+  let currentText = rawCurrentText;
+  if (rawCurrentText && /[^\t\n\r -~]/.test(rawCurrentText)) {
+    currentText = options.normalizeItem
+      ? await options.normalizeItem(rawCurrentText).catch(() => rawCurrentText)
+      : await getBackend().then(b => b.normalizeItemDraft?.(rawCurrentText) ?? rawCurrentText).catch(() => rawCurrentText);
+  }
+  const currentLines = currentText?.split(/\r?\n/).map(line => line.trim()) ?? [];
+  const sameBase = currentLines.some(line => line === base.name);
+  const quality = sameBase ? currentLines.find(line => /^(?:Quality|品质|品質)\s*[:：]/.test(line)) : undefined;
   const blank = [combinationText(base, [], itemLevel), quality].filter(Boolean).join('\n');
   const current = sameBase && currentText ? itemForAffixProbes(currentText) : undefined;
   const contexts = current ? [blank, current] : [blank];

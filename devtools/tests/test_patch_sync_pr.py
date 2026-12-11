@@ -137,13 +137,20 @@ class OwnerVerificationTests(unittest.TestCase):
     def test_parse_owner_tag_and_patch_tuple_reject_malformed_input(self):
         self.assertEqual(patch_sync_pr.parse_owner_tag("facts", f"facts/{PATCH}-5"),
                          (PATCH, 5, FACTS_ASSET))
+        self.assertEqual(patch_sync_pr.parse_owner_tag("facts", "facts/1.0.0b-1"),
+                         ("1.0.0b", 1, "repoe-facts-1.0.0b.zip"))
+        self.assertEqual(patch_sync_pr.parse_owner_tag("locale", "locale/1.0.0b-2"),
+                         ("1.0.0b", 2, "pobr-locale-1.0.0b.zip"))
+        self.assertLess(patch_sync_pr.patch_tuple("1.0.0"), patch_sync_pr.patch_tuple("1.0.0b"))
+        self.assertLess(patch_sync_pr.patch_tuple("1.0.0b"), patch_sync_pr.patch_tuple("1.0.0c"))
+        self.assertLess(patch_sync_pr.patch_tuple("1.0.0b"), patch_sync_pr.patch_tuple("1.0.1"))
         with self.assertRaisesRegex(ValueError, "Expected a published"):
             patch_sync_pr.parse_owner_tag("facts", "facts/not-a-tag")
         with self.assertRaisesRegex(ValueError, "disagrees with patch"):
             patch_sync_pr.parse_owner_tag("facts", f"facts/{PATCH}-5", expected_patch="0.5.5.9")
-        with self.assertRaisesRegex(ValueError, "Invalid patch"):
-            patch_sync_pr.patch_tuple("not-a-patch")
-
+        for bad in ("not-a-patch", "1.0a", "1.0.0B", "1.0.0ab"):
+            with self.subTest(patch=bad), self.assertRaisesRegex(ValueError, "Invalid patch"):
+                patch_sync_pr.patch_tuple(bad)
     def _gh_run(self, *, api_rows=None, view_meta=None, sums=None):
         def run(cmd, *, cwd=None, env=None, input_bytes=None):
             self.assertEqual(cmd[0], "gh")

@@ -94,7 +94,10 @@ describe('formatHoverDelta & multi-point TreeHoverBenefits', () => {
       .toContain('Convert the imported passive tree');
     expect(renderToStaticMarkup(<TreeTooltipBenefit {...common} />))
       .toContain('No allocation path is available');
-
+    expect(renderToStaticMarkup(<TreeTooltipBenefit {...common} node={sampleNode('jewel_socket', 50)} allocated opensJewelEditor />))
+      .toContain('Edit jewel');
+    expect(renderToStaticMarkup(<TreeTooltipBenefit {...common} node={sampleNode('jewel_socket', 50)} allocated opensJewelEditor />))
+      .not.toContain('If removed');
     const busyHtml = renderToStaticMarkup(
       <TreeTooltipBenefit {...common} heatStat="Life" sessionBusy />,
     );

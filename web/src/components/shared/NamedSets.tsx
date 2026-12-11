@@ -8,6 +8,11 @@ import './namedSets.css';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../ui/dropdown-menu';
 import { MoreHorizontal } from 'lucide-react';
 
+const SET_OP_KEYS = {
+  config: { create: 'namedSets.createConfig', duplicate: 'namedSets.duplicateConfig', rename: 'namedSets.renameConfig' },
+  skill: { create: 'namedSets.create', duplicate: 'namedSets.duplicate', rename: 'namedSets.rename' },
+} as const;
+
 export function NamedSets({ session, lang, kind = 'config' }: { session: BuildSession; lang: Lang; kind?: 'config' | 'skill' }) {
   const tt = bindT(lang);
   const dialogs = useAppDialogs(lang);
@@ -30,7 +35,7 @@ export function NamedSets({ session, lang, kind = 'config' }: { session: BuildSe
       <DropdownMenuContent align="end">
     {(['create', 'duplicate', 'rename'] as const).map(op => <DropdownMenuItem key={op}
       onSelect={() => { setEditing(op); setName(op === 'rename' ? title(sets.find(set => set.id === active)?.title ?? '') : ''); }}>
-      {tt(`namedSets.${op}${kind === 'config' ? 'Config' : ''}`)}
+      {tt(SET_OP_KEYS[kind][op])}
     </DropdownMenuItem>)}
     <DropdownMenuItem variant="destructive" disabled={sets.length < 2} onSelect={async () => {
       const valid = captureAction();
