@@ -179,8 +179,11 @@ pub(super) fn stage_resolve_config(
     data: &BuildData,
     options: &DataOrchestratorOptions,
 ) -> (crate::config_resolve::ResolvedConfig, CalcConfig) {
-    let resolved_config =
-        crate::config_resolve::resolve_config(build, data.config_catalog.as_deref());
+    let resolved_config = crate::config_resolve::resolve_config_with_rules(
+        build,
+        data.config_catalog.as_deref(),
+        data.constants.poe_1_0_enemy_rules,
+    );
     let mut base_cfg = resolved_config
         .config
         .to_calc_config()

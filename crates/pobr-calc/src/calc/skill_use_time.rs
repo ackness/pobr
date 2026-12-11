@@ -194,13 +194,17 @@ pub fn calc_skill_use_time(
     };
     let base_use_time = base_use_time + added_time;
     let tooltip_use_time = if base_use_time > 0.0 {
-        let mut speed_factor = 1.0 + total_skill_speed / 100.0;
+        let mut speed_factor = (1.0 + total_skill_speed / 100.0).max(0.0);
         // Match offence's full speed bucket for these attacks without changing
         // the legacy tooltip calculation for unrelated skills.
         if added_time > 0.0 {
-            speed_factor *= db.more_by_name(cfg, speed_names);
+            speed_factor *= db.more_by_name(cfg, speed_names).max(0.0);
         }
-        base_use_time / speed_factor + use_time_penalty
+        if speed_factor > 0.0 {
+            base_use_time / speed_factor + use_time_penalty
+        } else {
+            0.0
+        }
     } else {
         use_time_penalty
     };
