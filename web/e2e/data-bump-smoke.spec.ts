@@ -166,12 +166,12 @@ test('after a data bump: import, skills and supports, crafting, passives, save a
   // 4. Tree: if the fixture targets an older tree family (e.g. 0_5 on 1_0), convert it to the
   // live tree first; then refund a leaf passive and allocate another next to the tree.
   await goTo(page, 'Tree');
-  const convert = page.getByRole('button', { name: 'Convert to current tree', exact: true });
+  const historical = page.locator('.tree-historical');
   const canvas = page.locator('.tree-canvas svg');
-  await expect(canvas.or(convert)).toBeVisible({ timeout: 30_000 });
-  const converted = await convert.isVisible();
+  await expect(canvas.or(historical)).toBeVisible({ timeout: 30_000 });
+  const converted = await historical.isVisible();
   if (converted) {
-    await convert.click();
+    await historical.getByRole('button', { name: 'Convert to current tree', exact: true }).click();
     await page.getByRole('button', { name: 'Confirm conversion', exact: true }).click();
     await settled(page);
   }
