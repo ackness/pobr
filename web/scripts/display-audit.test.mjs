@@ -15,16 +15,19 @@ import { sha256 } from './wasm-build-inputs.mjs';
 import {
   checkMissingLanguages,
   gemDisplayName,
+  isAuditedContinuation,
   isCatalogRawId,
   markUntranslated,
   parseLangs,
   rawIdReason,
+  releaseCacheDir,
   sectionOf,
   skillDisplayName,
   uiText,
   untranslated,
   unwrapSkillDisplayName,
   validateArchiveListing,
+  validateReleaseTag,
   verifyArchiveChecksum,
 } from './display-audit.mjs';
 
@@ -196,10 +199,29 @@ test('validateArchiveListing accepts safe tar listings and rejects unsafe entrie
     [['./pkg/a'], ['-rw-r--r-- 0/0 10 2026-01-01 00:00 ./pkg/a'], /Unsafe archive path/],
     [['pkg/bad\\name'], ['-rw-r--r-- 0/0 10 2026-01-01 00:00 pkg/bad\\name'], /Unsafe archive path/],
     [['pkg/bad\x01name'], ['-rw-r--r-- 0/0 10 2026-01-01 00:00 pkg/badname'], /Unsafe archive path/],
-    [['pkg/a', 'pkg/a/'], ['-rw-r--r-- 0/0 10 2026-01-01 00:00 pkg/a', 'drwxr-xr-x 0/0 0 2026-01-01 00:00 pkg/a/'], /Duplicate archive entry/],
+    [['pkg/a', 'pkg/a/'], ['-rw-r--r-- 0/0 0 2026-01-01 00:00 pkg/a', 'drwxr-xr-x 0/0 0 2026-01-01 00:00 pkg/a/'], /Duplicate archive entry/],
+    [['a/file.js', 'b/file.js'], ['-rw-r--r-- 0/0 10 2026-01-01 00:00 a/file.js', '-rw-r--r-- 0/0 10 2026-01-01 00:00 b/file.js'], /single top-level directory/],
+    [['rootfile.js'], ['-rw-r--r-- 0/0 10 2026-01-01 00:00 rootfile.js'], /single top-level directory/],
   ]) {
     assert.throws(() => validateArchiveListing(members, descriptions), pattern, members.join(','));
   }
+});
+
+test('validateReleaseTag and releaseCacheDir reject path traversal and invalid tags', () => {
+  assert.equal(validateReleaseTag('v0.0.60'), 'v0.0.60');
+  assert.equal(validateReleaseTag('v1.0.0-rc.1+build'), 'v1.0.0-rc.1+build');
+  assert.ok(releaseCacheDir('v0.0.60', '/tmp/pobr-root').endsWith('/.cache/display-audit/v0.0.60'));
+  for (const bad of ['', '.', '..', '../..', 'v0.0.60/../../etc', 'v0.0.60\\x', '-rf', 'v0.0.60\n']) {
+    assert.throws(() => validateReleaseTag(bad), /Invalid release tag/, JSON.stringify(bad));
+    assert.throws(() => releaseCacheDir(bad, '/tmp/pobr-root'), /Invalid release tag/, JSON.stringify(bad));
+  }
+});
+
+test('isAuditedContinuation only skips genuine empty continuations, never standalone or whitespace translations', () => {
+  assert.equal(isAuditedContinuation('an additional Elemental Infusion', '', true, false), true);
+  assert.equal(isAuditedContinuation('first line of item', '', false, false), false);
+  assert.equal(isAuditedContinuation('Iron Ring', '', true, true), false);
+  assert.equal(isAuditedContinuation('second line', '   ', true, false), false);
 });
 
 test('verifyArchiveChecksum validates SHA256SUMS against downloaded archive bytes', () => {
@@ -219,6 +241,12 @@ test('verifyArchiveChecksum validates SHA256SUMS against downloaded archive byte
 
     writeFileSync(join(dir, 'SHA256SUMS'), `${'0'.repeat(64)}  ${archiveName}\n`);
     assert.throws(() => verifyArchiveChecksum(dir, archiveName), /SHA-256 mismatch/);
+
+    writeFileSync(join(dir, 'SHA256SUMS'), `${digest}  ${archiveName}\n${'0'.repeat(64)}  ${archiveName}\n`);
+    assert.throws(() => verifyArchiveChecksum(dir, archiveName), /Duplicate SHA256SUMS entry/);
+
+    writeFileSync(join(dir, 'SHA256SUMS'), `${digest}  ../${archiveName}\n`);
+    assert.throws(() => verifyArchiveChecksum(dir, archiveName), /Unsafe SHA256SUMS entry/);
 
     writeFileSync(join(dir, 'SHA256SUMS'), `${digest}  ${archiveName}\n`);
     assert.doesNotThrow(() => verifyArchiveChecksum(dir, archiveName));

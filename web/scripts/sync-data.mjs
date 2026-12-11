@@ -41,7 +41,7 @@ function safePath(name) {
 
 export function snapshotFiles({ dataRoot = process.env.POBR_DATA_ROOT ?? join(repoRoot, 'data'), version } = {}) {
   version ??= process.env.POBR_DATA_VERSION ?? readFileSync(join(dataRoot, 'CURRENT'), 'utf8').trim();
-  if (!/^[0-9]+(?:\.[0-9]+)+$/.test(version)) throw new Error('Invalid data version');
+  if (!/^[0-9]+(?:\.[0-9]+)+[a-z]?$/.test(version)) throw new Error('Invalid data version');
   const src = join(dataRoot, version);
   const manifest = JSON.parse(readFileSync(join(src, 'manifest.json'), 'utf8'));
   const copies = new Map();

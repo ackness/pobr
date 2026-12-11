@@ -62,6 +62,7 @@ jobs:
             tools/*/Cargo.toml
             mise.toml
             rust-toolchain.toml
+            pipeline/data.lock.json
           sparse-checkout-cone-mode: false
       # Routing uses only the runner's stdlib, before installing test toolchains.
       - id: plan
@@ -98,6 +99,8 @@ jobs:
           save-if: 'false'
       - name: Format
         run: cargo fmt --all --check
+      - name: Architecture invariants
+        run: python3 -m unittest devs/scripts/test_architecture.py
       - name: Clippy
         run: cargo clippy --locked --workspace --all-targets --features pobr-calc/benchmarks,pobr-rules/benchmarks,pobr-build/benchmarks,pobr-wasm/diagnostics,pobr-wasm/wasm -- -D warnings
       - name: Workspace unit tests (data-free)
@@ -144,10 +147,15 @@ jobs:
           key: pr-wasm-${{ runner.os }}-${{ runner.arch }}-${{ steps.wasm-key.outputs.key }}
       - run: pnpm install --frozen-lockfile
       - run: pnpm i18n:check
+      - name: Unused UI locale keys
+        run: node scripts/check-locales.mjs --unused-ui
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm test:worker
+      - name: Architecture invariants
+        working-directory: .
+        run: python3 -m unittest devs/scripts/test_architecture.py
       - name: Prepare pinned external data
         uses: ./.github/actions/prepare-data
       - name: Game-text translation coverage (report only)

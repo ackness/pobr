@@ -302,6 +302,10 @@ pub(super) fn gem_tables<'a>(
             {
                 continue;
             }
+            if field == "GemType" {
+                super::convert::check_gem_type_column(input)?;
+                continue;
+            }
             let reference = field == "ItemExperienceType";
             super::convert::column(
                 input,

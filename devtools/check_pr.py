@@ -101,8 +101,9 @@ def steps_for(plan, packages, root=ROOT, quick=False):
         )]
     if (plan["scripts"] or plan["full"]) and not quick:
         steps.append(("Automation contracts", root, ["bash", "devs/scripts/check-workflows.sh"]))
+    elif (packages or plan["web"]) and not quick:
+        steps.append(("Architecture invariants", root, ["python3", "-m", "unittest", "devs/scripts/test_architecture.py"]))
     return steps
-
 
 def run_steps(steps, root=ROOT):
     results = []

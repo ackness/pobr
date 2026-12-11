@@ -83,6 +83,7 @@ class SparsePlannerTests(unittest.TestCase):
             files = [
                 "devtools/__init__.py", "devtools/ci_plan.py",
                 "devs/scripts/release-policy.py",
+                "pipeline/data.lock.json",
                 "Cargo.toml", "Cargo.lock", "CHANGELOG.md", *[
                     f"{member}/Cargo.toml" for member in tomllib.loads(
                         (root / "Cargo.toml").read_text())["workspace"]["members"]],

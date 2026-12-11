@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "lint": "oxlint -c .oxlintrc.json --deny-warnings src e2e scripts worker-tests",
+    "lint": "oxlint -c .oxlintrc.json --deny-warnings src e2e scripts worker-tests public/_worker.js public/build-import.mjs",
     "audit:prod": "pnpm audit --prod --audit-level=high",
     "bundle:check": "node scripts/check-bundle-size.mjs",
     "typecheck": "tsc --noEmit",

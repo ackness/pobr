@@ -20,7 +20,9 @@ test('collectBundleStats measures raw/gzip bundle totals and rejects missing dis
     assert.throws(() => collectBundleStats(dir), /No JS entry bundle/);
 
     writeFileSync(join(assets, 'index-abc123.js'), 'console.log("hi");'.repeat(100));
+    assert.throws(() => collectBundleStats(dir), /No JS worker bundle/);
     writeFileSync(join(assets, 'wasmWorker-xyz.js'), 'self.postMessage(1);'.repeat(80));
+    assert.throws(() => collectBundleStats(dir), /No WASM binary/);
     writeFileSync(join(assets, 'pobr_wasm_bg-123.wasm'), Buffer.alloc(4096, 7));
 
     const stats = collectBundleStats(dir);

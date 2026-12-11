@@ -91,10 +91,167 @@ def _load_toml(path: Path) -> dict:
     return tomllib.loads(path.read_text(encoding="utf-8"))
 
 
-def _prod_rust_source(path: Path) -> str:
-    """Return Rust source preceding an inline `#[cfg(test)]` module."""
-    return path.read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0]
+_CFG_TEST_RE = re.compile(r"#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]")
 
+
+def _skip_rust_comment_or_literal(src: str, i: int) -> int | None:
+    """If a Rust comment, string, raw string, or char literal starts at `i`, return index after it."""
+    n = len(src)
+    ch = src[i]
+    if ch == "/" and i + 1 < n:
+        nxt = src[i + 1]
+        if nxt == "/":
+            end = src.find("\n", i + 2)
+            return n if end == -1 else end + 1
+        if nxt == "*":
+            depth = 1
+            j = i + 2
+            while j < n and depth > 0:
+                if src[j : j + 2] == "/*":
+                    depth += 1
+                    j += 2
+                elif src[j : j + 2] == "*/":
+                    depth -= 1
+                    j += 2
+                else:
+                    j += 1
+            return j
+    # Raw strings: r"...", r#"..."#, br#"..."#, cr#"..."#
+    if ch in ("r", "b", "c") and (i == 0 or not (src[i - 1].isalnum() or src[i - 1] == "_")):
+        j = i
+        if ch in ("b", "c") and j + 1 < n and src[j + 1] == "r":
+            j += 1
+        if src[j] == "r":
+            k = j + 1
+            hashes = 0
+            while k < n and src[k] == "#":
+                hashes += 1
+                k += 1
+            if k < n and src[k] == '"':
+                closing = '"' + "#" * hashes
+                end = src.find(closing, k + 1)
+                return n if end == -1 else end + len(closing)
+        if ch in ("b", "c") and i + 1 < n and src[i + 1] == '"':
+            j = i + 2
+            while j < n:
+                if src[j] == "\\":
+                    j += 2
+                elif src[j] == '"':
+                    return j + 1
+                else:
+                    j += 1
+            return n
+        if ch == "b" and i + 1 < n and src[i + 1] == "'":
+            j = i + 2
+            if j < n and src[j] == "\\":
+                j += 2
+            else:
+                j += 1
+            while j < n and src[j] != "'":
+                j += 1
+            return min(n, j + 1)
+    if ch == '"':
+        j = i + 1
+        while j < n:
+            if src[j] == "\\":
+                j += 2
+            elif src[j] == '"':
+                return j + 1
+            else:
+                j += 1
+        return n
+    if ch == "'":
+        # Distinguish char literals ('a', '\n', '\u{1234}') from lifetimes ('a, 'static).
+        if i + 2 < n and src[i + 1] != "\\" and src[i + 2] == "'":
+            return i + 3
+        if i + 1 < n and src[i + 1] == "\\":
+            j = i + 2
+            while j < n and src[j] != "'" and src[j] != "\n":
+                j += 1
+            if j < n and src[j] == "'":
+                return j + 1
+    return None
+
+
+def _skip_rust_ws_and_comments(src: str, i: int) -> int:
+    n = len(src)
+    while i < n:
+        if src[i].isspace():
+            i += 1
+            continue
+        if src[i] == "/" and i + 1 < n and src[i + 1] in ("/", "*"):
+            nxt = _skip_rust_comment_or_literal(src, i)
+            if nxt is not None:
+                i = nxt
+                continue
+        break
+    return i
+
+
+def _skip_rust_delimited(src: str, i: int, open_ch: str, close_ch: str) -> int:
+    n = len(src)
+    depth = 1
+    i += 1
+    while i < n and depth > 0:
+        skipped = _skip_rust_comment_or_literal(src, i)
+        if skipped is not None:
+            i = skipped
+            continue
+        if src[i] == open_ch:
+            depth += 1
+        elif src[i] == close_ch:
+            depth -= 1
+        i += 1
+    return i
+
+
+def _strip_cfg_test(src: str) -> str:
+    """Remove only items annotated with `#[cfg(test)]`, keeping surrounding production code."""
+    out: list[str] = []
+    n = len(src)
+    i = 0
+    while i < n:
+        skipped = _skip_rust_comment_or_literal(src, i)
+        if skipped is not None:
+            out.append(src[i:skipped])
+            i = skipped
+            continue
+        if src[i] == "#":
+            match = _CFG_TEST_RE.match(src, i)
+            if match is not None:
+                j = match.end()
+                while True:
+                    j = _skip_rust_ws_and_comments(src, j)
+                    if j + 1 < n and src[j] == "#" and src[j + 1] == "[":
+                        j = _skip_rust_delimited(src, j + 1, "[", "]")
+                        continue
+                    break
+                # Skip the single annotated item (either `;`-terminated or `{...}`-bodied).
+                while j < n:
+                    inner = _skip_rust_comment_or_literal(src, j)
+                    if inner is not None:
+                        j = inner
+                        continue
+                    if src[j] == ";":
+                        j += 1
+                        break
+                    if src[j] == "{":
+                        j = _skip_rust_delimited(src, j, "{", "}")
+                        k = _skip_rust_ws_and_comments(src, j)
+                        if k < n and src[k] == ";":
+                            j = k + 1
+                        break
+                    j += 1
+                i = j
+                continue
+        out.append(src[i])
+        i += 1
+    return "".join(out)
+
+
+def _prod_rust_source(path: Path) -> str:
+    """Return Rust source with `#[cfg(test)]` items stripped while keeping all production code."""
+    return _strip_cfg_test(path.read_text(encoding="utf-8"))
 
 def _member_manifests() -> dict[str, tuple[Path, dict]]:
     root_manifest = _load_toml(ROOT / "Cargo.toml")
@@ -213,6 +370,32 @@ class RustWorkspaceArchitectureTests(unittest.TestCase):
             f"apps/pobr-wasm/src production non-empty lines ({nonempty}) exceeded 1500-line thin-shell budget",
         )
 
+
+    def test_strip_cfg_test_preserves_production_code_after_inline_test_items(self):
+        sample = (
+            'use std::collections::HashMap;\n'
+            '#[cfg(test)]\n'
+            'use std::fs;\n'
+            '#[cfg(test)]\n'
+            'fn helper() { let _ = std::fs::read_to_string("a } b"); }\n'
+            'pub fn prod_after() -> &\'static str {\n'
+            '    let _ = "#[cfg(test)]";\n'
+            '    // #[cfg(test)] inside comment\n'
+            '    "ok"\n'
+            '}\n'
+            '#[cfg(test)]\n'
+            'mod tests {\n'
+            '    #[test]\n'
+            '    fn t() { let _ = std::fs::metadata("x"); }\n'
+            '}\n'
+            'pub fn trailing_prod() {}\n'
+        )
+        stripped = _strip_cfg_test(sample)
+        self.assertIn("pub fn prod_after()", stripped)
+        self.assertIn("pub fn trailing_prod()", stripped)
+        self.assertNotIn("std::fs", stripped)
+        self.assertNotIn("fn helper()", stripped)
+        self.assertNotIn("mod tests", stripped)
 
 class WebAndDataHygieneTests(unittest.TestCase):
     def test_tracked_shared_rules_stay_in_sync_between_rules_and_data(self):
