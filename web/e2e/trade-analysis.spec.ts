@@ -14,7 +14,7 @@ declare global {
 
 const code = (rings = 1) => deflateSync(`<PathOfBuilding2>
   <Build level="70" className="Witch"/>
-  <Tree activeSpec="1"><Spec nodes="" treeVersion="0_5"/></Tree>
+  <Tree activeSpec="1"><Spec nodes="" treeVersion="1_0"/></Tree>
   <Skills/>
   <Items activeItemSet="1">
     <Item id="1">Rarity: RARE

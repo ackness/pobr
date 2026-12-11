@@ -7,6 +7,7 @@ import { expect, test } from '@playwright/test';
 import { bdLibraryButton } from './shell';
 import { goTo, importAndOpen } from './skillsAndCalcs';
 import { EXTENDED } from './tags';
+import { currentTreeCode } from './treePage';
 
 const BREAKPOINTS = [320, 768, 1024, 1440, 1920, 2560, 3440] as const;
 // 1024 is the only default check of the 1001–1250px rules (trade, config workflow, the 1100/1200 breakpoints).
@@ -99,7 +100,7 @@ for (const width of [390, 1440, 2560]) {
   test(`populated build workflow at ${width}px`, async ({ page }) => {
     const { readFileSync } = await import('node:fs');
     await page.setViewportSize({ width, height: 1000 });
-    await importAndOpen(page, readFileSync('../examples/demo-bd-test/builds/monk-invoker-frost-bomb/code.txt', 'utf8'));
+    await importAndOpen(page, currentTreeCode(readFileSync('../examples/demo-bd-test/builds/monk-invoker-frost-bomb/code.txt', 'utf8')));
     await expect(page.locator('.paper-doll')).toBeVisible();
     for (const tab of ['Build library', 'Overview', 'Items', 'Skills', 'Tree', 'Calculations', 'Configuration', 'Upgrades', 'Compare']) {
       if (tab === 'Build library') await bdLibraryButton(page).click();

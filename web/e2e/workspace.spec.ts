@@ -210,7 +210,7 @@ test('tabs of one browser share the saved skill sets', async ({ page, context })
 
   // Removing one in a tab that has been told removes it for the other too.
   await page.evaluate(() => Reflect.set(window, 'deaf', false));
-  await chips(other).filter({ hasText: 'Set B' }).getByRole('button', { name: '×', exact: true }).click();
+  await chips(other).filter({ hasText: 'Set B' }).getByRole('button', { name: 'Remove skill template: Set B', exact: true }).click();
   await expect.poll(() => stored(other)).toEqual([...start, 'Set A', 'Set C']);
   await expect(chips(page)).toHaveCount(count(2));
 });

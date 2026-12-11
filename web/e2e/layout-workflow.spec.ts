@@ -5,8 +5,9 @@ import { choose, goTo, importAndOpen } from './skillsAndCalcs';
 import { readFileSync } from 'node:fs';
 import { deflateSync } from 'node:zlib';
 import { setLanguage } from './configPage';
+import { currentTreeCode } from './treePage';
 
-const monk = readFileSync('../examples/demo-bd-test/builds/monk-invoker-frost-bomb/code.txt', 'utf8');
+const monk = currentTreeCode(readFileSync('../examples/demo-bd-test/builds/monk-invoker-frost-bomb/code.txt', 'utf8'));
 // The skill picker at the top of the results panel.
 const inspected = (page: Page) => page.getByRole('combobox', { name: t('en-US', 'sidebar.mainSkill'), exact: true });
 const saved = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem('pobr-v2-build-state')!).state);
@@ -132,7 +133,7 @@ test('editing and analysis shortcuts reach their target without changing the cur
 test('a build without a main selection defaults to its highest-DPS skill and can select an exact secondary effect', async ({ page }) => {
   const code = deflateSync(`<PathOfBuilding2>
     <Build level="80" className="Witch"/>
-    <Tree activeSpec="1"><Spec nodes="" treeVersion="0_5"/></Tree>
+    <Tree activeSpec="1"><Spec nodes="" treeVersion="1_0"/></Tree>
     <Skills activeSkillSet="1"><SkillSet id="1">
       <Skill enabled="true" set1="false" set2="true"><Gem skillId="FireballPlayer" level="15" quality="0" enabled="true"/><Gem skillId="SparkPlayer" level="15" quality="0" enabled="true"/></Skill>
       <Skill enabled="true"><Gem skillId="ElementalWeaknessPlayer" level="1" quality="0" enabled="true"/><Gem skillId="ViciousHexSupportPlayer" level="1" quality="0" enabled="true"/></Skill>

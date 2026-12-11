@@ -8,16 +8,17 @@ import type { CalculateBuildRequest, CalculateBuildResponse, PassiveNode } from 
 import type { SavedSession } from '../src/hooks/useBuildSession';
 import { bindT } from '../src/lib/i18n';
 import { chineseScript } from '../src/lib/chinese';
+import { ensureChineseScript } from '../src/lib/scriptFallback.mjs';
 import { shownLines } from '../src/lib/continuedLines';
 import type { Lang } from '../src/lib/i18n';
 import { allocationAccess, buildPassiveGraph, shortestAllocationPath } from '../src/lib/passiveGraph';
 import * as wasmReplay from '../src/wasm/pkg/pobr_wasm.js';
 import { busy, pageLink } from './shell';
 import { answerConfirm } from './confirmDialog';
-import { choose, newControlContext, setLanguage } from './treePage';
+import { choose, currentTreeCode, newControlContext, setLanguage } from './treePage';
 import { matrixCell } from './tags';
 
-const fixture = readFileSync(new URL('../../examples/demo-bd-test/builds/monk-invoker-frost-bomb/code.txt', import.meta.url), 'utf8').trim();
+const fixture = currentTreeCode(readFileSync(new URL('../../examples/demo-bd-test/builds/monk-invoker-frost-bomb/code.txt', import.meta.url), 'utf8'));
 const nodes: PassiveNode[] = JSON.parse(readFileSync(dataFile('base/passive_tree.json'), 'utf8'));
 const nav = (page: Page, name: string) => pageLink(page, name);
 const saved = (page: Page): Promise<SavedSession['state']> => page.evaluate(() => JSON.parse(localStorage.getItem('pobr-v2-build-state')!).state);
@@ -226,6 +227,7 @@ for (const lang of ['en-US', 'zh-TW', 'zh-CN'] as const) {
           ...(changed?.replace ? changed.stats : [...(target.stats ?? []), ...(changed?.stats ?? [])])].map(line =>
           line.replace(/\[([^\]|]*)\|([^\]]*)\]/g, '$2').replace(/\[([^\]]*)\]/g, '$1'));
         // The game-text layer translates to Simplified; Traditional is that translation converted by script.
+        if (lang !== 'en-US') await ensureChineseScript(lang);
         const expectedText: string[] = lang === 'en-US' ? raw
           : (JSON.parse((await replayBackend()).translateLines('zh-CN', JSON.stringify(raw))) as string[])
             .map(line => chineseScript(line, lang));
@@ -660,8 +662,9 @@ test('a disconnected import keeps its budget and charges for travel from the Wit
 });
 
 test('joint planning finds a reachable jewel and charges for the bridge to an imported island', async ({ page }) => {
-  await seeded(page, { allocatedNodes: [56216, 9485], attributeChoices: {}, jewels: [] });
-  await expect(page.locator('.tree-count')).toContainText(/2\s*\/\s*113/);
+  const island = [56216, 9485, 60685, 42736, 4203, 30555, 53960, 8975];
+  await seeded(page, { allocatedNodes: island, attributeChoices: {}, jewels: [] });
+  await expect(page.locator('.tree-count')).toContainText(/8\s*\/\s*113/);
   await expect(page.locator('.tree-import-notice')).toContainText('disconnected');
   const before = await saved(page);
   await page.getByRole('button', { name: 'Plan passive upgrades', exact: true }).click();
@@ -672,7 +675,7 @@ test('joint planning finds a reachable jewel and charges for the bridge to an im
   await joint.getByRole('textbox', { name: 'Candidate jewel text', exact: true })
     .fill('Rarity: MAGIC\nRuby\nImplicits: 0\n+1000 to maximum Life');
   await joint.getByRole('combobox', { name: 'Candidate socket', exact: true }).click();
-  await page.locator(`[role="option"][data-value="${socket.skill}"]`).click();
+  await page.locator('[role="option"][data-value="32671"]').click();
   await joint.getByRole('button', { name: 'Add jewel placement', exact: true }).click();
   await joint.getByRole('button', { name: 'Find jewel and passive plans', exact: true }).click();
   const route = joint.locator('.jewel-plan-results .tree-planner-results > li').first();

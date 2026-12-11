@@ -83,6 +83,7 @@ test('overlay both allocations, inspect socket jewels and attributes, pan and zo
   const details = panel.getByRole('group', { name: 'Node details', exact: true });
   await expect(details).toContainText('Starter Jewel');
   await expect(details).toContainText('Target Jewel');
+  await panel.getByRole('button', { name: 'Fit allocations', exact: true }).click();
   await canvas.locator(`[data-skill-id="${attrs[0].skill}"]`).click();
   await expect(panel.getByRole('combobox', { name: 'Inspect passive', exact: true })).toContainText(`#${attrs[0].skill} · `);
   await expect(details).toContainText('Attribute choice: Dexterity');
