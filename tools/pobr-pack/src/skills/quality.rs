@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::ordinary_facts::coverage::{Action, Coverage, Issue};
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Compatibility {
     pub scope_policy: String,

@@ -37,13 +37,18 @@ struct Variant {
     additional: Vec<usize>,
 }
 
-pub(super) fn validate(
+pub(super) struct Partition {
+    pub compatibility: Compatibility,
+    pub receipt: Value,
+}
+
+pub(super) fn validate_and_partition(
     input: &VerifiedFacts,
     tables: &Tables<'_>,
     policy: &Compatibility,
     source_owners: &BTreeSet<String>,
     coverage: &mut Coverage,
-) -> Result<Value, String> {
+) -> Result<Partition, String> {
     check_columns(input)?;
     let effects = super::identities(tables, "GrantedEffects")?;
     let bases = super::identities(tables, "BaseItemTypes")?;
@@ -208,13 +213,43 @@ pub(super) fn validate(
             }
         }
     }
+    let mut effective = policy.clone();
+    effective.effects.retain(|id| source_owners.contains(id));
+    effective
+        .excluded_effects
+        .retain(|id, _| source_owners.contains(id));
+    let known: BTreeSet<String> = effective
+        .effects
+        .iter()
+        .chain(effective.excluded_effects.keys())
+        .cloned()
+        .collect();
+    for id in source_owners {
+        if known.contains(id) {
+            continue;
+        }
+        let dnt_only = links.contains_key(id.as_str()) && !non_dnt.contains(id.as_str());
+        if dnt_only {
+            effective.excluded_effects.insert(
+                id.clone(),
+                "Every SkillGems -> GemEffects primary/additional relationship for this quality owner has a BaseItemTypes.Name marked [DNT]; verified from the target facts.".into(),
+            );
+        } else {
+            effective.effects.push(id.clone());
+        }
+    }
+    effective.effects.sort();
     let mut evidence = BTreeMap::new();
-    for id in policy.effects.iter().chain(policy.excluded_effects.keys()) {
+    for id in effective
+        .effects
+        .iter()
+        .chain(effective.excluded_effects.keys())
+    {
         if !source_owners.contains(id) {
             continue;
         }
         let dnt_only = links.contains_key(id.as_str()) && !non_dnt.contains(id.as_str());
-        if policy.excluded_effects.contains_key(id) != dnt_only {
+        if effective.excluded_effects.contains_key(id) != dnt_only {
             // Isolated links cannot certify or overturn a DNT-only decision.
             if !non_dnt.contains(id.as_str())
                 && (isolated_effects.contains(id)
@@ -227,19 +262,23 @@ pub(super) fn validate(
             ));
         }
         evidence.insert(
-            id,
+            id.clone(),
             json!({
                 "decision":if dnt_only { "excluded-dnt-only" } else { "published" },
                 "gem_links":links.get(id.as_str()).map_or_default(Vec::as_slice)
             }),
         );
     }
-    Ok(json!({
-            "rule":"all-quality-owners-except-dnt-only-gems",
-            "owners":evidence,
-            "unlinked_owners":"published; gem membership does not define quality eligibility",
-            "scope":"ordered source scopes preserved; no calculation support inferred"
-    }))
+    let receipt = json!({
+        "rule":"all-quality-owners-except-dnt-only-gems",
+        "owners":evidence,
+        "unlinked_owners":"published; gem membership does not define quality eligibility",
+        "scope":"ordered source scopes preserved; no calculation support inferred"
+    });
+    Ok(Partition {
+        compatibility: effective,
+        receipt,
+    })
 }
 
 fn check_columns(input: &VerifiedFacts) -> Result<(), String> {

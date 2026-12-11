@@ -79,6 +79,17 @@ fn named_constants() -> &'static [(&'static str, SkillTypes)] {
     &NAMED
 }
 
+/// Legacy 0.5 `ActiveSkillType.Id` -> 1.0 successor name for engine-named bits.
+/// Applied only when the legacy name is absent from the package and the 1.0 name is present.
+const ENGINE_TYPE_RENAMES: &[(&str, &str)] = &[
+    ("MeleeSingleTarget", "Strike"),
+    ("Triggers", "TriggersOtherSkill"),
+    ("Trapped", "TriggeredByTrap"),
+];
+
+/// Legacy 0.5 non-engine `ActiveSkillType.Id` -> 1.0 successor name used by compatibility rules.
+const LEGACY_TYPE_ALIASES: &[(&str, &str)] = &[("RequiresShield", "ShieldSkill")];
+
 impl SkillTypeTable {
     /// Validates and projects a package's 1-based ActiveSkillType rows.
     pub fn new(rows: &[ActiveSkillTypeDef]) -> Result<Self, String> {
@@ -113,29 +124,49 @@ impl SkillTypeTable {
             .max(reserved.last().copied().unwrap() + 1);
         let mut by_index = Vec::with_capacity(rows.len());
         let mut by_name = Vec::with_capacity(rows.len());
+        let mut satisfied = std::collections::BTreeSet::new();
         for row in rows {
-            let bits = if let Some((_, bits)) = constants.iter().find(|(name, _)| *name == row.id) {
-                bits.clone()
-            } else if reserved.contains(&(row.index - 1)) {
-                let bits = SkillTypes::runtime_bit(next);
-                next = next.checked_add(1).ok_or("too many skill types")?;
-                bits
-            } else {
-                SkillTypes::runtime_bit(row.index - 1)
-            };
+            let bits =
+                if let Some((name, bits)) = constants.iter().find(|(name, _)| *name == row.id) {
+                    satisfied.insert(*name);
+                    bits.clone()
+                } else if let Some((legacy, bits)) =
+                    ENGINE_TYPE_RENAMES.iter().find_map(|(legacy, successor)| {
+                        if *successor == row.id && !names.contains(legacy) {
+                            constants
+                                .iter()
+                                .find(|(name, _)| name == legacy)
+                                .map(|(name, bits)| (*name, bits))
+                        } else {
+                            None
+                        }
+                    })
+                {
+                    satisfied.insert(legacy);
+                    bits.clone()
+                } else if reserved.contains(&(row.index - 1)) {
+                    let bits = SkillTypes::runtime_bit(next);
+                    next = next.checked_add(1).ok_or("too many skill types")?;
+                    bits
+                } else {
+                    SkillTypes::runtime_bit(row.index - 1)
+                };
             by_index.push(bits.clone());
             by_name.push((row.id.clone(), bits));
         }
         by_name.sort_unstable_by(|a, b| a.0.cmp(&b.0));
         let mut missing = [0; LEGACY_WORDS];
-        for (_, bits) in constants.iter().filter(|(name, _)| !names.contains(name)) {
+        for (_, bits) in constants
+            .iter()
+            .filter(|(name, _)| !satisfied.contains(name))
+        {
             for (word, bits) in missing.iter_mut().zip(bits.words()) {
                 *word |= bits;
             }
         }
         let mut diagnostics: Vec<_> = constants
             .iter()
-            .filter(|(name, _)| !names.contains(name))
+            .filter(|(name, _)| !satisfied.contains(name))
             .map(|(name, _)| {
                 format!(
                     "active_skill_types: missing engine type {name:?}; it matches no installed type"
@@ -172,6 +203,17 @@ impl SkillTypeTable {
                     .binary_search_by(|(candidate, _)| candidate.as_str().cmp(name))
                     .ok()
                     .map(|i| table.by_name[i].1.clone())
+                    .or_else(|| {
+                        LEGACY_TYPE_ALIASES.iter().find_map(|(legacy, successor)| {
+                            (*legacy == name).then(|| {
+                                table
+                                    .by_name
+                                    .binary_search_by(|(c, _)| c.as_str().cmp(successor))
+                                    .ok()
+                                    .map(|i| table.by_name[i].1.clone())
+                            })?
+                        })
+                    })
             })
             .or_else(|| {
                 named_constants()
@@ -302,6 +344,53 @@ mod tests {
         assert_eq!(table.from_name("SyntheticEcho"), None);
         assert_eq!(table.from_index(1), SkillTypes::NONE);
         assert_eq!(table.names(&SkillTypes::ATTACK), ["Attack"]);
+    }
+
+    #[test]
+    fn poe2_1_0_skill_type_renames_bind_legacy_engine_and_compat_names() {
+        let table = SkillTypeTable::new(&rows(&[
+            "Attack",
+            "Strike",
+            "TriggersOtherSkill",
+            "TriggeredByTrap",
+            "ShieldSkill",
+        ]))
+        .unwrap();
+        assert_eq!(
+            table.from_name("Strike"),
+            Some(SkillTypes::MELEE_SINGLE_TARGET)
+        );
+        assert_eq!(
+            table.from_name("MeleeSingleTarget"),
+            Some(SkillTypes::MELEE_SINGLE_TARGET)
+        );
+        assert!(table.contains(
+            &SkillTypes::MELEE_SINGLE_TARGET,
+            SkillTypes::MELEE_SINGLE_TARGET
+        ));
+        assert_eq!(
+            table.from_name("TriggersOtherSkill"),
+            Some(SkillTypes::TRIGGERS)
+        );
+        assert!(table.contains(&SkillTypes::TRIGGERS, SkillTypes::TRIGGERS));
+        assert_eq!(
+            table.from_name("TriggeredByTrap"),
+            Some(SkillTypes::TRAPPED)
+        );
+        assert!(table.contains(&SkillTypes::TRAPPED, SkillTypes::TRAPPED));
+        assert_eq!(
+            table.from_name("RequiresShield"),
+            table.from_name("ShieldSkill")
+        );
+        assert!(table.from_name("ShieldSkill").is_some());
+        assert!(
+            !table
+                .diagnostics()
+                .iter()
+                .any(|d| d.contains("MeleeSingleTarget")
+                    || d.contains("Triggers")
+                    || d.contains("Trapped"))
+        );
     }
 }
 

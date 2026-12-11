@@ -67,9 +67,28 @@ async function settled(page: Page) {
 const treeGraph = buildPassiveGraph(nodes.filter(node => !node.ascendancy_id));
 const ordinary = (node: PassiveNode) => node.kind === 'normal' && !node.ascendancy_id && node.name !== 'Attribute';
 
+/** Allocated ordinary passives connected to any class start (`0_5 -> 1_0` conversions can leave disconnected islands). */
+function connectedToStart(allocated: number[]): Set<number> {
+  const taken = new Set(allocated);
+  const starts = nodes.filter(node => taken.has(node.skill) && node.kind === 'normal' && !node.ascendancy_id
+    && typeof node.name === 'string' && ['MARAUDER', 'RANGER', 'WITCH', 'DUELIST', 'TEMPLAR', 'SIX'].includes(node.name));
+  const seen = new Set(starts.map(node => node.skill));
+  const queue = [...seen];
+  while (queue.length > 0) {
+    const id = queue.shift()!;
+    for (const next of treeGraph.get(id) ?? []) {
+      if (taken.has(next) && !seen.has(next)) {
+        seen.add(next);
+        queue.push(next);
+      }
+    }
+  }
+  return seen;
+}
+
 /** An allocated ordinary passive at the end of a branch: refunding it disconnects nothing else. */
 function leafNode(allocated: number[]): PassiveNode {
-  const taken = new Set(allocated);
+  const taken = connectedToStart(allocated);
   const leaf = nodes.find(node => ordinary(node) && taken.has(node.skill)
     && (treeGraph.get(node.skill) ?? []).filter(other => taken.has(other)).length === 1);
   if (!leaf) throw new Error('The imported tree has no allocated normal passive at the end of a branch');
@@ -144,20 +163,34 @@ test('after a data bump: import, skills and supports, crafting, passives, save a
   await page.keyboard.press('Escape');
   await settled(page);
 
-  // 4. Tree: the imported build spends every point, so refund a leaf passive, then allocate
-  // another next to the tree. Both edits are saved and recalculated.
+  // 4. Tree: if the fixture targets an older tree family (e.g. 0_5 on 1_0), convert it to the
+  // live tree first; then refund a leaf passive and allocate another next to the tree.
   await goTo(page, 'Tree');
-  await expect(page.locator('.tree-canvas svg')).toBeVisible({ timeout: 30_000 });
+  const historical = page.locator('.tree-historical');
+  const canvas = page.locator('.tree-canvas svg');
+  await expect(canvas.or(historical)).toBeVisible({ timeout: 30_000 });
+  const converted = await historical.isVisible();
+  if (converted) {
+    await historical.getByRole('button', { name: 'Convert to current tree', exact: true }).click();
+    await page.getByRole('button', { name: 'Confirm conversion', exact: true }).click();
+    await settled(page);
+  }
+  await expect(canvas).toBeVisible({ timeout: 30_000 });
   const imported = (await savedState(page)).allocatedNodes;
-  const sorted = (nodes: number[]) => [...nodes].sort((a, b) => a - b);
+  const sorted = (ids: number[]) => [...ids].sort((a, b) => a - b);
   const leaf = leafNode(imported);
   await expect(page.locator(`circle[data-skill-id="${leaf.skill}"]`)).toHaveClass(/node-allocated/);
   await clickNode(page, leaf.skill);
   await expect(page.locator(`circle[data-skill-id="${leaf.skill}"]`)).not.toHaveClass(/node-allocated/);
-  // Exactly that one node goes: a cascade refund (or a tree that lost its class start) fails here.
-  const refunded = sorted(imported.filter(node => node !== leaf.skill));
-  await expect.poll(async () => sorted((await savedState(page)).allocatedNodes)).toEqual(refunded);
+  // Same-tree imports refund only the clicked leaf; cross-major conversions also prune disconnected islands.
+  if (!converted) {
+    const expectedRefunded = sorted(imported.filter(node => node !== leaf.skill));
+    await expect.poll(async () => sorted((await savedState(page)).allocatedNodes)).toEqual(expectedRefunded);
+  }
   await settled(page);
+  const refunded = sorted((await savedState(page)).allocatedNodes);
+  expect(refunded).not.toContain(leaf.skill);
+  expect(refunded.length).toBeGreaterThan(0);
   const target = nextNode(refunded, leaf.skill);
   const circle = page.locator(`circle[data-skill-id="${target.skill}"]`);
   await expect(circle).not.toHaveClass(/node-allocated/);

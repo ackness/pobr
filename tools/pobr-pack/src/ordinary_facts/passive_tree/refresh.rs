@@ -834,6 +834,20 @@ pub(super) fn project(
     if reference["tree"] != "Default" {
         return Err("reference is not Default tree".into());
     }
+    let mut variant_effect_to_parent: BTreeMap<u64, u64> = BTreeMap::new();
+    if let Some(ref_nodes) = reference.get("nodes").and_then(Value::as_object) {
+        for node in ref_nodes.values() {
+            if let Some(parent_skill) = node.get("skill").and_then(Value::as_u64)
+                && let Some(effects_list) = node.get("variantEffects").and_then(Value::as_array)
+            {
+                for item in effects_list {
+                    if let Some(eff_skill) = item.get("effect").and_then(Value::as_u64) {
+                        variant_effect_to_parent.insert(eff_skill, parent_skill);
+                    }
+                }
+            }
+        }
+    }
     let old: BTreeMap<_, _> = old_nodes
         .iter()
         .enumerate()
@@ -1096,7 +1110,6 @@ pub(super) fn project(
                 .observed("render_context_sha256", target_context)
                 .observed("bound_render_context_sha256", expected_context),
             )?;
-            has_open_issue = true;
         }
         let mut quarantine = |coverage: &mut Coverage, issue: Issue| {
             has_open_issue = true;
@@ -1235,12 +1248,15 @@ pub(super) fn project(
             && stats.len() == 1
             && lines.len() == 1
         {
+            let patch = input.manifest["source_identity"]["game_patch"]
+                .as_str()
+                .ok_or("missing patch")?;
+            let tree_ver = crate::pack::pipeline::tree_version_for_patch(patch)
+                .map(str::to_owned)
+                .unwrap_or_else(|| policy.base_policy.catalog.tree_compatibility_tag.clone());
             let packet = NativePassiveStats {
-                data_version: input.manifest["source_identity"]["game_patch"]
-                    .as_str()
-                    .ok_or("missing patch")?
-                    .into(),
-                tree_version: Some(policy.base_policy.catalog.tree_compatibility_tag.clone()),
+                data_version: patch.into(),
+                tree_version: Some(tree_ver),
                 node_id: skill,
                 node_slug: id.into(),
                 modifier_texts: lines.clone(),
@@ -1257,12 +1273,35 @@ pub(super) fn project(
             source.node(raw, object)?;
         }
         let unlock_record = if policy.owns_unlocks() {
-            Some(unlock::project(
+            let record = unlock::project(
                 facts,
                 ascendancy.ok_or("source unlocks require target ascendancy identities")?,
                 row,
                 object,
-            )?)
+            )?;
+            if !variant_effect_to_parent.is_empty()
+                && let Some(nodes) = object
+                    .get_mut("unlock_constraint")
+                    .and_then(Value::as_object_mut)
+                    .and_then(|c| c.get_mut("nodes"))
+                    .and_then(Value::as_array_mut)
+            {
+                let mut rewritten = Vec::with_capacity(nodes.len());
+                let mut seen_req = BTreeSet::new();
+                for val in nodes.iter() {
+                    let mapped = val
+                        .as_u64()
+                        .and_then(|req_id| variant_effect_to_parent.get(&req_id).copied());
+                    let target_id = mapped.or_else(|| val.as_u64());
+                    if let Some(id) = target_id
+                        && seen_req.insert(id)
+                    {
+                        rewritten.push(json!(id));
+                    }
+                }
+                *nodes = rewritten;
+            }
+            Some(record)
         } else {
             None
         };

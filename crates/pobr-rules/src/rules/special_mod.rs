@@ -331,12 +331,26 @@ impl SpecialModRules {
                     reason: e.to_string(),
                 }
             })?;
-            validate::entry(
+            if let Err(err) = validate::entry(
                 def,
                 parsed.properties().explicit_captures_len(),
                 registry,
                 &skill_type_table,
-            )?;
+            ) {
+                // Frozen 0.5.5.4.2 vendor compatibility rules can reference SkillTypes
+                // retired in 1.0+ (e.g. `Stance`). Skip those vendor-only entries while
+                // keeping strict load-time validation on all curated/primary rules.
+                if vendor_fallback
+                    && matches!(
+                        &err,
+                        SpecialCompileError::InvalidRule { reason, .. }
+                            if reason == "unsupported SkillType values"
+                    )
+                {
+                    continue;
+                }
+                return Err(err);
+            }
             let regex = LazyRegex::new(anchored.clone());
             patterns.push(anchored);
 
@@ -1935,6 +1949,42 @@ mod tests {
             compiled
                 .try_match("foo extra", &HandlerRegistry::new())
                 .is_none()
+        );
+    }
+
+    #[test]
+    fn vendor_entry_with_retired_skill_type_is_skipped_while_curated_fails() {
+        use pobr_data::catalog::skill_types::ActiveSkillTypeDef;
+        let table = SkillTypeTable::new(&[ActiveSkillTypeDef {
+            id: "Attack".into(),
+            index: 1,
+        }])
+        .unwrap();
+        let retired_vendor = def(
+            r#"{"id":"vnd_stance","pattern":"stance skills have (\\d+)% cooldown","mods":[{"name":"Cooldown","type":"INC","value":"$1","tags":[{"type":"SkillType","skillType":"Stance"}]}],"batch":"V0"}"#,
+        );
+        let compiled = SpecialModRules::compile_with_vendor(
+            &[],
+            std::slice::from_ref(&retired_vendor),
+            &HandlerRegistry::new(),
+            table.clone(),
+        )
+        .expect("retired vendor SkillType should be skipped");
+        assert!(
+            compiled
+                .try_match("stance skills have 10% cooldown", &HandlerRegistry::new())
+                .is_none()
+        );
+        let err = SpecialModRules::compile_with_vendor(
+            &[retired_vendor],
+            &[],
+            &HandlerRegistry::new(),
+            table,
+        )
+        .expect_err("curated rule with unknown SkillType must still fail");
+        assert!(
+            matches!(err, SpecialCompileError::InvalidRule { ref reason, .. } if reason == "unsupported SkillType values"),
+            "unexpected error: {err:?}"
         );
     }
 }

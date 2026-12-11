@@ -488,3 +488,56 @@ fn draft_validation_enforces_plausibility_bounds() {
         ItemEditError::InvalidItem
     );
 }
+
+#[test]
+fn default_socket_limit_applies_to_1_0_bases_without_legacy_override() {
+    let mut trap = armour_base("Lead Trap");
+    trap.item_class = "TrapTool".into();
+    trap.armour = None;
+    trap.weapon = Some(pobr_data::catalog::WeaponBaseStats {
+        physical_min: 10,
+        physical_max: 20,
+        speed_ms: 600,
+        crit_chance: 1000,
+        range: 120,
+        reload_time_ms: None,
+    });
+    let bases = base_map(vec![trap]);
+    let runes = RunesDef {
+        runes: vec![RuneDef {
+            name: "Ancient Rune of Mechanism".into(),
+            slots: BTreeMap::from([(
+                "trap".into(),
+                RuneSlotDef {
+                    kind: "Rune".into(),
+                    required_level: Some(1),
+                    limit: None,
+                    limit_id: None,
+                    socket_bound: false,
+                    can_socket_in_unique_items: true,
+                    can_socket_in_jewellery: false,
+                    can_socket_in_corrupted_sanctified: true,
+                    lines: vec!["Traps have 15% Surpassing Chance to Rearm".into()],
+                    rank: vec![],
+                    stat_order: vec![],
+                },
+            )]),
+        }],
+    };
+    let empty_names = BTreeMap::new();
+    let input = AugmentAnalysisInput {
+        base_items: &bases,
+        overrides: &|| Ok(None),
+        runes: &|| Ok(Some(runes.clone())),
+        zh_tw_names: &empty_names,
+        zh_cn_names: &empty_names,
+    };
+    let analysis = analyze_item_augments(
+        "Rarity: RARE\nTest Trap\nLead Trap\n--------\nSockets: S\nItem Level: 80",
+        &input,
+    )
+    .unwrap();
+    assert!(analysis.info.editable, "reason={:?}", analysis.info.reason);
+    assert_eq!(analysis.info.max_sockets, 4);
+    assert_eq!(analysis.info.options.len(), 1);
+}

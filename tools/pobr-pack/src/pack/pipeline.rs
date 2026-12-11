@@ -103,6 +103,13 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
     let version = facts.game_patch()?.to_owned();
     let realm = facts.realm()?.to_owned();
     let facts_manifest_sha256 = sha256_hex(&facts.manifest_bytes);
+    let target_tree_version = tree_version_for_patch(&version);
+    let cross_major_compat = !version.starts_with("0.5.");
+    let compat_mode = if cross_major_compat {
+        AdapterMode::Forward
+    } else {
+        mode
+    };
 
     let policies = args.rules.join("policies");
     let mut snapshot: BTreeMap<String, Vec<u8>> = BTreeMap::new();
@@ -114,10 +121,17 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
         insert_unique(&mut snapshot, format!("base/{name}"), bytes)?;
     }
     for name in verify_rules::EXPECTED_ENGINE_OVERLAY {
-        let bytes = read_regular(&args.rules.join("engine/overlay").join(name))?;
+        let raw = read_regular(&args.rules.join("engine/overlay").join(name))?;
+        let bytes = if name == "passive_jewels.json"
+            && let Some(tree_ver) = target_tree_version
+            && tree_ver != "0_5"
+        {
+            retarget_passive_jewels(&raw, tree_ver)?
+        } else {
+            raw
+        };
         insert_unique(&mut snapshot, format!("overlay/{name}"), bytes)?;
     }
-
     // 2. Copy the 5 frozen compatibility files from `--compat-seed`.
     for rel in COMPAT_SEED_FROZEN {
         let bytes = read_regular(&legacy_data_dir.join(rel))?;
@@ -215,7 +229,7 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
         )?,
     )?;
 
-    record_domain(
+    record_domain_checked(
         &mut snapshot,
         &mut coverage_issues,
         "gem-effects",
@@ -225,10 +239,11 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
                 legacy_data_dir.join("overlay/gem_effects.json"),
                 policies.join("gem-effects.json"),
             )?,
-            mode,
+            compat_mode,
         )?,
+        args.strict && cross_major_compat,
     )?;
-    record_domain(
+    record_domain_checked(
         &mut snapshot,
         &mut coverage_issues,
         "stat-set-codec",
@@ -238,10 +253,11 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
                 legacy_data_dir.join("overlay/stat_set_labels.json"),
                 policies.join("stat-set-codec.json"),
             )?,
-            mode,
+            compat_mode,
         )?,
+        args.strict && cross_major_compat,
     )?;
-    record_domain(
+    record_domain_checked(
         &mut snapshot,
         &mut coverage_issues,
         "skill-stat-map",
@@ -252,10 +268,11 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
                 policies.join("skill-stat-map.json"),
             )?,
             &branch_labels,
-            mode,
+            compat_mode,
         )?,
+        args.strict && cross_major_compat,
     )?;
-    record_domain(
+    record_domain_checked(
         &mut snapshot,
         &mut coverage_issues,
         "skill-overrides",
@@ -266,10 +283,11 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
                 policies.join("skill-overrides.json"),
             )?,
             &branch_labels,
-            mode,
+            compat_mode,
         )?,
+        args.strict && cross_major_compat,
     )?;
-    record_domain(
+    record_domain_checked(
         &mut snapshot,
         &mut coverage_issues,
         "granted-effect-minions",
@@ -279,8 +297,9 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
                 legacy_data_dir.join("overlay/granted_effect_minions.json"),
                 policies.join("actors-minion-links.json"),
             )?,
-            mode,
+            compat_mode,
         )?,
+        args.strict && cross_major_compat,
     )?;
     record_domain(
         &mut snapshot,
@@ -325,7 +344,7 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
             "spectres/supplement",
             &ACTOR_SUPPLEMENT_TABLES,
         )?;
-        record_domain(
+        record_domain_checked(
             &mut snapshot,
             &mut coverage_issues,
             "spectres",
@@ -336,8 +355,9 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
                     policies.join("actors-spectres.json"),
                 )?,
                 Some(&spectres_supp),
-                mode,
+                compat_mode,
             )?,
+            args.strict && cross_major_compat,
         )?;
     }
 
@@ -371,7 +391,7 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
             descriptions: tree_descriptions.clone(),
             context_baseline: None,
         };
-        record_domain(
+        record_domain_checked(
             &mut snapshot,
             &mut coverage_issues,
             "passive-tree",
@@ -383,8 +403,9 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
                 )?,
                 &refresh,
                 Some(&tree_supp),
-                mode,
+                compat_mode,
             )?,
+            args.strict && cross_major_compat,
         )?;
     }
 
@@ -458,6 +479,10 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
         &legacy_data_dir.join("base/passive_trees"),
     )? {
         insert_unique(&mut snapshot, rel, bytes)?;
+    }
+    if target_tree_version.is_some_and(|v| v != "0_5") {
+        let bytes = read_regular(&legacy_data_dir.join("base/passive_tree.json"))?;
+        insert_unique(&mut snapshot, "base/passive_trees/0_5.json".into(), bytes)?;
     }
 
     let crafting_dir = resolve_crafting_dir(
@@ -583,12 +608,101 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
     })
 }
 
+pub(crate) fn tree_version_for_patch(patch: &str) -> Option<&'static str> {
+    const TREE_VERSIONS: &[(&str, &str)] = &[
+        ("0.1", "0_1"),
+        ("0.2", "0_2"),
+        ("0.3", "0_3"),
+        ("0.4", "0_4"),
+        ("0.5", "0_5"),
+        ("1.0", "1_0"),
+    ];
+    TREE_VERSIONS
+        .iter()
+        .find(|(prefix, _)| {
+            patch == *prefix
+                || patch
+                    .strip_prefix(prefix)
+                    .is_some_and(|rest| rest.starts_with('.'))
+        })
+        .map(|(_, label)| *label)
+}
+
+fn retarget_passive_jewels(raw: &[u8], tree_version: &str) -> Result<Vec<u8>, String> {
+    let mut doc: Value = serde_json::from_slice(raw).map_err(|e| e.to_string())?;
+    let obj = doc
+        .as_object_mut()
+        .ok_or("passive_jewels.json root must be an object")?;
+    obj.insert(
+        "tree_version".into(),
+        Value::String(tree_version.to_owned()),
+    );
+    serde_json::to_vec(&doc).map_err(|e| e.to_string())
+}
+
+fn allowed_cross_major_drift_kinds(domain: &str) -> &'static [&'static str] {
+    match domain {
+        "gem-effects" => &["codec-tuple-mismatch"],
+        "stat-set-codec" => &["codec-owner-unknown", "codec-ownership-unlisted"],
+        "skill-stat-map" => &[
+            "scope-binding-incomplete",
+            "scope-skill-removed",
+            "scope-stat-removed",
+            "stat-absent-stale",
+            "stat-absent-unlisted",
+        ],
+        "skill-overrides" => &["base-multiplier-no-target"],
+        "granted-effect-minions" => &["missing-target-effect"],
+        "spectres" => &["missing-target-variety"],
+        "passive-tree" => &[
+            "ascendancy-exclusion-changed",
+            "ascendancy-frame",
+            "excluded-ascendancy-node",
+            "excluded-definition",
+            "placement-rebase",
+            "reference-context-changed",
+            "reference-membership",
+            "reference-missing",
+            "render-context-changed",
+            "text-binding-stale",
+            "unclassified-name",
+            "variant-context-changed",
+            "variant-context-missing",
+        ],
+        _ => &[],
+    }
+}
+
 fn record_domain(
     snapshot: &mut BTreeMap<String, Vec<u8>>,
     coverage_issues: &mut BTreeMap<String, usize>,
     name: &str,
     output: ordinary_facts::DomainOutput,
 ) -> Result<(), String> {
+    record_domain_checked(snapshot, coverage_issues, name, output, false)
+}
+
+fn record_domain_checked(
+    snapshot: &mut BTreeMap<String, Vec<u8>>,
+    coverage_issues: &mut BTreeMap<String, usize>,
+    name: &str,
+    output: ordinary_facts::DomainOutput,
+    strict_cross_major_check: bool,
+) -> Result<(), String> {
+    if strict_cross_major_check {
+        let allowed = allowed_cross_major_drift_kinds(name);
+        let unexpected: Vec<&str> = output
+            .issue_kinds
+            .iter()
+            .map(String::as_str)
+            .filter(|kind| !allowed.contains(kind))
+            .collect();
+        if !unexpected.is_empty() {
+            return Err(format!(
+                "{name}: unexpected strict coverage issue kinds on cross-major build: {unexpected:?}"
+            ));
+        }
+    }
     if output.issue_count > 0 {
         coverage_issues.insert(name.to_owned(), output.issue_count);
     }
@@ -597,7 +711,6 @@ fn record_domain(
     }
     Ok(())
 }
-
 fn public_trigger_configs(raw: &[u8]) -> Result<Vec<u8>, String> {
     let mut doc: Value = serde_json::from_slice(raw).map_err(|e| e.to_string())?;
     let meta = doc
@@ -988,5 +1101,18 @@ mod tests {
 
         fs::write(tree_dir.join("official-tree-bd87e651.json"), b"{}").unwrap();
         assert!(resolve_tree_reference_path(None, &facts_root, &compat_root).is_err());
+    }
+
+    #[test]
+    fn tree_version_for_patch_and_passive_jewels_retargeting() {
+        assert_eq!(super::tree_version_for_patch("0.5.5.10"), Some("0_5"));
+        assert_eq!(super::tree_version_for_patch("1.0.0.1"), Some("1_0"));
+        assert_eq!(super::tree_version_for_patch("1.0.0.1b"), Some("1_0"));
+        assert_eq!(super::tree_version_for_patch("9.9.0"), None);
+        let updated =
+            super::retarget_passive_jewels(br#"{"tree_version":"0_5","ring_sizes":{}}"#, "1_0")
+                .unwrap();
+        let doc: serde_json::Value = serde_json::from_slice(&updated).unwrap();
+        assert_eq!(doc["tree_version"], "1_0");
     }
 }
