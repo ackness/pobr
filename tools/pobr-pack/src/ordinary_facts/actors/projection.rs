@@ -343,7 +343,7 @@ pub(super) fn unmapped(
     selected.iter().map(|table|{
         let used:Vec<&str>=match *table {
             "MonsterVarieties"=>VARIETY_FIELDS.iter().copied().chain(target_skills.then_some("GrantedEffects")).chain(prepared.then_some(["MainHand_ItemClass","OffHand_ItemClass","MonsterCategory"]).into_iter().flatten()).collect(),
-            "MonsterTypes"=>TYPE_FIELDS.iter().copied().chain(prepared.then_some("Flag0")).collect(),
+            "MonsterTypes"=>TYPE_FIELDS.iter().copied().chain(if prepared { Some(super::prepared::resolve_damage_flag_column(input)?) } else { None }).collect(),
             "MonsterResistances"=>std::iter::once("Id").chain(RESISTANCES.iter().map(|(f,_)|*f)).collect(),_=>vec!["Id"],
         };
         let path=format!("tables/{table}.json");

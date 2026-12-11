@@ -217,6 +217,9 @@ pub fn slot_types(base: &BaseItemDef, subtype: Option<&str>) -> Option<(&'static
     let specific = match (base.item_class.as_str(), subtype) {
         ("Warstaff", _) | (_, Some("Warstaff")) => "quarterstaff".into(),
         ("Shield", Some("Evasion")) | ("Buckler" | "Bucklers", _) => "buckler".into(),
+        ("TowerShield", _) => "tower shield".into(),
+        ("CrestShield", _) => "crest shield".into(),
+        ("TrapTool", _) => "trap".into(),
         (name, _) if pobr_data::item::is_shield_item_class(name) => {
             name.trim_end_matches('s').to_ascii_lowercase()
         }

@@ -279,6 +279,7 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
                 legacy_data_dir.join("overlay/granted_effect_minions.json"),
                 policies.join("actors-minion-links.json"),
             )?,
+            mode,
         )?,
     )?;
     record_domain(
@@ -313,6 +314,7 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
                     policies.join("actors-minions.json"),
                 )?,
                 Some(&minions_supp),
+                mode,
             )?,
         )?;
     }
@@ -334,6 +336,7 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
                     policies.join("actors-spectres.json"),
                 )?,
                 Some(&spectres_supp),
+                mode,
             )?,
         )?;
     }
@@ -350,24 +353,11 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
         ],
         "tree-descriptions/descriptions.json",
     )?;
-    let tree_reference = resolve_required_path(
+    let tree_reference = resolve_tree_reference_path(
         args.tree_reference.as_deref(),
         facts_root.path(),
-        &[
-            "passive-tree/tree-reference/official-tree-bd87e651.json",
-            "facts/tree-reference/official-tree-bd87e651.json",
-            "tree-reference/official-tree-bd87e651.json",
-        ],
-        "official-tree-bd87e651.json",
-    )
-    .or_else(|_| {
-        resolve_required_path(
-            None,
-            compat_root.path(),
-            &["official-tree-bd87e651.json"],
-            "official-tree-bd87e651.json",
-        )
-    })?;
+        compat_root.path(),
+    )?;
 
     {
         let tree_supp = open_supplement(
@@ -411,6 +401,7 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
                     policies.join("socketables.json"),
                 )?,
                 &tree_descriptions,
+                mode,
             )?,
         )?;
     }
@@ -738,6 +729,58 @@ fn open_supplement(
     reader::selected::from_facts(facts, unified_tables)
 }
 
+fn resolve_tree_reference_path(
+    explicit: Option<&Path>,
+    facts_root: &Path,
+    compat_root: &Path,
+) -> Result<PathBuf, String> {
+    if let Some(path) = explicit {
+        return if path.is_file() {
+            Ok(path.to_path_buf())
+        } else {
+            Err(format!("missing tree reference: {}", path.display()))
+        };
+    }
+    for dir_rel in [
+        "passive-tree/tree-reference",
+        "facts/tree-reference",
+        "tree-reference",
+    ] {
+        let dir = facts_root.join(dir_rel);
+        if !dir.is_dir() {
+            continue;
+        }
+        let mut matches: Vec<PathBuf> = fs::read_dir(&dir)
+            .map_err(|e| format!("read {}: {e}", dir.display()))?
+            .filter_map(Result::ok)
+            .map(|e| e.path())
+            .filter(|p| {
+                p.is_file()
+                    && p.file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|n| n.starts_with("official-tree-") && n.ends_with(".json"))
+            })
+            .collect();
+        matches.sort();
+        if matches.len() == 1 {
+            return Ok(matches.remove(0));
+        }
+        if matches.len() > 1 {
+            return Err(format!(
+                "ambiguous official-tree references in {}: {:?}",
+                dir.display(),
+                matches
+            ));
+        }
+    }
+    resolve_required_path(
+        None,
+        compat_root,
+        &["official-tree-bd87e651.json"],
+        "official-tree-bd87e651.json",
+    )
+}
+
 fn collect_locale_files(
     locale_root: &Path,
     version: &str,
@@ -846,7 +889,7 @@ fn write_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::resolve_crafting_dir;
+    use super::{resolve_crafting_dir, resolve_tree_reference_path};
     use std::fs;
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -918,5 +961,32 @@ mod tests {
             resolve_crafting_dir(Some(&explicit), &facts_root, &facts_dir).unwrap(),
             explicit
         );
+    }
+
+    #[test]
+    fn resolve_tree_reference_path_discovers_versioned_official_tree_or_falls_back() {
+        let tmp = TempDir::new("tree-ref");
+        let facts_root = tmp.0.join("facts");
+        let compat_root = tmp.0.join("compat");
+        let tree_dir = facts_root.join("passive-tree/tree-reference");
+        fs::create_dir_all(&tree_dir).unwrap();
+        fs::create_dir_all(&compat_root).unwrap();
+        let fallback = compat_root.join("official-tree-bd87e651.json");
+        fs::write(&fallback, b"{}").unwrap();
+
+        assert_eq!(
+            resolve_tree_reference_path(None, &facts_root, &compat_root).unwrap(),
+            fallback
+        );
+
+        let tree_1_0 = tree_dir.join("official-tree-73854d1d.json");
+        fs::write(&tree_1_0, b"{}").unwrap();
+        assert_eq!(
+            resolve_tree_reference_path(None, &facts_root, &compat_root).unwrap(),
+            tree_1_0
+        );
+
+        fs::write(tree_dir.join("official-tree-bd87e651.json"), b"{}").unwrap();
+        assert!(resolve_tree_reference_path(None, &facts_root, &compat_root).is_err());
     }
 }

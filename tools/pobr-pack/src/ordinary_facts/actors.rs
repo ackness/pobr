@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use pobr_data::catalog::actors::MinionsDef;
 use serde_json::{Value, json};
 
+use super::coverage::{Action, Coverage, Issue};
 use super::stat_set_codec::read_json;
 use crate::facts::reader::{self, Tables, VerifiedFacts};
 use crate::raw_source::sha256_hex;
@@ -82,6 +83,7 @@ pub(super) fn convert_with_prepared(
     args: &super::CodecArgs,
     catalog: Catalog,
     extra: Option<&reader::selected::Input>,
+    coverage: &mut Coverage,
 ) -> Result<Converted, String> {
     let pinned_policy = read_json(&args.policy, "actor policy")?;
     let policy: policy::Policy =
@@ -115,9 +117,12 @@ pub(super) fn convert_with_prepared(
         .map(|&table| Ok((table, projection::identities(&tables, table)?)))
         .collect::<Result<_, String>>()?;
     let mut document = legacy.document.clone();
-    let entries = document["minions"]
-        .as_array_mut()
-        .ok_or("minions must be an array")?;
+    let raw_entries = std::mem::take(
+        document["minions"]
+            .as_array_mut()
+            .ok_or("minions must be an array")?,
+    );
+    let mut kept_entries = Vec::with_capacity(raw_entries.len());
     let mut ids = BTreeSet::new();
     let mut aliases: BTreeMap<String, Vec<Value>> = BTreeMap::new();
     let mut records = Vec::new();
@@ -125,7 +130,7 @@ pub(super) fn convert_with_prepared(
     let mut skill_occurrences = 0;
     let mut target_skill_occurrences = 0;
     let mut numeric_differences = Vec::new();
-    for (source_row, (entry, output)) in dto.minions.iter().zip(entries).enumerate() {
+    for (source_row, (entry, mut output)) in dto.minions.iter().zip(raw_entries).enumerate() {
         if entry.id.is_empty() {
             return Err("empty catalog Id".into());
         }
@@ -143,9 +148,18 @@ pub(super) fn convert_with_prepared(
         {
             return Err("spectre monster_variety_id differs from id".into());
         }
-        let &variety_row = identities["MonsterVarieties"]
-            .get(variety_id)
-            .ok_or_else(|| format!("catalog {}: missing target variety {variety_id}", entry.id))?;
+        let Some(&variety_row) = identities["MonsterVarieties"].get(variety_id) else {
+            coverage.decide(
+                Issue::new(
+                    "missing-target-variety",
+                    &entry.id,
+                    Action::Quarantined,
+                    format!("catalog {}: missing target variety {variety_id}", entry.id),
+                )
+                .observed("variety_id", json!(variety_id)),
+            )?;
+            continue;
+        };
         let mut projected = projection::project(&tables, variety_row)
             .map_err(|e| format!("catalog {} / MonsterVarieties/{variety_row}: {e}", entry.id))?;
         if let (Some(extra), Some(prepared_policy)) = (extra, &policy.prepared_fields) {
@@ -209,8 +223,10 @@ pub(super) fn convert_with_prepared(
         records.push(json!({"source_row":source_row,"source_pointer":format!("/minions/{source_row}"),"id":entry.id,
             "variety_id":variety_id,"alias":entry.id!=variety_id,"projection":projected.receipt,"owned_fields":field_records,
             "retained_fields":retained,"skill_list_present":raw.get("skill_list").is_some(),"skill_occurrences":skills,
-            "source_entry_sha256":sha256_hex(&reader::json_bytes(raw)?),"output_entry_sha256":sha256_hex(&reader::json_bytes(output)?)}));
+            "source_entry_sha256":sha256_hex(&reader::json_bytes(raw)?),"output_entry_sha256":sha256_hex(&reader::json_bytes(&output)?)}));
+        kept_entries.push(output);
     }
+    document["minions"] = Value::Array(kept_entries);
     let legacy_identity = json!({"file":"legacy-actors.json","bytes":legacy.bytes.len(),"sha256":sha256_hex(&legacy.bytes),
         "snapshot_version":policy.source.snapshot_version,"reference_path":policy.source.path,"metadata":policy.source.metadata,
         "scope":"curated catalog membership/aliases and all non-owned fields are fixed community inputs"});
