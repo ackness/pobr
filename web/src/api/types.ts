@@ -95,7 +95,7 @@ export interface PassiveTreeMeta {
 export interface ClassNames {
   classes: Record<string, string>;
   ascendancies: Record<string, string>;
-  /** Display-only, source-bound names; null blocks older/script-converted text. */
+  /** Null blocks older dictionary text. A separately matched international name may still be used. */
   locales?: Partial<Record<'zh-CN' | 'zh-TW', {
     classes: Record<string, string | null>;
     ascendancies: Record<string, string | null>;

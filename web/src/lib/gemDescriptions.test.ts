@@ -76,6 +76,11 @@ it.each([null, '', ' \r\n\t', '[A|]'])('an explicit null/blank translation %j st
   expect(gemDescription(data, support, 'zh-TW')).toEqual(english);
 });
 
+it('uses the international description when the Simplified Chinese record has no translation', () => {
+  const data = index([catalog('zh-CN', pair(null)), catalog('zh-TW', pair('範圍'))]);
+  expect(gemDescription(data, support, 'zh-CN')).toEqual({ text: '范围', lang: 'zh-CN', english: false });
+});
+
 it('missing English members never acquire text from a language catalog', () => {
   const data = index([catalog('zh-CN', pair('范围'))], file({}, {}));
   expect(gemDescription(data, support, 'zh-CN')).toBeNull();

@@ -385,8 +385,8 @@ pub fn gem_descriptions(
     }))
 }
 
-/// Applies native `BaseItemTypes.Name` display names from validated
-/// `display_texts.json` catalogs onto serialized gem catalog entries.
+/// Prefer linked gem bases. A triggered effect without its own translated
+/// base may also be named by its exact ActiveSkills ID and current English.
 pub fn apply_native_gem_names(
     entries: &mut [Value],
     build: &BuildData,
@@ -419,6 +419,7 @@ pub fn apply_native_gem_names(
             .get(skill_id.as_str())
             .map(|set| set.iter().copied().collect())
             .unwrap_or_default();
+        let mut verified_tw = None;
         for catalog in catalogs {
             let Some(scope) = catalog.scopes.get("BaseItemTypes.Name") else {
                 continue;
@@ -430,13 +431,33 @@ pub fn apply_native_gem_names(
             };
             match linked_name(scope, &ids, &english) {
                 LinkedName::Unowned => {}
+                LinkedName::Resolved(text) if catalog.locale == "zh-TW" => verified_tw = Some(text),
                 LinkedName::Resolved(text) => {
                     obj.insert(field.to_string(), Value::String(text.to_string()));
                 }
                 LinkedName::Unresolved => {
-                    // Non-empty English stops alternate-script fallback.
                     obj.insert(field.to_string(), Value::String(english.clone()));
                 }
+            }
+        }
+        let international = verified_tw.or_else(|| {
+            let id = build
+                .granted_effects
+                .get(&skill_id)?
+                .active_skill
+                .as_deref()?;
+            let catalog = catalogs.iter().find(|c| c.locale == "zh-TW")?;
+            let [source, text] = catalog.scopes.get("ActiveSkills.DisplayedName")?.get(id)?;
+            text.as_deref().filter(|s| {
+                source.as_deref() == Some(&english) && !s.trim().is_empty() && *s != english
+            })
+        });
+        if let Some(text) = international {
+            obj.insert("name_zh_tw".into(), Value::String(text.to_owned()));
+            // The English sentinel blocks old dictionary guesses. A verified
+            // international name can safely replace it via script conversion.
+            if obj.get("name_zh_cn").and_then(Value::as_str) == Some(&english) {
+                obj.insert("name_zh_cn".into(), Value::Null);
             }
         }
     }

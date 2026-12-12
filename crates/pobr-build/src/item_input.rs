@@ -89,6 +89,11 @@ impl InputNameIndex {
                     }
                 }
             }
+            // The international fallback is display-only. Distinct bases can
+            // share one Traditional label, so do not import those as aliases.
+            if code == "zh-TW" {
+                continue;
+            }
             // Supplement from native `display_texts.json` (`BaseItemTypes.Name`),
             // which can include entries absent from legacy `base_items.json`.
             if let Ok(Some(raw)) = game.locale_file::<serde_json::Value>(code, "display_texts.json")

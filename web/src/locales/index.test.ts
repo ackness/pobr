@@ -6,7 +6,7 @@ describe('interface locale files', () => {
   test('each language resolves through its declared fallbacks, then English', () => {
     expect(LANGS.filter(lang => ['zh-CN', 'zh-TW', 'en-US'].includes(lang))).toEqual(['zh-CN', 'zh-TW', 'en-US']);
     expect(fallbackChain('zh-TW')).toEqual(['zh-TW', 'zh-CN', 'en-US']);
-    expect(fallbackChain('zh-CN')).toEqual(['zh-CN', 'en-US']);
+    expect(fallbackChain('zh-CN')).toEqual(['zh-CN', 'zh-TW', 'en-US']);
     expect(fallbackChain('en-US')).toEqual(['en-US']);
     expect(messages('zh-TW', 'language').name).toBe('繁體中文');
   });
@@ -15,7 +15,7 @@ describe('interface locale files', () => {
     expect(gameTextFallback('zh-CN')).toEqual(['zh-TW']);
     expect(gameTextFallback('zh-TW')).toEqual(['zh-CN']);
     expect(gameTextFallback('en-US')).toEqual([]);
-    // Interface copy never falls back to the other script.
+    // The selected interface language still has priority.
     expect(lookup('zh-CN', 'language', 'name')).toBe('简体中文');
   });
 

@@ -1,5 +1,6 @@
 import type { ClassNames, GemCatalogEntry, PassiveTreeMeta } from '../api/types';
 import { chineseScript, localizedName } from './chinese';
+import { scopedClassName } from './scriptFallback.mjs';
 import { gameTextChain, legacyGameLocale } from './gameLocales';
 import type { Lang } from './i18n';
 import { listedOrigin, type DisplayText, type NativeDisplayTexts, type TextOrigin } from './nativeDisplayTexts';
@@ -124,6 +125,17 @@ export class NativeNameIndex {
   /** {@link resolve} with the origin of the record that named it: `{text, origin}` when the catalog
    * names it, `null` when it owns it but leaves it unresolved (show English), undefined when unowned. */
   resolveDetailed(request: GameNameRequest, lang: Lang): DisplayText | null | undefined {
+    const primary = this.resolveInLocale(request, lang);
+    if (lang === 'zh-CN' && !primary && request.kind !== 'monster') {
+      const literal = this.catalogs.get(lang)?.entries[request.name];
+      if (primary === undefined && literal?.trim() && literal !== request.name) return primary;
+      const traditional = this.resolveInLocale(request, 'zh-TW');
+      if (traditional) return { ...traditional, text: chineseScript(traditional.text, lang) };
+    }
+    return primary;
+  }
+
+  private resolveInLocale(request: GameNameRequest, lang: Lang): DisplayText | null | undefined {
     const catalog = this.catalogs.get(lang);
     if (this.itemClasses !== undefined && itemClassIdRequest(request)) {
       if (lang === 'en-US') return undefined;
@@ -141,7 +153,7 @@ export class NativeNameIndex {
       for (const code of gameTextChain(lang)) {
         const source = this.catalogs.get(code as Lang);
         const text = source && scopedName(source.scopes['MonsterVarieties.Name'], request.id, request.name);
-        if (text === null) return null;
+        if (text === null && !(lang === 'zh-CN' && code === lang)) return null;
         if (text) return { text: code === lang ? text : chineseScript(text, lang),
           origin: scopeOrigin(source!, 'MonsterVarieties.Name', [request.id]) };
       }
@@ -218,8 +230,13 @@ export function nativeGemNames(
       if (!scope) continue;
       const name = linkedName(scope, ids, entry.name);
       if (name !== undefined) {
-        // A nonempty English result also stops localizedName's alternate-script
-        // fallback. The original WASM data and all calculation keys stay intact.
+        if (name === null && catalog.locale === 'zh-CN') {
+          const tw = catalogs.find(other => other.locale === 'zh-TW')?.scopes['BaseItemTypes.Name'];
+          if (tw && linkedName(tw, ids, entry.name)) {
+            result.name_zh_cn = null;
+            continue;
+          }
+        }
         result[catalog.locale === 'zh-CN' ? 'name_zh_cn' : 'name_zh_tw'] = name ?? entry.name;
       }
     }
@@ -271,8 +288,8 @@ export function classDisplayName(
   const groups = kind ? [kind] : ['ascendancies', 'classes'] as const;
   const locale = legacyGameLocale(lang);
   for (const group of groups) {
-    const map = locale && names.locales?.[locale]?.[group];
-    if (map && Object.hasOwn(map, english)) return map[english] ?? english;
+    const name = locale && scopedClassName(names, english, group, locale);
+    if (name !== undefined) return name;
   }
   const legacy = groups.map(group => names[group][english]).find(Boolean);
   return localizedName(lang, english, legacy);

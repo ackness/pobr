@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { loadDataPack } from './dataPack';
-import { canonical, fetchReleaseFile, validateRelease, type RuntimeRelease } from './runtimeRelease';
+import { canonical, fetchReleaseFile, validateRelease, validateSnapshot, type RuntimeRelease } from './runtimeRelease';
 // @ts-ignore -- Node test helper, excluded from the application module graph.
 import { runtimePackFixture } from '../../scripts/runtime-pack-fixture.mjs';
 // @ts-ignore -- Node sync entry point, exercised without bundling the application.
@@ -60,6 +60,26 @@ describe('runtime release transport', () => {
       // belongs to the browser/host and is not simulated as a timing result.
       await loadDataPack({ manifest: f.manifest, fetchBytes: f.fetchBytes, digest, stage: () => {} });
       expect(f.requests.slice(-3)).toEqual(f.requests.slice(0, 3));
+    } finally { rmSync(f.root, { recursive: true, force: true }); }
+  });
+
+  it('allows the declared international display fallback without permitting arbitrary mixed locales', () => {
+    const f = fixture();
+    try {
+      const { manifest } = f;
+      const verify = (languages: string[]) => {
+        const files = Object.fromEntries(Object.entries(manifest.digests)
+          .filter(([name]) => name !== 'manifest.json' && !name.startsWith('overlay-common/')));
+        validateSnapshot(manifest, bytes(JSON.stringify({ schema_version: 3, poe_version: manifest.version,
+          domains: { base: [] }, files, languages })));
+      };
+      const display = 'i18n/zh-TW/display_texts.json';
+      manifest.files.push(display);
+      manifest.digests[display] = sha(bytes('{}'));
+      expect(() => verify(['zh-CN'])).toThrow('inventory mismatch');
+      verify(['zh-CN', 'zh-TW']);
+      manifest.files.push('i18n/zh-TW/skills.json');
+      expect(() => verify(['zh-CN', 'zh-TW'])).toThrow('Mixed runtime locale');
     } finally { rmSync(f.root, { recursive: true, force: true }); }
   });
 
@@ -149,7 +169,10 @@ describe('runtime release transport', () => {
       expect(count).toBe(release.files.length);
       const trade = JSON.parse(new TextDecoder().decode(tradeBytes));
       expect(trade.gems.length).toBeGreaterThan(0);
-      expect(release.files.filter(name => name.startsWith('base/passive_trees/'))).toHaveLength(4);
+      const historical = ['0_1', '0_2', '0_3', '0_4'];
+      if (release.version.startsWith('1.')) historical.push('0_5');
+      expect(release.files.filter(name => name.startsWith('base/passive_trees/')))
+        .toEqual(historical.map(version => `base/passive_trees/${version}.json`));
       expect(release.locale).toBe('zh-CN');
     } finally { rmSync(root, { recursive: true, force: true }); }
   }, 30_000);

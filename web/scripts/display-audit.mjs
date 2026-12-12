@@ -29,7 +29,7 @@ import {
   linesToTranslateForLocale,
   localizedLinesDetailedForLocale,
 } from '../src/lib/itemLineLocalization.mjs';
-import { applyLocalizedTexts, chineseScript, encodeNameRequests, ensureChineseScript } from '../src/lib/scriptFallback.mjs';
+import { applyLocalizedTexts, chineseScript, encodeNameRequests, ensureChineseScript, scopedClassName } from '../src/lib/scriptFallback.mjs';
 import { gemDisplayNameWith, markUntranslatedWith, skillDisplayNameWith } from '../src/lib/skillDisplayCore.mjs';
 
 const repoRoot = fileURLToPath(new URL('../../', import.meta.url));
@@ -272,8 +272,8 @@ function classDisplayName(names, english, lang, kind, declaredLocales = new Map(
   const groups = kind ? [kind] : ['ascendancies', 'classes'];
   const locale = legacyGameLocale(lang, declaredLocales);
   for (const group of groups) {
-    const map = locale && names.locales?.[locale]?.[group];
-    if (map && Object.hasOwn(map, english)) return map[english] ?? english;
+    const name = locale && scopedClassName(names, english, group, locale);
+    if (name !== undefined) return name;
   }
   const legacy = groups.map(group => names[group]?.[english]).find(Boolean);
   return localizedName(lang, english, legacy, undefined, declaredLocales);

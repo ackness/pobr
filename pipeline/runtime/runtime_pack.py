@@ -107,6 +107,17 @@ def assemble(files, version, target, locale, display):
     require(locale in snapshot["languages"], "Selected locale missing from snapshot")
     selected = {}
     prefix = f"data/{version}/"
+    languages = [locale]
+    meta = files.get(f"{prefix}i18n/{locale}/_meta.json", b"{}")
+    if locale == "zh-CN" and bundle.decode(meta).get("fallback") == ["zh-TW"]:
+        name = "i18n/zh-TW/display_texts.json"
+        require("zh-TW" in snapshot["languages"] and prefix + name in files, "Missing international display fallback")
+        tw = lossless(files[prefix + name])
+        require(tw.get("schema") == "pobr-native-display-texts/v1"
+                and all(tw.get(key) == target[key] for key in ("game_patch", "realm"))
+                and tw.get("locale") == "zh-TW", "Display target/locale mismatch")
+        selected[name] = raw_json(tw)
+        languages.append("zh-TW")
     for name, raw in sorted(files.items()):
         if name.startswith(prefix):
             name = name.removeprefix(prefix)
@@ -131,7 +142,7 @@ def assemble(files, version, target, locale, display):
     if "contract_version" in snapshot:
         # The producer's data-contract declaration; the WASM loader checks it too.
         manifest["contract_version"] = snapshot["contract_version"]
-    manifest.update(languages=[locale], files=inventory)
+    manifest.update(languages=languages, files=inventory)
     bundle.validate_declarations(manifest, inventory)
     selected["manifest.json"] = raw_json(manifest)
     digests = {name: bundle.sha256(raw) for name, raw in sorted(selected.items())}
@@ -182,13 +193,17 @@ def inspect_release(payloads, expected_id=None):
     require(release == release_document(target, locale, digests, blocks) and set(files) == set(digests),
             "Runtime release identity/inventory mismatch")
     snapshot = bundle.decode(files["manifest.json"])
+    fallback = "i18n/zh-TW/display_texts.json"
+    with_tw = locale == "zh-CN" and fallback in files
+    languages = [locale, "zh-TW"] if with_tw else [locale]
     inventory = {name: digest for name, digest in digests.items()
                  if name != "manifest.json" and not name.startswith("overlay-common/")}
     require(snapshot.get("schema_version") == 3 and snapshot.get("poe_version") == version
-            and snapshot.get("languages") == [locale] and snapshot.get("files") == inventory,
+            and snapshot.get("languages") == languages and snapshot.get("files") == inventory,
             "Runtime snapshot identity/inventory mismatch")
     bundle.validate_declarations(snapshot, inventory)
-    require(all(not name.startswith("i18n/") or name.startswith(f"i18n/{locale}/") for name in files),
+    require(all(not name.startswith("i18n/") or name.startswith(f"i18n/{locale}/")
+                or (with_tw and name == fallback) for name in files),
             "Mixed runtime locale")
     return release, files
 

@@ -3790,6 +3790,9 @@
   },
   "language": {
     "name": "简体中文",
+    "fallback": [
+      "zh-TW"
+    ],
     "gameTextFallback": [
       "zh-TW"
     ]

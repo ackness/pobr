@@ -101,8 +101,10 @@ export function rankGemResults(entries: GemCatalogEntry[], query: string, colour
   if (!collator) { collator = new Intl.Collator(lang); collators.set(lang, collator); }
   const searchText = (text: string) => normalizeGemName(text).toLocaleLowerCase(lang).replace(/\s/g, '');
   const q = searchText(query.trim());
-  const rank = (gem: GemCatalogEntry) => {
-    const chineseNames = [gem.name_zh_cn, gem.name_zh_tw].filter((name): name is string => Boolean(name)).map(searchText);
+  const rank = (gem: GemCatalogEntry, displayName: string) => {
+    const displayedChinese = lang !== 'en-US' && !/[a-z]/i.test(displayName) ? displayName : null;
+    const chineseNames = [gem.name_zh_cn, gem.name_zh_tw, displayedChinese]
+      .filter((name): name is string => Boolean(name)).map(searchText);
     if (!q || chineseNames.some(name => name.startsWith(q))) return 0;
     if (chineseNames.some(name => name.includes(q))) return 1;
     if (searchText(gem.name).includes(q)) return 2;
@@ -112,7 +114,10 @@ export function rankGemResults(entries: GemCatalogEntry[], query: string, colour
     // The catalog marks unique-granted effects; imports still use the full catalog.
     .filter(gem => !gem.is_unique_only)
     .filter(gem => colour === 'all' || gem.colour === colour)
-    .map(gem => ({ gem, rank: rank(gem), name: gemDisplayName(gem, lang) }))
+    .map(gem => {
+      const name = gemDisplayName(gem, lang);
+      return { gem, rank: rank(gem, name), name };
+    })
     .filter(entry => entry.rank < 4)
     .sort((a, b) => a.rank - b.rank || collator.compare(a.name, b.name) || skillIdCollator.compare(a.gem.skill_id, b.gem.skill_id))
     .map(entry => entry.gem);

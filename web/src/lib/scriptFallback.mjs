@@ -52,6 +52,22 @@ export function ensureChineseScript(lang) {
 
 const escapeRegExp = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
+/** Class and ascendancy maps already enforce current English and unambiguous identity.
+ * A rejected scoped name cannot revive the older dictionary entry for that locale. */
+export function scopedClassName(names, english, group, locale) {
+  const primary = names.locales?.[locale]?.[group];
+  const owned = primary && Object.hasOwn(primary, english);
+  if (owned) {
+    const text = primary[english]?.trim();
+    if (text && text !== english) return text;
+    if (locale !== 'zh-CN') return english;
+  } else if (locale !== 'zh-CN' || names[group]?.[english]) {
+    return undefined;
+  }
+  const traditional = names.locales?.['zh-TW']?.[group]?.[english]?.trim();
+  return traditional ? chineseScript(traditional, 'zh-CN') : owned ? english : undefined;
+}
+
 /** Writes `text` in `lang`'s script where a converter exists; triggers lazy loading if not yet ready. */
 export function chineseScript(text, lang) {
   if (lang === 'zh-TW') {
@@ -108,7 +124,12 @@ export function needsScriptConversion(items) {
 /** Async batch helper that loads OpenCC on demand when any WASM result needs script conversion. */
 export async function applyLocalizedTextsAsync(items, lang) {
   if ((lang === 'zh-CN' || lang === 'zh-TW') && needsScriptConversion(items)) {
-    await ensureChineseScript(lang);
+    try {
+      await ensureChineseScript(lang);
+    } catch {
+      // Keep native and fallback translations if the optional converter fails to load.
+      return items.map(({ text, origin }) => ({ text, origin: origin ?? null }));
+    }
   }
   return applyLocalizedTexts(items, lang);
 }

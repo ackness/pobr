@@ -51,6 +51,17 @@ test('ambiguous or incomplete gem membership never selects the first translation
   expect(nativeGemNames([gem], links, [], [source])[0].name_zh_cn).toBe('烈火');
 });
 
+test('only a verified international gem link can replace a rejected Simplified Chinese name', () => {
+  const cn = catalog({ 'BaseItemTypes.Name': { [link.id]: ['Fire', null] } });
+  const tw = catalog({ 'BaseItemTypes.Name': { [link.id]: ['Fire', '熾焰'] } }, 'zh-TW');
+  const [entry] = nativeGemNames([gem], [link], [], [cn, tw]);
+  expect(gemDisplayName(entry, 'zh-CN')).toBe('炽焰');
+  expect(gemDisplayName(entry, 'zh-TW')).toBe('熾焰');
+  expect(nativeGemNames([gem], [link], [], [tw, cn])).toEqual([entry]);
+  const names = new NativeNameIndex([cn, tw], [{ id: link.id, name: 'Fire' }]);
+  expect(names.resolve({ kind: 'base', name: 'Fire' }, 'zh-CN')).toBe('炽焰');
+});
+
 test('unowned gem IDs and absent locale catalogs retain the existing compatibility path', () => {
   expect(nativeGemNames([gem], [link], [], [])).toEqual([gem]);
   expect(nativeGemNames([gem], [link], [], [catalog({ 'BaseItemTypes.Name': { unrelated: ['Fire', '其他'] } })])).toEqual([gem]);
@@ -72,6 +83,20 @@ test('class labels use their own scope and ascendancy IDs, independently for eac
   expect(classDisplayName(names, 'Titan', 'en-US')).toBe('Titan');
   expect(classDisplayName(names, 'User set', 'zh-CN')).toBe('User set');
   expect(legacy).toEqual({ classes: { Warrior: '旧战士' }, ascendancies: { Titan: '旧泰坦' } });
+});
+
+test('Simplified Chinese falls back to matching international names before English', () => {
+  const cn = catalog({ 'Characters.Name': { W: ['Warrior', null] },
+    'Ascendancy.Name': { Warrior1: ['[DNT-UNUSED] Old', null] } });
+  const tw = catalog({ 'Characters.Name': { W: ['Warrior', '戰士'] },
+    'Ascendancy.Name': { Warrior1: ['Titan', '泰坦王'] } }, 'zh-TW');
+  const names = nativeClassNames(legacy, meta, [cn, tw]);
+  expect(classDisplayName(names, 'Warrior', 'zh-CN')).toBe('战士');
+  expect(classDisplayName(names, 'Titan', 'zh-CN', 'ascendancies')).toBe('泰坦王');
+  expect(classDisplayName(names, 'Warrior', 'en-US')).toBe('Warrior');
+  expect(classDisplayName(nativeClassNames({ classes: {}, ascendancies: {} }, meta, [tw]), 'Warrior', 'zh-CN')).toBe('战士');
+  tw.scopes['Ascendancy.Name'].Warrior1 = ['Old', '旧名'];
+  expect(classDisplayName(nativeClassNames(legacy, meta, [cn, tw]), 'Titan', 'zh-CN')).toBe('Titan');
 });
 
 test('rejected or duplicate class candidates and changed ascendancy English block compatibility', () => {
@@ -135,11 +160,19 @@ test('passive names resolve by PassiveSkills id, even when one English has sever
 
 test('without a PassiveSkills.Name scope every passive name keeps the current text path', () => {
   const requests = [passive('mana10', 'Mana Regeneration'), passive('s', 'Seeing Stars')];
-  for (const catalogs of [[passiveCatalog()], [], [passiveCatalog({ mana10: ['Mana Regeneration', '魔力再生'] }, 'zh-TW')]]) {
+  for (const catalogs of [[passiveCatalog()], []]) {
     const { pending, merge } = new NativeNameIndex(catalogs).split(requests, 'zh-CN');
     expect(pending).toEqual(['Mana Regeneration', 'Seeing Stars']);
     expect(merge(['Mana Regeneration', '旧译'])).toEqual(['Mana Regeneration', '旧译']);
   }
+});
+
+test('a complete Chinese label wins over a name guessed from fragments', () => {
+  const tw = passiveCatalog({ mana10: ['Mana Regeneration', '魔力再生'], s: ['Seeing Stars', '眼冒金星'] }, 'zh-TW');
+  const index = new NativeNameIndex([passiveCatalog(), tw]);
+  const { pending, merge } = index.split([passive('mana10', 'Mana Regeneration'), passive('s', 'Seeing Stars')], 'zh-CN');
+  expect(pending).toEqual(['Seeing Stars']);
+  expect(merge(['旧译'])).toEqual(['魔力再生', '旧译']);
 });
 
 test('the text path gets each repeated name once and every node gets its translation back', () => {

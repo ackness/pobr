@@ -170,6 +170,16 @@ pub(crate) fn assemble(
     let version_prefix = format!("{version}/");
     let locale_prefix = format!("i18n/{locale}/");
     let display_key = format!("i18n/{locale}/display_texts.json");
+    // Older releases stay byte-identical. Only include the international
+    // display catalog when explicitly requested by the Simplified pack.
+    let tw_display = "i18n/zh-TW/display_texts.json";
+    let include_tw = locale == "zh-CN"
+        && all_files
+            .get(&format!("{version}/{locale_prefix}_meta.json"))
+            .map(|raw| serde_json::from_slice::<Value>(raw))
+            .transpose()
+            .map_err(|e| e.to_string())?
+            .is_some_and(|meta| meta["fallback"] == json!(["zh-TW"]));
 
     let mut selected: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     for (full_name, raw) in all_files {
@@ -184,10 +194,12 @@ pub(crate) fn assemble(
             continue;
         }
         if rel.starts_with("i18n/") {
-            if !rel.starts_with(&locale_prefix) || rel.ends_with("/_meta.json") {
+            let fallback = include_tw && rel == tw_display;
+            if !fallback && (!rel.starts_with(&locale_prefix) || rel.ends_with("/_meta.json")) {
                 continue;
             }
-            if rel == display_key {
+            if rel == display_key || fallback {
+                let expected_locale = if fallback { "zh-TW" } else { locale };
                 let parsed = LosslessValue::parse(raw).map_err(|e| format!("{rel}: {e}"))?;
                 require(
                     parsed.get("schema").and_then(LosslessValue::as_str)
@@ -195,7 +207,8 @@ pub(crate) fn assemble(
                         && parsed.get("game_patch").and_then(LosslessValue::as_str)
                             == Some(version)
                         && parsed.get("realm").and_then(LosslessValue::as_str) == Some(realm)
-                        && parsed.get("locale").and_then(LosslessValue::as_str) == Some(locale),
+                        && parsed.get("locale").and_then(LosslessValue::as_str)
+                            == Some(expected_locale),
                     "Display target/locale mismatch",
                 )?;
                 selected.insert(rel.to_owned(), parsed.to_compact_bytes());
@@ -221,7 +234,16 @@ pub(crate) fn assemble(
     }
     new_manifest.insert("domains".into(), snapshot["domains"].clone());
     new_manifest.insert("files".into(), Value::Object(inventory));
-    new_manifest.insert("languages".into(), json!([locale]));
+    let mut packed_languages = vec![locale];
+    if include_tw {
+        require(
+            languages.iter().any(|l| l.as_str() == Some("zh-TW"))
+                && selected.contains_key(tw_display),
+            "Missing international display fallback",
+        )?;
+        packed_languages.push("zh-TW");
+    }
+    new_manifest.insert("languages".into(), json!(packed_languages));
     new_manifest.insert("poe_version".into(), snapshot["poe_version"].clone());
     new_manifest.insert("schema_version".into(), snapshot["schema_version"].clone());
     selected.insert(

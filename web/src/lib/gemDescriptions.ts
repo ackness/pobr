@@ -94,10 +94,12 @@ function resolveMember(index: GemDescriptionIndex, scope: Scope, id: string, raw
   for (const code of gameTextChain(lang)) {
     const record = index.catalogs.find(catalog => catalog.locale === code)?.scopes[scope]?.[id];
     if (!record || record[0] !== raw) continue;
-    if (!record[1]?.trim()) return english;
-    const translated = renderGemDescription(record[1]);
+    const translated = renderGemDescription(record[1] ?? '');
+    if (!translated || translated === text) {
+      if (lang === 'zh-CN') continue;
+      return english;
+    }
     if (/[[\]]/.test(translated)) continue;
-    if (!translated) return english;
     const shown = code === lang ? translated : chineseScript(translated, lang);
     return shown === text ? english : { text: shown, lang, english: false };
   }

@@ -247,6 +247,28 @@ fn class_names_and_gem_descriptions_match_web_contracts() {
         },
     );
 
+    let tw = valid_display_texts(
+        "test",
+        "zh-TW",
+        json!({}),
+        json!({
+            "ActiveSkills.DisplayedName": {"active": ["Cast", "施放"]},
+            "BaseItemTypes.Name": {"Gem": ["Support", "輔助"]}
+        }),
+    );
+    let tw = validate_native_display_texts(&tw, "test", "zh-TW").unwrap();
+    let mut entries = vec![
+        json!({"skill_id":"Effect","name":"Cast","name_zh_cn":"Cast"}),
+        json!({"skill_id":"Effect","name":"Renamed"}),
+        json!({"skill_id":"Support","name":"Support","name_zh_cn":"辅助"}),
+    ];
+    apply_native_gem_names(&mut entries, &build, &[tw]);
+    assert_eq!(entries[0]["name_zh_tw"], "施放");
+    assert!(entries[0]["name_zh_cn"].is_null());
+    assert!(entries[1].get("name_zh_tw").is_none());
+    assert_eq!(entries[2]["name_zh_tw"], "輔助");
+    assert_eq!(entries[2]["name_zh_cn"], "辅助");
+
     let index = gem_descriptions(&game, &build, || Ok(catalogs.clone()))
         .unwrap()
         .expect("gem_descriptions present");
@@ -390,6 +412,158 @@ fn localizer_enforces_strict_item_class_ids_mentions_and_supplement_priority() {
         });
     assert_eq!(cn_names[0].text, "官方天赋");
     assert_eq!(cn_names[0].origin, None);
+}
+
+#[test]
+fn simplified_names_use_verified_international_scopes_before_english() {
+    let cn = valid_display_texts(
+        "test",
+        "zh-CN",
+        json!({"Blocked": null}),
+        json!({
+            "PassiveSkills.Name": {"cn": ["Life", "生命"], "tw": ["Knight", null], "stale": ["Old", null]},
+            "MonsterVarieties.Name": {"wolf": ["Wolf", null]}
+        }),
+    );
+    let tw = valid_display_texts(
+        "test",
+        "zh-TW",
+        json!({"Blocked": "範圍"}),
+        json!({
+            "PassiveSkills.Name": {"cn": ["Life", "血量"], "tw": ["Knight", "騎士"], "stale": ["Old", "舊名"]},
+            "MonsterVarieties.Name": {"wolf": ["Wolf", "野狼"]},
+            "ItemClasses.Name": {"Ring": ["Rings", "戒指"]},
+            "BaseItemTypes.Name": {"gem": ["Gem", "寶石"], "amulet": ["Amulet", "項鍊"]}
+        }),
+    );
+    let localizer = DisplayLocalizer::from_parts(
+        vec![
+            validate_native_display_texts(&cn, "test", "zh-CN").unwrap(),
+            validate_native_display_texts(&tw, "test", "zh-TW").unwrap(),
+        ],
+        vec![
+            ("gem".into(), "Gem".into()),
+            ("amulet".into(), "Amulet".into()),
+        ],
+        Some(BTreeMap::from([("Ring".into(), "Rings".into())])),
+        vec![GameDisplayName {
+            name: "Amulet".into(),
+            name_zh_cn: Some("护身符".into()),
+            name_zh_tw: None,
+        }],
+    )
+    .unwrap();
+    let requests = serde_json::from_value::<Vec<GameNameRequest>>(json!([
+        {"kind":"passive","id":"cn","name":"Life"},
+        {"kind":"passive","id":"tw","name":"Knight"},
+        {"kind":"monster","id":"wolf","name":"Wolf"},
+        {"kind":"itemClass","id":"Ring","name":"Rings"},
+        {"kind":"base","name":"Gem"},
+        {"kind":"passive","id":"stale","name":"New"},
+        {"kind":"itemClass","id":"unknown","name":"Rings"},
+        {"kind":"base","name":"Amulet"}
+    ]))
+    .unwrap();
+    let chain = ["zh-CN".to_owned(), "zh-TW".to_owned()];
+    let names = localizer.localize_names_with(&requests, "zh-CN", &chain, |pending| {
+        assert_eq!(pending, ["New", "Amulet"]);
+        let rendered = pending.iter().map(|text| (text.clone(), None)).collect();
+        localizer.localize_prerendered_lines(pending, rendered, "zh-CN", &chain)
+    });
+    assert_eq!(
+        names.iter().map(|n| n.text.as_str()).collect::<Vec<_>>(),
+        [
+            "生命",
+            "騎士",
+            "野狼",
+            "戒指",
+            "寶石",
+            "New",
+            "Rings",
+            "护身符"
+        ]
+    );
+    assert!(!names[0].script_convert);
+    assert!(names[1..5].iter().all(|n| n.script_convert));
+    let lines = localizer.localize_prerendered_lines(
+        &["Blocked".into()],
+        vec![("Blocked".into(), None)],
+        "zh-CN",
+        &chain,
+    );
+    assert_eq!(lines[0].text, "範圍");
+    assert!(lines[0].script_convert);
+}
+
+#[test]
+fn international_display_names_do_not_change_item_import_or_override_passive_dictionary() {
+    let tw = valid_display_texts(
+        "test",
+        "zh-TW",
+        json!({}),
+        json!({
+            "BaseItemTypes.Name": {"a": ["First Ring", "金戒"], "b": ["Second Ring", "金戒"]},
+            "PassiveSkills.Name": {"p": ["Cold Damage", "冰冷傷害"], "q": ["Mana Regeneration", "魔力回復"]}
+        }),
+    );
+    let game = memory_game(
+        "test",
+        &["zh-CN", "zh-TW"],
+        &[
+            (
+                "i18n/zh-CN/passive_names.json",
+                json!({"Cold Damage": "冰霜伤害", "Mana Regeneration": "魔力再生"}),
+            ),
+            (
+                "i18n/zh-CN/display_texts.json",
+                valid_display_texts(
+                    "test",
+                    "zh-CN",
+                    json!({"Mana Regeneration":null}),
+                    json!({}),
+                ),
+            ),
+            (
+                "i18n/zh-CN/stat_lines.json",
+                json!([{"src":"生命 +{0}","en":"+{0} to Life"}]),
+            ),
+            ("i18n/zh-TW/display_texts.json", tw),
+            ("i18n/zh-TW/base_items.json", json!({"a":"第一戒指"})),
+        ],
+    );
+    let mut build = BuildData::empty();
+    for (id, name) in [("a", "First Ring"), ("b", "Second Ring")] {
+        build.base_items.insert(
+            id.into(),
+            serde_json::from_value(json!({
+                "id":id, "name":name, "item_class":"Ring", "drop_level":1, "width":1, "height":1,
+                "tags":[], "implicits":[], "mod_domain":1
+            }))
+            .unwrap(),
+        );
+    }
+    let input = crate::item_input::InputNameIndex::build(&game, &build, &["zh-TW".into()]);
+    assert_eq!(input.resolve_base("金戒", false), None);
+    assert_eq!(
+        input.resolve_base("第一戒指", false).as_deref(),
+        Some("First Ring")
+    );
+    let mut session = LocaleSession::new(game.clone(), Rc::new(build));
+    let localizer = DisplayLocalizer::load(&game, vec![]).unwrap();
+    let requests = [
+        GameNameRequest::Passive {
+            id: "p".into(),
+            name: "Cold Damage".into(),
+        },
+        GameNameRequest::Passive {
+            id: "q".into(),
+            name: "Mana Regeneration".into(),
+        },
+    ];
+    let names = localizer.localize_names_detailed(&mut session, &requests, "zh-CN");
+    assert_eq!(names[0].text, "冰霜伤害");
+    assert_eq!(names[1].text, "魔力回復");
+    assert!(names[1].script_convert);
 }
 
 #[test]

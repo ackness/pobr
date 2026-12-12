@@ -487,6 +487,7 @@ enum ScopedNameResult {
 /// item-class table, base/word/gem name indexes, and mention matcher.
 pub struct DisplayLocalizer {
     catalogs: BTreeMap<String, NativeDisplayTexts>,
+    cn_passives: BTreeMap<String, String>,
     base_ids: HashMap<String, Vec<String>>,
     item_classes: Option<BTreeMap<String, String>>,
     by_english: HashMap<String, GameDisplayName>,
@@ -553,7 +554,15 @@ impl DisplayLocalizer {
         }
         names.extend(gem_names);
 
-        Self::from_parts(catalogs, base_pairs, item_classes, names)
+        let mut localizer = Self::from_parts(catalogs, base_pairs, item_classes, names)?;
+        if localizer
+            .catalogs
+            .get("zh-TW")
+            .is_some_and(|tw| tw.scopes.contains_key(PASSIVE_SCOPE))
+        {
+            localizer.cn_passives = game.passive_node_names("zh-CN")?;
+        }
+        Ok(localizer)
     }
 
     /// Constructs a localizer directly from pre-loaded components (useful for
@@ -633,6 +642,7 @@ impl DisplayLocalizer {
 
         Ok(Self {
             catalogs,
+            cn_passives: BTreeMap::new(),
             base_ids,
             item_classes,
             by_english,
@@ -719,18 +729,35 @@ impl DisplayLocalizer {
         if lang == SOURCE_LANGUAGE {
             return LocalizedText::plain(line, None);
         }
-        if let Some(catalog) = self.catalogs.get(lang)
-            && let Some(entry_val) = catalog.entries.get(line)
-        {
-            match entry_val {
-                None => return LocalizedText::plain(line, None),
-                Some(text) => {
-                    let origin = catalog.entry_origins.get(line).copied().flatten();
-                    if origin.is_none() || rendered_origin.is_some() || rendered_text == line {
-                        return LocalizedText::plain(text.clone(), origin);
-                    }
-                }
+        let catalog = self.catalogs.get(lang);
+        let entry = catalog.and_then(|catalog| catalog.entries.get(line));
+        if let Some(Some(text)) = entry {
+            let origin = catalog
+                .and_then(|catalog| catalog.entry_origins.get(line))
+                .copied()
+                .flatten();
+            if origin.is_none() || rendered_origin.is_some() || rendered_text == line {
+                return LocalizedText::plain(text.clone(), origin);
             }
+        }
+        let blocked = matches!(entry, Some(None));
+        if lang == "zh-CN"
+            && (blocked || rendered_text == line)
+            && chain.iter().any(|code| code == "zh-TW")
+            && let Some(tw) = self.catalogs.get("zh-TW")
+            && let Some(Some(text)) = tw.entries.get(line)
+            && !text.trim().is_empty()
+            && text != line
+        {
+            return LocalizedText {
+                text: text.clone(),
+                origin: tw.entry_origins.get(line).copied().flatten(),
+                script_convert: true,
+                mentions: Vec::new(),
+            };
+        }
+        if blocked {
+            return LocalizedText::plain(line, None);
         }
         if let Some(english_key) = self.by_name.get(line.trim())
             && let Some(entry) = self.by_english.get(english_key)
@@ -836,6 +863,55 @@ impl DisplayLocalizer {
         lang: &str,
         chain: &[String],
     ) -> ScopedNameResult {
+        let primary = self.resolve_in_locale(request, lang, chain);
+        if lang == "zh-CN"
+            && !matches!(request, GameNameRequest::Monster { .. })
+            && !matches!(primary, ScopedNameResult::Resolved(_))
+            && chain.iter().any(|code| code == "zh-TW")
+        {
+            // Complete Simplified labels win. Prefer an independently verified
+            // international ID over guessing a name from translated fragments.
+            if matches!(primary, ScopedNameResult::Unowned) {
+                // A null literal blocks a dictionary guess, but an independent
+                // international ID can still identify the requested name.
+                let simplified = match self
+                    .catalogs
+                    .get(lang)
+                    .and_then(|c| c.entries.get(request.name()))
+                {
+                    Some(literal) => literal.as_deref(),
+                    None => match request {
+                        GameNameRequest::Passive { name, .. } => {
+                            self.cn_passives.get(name).map(String::as_str)
+                        }
+                        GameNameRequest::Base { name } => self
+                            .by_english
+                            .get(name)
+                            .and_then(|entry| entry.name_zh_cn.as_deref()),
+                        _ => None,
+                    },
+                };
+                if simplified.is_some_and(|text| !text.trim().is_empty() && text != request.name())
+                {
+                    return primary;
+                }
+            }
+            if let ScopedNameResult::Resolved(mut tw) =
+                self.resolve_in_locale(request, "zh-TW", chain)
+            {
+                tw.script_convert = true;
+                return ScopedNameResult::Resolved(tw);
+            }
+        }
+        primary
+    }
+
+    fn resolve_in_locale(
+        &self,
+        request: &GameNameRequest,
+        lang: &str,
+        chain: &[String],
+    ) -> ScopedNameResult {
         if let GameNameRequest::ItemClass {
             id: Some(id_opt), ..
         } = request
@@ -873,6 +949,7 @@ impl DisplayLocalizer {
                     continue;
                 };
                 match scoped_name(source.scopes.get(MONSTER_SCOPE), id, name) {
+                    ScopedLookup::Unresolved if lang == "zh-CN" && code == lang => continue,
                     ScopedLookup::Unresolved => return ScopedNameResult::Unresolved,
                     ScopedLookup::Resolved(text) => {
                         return ScopedNameResult::Resolved(LocalizedText {

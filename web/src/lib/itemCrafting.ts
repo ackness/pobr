@@ -2,12 +2,19 @@ import type { CraftingMetadata } from '../api/itemCrafting';
 import { basesForSlot, type TradeBase, type TradeCatalog } from './tradeOptimizer';
 import { bindT, slotLabel, type Lang } from './i18n';
 import { legacyGameLocale } from './gameLocales';
+import { chineseScript } from './chinese';
 
 export interface CraftBase extends TradeBase { id: string; itemClass: string; displayNames?: CraftingMetadata['bases'][number]['display_names'] }
 export interface CraftCatalog extends TradeCatalog { bases: CraftBase[]; missingMods: number }
 export function craftBaseDisplayName(base: CraftBase, lang: Lang, fallback: string): string {
   const locale = legacyGameLocale(lang);
-  return (locale && base.displayNames?.[locale]) ?? fallback;
+  const preferred = locale && base.displayNames?.[locale];
+  const traditional = base.displayNames?.['zh-TW'];
+  if (locale === 'zh-CN' && !preferred && fallback !== base.name && /\p{Script=Han}/u.test(fallback)) return fallback;
+  if (locale === 'zh-CN' && (!preferred || preferred === base.name) && traditional && traditional !== base.name) {
+    return chineseScript(traditional, lang);
+  }
+  return preferred ?? fallback;
 }
 
 const fixedItemClassLabel = (name: string, lang: Lang) =>
