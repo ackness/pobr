@@ -503,7 +503,7 @@ fn international_display_names_do_not_change_item_import_or_override_passive_dic
         json!({}),
         json!({
             "BaseItemTypes.Name": {"a": ["First Ring", "金戒"], "b": ["Second Ring", "金戒"]},
-            "PassiveSkills.Name": {"p": ["Cold Damage", "冰冷傷害"]}
+            "PassiveSkills.Name": {"p": ["Cold Damage", "冰冷傷害"], "q": ["Mana Regeneration", "魔力回復"]}
         }),
     );
     let game = memory_game(
@@ -512,7 +512,16 @@ fn international_display_names_do_not_change_item_import_or_override_passive_dic
         &[
             (
                 "i18n/zh-CN/passive_names.json",
-                json!({"Cold Damage": "冰霜伤害"}),
+                json!({"Cold Damage": "冰霜伤害", "Mana Regeneration": "魔力再生"}),
+            ),
+            (
+                "i18n/zh-CN/display_texts.json",
+                valid_display_texts(
+                    "test",
+                    "zh-CN",
+                    json!({"Mana Regeneration":null}),
+                    json!({}),
+                ),
             ),
             (
                 "i18n/zh-CN/stat_lines.json",
@@ -541,12 +550,20 @@ fn international_display_names_do_not_change_item_import_or_override_passive_dic
     );
     let mut session = LocaleSession::new(game.clone(), Rc::new(build));
     let localizer = DisplayLocalizer::load(&game, vec![]).unwrap();
-    let requests = [GameNameRequest::Passive {
-        id: "p".into(),
-        name: "Cold Damage".into(),
-    }];
+    let requests = [
+        GameNameRequest::Passive {
+            id: "p".into(),
+            name: "Cold Damage".into(),
+        },
+        GameNameRequest::Passive {
+            id: "q".into(),
+            name: "Mana Regeneration".into(),
+        },
+    ];
     let names = localizer.localize_names_detailed(&mut session, &requests, "zh-CN");
     assert_eq!(names[0].text, "冰霜伤害");
+    assert_eq!(names[1].text, "魔力回復");
+    assert!(names[1].script_convert);
 }
 
 #[test]

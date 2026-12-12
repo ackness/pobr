@@ -872,24 +872,26 @@ impl DisplayLocalizer {
             // Complete Simplified labels win. Prefer an independently verified
             // international ID over guessing a name from translated fragments.
             if matches!(primary, ScopedNameResult::Unowned) {
-                let literal = self
+                // A null literal blocks a dictionary guess, but an independent
+                // international ID can still identify the requested name.
+                let simplified = match self
                     .catalogs
                     .get(lang)
                     .and_then(|c| c.entries.get(request.name()))
-                    .and_then(Option::as_deref);
-                let dictionary_name = match request {
-                    GameNameRequest::Passive { name, .. } => {
-                        self.cn_passives.get(name).map(String::as_str)
-                    }
-                    GameNameRequest::Base { name } => self
-                        .by_english
-                        .get(name)
-                        .and_then(|entry| entry.name_zh_cn.as_deref()),
-                    _ => None,
+                {
+                    Some(literal) => literal.as_deref(),
+                    None => match request {
+                        GameNameRequest::Passive { name, .. } => {
+                            self.cn_passives.get(name).map(String::as_str)
+                        }
+                        GameNameRequest::Base { name } => self
+                            .by_english
+                            .get(name)
+                            .and_then(|entry| entry.name_zh_cn.as_deref()),
+                        _ => None,
+                    },
                 };
-                if literal
-                    .or(dictionary_name)
-                    .is_some_and(|text| !text.trim().is_empty() && text != request.name())
+                if simplified.is_some_and(|text| !text.trim().is_empty() && text != request.name())
                 {
                     return primary;
                 }
