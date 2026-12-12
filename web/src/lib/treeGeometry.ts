@@ -5,16 +5,12 @@ export const NODE_RADIUS: Record<string, number> = {
 };
 export interface ViewBox { x: number; y: number; w: number; h: number }
 
-/** Keep the circular tree reachable when panning or zooming out. */
+/** Let the viewport centre reach every edge of the main tree and the selected ascendancy. */
 export function clampView(v: ViewBox, extent: ViewBox): ViewBox {
-  const tcx = extent.x + extent.w / 2, tcy = extent.y + extent.h / 2;
-  const radius = Math.min(extent.w, extent.h) / 2;
-  const half = Math.max(v.w, v.h) / 2;
-  const maxOff = Math.max(0, radius - half * 0.5);
-  const dx = v.x + v.w / 2 - tcx, dy = v.y + v.h / 2 - tcy;
-  const dist = Math.hypot(dx, dy);
-  if (dist <= maxOff || dist === 0) return v;
-  return { ...v, x: tcx + dx / dist * maxOff - v.w / 2, y: tcy + dy / dist * maxOff - v.h / 2 };
+  const minX = extent.x - v.w / 2, minY = extent.y - v.h / 2;
+  const x = Math.max(minX, Math.min(v.x, minX + extent.w));
+  const y = Math.max(minY, Math.min(v.y, minY + extent.h));
+  return x === v.x && y === v.y ? v : { ...v, x, y };
 }
 
 export function isAttributeNode(node: PassiveNode): boolean {

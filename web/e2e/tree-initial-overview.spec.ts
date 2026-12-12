@@ -40,8 +40,8 @@ async function expectAscendancyView(page: Page, ascendancy: string) {
     .toEqual([expected.x, expected.y, expected.w, expected.h].map(value => expect.closeTo(value, 6)));
 }
 
-async function seed(page: Page, ascendancy = firstAscendancy.name, allocatedNodes: number[] = []) {
-  const saved = defaultStarterSession(characterClass.name);
+async function seed(page: Page, ascendancy = firstAscendancy.name, allocatedNodes: number[] = [], className = characterClass.name) {
+  const saved = defaultStarterSession(className);
   saved.state.character.level = 90;
   saved.state.character.ascendancy_name = ascendancy;
   saved.state.allocatedNodes = allocatedNodes;
@@ -194,4 +194,39 @@ test('explicit ascendancy selections focus once across canvas remounts and clear
   await ready(page);
   await expect(svg(page)).toHaveAttribute('viewBox', overview());
   await expect(focusAscendancy(page)).toHaveCount(0);
+});
+
+test('the bottom ascendancy can be zoomed and dragged clear of the toolbar for allocation', async ({ page }) => {
+  await seed(page, 'Master at Arms', [], 'Duelist');
+  await page.goto('/tree');
+  await ready(page);
+  await focusAscendancy(page).click();
+  await expectAscendancyView(page, 'Duelist1');
+
+  const canvas = svg(page);
+  const box = (await canvas.boundingBox())!;
+  const x = box.x + box.width / 2, y = box.y + box.height / 2;
+  const cluster = canvas.locator('.asc-backdrop');
+  const before = (await cluster.boundingBox())!;
+  await page.mouse.move(x, y);
+  await page.mouse.wheel(0, 100);
+  await expect.poll(async () => (await cluster.boundingBox())!.width).toBeLessThan(before.width);
+  const zoomed = (await cluster.boundingBox())!;
+  expect(zoomed.x + zoomed.width / 2).toBeCloseTo(x, 0);
+  expect(zoomed.y + zoomed.height / 2).toBeCloseTo(y, 0);
+
+  await page.mouse.down();
+  await page.mouse.move(x, y - 80, { steps: 6 });
+  await expect(canvas).toHaveClass(/is-dragging/);
+  await page.mouse.up();
+  await expect(canvas).not.toHaveClass(/is-dragging/);
+  expect((await cluster.boundingBox())!.y).toBeCloseTo(zoomed.y - 80, 0);
+
+  const ascendancy = nodes.filter(node => node.ascendancy_id === 'Duelist1');
+  const start = ascendancy.find(node => node.kind === 'ascendancy_start')!;
+  const adjacent = buildPassiveGraph(ascendancy).get(start.skill)!;
+  const target = ascendancy.find(node => node.kind === 'normal' && adjacent.includes(node.skill))!;
+  const circle = canvas.locator(`circle[data-skill-id="${target.skill}"]`);
+  await circle.click();
+  await expect(circle).toHaveClass(/node-allocated/);
 });
