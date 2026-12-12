@@ -133,11 +133,13 @@ test('known passive names and Chinese search preserve raw IDs, build state and e
     .map(value => value.match(/[+−-]?[\d,.]+/g));
   const values = await scores();
   await language(page, '繁體中文');
-  await expect(row.getByRole('button', { name: '無休仲裁者', exact: true })).toBeVisible();
+  // The international PassiveSkills.Name for templar_druid_notable1 has its own wording.
+  const traditionalName = '無情護衛者';
+  await expect(row.getByRole('button', { name: traditionalName, exact: true })).toBeVisible();
   await expect(row).toHaveAttribute('data-status', 'ready');
   expect(await scores()).toEqual(values);
-  await search.fill('無休仲裁者');
-  await row.getByRole('button', { name: '無休仲裁者', exact: true }).click();
+  await search.fill(traditionalName);
+  await row.getByRole('button', { name: traditionalName, exact: true }).click();
   await expect(page.locator('.tree-node-details')).toHaveAttribute('data-skill-id', '6898');
   await language(page, 'English');
   await search.fill('Relentless Vindicator');
