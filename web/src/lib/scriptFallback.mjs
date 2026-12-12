@@ -124,7 +124,12 @@ export function needsScriptConversion(items) {
 /** Async batch helper that loads OpenCC on demand when any WASM result needs script conversion. */
 export async function applyLocalizedTextsAsync(items, lang) {
   if ((lang === 'zh-CN' || lang === 'zh-TW') && needsScriptConversion(items)) {
-    await ensureChineseScript(lang);
+    try {
+      await ensureChineseScript(lang);
+    } catch {
+      // Keep native and fallback translations if the optional converter fails to load.
+      return items.map(({ text, origin }) => ({ text, origin: origin ?? null }));
+    }
   }
   return applyLocalizedTexts(items, lang);
 }

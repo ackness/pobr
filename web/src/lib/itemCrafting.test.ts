@@ -46,6 +46,9 @@ it('uses the exact source-bound base name in the crafting selector and retains E
   delete source.scopes['BaseItemTypes.Name'].ring;
   const unowned = craftingCatalog(nativeCraftBaseNames(game, [source]), display).bases.find(base => base.id === 'ring')!;
   expect(craftBaseDisplayName(unowned, 'zh-CN', '兼容译文')).toBe('兼容译文');
+  const international = { ...unowned, displayNames: { 'zh-TW': '寶戒' } };
+  expect(craftBaseDisplayName(international, 'zh-CN', '戒指')).toBe('戒指');
+  expect(craftBaseDisplayName(international, 'zh-CN', 'Ring')).toBe('宝戒');
 });
 
 describe('game-backed item crafting', () => {

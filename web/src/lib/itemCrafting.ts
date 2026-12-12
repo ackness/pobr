@@ -10,6 +10,7 @@ export function craftBaseDisplayName(base: CraftBase, lang: Lang, fallback: stri
   const locale = legacyGameLocale(lang);
   const preferred = locale && base.displayNames?.[locale];
   const traditional = base.displayNames?.['zh-TW'];
+  if (locale === 'zh-CN' && !preferred && fallback !== base.name && /\p{Script=Han}/u.test(fallback)) return fallback;
   if (locale === 'zh-CN' && (!preferred || preferred === base.name) && traditional && traditional !== base.name) {
     return chineseScript(traditional, lang);
   }

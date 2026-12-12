@@ -22,6 +22,11 @@ const earthboundSpark: GemCatalogEntry = {
   tags: [...spark.tags, 'Cold', 'InbuiltTrigger', 'Triggered'].sort(),
 };
 
+test('a gem with only an international label is searchable by its displayed Simplified name', () => {
+  const fallback = { ...spark, name_zh_cn: null };
+  expect(rankGemResults([fallback], '电球', 'all', 'zh-CN')).toEqual([fallback]);
+});
+
 for (const lang of ['en-US', 'zh-CN', 'zh-TW'] as const) {
   test(`only socketable Spark appears in picker options in ${lang}, retaining imported skill metadata`, () => {
     const entries = [earthboundSpark, spark];

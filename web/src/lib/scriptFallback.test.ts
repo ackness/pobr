@@ -1,5 +1,20 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { applyLocalizedText, applyLocalizedTexts, applyLocalizedTextsAsync, chineseScript, encodeNameRequests, needsScriptConversion } from './scriptFallback.mjs';
+
+test('a converter download failure preserves both Simplified and international records', async () => {
+  vi.resetModules();
+  vi.doMock('opencc-js/t2cn', () => { throw new Error('offline'); });
+  try {
+    const fresh = await import('./scriptFallback.mjs');
+    const names = [{ text: '生命', origin: null }, { text: '寶石', origin: 'human' as const, script_convert: true }];
+    expect(await fresh.applyLocalizedTextsAsync(names, 'zh-CN')).toEqual([
+      { text: '生命', origin: null }, { text: '寶石', origin: 'human' },
+    ]);
+  } finally {
+    vi.doUnmock('opencc-js/t2cn');
+    vi.resetModules();
+  }
+});
 
 test('whole-sentence script conversion preserves phrase context while restoring mentioned proper names', () => {
   const result = applyLocalizedText({

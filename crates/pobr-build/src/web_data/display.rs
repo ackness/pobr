@@ -487,6 +487,7 @@ enum ScopedNameResult {
 /// item-class table, base/word/gem name indexes, and mention matcher.
 pub struct DisplayLocalizer {
     catalogs: BTreeMap<String, NativeDisplayTexts>,
+    cn_passives: BTreeMap<String, String>,
     base_ids: HashMap<String, Vec<String>>,
     item_classes: Option<BTreeMap<String, String>>,
     by_english: HashMap<String, GameDisplayName>,
@@ -553,7 +554,15 @@ impl DisplayLocalizer {
         }
         names.extend(gem_names);
 
-        Self::from_parts(catalogs, base_pairs, item_classes, names)
+        let mut localizer = Self::from_parts(catalogs, base_pairs, item_classes, names)?;
+        if localizer
+            .catalogs
+            .get("zh-TW")
+            .is_some_and(|tw| tw.scopes.contains_key(PASSIVE_SCOPE))
+        {
+            localizer.cn_passives = game.passive_node_names("zh-CN")?;
+        }
+        Ok(localizer)
     }
 
     /// Constructs a localizer directly from pre-loaded components (useful for
@@ -633,6 +642,7 @@ impl DisplayLocalizer {
 
         Ok(Self {
             catalogs,
+            cn_passives: BTreeMap::new(),
             base_ids,
             item_classes,
             by_english,
@@ -861,15 +871,28 @@ impl DisplayLocalizer {
         {
             // Complete Simplified labels win. Prefer an independently verified
             // international ID over guessing a name from translated fragments.
-            if matches!(primary, ScopedNameResult::Unowned)
-                && let Some(Some(text)) = self
+            if matches!(primary, ScopedNameResult::Unowned) {
+                let literal = self
                     .catalogs
                     .get(lang)
                     .and_then(|c| c.entries.get(request.name()))
-                && !text.trim().is_empty()
-                && text != request.name()
-            {
-                return primary;
+                    .and_then(Option::as_deref);
+                let dictionary_name = match request {
+                    GameNameRequest::Passive { name, .. } => {
+                        self.cn_passives.get(name).map(String::as_str)
+                    }
+                    GameNameRequest::Base { name } => self
+                        .by_english
+                        .get(name)
+                        .and_then(|entry| entry.name_zh_cn.as_deref()),
+                    _ => None,
+                };
+                if literal
+                    .or(dictionary_name)
+                    .is_some_and(|text| !text.trim().is_empty() && text != request.name())
+                {
+                    return primary;
+                }
             }
             if let ScopedNameResult::Resolved(mut tw) =
                 self.resolve_in_locale(request, "zh-TW", chain)
