@@ -4,6 +4,27 @@ Notable changes to PoBR, the browser build planner at [pobr.win](https://pobr.wi
 
 Versions follow [SemVer](https://semver.org/). While the version is 0.0.x, any release may change behaviour; changes that need action from WASM, CLI or data consumers are listed under **Breaking changes**. How a release section is written: [RELEASING.md](RELEASING.md#4-发版上线).
 
+## [0.1.1] - 2026-12-12
+
+PoBR now uses Path of Exile 2 data from patch 1.0.0.2.5. You can drag outer ascendancy nodes clear of the toolbar, and the Simplified Chinese interface now shows Chinese names for the new Duelist and Shadow ascendancies.
+
+### Breaking changes
+
+- Custom readers of compact Simplified Chinese packs that enforce a single language must also allow the declared `i18n/zh-TW/display_texts.json` fallback. The WASM API schema and saved build format are unchanged. (#453)
+
+### Changed
+
+- When a Simplified Chinese label is missing, PoBR checks the international Traditional Chinese name and converts it to Simplified characters before falling back to English. This covers classes, ascendancies, passive nodes, gems and item bases. (#453)
+- Search for gems by the converted Chinese name shown in the picker. A failed script converter download preserves available Chinese translations. (#453)
+
+### Fixed
+
+- Zooming and panning near an outer ascendancy no longer pull the view back toward the main tree. You can bring nodes at any edge into the centre of the canvas and allocate them. (#452)
+
+### Data
+
+- Update the international game snapshot and language pack from 1.0.0.1 to 1.0.0.2.5. All 87 reference builds retained their recorded numeric results. (#454, #455)
+
 ## [0.1.0] - 2026-12-11
 
 PoBR now supports Path of Exile 2 1.0.0.1 end to end, including the `1_0` passive tree, 1.0 skill and combat rules, six charm slots, and updated socketables. The Web planner also adds full passive-path hover previews, mixed-language item affix editing, lighter bundles, and WCAG 2.2 AA accessibility fixes.
@@ -578,6 +599,7 @@ pobr.win now calculates with game data 0.5.5.5 (was 0.5.5.4.2), imported from th
 
 Notes for 0.0.43 and earlier are on [GitHub Releases](https://github.com/ackness/pobr/releases).
 
+[0.1.1]: https://github.com/ackness/pobr/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/ackness/pobr/compare/v0.0.60...v0.1.0
 [0.0.60]: https://github.com/ackness/pobr/compare/v0.0.59...v0.0.60
 [0.0.59]: https://github.com/ackness/pobr/compare/v0.0.58...v0.0.59
