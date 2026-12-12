@@ -14,7 +14,7 @@ PoBR now uses Path of Exile 2 data from patch 1.0.0.2.5. You can drag outer asce
 
 ### Changed
 
-- When a Simplified Chinese label is missing, PoBR checks the international Traditional Chinese name and converts it to Simplified characters before falling back to English. This covers classes, ascendancies, passive nodes, gems and item bases. (#453)
+- When a Simplified Chinese label is missing, PoBR checks the international Traditional Chinese name and converts it to Simplified characters before falling back to English. This covers classes, ascendancies, passive nodes, gems and item bases. The Traditional Chinese interface uses the international names directly. (#453, #457)
 - Search for gems by the converted Chinese name shown in the picker. A failed script converter download preserves available Chinese translations. (#453)
 
 ### Fixed
