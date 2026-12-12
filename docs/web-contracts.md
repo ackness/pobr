@@ -205,7 +205,7 @@ WASM 的计算响应与逐技能指标行按需提供
 - 语言：en-US 直接用英文。其他语言沿游戏文本回退链（`gameTextChain(lang)`）逐个目录查找：
   - 目录里没有这个 id，或记录的英文 `scopes[作用域][id][0]` 与游戏成员不逐字节相同（过时记录），看下一个目录；
   - 英文相同且译文非空白时用这条译文，它不是所选语言的目录时按 `chineseScript` 转换字形；
-  - 其余情况（记录存在，但译文为 `null` 或空白）表示明确没有译文，停止查找，显示英文；
+  - 简中记录没有译文时继续查国际服繁中；繁中记录明确留空时仍显示英文。
   - 整条链都没有可用记录时显示英文。
 
   zh-TW 因此是：自己的繁体目录 → zh-CN 转繁体 → 英文，与召唤生物名（`MonsterVarieties.Name`）相同。
@@ -221,20 +221,21 @@ WASM 的计算响应与逐技能指标行按需提供
 普通 Web 名称优先使用 manifest 列出的 `i18n/<locale>/display_texts.json`。
 宝石通过包内 `skill_gems` 和 `gem_effects` 的既有授予关系匹配 `BaseItemTypes.Name`，
 并核对 WASM 返回的当前英文；多个可能基底必须给出一致译名，不能按顺序取首项。
+没有对应基底译名的技能再按授予效果关联的 `ActiveSkills.Id` 和当前英文核对国际服 `ActiveSkills.DisplayedName`。
 升华核对 `Ascendancy.Name` 的稳定 ID 与当前英文；职业元数据没有来源 ID，
 只接受 `Characters.Name` 内无歧义的当前英文匹配；字面表因别的表同文异译（如 Words 的 Shadow）而为 null 时不阻断该匹配，
 只有该作用域里还有缺英文的记录（可能是被拒的重复候选）才阻断。
 天赋节点名按节点 `id`（PassiveSkills Id）查 `PassiveSkills.Name`，Items 的基底行（分类为 `base` 的行、稀有／传奇名称里的基底行）
 和逐行台账里物品的持有者按 `base_items.json` 同名的全部 ID 查 `BaseItemTypes.Name`，各 ID 须一致；入口是后端 `translateNames`。
-作用域英文与当前名不同（珠宝变换后的名字或过时数据）或作用域没有该 ID 时，走原来的 `translateLines` 文本路径；
-有该 ID 但译文为 null 时显示英文。召唤生物名只按 `monster_variety_id`（游戏 MonsterVarieties Id，`minionCatalogJson`
+简中目录没有当前 ID 或英文已变化时，先保留完整简中译名，再按 ID 和英文查国际服繁中，最后才走 `translateLines` 文本路径。
+有该 ID 但译文为 null 时不使用旧词典。召唤生物名只按 `monster_variety_id`（游戏 MonsterVarieties Id，`minionCatalogJson`
 的怪物和计算结果的 `minions` 都带）查 `MonsterVarieties.Name`，英文须与当前名相同；所选语言的目录没有该记录时
-沿游戏文本回退链取下一个目录的记录并转换字形（zh-TW 用 zh-CN 记录转繁体），origin 随之保留；记录译文为 null 时
-显示英文；整条链都没有记录或没有 variety id 时也显示英文，不走文本路径（Calcs 的召唤生物选项、技能页的召唤生物选择）。
-除召唤生物名外，作用域与字面只用所选语言自己的目录，zh-TW 没有目录时保持原有字形转换路径；
+沿游戏文本回退链取下一个目录的记录并转换字形，origin 随之保留。没有可用记录或没有 variety id 时显示英文，不走文本路径。
+简中游戏名称缺译、明确留空或英文已过时时，继续核对国际服繁中目录的对应记录，匹配后转为简体字，仍无可用译文才显示英文。
+职业、升华、天赋、宝石和基底都沿用各自的身份校验。繁中译文不作为国服原文或数值依据。
 文本路径的 `translateLines` 不会因为一行文字等于某个基底名就当作基底。`mise run audit:display` 用同一套函数核对。
 选择器、摘要与技能集共用显示入口，
-不改计算 ID、选择值、导入原文或保存格式。明确未决／冲突保留英文并阻断旧译文与繁简转换补回；
+不改计算 ID、选择值、导入原文或保存格式。明确未决或冲突的记录不从旧词典补回；
 未被该语言目录覆盖的记录保留原兼容路径。目录身份或格式错误会报错。
 
 译文来源（origin）：`display_texts.json` 可带可选顶层 `origins`，形如
@@ -254,7 +255,8 @@ CLI `--lang` 的 JSON 报告在有补译时多一个 `origins` 映射（显示�
 并在末尾加脚注 `† 非官方译文（本项目补译）`；没有补译时输出与以前相同。
 
 游戏文本与界面文字的回退分开声明。界面文字只走 `web/src/locales/<lang>.json` 的 `language.fallback`
-（zh-TW → zh-CN，zh-CN 直接回退英文）。游戏文本的回退链（`lib/gameLocales.ts`）是：所选语言、数据包
+（简中和繁中各自先查另一种中文，最后查英文）。简中语言包声明繁中回退时，精简包额外保留国际服 `zh-TW/display_texts.json`，
+其他繁中成员不随包分发。游戏文本的回退链（`lib/gameLocales.ts`）是：所选语言、数据包
 `availableLocales()` 为它声明的回退，再接界面文件的 `language.gameTextFallback`（Web 的默认补充，
 当前 zh-TW → zh-CN、zh-CN → zh-TW；数据包声明了回退后它只是兜底），英文结束整条链。
 词条行用链上第一个有模板的语言包渲染（WASM `translateLines(lang, …)`），再按所选语言的字形转换并换上该语言的名词；
@@ -476,7 +478,7 @@ Vite 从根 Cargo workspace 元数据读取应用发布版本。后端成功初�
 制作类别的选项值与过滤保留 `ItemClasses.Id`。快照声明可选 `overlay/item_class_names.json` 时，
 制作器显式携带 ID 的名称请求按该成员的 ID 与英文原文精确连接语言包 `ItemClasses.Name`，仅替换显示标签。
 未携带 ID 的旧目录请求及其固定标签优先级保持旧行为；显式空或错误 ID 不触发文本反查。
-缺 ID、缺译、英文失配或空译文保留既有标签，不按英文扫描其他 ID 或经词条翻译兜回；
+缺 ID 或回退后仍无匹配译文时保留既有标签，不按英文扫描其他 ID 或经词条翻译兜回；
 有效整名译文优先于 Body Armour 的固定部位标签。旧包未声明成员时不额外请求，显示行为保持不变。
 成员的精简投影可以没有 `_meta`；存在的头部必须与可核对的运行目标一致，已声明的坏成员走加载错误。
 语言切换不保留其他语言或其他 ID 的异步结果，制作、存库和重开仍保留英文物品原文。

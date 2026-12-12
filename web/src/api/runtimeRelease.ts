@@ -96,10 +96,13 @@ export async function decodeBlock(release: RuntimeRelease, spec: RuntimeBlockSpe
 
 export function validateSnapshot(release: RuntimeRelease, raw: Uint8Array): void {
   const snapshot: unknown = JSON.parse(decoder.decode(raw));
+  const fallback = 'i18n/zh-TW/display_texts.json';
+  const withTW = release.locale === 'zh-CN' && release.files.includes(fallback);
+  const languages = withTW ? [release.locale, 'zh-TW'] : [release.locale];
   const inventory = Object.fromEntries(Object.entries(release.digests)
     .filter(([name]) => name !== 'manifest.json' && !name.startsWith('overlay-common/')));
   requireValue(object(snapshot) && snapshot.schema_version === 3 && snapshot.poe_version === release.version
-    && canonical(snapshot.languages) === canonical([release.locale]) && canonical(snapshot.files) === canonical(inventory),
+    && canonical(snapshot.languages) === canonical(languages) && canonical(snapshot.files) === canonical(inventory),
   'Runtime snapshot identity/inventory mismatch');
   const domains = Array.isArray(snapshot.domains) ? { base: snapshot.domains } : snapshot.domains;
   requireValue(object(domains) && strings(domains.base), 'Invalid snapshot domains');
@@ -108,7 +111,8 @@ export function validateSnapshot(release: RuntimeRelease, raw: Uint8Array): void
     requireValue(strings(entries) && entries.every(name => `${section}/${name}.json` in inventory), 'Missing snapshot domain');
   }
   requireValue(release.files.some(name => name.startsWith(`i18n/${release.locale}/`))
-    && release.files.every(name => !name.startsWith('i18n/') || name.startsWith(`i18n/${release.locale}/`)), 'Mixed runtime locale');
+    && release.files.every(name => !name.startsWith('i18n/') || name.startsWith(`i18n/${release.locale}/`)
+      || (withTW && name === fallback)), 'Mixed runtime locale');
 }
 
 /** Non-startup callers can recover one virtual file from its containing block. */

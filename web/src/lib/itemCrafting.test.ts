@@ -33,6 +33,7 @@ it('uses the exact source-bound base name in the crafting selector and retains E
   const blocked = bases.find(base => base.id === 'excluded')!;
   expect(craftBaseDisplayName(ring, 'zh-CN', 'Ring')).toBe('戒指');
   expect(craftBaseDisplayName(blocked, 'zh-CN', '旧译文')).toBe('Excluded Ring');
+  expect(craftBaseDisplayName({ ...blocked, displayNames: { ...blocked.displayNames, 'zh-TW': '寶戒' } }, 'zh-CN', '旧译文')).toBe('宝戒');
   expect(craftBaseDisplayName(ring, 'zh-TW', '舊譯文')).toBe('舊譯文');
   expect(craftBaseDisplayName(ring, 'en-US', ring.name)).toBe('Ring');
   expect(baseDraftText(ring, 'NORMAL', 1, 0)).toContain('\nRing\n');

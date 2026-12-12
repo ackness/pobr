@@ -77,6 +77,23 @@ class RuntimePackTests(unittest.TestCase):
         self.assertNotEqual(release["runtime_identity"], bundle.data_inputs(self.data, self.version)[1])
         self.assertNotIn("contract_version", json.loads(files["manifest.json"]))
 
+    def test_simplified_pack_includes_only_its_declared_international_display_fallback(self):
+        files, _ = bundle.data_inputs(self.data, self.version)
+        prefix = f"data/{self.version}/i18n/"
+        files[prefix + "zh-CN/_meta.json"] = b'{"fallback":["zh-TW"]}'
+        display = files[prefix + "zh-CN/display_texts.json"]
+        with self.assertRaisesRegex(ValueError, "Missing international"):
+            pack.assemble(files, self.version, self.target, "zh-CN", display)
+        files[prefix + "zh-TW/display_texts.json"] = display
+        with self.assertRaisesRegex(ValueError, "Display target/locale mismatch"):
+            pack.assemble(files, self.version, self.target, "zh-CN", display)
+        files[prefix + "zh-TW/display_texts.json"] = pack.raw_json({**json.loads(display), "locale": "zh-TW"})
+        _, payloads = pack.assemble(files, self.version, self.target, "zh-CN", display)
+        _, packed = pack.inspect_release(payloads)
+        self.assertIn("i18n/zh-TW/display_texts.json", packed)
+        self.assertNotIn("i18n/zh-TW/skills.json", packed)
+        self.assertEqual(json.loads(packed["manifest.json"])["languages"], ["zh-CN", "zh-TW"])
+
     def test_a_declared_contract_version_reaches_the_pack_manifest(self):
         path = self.data / "9.1/manifest.json"
         snapshot = json.loads(path.read_bytes())

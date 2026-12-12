@@ -247,6 +247,28 @@ fn class_names_and_gem_descriptions_match_web_contracts() {
         },
     );
 
+    let tw = valid_display_texts(
+        "test",
+        "zh-TW",
+        json!({}),
+        json!({
+            "ActiveSkills.DisplayedName": {"active": ["Cast", "施放"]},
+            "BaseItemTypes.Name": {"Gem": ["Support", "輔助"]}
+        }),
+    );
+    let tw = validate_native_display_texts(&tw, "test", "zh-TW").unwrap();
+    let mut entries = vec![
+        json!({"skill_id":"Effect","name":"Cast","name_zh_cn":"Cast"}),
+        json!({"skill_id":"Effect","name":"Renamed"}),
+        json!({"skill_id":"Support","name":"Support","name_zh_cn":"辅助"}),
+    ];
+    apply_native_gem_names(&mut entries, &build, &[tw]);
+    assert_eq!(entries[0]["name_zh_tw"], "施放");
+    assert!(entries[0]["name_zh_cn"].is_null());
+    assert!(entries[1].get("name_zh_tw").is_none());
+    assert_eq!(entries[2]["name_zh_tw"], "輔助");
+    assert_eq!(entries[2]["name_zh_cn"], "辅助");
+
     let index = gem_descriptions(&game, &build, || Ok(catalogs.clone()))
         .unwrap()
         .expect("gem_descriptions present");
@@ -390,6 +412,69 @@ fn localizer_enforces_strict_item_class_ids_mentions_and_supplement_priority() {
         });
     assert_eq!(cn_names[0].text, "官方天赋");
     assert_eq!(cn_names[0].origin, None);
+}
+
+#[test]
+fn simplified_names_use_verified_international_scopes_before_english() {
+    let cn = valid_display_texts(
+        "test",
+        "zh-CN",
+        json!({"Blocked": null}),
+        json!({
+            "PassiveSkills.Name": {"cn": ["Life", "生命"], "tw": ["Knight", null], "stale": ["Old", null]},
+            "MonsterVarieties.Name": {"wolf": ["Wolf", null]}
+        }),
+    );
+    let tw = valid_display_texts(
+        "test",
+        "zh-TW",
+        json!({"Blocked": "範圍"}),
+        json!({
+            "PassiveSkills.Name": {"cn": ["Life", "血量"], "tw": ["Knight", "騎士"], "stale": ["Old", "舊名"]},
+            "MonsterVarieties.Name": {"wolf": ["Wolf", "野狼"]},
+            "ItemClasses.Name": {"Ring": ["Rings", "戒指"]},
+            "BaseItemTypes.Name": {"gem": ["Gem", "寶石"]}
+        }),
+    );
+    let localizer = DisplayLocalizer::from_parts(
+        vec![
+            validate_native_display_texts(&cn, "test", "zh-CN").unwrap(),
+            validate_native_display_texts(&tw, "test", "zh-TW").unwrap(),
+        ],
+        vec![("gem".into(), "Gem".into())],
+        Some(BTreeMap::from([("Ring".into(), "Rings".into())])),
+        vec![],
+    )
+    .unwrap();
+    let requests = serde_json::from_value::<Vec<GameNameRequest>>(json!([
+        {"kind":"passive","id":"cn","name":"Life"},
+        {"kind":"passive","id":"tw","name":"Knight"},
+        {"kind":"monster","id":"wolf","name":"Wolf"},
+        {"kind":"itemClass","id":"Ring","name":"Rings"},
+        {"kind":"base","name":"Gem"},
+        {"kind":"passive","id":"stale","name":"New"},
+        {"kind":"itemClass","id":"unknown","name":"Rings"}
+    ]))
+    .unwrap();
+    let chain = ["zh-CN".to_owned(), "zh-TW".to_owned()];
+    let names = localizer.localize_names_with(&requests, "zh-CN", &chain, |pending| {
+        assert_eq!(pending, ["New"]);
+        vec![]
+    });
+    assert_eq!(
+        names.iter().map(|n| n.text.as_str()).collect::<Vec<_>>(),
+        ["生命", "騎士", "野狼", "戒指", "寶石", "New", "Rings"]
+    );
+    assert!(!names[0].script_convert);
+    assert!(names[1..5].iter().all(|n| n.script_convert));
+    let lines = localizer.localize_prerendered_lines(
+        &["Blocked".into()],
+        vec![("Blocked".into(), None)],
+        "zh-CN",
+        &chain,
+    );
+    assert_eq!(lines[0].text, "範圍");
+    assert!(lines[0].script_convert);
 }
 
 #[test]

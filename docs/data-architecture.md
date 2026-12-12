@@ -127,7 +127,7 @@ RePoE 发布 ───┐
   - 译文在语言包 `i18n/<locale>/display_texts.json`（`pobr-native-display-texts/v1`）的同名作用域
     `GemEffects.SupportText`、`ActiveSkills.Description` 中，id 规则同上，记录为 `[英文原文, 译文原文]`；
     英文与游戏成员逐字节相同才算同一条，译文同样保留原文标记。语言 owner 只写有官方译文的 id、不写 `null`
-    （`null` 表示"停在英文"，会挡住 zh-TW 回退到 zh-CN），也不写 `origins`（官方文本）。
+    （繁中记录明确留空会阻断 zh-TW 回退到 zh-CN），也不写 `origins`（官方文本）。简中缺译时的显示规则见[Web 契约](web-contracts.md)。
     zh-CN 与 zh-TW 同形状（`i18n/zh-TW/display_texts.json`，`locale: "zh-TW"`，均已随语言包分发并按 manifest
     `files` 读取），作用域还可以包括已有的 `MonsterVarieties.Name` 等。
 - <a id="item-class-names"></a>**物品类别名称（契约 1.4）。** 英文属于游戏 owner，译文属于语言 owner；这是由 `contract/1.4` 固定的可选显示文本契约，
