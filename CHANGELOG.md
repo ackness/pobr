@@ -4,6 +4,23 @@ Notable changes to PoBR, the browser build planner at [pobr.win](https://pobr.wi
 
 Versions follow [SemVer](https://semver.org/). While the version is 0.0.x, any release may change behaviour; changes that need action from WASM, CLI or data consumers are listed under **Breaking changes**. How a release section is written: [RELEASING.md](RELEASING.md#4-发版上线).
 
+## [0.1.2] - 2026-12-13
+
+WeGame imports now recognize new and renamed gems and swords from the China realm. Reimport a share to restore skill groups or equipment that an earlier import missed. (#458, #459, #460)
+
+### Breaking changes
+
+- None.
+
+### Fixed
+
+- A Knight can import Summon Squire with Earthrend and its linked supports intact. WeGame imports also recognize the current names for Bloodied Blade, Blade Conduit, Rending Dash and Charged Slash, while retaining older names for saved shares. Squire equipment and its separate damage remain unmodeled. (#458)
+- Heavy Projectiles I and II now grant 10% and 15% more projectile damage respectively. This applies to the projectiles from Charged Slash and leaves its melee strikes unchanged. (#458)
+
+### Data
+
+- Update Simplified Chinese names for 116 gem IDs and 40 sword base IDs on patch 1.0.0.2.5. All 87 reference builds retained their recorded numeric results. (#459, #460)
+
 ## [0.1.1] - 2026-12-12
 
 PoBR now uses Path of Exile 2 data from patch 1.0.0.2.5. You can drag outer ascendancy nodes clear of the toolbar, and the Simplified Chinese interface now shows Chinese names for the new Duelist and Shadow ascendancies.
@@ -599,6 +616,7 @@ pobr.win now calculates with game data 0.5.5.5 (was 0.5.5.4.2), imported from th
 
 Notes for 0.0.43 and earlier are on [GitHub Releases](https://github.com/ackness/pobr/releases).
 
+[0.1.2]: https://github.com/ackness/pobr/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/ackness/pobr/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/ackness/pobr/compare/v0.0.60...v0.1.0
 [0.0.60]: https://github.com/ackness/pobr/compare/v0.0.59...v0.0.60
