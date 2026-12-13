@@ -429,6 +429,73 @@ fn a_hit_is_what_its_stat_set_says() {
     assert!((gain(&rain, "50% increased Area Damage") - 1.5).abs() < 1e-3);
 }
 
+/// Heavy Projectiles affects projectile hits even on a skill that also
+/// strikes in melee. Only Charged Slash's third set has base_is_projectile.
+#[test]
+fn heavy_projectiles_scales_only_the_projectile_part_of_charged_slash() {
+    let data = load_build_data();
+    let calculate = |set, support: Option<&str>| {
+        let mut group = SocketGroup::new().with_gem_skill_stat_set("ChargedSlashPlayer", 14, set);
+        if let Some(support) = support {
+            group = group.with_gem_skill(support, 1);
+        }
+        let build = Build::new()
+            .with_character(CharacterIdentity {
+                level: 63,
+                class_name: "Duelist".into(),
+                ascendancy_name: "Knight".into(),
+            })
+            .add_socket_group(group)
+            .set_item(EquipmentSlot::Weapon1, bare_weapon("Arming Longsword"));
+        calculate_with_data(&build, data, &panel_opts()).unwrap()
+    };
+    for set in 1..=3 {
+        let base = calculate(set, None);
+        assert!(base.total_hit_avg > 0.0, "missing base hit for set {set}");
+        for (support, multiplier, speed) in [
+            ("SupportProjectileDecelerationPlayer", 1.10, 0.75),
+            ("SupportProjectileDecelerationPlayerTwo", 1.15, 0.70),
+        ] {
+            let supported = calculate(set, Some(support));
+            let ratio = supported.total_hit_avg / base.total_hit_avg;
+            let expected = if set == 3 { multiplier } else { 1.0 };
+            assert!(
+                (ratio - expected).abs() < 1e-8,
+                "{support} set {set}: {ratio}"
+            );
+            if set == 3 {
+                assert!(base.projectile_speed_mod > 0.0);
+                assert!(
+                    (supported.projectile_speed_mod / base.projectile_speed_mod - speed).abs()
+                        < 1e-8
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn heavy_projectiles_scales_tornado_shots_projectile_dot() {
+    // The Tornado set explicitly carries projectile_damage_modifiers_apply_to_skill_dot.
+    let data = load_build_data();
+    let dot = |group| {
+        let build = Build::new()
+            .add_socket_group(group)
+            .set_item(EquipmentSlot::Weapon1, bare_weapon("Crude Bow"));
+        calculate_with_data(&build, data, &panel_opts())
+            .unwrap()
+            .skill_total_dot
+    };
+    let group = SocketGroup::new().with_gem_skill_stat_set("TornadoShotPlayer", 20, 2);
+    let base = dot(group.clone());
+    let supported = dot(group.with_gem_skill("SupportProjectileDecelerationPlayerTwo", 1));
+    assert!(base > 0.0);
+    assert!(
+        (supported / base - 1.15).abs() < 1e-8,
+        "{base} -> {supported}"
+    );
+}
+
 /// `global_always_hit` is a skill-local "Your Hits can't be Evaded".
 #[test]
 fn palms_and_glory_attacks_skip_accuracy_for_hits_and_crits() {

@@ -846,18 +846,24 @@ fn skill_modifiers_impl(stat: &str, value: f64) -> Option<Vec<Modifier>> {
         // The stat value is already a percentage, not a time or a MORE factor.
         "base_cast_speed_+%" => Some(vec![Modifier::number("CastSpeed", ModType::Inc, value)]),
         // "{0}% increased Projectile Speed" (Spark's quality), Twister's
-        // additional quality, and Projectile Acceleration's more speed.
+        // additional quality, and the speed multipliers of projectile supports.
         "base_projectile_speed_+%" => Some(vec![Modifier::number(
             "ProjectileSpeed",
             ModType::Inc,
             value,
         )]),
         "active_skill_projectile_speed_+%_final"
-        | "support_faster_projectiles_projectile_speed_+%_final" => Some(vec![Modifier::number(
+        | "support_faster_projectiles_projectile_speed_+%_final"
+        | "support_slower_projectiles_projectile_speed_+%_final" => Some(vec![Modifier::number(
             "ProjectileSpeed",
             ModType::More,
             value,
         )]),
+        // Heavy Projectiles: the supported skill's projectiles deal more damage.
+        // A mixed skill can also have non-projectile hits (e.g. Charged Slash).
+        "support_deceleration_projectile_damage_+%_final" => Some(vec![
+            Modifier::number("Damage", ModType::More, value).with_flags(ModFlags::PROJECTILE),
+        ]),
         // A meta gem's triggered skills cost nothing (Fire Spell on Hit's
         // `no_cost`). It is their cost, not the meta gem's reservation of
         // Spirit, which `HasNoCost` would also waive.

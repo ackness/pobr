@@ -162,6 +162,35 @@ fn wegame_reads_gem_levels_and_names_as_the_game_lists_them() {
     assert!(!notes.contains("Unknown or ambiguous gem"), "{notes}");
 }
 
+#[test]
+fn wegame_keeps_a_knights_nested_active_skill_and_its_supports() {
+    init();
+    let mut share = fixture();
+    share["role"]["class_name"] = json!("Knight");
+    share["skills"] = json!([
+        {"baseType":"Summon Squire","support":false,"properties":[{"type":5,"values":[["12",0]]}],
+         "socketedItems":[
+             {"baseType":"Earthrend","support":false,"properties":[{"type":5,"values":[["11",0]]}]},
+             {"baseType":"Upheaval","support":true},
+             {"baseType":"Galvanising Blades II","support":true}
+         ]},
+        {"baseType":"Rending Dash","support":false,"properties":[{"type":5,"values":[["7",0]]}]}
+    ]);
+    let decoded: Value =
+        serde_json::from_str(&pobr_wasm::decode_build_file_json(&share.to_string()).unwrap())
+            .unwrap();
+    assert_eq!(decoded["character"]["class_name"], "Duelist");
+    assert_eq!(decoded["character"]["ascendancy_name"], "Knight");
+    let groups = &decoded["socket_groups"];
+    assert_eq!(groups[0]["active_skill_id"], "SquireCompanionPlayer");
+    let gems = &groups[0]["gems"];
+    assert_eq!(gems[1]["skill_id"], "EarthrendPlayer");
+    assert_eq!(gems[1]["level"], 11);
+    assert_eq!(gems[2]["skill_id"], "SupportUpheavalPlayer");
+    assert_eq!(gems[3]["skill_id"], "SupportGalvanisingBladesPlayerTwo");
+    assert_eq!(groups[1]["active_skill_id"], "RendingDashPlayer");
+}
+
 /// A share names the socket holding a jewel by its tree node id, or `PassiveJewel_<n>`: row n of the game's
 /// jewel slot table. Row 4 is `jewel_slot1960` (node 60735) and row 12 `jewel_slot1970` (node 46882); a row no
 /// socket of the tree answers to is reported and its jewel left out.
@@ -282,11 +311,10 @@ fn wegame_rejects_incomplete_or_unknown_payloads() {
     assert!(pobr_wasm::decode_build_file_json(&input.to_string()).is_err());
 }
 
-#[test]
-#[ignore = "Local live-share smoke; set POBR_WEGAME_FILE to a fetched private bundle"]
-fn wegame_live_bundle_calculates() {
+fn live_bundle() -> (std::path::PathBuf, Value, Value) {
     init();
-    let input = std::fs::read_to_string(std::env::var("POBR_WEGAME_FILE").unwrap()).unwrap();
+    let path = std::path::PathBuf::from(std::env::var("POBR_WEGAME_FILE").unwrap());
+    let input = std::fs::read_to_string(&path).unwrap();
     let build: Value =
         serde_json::from_str(&pobr_wasm::decode_build_file_json(&input).unwrap()).unwrap();
     let main = build["socket_groups"]
@@ -299,10 +327,32 @@ fn wegame_live_bundle_calculates() {
         "attribute_choices":build["tree"]["attribute_choices"], "items":build["items"]["equipped"],
         "jewels":build["items"]["socket_jewels"], "flasks":build["items"]["flasks"],
         "socket_groups":groups(&build), "main_socket_group":main, "config_inputs":build["config_inputs"]});
+    (path, build, request)
+}
+
+#[test]
+#[ignore = "Local live-share smoke; set POBR_WEGAME_FILE to a fetched private bundle"]
+fn wegame_live_bundle_calculates() {
+    let (parent, build, request) = live_bundle();
     let output = pobr_wasm::calculate_build_json(&request.to_string()).unwrap();
-    let parent = std::path::PathBuf::from(std::env::var("POBR_WEGAME_FILE").unwrap());
     std::fs::write(parent.with_file_name("decoded.json"), build.to_string()).unwrap();
     std::fs::write(parent.with_file_name("calculated.json"), output).unwrap();
+    assert!(
+        !build["notes"]
+            .as_str()
+            .unwrap()
+            .contains("Unknown or ambiguous gem")
+    );
+    let code = pobr_wasm::encode_build_json(&request.to_string()).unwrap();
+    let decoded: Value =
+        serde_json::from_str(&pobr_wasm::decode_build_json(&code).unwrap()).unwrap();
+    assert_eq!(groups(&decoded), groups(&build));
+}
+
+#[test]
+#[ignore = "Local quiver comparison; set POBR_WEGAME_FILE to an Ice Shot share with a quiver"]
+fn wegame_live_quiver_upgrades() {
+    let (parent, build, request) = live_bundle();
     let quiver = build["items"]["equipped"]
         .as_array()
         .unwrap()
