@@ -144,6 +144,13 @@ DoT 类型标记只来自当前武器组可用的来源；这项筛选不删除�
 
 显式 `EnemyPoisoned` 的 true／false 优先。未声明时，已有其他 DoT 目标且雕像能造成正几率、正伤害、正持续时间的中毒，按持续状态快照再计一种；没有初始 DoT 不能靠自身中毒几率启动。此处假设不证明中毒满覆盖，也不模拟时间线。面板模式显示一个假想投射物；标准 DPS 仍为单图腾，保存的数量只由 Full DPS 汇总。
 
+### 沉重投射物
+
+沉重投射物 I、II 的减速和增伤分别取自 `support_slower_projectiles_projectile_speed_+%_final`
+和 `support_deceleration_projectile_damage_+%_final`。增伤只作用于投射物伤害，包括明确受投射物伤害加成影响的技能持续伤害。
+例如在 1.0.0.2.5 中，充能挥砍的投射物段分别获得 10%、15% 总增伤，普通斩击和预备姿态旋斩保持原伤害。
+回归见 [skill_damage_dps.rs](../../crates/pobr-build/tests/skills/skill_damage_dps.rs)。
+
 ### 基础投射物数量
 
 `base_number_of_projectiles` 是技能自带的总数，由自有 stat 规则直接映射为 BASE `ProjectileCount`。编排只对投射物技能在所选技能及 stat set 没有非零的该 stat 时补一个基础投射物，与主映射跳过零值的规则一致；不从合并后的词条总和判断。装备、辅助和品质的额外数量继续相加，其他技能及未选 stat set 不改变这个基础值。没有投射物来源的技能不展示投射物数量。回归见 [projectile_base.rs](../../crates/pobr-build/tests/skills/projectile_base.rs)。

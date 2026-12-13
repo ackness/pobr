@@ -29,8 +29,9 @@ Rust 导入器与 `.build` 共用 `decode_build_file_json` 入口，读取：
 - 天赋属性选择、两组武器及专属天赋、树上的已插珠宝。
 - 实际任务奖励；这些奖励替换默认剧情奖励，避免重复计入。
 
-中文文本通过现有字典转为引擎使用的英文文本。宝石只有简中名；解析时同时检查是否辅助，
-同名时优先选普通宝石。无法消除歧义的宝石、未知天赋和未支持栏位写入 `[import]` 笔记。
+宝石和装备基底优先使用简中语言包中按 ID 记录、英文名与当前游戏数据一致的名称，找不到时再查旧字典。
+导入器按每颗宝石的辅助标记匹配，因此「召唤侍从」里嵌入的主动技能也会保留。
+同名时优先选普通宝石。无法消除歧义的宝石或装备基底、未知天赋和未支持栏位写入 `[import]` 笔记。
 `PassiveJewel_<n>` 按游戏插槽表的行号映射，不能按第 n 个插槽猜测。
 
 ## 导入后要检查什么
@@ -63,6 +64,7 @@ PoBR 单阶段存档、全部阶段文件和工作区备份请使用“从文件
 
 协议参考为公开的 [WeGame PoE2 助手](https://www.wegame.com.cn/helper/poe2/) 和
 [PoB2 ImportTab.lua](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/ce566eac45ea8a86477f513c7ee65a1ebe60014e/src/Classes/ImportTab.lua)，原核对日期为 2026-09-11。
-实现见 `apps/pobr-wasm/src/build_api/wegame.rs` 与 `web/public/_worker.js`。
+实现见 `crates/pobr-build/src/wegame.rs` 与 `web/public/_worker.js`。
 测试见 `apps/pobr-wasm/tests/wegame.rs`、`web/e2e/wegame-import.spec.ts`，使用合成数据。
-被忽略的本地 smoke 测试可通过 `POBR_WEGAME_FILE` 读取真实样本；玩家导出不提交到仓库。
+本地可设置 `POBR_WEGAME_FILE` 指向私有样本，单独运行 `wegame_live_bundle_calculates` 检查宝石识别、计算和构筑码往返。
+`wegame_live_quiver_upgrades` 另需配有箭袋的冰霜射击样本。两项测试默认跳过，玩家导出不提交到仓库。
