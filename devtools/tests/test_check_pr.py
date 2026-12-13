@@ -147,6 +147,8 @@ class LocalPlannerTests(unittest.TestCase):
         packages = check.touched_packages(files, full=plan["full"])
         steps = check.steps_for(plan, packages)
         commands = [command for _, _, command in steps]
+        self.assertEqual(steps[0][0], "Python preflight")
+        self.assertIn("ensurepip", steps[0][2][-1])
         tests = next(command for label, _, command in steps if label == "Rust tests")
         self.assertNotIn("--all-targets", tests)  # Preserve doctests.
         for name in packages:
@@ -193,6 +195,38 @@ class LocalPlannerTests(unittest.TestCase):
             self.assertEqual(check.main(), 1)
         run.assert_not_called()
         self.assertIn("cargo metadata failed: invalid workspace member", out.getvalue())
+
+    def test_missing_ensurepip_stops_before_compilation(self):
+        steps = check.steps_for(check.planner.classify(["pipeline/data.lock.json"]), ["pobr-build"])
+        with patch.object(check.subprocess, "run", return_value=subprocess.CompletedProcess([], 1)) as run, \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(check.run_steps(steps), 1)
+        run.assert_called_once()
+        self.assertIn("MISE_ACTIVATE_AGGRESSIVE=1", out.getvalue())
+
+    def test_release_preflight_only_accepts_workspace_version_edits(self):
+        files = ["Cargo.toml", "Cargo.lock", "CHANGELOG.md"]
+        manifest = '[workspace]\nmembers = ["app"]\n[workspace.package]\nversion = "0.1.1"\n'
+        lock = '[[package]]\nname="app"\nversion="0.1.1"\n[[package]]\nname="dep"\nversion="1"\nsource="registry"\n'
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "app").mkdir()
+            (root / "app/Cargo.toml").write_text('[package]\nname="app"\nversion.workspace=true\n')
+            def eligible(new_manifest=manifest.replace("0.1.1", "0.1.2"),
+                         new_lock=lock.replace("0.1.1", "0.1.2"), dirty="", branch="release/v0.1.2"):
+                (root / "Cargo.toml").write_text(new_manifest)
+                (root / "Cargo.lock").write_text(new_lock)
+                with patch.object(check.subprocess, "check_output",
+                                  side_effect=[branch, dirty, "base", "base", manifest, lock]):
+                    return check.version_only(files, root)
+            self.assertTrue(eligible())
+            self.assertFalse(eligible(new_manifest=manifest))
+            self.assertFalse(eligible(new_manifest=manifest.replace("0.1.1", "0.1.2") + 'edition="2024"\n'))
+            self.assertFalse(eligible(new_lock=lock.replace("0.1.1", "0.1.2").replace('version="1"', 'version="2"')))
+            self.assertFalse(eligible(new_lock=lock))
+            self.assertFalse(eligible(branch="fix/other"))
+            self.assertFalse(eligible(dirty="M Cargo.toml"))
+            self.assertFalse(check.version_only(files + ["crates/test.rs"], root))
 
     def test_fmt_fails_fast_but_other_failures_are_summarized(self):
         steps = [(label, HERE, ["fake"]) for label in ("Rust fmt", "Rust check", "Rust tests")]

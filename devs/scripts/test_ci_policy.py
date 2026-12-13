@@ -64,7 +64,7 @@ rust_tests = load("ci-rust-tests.py")
 class SparsePlannerTests(unittest.TestCase):
     def test_pr_workflow_uses_shared_ci_plan_module_without_inline_duplicate(self):
         workflow = (WORKFLOWS / "pr.yml").read_text(encoding="utf-8")
-        changes = workflow.split("\n  changes:\n", 1)[1].split("\n  rust:\n", 1)[0]
+        changes = workflow.split("\n  changes:\n", 1)[1].split("\n  web:\n", 1)[0]
         self.assertIn("run: python3 -m devtools.ci_plan", changes)
         self.assertNotIn("python3 - <<'PY'", changes)
 
@@ -81,7 +81,7 @@ class SparsePlannerTests(unittest.TestCase):
             checkout = Path(directory)
             # The planner and version-bump check read devtools/ci_plan, manifests, the lock and CHANGELOG.md.
             files = [
-                "devtools/__init__.py", "devtools/ci_plan.py",
+                "devtools/__init__.py", "devtools/ci_plan.py", "devtools/ci_reuse.py",
                 "devs/scripts/release-policy.py",
                 "pipeline/data.lock.json",
                 "Cargo.toml", "Cargo.lock", "CHANGELOG.md", *[
@@ -110,8 +110,8 @@ class SparsePlannerTests(unittest.TestCase):
             proc = subprocess.run([sys.executable, "-m", "devtools.ci_plan"], cwd=checkout, env=env,
                                   capture_output=True, text=True, check=False)
             self.assertEqual(proc.returncode, 0, proc.stderr)
-            self.assertIn("rust=true", proc.stdout)
-            self.assertIn("web=true", proc.stdout)
+            self.assertIn("full=true", proc.stdout)
+            self.assertIn("web=false", proc.stdout)
 
 
 class RustShardTests(unittest.TestCase):
@@ -138,7 +138,7 @@ class ExternalDataShardTests(unittest.TestCase):
     def test_final_candidate_consumes_same_run_wasm_and_its_materialized_data(self):
         workflow = (HERE.parents[1] / ".github/workflows/ci.yml").read_text()
         runtime = workflow.split("\n  runtime:\n", 1)[1].split("\n  scripts:", 1)[0]
-        self.assertIn("needs: [web]", runtime)
+        self.assertIn("needs: [web, prepare]", runtime)
         # The compact release is packaged from the prepared owner snapshot only.
         self.assertIn("runtime_pack build --data data --out .cache/ci-runtime-pack", runtime)
         self.assertLess(runtime.index("uses: ./.github/actions/prepare-data"), runtime.index("runtime_pack build"))
@@ -221,11 +221,26 @@ class ExternalDataShardTests(unittest.TestCase):
         self.assertIn("uses: actions/cache@v6", steps[prepare_idx - 1])
         self.assertIn("path: .cache/data-import-downloads", steps[prepare_idx - 1])
         self.assertIn("pipeline/data.lock.json", steps[prepare_idx - 1])
-        for filename, expected_uses in (("pr.yml", 3), ("ci.yml", 4)):
+        for filename, expected_uses in (("pr.yml", 2), ("ci.yml", 5)):
             workflow = (HERE.parents[1] / ".github/workflows" / filename).read_text()
             self.assertEqual(workflow.count("uses: ./.github/actions/prepare-data"), expected_uses, filename)
             self.assertNotIn("pipeline.runtime.build_data --install data", workflow, filename)
             self.assertNotIn("pipeline.legacy", workflow, filename)
+
+    def test_full_ci_shares_one_bundle_only_inside_the_current_run(self):
+        workflow = (WORKFLOWS / "ci.yml").read_text()
+        action = (REPO / ".github/actions/prepare-data/action.yml").read_text()
+        self.assertEqual(workflow.count("mode: share"), 1)
+        self.assertNotIn("run-id:", action)
+        self.assertEqual(action.count("name: prepared-data"), 2)
+        for job in ("ci", "web", "scripts", "runtime"):
+            section = workflow.split(f"\n  {job}:\n", 1)[1]
+            section = re.split(r"\n  [a-z]+:", section, maxsplit=1)[0]
+            self.assertRegex(section, "needs: .*prepare")
+            self.assertIn("mode: restore", section)
+            self.assertIn("bundle_id: ${{ needs.prepare.outputs.bundle_id }}", section)
+        self.assertIn("python3 -m devtools.ci_data restore", action)
+        self.assertIn("bash devs/scripts/check-data.sh", action.split("devtools.ci_data restore")[1])
 
     def test_full_ci_runs_strict_display_audit_before_upload_and_publishes_summary(self):
         workflow = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
@@ -236,14 +251,13 @@ class ExternalDataShardTests(unittest.TestCase):
         self.assertIn('>> "$GITHUB_STEP_SUMMARY"', audit)
         self.assertLess(web_job.index(command), web_job.index("- name: Upload dist for deploy"))
 
-    def test_pr_workflow_runs_data_free_checks_before_prepare_data_and_keeps_master_full_ci(self):
+    def test_pr_web_checks_and_reusable_full_validation_do_not_run_twice(self):
         workflow = (WORKFLOWS / "pr.yml").read_text(encoding="utf-8")
-        rust_job = workflow.split("\n  rust:\n", 1)[1].split("\n  web:\n", 1)[0]
-        self.assertLess(
-            rust_job.index("cargo test --locked --workspace --lib"),
-            rust_job.index("uses: ./.github/actions/prepare-data"),
-        )
-        self.assertIn("cargo test --locked -p pobr-build --test parity output_snapshot_matches", rust_job)
+        self.assertNotIn("\n  rust:\n", workflow)
+        full = (WORKFLOWS / "ci.yml").read_text()
+        self.assertIn("cargo clippy --locked --workspace", full)
+        self.assertIn("python3 devs/scripts/ci-rust-tests.py", full)
+        self.assertIn("pnpm exec playwright test --grep @smoke", full)
         web_job = workflow.split("\n  web:\n", 1)[1].split("\n  scripts:\n", 1)[0]
         prepare_pos = web_job.index("uses: ./.github/actions/prepare-data")
         for cmd in ("pnpm i18n:check", "pnpm typecheck", "pnpm test", "pnpm test:worker"):
@@ -254,7 +268,7 @@ class ExternalDataShardTests(unittest.TestCase):
         )
         self.assertIn("pnpm exec playwright test --grep @smoke", web_job)
         full_job = workflow.split("\n  full:\n", 1)[1].split("\n  candidate:\n", 1)[0]
-        self.assertIn("if: github.event_name == 'push' && needs.changes.outputs.full == 'true'", full_job)
+        self.assertIn("if: needs.changes.outputs.full == 'true'", full_job)
         self.assertIn("uses: ./.github/workflows/ci.yml", full_job)
 
 class RoutingTests(unittest.TestCase):
@@ -284,6 +298,7 @@ class RoutingTests(unittest.TestCase):
     def test_shared_or_unknown_inputs_select_full_without_duplicate_light_checks(self):
         for name in ["Cargo.lock", "crates/new/Cargo.toml", "mise.toml", "web/package.json",
                      ".github/workflows/ci.yml", ".github/actions/prepare-data/action.yml",
+                     "devtools/ci_data.py", "devtools/ci_reuse.py",
                      "devtools/ci_plan.py", "devs/scripts/tool-versions.py",
                      "devs/scripts/install-tool.py",
                      "devs/scripts/setup-environment.sh",
@@ -304,27 +319,27 @@ class RoutingTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertTrue(plan.classify([name])["full"])
 
-    def test_pr_is_quick_and_master_integrates_the_same_code_range(self):
-        for files, areas in ((["crates/pobr-calc/src/lib.rs"], {"rust", "web"}),
-                             (["rules/policies/skill.json"], {"rust", "web"}),
-                             (["apps/pobr-cli/src/lib.rs"], {"rust"}),
-                             (["apps/pobr-wasm/src/lib.rs"], {"rust", "web"}),
+    def test_pr_runs_one_full_suite_for_rust_data_or_unknown_inputs(self):
+        for files, areas in ((["crates/pobr-calc/src/lib.rs"], {"full"}),
+                             (["rules/policies/skill.json"], {"full"}),
+                             (["apps/pobr-cli/src/lib.rs"], {"full"}),
+                             (["apps/pobr-wasm/src/lib.rs"], {"full"}),
                              (["web/src/App.tsx"], {"web"}),
-                             (["web/src/api/types.ts"], {"rust", "web"}),
-                             (["web/src/api/generated/calculation.ts"], {"rust", "web"}),
+                             (["web/src/api/types.ts"], {"full"}),
+                             (["web/src/api/generated/calculation.ts"], {"full"}),
                              (["web/src/api/generated/display_catalog.json"], {"web"}),
                              (["devs/scripts/check-data.sh"], {"scripts"}),
                              (["devtools/triage.py"], {"scripts"}),
                              (["pyproject.toml"], {"scripts"}),
-                             (["data/current/base/items.json"], {"rust", "scripts"}),
-                             (["Cargo.lock"], {"rust", "web", "scripts"}),
-                             ([".github/workflows/pr.yml"], {"rust", "web", "scripts"}),
-                             (["unknown-runtime.conf"], {"rust", "web", "scripts"})):
+                             (["data/current/base/items.json"], {"full"}),
+                             (["Cargo.lock"], {"full"}),
+                             ([".github/workflows/pr.yml"], {"full"}),
+                             (["unknown-runtime.conf"], {"full"})):
             with self.subTest(files=files):
                 self.assertEqual(plan.plan_for_event(files, "pull_request"),
-                                 {area: area in areas for area in plan.AREAS})
+                                 {area: area in areas for area in plan.CI_AREAS})
                 self.assertEqual(plan.plan_for_event(files, "push"),
-                                 {area: area == "full" for area in plan.AREAS})
+                                 {area: area == "full" for area in plan.CI_AREAS})
         for event in ("pull_request", "push"):
             for name in ("docs/new-guide.md", "web/worker-tests/fixtures/README.md",
                          "apps/pobr-wasm/tests/fixtures/pob2-planner.md",
@@ -334,8 +349,8 @@ class RoutingTests(unittest.TestCase):
 
     def test_crates_and_rules_pr_changes_always_trigger_strict_display_audit(self):
         # Local `classify()` keeps pure core/rules edits Rust-only so offline `check:pr` stays fast,
-        # while PR routing (`pull_request`) adds `web` so `pr.yml` runs `display-audit.mjs --strict`.
-        workflow = (WORKFLOWS / "pr.yml").read_text(encoding="utf-8")
+        # while the full PR suite includes the strict Web audit.
+        workflow = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
         web_job = workflow.split("\n  web:\n", 1)[1].split("\n  scripts:\n", 1)[0]
         self.assertIn("node web/scripts/display-audit.mjs --strict", web_job)
         for path in ("crates/pobr-calc/src/calc/offence.rs", "rules/mod_parser_rules.json"):
@@ -343,18 +358,17 @@ class RoutingTests(unittest.TestCase):
                 local = plan.classify([path])
                 self.assertEqual({k for k, v in local.items() if v}, {"rust"})
                 pr = plan.plan_for_event([path], "pull_request")
-                self.assertEqual({k for k, v in pr.items() if v}, {"rust", "web"})
+                self.assertEqual({k for k, v in pr.items() if v}, {"full"})
         for doc in ("crates/pobr-calc/README.md", "rules/README.md"):
             with self.subTest(doc=doc):
-                self.assertFalse(plan.requires_display_audit([doc]))
-                self.assertFalse(any(plan.plan_for_event([doc], "pull_request").values()))
+                    self.assertFalse(any(plan.plan_for_event([doc], "pull_request").values()))
 
     def test_only_the_review_lock_selects_candidate_preview(self):
         for files, expected in (
             ([plan.REVIEW_LOCK], {"candidate"}),
             ([plan.REVIEW_LOCK, "web/src/App.tsx"], {"candidate", "web"}),
-            ([plan.REVIEW_LOCK, plan.DATA_LOCK], {"candidate", "rust", "web", "scripts"}),
-            (["pipeline/backup/data.lock.v3.json"], {"rust", "web", "scripts"}),
+            ([plan.REVIEW_LOCK, plan.DATA_LOCK], {"candidate", "full"}),
+            (["pipeline/backup/data.lock.v3.json"], {"full"}),
         ):
             with self.subTest(files=files):
                 routing = plan.plan_for_event(files, "pull_request")
@@ -368,6 +382,8 @@ class RoutingTests(unittest.TestCase):
         self.assertIn("needs.changes.outputs.candidate == 'true'", candidate)
         self.assertIn(f"patch:sync --lock {plan.REVIEW_LOCK}", candidate)
         steps = [
+            "node scripts/wasm-cache-key.mjs",
+            "path: web/src/wasm/pkg",
             "node scripts/build-wasm.mjs",
             "--strict --verify-display --verify-l2 --out .cache/ci-v3-preview",
             "pnpm exec playwright install --with-deps chromium",
@@ -379,7 +395,7 @@ class RoutingTests(unittest.TestCase):
         self.assertEqual(positions, sorted(positions))
         self.assertNotIn("./.github/actions/prepare-data", candidate)
         needs = re.search(r"needs: \[(.*?)\]", gate_config)[1].split(", ")
-        self.assertCountEqual(needs, ["changes", *plan.AREAS])
+        self.assertCountEqual(needs, ["changes", *plan.CI_AREAS])
 
     def test_candidate_zero_diff_jq_gate_distinguishes_zero_changed_and_invalid_l2(self):
         workflow = (HERE.parents[1] / ".github/workflows/pr.yml").read_text()
@@ -407,7 +423,7 @@ class RoutingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "PR comparison base unavailable"):
             plan.plan_for_event(None, "pull_request")
         self.assertEqual(plan.plan_for_event(None, "push"),
-                         {area: area == "full" for area in plan.AREAS})
+                         {area: area == "full" for area in plan.CI_AREAS})
 
     def test_data_bump_smoke_follows_the_data_lock_on_branch_ranges_only(self):
         lock = ["web/src/App.tsx", plan.DATA_LOCK]
@@ -426,13 +442,16 @@ class RoutingTests(unittest.TestCase):
                 self.assertFalse(plan.data_smoke(lock, event, "branch"))
                 self.assertFalse(plan.data_smoke(None, event, "branch"))
 
-    def test_cloud_ci_runs_only_the_data_bump_spec(self):
+    def test_full_pr_smoke_includes_data_bump_and_other_cloud_runs_use_only_the_bump_spec(self):
         # The Playwright suite runs locally (`mise run e2e`); cloud CI keeps the one data-bump spec.
         workflow = (HERE.parents[1] / ".github/workflows/ci.yml").read_text()
         self.assertNotIn("inputs.e2e", workflow)
         self.assertNotIn("e2e:", workflow.split("\npermissions:", 1)[0])
         runs = re.findall(r"playwright test[^\n]*", workflow)
-        self.assertEqual(runs, ["playwright test data-bump-smoke.spec.ts"])
+        self.assertEqual(runs, ["playwright test --grep @smoke", "playwright test data-bump-smoke.spec.ts"])
+        self.assertIn("if: github.event_name == 'pull_request'\n        run: pnpm exec playwright test --grep @smoke", workflow)
+        self.assertIn(", SMOKE, async", (REPO / "web/e2e/data-bump-smoke.spec.ts").read_text())
+        self.assertIn("export const SMOKE = { tag: '@smoke' }", (REPO / "web/e2e/tags.ts").read_text())
         web = workflow.split("\n  web:\n", 1)[1].split("\n  runtime:\n", 1)[0]
         # Standalone WASM packaging and upload run before the Playwright data-bump smoke.
         steps = [
@@ -448,7 +467,7 @@ class RoutingTests(unittest.TestCase):
         self.assertEqual(positions, sorted(positions))
         for step in ("Install Playwright", "Data-bump smoke"):
             block = web.split(f"- name: {step}\n", 1)[1].split("      - name: ", 1)[0]
-            self.assertIn("if: steps.data-smoke.outputs.run == 'true'", block, step)
+            self.assertIn("steps.data-smoke.outputs.run == 'true'", block, step)
         # A failing smoke leaves its traces and screenshots for download.
         upload = web.split("- name: Upload E2E failure artifacts\n", 1)[1].split("      - name: ", 1)[0]
         self.assertIn("if: failure()", upload)
@@ -512,7 +531,7 @@ class RoutingTests(unittest.TestCase):
             # Initial push (all-zero before SHA) fails safe to full=true.
             proc, outputs = run_planner(root, "push", {"before": "0" * 40, "after": "HEAD"})
             self.assertEqual(proc.returncode, 0, proc.stderr)
-            self.assertEqual(outputs, {"rust": "false", "web": "false", "scripts": "false",
+            self.assertEqual(outputs, {"web": "false", "scripts": "false",
                                        "full": "true", "candidate": "false"})
 
         # PR routing matrix on real commits.
@@ -520,19 +539,19 @@ class RoutingTests(unittest.TestCase):
             ("v3_only", {"pipeline/data.lock.v3.json": "{}\n"}, {"candidate"}),
             ("v3_plus_web", {"pipeline/data.lock.v3.json": "{}\n", "web/src/App.tsx": "x\n"}, {"candidate", "web"}),
             ("v3_plus_prod_lock", {"pipeline/data.lock.v3.json": "{}\n", "pipeline/data.lock.json": "{}\n"},
-             {"candidate", "rust", "web", "scripts"}),
-            ("backup_v3_not_candidate", {"pipeline/backup/data.lock.v3.json": "{}\n"}, {"rust", "web", "scripts"}),
+             {"candidate", "full"}),
+            ("backup_v3_not_candidate", {"pipeline/backup/data.lock.v3.json": "{}\n"}, {"full"}),
             ("docs_and_web_readme_only", {"docs/guide.md": "hi\n", "web/README.md": "hi\n", "docs/assets/a.png": "x"},
              set()),
-            ("crates_only", {"crates/pobr-calc/src/calc.rs": "// x\n"}, {"rust", "web"}),
-            ("rules_only", {"rules/policies/skill.json": "{}\n"}, {"rust", "web"}),
+            ("crates_only", {"crates/pobr-calc/src/calc.rs": "// x\n"}, {"full"}),
+            ("rules_only", {"rules/policies/skill.json": "{}\n"}, {"full"}),
             ("crates_and_rules_readme_only", {"crates/pobr-calc/README.md": "hi\n", "rules/README.md": "hi\n"}, set()),
-            ("cli_only", {"apps/pobr-cli/src/lib.rs": "// x\n"}, {"rust"}),
+            ("cli_only", {"apps/pobr-cli/src/lib.rs": "// x\n"}, {"full"}),
             ("fixtures_readme_only", {"fixtures/synthetic-pack/README.md": "hi\n"}, set()),
-            ("fixtures_data", {"fixtures/synthetic-pack/base/mods.json": "[]\n"}, {"rust", "web"}),
-            ("fixtures_exec_md", {"fixtures/synthetic-pack/case.md": "input\n"}, {"rust", "web"}),
-            ("wasm_selects_rust_and_web", {"apps/pobr-wasm/src/lib.rs": "// x\n"}, {"rust", "web"}),
-            ("unknown_root_file", {"unknown-runtime.conf": "x=1\n"}, {"rust", "web", "scripts"}),
+            ("fixtures_data", {"fixtures/synthetic-pack/base/mods.json": "[]\n"}, {"full"}),
+            ("fixtures_exec_md", {"fixtures/synthetic-pack/case.md": "input\n"}, {"full"}),
+            ("wasm_selects_rust_and_web", {"apps/pobr-wasm/src/lib.rs": "// x\n"}, {"full"}),
+            ("unknown_root_file", {"unknown-runtime.conf": "x=1\n"}, {"full"}),
         ]
         for label, files, expected in pr_cases:
             with self.subTest(case=label), tempfile.TemporaryDirectory() as tmp:
@@ -542,7 +561,7 @@ class RoutingTests(unittest.TestCase):
                 head = commit_files(root, git, files, label)
                 proc, outputs = run_planner(root, "pull_request")
                 self.assertEqual(proc.returncode, 0, proc.stderr)
-                self.assertEqual(set(outputs.keys()), {"rust", "web", "scripts", "full", "candidate"})
+                self.assertEqual(set(outputs.keys()), {"web", "scripts", "full", "candidate"})
                 self.assertEqual({k for k, v in outputs.items() if v == "true"}, expected)
                 # Same range on master push: v3-only/docs -> none; any non-doc/non-v3 -> full only.
                 proc_push, push_out = run_planner(root, "push", {"before": base, "after": head})
@@ -564,12 +583,12 @@ class RoutingTests(unittest.TestCase):
             proc_push, push_out = run_planner(root, "push", {"before": prev, "after": head})
             self.assertEqual(proc_push.returncode, 0, proc_push.stderr)
             self.assertEqual({k for k, v in push_out.items() if v == "true"}, {"full"})
-            # Deleting a Rust source file under crates/ still selects rust + web (strict display audit).
+            # Deleting a Rust source file still selects the complete suite.
             prev2 = commit_files(root, git, {"crates/pobr-calc/src/tmp.rs": "// x\n"}, "add rs")
             head2 = commit_files(root, git, {"crates/pobr-calc/src/tmp.rs": None}, "del rs")
             proc_del, del_out = run_planner(root, "pull_request")
             self.assertEqual(proc_del.returncode, 0, proc_del.stderr)
-            self.assertEqual({k for k, v in del_out.items() if v == "true"}, {"rust", "web"})
+            self.assertEqual({k for k, v in del_out.items() if v == "true"}, {"full"})
             proc_del_push, del_push_out = run_planner(root, "push", {"before": prev2, "after": head2})
             self.assertEqual(proc_del_push.returncode, 0, proc_del_push.stderr)
             self.assertEqual({k for k, v in del_push_out.items() if v == "true"}, {"full"})
@@ -728,11 +747,11 @@ class GateTests(unittest.TestCase):
                 with self.subTest(files=files, event=event):
                     proc = run_jq_gate("pr.yml", self.needs(files, event))
                     self.assertEqual(proc.returncode, 0, proc.stderr)
-        proc = run_jq_gate("ci.yml", {name: {"result": "success"} for name in ("lint", "ci", "web", "runtime", "scripts")})
+        proc = run_jq_gate("ci.yml", {name: {"result": "success"} for name in ("lint", "prepare", "ci", "web", "runtime", "scripts")})
         self.assertEqual(proc.returncode, 0, proc.stderr)
 
     def test_selected_failure_cancel_skip_or_missing_never_passes(self):
-        for name in plan.AREAS:
+        for name in plan.CI_AREAS:
             for result in ["failure", "cancelled", "skipped", None]:
                 needs = self.needs()
                 needs["changes"]["outputs"][name] = "true"
@@ -748,16 +767,16 @@ class GateTests(unittest.TestCase):
             ("missing_outputs_object", lambda n: n["changes"].pop("outputs")),
             ("missing_full_output", lambda n: n["changes"]["outputs"].pop("full")),
             ("missing_candidate_output", lambda n: n["changes"]["outputs"].pop("candidate")),
-            ("empty_output", lambda n: n["changes"]["outputs"].update(rust="")),
+            ("empty_output", lambda n: n["changes"]["outputs"].update(web="")),
             ("bad_output_value", lambda n: n["changes"]["outputs"].update(full="maybe")),
-            ("full_and_rust_mutual_exclusion", lambda n: (
-                n["changes"]["outputs"].update(full="true", rust="true"),
+            ("full_and_web_mutual_exclusion", lambda n: (
+                n["changes"]["outputs"].update(full="true", web="true"),
                 n["full"].update(result="success"),
-                n["rust"].update(result="success"),
+                n["web"].update(result="success"),
             )),
             ("unselected_web_cancelled", lambda n: n["web"].update(result="cancelled")),
             ("unselected_web_failed", lambda n: n["web"].update(result="failure")),
-            ("missing_rust_job", lambda n: n.pop("rust")),
+            ("missing_scripts_job", lambda n: n.pop("scripts")),
             ("extra_unexpected_job", lambda n: n.update(extra={"result": "success"})),
         ]
         for label, mutate in mutations:
@@ -768,14 +787,14 @@ class GateTests(unittest.TestCase):
                 self.assertNotEqual(proc.returncode, 0)
                 self.assertNotEqual(proc.returncode, 3, proc.stderr)
         for result in ["skipped", "failure", "cancelled"]:
-            for job in ("ci", "runtime"):
-                needs = {name: {"result": "success"} for name in ("lint", "ci", "web", "runtime", "scripts")}
+            for job in ("ci", "prepare", "runtime"):
+                needs = {name: {"result": "success"} for name in ("lint", "prepare", "ci", "web", "runtime", "scripts")}
                 needs[job]["result"] = result
                 with self.subTest(job=job, result=result):
                     proc = run_jq_gate("ci.yml", needs)
                     self.assertNotEqual(proc.returncode, 0)
                     self.assertNotEqual(proc.returncode, 3, proc.stderr)
-        needs = {name: {"result": "success"} for name in ("lint", "ci", "web", "scripts")}
+        needs = {name: {"result": "success"} for name in ("lint", "prepare", "ci", "web", "scripts")}
         proc = run_jq_gate("ci.yml", needs)
         self.assertNotEqual(proc.returncode, 0)
         self.assertNotEqual(proc.returncode, 3, proc.stderr)

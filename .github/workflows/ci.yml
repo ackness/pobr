@@ -45,7 +45,31 @@ jobs:
       - name: Clippy
         run: cargo clippy --locked --workspace --all-targets --features pobr-calc/benchmarks,pobr-rules/benchmarks,pobr-build/benchmarks,pobr-wasm/diagnostics,pobr-wasm/wasm -- -D warnings
 
+  prepare:
+    name: Compile the pinned snapshot once
+    outputs:
+      bundle_id: ${{ steps.snapshot.outputs.bundle_id }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-tools
+        with:
+          rust: 'true'
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: pobr-pack
+          cache-bin: 'false'
+          save-if: ${{ github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch }}
+      - id: snapshot
+        uses: ./.github/actions/prepare-data
+        with:
+          mode: share
+
   ci:
+    needs: prepare
     name: Rust tests (${{ matrix.shard }})
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -70,6 +94,9 @@ jobs:
           save-if: ${{ github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch }}
       - name: Prepare pinned external data
         uses: ./.github/actions/prepare-data
+        with:
+          mode: restore
+          bundle_id: ${{ needs.prepare.outputs.bundle_id }}
       # The wasm shard also checks the generated TypeScript JSON schema.
       - name: Workspace tests (including doctests)
         env:
@@ -79,9 +106,10 @@ jobs:
   # Independent Web gate: script tests, typecheck, unit tests and Worker checks.
   # Then build real WASM, sync data and bundle the site once. The standalone
   # package smoke validates the compiled engine; the Playwright suite runs locally
-  # (`mise run e2e`), only the data-bump spec runs here. Release and deploy
+  # (`mise run e2e`). PRs run @smoke, including the data-bump spec. Release and deploy
   # wait for this job and both Rust gates to pass.
   web:
+    needs: prepare
     name: web (tsc + vitest + build + package)
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -116,6 +144,9 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Prepare pinned external data
         uses: ./.github/actions/prepare-data
+        with:
+          mode: restore
+          bundle_id: ${{ needs.prepare.outputs.bundle_id }}
       - name: Game-text translation coverage (report only)
         working-directory: .
         # A report, never a gate: gaps and unreadable tables are printed, and even a broken
@@ -228,8 +259,11 @@ jobs:
             echo "run=true" >> "$GITHUB_OUTPUT"
           fi
       - name: Install Playwright
-        if: steps.data-smoke.outputs.run == 'true'
+        if: github.event_name == 'pull_request' || steps.data-smoke.outputs.run == 'true'
         run: pnpm exec playwright install --with-deps chromium
+      - name: Playwright @smoke
+        if: github.event_name == 'pull_request'
+        run: pnpm exec playwright test --grep @smoke
       - name: Data-bump smoke
         if: steps.data-smoke.outputs.run == 'true'
         run: pnpm exec playwright test data-bump-smoke.spec.ts
@@ -244,7 +278,7 @@ jobs:
 
   runtime:
     name: declared runtime composition
-    needs: [web]
+    needs: [web, prepare]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -255,14 +289,11 @@ jobs:
         with:
           node: 'true'
           python: 'true'
-          rust: 'true'
-      - uses: Swatinem/rust-cache@v2.9.3
-        with:
-          shared-key: pobr-pack
-          cache-bin: 'false'
-          save-if: ${{ github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch }}
       - name: Prepare pinned external data
         uses: ./.github/actions/prepare-data
+        with:
+          mode: restore
+          bundle_id: ${{ needs.prepare.outputs.bundle_id }}
       # The owner snapshot already holds every runtime file; PoBR only packages it.
       - name: Assemble the compact release from the prepared owner snapshot
         run: |
@@ -309,6 +340,7 @@ jobs:
           retention-days: 3
 
   scripts:
+    needs: prepare
     name: automation contracts
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -331,11 +363,14 @@ jobs:
         run: pnpm --dir web install --frozen-lockfile
       - name: Prepare pinned external data
         uses: ./.github/actions/prepare-data
+        with:
+          mode: restore
+          bundle_id: ${{ needs.prepare.outputs.bundle_id }}
       - run: bash devs/scripts/check-workflows.sh
 
   gate:
     name: Full gate
-    needs: [lint, ci, web, runtime, scripts]
+    needs: [lint, prepare, ci, web, runtime, scripts]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -346,6 +381,6 @@ jobs:
         run: |
           jq -e '
             . as $n
-            | ($n | keys | sort) == ["ci", "lint", "runtime", "scripts", "web"]
-            | . and (["lint", "ci", "web", "runtime", "scripts"] | all(. as $k | $n[$k].result == "success"))
+            | ($n | keys | sort) == ["ci", "lint", "prepare", "runtime", "scripts", "web"]
+            | . and (["lint", "prepare", "ci", "web", "runtime", "scripts"] | all(. as $k | $n[$k].result == "success"))
           ' <<< "$NEEDS_JSON" > /dev/null

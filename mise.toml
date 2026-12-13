@@ -7,6 +7,8 @@ min_version = "2026.11.12"
 # Keep the Rust toolchain version defined once in rust-toolchain.toml (shared locally and in CI);
 # let mise read it directly instead of duplicating the pin here.
 [settings]
+# In non-interactive shells the system Python can otherwise precede the pin.
+activate_aggressive = true
 idiomatic_version_file_enable_tools = ["rust"]
 
 [tools]
@@ -208,12 +210,12 @@ description = "Read-only report of cache sizes and file counts"
 run = "python3 -m devtools cache-report"
 
 [tasks.ci]
-description = "Request full cloud CI for a pushed ref: `mise run ci <ref>` (no Playwright; browser tests run locally with `mise run e2e`)"
+description = "Find the PR or exact-ref CI run, dispatch only if needed: `mise run ci <ref>`"
 run = "python3 -m devtools dev ci"
 
 [tasks."ci-status"]
-description = "List cloud CI results: `mise run ci-status [--branch <branch>]`"
-run = "gh run list --workflow ci.yml"
+description = "List automatic and manual CI results: `mise run ci-status [--branch <branch>]`"
+run = "gh run list -R ackness/pobr"
 
 [tasks.status]
 description = "Report toolchain, vendor and data readiness"

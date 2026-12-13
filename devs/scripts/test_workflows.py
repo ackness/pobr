@@ -66,6 +66,14 @@ if os.environ.get("FAIL_TEST") and args[0] == "test":
 import json, os, sys
 with open(os.environ["CALLS"], "a", encoding="utf-8") as out:
     out.write(json.dumps(["gh", *sys.argv[1:]]) + "\\n")
+if sys.argv[1] == "api":
+    if "/commits/" in sys.argv[2]:
+        print(json.dumps({"sha":"a" * 40}))
+    elif "/pulls?" in sys.argv[2]:
+        print("[]")
+    else:
+        print(json.dumps({"workflow_runs":[]}))
+    sys.exit(0)
 sys.exit(int(os.environ.get("GH_EXIT", "0")))
 ''')
         (self.root / "bin/gh").chmod(0o755)
@@ -187,7 +195,8 @@ sys.exit(int(os.environ.get("GH_EXIT", "0")))
         self.env["GH_EXIT"] = "31"
         result = self.run_dev("ci", "feature/ci-workflow")
         self.assertEqual(result.returncode, 31, result.stdout + result.stderr)
-        self.assertEqual(self.calls(), [["gh", "workflow", "run", "ci.yml", "--ref", "feature/ci-workflow"]])
+        self.assertEqual([call for call in self.calls() if call[1] != "api"],
+                         [["gh", "workflow", "run", "ci.yml", "-R", "ackness/pobr", "--ref", "feature/ci-workflow"]])
         self.assertNotIn("CI requested", result.stdout)
 
     def test_ci_rejects_e2e_and_points_to_the_local_runner(self):

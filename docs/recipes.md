@@ -8,8 +8,8 @@
 
 各步骤的检查按[验证分层](maintainer-guide.md#验证分层)选择，交付时说明已审阅、实际执行和未运行项。
 普通 worker 不必逐项编译，也不要默认启动 parity、CLI、WASM 或整组构筑的分析。
-协调者汇总后统一验收，优先远端 CI。Rust、data 或 pipeline 改动合并前须有绿色的 `mise run ci <分支>`；
-PR 轻量检查与 master 完整 CI 的职责见[开发工作流](development-workflow.md#ci-的责任与触发)。
+协调者汇总后统一验收，优先远端 CI。Rust、data 或 pipeline 改动合并前须有绿色的自动 `PR integration / Full gate`；
+PR 自动检查与 master 合并验证 的职责见[开发工作流](development-workflow.md#ci-的责任与触发)。
 
 <a id="find-what-already-exists-no-compilation"></a>
 
@@ -95,12 +95,12 @@ PoB2（`vendor/`）只用于交叉核对，不引用其行号来解释游戏规�
 同一领域的多个条目放在一个分支，依次实现；每项按实际风险选择审阅、编译或测试。
 最后一次规则修改后统一运行一次 `mise run regen`，再提交。
 
-协调者汇总多个分支后优先请求远端完整 CI；普通 PR 只自动运行轻量检查。
+协调者汇总多个分支后核对 PR 自动运行结果。
 需要本地批次诊断时，在 warm checkout 选择一次门禁：
 
 ```bash
 mise run check:pr                # 推送前检查当前分支和未提交变更（装了 `mise run hooks:install` 后由 pre-push 自动运行）
-mise run ci <pushed-ref>          # Rust、data 或 pipeline 改动：合并前须为绿色
+mise run ci-status --branch <pushed-ref>  # 查看已触发的检查
 mise run gate                    # 按需本地验证，含额外accuracy报告
 mise run gate --only core,parity # 修复后只重跑失败项
 ```

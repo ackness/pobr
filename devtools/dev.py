@@ -548,7 +548,16 @@ def ci(args):
         print("Runs the remote ref, not uncommitted or unpushed local changes.", file=sys.stderr)
         print("Browser tests run locally: mise run e2e [smoke|affected|default|release].", file=sys.stderr)
         return 2
-    result = run(["gh", "workflow", "run", "ci.yml", "--ref", args[0]])
+    from .ci_reuse import REPO, existing_ci
+    try:
+        url = existing_ci(args[0])
+    except (OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError) as error:
+        print(f"CI lookup failed; no duplicate run requested: {error}", file=sys.stderr)
+        return error.returncode if isinstance(error, subprocess.CalledProcessError) else 1
+    if url:
+        print(f"Follow the existing checks at {url}. Verify the current head and gate results before merging.")
+        return 0
+    result = run(["gh", "workflow", "run", "ci.yml", "-R", REPO, "--ref", args[0]])
     if result:
         return result
     print(f"CI requested for remote ref '{args[0]}'. Check 'mise run ci-status'; "
@@ -595,7 +604,7 @@ PoBR development commands (mise tasks; `python3 -m devtools dev` accepts the sam
   mise run warm [source worktree]           Copy another worktree's target/debug (clone or cp -a)
   mise run data:diff <verA> <verB>          Diff two prepared data versions
   mise run patch:sync --patch <ver> ...     Candidate v3 lock and offline patch-sync build into .cache/
-  mise run ci <pushed-branch-or-tag>        Request full cloud CI via gh (no Playwright; see mise run e2e)
+  mise run ci <pushed-branch-or-tag>        Follow full CI or request a missing run
   mise run ci-status [--branch <branch>]     List cloud CI results via gh
 
 test/lint/timings also accept raw Cargo arguments (-p, --test, --lib, ...).
@@ -647,7 +656,7 @@ def main(argv=None, *, caller=None):
         if command == "ci":
             return ci(rest)
         if command == "ci-status":
-            return run(["gh", "run", "list", "--workflow", "ci.yml", *rest])
+            return run(["gh", "run", "list", "-R", "ackness/pobr", *rest])
         if command == "full":
             return full()
         if command == "gate":

@@ -87,8 +87,9 @@ merge and release mechanics: [development workflow](docs/development-workflow.md
   present review or `cargo check` as passing tests. Engine PRs must not change
   results unexpectedly; data PRs attribute each L2 change before accepting it
   ([L2/L3 policy](docs/maintainer-guide.md#parity-体系回归基准)).
-- **Before merging.** Rust, data or pipeline changes need a green
-  `mise run ci <branch>`; PR gate omits Clippy and Rust tests. Run
+- **Before merging.** Verify the automatic `PR integration / Full gate` and
+  `PR gate` for the latest Rust, active data or pipeline PR. Review-lock-only
+  PRs run the candidate checks. Do not dispatch a second CI run. Run
   `mise run check:pr` before pushing ([local checks and hook](docs/development-workflow.md#日常命令)):
   the coordinator who pushes runs it; workers that only commit locally do not.
 - **Builds.** One `./target` per worktree and one Cargo command at a time; never

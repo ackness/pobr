@@ -59,7 +59,8 @@ const server = await preview({ build: { outDir: dist }, preview: { host: '127.0.
 try {
   const port = server.httpServer.address().port;
   const selection = suite === '--smoke' ? ['--grep', '@smoke'] : ['data-bump-smoke.spec.ts'];
-  const child = spawn('pnpm', ['exec', 'playwright', 'test', ...selection, '--workers=1',
+  const workers = suite === '--smoke' ? 2 : 1;
+  const child = spawn('pnpm', ['exec', 'playwright', 'test', ...selection, `--workers=${workers}`,
     '--reporter=line', '--output', join(run, 'test-results')], {
     cwd: web, stdio: 'inherit', env: { ...process.env,
       POBR_DATA_ROOT: data, POBR_E2E_PACK_MANIFEST: join(pack, 'manifest.json'),

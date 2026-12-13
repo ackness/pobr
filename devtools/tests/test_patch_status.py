@@ -353,6 +353,16 @@ class PatchStatusTests(unittest.TestCase):
             {"name": "PR gate", "status": "completed", "conclusion": "success", "steps": []}]
         self.assertEqual(status.master_ci_evidence(self.sources, SHAS["pobr"])["state"], "unknown")
 
+    def test_master_tree_reuse_requires_the_proof_step_and_gate(self):
+        self.sources.workflow_runs.pop(("pobr", "ci.yml"))
+        self.sources.workflow_runs.pop(("pobr", "release.yml"))
+        run = successful_run(57, SHAS["pobr"], {
+            "plan checks": ("Confirm validated PR tree",), "PR gate": ("Require every planned check",)})
+        self.sources.workflow_runs[("pobr", "pr.yml")] = run
+        self.assertEqual(status.master_ci_evidence(self.sources, SHAS["pobr"])["state"], "ready")
+        run["jobs"][0]["steps"][0]["conclusion"] = "skipped"
+        self.assertNotEqual(status.master_ci_evidence(self.sources, SHAS["pobr"])["state"], "ready")
+
     def test_remote_refs_changed_during_collection_require_retry(self):
         original = self.sources.refs
         calls = {}
