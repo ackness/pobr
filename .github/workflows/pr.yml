@@ -37,10 +37,13 @@ env:
 jobs:
   changes:
     name: plan checks
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      rust: ${{ steps.plan.outputs.rust }}
+      tree: ${{ steps.tree.outputs.tree }}
       web: ${{ steps.plan.outputs.web }}
       scripts: ${{ steps.plan.outputs.scripts }}
       full: ${{ steps.plan.outputs.full }}
@@ -53,6 +56,7 @@ jobs:
           sparse-checkout: |
             devtools/__init__.py
             devtools/ci_plan.py
+            devtools/ci_reuse.py
             devs/scripts/release-policy.py
             Cargo.toml
             Cargo.lock
@@ -65,8 +69,17 @@ jobs:
             pipeline/data.lock.json
           sparse-checkout-cone-mode: false
       # Routing uses only the runner's stdlib, before installing test toolchains.
+      - id: tree
+        run: echo "tree=$(git rev-parse HEAD^{tree})" >> "$GITHUB_OUTPUT"
       - id: plan
+        env:
+          GH_TOKEN: ${{ github.event_name == 'push' && github.token || '' }}
         run: python3 -m devtools.ci_plan
+      - name: Confirm validated PR tree
+        if: github.event_name == 'push' && steps.plan.outputs.validated_run != ''
+        env:
+          RUN_ID: ${{ steps.plan.outputs.validated_run }}
+        run: echo "Full PR checks verified for this tree in run $RUN_ID." >> "$GITHUB_STEP_SUMMARY"
       - name: Validate version bump
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -77,42 +90,6 @@ jobs:
           elif git cat-file -e "$PUSH_BASE:Cargo.toml" 2>/dev/null; then
             python3 devs/scripts/release-policy.py bump "$PUSH_BASE" --allow-existing-tag
           fi
-
-  rust:
-    name: Rust fmt + clippy + unit + L2
-    needs: changes
-    if: needs.changes.outputs.rust == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-tools
-        with:
-          rust: 'true'
-          python: 'true'
-      - uses: Swatinem/rust-cache@v2.9.3
-        with:
-          shared-key: host-check
-          cache-bin: 'false'
-          save-if: 'false'
-      - name: Format
-        run: cargo fmt --all --check
-      - name: Architecture invariants
-        run: python3 -m unittest devs/scripts/test_architecture.py
-      - name: Clippy
-        run: cargo clippy --locked --workspace --all-targets --features pobr-calc/benchmarks,pobr-rules/benchmarks,pobr-build/benchmarks,pobr-wasm/diagnostics,pobr-wasm/wasm -- -D warnings
-      - name: Workspace unit tests (data-free)
-        # Includes the WASM TypeScript schema drift check (also selected for generated-only edits).
-        run: cargo test --locked --workspace --lib
-      - name: Prepare pinned external data
-        uses: ./.github/actions/prepare-data
-      - name: L2 output snapshot and real-data tests
-        run: |
-          cargo test --locked -p pobr-build --test parity output_snapshot_matches
-          cargo test --locked -p pobr-build --test real_data
-          cargo test --locked -p pobr-wasm --test real_data
 
   web:
     name: web checks + WASM + @smoke
@@ -229,9 +206,9 @@ jobs:
       - run: bash devs/scripts/check-workflows.sh
 
   full:
-    name: master integration
+    name: ${{ github.event_name == 'pull_request' && 'PR integration' || 'master integration' }}
     needs: changes
-    if: github.event_name == 'push' && needs.changes.outputs.full == 'true'
+    if: needs.changes.outputs.full == 'true'
     uses: ./.github/workflows/ci.yml
 
   candidate:
@@ -249,6 +226,20 @@ jobs:
           rust: 'true'
           node: 'true'
           wasm: 'true'
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: pobr-pack
+          cache-bin: 'false'
+          cache-directories: ~/.cache/.wasm-pack
+          save-if: 'false'
+      - name: WASM build identity
+        id: wasm-key
+        working-directory: web
+        run: node scripts/wasm-cache-key.mjs
+      - uses: actions/cache@v6
+        with:
+          path: web/src/wasm/pkg
+          key: wasm-bindings-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.wasm-key.outputs.key }}
       - name: Fetch locked build dependencies
         run: cargo fetch --locked
       - name: Build snapshot compiler
@@ -287,7 +278,7 @@ jobs:
 
   gate:
     name: PR gate
-    needs: [changes, rust, web, scripts, full, candidate]
+    needs: [changes, web, scripts, full, candidate]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -298,13 +289,17 @@ jobs:
         run: |
           jq -e '
             . as $n
-            | ($n | keys | sort) == ["candidate", "changes", "full", "rust", "scripts", "web"]
+            | ($n | keys | sort) == ["candidate", "changes", "full", "scripts", "web"]
             | . and $n.changes.result == "success"
-            | . and (["rust", "web", "scripts", "full", "candidate"] | all(. as $a | ($n.changes.outputs[$a] == "true" or $n.changes.outputs[$a] == "false")))
-            | . and (($n.changes.outputs.full == "true" and (["rust", "web", "scripts"] | any(. as $a | $n.changes.outputs[$a] == "true"))) | not)
-            | . and (["rust", "web", "scripts", "full", "candidate"] | all(. as $a |
+            | . and (["web", "scripts", "full", "candidate"] | all(. as $a | ($n.changes.outputs[$a] == "true" or $n.changes.outputs[$a] == "false")))
+            | . and (($n.changes.outputs.full == "true" and (["web", "scripts"] | any(. as $a | $n.changes.outputs[$a] == "true"))) | not)
+            | . and (["web", "scripts", "full", "candidate"] | all(. as $a |
                 if $n.changes.outputs[$a] == "true" then $n[$a].result == "success"
                 else ($n[$a].result == "skipped" or $n[$a].result == "success")
                 end
               ))
           ' <<< "$NEEDS_JSON" > /dev/null
+      # The job API preserves step names after GitHub removes the PR association.
+      - name: Validated PR ${{ github.event.pull_request.number }} tree ${{ needs.changes.outputs.tree }} on ${{ github.event.pull_request.base.sha }} with ${{ github.event.pull_request.head.sha }}
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && needs.full.result == 'success'
+        run: echo "Full validation passed for the tested merge tree."

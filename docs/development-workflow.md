@@ -78,6 +78,11 @@ mise current
 纯文档改动立即结束。Rust 先检查格式，失败即停，再检查 workspace、对涉及的 crate 及其所有传递反向依赖
 运行完整 CI 同样的 Clippy flags（启用所选 crate 的 benchmarks/diagnostics）和测试。
 依赖关系从离线 Cargo metadata 读取；`mise run check:pr --plan-only` 只打印区域和包，不执行检查。
+仅在干净的 `release/v<版本>` 分支、基于当前 `origin/master`、且恰好只改应用版本、继承该版本的工作区包锁记录和更新说明时，
+本地推送前改查离线版本策略、Rust 格式与锁定工作区编译。依赖、工具链、数据、代码或其他文件有变更仍按常规计划检查。
+版本 PR 的自动完整 CI、远端标签检查和本地 `e2e release` 全部保留。
+涉及自动化契约时，先用实际子进程的 `python3` 检查 `venv` 和 `ensurepip`，避免到最后一步才发现解释器不对。
+
 数据、共享输入及 full 改动检查所有 crate，full 还运行全部本地区域。
 Web 运行 i18n、类型、单测（含真实数据套件 `test:real-data`）与 Worker 检查，脚本运行离线自动化契约。`*.real-data.test.ts` 套件依赖 `data:prepare` 的快照与导入的 API fixtures，不属于默认 `pnpm test`：全新源码副本无需任何生成物即可 typecheck 与运行默认单测；CI 在 prepare-data 后显式运行两套件。
 任务跳过依赖安装、数据下载和远端 tag 校验，使用已准备的依赖、WASM 和 fixtures，缺失时检查失败并显示原因。
@@ -90,9 +95,8 @@ pre-push hook 会自动执行上述检查；同一 clone 的所有 worktree **�
 `devs/hooks`。临时跳过可用 `POBR_SKIP_PREPUSH=1 git push`。
 旧分支若没有 `devs/hooks/pre-push`，Git 会跳过缺失的 hook，直接推送而不检查。
 `core.hooksPath` 会取代 `.git/hooks` 中的所有 hook。
-Rust、data 或 pipeline 改动合并前须有绿色的 `mise run ci <branch>`：
-PR gate 不运行 Clippy 或 Rust 测试，本地检查也不代替完整集成 CI。
-这是 review 规则，合并前须单独核对当前 head 上的完整 CI 结果。
+Rust、生产数据和管线 PR 自动执行完整验证。开 PR 后直接查看本次运行，无需再派发 `ci.yml`。
+已安装钩子时由钩子执行推送前检查，避免手动重复。
 
 ```bash
 mise run check:pr                             # Before pushing: changed areas, offline
@@ -298,8 +302,7 @@ PoBR 自有的 `*_config_options.json` 在 `crates/pobr-gamedata/src/domains/con
 
 ### CI 恢复与跳过
 
-Rust 使用 `Swatinem/rust-cache`，按平台、工具链与用途隔离；PR 的 `cargo check` 和完整 Clippy
-共用 `host-check` 依赖缓存，三个测试分片分别缓存。PR、特性分支手动 CI 与 tag 构建只读 Rust 缓存，避免为不可复用引用消耗 10 GiB 配额；仅默认分支 `master` 上的运行（合并 push、手动运行与定时回归）负责更新。兼容前缀命中后仍由 Cargo 判断需要重编译的内容。
+Rust 使用 `Swatinem/rust-cache`，按平台、工具链与用途隔离；完整 Clippy 使用 `host-check` 依赖缓存，三个测试分片分别缓存。PR、特性分支手动 CI 与 tag 构建只读 Rust 缓存，避免为不可复用引用消耗 10 GiB 配额；仅默认分支 `master` 上的运行（合并 push、手动运行与定时回归）负责更新。兼容前缀命中后仍由 Cargo 判断需要重编译的内容。
 完整 key 命中时不重复保存同一份缓存是正常行为。核查时看恢复 key、命中结果、保存结果和实际构建日志，
 不因工作流使用了 cache Action 就认定已经复用。
 
@@ -311,20 +314,20 @@ CI 的 key 与构建都直接用 Node 执行，避免 pnpm 为脚本注入的临
 仅缺失时编译。工具安装不使用 `cargo install` / `go install`。
 按仓库 10 GiB 缓存预算控制存储，不缓存 dist、node_modules、已导入的 `data/<版本>/` 或历史诊断产物。
 
-每个需要外部数据的 job 统一调用 [prepare-data](../.github/actions/prepare-data/action.yml)，先用 `actions/cache` 恢复 `.cache/data-import-downloads`，再执行 `python3 -m pipeline.runtime.build_data --install data`。
-这些 owner 下载按内容寻址，命中后导入仍逐项校验摘要，损坏或不符即失败。导入后运行
-`bash devs/scripts/check-data.sh`（即 `mise run data:check`）：离线确认 `data/` 只跟踪 `CURRENT`
-与自有共享规则，且导入没有留下未忽略的新文件或改动跟踪文件。
+完整 CI 通过 [prepare-data](../.github/actions/prepare-data/action.yml) 的 `share` 模式只编译一次生产快照。
+三个 Rust 分片、Web、脚本和运行包验证使用本次运行内的 `prepared-data`，分别核对生产锁字节、生产作业输出的 bundle ID、所有文件摘要、运行身份、契约与独立测试夹具。
+缺失或不一致即失败。该产物保留 14 天，过期后需要重跑整个工作流。独立 Web 或脚本检查仍从锁准备数据。
+所有路径都执行 `check-data.sh` 核对数据归属和工作树。审阅锁的候选快照与当前生产数据分开验证。
 
 `setup-node` 恢复 pnpm store，不恢复 `node_modules`。相关 job 仍须运行
 `pnpm install --frozen-lockfile`，再执行项目脚本；恢复缓存不能替代依赖安装。
 PR merge ref 的缓存供该 PR 后续运行复用，默认分支缓存也可供 PR 恢复；
 PR 缓存不会反向成为默认分支或其他 PR 的缓存。
 
-master 选中完整验证时，轻量 Rust/Web/脚本 jobs 按计划跳过；PR 中完整 job 默认跳过。
-云端 CI 不运行 Playwright 套件，只在数据锁改变时运行一个冒烟 spec（见下文）；浏览器测试在本地运行。
-缓存命中不会跳过这些正确性检查。更新 PR 后旧 run 的取消可由新 run 接替，
-确认结果时始终核对当前 head，以及 gate 是否成功验证了所有应运行的 jobs。
+同一仓库的 PR 完整通过时，`PR gate` 记录实际测试的合并树和两个父提交。
+master 收到合并提交后，按第二父提交查询最近的 PR 运行，核实工作流、仓库、运行结果、两个 gate 和记录的树与双亲。
+只有完全一致才复用通过结论。直接推送、多个合并一起推送、外部 PR、缺少证明或查询失败都保留完整验证。
+复用只涉及运行结果。发布与部署只用标签工作流自己生成的产物。
 
 项目专属 [.agents/skills/workflow](../.agents/skills/workflow/SKILL.md) 为 agent 提供三仓库分流，并指向各条规则所在的文档。
 本页与仓库内的 skill 足够完成日常开发，不依赖贡献者的个人 skills 或委派工具。
@@ -336,7 +339,7 @@ workflow 负责事件、环境、权限；`mise.toml` / `devs/scripts` 负责命
 
 | 入口 | 触发与职责 | 成功出口 |
 | --- | --- | --- |
-| [pr.yml](../.github/workflows/pr.yml) | PR 按整个变更范围运行相关轻量检查；master 代码 push 调用完整集成 | `PR gate` |
+| [pr.yml](../.github/workflows/pr.yml) | PR 按整个变更范围自动选择验证，master 核实合并证据 | `PR gate` |
 | [ci.yml](../.github/workflows/ci.yml) | 可复用完整门禁、手动 dispatch、每日 19:00 UTC 的 master 回归 | `Full gate` |
 | [release.yml](../.github/workflows/release.yml) | `v*` tag；校验发布身份、完整验证后发布同次产物并按条件部署 | Release / deploy jobs |
 
@@ -351,20 +354,20 @@ PR 不在 workflow 层过滤文档，以免必需检查永久 pending：只运�
 
 | 变更 | PR 自动检查 | master push |
 | --- | --- | --- |
-| Rust / 规则 / 数据 / 构筑输入 | fmt、`cargo check --locked --workspace --all-targets`；`crates/` 与 `rules/` 非文档改动同时运行 Web job（含 `display-audit.mjs --strict`）；数据另含脚本契约 | 完整集成 |
-| Web | typecheck、Vitest、Worker；脚本和静态资源另含自动化契约 | 完整集成 |
-| 开发脚本 | shell/Actions/Python/Node 契约，不编译 Rust | 完整集成 |
-| manifest、lockfile、工具链、工作流、数据管线、共享或未知输入 | 上述全部轻量区域 | 完整集成 |
+| Rust、规则、生产数据、构筑输入、共享配置、工具链、工作流、未知输入 | 一次 `PR integration / Full gate`，含严格显示审计和 `@smoke` | 核验原结果，无法确认就跑完整集成 |
+| 单独修改审阅锁 `pipeline/data.lock.v3.json` | 候选快照的严格重建、L2、显示与浏览器冒烟 | 无生产数据变更 |
+| Web | Web 检查与冒烟，脚本和静态资源另含自动化契约 | 完整集成 |
+| 开发脚本 | shell、Actions、Python 和 Node 契约 | 完整集成 |
 | 普通文档、模板、说明图片 | 无产品构建，保留稳定 gate；fixture 文本仍视为输入 | 普通文档不触发；其余 inert 输入只报告 gate |
 
 完整 Rust 测试按包分成 build/CLI、WASM、其余库和工具三组并行，保留每个包默认的单元、集成
 与 doctest；新 workspace 成员自动进入第三组。`ci-rust-tests.py` 和回归测试保证所有包恰好覆盖一次。
 分片 `fail-fast: false`，一个失败不会取消其他组；完整 gate 必须收到所有分片成功才通过。
-每个分片先用固定 Python 临时导入当前数据。
+每个分片用固定 Python 验证并安装同一次运行的快照。
 格式、Clippy、Web 与自动化契约彼此独立；产物发布仍等待全部验证。
 
 `PR gate` 要求检测器与每个选中的 job 成功，拒绝失败、取消、缺失与意外跳过。
-它在 PR 中证明轻量检查通过；master 中还要求完整 job 成功。
+选中完整 CI 的 PR 不再并行运行内容重叠的单独 Rust、Web、脚本作业。
 `Full gate` 要求 Rust、Web、自动化及声明式运行包组合全部成功。组合任务（`runtime`）从已准备的 owner 快照组出紧凑发行包，
 校验并物化后由同次运行的 WASM 实际消费；它不切换站点活动数据。fork 和 Dependabot 使用同样的只读、无发布密钥路径；
 首次外部贡献是否批准执行由 GitHub 设置决定，执行许可不代表正确性批准。
@@ -373,11 +376,9 @@ PR 不在 workflow 层过滤文档，以免必需检查永久 pending：只运�
 已准备数据上派生规则的逐字节复现与解析覆盖率棘轮、数据兼容、Web 类型/单测/Worker、真实 WASM 契约与打包计算。
 缺少 vendor 的项目会明确跳过，不能将其描述为已验收。
 它不等同于本地 `mise run gate` 的额外 accuracy 报告和全部本地输入。
-云端不运行 Playwright 套件（全矩阵在 2 个 worker 上超出 web 作业的 45 分钟），浏览器测试在本地运行（见[浏览器测试](#浏览器测试)）。
-例外是数据 bump：完整 CI 的范围改动了 `pipeline/data.lock.json`（master push，或对分支 `mise run ci <ref>`、
-其数据锁与默认分支不同）时，只运行一个冒烟 spec [data-bump-smoke.spec.ts](../web/e2e/data-bump-smoke.spec.ts)：
-导入构筑码、技能与辅助、打造器、加点（恰好退一点再加一点）、刷新重开（加点、辅助、能量护盾与 DPS 不变）。选择规则与 `python3 -m devtools.ci_plan --data-smoke` 一致（由 `ci.yml` 的 `Select data-bump smoke` 步骤执行并由回归测试核对）；
-tag 与 nightly 不选，分支范围无法比较时保守选中。它不进入 PR gate，因此数据 bump PR 合并前须有绿色的 `mise run ci <分支>`。
+自动 PR 的 Web 验证包含 `@smoke`，其中已包含 [data-bump-smoke.spec.ts](../web/e2e/data-bump-smoke.spec.ts)，同一运行不再单独执行第二次。
+master 兜底或手动分支 CI 在生产锁变更或比较范围不明时单跑该用例。标签和夜间 CI 不跑浏览器。
+全量浏览器矩阵在本地运行，详见[浏览器测试](#浏览器测试)。
 
 默认 Playwright 配置（[playwright.config.ts](../web/playwright.config.ts)）不运行带标签的用例，标签定义在
 [e2e/tags.ts](../web/e2e/tags.ts)：`@quarantine` 留给界面已改、等待重写或等待决定的用例（目前没有用例使用它），`@extended` 是矩阵中额外的
@@ -426,12 +427,13 @@ PR 与完整 CI 的 web 作业在作业摘要里打印游戏文本缺译统计�
 mise run check:workflows                   # 自动化契约，不编译 Rust
 mise run i18n:check                        # Web 界面文字的键集、占位符与语言登记
 mise run i18n:coverage                     # 游戏文本缺译统计（按语言对照英文数据；只报告，不失败）
-mise run ci feature/my-change              # 先推送目标提交；只请求检查，不推送代码；不运行 Playwright（不再接受 --e2e）
+mise run ci feature/my-change              # 手动补跑，先检查远端同分支、同 SHA 的完整 CI
 mise run ci-status --branch feature/my-change
 mise run full                             # 显式本地 Rust 全量检查，不含 Web
 ```
 
-必须核对 run 对应的 SHA 和最终结果；dispatch 成功不等于检查通过。
+`mise run ci` 先按分支和提交查找完整验证，PR 还核对编号与基线。新 PR 更新后 90 秒内尚未出现检查时先等待。
+缺少可复用运行时才请求手动验证，查询失败不派发。手动运行不能替代 PR 所需的检查。
 计算修复的统计调查由协调者按批次选择；默认完整 CI 已检查 parity/reference 基线，
 需要额外 accuracy/triage 报告时再用本地 warm checkout 或相应分析任务。
 工作流迁移用 `mise run check:workflows`，无需 Cargo / WASM / E2E。
@@ -473,12 +475,11 @@ mise run web:preview --port 4180 --tunnel --allow-wegame # 额外允许 WeGame �
 机制依据以游戏数据/stat ID 为准。draft 可用于提前获得反馈，不把它当作额外流程阶段。
 
 授权合并前用 `gh pr view <N>` 与 `gh pr checks <N>` 核对 PR 当前状态、`PR gate`、冲突及精确的 head/base commit；
-由于 `gh pr checks` 不一定展示 `workflow_dispatch` 触发的完整 CI，另用 `mise run ci-status --branch <branch>` 或 `gh run view <run-id>` 核对精确的 `headSha`、结论与 `Full gate`，
+对自动完整验证核对同一运行里的 `PR integration / Full gate`。仅审阅锁的 PR 核对 `v3 data lock preview`。
+若基线前进，立即同步后续 PR，并检查新的运行。旧提交通过不能证明新提交已验证。
 确认无误后再用 `gh pr merge <N> --merge --match-head-commit <head-sha>` 合并。
 合并默认用 merge commit，让分支原始提交继续可从 master 到达：review 证据与 `--match-head-commit`
 引用的 head SHA 在删除分支后仍能取回。其他仓库引用的 PoBR 提交（`contract/<n>.<m>`）由不可变 tag 保留，不依赖合并方式。
-Rust、data 或 pipeline 改动合并前须有绿色的 `mise run ci <branch>`，其他改动按风险选择。
-这是 review 规则，合并前单独核对该 run 的 `head_sha`、结果（`Full gate`）与当前 base；分支 head 的结果不证明之后变化的 merge commit。
 base 更新后的保障取决于已配置的服务端规则和必要复验，不能从本地文件推断 strict 已启用。
 
 ## Issue 与自动化维护
@@ -491,8 +492,7 @@ Bug 表单收集可复现步骤、版本/数据版本、环境，以及相关构
 没有证据证明有用的事件模拟不自动进入实现，遵守静态模拟范围。
 
 Dependabot 每日分组检查 Actions 更新；Cargo、Rust toolchain、Web 与数据管线每月检查。
-当前 Action 使用经核对的最新稳定标签；升级 PR 运行全部轻量检查，master 合并后完整验证，
-涉及 Rust、data 或 pipeline 的升级合并前须有绿色的 `mise run ci <branch>`，其他升级按风险选择。
+当前 Action 使用经核对的最新稳定标签。依赖与工具链改动按上方的 PR 路由验证。
 没有自动合并或按年龄关闭已确认缺陷的机器人。
 不为流程形式引入收费 review 服务、贡献准入名单或带真实密钥的 fork 预览。
 
@@ -507,9 +507,7 @@ Dependabot 每日分组检查 Actions 更新；Cargo、Rust toolchain、Web 与�
 版本的应用/工具锁版本，并要求 CHANGELOG.md 有该版本一节（格式见 RELEASING.md）；
 远端 tag 查询失败会报错，不能当作“tag 不存在”。
 PR 升版要求 tag 未使用；master 的合并后验证可接受指向同一提交的现有 tag。
-升版、依赖、工具链 PR 默认运行全部轻量检查。
-涉及 Rust、data 或 pipeline 的改动合并前须有绿色的 `mise run ci <branch>`，其他改动按风险选择。
-master 合并后和发布 tag 各自执行完整验证。
+版本 PR 自动执行完整验证，合并时按上面的规则核对证据。
 
 推送 `v*` tag 后先验证 tag/version/commit/lock 身份与 CHANGELOG 一节，再完整验证该提交；通过后
 从同一 run 下载 WASM 资产并校验 SHA256SUMS；上传前再次核对远端 tag 的 peeled SHA，随后创建 GitHub Release，

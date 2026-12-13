@@ -253,8 +253,8 @@ RePoE 发布 ───┐
    [数据现状](data-status.md#发布与采用)，执行前提见 [RELEASING.md](../RELEASING.md)。
    PoBR 不自动发现或采用 owner 发布；owner 尚无完整新发布时保留现有默认。
 3. **验证。** 候选在精确 head 上通过 PR gate 和 Full gate：完整快照按摘要导入、
-   从同一快照组出的紧凑发行包，以及同次构建的 WASM 消费该包。对 bump 分支运行 `mise run ci <分支>`，
-   完整 CI 因数据锁改变而自动加跑普通 Web 流程的冒烟 E2E（[开发工作流](development-workflow.md)）。PoBR 不在 CI 中重跑 owner 的领域生产。
+   从同一快照组出的紧凑发行包，以及同次构建的 WASM 消费该包。生产锁 PR 自动运行完整 CI，
+   包含普通 Web 流程的冒烟 E2E（[开发工作流](development-workflow.md)）。PoBR 不在 CI 中重跑 owner 的领域生产。
 4. **采用。** 采用就是合并第 2 步的 bump PR：数据锁只经受保护的 PR 改变；`data:bump` 写入精确的 `release_id`，Full CI 重建后必须一致。
    `data:update` 不是采用路径：它只在本地按另一份锁准备候选或显式选择（回退演练、多版本实测），并携带期望的旧身份做 CAS，
    见[锁驱动的本地选择](../pipeline/runtime/locked-update.md)。

@@ -75,12 +75,11 @@ Add regression cases for changed behavior even when execution is deferred. Repor
 what you inspected, actual commands/results and anything left unrun. A review or
 compiler check does not prove runtime assertions passed.
 
-Your PR runs the relevant quick checks automatically (`PR gate`). Changes to Rust,
-data or pipeline require a green `mise run ci <branch>` before merging; choose full
-CI for other changes by risk. This is a review rule; verify the full CI run on the
-current head before merging.
-For a fork PR a maintainer runs it on a branch.
-Master also runs full CI after merge. CI details are in the
+PRs that change Rust, active data or the pipeline automatically run full CI.
+Check `PR gate` and `PR integration / Full gate` on the current head before merging.
+A review-lock-only PR runs the candidate checks. Avoid a second manual run.
+Master verifies the tested tree and falls back to full CI when proof is unavailable.
+See the
 [development workflow](docs/development-workflow.md#ci-的责任与触发).
 
 ## Pull requests and review

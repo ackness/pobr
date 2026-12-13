@@ -10,7 +10,7 @@ CI 与 release workflow 的机制见[开发工作流](docs/development-workflow.
 
 | 动作 | PR 改什么 | 合并后 |
 | --- | --- | --- |
-| 换数据（§1–§3） | `pipeline/data.lock.json`；换游戏包时另有按游戏包登记的测试基线，新补丁还有 `data/CURRENT` | master 运行完整 CI，不部署 |
+| 换数据（§1–§3） | `pipeline/data.lock.json`；换游戏包时另有按游戏包登记的测试基线，新补丁还有 `data/CURRENT` | master 核实合并证据，不部署 |
 | 发版（§4） | 只改 workspace 版本（`Cargo.toml`、`Cargo.lock`） | 推送 `v0.x.y` tag：完整验证、发布 Release 附件、部署网站 |
 
 发版带上 master 当时已有的全部数据与代码；数据 bump PR 里不升版本。
@@ -81,28 +81,25 @@ mise run data:accept
 四步必须全部 PASS；步骤、参数、环境准备与结果含义见[新补丁验收](docs/development-workflow.md#新补丁验收)。
 这不代替 L2 逐行归因或合并前的完整 CI。
 
-提交、推送并开 PR，然后在推送的分支上请求完整 CI：
+提交、推送并开 PR 后，核对自动触发的完整 CI。
 
 ```sh
 git add pipeline/data.lock.json data/CURRENT <迁移的消费者文件>
 git commit -m "chore(data): adopt facts/<patch>-<n> and locale/<patch>-<m>"
 git push -u origin HEAD
 gh pr create --title "chore(data): adopt <patch>" --body-file <PR 描述>   # 按 PR 模板写，附上回放收据摘要
-mise run ci chore/data-adopt-<patch>-<n>
 mise run ci-status --branch chore/data-adopt-<patch>-<n>
 ```
 
-- 分支的数据锁与 master 不同，所以完整 CI 自动加跑数据 bump 冒烟 E2E
-  （[data-bump-smoke.spec.ts](web/e2e/data-bump-smoke.spec.ts)）。PR gate 不运行它，合并前必须有这次完整 CI。
-  核对 run 的 head SHA 与结果，dispatch 成功不等于通过。
+- 生产锁 PR 自动运行完整 CI 和浏览器冒烟，其中包含 [data-bump-smoke.spec.ts](web/e2e/data-bump-smoke.spec.ts)。核对运行的 head SHA 与结果。
 - 审阅身份差异：两个输入 Release 的 tag 与 SHA-256 与审阅锁一致，`snapshot_manifest`、`runtime_identity`、
   `release_id` 与严格回放收据一致；可选的 `test_fixtures` 保留原条目并带着它们发布时的 `target`。
 - PR gate 与完整 CI 都在当前 head 上通过后，用 merge commit 合并（用 `gh pr checks <N>` 核对 `PR gate`，用 `mise run ci-status --branch <分支>` 或 `gh run view <run-id>` 核对当前 head 上的 `Full gate`）。
-  master push 会再跑一次完整 CI，不部署。要上线，按 §4 发版。
+  master 只在缺少同一合并树的完整验证时补跑。要上线，按 §4 发版。
 
 ## 3. 同一补丁上只换一个 owner
 
-目标不变时 `data/CURRENT` 也不变，流程同样走「owner 发布新序号 → 更新审阅锁 `pipeline/data.lock.v3.json` → 严格回放并 `data:adopt` → `data:prepare` / `data:accept` → PR + `mise run ci <分支>`」。
+目标不变时 `data/CURRENT` 也不变，流程同样走「owner 发布新序号 → 更新审阅锁 `pipeline/data.lock.v3.json` → 严格回放并 `data:adopt` → `data:prepare` / `data:accept` → PR 自动完整验证」。
 
 **只换语言。** 翻译库发布并核对新的 `locale/<patch>-<m>` 后，自动审阅 PR（或手动 `patch:sync --patch <patch> --facts facts/<patch>-<n> --locale locale/<patch>-<m> --formal --prepare-pr`）更新 `pipeline/data.lock.v3.json`，审阅合并后再按 §2 运行回放与 `mise run data:adopt`。只换语言或 0 数值变化的新 facts 包无需重录 L2；有计算输出变化时按 §2 归因并重录。
 
@@ -212,6 +209,11 @@ runtime/release 身份与 L2 输出不变；新 receipt 如因生产者或路径
 
 ## 4. 发版上线
 
+目标是把发版控制在 30 分钟内。记录从首个相关提交到部署完成的总耗时，并单列已完成代码与数据合并后的版本发布耗时。
+版本准备和推送前检查预留 3 分钟，PR 自动检查与本地浏览器矩阵并行预留 15 分钟，合并、标签发布和双站验收预留 12 分钟。
+有新增数据或代码 PR、排队或失败重试时，报告超时阶段，保留所有必要检查。
+前序 PR 合并后立即检查后续 PR 的 base 和 head，若需要同步则尽早更新，避免等待过期的检查。
+
 发版是一个单独的小 PR：升 `[workspace.package].version`，并在 [CHANGELOG.md](CHANGELOG.md) 顶部写本版一节。开始前先从仓库实时状态核对基线（`Cargo.toml`、`git tag --sort=-v:refname | head -n 5`、`data/CURRENT`、`pipeline/data.lock.json`），不从文档示例数字推断版本。若上一版以来有 Web/CSS/E2E 改动，建议在改 `Cargo.toml` 之前先跑一次 `mise run e2e smoke` 或相关 spec 预检，以免因界面回归翻改版本号而触发两次 WASM 重编译。
 
 ```sh
@@ -228,12 +230,12 @@ mise exec -- bash devs/scripts/release-check.sh origin/master  # 应输出 relea
 python3 devs/scripts/release-policy.py notes v0.x.y .cache/release-notes.md   # 取出本版一节，作为 PR 说明
 git add Cargo.toml Cargo.lock CHANGELOG.md
 git commit -m "chore: release v0.x.y"
-# 先推分支开 Draft PR 并请求完整 CI，与本地 e2e release 并行执行以缩短总耗时：
+mise run check:pr   # 已安装 pre-push 钩子时由钩子运行
+# 版本 PR 自动跑完整验证。开 Draft 后立即并行跑本地浏览器矩阵。
 git push -u origin HEAD
 gh pr create --draft --title "chore: release v0.x.y" --body-file .cache/release-notes.md
-mise run ci release/v0.x.y
 mise run e2e release   # 须全部通过：本地完整浏览器套件（独享多核主机可加 --workers 6）
-# 两端均绿后再转为正式 PR 并核对合并前检查（PR gate 看 gh pr checks；workflow_dispatch 的 Full gate 按 run ID / headSha 核对）：
+# 两端均绿后再转为正式 PR，核对当前 head 的 PR gate 和 PR integration / Full gate。
 gh pr ready <PR号>
 gh pr checks <PR号>
 mise run ci-status --branch release/v0.x.y
@@ -241,7 +243,7 @@ mise run ci-status --branch release/v0.x.y
 
 - 浏览器套件只在本地运行（`mise run ci` 不再接受 `--e2e`）；层级与端口见[浏览器测试](docs/development-workflow.md#浏览器测试)。
   发版带新游戏补丁时，先完成 [§2 的新补丁验收](#2-新游戏补丁pobr-改锁)；仍须运行完整的 `e2e release`。
-- 若 `e2e release` 失败，**不要把修补提交到 `release/v0.x.y`**：先在针对 `origin/master` 的独立修复 PR 中修复并合入，再 `git fetch origin && git switch -C release/v0.x.y origin/master` 重建发版分支，将修复 PR 补入 `CHANGELOG.md`，重新提交、触发 `mise run ci release/v0.x.y` 并重跑 `e2e release`。
+- 若 `e2e release` 失败，**不要把修补提交到 `release/v0.x.y`**：先在针对 `origin/master` 的独立修复 PR 中修复并合入，再 `git fetch origin && git switch -C release/v0.x.y origin/master` 重建发版分支，将修复 PR 补入 `CHANGELOG.md`，重新提交、核对新的自动 CI 并重跑 `e2e release`。
 - 完整执行要点与常见坑恢复步骤见 [release-pobr skill](.agents/skills/release-pobr/SKILL.md)。
 
 CHANGELOG 的一节用英文写，读者依次是 pobr.win 的玩家、使用 WASM 包／CLI／数据包的开发者；写读者看到的变化，不写实现过程：
@@ -258,7 +260,7 @@ CHANGELOG 的一节用英文写，读者依次是 pobr.win 的玩家、使用 WA
 
 `release-policy.py` 检查标题与日期格式、`### Breaking changes` 小节和对比链接，不检查内容；内容由 review 核对。
 
-- PR 的 `plan checks` 作业运行同一项版本检查（“Validate version bump”）；`Cargo.toml`／`Cargo.lock` 的改动会选中全部轻量检查。
+- PR 的 `plan checks` 作业运行同一项版本检查（“Validate version bump”）；`Cargo.toml`／`Cargo.lock` 的改动会选中完整验证。
 - 用 merge commit 合并。确认 master 上的合并提交后，在它上面打 annotated tag 并推送：
 
   ```sh
@@ -304,7 +306,7 @@ tag 不可移动、不可删除。同一 tag 的失败作业可以重跑（重�
    mise run data:prepare
    ```
 
-   然后像 §2 一样开 PR、`mise run ci <分支>`（锁改变，冒烟 E2E 会运行）、合并。不要用 `data:bump` 手动 bump 回旧 Release：
+   然后像 §2 一样开 PR、核对自动完整验证和冒烟 E2E、合并。不要用 `data:bump` 手动 bump 回旧 Release：
    revert 恢复的是逐字节相同的锁。回退目标必须仍被当前代码接受：快照的 `contract_version` 须等于当前的
    `CONTRACT_VERSION`，`game/0.5.5.5-1` 及更早的游戏包（快照仍列 `i18n/`、不声明 `contract_version`）也会被拒绝；
    这种情况由 owner 发布修正后的新 Release，向前修复。想在 revert 之前先在本地试旧锁，用

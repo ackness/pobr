@@ -14,10 +14,11 @@ import subprocess
 
 
 AREAS = ("rust", "web", "scripts", "full", "candidate")
+CI_AREAS = ("web", "scripts", "full", "candidate")
 FULL_FILES = {
     "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "mise.toml", "mise.lock",
     "web/package.json", "web/pnpm-lock.yaml", "web/pnpm-workspace.yaml",
-    ".github/dependabot.yml", "devtools/ci_plan.py",
+    ".github/dependabot.yml", "devtools/ci_plan.py", "devtools/ci_data.py", "devtools/ci_reuse.py",
     "devs/scripts/release-policy.py", "devs/scripts/release-check.sh",
     "devs/scripts/check-workflows.sh",
     "devs/scripts/tool-versions.py", "devs/scripts/install-tool.py",
@@ -32,9 +33,6 @@ DATA_SMOKE_EVENTS = ("push", "workflow_dispatch")
 # against the prepared snapshot (test_workflows.py).
 DATA_DERIVED_WEB = {"web/src/lib/configGameRelevance.json"}
 INERT_FILES = {".github/pull_request_template.md", ".gitignore", "LICENSE", "LICENSE.md"}
-# Core engine crates and evergreen rules compile into WASM and runtime display output,
-# so PRs touching them must also run the `web` job (WASM contract + `display-audit.mjs --strict`).
-DISPLAY_AUDIT_PREFIXES = ("crates/", "rules/")
 
 
 def documentation(name):
@@ -46,14 +44,6 @@ def documentation(name):
                 or Path(name).name.lower().startswith("readme")
                 or name in DOCUMENTATION_SIDECARS)
     return name.startswith("docs/") and name.endswith((".png", ".jpg", ".jpeg", ".svg", ".webp"))
-
-
-def requires_display_audit(files):
-    """Whether any non-documentation file affects core engine/rules display output."""
-    return any(
-        not documentation(name) and name.startswith(DISPLAY_AUDIT_PREFIXES)
-        for name in files
-    )
 
 
 def wasm_schema_input(name):
@@ -103,20 +93,18 @@ def plan_for_event(files, event):
     if files is None:
         if event == "pull_request":
             raise ValueError("PR comparison base unavailable; cannot select checks safely")
-        return {area: area == "full" for area in AREAS}
+        return {area: area == "full" for area in CI_AREAS}
     affected = classify(files)
     if event == "pull_request":
-        # Shared/unknown inputs get every quick check. Integration runs on master
-        # or explicitly on this pushed ref, rather than rebuilding every PR edit.
-        if affected["full"]:
-            affected = {area: area in ("rust", "web", "scripts") for area in AREAS}
-        elif requires_display_audit(files):
-            affected["web"] = True
-        affected["candidate"] = REVIEW_LOCK in files
-        return affected
+        # Full validation already runs Rust, the Web bundle and automation.
+        # The review lock is a different snapshot from the production lock.
+        full = affected["rust"] or affected["full"]
+        return {"web": affected["web"] and not full,
+                "scripts": affected["scripts"] and not full,
+                "full": full, "candidate": REVIEW_LOCK in files}
     if event == "push":
-        return {area: area == "full" and any(affected.values()) for area in AREAS}
-    return {area: area == "full" for area in AREAS}
+        return {area: area == "full" and any(affected.values()) for area in CI_AREAS}
+    return {area: area == "full" for area in CI_AREAS}
 
 
 def data_smoke(files, event, ref_type):
@@ -205,7 +193,15 @@ def main(argv=None):
         base, head = None, "HEAD"
     files = changed_files(base, head)
     try:
-        emit(plan_for_event(files, event_name))
+        plan = plan_for_event(files, event_name)
+        if (event_name == "push" and plan["full"] and os.environ.get("GH_TOKEN")
+                and event.get("ref") == "refs/heads/master"):
+            from .ci_reuse import validated_run
+            previous = validated_run(os.environ["GITHUB_REPOSITORY"], base, head)
+            if previous:
+                plan["full"] = False
+                emit({"validated_run": previous}, "Reused PR validation")
+        emit(plan)
     except ValueError as error:
         raise SystemExit(str(error)) from error
     return 0

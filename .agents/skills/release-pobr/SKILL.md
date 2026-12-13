@@ -30,6 +30,13 @@ do not hardcode app or data versions here — always read live repository state.
 
 ## Fast-Release Runbook
 
+Target 30 minutes from the first related commit to deployment. Record upstream
+PR time separately. For the version step budget 3 minutes for preparation,
+15 for parallel PR checks and browser tests and 12 for publication and site
+verification. Report overruns and retain every required check. If a dependency
+merges, refresh any stale PR base immediately and verify the replacement head.
+The tag workflow always builds its own artifacts. Never publish PR artifacts.
+
 ### 1. Single-Shot Preflight (Live State, Clean Tree, Chromium)
 
 ```bash
@@ -85,14 +92,13 @@ git commit -m "chore: release v0.x.y"
 
 ### 4. Overlap Cloud CI with Local `e2e release` (Key Speedup)
 
-Cloud `PR gate` + `Full validation` (~5–6 min) and local `e2e release` (~8–12
-min) are independent on the committed tree. Launch cloud CI first via a draft PR
-so it runs concurrently with local Playwright:
+Open the draft PR to start the automatic Full gate. Run Playwright in parallel
+on the same committed tree.
 
 ```bash
+mise run check:pr  # Omit this manual invocation if the installed pre-push hook runs it.
 git push -u origin HEAD
 gh pr create --draft --title "chore: release v0.x.y" --body-file .cache/release-notes.md
-mise run ci release/v0.x.y
 ```
 
 Immediately run the full local browser release suite (increase `--workers` on
@@ -103,19 +109,19 @@ mise run e2e release --workers 6
 ```
 
 - Never mark the PR ready or merge until BOTH local `mise run e2e release` AND
-  cloud `Contribution checks` + `Full validation` succeed.
+  cloud `Contribution checks` including `PR integration / Full gate` succeed.
 - If `e2e release` fails: close or keep the draft PR parked, inspect
   `.cache/e2e/runs/<suite>/report.json`, land the fix in a separate PR against
   `origin/master`, then `git fetch origin && git switch -C release/v0.x.y origin/master`,
-  re-apply the bump + updated `CHANGELOG.md` (citing the fix PR), force-push the
-  draft branch, re-dispatch `mise run ci release/v0.x.y`, and re-run `e2e release`.
+  re-apply the bump and updated `CHANGELOG.md` (citing the fix PR), push a fresh
+  branch if needed, check the new automatic PR run and re-run `e2e release`.
 
 ### 5. Verify Gates, Merge, and Push Annotated Tag
 
 ```bash
 gh pr ready <PR#>
 gh pr checks <PR#>                              # verify PR gate on <head-sha>
-mise run ci-status --branch release/v0.x.y      # verify workflow_dispatch Full gate matches <head-sha>
+mise run ci-status --branch release/v0.x.y      # verify automatic Full gate matches <head-sha>
 gh pr merge <PR#> --merge --match-head-commit <head-sha> --delete-branch
 git fetch origin
 git log -1 --format='%H %s' origin/master      # must be the release PR merge commit (if master moved, detach & re-run e2e release)
@@ -167,7 +173,7 @@ git push origin v0.x.y
 7. **macOS Playwright keyboard shortcuts:** Browser-native paste/select must use
    `ControlOrMeta+...`, never hardcoded `Control+...`.
 8. **Missing Full CI gate on release PR:** `Cargo.toml`/`Cargo.lock` edits
-   require a green `mise run ci release/v0.x.y` (`Full gate`) on the current head before merge.
+   require the automatic `PR integration / Full gate` on the current head. Do not dispatch duplicate CI.
 9. **Transient GitHub API HTTP 502 during `gh run watch`:** Simply re-run
    `gh run watch <run-id> --exit-status`; do not treat a 502 watch drop as CI failure.
 10. **`builds:fetch` fails upstream (`missing or ambiguous latest-season snapshot` / 429):**

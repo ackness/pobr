@@ -88,6 +88,31 @@ class BuildDataTests(unittest.TestCase):
     def prepare(self, **kwargs):
         return build.prepare(self.lock_path, self.out, self.cache, self.shared, fetcher=self.fetch, **kwargs)
 
+    def test_ci_restore_checks_the_producer_identity_and_lock_before_install(self):
+        from devtools import ci_data
+        self.lock.pop("test_fixtures")
+        self.save()
+        stage = self.root / "shared"
+        self.out = stage / "bundle"
+        receipt = self.prepare()
+        expected = ci_data.share(stage, self.lock_path, self.cache)
+        self.assertEqual(expected, receipt["bundle_id"])
+        dest = self.installed()
+        ci_data.restore(stage, self.lock_path, dest.parent, expected)
+        self.assertEqual(bundle.data_inputs(dest, self.version)[1], self.lock["runtime_identity"])
+        with self.assertRaisesRegex(ValueError, "fixed identity"):
+            ci_data.restore(stage, self.lock_path, dest.parent, "0" * 64)
+        with self.assertRaisesRegex(ValueError, "producer bundle ID"):
+            ci_data.restore(stage, self.lock_path, dest.parent, "")
+        self.lock_path.write_bytes(self.lock_path.read_bytes() + b"\n")
+        with self.assertRaisesRegex(ValueError, "lock changed"):
+            ci_data.restore(stage, self.lock_path, dest.parent, expected)
+        self.save()
+        (self.out / "data/9.1/base/skills.json").write_bytes(b"[]")
+        with self.assertRaisesRegex(ValueError, "hash mismatch"):
+            ci_data.restore(stage, self.lock_path, dest.parent, expected)
+        self.assertEqual(bundle.data_inputs(dest, self.version)[1], self.lock["runtime_identity"])
+
     def installed(self, destination="installed/data"):
         data = self.root / destination
         data.mkdir(parents=True)

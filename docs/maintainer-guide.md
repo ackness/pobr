@@ -54,13 +54,13 @@
 
 | 改动 | 相关验收证据 |
 |------|------|
-| Rust 局部逻辑 / 算法 | 代码与调用方审阅、能复现变化的回归断言；需要时 `mise run verify <crate> <suite> [filter]`；合并前须有绿色的 `mise run ci <branch>` |
+| Rust 局部逻辑 / 算法 | 代码与调用方审阅、能复现变化的回归断言；需要时 `mise run verify <crate> <suite> [filter]`；合并前须有绿色的 `PR integration / Full gate` |
 | 词条规则 | 填写游戏来源与 `examples`；运行 `pobr-parity mod-audit --check` 与 `cargo test -p pobr-parity --test real_data` 校验合并规则与示例 |
-| 计算 / Modifier / parser | 定向机制用例；合并前须有绿色的 `mise run ci <branch>`（含 parity / reference 基线）；调查性 accuracy/triage 按批次另选 |
-| 跨 crate API / 数据结构 | 直接使用者的契约与回归用例；合并前须有绿色的 `mise run ci <branch>` |
+| 计算 / Modifier / parser | 定向机制用例；合并前须有绿色的 `PR integration / Full gate`（含 parity / reference 基线）；调查性 accuracy/triage 按批次另选 |
+| 跨 crate API / 数据结构 | 直接使用者的契约与回归用例；合并前须有绿色的 `PR integration / Full gate` |
 | Web TS / React / Worker | typecheck、相关 Vitest / Worker 测试；交互改动运行本地 [`mise run e2e`](development-workflow.md#浏览器测试)（`@smoke` 加受影响的 spec） |
 | Rust → WASM / Web 契约 | 完整 CI 重建 WASM、真实 WASM 契约与打包计算；交互影响用本地 `mise run e2e` |
-| 数据锁 bump | 审阅 `data:bump` 打印的身份差异；合并前须有绿色的 `mise run ci <branch>`（锁变化时含冒烟 E2E） |
+| 数据锁 bump | 审阅 `data:bump` 打印的身份差异；合并前须有绿色的 `PR integration / Full gate`（锁变化时含冒烟 E2E） |
 | 验证脚本 | `mise run check:workflows`（shell/Actions/Python/Node，不编译 Rust）；冷依赖场景验证安装顺序 |
 | 仅文档 | diff、链接与示例审阅；不运行产品构建，不额外创建固定 reviewer |
 
@@ -68,10 +68,10 @@
 - 行为修复保留回归断言和游戏依据；结果变化按 [Parity 体系](#parity-体系回归基准)区分引擎与数据轴。用例可交接为未运行，但不能省略验证责任或虚报结果。
 - 同一代码、依赖、工具链、features 和数据下的通过证据可复用。先修复并重跑失败的相关项，仅在影响范围改变时扩大验证。
 - 读码、review、`cargo check` 与运行时测试分别报告，不能互相冒充；通用 skill 的检查清单不覆盖本节。
-- **集中集成**：协调者先合并 worker 的变更与生成产物，再选一次批次验证，优先 `mise run ci <pushed-ref>`。`mise run gate` 保留为 warm checkout 上的显式本地方案，含额外 accuracy 报告；不要求与远端完整 CI 重复执行。修复后可用 `--only` 重跑本地失败步骤。
-- **CI 验收责任**：Rust、data 或 pipeline 改动合并前须有绿色的 `mise run ci <分支>`；其他改动按风险选择。
-  `PR gate` 只证明应运行的轻量检查通过，不能代替完整集成结论。
-  浏览器测试在本地分层运行（`mise run e2e <层级>`），每次发版前运行完整的 `release` 层；云端的数据锁冒烟例外、
+- **集中集成**：协调者先合并 worker 的变更与生成产物，再选一次批次验证，优先复用 PR 自动运行的完整 CI。`mise run gate` 保留为 warm checkout 上的显式本地方案，含额外 accuracy 报告；不要求与远端完整 CI 重复执行。修复后可用 `--only` 重跑本地失败步骤。
+- **CI 验收责任**：Rust、生产数据和管线改动合并前核对自动运行的 `PR integration / Full gate`。仅审阅锁的 PR 核对候选验证。
+  `PR gate` 要求所有选中的作业成功。已选完整 CI 时不额外手动派发。
+  浏览器测试在本地分层运行（`mise run e2e <层级>`），每次发版前运行完整的 `release` 层；云端的 PR 冒烟和数据锁检查、
   各类事件的触发范围、选路、分片与缓存复用见[开发工作流](development-workflow.md#ci-的责任与触发)，
   本地层级见[浏览器测试](development-workflow.md#浏览器测试)。
 - 上述合并前完整 CI 要求是 review 规则，合并前须核对当前 head 的 `Full gate` 状态。

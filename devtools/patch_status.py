@@ -385,7 +385,11 @@ def ci_evidence(sources, owner, workflow, sha, branch=None, *, rules=None):
         if run.get("conclusion") != "success":
             return record("blocked", f"Exact-SHA run conclusion: {run.get('conclusion')}", **evidence), None
         jobs = {job["name"]: job for job in run.get("jobs", [])}
-        for name, required_steps in (rules or CI_RULES)[(owner, workflow)].items():
+        required = (rules or CI_RULES)[(owner, workflow)]
+        if (owner == "pobr" and workflow == "pr.yml" and run["event"] == "push"
+                and run.get("headBranch") == "master" and "master integration / Full gate" not in jobs):
+            required = {"plan checks": ("Confirm validated PR tree",), "PR gate": ("Require every planned check",)}
+        for name, required_steps in required.items():
             job = jobs.get(name)
             if not job:
                 raise Unavailable(f"Required job evidence absent: {name}")
