@@ -8,6 +8,7 @@ from pathlib import Path
 import shlex
 import subprocess
 import time
+import tomllib
 
 from . import ROOT, ci_plan as planner
 CLIPPY_FEATURES = {
@@ -16,6 +17,46 @@ CLIPPY_FEATURES = {
     "pobr-build": ("benchmarks",),
     "pobr-wasm": ("diagnostics", "wasm"),
 }
+
+
+def version_only(files, root=ROOT):
+    """Only a clean version PR may leave the repeated suites to its automatic Full gate."""
+    if set(files) != {"Cargo.toml", "Cargo.lock", "CHANGELOG.md"}:
+        return False
+
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=root, text=True).strip()
+
+    try:
+        current = tomllib.loads((root / "Cargo.toml").read_text(encoding="utf-8"))
+        version = current["workspace"]["package"]["version"]
+        if git("branch", "--show-current") != f"release/v{version}" or git("status", "--porcelain"):
+            return False
+        base = git("merge-base", "origin/master", "HEAD")
+        if git("rev-parse", "origin/master") != base:
+            return False
+        previous = tomllib.loads(git("show", f"{base}:Cargo.toml"))
+        old = previous["workspace"]["package"]["version"]
+        previous["workspace"]["package"]["version"] = version
+        if old == version or previous != current:
+            return False
+
+        # Refuse dependency resolution drift, including a change to any external
+        # package, checksum, feature, or dependency edge in the lock.
+        inherited = set()
+        for pattern in current["workspace"]["members"]:
+            for member in root.glob(pattern):
+                package = tomllib.loads((member / "Cargo.toml").read_text(encoding="utf-8"))["package"]
+                if package.get("version") == {"workspace": True}:
+                    inherited.add(package["name"])
+        lock = tomllib.loads(git("show", f"{base}:Cargo.lock"))
+        for entry in lock["package"]:
+            if "source" not in entry and entry["name"] in inherited and entry["version"] == old:
+                entry["version"] = version
+                inherited.remove(entry["name"])
+        return not inherited and lock == tomllib.loads((root / "Cargo.lock").read_text(encoding="utf-8"))
+    except (OSError, KeyError, TypeError, ValueError, subprocess.CalledProcessError):
+        return False
 
 
 def touched_packages(files, root=ROOT, full=False):
@@ -100,6 +141,10 @@ def steps_for(plan, packages, root=ROOT, quick=False):
             *([] if quick else [["test:worker"]]),
         )]
     if (plan["scripts"] or plan["full"]) and not quick:
+        # Use the same PATH lookup as check-workflows.sh, before costly builds.
+        steps.insert(0, ("Python preflight", root, [
+            "python3", "-c", "import ensurepip, sys, venv; print(sys.executable, ensurepip.version())",
+        ]))
         steps.append(("Automation contracts", root, ["bash", "devs/scripts/check-workflows.sh"]))
     elif (packages or plan["web"]) and not quick:
         steps.append(("Architecture invariants", root, ["python3", "-m", "unittest", "devs/scripts/test_architecture.py"]))
@@ -117,8 +162,11 @@ def run_steps(steps, root=ROOT):
             print(error, flush=True)
             code = 1
         results.append((label, code, time.monotonic() - started))
-        if label == "Rust fmt" and code:
-            print("Format check failed; stopping before compilation.", flush=True)
+        if label == "Python preflight" and code:
+            print("Python needs venv and ensurepip. Try MISE_ACTIVATE_AGGRESSIVE=1 mise run check:pr.", flush=True)
+            break
+        if label in ("Release policy", "Rust fmt") and code:
+            print(f"{label} failed; stopping before compilation.", flush=True)
             break
     print("\nLocal check summary:", flush=True)
     for label, code, elapsed in results:
@@ -137,6 +185,16 @@ def main(argv=None):
     try:
         files = planner.local_changed_files(ROOT)
         plan = planner.classify(files)
+        if not args.quick and version_only(files):
+            print("Local plan: version metadata only. PR integration and release E2E remain required.")
+            if args.plan_only:
+                return 0
+            return run_steps([
+                ("Release policy", ROOT, ["python3", "devs/scripts/release-policy.py", "bump", "origin/master", "--offline"]),
+                ("Rust fmt", ROOT, ["cargo", "fmt", "--all", "--check"]),
+                ("Locked workspace", ROOT, ["cargo", "check", "--locked", "--offline", "--workspace",
+                                             "--all-targets", "--features", "pobr-wasm/wasm"]),
+            ])
         print(f"Local plan ({len(files)} changed files): "
               + (", ".join(area for area, selected in plan.items() if selected) or "docs only / no checks"),
               flush=True)
@@ -159,7 +217,7 @@ def main(argv=None):
         return 1
     finally:
         if plan.get("full"):
-            print("Full change: mise run ci <branch> must be green before merging.", flush=True)
+            print("Full change: verify the automatic PR integration / Full gate before merging.", flush=True)
 
 
 if __name__ == "__main__":

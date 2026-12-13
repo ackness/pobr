@@ -201,6 +201,14 @@ version.workspace = true
                 with self.subTest(code=code, flags=flags):
                     self.assert_error(self.run_policy("bump", self.base, *flags), "ls-remote failed")
 
+    def test_offline_preflight_requires_valid_notes_and_versions_without_tag_lookup(self):
+        self.set_version("0.0.10")
+        self.env["REMOTE_EXIT"] = "128"
+        self.assert_output(self.run_policy("bump", self.base, "--offline"), "release=true")
+        (self.root / "CHANGELOG.md").unlink()
+        self.assert_error(self.run_policy("bump", self.base, "--offline"), "CHANGELOG.md")
+        self.assertFalse((self.root / "remote-calls.jsonl").exists())
+
     def test_bump_rejects_downgrade(self):
         self.set_version("0.0.8")
         self.assert_error(self.run_policy("bump", self.base), "must increase")

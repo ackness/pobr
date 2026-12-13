@@ -243,7 +243,7 @@ def remote_tags(*patterns):
             for ref, sha in refs.items() if not ref.endswith("^{}")}
 
 
-def bump(base, allow_existing_tag=False, detect_only=False):
+def bump(base, allow_existing_tag=False, detect_only=False, *, offline=False):
     manifest = read_toml(ROOT / "Cargo.toml")
     new = workspace_version(manifest)
     base_sha = commit(base)
@@ -275,6 +275,8 @@ def bump(base, allow_existing_tag=False, detect_only=False):
             )
     check_lock(manifest, new)
     changelog_section(new)
+    if offline:
+        return "release", True
     tag = f"v{new}"
     tags = remote_tags(f"refs/tags/{tag}", f"refs/tags/{tag}^{{}}")
     if tag in tags and not (allow_existing_tag and tags[tag] == commit("HEAD")):
@@ -348,6 +350,7 @@ def main(argv=None):
     bump_parser = commands.add_parser("bump", help="validate a workspace version change")
     bump_parser.add_argument("base")
     bump_parser.add_argument("--allow-existing-tag", action="store_true")
+    bump_parser.add_argument("--offline", action="store_true", help="Local preflight only; the PR must check remote tags")
     detect_parser = commands.add_parser("detect", help="detect a version change without validation or network")
     detect_parser.add_argument("base")
     notes_parser = commands.add_parser("notes", help="write the tag's CHANGELOG section as release notes")
@@ -360,7 +363,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         if args.command == "bump":
-            result = bump(args.base, args.allow_existing_tag)
+            result = bump(args.base, args.allow_existing_tag, offline=args.offline)
         elif args.command == "detect":
             result = bump(args.base, detect_only=True)
         elif args.command == "tag":
