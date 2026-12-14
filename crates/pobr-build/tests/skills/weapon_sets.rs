@@ -738,6 +738,20 @@ Basket Trap
         "Cluster Traps should penalize FireTrapPlayer damaging effect once (0.7), got {cluster_ratio}"
     );
 
+    // The selected Fireball is a separate gem. Its unrestricted selection
+    // must not fall back to the first identified gem's TrapTool requirement.
+    let fireball_set1 = import_build(&multi_trap_xml(
+        false,
+        3,
+        r#"<Gem enabled="true" level="20" skillId="FireballPlayer"/>"#,
+        "",
+    ))
+    .unwrap()
+    .build;
+    assert_eq!(
+        pobr_build::resolve_main_skill_selection(&fireball_set1, data),
+        Some((0, 3, "FireballPlayer".into()))
+    );
     let fireball_plain = import_build(&multi_trap_xml(
         true,
         3,

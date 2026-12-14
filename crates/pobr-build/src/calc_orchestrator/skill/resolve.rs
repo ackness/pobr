@@ -152,6 +152,15 @@ pub(crate) fn from_corrupted_gem(data: &BuildData, group: &SocketGroup) -> bool 
     selected_group_effect(data, group).is_some_and(|effect| source_gem(data, group, &effect).2)
 }
 
+/// Only groups built without gem slots use the legacy group-level ID.
+fn origin_id(group: &SocketGroup, gem_index: usize) -> Option<&str> {
+    if group.gem_skills.is_empty() {
+        group.active_skill_id.as_deref()
+    } else {
+        group.gem_skills.get(gem_index).map(|g| g.skill_id.as_str())
+    }
+}
+
 /// The gem an effect comes from: its id, its own level and whether it is
 /// corrupted.
 fn source_gem<'a>(
@@ -549,27 +558,25 @@ pub(crate) fn bind_required_weapon_sets(build: &Build, data: &BuildData) -> Opti
         if group.weapon_set.is_some() {
             continue;
         }
-        let required = selected_group_effect(data, group)
-            .and_then(|active| {
-                data.granted_effects
-                    .get(active.skill_id)
-                    .and_then(required_weapon_classes)
-                    .or_else(|| {
-                        group
-                            .gem_skills
-                            .get(active.gem_index)
-                            .and_then(|gem| data.granted_effects.get(&gem.skill_id))
-                            .and_then(required_weapon_classes)
-                    })
-            })
-            .or_else(|| {
-                group
-                    .active_skill_id
-                    .as_deref()
-                    .and_then(|id| data.granted_effects.get(id))
-                    .filter(|effect| !effect.is_support)
-                    .and_then(required_weapon_classes)
-            });
+        // An unrestricted selection is authoritative. The group's fallback
+        // ID can belong to a different gem in a multi-skill import.
+        let required = if let Some(active) = selected_group_effect(data, group) {
+            data.granted_effects
+                .get(active.skill_id)
+                .and_then(required_weapon_classes)
+                .or_else(|| {
+                    origin_id(group, active.gem_index)
+                        .and_then(|id| data.granted_effects.get(id))
+                        .and_then(required_weapon_classes)
+                })
+        } else {
+            group
+                .active_skill_id
+                .as_deref()
+                .and_then(|id| data.granted_effects.get(id))
+                .filter(|effect| !effect.is_support)
+                .and_then(required_weapon_classes)
+        };
         let Some(required) = required else { continue };
         if !here.is_some_and(|class| required.contains(&class))
             && there.is_some_and(|class| required.contains(&class))
