@@ -208,6 +208,14 @@ pub fn armour_reduction(armour: f64, raw_hit: f64) -> f64 {
 /// `<Src>ConvertTo<Dst>` / `<Src>GainAs<Dst>` mod names are built by concatenating this table
 /// (the parse table in W0.1 is the contract).
 const MATRIX_RESOURCES: [&str; 5] = ["Armour", "Evasion", "EnergyShield", "Life", "Mana"];
+/// Flags prohibiting conversion out of the matching [`MATRIX_RESOURCES`] pool.
+const MATRIX_CANNOT_CONVERT_FLAGS: [Option<&str>; MATRIX_RESOURCES.len()] = [
+    None,
+    None,
+    Some("EnergyShieldCannotBeConverted"),
+    None,
+    None,
+];
 /// Number of defence resources (the `MATRIX_RESOURCES` prefix: Armour/Evasion/EnergyShield).
 const MATRIX_DEFENCE_COUNT: usize = 3;
 /// Body Armour slot ID (`EquipmentSlot::BodyArmour.id()`, the slot the doubling flag applies to).
@@ -420,6 +428,8 @@ pub(crate) struct DefenceTerms {
     pub(crate) slot_parts: Vec<DefenceSlotPart>,
     /// The `<Stat>Total` channel, added after increases.
     flat_after: f64,
+    /// Resource override (`<Stat> OVERRIDE`), replacing base, slots, scaling, and totals.
+    override_value: Option<f64>,
     pub(crate) value: f64,
 }
 
@@ -427,6 +437,16 @@ impl DefenceTerms {
     /// The steps from the starting value to `value`. `db` and `cfg` are the
     /// ones the terms were computed with.
     pub(crate) fn formula(&self, db: &ModDb, cfg: &CalcConfig, stat: &str) -> StatFormula {
+        let mut steps = FormulaBuilder::default();
+        if let Some(value) = self.override_value {
+            steps.set(FormulaOp::Override, value, value);
+            steps.converted(self.converted_pct);
+            let rounded = steps.current().round().max(0.0);
+            if rounded != steps.current() {
+                steps.set(FormulaOp::Round, 0.0, rounded);
+            }
+            return steps.finish(self.value);
+        }
         // Lines scoped to one item slot get their own step even when that
         // slot has no such defence and they add nothing.
         let single = [stat];
@@ -438,7 +458,6 @@ impl DefenceTerms {
         };
         let slot_scoped = db.sum_by_name(ModType::Inc, cfg, names) != self.inc
             || db.more_by_name(cfg, names) != self.more;
-        let mut steps = FormulaBuilder::default();
         if self.base != 0.0 {
             steps.set(FormulaOp::Base, self.base, self.base);
         }
@@ -495,6 +514,9 @@ pub(crate) fn defence_resource_terms_and_totals(
     let mut conv = [[0.0_f64; MATRIX_RESOURCES.len()]; MATRIX_RESOURCES.len()];
     let mut total_conv = [0.0_f64; MATRIX_RESOURCES.len()];
     for s in 0..MATRIX_RESOURCES.len() {
+        if MATRIX_CANNOT_CONVERT_FLAGS[s].is_some_and(|flag| db.flag(cfg, flag)) {
+            continue;
+        }
         for t in 0..MATRIX_RESOURCES.len() {
             if s == t {
                 continue;
@@ -583,6 +605,7 @@ pub(crate) fn defence_resource_terms_and_totals(
     let mut total_received = [0.0_f64; MATRIX_RESOURCES.len()];
     let mut total_sources_received: [Vec<Modifier>; MATRIX_RESOURCES.len()] = Default::default();
     let mut kept_total = [0.0_f64; MATRIX_DEFENCE_COUNT];
+    let mut defence_overrides = [None; MATRIX_DEFENCE_COUNT];
     let mut extra_ward = 0.0;
     for s in 0..MATRIX_RESOURCES.len() {
         // The global base at this source's processing time = the input base stat + the global
@@ -591,28 +614,39 @@ pub(crate) fn defence_resource_terms_and_totals(
         let global_flat = db.sum_global_only_by_name(ModType::Base, cfg, &[global_base_names[s]]);
         // A maximum that is set ("Maximum Life is 1") is the amount converted
         // from: 5% of a Maximum Life of 1 converts next to nothing.
-        let global_s = db
-            .override_(cfg, global_base_names[s])
-            .unwrap_or(base_inputs[s] + global_flat + received[s]);
+        // When a defence pool itself is overridden (e.g. Geofri's Sanctuary or
+        // "Removes all Energy Shield"), don't also carry equipped slot bases
+        // or the separate Total channel through conversions out of that pool.
+        let override_s = db.override_(cfg, global_base_names[s]);
+        let global_s = override_s.unwrap_or(base_inputs[s] + global_flat + received[s]);
         // Total channel input = `<Src>Total` BASE + amounts converted in by earlier sources'
         // total (:1331/:1364, serial and structured the same way).
         let total_name = MATRIX_TOTAL_NAMES[s];
-        let total_s =
-            db.sum_global_only_by_name(ModType::Base, cfg, &[total_name]) + total_received[s];
-        let mut total_sources: Vec<Modifier> = db
-            .named(total_name)
-            .filter(|m| m.mod_type == ModType::Base && m.slot_name().is_none() && m.matches(cfg))
-            .filter_map(|m| {
-                let value = m.effective_number(cfg)?;
-                // Conditions and per-stat scaling have already been evaluated.
-                // Preserve attribution, without evaluating the source's tags twice.
-                let mut source = Modifier::number(total_name, ModType::Base, value);
-                source.source = m.source.clone();
-                source.origin = m.origin.clone();
-                Some(source)
-            })
-            .collect();
-        total_sources.extend(total_sources_received[s].iter().cloned());
+        let (total_s, total_sources) = if s < MATRIX_DEFENCE_COUNT && override_s.is_some() {
+            defence_overrides[s] = override_s;
+            slots[s].clear();
+            (0.0, Vec::new())
+        } else {
+            let total_s =
+                db.sum_global_only_by_name(ModType::Base, cfg, &[total_name]) + total_received[s];
+            let mut total_sources: Vec<Modifier> = db
+                .named(total_name)
+                .filter(|m| {
+                    m.mod_type == ModType::Base && m.slot_name().is_none() && m.matches(cfg)
+                })
+                .filter_map(|m| {
+                    let value = m.effective_number(cfg)?;
+                    // Conditions and per-stat scaling have already been evaluated.
+                    // Preserve attribution, without evaluating the source's tags twice.
+                    let mut source = Modifier::number(total_name, ModType::Base, value);
+                    source.source = m.source.clone();
+                    source.origin = m.origin.clone();
+                    Some(source)
+                })
+                .collect();
+            total_sources.extend(total_sources_received[s].iter().cloned());
+            (total_s, total_sources)
+        };
         let is_defence_src = s < MATRIX_DEFENCE_COUNT;
         if is_defence_src {
             let own_gear = terms[s].flat + terms[s].gear_adjusted;
@@ -700,7 +734,7 @@ pub(crate) fn defence_resource_terms_and_totals(
         if is_defence_src {
             // Shrink the source once: only ConvertTo counts toward totalConversion, GainAs
             // doesn't reduce the source (:1352/:1360).
-            let keep = (100.0 - total_conv[s]) / 100.0;
+            let keep = super::formula::FormulaBuilder::retained_fraction(total_conv[s]);
             for (_, value) in slots[s].iter_mut() {
                 *value *= keep;
             }
@@ -714,6 +748,19 @@ pub(crate) fn defence_resource_terms_and_totals(
     // 4) Per-slot aggregation of defence resources (:1374-1381, equivalent to the old scaled_defence_stat)
     let mut out = [0.0_f64; MATRIX_DEFENCE_COUNT];
     for (s, value) in out.iter_mut().enumerate() {
+        if let Some(override_value) = defence_overrides[s] {
+            let keep = super::formula::FormulaBuilder::retained_fraction(total_conv[s]);
+            *value = (override_value * keep).round().max(0.0);
+            terms[s].override_value = Some(override_value);
+            terms[s].gained_after = 0.0;
+            terms[s].inc = 0.0;
+            terms[s].more = 1.0;
+            terms[s].slot_scaled = 0.0;
+            terms[s].slot_parts.clear();
+            terms[s].flat_after = 0.0;
+            terms[s].value = *value;
+            continue;
+        }
         // Global inc/more scaling name set (see [`defence_scaling_names`] for the combined-name semantics).
         let names = DEFENCE_SCALING_NAMES[s];
         let global_inc = db.sum_global_only_by_name(ModType::Inc, cfg, names);
@@ -1702,4 +1749,145 @@ pub fn enemy_crit_effect(
 ) -> f64 {
     let scale = 1.0 - reduction.reduction_pct / 100.0;
     round(1.0 + enemy_crit_chance / 100.0 * (enemy_crit_damage / 100.0) * scale)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{ActorBaseStats, FormulaOp};
+    use super::*;
+    use crate::ModTag;
+    use crate::calc::keystones::DefenceKeystones;
+    use pobr_data::prelude::ModType;
+
+    fn slotted_es_mod(slot: &str, value: f64) -> Modifier {
+        Modifier::number("EnergyShield", ModType::Base, value)
+            .with_tag(ModTag::SlotName(slot.into()))
+    }
+
+    #[test]
+    fn defence_override_replaces_slots_scaling_and_totals() {
+        let mut db = ModDb::new();
+        db.add_list([
+            slotted_es_mod("weapon2", 129.0),
+            slotted_es_mod("helmet", 151.0),
+            Modifier::number("EnergyShield", ModType::Base, 50.0),
+            Modifier::number("EnergyShield", ModType::Inc, 80.0),
+            Modifier::number("EnergyShield", ModType::More, 25.0),
+            Modifier::number("EnergyShieldTotal", ModType::Base, 100.0),
+            Modifier::number("EnergyShield", ModType::Override, 267.0).with_tag(
+                ModTag::PercentStat {
+                    stat: "Strength".into(),
+                    percent: Some(1.0),
+                },
+            ),
+        ]);
+        let mut cfg = CalcConfig::new();
+        cfg.stats.insert("Strength".into(), 620.0);
+        cfg.multipliers.insert("Strength".into(), 620.0);
+        let ks = DefenceKeystones::from_db(&db, &cfg);
+
+        let (res, terms, _) =
+            defence_resource_terms_and_totals(&db, &cfg, &ActorBaseStats::default(), &ks);
+        // PercentStat evaluates ceil(267 * 620 / 100) = 1656 without adding gear/total/scaling.
+        assert_eq!(res.energy_shield, 1656.0);
+        let formula = terms[2].formula(&db, &cfg, "EnergyShield");
+        assert_eq!(formula.value, 1656.0);
+        assert!(matches!(formula.steps[0].op, FormulaOp::Override));
+    }
+
+    #[test]
+    fn defence_zero_override_zeroes_energy_shield_and_armour_even_with_gear() {
+        let mut db = ModDb::new();
+        db.add_list([
+            Modifier::number("Armour", ModType::Base, 500.0)
+                .with_tag(ModTag::SlotName("bodyarmour".into())),
+            Modifier::number("Armour", ModType::Inc, 100.0),
+            Modifier::number("Armour", ModType::Override, 0.0),
+            slotted_es_mod("helmet", 300.0),
+            Modifier::number("EnergyShieldTotal", ModType::Base, 200.0),
+            Modifier::number("EnergyShieldConvertToMana", ModType::Base, 100.0),
+            Modifier::number("EnergyShield", ModType::Override, 0.0),
+        ]);
+        let cfg = CalcConfig::new();
+        let ks = DefenceKeystones::from_db(&db, &cfg);
+
+        let res = calc_defence_resources(&db, &cfg, &ActorBaseStats::default(), &ks);
+        assert_eq!(res.armour, 0.0);
+        assert_eq!(res.energy_shield, 0.0);
+        // Overridden 0 ES suppresses both slotted ES and EnergyShieldTotal propagation.
+        assert_eq!(res.extra_mana, 0.0);
+        assert_eq!(res.extra_mana_total, 0.0);
+    }
+
+    #[test]
+    fn energy_shield_cannot_be_converted_blocks_conversion_but_preserves_gain_as() {
+        let mut db = ModDb::new();
+        db.add_list([
+            slotted_es_mod("helmet", 151.0),
+            Modifier::number("EnergyShieldTotal", ModType::Base, 100.0),
+            Modifier::number("EnergyShield", ModType::Override, 267.0).with_tag(
+                ModTag::PercentStat {
+                    stat: "Strength".into(),
+                    percent: Some(1.0),
+                },
+            ),
+            Modifier::flag("EnergyShieldCannotBeConverted"),
+            Modifier::number("EnergyShieldConvertToMana", ModType::Base, 100.0),
+        ]);
+        let mut cfg = CalcConfig::new();
+        cfg.stats.insert("Strength".into(), 620.0);
+        cfg.multipliers.insert("Strength".into(), 620.0);
+        let ks = DefenceKeystones::from_db(&db, &cfg);
+
+        let res = calc_defence_resources(&db, &cfg, &ActorBaseStats::default(), &ks);
+        assert_eq!(res.energy_shield, 1656.0);
+        assert_eq!(res.extra_mana, 0.0);
+        assert_eq!(res.extra_mana_total, 0.0);
+
+        db.add_mod(Modifier::number(
+            "EnergyShieldGainAsMana",
+            ModType::Base,
+            10.0,
+        ));
+        let with_gain_as = calc_defence_resources(&db, &cfg, &ActorBaseStats::default(), &ks);
+        assert_eq!(with_gain_as.energy_shield, 1656.0);
+        assert!((with_gain_as.extra_mana - 165.6).abs() < 1e-9);
+        assert_eq!(with_gain_as.extra_mana_total, 0.0);
+    }
+
+    #[test]
+    fn energy_shield_nonzero_override_shrinks_under_partial_and_full_conversion() {
+        for (conv_pct, expected_es, expected_mana) in [(50.0, 50.0, 50.0), (100.0, 0.0, 100.0)] {
+            let mut db = ModDb::new();
+            db.add_list([
+                Modifier::number("EnergyShield", ModType::Override, 100.0),
+                Modifier::number("EnergyShieldConvertToMana", ModType::Base, conv_pct),
+            ]);
+            let cfg = CalcConfig::new();
+            let ks = DefenceKeystones::from_db(&db, &cfg);
+            let (res, terms, _) =
+                defence_resource_terms_and_totals(&db, &cfg, &ActorBaseStats::default(), &ks);
+            assert_eq!(res.energy_shield, expected_es, "conv={conv_pct}");
+            assert_eq!(res.extra_mana, expected_mana, "conv={conv_pct}");
+            assert_eq!(res.extra_mana_total, 0.0);
+            let formula = terms[2].formula(&db, &cfg, "EnergyShield");
+            assert_eq!(formula.value, expected_es);
+            assert_eq!(formula.steps.last().unwrap().result, formula.value);
+        }
+
+        // Binary64 edge case: 105 * (1 - 90/100) vs 105 * ((100 - 90) / 100) must agree on rounding.
+        let mut db = ModDb::new();
+        db.add_list([
+            Modifier::number("EnergyShield", ModType::Override, 105.0),
+            Modifier::number("EnergyShieldConvertToMana", ModType::Base, 90.0),
+        ]);
+        let cfg = CalcConfig::new();
+        let ks = DefenceKeystones::from_db(&db, &cfg);
+        let (res, terms, _) =
+            defence_resource_terms_and_totals(&db, &cfg, &ActorBaseStats::default(), &ks);
+        assert_eq!(res.energy_shield, 11.0);
+        let formula = terms[2].formula(&db, &cfg, "EnergyShield");
+        assert_eq!(formula.value, 11.0);
+        assert_eq!(formula.steps.last().unwrap().result, formula.value);
+    }
 }

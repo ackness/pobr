@@ -412,6 +412,34 @@ pub fn merge_flasks_charms(env: &mut Env) {
         if is_life_flask && db.flag(cfg, "CannotUseLifeFlasks") && !constant {
             continue;
         }
+        let is_mana_flask = !is_charm
+            && spec.map_or_else(
+                || base_name.contains("Mana Flask"),
+                |item| item.base.mana > 0.0,
+            );
+        let slot_cannot_be_used = !is_charm
+            && spec.is_some_and(|item| {
+                db.flag(
+                    cfg,
+                    &crate::calc::utility::local_name(&item.slot, "UtilityCannotBeUsed"),
+                )
+            });
+        // Record past-8s flask use before the player-recipient check: flags like
+        // FlasksDoNotApplyToPlayer suppress flask buffs and active-use conditions,
+        // while usable flasks that can be activated still count as used.
+        if !is_charm
+            && carrier.name.as_str() == FLASK_BUFF_LIST_NAME
+            && !slot_cannot_be_used
+            && !(is_life_flask && db.flag(cfg, "CannotUseLifeFlasks"))
+        {
+            conditions.push("UsedFlaskPast8Seconds".to_string());
+            if is_life_flask {
+                conditions.push("UsedLifeFlaskPast8Seconds".to_string());
+            }
+            if is_mana_flask {
+                conditions.push("UsedManaFlaskPast8Seconds".to_string());
+            }
+        }
         if is_charm {
             if charm_budget < 1.0 {
                 continue; // :1640-1643 over the charm limit.
@@ -445,7 +473,7 @@ pub fn merge_flasks_charms(env: &mut Env) {
             if is_life_flask && !cannot_recover_life {
                 conditions.push("UsingLifeFlask".to_string());
             }
-            if base_name.contains("Mana Flask") {
+            if is_mana_flask {
                 conditions.push("UsingManaFlask".to_string());
             }
         }
@@ -476,6 +504,31 @@ pub fn merge_flasks_charms(env: &mut Env) {
     }
     for condition in conditions {
         env.cfg.conditions.insert(condition, true);
+    }
+    apply_past_8s_condition_implications(&mut env.cfg);
+}
+
+/// Derives PoE2 1.0 past-8-second charge consumption and flask-use conditions
+/// from explicit shorter-window consumption or typed 8s flask use inputs without
+/// conflating held removable charges or constant/active-effect-only states with use.
+pub fn apply_past_8s_condition_implications(cfg: &mut crate::CalcConfig) {
+    if cfg.multiplier("EnduranceChargesConsumedRecently") > 0.0
+        || cfg.condition("ConsumedEnduranceChargeRecently")
+    {
+        cfg.conditions
+            .insert("ConsumedEnduranceChargePast8Seconds".to_string(), true);
+    }
+    if cfg.condition("ConsumedFrenzyChargeRecently") {
+        cfg.conditions
+            .insert("ConsumedFrenzyChargePast8Seconds".to_string(), true);
+    }
+    if cfg.condition("ConsumedPowerChargeRecently") {
+        cfg.conditions
+            .insert("ConsumedPowerChargePast8Seconds".to_string(), true);
+    }
+    if cfg.condition("UsedLifeFlaskPast8Seconds") || cfg.condition("UsedManaFlaskPast8Seconds") {
+        cfg.conditions
+            .insert("UsedFlaskPast8Seconds".to_string(), true);
     }
 }
 

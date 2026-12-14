@@ -237,7 +237,7 @@ pub(super) fn inject_buffs_and_heralds(
         session.add_buff_skill(spec);
     }
     for spec in pobr_rules::skill_env::flame_wall_buff_specs(
-        build,
+        &scope,
         data,
         scope.gem_property_bonuses(),
         session.config(),
@@ -247,7 +247,7 @@ pub(super) fn inject_buffs_and_heralds(
     // 4b'. Player-side buffs granted by supports (Precision I/II → Accuracy INC,
     //     sup_dex.lua:4181-4250) → BuffSpec(kind=Buff); buff_pass's Buff branch
     //     (CalcPerform.lua:1949-1962) applies the BuffEffect multiplier zone before merging into the player db.
-    for spec in support_buff_specs(context, build, data) {
+    for spec in support_buff_specs(context, scope) {
         session.add_buff_skill(spec);
     }
 
@@ -768,6 +768,7 @@ pub(super) fn inject_main_skill_mods(
             skill_id,
             ctx.main.main_stat_set_index,
             super::skill::resolve::gemling_quality_flag(build, data),
+            Some(ctx.scope.weapons()),
         ));
 
         // 1b-iii. Trigger chain:

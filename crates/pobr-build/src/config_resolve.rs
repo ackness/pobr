@@ -70,6 +70,9 @@ const EXPLICIT_BOOLEAN_CONDITIONS: &[(&str, &str)] = &[
     ("conditionEnemyFrozen", "EnemyFrozen"),
     ("conditionEnemyShocked", "EnemyShocked"),
     ("conditionEnemyElectrocuted", "EnemyElectrocuted"),
+    ("conditionSkillIsBoosted", "Boosted"),
+    ("conditionAmbushingSkill", "AmbushingSkill"),
+    ("conditionInStealth", "InStealth"),
 ];
 
 /// The enemy conditions for the five PoE2 elemental ailment types.

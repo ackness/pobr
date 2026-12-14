@@ -25,7 +25,9 @@ use crate::skill_env::stat_map::{
     StatMapCtx, curse_stat_modifiers, debuff_stat_modifiers, mapped_effect_stat_modifiers_observed,
     mapped_stat_modifiers, player_buff_stat_modifiers, player_buff_stat_modifiers_by_stat,
 };
-use crate::skill_env::support::{GroupSupportJudgement, SupportCandidate, judge_group_supports};
+use crate::skill_env::support::{
+    GroupSupportJudgement, SupportCandidate, judge_group_supports_with_weapons,
+};
 use crate::skill_env::{EnabledGroup, GemInput};
 use pobr_calc::calc::{BuffKind, BuffSpec, WarcrySpec};
 use pobr_calc::model::modifier::mark_resistance_expansions;
@@ -46,6 +48,35 @@ impl<T: StatSetLookup + EffectLookup + StatMapLookup + GemPropertyLookup + Minio
 {
 }
 
+fn effective_active_weapon_restrictions<'a>(
+    group: &EnabledGroup<'a>,
+    data: &'a (impl EffectLookup + ?Sized),
+    active_skill_id: &str,
+) -> &'a [String] {
+    if let Some(active) = data.effect(active_skill_id)
+        && !active.weapon_restrictions.is_empty()
+    {
+        return active.weapon_restrictions.as_slice();
+    }
+    group
+        .gems
+        .iter()
+        .find_map(|gem| {
+            if gem.skill_id == active_skill_id {
+                return None;
+            }
+            let host = data.effect(&gem.skill_id)?;
+            (!host.is_support
+                && !host.weapon_restrictions.is_empty()
+                && data
+                    .additional_effects(&gem.skill_id)
+                    .iter()
+                    .any(|id| id == active_skill_id))
+            .then_some(host.weapon_restrictions.as_slice())
+        })
+        .unwrap_or(&[])
+}
+
 /// Runs the group support judgement for `skill_id` over an [`EnabledGroup`]:
 /// assembles candidates from the group's gems + additional granted effects
 /// (the engine-semantics counterpart of `pobr-build`'s `judge_group_supports`).
@@ -54,19 +85,31 @@ pub fn group_judgement<'a>(
     data: &'a (impl EffectLookup + ?Sized),
     skill_id: &str,
 ) -> GroupSupportJudgement {
+    group_judgement_with_weapons(group, data, skill_id, group.equipped_weapon_classes)
+}
+
+/// [`group_judgement`] with optional runtime equipped weapon item classes for
+/// weapon-restricted supports (`SupportWeaponRestrictions`).
+pub fn group_judgement_with_weapons<'a>(
+    group: &EnabledGroup<'a>,
+    data: &'a (impl EffectLookup + ?Sized),
+    skill_id: &str,
+    equipped_weapon_classes: Option<&[String]>,
+) -> GroupSupportJudgement {
     use std::collections::HashSet;
 
-    let active_skill_types: HashSet<String> = data
-        .effect(skill_id)
+    let active_effect = data.effect(skill_id);
+    let active_skill_types: HashSet<String> = active_effect
         .map(|e| e.skill_types.iter().cloned().collect())
         .unwrap_or_default();
-    let cannot_be_supported = data.effect(skill_id).is_some_and(|e| e.cannot_be_supported);
+    let cannot_be_supported = active_effect.is_some_and(|e| e.cannot_be_supported);
 
     let candidates: Vec<SupportCandidate<'a>> = group
         .gems
         .iter()
         .enumerate()
         .flat_map(|(i, g)| {
+            let from_active_gem = data.effect(&g.skill_id).is_some_and(|e| !e.is_support);
             std::iter::once(g.skill_id.as_str())
                 .chain(
                     data.additional_effects(&g.skill_id)
@@ -80,15 +123,19 @@ pub fn group_judgement<'a>(
                             gem_index: i,
                             effect_id: id,
                             effect,
+                            from_active_gem,
                         })
                 })
         })
         .collect();
 
-    judge_group_supports(
+    let active_weapon_restrictions = effective_active_weapon_restrictions(group, data, skill_id);
+    judge_group_supports_with_weapons(
         &active_skill_types,
         cannot_be_supported,
         group.from_gem,
+        active_weapon_restrictions,
+        equipped_weapon_classes.or(group.equipped_weapon_classes),
         &candidates,
     )
 }
@@ -135,33 +182,110 @@ pub fn supported_gem_index(
     data: &dyn BuffEnv,
     support_index: usize,
 ) -> Option<usize> {
-    group.gems.iter().position(|gem| {
-        data.effect(&gem.skill_id)
-            .is_some_and(|effect| !effect.is_support)
-            && gem_judgements(group, data, &gem.skill_id)
+    support_host_index(group, data, support_index).ok()
+}
+
+fn weapon_rejection(rejection: &super::RejectedSupport, host: &str) -> Option<String> {
+    let crate::ingest::skill_source::SkillGatingError::IncompatibleWeapon { support, active } =
+        &rejection.reason
+    else {
+        return None;
+    };
+    Some(format!(
+        "Support:{}:host={host}: incompatible weapon class (requires [{}], available [{}])",
+        rejection.effect_id,
+        support.join(", "),
+        active.join(", ")
+    ))
+}
+
+/// Find the granting link's actual host. A support's own child is never
+/// evidence that the support applies to a skill in this group.
+pub fn support_host_index(
+    group: &EnabledGroup<'_>,
+    data: &dyn BuffEnv,
+    support_index: usize,
+) -> Result<usize, String> {
+    let support_id = &group
+        .gems
+        .get(support_index)
+        .ok_or("Missing support slot")?
+        .skill_id;
+    let mut rejection = None;
+    for (index, gem) in group.gems.iter().enumerate() {
+        if !data.effect(&gem.skill_id).is_some_and(|e| !e.is_support) {
+            continue;
+        }
+        for judgement in gem_judgements(group, data, &gem.skill_id) {
+            if judgement
+                .compatible
                 .iter()
-                .any(|judgement| {
-                    judgement
-                        .compatible
-                        .iter()
-                        .any(|support| support.gem_index == support_index)
-                })
+                .any(|s| s.gem_index == support_index && s.effect_id == *support_id)
+            {
+                return Ok(index);
+            }
+            if rejection.is_none() {
+                rejection = judgement
+                    .rejected
+                    .iter()
+                    .filter(|s| s.gem_index == support_index && s.effect_id == *support_id)
+                    .find_map(|s| weapon_rejection(s, &gem.skill_id));
+            }
+        }
+    }
+    Err(rejection
+        .unwrap_or_else(|| format!("Support:{support_id}: no compatible host for granted skill")))
+}
+
+/// Active targets for support compatibility. Keep the original ordinals,
+/// and only expose a support's child when that support has a host.
+pub fn support_targets<'a>(
+    group: &'a EnabledGroup<'a>,
+    data: &'a dyn BuffEnv,
+) -> impl Iterator<Item = super::ActiveEffect<'a>> + 'a {
+    let gems = group.gems.iter().map(|g| {
+        (
+            g.skill_id.as_str(),
+            g.gem_level,
+            g.quality,
+            g.stat_set_index,
+        )
+    });
+    super::group_active_effects(gems, data).filter(move |effect| {
+        let origin = &group.gems[effect.gem_index];
+        !data.effect(&origin.skill_id).is_some_and(|e| e.is_support)
+            || supported_gem_index(group, data, effect.gem_index).is_some()
     })
 }
 
-/// Injects the **compatible** support gems' modifiers for `active_skill_id` in `group`
-/// (the support-side half of the skill-group → modifier translation).
-///
-/// The current scope is **global** (correct semantics under a single-main-skill build:
-/// every support's multiplier applies to the one skill being calculated); per-skill tag
-/// isolation for multiple main skills is deferred until the flag system is wired up.
+/// Host active-skill context for support evaluation and weapon gating.
+#[derive(Debug, Clone, Copy)]
+pub struct SupportHost<'a> {
+    pub skill_id: &'a str,
+    pub stat_set_index: Option<u32>,
+    pub use_alt_quality: bool,
+    pub equipped_weapon_classes: Option<&'a [String]>,
+}
+
+/// Injects compatible support modifiers for one active skill in this group.
 pub fn support_modifiers(
     ctx: &mut StatMapCtx<'_>,
     group: &EnabledGroup<'_>,
     data: &dyn BuffEnv,
     active_skill_id: &str,
 ) -> Vec<Modifier> {
-    support_modifiers_observed(ctx, group, data, active_skill_id, None, false, None)
+    support_modifiers_observed(
+        ctx,
+        group,
+        data,
+        SupportHost {
+            skill_id: active_skill_id,
+            stat_set_index: None,
+            use_alt_quality: false,
+            equipped_weapon_classes: None,
+        },
+        None,
+    )
 }
 
 /// Maps the calculated host's complete compatible support payload and records
@@ -183,11 +307,26 @@ pub fn support_modifiers_with_limits(
         ctx,
         group,
         data,
-        active_skill_id,
-        host_stat_set_index,
-        use_alt_quality,
+        SupportHost {
+            skill_id: active_skill_id,
+            stat_set_index: host_stat_set_index,
+            use_alt_quality,
+            equipped_weapon_classes: None,
+        },
         Some(limits),
     )
+}
+
+/// [`support_modifiers_with_limits`] with explicit [`SupportHost`] (including
+/// optional equipped weapon item classes for runtime weapon restriction gating).
+pub fn support_modifiers_with_limits_and_weapons(
+    ctx: &mut StatMapCtx<'_>,
+    group: &EnabledGroup<'_>,
+    data: &dyn BuffEnv,
+    host: SupportHost<'_>,
+    limits: &mut Vec<String>,
+) -> Vec<Modifier> {
+    support_modifiers_observed(ctx, group, data, host, Some(limits))
 }
 
 fn stat_on_skill_and_judged_supports(
@@ -285,12 +424,51 @@ fn support_modifiers_observed(
     ctx: &mut StatMapCtx<'_>,
     group: &EnabledGroup<'_>,
     data: &dyn BuffEnv,
-    active_skill_id: &str,
-    host_stat_set_index: Option<u32>,
-    use_alt_quality: bool,
+    host: SupportHost<'_>,
     mut limits: Option<&mut Vec<String>>,
 ) -> Vec<Modifier> {
-    let judgement = group_judgement(group, data, active_skill_id);
+    let active_skill_id = host.skill_id;
+    let host_stat_set_index = host.stat_set_index;
+    let use_alt_quality = host.use_alt_quality;
+    let equipped_weapon_classes = host.equipped_weapon_classes;
+    let judgement =
+        group_judgement_with_weapons(group, data, active_skill_id, equipped_weapon_classes);
+    if let Some(limits) = limits.as_deref_mut()
+        && judgement.rejected.iter().any(|r| {
+            matches!(
+                r.reason,
+                crate::ingest::skill_source::SkillGatingError::IncompatibleWeapon { .. }
+            )
+        })
+    {
+        let scoped = EnabledGroup {
+            equipped_weapon_classes: equipped_weapon_classes.or(group.equipped_weapon_classes),
+            ..*group
+        };
+        let mut other_judgements = Vec::new();
+        for effect in support_targets(&scoped, data) {
+            if effect.skill_id != active_skill_id {
+                other_judgements.push(group_judgement(&scoped, data, effect.skill_id));
+            }
+            other_judgements.extend(super::minions::minion_support_judgements(
+                &scoped,
+                data,
+                effect.skill_id,
+            ));
+        }
+        for rej in &judgement.rejected {
+            if let Some(message) = weapon_rejection(rej, active_skill_id) {
+                let accepted_elsewhere = other_judgements.iter().any(|j| {
+                    j.compatible
+                        .iter()
+                        .any(|c| c.gem_index == rej.gem_index && c.effect_id == rej.effect_id)
+                });
+                if !accepted_elsewhere {
+                    limits.push(message);
+                }
+            }
+        }
+    }
     let prev_double_chance = ctx.consumed_charge_benefit_double_chance;
     ctx.consumed_charge_benefit_double_chance =
         group_consumed_charge_benefit_double_chance_with_judgement(
@@ -380,6 +558,37 @@ fn support_modifiers_observed(
                     }
                 }
             }
+            if let Some((long_fuse_value, quality_value)) =
+                take_long_fuse_detonation_damage(&mut stats)
+                && long_fuse_value != 0.0
+            {
+                let host_set_key = host_set_key.get_or_insert_with(|| {
+                    data.selected_set_key(active_skill_id, host_stat_set_index)
+                });
+                const LONG_FUSE_STAT: &str = "support_long_fuse_detonation_damage_+%_final";
+                if long_fuse_applies_to_host_set(active_skill_id, host_set_key.as_deref()) {
+                    let modifier = long_fuse_modifier(
+                        &sup.effect_id,
+                        gem.quality,
+                        LONG_FUSE_STAT,
+                        long_fuse_value,
+                        quality_value,
+                    );
+                    let detail = format!(
+                        "data={:?}",
+                        vec![("Damage".to_string(), "MORE", long_fuse_value)]
+                    );
+                    ctx.record(LONG_FUSE_STAT, sup.effect_id.clone(), "mapped", detail);
+                    mods.push(modifier);
+                } else {
+                    ctx.record(
+                        LONG_FUSE_STAT,
+                        sup.effect_id.clone(),
+                        "mapped",
+                        "data=[]".to_string(),
+                    );
+                }
+            }
             mods.extend(mapped_effect_stat_modifiers_observed(
             ctx,
             &stats,
@@ -428,8 +637,149 @@ fn support_modifiers_observed(
             mods.push(m);
         }
     }
+    if let Some(throw_host_id) = trap_throw_host_effect(group, data, active_skill_id) {
+        let throw_judgement =
+            group_judgement_with_weapons(group, data, throw_host_id, equipped_weapon_classes);
+        for sup in &throw_judgement.compatible {
+            if judgement
+                .compatible
+                .iter()
+                .any(|c| c.gem_index == sup.gem_index && c.effect_id == sup.effect_id)
+            {
+                continue;
+            }
+            let gem = &group.gems[sup.gem_index];
+            let set_index = support_stat_set_index(sup, group.gems);
+            let mut stats = data.effect_stats_with_quality(
+                &sup.effect_id,
+                gem.gem_level,
+                gem.quality,
+                set_index,
+                use_alt_quality,
+            );
+            for segment in [&mut stats.base, &mut stats.quality] {
+                segment.retain(|row| row.stat == "support_clustertrap_damage_+%_final");
+            }
+            if stats.base.is_empty() && stats.quality.is_empty() {
+                continue;
+            }
+            let set_key = data.selected_set_key(&sup.effect_id, set_index);
+            mods.extend(mapped_effect_stat_modifiers_observed(
+                ctx,
+                &stats,
+                SourceId::new(SourceKind::SupportGem, &sup.effect_id),
+                &sup.effect_id,
+                set_key.as_deref(),
+                gem.quality,
+                |_, _| {},
+            ));
+        }
+    }
     ctx.consumed_charge_benefit_double_chance = prev_double_chance;
     mods
+}
+
+fn trap_throw_host_effect<'a>(
+    group: &EnabledGroup<'a>,
+    data: &dyn BuffEnv,
+    active_skill_id: &str,
+) -> Option<&'a str> {
+    let active_effect = data.effect(active_skill_id)?;
+    if !active_effect
+        .skill_types
+        .iter()
+        .any(|t| t == "TriggeredByTrap")
+    {
+        return None;
+    }
+    group.gems.iter().find_map(|gem| {
+        if gem.skill_id == active_skill_id {
+            return None;
+        }
+        let host = data.effect(&gem.skill_id)?;
+        (!host.is_support
+            && host.skill_types.iter().any(|t| t == "ThrowsTrap")
+            && data
+                .additional_effects(&gem.skill_id)
+                .iter()
+                .any(|id| id == active_skill_id))
+        .then_some(gem.skill_id.as_str())
+    })
+}
+
+fn take_long_fuse_detonation_damage(
+    stats: &mut crate::skill_env::EffectStats,
+) -> Option<(f64, f64)> {
+    const STAT: &str = "support_long_fuse_detonation_damage_+%_final";
+    let mut found = false;
+    let mut base_sum = 0.0;
+    let mut quality_sum = 0.0;
+    stats.base.retain(|row| {
+        if row.stat == STAT {
+            found = true;
+            base_sum += row.value;
+            false
+        } else {
+            true
+        }
+    });
+    stats.quality.retain(|row| {
+        if row.stat == STAT {
+            found = true;
+            quality_sum += row.value;
+            false
+        } else {
+            true
+        }
+    });
+    found.then_some((base_sum + quality_sum, quality_sum))
+}
+
+fn long_fuse_applies_to_host_set(active_skill_id: &str, host_set_key: Option<&str>) -> bool {
+    let key = host_set_key.unwrap_or("1");
+    match active_skill_id {
+        "EarthquakePlayer"
+        | "GravenStakesPlayer"
+        | "ToxicGrowthPlayer"
+        | "ToxicGrowthRogueExileRanger2"
+        | "ClusterTrapPlayer"
+        | "PestilentVolleyPlayer" => key == "2",
+        "ExplosiveSpearPlayer" | "ExplosiveSpearRogueExileHuntress2" => matches!(key, "2" | "3"),
+        "ClusterGrenadePlayer" => matches!(key, "1" | "2"),
+        "OilGrenadePlayer" | "OilGrenadeRogueExileMercenary1" | "ToxicGrenadePlayer" => key == "1",
+        _ => true,
+    }
+}
+
+fn long_fuse_modifier(
+    effect_id: &str,
+    quality: u32,
+    stat: &str,
+    total_value: f64,
+    quality_value: f64,
+) -> Modifier {
+    let origin = if quality_value != 0.0 {
+        let quality_label = format!("gem.{effect_id}.q{quality}");
+        ModifierSource::new(SourceId::new(
+            SourceKind::GemQuality,
+            format!("{quality_label}.{stat}"),
+        ))
+        .with_parent(SourceId::new(
+            SourceKind::SupportGem,
+            format!("{effect_id}.{stat}"),
+        ))
+        .with_raw_text(format!(
+            "{quality_label} {stat} (base {} + quality {quality_value} = {total_value})",
+            total_value - quality_value,
+        ))
+    } else {
+        ModifierSource::new(SourceId::new(
+            SourceKind::SupportGem,
+            format!("{effect_id}.{stat}"),
+        ))
+        .with_raw_text(format!("{effect_id} {stat} ({total_value})"))
+    };
+    Modifier::number("Damage", ModType::More, total_value).with_origin(origin)
 }
 
 fn frostfire_1_0(stats: &mut crate::skill_env::EffectStats) -> (Option<Modifier>, bool) {
@@ -582,12 +932,20 @@ pub fn buff_skill_specs(
     };
     groups.for_each_enabled_group(&mut |group| {
         for (idx, gem) in group.gems.iter().enumerate() {
-            let level_gem = data
+            let level_gem = if data
                 .effect(&gem.skill_id)
-                .filter(|effect| effect.is_support)
-                .and_then(|_| supported_gem_index(&group, data, idx))
-                .and_then(|index| group.gems.get(index))
-                .unwrap_or(gem);
+                .is_some_and(|effect| effect.is_support)
+            {
+                if data.additional_effects(&gem.skill_id).is_empty() {
+                    continue;
+                }
+                let Some(host) = supported_gem_index(&group, data, idx) else {
+                    continue;
+                };
+                &group.gems[host]
+            } else {
+                gem
+            };
             // Primary granted effect + additional granted effects (the
             // overlay/gem_effects.json foreign key; vendor builds an independent
             // activeSkill for each gem's additionalGrantedEffectId1..N — e.g. a
@@ -1377,9 +1735,12 @@ pub fn warcry_skill_specs(
                 ctx,
                 &group,
                 data,
-                &gem.skill_id,
-                gem.stat_set_index,
-                use_alt_quality,
+                SupportHost {
+                    skill_id: &gem.skill_id,
+                    stat_set_index: gem.stat_set_index,
+                    use_alt_quality,
+                    equipped_weapon_classes: None,
+                },
                 None,
             ));
             if let Some(ms) = effect.cast_time {

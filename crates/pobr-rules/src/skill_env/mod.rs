@@ -19,11 +19,13 @@ mod triggers;
 mod weapon;
 
 pub use buff_specs::{
-    BuffEnv, buff_skill_specs, exposure_support_modifiers, flame_wall_buff_specs, gem_judgements,
-    group_consumed_charge_benefit_double_chance, group_judgement, groups_inflict_exposure,
-    skill_crushing_on_hit, skill_inflicting_incision, skill_inflicting_withered,
-    strongest_skill_blind, support_buff_specs, support_buff_specs_filtered, support_modifiers,
-    support_modifiers_with_limits, supported_gem_index, warcry_skill_specs,
+    BuffEnv, SupportHost, buff_skill_specs, exposure_support_modifiers, flame_wall_buff_specs,
+    gem_judgements, group_consumed_charge_benefit_double_chance, group_judgement,
+    group_judgement_with_weapons, groups_inflict_exposure, skill_crushing_on_hit,
+    skill_inflicting_incision, skill_inflicting_withered, strongest_skill_blind,
+    support_buff_specs, support_buff_specs_filtered, support_host_index, support_modifiers,
+    support_modifiers_with_limits, support_modifiers_with_limits_and_weapons, support_targets,
+    supported_gem_index, warcry_skill_specs,
 };
 pub use buffs::{
     ReservationDb, ReservationLookup, buff_skill_name, herald_skill_names,
@@ -69,12 +71,14 @@ pub use stat_map::{
     mapped_stat_modifiers, player_buff_stat_modifiers,
 };
 pub use support::{
-    CompatibleSupport, GroupSupportJudgement, SupportCandidate, judge_group_supports,
+    CompatibleSupport, GroupSupportJudgement, RejectedSupport, SupportCandidate,
+    judge_group_supports, judge_group_supports_with_weapons,
 };
 pub use triggers::{
-    RecognizedTrigger, TriggerCtx, TriggerEnv, TriggerSubCalc, push_source_stat_mods,
-    recognize_trigger_config, source_cond_matches, trigger_modifiers,
+    RecognizedTrigger, TriggerCtx, TriggerEnv, TriggerSubCalc, is_invoked_by_meta,
+    push_source_stat_mods, recognize_trigger_config, source_cond_matches, trigger_modifiers,
 };
+pub(crate) use weapon::parse_per_shield_defence_stat;
 pub use weapon::{
     WeaponContribution, WeaponContributionLookup, WeaponItemLookup, can_dual_wield,
     dual_wield_off_hand_contribution, dual_wield_off_hand_contribution_with_giants_blood,

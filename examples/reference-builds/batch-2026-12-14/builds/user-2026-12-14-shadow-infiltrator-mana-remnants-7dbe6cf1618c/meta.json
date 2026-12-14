@@ -1,0 +1,26 @@
+{
+  "name": "user-2026-12-14-shadow-infiltrator-mana-remnants-7dbe6cf1618c",
+  "source": {
+    "site": "poe.ninja",
+    "league": "Conquerors of Wraeclast",
+    "game_version": "1.0",
+    "collected_at": "2026-12-14",
+    "selection": "user-collected-season-1-0",
+    "game_version_evidence": {
+      "xml_tree_version": "1_0"
+    }
+  },
+  "character": {
+    "class": "Shadow",
+    "ascendancy": "Infiltrator",
+    "level": 97,
+    "main_skill": "Mana Remnants"
+  },
+  "pob": {
+    "target_version": "0_1",
+    "main_socket_group": 4,
+    "code_sha256": "7dbe6cf1618c4fb589aab7a1589dd4da53af741a15ca1f2569fb5fb2feedc2e8",
+    "code_chars": 9952,
+    "decoded_bytes": 31608
+  }
+}

@@ -1628,7 +1628,22 @@ impl CalculationSession {
     pub fn hand_stat_mods(&self, stat: &str, pass: usize) -> Vec<crate::ModEvaluation<'_>> {
         let names = self.stat_mod_names_cow(stat);
         let cfg = self.stat_cfg(stat, pass);
-        self.env.player.mod_db.evaluate_names_by_name(&*cfg, &names)
+        let db = &self.env.player.mod_db;
+        let mut rows = db.evaluate_names_by_name(&*cfg, &names);
+        if matches!(stat, "StunThreshold" | "AilmentThreshold")
+            && db.flag(&cfg, "StunAndAilmentThresholdESAddedUsesMana")
+        {
+            let cfg_mana = super::stun::threshold_mana_cfg(&cfg, self.env.player.output.mana);
+            for row in &mut rows {
+                if row.active
+                    && super::stun::uses_mana_for_threshold_es_addition(db, &cfg, row.modifier)
+                    && let Some(val) = row.modifier.effective_number(&cfg_mana)
+                {
+                    row.value = Some(val);
+                }
+            }
+        }
+        rows
     }
 
     /// `(BASE sum, INC sum, MORE product)` of the modifiers `stat`'s stage
@@ -1642,8 +1657,19 @@ impl CalculationSession {
         let names = self.stat_mod_names_cow(stat);
         let cfg = self.stat_cfg(stat, pass);
         let db = &self.env.player.mod_db;
+        let base = if matches!(stat, "StunThreshold" | "AilmentThreshold") {
+            super::stun::sum_threshold_base_inner(
+                db,
+                &cfg,
+                stat,
+                self.env.player.output.mana,
+                false,
+            )
+        } else {
+            db.sum_by_name(ModType::Base, &*cfg, &names)
+        };
         (
-            db.sum_by_name(ModType::Base, &*cfg, &names),
+            base,
             db.sum_by_name(ModType::Inc, &*cfg, &names),
             db.more_by_name(&*cfg, &names),
         )

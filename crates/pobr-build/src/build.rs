@@ -216,6 +216,7 @@ impl SocketGroup {
     ) -> pobr_rules::skill_env::EnabledGroup<'a> {
         pobr_rules::skill_env::EnabledGroup {
             gems,
+            equipped_weapon_classes: None,
             active_in_weapon_set: true,
             from_gem: self.from_gem(),
             slot: self.slot.as_deref(),

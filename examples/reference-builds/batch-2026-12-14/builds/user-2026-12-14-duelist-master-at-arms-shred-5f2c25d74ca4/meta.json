@@ -1,0 +1,26 @@
+{
+  "name": "user-2026-12-14-duelist-master-at-arms-shred-5f2c25d74ca4",
+  "source": {
+    "site": "poe.ninja",
+    "league": "Conquerors of Wraeclast",
+    "game_version": "1.0",
+    "collected_at": "2026-12-14",
+    "selection": "user-collected-season-1-0",
+    "game_version_evidence": {
+      "xml_tree_version": "1_0"
+    }
+  },
+  "character": {
+    "class": "Duelist",
+    "ascendancy": "Master at Arms",
+    "level": 92,
+    "main_skill": "Shred"
+  },
+  "pob": {
+    "target_version": "0_1",
+    "main_socket_group": 1,
+    "code_sha256": "5f2c25d74ca40d6e310ba69c09d5526d6a52ca4ffeb9e2c0ce037030a353066f",
+    "code_chars": 9700,
+    "decoded_bytes": 31770
+  }
+}

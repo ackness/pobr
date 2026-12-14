@@ -1,0 +1,26 @@
+{
+  "name": "user-2026-12-14-shadow-infiltrator-pounce-6e92aa2c7a4e",
+  "source": {
+    "site": "poe.ninja",
+    "league": "Conquerors of Wraeclast",
+    "game_version": "1.0",
+    "collected_at": "2026-12-14",
+    "selection": "user-collected-season-1-0",
+    "game_version_evidence": {
+      "xml_tree_version": "1_0"
+    }
+  },
+  "character": {
+    "class": "Shadow",
+    "ascendancy": "Infiltrator",
+    "level": 95,
+    "main_skill": "Pounce"
+  },
+  "pob": {
+    "target_version": "0_1",
+    "main_socket_group": 4,
+    "code_sha256": "6e92aa2c7a4ed0424f40a308effefb0aa288a3d68d57cd19e3a3e623739e4469",
+    "code_chars": 10372,
+    "decoded_bytes": 34218
+  }
+}

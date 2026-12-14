@@ -443,6 +443,74 @@ impl BuildData {
                     }
                 }
             }
+            // Unambiguous live active gem display names override unlinked/secondary
+            // effect stems (e.g. "Fire Trap" -> FireTrapThrowPlayer rather than
+            // FireTrapPlayer), while ambiguous live active names keep the
+            // deterministic stem fallback.
+            let mut active_by_name: std::collections::BTreeMap<
+                String,
+                std::collections::BTreeSet<&str>,
+            > = std::collections::BTreeMap::new();
+            for gem in self.skill_gems.values() {
+                if gem.is_support {
+                    continue;
+                }
+                let Some(effect_id) = gem.granted_effect_id.as_deref() else {
+                    continue;
+                };
+                if !self.granted_effects.contains_key(effect_id) {
+                    continue;
+                }
+                let Some(name) = self.base_item_names.get(&gem.id) else {
+                    continue;
+                };
+                if name.trim().is_empty() || name == "Coming Soon" || name.starts_with("Metadata/")
+                {
+                    continue;
+                }
+                active_by_name
+                    .entry(normalize_gem_name(name))
+                    .or_default()
+                    .insert(effect_id);
+            }
+            for (norm_name, effect_ids) in active_by_name {
+                if effect_ids.len() == 1
+                    && let Some(effect_id) = effect_ids.into_iter().next()
+                {
+                    lookup.insert(norm_name, effect_id.to_owned());
+                }
+            }
+            // Live support gem display names (sorted by gem id for determinism)
+            // take precedence over both stems and active display names (e.g.
+            // SupportGemBlind "Surprise Attack" -> SupportBlindPlayer, and shared
+            // Unleash/Crater/Bone Shrapnel/Accelerated Growth/Elemental Discharge
+            // names -> support), while keeping legacy stem aliases (e.g. "Blind" ->
+            // SupportBlindPlayer).
+            let mut supports: Vec<&SkillGemDef> = self
+                .skill_gems
+                .values()
+                .filter(|gem| {
+                    gem.is_support
+                        && gem
+                            .granted_effect_id
+                            .as_deref()
+                            .is_some_and(|id| self.granted_effects.contains_key(id))
+                })
+                .collect();
+            supports.sort_by(|a, b| a.id.cmp(&b.id));
+            for gem in supports {
+                let Some(effect_id) = gem.granted_effect_id.as_deref() else {
+                    continue;
+                };
+                let Some(name) = self.base_item_names.get(&gem.id) else {
+                    continue;
+                };
+                if name.trim().is_empty() || name == "Coming Soon" || name.starts_with("Metadata/")
+                {
+                    continue;
+                }
+                lookup.insert(normalize_gem_name(name), effect_id.to_owned());
+            }
             lookup
         })
     }
@@ -940,6 +1008,8 @@ mod tests {
             minion_uses: vec![],
             minion_has_item_set: false,
             ignore_minion_types: false,
+            weapon_restrictions: vec![],
+            support_weapon_restrictions: vec![],
             skill_types: vec![],
         }
     }
@@ -969,6 +1039,132 @@ mod tests {
             assert_eq!(lookup["doliterallynothing"], "DoLiterallyNothing");
             assert_eq!(lookup["firebol"], "FirebolPlayer");
         }
+    }
+
+    #[test]
+    fn live_support_display_name_overrides_non_live_stem_while_keeping_legacy_stem() {
+        let mut data = BuildData::empty();
+        data.granted_effects.insert(
+            "SupportBlindPlayer".into(),
+            effect("SupportBlindPlayer", true),
+        );
+        data.granted_effects.insert(
+            "SupportSurpriseAttackPlayer".into(),
+            effect("SupportSurpriseAttackPlayer", true),
+        );
+        data.base_item_names.insert(
+            "Metadata/Items/Gems/SupportGemBlind".into(),
+            "Surprise Attack".into(),
+        );
+        data.skill_gems.insert(
+            "Metadata/Items/Gems/SupportGemBlind".into(),
+            SkillGemDef {
+                id: "Metadata/Items/Gems/SupportGemBlind".into(),
+                gem_type: Some(1),
+                gem_colour: Some(2),
+                min_level_req: 1,
+                str_pct: 0,
+                dex_pct: 100,
+                int_pct: 0,
+                is_support: true,
+                gem_effect_id: Some("BlindSupport".into()),
+                granted_effect_id: Some("SupportBlindPlayer".into()),
+                additional_granted_effect_ids: vec![],
+                gem_tags: vec!["support".into()],
+                level_requirements: vec![],
+            },
+        );
+        let lookup = data.effect_id_by_normalized_name();
+        assert_eq!(lookup["surpriseattack"], "SupportBlindPlayer");
+        assert_eq!(lookup["blind"], "SupportBlindPlayer");
+    }
+
+    #[test]
+    fn live_active_gem_display_name_overrides_secondary_stem_while_ambiguous_keeps_stem() {
+        let mut data = BuildData::empty();
+        for (id, sup) in [
+            ("FireTrapPlayer", false),
+            ("FireTrapThrowPlayer", false),
+            ("SparkPlayer", false),
+            ("UniqueEarthboundTriggeredSparkPlayer", false),
+            ("UnleashPlayer", false),
+            ("SupportUnleashPlayer", true),
+        ] {
+            data.granted_effects.insert(id.into(), effect(id, sup));
+        }
+        let gem = |id: &str, sup: bool, ge: &str| SkillGemDef {
+            id: id.into(),
+            gem_type: Some(1),
+            gem_colour: Some(2),
+            min_level_req: 1,
+            str_pct: 0,
+            dex_pct: 50,
+            int_pct: 50,
+            is_support: sup,
+            gem_effect_id: None,
+            granted_effect_id: Some(ge.into()),
+            additional_granted_effect_ids: vec![],
+            gem_tags: vec![],
+            level_requirements: vec![],
+        };
+        data.base_item_names.insert(
+            "Metadata/Items/Gems/SkillGemFireTrap".into(),
+            "Fire Trap".into(),
+        );
+        data.skill_gems.insert(
+            "Metadata/Items/Gems/SkillGemFireTrap".into(),
+            gem(
+                "Metadata/Items/Gems/SkillGemFireTrap",
+                false,
+                "FireTrapThrowPlayer",
+            ),
+        );
+        data.base_item_names
+            .insert("Metadata/Items/Gems/SkillGemSpark".into(), "Spark".into());
+        data.skill_gems.insert(
+            "Metadata/Items/Gems/SkillGemSpark".into(),
+            gem("Metadata/Items/Gems/SkillGemSpark", false, "SparkPlayer"),
+        );
+        data.base_item_names.insert(
+            "Metadata/Items/Gem/SkillGemUniqueEarthboundTriggeredSpark".into(),
+            "Spark".into(),
+        );
+        data.skill_gems.insert(
+            "Metadata/Items/Gem/SkillGemUniqueEarthboundTriggeredSpark".into(),
+            gem(
+                "Metadata/Items/Gem/SkillGemUniqueEarthboundTriggeredSpark",
+                false,
+                "UniqueEarthboundTriggeredSparkPlayer",
+            ),
+        );
+        data.base_item_names.insert(
+            "Metadata/Items/Gem/SkillGemAscendancyUnleash".into(),
+            "Unleash".into(),
+        );
+        data.skill_gems.insert(
+            "Metadata/Items/Gem/SkillGemAscendancyUnleash".into(),
+            gem(
+                "Metadata/Items/Gem/SkillGemAscendancyUnleash",
+                false,
+                "UnleashPlayer",
+            ),
+        );
+        data.base_item_names.insert(
+            "Metadata/Items/Gems/SupportGemUnleash".into(),
+            "Unleash".into(),
+        );
+        data.skill_gems.insert(
+            "Metadata/Items/Gems/SupportGemUnleash".into(),
+            gem(
+                "Metadata/Items/Gems/SupportGemUnleash",
+                true,
+                "SupportUnleashPlayer",
+            ),
+        );
+        let lookup = data.effect_id_by_normalized_name();
+        assert_eq!(lookup["firetrap"], "FireTrapThrowPlayer");
+        assert_eq!(lookup["spark"], "SparkPlayer");
+        assert_eq!(lookup["unleash"], "SupportUnleashPlayer");
     }
 
     #[test]

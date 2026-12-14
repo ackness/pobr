@@ -71,7 +71,7 @@ pub(in crate::calc_orchestrator) fn buff_skill_specs(
         .and_then(|item| data.base_item(&item.base.to_string()))
         .map(|base| base.item_class.as_str());
     let mut specs =
-        pobr_rules::skill_env::buff_skill_specs(&mut ctx, build, data, bonuses, use_alt_quality);
+        pobr_rules::skill_env::buff_skill_specs(&mut ctx, &scope, data, bonuses, use_alt_quality);
     // A weapon-restricted debuff skill (e.g. Oil Grenade requiring a Crossbow,
     // Oil Barrage requiring a Talisman) cannot apply its debuff when the active
     // weapon set does not hold a compatible weapon.
@@ -113,11 +113,11 @@ pub(in crate::calc_orchestrator) fn buff_skill_specs(
 /// active_skill → falls back to the effect id), while vendor uses statMap's
 /// effectName (this only affects `AffectedBy<name>` condition naming, which has no
 /// consumer currently).
-pub(crate) fn support_buff_specs(
+pub(in crate::calc_orchestrator) fn support_buff_specs(
     context: &mut CalculationContext,
-    build: &Build,
-    data: &BuildData,
+    scope: SelectionScope<'_>,
 ) -> Vec<BuffSpec> {
+    let (build, data) = (scope.build, scope.data);
     let active_weapon_class = build
         .items
         .get(&pobr_data::item::EquipmentSlot::Weapon1)
@@ -126,7 +126,7 @@ pub(crate) fn support_buff_specs(
     let mut ctx = context.stat_map_ctx();
     pobr_rules::skill_env::support_buff_specs_filtered(
         &mut ctx,
-        build,
+        &scope,
         data,
         super::resolve::gemling_quality_flag(build, data),
         |group, active_id| {
@@ -201,7 +201,7 @@ pub(in crate::calc_orchestrator) fn spirit_reservation_modifiers(
     let use_alt_quality = super::resolve::gemling_quality_flag(build, data);
     let bonuses = scope.gem_property_bonuses();
     pobr_rules::skill_env::spirit_reservation_modifiers(
-        build,
+        &scope,
         data,
         db,
         character,
@@ -243,7 +243,7 @@ pub(in crate::calc_orchestrator) fn warcry_skill_specs(
     let mut ctx = context.stat_map_ctx();
     pobr_rules::skill_env::warcry_skill_specs(
         &mut ctx,
-        build,
+        &scope,
         data,
         bonuses,
         super::resolve::gemling_quality_flag(build, data),

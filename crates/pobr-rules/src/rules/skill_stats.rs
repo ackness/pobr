@@ -514,6 +514,52 @@ fn skill_modifiers_impl(stat: &str, value: f64) -> Option<Vec<Modifier>> {
         "support_derange_damage_over_time_+%_final" => Some(vec![
             Modifier::number("Damage", ModType::More, value).with_flags(ModFlags::DOT),
         ]),
+        // 1.0 support gem MORE multipliers missing from the legacy stat map.
+        "support_echoing_cry_damage_+%_final"
+        | "support_decay_damage_+%_final"
+        | "support_meginord_damage_+%_final"
+        | "support_clustertrap_damage_+%_final"
+        | "support_chain_reaction_damage_+%_final" => {
+            Some(vec![Modifier::number("Damage", ModType::More, value)])
+        }
+        "support_scattershot_skill_speed_+%_final" => Some(
+            SKILL_SPEED
+                .into_iter()
+                .map(|speed| Modifier::number(speed, ModType::More, value))
+                .collect(),
+        ),
+        "support_multiple_arrows_projectile_speed_+%_final" => Some(vec![Modifier::number(
+            "ProjectileSpeed",
+            ModType::More,
+            value,
+        )]),
+        "support_impending_doom_curse_duration_+%_final" => Some(vec![
+            Modifier::number("Duration", ModType::More, value)
+                .with_keyword_flags(KeywordFlags::CURSE),
+        ]),
+        "support_surprise_attack_ambushing_critical_strike_multiplier_+%_final" => Some(vec![
+            Modifier::number("CriticalStrikeMultiplier", ModType::More, value)
+                .with_tag(ModTag::condition("AmbushingSkill", false)),
+        ]),
+        "support_surprise_attack_ambushing_critical_strike_chance_+%_final" => Some(vec![
+            Modifier::number("CriticalStrikeChance", ModType::More, value)
+                .with_tag(ModTag::condition("AmbushingSkill", false)),
+        ]),
+        "support_echoing_cry_area_of_effect_+%_final" => {
+            Some(vec![Modifier::number("AreaOfEffect", ModType::More, value)])
+        }
+        "support_stronger_ignites_hit_damage_+%_final" => Some(vec![
+            Modifier::number("Damage", ModType::More, value).with_flags(ModFlags::HIT),
+        ]),
+        "support_stronger_ignites_ignite_effect_+%_final" => Some(vec![
+            Modifier::number("AilmentMagnitude", ModType::More, value)
+                .with_keyword_flags(KeywordFlags::IGNITE),
+        ]),
+        "active_skill_electrocute_duration_+%_final" => Some(vec![Modifier::number(
+            "ElectrocuteDuration",
+            ModType::More,
+            value,
+        )]),
         "support_charge_inhibitor_damage_+%_final_if_you_have_charge" => Some(vec![
             Modifier::number("Damage", ModType::More, value)
                 .with_tag(while_holding("TotalCharges")),
@@ -534,11 +580,13 @@ fn skill_modifiers_impl(stat: &str, value: f64) -> Option<Vec<Modifier>> {
             ModType::Inc,
             value,
         )]),
-        "support_pin_pin_duration_+%_final" => Some(vec![Modifier::number(
-            "EnemyPinDuration",
-            ModType::More,
-            value,
-        )]),
+        "support_pin_pin_duration_+%_final" | "support_pinned_pin_duration_+%_final" => {
+            Some(vec![Modifier::number(
+                "EnemyPinDuration",
+                ModType::More,
+                value,
+            )])
+        }
         // Armour Break per hit (`calc::effect_views`): "Break Armour equal to
         // {0}% of Physical / Fire / Hit Damage dealt", "Supported Skills Break
         // {0}% more Armour".
@@ -762,9 +810,12 @@ fn skill_modifiers_impl(stat: &str, value: f64) -> Option<Vec<Modifier>> {
         // Read where a minion's skill is chosen (`calc::MinionSkill`).
         COMMAND_SKILL_STAT => Some(Vec::new()),
         // Read by the weapon source resolver: a shield's defence replaces
-        // the character's unarmed damage for Raise Shield and Parry.
+        // the character's unarmed damage for Raise Shield and Parry, and
+        // per-shield-defence scaling stats are added directly there rather than
+        // through `skill_stat_map`'s unpopulated `ArmourOnWeapon 2` tag.
         "replace_off_hand_unarmed_attack_stats_with_shield_type"
         | "replace_off_hand_unarmed_attack_stats_with_shield_wieldable_type" => Some(Vec::new()),
+        stat if crate::skill_env::parse_per_shield_defence_stat(stat).is_some() => Some(Vec::new()),
         // "Your Hits can't be Evaded" (including the implicit stat on palms).
         "global_always_hit" => Some(vec![Modifier::flag("CannotBeEvaded")]),
         // These flags identify a boost source. Preparation resolves the
@@ -1208,12 +1259,31 @@ fn global_skill_flag_or_compound_modifiers(stat: &str, value: f64) -> Option<Vec
         "chaos_damage_can_freeze" => &["ChaosCanFreeze"],
         "chaos_damage_can_shock" => &["ChaosCanShock"],
         "physical_damage_can_freeze" => &["PhysicalCanFreeze"],
+        "base_lightning_damage_can_electrocute" => &["LightningCanElectrocute"],
+        "base_physical_damage_can_electrocute" => &["PhysicalCanElectrocute"],
+        "base_fire_damage_can_electrocute" => &["FireCanElectrocute"],
+        "base_cold_damage_can_electrocute" => &["ColdCanElectrocute"],
+        "base_chaos_damage_can_electrocute" => &["ChaosCanElectrocute"],
+        "all_damage_can_electrocute" => &[
+            "PhysicalCanElectrocute",
+            "FireCanElectrocute",
+            "ColdCanElectrocute",
+            "LightningCanElectrocute",
+            "ChaosCanElectrocute",
+        ],
         _ => &[],
     };
     if !flags.is_empty() {
         return Some(flags.iter().copied().map(Modifier::flag).collect());
     }
     match stat {
+        "all_attack_damage_can_electrocute" => Some(vec![
+            Modifier::flag("PhysicalCanElectrocute").with_flags(ModFlags::ATTACK),
+            Modifier::flag("FireCanElectrocute").with_flags(ModFlags::ATTACK),
+            Modifier::flag("ColdCanElectrocute").with_flags(ModFlags::ATTACK),
+            Modifier::flag("LightningCanElectrocute").with_flags(ModFlags::ATTACK),
+            Modifier::flag("ChaosCanElectrocute").with_flags(ModFlags::ATTACK),
+        ]),
         "curse_area_of_effect_+%" => Some(vec![
             Modifier::number("AreaOfEffect", ModType::Inc, value)
                 .with_keyword_flags(KeywordFlags::CURSE),
@@ -3077,6 +3147,170 @@ mod tests {
                 &[ModName::from("Damage")],
             ),
             1.0
+        );
+    }
+
+    #[test]
+    fn per_shield_defence_damage_stats_are_claimed_by_native_table() {
+        for stat in [
+            "off_hand_minimum_added_physical_damage_per_15_shield_armour",
+            "off_hand_maximum_added_physical_damage_per_15_shield_armour",
+            "off_hand_minimum_added_physical_damage_per_15_shield_armour_and_evasion_rating",
+            "off_hand_maximum_added_fire_damage_per_15_shield_evasion",
+            "off_hand_minimum_added_cold_damage_per_15_shield_evasion",
+        ] {
+            assert_eq!(
+                skill_modifiers(stat, 5.0),
+                Some(Vec::new()),
+                "{stat} should be claimed so stat_map does not emit ArmourOnWeapon 2"
+            );
+        }
+        assert_eq!(
+            skill_modifiers(
+                "off_hand_minimum_added_physical_damage_per_15_not_a_defence",
+                5.0
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn season_1_0_support_stats_map_more_multipliers() {
+        for (stat, value) in [
+            ("support_echoing_cry_damage_+%_final", -40.0),
+            ("support_decay_damage_+%_final", -25.0),
+            ("support_meginord_damage_+%_final", 20.0),
+            ("support_clustertrap_damage_+%_final", -30.0),
+            ("support_chain_reaction_damage_+%_final", -25.0),
+        ] {
+            let mods = skill_modifiers(stat, value).unwrap();
+            assert_eq!(
+                mods,
+                vec![Modifier::number("Damage", ModType::More, value)],
+                "{stat}"
+            );
+        }
+        assert_eq!(
+            skill_modifiers("support_long_fuse_detonation_damage_+%_final", 35.0),
+            None
+        );
+
+        assert_eq!(
+            skill_modifiers("support_scattershot_skill_speed_+%_final", -20.0),
+            Some(
+                SKILL_SPEED
+                    .into_iter()
+                    .map(|speed| Modifier::number(speed, ModType::More, -20.0))
+                    .collect()
+            )
+        );
+        assert_eq!(
+            skill_modifiers("support_multiple_arrows_projectile_speed_+%_final", -20.0),
+            Some(vec![Modifier::number(
+                "ProjectileSpeed",
+                ModType::More,
+                -20.0
+            )])
+        );
+        assert_eq!(
+            skill_modifiers("support_pinned_pin_duration_+%_final", 50.0),
+            Some(vec![Modifier::number(
+                "EnemyPinDuration",
+                ModType::More,
+                50.0
+            )])
+        );
+        assert_eq!(
+            skill_modifiers("support_impending_doom_curse_duration_+%_final", -60.0),
+            Some(vec![
+                Modifier::number("Duration", ModType::More, -60.0)
+                    .with_keyword_flags(KeywordFlags::CURSE)
+            ])
+        );
+        assert_eq!(
+            skill_modifiers(
+                "support_surprise_attack_ambushing_critical_strike_multiplier_+%_final",
+                50.0
+            ),
+            Some(vec![
+                Modifier::number("CriticalStrikeMultiplier", ModType::More, 50.0)
+                    .with_tag(ModTag::condition("AmbushingSkill", false))
+            ])
+        );
+        assert_eq!(
+            skill_modifiers(
+                "support_surprise_attack_ambushing_critical_strike_chance_+%_final",
+                20.0
+            ),
+            Some(vec![
+                Modifier::number("CriticalStrikeChance", ModType::More, 20.0)
+                    .with_tag(ModTag::condition("AmbushingSkill", false))
+            ])
+        );
+
+        assert_eq!(
+            skill_modifiers("support_echoing_cry_area_of_effect_+%_final", -50.0),
+            Some(vec![Modifier::number("AreaOfEffect", ModType::More, -50.0)])
+        );
+        assert_eq!(
+            skill_modifiers("support_stronger_ignites_hit_damage_+%_final", -40.0),
+            Some(vec![
+                Modifier::number("Damage", ModType::More, -40.0).with_flags(ModFlags::HIT)
+            ])
+        );
+        assert_eq!(
+            skill_modifiers("support_stronger_ignites_ignite_effect_+%_final", 150.0),
+            Some(vec![
+                Modifier::number("AilmentMagnitude", ModType::More, 150.0)
+                    .with_keyword_flags(KeywordFlags::IGNITE)
+            ])
+        );
+        assert_eq!(
+            skill_modifiers("active_skill_electrocute_duration_+%_final", 25.0),
+            Some(vec![Modifier::number(
+                "ElectrocuteDuration",
+                ModType::More,
+                25.0
+            )])
+        );
+        for (stat, expected_flag) in [
+            (
+                "base_lightning_damage_can_electrocute",
+                "LightningCanElectrocute",
+            ),
+            (
+                "base_physical_damage_can_electrocute",
+                "PhysicalCanElectrocute",
+            ),
+            ("base_fire_damage_can_electrocute", "FireCanElectrocute"),
+            ("base_cold_damage_can_electrocute", "ColdCanElectrocute"),
+            ("base_chaos_damage_can_electrocute", "ChaosCanElectrocute"),
+        ] {
+            assert_eq!(
+                skill_modifiers(stat, 1.0),
+                Some(vec![Modifier::flag(expected_flag)]),
+                "{stat}"
+            );
+        }
+        assert_eq!(
+            skill_modifiers("all_damage_can_electrocute", 1.0),
+            Some(vec![
+                Modifier::flag("PhysicalCanElectrocute"),
+                Modifier::flag("FireCanElectrocute"),
+                Modifier::flag("ColdCanElectrocute"),
+                Modifier::flag("LightningCanElectrocute"),
+                Modifier::flag("ChaosCanElectrocute"),
+            ])
+        );
+        assert_eq!(
+            skill_modifiers("all_attack_damage_can_electrocute", 1.0),
+            Some(vec![
+                Modifier::flag("PhysicalCanElectrocute").with_flags(ModFlags::ATTACK),
+                Modifier::flag("FireCanElectrocute").with_flags(ModFlags::ATTACK),
+                Modifier::flag("ColdCanElectrocute").with_flags(ModFlags::ATTACK),
+                Modifier::flag("LightningCanElectrocute").with_flags(ModFlags::ATTACK),
+                Modifier::flag("ChaosCanElectrocute").with_flags(ModFlags::ATTACK),
+            ])
         );
     }
 }

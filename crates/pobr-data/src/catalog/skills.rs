@@ -229,6 +229,14 @@ pub struct GrantedEffectDef {
     /// extractor retains the vendor's exported `ignoreMinionTypes` value.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ignore_minion_types: bool,
+    /// Weapon item classes this active skill can be used with (`ActiveSkills.WeaponRequirements` ->
+    /// `ActiveSkillWeaponRequirement.WieldableClasses` -> `WieldableClasses.ItemClass` -> `ItemClasses.Id`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub weapon_restrictions: Vec<String>,
+    /// Weapon item classes this support gem can support (`GrantedEffects.SupportWeaponRestrictions` ->
+    /// `WieldableClasses.ItemClass` -> `ItemClasses.Id`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub support_weapon_restrictions: Vec<String>,
 }
 
 impl GrantedEffectDef {

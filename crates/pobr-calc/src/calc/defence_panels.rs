@@ -234,6 +234,9 @@ pub fn calc_block(db: &ModDb, cfg: &CalcConfig) -> BlockResult {
 /// doubling follows the same path as armour, to be filled in later).
 /// Vendor rounding: no explicit round after the per-slot sum, so this follows suit down to 1e-9.
 pub fn calc_ward(db: &ModDb, cfg: &CalcConfig, es_to_ward: bool) -> f64 {
+    if let Some(override_value) = db.override_(cfg, "Ward") {
+        return round(override_value).max(0.0);
+    }
     let base = db.sum_by_name(ModType::Base, cfg, &["Ward"]);
     if base <= 0.0 {
         return 0.0;
@@ -473,8 +476,9 @@ pub(crate) fn spirit_terms(db: &ModDb, cfg: &CalcConfig) -> SpiritTerms {
     let inc = db.sum_by_name(ModType::Inc, cfg, &names);
     let more = db.more_by_name(cfg, &names);
     // `(1 + Σinc/100) × Πmore` is vendor's `calcLib.mod`.
+    let retained = super::formula::FormulaBuilder::retained_fraction(conv);
     let value = override_value.unwrap_or_else(|| {
-        ((base * (1.0 - conv / 100.0) + extra) * ((1.0 + inc / 100.0) * more))
+        ((base * retained + extra) * (1.0 + inc / 100.0) * more)
             .round()
             .max(1.0)
     });
@@ -564,5 +568,61 @@ mod tests {
         assert_eq!(luck_transform(50.0, false, true), 25.0);
         assert_eq!(luck_transform(50.0, true, true), 50.0);
         assert_eq!(luck_transform(50.0, false, false), 50.0);
+    }
+
+    #[test]
+    fn ward_override_zeroes_and_replaces_base_before_scaling() {
+        use crate::Modifier;
+
+        let mut db = ModDb::new();
+        db.add_list([
+            Modifier::number("Ward", ModType::Base, 207.0),
+            Modifier::number("Ward", ModType::Inc, 50.0),
+            Modifier::number("EnergyShield", ModType::Inc, 100.0),
+            Modifier::number("Ward", ModType::More, 20.0),
+            Modifier::number("Ward", ModType::Override, 0.0),
+        ]);
+        let cfg = CalcConfig::new();
+        assert_eq!(calc_ward(&db, &cfg, false), 0.0);
+        assert_eq!(calc_ward(&db, &cfg, true), 0.0);
+
+        let mut override_only = ModDb::new();
+        override_only.add_list([
+            Modifier::number("Ward", ModType::Inc, 100.0),
+            Modifier::number("Ward", ModType::Override, 125.0),
+        ]);
+        assert_eq!(calc_ward(&override_only, &cfg, false), 125.0);
+    }
+
+    #[test]
+    fn spirit_conversion_rounding_matches_formula_last_step() {
+        use crate::Modifier;
+
+        let mut db = ModDb::new();
+        db.add_list([
+            Modifier::number("Spirit", ModType::Base, 105.0),
+            Modifier::number("SpiritConvertToEnergyShield", ModType::Base, 90.0),
+        ]);
+        let cfg = CalcConfig::new();
+        let terms = spirit_terms(&db, &cfg);
+        let formula = terms.formula();
+        assert_eq!(terms.value, 11.0);
+        assert_eq!(calc_spirit_pool(&db, &cfg), 11.0);
+        assert_eq!(formula.value, 11.0);
+        assert_eq!(formula.steps.last().unwrap().result, 11.0);
+
+        let mut combined = ModDb::new();
+        combined.add_list([
+            Modifier::number("Spirit", ModType::Base, 375.0),
+            Modifier::number("SpiritConvertToEnergyShield", ModType::Base, 70.0),
+            Modifier::number("Spirit", ModType::Inc, 15.0),
+            Modifier::number("Spirit", ModType::More, -20.0),
+        ]);
+        let combined_terms = spirit_terms(&combined, &cfg);
+        let combined_formula = combined_terms.formula();
+        assert_eq!(combined_terms.value, 104.0);
+        assert_eq!(calc_spirit_pool(&combined, &cfg), 104.0);
+        assert_eq!(combined_formula.value, 104.0);
+        assert_eq!(combined_formula.steps.last().unwrap().result, 104.0);
     }
 }

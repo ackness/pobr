@@ -1,0 +1,26 @@
+{
+  "name": "user-2026-12-14-duelist-master-at-arms-sunder-5176f46f8275",
+  "source": {
+    "site": "poe.ninja",
+    "league": "Conquerors of Wraeclast",
+    "game_version": "1.0",
+    "collected_at": "2026-12-14",
+    "selection": "user-collected-season-1-0",
+    "game_version_evidence": {
+      "xml_tree_version": "1_0"
+    }
+  },
+  "character": {
+    "class": "Duelist",
+    "ascendancy": "Master at Arms",
+    "level": 96,
+    "main_skill": "Sunder"
+  },
+  "pob": {
+    "target_version": "0_1",
+    "main_socket_group": 6,
+    "code_sha256": "5176f46f8275f68bc13b28e7cb4261926aeb96b604b46f6d72b7beacd3f1c61b",
+    "code_chars": 11088,
+    "decoded_bytes": 37219
+  }
+}

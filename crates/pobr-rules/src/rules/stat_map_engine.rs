@@ -709,6 +709,11 @@ fn is_consumable_flag(name: &str) -> bool {
             | "FireCanPoison"
             | "ColdCanPoison"
             | "LightningCanPoison"
+            | "PhysicalCanElectrocute"
+            | "FireCanElectrocute"
+            | "ColdCanElectrocute"
+            | "LightningCanElectrocute"
+            | "ChaosCanElectrocute"
             // Brutality's native restrictions use the existing typed gate
             // after conversion and damage gained as another type.
             | "DealNoFire"

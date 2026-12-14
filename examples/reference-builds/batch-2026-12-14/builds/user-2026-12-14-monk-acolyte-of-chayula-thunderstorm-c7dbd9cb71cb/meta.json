@@ -1,0 +1,26 @@
+{
+  "name": "user-2026-12-14-monk-acolyte-of-chayula-thunderstorm-c7dbd9cb71cb",
+  "source": {
+    "site": "poe.ninja",
+    "league": "Conquerors of Wraeclast",
+    "game_version": "1.0",
+    "collected_at": "2026-12-14",
+    "selection": "user-collected-season-1-0",
+    "game_version_evidence": {
+      "xml_tree_version": "1_0"
+    }
+  },
+  "character": {
+    "class": "Monk",
+    "ascendancy": "Acolyte of Chayula",
+    "level": 95,
+    "main_skill": "Thunderstorm"
+  },
+  "pob": {
+    "target_version": "0_1",
+    "main_socket_group": 7,
+    "code_sha256": "c7dbd9cb71cb237038b7beb07c68979346782ea378b2ca24be589c054bd1057e",
+    "code_chars": 9708,
+    "decoded_bytes": 31700
+  }
+}

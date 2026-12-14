@@ -57,6 +57,18 @@ pub(crate) fn recognize_trigger_config(
     pobr_rules::skill_env::recognize_trigger_config(data, &eg, main_skill_id).is_some()
 }
 
+/// Whether `main_skill_id` is socketed in and supported by an `Invocation` meta
+/// gem in `group`.
+pub(crate) fn is_invoked_by_meta(
+    data: &BuildData,
+    group: &SocketGroup,
+    main_skill_id: &str,
+) -> bool {
+    let gems = group.gem_inputs();
+    let eg = group.enabled_group(&gems);
+    pobr_rules::skill_env::is_invoked_by_meta(data, &eg, main_skill_id)
+}
+
 /// The orchestrator's [`pobr_rules::skill_env::TriggerSubCalc`] implementation: clones
 /// the prepared build, points `main_socket_group`/`main_active_skill` at the source gem,
 /// and runs a one-level-deep calculation (trigger relations stripped inside
@@ -96,6 +108,19 @@ impl pobr_rules::skill_env::TriggerSubCalc for OrchestratorSubCalc<'_> {
         let mut sub_build = build.clone();
         sub_build.main_socket_group = Some(group_index + 1);
         sub_build.socket_groups[group_index].main_active_skill = Some(active_pos);
+        if let Some(snap) = &self.context.primary_snapshot {
+            // Full DPS applies the snapshot to every eligible effect of
+            // the primary group, including this source when read by a sibling.
+            if snap.group_index == group_index {
+                super::super::apply_primary_skill_snapshot(&mut sub_build, snap);
+            } else {
+                super::super::clear_primary_skill_snapshot_inputs(&mut sub_build);
+            }
+        } else if build.main_socket_group != Some(group_index + 1)
+            || build.socket_groups[group_index].main_active_skill != Some(active_pos)
+        {
+            super::super::clear_primary_skill_snapshot_inputs(&mut sub_build);
+        }
 
         if let Some(memo) = &self.context.trigger_memo
             && let Some((stats, support_limits)) = memo.borrow_mut().get(&sub_build)
@@ -165,7 +190,7 @@ pub(in crate::calc_orchestrator) fn trigger_modifiers(
         .enabled_socket_groups()
         .position(|g| std::ptr::eq(g, group));
     let gems = group.gem_inputs();
-    let eg = group.enabled_group(&gems);
+    let eg = scope.group(group, &gems);
     let bonuses = scope.gem_property_bonuses();
     let build_cfg = build.config.to_calc_config();
     let is_trigger_source = context.is_trigger_source;
@@ -176,7 +201,7 @@ pub(in crate::calc_orchestrator) fn trigger_modifiers(
         options,
     };
     let mut ctx = pobr_rules::skill_env::TriggerCtx {
-        groups: build,
+        groups: &scope,
         equipment: build,
         sub_calc: &mut sub,
         condition: &|name| build_cfg.condition(name),
@@ -243,6 +268,8 @@ mod support_judgement_tests {
             minion_uses: vec![],
             minion_has_item_set: false,
             ignore_minion_types: false,
+            weapon_restrictions: vec![],
+            support_weapon_restrictions: vec![],
             skill_types: v(skill_types),
         }
     }
@@ -413,6 +440,7 @@ mod support_judgement_tests {
             "MainSpell",
             None,
             false,
+            None,
         );
         assert!(
             mods.is_empty(),

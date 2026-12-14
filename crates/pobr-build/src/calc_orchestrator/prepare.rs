@@ -15,7 +15,7 @@ use super::conditions::{
 };
 use crate::build::{Build, SocketGroup};
 use crate::build_data::{BuildData, ResolvedSkillLevel};
-use crate::support::judge_group_supports;
+use crate::support::judge_group_supports_with_weapons;
 use pobr_data::catalog::GrantedEffectDef;
 
 use super::item::weapon::{
@@ -75,9 +75,15 @@ pub(super) fn stage_resolve_main_skill(scope: SelectionScope<'_>) -> ResolvedMai
     // `Triggered` to the triggered spell, making the "Triggered Spells deal …" mod
     // family hit + the combat-condition trigger exemption apply per vendor :248).
     // Sorted for determinism.
-    let main_supports = main_skill
-        .as_ref()
-        .map(|(_, group, skill_id)| judge_group_supports(group, data, skill_id, group.from_gem()));
+    let main_supports = main_skill.as_ref().map(|(_, group, skill_id)| {
+        judge_group_supports_with_weapons(
+            group,
+            data,
+            skill_id,
+            group.from_gem(),
+            Some(scope.weapons()),
+        )
+    });
     let connected_supports = match (&main_skill, &main_supports) {
         (Some((_, group, _)), Some(supports)) => {
             connected_support_colours(group, data, &supports.compatible)
@@ -100,6 +106,11 @@ pub(super) fn stage_resolve_main_skill(scope: SelectionScope<'_>) -> ResolvedMai
                 && recognize_trigger_config(data, group, skill_id)
             {
                 types.push("Triggered".to_string());
+            }
+            if !types.iter().any(|t| t == "Invocation")
+                && super::skill::triggers::is_invoked_by_meta(data, group, skill_id)
+            {
+                types.push("Invocation".to_string());
             }
             types.sort();
             types
@@ -249,13 +260,13 @@ pub(super) fn stage_resolve_config(
 /// build-state equipment/weapon conditions. Depends on stage 1/2's output
 /// (skill_flags / base cfg), must run before session creation (with_config replaces cfg wholesale).
 pub(super) fn stage_build_cfg(
-    build: &Build,
-    data: &BuildData,
+    scope: SelectionScope<'_>,
     options: &DataOrchestratorOptions,
     main: &ResolvedMainSkill<'_>,
     resolved_config: &crate::config_resolve::ResolvedConfig,
     base_cfg: CalcConfig,
 ) -> (CalcConfig, EnemyTier) {
+    let (build, data) = (scope.build, scope.data);
     let base_flags = base_cfg.flags;
     let mut cfg = base_cfg
         .with_flags(base_flags | main.skill_flags)
@@ -386,10 +397,13 @@ pub(super) fn stage_build_cfg(
         for cond in combat_conditions(&main.main_skill_types, main.skill_flags) {
             cfg = cfg.with_condition(cond, true);
         }
+        if main.main_skill_types.iter().any(|t| t == "Invocation") {
+            cfg = cfg.with_condition("InvocationSkill", true);
+        }
     }
     // "Skills from Corrupted Gems have 50% of Mana Costs Converted to Life Costs".
     if let Some((_, group, _)) = &main.main_skill
-        && super::skill::resolve::from_corrupted_gem(data, group)
+        && super::skill::resolve::from_corrupted_gem(scope, group)
     {
         cfg = cfg.with_condition("GemCorrupted", true);
     }
@@ -414,6 +428,15 @@ pub(super) fn stage_build_cfg(
     // names, so implications must be filled in here, or child-condition-type mods
     // (already parsed by PoBR as condition tags) wouldn't apply. Generic, independent of build/skill.
     cfg = apply_condition_implications(cfg);
+    // Skills tagged DoesNotBreakStealth (e.g. Ethereal Knives, Blink) cannot be
+    // Ambushing Skills even if the primary-skill Ambushing checkbox is active.
+    if main
+        .main_skill_types
+        .iter()
+        .any(|t| t == "DoesNotBreakStealth")
+    {
+        cfg = cfg.with_condition("AmbushingSkill", false);
+    }
 
     // The five distinct PoE2 elemental ailment types, not stacks
     // or infliction capability: another skill/ally may supply each condition.

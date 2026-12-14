@@ -11,7 +11,7 @@ use crate::skills::SkillTables;
 use super::super::convert::column;
 use super::super::coverage::{Action, Coverage, Issue};
 
-pub(super) const FIELDS: [(&str, &str); 15] = [
+pub(super) const FIELDS: [(&str, &str); 18] = [
     ("BaseItemTypes", "Id Name"),
     (
         "SkillGems",
@@ -29,9 +29,12 @@ pub(super) const FIELDS: [(&str, &str); 15] = [
     ),
     (
         "GrantedEffects",
-        "Id IsSupport ActiveSkill CastTime AllowedActiveSkillTypes AddedActiveSkillTypes ExcludedActiveSkillTypes CannotBeSupported SupportsGemsOnly IgnoreMinionTypes StatSet AdditionalStatSets CostTypes",
+        "Id IsSupport ActiveSkill CastTime AllowedActiveSkillTypes AddedActiveSkillTypes ExcludedActiveSkillTypes CannotBeSupported SupportsGemsOnly IgnoreMinionTypes StatSet AdditionalStatSets CostTypes SupportWeaponRestrictions",
     ),
-    ("ActiveSkills", "Id DisplayedName ActiveSkillTypes"),
+    (
+        "ActiveSkills",
+        "Id DisplayedName ActiveSkillTypes WeaponRequirements",
+    ),
     ("ActiveSkillType", "Id"),
     (
         "GrantedEffectsPerLevel",
@@ -48,6 +51,9 @@ pub(super) const FIELDS: [(&str, &str); 15] = [
     ("GrantedEffectLabels", "Text"),
     ("Stats", "Id"),
     ("CostTypes", "Id Divisor PerMinute"),
+    ("ItemClasses", "Id"),
+    ("WieldableClasses", "ItemClass"),
+    ("ActiveSkillWeaponRequirement", "WieldableClasses"),
 ];
 
 pub(super) struct PhysicalSkills<'a> {
@@ -254,6 +260,11 @@ fn schema(field: &str) -> (&'static str, bool, Option<&'static str>) {
         "StatSet" => ("foreignrow", false, Some("GrantedEffectStatSets")),
         "AdditionalStatSets" => ("foreignrow", true, Some("GrantedEffectStatSets")),
         "CostTypes" => ("foreignrow", true, Some("CostTypes")),
+        "ItemClass" => ("foreignrow", false, Some("ItemClasses")),
+        "WieldableClasses" | "SupportWeaponRestrictions" => {
+            ("foreignrow", true, Some("WieldableClasses"))
+        }
+        "WeaponRequirements" => ("foreignrow", false, Some("ActiveSkillWeaponRequirement")),
         "Label" => ("foreignrow", false, Some("GrantedEffectLabels")),
         "ImplicitStats" | "ConstantStats" | "IgnoredStats" | "FloatStats" | "AdditionalStats"
         | "AdditionalFlags" => ("foreignrow", true, Some("Stats")),
@@ -275,7 +286,12 @@ fn scalar(
     target: Option<&str>,
     value: &Value,
 ) -> Result<(), String> {
-    if value.is_null() && matches!(field, "ActiveSkill" | "Label" | "DisplayedName") {
+    if value.is_null()
+        && matches!(
+            field,
+            "ActiveSkill" | "WeaponRequirements" | "Label" | "DisplayedName"
+        )
+    {
         return Ok(());
     }
     match kind {

@@ -216,6 +216,7 @@ pub const DERIVED_STATS: &[&str] = &[
     "ShockDuration",
     "ChillDuration",
     "FreezeDuration",
+    "ElectrocuteDuration",
     "ChillEffectMod",
     "FreezeBuildupAvg",
     "AverageBurstDamage",

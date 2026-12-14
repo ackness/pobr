@@ -3253,3 +3253,453 @@ fn parses_1_0_preview_curated_rules_without_unparsed_text() {
         assert_eq!(out.mods[0].value, ModValue::Number(0.0));
     }
 }
+
+#[test]
+fn season_1_0_wording_fallbacks_and_rules_parse_cleanly() {
+    for (line, expected_cond) in [
+        (
+            "10% increased Armour if you've consumed an Endurance Charge in the past 8 seconds",
+            Some("ConsumedEnduranceChargePast8Seconds"),
+        ),
+        (
+            "15% increased Damage if you've consumed a Frenzy Charge in the past 8 seconds",
+            Some("ConsumedFrenzyChargePast8Seconds"),
+        ),
+        (
+            "20% increased Critical Damage Bonus if you've consumed a Power Charge in the past 8 seconds",
+            Some("ConsumedPowerChargePast8Seconds"),
+        ),
+        (
+            "40% increased Life Regeneration rate if you have used a Life Flask in the past 8 seconds",
+            Some("UsedLifeFlaskPast8Seconds"),
+        ),
+        (
+            "50% of Skill Mana costs Converted to Life Costs if you've used a Life Flask in the past 8 seconds",
+            Some("UsedLifeFlaskPast8Seconds"),
+        ),
+        (
+            "30% increased Spell Damage if you've used a Mana Flask in the past 8 seconds",
+            Some("UsedManaFlaskPast8Seconds"),
+        ),
+        (
+            "10% increased Attack Speed if you've used a Flask in the past 8 seconds",
+            Some("UsedFlaskPast8Seconds"),
+        ),
+        ("10% reduced Movement Speed Penalty while Blocking", None),
+        (
+            "35% increased Damage if you've dealt a Critical Hit in the past 8 seconds",
+            None,
+        ),
+    ] {
+        let out = parse_mod(line).unwrap();
+        assert!(out.is_complete(), "{line}: {out:?}");
+        assert!(!out.mods.is_empty(), "{line}");
+        if let Some(cond) = expected_cond {
+            assert!(
+                out.mods[0].tags.contains(&ModTag::condition(cond, false)),
+                "{line}: missing {cond} in {:?}",
+                out.mods[0].tags
+            );
+        }
+    }
+
+    for (line, expected_name, expected_percent) in [
+        (
+            "Add 12% of maximum Energy Shield to your Stun Threshold",
+            "StunThreshold",
+            12.0,
+        ),
+        (
+            "Add 12% of maximum Energy Shield to your Ailment Threshold",
+            "AilmentThreshold",
+            12.0,
+        ),
+        (
+            "Add 15% of maximum Energy Shield to your Freeze Threshold",
+            "FreezeThreshold",
+            15.0,
+        ),
+    ] {
+        let out = parse_mod(line).unwrap();
+        assert!(out.is_complete(), "{line}: {out:?}");
+        assert_eq!(out.mods.len(), 1, "{line}");
+        assert_eq!(out.mods[0].name.as_str(), expected_name);
+        assert_eq!(out.mods[0].mod_type, ModType::Base);
+        assert_eq!(out.mods[0].value, ModValue::Number(1.0));
+        assert!(matches!(
+            out.mods[0].tags.as_slice(),
+            [ModTag::PercentStat { stat, percent: Some(p) }]
+                if stat == "EnergyShield" && (*p - expected_percent).abs() < 1e-9
+        ));
+    }
+
+    let proj = parse_mod("Bow Attacks have +1% Surpassing chance to fire an additional Projectile")
+        .unwrap();
+    assert!(proj.is_complete());
+    assert_eq!(proj.mods[0].name.as_str(), "SurpassingProjectileChance");
+    assert_eq!(proj.mods[0].mod_type, ModType::Base);
+    assert_eq!(proj.mods[0].value, ModValue::Number(1.0));
+    assert_eq!(proj.mods[0].flags, ModFlags::ATTACK | ModFlags::BOW);
+
+    let pierce = parse_mod("+15% Surpassing chance to Pierce a target").unwrap();
+    assert!(pierce.is_complete());
+    assert_eq!(pierce.mods[0].name.as_str(), "PierceChance");
+    assert_eq!(pierce.mods[0].mod_type, ModType::Base);
+    assert_eq!(pierce.mods[0].value, ModValue::Number(15.0));
+    assert_eq!(pierce.mods[0].flags, ModFlags::PROJECTILE);
+
+    let open_dmg = parse_mod("Opening Blows deal 24% increased Damage").unwrap();
+    assert!(open_dmg.is_complete());
+    assert_eq!(open_dmg.mods[0].name.as_str(), "Damage");
+    assert_eq!(open_dmg.mods[0].mod_type, ModType::Inc);
+    assert_eq!(open_dmg.mods[0].flags, ModFlags::HIT);
+    assert_eq!(
+        open_dmg.mods[0].tags,
+        vec![ModTag::condition("EnemyFullLife", false)]
+    );
+
+    let open_crit = parse_mod("Opening Blows have 30% increased Critical Damage Bonus").unwrap();
+    assert!(open_crit.is_complete());
+    assert_eq!(open_crit.mods[0].name.as_str(), "CriticalStrikeMultiplier");
+    assert_eq!(open_crit.mods[0].mod_type, ModType::Inc);
+    assert_eq!(
+        open_crit.mods[0].tags,
+        vec![ModTag::condition("EnemyFullLife", false)]
+    );
+
+    let minion = crate::support::test_skill_type_table()
+        .from_name("Minion")
+        .unwrap();
+    let res_inc = parse_mod("10% increased Reservation Efficiency of non-Minion Skills").unwrap();
+    assert!(res_inc.is_complete());
+    assert_eq!(res_inc.mods[0].name.as_str(), "ReservationEfficiency");
+    assert_eq!(res_inc.mods[0].mod_type, ModType::Inc);
+    assert_eq!(res_inc.mods[0].value, ModValue::Number(10.0));
+    assert_eq!(
+        res_inc.mods[0].tags,
+        vec![ModTag::SkillTypesNeg(minion.clone())]
+    );
+
+    let res_less = parse_mod("Non-Minion Skills have 50% less Reservation Efficiency").unwrap();
+    assert!(res_less.is_complete());
+    assert_eq!(res_less.mods[0].name.as_str(), "ReservationEfficiency");
+    assert_eq!(res_less.mods[0].mod_type, ModType::More);
+    assert_eq!(res_less.mods[0].value, ModValue::Number(-50.0));
+    assert_eq!(res_less.mods[0].tags, vec![ModTag::SkillTypesNeg(minion)]);
+
+    let used_by_totem = crate::support::test_skill_type_table()
+        .from_name("UsedByTotem")
+        .unwrap();
+    for (line, mod_name, expected_val) in [
+        (
+            "10% increased Mana Cost Efficiency of Skills used by Totems",
+            "ManaCostEfficiency",
+            10.0,
+        ),
+        (
+            "50% increased Cost Efficiency of Skills used by Totems",
+            "CostEfficiency",
+            50.0,
+        ),
+    ] {
+        let out = parse_mod(line).unwrap();
+        assert!(out.is_complete(), "{line}");
+        assert_eq!(out.mods[0].name.as_str(), mod_name);
+        assert_eq!(out.mods[0].mod_type, ModType::Inc);
+        assert_eq!(out.mods[0].value, ModValue::Number(expected_val));
+        assert_eq!(out.mods[0].keyword_flags, KeywordFlags::NONE);
+        assert_eq!(
+            out.mods[0].tags,
+            vec![ModTag::SkillTypes(used_by_totem.clone())]
+        );
+    }
+
+    let indomitable = parse_mod(
+        "Modifiers which add a percentage of maximum Energy Shield to your Stun or Ailment Threshold add a percentage of maximum Mana to your Stun or Ailment Threshold instead",
+    )
+    .unwrap();
+    assert!(indomitable.is_complete());
+    assert_eq!(indomitable.mods.len(), 1);
+    assert_eq!(
+        indomitable.mods[0].name.as_str(),
+        "StunAndAilmentThresholdESAddedUsesMana"
+    );
+    assert_eq!(indomitable.mods[0].mod_type, ModType::Flag);
+    assert_eq!(indomitable.mods[0].value, ModValue::Bool(true));
+
+    let req = parse_mod("Martial Weapons have 30% reduced Attribute Requirements").unwrap();
+    assert!(req.is_complete());
+    assert_eq!(
+        req.mods[0].name.as_str(),
+        "GlobalWeaponAttributeRequirements"
+    );
+    assert_eq!(req.mods[0].mod_type, ModType::Inc);
+    assert_eq!(req.mods[0].value, ModValue::Number(-30.0));
+
+    let life_phys =
+        parse_mod("Attacks gain added Physical damage equal to 15% of their Life Cost").unwrap();
+    assert!(life_phys.is_complete());
+    assert_eq!(life_phys.mods.len(), 2);
+    for (idx, mod_name) in ["PhysicalDamageMin", "PhysicalDamageMax"]
+        .iter()
+        .enumerate()
+    {
+        assert_eq!(life_phys.mods[idx].name.as_str(), *mod_name);
+        assert_eq!(life_phys.mods[idx].mod_type, ModType::Base);
+        assert_eq!(life_phys.mods[idx].flags, ModFlags::ATTACK);
+        assert!(matches!(
+            life_phys.mods[idx].tags.as_slice(),
+            [ModTag::PercentStat { stat, percent: Some(p) }]
+                if stat == "LifeCost" && (*p - 15.0).abs() < 1e-9
+        ));
+    }
+
+    let cold_ignite =
+        parse_mod("Cold Damage from Hits also Contributes to Flammability and Ignite Magnitudes")
+            .unwrap();
+    assert!(cold_ignite.is_complete());
+    assert_eq!(cold_ignite.mods[0].name.as_str(), "ColdCanIgnite");
+    assert_eq!(cold_ignite.mods[0].mod_type, ModType::Flag);
+    assert_eq!(cold_ignite.mods[0].value, ModValue::Bool(true));
+
+    let spell_martial =
+        parse_mod("15% increased Spell Damage while wielding a Martial Weapon").unwrap();
+    assert!(spell_martial.is_complete());
+    assert_eq!(spell_martial.mods[0].name.as_str(), "Damage");
+    assert_eq!(spell_martial.mods[0].flags, ModFlags::SPELL);
+    assert_eq!(
+        spell_martial.mods[0].tags,
+        vec![ModTag::condition("UsingMartialWeapon", false)]
+    );
+
+    for no_op_line in [
+        "Skills which require Glory generate 1 Glory every 2 seconds",
+        "5% Surpassing chance for Slam Skills you use yourself to cause an Aftershock",
+        "Gain an additional Weapon Set",
+        "Enables a set of passives associated with the selected Skill",
+        "Select a Skill learned from your time with a Warband",
+        "Select a Warband to reveal new Passive Skills",
+        "Select a clever trick learned in your youth",
+        "Select 1 free Weapon Mastery for each Weapon Set",
+    ] {
+        let out = parse_mod(no_op_line).unwrap();
+        assert!(out.is_complete(), "{no_op_line}: {out:?}");
+        assert!(out.mods.is_empty(), "{no_op_line}: {out:?}");
+    }
+}
+
+#[test]
+fn season_1_0_batch_2a_skill_type_and_mechanic_rules_parse_cleanly() {
+    let table = crate::support::test_skill_type_table();
+    let skill_type_tag = |name: &str| ModTag::SkillTypes(table.from_name(name).unwrap());
+
+    let ballista = parse_mod("+1 to Ballista Totem Limit").unwrap();
+    assert!(ballista.is_complete());
+    assert_eq!(ballista.mods[0].name.as_str(), "ActiveBallistaLimit");
+    assert_eq!(ballista.mods[0].mod_type, ModType::Base);
+    assert_eq!(ballista.mods[0].value, ModValue::Number(1.0));
+    assert_eq!(
+        ballista.mods[0].tags,
+        vec![skill_type_tag("TotemsAreBallistae")]
+    );
+
+    let melee_totem =
+        parse_mod("+1 to maximum number of Summoned Totems which use Melee Attacks").unwrap();
+    assert!(melee_totem.is_complete());
+    assert_eq!(melee_totem.mods[0].name.as_str(), "ActiveTotemLimit");
+    assert_eq!(melee_totem.mods[0].mod_type, ModType::Base);
+    assert_eq!(melee_totem.mods[0].value, ModValue::Number(1.0));
+    assert_eq!(
+        melee_totem.mods[0].flags,
+        ModFlags::ATTACK | ModFlags::MELEE
+    );
+
+    let mana_leech = parse_mod("Leech Mana 10% faster").unwrap();
+    assert!(mana_leech.is_complete());
+    assert_eq!(mana_leech.mods[0].name.as_str(), "ManaLeechRate");
+    assert_eq!(mana_leech.mods[0].mod_type, ModType::Inc);
+    assert_eq!(mana_leech.mods[0].value, ModValue::Number(10.0));
+
+    let warcry_cd = parse_mod("Warcries do not expend their Cooldown when used").unwrap();
+    assert!(warcry_cd.is_complete());
+    assert_eq!(warcry_cd.mods[0].name.as_str(), "CooldownBypass");
+    assert_eq!(warcry_cd.mods[0].mod_type, ModType::Flag);
+    assert_eq!(warcry_cd.mods[0].value, ModValue::Bool(true));
+    assert_eq!(warcry_cd.mods[0].tags, vec![skill_type_tag("Warcry")]);
+
+    let falcon =
+        parse_mod("1% increased Attack Speed per 20 Dexterity, up to a maximum of 12%").unwrap();
+    assert!(falcon.is_complete());
+    assert_eq!(falcon.mods[0].name.as_str(), "AttackSpeed");
+    assert_eq!(falcon.mods[0].mod_type, ModType::Inc);
+    assert_eq!(falcon.mods[0].value, ModValue::Number(1.0));
+    assert_eq!(
+        falcon.mods[0].tags,
+        vec![ModTag::PerStat {
+            stat: "Dexterity".into(),
+            div: 20.0,
+            limit: Some(12.0),
+            limit_var: None,
+            actor: None,
+        }]
+    );
+
+    for (line, name, mod_type, val, st) in [
+        (
+            "Fragment Skills deal 50% increased Damage",
+            "Damage",
+            ModType::Inc,
+            50.0,
+            "Fragment",
+        ),
+        (
+            "Fragment Skills have 15% increased Freeze Buildup",
+            "EnemyFreezeBuildup",
+            ModType::Inc,
+            15.0,
+            "Fragment",
+        ),
+        (
+            "Fragment Skills have 8% increased Area of Effect",
+            "AreaOfEffect",
+            ModType::Inc,
+            8.0,
+            "Fragment",
+        ),
+        (
+            "Fragment Skills fire 1 additional Projectiles",
+            "ProjectileCount",
+            ModType::Base,
+            1.0,
+            "Fragment",
+        ),
+        (
+            "Skills which create Fissures deal 12% increased Damage",
+            "Damage",
+            ModType::Inc,
+            12.0,
+            "CreatesFissure",
+        ),
+        (
+            "Skills which create Fissures have 10% increased Duration",
+            "Duration",
+            ModType::Inc,
+            10.0,
+            "CreatesFissure",
+        ),
+    ] {
+        let out = parse_mod(line).unwrap();
+        assert!(out.is_complete(), "{line}: {out:?}");
+        assert_eq!(out.mods[0].name.as_str(), name, "{line}");
+        assert_eq!(out.mods[0].mod_type, mod_type, "{line}");
+        assert_eq!(out.mods[0].value, ModValue::Number(val), "{line}");
+        assert_eq!(out.mods[0].tags, vec![skill_type_tag(st)], "{line}");
+    }
+
+    let inv_crit = parse_mod("Invocation Spells have 50% increased Critical Damage Bonus").unwrap();
+    assert!(inv_crit.is_complete());
+    assert_eq!(inv_crit.mods[0].name.as_str(), "CriticalStrikeMultiplier");
+    assert_eq!(inv_crit.mods[0].mod_type, ModType::Inc);
+    assert_eq!(inv_crit.mods[0].value, ModValue::Number(50.0));
+    assert_eq!(inv_crit.mods[0].flags, ModFlags::SPELL);
+    assert_eq!(inv_crit.mods[0].tags, vec![skill_type_tag("Invocation")]);
+    let inv_type = CalcConfig::new().with_skill_types(
+        crate::support::test_skill_type_table()
+            .from_name("Invocation")
+            .unwrap(),
+    );
+    assert!(!inv_crit.mods[0].matches(&inv_type));
+    assert!(inv_crit.mods[0].matches(&inv_type.with_flags(ModFlags::SPELL)));
+
+    let freeze_ignited =
+        parse_mod("1% increased Freeze Buildup inflicted on Ignited targets").unwrap();
+    assert!(freeze_ignited.is_complete());
+    assert_eq!(freeze_ignited.mods[0].name.as_str(), "EnemyFreezeBuildup");
+    assert_eq!(
+        freeze_ignited.mods[0].tags,
+        vec![ModTag::condition("EnemyIgnited", false)]
+    );
+
+    for unmodelled in [
+        "Fragment Skills have 10% reduced Detonation Time",
+        "Fragment Skills have 30% increased Detonation Time",
+        "10% Surpassing Chance to create an additional Fissure",
+        "12% Surpassing Chance for Fissures to Branch an additional time",
+        "Hazards have 15% Surpassing Chance to Rearm",
+        "Traps have 5% Surpassing Chance to Rearm",
+        "10% increased Jagged Ground Duration",
+        "Hits taken while Sprinting only cause 35% Heavy Stun buildup",
+        "Movement Speed bonus from Sprinting is halved",
+        "15% chance to not destroy Corpses when Consuming them",
+    ] {
+        let out = parse_mod(unmodelled).unwrap();
+        assert!(out.is_complete(), "{unmodelled}: {out:?}");
+        assert!(out.mods.is_empty(), "{unmodelled}: {out:?}");
+    }
+}
+
+#[test]
+fn season_1_0_boosted_ambushing_and_stealth_rules_parse_cleanly() {
+    for (line, name, val, cond) in [
+        (
+            "Boosted Skills deal 15% increased Damage",
+            "Damage",
+            15.0,
+            "Boosted",
+        ),
+        (
+            "Boosted Skills have 8% increased Area of Effect",
+            "AreaOfEffect",
+            8.0,
+            "Boosted",
+        ),
+        (
+            "20% increased Damage with Ambushing Skills",
+            "Damage",
+            20.0,
+            "AmbushingSkill",
+        ),
+        (
+            "40% increased Critical Damage Bonus with Ambushing Skills",
+            "CriticalStrikeMultiplier",
+            40.0,
+            "AmbushingSkill",
+        ),
+        (
+            "30% increased Critical Hit Chance with Ambushing Skills",
+            "CriticalStrikeChance",
+            30.0,
+            "AmbushingSkill",
+        ),
+        (
+            "20% increased Immobilisation Buildup with Ambushing Skills",
+            "EnemyImmobilisationBuildup",
+            20.0,
+            "AmbushingSkill",
+        ),
+        (
+            "8% increased Movement Speed while in Stealth",
+            "MovementSpeed",
+            8.0,
+            "InStealth",
+        ),
+        (
+            "40% increased Mana Regeneration rate while in Stealth",
+            "ManaRegen",
+            40.0,
+            "InStealth",
+        ),
+    ] {
+        let out = parse_mod(line).unwrap();
+        assert!(out.is_complete(), "{line}: {out:?}");
+        assert_eq!(out.mods.len(), 1, "{line}: {out:?}");
+        assert_eq!(out.mods[0].name.as_str(), name, "{line}");
+        assert_eq!(out.mods[0].mod_type, ModType::Inc, "{line}");
+        assert_eq!(out.mods[0].value, ModValue::Number(val), "{line}");
+        assert_eq!(
+            out.mods[0].tags,
+            vec![ModTag::condition(cond, false)],
+            "{line}"
+        );
+    }
+}

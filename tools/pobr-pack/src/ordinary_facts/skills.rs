@@ -11,7 +11,7 @@ use super::coverage::Coverage;
 use crate::facts::reader::VerifiedFacts;
 use crate::skills;
 
-pub(super) const TABLES: [&str; 15] = [
+pub(super) const TABLES: [&str; 18] = [
     "BaseItemTypes",
     "SkillGems",
     "GemEffects",
@@ -27,6 +27,9 @@ pub(super) const TABLES: [&str; 15] = [
     "GrantedEffectLabels",
     "Stats",
     "CostTypes",
+    "ItemClasses",
+    "WieldableClasses",
+    "ActiveSkillWeaponRequirement",
 ];
 
 pub(super) struct Converted {
@@ -43,22 +46,90 @@ pub(super) fn convert(
     let sets = skills::adapt_stat_sets_from(&source)?;
     let costs = skills::adapt_cost_types_from(&source)?;
 
+    let mut item_class_ids = Vec::with_capacity(source.tables.len("ItemClasses"));
+    for row in 0..source.tables.len("ItemClasses") {
+        let raw = source.tables.row("ItemClasses", row)?;
+        let id = raw["Id"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .ok_or_else(|| format!("ItemClasses/{row}: invalid Id"))?;
+        item_class_ids.push(id.to_owned());
+    }
+    let mut wieldable_classes = Vec::with_capacity(source.tables.len("WieldableClasses"));
+    for row in 0..source.tables.len("WieldableClasses") {
+        let raw = source.tables.row("WieldableClasses", row)?;
+        let item_class_row = validation::index(&raw["ItemClass"])?;
+        wieldable_classes.push(item_class_ids[item_class_row].clone());
+    }
+    let collect_wieldables = |values: &[Value]| -> Result<Vec<String>, String> {
+        let mut out = Vec::new();
+        for item in values {
+            let row = validation::index(item)?;
+            let class = &wieldable_classes[row];
+            if class != "Any" && !out.iter().any(|existing| existing == class) {
+                out.push(class.clone());
+            }
+        }
+        Ok(out)
+    };
+    let mut weapon_requirements =
+        Vec::with_capacity(source.tables.len("ActiveSkillWeaponRequirement"));
+    for row in 0..source.tables.len("ActiveSkillWeaponRequirement") {
+        let raw = source.tables.row("ActiveSkillWeaponRequirement", row)?;
+        weapon_requirements.push(collect_wieldables(validation::list(
+            &raw["WieldableClasses"],
+        )?)?);
+    }
+    let mut active_weapon_restrictions = Vec::with_capacity(source.tables.len("ActiveSkills"));
+    for row in 0..source.tables.len("ActiveSkills") {
+        let raw = source.tables.row("ActiveSkills", row)?;
+        let req = &raw["WeaponRequirements"];
+        let classes = if req.is_null() {
+            Vec::new()
+        } else {
+            weapon_requirements[validation::index(req)?].clone()
+        };
+        active_weapon_restrictions.push(classes);
+    }
+
     // Same-purpose existing DTO field, directly available in F. The raw wrapper
     // deliberately keeps its historical overlay/default behavior unchanged.
     let mut ignore_minion_types = BTreeMap::new();
+    let mut effect_weapon_restrictions = BTreeMap::new();
+    let mut effect_support_weapon_restrictions = BTreeMap::new();
     for row in 0..source.tables.len("GrantedEffects") {
         let raw = source.tables.row("GrantedEffects", row)?;
+        let id = raw["Id"].as_str().ok_or("invalid effect Id")?;
         ignore_minion_types.insert(
-            raw["Id"].as_str().ok_or("invalid effect Id")?,
+            id,
             raw["IgnoreMinionTypes"]
                 .as_bool()
                 .ok_or("invalid IgnoreMinionTypes")?,
         );
+        let active_req = if raw["ActiveSkill"].is_null() {
+            Vec::new()
+        } else {
+            active_weapon_restrictions[validation::index(&raw["ActiveSkill"])?].clone()
+        };
+        let support_req = collect_wieldables(validation::list(&raw["SupportWeaponRestrictions"])?)?;
+        effect_weapon_restrictions.insert(id, active_req);
+        effect_support_weapon_restrictions.insert(id, support_req);
     }
     for effect in &mut bundle.effects {
         effect.ignore_minion_types = *ignore_minion_types
             .get(effect.id.as_str())
             .ok_or_else(|| format!("converted effect has no source: {}", effect.id))?;
+        effect.weapon_restrictions = effect_weapon_restrictions
+            .remove(effect.id.as_str())
+            .ok_or_else(|| format!("converted effect has no weapon source: {}", effect.id))?;
+        effect.support_weapon_restrictions = effect_support_weapon_restrictions
+            .remove(effect.id.as_str())
+            .ok_or_else(|| {
+                format!(
+                    "converted effect has no support weapon source: {}",
+                    effect.id
+                )
+            })?;
     }
     let types = active_skill_types(&source.tables)?;
     let receipt = receipt::build(input, &source, &bundle, &sets.sets)?;

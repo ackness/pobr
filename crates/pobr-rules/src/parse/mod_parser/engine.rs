@@ -70,6 +70,14 @@ pub fn parse_mod_engine_diag(
     text: &str,
     rules: &CompiledParserRules,
 ) -> (ParseOutcome, EngineDiag) {
+    parse_mod_engine_inner(text, true, rules)
+}
+
+fn parse_mod_engine_inner(
+    text: &str,
+    allow_past_8s: bool,
+    rules: &CompiledParserRules,
+) -> (ParseOutcome, EngineDiag) {
     let original = text.trim();
     if original.is_empty() {
         return (unsupported(text), EngineDiag::default());
@@ -100,6 +108,15 @@ pub fn parse_mod_engine_diag(
         }
         return (cand_outcome, cand_diag);
     }
+    if allow_past_8s
+        && let Some((mut cand_outcome, cand_diag)) =
+            try_past_8_seconds_fallback(&normalized, rules, &outcome, &diag)
+    {
+        for modifier in &mut cand_outcome.mods {
+            restore_modifier_source(modifier, original);
+        }
+        return (cand_outcome, cand_diag);
+    }
     (outcome, diag)
 }
 
@@ -117,10 +134,11 @@ fn try_1_0_wording_fallbacks(
     primary: &ParseOutcome,
     primary_diag: &EngineDiag,
 ) -> Option<(ParseOutcome, EngineDiag)> {
-    let rewrites: [fn(&str) -> Option<String>; 3] = [
+    let rewrites: [fn(&str) -> Option<String>; 4] = [
         rewrite_target_to_enemy,
         rewrite_two_metres_to_close_range,
         rewrite_have_pierced_to_contracted,
+        rewrite_while_blocking_to_actively_blocking,
     ];
     let mut candidates = Vec::new();
     for rewrite in rewrites {
@@ -353,6 +371,75 @@ fn rewrite_have_pierced_to_contracted(text: &str) -> Option<String> {
     }
 }
 
+fn match_past_8s_trailing(normalized: &str) -> Option<(&str, &'static str)> {
+    if !contains_ascii_ci(normalized, b"in the past 8 seconds") {
+        return None;
+    }
+    static PAST_8S_RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(
+            r"(?i)(?:,\s*|\s+)if you(?:'ve| have) (?:consumed (?:an?) (endurance|frenzy|power) charge|used a (?:(life|mana) )?flask) in the past 8 seconds$",
+        )
+        .expect("valid past-8s trailing regex")
+    });
+    let caps = PAST_8S_RE.captures(normalized)?;
+    let whole = caps.get(0)?;
+    let base_clause = normalized[..whole.start()].trim_end_matches([',', ' ']);
+    if base_clause.is_empty() {
+        return None;
+    }
+    let cond_var = if let Some(charge) = caps.get(1) {
+        match charge.as_str().to_ascii_lowercase().as_str() {
+            "endurance" => "ConsumedEnduranceChargePast8Seconds",
+            "frenzy" => "ConsumedFrenzyChargePast8Seconds",
+            "power" => "ConsumedPowerChargePast8Seconds",
+            _ => return None,
+        }
+    } else if let Some(flask) = caps.get(2) {
+        match flask.as_str().to_ascii_lowercase().as_str() {
+            "life" => "UsedLifeFlaskPast8Seconds",
+            "mana" => "UsedManaFlaskPast8Seconds",
+            _ => return None,
+        }
+    } else {
+        "UsedFlaskPast8Seconds"
+    };
+    Some((base_clause, cond_var))
+}
+
+fn try_past_8_seconds_fallback(
+    normalized: &str,
+    rules: &CompiledParserRules,
+    primary: &ParseOutcome,
+    primary_diag: &EngineDiag,
+) -> Option<(ParseOutcome, EngineDiag)> {
+    use crate::ModTag;
+
+    let (base_clause, cond_var) = match_past_8s_trailing(normalized)?;
+    let (mut cand_outcome, cand_diag) = parse_mod_engine_inner(base_clause, false, rules);
+    let preserves_tag_quality = primary.status != ParseStatus::Parsed
+        || cand_diag.dropped_pre_flag_tags <= primary_diag.dropped_pre_flag_tags;
+    if cand_outcome.is_complete() && preserves_tag_quality && !cand_outcome.mods.is_empty() {
+        for modifier in &mut cand_outcome.mods {
+            modifier.tags.push(ModTag::condition(cond_var, false));
+        }
+        return Some((cand_outcome, cand_diag));
+    }
+    None
+}
+
+fn rewrite_while_blocking_to_actively_blocking(text: &str) -> Option<String> {
+    if !contains_ascii_ci(text, b"while blocking") {
+        return None;
+    }
+    static WHILE_BLOCKING_RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?i)\bwhile blocking\b").expect("valid while-blocking regex")
+    });
+    match WHILE_BLOCKING_RE.replace_all(text, "while actively blocking") {
+        std::borrow::Cow::Owned(s) if s != text => Some(s),
+        _ => None,
+    }
+}
+
 fn restore_modifier_source(modifier: &mut Modifier, source: &str) {
     modifier.source = Some(source.to_string());
     if let ModValue::NestedMods(inner) = &mut modifier.value {
@@ -364,7 +451,10 @@ fn restore_modifier_source(modifier: &mut Modifier, source: &str) {
 
 #[cfg(test)]
 mod wording_fallback_tests {
-    use super::{rewrite_target_to_enemy, rewrite_two_metres_to_close_range};
+    use super::{
+        match_past_8s_trailing, rewrite_target_to_enemy, rewrite_two_metres_to_close_range,
+        rewrite_while_blocking_to_actively_blocking,
+    };
 
     #[test]
     fn rewrites_noun_targets_without_touching_verb_uses() {
@@ -413,6 +503,79 @@ mod wording_fallback_tests {
         assert_eq!(
             rewrite_two_metres_to_close_range(
                 "Minions within 2 metres of you deal 20% increased Damage"
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn rewrites_selected_1_0_charge_flask_and_blocking_phrases() {
+        assert_eq!(
+            match_past_8s_trailing(
+                "10% increased Armour if you've consumed an Endurance Charge in the past 8 seconds"
+            ),
+            Some((
+                "10% increased Armour",
+                "ConsumedEnduranceChargePast8Seconds"
+            ))
+        );
+        assert_eq!(
+            match_past_8s_trailing(
+                "15% increased Damage if you've consumed a Frenzy Charge in the past 8 seconds"
+            ),
+            Some(("15% increased Damage", "ConsumedFrenzyChargePast8Seconds"))
+        );
+        assert_eq!(
+            match_past_8s_trailing(
+                "20% increased Critical Damage Bonus if you've consumed a Power Charge in the past 8 seconds"
+            ),
+            Some((
+                "20% increased Critical Damage Bonus",
+                "ConsumedPowerChargePast8Seconds"
+            ))
+        );
+        assert_eq!(
+            match_past_8s_trailing(
+                "Recover 3% of maximum Life on Kill if you have used a Life Flask in the past 8 seconds"
+            ),
+            Some((
+                "Recover 3% of maximum Life on Kill",
+                "UsedLifeFlaskPast8Seconds"
+            ))
+        );
+        assert_eq!(
+            match_past_8s_trailing(
+                "30% increased Spell Damage if you've used a Mana Flask in the past 8 seconds"
+            ),
+            Some(("30% increased Spell Damage", "UsedManaFlaskPast8Seconds"))
+        );
+        assert_eq!(
+            match_past_8s_trailing(
+                "10% increased Attack Speed if you've used a Flask in the past 8 seconds"
+            ),
+            Some(("10% increased Attack Speed", "UsedFlaskPast8Seconds"))
+        );
+        assert_eq!(
+            rewrite_while_blocking_to_actively_blocking(
+                "10% reduced Movement Speed Penalty while Blocking"
+            )
+            .as_deref(),
+            Some("10% reduced Movement Speed Penalty while actively blocking")
+        );
+        // Genuine 8s window stats and unrelated block wording must stay untouched.
+        assert_eq!(
+            match_past_8s_trailing(
+                "35% increased Damage if you've dealt a Critical Hit in the past 8 seconds"
+            ),
+            None
+        );
+        assert_eq!(
+            rewrite_while_blocking_to_actively_blocking("Gain 10 Energy Shield when you Block"),
+            None
+        );
+        assert_eq!(
+            rewrite_while_blocking_to_actively_blocking(
+                "10% reduced Movement Speed Penalty while Actively Blocking"
             ),
             None
         );

@@ -11,7 +11,7 @@
 
 use pobr_data::prelude::*;
 
-use crate::{CalcConfig, ModDb};
+use crate::{CalcConfig, ModDb, ModTag, Modifier};
 
 use super::round;
 
@@ -90,8 +90,71 @@ pub fn calc_stun_threshold(db: &ModDb, cfg: &CalcConfig, inp: &StunInputs) -> f6
     stun_threshold_terms(db, cfg, inp).value()
 }
 
+/// Whether `modifier` is an ES-percentage Stun/Ailment Threshold addition
+/// redirected to Mana by Indomitable Will (`StunAndAilmentThresholdESAddedUsesMana`).
+pub fn uses_mana_for_threshold_es_addition(
+    db: &ModDb,
+    cfg: &CalcConfig,
+    modifier: &Modifier,
+) -> bool {
+    modifier.mod_type == ModType::Base
+        && matches!(modifier.name.as_str(), "StunThreshold" | "AilmentThreshold")
+        && db.flag(cfg, "StunAndAilmentThresholdESAddedUsesMana")
+        && modifier.tags.iter().any(|tag| {
+            matches!(
+                tag,
+                ModTag::PercentStat { stat, .. }
+                    if stat
+                        .split('|')
+                        .any(|part| matches!(part, "EnergyShield" | "MaximumEnergyShield"))
+            )
+        })
+}
+
+/// Config snapshot where Energy Shield percentage reads resolve against `mana`.
+pub fn threshold_mana_cfg(cfg: &CalcConfig, mana: f64) -> CalcConfig {
+    let mut cfg_mana = cfg.clone();
+    cfg_mana.stats.insert("EnergyShield".into(), mana);
+    cfg_mana.stats.insert("MaximumEnergyShield".into(), mana);
+    cfg_mana
+}
+
+pub(crate) fn sum_threshold_base(db: &ModDb, cfg: &CalcConfig, name: &str, mana: f64) -> f64 {
+    sum_threshold_base_inner(db, cfg, name, mana, true)
+}
+
+pub(crate) fn sum_threshold_base_inner(
+    db: &ModDb,
+    cfg: &CalcConfig,
+    name: &str,
+    mana: f64,
+    note_reads: bool,
+) -> f64 {
+    if !db.flag(cfg, "StunAndAilmentThresholdESAddedUsesMana") {
+        return db.sum_by_name(ModType::Base, cfg, &[name]);
+    }
+    let cfg_mana = threshold_mana_cfg(cfg, mana);
+    let mut sum = 0.0;
+    for m in db.named(name) {
+        if m.mod_type != ModType::Base || !m.matches(cfg) {
+            continue;
+        }
+        let eval_cfg = if uses_mana_for_threshold_es_addition(db, cfg, m) {
+            &cfg_mana
+        } else {
+            cfg
+        };
+        if let Some(val) = m.effective_number(eval_cfg) {
+            if note_reads && val != 0.0 {
+                db.note_used(m);
+            }
+            sum += val;
+        }
+    }
+    sum
+}
+
 pub fn stun_threshold_terms(db: &ModDb, cfg: &CalcConfig, inp: &StunInputs) -> StunThresholdTerms {
-    let names = ["StunThreshold"];
     let base = if db.flag(cfg, "StunThresholdBasedOnEnergyShieldInsteadOfLife") {
         let pct = db.sum_by_name(ModType::Base, cfg, &["StunThresholdEnergyShieldPercent"]);
         inp.energy_shield * pct / 100.0
@@ -108,13 +171,18 @@ pub fn stun_threshold_terms(db: &ModDb, cfg: &CalcConfig, inp: &StunInputs) -> S
     };
     let base = if db.flag(cfg, "AddESToStunThreshold") {
         let pct = db.sum_by_name(ModType::Base, cfg, &["ESToStunThresholdPercent"]);
-        base + inp.energy_shield * pct / 100.0
+        let pool = if db.flag(cfg, "StunAndAilmentThresholdESAddedUsesMana") {
+            inp.mana
+        } else {
+            inp.energy_shield
+        };
+        base + pool * pct / 100.0
     } else {
         base
     };
-    let flat = db.sum_by_name(ModType::Base, cfg, &names);
-    let inc = 1.0 + db.sum_by_name(ModType::Inc, cfg, &names) / 100.0;
-    let more = db.more_by_name(cfg, &names);
+    let flat = sum_threshold_base(db, cfg, "StunThreshold", inp.mana);
+    let inc = 1.0 + db.sum_by_name(ModType::Inc, cfg, &["StunThreshold"]) / 100.0;
+    let more = db.more_by_name(cfg, &["StunThreshold"]);
     StunThresholdTerms {
         base,
         flat,

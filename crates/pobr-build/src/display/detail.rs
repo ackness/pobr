@@ -772,6 +772,14 @@ impl SessionDetailExt for CalculationSession {
                         name,
                     };
                 }
+                if stat == "AilmentThreshold" && query_name == "AilmentThreshold" {
+                    return SourceGroup {
+                        totals: self.stat_totals("AilmentThreshold"),
+                        more_precision: db.more_precision_for(query_name),
+                        rows: self.evaluated_stat_mods("AilmentThreshold"),
+                        name,
+                    };
+                }
                 SourceGroup {
                     totals: (
                         db.sum_by_name(ModType::Base, cfg, &names),

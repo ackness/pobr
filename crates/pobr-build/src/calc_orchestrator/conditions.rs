@@ -102,6 +102,7 @@ pub(crate) fn apply_condition_implications(mut cfg: CalcConfig) -> CalcConfig {
     if cfg.condition("EnemyIgnited") {
         cfg = cfg.with_condition("EnemyBurning", true);
     }
+    pobr_calc::calc::env_finalize::apply_past_8s_condition_implications(&mut cfg);
     cfg
 }
 
@@ -137,6 +138,11 @@ pub(crate) fn weapon_type_conditions(build: &Build, data: &BuildData) -> Vec<Str
             if !vars.contains(&var) {
                 vars.push(var);
             }
+        }
+        if !matches!(info.flag.as_str(), "Wand" | "Fishing" | "Unarmed")
+            && !vars.iter().any(|var| var == "UsingMartialWeapon")
+        {
+            vars.push("UsingMartialWeapon".into());
         }
         if info.melee {
             if !vars.iter().any(|var| var == "UsingMeleeWeapon") {
@@ -359,14 +365,15 @@ mod weapon_condition_tests {
     fn vendor_grip_conditions_and_dual_wield_require_known_one_hand_sources() {
         let mut data = BuildData::empty();
         for (class, expected) in [
-            ("Bow", vec!["UsingBow"]),
-            ("Crossbow", vec!["UsingCrossbow"]),
+            ("Bow", vec!["UsingBow", "UsingMartialWeapon"]),
+            ("Crossbow", vec!["UsingCrossbow", "UsingMartialWeapon"]),
             ("Wand", vec!["UsingWand"]),
             (
                 "Warstaff",
                 vec![
                     "UsingQuarterstaff",
                     "UsingStaff",
+                    "UsingMartialWeapon",
                     "UsingMeleeWeapon",
                     "UsingTwoHandedMelee",
                 ],
@@ -374,7 +381,12 @@ mod weapon_condition_tests {
             ("Staff", vec![]),
             (
                 "Talisman",
-                vec!["UsingTalisman", "UsingMeleeWeapon", "UsingTwoHandedMelee"],
+                vec![
+                    "UsingTalisman",
+                    "UsingMartialWeapon",
+                    "UsingMeleeWeapon",
+                    "UsingTwoHandedMelee",
+                ],
             ),
             (
                 "FishingRod",
@@ -427,6 +439,7 @@ mod weapon_condition_tests {
             weapon_type_conditions(&dual, &data),
             [
                 "UsingMace",
+                "UsingMartialWeapon",
                 "UsingMeleeWeapon",
                 "UsingOneHandedMelee",
                 "UsingDagger",

@@ -36,7 +36,7 @@
     },
     {
       "id": "glory_generation",
-      "pattern": "^(\\d+(?:\\.\\d+)?)% (?:increased|reduced) glory generation(?: for banner skills)?$",
+      "pattern": "^(?:(\\d+(?:\\.\\d+)?)% (?:increased|reduced) glory generation(?: for banner skills)?|skills which require glory generate (\\d+(?:\\.\\d+)?) glory every (\\d+(?:\\.\\d+)?) seconds)$",
       "mods": [],
       "batch": "unmodelled",
       "verified": false,
@@ -45,7 +45,8 @@
       "source_note": "Glory, the Banner resource, is not tracked: a rate of gaining it changes no reported output.",
       "examples": [
         "8% increased Glory generation",
-        "20% increased Glory generation for Banner Skills"
+        "20% increased Glory generation for Banner Skills",
+        "Skills which require Glory generate 1 Glory every 2 seconds"
       ]
     },
     {
@@ -281,7 +282,7 @@
     },
     {
       "id": "slam_aftershock_chance",
-      "pattern": "^(?:(\\d+(?:\\.\\d+)?)% chance for (?:mace |shapeshift )?slam skills(?: you use yourself)? to cause an additional aftershock|slam skills you use yourself have (\\d+(?:\\.\\d+)?)% increased aftershock area of effect|every third slam skill that doesn't create fissures which you use yourself causes 3 additional aftershocks ahead and to each side of the initial area)$",
+      "pattern": "^(?:(\\d+(?:\\.\\d+)?)% (?:surpassing )?chance for (?:mace |shapeshift )?slam skills(?: you use yourself)? to cause an (?:additional )?aftershock|slam skills you use yourself have (\\d+(?:\\.\\d+)?)% increased aftershock area of effect|every third slam skill that doesn't create fissures which you use yourself causes 3 additional aftershocks ahead and to each side of the initial area)$",
       "mods": [],
       "batch": "unmodelled",
       "verified": false,
@@ -292,6 +293,7 @@
         "8% chance for Mace Slam Skills you use yourself to cause an additional Aftershock",
         "15% chance for Shapeshift Slam Skills you use yourself to cause an additional Aftershock",
         "5% chance for Slam Skills to cause an additional Aftershock",
+        "5% Surpassing chance for Slam Skills you use yourself to cause an Aftershock",
         "Slam Skills you use yourself have 30% increased Aftershock Area of Effect",
         "Every Third Slam skill that doesn't create Fissures which you use yourself causes 3 additional Aftershocks ahead and to each side of the initial area"
       ]
@@ -8948,6 +8950,1076 @@
       "source_note": "Matches you_have_no_lightning_resistance OVERRIDE 0 convention.",
       "examples": [
         "You have no Chaos Resistance"
+      ]
+    },
+    {
+      "id": "add_es_to_stun_threshold",
+      "pattern": "^add (\\d+(?:\\.\\d+)?)% of maximum energy shield to your stun threshold$",
+      "mods": [
+        {
+          "name": "StunThreshold",
+          "type": "BASE",
+          "value": 1,
+          "tags": [
+            {
+              "type": "PercentStat",
+              "stat": "EnergyShield",
+              "percent": "$1"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json Add #% of maximum Energy Shield to your Stun Threshold",
+      "source_note": "1.0 wording replacement for Gain additional Stun Threshold equal to #% of maximum Energy Shield (feeds Indomitable Will conversion in calc::stun via PercentStat EnergyShield or Mana).",
+      "examples": [
+        "Add 12% of maximum Energy Shield to your Stun Threshold",
+        "Add 30% of maximum Energy Shield to your Stun Threshold"
+      ]
+    },
+    {
+      "id": "add_es_to_ailment_threshold",
+      "pattern": "^add (\\d+(?:\\.\\d+)?)% of maximum energy shield to your ailment threshold$",
+      "mods": [
+        {
+          "name": "AilmentThreshold",
+          "type": "BASE",
+          "value": 1,
+          "tags": [
+            {
+              "type": "PercentStat",
+              "stat": "EnergyShield",
+              "percent": "$1"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json Add #% of maximum Energy Shield to your Ailment Threshold",
+      "source_note": "1.0 wording replacement for Gain additional Ailment Threshold equal to #% of maximum Energy Shield.",
+      "examples": [
+        "Add 12% of maximum Energy Shield to your Ailment Threshold",
+        "Add 30% of maximum Energy Shield to your Ailment Threshold"
+      ]
+    },
+    {
+      "id": "add_es_to_freeze_threshold",
+      "pattern": "^add (\\d+(?:\\.\\d+)?)% of maximum energy shield to your freeze threshold$",
+      "mods": [
+        {
+          "name": "FreezeThreshold",
+          "type": "BASE",
+          "value": 1,
+          "tags": [
+            {
+              "type": "PercentStat",
+              "stat": "EnergyShield",
+              "percent": "$1"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json Add #% of maximum Energy Shield to your Freeze Threshold",
+      "source_note": "1.0 wording replacement for Gain #% of maximum Energy Shield as additional Freeze Threshold.",
+      "examples": [
+        "Add 15% of maximum Energy Shield to your Freeze Threshold",
+        "Add 50% of maximum Energy Shield to your Freeze Threshold"
+      ]
+    },
+    {
+      "id": "bow_attacks_surpassing_additional_projectile",
+      "pattern": "^bow attacks have \\+?(\\d+(?:\\.\\d+)?)% surpassing chance to fire an additional projectile$",
+      "mods": [
+        {
+          "name": "SurpassingProjectileChance",
+          "type": "BASE",
+          "value": "$1",
+          "flags": [
+            "Attack",
+            "Bow"
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json Bow Attacks have +#% Surpassing chance to fire an additional Projectile",
+      "source_note": "Scales SurpassingProjectileChance BASE for Bow Attacks, read by calc::skill_mechanics projectile count.",
+      "examples": [
+        "Bow Attacks have +1% Surpassing chance to fire an additional Projectile"
+      ]
+    },
+    {
+      "id": "surpassing_chance_to_pierce",
+      "pattern": "^\\+?(\\d+(?:\\.\\d+)?)% surpassing chance to pierce (?:a target|an enemy)$",
+      "mods": [
+        {
+          "name": "PierceChance",
+          "type": "BASE",
+          "value": "$1",
+          "flags": [
+            "Projectile"
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json +#% Surpassing chance to Pierce a target",
+      "source_note": "1.0 wording for projectile PierceChance BASE, read by calc::skill_mechanics pierce count.",
+      "examples": [
+        "+1% Surpassing chance to Pierce a target",
+        "+15% Surpassing chance to Pierce a target"
+      ]
+    },
+    {
+      "id": "opening_blows_increased_damage",
+      "pattern": "^opening blows deal (\\d+(?:\\.\\d+)?)% increased damage$",
+      "mods": [
+        {
+          "name": "Damage",
+          "type": "INC",
+          "value": "$1",
+          "flags": [
+            "Hit"
+          ],
+          "tags": [
+            {
+              "type": "ActorCondition",
+              "actor": "enemy",
+              "var": "FullLife"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json Opening Blows deal #% increased Damage",
+      "source_note": "1.0 keyword Opening Blows = hits against enemies on Full Life (enemy.FullLife ActorCondition + Hit flag).",
+      "examples": [
+        "Opening Blows deal 24% increased Damage",
+        "Opening Blows deal 60% increased Damage"
+      ]
+    },
+    {
+      "id": "opening_blows_increased_crit_damage_bonus",
+      "pattern": "^opening blows have (\\d+(?:\\.\\d+)?)% increased critical damage bonus$",
+      "mods": [
+        {
+          "name": "CriticalStrikeMultiplier",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "ActorCondition",
+              "actor": "enemy",
+              "var": "FullLife"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json Opening Blows have #% increased Critical Damage Bonus",
+      "source_note": "1.0 keyword Opening Blows critical damage bonus against enemies on Full Life (enemy.FullLife ActorCondition).",
+      "examples": [
+        "Opening Blows have 30% increased Critical Damage Bonus",
+        "Opening Blows have 45% increased Critical Damage Bonus"
+      ]
+    },
+    {
+      "id": "reservation_efficiency_non_minion_skills",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased reservation efficiency of non-minion skills$",
+      "mods": [
+        {
+          "name": "ReservationEfficiency",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "SkillType",
+              "skillType": "SkillType:Minion",
+              "neg": true
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json The Soul Meridian: 10% increased Reservation Efficiency of non-Minion Skills",
+      "source_note": "Negated SkillType:Minion matches all non-minion skills in calc::buffs reservation efficiency lookup.",
+      "examples": [
+        "10% increased Reservation Efficiency of non-Minion Skills"
+      ]
+    },
+    {
+      "id": "non_minion_skills_less_reservation_efficiency",
+      "pattern": "^non-minion skills have (\\d+(?:\\.\\d+)?)% less reservation efficiency$",
+      "mods": [
+        {
+          "name": "ReservationEfficiency",
+          "type": "MORE",
+          "value": {
+            "ref": "$1",
+            "ops": [
+              {
+                "negate": {}
+              }
+            ]
+          },
+          "tags": [
+            {
+              "type": "SkillType",
+              "skillType": "SkillType:Minion",
+              "neg": true
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json Lord of the Wilds: Non-Minion Skills have 50% less Reservation Efficiency",
+      "source_note": "Negated MORE ReservationEfficiency gated on negated SkillType:Minion, read by calc::buffs reservation efficiency.",
+      "examples": [
+        "Non-Minion Skills have 50% less Reservation Efficiency"
+      ]
+    },
+    {
+      "id": "totem_mana_cost_efficiency",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased mana cost efficiency of skills used by totems$",
+      "mods": [
+        {
+          "name": "ManaCostEfficiency",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "SkillType",
+              "skillType": "UsedByTotem"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json #% increased Mana Cost Efficiency of Skills used by Totems",
+      "source_note": "1.0 Totem mana cost efficiency mod scoped to UsedByTotem and read by calc::skill_mechanics cost efficiency.",
+      "examples": [
+        "10% increased Mana Cost Efficiency of Skills used by Totems",
+        "30% increased Mana Cost Efficiency of Skills used by Totems"
+      ]
+    },
+    {
+      "id": "totem_cost_efficiency",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased cost efficiency of skills used by totems$",
+      "mods": [
+        {
+          "name": "CostEfficiency",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "SkillType",
+              "skillType": "UsedByTotem"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json Unnamed Heartwood: #% increased Cost Efficiency of Skills used by Totems",
+      "source_note": "1.0 generic Totem CostEfficiency mod scoped to UsedByTotem and read alongside ManaCostEfficiency in calc::skill_mechanics.",
+      "examples": [
+        "50% increased Cost Efficiency of Skills used by Totems"
+      ]
+    },
+    {
+      "id": "martial_weapons_reduced_attribute_requirements",
+      "pattern": "^martial weapons have (\\d+(?:\\.\\d+)?)% reduced attribute requirements$",
+      "mods": [
+        {
+          "name": "GlobalWeaponAttributeRequirements",
+          "type": "INC",
+          "value": {
+            "ref": "$1",
+            "ops": [
+              {
+                "negate": {}
+              }
+            ]
+          }
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json Vaal Artefacts / Manifold Master: Martial Weapons have #% reduced Attribute Requirements",
+      "source_note": "Negated GlobalWeaponAttributeRequirements INC read by calc::skill_mechanics weapon attribute requirements.",
+      "examples": [
+        "Martial Weapons have 20% reduced Attribute Requirements",
+        "Martial Weapons have 30% reduced Attribute Requirements"
+      ]
+    },
+    {
+      "id": "attacks_gain_added_physical_equal_to_life_cost",
+      "pattern": "^attacks gain added physical damage equal to (\\d+(?:\\.\\d+)?)% of their life cost$",
+      "mods": [
+        {
+          "name": "PhysicalMin",
+          "type": "BASE",
+          "value": 1,
+          "flags": [
+            "Attack"
+          ],
+          "tags": [
+            {
+              "type": "PercentStat",
+              "stat": "LifeCost",
+              "percent": "$1"
+            }
+          ]
+        },
+        {
+          "name": "PhysicalMax",
+          "type": "BASE",
+          "value": 1,
+          "flags": [
+            "Attack"
+          ],
+          "tags": [
+            {
+              "type": "PercentStat",
+              "stat": "LifeCost",
+              "percent": "$1"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json Karui Artefacts: Attacks gain added Physical damage equal to #% of their Life Cost",
+      "source_note": "PercentStat LifeCost sets PhysicalMin and PhysicalMax BASE for Attacks from calc::perform LifeCost snapshot.",
+      "examples": [
+        "Attacks gain added Physical damage equal to 15% of their Life Cost"
+      ]
+    },
+    {
+      "id": "cold_hits_contribute_to_ignite",
+      "pattern": "^cold damage from hits also contributes to flammability and ignite magnitudes$",
+      "mods": [
+        {
+          "name": "ColdCanIgnite",
+          "type": "FLAG",
+          "value": true
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json Maraketh Artefacts: Cold Damage from Hits also Contributes to Flammability and Ignite Magnitudes",
+      "source_note": "Symmetric to lightning_hits_contribute_to_ignite; sets ColdCanIgnite FLAG read in calc::ailment.",
+      "examples": [
+        "Cold Damage from Hits also Contributes to Flammability and Ignite Magnitudes"
+      ]
+    },
+    {
+      "id": "spell_damage_while_wielding_martial_weapon",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased spell damage while wielding a martial weapon$",
+      "mods": [
+        {
+          "name": "Damage",
+          "type": "INC",
+          "value": "$1",
+          "flags": [
+            "Spell"
+          ],
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "UsingMartialWeapon"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json Spellblade / Conjurer's Catalyst: #% increased Spell Damage while wielding a Martial Weapon",
+      "source_note": "Uses Condition UsingMartialWeapon set in calc_orchestrator::conditions for Martial Weapon classes (all weapons except Wand, FishingRod, Unarmed).",
+      "examples": [
+        "15% increased Spell Damage while wielding a Martial Weapon",
+        "40% increased Spell Damage while wielding a Martial Weapon"
+      ]
+    },
+    {
+      "id": "additional_weapon_set",
+      "pattern": "^gain an additional weapon set$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json Manifold Master: Gain an additional Weapon Set",
+      "source_note": "A third weapon set is not modelled in build equipment/weapon-set switching yet.",
+      "examples": [
+        "Gain an additional Weapon Set"
+      ]
+    },
+    {
+      "id": "ascendancy_ui_prompts_and_headers",
+      "pattern": "^(?:enables a set of passives associated with the selected skill|select a (?:skill learned from your time with a warband|warband to reveal new passive skills|clever trick learned in your youth)|select 1 free weapon mastery for each weapon set)$",
+      "mods": [],
+      "batch": "S0",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json 1.0 ascendancy UI selection prompts",
+      "source_note": "Descriptive selection-menu prompt text on ascendancy hub/notable nodes; actual allocated effect comes from the chosen passive/skill.",
+      "examples": [
+        "Enables a set of passives associated with the selected Skill",
+        "Select a Skill learned from your time with a Warband",
+        "Select a Warband to reveal new Passive Skills",
+        "Select a clever trick learned in your youth",
+        "Select 1 free Weapon Mastery for each Weapon Set"
+      ]
+    },
+    {
+      "id": "ballista_totem_limit",
+      "pattern": "^\\+(\\d+) to ballista totem limit$",
+      "mods": [
+        {
+          "name": "ActiveBallistaLimit",
+          "type": "BASE",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "SkillType",
+              "skillType": "SkillType:TotemsAreBallistae"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json Artillery Strike: +1 to Ballista Totem Limit",
+      "source_note": "Adds ActiveBallistaLimit BASE scoped to SkillType:TotemsAreBallistae, consumed by calc::totem::limit_terms via limit_cfg.",
+      "examples": [
+        "+1 to Ballista Totem Limit"
+      ]
+    },
+    {
+      "id": "melee_attack_totem_limit",
+      "pattern": "^\\+(\\d+) to maximum number of summoned totems which use melee attacks$",
+      "mods": [
+        {
+          "name": "ActiveTotemLimit",
+          "type": "BASE",
+          "value": "$1",
+          "flags": [
+            "Attack",
+            "Melee"
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json Ancestral Artifice: +1 to maximum number of Summoned Totems which use Melee Attacks",
+      "source_note": "Adds ActiveTotemLimit BASE gated by Attack and Melee flags, read by calc::totem::limit_terms.",
+      "examples": [
+        "+1 to maximum number of Summoned Totems which use Melee Attacks"
+      ]
+    },
+    {
+      "id": "leech_mana_faster",
+      "pattern": "^leech mana (\\d+(?:\\.\\d+)?)% faster$",
+      "mods": [
+        {
+          "name": "ManaLeechRate",
+          "type": "INC",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json Fuel the Fight: Leech Mana #% faster",
+      "source_note": "Increases ManaLeechRate INC, consumed by calc::survivability leech rate calculation.",
+      "examples": [
+        "Leech Mana 8% faster",
+        "Leech Mana 10% faster"
+      ]
+    },
+    {
+      "id": "warcries_do_not_expend_cooldown",
+      "pattern": "^warcries do not expend their cooldown when used$",
+      "mods": [
+        {
+          "name": "CooldownBypass",
+          "type": "FLAG",
+          "value": true,
+          "tags": [
+            {
+              "type": "SkillType",
+              "skillType": "SkillType:Warcry"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json Warcaller's Bellow: Warcries do not expend their Cooldown when used",
+      "source_note": "Sets CooldownBypass FLAG for Warcry skills, read in calc::perform and calc::offence.",
+      "examples": [
+        "Warcries do not expend their Cooldown when used"
+      ]
+    },
+    {
+      "id": "falcon_technique_attack_speed_per_dex",
+      "pattern": "^1% increased attack speed per 20 dexterity, up to a maximum of 12%$",
+      "mods": [
+        {
+          "name": "AttackSpeed",
+          "type": "INC",
+          "value": 1,
+          "tags": [
+            {
+              "type": "PerStat",
+              "stat": "Dexterity",
+              "div": 20.0,
+              "limit": 12.0
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json Falcon Technique (#31172): 1% increased Attack Speed per 20 Dexterity, up to a maximum of 12%",
+      "source_note": "Capped PerStat Dexterity/20 limit 12 scaling AttackSpeed INC.",
+      "examples": [
+        "1% increased Attack Speed per 20 Dexterity, up to a maximum of 12%"
+      ]
+    },
+    {
+      "id": "fragment_skills_increased_damage",
+      "pattern": "^fragment skills deal (\\d+(?:\\.\\d+)?)% increased damage$",
+      "mods": [
+        {
+          "name": "Damage",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "SkillType",
+              "skillType": "SkillType:Fragment"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json Congelation / Fragment Skill Damage: Fragment Skills deal #% increased Damage",
+      "source_note": "Scoped to SkillType:Fragment active skills via existing Damage INC channel.",
+      "examples": [
+        "Fragment Skills deal 10% increased Damage",
+        "Fragment Skills deal 50% increased Damage"
+      ]
+    },
+    {
+      "id": "fragment_skills_increased_freeze_buildup",
+      "pattern": "^fragment skills have (\\d+(?:\\.\\d+)?)% increased freeze buildup$",
+      "mods": [
+        {
+          "name": "EnemyFreezeBuildup",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "SkillType",
+              "skillType": "SkillType:Fragment"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json Fragment Freeze Buildup (#3700 fragment_skill_hit_damage_freeze_multiplier_+%): Fragment Skills have #% increased Freeze Buildup",
+      "source_note": "Matches hit_damage_freeze_multiplier_+% -> EnemyFreezeBuildup INC scoped to SkillType:Fragment.",
+      "examples": [
+        "Fragment Skills have 15% increased Freeze Buildup"
+      ]
+    },
+    {
+      "id": "fragment_skills_increased_area_of_effect",
+      "pattern": "^fragment skills have (\\d+(?:\\.\\d+)?)% increased area of effect$",
+      "mods": [
+        {
+          "name": "AreaOfEffect",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "SkillType",
+              "skillType": "SkillType:Fragment"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json Fragment Skill Area of Effect: Fragment Skills have #% increased Area of Effect",
+      "source_note": "Scoped to SkillType:Fragment active skills via existing AreaOfEffect INC channel.",
+      "examples": [
+        "Fragment Skills have 8% increased Area of Effect"
+      ]
+    },
+    {
+      "id": "fragment_skills_additional_projectiles",
+      "pattern": "^fragment skills fire (\\d+) additional projectiles?$",
+      "mods": [
+        {
+          "name": "ProjectileCount",
+          "type": "BASE",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "SkillType",
+              "skillType": "SkillType:Fragment"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json Avalanche / Fragment passives: Fragment Skills fire # additional Projectiles",
+      "source_note": "Adds ProjectileCount BASE scoped to SkillType:Fragment active skills.",
+      "examples": [
+        "Fragment Skills fire 1 additional Projectiles"
+      ]
+    },
+    {
+      "id": "fissure_skills_increased_damage",
+      "pattern": "^skills which create fissures deal (\\d+(?:\\.\\d+)?)% increased damage$",
+      "mods": [
+        {
+          "name": "Damage",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "SkillType",
+              "skillType": "SkillType:CreatesFissure"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json Fissure Damage: Skills which create Fissures deal #% increased Damage",
+      "source_note": "Scoped to SkillType:CreatesFissure active skills via existing Damage INC channel.",
+      "examples": [
+        "Skills which create Fissures deal 12% increased Damage"
+      ]
+    },
+    {
+      "id": "fissure_skills_increased_duration",
+      "pattern": "^skills which create fissures have (\\d+(?:\\.\\d+)?)% increased duration$",
+      "mods": [
+        {
+          "name": "Duration",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "SkillType",
+              "skillType": "SkillType:CreatesFissure"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json Fissure Duration: Skills which create Fissures have #% increased Duration",
+      "source_note": "Scoped to SkillType:CreatesFissure active skills via existing Duration INC channel.",
+      "examples": [
+        "Skills which create Fissures have 10% increased Duration"
+      ]
+    },
+    {
+      "id": "invocation_spells_increased_crit_damage_bonus",
+      "pattern": "^invocation spells have (\\d+(?:\\.\\d+)?)% increased critical damage bonus$",
+      "mods": [
+        {
+          "name": "CriticalStrikeMultiplier",
+          "type": "INC",
+          "value": "$1",
+          "flags": [
+            "Spell"
+          ],
+          "tags": [
+            {
+              "type": "SkillType",
+              "skillType": "SkillType:Invocation"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json Deadly Invocations: Invocation Spells have #% increased Critical Damage Bonus",
+      "source_note": "Scoped to Spell-flagged SkillType:Invocation active skills via CriticalStrikeMultiplier INC.",
+      "examples": [
+        "Invocation Spells have 20% increased Critical Damage Bonus",
+        "Invocation Spells have 50% increased Critical Damage Bonus"
+      ]
+    },
+    {
+      "id": "freeze_buildup_against_ignited_targets",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased freeze buildup inflicted on ignited (?:targets|enemies)$",
+      "mods": [
+        {
+          "name": "EnemyFreezeBuildup",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "ActorCondition",
+              "actor": "enemy",
+              "var": "Ignited"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "hit_damage_freeze_multiplier_+%_against_ignited_enemies: #% increased Freeze Buildup inflicted on Ignited targets",
+      "source_note": "Matches skill_stats EnemyFreezeBuildup INC gated on enemy Ignited condition (EnemyIgnited).",
+      "examples": [
+        "1% increased Freeze Buildup inflicted on Ignited targets"
+      ]
+    },
+    {
+      "id": "fragment_skills_detonation_time",
+      "pattern": "^fragment skills have (\\d+(?:\\.\\d+)?)% (?:increased|reduced) detonation time$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json Fragment Skill Detonation Time / Congelation / Avalanche",
+      "source_note": "Fragment detonation delay is not consumed by calc output metrics yet.",
+      "examples": [
+        "Fragment Skills have 10% reduced Detonation Time",
+        "Fragment Skills have 30% increased Detonation Time"
+      ]
+    },
+    {
+      "id": "fissure_additional_and_branching_chance",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% surpassing chance (?:to create an additional fissure|for fissures to branch an additional time)$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json Fissure branching and extra fissure count nodes",
+      "source_note": "Extra fissure count and branching procs are not modelled in single-skill DPS calculation.",
+      "examples": [
+        "10% Surpassing Chance to create an additional Fissure",
+        "12% Surpassing Chance for Fissures to Branch an additional time"
+      ]
+    },
+    {
+      "id": "hazard_and_trap_rearm_chance",
+      "pattern": "^(?:hazards|traps) have (\\d+(?:\\.\\d+)?)% surpassing chance to rearm$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json Efficient Contraptions / trap rearm nodes",
+      "source_note": "Hazard/trap rearm probability has no throughput consumer in calc yet.",
+      "examples": [
+        "Hazards have 15% Surpassing Chance to Rearm",
+        "Traps have 5% Surpassing Chance to Rearm"
+      ]
+    },
+    {
+      "id": "jagged_ground_duration",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased jagged ground duration$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json Jagged Ground duration nodes",
+      "source_note": "Jagged Ground duration is not tracked or displayed by calc.",
+      "examples": [
+        "10% increased Jagged Ground Duration"
+      ]
+    },
+    {
+      "id": "sprinting_mechanics",
+      "pattern": "^(?:hits taken while sprinting only cause (\\d+(?:\\.\\d+)?)% heavy stun buildup|movement speed bonus from sprinting is halved)$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json / stat_descriptions 1.0 Sprinting nodes",
+      "source_note": "Sprinting movement bonus and stun-buildup penalty are not modelled in calc.",
+      "examples": [
+        "Hits taken while Sprinting only cause 35% Heavy Stun buildup",
+        "Movement Speed bonus from Sprinting is halved"
+      ]
+    },
+    {
+      "id": "corpse_not_destroyed_on_consume",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% chance to not destroy corpses when consuming them$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json corpse preservation passives",
+      "source_note": "Corpse consumption refund probability has no calc consumer.",
+      "examples": [
+        "15% chance to not destroy Corpses when Consuming them"
+      ]
+    },
+    {
+      "id": "indomitable_will_mana_thresholds",
+      "pattern": "^modifiers which add a percentage of maximum energy shield to your stun or ailment threshold add a percentage of maximum mana to your stun or ailment threshold instead$",
+      "mods": [
+        {
+          "name": "StunAndAilmentThresholdESAddedUsesMana",
+          "type": "FLAG",
+          "value": true
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json Indomitable Will (node 16498)",
+      "source_note": "Keystone flag consumed by calc::stun and calc::sidebar to evaluate EnergyShield-percentage Stun/Ailment threshold additions against maximum Mana instead (Freeze Threshold additions still use Energy Shield).",
+      "examples": [
+        "Modifiers which add a percentage of maximum Energy Shield to your Stun or Ailment Threshold add a percentage of maximum Mana to your Stun or Ailment Threshold instead"
+      ]
+    },
+    {
+      "id": "boosted_skills_damage",
+      "pattern": "^boosted skills deal (\\d+(?:\\.\\d+)?)% increased damage$",
+      "mods": [
+        {
+          "name": "Damage",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "Boosted"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json Boosted Skills deal #% increased Damage",
+      "source_note": "1.0 Boosted skill damage rule gated on Condition:Boosted (implied automatically from active Ancestral Boost unless explicitly disabled).",
+      "examples": [
+        "Boosted Skills deal 15% increased Damage"
+      ]
+    },
+    {
+      "id": "boosted_skills_area_of_effect",
+      "pattern": "^boosted skills have (\\d+(?:\\.\\d+)?)% increased area of effect$",
+      "mods": [
+        {
+          "name": "AreaOfEffect",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "Boosted"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json Boosted Skills have #% increased Area of Effect",
+      "source_note": "1.0 Boosted skill AoE rule gated on Condition:Boosted (implied automatically from active Ancestral Boost unless explicitly disabled).",
+      "examples": [
+        "Boosted Skills have 8% increased Area of Effect"
+      ]
+    },
+    {
+      "id": "ambushing_skills_damage",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased damage with ambushing skills$",
+      "mods": [
+        {
+          "name": "Damage",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "AmbushingSkill"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json #% increased Damage with Ambushing Skills",
+      "source_note": "1.0 Ambushing skill damage rule gated on explicit Condition:AmbushingSkill.",
+      "examples": [
+        "20% increased Damage with Ambushing Skills"
+      ]
+    },
+    {
+      "id": "ambushing_skills_crit_damage_bonus",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased critical damage bonus with ambushing skills$",
+      "mods": [
+        {
+          "name": "CriticalStrikeMultiplier",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "AmbushingSkill"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json #% increased Critical Damage Bonus with Ambushing Skills",
+      "source_note": "1.0 Ambushing skill crit damage bonus rule gated on explicit Condition:AmbushingSkill.",
+      "examples": [
+        "40% increased Critical Damage Bonus with Ambushing Skills"
+      ]
+    },
+    {
+      "id": "ambushing_skills_crit_chance",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased critical hit chance with ambushing skills$",
+      "mods": [
+        {
+          "name": "CriticalStrikeChance",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "AmbushingSkill"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json #% increased Critical Hit Chance with Ambushing Skills",
+      "source_note": "1.0 Ambushing skill critical strike chance rule gated on explicit Condition:AmbushingSkill.",
+      "examples": [
+        "30% increased Critical Hit Chance with Ambushing Skills"
+      ]
+    },
+    {
+      "id": "ambushing_skills_immobilisation_buildup",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased immobilisation buildup with ambushing skills$",
+      "mods": [
+        {
+          "name": "EnemyImmobilisationBuildup",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "AmbushingSkill"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json #% increased Immobilisation Buildup with Ambushing Skills",
+      "source_note": "1.0 Ambushing skill immobilisation buildup rule gated on explicit Condition:AmbushingSkill.",
+      "examples": [
+        "20% increased Immobilisation Buildup with Ambushing Skills"
+      ]
+    },
+    {
+      "id": "stealth_movement_speed",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased movement speed while in stealth$",
+      "mods": [
+        {
+          "name": "MovementSpeed",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "InStealth"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json #% increased Movement Speed while in Stealth",
+      "source_note": "1.0 Stealth movement speed rule gated on Condition:InStealth.",
+      "examples": [
+        "8% increased Movement Speed while in Stealth"
+      ]
+    },
+    {
+      "id": "stealth_mana_regen_rate",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased mana regeneration rate while in stealth$",
+      "mods": [
+        {
+          "name": "ManaRegen",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "InStealth"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json #% increased Mana Regeneration rate while in Stealth",
+      "source_note": "1.0 Stealth mana regeneration rate rule gated on Condition:InStealth.",
+      "examples": [
+        "40% increased Mana Regeneration rate while in Stealth"
       ]
     }
   ]

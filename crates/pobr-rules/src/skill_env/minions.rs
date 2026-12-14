@@ -1098,6 +1098,9 @@ pub(super) fn minion_support_judgements(
                             gem_index,
                             effect_id,
                             effect,
+                            from_active_gem: data
+                                .effect(&gem.skill_id)
+                                .is_some_and(|e| !e.is_support),
                         })
                 })
         })
@@ -1121,6 +1124,7 @@ pub(super) fn minion_support_judgements(
                 &types,
                 effect.cannot_be_supported,
                 false,
+                &effect.weapon_restrictions,
                 &candidates,
             ));
         }
@@ -1317,6 +1321,9 @@ fn group_judgement_with_hit(
                             gem_index: i,
                             effect_id: id,
                             effect,
+                            from_active_gem: data
+                                .effect(&g.skill_id)
+                                .is_some_and(|e| !e.is_support),
                         })
                 })
         })
@@ -1330,6 +1337,7 @@ fn group_judgement_with_hit(
         &active_skill_types,
         cannot_be_supported,
         from_gem,
+        &[],
         &candidates,
     )
 }

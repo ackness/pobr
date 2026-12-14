@@ -25,7 +25,7 @@ pub(in crate::calc_orchestrator) fn spawn_minions(
         });
     pobr_rules::skill_env::spawn_minions(
         session,
-        build,
+        &scope,
         data,
         bonuses,
         build,

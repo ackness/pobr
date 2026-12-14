@@ -456,7 +456,10 @@ pub fn support_granted_effect_takes_the_level_of_the_supported_skill() {
     };
     assert_ne!(at(1), at(17), "the effect scales with level");
 
-    let summary = super::skill::resolve::main_skill_summary(&build, &data).unwrap();
+    let summary = super::skill::resolve::main_skill_summary(
+        super::SelectionMemo::new(&data).scoped_to(&build),
+    )
+    .unwrap();
     assert_eq!(summary.skill_id, "ChaosFrogExplosionPlayer");
     assert_eq!(summary.gem_id, "ElementalWeaknessPlayer");
     assert_eq!((summary.gem_level, summary.bonus_levels), (17, 0));
@@ -470,7 +473,10 @@ pub fn support_granted_effect_takes_the_level_of_the_supported_skill() {
     let mut item = life_item("0");
     item.modifier_texts = vec!["+2 to Level of all Spell Skills".into()];
     build.items.insert(EquipmentSlot::Ring1, item);
-    let summary = super::skill::resolve::main_skill_summary(&build, &data).unwrap();
+    let summary = super::skill::resolve::main_skill_summary(
+        super::SelectionMemo::new(&data).scoped_to(&build),
+    )
+    .unwrap();
     assert_eq!((summary.gem_level, summary.bonus_levels), (17, 2));
     let boosted =
         super::skill::resolve::resolve_main_skill(SelectionMemo::new(&data).scoped_to(&build))
@@ -739,7 +745,10 @@ pub fn support_buff_specs_maps_precision_accuracy_inc() {
         )
     };
 
-    let specs = support_buff_specs(&mut test_context(&data), &host("HeraldOfAshPlayer"), &data);
+    let specs = support_buff_specs(
+        &mut test_context(&data),
+        super::SelectionMemo::new(&data).scoped_to(&host("HeraldOfAshPlayer")),
+    );
     assert_eq!(
         specs.len(),
         1,
@@ -755,7 +764,11 @@ pub fn support_buff_specs_maps_precision_accuracy_inc() {
     assert_eq!(m.value.as_number(), Some(50.0));
 
     assert!(
-        support_buff_specs(&mut test_context(&data), &host("FireballPlayer"), &data).is_empty(),
+        support_buff_specs(
+            &mut test_context(&data),
+            super::SelectionMemo::new(&data).scoped_to(&host("FireballPlayer"))
+        )
+        .is_empty(),
         "non-Persistent-Buff host: require check rejects it, nothing injected"
     );
 }

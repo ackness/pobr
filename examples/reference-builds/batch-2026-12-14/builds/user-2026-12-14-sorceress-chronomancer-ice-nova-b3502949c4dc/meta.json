@@ -1,0 +1,26 @@
+{
+  "name": "user-2026-12-14-sorceress-chronomancer-ice-nova-b3502949c4dc",
+  "source": {
+    "site": "poe.ninja",
+    "league": "Conquerors of Wraeclast",
+    "game_version": "1.0",
+    "collected_at": "2026-12-14",
+    "selection": "user-collected-season-1-0",
+    "game_version_evidence": {
+      "xml_tree_version": "1_0"
+    }
+  },
+  "character": {
+    "class": "Sorceress",
+    "ascendancy": "Chronomancer",
+    "level": 95,
+    "main_skill": "Ice Nova"
+  },
+  "pob": {
+    "target_version": "0_1",
+    "main_socket_group": 8,
+    "code_sha256": "b3502949c4dc5af2a3fbfa6497028b02cc402e4f200f8abddf3c74c3e60e93e9",
+    "code_chars": 11604,
+    "decoded_bytes": 43249
+  }
+}

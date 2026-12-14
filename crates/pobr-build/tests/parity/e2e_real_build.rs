@@ -293,3 +293,82 @@ fn deadeye_e2e_effective_dps_lower_hit_chance() {
         effective.hit_chance
     );
 }
+
+/// Season 1.0 (Conquerors of Wraeclast) batch: every build imports, calculates
+/// finite defences/offences, and preserves diagnosis observer invariance.
+#[test]
+fn season_1_0_batch_imports_calculates_and_diagnoses_cleanly() {
+    let data = load_game_data();
+    let options = DataOrchestratorOptions::against_reference_enemy();
+    let batch_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/reference-builds/batch-2026-12-14/builds");
+    let mut build_dirs: Vec<_> = std::fs::read_dir(&batch_dir)
+        .expect("read batch-2026-12-14/builds")
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter(|path| path.join("code.txt").is_file())
+        .collect();
+    build_dirs.sort();
+    assert_eq!(
+        build_dirs.len(),
+        21,
+        "expected 21 season 1.0 builds in {}",
+        batch_dir.display()
+    );
+
+    for dir in build_dirs {
+        let name = dir.file_name().unwrap().to_string_lossy().to_string();
+        let code = std::fs::read_to_string(dir.join("code.txt")).expect("read code.txt");
+        let imported = pobr_build::import_build_from_code(&code)
+            .unwrap_or_else(|err| panic!("{name}: import failed: {err}"));
+        let build = imported.build;
+        assert!(
+            !build.items.is_empty(),
+            "{name}: expected equipped items, got none"
+        );
+        assert!(
+            !build.tree.allocated_nodes.is_empty(),
+            "{name}: expected passive nodes, got none"
+        );
+        assert!(
+            !build.socket_groups.is_empty(),
+            "{name}: expected socket groups, got none"
+        );
+
+        let plain = calculate_with_data(&build, data, &options)
+            .unwrap_or_else(|err| panic!("{name}: calculate_with_data failed: {err}"));
+        for (metric, value) in [
+            ("life", plain.life),
+            ("mana", plain.mana),
+            ("energy_shield", plain.energy_shield),
+            ("armour", plain.armour),
+            ("evasion", plain.evasion),
+            ("dps", plain.dps),
+            ("total_hit_avg", plain.total_hit_avg),
+            ("action_rate", plain.action_rate),
+        ] {
+            assert!(
+                value.is_finite(),
+                "{name}: {metric} is not finite ({value})"
+            );
+        }
+        assert!(
+            plain.life > 0.0 || plain.energy_shield > 0.0,
+            "{name}: expected positive life or ES (life={}, es={})",
+            plain.life,
+            plain.energy_shield
+        );
+
+        let diag = pobr_build::diagnose(&build, data, &options)
+            .unwrap_or_else(|err| panic!("{name}: diagnose failed: {err}"));
+        assert_eq!(
+            format!("{:?}", diag.session.output()),
+            format!("{plain:?}"),
+            "{name}: diagnose changed calculation output"
+        );
+        assert_eq!(
+            diag.unparsed_lines,
+            diag.session.unsupported_modifier_texts(),
+            "{name}: diagnose unparsed lines disagree with session"
+        );
+    }
+}

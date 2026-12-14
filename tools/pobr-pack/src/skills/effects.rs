@@ -163,6 +163,8 @@ pub(super) fn adapt_effects(
             minion_uses: Vec::new(),
             minion_has_item_set: false,
             ignore_minion_types: false,
+            weapon_restrictions: Vec::new(),
+            support_weapon_restrictions: Vec::new(),
         });
     }
     if dangling_type_fk > 0 {

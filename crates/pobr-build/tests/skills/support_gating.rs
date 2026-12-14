@@ -2275,6 +2275,21 @@ fn native_global_skill_stats_match_extracted_stat_map_and_keep_boundaries() {
         "corpse_explosion_monster_life_permillage_physical",
         "skill_maximum_number_of_combo_stacks",
         "totem_skill_cast_speed_+%",
+        // `skill_env::weapon::per_shield_defence_scale` computes shield-defence added damage
+        // natively; claiming them as empty prevents legacy `skill_stat_map` from emitting
+        // unpopulated `Multiplier:ArmourOnWeapon 2` / `EvasionOnWeapon 2` modifiers.
+        "off_hand_maximum_added_cold_damage_per_15_shield_evasion",
+        "off_hand_maximum_added_fire_damage_per_15_shield_armour",
+        "off_hand_maximum_added_fire_damage_per_15_shield_evasion",
+        "off_hand_maximum_added_physical_damage_per_15_shield_armour",
+        "off_hand_maximum_added_physical_damage_per_5_shield_armour",
+        "off_hand_maximum_added_physical_damage_per_5_shield_evasion_rating",
+        "off_hand_minimum_added_cold_damage_per_15_shield_evasion",
+        "off_hand_minimum_added_fire_damage_per_15_shield_armour",
+        "off_hand_minimum_added_fire_damage_per_15_shield_evasion",
+        "off_hand_minimum_added_physical_damage_per_15_shield_armour",
+        "off_hand_minimum_added_physical_damage_per_5_shield_armour",
+        "off_hand_minimum_added_physical_damage_per_5_shield_evasion_rating",
     ];
 
     let mut matched = 0usize;

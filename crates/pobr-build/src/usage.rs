@@ -455,7 +455,21 @@ pub fn line_usage(diagnosis: &Diagnosis, build: &Build, data: &BuildData) -> Lin
                     applied: (status == ModifierStatus::Applied
                         && matches!(modifier.value, ModValue::Number(_))
                         && modifier.matches(context.cfg))
-                    .then(|| modifier.effective_number(*context))
+                    .then(|| {
+                        if pobr_calc::calc::stun::uses_mana_for_threshold_es_addition(
+                            session.mod_db(),
+                            context.cfg,
+                            modifier,
+                        ) {
+                            let cfg_mana = pobr_calc::calc::stun::threshold_mana_cfg(
+                                context.cfg,
+                                session.output().mana,
+                            );
+                            modifier.effective_number(&cfg_mana)
+                        } else {
+                            modifier.effective_number(*context)
+                        }
+                    })
                     .flatten(),
                     read_gate: (status == ModifierStatus::Inactive)
                         .then(|| {

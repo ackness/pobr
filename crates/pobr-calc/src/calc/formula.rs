@@ -320,13 +320,18 @@ impl FormulaBuilder {
         }
     }
 
+    /// Retained pool fraction after converting `converted_pct` away.
+    pub(crate) fn retained_fraction(converted_pct: f64) -> f64 {
+        (100.0 - converted_pct) / 100.0
+    }
+
     /// Removes `pct` percent converted to another stat.
     pub(crate) fn converted(&mut self, pct: f64) {
         if pct != 0.0 {
             self.set(
                 FormulaOp::Converted,
                 pct,
-                self.current * (1.0 - pct / 100.0),
+                self.current * Self::retained_fraction(pct),
             );
         }
     }

@@ -850,6 +850,7 @@ fn is_known_english_struct_key(key: &str) -> bool {
             | "Evasion Rating"
             | "Energy Shield"
             | "Ward"
+            | "Runic Ward"
             | "Spirit"
             | "Block Chance"
             | "Block chance"

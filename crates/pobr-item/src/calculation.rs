@@ -206,6 +206,7 @@ impl ParsedItem<'_> {
             parsed_stats: Vec::new(),
         };
         let mut implicit_remaining = 0;
+        let mut runic_ward_seen = false;
         let mut mod_lines = Vec::new();
         for section in sections {
             // Legacy calculation semantics use the last valid Implicits header
@@ -216,8 +217,11 @@ impl ParsedItem<'_> {
                     item.quality = value;
                 } else if let Some(count) = implicits_header(line) {
                     implicit_remaining = count;
-                } else if accumulate_rolled_defence(line, &mut item.rolled_defence)
-                    || accumulate_socketed(line, &mut item.socketed)
+                } else if accumulate_rolled_defence(
+                    line,
+                    &mut item.rolled_defence,
+                    &mut runic_ward_seen,
+                ) || accumulate_socketed(line, &mut item.socketed)
                 {
                     // A rolled defence value or socket is not a modifier.
                 } else if is_item_state(line) {
@@ -346,7 +350,11 @@ fn implicits_header(line: &str) -> Option<usize> {
 /// evasion and energy shield are recomputed when the base is known, with these
 /// fields retained as a fallback for unknown bases. Returns `true` when the line
 /// was recognized as a defence line.
-fn accumulate_rolled_defence(line: &str, out: &mut RolledDefence) -> bool {
+fn accumulate_rolled_defence(
+    line: &str,
+    out: &mut RolledDefence,
+    runic_ward_seen: &mut bool,
+) -> bool {
     let parse_num = |rest: &str| -> Option<f64> {
         // Tolerates parenthetical annotations / ranges (e.g. `Armour: 100 (augmented)`): takes the first number token.
         rest.split_whitespace()
@@ -381,11 +389,19 @@ fn accumulate_rolled_defence(line: &str, out: &mut RolledDefence) -> bool {
             out.spirit = Some(out.spirit.unwrap_or(0.0) + n);
             return true;
         }
+    } else if let Some(rest) = line.strip_prefix("Runic Ward:") {
+        if let Some(n) = parse_num(rest) {
+            // `Runic Ward: N` takes precedence over `Ward: N` regardless of line order.
+            *runic_ward_seen = true;
+            out.ward = Some(n);
+            return true;
+        }
     } else if let Some(rest) = line.strip_prefix("Ward:")
         && let Some(n) = parse_num(rest)
     {
-        // The `Ward: N` line (same semantics as PoB2's `armourData.Ward`, 13-G14).
-        out.ward = Some(out.ward.unwrap_or(0.0) + n);
+        if !*runic_ward_seen {
+            out.ward = Some(n);
+        }
         return true;
     }
     false
@@ -426,6 +442,7 @@ fn is_metadata_line(line: &str) -> bool {
         "Energy Shield:",
         "Spirit:",
         "Ward:",
+        "Runic Ward:",
         "Block:",
         "Charm Slots:",
         "Quality:",
@@ -593,4 +610,33 @@ pub fn join_loreweave_rarity(texts: &[String]) -> impl Iterator<Item = std::borr
             Some(std::borrow::Cow::Borrowed(text.as_str()))
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{parse_item_text, parse_pob_xml_item};
+
+    #[test]
+    fn runic_ward_header_parses_into_rolled_defence_and_not_modifiers() {
+        let xml_raw = "Rarity: RARE\nPhoenix Urge\nRuneforged Monument Greaves\nArmour: 255\nRunic Ward: 207\nQuality: 18\nImplicits: 0\n25% increased Movement Speed";
+        let xml_item = parse_pob_xml_item(xml_raw).expect("parse PoB XML item with Runic Ward");
+        assert_eq!(xml_item.rolled_defence.armour, Some(255.0));
+        assert_eq!(xml_item.rolled_defence.ward, Some(207.0));
+        assert_eq!(xml_item.modifier_texts, ["25% increased Movement Speed"]);
+
+        let clip_raw = "Rarity: RARE\nPhoenix Urge\nRuneforged Monument Greaves\n--------\nArmour: 255\nRunic Ward: 207\nQuality: 18\n--------\n25% increased Movement Speed";
+        let clip_item = parse_item_text(clip_raw).expect("parse clipboard item with Runic Ward");
+        assert_eq!(clip_item.rolled_defence.armour, Some(255.0));
+        assert_eq!(clip_item.rolled_defence.ward, Some(207.0));
+        assert_eq!(clip_item.modifier_texts, ["25% increased Movement Speed"]);
+
+        for headers in ["Ward: 150\nRunic Ward: 207", "Runic Ward: 207\nWard: 150"] {
+            let dual = format!(
+                "Rarity: RARE\nFallback Piece\nUnknown Runic Base\n{headers}\nImplicits: 0"
+            );
+            let parsed = parse_pob_xml_item(&dual).expect("parse dual ward headers");
+            assert_eq!(parsed.rolled_defence.ward, Some(207.0), "{headers}");
+            assert!(parsed.modifier_texts.is_empty(), "{headers}");
+        }
+    }
 }

@@ -45,6 +45,36 @@
       "tooltip": "A hit applying Corrupted Blood cannot also consume it. Leave at zero for a subsequent ordinary hit.",
       "verified": true,
       "effects": [{ "target": "player", "name": "IncomingCorruptedBloodApplied", "mod_type": "BASE", "value": { "kind": "input" } }]
+    },
+    {
+      "var": "conditionSkillIsBoosted",
+      "input_type": "check",
+      "section": "When In Combat",
+      "label": "Is the active skill Boosted?",
+      "tooltip": "Declares that the selected primary skill group is Boosted (e.g., Ancestrally, Vampirically, or Lunaris Boosted). Does not carry over to secondary Full DPS groups or separate trigger-source skills. Ancestral Boost remains evaluated locally per skill unless explicitly disabled.",
+      "visibility": { "if_cond": ["Boosted"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Condition:Boosted", "mod_type": "FLAG", "value_bool": true }]
+    },
+    {
+      "var": "conditionAmbushingSkill",
+      "input_type": "check",
+      "section": "When In Combat",
+      "label": "Is the active skill an Ambushing Skill?",
+      "tooltip": "Declares that eligible skills in the selected primary skill group are used as Ambushing Skills (breaking Stealth; preserves trap detonations from Stealth, while skills that do not break Stealth remain excluded). Does not carry over to secondary Full DPS groups or separate trigger-source skills.",
+      "visibility": { "if_cond": ["AmbushingSkill"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Condition:AmbushingSkill", "mod_type": "FLAG", "value_bool": true }]
+    },
+    {
+      "var": "conditionInStealth",
+      "input_type": "check",
+      "section": "When In Combat",
+      "label": "Are you in Stealth?",
+      "tooltip": "Declares that you are currently in Stealth.",
+      "visibility": { "if_cond": ["InStealth"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Condition:InStealth", "mod_type": "FLAG", "value_bool": true }]
     }
   ]
 }

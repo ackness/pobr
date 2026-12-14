@@ -1,0 +1,26 @@
+{
+  "name": "user-2026-12-14-duelist-master-at-arms-earthshatter-215dcf2379a4",
+  "source": {
+    "site": "poe.ninja",
+    "league": "Conquerors of Wraeclast",
+    "game_version": "1.0",
+    "collected_at": "2026-12-14",
+    "selection": "user-collected-season-1-0",
+    "game_version_evidence": {
+      "xml_tree_version": "1_0"
+    }
+  },
+  "character": {
+    "class": "Duelist",
+    "ascendancy": "Master at Arms",
+    "level": 95,
+    "main_skill": "Earthshatter"
+  },
+  "pob": {
+    "target_version": "0_1",
+    "main_socket_group": 5,
+    "code_sha256": "215dcf2379a4171b217786a9dfba9fb4ba3631071a35d0c8c077d8119995d765",
+    "code_chars": 10556,
+    "decoded_bytes": 37191
+  }
+}

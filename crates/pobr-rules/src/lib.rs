@@ -42,4 +42,4 @@ pub use rules::{
     DuplicateHandlerError, Handler, HandlerCtx, HandlerOutcome, HandlerRegistry, MainSkillCtx,
 };
 pub use session::{CalculationSession, CompletedCalculationSession, RulesBuffExpander};
-pub use skill_env::{CompatibleSupport, GroupSupportJudgement, SupportCandidate};
+pub use skill_env::{CompatibleSupport, GroupSupportJudgement, RejectedSupport, SupportCandidate};

@@ -617,51 +617,60 @@ fn attributes_without_skills(
     data: &BuildData,
     options: &DataOrchestratorOptions,
 ) -> [f64; 3] {
+    let Ok(session) = character_sources(build, data, options) else {
+        return [f64::INFINITY; 3];
+    };
+    let class = character_base(build, data).filter(|_| options.inject_character_base);
+    let bases = class.map_or([0.0; 3], |c| [c.strength, c.dexterity, c.intelligence]);
+    [
+        session.attribute_total("Strength", bases[0]),
+        session.attribute_total("Dexterity", bases[1]),
+        session.attribute_total("Intelligence", bases[2]),
+    ]
+}
+
+/// Resolve character-only sources before skills need attributes or a
+/// conditional grip. This pass never evaluates a supported skill's payload.
+fn character_sources(
+    build: &Build,
+    data: &BuildData,
+    options: &DataOrchestratorOptions,
+) -> Result<CalculationSession, BuildError> {
     let memo = SelectionMemo::new(data);
     let scope = memo.scoped_to(build);
-    let sourced = || -> Result<[f64; 3], BuildError> {
-        let main = stage_resolve_main_skill(scope);
-        let (resolved_config, base_cfg) = stage_resolve_config(build, data, options);
-        let (cfg, enemy_tier) =
-            stage_build_cfg(build, data, options, &main, &resolved_config, base_cfg);
-        let weapons = stage_weapon_bases(build, data, &main, options.base_input);
-        let ctx = StageCtx {
-            scope,
-            options,
-            main,
-            weapons,
-            resolved_config,
-            enemy_tier,
-        };
-        let mut session = stage_create_session(&ctx, cfg);
-        inject_character_base(&mut session, build, data, options, &ctx.resolved_config);
-        let main_weapon_active = conditions::attacks_with_weapon(&ctx.main.main_skill_types);
-        inject_items(
-            &mut session,
-            scope,
-            ctx.weapons.off_hand_weapon.is_some(),
-            main_weapon_active,
-        )?;
-        inject_limbs(&mut session, build, data)?;
-        stage_inject_jewels(&mut session, &ctx)?;
-        stage_inject_radius_jewels(&mut session, &ctx)?;
-        stage_inject_config_mods(&mut session, &ctx)?;
-        stage_inject_passives(&mut session, &ctx)?;
-        stage_inject_extra_texts(&mut session, &ctx)?;
-        let mut session = session.finish_sources();
-        if ctx.weapons.requires_giants_blood {
-            session.prepare_giants_blood_dual_wielding();
-        }
-        inject_build_multipliers(&mut session, build, data);
-        let class = character_base(build, data).filter(|_| options.inject_character_base);
-        let bases = class.map_or([0.0; 3], |c| [c.strength, c.dexterity, c.intelligence]);
-        Ok([
-            session.attribute_total("Strength", bases[0]),
-            session.attribute_total("Dexterity", bases[1]),
-            session.attribute_total("Intelligence", bases[2]),
-        ])
+    let main = stage_resolve_main_skill(scope);
+    let (resolved_config, base_cfg) = stage_resolve_config(build, data, options);
+    let (cfg, enemy_tier) = stage_build_cfg(scope, options, &main, &resolved_config, base_cfg);
+    let weapons = stage_weapon_bases(build, data, &main, options.base_input);
+    let ctx = StageCtx {
+        scope,
+        options,
+        main,
+        weapons,
+        resolved_config,
+        enemy_tier,
     };
-    sourced().unwrap_or([f64::INFINITY; 3])
+    let mut session = stage_create_session(&ctx, cfg);
+    inject_character_base(&mut session, build, data, options, &ctx.resolved_config);
+    let main_weapon_active = conditions::attacks_with_weapon(&ctx.main.main_skill_types);
+    inject_items(
+        &mut session,
+        scope,
+        ctx.weapons.off_hand_weapon.is_some(),
+        main_weapon_active,
+    )?;
+    inject_limbs(&mut session, build, data)?;
+    stage_inject_jewels(&mut session, &ctx)?;
+    stage_inject_radius_jewels(&mut session, &ctx)?;
+    stage_inject_config_mods(&mut session, &ctx)?;
+    stage_inject_passives(&mut session, &ctx)?;
+    stage_inject_extra_texts(&mut session, &ctx)?;
+    let mut session = session.finish_sources();
+    if ctx.weapons.requires_giants_blood {
+        session.prepare_giants_blood_dual_wielding();
+    }
+    inject_build_multipliers(&mut session, build, data);
+    Ok(session)
 }
 
 /// `build` with the gem level and quality bonuses among the extra modifier
@@ -708,10 +717,10 @@ fn calculate_prepared_in_scope(
     context: &mut CalculationContext,
 ) -> Result<CompletedCalculationSession, BuildError> {
     let (build, data) = (scope.build, scope.data);
+    scope.resolve_grip(options)?;
     let main = stage_resolve_main_skill(scope);
     let (resolved_config, base_cfg) = stage_resolve_config(build, data, options);
-    let (cfg, enemy_tier) =
-        stage_build_cfg(build, data, options, &main, &resolved_config, base_cfg);
+    let (cfg, enemy_tier) = stage_build_cfg(scope, options, &main, &resolved_config, base_cfg);
     let weapons = stage_weapon_bases(build, data, &main, options.base_input);
     let ctx = StageCtx {
         scope,
@@ -754,6 +763,23 @@ fn calculate_prepared_in_scope(
 
     for limit in conditions::weapon_support_limits(build, data) {
         session.record_unsupported_modifier_text(limit);
+    }
+    if ctx.main.main_skill.is_none() {
+        let candidate_group = if let Some(n) = build.main_socket_group {
+            n.checked_sub(1)
+                .and_then(|idx| build.socket_groups.get(idx))
+        } else {
+            build
+                .enabled_socket_groups()
+                .find(|group| group.active_in_weapon_set(build.weapon_set))
+        };
+        if let Some(group) = candidate_group
+            && group.active_in_weapon_set(build.weapon_set)
+            && let Some(effect) = skill::resolve::selected_group_effect(data, group)
+            && let Some(msg) = skill::resolve::group_effect_incompatibility(scope, group, &effect)
+        {
+            session.record_unsupported_modifier_text(msg);
+        }
     }
 
     // 2a. Transcendent limbs: their lines are global modifiers.
@@ -969,17 +995,15 @@ fn stage_build_view<'a>(build: &'a Build, data: &BuildData) -> Cow<'a, Build> {
         build = Cow::Owned(marked);
     }
 
-    if let Some(bound) = skill::resolve::bind_required_weapon_sets(&build, data) {
-        build = Cow::Owned(bound);
-    }
-
-    // nameSpec-only gem references → skill_id backfilled (matching PoB2 SkillsTab
-    // looking up a gem's equivalent by nameSpec): a lineage support (e.g. Atziri's
-    // Communion) lacks skillId/gemId in the XML, only a display name. Matched against
-    // granted_effects ids by normalized name; a miss keeps an empty id (every consumer
-    // silently skips it).
+    // nameSpec-only gem references → skill_id backfilled before weapon-set
+    // auto-binding and gem quality distribution so nameless XML/builder imports
+    // resolve their required weapon class and gem property bonuses consistently.
     if let Some(resolved) = resolve_name_spec_gems(&build, data) {
         build = Cow::Owned(resolved);
+    }
+
+    if let Some(bound) = skill::resolve::bind_required_weapon_sets(&build, data) {
+        build = Cow::Owned(bound);
     }
 
     // Gem quality bonuses: "+N% to Quality of all <X> Skills" (tree small passives/items)
@@ -1033,6 +1057,7 @@ fn resolve_name_spec_gems(build: &Build, data: &BuildData) -> Option<Build> {
     // The view is cloned only once a name actually resolves.
     let mut out: Option<Build> = None;
     for (group_index, group) in build.socket_groups.iter().enumerate() {
+        let mut group_resolved = false;
         for (gem_index, gem) in group.gem_skills.iter().enumerate() {
             if gem.skill_id.is_empty()
                 && let Some(name) = &gem.name_spec
@@ -1041,10 +1066,113 @@ fn resolve_name_spec_gems(build: &Build, data: &BuildData) -> Option<Build> {
                 out.get_or_insert_with(|| build.clone()).socket_groups[group_index].gem_skills
                     [gem_index]
                     .skill_id = id.clone();
+                group_resolved = true;
+            }
+        }
+        if group_resolved {
+            let updated_group =
+                &mut out.as_mut().expect("cloned on resolution").socket_groups[group_index];
+            let needs_active_refresh = updated_group
+                .active_skill_id
+                .as_deref()
+                .and_then(|id| data.granted_effects.get(id))
+                .is_none_or(|e| e.is_support);
+            if needs_active_refresh
+                && let Some(active) = updated_group.gem_skills.iter().find(|gem| {
+                    gem.enabled
+                        && !gem.skill_id.is_empty()
+                        && data
+                            .granted_effects
+                            .get(&gem.skill_id)
+                            .is_some_and(|e| !e.is_support)
+                })
+            {
+                updated_group.active_skill_id = Some(active.skill_id.clone());
+                updated_group.active_gem_level = Some(active.gem_level);
+                updated_group.active_gem_quality = Some(active.quality);
             }
         }
     }
     out
+}
+
+const PRIMARY_SKILL_SNAPSHOT_INPUTS: [&str; 2] =
+    ["conditionSkillIsBoosted", "conditionAmbushingSkill"];
+const PRIMARY_SKILL_SNAPSHOT_CONDITIONS: [&str; 2] = ["Boosted", "AmbushingSkill"];
+
+/// Clears primary-skill-only snapshot controls (`Boosted` and `AmbushingSkill`) when
+/// evaluating a secondary Full DPS group or an unrelated trigger source skill, while
+/// leaving character-wide `InStealth` and local `AncestrallyBoosted` intact.
+pub(super) fn clear_primary_skill_snapshot_inputs(build: &mut Build) {
+    for input_name in PRIMARY_SKILL_SNAPSHOT_INPUTS {
+        build.config.raw_inputs.values.remove(input_name);
+        build.config.raw_inputs.placeholders.remove(input_name);
+    }
+    for cond_name in PRIMARY_SKILL_SNAPSHOT_CONDITIONS {
+        build.config.conditions.remove(cond_name);
+    }
+}
+
+pub(in crate::calc_orchestrator) fn extract_primary_skill_snapshot(
+    build: &Build,
+    group_index: usize,
+) -> context::PrimarySkillSnapshot {
+    let raw_values = PRIMARY_SKILL_SNAPSHOT_INPUTS
+        .into_iter()
+        .filter_map(|key| {
+            build
+                .config
+                .raw_inputs
+                .values
+                .get(key)
+                .map(|val| (key, val.clone()))
+        })
+        .collect();
+    let raw_placeholders = PRIMARY_SKILL_SNAPSHOT_INPUTS
+        .into_iter()
+        .filter_map(|key| {
+            build
+                .config
+                .raw_inputs
+                .placeholders
+                .get(key)
+                .map(|val| (key, val.clone()))
+        })
+        .collect();
+    let conditions = PRIMARY_SKILL_SNAPSHOT_CONDITIONS
+        .into_iter()
+        .filter_map(|key| build.config.conditions.get(key).map(|&val| (key, val)))
+        .collect();
+    context::PrimarySkillSnapshot {
+        group_index,
+        raw_values,
+        raw_placeholders,
+        conditions,
+    }
+}
+
+pub(in crate::calc_orchestrator) fn apply_primary_skill_snapshot(
+    build: &mut Build,
+    snapshot: &context::PrimarySkillSnapshot,
+) {
+    clear_primary_skill_snapshot_inputs(build);
+    for (key, val) in &snapshot.raw_values {
+        build
+            .config
+            .raw_inputs
+            .values
+            .insert((*key).to_owned(), val.clone());
+    }
+    for (key, val) in &snapshot.raw_placeholders {
+        build
+            .config
+            .raw_inputs
+            .placeholders
+            .insert((*key).to_owned(), val.clone());
+    }
+    for &(key, val) in &snapshot.conditions {
+        build.config.conditions.insert(key.to_owned(), val);
+    }
 }
 
 /// Stage 5: session creation + runtime rule-pack injection (constants / special /
@@ -1176,7 +1304,13 @@ fn stage_cooldown_bypass(session: &mut SourceWriter, ctx: &StageCtx<'_>) {
         let origin =
             ModifierSource::new(SourceId::new(SourceKind::SkillGem, "skill.cooldownBypass"))
                 .with_raw_text("skill bypasses cooldown (consumes charges on use)");
-        session.add_modifiers(vec![Modifier::flag("CooldownBypass").with_origin(origin)]);
+        let mut modifier = Modifier::flag("CooldownBypass").with_origin(origin);
+        if let Some((_, _, skill_id)) = ctx.main.main_skill {
+            modifier = modifier.with_tag(pobr_calc::ModTag::SkillName {
+                names: vec![skill::resolve::skill_name_from_id(skill_id)],
+            });
+        }
+        session.add_modifiers(vec![modifier]);
     }
 }
 

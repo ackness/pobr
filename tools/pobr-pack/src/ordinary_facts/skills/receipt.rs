@@ -209,7 +209,11 @@ pub(super) fn build(
         "omitted_stat_set_levels":omitted_stat_levels,"omitted_effect_levels":zero_effect_levels,
         "requirement_normalizations":requirement_normalizations,"cost_normalizations":cost_normalizations,
         "unmapped_fields":unmapped,
-        "direct_source_additions":[{"source":"GrantedEffects.IgnoreMinionTypes","field":"GrantedEffectDef.ignore_minion_types","affected_ids":"provenance.effects","raw_mode":"unchanged false/overlay behavior"}],
+        "direct_source_additions":[
+            {"source":"GrantedEffects.IgnoreMinionTypes","field":"GrantedEffectDef.ignore_minion_types","affected_ids":"provenance.effects","raw_mode":"unchanged false/overlay behavior"},
+            {"source":"ActiveSkills.WeaponRequirements","field":"GrantedEffectDef.weapon_restrictions","affected_ids":"provenance.effects","raw_mode":"empty vec default","ordinary_facts_join":"ActiveSkills.WeaponRequirements -> ActiveSkillWeaponRequirement.WieldableClasses -> WieldableClasses.ItemClass -> ItemClasses.Id (Any normalized empty)"},
+            {"source":"GrantedEffects.SupportWeaponRestrictions","field":"GrantedEffectDef.support_weapon_restrictions","affected_ids":"provenance.effects","raw_mode":"empty vec default","ordinary_facts_join":"GrantedEffects.SupportWeaponRestrictions -> WieldableClasses.ItemClass -> ItemClasses.Id (Any omitted)"}
+        ],
         "optional_columns":{"GrantedEffectsPerLevel.BaseMultiplier":{"present":source.optional_level_multiplier,"absent_behavior":"existing None fallback; stat-set BaseMultiplier remains directly converted"}},
         "mapping":{
             "converter":"shared skills::{gems,effects,levels,stat_sets}; physical _row supplies legacy _index only after Tables::selected validation",
@@ -218,7 +222,7 @@ pub(super) fn build(
             "levels":"existing cooldown/attack time/costs, signed speed multiplier, primary or first additional crit map and offhand override; multiplier/100/zero normalizations unchanged",
             "stat_sets":"all stats retained, constants/main+additional source-order positional merge, ignored first occurrence, flags, labels, multiplier and effectiveness fallbacks and fewer-than-five-row actor scaling unchanged",
             "cost_types":"physical index order, Id/PerMinute and positive Divisor; nonpositive Divisor normalized to 1 with source evidence",
-            "absence":"only ActiveSkill, Label and DisplayedName allow null; present numeric facts are checked rather than defaulted or clamped; optional GPL BaseMultiplier can be absent/null"
+            "absence":"only ActiveSkill, WeaponRequirements, Label and DisplayedName allow null; present numeric facts are checked rather than defaulted or clamped; optional GPL BaseMultiplier can be absent/null"
         },
         "pending_compatibility":[
             {"fields":["vendor_set_index"],"affected_ids":"provenance.effects and provenance.stat_sets","reason":"import/export ordinal is not the raw set array position"},
@@ -265,6 +269,9 @@ fn identity_resolution(table: &str) -> &'static str {
         }
         "GrantedEffects" | "GrantedEffectsPerLevel" | "ActiveSkills" => {
             "provenance.effects supplies effect IDs, active source rows and level row ranges; unreferenced ActiveSkills retain their own Id"
+        }
+        "WieldableClasses" => {
+            "provenance tables resolve ItemClass foreign key against ItemClasses; no own Id column"
         }
         "GrantedEffectStatSets" | "GrantedEffectStatSetsPerLevel" | "GrantedEffectLabels" => {
             "provenance.stat_sets supplies set IDs, label source rows and level row ranges; provenance.effects supplies all owning effect IDs in branch order"

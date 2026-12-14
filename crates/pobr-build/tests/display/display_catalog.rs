@@ -447,6 +447,11 @@ fn catalog_defines_wave2_ailment_extension_stats() {
     let ids: Vec<&str> = catalog.iter().map(|def| def.id.as_str()).collect();
 
     assert!(ids.contains(&"ChillEffect"), "missing ChillEffect");
+    assert!(ids.contains(&"FreezeDuration"), "missing FreezeDuration");
+    assert!(
+        ids.contains(&"ElectrocuteDuration"),
+        "missing ElectrocuteDuration"
+    );
     assert!(
         ids.contains(&"FreezeBuildupPct"),
         "missing FreezeBuildupPct"
@@ -587,6 +592,7 @@ fn extract_wave2_ailment_values_from_output_table() {
         chill_effect: 30.0,
         freeze_buildup_pct: 15.0,
         electrocute_buildup_pct: 20.0,
+        electrocute_duration: 6.25,
         bleed_stacked_dps: 800.0,
         bleed_active_stacks: 5.0,
         poison_stacked_dps: 1200.0,
@@ -605,6 +611,7 @@ fn extract_wave2_ailment_values_from_output_table() {
     assert_eq!(lookup("ChillEffect"), Some(30.0));
     assert_eq!(lookup("FreezeBuildupPct"), Some(15.0));
     assert_eq!(lookup("ElectrocuteBuildupPct"), Some(20.0));
+    assert_eq!(lookup("ElectrocuteDuration"), Some(6.25));
     // The engine includes the factor of 100; these are percentages per damage point.
     for id in ["FreezeBuildupPct", "ElectrocuteBuildupPct"] {
         let def = display_catalog()
@@ -986,4 +993,165 @@ fn catalog_excludes_unmodeled_and_legacy_pob2_fields() {
             "unmodeled/legacy field `{forbidden}` must not be exposed in display_catalog"
         );
     }
+}
+
+#[test]
+fn electrocute_duration_gates_independently_of_shock_and_applies_enemy_expiration() {
+    use pobr_calc::calc::MinimalInput;
+    use pobr_calc::{CalcConfig, Modifier};
+
+    let run_hit = |damage_type: DamageType,
+                   flags: &[&str],
+                   more_duration: f64,
+                   buildup_inc: f64,
+                   enemy_expire_faster: Option<f64>| {
+        let mut session = super::support::session(MinimalInput {
+            base_hit_min: 100.0,
+            base_hit_max: 200.0,
+            base_action_rate: 1.0,
+            ..Default::default()
+        })
+        .with_config(crate::support::with_game_tables(
+            CalcConfig::spell()
+                .with_damage_type(damage_type)
+                .with_mode_effective(true),
+        ));
+        if damage_type == DamageType::Lightning {
+            session.add_modifiers([Modifier::number(
+                "PhysicalDamageConvertToLightning",
+                ModType::Base,
+                100.0,
+            )]);
+        } else if damage_type == DamageType::Fire {
+            session.add_modifiers([Modifier::number(
+                "PhysicalDamageConvertToFire",
+                ModType::Base,
+                100.0,
+            )]);
+        }
+        for flag in flags {
+            session.add_modifiers([Modifier::flag(*flag)]);
+        }
+        if buildup_inc != 0.0 {
+            session.add_modifiers([Modifier::number(
+                "ElectrocuteBuildup",
+                ModType::Inc,
+                buildup_inc,
+            )]);
+        }
+        if more_duration != 0.0 {
+            session.add_modifiers([Modifier::number(
+                "ElectrocuteDuration",
+                ModType::More,
+                more_duration,
+            )]);
+        }
+        if let Some(expire) = enemy_expire_faster {
+            session.add_enemy_modifiers([Modifier::number(
+                "BuffExpireFaster",
+                ModType::More,
+                expire,
+            )]);
+        }
+        session.perform_minimal().unwrap();
+        session
+    };
+
+    // 1. Lightning hit without LightningCanElectrocute keeps buildup coef > 0, duration = 0.
+    let no_perm = run_hit(DamageType::Lightning, &[], 0.0, 0.0, None);
+    assert!(no_perm.output().electrocute_buildup_pct > 0.0);
+    assert_eq!(display_value(no_perm.output(), "ElectrocuteDuration"), 0.0);
+    assert_eq!(
+        no_perm
+            .derived_detail("ElectrocuteDuration")
+            .unwrap()
+            .formula,
+        "0 * CanElectrocute"
+    );
+
+    // 2. Cross-type Shock on Fire does NOT enable Electrocute duration.
+    let shock_only = run_hit(DamageType::Fire, &["FireCanShock"], 0.0, 0.0, None);
+    assert!(display_value(shock_only.output(), "ShockDuration") > 0.0);
+    assert_eq!(
+        display_value(shock_only.output(), "ElectrocuteDuration"),
+        0.0
+    );
+
+    // 3. Cross-type Electrocute on Fire enables BOTH buildup coefficient and Electrocute duration without opening Shock.
+    let elec_only = run_hit(DamageType::Fire, &["FireCanElectrocute"], 0.0, 0.0, None);
+    assert_eq!(display_value(elec_only.output(), "ShockDuration"), 0.0);
+    assert!(
+        elec_only.output().electrocute_buildup_pct > 0.0,
+        "FireCanElectrocute must compute electrocute_buildup_pct"
+    );
+    assert_eq!(
+        display_value(elec_only.output(), "ElectrocuteDuration"),
+        5.0
+    );
+
+    // 3b. Permitted source with zero effective buildup (-100% ElectrocuteBuildup) gives 0 buildup & 0 duration.
+    for (damage_type, perm) in [
+        (DamageType::Lightning, "LightningCanElectrocute"),
+        (DamageType::Fire, "FireCanElectrocute"),
+    ] {
+        let zero_buildup = run_hit(damage_type, &[perm], 0.0, -100.0, None);
+        assert_eq!(zero_buildup.output().electrocute_buildup_pct, 0.0);
+        assert_eq!(
+            display_value(zero_buildup.output(), "ElectrocuteDuration"),
+            0.0
+        );
+        assert_eq!(
+            zero_buildup
+                .derived_detail("ElectrocuteDuration")
+                .unwrap()
+                .formula,
+            "0 * CanElectrocute"
+        );
+    }
+
+    // 4. CannotElectrocute overrides permission and zeros duration.
+    let prohibited = run_hit(
+        DamageType::Lightning,
+        &["LightningCanElectrocute", "CannotElectrocute"],
+        0.0,
+        0.0,
+        None,
+    );
+    assert_eq!(
+        display_value(prohibited.output(), "ElectrocuteDuration"),
+        0.0
+    );
+
+    // 5. Effective enemy BuffExpireFaster MORE -20 extends 5s -> 6.25s and with +25% MORE -> 7.8125s.
+    let slowed = run_hit(
+        DamageType::Lightning,
+        &["LightningCanElectrocute"],
+        0.0,
+        0.0,
+        Some(-20.0),
+    );
+    assert!(
+        (display_value(slowed.output(), "ElectrocuteDuration") - 6.25).abs() < 1e-9,
+        "got {}",
+        slowed.output().electrocute_duration
+    );
+    let slowed_support = run_hit(
+        DamageType::Lightning,
+        &["LightningCanElectrocute"],
+        25.0,
+        0.0,
+        Some(-20.0),
+    );
+    let val = display_value(slowed_support.output(), "ElectrocuteDuration");
+    assert!((val - 7.8125).abs() < 1e-9, "got {val}");
+    let detail = slowed_support
+        .derived_detail("ElectrocuteDuration")
+        .unwrap();
+    let input = |id: &str| detail.inputs.iter().find(|(name, _)| name == id).unwrap().1;
+    let rebuilt = input("BaseAilmentDuration")
+        * (1.0 + input("AilmentDurationIncreased") / 100.0)
+        * input("AilmentDurationMore")
+        * input("EnemyDebuffDuration");
+    assert!((rebuilt - val).abs() < 1e-9);
+    assert!((input("EnemyDebuffDuration") - 1.25).abs() < 1e-9);
 }
