@@ -2,10 +2,10 @@ import { gemDescription } from '../../lib/gemDescriptions';
 import { useGemDescriptions } from '../../hooks/useGemDescriptions';
 import { useChineseScriptVersion } from '../../hooks/useChineseScriptVersion';
 import { GemDescriptionPanel, type MinionComparisonInfo } from './GemDescriptionPanel';
-import { Popover, PopoverAnchor, PopoverContent } from '../ui/popover';
+import { Popover, PopoverContent } from '../ui/popover';
 import { usePanelActive } from '../shared/UiContext';
 import { AppButton, AppInput } from '../shared/controls';
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { GemCatalogEntry } from '../../api/types';
 import { bindT, type Lang } from '../../lib/i18n';
 import { gemTagLabels, gemTagMatches } from '../../lib/gemTags';
@@ -153,6 +153,8 @@ export function GemPicker({ entries, placeholder, disabled, lang, onPick, suppor
   const listRef = useRef<HTMLUListElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const [anchorEl, setAnchorEl] = useState<HTMLInputElement | null>(null);
+  useLayoutEffect(() => { setAnchorEl(inputRef.current); }, []);
   const compareAbortRef = useRef<AbortController | null>(null);
   const compareTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -525,13 +527,20 @@ export function GemPicker({ entries, placeholder, disabled, lang, onPick, suppor
           setOpen(true);
         }}
       />
-      <Popover open={open && !disabled && active} onOpenChange={setOpen}>
-        <PopoverAnchor virtualRef={inputRef} />
-        <PopoverContent ref={panelRef} className={`gem-picker-popover${descriptions ? ' has-descriptions' : ''}`} align="start" collisionPadding={12}
-          onKeyDown={onPanelKeyDown}
-          onOpenAutoFocus={event => event.preventDefault()}
-          onCloseAutoFocus={event => event.preventDefault()}
-          onInteractOutside={event => { if (rootRef.current?.contains(event.target as Node)) event.preventDefault(); }}>
+      <Popover open={open && !disabled && active} onOpenChange={(next, details) => {
+        if (!next && details?.reason === 'outside-press' && details.event?.target instanceof Node && rootRef.current?.contains(details.event.target)) {
+          details.cancel();
+          return;
+        }
+        if (!next && details?.reason === 'focus-out' && details.event && 'relatedTarget' in details.event
+          && details.event.relatedTarget instanceof Node && rootRef.current?.contains(details.event.relatedTarget)) {
+          details.cancel();
+          return;
+        }
+        setOpen(next);
+      }}>
+        <PopoverContent ref={panelRef} anchor={anchorEl} className={`gem-picker-popover${descriptions ? ' has-descriptions' : ''}`}
+          align="start" collisionPadding={12} initialFocus="none" finalFocus="none" onKeyDown={onPanelKeyDown}>
           {descriptions ? <div className="gem-picker-body">
             <div className="gem-picker-options">{panelContents}</div>
             {highlightedEntry && <GemDescriptionPanel gem={highlightedEntry} index={descriptions} lang={lang} descriptionId={descriptionId}

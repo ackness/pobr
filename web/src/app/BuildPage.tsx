@@ -219,13 +219,10 @@ export function BuildPage({ session, lang, onImported, claimImportFocus, notesFo
             <Button className="bd-preview-toggle" size="sm" variant="ghost" type="button"
               aria-label={tt('build.previewNamed', { name: label })} aria-expanded={!!previewStage} aria-controls={previewId}
               onClick={() => setPreview(previewStage ? null : { buildId: entry.id, stageId: active.id })}>{tt('build.preview')}</Button>
-            <DropdownMenu><DropdownMenuTrigger asChild><Button variant="ghost" size="icon" disabled={session.busy || importing}
+            <DropdownMenu><DropdownMenuTrigger render={<Button variant="ghost" size="icon" disabled={session.busy || importing}
               ref={element => { if (element) menuTriggers.current.set(entry.id, element); else menuTriggers.current.delete(entry.id); }}
-              aria-label={tt('build.actions').replace('{name}', buildDisplayName(entry, index, lang))}><MoreHorizontal /></Button></DropdownMenuTrigger>
-              <DropdownMenuContent align="end" onCloseAutoFocus={event => {
-                // Keep the newly opened naming form focused when the menu closes.
-                if (nameInputRef.current) { event.preventDefault(); nameInputRef.current.focus(); }
-              }}><DropdownMenuGroup>
+              aria-label={tt('build.actions').replace('{name}', buildDisplayName(entry, index, lang))} />}><MoreHorizontal /></DropdownMenuTrigger>
+              <DropdownMenuContent align="end" finalFocus={() => nameInputRef.current ?? menuTriggers.current.get(entry.id) ?? null}><DropdownMenuGroup>
                 <DropdownMenuItem onSelect={() => beginNaming('renameBuild', entry.id)}>{text.renameBuild}</DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => beginNaming('copyBuild', entry.id)}>{tt('build.copyBuild')}</DropdownMenuItem>
                 {(workspace?.builds.length ?? 0) > 1 && <DropdownMenuItem variant="destructive" onSelect={() => void removeBuild(entry.id)}>{text.deleteBuild}</DropdownMenuItem>}

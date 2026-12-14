@@ -11,7 +11,7 @@ test(`item roll ranges preserve keyboard edits, endpoints and disabled state`, a
   const first = catalogue.getByRole('slider', { name: 'Roll 1', exact: true });
   const second = catalogue.getByRole('slider', { name: 'Roll 2', exact: true });
   const value = async (slider: Locator, expected: number) => {
-    await expect(slider).toHaveAttribute('aria-valuenow', String(expected));
+    await expect(slider).toHaveValue(String(expected));
   };
   await value(first, 50);
   await first.focus();
@@ -49,9 +49,9 @@ test(`item roll ranges preserve keyboard edits, endpoints and disabled state`, a
   await expect(page.getByLabel('Compared item')).toContainText('+20% to Cold Resistance');
   await expect(page.getByLabel('Dirty', { exact: true })).toHaveText('true');
 
-  await expect(page.locator('input[type=range]')).toHaveCount(0);
+  await expect(page.locator('input[type=range]:not([data-slot=slider-thumb-input])')).toHaveCount(0);
   await expect(page.locator('[data-slot=slider-track]')).toHaveCount(3);
-  const fill = catalogue.locator('[data-slot=slider-range]').first();
+  const fill = catalogue.locator('[data-slot=slider-indicator]').first();
   // The filled range uses the theme's primary colour in both themes.
   const primary = () => page.evaluate(() => {
     const probe = document.createElement('span'); probe.style.color = 'var(--primary)'; document.body.append(probe);

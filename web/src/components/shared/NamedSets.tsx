@@ -30,16 +30,18 @@ export function NamedSets({ session, lang, kind = 'config' }: { session: BuildSe
         {sets.map(set => <option key={set.id} value={set.id}>{title(set.title)}</option>)}
       </AppSelectControl>
     </label>
-    <DropdownMenu><DropdownMenuTrigger asChild><AppButton disabled={session.busy}
-      aria-label={tt('namedSets.actions', { label })}><MoreHorizontal aria-hidden="true" /></AppButton></DropdownMenuTrigger>
+    <DropdownMenu><DropdownMenuTrigger render={<AppButton disabled={session.busy}
+      aria-label={tt('namedSets.actions', { label })} />}><MoreHorizontal aria-hidden="true" /></DropdownMenuTrigger>
       <DropdownMenuContent align="end">
     {(['create', 'duplicate', 'rename'] as const).map(op => <DropdownMenuItem key={op}
       onSelect={() => { setEditing(op); setName(op === 'rename' ? title(sets.find(set => set.id === active)?.title ?? '') : ''); }}>
       {tt(SET_OP_KEYS[kind][op])}
     </DropdownMenuItem>)}
-    <DropdownMenuItem variant="destructive" disabled={sets.length < 2} onSelect={async () => {
-      const valid = captureAction();
-      if (await dialogs.confirm(tt('namedSets.confirmDelete')) && valid()) { setEditing(null); void session.changeNamedSet(kind, 'remove', active); }
+    <DropdownMenuItem variant="destructive" disabled={sets.length < 2} onSelect={() => {
+      void (async () => {
+        const valid = captureAction();
+        if (await dialogs.confirm(tt('namedSets.confirmDelete')) && valid()) { setEditing(null); void session.changeNamedSet(kind, 'remove', active); }
+      })();
     }}>{tt(kind === 'config' ? 'namedSets.removeConfig' : 'namedSets.remove')}</DropdownMenuItem>
       </DropdownMenuContent></DropdownMenu>
     {editing && <form onSubmit={event => {

@@ -12,7 +12,7 @@ import './controls.css';
 export function AppTooltip({ content, children }: { content?: ReactNode; children: ReactElement }) {
   const active = usePanelActive();
   if (!content || !active) return children;
-  return <TooltipProvider delayDuration={250}><Tooltip><TooltipTrigger asChild>{children}</TooltipTrigger>
+  return <TooltipProvider delayDuration={250}><Tooltip><TooltipTrigger render={children} />
     <TooltipContent className="app-tooltip">{content}</TooltipContent>
   </Tooltip></TooltipProvider>;
 }
@@ -59,10 +59,10 @@ function optionsFrom(children: ReactNode, group?: string, disabled = false): Opt
 export function AppSelectControl(props: ComponentProps<'select'>) {
   const { title, ...native } = props;
   if (props.multiple || (props.size ?? 0) > 1) return <AppTooltip content={title}><select {...native} /></AppTooltip>;
-  return <RadixSelectControl {...props} />;
+  return <UiSelectControl {...props} />;
 }
 
-function RadixSelectControl({ children, value, defaultValue, onChange, title, className, id, name, disabled,
+function UiSelectControl({ children, value, defaultValue, onChange, title, className, id, name, disabled,
   ref, style, 'aria-label': label, 'aria-labelledby': labelledBy, 'aria-describedby': description, ...props }: ComponentProps<'select'>) {
   const active = usePanelActive();
   const [open, setOpen] = useState(false);
@@ -75,6 +75,7 @@ function RadixSelectControl({ children, value, defaultValue, onChange, title, cl
   const encode = (raw: string) => `value:${raw}`;
   return <>
     <Select open={open && active} onOpenChange={setOpen} value={encode(selected)} disabled={disabled} required={props.required} onValueChange={next => {
+      if (typeof next !== 'string') return;
       const raw = next.slice(6);
       if (native.current) {
         native.current.value = raw;
@@ -86,7 +87,7 @@ function RadixSelectControl({ children, value, defaultValue, onChange, title, cl
         aria-required={props.required} autoFocus={props.autoFocus}>
         <SelectValue>{entries.find(option => option.value === selected)?.label}</SelectValue>
       </SelectTrigger></AppTooltip>
-      <SelectContent position="popper" align="start" className="app-select-content">
+      <SelectContent alignItemWithTrigger={false} align="start" className="app-select-content">
         <SelectGroup>{entries.map((option, index) => <Fragment key={`${option.value}:${index}`}>
           {option.group && option.group !== entries[index - 1]?.group && <SelectLabel>{option.group}</SelectLabel>}
           <SelectItem value={encode(option.value)} disabled={option.disabled}>{option.label}</SelectItem>

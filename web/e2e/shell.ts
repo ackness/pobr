@@ -38,7 +38,7 @@ export async function openBuildMenu(page: Page, name?: string) {
   const rows = page.locator('.bd-list > li');
   const row = name ? rows.filter({ has: page.locator('.bd-build-select strong', { hasText: name }) })
     : rows.filter({ has: page.locator('.bd-build-select[aria-pressed="true"]') });
-  await row.locator('[data-slot="dropdown-menu-trigger"]').click();
+  await row.locator('[aria-haspopup="menu"]').click();
 }
 
 export async function buildAction(page: Page, action: string) {

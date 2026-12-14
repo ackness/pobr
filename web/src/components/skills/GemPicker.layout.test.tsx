@@ -7,7 +7,6 @@ import { GemPicker } from './GemPicker';
 // Inspect the portal's content without depending on browser mounting or focus.
 vi.mock('../ui/popover', () => ({
   Popover: ({ children }: { children: ReactNode }) => children,
-  PopoverAnchor: () => null,
   PopoverContent: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
 

@@ -1,4 +1,4 @@
-@layer theme, base, panels, components, utilities, app;
+@layer ui-sdk, theme, base, panels, components, utilities, app;
 @layer panels {
 /* Shared diagnostic text must wrap before the Calculations page has ever been loaded. */
 .modifier-fallback { display: block; color: var(--muted-foreground); font-size: var(--text-xs); }

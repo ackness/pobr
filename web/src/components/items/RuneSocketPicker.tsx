@@ -38,11 +38,9 @@ export function RuneSocketPicker({ lang, socket, destination, current, options, 
       if (next) { setQuery(''); setValue(current.value); }
       setOpen(next);
     }}>
-      <DialogTrigger asChild>
-        <AppButton role="combobox" aria-label={socket} aria-expanded={open} aria-controls={pickerId} disabled={disabled}>
-          <span className="rune-socket-number" aria-hidden="true">{socket}</span>
-          {current.label}
-        </AppButton>
+      <DialogTrigger render={<AppButton role="combobox" aria-label={socket} aria-expanded={open} aria-controls={pickerId} disabled={disabled} />}>
+        <span className="rune-socket-number" aria-hidden="true">{socket}</span>
+        {current.label}
       </DialogTrigger>
       {open && <DialogContent className="rune-picker" showCloseButton={false}>
         <DialogTitle>{destination}</DialogTitle>
@@ -68,7 +66,7 @@ export function RuneSocketPicker({ lang, socket, destination, current, options, 
           {candidate.effects.map((effect, index) => <span key={index}>{effect}</span>)}
         </div>}
         <div className="rune-picker-actions">
-          <DialogClose asChild><AppButton>{tt('items.cancel')}</AppButton></DialogClose>
+          <DialogClose render={<AppButton />}>{tt('items.cancel')}</DialogClose>
           <AppButton className="button-primary" disabled={disabled || !changed} onClick={() => {
             if (!changed) return;
             setOpen(false);

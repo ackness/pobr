@@ -1,4 +1,4 @@
-@layer theme, base, panels, components, utilities, app;
+@layer ui-sdk, theme, base, panels, components, utilities, app;
 @layer panels {
 .replacement-affix-editor { min-width: 0; padding: var(--space-4); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); background: var(--surface-panel); }
 .replacement-affix-editor > summary { color: var(--text-primary); font-weight: 600; cursor: pointer; }

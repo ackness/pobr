@@ -66,7 +66,7 @@ export const headlineDps = (page: Page) => page.locator('#character-stats .rail-
  */
 export async function goTo(page: Page, name: string) {
   // A menu sheet from the previous step may still be sliding out; its links must not be mistaken for the page's own.
-  await expect(page.locator('[data-slot="sheet-content"]')).toHaveCount(0);
+  await expect(page.locator('[data-sheet-content]')).toHaveCount(0);
   const link = pageLink(page, name);
   const menu = page.getByRole('button', { name: 'Open menu', exact: true });
   // Either the inline links or the menu button shows (a closing dialog can hide both for a moment).
@@ -110,7 +110,7 @@ export async function settledNumber(read: () => Promise<number>, timeout = 20_00
 export async function closeInspector(page: Page) {
   await page.getByRole('button', { name: 'Close', exact: true }).click();
   await expect(page.locator('.insp')).toHaveCount(0);
-  await expect(page.locator('[data-slot="sheet-overlay"], [data-slot="sheet-content"]')).toHaveCount(0);
+  await expect(page.locator('[data-sheet-overlay], [data-sheet-content]')).toHaveCount(0);
 }
 
 /** Formulas start folded; tests that inspect the steps explicitly reveal them. */

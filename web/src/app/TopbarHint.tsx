@@ -3,7 +3,7 @@ import { Button } from '../components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../components/ui/tooltip';
 
 export function TopbarHint({ hint, children }: { hint: string; children: ReactElement }) {
-  return <Tooltip><TooltipTrigger asChild>{children}</TooltipTrigger><TooltipContent side="bottom">{hint}</TooltipContent></Tooltip>;
+  return <Tooltip><TooltipTrigger render={children} /><TooltipContent side="bottom">{hint}</TooltipContent></Tooltip>;
 }
 
 /** Disabled actions remain focusable so keyboard users can read why they are unavailable. */

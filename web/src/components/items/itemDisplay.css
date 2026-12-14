@@ -1,4 +1,4 @@
-@layer theme, base, panels, components, utilities, app;
+@layer ui-sdk, theme, base, panels, components, utilities, app;
 @layer panels {
 .item-display { container: item-display / inline-size; min-width: 0; color: var(--foreground); font-size: var(--text-base); }
 .item-display.rarity-relic { --rarity-c: var(--rarity-unique); }

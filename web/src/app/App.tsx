@@ -300,7 +300,7 @@ function Workspace({ preferences, onPreferences, preferencesFailed }: { preferen
         <span className="shell-action-divider shell-action-divider-chrome" aria-hidden="true" />
         <TopbarAction hint={t(lang, 'shell.railHint')} className="shell-rail-toggle" variant="ghost" size="icon" aria-pressed={railHidden} aria-label={tt('shell.resultsPanel')} onClick={toggleRail}>{railHidden ? <PanelLeftOpen /> : <PanelLeftClose />}</TopbarAction>
         <TopbarAction hint={tt('shell.characterStats')} className="shell-stats-button" variant="ghost" size="icon" aria-label={tt('shell.characterStats')} onClick={() => setStatsOpen(true)}><PanelRightOpen /></TopbarAction>
-        <TopbarHint hint={tt('shell.sourceLink')}><Button asChild className="shell-source-button" variant="ghost" size="icon"><a href="https://github.com/ackness/pobr" target="_blank" rel="noopener noreferrer" aria-label={tt('shell.sourceLink')} title="GitHub"><GitHubMark /></a></Button></TopbarHint>
+        <TopbarHint hint={tt('shell.sourceLink')}><Button className="shell-source-button" variant="ghost" size="icon" render={<a href="https://github.com/ackness/pobr" target="_blank" rel="noopener noreferrer" aria-label={tt('shell.sourceLink')} title="GitHub" />}><GitHubMark /></Button></TopbarHint>
         <TopbarAction hint={t(lang, 'common.settings')} className="shell-settings-button" variant="ghost" size="icon" aria-label={t(lang, 'common.settings')} onClick={() => setSettingsOpen(true)}><Settings2 /></TopbarAction>
       </div>
       <div className="shell-progress" data-active={session.busy || jobs > 0 || undefined} aria-hidden="true" />
@@ -339,7 +339,7 @@ function Workspace({ preferences, onPreferences, preferencesFailed }: { preferen
       <ChangeBar lang={lang} />
       {docked && inspector && <aside className="shell-inspector" aria-label={tt('inspector.title')}>{inspector}</aside>}
     </div>
-    <Sheet open={!docked && inspect !== null} onOpenChange={open => { if (!open) setInspect(null); }}><SheetContent className="shell-inspector-sheet" showCloseButton={false} onCloseAutoFocus={event => { if (skipInspectorRestore.current) { event.preventDefault(); skipInspectorRestore.current = false; } }}><SheetHeader className="sr-only"><SheetTitle>{tt('inspector.title')}</SheetTitle><SheetDescription>{tt('inspector.description')}</SheetDescription></SheetHeader>{inspector}</SheetContent></Sheet>
+    <Sheet open={!docked && inspect !== null} onOpenChange={open => { if (!open) setInspect(null); }} onOpenChangeComplete={open => { if (!open) skipInspectorRestore.current = false; }}><SheetContent className="shell-inspector-sheet" showCloseButton={false} finalFocus={skipInspectorRestore.current ? 'none' : undefined}><SheetHeader className="sr-only"><SheetTitle>{tt('inspector.title')}</SheetTitle><SheetDescription>{tt('inspector.description')}</SheetDescription></SheetHeader>{inspector}</SheetContent></Sheet>
     <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} session={session} view={view} lang={lang} pageLabel={tabLabel} onNavigate={navigate} onOpenImport={openImport} onInspect={inspectStat} onSettings={() => setSettingsOpen(true)}
       onToggleTheme={() => onPreferences({ ...preferences, theme: document.documentElement.classList.contains('dark') ? 'light' : 'dark' })} themeLabel={document.documentElement.classList.contains('dark') ? tt('shell.lightTheme') : tt('shell.darkTheme')} />
     <ShortcutsDialog open={helpOpen} onOpenChange={setHelpOpen} lang={lang} pageLabel={tabLabel} />

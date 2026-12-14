@@ -120,7 +120,7 @@ export async function stableText(locator: Locator) {
 
 /** Closes the settings sheet with its own close button (the label follows the language, the slot does not). */
 export async function closeSettings(page: Page) {
-  await page.locator('.shell-settings [data-slot="sheet-close"]').click();
+  await page.locator('.shell-settings [data-sheet-close]').click();
   await expect(page.locator('.shell-settings')).toHaveCount(0);
 }
 

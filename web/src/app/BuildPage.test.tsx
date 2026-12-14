@@ -27,7 +27,7 @@ function elements(node: ReactNode): ReactElement<Record<string, any>>[] {
   if (Array.isArray(node)) return node.flatMap(elements);
   if (!isValidElement(node)) return [];
   const element = node as ReactElement<Record<string, any>>;
-  return [element, ...elements(element.props.children)];
+  return [element, ...elements(element.props.render), ...elements(element.props.children)];
 }
 function fixture() {
   const saved = defaultStarterSession('Witch');
@@ -141,11 +141,9 @@ it('each row menu renames, duplicates and deletes its own build, including an in
   };
   clickMenu(render(), 'Rename build', 0);
   const naming = render();
-  const focusName = vi.fn(), preventFocusReset = vi.fn();
-  control(naming, AppInput, props => props['aria-label'] === 'Name').ref.current = { focus: focusName };
-  control(naming, DropdownMenuContent).onCloseAutoFocus({ preventDefault: preventFocusReset });
-  expect(preventFocusReset).toHaveBeenCalledOnce();
-  expect(focusName).toHaveBeenCalledOnce();
+  const nameInput = { focus: vi.fn() };
+  control(naming, AppInput, props => props['aria-label'] === 'Name').ref.current = nameInput;
+  expect(control(naming, DropdownMenuContent).finalFocus()).toBe(nameInput);
   submit(naming, 'Renamed first');
   expect(session.renameWorkspace).toHaveBeenCalledWith('build', 'Renamed first', id);
   clickMenu(render(), 'Duplicate build', 0);

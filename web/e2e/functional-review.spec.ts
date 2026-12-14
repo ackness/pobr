@@ -120,7 +120,7 @@ test('equipment menus in short viewports can scroll to and select the final posi
   await trigger.click();
   // The drop-down's list is not labelled itself; the options scroll inside its viewport.
   const list = page.getByRole('listbox');
-  const menu = list.locator('[data-radix-select-viewport]');
+  const menu = list;
   // The list is cut to the room the short viewport leaves, so it has to scroll.
   await expect(list).toBeVisible();
   await animationsSettled(page);

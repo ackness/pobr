@@ -1,4 +1,4 @@
-@layer theme, base, panels, components, utilities, app;
+@layer ui-sdk, theme, base, panels, components, utilities, app;
 @layer panels {
 /* The confirm and prompt dialogs; the shell refines them in `.shell-dialog`. */
 .app-dialog-overlay { position: fixed; inset: 0; z-index: 1000; background: rgb(0 0 0 / 55%); }

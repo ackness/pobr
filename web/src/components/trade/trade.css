@@ -1,4 +1,4 @@
-@layer theme, base, panels, components, utilities, app;
+@layer ui-sdk, theme, base, panels, components, utilities, app;
 @layer panels {
 .trade-page h2, .trade-page h3, .trade-page h4, .trade-page p { margin: 0; }
 .trade-page a, .trade-page a:visited { color: inherit; text-decoration: none; }

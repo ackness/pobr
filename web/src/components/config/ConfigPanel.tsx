@@ -699,10 +699,10 @@ export function ConfigPanel({ session, lang, settledCalc }: Props) {
     <div className="config-scenario"><ScenarioBar session={session} lang={lang} calc={calc} presets={presets} inherited={inherited} /><NamedSets session={session} lang={lang} /></div>
     <Tabs className="flex-col" value={view} onValueChange={setView}>
       <TabsList className="config-view-tabs group-data-horizontal/tabs:h-auto" aria-label={tt('config.title')}>
-        <TabsTrigger className="h-auto min-h-10 whitespace-nowrap max-[600px]:whitespace-normal px-3 py-2 max-[600px]:flex-[1_1_42%] data-[state=active]:bg-background data-[state=active]:text-foreground" value="options">{workflowLabel(lang, 'options')}</TabsTrigger>
-        <TabsTrigger className="h-auto min-h-10 whitespace-nowrap max-[600px]:whitespace-normal px-3 py-2 max-[600px]:flex-[1_1_42%] data-[state=active]:bg-background data-[state=active]:text-foreground" value="modifiers">{tt('config.extraMods')}</TabsTrigger>
-        <TabsTrigger className="h-auto min-h-10 whitespace-nowrap max-[600px]:whitespace-normal px-3 py-2 max-[600px]:flex-[1_1_42%] data-[state=active]:bg-background data-[state=active]:text-foreground" value="party">{workflowLabel(lang, 'party')}</TabsTrigger>
-        <TabsTrigger className="h-auto min-h-10 whitespace-nowrap max-[600px]:whitespace-normal px-3 py-2 max-[600px]:flex-[1_1_42%] data-[state=active]:bg-background data-[state=active]:text-foreground" value="advanced">{workflowLabel(lang, 'advanced')}</TabsTrigger>
+        <TabsTrigger className="h-auto min-h-10 whitespace-nowrap max-[600px]:whitespace-normal px-3 py-2 max-[600px]:flex-[1_1_42%] data-[selected]:bg-background data-[selected]:text-foreground" value="options">{workflowLabel(lang, 'options')}</TabsTrigger>
+        <TabsTrigger className="h-auto min-h-10 whitespace-nowrap max-[600px]:whitespace-normal px-3 py-2 max-[600px]:flex-[1_1_42%] data-[selected]:bg-background data-[selected]:text-foreground" value="modifiers">{tt('config.extraMods')}</TabsTrigger>
+        <TabsTrigger className="h-auto min-h-10 whitespace-nowrap max-[600px]:whitespace-normal px-3 py-2 max-[600px]:flex-[1_1_42%] data-[selected]:bg-background data-[selected]:text-foreground" value="party">{workflowLabel(lang, 'party')}</TabsTrigger>
+        <TabsTrigger className="h-auto min-h-10 whitespace-nowrap max-[600px]:whitespace-normal px-3 py-2 max-[600px]:flex-[1_1_42%] data-[selected]:bg-background data-[selected]:text-foreground" value="advanced">{workflowLabel(lang, 'advanced')}</TabsTrigger>
       </TabsList>
       <TabsContent className="min-w-0 w-full" value="options">{catalog}</TabsContent>
       <TabsContent className="min-w-0 w-full" value="modifiers">{customModifiers}</TabsContent>

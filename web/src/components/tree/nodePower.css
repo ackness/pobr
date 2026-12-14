@@ -1,4 +1,4 @@
-@layer theme, base, panels, components, utilities, app;
+@layer ui-sdk, theme, base, panels, components, utilities, app;
 @layer panels {
 .node-power { margin-top: var(--space-3); padding: var(--space-3); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); background: var(--surface-panel); min-width: 0; font-size: var(--text-sm); }
 .node-power > summary { color: var(--accent-gold); font-weight: 600; cursor: pointer; }

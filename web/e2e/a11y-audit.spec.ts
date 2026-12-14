@@ -142,7 +142,7 @@ test('core workspace views pass axe-core WCAG 2.2 AA checks', SMOKE, async ({ pa
   await analyzeView(page, 'Settings dialog (light)');
 
   await page.keyboard.press('Escape');
-  await expect(page.locator('[data-slot="sheet-overlay"], [data-slot="sheet-content"]')).toHaveCount(0);
+  await expect(page.locator('[data-sheet-overlay], [data-sheet-content]')).toHaveCount(0);
 
   await goTo(page, 'Overview');
   await expect(page).toHaveURL(/\/$/);
