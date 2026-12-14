@@ -2,7 +2,7 @@ import { Children, Fragment, isValidElement, useEffect, useRef, useState, type C
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { Textarea } from '../ui/textarea';
-import { Checkbox } from '../ui/checkbox';
+import { CheckIcon } from 'lucide-react';
 import { Select, SelectContent, SelectItem, SelectLabel, SelectGroup, SelectTrigger, SelectValue } from '../ui/select';
 import { Tooltip, TooltipContent, TooltipTrigger, TooltipProvider } from '../ui/tooltip';
 import { usePanelActive } from './UiContext';
@@ -25,12 +25,20 @@ export function AppButton({ title, children, className, ...props }: ComponentPro
 
 function CheckboxInput({ checked, defaultChecked, onChange, ...props }: ComponentProps<'input'>) {
   const [local, setLocal] = useState(defaultChecked ?? false);
+  const isChecked = checked ?? local;
   return <span className="app-checkbox">
     {/* The actual input owns focus, label activation, refs, forms and native events. */}
-    <input {...props} type="checkbox" checked={checked ?? local} onChange={event => {
+    <input {...props} type="checkbox" checked={isChecked} onChange={event => {
       setLocal(event.currentTarget.checked); onChange?.(event);
     }} />
-    <Checkbox checked={checked ?? local} disabled={props.disabled} tabIndex={-1} aria-hidden="true" />
+    <span
+      aria-hidden="true"
+      data-checked={isChecked || undefined}
+      data-disabled={props.disabled || undefined}
+      className="app-checkbox-box relative flex size-4 shrink-0 items-center justify-center rounded-[5px] border border-transparent bg-input/90 transition-shadow data-checked:border-primary data-checked:bg-primary data-checked:text-primary-foreground data-disabled:opacity-50"
+    >
+      {isChecked && <CheckIcon className="size-3.5" />}
+    </span>
   </span>;
 }
 
@@ -62,6 +70,12 @@ export function AppSelectControl(props: ComponentProps<'select'>) {
   return <UiSelectControl {...props} />;
 }
 
+function optionText(node: ReactNode): string {
+  if (typeof node === 'string' || typeof node === 'number') return String(node);
+  if (Array.isArray(node)) return node.map(optionText).join('');
+  return '';
+}
+
 function UiSelectControl({ children, value, defaultValue, onChange, title, className, id, name, disabled,
   ref, style, 'aria-label': label, 'aria-labelledby': labelledBy, 'aria-describedby': description, ...props }: ComponentProps<'select'>) {
   const active = usePanelActive();
@@ -73,8 +87,13 @@ function UiSelectControl({ children, value, defaultValue, onChange, title, class
   const selected = String(value ?? local);
   const entries = options.some(option => option.value === selected) ? options : [{ value: selected, label: selected || '—' }, ...options];
   const encode = (raw: string) => `value:${raw}`;
+  const items = entries.map(option => ({
+    value: encode(option.value),
+    label: optionText(option.label) || option.value,
+    disabled: option.disabled,
+  }));
   return <>
-    <Select open={open && active} onOpenChange={setOpen} value={encode(selected)} disabled={disabled} required={props.required} onValueChange={next => {
+    <Select open={open && active} onOpenChange={setOpen} items={items} value={encode(selected)} disabled={disabled} required={props.required} onValueChange={next => {
       if (typeof next !== 'string') return;
       const raw = next.slice(6);
       if (native.current) {

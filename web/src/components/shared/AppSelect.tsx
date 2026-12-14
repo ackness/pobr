@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import { usePanelActive } from './UiContext';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '../ui/select';
 
@@ -30,8 +30,12 @@ export function AppSelect({ value, options, onChange, disabled, ariaLabel, place
   const [open, setOpen] = useState(false);
   useEffect(() => { if (!active) setOpen(false); }, [active]);
   const current = options.find(option => option.value === value);
+  const items = useMemo(
+    () => options.map(option => ({ value: `value:${option.value}`, label: option.label })),
+    [options],
+  );
   return <div className="app-select">
-    <Select open={open && active} onOpenChange={setOpen} value={current ? `value:${value}` : null} disabled={disabled} onValueChange={next => { if (typeof next === 'string') onChange(next.slice(6)); }}>
+    <Select open={open && active} onOpenChange={setOpen} items={items} value={current ? `value:${value}` : null} disabled={disabled} onValueChange={next => { if (typeof next === 'string') onChange(next.slice(6)); }}>
       <SelectTrigger aria-label={ariaLabel} className="app-select-trigger"><SelectValue placeholder={placeholder}>{current?.label}</SelectValue></SelectTrigger>
       <SelectContent alignItemWithTrigger={false} align="start" className="app-select-content">
         <SelectGroup>{options.map((option, index) => <Fragment key={option.value}>

@@ -12,6 +12,7 @@ import { AppSelectControl } from '../components/shared/controls';
 import { BrandMark } from '../components/shared/BrandMark';
 import { TooltipProvider } from '../components/ui/tooltip';
 import { Button } from '../components/ui/button';
+import { Button as ButtonPrimitive } from '@ui-sdk/react/button';
 import { Skeleton } from '../components/ui/skeleton';
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '../components/ui/sheet';
 import { ItemsPanel } from '../components/items/ItemsPanel';
@@ -256,12 +257,12 @@ function Workspace({ preferences, onPreferences, preferencesFailed }: { preferen
   if (session.bootError) return <Recovery lang={lang} error={session.bootError} />;
   if (session.bootMessage || !session.character) return <div className="shell-boot" role="status" aria-busy="true"><BrandMark className="shell-brand-mark" detailed /><h1>PoBR</h1><p>{bootMessageLabel(lang, session.bootMessage ?? '初始化…')}</p><Skeleton className="h-2 w-56" /></div>;
   const tabLabel = (page: Route) => page === 'overview' || page === 'build' ? pageNames(lang)[page] : t(lang, `tab.${page}`);
-  const go = (page: Route) => (event: MouseEvent) => {
+  const go = (page: Route) => (event: MouseEvent<HTMLElement>) => {
     if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault(); navigate(page);
   };
   const link = (page: Route, withIcon = false) => { const Icon = icons[page];
-    return <a key={page} className="shell-tab" href={routePath(page)} aria-current={page === route ? 'page' : undefined} onClick={go(page)}>{withIcon && <Icon />}<span>{tabLabel(page)}</span></a>; };
+    return <ButtonPrimitive key={page} className="shell-tab" render={<a href={routePath(page)} aria-current={page === route ? 'page' : undefined} />} onClick={go(page)}>{withIcon && <Icon />}<span>{tabLabel(page)}</span></ButtonPrimitive>; };
   const tabs = (withIcons = false) => <nav className="shell-tabs" aria-label={t(lang, 'a11y.mainNavigation')}>
     {NAV_GROUPS.map((group, index) => <Fragment key={index}>{index > 0 && <span className="shell-tab-divider" aria-hidden="true" />}{group.map(page => link(page, withIcons))}</Fragment>)}
     {withIcons && <><span className="shell-tab-divider" aria-hidden="true" />{link('build', true)}</>}

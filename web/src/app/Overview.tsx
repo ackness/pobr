@@ -4,6 +4,7 @@ import { AlertTriangle, ArrowRight, BookmarkPlus, CircleAlert, CircleCheck, Down
 import { getBackend } from '../api/backend';
 import type { AttributionResponse, GemCatalogEntry, SkillMetricsEntry } from '../api/types';
 import { Button } from '../components/ui/button';
+import { Toggle, ToggleGroup } from '../components/ui/toggle';
 import type { BuildSession } from '../hooks/useBuildSession';
 import { useMainMinion } from '../hooks/useMainMinion';
 import { useSkillCatalog } from '../hooks/useSkillName';
@@ -266,7 +267,11 @@ export function Overview({ session, view, lang, navigate, focusStat, onSpirit, o
       <div className="ov-col">
         <section className="ov-sec" aria-labelledby="ov-contribution">
           <div className="ov-sec-head"><h2 id="ov-contribution">{tt('overview.removalImpact')}</h2>
-            <div className="ov-toggle segmented" role="group" aria-label={tt('overview.measure')}>{ATTRIBUTION_FIELDS.map(id => <button key={id} type="button" aria-pressed={field === id} onClick={() => setField(id)}>{statNameLabel(lang, statFor(id))}</button>)}</div></div>
+            <ToggleGroup className="ov-toggle segmented" aria-label={tt('overview.measure')}
+              value={[field]} deselectable={false}
+              onValueChange={([next]) => { if (next) setField(next); }}>
+              {ATTRIBUTION_FIELDS.map(id => <Toggle key={id} value={id}>{statNameLabel(lang, statFor(id))}</Toggle>)}
+            </ToggleGroup></div>
           <p className="ov-hint">{tt('calcs.attributionHint')}</p>
           {!contribution || contribution.version !== session.stateVersion
             ? <div className="ov-compute">

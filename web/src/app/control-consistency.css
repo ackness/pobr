@@ -6,7 +6,7 @@
   }
 
   /* Defaults stay below page and display-mode rules. Unscoped selectors also
-     reach settings, pickers and the inspector in Radix portals. */
+     reach settings, pickers and the inspector in UI SDK portals. */
   .disclosure {
     --disclosure-font-size: var(--text-sm);
     --disclosure-font-weight: 400;
@@ -47,7 +47,7 @@
   .disclosure[aria-expanded='true'] > .disclosure-caret,
   .disclosure[aria-expanded='true'] > .disclosure-label > .disclosure-caret { transform: rotate(90deg); }
 
-  /* A common presentation for native pressed buttons and Radix radio/tab
+  /* A common presentation for native pressed buttons and UI SDK toggle/radio/tab
      primitives. Semantics and keyboard handling belong to their callers. */
   .segmented.segmented,
   .shell-root .segmented.segmented {

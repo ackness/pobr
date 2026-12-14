@@ -1,5 +1,6 @@
 import { ExternalLink, Moon, Sun, Monitor } from 'lucide-react';
 import { Button } from '../components/ui/button';
+import { Toggle, ToggleGroup } from '../components/ui/toggle';
 import { Label } from '../components/ui/label';
 import { Slider } from '../components/ui/slider';
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '../components/ui/sheet';
@@ -46,10 +47,12 @@ export function Settings({ open, onOpenChange, preferences: p, onChange, version
         </div>)}
         {Object.keys(p.pageDisplayModes).length > 0 && <Button variant="outline" onClick={() => onChange({ ...p, pageDisplayModes: {} })}>{tt('settings.resetPageOverrides')}</Button>}
       </details>
-      <fieldset><legend>{tt('settings.appearance')}</legend><div className="shell-theme-options segmented">
+      <fieldset><legend>{tt('settings.appearance')}</legend><ToggleGroup className="shell-theme-options segmented" aria-label={tt('settings.appearance')}
+        value={[p.theme]} deselectable={false}
+        onValueChange={([next]) => { if (next) onChange({ ...p, theme: next }); }}>
         {([['dark', Moon, tt('settings.dark')], ['light', Sun, tt('settings.light')], ['system', Monitor, tt('settings.system')]] as const).map(([theme, Icon, label]) =>
-          <Button key={theme} variant={p.theme === theme ? 'default' : 'outline'} aria-pressed={p.theme === theme} onClick={() => onChange({ ...p, theme })}><Icon />{label}</Button>)}
-      </div></fieldset>
+          <Toggle key={theme} value={theme}><Icon />{label}</Toggle>)}
+      </ToggleGroup></fieldset>
       <div><Label htmlFor="shell-language">{tt('settings.language')}</Label><AppSelectControl id="shell-language" value={p.lang} onChange={e => onChange({ ...p, lang: e.target.value as Preferences['lang'] })}>
         {LANGS.map(lang => <option key={lang} value={lang}>{messages(lang, 'language').name}</option>)}
       </AppSelectControl></div>

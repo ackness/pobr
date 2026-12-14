@@ -7,7 +7,7 @@ import { waitForPageTransition } from './navigation';
 
 export type Lang = 'en-US' | 'zh-CN' | 'zh-TW';
 
-/** The shell's pickers are Radix selects: a trigger button with role combobox, and role=option entries in a portal. */
+/** The shell's pickers are UI SDK selects: a trigger button with role combobox, and role=option entries in a portal. */
 export async function choose(page: Page, trigger: Locator, option: string | RegExp) {
   await trigger.click();
   await page.getByRole('option', { name: option, exact: typeof option === 'string' }).click();

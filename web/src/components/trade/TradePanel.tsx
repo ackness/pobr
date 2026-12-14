@@ -31,6 +31,7 @@ import { OBJECTIVE_PRESETS, scoreOf, type Objective } from '../../lib/optimize';
 import { REALM_DEFAULT_LEAGUE, REALM_LEAGUES, TRADE_CURRENCIES, buildTradeUrl, gemTradeUrl, loadTradeLeagues, type TradeCurrency, type TradePriceCap, type TradeRealm } from '../../lib/trade';
 import { affixPool, basesForSlot, categoryAffixPool, categoryAffixTiers, categorySearchMods, loadTradeCatalog, optimizeTradeAffixes, referenceBase, jewelSearchType, type JewelSearchType, type TradeCatalog, type TradeAffixReference } from '../../lib/tradeOptimizer';
 import { Badge } from '../ui/badge';
+import { Toggle, ToggleGroup } from '../ui/toggle';
 import { planGemUpgrades } from '../../lib/tradeMarket';
 import { AppSelect } from '../shared/AppSelect';
 import { CopyButton } from '../shared/CopyButton';
@@ -362,9 +363,12 @@ export function TradePanel({ session, lang, active, focus, onSkills, onTree, ini
   const deltaClass = (value: number) => value < 0 ? 'delta-neg' : value > 0 ? 'delta-pos' : '';
   const goalBlock = <>
     <div className="upgrade-evaluation">
-      <div className="trade-objectives" role="group" aria-label={tt('opt.objective')} ref={goalRef} tabIndex={-1}>
-        <div className="segmented">{PRIMARY_GOALS.map(id => <AppButton key={id} aria-pressed={preset === id}
-          onClick={() => setPreset(id)}>{presetLabel(id)}</AppButton>)}</div>
+      <div className="trade-objectives" ref={goalRef} tabIndex={-1}>
+        <ToggleGroup className="segmented" aria-label={tt('opt.objective')}
+          value={PRIMARY_GOALS.includes(preset) ? [preset] : []} deselectable={false}
+          onValueChange={([next]) => { if (next) setPreset(next); }}>
+          {PRIMARY_GOALS.map(id => <Toggle key={id} value={id}>{presetLabel(id)}</Toggle>)}
+        </ToggleGroup>
       </div>
       {damage.note && <p className="trade-priority-hint">{damage.note}</p>}
         {session.socketGroups.length > 0 && <div className="trade-skill-context"><span>{tt('sidebar.mainSkill')}</span>
@@ -386,8 +390,12 @@ export function TradePanel({ session, lang, active, focus, onSkills, onTree, ini
         onChange={event => { const value = Number(event.target.value); if (Number.isFinite(value) && value >= 0 && value <= 90) setResistanceTarget(value); }} />%</label>}
       <details className="trade-goal-help"><summary className="disclosure">{tt('trade.goalHelp')}</summary><p>{preset === 'balanced' ? flowT('balancedHint') : tt('trade.resistanceHint')}</p>{preset === 'balanced' && <p>{flowT('balancedAlgorithm')}</p>}</details>
     </div>
-    <details className="upgrade-goal-details" open={!!goal.cStat || !PRIMARY_GOALS.includes(preset)}><summary className="disclosure">{flowT('advancedGoal')}{goal.cStat ? ` · ${statNameLabel(lang, goal.cStat)}` : ''}</summary><div className="trade-objectives"><div className="segmented">{TRADE_OBJECTIVES.filter(entry => !PRIMARY_GOALS.includes(entry.id)).map(entry =>
-      <AppButton key={entry.id} aria-pressed={preset === entry.id} onClick={() => setPreset(entry.id)}>{presetLabel(entry.id)}</AppButton>)}</div></div><div className="opt-controls"><ObjectiveEditor value={goal} onChange={setGoal} lang={lang} constraintsOnly /></div></details>
+    <details className="upgrade-goal-details" open={!!goal.cStat || !PRIMARY_GOALS.includes(preset)}><summary className="disclosure">{flowT('advancedGoal')}{goal.cStat ? ` · ${statNameLabel(lang, goal.cStat)}` : ''}</summary><div className="trade-objectives"><ToggleGroup className="segmented" aria-label={flowT('advancedGoal')}
+      value={!PRIMARY_GOALS.includes(preset) ? [preset] : []} deselectable={false}
+      onValueChange={([next]) => { if (next) setPreset(next); }}>
+      {TRADE_OBJECTIVES.filter(entry => !PRIMARY_GOALS.includes(entry.id)).map(entry =>
+        <Toggle key={entry.id} value={entry.id}>{presetLabel(entry.id)}</Toggle>)}
+    </ToggleGroup></div><div className="opt-controls"><ObjectiveEditor value={goal} onChange={setGoal} lang={lang} constraintsOnly /></div></details>
     </div>
   </>;
   const pathsBlock = <div className="upgrade-paths">
