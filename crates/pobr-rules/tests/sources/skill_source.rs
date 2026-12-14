@@ -303,6 +303,7 @@ fn active_input(types: &HashSet<String>) -> ActiveSkillJudgeInput<'_> {
         cannot_be_supported: false,
         from_gem: true,
         skill_types: types,
+        weapon_restrictions: &[],
     }
 }
 
@@ -383,6 +384,7 @@ fn judge_support_cannot_be_supported_rejects_first() {
         cannot_be_supported: true,
         from_gem: true,
         skill_types: &types,
+        weapon_restrictions: &[],
     };
     assert_eq!(
         judge_support(&support, &active),
@@ -404,6 +406,7 @@ fn judge_support_support_gems_only() {
         cannot_be_supported: false,
         from_gem: false,
         skill_types: &types,
+        weapon_restrictions: &[],
     };
     assert_eq!(
         judge_support(&support, &from_item),
@@ -425,6 +428,7 @@ fn judge_support_stage_order() {
         support_gems_only: true,
         exclude_skill_types: &exclude,
         require_skill_types: &require,
+        support_weapon_restrictions: &[],
     };
     // Triggers stages 2/3/4 at once → reports stage 2 (SupportGemsOnly).
     let types = type_set(&["Triggered"]);
@@ -432,6 +436,7 @@ fn judge_support_stage_order() {
         cannot_be_supported: false,
         from_gem: false,
         skill_types: &types,
+        weapon_restrictions: &[],
     };
     assert_eq!(
         judge_support(&support, &active),
@@ -459,6 +464,37 @@ fn ingest_support_gem_gates_incompatible_active_skill() {
     assert!(
         result.is_err(),
         "should reject non-attack/melee active skill"
+    );
+}
+
+#[test]
+fn judge_support_checks_weapon_restrictions_when_both_sides_specify() {
+    let bow = vec!["Bow".to_string()];
+    let spear = vec!["Spear".to_string()];
+    let types = type_set(&["Attack", "Projectile"]);
+    let support = SupportJudgeInput {
+        support_weapon_restrictions: &bow,
+        ..SupportJudgeInput::default()
+    };
+    let bow_active = ActiveSkillJudgeInput {
+        cannot_be_supported: false,
+        from_gem: true,
+        skill_types: &types,
+        weapon_restrictions: &bow,
+    };
+    assert!(judge_support(&support, &bow_active).is_ok());
+    let unrestricted_active = active_input(&types);
+    assert!(judge_support(&support, &unrestricted_active).is_ok());
+    let spear_active = ActiveSkillJudgeInput {
+        weapon_restrictions: &spear,
+        ..bow_active
+    };
+    assert_eq!(
+        judge_support(&support, &spear_active),
+        Err(SkillGatingError::IncompatibleWeapon {
+            support: bow,
+            active: spear,
+        })
     );
 }
 

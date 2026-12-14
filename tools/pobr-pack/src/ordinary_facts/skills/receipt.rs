@@ -209,7 +209,11 @@ pub(super) fn build(
         "omitted_stat_set_levels":omitted_stat_levels,"omitted_effect_levels":zero_effect_levels,
         "requirement_normalizations":requirement_normalizations,"cost_normalizations":cost_normalizations,
         "unmapped_fields":unmapped,
-        "direct_source_additions":[{"source":"GrantedEffects.IgnoreMinionTypes","field":"GrantedEffectDef.ignore_minion_types","affected_ids":"provenance.effects","raw_mode":"unchanged false/overlay behavior"}],
+        "direct_source_additions":[
+            {"source":"GrantedEffects.IgnoreMinionTypes","field":"GrantedEffectDef.ignore_minion_types","affected_ids":"provenance.effects","raw_mode":"unchanged false/overlay behavior"},
+            {"source":"ActiveSkills.WeaponRequirements","field":"GrantedEffectDef.weapon_restrictions","affected_ids":"provenance.effects","raw_mode":"resolved item classes; Any normalized empty"},
+            {"source":"GrantedEffects.SupportWeaponRestrictions","field":"GrantedEffectDef.support_weapon_restrictions","affected_ids":"provenance.effects","raw_mode":"resolved item classes; Any omitted"}
+        ],
         "optional_columns":{"GrantedEffectsPerLevel.BaseMultiplier":{"present":source.optional_level_multiplier,"absent_behavior":"existing None fallback; stat-set BaseMultiplier remains directly converted"}},
         "mapping":{
             "converter":"shared skills::{gems,effects,levels,stat_sets}; physical _row supplies legacy _index only after Tables::selected validation",

@@ -56,11 +56,11 @@ pub fn group_judgement<'a>(
 ) -> GroupSupportJudgement {
     use std::collections::HashSet;
 
-    let active_skill_types: HashSet<String> = data
-        .effect(skill_id)
+    let active_effect = data.effect(skill_id);
+    let active_skill_types: HashSet<String> = active_effect
         .map(|e| e.skill_types.iter().cloned().collect())
         .unwrap_or_default();
-    let cannot_be_supported = data.effect(skill_id).is_some_and(|e| e.cannot_be_supported);
+    let cannot_be_supported = active_effect.is_some_and(|e| e.cannot_be_supported);
 
     let candidates: Vec<SupportCandidate<'a>> = group
         .gems
@@ -85,10 +85,14 @@ pub fn group_judgement<'a>(
         })
         .collect();
 
+    let active_weapon_restrictions = active_effect
+        .map(|e| e.weapon_restrictions.as_slice())
+        .unwrap_or(&[]);
     judge_group_supports(
         &active_skill_types,
         cannot_be_supported,
         group.from_gem,
+        active_weapon_restrictions,
         &candidates,
     )
 }

@@ -106,6 +106,12 @@ pub enum SkillGatingError {
         required: Vec<String>,
         active: Vec<String>,
     },
+    /// The support's required weapon classes don't intersect the active skill's
+    /// allowed weapon classes (`SupportWeaponRestrictions` vs `WeaponRequirements`).
+    IncompatibleWeapon {
+        support: Vec<String>,
+        active: Vec<String>,
+    },
 }
 
 impl std::fmt::Display for SkillGatingError {
@@ -122,6 +128,12 @@ impl std::fmt::Display for SkillGatingError {
                 write!(
                     f,
                     "support gem requires skill types {required:?} but active skill has {active:?}",
+                )
+            }
+            Self::IncompatibleWeapon { support, active } => {
+                write!(
+                    f,
+                    "support gem requires weapon class in {support:?} but active skill uses {active:?}",
                 )
             }
         }
@@ -439,6 +451,8 @@ pub struct SupportJudgeInput<'a> {
     pub exclude_skill_types: &'a [String],
     /// The require suffix expression token stream (empty = accept everything).
     pub require_skill_types: &'a [String],
+    /// Weapon item classes this support gem restricts to (empty = unrestricted).
+    pub support_weapon_restrictions: &'a [String],
 }
 
 /// The active-skill side's decision input.
@@ -452,6 +466,8 @@ pub struct ActiveSkillJudgeInput<'a> {
     pub from_gem: bool,
     /// The current skill type set (includes any addSkillTypes already merged in during the group-level decision's fixed-point process).
     pub skill_types: &'a HashSet<String>,
+    /// Weapon item classes the active skill uses (empty = no restriction).
+    pub weapon_restrictions: &'a [String],
 }
 
 /// Decides whether a support gem can support an active skill, returning the rejection reason if not.
@@ -461,7 +477,9 @@ pub struct ActiveSkillJudgeInput<'a> {
 /// 1. The active effect's `cannotBeSupported` → reject (CalcTools.lua:86-88);
 /// 2. support's `supportGemsOnly` when the active skill isn't gem-granted → reject (:89-91);
 /// 3. the `excludeSkillTypes` suffix expression matches → reject (:104-105);
-/// 4. the `requireSkillTypes` suffix expression: empty = accept, otherwise must match (:109).
+/// 4. the `requireSkillTypes` suffix expression: empty = accept, otherwise must match (:109);
+/// 5. when both the support and active skill specify weapon class restrictions, their
+///    sets must overlap.
 ///
 /// **Deferred**: the `fromItem` special case (:93), `isTrigger` for
 /// non-player actors (:106-108, player builds never trigger this), and the
@@ -483,18 +501,29 @@ pub fn judge_support(
             exclude: support.exclude_skill_types.to_vec(),
         });
     }
-    if support.require_skill_types.is_empty()
-        || skill_type_expr::matches(support.require_skill_types, active.skill_types)
+    if !support.require_skill_types.is_empty()
+        && !skill_type_expr::matches(support.require_skill_types, active.skill_types)
     {
-        Ok(())
-    } else {
         let mut active_sorted: Vec<String> = active.skill_types.iter().cloned().collect();
         active_sorted.sort();
-        Err(SkillGatingError::IncompatibleTypes {
+        return Err(SkillGatingError::IncompatibleTypes {
             required: support.require_skill_types.to_vec(),
             active: active_sorted,
-        })
+        });
     }
+    if !support.support_weapon_restrictions.is_empty()
+        && !active.weapon_restrictions.is_empty()
+        && !support
+            .support_weapon_restrictions
+            .iter()
+            .any(|class| active.weapon_restrictions.contains(class))
+    {
+        return Err(SkillGatingError::IncompatibleWeapon {
+            support: support.support_weapon_restrictions.to_vec(),
+            active: active.weapon_restrictions.to_vec(),
+        });
+    }
+    Ok(())
 }
 
 /// A boolean convenience wrapper around [`judge_support`] (the consumption form used by contract C2's orchestrator).
@@ -631,11 +660,13 @@ pub fn ingest_support_gem_with_ctx(
             support_gems_only: spec.support_gems_only,
             exclude_skill_types: &spec.exclude_skill_types,
             require_skill_types: &spec.require_skill_types,
+            support_weapon_restrictions: &[],
         },
         &ActiveSkillJudgeInput {
             cannot_be_supported: false,
             from_gem: true,
             skill_types: active_skill_types,
+            weapon_restrictions: &[],
         },
     )?;
 

@@ -226,6 +226,8 @@ fn class_names_and_gem_descriptions_match_web_contracts() {
             minion_uses: vec![],
             minion_has_item_set: false,
             ignore_minion_types: false,
+            weapon_restrictions: vec![],
+            support_weapon_restrictions: vec![],
         },
     );
     build.skill_gems.insert(

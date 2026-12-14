@@ -1143,6 +1143,8 @@ fn meta_gem_expands_additional_granted_effect_as_main_skill() {
         minion_uses: vec![],
         minion_has_item_set: false,
         ignore_minion_types: false,
+        weapon_restrictions: vec![],
+        support_weapon_restrictions: vec![],
         skill_types: skill_types.iter().map(|s| s.to_string()).collect(),
     };
     let mut granted_effects = HashMap::new();
@@ -1255,6 +1257,8 @@ fn trigger_modifiers_gates_on_triggered_skill_type() {
             minion_uses: vec![],
             minion_has_item_set: false,
             ignore_minion_types: false,
+            weapon_restrictions: vec![],
+            support_weapon_restrictions: vec![],
             skill_types: vec!["Spell".into(), "Triggered".into(), "InbuiltTrigger".into()],
         },
     );
@@ -1280,6 +1284,8 @@ fn trigger_modifiers_gates_on_triggered_skill_type() {
             minion_uses: vec![],
             minion_has_item_set: false,
             ignore_minion_types: false,
+            weapon_restrictions: vec![],
+            support_weapon_restrictions: vec![],
             skill_types: vec!["Spell".into()],
         },
     );
@@ -1356,6 +1362,8 @@ fn trigger_config_requires_condition_gates_injection() {
             minion_uses: vec![],
             minion_has_item_set: false,
             ignore_minion_types: false,
+            weapon_restrictions: vec![],
+            support_weapon_restrictions: vec![],
             skill_types: vec!["Attack".into()],
         },
     );

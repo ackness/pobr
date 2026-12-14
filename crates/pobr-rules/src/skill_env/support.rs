@@ -63,6 +63,7 @@ pub fn judge_group_supports(
     active_skill_types: &HashSet<String>,
     active_cannot_be_supported: bool,
     active_from_gem: bool,
+    active_weapon_restrictions: &[String],
     candidates: &[SupportCandidate<'_>],
 ) -> GroupSupportJudgement {
     let mut skill_types = active_skill_types.clone();
@@ -73,11 +74,13 @@ pub fn judge_group_supports(
                 support_gems_only: effect.support_gems_only,
                 exclude_skill_types: &effect.exclude_skill_types,
                 require_skill_types: &effect.require_skill_types,
+                support_weapon_restrictions: &effect.support_weapon_restrictions,
             },
             &ActiveSkillJudgeInput {
                 cannot_be_supported: active_cannot_be_supported,
                 from_gem: active_from_gem,
                 skill_types: types,
+                weapon_restrictions: active_weapon_restrictions,
             },
         )
     };

@@ -1121,6 +1121,7 @@ pub(super) fn minion_support_judgements(
                 &types,
                 effect.cannot_be_supported,
                 false,
+                &effect.weapon_restrictions,
                 &candidates,
             ));
         }
@@ -1330,6 +1331,7 @@ fn group_judgement_with_hit(
         &active_skill_types,
         cannot_be_supported,
         from_gem,
+        &[],
         &candidates,
     )
 }

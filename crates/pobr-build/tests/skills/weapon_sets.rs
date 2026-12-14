@@ -1305,6 +1305,58 @@ Basket Trap
             (hyrris_proj_speed_ratio - 0.8).abs() < 1e-6,
             "Hyrris Draw projectile speed ratio {hyrris_proj_speed_ratio}"
         );
+
+        // Non-bow Attack+Projectile skill (Lightning Spear) must reject Bow-only SupportHyrrisDrawPlayer.
+        let spear_base_build = build_skill("Hardwood Spear", "LightningSpearPlayer", None);
+        let spear_hyrris_build = build_skill(
+            "Hardwood Spear",
+            "LightningSpearPlayer",
+            Some("SupportHyrrisDrawPlayer"),
+        );
+        assert!(
+            !pobr_build::support::support_group_compatible(
+                &spear_hyrris_build.socket_groups[0],
+                data,
+            ),
+            "SupportHyrrisDrawPlayer must be rejected for Bow-incompatible LightningSpearPlayer"
+        );
+        let spear_base =
+            calculate_with_data_session(&spear_base_build, data, &base_options).unwrap();
+        let spear_hyrris =
+            calculate_with_data_session(&spear_hyrris_build, data, &base_options).unwrap();
+        assert_eq!(
+            spear_hyrris.output().projectile_count,
+            spear_base.output().projectile_count
+        );
+        assert_eq!(
+            spear_hyrris.output().action_rate,
+            spear_base.output().action_rate
+        );
+        assert_eq!(
+            spear_hyrris.output().projectile_speed_mod,
+            spear_base.output().projectile_speed_mod
+        );
+
+        // Control: Multishot I shares support_scattershot_skill_speed_+%_final and still supports spells.
+        let fireball_base_build = build_skill("Wooden Club", "FireballPlayer", None);
+        let fireball_multi_build = build_skill(
+            "Wooden Club",
+            "FireballPlayer",
+            Some("SupportMultishotPlayer"),
+        );
+        assert!(
+            pobr_build::support::support_group_compatible(
+                &fireball_multi_build.socket_groups[0],
+                data,
+            ),
+            "SupportMultishotPlayer must remain compatible with FireballPlayer"
+        );
+        let fireball_base =
+            calculate_with_data_session(&fireball_base_build, data, &base_options).unwrap();
+        let fireball_multi =
+            calculate_with_data_session(&fireball_multi_build, data, &base_options).unwrap();
+        assert!(fireball_multi.output().projectile_count > fireball_base.output().projectile_count);
+        assert!(fireball_multi.output().action_rate < fireball_base.output().action_rate);
     }
 
     // 3. SupportPinnedPlayer on BoneshatterPlayer (with Pinning enabled): PinDuration scales 1.5x.

@@ -61,10 +61,14 @@ pub fn judge_group_supports(
         })
         .collect();
 
+    let active_weapon_restrictions = active_effect
+        .map(|e| e.weapon_restrictions.as_slice())
+        .unwrap_or(&[]);
     pobr_rules::skill_env::judge_group_supports(
         &active_skill_types,
         cannot_be_supported,
         from_gem,
+        active_weapon_restrictions,
         &candidates,
     )
 }
