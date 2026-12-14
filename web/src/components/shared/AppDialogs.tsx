@@ -48,7 +48,7 @@ function RequestDialog({ request, requests }: { request: DialogRequest; requests
       <AlertDialogDescription>{request.message}</AlertDialogDescription>
       <div className="app-dialog-actions">
         <AlertDialogCancel>{text.cancel}</AlertDialogCancel>
-        <AlertDialogAction value="confirm">{request.acceptLabel ?? text.accept}</AlertDialogAction>
+        <AlertDialogAction value="confirm" data-agent-confirm={request.message}>{request.acceptLabel ?? text.accept}</AlertDialogAction>
       </div>
     </AlertDialogContent>
   </AlertDialog>;
