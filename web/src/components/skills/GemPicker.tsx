@@ -326,10 +326,14 @@ export function GemPicker({ entries, placeholder, disabled, lang, onPick, suppor
   /** Tab walks the filters and then continues from the field, as if they were drawn right after it. */
   const onPanelKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (e.key !== 'Tab') return;
-    const buttons = [...e.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled)')];
+    const buttons = [...e.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled)')]
+      .filter(button => button.tabIndex >= 0 && button.getClientRects().length > 0);
     if (e.shiftKey && e.target === buttons[0]) { e.preventDefault(); inputRef.current?.focus(); }
     // Focus moved to the field here, so the browser's own Tab step carries on from the field to what follows it.
-    else if (!e.shiftKey && e.target === buttons.at(-1)) inputRef.current?.focus();
+    else if (!e.shiftKey && e.target === buttons.at(-1)) {
+      inputRef.current?.focus({ preventScroll: true });
+      setOpen(false);
+    }
   };
 
   const chips: { id: ColourFilter; label: string; colorVar?: string }[] = [

@@ -34,7 +34,7 @@ function Fixture() {
   return <UiProvider lang="en-US"><main className="shell-root" style={{ display: 'block', height: 'auto', overflow: 'visible', padding: 24, maxWidth: 900 }}>
     <AppButton onClick={() => setDark(value => !value)}>Toggle theme</AppButton>
     <AppButton onClick={() => setBusy(value => !value)}>Toggle busy</AppButton>
-    <UniqueCatalog session={{ busy } as BuildSession} lang="en-US" />
+    <UniqueCatalog session={{ busy, items: [] } as BuildSession} lang="en-US" />
     <CraftingAffixEditor {...report} catalog={catalog} characterLevel={100} lang="en-US" disabled={busy}
       onCompare={setCompared} onDirtyChange={setDirty} />
     <output aria-label="Compared item">{compared}</output>
