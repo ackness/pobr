@@ -16,9 +16,10 @@ import '../trade/trade.css';
 const objective = { stat: 'TotalDPS', secondaryStat: 'TotalEHP', constraints: [] };
 
 /** Canonical drafts remain local until the existing preview explicitly applies a variant. */
-export function ItemDraftWorkbench({ initialText, base, catalog, session, lang, editable = true, onJewelDraft }: {
+export function ItemDraftWorkbench({ initialText, base, catalog, session, lang, editable = true, onJewelDraft, onApplied }: {
   initialText: string; base: TradeBase; catalog: TradeCatalog; session: BuildSession; lang: Lang; editable?: boolean;
   onJewelDraft?: (text: string) => void;
+  onApplied?: () => void;
 }) {
   const [draft, setDraft] = useState<{ text: string; lines: ItemLineJson[] } | null>(null);
   const [input, setInput] = useState({ text: initialText, revision: 0 });
@@ -74,6 +75,6 @@ export function ItemDraftWorkbench({ initialText, base, catalog, session, lang, 
     {onJewelDraft && rarityOf(draft.text) === 'normal' && <AppButton disabled={session.busy} onClick={() => onJewelDraft(draft.text)}>{bindT(lang)('tree.useJewelDraft')}</AppButton>}
     {!dirty && jewelSockets && !onJewelDraft && <ItemReplacementCheck key={draft.text} session={session} lang={lang} active={true}
       objective={resolveDamageObjective(objective, session.calc)} catalog={catalog} jewelSockets={jewelSockets} goalLabel="" onEditGoal={() => {}}
-      initialItemText={draft.text} candidate={{ kind: base.category === 'jewel' ? 'jewel' : 'item' }} />}
+      initialItemText={draft.text} candidate={{ kind: base.category === 'jewel' ? 'jewel' : 'item' }} onApplied={onApplied} />}
   </div>;
 }

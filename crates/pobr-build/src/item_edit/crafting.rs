@@ -11,7 +11,6 @@ use pobr_item::{ItemDraft, ItemEditError};
 use crate::BuildData;
 
 mod render;
-pub(crate) use render::render_mod_lines;
 
 /// The crafting catalogue: bases with inherited class tags (the shared
 /// loader supplies tags absent from leaf base records) and spawnable mods.
@@ -51,11 +50,21 @@ pub fn crafting_catalog(game: &GameData) -> Result<CraftCatalog, ItemEditError> 
     let mods = pool
         .into_iter()
         .filter_map(|value| {
-            CraftMod::from_game_with_lines(value, |value| {
-                descriptions
-                    .as_ref()
-                    .and_then(|descriptions| render_mod_lines(value, descriptions))
-            })
+            if !matches!(value.generation_type, Some(1 | 2)) || value.group.is_none() {
+                return None;
+            }
+            let rendered = descriptions
+                .as_ref()
+                .and_then(|desc| render::render_lines(&value, desc, false));
+            let mut projected = CraftMod::from_game(value)?;
+            if let Some(lines) = rendered {
+                projected.lines = Some(lines.text);
+                projected.roll_lines = Some(lines.ranges);
+                if lines.steps.iter().any(|s| !s.is_empty()) {
+                    projected.roll_steps = Some(lines.steps);
+                }
+            }
+            Some(projected)
         })
         .collect();
     Ok(CraftCatalog { bases, mods })

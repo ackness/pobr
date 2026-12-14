@@ -65,6 +65,26 @@ it('previews an imported unique using the observed values without indexing the c
   } finally { session.items = []; }
 });
 
+it('keeps the original preview mounted for the revision that installed a reforged copy', async () => {
+  const text = 'Rarity: UNIQUE\nAegis Aurora\nDeified Crest Shield\nLevelReq: 65\nImplicits: 0\n+18% to all Elemental Resistances';
+  const initial = session.stateVersion;
+  session.stateVersion = 10;
+  session.items = [{ slot: 'weapon2', text }];
+  try {
+    render('weapon2');
+    await vi.waitFor(() => expect(render('weapon2')).toContain('Aegis Aurora'));
+    ui.buttons.find(button => button.className === 'unique-result')!.onClick!({} as never);
+    render('weapon2');
+    ui.workbench.mock.lastCall![0].onApplied();
+    session.stateVersion = 11;
+    session.items = [{ slot: 'weapon2', text: text.replace('Implicits: 0', 'Implicits: 1\n{rune}+18% to Fire Resistance') }];
+    expect(render('weapon2')).toContain('<div>Preview</div>');
+    expect(ui.workbench.mock.lastCall![0].initialText).toBe(text);
+    session.stateVersion = 12;
+    expect(render('weapon2')).not.toContain('<div>Preview</div>');
+  } finally { session.items = []; session.stateVersion = initial; }
+});
+
 it('defaults to the selected slot and exposes a list with base names and equipment slots', async () => {
   render();
   await vi.waitFor(() => expect(render()).toContain('Example Bow'));

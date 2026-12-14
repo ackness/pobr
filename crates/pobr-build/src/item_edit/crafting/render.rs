@@ -5,13 +5,11 @@ use pobr_data::catalog::stat_descriptions::{
     DescriptionBranch, ScopeDescriptions, StatCondition, StatDescriptionsDef, StatDescriptor,
 };
 
-/// Returns item text at integer midpoint rolls and display text for the full rolls.
-/// A complete mod needs every stat bound to exactly one source descriptor.
-pub(crate) fn render_mod_lines(
-    value: &ModDef,
-    descriptions: &StatDescriptionsDef,
-) -> Option<(Vec<String>, Vec<String>)> {
-    render_lines(value, descriptions, false)
+#[derive(Default)]
+pub(super) struct Rendered {
+    pub text: Vec<String>,
+    pub ranges: Vec<String>,
+    pub steps: Vec<Vec<String>>,
 }
 
 /// Manual base drafts start at the upper displayed implicit roll. A hidden
@@ -26,16 +24,16 @@ pub(super) fn implicit_lines(
         .retain(|s| !s.stat_id.starts_with("local_weapon_implicit_hidden_"));
     let incomplete = visible.stats.len() != value.stats.len();
     match render_lines(&visible, descriptions, true) {
-        Some((lines, _)) => (lines, incomplete),
+        Some(lines) => (lines.text, incomplete),
         None => (Vec::new(), true),
     }
 }
 
-fn render_lines(
+pub(super) fn render_lines(
     value: &ModDef,
     descriptions: &StatDescriptionsDef,
     upper: bool,
-) -> Option<(Vec<String>, Vec<String>)> {
+) -> Option<Rendered> {
     let scope = descriptions.scopes.get("stat_descriptions")?;
     let stats = &value.stats;
     let mut groups = Vec::new();
@@ -64,8 +62,7 @@ fn render_lines(
     }
     groups.sort_by_key(|(first, _, _)| *first);
 
-    let mut lines = Vec::new();
-    let mut roll_lines = Vec::new();
+    let mut lines = Rendered::default();
     for (_, descriptor, members) in groups {
         let members: Vec<_> = members.iter().map(|&i| &stats[i]).collect();
         let Some(branch) = covering_branch(descriptor, &members).ok()? else {
@@ -73,16 +70,42 @@ fn render_lines(
             // matching ordinary branch. It contributes no display line.
             continue;
         };
-        let (line, roll_line) = render_branch(scope, branch, &members, upper)?;
+        let (line, roll_line) = render_branch(scope, branch, &members, upper, &mut lines.steps)?;
         for (line, roll_line) in line.lines().zip(roll_line.lines()) {
             if line.trim().is_empty() {
                 return None;
             }
-            lines.push(line.to_owned());
-            roll_lines.push(roll_line.to_owned());
+            lines.text.push(line.to_owned());
+            lines.ranges.push(roll_line.to_owned());
         }
     }
-    (!lines.is_empty()).then_some((lines, roll_lines))
+    (!lines.text.is_empty()).then_some(lines)
+}
+
+// A displayed range such as 0.1–0.2 may come from integer sixtieths.
+// Choose in source units before formatting. The UI offers 101 positions,
+// so large source intervals never require unbounded allocation.
+fn slider_steps(
+    low: i64,
+    high: i64,
+    format: &pobr_data::catalog::stat_descriptions::StatValueFormat,
+) -> Option<Vec<String>> {
+    if format.divisor == 1 && format.multiplier.unsigned_abs() == 1 {
+        return Some(Vec::new());
+    }
+    let count = low.abs_diff(high).min(100);
+    if count == 0 {
+        return Some(Vec::new());
+    }
+    let delta = i128::from(high) - i128::from(low);
+    (0..=count)
+        .map(|pos| {
+            let offset = (delta.unsigned_abs() * u128::from(pos) + u128::from(count / 2))
+                / u128::from(count);
+            let raw = i128::from(low) + delta.signum() * i128::try_from(offset).ok()?;
+            format.display(i64::try_from(raw).ok()?, false)
+        })
+        .collect()
 }
 
 fn covering_branch<'a>(
@@ -129,6 +152,7 @@ fn render_branch(
     branch: &DescriptionBranch,
     stats: &[&ModStat],
     upper: bool,
+    steps: &mut Vec<Vec<String>>,
 ) -> Option<(String, String)> {
     if branch.formats.len() != stats.len()
         || (!branch.lookups.is_empty() && branch.lookups.len() != stats.len())
@@ -176,12 +200,16 @@ fn render_branch(
             } else {
                 stat.min.midpoint(stat.max)
             };
-            let low = format.display(low, false)?;
-            let high = format.display(high, false)?;
+            let (raw_low, raw_high) = (low, high);
+            let low = format.display(raw_low, false)?;
+            let high = format.display(raw_high, false)?;
             let mid = format.display(mid, positive_sign)?;
             if low == high {
                 rolls.push_str(&mid);
             } else {
+                if !upper {
+                    steps.push(slider_steps(raw_low, raw_high, format)?);
+                }
                 if positive_sign && !low.starts_with('-') {
                     rolls.push('+');
                 }
@@ -225,6 +253,23 @@ fn item_template(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn slider_uses_legal_source_steps_before_display_conversion() {
+        use pobr_data::catalog::stat_descriptions::StatValueFormat;
+        let mut f = StatValueFormat {
+            multiplier: 2,
+            ..Default::default()
+        };
+        assert_eq!(super::slider_steps(1, 3, &f).unwrap(), ["2", "4", "6"]);
+        f.multiplier = -1;
+        f.divisor = 60;
+        f.precision = Some(2);
+        assert_eq!(
+            super::slider_steps(-6, -8, &f).unwrap(),
+            ["0.1", "0.12", "0.13"]
+        );
+        assert_eq!(super::slider_steps(0, 1000000, &f).unwrap().len(), 101);
+    }
     #[test]
     fn tooltip_wraps_do_not_split_an_item_modifier() {
         assert_eq!(

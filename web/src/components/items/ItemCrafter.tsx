@@ -72,7 +72,7 @@ export function useEquippedItemDraft(text: string | undefined) {
       const normalized = await backend.normalizeItemDraft(input);
       const base = originalHeader?.base ?? craftingHeader(normalized, catalog)?.base;
       if (!cancelled) setLoaded({ source: text, text: input,
-        ...withRequirement(catalog, base, Math.max(...declaredRequiredLevels(normalized))) });
+        ...withRequirement(catalog, base, Math.max(...declaredRequiredLevels(input), ...declaredRequiredLevels(normalized))) });
     }).catch(() => { if (!cancelled) setFailed(text); });
     return () => { cancelled = true; };
   }, [text]);

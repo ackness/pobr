@@ -29,6 +29,7 @@ export interface TradeAffix {
   roll_lines?: string[];
   /** The game data supplies an exact midpoint and discrete rolls. */
   nativeMidpoint?: string[];
+  rollSteps?: string[][];
   /** Manual drafts only. This consumes one ordinary prefix/suffix slot. */
   desecrated?: boolean;
   weights: [string, number][];

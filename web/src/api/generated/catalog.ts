@@ -34,7 +34,12 @@ lines?: Array<string>,
 /**
  * Display ranges, in the same line order as `lines`.
  */
-roll_lines?: Array<string>, };
+roll_lines?: Array<string>,
+/**
+ * Ordered by variable range within roll_lines. Non-unit conversions
+ * carry legal display values for the slider. Ordinary ranges are empty.
+ */
+roll_steps?: Array<Array<string>>, };
 
 export type DetailedLine = { text: string,
 /**

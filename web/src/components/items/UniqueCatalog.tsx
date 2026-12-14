@@ -38,6 +38,7 @@ export function UniqueCatalog({ session, lang, selectedSlot, onJewelDraft }: {
   const slots = useMemo(() => [...DOLL_SLOTS, ...utilitySlotsFor(cap, session.flasks), 'Jewel@catalogue'], [cap, session.flasks]);
   const currentSlot = slot ?? (selectedSlot && slots.includes(selectedSlot) ? selectedSlot : '');
   const [picked, setPicked] = useState<number | string | null>(null);
+  const [installed, setInstalled] = useState<{ entry: CatalogUnique; scope: BuildSession['calculationScope']; revision: number }>();
   const jewelsOnly = !!onJewelDraft;
   useEffect(() => {
     let cancelled = false;
@@ -92,7 +93,11 @@ export function UniqueCatalog({ session, lang, selectedSlot, onJewelDraft }: {
     return map;
   }, [data, slots]);
   const results: CatalogUnique[] = useMemo(() => { void scriptVersion; return data ? filterUniques(data.entries, query, itemClass, currentSlot, data.catalog, localized, searchIndex) : []; }, [data, query, itemClass, currentSlot, localized, searchIndex, scriptVersion]);
-  const entry = results.find(entry => (entry.imported?.text ?? entry.id) === picked);
+  // Applying a rune change can remove the original text from the list of
+  // local copies. Keep the workbench with its undo receipt for that edit.
+  const entry = results.find(entry => (entry.imported?.text ?? entry.id) === picked)
+    ?? (installed && installed.scope === session.calculationScope && installed.revision === session.stateVersion
+      && installed.entry.imported?.text === picked ? installed.entry : undefined);
   if (error) return <p role="alert">{t('error')}</p>;
   if (!data) return <p role="status">{craftT(lang, 'loading')}</p>;
   return <section className="item-crafter unique-catalogue ui-card" aria-label={t('title')}>
@@ -120,13 +125,15 @@ export function UniqueCatalog({ session, lang, selectedSlot, onJewelDraft }: {
     {!results.length && <p>{t('empty')}</p>}
     {entry?.imported
       ? <ImportedUnique key={entry.imported.text} name={entry.bases[0].name} item={entry.imported} catalog={data.catalog}
+          onApplied={() => setInstalled({ entry, scope: session.calculationScope, revision: session.stateVersion + 1 })}
           session={session} lang={lang} onJewelDraft={onJewelDraft} />
       : entry && <UniqueItem key={entry.id} entry={entry} catalog={data.catalog} session={session} lang={lang} onJewelDraft={onJewelDraft} />}
   </section>;
 }
 
-function ImportedUnique({ name, item, catalog, session, lang, onJewelDraft }: {
+function ImportedUnique({ name, item, catalog, session, lang, onJewelDraft, onApplied }: {
   name: string; item: NonNullable<CatalogUnique['imported']>; catalog?: TradeCatalog;
+  onApplied: () => void;
   session: BuildSession; lang: Lang; onJewelDraft?: (text: string) => void;
 }) {
   const { level } = item;
@@ -156,7 +163,7 @@ function ImportedUnique({ name, item, catalog, session, lang, onJewelDraft }: {
         {failed && <p role="alert">{uniqueT(lang, 'error')}</p>}
       </>
       : preview && base
-        ? <ItemDraftWorkbench initialText={item.text} base={base} catalog={preview} session={session} lang={lang} editable={false} />
+        ? <ItemDraftWorkbench initialText={item.text} base={base} catalog={preview} session={session} lang={lang} editable={false} onApplied={onApplied} />
         : <p>{uniqueT(lang, 'unavailable')}</p>}
   </>;
 }

@@ -123,7 +123,7 @@ export function craftingCatalog(game: CraftingMetadata, display: TradeCatalog, j
     // the actual midpoint supplied by the backend, including unit conversion.
     const shown = mod.lines?.length && mod.lines.length === mod.roll_lines?.length
       ? { lines: mod.roll_lines.map(line => line.replace(/\(-?\d+(?:\.\d+)?-(-?\d+(?:\.\d+)?)\)/g, '$1')),
-        roll_lines: mod.roll_lines, stats: [], nativeMidpoint: mod.lines }
+        roll_lines: mod.roll_lines, stats: [], nativeMidpoint: mod.lines, rollSteps: mod.roll_steps }
       : textById.get(mod.id);
     if (!shown?.roll_lines || shown.roll_lines.length !== shown.lines.length) { missingMods++; return []; }
     return [{ ...shown, id: mod.id, group: mod.group, kind: mod.kind, level: mod.level, desecrated,

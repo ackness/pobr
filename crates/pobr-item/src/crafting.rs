@@ -77,6 +77,11 @@ pub struct CraftMod {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-rs", ts(optional))]
     pub roll_lines: Option<Vec<String>>,
+    /// Ordered by variable range within roll_lines. Non-unit conversions
+    /// carry legal display values for the slider. Ordinary ranges are empty.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-rs", ts(optional))]
+    pub roll_steps: Option<Vec<Vec<String>>>,
 }
 
 /// The crafting catalogue: every base with its inherited class tags, and
@@ -94,21 +99,11 @@ impl CraftMod {
     /// Projects a mod definition into its crafting-catalogue shape, dropping
     /// mods without a prefix/suffix generation type or a resolved group.
     pub fn from_game(value: ModDef) -> Option<Self> {
-        Self::from_game_with_lines(value, |_| None)
-    }
-
-    /// Projects a mod and its optional source-rendered text.
-    pub fn from_game_with_lines(
-        value: ModDef,
-        render: impl FnOnce(&ModDef) -> Option<(Vec<String>, Vec<String>)>,
-    ) -> Option<Self> {
         let kind = match value.generation_type? {
             1 => "prefix",
             2 => "suffix",
             _ => return None,
         };
-        value.group.as_ref()?;
-        let (lines, roll_lines) = render(&value).unzip();
         Some(Self {
             kind,
             domain: value.domain,
@@ -116,8 +111,9 @@ impl CraftMod {
             id: value.id,
             level: value.level,
             spawn_weights: value.spawn_weights,
-            lines,
-            roll_lines,
+            lines: None,
+            roll_lines: None,
+            roll_steps: None,
         })
     }
 }

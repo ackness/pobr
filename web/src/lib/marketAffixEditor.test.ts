@@ -48,7 +48,23 @@ test('one marked Abyss roll can be chosen for a rare item and round trips separa
   expect(validateAffixDraft(rare, explicit, 100)).toBe('affix-limit');
 });
 
+test('a marked roll cannot represent the sum of an ordinary and a desecrated affix', () => {
+  const normal = mod('normal', ['+(5-10) to Strength'], { domain: '1' });
+  const abyss = mod('abyss', ['+(5-10) to Strength'], { domain: '28', desecrated: true });
+  const raw = text(['{desecrated}+10 to Strength']);
+  const item = createAffixDraft(raw, { ...base, domain: '1' }, classify(raw), [normal, abyss]);
+  expect(item.rows[0].modId).toBe('abyss');
+  expect(availableAffixes(item, [normal, abyss], 80)).toEqual([normal]);
+  item.rows[0].edited = true;
+  item.rows[0].roll = 0;
+  expect(buildAffixItem(item, [normal, abyss], 80)).toContain('{desecrated}+5 to Strength');
+});
+
 test('tier ranges retain independent damage endpoints and exact fractional midpoints', () => {
+  const native = mod('native', ['Adds (1-3) to (2-6) Cold damage', 'Gain (0.1-0.13) per second'],
+    { nativeMidpoint: ['Adds 2 to 4 Cold damage', 'Gain 0.12 per second'], rollSteps: [[], ['2', '4', '6'], ['0.1', '0.12', '0.13']] });
+  expect(affixRollLines(native, 0.25)).toEqual(['Adds 2 to 4 Cold damage', 'Gain 0.12 per second']);
+  expect(affixRollLines(native, 0.75)).toEqual(['Adds 3 to 6 Cold damage', 'Gain 0.13 per second']);
   expect(affixRollLines(lifeHigh)).toEqual(['+109.5 to maximum Life']);
   expect(affixRollLines(damage)).toEqual(['Adds 4 to 25 Fire Damage to Attacks']);
   expect(affixRollLines(mod('negative', ['(-9--3)% reduced Enemy Resistance']))).toEqual(['-6% reduced Enemy Resistance']);

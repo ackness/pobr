@@ -172,12 +172,16 @@ export function createAffixDraft(text: string, base: TradeBase, classified: Item
   const hasMarked = explicit.some(row => desecrationTag.test(source[row.index].body));
   const eligible = pool.filter(mod => (!mod.desecrated || hasMarked)
     && (draft.itemLevel === null || mod.level <= draft.itemLevel));
-  const ambiguous = mergedAffixIndices(explicit, eligible, draft.limit, aliases);
+  // Only ordinary lines may represent a sum of several ordinary rolls. A
+  // marked line belongs to the single allowed desecrated modifier.
+  const marked = (index: number) => base.domain === '1' && desecrationTag.test(source[index].body);
+  const ambiguous = mergedAffixIndices(explicit.filter(row => !marked(row.index)),
+    eligible.filter(mod => !mod.desecrated), draft.limit, aliases);
   const candidates = eligible.flatMap(mod => {
     const selected: number[] = [];
     for (let i = 0; i < mod.lines.length; i++) {
       const matches = explicit.filter(row => !selected.includes(row.index)
-        && (base.domain !== '1' || desecrationTag.test(source[row.index].body) === !!mod.desecrated)
+        && marked(row.index) === !!mod.desecrated
         && matchesLine(row.text, mod, i, aliases));
       if (matches.length !== 1) return [];
       selected.push(matches[0].index);
