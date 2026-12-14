@@ -41,13 +41,21 @@ export function weaponSetRequest(state: Pick<WeaponSetState, 'socketGroups' | 'w
   return {
     socket_groups: state.socketGroups,
     // Only the fields the request schema knows; it rejects any other key.
-    weapon_swap: { active, alternate_items: swap?.alternate_items ?? [], exclusive_nodes: swap?.exclusive_nodes ?? [[], []] },
+    weapon_swap: {
+      active,
+      alternate_items: swap?.alternate_items ?? [],
+      exclusive_nodes: swap?.exclusive_nodes ?? [[], []],
+      ...(swap?.source_sets !== undefined ? { source_sets: swap.source_sets } : {}),
+    },
   };
 }
 
 export function validWeaponSwap(value: unknown): WeaponSwap | undefined {
   if (!value || typeof value !== 'object') return undefined;
   const swap = value as WeaponSwap;
+  const sets = swap.source_sets;
+  if (sets !== undefined && (!Array.isArray(sets) || sets.length !== 2 ||
+    !((sets[0] === 1 && (sets[1] === 2 || sets[1] === 3)) || (sets[0] === 3 && sets[1] === 2)))) return undefined;
   if (![1, 2].includes(swap.active) || !Array.isArray(swap.alternate_items) ||
       swap.alternate_items.some(item => !item || typeof item.slot !== 'string' || typeof item.text !== 'string') ||
       !Array.isArray(swap.exclusive_nodes) || swap.exclusive_nodes.length !== 2 ||

@@ -644,7 +644,9 @@ fn weapon_view(xml: &str, items: &ItemSetData) -> Result<(WeaponView, Vec<Socket
             .iter()
             .any(|(slot, id, _)| *id != 0 && weapon_slot(slot).is_some_and(|(n, _)| n == set))
     };
-    let source = if selected == 3 || held == 3 {
+    let source = if let Some(source) = items.source_weapon_sets {
+        source
+    } else if selected == 3 || held == 3 {
         if selected == 2 || held == 2 || (selected == held && equipped(2) && !equipped(1)) {
             [3, 2]
         } else {
@@ -655,7 +657,7 @@ fn weapon_view(xml: &str, items: &ItemSetData) -> Result<(WeaponView, Vec<Socket
     } else {
         [1, 2]
     };
-    let active = if source[0] == selected {
+    let active = if source[0] == selected || (source[1] != selected && source[0] == held) {
         WeaponSet::First
     } else {
         WeaponSet::Second
@@ -1147,6 +1149,7 @@ pub struct RawItemsView {
     /// The weapon set in use: the one the main skill is used with (a skill a
     /// weapon grants is used holding it), otherwise the item set's own.
     pub active_weapon_set: u8,
+    pub source_weapon_sets: [u8; 2],
     pub weapon_set_nodes: [Vec<u32>; 2],
 }
 
@@ -1304,6 +1307,7 @@ pub fn parse_raw_items_view(xml: &str) -> Result<RawItemsView, XmlError> {
         limbs,
         alternate_weapons,
         active_weapon_set: weapons.active.number(),
+        source_weapon_sets: weapons.source,
         weapon_set_nodes,
     })
 }
@@ -1570,6 +1574,7 @@ fn parse_item_blocks(xml: &str) -> Result<ItemBlocks, XmlError> {
 struct ItemSetData {
     id: String,
     held: u8,
+    source_weapon_sets: Option<[u8; 2]>,
     /// `(slot name, item_id, active)` — `active` only matters for Flask/Charm slots
     /// (PoB's `<Slot active="true">` marks a flask/charm's enabled state).
     slots: Vec<(String, u32, bool)>,
@@ -1579,6 +1584,11 @@ struct ItemSetData {
 fn item_set_data(e: &BytesStart<'_>) -> ItemSetData {
     ItemSetData {
         id: attr_value(e, b"id").unwrap_or_default(),
+        source_weapon_sets: attr_value(e, b"pobrWeaponSets").and_then(|value| {
+            let (first, second) = value.split_once(',')?;
+            let sets = [first.parse().ok()?, second.parse().ok()?];
+            crate::build::valid_source_weapon_sets(sets).then_some(sets)
+        }),
         held: attr_value(e, b"weaponSet")
             .and_then(|v| v.parse::<u8>().ok())
             .filter(|n| (1..=3).contains(n))
@@ -1640,6 +1650,7 @@ fn parse_active_item_set(xml: &str) -> Result<ItemSetData, XmlError> {
         return Ok(ItemSetData {
             id: String::new(),
             held: 1,
+            source_weapon_sets: None,
             slots: Vec::new(),
         });
     }
@@ -1716,7 +1727,7 @@ fn item_set_jewel_socket(name: &str) -> JewelSocket {
     }
 }
 
-fn weapon_slot(name: &str) -> Option<(u8, EquipmentSlot)> {
+pub(crate) fn weapon_slot(name: &str) -> Option<(u8, EquipmentSlot)> {
     let (base, set) = if let Some(base) = name.strip_suffix(" Set 3") {
         (base, 3)
     } else if let Some(base) = name.strip_suffix(" Swap") {

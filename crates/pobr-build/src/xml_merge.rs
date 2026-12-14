@@ -502,6 +502,11 @@ fn merge_attrs(old_el: &str, new_el: &str, tag: &str) -> String {
         merged.push_str(&format!(" {name}=\"{value}\""));
     }
     for (name, value) in &old_attrs {
+        if (tag == "ItemSet" && matches!(name.as_str(), "weaponSet" | "pobrWeaponSets"))
+            || (tag == "Skill" && name == "set3")
+        {
+            continue;
+        }
         if !new_attrs.iter().any(|(key, _)| key == name) {
             merged.push_str(&format!(" {name}=\"{value}\""));
         }

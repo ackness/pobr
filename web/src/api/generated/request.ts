@@ -199,4 +199,8 @@ alternate_items: Array<SlotItemInput>,
 /**
  * The passives allocated in only one set, per set (export only).
  */
-exclusive_nodes: [Array<number>, Array<number>], };
+exclusive_nodes: [Array<number>, Array<number>],
+/**
+ * Original weapon set numbers, in runtime slot order.
+ */
+source_sets?: [number, number], };

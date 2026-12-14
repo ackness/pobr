@@ -191,6 +191,8 @@ function editorPatch(previous: CalculateBuildRequest, next: CalculateBuildReques
   if (name === 'equipment') {
     const { weapon_swap: oldSwap, items: oldItems } = previous;
     const { weapon_swap: swap, items } = next;
+    // The slot mapping is fixed for the lifetime of a retained session.
+    if (!sameJson(oldSwap?.source_sets, swap?.source_sets)) return;
     const itemsChanged = changed.has('items' as Key);
     const swapChanged = changed.has('weapon_swap' as Key);
     const treeChanged = changed.has('allocated_nodes' as Key) || changed.has('attribute_choices' as Key);

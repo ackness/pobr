@@ -142,10 +142,12 @@ PoB 导入按主技能选组：武器授予技能必须使用该武器，显式�
 原生计算保留原始组号，以免误用第一组或第二组的专属加成。
 编辑器仍只能展示两组。三个武器组都有装备时，未纳入视图的装备记入导入报告，专属于该组的技能保留序号并停用。
 
-WASM 的 `weapon_swap.active` 明确指定当前组，`alternate_items` 是另一对。
+WASM 的 `weapon_swap.active` 指定当前计算槽，`alternate_items` 是另一槽的装备。
+`weapon_swap.source_sets` 按槽顺序记录原始组号，省略时新构筑使用 `[1, 2]`。
+Web 切换武器时保留该顺序，XML 导出按原始组号写入装备、技能绑定和专属天赋。
 `SocketGroup::weapon_set` 绑定另一组时（含 `granted_skills::mark_item_granted_skills` 标记的物品技能），
 宝石等级／品质由 `skill::resolve::apply_other_weapon_set_gem_bonuses` 按另一组武器求得，
-其余计算保持当前组上下文。编排设置 `WeaponSet1`／`WeaponSet2` 条件，
+其余计算保持当前组上下文。编排按原始组号设置 `WeaponSet1`／`WeaponSet2`／`WeaponSet3` 条件，
 Rigwald's Ferocity 的 `support_rigwald_*_in_weapon_set_*` 等只在对应组生效。
 
 `mainActiveSkill` 从 1 起，数技能组里可选择的主动效果，而不是只数主动宝石。

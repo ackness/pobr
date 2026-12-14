@@ -422,6 +422,11 @@ impl WeaponSet {
     }
 }
 
+/// Original XML group numbers for the two runtime slots.
+pub(crate) fn valid_source_weapon_sets(sets: [u8; 2]) -> bool {
+    matches!(sets, [1, 2] | [1, 3] | [3, 2])
+}
+
 /// In-memory state of a PoB Build.
 ///
 /// Immutable updates: every `with_*` method returns a new copy; `set_item` /

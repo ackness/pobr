@@ -90,6 +90,8 @@ pub fn build_to_json(build: &Build, xml: &str) -> Result<BuildJson, String> {
                 .map(|(slot, text)| SlotItemJson { slot, text })
                 .collect(),
             exclusive_nodes: raw_items.weapon_set_nodes,
+            source_sets: (raw_items.source_weapon_sets != [1, 2])
+                .then_some(raw_items.source_weapon_sets),
         }),
         character: CharacterJson {
             level: build.character.level,

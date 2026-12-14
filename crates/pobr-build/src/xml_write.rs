@@ -8,6 +8,7 @@
 //! `skillId` (PoBR's key).
 
 use pobr_data::build_config::CustomModifierBlock;
+use pobr_data::item::EquipmentSlot;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
@@ -77,6 +78,7 @@ pub enum XmlConfigValue<'a> {
 /// The full contents of one editable set, before merging into any source build.
 pub struct XmlInput<'a> {
     pub active_weapon_set: u8,
+    pub source_weapon_sets: [u8; 2],
     pub weapon_set_nodes: &'a [Vec<u32>; 2],
     pub level: u32,
     pub class_name: &'a str,
@@ -100,6 +102,14 @@ pub struct XmlInput<'a> {
     pub custom_modifier_blocks: &'a [CustomModifierBlock],
     pub notes: Option<&'a str>,
     pub party: &'a Party,
+}
+
+pub(crate) fn weapon_slot_suffix(set: u8) -> &'static str {
+    match set {
+        2 => " Swap",
+        3 => " Set 3",
+        _ => "",
+    }
 }
 
 /// Escapes an XML text node.
@@ -179,11 +189,15 @@ pub fn write_build_xml(input: &XmlInput<'_>) -> String {
         esc_attr(input.tree_version),
         csv(input.allocated_nodes.iter().copied()),
     );
-    for (index, nodes) in input.weapon_set_nodes.iter().enumerate() {
+    for (source, nodes) in input
+        .source_weapon_sets
+        .into_iter()
+        .zip(input.weapon_set_nodes)
+    {
         wln!(
             w,
             r#"      <WeaponSet{} nodes="{}"/>"#,
-            index + 1,
+            source,
             csv(nodes.iter().copied())
         );
     }
@@ -221,19 +235,38 @@ pub fn write_build_xml(input: &XmlInput<'_>) -> String {
         input.main_socket_group.map_or_default(|main| main + 1)
     );
     for group in &input.socket_groups {
+        let bound_source = group
+            .weapon_set
+            .map(|slot| input.source_weapon_sets[usize::from(slot - 1)]);
+        let allowed = |source| {
+            bound_source.map_or(input.source_weapon_sets.contains(&source), |bound| {
+                bound == source
+            })
+        };
         w!(
             w,
             r#"      <Skill enabled="{}" set1="{}" set2="{}""#,
             group.enabled,
-            group.weapon_set != Some(2),
-            group.weapon_set != Some(1)
+            allowed(1),
+            allowed(2)
         );
+        if input.source_weapon_sets != [1, 2] {
+            w!(w, r#" set3="{}""#, allowed(3));
+        }
         w!(w, r#" includeInFullDPS="{}""#, group.include_in_full_dps);
         if let Some(count) = group.group_count {
             w!(w, r#" groupCount="{count}""#);
         }
         if let Some(slot) = &group.slot {
-            w!(w, r#" slot="{}""#, esc_attr(slot));
+            let slot = if let Some((runtime @ (1 | 2), hand)) = crate::xml_build::weapon_slot(slot)
+            {
+                let source = input.source_weapon_sets[usize::from(runtime - 1)];
+                let hand = if hand == EquipmentSlot::Weapon1 { 1 } else { 2 };
+                format!("Weapon {hand}{}", weapon_slot_suffix(source))
+            } else {
+                esc_attr(slot)
+            };
+            w!(w, r#" slot="{slot}""#);
         }
         if let Some(source) = &group.source {
             w!(w, r#" source="{}""#, esc_attr(source));
@@ -293,11 +326,21 @@ pub fn write_build_xml(input: &XmlInput<'_>) -> String {
         wln!(w, "{}", esc_text(text.trim_end()));
         wln!(w, "    </Item>");
     }
-    wln!(
+    let active_source = input.source_weapon_sets[usize::from(input.active_weapon_set - 1)];
+    w!(
         w,
-        r#"    <ItemSet id="1" useSecondWeaponSet="{}">"#,
-        input.active_weapon_set == 2
+        r#"    <ItemSet id="1" useSecondWeaponSet="{}""#,
+        active_source == 2
     );
+    if input.source_weapon_sets != [1, 2] {
+        // Empty weapon pairs still need to retain their original identities on import.
+        let [first, second] = input.source_weapon_sets;
+        w!(
+            w,
+            r#" weaponSet="{active_source}" pobrWeaponSets="{first},{second}""#
+        );
+    }
+    wln!(w, ">");
     for line in &slot_lines {
         wln!(w, "{line}");
     }
@@ -361,6 +404,7 @@ mod tests {
         }];
         let xml = write_build_xml(&XmlInput {
             active_weapon_set: 1,
+            source_weapon_sets: [1, 2],
             weapon_set_nodes: &empty_sets,
             level: 80,
             class_name: "Witch",
