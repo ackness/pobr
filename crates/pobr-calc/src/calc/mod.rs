@@ -1,3 +1,4 @@
+pub mod action_effects;
 pub mod actor;
 pub mod ailment;
 pub mod ailment_apply;

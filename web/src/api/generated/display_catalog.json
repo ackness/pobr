@@ -2304,6 +2304,150 @@
     "value_type": "Number"
   },
   {
+    "category": "Recovery",
+    "higher_is_better": true,
+    "id": "WarcryLifeRecovery",
+    "value_type": "Number"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
+    "id": "WarcryManaRecovery",
+    "value_type": "Number"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
+    "id": "BannerLifeRecovery",
+    "value_type": "Number"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
+    "id": "BannerManaRecovery",
+    "value_type": "Number"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
+    "id": "PresenceDeathLifeRecovery",
+    "value_type": "Number"
+  },
+  {
+    "category": "SkillMechanics",
+    "higher_is_better": true,
+    "id": "BannerLinger",
+    "value_type": "TimeSeconds"
+  },
+  {
+    "category": "SkillMechanics",
+    "higher_is_better": true,
+    "id": "BannerExpiryGlory",
+    "value_type": "Number"
+  },
+  {
+    "category": "SkillMechanics",
+    "higher_is_better": true,
+    "id": "ValourPerGloryUse",
+    "value_type": "Number"
+  },
+  {
+    "category": "SkillMechanics",
+    "higher_is_better": true,
+    "id": "GloryPerWarcry",
+    "value_type": "Number"
+  },
+  {
+    "category": "SkillMechanics",
+    "higher_is_better": true,
+    "id": "GloryPerBoostedSkill",
+    "value_type": "Number"
+  },
+  {
+    "category": "SkillMechanics",
+    "higher_is_better": true,
+    "id": "GloryGenerationModifier",
+    "value_type": "Percent"
+  },
+  {
+    "category": "Ailment",
+    "higher_is_better": true,
+    "id": "BoostedIntimidateChance",
+    "value_type": "Percent"
+  },
+  {
+    "category": "Ailment",
+    "higher_is_better": true,
+    "id": "BoostedIntimidateMagnitude",
+    "value_type": "Percent"
+  },
+  {
+    "category": "Ailment",
+    "higher_is_better": true,
+    "id": "AttackAggravateChance",
+    "value_type": "Percent"
+  },
+  {
+    "category": "SkillMechanics",
+    "higher_is_better": true,
+    "id": "ChargePreservationChance",
+    "value_type": "Percent"
+  },
+  {
+    "category": "SkillMechanics",
+    "higher_is_better": true,
+    "id": "ExtraRandomChargeChance",
+    "value_type": "Percent"
+  },
+  {
+    "category": "SkillMechanics",
+    "higher_is_better": true,
+    "id": "ExtraSpellRepeatChance",
+    "value_type": "Percent"
+  },
+  {
+    "category": "SkillMechanics",
+    "higher_is_better": true,
+    "id": "CascadableSpellEchoChance",
+    "value_type": "Percent"
+  },
+  {
+    "category": "SkillMechanics",
+    "higher_is_better": true,
+    "id": "RearmChance",
+    "value_type": "Percent"
+  },
+  {
+    "category": "SkillMechanics",
+    "higher_is_better": true,
+    "id": "FirstStealthTrapRearmChance",
+    "value_type": "Percent"
+  },
+  {
+    "category": "SkillMechanics",
+    "higher_is_better": true,
+    "id": "SecondStealthTrapRearmChance",
+    "value_type": "Percent"
+  },
+  {
+    "category": "SkillMechanics",
+    "higher_is_better": true,
+    "id": "ThirdStealthTrapRearmChance",
+    "value_type": "Percent"
+  },
+  {
+    "category": "SkillMechanics",
+    "higher_is_better": true,
+    "id": "AdditionalHazardFreezeUses",
+    "value_type": "Number"
+  },
+  {
+    "category": "SkillMechanics",
+    "higher_is_better": true,
+    "id": "AdditionalHazardElectrocuteUses",
+    "value_type": "Number"
+  },
+  {
     "category": "SkillMechanics",
     "higher_is_better": true,
     "id": "DoubleProjectileChance",

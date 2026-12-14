@@ -13,8 +13,6 @@ node.10612	Immune to [Freeze] and [Chill] while affected by an [Archon] [Buff]
 node.10694	Summon 2 additional Infernal Hounds
 node.10727	12% increased [Attack] Damage for each different Non-Instant [Spell] you've used in the past 8 seconds
 node.10731	Grants [Chronobuff|Sands of Time]
-node.10987	[Cascadable|Cascadable] [Spell|Spells] have 20% chance to [Cascadable|Echo]
-node.10987	[Repeat|Repeatable] [Spell|Spells] have 20% chance to [Repeat] an additional time
 node.11178	50% chance to gain [Onslaught|Onslaught] on [KillingBlow|Killing Blow] with [Axe|Axes]
 node.11312	Grants Skill: <underline>{Into The Shadows}
 node.11376	Enemies your [Undead] [Minion|Minions] [Critical|Critically] [Hit] have 75% reduced Life Regeneration Rate for 4 seconds
@@ -24,7 +22,6 @@ node.11526	Arrows gain [CriticalDamageBonus|Critical Damage Bonus] as they trave
 node.11578	[Shock|Shocking] [Hit|Hits] have a 50% chance to also Shock enemies in a 1.5 metre radius
 node.11641	Grants Skill: <underline>{Virtuous Barrier}
 node.11645	[Fragment] Skills have 10% increased Area of Effect per second of [DetonationTime|Detonation Time]
-node.1169	Recover 2% of maximum Life and Mana when you use a [Warcry]
 node.11774	20% chance for Damage of Enemies [Hit|Hitting] you to be [Unlucky]
 node.1226	20% of Damage from [Hit|Hits] is taken from your nearest [Shade]'s Life before you
 node.1226	Grants Skill: <underline>{Scapegoat}
@@ -59,7 +56,6 @@ node.1502	Remove a [Curse] after Channelling for 2 seconds
 node.15114	[Plant|Plants] have a 20% chance to immediately [Plant|Overgrow]
 node.15234	Gain added [Fire] [Attack] damage equal to 30% of thrown weapon's [Fire] damage
 node.15287	[Hit|Hits] ignore [Physical|Physical] Damage Reduction of [Pinned] Enemy Monsters
-node.15435	25% increased Mana Cost [Efficiency] of [Channelling] Skills
 node.15479	Consuming Redblade-Forged causes a Forged Mirage to [Echo] the [Strike]
 node.15606	Consuming [Glory] grants you 3% increased [Attack] damage per [Glory] consumed for 6 seconds, up to 60%
 node.15622	You infiltrated the forges of Kalguur, and returned with the secrets of Runeforging:
@@ -69,9 +65,6 @@ node.15991	Immune to [Shock] while affected by an [Archon] [Buff]
 node.16234	15% increased Damage if you have used a skill from [ReadyStance|Ready Stance] [Recently]
 node.16276	Body Armour grants 60% increased [Glory] generation
 node.16506	20% increased [ElementalAilments|Elemental] [AilmentApplication|Ailment Application] if you have [Shapeshift|Shapeshifted] to an Animal form [Recently]
-node.16981	30% increased effect of [Intimidate] inflicted by [Boosted|Boosted Skills]
-node.16981	[Boosted|Boosted Skills] have a 50% chance to [Intimidate] on hit
-node.1718	10% chance to [Aggravate] [Bleeding] on targets you [Hit] with [Attack|Attacks]
 node.17236	12% increased damage with [Shade|Shades]
 node.17330	20% chance for [Bleeding] to be [Aggravate|Aggravated] when Inflicted against Enemies on [JaggedGround|Jagged Ground]
 node.17356	Grants Skill: <underline>{Hollow Resonance}
@@ -110,7 +103,6 @@ node.21816	35% increased [Lightning] Damage while at least 5 [BuriedBlade|Buried
 node.21877	Enemies within 2 metres of your [Shade|Shades] are [Haunted]
 node.22050	Cannot inflict non-[NecroticPoison|Necrotic] [Poison] on targets already inflicted with non-[NecroticPoison|Necrotic] [Poison]
 node.22050	Non-[NecroticPoison|Necrotic] [Poison] you inflict has 50% chance to be re-inflicted as [NecroticPoison|Necrotic Poison] after expiring, with an unscalable duration of 16 seconds
-node.22200	[Boosted|Boosted Skills] have a 25% chance to [Intimidate] on hit
 node.22247	Your next [Strike] Skill is [VampiricBoost|Vampirically Boosted] after using a Life [Flask]
 node.22541	Grants Skill: <underline>{Fire Spell on Hit}
 node.23227	Skills used while [ReadyStance|Readied] [Gain] 5% of Damage as Extra [Physical] Damage
@@ -238,10 +230,6 @@ node.37078	10% chance for Enemies you Kill to Explode, dealing 100%
 node.37078	Chance is doubled against [Undead] and Demons
 node.37078	of their maximum Life as [Physical] Damage
 node.37523	[Totem|Totems] only use Skills when you fire an [Attack] [Projectile]
-node.37688	[Trap|Traps] [Trigger|Triggered] by breaking [Stealth] gain bonuses based on order [Trigger|Triggered]:
-node.37688	•First [Trap]: +10% [Surpassing] chance to [Rearm]
-node.37688	•Second [Trap]: +20% [Surpassing] chance to [Rearm]
-node.37688	•Third [Trap]: +40% [Surpassing] chance to [Rearm]
 node.37782	Grants Skill: <underline>{Align Fate}
 node.37846	Raise Shield inflicts [ParriedDebuff|Parried] on [Hit]
 node.37846	[Blind] enemies 3 metres in front of you every 0.25 seconds while [ActiveBlocking|Blocking]
@@ -256,7 +244,6 @@ node.38737	10% reduced Movement Speed Penalty while [ReadyStance|Readied]
 node.38813	Grants Skill: <underline>{Queen's Procession}
 node.39204	20% increased [BuffEffect|Effect] of [ArcaneSurge|Arcane Surge] on you per ten percent missing Mana
 node.39210	Gain 4 [Valour] every 2 seconds while a [Rarity|Rare or Unique] monster is in your [Presence]
-node.39210	Gain 4 [Valour] per 10 [Glory] consumed
 node.39210	Grants Skill: <underline>{Honourbound Blade}
 node.39411	Grants Skill: <underline>{Ancestral Spirits}
 node.39552	• 1 Boots socket
@@ -306,7 +293,6 @@ node.43592	5% increased Sand Disk Travel Distance
 node.4367	Dodging can expend up to 3 Owl Feathers, granting Primal Bounty 100% more
 node.4367	Gain Owl Feathers 50% faster
 node.4367	[Empowered|Empowerment] effect per additional Feather expended
-node.43791	When a [Banner] expires, recover 15% of the [Glory] required for that Banner
 node.43857	12% increased Damage while a [BuriedBlade|Buried Blade] is in your [Presence]
 node.43939	Enemies [Ignite|Ignited] by you permanently take 1% increased [Fire] Damage for each second they have ever been [Ignite|Ignited] by you, up to a maximum of 10%
 node.44005	6% increased Cast Speed for each different [Spell] you've Cast in the last eight seconds
@@ -335,7 +321,6 @@ node.47097	[Warcry|Warcries] Explode [Corpse|Corpses] dealing 25% of their Life 
 node.47184	Grants Skill: <underline>{Manifest Weapon}
 node.47418	Remove a [Curse] on you when you use a Mana [Flask]
 node.47441	Recover 3% of maximum Life when you create an [Offering]
-node.47490	Skills gain 1 [Glory] when you use a [Boosted|Boosted Skill]
 node.47994	[Trap|Traps] [Trigger|Triggered] by breaking [Stealth] grant bonuses to the skills they [Trigger] based on order [Trigger|Triggered]:
 node.47994	•First [Trap]: 50% increased Damage
 node.47994	•Second [Trap]: 50% increased [Immobilised|Immobilisation] Buildup
@@ -367,7 +352,6 @@ node.51820	Totems' Action Speed cannot be modified to below base value
 node.52001	Non-[Persistent] Area [Fire] Skills are [Detonator|Detonators]
 node.52001	Skills detonated by [Detonator|Detonators] deal 20% more Damage
 node.52006	Grants Skill: <underline>{Summon Squire}
-node.52028	[Boosted|Boosted Skills] have a 25% chance to [Intimidate] on hit
 node.52308	25% reduced Movement Speed Penalty while [ReadyStance|Readied]
 node.52348	Gain 3 [Rage] when you summon a [Totem]
 node.52374	[Totem|Totems] die 6 seconds after their Life is reduced to 0
@@ -382,8 +366,6 @@ node.5284	10% increased [CriticalDamageBonus|Critical Damage Bonus] for each Ene
 node.52880	Remove [CorruptedBlood|Corrupted Blood] equal to 2% of your maximum Life per second
 node.52977	[Impale|Impales] inflicted on targets [Pinned] by you have 50% increased [BuffMagnitude|Magnitude]
 node.53237	2% increased [Rage] effect per [BuriedBlade|Buried Blade] in your [Presence]
-node.53367	Recover 8% of maximum Life when you place a [Banner]
-node.53367	Recover 8% of maximum Mana when you place a [Banner]
 node.53527	[ArmourBreak|Break] 50% of [Armour] on [HeavyStun|Heavy Stunning] an Enemy
 node.53566	[Projectile] [Attack|Attacks] have a 12% chance to fire two additional [Projectile|Projectiles] while moving
 node.53600	35% increased Damage while at least 5 [BuriedBlade|Buried Blades] are in your [Presence]
@@ -394,8 +376,6 @@ node.54425	apply to amount of Mana Recovered by [Flask|Flasks]
 node.54603	Your [MoltenFissure|Molten Fissures] [Aftershock] every 4 seconds
 node.54838	[Pinned] enemies cannot perform actions
 node.54987	[Freeze] you inflict can be [Consume|Consumed] +1 times before being removed
-node.55114	[Electrocute] you inflict with [Hazard|Hazards] can be [Consume|Consumed] an additional time
-node.55114	[Freeze] you inflict with [Hazard|Hazards] can be [Consume|Consumed] an additional time
 node.55450	[Companion|Companions] in your [Presence] have [Onslaught] while you are [Shapeshift|Shapeshifted]
 node.55483	When you have both [BloodGladiator|Champion of Sarn] and [SandGladiator|Champion of Theopolis] become a [MasterGladiator|Master of the Arena] for 20 seconds instead
 node.55796	[RevealWeakness|Reveal] [Weakness|Weaknesses] against [Rarity|Rare and Unique] enemies
@@ -447,7 +427,6 @@ node.61983	Double [Adaptation] Effect
 node.61983	[Adaptation|Adaptations] have a duration of 5 seconds
 node.62039	15% increased Damage if you have used a skill from [ReadyStance|Ready Stance] [Recently]
 node.62321	Gain added [Lightning] [Attack] damage equal to 30% of thrown weapon's [Lightning] damage
-node.62455	[Banner] [Buff|Buffs] linger on you for 2 seconds after you leave the Area
 node.62609	Your [Totem|Totems] grant [Onslaught] to allies in their [Presence] if they have been Summoned for 4 seconds
 node.62743	Grants Skill: <underline>{Wild Protector}
 node.62804	10% increased Life Recovery rate per 5% missing Unreserved Life
@@ -478,7 +457,6 @@ node.7094	15% increased Damage if you have used a skill from [ReadyStance|Ready 
 node.7302	Echoed [Spell|Spells] have 25% increased Area of Effect
 node.750	[Strike|Strikes] deal [MeleeSplash|Splash Damage]
 node.7668	10% increased effect of [Intimidate]
-node.7847	Skills have 10% chance to not remove [Charges|Charges] but still count as consuming them
 node.7979	Grants Skill: <underline>{Elemental Surge}
 node.7979	When you Consume a [Charges|Charge], [Trigger] Elemental Surge to gain 1 [Surge|Cold Surge]
 node.7979	When you Consume a [Charges|Charge], [Trigger] Elemental Surge to gain 1 [Surge|Fire Surge]

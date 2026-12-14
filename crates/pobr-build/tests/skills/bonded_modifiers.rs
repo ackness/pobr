@@ -156,3 +156,25 @@ fn reforged_iron_rune_bonds_life_and_mana_only_with_the_passive() {
     assert!(without.energy_shield > plain.energy_shield);
     assert_eq!(with.energy_shield, without.energy_shield);
 }
+
+#[test]
+fn reforged_stone_rune_adds_to_both_thresholds_without_bonding() {
+    let data = data();
+    let game = GameData::new(pobr_gamedata::current_data_dir());
+    let armour = "Rarity: RARE\nTest Piece\nSacrificial Regalia\nSockets: S\nImplicits: 0";
+    let plain = calculate_armour(data, armour, "");
+    // The armour packet carries stun_and_ailment_threshold_+ on all four tiers.
+    for (rune, amount) in [
+        ("Lesser Stone Rune", 50.0),
+        ("Stone Rune", 80.0),
+        ("Greater Stone Rune", 110.0),
+        ("Perfect Stone Rune", 140.0),
+    ] {
+        let draft = reforge_runes(armour, &[rune.into()], None, str::to_owned, data, &game)
+            .expect("socket the Stone Rune");
+        let with = calculate_armour(data, &draft.build_raw(), "");
+        assert_eq!(with.stun_threshold - plain.stun_threshold, amount);
+        assert_eq!(with.ailment_threshold - plain.ailment_threshold, amount);
+        assert_eq!(with.life, plain.life);
+    }
+}

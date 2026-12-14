@@ -4,6 +4,8 @@
 
 ## 装备条件与物品读取
 
+同名防具可能对应多组基础防御。导入时，用当前版本的基底、品质和装备局部词缀重算护甲、闪避和能量护盾。只有一组候选完全符合物品面板时才据此选择，随后按选中的基底计算需求、格挡和符文护盾。缺少面板、存在随等级变化的防御或无法区分时保留目录默认项。重铸已识别的备选防具也会重算面板值，方便再次导入。只有武器伤害不同的同名武器仍无法靠这一步区分。
+
 装备条件按当前武器组判断。Dance with Death 要求副手空、主手为单手武技武器；施法武器、空手、通过 Giant's Blood 单手握持的原双手武器都不符合。比较头盔护甲／闪避时，取本地修正后的装备数值、全局缩放前，以严格大小关系判断；相等时两个条件免疫都不给。
 
 Warbringer 的 Renly's Training “Gain 35% Base Chance to Block from Equipped Shield instead of the Shield's value”（`ReplaceShieldBlock`）在装备盾牌时替换盾牌自身的格挡值，再乘格挡的加成（`calc::defence_panels::calc_block`）。Gemling 的 Virtuous Barrier 的属性 Mote 上限按角色从宝石获得的技能计：每个启用组里的技能宝石按属性需求计（单属性 +2，多属性各 +1），授予技能的辅助宝石（标签 `grants_active_skill`，例如 Eonyr's Thunder）也计。
@@ -29,6 +31,10 @@ Grand Spectrum 在所选已镶嵌珠宝的隐式、显式、附魔中识别计�
 Loreweave 的稀有度与排他条款在同一段相邻行合并后解析，原文不改。只保留它自己的稀有度来源，不是同物品所有稀有度。原生和参考口径都保留允许的 84%（1.84 倍）；钉定 PoB2 还加 15% 咒符，得到 1.99。此部分支持标为 `differs`，不能在参考比较时把已支持数字一并丢掉。
 
 ## 传奇、珠宝与天赋文本
+
+范围珠宝先读生效的半径升级词缀，再读 `Radius:`。两者都缺失时，四种 Time-Lost 基底按 `JewelRadiusImplicit` 使用小型范围，深渊和卡古兰征服词缀使用超大型范围。Controlled Metamorphosis 的环带由词缀单独指定。小型和显著天赋效果的提高与降低按方向相减，随后与适用的全局加成合计并取整。未分配的插槽不生效。
+
+Original Sin 的 `enemies_in_presence_have_no_chaos_resistance` 仅在敌人进入 Presence 时覆盖敌方混沌抗性。角色自己的混沌抗性不受这条词缀影响。
 
 几条传奇词条接到已有的计算入口（`overlay-common/special_mods.json`）：Blackheart 的 `base_armour_%_applies_to_chaos_damage` 让这一比例的护甲也用于混沌命中的减伤。Vigilant View 的 `maximum_chance_to_evade_is_50%` 与 Goregirdle 的 `maximum_physical_damage_reduction_is_50%` 限制闪避率与物理命中减伤。
 
@@ -63,6 +69,10 @@ Undying Hate 的明确“小型天赋额外获得”与种子特定显著天赋�
 珠宝／天赋效果缩放也进入 `MinionModifier` 数值子项，不只顶层词条。The Adorned 仍检查腐化、稀有度、插槽资格，Hulking Form 仍检查已分配小型天赋；来源、作用对象不变，只加一次效果差量。Flag 和 MORE 不获得数值型天赋效果差量。
 
 ## 宝石等级、品质与授予技能
+
+导入宝石时优先保留明确的 `skillId`。缺少时按 `gemId` 查该版本授予的主效果，最后才按 `nameSpec` 查找。改名和同名变体可能无法单凭名称区分。效果序号仍按宝石的显示顺序选择。
+
+刀刃爆发（Blade Eruption）要求近战命中，排除已经产生埋藏刀刃的技能和代理等类型。先解析同组其他辅助授予的类型，再判定刀刃爆发。它自己授予的 `CreatesBuriedBlades` 可以满足其他辅助的条件，不会反过来排除它自身。若由图腾使用该技能，刀刃爆发也不能为其他辅助提供这项类型。触发频率和额外命中伤害仍未建模。
 
 技能的已解析等级值、普通品质和 Advanced Thaumaturgy 额外品质，按原始 stat id 相加后只映射一次；每条品质先执行 `trunc(rate × quality)`。同一 stat 的品质不能再注入一个独立 MORE：Wind Dancer 反击在三层、q20 额外品质下为 `1 + 3 × (50 + 50) / 100 = 4`；Whirling Slash 的 Whirlwind 分支在第二个额外阶段、q20 普通品质时为 `1 + 2 × (150 + 40) / 100 = 4.8`。Whirling Slash 未选中的 Whirlwind 分支不向近战命中注入这条局部伤害。合并词条保留 `GemQuality` 来源、基础技能／辅助的父来源，以及原文中的基础值和品质值；来源明细归入品质的是整个合并词条，不表示品质的精确边际贡献。
 

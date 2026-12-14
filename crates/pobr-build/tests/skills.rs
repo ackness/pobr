@@ -37,6 +37,8 @@ mod volatility_events;
 #[path = "skills/cadiro_arrows.rs"]
 mod cadiro_arrows;
 
+#[path = "skills/action_effects.rs"]
+mod action_effects;
 #[path = "skills/static_resources.rs"]
 mod static_resources;
 

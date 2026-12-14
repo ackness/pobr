@@ -56,6 +56,60 @@ fn close(actual: f64, expected: f64) {
 }
 
 #[test]
+fn sword_affix_mana_efficiency_is_scoped_to_channelling_skills() {
+    let data = data();
+    // Both sword Kurgal suffixes use base_mana_cost_efficiency_+%_of_channelling_skills.
+    let suffix = "20% increased Mana Cost Efficiency of Channelling Skills";
+    let mana_cost = |skill, lines: &[&str]| {
+        let build = build(skill).set_item(EquipmentSlot::Weapon1, item("Claymore", lines));
+        let session = run(&build, &data);
+        assert!(session.unsupported_modifier_texts().is_empty());
+        let out = session.output();
+        (out.mana_cost, out.mana_per_second_cost)
+    };
+    let channelled = mana_cost("FlameblastPlayer", &[]);
+    let ordinary = mana_cost("FireballPlayer", &[]);
+    assert!(channelled.1 > 0.0 && ordinary.0 > 0.0);
+    close(
+        mana_cost("FlameblastPlayer", &[suffix]).1,
+        channelled.1 / 1.2,
+    );
+    close(mana_cost("FireballPlayer", &[suffix]).0, ordinary.0);
+}
+
+#[test]
+fn socketed_gatecrasher_lets_physical_hits_contribute_to_shock() {
+    use pobr_item::calculation::parse_pob_xml_item;
+
+    let data = data();
+    let rune = &data.augments["Legacy of Gatecrasher"].slots["crossbow"];
+    assert!(rune.socket_bound);
+    let crossbow = "Rarity: RARE\nTest Crossbow\nIntricate Crossbow\nSockets: S\n";
+    let plain = format!("{crossbow}Implicits: 0");
+    let mut socketed = format!("{crossbow}Rune: Legacy of Gatecrasher\nImplicits: 0");
+    for line in &rune.lines {
+        socketed.push_str("\n{enchant}{rune}");
+        socketed.push_str(line);
+    }
+    let calculate = |text| {
+        let weapon = parse_pob_xml_item(text).expect("read crossbow");
+        let build = build("HighVelocityRoundsPlayer").set_item(EquipmentSlot::Weapon1, weapon);
+        let session = run(&build, data);
+        assert!(session.unsupported_modifier_texts().is_empty());
+        (
+            session.output().shock_chance,
+            session.output().total_hit_avg,
+        )
+    };
+    let plain = calculate(&plain);
+    let augmented = calculate(&socketed);
+    assert_eq!(plain.0, 0.0);
+    assert!(augmented.0 > 0.0);
+    assert!(plain.1 > 0.0);
+    close(augmented.1, plain.1);
+}
+
+#[test]
 fn granted_jewel_sockets_follow_selected_tree_data_after_renumbering() {
     let mut data = data().clone();
     let mut nodes = std::collections::HashMap::new();

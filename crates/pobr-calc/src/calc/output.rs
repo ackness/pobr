@@ -104,6 +104,7 @@ pub struct OutputTable {
     pub fully_broken_armour_effect: f64,
     pub utility_stats: std::collections::BTreeMap<String, f64>,
     pub charge_generation: super::charge_generation::ChargeGeneration,
+    pub action_effects: super::action_effects::ActionEffects,
     pub combo_generation: super::combo::ComboGeneration,
     /// Explicit Volatility explosion terms, without event scheduling or damage.
     pub volatility_events: super::volatility_events::VolatilityEvents,
@@ -766,6 +767,7 @@ impl Default for OutputTable {
             fully_broken_armour_effect: 0.0,
             utility_stats: Default::default(),
             charge_generation: Default::default(),
+            action_effects: Default::default(),
             combo_generation: Default::default(),
             volatility_events: Default::default(),
             decay_dps: 0.0,

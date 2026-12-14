@@ -37,6 +37,9 @@ use crate::{CalcConfig, ModDb, ModTag, Modifier};
 
 use super::{Actor, Env};
 
+/// Base increased damage taken from Intimidate, in percentage points.
+pub(super) const INTIMIDATE_DAMAGE_TAKEN: f64 = 10.0;
+
 /// `EnemyConfig` attribution source (a unified id prefix, so TraceGraph can
 /// tell an enemy's inherent stats apart from our applied debuffs).
 fn enemy_source(id: &str) -> ModifierSource {
@@ -402,7 +405,7 @@ fn inject_enemy_mods(
     // ponytail: only implements the enemy-consumed Intimidated pair;
     // Maimed/Unnerved/Debilitated and other conditions in the same table
     // have no source in the 18-build corpus -- add them one by one when parity calls them out.
-    for (name, value) in [("DamageTaken", 10.0), ("Damage", -10.0)] {
+    for (name, value) in [("DamageTaken", INTIMIDATE_DAMAGE_TAKEN), ("Damage", -10.0)] {
         db.add_mod(
             Modifier::number(ModName::from(name), ModType::Inc, value)
                 .with_source("enemy intimidated_base")

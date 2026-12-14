@@ -73,6 +73,58 @@ fn presence_physical_as_fire_changes_the_enemy_hit() {
     }
 }
 
+#[test]
+fn original_sin_overrides_enemy_chaos_resistance_only_in_presence() {
+    let data = data();
+    let text = "Chaos Resistance of Enemies in your Presence is 0";
+    let options = DataOrchestratorOptions {
+        mode_effective: true,
+        ..Default::default()
+    };
+    for (present, resistance) in [(false, 40.0), (true, 40.0), (true, -30.0)] {
+        let xml = format!(
+            r#"<PathOfBuilding2>
+<Build level="80" className="Sorceress" mainSocketGroup="1"/>
+<Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true">
+  <Gem skillId="FireballPlayer" level="20" enabled="true"/>
+</Skill></SkillSet></Skills>
+<Items activeItemSet="1"><Item id="1">Rarity: UNIQUE
+Original Sin
+Amethyst Ring
+Implicits: 1
++10% to Chaos Resistance
+100% of Elemental Damage Converted to Chaos Damage
+{text}
+</Item><ItemSet id="1"><Slot name="Ring 1" itemId="1"/></ItemSet></Items>
+<Config><Input name="enemyChaosResist" number="{resistance}"/></Config>
+</PathOfBuilding2>"#
+        );
+        let mut build = parse_build(&xml).unwrap();
+        build
+            .config
+            .conditions
+            .insert("EnemyInPresence".into(), present);
+        let result = calculate_with_data_session(&build, data, &options).unwrap();
+        let mut unmodified = parse_build(&xml.replace(text, "")).unwrap();
+        unmodified.config = build.config;
+        let baseline = calculate_with_data_session(&unmodified, data, &options).unwrap();
+        assert!(result.unsupported_modifier_texts().is_empty());
+        assert!(baseline.output().dps > 0.0);
+        close(
+            result.output().dps / baseline.output().dps,
+            if present {
+                1.0 / (1.0 - resistance / 100.0)
+            } else {
+                1.0
+            },
+        );
+        close(
+            result.output().chaos_resistance,
+            baseline.output().chaos_resistance,
+        );
+    }
+}
+
 fn offensive_build(inputs: &str, support: &str) -> pobr_build::Build {
     // An inactive old config set must not provide either a resistance or Shock.
     // The secondary Spark can supply the selected state independently of the

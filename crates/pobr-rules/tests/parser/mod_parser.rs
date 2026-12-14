@@ -3588,6 +3588,20 @@ fn season_1_0_batch_2a_skill_type_and_mechanic_rules_parse_cleanly() {
             "CreatesFissure",
         ),
         (
+            "Hazards have 15% Surpassing Chance to Rearm",
+            "RearmChance",
+            ModType::Base,
+            15.0,
+            "Hazard",
+        ),
+        (
+            "Traps have 5% Surpassing Chance to Rearm",
+            "RearmChance",
+            ModType::Base,
+            5.0,
+            "ThrowsTrap",
+        ),
+        (
             "10% Surpassing Chance to create an additional Fissure",
             "AdditionalFissureChance",
             ModType::Base,
@@ -3637,8 +3651,6 @@ fn season_1_0_batch_2a_skill_type_and_mechanic_rules_parse_cleanly() {
     for unmodelled in [
         "Fragment Skills have 10% reduced Detonation Time",
         "Fragment Skills have 30% increased Detonation Time",
-        "Hazards have 15% Surpassing Chance to Rearm",
-        "Traps have 5% Surpassing Chance to Rearm",
         "10% increased Jagged Ground Duration",
         "Hits taken while Sprinting only cause 35% Heavy Stun buildup",
         "Movement Speed bonus from Sprinting is halved",

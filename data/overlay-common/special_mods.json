@@ -12,6 +12,110 @@
   },
   "entries": [
     {
+      "id": "flat_stun_and_ailment_threshold",
+      "pattern": "\\+(\\d+) to stun and ailment threshold",
+      "mods": [
+        {
+          "name": "StunThreshold",
+          "type": "BASE",
+          "value": "$1"
+        },
+        {
+          "name": "AilmentThreshold",
+          "type": "BASE",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "facts/1.0.0.2.5-1 SoulCoreStats: stun_and_ailment_threshold_+; overlay/runes.json: Stone Rune family armour slots",
+      "source_note": "Adds the flat value to both player thresholds. The pinned exporter discards the line because its parser leaves an unparsed 'Stun and'.",
+      "examples": [
+        "+50 to Stun and Ailment Threshold",
+        "+80 to Stun and Ailment Threshold",
+        "+110 to Stun and Ailment Threshold",
+        "+140 to Stun and Ailment Threshold"
+      ]
+    },
+    {
+      "id": "physical_hit_damage_contributes_to_shock_chance",
+      "pattern": "physical damage from hits also contributes to shock chance",
+      "mods": [
+        {
+          "name": "PhysicalCanShock",
+          "type": "FLAG",
+          "value": true
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "facts/1.0.0.2.5-1 SoulCoreStats and base/stats.json: physical_damage_can_shock; overlay/runes.json: Legacy of Gatecrasher",
+      "source_note": "The unbonded crossbow augment uses a global stat. Physical damage joins the existing lightning source hit when calculating Shock chance. The pinned exporter does not parse the 1.0 wording.",
+      "examples": [
+        "Physical Damage from Hits also Contributes to Shock Chance"
+      ]
+    },
+    {
+      "id": "channelling_skill_mana_cost_efficiency",
+      "pattern": "(\\d+)% increased mana cost efficiency of channelling skills",
+      "mods": [
+        {
+          "name": "ManaCostEfficiency",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "SkillType",
+              "skillType": "SkillType:Channel"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "base/mods.json: AbyssMod1HSwordKurgalSuffixChannelingSkillManaCostEfficiency and AbyssMod2HSwordKurgalSuffixChannelingSkillManaCostEfficiency; base_mana_cost_efficiency_+%_of_channelling_skills",
+      "source_note": "Applies Mana Cost Efficiency to skills with the Channel type. The pinned exporter parser leaves an unparsed 'of'.",
+      "examples": [
+        "20% increased Mana Cost Efficiency of Channelling Skills"
+      ]
+    },
+    {
+      "id": "enemies_in_presence_have_no_chaos_resistance",
+      "pattern": "^chaos resistance of enemies in your presence is 0$",
+      "mods": [
+        {
+          "name": "EnemyModifier",
+          "type": "LIST",
+          "value": {
+            "mods": [
+              {
+                "name": "ChaosResist",
+                "type": "OVERRIDE",
+                "value": 0.0
+              }
+            ]
+          },
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "EnemyInPresence"
+            }
+          ]
+        }
+      ],
+      "verified": false,
+      "batch": "S2",
+      "exporter": "absent",
+      "game_source": "1.0.0.2.5 Mods: UniqueEnemiesInPresenceHaveNoChaosResistance1; Stats: enemies_in_presence_have_no_chaos_resistance",
+      "source_note": "Original Sin in the December 11 update to the 1.0.0 patch notes. This sets the enemy's Chaos Resistance while in Presence, so the existing resistance override applies to chaos hits and damage over time.",
+      "examples": [
+        "Chaos Resistance of Enemies in your Presence is 0"
+      ]
+    },
+    {
       "id": "blighted_blade_wither",
       "pattern": "^50% chance to wither on hit for 4 seconds with ambushing dagger skills$",
       "mods": [{
@@ -997,19 +1101,257 @@
       "examples": ["Storm and Plant Spells: • deal 50% more damage • cost 50% less • have 75% less duration"]
     },
     {
+      "id": "warcry_life_and_mana_recovery",
+      "pattern": "^recover (\\d+(?:\\.\\d+)?)% of maximum life and mana when you use a warcry$",
+      "mods": [{"name":"WarcryRecoveryPercent","type":"BASE","value":"$1","tags":[{"type":"SkillType","skillType":"Warcry"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "restore_life_and_mana_on_warcry_%",
+      "source_note": "Use the character's final pools and recovery restrictions once per Warcry. Do not treat this as regeneration.",
+      "examples": ["Recover 2% of maximum Life and Mana when you use a Warcry"]
+    },
+    {
+      "id": "banner_recover_life",
+      "pattern": "^recover (\\d+(?:\\.\\d+)?)% of maximum life when you place a banner$",
+      "mods": [{"name":"BannerLifeRecoveryPercent","type":"BASE","value":"$1","tags":[{"type":"SkillType","skillType":"Banner"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "recover_%_maximum_life_when_you_place_a_banner",
+      "source_note": "The placement action has a Glory requirement. The ongoing reservation and other skills grant no recovery.",
+      "examples": ["Recover 8% of maximum Life when you place a Banner"]
+    },
+    {
+      "id": "banner_recover_mana",
+      "pattern": "^recover (\\d+(?:\\.\\d+)?)% of maximum mana when you place a banner$",
+      "mods": [{"name":"BannerManaRecoveryPercent","type":"BASE","value":"$1","tags":[{"type":"SkillType","skillType":"Banner"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "recover_%_maximum_mana_when_you_place_a_banner",
+      "source_note": "The placement action has a Glory requirement. The ongoing reservation and other skills grant no recovery.",
+      "examples": ["Recover 8% of maximum Mana when you place a Banner"]
+    },
+    {
+      "id": "presence_enemy_death_life_recovery",
+      "pattern": "^recover (\\d+(?:\\.\\d+)?)% of your maximum life when an enemy dies in your presence$",
+      "mods": [{"name":"PresenceDeathLifePercent","type":"BASE","value":"$1"}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Recover Life when an Enemy dies in your Presence",
+      "source_note": "The amount per qualifying death is distinct from recovery on your own kills and does not assume a kill rate.",
+      "examples": ["Recover 3% of your maximum Life when an Enemy dies in your Presence"]
+    },
+    {
+      "id": "banner_recover_glory_on_expiry",
+      "pattern": "^when a banner expires, recover (\\d+(?:\\.\\d+)?)% of the glory required for that banner$",
+      "mods": [{"name":"BannerGloryRefundPercent","type":"BASE","value":"$1","tags":[{"type":"SkillType","skillType":"Banner"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "on_banner_expiry_recover_%_of_required_glory",
+      "source_note": "The selected Banner's actual Glory requirement includes support multipliers. There is no assumed expiry rate.",
+      "examples": ["When a Banner expires, recover 15% of the Glory required for that Banner"]
+    },
+    {
+      "id": "banner_linger_after_leaving",
+      "pattern": "^banner buffs linger on you for (\\d+(?:\\.\\d+)?) seconds after you leave the area$",
+      "mods": [{"name":"BannerLinger","type":"BASE","value":"$1","tags":[{"type":"SkillType","skillType":"Banner"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "banner_buff_lingers_for_X_seconds_after_leaving_area",
+      "source_note": "The extra duration after leaving a banner does not extend its placed duration.",
+      "examples": ["Banner Buffs linger on you for 2 seconds after you leave the Area"]
+    },
+    {
+      "id": "valour_per_ten_glory_consumed",
+      "pattern": "^gain (\\d+(?:\\.\\d+)?) valour per 10 glory consumed$",
+      "mods": [{"name":"ValourPerTenGlory","type":"BASE","value":"$1"}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "gain_X_valour_per_10_glory_consumed",
+      "source_note": "Show the amount for complete groups of ten Glory spent on a single use, excluding prior carry.",
+      "examples": ["Gain 4 Valour per 10 Glory consumed"]
+    },
+    {
+      "id": "glory_per_boosted_skill_used",
+      "pattern": "^skills gain (\\d+(?:\\.\\d+)?) glory when you use a boosted skill$",
+      "mods": [{"name":"GloryPerBoostedSkill","type":"BASE","value":"$1"}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "active_skill_generates_X_glory_per_boosted_skill_use",
+      "source_note": "The recipient is the selected Glory skill. No trigger frequency is assumed.",
+      "examples": ["Skills gain 1 Glory when you use a Boosted Skill"]
+    },
+    {
+      "id": "glory_per_warcry",
+      "pattern": "^skills generate (\\d+(?:\\.\\d+)?) glory when you warcry$",
+      "mods": [{"name":"GloryPerWarcry","type":"BASE","value":"$1"}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Skills generate Glory when you Warcry",
+      "source_note": "Show the selected Glory skill's generation per Warcry without assuming repeated uses.",
+      "examples": ["Skills generate 5 Glory when you Warcry"]
+    },
+    {
+      "id": "glory_generation_reduced",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% reduced glory generation$",
+      "mods": [{"name":"GloryGeneration","type":"INC","value":{"ref":"$1","ops":[{"negate":{}}]}}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "glory_generation_+%",
+      "source_note": "Scale generated Glory for the receiving skill. Refunds use the cost directly.",
+      "examples": ["8% reduced Glory generation"]
+    },
+    {
+      "id": "glory_generation_increased",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased glory generation$",
+      "mods": [{"name":"GloryGeneration","type":"INC","value":"$1"}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "glory_generation_+%",
+      "source_note": "Scale generated Glory for the receiving skill. Refunds use the cost directly.",
+      "examples": ["8% increased Glory generation"]
+    },
+    {
+      "id": "glory_generation_banner_reduced",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% reduced glory generation for banner skills$",
+      "mods": [{"name":"GloryGeneration","type":"INC","value":{"ref":"$1","ops":[{"negate":{}}]},"tags":[{"type":"SkillType","skillType":"Banner"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "glory_generation_+%_for_banners",
+      "source_note": "Scale generated Glory for the receiving skill. Refunds use the cost directly.",
+      "examples": ["8% reduced Glory generation for Banner Skills"]
+    },
+    {
+      "id": "glory_generation_banner_increased",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased glory generation for banner skills$",
+      "mods": [{"name":"GloryGeneration","type":"INC","value":"$1","tags":[{"type":"SkillType","skillType":"Banner"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "glory_generation_+%_for_banners",
+      "source_note": "Scale generated Glory for the receiving skill. Refunds use the cost directly.",
+      "examples": ["8% increased Glory generation for Banner Skills"]
+    },
+    {
+      "id": "boosted_intimidate_on_hit",
+      "pattern": "^boosted skills have a (\\d+(?:\\.\\d+)?)% chance to intimidate on hit$",
+      "mods": [{"name":"BoostedIntimidateChance","type":"BASE","value":"$1","tags":[{"type":"SkillType","skillType":"Hit"},{"type":"Condition","var":"Boosted"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "boosted_skills_%_chance_to_intimidate_on_hit",
+      "source_note": "Add eligible on-hit chances up to 100%. The chance does not set EnemyIntimidated.",
+      "examples": ["Boosted Skills have a 50% chance to Intimidate on hit"]
+    },
+    {
+      "id": "boosted_intimidate_effect",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased effect of intimidate inflicted by boosted skills$",
+      "mods": [{"name":"BoostedIntimidateEffect","type":"INC","value":"$1","tags":[{"type":"Condition","var":"Boosted"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "effect_of_initimidate_applied_by_boosted_skills_+%",
+      "source_note": "Show the effect of this skill's own Intimidate without changing unrelated or pre-existing debuffs.",
+      "examples": ["30% increased effect of Intimidate inflicted by Boosted Skills"]
+    },
+    {
+      "id": "aggravate_bleed_with_attacks",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% chance to aggravate bleeding on targets you hit with attacks$",
+      "mods": [{"name":"AttackAggravateChance","type":"BASE","value":"$1","flags":["Attack"],"tags":[{"type":"SkillType","skillType":"Hit"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "base_aggravate_bleeding_on_attack_hit_chance_%",
+      "source_note": "Roll per attack hit against existing Bleeding. The output does not mark the enemy as already aggravated.",
+      "examples": ["10% chance to Aggravate Bleeding on targets you Hit with Attacks"]
+    },
+    {
+      "id": "additional_random_charge_chance",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% chance to gain an additional random charge when you gain a charge$",
+      "mods": [{"name":"ExtraRandomChargeChance","type":"BASE","value":"$1"}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "chance_to_gain_1_more_random_charge_%",
+      "source_note": "The chance concerns the gain event. No charge type, count or uptime is predicted.",
+      "examples": ["50% chance to gain an additional random Charge when you gain a Charge"]
+    },
+    {
+      "id": "skill_charge_preservation_chance",
+      "pattern": "^skills have (\\d+(?:\\.\\d+)?)% chance to not remove charges but still count as consuming them$",
+      "mods": [{"name":"ChargePreservationChance","type":"BASE","value":"$1","tags":[{"type":"SkillType","skillType":"ConsumesCharges"},{"type":"SkillType","skillType":"CannotConsumeCharges","neg":true}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "charge_skip_consume_chance_%",
+      "source_note": "The consuming skill keeps its consumption benefits. The preservation rate alone does not establish a recent consumption.",
+      "examples": ["Skills have 13% chance to not remove Charges but still count as consuming them"]
+    },
+    {
+      "id": "repeatable_spell_additional_repeat_chance",
+      "pattern": "^repeatable spells have (\\d+(?:\\.\\d+)?)% chance to repeat an additional time$",
+      "mods": [{"name":"ExtraSpellRepeatChance","type":"BASE","value":"$1","tags":[{"type":"SkillType","skillType":"Spell"},{"type":"SkillType","skillType":"Multicastable"},{"type":"SkillType","skillType":"NonRepeatable","neg":true}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "ascendancy_spell_deja_vu_spell_%_chance_to_reoccur_an_additional_time",
+      "source_note": "Only a spell eligible for repetition can have this extra roll. Do not add a guaranteed repeat.",
+      "examples": ["Repeatable Spells have 20% chance to Repeat an additional time"]
+    },
+    {
+      "id": "cascadable_spell_echo_chance",
+      "pattern": "^cascadable spells have (\\d+(?:\\.\\d+)?)% chance to echo$",
+      "mods": [{"name":"CascadableSpellEchoChance","type":"BASE","value":"$1","tags":[{"type":"SkillType","skillType":"Spell"},{"type":"SkillType","skillType":"Cascadable"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "ascendancy_spell_deja_vu_skill_echo_chance_%",
+      "source_note": "Display the Echo chance for the selected Cascadable spell. No overlap is assumed.",
+      "examples": ["Cascadable Spells have 20% chance to Echo"]
+    },
+    {
+      "id": "hazard_extra_freeze_consumption",
+      "pattern": "^freeze you inflict with hazards can be consumed an additional time$",
+      "mods": [{"name":"AdditionalHazardFreezeUses","type":"BASE","value":1,"tags":[{"type":"SkillType","skillType":"Hazard"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "freeze_applied_by_hazards_can_be_consumed_an_additional_time",
+      "source_note": "Additional permitted consumption on ailments applied by a Hazard. Does not grant the ailment itself.",
+      "examples": ["Freeze you inflict with Hazards can be Consumed an additional time"]
+    },
+    {
+      "id": "hazard_extra_electrocute_consumption",
+      "pattern": "^electrocute you inflict with hazards can be consumed an additional time$",
+      "mods": [{"name":"AdditionalHazardElectrocuteUses","type":"BASE","value":1,"tags":[{"type":"SkillType","skillType":"Hazard"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "electrocute_applied_by_hazards_can_be_consumed_an_additional_time",
+      "source_note": "Additional permitted consumption on ailments applied by a Hazard. Does not grant the ailment itself.",
+      "examples": ["Electrocute you inflict with Hazards can be Consumed an additional time"]
+    },
+    {
       "id": "glory_generation",
-      "pattern": "^(?:(\\d+(?:\\.\\d+)?)% (?:increased|reduced) glory generation(?: for banner skills)?|skills which require glory generate (\\d+(?:\\.\\d+)?) glory every (\\d+(?:\\.\\d+)?) seconds)$",
+      "pattern": "^skills which require glory generate (\\d+(?:\\.\\d+)?) glory every (\\d+(?:\\.\\d+)?) seconds$",
       "mods": [],
       "batch": "unmodelled",
       "verified": false,
-      "game_source": "banner Glory generation (passives)",
+      "game_source": "Periodic Glory generation",
       "exporter": "absent",
-      "source_note": "Glory, the Banner resource, is not tracked: a rate of gaining it changes no reported output.",
-      "examples": [
-        "8% increased Glory generation",
-        "20% increased Glory generation for Banner Skills",
-        "Skills which require Glory generate 1 Glory every 2 seconds"
-      ]
+      "source_note": "This periodic grant needs its own interval. Per-use and expiry fields do not assume periodic gains.",
+      "examples": ["Skills which require Glory generate 1 Glory every 2 seconds"]
     },
     {
       "id": "elemental_infusion_events",
@@ -10806,18 +11148,41 @@
       ]
     },
     {
-      "id": "hazard_and_trap_rearm_chance",
-      "pattern": "^(?:hazards|traps) have (\\d+(?:\\.\\d+)?)% surpassing chance to rearm$",
-      "mods": [],
-      "batch": "unmodelled",
+      "id": "hazard_rearm_chance",
+      "pattern": "^hazards have (\\d+(?:\\.\\d+)?)% surpassing chance to rearm$",
+      "mods": [{"name":"RearmChance","type":"BASE","value":"$1","tags":[{"type":"SkillType","skillType":"Hazard"}]}],
+      "batch": "S2",
       "verified": false,
       "exporter": "absent",
-      "game_source": "passive_tree.json Efficient Contraptions / trap rearm nodes",
-      "source_note": "Hazard/trap rearm probability has no throughput consumer in calc yet.",
-      "examples": [
-        "Hazards have 15% Surpassing Chance to Rearm",
-        "Traps have 5% Surpassing Chance to Rearm"
-      ]
+      "game_source": "hazard_rearm_surpassing_%_chance",
+      "source_note": "Surpassing chances retain values beyond 100%. The trap placement action can also have the Hazard type.",
+      "examples": ["Hazards have 15% Surpassing Chance to Rearm"]
+    },
+    {
+      "id": "trap_rearm_chance",
+      "pattern": "^traps have (\\d+(?:\\.\\d+)?)% surpassing chance to rearm$",
+      "mods": [{"name":"RearmChance","type":"BASE","value":"$1","tags":[{"type":"SkillType","skillType":"ThrowsTrap"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "trap_rearm_surpassing_%_chance",
+      "source_note": "Surpassing chances retain values beyond 100%. The trap placement action can also have the Hazard type.",
+      "examples": ["Traps have 15% Surpassing Chance to Rearm"]
+    },
+    {
+      "id": "devastating_devices_stealth_order",
+      "pattern": "^traps triggered by breaking stealth gain bonuses based on order triggered: •\\s*first trap: \\+(\\d+)% surpassing chance to rearm •\\s*second trap: \\+(\\d+)% surpassing chance to rearm •\\s*third trap: \\+(\\d+)% surpassing chance to rearm$",
+      "mods": [
+        {"name":"FirstStealthTrapRearmBonus","type":"BASE","value":"$1","tags":[{"type":"SkillType","skillType":"ThrowsTrap"}]},
+        {"name":"SecondStealthTrapRearmBonus","type":"BASE","value":"$2","tags":[{"type":"SkillType","skillType":"ThrowsTrap"}]},
+        {"name":"ThirdStealthTrapRearmBonus","type":"BASE","value":"$3","tags":[{"type":"SkillType","skillType":"ThrowsTrap"}]}
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Devastating Devices (37688), first/second/third_trap_triggered_by_breaking_stealth_surpassing_rearm_chance_+%",
+      "source_note": "The complete three-part modifier adds just the matching bonus to each trap position. It does not choose the order or set Stealth.",
+      "examples": ["Traps Triggered by breaking Stealth gain bonuses based on order Triggered: •First Trap: +10% Surpassing chance to Rearm •Second Trap: +20% Surpassing chance to Rearm •Third Trap: +40% Surpassing chance to Rearm"]
     },
     {
       "id": "jagged_ground_duration",
