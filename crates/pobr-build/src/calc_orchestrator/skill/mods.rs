@@ -108,6 +108,12 @@ pub(crate) fn dot_flag_modifiers(
         mods.push(Modifier::flag("ProfaneDecay"));
     }
     if let Some(set) = data.select_stat_set(skill_id, set_index) {
+        // Poisonburst uses a virtual attack for Poison. The arrow still hits,
+        // and gas clouds have a separate stat for Necrotic Poison.
+        let has = |stat: &str| set.implicit_stats.iter().any(|s| s == stat);
+        if has("display_fake_attack_hit_poison") && has("display_skill_poisons_without_hit") {
+            mods.push(Modifier::flag("PoisonWithoutHit"));
+        }
         // The game gives Ignited Ground its own fire-damage stat set. The
         // resulting ailment is already calculated; this only identifies its view.
         if matches!(

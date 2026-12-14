@@ -676,12 +676,8 @@ fn skill_modifiers_impl(stat: &str, value: f64) -> Option<Vec<Modifier>> {
             value,
         )]),
 
-        // Poisonburst Arrow's burst uses an attack roll as the source for
-        // Poison. It does not deal a second arrow hit. Gas clouds use a
-        // distinct stat and Necrotic Poison.
         "display_fake_attack_hit_poison" => Some(vec![
             Modifier::number("PoisonChance", ModType::Base, 100.0).with_flags(ModFlags::ATTACK),
-            Modifier::flag("PoisonWithoutHit"),
         ]),
         // The selected effect deals no damage; secondary explosions have
         // their own stat sets without this stat.
