@@ -49,16 +49,26 @@ impl Default for WeaponTypeTable {
     }
 }
 
+static TRAP_TOOL_FALLBACK: std::sync::LazyLock<WeaponTypeDef> =
+    std::sync::LazyLock::new(|| WeaponTypeDef {
+        id: "TrapTool".into(),
+        one_hand: false,
+        melee: false,
+        flag: "TrapTool".into(),
+        label: Some("Trap".into()),
+    });
+
 impl WeaponTypeTable {
     /// Resolve legacy base-type aliases once for all equipment consumers.
     /// Caster staves have no weapon row; `Staff` denotes the quarterstaff.
     pub fn get_by_item_class(&self, item_class: &str) -> Option<&WeaponTypeDef> {
-        self.get(match item_class {
-            "Warstaff" => "Staff",
-            "Staff" => return None,
-            "FishingRod" => "Fishing Rod",
-            other => other,
-        })
+        match item_class {
+            "Warstaff" => self.get("Staff"),
+            "Staff" => None,
+            "FishingRod" => self.get("Fishing Rod"),
+            "TrapTool" => self.get("TrapTool").or(Some(&TRAP_TOOL_FALLBACK)),
+            other => self.get(other),
+        }
     }
 
     /// Looks up an entry by weapon type name (the PoB base `type`, e.g.

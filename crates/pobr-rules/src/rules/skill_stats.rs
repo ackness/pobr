@@ -518,8 +518,7 @@ fn skill_modifiers_impl(stat: &str, value: f64) -> Option<Vec<Modifier>> {
         "support_echoing_cry_damage_+%_final"
         | "support_decay_damage_+%_final"
         | "support_meginord_damage_+%_final"
-        | "support_clustertrap_damage_+%_final"
-        | "support_long_fuse_detonation_damage_+%_final" => {
+        | "support_clustertrap_damage_+%_final" => {
             Some(vec![Modifier::number("Damage", ModType::More, value)])
         }
         "support_echoing_cry_area_of_effect_+%_final" => {
@@ -3137,7 +3136,6 @@ mod tests {
             ("support_decay_damage_+%_final", -25.0),
             ("support_meginord_damage_+%_final", 20.0),
             ("support_clustertrap_damage_+%_final", -30.0),
-            ("support_long_fuse_detonation_damage_+%_final", 35.0),
         ] {
             let mods = skill_modifiers(stat, value).unwrap();
             assert_eq!(
@@ -3146,6 +3144,10 @@ mod tests {
                 "{stat}"
             );
         }
+        assert_eq!(
+            skill_modifiers("support_long_fuse_detonation_damage_+%_final", 35.0),
+            None
+        );
 
         assert_eq!(
             skill_modifiers("support_echoing_cry_area_of_effect_+%_final", -50.0),

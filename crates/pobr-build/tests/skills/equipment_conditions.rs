@@ -666,11 +666,12 @@ fn season_1_0_threshold_life_cost_reservation_and_martial_spell_rules() {
         minion_plain.output().spirit_reserved
     );
 
-    // 4. UsingMartialWeapon: applies with Bow or Mace, never with Wand or caster Staff.
+    // 4. UsingMartialWeapon: applies with Bow, Mace, or TrapTool, never with Wand or caster Staff.
     const MARTIAL_SPELL: &str = "15% increased Spell Damage while wielding a Martial Weapon";
     for (weapon_base, should_apply) in [
         ("Crude Bow", true),
         ("Wooden Club", true),
+        ("Basket Trap", true),
         ("Withered Wand", false),
         ("Ashen Staff", false),
     ] {
@@ -678,12 +679,35 @@ fn season_1_0_threshold_life_cost_reservation_and_martial_spell_rules() {
             build("FireballPlayer").set_item(EquipmentSlot::Weapon1, item(weapon_base, &[]));
         let plain = run(&spell_build, &[]);
         let modded = run(&spell_build, &[MARTIAL_SPELL]);
-        assert!(modded.unsupported_modifier_texts().is_empty());
+        assert!(
+            !modded
+                .unsupported_modifier_texts()
+                .iter()
+                .any(|t| t == MARTIAL_SPELL),
+            "{weapon_base}: {:?}",
+            modded.unsupported_modifier_texts()
+        );
         assert_eq!(
             modded.config().condition("UsingMartialWeapon"),
             should_apply,
             "{weapon_base}"
         );
+        assert_eq!(
+            modded.config().condition("UsingMeleeWeapon"),
+            weapon_base == "Wooden Club",
+            "{weapon_base}"
+        );
+        if weapon_base == "Basket Trap" {
+            assert!(modded.config().condition("UsingTrapTool"));
+            let trap_attack = run(
+                &build("FireTrapPlayer").set_item(EquipmentSlot::Weapon1, item("Basket Trap", &[])),
+                &[],
+            );
+            let flags = trap_attack.config().flags;
+            assert!(flags.intersects(pobr_data::modifier::ModFlags::WEAPON));
+            assert!(flags.intersects(pobr_data::modifier::ModFlags::WEAPON_2H));
+            assert!(flags.intersects(pobr_data::modifier::ModFlags::WEAPON_RANGED));
+        }
         if should_apply {
             assert!(
                 modded.output().dps > plain.output().dps,
@@ -695,6 +719,41 @@ fn season_1_0_threshold_life_cost_reservation_and_martial_spell_rules() {
             assert_eq!(modded.output().dps, plain.output().dps, "{weapon_base}");
         }
     }
+
+    // Swapping between Withered Wand (Set 1) and Basket Trap (Set 2) toggles UsingMartialWeapon.
+    let swap_trap_xml = |use_second: bool| {
+        format!(
+            r#"<PathOfBuilding2>
+<Build level="80" className="Witch" ascendClassName="None" mainSocketGroup="1"/>
+<Items activeItemSet="1">
+<Item id="1">Rarity: NORMAL
+Withered Wand
+</Item>
+<Item id="2">Rarity: NORMAL
+Basket Trap
+</Item>
+<ItemSet id="1" useSecondWeaponSet="{use_second}">
+<Slot name="Weapon 1" itemId="1"/>
+<Slot name="Weapon 1 Swap" itemId="2"/>
+</ItemSet>
+</Items>
+<Skills activeSkillSet="1"><SkillSet id="1">
+<Skill enabled="true"><Gem enabled="true" level="20" nameSpec="Fireball" quality="0" skillId="FireballPlayer"/></Skill>
+</SkillSet></Skills>
+</PathOfBuilding2>"#
+        )
+    };
+    let swap_wand = run(
+        &parse_build(&swap_trap_xml(false)).unwrap(),
+        &[MARTIAL_SPELL],
+    );
+    let swap_trap = run(
+        &parse_build(&swap_trap_xml(true)).unwrap(),
+        &[MARTIAL_SPELL],
+    );
+    assert!(!swap_wand.config().condition("UsingMartialWeapon"));
+    assert!(swap_trap.config().condition("UsingMartialWeapon"));
+    assert!(swap_trap.output().total_hit_avg / swap_wand.output().total_hit_avg > 1.05);
 }
 
 #[test]

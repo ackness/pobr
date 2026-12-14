@@ -436,6 +436,9 @@ pub(super) fn support_stat_limit<'a>(
                 "sacrifice_%_life_on_skill_use" => Some(SupportStatLimit::Unmodeled(
                     "on-use Life sacrifice not modeled",
                 )),
+                "support_decay_decay_inflicted_+%_final" => Some(SupportStatLimit::Unmodeled(
+                    "support Decay infliction bonus not modeled",
+                )),
                 _ => None,
             }
         }

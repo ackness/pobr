@@ -755,6 +755,24 @@ fn calculate_prepared_in_scope(
     for limit in conditions::weapon_support_limits(build, data) {
         session.record_unsupported_modifier_text(limit);
     }
+    if ctx.main.main_skill.is_none() {
+        let candidate_group = if let Some(n) = build.main_socket_group {
+            n.checked_sub(1)
+                .and_then(|idx| build.socket_groups.get(idx))
+        } else {
+            build
+                .enabled_socket_groups()
+                .find(|group| group.active_in_weapon_set(build.weapon_set))
+        };
+        if let Some(group) = candidate_group
+            && group.active_in_weapon_set(build.weapon_set)
+            && let Some(effect) = skill::resolve::selected_group_effect(data, group)
+            && let Some(effect_def) = data.granted_effects.get(effect.skill_id)
+            && let Some(msg) = skill::resolve::trap_weapon_incompatibility(build, data, effect_def)
+        {
+            session.record_unsupported_modifier_text(msg);
+        }
+    }
 
     // 2a. Transcendent limbs: their lines are global modifiers.
     inject_limbs(&mut session, build, data)?;

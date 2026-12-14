@@ -380,6 +380,37 @@ fn support_modifiers_observed(
                     }
                 }
             }
+            if let Some((long_fuse_value, quality_value)) =
+                take_long_fuse_detonation_damage(&mut stats)
+                && long_fuse_value != 0.0
+            {
+                let host_set_key = host_set_key.get_or_insert_with(|| {
+                    data.selected_set_key(active_skill_id, host_stat_set_index)
+                });
+                const LONG_FUSE_STAT: &str = "support_long_fuse_detonation_damage_+%_final";
+                if long_fuse_applies_to_host_set(active_skill_id, host_set_key.as_deref()) {
+                    let modifier = long_fuse_modifier(
+                        &sup.effect_id,
+                        gem.quality,
+                        LONG_FUSE_STAT,
+                        long_fuse_value,
+                        quality_value,
+                    );
+                    let detail = format!(
+                        "data={:?}",
+                        vec![("Damage".to_string(), "MORE", long_fuse_value)]
+                    );
+                    ctx.record(LONG_FUSE_STAT, sup.effect_id.clone(), "mapped", detail);
+                    mods.push(modifier);
+                } else {
+                    ctx.record(
+                        LONG_FUSE_STAT,
+                        sup.effect_id.clone(),
+                        "mapped",
+                        "data=[]".to_string(),
+                    );
+                }
+            }
             mods.extend(mapped_effect_stat_modifiers_observed(
             ctx,
             &stats,
@@ -428,8 +459,148 @@ fn support_modifiers_observed(
             mods.push(m);
         }
     }
+    if let Some(throw_host_id) = trap_throw_host_effect(group, data, active_skill_id) {
+        let throw_judgement = group_judgement(group, data, throw_host_id);
+        for sup in &throw_judgement.compatible {
+            if judgement
+                .compatible
+                .iter()
+                .any(|c| c.gem_index == sup.gem_index && c.effect_id == sup.effect_id)
+            {
+                continue;
+            }
+            let gem = &group.gems[sup.gem_index];
+            let set_index = support_stat_set_index(sup, group.gems);
+            let mut stats = data.effect_stats_with_quality(
+                &sup.effect_id,
+                gem.gem_level,
+                gem.quality,
+                set_index,
+                use_alt_quality,
+            );
+            for segment in [&mut stats.base, &mut stats.quality] {
+                segment.retain(|row| row.stat == "support_clustertrap_damage_+%_final");
+            }
+            if stats.base.is_empty() && stats.quality.is_empty() {
+                continue;
+            }
+            let set_key = data.selected_set_key(&sup.effect_id, set_index);
+            mods.extend(mapped_effect_stat_modifiers_observed(
+                ctx,
+                &stats,
+                SourceId::new(SourceKind::SupportGem, &sup.effect_id),
+                &sup.effect_id,
+                set_key.as_deref(),
+                gem.quality,
+                |_, _| {},
+            ));
+        }
+    }
     ctx.consumed_charge_benefit_double_chance = prev_double_chance;
     mods
+}
+
+fn trap_throw_host_effect<'a>(
+    group: &EnabledGroup<'a>,
+    data: &dyn BuffEnv,
+    active_skill_id: &str,
+) -> Option<&'a str> {
+    let active_effect = data.effect(active_skill_id)?;
+    if !active_effect
+        .skill_types
+        .iter()
+        .any(|t| t == "TriggeredByTrap")
+    {
+        return None;
+    }
+    group.gems.iter().find_map(|gem| {
+        if gem.skill_id == active_skill_id {
+            return None;
+        }
+        let host = data.effect(&gem.skill_id)?;
+        (!host.is_support
+            && host.skill_types.iter().any(|t| t == "ThrowsTrap")
+            && data
+                .additional_effects(&gem.skill_id)
+                .iter()
+                .any(|id| id == active_skill_id))
+        .then_some(gem.skill_id.as_str())
+    })
+}
+
+fn take_long_fuse_detonation_damage(
+    stats: &mut crate::skill_env::EffectStats,
+) -> Option<(f64, f64)> {
+    const STAT: &str = "support_long_fuse_detonation_damage_+%_final";
+    let mut found = false;
+    let mut base_sum = 0.0;
+    let mut quality_sum = 0.0;
+    stats.base.retain(|row| {
+        if row.stat == STAT {
+            found = true;
+            base_sum += row.value;
+            false
+        } else {
+            true
+        }
+    });
+    stats.quality.retain(|row| {
+        if row.stat == STAT {
+            found = true;
+            quality_sum += row.value;
+            false
+        } else {
+            true
+        }
+    });
+    found.then_some((base_sum + quality_sum, quality_sum))
+}
+
+fn long_fuse_applies_to_host_set(active_skill_id: &str, host_set_key: Option<&str>) -> bool {
+    let key = host_set_key.unwrap_or("1");
+    match active_skill_id {
+        "EarthquakePlayer"
+        | "GravenStakesPlayer"
+        | "ToxicGrowthPlayer"
+        | "ToxicGrowthRogueExileRanger2"
+        | "ClusterTrapPlayer"
+        | "PestilentVolleyPlayer" => key == "2",
+        "ExplosiveSpearPlayer" | "ExplosiveSpearRogueExileHuntress2" => matches!(key, "2" | "3"),
+        "ClusterGrenadePlayer" => matches!(key, "1" | "2"),
+        "OilGrenadePlayer" | "OilGrenadeRogueExileMercenary1" | "ToxicGrenadePlayer" => key == "1",
+        _ => true,
+    }
+}
+
+fn long_fuse_modifier(
+    effect_id: &str,
+    quality: u32,
+    stat: &str,
+    total_value: f64,
+    quality_value: f64,
+) -> Modifier {
+    let origin = if quality_value != 0.0 {
+        let quality_label = format!("gem.{effect_id}.q{quality}");
+        ModifierSource::new(SourceId::new(
+            SourceKind::GemQuality,
+            format!("{quality_label}.{stat}"),
+        ))
+        .with_parent(SourceId::new(
+            SourceKind::SupportGem,
+            format!("{effect_id}.{stat}"),
+        ))
+        .with_raw_text(format!(
+            "{quality_label} {stat} (base {} + quality {quality_value} = {total_value})",
+            total_value - quality_value,
+        ))
+    } else {
+        ModifierSource::new(SourceId::new(
+            SourceKind::SupportGem,
+            format!("{effect_id}.{stat}"),
+        ))
+        .with_raw_text(format!("{effect_id} {stat} ({total_value})"))
+    };
+    Modifier::number("Damage", ModType::More, total_value).with_origin(origin)
 }
 
 fn frostfire_1_0(stats: &mut crate::skill_env::EffectStats) -> (Option<Modifier>, bool) {

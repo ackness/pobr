@@ -3036,6 +3036,17 @@ fn fill_ailments(env: &mut Env, fallback_ranges: &[StoredDamageRange]) {
         let (electrocute_buildup, _) =
             electrocute_poise_buildup_traced(poise_thr, player, cfg, &mut trace);
         env.player.output.electrocute_buildup_pct = electrocute_buildup;
+        if electrocute_buildup > 0.0
+            && !no_trigger_events(env)
+            && let Some(terms) = super::ailment::ailment_duration_terms(
+                AilmentType::Electrocute,
+                player,
+                Some(enemy),
+                cfg,
+            )
+        {
+            env.player.output.electrocute_duration = terms.value();
+        }
     }
     env.player.output.ailment_terms = ailment_terms;
     env.non_damaging_terms = non_damaging_terms;

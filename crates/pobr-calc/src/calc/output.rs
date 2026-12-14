@@ -429,6 +429,9 @@ pub struct OutputTable {
     pub effect_terms: super::effect_views::EffectTerms,
     /// Shock buildup (% per hit; 0 = not accumulating).
     pub electrocute_buildup_pct: f64,
+    /// Duration (seconds) of Electrocute inflicted by the hit (0 when the hit
+    /// builds no Electrocute).
+    pub electrocute_duration: f64,
     /// Bleed/poison/ignite multi-stack DPS and active stack count (0 = no
     /// stacking configured; default max_stacks=1, stacked==single stack).
     pub bleed_stacked_dps: f64,
@@ -969,6 +972,7 @@ impl Default for OutputTable {
             pin_buildup_avg: 0.0,
             effect_terms: Default::default(),
             electrocute_buildup_pct: 0.0,
+            electrocute_duration: 0.0,
             bleed_stacked_dps: 0.0,
             bleed_active_stacks: 0.0,
             poison_stacked_dps: 0.0,

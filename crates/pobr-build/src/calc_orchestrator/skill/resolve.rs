@@ -85,6 +85,11 @@ pub(in crate::calc_orchestrator) fn resolve_main_skill<'a>(
             return None;
         }
         let (resolved, effect) = resolved_group_skill(scope, group)?;
+        if let Some(effect_def) = scope.data.granted_effects.get(effect.skill_id)
+            && trap_weapon_incompatibility(build, scope.data, effect_def).is_some()
+        {
+            return None;
+        }
         Some((resolved, group, effect.skill_id, effect.stat_set_index))
     };
     if let Some(n) = build.main_socket_group {
@@ -469,6 +474,32 @@ pub(crate) fn required_weapon_classes(
     } else {
         None
     }
+}
+
+pub(in crate::calc_orchestrator) fn trap_weapon_incompatibility(
+    build: &Build,
+    data: &BuildData,
+    effect: &pobr_data::catalog::GrantedEffectDef,
+) -> Option<String> {
+    let is_trap = effect
+        .skill_types
+        .iter()
+        .any(|t| t == "ThrowsTrap" || t == "TriggeredByTrap");
+    if !is_trap {
+        return None;
+    }
+    let active_class = build
+        .items
+        .get(&pobr_data::item::EquipmentSlot::Weapon1)
+        .and_then(|item| data.base_item(&item.base.to_string()))
+        .map(|base| base.item_class.as_str());
+    (active_class != Some("TrapTool")).then(|| {
+        format!(
+            "Skill {} requires TrapTool in Weapon 1 (found {})",
+            effect.id,
+            active_class.unwrap_or("None")
+        )
+    })
 }
 
 /// These attack families require their weapon class (see [`required_weapon_classes`]).

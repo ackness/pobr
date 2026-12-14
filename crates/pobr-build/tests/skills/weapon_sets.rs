@@ -554,8 +554,105 @@ Basket Trap
         trap_supported_diag.session.output().ignite_dps
     );
 
-    // FireTrapThrowPlayer also auto-binds (ThrowsTrap -> TrapTool) and maps SupportMultiTrapPlayer.
-    let multi_trap_xml = |use_second: bool| {
+    let two_valid_sets = import_build(
+        r#"<PathOfBuilding2>
+<Build level="80" className="Ranger" ascendClassName="None" mainSocketGroup="1"/>
+<Items activeItemSet="1">
+<Item id="1">Rarity: NORMAL
+Basket Trap
+</Item>
+<Item id="2">Rarity: NORMAL
+Lead Trap
+</Item>
+<ItemSet id="1" useSecondWeaponSet="false">
+<Slot name="Weapon 1" itemId="1"/>
+<Slot name="Weapon 1 Swap" itemId="2"/>
+</ItemSet>
+</Items>
+<Skills activeSkillSet="1"><SkillSet id="1">
+<Skill enabled="true"><Gem enabled="true" level="20" nameSpec="Fire Trap" quality="0" skillId="FireTrapPlayer"/></Skill>
+</SkillSet></Skills>
+</PathOfBuilding2>"#,
+    )
+    .expect("import two valid trap sets")
+    .build;
+    assert_eq!(
+        pobr_build::resolve_main_skill_selection(&two_valid_sets, data),
+        Some((0, 1, "FireTrapPlayer".into()))
+    );
+    assert!(
+        calculate_with_data_session(&two_valid_sets, data, &base_options)
+            .expect("calc two valid trap sets")
+            .output()
+            .dps
+            > 0.0
+    );
+
+    let neither_trap_set = import_build(
+        r#"<PathOfBuilding2>
+<Build level="80" className="Ranger" ascendClassName="None" mainSocketGroup="1"/>
+<Items activeItemSet="1">
+<Item id="1">Rarity: NORMAL
+Wooden Club
+</Item>
+<ItemSet id="1" useSecondWeaponSet="false">
+<Slot name="Weapon 1" itemId="1"/>
+</ItemSet>
+</Items>
+<Skills activeSkillSet="1"><SkillSet id="1">
+<Skill enabled="true"><Gem enabled="true" level="20" nameSpec="Fire Trap" quality="0" skillId="FireTrapPlayer"/></Skill>
+</SkillSet></Skills>
+</PathOfBuilding2>"#,
+    )
+    .expect("import neither valid trap set")
+    .build;
+    assert_eq!(
+        pobr_build::resolve_main_skill_selection(&neither_trap_set, data),
+        None
+    );
+    let neither_diag =
+        pobr_build::diagnose(&neither_trap_set, data, &base_options).expect("diagnose neither set");
+    assert_eq!(neither_diag.session.output().total_hit_avg, 0.0);
+    assert_eq!(neither_diag.session.output().dps, 0.0);
+    assert!(
+        neither_diag
+            .session
+            .unsupported_modifier_texts()
+            .iter()
+            .any(|line| line.contains("requires TrapTool")),
+        "expected TrapTool incompatibility message in {:?}",
+        neither_diag.session.unsupported_modifier_texts()
+    );
+
+    let mut incompatible_pinned = import_build(&trap_xml(false, ""))
+        .expect("import pinned trap build")
+        .build;
+    incompatible_pinned.socket_groups[0].weapon_set = Some(1);
+    assert_eq!(
+        pobr_build::resolve_main_skill_selection(&incompatible_pinned, data),
+        None
+    );
+    let pinned_diag = pobr_build::diagnose(&incompatible_pinned, data, &base_options)
+        .expect("diagnose incompatible pinned");
+    assert_eq!(pinned_diag.session.output().total_hit_avg, 0.0);
+    assert_eq!(pinned_diag.session.output().dps, 0.0);
+    assert!(
+        pinned_diag
+            .session
+            .unsupported_modifier_texts()
+            .iter()
+            .any(|line| line.contains("requires TrapTool")),
+        "expected TrapTool incompatibility message in {:?}",
+        pinned_diag.session.unsupported_modifier_texts()
+    );
+
+    // FireTrapThrowPlayer also auto-binds (ThrowsTrap -> TrapTool), propagates Cluster Traps
+    // damage penalty once to its own TriggeredByTrap effect (mainActiveSkill=2), and never leaks to
+    // unrelated skills in the same socket group.
+    let multi_trap_xml = |use_second: bool,
+                          main_active_skill: usize,
+                          extra_gems: &str,
+                          supports: &str| {
         format!(
             r#"<PathOfBuilding2>
 <Build level="80" className="Ranger" ascendClassName="None" mainSocketGroup="1"/>
@@ -572,48 +669,158 @@ Basket Trap
 </ItemSet>
 </Items>
 <Skills activeSkillSet="1"><SkillSet id="1">
-<Skill enabled="true"><Gem enabled="true" level="20" nameSpec="Fire Trap" quality="0" skillId="FireTrapThrowPlayer"/>
-<Gem enabled="true" level="1" nameSpec="Cluster Traps" quality="0" skillId="SupportMultiTrapPlayer"/></Skill>
+<Skill enabled="true" mainActiveSkill="{main_active_skill}"><Gem enabled="true" level="20" nameSpec="Fire Trap" quality="0" skillId="FireTrapThrowPlayer"/>
+{extra_gems}{supports}</Skill>
 </SkillSet></Skills>
 </PathOfBuilding2>"#
         )
     };
-    let multi_trap_set1 = import_build(&multi_trap_xml(false))
-        .expect("import FireTrapThrow Set 1")
-        .build;
+    let multi_trap_set1 = import_build(&multi_trap_xml(
+        false,
+        1,
+        "",
+        r#"<Gem enabled="true" level="1" nameSpec="Cluster Traps" quality="0" skillId="SupportMultiTrapPlayer"/>"#,
+    ))
+    .expect("import FireTrapThrow Set 1")
+    .build;
     assert_eq!(
         pobr_build::resolve_main_skill_selection(&multi_trap_set1, data),
         None
     );
-    let multi_trap_build = import_build(&multi_trap_xml(true))
-        .expect("import FireTrapThrow Set 2")
-        .build;
+    let multi_trap_throw = import_build(&multi_trap_xml(
+        true,
+        1,
+        "",
+        r#"<Gem enabled="true" level="1" nameSpec="Cluster Traps" quality="0" skillId="SupportMultiTrapPlayer"/>"#,
+    ))
+    .expect("import FireTrapThrow Set 2")
+    .build;
     assert_eq!(
-        pobr_build::resolve_main_skill_selection(&multi_trap_build, data),
+        pobr_build::resolve_main_skill_selection(&multi_trap_throw, data),
         Some((0, 1, "FireTrapThrowPlayer".into()))
     );
     let multi_trap_diag =
-        pobr_build::diagnose(&multi_trap_build, data, &base_options).expect("diagnose multi trap");
-    assert_eq!(
-        multi_trap_diag
-            .main_skill
-            .as_ref()
-            .map(|m| m.skill_id.as_str()),
-        Some("FireTrapThrowPlayer")
-    );
+        pobr_build::diagnose(&multi_trap_throw, data, &base_options).expect("diagnose multi trap");
     let dmg_more = multi_trap_diag.session.mod_db().more(
         multi_trap_diag.session.config(),
         &[pobr_data::modifier::ModName::from("Damage")],
     );
     assert!(
         (dmg_more - 0.7).abs() < 1e-6,
-        "SupportMultiTrapPlayer (-30% more Damage) should apply via Set 2 auto-binding, got {dmg_more}"
+        "SupportMultiTrapPlayer (-30% more Damage) should apply on throw stage, got {dmg_more}"
     );
 
-    // Verify Meginord's Pride (+20% more), Long Fuse (+30% more), Echoing Cry (-40% more dmg / -50% more AoE),
-    // and Decay (-25% more) on valid target active skills without unknown_stats entries for the mapped stats.
-    let club = Item {
-        base: ItemBaseId::from("Wooden Club"),
+    let fire_trap_dmg_plain = import_build(&multi_trap_xml(true, 2, "", ""))
+        .expect("import FireTrap effect 2 plain")
+        .build;
+    assert_eq!(
+        pobr_build::resolve_main_skill_selection(&fire_trap_dmg_plain, data),
+        Some((0, 2, "FireTrapPlayer".into()))
+    );
+    let fire_trap_dmg_multi = import_build(&multi_trap_xml(
+        true,
+        2,
+        "",
+        r#"<Gem enabled="true" level="1" nameSpec="Cluster Traps" quality="0" skillId="SupportMultiTrapPlayer"/>"#,
+    ))
+    .expect("import FireTrap effect 2 with Cluster Traps")
+    .build;
+    let plain_hit = calculate_with_data_session(&fire_trap_dmg_plain, data, &base_options)
+        .unwrap()
+        .output()
+        .total_hit_avg;
+    let multi_trap_effect_diag = pobr_build::diagnose(&fire_trap_dmg_multi, data, &base_options)
+        .expect("diagnose FireTrap effect 2 with Cluster Traps");
+    assert!(plain_hit > 0.0);
+    let cluster_ratio = multi_trap_effect_diag.session.output().total_hit_avg / plain_hit;
+    assert!(
+        (cluster_ratio - 0.7).abs() < 1e-6,
+        "Cluster Traps should penalize FireTrapPlayer damaging effect once (0.7), got {cluster_ratio}"
+    );
+
+    let fireball_plain = import_build(&multi_trap_xml(
+        true,
+        3,
+        r#"<Gem enabled="true" level="20" nameSpec="Fireball" quality="0" skillId="FireballPlayer"/>"#,
+        "",
+    ))
+    .unwrap()
+    .build;
+    let fireball_with_cluster = import_build(&multi_trap_xml(
+        true,
+        3,
+        r#"<Gem enabled="true" level="20" nameSpec="Fireball" quality="0" skillId="FireballPlayer"/>"#,
+        r#"<Gem enabled="true" level="1" nameSpec="Cluster Traps" quality="0" skillId="SupportMultiTrapPlayer"/>"#,
+    ))
+    .unwrap()
+    .build;
+    let fireball_ratio = calculate_with_data_session(&fireball_with_cluster, data, &base_options)
+        .unwrap()
+        .output()
+        .total_hit_avg
+        / calculate_with_data_session(&fireball_plain, data, &base_options)
+            .unwrap()
+            .output()
+            .total_hit_avg;
+    assert!(
+        (fireball_ratio - 1.0).abs() < 1e-6,
+        "Cluster Traps must not leak to unrelated FireballPlayer in same group: {fireball_ratio}"
+    );
+
+    // Prolonged Electrocution on Electrocution Trap extends observable ElectrocuteDuration by 1.25x
+    // without leaving active_skill_electrocute_duration_+%_final unread.
+    let elec_trap_build = |with_support: bool| {
+        let mut group = SocketGroup::new().with_gem_skill("ElectrocutionTrapPlayer", 20);
+        if with_support {
+            group = group.with_gem_skill("SupportProlongedElectrocutionPlayer", 1);
+        }
+        Build::new()
+            .with_character(CharacterIdentity {
+                level: 80,
+                class_name: "Ranger".into(),
+                ascendancy_name: String::new(),
+            })
+            .set_item(
+                EquipmentSlot::Weapon1,
+                Item {
+                    base: ItemBaseId::from("Basket Trap"),
+                    rarity: ItemRarity::Normal,
+                    quality: 0,
+                    corrupted: false,
+                    implicit_texts: vec![],
+                    modifier_texts: vec![],
+                    enchant_texts: vec![],
+                    rolled_defence: RolledDefence::default(),
+                    socketed: Vec::new(),
+                    parsed_stats: vec![],
+                },
+            )
+            .add_socket_group(group)
+    };
+    let elec_plain =
+        calculate_with_data_session(&elec_trap_build(false), data, &base_options).unwrap();
+    let elec_diag = pobr_build::diagnose(&elec_trap_build(true), data, &base_options).unwrap();
+    assert!(elec_plain.output().electrocute_buildup_pct > 0.0);
+    assert!((elec_plain.output().electrocute_duration - 5.0).abs() < 1e-6);
+    assert!(
+        (elec_diag.session.output().electrocute_duration - 6.25).abs() < 1e-6,
+        "Prolonged Electrocution should yield 6.25s, got {}",
+        elec_diag.session.output().electrocute_duration
+    );
+    assert!(
+        !elec_diag
+            .session
+            .unread_modifiers()
+            .iter()
+            .any(|m| m.name.as_str() == "ElectrocuteDuration"),
+        "ElectrocuteDuration should be read"
+    );
+
+    // Verify Meginord's Pride (+20% more), Long Fuse (scoped to detonation sets only),
+    // Planned Fuse (+40% more on grenades), Echoing Cry (-40% more dmg on Seismic Cry / -50% more AoE),
+    // and Decay (-25% more ordinary DoT + explicit Infliction limit) without unknown_stats entries.
+    let mk_item = |base_name: &str| Item {
+        base: ItemBaseId::from(base_name),
         rarity: ItemRarity::Normal,
         quality: 0,
         corrupted: false,
@@ -624,19 +831,26 @@ Basket Trap
         socketed: Vec::new(),
         parsed_stats: vec![],
     };
+    let build_skill_with_set =
+        |weapon_name: &str, active_id: &str, stat_set: Option<u32>, support_id: Option<&str>| {
+            let mut group = SocketGroup::new().with_gem_skill(active_id, 20);
+            if let Some(idx) = stat_set {
+                group.gem_skills[0].stat_set_index = Some(idx);
+            }
+            if let Some(sup) = support_id {
+                group = group.with_gem_skill(sup, 1);
+            }
+            Build::new()
+                .with_character(CharacterIdentity {
+                    level: 80,
+                    class_name: "Warrior".into(),
+                    ascendancy_name: String::new(),
+                })
+                .set_item(EquipmentSlot::Weapon1, mk_item(weapon_name))
+                .add_socket_group(group)
+        };
     let build_skill = |active_id: &str, support_id: Option<&str>| {
-        let mut group = SocketGroup::new().with_gem_skill(active_id, 20);
-        if let Some(sup) = support_id {
-            group = group.with_gem_skill(sup, 1);
-        }
-        Build::new()
-            .with_character(CharacterIdentity {
-                level: 80,
-                class_name: "Warrior".into(),
-                ascendancy_name: String::new(),
-            })
-            .set_item(EquipmentSlot::Weapon1, club.clone())
-            .add_socket_group(group)
+        build_skill_with_set("Wooden Club", active_id, None, support_id)
     };
 
     let meginord_base =
@@ -655,22 +869,129 @@ Basket Trap
         "Meginord ratio {meginord_ratio}"
     );
 
-    let long_fuse_base =
-        calculate_with_data_session(&build_skill("EarthquakePlayer", None), data, &base_options)
-            .unwrap();
-    let long_fuse_diag = pobr_build::diagnose(
-        &build_skill("EarthquakePlayer", Some("SupportLongFusePlayer")),
+    // Long Fuse I: Earthquake Impact (set 1) is unchanged (1.0x), Aftershock (set 2) is 1.3x.
+    let eq_impact_base = calculate_with_data_session(
+        &build_skill_with_set("Wooden Club", "EarthquakePlayer", Some(1), None),
         data,
         &base_options,
     )
     .unwrap();
-    let long_fuse_ratio =
-        long_fuse_diag.session.output().total_hit_avg / long_fuse_base.output().total_hit_avg;
+    let eq_impact_fuse = pobr_build::diagnose(
+        &build_skill_with_set(
+            "Wooden Club",
+            "EarthquakePlayer",
+            Some(1),
+            Some("SupportLongFusePlayer"),
+        ),
+        data,
+        &base_options,
+    )
+    .unwrap();
+    let eq_impact_ratio =
+        eq_impact_fuse.session.output().total_hit_avg / eq_impact_base.output().total_hit_avg;
     assert!(
-        (long_fuse_ratio - 1.3).abs() < 1e-6,
-        "Long Fuse ratio {long_fuse_ratio}"
+        (eq_impact_ratio - 1.0).abs() < 1e-6,
+        "Long Fuse must not scale Earthquake Impact (set 1), got {eq_impact_ratio}"
     );
 
+    let eq_aftershock_base = calculate_with_data_session(
+        &build_skill_with_set("Wooden Club", "EarthquakePlayer", Some(2), None),
+        data,
+        &base_options,
+    )
+    .unwrap();
+    let long_fuse_diag = pobr_build::diagnose(
+        &build_skill_with_set(
+            "Wooden Club",
+            "EarthquakePlayer",
+            Some(2),
+            Some("SupportLongFusePlayer"),
+        ),
+        data,
+        &base_options,
+    )
+    .unwrap();
+    let eq_aftershock_ratio =
+        long_fuse_diag.session.output().total_hit_avg / eq_aftershock_base.output().total_hit_avg;
+    assert!(
+        (eq_aftershock_ratio - 1.3).abs() < 1e-6,
+        "Long Fuse ratio on Earthquake Aftershock (set 2): {eq_aftershock_ratio}"
+    );
+
+    // Explosive Spear: Spear projectile (set 1) is 1.0x; Explosion (set 2) is 1.3x.
+    let spear_proj_base = calculate_with_data_session(
+        &build_skill_with_set("Hardwood Spear", "ExplosiveSpearPlayer", Some(1), None),
+        data,
+        &base_options,
+    )
+    .unwrap();
+    let spear_proj_fuse = calculate_with_data_session(
+        &build_skill_with_set(
+            "Hardwood Spear",
+            "ExplosiveSpearPlayer",
+            Some(1),
+            Some("SupportLongFusePlayer"),
+        ),
+        data,
+        &base_options,
+    )
+    .unwrap();
+    let spear_proj_ratio =
+        spear_proj_fuse.output().total_hit_avg / spear_proj_base.output().total_hit_avg;
+    assert!(
+        (spear_proj_ratio - 1.0).abs() < 1e-6,
+        "Long Fuse must not scale Explosive Spear initial Spear set 1, got {spear_proj_ratio}"
+    );
+    let spear_boom_base = calculate_with_data_session(
+        &build_skill_with_set("Hardwood Spear", "ExplosiveSpearPlayer", Some(2), None),
+        data,
+        &base_options,
+    )
+    .unwrap();
+    let spear_boom_fuse = calculate_with_data_session(
+        &build_skill_with_set(
+            "Hardwood Spear",
+            "ExplosiveSpearPlayer",
+            Some(2),
+            Some("SupportLongFusePlayer"),
+        ),
+        data,
+        &base_options,
+    )
+    .unwrap();
+    let spear_boom_ratio =
+        spear_boom_fuse.output().total_hit_avg / spear_boom_base.output().total_hit_avg;
+    assert!(
+        (spear_boom_ratio - 1.3).abs() < 1e-6,
+        "Long Fuse must scale Explosive Spear Explosion set 2, got {spear_boom_ratio}"
+    );
+
+    // Single-set grenade with Planned Fuse (+40% more detonation damage).
+    let grenade_base = calculate_with_data_session(
+        &build_skill_with_set("Makeshift Crossbow", "ExplosiveGrenadePlayer", None, None),
+        data,
+        &base_options,
+    )
+    .unwrap();
+    let grenade_planned = pobr_build::diagnose(
+        &build_skill_with_set(
+            "Makeshift Crossbow",
+            "ExplosiveGrenadePlayer",
+            None,
+            Some("SupportPlannedFusePlayer"),
+        ),
+        data,
+        &base_options,
+    )
+    .unwrap();
+    let planned_ratio =
+        grenade_planned.session.output().total_hit_avg / grenade_base.output().total_hit_avg;
+    assert!(
+        (planned_ratio - 1.4).abs() < 1e-6,
+        "Planned Fuse grenade ratio {planned_ratio}"
+    );
+
+    // Echoing Cry: Infernal Cry AoE check + Seismic Cry real damaging hit ratio.
     let cry_base =
         calculate_with_data_session(&build_skill("InfernalCryPlayer", None), data, &base_options)
             .unwrap();
@@ -685,15 +1006,25 @@ Basket Trap
         (cry_aoe_ratio - 0.5).abs() < 1e-6,
         "Echoing Cry AoE ratio {cry_aoe_ratio}"
     );
-    let cry_dmg_more = cry_diag.session.mod_db().more(
-        cry_diag.session.config(),
-        &[pobr_data::modifier::ModName::from("Damage")],
-    );
+    let seismic_base =
+        calculate_with_data_session(&build_skill("SeismicCryPlayer", None), data, &base_options)
+            .unwrap();
+    let seismic_diag = pobr_build::diagnose(
+        &build_skill("SeismicCryPlayer", Some("SupportEchoingCryPlayer")),
+        data,
+        &base_options,
+    )
+    .unwrap();
+    assert!(seismic_base.output().total_hit_avg > 0.0);
+    let seismic_hit_ratio =
+        seismic_diag.session.output().total_hit_avg / seismic_base.output().total_hit_avg;
     assert!(
-        (cry_dmg_more - 0.6).abs() < 1e-6,
-        "Echoing Cry Damage more {cry_dmg_more}"
+        (seismic_hit_ratio - 0.6).abs() < 1e-6,
+        "Echoing Cry Seismic Cry hit ratio {seismic_hit_ratio}"
     );
 
+    // Contagion + SupportDecayPlayer: this 0.75 ratio covers the modeled spell DoT component only;
+    // the separate Decay infliction bonus remains explicitly limited until Contagion Decay is modeled.
     let decay_base =
         calculate_with_data_session(&build_skill("ContagionPlayer", None), data, &base_options)
             .unwrap();
@@ -708,6 +1039,15 @@ Basket Trap
     assert!(
         (decay_ratio - 0.75).abs() < 1e-6,
         "Decay DoT ratio {decay_ratio}"
+    );
+    assert!(
+        decay_diag
+            .session
+            .unsupported_modifier_texts()
+            .iter()
+            .any(|msg| msg.contains("support Decay infliction bonus not modeled")),
+        "expected Decay infliction limit message in {:?}",
+        decay_diag.session.unsupported_modifier_texts()
     );
 
     let mapped_support_stats = [
@@ -724,9 +1064,14 @@ Basket Trap
     for diag in [
         &trap_supported_diag,
         &multi_trap_diag,
+        &multi_trap_effect_diag,
+        &elec_diag,
         &meginord_diag,
+        &eq_impact_fuse,
         &long_fuse_diag,
+        &grenade_planned,
         &cry_diag,
+        &seismic_diag,
         &decay_diag,
     ] {
         for (_, stat) in &diag.unknown_stats {

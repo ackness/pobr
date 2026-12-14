@@ -287,6 +287,7 @@ pub fn ailment_base_duration(ailment: AilmentType, cfg: &CalcConfig) -> Option<f
         AilmentType::Shock => Some(gc.shock_base_duration),
         AilmentType::Chill => Some(gc.chill_base_duration),
         AilmentType::Freeze => Some(gc.freeze_base_duration),
+        AilmentType::Electrocute => Some(gc.electrocute_base_duration),
         _ => None,
     }
 }
@@ -405,7 +406,6 @@ pub(crate) fn duration_mod_names(ailment: AilmentType) -> &'static [&'static str
         ],
         AilmentType::Electrocute => &[
             "ElectrocuteDuration",
-            "DamagingAilmentDuration",
             "AilmentDuration",
             "EnemyAilmentDuration",
         ],

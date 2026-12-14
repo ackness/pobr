@@ -329,6 +329,9 @@ pub struct GameMechanicsConstantsDef {
     /// lasts 4 seconds by default" (https://poe2db.tw/us/Keywords).
     #[serde(default = "default_freeze_base_duration")]
     pub freeze_base_duration: f64,
+    /// Electrocute's base duration on non-player targets (seconds).
+    #[serde(default = "default_electrocute_base_duration")]
+    pub electrocute_base_duration: f64,
 
     //  Rage (game table `GameConstants`).
     /// Maximum Rage before modifiers: `GameConstants.BaseMaximumRage` = 30
@@ -363,6 +366,9 @@ fn default_chill_base_duration() -> f64 {
 }
 fn default_freeze_base_duration() -> f64 {
     4.0
+}
+fn default_electrocute_base_duration() -> f64 {
+    5.0
 }
 fn default_pin_base_duration() -> f64 {
     3.0
@@ -501,6 +507,7 @@ impl Default for GameMechanicsConstantsDef {
             shock_base_duration: default_shock_base_duration(),
             chill_base_duration: default_chill_base_duration(),
             freeze_base_duration: default_freeze_base_duration(),
+            electrocute_base_duration: default_electrocute_base_duration(),
             base_maximum_rage: default_base_maximum_rage(),
         }
     }
