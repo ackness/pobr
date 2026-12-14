@@ -57,6 +57,18 @@ pub(crate) fn recognize_trigger_config(
     pobr_rules::skill_env::recognize_trigger_config(data, &eg, main_skill_id).is_some()
 }
 
+/// Whether `main_skill_id` is socketed in and supported by an `Invocation` meta
+/// gem in `group`.
+pub(crate) fn is_invoked_by_meta(
+    data: &BuildData,
+    group: &SocketGroup,
+    main_skill_id: &str,
+) -> bool {
+    let gems = group.gem_inputs();
+    let eg = group.enabled_group(&gems);
+    pobr_rules::skill_env::is_invoked_by_meta(data, &eg, main_skill_id)
+}
+
 /// The orchestrator's [`pobr_rules::skill_env::TriggerSubCalc`] implementation: clones
 /// the prepared build, points `main_socket_group`/`main_active_skill` at the source gem,
 /// and runs a one-level-deep calculation (trigger relations stripped inside

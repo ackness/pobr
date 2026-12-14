@@ -9674,6 +9674,9 @@
           "name": "CriticalStrikeMultiplier",
           "type": "INC",
           "value": "$1",
+          "flags": [
+            "Spell"
+          ],
           "tags": [
             {
               "type": "SkillType",
@@ -9686,7 +9689,7 @@
       "verified": false,
       "exporter": "absent",
       "game_source": "passive_tree.json Deadly Invocations: Invocation Spells have #% increased Critical Damage Bonus",
-      "source_note": "Scoped to SkillType:Invocation active skills via CriticalStrikeMultiplier INC.",
+      "source_note": "Scoped to Spell-flagged SkillType:Invocation active skills via CriticalStrikeMultiplier INC.",
       "examples": [
         "Invocation Spells have 20% increased Critical Damage Bonus",
         "Invocation Spells have 50% increased Critical Damage Bonus"

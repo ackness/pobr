@@ -981,6 +981,20 @@ pub fn recognize_trigger_config<'a>(
     None
 }
 
+/// Whether `main_skill_id` is socketed in and supported by an `Invocation` meta
+/// gem in `group`.
+pub fn is_invoked_by_meta(
+    data: &dyn TriggerEnv,
+    group: &EnabledGroup<'_>,
+    main_skill_id: &str,
+) -> bool {
+    group.gems.iter().any(|meta| {
+        data.effect(&meta.skill_id)
+            .is_some_and(|effect| effect.skill_types.iter().any(|ty| ty == "Invocation"))
+            && supporting_half(data, group, &meta.skill_id, main_skill_id).is_some()
+    })
+}
+
 /// Selects the trigger source gem within the group (matching vendor's
 /// `findTriggerSkill` same-socket semantics + the restricted predicate filter):
 /// non-support, non-triggered, a damaging skill, ≠ the main skill, ≠ the trigger gem,

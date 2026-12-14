@@ -101,6 +101,11 @@ pub(super) fn stage_resolve_main_skill(scope: SelectionScope<'_>) -> ResolvedMai
             {
                 types.push("Triggered".to_string());
             }
+            if !types.iter().any(|t| t == "Invocation")
+                && super::skill::triggers::is_invoked_by_meta(data, group, skill_id)
+            {
+                types.push("Invocation".to_string());
+            }
             types.sort();
             types
         })
@@ -385,6 +390,9 @@ pub(super) fn stage_build_cfg(
     if main.main_effect.is_some() {
         for cond in combat_conditions(&main.main_skill_types, main.skill_flags) {
             cfg = cfg.with_condition(cond, true);
+        }
+        if main.main_skill_types.iter().any(|t| t == "Invocation") {
+            cfg = cfg.with_condition("InvocationSkill", true);
         }
     }
     // "Skills from Corrupted Gems have 50% of Mana Costs Converted to Life Costs".

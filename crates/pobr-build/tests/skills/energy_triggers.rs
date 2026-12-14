@@ -1342,3 +1342,92 @@ fn manual_invocation_cadence_caps_energy_throughput() {
     assert_eq!(out.skill_trigger_rate, 0.2);
     assert!(out.energy_trigger.as_ref().unwrap().energy_limited_rate > 0.1);
 }
+
+#[test]
+fn invocation_spell_crit_damage_and_damage_require_both_invocation_and_spell() {
+    use pobr_build::calculate_with_data_session;
+
+    let data = data();
+    let crit_line = "Invocation Spells have 50% increased Critical Damage Bonus";
+    let dmg_line = "Invocated Spells deal 15% increased Damage";
+    let calc_sess = |xml: &str, extra: &[&str]| {
+        let build = parse_build(xml).unwrap();
+        let opts = DataOrchestratorOptions {
+            enemy_level: ENEMY_LEVEL,
+            enemy_tier: BOSS.0,
+            mode_effective: true,
+            extra_modifier_texts: extra.iter().map(|s| (*s).to_string()).collect(),
+            ..Default::default()
+        };
+        calculate_with_data_session(&build, &data, &opts).unwrap()
+    };
+
+    // 1. Invoked Comet in Elemental Invocation receives both Invocation + Spell bonuses.
+    let invoked_xml = meta_xml("MetaElementalInvocationPlayer", &[spark()], &[]);
+    let invoked_plain = calc_sess(&invoked_xml, &[]);
+    let invoked_crit = calc_sess(&invoked_xml, &[crit_line]);
+    let invoked_dmg = calc_sess(&invoked_xml, &[dmg_line]);
+    assert!(invoked_crit.unsupported_modifier_texts().is_empty());
+    assert!(invoked_dmg.unsupported_modifier_texts().is_empty());
+    assert!(invoked_plain.config().condition("InvocationSkill"));
+    let plain_extra_crit = invoked_plain.output().crit_multiplier - 1.0;
+    let buffed_extra_crit = invoked_crit.output().crit_multiplier - 1.0;
+    assert!(
+        (buffed_extra_crit / plain_extra_crit - 1.5).abs() < 1e-6,
+        "expected 1.5x extra crit mult on invoked Comet: {plain_extra_crit} -> {buffed_extra_crit}"
+    );
+    assert!(
+        (invoked_dmg.output().total_hit_avg / invoked_plain.output().total_hit_avg - 1.15).abs()
+            < 1e-6,
+        "expected 1.15x hit avg on invoked Comet: {} -> {}",
+        invoked_plain.output().total_hit_avg,
+        invoked_dmg.output().total_hit_avg
+    );
+
+    // 2. Hand-cast Comet receives neither bonus.
+    let hand_xml = build_xml(&[], &[gem("CometPlayer", "Comet")], OTHER);
+    let hand_plain = calc_sess(&hand_xml, &[]);
+    let hand_buffed = calc_sess(&hand_xml, &[crit_line, dmg_line]);
+    assert!(!hand_plain.config().condition("InvocationSkill"));
+    assert_eq!(
+        hand_buffed.output().crit_multiplier,
+        hand_plain.output().crit_multiplier
+    );
+    assert_eq!(
+        hand_buffed.output().total_hit_avg,
+        hand_plain.output().total_hit_avg
+    );
+
+    // 3. Comet triggered by a non-Invocation meta (Cast on Critical) receives neither bonus.
+    let coc_xml = build_xml(&[], &[spark()], COMET);
+    let coc_plain = calc_sess(&coc_xml, &[]);
+    let coc_buffed = calc_sess(&coc_xml, &[crit_line, dmg_line]);
+    assert!(!coc_plain.config().condition("InvocationSkill"));
+    assert_eq!(
+        coc_buffed.output().crit_multiplier,
+        coc_plain.output().crit_multiplier
+    );
+    assert_eq!(
+        coc_buffed.output().total_hit_avg,
+        coc_plain.output().total_hit_avg
+    );
+
+    // 4. An Invocation meta gem itself has SkillType:Invocation without ModFlags::SPELL,
+    // so the Spell-guarded Critical Damage Bonus modifier must remain inactive.
+    let meta_self_xml = invoked_xml.replace("mainActiveSkill=\"2\"", "mainActiveSkill=\"1\"");
+    let meta_self = calc_sess(&meta_self_xml, &[crit_line]);
+    assert!(meta_self.config().condition("InvocationSkill"));
+    assert!(
+        meta_self
+            .evaluated_stat_mods("CritMultiplier")
+            .iter()
+            .filter(|m| {
+                m.modifier
+                    .origin
+                    .as_ref()
+                    .and_then(|o| o.raw_text.as_deref())
+                    == Some(crit_line)
+            })
+            .all(|m| !m.active)
+    );
+}

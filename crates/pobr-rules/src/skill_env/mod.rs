@@ -72,8 +72,8 @@ pub use support::{
     CompatibleSupport, GroupSupportJudgement, SupportCandidate, judge_group_supports,
 };
 pub use triggers::{
-    RecognizedTrigger, TriggerCtx, TriggerEnv, TriggerSubCalc, push_source_stat_mods,
-    recognize_trigger_config, source_cond_matches, trigger_modifiers,
+    RecognizedTrigger, TriggerCtx, TriggerEnv, TriggerSubCalc, is_invoked_by_meta,
+    push_source_stat_mods, recognize_trigger_config, source_cond_matches, trigger_modifiers,
 };
 pub(crate) use weapon::parse_per_shield_defence_stat;
 pub use weapon::{

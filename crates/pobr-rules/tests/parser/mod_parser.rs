@@ -3587,13 +3587,6 @@ fn season_1_0_batch_2a_skill_type_and_mechanic_rules_parse_cleanly() {
             10.0,
             "CreatesFissure",
         ),
-        (
-            "Invocation Spells have 50% increased Critical Damage Bonus",
-            "CriticalStrikeMultiplier",
-            ModType::Inc,
-            50.0,
-            "Invocation",
-        ),
     ] {
         let out = parse_mod(line).unwrap();
         assert!(out.is_complete(), "{line}: {out:?}");
@@ -3602,6 +3595,21 @@ fn season_1_0_batch_2a_skill_type_and_mechanic_rules_parse_cleanly() {
         assert_eq!(out.mods[0].value, ModValue::Number(val), "{line}");
         assert_eq!(out.mods[0].tags, vec![skill_type_tag(st)], "{line}");
     }
+
+    let inv_crit = parse_mod("Invocation Spells have 50% increased Critical Damage Bonus").unwrap();
+    assert!(inv_crit.is_complete());
+    assert_eq!(inv_crit.mods[0].name.as_str(), "CriticalStrikeMultiplier");
+    assert_eq!(inv_crit.mods[0].mod_type, ModType::Inc);
+    assert_eq!(inv_crit.mods[0].value, ModValue::Number(50.0));
+    assert_eq!(inv_crit.mods[0].flags, ModFlags::SPELL);
+    assert_eq!(inv_crit.mods[0].tags, vec![skill_type_tag("Invocation")]);
+    let inv_type = CalcConfig::new().with_skill_types(
+        crate::support::test_skill_type_table()
+            .from_name("Invocation")
+            .unwrap(),
+    );
+    assert!(!inv_crit.mods[0].matches(&inv_type));
+    assert!(inv_crit.mods[0].matches(&inv_type.with_flags(ModFlags::SPELL)));
 
     let freeze_ignited =
         parse_mod("1% increased Freeze Buildup inflicted on Ignited targets").unwrap();
