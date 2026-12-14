@@ -113,7 +113,7 @@ export function UniqueCatalog({ session, lang, selectedSlot, onJewelDraft }: {
     </div>
     <p>{t('matches')}{colon(lang)}{results.length}</p>
     <div className="unique-results" role="group" aria-label={t('choose')}>
-      {results.map(result => <AppButton key={result.id} className="unique-result" aria-pressed={entry?.id === result.id}
+      {results.map(result => <AppButton key={result.id} className="unique-result" aria-pressed={entry === result}
         onClick={() => { setSlot(currentSlot); setPicked(result.imported?.text ?? result.id); }}>
         <strong>{itemNameLabel(result.name, names[entryIndex.get(result.id) ?? -1], lang)}</strong>
         {result.imported && <small>{t('imported')}</small>}

@@ -80,6 +80,7 @@ it('keeps the original preview mounted for the revision that installed a reforge
     session.items = [{ slot: 'weapon2', text: text.replace('Implicits: 0', 'Implicits: 1\n{rune}+18% to Fire Resistance') }];
     expect(render('weapon2')).toContain('<div>Preview</div>');
     expect(ui.workbench.mock.lastCall![0].initialText).toBe(text);
+    expect(ui.buttons.find(button => button.className === 'unique-result')!['aria-pressed']).toBe(false);
     session.stateVersion = 12;
     expect(render('weapon2')).not.toContain('<div>Preview</div>');
   } finally { session.items = []; session.stateVersion = initial; }
