@@ -436,6 +436,10 @@ mod tests {
         b.socket_groups[0].gem_skills[0].name_spec = Some("Spark".into());
         assert!(!same_build(&b, &c));
         b = c.clone();
+        b.socket_groups[0].gem_skills[0].base_gem_id =
+            Some("Metadata/Items/Gem/SkillGemSpark".into());
+        assert!(!same_build(&b, &c));
+        b = c.clone();
         b.socket_groups[0].gem_skills[0].corrupted = true;
         assert!(!same_build(&b, &c));
     }

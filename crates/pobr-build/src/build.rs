@@ -56,13 +56,11 @@ pub struct GemSkillRef {
     /// **1-based**). Empty when omitted; takes priority over `stat_set_index` for exact effect ids.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub stat_set_indexes: std::collections::BTreeMap<String, u32>,
-    /// PoB `<Gem nameSpec>` display name — only present when the XML lacks
-    /// `skillId`/`gemId` (the serialized form of a lineage support like Atziri's
-    /// Communion), in which case `skill_id` is an empty string. The orchestrator's
-    /// `stage_build_view` matches this display name against granted_effects to backfill
-    /// `skill_id` (mirroring how PoB2 SkillsTab looks up a gem by nameSpec). References
-    /// that fail to resolve are silently skipped at every consumption point because
-    /// `granted_effects.get("")` comes up empty.
+    /// PoB `<Gem gemId>` used to resolve the primary effect when `skillId` is absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_gem_id: Option<String>,
+    /// PoB `<Gem nameSpec>` used to resolve a slot without a known effect or gem id,
+    /// such as a lineage support recorded by display name only.
     pub name_spec: Option<String>,
     /// Whether the gem is corrupted (PoB `<Gem corrupted>`). What corruption did
     /// to its level is already in `gem_level`; this is the state that "all
@@ -105,6 +103,7 @@ impl Default for GemSkillRef {
             quality: 0,
             stat_set_index: None,
             stat_set_indexes: std::collections::BTreeMap::new(),
+            base_gem_id: None,
             name_spec: None,
             corrupted: false,
             minion: None,

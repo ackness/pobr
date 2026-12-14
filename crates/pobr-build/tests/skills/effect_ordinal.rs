@@ -28,6 +28,62 @@ fn crossbow_display_order_selects_shot_before_ammo() {
 }
 
 #[test]
+fn gem_base_id_resolves_before_a_renamed_gem_display_name() {
+    let data = crate::test_data();
+    let gem_id = "Metadata/Items/Gem/SkillGemGalvanicShards";
+    for (attributes, expected) in [
+        ("", "ShockburstShardsPlayer"),
+        (r#"nameSpec="Galvanic Rounds""#, "ShockburstShardsPlayer"),
+        (
+            r#"skillId="GalvanicRoundsAmmoPlayer" nameSpec="Galvanic Rounds""#,
+            "GalvanicRoundsPlayer",
+        ),
+    ] {
+        let xml = format!(
+            r#"<PathOfBuilding2><Build className="Witch" level="90" mainSocketGroup="1"/>
+<Skills><Skill mainActiveSkill="1"><Gem gemId="{gem_id}" {attributes} level="19" quality="20"/></Skill></Skills>
+</PathOfBuilding2>"#
+        );
+        let build = parse_build(&xml).unwrap();
+        let gem = &build.socket_groups[0].gem_skills[0];
+        assert_eq!((gem.gem_level, gem.quality), (19, 20));
+        assert_eq!(
+            resolve_main_skill_selection(&build, &data),
+            Some((0, 1, expected.to_string()))
+        );
+    }
+}
+
+#[test]
+fn armour_implosion_deals_half_again_as_much_damage_to_unique_enemies() {
+    let data = crate::test_data();
+    use pobr_data::monster::EnemyTier;
+    let build = parse_build(
+        r#"<PathOfBuilding2><Build className="Witch" level="90" mainSocketGroup="1"/>
+<Skills><Skill mainActiveSkill="1"><Gem skillId="SupportArmourImplosionPlayer" level="20"/></Skill></Skills>
+</PathOfBuilding2>"#,
+    )
+    .unwrap();
+    let noncritical_hit = |enemy_tier| {
+        let options = pobr_build::DataOrchestratorOptions {
+            enemy_tier,
+            ..pobr_build::DataOrchestratorOptions::against_reference_enemy()
+        };
+        let session = pobr_build::calculate_with_data_session(&build, &data, &options).unwrap();
+        session
+            .output()
+            .damage_components
+            .iter()
+            .map(|damage| (damage.min + damage.max) / 2.0)
+            .sum::<f64>()
+    };
+    let normal = noncritical_hit(EnemyTier::None);
+    let boss = noncritical_hit(EnemyTier::Pinnacle);
+    assert!(normal > 0.0);
+    assert!((boss / normal - 1.5).abs() < 1e-6, "{boss} / {normal}");
+}
+
+#[test]
 fn banner_display_order_selects_banner_before_reservation() {
     assert_selection(
         "WarBannerReservationPlayer",

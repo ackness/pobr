@@ -1787,16 +1787,13 @@ fn parse_socket_groups(
                         let enabled = attr_bool_default_true(&e, b"enabled");
                         let gem_id = attr_value(&e, b"gemId").filter(|v| !v.is_empty());
                         let skill_id = attr_value(&e, b"skillId").filter(|v| !v.is_empty());
-                        // A lineage support (e.g. Atziri's Communion) lacks
-                        // skillId/gemId when serialized, only nameSpec — the display
-                        // name is kept, and the orchestrator's `stage_build_view`
-                        // resolves it back to an id by looking it up against granted_effects.
+                        // Keep gemId and nameSpec as fallbacks when skillId is absent.
                         let name_spec = attr_value(&e, b"nameSpec").filter(|v| !v.is_empty());
                         // Captures skillId + level + quality for every gem
                         // (both active and support). A missing/invalid quality
                         // attribute defaults to 0 (no quality), matching PoB2
                         // SkillsTab.lua's `quality` attribute read (default 0).
-                        if skill_id.is_some() || name_spec.is_some() {
+                        if skill_id.is_some() || gem_id.is_some() || name_spec.is_some() {
                             // The gem's own level plus its "+N Level from
                             // Corruption" (`corruptLevel`, ±1; PoB2 writes the
                             // literal "nil" for none; vendor CalcSetup.lua:2297-2299).
@@ -1829,10 +1826,8 @@ fn parse_socket_groups(
                                 .filter(|v| !v.is_empty() && v.as_str() != "nil");
                             let minion_skill = attr_value(&e, b"skillMinionSkill")
                                 .and_then(|v| v.parse::<u32>().ok());
-                            // The first enabled gem in the group with a skillId is
-                            // treated as the active skill (PoB's Gem list has active
-                            // first; nameSpec-only references are always lineage
-                            // supports and don't factor into active-skill determination).
+                            // Seed the active skill until calculation data is available
+                            // to resolve and classify the entries.
                             if let Some(skill_id) = &skill_id
                                 && enabled
                                 && cur.active_skill_id.is_none()
@@ -1841,7 +1836,7 @@ fn parse_socket_groups(
                                 cur.active_gem_level = Some(level);
                                 cur.active_gem_quality = Some(quality);
                             }
-                            let name_spec_pending = skill_id.is_none();
+                            let effect_pending = skill_id.is_none();
                             cur.gem_requirement_levels.push(own_level);
                             cur.gem_skills.push(crate::build::GemSkillRef {
                                 enabled,
@@ -1856,7 +1851,8 @@ fn parse_socket_groups(
                                 quality,
                                 stat_set_index,
                                 stat_set_indexes: std::collections::BTreeMap::new(),
-                                name_spec: if name_spec_pending { name_spec } else { None },
+                                base_gem_id: if effect_pending { gem_id.clone() } else { None },
+                                name_spec: if effect_pending { name_spec } else { None },
                                 corrupted,
                                 minion,
                                 minion_skill,

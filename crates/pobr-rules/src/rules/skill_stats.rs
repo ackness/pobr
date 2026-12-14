@@ -830,6 +830,12 @@ fn skill_modifiers_impl(stat: &str, value: f64) -> Option<Vec<Modifier>> {
                 value,
             )])
         }
+        // Armour Implosion's damage multiplier depends on the selected target's rarity.
+        "active_skill_damage_+%_final_vs_unique_enemies" => Some(vec![
+            Modifier::number("Damage", ModType::More, value)
+                .with_tag(ModTag::condition("Effective", false))
+                .with_tag(ModTag::condition("Unique", false)),
+        ]),
         // "{0}% more damage with Hits for blasts originating from a Unique enemy".
         "snap_damage_+%_final_if_created_from_unique" => Some(vec![
             Modifier::number("Damage", ModType::More, value)
