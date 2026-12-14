@@ -1530,7 +1530,7 @@ fn season_1_0_boosted_ambushing_and_stealth_conditions_gate_bonuses() {
         (spell_on.output().aoe_area_mod - spell_plain.output().aoe_area_mod - 0.08).abs() < 1e-6
     );
 
-    // 2. Ambushing Skills + SupportSurpriseAttackPlayer: isolated from Stealth and off by default.
+    // 2. Ambushing Skills + explicit [DNT] SupportSurpriseAttackPlayer: isolated from Stealth and off by default.
     let ambush_lines = [
         "20% increased Damage with Ambushing Skills",
         "40% increased Critical Damage Bonus with Ambushing Skills",
@@ -1674,4 +1674,319 @@ fn season_1_0_boosted_ambushing_and_stealth_conditions_gate_bonuses() {
         stealth_off.output().mana_regen,
         stealth_on.output().mana_regen
     );
+}
+
+#[test]
+fn surprise_attack_catalog_and_name_lookup_both_resolve_to_support_blind() {
+    use pobr_rules::rules::config_interpreter::ConfigInputValue;
+
+    let catalog = pobr_build::api::catalog::gem_catalog_entries(
+        data(),
+        &Default::default(),
+        &Default::default(),
+    );
+    let entry = catalog
+        .iter()
+        .find(|e| e.name == "Surprise Attack")
+        .expect("Surprise Attack catalog entry");
+    assert_eq!(entry.skill_id, "SupportBlindPlayer");
+
+    let run_xml = |gem_attr: &str, ambushing: bool| {
+        let ambush_xml = if ambushing {
+            r#"<Input name="conditionAmbushingSkill" boolean="true"/>"#
+        } else {
+            ""
+        };
+        let xml = format!(
+            r#"<PathOfBuilding2>
+<Build level="80" className="Warrior" ascendClassName="None" mainSocketGroup="1"/>
+<Skills activeSkillSet="1"><SkillSet id="1">
+  <Skill enabled="true" mainActiveSkill="1">
+    <Gem skillId="BoneshatterPlayer" level="20" quality="0" enabled="true"/>
+    {gem_attr}
+  </Skill>
+</SkillSet></Skills>
+<Items activeItemSet="1"><Item id="1">Rarity: NORMAL
+Wooden Club
+</Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet></Items>
+<Config>{ambush_xml}</Config>
+</PathOfBuilding2>"#
+        );
+        let build = parse_build(&xml).unwrap();
+        let opts = DataOrchestratorOptions {
+            extra_modifier_texts: vec![
+                "20% increased Damage with Ambushing Skills".into(),
+                "40% increased Critical Damage Bonus with Ambushing Skills".into(),
+            ],
+            ..Default::default()
+        };
+        let mut alt = build;
+        if ambushing {
+            alt.config.raw_inputs.values.insert(
+                "conditionAmbushingSkill".into(),
+                ConfigInputValue::Bool(true),
+            );
+        }
+        pobr_build::diagnose(&alt, data(), &opts).unwrap()
+    };
+
+    let bare_off = run_xml("", false);
+    let name_off = run_xml(
+        r#"<Gem nameSpec="Surprise Attack" level="1" enabled="true"/>"#,
+        false,
+    );
+    let name_on = run_xml(
+        r#"<Gem nameSpec="Surprise Attack" level="1" enabled="true"/>"#,
+        true,
+    );
+    let catalog_off = run_xml(
+        &format!(
+            r#"<Gem skillId="{}" level="1" enabled="true"/>"#,
+            entry.skill_id
+        ),
+        false,
+    );
+    let catalog_on = run_xml(
+        &format!(
+            r#"<Gem skillId="{}" level="1" enabled="true"/>"#,
+            entry.skill_id
+        ),
+        true,
+    );
+    let legacy_blind = run_xml(r#"<Gem nameSpec="Blind" level="1" enabled="true"/>"#, true);
+    assert!(bare_off.session.output().mana_cost > 0.0);
+    // SupportBlindPlayer applies 10% mana cost multiplier (whereas SupportSurpriseAttackPlayer has none).
+    assert!(name_off.session.output().mana_cost > bare_off.session.output().mana_cost);
+    assert_eq!(
+        name_off.session.output().mana_cost,
+        catalog_off.session.output().mana_cost
+    );
+    assert_eq!(
+        name_on.session.output().crit_chance,
+        catalog_on.session.output().crit_chance
+    );
+    assert_eq!(
+        name_on.session.output().crit_multiplier,
+        catalog_on.session.output().crit_multiplier
+    );
+    // With SupportBlindPlayer (NOT [DNT] SurpriseAttack), Ambushing crit bonus comes only from +40% INC,
+    // without the extra +20% MORE crit chance or +50% MORE crit bonus.
+    assert_eq!(
+        name_on.session.output().crit_chance,
+        name_off.session.output().crit_chance
+    );
+    assert_eq!(
+        name_on.session.output().dps,
+        catalog_on.session.output().dps
+    );
+    assert_eq!(
+        legacy_blind.session.output().dps,
+        catalog_on.session.output().dps
+    );
+}
+
+#[test]
+fn ambushing_and_boosted_stay_scoped_in_mixed_builds_full_dps_and_triggers() {
+    use pobr_build::calc_orchestrator::full_dps;
+    use pobr_rules::rules::config_interpreter::ConfigInputValue;
+
+    let full_group = |mut group: SocketGroup| {
+        group.include_in_full_dps = true;
+        group
+    };
+    let mut data_1_0 = data().clone();
+    std::sync::Arc::make_mut(&mut data_1_0.constants).poe_1_0_enemy_rules = true;
+
+    let run_full =
+        |mut build: Build, texts: &[&str], boosted: bool, ambushing: bool, ancestral: bool| {
+            if boosted {
+                build.config.raw_inputs.values.insert(
+                    "conditionSkillIsBoosted".into(),
+                    ConfigInputValue::Bool(true),
+                );
+            }
+            if ambushing {
+                build.config.raw_inputs.values.insert(
+                    "conditionAmbushingSkill".into(),
+                    ConfigInputValue::Bool(true),
+                );
+            }
+            if ancestral {
+                build.config.raw_inputs.values.insert(
+                    "conditionAncestrallyBoosted".into(),
+                    ConfigInputValue::Bool(true),
+                );
+            }
+            let opts = DataOrchestratorOptions {
+                extra_modifier_texts: texts.iter().map(|s| (*s).to_string()).collect(),
+                ..Default::default()
+            };
+            full_dps::calculate(&build, &data_1_0, &opts).unwrap()
+        };
+
+    let skill_dps = |out: &pobr_calc::calc::output::FullDpsOutput, id: &str| -> f64 {
+        out.skills.iter().find(|s| s.skill_id == id).unwrap().dps
+    };
+
+    // 1. AmbushingSkill scopes to eligible primary group and excludes DoesNotBreakStealth skills
+    // both in secondary Full DPS and when selected directly.
+    let mixed_ambush = Build::new()
+        .with_character(CharacterIdentity {
+            level: 80,
+            class_name: "Ranger".into(),
+            ascendancy_name: String::new(),
+        })
+        .set_item(EquipmentSlot::Weapon1, item("Glass Shank", &[]))
+        .with_main_socket_group(1)
+        .add_socket_group(full_group(
+            SocketGroup::new().with_gem_skill("ViperStrikePlayer", 20),
+        ))
+        .add_socket_group(full_group(
+            SocketGroup::new().with_gem_skill("EtherealKnivesPlayer", 20),
+        ));
+    let ek_mods = [
+        "200% increased Damage with Ambushing Skills",
+        "Boosted Skills deal 200% increased Damage",
+    ];
+    let ek_full_off = run_full(mixed_ambush.clone(), &ek_mods, false, false, false);
+    let ek_full_on = run_full(mixed_ambush.clone(), &ek_mods, false, true, false);
+    assert!(skill_dps(&ek_full_off, "ViperStrikePlayer") > 0.0);
+    assert!(skill_dps(&ek_full_off, "EtherealKnivesPlayer") > 0.0);
+    assert!(
+        skill_dps(&ek_full_on, "ViperStrikePlayer") > skill_dps(&ek_full_off, "ViperStrikePlayer")
+    );
+    assert_eq!(
+        skill_dps(&ek_full_on, "EtherealKnivesPlayer"),
+        skill_dps(&ek_full_off, "EtherealKnivesPlayer")
+    );
+
+    // Selecting Ethereal Knives directly still blocks AmbushingSkill via DoesNotBreakStealth.
+    let mut ek_direct = Build::new()
+        .with_character(CharacterIdentity {
+            level: 80,
+            class_name: "Ranger".into(),
+            ascendancy_name: String::new(),
+        })
+        .set_item(EquipmentSlot::Weapon1, item("Glass Shank", &[]))
+        .add_socket_group(SocketGroup::new().with_gem_skill("EtherealKnivesPlayer", 20));
+    ek_direct.config.raw_inputs.values.insert(
+        "conditionAmbushingSkill".into(),
+        ConfigInputValue::Bool(true),
+    );
+    let ek_sess = calculate_with_data_session(
+        &ek_direct,
+        data(),
+        &DataOrchestratorOptions {
+            extra_modifier_texts: vec!["200% increased Damage with Ambushing Skills".into()],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(!ek_sess.config().condition("AmbushingSkill"));
+
+    // 2. Trap detonations in the primary group preserve Ambushing eligibility (FireTrapPlayer in Full DPS),
+    // while manual Boosted stays isolated from secondary Full DPS groups.
+    let trap_and_spell = Build::new()
+        .with_character(CharacterIdentity {
+            level: 80,
+            class_name: "Ranger".into(),
+            ascendancy_name: String::new(),
+        })
+        .set_item(EquipmentSlot::Weapon1, item("Basket Trap", &[]))
+        .with_main_socket_group(1)
+        .add_socket_group(full_group(
+            SocketGroup::new().with_gem_skill("FireTrapThrowPlayer", 20),
+        ))
+        .add_socket_group(full_group(
+            SocketGroup::new().with_gem_skill("FireballPlayer", 20),
+        ));
+    let trap_off = run_full(trap_and_spell.clone(), &ek_mods, true, true, false);
+    let trap_base = run_full(trap_and_spell.clone(), &ek_mods, false, false, false);
+    assert!(skill_dps(&trap_base, "FireTrapPlayer") > 0.0);
+    assert!(skill_dps(&trap_base, "FireballPlayer") > 0.0);
+    assert!(
+        skill_dps(&trap_off, "FireTrapPlayer") > skill_dps(&trap_base, "FireTrapPlayer"),
+        "Trap detonation in primary group must receive Ambushing/Boosted"
+    );
+    assert_eq!(
+        skill_dps(&trap_off, "FireballPlayer"),
+        skill_dps(&trap_base, "FireballPlayer"),
+        "Secondary Full DPS group must not inherit primary Ambushing/Boosted checkboxes"
+    );
+
+    // 3. Automatic Ancestral Boost remains local per skill: Slam group gains Boosted while Fireball does not.
+    let slam_and_spell = Build::new()
+        .with_character(CharacterIdentity {
+            level: 80,
+            class_name: "Warrior".into(),
+            ascendancy_name: String::new(),
+        })
+        .set_item(EquipmentSlot::Weapon1, item("Wooden Club", &[]))
+        .with_main_socket_group(1)
+        .add_socket_group(full_group(
+            SocketGroup::new()
+                .with_gem_skill("EarthshatterPlayer", 20)
+                .with_gem_skill("FistOfWarSupportPlayer", 1),
+        ))
+        .add_socket_group(full_group(
+            SocketGroup::new().with_gem_skill("FireballPlayer", 20),
+        ));
+    let anc_off = run_full(slam_and_spell.clone(), &ek_mods, false, false, false);
+    let anc_on = run_full(slam_and_spell, &ek_mods, false, false, true);
+    assert!(skill_dps(&anc_on, "EarthshatterPlayer") > skill_dps(&anc_off, "EarthshatterPlayer"));
+    assert_eq!(
+        skill_dps(&anc_on, "FireballPlayer"),
+        skill_dps(&anc_off, "FireballPlayer")
+    );
+
+    // 4. Trigger source isolation: primary Boosted/Ambushing checkboxes on a Cast on Critical Comet
+    // must not change the trigger rate calculated from a separate Spark trigger source.
+    let make_coc_build = |with_checks: bool| {
+        let xml = r#"<PathOfBuilding2>
+<Build level="82" className="Sorceress" ascendClassName="None" mainSocketGroup="1"/>
+<Skills activeSkillSet="1"><SkillSet id="1">
+  <Skill enabled="true" mainActiveSkill="2">
+    <Gem skillId="MetaCastOnCritPlayer" nameSpec="Cast on Critical" level="20" quality="0" enabled="true"/>
+    <Gem skillId="CometPlayer" nameSpec="Comet" level="20" quality="0" enabled="true"/>
+  </Skill>
+  <Skill enabled="true" mainActiveSkill="1">
+    <Gem skillId="SparkPlayer" nameSpec="Spark" level="20" quality="0" enabled="true"/>
+  </Skill>
+</SkillSet></Skills>
+</PathOfBuilding2>"#;
+        let mut b = parse_build(xml).unwrap();
+        if with_checks {
+            b.config.raw_inputs.values.insert(
+                "conditionSkillIsBoosted".into(),
+                ConfigInputValue::Bool(true),
+            );
+            b.config.raw_inputs.values.insert(
+                "conditionAmbushingSkill".into(),
+                ConfigInputValue::Bool(true),
+            );
+        }
+        b
+    };
+    let coc_opts = DataOrchestratorOptions {
+        enemy_level: 82,
+        enemy_tier: pobr_data::monster::EnemyTier::Pinnacle,
+        mode_effective: true,
+        extra_modifier_texts: vec![
+            "10000% increased Spell Damage".into(),
+            "Boosted Skills deal 200% increased Damage".into(),
+            "200% increased Damage with Ambushing Skills".into(),
+            "500% increased Critical Hit Chance with Ambushing Skills".into(),
+        ],
+        ..Default::default()
+    };
+    let coc_plain = calculate_with_data_session(&make_coc_build(false), data(), &coc_opts).unwrap();
+    let coc_checked =
+        calculate_with_data_session(&make_coc_build(true), data(), &coc_opts).unwrap();
+    assert!(coc_plain.output().skill_trigger_rate > 0.0);
+    assert_eq!(
+        coc_checked.output().skill_trigger_rate,
+        coc_plain.output().skill_trigger_rate,
+        "Trigger source Spark must not inherit Comet's Boosted/Ambushing checkboxes"
+    );
+    assert!(coc_checked.output().average_damage > coc_plain.output().average_damage);
 }

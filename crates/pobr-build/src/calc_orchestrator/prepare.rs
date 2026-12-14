@@ -422,6 +422,15 @@ pub(super) fn stage_build_cfg(
     // names, so implications must be filled in here, or child-condition-type mods
     // (already parsed by PoBR as condition tags) wouldn't apply. Generic, independent of build/skill.
     cfg = apply_condition_implications(cfg);
+    // Skills tagged DoesNotBreakStealth (e.g. Ethereal Knives, Blink) cannot be
+    // Ambushing Skills even if the primary-skill Ambushing checkbox is active.
+    if main
+        .main_skill_types
+        .iter()
+        .any(|t| t == "DoesNotBreakStealth")
+    {
+        cfg = cfg.with_condition("AmbushingSkill", false);
+    }
 
     // The five distinct PoE2 elemental ailment types, not stacks
     // or infliction capability: another skill/ally may supply each condition.

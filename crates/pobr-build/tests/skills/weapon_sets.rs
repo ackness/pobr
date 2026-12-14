@@ -1576,6 +1576,75 @@ fn swap_only_trap_gem_and_name_only_groups_bind_for_full_dps() {
         name_full.skills
     );
 
+    // 2b. Parsed XML with name-only trap BEFORE an identified support (`SupportChainReactionPlayer`)
+    // also resolves and binds to swap set, while explicit `set1="true" set2="false"` keeps pin.
+    let trap_xml = |pin: &str, extra_gems: &str| {
+        format!(
+            r#"<PathOfBuilding2>
+<Build level="80" className="Ranger" ascendClassName="None"/>
+<Skills activeSkillSet="1"><SkillSet id="1">
+  <Skill enabled="true" includeInFullDPS="true"{pin}>
+    <Gem nameSpec="Fire Trap" level="20" quality="0" enabled="true"/>
+    {extra_gems}
+  </Skill>
+</SkillSet></Skills>
+<Items activeItemSet="1">
+  <Item id="1">Rarity: NORMAL
+Wooden Club
+</Item>
+  <Item id="2">Rarity: NORMAL
+Basket Trap
+</Item>
+  <ItemSet id="1" useSecondWeaponSet="false">
+    <Slot name="Weapon 1" itemId="1"/>
+    <Slot name="Weapon 1 Swap" itemId="2"/>
+  </ItemSet>
+</Items>
+</PathOfBuilding2>"#
+        )
+    };
+    let chain_support =
+        r#"<Gem skillId="SupportChainReactionPlayer" level="1" quality="0" enabled="true"/>"#;
+    let xml_bare = pobr_build::parse_build(&trap_xml("", "")).unwrap();
+    let xml_supported = pobr_build::parse_build(&trap_xml("", chain_support)).unwrap();
+    let full_bare = full_dps::calculate(&xml_bare, data, &base_options).unwrap();
+    let full_supported = full_dps::calculate(&xml_supported, data, &base_options).unwrap();
+    assert!(full_bare.dps > 0.0);
+    assert!(full_supported.dps > 0.0);
+    assert!(
+        full_supported.skills.iter().all(|s| s.error.is_none()),
+        "{:?}",
+        full_supported.skills
+    );
+    let bare_det = full_bare
+        .skills
+        .iter()
+        .find(|s| s.skill_id == "FireTrapPlayer")
+        .unwrap();
+    let sup_det = full_supported
+        .skills
+        .iter()
+        .find(|s| s.skill_id == "FireTrapPlayer")
+        .unwrap();
+    assert!(
+        (sup_det.hit_dps / bare_det.hit_dps - 0.75).abs() < 1e-6,
+        "expected Chain Reaction 0.75x hit DPS scaling on FireTrapPlayer: {} -> {}",
+        bare_det.hit_dps,
+        sup_det.hit_dps
+    );
+    assert!(
+        (sup_det.dps / bare_det.dps - 0.75).abs() < 1e-3,
+        "expected Chain Reaction ~0.75x total DPS scaling on FireTrapPlayer: {} -> {}",
+        bare_det.dps,
+        sup_det.dps
+    );
+    let xml_pinned =
+        pobr_build::parse_build(&trap_xml(r#" set1="true" set2="false""#, chain_support)).unwrap();
+    assert_eq!(
+        pobr_build::resolve_main_skill_selection(&xml_pinned, data),
+        None
+    );
+
     // 3. Explicit pin to incompatible weapon set 1 must still be respected and rejected.
     let mut pinned = builder_swap.clone();
     pinned.socket_groups[0].weapon_set = Some(1);

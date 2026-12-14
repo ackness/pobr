@@ -521,13 +521,14 @@ pub(crate) fn bind_required_weapon_sets(build: &Build, data: &BuildData) -> Opti
         if group.weapon_set.is_some() {
             continue;
         }
-        let effect = group
-            .active_skill_id
-            .as_deref()
-            .and_then(|id| data.granted_effects.get(id))
+        let effect = selected_group_effect(data, group)
+            .and_then(|active| data.granted_effects.get(active.skill_id))
             .or_else(|| {
-                selected_group_effect(data, group)
-                    .and_then(|active| data.granted_effects.get(active.skill_id))
+                group
+                    .active_skill_id
+                    .as_deref()
+                    .and_then(|id| data.granted_effects.get(id))
+                    .filter(|effect| !effect.is_support)
             });
         let Some(effect) = effect else { continue };
         let Some(required) = required_weapon_classes(effect) else {

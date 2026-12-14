@@ -50,6 +50,19 @@ pub(super) fn calculate_prepared(
     });
     let trigger_memo = (options.stat_map_mode != StatMapMode::Compare)
         .then(|| trigger_memo.unwrap_or_else(|| Rc::new(RefCell::new(TriggerMemo::new(64)))));
+    let primary_group_index = prepared
+        .main_socket_group
+        .and_then(|n| n.checked_sub(1))
+        .or_else(|| {
+            super::skill::resolve::main_skill_selection_in_view(prepared, data)
+                .map(|(group_index, _, _)| group_index)
+        })
+        .or_else(|| {
+            prepared
+                .socket_groups
+                .iter()
+                .position(|group| group.enabled && group.include_in_full_dps)
+        });
     let mut primary = prepared.clone();
     // Every primary-set effect is calculated from this one build, whose selection alone changes.
     let primary_memo = SelectionMemo::new(data);
@@ -85,6 +98,11 @@ pub(super) fn calculate_prepared(
         };
         scoped.main_socket_group = Some(group_index + 1);
         let saved_active_skill = scoped.socket_groups[group_index].main_active_skill;
+        let saved_config = (primary_group_index != Some(group_index)).then(|| {
+            let saved = scoped.config.clone();
+            super::clear_primary_skill_snapshot_inputs(scoped);
+            saved
+        });
         for effect in group_active_effects(data, &view.socket_groups[group_index]) {
             // An item's InbuiltTrigger is one intrinsic ability. Exports can retain
             // its generated Item: row beside the editable group holding its supports.
@@ -321,6 +339,9 @@ pub(super) fn calculate_prepared(
             result.skills.push(row);
         }
         scoped.socket_groups[group_index].main_active_skill = saved_active_skill;
+        if let Some(config) = saved_config {
+            scoped.config = config;
+        }
     }
     // Repeated rows can compete for the same cooldown. The rows are independent
     // upper bounds until the build can specify how that budget is divided.

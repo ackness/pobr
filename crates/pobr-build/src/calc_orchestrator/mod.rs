@@ -1049,6 +1049,7 @@ fn resolve_name_spec_gems(build: &Build, data: &BuildData) -> Option<Build> {
     // The view is cloned only once a name actually resolves.
     let mut out: Option<Build> = None;
     for (group_index, group) in build.socket_groups.iter().enumerate() {
+        let mut group_resolved = false;
         for (gem_index, gem) in group.gem_skills.iter().enumerate() {
             if gem.skill_id.is_empty()
                 && let Some(name) = &gem.name_spec
@@ -1057,10 +1058,47 @@ fn resolve_name_spec_gems(build: &Build, data: &BuildData) -> Option<Build> {
                 out.get_or_insert_with(|| build.clone()).socket_groups[group_index].gem_skills
                     [gem_index]
                     .skill_id = id.clone();
+                group_resolved = true;
+            }
+        }
+        if group_resolved {
+            let updated_group =
+                &mut out.as_mut().expect("cloned on resolution").socket_groups[group_index];
+            let needs_active_refresh = updated_group
+                .active_skill_id
+                .as_deref()
+                .and_then(|id| data.granted_effects.get(id))
+                .is_none_or(|e| e.is_support);
+            if needs_active_refresh
+                && let Some(active) = updated_group.gem_skills.iter().find(|gem| {
+                    gem.enabled
+                        && !gem.skill_id.is_empty()
+                        && data
+                            .granted_effects
+                            .get(&gem.skill_id)
+                            .is_some_and(|e| !e.is_support)
+                })
+            {
+                updated_group.active_skill_id = Some(active.skill_id.clone());
+                updated_group.active_gem_level = Some(active.gem_level);
+                updated_group.active_gem_quality = Some(active.quality);
             }
         }
     }
     out
+}
+
+/// Clears primary-skill-only snapshot controls (`Boosted` and `AmbushingSkill`) when
+/// evaluating a secondary Full DPS group or an unrelated trigger source skill, while
+/// leaving character-wide `InStealth` and local `AncestrallyBoosted` intact.
+pub(super) fn clear_primary_skill_snapshot_inputs(build: &mut Build) {
+    for input_name in ["conditionSkillIsBoosted", "conditionAmbushingSkill"] {
+        build.config.raw_inputs.values.remove(input_name);
+        build.config.raw_inputs.placeholders.remove(input_name);
+    }
+    for cond_name in ["Boosted", "AmbushingSkill"] {
+        build.config.conditions.remove(cond_name);
+    }
 }
 
 /// Stage 5: session creation + runtime rule-pack injection (constants / special /

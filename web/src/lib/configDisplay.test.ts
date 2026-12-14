@@ -1,6 +1,23 @@
 import { expect, test } from 'vitest';
 import { configListLabel, configValueLabel } from './configDisplay';
+import { configLabel, configTooltip } from './configLabels';
 import type { ConfigOption } from '../api/types';
+
+test('season 1.0 combat checkboxes have zh-CN and zh-TW labels and help', () => {
+  for (const [variable, labelCn, labelTw] of [
+    ['conditionSkillIsBoosted', '当前技能处于加持状态？', '目前技能處於強化狀態？'],
+    ['conditionAmbushingSkill', '当前技能为伏击技能？', '目前技能為伏擊技能？'],
+    ['conditionInStealth', '当前处于潜行状态？', '目前處於潛行狀態？'],
+  ] as const) {
+    const option = { var: variable, label: `English ${variable}` };
+    expect(configLabel('en-US', option)).toBe(`English ${variable}`);
+    expect(configLabel('zh-CN', option)).toBe(labelCn);
+    expect(configLabel('zh-TW', option)).toBe(labelTw);
+    expect(configTooltip('zh-CN', variable, 'fallback')).not.toBe('fallback');
+    expect(configTooltip('zh-TW', variable, 'fallback')).not.toBe('fallback');
+    expect(configTooltip('en-US', variable, 'fallback')).toBe('fallback');
+  }
+});
 
 test.each(['en-US', 'zh-CN', 'zh-TW'] as const)('list display reuses configuration labels in %s', lang => {
   const option: ConfigOption = { var: 'cadiroAmmo', input_type: 'list', list_options: [{ value: 'arrow-id', label: '^1Diamond Arrow^7' }] };

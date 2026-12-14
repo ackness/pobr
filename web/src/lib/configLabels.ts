@@ -48,7 +48,10 @@ export function configListOptionLabel(lang: Lang, text: string): string | undefi
 }
 const CONFIG_LABEL_TW_OVERRIDES: Record<string, string> = {
   conditionAffectedByArchon: '正受到統治者增益影響？',
+  conditionAmbushingSkill: '目前技能為伏擊技能？',
   conditionFinality: '你目前擁有終極（無法獲得連擊）？',
+  conditionInStealth: '目前處於潛行狀態？',
+  conditionSkillIsBoosted: '目前技能處於強化狀態？',
   remnantPickupsPerSecond: '你每秒收集的痕跡數：',
   createdRemnantPickupsPerSecond: '每秒被收集的自製痕跡數：',
   remnantPickupMissingMana: '每次收集痕跡前缺少的魔力：',
@@ -293,7 +296,10 @@ export function configTooltip(lang: Lang, variable: string, fallback?: string): 
 
 export const CONFIG_LABEL_ZH: Record<string, string> = {
   conditionAffectedByArchon: '正受到执政官增益影响？',
+  conditionAmbushingSkill: '当前技能为伏击技能？',
   conditionFinality: '当前拥有绝杀（无法获得连击）？',
+  conditionInStealth: '当前处于潜行状态？',
+  conditionSkillIsBoosted: '当前技能处于加持状态？',
   conditionEnemyUndead: '敌人是亡灵？',
   conditionEnemyDemon: '敌人是恶魔？',
   conditionEnemyHumanoid: '敌人是人形生物？',

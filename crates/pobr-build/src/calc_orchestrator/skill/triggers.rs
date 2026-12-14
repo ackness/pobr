@@ -108,6 +108,11 @@ impl pobr_rules::skill_env::TriggerSubCalc for OrchestratorSubCalc<'_> {
         let mut sub_build = build.clone();
         sub_build.main_socket_group = Some(group_index + 1);
         sub_build.socket_groups[group_index].main_active_skill = Some(active_pos);
+        if build.main_socket_group != Some(group_index + 1)
+            || build.socket_groups[group_index].main_active_skill != Some(active_pos)
+        {
+            super::super::clear_primary_skill_snapshot_inputs(&mut sub_build);
+        }
 
         if let Some(memo) = &self.context.trigger_memo
             && let Some((stats, support_limits)) = memo.borrow_mut().get(&sub_build)

@@ -443,6 +443,35 @@ impl BuildData {
                     }
                 }
             }
+            // Live support gem display names (sorted by gem id for determinism)
+            // take precedence over unlinked/internal effect stems (e.g. SupportGemBlind
+            // "Surprise Attack" -> SupportBlindPlayer vs [DNT] SupportSurpriseAttackPlayer),
+            // while keeping legacy stem aliases (e.g. "Blind" -> SupportBlindPlayer).
+            let mut supports: Vec<&SkillGemDef> = self
+                .skill_gems
+                .values()
+                .filter(|gem| {
+                    gem.is_support
+                        && gem
+                            .granted_effect_id
+                            .as_deref()
+                            .is_some_and(|id| self.granted_effects.contains_key(id))
+                })
+                .collect();
+            supports.sort_by(|a, b| a.id.cmp(&b.id));
+            for gem in supports {
+                let Some(effect_id) = gem.granted_effect_id.as_deref() else {
+                    continue;
+                };
+                let Some(name) = self.base_item_names.get(&gem.id) else {
+                    continue;
+                };
+                if name.trim().is_empty() || name == "Coming Soon" || name.starts_with("Metadata/")
+                {
+                    continue;
+                }
+                lookup.insert(normalize_gem_name(name), effect_id.to_owned());
+            }
             lookup
         })
     }
@@ -969,6 +998,44 @@ mod tests {
             assert_eq!(lookup["doliterallynothing"], "DoLiterallyNothing");
             assert_eq!(lookup["firebol"], "FirebolPlayer");
         }
+    }
+
+    #[test]
+    fn live_support_display_name_overrides_non_live_stem_while_keeping_legacy_stem() {
+        let mut data = BuildData::empty();
+        data.granted_effects.insert(
+            "SupportBlindPlayer".into(),
+            effect("SupportBlindPlayer", true),
+        );
+        data.granted_effects.insert(
+            "SupportSurpriseAttackPlayer".into(),
+            effect("SupportSurpriseAttackPlayer", true),
+        );
+        data.base_item_names.insert(
+            "Metadata/Items/Gems/SupportGemBlind".into(),
+            "Surprise Attack".into(),
+        );
+        data.skill_gems.insert(
+            "Metadata/Items/Gems/SupportGemBlind".into(),
+            SkillGemDef {
+                id: "Metadata/Items/Gems/SupportGemBlind".into(),
+                gem_type: Some(1),
+                gem_colour: Some(2),
+                min_level_req: 1,
+                str_pct: 0,
+                dex_pct: 100,
+                int_pct: 0,
+                is_support: true,
+                gem_effect_id: Some("BlindSupport".into()),
+                granted_effect_id: Some("SupportBlindPlayer".into()),
+                additional_granted_effect_ids: vec![],
+                gem_tags: vec!["support".into()],
+                level_requirements: vec![],
+            },
+        );
+        let lookup = data.effect_id_by_normalized_name();
+        assert_eq!(lookup["surpriseattack"], "SupportBlindPlayer");
+        assert_eq!(lookup["blind"], "SupportBlindPlayer");
     }
 
     #[test]
