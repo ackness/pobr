@@ -281,7 +281,7 @@ pub fn effective_applied_armour(
     energy_shield: f64,
     dtype: DamageType,
 ) -> f64 {
-    effective_applied_armour_for_category(
+    effective_applied_armour_with_defence(
         db,
         cfg,
         &MitigationInputs {
@@ -291,31 +291,36 @@ pub fn effective_applied_armour(
             ..Default::default()
         },
         dtype,
-        HitCategory::Average,
+        armour_defence(db, cfg, HitCategory::Average, false),
     )
 }
 
-fn effective_applied_armour_for_category(
+fn armour_defence(db: &ModDb, cfg: &CalcConfig, category: HitCategory, critical: bool) -> f64 {
+    // “Defend with” uses the strongest applicable percentage for the incoming hit.
+    let names: &[&str] = match (category, critical) {
+        (HitCategory::Projectile, true) => &[
+            "ArmourDefense",
+            "ArmourDefenseAgainstProjectileAttacks",
+            "ArmourDefenseAgainstCriticalHits",
+        ],
+        (HitCategory::Projectile, false) => {
+            &["ArmourDefense", "ArmourDefenseAgainstProjectileAttacks"]
+        }
+        (_, true) => &["ArmourDefense", "ArmourDefenseAgainstCriticalHits"],
+        (_, false) => &["ArmourDefense"],
+    };
+    db.max_of_by_name(ModType::Base, cfg, names) / 100.0
+}
+
+fn effective_applied_armour_with_defence(
     db: &ModDb,
     cfg: &CalcConfig,
     inputs: &MitigationInputs,
     dtype: DamageType,
-    category: HitCategory,
+    armour_defence: f64,
 ) -> f64 {
     let names = &TAKEN_TYPE_NAMES[dtype as usize];
     let armour_pct = armour_applies_pct(db, cfg, dtype);
-    // Conditional defence uses the incoming enemy hit, never the player's
-    // selected skill. An unspecified/Average hit supplies no projectile attack
-    // assumption. As with ArmourDefense, only the strongest percentage applies.
-    let defence_names: &[&str] = if category == HitCategory::Projectile {
-        &["ArmourDefense", "ArmourDefenseAgainstProjectileAttacks"]
-    } else {
-        &["ArmourDefense"]
-    };
-    let armour_defense = db
-        .max_of_by_name(ModType::Base, cfg, defence_names)
-        .max(0.0)
-        / 100.0;
     let other_pct = |does_not_apply: &str, applies: &str| -> f64 {
         if db.flag(cfg, does_not_apply) {
             0.0
@@ -323,7 +328,7 @@ fn effective_applied_armour_for_category(
             db.sum_by_name(ModType::Base, cfg, &[applies])
         }
     };
-    let from_armour = (inputs.armour * armour_pct / 100.0) * (1.0 + armour_defense);
+    let from_armour = (inputs.armour * armour_pct / 100.0) * (1.0 + armour_defence);
     // Evasion/ES borrowed terms each get their own max(…, 0) (vendor :2356/:2358).
     let from_evasion =
         (inputs.evasion * other_pct(names.evasion_does_not_apply, names.evasion_applies) / 100.0)
@@ -332,6 +337,21 @@ fn effective_applied_armour_for_category(
         / 100.0)
         .max(0.0);
     round(from_armour + from_evasion + from_es)
+}
+
+/// Blade Catcher applies the percentage of Armour to enemy critical hits.
+/// Borrowed Evasion or Energy Shield contributes the same amount to both hits.
+pub(crate) fn critical_hit_applied_armour(
+    db: &ModDb,
+    cfg: &CalcConfig,
+    inputs: &MitigationInputs,
+    category: HitCategory,
+) -> Option<[f64; 5]> {
+    let defence = armour_defence(db, cfg, category, true);
+    (defence > armour_defence(db, cfg, category, false)).then(|| {
+        DAMAGE_TYPE_BY_INDEX
+            .map(|dtype| effective_applied_armour_with_defence(db, cfg, inputs, dtype, defence))
+    })
 }
 
 // MitigationCtx: a per-actor mitigation snapshot (assembly kept separate from evaluation)
@@ -506,6 +526,7 @@ pub(crate) fn build_mitigation_ctx_for_category(
         dr_max_global_modifier: global_dr_max_modifier,
         ..MitigationCtx::default()
     };
+    let armour_defence = armour_defence(db, cfg, category, false);
     for dt in DAMAGE_TYPE_BY_INDEX {
         let i = dt as usize;
         let names = &TAKEN_TYPE_NAMES[i];
@@ -568,7 +589,7 @@ pub(crate) fn build_mitigation_ctx_for_category(
         // Armour-applies percentage and effective applied armour (13-G7 percentage model).
         ctx.armour_applies_pct[i] = armour_applies_pct(db, cfg, dt);
         ctx.effective_applied_armour[i] =
-            effective_applied_armour_for_category(db, cfg, inputs, dt, category);
+            effective_applied_armour_with_defence(db, cfg, inputs, dt, armour_defence);
     }
     ctx
 }

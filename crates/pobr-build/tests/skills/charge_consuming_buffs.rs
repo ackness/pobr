@@ -173,6 +173,41 @@ fn weapon_output(
 }
 
 #[test]
+fn quench_uses_one_removable_frenzy_charge_for_the_triggering_hit() {
+    use pobr_data::prelude::DamageType::{Cold, Physical};
+
+    const PLUNGE: &str = r#"<Gem skillId="BladePlungePlayer" level="20" enabled="true"/>"#;
+    const QUENCH: &str = r#"<Gem skillId="SupportQuenchPlayer" level="1" enabled="true"/>"#;
+    let data = data();
+    let run = |gems: &str, use_charges| weapon_output(data, "Greatsword", gems, use_charges);
+    let damage = |out: &pobr_calc::calc::OutputTable, kind| {
+        out.damage_components
+            .iter()
+            .filter(|damage| damage.damage_type == kind)
+            .map(|damage| damage.avg())
+            .sum::<f64>()
+    };
+    let cold = |out: &pobr_calc::calc::OutputTable| damage(out, Cold);
+    let linked = format!("{PLUNGE}{QUENCH}");
+    let base = run(PLUNGE, true);
+    let physical = damage(&base, Physical);
+    assert!(physical > 0.0);
+    assert_eq!(cold(&base), 0.0);
+    assert_eq!(cold(&run(&linked, false)), 0.0);
+
+    let charged = run(&linked, true);
+    assert!(
+        (cold(&charged) - physical * 0.20).abs() < 1e-8,
+        "Quench cold: {}, base physical: {physical}",
+        cold(&charged)
+    );
+    assert_eq!(cold(&run(&format!("{linked}{INHIBITOR}"), true)), 0.0);
+
+    const FIREBALL: &str = r#"<Gem skillId="FireballPlayer" level="20" enabled="true"/>"#;
+    assert_eq!(cold(&run(&format!("{FIREBALL}{QUENCH}"), true)), 0.0);
+}
+
+#[test]
 fn spiral_volley_scales_with_frenzy_charges_heightened_charges_and_inhibitor() {
     const SPIRAL_VOLLEY: &str = r#"<Gem gemId="Metadata/Items/Gems/SkillGemSpiralVolley" skillId="SpiralVolleyPlayer" nameSpec="Spiral Volley" level="20" quality="0" enabled="true"/>"#;
     let data = data();

@@ -123,6 +123,8 @@ pub struct BuildData {
     /// that share a name (an ordinary gem and the one a unique grants) keep only
     /// one entry here; look a name up by id with [`Self::base_item_names`].
     pub base_items: HashMap<String, BaseItemDef>,
+    /// Earlier armour rows sharing a canonical name with the primary row.
+    pub alternative_armour_bases: HashMap<String, Vec<BaseItemDef>>,
     /// The English canonical name of every base item, keyed by its id. Unlike
     /// `base_items`, no base is lost when several share a name. Built from the
     /// same list at load; a caller that edits `base_items` updates this too.
@@ -743,7 +745,19 @@ impl BuildData {
             .iter()
             .map(|b| (b.id.clone(), b.name.clone()))
             .collect();
-        let base_items = all_bases.into_iter().map(|b| (b.name.clone(), b)).collect();
+        let mut base_items = HashMap::new();
+        let mut alternative_armour_bases: HashMap<String, Vec<BaseItemDef>> = HashMap::new();
+        for base in all_bases {
+            let name = base.name.clone();
+            if let Some(previous) = base_items.insert(name.clone(), base)
+                && previous.armour.is_some()
+            {
+                alternative_armour_bases
+                    .entry(name)
+                    .or_default()
+                    .push(previous);
+            }
+        }
 
         let mut ruleset = data.load_ruleset()?;
         let constants = runtime_constants_from(data, &mut ruleset)?;
@@ -919,6 +933,7 @@ impl BuildData {
             gem_effects,
             cost_types,
             base_items,
+            alternative_armour_bases,
             base_item_names,
             constants: Arc::new(constants),
             jewel_radii,
@@ -962,6 +977,7 @@ impl BuildData {
             gem_effects: HashMap::new(),
             cost_types: Vec::new(),
             base_items: HashMap::new(),
+            alternative_armour_bases: HashMap::new(),
             base_item_names: BTreeMap::new(),
             constants: Arc::default(),
             jewel_radii: JewelRadiiDef::default(),

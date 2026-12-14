@@ -12,6 +12,1072 @@
   },
   "entries": [
     {
+      "id": "flat_stun_and_ailment_threshold",
+      "pattern": "\\+(\\d+) to stun and ailment threshold",
+      "mods": [
+        {
+          "name": "StunThreshold",
+          "type": "BASE",
+          "value": "$1"
+        },
+        {
+          "name": "AilmentThreshold",
+          "type": "BASE",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "facts/1.0.0.2.5-1 SoulCoreStats: stun_and_ailment_threshold_+; overlay/runes.json: Stone Rune family armour slots",
+      "source_note": "Adds the flat value to both player thresholds. The pinned exporter discards the line because its parser leaves an unparsed 'Stun and'.",
+      "examples": [
+        "+50 to Stun and Ailment Threshold",
+        "+80 to Stun and Ailment Threshold",
+        "+110 to Stun and Ailment Threshold",
+        "+140 to Stun and Ailment Threshold"
+      ]
+    },
+    {
+      "id": "physical_hit_damage_contributes_to_shock_chance",
+      "pattern": "physical damage from hits also contributes to shock chance",
+      "mods": [
+        {
+          "name": "PhysicalCanShock",
+          "type": "FLAG",
+          "value": true
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "facts/1.0.0.2.5-1 SoulCoreStats and base/stats.json: physical_damage_can_shock; overlay/runes.json: Legacy of Gatecrasher",
+      "source_note": "The unbonded crossbow augment uses a global stat. Physical damage joins the existing lightning source hit when calculating Shock chance. The pinned exporter does not parse the 1.0 wording.",
+      "examples": [
+        "Physical Damage from Hits also Contributes to Shock Chance"
+      ]
+    },
+    {
+      "id": "channelling_skill_mana_cost_efficiency",
+      "pattern": "(\\d+)% increased mana cost efficiency of channelling skills",
+      "mods": [
+        {
+          "name": "ManaCostEfficiency",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "SkillType",
+              "skillType": "SkillType:Channel"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "base/mods.json: AbyssMod1HSwordKurgalSuffixChannelingSkillManaCostEfficiency and AbyssMod2HSwordKurgalSuffixChannelingSkillManaCostEfficiency; base_mana_cost_efficiency_+%_of_channelling_skills",
+      "source_note": "Applies Mana Cost Efficiency to skills with the Channel type. The pinned exporter parser leaves an unparsed 'of'.",
+      "examples": [
+        "20% increased Mana Cost Efficiency of Channelling Skills"
+      ]
+    },
+    {
+      "id": "enemies_in_presence_have_no_chaos_resistance",
+      "pattern": "^chaos resistance of enemies in your presence is 0$",
+      "mods": [
+        {
+          "name": "EnemyModifier",
+          "type": "LIST",
+          "value": {
+            "mods": [
+              {
+                "name": "ChaosResist",
+                "type": "OVERRIDE",
+                "value": 0.0
+              }
+            ]
+          },
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "EnemyInPresence"
+            }
+          ]
+        }
+      ],
+      "verified": false,
+      "batch": "S2",
+      "exporter": "absent",
+      "game_source": "1.0.0.2.5 Mods: UniqueEnemiesInPresenceHaveNoChaosResistance1; Stats: enemies_in_presence_have_no_chaos_resistance",
+      "source_note": "Original Sin in the December 11 update to the 1.0.0 patch notes. This sets the enemy's Chaos Resistance while in Presence, so the existing resistance override applies to chaos hits and damage over time.",
+      "examples": [
+        "Chaos Resistance of Enemies in your Presence is 0"
+      ]
+    },
+    {
+      "id": "blighted_blade_wither",
+      "pattern": "^50% chance to wither on hit for 4 seconds with ambushing dagger skills$",
+      "mods": [{
+        "name": "Condition:CanWither", "type": "FLAG", "value": true,
+        "flags": ["Attack", "Dagger"],
+        "tags": [{"type": "Condition", "var": "AmbushingSkill"}]
+      }],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Blighted Blade, passive node 4423",
+      "source_note": "Only the selected Ambushing dagger attack can supply the configured Withered stacks. No stack count is inferred from hit chance or duration.",
+      "examples": ["50% chance to Wither on Hit for 4 seconds with Ambushing Dagger Skills"]
+    },
+    {
+      "id": "instilled_venom_wither",
+      "pattern": "^10% chance to wither on hit for 4 seconds per necrotic poison on targets$",
+      "mods": [{
+        "name": "Condition:CanWither", "type": "FLAG", "value": true,
+        "tags": [
+          {"type": "SkillType", "skillType": "Hit"},
+          {"type": "MultiplierThreshold", "var": "NecroticPoisonsOnEnemy", "threshold": 1}
+        ]
+      }],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Instilled Venom, passive node 33755",
+      "source_note": "A hit against a target with Necrotic Poison can enable the configured Withered stacks. Ordinary Poison and the number of Withered stacks are separate inputs.",
+      "examples": ["10% chance to Wither on Hit for 4 seconds per Necrotic Poison on targets"]
+    },
+    {
+      "id": "stolen_sight_in_presence",
+      "pattern": "^you have stolen sight while a blinded enemy is in your presence$",
+      "mods": [{
+        "name": "StolenSight", "type": "FLAG", "value": true,
+        "tags": [{"type": "Condition", "var": "EnemyInPresence"}]
+      }],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "you_have_stolen_sight_while_blind_enemy_in_your_presence, https://poe2db.tw/us/Stolen_Sight",
+      "source_note": "The enemy must actually be Blinded. Blind magnitude modifiers scale the player's Stolen Sight bonus, independently of any override of the enemy's current Blind magnitude.",
+      "examples": ["You have Stolen Sight while a Blinded enemy is in your Presence"]
+    },
+    {
+      "id": "deterioration_avoid_additional_damaging_ailments",
+      "pattern": "^damaging ailments cannot be inflicted on you while you already have one$",
+      "mods": [
+        {"name": "AvoidIgnite", "type": "BASE", "value": 100, "tags": [{"type": "Condition", "varList": ["Bleeding", "Ignited", "Poisoned"]}]},
+        {"name": "AvoidBleeding", "type": "BASE", "value": 100, "tags": [{"type": "Condition", "varList": ["Bleeding", "Ignited", "Poisoned"]}]},
+        {"name": "AvoidPoison", "type": "BASE", "value": 100, "tags": [{"type": "Condition", "varList": ["Bleeding", "Ignited", "Poisoned"]}]}
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Deterioration, passive node 14343",
+      "source_note": "Prevent new damaging ailments while the character already has a damaging ailment. Keep the existing ailment, non-damaging ailments and enemy conditions unchanged.",
+      "examples": ["Damaging Ailments Cannot Be inflicted on you while you already have one"]
+    },
+    {
+      "id": "energy_shield_recovery_from_armour_over_four_seconds_on_block",
+      "pattern": "^recover energy shield equal to (\\d+(?:\\.\\d+)?)% of armour over 4 seconds when you block$",
+      "mods": [{"name": "ArmourAsEnergyShieldRecoveryOnBlock", "type": "BASE", "value": "$1"}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "recover_energy_shield_equal_to_%_of_armour_rating_over_4_seconds_on_block",
+      "source_note": "Report the base amount per block over four seconds from final Armour. No assumed block frequency or instant recovery in effective health.",
+      "examples": ["Recover Energy Shield equal to 2% of Armour over 4 seconds when you Block"]
+    },
+    {
+      "id": "upfront_mana_cost_as_physical_damage",
+      "pattern": "^take (\\d+(?:\\.\\d+)?)% of mana costs you pay for skills as physical damage$",
+      "mods": [{"name": "ManaCostAsPhysicalDamage", "type": "BASE", "value": "$1"}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "skills_deal_you_x%_of_mana_cost_as_physical_damage",
+      "source_note": "Pre-mitigation physical damage based on the selected skill's upfront Mana payment, without assuming use frequency or adding to enemy hits.",
+      "examples": ["Take 30% of Mana Costs you pay for Skills as Physical Damage"]
+    },
+    {
+      "id": "cadigan_forge_body_armour_ward",
+      "pattern": "^(?:•\\s*)?\\+(\\d+) to maximum runic ward per 5 armour and evasion on equipped body armour$",
+      "mods": [{
+        "name": "Ward", "type": "BASE", "value": "$1",
+        "tags": [{"type": "Multiplier", "var": "ArmourOnbodyarmour|EvasionOnbodyarmour", "div": 5}]
+      }],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "ward_+_per_armour_and_evasion_rating_on_body_armour",
+      "source_note": "Cadigan's Forge uses complete groups of five from the sum of the equipped chest's local Armour and Evasion. Player defence scaling is applied after this grant.",
+      "examples": ["• +1 to maximum Runic Ward per 5 Armour and Evasion on Equipped Body Armour"]
+    },
+    {
+      "id": "cadigan_forge_body_energy_shield_ward",
+      "pattern": "^(?:•\\s*)?\\+(\\d+) to maximum runic ward per 5 energy shield on equipped body armour$",
+      "mods": [{
+        "name": "Ward", "type": "BASE", "value": "$1",
+        "tags": [{"type": "Multiplier", "var": "EnergyShieldOnbodyarmour", "div": 5}]
+      }],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "ward_+_per_maximum_energy_shield_on_body_armour",
+      "source_note": "Only the equipped chest contributes, in complete groups of five Energy Shield.",
+      "examples": ["• +2 to maximum Runic Ward per 5 Energy Shield on Equipped Body Armour"]
+    },
+    {
+      "id": "cadigan_forge_stolen_skill",
+      "pattern": "^(?:•\\s*)?chosen skill has (\\d+)% increased runic ward cost efficiency and no reservation$",
+      "mods": [
+        {"name": "StolenKalguuranSkillNoReservation", "type": "FLAG", "value": true},
+        {
+          "name": "WardCostEfficiency", "type": "INC", "value": "$1",
+          "tags": [{"type": "Condition", "var": "StolenKalguuranSkill"}]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "infilitrator_stolen_kalguuran_skill_no_reservation and infilitrator_stolen_kalguuran_skill_ward_cost_efficiency_+%",
+      "source_note": "The skill_is_infilitrator_stolen_kalguuran_skill stat on each selected effect distinguishes the stolen skill from the regular gem.",
+      "examples": ["• Chosen Skill has 100% increased Runic Ward Cost Efficiency and no Reservation"]
+    },
+    {
+      "id": "embrace_the_night_base",
+      "pattern": "^base maximum nightguard is (\\d+)$",
+      "mods": [{"name": "MaximumNightguard", "type": "BASE", "value": "$1"}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "keystone_darkness, Embrace the Night",
+      "source_note": "The starting Nightguard capacity before the per-level grant. It is not assumed to be available for every incoming hit.",
+      "examples": ["Base Maximum Nightguard is 100"]
+    },
+    {
+      "id": "embrace_the_night_per_level",
+      "pattern": "^\\+(\\d+) to maximum nightguard per level$",
+      "mods": [{
+        "name": "MaximumNightguard", "type": "BASE", "value": "$1",
+        "tags": [{"type": "Multiplier", "var": "Level"}]
+      }],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "keystone_darkness, Embrace the Night",
+      "source_note": "This grant uses character level, independent of the selected skill and enemy.",
+      "examples": ["+10 to Maximum Nightguard per Level"]
+    },
+    {
+      "id": "embrace_the_night_reservation_duration",
+      "pattern": "^nightguard reservation lasts for (\\d+(?:\\.\\d+)?) seconds?$",
+      "mods": [{"name": "NightguardReservationDuration", "type": "BASE", "value": "$1"}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "keystone_darkness, Embrace the Night",
+      "source_note": "Duration in seconds of each reservation. Does not predict the character's damage history.",
+      "examples": ["Nightguard Reservation lasts for 5 seconds"]
+    },
+    {
+      "id": "despair_on_player",
+      "pattern": "^you are cursed with despair$",
+      "mods": [{"name": "SelfDespair", "type": "FLAG", "value": true}],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "you_are_cursed_with_despair and DespairPlayer.base_skill_buff_chaos_damage_resistance_%_to_apply",
+      "source_note": "An unlevelled Despair on the wearer uses the level-one curse, scaled by the wearer's curse effect taken. It does not consume an enemy curse slot.",
+      "examples": ["You are Cursed with Despair"]
+    },
+    {
+      "id": "bow_rain_projectile_count",
+      "pattern": "bow rain skills fire (\\d+(?:\\.\\d+)?)% increased number of projectiles",
+      "mods": [
+        {
+          "name": "ProjectileCount",
+          "type": "INC",
+          "value": "$1",
+          "flags": [
+            "Attack",
+            "Bow"
+          ],
+          "tags": [
+            {
+              "type": "SkillType",
+              "skillType": "SkillType:Rain"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "DAT Mods.BowImplicitRainSkillArrows1 / Stats.bow_rain_skills_number_of_arrows_+%",
+      "source_note": "Requires an attack with a bow and the Rain skill type. Rain of Arrows qualifies. Artillery Ballista carries the Bow skill type and uses a crossbow.",
+      "examples": [
+        "Bow Rain Skills fire 50% increased number of Projectiles"
+      ]
+    },
+    {
+      "id": "dagger_double_projectiles",
+      "pattern": "dagger skills have (\\d+(?:\\.\\d+)?)% chance to double number of projectiles fired",
+      "mods": [
+        {
+          "name": "DoubleProjectileChance",
+          "type": "BASE",
+          "value": "$1",
+          "flags": [
+            "Attack",
+            "Dagger",
+            "Projectile"
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "DAT PassiveSkills.dagger18 (Sharpened Storm) / Stats.dagger_skills_%_chance_to_fire_doubled_amount_of_projectiles",
+      "source_note": "Reports the roll for a projectile attack using a dagger, such as Ethereal Knives. PoB2 discards its partial parse of the dagger line. The doubled projectile roll does not specify how many projectiles hit a target.",
+      "examples": [
+        "[Dagger] Skills have 20% chance to double number of [Projectile|Projectiles] fired"
+      ]
+    },
+    {
+      "id": "empowered_attacks_gain_cold",
+      "pattern": "empowered attacks gain (\\d+(?:\\.\\d+)?)% of damage as extra cold damage",
+      "mods": [
+        {
+          "name": "DamageGainAsCold",
+          "type": "BASE",
+          "value": "$1",
+          "flags": [
+            "Attack"
+          ],
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "Empowered"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "DAT PassiveSkills.cold51 (Hail) / Stats.non_skill_base_all_damage_%_to_gain_as_cold_with_empowered_attacks",
+      "source_note": "Applies to the attack selected by the existing Empowered condition. A buff that can Empower a later attack does not set this condition by itself.",
+      "examples": [
+        "[Empowered] [Attack|Attacks] [Gain] 16% of Damage as Extra [Cold] Damage"
+      ]
+    },
+    {
+      "id": "empowered_attacks_freeze_buildup",
+      "pattern": "(\\d+(?:\\.\\d+)?)% increased freeze buildup with empowered attacks",
+      "mods": [
+        {
+          "name": "EnemyFreezeBuildup",
+          "type": "INC",
+          "value": "$1",
+          "flags": [
+            "Attack"
+          ],
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "Empowered"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "DAT PassiveSkills.cold49 and cold50 / Stats.hit_damage_freeze_multiplier_+%_with_empowered_attacks",
+      "source_note": "Uses the existing Freeze buildup multiplier for a selected Empowered attack. PoB2 discards the partial parse with the Empowered condition left over.",
+      "examples": [
+        "20% increased [Freeze] Buildup with [Empowered] [Attack|Attacks]"
+      ]
+    },
+    {
+      "id": "sand_disk_area_of_effect",
+      "pattern": "sand disks have (\\d+(?:\\.\\d+)?)% increased area of effect",
+      "mods": [
+        {
+          "name": "AreaOfEffect",
+          "type": "INC",
+          "value": "$1",
+          "flags": [
+            "Attack"
+          ],
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "SandDiskStatSet"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "DAT Mods.JewelSanddiskArea, PassiveSkills.duelist13 / Stats.sand_disk_area_of_effect_+%, is_sand_disk_stat_set",
+      "source_note": "Applies to stat sets marked is_sand_disk_stat_set, such as the Perforate sand disk, independently of the parent skill's other hits.",
+      "examples": [
+        "Sand Disks have 5% increased Area of Effect"
+      ]
+    },
+    {
+      "id": "sand_disk_reduced_area_of_effect",
+      "pattern": "sand disks have (\\d+(?:\\.\\d+)?)% reduced area of effect",
+      "mods": [
+        {
+          "name": "AreaOfEffect",
+          "type": "INC",
+          "value": {
+            "ref": "$1",
+            "ops": [
+              {
+                "negate": {}
+              }
+            ]
+          },
+          "flags": [
+            "Attack"
+          ],
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "SandDiskStatSet"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "DAT PassiveSkills.duelist40 / Stats.sand_disk_area_of_effect_+%, is_sand_disk_stat_set",
+      "source_note": "Applies to stat sets marked is_sand_disk_stat_set, such as the Perforate sand disk, independently of the parent skill's other hits.",
+      "examples": [
+        "Sand Disks have 20% reduced Area of Effect"
+      ]
+    },
+    {
+      "id": "freeze_buildup_against_parried_enemy",
+      "pattern": "(\\d+(?:\\.\\d+)?)% increased freeze buildup inflicted on parried targets",
+      "mods": [{
+        "name": "EnemyFreezeBuildup", "type": "INC", "value": "$1",
+        "tags": [{"type": "Condition", "var": "ParryActive"}]
+      }],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "DAT Mods.UniqueFreezeBuildupAgainstParriedEnemies1 (Riptide) / Stats.freeze_buildup_+%_against_parried_enemy",
+      "source_note": "The parryActive input describes the selected target's Parry debuff. A recent Parry by the player alone is insufficient.",
+      "examples": [
+        "220% increased Freeze Buildup inflicted on Parried targets"
+      ]
+    },
+    {
+      "id": "fissures_branch_additional_time",
+      "pattern": "fissures branch an additional time",
+      "mods": [
+        {
+          "name": "AdditionalFissureBranchChance",
+          "type": "BASE",
+          "value": 100,
+          "flags": [
+            "Attack"
+          ],
+          "tags": [
+            {
+              "type": "SkillType",
+              "skillType": "SkillType:CreatesFissure"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "DAT PassiveSkills.AscendancyDuelist1Style1Choice2Notable3 / Stats.surpassing_chance_%_for_fissures_to_branch = 100",
+      "source_note": "Weapon Mastery grants 100% Surpassing Chance for a fissure to branch an additional time. Branching does not establish another hit on the selected target.",
+      "examples": [
+        "Fissures Branch an additional time"
+      ]
+    },
+    {
+      "id": "fissure_branching_chance",
+      "pattern": "(\\d+(?:\\.\\d+)?)% surpassing chance for fissures to branch an additional time",
+      "mods": [
+        {
+          "name": "AdditionalFissureBranchChance",
+          "type": "BASE",
+          "value": "$1",
+          "flags": [
+            "Attack"
+          ],
+          "tags": [
+            {
+              "type": "SkillType",
+              "skillType": "SkillType:CreatesFissure"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "DAT Stats.surpassing_chance_%_for_fissures_to_branch",
+      "source_note": "Stacks with the guaranteed branch stat and retains totals above 100%.",
+      "examples": [
+        "12% Surpassing Chance for Fissures to Branch an additional time"
+      ]
+    },
+    {
+      "id": "additional_fissure_chance",
+      "pattern": "(\\d+(?:\\.\\d+)?)% surpassing chance to create an additional fissure",
+      "mods": [{
+        "name": "AdditionalFissureChance", "type": "BASE", "value": "$1",
+        "flags": ["Attack"], "tags": [{"type": "SkillType", "skillType": "SkillType:CreatesFissure"}]
+      }],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "DAT Stats.surpassing_chance_%_to_create_an_additional_fissure",
+      "source_note": "This chance creates a separate fissure before branching. Neither chance establishes a second hit on the selected target.",
+      "examples": [
+        "10% Surpassing Chance to create an additional Fissure"
+      ]
+    },
+    {
+      "id": "increased_decay_inflicted",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased decay inflicted$",
+      "mods": [{"name": "DecayInflicted", "type": "INC", "value": "$1"}],
+      "exporter": "absent",
+      "verified": false,
+      "batch": "S2",
+      "game_source": "Stats.dat: decay_inflicted_+%; PassiveSkills.dat: decay2_ (2226), decay3_ (56176); Mods.dat: DecayGain1, DecayGain2",
+      "source_note": "Apostle of Decay and the small Decay passives scale the non-damaging debuff's infliction rate, which the skill stat set supplies separately from any Chaos damage over time.",
+      "examples": ["41% increased [Decay] inflicted", "17% increased [Decay] inflicted"]
+    },
+    {
+      "id": "additional_trap_limit",
+      "pattern": "^([+-]\\d+) to trap limit$",
+      "mods": [
+        {
+          "name": "AdditionalTrapLimit",
+          "type": "BASE",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "base_number_of_traps_allowed in Stats, TrapImplicitGlobalLimit1 in Mods, and Clever Construction (63659) in PassiveSkills",
+      "source_note": "Adds to the shared TrapBaseLimit in GameConstants.datc64. The fixed exporter does not parse the current wording.",
+      "examples": [
+        "+1 to Trap Limit",
+        "+1 to [Trap] [Limit]"
+      ]
+    },
+    {
+      "id": "additional_orb_limit",
+      "pattern": "^orb skills have ([+-]\\d+) to limit$",
+      "mods": [
+        {
+          "name": "AdditionalOrbLimit",
+          "type": "BASE",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "SkillType",
+              "skillType": "SkillType:Orb"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "differs",
+      "game_source": "orb_skill_limit_+ in Stats and Secrets of the Orb (52229) in PassiveSkills",
+      "source_note": "Adds to the number of concurrent orbs per skill. The fixed exporter instead maps the line to AdditionalCooldownUses.",
+      "examples": [
+        "Orb Skills have +1 to Limit",
+        "[Orb] Skills have +1 to [Limit]"
+      ]
+    },
+    {
+      "id": "additional_shade_limit",
+      "pattern": "^([+-]\\d+) to shade limit$",
+      "mods": [
+        {
+          "name": "AdditionalShadeLimit",
+          "type": "BASE",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "base_number_of_shades_limit_+ in Stats and Dissimulation (5207) and Deceptive Coin (19206) in PassiveSkills",
+      "source_note": "Adds to BaseMaximumNumberOfShadesLimit in GameConstants.datc64.",
+      "examples": [
+        "+1 to Shade Limit",
+        "+1 to [Shade] Limit"
+      ]
+    },
+    {
+      "id": "shade_duration",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased shade duration$",
+      "mods": [
+        {
+          "name": "ShadeDuration",
+          "type": "INC",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "shade_duration_+% in Stats, JewelShadeDuration in Mods, and Shade Duration (7207) in PassiveSkills",
+      "source_note": "Scales BaseShadeLifetimeMs in GameConstants.datc64. The fixed exporter discards the partial generic Duration match because Shade remains unparsed.",
+      "examples": [
+        "12% increased Shade duration",
+        "15% increased [Shade] duration"
+      ]
+    },
+    {
+      "id": "two_different_companions",
+      "pattern": "^you can have two companions of different types$",
+      "mods": [
+        {
+          "name": "DifferentCompanionAllowance",
+          "type": "BASE",
+          "value": 2
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "keystone_2_companions on Trusted Kinship (41861) in PassiveSkills and can_have_2_companions on UniqueMultipleCompanions1 in Mods",
+      "source_note": "The allowance applies to two distinct Companion types. Multiple sources of this permission do not add together.",
+      "examples": [
+        "You can have two Companions of different types",
+        "You can have two [Companion|Companions] of different types"
+      ]
+    },
+    {
+      "id": "banner_grants_elemental_resistances",
+      "pattern": "banners also grant \\+?(\\d+(?:\\.\\d+)?)% to all elemental resistances for affected targets",
+      "mods": [
+        {
+          "name": "BannerElementalResistance",
+          "type": "BASE",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "BannerPlanted"
+            }
+          ]
+        }
+      ],
+      "verified": true,
+      "batch": "S2",
+      "exporter": "absent",
+      "game_source": "PassiveSkills banners10 (Inspiring Leader); base_banner_resist_all_elements_%_to_apply",
+      "source_note": "The bonus is part of the planted Banner aura and follows its magnitude and recipients. The pinned exporter leaves the affected-target suffix unparsed and discards the line.",
+      "examples": [
+        "Banners also grant +25% to all Elemental Resistances for affected targets"
+      ]
+    },
+    {
+      "id": "archon_effect_less",
+      "pattern": "(\\d+(?:\\.\\d+)?)% less effect of archon buffs on you",
+      "mods": [
+        {
+          "name": "ArchonEffect",
+          "type": "MORE",
+          "value": {
+            "ref": "$1",
+            "ops": [
+              {
+                "negate": {}
+              }
+            ]
+          }
+        }
+      ],
+      "verified": true,
+      "batch": "S2",
+      "exporter": "absent",
+      "game_source": "PassiveSkills graph ID 26214; archon_effect_on_you_+%_final_from_passive",
+      "source_note": "The negative final stat multiplies the magnitude of an active Archon buff. It does not activate or extend the buff.",
+      "examples": [
+        "66% less effect of Archon Buffs on you"
+      ]
+    },
+    {
+      "id": "presence_allies_regenerate_from_your_maximum_life",
+      "pattern": "allies in your presence regenerate life equal to (\\d+(?:\\.\\d+)?)% of your maximum life per second",
+      "mods": [
+        {
+          "name": "AllyLifeRegenFromMaximumLife",
+          "type": "BASE",
+          "value": "$1"
+        }
+      ],
+      "verified": true,
+      "batch": "S2",
+      "exporter": "absent",
+      "game_source": "Mods UniqueFallenFormationLifeAndManaRegenAura1; allies_in_your_presence_gain_x_life_regen_per_second_equal_to_%_of_your_maximum_life",
+      "source_note": "The item grants flat Life regeneration to allies in Presence, using the wearer's final maximum Life as its base.",
+      "examples": [
+        "Allies in your Presence Regenerate Life equal to 3% of your maximum Life per second"
+      ]
+    },
+    {
+      "id": "presence_allies_regenerate_from_your_maximum_mana",
+      "pattern": "allies in your presence regenerate mana equal to (\\d+(?:\\.\\d+)?)% of your maximum mana per second",
+      "mods": [
+        {
+          "name": "AllyManaRegenFromMaximumMana",
+          "type": "BASE",
+          "value": "$1"
+        }
+      ],
+      "verified": true,
+      "batch": "S2",
+      "exporter": "absent",
+      "game_source": "Mods UniqueFallenFormationLifeAndManaRegenAura1; allies_in_your_presence_gain_x_mana_regen_per_second_equal_to_%_of_your_maximum_mana",
+      "source_note": "The party aura grants flat Mana regeneration to an ally using the wearer's final maximum Mana. Minion output has no Mana pool consumer.",
+      "examples": [
+        "Allies in your Presence Regenerate Mana equal to 3% of your maximum Mana per second"
+      ]
+    },
+    {
+      "id": "presence_allies_regenerate_from_your_base_life_regen",
+      "pattern": "(\\d+(?:\\.\\d+)?)% of your base life regeneration is granted to allies in your presence",
+      "mods": [
+        {
+          "name": "AllyLifeRegenFromBaseLifeRegen",
+          "type": "BASE",
+          "value": "$1"
+        }
+      ],
+      "verified": true,
+      "batch": "S2",
+      "exporter": "absent",
+      "game_source": "Mods UniqueBaseLifeRegenToAllies1; total_base_life_regeneration_rate_per_minute_%_granted_to_allies_in_your_presence",
+      "source_note": "The caster shares a percentage of flat and maximum-Life-based regeneration before regeneration-rate modifiers. The pinned exporter leaves the percentage source unparsed.",
+      "examples": [
+        "50% of your Base Life Regeneration is granted to Allies in your Presence"
+      ]
+    },
+    {
+      "id": "presence_enemies_gain_physical_as_extra_fire",
+      "pattern": "enemies in your presence gain (\\d+(?:\\.\\d+)?)% of their physical damage as extra fire damage",
+      "mods": [
+        {
+          "name": "EnemyModifier",
+          "type": "LIST",
+          "value": {
+            "mods": [
+              {
+                "name": "PhysicalDamageGainAsFire",
+                "type": "BASE",
+                "value": "$1",
+                "tags": [
+                  {
+                    "type": "Condition",
+                    "var": "Effective"
+                  }
+                ]
+              }
+            ]
+          },
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "EnemyInPresence"
+            }
+          ]
+        }
+      ],
+      "verified": true,
+      "batch": "S2",
+      "exporter": "absent",
+      "game_source": "Mods UniqueEnemiesInPresenceGainPhysicalAsFire1; enemies_in_presence_physical_damage_%_to_gain_as_fire",
+      "source_note": "The enemy gains Fire damage from its own Physical hit damage. The existing incoming damage calculation applies the gain.",
+      "examples": [
+        "Enemies in your Presence Gain 10% of their Physical Damage as Extra Fire Damage"
+      ]
+    },
+    {
+      "id": "charm_recover_life_from_mana_flask",
+      "pattern": "recover life equal to (\\d+(?:\\.\\d+)?)% of mana flask's recovery amount when used",
+      "mods": [{ "name": "UtilityLifeFromManaFlaskPercent", "type": "BASE", "value": "$1" }],
+      "verified": false,
+      "batch": "S2",
+      "exporter": "absent",
+      "game_source": "Stats.dat: charm_recover_life_equal_to_x%_of_mana_flask_recovery_amount; Mods.dat: UniqueCharmRecoverLifeBasedOnManaFlask1 (40-60%)",
+      "source_note": "Arakaali's Gift recovers Life on charm use. Use the equipped Mana Flask's item Mana recovery, including quality and local modifiers, as the reference amount.",
+      "examples": ["Recover Life equal to 55% of Mana Flask's Recovery Amount when used"]
+    },
+    {
+      "id": "charm_recover_mana_from_life_flask",
+      "pattern": "recover mana equal to (\\d+(?:\\.\\d+)?)% of life flask's recovery amount when used",
+      "mods": [{ "name": "UtilityManaFromLifeFlaskPercent", "type": "BASE", "value": "$1" }],
+      "verified": false,
+      "batch": "S2",
+      "exporter": "absent",
+      "game_source": "Stats.dat: charm_recover_mana_equal_to_x%_of_life_flask_recovery_amount; Mods.dat: UniqueCharmRecoverManaBasedOnLifeFlask1 (15-20%)",
+      "source_note": "Arakaali's Gift recovers Mana on charm use. Use the equipped Life Flask's item Life recovery, including quality and local modifiers, as the reference amount.",
+      "examples": ["Recover Mana equal to 16% of Life Flask's Recovery Amount when used"]
+    },
+    {
+      "id": "life_flask_recovery_is_instant",
+      "pattern": "life recovery from flasks is instant",
+      "mods": [{ "name": "LifeFlaskInstantRecovery", "type": "BASE", "value": 100 }],
+      "verified": false,
+      "batch": "S2",
+      "exporter": "absent",
+      "game_source": "Stats.dat: life_flask_recovery_is_instant; Mods.dat: UniqueInstantLifeFlaskRecovery1 (Belly of the Beast)",
+      "source_note": "Move the equipped Life Flask's full recovery to its instant component, subject to explicit restrictions on instant Life Flask recovery.",
+      "examples": ["Life Recovery from Flasks is instant"]
+    },
+    {
+      "id": "life_flask_recovery_can_overflow",
+      "pattern": "life recovery from flasks can overflow maximum life",
+      "mods": [{ "name": "LifeFlaskRecoveryCanOverflow", "type": "FLAG", "value": true }],
+      "verified": false,
+      "batch": "S2",
+      "exporter": "absent",
+      "game_source": "Stats.dat: life_flask_recovery_can_overcap_life; Mods.dat: UniqueLifeFlasksOvercapLife1 and UniqueLifeFlasksOvercapLife2",
+      "source_note": "Expose the Life Flask's overflow capability. The resulting overflow depends on the player Life pool at use time and is not included in maximum Life.",
+      "examples": ["Life Recovery from Flasks can Overflow Maximum Life"]
+    },
+    {
+      "id": "life_flask_grants_guard_on_use",
+      "pattern": "life flasks applied to you grant guard for 4 seconds equal to (\\d+(?:\\.\\d+)?)% of the life recovery they apply",
+      "mods": [{ "name": "LifeFlaskGuardOnUsePercent", "type": "BASE", "value": "$1" }],
+      "verified": false,
+      "batch": "S2",
+      "exporter": "absent",
+      "game_source": "Stats.dat: gain_%_of_total_life_recovery_as_guard_for_4_seconds_on_life_flask_use; PassiveSkills.dat: life_flasks32 (Heavy Drinker, node 15617, 8%)",
+      "source_note": "The grant from a Life Flask applied to the player is proportional to its total Life recovery. Show the potential grant and its four-second duration per use.",
+      "examples": ["Life Flasks applied to you grant Guard for 4 seconds equal to 8% of the Life Recovery they apply"]
+    },
+    {
+      "id": "mana_flask_grants_guard_on_use",
+      "pattern": "using a mana flask grants guard equal to (\\d+(?:\\.\\d+)?)% of flask's recovery amount for 4 seconds",
+      "mods": [{ "name": "ManaFlaskGuardOnUsePercent", "type": "BASE", "value": "$1" }],
+      "verified": false,
+      "batch": "S2",
+      "exporter": "absent",
+      "game_source": "Stats.dat: using_mana_flask_grants_%_recovery_amount_as_guard_for_4s; PassiveSkills.dat: AscendancyDuelist1Style3Choice3Notable1 (Karui Artefacts, node 49874, 100%); Mods.dat: UniqueGuardFromManaFlask1 (Glowswarm)",
+      "source_note": "Using a Mana Flask grants four-second Guard based on its item recovery amount, including quality and local modifiers.",
+      "examples": ["Using a Mana Flask grants Guard equal to 100% of Flask's recovery amount for 4 seconds"]
+    },
+    {
+      "id": "crystallised_immunities_plurality",
+      "exporter": "absent",
+      "pattern": "^gain immunity to an elemental ailment if you have more socketed support gems of one colour than any other: (?:• ?)?red: ignite (?:• ?)?green: shock (?:• ?)?blue: chill$",
+      "mods": [
+        {
+          "name": "IgniteImmune", "type": "FLAG", "value": true,
+          "tags": [{"type": "Condition", "var": "PluralityRedSocketedSupports"}]
+        },
+        {
+          "name": "ShockImmune", "type": "FLAG", "value": true,
+          "tags": [{"type": "Condition", "var": "PluralityGreenSocketedSupports"}]
+        },
+        {
+          "name": "ChillImmune", "type": "FLAG", "value": true,
+          "tags": [{"type": "Condition", "var": "PluralityBlueSocketedSupports"}]
+        }
+      ],
+      "verified": false,
+      "batch": "S2",
+      "game_source": "Crystallised Immunities, passive node 5332",
+      "source_note": "The complete colour list grants one immunity only when a single colour leads all others. Ties grant none.",
+      "examples": ["Gain immunity to an Elemental Ailment if you have more socketed Support Gems of one colour than any other: Red: Ignite Green: Shock Blue: Chill"]
+    },
+    {
+      "id": "always_poison_attack_hits",
+      "exporter": "absent",
+      "pattern": "^always poison on hit with attacks$",
+      "mods": [
+        {"name": "PoisonChance", "type": "BASE", "value": 100, "flags": ["Attack"]}
+      ],
+      "verified": false,
+      "batch": "S2",
+      "game_source": "chance_to_poison_on_hit_with_attacks_%",
+      "source_note": "The client displays attack poison chance of at least 100% as Always. Damage eligibility and Cannot Poison still apply.",
+      "examples": ["Always Poison on Hit with Attacks"]
+    },
+    {
+      "id": "life_on_killing_poisoned_enemy",
+      "exporter": "absent",
+      "pattern": "^recover (\\d+(?:\\.\\d+)?)% of maximum life on killing a poisoned enemy$",
+      "mods": [
+        {
+          "name": "LifeOnKill", "type": "BASE", "value": 1,
+          "tags": [
+            {"type": "PercentStat", "stat": "Life", "percent": "$1"},
+            {"type": "Condition", "var": "EnemyPoisoned"}
+          ]
+        }
+      ],
+      "verified": false,
+      "batch": "S2",
+      "game_source": "recover_%_maximum_life_on_killing_poisoned_enemy",
+      "source_note": "The on-kill view uses the player's final maximum Life and the target's actual Poisoned state.",
+      "examples": ["Recover 3% of maximum Life on Killing a Poisoned Enemy"]
+    },
+    {
+      "id": "count_as_low_life",
+      "exporter": "absent",
+      "pattern": "^you count as on low life$",
+      "mods": [{"name": "Condition:LowLife", "type": "FLAG", "value": true}],
+      "verified": false,
+      "batch": "S2",
+      "game_source": "you_count_as_low_life",
+      "source_note": "Satisfy Low Life conditions without reserving or removing Life.",
+      "examples": ["You count as on Low Life"]
+    },
+    {
+      "id": "deal_no_damage_over_time",
+      "pattern": "^you deal no damage over time$",
+      "mods": [{"name": "DealNoDamageOverTime", "type": "FLAG", "value": true}],
+      "verified": false,
+      "batch": "S2",
+      "exporter": "absent",
+      "game_source": "keystone_withering_disintegration",
+      "source_note": "Suppress the actor's skill and ailment damage over time while retaining hit damage and non-damaging ailments.",
+      "examples": ["You deal no Damage over Time"]
+    },
+    {
+      "id": "impale_magnitude_per_recent_extraction",
+      "pattern": "^4% increased impale magnitude per impale you have extracted in the past 8 seconds, up to 40%$",
+      "mods": [{
+        "name": "ImpaleEffect", "type": "INC", "value": 4,
+        "tags": [{"type": "Multiplier", "var": "ImpalesExtractedPast8Seconds", "limit": 10}]
+      }],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Torturer's Thrill, passive node 18357",
+      "source_note": "Only completed extractions count. The current number of stacks on the target is independent.",
+      "examples": ["4% increased Impale Magnitude per Impale you have extracted in the past 8 seconds, up to 40%"]
+    },
+    {
+      "id": "attack_area_per_recently_ignited_enemy",
+      "pattern": "^4% increased area of effect for attacks per enemy you've ignited in the past 8 seconds, up to 40%$",
+      "mods": [{
+        "name": "AreaOfEffect", "type": "INC", "value": 4, "flags": ["Attack"],
+        "tags": [{"type": "Multiplier", "var": "EnemiesIgnitedPast8Seconds", "limit": 10}]
+      }],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Passive node 2814",
+      "source_note": "Count enemies ignited by the player in the time window, capped at ten. Repeated ignites on one enemy count once.",
+      "examples": ["4% increased Area of Effect for Attacks per Enemy you've Ignited in the past 8 seconds, up to 40%"]
+    },
+    {
+      "id": "increased_impale_magnitude",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased impale magnitude$",
+      "mods": [{"name": "ImpaleEffect", "type": "INC", "value": "$1"}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "impale_magnitude_+%; 1.0 passives 4991 and 16109",
+      "source_note": "Scales damage stored per new Impale, including Spectral Impales, in calc::effect_views.",
+      "examples": ["8% increased Impale Magnitude", "15% increased [Impale] [BuffMagnitude|Magnitude]"]
+    },
+    {
+      "id": "additional_maximum_impales",
+      "pattern": "^you can apply \\+(\\d+) maximum impales on targets$",
+      "mods": [{"name": "AdditionalMaximumImpales", "type": "BASE", "value": "$1"}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "number_of_additional_maximum_impale_stacks; 1.0 passives 18286 and 31755",
+      "source_note": "Raises the base stack limit from GameConstants. Reads of the configured target count respect that limit.",
+      "examples": ["You can apply +2 Maximum Impales on targets", "You can apply +5 Maximum [Impale|Impales] on targets"]
+    },
+    {
+      "id": "surpassing_additional_impale_extraction",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% surpassing chance to extract an additional impale$",
+      "mods": [{"name": "SurpassingAdditionalImpaleExtractionChance", "type": "BASE", "value": "$1"}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "surpassing_chance_%_to_extract_up_to_an_additional_impale_stack; 1.0 passives 17246 and 63365",
+      "source_note": "Contributes to expected extractions on eligible hits with pre-existing target stacks.",
+      "examples": ["15% [Surpassing] chance to extract an additional [Impale]"]
+    },
+    {
+      "id": "weapon_extracts_one_additional_impale",
+      "pattern": "^extracts an additional impale on hit$",
+      "mods": [{
+        "name": "AdditionalImpalesExtracted", "type": "BASE", "value": 1,
+        "flags": ["Attack"],
+        "tags": [
+          {"type": "Condition", "var": "{Hand}Attack"},
+          {"type": "SkillType", "skillType": "SkillType:NonWeaponAttack", "neg": true}
+        ]
+      }],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "local_extract_up_to_X_additional_impale_stacks_on_hit",
+      "source_note": "Weapon-local. Only the matching weapon hit may extract an additional stack.",
+      "examples": ["Extracts an additional Impale on Hit"]
+    },
+    {
+      "id": "spectral_impales",
+      "pattern": "^•?\\s*impales inflicted are spectral$",
+      "mods": [{"name": "SpectralImpales", "type": "FLAG", "value": true}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "impales_are_spectral; 1.0 passive 29322",
+      "source_note": "The stored amount is unchanged. The per-stack Chaos explosion uses GameConstants.SpectralImpaleAoEDamagePercentage.",
+      "examples": ["• [Impale|Impales] inflicted are [SpectralImpale|Spectral]"]
+    },
+    {
+      "id": "weapon_impales_frozen_enemies",
+      "pattern": "^hits with this weapon impale frozen enemies (\\d+) times$",
+      "mods": [{
+        "name": "ImpalesOnHit", "type": "BASE", "value": "$1",
+        "flags": ["Attack"],
+        "tags": [
+          {"type": "Condition", "var": "{Hand}Attack"},
+          {"type": "ActorCondition", "actor": "enemy", "var": "Frozen"},
+          {"type": "SkillType", "skillType": "SkillType:NonWeaponAttack", "neg": true}
+        ]
+      }],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "local_hits_with_this_weapon_inflict_X_impales_against_frozen_enemies",
+      "source_note": "Applies only to hits from the indicated weapon against a Frozen enemy.",
+      "examples": ["Hits with this Weapon Impale Frozen Enemies 5 times"]
+    },
+    {
+      "id": "cold_damage_can_impale",
+      "pattern": "^treat cold damage as though it was physical for determining impale magnitude$",
+      "mods": [{"name": "ColdCanImpale", "type": "FLAG", "value": true}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "base_cold_damage_can_impale",
+      "source_note": "Adds the Cold part of the pre-mitigation hit to the Impale damage basis.",
+      "examples": ["Treat Cold Damage as though it was Physical for determining Impale Magnitude"]
+    },
+    {
       "id": "wildsurge_incantation",
       "pattern": "^storm and plant spells: • deal (\\d+(?:\\.\\d+)?)% more damage • cost (\\d+(?:\\.\\d+)?)% less • have (\\d+(?:\\.\\d+)?)% less duration$",
       "mods": [
@@ -35,19 +1101,257 @@
       "examples": ["Storm and Plant Spells: • deal 50% more damage • cost 50% less • have 75% less duration"]
     },
     {
+      "id": "warcry_life_and_mana_recovery",
+      "pattern": "^recover (\\d+(?:\\.\\d+)?)% of maximum life and mana when you use a warcry$",
+      "mods": [{"name":"WarcryRecoveryPercent","type":"BASE","value":"$1","tags":[{"type":"SkillType","skillType":"Warcry"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "restore_life_and_mana_on_warcry_%",
+      "source_note": "Use the character's final pools and recovery restrictions once per Warcry. Do not treat this as regeneration.",
+      "examples": ["Recover 2% of maximum Life and Mana when you use a Warcry"]
+    },
+    {
+      "id": "banner_recover_life",
+      "pattern": "^recover (\\d+(?:\\.\\d+)?)% of maximum life when you place a banner$",
+      "mods": [{"name":"BannerLifeRecoveryPercent","type":"BASE","value":"$1","tags":[{"type":"SkillType","skillType":"Banner"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "recover_%_maximum_life_when_you_place_a_banner",
+      "source_note": "The placement action has a Glory requirement. The ongoing reservation and other skills grant no recovery.",
+      "examples": ["Recover 8% of maximum Life when you place a Banner"]
+    },
+    {
+      "id": "banner_recover_mana",
+      "pattern": "^recover (\\d+(?:\\.\\d+)?)% of maximum mana when you place a banner$",
+      "mods": [{"name":"BannerManaRecoveryPercent","type":"BASE","value":"$1","tags":[{"type":"SkillType","skillType":"Banner"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "recover_%_maximum_mana_when_you_place_a_banner",
+      "source_note": "The placement action has a Glory requirement. The ongoing reservation and other skills grant no recovery.",
+      "examples": ["Recover 8% of maximum Mana when you place a Banner"]
+    },
+    {
+      "id": "presence_enemy_death_life_recovery",
+      "pattern": "^recover (\\d+(?:\\.\\d+)?)% of your maximum life when an enemy dies in your presence$",
+      "mods": [{"name":"PresenceDeathLifePercent","type":"BASE","value":"$1"}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Recover Life when an Enemy dies in your Presence",
+      "source_note": "The amount per qualifying death is distinct from recovery on your own kills and does not assume a kill rate.",
+      "examples": ["Recover 3% of your maximum Life when an Enemy dies in your Presence"]
+    },
+    {
+      "id": "banner_recover_glory_on_expiry",
+      "pattern": "^when a banner expires, recover (\\d+(?:\\.\\d+)?)% of the glory required for that banner$",
+      "mods": [{"name":"BannerGloryRefundPercent","type":"BASE","value":"$1","tags":[{"type":"SkillType","skillType":"Banner"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "on_banner_expiry_recover_%_of_required_glory",
+      "source_note": "The selected Banner's actual Glory requirement includes support multipliers. There is no assumed expiry rate.",
+      "examples": ["When a Banner expires, recover 15% of the Glory required for that Banner"]
+    },
+    {
+      "id": "banner_linger_after_leaving",
+      "pattern": "^banner buffs linger on you for (\\d+(?:\\.\\d+)?) seconds after you leave the area$",
+      "mods": [{"name":"BannerLinger","type":"BASE","value":"$1","tags":[{"type":"SkillType","skillType":"Banner"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "banner_buff_lingers_for_X_seconds_after_leaving_area",
+      "source_note": "The extra duration after leaving a banner does not extend its placed duration.",
+      "examples": ["Banner Buffs linger on you for 2 seconds after you leave the Area"]
+    },
+    {
+      "id": "valour_per_ten_glory_consumed",
+      "pattern": "^gain (\\d+(?:\\.\\d+)?) valour per 10 glory consumed$",
+      "mods": [{"name":"ValourPerTenGlory","type":"BASE","value":"$1"}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "gain_X_valour_per_10_glory_consumed",
+      "source_note": "Show the amount for complete groups of ten Glory spent on a single use, excluding prior carry.",
+      "examples": ["Gain 4 Valour per 10 Glory consumed"]
+    },
+    {
+      "id": "glory_per_boosted_skill_used",
+      "pattern": "^skills gain (\\d+(?:\\.\\d+)?) glory when you use a boosted skill$",
+      "mods": [{"name":"GloryPerBoostedSkill","type":"BASE","value":"$1"}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "active_skill_generates_X_glory_per_boosted_skill_use",
+      "source_note": "The recipient is the selected Glory skill. No trigger frequency is assumed.",
+      "examples": ["Skills gain 1 Glory when you use a Boosted Skill"]
+    },
+    {
+      "id": "glory_per_warcry",
+      "pattern": "^skills generate (\\d+(?:\\.\\d+)?) glory when you warcry$",
+      "mods": [{"name":"GloryPerWarcry","type":"BASE","value":"$1"}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Skills generate Glory when you Warcry",
+      "source_note": "Show the selected Glory skill's generation per Warcry without assuming repeated uses.",
+      "examples": ["Skills generate 5 Glory when you Warcry"]
+    },
+    {
+      "id": "glory_generation_reduced",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% reduced glory generation$",
+      "mods": [{"name":"GloryGeneration","type":"INC","value":{"ref":"$1","ops":[{"negate":{}}]}}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "glory_generation_+%",
+      "source_note": "Scale generated Glory for the receiving skill. Refunds use the cost directly.",
+      "examples": ["8% reduced Glory generation"]
+    },
+    {
+      "id": "glory_generation_increased",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased glory generation$",
+      "mods": [{"name":"GloryGeneration","type":"INC","value":"$1"}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "glory_generation_+%",
+      "source_note": "Scale generated Glory for the receiving skill. Refunds use the cost directly.",
+      "examples": ["8% increased Glory generation"]
+    },
+    {
+      "id": "glory_generation_banner_reduced",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% reduced glory generation for banner skills$",
+      "mods": [{"name":"GloryGeneration","type":"INC","value":{"ref":"$1","ops":[{"negate":{}}]},"tags":[{"type":"SkillType","skillType":"Banner"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "glory_generation_+%_for_banners",
+      "source_note": "Scale generated Glory for the receiving skill. Refunds use the cost directly.",
+      "examples": ["8% reduced Glory generation for Banner Skills"]
+    },
+    {
+      "id": "glory_generation_banner_increased",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased glory generation for banner skills$",
+      "mods": [{"name":"GloryGeneration","type":"INC","value":"$1","tags":[{"type":"SkillType","skillType":"Banner"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "glory_generation_+%_for_banners",
+      "source_note": "Scale generated Glory for the receiving skill. Refunds use the cost directly.",
+      "examples": ["8% increased Glory generation for Banner Skills"]
+    },
+    {
+      "id": "boosted_intimidate_on_hit",
+      "pattern": "^boosted skills have a (\\d+(?:\\.\\d+)?)% chance to intimidate on hit$",
+      "mods": [{"name":"BoostedIntimidateChance","type":"BASE","value":"$1","tags":[{"type":"SkillType","skillType":"Hit"},{"type":"Condition","var":"Boosted"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "boosted_skills_%_chance_to_intimidate_on_hit",
+      "source_note": "Add eligible on-hit chances up to 100%. The chance does not set EnemyIntimidated.",
+      "examples": ["Boosted Skills have a 50% chance to Intimidate on hit"]
+    },
+    {
+      "id": "boosted_intimidate_effect",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased effect of intimidate inflicted by boosted skills$",
+      "mods": [{"name":"BoostedIntimidateEffect","type":"INC","value":"$1","tags":[{"type":"Condition","var":"Boosted"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "effect_of_initimidate_applied_by_boosted_skills_+%",
+      "source_note": "Show the effect of this skill's own Intimidate without changing unrelated or pre-existing debuffs.",
+      "examples": ["30% increased effect of Intimidate inflicted by Boosted Skills"]
+    },
+    {
+      "id": "aggravate_bleed_with_attacks",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% chance to aggravate bleeding on targets you hit with attacks$",
+      "mods": [{"name":"AttackAggravateChance","type":"BASE","value":"$1","flags":["Attack"],"tags":[{"type":"SkillType","skillType":"Hit"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "base_aggravate_bleeding_on_attack_hit_chance_%",
+      "source_note": "Roll per attack hit against existing Bleeding. The output does not mark the enemy as already aggravated.",
+      "examples": ["10% chance to Aggravate Bleeding on targets you Hit with Attacks"]
+    },
+    {
+      "id": "additional_random_charge_chance",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% chance to gain an additional random charge when you gain a charge$",
+      "mods": [{"name":"ExtraRandomChargeChance","type":"BASE","value":"$1"}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "chance_to_gain_1_more_random_charge_%",
+      "source_note": "The chance concerns the gain event. No charge type, count or uptime is predicted.",
+      "examples": ["50% chance to gain an additional random Charge when you gain a Charge"]
+    },
+    {
+      "id": "skill_charge_preservation_chance",
+      "pattern": "^skills have (\\d+(?:\\.\\d+)?)% chance to not remove charges but still count as consuming them$",
+      "mods": [{"name":"ChargePreservationChance","type":"BASE","value":"$1","tags":[{"type":"SkillType","skillType":"ConsumesCharges"},{"type":"SkillType","skillType":"CannotConsumeCharges","neg":true}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "charge_skip_consume_chance_%",
+      "source_note": "The consuming skill keeps its consumption benefits. The preservation rate alone does not establish a recent consumption.",
+      "examples": ["Skills have 13% chance to not remove Charges but still count as consuming them"]
+    },
+    {
+      "id": "repeatable_spell_additional_repeat_chance",
+      "pattern": "^repeatable spells have (\\d+(?:\\.\\d+)?)% chance to repeat an additional time$",
+      "mods": [{"name":"ExtraSpellRepeatChance","type":"BASE","value":"$1","tags":[{"type":"SkillType","skillType":"Spell"},{"type":"SkillType","skillType":"Multicastable"},{"type":"SkillType","skillType":"NonRepeatable","neg":true}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "ascendancy_spell_deja_vu_spell_%_chance_to_reoccur_an_additional_time",
+      "source_note": "Only a spell eligible for repetition can have this extra roll. Do not add a guaranteed repeat.",
+      "examples": ["Repeatable Spells have 20% chance to Repeat an additional time"]
+    },
+    {
+      "id": "cascadable_spell_echo_chance",
+      "pattern": "^cascadable spells have (\\d+(?:\\.\\d+)?)% chance to echo$",
+      "mods": [{"name":"CascadableSpellEchoChance","type":"BASE","value":"$1","tags":[{"type":"SkillType","skillType":"Spell"},{"type":"SkillType","skillType":"Cascadable"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "ascendancy_spell_deja_vu_skill_echo_chance_%",
+      "source_note": "Display the Echo chance for the selected Cascadable spell. No overlap is assumed.",
+      "examples": ["Cascadable Spells have 20% chance to Echo"]
+    },
+    {
+      "id": "hazard_extra_freeze_consumption",
+      "pattern": "^freeze you inflict with hazards can be consumed an additional time$",
+      "mods": [{"name":"AdditionalHazardFreezeUses","type":"BASE","value":1,"tags":[{"type":"SkillType","skillType":"Hazard"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "freeze_applied_by_hazards_can_be_consumed_an_additional_time",
+      "source_note": "Additional permitted consumption on ailments applied by a Hazard. Does not grant the ailment itself.",
+      "examples": ["Freeze you inflict with Hazards can be Consumed an additional time"]
+    },
+    {
+      "id": "hazard_extra_electrocute_consumption",
+      "pattern": "^electrocute you inflict with hazards can be consumed an additional time$",
+      "mods": [{"name":"AdditionalHazardElectrocuteUses","type":"BASE","value":1,"tags":[{"type":"SkillType","skillType":"Hazard"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "electrocute_applied_by_hazards_can_be_consumed_an_additional_time",
+      "source_note": "Additional permitted consumption on ailments applied by a Hazard. Does not grant the ailment itself.",
+      "examples": ["Electrocute you inflict with Hazards can be Consumed an additional time"]
+    },
+    {
       "id": "glory_generation",
-      "pattern": "^(?:(\\d+(?:\\.\\d+)?)% (?:increased|reduced) glory generation(?: for banner skills)?|skills which require glory generate (\\d+(?:\\.\\d+)?) glory every (\\d+(?:\\.\\d+)?) seconds)$",
+      "pattern": "^skills which require glory generate (\\d+(?:\\.\\d+)?) glory every (\\d+(?:\\.\\d+)?) seconds$",
       "mods": [],
       "batch": "unmodelled",
       "verified": false,
-      "game_source": "banner Glory generation (passives)",
+      "game_source": "Periodic Glory generation",
       "exporter": "absent",
-      "source_note": "Glory, the Banner resource, is not tracked: a rate of gaining it changes no reported output.",
-      "examples": [
-        "8% increased Glory generation",
-        "20% increased Glory generation for Banner Skills",
-        "Skills which require Glory generate 1 Glory every 2 seconds"
-      ]
+      "source_note": "This periodic grant needs its own interval. Per-use and expiry fields do not assume periodic gains.",
+      "examples": ["Skills which require Glory generate 1 Glory every 2 seconds"]
     },
     {
       "id": "elemental_infusion_events",
@@ -2916,6 +4220,54 @@
       "source_note": "Critical spell hits Break Armour equal to the percentage of their Physical damage dealt; the per-hit view (`calc::effect_views`) uses the critical share c·m / (1 − c + c·m) of the average dealt Physical damage. Reported only; the configured enemy state still decides Fully Broken Armour."
     },
     {
+      "id": "non_instant_skill_cooldown_uses",
+      "pattern": "non-instant skills with cooldowns have \\+(\\d+) cooldown uses?",
+      "mods": [
+        {
+          "name": "AdditionalCooldownUses", "type": "BASE", "value": "$1",
+          "tags": [{"type": "SkillType", "skillType": "Cooldown"}, {"type": "SkillType", "skillType": "Instant", "neg": true}]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "added_cooldown_count_if_not_instant; base/passive_tree.json, Expert Planning (58418)",
+      "source_note": "Expert Planning increases the stock of non-Instant skills whose active skill types include Cooldown.",
+      "examples": ["Non-Instant Skills with Cooldowns have +1 Cooldown Use"]
+    },
+    {
+      "id": "trap_throw_cooldown_uses",
+      "pattern": "skills which throw traps have \\+(\\d+) cooldown uses?",
+      "mods": [
+        {
+          "name": "AdditionalCooldownUses", "type": "BASE", "value": "$1",
+          "tags": [{"type": "SkillType", "skillType": "ThrowsTrap"}]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "trap_skill_added_cooldown_count; base/passive_tree.json, Engineering Enigma (53287)",
+      "source_note": "The placement action has the ThrowsTrap type and owns the cooldown. The trap payload has the separate TriggeredByTrap type.",
+      "examples": ["Skills which Throw [Trap|Traps] have +1 Cooldown Use"]
+    },
+    {
+      "id": "spell_total_cast_time",
+      "pattern": "spells have \\+(\\d+(?:\\.\\d+)?) seconds? to total cast time",
+      "mods": [
+        {
+          "name": "TotalCastTime", "type": "BASE", "value": "$1",
+          "tags": [{"type": "SkillType", "skillType": "Spell"}]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "base/mods.json: UniqueTotalCastTime1 (total_cast_time_+_ms = 100)",
+      "source_note": "The game displays milliseconds as seconds. The spell's total cast time includes this flat penalty after cast speed.",
+      "examples": ["Spells have +0.1 seconds to Total Cast Time"]
+    },
+    {
       "id": "limit_for_elemental_skills",
       "pattern": "\\+(\\d+) to limit for elemental skills",
       "vendor_pattern": "%+(%d+) to limit for elemental skills",
@@ -3974,6 +5326,35 @@
         "40% increased Spell Damage with Spells that cost Life"
       ],
       "source_note": "Game text of the Blood Mage passives (e.g. 40% / 12% / 6% increased Spell Damage with Spells that cost Life). A spell costs Life when its Life cost, after conversions, is at least 1: the engine's LifeCost stat, set before damage by calc::perform. PoB2 reads the same condition as a StatThreshold over LifeCost; used only as a cross-check."
+    },
+    {
+      "id": "more_spell_damage_with_spells_that_cost_life",
+      "pattern": "(\\d+)% more spell damage with spells that cost life",
+      "mods": [
+        {
+          "name": "Damage",
+          "type": "MORE",
+          "value": "$1",
+          "flags": [
+            "Spell"
+          ],
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "SpellPaysLife"
+            }
+          ]
+        }
+      ],
+      "exporter": "differs",
+      "game_source": "abyss_mod_spell_damage_+%_final_with_spells_that_cost_life",
+      "verified": false,
+      "batch": "cost",
+      "examples": [
+        "49% more Spell Damage with Spells that cost Life",
+        "81% more Spell Damage with Spells that cost Life"
+      ],
+      "source_note": "PoE2 1.0 Amanamu prefixes AbyssModWandAmanamuPrefixMoreSpellDamageWithSpellsThatCostLife (43-49%) and AbyssModStaffAmanamuPrefixMoreSpellDamageWithSpellsThatCostLife (71-81%). Requires a spell that pays a positive Life cost per use or during the skill. The pinned exporter checks a threshold of 1 in the sum of LifeCost and LifePerSecondCost."
     },
     {
       "id": "attacks_add_physical_damage_from_weapon_accuracy",
@@ -7430,6 +8811,21 @@
       ]
     },
     {
+      "id": "wind_ground_three_chances",
+      "pattern": "^wind skills which can be boosted by elemental ground surfaces have: (\\d+)% chance to count as being boosted by ignited ground, (\\d+)% chance to count as being boosted by shocked ground, (\\d+)% chance to count as being boosted by chilled ground$",
+      "mods": [
+        {"name": "WindFireGroundChance", "type": "BASE", "value": "$1"},
+        {"name": "WindLightningGroundChance", "type": "BASE", "value": "$2"},
+        {"name": "WindColdGroundChance", "type": "BASE", "value": "$3"}
+      ],
+      "verified": false,
+      "batch": "S2",
+      "exporter": "absent",
+      "game_source": "wind_skills_count_as_empowered_by_ignited_ground_chance_%, wind_skills_count_as_empowered_by_shocked_ground_chance_%, wind_skills_count_as_empowered_by_chilled_ground_chance_%",
+      "source_note": "The Taming rolls each ground chance separately. Twister uses expected elemental gain before mitigation, with guaranteed ground taking precedence for that element.",
+      "examples": ["Wind Skills which can be boosted by Elemental Ground Surfaces have: 26% chance to count as being boosted by Ignited Ground, 25% chance to count as being boosted by Shocked Ground, 44% chance to count as being boosted by Chilled Ground"]
+    },
+    {
       "id": "wind_ground_ignited",
       "pattern": "wind skills which can be boosted by elemental ground surfaces count as being boosted by ignited ground",
       "mods": [
@@ -7959,6 +9355,51 @@
       "source_note": "Current passive text limits this Armour defence percentage to incoming Projectile Attacks. calc::taken selects it only from the configured enemy HitCategory::Projectile and takes the strongest percentage together with ArmourDefense; player skill flags do not qualify it. It changes effective applied Armour used by taken-hit, EHP and max-hit calculations, not character Armour. Unspecified/Average, melee and spell hits remain unchanged.",
       "examples": [
         "Defend with 120% of Armour against Projectile Attacks"
+      ]
+    },
+    {
+      "id": "defend_with_armour_against_critical_hits",
+      "pattern": "defend with (\\d+(?:\\.\\d+)?)% of armour against critical hits",
+      "mods": [
+        {
+          "name": "ArmourDefenseAgainstCriticalHits",
+          "type": "BASE",
+          "value": {
+            "ref": "$1",
+            "ops": [
+              {
+                "base": -100.0
+              }
+            ]
+          }
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "base/stats.json: defend_with_%_armour_against_critical_strikes; base/passive_tree.json: Blade Catcher (17029)",
+      "exporter": "absent",
+      "source_note": "The percentage applies to the player's Armour contribution against incoming enemy critical hits. The strongest applicable Armour defence percentage wins. EHP weights the resulting taken damage after separate ordinary and critical hit mitigation. Maximum hit uses the Armour available against every eligible hit.",
+      "examples": [
+        "Defend with 200% of Armour against Critical Hits"
+      ]
+    },
+    {
+      "id": "evasion_rating_grants_chaos_damage_reduction",
+      "pattern": "(\\d+(?:\\.\\d+)?)% of evasion rating also grants chaos damage reduction",
+      "mods": [
+        {
+          "name": "EvasionAppliesToChaosDamageTaken",
+          "type": "BASE",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "base/stats.json: chaos_damage_reduction_%_from_evasion_rating; base/mods.json: UniquePercentEvasionRatingAppliesToChaosDamage1",
+      "exporter": "absent",
+      "source_note": "The share of Evasion Rating acts as applied Armour in the existing Chaos hit reduction calculation. It leaves Chaos Resistance and damage over time unchanged.",
+      "examples": [
+        "42% of Evasion Rating also grants Chaos Damage reduction"
       ]
     },
     {
@@ -9736,32 +11177,41 @@
       ]
     },
     {
-      "id": "fissure_additional_and_branching_chance",
-      "pattern": "^(\\d+(?:\\.\\d+)?)% surpassing chance (?:to create an additional fissure|for fissures to branch an additional time)$",
-      "mods": [],
-      "batch": "unmodelled",
+      "id": "hazard_rearm_chance",
+      "pattern": "^hazards have (\\d+(?:\\.\\d+)?)% surpassing chance to rearm$",
+      "mods": [{"name":"RearmChance","type":"BASE","value":"$1","tags":[{"type":"SkillType","skillType":"Hazard"}]}],
+      "batch": "S2",
       "verified": false,
       "exporter": "absent",
-      "game_source": "passive_tree.json Fissure branching and extra fissure count nodes",
-      "source_note": "Extra fissure count and branching procs are not modelled in single-skill DPS calculation.",
-      "examples": [
-        "10% Surpassing Chance to create an additional Fissure",
-        "12% Surpassing Chance for Fissures to Branch an additional time"
-      ]
+      "game_source": "hazard_rearm_surpassing_%_chance",
+      "source_note": "Surpassing chances retain values beyond 100%. The trap placement action can also have the Hazard type.",
+      "examples": ["Hazards have 15% Surpassing Chance to Rearm"]
     },
     {
-      "id": "hazard_and_trap_rearm_chance",
-      "pattern": "^(?:hazards|traps) have (\\d+(?:\\.\\d+)?)% surpassing chance to rearm$",
-      "mods": [],
-      "batch": "unmodelled",
+      "id": "trap_rearm_chance",
+      "pattern": "^traps have (\\d+(?:\\.\\d+)?)% surpassing chance to rearm$",
+      "mods": [{"name":"RearmChance","type":"BASE","value":"$1","tags":[{"type":"SkillType","skillType":"ThrowsTrap"}]}],
+      "batch": "S2",
       "verified": false,
       "exporter": "absent",
-      "game_source": "passive_tree.json Efficient Contraptions / trap rearm nodes",
-      "source_note": "Hazard/trap rearm probability has no throughput consumer in calc yet.",
-      "examples": [
-        "Hazards have 15% Surpassing Chance to Rearm",
-        "Traps have 5% Surpassing Chance to Rearm"
-      ]
+      "game_source": "trap_rearm_surpassing_%_chance",
+      "source_note": "Surpassing chances retain values beyond 100%. The trap placement action can also have the Hazard type.",
+      "examples": ["Traps have 15% Surpassing Chance to Rearm"]
+    },
+    {
+      "id": "devastating_devices_stealth_order",
+      "pattern": "^traps triggered by breaking stealth gain bonuses based on order triggered: •\\s*first trap: \\+(\\d+)% surpassing chance to rearm •\\s*second trap: \\+(\\d+)% surpassing chance to rearm •\\s*third trap: \\+(\\d+)% surpassing chance to rearm$",
+      "mods": [
+        {"name":"FirstStealthTrapRearmBonus","type":"BASE","value":"$1","tags":[{"type":"SkillType","skillType":"ThrowsTrap"}]},
+        {"name":"SecondStealthTrapRearmBonus","type":"BASE","value":"$2","tags":[{"type":"SkillType","skillType":"ThrowsTrap"}]},
+        {"name":"ThirdStealthTrapRearmBonus","type":"BASE","value":"$3","tags":[{"type":"SkillType","skillType":"ThrowsTrap"}]}
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Devastating Devices (37688), first/second/third_trap_triggered_by_breaking_stealth_surpassing_rearm_chance_+%",
+      "source_note": "The complete three-part modifier adds just the matching bonus to each trap position. It does not choose the order or set Stealth.",
+      "examples": ["Traps Triggered by breaking Stealth gain bonuses based on order Triggered: •First Trap: +10% Surpassing chance to Rearm •Second Trap: +20% Surpassing chance to Rearm •Third Trap: +40% Surpassing chance to Rearm"]
     },
     {
       "id": "jagged_ground_duration",
@@ -9973,6 +11423,55 @@
       ]
     },
     {
+      "id": "evasion_after_stealth_breaks",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased evasion rating if stealth has broken recently$",
+      "mods": [
+        {
+          "name": "Evasion", "type": "INC", "value": "$1",
+          "tags": [{ "type": "Condition", "var": "StealthBrokenRecently" }]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "From the Shadows",
+      "source_note": "The last Stealth break has a separate time window from current Stealth and Ambushing Skill eligibility.",
+      "examples": ["30% increased Evasion Rating if Stealth has broken Recently"]
+    },
+    {
+      "id": "intimidate_after_immobilising_target",
+      "pattern": "^enemies are intimidated for 4 seconds when you immobilise them$",
+      "mods": [
+        {
+          "name": "EnemyModifier", "type": "LIST",
+          "value": { "mods": [{ "name": "Condition:Intimidated", "type": "FLAG", "value": true }] },
+          "tags": [{ "type": "Condition", "var": "ImmobilisedThisEnemyRecently" }]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Paralysed in Fear",
+      "source_note": "The player must have immobilised this target within the four-second Intimidate window.",
+      "examples": ["Enemies are Intimidated for 4 seconds when you Immobilise them"]
+    },
+    {
+      "id": "mana_on_critical_kill",
+      "pattern": "^recover (\\d+) mana when you kill an enemy with a critical hit$",
+      "mods": [
+        {
+          "name": "ManaOnKill", "type": "BASE", "value": "$1",
+          "tags": [{ "type": "Condition", "var": "KillingBlowIsCritical" }]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "recover_X_mana_on_killing_blows_which_are_critical_hits",
+      "source_note": "Only the killing hit qualifies. The on-kill view applies the usual proxy and recovery restrictions.",
+      "examples": ["Recover 10 Mana when you Kill an Enemy with a Critical Hit"]
+    },
+    {
       "id": "stealth_movement_speed",
       "pattern": "^(\\d+(?:\\.\\d+)?)% increased movement speed while in stealth$",
       "mods": [
@@ -10020,6 +11519,26 @@
       "source_note": "1.0 Stealth mana regeneration rate rule gated on Condition:InStealth.",
       "examples": [
         "40% increased Mana Regeneration rate while in Stealth"
+      ]
+    },
+    {
+      "id": "shade_maximum_life",
+      "pattern": "shades have (\\d+(?:\\.\\d+)?)% increased maximum life",
+      "mods": [
+        {
+          "name": "ShadeLife",
+          "type": "INC",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "shade_maximum_life_+% in Stats and PassiveSkills, including Shade Life (node 14715)",
+      "source_note": "Scale the creating skill's skill_shade_base_maximum_life by additive Shade Life increases before the Resilient Shades multiplier. The follow-up attack and unrelated minions do not inherit this pool.",
+      "examples": [
+        "Shades have 13% increased maximum Life",
+        "[Shade|Shades] have 15% increased maximum Life"
       ]
     }
   ]

@@ -847,6 +847,7 @@ fn calculate_prepared_in_scope(
         session.prepare_giants_blood_dual_wielding();
     }
     inject_build_multipliers(&mut session, build, data);
+    inject_self_despair(&mut session, data);
     inject_spirit_reservation(&mut session, scope);
 
     // Core owns actor-derived values; build supplies starting attributes and equipment facts.
@@ -995,10 +996,8 @@ fn stage_build_view<'a>(build: &'a Build, data: &BuildData) -> Cow<'a, Build> {
         build = Cow::Owned(marked);
     }
 
-    // nameSpec-only gem references → skill_id backfilled before weapon-set
-    // auto-binding and gem quality distribution so nameless XML/builder imports
-    // resolve their required weapon class and gem property bonuses consistently.
-    if let Some(resolved) = resolve_name_spec_gems(&build, data) {
+    // Backfill skill_id before weapon-set binding and gem quality distribution.
+    if let Some(resolved) = resolve_gem_effect_ids(&build, data) {
         build = Cow::Owned(resolved);
     }
 
@@ -1037,32 +1036,37 @@ pub fn passive_jewel_state_in_view(
     crate::jewel_tree::passive_jewel_state(prepared, data)
 }
 
-/// Resolves a `GemSkillRef { skill_id: "", name_spec: Some(name) }`'s display name into
-/// a granted effect id. Normalization = lowercase + keep only alphanumerics; candidate
-/// ids have the `Player` suffix stripped (lineage variants like `PlayerTwo/Three` not
-/// matching is fine — their XML carries a skillId), and a support id additionally has
-/// the `Support` prefix stripped (`SupportAtzirisCommunionPlayer` → `atziriscommunion` =
-/// the normalized form of nameSpec "Atziri's Communion"). Returns None when nothing changed.
-fn resolve_name_spec_gems(build: &Build, data: &BuildData) -> Option<Build> {
+/// Resolves a missing effect id from the base gem's stable id, then its display name.
+fn resolve_gem_effect_ids(build: &Build, data: &BuildData) -> Option<Build> {
     use crate::build_data::normalize_gem_name as norm;
     let pending = build
         .socket_groups
         .iter()
         .flat_map(|g| &g.gem_skills)
-        .any(|gem| gem.skill_id.is_empty() && gem.name_spec.is_some());
+        .any(|gem| {
+            gem.skill_id.is_empty() && (gem.base_gem_id.is_some() || gem.name_spec.is_some())
+        });
     if !pending {
         return None;
     }
-    let lookup = data.effect_id_by_normalized_name();
-    // The view is cloned only once a name actually resolves.
     let mut out: Option<Build> = None;
     for (group_index, group) in build.socket_groups.iter().enumerate() {
         let mut group_resolved = false;
         for (gem_index, gem) in group.gem_skills.iter().enumerate() {
-            if gem.skill_id.is_empty()
-                && let Some(name) = &gem.name_spec
-                && let Some(id) = lookup.get(&norm(name))
-            {
+            if !gem.skill_id.is_empty() {
+                continue;
+            }
+            let id = gem
+                .base_gem_id
+                .as_deref()
+                .and_then(|id| data.skill_gems.get(id))
+                .and_then(|base| base.granted_effect_id.as_ref())
+                .filter(|id| data.granted_effects.contains_key(*id))
+                .or_else(|| {
+                    let name = gem.name_spec.as_deref()?;
+                    data.effect_id_by_normalized_name().get(&norm(name))
+                });
+            if let Some(id) = id {
                 out.get_or_insert_with(|| build.clone()).socket_groups[group_index].gem_skills
                     [gem_index]
                     .skill_id = id.clone();

@@ -41,7 +41,11 @@ export type BuildPlannerExportRequest = { code: string, name: string, all_loadou
 
 export type CharacterJson = { level: number, class_name: string, ascendancy_name: string, };
 
-export type DecodedWeaponSwap = { active: 1 | 2, alternate_items: Array<SlotItemJson>, exclusive_nodes: [Array<number>, Array<number>], };
+export type DecodedWeaponSwap = { active: 1 | 2, alternate_items: Array<SlotItemJson>, exclusive_nodes: [Array<number>, Array<number>],
+/**
+ * Original weapon set numbers, in runtime slot order. Omission means [1, 2].
+ */
+source_sets?: [number, number], };
 
 export type GemJson = { enabled?: boolean, count?: number, enable_global_1?: boolean, enable_global_2?: boolean, skill_id: string, level: number, quality: number, stat_set_index?: number, name_spec?: string,
 /**

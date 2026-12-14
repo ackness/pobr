@@ -141,10 +141,14 @@ pub struct Diagnosis {
     pub received_lines: Vec<ReceivedLine>,
 }
 
-/// Names the orchestrator consumes from item text or build structure rather
-/// than by querying the modifier database, so "never read" says nothing.
+/// Names consumed outside the character's own calculation, so a missing
+/// modifier read in that calculation is expected.
 /// Each with the consumer, as a ledger of line use names it.
 pub(crate) const READ_OUTSIDE_THE_DATABASE: &[(&str, &str)] = &[
+    (
+        "AllyManaRegenFromMaximumMana",
+        "outgoing Mana regeneration for party allies (party::import_member)",
+    ),
     (
         "GemProperty",
         "gem level and quality bonuses (skill_env::gem_property_bonuses)",
@@ -245,12 +249,19 @@ pub const READ_UNDER_A_STATE: &[(&str, ReadGate)] = &[
             config_option: Some(Cow::Borrowed("multiplierWitheredStackCount")),
         },
     ),
-    // `calc::taken::effective_applied_armour_for_category` uses the enemy hit category.
+    // `calc::taken::armour_defence` uses the enemy hit category and critical hit state.
     (
         "ArmourDefenseAgainstProjectileAttacks",
         ReadGate {
             state: Cow::Borrowed("the incoming enemy hit is a projectile attack"),
             config_option: Some(Cow::Borrowed("enemyDamageType")),
+        },
+    ),
+    (
+        "ArmourDefenseAgainstCriticalHits",
+        ReadGate {
+            state: Cow::Borrowed("the incoming enemy hit is critical"),
+            config_option: Some(Cow::Borrowed("enemyCritChance")),
         },
     ),
     // `calc::perform::damaging_ailment_for_pass` reads rate only for active ailments.
@@ -375,7 +386,29 @@ pub const READ_UNDER_A_STATE: &[(&str, ReadGate)] = &[
             config_option: None,
         },
     ),
-    // `rules::archon::expand` (combat snapshot).
+    // `calc::buff_pass` and `calc::perform`: source modifiers for recipient buffs.
+    (
+        "BannerElementalResistance",
+        ReadGate {
+            state: Cow::Borrowed("an enabled Banner is planted"),
+            config_option: Some(Cow::Borrowed("bannerPlanted")),
+        },
+    ),
+    (
+        "AllyLifeRegenFromMaximumLife",
+        ReadGate {
+            state: Cow::Borrowed("a modelled ally is in your Presence and can receive your auras"),
+            config_option: Some(Cow::Borrowed("multiplierMinionsInPresence")),
+        },
+    ),
+    (
+        "AllyLifeRegenFromBaseLifeRegen",
+        ReadGate {
+            state: Cow::Borrowed("a modelled ally is in your Presence and can receive your auras"),
+            config_option: Some(Cow::Borrowed("multiplierMinionsInPresence")),
+        },
+    ),
+    // `calc::archon::expand` (configured snapshot).
     (
         "ArchonMovementSpeed",
         ReadGate {
@@ -446,6 +479,48 @@ pub const READ_UNDER_A_STATE: &[(&str, ReadGate)] = &[
         "FlaskInstantRecovery",
         ReadGate {
             state: Cow::Borrowed("the equipped flask can apply instant recovery"),
+            config_option: None,
+        },
+    ),
+    (
+        "LifeFlaskInstantRecovery",
+        ReadGate {
+            state: Cow::Borrowed("the equipped Life Flask can apply instant recovery"),
+            config_option: None,
+        },
+    ),
+    (
+        "LifeFlaskRecoveryCanOverflow",
+        ReadGate {
+            state: Cow::Borrowed("a Life Flask is equipped"),
+            config_option: None,
+        },
+    ),
+    (
+        "LifeFlaskGuardOnUsePercent",
+        ReadGate {
+            state: Cow::Borrowed("a Life Flask is equipped"),
+            config_option: None,
+        },
+    ),
+    (
+        "ManaFlaskGuardOnUsePercent",
+        ReadGate {
+            state: Cow::Borrowed("a Mana Flask is equipped"),
+            config_option: None,
+        },
+    ),
+    (
+        "UtilityLifeFromManaFlaskPercent",
+        ReadGate {
+            state: Cow::Borrowed("exactly one Mana Flask is equipped"),
+            config_option: None,
+        },
+    ),
+    (
+        "UtilityManaFromLifeFlaskPercent",
+        ReadGate {
+            state: Cow::Borrowed("exactly one Life Flask is equipped"),
             config_option: None,
         },
     ),
@@ -592,6 +667,10 @@ pobr_calc::define_pass_registry! {
         MajorityRedSocketedSupports => "MajorityRedSocketedSupports",
         MajorityGreenSocketedSupports => "MajorityGreenSocketedSupports",
         MajorityBlueSocketedSupports => "MajorityBlueSocketedSupports",
+        PluralityRedSocketedSupports => "PluralityRedSocketedSupports",
+        PluralityGreenSocketedSupports => "PluralityGreenSocketedSupports",
+        PluralityBlueSocketedSupports => "PluralityBlueSocketedSupports",
+        StolenKalguuranSkill => "StolenKalguuranSkill",
         // `inject::inject_self_buff_exposure`: any enabled skill inflicts Incision.
         CanInflictIncision => "CanInflictIncision",
         // `inject::inject_enemy`: the config input of the same name.

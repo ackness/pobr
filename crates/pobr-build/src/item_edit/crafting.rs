@@ -10,21 +10,62 @@ use pobr_item::{ItemDraft, ItemEditError};
 
 use crate::BuildData;
 
+mod render;
+
 /// The crafting catalogue: bases with inherited class tags (the shared
 /// loader supplies tags absent from leaf base records) and spawnable mods.
 pub fn crafting_catalog(game: &GameData) -> Result<CraftCatalog, ItemEditError> {
-    // The shared loader supplies inherited class tags absent from leaf base records.
-    let bases: Vec<_> = game
+    let descriptions = game
+        .stat_descriptions()
+        .map_err(|e| ItemEditError::DataLoad(e.to_string()))?;
+    let pool = game
+        .mods()
+        .map_err(|e| ItemEditError::DataLoad(e.to_string()))?;
+    // Implicit references use stable mod IDs, not the displayed base name.
+    let by_id: std::collections::HashMap<_, _> = pool.iter().map(|m| (m.id.as_str(), m)).collect();
+    let bases = game
         .base_items()
         .map_err(|e| ItemEditError::DataLoad(e.to_string()))?
         .into_iter()
-        .map(CraftBase::from_game)
+        .map(|mut base| {
+            let ids = std::mem::take(&mut base.implicits);
+            let mut projected = CraftBase::from_game(base);
+            if projected.drop_level.is_some() {
+                let mut lines = Vec::new();
+                let mut missing = 0;
+                for id in ids {
+                    let (rendered, incomplete) = match (by_id.get(id.as_str()), &descriptions) {
+                        (Some(value), Some(desc)) => render::implicit_lines(value, desc),
+                        _ => (Vec::new(), true),
+                    };
+                    lines.extend(rendered);
+                    missing += u32::from(incomplete);
+                }
+                projected.implicits = Some(lines);
+                projected.missing_implicits = (missing > 0).then_some(missing);
+            }
+            projected
+        })
         .collect();
-    let mods: Vec<_> = game
-        .mods()
-        .map_err(|e| ItemEditError::DataLoad(e.to_string()))?
+    let mods = pool
         .into_iter()
-        .filter_map(CraftMod::from_game)
+        .filter_map(|value| {
+            if !matches!(value.generation_type, Some(1 | 2)) || value.group.is_none() {
+                return None;
+            }
+            let rendered = descriptions
+                .as_ref()
+                .and_then(|desc| render::render_lines(&value, desc, false));
+            let mut projected = CraftMod::from_game(value)?;
+            if let Some(lines) = rendered {
+                projected.lines = Some(lines.text);
+                projected.roll_lines = Some(lines.ranges);
+                if lines.steps.iter().any(|s| !s.is_empty()) {
+                    projected.roll_steps = Some(lines.steps);
+                }
+            }
+            Some(projected)
+        })
         .collect();
     Ok(CraftCatalog { bases, mods })
 }

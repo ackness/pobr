@@ -4,8 +4,8 @@
 //! https://www.poe2wiki.net/wiki/Dark_Effegy
 //!
 //! In particular this is NOT PoB2's `DPS MORE 100 * ChaosDebuff` (1 + N).
-//! The saved Lich's four eligible types are ED, Contagion, Decay and the
-//! Effigy's own supported Poison, not an unconditional four-shot base.
+//! The saved Lich's eligible types in 1.0 are ED, Contagion and the Effigy's
+//! own supported Poison. Profane Decay is now non-damaging.
 
 use pobr_build::{
     Build, CharacterIdentity, DataOrchestratorOptions, SocketGroup, calculate_with_data, diagnose,
@@ -47,6 +47,26 @@ fn calculate(build: &Build) -> OutputTable {
         &DataOrchestratorOptions::against_reference_enemy(),
     )
     .expect("calculate Effigy")
+}
+
+fn legacy_decay_data() -> pobr_build::BuildData {
+    let mut data = crate::test_data().clone();
+    // Model the historical damaging stat to keep testing its curse gating
+    // while the live data uses the non-damaging Decay stat.
+    for level in &mut data
+        .skill_stat_sets
+        .get_mut("TriggeredDecayingHexPlayer")
+        .unwrap()
+        .sets[0]
+        .levels
+    {
+        for stat in &mut level.stats {
+            if stat.stat == "base_decay_to_inflict_per_minute" {
+                stat.stat = "base_chaos_damage_to_deal_per_minute".into();
+            }
+        }
+    }
+    data
 }
 
 fn assert_count(output: &OutputTable, count: f64) {
@@ -267,6 +287,9 @@ fn poison_support_must_be_enabled_compatible_and_have_eligible_damage() {
 
 #[test]
 fn decay_belongs_to_a_compatible_enabled_curse_not_the_granted_child_list() {
+    let legacy = legacy_decay_data();
+    let options = DataOrchestratorOptions::against_reference_enemy();
+    let calculate = |build: &Build| calculate_with_data(build, &legacy, &options).unwrap();
     let curse = group("DespairPlayer").with_gem_skill(DECAY, 1);
     assert_count(&calculate(&effigy(&[], [curse.clone()])), 1.0);
     let mut disabled = curse.clone();
@@ -297,6 +320,9 @@ fn decay_belongs_to_a_compatible_enabled_curse_not_the_granted_child_list() {
 
 #[test]
 fn curse_limit_and_strongest_copy_selection_gate_decay() {
+    let legacy = legacy_decay_data();
+    let options = DataOrchestratorOptions::against_reference_enemy();
+    let calculate = |build: &Build| calculate_with_data(build, &legacy, &options).unwrap();
     let supported = group("DespairPlayer").with_gem_skill(DECAY, 1);
     // Slot priority deliberately puts the unlinked Temporal Chains first
     // at the one-curse limit. An enabled but rejected curse adds no DoT.
@@ -314,7 +340,7 @@ fn curse_limit_and_strongest_copy_selection_gate_decay() {
     assert_count(&one, 1.0);
     let two = calculate_with_data(
         &build,
-        crate::test_data(),
+        &legacy,
         &DataOrchestratorOptions {
             extra_modifier_texts: vec!["You can apply an additional Curse".into()],
             ..DataOrchestratorOptions::against_reference_enemy()
@@ -348,7 +374,7 @@ fn curse_limit_and_strongest_copy_selection_gate_decay() {
                 group("TemporalChainsPlayer").with_gem_skill(DECAY, 1),
             ],
         ),
-        crate::test_data(),
+        &legacy,
         &DataOrchestratorOptions {
             extra_modifier_texts: vec!["You can apply an additional Curse".into()],
             ..DataOrchestratorOptions::against_reference_enemy()
@@ -360,7 +386,7 @@ fn curse_limit_and_strongest_copy_selection_gate_decay() {
 }
 
 #[test]
-fn saved_lich_shape_has_four_types_not_four_times_every_configuration() {
+fn saved_lich_counts_its_three_damaging_types_with_current_decay() {
     let mut ed = group("EssenceDrainPlayer");
     ed.gem_skills[0].stat_set_index = Some(2);
     let mut build = effigy(
@@ -395,19 +421,21 @@ fn saved_lich_shape_has_four_types_not_four_times_every_configuration() {
     .main_skill
     .unwrap();
     assert_eq!(selected.skill_id, "DarkEffigyProjectilePlayer");
-    let four = calculate(&build);
-    assert_count(&four, 4.0);
+    let three = calculate(&build);
+    assert_count(&three, 3.0);
     assert!(
-        four.poison_dps > 0.0,
+        three.poison_dps > 0.0,
         "do not erase supported Poison for PoB parity"
     );
     // Standard DPS remains one totem. Full DPS owns the saved count.
     build.socket_groups[0].gem_skills[0].count = Some(1.0);
-    assert_eq!(calculate(&build).dps, four.dps);
+    assert_eq!(calculate(&build).dps, three.dps);
+    build.socket_groups[3].gem_skills[1].enabled = false;
+    assert_eq!(calculate(&build).dps, three.dps);
     build.socket_groups[2].enabled = false;
-    assert_count(&calculate(&build), 3.0);
-    build.socket_groups[0].gem_skills[1].enabled = false;
     assert_count(&calculate(&build), 2.0);
+    build.socket_groups[0].gem_skills[1].enabled = false;
+    assert_count(&calculate(&build), 1.0);
 }
 
 #[test]

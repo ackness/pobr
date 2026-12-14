@@ -329,6 +329,9 @@ fn gain_for_hit(
 }
 
 fn fill_leech_gain(env: &mut Env, hit: &[(DamageType, f64)], crit: &[(DamageType, f64)]) {
+    if env.player.mod_db.flag(&env.cfg, "PoisonWithoutHit") {
+        return;
+    }
     let out = &env.player.output;
     let pools = [out.life, out.mana, out.energy_shield];
     let resources = [

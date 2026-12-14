@@ -208,7 +208,7 @@ impl Env {
             minion_modifiers,
             ally_buff_mods,
             infusion,
-            origin.picked_monster,
+            &origin,
             &self.cfg.constants.monster_scaling,
         );
         super::write_summoned_minion_multipliers(&mut self.player.mod_db, limit, &def.id);

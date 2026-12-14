@@ -313,14 +313,15 @@ fn apply_buff_multiplier_backfill(session: &mut SourceWriter, specs: &[pobr_calc
 
 /// Socketed supports in enabled groups, using the game's SkillGems.GemColour:
 /// 1 = strength/red, 2 = dexterity/green, 3 = intelligence/blue.
-/// Crystallised Immunities requires a strict majority (more than half of all
-/// socketed supports), distinct from Gem Studded's most numerous colour.
+/// Legacy majority lines require more than half of all supports. The current
+/// Crystallised Immunities text requires more of one colour than any other.
 pub(super) fn inject_support_gem_counts(
     session: &mut CalculationSession,
     build: &Build,
     data: &BuildData,
 ) {
     let (mut r, mut g, mut b) = (0.0_f64, 0.0_f64, 0.0_f64);
+    let mut white = 0.0_f64;
     let mut total = 0.0;
     for group in build.enabled_socket_groups() {
         for gem_id in &group.gem_ids {
@@ -335,6 +336,7 @@ pub(super) fn inject_support_gem_counts(
                 Some(1) => r += 1.0,
                 Some(2) => g += 1.0,
                 Some(3) => b += 1.0,
+                Some(4) => white += 1.0,
                 _ => {}
             }
         }
@@ -342,10 +344,18 @@ pub(super) fn inject_support_gem_counts(
     session.set_multiplier("RedSupportGems", r);
     session.set_multiplier("GreenSupportGems", g);
     session.set_multiplier("BlueSupportGems", b);
-    for (colour, count) in [("Red", r), ("Green", g), ("Blue", b)] {
+    for (colour, count, other) in [
+        ("Red", r, g.max(b)),
+        ("Green", g, r.max(b)),
+        ("Blue", b, r.max(g)),
+    ] {
         session.set_condition(
             format!("Majority{colour}SocketedSupports"),
             count > total / 2.0,
+        );
+        session.set_condition(
+            format!("Plurality{colour}SocketedSupports"),
+            count > other.max(white),
         );
     }
     // Gemling "Gem Studded" (CalcSetup.lua:2594-2601): exactly one colour counts as
@@ -694,6 +704,7 @@ pub(super) fn inject_main_skill_mods(
             group,
             data,
             skill_id,
+            ctx.main.main_stat_set_index,
             super::skill::resolve::gemling_quality_flag(build, data),
         ));
         session.add_modifiers(super::skill::mods::skill_timing_modifiers(
@@ -730,12 +741,17 @@ pub(super) fn inject_main_skill_mods(
             group,
             data,
             skill_id,
+            ctx.main.main_stat_set_index,
             super::skill::resolve::gemling_quality_flag(build, data),
         ));
         // 1b-i-d. The selected statSet's dotIs* flags → `DotIs<X>` FLAG (booleans hung
         //         directly on statSet baseMods; calc::skill_dot preserves the dotCfg
         //         bits based on these).
-        session.add_modifiers(dot_flag_modifiers(group, data, skill_id));
+        session.add_modifiers(dot_flag_modifiers(
+            data,
+            skill_id,
+            ctx.main.main_stat_set_index,
+        ));
         // Without an explicit corpse-Life assumption, use the same monster
         // level as enemy mitigation, including the selected tier's floor.
         session.add_modifiers(corpse_explosion_modifiers(
@@ -1244,6 +1260,26 @@ pub(super) fn inject_self_buff_exposure(
     }
 }
 
+/// An item-granted curse on the wearer has no socketed gem, supports or
+/// enemy slot. Supply its unscaled stat before buffs modify the character.
+pub(super) fn inject_self_despair(session: &mut CalculationSession, data: &BuildData) {
+    if !session.has_flag("SelfDespair") {
+        return;
+    }
+    let stats = data.effect_stats("DespairPlayer", 1, 0, None);
+    if let Some(stat) = stats
+        .base
+        .iter()
+        .find(|stat| stat.stat == "base_skill_buff_chaos_damage_resistance_%_to_apply")
+    {
+        session.set_stat("SelfDespairChaosResistance", stat.value);
+    } else {
+        session.record_unsupported_modifier_text(
+            "Self Despair: missing level-one Chaos Resistance".to_owned(),
+        );
+    }
+}
+
 /// Reads the complete source database before actor snapshots and condition
 /// bridging, under the build's multipliers ([`inject_build_multipliers`]).
 pub(super) fn inject_spirit_reservation(
@@ -1306,16 +1342,17 @@ pub(super) fn stage_inject_jewels(
                 })
                 .cloned(),
         );
-        for (kind, inc) in [
-            ("Small", radius.small_effect_inc),
-            ("Notable", radius.notable_effect_inc),
-        ] {
-            if inc > 0 {
-                radius_texts.push(format!(
-                    "{inc}% increased Effect of {kind} Passive Skills in Radius"
-                ));
-            }
-        }
+        radius_texts.extend(
+            radius
+                .tree_texts
+                .iter()
+                .filter(|line| {
+                    ["Small", "Notable"]
+                        .into_iter()
+                        .any(|kind| crate::xml_build::radius_passive_effect(line, kind).is_some())
+                })
+                .cloned(),
+        );
         if let Some(label) = &radius.radius_label {
             radius_texts.push(format!("Upgrades Radius to {label}"));
         }

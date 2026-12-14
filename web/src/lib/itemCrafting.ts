@@ -4,7 +4,10 @@ import { bindT, slotLabel, type Lang } from './i18n';
 import { legacyGameLocale } from './gameLocales';
 import { chineseScript } from './chinese';
 
-export interface CraftBase extends TradeBase { id: string; itemClass: string; displayNames?: CraftingMetadata['bases'][number]['display_names'] }
+export interface CraftBase extends TradeBase {
+  id: string; itemClass: string; displayNames?: CraftingMetadata['bases'][number]['display_names'];
+  dropLevel?: number; missingImplicits?: number;
+}
 export interface CraftCatalog extends TradeCatalog { bases: CraftBase[]; missingMods: number }
 export function craftBaseDisplayName(base: CraftBase, lang: Lang, fallback: string): string {
   const locale = legacyGameLocale(lang);
@@ -25,7 +28,7 @@ export const itemClassName = (name: string, lang?: Lang) => (lang ? fixedItemCla
   Amulet: 'Amulets', Belt: 'Belts', BodyArmour: 'Body Armours',
   Boots: 'Boots', Gloves: 'Gloves', Helmet: 'Helmets', Ring: 'Rings',
   LifeFlask: 'Life Flasks', ManaFlask: 'Mana Flasks', Charm: 'Charms',
-  OneHandSword: 'One Hand Swords', TwoHandSword: 'Two Hand Swords', OneHandAxe: 'One Hand Axes',
+  OneHandSword: 'One Hand Swords', TwoHandSword: 'Two Hand Swords', Dagger: 'Daggers', TrapTool: 'Traps', OneHandAxe: 'One Hand Axes',
   TwoHandAxe: 'Two Hand Axes', OneHandMace: 'One Hand Maces', TwoHandMace: 'Two Hand Maces',
   Bow: 'Bows', Crossbow: 'Crossbows', Staff: 'Staves', Wand: 'Wands', Sceptre: 'Sceptres',
   Shield: 'Shields', TowerShield: 'Tower Shields', CrestShield: 'Crest Shields',
@@ -58,24 +61,72 @@ export function defaultCraftClass(catalog: CraftCatalog, slot: string | null | u
     ?? (catalog.bases.some(base => base.itemClass === 'Ring') ? 'Ring' : catalog.bases[0]?.itemClass ?? '');
 }
 
-/** Game IDs/tags/weights determine eligibility; the shared display catalogue supplies text. */
-export function craftingCatalog(game: CraftingMetadata, display: TradeCatalog): CraftCatalog {
+// Slot families for local drafts. No trade API category or stat ID is inferred.
+const equipmentCategories = new Map(Object.entries({
+  'One Hand Sword': 'weapon.onesword', 'Two Hand Sword': 'weapon.twosword',
+  Dagger: 'weapon.dagger', TrapTool: 'weapon.traptool', Spear: 'weapon.spear',
+  'One Hand Mace': 'weapon.onemace', 'Two Hand Mace': 'weapon.twomace',
+  Crossbow: 'weapon.crossbow', Bow: 'weapon.bow', Warstaff: 'weapon.warstaff',
+  Wand: 'weapon.wand', Staff: 'weapon.staff', Sceptre: 'weapon.sceptre', Talisman: 'weapon.talisman',
+  'Body Armour': 'armour.chest', Gloves: 'armour.gloves', Helmet: 'armour.helmet', Boots: 'armour.boots',
+  Shield: 'armour.shield', Targe: 'armour.shield', Buckler: 'armour.shield', Focus: 'armour.focus',
+  TowerShield: 'armour.shield', CrestShield: 'armour.shield', Quiver: 'armour.quiver',
+  Amulet: 'accessory.amulet', Belt: 'accessory.belt', Ring: 'accessory.ring',
+}));
+
+export function equipmentCategory(itemClass: string) {
+  return equipmentCategories.get(itemClass);
+}
+
+function equipmentBase(base: CraftingMetadata['bases'][number]): TradeBase | undefined {
+  const category = equipmentCategory(base.item_class);
+  const id = base.id.split('/').at(-1) ?? '';
+  // Keep unique-only, special and unreleased placeholders out of the rare crafter.
+  if (!category || base.mod_domain !== 1 || !base.drop_level || base.drop_level > 100
+    || !/^Four[A-Za-z]+\d/.test(id) || /Unique|Demigod|Ascendancy/.test(id)) return;
+  return { name: base.name, category, level: 1, requirement_known: false,
+    tags: base.tags, affix_limit: 3, implicits: base.implicits ?? [] };
+}
+
+/** Project only onto local drafts. The market's stat IDs and queryable bases remain independent. */
+export function craftingCatalog(game: CraftingMetadata, display: TradeCatalog, jewelsOnly = false): CraftCatalog {
   const basesByName = new Map(display.bases.map(base => [base.name, base]));
+  const ambiguous = new Set<string>();
+  const seen = new Set<string>();
+  for (const base of game.bases) {
+    if (seen.has(base.name)) ambiguous.add(base.name);
+    seen.add(base.name);
+  }
   // Text imports resolve colliding names to the last game record in BuildData too.
   const canonicalBases = [...new Map(game.bases.map(base => [base.name, base])).values()];
   const bases = canonicalBases.flatMap(base => {
-    const shown = basesByName.get(base.name);
-    return shown ? [{ ...shown, id: base.id, itemClass: base.item_class, displayNames: base.display_names,
-      tags: [...new Set(['default', ...base.tags])], domain: String(base.mod_domain) }] : [];
+    const legacy = basesByName.get(base.name);
+    if (jewelsOnly && legacy?.category !== 'jewel') return [];
+    const shown = legacy ?? (!ambiguous.has(base.name) && equipmentBase(base));
+    if (!shown) return [];
+    // Variant selectors and granted skills may exist only in the compatibility text.
+    const preserveLegacy = legacy && (base.missing_implicits || !base.implicits?.length
+      || legacy.implicits.some(line => /\{variant:|Grants Skill:/i.test(line)));
+    return [{ ...shown, id: base.id, itemClass: base.item_class, displayNames: base.display_names,
+      implicits: preserveLegacy ? legacy.implicits : base.implicits ?? shown.implicits,
+      dropLevel: base.drop_level, missingImplicits: base.missing_implicits,
+      tags: [...new Set(['default', ...base.tags])], domain: String(base.mod_domain) }];
   }).sort((a, b) => a.itemClass.localeCompare(b.itemClass) || a.level - b.level || a.name.localeCompare(b.name));
   const textById = new Map(display.mods.map(mod => [mod.id.slice(mod.id.indexOf(':') + 1), mod]));
   let missingMods = 0;
   const mods = game.mods.flatMap(mod => {
-    if (!bases.some(base => base.domain === String(mod.domain)
+    const desecrated = mod.domain === 28 && mod.id.startsWith('AbyssMod');
+    const targetDomain = desecrated ? '1' : String(mod.domain);
+    if (!bases.some(base => base.domain === targetDomain
       && (mod.spawn_weights.find(({ tag }) => base.tags.includes(tag))?.weight ?? 0) > 0)) return [];
-    const shown = textById.get(mod.id);
+    // The tier selector shows the maximum, whereas the new draft starts at
+    // the actual midpoint supplied by the backend, including unit conversion.
+    const shown = mod.lines?.length && mod.lines.length === mod.roll_lines?.length
+      ? { lines: mod.roll_lines.map(line => line.replace(/\(-?\d+(?:\.\d+)?-(-?\d+(?:\.\d+)?)\)/g, '$1')),
+        roll_lines: mod.roll_lines, stats: [], nativeMidpoint: mod.lines, rollSteps: mod.roll_steps }
+      : textById.get(mod.id);
     if (!shown?.roll_lines || shown.roll_lines.length !== shown.lines.length) { missingMods++; return []; }
-    return [{ ...shown, id: mod.id, group: mod.group, kind: mod.kind, level: mod.level,
+    return [{ ...shown, id: mod.id, group: mod.group, kind: mod.kind, level: mod.level, desecrated,
       domain: String(mod.domain), weights: mod.spawn_weights.map(({ tag, weight }) => [tag, weight] as [string, number]) }];
   });
   return { bases, mods, missingMods };
@@ -87,7 +138,8 @@ export function baseDraftText(base: TradeBase, rarity: 'NORMAL' | 'MAGIC' | 'RAR
   if (!Number.isInteger(itemLevel) || itemLevel < 1 || itemLevel > 100
     || !Number.isInteger(quality) || quality < 0 || quality > 20) throw new Error('invalid-draft');
   return [`Rarity: ${rarity}`, ...(rarity === 'RARE' ? [base.name] : []), base.name,
-    `Item Level: ${itemLevel}`, `Quality: ${quality}`, `LevelReq: ${base.level}`,
+    `Item Level: ${itemLevel}`, `Quality: ${quality}`,
+    ...(base.requirement_known === false ? [] : [`LevelReq: ${base.level}`]),
     ...(base.radius ? [`Radius: ${base.radius}`] : []),
     `Implicits: ${base.implicits.length}`, ...base.implicits].join('\n');
 }

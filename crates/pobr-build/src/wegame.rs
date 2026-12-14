@@ -958,6 +958,7 @@ pub fn decode_wegame_share<E>(
         }],
         active_skill_set: 1,
         weapon_swap: Some(DecodedWeaponSwap {
+            source_sets: None,
             active: 1,
             alternate_items,
             exclusive_nodes,

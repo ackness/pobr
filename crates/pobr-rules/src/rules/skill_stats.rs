@@ -10,7 +10,7 @@ use pobr_calc::calc::constants::{SORCERY_WARD_AEGIS, SORCERY_WARD_ELEMENTAL_AEGI
 use pobr_data::catalog::SkillDamageStat;
 use pobr_data::prelude::*;
 
-use crate::{CalcConfig, ModTag, ModValue, Modifier};
+use crate::{ModTag, ModValue, Modifier};
 
 /// The ailment each element builds up on its own.
 const ELEMENTAL_AILMENTS: [(&str, &str); 3] = [
@@ -168,6 +168,9 @@ pub fn minion_modifiers(stat: &str, value: f64, minions: SummonedMinions) -> Opt
     minion_modifiers_impl(stat, value, minions)
 }
 
+/// Native inherent damage bonus used by Raise Spectre and Tame Beast in 1.0.
+pub const HIDDEN_MINION_DAMAGE: &str = "active_skill_hidden_minion_damage_+%_final";
+
 fn minion_modifiers_impl(
     stat: &str,
     value: f64,
@@ -176,6 +179,8 @@ fn minion_modifiers_impl(
     let modifier = match stat {
         // "Minions deal {0}% more damage", of the summoning skill itself.
         "active_skill_minion_damage_+%_final"
+        // The game gives Tame Beast and Raise Spectre a native minion bonus.
+        | HIDDEN_MINION_DAMAGE
         // Feeding Frenzy: "Minions from Supported Skills deal {0}% more
         // Damage".
         | "feeding_frenzy_minion_damage_+%_final"
@@ -324,6 +329,15 @@ pub fn skill_modifiers(stat: &str, value: f64) -> Option<Vec<Modifier>> {
     skill_modifiers_with_charge_benefit(stat, value, 0.0)
 }
 
+fn inhibition_damage(value: f64, held: &str, damage: [&str; 2]) -> Vec<Modifier> {
+    damage
+        .into_iter()
+        .map(|name| {
+            Modifier::number(name, ModType::More, value).with_tag(ModTag::condition(held, false))
+        })
+        .collect()
+}
+
 /// Like [`skill_modifiers`], also scaling consumed-charge effect stats by
 /// [`consumed_charge_benefit_multiplier`] when `double_chance > 0`.
 pub fn skill_modifiers_with_charge_benefit(
@@ -339,6 +353,61 @@ pub fn skill_modifiers_with_charge_benefit(
         upper: false,
     };
     match stat {
+        // GrantedEffectStatSets gives these supports a MORE modifier for the
+        // other two elements while the matching Elemental Infusion is held.
+        "support_cold_inhibitor_fire_and_lightning_damage_+%_final_if_you_have_a_cold_infusion" => {
+            Some(inhibition_damage(
+                value,
+                "HasColdInfusion",
+                ["FireDamage", "LightningDamage"],
+            ))
+        }
+        "support_fire_inhibitor_cold_and_lightning_damage_+%_final_if_you_have_a_fire_infusion" => {
+            Some(inhibition_damage(
+                value,
+                "HasFireInfusion",
+                ["ColdDamage", "LightningDamage"],
+            ))
+        }
+        "support_lightning_inhibitor_fire_and_cold_damage_+%_final_if_you_have_a_lightning_infusion" => {
+            Some(inhibition_damage(
+                value,
+                "HasLightningInfusion",
+                ["FireDamage", "ColdDamage"],
+            ))
+        }
+        "support_infusion_inhibitor_damage_+%_final_if_you_have_infusion" => Some(vec![
+            Modifier::number("Damage", ModType::More, value).with_tag(ModTag::ConditionAnyOf {
+                vars: ["HasFireInfusion", "HasColdInfusion", "HasLightningInfusion"]
+                    .map(str::to_owned)
+                    .into(),
+                negated: false,
+            }),
+        ]),
+        // The selected form and the affected skill's consumed snapshot are
+        // resolved before mapping, using the same linked-support judgement.
+        "cannot_consume_infusions"
+        | "cannot_consume_cold_infusions"
+        | "cannot_consume_fire_infusions"
+        | "cannot_consume_lightning_infusions" => Some(Vec::new()),
+        "arc_chains_gained_from_infusion_consumption" => Some(vec![
+            Modifier::number("ChainCountMax", ModType::Base, value)
+                .with_tag(ModTag::condition("ArcLightningInfused", false)),
+        ]),
+        "arc_damage_+%_final_from_infusion_consumption" => Some(vec![
+            Modifier::number("Damage", ModType::More, value)
+                .with_tag(ModTag::condition("ArcLightningInfused", false)),
+        ]),
+        // Quench spends one Frenzy Charge on the skill that triggers Buried
+        // Blade. The Blade's own bonus depends on the triggering use.
+        "support_buried_blade_%_damage_to_gain_as_cold_when_consuming_frenzy_charges_for_chilled_ground" => {
+            Some(vec![
+                Modifier::number("DamageGainAsCold", ModType::Base, value)
+                    .with_tag(ModTag::condition("CreatesBuriedBlades", false))
+                    .with_tag(has_frenzy())
+                    .with_tag(can_consume()),
+            ])
+        }
         "lightning_spear_additional_number_to_split_when_charged" => Some(vec![
             Modifier::number("SplitCount", ModType::Base, scaled)
                 .with_tag(has_frenzy())
@@ -514,6 +583,19 @@ fn skill_modifiers_impl(stat: &str, value: f64) -> Option<Vec<Modifier>> {
         "support_derange_damage_over_time_+%_final" => Some(vec![
             Modifier::number("Damage", ModType::More, value).with_flags(ModFlags::DOT),
         ]),
+        // GrantedEffectStatSets gives these skills a separate rate for the
+        // non-damaging Decay debuff. The SupportDecayPlayer damage penalty
+        // below belongs to the skill's damage channel.
+        "base_decay_to_inflict_per_minute" => Some(vec![Modifier::number(
+            "DecayInflicted",
+            ModType::Base,
+            value / 60.0,
+        )]),
+        "support_decay_decay_inflicted_+%_final" => Some(vec![Modifier::number(
+            "DecayInflicted",
+            ModType::More,
+            value,
+        )]),
         // 1.0 support gem MORE multipliers missing from the legacy stat map.
         "support_echoing_cry_damage_+%_final"
         | "support_decay_damage_+%_final"
@@ -644,6 +726,18 @@ fn skill_modifiers_impl(stat: &str, value: f64) -> Option<Vec<Modifier>> {
             ModType::Base,
             value,
         )]),
+        // These stat sets give the maximum number of concurrent orbs.
+        "orb_of_storms_base_maximum_number_of_orbs" | "solar_orb_base_maximum_number_of_orbs" => {
+            Some(vec![Modifier::number("OrbLimitBase", ModType::Base, value)])
+        }
+        "skill_shade_base_maximum_life" => Some(vec![Modifier::number(
+            "ShadeLifeBase",
+            ModType::Base,
+            value,
+        )]),
+        "support_shade_maximum_life_+%_final" => {
+            Some(vec![Modifier::number("ShadeLife", ModType::More, value)])
+        }
         // The action's own movement penalty, with Mobility/Deliberation
         // modifying the penalty rather than the character's movement speed.
         "movement_speed_+%_final_while_performing_action" => Some(vec![Modifier::number(
@@ -676,6 +770,9 @@ fn skill_modifiers_impl(stat: &str, value: f64) -> Option<Vec<Modifier>> {
             value,
         )]),
 
+        "display_fake_attack_hit_poison" => Some(vec![
+            Modifier::number("PoisonChance", ModType::Base, 100.0).with_flags(ModFlags::ATTACK),
+        ]),
         // The selected effect deals no damage; secondary explosions have
         // their own stat sets without this stat.
         "base_deal_no_damage" => Some(vec![Modifier::flag("DealNoDamage")]),
@@ -740,6 +837,16 @@ fn skill_modifiers_impl(stat: &str, value: f64) -> Option<Vec<Modifier>> {
                     None,
                 )),
         ]),
+        // Graven Stakes' explosion uses the stack count on the attached target.
+        "graven_stakes_explosion_hit_damage_+%_final_per_impale_on_attached_target" => Some(vec![
+            Modifier::number("Damage", ModType::More, value)
+                .with_keyword_flags(KeywordFlags::HIT)
+                .with_tag(ModTag::multiplier(
+                    pobr_calc::calc::PassMultiplier::ImpalesOnTarget.as_str(),
+                    1.0,
+                    None,
+                )),
+        ]),
         "detonating_arrow_all_damage_%_to_gain_as_fire_per_stage" => Some(vec![
             Modifier::number("DamageGainAsFire", ModType::Base, value).with_tag(
                 ModTag::multiplier(pobr_calc::calc::channel::STAGES, 1.0, None),
@@ -792,6 +899,12 @@ fn skill_modifiers_impl(stat: &str, value: f64) -> Option<Vec<Modifier>> {
                 value,
             )])
         }
+        // Armour Implosion's damage multiplier depends on the selected target's rarity.
+        "active_skill_damage_+%_final_vs_unique_enemies" => Some(vec![
+            Modifier::number("Damage", ModType::More, value)
+                .with_tag(ModTag::condition("Effective", false))
+                .with_tag(ModTag::condition("Unique", false)),
+        ]),
         // "{0}% more damage with Hits for blasts originating from a Unique enemy".
         "snap_damage_+%_final_if_created_from_unique" => Some(vec![
             Modifier::number("Damage", ModType::More, value)
@@ -1139,7 +1252,9 @@ fn global_skill_modifiers(stat: &str, value: f64) -> Option<Vec<Modifier>> {
         | "support_cooldown_reduction_cooldown_recovery_+%"
         | "grenade_skill_cooldown_speed_+%" => ("CooldownRecovery", ModType::Inc, value),
         "base_cooldown_speed_+%_final" => ("CooldownRecovery", ModType::More, value),
-        "active_skill_area_of_effect_+%_final" => ("AreaOfEffect", ModType::More, value),
+        "active_skill_area_of_effect_+%_final" | "sand_disk_final_area_of_effect_+%_final" => {
+            ("AreaOfEffect", ModType::More, value)
+        }
         "active_skill_area_of_effect_radius_+%_final" => {
             ("AreaOfEffectRadius", ModType::More, value)
         }
@@ -1207,6 +1322,12 @@ fn global_skill_modifiers(stat: &str, value: f64) -> Option<Vec<Modifier>> {
         "warcry_empowers_per_X_monster_power" => ("WarcryPowerPer", ModType::Base, value),
         "warcry_empowers_per_X_monster_power_mp_cap" => ("WarcryPowerCap", ModType::Base, value),
         "grenade_skill_%_chance_to_explode_twice" => ("GrenadeActivateTwice", ModType::Base, value),
+        "inflict_impale_X_times_on_hit" => ("ImpalesOnHit", ModType::Base, value),
+        "active_skill_impale_magnitude_+%_final" => ("ImpaleEffect", ModType::More, value),
+        "impale_magnitude_+%" => ("ImpaleEffect", ModType::Inc, value),
+        "extract_up_to_X_additional_impale_stacks_on_hit" => {
+            ("AdditionalImpalesExtracted", ModType::Base, value)
+        }
         _ => return global_skill_flag_or_compound_modifiers(stat, value),
     };
     Some(vec![Modifier::number(single.0, single.1, single.2)])
@@ -1215,6 +1336,7 @@ fn global_skill_modifiers(stat: &str, value: f64) -> Option<Vec<Modifier>> {
 fn global_skill_flag_or_compound_modifiers(stat: &str, value: f64) -> Option<Vec<Modifier>> {
     let flags: &[&str] = match stat {
         "spell_damage_modifiers_apply_to_skill_dot" => &["DotIsSpell"],
+        "is_sand_disk_stat_set" => &["Condition:SandDiskStatSet"],
         "projectile_damage_modifiers_apply_to_skill_dot" => &["DotIsProjectile"],
         "poison_duration_is_skill_duration" => &["PoisonDurationIsSkillDuration"],
         "hits_ignore_enemy_fire_resistance" => &["IgnoreFireResistance"],
@@ -1239,6 +1361,12 @@ fn global_skill_flag_or_compound_modifiers(stat: &str, value: f64) -> Option<Vec
         "never_ignite" => &["CannotIgnite"],
         "never_chill" => &["CannotChill"],
         "cannot_cause_bleeding" => &["CannotBleed"],
+        "cannot_impale" => &["CannotImpale"],
+        "inflict_X_impales_on_hit_per_monster_power" => &["ImpalesOnHitPerMonsterPower"],
+        "cannot_extract_impale" => &["CannotExtractImpale"],
+        "spells_can_extract_impale" => &["SpellsCanExtractImpale"],
+        "impales_are_spectral" => &["SpectralImpales"],
+        "base_cold_damage_can_impale" => &["ColdCanImpale"],
         "never_freeze_or_chill" => &["CannotFreeze", "CannotChill"],
         "active_skill_never_freeze_shock_ignite" => {
             &["CannotFreeze", "CannotShock", "CannotIgnite"]
@@ -1537,22 +1665,15 @@ pub(crate) fn player_buff_effect_name(stat: &str) -> Option<&'static str> {
 pub(crate) fn flame_wall_projectile_modifier(
     stat: &str,
     value: f64,
-    cfg: &CalcConfig,
+    infused: bool,
 ) -> Option<Modifier> {
-    if !cfg.condition("FlameWallAddedDamage") {
-        return None;
-    }
     let name = match stat {
         "flame_wall_minimum_added_fire_damage" => "FireDamageMin",
         "flame_wall_maximum_added_fire_damage" => "FireDamageMax",
-        "flame_wall_minimum_added_lightning_damage_to_add_to_projectile"
-            if cfg.condition("FlameWallInfused") =>
-        {
+        "flame_wall_minimum_added_lightning_damage_to_add_to_projectile" if infused => {
             "LightningDamageMin"
         }
-        "flame_wall_maximum_added_lightning_damage_to_add_to_projectile"
-            if cfg.condition("FlameWallInfused") =>
-        {
+        "flame_wall_maximum_added_lightning_damage_to_add_to_projectile" if infused => {
             "LightningDamageMax"
         }
         _ => return None,

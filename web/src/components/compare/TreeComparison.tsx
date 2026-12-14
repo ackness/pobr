@@ -185,7 +185,7 @@ function LoadedTreeComparison({ a, b, before, after, nodesA, nodesB, sameVersion
       </svg>
       <TooltipProvider><Tooltip open={hover !== null} onOpenChange={open => { if (!open) setHover(null); }}>
         <TooltipTrigger render={<span aria-hidden="true" style={{ position: 'fixed', left: hover?.x ?? 0, top: hover?.y ?? 0, width: 1, height: 1, pointerEvents: 'none' }} />} />
-        {hover && <TooltipContent className="app-tooltip">{hoverName} · #{hover.node.skill}</TooltipContent>}
+        {hover && <TooltipContent className="app-tooltip pointer-events-none [&_*]:pointer-events-none">{hoverName} · #{hover.node.skill}</TooltipContent>}
       </Tooltip></TooltipProvider>
     </>;
   const inspect = <label className="compare-tree-inspect">{inspectLabel}<AppSelectControl value={selected?.key ?? ''} onChange={event => {

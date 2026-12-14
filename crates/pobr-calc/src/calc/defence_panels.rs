@@ -93,8 +93,9 @@ fn luck_transform(chance_pct: f64, lucky: bool, unlucky: bool) -> f64 {
 /// - Spell ceiling (:995-998): the `SpellBlockChanceMaxIsBlockChanceMax` flag
 ///   → same as the attack ceiling; otherwise `Override ‖ (ΣBASE
 ///   BaseSpellBlockChanceMax + ΣBASE SpellBlockChanceMax)`, capped.
-/// - Spell (:1003-1014): the `SpellBlockChanceIsBlockChance` flag → mirrors
-///   the attack variants exactly; otherwise `ΣBASE SpellBlockChance ×
+/// - Spell: 1.0 generic block applies to blockable hits. A separate
+///   spell base still uses its own modifiers. The explicit equality flag
+///   mirrors both attack variants. Legacy bases use `ΣBASE SpellBlockChance ×
 ///   mod(SpellBlockChance)`, capped; spell projectile =
 ///   `max(spell + ΣBASE ProjectileSpellBlockChance × mod, projectile, 0)`.
 /// - `CannotBlockAttacks`/`CannotBlockSpells` (:1026-1033) → zeroes the corresponding variants.
@@ -138,13 +139,19 @@ pub fn calc_block(db: &ModDb, cfg: &CalcConfig) -> BlockResult {
             * scaling_mod(db, cfg, &block_names))
     .clamp(0.0, block_max);
 
-    // :995-998 spell block chance ceiling.
+    // Generic Block in 1.0 covers strikes and projectiles regardless of
+    // the hit's source. Keep a distinct spell base when explicitly given.
+    let shared = cfg.constants.poe_1_0_enemy_rules
+        && !cfg.legacy_spell_block
+        && !db
+            .named("SpellBlockChance")
+            .any(|m| m.mod_type == ModType::Base && m.matches(cfg));
     let spell_max = if db.flag(cfg, "SpellBlockChanceMaxIsBlockChanceMax") {
         block_max
     } else {
         db.override_(cfg, "SpellBlockChanceMax")
             .unwrap_or_else(|| {
-                inherent_max
+                (if shared { block_max } else { inherent_max })
                     + db.sum_by_name(ModType::Base, cfg, &["BaseSpellBlockChanceMax"])
                     + db.sum_by_name(ModType::Base, cfg, &["SpellBlockChanceMax"])
             })
@@ -157,14 +164,21 @@ pub fn calc_block(db: &ModDb, cfg: &CalcConfig) -> BlockResult {
     let (mut spell, mut spell_projectile) = if db.flag(cfg, "SpellBlockChanceIsBlockChance") {
         (block, projectile)
     } else {
-        let spell = (db.sum_by_name(ModType::Base, cfg, &spell_names)
-            * scaling_mod(db, cfg, &spell_names))
-        .clamp(0.0, spell_max);
+        let base = if shared {
+            block
+        } else {
+            db.sum_by_name(ModType::Base, cfg, &spell_names)
+        };
+        let spell = (base * scaling_mod(db, cfg, &spell_names)).clamp(0.0, spell_max);
         let spell_proj = (spell
             + db.sum_by_name(ModType::Base, cfg, &["ProjectileSpellBlockChance"])
                 * scaling_mod(db, cfg, &spell_names))
         .min(spell_max)
-        .max(projectile)
+        .max(if shared {
+            projectile.min(spell_max)
+        } else {
+            projectile
+        })
         .max(0.0);
         (spell, spell_proj)
     };
@@ -530,6 +544,13 @@ pub fn fill_defence_panels(env: &mut Env, keystones: &crate::calc::keystones::De
     env.player.output.spirit_unreserved =
         env.player.output.spirit - env.player.output.spirit_reserved;
 
+    // Capacity is static. A Nightguard reservation depends on recent losses,
+    // so do not add the entire pool to the character's EHP or maximum hit.
+    let capacity = db.sum_by_name(ModType::Base, cfg, &["MaximumNightguard"]);
+    let duration = db.max_of_by_name(ModType::Base, cfg, &["NightguardReservationDuration"]);
+    env.player.output.maximum_nightguard = (capacity > 0.0).then_some(capacity.floor());
+    env.player.output.nightguard_reservation_duration = (duration > 0.0).then_some(duration);
+
     // Ward pool (CalcDefence.lua:1144-1296; EnergyShieldToWard comes from the C-1 snapshot)
     env.player.output.ward = calc_ward(db, cfg, keystones.energy_shield_to_ward);
     // Ward regeneration (CalcDefence.lua:1712-1746): the shared regen formula over the
@@ -559,6 +580,34 @@ pub fn fill_defence_panels(env: &mut Env, keystones: &crate::calc::keystones::De
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shared_block_uses_the_capped_chance_before_each_kinds_luck() {
+        use crate::Modifier;
+        let mut cfg = CalcConfig::new();
+        let mut db = ModDb::new();
+        db.add_list([
+            Modifier::number("ShieldBlockChance", ModType::Base, 41.0),
+            Modifier::flag("BlockChanceIsLucky"),
+        ]);
+        assert_eq!(calc_block(&db, &cfg).spell_block_chance, 0.0);
+        std::sync::Arc::make_mut(&mut cfg.constants).poe_1_0_enemy_rules = true;
+        let block = calc_block(&db, &cfg);
+        assert_eq!(block.effective_block_chance, 65.19);
+        assert_eq!(block.effective_spell_block_chance, 41.0);
+        cfg.legacy_spell_block = true;
+        assert_eq!(calc_block(&db, &cfg).spell_block_chance, 0.0);
+        cfg.legacy_spell_block = false;
+        db.add_list([
+            Modifier::number("BlockChanceMax", ModType::Base, 2.0),
+            Modifier::number("BlockChance", ModType::Base, 20.0),
+        ]);
+        assert_eq!(calc_block(&db, &cfg).spell_block_chance, 52.0);
+        db.add_mod(Modifier::number("SpellBlockChance", ModType::Base, 15.0));
+        assert_eq!(calc_block(&db, &cfg).spell_block_chance, 15.0);
+        db.add_mod(Modifier::flag("CannotBlockSpells"));
+        assert_eq!(calc_block(&db, &cfg).effective_spell_block_chance, 0.0);
+    }
 
     /// Lucky power: 50% → 75%; unlucky power: 50% → 25%; both flags cancel out.
     /// (Hand-computed against CalcDefence.lua:1038-1052)

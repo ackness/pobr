@@ -93,6 +93,7 @@ define_pass_registry! {
         CanUseBondedModifiers => "CanUseBondedModifiers",
         CanBeElusive => "CanBeElusive",
         BallistaSkill => "BallistaSkill",
+        SandDiskStatSet => "SandDiskStatSet",
         SorceryWard => crate::calc::constants::SORCERY_WARD,
         CeremonialAblution => crate::calc::constants::CEREMONIAL_ABLUTION,
         // Set while the character is prepared (`session/preparation.rs`).
@@ -101,6 +102,9 @@ define_pass_registry! {
         // other set's modifiers are not meant to apply.
         WeaponSet1 => "WeaponSet1",
         WeaponSet2 => "WeaponSet2",
+        WeaponSet3 => "WeaponSet3",
+        // `calc::perform`: the selected spell actually pays Life.
+        SpellPaysLife => "SpellPaysLife",
         // `calc::perform`: a minion using a Command skill.
         CommandableSkill => crate::calc::constants::COMMAND_SKILL,
         // `setup_env::reduce_enemy_exposure`: the character can apply exposure of
@@ -112,11 +116,12 @@ define_pass_registry! {
 }
 
 impl PassCondition {
-    /// Condition for the active weapon set (`1` → `WeaponSet1`, `2` → `WeaponSet2`).
+    /// Condition for the active source weapon set.
     pub const fn for_weapon_set(set_number: u8) -> Option<Self> {
         match set_number {
             1 => Some(Self::WeaponSet1),
             2 => Some(Self::WeaponSet2),
+            3 => Some(Self::WeaponSet3),
             _ => None,
         }
     }
@@ -130,6 +135,8 @@ define_pass_registry! {
         ExcessHitChance => "ExcessHitChance",
         // The lowest of the three attributes, set while the character is prepared.
         LowestAttribute => "LowestAttribute",
+        // `calc::perform`: explicitly configured Impales, capped by the character's limit.
+        ImpalesOnTarget => "ImpalesOnTarget",
     }
 }
 
@@ -160,7 +167,11 @@ mod tests {
             PassCondition::for_weapon_set(2),
             Some(PassCondition::WeaponSet2)
         );
-        assert_eq!(PassCondition::for_weapon_set(3), None);
+        assert_eq!(
+            PassCondition::for_weapon_set(3),
+            Some(PassCondition::WeaponSet3)
+        );
+        assert_eq!(PassCondition::for_weapon_set(4), None);
     }
 
     #[test]

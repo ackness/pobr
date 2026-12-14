@@ -6,6 +6,52 @@ use pobr_build::{
 };
 use pobr_calc::calc::OutputTable;
 
+#[test]
+fn poisonburst_arrow_keeps_the_poison_source_without_a_second_hit() {
+    use pobr_data::item::EquipmentSlot;
+    let evaluate = |set| {
+        let b = Build::new()
+            .with_character(CharacterIdentity {
+                level: 85,
+                class_name: "Ranger".into(),
+                ascendancy_name: String::new(),
+            })
+            .set_item(
+                EquipmentSlot::Weapon1,
+                pobr_rules::parse_pob_xml_item("Rarity: NORMAL\nCrude Bow").unwrap(),
+            )
+            .add_socket_group(SocketGroup::new().with_gem_skill_stat_set(
+                "PoisonBurstArrowPlayer",
+                20,
+                set,
+            ));
+        calculate_with_data(
+            &b,
+            crate::test_data(),
+            &DataOrchestratorOptions {
+                extra_modifier_texts: vec![
+                    "100% chance to Bleed on Hit".into(),
+                    "Leech 10% of Physical Attack Damage as Life".into(),
+                ],
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    };
+    let arrow = evaluate(1);
+    let burst = evaluate(2);
+    assert!(arrow.dps > 0.0 && arrow.total_hit_avg > 0.0);
+    assert!(arrow.life_leech_gain_per_hit > 0.0 && arrow.bleed_dps > 0.0);
+    assert!(burst.poison_dps > 0.0);
+    assert_eq!(burst.life_leech_gain_per_hit, 0.0);
+    assert_eq!(burst.total_hit_avg, 0.0);
+    assert_eq!(burst.average_damage, 0.0);
+    assert_eq!(burst.dps, 0.0);
+    assert_eq!(burst.bleed_dps, 0.0);
+    assert_eq!(burst.ignite_dps, 0.0);
+    assert_eq!(burst.combined_dps, burst.total_dot_dps);
+}
+
 fn calculate(data: &BuildData, skill: &str, lines: &[&str]) -> OutputTable {
     let build = Build::new()
         .with_character(CharacterIdentity {
@@ -23,6 +69,38 @@ fn calculate(data: &BuildData, skill: &str, lines: &[&str]) -> OutputTable {
         },
     )
     .unwrap()
+}
+
+#[test]
+fn withering_disintegration_removes_skill_and_ailment_dot_but_keeps_hits() {
+    let data = crate::test_data();
+    for skill in ["EssenceDrainPlayer", "FireballPlayer"] {
+        let poison = "100% chance to Poison on Hit";
+        let base = calculate(data, skill, &[poison]);
+        let out = calculate(data, skill, &[poison, "You deal no Damage over Time"]);
+        assert!(base.dps > 0.0 && base.total_dot_dps > 0.0, "{skill}");
+        if skill == "EssenceDrainPlayer" {
+            assert!(base.poison_dps > 0.0);
+        } else {
+            assert!(base.ignite_dps > 0.0);
+        }
+        assert_eq!(out.dps, base.dps);
+        assert_eq!(out.poison_dps, 0.0);
+        assert_eq!(out.ignite_dps, 0.0);
+        assert_eq!(out.total_dot_dps, 0.0);
+        assert_eq!(out.combined_dps, base.dps);
+    }
+    // Essence Drain's debuff and its initial hit use separate stat sets.
+    let dot = |nodes: &str| {
+        let build = pobr_build::parse_build(&format!(
+            r#"<PathOfBuilding2><Build level="90" className="Monk" mainSocketGroup="1"/>
+<Skills><Skill enabled="true"><Gem skillId="EssenceDrainPlayer" level="20" statSetIndex="2" enabled="true"/></Skill></Skills>
+<Tree activeSpec="1"><Spec nodes="{nodes}" treeVersion="1_0"/></Tree></PathOfBuilding2>"#
+        )).unwrap();
+        calculate_with_data(&build, data, &DataOrchestratorOptions::default()).unwrap()
+    };
+    assert!(dot("").skill_total_dot > 0.0);
+    assert_eq!(dot("59451").skill_total_dot, 0.0);
 }
 
 #[test]

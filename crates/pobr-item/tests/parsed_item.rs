@@ -60,6 +60,21 @@ fn one_source_keeps_edit_templates_and_resolves_the_calculation_view() {
 }
 
 #[test]
+fn exported_base_type_id_round_trips_as_metadata_outside_the_implicit_count() {
+    let id = "Base Type Id: Metadata/Items/Weapons/OneHandWeapons/Sceptres/FourSceptre6b";
+    let raw = format!(
+        "Rarity: UNIQUE\nFixture\nOmen Sceptre\n{id}\nImplicits: 1\n+10 to Strength\n+15 to Intelligence"
+    );
+    let parsed = ParsedItem::parse(&raw);
+    let draft = parsed.draft().unwrap();
+    assert_eq!(draft.metadata_lines, [id]);
+    assert!(draft.build_raw().lines().any(|line| line == id));
+    let item = parsed.calculation().unwrap();
+    assert_eq!(item.implicit_texts, ["+10 to Strength"]);
+    assert_eq!(item.modifier_texts, ["+15 to Intelligence"]);
+}
+
+#[test]
 fn editor_and_calculation_keep_their_legacy_metadata_boundaries() {
     let raw = "Rarity: NORMAL\nShortsword\nShortsword\nArmour: 5\n+10 to Strength\nArmour: 7\nImplicits: 1\n+10 to Intelligence";
     let parsed = ParsedItem::parse(raw);

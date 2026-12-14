@@ -56,7 +56,7 @@ use super::round;
 use super::scaled_damage::{AllMultExtras, ScaledDamage, all_mult};
 
 /// Result of the crit/non-crit dual pass.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct CritPassOutput {
     /// Non-crit leg components (after canDeal gating + allMult scaling; the
     /// current source for the top-level `damage_components` field and ailment magnitude).
@@ -240,6 +240,15 @@ where
                 crit_max: crit_component.max,
             });
         }
+    }
+
+    // Keep the scaled ranges for the virtual poison application. Publishing
+    // hit components or averages here would also grant hit DPS and leech.
+    if db.flag(cfg, "PoisonWithoutHit") {
+        return CritPassOutput {
+            stored_ranges,
+            ..Default::default()
+        };
     }
 
     // Per-type mitigated averages of both legs, filled where the legs are

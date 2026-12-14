@@ -373,6 +373,99 @@ fn merge_buff(dest: &mut Vec<Modifier>, src: Vec<Modifier>) {
     }
 }
 
+/// Inspiring Leader adds resistance to each planted Banner's aura. Keep the
+/// strongest copy of each Banner and scale each contributing line separately.
+fn record_banner_resistance(
+    banners: &mut BTreeMap<String, f64>,
+    spec: &super::session::BuffSpec,
+    cfg: &crate::CalcConfig,
+    effect: f64,
+) {
+    if cfg.condition("BannerPlanted") && cfg.skill_types_contain(SkillTypes::BANNER) {
+        let strongest = banners.entry(spec.name.clone()).or_default();
+        *strongest = strongest.max(effect);
+    }
+}
+
+fn banner_resistance_mods(
+    player: &ModDb,
+    cfg: &crate::CalcConfig,
+    rules: &HighPrecisionRules,
+    banners: BTreeMap<String, f64>,
+) -> Vec<Modifier> {
+    let mut mods = Vec::new();
+    for (name, effect) in banners {
+        let source = format!("aura.{name}");
+        for grant in player.named("BannerElementalResistance") {
+            if grant.mod_type != ModType::Base || !grant.matches(cfg) {
+                continue;
+            }
+            let Some(value) = grant.effective_number(cfg) else {
+                continue;
+            };
+            let mut resistance = grant.clone();
+            resistance.name = "ElementalResist".into();
+            resistance.value = ModValue::Number(value);
+            resistance.tags.clear();
+            mods.push(scale_buff_mod(rules, &resistance, effect, &source));
+        }
+    }
+    mods
+}
+
+pub(super) fn can_share_auras(env: &Env) -> bool {
+    ![
+        "SelfAurasCannotAffectAllies",
+        "SelfAurasOnlyAffectYou",
+        "SelfAuraSkillsCannotAffectAllies",
+    ]
+    .iter()
+    .any(|flag| env.player.mod_db.flag(&env.cfg, flag))
+}
+
+pub(super) enum PresenceRegeneration {
+    MaximumLife,
+    MaximumMana,
+    BaseLifeRegen,
+}
+
+impl PresenceRegeneration {
+    /// Resolve the wearer's resource or base regeneration before applying the
+    /// recipient's regeneration rate and aura effect.
+    pub(super) fn grants(self, env: &Env) -> Vec<Modifier> {
+        let player = &env.player.mod_db;
+        let cfg = &env.cfg;
+        let (input, output) = match self {
+            Self::MaximumLife => ("AllyLifeRegenFromMaximumLife", "LifeRegen"),
+            Self::MaximumMana => ("AllyManaRegenFromMaximumMana", "ManaRegen"),
+            Self::BaseLifeRegen => ("AllyLifeRegenFromBaseLifeRegen", "LifeRegen"),
+        };
+        let mut basis = None;
+        player
+            .named(input)
+            .filter(|grant| grant.mod_type == ModType::Base && grant.matches(cfg))
+            .filter_map(|grant| {
+                let percent = grant.effective_number(cfg)?;
+                let base = *basis.get_or_insert_with(|| match self {
+                    Self::MaximumLife => cfg.stat("Life"),
+                    Self::MaximumMana => cfg.stat("Mana"),
+                    Self::BaseLifeRegen => {
+                        player.sum_by_name(ModType::Base, cfg, &["LifeRegen"])
+                            + cfg.stat("Life")
+                                * player.sum_by_name(ModType::Base, cfg, &["LifeRegenPercent"])
+                                / 100.0
+                    }
+                });
+                let mut regen = grant.clone();
+                regen.name = output.into();
+                regen.value = ModValue::Number(base * percent / 100.0);
+                regen.tags.clear();
+                Some(regen)
+            })
+            .collect()
+    }
+}
+
 /// The character's auras on one of its minions: an aura affects "you and
 /// Allies in your Presence" (Discipline: "Emit an Aura that grants you and
 /// Allies in your Presence additional Total Energy Shield"). Each aura's
@@ -387,29 +480,25 @@ pub(crate) fn auras_on_minion(
     env: &Env,
     minion_db: &ModDb,
     minion_cfg: &crate::CalcConfig,
+    in_presence: bool,
 ) -> (Vec<Modifier>, Vec<String>) {
     let player = &env.player.mod_db;
     if !env.cfg.mode_buffs {
         return (Vec::new(), Vec::new());
     }
-    let cannot_share = [
-        "SelfAurasCannotAffectAllies",
-        "SelfAurasOnlyAffectYou",
-        "SelfAuraSkillsCannotAffectAllies",
-    ]
-    .iter()
-    .any(|flag| player.flag(&env.cfg, flag));
+    let can_share = can_share_auras(env);
     let effect = ["AuraEffect", "BuffEffect"];
     let on_self = ["BuffEffectOnSelf", "AuraEffectOnSelf"];
     let magnitude = ["Magnitude"];
     let minion_inc = minion_db.sum_by_name(ModType::Inc, minion_cfg, &on_self);
     let minion_more = minion_db.more_by_name(minion_cfg, &on_self);
     let mut buffs: BTreeMap<String, Vec<Modifier>> = BTreeMap::new();
+    let mut banners = BTreeMap::new();
     let mut conditions = Vec::new();
     for spec in env
         .buff_skills
         .iter()
-        .filter(|spec| spec.kind == BuffKind::Aura && !cannot_share)
+        .filter(|spec| spec.kind == BuffKind::Aura && can_share)
     {
         let aura_cfg = env
             .cfg
@@ -436,6 +525,9 @@ pub(crate) fn auras_on_minion(
             .map(|m| scale_buff_mod(&env.high_precision, m, mult, &source_id))
             .collect();
         merge_buff(buffs.entry(spec.name.clone()).or_default(), scaled);
+        if in_presence {
+            record_banner_resistance(&mut banners, spec, &aura_cfg, mult);
+        }
         conditions.push(affected_by_condition(&spec.name));
     }
     let mut has_aura = !conditions.is_empty();
@@ -506,7 +598,17 @@ pub(crate) fn auras_on_minion(
     if has_aura {
         conditions.push("AffectedByAura".to_string());
     }
-    (buffs.into_values().flatten().collect(), conditions)
+    let mods = buffs
+        .into_values()
+        .flatten()
+        .chain(banner_resistance_mods(
+            player,
+            &env.cfg,
+            &env.high_precision,
+            banners,
+        ))
+        .collect();
+    (mods, conditions)
 }
 
 /// Ensures a mod carries the `Condition:Effective` tag.
@@ -560,6 +662,7 @@ pub fn buff_pass(env: &mut Env) {
     // Collection stage (read-only env)
     // Player-side buffs (aura, etc.) bucketed by buff name (mergeBuff's same-name strongest-wins); BTreeMap keeps a deterministic order.
     let mut player_buffs: BTreeMap<String, Vec<Modifier>> = BTreeMap::new();
+    let mut banners = BTreeMap::new();
     // Enemy-side debuffs bucketed by buff name (vendor's `debuffs` table).
     let mut enemy_debuffs: BTreeMap<String, Vec<Modifier>> = BTreeMap::new();
     // The "inject raw value directly" compatibility path for unconsumed kinds.
@@ -659,6 +762,9 @@ pub fn buff_pass(env: &mut Env) {
                     .map(|m| scale_buff_mod(&rules, m, mult, &source_id))
                     .collect();
                 merge_buff(player_buffs.entry(spec.name.clone()).or_default(), scaled);
+                if owner.is_none() && party.is_none() {
+                    record_banner_resistance(&mut banners, spec, &aura_cfg, mult);
+                }
             }
             BuffKind::Buff | BuffKind::Warcry | BuffKind::Link
                 if party.is_some() || spec.kind == BuffKind::Buff =>
@@ -1053,6 +1159,8 @@ pub fn buff_pass(env: &mut Env) {
     }
 
     // Write stage (only writes player/enemy mod_db + cfg.conditions/multipliers + the output bridge)
+    let banner_resistances = banner_resistance_mods(&env.player.mod_db, &env.cfg, &rules, banners);
+    env.player.mod_db.add_list(banner_resistances);
     let buff_on_self = player_buffs.len() as f64;
     for (_, mods) in player_buffs {
         env.player.mod_db.add_list(mods);
@@ -1109,6 +1217,7 @@ fn received_effect(db: &ModDb, cfg: &crate::CalcConfig, aura: bool) -> f64 {
 
 pub(super) fn party_exports(env: &Env) -> Vec<super::session::BuffSpec> {
     let mut result = Vec::new();
+    let can_share = can_share_auras(env);
     for spec in &env.buff_skills {
         if !matches!(spec.kind, BuffKind::Aura | BuffKind::Curse) {
             continue;
@@ -1118,15 +1227,7 @@ pub(super) fn party_exports(env: &Env) -> Vec<super::session::BuffSpec> {
                 .cfg
                 .skill_type_table
                 .contains(&spec.skill_types, SkillTypes::AURA);
-        if spec.kind == BuffKind::Aura
-            && [
-                "SelfAurasCannotAffectAllies",
-                "SelfAurasOnlyAffectYou",
-                "SelfAuraSkillsCannotAffectAllies",
-            ]
-            .iter()
-            .any(|name| env.player.mod_db.flag(&env.cfg, name))
-        {
+        if spec.kind == BuffKind::Aura && !can_share {
             continue;
         }
         if is_curse_aura && env.player.mod_db.flag(&env.cfg, "SelfAurasOnlyAffectYou") {
@@ -1170,6 +1271,42 @@ pub(super) fn party_exports(env: &Env) -> Vec<super::session::BuffSpec> {
         exported.local_effect_inc = 0.0;
         exported.local_effect_more = 1.0;
         result.push(exported);
+    }
+    if env.cfg.mode_buffs && can_share {
+        for (name, id, mods) in [
+            (
+                "The Fallen Formation",
+                "presence.fallen_formation",
+                PresenceRegeneration::MaximumLife
+                    .grants(env)
+                    .into_iter()
+                    .chain(PresenceRegeneration::MaximumMana.grants(env))
+                    .collect(),
+            ),
+            (
+                "Guiding Palm",
+                "presence.guiding_palm",
+                PresenceRegeneration::BaseLifeRegen.grants(env),
+            ),
+        ] {
+            if mods.is_empty() {
+                continue;
+            }
+            result.push(super::session::BuffSpec {
+                name: name.into(),
+                kind: BuffKind::Aura,
+                skill_id: id.into(),
+                mods,
+                magnitude: 1.0,
+                slot: None,
+                socket_index: 0,
+                is_mark: false,
+                ignore_curse_limit: false,
+                local_effect_inc: 0.0,
+                local_effect_more: 1.0,
+                skill_types: SkillTypes::NONE,
+            });
+        }
     }
     result
 }
@@ -1818,7 +1955,7 @@ mod tests {
         let mut minion_db = ModDb::new();
         minion_db.add_mod(Modifier::number("BuffEffectOnSelf", ModType::Inc, 10.0));
 
-        let (mods, conditions) = auras_on_minion(&env, &minion_db, &env.cfg);
+        let (mods, conditions) = auras_on_minion(&env, &minion_db, &env.cfg, true);
 
         let es: f64 = mods
             .iter()
@@ -1832,7 +1969,11 @@ mod tests {
         env.player
             .mod_db
             .add_mod(Modifier::flag("SelfAurasCannotAffectAllies"));
-        assert!(auras_on_minion(&env, &minion_db, &env.cfg).0.is_empty());
+        assert!(
+            auras_on_minion(&env, &minion_db, &env.cfg, true)
+                .0
+                .is_empty()
+        );
     }
 
     #[test]
@@ -1849,11 +1990,11 @@ mod tests {
                 curse_limit: 1.0,
                 spec,
             });
-        let (mods, conditions) = auras_on_minion(&env, &ModDb::new(), &env.cfg);
+        let (mods, conditions) = auras_on_minion(&env, &ModDb::new(), &env.cfg, true);
         assert_eq!(mods[0].value.as_number(), Some(100.0));
         assert!(!conditions.contains(&"AffectedByAura".to_string()));
         env.party_buff_skills[0].spec.kind = BuffKind::Aura;
-        let (mods, conditions) = auras_on_minion(&env, &ModDb::new(), &env.cfg);
+        let (mods, conditions) = auras_on_minion(&env, &ModDb::new(), &env.cfg, true);
         assert_eq!(mods[0].value.as_number(), Some(100.0));
         assert!(conditions.contains(&"AffectedByAura".to_string()));
     }
@@ -1996,7 +2137,7 @@ mod tests {
 
         let mut minion_db = ModDb::new();
         minion_db.add_mod(Modifier::number("AuraEffectOnSelf", ModType::Inc, 10.0));
-        let (minion_mods, _) = auras_on_minion(&env, &minion_db, &env.cfg);
+        let (minion_mods, _) = auras_on_minion(&env, &minion_db, &env.cfg, true);
         let minion_es: f64 = minion_mods
             .iter()
             .filter(|m| m.name.as_str() == "EnergyShield")

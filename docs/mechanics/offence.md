@@ -20,6 +20,22 @@ Raise Shield 的说明 “Release immediately after Blocking when an enemy is cl
 
 ## 1.0 技能使用频率与冻结消耗
 
+抑制灌注辅助（Inhibition）分别判断当前持有的元素灌注和技能能否消耗它。单元素辅助在持有指定灌注时，给另外两种元素的伤害各乘一次倍率。通用辅助按任意一种灌注生效一次。只有兼容的同组辅助能阻止消耗。若所选分段必须消耗受禁止的灌注，则改用基础分段并显示原因。电弧的额外伤害和连锁、烈焰之墙的附加闪电伤害也遵守对应消耗条件。
+
+Quench 在能实际消耗狂怒球的触发技能上计算单次额外冰冷伤害。不会据此给独立选择的埋藏刀刃补上来源事件，也不推算冰缓地面的覆盖率。
+
+战吼、放置旗帜和身边敌人死亡的回复按一次符合条件的事件显示，以最大资源乘词缀比例并向下取整，保留禁止回复条件。消耗荣耀获得勇气只计完整的十点，旗帜到期返还按辅助修正后的荣耀需求计算。荣耀生成与返还显示理论小数值，游戏内的取整顺序尚未实测。保留分段没有放置消耗，也不产生放置回复或到期返还。
+
+威吓、加剧流血、重复施法、回响、保留球和额外随机球的几率按各自技能条件显示。破隐时前三个陷阱的超越重置几率分别加到基础值上，各顺位互不叠加，允许超过 100%。危害施加的冻结和触电额外消耗次数独立显示。以上结果不推断敌人已经受到减益、事件实际频率或常驻收益。
+
+弓的基底词缀 `bow_rain_skills_number_of_arrows_+%` 改变带 `Rain` 类型的弓攻击发射数。箭雨沿用原有落点计算。游戏数据给出了增幅和整数基础数量，必定发射的部分乘算后暂按向下取整处理，小数情形尚未在游戏内实测。
+
+Sharpened Storm 显示所选匕首攻击的投射物数量翻倍几率。带 `CreatesFissure` 类型的攻击分别显示额外生成裂隙和裂隙额外分叉的超越几率。Weapon Mastery 给分叉增加 100 个百分点。没有落点信息时不增加命中次数。
+
+沙盘范围词缀只读取有 `is_sand_disk_stat_set` 标记的分段，`sand_disk_final_area_of_effect_+%_final` 单独乘算。强化攻击获得额外冰霜伤害和冻结累积时沿用已有的强化状态。Riptide 的冻结累积加成要求当前目标有招架减益（`parryActive`），仅近期招架过不算。
+
+Expert Planning 给带 `Cooldown` 且不带 `Instant` 类型的技能增加一次冷却储存次数。Engineering Enigma 只给带 `ThrowsTrap` 类型的投掷动作增加次数，陷阱触发的技能本身不继承。法术的固定总施法时间加值在施法速度结算后加入。
+
 1.0 数据包下，交替双持的一轮包括主手和副手各一次攻击，耗时为两手攻击时间之和。同时用两把武器击中的技能先分别计算两手攻速，再取算术平均。`additional_weapon_base_attack_time_ms`（Added Attack Time，包括自带基础攻击时间的技能）先加到基础间隔，再应用全局及对应手别的速度修正，而本地武器攻速只作用于武器本身的时间部分；部分位移攻击若配有最小攻击时间 `MinimumAttackTime` 下限，则在应用 Action Speed 之后封顶使用频率，较慢的攻击与更长的冷却仍按实际值限制。`total_attack_time_+_ms` 最后加到一次动作的耗时。例如两手基础间隔为 1 秒和 0.5 秒，副手攻速提高 50%，各加 0.25 秒基础时间时，两手攻速为每秒 0.8 和 2 次。同时攻击的平均攻速为每秒 1.4 次，再加 0.5 秒最终时间，得到每秒 14/17 次动作。
 
 图腾的放置和图腾使用的技能各自计算每次消耗及使用频率。同一行多个图腾共用该技能的冷却；若多行使用同一冷却技能，Full DPS 会提示总量可能重复计入。内置技能缺少独立消耗数据时，计算明细会说明缺失的来源。
@@ -35,6 +51,10 @@ Glacial Cascade 只有最终爆发能消耗已配置在敌人身上的冻结。�
 弩弹药技能的每秒消耗（`calc::perform::resource_cost_use_rate`）在 1.0 改为按每次使用结算（使用 `reload.effective_rate` 并正常除以 `repeats`，不再在 `ChanceToNotConsumeAmmo >= 100` 时把每秒费用清零）；旧版规则仍按每轮装填一次计算费用。
 
 ## 伤害转换、获得与限制
+
+The Taming 的三行地面概率词缀按火焰、闪电、冰霜分别计算。Twister 读取 `twister_gain_%_elemental_damage_of_corresponding_type`，以对应地面的概率乘以技能的额外伤害比例。已从地面或装备获得对应元素时使用完整比例，不叠加概率收益。这里估算的是减伤前的平均额外伤害，未模拟逐次投掷，单次命中阈值与异常状态的期望值可能不同。
+
+Withering Disintegration 的 `You deal no Damage over Time` 使角色的技能持续伤害和伤害型异常状态伤害为零。击中仍结算，也仍可施加异常状态。`chance_to_poison_on_hit_with_attacks_%` 达到 100 时显示为攻击击中必定中毒，仍需有能造成中毒的伤害，且受无法中毒限制。
 
 “Gain #% of Physical Damage as Chaos Damage”（`PhysicalDamageAsChaos`，不带 extra）与 “as extra Chaos Damage” 一样是额外获得的伤害，进入同一张 gain 表（`calc/damage.rs::gain_names`），来源伤害不减少。Embitter（`all_damage_gained_as_cold_instead`，“causing all sources of Damage Gained to instead be treated as Damage Gained as extra Cold”）把这张表里每一行获得的额外伤害都记为冰（`skill_stats::GAINS_ONLY_COLD`）。
 
@@ -71,6 +91,8 @@ Culling Strike（Reap 的 `kill_enemy_on_hit_if_under_10%_life`，游戏文本�
 敌人的 `<Element>Resistance` 与 `<Element>Resist` 在减免及明细中是同义名字。因此 Xoph 的 Presence 减抗可与曝露合计；若有获胜的显式抗性覆盖，仍跳过这些基础修正。命中、DoT、召唤生物和 Sacred Flame 共用结果。
 
 ## 条件、buff 与光环
+
+Blighted Blade 只在所选匕首攻击满足伏击条件时提供施加凋零的能力。Instilled Venom 要求技能可以击中，且目标身上有至少一层坏死中毒（`multiplierNecroticPoisonsOnEnemy`）。普通中毒不能代替坏死中毒。两项天赋都读取另行设置的凋零层数，不根据命中几率和持续时间估算层数。
 
 Mark Effect（`mark_effect_+%`）缩放敌人身上的标记，也缩放 Freezing/Voltaic Mark 给玩家的额外伤害 buff。后者仍假设 buff 当前激活，不估计触发率或覆盖率。自身 buff 用 `CurseBuff`，同名不叠加，按已有整数截断：30% 在 12% increased 下为 33%，21% 下为 36%。队伍导出保留施法者的 Mark Effect。钉定导出器将此文本读为无消费者的 `LocalEffect`，所以规则为 `absent`；依据为游戏 stat 和技能效果，未做游戏内测量。
 
@@ -138,9 +160,9 @@ Ice Bite 的 `support_ice_bite_buff_grant_%_added_cold_attack_damage` 虽有历�
 
 Vile Effusion（`DarkEffigyProjectilePlayer`）按目标上不同混沌 DoT 类型数 `N` 发射，对单个图腾的命中 DPS 取 `N` 倍，没有额外基础一发。原生 targeting 数据的额外投射物 100 不表示单目标命中 101 次；普通额外投射物、连锁转换不能改写此数量。依据为 [Dark Effigy 游戏说明](https://poe2db.tw/us/Dark_Effigy)与 [Wiki 交互说明](https://www.poe2wiki.net/wiki/Dark_Effigy)。
 
-类型来自实际进入既有减益／诅咒流程的 Contagion、Essence Drain、Soulrend、Profane Ritual 和 Decaying Hex。需要正值混沌 DoT、有效来源与兼容辅助；Decaying Hex 随通过限制、最强副本和 Hexproof 检查的诅咒生效。同一类型不重复计数，中毒不论多少层只计一种。
+Contagion、Essence Drain、Soulrend 和 Profane Ritual 需要正值混沌 DoT、有效来源与兼容辅助。同一类型只计一次，中毒各层合计为一种。旧版数据中，Decaying Hex 的混沌 DoT 随通过限制、最强副本和 Hexproof 检查的诅咒生效，计为一种。1.0 将 Profane Decay 改为非伤害减益，衰败施加量只进入 `DecayInflictedPerSecond`。[1.0 官方补丁说明](https://pathofexile2.com/community/post/683/comment/1494)
 
-DoT 类型标记只来自当前武器组可用的来源；这项筛选不删除既有的跨武器组诅咒／印记快照。猛扑的掠食者印记有独立的持续效果与 `triggerable_in_any_set`，换回弓或盾后仍按所选状态影响承伤。若较强的另一武器组诅咒在既有选择流程中胜出，较弱副本上的 Decaying Hex 标记也不能留下；此模型不推断换武器前施加的 DoT 是否仍在持续。
+DoT 类型标记只来自当前武器组可用的来源。猛扑的掠食者印记有独立的持续效果与 `triggerable_in_any_set`，换回弓或盾后仍按所选状态影响承伤。使用旧版数据时，若另一武器组的较强诅咒在既有选择流程中胜出，较弱副本的 Decaying Hex 随该副本一起落选。计算采用所选状态的快照。
 
 显式 `EnemyPoisoned` 的 true／false 优先。未声明时，已有其他 DoT 目标且雕像能造成正几率、正伤害、正持续时间的中毒，按持续状态快照再计一种；没有初始 DoT 不能靠自身中毒几率启动。此处假设不证明中毒满覆盖，也不模拟时间线。面板模式显示一个假想投射物；标准 DPS 仍为单图腾，保存的数量只由 Full DPS 汇总。
 
@@ -164,6 +186,12 @@ DoT 类型标记只来自当前武器组可用的来源；这项筛选不删除�
 近距离穿透按 `enemyDistance <= 30`（3 米）提供 `PierceChance`；有效模式未填距离时通常使用 20（2 米），因此会生效。箭矢距离暴击天赋 11526 按 `40% × clamp(enemyDistance / 70, 0, 1)` 增加暴击率，到 7 米封顶，默认 2 米时为 `40% × 20/70`。箭矢加成按距离线性插值是当前模型，未做游戏内路径／时序测量。距离是单目标配置，不是投射物路径模拟；回归见 [passive_tree_coverage.rs](../../crates/pobr-build/tests/skills/passive_tree_coverage.rs)。
 
 容量展示也不等于击中次数：`PierceCount` 将穿透几率按 `PierceChance / 100` 并入，全部穿透用 100 作为展示约定；Fork/Chain/Split/Bounce 各遵守禁止标志和对应容量。引擎不会据此假设同一敌人被额外命中，也不会把“分叉时几率多一个投射物”当成 DPS 倍率，该事件仍为 `unmodelled`。
+
+## 静态上限与暗影持续时间
+
+1.0.0.2.5 的 `GameConstants.datc64` 给出 `TrapBaseLimit = 5`、`BaseMaximumNumberOfShadesLimit = 3` 和 `BaseShadeLifetimeMs = 6000`。`base_number_of_traps_allowed` 和 `base_number_of_shades_limit_+` 分别增加全角色共享的陷阱和暗影上限。`shade_duration_+%` 缩放暗影本身的持续时间。暗影持续时间和上限随创建暗影的技能显示，暗影生命继续取所选技能形态的 `skill_shade_base_maximum_life`。
+
+`orb_skill_limit_+` 增加所选 Orb 技能可以同时维持的法球个数。Orb of Storms 和 Solar Orb 的 `GrantedEffectStatSets` 各给出 1 个的基础上限。缺少基础上限的 Orb 技能只显示已知的增减个数。两类上限均独立于技能的冷却储存次数。
 
 ## 评估后不建模
 

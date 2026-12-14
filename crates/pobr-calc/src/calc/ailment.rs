@@ -1305,6 +1305,9 @@ fn compute_damaging_ailment(
         }
     }
     let (chance, base_source) = weighted_source_damage(source, chance_on_hit, chance_on_crit);
+    // A hit can still apply an ailment even if its owner cannot deal DoT.
+    let no_dot = player.flag(&scoped, "DealNoDamageOverTime");
+    let base_source = if no_dot { 0.0 } else { base_source };
 
     // base magnitude (crit-weighted source × per-second fraction) goes through the same inc/more
     // scaling as a bare instance.
@@ -1333,6 +1336,12 @@ fn compute_damaging_ailment(
         TraceOperation::Multiply,
     );
     record_magnitude_trace(player, cfg, ailment, mag_node, trace);
+    if no_dot {
+        let flag = "DealNoDamageOverTime";
+        let source = super::crit::flag_source(player, &scoped, flag);
+        let node = trace.add_source_node(flag, 1.0, source);
+        trace.add_edge(node, mag_node);
+    }
     trace.add_edge(mag_node, dps_node);
     // The effMult node (enemy resistance + the taken chain) chains into DPS.
     if cfg.mode_effective {

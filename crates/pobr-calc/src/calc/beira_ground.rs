@@ -102,9 +102,14 @@ pub(super) fn calculate(env: &mut Env) {
         return;
     }
     let enemy = &env.enemy.mod_db;
-    let enabled = !["CannotIgnite", "DealNoDamage", "DealNoFire"]
-        .into_iter()
-        .any(|name| player.flag(&cfg, name));
+    let enabled = ![
+        "CannotIgnite",
+        "DealNoDamage",
+        "DealNoFire",
+        "DealNoDamageOverTime",
+    ]
+    .into_iter()
+    .any(|name| player.flag(&cfg, name));
     let effect = ailment::ailment_effect_mod(&player, &cfg).max(0.0);
     let rate = ailment::ailment_rate_mod(&player, enemy, &cfg, "Ignite").max(0.0);
     let enemy_mult =

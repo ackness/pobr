@@ -251,6 +251,31 @@ fn every_detail_kind_has_truthful_totals_and_derived_inputs() {
     let fixtures = pobr_gamedata::repo_data_root().join("../examples/demo-bd-test/builds");
     let mut seen = std::collections::BTreeSet::new();
     let mut codes = vec![utility_fixture::code()];
+    // Both flask slots can carry a Life Flask. Include each arrangement so
+    // the optional Guard, duration and overflow formulas all run.
+    for (first, second) in [(1, 2), (2, 1)] {
+        codes.push(
+            pobr_build::encode_pob_code(&format!(
+                r#"<PathOfBuilding2><Build level="80" className="Witch"/>
+<Tree activeSpec="1"><Spec nodes="15617,49874" treeVersion="1_0"/></Tree>
+<Items activeItemSet="1"><Item id="1">Rarity: NORMAL
+Ultimate Life Flask
+Implicits: 0
+</Item><Item id="2">Rarity: NORMAL
+Ultimate Mana Flask
+Implicits: 0
+</Item><Item id="3">Rarity: UNIQUE
+Gnashing Sash
+Wide Belt
+Implicits: 0
+Life Recovery from Flasks can Overflow Maximum Life
+</Item><ItemSet id="1"><Slot name="Flask 1" itemId="{first}"/>
+<Slot name="Flask 2" itemId="{second}"/><Slot name="Belt" itemId="3"/>
+</ItemSet></Items></PathOfBuilding2>"#
+            ))
+            .unwrap(),
+        );
+    }
     for entry in std::fs::read_dir(fixtures).unwrap() {
         let path = entry.unwrap().path().join("code.txt");
         if path.is_file() {

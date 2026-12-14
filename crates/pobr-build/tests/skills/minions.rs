@@ -23,6 +23,91 @@ fn default_opts() -> DataOrchestratorOptions {
     }
 }
 
+#[test]
+fn presence_life_regeneration_uses_the_casters_pool_and_base_regeneration() {
+    use pobr_build::{calculate_with_data_session, parse_build};
+    use pobr_calc::calc::MinimalInput;
+
+    let mut options = DataOrchestratorOptions {
+        inject_character_base: false,
+        base_input: MinimalInput {
+            base_life: 1000.0,
+            ..Default::default()
+        },
+        extra_modifier_texts: [
+            "+200 to maximum Life",
+            "25% increased maximum Life",
+            "Regenerate 40 Life per second",
+            "Regenerate 2% of Life per second",
+            "100% increased Life Regeneration Rate",
+        ]
+        .map(str::to_string)
+        .into(),
+        ..Default::default()
+    };
+    let baseline = options.clone();
+    let flat =
+        "Allies in your Presence Regenerate Life equal to 3% of your maximum Life per second";
+    let shared = "50% of your Base Life Regeneration is granted to Allies in your Presence";
+    options
+        .extra_modifier_texts
+        .extend([flat.into(), shared.into()]);
+    for in_presence in [false, true] {
+        let mut build = parse_build(
+            r#"<PathOfBuilding2><Build level="80" className="Witch" mainSocketGroup="1"/>
+<Skills><Skill><Gem skillId="FireballPlayer" level="20"/></Skill>
+<Skill><Gem skillId="WolfPackPlayer" level="19"/></Skill></Skills>
+</PathOfBuilding2>"#,
+        )
+        .unwrap();
+        build.config.multipliers.insert(
+            "MinionPresenceCount".into(),
+            f64::from(u8::from(in_presence)),
+        );
+        let data = load_data();
+        let plain = calculate_with_data_session(&build, data, &baseline).unwrap();
+        let session = calculate_with_data_session(&build, data, &options).unwrap();
+        assert!(
+            session.unsupported_modifier_texts().is_empty(),
+            "{:?}",
+            session.unsupported_modifier_texts()
+        );
+        let life = plain.output().life;
+        let base_regen = 40.0 + life * 0.02;
+        assert!((session.output().life_regen - 2.0 * base_regen).abs() < 1e-8);
+        assert_eq!(session.output().life_regen, plain.output().life_regen);
+        let delta = session.output().minions[0].stats["LifeRegen"]
+            - plain.output().minions[0].stats["LifeRegen"];
+        let expected = if in_presence {
+            life * 0.03 + base_regen * 0.5
+        } else {
+            0.0
+        };
+        assert!((delta - expected).abs() < 1e-8, "{delta} != {expected}");
+        if in_presence {
+            let mods = session.minion_stat_mods(0, "LifeRegen");
+            for (line, amount) in [(flat, life * 0.03), (shared, base_regen * 0.5)] {
+                assert!(
+                    mods.iter().any(|entry| {
+                        entry.active
+                            && entry
+                                .value
+                                .is_some_and(|value| (value - amount).abs() < 1e-8)
+                            && entry
+                                .modifier
+                                .origin
+                                .as_ref()
+                                .and_then(|origin| origin.raw_text.as_deref())
+                                .or(entry.modifier.source.as_deref())
+                                == Some(line)
+                    }),
+                    "{mods:?}"
+                );
+            }
+        }
+    }
+}
+
 /// A Witch build with only a Raise Zombie (summon gem level N) active skill.
 fn zombie_build(gem_level: u32) -> Build {
     Build::new()
@@ -2023,6 +2108,78 @@ fn ordinary_buff_copies_keep_strongest_pain_offering() {
                 );
             }
         }
+    }
+}
+
+#[test]
+fn tamed_beasts_and_spectres_apply_the_inherent_damage_bonus_once() {
+    const BONUS: &str = "active_skill_hidden_minion_damage_+%_final";
+    const FALLBACK: &str = "spectre_tamed_beast_inherent_damage_+%_final";
+    use pobr_data::modifier::ModType;
+    use pobr_rules::session::CompletedCalculationSession;
+
+    let modifiers_from = |session: &CompletedCalculationSession, id: &str| {
+        session
+            .minion_stat_mods(0, "Damage")
+            .into_iter()
+            .filter(|row| {
+                row.modifier
+                    .origin
+                    .as_ref()
+                    .is_some_and(|origin| origin.source_id.id == id)
+            })
+            .map(|row| (row.active, row.modifier.mod_type, row.value))
+            .collect::<Vec<_>>()
+    };
+    let data = load_data();
+    for (effect, monster) in [
+        ("SummonBeastPlayer", "Metadata/Monsters/Quadrilla/Quadrilla"),
+        (
+            "SummonSpectrePlayer",
+            "Metadata/Monsters/QuillCrab/QuillCrab",
+        ),
+    ] {
+        let build = pobr_build::parse_build(&format!(
+            r#"<PathOfBuilding2><Build level="80" className="Witch"/>
+<Skills><Skill><Gem skillId="{effect}" level="20" skillMinion="{monster}"/></Skill></Skills>
+</PathOfBuilding2>"#
+        ))
+        .unwrap();
+        let calculate = |data: &BuildData| {
+            pobr_build::calculate_with_data_session(&build, data, &default_opts()).unwrap()
+        };
+        let native = calculate(data);
+        let mut modified = data.clone();
+        let mut stats = modified.skill_stat_sets[effect].clone();
+        let constants = &mut stats.sets[0].constant_stats;
+        let bonus = constants
+            .iter_mut()
+            .find(|stat| stat.stat == BONUS)
+            .unwrap();
+        bonus.value = 0.0;
+        modified
+            .skill_stat_sets
+            .insert(effect.into(), stats.clone());
+        let explicit_zero = calculate(&modified);
+        stats.sets[0]
+            .constant_stats
+            .retain(|stat| stat.stat != BONUS);
+        modified.skill_stat_sets.insert(effect.into(), stats);
+        let legacy = calculate(&modified);
+
+        let source_id = format!("minion.{effect}.{BONUS}");
+        let expected = vec![(true, ModType::More, Some(25.0))];
+        assert_eq!(modifiers_from(&native, &source_id), expected);
+        assert!(modifiers_from(&native, FALLBACK).is_empty());
+        assert_eq!(modifiers_from(&legacy, FALLBACK), expected);
+        assert!(modifiers_from(&legacy, &source_id).is_empty());
+        assert!(modifiers_from(&explicit_zero, FALLBACK).is_empty());
+        let scaling = modifiers_from(&native, "minion.level_scaling");
+        assert_eq!(scaling, modifiers_from(&legacy, "minion.level_scaling"),);
+        assert_eq!(scaling.len(), 1);
+        let dps = native.output().minions[0].dps;
+        assert_eq!(dps, legacy.output().minions[0].dps, "{effect}");
+        assert!(dps > explicit_zero.output().minions[0].dps, "{effect}");
     }
 }
 

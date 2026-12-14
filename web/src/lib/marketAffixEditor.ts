@@ -39,8 +39,16 @@ const numbers = (line: string) => [...cleanAffixText(line).matchAll(/-?\d+(?:\.\
 
 /** Full tier pool: the trade-search pool intentionally retains only its strongest tiers. */
 export function editableAffixPool(catalog: TradeCatalog, base: TradeBase): TradeAffix[] {
-  return catalog.mods.filter(mod => mod.domain === base.domain && mod.roll_lines?.length === mod.lines.length
+  return catalog.mods.filter(mod => (mod.desecrated ? base.domain === '1' : mod.domain === base.domain)
+    && mod.roll_lines?.length === mod.lines.length
     && (mod.weights.find(([tag]) => base.tags.includes(tag))?.[1] ?? 0) > 0);
+}
+
+// A revealed Abyss modifier still occupies an ordinary affix slot. Import
+// markers disambiguate descriptions shared with normal affixes.
+const desecrationTag = /\{desecrated\}|[(（](?:desecrated|亵渎|褻瀆)[)）]/i;
+function canDesecrate(text: string) {
+  return rarityOf(text).toUpperCase() === 'RARE' && !/^\s*Desecrated (?:Prefix|Suffix)\s*$/mi.test(text);
 }
 
 function matchesLine(value: string, mod: TradeAffix, lineIndex: number, aliases: AffixAliases): boolean {
@@ -161,12 +169,20 @@ export function createAffixDraft(text: string, base: TradeBase, classified: Item
       if (level[1]) draft.itemLevel ??= Number(level[1]);
     }
   });
-  const eligible = pool.filter(mod => draft.itemLevel === null || mod.level <= draft.itemLevel);
-  const ambiguous = mergedAffixIndices(explicit, eligible, draft.limit, aliases);
+  const hasMarked = explicit.some(row => desecrationTag.test(source[row.index].body));
+  const eligible = pool.filter(mod => (!mod.desecrated || hasMarked)
+    && (draft.itemLevel === null || mod.level <= draft.itemLevel));
+  // Only ordinary lines may represent a sum of several ordinary rolls. A
+  // marked line belongs to the single allowed desecrated modifier.
+  const marked = (index: number) => base.domain === '1' && desecrationTag.test(source[index].body);
+  const ambiguous = mergedAffixIndices(explicit.filter(row => !marked(row.index)),
+    eligible.filter(mod => !mod.desecrated), draft.limit, aliases);
   const candidates = eligible.flatMap(mod => {
     const selected: number[] = [];
     for (let i = 0; i < mod.lines.length; i++) {
-      const matches = explicit.filter(row => !selected.includes(row.index) && matchesLine(row.text, mod, i, aliases));
+      const matches = explicit.filter(row => !selected.includes(row.index)
+        && marked(row.index) === !!mod.desecrated
+        && matchesLine(row.text, mod, i, aliases));
       if (matches.length !== 1) return [];
       selected.push(matches[0].index);
     }
@@ -200,7 +216,9 @@ export function availableAffixes(draft: AffixDraft, pool: TradeAffix[], characte
   const known = others.flatMap(row => row.modId && byId.has(row.modId) ? [byId.get(row.modId)!] : []);
   // Existing unresolved lines may be replaced explicitly, but cannot be treated as free slots.
   if (!replacingKey && others.some(row => !row.modId)) return [];
+  const allowDesecration = canDesecrate(draft.text) && known.length === others.length && !known.some(m => m.desecrated);
   return pool.filter(mod => mod.level <= draft.itemLevel! && Math.max(draft.base.level, Math.floor(mod.level * 0.8)) <= characterLevel
+    && (!mod.desecrated || allowDesecration)
     && combinationLegal([...known, mod], draft.limit));
 }
 
@@ -211,6 +229,8 @@ export function validateAffixDraft(draft: AffixDraft, pool: TradeAffix[], charac
   if (draft.itemLevel === null || !Number.isInteger(draft.itemLevel) || draft.itemLevel < 1 || draft.itemLevel > 100) return 'item-level';
   const mods = draft.rows.map(row => pool.find(mod => mod.id === row.modId));
   if (mods.some(mod => !mod)) return 'unknown';
+  const desecrated = mods.filter(mod => mod?.desecrated).length;
+  if (desecrated > 1 || (desecrated && !canDesecrate(draft.text))) return 'affix-limit';
   if (!combinationLegal(mods as TradeAffix[], draft.limit)) return 'affix-limit';
   if (mods.some(mod => mod!.level > draft.itemLevel! || Math.floor(mod!.level * 0.8) > characterLevel) || draft.base.level > characterLevel) return 'level';
   if (draft.rows.some(row => !Number.isFinite(row.roll) || row.roll < 0 || row.roll > 1)) return 'invalid-roll';
@@ -233,8 +253,11 @@ export function buildAffixItem(draft: AffixDraft, pool: TradeAffix[], characterL
         const [start, end] = row.originalLineSpans![i];
         edits.set(start, { end, lines: [value], keepTags: true });
       });
-    } else if (row.indices.length) edits.set(row.indices[0], { end: row.indices[0] + 1, lines });
-    else added.push(...lines);
+    } else {
+      const tagged = mods[index].desecrated ? lines.map(line => `{desecrated}${line}`) : lines;
+      if (row.indices.length) edits.set(row.indices[0], { end: row.indices[0] + 1, lines: tagged });
+      else added.push(...tagged);
+    }
   }
   const oldLevel = draft.itemLevelLine === undefined ? undefined : source[draft.itemLevelLine];
   const sameLevel = oldLevel && Number(oldLevel.body.normalize('NFKC').split(':')[1]) === draft.itemLevel;
@@ -249,6 +272,6 @@ export function buildAffixItem(draft: AffixDraft, pool: TradeAffix[], characterL
       (_, key: string, gap: string) => `${key}${gap || (key.endsWith(':') ? ' ' : '')}${draft.itemLevel}`)] });
   });
   if (!oldLevel) added.push(`Item Level: ${draft.itemLevel}`);
-  added.push(`LevelReq: ${requiredLevel}`);
+  if (draft.base.requirement_known !== false) added.push(`LevelReq: ${requiredLevel}`);
   return writeItemSource(source, edits, added);
 }

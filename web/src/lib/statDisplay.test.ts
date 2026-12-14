@@ -139,6 +139,10 @@ describe('STAT_SECTIONS', () => {
   test('sidebar extensions have rows with display units', () => {
     const rows = new Map(STAT_SECTIONS.flatMap((section) => section.rows.map((row) => [row.id, row] as const)));
     for (const id of [
+      'DecayInflictedPerSecond', 'MaximumNightguard', 'NightguardReservationDuration',
+      'BaseEnergyShieldRecoveryPerBlock', 'ManaCostSelfDamage', 'TrapLimit', 'OrbLimit',
+      'AdditionalOrbLimit', 'DifferentCompanionAllowance', 'ShadeLife', 'ShadeLimit',
+      'ShadeDuration', 'DoubleProjectileChance', 'AdditionalFissureChance', 'AdditionalFissureBranchChance',
       'Str', 'Dex', 'Int', 'Rage', 'FireResistOverCap', 'ColdResistOverCap',
       'LightningResistOverCap', 'ChaosResistOverCap', 'LifeUnreservedPercent',
       'ManaUnreservedPercent', 'SpiritUnreservedPercent', 'PreEffectiveCritChance',

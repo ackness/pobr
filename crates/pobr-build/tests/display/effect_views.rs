@@ -45,6 +45,235 @@ fn close(actual: f64, expected: f64) {
 }
 
 #[test]
+fn impale_magnitude_scales_stored_damage_and_the_separate_spectral_explosion() {
+    use pobr_rules::rules::skill_stats::skill_modifiers;
+
+    for spectral in [false, true] {
+        let mut lines = vec![
+            "15% increased [Impale] [BuffMagnitude|Magnitude]",
+            "You can apply +5 Maximum [Impale|Impales] on targets",
+        ];
+        if spectral {
+            lines.push("• [Impale|Impales] inflicted are [SpectralImpale|Spectral]");
+        }
+        let mut s = session(CalcConfig::attack(), &lines);
+        // Ethereal Knives' standard stat set inflicts one and has 100% more magnitude.
+        s.add_modifiers(skill_modifiers("inflict_impale_X_times_on_hit", 1.0).unwrap());
+        s.add_modifiers(skill_modifiers("active_skill_impale_magnitude_+%_final", 100.0).unwrap());
+        s.add_enemy_modifiers([Modifier::number(
+            "Multiplier:ImpaleStacks",
+            ModType::Base,
+            20.0,
+        )]);
+        s.perform_minimal().unwrap();
+        let out = s.output();
+        close(display_value(out, "MaximumImpales"), 25.0);
+        close(
+            display_value(out, "ImpaleDamagePerStack"),
+            100.0 * 0.30 * 1.15 * 2.0,
+        );
+        close(
+            display_value(out, "SpectralImpaleExplosionDamagePerStack"),
+            if spectral { 41.4 } else { 0.0 },
+        );
+        close(display_value(out, "ImpalesExtractedPerHit"), 0.0);
+        close(out.average_damage, 100.0);
+    }
+
+    let mut plain = session(CalcConfig::attack(), &["8% increased Impale Magnitude"]);
+    plain.perform_minimal().unwrap();
+    close(display_value(plain.output(), "ImpaleDamagePerStack"), 0.0);
+}
+
+#[test]
+fn impale_extraction_uses_existing_stacks_and_surpassing_chance() {
+    use pobr_rules::rules::skill_stats::skill_modifiers;
+
+    for (available, attack, expected) in [
+        (0.0, true, 0.0),
+        (1.0, true, 1.0),
+        (4.0, true, 4.0),
+        (5.0, true, 4.15),
+        (5.0, false, 0.0),
+    ] {
+        let cfg = if attack {
+            CalcConfig::attack()
+        } else {
+            CalcConfig::spell()
+        };
+        let mut s = session(
+            cfg,
+            &["215% [Surpassing] chance to extract an additional [Impale]"],
+        );
+        s.add_modifiers(
+            skill_modifiers("extract_up_to_X_additional_impale_stacks_on_hit", 1.0).unwrap(),
+        );
+        s.add_enemy_modifiers([Modifier::number(
+            "Multiplier:ImpaleStacks",
+            ModType::Base,
+            available,
+        )]);
+        s.perform_minimal().unwrap();
+        close(
+            display_value(s.output(), "ImpalesExtractedPerHit"),
+            expected,
+        );
+    }
+}
+
+#[test]
+fn impale_weapon_lines_affect_only_their_own_hand() {
+    use pobr_calc::calc::hand_pass::{HandSource, WeaponBase};
+    use pobr_data::item::{EquipmentSlot, Item, ItemRarity};
+
+    let weapon = Item {
+        base: "Glass Shank".into(),
+        rarity: ItemRarity::Rare,
+        quality: 0,
+        corrupted: false,
+        implicit_texts: vec![],
+        modifier_texts: vec![
+            "Extracts an additional Impale on Hit".into(),
+            "Hits with this Weapon Impale Frozen Enemies 5 times".into(),
+            "Treat Cold Damage as though it was Physical for determining Impale Magnitude".into(),
+        ],
+        enchant_texts: vec![],
+        rolled_defence: Default::default(),
+        socketed: vec![],
+        parsed_stats: vec![],
+    };
+    for (frozen, stored, extracted) in [(false, 0.0, 1.5), (true, 45.0, 0.5)] {
+        let mut s = session(
+            CalcConfig::attack().with_condition("EnemyFrozen", frozen),
+            &[],
+        );
+        s.add_weapon_item(EquipmentSlot::Weapon1, &weapon).unwrap();
+        assert!(
+            s.unsupported_modifier_texts().is_empty(),
+            "{:?}",
+            s.unsupported_modifier_texts()
+        );
+        s.set_hand_sources(
+            vec![
+                HandSource::main_hand(WeaponBase::default()),
+                HandSource::off_hand(WeaponBase::default()),
+            ],
+            false,
+        );
+        s.add_modifiers([
+            Modifier::number("ColdDamageMin", ModType::Base, 50.0),
+            Modifier::number("ColdDamageMax", ModType::Base, 50.0),
+        ]);
+        s.add_enemy_modifiers([Modifier::number(
+            "Multiplier:ImpaleStacks",
+            ModType::Base,
+            5.0,
+        )]);
+        s.perform_minimal().unwrap();
+        close(display_value(s.output(), "ImpaleDamagePerStack"), stored);
+        close(
+            display_value(s.output(), "ImpalesExtractedPerHit"),
+            extracted,
+        );
+    }
+}
+
+#[test]
+fn recent_extractions_and_ignited_enemies_scale_separate_attack_stats_up_to_ten() {
+    use pobr_build::{DataOrchestratorOptions, calculate_with_data_session, parse_build};
+    let calculate = |skill: &str, extracted: u32, ignited: u32| {
+        let xml = format!(
+            r#"<PathOfBuilding2>
+<Build level="80" className="Witch" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec treeVersion="1_0" nodes="18357,2814"/></Tree>
+<Items activeItemSet="1"><Item id="1">Rarity: NORMAL
+Makeshift Crossbow
+</Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet></Items>
+<Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true">
+  <Gem skillId="{skill}" level="20" enabled="true"/>
+</Skill></SkillSet></Skills>
+<Config>
+  <Input name="multiplierImpalesOnEnemy" number="12"/>
+  <Input name="multiplierImpalesExtractedPast8Seconds" number="{extracted}"/>
+  <Input name="multiplierEnemiesIgnitedPast8Seconds" number="{ignited}"/>
+</Config></PathOfBuilding2>"#
+        );
+        let result = calculate_with_data_session(
+            &parse_build(&xml).unwrap(),
+            super::support::build_data(),
+            &DataOrchestratorOptions::against_reference_enemy(),
+        )
+        .unwrap();
+        let area = result
+            .mod_db()
+            .sum_by_name(ModType::Inc, result.config(), &["AreaOfEffect"]);
+        (display_value(result.output(), "ImpaleDamagePerStack"), area)
+    };
+    let attack = "GravenStakesPlayer";
+    let (base, area) = calculate(attack, 0, 0);
+    assert!(base > 0.0);
+    for (count, factor) in [(3, 1.12), (10, 1.40), (15, 1.40)] {
+        let (stored, unchanged) = calculate(attack, count, 0);
+        close(stored, base * factor);
+        close(unchanged, area);
+        let (unchanged, expanded) = calculate(attack, 0, count);
+        close(unchanged, base);
+        close(expanded, area + 100.0 * (factor - 1.0));
+    }
+    assert_eq!(
+        calculate("FireballPlayer", 0, 10),
+        calculate("FireballPlayer", 0, 0)
+    );
+}
+
+#[test]
+fn impale_graven_stakes_explosion_scales_with_the_configured_count_and_passive_limit() {
+    use pobr_build::{DataOrchestratorOptions, calculate_with_data_session, parse_build};
+
+    let calculate = |set, count, nodes| {
+        let xml = format!(
+            r#"<PathOfBuilding2>
+<Build level="80" className="Witch" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec treeVersion="1_0" nodes="{nodes}"/></Tree>
+<Items activeItemSet="1">
+  <Item id="1">Rarity: NORMAL
+Makeshift Crossbow
+</Item>
+  <ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet>
+</Items>
+<Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true">
+  <Gem skillId="GravenStakesPlayer" level="20" enabled="true" statSetIndex="{set}"/>
+</Skill></SkillSet></Skills>
+<Config><Input name="multiplierImpalesOnEnemy" number="{count}"/></Config>
+</PathOfBuilding2>"#
+        );
+        calculate_with_data_session(
+            &parse_build(&xml).unwrap(),
+            super::support::build_data(),
+            &DataOrchestratorOptions::against_reference_enemy(),
+        )
+        .unwrap()
+    };
+    let impact = calculate(1, 0, "");
+    close(
+        calculate(1, 22, "18286").output().average_damage,
+        impact.output().average_damage,
+    );
+    let explosion = calculate(2, 0, "");
+    assert!(explosion.output().average_damage > 0.0);
+    close(
+        calculate(2, 30, "").output().average_damage / explosion.output().average_damage,
+        1.0 + 0.15 * 20.0,
+    );
+    let with_limit = calculate(2, 30, "18286");
+    close(display_value(with_limit.output(), "MaximumImpales"), 22.0);
+    close(
+        with_limit.output().average_damage / explosion.output().average_damage,
+        1.0 + 0.15 * 22.0,
+    );
+}
+
+#[test]
 fn crippling_toxins_maim_requires_a_poisoned_enemy_and_an_attack() {
     // Crippling Toxins (43677), maim_on_hit_%_vs_poisoned_enemies.
     let text = "25% chance for Attacks to Maim on Hit against Poisoned Enemies";

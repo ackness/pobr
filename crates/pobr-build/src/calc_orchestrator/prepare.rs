@@ -328,6 +328,14 @@ pub(super) fn stage_build_cfg(
     }
     cfg.periodic_hits_assume_sustained = !options.periodic_uptime;
     cfg.ancestral_boost_assume_supported = !options.ancestral_boost_snapshots;
+    cfg.assume_low_life = matches!(
+        build.config.raw_inputs.values.get("conditionLowLife"),
+        Some(pobr_rules::rules::config_interpreter::ConfigInputValue::Bool(true))
+    );
+    cfg.legacy_spell_block = build
+        .tree_version
+        .as_deref()
+        .is_some_and(|v| v.starts_with("0_"));
     // DistanceRamp's skillDist (matching vendor CalcActiveSkill.lua:671+684, 0.22.0):
     // `effectiveRange = env.configInput.enemyDistance or env.configPlaceholder.enemyDistance`,
     // `skillDist = env.mode_effective and effectiveRange`. From 0.22.0 on, **a
@@ -355,6 +363,36 @@ pub(super) fn stage_build_cfg(
         })
         .flatten();
     cfg = cfg.with_skill_distance(skill_distance);
+    if cfg.condition("ArcLightningInfused") {
+        let consumed = main
+            .main_skill
+            .as_ref()
+            .is_some_and(|(_, group, skill_id)| {
+                *skill_id == "ArcPlayer"
+                    && !super::skill::resolve::group_prevents_infusion(
+                        scope,
+                        group,
+                        skill_id,
+                        pobr_data::prelude::DamageType::Lightning,
+                    )
+            });
+        cfg = cfg.with_condition("ArcLightningInfused", consumed);
+    }
+    // The game marks only Cadigan's stolen effects, not their ordinary gems.
+    cfg = cfg.with_condition(
+        "StolenKalguuranSkill",
+        main.main_skill.as_ref().is_some_and(|(skill, _, _)| {
+            skill.base_damage.iter().any(|stat| {
+                stat.stat == "skill_is_infilitrator_stolen_kalguuran_skill" && stat.value != 0.0
+            })
+        }),
+    );
+    cfg = cfg.with_condition(
+        "CreatesBuriedBlades",
+        main.main_skill_types
+            .iter()
+            .any(|kind| kind == "CreatesBuriedBlades"),
+    );
     // What the main skill is a skill of: "Damage with Warcries", "with Fire
     // Skills" and "Curse Skills" ask its types.
     cfg.keyword_flags = cfg.keyword_flags
@@ -552,7 +590,12 @@ pub(super) fn stage_build_cfg(
     // The weapon set in use: "Supported Skills deal 30% more Damage while
     // using Weapon Set 2" (`support_rigwald_damage_+%_final_in_weapon_set_two`)
     // and the other modifiers of one set.
-    cfg = cfg.with_condition(format!("WeaponSet{}", build.weapon_set.number()), true);
+    let set = if build.third_weapon_slot == Some(build.weapon_set) {
+        3
+    } else {
+        build.weapon_set.number()
+    };
+    cfg = cfg.with_condition(format!("WeaponSet{set}"), true);
     // Main-hand weapon bits → cfg.flags: derived from the **same source**
     // (weapon_type_info table) as the Using* conditions above. The conditions
     // describe what the character wields; the bits describe the hits, so only

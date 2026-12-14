@@ -376,9 +376,13 @@ fn match_past_8s_trailing(normalized: &str) -> Option<(&str, &'static str)> {
         return None;
     }
     static PAST_8S_RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(
-            r"(?i)(?:,\s*|\s+)if you(?:'ve| have) (?:consumed (?:an?) (endurance|frenzy|power) charge|used a (?:(life|mana) )?flask) in the past 8 seconds$",
-        )
+        regex::Regex::new(concat!(
+            r"(?i)(?:,\s*|\s+)if (?:you(?:'ve| have) (?:",
+            r"consumed an? (?<charge>endurance|frenzy|power) charge",
+            r"|used a (?:(?<flask>life|mana) )?flask",
+            r"|(?<ailment>inflicted a damaging ailment))",
+            r"|(?<impale>your hits have extracted impale)) in the past 8 seconds$",
+        ))
         .expect("valid past-8s trailing regex")
     });
     let caps = PAST_8S_RE.captures(normalized)?;
@@ -387,14 +391,18 @@ fn match_past_8s_trailing(normalized: &str) -> Option<(&str, &'static str)> {
     if base_clause.is_empty() {
         return None;
     }
-    let cond_var = if let Some(charge) = caps.get(1) {
+    let cond_var = if caps.name("ailment").is_some() {
+        "InflictedDamagingAilmentPast8Seconds"
+    } else if caps.name("impale").is_some() {
+        "ExtractedImpalePast8Seconds"
+    } else if let Some(charge) = caps.name("charge") {
         match charge.as_str().to_ascii_lowercase().as_str() {
             "endurance" => "ConsumedEnduranceChargePast8Seconds",
             "frenzy" => "ConsumedFrenzyChargePast8Seconds",
             "power" => "ConsumedPowerChargePast8Seconds",
             _ => return None,
         }
-    } else if let Some(flask) = caps.get(2) {
+    } else if let Some(flask) = caps.name("flask") {
         match flask.as_str().to_ascii_lowercase().as_str() {
             "life" => "UsedLifeFlaskPast8Seconds",
             "mana" => "UsedManaFlaskPast8Seconds",

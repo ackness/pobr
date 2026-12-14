@@ -42,6 +42,15 @@ test('older saves start with an empty second set and reject malformed swap data'
   expect(validWeaponSwap(future)).toBe(future);
   expect(validWeaponSwap({ ...future, alternate_items: [{ slot: 3, text: 'Malformed slot' }] })).toBeUndefined();
 });
+test('imported weapon identities stay attached to their slots across a swap and save', () => {
+  const saved = { ...state.weaponSwap!, source_sets: [3, 2] as [number, number] };
+  const restored = { ...state, weaponSwap: validWeaponSwap(JSON.parse(JSON.stringify(saved))) };
+  expect(weaponSetRequest(restored).weapon_swap).toEqual(saved);
+  const other = switchWeapons(restored, 2);
+  expect(weaponSetRequest(other).weapon_swap).toMatchObject({ active: 2, source_sets: [3, 2] });
+  expect(weaponSetRequest(switchWeapons(other, 1)).weapon_swap).toEqual(saved);
+  expect(validWeaponSwap({ ...saved, source_sets: [3, 3] })).toBeUndefined();
+});
 test('swapping keeps unknown alternate slots available for engine validation across both swaps', () => {
   const opaque = { slot: 'weapon3', text: 'Future weapon' };
   const future = { ...state, weaponSwap: { ...state.weaponSwap!, alternate_items: [...state.weaponSwap!.alternate_items, opaque] } };

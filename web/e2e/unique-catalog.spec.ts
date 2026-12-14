@@ -26,7 +26,7 @@ test('find a unique by modifier, choose a variant and rolls, then save and equip
   await catalogue.getByRole('combobox', { name: 'Item class', exact: true }).click();
   await page.getByRole('option', { name: 'Amulet', exact: true }).click();
   await catalogue.getByRole('combobox', { name: 'Equipment slot', exact: true }).click();
-  await page.getByRole('option', { name: 'Amulet', exact: true }).click();
+  await page.getByRole('option', { name: 'Amulet', exact: true }).and(page.locator('[data-value="amulet"]')).click();
   await catalogue.getByRole('button', { name: /^Astramentis/ }).click();
   await expect(catalogue).toContainText('Rolls start at the midpoint.');
   await catalogue.getByRole('combobox', { name: 'Variant', exact: true }).click();
@@ -54,6 +54,28 @@ test('find a unique by modifier, choose a variant and rolls, then save and equip
   await page.setViewportSize({ width: 320, height: 900 });
   await page.addStyleTag({ content: 'html { scrollbar-gutter: stable; }' });
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
+
+test('open a new unique from an imported build with its actual roll', async ({ page }) => {
+  const code = deflateSync(`<PathOfBuilding2><Build level="85" className="Sorceress"/>
+    <Items activeItemSet="1"><Item id="1">Rarity: UNIQUE
+Kaom's Roots
+Monument Greaves
+Item Level: 80
+LevelReq: 52
+Implicits: 0
++346 to maximum Life
+</Item><ItemSet id="1"><Slot name="Boots" itemId="1"/></ItemSet></Items></PathOfBuilding2>`).toString('base64url');
+  await page.goto('/build');
+  await page.getByRole('textbox', { name: 'Build code', exact: true }).fill(code);
+  await page.locator('.import-submit').click();
+  await openItemsAfterImport(page);
+  await page.getByRole('button', { name: 'Unique catalog', exact: true }).click();
+  const catalog = page.getByRole('region', { name: 'Unique catalog', exact: true });
+  await catalog.getByRole('searchbox').fill("Kaom's Roots");
+  await catalog.getByRole('button', { name: /Kaom's Roots.*From your build or library/ }).click();
+  await expect(catalog.getByRole('textbox', { name: 'Complete item text' })).toHaveValue(/\+346 to maximum Life/);
+  await expect(catalog.getByRole('slider')).toHaveCount(0);
 });
 
 for (const member of [false, true]) {

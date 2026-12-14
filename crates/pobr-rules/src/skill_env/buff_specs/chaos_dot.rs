@@ -107,18 +107,15 @@ pub(super) fn curse(
         );
         let stat = "curse_triggers_decaying_hex";
         if stats.all().any(|s| s.stat == stat && s.value > 0.0) {
-            // The curse itself deals no damage; the triggered child does.
-            // Its own compatible supports can prohibit that Chaos damage.
+            // Pre-1.0 Profane Decay dealt Chaos damage. In 1.0, its
+            // non-damaging Decay does not give Dark Effigy a projectile.
             let child = "TriggeredDecayingHexPlayer";
             let decay = data.effect_stats(child, level, gem.quality, None);
             if prohibits_chaos(&decay)
                 || supports_prohibit_chaos(group, data, child)
-                || !decay.all().any(|s| {
-                    matches!(
-                        s.stat.as_str(),
-                        "base_chaos_damage_to_deal_per_minute" | "base_decay_to_inflict_per_minute"
-                    ) && s.value > 0.0
-                })
+                || !decay
+                    .all()
+                    .any(|s| s.stat == "base_chaos_damage_to_deal_per_minute" && s.value > 0.0)
             {
                 return None;
             }

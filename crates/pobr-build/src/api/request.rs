@@ -260,6 +260,24 @@ pub struct WeaponSwapInput {
     pub alternate_items: Vec<SlotItemInput>,
     /// The passives allocated in only one set, per set (export only).
     pub exclusive_nodes: [Vec<u32>; 2],
+    /// Original weapon set numbers, in runtime slot order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-rs", ts(optional))]
+    pub source_sets: Option<[u8; 2]>,
+}
+
+impl WeaponSwapInput {
+    pub(crate) fn source_sets(&self) -> Result<Option<[u8; 2]>, ApiError> {
+        if self
+            .source_sets
+            .is_some_and(|sets| !crate::build::valid_source_weapon_sets(sets))
+        {
+            return Err(ApiError::bad_request(
+                "weapon_swap.source_sets must be [1, 2], [1, 3], or [3, 2]",
+            ));
+        }
+        Ok(self.source_sets)
+    }
 }
 
 /// A manual tree-socket jewel (wholesale replaces them; only takes effect
@@ -571,6 +589,12 @@ pub fn apply_build_overrides_with_parser(
         build.weapon_set = WeaponSet::from_number(active).ok_or_else(|| {
             ApiError::bad_request(format!("weapon_swap.active must be 1 or 2, got {active}"))
         })?;
+        if let Some(source_sets) = swap.source_sets()? {
+            build.third_weapon_slot = source_sets
+                .iter()
+                .position(|&source| source == 3)
+                .and_then(|index| WeaponSet::from_number(index as u8 + 1));
+        }
         let mut other_nodes: Vec<_> = build
             .tree
             .allocated_nodes
@@ -920,6 +944,143 @@ pub fn full_dps_for_build(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api::{decode::decode_build_json, encode::encode_build_json};
+    use serde_json::{Value, json};
+
+    #[test]
+    fn third_weapon_set_survives_structured_calculation_and_xml_roundtrip() {
+        let data = crate::synthetic_build_data();
+        let game = crate::synthetic_game();
+        let item_text = |items: &Value| {
+            assert_eq!(items.as_array().unwrap().len(), 1);
+            assert_eq!(items[0]["slot"], "weapon1");
+            items[0]["text"].as_str().unwrap().trim().to_owned()
+        };
+        let decode =
+            |code: &str| serde_json::from_str::<Value>(&decode_build_json(code).unwrap()).unwrap();
+        let export = |request: &Value| {
+            encode_build_json(
+                &request.to_string(),
+                || Ok(&data),
+                || Ok(&game),
+                str::to_owned,
+            )
+            .unwrap()
+        };
+        let assert_condition = |request: &Value, expected: u8| {
+            let request = serde_json::from_value::<CalculateBuildRequest>(request.clone()).unwrap();
+            let mut build = parse_build_from_request(&request).unwrap();
+            apply_request_overrides_with(&mut build, &request, &data, str::to_owned).unwrap();
+            let calculated = run_session_for_build(&build, &data, &request, str::to_owned).unwrap();
+            let conditions = &calculated.session.config().conditions;
+            for set in 1..=3 {
+                assert_eq!(
+                    conditions
+                        .get(format!("WeaponSet{set}").as_str())
+                        .copied()
+                        .unwrap_or(false),
+                    set == expected,
+                );
+            }
+        };
+
+        for (other, slot, source_sets, third_slot) in
+            [(1, "Weapon 1", [1, 3], 2), (2, "Weapon 1 Swap", [3, 2], 1)]
+        {
+            let xml = format!(
+                r#"<PathOfBuilding2><Build level="20" className="Moonkeeper"/>
+<Tree><Spec nodes="10,20,30"><WeaponSet{other} nodes="20"/><WeaponSet3 nodes="30"/></Spec></Tree>
+<Skills><Skill slot="Weapon 1 Set 3" source="Item:2:Staff" enabled="false" set1="false" set2="false" set3="true">
+  <Gem skillId="FireballPlayer" level="1"/>
+</Skill></Skills>
+<Items><Item id="1">Rarity: NORMAL
+Wooden Club</Item><Item id="2">Rarity: NORMAL
+Changeling Talisman</Item>
+<ItemSet id="1" weaponSet="3"><Slot name="{slot}" itemId="1"/>
+<Slot name="Weapon 1 Set 3" itemId="2"/></ItemSet></Items></PathOfBuilding2>"#
+            );
+            let code = crate::encode_pob_code(&xml).unwrap();
+            let decoded = decode(&code);
+            assert_eq!(decoded["weapon_swap"]["source_sets"], json!(source_sets));
+            assert_eq!(decoded["weapon_swap"]["active"], third_slot);
+            assert_eq!(decoded["socket_groups"][0]["weapon_set"], third_slot);
+            assert_condition(&json!({"pob_code": code}), 3);
+
+            let mut socket_groups = decoded["socket_groups"].clone();
+            socket_groups[0]
+                .as_object_mut()
+                .unwrap()
+                .remove("active_skill_id");
+            let mut request = json!({
+                "character": decoded["character"],
+                "allocated_nodes": decoded["tree"]["allocated_nodes"],
+                "items": decoded["items"]["equipped"],
+                "socket_groups": socket_groups,
+                "weapon_swap": decoded["weapon_swap"],
+            });
+            assert_condition(&request, 3);
+
+            let mut legacy = request.clone();
+            legacy["weapon_swap"]
+                .as_object_mut()
+                .unwrap()
+                .remove("source_sets");
+            assert_condition(&legacy, third_slot);
+            assert!(
+                decode(&export(&legacy))["weapon_swap"]
+                    .get("source_sets")
+                    .is_none()
+            );
+
+            // Match the Web swap: move gear and passives, keeping the slot map fixed.
+            request["weapon_swap"]["active"] = json!(3 - third_slot);
+            request["weapon_swap"]["alternate_items"] = request["items"].clone();
+            request["items"] = decoded["weapon_swap"]["alternate_items"].clone();
+            request["allocated_nodes"] = json!([10, 20]);
+            assert_condition(&request, other);
+
+            for base_code in [Value::Null, json!(code)] {
+                request["base_code"] = base_code;
+                let exported = export(&request);
+                let xml = decode_pob_code(&exported).unwrap();
+                assert!(xml.contains(r#"<WeaponSet3 nodes="30"/>"#));
+                assert!(xml.contains(&format!(r#"weaponSet="{other}""#)));
+                let restored = decode(&exported);
+                for key in ["active", "exclusive_nodes", "source_sets"] {
+                    assert_eq!(
+                        restored["weapon_swap"][key], request["weapon_swap"][key],
+                        "{key}"
+                    );
+                }
+                assert_eq!(
+                    item_text(&restored["weapon_swap"]["alternate_items"]),
+                    item_text(&request["weapon_swap"]["alternate_items"])
+                );
+                assert_eq!(
+                    item_text(&restored["items"]["equipped"]),
+                    item_text(&request["items"])
+                );
+                assert_eq!(
+                    restored["tree"]["allocated_nodes"],
+                    request["allocated_nodes"]
+                );
+                assert_eq!(restored["socket_groups"][0]["weapon_set"], third_slot);
+                assert_eq!(
+                    restored["socket_groups"][0]["slot"],
+                    decoded["socket_groups"][0]["slot"]
+                );
+                assert_condition(&json!({"pob_code": exported}), other);
+            }
+
+            request["items"] = json!([]);
+            request["socket_groups"] = json!([]);
+            request["weapon_swap"]["alternate_items"] = json!([]);
+            assert_eq!(
+                decode(&export(&request))["weapon_swap"],
+                request["weapon_swap"]
+            );
+        }
+    }
 
     #[test]
     fn stat_reads_do_not_build_the_display_list() {

@@ -22,6 +22,10 @@ static GAME_DATA: LazyLock<GameData> = LazyLock::new(|| GameData::new(test_data_
 static BUILD_DATA: LazyLock<BuildData> =
     LazyLock::new(|| BuildData::load(&GAME_DATA).expect("load build data"));
 
+pub fn build_data() -> &'static BuildData {
+    &BUILD_DATA
+}
+
 static RULES: LazyLock<Arc<CompiledParserRules>> =
     LazyLock::new(|| BUILD_DATA.parser_rules.clone().expect("parser_rules"));
 

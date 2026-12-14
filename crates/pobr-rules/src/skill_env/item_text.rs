@@ -1,6 +1,6 @@
 //! Item-local defence calculation and compatibility exports for item text helpers.
 
-use pobr_data::item::Item;
+use pobr_data::{catalog::ArmourBaseStats, item::Item};
 
 use super::lookup::ArmourBaseLookup;
 
@@ -24,7 +24,15 @@ pub fn item_local_defences(
     data: &dyn ArmourBaseLookup,
     level: u32,
 ) -> Option<[f64; 3]> {
-    let base_default = data.armour_base(&item.base.to_string());
+    item_local_defences_from_base(item, data.armour_base_for_item(item), level)
+}
+
+/// Computes local defences for an individual base candidate.
+pub fn item_local_defences_from_base(
+    item: &Item,
+    base_default: Option<&ArmourBaseStats>,
+    level: u32,
+) -> Option<[f64; 3]> {
     let rolled = &item.rolled_defence;
     // Per-level modifiers can give an item defences even without a known base
     // or a displayed value (e.g. Pain Caress).

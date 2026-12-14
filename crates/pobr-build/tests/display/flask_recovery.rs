@@ -258,3 +258,54 @@ fn self_only_and_whole_reverie_block_keep_explicit_unmodelled_diagnostics() {
         );
     }
 }
+
+#[test]
+fn flask_guard_is_a_capped_per_use_grant_even_with_effects_disabled() {
+    for (cannot_use, redirected, mana_percent, mana_guard) in [
+        (false, false, 40, 400.0),
+        (true, false, 100, 500.0),
+        (false, true, 100, 500.0),
+    ] {
+        let mut session = super::support::session(MinimalInput {
+            base_life: 250.0,
+            ..Default::default()
+        })
+        .with_config(CalcConfig::default().with_mode_combat(false));
+        for (slot, life) in [("Flask 1", true), ("Flask 2", false)] {
+            let (item, base) = flask(life, ItemRarity::Normal, &[]);
+            session.add_utility_base(slot, &item, &base);
+            session.add_inactive_utility_properties(slot, &item);
+        }
+        session.add_modifiers([
+            Modifier::number("FlaskLifeRecovery", ModType::Inc, 50.0),
+            Modifier::number("FlaskManaRecovery", ModType::Inc, 50.0),
+        ]);
+        session
+            .add_modifier_texts(&[
+                "Life Flasks applied to you grant Guard for 4 seconds equal to 8% of the Life Recovery they apply",
+                &format!("Using a Mana Flask grants Guard equal to {mana_percent}% of Flask's recovery amount for 4 seconds"),
+            ])
+            .unwrap();
+        if cannot_use {
+            session.add_modifier_texts(&[CANNOT_USE]).unwrap();
+        }
+        if redirected {
+            session
+                .add_modifier_texts(&["Flasks do not apply to you"])
+                .unwrap();
+        }
+        session.perform_minimal().unwrap();
+        near(
+            &session,
+            "Flask1GuardOnUse",
+            if cannot_use || redirected { 0.0 } else { 120.0 },
+        );
+        near(&session, "Flask2GuardOnUse", mana_guard);
+        near(&session, "Flask1GuardOnUseDuration", 4.0);
+        near(&session, "Flask2GuardOnUseDuration", 4.0);
+        near(&session, "Flask2GuardAfterEffect", 0.0);
+        assert_eq!(session.output().life, 250.0);
+        assert!(session.derived_detail("Flask1GuardOnUse").is_some());
+        assert!(session.unsupported_modifier_texts().is_empty());
+    }
+}

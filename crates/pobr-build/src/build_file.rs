@@ -204,6 +204,10 @@ pub struct DecodedWeaponSwap {
     pub active: u8,
     pub alternate_items: Vec<DecodedSlotItem>,
     pub exclusive_nodes: [Vec<u32>; 2],
+    /// Original weapon set numbers, in runtime slot order. Omission means [1, 2].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-rs", ts(optional))]
+    pub source_sets: Option<[u8; 2]>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -531,6 +535,7 @@ pub fn decode_legacy_build_file<E>(
     let weapon_swap = (!alternate_items.is_empty()
         || exclusive_nodes.iter().any(|nodes| !nodes.is_empty()))
     .then_some(DecodedWeaponSwap {
+        source_sets: None,
         active: 1,
         alternate_items,
         exclusive_nodes,

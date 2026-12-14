@@ -49,6 +49,10 @@ const EXPLICIT_BOOLEAN_CONDITIONS: &[(&str, &str)] = &[
     ("companionInPresence", "CompanionInPresence"),
     ("conditionFinality", "Finality"),
     ("conditionFullMana", "FullMana"),
+    ("conditionHasColdInfusion", "HasColdInfusion"),
+    ("conditionHasFireInfusion", "HasFireInfusion"),
+    ("conditionHasLightningInfusion", "HasLightningInfusion"),
+    ("arcLightningInfused", "ArcLightningInfused"),
     ("flameWallAddedDamage", "FlameWallAddedDamage"),
     // Buff assembly reads the infusion before the tagged FLAG could be applied.
     ("flameWallInfused", "FlameWallInfused"),
@@ -70,9 +74,24 @@ const EXPLICIT_BOOLEAN_CONDITIONS: &[(&str, &str)] = &[
     ("conditionEnemyFrozen", "EnemyFrozen"),
     ("conditionEnemyShocked", "EnemyShocked"),
     ("conditionEnemyElectrocuted", "EnemyElectrocuted"),
+    ("parryActive", "ParryActive"),
     ("conditionSkillIsBoosted", "Boosted"),
     ("conditionAmbushingSkill", "AmbushingSkill"),
     ("conditionInStealth", "InStealth"),
+    (
+        "conditionInflictedDamagingAilmentPast8Seconds",
+        "InflictedDamagingAilmentPast8Seconds",
+    ),
+    (
+        "conditionExtractedImpalePast8Seconds",
+        "ExtractedImpalePast8Seconds",
+    ),
+    ("conditionStealthBrokenRecently", "StealthBrokenRecently"),
+    (
+        "conditionImmobilisedThisEnemyRecently",
+        "ImmobilisedThisEnemyRecently",
+    ),
+    ("conditionKillingBlowIsCritical", "KillingBlowIsCritical"),
 ];
 
 /// The enemy conditions for the five PoE2 elemental ailment types.

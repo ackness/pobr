@@ -29,7 +29,9 @@ const bow = { id: 2, name: 'Example Bow', item_type: 'bow', bases: [{ name: 'Sim
 const catalog = { bases: [{ name: 'Iron Ring', category: 'accessory.ring', implicits: [], tags: [], level: 1 },
   { name: 'Simple Bow', category: 'weapon.bow', implicits: [], tags: [], level: 1 }], mods: [] };
 vi.mock('../../api/backend', () => ({ getBackend: async () => ({ uniqueCatalog: async () => [ring, bow],
-  itemCraftingCatalog: async () => ({ bases: [], mods: [] }), uniqueItemDraft: ui.draft }) }));
+  itemCraftingCatalog: async () => ({ bases: [
+    { id: 'shield', name: 'Deified Crest Shield', item_class: 'CrestShield', mod_domain: 1, tags: [] },
+  ], mods: [] }), uniqueItemDraft: ui.draft }) }));
 vi.mock('../../lib/tradeOptimizer', async original => ({ ...await original<typeof import('../../lib/tradeOptimizer')>(), loadTradeCatalog: async () => catalog }));
 const session = { items: [], treeVersion: null, busy: false } as unknown as BuildSession;
 function render(selectedSlot = 'weapon1') {
@@ -42,6 +44,46 @@ beforeEach(() => {
   hooks.reset(); ui.workbench.mockClear();
   ui.draft.mockReset().mockImplementation(async (selection: UniqueSelection) => ({ base: 'Simple Bow', required_level: 1,
     text: `Rarity: UNIQUE\nExample Bow\nSimple Bow\n+${10 + (selection.rolls[3] ?? .5) * 10} to maximum Life` }));
+});
+
+it('previews an imported unique using the observed values without indexing the compatibility catalog', async () => {
+  const text = 'Rarity: UNIQUE\nAegis Aurora\nDeified Crest Shield\nLevelReq: 65\nImplicits: 0\n+18% to all Elemental Resistances';
+  session.items = [{ slot: 'weapon2', text }];
+  try {
+    render('weapon2');
+    await vi.waitFor(() => expect(render('weapon2')).toContain('Aegis Aurora'));
+    expect(render('weapon2')).toContain('From your build or library');
+    ui.buttons.find(button => button.className === 'unique-result')!.onClick!({} as never);
+    expect(render('weapon2')).toContain('<div>Preview</div>');
+    expect(ui.workbench).toHaveBeenLastCalledWith(expect.objectContaining({
+      initialText: text, editable: false, base: expect.objectContaining({ level: 65, requirement_known: true }),
+    }));
+    expect(ui.draft).not.toHaveBeenCalled();
+    expect(ui.ranges).toHaveLength(0);
+    session.items = [{ slot: 'weapon2', text: text.replace('+18%', '+20%') }];
+    expect(render('weapon2')).not.toContain('<div>Preview</div>');
+  } finally { session.items = []; }
+});
+
+it('keeps the original preview mounted for the revision that installed a reforged copy', async () => {
+  const text = 'Rarity: UNIQUE\nAegis Aurora\nDeified Crest Shield\nLevelReq: 65\nImplicits: 0\n+18% to all Elemental Resistances';
+  const initial = session.stateVersion;
+  session.stateVersion = 10;
+  session.items = [{ slot: 'weapon2', text }];
+  try {
+    render('weapon2');
+    await vi.waitFor(() => expect(render('weapon2')).toContain('Aegis Aurora'));
+    ui.buttons.find(button => button.className === 'unique-result')!.onClick!({} as never);
+    render('weapon2');
+    ui.workbench.mock.lastCall![0].onApplied();
+    session.stateVersion = 11;
+    session.items = [{ slot: 'weapon2', text: text.replace('Implicits: 0', 'Implicits: 1\n{rune}+18% to Fire Resistance') }];
+    expect(render('weapon2')).toContain('<div>Preview</div>');
+    expect(ui.workbench.mock.lastCall![0].initialText).toBe(text);
+    expect(ui.buttons.find(button => button.className === 'unique-result')!['aria-pressed']).toBe(false);
+    session.stateVersion = 12;
+    expect(render('weapon2')).not.toContain('<div>Preview</div>');
+  } finally { session.items = []; session.stateVersion = initial; }
 });
 
 it('defaults to the selected slot and exposes a list with base names and equipment slots', async () => {

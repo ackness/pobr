@@ -16,6 +16,7 @@ vi.mock('../../api/backend', () => ({ getBackend: async () => ({
     { id: 'short', name: 'Ring', item_class: 'Ring', tags: ['ring'], mod_domain: 1 },
     { id: 'ring', name: 'Sapphire Ring', item_class: 'Ring', tags: ['ring'], mod_domain: 1 },
     { id: 'bow', name: 'Simple Bow', item_class: 'Bow', tags: ['bow'], mod_domain: 1 },
+    { id: 'FourTrap13Endgame', name: 'Masterwork Trap', item_class: 'TrapTool', tags: ['trap'], mod_domain: 1, drop_level: 78 },
   ], mods: [] }),
 }) }));
 vi.mock('../../lib/tradeOptimizer', async original => ({ ...await original<typeof import('../../lib/tradeOptimizer')>(), loadTradeCatalog: async () => ({ bases: [{ name: 'Ring', category: 'accessory.ring', implicits: [], level: 1 }, { name: 'Sapphire Ring', category: 'accessory.ring', implicits: [], level: 1 }, { name: 'Simple Bow', category: 'weapon.bow', implicits: [], level: 1 }], mods: [] }) }));
@@ -28,6 +29,15 @@ vi.mock('../shared/controls', () => ({ AppButton: (props: import('react').Compon
 
 const original = 'Rarity: RARE\nVictory Ring\nSapphire Ring\nImplicits: 1\n+50 to maximum Life';
 const session = {} as BuildSession;
+it('preserves an equipped native base requirement omitted by draft normalization', async () => {
+  const text = 'Rarity: RARE\nObserved\nMasterwork Trap\nRequirements:\nLevel: 65\nItem Level: 91\nImplicits: 0';
+  harness.normalize.mockResolvedValueOnce(text.replace('Requirements:\nLevel: 65\n', ''));
+  render(text);
+  hooks.effect!();
+  await vi.waitFor(() => expect(hooks.slots[0]).not.toBeNull());
+  expect(render(text)).toContain('Draft preview');
+  expect(harness.workbench.mock.lastCall![0].base).toMatchObject({ level: 65, requirement_known: true });
+});
 function Probe({ text }: { text: string }) {
   const { draft, error } = useEquippedItemDraft(text);
   if (error) return <p role="alert">Failed</p>;

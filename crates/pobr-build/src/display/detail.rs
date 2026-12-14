@@ -189,6 +189,21 @@ pub fn source_names(stat: &str) -> Vec<String> {
         "EnergyShieldOnKill" => &["EnergyShieldOnKill", "CannotGainEnergyShield"],
         "DazeChance" => &["DazeChance"],
         "FullyBrokenArmourEffect" => &["FullyBrokenArmourEffect"],
+        "MaximumImpales" => &["AdditionalMaximumImpales"],
+        "ImpaleDamagePerStack" | "SpectralImpaleExplosionDamagePerStack" => &[
+            "ImpaleEffect",
+            "ImpalesOnHit",
+            "ImpalesOnHitPerMonsterPower",
+            "SpectralImpales",
+            "ColdCanImpale",
+            "CannotImpale",
+        ],
+        "ImpalesExtractedPerHit" => &[
+            "AdditionalImpalesExtracted",
+            "SurpassingAdditionalImpaleExtractionChance",
+            "SpellsCanExtractImpale",
+            "CannotExtractImpale",
+        ],
         "FreezeBuildupPct" => &[
             "FreezeBuildup",
             "EnemyFreezeBuildup",
@@ -236,6 +251,10 @@ pub fn source_names(stat: &str) -> Vec<String> {
         ],
         "EnemyMarkLimit" => &["EnemyMarkLimit"],
         "ActiveHazardLimit" => &["HazardRuneLimit"],
+        "TrapLimit" => &["AdditionalTrapLimit"],
+        "OrbLimit" => &["OrbLimitBase", "AdditionalOrbLimit"],
+        "AdditionalOrbLimit" => &["AdditionalOrbLimit"],
+        "DifferentCompanionAllowance" => &["DifferentCompanionAllowance"],
         "ActionSpeedMod" => &["ActionSpeed", "SlowEffectOnSelf", "UnaffectedBySlows"],
         "MovementSpeedMod" => &[
             "MovementSpeed",
@@ -279,6 +298,9 @@ pub fn source_names(stat: &str) -> Vec<String> {
         "CadiroArrowReturn" => &["CadiroArrowReturn"],
         "CadiroArrowKillRarity" => &["CadiroArrowKillRarity"],
         "ActiveMinionLimit" => &["SelectedMinionLimit"],
+        "ShadeLife" => &["ShadeLifeBase", "ShadeLife"],
+        "ShadeLimit" => &["AdditionalShadeLimit"],
+        "ShadeDuration" => &["ShadeDuration"],
         "ExplodeChance" => &["EnemyExplodeChance"],
         "QuantityMultiplier" => &["QuantityMultiplier"],
         "PierceCount" => &[
@@ -365,6 +387,21 @@ pub fn source_names(stat: &str) -> Vec<String> {
         "ChargeFrenzyMaximum" => &["FrenzyChargesMax"],
         "ChargeEnduranceMaximum" => &["EnduranceChargesMax"],
         "Ward" => &["Ward", "Defences"],
+        "MaximumNightguard" => &["MaximumNightguard"],
+        "NightguardReservationDuration" => &["NightguardReservationDuration"],
+        "BaseEnergyShieldRecoveryPerBlock" => &[
+            "ArmourAsEnergyShieldRecoveryOnBlock",
+            "Armour",
+            "ArmourAndEvasion",
+            "Defences",
+        ],
+        "ManaCostSelfDamage" => &[
+            "ManaCostAsPhysicalDamage",
+            "ManaCost",
+            "ManaCostEfficiency",
+            "CostEfficiency",
+            "Cost",
+        ],
         "LifeReserved" => &[
             "LifeReserved",
             "ExtraLifeReserved",
@@ -464,6 +501,49 @@ pub fn source_names(stat: &str) -> Vec<String> {
             "AdditionalProjectilesAddBouncesInstead",
         ],
         "ProjectileSpeedMod" => &["ProjectileSpeed"],
+        "WarcryLifeRecovery" => &[
+            "WarcryRecoveryPercent",
+            "CannotGainLife",
+            "CannotRecoverLifeOutsideLeech",
+        ],
+        "WarcryManaRecovery" => &["WarcryRecoveryPercent", "CannotGainMana"],
+        "BannerLifeRecovery" => &[
+            "BannerLifeRecoveryPercent",
+            "CannotGainLife",
+            "CannotRecoverLifeOutsideLeech",
+        ],
+        "BannerManaRecovery" => &["BannerManaRecoveryPercent", "CannotGainMana"],
+        "PresenceDeathLifeRecovery" => &[
+            "PresenceDeathLifePercent",
+            "CannotGainLife",
+            "CannotRecoverLifeOutsideLeech",
+        ],
+        "BannerLinger" => &["BannerLinger"],
+        "BannerExpiryGlory" => &["BannerGloryRefundPercent", "SkillGloryRequired"],
+        "ValourPerGloryUse" => &["ValourPerTenGlory", "SkillGloryRequired"],
+        "GloryPerWarcry" => &["GloryPerWarcry", "GloryGeneration"],
+        "GloryPerBoostedSkill" => &["GloryPerBoostedSkill", "GloryGeneration"],
+        "GloryGenerationModifier" => &["GloryGeneration"],
+        "BoostedIntimidateChance" => &["BoostedIntimidateChance"],
+        "BoostedIntimidateMagnitude" => &["BoostedIntimidateChance", "BoostedIntimidateEffect"],
+        "AttackAggravateChance" => &[
+            "AttackAggravateChance",
+            "CannotAggravate",
+            "Condition:CannotAggravate",
+        ],
+        "ChargePreservationChance" => &["ChargePreservationChance"],
+        "ExtraRandomChargeChance" => &["ExtraRandomChargeChance"],
+        "ExtraSpellRepeatChance" => &["ExtraSpellRepeatChance"],
+        "CascadableSpellEchoChance" => &["CascadableSpellEchoChance"],
+        "RearmChance" => &["RearmChance"],
+        "FirstStealthTrapRearmChance" => &["RearmChance", "FirstStealthTrapRearmBonus"],
+        "SecondStealthTrapRearmChance" => &["RearmChance", "SecondStealthTrapRearmBonus"],
+        "ThirdStealthTrapRearmChance" => &["RearmChance", "ThirdStealthTrapRearmBonus"],
+        "AdditionalHazardFreezeUses" => &["AdditionalHazardFreezeUses"],
+        "AdditionalHazardElectrocuteUses" => &["AdditionalHazardElectrocuteUses"],
+        "DoubleProjectileChance" => &["DoubleProjectileChance"],
+        "AdditionalFissureBranchChance" => &["AdditionalFissureBranchChance"],
+        "AdditionalFissureChance" => &["AdditionalFissureChance"],
         "Cooldown" | "CooldownStoredUses" => &[
             "SocketedGrenadeCooldown",
             "SkillCooldownBase",
@@ -677,6 +757,10 @@ impl SessionDetailExt for CalculationSession {
         let mut cfg = if pobr_calc::calc::remnant_pickup::STATS.contains(&stat)
             || pobr_calc::calc::volatility_events::STATS.contains(&stat)
             || pobr_calc::calc::charge_generation::STATS.contains(&stat)
+            || matches!(
+                stat,
+                "TrapLimit" | "ShadeLimit" | "ShadeDuration" | "DifferentCompanionAllowance"
+            )
             || pobr_calc::calc::utility::GLOBAL_STATS
                 .iter()
                 .any(|(id, _)| *id == stat)
@@ -717,7 +801,7 @@ impl SessionDetailExt for CalculationSession {
                     query_cfg.conditions.insert("Combat".into(), true);
                     query_cfg.conditions.insert("CanGainRage".into(), true);
                 }
-                if stat == "FiringRate"
+                if matches!(stat, "FiringRate" | "DoubleProjectileChance")
                     && let Some((hand, _)) = pobr_calc::calc::perform::main_hand_scope(self.env())
                 {
                     query_cfg = hand;
@@ -751,6 +835,21 @@ impl SessionDetailExt for CalculationSession {
                 };
                 let cfg = &query_cfg;
                 let names = [query_name];
+                if stat == "DifferentCompanionAllowance" {
+                    return SourceGroup {
+                        totals: (
+                            self.output()
+                                .limit_views
+                                .different_companion_allowance
+                                .unwrap_or_default(),
+                            0.0,
+                            1.0,
+                        ),
+                        more_precision: None,
+                        rows: db.evaluate_names_by_name(cfg, &names),
+                        name,
+                    };
+                }
                 if stat == "EffectiveLootRarityMod" && query_name == "LootRarity" {
                     let keep = pobr_calc::calc::sidebar::loot_rarity_filter(db, cfg);
                     let rarity = db.filtered(&keep);

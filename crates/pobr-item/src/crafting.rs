@@ -26,6 +26,18 @@ pub struct CraftBase {
     pub mod_domain: u32,
     pub name: String,
     pub tags: Vec<String>,
+    /// Equipment only. Drop level is not a character-level requirement.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-rs", ts(optional))]
+    pub drop_level: Option<u32>,
+    /// Renderable implicit lines at the upper displayed roll, in base order.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-rs", ts(optional))]
+    pub implicits: Option<Vec<String>>,
+    /// Preserve incomplete coverage, including skill grants without text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-rs", ts(optional))]
+    pub missing_implicits: Option<u32>,
 }
 
 impl CraftBase {
@@ -37,6 +49,9 @@ impl CraftBase {
             mod_domain: base.mod_domain,
             name: base.name,
             tags: base.tags,
+            drop_level: (base.mod_domain == 1).then_some(base.drop_level),
+            implicits: None,
+            missing_implicits: None,
         }
     }
 }
@@ -54,6 +69,19 @@ pub struct CraftMod {
     pub kind: &'static str,
     pub level: u32,
     pub spawn_weights: Vec<SpawnWeight>,
+    /// Canonical English item lines at a valid representative roll.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-rs", ts(optional))]
+    pub lines: Option<Vec<String>>,
+    /// Display ranges, in the same line order as `lines`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-rs", ts(optional))]
+    pub roll_lines: Option<Vec<String>>,
+    /// Ordered by variable range within roll_lines. Non-unit conversions
+    /// carry legal display values for the slider. Ordinary ranges are empty.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-rs", ts(optional))]
+    pub roll_steps: Option<Vec<Vec<String>>>,
 }
 
 /// The crafting catalogue: every base with its inherited class tags, and
@@ -71,17 +99,21 @@ impl CraftMod {
     /// Projects a mod definition into its crafting-catalogue shape, dropping
     /// mods without a prefix/suffix generation type or a resolved group.
     pub fn from_game(value: ModDef) -> Option<Self> {
+        let kind = match value.generation_type? {
+            1 => "prefix",
+            2 => "suffix",
+            _ => return None,
+        };
         Some(Self {
-            kind: match value.generation_type? {
-                1 => "prefix",
-                2 => "suffix",
-                _ => return None,
-            },
+            kind,
             domain: value.domain,
             group: value.group?,
             id: value.id,
             level: value.level,
             spawn_weights: value.spawn_weights,
+            lines: None,
+            roll_lines: None,
+            roll_steps: None,
         })
     }
 }

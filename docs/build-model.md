@@ -95,6 +95,10 @@ Full DPS 用消费式 `with_full_dps` 附加汇总，不再开放输入修改。
 
 属性缩放和资源派生共用包含职业基础值及 INC／MORE 的最终属性。
 关联天赋的装备、品质和诊断都使用所选树。
+分配天赋时保留基础节点编号。若游戏的 `ClassPassiveSkillOverrides` 为该职业指定了替换节点，
+计算使用替换节点的整组词缀。例如同一个节点 56910 给决斗者增加格挡，给佣兵增加护甲和闪避。
+暗影天赋分别记录过去 8 秒内施加伤害型异常状态和提取穿刺的历史，以及过去 4 秒内打破潜行和使当前敌人不可移动的历史。
+只有对应事件能触发加成，不能仅凭当前的敌人状态推断。
 触发来源子计算复用已准备的 Build 视图，不能再次加品质。
 计算中的启用组序号必须映射回原始组序号，才能改来源选择。
 
@@ -128,15 +132,23 @@ PoB 的 `Implicits: N` 是序列化行边界，区间内的附魔与符文行也
 
 `Build.weapon_set` 标明 `items` 属于哪组，另一对在 `Build.other_weapons`。
 PoB 导入按主技能选组：武器授予技能必须使用该武器，显式绑定的组用其绑定，
-其余取活动物品集的 `useSecondWeaponSet`（`xml_build::calculation_weapon_set`）。
+其余读取活动物品集的 `weaponSet`，旧版导出回退到 `useSecondWeaponSet`。
 当武器授予技能又作为普通组出现时，以“组首、等级等于授予等级、零品质、未腐化”等信息识别。
 主技能不在物品集活动组时，两组都可用的常驻组绑定到物品集那组，代表平时持有武器。
 树上的组专属点随选组变化。
 
-WASM 的 `weapon_swap.active` 明确指定当前组，`alternate_items` 是另一对。
+1.0 的武器大师可用第三组。XML 导入优先保留主技能使用的武器组和当前持有的武器组。
+两者相同时优先保留另一组已装备的武器。主技能用第三组时，装备、技能绑定和专属天赋一起映射到两个计算视图中的一个，
+原生计算保留原始组号，以免误用第一组或第二组的专属加成。
+编辑器仍只能展示两组。三个武器组都有装备时，未纳入视图的装备记入导入报告，专属于该组的技能保留序号并停用。
+
+WASM 的 `weapon_swap.active` 指定当前计算槽，`alternate_items` 是另一槽的装备。
+`weapon_swap.source_sets` 按槽顺序记录原始组号，省略时新构筑使用 `[1, 2]`。
+Web 切换武器时保留该顺序，XML 导出按原始组号写入装备、技能绑定和专属天赋。
+以原始构筑码为底稿导出时，也保留未进入编辑器的武器组。技能绑定无法可靠合并时，导出会报错。
 `SocketGroup::weapon_set` 绑定另一组时（含 `granted_skills::mark_item_granted_skills` 标记的物品技能），
 宝石等级／品质由 `skill::resolve::apply_other_weapon_set_gem_bonuses` 按另一组武器求得，
-其余计算保持当前组上下文。编排设置 `WeaponSet1`／`WeaponSet2` 条件，
+其余计算保持当前组上下文。编排按原始组号设置 `WeaponSet1`／`WeaponSet2`／`WeaponSet3` 条件，
 Rigwald's Ferocity 的 `support_rigwald_*_in_weapon_set_*` 等只在对应组生效。
 
 `mainActiveSkill` 从 1 起，数技能组里可选择的主动效果，而不是只数主动宝石。

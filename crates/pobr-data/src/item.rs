@@ -71,8 +71,8 @@ pub struct Item {
     pub modifier_texts: Vec<String>,
     /// Enchant mod lines. Attributed to `SourceKind::ItemEnchant`.
     pub enchant_texts: Vec<String>,
-    /// Imported display values. Armour, evasion and energy shield only stand in
-    /// for unknown bases; see [`RolledDefence`] for their calculation priority.
+    /// Imported display values can disambiguate same-named armour bases.
+    /// They only replace calculated defences for unknown bases.
     pub rolled_defence: RolledDefence,
     /// What the item's sockets hold (Runes, Idols, Soul Cores), by name, from
     /// the `Rune:` and `Soul Core:` lines; an empty socket is not listed. Their

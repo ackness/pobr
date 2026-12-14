@@ -23,6 +23,11 @@ impl UtilityItemSpec {
             && self.rarity != ItemRarity::Unique
             && db.flag(cfg, "NonUniqueLifeFlasksConstant")
     }
+
+    fn can_use(&self, db: &ModDb, cfg: &CalcConfig) -> bool {
+        !db.flag(cfg, &local_name(&self.slot, "UtilityCannotBeUsed"))
+            && (self.is_charm || self.base.life <= 0.0 || !db.flag(cfg, "CannotUseLifeFlasks"))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -62,6 +67,9 @@ pub const ITEM_STATS: &[&str] = &[
 pub const FLASK_STATS: &[&str] = &[
     "GuardAfterEffect",
     "GuardDuration",
+    "GuardOnUse",
+    "GuardOnUseDuration",
+    "LifeRecoveryCanOverflow",
     "EnergyShieldRecovery",
     "EnergyShieldInstantRecovery",
     "EnergyShieldRecoveryPerSecond",
@@ -128,6 +136,8 @@ pub fn is_local_property(name: &str, text: &str) -> bool {
         name,
         "UtilityLifeOnUse"
             | "UtilityManaOnUse"
+            | "UtilityLifeFromManaFlaskPercent"
+            | "UtilityManaFromLifeFlaskPercent"
             | "UtilityCannotBeUsed"
             | "UtilityWardAsGuardDuration"
             | "UtilityConsecratedGroundDuration"
@@ -245,6 +255,11 @@ fn factor(db: &ModDb, cfg: &CalcConfig, names: &[String]) -> f64 {
     (1.0 + sum(db, cfg, ModType::Inc, names) / 100.0).max(0.0) * more(db, cfg, names)
 }
 
+fn can_recover(db: &ModDb, cfg: &CalcConfig, resource: &str) -> bool {
+    !db.flag(cfg, &format!("CannotGain{resource}"))
+        && (resource != "Life" || !db.flag(cfg, "CannotRecoverLifeOutsideLeech"))
+}
+
 /// Computes `LifeFlaskChargeConsumed` and `ManaFlaskChargeConsumed` multipliers
 /// for supports that consume a percentage of an equipped Life/Mana Flask's
 /// maximum charges on skill use (e.g. Concoct I/II, Ambrosia I/II).
@@ -323,7 +338,15 @@ pub fn calculate(env: &mut Env) {
             ),
         );
     }
-    for item in &env.utility_items {
+    // A charm's on-use calculation references the equipped flask's item
+    // recovery amount. Resolve flasks first regardless of import order.
+    let mut flask_recovery = BTreeMap::<&str, Option<f64>>::new();
+    for item in env
+        .utility_items
+        .iter()
+        .filter(|item| !item.is_charm)
+        .chain(env.utility_items.iter().filter(|item| item.is_charm))
+    {
         let slot = item.slot.replace(' ', "");
         let local = |name| vec![local_name(&slot, name)];
         let global = |name: &str| vec![name.to_string()];
@@ -413,8 +436,7 @@ pub fn calculate(env: &mut Env) {
                 ("UtilityChargesUsedMod", used_mod),
             ],
         );
-        let can_use = !db.flag(cfg, &local_name(&slot, "UtilityCannotBeUsed"))
-            && !(!item.is_charm && item.base.life > 0.0 && db.flag(cfg, "CannotUseLifeFlasks"));
+        let can_use = item.can_use(db, cfg);
         let uses = if can_use && charges_used > 0.0 {
             (charges_max / charges_used).floor()
         } else {
@@ -479,9 +501,43 @@ pub fn calculate(env: &mut Env) {
             ],
         );
         if item.is_charm {
+            for (resource, from, flat_name, percent_name) in [
+                (
+                    "Life",
+                    "Mana",
+                    "UtilityLifeOnUse",
+                    "UtilityLifeFromManaFlaskPercent",
+                ),
+                (
+                    "Mana",
+                    "Life",
+                    "UtilityManaOnUse",
+                    "UtilityManaFromLifeFlaskPercent",
+                ),
+            ] {
+                let flat = sum(db, cfg, ModType::Base, &local(flat_name)).max(0.0);
+                let field = format!("{resource}RecoveryOnUse");
+                if let Some(amount) = flask_recovery.get(from).copied().flatten() {
+                    let percent = sum(db, cfg, ModType::Base, &local(percent_name)).max(0.0);
+                    if percent > 0.0 {
+                        let eligible = f64::from(can_recover(db, cfg, resource));
+                        write(
+                            &field,
+                            flat + amount * percent / 100.0 * eligible,
+                            "UtilityCharmFlatRecovery + UtilityItemRecovery * UtilityCharmRecoveryPercent / 100 * UtilityCanRecoverResource",
+                            &[
+                                ("UtilityCharmFlatRecovery", flat),
+                                ("UtilityItemRecovery", amount),
+                                ("UtilityCharmRecoveryPercent", percent),
+                                ("UtilityCanRecoverResource", eligible),
+                            ],
+                        );
+                        continue;
+                    }
+                }
+                write(&field, flat, flat_name, &[(flat_name, flat)]);
+            }
             for (field, name) in [
-                ("LifeRecoveryOnUse", "UtilityLifeOnUse"),
-                ("ManaRecoveryOnUse", "UtilityManaOnUse"),
                 (
                     "ConsecratedGroundDuration",
                     "UtilityConsecratedGroundDuration",
@@ -500,7 +556,8 @@ pub fn calculate(env: &mut Env) {
         let local_recovery = factor(db, cfg, &local("FlaskRecovery"));
         let recovery_mod = factor(db, cfg, &global(&format!("Flask{resource}Recovery")));
         let effect_mod = factor(db, cfg, &global("FlaskEffect"));
-        let recovery = base_recovery * quality * local_recovery * recovery_mod * effect_mod;
+        let item_recovery = base_recovery * quality * local_recovery;
+        let recovery = item_recovery * recovery_mod * effect_mod;
         let mut instant_names = vec![
             "FlaskInstantRecovery".to_string(),
             format!("{resource}FlaskInstantRecovery"),
@@ -516,9 +573,70 @@ pub fn calculate(env: &mut Env) {
         let instant = recovery * instant_fraction;
         let resource_rate = factor(db, cfg, &global(&format!("{resource}RecoveryRate")));
         let gradual = recovery * (1.0 - instant_fraction) * duration_global * resource_rate;
+        let total = instant + gradual;
+        if base_recovery > 0.0 {
+            // A malformed import with two flasks of the same kind has no
+            // unique reference for the charm. Leave the modifier gated.
+            flask_recovery
+                .entry(resource)
+                .and_modify(|amount| *amount = None)
+                .or_insert(Some(item_recovery));
+        }
+        if item.base.life > 0.0 {
+            let can_overflow = f64::from(db.flag(cfg, "LifeFlaskRecoveryCanOverflow"));
+            write(
+                "LifeRecoveryCanOverflow",
+                can_overflow,
+                "LifeFlaskRecoveryCanOverflow",
+                &[("LifeFlaskRecoveryCanOverflow", can_overflow)],
+            );
+        }
+        let is_life = item.base.life > 0.0;
+        let guard_source = if is_life {
+            "LifeFlaskGuardOnUsePercent"
+        } else {
+            "ManaFlaskGuardOnUsePercent"
+        };
+        let guard_percent = if base_recovery > 0.0 {
+            db.max_of_by_name(ModType::Base, cfg, &[guard_source])
+        } else {
+            0.0
+        };
+        if guard_percent > 0.0 {
+            // Heavy Drinker uses Life recovery applied to the player. The
+            // Mana Flask grant references the item's recovery amount on use.
+            let applies = !is_life
+                || (!db.flag(cfg, "FlasksDoNotApplyToPlayer") && can_recover(db, cfg, "Life"));
+            let eligible = f64::from(can_use && charges_max >= charges_used && applies);
+            let life_cap = 2.0 * env.player.output.life.max(0.0);
+            let (amount, amount_name) = if is_life {
+                (total, "UtilityRecovery")
+            } else {
+                (item_recovery, "UtilityItemRecovery")
+            };
+            write(
+                "GuardOnUse",
+                eligible * (amount * guard_percent / 100.0).clamp(0.0, life_cap),
+                &format!(
+                    "UtilityCanGrantGuard * min(max({amount_name} * UtilityGuardPercent / 100, 0), GuardLifeCap)"
+                ),
+                &[
+                    ("UtilityCanGrantGuard", eligible),
+                    (amount_name, amount),
+                    ("UtilityGuardPercent", guard_percent),
+                    ("GuardLifeCap", life_cap),
+                ],
+            );
+            write(
+                "GuardOnUseDuration",
+                4.0,
+                "UtilityGuardBaseDuration",
+                &[("UtilityGuardBaseDuration", 4.0)],
+            );
+        }
         write(
             "Recovery",
-            instant + gradual,
+            total,
             "UtilityBaseRecovery * UtilityQualityMod * UtilityLocalRecoveryMod * UtilityRecoveryMod * UtilityEffectMod * (UtilityInstantFraction + (1 - UtilityInstantFraction) * UtilityDurationMod * UtilityResourceRecoveryMod)",
             &[
                 ("UtilityBaseRecovery", base_recovery),
@@ -540,7 +658,7 @@ pub fn calculate(env: &mut Env) {
             "UtilityManaRecoveryRemovedFromLife"
         };
         let removed_percent = sum(db, cfg, ModType::Base, &local(removal_name)).max(0.0);
-        let removed = (instant + gradual) * removed_percent / 100.0;
+        let removed = total * removed_percent / 100.0;
         let (removed_field, other_field) = if resource == "Life" {
             ("ManaRemovedOnUse", "LifeRemovedOnUse")
         } else {
@@ -555,7 +673,7 @@ pub fn calculate(env: &mut Env) {
                 "0 * UtilityRecovery"
             },
             &[
-                ("UtilityRecovery", instant + gradual),
+                ("UtilityRecovery", total),
                 ("UtilityRemovedPercent", removed_percent),
             ],
         );
@@ -563,7 +681,7 @@ pub fn calculate(env: &mut Env) {
             other_field,
             0.0,
             "0 * UtilityRecovery",
-            &[("UtilityRecovery", instant + gradual)],
+            &[("UtilityRecovery", total)],
         );
         write(
             "InstantRecovery",
@@ -604,9 +722,7 @@ pub fn calculate(env: &mut Env) {
                 item.base.mana > 0.0 && db.flag(cfg, "ManaFlaskAppliesToLife"),
             ),
         ] {
-            let applies = applies
-                && !db.flag(cfg, &format!("CannotGain{receiver}"))
-                && !(receiver == "Life" && db.flag(cfg, "CannotRecoverLifeOutsideLeech"));
+            let applies = applies && can_recover(db, cfg, receiver);
             let receiver_rate = if applies {
                 factor(db, cfg, &global(&format!("{receiver}RecoveryRate")))
             } else {

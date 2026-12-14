@@ -7,6 +7,7 @@ import { AppButton, AppInput } from '../shared/controls';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { getBackend } from '../../api/backend';
 import type { UniqueDraft, UniqueEntry, UniqueSelection } from '../../api/uniques';
+import type { CraftingMetadata } from '../../api/itemCrafting';
 import type { BuildSession } from '../../hooks/useBuildSession';
 import { useLocalizedLines, useLocalizedNames } from '../../hooks/useLocalizedLines';
 import { lineText } from '../../lib/continuedLines';
@@ -14,7 +15,7 @@ import { bindT, slotLabel, type Lang } from '../../lib/i18n';
 import { itemClassName, itemClassLabel, itemNameLabel } from '../../lib/itemCrafting';
 import { craftT } from '../../lib/itemCraftingText';
 import { basesForSlot, loadTradeCatalog, type TradeCatalog } from '../../lib/tradeOptimizer';
-import { resolvedUniqueRolls, defaultUniqueSelection, filterUniques, uniqueGroups, uniqueOptions, uniquePreviewCatalog, uniqueRolls } from '../../lib/uniqueCatalog';
+import { resolvedUniqueRolls, defaultUniqueSelection, filterUniques, importedUniques, uniqueGroups, uniqueOptions, uniquePreviewCatalog, uniqueRolls, type CatalogUnique } from '../../lib/uniqueCatalog';
 import { uniqueT } from '../../lib/uniqueCatalogText';
 import { AppSelect } from '../shared/AppSelect';
 import { AppRange } from '../shared/AppRange';
@@ -27,7 +28,7 @@ export function UniqueCatalog({ session, lang, selectedSlot, onJewelDraft }: {
 }) {
   const t = (key: Parameters<typeof uniqueT>[1]) => uniqueT(lang, key);
   const scriptVersion = useChineseScriptVersion();
-  const [data, setData] = useState<{ entries: UniqueEntry[]; catalog?: TradeCatalog } | null>(null);
+  const [source, setSource] = useState<{ entries: UniqueEntry[]; catalog?: TradeCatalog; game: CraftingMetadata } | null>(null);
   const [error, setError] = useState(false);
   const [query, setQuery] = useState('');
   const [itemClass, setItemClass] = useState('');
@@ -36,21 +37,30 @@ export function UniqueCatalog({ session, lang, selectedSlot, onJewelDraft }: {
   const cap = charmSlotCap(session.calc?.stats);
   const slots = useMemo(() => [...DOLL_SLOTS, ...utilitySlotsFor(cap, session.flasks), 'Jewel@catalogue'], [cap, session.flasks]);
   const currentSlot = slot ?? (selectedSlot && slots.includes(selectedSlot) ? selectedSlot : '');
-  const [picked, setPicked] = useState<number | null>(null);
+  const [picked, setPicked] = useState<number | string | null>(null);
+  const [installed, setInstalled] = useState<{ entry: CatalogUnique; scope: BuildSession['calculationScope']; revision: number }>();
   const jewelsOnly = !!onJewelDraft;
   useEffect(() => {
     let cancelled = false;
     getBackend().then(async backend => {
-      if (jewelsOnly) {
-        const entries = await backend.uniqueCatalog();
-        if (!cancelled) setData({ entries: entries.filter(entry => entry.item_type === 'jewel') });
-        return;
-      }
-      const [entries, catalog, game] = await Promise.all([backend.uniqueCatalog(), loadTradeCatalog(), backend.itemCraftingCatalog()]);
-      if (!cancelled) setData({ entries, catalog: uniquePreviewCatalog(entries, catalog, game) });
+      const [entries, catalog, game] = await Promise.all([
+        backend.uniqueCatalog(), jewelsOnly ? undefined : loadTradeCatalog(), backend.itemCraftingCatalog(),
+      ]);
+      if (!cancelled) setSource({ entries: jewelsOnly ? entries.filter(e => e.item_type === 'jewel') : entries,
+        catalog: catalog && uniquePreviewCatalog(entries, catalog, game), game });
     }).catch(() => { if (!cancelled) setError(true); });
     return () => { cancelled = true; };
   }, [jewelsOnly]);
+  const data = useMemo(() => {
+    if (!source) return null;
+    const texts = [...session.items, ...(session.weaponSwap?.alternate_items ?? []),
+      ...(session.flasks ?? []), ...(session.limbs ?? []), ...(session.jewels ?? []),
+      ...(session.library?.items ?? [])].map(item => item.text);
+    const entries = [...importedUniques(texts, source.game, jewelsOnly), ...source.entries];
+    // Saving a copy must not replace the preview catalog and invalidate an
+    // already calculated comparison. Only the list of search results changes.
+    return { entries, catalog: source.catalog };
+  }, [source, jewelsOnly, session.items, session.weaponSwap, session.flasks, session.limbs, session.jewels, session.library?.items]);
   const baseNames = useMemo(() => [...new Set(data?.entries.flatMap(entry => entry.bases.map(base => base.name)) ?? [])], [data]);
   const baseIndex = useMemo(() => new Map(baseNames.map((name, index) => [name, index])), [baseNames]);
   const baseRequests = useMemo(() => baseNames.map(name => ({ kind: 'base' as const, name })), [baseNames]);
@@ -82,8 +92,12 @@ export function UniqueCatalog({ session, lang, selectedSlot, onJewelDraft }: {
     }
     return map;
   }, [data, slots]);
-  const results = useMemo(() => { void scriptVersion; return data ? filterUniques(data.entries, query, itemClass, currentSlot, data.catalog, localized, searchIndex) : []; }, [data, query, itemClass, currentSlot, localized, searchIndex, scriptVersion]);
-  const entry = results.find(entry => entry.id === picked);
+  const results: CatalogUnique[] = useMemo(() => { void scriptVersion; return data ? filterUniques(data.entries, query, itemClass, currentSlot, data.catalog, localized, searchIndex) : []; }, [data, query, itemClass, currentSlot, localized, searchIndex, scriptVersion]);
+  // Applying a rune change can remove the original text from the list of
+  // local copies. Keep the workbench with its undo receipt for that edit.
+  const entry = results.find(entry => (entry.imported?.text ?? entry.id) === picked)
+    ?? (installed && installed.scope === session.calculationScope && installed.revision === session.stateVersion
+      && installed.entry.imported?.text === picked ? installed.entry : undefined);
   if (error) return <p role="alert">{t('error')}</p>;
   if (!data) return <p role="status">{craftT(lang, 'loading')}</p>;
   return <section className="item-crafter unique-catalogue ui-card" aria-label={t('title')}>
@@ -99,17 +113,59 @@ export function UniqueCatalog({ session, lang, selectedSlot, onJewelDraft }: {
     </div>
     <p>{t('matches')}{colon(lang)}{results.length}</p>
     <div className="unique-results" role="group" aria-label={t('choose')}>
-      {results.map(result => <AppButton key={result.id} className="unique-result" aria-pressed={entry?.id === result.id}
-        onClick={() => { setSlot(currentSlot); setPicked(result.id); }}>
+      {results.map(result => <AppButton key={result.id} className="unique-result" aria-pressed={entry === result}
+        onClick={() => { setSlot(currentSlot); setPicked(result.imported?.text ?? result.id); }}>
         <strong>{itemNameLabel(result.name, names[entryIndex.get(result.id) ?? -1], lang)}</strong>
+        {result.imported && <small>{t('imported')}</small>}
         <span>{result.bases.map(base => baseLabel(base.name)).join(' / ')}</span>
         {!jewelsOnly && <small>{[...new Set(result.bases.flatMap(base => slotsByBase.get(base.name) ?? []))]
           .map(slot => slot.startsWith('Jewel@') ? t('jewel') : slotLabel(lang, slot)).join(' · ') || t('slotUnknown')}</small>}
       </AppButton>)}
     </div>
     {!results.length && <p>{t('empty')}</p>}
-    {entry && <UniqueItem key={entry.id} entry={entry} catalog={data.catalog} session={session} lang={lang} onJewelDraft={onJewelDraft} />}
+    {entry?.imported
+      ? <ImportedUnique key={entry.imported.text} name={entry.bases[0].name} item={entry.imported} catalog={data.catalog}
+          onApplied={() => setInstalled({ entry, scope: session.calculationScope, revision: session.stateVersion + 1 })}
+          session={session} lang={lang} onJewelDraft={onJewelDraft} />
+      : entry && <UniqueItem key={entry.id} entry={entry} catalog={data.catalog} session={session} lang={lang} onJewelDraft={onJewelDraft} />}
   </section>;
+}
+
+function ImportedUnique({ name, item, catalog, session, lang, onJewelDraft, onApplied }: {
+  name: string; item: NonNullable<CatalogUnique['imported']>; catalog?: TradeCatalog;
+  onApplied: () => void;
+  session: BuildSession; lang: Lang; onJewelDraft?: (text: string) => void;
+}) {
+  const { level } = item;
+  const preview = useMemo(() => level && catalog ? { ...catalog,
+    bases: catalog.bases.map(b => b.name === name ? { ...b, level: Math.max(b.level, level), requirement_known: true } : b),
+  } : catalog, [catalog, name, level]);
+  const base = preview?.bases.find(b => b.name === name);
+  const [failed, setFailed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const active = useRef(true);
+  useEffect(() => { active.current = true; return () => { active.current = false; }; }, []);
+  const selectJewel = async () => {
+    setFailed(false);
+    setBusy(true);
+    try {
+      await (await getBackend()).normalizeItemDraft(item.text);
+      if (active.current) onJewelDraft?.(item.text);
+    } catch { if (active.current) setFailed(true); }
+    finally { if (active.current) setBusy(false); }
+  };
+  return <>
+    <p>{uniqueT(lang, 'importedHint')}</p>
+    {onJewelDraft
+      ? <>
+        <pre>{item.text.replace(/^\s*Unique ID:.*$/gmi, '')}</pre>
+        <AppButton disabled={busy || session.busy} onClick={() => void selectJewel()}>{bindT(lang)('tree.useJewelDraft')}</AppButton>
+        {failed && <p role="alert">{uniqueT(lang, 'error')}</p>}
+      </>
+      : preview && base
+        ? <ItemDraftWorkbench initialText={item.text} base={base} catalog={preview} session={session} lang={lang} editable={false} onApplied={onApplied} />
+        : <p>{uniqueT(lang, 'unavailable')}</p>}
+  </>;
 }
 
 function UniqueItem({ entry, catalog, session, lang, onJewelDraft }: {

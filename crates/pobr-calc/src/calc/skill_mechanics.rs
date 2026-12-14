@@ -324,7 +324,7 @@ pub fn resolve_projectile_behavior(
 /// Projectile count calculation result.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ProjectileCountResult {
-    /// Total projectile count (projBase × projMore).
+    /// Projectiles fired per use, including expected additional-projectile rolls.
     pub projectile_count: f64,
     /// Base projectile count (sum of Base).
     pub base_count: f64,
@@ -369,11 +369,21 @@ pub fn calc_projectile_count(db: &ModDb, cfg: &CalcConfig) -> ProjectileCountRes
     }
 
     let proj_names = ["ProjectileCount"];
-    let base = db.sum_by_name(ModType::Base, cfg, &proj_names)
-        + 2.0 * db.sum_by_name(ModType::Base, cfg, &["TwoAdditionalProjectilesChance"]) / 100.0
-        + db.sum_by_name(ModType::Base, cfg, &["SurpassingProjectileChance"]) / 100.0;
+    let guaranteed = db.sum_by_name(ModType::Base, cfg, &proj_names);
+    let expected_extras =
+        2.0 * db.sum_by_name(ModType::Base, cfg, &["TwoAdditionalProjectilesChance"]) / 100.0
+            + db.sum_by_name(ModType::Base, cfg, &["SurpassingProjectileChance"]) / 100.0;
+    let base = guaranteed + expected_extras;
     let more = db.more_by_name(cfg, &proj_names);
-    let count = round(base * more);
+    let inc = db.sum_by_name(ModType::Inc, cfg, &proj_names);
+    let count = if inc == 0.0 {
+        round(base * more)
+    } else {
+        // The Bow Rain stat scales the number fired. Round the guaranteed
+        // portion down to whole launches and retain the existing expected extras.
+        let multiplier = (1.0 + inc / 100.0).max(0.0) * more;
+        round(round(guaranteed * multiplier).floor() + expected_extras * multiplier)
+    };
     let additional = (count - 1.0).max(0.0);
 
     ProjectileCountResult {
@@ -1282,7 +1292,6 @@ pub fn resource_costs(db: &ModDb, cfg: &CalcConfig) -> ResourceCosts {
     if db.flag(cfg, "HasNoCost") {
         return costs;
     }
-    let sum = |name: &str| db.sum_by_name(ModType::Base, cfg, &[name]);
     let mult = support_cost_multiplier(db, cfg);
     for (suffix, output) in [
         ("", &mut costs.upfront),
@@ -1290,49 +1299,7 @@ pub fn resource_costs(db: &ModDb, cfg: &CalcConfig) -> ResourceCosts {
         ("PerSecond", &mut costs.per_second),
         ("PercentPerSecond", &mut costs.percent_per_second),
     ] {
-        let mut bases = [0.0; 5];
-        let mut raw_bases = [0.0; 5];
-        for (i, resource) in ["Mana", "Life", "ES", "Rage", "Ward"]
-            .into_iter()
-            .enumerate()
-        {
-            let key = format!("{resource}{suffix}");
-            let mut base = db
-                .override_(cfg, &format!("Base{key}CostOverride"))
-                .unwrap_or_else(|| sum(&format!("Skill{key}CostBase")))
-                + sum(&format!("{key}CostBase"));
-            if suffix.is_empty() && i < 2 {
-                base += cost_from_maximum_pool(db, cfg, resource);
-            }
-            if suffix.is_empty() && i == 0 {
-                base +=
-                    cfg.stat("ManaUnreserved") * sum("SkillUnreservedManaPercentCostBase") / 100.0;
-            }
-            raw_bases[i] = base * mult;
-            bases[i] = (raw_bases[i] + unscaled_cost(db, cfg, &key)).floor();
-        }
-        let hybrid = hybrid_life_cost_share(db, cfg);
-        bases[1] += (bases[0] * hybrid).round()
-            + raw_bases[0].floor() * base_mana_cost_as_life_share(db, cfg);
-        bases[2] += (bases[0] * sum("ManaCostAsEnergyShieldCost") / 100.0).round();
-        if suffix.is_empty() {
-            bases[4] += (bases[0] * sum("WardCostAsPercentOfManaCost") / 100.0).round()
-                + (bases[1] * sum("WardCostAsPercentOfLifeCost") / 100.0).round();
-        }
-        for (i, resource) in ["Mana", "Life", "ES", "Rage", "Ward"]
-            .into_iter()
-            .enumerate()
-        {
-            let flat = if suffix.is_empty() || suffix == "Percent" {
-                sum(&format!("{resource}{suffix}Cost")) + sum("Cost")
-            } else {
-                0.0
-            };
-            output[i] = (apply_cost_chain(db, cfg, resource, bases[i]) + flat).max(0.0);
-            if i == 0 && hybrid > 0.0 {
-                output[i] = (output[i] * (1.0 - hybrid)).floor();
-            }
-        }
+        *output = resource_cost_channel(db, cfg, suffix, mult);
     }
     // Keep the established Mana/Life rounding and conversion behavior. Their
     // base channel is also used before damage for "per Life cost" modifiers.
@@ -1340,6 +1307,63 @@ pub fn resource_costs(db: &ModDb, cfg: &CalcConfig) -> ResourceCosts {
     costs.upfront[0] = basic.mana;
     costs.upfront[1] = basic.life;
     costs
+}
+
+/// Whether Life is paid per use or through an explicit ongoing drain.
+/// The damage condition is independent of the rate at which the skill is used.
+pub(super) fn pays_life(db: &ModDb, cfg: &CalcConfig, upfront_life: f64) -> bool {
+    if db.flag(cfg, "HasNoCost") {
+        return false;
+    }
+    let mult = support_cost_multiplier(db, cfg);
+    upfront_life > 0.0
+        || ["PerSecond", "Percent", "PercentPerSecond"]
+            .into_iter()
+            .any(|suffix| resource_cost_channel(db, cfg, suffix, mult)[1] > 0.0)
+}
+
+fn resource_cost_channel(db: &ModDb, cfg: &CalcConfig, suffix: &str, mult: f64) -> [f64; 5] {
+    let sum = |name: &str| db.sum_by_name(ModType::Base, cfg, &[name]);
+    let resources = ["Mana", "Life", "ES", "Rage", "Ward"];
+    let mut bases = [0.0; 5];
+    let mut raw_bases = [0.0; 5];
+    for (i, resource) in resources.into_iter().enumerate() {
+        let key = format!("{resource}{suffix}");
+        let mut base = db
+            .override_(cfg, &format!("Base{key}CostOverride"))
+            .unwrap_or_else(|| sum(&format!("Skill{key}CostBase")))
+            + sum(&format!("{key}CostBase"));
+        if suffix.is_empty() && i < 2 {
+            base += cost_from_maximum_pool(db, cfg, resource);
+        }
+        if suffix.is_empty() && i == 0 {
+            base += cfg.stat("ManaUnreserved") * sum("SkillUnreservedManaPercentCostBase") / 100.0;
+        }
+        raw_bases[i] = base * mult;
+        bases[i] = (raw_bases[i] + unscaled_cost(db, cfg, &key)).floor();
+    }
+    let hybrid = hybrid_life_cost_share(db, cfg);
+    bases[1] +=
+        (bases[0] * hybrid).round() + raw_bases[0].floor() * base_mana_cost_as_life_share(db, cfg);
+    bases[2] += (bases[0] * sum("ManaCostAsEnergyShieldCost") / 100.0).round();
+    if suffix.is_empty() {
+        bases[4] += (bases[0] * sum("WardCostAsPercentOfManaCost") / 100.0).round()
+            + (bases[1] * sum("WardCostAsPercentOfLifeCost") / 100.0).round();
+    }
+    std::array::from_fn(|i| {
+        let resource = resources[i];
+        let flat = if suffix.is_empty() || suffix == "Percent" {
+            sum(&format!("{resource}{suffix}Cost")) + sum("Cost")
+        } else {
+            0.0
+        };
+        let cost = (apply_cost_chain(db, cfg, resource, bases[i]) + flat).max(0.0);
+        if i == 0 && hybrid > 0.0 {
+            (cost * (1.0 - hybrid)).floor()
+        } else {
+            cost
+        }
+    })
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]

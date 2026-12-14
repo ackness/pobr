@@ -7,6 +7,7 @@ use pobr_data::catalog::{
     ArmourBaseStats, BaseItemDef, GrantedEffectDef, PassiveNodeDef, SkillDamageStat, SkillGemDef,
     SkillLevelDef, TriggerConfigDef, UnarmedWeaponDef, WeaponBaseStats, WeaponTypeDef,
 };
+use pobr_data::item::Item;
 use pobr_data::minion::MinionDef;
 
 use crate::skill_env::GemInput;
@@ -273,6 +274,10 @@ pub trait WeaponBaseLookup {
 pub trait ArmourBaseLookup {
     /// Returns the armour base stats for `base_name`, or `None` if not armour.
     fn armour_base(&self, base_name: &str) -> Option<&ArmourBaseStats>;
+
+    fn armour_base_for_item(&self, item: &Item) -> Option<&ArmourBaseStats> {
+        self.armour_base(&item.base.to_string())
+    }
 }
 
 /// Base item definition lookup (the `base_items` domain).

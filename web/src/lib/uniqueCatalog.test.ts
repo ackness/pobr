@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { UniqueEntry } from '../api/uniques';
 import type { TradeCatalog } from './tradeOptimizer';
-import { resolvedUniqueRolls, defaultUniqueSelection, filterUniques, uniqueGroups, uniqueOptions, uniquePreviewCatalog, uniqueRolls } from './uniqueCatalog';
+import { resolvedUniqueRolls, defaultUniqueSelection, filterUniques, importedUniques, uniqueGroups, uniqueOptions, uniquePreviewCatalog, uniqueRolls } from './uniqueCatalog';
 
 const ring: UniqueEntry = { id: 0, name: 'Example Ring', item_type: 'ring', bases: [{ name: 'Iron Ring', item_class: 'Ring' }], raw:
   'Example Ring\nIron Ring\nVariant: Old\nVariant: Current\nImplicits: 0\n{variant:1}+(10-20) to maximum Life\n{variant:2}+(30-40) to maximum Life\n+(5-10)% to Cold Resistance' };
@@ -13,6 +13,28 @@ const catalog: TradeCatalog = { mods: [], bases: [
 ] };
 
 describe('unique catalogue', () => {
+  it('keeps real copies and distinct rolls of new uniques, with game-bound classes and no private metadata in search', () => {
+    const sword = 'Rarity: UNIQUE\nObserved Sword\nGreatsword\nUnique ID: private-a\nLevelReq: 72\nImplicits: 0\n+17 to Strength';
+    const duplicate = sword.replace('private-a', 'private-b');
+    const other = sword.replace('+17', '+19');
+    const jewel = 'Rarity: RELIC\nObserved Jewel\nRuby\nImplicits: 0\n+3 to Strength';
+    const game = { bases: [
+      { id: 's', name: 'Greatsword', item_class: 'Two Hand Sword', mod_domain: 1, tags: [] },
+      { id: 'j', name: 'Ruby', item_class: 'Jewel', mod_domain: 11, tags: [] },
+    ], mods: [] };
+    const texts = [sword, duplicate, other, jewel, 'bad', sword.replace('UNIQUE', 'RARE'),
+      sword.replace('Greatsword', 'Unknown'), sword + '\n' + sword];
+    const entries = importedUniques(texts, game);
+    expect(entries.map(x => x.imported?.text)).toEqual([sword, other, jewel]);
+    expect(entries[0].raw).not.toContain('private-a');
+    expect(entries[0].imported?.level).toBe(72);
+    expect(importedUniques(texts, game, true).map(e => e.name)).toEqual(['Observed Jewel']);
+    const expanded = uniquePreviewCatalog(entries, catalog, game);
+    expect(filterUniques(entries, 'strength', '', 'weapon1', expanded)).toEqual(entries.slice(0, 2));
+    expect(filterUniques(entries, '', '', 'weapon2', expanded)).toEqual([]);
+    expect(filterUniques(entries, 'private-a', '', '', expanded)).toEqual([]);
+    expect(catalog.bases).toHaveLength(2);
+  });
   it('searches names, effect prose and localized aliases with class/slot filters', () => {
     const entries = [ring, amulet];
     expect(filterUniques(entries, 'EXAMPLE RING', '', '', catalog)).toEqual([ring]);

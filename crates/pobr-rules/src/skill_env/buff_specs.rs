@@ -6,6 +6,7 @@
 //! `CalculationContext`.
 
 use pobr_data::modifier::ModType;
+use pobr_data::prelude::DamageType;
 use pobr_data::source::{ModifierSource, SourceId, SourceKind};
 
 use crate::Modifier;
@@ -362,6 +363,39 @@ fn stat_on_skill_and_judged_supports(
         })
         .sum();
     own + supports
+}
+
+/// Whether a linked support prevents this skill from consuming the given element.
+pub fn group_prevents_infusion(
+    group: &EnabledGroup<'_>,
+    data: &dyn BuffEnv,
+    skill_id: &str,
+    element: DamageType,
+) -> bool {
+    let elemental_stat = match element {
+        DamageType::Cold => "cannot_consume_cold_infusions",
+        DamageType::Fire => "cannot_consume_fire_infusions",
+        DamageType::Lightning => "cannot_consume_lightning_infusions",
+        _ => return false,
+    };
+    group_judgement(group, data, skill_id)
+        .compatible
+        .iter()
+        .any(|support| {
+            let gem = &group.gems[support.gem_index];
+            data.effect_stats_with_quality(
+                &support.effect_id,
+                gem.gem_level,
+                gem.quality,
+                support_stat_set_index(support, group.gems),
+                false,
+            )
+            .all()
+            .any(|stat| {
+                stat.value != 0.0
+                    && (stat.stat == "cannot_consume_infusions" || stat.stat == elemental_stat)
+            })
+        })
 }
 
 fn group_consumed_charge_benefit_double_chance_with_judgement(

@@ -10,6 +10,66 @@
   },
   "options": [
     {
+      "var": "conditionHasColdInfusion",
+      "input_type": "check",
+      "section": "Skill Options",
+      "label": "Do you have a Cold Infusion?",
+      "tooltip": "You currently hold a Cold Infusion. Consumption by a skill is configured separately.",
+      "visibility": { "if_skill_type": ["ConsumesInfusion"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Condition:HasColdInfusion", "mod_type": "FLAG", "value_bool": true }]
+    },
+    {
+      "var": "conditionHasFireInfusion",
+      "input_type": "check",
+      "section": "Skill Options",
+      "label": "Do you have a Fire Infusion?",
+      "tooltip": "You currently hold a Fire Infusion. Consumption by a skill is configured separately.",
+      "visibility": { "if_skill_type": ["ConsumesInfusion"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Condition:HasFireInfusion", "mod_type": "FLAG", "value_bool": true }]
+    },
+    {
+      "var": "conditionHasLightningInfusion",
+      "input_type": "check",
+      "section": "Skill Options",
+      "label": "Do you have a Lightning Infusion?",
+      "tooltip": "You currently hold a Lightning Infusion. Consumption by a skill is configured separately.",
+      "visibility": { "if_skill_type": ["ConsumesInfusion"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Condition:HasLightningInfusion", "mod_type": "FLAG", "value_bool": true }]
+    },
+    {
+      "var": "multiplierNecroticPoisonsOnEnemy",
+      "input_type": "count_allow_zero",
+      "section": "For Effective DPS",
+      "label": "Necrotic Poisons on the enemy",
+      "tooltip": "Instilled Venom needs at least one Necrotic Poison on the target. Set Withered stacks separately.",
+      "visibility": { "if_mult": ["NecroticPoisonsOnEnemy"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Multiplier:NecroticPoisonsOnEnemy", "mod_type": "BASE", "value": { "kind": "input" } }]
+    },
+    {
+      "var": "multiplierImpalesExtractedPast8Seconds",
+      "input_type": "count_allow_zero",
+      "section": "When In Combat",
+      "label": "Impales extracted in the past 8 seconds",
+      "tooltip": "Count Impales you extracted, excluding stacks still on the target. Torturer's Thrill counts up to 10.",
+      "visibility": { "if_mult": ["ImpalesExtractedPast8Seconds"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Multiplier:ImpalesExtractedPast8Seconds", "mod_type": "BASE", "value": { "kind": "input" } }]
+    },
+    {
+      "var": "multiplierEnemiesIgnitedPast8Seconds",
+      "input_type": "count_allow_zero",
+      "section": "When In Combat",
+      "label": "Enemies you ignited in the past 8 seconds",
+      "tooltip": "Count each enemy once. Up to 10 enemies increase the area of your attacks.",
+      "visibility": { "if_mult": ["EnemiesIgnitedPast8Seconds"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Multiplier:EnemiesIgnitedPast8Seconds", "mod_type": "BASE", "value": { "kind": "input" } }]
+    },
+    {
       "var": "frostfireFreezesConsumed",
       "input_type": "count",
       "section": "For Effective DPS",
@@ -75,6 +135,56 @@
       "visibility": { "if_cond": ["InStealth"] },
       "verified": true,
       "effects": [{ "target": "player", "name": "Condition:InStealth", "mod_type": "FLAG", "value_bool": true }]
+    },
+    {
+      "var": "conditionInflictedDamagingAilmentPast8Seconds",
+      "input_type": "check",
+      "section": "When In Combat",
+      "label": "Inflicted a Damaging Ailment in the past 8 seconds?",
+      "tooltip": "You inflicted a Damaging Ailment in the past 8 seconds. An existing ailment on the enemy alone does not count.",
+      "visibility": { "if_cond": ["InflictedDamagingAilmentPast8Seconds"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Condition:InflictedDamagingAilmentPast8Seconds", "mod_type": "FLAG", "value_bool": true }]
+    },
+    {
+      "var": "conditionExtractedImpalePast8Seconds",
+      "input_type": "check",
+      "section": "When In Combat",
+      "label": "Have your Hits extracted Impale in the past 8 seconds?",
+      "tooltip": "Your Hits extracted Impale in the past 8 seconds. Applying Impale alone does not count.",
+      "visibility": { "if_cond": ["ExtractedImpalePast8Seconds"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Condition:ExtractedImpalePast8Seconds", "mod_type": "FLAG", "value_bool": true }]
+    },
+    {
+      "var": "conditionStealthBrokenRecently",
+      "input_type": "check",
+      "section": "When In Combat",
+      "label": "Has Stealth broken Recently?",
+      "tooltip": "Your Stealth broke in the past 4 seconds. This is independent of whether you are currently in Stealth.",
+      "visibility": { "if_cond": ["StealthBrokenRecently"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Condition:StealthBrokenRecently", "mod_type": "FLAG", "value_bool": true }]
+    },
+    {
+      "var": "conditionImmobilisedThisEnemyRecently",
+      "input_type": "check",
+      "section": "When In Combat",
+      "label": "Have you Immobilised this enemy Recently?",
+      "tooltip": "You Immobilised this enemy in the past 4 seconds. The enemy may have recovered since then.",
+      "visibility": { "if_cond": ["ImmobilisedThisEnemyRecently"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Condition:ImmobilisedThisEnemyRecently", "mod_type": "FLAG", "value_bool": true }]
+    },
+    {
+      "var": "conditionKillingBlowIsCritical",
+      "input_type": "check",
+      "section": "When In Combat",
+      "label": "Was the killing blow a Critical Hit?",
+      "tooltip": "Show recovery for an enemy killed by your Critical Hit. A previous Critical Hit does not count.",
+      "visibility": { "if_cond": ["KillingBlowIsCritical"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Condition:KillingBlowIsCritical", "mod_type": "FLAG", "value_bool": true }]
     }
   ]
 }

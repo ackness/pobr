@@ -126,6 +126,7 @@ pub(crate) fn same_build(a: &Build, b: &Build) -> bool {
         inactive_utility_slots,
         limbs,
         weapon_set,
+        third_weapon_slot,
         other_weapons,
         other_weapon_set_nodes,
         socket_groups,
@@ -173,6 +174,7 @@ pub(crate) fn same_build(a: &Build, b: &Build) -> bool {
             .zip(&b.limbs)
             .all(|(a, b)| a.0 == b.0 && same_item(a.1, b.1))
         && weapon_set == &b.weapon_set
+        && third_weapon_slot == &b.third_weapon_slot
         && same_item_map(other_weapons, &b.other_weapons)
         && other_weapon_set_nodes == &b.other_weapon_set_nodes
         && socket_groups == &b.socket_groups
@@ -432,6 +434,10 @@ mod tests {
         assert!(!same_build(&b, &c));
         b = c.clone();
         b.socket_groups[0].gem_skills[0].name_spec = Some("Spark".into());
+        assert!(!same_build(&b, &c));
+        b = c.clone();
+        b.socket_groups[0].gem_skills[0].base_gem_id =
+            Some("Metadata/Items/Gem/SkillGemSpark".into());
         assert!(!same_build(&b, &c));
         b = c.clone();
         b.socket_groups[0].gem_skills[0].corrupted = true;

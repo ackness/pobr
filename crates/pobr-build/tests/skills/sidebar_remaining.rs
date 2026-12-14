@@ -106,13 +106,67 @@ fn ignited_ground_is_a_view_of_its_ignite() {
 }
 
 #[test]
-fn profane_decay_reads_its_own_chaos_damage_over_time() {
-    let skill = r#"<Skill mainActiveSkill="1"><Gem skillId="TriggeredDecayingHexPlayer" level="20"/></Skill>"#;
-    let base = calculate(skill, &[]);
-    let boosted = calculate(skill, &["100% increased Chaos Damage"]);
-    assert!(base.decay_dps > 0.0);
-    assert_eq!(base.decay_dps, base.skill_total_dot);
-    assert!((boosted.decay_dps / base.decay_dps - 2.0).abs() < 1e-6);
+fn profane_decay_from_a_linked_curse_inflicts_at_the_host_level() {
+    let skill = r#"<Skill mainActiveSkill="2"><Gem skillId="DespairPlayer" level="20"/><Gem skillId="SupportDecayingHexPlayer" level="1"/></Skill>"#;
+    let output = calculate(
+        skill,
+        &[
+            "41% increased [Decay] inflicted",
+            "100% increased Chaos Damage",
+        ],
+    );
+    // GrantedEffectStatSetsPerLevel gives Profane Decay 11,896 Decay/minute
+    // at level 20. The support grants this effect to the linked curse.
+    assert!((output.decay_inflicted_per_second - 11_896.0 / 60.0 * 1.41).abs() < 1e-8);
+    assert_eq!(output.decay_dps, 0.0);
+    assert_eq!(output.skill_total_dot, 0.0);
+    assert_eq!(output.total_dot_dps, 0.0);
+    assert_eq!(output.combined_dps, 0.0);
+}
+
+#[test]
+fn decay_tree_stats_scale_only_the_selected_effects_infliction() {
+    for (skill_id, set, decay_per_minute) in [
+        ("ContagionPlayer", 1, 2_817.0),
+        ("EssenceDrainPlayer", 2, 13_644.0),
+        ("ProfaneRitualPlayer", 1, 19_565.0),
+    ] {
+        let xml = format!(
+            r#"<PathOfBuilding2><Build level="80" className="Witch" mainSocketGroup="1"/><Skills><Skill mainActiveSkill="1"><Gem skillId="{skill_id}" level="20" statSetIndex="{set}"/></Skill></Skills></PathOfBuilding2>"#
+        );
+        let mut build = parse_build(&xml).unwrap();
+        let options = DataOrchestratorOptions::default();
+        let base = calculate_with_data(&build, data(), &options).unwrap();
+        assert!(
+            (base.decay_inflicted_per_second - decay_per_minute / 60.0).abs() < 1e-8,
+            "{skill_id}"
+        );
+        assert!(base.total_dot_dps > 0.0);
+
+        build
+            .tree
+            .allocated_nodes
+            .extend([2226, 56176].map(pobr_data::passive_tree::NodeId));
+        let session = pobr_build::calculate_with_data_session(&build, data(), &options).unwrap();
+        let output = session.output();
+        // Apostle of Decay (+41%) and the small Decay passive (+17%).
+        assert!((output.decay_inflicted_per_second - decay_per_minute / 60.0 * 1.58).abs() < 1e-8);
+        assert_eq!(output.total_dot_dps, base.total_dot_dps);
+        assert_eq!(output.combined_dps, base.combined_dps);
+        let breakdown =
+            pobr_build::breakdown::stat_breakdown(&session, "DecayInflictedPerSecond").unwrap();
+        assert_eq!(breakdown.inc_total, 58.0);
+        assert_eq!(
+            breakdown.formula.unwrap().value,
+            output.decay_inflicted_per_second
+        );
+    }
+
+    let projectile = calculate(
+        r#"<Skill mainActiveSkill="1"><Gem skillId="EssenceDrainPlayer" level="20" statSetIndex="1"/></Skill>"#,
+        &["41% increased [Decay] inflicted"],
+    );
+    assert_eq!(projectile.decay_inflicted_per_second, 0.0);
 }
 
 #[test]

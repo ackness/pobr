@@ -56,6 +56,202 @@ fn close(actual: f64, expected: f64) {
 }
 
 #[test]
+fn sword_affix_mana_efficiency_is_scoped_to_channelling_skills() {
+    let data = data();
+    // Both sword Kurgal suffixes use base_mana_cost_efficiency_+%_of_channelling_skills.
+    let suffix = "20% increased Mana Cost Efficiency of Channelling Skills";
+    let mana_cost = |skill, lines: &[&str]| {
+        let build = build(skill).set_item(EquipmentSlot::Weapon1, item("Claymore", lines));
+        let session = run(&build, &data);
+        assert!(session.unsupported_modifier_texts().is_empty());
+        let out = session.output();
+        (out.mana_cost, out.mana_per_second_cost)
+    };
+    let channelled = mana_cost("FlameblastPlayer", &[]);
+    let ordinary = mana_cost("FireballPlayer", &[]);
+    assert!(channelled.1 > 0.0 && ordinary.0 > 0.0);
+    close(
+        mana_cost("FlameblastPlayer", &[suffix]).1,
+        channelled.1 / 1.2,
+    );
+    close(mana_cost("FireballPlayer", &[suffix]).0, ordinary.0);
+}
+
+#[test]
+fn abyss_spell_damage_requires_a_paid_life_cost() {
+    let data = data();
+    let with_life_cost = |skill| {
+        let mut build = build(skill);
+        build.socket_groups[0] = SocketGroup::new()
+            .with_gem_skill(skill, 16)
+            .with_gem_skill("SupportAtaluiBloodlettingPlayer", 1);
+        build
+    };
+    let check = |data: &BuildData, build: &Build, base, affix, more: f64| {
+        let equip = |lines: &[&str]| {
+            run(
+                &build
+                    .clone()
+                    .set_item(EquipmentSlot::Weapon1, item(base, lines)),
+                data,
+            )
+        };
+        let plain = equip(&[]);
+        let augmented = equip(&[affix]);
+        assert!(
+            augmented.unsupported_modifier_texts().is_empty(),
+            "{base}: {affix}: {:?}",
+            augmented.unsupported_modifier_texts()
+        );
+        let damage_more = |session: &CompletedCalculationSession| {
+            session
+                .env()
+                .player
+                .mod_db
+                .more_by_name(session.config(), &["Damage"])
+        };
+        let rows = augmented.env().player.mod_db.evaluate_named(
+            augmented.config(),
+            &pobr_data::modifier::ModName::from("Damage"),
+        );
+        let affix_row = rows
+            .iter()
+            .find(|row| {
+                row.modifier
+                    .origin
+                    .as_ref()
+                    .and_then(|origin| origin.raw_text.as_deref())
+                    == Some(affix)
+            })
+            .expect("Amanamu damage modifier");
+        assert_eq!(
+            affix_row.modifier.mod_type,
+            pobr_data::modifier::ModType::More
+        );
+        assert_eq!(affix_row.active, more != 1.0, "{base}: {affix}");
+        let roll = affix.split_once('%').unwrap().0.parse::<f64>().unwrap();
+        assert_eq!(affix_row.value, Some(roll));
+        let applied = damage_more(&augmented) / damage_more(&plain);
+        assert!(
+            (applied - more).abs() < 0.005,
+            "{base}: {affix}: {applied} != {more}"
+        );
+        let plain = plain.output();
+        let augmented = augmented.output();
+        assert!(plain.total_hit_avg > 0.0, "{base}: {affix}");
+        let expected_hit = plain.total_hit_avg * applied;
+        if more == 1.0 {
+            close(augmented.total_hit_avg, expected_hit);
+        } else {
+            // Hit ranges are rounded before averaging and crit weighting.
+            assert!(
+                (augmented.total_hit_avg - expected_hit).abs() < 1.0,
+                "{base}: {affix}: {} != {expected_hit}",
+                augmented.total_hit_avg
+            );
+        }
+        close(augmented.life_cost, plain.life_cost);
+        close(augmented.life_per_second_cost, plain.life_per_second_cost);
+        augmented.clone()
+    };
+    // The global Amanamu prefixes roll 43–49% on wands and 71–81% on staves.
+    let wand = "49% more Spell Damage with Spells that cost Life";
+    let staff = "81% more Spell Damage with Spells that cost Life";
+
+    let mana = check(data, &build("FireballPlayer"), "Attuned Wand", wand, 1.0);
+    assert!(mana.mana_cost > 0.0);
+    assert_eq!(mana.life_cost, 0.0);
+    let life = check(
+        data,
+        &with_life_cost("FireballPlayer"),
+        "Attuned Wand",
+        wand,
+        1.49,
+    );
+    assert!(life.life_cost > 0.0);
+    assert_eq!(life.mana_cost, 0.0);
+
+    // Flameblast has a ManaPerMinute cost, with no upfront payment.
+    let mana_channel = check(data, &build("FlameblastPlayer"), "Ashen Staff", staff, 1.0);
+    assert!(mana_channel.mana_per_second_cost > 0.0);
+    let life_channel = with_life_cost("FlameblastPlayer");
+    let life = check(data, &life_channel, "Ashen Staff", staff, 1.81);
+    assert_eq!(life.life_cost, 0.0);
+    assert_eq!(life.mana_per_second_cost, 0.0);
+    assert!(life.life_per_second_cost > 0.0);
+
+    let mut free_data = data.clone();
+    // Use the game's no_cost stat to waive both payment channels after conversion.
+    free_data
+        .skill_stat_sets
+        .get_mut("SupportAtaluiBloodlettingPlayer")
+        .unwrap()
+        .sets[0]
+        .implicit_stats
+        .push("no_cost".into());
+    for (free, weapon, affix) in [
+        (with_life_cost("FireballPlayer"), "Attuned Wand", wand),
+        (life_channel, "Ashen Staff", staff),
+    ] {
+        let out = check(&free_data, &free, weapon, affix, 1.0);
+        assert_eq!(out.life_cost, 0.0);
+        assert_eq!(out.life_per_second_cost, 0.0);
+    }
+
+    // The attack fixture places the global modifier on a bow to isolate its scope.
+    let attack = check(
+        data,
+        &with_life_cost("IceShotPlayer"),
+        "Dualstring Bow",
+        wand,
+        1.0,
+    );
+    assert!(attack.life_cost > 0.0);
+
+    let mut triggered = with_life_cost("CometPlayer");
+    let mut meta = SocketGroup::new()
+        .with_gem_skill("MetaCastOnCritPlayer", 20)
+        .with_gem_skill("CometPlayer", 16)
+        .with_gem_skill("SupportAtaluiBloodlettingPlayer", 1);
+    meta.main_active_skill = Some(2);
+    triggered.socket_groups[0] = meta;
+    let triggered = check(data, &triggered, "Attuned Wand", wand, 1.0);
+    assert!(triggered.life_cost > 0.0);
+}
+
+#[test]
+fn socketed_gatecrasher_lets_physical_hits_contribute_to_shock() {
+    use pobr_item::calculation::parse_pob_xml_item;
+
+    let data = data();
+    let rune = &data.augments["Legacy of Gatecrasher"].slots["crossbow"];
+    assert!(rune.socket_bound);
+    let crossbow = "Rarity: RARE\nTest Crossbow\nIntricate Crossbow\nSockets: S\n";
+    let plain = format!("{crossbow}Implicits: 0");
+    let mut socketed = format!("{crossbow}Rune: Legacy of Gatecrasher\nImplicits: 0");
+    for line in &rune.lines {
+        socketed.push_str("\n{enchant}{rune}");
+        socketed.push_str(line);
+    }
+    let calculate = |text| {
+        let weapon = parse_pob_xml_item(text).expect("read crossbow");
+        let build = build("HighVelocityRoundsPlayer").set_item(EquipmentSlot::Weapon1, weapon);
+        let session = run(&build, data);
+        assert!(session.unsupported_modifier_texts().is_empty());
+        (
+            session.output().shock_chance,
+            session.output().total_hit_avg,
+        )
+    };
+    let plain = calculate(&plain);
+    let augmented = calculate(&socketed);
+    assert_eq!(plain.0, 0.0);
+    assert!(augmented.0 > 0.0);
+    assert!(plain.1 > 0.0);
+    close(augmented.1, plain.1);
+}
+
+#[test]
 fn granted_jewel_sockets_follow_selected_tree_data_after_renumbering() {
     let mut data = data().clone();
     let mut nodes = std::collections::HashMap::new();
@@ -1879,4 +2075,95 @@ fn static_defences_projectile_bulwark_uses_incoming_attack_category() {
             }
         }
     }
+}
+
+#[test]
+fn blade_catcher_mitigates_only_enemy_critical_hits() {
+    use pobr_data::passive_tree::{NodeId, PassiveTreeSpec};
+    use pobr_rules::rules::config_interpreter::ConfigInputValue;
+
+    let data = data();
+    let mut without = data.clone();
+    without
+        .passive_nodes
+        .get_mut(&17029)
+        .unwrap()
+        .stats
+        .retain(|line| !line.contains("Defend"));
+    let mut build = build("SparkPlayer").with_tree(PassiveTreeSpec {
+        allocated_nodes: vec![NodeId(17029)],
+        ..Default::default()
+    });
+    build.config.global_modifier_texts = vec!["+5000 to Armour".into()];
+    let inputs = &mut build.config.raw_inputs.values;
+    for (name, value) in [
+        ("enemyPhysicalDamage", 1000.0),
+        ("enemyFireDamage", 0.0),
+        ("enemyColdDamage", 0.0),
+        ("enemyLightningDamage", 0.0),
+        ("enemyChaosDamage", 0.0),
+        ("enemyCritDamage", 50.0),
+    ] {
+        inputs.insert(name.into(), ConfigInputValue::Number(value));
+    }
+    inputs.insert(
+        "enemyDamageType".into(),
+        ConfigInputValue::Text("Spell".into()),
+    );
+
+    for (chance, taken) in [(0.0, 670.0), (25.0, 727.5), (100.0, 900.0)] {
+        build
+            .config
+            .raw_inputs
+            .values
+            .insert("enemyCritChance".into(), ConfigInputValue::Number(chance));
+        let plain = run(&build, &without);
+        let with = run(&build, data);
+        let terms = with.ehp_terms().unwrap();
+
+        // Blade Catcher (17029): an ordinary 1000 hit faces 5000 Armour (33% DR).
+        // The critical 1500 hit faces 10000 Armour (40% DR) before averaging.
+        close(with.output().armour, 5000.0);
+        close(with.output().enemy_crit_chance, chance);
+        close(terms.taken_hit[0], taken);
+        close(
+            terms.damage_reduction[0].taken_multiplier(),
+            taken / (1000.0 + 5.0 * chance),
+        );
+        if chance == 0.0 {
+            close(with.output().total_ehp, plain.output().total_ehp);
+        } else {
+            assert!(with.output().total_ehp > plain.output().total_ehp);
+        }
+        if chance == 100.0 {
+            assert!(with.output().physical_max_hit > plain.output().physical_max_hit);
+        } else {
+            close(
+                with.output().physical_max_hit,
+                plain.output().physical_max_hit,
+            );
+        }
+        if chance == 25.0 {
+            let detail = with.derived_detail("PhysicalTakenHit").unwrap();
+            let value = |id| detail.inputs.iter().find(|input| input.0 == id).unwrap().1;
+            close(value("OrdinaryIncomingDamage"), 1000.0);
+            close(value("CriticalIncomingDamage"), 1500.0);
+            close(value("OrdinaryReductionTakenMultiplier"), 0.67);
+            close(value("CriticalReductionTakenMultiplier"), 0.60);
+        }
+    }
+
+    build
+        .config
+        .global_modifier_texts
+        .push("Defend with 250% of Armour".into());
+    let stronger = run(&build, data);
+    close(
+        stronger
+            .ehp_terms()
+            .unwrap()
+            .mitigation
+            .effective_applied_armour[0],
+        12500.0,
+    );
 }

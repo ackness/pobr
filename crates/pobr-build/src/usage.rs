@@ -1433,15 +1433,16 @@ fn breakdown_uses(session: &CalculationSession) -> HashMap<*const Modifier, Vec<
     let mut uses: HashMap<*const Modifier, Vec<&'static str>> = HashMap::new();
     let output = session.output();
     let passes = session.combined_hands().len().max(1);
-    for &stat in BREAKDOWN_STATS {
-        let ailment_dps = match stat {
+    for &stat in BREAKDOWN_STATS.iter().chain(&["DecayInflictedPerSecond"]) {
+        let contribution = match stat {
             "IgniteDPS" => Some(output.ignite_dps),
             "BleedDPS" => Some(output.bleed_dps),
             "PoisonDPS" => Some(output.poison_dps),
+            "DecayInflictedPerSecond" => Some(output.decay_inflicted_per_second),
             _ => None,
         };
-        // An ailment the skill does not apply has no lines in use.
-        if ailment_dps == Some(0.0) {
+        // A debuff the skill does not apply has no lines in use.
+        if contribution == Some(0.0) {
             continue;
         }
         let by_hand = matches!(
@@ -1457,7 +1458,7 @@ fn breakdown_uses(session: &CalculationSession) -> HashMap<*const Modifier, Vec<
         for pass in 0..stat_passes {
             note_uses(&mut uses, stat, &session.hand_stat_mods(stat, pass));
         }
-        if ailment_dps.is_some()
+        if contribution.is_some()
             && let Some(lines) = session.ailment_lines(stat)
         {
             for rows in [&lines.chance, &lines.duration, &lines.effect, &lines.rate] {

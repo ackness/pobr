@@ -546,7 +546,7 @@ fn apply_spec(
             draft.header.jewel_socket_count = draft.header.jewel_socket_count.saturating_add(j);
         }
         "Rune" => draft.header.runes.push(val.to_string()),
-        "Note" | "Str" | "Dex" | "Int" | "Requirements" => {
+        "Note" | "Str" | "Dex" | "Int" | "Requirements" | "Base Type Id" => {
             draft.metadata_lines.push(format!("{spec}: {val}"));
         }
         "Implicits" => {

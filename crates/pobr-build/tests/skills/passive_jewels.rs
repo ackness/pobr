@@ -78,6 +78,113 @@ fn time_lost_jewel_displays_its_upgraded_circle_without_granting_allocation() {
 }
 
 #[test]
+fn time_lost_radius_and_large_upgrade_use_imported_small_passive_effect() {
+    let mut data = data().clone();
+    let multiplier = data.jewel_radii.distance_multiplier;
+    data.passive_nodes = [
+        node(900001, "socket", "Socket", "jewel_socket", 0.0, &[]),
+        node(
+            900002,
+            "inside",
+            "Life",
+            "normal",
+            900.0 * multiplier,
+            &["+20 to maximum Life"],
+        ),
+        node(
+            900003,
+            "between",
+            "Life",
+            "normal",
+            1200.0 * multiplier,
+            &["+20 to maximum Life"],
+        ),
+        node(
+            900004,
+            "outside",
+            "Life",
+            "normal",
+            1400.0 * multiplier,
+            &["+20 to maximum Life"],
+        ),
+        node(
+            900005,
+            "notable",
+            "Life",
+            "notable",
+            900.0 * multiplier,
+            &["+20 to maximum Life"],
+        ),
+    ]
+    .into_iter()
+    .map(|n| (n.skill, n))
+    .collect();
+    let reduced = "25% reduced Effect of Small Passive Skills in Radius";
+    let run = |modifiers: &str, expected_radius: &str, life: f64, strength: f64| {
+        let xml = format!(
+            r#"<PathOfBuilding2>
+<Build level="85" className="Witch"/>
+<Tree activeSpec="1"><Spec nodes="900001,900002,900003,900004,900005">
+<Sockets><Socket nodeId="900001" itemId="1"/></Sockets></Spec></Tree>
+<Items activeItemSet="1"><Item id="1">Rarity: RARE
+Time Shard
+Time-Lost Ruby
+Implicits: 0
+{modifiers}</Item><ItemSet id="1"/></Items>
+</PathOfBuilding2>"#
+        );
+        let build = import_build(&xml).unwrap().build;
+        assert_eq!(
+            build.radius_jewels[0].radius_label.as_deref(),
+            Some(expected_radius)
+        );
+        let calc = calculate_with_data_session(&build, &data, &DataOrchestratorOptions::default())
+            .unwrap();
+        let from_passives = |name| -> f64 {
+            calc.mods_named(name)
+                .iter()
+                .filter(|modifier| {
+                    modifier
+                        .origin
+                        .as_ref()
+                        .is_some_and(|origin| origin.source_id.id.starts_with("node."))
+                })
+                .filter_map(|modifier| modifier.value.as_number())
+                .sum()
+        };
+        assert_eq!(from_passives("MaximumLife"), life);
+        assert_eq!(from_passives("Strength"), strength);
+        assert!(
+            !calc
+                .unsupported_modifier_texts()
+                .iter()
+                .any(|line| line == reduced)
+        );
+    };
+    let grant = "Small Passive Skills in Radius also grant +4 to Strength";
+    run(grant, "Small", 80.0, 4.0);
+    // JewelRadiusLargeSize in 1.0 adds three hundred radius units and applies -25%.
+    run(
+        &format!("{grant}\nUpgrades Radius to Large\n{reduced}"),
+        "Large",
+        70.0,
+        6.0,
+    );
+    run(
+        &format!(
+            "{grant}\nUpgrades Radius to Large\n{reduced}\n20% increased Effect of Small Passive Skills in Radius"
+        ),
+        "Large",
+        78.0,
+        6.0,
+    );
+    assert!(
+        radius_jewel_from_text(900001, "Rarity: MAGIC\nRuby\nImplicits: 0\n+4 to Strength")
+            .is_none()
+    );
+}
+
+#[test]
 fn allocation_uses_selected_tree_ring_boundaries_and_stable_class_ids() {
     let mut data = data().clone();
     let entries = [
@@ -152,9 +259,18 @@ fn allocation_uses_selected_tree_ring_boundaries_and_stable_class_ids() {
     bands[index].outer = 900;
     data.jewel_radii.tree_versions.insert("9_11".into(), bands);
     data.jewel_radii.distance_multiplier = 2.0;
-    let raw = jewel(
-        "Only affects Passives in Medium Ring\nPassives in Radius can be Allocated without being connected to your tree\nCan Allocate Passive Skills from the Ranger's starting point",
+    let raw = "Rarity: UNIQUE\nControlled Metamorphosis\nDiamond\nImplicits: 0\nOnly affects Passives in Medium Ring\nPassives in Radius can be Allocated without being connected to your tree";
+    let control = build(raw, &[900001]).with_tree_version(Some("9_10".into()));
+    assert_eq!(
+        control.radius_jewels[0].radius_label.as_deref(),
+        Some("Variable")
     );
+    let state = passive_jewel_state(&control, &data);
+    assert_eq!(
+        state.allocation_grants[0].nodes,
+        vec![900003, 900004, 900006]
+    );
+    let raw = format!("{raw}\nCan Allocate Passive Skills from the Ranger's starting point");
     let build = build(&raw, &[900001]).with_tree_version(Some("9_10".into()));
     let state = passive_jewel_state(&build, &data);
     assert_eq!(
@@ -357,10 +473,12 @@ fn abyss_small_passives_replace_stats_preserve_attribute_choice_and_expose_missi
     .into_iter()
     .map(|n| (n.skill, n))
     .collect();
-    let text = jewel(
-        "Glorifying the defilement of 8000 souls in tribute to Amanamu\nPassives in radius are Conquered by the Abyssals\nHistoric",
+    let text = "Rarity: UNIQUE\nUndying Hate\nTimeless Jewel\nImplicits: 0\nGlorifying the defilement of 8000 souls in tribute to Amanamu\nPassives in radius are Conquered by the Abyssals\nHistoric";
+    let mut build = build(text, &[900001, 2, 3, 4]);
+    assert_eq!(
+        build.radius_jewels[0].radius_label.as_deref(),
+        Some("Very Large")
     );
-    let mut build = build(&text, &[900001, 2, 3, 4]);
     build
         .tree
         .attribute_overrides

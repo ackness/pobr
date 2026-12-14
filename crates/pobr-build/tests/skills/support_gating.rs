@@ -24,6 +24,56 @@ use pobr_gamedata::repo_data_root;
 
 use crate::test_data as load_build_data;
 
+#[test]
+fn blade_eruption_only_excludes_blades_supplied_by_the_host_or_another_support() {
+    use pobr_build::{build::SocketGroup, support::judge_group_supports};
+
+    let mut data = load_build_data().clone();
+    let eruption = "SupportBladeEruptionPlayer";
+    let dependent = "SupportGalvanisingBladesPlayer";
+    let blades = "CreatesBuriedBlades";
+    let other = "OtherBladeSource";
+    let other_source = serde_json::from_value(serde_json::json!({
+        "id": other, "is_support": true, "add_skill_types": [blades],
+    }))
+    .unwrap();
+    data.granted_effects.insert(other.into(), other_source);
+    let check = |host, supports: &[&str]| {
+        let mut group = SocketGroup::new().with_gem_skill(host, 20);
+        for &id in supports {
+            group = group.with_gem_skill(id, 1);
+        }
+        judge_group_supports(&group, &data, host, true)
+    };
+    for pair in [[dependent, eruption], [eruption, dependent]] {
+        let result = check("IceStrikePlayer", &pair);
+        assert!(result.rejected.is_empty(), "{:?}", result.rejected);
+        assert_eq!(result.compatible.len(), 2);
+        assert!(result.final_skill_types.contains(blades));
+    }
+    for host in ["BladePlungePlayer", "EarthrendPlayer", "FireballPlayer"] {
+        assert!(check(host, &[eruption]).compatible.is_empty(), "{host}");
+    }
+    for pair in [[other, eruption], [eruption, other]] {
+        let result = check("IceStrikePlayer", &pair);
+        assert_eq!(result.compatible.len(), 1);
+        assert_eq!(result.compatible[0].effect_id, other);
+    }
+    let duplicate = check("IceStrikePlayer", &[eruption, eruption]);
+    assert_eq!(duplicate.compatible.len(), 1);
+    assert_eq!(duplicate.compatible[0].gem_index, 1);
+
+    // A proxy disqualifies Blade Eruption even if the proxy is linked last.
+    // It must not leave the blade type behind for another support to read.
+    let proxy = "SupportAncestralWarriorTotemPlayer";
+    for order in [[eruption, dependent, proxy], [proxy, eruption, dependent]] {
+        let result = check("SunderPlayer", &order);
+        assert_eq!(result.compatible.len(), 1, "{result:?}");
+        assert_eq!(result.compatible[0].effect_id, proxy);
+        assert!(!result.final_skill_types.contains(blades));
+    }
+}
+
 fn panel_opts() -> DataOrchestratorOptions {
     DataOrchestratorOptions {
         base_input: MinimalInput::default(),

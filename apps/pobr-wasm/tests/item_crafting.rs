@@ -30,7 +30,18 @@ fn crafting_contract_uses_game_mods_and_inherited_base_tags() {
         .iter()
         .find(|base| base["name"] == "Iron Ring")
         .unwrap();
-    keys(ring, &["id", "name", "item_class", "tags", "mod_domain"]);
+    keys(
+        ring,
+        &[
+            "id",
+            "name",
+            "item_class",
+            "tags",
+            "mod_domain",
+            "drop_level",
+            "implicits",
+        ],
+    );
     assert_eq!(ring["item_class"], "Ring");
     assert_eq!(ring["mod_domain"], 1);
     assert!(
@@ -47,7 +58,61 @@ fn crafting_contract_uses_game_mods_and_inherited_base_tags() {
         .unwrap();
     keys(
         strength,
-        &["id", "domain", "kind", "level", "group", "spawn_weights"],
+        &[
+            "id",
+            "domain",
+            "kind",
+            "level",
+            "group",
+            "spawn_weights",
+            "lines",
+            "roll_lines",
+        ],
+    );
+    assert_eq!(strength["lines"][0], "+6 to Strength");
+    assert_eq!(strength["roll_lines"][0], "+(5-8) to Strength");
+    let trap = catalog["bases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|base| base["name"] == "Masterwork Trap")
+        .unwrap();
+    assert_eq!(trap["drop_level"], 78);
+    assert_eq!(trap["item_class"], "TrapTool");
+    assert_eq!(trap["implicits"][0], "+1 to Trap Limit");
+    // The separate display-only Shrapnel Trap mod has no stat row.
+    assert_eq!(trap["missing_implicits"], 1);
+    let dagger = catalog["bases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|base| base["name"] == "Ritual Dagger")
+        .unwrap();
+    assert_eq!(dagger["implicits"].as_array().unwrap().len(), 1);
+    assert!(
+        dagger["implicits"][0]
+            .as_str()
+            .unwrap()
+            .contains("on Hit equal to")
+    );
+    let sapphire = catalog["bases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|base| base["name"] == "Sapphire Ring")
+        .unwrap();
+    assert_eq!(sapphire["implicits"][0], "+30% to Cold Resistance");
+    let molten = catalog["bases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|base| base["name"] == "Molten Shortsword")
+        .unwrap();
+    assert_eq!(molten["missing_implicits"], 2);
+    assert!(
+        molten["implicits"][0]
+            .as_str()
+            .is_some_and(|s| s.contains("25%"))
     );
     let game = pobr_gamedata::GameData::new(pobr_gamedata::current_data_dir());
     let source = game

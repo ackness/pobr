@@ -1821,6 +1821,7 @@ mod shared_build_api_tests {
         // 1. Direct xml_write -> PoB code -> api::decode::decode_build_json
         let xml = write_build_xml(&XmlInput {
             active_weapon_set: 1,
+            source_weapon_sets: [1, 2],
             weapon_set_nodes: &[Vec::new(), Vec::new()],
             level: 50,
             class_name: "Moonkeeper",

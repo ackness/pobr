@@ -1,0 +1,109 @@
+//! Amounts per use and chances for one eligible hit or placement.
+//! No event frequency, target uptime or additional damage is inferred.
+use pobr_data::prelude::*;
+
+use super::Env;
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ActionEffects {
+    pub warcry_life_recovery: f64,
+    pub warcry_mana_recovery: f64,
+    pub banner_life_recovery: f64,
+    pub banner_mana_recovery: f64,
+    pub presence_death_life_recovery: f64,
+    pub banner_linger: f64,
+    pub banner_expiry_glory: f64,
+    pub valour_per_glory_use: f64,
+    pub glory_per_warcry: f64,
+    pub glory_per_boosted_skill: f64,
+    pub glory_generation_modifier: f64,
+    pub boosted_intimidate_chance: f64,
+    pub boosted_intimidate_magnitude: f64,
+    pub attack_aggravate_chance: f64,
+    pub charge_preservation_chance: f64,
+    pub extra_random_charge_chance: f64,
+    pub extra_spell_repeat_chance: f64,
+    pub cascadable_spell_echo_chance: f64,
+    pub rearm_chance: f64,
+    pub first_stealth_trap_rearm_chance: f64,
+    pub second_stealth_trap_rearm_chance: f64,
+    pub third_stealth_trap_rearm_chance: f64,
+    pub additional_hazard_freeze_uses: f64,
+    pub additional_hazard_electrocute_uses: f64,
+}
+
+pub(super) fn calculate(env: &mut Env) {
+    let cfg = &env.cfg;
+    let db = &env.player.mod_db;
+    let out = &mut env.player.output;
+    let base = |name| db.sum_by_name(ModType::Base, cfg, &[name]).max(0.0);
+    let chance = |name| base(name).min(100.0);
+    let inc = |name| db.sum_by_name(ModType::Inc, cfg, &[name]);
+    let factor = |name| ((1.0 + inc(name) / 100.0) * db.more_by_name(cfg, &[name])).max(0.0);
+    let life = if db.flag(cfg, "CannotGainLife") || db.flag(cfg, "CannotRecoverLifeOutsideLeech") {
+        0.0
+    } else {
+        out.life
+    };
+    let mana = if db.flag(cfg, "CannotGainMana") {
+        0.0
+    } else {
+        out.mana
+    };
+    let recovered = |pool: f64, percent: f64| (pool * percent / 100.0).floor();
+    let warcry = base("WarcryRecoveryPercent");
+    let effects = &mut out.action_effects;
+    effects.warcry_life_recovery = recovered(life, warcry);
+    effects.warcry_mana_recovery = recovered(mana, warcry);
+    effects.presence_death_life_recovery = recovered(life, base("PresenceDeathLifePercent"));
+
+    // A support can lower the cost. The reservation effect has no Glory
+    // cost and must not grant the placement or expiry benefits.
+    let glory = base("SkillGloryRequired") * db.more_by_name(cfg, &["SkillGloryRequired"]);
+    if glory > 0.0 {
+        let generation = factor("GloryGeneration");
+        effects.glory_generation_modifier = super::round((generation - 1.0) * 100.0);
+        effects.glory_per_warcry = super::round(base("GloryPerWarcry") * generation);
+        effects.glory_per_boosted_skill = super::round(base("GloryPerBoostedSkill") * generation);
+        effects.valour_per_glory_use = (glory / 10.0).floor() * base("ValourPerTenGlory");
+        if cfg.skill_types_contain(SkillTypes::BANNER) {
+            effects.banner_life_recovery = recovered(life, base("BannerLifeRecoveryPercent"));
+            effects.banner_mana_recovery = recovered(mana, base("BannerManaRecoveryPercent"));
+            effects.banner_expiry_glory =
+                super::round(glory * base("BannerGloryRefundPercent") / 100.0);
+            effects.banner_linger = base("BannerLinger");
+        }
+    }
+
+    effects.boosted_intimidate_chance = chance("BoostedIntimidateChance");
+    if effects.boosted_intimidate_chance > 0.0 {
+        // Only the debuff this skill would inflict. A separately configured
+        // Intimidate need not have this skill as its source.
+        effects.boosted_intimidate_magnitude =
+            (super::setup_env::INTIMIDATE_DAMAGE_TAKEN * factor("BoostedIntimidateEffect")).floor();
+    }
+    if !db.flag(cfg, "CannotAggravate") && !db.flag(cfg, "Condition:CannotAggravate") {
+        effects.attack_aggravate_chance = chance("AttackAggravateChance");
+    }
+    effects.charge_preservation_chance = chance("ChargePreservationChance");
+    effects.extra_random_charge_chance = chance("ExtraRandomChargeChance");
+    effects.extra_spell_repeat_chance = chance("ExtraSpellRepeatChance");
+    effects.cascadable_spell_echo_chance = chance("CascadableSpellEchoChance");
+
+    // A trap placement can be both ThrowsTrap and Hazard. Each position
+    // inherits the shared chance exactly once, including values above 100%.
+    effects.rearm_chance = base("RearmChance");
+    let ordered = |name| {
+        let bonus = base(name);
+        if bonus > 0.0 {
+            effects.rearm_chance + bonus
+        } else {
+            0.0
+        }
+    };
+    effects.first_stealth_trap_rearm_chance = ordered("FirstStealthTrapRearmBonus");
+    effects.second_stealth_trap_rearm_chance = ordered("SecondStealthTrapRearmBonus");
+    effects.third_stealth_trap_rearm_chance = ordered("ThirdStealthTrapRearmBonus");
+    effects.additional_hazard_freeze_uses = base("AdditionalHazardFreezeUses");
+    effects.additional_hazard_electrocute_uses = base("AdditionalHazardElectrocuteUses");
+}

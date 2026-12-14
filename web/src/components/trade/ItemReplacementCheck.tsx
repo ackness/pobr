@@ -55,12 +55,13 @@ interface AppliedReplacement {
 }
 
 /** One visible clipboard flow; choosing a destination never mutates the build. */
-export function ItemReplacementCheck({ session, lang, active, objective, catalog, jewelSockets, goalLabel, onEditGoal, initialItemText, candidate, socketLabel, actionClassName = 'trade-primary', damage: providedDamage }: {
+export function ItemReplacementCheck({ session, lang, active, objective, catalog, jewelSockets, goalLabel, onEditGoal, initialItemText, candidate, socketLabel, actionClassName = 'trade-primary', damage: providedDamage, onApplied }: {
   session: BuildSession; lang: Lang; active: boolean; objective: Objective; catalog: TradeCatalog | null; jewelSockets: number[];
   goalLabel: string; onEditGoal: () => void;
   socketLabel?: (id: number) => string;
   initialItemText?: string;
   candidate?: { kind: 'item' | 'jewel' };
+  onApplied?: () => void;
   actionClassName?: 'trade-primary' | 'trade-secondary';
   damage?: DamageHeadline;
 }) {
@@ -231,6 +232,7 @@ export function ItemReplacementCheck({ session, lang, active, objective, catalog
     setReceipt({ scope: session.calculationScope, version: session.stateVersion + 1, annotations: session.annotations,
       slot: selected.slot, name: nameLine || baseName, text: installedText,
       weaponSet: session.activeWeaponSet, installed });
+    onApplied?.();
     stop(); setSnapshot(null); setChosenSlot(null); setAffixDirty(false);
   };
   const undo = () => {

@@ -159,6 +159,61 @@ Wooden Club
 }
 
 #[test]
+fn inspiring_leader_grants_resistances_through_the_planted_banner() {
+    use pobr_build::calculate_with_data_session;
+
+    let options = DataOrchestratorOptions {
+        extra_modifier_texts: vec![
+            "Banners also grant +25% to all Elemental Resistances for affected targets".into(),
+            "Banner Skills have 100% increased Aura Magnitudes".into(),
+        ],
+        ..Default::default()
+    };
+    for (enabled, planted, in_presence) in [
+        (true, false, true),
+        (false, true, true),
+        (true, true, false),
+        (true, true, true),
+    ] {
+        // Two copies of the Banner and an unrelated aura are enabled in the
+        // active case. Neither a duplicate nor Purity gets a second grant.
+        let mut build = parse_build(&format!(
+            r#"<PathOfBuilding2><Build level="80" className="Warrior" mainSocketGroup="1"/>
+<Skills><Skill><Gem skillId="Melee1HMacePlayer" level="20"/></Skill>
+<Skill><Gem skillId="WolfPackPlayer" level="19"/></Skill>
+<Skill><Gem skillId="PurityOfIcePlayer" level="19"/></Skill>
+<Skill enabled="{enabled}"><Gem skillId="WarBannerReservationPlayer" level="20"/></Skill>
+<Skill enabled="{enabled}"><Gem skillId="WarBannerReservationPlayer" level="20"/></Skill></Skills>
+<Config><Input name="bannerPlanted" boolean="{planted}"/></Config></PathOfBuilding2>"#
+        ))
+        .unwrap();
+        build.config.multipliers.insert(
+            "MinionPresenceCount".into(),
+            f64::from(u8::from(in_presence)),
+        );
+        let plain =
+            calculate_with_data_session(&build, crate::test_data(), &Default::default()).unwrap();
+        let session = calculate_with_data_session(&build, crate::test_data(), &options).unwrap();
+        assert!(session.unsupported_modifier_texts().is_empty());
+        let active = enabled && planted;
+        for stat in ["FireResist", "ColdResist", "LightningResist"] {
+            assert_eq!(
+                session.stat_totals(stat).0 - plain.stat_totals(stat).0,
+                if active { 50.0 } else { 0.0 },
+            );
+            assert_eq!(
+                session.minion_stat_totals(0, stat).0 - plain.minion_stat_totals(0, stat).0,
+                if active && in_presence { 50.0 } else { 0.0 },
+            );
+        }
+        assert_eq!(
+            session.output().chaos_resistance,
+            plain.output().chaos_resistance
+        );
+    }
+}
+
+#[test]
 fn two_planted_banner_types_coexist_without_stacking_a_duplicate() {
     use pobr_build::calculate_with_data_session;
     let mut data = crate::test_data().clone();

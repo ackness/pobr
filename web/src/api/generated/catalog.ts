@@ -10,11 +10,36 @@ export type CatalogMinion = { id: string,
  */
 monster_variety_id?: string, name: string, beast: boolean, spectre: boolean, skills: Array<MinionSkill>, };
 
-export type CraftBase = { id: string, item_class: string, mod_domain: number, name: string, tags: Array<string>, };
+export type CraftBase = { id: string, item_class: string, mod_domain: number, name: string, tags: Array<string>,
+/**
+ * Equipment only. Drop level is not a character-level requirement.
+ */
+drop_level?: number,
+/**
+ * Renderable implicit lines at the upper displayed roll, in base order.
+ */
+implicits?: Array<string>,
+/**
+ * Preserve incomplete coverage, including skill grants without text.
+ */
+missing_implicits?: number, };
 
 export type CraftCatalog = { bases: Array<CraftBase>, mods: Array<CraftMod>, };
 
-export type CraftMod = { domain: number, group: string, id: string, kind: 'prefix' | 'suffix', level: number, spawn_weights: Array<SpawnWeight>, };
+export type CraftMod = { domain: number, group: string, id: string, kind: 'prefix' | 'suffix', level: number, spawn_weights: Array<SpawnWeight>,
+/**
+ * Canonical English item lines at a valid representative roll.
+ */
+lines?: Array<string>,
+/**
+ * Display ranges, in the same line order as `lines`.
+ */
+roll_lines?: Array<string>,
+/**
+ * Ordered by variable range within roll_lines. Non-unit conversions
+ * carry legal display values for the slider. Ordinary ranges are empty.
+ */
+roll_steps?: Array<Array<string>>, };
 
 export type DetailedLine = { text: string,
 /**

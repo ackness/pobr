@@ -5,7 +5,7 @@ import { AppButton, AppInput } from '../shared/controls';
 import { Toggle, ToggleGroup } from '../ui/toggle';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ItemLineJson } from '../../api/types';
-import type { Lang } from '../../lib/i18n';
+import { bindT, type Lang } from '../../lib/i18n';
 import { lineText, shownLines } from '../../lib/continuedLines';
 import type { TradeBase, TradeCatalog } from '../../lib/tradeOptimizer';
 import { useLocalizedLines } from '../../hooks/useLocalizedLines';
@@ -24,6 +24,7 @@ export function CraftingAffixEditor({ text, base, lines, catalog, characterLevel
   onCompare: (text: string) => void; onDirtyChange: (dirty: boolean) => void;
 }) {
   const t = (key: Parameters<typeof affixT>[1]) => affixT(lang, key);
+  const abyss = bindT(lang)('trade.source.desecrated');
   const scriptVersion = useChineseScriptVersion();
   const pool = useMemo(() => editableAffixPool(catalog, base), [catalog, base]);
   const labels = useMemo(() => [...new Set(pool.flatMap(mod => mod.lines))], [pool]);
@@ -46,8 +47,8 @@ export function CraftingAffixEditor({ text, base, lines, catalog, characterLevel
   const alternate = useSearchAliases(modLines, query, lang);
   const searchIndex = useMemo(() => {
     void scriptVersion;
-    return new Map(pool.map((mod, i) => [mod.id, normalizedSearchFields(mod.id, ...mod.lines, ...mod.lines.map(line => aliases.get(line)), alternate[i])]));
-  }, [pool, aliases, alternate, scriptVersion]);
+    return new Map(pool.map((mod, i) => [mod.id, normalizedSearchFields(mod.id, mod.desecrated ? abyss : '', ...mod.lines, ...mod.lines.map(line => aliases.get(line)), alternate[i])]));
+  }, [pool, aliases, alternate, scriptVersion, abyss]);
   const eligible = useMemo(() => availableAffixes(current, pool, characterLevel, replacing), [current, pool, characterLevel, replacing]);
   const options = useMemo(() => {
     void scriptVersion;
@@ -88,7 +89,7 @@ export function CraftingAffixEditor({ text, base, lines, catalog, characterLevel
         const length = row.edited && mod ? mod.lines.length : row.original.length;
         const lines = shownLines(selectedLines.slice(lineOffset, lineOffset + length), displayed.slice(lineOffset, lineOffset + length)); lineOffset += length;
         return <article className="affix-editor-row" key={row.key} data-affix-id={row.modId}>
-          <div className="affix-editor-row-heading"><span>{mod ? `${t(mod.kind)} · T${tiers.get(mod.id)}` : t('unresolved')}</span>
+          <div className="affix-editor-row-heading"><span>{mod?.desecrated && `${abyss} · `}{mod ? `${t(mod.kind)} · T${tiers.get(mod.id)}` : t('unresolved')}</span>
             <div><AppButton disabled={disabled || row.fractured} onClick={() => { setReplacing(row.key); if (mod) setKind(mod.kind); setPicked(''); }}>{t('replace')}</AppButton>
               <AppButton disabled={disabled || row.fractured} aria-label={`${t('remove')}: ${lines.join(' ')}`} onClick={() => { update({ ...current, rows: current.rows.filter(existing => existing.key !== row.key) }); if (replacing === row.key) setReplacing(undefined); }}>{t('remove')}</AppButton></div></div>
           {lines.map((line, index) => <p key={index}>{line}</p>)}
@@ -118,7 +119,7 @@ export function CraftingAffixEditor({ text, base, lines, catalog, characterLevel
         {replacing && <p>{t('replace')} <AppButton onClick={() => { setReplacing(undefined); setPicked(''); }}>{t('reset')}</AppButton></p>}
         <AppInput type="search" value={query} placeholder={t('search')} aria-label={t('search')} onChange={event => setQuery(event.target.value)} />
         <AppSelect value={choice?.id ?? ''} placeholder={t('choose')} ariaLabel={t('choose')} disabled={disabled || !options.length}
-          options={options.map(mod => ({ value: mod.id, label: `${mod.lines.map(line => aliases.get(line) ?? line).join(' / ')} · T${tiers.get(mod.id)}`,
+          options={options.map(mod => ({ value: mod.id, label: `${mod.desecrated ? abyss + ' · ' : ''}${mod.lines.map(line => aliases.get(line) ?? line).join(' / ')} · T${tiers.get(mod.id)}`,
             hint: `${t('itemLevel')} ${mod.level} · ${t('requirement')} ${Math.max(base.level, Math.floor(mod.level * 0.8))}` }))} onChange={setPicked} />
         {!options.length && <p className="affix-editor-hint">{t('noOptions')}</p>}
         {!!preview.length && <div className="affix-editor-preview">{shownLines(choice?.roll_lines ?? [], ranges).map((line, index) => <p key={`range-${index}`}>{t('range')}: {line}</p>)}<small>{t('midpoint')}</small>{shownLines(previewLines, preview).map((line, index) => <p key={index}>{line}</p>)}</div>}

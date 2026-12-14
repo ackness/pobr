@@ -790,6 +790,9 @@ fn every_registered_state_reader_is_inactive_off_and_applied_on() {
             "ArmourDefenseAgainstProjectileAttacks" => {
                 "Defend with 120% of Armour against Projectile Attacks"
             }
+            "ArmourDefenseAgainstCriticalHits" => {
+                "Defend with 200% of Armour against Critical Hits"
+            }
             "BleedFaster" | "IgniteFaster" | "PoisonFaster" => {
                 "Damaging Ailments deal damage 20% faster"
             }
@@ -810,6 +813,15 @@ fn every_registered_state_reader_is_inactive_off_and_applied_on() {
                 "Archon Buffs also grant +20% to all Elemental Resistances"
             }
             "ArchonEffect" => "50% reduced effect of Archon Buffs on you",
+            "BannerElementalResistance" => {
+                "Banners also grant +25% to all Elemental Resistances for affected targets"
+            }
+            "AllyLifeRegenFromMaximumLife" => {
+                "Allies in your Presence Regenerate Life equal to 3% of your maximum Life per second"
+            }
+            "AllyLifeRegenFromBaseLifeRegen" => {
+                "50% of your Base Life Regeneration is granted to Allies in your Presence"
+            }
             "FlaskChargeOnKillChance" => "25% Chance to gain a Charge when you kill an enemy",
             "CannotUseLifeFlasks" => "Cannot use Life Flasks",
             "NonUniqueLifeFlasksConstant" => {
@@ -819,6 +831,20 @@ fn every_registered_state_reader_is_inactive_off_and_applied_on() {
             "LifeFlaskAppliesToMana" => "Life flasks also recover Mana",
             "ManaFlaskAppliesToLife" => "Mana flasks also recover Life",
             "FlaskInstantRecovery" => "50% of Recovery applied Instantly",
+            "LifeFlaskInstantRecovery" => "Life Recovery from Flasks is instant",
+            "LifeFlaskRecoveryCanOverflow" => "Life Recovery from Flasks can Overflow Maximum Life",
+            "LifeFlaskGuardOnUsePercent" => {
+                "Life Flasks applied to you grant Guard for 4 seconds equal to 8% of the Life Recovery they apply"
+            }
+            "ManaFlaskGuardOnUsePercent" => {
+                "Using a Mana Flask grants Guard equal to 100% of Flask's recovery amount for 4 seconds"
+            }
+            "UtilityLifeFromManaFlaskPercent" => {
+                "Recover Life equal to 55% of Mana Flask's Recovery Amount when used"
+            }
+            "UtilityManaFromLifeFlaskPercent" => {
+                "Recover Mana equal to 16% of Life Flask's Recovery Amount when used"
+            }
             _ => panic!("new registered reader {name} needs an off/on fixture"),
         };
         for active in [false, true] {
@@ -842,8 +868,12 @@ fn every_registered_state_reader_is_inactive_off_and_applied_on() {
             } else {
                 "FireballPlayer"
             };
+            let charm = matches!(
+                name,
+                "UtilityLifeFromManaFlaskPercent" | "UtilityManaFromLifeFlaskPercent"
+            );
             let is_local_flask_reader =
-                matches!(name, "FlaskChargeOnKillChance" | "FlaskInstantRecovery");
+                charm || matches!(name, "FlaskChargeOnKillChance" | "FlaskInstantRecovery");
             let is_flask_flag = matches!(
                 name,
                 "CannotUseLifeFlasks"
@@ -851,9 +881,16 @@ fn every_registered_state_reader_is_inactive_off_and_applied_on() {
                     | "LifeFlaskCannotBeInstant"
                     | "LifeFlaskAppliesToMana"
                     | "ManaFlaskAppliesToLife"
+                    | "LifeFlaskInstantRecovery"
+                    | "LifeFlaskRecoveryCanOverflow"
+                    | "LifeFlaskGuardOnUsePercent"
+                    | "ManaFlaskGuardOnUsePercent"
             );
             let flask = if is_flask_flag && active {
-                let base = if name == "ManaFlaskAppliesToLife" {
+                let base = if matches!(
+                    name,
+                    "ManaFlaskAppliesToLife" | "ManaFlaskGuardOnUsePercent"
+                ) {
                     "Ultimate Mana Flask"
                 } else {
                     "Ultimate Life Flask"
@@ -874,6 +911,9 @@ Implicits: 0
                     if option == "enemyDamageType" {
                         format!(r#"<Config><Input name="enemyDamageType" string="{}"/></Config>"#,
                             if active { "Projectile" } else { "Melee" })
+                    } else if option == "enemyCritChance" {
+                        let chance = if active { 100 } else { 0 };
+                        format!(r#"<Config><Input name="enemyCritChance" number="{chance}"/></Config>"#)
                     } else if option == "enemyKillsPerSecond" {
                         // Count-type kill rate: absent when off, 2/s when on.
                         if active {
@@ -881,6 +921,8 @@ Implicits: 0
                         } else {
                             String::new()
                         }
+                    } else if option == "multiplierMinionsInPresence" {
+                        String::new()
                     } else {
                         // An explicit 50% Chill with 40% reduced effect slows
                         // actions by 30%; the state alone supplies no magnitude.
@@ -895,7 +937,34 @@ Implicits: 0
                     }
                 })
                 .unwrap_or_default();
-            let build = if is_local_flask_reader {
+            let extra_skill = if name == "BannerElementalResistance" {
+                r#"<Skill enabled="true"><Gem skillId="WarBannerReservationPlayer" level="20"/></Skill>"#
+            } else if name.starts_with("AllyLifeRegenFrom") {
+                r#"<Skill enabled="true"><Gem skillId="WolfPackPlayer" level="19"/></Skill>"#
+            } else {
+                ""
+            };
+            let mut build = if charm {
+                let base = if name == "UtilityLifeFromManaFlaskPercent" {
+                    "Ultimate Mana Flask"
+                } else {
+                    "Ultimate Life Flask"
+                };
+                let flask_id = if active { 2 } else { 0 };
+                parse_build(&format!(r#"<PathOfBuilding2>
+<Build level="80" className="Witch" mainSocketGroup="1"/>
+<Skills><Skill enabled="true"><Gem skillId="{skill}" level="20" enabled="true"/></Skill></Skills>
+<Items activeItemSet="1"><Item id="1">Rarity: UNIQUE
+Arakaali's Gift
+Antidote Charm
+Implicits: 0
+{text}
+</Item><Item id="2">Rarity: NORMAL
+{base}
+Implicits: 0
+</Item><ItemSet id="1"><Slot name="Charm 1" itemId="1"/><Slot name="Flask 1" itemId="{flask_id}"/></ItemSet></Items>
+</PathOfBuilding2>"#)).unwrap()
+            } else if is_local_flask_reader {
                 parse_build(&format!(
                     r#"<PathOfBuilding2>
 <Build level="80" className="Witch" mainSocketGroup="1"/>
@@ -912,14 +981,20 @@ Implicits: 0
                 parse_build(&format!(
                     r#"<PathOfBuilding2>
 <Build level="80" className="Witch" mainSocketGroup="1"/>
-<Skills><Skill enabled="true"><Gem skillId="{skill}" level="20" enabled="true"/></Skill></Skills>
+<Skills><Skill enabled="true"><Gem skillId="{skill}" level="20" enabled="true"/></Skill>{extra_skill}</Skills>
 {config}{flask}</PathOfBuilding2>"#
                 ))
                 .unwrap()
             };
+            if name.starts_with("AllyLifeRegenFrom") {
+                build
+                    .config
+                    .multipliers
+                    .insert("MinionPresenceCount".into(), f64::from(u8::from(active)));
+            }
             let mut options = DataOrchestratorOptions {
                 mode_effective: name.starts_with("ArmourBreak")
-                    || name == "ArmourDefenseAgainstProjectileAttacks",
+                    || name.starts_with("ArmourDefenseAgainst"),
                 extra_modifier_texts: if is_local_flask_reader {
                     Vec::new()
                 } else {

@@ -509,36 +509,83 @@ pub(super) fn derived_view(session: &CalculationSession, stat: &str) -> Option<D
                 .enumerate()
                 .find(|(_, kind)| stat.starts_with(kind))?;
             match &stat[kind.len()..] {
-                    "TakenDamage" => {
-                        let mut rows = Vec::new();
-                        let mut products = Vec::new();
-                        for (src, source) in ["Physical", "Fire", "Cold", "Lightning", "Chaos"].into_iter().enumerate() {
-                            rows.push((format!("{source}EnemyDamage"), t.enemy_damage[src]));
-                            rows.push((format!("{source}TakenAsFraction"), t.damage_shift[src][i]));
-                            products.push(format!("max({source}EnemyDamage, 0) * {source}TakenAsFraction"));
-                        }
-                        (products.join(" + "), rows)
+                "TakenDamage" => {
+                    let mut rows = Vec::new();
+                    let mut products = Vec::new();
+                    for (src, source) in ["Physical", "Fire", "Cold", "Lightning", "Chaos"]
+                        .into_iter()
+                        .enumerate()
+                    {
+                        rows.push((format!("{source}EnemyDamage"), t.enemy_damage[src]));
+                        rows.push((format!("{source}TakenAsFraction"), t.damage_shift[src][i]));
+                        products.push(format!(
+                            "max({source}EnemyDamage, 0) * {source}TakenAsFraction"
+                        ));
                     }
-                    "TakenHit" => (
-                        "max(ConvertedIncomingDamage * ResistTakenMultiplier * ReductionTakenMultiplier + FlatDamageTaken, 0) * AfterReductionMultiplier".into(),
-                        vec![
-                            ("ConvertedIncomingDamage".into(), t.taken_damage[i]),
-                            ("ResistTakenMultiplier".into(), t.resist_taken_multi[i]),
-                            ("ReductionTakenMultiplier".into(), t.damage_reduction[i].taken_multiplier()),
-                            ("FlatDamageTaken".into(), t.taken_flat[i]),
-                            ("AfterReductionMultiplier".into(), t.after_reduction_multi[i]),
-                        ],
-                    ),
-                    "TakenHitMult" => (
-                        if t.taken_damage[i] > 0.0 { "MitigatedHit / ConvertedIncomingDamage" }
-                        else { "0 * ConvertedIncomingDamage" }.into(),
-                        vec![
-                            ("MitigatedHit".into(), t.taken_hit[i]),
-                            ("ConvertedIncomingDamage".into(), t.taken_damage[i]),
-                        ],
-                    ),
-                    _ => unreachable!(),
+                    (products.join(" + "), rows)
                 }
+                "TakenHit" => {
+                    let reduction = t.damage_reduction[i];
+                    let (formula, mut rows) = if let Some(crit) = reduction.critical {
+                        let chance = t.enemy_crit_chance.chance() / 100.0;
+                        (
+                            "((1 - CriticalHitChance) * max(OrdinaryIncomingDamage * ResistTakenMultiplier * OrdinaryReductionTakenMultiplier + FlatDamageTaken, 0) + CriticalHitChance * max(CriticalIncomingDamage * ResistTakenMultiplier * CriticalReductionTakenMultiplier + FlatDamageTaken, 0)) * AfterReductionMultiplier",
+                            vec![
+                                ("CriticalHitChance".into(), chance),
+                                (
+                                    "OrdinaryIncomingDamage".into(),
+                                    t.taken_damage[i] * (1.0 - crit.damage_share) / (1.0 - chance),
+                                ),
+                                (
+                                    "CriticalIncomingDamage".into(),
+                                    t.taken_damage[i] * crit.damage_share / chance,
+                                ),
+                                (
+                                    "OrdinaryReductionTakenMultiplier".into(),
+                                    reduction.taken_multiplier_for_armour(reduction.armour),
+                                ),
+                                (
+                                    "CriticalReductionTakenMultiplier".into(),
+                                    reduction.taken_multiplier_for_armour(crit.armour),
+                                ),
+                            ],
+                        )
+                    } else {
+                        (
+                            "max(ConvertedIncomingDamage * ResistTakenMultiplier * ReductionTakenMultiplier + FlatDamageTaken, 0) * AfterReductionMultiplier",
+                            vec![
+                                ("ConvertedIncomingDamage".into(), t.taken_damage[i]),
+                                (
+                                    "ReductionTakenMultiplier".into(),
+                                    reduction.taken_multiplier(),
+                                ),
+                            ],
+                        )
+                    };
+                    rows.insert(1, ("ResistTakenMultiplier".into(), t.resist_taken_multi[i]));
+                    rows.extend([
+                        ("FlatDamageTaken".into(), t.taken_flat[i]),
+                        (
+                            "AfterReductionMultiplier".into(),
+                            t.after_reduction_multi[i],
+                        ),
+                    ]);
+                    (formula.into(), rows)
+                }
+                "TakenHitMult" => (
+                    if t.taken_damage[i] > 0.0 {
+                        "MitigatedHit / ConvertedIncomingDamage"
+                    } else {
+                        "0 * ConvertedIncomingDamage"
+                    }
+                    .into(),
+                    vec![
+                        ("MitigatedHit".into(), t.taken_hit[i]),
+                        ("ConvertedIncomingDamage".into(), t.taken_damage[i]),
+                    ],
+                ),
+                _ => unreachable!(),
+            }
         }
 
         "DamageReductionMax" => {
@@ -1323,10 +1370,24 @@ pub(super) fn derived_view(session: &CalculationSession, stat: &str) -> Option<D
             .iter()
             .position(|id| *id == stat)?;
             let t = session.ehp_terms()?.damage_reduction[i];
-            ("clamp(min(ReductionCap, ArmourReduction + FlatReduction) - EnemyOverwhelm, 0, ReductionCap)".into(), vec![
-                    ("ReductionCap".into(), t.cap), ("ArmourReduction".into(), t.armour),
-                    ("FlatReduction".into(), t.flat), ("EnemyOverwhelm".into(), t.overwhelm),
-                ])
+            let normal = "clamp(min(ReductionCap, ArmourReduction + FlatReduction) - EnemyOverwhelm, 0, ReductionCap)";
+            let mut rows = vec![
+                ("ReductionCap".into(), t.cap),
+                ("ArmourReduction".into(), t.armour),
+                ("FlatReduction".into(), t.flat),
+                ("EnemyOverwhelm".into(), t.overwhelm),
+            ];
+            let formula = if let Some(crit) = t.critical {
+                rows.extend([
+                    ("CriticalArmourReduction".into(), crit.armour),
+                    ("CriticalDamageShare".into(), crit.damage_share),
+                ]);
+                let critical = normal.replace("ArmourReduction", "CriticalArmourReduction");
+                format!("(1 - CriticalDamageShare) * {normal} + CriticalDamageShare * {critical}")
+            } else {
+                normal.into()
+            };
+            (formula, rows)
         }
         "CritBifurcates" => {
             let mut formulas = Vec::new();
@@ -1619,6 +1680,17 @@ pub(super) fn derived_view(session: &CalculationSession, stat: &str) -> Option<D
                 vec![(id.into(), value)],
             )
         }
+        "LifeRecoverable" if cfg.assume_low_life => (
+            "max(1, min(LifeUnreserved, Life * LowLifePercentage / 100))".into(),
+            vec![
+                ("LifeUnreserved".into(), out.life_unreserved),
+                ("Life".into(), out.life),
+                (
+                    "LowLifePercentage".into(),
+                    pobr_calc::calc::limit_display::low_pool_percentage(cfg),
+                ),
+            ],
+        ),
         "LifeRecoverable" => (
             "max(1, LifeUnreserved)".into(),
             vec![("LifeUnreserved".into(), out.life_unreserved)],

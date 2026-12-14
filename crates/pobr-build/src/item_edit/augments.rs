@@ -11,7 +11,9 @@ use pobr_item::augments::{
     AugmentAnalysisInput, ItemAugmentAnalysis, ItemAugmentInfo, MAX_ITEM_BYTES, RuneCatalogEntry,
     analyze_item_augments, normalize_item_header, reforge_runes as reforge, rune_catalog_entries,
 };
+use pobr_item::calculation::parse_pob_xml_item;
 use pobr_item::{ItemDraft, ItemEditError};
+use pobr_rules::skill_env::item_local_defences_from_base;
 
 use crate::BuildData;
 
@@ -110,5 +112,26 @@ pub fn reforge_runes(
     game: &GameData,
 ) -> Result<ItemDraft, ItemEditError> {
     let analysis = analysis(text, &localize, data, game)?;
-    reforge(analysis, runes, sockets)
+    let alternative_armour = parse_pob_xml_item(&analysis.draft.build_raw())
+        .ok()
+        .and_then(|item| {
+            let primary = data.base_item(&analysis.draft.header.base_name)?;
+            let selected = data.base_item_with_defence_hint(&item)?;
+            (selected.id != primary.id).then_some(selected.armour.as_ref()?)
+        });
+    let mut draft = reforge(analysis, runes, sockets)?;
+    if let Some(base) = alternative_armour {
+        // A reforge clears old defence values. Recalculate the display hint
+        // used to distinguish this variant when the edited item is imported.
+        let item =
+            parse_pob_xml_item(&draft.build_raw()).map_err(|_| ItemEditError::InvalidItem)?;
+        if let Some([armour, evasion, energy_shield]) =
+            item_local_defences_from_base(&item, Some(base), 0)
+        {
+            draft.header.armour = (armour > 0.0).then_some(armour);
+            draft.header.evasion = (evasion > 0.0).then_some(evasion);
+            draft.header.energy_shield = (energy_shield > 0.0).then_some(energy_shield);
+        }
+    }
+    Ok(draft)
 }

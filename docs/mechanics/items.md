@@ -4,6 +4,14 @@
 
 ## 装备条件与物品读取
 
+手工制作使用当前版本的基底、词缀 ID、物品等级、标签和权重。首个匹配的生成权重决定能否使用，权重为零时不会继续匹配默认项。普通装备未出现在旧交易目录时，只补能确定物品类别的常规基底。同名异版无法区分时不新增候选。掉落等级不代表穿戴需求，新基底的需求可从物品原文读取，也可以在制作时输入。局部制作目录不向交易站提交推测出来的查询 ID。
+
+词缀的描述分支必须覆盖整个数值范围。固有词缀的初始草稿取显示上限，显性词缀按原始 stat 单位计算整数中点后再做显示换算。遇到隐藏武器属性或缺少描述的授予技能，仍展示可确认的独立属性，并提示固有词缀不完整。带变体或授予技能的兼容文本保留原来的选择机制。
+
+稀有装备的手工制作允许选择一条已揭示的深渊词缀，仍占用对应前缀或后缀名额。读取时区分普通行和带 `{desecrated}` 标记的行，写回时保留来源。[亵渎机制](https://poe2db.tw/Desecrated_Modifiers)不允许已有亵渎词缀的物品再次亵渎。编辑器不模拟通货消耗、随机移除与揭示概率。
+
+同名防具可能对应多组基础防御。导入时，用当前版本的基底、品质和装备局部词缀重算护甲、闪避和能量护盾。只有一组候选完全符合物品面板时才据此选择，随后按选中的基底计算需求、格挡和符文护盾。缺少面板、存在随等级变化的防御或无法区分时保留目录默认项。重铸已识别的备选防具也会重算面板值，方便再次导入。只有武器伤害不同的同名武器仍无法靠这一步区分。
+
 装备条件按当前武器组判断。Dance with Death 要求副手空、主手为单手武技武器；施法武器、空手、通过 Giant's Blood 单手握持的原双手武器都不符合。比较头盔护甲／闪避时，取本地修正后的装备数值、全局缩放前，以严格大小关系判断；相等时两个条件免疫都不给。
 
 Warbringer 的 Renly's Training “Gain 35% Base Chance to Block from Equipped Shield instead of the Shield's value”（`ReplaceShieldBlock`）在装备盾牌时替换盾牌自身的格挡值，再乘格挡的加成（`calc::defence_panels::calc_block`）。Gemling 的 Virtuous Barrier 的属性 Mote 上限按角色从宝石获得的技能计：每个启用组里的技能宝石按属性需求计（单属性 +2，多属性各 +1），授予技能的辅助宝石（标签 `grants_active_skill`，例如 Eonyr's Thunder）也计。
@@ -29,6 +37,12 @@ Grand Spectrum 在所选已镶嵌珠宝的隐式、显式、附魔中识别计�
 Loreweave 的稀有度与排他条款在同一段相邻行合并后解析，原文不改。只保留它自己的稀有度来源，不是同物品所有稀有度。原生和参考口径都保留允许的 84%（1.84 倍）；钉定 PoB2 还加 15% 咒符，得到 1.99。此部分支持标为 `differs`，不能在参考比较时把已支持数字一并丢掉。
 
 ## 传奇、珠宝与天赋文本
+
+传奇目录可以检索当前装备、备用武器组、珠宝和本地物品库里的实物。按物品稀有度、名称、基底和原文区分副本，相同副本忽略唯一标识去重。实物直接使用原文中的数值和条件，不从一件成品推算传奇的可调范围或其他版本。内置模板继续通过后端的变体和数值选择器生成。
+
+范围珠宝先读生效的半径升级词缀，再读 `Radius:`。两者都缺失时，四种 Time-Lost 基底按 `JewelRadiusImplicit` 使用小型范围，深渊和卡古兰征服词缀使用超大型范围。Controlled Metamorphosis 的环带由词缀单独指定。小型和显著天赋效果的提高与降低按方向相减，随后与适用的全局加成合计并取整。未分配的插槽不生效。
+
+Original Sin 的 `enemies_in_presence_have_no_chaos_resistance` 仅在敌人进入 Presence 时覆盖敌方混沌抗性。角色自己的混沌抗性不受这条词缀影响。
 
 几条传奇词条接到已有的计算入口（`overlay-common/special_mods.json`）：Blackheart 的 `base_armour_%_applies_to_chaos_damage` 让这一比例的护甲也用于混沌命中的减伤。Vigilant View 的 `maximum_chance_to_evade_is_50%` 与 Goregirdle 的 `maximum_physical_damage_reduction_is_50%` 限制闪避率与物理命中减伤。
 
@@ -63,6 +77,10 @@ Undying Hate 的明确“小型天赋额外获得”与种子特定显著天赋�
 珠宝／天赋效果缩放也进入 `MinionModifier` 数值子项，不只顶层词条。The Adorned 仍检查腐化、稀有度、插槽资格，Hulking Form 仍检查已分配小型天赋；来源、作用对象不变，只加一次效果差量。Flag 和 MORE 不获得数值型天赋效果差量。
 
 ## 宝石等级、品质与授予技能
+
+导入宝石时优先保留明确的 `skillId`。缺少时按 `gemId` 查该版本授予的主效果，最后才按 `nameSpec` 查找。改名和同名变体可能无法单凭名称区分。效果序号仍按宝石的显示顺序选择。
+
+刀刃爆发（Blade Eruption）要求近战命中，排除已经产生埋藏刀刃的技能和代理等类型。先解析同组其他辅助授予的类型，再判定刀刃爆发。它自己授予的 `CreatesBuriedBlades` 可以满足其他辅助的条件，不会反过来排除它自身。若由图腾使用该技能，刀刃爆发也不能为其他辅助提供这项类型。触发频率和额外命中伤害仍未建模。
 
 技能的已解析等级值、普通品质和 Advanced Thaumaturgy 额外品质，按原始 stat id 相加后只映射一次；每条品质先执行 `trunc(rate × quality)`。同一 stat 的品质不能再注入一个独立 MORE：Wind Dancer 反击在三层、q20 额外品质下为 `1 + 3 × (50 + 50) / 100 = 4`；Whirling Slash 的 Whirlwind 分支在第二个额外阶段、q20 普通品质时为 `1 + 2 × (150 + 40) / 100 = 4.8`。Whirling Slash 未选中的 Whirlwind 分支不向近战命中注入这条局部伤害。合并词条保留 `GemQuality` 来源、基础技能／辅助的父来源，以及原文中的基础值和品质值；来源明细归入品质的是整个合并词条，不表示品质的精确边际贡献。
 
@@ -113,6 +131,8 @@ Uhtred 系辅助（“+2 to Level of Supported Skills if exactly one other Suppo
 
 ## 属性需求与消耗
 
+Amanamu 法杖和长杖的「消耗生命的法术造成更多法术伤害」在伤害计算前读取本次实际生命消耗，包含引导的持续消耗。无消耗、纯魔力费用、攻击和不支付自身费用的触发效果不能获得加成。单次支付与每秒支付共用资源费用的换算和修正，不依赖每秒施放次数。
+
 `ReqStr` / `ReqDex` / `ReqInt` 取全构筑装备与宝石需求的最大值，再与各颜色辅助宝石累计的需求比较（`calc_orchestrator::requirements::requirement_snapshots`）：装备先转换基底需求，再加本地固定需求，乘本地百分比修正并向下取整，最后应用全局修正（Runeforged Leaden Greathammer 的 60 力量、50 智力，转换 20% 到敏捷后再加 81 智力，得到 48 / 22 / 121；三倍武器需求后为 144 / 66 / 363）；宝石按原生等级计，腐化与装备给的技能等级不抬高需求；物品授予的技能和被认作它的普通组不新增一颗宝石的需求（见[已知的有意差异](../pob2-differences.md#已知的有意差异)）。
 
 消耗按资源分固定、百分比与每秒三种通道；每秒消耗按使用、触发、装填或放置的频率计算，多发投射物不另付消耗（`perform::fill_resource_cost_rates`）。技能自带每秒消耗时，该资源的持续消耗直接取这一通道，不再把启动消耗按攻击频率叠加：Oil Barrage 是 Wyvern 引导技能，不是弩弹药；27 级的 69 魔力启动消耗与每分钟 4049 魔力在 110% 辅助倍率下分别为 75 与每秒 74。图腾放置用召唤技能自己的游戏 `cast_time`（`calc_orchestrator::skill::mods::skill_timing_modifiers`，陷阱、地雷与战吼同理），施法速度与图腾放置速度分开。不是攻击、也没有专属速度的技能（例如 Wildwood's Gifts，`AncientGiftsPlayer`，只有 1000 毫秒的施法时间、没有 `Spell` 类型）按施法速度加技能速度计算使用时间（`skill_use_time::speed_names_for`）；战吼、图腾、陷阱与地雷仍用各自的速度。
@@ -140,6 +160,14 @@ Reverie（Shaman Mantle）的 `unique_body_armour_life_flask_life_recovery_+%_fi
 咒符／药剂的“Used when ...”（`local_flask_use_on_*`、`local_charm_trigger_when_cursed`）按启用物品约定识别，不计算触发频率。只有启用且未超槽位的咒符才视为当前生效；`charm_effect_+%` 不放大关闭咒符。萨满的“每个空咒符栏位 +40 精魂”按装备计数。在版本支持的槽位中，取消选用会关闭咒符效果，移除物品才会腾出栏位。
 
 `charm_recover_X_mana_when_used`（`Mods.CharmGainManaOnUse1..8`）给 `Charm<N>ManaRecoveryOnUse`；生命同类 `charm_recover_X_life_when_used`（`CharmGainLifeOnUse1..8`）给 `Charm<N>LifeRecoveryOnUse`。两者是每次使用的局部量，不受品质或再生影响。魔力药剂溢出最大魔力的 `local_unique_flask_mana_flask_recovery_can_overcap_mana_during_flask_effect` 暂不改输出，因为已有恢复量未封顶，也未模拟当前魔力。
+
+Arakaali's Gift 的 `charm_recover_life_equal_to_x%_of_mana_flask_recovery_amount` 和反向的 `charm_recover_mana_equal_to_x%_of_life_flask_recovery_amount` 也写入这两个咒符字段。取对应药剂自身恢复量（基础、品质和局部词条）乘词条百分比，未勾选咒符也可查看。若未装备对应药剂，或导入中有多瓶对应药剂而无法确定来源，台账保留该条件诊断。
+
+Belly of the Beast 的 `life_flask_recovery_is_instant` 将生命药剂的恢复全部移入瞬回，Reverie 的禁止瞬回优先。The Gnashing Sash 的 `life_flask_recovery_can_overcap_life` 只显示允许溢出的能力。一次使用实际溢出的生命量取决于使用时的生命值和随后的回复过程，静态模型只给出药剂的名义回复量。
+
+Heavy Drinker（节点 15617）与 Karui Artefacts（节点 49874，Glowswarm 也有同一条魔力药剂词缀）分别在单次使用生命或魔力药剂时给四秒 Guard，最多为最大生命的 200%。生命药剂用施加给玩家的名义单次生命回复量，魔力药剂用药剂自身恢复量，再乘词条百分比。明细显示单次使用的潜在值，同类授予取最大。当前资源导致的回复截断、Guard 实际剩余量和覆盖率均未知。该潜在值只用于明细展示。
+
+DAT 区分了 `flask recovery amount` 和玩家获得的生命回复。药剂量的修正范围参考 PoB2 对同样措辞的弓攻击物理伤害词条的读取方式。Arakaali's Gift 和药剂 Guard 对角色全局恢复修正的交互尚未在游戏内实测。
 
 `local_%_chance_to_gain_flask_charge_on_kill` 为局部 `FlaskChargeOnKillChance`：`*ChargeGen` 增加“每秒击杀 × 几率 / 100 × 充能获取倍率”。频率必须由 `enemyKillsPerSecond`（`Multiplier:EnemyKillsPerSecond`，定义在 `crates/pobr-gamedata/src/domains/config_options/energy_config_options.json`）提供，留空则台账报缺该条件，不假设击杀率。规则 `absent`。Lavianga 的 `local_flask_always_drinking` 显示可用次数零，但保留常驻恢复率。
 

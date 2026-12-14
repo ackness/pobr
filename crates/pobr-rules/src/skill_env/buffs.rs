@@ -267,16 +267,24 @@ pub fn spirit_reservation_modifiers(
             {
                 continue;
             }
+            let chosen = gem.minion.as_deref().and_then(|id| data.minion_def(id));
+            if picks_a_monster && chosen.is_none() {
+                continue;
+            }
             // The level the skill is used at: "+N to Level of all Minion
             // Skills" lowers what a minion skill reserves.
+            let judgements = super::buff_specs::gem_judgements(&group, data, &gem.skill_id);
             let level = gem.gem_level
                 + gem.global_levels(gem_level_bonuses, data)
-                + super::resolve::support_granted_gem_levels(
-                    &super::buff_specs::gem_judgements(&group, data, &gem.skill_id),
-                    group.gems,
-                    data,
-                );
+                + super::resolve::support_granted_gem_levels(&judgements, group.gems, data);
             let es = data.effect_stats(&gem.skill_id, level, gem.quality, gem.stat_set_index);
+            // Reservation belongs to each effect, regardless of the main skill.
+            if es.all().any(|stat| {
+                stat.stat == "skill_is_infilitrator_stolen_kalguuran_skill" && stat.value != 0.0
+            }) && db.flag(character, "StolenKalguuranSkillNoReservation")
+            {
+                continue;
+            }
             // Only skills explicitly marked by the game keep reserving when
             // their weapon set is inactive (Blink, Convalescence, etc.). Do
             // this before deduplication so an inactive copy cannot hide one
@@ -302,7 +310,6 @@ pub fn spirit_reservation_modifiers(
             // a share of the Spirit pool that grows with the beast's
             // experience multiplier (`companion_reservation`). Other minion
             // skills reserve what their level does, whichever minion they name.
-            let chosen = gem.minion.as_deref().and_then(|id| data.minion_def(id));
             let mut percent = 0.0;
             match (chosen, effect.active_skill.as_deref()) {
                 (Some(monster), Some("summon_beast")) => percent = monster.companion_reservation,
@@ -317,9 +324,18 @@ pub fn spirit_reservation_modifiers(
             // reserved). When present, this skill's entire Spirit reservation converts
             // to a Life percentage reservation (Spirit set to 0).
             let mut spirit_to_life = 0.0;
-            // The same group's supports: spirit flat (ExtraSpirit) + reservation_multiplier MORE.
-            for sup in group.gems {
+            // Supports that can modify the minion gem contribute their reservation changes.
+            for (index, sup) in group.gems.iter().enumerate() {
                 if data.effect(&sup.skill_id).is_none_or(|e| !e.is_support) {
+                    continue;
+                }
+                if has("Minion")
+                    && !judgements.iter().any(|judgement| {
+                        judgement.compatible.iter().any(|support| {
+                            support.gem_index == index && support.effect_id == sup.skill_id
+                        })
+                    })
+                {
                     continue;
                 }
                 if let Some(row) = data.effect_level_row(&sup.skill_id, sup.gem_level) {

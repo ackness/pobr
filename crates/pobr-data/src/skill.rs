@@ -51,8 +51,10 @@ impl SkillTypes {
     pub const TRIGGERABLE: Self = Self::bit(30);
     /// The type named `Triggers`.
     pub const TRIGGERS: Self = Self::bit(31);
-    /// The type named `Trapped` (a trap-throw skill)
+    /// The type named `Trapped` or `TriggeredByTrap` (the trap payload).
     pub const TRAPPED: Self = Self::bit(32);
+    /// The type named `ThrowsTrap` (the action that places the trap).
+    pub const THROWS_TRAP: Self = Self::bit(63);
     /// The type named `RemoteMined` (a mine skill)
     pub const REMOTE_MINED: Self = Self::bit(35);
     /// The type named `Triggered`.

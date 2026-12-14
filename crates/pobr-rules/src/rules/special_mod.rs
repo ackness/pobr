@@ -781,8 +781,19 @@ fn compile_tag(tag: &TemplateTagDef, skill_type_table: &SkillTypeTable) -> Optio
 fn compile_literal_tag(tag: &TemplateTagDef, skill_type_table: &SkillTypeTable) -> Option<ModTag> {
     match tag.tag_type.as_str() {
         "Condition" => {
-            let var = scalar_text(tag.fields.get("var")?)?;
             let neg = tag.fields.get("neg").and_then(scalar_bool).unwrap_or(false);
+            if let Some(list) = tag.fields.get("varList") {
+                let TemplateScalarDef::TextList(vars) = list else {
+                    return None;
+                };
+                return (!vars.is_empty() && !tag.fields.contains_key("var")).then(|| {
+                    ModTag::ConditionAnyOf {
+                        vars: vars.clone(),
+                        negated: neg,
+                    }
+                });
+            }
+            let var = scalar_text(tag.fields.get("var")?)?;
             Some(ModTag::condition(var, neg))
         }
         "ActorCondition" => {

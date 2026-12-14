@@ -216,13 +216,26 @@ pub fn perform(env: &mut Env) -> Result<(), CalcError> {
             env.cfg.multipliers.insert(name.into(), value);
         }
         // What the skill costs in Life, now that buffs can add to it and the
-        // Mana pool they read is final: "per N Life cost" and "Skills that
-        // cost Life" scale and gate damage by it.
+        // Mana pool they read is final: existing per-use LifeCost consumers
+        // include "per N Life cost" damage modifiers.
         let life_cost = super::skill_mechanics::skill_costs(&env.player.mod_db, &env.cfg).life;
         if life_cost > 0.0 || env.cfg.stats.contains_key("LifeCost") {
             env.cfg.stats.insert("LifeCost".into(), life_cost);
             env.cfg.multipliers.insert("LifeCost".into(), life_cost);
         }
+        let db = &env.player.mod_db;
+        let cfg = &env.cfg;
+        let spell_pays_life = cfg.is_spell()
+            && !cfg.skill_types_intersect(SkillTypes::ATTACK | SkillTypes::TRIGGERED)
+            && !cfg
+                .skill_type_table
+                .from_name("InbuiltTrigger")
+                .is_some_and(|kind| cfg.skill_types_intersect(kind))
+            && !db.flag(cfg, "SkillIsTriggered")
+            && !db.flag(cfg, super::trigger::EVENT_RATE_UNMODELLED)
+            && super::skill_mechanics::pays_life(db, cfg, life_cost);
+        env.cfg
+            .set_pass_condition(super::PassCondition::SpellPaysLife, spell_pays_life);
     }
 
     super::env_finalize::resolve_unholy_might_magnitude(env);
@@ -293,6 +306,12 @@ pub fn perform(env: &mut Env) -> Result<(), CalcError> {
     );
     super::utility::snapshot_flask_charges_consumed(env);
     snapshot_crossbow_bolts_reloaded(env);
+    let impale_limit = super::effect_views::impale_limit(&env.player.mod_db, &env.cfg);
+    let impales = super::effect_views::configured_impales(env, impale_limit);
+    env.cfg.multipliers.insert(
+        super::PassMultiplier::ImpalesOnTarget.as_str().into(),
+        impales,
+    );
 
     let input = player_input(env);
     apply_unleash_seal_dps(env, &input);
@@ -417,7 +436,7 @@ pub fn perform(env: &mut Env) -> Result<(), CalcError> {
     fill_damage_views(env);
     fill_resource_cost_rates(env);
     super::sidebar::fill_sidebar(env);
-    super::effect_views::fill(env, stun_damage);
+    super::effect_views::fill(env, stun_damage, &output.stored_combined_avg);
     super::remnant_pickup::calculate(env);
     env.player.output.channel_time_to_trigger =
         super::energy::channel_time_to_trigger(&env.player.mod_db, &env.cfg);
@@ -539,6 +558,7 @@ fn inject_companion_life(env: &mut Env) {
 /// the created population twice and discard the independent Presence override.
 pub fn minion_cfg(env: &Env, minion: &super::Actor) -> CalcConfig {
     let mut cfg = env.cfg.clone();
+    cfg.set_pass_condition(super::PassCondition::SpellPaysLife, false);
     // The shared resistance pass reads the actor's inherent maximum.
     // A minion uses the monster default (75%), independent of the player.
     // This is the one place a configuration's shared constants are edited, so only
@@ -811,11 +831,21 @@ fn apply_main_hand_share(minion: &mut super::Actor, cfg: &CalcConfig, env: &Env)
 /// modifiers, scaled by the increased and more effect of buffs and auras on
 /// the minion itself. Not for a hidden monster, nor when the character's
 /// auras cannot affect allies.
-fn apply_extra_auras(minion: &mut super::Actor, cfg: &mut CalcConfig, env: &Env) {
+fn apply_extra_auras(
+    minion: &mut super::Actor,
+    cfg: &mut CalcConfig,
+    env: &Env,
+    in_presence: bool,
+) {
     if minion.mod_db.flag(cfg, "HiddenMonster") {
         return;
     }
     let mut auras = extra_aura_mods(env);
+    if in_presence && env.cfg.mode_buffs && super::buff_pass::can_share_auras(env) {
+        use super::buff_pass::PresenceRegeneration;
+        auras.extend(PresenceRegeneration::MaximumLife.grants(env));
+        auras.extend(PresenceRegeneration::BaseLifeRegen.grants(env));
+    }
     // A Companion-tagged MinionModifier can grant an ExtraAura only to
     // that summoning skill's recipients. Keep it nested until this pass so
     // it obeys the same ally block and recipient effect scaling as the
@@ -994,15 +1024,22 @@ fn perform_minions(env: &mut Env) {
     for minion in &mut minions {
         // Minions use their own skill and hit the same enemy as the player.
         let mut minion_cfg = minion_cfg(env, minion);
+        let in_presence = !env
+            .cfg
+            .multiplier_if_set("MinionPresenceCount")
+            .is_some_and(|count| count <= 0.0)
+            && (!minion.is_companion
+                || env.cfg.conditions.get("CompanionInPresence") != Some(&false))
+            && !minion.mod_db.flag(&minion_cfg, "HiddenMonster");
         super::consecrated_ground::apply(&mut minion.mod_db, &mut minion_cfg);
         apply_gigantic(minion, &minion_cfg);
         let (auras, conditions) =
-            super::buff_pass::auras_on_minion(env, &minion.mod_db, &minion_cfg);
+            super::buff_pass::auras_on_minion(env, &minion.mod_db, &minion_cfg, in_presence);
         minion.mod_db.add_list(auras);
         for condition in conditions {
             minion_cfg.conditions.insert(condition, true);
         }
-        apply_extra_auras(minion, &mut minion_cfg, env);
+        apply_extra_auras(minion, &mut minion_cfg, env, in_presence);
         // The minion's own buffs and Rage, after the buffs and auras that
         // grant or change them, with the character's rules for both.
         derive_minion_state(env, &minion.mod_db, &mut minion_cfg);
@@ -2206,6 +2243,22 @@ fn fill_skill_mechanics(env: &mut Env) {
     if proj.base_count > 0.0 {
         env.player.output.projectile_count = proj.projectile_count;
     }
+    if !db.flag(cfg, "NoAdditionalProjectiles") {
+        let projectile_attack = (ModFlags::ATTACK | ModFlags::PROJECTILE).is_subset_of(cfg.flags);
+        let hand = projectile_attack.then(|| main_hand_scope(env)).flatten();
+        let attack_cfg = hand.as_ref().map_or(cfg, |(cfg, _)| cfg);
+        let chance = db.sum_by_name(ModType::Base, attack_cfg, &["DoubleProjectileChance"]);
+        if chance > 0.0 {
+            env.player.output.double_projectile_chance = chance.min(100.0);
+        }
+    }
+    let branch_chance = db.sum_by_name(ModType::Base, cfg, &["AdditionalFissureBranchChance"]);
+    env.player.output.additional_fissure_chance = db
+        .sum_by_name(ModType::Base, cfg, &["AdditionalFissureChance"])
+        .max(0.0);
+    if branch_chance > 0.0 {
+        env.player.output.additional_fissure_branch_chance = branch_chance;
+    }
     if cfg.flags.intersects(ModFlags::PROJECTILE) || proj.base_count > 0.0 {
         let projectile_speed = ["ProjectileSpeed"];
         env.player.output.projectile_speed_mod = (1.0
@@ -2825,8 +2878,12 @@ fn fill_ailments(env: &mut Env, fallback_ranges: &[StoredDamageRange]) {
     let mut trace = TraceGraph::new();
     let mut ailment_terms = Vec::new();
 
+    let poison_without_hit = player.flag(cfg, "PoisonWithoutHit");
     // Damaging ailments: bleed / ignite / poison (Stored-family per-pass + CHANCE_AILMENT merge)
     for kind in [AilmentType::Bleed, AilmentType::Ignite, AilmentType::Poison] {
+        if poison_without_hit && kind != AilmentType::Poison {
+            continue;
+        }
         let independent_poison =
             kind == AilmentType::Poison && has_unlimited_poison && passes.len() == 2;
         let mut surviving_scopes: Vec<(&AilmentPassCtx, &CalcConfig, Option<f64>)> = Vec::new();

@@ -62,6 +62,31 @@ fn infused(mut build: Build, value: bool) -> Build {
 }
 
 #[test]
+fn inhibition_on_the_wall_blocks_its_lightning_snapshot() {
+    for (support, expected) in [
+        ("SupportLightningInhibitionPlayer", 0.0),
+        ("SupportInfusionInhibitionPlayer", 0.0),
+        ("SupportFireInhibitionPlayer", 108.0),
+    ] {
+        let wall = wall(27).with_gem_skill(support, 1);
+        let session = calculate(&infused(
+            build("FrostDartsPlayer", Some(true), vec![wall]),
+            true,
+        ));
+        assert_eq!(fire(&session).added_max, 68.0);
+        assert_eq!(source(&session, DamageType::Lightning).added_max, expected);
+    }
+    let mut separate = infused(build("FireballPlayer", Some(true), vec![wall(27)]), true);
+    separate.socket_groups[0] = separate.socket_groups[0]
+        .clone()
+        .with_gem_skill("SupportLightningInhibitionPlayer", 1);
+    assert_eq!(
+        source(&calculate(&separate), DamageType::Lightning).added_max,
+        108.0
+    );
+}
+
+#[test]
 fn infused_flame_wall_requires_both_explicit_states_and_an_enabled_wall() {
     for passage in [None, Some(false), Some(true)] {
         for infusion in [None, Some(false), Some(true)] {

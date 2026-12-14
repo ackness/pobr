@@ -27,7 +27,8 @@ test('craft a rare from a game base, save it and equip the previewed delta', SMO
   await page.getByRole('option', { name: /^Sapphire Ring/ }).click();
   await expect(crafter.locator('.item-crafter-base')).toContainText('Required level 12');
   await expect(crafter.locator('.item-crafter-base')).toContainText('+30% to Cold Resistance');
-  await crafter.getByRole('spinbutton', { name: 'Item level', exact: true }).fill('50');
+  // IncreasedLife7 (+100–119) starts at item level 46 in the 1.0 game data.
+  await crafter.getByRole('spinbutton', { name: 'Item level', exact: true }).fill('45');
   await crafter.screenshot({ path: testInfo.outputPath('base-picker.png') });
   await crafter.getByRole('button', { name: 'Create draft', exact: true }).click();
   const editor = crafter.locator('.replacement-affix-editor');
@@ -101,6 +102,22 @@ async function openClassCrafter(page: Page) {
   await page.getByRole('button', { name: 'Craft item', exact: true }).click();
 }
 
+test('a trap missing from the trade catalog can still seed a native draft', async ({ page }) => {
+  await openClassCrafter(page);
+  const crafter = page.getByRole('region', { name: 'Craft item', exact: true });
+  await crafter.getByRole('combobox', { name: 'Item class', exact: true }).click();
+  await page.getByRole('option', { name: 'Trap Tool', exact: true }).click();
+  await crafter.getByRole('combobox', { name: 'Item base', exact: true }).click();
+  await page.getByRole('option', { name: /^Masterwork Trap/ }).click();
+  await expect(crafter.locator('.item-crafter-base')).toContainText('Drop level 78');
+  await expect(crafter.locator('.item-crafter-base')).toContainText('+1 to Trap Limit');
+  await crafter.getByRole('spinbutton', { name: 'Required level for comparison (if known)' }).fill('65');
+  await crafter.getByRole('button', { name: 'Create draft', exact: true }).click();
+  const text = crafter.getByRole('textbox', { name: 'Complete item text' });
+  await expect(text).toHaveValue(/LevelReq: 65/);
+  await expect(text).toHaveValue(/Implicits: 1\n\+1 to Trap Limit/);
+});
+
 async function switchClassLanguage(page: Page, label: string) {
   await page.locator('.shell-settings-button').click();
   await page.locator('.shell-settings').getByRole('combobox').first().click();
@@ -130,7 +147,7 @@ test('native class labels change languages while selection, draft text and saved
   await fields.nth(1).click();
   await page.getByRole('option', { name: /^Iron Ring/ }).click();
   await crafter.getByRole('button', { name: 'Create draft', exact: true }).click();
-  const text = crafter.locator('.item-draft-workbench textarea');
+  const text = crafter.locator('.item-draft-workbench textarea:not([aria-hidden="true"])');
   const original = await text.inputValue();
   expect(original).toContain('Iron Ring');
   expect(original).not.toContain('測試類別');

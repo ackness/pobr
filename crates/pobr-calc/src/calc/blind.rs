@@ -34,6 +34,7 @@ const BLINDED_RATINGS: [&str; 2] = ["Accuracy", "Evasion"];
 
 /// Applies Blind to the character and to the enemy, whichever is Blinded.
 pub fn apply_blind(env: &mut Env) {
+    apply_stolen_sight(env);
     for (actor, id) in [
         (&mut env.player, "debuff.Blind.player"),
         (&mut env.enemy, "debuff.Blind.enemy"),
@@ -51,6 +52,38 @@ pub fn apply_blind(env: &mut Env) {
                     .with_origin(origin.clone()),
             );
         }
+    }
+}
+
+// Stolen Sight scales with modifiers to the Blind inflicted, not the
+// configured magnitude of an individual Blind on the target.
+fn apply_stolen_sight(env: &mut Env) {
+    let player = &mut env.player.mod_db;
+    let enemy = &env.enemy.mod_db;
+    let cfg = &env.cfg;
+    if !player.flag(cfg, "StolenSight")
+        || !enemy.flag(cfg, BLINDED)
+        || enemy.flag(cfg, "BlindImmune")
+        || player
+            .named("Accuracy")
+            .any(|m| m.source.as_deref() == Some("Stolen Sight"))
+    {
+        return;
+    }
+    let scale = super::player_debuffs::effect(enemy, cfg, "BlindEffect");
+    let origin = player
+        .named("StolenSight")
+        .find(|m| m.matches(cfg))
+        .and_then(|m| m.origin.clone());
+    for (name, kind, base) in [
+        ("Accuracy", ModType::More, 20.0),
+        ("Evasion", ModType::More, 20.0),
+        ("CriticalStrikeChance", ModType::Inc, 30.0),
+    ] {
+        let mut modifier =
+            Modifier::number(name, kind, (base * scale).floor()).with_source("Stolen Sight");
+        modifier.origin = origin.clone();
+        player.add_mod(modifier);
     }
 }
 

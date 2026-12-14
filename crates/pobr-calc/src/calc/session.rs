@@ -1096,6 +1096,7 @@ impl CalculationSession {
             "CritChance" => &["CriticalStrikeChance"],
             "CritMultiplier" => &["CriticalStrikeMultiplier"],
             "HitChance" => &["Accuracy"],
+            "DecayInflictedPerSecond" => &["DecayInflicted"],
             "BleedDPS" | "IgniteDPS" | "PoisonDPS" => &["AilmentMagnitude"],
             "Armour" | "Evasion" | "EnergyShield" => {
                 return super::defence::defence_scaling_names(stat);
@@ -1223,6 +1224,14 @@ impl CalculationSession {
                 perform::skill_dot_terms(env).dot_formula(),
                 output.total_dot_dps,
             ),
+            "DecayInflictedPerSecond" => {
+                let (base, inc, more) = self.stat_totals(stat);
+                let mut steps = super::formula::FormulaBuilder::default();
+                steps.scaled(base, 0.0, inc, more);
+                steps.at_least(0.0);
+                let value = output.decay_inflicted_per_second;
+                (steps.finish(value), value)
+            }
             "CombinedDPS" => (
                 perform::skill_dot_terms(env).combined_formula(),
                 output.combined_dps,

@@ -621,6 +621,29 @@ fn normalized_lines<'a>(lines: impl IntoIterator<Item = &'a str>) -> Vec<String>
         })
         .collect()
 }
+
+// A class override can retain a zero-valued stat after its bonus is removed.
+// Never infer that zero is inert. Accept the remaining CSD packet only when
+// the client's complete override text confirms it for this exact identity.
+fn zero_stat_override(
+    reference: &Value,
+    raw: &Value,
+    stats: &[(String, i64)],
+    renderer: &Renderer<'_>,
+) -> Option<(Vec<String>, Vec<Value>)> {
+    if !stats.iter().any(|(_, value)| *value == 0) {
+        return None;
+    }
+    let skill = super::source::graph_id(raw).ok()?;
+    let entry = reference.get("skillOverrides")?.get(skill.to_string())?;
+    if entry["skill"] != skill || entry["id"] != raw["Id"] {
+        return None;
+    }
+    let nonzero: Vec<_> = stats.iter().filter(|(_, v)| *v != 0).cloned().collect();
+    let (lines, evidence) = renderer.render(&nonzero).ok()?;
+    (!lines.is_empty() && entry["stats"] == json!(lines)).then_some((lines, evidence))
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "node text projection threads verified facts, policy, renderer, legacy lines, effects, and coverage"
@@ -681,6 +704,17 @@ fn text(
             false,
         )),
         Err(reason) => {
+            if !extra_effect
+                && let Some((lines, descriptions)) =
+                    zero_stat_override(effects.reference, raw, &stats, renderer)
+            {
+                return Ok((
+                    lines,
+                    json!({"owner":"target-csd","complete_stats":stats,"descriptions":descriptions,
+                        "zero_stat_confirmation":"skillOverrides","reason":reason}),
+                    false,
+                ));
+            }
             let mut decide = |kind, message| {
                 let kind = if legacy.is_none() && coverage.is_forward() {
                     "text-unrenderable-new"
@@ -2299,4 +2333,39 @@ fn decide_variant(
         );
     }
     decide_node(coverage, issue, input, facts, policy, row)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zero_stat_requires_the_exact_override_and_full_client_text() {
+        let scope = "Data/StatDescriptions/stat_descriptions.csd";
+        let document = json!({"files": {scope: {"path": scope, "records": [{
+            "kind": "description", "ids": ["damage_+%"], "raw_slice_sha256": "a".repeat(64),
+            "groups": [{"language_origin": "implicit-default", "declared_language": null, "branches": [{
+                "condition_tokens_raw": ["1|#"], "restrictions_raw": [],
+                "template_syntax_diagnostics": [],
+                "quantifiers_lexical": [{"name_raw": "canonical_line", "argument_tokens_raw": []}],
+                "quantifier_tokens_raw": ["canonical_line"], "template_raw": "{0}% increased Damage"
+            }]}]
+        }]}}});
+        let renderer = Renderer::global(&document).unwrap();
+        let raw = json!({"Id":"my_override", "PassiveSkillGraphId": 10});
+        let check = |id: &str, lines: &[&str], value| {
+            let reference = json!({"skillOverrides":{"10":{"skill":10,"id":id,"stats":lines}}});
+            let stats = [("damage_+%".into(), 10), ("other".into(), value)];
+            zero_stat_override(&reference, &raw, &stats, &renderer).is_some()
+        };
+        let lines = ["10% increased Damage"];
+        assert!(check("my_override", &lines, 0));
+        assert!(!check("other_override", &lines, 0));
+        assert!(!check("my_override", &lines, 1));
+        assert!(!check(
+            "my_override",
+            &["10% increased Damage", "Other effect"],
+            0
+        ));
+    }
 }

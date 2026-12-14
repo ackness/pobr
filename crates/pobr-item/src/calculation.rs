@@ -269,6 +269,7 @@ impl ParsedItem<'_> {
 /// folded into the shared set.
 fn is_xml_metadata_line(line: &str) -> bool {
     const XML_PREFIXES: &[&str] = &[
+        "Base Type Id:",
         "Rune:",
         "Sockets:",
         "Implicits:",

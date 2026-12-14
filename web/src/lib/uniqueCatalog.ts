@@ -3,6 +3,36 @@ import type { UniqueEntry, UniqueSelection } from '../api/uniques';
 import type { CraftingMetadata } from '../api/itemCrafting';
 import type { TradeBase, TradeCatalog } from './tradeOptimizer';
 import { basesForSlot } from './tradeOptimizer';
+import { equipmentCategory } from './itemCrafting';
+import { declaredRequiredLevels, itemRarity, readCopiedItem } from './itemClipboard';
+
+export type CatalogUnique = UniqueEntry & { imported?: { text: string; level?: number } };
+
+/** Preserve exact, user-owned rolls. Local entries never go to the template resolver. */
+export function importedUniques(texts: string[], game: CraftingMetadata, jewelsOnly = false): CatalogUnique[] {
+  const classes = new Map(game.bases.map(b => [b.name, b.item_class]));
+  const seen = new Set<string>();
+  const entries: CatalogUnique[] = [];
+  for (const text of texts) {
+    let normalized: string;
+    try { normalized = readCopiedItem(text).normalized; } catch { continue; }
+    const [header, name, base, ...body] = normalized.split('\n');
+    const rarity = itemRarity(header);
+    if (!name || (rarity !== 'UNIQUE' && rarity !== 'RELIC')) continue;
+    const itemClass = classes.get(base);
+    if (!itemClass || (jewelsOnly && itemClass !== 'Jewel')) continue;
+    // Neither expose private IDs in search/translation nor count duplicate copies.
+    const raw = [name, base, ...body.filter(line => !/^Unique ID:/i.test(line))].join('\n');
+    const key = rarity + '\n' + raw;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const levels = declaredRequiredLevels(normalized).filter(value => value >= 1 && value <= 100);
+    entries.push({ id: -1 - entries.length, name, bases: [{ name: base, item_class: itemClass }], raw,
+      item_type: itemClass === 'Jewel' ? 'jewel' : 'item',
+      imported: { text, level: levels.length ? Math.max(...levels) : undefined } });
+  }
+  return entries;
+}
 
 const fields = (entry: UniqueEntry, key: string) => entry.raw.split('\n').filter(line => line.startsWith(`${key}:`)).map(line => line.slice(key.length + 1).trim());
 const ids = (line: string, key: string): number[] | undefined => {
@@ -75,12 +105,16 @@ export function uniquePreviewCatalog(entries: UniqueEntry[], catalog: TradeCatal
     const template = known.get(base.name);
     if (template && !categories.has(base.item_class)) categories.set(base.item_class, template);
   }
-  for (const entry of entries) for (const base of entry.bases) {
-    if (known.has(base.name)) continue;
+  const add = (base: UniqueEntry['bases'][number]) => {
+    if (known.has(base.name)) return;
     const template = categories.get(base.item_class);
-    if (template) known.set(base.name, { ...template, name: base.name, tags: [], implicits: [],
-      level: 1, requirement_known: false });
-  }
+    const category = template?.category ?? equipmentCategory(base.item_class);
+    if (category) known.set(base.name, { category, domain: template?.domain ?? 'equipment',
+      name: base.name, tags: [], implicits: [], level: 1, requirement_known: false });
+  };
+  // The slot map depends on the loaded data, never on a mutable library.
+  for (const base of game.bases) if (base.mod_domain === 1) add(base);
+  for (const entry of entries) for (const base of entry.bases) add(base);
   return { ...catalog, bases: [...known.values()] };
 }
 

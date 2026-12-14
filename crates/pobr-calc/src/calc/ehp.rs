@@ -29,7 +29,8 @@ use super::pool_setup::{
 };
 use super::round;
 use super::taken::{
-    MitigationCtx, MitigationInputs, build_mitigation_ctx_for_category, taken_hit_from_damage,
+    MitigationCtx, MitigationInputs, build_mitigation_ctx_for_category,
+    critical_hit_applied_armour, taken_hit_from_damage,
 };
 
 /// Final mitigation parameters per damage type.
@@ -809,29 +810,23 @@ pub fn enemy_crit_effect_ehp(
     crit_extra_reduction_pct: f64,
 ) -> f64 {
     let terms = enemy_crit_chance_terms(player_db, enemy_db, cfg, configured_evade_pct);
-    enemy_crit_effect_with(terms, enemy_db, cfg, crit_extra_reduction_pct)
+    let crit_damage = enemy_crit_damage_bonus(enemy_db, cfg);
+    1.0 + terms.chance() / 100.0 * (crit_damage / 100.0) * (1.0 - crit_extra_reduction_pct / 100.0)
 }
 
-fn enemy_crit_effect_with(
-    terms: EnemyCritChanceTerms,
-    enemy_db: &ModDb,
-    cfg: &CalcConfig,
-    crit_extra_reduction_pct: f64,
-) -> f64 {
+fn enemy_crit_damage_bonus(enemy_db: &ModDb, cfg: &CalcConfig) -> f64 {
     let presets = &cfg.constants.enemy_presets;
-    let chance = terms.chance();
     // Incoming critical damage is a hit, regardless of the selected
     // player's skill. Desensitisation's enemy modifier is Hit-only.
     let mut hit_cfg = cfg.clone();
     hit_cfg.flags = ModFlags::HIT;
     let multiplier_names = ["CriticalStrikeMultiplier", "CritMultiplier"];
-    let crit_damage = ((enemy_db
+    ((enemy_db
         .override_(cfg, "EnemyCritDamage")
         .unwrap_or(presets.default_enemy_crit_damage_bonus)
         + enemy_db.sum_by_name(ModType::Base, &hit_cfg, &multiplier_names))
         * (1.0 + enemy_db.sum_by_name(ModType::Inc, &hit_cfg, &multiplier_names) / 100.0))
-        .max(0.0);
-    1.0 + chance / 100.0 * (crit_damage / 100.0) * (1.0 - crit_extra_reduction_pct / 100.0)
+        .max(0.0)
 }
 
 /// Aggregate every incoming damage type through taken-as conversion before
@@ -842,7 +837,7 @@ pub fn taken_hit_per_type(
     enemy_damage: &TypedDamage,
     mit: &MitigationCtx,
 ) -> (TypedDamage, [f64; 5]) {
-    let terms = taken_hit_terms(enemy_damage, mit);
+    let terms = taken_hit_terms(enemy_damage, mit, None);
     (
         terms.hit,
         terms
@@ -855,9 +850,20 @@ struct TakenHitTerms {
     damage: [f64; 5],
     hit: TypedDamage,
     reduction: [DamageReductionTerms; 5],
+    prevented: [f64; 5],
 }
 
-fn taken_hit_terms(enemy_damage: &TypedDamage, mit: &MitigationCtx) -> TakenHitTerms {
+struct CriticalHit {
+    chance: f64,
+    damage_multiplier: f64,
+    applied_armour: [f64; 5],
+}
+
+fn taken_hit_terms(
+    enemy_damage: &TypedDamage,
+    mit: &MitigationCtx,
+    critical: Option<&CriticalHit>,
+) -> TakenHitTerms {
     let mut taken = [0.0_f64; 5];
     for src in DAMAGE_TYPE_BY_INDEX {
         let s = src as usize;
@@ -871,11 +877,39 @@ fn taken_hit_terms(enemy_damage: &TypedDamage, mit: &MitigationCtx) -> TakenHitT
     }
     let mut hits = [0.0_f64; 5];
     let mut reduction = [DamageReductionTerms::default(); 5];
+    let mut prevented = [0.0; 5];
     for i in 0..5 {
         let damage = taken[i];
-        reduction[i] = damage_reduction_terms(damage, mit, i);
-        let base_mult = mit.resist_taken_multi[i] * reduction[i].taken_multiplier();
-        hits[i] = (damage * base_mult + mit.taken_flat[i]).max(0.0) * mit.after_reduction_multi[i];
+        let resist_mult = mit.resist_taken_multi[i];
+        let hit_taken = |damage: f64, reduction: DamageReductionTerms| {
+            let base_mult = resist_mult * reduction.taken_multiplier();
+            (damage * base_mult + mit.taken_flat[i]).max(0.0) * mit.after_reduction_multi[i]
+        };
+        let hit_prevented = |damage, reduction: DamageReductionTerms| {
+            if i == PHYSICAL {
+                damage * (1.0 - reduction.taken_multiplier())
+            } else {
+                chaos_prevented_by_mitigation(damage, resist_mult, reduction)
+            }
+        };
+        reduction[i] = damage_reduction_terms(damage, mit, i, mit.effective_applied_armour[i]);
+        hits[i] = hit_taken(damage, reduction[i]);
+        prevented[i] = hit_prevented(damage, reduction[i]);
+        if let Some(crit) = critical {
+            let crit_damage = damage * crit.damage_multiplier;
+            let crit_reduction =
+                damage_reduction_terms(crit_damage, mit, i, crit.applied_armour[i]);
+            let mean = |normal, critical| normal * (1.0 - crit.chance) + critical * crit.chance;
+            taken[i] = mean(damage, crit_damage);
+            hits[i] = mean(hits[i], hit_taken(crit_damage, crit_reduction));
+            prevented[i] = mean(prevented[i], hit_prevented(crit_damage, crit_reduction));
+            if taken[i] > 0.0 {
+                reduction[i].critical = Some(CriticalDamageReduction {
+                    armour: crit_reduction.armour,
+                    damage_share: crit.chance * crit_damage / taken[i],
+                });
+            }
+        }
     }
     TakenHitTerms {
         damage: taken,
@@ -887,6 +921,7 @@ fn taken_hit_terms(enemy_damage: &TypedDamage, mit: &MitigationCtx) -> TakenHitT
             chaos: hits[4],
         },
         reduction,
+        prevented,
     }
 }
 
@@ -1228,20 +1263,45 @@ pub struct DamageReductionTerms {
     pub flat: f64,
     pub overwhelm: f64,
     pub cap: f64,
+    pub critical: Option<CriticalDamageReduction>,
 }
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CriticalDamageReduction {
+    pub armour: f64,
+    /// Share of raw damage from critical hits, including their extra damage.
+    pub damage_share: f64,
+}
+
 impl DamageReductionTerms {
+    pub fn taken_multiplier_for_armour(self, armour: f64) -> f64 {
+        1.0 - ((armour + self.flat).min(self.cap) - self.overwhelm).clamp(0.0, self.cap) / 100.0
+    }
+
     pub fn taken_multiplier(self) -> f64 {
-        1.0 - ((self.armour + self.flat).min(self.cap) - self.overwhelm).clamp(0.0, self.cap)
-            / 100.0
+        let normal = self.taken_multiplier_for_armour(self.armour);
+        match self.critical {
+            Some(crit) => {
+                normal * (1.0 - crit.damage_share)
+                    + self.taken_multiplier_for_armour(crit.armour) * crit.damage_share
+            }
+            None => normal,
+        }
     }
 }
-fn damage_reduction_terms(damage: f64, mit: &MitigationCtx, i: usize) -> DamageReductionTerms {
+fn damage_reduction_terms(
+    damage: f64,
+    mit: &MitigationCtx,
+    i: usize,
+    applied_armour: f64,
+) -> DamageReductionTerms {
     DamageReductionTerms {
-        armour: vendor_round(armour_reduction(mit.effective_applied_armour[i], damage) * 100.0)
+        armour: vendor_round(armour_reduction(applied_armour, damage) * 100.0)
             .min(mit.dr_max_pct[i]),
         flat: mit.flat_dr_pct[i],
         overwhelm: mit.overwhelm_pct[i],
         cap: mit.dr_max_pct[i],
+        critical: None,
     }
 }
 
@@ -1508,7 +1568,15 @@ pub fn fill_ehp_pob2(
         let out = &env.player.output;
 
         // Pool view (:1411 / CalcDefence.lua:1480-1487 ES recovery cap / :2644-2657 recoverable life)
-        let life_recoverable = out.life_unreserved.max(1.0);
+        // A declared Low Life snapshot bounds the hit pool by the game's
+        // LowPoolThreshold. Reservation may leave even less Life available.
+        let life_recoverable = if cfg.assume_low_life {
+            out.life_unreserved
+                .min(out.life * cfg.constants.game().low_pool_threshold)
+        } else {
+            out.life_unreserved
+        }
+        .max(1.0);
         // Widow's Reign does not release active skill or permanent reservation.
         // This is the fresh snapshot; reduce_pools retains damage reservation
         // through the sequence and lowers the recovery cap after every hit.
@@ -1569,21 +1637,17 @@ pub fn fill_ehp_pob2(
         };
         let deflect_effect_pct = super::defence_panels::deflect_effect_terms(db, cfg).percent();
         let category = super::taken::HitCategory::from_enemy(enemy_db, cfg);
-        let mut mit = build_mitigation_ctx_for_category(
-            db,
-            cfg,
-            &MitigationInputs {
-                armour: out.armour,
-                evasion: out.evasion,
-                energy_shield: out.energy_shield,
-                resist_pct: std::array::from_fn(|i| {
-                    resist_after_pen(resist_before_pen[i], enemy_pen[i])
-                }),
-                deflect_chance_pct: out.deflect_chance,
-                deflect_effect_pct,
-            },
-            category,
-        );
+        let mitigation_inputs = MitigationInputs {
+            armour: out.armour,
+            evasion: out.evasion,
+            energy_shield: out.energy_shield,
+            resist_pct: std::array::from_fn(|i| {
+                resist_after_pen(resist_before_pen[i], enemy_pen[i])
+            }),
+            deflect_chance_pct: out.deflect_chance,
+            deflect_effect_pct,
+        };
+        let mut mit = build_mitigation_ctx_for_category(db, cfg, &mitigation_inputs, category);
         mit.overwhelm_pct[DamageType::Physical as usize] +=
             enemy_base(enemy_db, cfg, "EnemyPhysicalOverwhelm");
         // Chaos immunity (Chaos Inoculation, or "Immune to Chaos Damage"):
@@ -1622,14 +1686,38 @@ pub fn fill_ehp_pob2(
 
         // Enemy incoming damage (:2040-2137; the placeholder is injected into the enemy modDB by setup_enemy)
         let crit_terms = enemy_crit_chance_terms(db, enemy_db, cfg, evade);
-        let crit_effect =
-            enemy_crit_effect_with(crit_terms, enemy_db, cfg, out.crit_extra_damage_reduction);
-        let enemy_in = assemble_enemy_damage(enemy_db, cfg, crit_effect);
+        let crit_chance = crit_terms.chance() / 100.0;
+        let crit_bonus = enemy_crit_damage_bonus(enemy_db, cfg) / 100.0;
+        let crit_extra_scale = 1.0 - out.crit_extra_damage_reduction / 100.0;
+        let crit_effect = 1.0 + crit_chance * crit_bonus * crit_extra_scale;
+        let mut critical = None;
+        if crit_chance > 0.0
+            && let Some(applied_armour) =
+                critical_hit_applied_armour(db, cfg, &mitigation_inputs, category)
+            && applied_armour != mit.effective_applied_armour
+        {
+            if crit_chance == 1.0 {
+                mit.effective_applied_armour = applied_armour;
+            } else {
+                // Armour is nonlinear in hit size. Mitigate the ordinary and
+                // critical damage separately before weighting them for EHP.
+                // Max hit still uses the guaranteed armour against either hit.
+                critical = Some(CriticalHit {
+                    chance: crit_chance,
+                    damage_multiplier: 1.0 + crit_bonus * crit_extra_scale,
+                    applied_armour,
+                });
+            }
+        }
+        let damage_multiplier = if critical.is_some() { 1.0 } else { crit_effect };
+        let mut enemy_in = assemble_enemy_damage(enemy_db, cfg, damage_multiplier);
 
         // Retain the same conversion and mitigation terms used by the EHP loop.
-        let hit = taken_hit_terms(&enemy_in.damage, &mit);
+        let hit = taken_hit_terms(&enemy_in.damage, &mit, critical.as_ref());
+        if critical.is_some() {
+            enemy_in.damage = scale_damage(&enemy_in.damage, crit_effect);
+        }
         let taken_hit = hit.hit;
-        let physical_before_reduction = hit.damage[0];
         let physical_reduction = hit.reduction[0];
 
         // avoid_stun / Stun real-value wiring
@@ -1771,22 +1859,7 @@ pub fn fill_ehp_pob2(
                 * (1.0 - unlucky(out.deflect_chance) / 100.0)
                 * (1.0 - avoid[i] / 100.0)
         };
-        let physical_prevented_per_hit = physical_before_reduction
-            * (1.0 - physical_reduction.taken_multiplier())
-            * landed(PHYSICAL);
-        let prevented_for = |i: usize| {
-            chaos_prevented_by_mitigation(
-                hit.damage[i],
-                mit.resist_taken_multi[i],
-                hit.reduction[i],
-            ) * landed(i)
-        };
-        let mut prevented_per_hit = [0.0_f64; 5];
-        prevented_per_hit[PHYSICAL] = physical_prevented_per_hit;
-        prevented_per_hit[FIRE] = prevented_for(FIRE);
-        prevented_per_hit[COLD] = prevented_for(COLD);
-        prevented_per_hit[LIGHTNING] = prevented_for(LIGHTNING);
-        prevented_per_hit[CHAOS] = prevented_for(CHAOS);
+        let prevented_per_hit = std::array::from_fn(|i| hit.prevented[i] * landed(i));
         let (n_mitigated, recoup) = if (configured_damage_chance - 100.0).abs() > f64::EPSILON
             || any_recoup
             || prevented_total

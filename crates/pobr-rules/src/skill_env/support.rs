@@ -171,37 +171,57 @@ fn judge_candidates(
         }
     };
 
-    // pass1: a compatible support merges addSkillTypes; an incompatible one goes into the rejected list.
-    let mut rejected: Vec<&SupportCandidate<'_>> = Vec::new();
-    for cand in candidates {
-        if judge(cand, &skill_types).is_ok() {
-            merge_add(cand.effect, &mut skill_types);
-        } else {
-            rejected.push(cand);
-        }
-    }
-    // repeat-until fixed point: rescans the rejected list until a pass adds nothing new.
+    // Blade Eruption excludes an existing CreatesBuriedBlades but also grants
+    // it. Resolve ordinary grants (including proxies) first, so a disqualified
+    // support cannot enable a dependent gem merely by being socketed first.
+    // Compound exclusions use SupportedBy... markers and follow normal order.
+    let excludes_own_grant = |effect: &GrantedEffectDef| {
+        let excluded = &effect.exclude_skill_types;
+        effect.add_skill_types.iter().any(|t| excluded.contains(t))
+            && !excluded
+                .iter()
+                .any(|t| matches!(t.as_str(), "AND" | "OR" | "NOT"))
+    };
+    let (mut deferred, mut pending): (Vec<_>, Vec<_>) =
+        (0..candidates.len()).partition(|&i| excludes_own_grant(candidates[i].effect));
     loop {
-        let mut newly_accepted = false;
-        let mut still_rejected = Vec::with_capacity(rejected.len());
-        for cand in rejected {
-            if judge(cand, &skill_types).is_ok() {
-                newly_accepted = true;
-                merge_add(cand.effect, &mut skill_types);
-            } else {
-                still_rejected.push(cand);
+        let before = pending.len();
+        pending.retain(|&i| {
+            let candidate = &candidates[i];
+            if judge(candidate, &skill_types).is_err() {
+                return true;
             }
-        }
-        rejected = still_rejected;
-        if !newly_accepted {
-            break;
+            merge_add(candidate.effect, &mut skill_types);
+            false
+        });
+        if pending.len() == before {
+            if deferred.is_empty() {
+                break;
+            }
+            pending.append(&mut deferred);
         }
     }
+
+    // Only the contributor itself sees the host without its own grants.
+    // Native types and types supplied by any other admitted gem still count.
+    let judge_final = |i: usize, c: &SupportCandidate<'_>| {
+        if excludes_own_grant(c.effect) && !pending.contains(&i) {
+            let mut other_types = active_skill_types.clone();
+            for (j, other) in candidates.iter().enumerate() {
+                if j != i && !pending.contains(&j) {
+                    merge_add(other.effect, &mut other_types);
+                }
+            }
+            return judge(c, &other_types);
+        }
+        judge(c, &skill_types)
+    };
+
     // pass2: fully re-judge against the final type set.
     let mut compatible = Vec::new();
     let mut rejected_final = Vec::new();
-    for c in candidates {
-        match judge(c, &skill_types) {
+    for (i, c) in candidates.iter().enumerate() {
+        match judge_final(i, c) {
             Ok(()) => compatible.push(CompatibleSupport {
                 gem_index: c.gem_index,
                 effect_id: c.effect_id.to_string(),

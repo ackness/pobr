@@ -30,11 +30,12 @@ function Fixture() {
   const [busy, setBusy] = useState(false);
   const [compared, setCompared] = useState('');
   const [dirty, setDirty] = useState(false);
+  const session: Pick<BuildSession, 'busy' | 'items'> = { busy, items: [] };
   useEffect(() => { document.documentElement.classList.toggle('dark', dark); }, [dark]);
   return <UiProvider lang="en-US"><main className="shell-root" style={{ display: 'block', height: 'auto', overflow: 'visible', padding: 24, maxWidth: 900 }}>
     <AppButton onClick={() => setDark(value => !value)}>Toggle theme</AppButton>
     <AppButton onClick={() => setBusy(value => !value)}>Toggle busy</AppButton>
-    <UniqueCatalog session={{ busy } as BuildSession} lang="en-US" />
+    <UniqueCatalog session={session as BuildSession} lang="en-US" />
     <CraftingAffixEditor {...report} catalog={catalog} characterLevel={100} lang="en-US" disabled={busy}
       onCompare={setCompared} onDirtyChange={setDirty} />
     <output aria-label="Compared item">{compared}</output>

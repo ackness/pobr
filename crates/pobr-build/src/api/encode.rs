@@ -11,9 +11,10 @@ use super::request::{
 };
 use super::{ApiError, limb_slot_from_id, slot_from_id};
 use crate::xml_write::{
-    XmlConfigValue, XmlGem, XmlInput, XmlSkillGroup, XmlUtility, write_build_xml,
+    XmlConfigValue, XmlGem, XmlInput, XmlSkillGroup, XmlUtility, weapon_slot_suffix,
+    write_build_xml,
 };
-use crate::{BuildData, decode_pob_code, encode_pob_code, merge_active_sets};
+use crate::{BuildData, decode_pob_code, encode_pob_code};
 
 /// [`EquipmentSlot`] -> PoB `<Slot name>` (the inverse of `slot_from_pob_name`, used for encoding).
 pub fn pob_slot_name(slot: EquipmentSlot) -> &'static str {
@@ -43,7 +44,7 @@ pub fn pob_slot_name(slot: EquipmentSlot) -> &'static str {
 ///
 /// **Multi-set preservation**: when the request carries `base_code` (the
 /// original code from import), the output is based on it, replacing only
-/// the currently active sets and editable global fields ([`merge_active_sets`]),
+/// the currently active sets and editable global fields,
 /// with every other Spec / SkillSet / ItemSet — along with each one's `title`
 /// — preserved as-is.
 pub fn encode_build_json<D, G>(
@@ -79,6 +80,15 @@ where
     {
         return Err(ApiError::bad_request("weapon set must be 1 or 2"));
     }
+    let source_weapon_sets = req
+        .weapon_swap
+        .as_ref()
+        .map(|swap| swap.source_sets())
+        .transpose()?
+        .flatten()
+        .unwrap_or([1, 2]);
+    let active_source = source_weapon_sets[usize::from(active_weapon_set - 1)];
+    let alternate_source = source_weapon_sets[usize::from(2 - active_weapon_set)];
     if req
         .socket_groups
         .as_deref()
@@ -103,8 +113,8 @@ where
         let slot = slot_from_id(&item.slot)?;
         let name = pob_slot_name(slot);
         items.push((
-            if active_weapon_set == 2 && matches!(name, "Weapon 1" | "Weapon 2") {
-                format!("{name} Swap")
+            if matches!(slot, EquipmentSlot::Weapon1 | EquipmentSlot::Weapon2) {
+                format!("{name}{}", weapon_slot_suffix(active_source))
             } else {
                 name.into()
             },
@@ -126,11 +136,7 @@ where
             }
             let name = pob_slot_name(slot_from_id(&item.slot)?);
             items.push((
-                if active_weapon_set == 1 {
-                    format!("{name} Swap")
-                } else {
-                    name.into()
-                },
+                format!("{name}{}", weapon_slot_suffix(alternate_source)),
                 localize(&item.text),
             ));
         }
@@ -342,6 +348,7 @@ where
         .unwrap_or_default();
     let xml = write_build_xml(&XmlInput {
         active_weapon_set,
+        source_weapon_sets,
         weapon_set_nodes,
         level: ch.level.unwrap_or(1),
         class_name: &class_name,
@@ -386,7 +393,10 @@ where
         .filter(|c| !c.is_empty())
     {
         Some(code) => match decode_pob_code(code) {
-            Ok(base) => merge_active_sets(&base, &xml),
+            Ok(base) => {
+                crate::xml_merge::merge_preserving_hidden_weapons(&base, &xml, source_weapon_sets)
+                    .map_err(ApiError::bad_request)?
+            }
             Err(_) => xml,
         },
         None => xml,

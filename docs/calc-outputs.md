@@ -143,7 +143,23 @@ Infernalist Comet d7afa87a05ea 的生命／MoM 池随[符文原文差异](pob2-d
 | `PreEffectiveCritMultiplier` | Bifurcate／敌人暴击减免前，1 + max(0, 暴击伤害加成)，含基础、附加、INC、MORE、覆盖；不能暴击或禁用额外暴击伤害时为 1。CritMultiplierTerms 分 Primary／Secondary。 |
 | `AccuracyHitChance` | 敌人格挡前的命中判定百分比；非攻击或 CannotBeEvaded／global_always_hit 为 100，输入为 Primary／SecondaryAccuracyChance。 |
 | `AverageBurstHits` | 一次使用中的重复命中数，BurstTerms::hits，与 AverageBurstDamage 同源。 |
+| `ShadeLife` | 仅创建暗影且所选技能形态提供 `skill_shade_base_maximum_life` 时显示。先合并暗影生命提高，再乘辅助的额外倍率，最后取整。不会改动玩家或普通召唤物的生命。 |
+| `ShadeLimit`、`ShadeDuration` | 选择创建暗影的技能时显示。全角色共享上限以 3 个为基础，暗影持续时间以 6 秒为基础，分别应用暗影上限和暗影持续时间词条。见[静态上限与暗影持续时间](mechanics/offence.md#静态上限与暗影持续时间)。 |
+| `TrapLimit` | 陷阱技能或持有上限加成时显示全角色可同时放置的陷阱数。基础为 5 个，叠加 `+N to Trap Limit`。 |
+| `OrbLimit`、`AdditionalOrbLimit` | 所选技能有基础法球上限时显示可同时存在的法球个数，例如风暴漩涡和日曜球。所选 Orb 技能缺基础值时，仅在存在上限修正时显示增减的个数。 |
+| `DifferentCompanionAllowance` | 词条提供不同类型的同伴名额时显示其名额数。Trusted Kinship 和提供同样词条的装备均给 2 个名额，重复来源取最大值。同类名额、精魂和当前召唤数分别由各自机制决定。 |
+| `MaximumImpales` | 玩家在同一目标上的穿刺层数上限，基础 20 层。配置中的目标现有层数按此上限截断。过去 8 秒内已提取的层数是单独的历史输入。 |
+| `ImpaleDamagePerStack`、`SpectralImpaleExplosionDamagePerStack` | 单层穿刺在减伤前储存的伤害和幽魂穿刺每层爆炸的基础混沌伤害。前者按可用击中伤害的 30% 计算再应用穿刺幅度，后者取对应存伤的 60%。双持按各手贡献加权。 |
+| `ImpalesExtractedPerHit` | 本次命中可从目标已有穿刺中提取的期望层数。能施加穿刺的击中不提取。没有配置层数时按零计算，不推算其他技能产生的层数或额外 DPS。 |
+| 毒爆箭的毒爆效果 | `display_fake_attack_hit_poison` 只提供中毒的伤害范围。毒爆效果保留中毒伤害，直接击中伤害、击中偷取和击中引发的流血、点燃均为零。选择箭矢本身时仍计算击中。 |
+| `LifeRecoverable` | 显式勾选低血量时，取未保留生命与最大生命乘以低血量阈值的较小值，最低为 1。该设置不改变生命保留量。单纯“视为低血量”的词缀不限制生命池。 |
+| `EffectiveSpellBlockChance` | 1.0 的可格挡击中共用基础格挡几率。独立法术格挡来源、上限和幸运判定仍分别生效。导入 0.x 天赋树时沿用旧版分开计算的口径。 |
 | `GrenadesPerSecondFromCooldown` | 1.0 [弩发射榴弹](mechanics/offence.md#弩发射榴弹)时显示：自然回充每秒可供给的榴弹数，即有效冷却秒数的倒数，不是实际发射、命中或动作频率。明细单列每颗的消耗；发射需求确定时还列出满储存能供给的发数。 |
+| `DoubleProjectileChance` | 所选匕首攻击发射双倍投射物的几率，最高 100%。 |
+| `AdditionalFissureChance`、`AdditionalFissureBranchChance` | 所选攻击额外生成裂隙、已有裂隙额外分叉的超越几率。两者分别计数，可超过 100%。 |
+| `MaximumNightguard`、`NightguardReservationDuration` | Embrace the Night 的总容量和单次保留秒数。未模拟当前已用容量，不额外增加常驻有效生命。 |
+| `BaseEnergyShieldRecoveryPerBlock` | 每次格挡后 4 秒内的基础能量护盾回复总量，按最终护甲计算，不计入瞬时格挡回复或每秒再生。 |
+| `ManaCostSelfDamage` | 支付该技能的初始魔力消耗所受的物理伤害，按减伤前数值显示。不推算持续引导期间的额外伤害。 |
 | `CullMultiplier` | 100／(100 − Culling Strike 阈值)，无机制时为 1，与 CullingDPS 同源。 |
 | `ReservationDpsMultiplier` | 100／(100 − 敌人保留生命比例)，无机制时为 1，与 ReservationDPS 同源。 |
 | `EnemyAilmentThreshold` | monster_scaling.json 的等级阈值乘敌人侧 INC／MORE。 |
@@ -174,6 +190,10 @@ Azmeri Brew 的额外跨资源恢复使用 `Flask<N>LifeRecovery` / `ManaRecover
 `RecoveryPerSecond`，不能把复制字段递归作为另一瓶药剂的输入。
 Reverie 禁止生命药剂使用时 `Uses` 为零，单瓶恢复属性仍保留；非传奇生命药剂的常驻效果
 可在未勾选槽中准入，但不将属性读数加进 `Net*Regen`。
+
+`Charm<N>LifeRecoveryOnUse` / `ManaRecoveryOnUse` 包含 Arakaali's Gift 按装备药剂算出的咒符单次回复。
+`Flask<N>LifeRecoveryCanOverflow` 表示生命药剂可让生命溢出。`Flask<N>GuardOnUse` /
+`GuardOnUseDuration` 是药剂单次使用可获得的 Guard 与名义持续时间。
 
 分组侧栏明细覆盖全部字段。NumberOfDamagingHits／NumberOfMitigatedHits 为 none，尚无耗尽模拟迭代轨迹。
 最大承伤复用求解值、敌人倍率、资源池，不重跑求解器。sources 只解释查询，不保证等于含基础值的最终输出。
@@ -228,7 +248,8 @@ StrikeTargets 不乘单目标伤害。
 | `ActiveMinionLimit` | 所选召唤技能的 SelectedMinionLimit；无上限 stat 的同伴为 1。Wolf Pack 的 skill_wolf_pack_size 在 1／18／20 级为 3／5／6。 |
 | `ReservationDPS` | Blood Price 的敌人 Presence 保留取最强一份，不相加；effective 下 CombinedDPS 乘 100／(100 − LifeReservationPercent)，此字段是额外部分，单次命中／异常不变。 |
 | `BurningGroundDPS` | Ball Lightning、Incinerate、Oil Grenade、Spear of Solaris 的点燃地面形态取已有点燃；直接燃烧地面取技能 DoT。 |
-| `DecayDPS` | Profane Decay 的 TriggeredDecayingHexPlayer 自身 DoT。 |
+| `DecayDPS` | 旧版数据中 Profane Decay 自身的混沌持续伤害。 |
+| `DecayInflictedPerSecond` | 当前技能的每秒衰败施加量。基础值取技能 stat set 的 `base_decay_to_inflict_per_minute / 60`，再应用衰败施加量的 increased 和 more。1.0 的衰败为非伤害减益，施加量独立于技能 DPS。 |
 | `MirageDPS／MirageBurningGroundDPS` | skill_disabled_unless_cloned 的复制体视图，如 Mirage Archer。上述分类伤害已在结果中，不能再加 CombinedDPS。 |
 | `ExplodeChance` | EnemyExplodeChance，最高 100%；还没有爆炸伤害计算。 |
 | `CombinedAvgToMonsterLife` | CombinedAvg 占敌人等级生命表的百分比。 |
@@ -318,7 +339,7 @@ include_in_full_dps、group_count、count。Web 技能页编辑，只在有组�
 
 | 字段 | 原因／替代 |
 |---|---|
-| `ActiveTrapLimit／ActiveMineLimit` | 0.5 数据无 Trap／Mine 技能类型或辅助，只有旧 Trappable／Mineable 与 Hazard。旧上限 stat 无当前引用，游戏常数无 PoB2 的 15。Hazard 另用 ActiveHazardLimit：所选技能的 Σ BASE HazardRuneLimit，Conductive Runes 为 20，其余 0，当前无词条／节点修改。 |
+| `ActiveTrapLimit／ActiveMineLimit` | 这两个是旧参考字段。1.0 陷阱按游戏常数输出 `TrapLimit`。Hazard 另用 `ActiveHazardLimit`，按所选技能的 `HazardRuneLimit` 计算，Conductive Runes 为 20。 |
 | `BloodCharges／BloodChargesMax／InspirationCharges／InspirationChargesMax` | 只余旧 stat，如 show_blood_charge_info、vaal_reap_additional_maximum_blood_charges、inspiration_charge_duration_+%，无当前使用。游戏球类型只有 Endurance／Frenzy／Power，PoB2 的 5 是默认设置。 |
 | `<Type>TakenReflect` | PoB2 的 `<Type>TakenReflectMult`／AnyTakenReflect 写死 false，不输出。游戏只有权重 0 的 ReflectDamageTakenEssence1、无当前传奇使用的戒指词缀，以及地图等词缀；Bramblejack 反射给攻击者，不能当玩家反射承伤减免。 |
 | `OffensiveWarcryEffect／MaxOffensiveWarcryEffect／AilmentWarcryEffect／RallyingHitEffect` | 来自 PoE1 按友军数增伤的 Intimidating／Rallying Cry；当前 PoE2 无对应技能和 stat，Rallying Cry 只作为 LargeScarabBuff 显示名，旧快照恒 1，不能输出该常数。 |

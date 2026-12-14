@@ -232,7 +232,7 @@ pub(super) fn tag(
     skill_type_table: &SkillTypeTable,
 ) -> Result<(), String> {
     let (required, allowed): (&[&str], &[&str]) = match tag.tag_type.as_str() {
-        "Condition" => (&["var"], &["var", "neg"]),
+        "Condition" => (&[], &["var", "varList", "neg"]),
         "ActorCondition" => (&["actor"], &["var", "varList", "neg", "actor"]),
         "SkillType" => (&[], &["skillType", "skillTypeList", "neg"]),
         "DamageType" => (&["damageType"], &["damageType"]),
@@ -319,7 +319,7 @@ pub(super) fn tag(
     {
         return Err("specify exactly one of skillType and skillTypeList".into());
     }
-    if tag.tag_type == "ActorCondition"
+    if matches!(tag.tag_type.as_str(), "Condition" | "ActorCondition")
         && tag.fields.contains_key("var") == tag.fields.contains_key("varList")
     {
         return Err("specify exactly one of var and varList".into());
@@ -366,6 +366,11 @@ mod tests {
                 json!({"tags":[{"type":"Condition","var":"FullLife","neg":"false"}]}),
                 "tags",
             ),
+            (
+                json!({"tags":[{"type":"Condition","var":"Ignited","varList":["Bleeding"]}]}),
+                "tags",
+            ),
+            (json!({"tags":[{"type":"Condition","varList":[]}]}), "tags"),
             (
                 json!({"tags":[{"type":"SkillType","skillTypeList":["Attack","Typo"]}]}),
                 "tags",

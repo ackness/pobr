@@ -16,7 +16,11 @@
 
 召唤技能上按角色属性分组的加成（“Minions from this skill have 1% increased Damage per {0} of your Strength”，`minion_1%_damage_+%_per_X_player_strength`；`active_skill_minion_1%_attack_speed_+%_per_X_player_dexterity`、`minion_1%_area_of_effect_+%_per_X_player_dexterity`，属性 ÷ 数值向下取整）与 “Minions convert {0}% of Physical Damage to Fire Damage”（`minion_skill_physical_damage_%_to_convert_to_fire`）给该技能的召唤生物，不给角色。
 
-Supporting Fire 每次命令的齐射数（`death_from_above_number_of_volleys`）在 DPS 末端计数，不放大单次命中。Manifest Weapon（“Manifest a copy of your main hand Melee Martial Weapon”）复制主手近战武器的伤害、攻击速度与暴击率，主手不是近战武器时不创建召唤生物（`skill_env::minions::spawn_minions`）。灵体和驯服的野兽保留怪物本身的伤害（`monster_damage`），再按两条更多伤害缩放：两张表之比，和 `spectre_tamed_beast_inherent_damage_+%_final`（快照里有这个 stat 没有数值，25 取自 PoB2 的游戏内测量，`SPECTRE_TAMED_BEAST_INHERENT_DAMAGE`）。
+Supporting Fire 每次命令的齐射数（`death_from_above_number_of_volleys`）在 DPS 末端计数，不放大单次命中。Manifest Weapon（“Manifest a copy of your main hand Melee Martial Weapon”）复制主手近战武器的伤害、攻击速度与暴击率，主手不是近战武器时不创建召唤生物（`skill_env::minions::spawn_minions`）。
+
+灵体和驯服的野兽保留怪物本身的伤害（`monster_damage`），再乘两张表之比和召唤技能的固有伤害倍率。1.0 读取 `active_skill_hidden_minion_damage_+%_final`，即使为零也以原生值为准。旧快照缺失该字段时才使用 `SPECTRE_TAMED_BEAST_INHERENT_DAMAGE` 的 25% 兼容值。两个来源不会叠乘。
+
+需要选定怪物的灵体和驯兽技能，仅在能解析所选怪物时保留精魂。辅助对召唤技能的额外保留、保留倍率和转为生命保留，都必须通过同组兼容判定。Upwelling 要求技能同时具有 Persistent 和 Buff 两种类型，骷髅冰法师只有前者。
 
 ### 召唤生物接受的属性与 buff
 

@@ -119,6 +119,22 @@ fn the_enemy_is_blinded_only_for_effective_numbers() {
 }
 
 #[test]
+fn stolen_sight_uses_blind_magnitude_only_when_the_target_is_blinded() {
+    let data = data();
+    let stolen = "You have Stolen Sight while a Blinded enemy is in your Presence";
+    let effect = "50% increased Blind Effect";
+    let plain = calculate(data, true, true, &[]);
+    let off = calculate(data, false, true, &[stolen, effect]);
+    let active = calculate(data, true, true, &[stolen]);
+    let scaled = calculate(data, true, true, &[stolen, effect]);
+    assert_eq!(off.evasion, plain.evasion);
+    assert!((active.evasion - plain.evasion * 1.20).abs() < 1.0);
+    assert!((scaled.evasion - plain.evasion * 1.30).abs() < 1.0);
+    assert!(scaled.pre_effective_crit_chance > active.pre_effective_crit_chance);
+    assert!(active.pre_effective_crit_chance > plain.pre_effective_crit_chance);
+}
+
+#[test]
 fn blind_effect_makes_the_blind_the_character_inflicts_stronger() {
     let data = data();
     let effect = ["50% increased Blind Effect"];

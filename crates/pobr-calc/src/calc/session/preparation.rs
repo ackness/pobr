@@ -173,6 +173,12 @@ impl CalculationSession {
             ("Condition:CanUseBondedModifiers", "CanUseBondedModifiers"),
             ("Condition:ArcaneSurge", "AffectedByArcaneSurge"),
             ("Condition:BallistaSkill", "BallistaSkill"),
+            (
+                "Condition:SandDiskStatSet",
+                crate::calc::PassCondition::SandDiskStatSet.as_str(),
+            ),
+            // Counting as Low Life affects conditions, not the recoverable pool.
+            ("Condition:LowLife", "LowLife"),
             ("ChaosInoculation", "FullLife"),
             // "Grants Skill: Sorcery Ward" and "Sorcery Ward's Barrier can
             // also take Physical and Chaos Damage from Hits": read by the
@@ -194,6 +200,16 @@ impl CalculationSession {
         ] {
             if self.has_flag(flag) {
                 self.set_condition(condition, true);
+            }
+        }
+        if self.env.cfg.skill_name.as_deref() == Some("twister") {
+            for name in [
+                "WindFireGroundChance",
+                "WindLightningGroundChance",
+                "WindColdGroundChance",
+            ] {
+                let chance = self.base_sum(name).clamp(0.0, 100.0);
+                self.set_multiplier(name, chance);
             }
         }
         self.bridge_low_pool_conditions();

@@ -56,13 +56,11 @@ pub struct GemSkillRef {
     /// **1-based**). Empty when omitted; takes priority over `stat_set_index` for exact effect ids.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub stat_set_indexes: std::collections::BTreeMap<String, u32>,
-    /// PoB `<Gem nameSpec>` display name — only present when the XML lacks
-    /// `skillId`/`gemId` (the serialized form of a lineage support like Atziri's
-    /// Communion), in which case `skill_id` is an empty string. The orchestrator's
-    /// `stage_build_view` matches this display name against granted_effects to backfill
-    /// `skill_id` (mirroring how PoB2 SkillsTab looks up a gem by nameSpec). References
-    /// that fail to resolve are silently skipped at every consumption point because
-    /// `granted_effects.get("")` comes up empty.
+    /// PoB `<Gem gemId>` used to resolve the primary effect when `skillId` is absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_gem_id: Option<String>,
+    /// PoB `<Gem nameSpec>` used to resolve a slot without a known effect or gem id,
+    /// such as a lineage support recorded by display name only.
     pub name_spec: Option<String>,
     /// Whether the gem is corrupted (PoB `<Gem corrupted>`). What corruption did
     /// to its level is already in `gem_level`; this is the state that "all
@@ -105,6 +103,7 @@ impl Default for GemSkillRef {
             quality: 0,
             stat_set_index: None,
             stat_set_indexes: std::collections::BTreeMap::new(),
+            base_gem_id: None,
             name_spec: None,
             corrupted: false,
             minion: None,
@@ -352,20 +351,17 @@ pub struct CharacterIdentity {
 pub struct RadiusJewel {
     /// The `skill` id of the tree socket the jewel sits in (`<Socket nodeId>`).
     pub socket_node: u32,
-    /// Radius tier text (raw `Radius:` line, e.g. `Small`/`Medium`/`Large`/`Very Large`).
-    /// `None` when missing (PoB defaults to a jewel radius approximated as Large).
+    /// Radius tier from the upgrade, explicit radius or known base/affinity.
+    /// Unknown radii keep the existing Large fallback.
     pub radius_label: Option<String>,
     /// `... Passive Skills in Radius also grant <mod>` lines (raw text, including the
     /// node-type prefix).
     pub grant_lines: Vec<String>,
-    /// `N% increased Effect of Notable Passive Skills in Radius` (Time-Lost jewels;
-    /// vendor ModParser.lua:6847 → `JewelNotablePassiveSkillEffect` INC, consumed at
-    /// CalcSetup.lua:246-275 which applies a ScaleAddList to the modList of Notable
-    /// nodes within radius). When a jewel has multiple such lines, the last one wins
-    /// (vendor overwrites via `localNotableIncEffect = mod.value`).
-    pub notable_effect_inc: u32,
-    /// Local small-passive effect, additive with global small-passive effect.
-    pub small_effect_inc: u32,
+    /// Signed effect of Notable Passive Skills in Radius. The last increase
+    /// and last reduction on a jewel combine before scaling the node.
+    pub notable_effect_inc: i32,
+    /// Signed local small-passive effect, additive with global small-passive effect.
+    pub small_effect_inc: i32,
     /// Normalized active modifier lines for allocation and conquest consumers.
     pub tree_texts: Vec<String>,
     /// The jewel's rarity and corruption, and the kind of socket it sits in:
@@ -426,6 +422,11 @@ impl WeaponSet {
     }
 }
 
+/// Original XML group numbers for the two runtime slots.
+pub(crate) fn valid_source_weapon_sets(sets: [u8; 2]) -> bool {
+    matches!(sets, [1, 2] | [1, 3] | [3, 2])
+}
+
 /// In-memory state of a PoB Build.
 ///
 /// Immutable updates: every `with_*` method returns a new copy; `set_item` /
@@ -483,6 +484,10 @@ pub struct Build {
     /// The weapon set in use; its weapons are the ones in `items`. Modifiers
     /// "while using Weapon Set 2" apply to it.
     pub weapon_set: WeaponSet,
+    /// Which of the two runtime views represents an imported third weapon
+    /// set, so that set-specific bonuses still use the original number.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub third_weapon_slot: Option<WeaponSet>,
     /// The other weapon set's weapons (`Weapon1` / `Weapon2`). A group bound to
     /// that set ([`SocketGroup::weapon_set`]), such as a skill one of these
     /// weapons grants, is used with them: the character swaps to the set to
