@@ -72,7 +72,9 @@ export function EquipmentPlanner({ session, lang, active, objective, catalog, ca
       objective, session.dataVersion, session.treeVersion]);
     if (!active || !latest.current.active || busy || session.busy || !request || !catalog
       || latest.current.key !== runKey || latest.current.catalog !== catalog) return;
-    return job.start(async ({ signal, report }) => {
+    // The controller owns cancellation. Returning the promise would keep
+    // the SDK button pending until even an abandoned request settles.
+    void job.start(async ({ signal, report }) => {
       const current = () => !signal.aborted && latest.current.active
         && latest.current.key === runKey && latest.current.catalog === catalog;
       const next = await planEquipmentUpgrades({ request, candidates, maxReplacements, objective, signal,

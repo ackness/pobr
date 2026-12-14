@@ -42,7 +42,8 @@ test('recommends a minion-only equipment gain and displays its headline, percent
     plans: [{ candidateIds: ['one'], items: [{ slot: 'ring1', text: 'Candidate' }], unsupported: [],
       stats: { TotalDPS: 0, CombinedDPS: 0, MainMinionDPS: 150, TotalEHP: 200, Life: 100 } }], evaluated: 1 });
   render();
-  await ui.buttons.find(button => button.children === 'Compare one- and two-item plans')!.onClick!({} as never);
+  ui.buttons.find(button => button.children === 'Compare one- and two-item plans')!.onClick!({} as never);
+  await vi.waitFor(() => expect(render()).toContain('data-plan-stat="MainMinionDPS"'));
   const html = render()!;
   expect(ui.plan).toHaveBeenCalledWith(expect.objectContaining({ objective }), { catalog });
   expect(html).toMatch(/<span>Minion hit DPS<\/span>[\s\S]*?\+50%/);
@@ -72,7 +73,8 @@ test.each(['en-US', 'zh-CN', 'zh-TW'] as const)('planned resistance values have 
     throw new Error('Render did not settle');
   };
   render();
-  await ui.buttons.find(button => button.className === 'trade-primary')!.onClick!({} as never);
+  ui.buttons.find(button => button.className === 'trade-primary')!.onClick!({} as never);
+  await vi.waitFor(() => expect(render()).toContain('equipment-plan-resists'));
   const resistances = render()!.match(/<p class="equipment-plan-resists">([\s\S]*?)<\/p>/)![1];
   expect(resistances.match(/ 75%<\/span>/g)).toHaveLength(3);
   expect(resistances).toContain(' -20%</span>');
@@ -100,17 +102,18 @@ test('a cancelled comparison resolving late does not abort its replacement', asy
   };
   const start = () => ui.buttons.find(button => button.className === 'trade-primary')!.onClick!({} as never);
   render('old');
-  const oldRun = start();
+  // The button must not await the old job after the controller cancels it.
+  expect(start()).toBeUndefined();
   render('new');
-  const newRun = start();
+  expect(start()).toBeUndefined();
   expect(ui.plan).toHaveBeenCalledTimes(2);
   const oldSignal = ui.plan.mock.calls[0][0].signal as AbortSignal;
   const newSignal = ui.plan.mock.calls[1][0].signal as AbortSignal;
   expect(oldSignal.aborted).toBe(true);
   const result = { baseline: { Life: 100 }, evaluated: 0, plans: [] } satisfies EquipmentPlanningResult;
   oldComparison.resolve(result);
-  await oldRun;
+  await oldComparison.promise;
   expect(newSignal.aborted).toBe(false);
   replacement.resolve(result);
-  await newRun;
+  await replacement.promise;
 });
