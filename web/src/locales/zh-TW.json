@@ -3794,6 +3794,7 @@
     "conditionExtractedImpalePast8Seconds": "過去 8 秒內你的擊中曾提取穿刺。僅施加穿刺不算提取。",
     "conditionStealthBrokenRecently": "過去 4 秒內你的潛行曾被打破。此條件與目前是否處於潛行狀態分開判斷。",
     "conditionImmobilisedThisEnemyRecently": "過去 4 秒內你曾使這名敵人無法移動，即使敵人目前已恢復移動。",
+    "conditionKillingBlowIsCritical": "顯示你用暴擊擊殺敵人時的回復量。先前的暴擊不計入。",
     "conditionMinionsOnConsecratedGround": "僅明確指定的角色視為位於奉獻地面：每秒回復 5% 最大生命，且減少 50% 身上的詛咒效果。不因裝備或啟用護符而假設位於其地面，也不計入你製造的地面效果詞綴。",
     "conditionOnConsecratedGround": "僅明確指定的角色視為位於奉獻地面：每秒回復 5% 最大生命，且減少 50% 身上的詛咒效果。不因裝備或啟用護符而假設位於其地面，也不計入你製造的地面效果詞綴。",
     "conditionSkillIsBoosted": "明確指定所選主技能組處於強化狀態（例如先祖強化、血族強化或月影強化）。不會傳遞至次要總每秒傷害技能組或獨立的觸發來源技能。除非明確停用，否則先祖強化仍依技能個別判定。",

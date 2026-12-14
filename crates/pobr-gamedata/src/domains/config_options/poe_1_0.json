@@ -115,6 +115,16 @@
       "visibility": { "if_cond": ["ImmobilisedThisEnemyRecently"] },
       "verified": true,
       "effects": [{ "target": "player", "name": "Condition:ImmobilisedThisEnemyRecently", "mod_type": "FLAG", "value_bool": true }]
+    },
+    {
+      "var": "conditionKillingBlowIsCritical",
+      "input_type": "check",
+      "section": "When In Combat",
+      "label": "Was the killing blow a Critical Hit?",
+      "tooltip": "Show recovery for an enemy killed by your Critical Hit. A previous Critical Hit does not count.",
+      "visibility": { "if_cond": ["KillingBlowIsCritical"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Condition:KillingBlowIsCritical", "mod_type": "FLAG", "value_bool": true }]
     }
   ]
 }

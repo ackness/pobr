@@ -161,6 +161,24 @@ fn shadow_class_passives_require_the_players_recent_events() {
     assert_eq!(run("Monk", &all), run("Monk", &[]));
 }
 
+#[test]
+fn shadow_critical_kill_recovers_mana_only_for_the_killing_blow() {
+    let recover = |event: &str| {
+        let build = parse_build(&format!(
+            r#"<PathOfBuilding2><Build level="80" className="Shadow" mainSocketGroup="1"/>
+<Skills><Skill enabled="true"><Gem skillId="FireballPlayer" level="20" enabled="true"/></Skill></Skills>
+<Tree activeSpec="1"><Spec nodes="34168" treeVersion="1_0"/></Tree>
+<Config><Input name="{event}" boolean="true"/></Config></PathOfBuilding2>"#
+        )).unwrap();
+        calculate_with_data_session(&build, data(), &DataOrchestratorOptions::default())
+            .unwrap()
+            .output()
+            .mana_on_kill
+    };
+    assert_eq!(recover("conditionCritRecently"), 0.0);
+    assert_eq!(recover("conditionKillingBlowIsCritical"), 10.0);
+}
+
 fn dropped_lines() -> BTreeSet<String> {
     let data = data();
     let mut nodes: Vec<u32> = data

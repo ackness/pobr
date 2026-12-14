@@ -86,6 +86,7 @@ const EXPLICIT_BOOLEAN_CONDITIONS: &[(&str, &str)] = &[
         "conditionImmobilisedThisEnemyRecently",
         "ImmobilisedThisEnemyRecently",
     ),
+    ("conditionKillingBlowIsCritical", "KillingBlowIsCritical"),
 ];
 
 /// The enemy conditions for the five PoE2 elemental ailment types.

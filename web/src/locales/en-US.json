@@ -3794,6 +3794,7 @@
     "conditionExtractedImpalePast8Seconds": "Your Hits extracted Impale in the past 8 seconds. Applying Impale alone does not count.",
     "conditionStealthBrokenRecently": "Your Stealth broke in the past 4 seconds. This is independent of whether you are currently in Stealth.",
     "conditionImmobilisedThisEnemyRecently": "You Immobilised this enemy in the past 4 seconds. The enemy may have recovered since then.",
+    "conditionKillingBlowIsCritical": "Show recovery for an enemy killed by your Critical Hit. A previous Critical Hit does not count.",
     "conditionMinionsOnConsecratedGround": "Explicit standing-on-ground snapshot for this actor only: regenerate 5% of maximum Life per second and take 50% reduced Curse effect. Does not assume ground ownership or uptime from an equipped source. Modifiers to ground you create are not included.",
     "conditionOnConsecratedGround": "Explicit standing-on-ground snapshot for this actor only: regenerate 5% of maximum Life per second and take 50% reduced Curse effect. Does not assume ground ownership or uptime from an equipped source. Modifiers to ground you create are not included.",
     "conditionSkillIsBoosted": "Declares that the selected primary skill group is Boosted (e.g., Ancestrally, Vampirically, or Lunaris Boosted). Does not carry over to secondary Full DPS groups or separate trigger-source skills. Ancestral Boost remains evaluated locally per skill unless explicitly disabled.",

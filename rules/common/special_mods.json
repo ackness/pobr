@@ -10006,6 +10006,22 @@
       "examples": ["Enemies are Intimidated for 4 seconds when you Immobilise them"]
     },
     {
+      "id": "mana_on_critical_kill",
+      "pattern": "^recover (\\d+) mana when you kill an enemy with a critical hit$",
+      "mods": [
+        {
+          "name": "ManaOnKill", "type": "BASE", "value": "$1",
+          "tags": [{ "type": "Condition", "var": "KillingBlowIsCritical" }]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "recover_X_mana_on_killing_blows_which_are_critical_hits",
+      "source_note": "Only the killing hit qualifies. The on-kill view applies the usual proxy and recovery restrictions.",
+      "examples": ["Recover 10 Mana when you Kill an Enemy with a Critical Hit"]
+    },
+    {
       "id": "stealth_movement_speed",
       "pattern": "^(\\d+(?:\\.\\d+)?)% increased movement speed while in stealth$",
       "mods": [

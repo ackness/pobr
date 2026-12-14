@@ -3794,6 +3794,7 @@
     "conditionExtractedImpalePast8Seconds": "过去 8 秒内你的击中曾提取穿刺。仅施加穿刺不算提取。",
     "conditionStealthBrokenRecently": "过去 4 秒内你的潜行曾被打破。该条件与当前是否处于潜行状态分别判断。",
     "conditionImmobilisedThisEnemyRecently": "过去 4 秒内你曾使该敌人不可移动，即使敌人现在已恢复移动。",
+    "conditionKillingBlowIsCritical": "显示你用暴击击杀敌人时的回复量。此前的暴击不计入。",
     "conditionMinionsOnConsecratedGround": "仅明确指定的角色视为位于奉献地面：每秒回复 5% 最大生命，并减少 50% 身上的诅咒效果。不会因装备或启用咒符而假设位于其地面，也不计入你创建的地面效果词缀。",
     "conditionOnConsecratedGround": "仅明确指定的角色视为位于奉献地面：每秒回复 5% 最大生命，并减少 50% 身上的诅咒效果。不会因装备或启用咒符而假设位于其地面，也不计入你创建的地面效果词缀。",
     "conditionSkillIsBoosted": "明确指定所选主技能组处于加持状态（例如先祖加持、血族加持或月影加持）。不会传递到次要总每秒伤害技能组或单独的触发来源技能。除非明确禁用，否则先祖加持仍按技能分别判定。",
