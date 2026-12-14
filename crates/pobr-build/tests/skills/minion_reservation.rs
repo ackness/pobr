@@ -67,6 +67,49 @@ fn a_spectre_reserves_the_spirit_of_its_monster() {
     // A Porcupine Crab costs 38 Spirit; the gem's level would reserve 50.
     let crab = [group("SummonSpectrePlayer", 20, Some(PORCUPINE_CRAB))];
     assert_eq!(spirit(&data, &crab, &[]).1, 38.0);
+    for selected in [None, Some("UnknownMonster")] {
+        let empty = [group("SummonSpectrePlayer", 20, selected)];
+        assert_eq!(spirit(&data, &empty, &[]).1, 0.0);
+    }
+}
+
+#[test]
+fn minion_reservation_only_applies_compatible_supports() {
+    let data = data();
+    let with_support = |support| {
+        group("WolfPackPlayer", 20, None).replace(
+            "</Skill>",
+            &format!(r#"<Gem skillId="{support}" level="1" enabled="true"/></Skill>"#),
+        )
+    };
+    // Wolf Pack has a flat 60 Spirit reservation. Direstrike II requires
+    // a persistent buff; Catha's Brilliance gives a companion 25% more reservation.
+    for (support, expected) in [
+        ("SupportDirestrikePlayerTwo", 60.0),
+        ("SupportAtzirisCommunionPlayer", 60.0),
+        ("SupportCathasBrilliance", 75.0),
+    ] {
+        assert_eq!(
+            spirit(data, &[with_support(support)], &[]).1,
+            expected,
+            "{support}"
+        );
+    }
+
+    // Upwelling's flat 15 Spirit requires both Persistent and Buff.
+    // A persistent Frost Mage isn't a buff, even when it has a command.
+    let mages = group(
+        "SummonSkeletalFrostMagesPlayer",
+        19,
+        Some("RaisedSkeletonFrostMage"),
+    );
+    let linked = mages.replace(
+        "</Skill>",
+        r#"<Gem skillId="SupportUpwellingPlayer" level="1" enabled="true"/></Skill>"#,
+    );
+    let reserved = spirit(data, &[mages], &[]).1;
+    assert!(reserved > 0.0);
+    assert_eq!(spirit(data, &[linked], &[]).1, reserved);
 }
 
 #[test]

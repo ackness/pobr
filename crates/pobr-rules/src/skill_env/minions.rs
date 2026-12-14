@@ -564,6 +564,9 @@ pub fn spawn_minions(
                 stat_set_index,
                 use_alt_quality,
             );
+            let has_native_inherent_damage = own_stats
+                .all()
+                .any(|stat| stat.stat == skill_stats::HIDDEN_MINION_DAMAGE);
             group_minion_modifiers.extend(stat_minion_modifiers(
                 &skill_id,
                 SourceKind::SkillGem,
@@ -676,6 +679,7 @@ pub fn spawn_minions(
                         is_undamageable,
                         skill,
                         picked_monster: picks_a_monster(data, &skill_id),
+                        has_native_inherent_damage,
                         copied_weapon: copied_weapon.map(|weapon| pobr_calc::calc::WeaponBase {
                             hit_min: weapon.phys_min,
                             hit_max: weapon.phys_max,

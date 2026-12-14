@@ -2112,6 +2112,78 @@ fn ordinary_buff_copies_keep_strongest_pain_offering() {
 }
 
 #[test]
+fn tamed_beasts_and_spectres_apply_the_inherent_damage_bonus_once() {
+    const BONUS: &str = "active_skill_hidden_minion_damage_+%_final";
+    const FALLBACK: &str = "spectre_tamed_beast_inherent_damage_+%_final";
+    use pobr_data::modifier::ModType;
+    use pobr_rules::session::CompletedCalculationSession;
+
+    let modifiers_from = |session: &CompletedCalculationSession, id: &str| {
+        session
+            .minion_stat_mods(0, "Damage")
+            .into_iter()
+            .filter(|row| {
+                row.modifier
+                    .origin
+                    .as_ref()
+                    .is_some_and(|origin| origin.source_id.id == id)
+            })
+            .map(|row| (row.active, row.modifier.mod_type, row.value))
+            .collect::<Vec<_>>()
+    };
+    let data = load_data();
+    for (effect, monster) in [
+        ("SummonBeastPlayer", "Metadata/Monsters/Quadrilla/Quadrilla"),
+        (
+            "SummonSpectrePlayer",
+            "Metadata/Monsters/QuillCrab/QuillCrab",
+        ),
+    ] {
+        let build = pobr_build::parse_build(&format!(
+            r#"<PathOfBuilding2><Build level="80" className="Witch"/>
+<Skills><Skill><Gem skillId="{effect}" level="20" skillMinion="{monster}"/></Skill></Skills>
+</PathOfBuilding2>"#
+        ))
+        .unwrap();
+        let calculate = |data: &BuildData| {
+            pobr_build::calculate_with_data_session(&build, data, &default_opts()).unwrap()
+        };
+        let native = calculate(data);
+        let mut modified = data.clone();
+        let mut stats = modified.skill_stat_sets[effect].clone();
+        let constants = &mut stats.sets[0].constant_stats;
+        let bonus = constants
+            .iter_mut()
+            .find(|stat| stat.stat == BONUS)
+            .unwrap();
+        bonus.value = 0.0;
+        modified
+            .skill_stat_sets
+            .insert(effect.into(), stats.clone());
+        let explicit_zero = calculate(&modified);
+        stats.sets[0]
+            .constant_stats
+            .retain(|stat| stat.stat != BONUS);
+        modified.skill_stat_sets.insert(effect.into(), stats);
+        let legacy = calculate(&modified);
+
+        let source_id = format!("minion.{effect}.{BONUS}");
+        let expected = vec![(true, ModType::More, Some(25.0))];
+        assert_eq!(modifiers_from(&native, &source_id), expected);
+        assert!(modifiers_from(&native, FALLBACK).is_empty());
+        assert_eq!(modifiers_from(&legacy, FALLBACK), expected);
+        assert!(modifiers_from(&legacy, &source_id).is_empty());
+        assert!(modifiers_from(&explicit_zero, FALLBACK).is_empty());
+        let scaling = modifiers_from(&native, "minion.level_scaling");
+        assert_eq!(scaling, modifiers_from(&legacy, "minion.level_scaling"),);
+        assert_eq!(scaling.len(), 1);
+        let dps = native.output().minions[0].dps;
+        assert_eq!(dps, legacy.output().minions[0].dps, "{effect}");
+        assert!(dps > explicit_zero.output().minions[0].dps, "{effect}");
+    }
+}
+
+#[test]
 fn meat_shield_two_scales_minion_damage_dealt_and_taken_by_sixty_percent() {
     let data = load_data();
     let make = |with_support: bool| {

@@ -76,18 +76,18 @@ pub fn minion_stat_value(output: &super::OutputTable, id: &str) -> f64 {
 /// Source: docs/mechanics/reference/minions.md §1.5; PoB2 Misc.lua / CalcPerform.lua L1007.
 pub const MINION_INTRINSIC_CRIT_DAMAGE_BONUS: f64 = 70.0;
 
-/// "spectre_tamed_beast_inherent_damage_+%_final": how much more damage a
-/// Spectre or a tamed beast deals than the monster it was. The game data in
-/// the snapshot has the stat but not its value, which the server applies;
-/// 25 is what PoB2 measured in the game.
+const SPECTRE_TAMED_BEAST_INHERENT_DAMAGE_ID: &str = "spectre_tamed_beast_inherent_damage_+%_final";
+
+/// Fallback for snapshots without the summoning skill's native inherent
+/// damage value. Older snapshots name the server-side stat without its value.
 pub const SPECTRE_TAMED_BEAST_INHERENT_DAMAGE: f64 = 25.0;
 
 /// The more damage a Spectre or a tamed beast of `level` deals: it keeps the
 /// damage of the monster it was, and the game scales that to a minion of
 /// its level (the minion damage table over the monster damage table, both
 /// the game's `DefaultMonsterStats`) and by
-/// [`SPECTRE_TAMED_BEAST_INHERENT_DAMAGE`]. Applying the scaling as more
-/// damage, it scales all their damage, added damage included.
+/// the inherent damage bonus. This returns the legacy value for that bonus.
+/// Applying the scaling as more damage includes added damage as well.
 ///
 /// `scaling` is the imported `base/monster_scaling.json`
 /// (`cfg.constants.monster_scaling`); without it (an empty table) there is
@@ -105,7 +105,7 @@ pub fn monster_minion_damage_scaling(
     [
         ("minion.level_scaling", (level_scaling - 1.0) * 100.0),
         (
-            "spectre_tamed_beast_inherent_damage_+%_final",
+            SPECTRE_TAMED_BEAST_INHERENT_DAMAGE_ID,
             SPECTRE_TAMED_BEAST_INHERENT_DAMAGE,
         ),
     ]
@@ -200,6 +200,8 @@ pub struct MinionData {
     /// tamed beast), which deals the damage of a monster of its level and
     /// is then scaled to a minion's (see [`monster_minion_damage_scaling`]).
     pub picked_monster: bool,
+    /// The summoning skill supplies the picked monster's inherent damage bonus.
+    pub has_native_inherent_damage: bool,
 }
 
 impl Default for MinionData {
@@ -219,6 +221,7 @@ impl Default for MinionData {
             chaos_resist: 0.0,
             base_damage_ignores_attack_speed: false,
             picked_monster: false,
+            has_native_inherent_damage: false,
         }
     }
 }
@@ -248,6 +251,7 @@ impl MinionData {
             chaos_resist: s.chaos_resist,
             base_damage_ignores_attack_speed: s.base_damage_ignores_attack_speed,
             picked_monster: false,
+            has_native_inherent_damage: false,
         }
     }
 }
@@ -407,6 +411,8 @@ pub struct MinionOrigin {
     pub skill: MinionSkill,
     /// Whether it is a monster the player picked: a Spectre or a tamed beast.
     pub picked_monster: bool,
+    /// The summoning skill supplies a native inherent damage stat.
+    pub has_native_inherent_damage: bool,
     /// Manifest Weapon copies the summoner's main hand instead of using
     /// the monster's level-scaled attack damage.
     pub copied_weapon: Option<super::WeaponBase>,
@@ -674,6 +680,10 @@ pub fn build_minion_context(input: &MinionInput, scaling: &MonsterScalingTable) 
     write_intrinsics(&mut db, &base);
     if input.data.picked_monster {
         for (id, more) in monster_minion_damage_scaling(base.level, scaling) {
+            if input.data.has_native_inherent_damage && id == SPECTRE_TAMED_BEAST_INHERENT_DAMAGE_ID
+            {
+                continue;
+            }
             db.add_mod(
                 Modifier::number("Damage", ModType::More, more).with_origin(
                     ModifierSource::new(SourceId::new(SourceKind::GameConstant, id))
@@ -887,26 +897,27 @@ pub fn build_minion_context_from_def(
         minion_modifiers,
         ally_buff_mods,
         attribute_infusion,
-        false,
+        &MinionOrigin::default(),
         scaling,
     )
 }
 
 /// [`build_minion_context_from_def`] for a minion that is a monster the
-/// player picked (`picked_monster`, see [`MinionData::picked_monster`]) or not.
+/// player picked (see [`MinionData::picked_monster`]).
 pub(crate) fn picked_minion_context(
     def: &MinionDef,
     gem_level: u32,
     minion_modifiers: Vec<MinionModifierEntry>,
     ally_buff_mods: Vec<Modifier>,
     attribute_infusion: AttributeInfusion,
-    picked_monster: bool,
+    origin: &MinionOrigin,
     scaling: &MonsterScalingTable,
 ) -> MinionContext {
     let input = MinionInput {
         gem_level,
         data: MinionData {
-            picked_monster,
+            picked_monster: origin.picked_monster,
+            has_native_inherent_damage: origin.has_native_inherent_damage,
             ..MinionData::from_def(def)
         },
         minion_modifiers,

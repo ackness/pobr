@@ -168,6 +168,9 @@ pub fn minion_modifiers(stat: &str, value: f64, minions: SummonedMinions) -> Opt
     minion_modifiers_impl(stat, value, minions)
 }
 
+/// Native inherent damage bonus used by Raise Spectre and Tame Beast in 1.0.
+pub const HIDDEN_MINION_DAMAGE: &str = "active_skill_hidden_minion_damage_+%_final";
+
 fn minion_modifiers_impl(
     stat: &str,
     value: f64,
@@ -176,6 +179,8 @@ fn minion_modifiers_impl(
     let modifier = match stat {
         // "Minions deal {0}% more damage", of the summoning skill itself.
         "active_skill_minion_damage_+%_final"
+        // The game gives Tame Beast and Raise Spectre a native minion bonus.
+        | HIDDEN_MINION_DAMAGE
         // Feeding Frenzy: "Minions from Supported Skills deal {0}% more
         // Damage".
         | "feeding_frenzy_minion_damage_+%_final"
