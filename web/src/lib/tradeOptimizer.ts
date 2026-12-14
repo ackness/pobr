@@ -12,7 +12,7 @@ export interface TradeBase {
   category: string;
   tags: string[];
   level: number;
-  /** False only for unique-only bases whose requirement metadata is unavailable. */
+  /** False when a local preview has no verified character level requirement. */
   requirement_known?: boolean;
   implicits: string[];
   domain?: string;
@@ -25,8 +25,12 @@ export interface TradeAffix {
   kind: 'prefix' | 'suffix';
   level: number;
   lines: string[];
-  /** Original PoB2 ranges, used only for manual item simulation. */
+  /** Ranges used only for manual item simulation. */
   roll_lines?: string[];
+  /** The game data supplies an exact midpoint and discrete rolls. */
+  nativeMidpoint?: string[];
+  /** Manual drafts only. This consumes one ordinary prefix/suffix slot. */
+  desecrated?: boolean;
   weights: [string, number][];
   stats: TradeStatTemplate[];
   domain?: string;

@@ -5,6 +5,46 @@ import { nativeCraftBaseNames } from './nativeDisplayNames';
 import type { NativeDisplayTexts } from './nativeDisplayTexts';
 import { availableAffixes, createAffixDraft, editableAffixPool } from './marketAffixEditor';
 import type { TradeCatalog } from './tradeOptimizer';
+import { affixRollLines } from './affixTiers';
+
+it('offers native equipment with its own implicits and discrete rolls without inventing level requirements or trade IDs', () => {
+  const trap = { name: 'Masterwork Trap', id: 'Metadata/Items/Weapons/TwoHandWeapons/Traps/FourTrap13Endgame',
+    tags: ['trap'], item_class: 'TrapTool', mod_domain: 1, drop_level: 78,
+    implicits: ['+1 to Trap Limit'], missing_implicits: 1 };
+  const native: CraftingMetadata = {
+    bases: [trap, { ...trap, name: 'Unique Only', id: 'FourTrapUnique3' },
+      { ...trap, id: 'FourTrap1', name: 'Duplicate' }, { ...trap, id: 'FourTrap2', name: 'Duplicate' }],
+    mods: [{ id: 'native', domain: 1, kind: 'suffix', group: 'Strength', level: 1,
+      spawn_weights: [{ tag: 'trap', weight: 5 }], lines: ['+6 to Strength'], roll_lines: ['+(5-8) to Strength'] }],
+  };
+  const empty = { bases: [], mods: [] };
+  const catalog = craftingCatalog(native, empty);
+  expect(catalog.bases.map(b => b.name)).toEqual([trap.name]);
+  const [base] = catalog.bases;
+  expect(base).toMatchObject({ category: 'weapon.traptool', requirement_known: false, dropLevel: 78, missingImplicits: 1 });
+  const draft = baseDraftText(base, 'RARE', 89, 15);
+  expect(draft).toContain('Implicits: 1\n+1 to Trap Limit');
+  expect(draft).not.toContain('LevelReq:');
+  expect(craftingCatalog(native, empty, true).bases).toEqual([]);
+  expect(defaultCraftClass(catalog, 'weapon1')).toBe('TrapTool');
+  const [mod] = editableAffixPool(catalog, base);
+  expect(mod.stats).toEqual([]);
+  expect([0, .1, .5, .9, 1].map(r => affixRollLines(mod, r)[0]))
+    .toEqual(['+5 to Strength', '+5 to Strength', '+6 to Strength', '+8 to Strength', '+8 to Strength']);
+  expect(empty).toEqual({ bases: [], mods: [] });
+});
+
+it('uses current descriptions for existing IDs, retaining compatibility-only variants and missing templates', () => {
+  const changed: CraftingMetadata = {
+    bases: [{ ...game.bases[0], implicits: ['+18% to Cold Resistance'], drop_level: 30 }],
+    mods: [{ ...game.mods[0], lines: ['+33 to maximum Life'], roll_lines: ['+(32-34) to maximum Life'] }, game.mods[2]],
+  };
+  const updated = craftingCatalog(changed, display);
+  expect(updated.bases[0]).toMatchObject({ level: 12, implicits: ['+18% to Cold Resistance'] });
+  expect(updated.mods.map(m => m.roll_lines)).toEqual([['+(32-34) to maximum Life'], ['+(5-10) to maximum Life']]);
+  const legacy = { ...display, bases: [{ ...display.bases[0], implicits: ['{variant:1}Grants Skill: Level 1 Spark'] }] };
+  expect(craftingCatalog(changed, legacy).bases[0].implicits).toEqual(legacy.bases[0].implicits);
+});
 
 const game: CraftingMetadata = {
   bases: [{ id: 'ring', name: 'Ring', item_class: 'Ring', tags: ['ring'], mod_domain: 1 },

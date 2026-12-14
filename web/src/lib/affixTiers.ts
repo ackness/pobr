@@ -9,8 +9,12 @@ const signature = (line: string) => normalizeTradeLine(cleanLineText(line.replac
 export function affixRollLines(mod: TradeAffix, roll = 0.5): string[] {
   if (!mod.roll_lines) throw new Error('missing-ranges');
   if (!Number.isFinite(roll) || roll < 0 || roll > 1) throw new Error('invalid-roll');
+  if (mod.nativeMidpoint && roll === 0.5) return mod.nativeMidpoint;
   return mod.roll_lines.map(line => line.replace(/\((-?\d+(?:\.\d+)?)-(-?\d+(?:\.\d+)?)\)/g,
-    (_, low: string, high: string) => String(Number((Number(low) + (Number(high) - Number(low)) * roll).toFixed(4)))));
+    (_, low: string, high: string) => {
+      const precision = mod.nativeMidpoint ? Math.max(...[low, high].map(x => x.split('.')[1]?.length ?? 0)) : 4;
+      return String(Number((Number(low) + (Number(high) - Number(low)) * roll).toFixed(precision)));
+    }));
 }
 
 export function affixFamily(mod: TradeAffix, pool: readonly TradeAffix[]): TradeAffix[] {

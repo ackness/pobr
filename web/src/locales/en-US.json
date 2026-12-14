@@ -3066,6 +3066,8 @@
     "none": "None"
   },
   "uniqueCatalog": {
+    "imported": "From your build or library",
+    "importedHint": "This copy keeps its original modifiers and rolls. It has no adjustable catalog ranges.",
     "title": "Unique catalog",
     "close": "Close unique catalog",
     "hint": "Search by name or modifier, then choose a version and rolls. Preview the candidate to compare compatible slots or save it to the library. Rolls start at the midpoint.",
@@ -3097,6 +3099,9 @@
     "slotUnknown": "Slot unknown"
   },
   "itemCrafting": {
+    "dropLevel": "Drop level",
+    "manualRequirement": "Required level for comparison (if known)",
+    "missingImplicits": "Implicit modifiers without a current description",
     "unknownRequirement": "This unique base has no verified level requirement. You can save it to the item library; equipment preview is unavailable.",
     "craft": "Craft item",
     "hint": "Create a draft from a base and add modifiers to preview the result. Base implicits start at maximum. Added modifiers start at their midpoint.",

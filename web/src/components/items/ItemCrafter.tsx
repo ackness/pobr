@@ -6,7 +6,7 @@ import { useLocalizedLines, useLocalizedNames } from '../../hooks/useLocalizedLi
 import { shownLines } from '../../lib/continuedLines';
 import type { Lang } from '../../lib/i18n';
 import { baseDraftText, craftBaseDisplayName, craftingCatalog, defaultCraftClass, itemClassName, itemClassLabel, itemNameLabel, type CraftCatalog } from '../../lib/itemCrafting';
-import { itemHasTitle, itemRarity } from '../../lib/itemClipboard';
+import { declaredRequiredLevels, itemHasTitle, itemRarity } from '../../lib/itemClipboard';
 import { craftT } from '../../lib/itemCraftingText';
 import { loadTradeCatalog } from '../../lib/tradeOptimizer';
 import { AppSelect } from '../shared/AppSelect';
@@ -18,6 +18,14 @@ interface EquippedItemDraft {
   text: string;
   catalog: CraftCatalog;
   base: CraftCatalog['bases'][number] | undefined;
+}
+
+function withRequirement(catalog: CraftCatalog, base: CraftCatalog['bases'][number] | undefined, level: number) {
+  if (!base || base.requirement_known !== false || !Number.isInteger(level) || level < 1 || level > 100) {
+    return { base, catalog };
+  }
+  const resolved = { ...base, level, requirement_known: true };
+  return { base: resolved, catalog: { ...catalog, bases: catalog.bases.map(b => b === base ? resolved : b) } };
 }
 
 /** Resolve only the item header, preserving every property and modifier line. */
@@ -63,7 +71,8 @@ export function useEquippedItemDraft(text: string | undefined) {
       const input = originalHeader?.text ?? text;
       const normalized = await backend.normalizeItemDraft(input);
       const base = originalHeader?.base ?? craftingHeader(normalized, catalog)?.base;
-      if (!cancelled) setLoaded({ source: text, text: input, catalog, base });
+      if (!cancelled) setLoaded({ source: text, text: input,
+        ...withRequirement(catalog, base, Math.max(...declaredRequiredLevels(normalized))) });
     }).catch(() => { if (!cancelled) setFailed(text); });
     return () => { cancelled = true; };
   }, [text]);
@@ -90,14 +99,14 @@ export function ItemCrafter({ session, lang, selectedSlot, onJewelDraft }: {
   const [rarity, setRarity] = useState<'NORMAL' | 'MAGIC' | 'RARE'>('RARE');
   const [itemLevel, setItemLevel] = useState(85);
   const [quality, setQuality] = useState(0);
+  const [required, setRequired] = useState('');
   const [created, setCreated] = useState<{ text: string; id: number } | null>(null);
   const jewelsOnly = !!onJewelDraft;
   useEffect(() => {
     let cancelled = false;
     Promise.all([getBackend().then(backend => backend.itemCraftingCatalog()), loadTradeCatalog()])
       .then(([game, display]) => {
-        if (!cancelled) setCatalog(craftingCatalog(game, jewelsOnly
-          ? { ...display, bases: display.bases.filter(base => base.category === 'jewel') } : display));
+        if (!cancelled) setCatalog(craftingCatalog(game, display, jewelsOnly));
       })
       .catch(() => { if (!cancelled) setError(true); });
     return () => { cancelled = true; };
@@ -106,6 +115,7 @@ export function ItemCrafter({ session, lang, selectedSlot, onJewelDraft }: {
   const currentClass = itemClass || (catalog ? defaultCraftClass(catalog, selectedSlot, [...session.items, ...session.flasks, ...session.limbs].find(item => item.slot === selectedSlot)?.text) : '');
   const bases = useMemo(() => catalog?.bases.filter(base => base.itemClass === currentClass) ?? [], [catalog, currentClass]);
   const base = bases.find(base => base.id === baseId) ?? bases[0];
+  const local = useMemo(() => catalog && withRequirement(catalog, base, Number(required)), [catalog, base, required]);
   const rarities = base?.affix_limit === 1 ? ['NORMAL', 'MAGIC'] as const : ['NORMAL', 'MAGIC', 'RARE'] as const;
   const chosenRarity = rarity === 'RARE' && base?.affix_limit === 1 ? 'MAGIC' : rarity;
   const names = useLocalizedNames(bases.map(base => ({ kind: 'base' as const, name: base.name })), lang);
@@ -114,16 +124,20 @@ export function ItemCrafter({ session, lang, selectedSlot, onJewelDraft }: {
   const implicits = useLocalizedLines(base?.implicits ?? [], lang);
   const reset = () => { setItemClass(currentClass); setCreated(null); };
   if (error) return <p role="alert">{t('error')}</p>;
-  if (!catalog) return <p role="status">{t('loading')}</p>;
+  if (!catalog || !local) return <p role="status">{t('loading')}</p>;
+  const levelLabel = (b: CraftCatalog['bases'][number]) => b.requirement_known === false
+    ? `${t('dropLevel')} ${b.dropLevel}` : `${t('requirement')} ${b.level}`;
   return <section className="item-crafter ui-card" aria-label={t('craft')}>
     <p>{t('hint')}</p>
     <div className="item-crafter-fields">
       {(!jewelsOnly || classes.length > 1) && <label>{t('itemClass')}<AppSelect ariaLabel={t('itemClass')} value={currentClass}
         options={classes.map((value, i) => ({ value, label: itemClassLabel(value, classNames[i], lang, true) }))}
-        onChange={value => { reset(); setItemClass(value); setBaseId(''); }} /></label>}
+        onChange={value => { reset(); setItemClass(value); setBaseId(''); setRequired(''); }} /></label>}
       <label>{t('base')}<AppSelect ariaLabel={t('base')} value={base?.id ?? ''}
-        options={bases.map((base, i) => ({ value: base.id, label: itemNameLabel(base.name, craftBaseDisplayName(base, lang, names[i] ?? base.name), lang), hint: `${t('requirement')} ${base.level}` }))}
-        onChange={value => { reset(); setBaseId(value); }} /></label>
+        options={bases.map((base, i) => ({ value: base.id, label: itemNameLabel(base.name, craftBaseDisplayName(base, lang, names[i] ?? base.name), lang), hint: levelLabel(base) }))}
+        onChange={value => { reset(); setBaseId(value); setRequired(''); }} /></label>
+      {base?.requirement_known === false && <label>{t('manualRequirement')}<AppInput aria-label={t('manualRequirement')} type="number" min="1" max="100" value={required}
+        onChange={event => { reset(); setRequired(event.target.value); }} /></label>}
       <label>{t('rarity')}<AppSelect ariaLabel={t('rarity')} value={chosenRarity}
         options={rarities.map(value => ({ value, label: t(value) }))}
         onChange={value => { reset(); setRarity(value as typeof rarity); }} /></label>
@@ -132,14 +146,16 @@ export function ItemCrafter({ session, lang, selectedSlot, onJewelDraft }: {
       <label>{t('quality')}<AppInput aria-label={t('quality')} type="number" min="0" max="20" value={quality}
         onChange={event => { reset(); setQuality(Number(event.target.value)); }} /></label>
     </div>
-    {base && <div className="item-crafter-base"><p>{t('requirement')} {base.level}</p>{shownLines(base.implicits ?? [], implicits).map((line, i) => <p key={i}>{line}</p>)}</div>}
+    {base && <div className="item-crafter-base"><p>{levelLabel(base)}</p>{shownLines(base.implicits ?? [], implicits).map((line, i) => <p key={i}>{line}</p>)}</div>}
+    {!!base?.missingImplicits && <p className="trade-notice">{t('missingImplicits')} {base.missingImplicits}</p>}
     {!!catalog.missingMods && <p className="trade-notice">{t('missing')} {catalog.missingMods}</p>}
-    <AppButton className="trade-primary" disabled={session.busy || !base || !Number.isInteger(itemLevel) || itemLevel < 1 || itemLevel > 100
+    <AppButton className="trade-primary" disabled={session.busy || !base || (required !== '' && local.base?.requirement_known === false)
+      || !Number.isInteger(itemLevel) || itemLevel < 1 || itemLevel > 100
       || !Number.isInteger(quality) || quality < 0 || quality > 20}
       onClick={() => {
         setItemClass(currentClass);
-        setCreated({ text: baseDraftText(base, chosenRarity, itemLevel, quality), id: (created?.id ?? 0) + 1 });
+        setCreated({ text: baseDraftText(local.base!, chosenRarity, itemLevel, quality), id: (created?.id ?? 0) + 1 });
       }}>{t('create')}</AppButton>
-    {created && base && <ItemDraftWorkbench key={created.id} initialText={created.text} base={base} catalog={catalog} session={session} lang={lang} onJewelDraft={onJewelDraft} />}
+    {created && local.base && <ItemDraftWorkbench key={created.id} initialText={created.text} base={local.base} catalog={local.catalog} session={session} lang={lang} onJewelDraft={onJewelDraft} />}
   </section>;
 }
