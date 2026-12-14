@@ -14,7 +14,7 @@ use super::weapon::{clean_item_text, weapon_mod_texts};
 use crate::build::Build;
 use crate::build_data::BuildData;
 use pobr_calc::ModTag;
-use pobr_rules::skill_env::item_local_defences;
+use pobr_rules::skill_env::{ArmourBaseLookup, item_local_defences};
 
 /// Injects each item's local defence values as slot-tagged BASE modifiers.
 /// Known bases are recomputed from the game's base value, local flat/increased
@@ -30,8 +30,7 @@ pub(crate) fn defence_base_modifiers(build: &Build, data: &BuildData) -> Vec<Mod
         // ArmourTypes.dat supplies the inherent movement penalty separately
         // from the item's explicit movement modifiers.
         if let Some(penalty) = data
-            .base_item(&item.base.to_string())
-            .and_then(|base| base.armour.as_ref())
+            .armour_base_for_item(item)
             .and_then(|armour| armour.movement_penalty)
         {
             mods.push(
@@ -106,7 +105,7 @@ pub(crate) fn shield_block_modifiers(build: &Build, data: &BuildData) -> Vec<Mod
 
 /// The block chance of a shield's base type; `None` for any other item.
 pub(crate) fn shield_base_block(item: &Item, data: &BuildData) -> Option<f64> {
-    data.armour_base(&item.base.to_string())
+    data.armour_base_for_item(item)
         .and_then(|armour| armour.block_chance)
         .filter(|&block| block > 0.0)
 }
@@ -158,7 +157,7 @@ pub(crate) fn item_spirit_modifiers(build: &Build, data: &BuildData) -> Vec<Modi
 }
 
 fn item_local_ward(item: &Item, data: &BuildData) -> Option<f64> {
-    let armour = data.armour_base(&item.base.to_string());
+    let armour = data.armour_base_for_item(item);
     let base = armour.map_or_default(|a| a.ward);
     // Elsewhere, on a weapon, the line is the character's.
     let flat = if armour.is_some() {
