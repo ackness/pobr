@@ -512,18 +512,22 @@ pub(crate) fn support_modifiers(
     active_skill_id: &str,
     host_stat_set_index: Option<u32>,
     use_alt_quality: bool,
+    equipped_weapon_classes: Option<&[String]>,
 ) -> Vec<Modifier> {
     let gems = group.gem_inputs();
     let eg = group.enabled_group(&gems);
     let mut limits = Vec::new();
     let mut ctx = context.stat_map_ctx();
-    let mods = pobr_rules::skill_env::support_modifiers_with_limits(
+    let mods = pobr_rules::skill_env::support_modifiers_with_limits_and_weapons(
         &mut ctx,
         &eg,
         data,
-        active_skill_id,
-        host_stat_set_index,
-        use_alt_quality,
+        pobr_rules::skill_env::SupportHost {
+            skill_id: active_skill_id,
+            stat_set_index: host_stat_set_index,
+            use_alt_quality,
+            equipped_weapon_classes,
+        },
         &mut limits,
     );
     if context.is_trigger_source {

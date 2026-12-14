@@ -25,7 +25,9 @@ use crate::skill_env::stat_map::{
     StatMapCtx, curse_stat_modifiers, debuff_stat_modifiers, mapped_effect_stat_modifiers_observed,
     mapped_stat_modifiers, player_buff_stat_modifiers, player_buff_stat_modifiers_by_stat,
 };
-use crate::skill_env::support::{GroupSupportJudgement, SupportCandidate, judge_group_supports};
+use crate::skill_env::support::{
+    GroupSupportJudgement, SupportCandidate, judge_group_supports_with_weapons,
+};
 use crate::skill_env::{EnabledGroup, GemInput};
 use pobr_calc::calc::{BuffKind, BuffSpec, WarcrySpec};
 use pobr_calc::model::modifier::mark_resistance_expansions;
@@ -46,6 +48,35 @@ impl<T: StatSetLookup + EffectLookup + StatMapLookup + GemPropertyLookup + Minio
 {
 }
 
+fn effective_active_weapon_restrictions<'a>(
+    group: &EnabledGroup<'a>,
+    data: &'a (impl EffectLookup + ?Sized),
+    active_skill_id: &str,
+) -> &'a [String] {
+    if let Some(active) = data.effect(active_skill_id)
+        && !active.weapon_restrictions.is_empty()
+    {
+        return active.weapon_restrictions.as_slice();
+    }
+    group
+        .gems
+        .iter()
+        .find_map(|gem| {
+            if gem.skill_id == active_skill_id {
+                return None;
+            }
+            let host = data.effect(&gem.skill_id)?;
+            (!host.is_support
+                && !host.weapon_restrictions.is_empty()
+                && data
+                    .additional_effects(&gem.skill_id)
+                    .iter()
+                    .any(|id| id == active_skill_id))
+            .then_some(host.weapon_restrictions.as_slice())
+        })
+        .unwrap_or(&[])
+}
+
 /// Runs the group support judgement for `skill_id` over an [`EnabledGroup`]:
 /// assembles candidates from the group's gems + additional granted effects
 /// (the engine-semantics counterpart of `pobr-build`'s `judge_group_supports`).
@@ -53,6 +84,17 @@ pub fn group_judgement<'a>(
     group: &EnabledGroup<'a>,
     data: &'a (impl EffectLookup + ?Sized),
     skill_id: &str,
+) -> GroupSupportJudgement {
+    group_judgement_with_weapons(group, data, skill_id, None)
+}
+
+/// [`group_judgement`] with optional runtime equipped weapon item classes for
+/// weapon-restricted supports (`SupportWeaponRestrictions`).
+pub fn group_judgement_with_weapons<'a>(
+    group: &EnabledGroup<'a>,
+    data: &'a (impl EffectLookup + ?Sized),
+    skill_id: &str,
+    equipped_weapon_classes: Option<&[String]>,
 ) -> GroupSupportJudgement {
     use std::collections::HashSet;
 
@@ -67,6 +109,7 @@ pub fn group_judgement<'a>(
         .iter()
         .enumerate()
         .flat_map(|(i, g)| {
+            let from_active_gem = data.effect(&g.skill_id).is_some_and(|e| !e.is_support);
             std::iter::once(g.skill_id.as_str())
                 .chain(
                     data.additional_effects(&g.skill_id)
@@ -80,19 +123,19 @@ pub fn group_judgement<'a>(
                             gem_index: i,
                             effect_id: id,
                             effect,
+                            from_active_gem,
                         })
                 })
         })
         .collect();
 
-    let active_weapon_restrictions = active_effect
-        .map(|e| e.weapon_restrictions.as_slice())
-        .unwrap_or(&[]);
-    judge_group_supports(
+    let active_weapon_restrictions = effective_active_weapon_restrictions(group, data, skill_id);
+    judge_group_supports_with_weapons(
         &active_skill_types,
         cannot_be_supported,
         group.from_gem,
         active_weapon_restrictions,
+        equipped_weapon_classes,
         &candidates,
     )
 }
@@ -159,13 +202,33 @@ pub fn supported_gem_index(
 /// The current scope is **global** (correct semantics under a single-main-skill build:
 /// every support's multiplier applies to the one skill being calculated); per-skill tag
 /// isolation for multiple main skills is deferred until the flag system is wired up.
+/// Host active-skill context for support evaluation and weapon gating.
+#[derive(Debug, Clone, Copy)]
+pub struct SupportHost<'a> {
+    pub skill_id: &'a str,
+    pub stat_set_index: Option<u32>,
+    pub use_alt_quality: bool,
+    pub equipped_weapon_classes: Option<&'a [String]>,
+}
+
 pub fn support_modifiers(
     ctx: &mut StatMapCtx<'_>,
     group: &EnabledGroup<'_>,
     data: &dyn BuffEnv,
     active_skill_id: &str,
 ) -> Vec<Modifier> {
-    support_modifiers_observed(ctx, group, data, active_skill_id, None, false, None)
+    support_modifiers_observed(
+        ctx,
+        group,
+        data,
+        SupportHost {
+            skill_id: active_skill_id,
+            stat_set_index: None,
+            use_alt_quality: false,
+            equipped_weapon_classes: None,
+        },
+        None,
+    )
 }
 
 /// Maps the calculated host's complete compatible support payload and records
@@ -187,11 +250,26 @@ pub fn support_modifiers_with_limits(
         ctx,
         group,
         data,
-        active_skill_id,
-        host_stat_set_index,
-        use_alt_quality,
+        SupportHost {
+            skill_id: active_skill_id,
+            stat_set_index: host_stat_set_index,
+            use_alt_quality,
+            equipped_weapon_classes: None,
+        },
         Some(limits),
     )
+}
+
+/// [`support_modifiers_with_limits`] with explicit [`SupportHost`] (including
+/// optional equipped weapon item classes for runtime weapon restriction gating).
+pub fn support_modifiers_with_limits_and_weapons(
+    ctx: &mut StatMapCtx<'_>,
+    group: &EnabledGroup<'_>,
+    data: &dyn BuffEnv,
+    host: SupportHost<'_>,
+    limits: &mut Vec<String>,
+) -> Vec<Modifier> {
+    support_modifiers_observed(ctx, group, data, host, Some(limits))
 }
 
 fn stat_on_skill_and_judged_supports(
@@ -289,12 +367,75 @@ fn support_modifiers_observed(
     ctx: &mut StatMapCtx<'_>,
     group: &EnabledGroup<'_>,
     data: &dyn BuffEnv,
-    active_skill_id: &str,
-    host_stat_set_index: Option<u32>,
-    use_alt_quality: bool,
+    host: SupportHost<'_>,
     mut limits: Option<&mut Vec<String>>,
 ) -> Vec<Modifier> {
-    let judgement = group_judgement(group, data, active_skill_id);
+    let active_skill_id = host.skill_id;
+    let host_stat_set_index = host.stat_set_index;
+    let use_alt_quality = host.use_alt_quality;
+    let equipped_weapon_classes = host.equipped_weapon_classes;
+    let judgement =
+        group_judgement_with_weapons(group, data, active_skill_id, equipped_weapon_classes);
+    if let Some(limits) = limits.as_deref_mut()
+        && judgement.rejected.iter().any(|r| {
+            matches!(
+                r.reason,
+                crate::ingest::skill_source::SkillGatingError::IncompatibleWeapon { .. }
+            )
+        })
+    {
+        let mut group_active_effects: Vec<&str> = Vec::new();
+        for g in group.gems {
+            if !data.effect(&g.skill_id).is_some_and(|e| !e.is_support) {
+                continue;
+            }
+            for id in std::iter::once(g.skill_id.as_str()).chain(
+                data.additional_effects(&g.skill_id)
+                    .iter()
+                    .filter(|extra_id| data.effect(extra_id).is_some_and(|e| !e.is_support))
+                    .map(String::as_str),
+            ) {
+                if !group_active_effects.contains(&id) {
+                    group_active_effects.push(id);
+                }
+            }
+        }
+        let other_judgements: Vec<GroupSupportJudgement> = group_active_effects
+            .iter()
+            .copied()
+            .filter(|&id| id != active_skill_id)
+            .map(|other_id| {
+                group_judgement_with_weapons(group, data, other_id, equipped_weapon_classes)
+            })
+            .collect();
+        let minion_judgements: Vec<GroupSupportJudgement> = group_active_effects
+            .iter()
+            .copied()
+            .flat_map(|id| super::minions::minion_support_judgements(group, data, id))
+            .collect();
+        for rej in &judgement.rejected {
+            if let crate::ingest::skill_source::SkillGatingError::IncompatibleWeapon {
+                support,
+                active,
+            } = &rej.reason
+            {
+                let accepted_elsewhere =
+                    other_judgements.iter().chain(&minion_judgements).any(|j| {
+                        j.compatible
+                            .iter()
+                            .any(|c| c.gem_index == rej.gem_index && c.effect_id == rej.effect_id)
+                    });
+                if !accepted_elsewhere {
+                    limits.push(format!(
+                        "Support:{}:host={active_skill_id}: incompatible weapon class (requires [{}], available [{}])",
+                        rej.effect_id,
+                        support.join(", "),
+                        active.join(", ")
+                    ));
+                }
+            }
+        }
+    }
     let prev_double_chance = ctx.consumed_charge_benefit_double_chance;
     ctx.consumed_charge_benefit_double_chance =
         group_consumed_charge_benefit_double_chance_with_judgement(
@@ -464,7 +605,8 @@ fn support_modifiers_observed(
         }
     }
     if let Some(throw_host_id) = trap_throw_host_effect(group, data, active_skill_id) {
-        let throw_judgement = group_judgement(group, data, throw_host_id);
+        let throw_judgement =
+            group_judgement_with_weapons(group, data, throw_host_id, equipped_weapon_classes);
         for sup in &throw_judgement.compatible {
             if judgement
                 .compatible
@@ -1552,9 +1694,12 @@ pub fn warcry_skill_specs(
                 ctx,
                 &group,
                 data,
-                &gem.skill_id,
-                gem.stat_set_index,
-                use_alt_quality,
+                SupportHost {
+                    skill_id: &gem.skill_id,
+                    stat_set_index: gem.stat_set_index,
+                    use_alt_quality,
+                    equipped_weapon_classes: None,
+                },
                 None,
             ));
             if let Some(ms) = effect.cast_time {

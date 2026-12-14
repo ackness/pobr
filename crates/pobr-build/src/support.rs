@@ -2,26 +2,80 @@
 
 use std::collections::HashSet;
 
-use crate::{BuildData, SocketGroup};
+use crate::{Build, BuildData, SocketGroup};
 use pobr_rules::skill_env::{CompatibleSupport, GroupSupportJudgement, SupportCandidate};
 
+fn effective_active_weapon_restrictions<'a>(
+    group: &SocketGroup,
+    data: &'a BuildData,
+    active_skill_id: &str,
+) -> &'a [String] {
+    if let Some(active) = data.granted_effects.get(active_skill_id)
+        && !active.weapon_restrictions.is_empty()
+    {
+        return active.weapon_restrictions.as_slice();
+    }
+    group
+        .gem_skills
+        .iter()
+        .filter(|gem| gem.enabled && gem.skill_id != active_skill_id)
+        .find_map(|gem| {
+            let host = data.granted_effects.get(&gem.skill_id)?;
+            (!host.is_support
+                && !host.weapon_restrictions.is_empty()
+                && data.gem_effects.get(&gem.skill_id).is_some_and(|l| {
+                    l.additional_granted_effect_ids
+                        .iter()
+                        .any(|id| id == active_skill_id)
+                }))
+            .then_some(host.weapon_restrictions.as_slice())
+        })
+        .unwrap_or(&[])
+}
+
+/// Returns the weapon item classes currently wielded in the resolved equipment set
+/// (`Weapon1` item class or `"Unarmed"`, plus `Weapon2` item class when dual-wielding
+/// or holding a shield).
+pub fn equipped_weapon_classes(build: &Build, data: &BuildData) -> Vec<String> {
+    use pobr_data::item::EquipmentSlot::{Weapon1, Weapon2};
+    let mut classes = Vec::new();
+    let main_class = build
+        .items
+        .get(&Weapon1)
+        .and_then(|item| data.base_item(&item.base.to_string()))
+        .map_or("Unarmed", |base| base.item_class.as_str());
+    classes.push(main_class.to_owned());
+    if let Some(off) = build.items.get(&Weapon2)
+        && let Some(base2) = data.base_item(&off.base.to_string())
+        && (pobr_rules::skill_env::can_dual_wield(build, data, true)
+            || pobr_data::item::is_shield_item_class(&base2.item_class))
+        && !classes.iter().any(|c| c == &base2.item_class)
+    {
+        classes.push(base2.item_class.clone());
+    }
+    classes
+}
+
 /// Runs **support-applicability judgement + the addSkillTypes fixed point** on a socket
-/// group (matching PoB2 `Modules/CalcActiveSkill.lua:179-210`, contract C2).
-///
-/// This is the orchestrator's thin wrapper around [`pobr_rules::skill_env::judge_group_supports`]:
-/// it assembles the candidate list from `SocketGroup`/`BuildData` and delegates the
-/// four-stage judgement + fixed-point convergence to the engine-semantics layer.
-///
-/// Contract C2 note: this signature carries one extra parameter, `active_skill_id`,
-/// compared to the prototype — PoB2's judgement targets a **single active skill** (in a
-/// meta group, the first non-support slot might be a meta shell rather than the real
-/// main skill picked by `resolve_main_skill`), and since the caller already holds the
-/// resolution result, passing it in avoids re-deriving or mis-deriving it here.
+/// group without runtime equipped-weapon context (candidate discovery).
 pub fn judge_group_supports(
     group: &SocketGroup,
     data: &BuildData,
     active_skill_id: &str,
     from_gem: bool,
+) -> GroupSupportJudgement {
+    judge_group_supports_with_weapons(group, data, active_skill_id, from_gem, None)
+}
+
+/// Runs **support-applicability judgement + the addSkillTypes fixed point** on a socket
+/// group, optionally validating weapon-restricted supports against the resolved set's
+/// equipped weapon item classes.
+pub fn judge_group_supports_with_weapons(
+    group: &SocketGroup,
+    data: &BuildData,
+    active_skill_id: &str,
+    from_gem: bool,
+    equipped_weapon_classes: Option<&[String]>,
 ) -> GroupSupportJudgement {
     let active_effect = data.granted_effects.get(active_skill_id);
     let active_skill_types: HashSet<String> = active_effect
@@ -41,6 +95,10 @@ pub fn judge_group_supports(
         .enumerate()
         .filter(|(_, gem)| gem.enabled)
         .flat_map(|(i, g)| {
+            let from_active_gem = data
+                .granted_effects
+                .get(&g.skill_id)
+                .is_some_and(|e| !e.is_support);
             std::iter::once(g.skill_id.as_str())
                 .chain(
                     data.gem_effects
@@ -56,19 +114,20 @@ pub fn judge_group_supports(
                             gem_index: i,
                             effect_id: id,
                             effect,
+                            from_active_gem,
                         })
                 })
         })
         .collect();
 
-    let active_weapon_restrictions = active_effect
-        .map(|e| e.weapon_restrictions.as_slice())
-        .unwrap_or(&[]);
-    pobr_rules::skill_env::judge_group_supports(
+    let active_weapon_restrictions =
+        effective_active_weapon_restrictions(group, data, active_skill_id);
+    pobr_rules::skill_env::judge_group_supports_with_weapons(
         &active_skill_types,
         cannot_be_supported,
         from_gem,
         active_weapon_restrictions,
+        equipped_weapon_classes,
         &candidates,
     )
 }

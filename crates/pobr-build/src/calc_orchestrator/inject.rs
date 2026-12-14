@@ -761,6 +761,7 @@ pub(super) fn inject_main_skill_mods(
                 skill_id, skill, build, data,
             ));
         }
+        let equipped_weapons = crate::support::equipped_weapon_classes(build, data);
         session.add_modifiers(support_modifiers(
             context,
             group,
@@ -768,6 +769,7 @@ pub(super) fn inject_main_skill_mods(
             skill_id,
             ctx.main.main_stat_set_index,
             super::skill::resolve::gemling_quality_flag(build, data),
+            Some(&equipped_weapons),
         ));
 
         // 1b-iii. Trigger chain:

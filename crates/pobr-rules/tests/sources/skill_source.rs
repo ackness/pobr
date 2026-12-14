@@ -304,6 +304,7 @@ fn active_input(types: &HashSet<String>) -> ActiveSkillJudgeInput<'_> {
         from_gem: true,
         skill_types: types,
         weapon_restrictions: &[],
+        equipped_weapon_classes: None,
     }
 }
 
@@ -385,6 +386,7 @@ fn judge_support_cannot_be_supported_rejects_first() {
         from_gem: true,
         skill_types: &types,
         weapon_restrictions: &[],
+        equipped_weapon_classes: None,
     };
     assert_eq!(
         judge_support(&support, &active),
@@ -407,6 +409,7 @@ fn judge_support_support_gems_only() {
         from_gem: false,
         skill_types: &types,
         weapon_restrictions: &[],
+        equipped_weapon_classes: None,
     };
     assert_eq!(
         judge_support(&support, &from_item),
@@ -429,6 +432,7 @@ fn judge_support_stage_order() {
         exclude_skill_types: &exclude,
         require_skill_types: &require,
         support_weapon_restrictions: &[],
+        proxy_or_host_support: false,
     };
     // Triggers stages 2/3/4 at once → reports stage 2 (SupportGemsOnly).
     let types = type_set(&["Triggered"]);
@@ -437,6 +441,7 @@ fn judge_support_stage_order() {
         from_gem: false,
         skill_types: &types,
         weapon_restrictions: &[],
+        equipped_weapon_classes: None,
     };
     assert_eq!(
         judge_support(&support, &active),
@@ -481,6 +486,7 @@ fn judge_support_checks_weapon_restrictions_when_both_sides_specify() {
         from_gem: true,
         skill_types: &types,
         weapon_restrictions: &bow,
+        equipped_weapon_classes: None,
     };
     assert!(judge_support(&support, &bow_active).is_ok());
     let unrestricted_active = active_input(&types);
@@ -492,10 +498,46 @@ fn judge_support_checks_weapon_restrictions_when_both_sides_specify() {
     assert_eq!(
         judge_support(&support, &spear_active),
         Err(SkillGatingError::IncompatibleWeapon {
-            support: bow,
-            active: spear,
+            support: bow.clone(),
+            active: spear.clone(),
         })
     );
+
+    // Broad-class active skill permits both Bow and Spear, so runtime gate depends on equipped weapon.
+    let bow_and_spear = vec!["Bow".to_string(), "Spear".to_string()];
+    let broad_bow_equipped = ActiveSkillJudgeInput {
+        weapon_restrictions: &bow_and_spear,
+        equipped_weapon_classes: Some(&bow),
+        ..bow_active
+    };
+    assert!(judge_support(&support, &broad_bow_equipped).is_ok());
+    let broad_spear_equipped = ActiveSkillJudgeInput {
+        weapon_restrictions: &bow_and_spear,
+        equipped_weapon_classes: Some(&spear),
+        ..bow_active
+    };
+    assert_eq!(
+        judge_support(&support, &broad_spear_equipped),
+        Err(SkillGatingError::IncompatibleWeapon {
+            support: bow.clone(),
+            active: spear.clone(),
+        })
+    );
+
+    // Proxy/host support and Minion active skill bypass player equipped-weapon restriction.
+    let proxy_support = SupportJudgeInput {
+        proxy_or_host_support: true,
+        ..support
+    };
+    assert!(judge_support(&proxy_support, &broad_spear_equipped).is_ok());
+    let minion_types = type_set(&["Attack", "Projectile", "Minion"]);
+    let minion_active = ActiveSkillJudgeInput {
+        skill_types: &minion_types,
+        weapon_restrictions: &[],
+        equipped_weapon_classes: Some(&spear),
+        ..bow_active
+    };
+    assert!(judge_support(&support, &minion_active).is_ok());
 }
 
 /// ingest_support_gem gating: no error when compatible.

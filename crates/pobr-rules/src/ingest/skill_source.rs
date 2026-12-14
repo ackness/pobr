@@ -93,7 +93,7 @@ use crate::{ModTag, Modifier};
 // Public error type
 
 /// Support gem compatibility gate failure (rejection reasons from PoB2's four-stage decision, in decision order).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SkillGatingError {
     /// The active effect's `cannotBeSupported` — can't be supported by any support gem (decision stage 1).
     CannotBeSupported,
@@ -453,6 +453,9 @@ pub struct SupportJudgeInput<'a> {
     pub require_skill_types: &'a [String],
     /// Weapon item classes this support gem restricts to (empty = unrestricted).
     pub support_weapon_restrictions: &'a [String],
+    /// Host/proxy/clone/totem support effects evaluate their own restricted proxy or
+    /// minion/totem context rather than the player's currently equipped main-hand class.
+    pub proxy_or_host_support: bool,
 }
 
 /// The active-skill side's decision input.
@@ -468,6 +471,9 @@ pub struct ActiveSkillJudgeInput<'a> {
     pub skill_types: &'a HashSet<String>,
     /// Weapon item classes the active skill uses (empty = no restriction).
     pub weapon_restrictions: &'a [String],
+    /// Equipped attacking/offhand weapon item classes in the resolved weapon set (`None`
+    /// when performing structural candidate discovery without equipment context).
+    pub equipped_weapon_classes: Option<&'a [String]>,
 }
 
 /// Decides whether a support gem can support an active skill, returning the rejection reason if not.
@@ -522,6 +528,43 @@ pub fn judge_support(
             support: support.support_weapon_restrictions.to_vec(),
             active: active.weapon_restrictions.to_vec(),
         });
+    }
+    let bypasses_equipped_check = support.proxy_or_host_support
+        || active.skill_types.iter().any(|t| {
+            matches!(
+                t.as_str(),
+                "Minion" | "UsedByProxy" | "UsedByTotem" | "UsedByClone"
+            )
+        });
+    if !support.support_weapon_restrictions.is_empty()
+        && !bypasses_equipped_check
+        && let Some(equipped) = active.equipped_weapon_classes
+    {
+        let restricted_intersection: Vec<String> = if active.weapon_restrictions.is_empty() {
+            Vec::new()
+        } else {
+            equipped
+                .iter()
+                .filter(|class| active.weapon_restrictions.contains(class))
+                .cloned()
+                .collect()
+        };
+        let usable = if !restricted_intersection.is_empty() {
+            restricted_intersection
+        } else {
+            equipped.to_vec()
+        };
+        if !usable.is_empty()
+            && !support
+                .support_weapon_restrictions
+                .iter()
+                .any(|class| usable.contains(class))
+        {
+            return Err(SkillGatingError::IncompatibleWeapon {
+                support: support.support_weapon_restrictions.to_vec(),
+                active: usable,
+            });
+        }
     }
     Ok(())
 }
@@ -661,12 +704,14 @@ pub fn ingest_support_gem_with_ctx(
             exclude_skill_types: &spec.exclude_skill_types,
             require_skill_types: &spec.require_skill_types,
             support_weapon_restrictions: &[],
+            proxy_or_host_support: false,
         },
         &ActiveSkillJudgeInput {
             cannot_be_supported: false,
             from_gem: true,
             skill_types: active_skill_types,
             weapon_restrictions: &[],
+            equipped_weapon_classes: None,
         },
     )?;
 

@@ -15,7 +15,7 @@ use super::conditions::{
 };
 use crate::build::{Build, SocketGroup};
 use crate::build_data::{BuildData, ResolvedSkillLevel};
-use crate::support::judge_group_supports;
+use crate::support::{equipped_weapon_classes, judge_group_supports_with_weapons};
 use pobr_data::catalog::GrantedEffectDef;
 
 use super::item::weapon::{
@@ -75,9 +75,18 @@ pub(super) fn stage_resolve_main_skill(scope: SelectionScope<'_>) -> ResolvedMai
     // `Triggered` to the triggered spell, making the "Triggered Spells deal …" mod
     // family hit + the combat-condition trigger exemption apply per vendor :248).
     // Sorted for determinism.
-    let main_supports = main_skill
+    let equipped_weapons = main_skill
         .as_ref()
-        .map(|(_, group, skill_id)| judge_group_supports(group, data, skill_id, group.from_gem()));
+        .map(|_| equipped_weapon_classes(scope.build, data));
+    let main_supports = main_skill.as_ref().map(|(_, group, skill_id)| {
+        judge_group_supports_with_weapons(
+            group,
+            data,
+            skill_id,
+            group.from_gem(),
+            equipped_weapons.as_deref(),
+        )
+    });
     let connected_supports = match (&main_skill, &main_supports) {
         (Some((_, group, _)), Some(supports)) => {
             connected_support_colours(group, data, &supports.compatible)

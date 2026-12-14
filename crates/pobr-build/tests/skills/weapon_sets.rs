@@ -1336,6 +1336,255 @@ Basket Trap
             spear_hyrris.output().projectile_speed_mod,
             spear_base.output().projectile_speed_mod
         );
+        assert!(
+            spear_hyrris
+                .unsupported_modifier_texts()
+                .iter()
+                .any(|line| {
+                    line.contains("SupportHyrrisDrawPlayer")
+                        && line.contains("LightningSpearPlayer")
+                        && line.contains("incompatible weapon class")
+                        && line.contains("Bow")
+                        && line.contains("Spear")
+                }),
+            "expected incompatible weapon diagnostic for LightningSpearPlayer: {:?}",
+            spear_hyrris.unsupported_modifier_texts()
+        );
+
+        // Broad-class active skill (`FragmentsOfThePastPlayer` accepts Bow, Spear, etc.):
+        // candidate compatibility is true, while runtime calculation checks the equipped weapon.
+        let frag_bow_build = build_skill(
+            "Crude Bow",
+            "FragmentsOfThePastPlayer",
+            Some("SupportHyrrisDrawPlayer"),
+        );
+        let frag_spear_build = build_skill(
+            "Hardwood Spear",
+            "FragmentsOfThePastPlayer",
+            Some("SupportHyrrisDrawPlayer"),
+        );
+        assert!(
+            pobr_build::support::support_group_compatible(&frag_spear_build.socket_groups[0], data),
+            "FragmentsOfThePastPlayer is structurally eligible for SupportHyrrisDrawPlayer"
+        );
+        let frag_bow_base = calculate_with_data_session(
+            &build_skill("Crude Bow", "FragmentsOfThePastPlayer", None),
+            data,
+            &base_options,
+        )
+        .unwrap();
+        let frag_bow_hyrris =
+            calculate_with_data_session(&frag_bow_build, data, &base_options).unwrap();
+        assert_eq!(
+            frag_bow_hyrris.output().projectile_count - frag_bow_base.output().projectile_count,
+            2.0
+        );
+        assert!(
+            (frag_bow_hyrris.output().action_rate / frag_bow_base.output().action_rate - 0.8).abs()
+                < 1e-6
+        );
+        assert!(
+            (frag_bow_base.output().projectile_speed_mod - 0.0).abs() < 1e-6
+                && (frag_bow_hyrris.output().projectile_speed_mod - 0.8).abs() < 1e-6,
+            "Hyrris Draw enables 0.8x projectile speed when adding projectiles to FragmentsOfThePastPlayer: {} -> {}",
+            frag_bow_base.output().projectile_speed_mod,
+            frag_bow_hyrris.output().projectile_speed_mod
+        );
+        // Same check on its child fragment effect (`mainActiveSkill = 2`, `FragmentsOfThePastFragmentPlayer`)
+        // which has `base_is_projectile` + baseline projectiles and inherits the host's weapon list.
+        let frag_child = |weapon: &str, sup: Option<&str>| {
+            let mut b = build_skill(weapon, "FragmentsOfThePastPlayer", sup);
+            b.socket_groups[0].main_active_skill = Some(2);
+            b
+        };
+        let frag_child_bow_base =
+            calculate_with_data_session(&frag_child("Crude Bow", None), data, &base_options)
+                .unwrap();
+        let frag_child_bow_hyrris = calculate_with_data_session(
+            &frag_child("Crude Bow", Some("SupportHyrrisDrawPlayer")),
+            data,
+            &base_options,
+        )
+        .unwrap();
+        assert_eq!(
+            frag_child_bow_hyrris.output().projectile_count
+                - frag_child_bow_base.output().projectile_count,
+            2.0
+        );
+        assert!(
+            (frag_child_bow_hyrris.output().projectile_speed_mod
+                / frag_child_bow_base.output().projectile_speed_mod
+                - 0.8)
+                .abs()
+                < 1e-6
+        );
+        let frag_child_spear_base =
+            calculate_with_data_session(&frag_child("Hardwood Spear", None), data, &base_options)
+                .unwrap();
+        let frag_child_spear_hyrris = calculate_with_data_session(
+            &frag_child("Hardwood Spear", Some("SupportHyrrisDrawPlayer")),
+            data,
+            &base_options,
+        )
+        .unwrap();
+        assert_eq!(
+            frag_child_spear_hyrris.output().projectile_count,
+            frag_child_spear_base.output().projectile_count
+        );
+        assert_eq!(
+            frag_child_spear_hyrris.output().projectile_speed_mod,
+            frag_child_spear_base.output().projectile_speed_mod
+        );
+        assert!(
+            frag_child_spear_hyrris
+                .unsupported_modifier_texts()
+                .iter()
+                .any(|line| {
+                    line.contains("SupportHyrrisDrawPlayer")
+                        && line.contains("FragmentsOfThePastFragmentPlayer")
+                        && line.contains("incompatible weapon class")
+                        && line.contains("Bow")
+                        && line.contains("Spear")
+                })
+        );
+        assert!(
+            !frag_bow_hyrris
+                .unsupported_modifier_texts()
+                .iter()
+                .any(|line| line.contains("SupportHyrrisDrawPlayer")
+                    && line.contains("incompatible weapon class")),
+            "Crude Bow should not emit incompatible-weapon diagnostic: {:?}",
+            frag_bow_hyrris.unsupported_modifier_texts()
+        );
+        let frag_spear_base = calculate_with_data_session(
+            &build_skill("Hardwood Spear", "FragmentsOfThePastPlayer", None),
+            data,
+            &base_options,
+        )
+        .unwrap();
+        let frag_spear_hyrris =
+            calculate_with_data_session(&frag_spear_build, data, &base_options).unwrap();
+        assert_eq!(
+            frag_spear_hyrris.output().projectile_count,
+            frag_spear_base.output().projectile_count
+        );
+        assert_eq!(
+            frag_spear_hyrris.output().action_rate,
+            frag_spear_base.output().action_rate
+        );
+        assert_eq!(
+            frag_spear_hyrris.output().projectile_speed_mod,
+            frag_spear_base.output().projectile_speed_mod
+        );
+        assert!(
+            frag_spear_hyrris
+                .unsupported_modifier_texts()
+                .iter()
+                .any(|line| {
+                    line.contains("SupportHyrrisDrawPlayer")
+                        && line.contains("FragmentsOfThePastPlayer")
+                        && line.contains("incompatible weapon class")
+                        && line.contains("Bow")
+                        && line.contains("Spear")
+                }),
+            "Hardwood Spear must emit incompatible weapon diagnostic for FragmentsOfThePastPlayer: {:?}",
+            frag_spear_hyrris.unsupported_modifier_texts()
+        );
+
+        // Multi-effect trap (`FreezingTrapThrowPlayer` ordinal 3 = `IceFragmentsFreezingTrapPlayer`):
+        // child effect inherits the TrapTool restriction from its host gem, so Bow-only Hyrris's
+        // Draw is rejected by both group compatibility and runtime calculation.
+        let make_trap_frag = |with_hyrris: bool| {
+            let mut b = build_skill("Basket Trap", "FreezingTrapThrowPlayer", None);
+            b.socket_groups[0].main_active_skill = Some(3);
+            if with_hyrris {
+                b.socket_groups[0] = b.socket_groups[0]
+                    .clone()
+                    .with_gem_skill("SupportHyrrisDrawPlayer", 1);
+            }
+            b
+        };
+        let trap_frag_hyrris_build = make_trap_frag(true);
+        assert!(
+            !pobr_build::support::support_group_compatible(
+                &trap_frag_hyrris_build.socket_groups[0],
+                data,
+            ),
+            "SupportHyrrisDrawPlayer must fail group compatibility for FreezingTrapThrowPlayer"
+        );
+        let trap_frag_base =
+            calculate_with_data_session(&make_trap_frag(false), data, &base_options).unwrap();
+        let trap_frag_hyrris =
+            calculate_with_data_session(&trap_frag_hyrris_build, data, &base_options).unwrap();
+        assert_eq!(
+            trap_frag_hyrris.output().projectile_count,
+            trap_frag_base.output().projectile_count
+        );
+        assert_eq!(
+            trap_frag_hyrris.output().action_rate,
+            trap_frag_base.output().action_rate
+        );
+        assert_eq!(
+            trap_frag_hyrris.output().projectile_speed_mod,
+            trap_frag_base.output().projectile_speed_mod
+        );
+        assert!(
+            trap_frag_hyrris
+                .unsupported_modifier_texts()
+                .iter()
+                .any(|line| {
+                    line.contains("SupportHyrrisDrawPlayer")
+                        && line.contains("IceFragmentsFreezingTrapPlayer")
+                        && line.contains("incompatible weapon class")
+                        && line.contains("Bow")
+                        && line.contains("TrapTool")
+                }),
+            "expected incompatible weapon diagnostic for IceFragmentsFreezingTrapPlayer: {:?}",
+            trap_frag_hyrris.unsupported_modifier_texts()
+        );
+
+        // Multi-active-skill group (`IceShotPlayer` + `LightningSpearPlayer` + `SupportHyrrisDrawPlayer`,
+        // selecting `LightningSpearPlayer`): no warning when Crude Bow is equipped (valid for Ice Shot),
+        // warning emitted when Hardwood Spear is equipped (valid for neither active skill).
+        let multi_active = |weapon: &str| {
+            let mut group = SocketGroup::new()
+                .with_slot("weapon1")
+                .with_gem_skill("IceShotPlayer", 20)
+                .with_gem_skill("LightningSpearPlayer", 20)
+                .with_gem_skill("SupportHyrrisDrawPlayer", 1);
+            group.main_active_skill = Some(2);
+            Build::new()
+                .with_character(CharacterIdentity {
+                    level: 90,
+                    class_name: "Ranger".into(),
+                    ascendancy_name: String::new(),
+                })
+                .set_item(EquipmentSlot::Weapon1, mk_item(weapon))
+                .add_socket_group(group)
+        };
+        let multi_bow =
+            calculate_with_data_session(&multi_active("Crude Bow"), data, &base_options).unwrap();
+        assert!(
+            !multi_bow
+                .unsupported_modifier_texts()
+                .iter()
+                .any(|line| line.contains("SupportHyrrisDrawPlayer")
+                    && line.contains("incompatible weapon class")),
+            "SupportHyrrisDrawPlayer targeting sibling IceShotPlayer on Bow must not warn: {:?}",
+            multi_bow.unsupported_modifier_texts()
+        );
+        let multi_spear =
+            calculate_with_data_session(&multi_active("Hardwood Spear"), data, &base_options)
+                .unwrap();
+        assert!(
+            multi_spear
+                .unsupported_modifier_texts()
+                .iter()
+                .any(|line| line.contains("SupportHyrrisDrawPlayer")
+                    && line.contains("incompatible weapon class")),
+            "SupportHyrrisDrawPlayer unusable on any active skill with Spear must warn: {:?}",
+            multi_spear.unsupported_modifier_texts()
+        );
 
         // Control: Multishot I shares support_scattershot_skill_speed_+%_final and still supports spells.
         let fireball_base_build = build_skill("Wooden Club", "FireballPlayer", None);
