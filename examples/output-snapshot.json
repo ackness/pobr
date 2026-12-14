@@ -1,6 +1,6 @@
 {
   "schema": "pobr-output-snapshot/v1",
-  "runtime_identity": "a03e4a6c86272b43649f098ed787f197ee3b32de28219647b45cb2853aaf2cd9",
+  "runtime_identity": "9a9c8656025f2e8a873b9f48afd10786fd06a18c8202ba4b4497c2130d3133e7",
   "engine_version": "0.1.2",
   "builds": {
     "examples/demo-bd-test/builds/druid-oracle-comet": {
@@ -2487,7 +2487,7 @@
       "PoisonDPS": "0.000000",
       "SpellBlockChance": "0.000000",
       "Spirit": "404.000000",
-      "SpiritUnreserved": "19.000000",
+      "SpiritUnreserved": "37.000000",
       "Str": "49.000000",
       "TotalDPS": "0.000000",
       "TotalDotDPS": "0.000000",
