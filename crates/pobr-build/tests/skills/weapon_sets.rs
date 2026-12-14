@@ -300,6 +300,20 @@ fn weapon_restricted_attacks_take_levels_from_the_usable_set() {
         ("EscapeShotPlayer", 1, "Crude Bow", "", 2),
         ("Melee1HMacePlayer", 20, "Flanged Mace", "", 24),
         ("BoneshatterPlayer", 1, "Oak Greathammer", "", 5),
+        (
+            "FireTrapPlayer",
+            20,
+            "Basket Trap",
+            "+2 to Level of all Fire Skills",
+            22,
+        ),
+        (
+            "FireTrapThrowPlayer",
+            20,
+            "Basket Trap",
+            "+2 to Level of all Fire Skills",
+            22,
+        ),
     ] {
         let mut build = Build::new()
             .add_socket_group(SocketGroup::new().with_gem_skill("FireballPlayer", 1))
@@ -454,4 +468,273 @@ fn energy_sources_are_evaluated_only_in_their_weapon_context() {
         crowded.output().energy_trigger_source.as_deref(),
         Some("FireballPlayer")
     );
+}
+
+#[test]
+fn trap_skills_autobind_to_trap_tool_set_and_1_0_supports_scale_without_unknowns() {
+    let data = data();
+    let base_options = DataOrchestratorOptions::default();
+
+    // Weapon Set 1 has a Wooden Club; Weapon Set 2 has Basket Trap (TrapTool).
+    // An unbound Fire Trap group must auto-bind away from Set 1 to Set 2 (unresolved when
+    // Set 1 is active, resolved with non-zero DPS when Set 2 is active).
+    let trap_xml = |use_second: bool, supports: &str| {
+        format!(
+            r#"<PathOfBuilding2>
+<Build level="80" className="Ranger" ascendClassName="None" mainSocketGroup="1"/>
+<Items activeItemSet="1">
+<Item id="1">Rarity: NORMAL
+Wooden Club
+</Item>
+<Item id="2">Rarity: NORMAL
+Basket Trap
+</Item>
+<ItemSet id="1" useSecondWeaponSet="{use_second}">
+<Slot name="Weapon 1" itemId="1"/>
+<Slot name="Weapon 1 Swap" itemId="2"/>
+</ItemSet>
+</Items>
+<Skills activeSkillSet="1"><SkillSet id="1">
+<Skill enabled="true"><Gem enabled="true" level="20" nameSpec="Fire Trap" quality="0" skillId="FireTrapPlayer"/>{supports}</Skill>
+</SkillSet></Skills>
+</PathOfBuilding2>"#
+        )
+    };
+
+    let trap_set1 = import_build(&trap_xml(false, ""))
+        .expect("import Fire Trap Set 1")
+        .build;
+    assert_eq!(
+        pobr_build::resolve_main_skill_selection(&trap_set1, data),
+        None,
+        "unbound FireTrapPlayer should auto-bind away from Set 1 (Wooden Club) to Set 2 (TrapTool)"
+    );
+
+    let trap_plain_import = import_build(&trap_xml(true, "")).expect("import Fire Trap Set 2");
+    assert_eq!(
+        trap_plain_import.build.socket_groups[0].weapon_set, None,
+        "XML does not pin weapon set explicitly"
+    );
+    assert_eq!(
+        pobr_build::resolve_main_skill_selection(&trap_plain_import.build, data),
+        Some((0, 1, "FireTrapPlayer".into()))
+    );
+    let trap_plain_diag = pobr_build::diagnose(&trap_plain_import.build, data, &base_options)
+        .expect("diagnose Fire Trap");
+    assert!(
+        trap_plain_diag.session.output().dps > 0.0,
+        "FireTrapPlayer on active Set 2 TrapTool should deal non-zero DPS, got {}",
+        trap_plain_diag.session.output().dps
+    );
+    assert!(trap_plain_diag.session.output().total_hit_avg > 0.0);
+
+    let ignite_options = DataOrchestratorOptions {
+        extra_modifier_texts: vec!["100% chance to Ignite".into()],
+        ..Default::default()
+    };
+    let trap_ignite_plain =
+        calculate_with_data_session(&trap_plain_import.build, data, &ignite_options)
+            .expect("calc Fire Trap with ignite");
+    let trap_supported_import = import_build(&trap_xml(
+        true,
+        r#"<Gem enabled="true" level="1" nameSpec="Deadly Ignites III" quality="0" skillId="SupportDeadlyIgnitesPlayerThree"/>
+<Gem enabled="true" level="1" nameSpec="Prolonged Electrocution" quality="0" skillId="SupportProlongedElectrocutionPlayer"/>"#,
+    ))
+    .expect("import supported Fire Trap");
+    let trap_supported_diag =
+        pobr_build::diagnose(&trap_supported_import.build, data, &ignite_options)
+            .expect("diagnose supported Fire Trap");
+    let hit_ratio = trap_supported_diag.session.output().total_hit_avg
+        / trap_ignite_plain.output().total_hit_avg;
+    assert!((hit_ratio - 0.6).abs() < 1e-6, "hit ratio {hit_ratio}");
+    assert!(
+        trap_supported_diag.session.output().ignite_dps > trap_ignite_plain.output().ignite_dps,
+        "Deadly Ignites III should increase ignite DPS: {} -> {}",
+        trap_ignite_plain.output().ignite_dps,
+        trap_supported_diag.session.output().ignite_dps
+    );
+
+    // FireTrapThrowPlayer also auto-binds (ThrowsTrap -> TrapTool) and maps SupportMultiTrapPlayer.
+    let multi_trap_xml = |use_second: bool| {
+        format!(
+            r#"<PathOfBuilding2>
+<Build level="80" className="Ranger" ascendClassName="None" mainSocketGroup="1"/>
+<Items activeItemSet="1">
+<Item id="1">Rarity: NORMAL
+Wooden Club
+</Item>
+<Item id="2">Rarity: NORMAL
+Basket Trap
+</Item>
+<ItemSet id="1" useSecondWeaponSet="{use_second}">
+<Slot name="Weapon 1" itemId="1"/>
+<Slot name="Weapon 1 Swap" itemId="2"/>
+</ItemSet>
+</Items>
+<Skills activeSkillSet="1"><SkillSet id="1">
+<Skill enabled="true"><Gem enabled="true" level="20" nameSpec="Fire Trap" quality="0" skillId="FireTrapThrowPlayer"/>
+<Gem enabled="true" level="1" nameSpec="Cluster Traps" quality="0" skillId="SupportMultiTrapPlayer"/></Skill>
+</SkillSet></Skills>
+</PathOfBuilding2>"#
+        )
+    };
+    let multi_trap_set1 = import_build(&multi_trap_xml(false))
+        .expect("import FireTrapThrow Set 1")
+        .build;
+    assert_eq!(
+        pobr_build::resolve_main_skill_selection(&multi_trap_set1, data),
+        None
+    );
+    let multi_trap_build = import_build(&multi_trap_xml(true))
+        .expect("import FireTrapThrow Set 2")
+        .build;
+    assert_eq!(
+        pobr_build::resolve_main_skill_selection(&multi_trap_build, data),
+        Some((0, 1, "FireTrapThrowPlayer".into()))
+    );
+    let multi_trap_diag =
+        pobr_build::diagnose(&multi_trap_build, data, &base_options).expect("diagnose multi trap");
+    assert_eq!(
+        multi_trap_diag
+            .main_skill
+            .as_ref()
+            .map(|m| m.skill_id.as_str()),
+        Some("FireTrapThrowPlayer")
+    );
+    let dmg_more = multi_trap_diag.session.mod_db().more(
+        multi_trap_diag.session.config(),
+        &[pobr_data::modifier::ModName::from("Damage")],
+    );
+    assert!(
+        (dmg_more - 0.7).abs() < 1e-6,
+        "SupportMultiTrapPlayer (-30% more Damage) should apply via Set 2 auto-binding, got {dmg_more}"
+    );
+
+    // Verify Meginord's Pride (+20% more), Long Fuse (+30% more), Echoing Cry (-40% more dmg / -50% more AoE),
+    // and Decay (-25% more) on valid target active skills without unknown_stats entries for the mapped stats.
+    let club = Item {
+        base: ItemBaseId::from("Wooden Club"),
+        rarity: ItemRarity::Normal,
+        quality: 0,
+        corrupted: false,
+        implicit_texts: vec![],
+        modifier_texts: vec![],
+        enchant_texts: vec![],
+        rolled_defence: RolledDefence::default(),
+        socketed: Vec::new(),
+        parsed_stats: vec![],
+    };
+    let build_skill = |active_id: &str, support_id: Option<&str>| {
+        let mut group = SocketGroup::new().with_gem_skill(active_id, 20);
+        if let Some(sup) = support_id {
+            group = group.with_gem_skill(sup, 1);
+        }
+        Build::new()
+            .with_character(CharacterIdentity {
+                level: 80,
+                class_name: "Warrior".into(),
+                ascendancy_name: String::new(),
+            })
+            .set_item(EquipmentSlot::Weapon1, club.clone())
+            .add_socket_group(group)
+    };
+
+    let meginord_base =
+        calculate_with_data_session(&build_skill("BoneshatterPlayer", None), data, &base_options)
+            .unwrap();
+    let meginord_diag = pobr_build::diagnose(
+        &build_skill("BoneshatterPlayer", Some("SupportMeginordsPridePlayer")),
+        data,
+        &base_options,
+    )
+    .unwrap();
+    let meginord_ratio =
+        meginord_diag.session.output().total_hit_avg / meginord_base.output().total_hit_avg;
+    assert!(
+        (meginord_ratio - 1.2).abs() < 1e-6,
+        "Meginord ratio {meginord_ratio}"
+    );
+
+    let long_fuse_base =
+        calculate_with_data_session(&build_skill("EarthquakePlayer", None), data, &base_options)
+            .unwrap();
+    let long_fuse_diag = pobr_build::diagnose(
+        &build_skill("EarthquakePlayer", Some("SupportLongFusePlayer")),
+        data,
+        &base_options,
+    )
+    .unwrap();
+    let long_fuse_ratio =
+        long_fuse_diag.session.output().total_hit_avg / long_fuse_base.output().total_hit_avg;
+    assert!(
+        (long_fuse_ratio - 1.3).abs() < 1e-6,
+        "Long Fuse ratio {long_fuse_ratio}"
+    );
+
+    let cry_base =
+        calculate_with_data_session(&build_skill("InfernalCryPlayer", None), data, &base_options)
+            .unwrap();
+    let cry_diag = pobr_build::diagnose(
+        &build_skill("InfernalCryPlayer", Some("SupportEchoingCryPlayer")),
+        data,
+        &base_options,
+    )
+    .unwrap();
+    let cry_aoe_ratio = cry_diag.session.output().aoe_area_mod / cry_base.output().aoe_area_mod;
+    assert!(
+        (cry_aoe_ratio - 0.5).abs() < 1e-6,
+        "Echoing Cry AoE ratio {cry_aoe_ratio}"
+    );
+    let cry_dmg_more = cry_diag.session.mod_db().more(
+        cry_diag.session.config(),
+        &[pobr_data::modifier::ModName::from("Damage")],
+    );
+    assert!(
+        (cry_dmg_more - 0.6).abs() < 1e-6,
+        "Echoing Cry Damage more {cry_dmg_more}"
+    );
+
+    let decay_base =
+        calculate_with_data_session(&build_skill("ContagionPlayer", None), data, &base_options)
+            .unwrap();
+    let decay_diag = pobr_build::diagnose(
+        &build_skill("ContagionPlayer", Some("SupportDecayPlayer")),
+        data,
+        &base_options,
+    )
+    .unwrap();
+    assert!(decay_base.output().total_dot_dps > 0.0);
+    let decay_ratio = decay_diag.session.output().total_dot_dps / decay_base.output().total_dot_dps;
+    assert!(
+        (decay_ratio - 0.75).abs() < 1e-6,
+        "Decay DoT ratio {decay_ratio}"
+    );
+
+    let mapped_support_stats = [
+        "support_echoing_cry_damage_+%_final",
+        "support_echoing_cry_area_of_effect_+%_final",
+        "support_stronger_ignites_hit_damage_+%_final",
+        "support_stronger_ignites_ignite_effect_+%_final",
+        "support_decay_damage_+%_final",
+        "support_meginord_damage_+%_final",
+        "support_clustertrap_damage_+%_final",
+        "support_long_fuse_detonation_damage_+%_final",
+        "active_skill_electrocute_duration_+%_final",
+    ];
+    for diag in [
+        &trap_supported_diag,
+        &multi_trap_diag,
+        &meginord_diag,
+        &long_fuse_diag,
+        &cry_diag,
+        &decay_diag,
+    ] {
+        for (_, stat) in &diag.unknown_stats {
+            assert!(
+                !mapped_support_stats.contains(&stat.as_str()),
+                "mapped stat unexpectedly reported unknown: {stat} (all: {:?})",
+                diag.unknown_stats
+            );
+        }
+    }
 }

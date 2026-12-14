@@ -514,6 +514,29 @@ fn skill_modifiers_impl(stat: &str, value: f64) -> Option<Vec<Modifier>> {
         "support_derange_damage_over_time_+%_final" => Some(vec![
             Modifier::number("Damage", ModType::More, value).with_flags(ModFlags::DOT),
         ]),
+        // 1.0 support gem MORE multipliers missing from the legacy stat map.
+        "support_echoing_cry_damage_+%_final"
+        | "support_decay_damage_+%_final"
+        | "support_meginord_damage_+%_final"
+        | "support_clustertrap_damage_+%_final"
+        | "support_long_fuse_detonation_damage_+%_final" => {
+            Some(vec![Modifier::number("Damage", ModType::More, value)])
+        }
+        "support_echoing_cry_area_of_effect_+%_final" => {
+            Some(vec![Modifier::number("AreaOfEffect", ModType::More, value)])
+        }
+        "support_stronger_ignites_hit_damage_+%_final" => Some(vec![
+            Modifier::number("Damage", ModType::More, value).with_flags(ModFlags::HIT),
+        ]),
+        "support_stronger_ignites_ignite_effect_+%_final" => Some(vec![
+            Modifier::number("AilmentMagnitude", ModType::More, value)
+                .with_keyword_flags(KeywordFlags::IGNITE),
+        ]),
+        "active_skill_electrocute_duration_+%_final" => Some(vec![Modifier::number(
+            "ElectrocuteDuration",
+            ModType::More,
+            value,
+        )]),
         "support_charge_inhibitor_damage_+%_final_if_you_have_charge" => Some(vec![
             Modifier::number("Damage", ModType::More, value)
                 .with_tag(while_holding("TotalCharges")),
@@ -3104,6 +3127,50 @@ mod tests {
                 5.0
             ),
             None
+        );
+    }
+
+    #[test]
+    fn season_1_0_support_stats_map_more_multipliers() {
+        for (stat, value) in [
+            ("support_echoing_cry_damage_+%_final", -40.0),
+            ("support_decay_damage_+%_final", -25.0),
+            ("support_meginord_damage_+%_final", 20.0),
+            ("support_clustertrap_damage_+%_final", -30.0),
+            ("support_long_fuse_detonation_damage_+%_final", 35.0),
+        ] {
+            let mods = skill_modifiers(stat, value).unwrap();
+            assert_eq!(
+                mods,
+                vec![Modifier::number("Damage", ModType::More, value)],
+                "{stat}"
+            );
+        }
+
+        assert_eq!(
+            skill_modifiers("support_echoing_cry_area_of_effect_+%_final", -50.0),
+            Some(vec![Modifier::number("AreaOfEffect", ModType::More, -50.0)])
+        );
+        assert_eq!(
+            skill_modifiers("support_stronger_ignites_hit_damage_+%_final", -40.0),
+            Some(vec![
+                Modifier::number("Damage", ModType::More, -40.0).with_flags(ModFlags::HIT)
+            ])
+        );
+        assert_eq!(
+            skill_modifiers("support_stronger_ignites_ignite_effect_+%_final", 150.0),
+            Some(vec![
+                Modifier::number("AilmentMagnitude", ModType::More, 150.0)
+                    .with_keyword_flags(KeywordFlags::IGNITE)
+            ])
+        );
+        assert_eq!(
+            skill_modifiers("active_skill_electrocute_duration_+%_final", 25.0),
+            Some(vec![Modifier::number(
+                "ElectrocuteDuration",
+                ModType::More,
+                25.0
+            )])
         );
     }
 }

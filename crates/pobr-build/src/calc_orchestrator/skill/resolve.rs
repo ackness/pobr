@@ -459,6 +459,8 @@ pub(crate) fn required_weapon_classes(
         Some(&["Bow"])
     } else if has("CrossbowSkill") || has("CrossbowAmmoSkill") || has("Grenade") {
         Some(&["Crossbow"])
+    } else if has("ThrowsTrap") || has("TriggeredByTrap") {
+        Some(&["TrapTool"])
     } else if matches!(
         effect.id.as_str(),
         "BoneshatterPlayer" | "Melee1HMacePlayer"
