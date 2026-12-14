@@ -37,6 +37,11 @@ pub const MAIM_BASE_DURATION: f64 = 4.0;
 pub const BLIND_BASE_DURATION: f64 = 4.0;
 /// GameConstants `BaseMaximumInfusionCount`.
 pub const BASE_MAXIMUM_INFUSIONS: f64 = 3.0;
+/// 1.0 GameConstants `ImpaleMaximumStacks`.
+pub const BASE_MAXIMUM_IMPALES: f64 = 20.0;
+/// 1.0 GameConstants `ImpalePercentage` and `SpectralImpaleAoEDamagePercentage`.
+const IMPALE_STORED_FRACTION: f64 = 0.30;
+const SPECTRAL_IMPALE_EXPLOSION_FRACTION: f64 = 0.60;
 /// KeywordPopups Surrounded: 3 metres, in the engine's tenths of a metre.
 pub const SURROUNDED_BASE_RADIUS: f64 = 30.0;
 
@@ -168,6 +173,7 @@ impl ScaledTerms {
 pub struct EffectTerms {
     pub armour_break: ArmourBreakTerms,
     pub pin: PinApplicationTerms,
+    pub impale: ImpaleTerms,
     /// Daze, Maim and Blind, in [`DEBUFFS`] order.
     pub uptime: [DebuffUptimeTerms; 3],
     /// Fire, Cold and Lightning maximum Infusions (base + added).
@@ -178,6 +184,116 @@ pub struct EffectTerms {
     pub curse_delay: ScaledTerms,
     /// Remnants per use: 1 + chance / 100 (`added` is the chance).
     pub remnants: ScaledTerms,
+}
+
+/// Static Impale figures for the selected skill and the configured target.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ImpaleTerms {
+    pub maximum: f64,
+    /// Pre-mitigation damage stored by one newly inflicted stack.
+    pub stored_per_stack: f64,
+    /// Pre-mitigation Chaos area damage when one such stack is extracted.
+    pub spectral_explosion_per_stack: f64,
+    /// Expected number of pre-existing stacks extracted by a landed hit.
+    pub extracted_per_hit: f64,
+}
+
+pub(super) fn impale_limit(db: &ModDb, cfg: &CalcConfig) -> f64 {
+    (BASE_MAXIMUM_IMPALES + base(db, &global_cfg(cfg), "AdditionalMaximumImpales")).max(0.0)
+}
+
+pub(super) fn configured_impales(env: &Env, maximum: f64) -> f64 {
+    let cfg = env
+        .cfg
+        .clone()
+        .with_condition("Combat", env.cfg.mode_combat);
+    env.enemy
+        .mod_db
+        .get_multiplier("ImpaleStacks", &cfg)
+        .floor()
+        .clamp(0.0, maximum)
+}
+
+fn impale_terms(env: &Env, pre_mitigation: &[(DamageType, f64)], hit_rate: f64) -> ImpaleTerms {
+    let db = &env.player.mod_db;
+    let mut terms = ImpaleTerms {
+        maximum: impale_limit(db, &env.cfg),
+        ..Default::default()
+    };
+    if hit_rate <= 0.0 {
+        return terms;
+    }
+
+    let available = env
+        .cfg
+        .multiplier(super::PassMultiplier::ImpalesOnTarget.as_str());
+    if available == 0.0
+        && db.named("ImpalesOnHit").next().is_none()
+        && db.named("ImpalesOnHitPerMonsterPower").next().is_none()
+    {
+        return terms;
+    }
+    let mut landed = 0.0;
+    let mut inflicted = 0.0;
+    let mut spectral = 0.0;
+    let output = &env.player.output;
+    for (hand, cfg, _) in super::perform::pass_scopes(env) {
+        let hand = match hand {
+            crate::HandTag::Single | crate::HandTag::MainHand => output.main_hand.as_ref(),
+            crate::HandTag::OffHand => output.off_hand.as_ref(),
+        };
+        let cfg = hit_cfg(&cfg);
+        let hit_chance = hand.map_or(output.hit_chance, |hand| hand.hit_chance);
+        landed += hit_chance;
+        // Graven Stakes is a single-weapon attack. Target Power changes how
+        // many Impales it applies, which does not change the damage per stack.
+        let count = base(db, &cfg, "ImpalesOnHit").max(0.0)
+            + f64::from(u8::from(db.flag(&cfg, "ImpalesOnHitPerMonsterPower")));
+        if count > 0.0 && !db.flag(&cfg, "CannotImpale") {
+            let cold_can_impale = db.flag(&cfg, "ColdCanImpale");
+            let basis: f64 = hand
+                .map_or(pre_mitigation, |hand| hand.stored_combined_avg.as_slice())
+                .iter()
+                .filter(|(kind, _)| {
+                    *kind == DamageType::Physical || (*kind == DamageType::Cold && cold_can_impale)
+                })
+                .map(|(_, damage)| damage)
+                .sum();
+            let magnitude = ["ImpaleEffect"];
+            let stored = basis
+                * IMPALE_STORED_FRACTION
+                * (1.0 + db.sum_by_name(ModType::Inc, &cfg, &magnitude) / 100.0).max(0.0)
+                * db.more_by_name(&cfg, &magnitude);
+            let weight = count.min(terms.maximum) * hit_chance;
+            terms.stored_per_stack += weight * stored;
+            inflicted += weight;
+            if db.flag(&cfg, "SpectralImpales") {
+                terms.spectral_explosion_per_stack +=
+                    weight * stored * SPECTRAL_IMPALE_EXPLOSION_FRACTION;
+                spectral += weight;
+            }
+            // 1.0 Impale tooltip: a hit capable of inflicting Impale cannot extract.
+            continue;
+        }
+        if (cfg.is_attack() || (cfg.is_spell() && db.flag(&cfg, "SpellsCanExtractImpale")))
+            && !db.flag(&cfg, "CannotExtractImpale")
+        {
+            let extra = base(db, &cfg, "AdditionalImpalesExtracted").max(0.0);
+            // Each full 100% guarantees an extra, with one roll for the remainder.
+            let chance = base(db, &cfg, "SurpassingAdditionalImpaleExtractionChance").max(0.0);
+            terms.extracted_per_hit += hit_chance * available.min(1.0 + extra + chance / 100.0);
+        }
+    }
+    if inflicted > 0.0 {
+        terms.stored_per_stack /= inflicted;
+    }
+    if spectral > 0.0 {
+        terms.spectral_explosion_per_stack /= spectral;
+    }
+    if landed > 0.0 {
+        terms.extracted_per_hit /= landed;
+    }
+    terms
 }
 
 /// Pin application requirements, not a prediction of the enemy's current state.
@@ -534,7 +650,11 @@ fn pin_application_terms(env: &Env, hit_rate: f64) -> PinApplicationTerms {
 
 /// `combined` is the selected hit's per-type damage (mitigated in effective
 /// mode), the same input Heavy Stun and Pin buildup read.
-pub(super) fn fill(env: &mut Env, combined: &[(DamageType, f64)]) {
+pub(super) fn fill(
+    env: &mut Env,
+    combined: &[(DamageType, f64)],
+    pre_mitigation: &[(DamageType, f64)],
+) {
     let hit_rate = landed_hit_rate(env);
     let db = &env.player.mod_db;
     let cfg = &env.cfg;
@@ -545,6 +665,7 @@ pub(super) fn fill(env: &mut Env, combined: &[(DamageType, f64)]) {
     let terms = EffectTerms {
         armour_break: armour_break_terms(env, combined, hit_rate),
         pin: pin_application_terms(env, hit_rate),
+        impale: impale_terms(env, pre_mitigation, hit_rate),
         uptime: uptime_terms(env, hit_rate),
         infusions: INFUSIONS.map(|(_, name)| {
             scaled(

@@ -179,9 +179,31 @@ fn integrated_efficiency_counts_each_colour_of_connected_support() {
     assert!((ratio - 1.2).abs() < 1e-3, "damage ratio {ratio}");
 }
 
-/// Crystallised Immunities (5332): strictly more than half, not just the
-/// largest colour. SkillGems gives Ancestral Call 100% Str/red, Fork 100%
-/// Dex/green and Magnified Effect 100% Int/blue. Immunity means 100% avoidance.
+#[test]
+fn white_supports_can_tie_a_colour_but_grant_no_immunity_themselves() {
+    let white = r#"<Gem enabled="true" gemId="Metadata/Items/Gem/SupportGemBreachlordsRift" skillId="SupportBreachlordsRift" level="1"/>"#;
+    for (count, ignite) in [(0, 100.0), (1, 0.0), (2, 0.0)] {
+        let xml = xml_with_red_supports(1).replace("</SkillSet>", &format!(
+            r#"<Skill enabled="true">{}</Skill></SkillSet>"#, white.repeat(count)
+        )).replace("</PathOfBuilding2>",
+            r#"<Tree activeSpec="1"><Spec nodes="5332" treeVersion="1_0"/></Tree></PathOfBuilding2>"#);
+        let build = parse_build(&xml).unwrap();
+        let out = calculate_with_data(
+            &build,
+            load_build_data(),
+            &DataOrchestratorOptions::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            [out.avoid_ignite, out.avoid_shock, out.avoid_chill],
+            [ignite, 0.0, 0.0]
+        );
+    }
+}
+
+/// Legacy Crystallised Immunities requires strictly more than half. The
+/// current node compares each colour. Ancestral Call is red, Fork is green
+/// and Magnified Effect is blue. Immunity means 100% avoidance.
 #[test]
 fn crystallised_immunities_requires_more_than_half_of_socketed_supports() {
     let data = load_build_data();
@@ -234,11 +256,25 @@ fn crystallised_immunities_requires_more_than_half_of_socketed_supports() {
 <Skill enabled="true"><Gem gemId="Metadata/Items/Gems/SupportGemMagnifiedEffect" skillId="SupportMagnifiedAreaPlayer" enabled="false" level="1"/></Skill>"#);
         let xml = xml_with_red_supports(0).replace("</SkillSet>", &format!("{groups}</SkillSet>"));
         let build = parse_build(&xml).expect("parse synthetic socketed supports");
-        let out = calculate_with_data(&build, &data, &opts).expect("calculate immunity");
+        let out = calculate_with_data(&build, data, &opts).expect("calculate immunity");
         assert_eq!(
             [out.avoid_ignite, out.avoid_shock, out.avoid_chill],
             expected,
             "red/green/blue supports: {counts:?}"
+        );
+
+        let current = xml.replace("</PathOfBuilding2>",
+            r#"<Tree activeSpec="1"><Spec nodes="5332" treeVersion="1_0"/></Tree></PathOfBuilding2>"#);
+        let build = parse_build(&current).unwrap();
+        let out = calculate_with_data(&build, data, &DataOrchestratorOptions::default()).unwrap();
+        let expected = match counts {
+            [2, 1, 1] | [3, 2, 2] => [100.0, 0.0, 0.0],
+            _ => expected,
+        };
+        assert_eq!(
+            [out.avoid_ignite, out.avoid_shock, out.avoid_chill],
+            expected,
+            "current node: {counts:?}"
         );
     }
 }

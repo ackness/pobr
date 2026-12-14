@@ -73,6 +73,19 @@ fn on_kill_recovery_adds_flat_and_percent_of_final_maximum_pools() {
 }
 
 #[test]
+fn poisoning_the_victim_gates_life_on_kill() {
+    for (poisoned, expected) in [(false, 0.0), (true, 45.0)] {
+        let mut session = session(&[
+            "50% increased maximum Life",
+            "Recover 3% of maximum Life on Killing a Poisoned Enemy",
+        ]);
+        session.set_condition("EnemyPoisoned", poisoned);
+        session.perform_minimal().unwrap();
+        assert_eq!(session.output().life_on_kill, expected);
+    }
+}
+
+#[test]
 fn on_kill_recovery_respects_resource_gain_restrictions() {
     for restriction in [
         "CannotGainLife",

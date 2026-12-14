@@ -500,6 +500,39 @@ fn physical_overwhelm_reduces_armour_mitigation_and_maximum_hit() {
 }
 
 #[test]
+fn evasion_grants_chaos_hit_reduction() {
+    let data = data();
+    let hit = single_hit("Chaos", 1000.0);
+    let plain = calc(data, &hit, &["+10000 to Evasion Rating"]);
+    let with = calc(
+        data,
+        &hit,
+        &[
+            "+10000 to Evasion Rating",
+            "42% of Evasion Rating also grants Chaos Damage reduction",
+        ],
+    );
+    let plain_terms = plain.ehp_terms().unwrap();
+    let with_terms = with.ehp_terms().unwrap();
+    // The local game stat contributes 4200 to Chaos hit mitigation, for 30% DR.
+    close(with_terms.mitigation.effective_applied_armour[4], 4200.0);
+    close(with_terms.taken_hit[4], 0.70 * plain_terms.taken_hit[4]);
+    assert!(with.output().chaos_max_hit > plain.output().chaos_max_hit);
+    close(
+        with.output().physical_max_hit,
+        plain.output().physical_max_hit,
+    );
+    close(
+        with_terms.dot_taken[4].multiplier(),
+        plain_terms.dot_taken[4].multiplier(),
+    );
+    close(
+        with_terms.resist_taken_multi[4],
+        plain_terms.resist_taken_multi[4],
+    );
+}
+
+#[test]
 fn hit_category_selects_attack_spell_and_untyped_evasion() {
     let data = data();
     let hit = single_hit("Physical", 100.0);

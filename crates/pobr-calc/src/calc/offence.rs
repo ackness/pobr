@@ -2656,12 +2656,11 @@ pub(crate) fn apply_cooldown_cap(db: &ModDb, cfg: &CalcConfig, uncapped_rate: f6
     if base_cd <= 0.0 && extra_cd <= 0.0 {
         return uncapped_rate;
     }
-    // Stored use count (grenade=3, etc.): when >1, the cooldown isn't
-    // rounded up to the server tick (PoB2 CalcOffence L338-345), sharing the
-    // same source read of SkillStoredUsesBase with perform::fill_skill_mechanics.
+    // A cooldown starts with one use unless the skill supplies a higher base.
+    // Match the displayed cooldown's rounding when an extra use is granted.
     let stored = db
         .sum_by_name(ModType::Base, cfg, &["SkillStoredUsesBase"])
-        .max(0.0) as u32;
+        .max(1.0) as u32;
     let cd = super::skill_mechanics::calc_cooldown(db, cfg, base_cd, stored).cooldown;
     if cd <= 0.0 {
         return uncapped_rate;

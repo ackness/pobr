@@ -134,6 +134,8 @@ pub struct OutputTable {
     pub aura_effect_mod: f64,
     pub curse_effect_mod: f64,
     pub active_minion_limit: f64,
+    /// Maximum Life from the selected skill's Shade stat set, if it provides a base value.
+    pub shade_life: Option<f64>,
     pub explode_chance: f64,
     pub combined_avg_to_monster_life: f64,
     /// One plus the conditional double-critical probability; zero when absent.
@@ -769,6 +771,7 @@ impl Default for OutputTable {
             aura_effect_mod: 0.0,
             curse_effect_mod: 0.0,
             active_minion_limit: 0.0,
+            shade_life: None,
             explode_chance: 0.0,
             combined_avg_to_monster_life: 0.0,
             crit_bifurcates: 0.0,

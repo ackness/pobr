@@ -4,7 +4,7 @@ use super::super::DataOrchestratorOptions;
 use super::super::context::CalculationContext;
 use super::super::skill::resolve::config_enemy_level;
 
-use pobr_calc::Modifier;
+use pobr_calc::{ModTag, Modifier};
 use pobr_data::modifier::ModType;
 use pobr_data::monster::EnemyTier;
 use pobr_data::source::{ModifierSource, SourceId, SourceKind};
@@ -81,6 +81,33 @@ pub(crate) fn skill_base_modifiers(
         set_key,
         quality,
     ));
+    // The skill's ordinary stat map handles guaranteed ground. Otherwise
+    // weight its gain by the chance to count as boosted by that element.
+    if skill_id == "TwisterPlayer"
+        && let Some(gain) = stats
+            .base
+            .iter()
+            .find(|stat| stat.stat == "twister_gain_%_elemental_damage_of_corresponding_type")
+    {
+        for element in ["Fire", "Lightning", "Cold"] {
+            let chance = format!("Wind{element}GroundChance");
+            let origin = ModifierSource::new(SourceId::new(
+                SourceKind::SkillGem,
+                format!("skill.{skill_id}.{}", gain.stat),
+            ))
+            .with_raw_text(gain.stat.clone());
+            mods.push(
+                Modifier::number(
+                    format!("SkillDamageGainAs{element}"),
+                    ModType::Base,
+                    gain.value / 100.0,
+                )
+                .with_origin(origin)
+                .with_tag(ModTag::condition(format!("Twister{element}"), true))
+                .with_tag(ModTag::multiplier(chance, 1.0, Some(100.0))),
+            );
+        }
+    }
     mods
 }
 

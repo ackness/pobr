@@ -1880,3 +1880,94 @@ fn static_defences_projectile_bulwark_uses_incoming_attack_category() {
         }
     }
 }
+
+#[test]
+fn blade_catcher_mitigates_only_enemy_critical_hits() {
+    use pobr_data::passive_tree::{NodeId, PassiveTreeSpec};
+    use pobr_rules::rules::config_interpreter::ConfigInputValue;
+
+    let data = data();
+    let mut without = data.clone();
+    without
+        .passive_nodes
+        .get_mut(&17029)
+        .unwrap()
+        .stats
+        .retain(|line| !line.contains("Defend"));
+    let mut build = build("SparkPlayer").with_tree(PassiveTreeSpec {
+        allocated_nodes: vec![NodeId(17029)],
+        ..Default::default()
+    });
+    build.config.global_modifier_texts = vec!["+5000 to Armour".into()];
+    let inputs = &mut build.config.raw_inputs.values;
+    for (name, value) in [
+        ("enemyPhysicalDamage", 1000.0),
+        ("enemyFireDamage", 0.0),
+        ("enemyColdDamage", 0.0),
+        ("enemyLightningDamage", 0.0),
+        ("enemyChaosDamage", 0.0),
+        ("enemyCritDamage", 50.0),
+    ] {
+        inputs.insert(name.into(), ConfigInputValue::Number(value));
+    }
+    inputs.insert(
+        "enemyDamageType".into(),
+        ConfigInputValue::Text("Spell".into()),
+    );
+
+    for (chance, taken) in [(0.0, 670.0), (25.0, 727.5), (100.0, 900.0)] {
+        build
+            .config
+            .raw_inputs
+            .values
+            .insert("enemyCritChance".into(), ConfigInputValue::Number(chance));
+        let plain = run(&build, &without);
+        let with = run(&build, data);
+        let terms = with.ehp_terms().unwrap();
+
+        // Blade Catcher (17029): an ordinary 1000 hit faces 5000 Armour (33% DR).
+        // The critical 1500 hit faces 10000 Armour (40% DR) before averaging.
+        close(with.output().armour, 5000.0);
+        close(with.output().enemy_crit_chance, chance);
+        close(terms.taken_hit[0], taken);
+        close(
+            terms.damage_reduction[0].taken_multiplier(),
+            taken / (1000.0 + 5.0 * chance),
+        );
+        if chance == 0.0 {
+            close(with.output().total_ehp, plain.output().total_ehp);
+        } else {
+            assert!(with.output().total_ehp > plain.output().total_ehp);
+        }
+        if chance == 100.0 {
+            assert!(with.output().physical_max_hit > plain.output().physical_max_hit);
+        } else {
+            close(
+                with.output().physical_max_hit,
+                plain.output().physical_max_hit,
+            );
+        }
+        if chance == 25.0 {
+            let detail = with.derived_detail("PhysicalTakenHit").unwrap();
+            let value = |id| detail.inputs.iter().find(|input| input.0 == id).unwrap().1;
+            close(value("OrdinaryIncomingDamage"), 1000.0);
+            close(value("CriticalIncomingDamage"), 1500.0);
+            close(value("OrdinaryReductionTakenMultiplier"), 0.67);
+            close(value("CriticalReductionTakenMultiplier"), 0.60);
+        }
+    }
+
+    build
+        .config
+        .global_modifier_texts
+        .push("Defend with 250% of Armour".into());
+    let stronger = run(&build, data);
+    close(
+        stronger
+            .ehp_terms()
+            .unwrap()
+            .mitigation
+            .effective_applied_armour[0],
+        12500.0,
+    );
+}

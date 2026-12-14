@@ -226,6 +226,12 @@ pub(super) fn fill_sidebar(env: &mut Env) {
         .max_of_by_name(ModType::Base, cfg, &["SelectedMinionLimit"])
         .max(0.0)
         .floor();
+    // The selected stat set supplies skill_shade_base_maximum_life for the
+    // Shade it creates. Only apply Shade modifiers where that base is known.
+    let shade_life_base = db.sum_by_name(ModType::Base, cfg, &["ShadeLifeBase"]);
+    if shade_life_base > 0.0 {
+        out.shade_life = Some((shade_life_base * factor(db, cfg, &["ShadeLife"])).round());
+    }
     out.explode_chance = db
         .sum_by_name(ModType::Base, cfg, &["EnemyExplodeChance"])
         .clamp(0.0, 100.0);

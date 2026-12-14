@@ -71,6 +71,28 @@ fn close(actual: f64, expected: f64) {
 }
 
 #[test]
+fn ground_chances_scale_twister_once_per_element() {
+    let data = data();
+    let chances = ring(&[
+        "Wind Skills which can be boosted by Elemental Ground Surfaces have:",
+        "26% chance to count as being boosted by Ignited Ground,",
+        "25% chance to count as being boosted by Shocked Ground,",
+        "44% chance to count as being boosted by Chilled Ground",
+    ]);
+    let build = twister_build().set_item(EquipmentSlot::Ring1, chances);
+    let weighted = run(&build, data);
+    assert!(weighted.unsupported_modifier_texts().is_empty());
+    close(element_gain(&weighted, "Fire"), 13.0);
+    close(element_gain(&weighted, "Lightning"), 12.5);
+    close(element_gain(&weighted, "Cold"), 22.0);
+    let guaranteed = run(&build.set_item(EquipmentSlot::Ring2, ring(&[
+        "Wind Skills which can be boosted by Elemental Ground Surfaces count as being boosted by Shocked Ground",
+    ])), data);
+    close(element_gain(&guaranteed, "Lightning"), 50.0);
+    close(element_gain(&guaranteed, "Cold"), 22.0);
+}
+
+#[test]
 fn wrapped_wind_ground_lines_count_twister_as_boosted() {
     let data = data();
     let plain = run(&twister_build(), &data);

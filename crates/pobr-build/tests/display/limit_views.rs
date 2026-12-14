@@ -263,6 +263,19 @@ fn low_life_snapshot_limits_the_hit_pool_without_reserving_life() {
         inject_character_base: false,
         ..Default::default()
     };
+    let mut granted = opts.clone();
+    granted.extra_modifier_texts = vec![
+        "You count as on Low Life".into(),
+        "+121 to Evasion Rating while on Low Life".into(),
+    ];
+    let effect = calculate_with_data_session(&build, data, &granted).unwrap();
+    assert!(effect.config().condition("LowLife"));
+    close(effect.output().evasion, 121.0, "granted low life bonus");
+    close(
+        effect.output().life_recoverable,
+        1591.0,
+        "granted condition",
+    );
     build.config.conditions.insert("LowLife".into(), true);
     let counted = calculate_with_data_session(&build, data, &opts).unwrap();
     close(

@@ -12,6 +12,204 @@
   },
   "entries": [
     {
+      "id": "crystallised_immunities_plurality",
+      "exporter": "absent",
+      "pattern": "^gain immunity to an elemental ailment if you have more socketed support gems of one colour than any other: (?:• ?)?red: ignite (?:• ?)?green: shock (?:• ?)?blue: chill$",
+      "mods": [
+        {
+          "name": "IgniteImmune", "type": "FLAG", "value": true,
+          "tags": [{"type": "Condition", "var": "PluralityRedSocketedSupports"}]
+        },
+        {
+          "name": "ShockImmune", "type": "FLAG", "value": true,
+          "tags": [{"type": "Condition", "var": "PluralityGreenSocketedSupports"}]
+        },
+        {
+          "name": "ChillImmune", "type": "FLAG", "value": true,
+          "tags": [{"type": "Condition", "var": "PluralityBlueSocketedSupports"}]
+        }
+      ],
+      "verified": false,
+      "batch": "S2",
+      "game_source": "Crystallised Immunities, passive node 5332",
+      "source_note": "The complete colour list grants one immunity only when a single colour leads all others. Ties grant none.",
+      "examples": ["Gain immunity to an Elemental Ailment if you have more socketed Support Gems of one colour than any other: Red: Ignite Green: Shock Blue: Chill"]
+    },
+    {
+      "id": "always_poison_attack_hits",
+      "exporter": "absent",
+      "pattern": "^always poison on hit with attacks$",
+      "mods": [
+        {"name": "PoisonChance", "type": "BASE", "value": 100, "flags": ["Attack"]}
+      ],
+      "verified": false,
+      "batch": "S2",
+      "game_source": "chance_to_poison_on_hit_with_attacks_%",
+      "source_note": "The client displays attack poison chance of at least 100% as Always. Damage eligibility and Cannot Poison still apply.",
+      "examples": ["Always Poison on Hit with Attacks"]
+    },
+    {
+      "id": "life_on_killing_poisoned_enemy",
+      "exporter": "absent",
+      "pattern": "^recover (\\d+(?:\\.\\d+)?)% of maximum life on killing a poisoned enemy$",
+      "mods": [
+        {
+          "name": "LifeOnKill", "type": "BASE", "value": 1,
+          "tags": [
+            {"type": "PercentStat", "stat": "Life", "percent": "$1"},
+            {"type": "Condition", "var": "EnemyPoisoned"}
+          ]
+        }
+      ],
+      "verified": false,
+      "batch": "S2",
+      "game_source": "recover_%_maximum_life_on_killing_poisoned_enemy",
+      "source_note": "The on-kill view uses the player's final maximum Life and the target's actual Poisoned state.",
+      "examples": ["Recover 3% of maximum Life on Killing a Poisoned Enemy"]
+    },
+    {
+      "id": "count_as_low_life",
+      "exporter": "absent",
+      "pattern": "^you count as on low life$",
+      "mods": [{"name": "Condition:LowLife", "type": "FLAG", "value": true}],
+      "verified": false,
+      "batch": "S2",
+      "game_source": "you_count_as_low_life",
+      "source_note": "Satisfy Low Life conditions without reserving or removing Life.",
+      "examples": ["You count as on Low Life"]
+    },
+    {
+      "id": "deal_no_damage_over_time",
+      "pattern": "^you deal no damage over time$",
+      "mods": [{"name": "DealNoDamageOverTime", "type": "FLAG", "value": true}],
+      "verified": false,
+      "batch": "S2",
+      "exporter": "absent",
+      "game_source": "keystone_withering_disintegration",
+      "source_note": "Suppress the actor's skill and ailment damage over time while retaining hit damage and non-damaging ailments.",
+      "examples": ["You deal no Damage over Time"]
+    },
+    {
+      "id": "impale_magnitude_per_recent_extraction",
+      "pattern": "^4% increased impale magnitude per impale you have extracted in the past 8 seconds, up to 40%$",
+      "mods": [{
+        "name": "ImpaleEffect", "type": "INC", "value": 4,
+        "tags": [{"type": "Multiplier", "var": "ImpalesExtractedPast8Seconds", "limit": 10}]
+      }],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Torturer's Thrill, passive node 18357",
+      "source_note": "Only completed extractions count. The current number of stacks on the target is independent.",
+      "examples": ["4% increased Impale Magnitude per Impale you have extracted in the past 8 seconds, up to 40%"]
+    },
+    {
+      "id": "attack_area_per_recently_ignited_enemy",
+      "pattern": "^4% increased area of effect for attacks per enemy you've ignited in the past 8 seconds, up to 40%$",
+      "mods": [{
+        "name": "AreaOfEffect", "type": "INC", "value": 4, "flags": ["Attack"],
+        "tags": [{"type": "Multiplier", "var": "EnemiesIgnitedPast8Seconds", "limit": 10}]
+      }],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Passive node 2814",
+      "source_note": "Count enemies ignited by the player in the time window, capped at ten. Repeated ignites on one enemy count once.",
+      "examples": ["4% increased Area of Effect for Attacks per Enemy you've Ignited in the past 8 seconds, up to 40%"]
+    },
+    {
+      "id": "increased_impale_magnitude",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased impale magnitude$",
+      "mods": [{"name": "ImpaleEffect", "type": "INC", "value": "$1"}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "impale_magnitude_+%; 1.0 passives 4991 and 16109",
+      "source_note": "Scales damage stored per new Impale, including Spectral Impales, in calc::effect_views.",
+      "examples": ["8% increased Impale Magnitude", "15% increased [Impale] [BuffMagnitude|Magnitude]"]
+    },
+    {
+      "id": "additional_maximum_impales",
+      "pattern": "^you can apply \\+(\\d+) maximum impales on targets$",
+      "mods": [{"name": "AdditionalMaximumImpales", "type": "BASE", "value": "$1"}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "number_of_additional_maximum_impale_stacks; 1.0 passives 18286 and 31755",
+      "source_note": "Raises the base stack limit from GameConstants. Reads of the configured target count respect that limit.",
+      "examples": ["You can apply +2 Maximum Impales on targets", "You can apply +5 Maximum [Impale|Impales] on targets"]
+    },
+    {
+      "id": "surpassing_additional_impale_extraction",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% surpassing chance to extract an additional impale$",
+      "mods": [{"name": "SurpassingAdditionalImpaleExtractionChance", "type": "BASE", "value": "$1"}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "surpassing_chance_%_to_extract_up_to_an_additional_impale_stack; 1.0 passives 17246 and 63365",
+      "source_note": "Contributes to expected extractions on eligible hits with pre-existing target stacks.",
+      "examples": ["15% [Surpassing] chance to extract an additional [Impale]"]
+    },
+    {
+      "id": "weapon_extracts_one_additional_impale",
+      "pattern": "^extracts an additional impale on hit$",
+      "mods": [{
+        "name": "AdditionalImpalesExtracted", "type": "BASE", "value": 1,
+        "flags": ["Attack"],
+        "tags": [
+          {"type": "Condition", "var": "{Hand}Attack"},
+          {"type": "SkillType", "skillType": "SkillType:NonWeaponAttack", "neg": true}
+        ]
+      }],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "local_extract_up_to_X_additional_impale_stacks_on_hit",
+      "source_note": "Weapon-local. Only the matching weapon hit may extract an additional stack.",
+      "examples": ["Extracts an additional Impale on Hit"]
+    },
+    {
+      "id": "spectral_impales",
+      "pattern": "^•?\\s*impales inflicted are spectral$",
+      "mods": [{"name": "SpectralImpales", "type": "FLAG", "value": true}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "impales_are_spectral; 1.0 passive 29322",
+      "source_note": "The stored amount is unchanged. The per-stack Chaos explosion uses GameConstants.SpectralImpaleAoEDamagePercentage.",
+      "examples": ["• [Impale|Impales] inflicted are [SpectralImpale|Spectral]"]
+    },
+    {
+      "id": "weapon_impales_frozen_enemies",
+      "pattern": "^hits with this weapon impale frozen enemies (\\d+) times$",
+      "mods": [{
+        "name": "ImpalesOnHit", "type": "BASE", "value": "$1",
+        "flags": ["Attack"],
+        "tags": [
+          {"type": "Condition", "var": "{Hand}Attack"},
+          {"type": "ActorCondition", "actor": "enemy", "var": "Frozen"},
+          {"type": "SkillType", "skillType": "SkillType:NonWeaponAttack", "neg": true}
+        ]
+      }],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "local_hits_with_this_weapon_inflict_X_impales_against_frozen_enemies",
+      "source_note": "Applies only to hits from the indicated weapon against a Frozen enemy.",
+      "examples": ["Hits with this Weapon Impale Frozen Enemies 5 times"]
+    },
+    {
+      "id": "cold_damage_can_impale",
+      "pattern": "^treat cold damage as though it was physical for determining impale magnitude$",
+      "mods": [{"name": "ColdCanImpale", "type": "FLAG", "value": true}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "base_cold_damage_can_impale",
+      "source_note": "Adds the Cold part of the pre-mitigation hit to the Impale damage basis.",
+      "examples": ["Treat Cold Damage as though it was Physical for determining Impale Magnitude"]
+    },
+    {
       "id": "wildsurge_incantation",
       "pattern": "^storm and plant spells: • deal (\\d+(?:\\.\\d+)?)% more damage • cost (\\d+(?:\\.\\d+)?)% less • have (\\d+(?:\\.\\d+)?)% less duration$",
       "mods": [
@@ -2914,6 +3112,54 @@
       "exporter": "absent",
       "game_source": "base/stats.json: armour_break_equal_to_%_physical_damage_dealt_on_critical_strike_with_spells; KeywordPopups ArmourBreak",
       "source_note": "Critical spell hits Break Armour equal to the percentage of their Physical damage dealt; the per-hit view (`calc::effect_views`) uses the critical share c·m / (1 − c + c·m) of the average dealt Physical damage. Reported only; the configured enemy state still decides Fully Broken Armour."
+    },
+    {
+      "id": "non_instant_skill_cooldown_uses",
+      "pattern": "non-instant skills with cooldowns have \\+(\\d+) cooldown uses?",
+      "mods": [
+        {
+          "name": "AdditionalCooldownUses", "type": "BASE", "value": "$1",
+          "tags": [{"type": "SkillType", "skillType": "Cooldown"}, {"type": "SkillType", "skillType": "Instant", "neg": true}]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "added_cooldown_count_if_not_instant; base/passive_tree.json, Expert Planning (58418)",
+      "source_note": "Expert Planning increases the stock of non-Instant skills whose active skill types include Cooldown.",
+      "examples": ["Non-Instant Skills with Cooldowns have +1 Cooldown Use"]
+    },
+    {
+      "id": "trap_throw_cooldown_uses",
+      "pattern": "skills which throw traps have \\+(\\d+) cooldown uses?",
+      "mods": [
+        {
+          "name": "AdditionalCooldownUses", "type": "BASE", "value": "$1",
+          "tags": [{"type": "SkillType", "skillType": "ThrowsTrap"}]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "trap_skill_added_cooldown_count; base/passive_tree.json, Engineering Enigma (53287)",
+      "source_note": "The placement action has the ThrowsTrap type and owns the cooldown. The trap payload has the separate TriggeredByTrap type.",
+      "examples": ["Skills which Throw [Trap|Traps] have +1 Cooldown Use"]
+    },
+    {
+      "id": "spell_total_cast_time",
+      "pattern": "spells have \\+(\\d+(?:\\.\\d+)?) seconds? to total cast time",
+      "mods": [
+        {
+          "name": "TotalCastTime", "type": "BASE", "value": "$1",
+          "tags": [{"type": "SkillType", "skillType": "Spell"}]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "base/mods.json: UniqueTotalCastTime1 (total_cast_time_+_ms = 100)",
+      "source_note": "The game displays milliseconds as seconds. The spell's total cast time includes this flat penalty after cast speed.",
+      "examples": ["Spells have +0.1 seconds to Total Cast Time"]
     },
     {
       "id": "limit_for_elemental_skills",
@@ -7430,6 +7676,21 @@
       ]
     },
     {
+      "id": "wind_ground_three_chances",
+      "pattern": "^wind skills which can be boosted by elemental ground surfaces have: (\\d+)% chance to count as being boosted by ignited ground, (\\d+)% chance to count as being boosted by shocked ground, (\\d+)% chance to count as being boosted by chilled ground$",
+      "mods": [
+        {"name": "WindFireGroundChance", "type": "BASE", "value": "$1"},
+        {"name": "WindLightningGroundChance", "type": "BASE", "value": "$2"},
+        {"name": "WindColdGroundChance", "type": "BASE", "value": "$3"}
+      ],
+      "verified": false,
+      "batch": "S2",
+      "exporter": "absent",
+      "game_source": "wind_skills_count_as_empowered_by_ignited_ground_chance_%, wind_skills_count_as_empowered_by_shocked_ground_chance_%, wind_skills_count_as_empowered_by_chilled_ground_chance_%",
+      "source_note": "The Taming rolls each ground chance separately. Twister uses expected elemental gain before mitigation, with guaranteed ground taking precedence for that element.",
+      "examples": ["Wind Skills which can be boosted by Elemental Ground Surfaces have: 26% chance to count as being boosted by Ignited Ground, 25% chance to count as being boosted by Shocked Ground, 44% chance to count as being boosted by Chilled Ground"]
+    },
+    {
       "id": "wind_ground_ignited",
       "pattern": "wind skills which can be boosted by elemental ground surfaces count as being boosted by ignited ground",
       "mods": [
@@ -7959,6 +8220,51 @@
       "source_note": "Current passive text limits this Armour defence percentage to incoming Projectile Attacks. calc::taken selects it only from the configured enemy HitCategory::Projectile and takes the strongest percentage together with ArmourDefense; player skill flags do not qualify it. It changes effective applied Armour used by taken-hit, EHP and max-hit calculations, not character Armour. Unspecified/Average, melee and spell hits remain unchanged.",
       "examples": [
         "Defend with 120% of Armour against Projectile Attacks"
+      ]
+    },
+    {
+      "id": "defend_with_armour_against_critical_hits",
+      "pattern": "defend with (\\d+(?:\\.\\d+)?)% of armour against critical hits",
+      "mods": [
+        {
+          "name": "ArmourDefenseAgainstCriticalHits",
+          "type": "BASE",
+          "value": {
+            "ref": "$1",
+            "ops": [
+              {
+                "base": -100.0
+              }
+            ]
+          }
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "base/stats.json: defend_with_%_armour_against_critical_strikes; base/passive_tree.json: Blade Catcher (17029)",
+      "exporter": "absent",
+      "source_note": "The percentage applies to the player's Armour contribution against incoming enemy critical hits. The strongest applicable Armour defence percentage wins. EHP weights the resulting taken damage after separate ordinary and critical hit mitigation. Maximum hit uses the Armour available against every eligible hit.",
+      "examples": [
+        "Defend with 200% of Armour against Critical Hits"
+      ]
+    },
+    {
+      "id": "evasion_rating_grants_chaos_damage_reduction",
+      "pattern": "(\\d+(?:\\.\\d+)?)% of evasion rating also grants chaos damage reduction",
+      "mods": [
+        {
+          "name": "EvasionAppliesToChaosDamageTaken",
+          "type": "BASE",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "base/stats.json: chaos_damage_reduction_%_from_evasion_rating; base/mods.json: UniquePercentEvasionRatingAppliesToChaosDamage1",
+      "exporter": "absent",
+      "source_note": "The share of Evasion Rating acts as applied Armour in the existing Chaos hit reduction calculation. It leaves Chaos Resistance and damage over time unchanged.",
+      "examples": [
+        "42% of Evasion Rating also grants Chaos Damage reduction"
       ]
     },
     {
@@ -10069,6 +10375,26 @@
       "source_note": "1.0 Stealth mana regeneration rate rule gated on Condition:InStealth.",
       "examples": [
         "40% increased Mana Regeneration rate while in Stealth"
+      ]
+    },
+    {
+      "id": "shade_maximum_life",
+      "pattern": "shades have (\\d+(?:\\.\\d+)?)% increased maximum life",
+      "mods": [
+        {
+          "name": "ShadeLife",
+          "type": "INC",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "shade_maximum_life_+% in Stats and PassiveSkills, including Shade Life (node 14715)",
+      "source_note": "Scale the creating skill's skill_shade_base_maximum_life by additive Shade Life increases before the Resilient Shades multiplier. The follow-up attack and unrelated minions do not inherit this pool.",
+      "examples": [
+        "Shades have 13% increased maximum Life",
+        "[Shade|Shades] have 15% increased maximum Life"
       ]
     }
   ]

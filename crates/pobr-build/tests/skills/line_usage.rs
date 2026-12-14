@@ -790,6 +790,9 @@ fn every_registered_state_reader_is_inactive_off_and_applied_on() {
             "ArmourDefenseAgainstProjectileAttacks" => {
                 "Defend with 120% of Armour against Projectile Attacks"
             }
+            "ArmourDefenseAgainstCriticalHits" => {
+                "Defend with 200% of Armour against Critical Hits"
+            }
             "BleedFaster" | "IgniteFaster" | "PoisonFaster" => {
                 "Damaging Ailments deal damage 20% faster"
             }
@@ -874,6 +877,9 @@ Implicits: 0
                     if option == "enemyDamageType" {
                         format!(r#"<Config><Input name="enemyDamageType" string="{}"/></Config>"#,
                             if active { "Projectile" } else { "Melee" })
+                    } else if option == "enemyCritChance" {
+                        let chance = if active { 100 } else { 0 };
+                        format!(r#"<Config><Input name="enemyCritChance" number="{chance}"/></Config>"#)
                     } else if option == "enemyKillsPerSecond" {
                         // Count-type kill rate: absent when off, 2/s when on.
                         if active {
@@ -919,7 +925,7 @@ Implicits: 0
             };
             let mut options = DataOrchestratorOptions {
                 mode_effective: name.starts_with("ArmourBreak")
-                    || name == "ArmourDefenseAgainstProjectileAttacks",
+                    || name.starts_with("ArmourDefenseAgainst"),
                 extra_modifier_texts: if is_local_flask_reader {
                     Vec::new()
                 } else {

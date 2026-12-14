@@ -644,6 +644,14 @@ fn skill_modifiers_impl(stat: &str, value: f64) -> Option<Vec<Modifier>> {
             ModType::Base,
             value,
         )]),
+        "skill_shade_base_maximum_life" => Some(vec![Modifier::number(
+            "ShadeLifeBase",
+            ModType::Base,
+            value,
+        )]),
+        "support_shade_maximum_life_+%_final" => {
+            Some(vec![Modifier::number("ShadeLife", ModType::More, value)])
+        }
         // The action's own movement penalty, with Mobility/Deliberation
         // modifying the penalty rather than the character's movement speed.
         "movement_speed_+%_final_while_performing_action" => Some(vec![Modifier::number(
@@ -739,6 +747,16 @@ fn skill_modifiers_impl(stat: &str, value: f64) -> Option<Vec<Modifier>> {
                 .with_keyword_flags(KeywordFlags::HIT)
                 .with_tag(ModTag::multiplier(
                     pobr_calc::calc::channel::STAGES,
+                    1.0,
+                    None,
+                )),
+        ]),
+        // Graven Stakes' explosion uses the stack count on the attached target.
+        "graven_stakes_explosion_hit_damage_+%_final_per_impale_on_attached_target" => Some(vec![
+            Modifier::number("Damage", ModType::More, value)
+                .with_keyword_flags(KeywordFlags::HIT)
+                .with_tag(ModTag::multiplier(
+                    pobr_calc::calc::PassMultiplier::ImpalesOnTarget.as_str(),
                     1.0,
                     None,
                 )),
@@ -1210,6 +1228,12 @@ fn global_skill_modifiers(stat: &str, value: f64) -> Option<Vec<Modifier>> {
         "warcry_empowers_per_X_monster_power" => ("WarcryPowerPer", ModType::Base, value),
         "warcry_empowers_per_X_monster_power_mp_cap" => ("WarcryPowerCap", ModType::Base, value),
         "grenade_skill_%_chance_to_explode_twice" => ("GrenadeActivateTwice", ModType::Base, value),
+        "inflict_impale_X_times_on_hit" => ("ImpalesOnHit", ModType::Base, value),
+        "active_skill_impale_magnitude_+%_final" => ("ImpaleEffect", ModType::More, value),
+        "impale_magnitude_+%" => ("ImpaleEffect", ModType::Inc, value),
+        "extract_up_to_X_additional_impale_stacks_on_hit" => {
+            ("AdditionalImpalesExtracted", ModType::Base, value)
+        }
         _ => return global_skill_flag_or_compound_modifiers(stat, value),
     };
     Some(vec![Modifier::number(single.0, single.1, single.2)])
@@ -1242,6 +1266,12 @@ fn global_skill_flag_or_compound_modifiers(stat: &str, value: f64) -> Option<Vec
         "never_ignite" => &["CannotIgnite"],
         "never_chill" => &["CannotChill"],
         "cannot_cause_bleeding" => &["CannotBleed"],
+        "cannot_impale" => &["CannotImpale"],
+        "inflict_X_impales_on_hit_per_monster_power" => &["ImpalesOnHitPerMonsterPower"],
+        "cannot_extract_impale" => &["CannotExtractImpale"],
+        "spells_can_extract_impale" => &["SpellsCanExtractImpale"],
+        "impales_are_spectral" => &["SpectralImpales"],
+        "base_cold_damage_can_impale" => &["ColdCanImpale"],
         "never_freeze_or_chill" => &["CannotFreeze", "CannotChill"],
         "active_skill_never_freeze_shock_ignite" => {
             &["CannotFreeze", "CannotShock", "CannotIgnite"]

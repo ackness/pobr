@@ -72,6 +72,38 @@ fn calculate(data: &BuildData, skill: &str, lines: &[&str]) -> OutputTable {
 }
 
 #[test]
+fn withering_disintegration_removes_skill_and_ailment_dot_but_keeps_hits() {
+    let data = crate::test_data();
+    for skill in ["EssenceDrainPlayer", "FireballPlayer"] {
+        let poison = "100% chance to Poison on Hit";
+        let base = calculate(data, skill, &[poison]);
+        let out = calculate(data, skill, &[poison, "You deal no Damage over Time"]);
+        assert!(base.dps > 0.0 && base.total_dot_dps > 0.0, "{skill}");
+        if skill == "EssenceDrainPlayer" {
+            assert!(base.poison_dps > 0.0);
+        } else {
+            assert!(base.ignite_dps > 0.0);
+        }
+        assert_eq!(out.dps, base.dps);
+        assert_eq!(out.poison_dps, 0.0);
+        assert_eq!(out.ignite_dps, 0.0);
+        assert_eq!(out.total_dot_dps, 0.0);
+        assert_eq!(out.combined_dps, base.dps);
+    }
+    // Essence Drain's debuff and its initial hit use separate stat sets.
+    let dot = |nodes: &str| {
+        let build = pobr_build::parse_build(&format!(
+            r#"<PathOfBuilding2><Build level="90" className="Monk" mainSocketGroup="1"/>
+<Skills><Skill enabled="true"><Gem skillId="EssenceDrainPlayer" level="20" statSetIndex="2" enabled="true"/></Skill></Skills>
+<Tree activeSpec="1"><Spec nodes="{nodes}" treeVersion="1_0"/></Tree></PathOfBuilding2>"#
+        )).unwrap();
+        calculate_with_data(&build, data, &DataOrchestratorOptions::default()).unwrap()
+    };
+    assert!(dot("").skill_total_dot > 0.0);
+    assert_eq!(dot("59451").skill_total_dot, 0.0);
+}
+
+#[test]
 fn detonate_living_innate_culling_contributes_to_combined_dps() {
     let data = crate::test_data();
     let innate = calculate(&data, "DetonateLivingPlayer", &[]);

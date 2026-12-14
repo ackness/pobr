@@ -37,6 +37,9 @@ mod cadiro_arrows;
 #[path = "skills/grenade_cooldown.rs"]
 mod grenade_cooldown;
 
+#[path = "skills/skill_uses.rs"]
+mod skill_uses;
+
 #[path = "skills/archon.rs"]
 mod archon;
 #[path = "skills/prevented_recoup.rs"]
@@ -126,6 +129,8 @@ mod quarterstaff_conditions;
 mod rain;
 #[path = "skills/runic_ward.rs"]
 mod runic_ward;
+#[path = "skills/shade_life.rs"]
+mod shade_life;
 #[path = "skills/shield_block.rs"]
 mod shield_block;
 #[path = "skills/skill_damage_dps.rs"]

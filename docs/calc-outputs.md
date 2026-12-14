@@ -143,6 +143,10 @@ Infernalist Comet d7afa87a05ea 的生命／MoM 池随[符文原文差异](pob2-d
 | `PreEffectiveCritMultiplier` | Bifurcate／敌人暴击减免前，1 + max(0, 暴击伤害加成)，含基础、附加、INC、MORE、覆盖；不能暴击或禁用额外暴击伤害时为 1。CritMultiplierTerms 分 Primary／Secondary。 |
 | `AccuracyHitChance` | 敌人格挡前的命中判定百分比；非攻击或 CannotBeEvaded／global_always_hit 为 100，输入为 Primary／SecondaryAccuracyChance。 |
 | `AverageBurstHits` | 一次使用中的重复命中数，BurstTerms::hits，与 AverageBurstDamage 同源。 |
+| `ShadeLife` | 仅创建暗影且所选技能形态提供 `skill_shade_base_maximum_life` 时显示。先合并暗影生命提高，再乘辅助的额外倍率，最后取整。不会改动玩家或普通召唤物的生命。 |
+| `MaximumImpales` | 玩家在同一目标上的穿刺层数上限，基础 20 层。配置中的目标现有层数按此上限截断。过去 8 秒内已提取的层数是单独的历史输入。 |
+| `ImpaleDamagePerStack`、`SpectralImpaleExplosionDamagePerStack` | 单层穿刺在减伤前储存的伤害和幽魂穿刺每层爆炸的基础混沌伤害。前者按可用击中伤害的 30% 计算再应用穿刺幅度，后者取对应存伤的 60%。双持按各手贡献加权。 |
+| `ImpalesExtractedPerHit` | 本次命中可从目标已有穿刺中提取的期望层数。能施加穿刺的击中不提取。没有配置层数时按零计算，不推算其他技能产生的层数或额外 DPS。 |
 | 毒爆箭的毒爆效果 | `display_fake_attack_hit_poison` 只提供中毒的伤害范围。毒爆效果保留中毒伤害，直接击中伤害、击中偷取和击中引发的流血、点燃均为零。选择箭矢本身时仍计算击中。 |
 | `LifeRecoverable` | 显式勾选低血量时，取未保留生命与最大生命乘以低血量阈值的较小值，最低为 1。该设置不改变生命保留量。单纯“视为低血量”的词缀不限制生命池。 |
 | `EffectiveSpellBlockChance` | 1.0 的可格挡击中共用基础格挡几率。独立法术格挡来源、上限和幸运判定仍分别生效。导入 0.x 天赋树时沿用旧版分开计算的口径。 |

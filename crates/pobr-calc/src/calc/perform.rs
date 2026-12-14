@@ -293,6 +293,12 @@ pub fn perform(env: &mut Env) -> Result<(), CalcError> {
     );
     super::utility::snapshot_flask_charges_consumed(env);
     snapshot_crossbow_bolts_reloaded(env);
+    let impale_limit = super::effect_views::impale_limit(&env.player.mod_db, &env.cfg);
+    let impales = super::effect_views::configured_impales(env, impale_limit);
+    env.cfg.multipliers.insert(
+        super::PassMultiplier::ImpalesOnTarget.as_str().into(),
+        impales,
+    );
 
     let input = player_input(env);
     apply_unleash_seal_dps(env, &input);
@@ -417,7 +423,7 @@ pub fn perform(env: &mut Env) -> Result<(), CalcError> {
     fill_damage_views(env);
     fill_resource_cost_rates(env);
     super::sidebar::fill_sidebar(env);
-    super::effect_views::fill(env, stun_damage);
+    super::effect_views::fill(env, stun_damage, &output.stored_combined_avg);
     super::remnant_pickup::calculate(env);
     env.player.output.channel_time_to_trigger =
         super::energy::channel_time_to_trigger(&env.player.mod_db, &env.cfg);

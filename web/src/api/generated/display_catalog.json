@@ -948,6 +948,12 @@
     "value_type": "Number"
   },
   {
+    "category": "SkillMechanics",
+    "higher_is_better": true,
+    "id": "ShadeLife",
+    "value_type": "Number"
+  },
+  {
     "category": "Offence",
     "higher_is_better": true,
     "id": "ExplodeChance",
@@ -2067,6 +2073,30 @@
     "category": "Ailment",
     "higher_is_better": true,
     "id": "ArmourBreakPerHit",
+    "value_type": "Number"
+  },
+  {
+    "category": "Ailment",
+    "higher_is_better": true,
+    "id": "MaximumImpales",
+    "value_type": "Number"
+  },
+  {
+    "category": "Ailment",
+    "higher_is_better": true,
+    "id": "ImpaleDamagePerStack",
+    "value_type": "Number"
+  },
+  {
+    "category": "Ailment",
+    "higher_is_better": true,
+    "id": "SpectralImpaleExplosionDamagePerStack",
+    "value_type": "Number"
+  },
+  {
+    "category": "Ailment",
+    "higher_is_better": true,
+    "id": "ImpalesExtractedPerHit",
     "value_type": "Number"
   },
   {

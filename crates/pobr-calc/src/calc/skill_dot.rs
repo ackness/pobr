@@ -402,7 +402,8 @@ pub fn skill_dot_terms(
     } else {
         1.0
     };
-    let deal_no_damage = db.flag(&dot_cfg, "DealNoDamage");
+    let deal_no_damage =
+        db.flag(&dot_cfg, "DealNoDamage") || db.flag(&dot_cfg, "DealNoDamageOverTime");
     let mut instance = 0.0_f64;
     let mut dot_active = false;
     let mut parts = Vec::new();

@@ -61,6 +61,15 @@ pub fn map_stat(stat: &NativeStat) -> Result<Modifier, NativePassiveRejection> {
         "spell_damage_+%" => ("SpellDamage", ModType::Inc, ModFlags::NONE),
         "projectile_damage_+%" => ("ProjectileDamage", ModType::Inc, ModFlags::NONE),
         "attack_damage_+%" => ("AttackDamage", ModType::Inc, ModFlags::NONE),
+        "impale_magnitude_+%" => ("ImpaleEffect", ModType::Inc, ModFlags::NONE),
+        "number_of_additional_maximum_impale_stacks" => {
+            ("AdditionalMaximumImpales", ModType::Base, ModFlags::NONE)
+        }
+        "surpassing_chance_%_to_extract_up_to_an_additional_impale_stack" => (
+            "SurpassingAdditionalImpaleExtractionChance",
+            ModType::Base,
+            ModFlags::NONE,
+        ),
         "melee_damage_+%" => ("Damage", ModType::Inc, ModFlags::MELEE),
         // Speed, crit, accuracy, area, duration, penetration
         "attack_speed_+%" => ("AttackSpeed", ModType::Inc, ModFlags::NONE),

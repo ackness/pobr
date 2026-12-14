@@ -326,6 +326,7 @@ fn extract_covers_every_computed_catalog_entry() {
     let mut output = OutputTable {
         full_dps: Some(Default::default()),
         grenade_recharge_rate: Some(Default::default()),
+        shade_life: Some(100.0),
         ..Default::default()
     };
     // Per-slot figures are absent until that slot holds an item.
@@ -342,6 +343,11 @@ fn extract_covers_every_computed_catalog_entry() {
         }
     }
     let values = extract_display_values(&output);
+    assert!(
+        values
+            .iter()
+            .any(|value| value.id.as_str() == "ShadeLife" && value.value == 100.0)
+    );
     assert_eq!(values.len(), total);
 }
 

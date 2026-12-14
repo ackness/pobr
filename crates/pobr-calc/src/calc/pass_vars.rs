@@ -132,6 +132,8 @@ define_pass_registry! {
         ExcessHitChance => "ExcessHitChance",
         // The lowest of the three attributes, set while the character is prepared.
         LowestAttribute => "LowestAttribute",
+        // `calc::perform`: explicitly configured Impales, capped by the character's limit.
+        ImpalesOnTarget => "ImpalesOnTarget",
     }
 }
 

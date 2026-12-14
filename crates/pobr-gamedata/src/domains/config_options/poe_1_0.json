@@ -10,6 +10,26 @@
   },
   "options": [
     {
+      "var": "multiplierImpalesExtractedPast8Seconds",
+      "input_type": "count_allow_zero",
+      "section": "When In Combat",
+      "label": "Impales extracted in the past 8 seconds",
+      "tooltip": "Count Impales you extracted, excluding stacks still on the target. Torturer's Thrill counts up to 10.",
+      "visibility": { "if_mult": ["ImpalesExtractedPast8Seconds"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Multiplier:ImpalesExtractedPast8Seconds", "mod_type": "BASE", "value": { "kind": "input" } }]
+    },
+    {
+      "var": "multiplierEnemiesIgnitedPast8Seconds",
+      "input_type": "count_allow_zero",
+      "section": "When In Combat",
+      "label": "Enemies you ignited in the past 8 seconds",
+      "tooltip": "Count each enemy once. Up to 10 enemies increase the area of your attacks.",
+      "visibility": { "if_mult": ["EnemiesIgnitedPast8Seconds"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Multiplier:EnemiesIgnitedPast8Seconds", "mod_type": "BASE", "value": { "kind": "input" } }]
+    },
+    {
       "var": "frostfireFreezesConsumed",
       "input_type": "count",
       "section": "For Effective DPS",

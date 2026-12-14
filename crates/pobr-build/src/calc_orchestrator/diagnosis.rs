@@ -245,12 +245,19 @@ pub const READ_UNDER_A_STATE: &[(&str, ReadGate)] = &[
             config_option: Some(Cow::Borrowed("multiplierWitheredStackCount")),
         },
     ),
-    // `calc::taken::effective_applied_armour_for_category` uses the enemy hit category.
+    // `calc::taken::armour_defence` uses the enemy hit category and critical hit state.
     (
         "ArmourDefenseAgainstProjectileAttacks",
         ReadGate {
             state: Cow::Borrowed("the incoming enemy hit is a projectile attack"),
             config_option: Some(Cow::Borrowed("enemyDamageType")),
+        },
+    ),
+    (
+        "ArmourDefenseAgainstCriticalHits",
+        ReadGate {
+            state: Cow::Borrowed("the incoming enemy hit is critical"),
+            config_option: Some(Cow::Borrowed("enemyCritChance")),
         },
     ),
     // `calc::perform::damaging_ailment_for_pass` reads rate only for active ailments.
@@ -592,6 +599,9 @@ pobr_calc::define_pass_registry! {
         MajorityRedSocketedSupports => "MajorityRedSocketedSupports",
         MajorityGreenSocketedSupports => "MajorityGreenSocketedSupports",
         MajorityBlueSocketedSupports => "MajorityBlueSocketedSupports",
+        PluralityRedSocketedSupports => "PluralityRedSocketedSupports",
+        PluralityGreenSocketedSupports => "PluralityGreenSocketedSupports",
+        PluralityBlueSocketedSupports => "PluralityBlueSocketedSupports",
         // `inject::inject_self_buff_exposure`: any enabled skill inflicts Incision.
         CanInflictIncision => "CanInflictIncision",
         // `inject::inject_enemy`: the config input of the same name.

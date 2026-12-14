@@ -25,7 +25,7 @@ struct PackageTypes {
 
 fn named_constants() -> &'static [(&'static str, SkillTypes)] {
     use crate::skill::SkillTypes as T;
-    static NAMED: [(&str, T); 49] = [
+    static NAMED: [(&str, T); 50] = [
         ("Attack", T::ATTACK),
         ("Spell", T::SPELL),
         ("Projectile", T::PROJECTILE),
@@ -41,6 +41,7 @@ fn named_constants() -> &'static [(&'static str, SkillTypes)] {
         ("Triggerable", T::TRIGGERABLE),
         ("Triggers", T::TRIGGERS),
         ("Trapped", T::TRAPPED),
+        ("ThrowsTrap", T::THROWS_TRAP),
         ("RemoteMined", T::REMOTE_MINED),
         ("Triggered", T::TRIGGERED),
         ("Aura", T::AURA),
@@ -91,10 +92,9 @@ const ENGINE_TYPE_RENAMES: &[(&str, &str)] = &[
 const LEGACY_TYPE_ALIASES: &[(&str, &str)] =
     &[("RequiresShield", "ShieldSkill"), ("Damage", "Hit")];
 
-/// Legacy PoE1-era engine-named `ActiveSkillType.Id`s removed in PoE 2 1.0.
-/// They retain their reserved bit in `missing` so positive checks still fail closed,
-/// without emitting false-alarm missing-type diagnostics on 1.0+ packages.
-const RETIRED_ENGINE_TYPES: &[&str] = &["RemoteMined", "ReservationBecomesCost"];
+/// Types that are absent in some supported packages. Their reserved bits still
+/// let positive filters fail closed without a missing-type diagnostic.
+const VERSIONED_ENGINE_TYPES: &[&str] = &["RemoteMined", "ReservationBecomesCost", "ThrowsTrap"];
 impl SkillTypeTable {
     /// Validates and projects a package's 1-based ActiveSkillType rows.
     pub fn new(rows: &[ActiveSkillTypeDef]) -> Result<Self, String> {
@@ -171,7 +171,7 @@ impl SkillTypeTable {
         }
         let mut diagnostics: Vec<_> = constants
             .iter()
-            .filter(|(name, _)| !satisfied.contains(name) && !RETIRED_ENGINE_TYPES.contains(name))
+            .filter(|(name, _)| !satisfied.contains(name) && !VERSIONED_ENGINE_TYPES.contains(name))
             .map(|(name, _)| {
                 format!(
                     "active_skill_types: missing engine type {name:?}; it matches no installed type"
@@ -319,8 +319,19 @@ mod tests {
 
     #[test]
     fn named_constants_resolve_by_name_and_package_index() {
-        let table = synthetic_table();
-        let rows = synthetic_rows();
+        let mut rows = synthetic_rows();
+        let old_table = SkillTypeTable::new(&rows).unwrap();
+        assert_eq!(
+            old_table.from_name("ThrowsTrap"),
+            Some(SkillTypes::THROWS_TRAP)
+        );
+        assert!(!old_table.intersects(&SkillTypes::TRAPPED, SkillTypes::THROWS_TRAP));
+        assert!(!old_table.intersects(&SkillTypes::THROWS_TRAP, SkillTypes::THROWS_TRAP));
+        rows.push(ActiveSkillTypeDef {
+            id: "ThrowsTrap".into(),
+            index: rows.len() as u32 + 1,
+        });
+        let table = SkillTypeTable::new(&rows).unwrap();
         for (name, constant) in named_constants() {
             let index = rows.iter().find(|row| row.id == *name).unwrap().index;
             assert_eq!(table.from_index(index), constant.clone(), "{name}");

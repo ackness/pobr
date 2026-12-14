@@ -217,6 +217,7 @@ fn build_display_catalog() -> Vec<DisplayStatDefinition> {
         computed("AuraEffectMod", Cat::SkillMechanics, Vt::Number),
         computed("CurseEffectMod", Cat::SkillMechanics, Vt::Number),
         computed("ActiveMinionLimit", Cat::SkillMechanics, Vt::Number),
+        computed("ShadeLife", Cat::SkillMechanics, Vt::Number),
         computed("ExplodeChance", Cat::Offence, Vt::Percent),
         computed("CombinedAvgToMonsterLife", Cat::Offence, Vt::Percent),
         computed("CritBifurcates", Cat::Offence, Vt::Number),
@@ -458,6 +459,14 @@ fn build_display_catalog() -> Vec<DisplayStatDefinition> {
         // On-hit effect views (`calc::effect_views`): reported only; the
         // configured enemy state still decides each effect.
         computed("ArmourBreakPerHit", Cat::Ailment, Vt::Number),
+        computed("MaximumImpales", Cat::Ailment, Vt::Number),
+        computed("ImpaleDamagePerStack", Cat::Ailment, Vt::Number),
+        computed(
+            "SpectralImpaleExplosionDamagePerStack",
+            Cat::Ailment,
+            Vt::Number,
+        ),
+        computed("ImpalesExtractedPerHit", Cat::Ailment, Vt::Number),
         computed("HitsToFullyBreakArmour", Cat::Ailment, Vt::Number)
             .with_higher_is_better(Some(false)),
         computed("TimeToFullyBreakArmour", Cat::Ailment, Vt::TimeSeconds)
@@ -875,6 +884,7 @@ pub fn extract_display_values(output: &OutputTable) -> Vec<DisplayStatValue> {
             output.grenade_recharge_rate.is_some()
                 || def.id.as_str() != "GrenadesPerSecondFromCooldown"
         })
+        .filter(|def| output.shade_life.is_some() || def.id.as_str() != "ShadeLife")
         .filter(|def| {
             pobr_calc::calc::utility::item_stat(def.id.as_str()).is_none()
                 || output.utility_stats.contains_key(def.id.as_str())
@@ -947,6 +957,7 @@ pub fn display_value(output: &OutputTable, id: &str) -> f64 {
         "AuraEffectMod" => output.aura_effect_mod,
         "CurseEffectMod" => output.curse_effect_mod,
         "ActiveMinionLimit" => output.active_minion_limit,
+        "ShadeLife" => output.shade_life.unwrap_or_default(),
         "ExplodeChance" => output.explode_chance,
         "CombinedAvgToMonsterLife" => output.combined_avg_to_monster_life,
         "CritBifurcates" => output.crit_bifurcates,
@@ -1169,6 +1180,12 @@ pub fn display_value(output: &OutputTable, id: &str) -> f64 {
         "PinDuration" => output.effect_terms.pin.duration(),
         "FullyBrokenArmourEffect" => output.fully_broken_armour_effect,
         "ArmourBreakPerHit" => output.effect_terms.armour_break.per_hit(),
+        "MaximumImpales" => output.effect_terms.impale.maximum,
+        "ImpaleDamagePerStack" => output.effect_terms.impale.stored_per_stack,
+        "SpectralImpaleExplosionDamagePerStack" => {
+            output.effect_terms.impale.spectral_explosion_per_stack
+        }
+        "ImpalesExtractedPerHit" => output.effect_terms.impale.extracted_per_hit,
         "HitsToFullyBreakArmour" => output.effect_terms.armour_break.hits_to_fully_break(),
         "TimeToFullyBreakArmour" => output.effect_terms.armour_break.time_to_fully_break(),
         "DazeUptime" => output.effect_terms.uptime[0].uptime(),

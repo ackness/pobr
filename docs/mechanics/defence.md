@@ -42,11 +42,15 @@ Smith of Kitava 的 `modifiers_to_fire_resistance_also_apply_to_cold_lightning_r
 
 “Body Armour grants” 系列只在穿普通稀有度胸甲时生效，包括 Kitavan Engraving（`body_armour_grants_x_maximum_life_+%`）、Leather Bindings（`body_armour_grants_x_life_regeneration_rate_per_minute_%`），以及 Tribute to Utula、Support Straps、Tantalum Alloy、Flowing Metal、Molten Symbol 的精魂、力量、晕眩门槛、抗性、最大火抗、护甲作用于元素伤害、物理命中改以火焰承受。
 
-Crystallised Immunities（5332）读取 `immune_to_chill_if_majority_blue_supports_socketed`、`immune_to_ignite_if_majority_red_supports_socketed`、`immune_to_shock_if_majority_green_supports_socketed`。按启用组中辅助宝石的 `SkillGems.GemColour` 统计：红／力量、绿／敏捷、蓝／智力。某色必须**严格超过全部辅助的一半**，空集、平局或仅数量最多都不够。效果进入 `ChillImmune` / `IgniteImmune` / `ShockImmune`，给 100% 避免。PoB2 用严格相对多数，规则为 `exporter: "differs"`。依据为活动版本 `base/stats.json`、`base/passive_tree.json` 和 `base/skill_gems.json`。
+Crystallised Immunities（5332）按启用组内辅助宝石的 `SkillGems.GemColour` 计数。1.0 的天赋要求一种颜色的数量严格多于其他每一种颜色。红、绿、蓝领先时分别免疫点燃、感电、冰缓，白色会参与比较但没有对应免疫。空集或并列第一都不生效。例如红、绿、蓝各有 3、2、2 颗时，只有红色领先。旧版写明 “a majority” 的单行词缀仍需超过总数的一半。计算通过 `IgniteImmune`、`ShockImmune`、`ChillImmune` 给出 100% 避免。白色参与比较依照 “any other” 的字面含义，尚未在游戏内实测。
 
 Strong Chin（10998）的 `stun_threshold_+_from_lowest_of_base_helmet_evasion_rating_and_armour` 读取 `LowestOfArmourAndEvasionOnhelmet`：取头盔本地固定值、增加值与品质之后，角色全局防御加成之前的护甲／闪避较低值，再给 `StunThreshold` BASE。已知基底用当前游戏基础值，未知基底才用导入防御显示值；缺任何一项都取零，随后照常应用晕眩门槛 INC/MORE。
 
 Projectile Bulwark（19236，`defend_with_%_armour_against_ranged_attacks`）按 120% 护甲抵御投射物攻击。它检查来袭配置 `enemyDamageType = Projectile`，不检查玩家技能。近战、法术、法术投射物、无类型和 Average 均不给加成。效果改用于减伤的护甲，供承伤、EHP、最大承伤和明细共用；不修改面板护甲或借用的闪避／ES。多条“defend with”沿用最强 `ArmourDefense`，不相乘；此叠加交互未实测。钉定导出器没有该专属规则，标为 `absent`。
+
+Blade Catcher（17029，`defend_with_%_armour_against_critical_strikes`）按 200% 护甲抵御敌人暴击。EHP 分别按普通击中和暴击各自的伤害、护甲与减伤上限结算，再按敌人暴击概率合并承伤。最大承伤使用所有可能击中都能获得的护甲，因此只有敌人必定暴击时才计入这项加成。多个适用的护甲防护百分比沿用取最强的约定。
+
+`chaos_damage_reduction_%_from_evasion_rating` 将指定比例的闪避值计入混沌击中的减伤公式。混沌抗性和混沌持续伤害各自沿用原有计算。
 
 Skin of the Loyal 的四个未封顶抗性标志，把对应最终未封顶抗性作为护甲、闪避、ES 或异常门槛的 increased，不能当 more。读取 buff／充能后的资源快照，但在防御转换之前，避免自身循环。`CompanionInPresence` 只有启用同伴技能时才默认开启，显式 true/false 优先。生效诅咒提供的 Hinder 会设置 `EnemyHindered`；依赖标记／诅咒的敌人词条在诅咒槽选择后再转发一次，不重复已有词条，因此 Marked for Sickness 要有实际生效的标记。
 

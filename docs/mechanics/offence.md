@@ -20,6 +20,8 @@ Raise Shield 的说明 “Release immediately after Blocking when an enemy is cl
 
 ## 1.0 技能使用频率与冻结消耗
 
+Expert Planning 给带 `Cooldown` 且不带 `Instant` 类型的技能增加一次冷却储存次数。Engineering Enigma 只给带 `ThrowsTrap` 类型的投掷动作增加次数，陷阱触发的技能本身不继承。法术的固定总施法时间加值在施法速度结算后加入。
+
 1.0 数据包下，交替双持的一轮包括主手和副手各一次攻击，耗时为两手攻击时间之和。同时用两把武器击中的技能先分别计算两手攻速，再取算术平均。`additional_weapon_base_attack_time_ms`（Added Attack Time，包括自带基础攻击时间的技能）先加到基础间隔，再应用全局及对应手别的速度修正，而本地武器攻速只作用于武器本身的时间部分；部分位移攻击若配有最小攻击时间 `MinimumAttackTime` 下限，则在应用 Action Speed 之后封顶使用频率，较慢的攻击与更长的冷却仍按实际值限制。`total_attack_time_+_ms` 最后加到一次动作的耗时。例如两手基础间隔为 1 秒和 0.5 秒，副手攻速提高 50%，各加 0.25 秒基础时间时，两手攻速为每秒 0.8 和 2 次。同时攻击的平均攻速为每秒 1.4 次，再加 0.5 秒最终时间，得到每秒 14/17 次动作。
 
 图腾的放置和图腾使用的技能各自计算每次消耗及使用频率。同一行多个图腾共用该技能的冷却；若多行使用同一冷却技能，Full DPS 会提示总量可能重复计入。内置技能缺少独立消耗数据时，计算明细会说明缺失的来源。
@@ -35,6 +37,10 @@ Glacial Cascade 只有最终爆发能消耗已配置在敌人身上的冻结。�
 弩弹药技能的每秒消耗（`calc::perform::resource_cost_use_rate`）在 1.0 改为按每次使用结算（使用 `reload.effective_rate` 并正常除以 `repeats`，不再在 `ChanceToNotConsumeAmmo >= 100` 时把每秒费用清零）；旧版规则仍按每轮装填一次计算费用。
 
 ## 伤害转换、获得与限制
+
+The Taming 的三行地面概率词缀按火焰、闪电、冰霜分别计算。Twister 读取 `twister_gain_%_elemental_damage_of_corresponding_type`，以对应地面的概率乘以技能的额外伤害比例。已从地面或装备获得对应元素时使用完整比例，不叠加概率收益。这里估算的是减伤前的平均额外伤害，未模拟逐次投掷，单次命中阈值与异常状态的期望值可能不同。
+
+Withering Disintegration 的 `You deal no Damage over Time` 使角色的技能持续伤害和伤害型异常状态伤害为零。击中仍结算，也仍可施加异常状态。`chance_to_poison_on_hit_with_attacks_%` 达到 100 时显示为攻击击中必定中毒，仍需有能造成中毒的伤害，且受无法中毒限制。
 
 “Gain #% of Physical Damage as Chaos Damage”（`PhysicalDamageAsChaos`，不带 extra）与 “as extra Chaos Damage” 一样是额外获得的伤害，进入同一张 gain 表（`calc/damage.rs::gain_names`），来源伤害不减少。Embitter（`all_damage_gained_as_cold_instead`，“causing all sources of Damage Gained to instead be treated as Damage Gained as extra Cold”）把这张表里每一行获得的额外伤害都记为冰（`skill_stats::GAINS_ONLY_COLD`）。
 

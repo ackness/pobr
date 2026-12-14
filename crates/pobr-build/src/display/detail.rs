@@ -189,6 +189,21 @@ pub fn source_names(stat: &str) -> Vec<String> {
         "EnergyShieldOnKill" => &["EnergyShieldOnKill", "CannotGainEnergyShield"],
         "DazeChance" => &["DazeChance"],
         "FullyBrokenArmourEffect" => &["FullyBrokenArmourEffect"],
+        "MaximumImpales" => &["AdditionalMaximumImpales"],
+        "ImpaleDamagePerStack" | "SpectralImpaleExplosionDamagePerStack" => &[
+            "ImpaleEffect",
+            "ImpalesOnHit",
+            "ImpalesOnHitPerMonsterPower",
+            "SpectralImpales",
+            "ColdCanImpale",
+            "CannotImpale",
+        ],
+        "ImpalesExtractedPerHit" => &[
+            "AdditionalImpalesExtracted",
+            "SurpassingAdditionalImpaleExtractionChance",
+            "SpellsCanExtractImpale",
+            "CannotExtractImpale",
+        ],
         "FreezeBuildupPct" => &[
             "FreezeBuildup",
             "EnemyFreezeBuildup",
@@ -279,6 +294,7 @@ pub fn source_names(stat: &str) -> Vec<String> {
         "CadiroArrowReturn" => &["CadiroArrowReturn"],
         "CadiroArrowKillRarity" => &["CadiroArrowKillRarity"],
         "ActiveMinionLimit" => &["SelectedMinionLimit"],
+        "ShadeLife" => &["ShadeLifeBase", "ShadeLife"],
         "ExplodeChance" => &["EnemyExplodeChance"],
         "QuantityMultiplier" => &["QuantityMultiplier"],
         "PierceCount" => &[

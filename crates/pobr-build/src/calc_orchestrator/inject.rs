@@ -313,14 +313,15 @@ fn apply_buff_multiplier_backfill(session: &mut SourceWriter, specs: &[pobr_calc
 
 /// Socketed supports in enabled groups, using the game's SkillGems.GemColour:
 /// 1 = strength/red, 2 = dexterity/green, 3 = intelligence/blue.
-/// Crystallised Immunities requires a strict majority (more than half of all
-/// socketed supports), distinct from Gem Studded's most numerous colour.
+/// Legacy majority lines require more than half of all supports. The current
+/// Crystallised Immunities text requires more of one colour than any other.
 pub(super) fn inject_support_gem_counts(
     session: &mut CalculationSession,
     build: &Build,
     data: &BuildData,
 ) {
     let (mut r, mut g, mut b) = (0.0_f64, 0.0_f64, 0.0_f64);
+    let mut white = 0.0_f64;
     let mut total = 0.0;
     for group in build.enabled_socket_groups() {
         for gem_id in &group.gem_ids {
@@ -335,6 +336,7 @@ pub(super) fn inject_support_gem_counts(
                 Some(1) => r += 1.0,
                 Some(2) => g += 1.0,
                 Some(3) => b += 1.0,
+                Some(4) => white += 1.0,
                 _ => {}
             }
         }
@@ -342,10 +344,18 @@ pub(super) fn inject_support_gem_counts(
     session.set_multiplier("RedSupportGems", r);
     session.set_multiplier("GreenSupportGems", g);
     session.set_multiplier("BlueSupportGems", b);
-    for (colour, count) in [("Red", r), ("Green", g), ("Blue", b)] {
+    for (colour, count, other) in [
+        ("Red", r, g.max(b)),
+        ("Green", g, r.max(b)),
+        ("Blue", b, r.max(g)),
+    ] {
         session.set_condition(
             format!("Majority{colour}SocketedSupports"),
             count > total / 2.0,
+        );
+        session.set_condition(
+            format!("Plurality{colour}SocketedSupports"),
+            count > other.max(white),
         );
     }
     // Gemling "Gem Studded" (CalcSetup.lua:2594-2601): exactly one colour counts as

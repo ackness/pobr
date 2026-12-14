@@ -1,7 +1,7 @@
 {
   "schema": "pobr-output-snapshot/v1",
-  "runtime_identity": "70dd59ab226b74cae98c982343a3ea10abe0efb0681b4a45d92c602574cb1bac",
-  "engine_version": "0.0.60",
+  "runtime_identity": "a03e4a6c86272b43649f098ed787f197ee3b32de28219647b45cb2853aaf2cd9",
+  "engine_version": "0.1.2",
   "builds": {
     "examples/demo-bd-test/builds/druid-oracle-comet": {
       "ActionRate": "0.380121",
@@ -2756,7 +2756,7 @@
       "Str": "268.000000",
       "TotalDPS": "220137.821133",
       "TotalDotDPS": "0.000000",
-      "TotalEHP": "108332.931348",
+      "TotalEHP": "108861.272539",
       "WithDotDPS": "0.000000"
     },
     "examples/reference-builds/tuned/builds/ninja-2026-10-13-warrior-titan-his-scattering-calamity-686e624e7ff5": {
@@ -3339,7 +3339,7 @@
       "Str": "245.000000",
       "TotalDPS": "0.000000",
       "TotalDotDPS": "0.000000",
-      "TotalEHP": "38446.631872",
+      "TotalEHP": "39198.396058",
       "WithDotDPS": "0.000000"
     },
     "examples/reference-builds/tuned/builds/ninja-2026-10-13-witch-lich-spark-ce24558eff0b": {

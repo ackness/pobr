@@ -195,6 +195,26 @@ fn splinter_mixed_hand_cap_display_uses_the_merged_ceiling() {
 }
 
 #[test]
+fn guaranteed_attack_poison_respects_damage_eligibility_and_prohibitions() {
+    let data = load_build_data();
+    let line = "Always Poison on Hit with Attacks";
+    let attack = dual_build(None);
+    let poison = |b: &Build, lines: &[&str]| {
+        calculate_with_data(b, data, &opts(lines))
+            .unwrap()
+            .poison_dps
+    };
+    assert_eq!(poison(&attack, &[]), 0.0);
+    assert!(poison(&attack, &[line]) > 0.0);
+    assert_eq!(poison(&attack, &[line, "Cannot Poison"]), 0.0);
+    let spell =
+        Build::new().add_socket_group(SocketGroup::new().with_gem_skill("FireballPlayer", 20));
+    let physical = "Adds 100 to 100 Physical Damage";
+    assert_eq!(poison(&spell, &[physical, line]), 0.0);
+    assert!(poison(&spell, &[physical, "100% chance to Poison on Hit"]) > 0.0);
+}
+
+#[test]
 fn splinter_poison_does_not_follow_spells_shields_minions_or_inactive_weapons() {
     use pobr_build::calculate_with_data_session;
     use pobr_data::skill::SkillTypes;
