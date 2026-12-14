@@ -81,6 +81,21 @@ pub struct WarcrySpec {
     pub mods: Vec<Modifier>,
 }
 
+/// Spec-local FLAG check (`Bool(true)` whose tags match `cfg`).
+fn local_flag(mods: &[Modifier], cfg: &CalcConfig, name: &str) -> bool {
+    mods.iter().any(|m| {
+        m.mod_type == ModType::Flag
+            && m.name.as_str() == name
+            && m.value.as_bool() == Some(true)
+            && m.matches(cfg)
+    })
+}
+
+/// Combined FLAG check across the player db and skill-local mods.
+fn scoped_flag(db: &ModDb, spec: &WarcrySpec, cfg: &CalcConfig, name: &str) -> bool {
+    db.flag(cfg, name) || local_flag(&spec.mods, cfg, name)
+}
+
 /// Spec-local sum (vendor skillModList's local section; the global section
 /// is summed separately from the player db and added on).
 fn local_sum(mods: &[Modifier], cfg: &CalcConfig, mod_type: ModType, name: &str) -> f64 {
@@ -148,6 +163,9 @@ fn total_empowers(db: &ModDb, spec: &WarcrySpec, cfg: &CalcConfig) -> f64 {
 /// The warcry-specific value path for `calcSkillCooldown` (CalcOffence.lua:325-348).
 /// Not modeled: Temporalis cooldown injection (:328/:332-337) -- no fixture source.
 fn actual_cooldown(db: &ModDb, spec: &WarcrySpec, cfg: &CalcConfig, tick_s: f64) -> f64 {
+    if scoped_flag(db, spec, cfg, "CooldownBypass") {
+        return 0.0;
+    }
     let name = "CooldownRecovery";
     let added = scoped_sum(db, spec, cfg, ModType::Base, name);
     let base = spec.cooldown_base_s + added;
@@ -169,7 +187,7 @@ fn actual_cooldown(db: &ModDb, spec: &WarcrySpec, cfg: &CalcConfig, tick_s: f64)
 /// `calcWarcryCastTime` (CalcOffence.lua:350-359).
 /// Not modeled: `SupportedByAutoexertion` (:355 second half) -- no fixture source.
 fn warcry_cast_time(db: &ModDb, spec: &WarcrySpec, cfg: &CalcConfig, tick_s: f64) -> f64 {
-    if db.flag(cfg, "InstantWarcry") {
+    if scoped_flag(db, spec, cfg, "InstantWarcry") {
         return 0.0;
     }
     let base = scoped_sum(db, spec, cfg, ModType::Base, "WarcryCastTime");
@@ -208,13 +226,21 @@ fn uptime_ratio(
     let tick_s = main_cfg.constants.game().server_tick_seconds;
     let cooldown = actual_cooldown(db, spec, scope_cfg, tick_s);
     let cast_time = warcry_cast_time(db, spec, scope_cfg, tick_s);
-    if cooldown + cast_time <= 0.0 {
-        return 0.0;
-    }
-    let base_ratio = ((empowers / speed) / (cooldown + cast_time)).min(1.0) * 100.0;
     // :3236 -- storedUses's intended semantics (see the module doc's note on Lua operator precedence).
     let stored =
         spec.stored_uses + scoped_sum(db, spec, scope_cfg, ModType::Base, "AdditionalCooldownUses");
+    if cooldown + cast_time <= 0.0 {
+        return if scoped_flag(db, spec, scope_cfg, "CooldownBypass")
+            && scoped_flag(db, spec, scope_cfg, "InstantWarcry")
+            && empowers > 0.0
+            && stored > 0.0
+        {
+            100.0
+        } else {
+            0.0
+        };
+    }
+    let base_ratio = ((empowers / speed) / (cooldown + cast_time)).min(1.0) * 100.0;
     (base_ratio * stored).min(100.0)
 }
 
@@ -277,10 +303,18 @@ pub fn apply_warcry_uptime(env: &mut Env) {
             let tick_s = env.cfg.constants.game().server_tick_seconds;
             let cooldown = actual_cooldown(&env.player.mod_db, spec, &scope_cfg, tick_s);
             let cast_time = warcry_cast_time(&env.player.mod_db, spec, &scope_cfg, tick_s);
-            let ratio = if speed > 0.0 && cooldown + cast_time > 0.0 {
-                // Lua `storedUses or 0 + AdditionalCooldownUses`: a present
-                // storedUses takes priority; it is never added to Additional.
-                ((exerts / speed) / (cooldown + cast_time)).min(1.0) * 100.0 * spec.stored_uses
+            let ratio = if speed > 0.0 && exerts > 0.0 && spec.stored_uses > 0.0 {
+                if cooldown + cast_time > 0.0 {
+                    // Lua `storedUses or 0 + AdditionalCooldownUses`: a present
+                    // storedUses takes priority; it is never added to Additional.
+                    ((exerts / speed) / (cooldown + cast_time)).min(1.0) * 100.0 * spec.stored_uses
+                } else if scoped_flag(&env.player.mod_db, spec, &scope_cfg, "CooldownBypass")
+                    && scoped_flag(&env.player.mod_db, spec, &scope_cfg, "InstantWarcry")
+                {
+                    100.0
+                } else {
+                    0.0
+                }
             } else {
                 0.0
             };
@@ -415,6 +449,7 @@ mod tests {
                 },
             ));
             env.cfg = CalcConfig::attack()
+                .with_flags(ModFlags::ATTACK | ModFlags::MELEE)
                 .with_skill_types(SkillTypes::ATTACK | SkillTypes::MELEE)
                 .with_mode_buffs(true);
             let spec = WarcrySpec {
@@ -522,5 +557,129 @@ mod tests {
         );
         let gain = 62.0 * uptime / 100.0;
         assert!((gain - 12.03521604).abs() < 1e-6, "gain {gain}");
+    }
+
+    #[test]
+    fn warcry_cooldown_bypass_reaches_melee_and_intimidating_uptime() {
+        use crate::ModTag;
+        use crate::calc::{Actor, ActorBaseStats};
+
+        let make_infernal_env = |bypass_skill_type: Option<SkillTypes>| {
+            let mut env = Env::new(Actor::new(
+                80,
+                ActorBaseStats {
+                    action_rate: 1.512,
+                    ..ActorBaseStats::default()
+                },
+            ));
+            env.cfg = CalcConfig::attack()
+                .with_flags(ModFlags::ATTACK | ModFlags::MELEE)
+                .with_skill_types(SkillTypes::ATTACK | SkillTypes::MELEE)
+                .with_mode_buffs(true);
+            env.player.mod_db = smith_db();
+            if let Some(ty) = bypass_skill_type {
+                env.player
+                    .mod_db
+                    .add_mod(Modifier::flag("CooldownBypass").with_tag(ModTag::SkillTypes(ty)));
+            }
+            env.warcry_skills = vec![smith_spec()];
+            env
+        };
+
+        // Without bypass: ~19.41% uptime -> ~12.04% fire gain.
+        let mut plain_env = make_infernal_env(None);
+        apply_warcry_uptime(&mut plain_env);
+        let plain_gain = plain_env.player.mod_db.sum_by_name(
+            ModType::Base,
+            &plain_env.cfg,
+            &["DamageGainAsFire"],
+        );
+        assert!((plain_gain - 12.03521604).abs() < 1e-6, "{plain_gain}");
+
+        // Non-Warcry CooldownBypass (e.g. Spell) does not bypass Warcry cooldown.
+        let mut spell_bypass_env = make_infernal_env(Some(SkillTypes::SPELL));
+        apply_warcry_uptime(&mut spell_bypass_env);
+        let spell_gain = spell_bypass_env.player.mod_db.sum_by_name(
+            ModType::Base,
+            &spell_bypass_env.cfg,
+            &["DamageGainAsFire"],
+        );
+        assert!((spell_gain - 12.03521604).abs() < 1e-6, "{spell_gain}");
+
+        // Warcry-scoped CooldownBypass: 0 cooldown, 100% uptime -> full 62% fire gain.
+        let mut warcry_bypass_env = make_infernal_env(Some(SkillTypes::WARCRY));
+        let warcry_cfg = warcry_bypass_env
+            .cfg
+            .clone()
+            .with_skill_types(SkillTypes::WARCRY)
+            .with_flags(ModFlags::NONE);
+        let tick = warcry_bypass_env.cfg.constants.game().server_tick_seconds;
+        assert_eq!(
+            actual_cooldown(
+                &warcry_bypass_env.player.mod_db,
+                &smith_spec(),
+                &warcry_cfg,
+                tick
+            ),
+            0.0
+        );
+        assert_eq!(
+            uptime_ratio(
+                &warcry_bypass_env.player.mod_db,
+                &smith_spec(),
+                &warcry_cfg,
+                &warcry_bypass_env.cfg,
+                1.512
+            ),
+            100.0
+        );
+        apply_warcry_uptime(&mut warcry_bypass_env);
+        let bypass_gain = warcry_bypass_env.player.mod_db.sum_by_name(
+            ModType::Base,
+            &warcry_bypass_env.cfg,
+            &["DamageGainAsFire"],
+        );
+        assert_eq!(bypass_gain, 62.0);
+
+        // Intimidating branch also hits 100% with Warcry-scoped CooldownBypass (including InstantWarcry).
+        for instant in [false, true] {
+            let mut env = Env::new(Actor::new(
+                80,
+                ActorBaseStats {
+                    action_rate: 1.0,
+                    ..ActorBaseStats::default()
+                },
+            ));
+            env.cfg = CalcConfig::attack()
+                .with_flags(ModFlags::ATTACK | ModFlags::MELEE)
+                .with_skill_types(SkillTypes::ATTACK | SkillTypes::MELEE)
+                .with_mode_buffs(true);
+            env.player.mod_db.add_mod(Modifier::number(
+                "NumIntimidatingExerts",
+                ModType::Base,
+                2.0,
+            ));
+            env.player.mod_db.add_mod(
+                Modifier::flag("CooldownBypass").with_tag(ModTag::SkillTypes(SkillTypes::WARCRY)),
+            );
+            if instant {
+                env.player.mod_db.add_mod(Modifier::flag("InstantWarcry"));
+            }
+            env.warcry_skills = vec![WarcrySpec {
+                name: "Intimidating".into(),
+                skill_id: "IntimidatingCryPlayer".into(),
+                cooldown_base_s: 5.0,
+                stored_uses: 1.0,
+                skill_types: SkillTypes::WARCRY,
+                mods: vec![Modifier::number("WarcryCastTime", ModType::Base, 1.0)],
+            }];
+            apply_warcry_uptime(&mut env);
+            let ratio = env.player.mod_db.sum_by_name(
+                ModType::Base,
+                &env.cfg,
+                &["IntimidatingUpTimeRatio"],
+            );
+            assert_eq!(ratio, 100.0, "instant={instant}");
+        }
     }
 }

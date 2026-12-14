@@ -526,12 +526,14 @@ fn apply_spec(
         "Evasion" | "Evasion Rating" => draft.header.evasion = parse_f64(val),
         "Energy Shield" => draft.header.energy_shield = parse_f64(val),
         "Runic Ward" => {
-            *runic_ward_seen = true;
-            draft.header.ward = parse_f64(val);
+            if let Some(ward) = parse_f64(val) {
+                *runic_ward_seen = true;
+                draft.header.ward = Some(ward);
+            }
         }
         "Ward" => {
-            if !*runic_ward_seen {
-                draft.header.ward = parse_f64(val);
+            if !*runic_ward_seen && let Some(ward) = parse_f64(val) {
+                draft.header.ward = Some(ward);
             }
         }
         "Catalyst" => draft.catalyst.name = Some(val.to_string()),
@@ -1122,6 +1124,21 @@ Implicits: 0
             assert_eq!(parsed.header.ward, Some(207.0), "{headers}");
             assert!(parsed.lines.is_empty(), "{headers}");
             fixpoint(&dual);
+        }
+
+        // Malformed Runic Ward header must not clobber a valid Ward fallback in either order.
+        for headers in [
+            "Ward: 150\nRunic Ward: unknown",
+            "Runic Ward: unknown\nWard: 150",
+        ] {
+            let malformed = format!(
+                "Rarity: RARE\nFallback Piece\nUnknown Runic Base\n{headers}\nImplicits: 0"
+            );
+            let parsed = ItemDraft::parse(&malformed).unwrap();
+            assert_eq!(parsed.header.ward, Some(150.0), "{headers}");
+            assert!(parsed.build_raw().contains("Ward: 150"), "{headers}");
+            let calc_item = crate::calculation::parse_pob_xml_item(&malformed).unwrap();
+            assert_eq!(calc_item.rolled_defence.ward, Some(150.0), "{headers}");
         }
     }
 }

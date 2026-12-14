@@ -755,14 +755,20 @@ fn season_1_0_threshold_life_cost_reservation_and_martial_spell_rules() {
             build("FireballPlayer").set_item(EquipmentSlot::Weapon1, item(weapon_base, &[]));
         let plain = run(&spell_build, &[]);
         let modded = run(&spell_build, &[MARTIAL_SPELL]);
-        assert!(
-            !modded
-                .unsupported_modifier_texts()
-                .iter()
-                .any(|t| t == MARTIAL_SPELL),
-            "{weapon_base}: {:?}",
-            modded.unsupported_modifier_texts()
-        );
+        if weapon_base == "Basket Trap" {
+            assert_eq!(
+                modded.unsupported_modifier_texts(),
+                &[
+                    "Weapon weapon1: unsupported weapon flag TrapTool; generic weapon classification and UsingTrapTool conditions remain available"
+                ]
+            );
+        } else {
+            assert!(
+                modded.unsupported_modifier_texts().is_empty(),
+                "{weapon_base}: {:?}",
+                modded.unsupported_modifier_texts()
+            );
+        }
         assert_eq!(
             modded.config().condition("UsingMartialWeapon"),
             should_apply,
@@ -932,7 +938,8 @@ Makeshift Crossbow
         run(&spell_skill, &[]).output().total_hit_avg
     );
 
-    // 5. Warcries do not expend their Cooldown when used bypasses Warcry cooldown cap.
+    // 5. Warcries do not expend their Cooldown when used bypasses Warcry cooldown cap,
+    // including melee empowerment uptime, while leaving the melee skill's own cooldown intact.
     let cry = build("SeismicCryPlayer");
     let cry_plain = run(&cry, &[]);
     let cry_bypass = run(&cry, &["Warcries do not expend their Cooldown when used"]);
@@ -942,6 +949,56 @@ Makeshift Crossbow
         "Warcry cooldown bypass should raise action rate: {} -> {}",
         cry_plain.output().action_rate,
         cry_bypass.output().action_rate
+    );
+
+    let warcry_gain = |sess: &pobr_calc::calc::CalculationSession| -> f64 {
+        sess.mods_named("DamageGainAsFire")
+            .iter()
+            .filter(|m| m.source.as_deref() == Some("Uptime Scaled Infernal Cry"))
+            .filter_map(|m| m.value.as_number())
+            .sum()
+    };
+    let fast_melee_with_infernal = build("BoneshatterPlayer")
+        .set_item(EquipmentSlot::Weapon1, item("Wooden Club", &[]))
+        .add_socket_group(SocketGroup::new().with_gem_skill("InfernalCryPlayer", 20));
+    let melee_plain = run(&fast_melee_with_infernal, &[]);
+    let melee_bypass = run(
+        &fast_melee_with_infernal,
+        &["Warcries do not expend their Cooldown when used"],
+    );
+    let plain_warcry_gain = warcry_gain(&melee_plain);
+    let bypass_warcry_gain = warcry_gain(&melee_bypass);
+    assert!(
+        plain_warcry_gain > 0.0 && plain_warcry_gain < 25.0,
+        "expected sub-100% baseline Infernal Cry uptime gain on fast melee, got {plain_warcry_gain}"
+    );
+    assert_eq!(
+        bypass_warcry_gain, 49.0,
+        "Warcry CooldownBypass should lift Infernal Cry empowerment uptime to 100%: {plain_warcry_gain} -> {bypass_warcry_gain}"
+    );
+    assert!(
+        melee_bypass.output().average_damage > melee_plain.output().average_damage
+            && melee_bypass.output().total_hit_avg > melee_plain.output().total_hit_avg,
+        "Melee damage should rise with 100% Infernal Cry uptime"
+    );
+
+    // The melee attack's own cooldown must remain intact when Warcries bypass their cooldown.
+    let forge_with_infernal = build("ForgeHammerPlayer")
+        .set_item(EquipmentSlot::Weapon1, item("Wooden Club", &[]))
+        .add_socket_group(SocketGroup::new().with_gem_skill("InfernalCryPlayer", 20));
+    let forge_plain = run(&forge_with_infernal, &[]);
+    let forge_bypass = run(
+        &forge_with_infernal,
+        &["Warcries do not expend their Cooldown when used"],
+    );
+    assert_eq!(
+        forge_bypass.output().cooldown,
+        forge_plain.output().cooldown
+    );
+    assert!(forge_bypass.output().cooldown >= 7.9);
+    assert_eq!(
+        forge_bypass.output().action_rate,
+        forge_plain.output().action_rate
     );
 }
 
@@ -1121,6 +1178,94 @@ Wooden Club
             .condition("UsedManaFlaskPast8Seconds")
     );
     assert!(active_flask_sess.output().action_rate > attack_none.output().action_rate);
+
+    // 4. Reverie constant Life Flask effect keeps during-effect modifiers active even when prohibited/unselected,
+    // but creates zero uses and must NOT enable "used a [Life] Flask in the past 8 seconds" modifiers.
+    for flask_active in [false, true] {
+        let reverie_build = parse_build(&format!(
+            r#"<PathOfBuilding2>
+<Build level="80" className="Warrior" ascendClassName="None"/>
+<Items activeItemSet="1">
+<Item id="1">Rarity: UNIQUE
+Reverie
+Shaman Mantle
+Implicits: 0
+Cannot use Life Flasks
+Non-Unique Life Flasks apply their Effects constantly
+</Item>
+<Item id="2">Rarity: NORMAL
+Ultimate Life Flask
+Implicits: 0
++40% to Fire Resistance during effect
+</Item>
+<Item id="3">Rarity: NORMAL
+Wooden Club
+</Item>
+<ItemSet id="1">
+<Slot name="Body Armour" itemId="1"/>
+<Slot name="Flask 1" itemId="2" active="{flask_active}"/>
+<Slot name="Weapon 1" itemId="3"/>
+</ItemSet>
+</Items>
+<Skills activeSkillSet="1"><SkillSet id="1">
+<Skill enabled="true"><Gem enabled="true" level="20" nameSpec="Boneshatter" quality="0" skillId="BoneshatterPlayer"/></Skill>
+</SkillSet></Skills>
+</PathOfBuilding2>"#
+        ))
+        .unwrap();
+        let reverie_sess = run(&reverie_build, &flask_lines);
+        assert_eq!(reverie_sess.output().utility_stats["Flask1Uses"], 0.0);
+        assert!(reverie_sess.config().condition("UsingLifeFlask"));
+        assert!(reverie_sess.config().condition("UsingFlask"));
+        assert!(
+            !reverie_sess.config().condition("UsedLifeFlaskPast8Seconds"),
+            "flask_active={flask_active}"
+        );
+        assert!(
+            !reverie_sess.config().condition("UsedFlaskPast8Seconds"),
+            "flask_active={flask_active}"
+        );
+        assert_eq!(
+            reverie_sess.output().action_rate,
+            attack_none.output().action_rate
+        );
+        let flask_fire: f64 = reverie_sess
+            .mods_named("FireResistance")
+            .iter()
+            .filter(|m| {
+                m.origin
+                    .as_ref()
+                    .is_some_and(|o| o.source_id.id == "flask.flask1")
+            })
+            .filter_map(|m| m.value.as_number())
+            .sum();
+        assert_eq!(flask_fire, 40.0);
+    }
+
+    // 5. Legacy conditionUsingFlask models an active effect only without inventing a past-8s use.
+    let mut active_effect_only = attack_build.clone();
+    active_effect_only
+        .config
+        .raw_inputs
+        .values
+        .insert("conditionUsingFlask".into(), ConfigInputValue::Bool(true));
+    let effect_only_sess = run(&active_effect_only, &flask_lines);
+    assert!(effect_only_sess.config().condition("UsingFlask"));
+    assert!(!effect_only_sess.config().condition("UsedFlaskPast8Seconds"));
+    assert!(
+        !effect_only_sess
+            .config()
+            .condition("UsedLifeFlaskPast8Seconds")
+    );
+    assert!(
+        !effect_only_sess
+            .config()
+            .condition("UsedManaFlaskPast8Seconds")
+    );
+    assert_eq!(
+        effect_only_sess.output().action_rate,
+        attack_none.output().action_rate
+    );
 }
 
 #[test]

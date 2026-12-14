@@ -734,7 +734,7 @@ pub(crate) fn defence_resource_terms_and_totals(
         if is_defence_src {
             // Shrink the source once: only ConvertTo counts toward totalConversion, GainAs
             // doesn't reduce the source (:1352/:1360).
-            let keep = (100.0 - total_conv[s]) / 100.0;
+            let keep = super::formula::FormulaBuilder::retained_fraction(total_conv[s]);
             for (_, value) in slots[s].iter_mut() {
                 *value *= keep;
             }
@@ -749,7 +749,7 @@ pub(crate) fn defence_resource_terms_and_totals(
     let mut out = [0.0_f64; MATRIX_DEFENCE_COUNT];
     for (s, value) in out.iter_mut().enumerate() {
         if let Some(override_value) = defence_overrides[s] {
-            let keep = (100.0 - total_conv[s]) / 100.0;
+            let keep = super::formula::FormulaBuilder::retained_fraction(total_conv[s]);
             *value = (override_value * keep).round().max(0.0);
             terms[s].override_value = Some(override_value);
             terms[s].gained_after = 0.0;
@@ -1872,6 +1872,22 @@ mod tests {
             assert_eq!(res.extra_mana_total, 0.0);
             let formula = terms[2].formula(&db, &cfg, "EnergyShield");
             assert_eq!(formula.value, expected_es);
+            assert_eq!(formula.steps.last().unwrap().result, formula.value);
         }
+
+        // Binary64 edge case: 105 * (1 - 90/100) vs 105 * ((100 - 90) / 100) must agree on rounding.
+        let mut db = ModDb::new();
+        db.add_list([
+            Modifier::number("EnergyShield", ModType::Override, 105.0),
+            Modifier::number("EnergyShieldConvertToMana", ModType::Base, 90.0),
+        ]);
+        let cfg = CalcConfig::new();
+        let ks = DefenceKeystones::from_db(&db, &cfg);
+        let (res, terms, _) =
+            defence_resource_terms_and_totals(&db, &cfg, &ActorBaseStats::default(), &ks);
+        assert_eq!(res.energy_shield, 11.0);
+        let formula = terms[2].formula(&db, &cfg, "EnergyShield");
+        assert_eq!(formula.value, 11.0);
+        assert_eq!(formula.steps.last().unwrap().result, formula.value);
     }
 }
