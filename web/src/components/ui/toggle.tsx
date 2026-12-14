@@ -1,4 +1,7 @@
-import { cva } from "class-variance-authority"
+import type { ComponentProps } from "react"
+import * as TogglePrimitive from "@ui-sdk/react/toggle"
+import { cva, type VariantProps } from "class-variance-authority"
+import { cn } from "cn"
 
 const toggleVariants = cva(
   "group/toggle inline-flex items-center justify-center gap-1 rounded-2xl text-sm font-medium whitespace-nowrap transition-colors outline-none hover:bg-muted hover:text-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/30 disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 aria-pressed:bg-muted dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
@@ -22,4 +25,35 @@ const toggleVariants = cva(
   }
 )
 
-export { toggleVariants }
+function Toggle({
+  className,
+  variant = "default",
+  size = "default",
+  ...props
+}: Omit<ComponentProps<typeof TogglePrimitive.Toggle>, "className"> &
+  VariantProps<typeof toggleVariants> & {
+    className?: string
+  }) {
+  return (
+    <TogglePrimitive.Toggle
+      className={cn(toggleVariants({ variant, size }), className)}
+      {...props}
+    />
+  )
+}
+
+function ToggleGroup<T extends string = string>({
+  className,
+  ...props
+}: Omit<ComponentProps<typeof TogglePrimitive.ToggleGroup<T>>, "className"> & {
+  className?: string
+}) {
+  return (
+    <TogglePrimitive.ToggleGroup
+      className={cn("inline-flex items-center", className)}
+      {...props}
+    />
+  )
+}
+
+export { Toggle, ToggleGroup, toggleVariants }

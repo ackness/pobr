@@ -4,7 +4,7 @@ import { buildDisplayName, stageDisplayName } from '../../lib/workspaceNames';
 import { AppButton, AppInput, AppSelectControl } from '../shared/controls';
 import { useAppDialogs } from '../shared/AppDialogs';
 import { useSessionAction } from '../shared/useSessionAction';
-import { Tabs as TabsPrimitive } from 'radix-ui';
+import { Tabs, TabsList, TabsPanel, TabsTab } from '@ui-sdk/react/tabs';
 import { useEffect, useMemo, useState } from 'react';
 import type { BuildSession } from '../../hooks/useBuildSession';
 import { toRequest } from '../../hooks/useBuildSession';
@@ -212,7 +212,7 @@ export function ComparePanel({ session, lang, onShare }: { session: BuildSession
     <PageHeader id="compare-heading" title={tt('compare.title')} description={tt(readOnly ? 'compare.readOnly' : a && b && a !== b ? 'compare.editable' : 'compare.hint')}>
       {onShare && session.hasBuildContent && <Button variant="outline" onClick={onShare}><Share2 />{tt('overview.shareStage')}</Button>}
     </PageHeader>
-    <TabsPrimitive.Root className="cmp-root" value={activeTab} onValueChange={next => setTab(next as CompareTab)}>
+    <Tabs className="cmp-root" value={activeTab} onValueChange={next => setTab(next as CompareTab)}>
       <div className="cmp-bar">
         {stagePickers}
       </div>
@@ -239,11 +239,11 @@ export function ComparePanel({ session, lang, onShare }: { session: BuildSession
         </div>}
         {minion && <p className="cmp-note">{minionDpsNote(lang, minionName ?? minion.name, minionOutput?.stats.find(stat => stat.id === 'ActiveMinionLimit')?.value)}</p>}
         {a && b && <>
-          <TabsPrimitive.List className="cmp-tablist segmented" aria-label={tt('compare.sections')}>
-            {COMPARE_TABS.map(id => <TabsPrimitive.Trigger key={id} value={id} className="cmp-tab">
+          <TabsList className="cmp-tablist segmented" aria-label={tt('compare.sections')}>
+            {COMPARE_TABS.map(id => <TabsTab key={id} value={id} className="cmp-tab">
               {tabLabel[id]}<span className="cmp-count" data-zero={counts[id] === 0 || (id === 'stats' && !value) || undefined}>{id === 'stats' && !value ? '…' : id === 'tree' && treeChanges === null ? '≠' : counts[id]}</span>
-            </TabsPrimitive.Trigger>)}
-          </TabsPrimitive.List>
+            </TabsTab>)}
+          </TabsList>
         </>}
       </div>
       {a && b ? <>
@@ -252,7 +252,7 @@ export function ComparePanel({ session, lang, onShare }: { session: BuildSession
         {message && <p role="status" className="cmp-note cmp-message">{message}</p>}
         {current?.error && <p role="alert" className="cmp-note cmp-warn">{current.error}</p>}
 
-        <TabsPrimitive.Content value="stats" className="cmp-panel">
+        <TabsPanel value="stats" className="cmp-panel">
           {value && <article className="compare-summary cmp-stats">
             <h3 className="sr-only">{tt('compare.summary')}</h3>
             <div className="cmp-toolbar">
@@ -288,16 +288,16 @@ export function ComparePanel({ session, lang, onShare }: { session: BuildSession
               <UnincludedModifiers lines={output.unsupported_modifiers} lang={lang} /><ul>{output.item_errors.map((error, i) => <li key={i}>{slotLabel(lang, error.slot)}{colon(lang)}{error.message}</li>)}</ul>
             </div>)}</details>
           </article>}
-        </TabsPrimitive.Content>
+        </TabsPanel>
 
-        <TabsPrimitive.Content value="items" className="cmp-panel">
+        <TabsPanel value="items" className="cmp-panel">
           <h3 className="sr-only">{tt('tab.items')}</h3>
           {itemChanges.map(row => textRow(`${row.section}:${row.slot}`, slotLabel(lang, row.slot), row.before, row.after, { kind: 'item', section: row.section, slot: row.slot }))}
           {weaponChanges.map(row => textRow(`weapon:${row.set}:${row.slot}`, `${tt('compare.weaponSet')} ${row.set} · ${slotLabel(lang, row.slot)}`, row.before, row.after, { kind: 'weapon', set: row.set, slot: row.slot }))}
           {!counts.items && <p className="cmp-none">{tt('compare.none')}</p>}
-        </TabsPrimitive.Content>
+        </TabsPanel>
 
-        <TabsPrimitive.Content value="skills" className="cmp-panel">
+        <TabsPanel value="skills" className="cmp-panel">
           <h3 className="sr-only">{tt('tab.skills')}</h3>
           {skillChanges.map(row => {
             const title = `${tt('compare.group')} ${row.index + 1}`;
@@ -307,23 +307,23 @@ export function ComparePanel({ session, lang, onShare }: { session: BuildSession
             </article>;
           })}
           {!counts.skills && <p className="cmp-none">{tt('compare.none')}</p>}
-        </TabsPrimitive.Content>
+        </TabsPanel>
 
-        <TabsPrimitive.Content value="config" className="cmp-panel">
+        <TabsPanel value="config" className="cmp-panel">
           <h3 className="sr-only">{tt('compare.config')}</h3>
           <ConfigComparison rows={configChanges} lang={lang} applyButton={applyButton} />
           {!counts.config && <p className="cmp-none">{tt('compare.none')}</p>}
-        </TabsPrimitive.Content>
+        </TabsPanel>
 
-        <TabsPrimitive.Content value="tree" className="cmp-panel">
+        <TabsPanel value="tree" className="cmp-panel">
           <TreeComparison a={a.saved.state} b={b.saved.state} before={value?.before} after={value?.after}
             dataVersion={session.dataVersion} currentTreeVersion={session.currentTreeVersion} meta={session.treeMeta} lang={lang} />
-        </TabsPrimitive.Content>
+        </TabsPanel>
       </> : <div className="cmp-empty"><p>{tt(defaults.b ? 'compare.chooseB' : 'compare.noBaseline')}</p><p>{tt('compare.needStages')}</p>
         <div className="cmp-empty-actions">
           <Button onClick={session.saveComparisonBaseline} disabled={session.busy}>{tt('compare.saveBaseline')}</Button>
           <Button variant="outline" onClick={() => goTo('build')}>{tt('compare.openLibrary')}</Button>
         </div></div>}
-    </TabsPrimitive.Root>
+    </Tabs>
   </section>;
 }

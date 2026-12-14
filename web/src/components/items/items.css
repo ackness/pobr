@@ -1,4 +1,4 @@
-@layer theme, base, panels, components, utilities, app;
+@layer ui-sdk, theme, base, panels, components, utilities, app;
 @layer panels {
 .item-slot {
   font-size: var(--text-xs);
@@ -201,6 +201,7 @@
 .rune-picker-options > p { margin: .35rem .65rem; font-size: var(--text-xs); color: var(--muted-foreground); }
 .rune-picker-group { font-weight: 600; }
 .rune-picker-option {
+  position: relative;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
@@ -210,8 +211,8 @@
   border-top: 1px solid var(--border);
   cursor: pointer;
 }
-.rune-picker-option input { width: 1rem; height: 1rem; accent-color: var(--primary); }
-.rune-picker-option:has(:checked), .rune-picker-option:focus-within { background: var(--accent); }
+.rune-picker-option [data-slot='radio'] { flex: none; }
+.rune-picker-option:has([data-checked]), .rune-picker-option:has(:checked), .rune-picker-option:focus-within { background: var(--accent); }
 .rune-picker-option small {
   display: block;
   overflow: hidden;

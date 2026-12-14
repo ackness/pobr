@@ -1,4 +1,4 @@
-/** Radix dispatches close autofocus on the content, even after its exit animation unmounts it. */
+/** Only restore focus when it stayed inside the closing dialog or fell back to document.body. */
 export function canRestoreDialogFocus(event: Pick<Event, 'target'>): boolean {
   const content = event.target as HTMLElement | null;
   if (!content) return false;

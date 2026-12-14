@@ -31,7 +31,6 @@ vi.mock('../shared/controls', () => ({
 }));
 vi.mock('../ui/popover', () => ({
   Popover: ({ open, children }: { open: boolean; children: ReactNode }) => (open ? children : null),
-  PopoverAnchor: () => null,
   PopoverContent: (props: ComponentProps<'div'>) => { ui.panel = props; return <div {...props} />; },
 }));
 vi.mock('react/jsx-dev-runtime', async original => {

@@ -1,4 +1,4 @@
-@layer theme, base, panels, components, utilities, app;
+@layer ui-sdk, theme, base, panels, components, utilities, app;
 @layer panels {
 .compare-panel { display: grid; gap: 1.25rem; min-width: 0; padding: 1rem; }
 .compare-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }

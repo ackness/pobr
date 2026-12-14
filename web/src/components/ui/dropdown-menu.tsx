@@ -1,64 +1,64 @@
 import type { ComponentProps } from "react"
+import * as MenuPrimitive from "@ui-sdk/react/menu"
 import { cn } from "cn"
-import { DropdownMenu as DropdownMenuPrimitive } from "radix-ui"
-import { canRestoreDialogFocus } from '../shared/dialogFocus'
 
 function DropdownMenu({
   ...props
-}: ComponentProps<typeof DropdownMenuPrimitive.Root>) {
-  return <DropdownMenuPrimitive.Root data-slot="dropdown-menu" {...props} />
+}: ComponentProps<typeof MenuPrimitive.Menu>) {
+  return <MenuPrimitive.Menu {...props} />
 }
 
 function DropdownMenuTrigger({
   ...props
-}: ComponentProps<typeof DropdownMenuPrimitive.Trigger>) {
+}: ComponentProps<typeof MenuPrimitive.MenuTrigger>) {
+  return <MenuPrimitive.MenuTrigger {...props} />
+}
+
+function DropdownMenuContent({
+  align = "start",
+  alignOffset = 0,
+  side = "bottom",
+  sideOffset = 4,
+  className,
+  ...props
+}: ComponentProps<typeof MenuPrimitive.MenuContent>) {
   return (
-    <DropdownMenuPrimitive.Trigger
-      data-slot="dropdown-menu-trigger"
+    <MenuPrimitive.MenuContent
+      align={align}
+      alignOffset={alignOffset}
+      side={side}
+      sideOffset={sideOffset}
+      className={cn(
+        "max-h-(--available-height) w-(--anchor-width) min-w-32 origin-(--transform-origin) overflow-x-hidden overflow-y-auto rounded-2xl bg-popover p-1 text-popover-foreground shadow-lg ring-1 ring-foreground/5 duration-100 outline-none data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 dark:ring-foreground/10 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:overflow-hidden data-closed:fade-out-0 data-closed:zoom-out-95",
+        className
+      )}
       {...props}
     />
   )
 }
 
-function DropdownMenuContent({
-  className,
-  align = "start",
-  sideOffset = 4,
-  onCloseAutoFocus,
-  onPointerDownOutside,
-  ...props
-}: ComponentProps<typeof DropdownMenuPrimitive.Content>) {
-  return (
-    <DropdownMenuPrimitive.Portal>
-      <DropdownMenuPrimitive.Content
-        data-slot="dropdown-menu-content"
-        sideOffset={sideOffset}
-        align={align}
-        className={cn("z-50 max-h-(--radix-dropdown-menu-content-available-height) w-(--radix-dropdown-menu-trigger-width) min-w-32 origin-(--radix-dropdown-menu-content-transform-origin) overflow-x-hidden overflow-y-auto rounded-2xl bg-popover p-1 text-popover-foreground shadow-lg ring-1 ring-foreground/5 duration-100 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-[state=closed]:overflow-hidden dark:ring-foreground/10 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95", className )}
-        {...props}
-        onCloseAutoFocus={event => {
-          onCloseAutoFocus?.(event)
-          if (!canRestoreDialogFocus(event)) event.preventDefault()
-        }}
-        onPointerDownOutside={event => {
-          onPointerDownOutside?.(event)
-          // A trigger cancels the pointerdown that opens its menu; an exiting menu must not treat
-          // that press as an outside click and dismiss the menu it is reopening.
-          const { originalEvent } = event.detail
-          const target = originalEvent.target
-          if (originalEvent.defaultPrevented && target instanceof Element
-            && target.closest('[data-slot="dropdown-menu-trigger"]')) event.preventDefault()
-        }}
-      />
-    </DropdownMenuPrimitive.Portal>
-  )
-}
-
 function DropdownMenuGroup({
   ...props
-}: ComponentProps<typeof DropdownMenuPrimitive.Group>) {
+}: ComponentProps<typeof MenuPrimitive.MenuGroup>) {
+  return <MenuPrimitive.MenuGroup {...props} />
+}
+
+function DropdownMenuLabel({
+  className,
+  inset,
+  ...props
+}: ComponentProps<typeof MenuPrimitive.MenuGroupLabel> & {
+  inset?: boolean
+}) {
   return (
-    <DropdownMenuPrimitive.Group data-slot="dropdown-menu-group" {...props} />
+    <MenuPrimitive.MenuGroupLabel
+      data-inset={inset}
+      className={cn(
+        "px-2 py-1 text-xs text-muted-foreground data-inset:pl-7",
+        className
+      )}
+      {...props}
+    />
   )
 }
 
@@ -67,13 +67,12 @@ function DropdownMenuItem({
   inset,
   variant = "default",
   ...props
-}: ComponentProps<typeof DropdownMenuPrimitive.Item> & {
+}: ComponentProps<typeof MenuPrimitive.MenuItem> & {
   inset?: boolean
   variant?: "default" | "destructive"
 }) {
   return (
-    <DropdownMenuPrimitive.Item
-      data-slot="dropdown-menu-item"
+    <MenuPrimitive.MenuItem
       data-inset={inset}
       data-variant={variant}
       className={cn(
@@ -87,8 +86,9 @@ function DropdownMenuItem({
 
 export {
   DropdownMenu,
-  DropdownMenuTrigger,
   DropdownMenuContent,
   DropdownMenuGroup,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
 }

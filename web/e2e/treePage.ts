@@ -5,7 +5,7 @@ import { waitForPageTransition } from './navigation';
 import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
 
 /**
- * The shell's pickers are Radix selects: the trigger is a button with role combobox, and the choices
+ * The shell's pickers are UI SDK selects: the trigger is a button with role combobox, and the choices
  * are role=option entries in a portal. Open the trigger and pick the entry by its visible text.
  */
 export async function choose(page: Page, trigger: Locator, option: string | RegExp) {

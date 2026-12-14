@@ -22,6 +22,7 @@ import { configValueDiffers } from '../../lib/configDefaults';
 import { encounterHitTypes, encounterInheritedValues, encounterTierLabel, encounterValue, encounterValueLabel, inheritsEnemyValue } from '../../lib/configEncounter';
 import { resolveEnemyTier } from '../../app/enemy';
 import { configApplicability, configExistsInGame, configVisibilityInputs, type Applicability } from '../../lib/configVisibility';
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from '../ui/collapsible';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '../ui/tabs';
 import { workflowLabel } from './workflowLabels';
 import { ConfigScopeControl, matchesConfigScope, type ConfigScope } from './ConfigScope';
@@ -543,46 +544,44 @@ export function ConfigPanel({ session, lang, settledCalc }: Props) {
       {groups.map(({ name, options: sectionOptions }) => {
         const open = searching || openSections.has(name);
         return (
-          <section key={name} id={`config-section-${name.replace(/\s+/g, '-')}`} className="config-section" hidden={!searching && activeSection !== name}>
-            <AppButton
-              className="config-section-header h-auto min-h-12 w-full justify-between whitespace-normal rounded-none border-0 bg-muted text-left disclosure" data-disclosure-level="group"
-              aria-controls={`config-group-${name.replace(/\s+/g, '-')}`}
-              aria-expanded={open}
-              onClick={() => {
-                const next = new Set(openSections);
-                if (next.has(name)) {
-                  next.delete(name);
-                } else {
-                  next.add(name);
-                }
-                setOpenSections(next);
-              }}
+          <Collapsible
+            key={name}
+            render={<section id={`config-section-${name.replace(/\s+/g, '-')}`} className="config-section" hidden={!searching && activeSection !== name} />}
+            open={open}
+            onOpenChange={nextOpen => {
+              const next = new Set(openSections);
+              if (nextOpen) next.add(name);
+              else next.delete(name);
+              setOpenSections(next);
+            }}
+          >
+            <CollapsibleTrigger
+              className="config-section-header h-auto min-h-12 w-full justify-between whitespace-normal rounded-none border-0 bg-muted text-left disclosure"
+              data-disclosure-level="group"
             >
               <span className="disclosure-label"><DisclosureChevron className="row-caret" />{groupTitle(name)}</span>
               <span className="config-section-count">{sectionOptions.length}</span>
-            </AppButton>
-            {open && (
-              <div className="config-grid" id={`config-group-${name.replace(/\s+/g, '-')}`}>
-                {sectionOptions.map((option) => (
-                  <OptionRow
-                    key={option.var}
-                    option={option}
-                    value={effective(option.var)}
-                    inheritedLabel={inheritsEnemyValue(option) ? inheritedLabel : undefined}
-                    inheritedValue={inherited[option.var]}
-                    overridden={inheritsEnemyValue(option) ? inputs[option.var] !== buildInputs[option.var]
-                      : configValueDiffers(option, inputs[option.var], buildInputs[option.var])}
-                    busy={session.busy}
-                    lang={lang}
-                    listLabels={listLabels}
-                    applicability={configApplicability(option, context, visibilityInputs)}
-                    onChange={(value) => { settle(option.var); session.setConfigInput(option.var, value); }}
-                    onReset={() => { settle(option.var); resetInput(option.var); }}
-                  />
-                ))}
-              </div>
-            )}
-          </section>
+            </CollapsibleTrigger>
+            <CollapsiblePanel className="config-grid" id={`config-group-${name.replace(/\s+/g, '-')}`}>
+              {sectionOptions.map((option) => (
+                <OptionRow
+                  key={option.var}
+                  option={option}
+                  value={effective(option.var)}
+                  inheritedLabel={inheritsEnemyValue(option) ? inheritedLabel : undefined}
+                  inheritedValue={inherited[option.var]}
+                  overridden={inheritsEnemyValue(option) ? inputs[option.var] !== buildInputs[option.var]
+                    : configValueDiffers(option, inputs[option.var], buildInputs[option.var])}
+                  busy={session.busy}
+                  lang={lang}
+                  listLabels={listLabels}
+                  applicability={configApplicability(option, context, visibilityInputs)}
+                  onChange={(value) => { settle(option.var); session.setConfigInput(option.var, value); }}
+                  onReset={() => { settle(option.var); resetInput(option.var); }}
+                />
+              ))}
+            </CollapsiblePanel>
+          </Collapsible>
         );
       })}
 
@@ -699,10 +698,10 @@ export function ConfigPanel({ session, lang, settledCalc }: Props) {
     <div className="config-scenario"><ScenarioBar session={session} lang={lang} calc={calc} presets={presets} inherited={inherited} /><NamedSets session={session} lang={lang} /></div>
     <Tabs className="flex-col" value={view} onValueChange={setView}>
       <TabsList className="config-view-tabs group-data-horizontal/tabs:h-auto" aria-label={tt('config.title')}>
-        <TabsTrigger className="h-auto min-h-10 whitespace-nowrap max-[600px]:whitespace-normal px-3 py-2 max-[600px]:flex-[1_1_42%] data-[state=active]:bg-background data-[state=active]:text-foreground" value="options">{workflowLabel(lang, 'options')}</TabsTrigger>
-        <TabsTrigger className="h-auto min-h-10 whitespace-nowrap max-[600px]:whitespace-normal px-3 py-2 max-[600px]:flex-[1_1_42%] data-[state=active]:bg-background data-[state=active]:text-foreground" value="modifiers">{tt('config.extraMods')}</TabsTrigger>
-        <TabsTrigger className="h-auto min-h-10 whitespace-nowrap max-[600px]:whitespace-normal px-3 py-2 max-[600px]:flex-[1_1_42%] data-[state=active]:bg-background data-[state=active]:text-foreground" value="party">{workflowLabel(lang, 'party')}</TabsTrigger>
-        <TabsTrigger className="h-auto min-h-10 whitespace-nowrap max-[600px]:whitespace-normal px-3 py-2 max-[600px]:flex-[1_1_42%] data-[state=active]:bg-background data-[state=active]:text-foreground" value="advanced">{workflowLabel(lang, 'advanced')}</TabsTrigger>
+        <TabsTrigger className="h-auto min-h-10 whitespace-nowrap max-[600px]:whitespace-normal px-3 py-2 max-[600px]:flex-[1_1_42%] data-[selected]:bg-background data-[selected]:text-foreground" value="options">{workflowLabel(lang, 'options')}</TabsTrigger>
+        <TabsTrigger className="h-auto min-h-10 whitespace-nowrap max-[600px]:whitespace-normal px-3 py-2 max-[600px]:flex-[1_1_42%] data-[selected]:bg-background data-[selected]:text-foreground" value="modifiers">{tt('config.extraMods')}</TabsTrigger>
+        <TabsTrigger className="h-auto min-h-10 whitespace-nowrap max-[600px]:whitespace-normal px-3 py-2 max-[600px]:flex-[1_1_42%] data-[selected]:bg-background data-[selected]:text-foreground" value="party">{workflowLabel(lang, 'party')}</TabsTrigger>
+        <TabsTrigger className="h-auto min-h-10 whitespace-nowrap max-[600px]:whitespace-normal px-3 py-2 max-[600px]:flex-[1_1_42%] data-[selected]:bg-background data-[selected]:text-foreground" value="advanced">{workflowLabel(lang, 'advanced')}</TabsTrigger>
       </TabsList>
       <TabsContent className="min-w-0 w-full" value="options">{catalog}</TabsContent>
       <TabsContent className="min-w-0 w-full" value="modifiers">{customModifiers}</TabsContent>

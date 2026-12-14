@@ -4,6 +4,7 @@ import { buildFileKind, buildImportErrorMessage } from '../api/import';
 import { formatApiError } from '../api/error';
 import type { BuildPlannerExport } from '../api/types';
 import { Button } from '../components/ui/button';
+import { Toggle, ToggleGroup } from '../components/ui/toggle';
 import { AppInput, AppSelectControl, AppTextarea } from '../components/shared/controls';
 import { useAppDialogs } from '../components/shared/AppDialogs';
 import { CopyButton } from '../components/shared/CopyButton';
@@ -219,13 +220,10 @@ export function BuildPage({ session, lang, onImported, claimImportFocus, notesFo
             <Button className="bd-preview-toggle" size="sm" variant="ghost" type="button"
               aria-label={tt('build.previewNamed', { name: label })} aria-expanded={!!previewStage} aria-controls={previewId}
               onClick={() => setPreview(previewStage ? null : { buildId: entry.id, stageId: active.id })}>{tt('build.preview')}</Button>
-            <DropdownMenu><DropdownMenuTrigger asChild><Button variant="ghost" size="icon" disabled={session.busy || importing}
+            <DropdownMenu><DropdownMenuTrigger render={<Button variant="ghost" size="icon" disabled={session.busy || importing}
               ref={element => { if (element) menuTriggers.current.set(entry.id, element); else menuTriggers.current.delete(entry.id); }}
-              aria-label={tt('build.actions').replace('{name}', buildDisplayName(entry, index, lang))}><MoreHorizontal /></Button></DropdownMenuTrigger>
-              <DropdownMenuContent align="end" onCloseAutoFocus={event => {
-                // Keep the newly opened naming form focused when the menu closes.
-                if (nameInputRef.current) { event.preventDefault(); nameInputRef.current.focus(); }
-              }}><DropdownMenuGroup>
+              aria-label={tt('build.actions').replace('{name}', buildDisplayName(entry, index, lang))} />}><MoreHorizontal /></DropdownMenuTrigger>
+              <DropdownMenuContent align="end" finalFocus={() => nameInputRef.current ?? menuTriggers.current.get(entry.id) ?? null}><DropdownMenuGroup>
                 <DropdownMenuItem onSelect={() => beginNaming('renameBuild', entry.id)}>{text.renameBuild}</DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => beginNaming('copyBuild', entry.id)}>{tt('build.copyBuild')}</DropdownMenuItem>
                 {(workspace?.builds.length ?? 0) > 1 && <DropdownMenuItem variant="destructive" onSelect={() => void removeBuild(entry.id)}>{text.deleteBuild}</DropdownMenuItem>}
@@ -260,10 +258,12 @@ export function BuildPage({ session, lang, onImported, claimImportFocus, notesFo
           onClick={() => fileRef.current?.click()} disabled={session.busy || importing}><FileUp />{tt('save.import')}</Button>
         <AppInput ref={fileRef} type="file" accept=".json,.build,.txt,application/json,text/plain" hidden aria-label={tt('save.import')}
           onChange={event => { const file = event.target.files?.[0]; if (file) void importFile(file); event.target.value = ''; }} />
-        <div className="bd-segment segmented" role="group" aria-label={text.importDestination}>
+        <ToggleGroup className="bd-segment segmented" aria-label={text.importDestination}
+          value={[destination]} deselectable={false} disabled={importing || session.busy}
+          onValueChange={([next]) => { if (next) setDestination(next); }}>
           <span>{text.importDestination}{tt('format.colonTight')}</span>
-          {destinations.map(([value, label]) => <button key={value} type="button" aria-pressed={destination === value} disabled={importing || session.busy} onClick={() => setDestination(value)}>{label}</button>)}
-        </div>
+          {destinations.map(([value, label]) => <Toggle key={value} value={value}>{label}</Toggle>)}
+        </ToggleGroup>
       </div>
       <details className="bd-import-formats">
         <summary className="disclosure">{tt('build.importHelp')}</summary>

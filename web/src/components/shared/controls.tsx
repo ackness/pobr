@@ -2,7 +2,7 @@ import { Children, Fragment, isValidElement, useEffect, useRef, useState, type C
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { Textarea } from '../ui/textarea';
-import { Checkbox } from '../ui/checkbox';
+import { CheckIcon } from 'lucide-react';
 import { Select, SelectContent, SelectItem, SelectLabel, SelectGroup, SelectTrigger, SelectValue } from '../ui/select';
 import { Tooltip, TooltipContent, TooltipTrigger, TooltipProvider } from '../ui/tooltip';
 import { usePanelActive } from './UiContext';
@@ -12,7 +12,7 @@ import './controls.css';
 export function AppTooltip({ content, children }: { content?: ReactNode; children: ReactElement }) {
   const active = usePanelActive();
   if (!content || !active) return children;
-  return <TooltipProvider delayDuration={250}><Tooltip><TooltipTrigger asChild>{children}</TooltipTrigger>
+  return <TooltipProvider delayDuration={250}><Tooltip><TooltipTrigger render={children} />
     <TooltipContent className="app-tooltip">{content}</TooltipContent>
   </Tooltip></TooltipProvider>;
 }
@@ -25,12 +25,20 @@ export function AppButton({ title, children, className, ...props }: ComponentPro
 
 function CheckboxInput({ checked, defaultChecked, onChange, ...props }: ComponentProps<'input'>) {
   const [local, setLocal] = useState(defaultChecked ?? false);
+  const isChecked = checked ?? local;
   return <span className="app-checkbox">
     {/* The actual input owns focus, label activation, refs, forms and native events. */}
-    <input {...props} type="checkbox" checked={checked ?? local} onChange={event => {
+    <input {...props} type="checkbox" checked={isChecked} onChange={event => {
       setLocal(event.currentTarget.checked); onChange?.(event);
     }} />
-    <Checkbox checked={checked ?? local} disabled={props.disabled} tabIndex={-1} aria-hidden="true" />
+    <span
+      aria-hidden="true"
+      data-checked={isChecked || undefined}
+      data-disabled={props.disabled || undefined}
+      className="app-checkbox-box relative flex size-4 shrink-0 items-center justify-center rounded-[5px] border border-transparent bg-input/90 transition-shadow data-checked:border-primary data-checked:bg-primary data-checked:text-primary-foreground data-disabled:opacity-50"
+    >
+      {isChecked && <CheckIcon className="size-3.5" />}
+    </span>
   </span>;
 }
 
@@ -59,10 +67,16 @@ function optionsFrom(children: ReactNode, group?: string, disabled = false): Opt
 export function AppSelectControl(props: ComponentProps<'select'>) {
   const { title, ...native } = props;
   if (props.multiple || (props.size ?? 0) > 1) return <AppTooltip content={title}><select {...native} /></AppTooltip>;
-  return <RadixSelectControl {...props} />;
+  return <UiSelectControl {...props} />;
 }
 
-function RadixSelectControl({ children, value, defaultValue, onChange, title, className, id, name, disabled,
+function optionText(node: ReactNode): string {
+  if (typeof node === 'string' || typeof node === 'number') return String(node);
+  if (Array.isArray(node)) return node.map(optionText).join('');
+  return '';
+}
+
+function UiSelectControl({ children, value, defaultValue, onChange, title, className, id, name, disabled,
   ref, style, 'aria-label': label, 'aria-labelledby': labelledBy, 'aria-describedby': description, ...props }: ComponentProps<'select'>) {
   const active = usePanelActive();
   const [open, setOpen] = useState(false);
@@ -73,8 +87,14 @@ function RadixSelectControl({ children, value, defaultValue, onChange, title, cl
   const selected = String(value ?? local);
   const entries = options.some(option => option.value === selected) ? options : [{ value: selected, label: selected || '—' }, ...options];
   const encode = (raw: string) => `value:${raw}`;
+  const items = entries.map(option => ({
+    value: encode(option.value),
+    label: optionText(option.label) || option.value,
+    disabled: option.disabled,
+  }));
   return <>
-    <Select open={open && active} onOpenChange={setOpen} value={encode(selected)} disabled={disabled} required={props.required} onValueChange={next => {
+    <Select open={open && active} onOpenChange={setOpen} items={items} value={encode(selected)} disabled={disabled} required={props.required} onValueChange={next => {
+      if (typeof next !== 'string') return;
       const raw = next.slice(6);
       if (native.current) {
         native.current.value = raw;
@@ -86,7 +106,7 @@ function RadixSelectControl({ children, value, defaultValue, onChange, title, cl
         aria-required={props.required} autoFocus={props.autoFocus}>
         <SelectValue>{entries.find(option => option.value === selected)?.label}</SelectValue>
       </SelectTrigger></AppTooltip>
-      <SelectContent position="popper" align="start" className="app-select-content">
+      <SelectContent alignItemWithTrigger={false} align="start" className="app-select-content">
         <SelectGroup>{entries.map((option, index) => <Fragment key={`${option.value}:${index}`}>
           {option.group && option.group !== entries[index - 1]?.group && <SelectLabel>{option.group}</SelectLabel>}
           <SelectItem value={encode(option.value)} disabled={option.disabled}>{option.label}</SelectItem>

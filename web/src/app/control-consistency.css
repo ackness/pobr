@@ -6,7 +6,7 @@
   }
 
   /* Defaults stay below page and display-mode rules. Unscoped selectors also
-     reach settings, pickers and the inspector in Radix portals. */
+     reach settings, pickers and the inspector in UI SDK portals. */
   .disclosure {
     --disclosure-font-size: var(--text-sm);
     --disclosure-font-weight: 400;
@@ -47,7 +47,7 @@
   .disclosure[aria-expanded='true'] > .disclosure-caret,
   .disclosure[aria-expanded='true'] > .disclosure-label > .disclosure-caret { transform: rotate(90deg); }
 
-  /* A common presentation for native pressed buttons and Radix radio/tab
+  /* A common presentation for native pressed buttons and UI SDK toggle/radio/tab
      primitives. Semantics and keyboard handling belong to their callers. */
   .segmented.segmented,
   .shell-root .segmented.segmented {
@@ -98,8 +98,8 @@
   }
   .segmented > button:hover:not(:disabled),
   .shell-root .segmented.segmented > button:hover:not(:disabled) { color: var(--foreground); }
-  .segmented > button:is([aria-pressed='true'], [aria-checked='true'], [aria-selected='true'], [data-state='on']),
-  .shell-root .segmented.segmented > button:is([aria-pressed='true'], [aria-checked='true'], [aria-selected='true'], [data-state='on']) {
+  .segmented > button:is([aria-pressed='true'], [aria-checked='true'], [aria-selected='true'], [data-pressed]),
+  .shell-root .segmented.segmented > button:is([aria-pressed='true'], [aria-checked='true'], [aria-selected='true'], [data-pressed]) {
     background: var(--card);
     color: var(--foreground);
     box-shadow: 0 1px 2px rgb(0 0 0 / .08), 0 0 0 1px var(--input);

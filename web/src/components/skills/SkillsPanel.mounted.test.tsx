@@ -17,7 +17,7 @@ import { defaultStarterSession } from '../../lib/buildWorkspace';
 const ui = vi.hoisted(() => ({ buttons: [] as ComponentProps<'button'>[], inputs: [] as ComponentProps<'input'>[],
   gems: [] as GemCatalogEntry[], trade: [] as SupportMetadata[], optimize: vi.fn(), metrics: vi.fn(), calculate: vi.fn(),
   pickers: [] as { placeholder: string; entries: GemCatalogEntry[] }[], ranks: [] as ComponentProps<'button'>[],
-  selects: [] as { value?: string; open?: boolean; onOpenChange?: (open: boolean) => void }[],
+  selects: [] as { value?: string | null; open?: boolean; onOpenChange?: (open: boolean) => void }[],
   mainOptions: [] as AppSelectOption[] }));
 vi.mock('../../api/backend', () => ({ getBackend: async () => ({ gemCatalog: async () => ui.gems, gemDescriptions: async () => null,
   skillMetrics: ui.metrics, calculateBuild: ui.calculate, init: async () => {}, gameLocales: async () => [],
@@ -39,7 +39,7 @@ vi.mock('../shared/PageHeader', () => ({ PageHeader: () => null }));
 vi.mock('../ui/select', () => {
   const childrenOnly = ({ children }: { children?: ReactNode }) => children;
   return {
-    Select: (props: { children: ReactNode; value?: string; open?: boolean; onOpenChange?: (open: boolean) => void }) => {
+    Select: (props: { children: ReactNode; value?: string | null; open?: boolean; onOpenChange?: (open: boolean) => void }) => {
       ui.selects.push(props); return props.children;
     },
     SelectTrigger: (props: ComponentProps<'button'>) => <button {...props} />,
@@ -339,7 +339,7 @@ it.each([undefined, 0])('prepares base dropdown metadata and hints before openin
   expect(ui.metrics).toHaveBeenCalledOnce();
   expect(ui.selects.every(select => select.open === false)).toBe(true);
   expect(ui.mainOptions).toEqual(expected);
-  const mainSelect = ui.selects.filter(select => select.value === (selected === undefined ? '' : 'value:0')).at(-1)!;
+  const mainSelect = ui.selects.filter(select => select.value === (selected === undefined ? null : 'value:0')).at(-1)!;
   await act(async () => mainSelect.onOpenChange!(true));
   expect(ui.mainOptions).toEqual(expected);
   await debounceMetrics();

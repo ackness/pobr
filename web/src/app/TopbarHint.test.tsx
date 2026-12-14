@@ -21,12 +21,12 @@ it('keeps a disabled action keyboard-focusable with a tooltip, and blocks activa
   expect(html).toContain('data-slot="tooltip-trigger"');
   expect(html).not.toContain(' disabled=');
   expect(html).not.toContain('tabindex="-1"');
-  control.click!({} as never);
+  control.click!({ nativeEvent: { defaultPrevented: false } } as never);
   expect(undo).not.toHaveBeenCalled();
 
   const enabled = renderToStaticMarkup(<TooltipProvider><TopbarAction hint="Undo (Ctrl Z)" onClick={undo}>Undo</TopbarAction></TooltipProvider>);
   expect(enabled).not.toContain('aria-disabled');
-  control.click!({} as never);
+  control.click!({ nativeEvent: { defaultPrevented: false } } as never);
   expect(undo).toHaveBeenCalledOnce();
 });
 

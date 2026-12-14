@@ -1,4 +1,4 @@
-@layer theme, base, panels, components, utilities, app;
+@layer ui-sdk, theme, base, panels, components, utilities, app;
 @layer panels {
 .skills-hint {
   color: var(--text-secondary);

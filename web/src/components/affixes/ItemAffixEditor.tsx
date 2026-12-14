@@ -5,6 +5,7 @@ import { craftT } from '../../lib/itemCraftingText';
 import { bindT, type Lang } from '../../lib/i18n';
 import { editedProperty, editSourceText, isFracturedLine, isItemModifier, itemEditRows, renderEditRows, sourceRecords, writeItemEdits } from '../../lib/itemTextEdit';
 import { AppButton, AppInput, AppTextarea } from '../shared/controls';
+import { Toggle, ToggleGroup } from '../ui/toggle';
 import './itemAffixEditor.css';
 
 export interface ItemAffixEditorProps {
@@ -37,12 +38,18 @@ export function ItemAffixEditor(props: ItemAffixEditorProps) {
   }
   const change = (next: string) => { setSeen({ value: next, lang }); onChange(next); };
   return <div className="item-text-editor" role="group" aria-label={label}>
-    <div className="segmented segmented--sm" role="group" aria-label={tt('items.editMode')}>
-      {(['rows', 'source'] as const).map(option => <AppButton key={option} type="button" disabled={option === 'rows' && !value.trim() && mode !== 'rows'} aria-pressed={mode === option}
-        onClick={() => { if (mode === option) return; setBase(value); setRevision(revision + 1); setMode(option); }}>
+    <ToggleGroup className="segmented segmented--sm" aria-label={tt('items.editMode')}
+      value={[mode]} deselectable={false}
+      onValueChange={([next]) => {
+        if (next !== 'rows' && next !== 'source') return;
+        if (mode === next) return;
+        setBase(value); setRevision(revision + 1); setMode(next);
+      }}>
+      {(['rows', 'source'] as const).map(option => <Toggle key={option} value={option}
+        disabled={option === 'rows' && !value.trim() && mode !== 'rows'}>
         {tt(option === 'rows' ? 'items.editLines' : 'common.originalText')}
-      </AppButton>)}
-    </div>
+      </Toggle>)}
+    </ToggleGroup>
     {mode === 'source' ? <AppTextarea rows={props.rows ?? 8} id={props.id} ref={props.sourceRef} autoFocus={props.autoFocus} spellCheck={false} aria-label={label} value={value}
       onPaste={event => {
         const box = event.currentTarget;

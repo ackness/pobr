@@ -5,6 +5,7 @@ import { bindT, type Lang } from '../../lib/i18n';
 import { upgradeT } from '../../lib/upgradeText';
 import { AppButton, AppInput } from '../shared/controls';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '../ui/dialog';
+import { RadioGroup, RadioGroupItem } from '../ui/radio-group';
 
 export interface RuneChoice {
   value: string;
@@ -38,11 +39,9 @@ export function RuneSocketPicker({ lang, socket, destination, current, options, 
       if (next) { setQuery(''); setValue(current.value); }
       setOpen(next);
     }}>
-      <DialogTrigger asChild>
-        <AppButton role="combobox" aria-label={socket} aria-expanded={open} aria-controls={pickerId} disabled={disabled}>
-          <span className="rune-socket-number" aria-hidden="true">{socket}</span>
-          {current.label}
-        </AppButton>
+      <DialogTrigger render={<AppButton role="combobox" aria-label={socket} aria-expanded={open} aria-controls={pickerId} disabled={disabled} />}>
+        <span className="rune-socket-number" aria-hidden="true">{socket}</span>
+        {current.label}
       </DialogTrigger>
       {open && <DialogContent className="rune-picker" showCloseButton={false}>
         <DialogTitle>{destination}</DialogTitle>
@@ -53,22 +52,28 @@ export function RuneSocketPicker({ lang, socket, destination, current, options, 
           </span>}
         </DialogDescription>
         <AppInput type="search" aria-label={searchLabel} placeholder={searchLabel} value={query} onChange={event => setQuery(event.target.value)} />
-        <div id={pickerId} className="rune-picker-options" role="group" aria-label={tt('items.augmentChoices')}>
+        <RadioGroup
+          id={pickerId}
+          className="rune-picker-options"
+          aria-label={tt('items.augmentChoices')}
+          value={value}
+          onValueChange={next => { if (next !== null) setValue(next); }}
+        >
           {visible.length === 0 && <p role="status">{upgradeT(lang, 'noMatchingAugment')}</p>}
           {visible.map((option, index) => <Fragment key={option.value}>
             {option.group && option.group !== visible[index - 1]?.group && <p className="rune-picker-group">{option.group}</p>}
             <label className="rune-picker-option">
-              <input type="radio" name="rune-choice" value={option.value} checked={value === option.value} onChange={() => setValue(option.value)} />
+              <RadioGroupItem value={option.value} />
               <span>{option.label}{option.effects[0] && <small>{option.effects[0]}</small>}</span>
             </label>
           </Fragment>)}
-        </div>
+        </RadioGroup>
         {changed && <div className="rune-picker-preview" aria-live="polite">
           <strong>{tt('items.augmentPreview').replace('{name}', candidate.label)}</strong>
           {candidate.effects.map((effect, index) => <span key={index}>{effect}</span>)}
         </div>}
         <div className="rune-picker-actions">
-          <DialogClose asChild><AppButton>{tt('items.cancel')}</AppButton></DialogClose>
+          <DialogClose render={<AppButton />}>{tt('items.cancel')}</DialogClose>
           <AppButton className="button-primary" disabled={disabled || !changed} onClick={() => {
             if (!changed) return;
             setOpen(false);

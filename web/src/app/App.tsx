@@ -12,6 +12,7 @@ import { AppSelectControl } from '../components/shared/controls';
 import { BrandMark } from '../components/shared/BrandMark';
 import { TooltipProvider } from '../components/ui/tooltip';
 import { Button } from '../components/ui/button';
+import { Button as ButtonPrimitive } from '@ui-sdk/react/button';
 import { Skeleton } from '../components/ui/skeleton';
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '../components/ui/sheet';
 import { ItemsPanel } from '../components/items/ItemsPanel';
@@ -256,12 +257,12 @@ function Workspace({ preferences, onPreferences, preferencesFailed }: { preferen
   if (session.bootError) return <Recovery lang={lang} error={session.bootError} />;
   if (session.bootMessage || !session.character) return <div className="shell-boot" role="status" aria-busy="true"><BrandMark className="shell-brand-mark" detailed /><h1>PoBR</h1><p>{bootMessageLabel(lang, session.bootMessage ?? '初始化…')}</p><Skeleton className="h-2 w-56" /></div>;
   const tabLabel = (page: Route) => page === 'overview' || page === 'build' ? pageNames(lang)[page] : t(lang, `tab.${page}`);
-  const go = (page: Route) => (event: MouseEvent) => {
+  const go = (page: Route) => (event: MouseEvent<HTMLElement>) => {
     if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault(); navigate(page);
   };
   const link = (page: Route, withIcon = false) => { const Icon = icons[page];
-    return <a key={page} className="shell-tab" href={routePath(page)} aria-current={page === route ? 'page' : undefined} onClick={go(page)}>{withIcon && <Icon />}<span>{tabLabel(page)}</span></a>; };
+    return <ButtonPrimitive key={page} className="shell-tab" render={<a href={routePath(page)} aria-current={page === route ? 'page' : undefined} />} onClick={go(page)}>{withIcon && <Icon />}<span>{tabLabel(page)}</span></ButtonPrimitive>; };
   const tabs = (withIcons = false) => <nav className="shell-tabs" aria-label={t(lang, 'a11y.mainNavigation')}>
     {NAV_GROUPS.map((group, index) => <Fragment key={index}>{index > 0 && <span className="shell-tab-divider" aria-hidden="true" />}{group.map(page => link(page, withIcons))}</Fragment>)}
     {withIcons && <><span className="shell-tab-divider" aria-hidden="true" />{link('build', true)}</>}
@@ -300,7 +301,7 @@ function Workspace({ preferences, onPreferences, preferencesFailed }: { preferen
         <span className="shell-action-divider shell-action-divider-chrome" aria-hidden="true" />
         <TopbarAction hint={t(lang, 'shell.railHint')} className="shell-rail-toggle" variant="ghost" size="icon" aria-pressed={railHidden} aria-label={tt('shell.resultsPanel')} onClick={toggleRail}>{railHidden ? <PanelLeftOpen /> : <PanelLeftClose />}</TopbarAction>
         <TopbarAction hint={tt('shell.characterStats')} className="shell-stats-button" variant="ghost" size="icon" aria-label={tt('shell.characterStats')} onClick={() => setStatsOpen(true)}><PanelRightOpen /></TopbarAction>
-        <TopbarHint hint={tt('shell.sourceLink')}><Button asChild className="shell-source-button" variant="ghost" size="icon"><a href="https://github.com/ackness/pobr" target="_blank" rel="noopener noreferrer" aria-label={tt('shell.sourceLink')} title="GitHub"><GitHubMark /></a></Button></TopbarHint>
+        <TopbarHint hint={tt('shell.sourceLink')}><Button className="shell-source-button" variant="ghost" size="icon" render={<a href="https://github.com/ackness/pobr" target="_blank" rel="noopener noreferrer" aria-label={tt('shell.sourceLink')} title="GitHub" />}><GitHubMark /></Button></TopbarHint>
         <TopbarAction hint={t(lang, 'common.settings')} className="shell-settings-button" variant="ghost" size="icon" aria-label={t(lang, 'common.settings')} onClick={() => setSettingsOpen(true)}><Settings2 /></TopbarAction>
       </div>
       <div className="shell-progress" data-active={session.busy || jobs > 0 || undefined} aria-hidden="true" />
@@ -339,7 +340,7 @@ function Workspace({ preferences, onPreferences, preferencesFailed }: { preferen
       <ChangeBar lang={lang} />
       {docked && inspector && <aside className="shell-inspector" aria-label={tt('inspector.title')}>{inspector}</aside>}
     </div>
-    <Sheet open={!docked && inspect !== null} onOpenChange={open => { if (!open) setInspect(null); }}><SheetContent className="shell-inspector-sheet" showCloseButton={false} onCloseAutoFocus={event => { if (skipInspectorRestore.current) { event.preventDefault(); skipInspectorRestore.current = false; } }}><SheetHeader className="sr-only"><SheetTitle>{tt('inspector.title')}</SheetTitle><SheetDescription>{tt('inspector.description')}</SheetDescription></SheetHeader>{inspector}</SheetContent></Sheet>
+    <Sheet open={!docked && inspect !== null} onOpenChange={open => { if (!open) setInspect(null); }} onOpenChangeComplete={open => { if (!open) skipInspectorRestore.current = false; }}><SheetContent className="shell-inspector-sheet" showCloseButton={false} finalFocus={skipInspectorRestore.current ? 'none' : undefined}><SheetHeader className="sr-only"><SheetTitle>{tt('inspector.title')}</SheetTitle><SheetDescription>{tt('inspector.description')}</SheetDescription></SheetHeader>{inspector}</SheetContent></Sheet>
     <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} session={session} view={view} lang={lang} pageLabel={tabLabel} onNavigate={navigate} onOpenImport={openImport} onInspect={inspectStat} onSettings={() => setSettingsOpen(true)}
       onToggleTheme={() => onPreferences({ ...preferences, theme: document.documentElement.classList.contains('dark') ? 'light' : 'dark' })} themeLabel={document.documentElement.classList.contains('dark') ? tt('shell.lightTheme') : tt('shell.darkTheme')} />
     <ShortcutsDialog open={helpOpen} onOpenChange={setHelpOpen} lang={lang} pageLabel={tabLabel} />

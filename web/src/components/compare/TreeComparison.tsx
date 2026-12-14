@@ -184,7 +184,7 @@ function LoadedTreeComparison({ a, b, before, after, nodesA, nodesB, sameVersion
         <TreeScene nodes={visible} paths={paths} selectedKey={selectedKey} select={select} />
       </svg>
       <TooltipProvider><Tooltip open={hover !== null} onOpenChange={open => { if (!open) setHover(null); }}>
-        <TooltipTrigger asChild><span aria-hidden="true" style={{ position: 'fixed', left: hover?.x ?? 0, top: hover?.y ?? 0, width: 1, height: 1, pointerEvents: 'none' }} /></TooltipTrigger>
+        <TooltipTrigger render={<span aria-hidden="true" style={{ position: 'fixed', left: hover?.x ?? 0, top: hover?.y ?? 0, width: 1, height: 1, pointerEvents: 'none' }} />} />
         {hover && <TooltipContent className="app-tooltip">{hoverName} · #{hover.node.skill}</TooltipContent>}
       </Tooltip></TooltipProvider>
     </>;

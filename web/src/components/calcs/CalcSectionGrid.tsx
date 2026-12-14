@@ -7,6 +7,7 @@ import { COMMON_METRICS } from '../../lib/metricSelection';
 import { displayStatDefinition } from '../../lib/statDisplay';
 import { detailKind } from '../../lib/statDetails';
 import { AppButton, AppInput, AppSelectControl } from '../shared/controls';
+import { Toggle, ToggleGroup } from '../ui/toggle';
 import { calcsLabel, statNameLabel } from './calcsLabels';
 
 interface Props {
@@ -69,10 +70,19 @@ export function CalcSectionGrid({ calc, selectedMinion, lang, query, setQuery, c
     .filter(section => section.names.length > 0);
   return <>
     <div className="calcs-filters">
-      <div className="calcs-metric-scope segmented" role="group" aria-label={tt('calcs.metricScope')}>
-        <AppButton aria-pressed={commonOnly && !query.trim() && category === 'all'} onClick={() => { setCommonOnly(true); setQuery(''); setCategory('all'); }}>{tt('calcs.commonMetrics')}</AppButton>
-        <AppButton aria-pressed={!commonOnly || !!query.trim() || category !== 'all'} onClick={() => setCommonOnly(false)}>{tt('calcs.allMetrics')}</AppButton>
-      </div>
+      <ToggleGroup
+        className="calcs-metric-scope segmented"
+        aria-label={tt('calcs.metricScope')}
+        value={[commonOnly && !query.trim() && category === 'all' ? 'common' : 'all']}
+        deselectable={false}
+        onValueChange={values => {
+          if (values[0] === 'common') { setCommonOnly(true); setQuery(''); setCategory('all'); }
+          else if (values[0] === 'all') { setCommonOnly(false); }
+        }}
+      >
+        <Toggle value="common">{tt('calcs.commonMetrics')}</Toggle>
+        <Toggle value="all">{tt('calcs.allMetrics')}</Toggle>
+      </ToggleGroup>
       <AppInput className="calcs-search" type="search" placeholder={tt('calcs.search')} aria-label={tt('calcs.search')}
         value={query} onChange={event => setQuery(event.target.value)} />
       <label className="calcs-category-picker"><span className="sr-only">{calcsLabel(lang, 'categories')}</span>

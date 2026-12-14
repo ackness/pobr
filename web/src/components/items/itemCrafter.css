@@ -1,4 +1,4 @@
-@layer theme, base, panels, components, utilities, app;
+@layer ui-sdk, theme, base, panels, components, utilities, app;
 @layer panels {
 .item-crafter { padding: 1rem; margin-block: 1rem; min-width: 0; }
 .item-crafter-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(11.25rem, 100%), 1fr)); gap: .75rem; margin-block: 1rem; }

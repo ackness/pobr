@@ -1,4 +1,5 @@
-@layer theme, base, panels, components, utilities, app;
+@layer ui-sdk, theme, base, panels, components, utilities, app;
+@import "@ui-sdk/core/layer.css";
 @import "tailwindcss" source(none);
 @import "tw-animate-css";
 @import "./shadcn-variants.css";
@@ -271,7 +272,7 @@
   :is(.shell-root, .shell-mobile-navigation) [data-slot='badge'] { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
   .app-select-content { min-width: 0; max-width: min(36rem, calc(100vw - 1.5rem)); }
   .app-select-content [data-slot='select-item'] { white-space: normal; overflow-wrap: anywhere; }
-  .app-select-content [data-slot='select-item'] > span:last-child { min-width: 0; }
+  .app-select-content [data-slot='select-item-text'] { min-width: 0; white-space: normal; }
   .shell-root .app-disabled-tooltip { min-width: 0; max-width: 100%; }
 
   /* ── Responsive: mobile, split desktop, standard desktop and ultrawide ─── */
@@ -314,7 +315,7 @@
   }
   @container shell-container (max-width: 72rem) {
     .shell-body { grid-template-columns: minmax(0, 1fr); }
-    .shell-root .shell-rail, .shell-root .shell-tabs { display: none; }
+    .shell-root .shell-body > .shell-rail, .shell-root .shell-topbar > .shell-tabs { display: none; }
     .shell-menu-button, .shell-stats-button { display: inline-flex; }
     .shell-topbar { padding-inline: .75rem; gap: .5rem; }
     .shell-main { padding: 1.25rem 1.25rem 2.5rem; }
@@ -492,7 +493,7 @@
   .bd-preview-facts { display: grid; grid-template-columns: fit-content(40%) minmax(0, 1fr); align-items: baseline; gap: .35rem .75rem; margin: .65rem 0; font-size: var(--text-sm); }
   .bd-preview-facts dd { margin: 0; }
   .bd-preview-item + .bd-preview-item { margin-block-start: .2rem; }
-  .bd-list > li > [data-slot="dropdown-menu-trigger"] { display: inline-flex; min-width: 2rem; width: auto; flex: 0 0 auto; }
+  .bd-list > li > [aria-haspopup="menu"] { display: inline-flex; min-width: 2rem; width: auto; flex: 0 0 auto; }
   .bd-list .bd-build-select { display: grid; min-width: 0; grid-template-columns: 1.1rem minmax(0, 1fr); align-items: baseline; gap: .25rem .8rem; width: 100%; padding: .65rem .4rem; border-radius: .35rem; }
   .bd-list button:hover:not(:disabled) { background: var(--muted); }
   .bd-list strong { font-weight: 500; overflow-wrap: anywhere; }

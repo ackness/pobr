@@ -1,7 +1,15 @@
-import { useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type RefObject } from 'react';
 import type { PassiveNode } from '../../api/types';
 import { bindT, messages, type Lang } from '../../lib/i18n';
-import { AppButton, AppInput } from '../shared/controls';
+import { AppButton } from '../shared/controls';
+import {
+  Autocomplete,
+  AutocompleteContent,
+  AutocompleteInput,
+  AutocompleteItem,
+  AutocompleteList,
+  createAutocompleteController,
+} from '../ui/autocomplete';
 import { passiveNodeName, type PassiveNodeNames } from './passiveNodeNames';
 
 const PAGE_SIZE = 8;
@@ -24,8 +32,10 @@ export function TreeNodeSearch({ query, matches, names, socketLabels, classStart
   inputRef, nextRef, lang, onChange, onLocate }: Props) {
   const tt = bindT(lang);
   const labels = messages(lang, 'nodePower');
-  const listId = useId();
-  const listRef = useRef<HTMLUListElement>(null);
+  const countId = `${useId()}-count`;
+  const [controller] = useState(createAutocompleteController);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const popupRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const [activeId, setActiveId] = useState<number | null>(null);
   const [lastLocated, setLastLocated] = useState<number | null>(null);
@@ -33,22 +43,19 @@ export function TreeNodeSearch({ query, matches, names, socketLabels, classStart
   const expanded = open && count > 0;
   const index = matches?.findIndex(node => node.skill === activeId) ?? -1;
   const start = Math.floor(Math.max(index, 0) / PAGE_SIZE) * PAGE_SIZE;
-  const optionId = (id: number) => `${listId}-${id}`;
-  useLayoutEffect(() => {
-    const list = listRef.current;
-    if (!expanded || !list) return;
-    const row = list.querySelector('[aria-selected="true"]')?.getBoundingClientRect();
-    if (!row) { list.scrollTop = 0; return; }
-    const bounds = list.getBoundingClientRect();
-    if (row.top < bounds.top) list.scrollTop += row.top - bounds.top;
-    else if (row.bottom > bounds.bottom) list.scrollTop += row.bottom - bounds.bottom;
-  }, [expanded, activeId, index]);
-  const activate = (position: number) => {
-    const node = matches?.[position];
-    if (!node) return;
-    setOpen(true);
-    setActiveId(node.skill);
-  };
+
+  const allItems = useMemo(
+    () => (matches ?? []).map(node => ({
+      value: String(node.skill),
+      label: socketLabels.get(node.skill) ?? passiveNodeName(node, names),
+    })),
+    [matches, socketLabels, names],
+  );
+
+  useEffect(() => {
+    if (expanded && activeId !== null) controller.highlight(String(activeId));
+  }, [expanded, activeId, controller]);
+
   const locate = (node: PassiveNode, fromList: boolean) => {
     setActiveId(node.skill);
     setLastLocated(node.skill);
@@ -56,8 +63,12 @@ export function TreeNodeSearch({ query, matches, names, socketLabels, classStart
     onLocate(node, fromList);
   };
   const pageTo = (position: number) => {
-    inputRef.current?.focus({ preventScroll: true });
-    activate(position);
+    const node = matches?.[position];
+    if (!node) return;
+    setActiveId(node.skill);
+    setOpen(true);
+    controller.focus();
+    controller.highlight(String(node.skill));
   };
   const typeLabel = (node: PassiveNode) => {
     if (classStarts.has(node.skill)) return tt('tree.classStart');
@@ -69,52 +80,88 @@ export function TreeNodeSearch({ query, matches, names, socketLabels, classStart
     }
   };
 
-  return <div className="tree-search" onBlur={event => {
-    if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
-  }} onKeyDown={event => {
-    if (event.key === 'Escape' && expanded && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
-      event.preventDefault(); event.stopPropagation();
-      inputRef.current?.focus({ preventScroll: true }); setOpen(false);
-    }
-  }}>
-    <AppInput ref={inputRef} type="search" role="combobox" value={query} placeholder={tt('tree.search')}
-      aria-label={tt('tree.search')} aria-autocomplete="list" aria-expanded={expanded}
-      aria-controls={expanded ? listId : undefined} aria-describedby={matches ? `${listId}-count` : undefined}
-      aria-activedescendant={expanded && index >= 0 ? optionId(activeId!) : undefined}
-      onFocus={() => setOpen(true)} onClick={() => setOpen(true)}
-      onChange={event => {
-        setActiveId(null); setLastLocated(null); setOpen(true);
-        onChange(event.target.value);
-      }}
-      onKeyDown={event => {
-        if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || !count) return;
-        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-          event.preventDefault();
-          const next = event.key === 'ArrowDown' ? Math.min(index + 1, count - 1) : Math.max(0, index - 1);
-          activate(next);
-        } else if (event.key === 'Enter' && expanded) {
-          event.preventDefault(); locate(matches![Math.max(0, index)], true);
+  return <div className="tree-search" ref={rootRef}>
+    <Autocomplete
+      controller={controller}
+      value={query}
+      items={allItems}
+      filter={false}
+      loop={false}
+      openOnFocus
+      open={expanded}
+      onValueChange={(next, details) => {
+        if (details.reason === 'item-press') {
+          details.cancel();
+          const chosenId = Number(details.item?.value);
+          const node = matches?.find(entry => entry.skill === chosenId);
+          if (node) locate(node, true);
+          return;
         }
-      }} />
-    {matches && <span id={`${listId}-count`} className="tree-search-count" role="status">{count} {tt('tree.matches')}</span>}
-    {matches && count > 0 && <AppButton ref={nextRef} onFocus={() => setOpen(false)} onClick={() => {
-      const previous = matches.findIndex(node => node.skill === lastLocated);
-      locate(matches[(previous + 1) % count], false);
-    }}>{tt('tree.nextHit')}</AppButton>}
-    {expanded && matches && <div className="tree-search-popup">
-      <ul ref={listRef} role="listbox" aria-label={tt('tree.searchResults')} id={listId}>
-        {matches.slice(start, start + PAGE_SIZE).map((node, offset) => <li key={node.skill} id={optionId(node.skill)}
-          role="option" aria-selected={node.skill === activeId} aria-posinset={start + offset + 1} aria-setsize={count}
-          data-node-id={node.skill} onMouseDown={event => event.preventDefault()} onClick={() => locate(node, true)}>
-          <span>{socketLabels.get(node.skill) ?? passiveNodeName(node, names)}</span>
-          <small>{typeLabel(node)} · {tt(allocated.has(node.skill) ? 'tree.allocated' : 'tree.notAllocated')} · #{node.skill}</small>
-        </li>)}
-      </ul>
-      {count > PAGE_SIZE && <div className="tree-search-paging">
-        <AppButton disabled={!start} onClick={() => pageTo(start - PAGE_SIZE)}>{labels.previous}</AppButton>
-        <span>{start + 1}–{Math.min(count, start + PAGE_SIZE)} / {count}</span>
-        <AppButton disabled={start + PAGE_SIZE >= count} onClick={() => pageTo(start + PAGE_SIZE)}>{labels.next}</AppButton>
-      </div>}
-    </div>}
+        setActiveId(null);
+        setLastLocated(null);
+        setOpen(true);
+        onChange(next);
+      }}
+      onOpenChange={(next, details) => {
+        if (next && count === 0) {
+          details.cancel();
+          return;
+        }
+        if (!next && (details.reason === 'outside-press' || details.reason === 'focus-out')) {
+          const target = details.reason === 'focus-out' && details.event && 'relatedTarget' in details.event
+            ? details.event.relatedTarget
+            : details.event?.target;
+          if (target instanceof Node && (rootRef.current?.contains(target) || popupRef.current?.contains(target))) {
+            details.cancel();
+            return;
+          }
+        }
+        setOpen(next);
+      }}
+      onHighlight={value => {
+        if (value !== null) setActiveId(Number(value));
+      }}
+      onSubmit={(_value, details) => {
+        details.event?.preventDefault();
+        if (expanded && matches?.[0]) locate(matches[0], true);
+      }}
+    >
+      <AutocompleteInput
+        ref={inputRef}
+        type="search"
+        placeholder={tt('tree.search')}
+        aria-label={tt('tree.search')}
+        aria-describedby={matches ? countId : undefined}
+        onClick={() => { if (count > 0) setOpen(true); }}
+      />
+      {matches && <span id={countId} className="tree-search-count" role="status">{count} {tt('tree.matches')}</span>}
+      {matches && count > 0 && <AppButton ref={nextRef} onFocus={() => setOpen(false)} onClick={() => {
+        const previous = matches.findIndex(node => node.skill === lastLocated);
+        locate(matches[(previous + 1) % count], false);
+      }}>{tt('tree.nextHit')}</AppButton>}
+      <AutocompleteContent ref={popupRef} className="tree-search-popup">
+        <AutocompleteList aria-label={tt('tree.searchResults')}>
+          {(matches ?? []).slice(start, start + PAGE_SIZE).map((node, offset) => {
+            const label = socketLabels.get(node.skill) ?? passiveNodeName(node, names);
+            return <AutocompleteItem
+              key={node.skill}
+              value={String(node.skill)}
+              label={label}
+              index={start + offset}
+              data-node-id={node.skill}
+              aria-selected={node.skill === activeId}
+            >
+              <span>{label}</span>
+              <small>{typeLabel(node)} · {tt(allocated.has(node.skill) ? 'tree.allocated' : 'tree.notAllocated')} · #{node.skill}</small>
+            </AutocompleteItem>;
+          })}
+        </AutocompleteList>
+        {count > PAGE_SIZE && <div className="tree-search-paging">
+          <AppButton disabled={!start} onMouseDown={event => event.preventDefault()} onClick={() => pageTo(start - PAGE_SIZE)}>{labels.previous}</AppButton>
+          <span>{start + 1}–{Math.min(count, start + PAGE_SIZE)} / {count}</span>
+          <AppButton disabled={start + PAGE_SIZE >= count} onMouseDown={event => event.preventDefault()} onClick={() => pageTo(start + PAGE_SIZE)}>{labels.next}</AppButton>
+        </div>}
+      </AutocompleteContent>
+    </Autocomplete>
   </div>;
 }

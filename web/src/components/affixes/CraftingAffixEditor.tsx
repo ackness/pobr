@@ -2,6 +2,7 @@ import { compileSearchTerms, matchesSearchTerms, normalizedSearchFields } from '
 import { useEntryTranslations, useSearchAliases } from '../../hooks/useSearchAliases';
 import { useChineseScriptVersion } from '../../hooks/useChineseScriptVersion';
 import { AppButton, AppInput } from '../shared/controls';
+import { Toggle, ToggleGroup } from '../ui/toggle';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ItemLineJson } from '../../api/types';
 import type { Lang } from '../../lib/i18n';
@@ -93,16 +94,27 @@ export function CraftingAffixEditor({ text, base, lines, catalog, characterLevel
           {lines.map((line, index) => <p key={index}>{line}</p>)}
           {row.fractured && <p className="affix-editor-hint">{t('fractured')}</p>}
           {mod && !row.fractured && <div className="affix-editor-roll"><span>{row.edited ? `${t('range')} · ${Math.round(row.roll * 100)}%` : t('current')}</span>
-            <div className="segmented segmented--sm">{([0, 0.5, 1] as const).map(roll => <AppButton key={roll} disabled={disabled} aria-pressed={row.edited && row.roll === roll}
-              onClick={() => update({ ...current, rows: current.rows.map(existing => existing.key === row.key ? { ...existing, edited: true, roll } : existing) })}>{t(roll === 0 ? 'minimum' : roll === 1 ? 'maximum' : 'midpoint')}</AppButton>)}</div>
+            <ToggleGroup className="segmented segmented--sm" aria-label={t('range')}
+              value={row.edited && ([0, 0.5, 1] as number[]).includes(row.roll) ? [String(row.roll)] : []}
+              deselectable={false} disabled={disabled}
+              onValueChange={([next]) => {
+                if (next === undefined) return;
+                const roll = Number(next);
+                update({ ...current, rows: current.rows.map(existing => existing.key === row.key ? { ...existing, edited: true, roll } : existing) });
+              }}>
+              {([0, 0.5, 1] as const).map(roll => <Toggle key={roll} value={String(roll)}>{t(roll === 0 ? 'minimum' : roll === 1 ? 'maximum' : 'midpoint')}</Toggle>)}
+            </ToggleGroup>
             {row.edited && <AppRange min={0} max={100} step={1} value={row.roll * 100} disabled={disabled} aria-label={`${t('range')}: ${mod.id}`}
               onValueChange={value => update({ ...current, rows: current.rows.map(existing => existing.key === row.key ? { ...existing, roll: value / 100 } : existing) })} />}
           </div>}
         </article>;
       })}</div>
       <div className="affix-editor-add">
-        <div className="affix-editor-kind segmented segmented--sm" role="group" aria-label={t('choose')}>{(['prefix', 'suffix'] as const).map(type => <AppButton key={type} aria-pressed={kind === type} disabled={disabled}
-          onClick={() => { setKind(type); setPicked(''); }}>{t(type)}</AppButton>)}</div>
+        <ToggleGroup className="affix-editor-kind segmented segmented--sm" aria-label={t('choose')}
+          value={[kind]} deselectable={false} disabled={disabled}
+          onValueChange={([next]) => { if (next === 'prefix' || next === 'suffix') { setKind(next); setPicked(''); } }}>
+          {(['prefix', 'suffix'] as const).map(type => <Toggle key={type} value={type}>{t(type)}</Toggle>)}
+        </ToggleGroup>
         {replacing && <p>{t('replace')} <AppButton onClick={() => { setReplacing(undefined); setPicked(''); }}>{t('reset')}</AppButton></p>}
         <AppInput type="search" value={query} placeholder={t('search')} aria-label={t('search')} onChange={event => setQuery(event.target.value)} />
         <AppSelect value={choice?.id ?? ''} placeholder={t('choose')} ariaLabel={t('choose')} disabled={disabled || !options.length}
