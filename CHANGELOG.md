@@ -4,6 +4,47 @@ Notable changes to PoBR, the browser build planner at [pobr.win](https://pobr.wi
 
 Versions follow [SemVer](https://semver.org/). While the version is 0.0.x, any release may change behaviour; changes that need action from WASM, CLI or data consumers are listed under **Breaking changes**. How a release section is written: [RELEASING.md](RELEASING.md#4-发版上线).
 
+## [0.1.3] - 2026-12-14
+
+PoBR now recognizes more Path of Exile 2 1.0 builds and keeps weapon set choices intact when you edit them. You can craft more bases from current game data and compare the unique items already in your build or library.
+
+### Breaking changes
+
+- For PoE2 1.0, use `DecayInflictedPerSecond` to read how quickly Profane Decay is applied. `DecayDPS` measures damage only and returns zero for this non-damaging debuff. (#465)
+
+### Added
+
+- Try new swords, daggers and traps in the item crafter. See available modifier ranges and compare the actual rolls of imported unique items. (#465)
+- Inspect stored Impale damage, Shade life and limits, and the benefits of a single banner placement, warcry or flask use. (#465)
+- Set Stealth, Ambushing and Boosted conditions for the relevant skills, and distinguish recent flask use from active flask effects. (#464)
+- Use the in-browser agent bridge and WebMCP tools to inspect and interact with the planner. The bridge declines actions marked for human confirmation. (#463)
+
+### Changed
+
+- The command palette, tree search, menus and other controls now use the same UI component library. (#463)
+
+### Fixed
+
+- Trap groups can select the weapon set with the required tool. Supports check the equipped weapon and report incompatible combinations. (#464)
+- Correct Runic Ward imports, shield scaling, warcry cooldowns and conditional support effects. (#464)
+- Preserve third-set identities and class-specific passive bonuses. Resolve renamed gems by ID and distinguish same-named armour when the item's local defences identify it. (#465)
+- Correct block and critical-hit defence, Poisonburst Arrow damage, minion Spirit costs and bonuses for spells that cost Life. (#465)
+- Select nodes on the comparison tree without a tooltip intercepting clicks. Start a new equipment comparison immediately after cancelling the last one. (#465)
+- Click navigation tabs even when a toolbar hint overlaps them after you close the stat inspector. (#467)
+
+### Data
+
+- Stay on game patch 1.0.0.2.5. The bundled snapshot includes weapon restrictions and class-specific passive variants. (#464, #465)
+
+### For developers
+
+- Crafting responses include optional base and modifier descriptions and roll data. Weapon swap requests and decoded builds can carry the original set numbers in `source_sets`. (#465)
+
+### Internal
+
+- Verify the Chinese jewel draft by its accessible name when testing narrow screens. (#468)
+- Reuse verified data across CI jobs and check the merge tree before reusing validation results. (#462)
+
 ## [0.1.2] - 2026-12-13
 
 WeGame imports now recognize new and renamed gems and swords from the China realm. Reimport a share to restore skill groups or equipment that an earlier import missed. (#458, #459, #460)
@@ -616,6 +657,7 @@ pobr.win now calculates with game data 0.5.5.5 (was 0.5.5.4.2), imported from th
 
 Notes for 0.0.43 and earlier are on [GitHub Releases](https://github.com/ackness/pobr/releases).
 
+[0.1.3]: https://github.com/ackness/pobr/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/ackness/pobr/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/ackness/pobr/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/ackness/pobr/compare/v0.0.60...v0.1.0
