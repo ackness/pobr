@@ -11,7 +11,7 @@ use crate::build::Build;
 use crate::build_data::BuildData;
 use pobr_calc::Modifier;
 use pobr_data::item::EquipmentSlot;
-use pobr_rules::skill_env::GemPropertyBonus;
+use pobr_rules::skill_env::{EnabledGroup, GemInput, GemPropertyBonus, SocketGroupView};
 
 /// Owned by one calculation or a batch of selections on the same prepared build.
 /// A different build or equipment view needs a fresh memo, even with the same data.
@@ -20,6 +20,7 @@ pub(super) struct SelectionMemo<'data> {
     gem_bonuses: OnceCell<Vec<GemPropertyBonus>>,
     radius_grants: OnceCell<Vec<Modifier>>,
     slot_scales: OnceCell<Vec<(EquipmentSlot, f64)>>,
+    weapons: OnceCell<Vec<String>>,
 }
 
 /// The selected build and the memo it explicitly borrows for this calculation.
@@ -37,6 +38,7 @@ impl<'data> SelectionMemo<'data> {
             gem_bonuses: OnceCell::new(),
             radius_grants: OnceCell::new(),
             slot_scales: OnceCell::new(),
+            weapons: OnceCell::new(),
         }
     }
 
@@ -58,6 +60,41 @@ impl<'data> SelectionMemo<'data> {
 }
 
 impl<'a> SelectionScope<'a> {
+    /// Each equipment view has its own memo. Settle a conditional off hand
+    /// once, before gem levels, support checks and source injection diverge.
+    pub fn resolve_grip(
+        self,
+        options: &super::DataOrchestratorOptions,
+    ) -> Result<(), crate::BuildError> {
+        use pobr_rules::skill_env::can_dual_wield;
+        if self.memo.weapons.get().is_none()
+            && can_dual_wield(self.build, self.data, true)
+            && !can_dual_wield(self.build, self.data, false)
+        {
+            let character = super::character_sources(self.build, self.data, options)?;
+            self.memo.weapons.get_or_init(|| {
+                crate::support::weapon_classes_with_grip(
+                    self.build,
+                    self.data,
+                    character.has_flag("GiantsBlood"),
+                )
+            });
+        }
+        Ok(())
+    }
+
+    pub fn weapons(self) -> &'a [String] {
+        self.memo
+            .weapons
+            .get_or_init(|| crate::support::equipped_weapon_classes(self.build, self.data))
+    }
+
+    pub fn group(self, group: &'a crate::SocketGroup, gems: &'a [GemInput]) -> EnabledGroup<'a> {
+        let mut enabled = group.enabled_group(gems);
+        enabled.equipped_weapon_classes = Some(self.weapons());
+        enabled
+    }
+
     /// Select another effect of the same prepared build without reapplying gem bonuses.
     pub fn reselect<'selected>(
         &'selected self,
@@ -94,6 +131,17 @@ impl<'a> SelectionScope<'a> {
             || super::item::mirror::slot_bonus_effect_scales(self),
             "slot bonus scales",
         )
+    }
+}
+
+impl SocketGroupView for SelectionScope<'_> {
+    fn for_each_enabled_group(&self, f: &mut dyn FnMut(EnabledGroup<'_>)) {
+        self.build.for_each_enabled_group(&mut |group| {
+            f(EnabledGroup {
+                equipped_weapon_classes: group.active_in_weapon_set.then(|| self.weapons()),
+                ..group
+            });
+        });
     }
 }
 

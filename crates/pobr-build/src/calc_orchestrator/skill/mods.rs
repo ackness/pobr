@@ -581,7 +581,7 @@ pub(in crate::calc_orchestrator) fn totem_base_modifiers(
         }))
         .saturating_add(super::resolve::support_granted_gem_levels(
             group,
-            data,
+            scope,
             &gem.skill_id,
         ));
     let monster_level = pobr_calc::calc::minion_level_from_gem_level(level);

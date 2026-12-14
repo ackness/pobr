@@ -15,7 +15,7 @@ use super::conditions::{
 };
 use crate::build::{Build, SocketGroup};
 use crate::build_data::{BuildData, ResolvedSkillLevel};
-use crate::support::{equipped_weapon_classes, judge_group_supports_with_weapons};
+use crate::support::judge_group_supports_with_weapons;
 use pobr_data::catalog::GrantedEffectDef;
 
 use super::item::weapon::{
@@ -75,16 +75,13 @@ pub(super) fn stage_resolve_main_skill(scope: SelectionScope<'_>) -> ResolvedMai
     // `Triggered` to the triggered spell, making the "Triggered Spells deal …" mod
     // family hit + the combat-condition trigger exemption apply per vendor :248).
     // Sorted for determinism.
-    let equipped_weapons = main_skill
-        .as_ref()
-        .map(|_| equipped_weapon_classes(scope.build, data));
     let main_supports = main_skill.as_ref().map(|(_, group, skill_id)| {
         judge_group_supports_with_weapons(
             group,
             data,
             skill_id,
             group.from_gem(),
-            equipped_weapons.as_deref(),
+            Some(scope.weapons()),
         )
     });
     let connected_supports = match (&main_skill, &main_supports) {
@@ -263,13 +260,13 @@ pub(super) fn stage_resolve_config(
 /// build-state equipment/weapon conditions. Depends on stage 1/2's output
 /// (skill_flags / base cfg), must run before session creation (with_config replaces cfg wholesale).
 pub(super) fn stage_build_cfg(
-    build: &Build,
-    data: &BuildData,
+    scope: SelectionScope<'_>,
     options: &DataOrchestratorOptions,
     main: &ResolvedMainSkill<'_>,
     resolved_config: &crate::config_resolve::ResolvedConfig,
     base_cfg: CalcConfig,
 ) -> (CalcConfig, EnemyTier) {
+    let (build, data) = (scope.build, scope.data);
     let base_flags = base_cfg.flags;
     let mut cfg = base_cfg
         .with_flags(base_flags | main.skill_flags)
@@ -406,7 +403,7 @@ pub(super) fn stage_build_cfg(
     }
     // "Skills from Corrupted Gems have 50% of Mana Costs Converted to Life Costs".
     if let Some((_, group, _)) = &main.main_skill
-        && super::skill::resolve::from_corrupted_gem(data, group)
+        && super::skill::resolve::from_corrupted_gem(scope, group)
     {
         cfg = cfg.with_condition("GemCorrupted", true);
     }

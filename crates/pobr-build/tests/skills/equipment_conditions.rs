@@ -2112,3 +2112,201 @@ fn ambushing_and_boosted_stay_scoped_in_mixed_builds_full_dps_and_triggers() {
         );
     }
 }
+
+fn supported_attack(weapon: &str, skill: &str, supports: &[&str]) -> Build {
+    let mut b = build(skill).set_item(EquipmentSlot::Weapon1, item(weapon, &[]));
+    let mut group = SocketGroup::new().with_gem_skill(skill, 20);
+    for id in supports {
+        group = group.with_gem_skill(*id, 1);
+    }
+    group.include_in_full_dps = true;
+    b.socket_groups[0] = group;
+    b
+}
+
+fn weapon_rejection(session: &CompletedCalculationSession, id: &str) -> bool {
+    session
+        .unsupported_modifier_texts()
+        .iter()
+        .any(|line| line.contains(id) && line.contains("incompatible weapon class"))
+}
+
+#[test]
+fn rejected_weapon_support_does_not_count_for_uhtred_levels() {
+    for (lineage, spear, bow) in [
+        ("SupportUhtredOmenPlayer", 0, 2),
+        ("SupportUhtredExodusPlayer", 3, 0),
+    ] {
+        for (weapon, expected) in [("Hardwood Spear", spear), ("Crude Bow", bow)] {
+            let mut b = supported_attack(
+                weapon,
+                "FragmentsOfThePastPlayer",
+                &[lineage, "SupportHyrrisDrawPlayer"],
+            );
+            for ordinal in [1, 2] {
+                b.socket_groups[0].main_active_skill = Some(ordinal);
+                let diag = pobr_build::diagnose(&b, data(), &Default::default()).unwrap();
+                assert_eq!(
+                    diag.main_skill.unwrap().bonus_levels,
+                    expected,
+                    "{weapon} {lineage} {ordinal}"
+                );
+                assert!(
+                    diag.skills
+                        .iter()
+                        .all(|skill| skill.bonus_levels == expected)
+                );
+                assert_eq!(
+                    weapon_rejection(&diag.session, "SupportHyrrisDrawPlayer"),
+                    weapon == "Hardwood Spear"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn rejected_weapon_support_cannot_trigger_its_granted_shockwave() {
+    use pobr_build::calc_orchestrator::full_dps;
+    for (shield, accepted) in [("Hardwood Targe", false), ("Splintered Tower Shield", true)] {
+        let mut b = supported_attack(
+            "Wooden Club",
+            "ShieldChargePlayer",
+            &["SupportStompingGroundPlayer"],
+        )
+        .set_item(EquipmentSlot::Weapon2, item(shield, &[]));
+        assert_eq!(
+            weapon_rejection(&run(&b, &[]), "SupportStompingGroundPlayer"),
+            !accepted
+        );
+        b.socket_groups[0].main_active_skill = Some(2);
+        assert_eq!(
+            pobr_build::resolve_main_skill_selection(&b, data()).is_some(),
+            accepted
+        );
+        let full = full_dps::calculate(&b, data(), &Default::default()).unwrap();
+        let wave = &full.skills[1];
+        assert_eq!(wave.skill_id, "StompingGroundShockwavePlayer");
+        assert_eq!(wave.active_skill_index, 2);
+        if accepted {
+            assert!(wave.hit_dps > 0.0, "{wave:?}");
+            assert_eq!(
+                pobr_build::diagnose(&b, data(), &Default::default())
+                    .unwrap()
+                    .main_skill
+                    .unwrap()
+                    .gem_level,
+                20
+            );
+        } else {
+            assert_eq!(wave.dps, 0.0, "{wave:?}");
+            assert!(
+                wave.unsupported_modifiers
+                    .iter()
+                    .any(|msg| msg.contains("incompatible weapon class"))
+            );
+            assert!(weapon_rejection(
+                &run(&b, &[]),
+                "SupportStompingGroundPlayer"
+            ));
+        }
+    }
+}
+
+#[test]
+fn proxy_weapon_restriction_excludes_conflicting_bow_support() {
+    let mut b = supported_attack("Felled Greatclub", "AncestralWarriorTotemPlayer", &[]);
+    let group = b.socket_groups[0]
+        .clone()
+        .with_gem_skill("FragmentsOfThePastPlayer", 20)
+        .with_main_active_skill(2);
+    b.socket_groups[0] = group.clone();
+    let base = run(&b, &[]);
+    assert!(
+        base.config()
+            .skill_types_contain(pobr_data::skill::SkillTypes::USED_BY_TOTEM)
+    );
+    b.socket_groups[0] = group.with_gem_skill("SupportHyrrisDrawPlayer", 1);
+    for order in [false, true] {
+        if order {
+            b.socket_groups[0].gem_skills.swap(0, 2);
+            b.socket_groups[0].main_active_skill = Some(1);
+        }
+        let result = run(&b, &[]);
+        assert!(
+            result
+                .config()
+                .skill_types_contain(pobr_data::skill::SkillTypes::USED_BY_TOTEM)
+        );
+        assert_eq!(
+            result.output().projectile_count,
+            base.output().projectile_count
+        );
+        assert_eq!(result.output().action_rate, base.output().action_rate);
+        assert!(weapon_rejection(&result, "SupportHyrrisDrawPlayer"));
+    }
+}
+
+#[test]
+fn provisional_offhand_does_not_enable_a_blade_support_without_giants_blood() {
+    let b = supported_attack(
+        "Felled Greatclub",
+        "GuillotineDropPlayer",
+        &["SupportWindBladesPlayer"],
+    )
+    .set_item(EquipmentSlot::Weapon2, item("Splitting Greataxe", &[]));
+    let plain = run(&b, &[]);
+    assert!(plain.output().off_hand.is_none());
+    assert!(weapon_rejection(&plain, "SupportWindBladesPlayer"));
+    assert_eq!(plain.config().multiplier("ConnectedGreenSupportGems"), 0.0);
+    let dual = run(&b, &["Giant's Blood"]);
+    assert!(dual.output().off_hand.is_some());
+    assert!(!weapon_rejection(&dual, "SupportWindBladesPlayer"));
+    assert_eq!(dual.config().multiplier("ConnectedGreenSupportGems"), 1.0);
+    let granted = b.set_item(EquipmentSlot::Ring1, item("Iron Ring", &["Giant's Blood"]));
+    let by_item = run(&granted, &[]);
+    assert!(by_item.output().off_hand.is_some());
+    assert_eq!(
+        by_item.config().multiplier("ConnectedGreenSupportGems"),
+        1.0
+    );
+}
+
+#[test]
+fn weapon_warning_accounts_for_active_children_of_compatible_supports() {
+    let mut b = supported_attack(
+        "Glass Shank",
+        "ShieldChargePlayer",
+        &["SupportWindBladesPlayer"],
+    )
+    .set_item(EquipmentSlot::Weapon2, item("Hardwood Targe", &[]));
+    assert!(weapon_rejection(&run(&b, &[]), "SupportWindBladesPlayer"));
+    // Shield Charge lacks Jumping, so Crater's child cannot suppress the warning.
+    let mut invalid = b.clone();
+    invalid.socket_groups[0] = invalid.socket_groups[0]
+        .clone()
+        .with_gem_skill("SupportCraterPlayer", 1);
+    assert!(weapon_rejection(
+        &run(&invalid, &[]),
+        "SupportWindBladesPlayer"
+    ));
+    b.socket_groups[0] = b.socket_groups[0]
+        .clone()
+        .with_gem_skill("SupportConcussiveRunesPlayer", 1);
+    assert!(pobr_build::support::support_group_compatible(
+        &b.socket_groups[0],
+        data()
+    ));
+    assert!(!weapon_rejection(&run(&b, &[]), "SupportWindBladesPlayer"));
+    b.socket_groups[0].main_active_skill = Some(2);
+    let child = run(&b, &[]);
+    assert!(!weapon_rejection(&child, "SupportWindBladesPlayer"));
+    assert_eq!(child.stat_totals("SupportManaMultiplier").2, 1.2);
+    b.socket_groups[0].main_active_skill = Some(1);
+    b.socket_groups[0].gem_skills[2].enabled = false;
+    assert!(weapon_rejection(&run(&b, &[]), "SupportWindBladesPlayer"));
+    assert!(!pobr_build::support::support_group_compatible(
+        &b.socket_groups[0],
+        data()
+    ));
+}

@@ -190,7 +190,7 @@ pub(in crate::calc_orchestrator) fn trigger_modifiers(
         .enabled_socket_groups()
         .position(|g| std::ptr::eq(g, group));
     let gems = group.gem_inputs();
-    let eg = group.enabled_group(&gems);
+    let eg = scope.group(group, &gems);
     let bonuses = scope.gem_property_bonuses();
     let build_cfg = build.config.to_calc_config();
     let is_trigger_source = context.is_trigger_source;
@@ -201,7 +201,7 @@ pub(in crate::calc_orchestrator) fn trigger_modifiers(
         options,
     };
     let mut ctx = pobr_rules::skill_env::TriggerCtx {
-        groups: build,
+        groups: &scope,
         equipment: build,
         sub_calc: &mut sub,
         condition: &|name| build_cfg.condition(name),

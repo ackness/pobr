@@ -242,6 +242,8 @@ pub trait SocketGroupView {
 pub struct EnabledGroup<'a> {
     /// The group's gems (granted effect ids + level/quality/set selection).
     pub gems: &'a [GemInput],
+    /// Actual weapon classes for this calculation. Structural lookups omit them.
+    pub equipped_weapon_classes: Option<&'a [String]>,
     /// Whether this group is used with the weapon set being calculated.
     /// Buffs may persist from another set; reservation normally does not.
     pub active_in_weapon_set: bool,

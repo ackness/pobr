@@ -785,9 +785,12 @@ pub fn diagnose(
     let unset_conditions = group_unset_conditions(&session, data);
 
     let view = super::prepared_build_view(build, data, &options);
+    let memo = super::SelectionMemo::new(data);
+    let scope = memo.scoped_to(&view);
+    scope.resolve_grip(&options)?;
     Ok(Diagnosis {
-        main_skill: super::skill::resolve::main_skill_summary(&view, data),
-        skills: super::skill::resolve::skill_summaries(&view, data),
+        main_skill: super::skill::resolve::main_skill_summary(scope),
+        skills: super::skill::resolve::skill_summaries(scope),
         read_names: session
             .read_modifier_names()
             .iter()

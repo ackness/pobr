@@ -89,15 +89,65 @@ pub fn judge_group_supports_with_weapons(
     equipped_weapon_classes: Option<&[String]>,
     candidates: &[SupportCandidate<'_>],
 ) -> GroupSupportJudgement {
+    let evaluate = |classes: &[String]| {
+        judge_candidates(
+            active_skill_types,
+            active_cannot_be_supported,
+            active_from_gem,
+            classes,
+            equipped_weapon_classes,
+            candidates,
+        )
+    };
+    let result = evaluate(active_weapon_restrictions);
+    // A proxy uses its own weapon. For example, Ancestral Warrior Totem
+    // restricts a multi-weapon attack to Two Hand Mace. Re-evaluate from
+    // the original types so a now-ineligible support cannot add types.
+    let proxy = candidates.iter().find(|candidate| {
+        !candidate.effect.support_weapon_restrictions.is_empty()
+            && grants_proxy(candidate.effect)
+            && result.compatible.iter().any(|accepted| {
+                accepted.gem_index == candidate.gem_index
+                    && accepted.effect_id == candidate.effect_id
+            })
+    });
+    let Some(proxy) = proxy else { return result };
+    let weapons = &proxy.effect.support_weapon_restrictions;
+    if active_weapon_restrictions.is_empty() {
+        return evaluate(weapons);
+    }
+    let shared: Vec<_> = active_weapon_restrictions
+        .iter()
+        .filter(|class| weapons.contains(class))
+        .cloned()
+        .collect();
+    if shared.len() == active_weapon_restrictions.len() {
+        result
+    } else {
+        evaluate(&shared)
+    }
+}
+
+fn grants_proxy(effect: &GrantedEffectDef) -> bool {
+    effect
+        .add_skill_types
+        .iter()
+        .any(|t| matches!(t.as_str(), "UsedByProxy" | "UsedByTotem" | "UsedByClone"))
+}
+
+fn judge_candidates(
+    active_skill_types: &HashSet<String>,
+    active_cannot_be_supported: bool,
+    active_from_gem: bool,
+    active_weapon_restrictions: &[String],
+    equipped_weapon_classes: Option<&[String]>,
+    candidates: &[SupportCandidate<'_>],
+) -> GroupSupportJudgement {
     let mut skill_types = active_skill_types.clone();
 
     let judge =
         |cand: &SupportCandidate<'_>, types: &HashSet<String>| -> Result<(), SkillGatingError> {
-            let proxy_or_host_support =
-                cand.from_active_gem
-                    || cand.effect.add_skill_types.iter().any(|t| {
-                        matches!(t.as_str(), "UsedByProxy" | "UsedByTotem" | "UsedByClone")
-                    });
+            let proxy_or_host_support = cand.from_active_gem || grants_proxy(cand.effect);
             judge_support(
                 &SupportJudgeInput {
                     support_gems_only: cand.effect.support_gems_only,

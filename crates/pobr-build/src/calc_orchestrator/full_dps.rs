@@ -176,10 +176,23 @@ pub(super) fn calculate_prepared(
                     .get(effect.skill_id)
                     .is_some_and(|levels| !levels.is_empty());
             let calculation = if resolved {
+                let selection = memo.scoped_to(scoped);
+                selection.resolve_grip(options)?;
+                // Preserve the selectable row without counting the fallback
+                // character hit when its granting link is inactive.
+                if let Some(reason) = super::skill::resolve::group_effect_incompatibility(
+                    selection,
+                    &scoped.socket_groups[group_index],
+                    &effect,
+                ) {
+                    row.unsupported_modifiers.push(reason);
+                    result.skills.push(row);
+                    continue;
+                }
                 let mut context = CalculationContext::new(data, options);
                 context.trigger_memo = trigger_memo.clone();
                 context.primary_snapshot = primary_snapshot.clone();
-                calculate_prepared_in_scope(memo.scoped_to(scoped), options, &mut context)
+                calculate_prepared_in_scope(selection, options, &mut context)
             } else {
                 Err(BuildError::Calc(format!(
                     "Cannot resolve included effect {}",

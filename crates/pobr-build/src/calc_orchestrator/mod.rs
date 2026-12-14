@@ -617,51 +617,60 @@ fn attributes_without_skills(
     data: &BuildData,
     options: &DataOrchestratorOptions,
 ) -> [f64; 3] {
+    let Ok(session) = character_sources(build, data, options) else {
+        return [f64::INFINITY; 3];
+    };
+    let class = character_base(build, data).filter(|_| options.inject_character_base);
+    let bases = class.map_or([0.0; 3], |c| [c.strength, c.dexterity, c.intelligence]);
+    [
+        session.attribute_total("Strength", bases[0]),
+        session.attribute_total("Dexterity", bases[1]),
+        session.attribute_total("Intelligence", bases[2]),
+    ]
+}
+
+/// Resolve character-only sources before skills need attributes or a
+/// conditional grip. This pass never evaluates a supported skill's payload.
+fn character_sources(
+    build: &Build,
+    data: &BuildData,
+    options: &DataOrchestratorOptions,
+) -> Result<CalculationSession, BuildError> {
     let memo = SelectionMemo::new(data);
     let scope = memo.scoped_to(build);
-    let sourced = || -> Result<[f64; 3], BuildError> {
-        let main = stage_resolve_main_skill(scope);
-        let (resolved_config, base_cfg) = stage_resolve_config(build, data, options);
-        let (cfg, enemy_tier) =
-            stage_build_cfg(build, data, options, &main, &resolved_config, base_cfg);
-        let weapons = stage_weapon_bases(build, data, &main, options.base_input);
-        let ctx = StageCtx {
-            scope,
-            options,
-            main,
-            weapons,
-            resolved_config,
-            enemy_tier,
-        };
-        let mut session = stage_create_session(&ctx, cfg);
-        inject_character_base(&mut session, build, data, options, &ctx.resolved_config);
-        let main_weapon_active = conditions::attacks_with_weapon(&ctx.main.main_skill_types);
-        inject_items(
-            &mut session,
-            scope,
-            ctx.weapons.off_hand_weapon.is_some(),
-            main_weapon_active,
-        )?;
-        inject_limbs(&mut session, build, data)?;
-        stage_inject_jewels(&mut session, &ctx)?;
-        stage_inject_radius_jewels(&mut session, &ctx)?;
-        stage_inject_config_mods(&mut session, &ctx)?;
-        stage_inject_passives(&mut session, &ctx)?;
-        stage_inject_extra_texts(&mut session, &ctx)?;
-        let mut session = session.finish_sources();
-        if ctx.weapons.requires_giants_blood {
-            session.prepare_giants_blood_dual_wielding();
-        }
-        inject_build_multipliers(&mut session, build, data);
-        let class = character_base(build, data).filter(|_| options.inject_character_base);
-        let bases = class.map_or([0.0; 3], |c| [c.strength, c.dexterity, c.intelligence]);
-        Ok([
-            session.attribute_total("Strength", bases[0]),
-            session.attribute_total("Dexterity", bases[1]),
-            session.attribute_total("Intelligence", bases[2]),
-        ])
+    let main = stage_resolve_main_skill(scope);
+    let (resolved_config, base_cfg) = stage_resolve_config(build, data, options);
+    let (cfg, enemy_tier) = stage_build_cfg(scope, options, &main, &resolved_config, base_cfg);
+    let weapons = stage_weapon_bases(build, data, &main, options.base_input);
+    let ctx = StageCtx {
+        scope,
+        options,
+        main,
+        weapons,
+        resolved_config,
+        enemy_tier,
     };
-    sourced().unwrap_or([f64::INFINITY; 3])
+    let mut session = stage_create_session(&ctx, cfg);
+    inject_character_base(&mut session, build, data, options, &ctx.resolved_config);
+    let main_weapon_active = conditions::attacks_with_weapon(&ctx.main.main_skill_types);
+    inject_items(
+        &mut session,
+        scope,
+        ctx.weapons.off_hand_weapon.is_some(),
+        main_weapon_active,
+    )?;
+    inject_limbs(&mut session, build, data)?;
+    stage_inject_jewels(&mut session, &ctx)?;
+    stage_inject_radius_jewels(&mut session, &ctx)?;
+    stage_inject_config_mods(&mut session, &ctx)?;
+    stage_inject_passives(&mut session, &ctx)?;
+    stage_inject_extra_texts(&mut session, &ctx)?;
+    let mut session = session.finish_sources();
+    if ctx.weapons.requires_giants_blood {
+        session.prepare_giants_blood_dual_wielding();
+    }
+    inject_build_multipliers(&mut session, build, data);
+    Ok(session)
 }
 
 /// `build` with the gem level and quality bonuses among the extra modifier
@@ -708,10 +717,10 @@ fn calculate_prepared_in_scope(
     context: &mut CalculationContext,
 ) -> Result<CompletedCalculationSession, BuildError> {
     let (build, data) = (scope.build, scope.data);
+    scope.resolve_grip(options)?;
     let main = stage_resolve_main_skill(scope);
     let (resolved_config, base_cfg) = stage_resolve_config(build, data, options);
-    let (cfg, enemy_tier) =
-        stage_build_cfg(build, data, options, &main, &resolved_config, base_cfg);
+    let (cfg, enemy_tier) = stage_build_cfg(scope, options, &main, &resolved_config, base_cfg);
     let weapons = stage_weapon_bases(build, data, &main, options.base_input);
     let ctx = StageCtx {
         scope,
@@ -767,8 +776,7 @@ fn calculate_prepared_in_scope(
         if let Some(group) = candidate_group
             && group.active_in_weapon_set(build.weapon_set)
             && let Some(effect) = skill::resolve::selected_group_effect(data, group)
-            && let Some(msg) =
-                skill::resolve::group_effect_trap_incompatibility(build, data, group, &effect)
+            && let Some(msg) = skill::resolve::group_effect_incompatibility(scope, group, &effect)
         {
             session.record_unsupported_modifier_text(msg);
         }

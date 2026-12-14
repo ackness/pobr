@@ -85,7 +85,7 @@ pub(in crate::calc_orchestrator) fn resolve_main_skill<'a>(
             return None;
         }
         let (resolved, effect) = resolved_group_skill(scope, group)?;
-        if group_effect_trap_incompatibility(build, scope.data, group, &effect).is_some() {
+        if group_effect_incompatibility(scope, group, &effect).is_some() {
             return None;
         }
         Some((resolved, group, effect.skill_id, effect.stat_set_index))
@@ -137,19 +137,22 @@ fn level_source<'a>(
     group: &'a SocketGroup,
     effect: &pobr_rules::skill_env::ActiveEffect<'a>,
 ) -> (&'a str, u32, u32) {
-    let data = scope.data;
-    let (gem_id, gem_level, corrupted, global) = source_gem(data, group, effect);
+    let (gem_id, gem_level, corrupted, global) = source_gem(scope, group, effect);
     let bonus = global
         .unwrap_or_else(|| additional_gem_levels(scope, gem_id, corrupted))
-        .saturating_add(support_granted_gem_levels(group, data, gem_id));
+        .saturating_add(support_granted_gem_levels(group, scope, gem_id));
     (gem_id, gem_level, bonus)
 }
 
 /// Whether the main skill of `group` comes from a corrupted gem: "Skills
 /// from Corrupted Gems have …". The gem is the one [`level_source`] takes
 /// the level of.
-pub(crate) fn from_corrupted_gem(data: &BuildData, group: &SocketGroup) -> bool {
-    selected_group_effect(data, group).is_some_and(|effect| source_gem(data, group, &effect).2)
+pub(in crate::calc_orchestrator) fn from_corrupted_gem(
+    scope: SelectionScope<'_>,
+    group: &SocketGroup,
+) -> bool {
+    selected_group_effect(scope.data, group)
+        .is_some_and(|effect| source_gem(scope, group, &effect).2)
 }
 
 /// Only groups built without gem slots use the legacy group-level ID.
@@ -161,21 +164,16 @@ fn origin_id(group: &SocketGroup, gem_index: usize) -> Option<&str> {
     }
 }
 
-/// The gem an effect comes from: its id, its own level and whether it is
-/// corrupted.
+/// The gem an effect comes from, including its level and corruption state.
 fn source_gem<'a>(
-    data: &BuildData,
+    scope: SelectionScope<'_>,
     group: &'a SocketGroup,
     effect: &pobr_rules::skill_env::ActiveEffect<'a>,
 ) -> (&'a str, u32, bool, Option<u32>) {
-    let own = group
-        .gem_skills
-        .get(effect.gem_index)
-        .map(|gem| gem.skill_id.as_str())
-        .or(group.active_skill_id.as_deref())
-        .unwrap_or(effect.skill_id);
+    let own = origin_id(group, effect.gem_index).unwrap_or(effect.skill_id);
     let granted_by_support = own != effect.skill_id
-        && data
+        && scope
+            .data
             .granted_effects
             .get(own)
             .is_some_and(|granting| granting.is_support);
@@ -184,7 +182,7 @@ fn source_gem<'a>(
         .get(effect.gem_index)
         .is_some_and(|gem| gem.corrupted);
     granted_by_support
-        .then(|| supported_skill(group, data, effect.gem_index))
+        .then(|| supported_skill(group, scope, effect.gem_index).ok())
         .flatten()
         .map_or(
             (
@@ -210,16 +208,16 @@ fn source_gem<'a>(
 /// The first active skill of `group` that the support at `support_index` applies to.
 fn supported_skill<'a>(
     group: &'a SocketGroup,
-    data: &BuildData,
+    scope: SelectionScope<'_>,
     support_index: usize,
-) -> Option<&'a crate::build::GemSkillRef> {
+) -> Result<&'a crate::build::GemSkillRef, String> {
     let gems = group.gem_inputs();
-    let index = pobr_rules::skill_env::supported_gem_index(
-        &group.enabled_group(&gems),
-        data,
+    let index = pobr_rules::skill_env::support_host_index(
+        &scope.group(group, &gems),
+        scope.data,
         support_index,
     )?;
-    group.gem_skills.get(index)
+    Ok(&group.gem_skills[index])
 }
 
 /// What a calculation is of: the selected effect and the level it runs at.
@@ -239,11 +237,11 @@ pub struct MainSkillSummary {
 
 /// The main skill as the calculation resolves it, on the prepared build view
 /// (`calc_orchestrator::prepared_build_view`).
-pub(crate) fn main_skill_summary(prepared: &Build, data: &BuildData) -> Option<MainSkillSummary> {
-    let memo = SelectionMemo::new(data);
-    let scope = memo.scoped_to(prepared);
+pub(in crate::calc_orchestrator) fn main_skill_summary(
+    scope: SelectionScope<'_>,
+) -> Option<MainSkillSummary> {
     let (_, group, _, _) = resolve_main_skill(scope)?;
-    let effect = selected_group_effect(data, group)?;
+    let effect = selected_group_effect(scope.data, group)?;
     let (gem_id, gem_level, bonus_levels) = level_source(scope, group, &effect);
     Some(MainSkillSummary {
         skill_id: effect.skill_id.to_string(),
@@ -269,9 +267,10 @@ pub(in crate::calc_orchestrator) fn selected_effect_levels(
 /// Every active effect of the enabled groups, each at the level and quality
 /// it runs at, as [`main_skill_summary`] resolves the main one (on the same
 /// prepared build view).
-pub(crate) fn skill_summaries(prepared: &Build, data: &BuildData) -> Vec<MainSkillSummary> {
-    let memo = SelectionMemo::new(data);
-    let scope = memo.scoped_to(prepared);
+pub(in crate::calc_orchestrator) fn skill_summaries(
+    scope: SelectionScope<'_>,
+) -> Vec<MainSkillSummary> {
+    let (prepared, data) = (scope.build, scope.data);
     let mut skills = Vec::new();
     for group in prepared.socket_groups.iter().filter(|group| group.enabled) {
         for effect in group_active_effects(data, group) {
@@ -310,7 +309,7 @@ fn resolve_skill_level_with_gem_bonus(
         effect.stat_set_index,
     )?;
     if resolved.cooldown_s.is_none() {
-        adopt_support_cooldown(group, data, skill_id, &mut resolved);
+        adopt_support_cooldown(group, scope, skill_id, &mut resolved);
     }
     Some(resolved)
 }
@@ -322,12 +321,19 @@ fn resolve_skill_level_with_gem_bonus(
 /// reaches here, as such a support supports no other.
 fn adopt_support_cooldown(
     group: &SocketGroup,
-    data: &BuildData,
+    scope: SelectionScope<'_>,
     skill_id: &str,
     resolved: &mut ResolvedSkillLevel,
 ) {
     use pobr_rules::skill_env::StatSetLookup;
-    let judgement = crate::support::judge_group_supports(group, data, skill_id, group.from_gem());
+    let data = scope.data;
+    let judgement = crate::support::judge_group_supports_with_weapons(
+        group,
+        data,
+        skill_id,
+        group.from_gem(),
+        Some(scope.weapons()),
+    );
     let row = judgement.compatible.iter().find_map(|support| {
         let level = group.gem_skills.get(support.gem_index)?.gem_level;
         data.effect_level_row(&support.effect_id, level)
@@ -354,11 +360,12 @@ fn adopt_support_cooldown(
 ///   grant doesn't apply; one compatible with any effect modifies the gem); a typed
 ///   variant (chaos/fire/…) matches against the post-judgement `final_skill_types`
 ///   (including the addSkillTypes fixed point) of an effect it supports.
-pub(crate) fn support_granted_gem_levels(
+pub(in crate::calc_orchestrator) fn support_granted_gem_levels(
     group: &SocketGroup,
-    data: &BuildData,
+    scope: SelectionScope<'_>,
     skill_id: &str,
 ) -> u32 {
+    let data = scope.data;
     if data
         .granted_effects
         .get(skill_id)
@@ -368,7 +375,7 @@ pub(crate) fn support_granted_gem_levels(
     }
     let gems = group.gem_inputs();
     pobr_rules::skill_env::support_granted_gem_levels(
-        &gem_judgements(group, data, skill_id),
+        &pobr_rules::skill_env::gem_judgements(&scope.group(group, &gems), data, skill_id),
         &gems,
         data,
     )
@@ -517,26 +524,42 @@ pub(in crate::calc_orchestrator) fn trap_weapon_incompatibility(
     })
 }
 
-/// Checks `TrapTool` weapon incompatibility for the selected group effect, falling
-/// back to the originating gem's primary effect for additional child effects
-/// (e.g. `IceFragmentsFreezingTrapPlayer` granted by `FreezingTrapThrowPlayer`).
-pub(in crate::calc_orchestrator) fn group_effect_trap_incompatibility(
-    build: &Build,
-    data: &BuildData,
+/// An additional effect retains its ordinal even if its granting link is
+/// inactive. It must still be usable by its origin in the selected set.
+pub(in crate::calc_orchestrator) fn group_effect_incompatibility(
+    scope: SelectionScope<'_>,
     group: &SocketGroup,
     active: &pobr_rules::skill_env::ActiveEffect<'_>,
 ) -> Option<String> {
-    data.granted_effects
+    let (build, data) = (scope.build, scope.data);
+    if let Some(reason) = data
+        .granted_effects
         .get(active.skill_id)
         .and_then(|def| trap_weapon_incompatibility(build, data, def))
-        .or_else(|| {
-            group
-                .gem_skills
-                .get(active.gem_index)
-                .filter(|gem| gem.skill_id != active.skill_id)
-                .and_then(|gem| data.granted_effects.get(&gem.skill_id))
-                .and_then(|def| trap_weapon_incompatibility(build, data, def))
-        })
+    {
+        return Some(reason);
+    }
+    let id = origin_id(group, active.gem_index).filter(|id| *id != active.skill_id)?;
+    let origin = data.granted_effects.get(id)?;
+    if !origin.is_support {
+        return trap_weapon_incompatibility(build, data, origin);
+    }
+    // A standalone preview such as Doom Blast keeps its own level. An
+    // attached support needs a compatible host before its child can trigger.
+    let has_host = group.gem_skills.iter().any(|g| {
+        data.granted_effects
+            .get(&g.skill_id)
+            .is_some_and(|e| !e.is_support)
+    });
+    if !has_host && origin.support_weapon_restrictions.is_empty() {
+        return None;
+    }
+    if group.gem_skills.is_empty() {
+        return Some(format!(
+            "Support:{id}: no compatible host for granted skill"
+        ));
+    }
+    supported_skill(group, scope, active.gem_index).err()
 }
 
 /// These attack families require their weapon class (see [`required_weapon_classes`]).

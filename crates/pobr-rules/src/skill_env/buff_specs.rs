@@ -85,7 +85,7 @@ pub fn group_judgement<'a>(
     data: &'a (impl EffectLookup + ?Sized),
     skill_id: &str,
 ) -> GroupSupportJudgement {
-    group_judgement_with_weapons(group, data, skill_id, None)
+    group_judgement_with_weapons(group, data, skill_id, group.equipped_weapon_classes)
 }
 
 /// [`group_judgement`] with optional runtime equipped weapon item classes for
@@ -135,7 +135,7 @@ pub fn group_judgement_with_weapons<'a>(
         cannot_be_supported,
         group.from_gem,
         active_weapon_restrictions,
-        equipped_weapon_classes,
+        equipped_weapon_classes.or(group.equipped_weapon_classes),
         &candidates,
     )
 }
@@ -182,26 +182,82 @@ pub fn supported_gem_index(
     data: &dyn BuffEnv,
     support_index: usize,
 ) -> Option<usize> {
-    group.gems.iter().position(|gem| {
-        data.effect(&gem.skill_id)
-            .is_some_and(|effect| !effect.is_support)
-            && gem_judgements(group, data, &gem.skill_id)
+    support_host_index(group, data, support_index).ok()
+}
+
+fn weapon_rejection(rejection: &super::RejectedSupport, host: &str) -> Option<String> {
+    let crate::ingest::skill_source::SkillGatingError::IncompatibleWeapon { support, active } =
+        &rejection.reason
+    else {
+        return None;
+    };
+    Some(format!(
+        "Support:{}:host={host}: incompatible weapon class (requires [{}], available [{}])",
+        rejection.effect_id,
+        support.join(", "),
+        active.join(", ")
+    ))
+}
+
+/// Find the granting link's actual host. A support's own child is never
+/// evidence that the support applies to a skill in this group.
+pub fn support_host_index(
+    group: &EnabledGroup<'_>,
+    data: &dyn BuffEnv,
+    support_index: usize,
+) -> Result<usize, String> {
+    let support_id = &group
+        .gems
+        .get(support_index)
+        .ok_or("Missing support slot")?
+        .skill_id;
+    let mut rejection = None;
+    for (index, gem) in group.gems.iter().enumerate() {
+        if !data.effect(&gem.skill_id).is_some_and(|e| !e.is_support) {
+            continue;
+        }
+        for judgement in gem_judgements(group, data, &gem.skill_id) {
+            if judgement
+                .compatible
                 .iter()
-                .any(|judgement| {
-                    judgement
-                        .compatible
-                        .iter()
-                        .any(|support| support.gem_index == support_index)
-                })
+                .any(|s| s.gem_index == support_index && s.effect_id == *support_id)
+            {
+                return Ok(index);
+            }
+            if rejection.is_none() {
+                rejection = judgement
+                    .rejected
+                    .iter()
+                    .filter(|s| s.gem_index == support_index && s.effect_id == *support_id)
+                    .find_map(|s| weapon_rejection(s, &gem.skill_id));
+            }
+        }
+    }
+    Err(rejection
+        .unwrap_or_else(|| format!("Support:{support_id}: no compatible host for granted skill")))
+}
+
+/// Active targets for support compatibility. Keep the original ordinals,
+/// and only expose a support's child when that support has a host.
+pub fn support_targets<'a>(
+    group: &'a EnabledGroup<'a>,
+    data: &'a dyn BuffEnv,
+) -> impl Iterator<Item = super::ActiveEffect<'a>> + 'a {
+    let gems = group.gems.iter().map(|g| {
+        (
+            g.skill_id.as_str(),
+            g.gem_level,
+            g.quality,
+            g.stat_set_index,
+        )
+    });
+    super::group_active_effects(gems, data).filter(move |effect| {
+        let origin = &group.gems[effect.gem_index];
+        !data.effect(&origin.skill_id).is_some_and(|e| e.is_support)
+            || supported_gem_index(group, data, effect.gem_index).is_some()
     })
 }
 
-/// Injects the **compatible** support gems' modifiers for `active_skill_id` in `group`
-/// (the support-side half of the skill-group → modifier translation).
-///
-/// The current scope is **global** (correct semantics under a single-main-skill build:
-/// every support's multiplier applies to the one skill being calculated); per-skill tag
-/// isolation for multiple main skills is deferred until the flag system is wired up.
 /// Host active-skill context for support evaluation and weapon gating.
 #[derive(Debug, Clone, Copy)]
 pub struct SupportHost<'a> {
@@ -211,6 +267,7 @@ pub struct SupportHost<'a> {
     pub equipped_weapon_classes: Option<&'a [String]>,
 }
 
+/// Injects compatible support modifiers for one active skill in this group.
 pub fn support_modifiers(
     ctx: &mut StatMapCtx<'_>,
     group: &EnabledGroup<'_>,
@@ -384,54 +441,30 @@ fn support_modifiers_observed(
             )
         })
     {
-        let mut group_active_effects: Vec<&str> = Vec::new();
-        for g in group.gems {
-            if !data.effect(&g.skill_id).is_some_and(|e| !e.is_support) {
-                continue;
+        let scoped = EnabledGroup {
+            equipped_weapon_classes: equipped_weapon_classes.or(group.equipped_weapon_classes),
+            ..*group
+        };
+        let mut other_judgements = Vec::new();
+        for effect in support_targets(&scoped, data) {
+            if effect.skill_id != active_skill_id {
+                other_judgements.push(group_judgement(&scoped, data, effect.skill_id));
             }
-            for id in std::iter::once(g.skill_id.as_str()).chain(
-                data.additional_effects(&g.skill_id)
-                    .iter()
-                    .filter(|extra_id| data.effect(extra_id).is_some_and(|e| !e.is_support))
-                    .map(String::as_str),
-            ) {
-                if !group_active_effects.contains(&id) {
-                    group_active_effects.push(id);
-                }
-            }
+            other_judgements.extend(super::minions::minion_support_judgements(
+                &scoped,
+                data,
+                effect.skill_id,
+            ));
         }
-        let other_judgements: Vec<GroupSupportJudgement> = group_active_effects
-            .iter()
-            .copied()
-            .filter(|&id| id != active_skill_id)
-            .map(|other_id| {
-                group_judgement_with_weapons(group, data, other_id, equipped_weapon_classes)
-            })
-            .collect();
-        let minion_judgements: Vec<GroupSupportJudgement> = group_active_effects
-            .iter()
-            .copied()
-            .flat_map(|id| super::minions::minion_support_judgements(group, data, id))
-            .collect();
         for rej in &judgement.rejected {
-            if let crate::ingest::skill_source::SkillGatingError::IncompatibleWeapon {
-                support,
-                active,
-            } = &rej.reason
-            {
-                let accepted_elsewhere =
-                    other_judgements.iter().chain(&minion_judgements).any(|j| {
-                        j.compatible
-                            .iter()
-                            .any(|c| c.gem_index == rej.gem_index && c.effect_id == rej.effect_id)
-                    });
+            if let Some(message) = weapon_rejection(rej, active_skill_id) {
+                let accepted_elsewhere = other_judgements.iter().any(|j| {
+                    j.compatible
+                        .iter()
+                        .any(|c| c.gem_index == rej.gem_index && c.effect_id == rej.effect_id)
+                });
                 if !accepted_elsewhere {
-                    limits.push(format!(
-                        "Support:{}:host={active_skill_id}: incompatible weapon class (requires [{}], available [{}])",
-                        rej.effect_id,
-                        support.join(", "),
-                        active.join(", ")
-                    ));
+                    limits.push(message);
                 }
             }
         }
@@ -899,12 +932,20 @@ pub fn buff_skill_specs(
     };
     groups.for_each_enabled_group(&mut |group| {
         for (idx, gem) in group.gems.iter().enumerate() {
-            let level_gem = data
+            let level_gem = if data
                 .effect(&gem.skill_id)
-                .filter(|effect| effect.is_support)
-                .and_then(|_| supported_gem_index(&group, data, idx))
-                .and_then(|index| group.gems.get(index))
-                .unwrap_or(gem);
+                .is_some_and(|effect| effect.is_support)
+            {
+                if data.additional_effects(&gem.skill_id).is_empty() {
+                    continue;
+                }
+                let Some(host) = supported_gem_index(&group, data, idx) else {
+                    continue;
+                };
+                &group.gems[host]
+            } else {
+                gem
+            };
             // Primary granted effect + additional granted effects (the
             // overlay/gem_effects.json foreign key; vendor builds an independent
             // activeSkill for each gem's additionalGrantedEffectId1..N — e.g. a

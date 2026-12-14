@@ -33,10 +33,17 @@ fn effective_active_weapon_restrictions<'a>(
         .unwrap_or(&[])
 }
 
-/// Returns the weapon item classes currently wielded in the resolved equipment set
-/// (`Weapon1` item class or `"Unarmed"`, plus `Weapon2` item class when dual-wielding
-/// or holding a shield).
+/// Equipment classes with ordinary grip. The calculation resolves Giant's
+/// Blood from character sources before including a conditional off hand.
 pub fn equipped_weapon_classes(build: &Build, data: &BuildData) -> Vec<String> {
+    weapon_classes_with_grip(build, data, false)
+}
+
+pub(crate) fn weapon_classes_with_grip(
+    build: &Build,
+    data: &BuildData,
+    giants_blood: bool,
+) -> Vec<String> {
     use pobr_data::item::EquipmentSlot::{Weapon1, Weapon2};
     let mut classes = Vec::new();
     let main_class = build
@@ -47,7 +54,7 @@ pub fn equipped_weapon_classes(build: &Build, data: &BuildData) -> Vec<String> {
     classes.push(main_class.to_owned());
     if let Some(off) = build.items.get(&Weapon2)
         && let Some(base2) = data.base_item(&off.base.to_string())
-        && (pobr_rules::skill_env::can_dual_wield(build, data, true)
+        && (pobr_rules::skill_env::can_dual_wield(build, data, giants_blood)
             || pobr_data::item::is_shield_item_class(&base2.item_class))
         && !classes.iter().any(|c| c == &base2.item_class)
     {
@@ -153,23 +160,27 @@ pub fn support_group_compatible(group: &SocketGroup, data: &BuildData) -> bool {
     {
         return false;
     }
-    let active: Vec<_> = group
-        .gem_skills
-        .iter()
-        .filter(|gem| gem.enabled && !data.granted_effects[&gem.skill_id].is_support)
+    let gems: Vec<_> = group
+        .gem_inputs()
+        .into_iter()
+        .zip(&group.gem_skills)
+        .filter_map(|(gem, slot)| slot.enabled.then_some(gem))
         .collect();
-    if active.is_empty() {
+    if !gems
+        .iter()
+        .any(|gem| !data.granted_effects[&gem.skill_id].is_support)
+    {
         return false;
     }
-    let accepted: std::collections::HashSet<_> = active
-        .iter()
-        .flat_map(|gem| {
-            judge_group_supports(group, data, &gem.skill_id, group.from_gem()).compatible
+    let enabled = group.enabled_group(&gems);
+    let accepted: HashSet<_> = pobr_rules::skill_env::support_targets(&enabled, data)
+        .flat_map(|effect| {
+            pobr_rules::skill_env::group_judgement(&enabled, data, effect.skill_id).compatible
         })
         .map(|support| support.gem_index)
         .collect();
-    group.gem_skills.iter().enumerate().all(|(index, gem)| {
-        !gem.enabled || !data.granted_effects[&gem.skill_id].is_support || accepted.contains(&index)
+    gems.iter().enumerate().all(|(index, gem)| {
+        !data.granted_effects[&gem.skill_id].is_support || accepted.contains(&index)
     })
 }
 
