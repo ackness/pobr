@@ -762,9 +762,12 @@ fn skill_modifiers_impl(stat: &str, value: f64) -> Option<Vec<Modifier>> {
         // Read where a minion's skill is chosen (`calc::MinionSkill`).
         COMMAND_SKILL_STAT => Some(Vec::new()),
         // Read by the weapon source resolver: a shield's defence replaces
-        // the character's unarmed damage for Raise Shield and Parry.
+        // the character's unarmed damage for Raise Shield and Parry, and
+        // per-shield-defence scaling stats are added directly there rather than
+        // through `skill_stat_map`'s unpopulated `ArmourOnWeapon 2` tag.
         "replace_off_hand_unarmed_attack_stats_with_shield_type"
         | "replace_off_hand_unarmed_attack_stats_with_shield_wieldable_type" => Some(Vec::new()),
+        stat if crate::skill_env::parse_per_shield_defence_stat(stat).is_some() => Some(Vec::new()),
         // "Your Hits can't be Evaded" (including the implicit stat on palms).
         "global_always_hit" => Some(vec![Modifier::flag("CannotBeEvaded")]),
         // These flags identify a boost source. Preparation resolves the
@@ -3077,6 +3080,30 @@ mod tests {
                 &[ModName::from("Damage")],
             ),
             1.0
+        );
+    }
+
+    #[test]
+    fn per_shield_defence_damage_stats_are_claimed_by_native_table() {
+        for stat in [
+            "off_hand_minimum_added_physical_damage_per_15_shield_armour",
+            "off_hand_maximum_added_physical_damage_per_15_shield_armour",
+            "off_hand_minimum_added_physical_damage_per_15_shield_armour_and_evasion_rating",
+            "off_hand_maximum_added_fire_damage_per_15_shield_evasion",
+            "off_hand_minimum_added_cold_damage_per_15_shield_evasion",
+        ] {
+            assert_eq!(
+                skill_modifiers(stat, 5.0),
+                Some(Vec::new()),
+                "{stat} should be claimed so stat_map does not emit ArmourOnWeapon 2"
+            );
+        }
+        assert_eq!(
+            skill_modifiers(
+                "off_hand_minimum_added_physical_damage_per_15_not_a_defence",
+                5.0
+            ),
+            None
         );
     }
 }

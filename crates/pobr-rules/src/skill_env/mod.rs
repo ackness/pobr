@@ -75,6 +75,7 @@ pub use triggers::{
     RecognizedTrigger, TriggerCtx, TriggerEnv, TriggerSubCalc, push_source_stat_mods,
     recognize_trigger_config, source_cond_matches, trigger_modifiers,
 };
+pub(crate) use weapon::parse_per_shield_defence_stat;
 pub use weapon::{
     WeaponContribution, WeaponContributionLookup, WeaponItemLookup, can_dual_wield,
     dual_wield_off_hand_contribution, dual_wield_off_hand_contribution_with_giants_blood,

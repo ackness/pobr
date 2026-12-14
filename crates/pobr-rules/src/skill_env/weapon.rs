@@ -312,36 +312,64 @@ pub fn per_shield_defence_scale(
     typed_shield_defence_scale(stat, "physical", equipment, data)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ShieldDefenceKind {
+    Armour,
+    Evasion,
+    EnergyShield,
+    ArmourAndEvasion,
+}
+
+/// Parses `off_hand_<minimum|maximum>_added_<damage_type>_damage_per_<N>_shield_<defence>`,
+/// returning `(damage_type, is_max, divisor, defence_kind)`.
+pub(crate) fn parse_per_shield_defence_stat(
+    stat: &str,
+) -> Option<(&str, bool, f64, ShieldDefenceKind)> {
+    let rest = stat.strip_prefix("off_hand_")?;
+    let (is_max, rest) = if let Some(r) = rest.strip_prefix("maximum_added_") {
+        (true, r)
+    } else {
+        (false, rest.strip_prefix("minimum_added_")?)
+    };
+    let (damage_type, rest) = rest.split_once("_damage_per_")?;
+    if !matches!(
+        damage_type,
+        "physical" | "fire" | "cold" | "lightning" | "chaos"
+    ) {
+        return None;
+    }
+    let (n_str, defence) = rest.split_once("_shield_")?;
+    let div: f64 = n_str.parse().ok()?;
+    if div <= 0.0 {
+        return None;
+    }
+    let kind = match defence {
+        "armour" => ShieldDefenceKind::Armour,
+        "evasion" | "evasion_rating" => ShieldDefenceKind::Evasion,
+        "energy_shield" => ShieldDefenceKind::EnergyShield,
+        "armour_and_evasion" | "armour_and_evasion_rating" => ShieldDefenceKind::ArmourAndEvasion,
+        _ => return None,
+    };
+    Some((damage_type, is_max, div, kind))
+}
+
 fn typed_shield_defence_scale(
     stat: &str,
     damage_type: &str,
     equipment: &dyn EquipmentView,
     data: &dyn ArmourBaseLookup,
 ) -> Option<(bool, f64)> {
-    let rest = stat.strip_prefix("off_hand_")?;
-    let (is_max, rest) =
-        if let Some(r) = rest.strip_prefix(&format!("maximum_added_{damage_type}_damage_per_")) {
-            (true, r)
-        } else {
-            (
-                false,
-                rest.strip_prefix(&format!("minimum_added_{damage_type}_damage_per_"))?,
-            )
-        };
-    // rest = "<N>_shield_<defence>"
-    let (n_str, defence) = rest.split_once("_shield_")?;
-    let div: f64 = n_str.parse().ok()?;
-    if div <= 0.0 {
+    let (parsed_type, is_max, div, kind) = parse_per_shield_defence_stat(stat)?;
+    if parsed_type != damage_type {
         return None;
     }
-    let defence_value = match defence {
-        "armour" => off_hand_defence(equipment, data, 0),
-        "evasion" | "evasion_rating" => off_hand_defence(equipment, data, 1),
-        "energy_shield" => off_hand_defence(equipment, data, 2),
-        "armour_and_evasion" | "armour_and_evasion_rating" => {
+    let defence_value = match kind {
+        ShieldDefenceKind::Armour => off_hand_defence(equipment, data, 0),
+        ShieldDefenceKind::Evasion => off_hand_defence(equipment, data, 1),
+        ShieldDefenceKind::EnergyShield => off_hand_defence(equipment, data, 2),
+        ShieldDefenceKind::ArmourAndEvasion => {
             off_hand_defence(equipment, data, 0) + off_hand_defence(equipment, data, 1)
         }
-        _ => return None,
     };
     Some((is_max, (defence_value / div).floor()))
 }

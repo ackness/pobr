@@ -85,15 +85,30 @@ fn a_local_increase_scales_only_the_item_it_is_on() {
     assert_eq!(ward(&data, &boots, true, &[]), 302.0 + 288.0);
 }
 
-/// A build code's `Ward:` line is what the exporting tool computed; the item
-/// is worth the same with it, without it, or with a stale one.
+/// A build code's `Ward:` / `Runic Ward:` line is what the exporting tool
+/// computed; the item is worth the same with it, without it, or with a stale
+/// one, and neither header is reported as an unparsed modifier line.
 #[test]
 fn the_ward_line_of_a_build_code_does_not_replace_the_base() {
     let data = data();
     let modifiers = ["25% increased Runic Ward"];
-    for line in ["Ward: 241", "Ward: 302", "Ward: 999"] {
+    for line in ["Ward: 241", "Ward: 302", "Ward: 999", "Runic Ward: 999"] {
         let boots = item(1, BOOTS, &[line, "Quality: 20"], &modifiers);
         assert_eq!(ward(&data, &boots, false, &[]), 302.0, "{line}");
+        let build = parse_build(&format!(
+            r#"<PathOfBuilding2>
+<Build level="80" className="Mercenary" ascendClassName="None"/>
+<Items activeItemSet="1">{boots}<ItemSet id="1"><Slot name="Boots" itemId="1"/></ItemSet></Items>
+</PathOfBuilding2>"#
+        ))
+        .expect("parse build");
+        let diagnosis =
+            pobr_build::diagnose(&build, data, &DataOrchestratorOptions::default()).unwrap();
+        assert!(
+            !diagnosis.unparsed_lines.iter().any(|m| m.contains("Ward:")),
+            "{line}: unexpected unparsed line in {:?}",
+            diagnosis.unparsed_lines
+        );
     }
 }
 

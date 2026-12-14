@@ -381,10 +381,12 @@ fn accumulate_rolled_defence(line: &str, out: &mut RolledDefence) -> bool {
             out.spirit = Some(out.spirit.unwrap_or(0.0) + n);
             return true;
         }
-    } else if let Some(rest) = line.strip_prefix("Ward:")
+    } else if let Some(rest) = line
+        .strip_prefix("Ward:")
+        .or_else(|| line.strip_prefix("Runic Ward:"))
         && let Some(n) = parse_num(rest)
     {
-        // The `Ward: N` line (same semantics as PoB2's `armourData.Ward`, 13-G14).
+        // The `Ward: N` / `Runic Ward: N` line (same semantics as PoB2's `armourData.Ward`, 13-G14).
         out.ward = Some(out.ward.unwrap_or(0.0) + n);
         return true;
     }
@@ -426,6 +428,7 @@ fn is_metadata_line(line: &str) -> bool {
         "Energy Shield:",
         "Spirit:",
         "Ward:",
+        "Runic Ward:",
         "Block:",
         "Charm Slots:",
         "Quality:",
@@ -554,6 +557,26 @@ pub fn strip_pob_annotations(text: &str) -> String {
         Regex::new(&format!(r"({NUM})\({NUM}-{NUM}\)")).expect("constant displayed-roll pattern")
     });
     DISPLAYED_ROLL.replace_all(s.trim(), "$1").into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{parse_item_text, parse_pob_xml_item};
+
+    #[test]
+    fn runic_ward_header_parses_into_rolled_defence_and_not_modifiers() {
+        let xml_raw = "Rarity: RARE\nPhoenix Urge\nRuneforged Monument Greaves\nArmour: 255\nRunic Ward: 207\nQuality: 18\nImplicits: 0\n25% increased Movement Speed";
+        let xml_item = parse_pob_xml_item(xml_raw).expect("parse PoB XML item with Runic Ward");
+        assert_eq!(xml_item.rolled_defence.armour, Some(255.0));
+        assert_eq!(xml_item.rolled_defence.ward, Some(207.0));
+        assert_eq!(xml_item.modifier_texts, ["25% increased Movement Speed"]);
+
+        let clip_raw = "Rarity: RARE\nPhoenix Urge\nRuneforged Monument Greaves\n--------\nArmour: 255\nRunic Ward: 207\nQuality: 18\n--------\n25% increased Movement Speed";
+        let clip_item = parse_item_text(clip_raw).expect("parse clipboard item with Runic Ward");
+        assert_eq!(clip_item.rolled_defence.armour, Some(255.0));
+        assert_eq!(clip_item.rolled_defence.ward, Some(207.0));
+        assert_eq!(clip_item.modifier_texts, ["25% increased Movement Speed"]);
+    }
 }
 
 /// Recognizes bare section markers in the leading annotation sequence.
