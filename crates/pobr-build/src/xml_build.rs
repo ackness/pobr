@@ -699,6 +699,12 @@ fn weapon_view(xml: &str, items: &ItemSetData) -> Result<(WeaponView, Vec<Socket
     Ok((view, groups))
 }
 
+pub(crate) fn projected_weapon_groups(xml: &str) -> Result<([u8; 2], Vec<SocketGroup>), XmlError> {
+    let items = parse_active_item_set(xml)?;
+    let (view, groups) = weapon_view(xml, &items)?;
+    Ok((view.source, groups))
+}
+
 /// The weapon set a group is used in: its own, or, for the ordinary group a
 /// character exported from the game lists a weapon's granted skill in (the
 /// first one listing the skill at the granted level, with no quality and
@@ -1817,22 +1823,7 @@ fn parse_socket_groups(
                         {
                             group = group.with_main_active_skill(n);
                         }
-                        let first = attr_bool_default_true(&e, b"set1");
-                        let second = attr_bool_default_true(&e, b"set2");
-                        let third =
-                            attr_value(&e, b"set3").map_or(first && second, |v| v == "true");
-                        allowed = [first, second, third];
-                        if !allowed[0] && !allowed[1] && !attr_bool(&e, b"set3") {
-                            allowed = [true; 3]; // Legacy unbound group.
-                        }
-                        if group
-                            .source
-                            .as_deref()
-                            .is_some_and(|s| s.starts_with("Item:"))
-                            && let Some((n, _)) = group.slot.as_deref().and_then(weapon_slot)
-                        {
-                            allowed = [1, 2, 3].map(|i| i == n);
-                        }
+                        allowed = skill_weapon_mask(&e);
                         if !allowed[usize::from(held - 1)]
                             || allowed.iter().filter(|v| **v).count() == 1
                         {
@@ -1966,6 +1957,21 @@ fn parse_socket_groups(
     Ok((groups, masks))
 }
 
+pub(crate) fn skill_weapon_mask(e: &BytesStart<'_>) -> [bool; 3] {
+    if attr_value(e, b"source").is_some_and(|source| source.starts_with("Item:"))
+        && let Some((set, _)) = attr_value(e, b"slot").as_deref().and_then(weapon_slot)
+    {
+        return [1, 2, 3].map(|n| n == set);
+    }
+    let first = attr_bool_default_true(e, b"set1");
+    let second = attr_bool_default_true(e, b"set2");
+    let third = attr_value(e, b"set3").map_or(first && second, |v| v == "true");
+    if !first && !second && !third {
+        return [true; 3]; // Legacy unbound group.
+    }
+    [first, second, third]
+}
+
 /// Reads the target SkillSet id from `<Skills activeSkillSet>` (returns `None` when missing).
 fn active_skill_set_id(xml: &str) -> Result<Option<String>, XmlError> {
     let mut reader = Reader::from_str(xml);
@@ -1992,7 +1998,7 @@ fn element_name_end(e: &quick_xml::events::BytesEnd<'_>) -> String {
     e.name().as_ref().to_owned()
 }
 
-fn attr_value(e: &BytesStart<'_>, key: &[u8]) -> Option<String> {
+pub(crate) fn attr_value(e: &BytesStart<'_>, key: &[u8]) -> Option<String> {
     e.attributes()
         .flatten()
         .find(|a| a.key.as_ref().as_bytes() == key)

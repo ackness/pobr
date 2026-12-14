@@ -14,7 +14,7 @@ use crate::xml_write::{
     XmlConfigValue, XmlGem, XmlInput, XmlSkillGroup, XmlUtility, weapon_slot_suffix,
     write_build_xml,
 };
-use crate::{BuildData, decode_pob_code, encode_pob_code, merge_active_sets};
+use crate::{BuildData, decode_pob_code, encode_pob_code};
 
 /// [`EquipmentSlot`] -> PoB `<Slot name>` (the inverse of `slot_from_pob_name`, used for encoding).
 pub fn pob_slot_name(slot: EquipmentSlot) -> &'static str {
@@ -44,7 +44,7 @@ pub fn pob_slot_name(slot: EquipmentSlot) -> &'static str {
 ///
 /// **Multi-set preservation**: when the request carries `base_code` (the
 /// original code from import), the output is based on it, replacing only
-/// the currently active sets and editable global fields ([`merge_active_sets`]),
+/// the currently active sets and editable global fields,
 /// with every other Spec / SkillSet / ItemSet — along with each one's `title`
 /// — preserved as-is.
 pub fn encode_build_json<D, G>(
@@ -393,7 +393,10 @@ where
         .filter(|c| !c.is_empty())
     {
         Some(code) => match decode_pob_code(code) {
-            Ok(base) => merge_active_sets(&base, &xml),
+            Ok(base) => {
+                crate::xml_merge::merge_preserving_hidden_weapons(&base, &xml, source_weapon_sets)
+                    .map_err(ApiError::bad_request)?
+            }
             Err(_) => xml,
         },
         None => xml,
