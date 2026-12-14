@@ -376,6 +376,12 @@ test('on-demand details cover steps, sources, derived inputs and an explicit emp
   await expect(life.locator('.breakdown-formula')).toBeVisible();
   await closeInspector(page);
 
+  // Reproduce navigation with an open hint, independent of pointer timing.
+  await page.locator('.shell-builds-button').hover();
+  const hint = page.getByRole('tooltip').filter({ hasText: 'Build library' });
+  await expect(hint).toBeVisible();
+  await expect(hint).toHaveCSS('pointer-events', 'none');
+  await expect(hint.locator('[data-slot="tooltip-arrow"]')).toHaveCSS('pointer-events', 'none');
   await pageLink(page, 'Calculations').click();
   const lifeRow = page.locator('#breakdown-Life');
   await expect(lifeRow).toHaveAttribute('data-detail-kind', 'steps');
