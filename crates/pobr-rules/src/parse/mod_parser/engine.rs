@@ -117,10 +117,12 @@ fn try_1_0_wording_fallbacks(
     primary: &ParseOutcome,
     primary_diag: &EngineDiag,
 ) -> Option<(ParseOutcome, EngineDiag)> {
-    let rewrites: [fn(&str) -> Option<String>; 3] = [
+    let rewrites: [fn(&str) -> Option<String>; 5] = [
         rewrite_target_to_enemy,
         rewrite_two_metres_to_close_range,
         rewrite_have_pierced_to_contracted,
+        rewrite_past_8_seconds_to_recently,
+        rewrite_while_blocking_to_actively_blocking,
     ];
     let mut candidates = Vec::new();
     for rewrite in rewrites {
@@ -353,6 +355,56 @@ fn rewrite_have_pierced_to_contracted(text: &str) -> Option<String> {
     }
 }
 
+fn rewrite_past_8_seconds_to_recently(text: &str) -> Option<String> {
+    if !contains_ascii_ci(text, b"in the past 8 seconds") {
+        return None;
+    }
+    static CHARGE_RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(
+            r"(?i)\bif you(?:'ve| have) consumed (an?) (endurance|frenzy|power) charge in the past 8 seconds\b",
+        )
+        .expect("valid charge-past-8s regex")
+    });
+    static TYPED_FLASK_RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(
+            r"(?i)\bif you(?:'ve| have) used a (life|mana) flask in the past 8 seconds\b",
+        )
+        .expect("valid typed-flask-past-8s regex")
+    });
+    static GENERIC_FLASK_RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?i)\bif you(?:'ve| have) used a flask in the past 8 seconds\b")
+            .expect("valid generic-flask-past-8s regex")
+    });
+
+    let mut current = text.to_string();
+    for (re, replacement) in [
+        (&*CHARGE_RE, "if you've consumed $1 $2 charge recently"),
+        (
+            &*TYPED_FLASK_RE,
+            "if you've used a $1 flask in the past 10 seconds",
+        ),
+        (&*GENERIC_FLASK_RE, "during any flask effect"),
+    ] {
+        if let std::borrow::Cow::Owned(next) = re.replace_all(&current, replacement) {
+            current = next;
+        }
+    }
+    (current != text).then_some(current)
+}
+
+fn rewrite_while_blocking_to_actively_blocking(text: &str) -> Option<String> {
+    if !contains_ascii_ci(text, b"while blocking") {
+        return None;
+    }
+    static WHILE_BLOCKING_RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?i)\bwhile blocking\b").expect("valid while-blocking regex")
+    });
+    match WHILE_BLOCKING_RE.replace_all(text, "while actively blocking") {
+        std::borrow::Cow::Owned(s) if s != text => Some(s),
+        _ => None,
+    }
+}
+
 fn restore_modifier_source(modifier: &mut Modifier, source: &str) {
     modifier.source = Some(source.to_string());
     if let ModValue::NestedMods(inner) = &mut modifier.value {
@@ -364,7 +416,10 @@ fn restore_modifier_source(modifier: &mut Modifier, source: &str) {
 
 #[cfg(test)]
 mod wording_fallback_tests {
-    use super::{rewrite_target_to_enemy, rewrite_two_metres_to_close_range};
+    use super::{
+        rewrite_past_8_seconds_to_recently, rewrite_target_to_enemy,
+        rewrite_two_metres_to_close_range, rewrite_while_blocking_to_actively_blocking,
+    };
 
     #[test]
     fn rewrites_noun_targets_without_touching_verb_uses() {
@@ -413,6 +468,76 @@ mod wording_fallback_tests {
         assert_eq!(
             rewrite_two_metres_to_close_range(
                 "Minions within 2 metres of you deal 20% increased Damage"
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn rewrites_selected_1_0_charge_flask_and_blocking_phrases() {
+        assert_eq!(
+            rewrite_past_8_seconds_to_recently(
+                "10% increased Armour if you've consumed an Endurance Charge in the past 8 seconds"
+            )
+            .as_deref(),
+            Some("10% increased Armour if you've consumed an Endurance charge recently")
+        );
+        assert_eq!(
+            rewrite_past_8_seconds_to_recently(
+                "15% increased Damage if you've consumed a Frenzy Charge in the past 8 seconds"
+            )
+            .as_deref(),
+            Some("15% increased Damage if you've consumed a Frenzy charge recently")
+        );
+        assert_eq!(
+            rewrite_past_8_seconds_to_recently(
+                "20% increased Critical Damage Bonus if you've consumed a Power Charge in the past 8 seconds"
+            )
+            .as_deref(),
+            Some("20% increased Critical Damage Bonus if you've consumed a Power charge recently")
+        );
+        assert_eq!(
+            rewrite_past_8_seconds_to_recently(
+                "Recover 3% of maximum Life on Kill if you have used a Life Flask in the past 8 seconds"
+            )
+            .as_deref(),
+            Some("Recover 3% of maximum Life on Kill if you've used a Life flask in the past 10 seconds")
+        );
+        assert_eq!(
+            rewrite_past_8_seconds_to_recently(
+                "30% increased Spell Damage if you've used a Mana Flask in the past 8 seconds"
+            )
+            .as_deref(),
+            Some("30% increased Spell Damage if you've used a Mana flask in the past 10 seconds")
+        );
+        assert_eq!(
+            rewrite_past_8_seconds_to_recently(
+                "10% increased Attack Speed if you've used a Flask in the past 8 seconds"
+            )
+            .as_deref(),
+            Some("10% increased Attack Speed during any flask effect")
+        );
+        assert_eq!(
+            rewrite_while_blocking_to_actively_blocking(
+                "10% reduced Movement Speed Penalty while Blocking"
+            )
+            .as_deref(),
+            Some("10% reduced Movement Speed Penalty while actively blocking")
+        );
+        // Genuine 8s window stats and unrelated block wording must stay untouched.
+        assert_eq!(
+            rewrite_past_8_seconds_to_recently(
+                "35% increased Damage if you've dealt a Critical Hit in the past 8 seconds"
+            ),
+            None
+        );
+        assert_eq!(
+            rewrite_while_blocking_to_actively_blocking("Gain 10 Energy Shield when you Block"),
+            None
+        );
+        assert_eq!(
+            rewrite_while_blocking_to_actively_blocking(
+                "10% reduced Movement Speed Penalty while Actively Blocking"
             ),
             None
         );

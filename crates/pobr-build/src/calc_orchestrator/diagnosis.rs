@@ -550,6 +550,7 @@ pobr_calc::define_pass_registry! {
     /// a spell instead of an attack), so its absence is not a lead.
     pub enum OrchestrationCondition {
         // `conditions::weapon_type_conditions` and the shield in the off hand.
+        UsingMartialWeapon => "UsingMartialWeapon",
         UsingMeleeWeapon => "UsingMeleeWeapon",
         UsingOneHandedMelee => "UsingOneHandedMelee",
         UsingTwoHandedMelee => "UsingTwoHandedMelee",

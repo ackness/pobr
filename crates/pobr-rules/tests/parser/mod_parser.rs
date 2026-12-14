@@ -3253,3 +3253,186 @@ fn parses_1_0_preview_curated_rules_without_unparsed_text() {
         assert_eq!(out.mods[0].value, ModValue::Number(0.0));
     }
 }
+
+#[test]
+fn season_1_0_wording_fallbacks_and_rules_parse_cleanly() {
+    for line in [
+        "10% increased Armour if you've consumed an Endurance Charge in the past 8 seconds",
+        "15% increased Damage if you've consumed a Frenzy Charge in the past 8 seconds",
+        "20% increased Critical Damage Bonus if you've consumed a Power Charge in the past 8 seconds",
+        "40% increased Life Regeneration rate if you have used a Life Flask in the past 8 seconds",
+        "50% of Skill Mana costs Converted to Life Costs if you've used a Life Flask in the past 8 seconds",
+        "30% increased Spell Damage if you've used a Mana Flask in the past 8 seconds",
+        "10% increased Attack Speed if you've used a Flask in the past 8 seconds",
+        "10% reduced Movement Speed Penalty while Blocking",
+        "35% increased Damage if you've dealt a Critical Hit in the past 8 seconds",
+    ] {
+        let out = parse_mod(line).unwrap();
+        assert!(out.is_complete(), "{line}: {out:?}");
+        assert!(!out.mods.is_empty(), "{line}");
+    }
+
+    for (line, expected_name, expected_percent) in [
+        (
+            "Add 12% of maximum Energy Shield to your Stun Threshold",
+            "StunThreshold",
+            12.0,
+        ),
+        (
+            "Add 12% of maximum Energy Shield to your Ailment Threshold",
+            "AilmentThreshold",
+            12.0,
+        ),
+        (
+            "Add 15% of maximum Energy Shield to your Freeze Threshold",
+            "FreezeThreshold",
+            15.0,
+        ),
+    ] {
+        let out = parse_mod(line).unwrap();
+        assert!(out.is_complete(), "{line}: {out:?}");
+        assert_eq!(out.mods.len(), 1, "{line}");
+        assert_eq!(out.mods[0].name.as_str(), expected_name);
+        assert_eq!(out.mods[0].mod_type, ModType::Base);
+        assert_eq!(out.mods[0].value, ModValue::Number(1.0));
+        assert!(matches!(
+            out.mods[0].tags.as_slice(),
+            [ModTag::PercentStat { stat, percent: Some(p) }]
+                if stat == "EnergyShield" && (*p - expected_percent).abs() < 1e-9
+        ));
+    }
+
+    let proj = parse_mod("Bow Attacks have +1% Surpassing chance to fire an additional Projectile")
+        .unwrap();
+    assert!(proj.is_complete());
+    assert_eq!(proj.mods[0].name.as_str(), "SurpassingProjectileChance");
+    assert_eq!(proj.mods[0].mod_type, ModType::Base);
+    assert_eq!(proj.mods[0].value, ModValue::Number(1.0));
+    assert_eq!(proj.mods[0].flags, ModFlags::ATTACK | ModFlags::BOW);
+
+    let pierce = parse_mod("+15% Surpassing chance to Pierce a target").unwrap();
+    assert!(pierce.is_complete());
+    assert_eq!(pierce.mods[0].name.as_str(), "PierceChance");
+    assert_eq!(pierce.mods[0].mod_type, ModType::Base);
+    assert_eq!(pierce.mods[0].value, ModValue::Number(15.0));
+    assert_eq!(pierce.mods[0].flags, ModFlags::PROJECTILE);
+
+    let open_dmg = parse_mod("Opening Blows deal 24% increased Damage").unwrap();
+    assert!(open_dmg.is_complete());
+    assert_eq!(open_dmg.mods[0].name.as_str(), "Damage");
+    assert_eq!(open_dmg.mods[0].mod_type, ModType::Inc);
+    assert_eq!(open_dmg.mods[0].flags, ModFlags::HIT);
+    assert_eq!(
+        open_dmg.mods[0].tags,
+        vec![ModTag::condition("EnemyFullLife", false)]
+    );
+
+    let open_crit = parse_mod("Opening Blows have 30% increased Critical Damage Bonus").unwrap();
+    assert!(open_crit.is_complete());
+    assert_eq!(open_crit.mods[0].name.as_str(), "CriticalStrikeMultiplier");
+    assert_eq!(open_crit.mods[0].mod_type, ModType::Inc);
+    assert_eq!(
+        open_crit.mods[0].tags,
+        vec![ModTag::condition("EnemyFullLife", false)]
+    );
+
+    let minion = crate::support::test_skill_type_table()
+        .from_name("Minion")
+        .unwrap();
+    let res_inc = parse_mod("10% increased Reservation Efficiency of non-Minion Skills").unwrap();
+    assert!(res_inc.is_complete());
+    assert_eq!(res_inc.mods[0].name.as_str(), "ReservationEfficiency");
+    assert_eq!(res_inc.mods[0].mod_type, ModType::Inc);
+    assert_eq!(res_inc.mods[0].value, ModValue::Number(10.0));
+    assert_eq!(
+        res_inc.mods[0].tags,
+        vec![ModTag::SkillTypesNeg(minion.clone())]
+    );
+
+    let res_less = parse_mod("Non-Minion Skills have 50% less Reservation Efficiency").unwrap();
+    assert!(res_less.is_complete());
+    assert_eq!(res_less.mods[0].name.as_str(), "ReservationEfficiency");
+    assert_eq!(res_less.mods[0].mod_type, ModType::More);
+    assert_eq!(res_less.mods[0].value, ModValue::Number(-50.0));
+    assert_eq!(res_less.mods[0].tags, vec![ModTag::SkillTypesNeg(minion)]);
+
+    for (line, mod_name, expected_val) in [
+        (
+            "10% increased Mana Cost Efficiency of Skills used by Totems",
+            "ManaCostEfficiency",
+            10.0,
+        ),
+        (
+            "50% increased Cost Efficiency of Skills used by Totems",
+            "CostEfficiency",
+            50.0,
+        ),
+    ] {
+        let out = parse_mod(line).unwrap();
+        assert!(out.is_complete(), "{line}");
+        assert_eq!(out.mods[0].name.as_str(), mod_name);
+        assert_eq!(out.mods[0].mod_type, ModType::Inc);
+        assert_eq!(out.mods[0].value, ModValue::Number(expected_val));
+        assert_eq!(out.mods[0].keyword_flags, KeywordFlags::TOTEM);
+    }
+
+    let req = parse_mod("Martial Weapons have 30% reduced Attribute Requirements").unwrap();
+    assert!(req.is_complete());
+    assert_eq!(
+        req.mods[0].name.as_str(),
+        "GlobalWeaponAttributeRequirements"
+    );
+    assert_eq!(req.mods[0].mod_type, ModType::Inc);
+    assert_eq!(req.mods[0].value, ModValue::Number(-30.0));
+
+    let life_phys =
+        parse_mod("Attacks gain added Physical damage equal to 15% of their Life Cost").unwrap();
+    assert!(life_phys.is_complete());
+    assert_eq!(life_phys.mods.len(), 2);
+    for (idx, mod_name) in ["PhysicalDamageMin", "PhysicalDamageMax"]
+        .iter()
+        .enumerate()
+    {
+        assert_eq!(life_phys.mods[idx].name.as_str(), *mod_name);
+        assert_eq!(life_phys.mods[idx].mod_type, ModType::Base);
+        assert_eq!(life_phys.mods[idx].flags, ModFlags::ATTACK);
+        assert!(matches!(
+            life_phys.mods[idx].tags.as_slice(),
+            [ModTag::PercentStat { stat, percent: Some(p) }]
+                if stat == "LifeCost" && (*p - 15.0).abs() < 1e-9
+        ));
+    }
+
+    let cold_ignite =
+        parse_mod("Cold Damage from Hits also Contributes to Flammability and Ignite Magnitudes")
+            .unwrap();
+    assert!(cold_ignite.is_complete());
+    assert_eq!(cold_ignite.mods[0].name.as_str(), "ColdCanIgnite");
+    assert_eq!(cold_ignite.mods[0].mod_type, ModType::Flag);
+    assert_eq!(cold_ignite.mods[0].value, ModValue::Bool(true));
+
+    let spell_martial =
+        parse_mod("15% increased Spell Damage while wielding a Martial Weapon").unwrap();
+    assert!(spell_martial.is_complete());
+    assert_eq!(spell_martial.mods[0].name.as_str(), "Damage");
+    assert_eq!(spell_martial.mods[0].flags, ModFlags::SPELL);
+    assert_eq!(
+        spell_martial.mods[0].tags,
+        vec![ModTag::condition("UsingMartialWeapon", false)]
+    );
+
+    for no_op_line in [
+        "Skills which require Glory generate 1 Glory every 2 seconds",
+        "5% Surpassing chance for Slam Skills you use yourself to cause an Aftershock",
+        "Gain an additional Weapon Set",
+        "Enables a set of passives associated with the selected Skill",
+        "Select a Skill learned from your time with a Warband",
+        "Select a Warband to reveal new Passive Skills",
+        "Select a clever trick learned in your youth",
+        "Select 1 free Weapon Mastery for each Weapon Set",
+    ] {
+        let out = parse_mod(no_op_line).unwrap();
+        assert!(out.is_complete(), "{no_op_line}: {out:?}");
+        assert!(out.mods.is_empty(), "{no_op_line}: {out:?}");
+    }
+}

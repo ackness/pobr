@@ -1501,51 +1501,102 @@ fn weapon_type_conditions_match_vendor_type_info() {
             &[
                 "UsingQuarterstaff",
                 "UsingStaff",
+                "UsingMartialWeapon",
                 "UsingMeleeWeapon",
                 "UsingTwoHandedMelee",
             ],
         ),
         (
             "One Hand Mace",
-            &["UsingMace", "UsingMeleeWeapon", "UsingOneHandedMelee"],
+            &[
+                "UsingMace",
+                "UsingMartialWeapon",
+                "UsingMeleeWeapon",
+                "UsingOneHandedMelee",
+            ],
         ),
         (
             "Two Hand Mace",
-            &["UsingMace", "UsingMeleeWeapon", "UsingTwoHandedMelee"],
+            &[
+                "UsingMace",
+                "UsingMartialWeapon",
+                "UsingMeleeWeapon",
+                "UsingTwoHandedMelee",
+            ],
         ),
-        ("Bow", &["UsingBow"]),
-        ("Crossbow", &["UsingCrossbow"]),
+        ("Bow", &["UsingBow", "UsingMartialWeapon"]),
+        ("Crossbow", &["UsingCrossbow", "UsingMartialWeapon"]),
         (
             "Spear",
-            &["UsingSpear", "UsingMeleeWeapon", "UsingOneHandedMelee"],
+            &[
+                "UsingSpear",
+                "UsingMartialWeapon",
+                "UsingMeleeWeapon",
+                "UsingOneHandedMelee",
+            ],
         ),
         (
             "Dagger",
-            &["UsingDagger", "UsingMeleeWeapon", "UsingOneHandedMelee"],
+            &[
+                "UsingDagger",
+                "UsingMartialWeapon",
+                "UsingMeleeWeapon",
+                "UsingOneHandedMelee",
+            ],
         ),
         (
             "Claw",
-            &["UsingClaw", "UsingMeleeWeapon", "UsingOneHandedMelee"],
+            &[
+                "UsingClaw",
+                "UsingMartialWeapon",
+                "UsingMeleeWeapon",
+                "UsingOneHandedMelee",
+            ],
         ),
         (
             "Flail",
-            &["UsingFlail", "UsingMeleeWeapon", "UsingOneHandedMelee"],
+            &[
+                "UsingFlail",
+                "UsingMartialWeapon",
+                "UsingMeleeWeapon",
+                "UsingOneHandedMelee",
+            ],
         ),
         (
             "One Hand Sword",
-            &["UsingSword", "UsingMeleeWeapon", "UsingOneHandedMelee"],
+            &[
+                "UsingSword",
+                "UsingMartialWeapon",
+                "UsingMeleeWeapon",
+                "UsingOneHandedMelee",
+            ],
         ),
         (
             "Two Hand Sword",
-            &["UsingSword", "UsingMeleeWeapon", "UsingTwoHandedMelee"],
+            &[
+                "UsingSword",
+                "UsingMartialWeapon",
+                "UsingMeleeWeapon",
+                "UsingTwoHandedMelee",
+            ],
         ),
         (
             "Two Hand Axe",
-            &["UsingAxe", "UsingMeleeWeapon", "UsingTwoHandedMelee"],
+            &[
+                "UsingAxe",
+                "UsingMartialWeapon",
+                "UsingMeleeWeapon",
+                "UsingTwoHandedMelee",
+            ],
         ),
         (
             "Talisman",
-            &["UsingTalisman", "UsingMeleeWeapon", "UsingTwoHandedMelee"],
+            &[
+                "UsingTalisman",
+                "UsingMartialWeapon",
+                "UsingMeleeWeapon",
+                "UsingTwoHandedMelee",
+            ],
         ),
         (
             "FishingRod",

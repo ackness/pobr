@@ -563,3 +563,136 @@ fn unmet_equipment_predicates_remain_inactive_without_missing_condition_leads() 
         );
     }
 }
+
+#[test]
+fn season_1_0_threshold_life_cost_reservation_and_martial_spell_rules() {
+    // 1. Add #% of maximum Energy Shield to Stun / Ailment / Freeze Thresholds.
+    let es_base = build("FireballPlayer");
+    let plain_es = run(&es_base, &["+200 to maximum Energy Shield"]);
+    let boosted_es = run(
+        &es_base,
+        &[
+            "+200 to maximum Energy Shield",
+            "Add 12% of maximum Energy Shield to your Stun Threshold",
+            "Add 12% of maximum Energy Shield to your Ailment Threshold",
+            "Add 15% of maximum Energy Shield to your Freeze Threshold",
+        ],
+    );
+    assert!(boosted_es.unsupported_modifier_texts().is_empty());
+    assert!(
+        boosted_es.output().stun_threshold > plain_es.output().stun_threshold + 20.0,
+        "stun threshold should increase: {} -> {}",
+        plain_es.output().stun_threshold,
+        boosted_es.output().stun_threshold
+    );
+    assert!(
+        boosted_es.output().ailment_threshold > plain_es.output().ailment_threshold + 20.0,
+        "ailment threshold should increase: {} -> {}",
+        plain_es.output().ailment_threshold,
+        boosted_es.output().ailment_threshold
+    );
+    assert!(
+        boosted_es.output().limit_views.freeze_threshold
+            > plain_es.output().limit_views.freeze_threshold + 25.0,
+        "freeze threshold should increase: {} -> {}",
+        plain_es.output().limit_views.freeze_threshold,
+        boosted_es.output().limit_views.freeze_threshold
+    );
+
+    // 2. Karui Artefacts: Attacks gain added Physical damage equal to #% of their Life Cost.
+    let attack_build =
+        build("BoneshatterPlayer").set_item(EquipmentSlot::Weapon1, item("Wooden Club", &[]));
+    let plain_life_cost = run(&attack_build, &["Skill Mana Costs Converted to Life Costs"]);
+    let boosted_life_cost = run(
+        &attack_build,
+        &[
+            "Skill Mana Costs Converted to Life Costs",
+            "Attacks gain added Physical damage equal to 15% of their Life Cost",
+        ],
+    );
+    assert!(boosted_life_cost.unsupported_modifier_texts().is_empty());
+    assert!(plain_life_cost.config().stat("LifeCost") > 0.0);
+    assert!(
+        boosted_life_cost.output().total_hit_avg > plain_life_cost.output().total_hit_avg,
+        "added phys from LifeCost should raise hit damage: {} -> {}",
+        plain_life_cost.output().total_hit_avg,
+        boosted_life_cost.output().total_hit_avg
+    );
+
+    // 3. The Soul Meridian / Lord of the Wilds: non-Minion Reservation Efficiency.
+    let non_minion = Build::new()
+        .with_character(CharacterIdentity {
+            level: 80,
+            class_name: "Warrior".into(),
+            ascendancy_name: String::new(),
+        })
+        .add_socket_group(SocketGroup::new().with_gem_skill("BlinkReservationPlayer", 20));
+    let minion_only = Build::new()
+        .with_character(CharacterIdentity {
+            level: 80,
+            class_name: "Witch".into(),
+            ascendancy_name: String::new(),
+        })
+        .add_socket_group(SocketGroup::new().with_gem_skill("DeadRingerPlayer", 20));
+    let blink_plain = run(&non_minion, &[]);
+    let blink_inc = run(
+        &non_minion,
+        &["10% increased Reservation Efficiency of non-Minion Skills"],
+    );
+    let blink_less = run(
+        &non_minion,
+        &["Non-Minion Skills have 50% less Reservation Efficiency"],
+    );
+    assert_eq!(blink_plain.output().spirit_reserved, 60.0);
+    assert_eq!(blink_inc.output().spirit_reserved, 55.0);
+    assert_eq!(blink_less.output().spirit_reserved, 120.0);
+
+    let minion_plain = run(&minion_only, &[]);
+    let minion_inc = run(
+        &minion_only,
+        &["10% increased Reservation Efficiency of non-Minion Skills"],
+    );
+    let minion_less = run(
+        &minion_only,
+        &["Non-Minion Skills have 50% less Reservation Efficiency"],
+    );
+    assert!(minion_plain.output().spirit_reserved > 0.0);
+    assert_eq!(
+        minion_inc.output().spirit_reserved,
+        minion_plain.output().spirit_reserved
+    );
+    assert_eq!(
+        minion_less.output().spirit_reserved,
+        minion_plain.output().spirit_reserved
+    );
+
+    // 4. UsingMartialWeapon: applies with Bow or Mace, never with Wand or caster Staff.
+    const MARTIAL_SPELL: &str = "15% increased Spell Damage while wielding a Martial Weapon";
+    for (weapon_base, should_apply) in [
+        ("Crude Bow", true),
+        ("Wooden Club", true),
+        ("Withered Wand", false),
+        ("Ashen Staff", false),
+    ] {
+        let spell_build =
+            build("FireballPlayer").set_item(EquipmentSlot::Weapon1, item(weapon_base, &[]));
+        let plain = run(&spell_build, &[]);
+        let modded = run(&spell_build, &[MARTIAL_SPELL]);
+        assert!(modded.unsupported_modifier_texts().is_empty());
+        assert_eq!(
+            modded.config().condition("UsingMartialWeapon"),
+            should_apply,
+            "{weapon_base}"
+        );
+        if should_apply {
+            assert!(
+                modded.output().dps > plain.output().dps,
+                "{weapon_base}: {} -> {}",
+                plain.output().dps,
+                modded.output().dps
+            );
+        } else {
+            assert_eq!(modded.output().dps, plain.output().dps, "{weapon_base}");
+        }
+    }
+}
