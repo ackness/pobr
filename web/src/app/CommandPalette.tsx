@@ -1,7 +1,17 @@
 import { searchMatcher } from '../lib/searchMatch';
 import { useChineseScriptVersion } from '../hooks/useChineseScriptVersion';
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { CornerDownLeft } from 'lucide-react';
+import {
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandGroupLabel,
+  CommandInput,
+  CommandItem,
+  CommandList,
+  type CommandData,
+} from '../components/ui/command';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../components/ui/dialog';
 import type { BuildSession } from '../hooks/useBuildSession';
 import { useSkillCatalog } from '../hooks/useSkillName';
@@ -29,18 +39,19 @@ export function CommandPalette({ open, onOpenChange, session, view, lang, pageLa
   const tt = bindT(lang);
   const catalog = useSkillCatalog();
   const scriptVersion = useChineseScriptVersion();
-  const baseId = useId();
-  const listRef = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useState('');
-  const [activeIndex, setActiveIndex] = useState(0);
   const [prevOpen, setPrevOpen] = useState(open);
+  const skipFinalFocus = useRef(false);
   if (open !== prevOpen) {
     setPrevOpen(open);
-    if (open) { setQuery(''); setActiveIndex(0); }
+    if (open) {
+      skipFinalFocus.current = false;
+      setQuery('');
+    }
   }
   const q = query.trim().toLowerCase();
   const match = searchMatcher(q);
-  const run = (action: () => void) => () => { onOpenChange(false); action(); };
+  const run = (action: () => void) => () => { skipFinalFocus.current = true; onOpenChange(false); action(); };
 
   const stats = useMemo(() => { void scriptVersion; return paletteStats(view.calc, q, lang); }, [q, view.calc, lang, scriptVersion]);
 
@@ -68,78 +79,65 @@ export function CommandPalette({ open, onOpenChange, session, view, lang, pageLa
     { id: 'actions', heading: tt('palette.actions'), items: actions.map(action => ({ key: `action:${action.id}`, label: action.label, action: action.run })) },
   ].filter(group => group.items.length > 0);
 
-  const entries = groups.flatMap(group => group.items);
-  const selectedIndex = entries.length ? Math.min(activeIndex, entries.length - 1) : -1;
-  const activeEntry = selectedIndex >= 0 ? entries[selectedIndex] : undefined;
-  const optionId = (index: number) => `${baseId}-option-${index}`;
-  const listId = `${baseId}-list`;
+  const entryByKey = new Map(groups.flatMap(group => group.items).map(entry => [entry.key, entry]));
+  const commandItems: CommandData = groups.map(group => ({
+    type: 'group',
+    label: group.heading,
+    items: group.items.map(entry => ({ value: entry.key, label: entry.label })),
+  }));
 
-  useEffect(() => {
-    if (!open || selectedIndex < 0) return;
-    listRef.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest' });
-  }, [open, selectedIndex]);
-
-  const onKeyDown = (event: KeyboardEvent) => {
-    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-    if (event.key === 'Escape') { event.preventDefault(); onOpenChange(false); return; }
-    if (!entries.length) return;
-    if (event.key === 'ArrowDown') { event.preventDefault(); setActiveIndex(i => (i + 1) % entries.length); }
-    else if (event.key === 'ArrowUp') { event.preventDefault(); setActiveIndex(i => (i - 1 + entries.length) % entries.length); }
-    else if (event.key === 'Home') { event.preventDefault(); setActiveIndex(0); }
-    else if (event.key === 'End') { event.preventDefault(); setActiveIndex(entries.length - 1); }
-    else if (event.key === 'Enter' && !event.nativeEvent.isComposing && activeEntry) {
-      event.preventDefault();
-      run(activeEntry.action)();
-    }
-  };
-
-  let offset = 0;
-  return <Dialog open={open} onOpenChange={onOpenChange}>
-    <DialogContent showCloseButton={false} className="shell-palette" aria-describedby="shell-palette-hint">
+  return <Dialog open={open} onOpenChange={onOpenChange} onOpenChangeComplete={next => { if (!next) skipFinalFocus.current = false; }}>
+    <DialogContent showCloseButton={false} className="shell-palette" aria-describedby="shell-palette-hint" finalFocus={skipFinalFocus.current ? 'none' : undefined}>
       <DialogTitle className="sr-only">{tt('palette.title')}</DialogTitle>
       <DialogDescription id="shell-palette-hint" className="sr-only">{tt('palette.description')}</DialogDescription>
-      <div className="palette-root" onKeyDown={onKeyDown}>
-        <input
+      <Command
+        className="palette-root"
+        items={commandItems}
+        filter={false}
+        autoHighlight
+        loop
+        query={query}
+        onQueryChange={(next, details) => {
+          if (details.reason === 'escape-key') {
+            details.cancel();
+            onOpenChange(false);
+            return;
+          }
+          setQuery(next);
+        }}
+        onAction={value => {
+          const entry = entryByKey.get(value);
+          if (entry) run(entry.action)();
+        }}
+      >
+        <CommandInput
           className="palette-input"
-          type="text"
-          role="combobox"
-          aria-expanded="true"
-          aria-controls={listId}
-          aria-autocomplete="list"
-          aria-activedescendant={selectedIndex >= 0 ? optionId(selectedIndex) : undefined}
           aria-label={tt('palette.title')}
           autoFocus
-          value={query}
-          onChange={event => { setQuery(event.target.value); setActiveIndex(0); }}
           placeholder={tt('palette.placeholder')}
         />
-        <div ref={listRef} id={listId} className="palette-list" role="listbox" aria-label={tt('palette.title')}>
-          {entries.length === 0 ? <div className="palette-empty">{tt('palette.empty')}</div> : groups.map(group => {
-            const headingId = `${baseId}-group-${group.id}`;
-            const start = offset;
-            offset += group.items.length;
-            return <div key={group.id} role="group" aria-labelledby={headingId}>
-              <div id={headingId} className="palette-group-heading">{group.heading}</div>
-              {group.items.map((entry, idx) => {
-                const index = start + idx;
-                const selected = index === selectedIndex;
-                return <div
+        <CommandEmpty className="palette-empty">{tt('palette.empty')}</CommandEmpty>
+        <CommandList className="palette-list" aria-label={tt('palette.title')}>
+          {groups.map(group => (
+            <CommandGroup key={group.id}>
+              <CommandGroupLabel className="palette-group-heading">{group.heading}</CommandGroupLabel>
+              {group.items.map(entry => (
+                <CommandItem
                   key={entry.key}
-                  id={optionId(index)}
-                  role="option"
-                  aria-selected={selected}
-                  data-selected={selected ? 'true' : undefined}
+                  value={entry.key}
+                  label={entry.label}
                   data-command={entry.key}
                   className="palette-item"
-                  onMouseMove={() => setActiveIndex(index)}
-                  onClick={run(entry.action)}
-                ><span>{entry.label}</span>{entry.hint ? <kbd>{entry.hint}</kbd> : null}</div>;
-              })}
-            </div>;
-          })}
-        </div>
+                >
+                  <span>{entry.label}</span>
+                  {entry.hint ? <kbd>{entry.hint}</kbd> : null}
+                </CommandItem>
+              ))}
+            </CommandGroup>
+          ))}
+        </CommandList>
         <footer className="palette-foot"><span><kbd>↑</kbd><kbd>↓</kbd>{tt('palette.move')}</span><span><kbd><CornerDownLeft /></kbd>{tt('palette.select')}</span><span><kbd>Esc</kbd>{tt('common.close')}</span></footer>
-      </div>
+      </Command>
     </DialogContent>
   </Dialog>;
 }

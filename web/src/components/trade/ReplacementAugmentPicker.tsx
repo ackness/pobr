@@ -3,6 +3,7 @@ import { useSearchAliases } from '../../hooks/useSearchAliases';
 import { colon } from '../../app/text';
 import { localizedName } from '../../lib/chinese';
 import { AppButton, AppInput } from '../shared/controls';
+import { Toggle, ToggleGroup } from '../ui/toggle';
 import { useMemo, useState } from 'react';
 import { AppSelect } from '../shared/AppSelect';
 import { useLocalizedLines } from '../../hooks/useLocalizedLines';
@@ -38,11 +39,22 @@ export function ReplacementAugmentPicker({ plan, level, lang, disabled, onChange
   return <section className="replacement-augments" aria-label={ut('augmentTitle')}>
     <div className="replacement-augment-heading"><h4>{ut('augmentTitle')}</h4><span>{plan.sockets} / {plan.info.max_sockets}</span></div>
     {!plan.info.editable ? <p className="replacement-augment-note">{ut('augmentLocked')}</p> : <>
-      <div className="replacement-augment-modes segmented" role="group" aria-label={ut('augmentTitle')}>
-        {(['inherit', 'original', 'custom'] as const).map(mode => <AppButton key={mode} disabled={disabled}
-          aria-pressed={plan.selection.mode === mode} onClick={() => mode === 'custom' ? custom(plan.sockets || Math.min(1, plan.info.max_sockets)) : onChange({ mode })}>
-          {ut(mode === 'inherit' ? 'augmentInherit' : mode === 'original' ? 'augmentOriginal' : 'augmentCustom')}</AppButton>)}
-      </div>
+      <ToggleGroup
+        className="replacement-augment-modes segmented"
+        aria-label={ut('augmentTitle')}
+        value={[plan.selection.mode]}
+        deselectable={false}
+        disabled={disabled}
+        onValueChange={values => {
+          const mode = values[0] as 'inherit' | 'original' | 'custom' | undefined;
+          if (!mode) return;
+          if (mode === 'custom') custom(plan.sockets || Math.min(1, plan.info.max_sockets));
+          else onChange({ mode });
+        }}
+      >
+        {(['inherit', 'original', 'custom'] as const).map(mode => <Toggle key={mode} value={mode}>
+          {ut(mode === 'inherit' ? 'augmentInherit' : mode === 'original' ? 'augmentOriginal' : 'augmentCustom')}</Toggle>)}
+      </ToggleGroup>
       <p className="replacement-augment-note">{ut(plan.source === 'inherited' ? 'augmentInherited' : plan.source === 'custom' ? 'augmentSimulation' : plan.info.runes.some(Boolean) ? 'augmentPreserved' : 'augmentEmpty')}</p>
       {plan.selection.mode !== 'custom' && plan.runes.some(Boolean) && <div className="replacement-augment-summary">
         {plan.runes.filter(Boolean).map((name, index) => <span key={index}>{options.find(option => option.value === name)?.label ?? name}</span>)}

@@ -116,6 +116,45 @@ test('Ctrl+K finds a stat by name and opens its calculation', SMOKE, async ({ pa
   await expect(page.locator('.insp')).toBeVisible();
 });
 
+test('the palette supports arrow looping, IME Enter protection, and immediate Escape closing', async ({ page }) => {
+  await importBuild(page);
+  await page.keyboard.press('Control+k');
+  const palette = page.getByRole('dialog', { name: 'Search and commands' });
+  await expect(palette).toBeVisible();
+
+  const input = palette.getByRole('combobox', { name: 'Search and commands' });
+  const options = palette.getByRole('option');
+  const firstCommand = await options.first().getAttribute('data-command');
+  const lastCommand = await options.last().getAttribute('data-command');
+  expect(firstCommand).toBeTruthy();
+  expect(lastCommand).toBeTruthy();
+  await expect(options.first()).toHaveAttribute('data-highlighted', '');
+
+  await input.press('ArrowDown');
+  await expect(options.nth(1)).toHaveAttribute('data-highlighted', '');
+
+  // ArrowUp from the first command wraps to the last option; IME composing Enter does not run it.
+  await input.press('ArrowUp');
+  await expect(options.first()).toHaveAttribute('data-highlighted', '');
+  await input.press('ArrowUp');
+  await expect(options.last()).toHaveAttribute('data-highlighted', '');
+  await input.dispatchEvent('keydown', { key: 'Enter', code: 'Enter', isComposing: true });
+  await expect(palette).toBeVisible();
+
+  // Non-empty query closes immediately on Escape instead of only clearing text.
+  await input.fill('Items');
+  await expect(options).toHaveCount(1);
+  await input.press('Escape');
+  await expect(palette).toHaveCount(0);
+
+  // Reopen, wrap to action:settings (or navigate to Items with Enter), and confirm Enter runs it.
+  await page.keyboard.press('Control+k');
+  await input.fill('Items');
+  await input.press('Enter');
+  await expect(palette).toHaveCount(0);
+  await expect(page).toHaveURL(/\/items$/);
+});
+
 test('the palette switches the enemy and pages without leaving the keyboard', async ({ page }) => {
   await importBuild(page);
   await page.keyboard.press('Control+k');

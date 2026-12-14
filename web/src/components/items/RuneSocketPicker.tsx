@@ -5,6 +5,7 @@ import { bindT, type Lang } from '../../lib/i18n';
 import { upgradeT } from '../../lib/upgradeText';
 import { AppButton, AppInput } from '../shared/controls';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '../ui/dialog';
+import { RadioGroup, RadioGroupItem } from '../ui/radio-group';
 
 export interface RuneChoice {
   value: string;
@@ -51,16 +52,22 @@ export function RuneSocketPicker({ lang, socket, destination, current, options, 
           </span>}
         </DialogDescription>
         <AppInput type="search" aria-label={searchLabel} placeholder={searchLabel} value={query} onChange={event => setQuery(event.target.value)} />
-        <div id={pickerId} className="rune-picker-options" role="group" aria-label={tt('items.augmentChoices')}>
+        <RadioGroup
+          id={pickerId}
+          className="rune-picker-options"
+          aria-label={tt('items.augmentChoices')}
+          value={value}
+          onValueChange={next => { if (next !== null) setValue(next); }}
+        >
           {visible.length === 0 && <p role="status">{upgradeT(lang, 'noMatchingAugment')}</p>}
           {visible.map((option, index) => <Fragment key={option.value}>
             {option.group && option.group !== visible[index - 1]?.group && <p className="rune-picker-group">{option.group}</p>}
             <label className="rune-picker-option">
-              <input type="radio" name="rune-choice" value={option.value} checked={value === option.value} onChange={() => setValue(option.value)} />
+              <RadioGroupItem value={option.value} />
               <span>{option.label}{option.effects[0] && <small>{option.effects[0]}</small>}</span>
             </label>
           </Fragment>)}
-        </div>
+        </RadioGroup>
         {changed && <div className="rune-picker-preview" aria-live="polite">
           <strong>{tt('items.augmentPreview').replace('{name}', candidate.label)}</strong>
           {candidate.effects.map((effect, index) => <span key={index}>{effect}</span>)}

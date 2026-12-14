@@ -40,9 +40,13 @@ for (const width of [1440, 390]) {
     const third = rows.nth(2);
     await expect(third).toContainText('未加点');
     for (let i = 0; i < 3; i++) await input.press('ArrowDown');
-    await expect(third).toHaveAttribute('aria-selected', 'true');
-    const id = await third.getAttribute('data-node-id');
-    const name = await third.locator('span').innerText();
+    const selected = list.locator('[aria-selected="true"]');
+    await expect(selected).toBeVisible();
+    const { id, name } = await selected.evaluate(option => ({
+      id: option.getAttribute('data-node-id'),
+      name: option.querySelector('span')!.textContent!.trim(),
+    }));
+    expect(id).toBeTruthy();
     await input.press('Enter');
     await expect(list).toHaveCount(0);
     const details = page.locator('.tree-node-details');

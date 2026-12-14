@@ -2,7 +2,8 @@ import { flushSync } from 'react-dom';
 import { NavigateContext, useNavigateToPage } from '../pages/navigate';
 import { ChevronRight, Pin, X } from 'lucide-react';
 import { BreakdownTable } from '../../components/calcs/CalcsPanel';
-import { Button } from '../../components/ui/button';
+import { Button, buttonVariants } from '../../components/ui/button';
+import { Toggle } from '../../components/ui/toggle';
 import type { BuildSession } from '../../hooks/useBuildSession';
 import { bindT, type Lang } from '../../lib/i18n';
 import { detailKind, detailEmptyKey } from '../../lib/statDetails';
@@ -34,7 +35,7 @@ export default function Inspector({ session, view, lang, id, onClose, onOpenCalc
         <h2>{stat === 'TotalDPS' ? tt('calcs.hitDps') : statLabel(lang, stat)}</h2>
       </div>
       <div className="insp-actions">
-        <Button variant="ghost" size="icon" aria-pressed={pinned} aria-label={pinned ? tt('inspector.unpin') : tt('inspector.pin')} onClick={onTogglePin}><Pin /></Button>
+        <Toggle className={`${buttonVariants({ variant: 'ghost', size: 'icon' })} px-0`} pressed={pinned} onPressedChange={() => onTogglePin()} aria-label={pinned ? tt('inspector.unpin') : tt('inspector.pin')}><Pin /></Toggle>
         <Button variant="ghost" size="icon" aria-label={tt('common.close')} onClick={onClose}><X /></Button>
       </div>
     </header>

@@ -175,16 +175,6 @@ export function GemPicker({ entries, placeholder, disabled, lang, onPick, suppor
     setPendingCompare(null);
   }, []);
 
-  // Close on outside pointer down.
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: PointerEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node) && !panelRef.current?.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener('pointerdown', onDown);
-    return () => document.removeEventListener('pointerdown', onDown);
-  }, [open]);
-
   const filtered = useMemo(() => { void scriptVersion; return rankGemResults(entries, query, colour, lang); }, [entries, query, colour, lang, scriptVersion]);
   const highlight = useMemo(() => {
     if (!filtered.length) return 0;
