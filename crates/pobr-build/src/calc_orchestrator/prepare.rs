@@ -328,6 +328,10 @@ pub(super) fn stage_build_cfg(
     }
     cfg.periodic_hits_assume_sustained = !options.periodic_uptime;
     cfg.ancestral_boost_assume_supported = !options.ancestral_boost_snapshots;
+    cfg.assume_low_life = matches!(
+        build.config.raw_inputs.values.get("conditionLowLife"),
+        Some(pobr_rules::rules::config_interpreter::ConfigInputValue::Bool(true))
+    );
     // DistanceRamp's skillDist (matching vendor CalcActiveSkill.lua:671+684, 0.22.0):
     // `effectiveRange = env.configInput.enemyDistance or env.configPlaceholder.enemyDistance`,
     // `skillDist = env.mode_effective and effectiveRange`. From 0.22.0 on, **a

@@ -1508,7 +1508,15 @@ pub fn fill_ehp_pob2(
         let out = &env.player.output;
 
         // Pool view (:1411 / CalcDefence.lua:1480-1487 ES recovery cap / :2644-2657 recoverable life)
-        let life_recoverable = out.life_unreserved.max(1.0);
+        // A declared Low Life snapshot bounds the hit pool by the game's
+        // LowPoolThreshold. Reservation may leave even less Life available.
+        let life_recoverable = if cfg.assume_low_life {
+            out.life_unreserved
+                .min(out.life * cfg.constants.game().low_pool_threshold)
+        } else {
+            out.life_unreserved
+        }
+        .max(1.0);
         // Widow's Reign does not release active skill or permanent reservation.
         // This is the fresh snapshot; reduce_pools retains damage reservation
         // through the sequence and lowers the recovery cap after every hit.

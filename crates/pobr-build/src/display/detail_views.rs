@@ -1619,6 +1619,17 @@ pub(super) fn derived_view(session: &CalculationSession, stat: &str) -> Option<D
                 vec![(id.into(), value)],
             )
         }
+        "LifeRecoverable" if cfg.assume_low_life => (
+            "max(1, min(LifeUnreserved, Life * LowLifePercentage / 100))".into(),
+            vec![
+                ("LifeUnreserved".into(), out.life_unreserved),
+                ("Life".into(), out.life),
+                (
+                    "LowLifePercentage".into(),
+                    pobr_calc::calc::limit_display::low_pool_percentage(cfg),
+                ),
+            ],
+        ),
         "LifeRecoverable" => (
             "max(1, LifeUnreserved)".into(),
             vec![("LifeUnreserved".into(), out.life_unreserved)],

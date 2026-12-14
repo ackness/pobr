@@ -250,6 +250,46 @@ fn global_requirement_multipliers_split_gem_item_and_weapon() {
 }
 
 #[test]
+fn low_life_snapshot_limits_the_hit_pool_without_reserving_life() {
+    use pobr_build::{Build, DataOrchestratorOptions, calculate_with_data_session};
+    use pobr_rules::rules::config_interpreter::ConfigInputValue;
+    let data = super::support::build_data();
+    let mut build = Build::new();
+    let opts = DataOrchestratorOptions {
+        base_input: MinimalInput {
+            base_life: 1591.0,
+            ..Default::default()
+        },
+        inject_character_base: false,
+        ..Default::default()
+    };
+    build.config.conditions.insert("LowLife".into(), true);
+    let counted = calculate_with_data_session(&build, data, &opts).unwrap();
+    close(
+        counted.output().life_recoverable,
+        1591.0,
+        "effect-only condition",
+    );
+    for enabled in [true, false] {
+        build
+            .config
+            .raw_inputs
+            .values
+            .insert("conditionLowLife".into(), ConfigInputValue::Bool(enabled));
+        let session = calculate_with_data_session(&build, data, &opts).unwrap();
+        let out = session.output();
+        close(out.life_unreserved, 1591.0, "reservation");
+        close(
+            out.life_recoverable,
+            if enabled { 556.85 } else { 1591.0 },
+            "low life snapshot",
+        );
+        let detail = session.derived_detail("LifeRecoverable").unwrap();
+        assert_eq!(detail.formula.contains("LowLifePercentage"), enabled);
+    }
+}
+
+#[test]
 fn low_life_percentage_and_lowest_attribute_have_reconstructing_details() {
     // The attributes are settled by `prepare_player_stats`, as an application
     // does after the sources are in.
