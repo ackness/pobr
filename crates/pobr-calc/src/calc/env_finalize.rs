@@ -412,6 +412,34 @@ pub fn merge_flasks_charms(env: &mut Env) {
         if is_life_flask && db.flag(cfg, "CannotUseLifeFlasks") && !constant {
             continue;
         }
+        let is_mana_flask = !is_charm
+            && spec.map_or_else(
+                || base_name.contains("Mana Flask"),
+                |item| item.base.mana > 0.0,
+            );
+        let slot_cannot_be_used = !is_charm
+            && spec.is_some_and(|item| {
+                db.flag(
+                    cfg,
+                    &crate::calc::utility::local_name(&item.slot, "UtilityCannotBeUsed"),
+                )
+            });
+        // Record past-8s flask use before the player-recipient check: flags like
+        // FlasksDoNotApplyToPlayer suppress flask buffs and active-use conditions,
+        // while usable flasks that can be activated still count as used.
+        if !is_charm
+            && carrier.name.as_str() == FLASK_BUFF_LIST_NAME
+            && !slot_cannot_be_used
+            && !(is_life_flask && db.flag(cfg, "CannotUseLifeFlasks"))
+        {
+            conditions.push("UsedFlaskPast8Seconds".to_string());
+            if is_life_flask {
+                conditions.push("UsedLifeFlaskPast8Seconds".to_string());
+            }
+            if is_mana_flask {
+                conditions.push("UsedManaFlaskPast8Seconds".to_string());
+            }
+        }
         if is_charm {
             if charm_budget < 1.0 {
                 continue; // :1640-1643 over the charm limit.
@@ -441,35 +469,12 @@ pub fn merge_flasks_charms(env: &mut Env) {
             let compact: String = base_name.chars().filter(|c| !c.is_whitespace()).collect();
             conditions.push(format!("Using{compact}"));
         }
-        let is_mana_flask = !is_charm
-            && spec.map_or_else(
-                || base_name.contains("Mana Flask"),
-                |item| item.base.mana > 0.0,
-            );
         if !is_charm {
             if is_life_flask && !cannot_recover_life {
                 conditions.push("UsingLifeFlask".to_string());
             }
             if is_mana_flask {
                 conditions.push("UsingManaFlask".to_string());
-            }
-            let slot_cannot_be_used = spec.is_some_and(|item| {
-                db.flag(
-                    cfg,
-                    &crate::calc::utility::local_name(&item.slot, "UtilityCannotBeUsed"),
-                )
-            });
-            let actually_used_flask = carrier.name.as_str() == FLASK_BUFF_LIST_NAME
-                && !slot_cannot_be_used
-                && !(is_life_flask && db.flag(cfg, "CannotUseLifeFlasks"));
-            if actually_used_flask {
-                conditions.push("UsedFlaskPast8Seconds".to_string());
-                if is_life_flask {
-                    conditions.push("UsedLifeFlaskPast8Seconds".to_string());
-                }
-                if is_mana_flask {
-                    conditions.push("UsedManaFlaskPast8Seconds".to_string());
-                }
             }
         }
 

@@ -272,8 +272,45 @@ fn flasks_do_not_apply_to_player_flag_gates_flask_only() {
         0.0
     );
     assert_eq!(env.cfg.conditions.get("UsingFlask"), None);
+    assert_eq!(env.cfg.conditions.get("UsedFlaskPast8Seconds"), Some(&true));
     assert_eq!(lightning_res(&env.player.mod_db, &env.cfg), 15.0);
     assert_eq!(env.cfg.conditions.get("UsingCharm"), Some(&true));
+
+    // Unusable or inactive-only life flasks still do not record past-8s use under FlasksDoNotApplyToPlayer.
+    for (carrier_name, cannot_use_life) in [("FlaskBuff", true), ("InactiveFlaskBuff", false)] {
+        let mut mods = vec![
+            Modifier::flag("FlasksDoNotApplyToPlayer"),
+            Modifier::new(
+                carrier_name,
+                ModType::List,
+                pobr_calc::ModValue::NestedMods(vec![Modifier::number(
+                    "Armour",
+                    ModType::Inc,
+                    20.0,
+                )]),
+            )
+            .with_source("Colossal Life Flask"),
+        ];
+        if cannot_use_life {
+            mods.push(Modifier::flag("CannotUseLifeFlasks"));
+        }
+        let mut suppressed_life = env_with_carriers(true, mods);
+        merge_flasks_charms(&mut suppressed_life);
+        assert_eq!(suppressed_life.cfg.conditions.get("UsingFlask"), None);
+        assert_eq!(
+            suppressed_life.cfg.conditions.get("UsedFlaskPast8Seconds"),
+            None,
+            "{carrier_name}"
+        );
+        assert_eq!(
+            suppressed_life
+                .cfg
+                .conditions
+                .get("UsedLifeFlaskPast8Seconds"),
+            None,
+            "{carrier_name}"
+        );
+    }
 }
 
 /// End-to-end (session -> perform): a charm's resistance mod reaches the output when

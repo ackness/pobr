@@ -3033,12 +3033,19 @@ fn fill_ailments(env: &mut Env, fallback_ranges: &[StoredDamageRange]) {
             env.player.output.shock_duration = terms.duration();
             non_damaging_terms.push((AilmentType::Shock, terms));
         }
-        // Lane B: electrocute poise buildup (% per hit).
-        let (electrocute_buildup, _) =
-            electrocute_poise_buildup_traced(poise_thr, player, cfg, &mut trace);
-        env.player.output.electrocute_buildup_pct = electrocute_buildup;
     }
+    let electrocute_buildup = if lightning_hit > 0.0 || electrocute_hit > 0.0 {
+        // Lane B: electrocute poise buildup (% per damage point). Keep computing for
+        // ordinary lightning hits (existing coefficient contract) and any cross-type
+        // Electrocute source.
+        let (buildup, _) = electrocute_poise_buildup_traced(poise_thr, player, cfg, &mut trace);
+        env.player.output.electrocute_buildup_pct = buildup;
+        buildup
+    } else {
+        0.0
+    };
     if electrocute_hit > 0.0
+        && electrocute_buildup > 0.0
         && !player.flag(cfg, "CannotElectrocute")
         && !no_trigger_events(env)
         && let Some(terms) = super::ailment::non_damaging_ailment_terms(

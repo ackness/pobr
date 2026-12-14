@@ -1192,7 +1192,13 @@ fn stage_cooldown_bypass(session: &mut SourceWriter, ctx: &StageCtx<'_>) {
         let origin =
             ModifierSource::new(SourceId::new(SourceKind::SkillGem, "skill.cooldownBypass"))
                 .with_raw_text("skill bypasses cooldown (consumes charges on use)");
-        session.add_modifiers(vec![Modifier::flag("CooldownBypass").with_origin(origin)]);
+        let mut modifier = Modifier::flag("CooldownBypass").with_origin(origin);
+        if let Some((_, _, skill_id)) = ctx.main.main_skill {
+            modifier = modifier.with_tag(pobr_calc::ModTag::SkillName {
+                names: vec![skill::resolve::skill_name_from_id(skill_id)],
+            });
+        }
+        session.add_modifiers(vec![modifier]);
     }
 }
 

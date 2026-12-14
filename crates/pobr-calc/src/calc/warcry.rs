@@ -275,14 +275,18 @@ pub fn apply_warcry_uptime(env: &mut Env) {
     let mut gain_mods: Vec<Modifier> = Vec::new();
     let mut intimidating_calculated = false;
     for spec in &env.warcry_skills {
-        // Per-skill scope cfg (vendor skillCfg): the warcry's own type bits
-        // and keywords (Warcry, its damage types); flags cleared (a warcry
-        // is neither an attack nor a spell, so the main skill's weapon bits
-        // must not leak into the cooldown/cast-speed sums).
+        // Per-skill scope cfg (vendor skillCfg): the warcry's own type bits,
+        // skill name and keywords (Warcry, its damage types); flags cleared
+        // (a warcry is neither an attack nor a spell, so the main skill's
+        // weapon bits and personal SkillName modifiers like Flicker Strike's
+        // CooldownBypass must not leak into warcry cooldown/cast-speed sums).
         let scope_cfg = env
             .cfg
             .clone()
             .with_skill_types(spec.skill_types.clone())
+            .with_skill_name(Some(crate::calc::skill_flags::skill_name_from_id(
+                &spec.skill_id,
+            )))
             .with_flags(ModFlags::NONE)
             .with_keyword_flags(crate::calc::skill_flags::skill_keyword_flags(
                 &spec.skill_types,
@@ -681,5 +685,56 @@ mod tests {
             );
             assert_eq!(ratio, 100.0, "instant={instant}");
         }
+
+        // Main-skill SkillName-scoped CooldownBypass (e.g. Flicker Strike) must
+        // never leak into Infernal or Intimidating warcry cooldown/uptime.
+        let make_both_env = |with_main_bypass: bool| {
+            let mut env = make_infernal_env(None);
+            env.cfg = env.cfg.with_skill_name(Some("flicker strike".into()));
+            if with_main_bypass {
+                env.player
+                    .mod_db
+                    .add_mod(
+                        Modifier::flag("CooldownBypass").with_tag(ModTag::SkillName {
+                            names: vec!["flicker strike".into()],
+                        }),
+                    );
+            }
+            env.player.mod_db.add_mod(Modifier::number(
+                "NumIntimidatingExerts",
+                ModType::Base,
+                2.0,
+            ));
+            env.warcry_skills.push(WarcrySpec {
+                name: "Intimidating".into(),
+                skill_id: "IntimidatingCryPlayer".into(),
+                cooldown_base_s: 5.0,
+                stored_uses: 1.0,
+                skill_types: SkillTypes::WARCRY,
+                mods: vec![Modifier::number("WarcryCastTime", ModType::Base, 1.0)],
+            });
+            apply_warcry_uptime(&mut env);
+            env
+        };
+        let baseline_env = make_both_env(false);
+        let main_bypass_env = make_both_env(true);
+        let leaked_gain = main_bypass_env.player.mod_db.sum_by_name(
+            ModType::Base,
+            &main_bypass_env.cfg,
+            &["DamageGainAsFire"],
+        );
+        assert!((leaked_gain - 12.03521604).abs() < 1e-6, "{leaked_gain}");
+        let baseline_intim = baseline_env.player.mod_db.sum_by_name(
+            ModType::Base,
+            &baseline_env.cfg,
+            &["IntimidatingUpTimeRatio"],
+        );
+        let intim_ratio = main_bypass_env.player.mod_db.sum_by_name(
+            ModType::Base,
+            &main_bypass_env.cfg,
+            &["IntimidatingUpTimeRatio"],
+        );
+        assert!(intim_ratio < 100.0 && intim_ratio > 0.0, "{intim_ratio}");
+        assert_eq!(intim_ratio, baseline_intim);
     }
 }

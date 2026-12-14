@@ -1003,6 +1003,7 @@ fn electrocute_duration_gates_independently_of_shock_and_applies_enemy_expiratio
     let run_hit = |damage_type: DamageType,
                    flags: &[&str],
                    more_duration: f64,
+                   buildup_inc: f64,
                    enemy_expire_faster: Option<f64>| {
         let mut session = super::support::session(MinimalInput {
             base_hit_min: 100.0,
@@ -1031,6 +1032,13 @@ fn electrocute_duration_gates_independently_of_shock_and_applies_enemy_expiratio
         for flag in flags {
             session.add_modifiers([Modifier::flag(*flag)]);
         }
+        if buildup_inc != 0.0 {
+            session.add_modifiers([Modifier::number(
+                "ElectrocuteBuildup",
+                ModType::Inc,
+                buildup_inc,
+            )]);
+        }
         if more_duration != 0.0 {
             session.add_modifiers([Modifier::number(
                 "ElectrocuteDuration",
@@ -1050,7 +1058,7 @@ fn electrocute_duration_gates_independently_of_shock_and_applies_enemy_expiratio
     };
 
     // 1. Lightning hit without LightningCanElectrocute keeps buildup coef > 0, duration = 0.
-    let no_perm = run_hit(DamageType::Lightning, &[], 0.0, None);
+    let no_perm = run_hit(DamageType::Lightning, &[], 0.0, 0.0, None);
     assert!(no_perm.output().electrocute_buildup_pct > 0.0);
     assert_eq!(display_value(no_perm.output(), "ElectrocuteDuration"), 0.0);
     assert_eq!(
@@ -1062,25 +1070,50 @@ fn electrocute_duration_gates_independently_of_shock_and_applies_enemy_expiratio
     );
 
     // 2. Cross-type Shock on Fire does NOT enable Electrocute duration.
-    let shock_only = run_hit(DamageType::Fire, &["FireCanShock"], 0.0, None);
+    let shock_only = run_hit(DamageType::Fire, &["FireCanShock"], 0.0, 0.0, None);
     assert!(display_value(shock_only.output(), "ShockDuration") > 0.0);
     assert_eq!(
         display_value(shock_only.output(), "ElectrocuteDuration"),
         0.0
     );
 
-    // 3. Cross-type Electrocute on Fire enables Electrocute duration without opening Shock.
-    let elec_only = run_hit(DamageType::Fire, &["FireCanElectrocute"], 0.0, None);
+    // 3. Cross-type Electrocute on Fire enables BOTH buildup coefficient and Electrocute duration without opening Shock.
+    let elec_only = run_hit(DamageType::Fire, &["FireCanElectrocute"], 0.0, 0.0, None);
     assert_eq!(display_value(elec_only.output(), "ShockDuration"), 0.0);
+    assert!(
+        elec_only.output().electrocute_buildup_pct > 0.0,
+        "FireCanElectrocute must compute electrocute_buildup_pct"
+    );
     assert_eq!(
         display_value(elec_only.output(), "ElectrocuteDuration"),
         5.0
     );
 
+    // 3b. Permitted source with zero effective buildup (-100% ElectrocuteBuildup) gives 0 buildup & 0 duration.
+    for (damage_type, perm) in [
+        (DamageType::Lightning, "LightningCanElectrocute"),
+        (DamageType::Fire, "FireCanElectrocute"),
+    ] {
+        let zero_buildup = run_hit(damage_type, &[perm], 0.0, -100.0, None);
+        assert_eq!(zero_buildup.output().electrocute_buildup_pct, 0.0);
+        assert_eq!(
+            display_value(zero_buildup.output(), "ElectrocuteDuration"),
+            0.0
+        );
+        assert_eq!(
+            zero_buildup
+                .derived_detail("ElectrocuteDuration")
+                .unwrap()
+                .formula,
+            "0 * CanElectrocute"
+        );
+    }
+
     // 4. CannotElectrocute overrides permission and zeros duration.
     let prohibited = run_hit(
         DamageType::Lightning,
         &["LightningCanElectrocute", "CannotElectrocute"],
+        0.0,
         0.0,
         None,
     );
@@ -1094,6 +1127,7 @@ fn electrocute_duration_gates_independently_of_shock_and_applies_enemy_expiratio
         DamageType::Lightning,
         &["LightningCanElectrocute"],
         0.0,
+        0.0,
         Some(-20.0),
     );
     assert!(
@@ -1105,6 +1139,7 @@ fn electrocute_duration_gates_independently_of_shock_and_applies_enemy_expiratio
         DamageType::Lightning,
         &["LightningCanElectrocute"],
         25.0,
+        0.0,
         Some(-20.0),
     );
     let val = display_value(slowed_support.output(), "ElectrocuteDuration");

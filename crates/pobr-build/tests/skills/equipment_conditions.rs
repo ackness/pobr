@@ -715,6 +715,21 @@ fn season_1_0_threshold_life_cost_reservation_and_martial_spell_rules() {
         );
         assert_eq!(diag.session.stat_totals("StunThreshold").0, expected_add);
         assert_eq!(diag.session.stat_totals("AilmentThreshold").0, expected_add);
+        let detail = pobr_build::breakdown::detail::stat_detail(&diag.session, "AilmentThreshold")
+            .expect("AilmentThreshold detail");
+        assert_eq!(
+            detail.kind,
+            pobr_build::breakdown::detail::DetailKind::Sources
+        );
+        assert_eq!(detail.sources.len(), 1);
+        assert_eq!(detail.sources[0].base_total, expected_add);
+        let detail_added = detail.sources[0]
+            .mods
+            .iter()
+            .find(|m| m.mod_type == "BASE")
+            .unwrap();
+        assert!(detail_added.active, "has_es={has_es}");
+        assert_eq!(detail_added.value, Some(expected_add), "has_es={has_es}");
         for stat in ["StunThreshold", "AilmentThreshold"] {
             let rows = diag.session.evaluated_stat_mods(stat);
             let added_row = rows
@@ -1090,6 +1105,27 @@ Makeshift Crossbow
     assert_eq!(
         forge_bypass.output().action_rate,
         forge_plain.output().action_rate
+    );
+
+    // The reverse direction: Flicker Strike's own SkillConsumesPowerChargesOnUse
+    // CooldownBypass must stay local to Flicker Strike and never bypass Infernal Cry's cooldown.
+    let flicker_with_infernal = build("FlickerStrikePlayer")
+        .set_item(EquipmentSlot::Weapon1, item("Wrapped Quarterstaff", &[]))
+        .add_socket_group(SocketGroup::new().with_gem_skill("InfernalCryPlayer", 20));
+    let flicker_plain = run(&flicker_with_infernal, &[]);
+    let flicker_bypass = run(
+        &flicker_with_infernal,
+        &["Warcries do not expend their Cooldown when used"],
+    );
+    let flicker_plain_gain = warcry_gain(&flicker_plain);
+    let flicker_bypass_gain = warcry_gain(&flicker_bypass);
+    assert!(
+        flicker_plain_gain > 0.0 && flicker_plain_gain < 10.0,
+        "Flicker Strike CooldownBypass must not bypass Infernal Cry cooldown, got {flicker_plain_gain}"
+    );
+    assert!(
+        flicker_bypass_gain > flicker_plain_gain * 5.0 && flicker_bypass_gain > 40.0,
+        "Warcry CooldownBypass should still lift Infernal Cry with Flicker Strike: {flicker_plain_gain} -> {flicker_bypass_gain}"
     );
 }
 

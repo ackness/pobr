@@ -476,8 +476,9 @@ pub(crate) fn spirit_terms(db: &ModDb, cfg: &CalcConfig) -> SpiritTerms {
     let inc = db.sum_by_name(ModType::Inc, cfg, &names);
     let more = db.more_by_name(cfg, &names);
     // `(1 + Σinc/100) × Πmore` is vendor's `calcLib.mod`.
+    let retained = super::formula::FormulaBuilder::retained_fraction(conv);
     let value = override_value.unwrap_or_else(|| {
-        ((base * (1.0 - conv / 100.0) + extra) * ((1.0 + inc / 100.0) * more))
+        ((base * retained + extra) * ((1.0 + inc / 100.0) * more))
             .round()
             .max(1.0)
     });
@@ -591,5 +592,23 @@ mod tests {
             Modifier::number("Ward", ModType::Override, 125.0),
         ]);
         assert_eq!(calc_ward(&override_only, &cfg, false), 125.0);
+    }
+
+    #[test]
+    fn spirit_conversion_rounding_matches_formula_last_step() {
+        use crate::Modifier;
+
+        let mut db = ModDb::new();
+        db.add_list([
+            Modifier::number("Spirit", ModType::Base, 105.0),
+            Modifier::number("SpiritConvertToEnergyShield", ModType::Base, 90.0),
+        ]);
+        let cfg = CalcConfig::new();
+        let terms = spirit_terms(&db, &cfg);
+        let formula = terms.formula();
+        assert_eq!(terms.value, 11.0);
+        assert_eq!(calc_spirit_pool(&db, &cfg), 11.0);
+        assert_eq!(formula.value, 11.0);
+        assert_eq!(formula.steps.last().unwrap().result, 11.0);
     }
 }
