@@ -518,9 +518,33 @@ fn skill_modifiers_impl(stat: &str, value: f64) -> Option<Vec<Modifier>> {
         "support_echoing_cry_damage_+%_final"
         | "support_decay_damage_+%_final"
         | "support_meginord_damage_+%_final"
-        | "support_clustertrap_damage_+%_final" => {
+        | "support_clustertrap_damage_+%_final"
+        | "support_chain_reaction_damage_+%_final" => {
             Some(vec![Modifier::number("Damage", ModType::More, value)])
         }
+        "support_scattershot_skill_speed_+%_final" => Some(
+            SKILL_SPEED
+                .into_iter()
+                .map(|speed| Modifier::number(speed, ModType::More, value))
+                .collect(),
+        ),
+        "support_multiple_arrows_projectile_speed_+%_final" => Some(vec![Modifier::number(
+            "ProjectileSpeed",
+            ModType::More,
+            value,
+        )]),
+        "support_impending_doom_curse_duration_+%_final" => Some(vec![
+            Modifier::number("Duration", ModType::More, value)
+                .with_keyword_flags(KeywordFlags::CURSE),
+        ]),
+        "support_surprise_attack_ambushing_critical_strike_multiplier_+%_final" => Some(vec![
+            Modifier::number("CriticalStrikeMultiplier", ModType::More, value)
+                .with_tag(ModTag::condition("AmbushingSkill", false)),
+        ]),
+        "support_surprise_attack_ambushing_critical_strike_chance_+%_final" => Some(vec![
+            Modifier::number("CriticalStrikeChance", ModType::More, value)
+                .with_tag(ModTag::condition("AmbushingSkill", false)),
+        ]),
         "support_echoing_cry_area_of_effect_+%_final" => {
             Some(vec![Modifier::number("AreaOfEffect", ModType::More, value)])
         }
@@ -556,11 +580,13 @@ fn skill_modifiers_impl(stat: &str, value: f64) -> Option<Vec<Modifier>> {
             ModType::Inc,
             value,
         )]),
-        "support_pin_pin_duration_+%_final" => Some(vec![Modifier::number(
-            "EnemyPinDuration",
-            ModType::More,
-            value,
-        )]),
+        "support_pin_pin_duration_+%_final" | "support_pinned_pin_duration_+%_final" => {
+            Some(vec![Modifier::number(
+                "EnemyPinDuration",
+                ModType::More,
+                value,
+            )])
+        }
         // Armour Break per hit (`calc::effect_views`): "Break Armour equal to
         // {0}% of Physical / Fire / Hit Damage dealt", "Supported Skills Break
         // {0}% more Armour".
@@ -3136,6 +3162,7 @@ mod tests {
             ("support_decay_damage_+%_final", -25.0),
             ("support_meginord_damage_+%_final", 20.0),
             ("support_clustertrap_damage_+%_final", -30.0),
+            ("support_chain_reaction_damage_+%_final", -25.0),
         ] {
             let mods = skill_modifiers(stat, value).unwrap();
             assert_eq!(
@@ -3147,6 +3174,59 @@ mod tests {
         assert_eq!(
             skill_modifiers("support_long_fuse_detonation_damage_+%_final", 35.0),
             None
+        );
+
+        assert_eq!(
+            skill_modifiers("support_scattershot_skill_speed_+%_final", -20.0),
+            Some(
+                SKILL_SPEED
+                    .into_iter()
+                    .map(|speed| Modifier::number(speed, ModType::More, -20.0))
+                    .collect()
+            )
+        );
+        assert_eq!(
+            skill_modifiers("support_multiple_arrows_projectile_speed_+%_final", -20.0),
+            Some(vec![Modifier::number(
+                "ProjectileSpeed",
+                ModType::More,
+                -20.0
+            )])
+        );
+        assert_eq!(
+            skill_modifiers("support_pinned_pin_duration_+%_final", 50.0),
+            Some(vec![Modifier::number(
+                "EnemyPinDuration",
+                ModType::More,
+                50.0
+            )])
+        );
+        assert_eq!(
+            skill_modifiers("support_impending_doom_curse_duration_+%_final", -60.0),
+            Some(vec![
+                Modifier::number("Duration", ModType::More, -60.0)
+                    .with_keyword_flags(KeywordFlags::CURSE)
+            ])
+        );
+        assert_eq!(
+            skill_modifiers(
+                "support_surprise_attack_ambushing_critical_strike_multiplier_+%_final",
+                50.0
+            ),
+            Some(vec![
+                Modifier::number("CriticalStrikeMultiplier", ModType::More, 50.0)
+                    .with_tag(ModTag::condition("AmbushingSkill", false))
+            ])
+        );
+        assert_eq!(
+            skill_modifiers(
+                "support_surprise_attack_ambushing_critical_strike_chance_+%_final",
+                20.0
+            ),
+            Some(vec![
+                Modifier::number("CriticalStrikeChance", ModType::More, 20.0)
+                    .with_tag(ModTag::condition("AmbushingSkill", false))
+            ])
         );
 
         assert_eq!(

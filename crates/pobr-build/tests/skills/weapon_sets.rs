@@ -1083,3 +1083,298 @@ Basket Trap
         }
     }
 }
+
+#[test]
+fn season_1_0_supports_calculated_chain_hyrris_pinned_and_impending_doom() {
+    let data = data();
+    let base_options = DataOrchestratorOptions::default();
+
+    let mk_item = |base_name: &str| Item {
+        base: ItemBaseId::from(base_name),
+        rarity: ItemRarity::Normal,
+        quality: 0,
+        corrupted: false,
+        implicit_texts: vec![],
+        modifier_texts: vec![],
+        enchant_texts: vec![],
+        rolled_defence: RolledDefence::default(),
+        socketed: Vec::new(),
+        parsed_stats: vec![],
+    };
+    let build_skill = |weapon_name: &str, active_id: &str, support_id: Option<&str>| {
+        let mut group = SocketGroup::new().with_gem_skill(active_id, 20);
+        if let Some(sup) = support_id {
+            group = group.with_gem_skill(sup, 1);
+        }
+        Build::new()
+            .with_character(CharacterIdentity {
+                level: 80,
+                class_name: "Ranger".into(),
+                ascendancy_name: String::new(),
+            })
+            .set_item(EquipmentSlot::Weapon1, mk_item(weapon_name))
+            .add_socket_group(group)
+    };
+    let multi_trap_xml = |main_active_skill: usize, extra_gems: &str, supports: &str| {
+        format!(
+            r#"<PathOfBuilding2>
+<Build level="80" className="Ranger" ascendClassName="None" mainSocketGroup="1"/>
+<Items activeItemSet="1">
+<Item id="1">Rarity: NORMAL
+Basket Trap
+</Item>
+<ItemSet id="1">
+<Slot name="Weapon 1" itemId="1"/>
+</ItemSet>
+</Items>
+<Skills activeSkillSet="1"><SkillSet id="1">
+<Skill enabled="true" mainActiveSkill="{main_active_skill}"><Gem enabled="true" level="20" nameSpec="Fire Trap" quality="0" skillId="FireTrapThrowPlayer"/>
+{extra_gems}{supports}</Skill>
+</SkillSet></Skills>
+</PathOfBuilding2>"#
+        )
+    };
+    let assert_no_unknowns = |unknown_stats: &[(String, String)]| {
+        let mapped_support_stats = [
+            "support_trap_damage_+%_final",
+            "support_chain_reaction_damage_+%_final",
+            "support_scattershot_skill_speed_+%_final",
+            "support_multiple_arrows_projectile_speed_+%_final",
+            "support_pinned_pin_duration_+%_final",
+            "support_impending_doom_curse_duration_+%_final",
+        ];
+        for (_, stat) in unknown_stats {
+            assert!(
+                !mapped_support_stats.contains(&stat.as_str()),
+                "mapped stat unexpectedly reported unknown: {stat} (all: {unknown_stats:?})"
+            );
+        }
+    };
+
+    // 1. Calculated Traps (+15% more Trap Damage) and Chain Reaction (-25% more Damage + stealth-sequence limit)
+    // scale FireTrapPlayer via FireTrapThrowPlayer without affecting FireballPlayer.
+    let trap_plain_dps = calculate_with_data_session(
+        &import_build(&multi_trap_xml(2, "", "")).unwrap().build,
+        data,
+        &base_options,
+    )
+    .unwrap()
+    .output()
+    .dps;
+    assert!(trap_plain_dps > 0.0);
+    let fireball_plain_dps = calculate_with_data_session(
+        &import_build(&multi_trap_xml(
+            3,
+            r#"<Gem enabled="true" level="20" nameSpec="Fireball" quality="0" skillId="FireballPlayer"/>"#,
+            "",
+        ))
+        .unwrap()
+        .build,
+        data,
+        &base_options,
+    )
+    .unwrap()
+    .output()
+    .dps;
+    assert!(fireball_plain_dps > 0.0);
+
+    {
+        let calc_trap_diag = pobr_build::diagnose(
+            &import_build(&multi_trap_xml(
+                2,
+                "",
+                r#"<Gem enabled="true" level="1" nameSpec="Calculated Traps" quality="0" skillId="SupportCalculatedTrapsPlayer"/>"#,
+            ))
+            .unwrap()
+            .build,
+            data,
+            &base_options,
+        )
+        .unwrap();
+        assert_no_unknowns(&calc_trap_diag.unknown_stats);
+        let calc_trap_ratio = calc_trap_diag.session.output().dps / trap_plain_dps;
+        assert!(
+            (calc_trap_ratio - 1.15).abs() < 1e-6,
+            "Calculated Traps Fire Trap DPS ratio {calc_trap_ratio}"
+        );
+        let fireball_calc_ratio = calculate_with_data_session(
+            &import_build(&multi_trap_xml(
+                3,
+                r#"<Gem enabled="true" level="20" nameSpec="Fireball" quality="0" skillId="FireballPlayer"/>"#,
+                r#"<Gem enabled="true" level="1" nameSpec="Calculated Traps" quality="0" skillId="SupportCalculatedTrapsPlayer"/>"#,
+            ))
+            .unwrap()
+            .build,
+            data,
+            &base_options,
+        )
+        .unwrap()
+        .output()
+        .dps
+            / fireball_plain_dps;
+        assert!(
+            (fireball_calc_ratio - 1.0).abs() < 1e-6,
+            "Calculated Traps must not scale FireballPlayer: {fireball_calc_ratio}"
+        );
+    }
+
+    {
+        let chain_reaction_diag = pobr_build::diagnose(
+            &import_build(&multi_trap_xml(
+                2,
+                "",
+                r#"<Gem enabled="true" level="1" nameSpec="Chain Reaction" quality="0" skillId="SupportChainReactionPlayer"/>"#,
+            ))
+            .unwrap()
+            .build,
+            data,
+            &base_options,
+        )
+        .unwrap();
+        assert_no_unknowns(&chain_reaction_diag.unknown_stats);
+        let chain_reaction_ratio = chain_reaction_diag.session.output().dps / trap_plain_dps;
+        assert!(
+            (chain_reaction_ratio - 0.75).abs() < 1e-6,
+            "Chain Reaction Fire Trap DPS ratio {chain_reaction_ratio}"
+        );
+        assert!(
+            chain_reaction_diag
+                .session
+                .unsupported_modifier_texts()
+                .iter()
+                .any(|msg| msg.contains(
+                    "support Chain Reaction stealth-sequence trap damage bonus not modeled"
+                )),
+            "expected Chain Reaction stealth-sequence limit message in {:?}",
+            chain_reaction_diag.session.unsupported_modifier_texts()
+        );
+        let fireball_chain_ratio = calculate_with_data_session(
+            &import_build(&multi_trap_xml(
+                3,
+                r#"<Gem enabled="true" level="20" nameSpec="Fireball" quality="0" skillId="FireballPlayer"/>"#,
+                r#"<Gem enabled="true" level="1" nameSpec="Chain Reaction" quality="0" skillId="SupportChainReactionPlayer"/>"#,
+            ))
+            .unwrap()
+            .build,
+            data,
+            &base_options,
+        )
+        .unwrap()
+        .output()
+        .dps
+            / fireball_plain_dps;
+        assert!(
+            (fireball_chain_ratio - 1.0).abs() < 1e-6,
+            "Chain Reaction must not scale FireballPlayer: {fireball_chain_ratio}"
+        );
+    }
+
+    // 2. SupportHyrrisDrawPlayer on IceShotPlayer with Crude Bow: +2 projectiles, 0.8x action rate & proj speed.
+    {
+        let hyrris_base = calculate_with_data_session(
+            &build_skill("Crude Bow", "IceShotPlayer", None),
+            data,
+            &base_options,
+        )
+        .unwrap();
+        let hyrris_diag = pobr_build::diagnose(
+            &build_skill(
+                "Crude Bow",
+                "IceShotPlayer",
+                Some("SupportHyrrisDrawPlayer"),
+            ),
+            data,
+            &base_options,
+        )
+        .unwrap();
+        assert_no_unknowns(&hyrris_diag.unknown_stats);
+        assert_eq!(
+            hyrris_diag.session.output().projectile_count - hyrris_base.output().projectile_count,
+            2.0,
+            "Hyrris Draw should add 2 projectiles"
+        );
+        let hyrris_rate_ratio =
+            hyrris_diag.session.output().action_rate / hyrris_base.output().action_rate;
+        assert!(
+            (hyrris_rate_ratio - 0.8).abs() < 1e-6,
+            "Hyrris Draw action rate ratio {hyrris_rate_ratio}"
+        );
+        let hyrris_proj_speed_ratio = hyrris_diag.session.output().projectile_speed_mod
+            / hyrris_base.output().projectile_speed_mod;
+        assert!(
+            (hyrris_proj_speed_ratio - 0.8).abs() < 1e-6,
+            "Hyrris Draw projectile speed ratio {hyrris_proj_speed_ratio}"
+        );
+    }
+
+    // 3. SupportPinnedPlayer on BoneshatterPlayer (with Pinning enabled): PinDuration scales 1.5x.
+    {
+        let pin_options = DataOrchestratorOptions {
+            extra_modifier_texts: vec!["Physical Damage is Pinning".into()],
+            ..Default::default()
+        };
+        let pin_base = calculate_with_data_session(
+            &build_skill("Wooden Club", "BoneshatterPlayer", None),
+            data,
+            &pin_options,
+        )
+        .unwrap();
+        let pin_diag = pobr_build::diagnose(
+            &build_skill(
+                "Wooden Club",
+                "BoneshatterPlayer",
+                Some("SupportPinnedPlayer"),
+            ),
+            data,
+            &pin_options,
+        )
+        .unwrap();
+        assert_no_unknowns(&pin_diag.unknown_stats);
+        assert!(pin_base.output().effect_terms.pin.enabled);
+        let pin_dur_ratio = pin_diag.session.output().effect_terms.pin.duration()
+            / pin_base.output().effect_terms.pin.duration();
+        assert!(
+            (pin_dur_ratio - 1.5).abs() < 1e-6,
+            "SupportPinnedPlayer PinDuration ratio {pin_dur_ratio}"
+        );
+    }
+
+    // 4. SupportImpendingDoomTwoPlayer on VulnerabilityPlayer: Curse duration scales 0.4x (-60% MORE).
+    {
+        let doom_base = calculate_with_data_session(
+            &build_skill("Wooden Club", "VulnerabilityPlayer", None),
+            data,
+            &base_options,
+        )
+        .unwrap();
+        let doom_diag = pobr_build::diagnose(
+            &build_skill(
+                "Wooden Club",
+                "VulnerabilityPlayer",
+                Some("SupportImpendingDoomTwoPlayer"),
+            ),
+            data,
+            &base_options,
+        )
+        .unwrap();
+        assert_no_unknowns(&doom_diag.unknown_stats);
+        assert!(doom_base.output().duration > 0.0);
+        let curse_mod_ratio = doom_diag.session.output().limit_views.duration_mod
+            / doom_base.output().limit_views.duration_mod;
+        assert!(
+            (curse_mod_ratio - 0.4).abs() < 1e-6,
+            "SupportImpendingDoomTwoPlayer DurationMod ratio {curse_mod_ratio}"
+        );
+        // DurationTerms::value() rounds up to 0.033s server ticks (9.009s -> ceil(3.60/0.033)*0.033 = 3.63s).
+        assert!(
+            (doom_base.output().duration - 9.009).abs() < 1e-6,
+            "unexpected VulnerabilityPlayer base duration {}",
+            doom_base.output().duration
+        );
+        assert!(
+            (doom_diag.session.output().duration - 3.63).abs() < 1e-6,
+            "SupportImpendingDoomTwoPlayer tick-rounded curse duration {}",
+            doom_diag.session.output().duration
+        );
+    }
+}
