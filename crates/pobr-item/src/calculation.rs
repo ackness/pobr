@@ -573,35 +573,6 @@ pub fn strip_pob_annotations(text: &str) -> String {
     DISPLAYED_ROLL.replace_all(s.trim(), "$1").into_owned()
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{parse_item_text, parse_pob_xml_item};
-
-    #[test]
-    fn runic_ward_header_parses_into_rolled_defence_and_not_modifiers() {
-        let xml_raw = "Rarity: RARE\nPhoenix Urge\nRuneforged Monument Greaves\nArmour: 255\nRunic Ward: 207\nQuality: 18\nImplicits: 0\n25% increased Movement Speed";
-        let xml_item = parse_pob_xml_item(xml_raw).expect("parse PoB XML item with Runic Ward");
-        assert_eq!(xml_item.rolled_defence.armour, Some(255.0));
-        assert_eq!(xml_item.rolled_defence.ward, Some(207.0));
-        assert_eq!(xml_item.modifier_texts, ["25% increased Movement Speed"]);
-
-        let clip_raw = "Rarity: RARE\nPhoenix Urge\nRuneforged Monument Greaves\n--------\nArmour: 255\nRunic Ward: 207\nQuality: 18\n--------\n25% increased Movement Speed";
-        let clip_item = parse_item_text(clip_raw).expect("parse clipboard item with Runic Ward");
-        assert_eq!(clip_item.rolled_defence.armour, Some(255.0));
-        assert_eq!(clip_item.rolled_defence.ward, Some(207.0));
-        assert_eq!(clip_item.modifier_texts, ["25% increased Movement Speed"]);
-
-        for headers in ["Ward: 150\nRunic Ward: 207", "Runic Ward: 207\nWard: 150"] {
-            let dual = format!(
-                "Rarity: RARE\nFallback Piece\nUnknown Runic Base\n{headers}\nImplicits: 0"
-            );
-            let parsed = parse_pob_xml_item(&dual).expect("parse dual ward headers");
-            assert_eq!(parsed.rolled_defence.ward, Some(207.0), "{headers}");
-            assert!(parsed.modifier_texts.is_empty(), "{headers}");
-        }
-    }
-}
-
 /// Recognizes bare section markers in the leading annotation sequence.
 fn strip_enchant_marker(line: &str) -> (&str, bool) {
     let mut body = line;
@@ -639,4 +610,33 @@ pub fn join_loreweave_rarity(texts: &[String]) -> impl Iterator<Item = std::borr
             Some(std::borrow::Cow::Borrowed(text.as_str()))
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{parse_item_text, parse_pob_xml_item};
+
+    #[test]
+    fn runic_ward_header_parses_into_rolled_defence_and_not_modifiers() {
+        let xml_raw = "Rarity: RARE\nPhoenix Urge\nRuneforged Monument Greaves\nArmour: 255\nRunic Ward: 207\nQuality: 18\nImplicits: 0\n25% increased Movement Speed";
+        let xml_item = parse_pob_xml_item(xml_raw).expect("parse PoB XML item with Runic Ward");
+        assert_eq!(xml_item.rolled_defence.armour, Some(255.0));
+        assert_eq!(xml_item.rolled_defence.ward, Some(207.0));
+        assert_eq!(xml_item.modifier_texts, ["25% increased Movement Speed"]);
+
+        let clip_raw = "Rarity: RARE\nPhoenix Urge\nRuneforged Monument Greaves\n--------\nArmour: 255\nRunic Ward: 207\nQuality: 18\n--------\n25% increased Movement Speed";
+        let clip_item = parse_item_text(clip_raw).expect("parse clipboard item with Runic Ward");
+        assert_eq!(clip_item.rolled_defence.armour, Some(255.0));
+        assert_eq!(clip_item.rolled_defence.ward, Some(207.0));
+        assert_eq!(clip_item.modifier_texts, ["25% increased Movement Speed"]);
+
+        for headers in ["Ward: 150\nRunic Ward: 207", "Runic Ward: 207\nWard: 150"] {
+            let dual = format!(
+                "Rarity: RARE\nFallback Piece\nUnknown Runic Base\n{headers}\nImplicits: 0"
+            );
+            let parsed = parse_pob_xml_item(&dual).expect("parse dual ward headers");
+            assert_eq!(parsed.rolled_defence.ward, Some(207.0), "{headers}");
+            assert!(parsed.modifier_texts.is_empty(), "{headers}");
+        }
+    }
 }
