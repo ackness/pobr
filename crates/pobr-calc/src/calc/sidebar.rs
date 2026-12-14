@@ -265,12 +265,11 @@ fn fill_threshold_and_kill_views(env: &mut Env) {
     let db = &env.player.mod_db;
     let cfg = &env.cfg;
     let out = &mut env.player.output;
-    let names = ["AilmentThreshold"];
     out.ailment_threshold = db
         .override_(cfg, "AilmentThreshold")
         .unwrap_or_else(|| {
             (super::ailment::player_ailment_threshold(out.life)
-                + db.sum_by_name(ModType::Base, cfg, &names))
+                + super::stun::sum_threshold_base(db, cfg, "AilmentThreshold", out.mana))
                 * factor(db, cfg, &["AilmentThreshold"])
         })
         .max(0.0);

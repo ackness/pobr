@@ -3256,20 +3256,51 @@ fn parses_1_0_preview_curated_rules_without_unparsed_text() {
 
 #[test]
 fn season_1_0_wording_fallbacks_and_rules_parse_cleanly() {
-    for line in [
-        "10% increased Armour if you've consumed an Endurance Charge in the past 8 seconds",
-        "15% increased Damage if you've consumed a Frenzy Charge in the past 8 seconds",
-        "20% increased Critical Damage Bonus if you've consumed a Power Charge in the past 8 seconds",
-        "40% increased Life Regeneration rate if you have used a Life Flask in the past 8 seconds",
-        "50% of Skill Mana costs Converted to Life Costs if you've used a Life Flask in the past 8 seconds",
-        "30% increased Spell Damage if you've used a Mana Flask in the past 8 seconds",
-        "10% increased Attack Speed if you've used a Flask in the past 8 seconds",
-        "10% reduced Movement Speed Penalty while Blocking",
-        "35% increased Damage if you've dealt a Critical Hit in the past 8 seconds",
+    for (line, expected_cond) in [
+        (
+            "10% increased Armour if you've consumed an Endurance Charge in the past 8 seconds",
+            Some("ConsumedEnduranceChargePast8Seconds"),
+        ),
+        (
+            "15% increased Damage if you've consumed a Frenzy Charge in the past 8 seconds",
+            Some("ConsumedFrenzyChargePast8Seconds"),
+        ),
+        (
+            "20% increased Critical Damage Bonus if you've consumed a Power Charge in the past 8 seconds",
+            Some("ConsumedPowerChargePast8Seconds"),
+        ),
+        (
+            "40% increased Life Regeneration rate if you have used a Life Flask in the past 8 seconds",
+            Some("UsedLifeFlaskPast8Seconds"),
+        ),
+        (
+            "50% of Skill Mana costs Converted to Life Costs if you've used a Life Flask in the past 8 seconds",
+            Some("UsedLifeFlaskPast8Seconds"),
+        ),
+        (
+            "30% increased Spell Damage if you've used a Mana Flask in the past 8 seconds",
+            Some("UsedManaFlaskPast8Seconds"),
+        ),
+        (
+            "10% increased Attack Speed if you've used a Flask in the past 8 seconds",
+            Some("UsedFlaskPast8Seconds"),
+        ),
+        ("10% reduced Movement Speed Penalty while Blocking", None),
+        (
+            "35% increased Damage if you've dealt a Critical Hit in the past 8 seconds",
+            None,
+        ),
     ] {
         let out = parse_mod(line).unwrap();
         assert!(out.is_complete(), "{line}: {out:?}");
         assert!(!out.mods.is_empty(), "{line}");
+        if let Some(cond) = expected_cond {
+            assert!(
+                out.mods[0].tags.contains(&ModTag::condition(cond, false)),
+                "{line}: missing {cond} in {:?}",
+                out.mods[0].tags
+            );
+        }
     }
 
     for (line, expected_name, expected_percent) in [
@@ -3356,6 +3387,9 @@ fn season_1_0_wording_fallbacks_and_rules_parse_cleanly() {
     assert_eq!(res_less.mods[0].value, ModValue::Number(-50.0));
     assert_eq!(res_less.mods[0].tags, vec![ModTag::SkillTypesNeg(minion)]);
 
+    let used_by_totem = crate::support::test_skill_type_table()
+        .from_name("UsedByTotem")
+        .unwrap();
     for (line, mod_name, expected_val) in [
         (
             "10% increased Mana Cost Efficiency of Skills used by Totems",
@@ -3373,8 +3407,25 @@ fn season_1_0_wording_fallbacks_and_rules_parse_cleanly() {
         assert_eq!(out.mods[0].name.as_str(), mod_name);
         assert_eq!(out.mods[0].mod_type, ModType::Inc);
         assert_eq!(out.mods[0].value, ModValue::Number(expected_val));
-        assert_eq!(out.mods[0].keyword_flags, KeywordFlags::TOTEM);
+        assert_eq!(out.mods[0].keyword_flags, KeywordFlags::NONE);
+        assert_eq!(
+            out.mods[0].tags,
+            vec![ModTag::SkillTypes(used_by_totem.clone())]
+        );
     }
+
+    let indomitable = parse_mod(
+        "Modifiers which add a percentage of maximum Energy Shield to your Stun or Ailment Threshold add a percentage of maximum Mana to your Stun or Ailment Threshold instead",
+    )
+    .unwrap();
+    assert!(indomitable.is_complete());
+    assert_eq!(indomitable.mods.len(), 1);
+    assert_eq!(
+        indomitable.mods[0].name.as_str(),
+        "StunAndAilmentThresholdESAddedUsesMana"
+    );
+    assert_eq!(indomitable.mods[0].mod_type, ModType::Flag);
+    assert_eq!(indomitable.mods[0].value, ModValue::Bool(true));
 
     let req = parse_mod("Martial Weapons have 30% reduced Attribute Requirements").unwrap();
     assert!(req.is_complete());

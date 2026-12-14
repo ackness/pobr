@@ -566,37 +566,113 @@ fn unmet_equipment_predicates_remain_inactive_without_missing_condition_leads() 
 
 #[test]
 fn season_1_0_threshold_life_cost_reservation_and_martial_spell_rules() {
-    // 1. Add #% of maximum Energy Shield to Stun / Ailment / Freeze Thresholds.
+    // 1. Add #% of maximum Energy Shield to Stun / Ailment / Freeze Thresholds (individually)
+    // and Indomitable Will (node 16498) switching Stun & Ailment additions to Mana while Freeze keeps ES.
     let es_base = build("FireballPlayer");
     let plain_es = run(&es_base, &["+200 to maximum Energy Shield"]);
-    let boosted_es = run(
+    let stun_only = run(
         &es_base,
         &[
             "+200 to maximum Energy Shield",
+            "Add 12% of maximum Energy Shield to your Stun Threshold",
+        ],
+    );
+    let ailment_only = run(
+        &es_base,
+        &[
+            "+200 to maximum Energy Shield",
+            "Add 12% of maximum Energy Shield to your Ailment Threshold",
+        ],
+    );
+    let freeze_only = run(
+        &es_base,
+        &[
+            "+200 to maximum Energy Shield",
+            "Add 15% of maximum Energy Shield to your Freeze Threshold",
+        ],
+    );
+    assert!(
+        (stun_only.output().stun_threshold - plain_es.output().stun_threshold - 24.0).abs() < 1e-6
+    );
+    assert!(
+        (ailment_only.output().ailment_threshold - plain_es.output().ailment_threshold - 24.0)
+            .abs()
+            < 1e-6
+    );
+    assert!(
+        (freeze_only.output().limit_views.freeze_threshold
+            - plain_es.output().limit_views.freeze_threshold
+            - 30.0)
+            .abs()
+            < 1e-6
+    );
+
+    let mut indomitable = es_base.clone();
+    indomitable
+        .tree
+        .allocated_nodes
+        .push(pobr_data::passive_tree::NodeId(16498));
+    let indom_plain = run(
+        &indomitable,
+        &["+200 to maximum Energy Shield", "+200 to maximum Mana"],
+    );
+    assert!(indom_plain.unsupported_modifier_texts().is_empty());
+    let mana = indom_plain.output().mana;
+    assert!(
+        (mana - 200.0).abs() > 50.0,
+        "expected Mana != ES, got {mana}"
+    );
+    let indom_all = run(
+        &indomitable,
+        &[
+            "+200 to maximum Energy Shield",
+            "+200 to maximum Mana",
             "Add 12% of maximum Energy Shield to your Stun Threshold",
             "Add 12% of maximum Energy Shield to your Ailment Threshold",
             "Add 15% of maximum Energy Shield to your Freeze Threshold",
         ],
     );
-    assert!(boosted_es.unsupported_modifier_texts().is_empty());
+    assert!(indom_all.unsupported_modifier_texts().is_empty());
+    let expected_mana_add = (mana * 0.12).ceil();
     assert!(
-        boosted_es.output().stun_threshold > plain_es.output().stun_threshold + 20.0,
-        "stun threshold should increase: {} -> {}",
-        plain_es.output().stun_threshold,
-        boosted_es.output().stun_threshold
+        (indom_all.output().stun_threshold
+            - indom_plain.output().stun_threshold
+            - expected_mana_add)
+            .abs()
+            < 1e-6,
+        "Indomitable Will stun addition: {} -> {} (expected +{expected_mana_add})",
+        indom_plain.output().stun_threshold,
+        indom_all.output().stun_threshold
     );
     assert!(
-        boosted_es.output().ailment_threshold > plain_es.output().ailment_threshold + 20.0,
-        "ailment threshold should increase: {} -> {}",
-        plain_es.output().ailment_threshold,
-        boosted_es.output().ailment_threshold
+        (indom_all.output().ailment_threshold
+            - indom_plain.output().ailment_threshold
+            - expected_mana_add)
+            .abs()
+            < 1e-6,
+        "Indomitable Will ailment addition: {} -> {} (expected +{expected_mana_add})",
+        indom_plain.output().ailment_threshold,
+        indom_all.output().ailment_threshold
     );
     assert!(
-        boosted_es.output().limit_views.freeze_threshold
-            > plain_es.output().limit_views.freeze_threshold + 25.0,
-        "freeze threshold should increase: {} -> {}",
-        plain_es.output().limit_views.freeze_threshold,
-        boosted_es.output().limit_views.freeze_threshold
+        (indom_all.output().limit_views.freeze_threshold_added
+            - indom_plain.output().limit_views.freeze_threshold_added
+            - 30.0)
+            .abs()
+            < 1e-6,
+        "Freeze threshold addition must still add from ES (200 * 15% = 30): {} -> {}",
+        indom_plain.output().limit_views.freeze_threshold_added,
+        indom_all.output().limit_views.freeze_threshold_added
+    );
+    assert!(
+        (indom_all.output().limit_views.freeze_threshold
+            - indom_plain.output().limit_views.freeze_threshold
+            - (expected_mana_add + 30.0))
+            .abs()
+            < 1e-6,
+        "Freeze threshold must equal (ailment_threshold + freeze_threshold_added): {} -> {}",
+        indom_plain.output().limit_views.freeze_threshold,
+        indom_all.output().limit_views.freeze_threshold
     );
 
     // 2. Karui Artefacts: Attacks gain added Physical damage equal to #% of their Life Cost.
@@ -867,4 +943,182 @@ Makeshift Crossbow
         cry_plain.output().action_rate,
         cry_bypass.output().action_rate
     );
+}
+
+#[test]
+fn season_1_0_past_8_seconds_predicates_are_distinct_from_held_charges_and_flasks() {
+    use pobr_rules::rules::config_interpreter::ConfigInputValue;
+
+    // 1. Charges: holding 2 removable Endurance Charges does NOT satisfy "consumed in the past 8 seconds",
+    // whereas spending the last charge (0 remaining, consumed recently=1) or checking the 8s input does.
+    let charge_mod =
+        "10% increased Armour if you've consumed an Endurance Charge in the past 8 seconds";
+    let base_armour = "+500 to Armour";
+
+    let charge_none = build("FireballPlayer");
+    assert_eq!(
+        run(&charge_none, &[base_armour, charge_mod])
+            .output()
+            .armour,
+        500.0
+    );
+
+    let mut charge_held = charge_none.clone();
+    charge_held
+        .config
+        .raw_inputs
+        .values
+        .insert("useEnduranceCharges".into(), ConfigInputValue::Bool(true));
+    charge_held.config.raw_inputs.values.insert(
+        "overrideEnduranceCharges".into(),
+        ConfigInputValue::Number(2.0),
+    );
+    let held_sess = run(&charge_held, &[base_armour, charge_mod]);
+    assert_eq!(held_sess.output().armour, 500.0);
+    assert!(
+        !held_sess
+            .config()
+            .condition("ConsumedEnduranceChargePast8Seconds")
+    );
+
+    let mut charge_spent_last = charge_none.clone();
+    charge_spent_last.config.raw_inputs.values.insert(
+        "multiplierEnduranceChargesConsumedRecently".into(),
+        ConfigInputValue::Number(1.0),
+    );
+    let spent_sess = run(&charge_spent_last, &[base_armour, charge_mod]);
+    assert_eq!(spent_sess.output().armour, 550.0);
+    assert!(
+        spent_sess
+            .config()
+            .condition("ConsumedEnduranceChargePast8Seconds")
+    );
+
+    let mut charge_explicit_8s = charge_none.clone();
+    charge_explicit_8s.config.raw_inputs.values.insert(
+        "conditionConsumedEnduranceChargePast8Seconds".into(),
+        ConfigInputValue::Bool(true),
+    );
+    let explicit_sess = run(&charge_explicit_8s, &[base_armour, charge_mod]);
+    assert_eq!(explicit_sess.output().armour, 550.0);
+
+    // 2. Legacy Power Charge recently wording preserves existing usePowerCharges/overridePowerCharges behavior.
+    let legacy_power =
+        "20% increased Critical Damage Bonus if you've consumed a Power Charge recently";
+    let power_plain = run(&charge_none, &[]);
+    let mut power_held = charge_none.clone();
+    power_held
+        .config
+        .raw_inputs
+        .values
+        .insert("usePowerCharges".into(), ConfigInputValue::Bool(true));
+    power_held
+        .config
+        .raw_inputs
+        .values
+        .insert("overridePowerCharges".into(), ConfigInputValue::Number(1.0));
+    let power_with_charge = run(&power_held, &[legacy_power]);
+    assert!(power_with_charge.output().crit_multiplier > power_plain.output().crit_multiplier);
+
+    // 3. Flasks: expired Life/Mana flask inside 8s triggers generic 8s without requiring an active flask,
+    // and an active equipped Life Flask implies both Life Flask 8s and generic Flask 8s.
+    let flask_lines = [
+        "10% increased Attack Speed if you've used a Flask in the past 8 seconds",
+        "20% increased Damage if you've used a Life Flask in the past 8 seconds",
+        "12% increased Spell Damage if you've used a Mana Flask in the past 8 seconds",
+    ];
+    let attack_build =
+        build("BoneshatterPlayer").set_item(EquipmentSlot::Weapon1, item("Wooden Club", &[]));
+    let attack_none = run(&attack_build, &flask_lines);
+    assert!(!attack_none.config().condition("UsedFlaskPast8Seconds"));
+    assert!(!attack_none.config().condition("UsedLifeFlaskPast8Seconds"));
+    assert!(!attack_none.config().condition("UsedManaFlaskPast8Seconds"));
+
+    let mut expired_life = attack_build.clone();
+    expired_life.config.raw_inputs.values.insert(
+        "conditionUsedLifeFlaskPast8Seconds".into(),
+        ConfigInputValue::Bool(true),
+    );
+    let expired_life_sess = run(&expired_life, &flask_lines);
+    assert!(
+        expired_life_sess
+            .config()
+            .condition("UsedLifeFlaskPast8Seconds")
+    );
+    assert!(
+        expired_life_sess
+            .config()
+            .condition("UsedFlaskPast8Seconds")
+    );
+    assert!(
+        !expired_life_sess
+            .config()
+            .condition("UsedManaFlaskPast8Seconds")
+    );
+    assert!(expired_life_sess.output().action_rate > attack_none.output().action_rate);
+
+    let mut expired_mana = build("FireballPlayer");
+    let spell_none = run(&expired_mana, &flask_lines);
+    expired_mana.config.raw_inputs.values.insert(
+        "conditionUsedManaFlaskPast8Seconds".into(),
+        ConfigInputValue::Bool(true),
+    );
+    let expired_mana_sess = run(&expired_mana, &flask_lines);
+    assert!(
+        expired_mana_sess
+            .config()
+            .condition("UsedManaFlaskPast8Seconds")
+    );
+    assert!(
+        expired_mana_sess
+            .config()
+            .condition("UsedFlaskPast8Seconds")
+    );
+    assert!(
+        !expired_mana_sess
+            .config()
+            .condition("UsedLifeFlaskPast8Seconds")
+    );
+    assert!(expired_mana_sess.output().total_hit_avg > spell_none.output().total_hit_avg);
+
+    let active_life_flask = parse_build(
+        r#"<PathOfBuilding2>
+<Build level="80" className="Warrior" ascendClassName="None"/>
+<Items activeItemSet="1">
+<Item id="1">Rarity: NORMAL
+Ultimate Life Flask
+</Item>
+<Item id="2">Rarity: NORMAL
+Wooden Club
+</Item>
+<ItemSet id="1">
+<Slot name="Flask 1" itemId="1" active="true"/>
+<Slot name="Weapon 1" itemId="2"/>
+</ItemSet>
+</Items>
+<Skills activeSkillSet="1"><SkillSet id="1">
+<Skill enabled="true"><Gem enabled="true" level="20" nameSpec="Boneshatter" quality="0" skillId="BoneshatterPlayer"/></Skill>
+</SkillSet></Skills>
+</PathOfBuilding2>"#,
+    )
+    .unwrap();
+    let active_flask_sess = run(&active_life_flask, &flask_lines);
+    assert!(active_flask_sess.config().condition("UsingLifeFlask"));
+    assert!(active_flask_sess.config().condition("UsingFlask"));
+    assert!(
+        active_flask_sess
+            .config()
+            .condition("UsedLifeFlaskPast8Seconds")
+    );
+    assert!(
+        active_flask_sess
+            .config()
+            .condition("UsedFlaskPast8Seconds")
+    );
+    assert!(
+        !active_flask_sess
+            .config()
+            .condition("UsedManaFlaskPast8Seconds")
+    );
+    assert!(active_flask_sess.output().action_rate > attack_none.output().action_rate);
 }

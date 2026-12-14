@@ -346,6 +346,70 @@ fn a_builtin_totem_skill_does_not_inherit_the_placement_cost_in_1_0() {
     }));
 }
 
+#[test]
+fn totem_cost_efficiency_applies_to_used_by_totem_without_discounting_placement_or_self_cast() {
+    let mut data = data().clone();
+    std::sync::Arc::make_mut(&mut data.constants).poe_1_0_enemy_rules = true;
+
+    let effigy_build = |active: usize| {
+        let mut build = build(false, "");
+        build.socket_groups[0] =
+            pobr_build::SocketGroup::new().with_gem_skill("DarkEffigyPlayer", 20);
+        build.socket_groups[0].main_active_skill = Some(active);
+        build
+    };
+    let placement = effigy_build(1);
+    let vile_effusion = effigy_build(2);
+    let self_cast = {
+        let mut build = build(false, "");
+        build.socket_groups[0] =
+            pobr_build::SocketGroup::new().with_gem_skill("FireballPlayer", 20);
+        build
+    };
+
+    let run_cost = |b: &Build, lines: &[&str]| {
+        let opts = DataOrchestratorOptions {
+            extra_modifier_texts: lines.iter().map(|s| (*s).to_string()).collect(),
+            ..Default::default()
+        };
+        let sess = pobr_build::calculate_with_data_session(b, &data, &opts).unwrap();
+        assert!(sess.unsupported_modifier_texts().is_empty());
+        sess.output().mana_cost
+    };
+
+    let place_base = run_cost(&placement, &[]);
+    let child_base = run_cost(&vile_effusion, &[]);
+    let fireball_base = run_cost(&self_cast, &[]);
+    assert_eq!(place_base, 40.0);
+    assert_eq!(child_base, 40.0);
+
+    for (lines, expected_child) in [
+        (
+            vec!["30% increased Mana Cost Efficiency of Skills used by Totems"],
+            40.0 / 1.3,
+        ),
+        (
+            vec!["50% increased Cost Efficiency of Skills used by Totems"],
+            40.0 / 1.5,
+        ),
+        (
+            vec![
+                "30% increased Mana Cost Efficiency of Skills used by Totems",
+                "50% increased Cost Efficiency of Skills used by Totems",
+            ],
+            40.0 / 1.8,
+        ),
+    ] {
+        assert_eq!(run_cost(&placement, &lines), place_base, "{lines:?}");
+        let child_cost = run_cost(&vile_effusion, &lines);
+        assert!(
+            (child_cost - expected_child).abs() < 1e-6,
+            "{lines:?}: got {child_cost}, expected {expected_child}"
+        );
+        assert_eq!(run_cost(&self_cast, &lines), fireball_base, "{lines:?}");
+    }
+}
+
 /// The Spell Totem's defences: game `MinionGemLevelScaling` gives a level-20
 /// gem a level-40 totem, `DefaultMonsterStats.AllyLife` at 40 is 2490, and
 /// the `SpellTotem` monster's `MonsterVarieties.LifeMultiplier` is 100 (×1).

@@ -477,6 +477,42 @@ pub fn merge_flasks_charms(env: &mut Env) {
     for condition in conditions {
         env.cfg.conditions.insert(condition, true);
     }
+    apply_past_8s_condition_implications(&mut env.cfg);
+}
+
+/// Derives PoE2 1.0 past-8-second charge consumption and flask-use conditions
+/// from explicit shorter-window consumption or active flask states without
+/// conflating held removable charges with consumption.
+pub fn apply_past_8s_condition_implications(cfg: &mut crate::CalcConfig) {
+    if cfg.multiplier("EnduranceChargesConsumedRecently") > 0.0
+        || cfg.condition("ConsumedEnduranceChargeRecently")
+    {
+        cfg.conditions
+            .insert("ConsumedEnduranceChargePast8Seconds".to_string(), true);
+    }
+    if cfg.condition("ConsumedFrenzyChargeRecently") {
+        cfg.conditions
+            .insert("ConsumedFrenzyChargePast8Seconds".to_string(), true);
+    }
+    if cfg.condition("ConsumedPowerChargeRecently") {
+        cfg.conditions
+            .insert("ConsumedPowerChargePast8Seconds".to_string(), true);
+    }
+    if cfg.condition("UsingLifeFlask") {
+        cfg.conditions
+            .insert("UsedLifeFlaskPast8Seconds".to_string(), true);
+    }
+    if cfg.condition("UsingManaFlask") {
+        cfg.conditions
+            .insert("UsedManaFlaskPast8Seconds".to_string(), true);
+    }
+    if cfg.condition("UsingFlask")
+        || cfg.condition("UsedLifeFlaskPast8Seconds")
+        || cfg.condition("UsedManaFlaskPast8Seconds")
+    {
+        cfg.conditions
+            .insert("UsedFlaskPast8Seconds".to_string(), true);
+    }
 }
 
 /// Stage 4 (T3 implementation): the nine-way dispatch for `Env::buff_skills`

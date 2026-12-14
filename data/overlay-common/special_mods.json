@@ -8973,7 +8973,7 @@
       "verified": false,
       "exporter": "absent",
       "game_source": "passive_tree.json Add #% of maximum Energy Shield to your Stun Threshold",
-      "source_note": "1.0 wording replacement for Gain additional Stun Threshold equal to #% of maximum Energy Shield (feeds Indomitable Will conversion in calc::stun via PercentStat EnergyShield).",
+      "source_note": "1.0 wording replacement for Gain additional Stun Threshold equal to #% of maximum Energy Shield (feeds Indomitable Will conversion in calc::stun via PercentStat EnergyShield or Mana).",
       "examples": [
         "Add 12% of maximum Energy Shield to your Stun Threshold",
         "Add 30% of maximum Energy Shield to your Stun Threshold"
@@ -9203,8 +9203,11 @@
           "name": "ManaCostEfficiency",
           "type": "INC",
           "value": "$1",
-          "keyword_flags": [
-            "Totem"
+          "tags": [
+            {
+              "type": "SkillType",
+              "skillType": "UsedByTotem"
+            }
           ]
         }
       ],
@@ -9212,7 +9215,7 @@
       "verified": false,
       "exporter": "absent",
       "game_source": "passive_tree.json #% increased Mana Cost Efficiency of Skills used by Totems",
-      "source_note": "1.0 Totem mana cost efficiency mod read by calc::skill_mechanics cost efficiency.",
+      "source_note": "1.0 Totem mana cost efficiency mod scoped to UsedByTotem and read by calc::skill_mechanics cost efficiency.",
       "examples": [
         "10% increased Mana Cost Efficiency of Skills used by Totems",
         "30% increased Mana Cost Efficiency of Skills used by Totems"
@@ -9226,8 +9229,11 @@
           "name": "CostEfficiency",
           "type": "INC",
           "value": "$1",
-          "keyword_flags": [
-            "Totem"
+          "tags": [
+            {
+              "type": "SkillType",
+              "skillType": "UsedByTotem"
+            }
           ]
         }
       ],
@@ -9235,7 +9241,7 @@
       "verified": false,
       "exporter": "absent",
       "game_source": "passive_tree.json Unnamed Heartwood: #% increased Cost Efficiency of Skills used by Totems",
-      "source_note": "1.0 generic Totem CostEfficiency mod read alongside ManaCostEfficiency in calc::skill_mechanics.",
+      "source_note": "1.0 generic Totem CostEfficiency mod scoped to UsedByTotem and read alongside ManaCostEfficiency in calc::skill_mechanics.",
       "examples": [
         "50% increased Cost Efficiency of Skills used by Totems"
       ]
@@ -9792,6 +9798,25 @@
       "source_note": "Corpse consumption refund probability has no calc consumer.",
       "examples": [
         "15% chance to not destroy Corpses when Consuming them"
+      ]
+    },
+    {
+      "id": "indomitable_will_mana_thresholds",
+      "pattern": "^modifiers which add a percentage of maximum energy shield to your stun or ailment threshold add a percentage of maximum mana to your stun or ailment threshold instead$",
+      "mods": [
+        {
+          "name": "StunAndAilmentThresholdESAddedUsesMana",
+          "type": "FLAG",
+          "value": true
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json Indomitable Will (node 16498)",
+      "source_note": "Keystone flag consumed by calc::stun and calc::sidebar to evaluate EnergyShield-percentage Stun/Ailment threshold additions against maximum Mana instead (Freeze Threshold additions still use Energy Shield).",
+      "examples": [
+        "Modifiers which add a percentage of maximum Energy Shield to your Stun or Ailment Threshold add a percentage of maximum Mana to your Stun or Ailment Threshold instead"
       ]
     }
   ]

@@ -85,7 +85,6 @@ node.16109	12% increased [Impale] [BuffMagnitude|Magnitude]
 node.162	8% increased Damage with [Ambushing] Skills
 node.16234	15% increased Damage if you have used a skill from [ReadyStance|Ready Stance] [Recently]
 node.16276	Body Armour grants 60% increased [Glory] generation
-node.16330	Recover 3% of maximum Life on Kill if you have used a Life [Flask] in the past 8 seconds
 node.16506	20% increased [ElementalAilments|Elemental] [AilmentApplication|Ailment Application] if you have [Shapeshift|Shapeshifted] to an Animal form [Recently]
 node.16981	30% increased effect of [Intimidate] inflicted by [Boosted|Boosted Skills]
 node.16981	[Boosted|Boosted Skills] have a 50% chance to [Intimidate] on hit

@@ -102,6 +102,7 @@ pub(crate) fn apply_condition_implications(mut cfg: CalcConfig) -> CalcConfig {
     if cfg.condition("EnemyIgnited") {
         cfg = cfg.with_condition("EnemyBurning", true);
     }
+    pobr_calc::calc::env_finalize::apply_past_8s_condition_implications(&mut cfg);
     cfg
 }
 

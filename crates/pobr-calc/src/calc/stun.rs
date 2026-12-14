@@ -11,7 +11,7 @@
 
 use pobr_data::prelude::*;
 
-use crate::{CalcConfig, ModDb};
+use crate::{CalcConfig, ModDb, ModTag};
 
 use super::round;
 
@@ -90,8 +90,39 @@ pub fn calc_stun_threshold(db: &ModDb, cfg: &CalcConfig, inp: &StunInputs) -> f6
     stun_threshold_terms(db, cfg, inp).value()
 }
 
+pub(crate) fn sum_threshold_base(db: &ModDb, cfg: &CalcConfig, name: &str, mana: f64) -> f64 {
+    if !db.flag(cfg, "StunAndAilmentThresholdESAddedUsesMana") {
+        return db.sum_by_name(ModType::Base, cfg, &[name]);
+    }
+    let mut cfg_mana = cfg.clone();
+    cfg_mana.stats.insert("EnergyShield".into(), mana);
+    cfg_mana.stats.insert("MaximumEnergyShield".into(), mana);
+    let mut sum = 0.0;
+    for m in db.named(name) {
+        if m.mod_type != ModType::Base || !m.matches(cfg) {
+            continue;
+        }
+        let uses_es_percent = m.tags.iter().any(|tag| {
+            matches!(
+                tag,
+                ModTag::PercentStat { stat, .. }
+                    if stat
+                        .split('|')
+                        .any(|part| matches!(part, "EnergyShield" | "MaximumEnergyShield"))
+            )
+        });
+        let eval_cfg = if uses_es_percent { &cfg_mana } else { cfg };
+        if let Some(val) = m.effective_number(eval_cfg) {
+            if val != 0.0 {
+                db.note_used(m);
+            }
+            sum += val;
+        }
+    }
+    sum
+}
+
 pub fn stun_threshold_terms(db: &ModDb, cfg: &CalcConfig, inp: &StunInputs) -> StunThresholdTerms {
-    let names = ["StunThreshold"];
     let base = if db.flag(cfg, "StunThresholdBasedOnEnergyShieldInsteadOfLife") {
         let pct = db.sum_by_name(ModType::Base, cfg, &["StunThresholdEnergyShieldPercent"]);
         inp.energy_shield * pct / 100.0
@@ -108,13 +139,18 @@ pub fn stun_threshold_terms(db: &ModDb, cfg: &CalcConfig, inp: &StunInputs) -> S
     };
     let base = if db.flag(cfg, "AddESToStunThreshold") {
         let pct = db.sum_by_name(ModType::Base, cfg, &["ESToStunThresholdPercent"]);
-        base + inp.energy_shield * pct / 100.0
+        let pool = if db.flag(cfg, "StunAndAilmentThresholdESAddedUsesMana") {
+            inp.mana
+        } else {
+            inp.energy_shield
+        };
+        base + pool * pct / 100.0
     } else {
         base
     };
-    let flat = db.sum_by_name(ModType::Base, cfg, &names);
-    let inc = 1.0 + db.sum_by_name(ModType::Inc, cfg, &names) / 100.0;
-    let more = db.more_by_name(cfg, &names);
+    let flat = sum_threshold_base(db, cfg, "StunThreshold", inp.mana);
+    let inc = 1.0 + db.sum_by_name(ModType::Inc, cfg, &["StunThreshold"]) / 100.0;
+    let more = db.more_by_name(cfg, &["StunThreshold"]);
     StunThresholdTerms {
         base,
         flat,

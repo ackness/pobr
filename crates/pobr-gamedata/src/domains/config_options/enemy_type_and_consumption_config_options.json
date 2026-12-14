@@ -162,6 +162,132 @@
         }
       ],
       "verified": true
+    },
+    {
+      "var": "conditionConsumedEnduranceChargePast8Seconds",
+      "input_type": "check",
+      "section": "When In Combat",
+      "label": "Consumed an Endurance Charge in the past 8s?",
+      "tooltip": "Declares that you have consumed an Endurance Charge within the past 8 seconds.",
+      "visibility": {
+        "if_cond": [
+          "ConsumedEnduranceChargePast8Seconds"
+        ]
+      },
+      "effects": [
+        {
+          "target": "player",
+          "name": "Condition:ConsumedEnduranceChargePast8Seconds",
+          "mod_type": "FLAG",
+          "value_bool": true
+        }
+      ],
+      "verified": true
+    },
+    {
+      "var": "conditionConsumedFrenzyChargePast8Seconds",
+      "input_type": "check",
+      "section": "When In Combat",
+      "label": "Consumed a Frenzy Charge in the past 8s?",
+      "tooltip": "Declares that you have consumed a Frenzy Charge within the past 8 seconds.",
+      "visibility": {
+        "if_cond": [
+          "ConsumedFrenzyChargePast8Seconds"
+        ]
+      },
+      "effects": [
+        {
+          "target": "player",
+          "name": "Condition:ConsumedFrenzyChargePast8Seconds",
+          "mod_type": "FLAG",
+          "value_bool": true
+        }
+      ],
+      "verified": true
+    },
+    {
+      "var": "conditionConsumedPowerChargePast8Seconds",
+      "input_type": "check",
+      "section": "When In Combat",
+      "label": "Consumed a Power Charge in the past 8s?",
+      "tooltip": "Declares that you have consumed a Power Charge within the past 8 seconds.",
+      "visibility": {
+        "if_cond": [
+          "ConsumedPowerChargePast8Seconds"
+        ]
+      },
+      "effects": [
+        {
+          "target": "player",
+          "name": "Condition:ConsumedPowerChargePast8Seconds",
+          "mod_type": "FLAG",
+          "value_bool": true
+        }
+      ],
+      "verified": true
+    },
+    {
+      "var": "conditionUsedLifeFlaskPast8Seconds",
+      "input_type": "check",
+      "section": "When In Combat",
+      "label": "Used a Life Flask in the past 8s?",
+      "tooltip": "Declares that you have used a Life Flask within the past 8 seconds (active or expired).",
+      "visibility": {
+        "if_cond": [
+          "UsedLifeFlaskPast8Seconds"
+        ]
+      },
+      "effects": [
+        {
+          "target": "player",
+          "name": "Condition:UsedLifeFlaskPast8Seconds",
+          "mod_type": "FLAG",
+          "value_bool": true
+        }
+      ],
+      "verified": true
+    },
+    {
+      "var": "conditionUsedManaFlaskPast8Seconds",
+      "input_type": "check",
+      "section": "When In Combat",
+      "label": "Used a Mana Flask in the past 8s?",
+      "tooltip": "Declares that you have used a Mana Flask within the past 8 seconds (active or expired).",
+      "visibility": {
+        "if_cond": [
+          "UsedManaFlaskPast8Seconds"
+        ]
+      },
+      "effects": [
+        {
+          "target": "player",
+          "name": "Condition:UsedManaFlaskPast8Seconds",
+          "mod_type": "FLAG",
+          "value_bool": true
+        }
+      ],
+      "verified": true
+    },
+    {
+      "var": "conditionUsedFlaskPast8Seconds",
+      "input_type": "check",
+      "section": "When In Combat",
+      "label": "Used a Flask in the past 8s?",
+      "tooltip": "Declares that you have used any Flask within the past 8 seconds (active or expired).",
+      "visibility": {
+        "if_cond": [
+          "UsedFlaskPast8Seconds"
+        ]
+      },
+      "effects": [
+        {
+          "target": "player",
+          "name": "Condition:UsedFlaskPast8Seconds",
+          "mod_type": "FLAG",
+          "value_bool": true
+        }
+      ],
+      "verified": true
     }
   ]
 }
