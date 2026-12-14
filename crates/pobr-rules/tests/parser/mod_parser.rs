@@ -3436,3 +3436,145 @@ fn season_1_0_wording_fallbacks_and_rules_parse_cleanly() {
         assert!(out.mods.is_empty(), "{no_op_line}: {out:?}");
     }
 }
+
+#[test]
+fn season_1_0_batch_2a_skill_type_and_mechanic_rules_parse_cleanly() {
+    let table = crate::support::test_skill_type_table();
+    let skill_type_tag = |name: &str| ModTag::SkillTypes(table.from_name(name).unwrap());
+
+    let ballista = parse_mod("+1 to Ballista Totem Limit").unwrap();
+    assert!(ballista.is_complete());
+    assert_eq!(ballista.mods[0].name.as_str(), "ActiveBallistaLimit");
+    assert_eq!(ballista.mods[0].mod_type, ModType::Base);
+    assert_eq!(ballista.mods[0].value, ModValue::Number(1.0));
+    assert_eq!(
+        ballista.mods[0].tags,
+        vec![skill_type_tag("TotemsAreBallistae")]
+    );
+
+    let melee_totem =
+        parse_mod("+1 to maximum number of Summoned Totems which use Melee Attacks").unwrap();
+    assert!(melee_totem.is_complete());
+    assert_eq!(melee_totem.mods[0].name.as_str(), "ActiveTotemLimit");
+    assert_eq!(melee_totem.mods[0].mod_type, ModType::Base);
+    assert_eq!(melee_totem.mods[0].value, ModValue::Number(1.0));
+    assert_eq!(
+        melee_totem.mods[0].flags,
+        ModFlags::ATTACK | ModFlags::MELEE
+    );
+
+    let mana_leech = parse_mod("Leech Mana 10% faster").unwrap();
+    assert!(mana_leech.is_complete());
+    assert_eq!(mana_leech.mods[0].name.as_str(), "ManaLeechRate");
+    assert_eq!(mana_leech.mods[0].mod_type, ModType::Inc);
+    assert_eq!(mana_leech.mods[0].value, ModValue::Number(10.0));
+
+    let warcry_cd = parse_mod("Warcries do not expend their Cooldown when used").unwrap();
+    assert!(warcry_cd.is_complete());
+    assert_eq!(warcry_cd.mods[0].name.as_str(), "CooldownBypass");
+    assert_eq!(warcry_cd.mods[0].mod_type, ModType::Flag);
+    assert_eq!(warcry_cd.mods[0].value, ModValue::Bool(true));
+    assert_eq!(warcry_cd.mods[0].tags, vec![skill_type_tag("Warcry")]);
+
+    let falcon =
+        parse_mod("1% increased Attack Speed per 20 Dexterity, up to a maximum of 12%").unwrap();
+    assert!(falcon.is_complete());
+    assert_eq!(falcon.mods[0].name.as_str(), "AttackSpeed");
+    assert_eq!(falcon.mods[0].mod_type, ModType::Inc);
+    assert_eq!(falcon.mods[0].value, ModValue::Number(1.0));
+    assert_eq!(
+        falcon.mods[0].tags,
+        vec![ModTag::PerStat {
+            stat: "Dexterity".into(),
+            div: 20.0,
+            limit: Some(12.0),
+            limit_var: None,
+            actor: None,
+        }]
+    );
+
+    for (line, name, mod_type, val, st) in [
+        (
+            "Fragment Skills deal 50% increased Damage",
+            "Damage",
+            ModType::Inc,
+            50.0,
+            "Fragment",
+        ),
+        (
+            "Fragment Skills have 15% increased Freeze Buildup",
+            "EnemyFreezeBuildup",
+            ModType::Inc,
+            15.0,
+            "Fragment",
+        ),
+        (
+            "Fragment Skills have 8% increased Area of Effect",
+            "AreaOfEffect",
+            ModType::Inc,
+            8.0,
+            "Fragment",
+        ),
+        (
+            "Fragment Skills fire 1 additional Projectiles",
+            "ProjectileCount",
+            ModType::Base,
+            1.0,
+            "Fragment",
+        ),
+        (
+            "Skills which create Fissures deal 12% increased Damage",
+            "Damage",
+            ModType::Inc,
+            12.0,
+            "CreatesFissure",
+        ),
+        (
+            "Skills which create Fissures have 10% increased Duration",
+            "Duration",
+            ModType::Inc,
+            10.0,
+            "CreatesFissure",
+        ),
+        (
+            "Invocation Spells have 50% increased Critical Damage Bonus",
+            "CriticalStrikeMultiplier",
+            ModType::Inc,
+            50.0,
+            "Invocation",
+        ),
+    ] {
+        let out = parse_mod(line).unwrap();
+        assert!(out.is_complete(), "{line}: {out:?}");
+        assert_eq!(out.mods[0].name.as_str(), name, "{line}");
+        assert_eq!(out.mods[0].mod_type, mod_type, "{line}");
+        assert_eq!(out.mods[0].value, ModValue::Number(val), "{line}");
+        assert_eq!(out.mods[0].tags, vec![skill_type_tag(st)], "{line}");
+    }
+
+    let freeze_ignited =
+        parse_mod("1% increased Freeze Buildup inflicted on Ignited targets").unwrap();
+    assert!(freeze_ignited.is_complete());
+    assert_eq!(freeze_ignited.mods[0].name.as_str(), "EnemyFreezeBuildup");
+    assert_eq!(
+        freeze_ignited.mods[0].tags,
+        vec![ModTag::condition("EnemyIgnited", false)]
+    );
+
+    for unmodelled in [
+        "Fragment Skills have 10% reduced Detonation Time",
+        "Fragment Skills have 30% increased Detonation Time",
+        "10% Surpassing Chance to create an additional Fissure",
+        "12% Surpassing Chance for Fissures to Branch an additional time",
+        "Hazards have 15% Surpassing Chance to Rearm",
+        "Traps have 5% Surpassing Chance to Rearm",
+        "10% increased Jagged Ground Duration",
+        "Hits taken while Sprinting only cause 35% Heavy Stun buildup",
+        "Movement Speed bonus from Sprinting is halved",
+        "15% chance to not destroy Corpses when Consuming them",
+    ] {
+        let out = parse_mod(unmodelled).unwrap();
+        assert!(out.is_complete(), "{unmodelled}: {out:?}");
+        assert!(out.mods.is_empty(), "{unmodelled}: {out:?}");
+    }
+}

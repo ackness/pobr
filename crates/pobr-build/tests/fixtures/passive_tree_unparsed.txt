@@ -22,7 +22,6 @@ node.11376	Enemies your [Undead] [Minion|Minions] [Critical|Critically] [Hit] ha
 node.11428	[Archon] Buffs also grant 30% increased [CriticalDamageBonus|Critical Damage Bonus]
 node.11526	50% increased [CriticalDamageBonus|Critical Damage Bonus] after 7 metres
 node.11526	Arrows gain [CriticalDamageBonus|Critical Damage Bonus] as they travel farther, up to
-node.1155	30% [Surpassing|Surpassing Chance] to create an additional Fissure
 node.11556	[Shade|Shades] have 15% increased maximum Life
 node.11578	[Shock|Shocking] [Hit|Hits] have a 50% chance to also Shock enemies in a 1.5 metre radius
 node.11641	Grants Skill: <underline>{Virtuous Barrier}
@@ -53,23 +52,18 @@ node.13724	8% increased Movement Speed while in [Stealth]
 node.13844	1% increased [Chaos|Chaos Damage over Time] per 1% Capped [Chaos|Chaos Resistance]
 node.13864	[Shade|Shades] have 15% increased maximum Life
 node.13890	15% [Surpassing] chance to extract an additional [Impale]
-node.13918	[Fragment] Skills have 10% increased [DetonationTime|Detonation Time]
 node.1403	10% increased Life Regeneration rate per [Hazard] [Trigger|Triggered] in the past 8 seconds, up to 30%
 node.1403	10% increased Mana Regeneration rate per [Hazard] [Trigger|Triggered] in the past 8 seconds, up to 30%
 node.14131	Grants Skill: <underline>{Ruzhan's Fury}
 node.14265	5% reduced Movement Speed Penalty from using Fire Skills while moving
 node.143	Remove [Ignite] on you when you use a Mana [Flask]
 node.14343	[DamagingAilments|Damaging Ailments] Cannot Be inflicted on you while you already have one
-node.14383	[ManaLeech|Leech] Mana 10% faster
-node.14391	[Fragment] Skills have 8% increased Area of Effect
 node.14460	When you become Honourbound, gain a random non-damaging [Shrine] buff for 20 seconds
 node.14559	20% chance to gain a [Charges|Power Charge] when your [Shade|Shades] die
 node.14559	When you create a [Shade] consume all your [Charges|Power Charges] to create an additional [Shade] per [Charges|Power Charge] consumed
-node.1466	15% [Surpassing|Surpassing Chance] to create an additional Fissure
 node.14715	[Shade|Shades] have 15% increased maximum Life
 node.14777	100% increased [StunThreshold|Stun Threshold] during [Empowered] [Attack|Attacks]
 node.14777	[Empowered] [Attack|Attacks] have 50% increased [Stun] Buildup
-node.14790	Skills which create Fissures deal 12% increased Damage
 node.14799	Enemies you Kill inflict 20% of their [Decay] on another enemy within 3 metres
 node.14865	20% increased effect of [Intimidate]
 node.1502	Remove a [Curse] after Channelling for 2 seconds
@@ -87,7 +81,6 @@ node.15622	• Chosen Skill has 100% increased [Ward|Runic Ward] Cost [Efficienc
 node.15740	30% chance to gain a random [ElementalInfusion|Elemental Infusion] when you use a Mana [Flask]
 node.1594	[Plant|Overgrow] allied [Plant|Plants] in your [Presence] when you use a [Flask]
 node.15991	Immune to [Shock] while affected by an [Archon] [Buff]
-node.16024	[Invoke|Invocation] [Spell|Spells] have 20% increased [CriticalDamageBonus|Critical Damage Bonus]
 node.16109	12% increased [Impale] [BuffMagnitude|Magnitude]
 node.162	8% increased Damage with [Ambushing] Skills
 node.16234	15% increased Damage if you have used a skill from [ReadyStance|Ready Stance] [Recently]
@@ -101,12 +94,10 @@ node.1718	10% chance to [Aggravate] [Bleeding] on targets you [Hit] with [Attack
 node.17236	12% increased damage with [Shade|Shades]
 node.17246	15% [Surpassing] chance to extract an additional [Impale]
 node.17330	20% chance for [Bleeding] to be [Aggravate|Aggravated] when Inflicted against Enemies on [JaggedGround|Jagged Ground]
-node.17330	40% increased [JaggedGround|Jagged Ground] Duration
 node.17356	Grants Skill: <underline>{Hollow Resonance}
 node.1739	Grants Skill: <underline>{Hollow Form}
 node.17600	[LifeLeech|Leeching Life] from your [Hit|Hits] causes your [Companion] to also Leech the [LeechSameAmount|same amount] of Life
 node.17646	[DecimatingStrike|Decimating Strike]
-node.17725	[Fragment] Skills have 35% increased [Freeze|Freeze Buildup]
 node.17754	Grants Skill: <underline>{Summon Infernal Hound}
 node.18081	Damage Penetrates 20% [ElementalDamage|Elemental] [Resistances] for each time you've used a Skill that Requires [Glory] in the past 6 seconds
 node.18255	[Shade|Shades] have 15% increased maximum Life
@@ -116,13 +107,9 @@ node.18286	You can apply +2 Maximum [Impale|Impales] on targets
 node.18357	4% increased [Impale] [BuffMagnitude|Magnitude] per [Impale] you have extracted in the past 8 seconds, up to 40%
 node.18378	[Projectile|Projectiles] have 50% additional chance to [Chain]
 node.18378	[Repeat|Repeatable] [Attack|Attacks] have 20% chance to [Repeat] an additional time
-node.18394	Skills which create Fissures deal 12% increased Damage
 node.18419	+1% to [MaximumResistances|Maximum Elemental Resistances] while you have a [Totem]
-node.18472	[Fragment] Skills have 10% reduced [DetonationTime|Detonation Time]
-node.18737	[Fragment] Skills have 15% increased [Freeze|Freeze Buildup]
 node.18826	Grants Skill: <underline>{Keeper of the Flame}
 node.18849	[DamageTypes|All Damage] from [Hit|Hits] [Contributes|Contributes] to [Chill] Magnitude
-node.19094	[Fragment] Skills have 8% increased Area of Effect
 node.19183	25% increased [BuffMagnitude|Magnitude] of [Bleeding] you inflict if you have consumed Bleeding [Recently]
 node.19195	Remove [Shock] on you when you use a Mana [Flask]
 node.19206	+1 to [Shade] Limit
@@ -137,18 +124,13 @@ node.20159	Grants Skill: <underline>{Assassin's Mark}
 node.2021	30% of Mana Recovery from [Flask|Flasks] also applies to Life
 node.20236	3% increased Movement Speed while in [Stealth]
 node.2024	15% increased Damage with [Ambushing] Skills
-node.20251	20% [Surpassing|Surpassing Chance] to create an additional Fissure
 node.20495	[Withered] also causes enemies to deal 1% reduced Damage
 node.20511	[Empowered] [Attack|Attacks] [Gain] 15% of [Physical] Damage as Extra [Fire] damage
 node.20677	Collect all [Remnant|Remnants] in your [Presence] when [Stealth] breaks
-node.20850	Skills which create Fissures have 10% increased Duration
-node.20989	10% [Surpassing|Surpassing Chance] to create an additional Fissure
-node.21184	10% [Surpassing|Surpassing Chance] to create an additional Fissure
 node.21206	[Burning] Enemies you kill have a 5% chance to Explode, dealing a
 node.21206	tenth of their maximum Life as [Fire] Damage
 node.21251	25% Chance to revive a random Permanent [Minion] whenever you use a [Command|Command] Skill
 node.21377	17% increased [Decay] inflicted
-node.21426	10% [Surpassing|Surpassing Chance] to create an additional Fissure
 node.21453	10% chance to Defend with 200% of [Armour]
 node.21507	15% increased Damage if you have used a skill from [ReadyStance|Ready Stance] [Recently]
 node.21748	Your [Curse|Curses] have 20% increased [BuffEffect|Effect] if 50% of [Curse] Duration expired
@@ -183,7 +165,6 @@ node.23935	Enemies killed by your [Melee] [Totem|Totems] have a 10% chance to Ex
 node.24344	Skills that have consumed a [Charges|Frenzy Charge] [Gain] 15% of Damage as Extra [Lightning] Damage
 node.24387	20% increased Sand Disk Travel Distance
 node.24387	Sand Disks have 20% reduced Area of Effect
-node.24420	[Fragment] Skills deal 10% increased Damage
 node.24438	50% reduced duration of [Ignite|Ignites] inflicted on you while you have a [Totem]
 node.24491	[Invoke|Invocated] [Spell|Spells] have 40% chance to consume half as much [Energy]
 node.2511	[Critical|Critical Hits] [ArmourBreak|Break] 25% increased [Armour|Armour]
@@ -192,14 +173,12 @@ node.25226	20% increased Mana Regeneration rate while in [Stealth]
 node.25239	Grants Skill: <underline>{Demon Form}
 node.25344	Enemies within 10 metres have 15% reduced [Stealth] detection range
 node.25619	[Blind] you inflict with [Hit|Hits] against Enemies is also applied to You
-node.25620	15% chance to not destroy [Corpse|Corpses] when Consuming them
 node.25653	Grants Skill: <underline>{Kelari's Judgement}
 node.25683	Grants Skill: <underline>{Ruzhan's Reckoning}
 node.25781	[Leech] recovers based on [Chaos] Damage as well as [Physical] Damage
 node.25823	50% more [Armour] from Equipped Boots while you have a [Totem]
 node.26214	66% less effect of [Archon] [Buff|Buffs] on you
 node.26282	Grants Skill: <underline>{Exsanguinate}
-node.26339	+1 to maximum number of Summoned [Totem|Totems] which use [Melee|Melee Attacks]
 node.26479	You cannot be [LightStun|Light Stunned] if you've been [Stun|Stunned] [Recently]
 node.26638	Grants Skill: <underline>{Temporal Rift}
 node.26959	Tempests destroyed by [Projectile|Projectiles] [Trigger] Icy Slam under enemies within their radius
@@ -229,19 +208,16 @@ node.28254	Central [Projectile] of Owl Feather-[Empowered] Skills leaves a trail
 node.28254	Vivid Stags leap towards enemies
 node.28272	20% increased Skill Effect Duration for [Plant|Plant] Skills
 node.28329	[Fragment] Skills fire 3 additional [Projectile|Projectiles] if no [Fragment|Fragments] have been triggered [Recently]
-node.28329	[Fragment] Skills have 25% increased [Freeze|Freeze Buildup]
 node.28722	[Critical|Critical Hits] [ArmourBreak|Break] 25% increased [Armour|Armour]
 node.28745	Grants Skill: <underline>{Apocalypse}
 node.29066	[Ignite|Ignites] you inflict [AilmentSpread|spread] to other Enemies that
 node.29066	stay within 1.5 metres for 0.5 seconds
-node.29288	[Invoke|Invocation] [Spell|Spells] have 50% increased [CriticalDamageBonus|Critical Damage Bonus]
 node.29307	Gain 1 [Killstreak] per [Power] of slain enemies
 node.29322	You discovered Maligaro's Workshop and stole the Black Venom, granting:
 node.29322	• [Chaos] area damage dealt when Extracting [Impale|Impales] inflicts [Neurotoxin]
 node.29322	• [Impale|Impales] inflicted are [SpectralImpale|Spectral]
 node.29453	20% reduced additional [LifeLoss|Life Loss] from [CorruptedBlood|Corrupted Blood]
 node.29530	Skills that have consumed a [Charges|Frenzy Charge] [Gain] 15% of Damage as Extra [Fire] Damage
-node.29646	10% [Surpassing|Surpassing Chance] to create an additional Fissure
 node.2967	Enemies [Pinned] by you deal 25% reduced Damage
 node.2967	[Curse|Curses] on Enemies [Pinned] by you do not expire
 node.29675	10% reduced Movement Speed Penalty while [ReadyStance|Readied]
@@ -249,23 +225,15 @@ node.29726	10% chance per [Ailments|Ailment] on Enemies you kill to gain a Coold
 node.29881	Gain [ArcaneSurge|Arcane Surge] when you [Shapeshift] to Human form after
 node.29881	being [Shapeshift|Shapeshifted] for at least 8 seconds
 node.2993	12% increased Damage while a [BuriedBlade|Buried Blade] is in your [Presence]
-node.30118	Skills which create Fissures have 10% increased Duration
 node.30233	Grants Skill: <underline>{Ritual Sacrifice}
 node.30395	[Fragment|Fragments] have a 20% chance to [DetonationTime|Detonate] a second time
-node.30408	[Hazard|Hazards] have 15% [Surpassing|Surpassing Chance] to [Rearm]
-node.30539	5% chance to not destroy [Corpse|Corpses] when Consuming them
 node.30904	[Hit] damage is taken from Mana before Life if your current Mana is higher than your current Life
 node.30998	20% increased Damage with [Ambushing] Skills
 node.31116	Grants Skill: <underline>{Void Illusion}
 node.31129	[Minion|Minions] [Reviving|Revive] 35% faster if all your [Minion|Minions] are [Companion|Companions]
-node.31172	1% increased [Attack] Speed per 20 [Dexterity], up to a maximum of 12%
 node.31288	12% increased [Impale] [BuffMagnitude|Magnitude]
-node.31356	[Fragment] Skills fire 1 additional [Projectile|Projectiles]
-node.31356	[Fragment] Skills have 30% reduced [DetonationTime|Detonation Time]
 node.31755	You can apply +5 Maximum [Impale|Impales] on targets
 node.31840	[Shade|Shades] have 15% increased maximum Life
-node.32094	[Fragment] Skills deal 50% increased Damage
-node.32094	[Fragment] Skills have 30% increased [DetonationTime|Detonation Time]
 node.32443	12% increased [Impale] [BuffMagnitude|Magnitude]
 node.326	8% increased [Attack] Area of Effect while wielding a [Quarterstaff]
 node.32654	20% increased [Immobilised|Immobilisation] Buildup with [Ambushing] Skills
@@ -278,16 +246,12 @@ node.32905	Non-Keystone Passive Skills in Medium Radius of allocated Keystone Pa
 node.32979	+3 to [BuriedBlade|Buried Blade] [Limit]
 node.33093	4% increased Cast Speed for each different [Spell] you've Cast in the last eight seconds
 node.33104	17% increased [Decay] inflicted
-node.33137	10% increased [JaggedGround|Jagged Ground] Duration
 node.33216	Skills used while [ReadyStance|Readied] have 40% increased [Bleeding|Bleeding] [BuffMagnitude|Magnitude]
 node.33229	Lose 1 [Defiler] when you take [Physical] Damage from a [Hit]
 node.33229	Take -150 Physical Damage from Hits while you have [Defiler]
-node.33438	Skills which create Fissures deal 12% increased Damage
-node.33496	12% [Surpassing|Surpassing Chance] for Fissures to Branch an additional time
 node.33711	15% increased [Shade] duration
 node.33755	10% chance to [Withered|Wither] on [Hit] for 4 seconds per [NecroticPoison|Necrotic Poison] on targets
 node.338	[Invoke|Invocated] skills have 30% increased Maximum [Energy]
-node.33829	[Fragment] Skills have 15% increased [Freeze|Freeze Buildup]
 node.33852	5% reduced Movement Speed Penalty from using Cold Skills while moving
 node.3418	12% increased [Impale] [BuffMagnitude|Magnitude]
 node.34207	Grants Skill: <underline>{Ruzhan, the Blazing Sword}
@@ -304,10 +268,7 @@ node.34908	[Deflect|Deflected] [Hit|Hits] cannot inflict [Bleeding] on you
 node.34908	[Deflect|Deflected] [Hit|Hits] cannot inflict [Maim] on you
 node.35046	Final [Cascadable|Echo] of [Cascadable|Cascadable] [Spell|Spells] also [Cascadable|Cascades] to either side of the targeted Area along a random axis
 node.3516	15% increased Damage if you have used a skill from [ReadyStance|Ready Stance] [Recently]
-node.35220	30% [Surpassing|Surpassing Chance] for Fissures to Branch an additional time
 node.35225	10% reduced Movement Speed Penalty while [ReadyStance|Readied]
-node.35289	Skills which create Fissures deal 12% increased Damage
-node.35304	[Trap|Traps] have 5% [Surpassing|Surpassing Chance] to [Rearm]
 node.35417	40% increased [ElementalAilments|Elemental] [AilmentApplication|Ailment Application] if you have [Shapeshift|Shapeshifted] to an Animal form [Recently]
 node.35965	15% increased Damage with [Ambushing] Skills
 node.3605	Grants Skill: <underline>{Time Snap}
@@ -319,13 +280,10 @@ node.3663	The next [Fire] [Spell] you cast yourself after using a [Warcry] is [A
 node.36630	10% chance for [Attack|Attacks] to [Maim|Maim] on [Hit] against [Bleeding|Bleeding] Enemies
 node.36659	You can [ArmourOverbreak|Break Enemy Armour to below 0]
 node.36659	[ArmourBreak|Fully Broken Armour] you inflict increases all Damage Taken from [Hit|Hits] instead
-node.36723	[Fragment] Skills have 15% increased [Freeze|Freeze Buildup]
 node.36776	Your [Shade|Shades] are [SpectralShade|Spectral]
 node.36891	Non-[Rarity|Unique] Time-Lost [Jewel|Jewels] have 40% increased radius
-node.36894	10% increased [JaggedGround|Jagged Ground] Duration
 node.3698	Enemies in [JaggedGround|Jagged Ground] you create take 10% increased Damage
 node.37	[Hit|Hits] from your Sand Disks inflict 1 [WindBlades|Wind Blade]
-node.3700	[Fragment] Skills have 15% increased [Freeze|Freeze Buildup]
 node.3704	Break enemy [Concentration] on [Hit] equal to 100% of Damage Dealt
 node.3704	Enemies have Maximum [Concentration] equal to 30% of their Maximum Life
 node.3704	Enemies regain 10% of [Concentration] every second if they haven't lost [Concentration] in the past 5 seconds
@@ -334,7 +292,6 @@ node.37046	Grants Skill: <underline>{Blood Boil}
 node.37078	10% chance for Enemies you Kill to Explode, dealing 100%
 node.37078	Chance is doubled against [Undead] and Demons
 node.37078	of their maximum Life as [Physical] Damage
-node.37260	[Fragment] Skills deal 10% increased Damage
 node.37523	[Totem|Totems] only use Skills when you fire an [Attack] [Projectile]
 node.37548	15% [Surpassing] chance to extract an additional [Impale]
 node.37563	15% increased [Impale] [BuffMagnitude|Magnitude]
@@ -405,10 +362,7 @@ node.42354	15% increased Sand Disk Travel Distance
 node.42441	When you Consume a [Charges|Charge], [Trigger] Elemental Surge to gain 1 [Surge|Cold Surge]
 node.42441	When you Consume a [Charges|Charge], [Trigger] Elemental Surge to gain 1 [Surge|Fire Surge]
 node.42441	When you Consume a [Charges|Charge], [Trigger] Elemental Surge to gain 1 [Surge|Lightning Surge]
-node.42984	10% [Surpassing|Surpassing Chance] to create an additional Fissure
 node.43090	20% increased [Electrocute|Electrocution] Duration
-node.43235	12% [Surpassing|Surpassing Chance] for Fissures to Branch an additional time
-node.43238	[Hazard|Hazards] have 5% [Surpassing|Surpassing Chance] to [Rearm]
 node.43250	+1% to [MaximumResistances|Maximum Resistances] of each [ElementalDamage|Elemental] Damage Type you have been [Hit] with [Recently]
 node.4331	The next [Attack] you use within 4 seconds after [HeavyStun|Heavy Stunning] a [Rarity|Rare or Unique] Enemy is [AncestralBoost|Ancestrally Boosted]
 node.43370	Gain [SandGladiator|Champion of Sarn] for 8 seconds when you enter a [ReadyStance|Sand Stance]
@@ -419,11 +373,8 @@ node.43592	5% increased Sand Disk Travel Distance
 node.4367	Dodging can expend up to 3 Owl Feathers, granting Primal Bounty 100% more
 node.4367	Gain Owl Feathers 50% faster
 node.4367	[Empowered|Empowerment] effect per additional Feather expended
-node.43720	[ManaLeech|Leech] Mana 8% faster
-node.43778	10% increased [JaggedGround|Jagged Ground] Duration
 node.43791	When a [Banner] expires, recover 15% of the [Glory] required for that Banner
 node.43857	12% increased Damage while a [BuriedBlade|Buried Blade] is in your [Presence]
-node.43938	[Trap|Traps] have 5% [Surpassing|Surpassing Chance] to [Rearm]
 node.43939	Enemies [Ignite|Ignited] by you permanently take 1% increased [Fire] Damage for each second they have ever been [Ignite|Ignited] by you, up to a maximum of 10%
 node.44005	6% increased Cast Speed for each different [Spell] you've Cast in the last eight seconds
 node.4423	50% chance to [Withered|Wither] on [Hit] for 4 seconds with [Ambushing] [Dagger] Skills
@@ -452,14 +403,11 @@ node.46444	[ParriedDebuff|Parried] [Debuff] lasts for an additional +1 second
 node.46454	Attribute Passive Skills can instead grant 5% increased Cost [Efficiency]
 node.46454	Attribute Passive Skills can instead grant 5% increased Damage
 node.46454	Attribute Passive Skills can instead grant 5% increased [Armour], [Evasion] and [EnergyShield|Energy Shield]
-node.46533	[Fragment] Skills have 10% reduced [DetonationTime|Detonation Time]
 node.46535	Deal up to 40% more Damage to Enemies based on their missing [Concentration]
 node.46565	[Sword] Skills used from [ReadyStance|Ready Stance] have 20% chance to be [Echo|Echoed]
 node.4661	[Banner|Banners] also grant +25% to all [ElementalDamage|Elemental] [Resistances] for affected targets
-node.4664	[Trap|Traps] have 5% [Surpassing|Surpassing Chance] to [Rearm]
 node.46643	17% increased [Decay] inflicted
 node.47097	[Warcry|Warcries] Explode [Corpse|Corpses] dealing 25% of their Life as [Physical] Damage
-node.47097	[Warcry|Warcries] do not expend their Cooldown when used
 node.47184	Grants Skill: <underline>{Manifest Weapon}
 node.47418	Remove a [Curse] on you when you use a Mana [Flask]
 node.47441	Recover 3% of maximum Life when you create an [Offering]
@@ -482,7 +430,6 @@ node.49769	7% chance to Avoid Death from [Hit|Hits]
 node.49770	2% increased [BuffMagnitude|Magnitude] of [Shock] you inflict per [BuriedBlade|Buried Blade] in your [Presence]
 node.49819	1% Increased [Blind|Blind] Effect per [Darkness|Darkness] spent in the last 8 seconds up to 30%
 node.49819	1% Increased [Chaos|Chaos] Damage per [Darkness|Darkness] spent in the last 8 seconds up to 30%
-node.49830	[Fragment] Skills have 8% increased Area of Effect
 node.4985	Recover 50% of maximum Life when you [HeavyStun|Heavy Stun] a [Rarity|Rare or Unique] Enemy
 node.49874	Using a Mana [Flask] grants [Guard] equal to 100% of Flask's recovery amount for 4 seconds
 node.4991	15% increased [Impale] [BuffMagnitude|Magnitude]
@@ -533,7 +480,6 @@ node.535	15% increased Damage with [Ambushing] Skills
 node.53527	[ArmourBreak|Break] 50% of [Armour] on [HeavyStun|Heavy Stunning] an Enemy
 node.53566	[Projectile] [Attack|Attacks] have a 12% chance to fire two additional [Projectile|Projectiles] while moving
 node.53600	35% increased Damage while at least 5 [BuriedBlade|Buried Blades] are in your [Presence]
-node.53628	Skills which create Fissures have 10% increased Duration
 node.53739	[Boosted|Boosted Skills] deal 15% increased Damage
 node.53756	17% increased [Decay] inflicted
 node.53823	25% increased Chance to [Block] if you've [Block|Blocked] a [Hit] with a [ActiveBlocking|Blocking] Skill [Recently]
@@ -545,7 +491,6 @@ node.54838	[Pinned] enemies cannot perform actions
 node.54987	[Freeze] you inflict can be [Consume|Consumed] +1 times before being removed
 node.55114	[Electrocute] you inflict with [Hazard|Hazards] can be [Consume|Consumed] an additional time
 node.55114	[Freeze] you inflict with [Hazard|Hazards] can be [Consume|Consumed] an additional time
-node.55114	[Hazard|Hazards] have 10% [Surpassing|Surpassing Chance] to [Rearm]
 node.55450	[Companion|Companions] in your [Presence] have [Onslaught] while you are [Shapeshift|Shapeshifted]
 node.55483	When you have both [BloodGladiator|Champion of Sarn] and [SandGladiator|Champion of Theopolis] become a [MasterGladiator|Master of the Arena] for 20 seconds instead
 node.55796	[RevealWeakness|Reveal] [Weakness|Weaknesses] against [Rarity|Rare and Unique] enemies
@@ -573,7 +518,6 @@ node.58418	Non-Instant Skills with Cooldowns have +1 Cooldown Use
 node.58646	10% less Damage taken of each [ElementalDamage|Elemental Damage Type] per matching [Adaptation]
 node.58646	[Adaptation|Adapt] to the highest [ElementalDamage|Elemental Damage Type] of each [Hit] you take
 node.58747	Grants Skill: <underline>{Time Freeze}
-node.58817	+1 to [Ballista] [Totem|Totem] Limit
 node.58932	[Sacrifice] 5% of maximum [EnergyShield|Energy Shield] when you Cast a [Spell]
 node.58932	[Sacrifice|Sacrificing] [EnergyShield|Energy Shield] does not interrupt [ESRecharge|Recharge]
 node.59	[Curse|Curses] you inflict have infinite Duration
@@ -581,7 +525,6 @@ node.59214	Enemies you [Curse] cannot Recharge [EnergyShield|Energy Shield]
 node.59263	2% increased [Attack] Speed with Swords per Enemy killed [Recently], up to a maximum of 20%
 node.59372	Your [Hit|Hits] are [CrushingBlow|Crushing Blows]
 node.59781	Immune to [Bleeding] while affected by an [Archon] [Buff]
-node.59909	5% chance to not destroy [Corpse|Corpses] when Consuming them
 node.59913	Grants Skill: <underline>{Called Shots}
 node.60034	Gain 3 [Rage] when you kill a [Bleeding] Enemy
 node.60034	Recover 3% of maximum Life on Killing a [Bleeding] Enemy
@@ -640,8 +583,6 @@ node.65518	Grants Skill: <underline>{Dominate}
 node.665	Enemies you kill on [BloodGround|Blood Ground] have a 10% chance to explode, dealing a tenth of their maximum Life as [Physical] Damage
 node.6655	[Attack] [Hit|Hits] [Aggravate] any [Bleeding] on targets which is older than 4 seconds
 node.6681	[Totem|Totems] Regenerate 2% of maximum Life per second
-node.6842	[Fragment] Skills have 10% reduced [DetonationTime|Detonation Time]
-node.6949	[Fragment] Skills have 10% increased [DetonationTime|Detonation Time]
 node.7040	Grants Skill: <underline>{Liberator's Chariot}
 node.7094	15% increased Damage if you have used a skill from [ReadyStance|Ready Stance] [Recently]
 node.7207	15% increased [Shade] duration
@@ -661,16 +602,13 @@ node.8478	[Hit|Hits] with [Empowered|Empowered Attacks] [Impale|Impale]
 node.8480	17% increased [Decay] inflicted
 node.8827	Skills used while [ReadyStance|Readied] have 30% increased amount [Leech|Leeched]
 node.8916	Enemies you [HeavyStun|Heavy Stun] while [Shapeshift|Shapeshifted] are [Intimidate|Intimidated] for 6 seconds
-node.8987	10% [Surpassing|Surpassing Chance] to create an additional Fissure
 node.9009	20% increased Skill Effect Duration for [Plant|Plant] Skills
-node.901	Skills which create Fissures deal 12% increased Damage
 node.9029	Targets you [Electrocute] are [Shock|Shocked]
 node.9029	[Lightning] damage from [Hit|Hits] [Contributes] to [Electrocute|Electrocution] Buildup
 node.9029	[Lightning] damage from [Hit|Hits] does not [Contributes|Contribute] to [Shock|Shock] Chance
 node.9187	20% increased Damage for each different [Warcry|Warcry] you've used [Recently|Recently]
 node.9290	20% more Area of Effect of Ground Surfaces you create
 node.9290	Increases and reductions to [BuffMagnitude|Magnitude] of [Bleeding|Bleeding] also apply to [BloodGround|Blood Ground] damage over time
-node.9442	[Fragment] Skills deal 10% increased Damage
 node.9512	Sand Disks have 6% increased Area of Effect
 node.9652	20% of Damage taken from [Deflect|Deflected] [Hit|Hits] [Recoup|Recouped] as Life
 node.9675	12% increased Damage while a [BuriedBlade|Buried Blade] is in your [Presence]

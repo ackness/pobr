@@ -696,3 +696,116 @@ fn season_1_0_threshold_life_cost_reservation_and_martial_spell_rules() {
         }
     }
 }
+
+#[test]
+fn season_1_0_batch_2a_ballista_falcon_fissure_fragment_and_warcry_rules() {
+    // 1. +1 to Ballista Totem Limit raises Mortar Cannon ballista totems only, not Spell Totem.
+    let mut ballista = parse_build(
+        r#"<PathOfBuilding2>
+<Build level="80" className="Warrior" ascendClassName="None" mainSocketGroup="1"/>
+<Items activeItemSet="1"><Item id="1">Rarity: NORMAL
+Makeshift Crossbow
+</Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet></Items>
+<Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="2">
+<Gem skillId="MetaMortarCannonPlayer" enabled="true" level="20" quality="0"/>
+<Gem skillId="ClusterGrenadePlayer" enabled="true" level="20" quality="0"/>
+</Skill></SkillSet></Skills></PathOfBuilding2>"#,
+    )
+    .unwrap();
+    ballista.socket_groups[0].main_active_skill = Some(2);
+    let spell_totem = parse_build(
+        r#"<PathOfBuilding2>
+<Build level="80" className="Sorceress" ascendClassName="None" mainSocketGroup="1"/>
+<Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="2">
+<Gem skillId="SummonMetaTotemSpellTotemPlayer" enabled="true" level="20" quality="0"/>
+<Gem skillId="FireballPlayer" enabled="true" level="20" quality="0"/>
+</Skill></SkillSet></Skills></PathOfBuilding2>"#,
+    )
+    .unwrap();
+    let ballista_base = run(&ballista, &[]);
+    let ballista_plus = run(&ballista, &["+1 to Ballista Totem Limit"]);
+    assert!(ballista_plus.unsupported_modifier_texts().is_empty());
+    assert!(ballista_base.output().active_totem_limit > 0.0);
+    assert_eq!(
+        ballista_plus.output().active_totem_limit - ballista_base.output().active_totem_limit,
+        1.0
+    );
+    let spell_totem_base = run(&spell_totem, &[]);
+    assert!(spell_totem_base.output().active_totem_limit > 0.0);
+    assert_eq!(
+        run(&spell_totem, &["+1 to Ballista Totem Limit"])
+            .output()
+            .active_totem_limit,
+        spell_totem_base.output().active_totem_limit
+    );
+
+    // 2. Falcon Technique: 1% Attack Speed per 20 Dexterity, capped at 12%.
+    let atk = build("BoneshatterPlayer").set_item(EquipmentSlot::Weapon1, item("Wooden Club", &[]));
+    let falcon_line = "1% increased Attack Speed per 20 Dexterity, up to a maximum of 12%";
+    let atk_at_240 = run(&atk, &["+240 to Dexterity"]);
+    let falcon_at_240 = run(&atk, &["+240 to Dexterity", falcon_line]);
+    let falcon_at_600 = run(&atk, &["+600 to Dexterity", falcon_line]);
+    assert!(falcon_at_240.unsupported_modifier_texts().is_empty());
+    let ratio_240 = falcon_at_240.output().action_rate / atk_at_240.output().action_rate;
+    assert!(
+        (ratio_240 - 1.12).abs() < 1e-6,
+        "240+ Dex should grant full 12% attack speed cap, got {ratio_240}"
+    );
+    assert!(
+        (falcon_at_600.output().action_rate - falcon_at_240.output().action_rate).abs() < 1e-9,
+        "600 Dex must remain capped at 12%: {} vs {}",
+        falcon_at_240.output().action_rate,
+        falcon_at_600.output().action_rate
+    );
+
+    // 3. Skills which create Fissures deal #% increased Damage boosts Earthshatter only.
+    const FISSURE_DMG: &str = "Skills which create Fissures deal 12% increased Damage";
+    let fissure_skill =
+        build("EarthshatterPlayer").set_item(EquipmentSlot::Weapon1, item("Wooden Club", &[]));
+    let fissure_plain = run(&fissure_skill, &[]);
+    let fissure_modded = run(&fissure_skill, &[FISSURE_DMG]);
+    assert!(fissure_modded.unsupported_modifier_texts().is_empty());
+    let fissure_ratio =
+        fissure_modded.output().total_hit_avg / fissure_plain.output().total_hit_avg;
+    assert!(
+        (fissure_ratio - 1.12).abs() < 1e-6,
+        "Fissure ratio {fissure_ratio}"
+    );
+    let non_fissure =
+        build("BoneshatterPlayer").set_item(EquipmentSlot::Weapon1, item("Wooden Club", &[]));
+    assert_eq!(
+        run(&non_fissure, &[FISSURE_DMG]).output().total_hit_avg,
+        run(&non_fissure, &[]).output().total_hit_avg
+    );
+
+    // 4. Fragment Skills deal #% increased Damage boosts IceFragmentsPlayer only.
+    const FRAGMENT_DMG: &str = "Fragment Skills deal 50% increased Damage";
+    let fragment_skill =
+        build("IceFragmentsPlayer").set_item(EquipmentSlot::Weapon1, item("Crude Bow", &[]));
+    let frag_plain = run(&fragment_skill, &[]);
+    let frag_modded = run(&fragment_skill, &[FRAGMENT_DMG]);
+    assert!(frag_modded.unsupported_modifier_texts().is_empty());
+    assert!(frag_plain.output().total_hit_avg > 0.0);
+    let frag_ratio = frag_modded.output().total_hit_avg / frag_plain.output().total_hit_avg;
+    assert!(
+        (frag_ratio - 1.50).abs() < 1e-6,
+        "Fragment ratio {frag_ratio}"
+    );
+    let spell_skill = build("FireballPlayer");
+    assert_eq!(
+        run(&spell_skill, &[FRAGMENT_DMG]).output().total_hit_avg,
+        run(&spell_skill, &[]).output().total_hit_avg
+    );
+
+    // 5. Warcries do not expend their Cooldown when used bypasses Warcry cooldown cap.
+    let cry = build("SeismicCryPlayer");
+    let cry_plain = run(&cry, &[]);
+    let cry_bypass = run(&cry, &["Warcries do not expend their Cooldown when used"]);
+    assert!(cry_bypass.unsupported_modifier_texts().is_empty());
+    assert!(
+        cry_bypass.output().action_rate > cry_plain.output().action_rate * 5.0,
+        "Warcry cooldown bypass should raise action rate: {} -> {}",
+        cry_plain.output().action_rate,
+        cry_bypass.output().action_rate
+    );
+}

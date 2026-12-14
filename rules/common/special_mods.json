@@ -9388,6 +9388,411 @@
         "Select a clever trick learned in your youth",
         "Select 1 free Weapon Mastery for each Weapon Set"
       ]
+    },
+    {
+      "id": "ballista_totem_limit",
+      "pattern": "^\\+(\\d+) to ballista totem limit$",
+      "mods": [
+        {
+          "name": "ActiveBallistaLimit",
+          "type": "BASE",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "SkillType",
+              "skillType": "SkillType:TotemsAreBallistae"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json Artillery Strike: +1 to Ballista Totem Limit",
+      "source_note": "Adds ActiveBallistaLimit BASE scoped to SkillType:TotemsAreBallistae, consumed by calc::totem::limit_terms via limit_cfg.",
+      "examples": [
+        "+1 to Ballista Totem Limit"
+      ]
+    },
+    {
+      "id": "melee_attack_totem_limit",
+      "pattern": "^\\+(\\d+) to maximum number of summoned totems which use melee attacks$",
+      "mods": [
+        {
+          "name": "ActiveTotemLimit",
+          "type": "BASE",
+          "value": "$1",
+          "flags": [
+            "Attack",
+            "Melee"
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json Ancestral Artifice: +1 to maximum number of Summoned Totems which use Melee Attacks",
+      "source_note": "Adds ActiveTotemLimit BASE gated by Attack and Melee flags, read by calc::totem::limit_terms.",
+      "examples": [
+        "+1 to maximum number of Summoned Totems which use Melee Attacks"
+      ]
+    },
+    {
+      "id": "leech_mana_faster",
+      "pattern": "^leech mana (\\d+(?:\\.\\d+)?)% faster$",
+      "mods": [
+        {
+          "name": "ManaLeechRate",
+          "type": "INC",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json Fuel the Fight: Leech Mana #% faster",
+      "source_note": "Increases ManaLeechRate INC, consumed by calc::survivability leech rate calculation.",
+      "examples": [
+        "Leech Mana 8% faster",
+        "Leech Mana 10% faster"
+      ]
+    },
+    {
+      "id": "warcries_do_not_expend_cooldown",
+      "pattern": "^warcries do not expend their cooldown when used$",
+      "mods": [
+        {
+          "name": "CooldownBypass",
+          "type": "FLAG",
+          "value": true,
+          "tags": [
+            {
+              "type": "SkillType",
+              "skillType": "SkillType:Warcry"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json Warcaller's Bellow: Warcries do not expend their Cooldown when used",
+      "source_note": "Sets CooldownBypass FLAG for Warcry skills, read in calc::perform and calc::offence.",
+      "examples": [
+        "Warcries do not expend their Cooldown when used"
+      ]
+    },
+    {
+      "id": "falcon_technique_attack_speed_per_dex",
+      "pattern": "^1% increased attack speed per 20 dexterity, up to a maximum of 12%$",
+      "mods": [
+        {
+          "name": "AttackSpeed",
+          "type": "INC",
+          "value": 1,
+          "tags": [
+            {
+              "type": "PerStat",
+              "stat": "Dexterity",
+              "div": 20.0,
+              "limit": 12.0
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json Falcon Technique (#31172): 1% increased Attack Speed per 20 Dexterity, up to a maximum of 12%",
+      "source_note": "Capped PerStat Dexterity/20 limit 12 scaling AttackSpeed INC.",
+      "examples": [
+        "1% increased Attack Speed per 20 Dexterity, up to a maximum of 12%"
+      ]
+    },
+    {
+      "id": "fragment_skills_increased_damage",
+      "pattern": "^fragment skills deal (\\d+(?:\\.\\d+)?)% increased damage$",
+      "mods": [
+        {
+          "name": "Damage",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "SkillType",
+              "skillType": "SkillType:Fragment"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json Congelation / Fragment Skill Damage: Fragment Skills deal #% increased Damage",
+      "source_note": "Scoped to SkillType:Fragment active skills via existing Damage INC channel.",
+      "examples": [
+        "Fragment Skills deal 10% increased Damage",
+        "Fragment Skills deal 50% increased Damage"
+      ]
+    },
+    {
+      "id": "fragment_skills_increased_freeze_buildup",
+      "pattern": "^fragment skills have (\\d+(?:\\.\\d+)?)% increased freeze buildup$",
+      "mods": [
+        {
+          "name": "EnemyFreezeBuildup",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "SkillType",
+              "skillType": "SkillType:Fragment"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json Fragment Freeze Buildup (#3700 fragment_skill_hit_damage_freeze_multiplier_+%): Fragment Skills have #% increased Freeze Buildup",
+      "source_note": "Matches hit_damage_freeze_multiplier_+% -> EnemyFreezeBuildup INC scoped to SkillType:Fragment.",
+      "examples": [
+        "Fragment Skills have 15% increased Freeze Buildup"
+      ]
+    },
+    {
+      "id": "fragment_skills_increased_area_of_effect",
+      "pattern": "^fragment skills have (\\d+(?:\\.\\d+)?)% increased area of effect$",
+      "mods": [
+        {
+          "name": "AreaOfEffect",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "SkillType",
+              "skillType": "SkillType:Fragment"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json Fragment Skill Area of Effect: Fragment Skills have #% increased Area of Effect",
+      "source_note": "Scoped to SkillType:Fragment active skills via existing AreaOfEffect INC channel.",
+      "examples": [
+        "Fragment Skills have 8% increased Area of Effect"
+      ]
+    },
+    {
+      "id": "fragment_skills_additional_projectiles",
+      "pattern": "^fragment skills fire (\\d+) additional projectiles?$",
+      "mods": [
+        {
+          "name": "ProjectileCount",
+          "type": "BASE",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "SkillType",
+              "skillType": "SkillType:Fragment"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json Avalanche / Fragment passives: Fragment Skills fire # additional Projectiles",
+      "source_note": "Adds ProjectileCount BASE scoped to SkillType:Fragment active skills.",
+      "examples": [
+        "Fragment Skills fire 1 additional Projectiles"
+      ]
+    },
+    {
+      "id": "fissure_skills_increased_damage",
+      "pattern": "^skills which create fissures deal (\\d+(?:\\.\\d+)?)% increased damage$",
+      "mods": [
+        {
+          "name": "Damage",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "SkillType",
+              "skillType": "SkillType:CreatesFissure"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json Fissure Damage: Skills which create Fissures deal #% increased Damage",
+      "source_note": "Scoped to SkillType:CreatesFissure active skills via existing Damage INC channel.",
+      "examples": [
+        "Skills which create Fissures deal 12% increased Damage"
+      ]
+    },
+    {
+      "id": "fissure_skills_increased_duration",
+      "pattern": "^skills which create fissures have (\\d+(?:\\.\\d+)?)% increased duration$",
+      "mods": [
+        {
+          "name": "Duration",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "SkillType",
+              "skillType": "SkillType:CreatesFissure"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json Fissure Duration: Skills which create Fissures have #% increased Duration",
+      "source_note": "Scoped to SkillType:CreatesFissure active skills via existing Duration INC channel.",
+      "examples": [
+        "Skills which create Fissures have 10% increased Duration"
+      ]
+    },
+    {
+      "id": "invocation_spells_increased_crit_damage_bonus",
+      "pattern": "^invocation spells have (\\d+(?:\\.\\d+)?)% increased critical damage bonus$",
+      "mods": [
+        {
+          "name": "CriticalStrikeMultiplier",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "SkillType",
+              "skillType": "SkillType:Invocation"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json Deadly Invocations: Invocation Spells have #% increased Critical Damage Bonus",
+      "source_note": "Scoped to SkillType:Invocation active skills via CriticalStrikeMultiplier INC.",
+      "examples": [
+        "Invocation Spells have 20% increased Critical Damage Bonus",
+        "Invocation Spells have 50% increased Critical Damage Bonus"
+      ]
+    },
+    {
+      "id": "freeze_buildup_against_ignited_targets",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased freeze buildup inflicted on ignited (?:targets|enemies)$",
+      "mods": [
+        {
+          "name": "EnemyFreezeBuildup",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "ActorCondition",
+              "actor": "enemy",
+              "var": "Ignited"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "hit_damage_freeze_multiplier_+%_against_ignited_enemies: #% increased Freeze Buildup inflicted on Ignited targets",
+      "source_note": "Matches skill_stats EnemyFreezeBuildup INC gated on enemy Ignited condition (EnemyIgnited).",
+      "examples": [
+        "1% increased Freeze Buildup inflicted on Ignited targets"
+      ]
+    },
+    {
+      "id": "fragment_skills_detonation_time",
+      "pattern": "^fragment skills have (\\d+(?:\\.\\d+)?)% (?:increased|reduced) detonation time$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json Fragment Skill Detonation Time / Congelation / Avalanche",
+      "source_note": "Fragment detonation delay is not consumed by calc output metrics yet.",
+      "examples": [
+        "Fragment Skills have 10% reduced Detonation Time",
+        "Fragment Skills have 30% increased Detonation Time"
+      ]
+    },
+    {
+      "id": "fissure_additional_and_branching_chance",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% surpassing chance (?:to create an additional fissure|for fissures to branch an additional time)$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json Fissure branching and extra fissure count nodes",
+      "source_note": "Extra fissure count and branching procs are not modelled in single-skill DPS calculation.",
+      "examples": [
+        "10% Surpassing Chance to create an additional Fissure",
+        "12% Surpassing Chance for Fissures to Branch an additional time"
+      ]
+    },
+    {
+      "id": "hazard_and_trap_rearm_chance",
+      "pattern": "^(?:hazards|traps) have (\\d+(?:\\.\\d+)?)% surpassing chance to rearm$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json Efficient Contraptions / trap rearm nodes",
+      "source_note": "Hazard/trap rearm probability has no throughput consumer in calc yet.",
+      "examples": [
+        "Hazards have 15% Surpassing Chance to Rearm",
+        "Traps have 5% Surpassing Chance to Rearm"
+      ]
+    },
+    {
+      "id": "jagged_ground_duration",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased jagged ground duration$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json Jagged Ground duration nodes",
+      "source_note": "Jagged Ground duration is not tracked or displayed by calc.",
+      "examples": [
+        "10% increased Jagged Ground Duration"
+      ]
+    },
+    {
+      "id": "sprinting_mechanics",
+      "pattern": "^(?:hits taken while sprinting only cause (\\d+(?:\\.\\d+)?)% heavy stun buildup|movement speed bonus from sprinting is halved)$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json / stat_descriptions 1.0 Sprinting nodes",
+      "source_note": "Sprinting movement bonus and stun-buildup penalty are not modelled in calc.",
+      "examples": [
+        "Hits taken while Sprinting only cause 35% Heavy Stun buildup",
+        "Movement Speed bonus from Sprinting is halved"
+      ]
+    },
+    {
+      "id": "corpse_not_destroyed_on_consume",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% chance to not destroy corpses when consuming them$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json corpse preservation passives",
+      "source_note": "Corpse consumption refund probability has no calc consumer.",
+      "examples": [
+        "15% chance to not destroy Corpses when Consuming them"
+      ]
     }
   ]
 }
