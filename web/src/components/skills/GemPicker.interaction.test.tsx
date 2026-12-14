@@ -128,14 +128,15 @@ it.each([null, undefined])('leaves the original picker and filter buttons when d
 it('includes Add in the existing Tab loop, with the last button returning focus through the field', () => {
   open();
   const focus = vi.fn();
-  const buttons = ui.buttons.map(() => ({ focus: vi.fn() }));
+  const buttons = ui.buttons.map(() => ({ focus: vi.fn(), tabIndex: 0, getClientRects: () => [{}] }));
   (ui.input.ref as { current: unknown }).current = { focus };
   (ui.panel.ref as { current: unknown }).current = { querySelector: () => buttons[0] };
   key('Tab');
   expect(buttons[0].focus).toHaveBeenCalledOnce();
   expect(ui.buttons.at(-1)?.children).toBe('Add');
   const tab = (target: unknown, shiftKey = false) => {
-    const event = { key: 'Tab', shiftKey, target, currentTarget: { querySelectorAll: () => buttons }, preventDefault: vi.fn() };
+    const event = { key: 'Tab', shiftKey, target, currentTarget: { querySelectorAll: () =>
+      [...buttons, { tabIndex: -1 }, { tabIndex: 0, getClientRects: () => [] }] }, preventDefault: vi.fn() };
     ui.panel.onKeyDown!(event as never);
     return event;
   };
