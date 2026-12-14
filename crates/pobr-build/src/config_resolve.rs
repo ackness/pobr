@@ -73,6 +73,19 @@ const EXPLICIT_BOOLEAN_CONDITIONS: &[(&str, &str)] = &[
     ("conditionSkillIsBoosted", "Boosted"),
     ("conditionAmbushingSkill", "AmbushingSkill"),
     ("conditionInStealth", "InStealth"),
+    (
+        "conditionInflictedDamagingAilmentPast8Seconds",
+        "InflictedDamagingAilmentPast8Seconds",
+    ),
+    (
+        "conditionExtractedImpalePast8Seconds",
+        "ExtractedImpalePast8Seconds",
+    ),
+    ("conditionStealthBrokenRecently", "StealthBrokenRecently"),
+    (
+        "conditionImmobilisedThisEnemyRecently",
+        "ImmobilisedThisEnemyRecently",
+    ),
 ];
 
 /// The enemy conditions for the five PoE2 elemental ailment types.

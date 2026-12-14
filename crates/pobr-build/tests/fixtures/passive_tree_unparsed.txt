@@ -133,7 +133,6 @@ node.22050	Non-[NecroticPoison|Necrotic] [Poison] you inflict has 50% chance to 
 node.22200	[Boosted|Boosted Skills] have a 25% chance to [Intimidate] on hit
 node.22247	Your next [Strike] Skill is [VampiricBoost|Vampirically Boosted] after using a Life [Flask]
 node.2226	41% increased [Decay] inflicted
-node.22532	Enemies are [Intimidate|Intimidated] for 4 seconds when you [Immobilised|Immobilise] them
 node.22541	Grants Skill: <underline>{Fire Spell on Hit}
 node.23227	Skills used while [ReadyStance|Readied] [Gain] 5% of Damage as Extra [Physical] Damage
 node.23227	Skills used while [ReadyStance|Readied] have 10% increased Area of Effect

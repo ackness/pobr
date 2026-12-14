@@ -9973,6 +9973,39 @@
       ]
     },
     {
+      "id": "evasion_after_stealth_breaks",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased evasion rating if stealth has broken recently$",
+      "mods": [
+        {
+          "name": "Evasion", "type": "INC", "value": "$1",
+          "tags": [{ "type": "Condition", "var": "StealthBrokenRecently" }]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "From the Shadows",
+      "source_note": "The last Stealth break has a separate time window from current Stealth and Ambushing Skill eligibility.",
+      "examples": ["30% increased Evasion Rating if Stealth has broken Recently"]
+    },
+    {
+      "id": "intimidate_after_immobilising_target",
+      "pattern": "^enemies are intimidated for 4 seconds when you immobilise them$",
+      "mods": [
+        {
+          "name": "EnemyModifier", "type": "LIST",
+          "value": { "mods": [{ "name": "Condition:Intimidated", "type": "FLAG", "value": true }] },
+          "tags": [{ "type": "Condition", "var": "ImmobilisedThisEnemyRecently" }]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Paralysed in Fear",
+      "source_note": "The player must have immobilised this target within the four-second Intimidate window.",
+      "examples": ["Enemies are Intimidated for 4 seconds when you Immobilise them"]
+    },
+    {
       "id": "stealth_movement_speed",
       "pattern": "^(\\d+(?:\\.\\d+)?)% increased movement speed while in stealth$",
       "mods": [

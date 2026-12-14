@@ -56,6 +56,111 @@ fn wildsurge_native_block_changes_only_storm_and_plant_spells() {
     }
 }
 
+#[test]
+fn class_overrides_replace_the_base_packet_on_the_allocated_node() {
+    let data = data();
+    let modifiers = |class: &str| {
+        let build = parse_build(&format!(
+            r#"<PathOfBuilding2><Build level="80" className="{class}"/>
+<Tree activeSpec="1"><Spec nodes="56910" treeVersion="1_0"/></Tree></PathOfBuilding2>"#
+        ))
+        .unwrap();
+        let session =
+            calculate_with_data_session(&build, data, &DataOrchestratorOptions::default()).unwrap();
+        [
+            &["BlockChance"][..],
+            &["Armour", "ArmourAndEvasion"],
+            &["Evasion", "ArmourAndEvasion"],
+        ]
+        .map(|stats| {
+            session
+                .mod_db()
+                .sum_by_name(ModType::Inc, session.config(), stats)
+        })
+    };
+    assert_eq!(modifiers("Duelist"), [10.0, 15.0, 0.0]);
+    assert_eq!(modifiers("Mercenary"), [0.0, 20.0, 20.0]);
+    assert_eq!(modifiers("Ranger"), [0.0, 20.0, 20.0]);
+
+    // Both Smash overrides have the full melee and Heavy Stun lines.
+    let smash = &data.passive_nodes[&45363];
+    for class in ["Marauder", "Warrior"] {
+        let variant = smash.variants.iter().find(|v| v.class == class).unwrap();
+        assert_eq!(variant.stats, smash.stats);
+        assert_eq!(variant.stats.len(), 2);
+    }
+    // The Druid override retains a zero-valued critical stat in the facts.
+    let druid = data.passive_nodes[&64299]
+        .variants
+        .iter()
+        .find(|v| v.class == "Druid")
+        .unwrap();
+    assert_eq!(
+        druid.stats,
+        ["10% increased Damage", "10% increased Area Damage"]
+    );
+}
+
+#[test]
+fn shadow_class_passives_require_the_players_recent_events() {
+    use pobr_rules::rules::config_interpreter::ConfigInputValue;
+
+    let run = |class: &str, events: &[&str]| {
+        let mut build = parse_build(&format!(
+            r#"<PathOfBuilding2><Build level="80" className="{class}" mainSocketGroup="1"/>
+<Skills><Skill enabled="true"><Gem skillId="FireballPlayer" level="20" enabled="true"/></Skill></Skills>
+<Tree activeSpec="1"><Spec nodes="32683,36479,63064" treeVersion="1_0"/></Tree></PathOfBuilding2>"#
+        ))
+        .unwrap();
+        for event in events {
+            build
+                .config
+                .raw_inputs
+                .values
+                .insert(format!("condition{event}"), ConfigInputValue::Bool(true));
+        }
+        let session =
+            calculate_with_data_session(&build, data(), &DataOrchestratorOptions::default())
+                .unwrap();
+        let inc = |stat| {
+            session
+                .mod_db()
+                .sum_by_name(ModType::Inc, session.config(), &[stat])
+        };
+        (
+            inc("Damage"),
+            inc("Evasion"),
+            session.config().condition("EnemyIntimidated"),
+        )
+    };
+    let ailment = "InflictedDamagingAilmentPast8Seconds";
+    let impale = "ExtractedImpalePast8Seconds";
+    let stealth = "StealthBrokenRecently";
+    let immobilise = "ImmobilisedThisEnemyRecently";
+    let (damage, evasion, intimidated) = run("Shadow", &[]);
+    assert!(!intimidated);
+    assert_eq!(
+        run(
+            "Shadow",
+            &[
+                "InStealth",
+                "EnemyIgnited",
+                "ImpaledRecently",
+                "EnemyImmobilised"
+            ]
+        ),
+        (damage, evasion, false)
+    );
+    for event in [ailment, impale] {
+        assert_eq!(run("Shadow", &[event]), (damage + 16.0, evasion, false));
+    }
+    assert_eq!(run("Shadow", &[stealth]), (damage, evasion + 30.0, false));
+    assert_eq!(run("Shadow", &[immobilise]), (damage, evasion, true));
+    let all = [ailment, impale, stealth, immobilise];
+    assert_eq!(run("Shadow", &all), (damage + 32.0, evasion + 30.0, true));
+    assert_eq!(run("Monk", &all), run("Monk", &[]));
+}
+
 fn dropped_lines() -> BTreeSet<String> {
     let data = data();
     let mut nodes: Vec<u32> = data

@@ -75,6 +75,46 @@
       "visibility": { "if_cond": ["InStealth"] },
       "verified": true,
       "effects": [{ "target": "player", "name": "Condition:InStealth", "mod_type": "FLAG", "value_bool": true }]
+    },
+    {
+      "var": "conditionInflictedDamagingAilmentPast8Seconds",
+      "input_type": "check",
+      "section": "When In Combat",
+      "label": "Inflicted a Damaging Ailment in the past 8 seconds?",
+      "tooltip": "You inflicted a Damaging Ailment in the past 8 seconds. An existing ailment on the enemy alone does not count.",
+      "visibility": { "if_cond": ["InflictedDamagingAilmentPast8Seconds"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Condition:InflictedDamagingAilmentPast8Seconds", "mod_type": "FLAG", "value_bool": true }]
+    },
+    {
+      "var": "conditionExtractedImpalePast8Seconds",
+      "input_type": "check",
+      "section": "When In Combat",
+      "label": "Have your Hits extracted Impale in the past 8 seconds?",
+      "tooltip": "Your Hits extracted Impale in the past 8 seconds. Applying Impale alone does not count.",
+      "visibility": { "if_cond": ["ExtractedImpalePast8Seconds"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Condition:ExtractedImpalePast8Seconds", "mod_type": "FLAG", "value_bool": true }]
+    },
+    {
+      "var": "conditionStealthBrokenRecently",
+      "input_type": "check",
+      "section": "When In Combat",
+      "label": "Has Stealth broken Recently?",
+      "tooltip": "Your Stealth broke in the past 4 seconds. This is independent of whether you are currently in Stealth.",
+      "visibility": { "if_cond": ["StealthBrokenRecently"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Condition:StealthBrokenRecently", "mod_type": "FLAG", "value_bool": true }]
+    },
+    {
+      "var": "conditionImmobilisedThisEnemyRecently",
+      "input_type": "check",
+      "section": "When In Combat",
+      "label": "Have you Immobilised this enemy Recently?",
+      "tooltip": "You Immobilised this enemy in the past 4 seconds. The enemy may have recovered since then.",
+      "visibility": { "if_cond": ["ImmobilisedThisEnemyRecently"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Condition:ImmobilisedThisEnemyRecently", "mod_type": "FLAG", "value_bool": true }]
     }
   ]
 }
