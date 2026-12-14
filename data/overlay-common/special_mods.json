@@ -9818,6 +9818,206 @@
       "examples": [
         "Modifiers which add a percentage of maximum Energy Shield to your Stun or Ailment Threshold add a percentage of maximum Mana to your Stun or Ailment Threshold instead"
       ]
+    },
+    {
+      "id": "boosted_skills_damage",
+      "pattern": "^boosted skills deal (\\d+(?:\\.\\d+)?)% increased damage$",
+      "mods": [
+        {
+          "name": "Damage",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "Boosted"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json Boosted Skills deal #% increased Damage",
+      "source_note": "1.0 Boosted skill damage rule gated on Condition:Boosted (implied automatically from active Ancestral Boost unless explicitly disabled).",
+      "examples": [
+        "Boosted Skills deal 15% increased Damage"
+      ]
+    },
+    {
+      "id": "boosted_skills_area_of_effect",
+      "pattern": "^boosted skills have (\\d+(?:\\.\\d+)?)% increased area of effect$",
+      "mods": [
+        {
+          "name": "AreaOfEffect",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "Boosted"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json Boosted Skills have #% increased Area of Effect",
+      "source_note": "1.0 Boosted skill AoE rule gated on Condition:Boosted (implied automatically from active Ancestral Boost unless explicitly disabled).",
+      "examples": [
+        "Boosted Skills have 8% increased Area of Effect"
+      ]
+    },
+    {
+      "id": "ambushing_skills_damage",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased damage with ambushing skills$",
+      "mods": [
+        {
+          "name": "Damage",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "AmbushingSkill"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json #% increased Damage with Ambushing Skills",
+      "source_note": "1.0 Ambushing skill damage rule gated on explicit Condition:AmbushingSkill.",
+      "examples": [
+        "20% increased Damage with Ambushing Skills"
+      ]
+    },
+    {
+      "id": "ambushing_skills_crit_damage_bonus",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased critical damage bonus with ambushing skills$",
+      "mods": [
+        {
+          "name": "CriticalStrikeMultiplier",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "AmbushingSkill"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json #% increased Critical Damage Bonus with Ambushing Skills",
+      "source_note": "1.0 Ambushing skill crit damage bonus rule gated on explicit Condition:AmbushingSkill.",
+      "examples": [
+        "40% increased Critical Damage Bonus with Ambushing Skills"
+      ]
+    },
+    {
+      "id": "ambushing_skills_crit_chance",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased critical hit chance with ambushing skills$",
+      "mods": [
+        {
+          "name": "CriticalStrikeChance",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "AmbushingSkill"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json #% increased Critical Hit Chance with Ambushing Skills",
+      "source_note": "1.0 Ambushing skill critical strike chance rule gated on explicit Condition:AmbushingSkill.",
+      "examples": [
+        "30% increased Critical Hit Chance with Ambushing Skills"
+      ]
+    },
+    {
+      "id": "ambushing_skills_immobilisation_buildup",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased immobilisation buildup with ambushing skills$",
+      "mods": [
+        {
+          "name": "EnemyImmobilisationBuildup",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "AmbushingSkill"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json #% increased Immobilisation Buildup with Ambushing Skills",
+      "source_note": "1.0 Ambushing skill immobilisation buildup rule gated on explicit Condition:AmbushingSkill.",
+      "examples": [
+        "20% increased Immobilisation Buildup with Ambushing Skills"
+      ]
+    },
+    {
+      "id": "stealth_movement_speed",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased movement speed while in stealth$",
+      "mods": [
+        {
+          "name": "MovementSpeed",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "InStealth"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json #% increased Movement Speed while in Stealth",
+      "source_note": "1.0 Stealth movement speed rule gated on Condition:InStealth.",
+      "examples": [
+        "8% increased Movement Speed while in Stealth"
+      ]
+    },
+    {
+      "id": "stealth_mana_regen_rate",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased mana regeneration rate while in stealth$",
+      "mods": [
+        {
+          "name": "ManaRegen",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "InStealth"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "passive_tree.json #% increased Mana Regeneration rate while in Stealth",
+      "source_note": "1.0 Stealth mana regeneration rate rule gated on Condition:InStealth.",
+      "examples": [
+        "40% increased Mana Regeneration rate while in Stealth"
+      ]
     }
   ]
 }

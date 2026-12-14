@@ -1122,3 +1122,284 @@ Wooden Club
     );
     assert!(active_flask_sess.output().action_rate > attack_none.output().action_rate);
 }
+
+#[test]
+fn season_1_0_boosted_ambushing_and_stealth_conditions_gate_bonuses() {
+    use pobr_data::modifier::{ModName, ModType};
+    use pobr_rules::rules::config_interpreter::ConfigInputValue;
+
+    let run_1_0 = |b: &Build, lines: &[&str]| {
+        let mut d = data().clone();
+        std::sync::Arc::make_mut(&mut d.constants).poe_1_0_enemy_rules = true;
+        calculate_with_data_session(
+            b,
+            &d,
+            &DataOrchestratorOptions {
+                extra_modifier_texts: lines.iter().map(|s| (*s).to_string()).collect(),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    };
+
+    // 1. Boosted Skills: implied from active AncestrallyBoosted, respects explicit Boosted=false,
+    // and can be enabled explicitly on non-Ancestral skills.
+    let boosted_lines = [
+        "Boosted Skills deal 15% increased Damage",
+        "Boosted Skills have 8% increased Area of Effect",
+    ];
+    let slam_with_fist = || {
+        Build::new()
+            .with_character(CharacterIdentity {
+                level: 80,
+                class_name: "Warrior".into(),
+                ascendancy_name: String::new(),
+            })
+            .set_item(
+                EquipmentSlot::Weapon1,
+                Item {
+                    base: ItemBaseId::from("Wooden Club"),
+                    rarity: ItemRarity::Normal,
+                    quality: 0,
+                    corrupted: false,
+                    implicit_texts: vec![],
+                    modifier_texts: vec![],
+                    enchant_texts: vec![],
+                    rolled_defence: RolledDefence::default(),
+                    socketed: Vec::new(),
+                    parsed_stats: vec![],
+                },
+            )
+            .add_socket_group(
+                SocketGroup::new()
+                    .with_gem_skill("EarthshatterPlayer", 20)
+                    .with_gem_skill("FistOfWarSupportPlayer", 1),
+            )
+    };
+
+    let slam_unboosted_ref = run_1_0(&slam_with_fist(), &[]);
+    let slam_default_with_mods = run_1_0(&slam_with_fist(), &boosted_lines);
+    assert!(
+        slam_default_with_mods
+            .unsupported_modifier_texts()
+            .is_empty()
+    );
+    assert!(!slam_default_with_mods.config().condition("Boosted"));
+    assert_eq!(
+        slam_default_with_mods.output().dps,
+        slam_unboosted_ref.output().dps
+    );
+    assert_eq!(
+        slam_default_with_mods.output().aoe_area_mod,
+        slam_unboosted_ref.output().aoe_area_mod
+    );
+
+    let mut slam_ancestral = slam_with_fist();
+    slam_ancestral.config.raw_inputs.values.insert(
+        "conditionAncestrallyBoosted".into(),
+        ConfigInputValue::Bool(true),
+    );
+    let ancestral_no_lines = run_1_0(&slam_ancestral, &[]);
+    let ancestral_implied_boosted = run_1_0(&slam_ancestral, &boosted_lines);
+    assert!(
+        ancestral_implied_boosted
+            .config()
+            .condition("AncestrallyBoosted")
+    );
+    assert!(ancestral_implied_boosted.config().condition("Boosted"));
+    assert!(
+        ancestral_implied_boosted.output().dps > ancestral_no_lines.output().dps,
+        "Boosted Damage should apply when AncestrallyBoosted implies Boosted"
+    );
+    assert!(
+        (ancestral_implied_boosted.output().aoe_area_mod
+            - ancestral_no_lines.output().aoe_area_mod
+            - 0.08)
+            .abs()
+            < 1e-6,
+        "Boosted AoE should add +8%: {} -> {}",
+        ancestral_no_lines.output().aoe_area_mod,
+        ancestral_implied_boosted.output().aoe_area_mod
+    );
+
+    let mut slam_explicit_off = slam_ancestral;
+    slam_explicit_off.config.raw_inputs.values.insert(
+        "conditionSkillIsBoosted".into(),
+        ConfigInputValue::Bool(false),
+    );
+    let ancestral_boosted_off = run_1_0(&slam_explicit_off, &boosted_lines);
+    assert!(
+        ancestral_boosted_off
+            .config()
+            .condition("AncestrallyBoosted")
+    );
+    assert!(!ancestral_boosted_off.config().condition("Boosted"));
+    assert_eq!(
+        ancestral_boosted_off.output().dps,
+        ancestral_no_lines.output().dps
+    );
+    assert_eq!(
+        ancestral_boosted_off.output().aoe_area_mod,
+        ancestral_no_lines.output().aoe_area_mod
+    );
+
+    let spell_base = build("FireballPlayer");
+    let spell_plain = run_1_0(&spell_base, &boosted_lines);
+    assert!(!spell_plain.config().condition("Boosted"));
+    let mut spell_boosted = spell_base;
+    spell_boosted.config.raw_inputs.values.insert(
+        "conditionSkillIsBoosted".into(),
+        ConfigInputValue::Bool(true),
+    );
+    let spell_on = run_1_0(&spell_boosted, &boosted_lines);
+    assert!(spell_on.config().condition("Boosted"));
+    assert!(spell_on.output().dps > spell_plain.output().dps);
+    assert!(
+        (spell_on.output().aoe_area_mod - spell_plain.output().aoe_area_mod - 0.08).abs() < 1e-6
+    );
+
+    // 2. Ambushing Skills + SupportSurpriseAttackPlayer: isolated from Stealth and off by default.
+    let ambush_lines = [
+        "20% increased Damage with Ambushing Skills",
+        "40% increased Critical Damage Bonus with Ambushing Skills",
+        "30% increased Critical Hit Chance with Ambushing Skills",
+        "20% increased Immobilisation Buildup with Ambushing Skills",
+    ];
+    let ambush_build = || {
+        Build::new()
+            .with_character(CharacterIdentity {
+                level: 80,
+                class_name: "Warrior".into(),
+                ascendancy_name: String::new(),
+            })
+            .set_item(
+                EquipmentSlot::Weapon1,
+                Item {
+                    base: ItemBaseId::from("Wooden Club"),
+                    rarity: ItemRarity::Normal,
+                    quality: 0,
+                    corrupted: false,
+                    implicit_texts: vec![],
+                    modifier_texts: vec![],
+                    enchant_texts: vec![],
+                    rolled_defence: RolledDefence::default(),
+                    socketed: Vec::new(),
+                    parsed_stats: vec![],
+                },
+            )
+            .add_socket_group(
+                SocketGroup::new()
+                    .with_gem_skill("BoneshatterPlayer", 20)
+                    .with_gem_skill("SupportSurpriseAttackPlayer", 1),
+            )
+    };
+    let ambush_off = run_1_0(&ambush_build(), &ambush_lines);
+    assert!(ambush_off.unsupported_modifier_texts().is_empty());
+    assert!(!ambush_off.config().condition("AmbushingSkill"));
+    assert_eq!(
+        ambush_off.mod_db().sum(
+            ModType::Inc,
+            ambush_off.config(),
+            &[ModName::from("EnemyImmobilisationBuildup")]
+        ),
+        0.0
+    );
+
+    let mut ambush_only_stealth = ambush_build();
+    ambush_only_stealth
+        .config
+        .raw_inputs
+        .values
+        .insert("conditionInStealth".into(), ConfigInputValue::Bool(true));
+    let stealth_not_ambush = run_1_0(&ambush_only_stealth, &ambush_lines);
+    assert!(!stealth_not_ambush.config().condition("AmbushingSkill"));
+    assert_eq!(
+        stealth_not_ambush.output().crit_chance,
+        ambush_off.output().crit_chance
+    );
+    assert_eq!(
+        stealth_not_ambush.output().crit_multiplier,
+        ambush_off.output().crit_multiplier
+    );
+    assert_eq!(stealth_not_ambush.output().dps, ambush_off.output().dps);
+
+    let mut ambush_active = ambush_build();
+    ambush_active.config.raw_inputs.values.insert(
+        "conditionAmbushingSkill".into(),
+        ConfigInputValue::Bool(true),
+    );
+    let ambush_on = run_1_0(&ambush_active, &ambush_lines);
+    assert!(ambush_on.config().condition("AmbushingSkill"));
+    // SupportSurpriseAttackPlayer adds +20% MORE crit chance & +50% MORE crit bonus on top of +30% INC / +40% INC.
+    assert!(
+        (ambush_on.output().crit_chance / ambush_off.output().crit_chance - 1.3 * 1.2).abs() < 1e-6,
+        "Ambushing crit chance scaling: {} -> {}",
+        ambush_off.output().crit_chance,
+        ambush_on.output().crit_chance
+    );
+    assert!(
+        ambush_on.output().crit_multiplier > ambush_off.output().crit_multiplier * 1.3,
+        "Ambushing crit multiplier should include Surprise Attack +40% INC & +50% MORE: {} -> {}",
+        ambush_off.output().crit_multiplier,
+        ambush_on.output().crit_multiplier
+    );
+    assert!(ambush_on.output().dps > ambush_off.output().dps);
+    assert_eq!(
+        ambush_on.mod_db().sum(
+            ModType::Inc,
+            ambush_on.config(),
+            &[ModName::from("EnemyImmobilisationBuildup")]
+        ),
+        20.0
+    );
+
+    // 3. Stealth: isolated from AmbushingSkill and off by default.
+    let stealth_lines = [
+        "8% increased Movement Speed while in Stealth",
+        "40% increased Mana Regeneration rate while in Stealth",
+    ];
+    let stealth_off = run_1_0(&build("FireballPlayer"), &stealth_lines);
+    assert!(stealth_off.unsupported_modifier_texts().is_empty());
+    assert!(!stealth_off.config().condition("InStealth"));
+
+    let mut stealth_only_ambush = build("FireballPlayer");
+    stealth_only_ambush.config.raw_inputs.values.insert(
+        "conditionAmbushingSkill".into(),
+        ConfigInputValue::Bool(true),
+    );
+    let ambush_not_stealth = run_1_0(&stealth_only_ambush, &stealth_lines);
+    assert!(!ambush_not_stealth.config().condition("InStealth"));
+    assert_eq!(
+        ambush_not_stealth.output().limit_views.movement_speed_mod,
+        stealth_off.output().limit_views.movement_speed_mod
+    );
+    assert_eq!(
+        ambush_not_stealth.output().mana_regen,
+        stealth_off.output().mana_regen
+    );
+
+    let mut stealth_active = build("FireballPlayer");
+    stealth_active
+        .config
+        .raw_inputs
+        .values
+        .insert("conditionInStealth".into(), ConfigInputValue::Bool(true));
+    let stealth_on = run_1_0(&stealth_active, &stealth_lines);
+    assert!(stealth_on.config().condition("InStealth"));
+    assert!(
+        (stealth_on.output().limit_views.movement_speed_mod
+            - stealth_off.output().limit_views.movement_speed_mod
+            - 0.08)
+            .abs()
+            < 1e-6,
+        "Stealth movement speed should add +8%: {} -> {}",
+        stealth_off.output().limit_views.movement_speed_mod,
+        stealth_on.output().limit_views.movement_speed_mod
+    );
+    assert!(
+        (stealth_on.output().mana_regen / stealth_off.output().mana_regen - 1.4).abs() < 1e-3,
+        "Stealth mana regen should scale 1.4x: {} -> {}",
+        stealth_off.output().mana_regen,
+        stealth_on.output().mana_regen
+    );
+}

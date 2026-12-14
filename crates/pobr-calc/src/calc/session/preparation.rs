@@ -307,6 +307,9 @@ pub(in crate::calc) fn bridge_ancestral_boost(env: &mut Env) {
     env.cfg
         .conditions
         .insert("AncestrallyBoosted".into(), active);
+    if active && env.cfg.conditions.get("Boosted") != Some(&false) {
+        env.cfg.conditions.insert("Boosted".into(), true);
+    }
     env.cfg.conditions.insert(
         "AncestralBoostSnapshot".into(),
         active && !env.cfg.ancestral_boost_assume_supported,

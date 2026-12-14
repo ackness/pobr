@@ -3629,3 +3629,69 @@ fn season_1_0_batch_2a_skill_type_and_mechanic_rules_parse_cleanly() {
         assert!(out.mods.is_empty(), "{unmodelled}: {out:?}");
     }
 }
+
+#[test]
+fn season_1_0_boosted_ambushing_and_stealth_rules_parse_cleanly() {
+    for (line, name, val, cond) in [
+        (
+            "Boosted Skills deal 15% increased Damage",
+            "Damage",
+            15.0,
+            "Boosted",
+        ),
+        (
+            "Boosted Skills have 8% increased Area of Effect",
+            "AreaOfEffect",
+            8.0,
+            "Boosted",
+        ),
+        (
+            "20% increased Damage with Ambushing Skills",
+            "Damage",
+            20.0,
+            "AmbushingSkill",
+        ),
+        (
+            "40% increased Critical Damage Bonus with Ambushing Skills",
+            "CriticalStrikeMultiplier",
+            40.0,
+            "AmbushingSkill",
+        ),
+        (
+            "30% increased Critical Hit Chance with Ambushing Skills",
+            "CriticalStrikeChance",
+            30.0,
+            "AmbushingSkill",
+        ),
+        (
+            "20% increased Immobilisation Buildup with Ambushing Skills",
+            "EnemyImmobilisationBuildup",
+            20.0,
+            "AmbushingSkill",
+        ),
+        (
+            "8% increased Movement Speed while in Stealth",
+            "MovementSpeed",
+            8.0,
+            "InStealth",
+        ),
+        (
+            "40% increased Mana Regeneration rate while in Stealth",
+            "ManaRegen",
+            40.0,
+            "InStealth",
+        ),
+    ] {
+        let out = parse_mod(line).unwrap();
+        assert!(out.is_complete(), "{line}: {out:?}");
+        assert_eq!(out.mods.len(), 1, "{line}: {out:?}");
+        assert_eq!(out.mods[0].name.as_str(), name, "{line}");
+        assert_eq!(out.mods[0].mod_type, ModType::Inc, "{line}");
+        assert_eq!(out.mods[0].value, ModValue::Number(val), "{line}");
+        assert_eq!(
+            out.mods[0].tags,
+            vec![ModTag::condition(cond, false)],
+            "{line}"
+        );
+    }
+}

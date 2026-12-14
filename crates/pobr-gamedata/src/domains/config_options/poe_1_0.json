@@ -45,6 +45,36 @@
       "tooltip": "A hit applying Corrupted Blood cannot also consume it. Leave at zero for a subsequent ordinary hit.",
       "verified": true,
       "effects": [{ "target": "player", "name": "IncomingCorruptedBloodApplied", "mod_type": "BASE", "value": { "kind": "input" } }]
+    },
+    {
+      "var": "conditionSkillIsBoosted",
+      "input_type": "check",
+      "section": "When In Combat",
+      "label": "Is the active skill Boosted?",
+      "tooltip": "Declares that the active skill is Boosted (e.g., Ancestrally, Vampirically, or Lunaris Boosted). Implied automatically when Ancestrally Boosted is active unless explicitly disabled.",
+      "visibility": { "if_cond": ["Boosted"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Condition:Boosted", "mod_type": "FLAG", "value_bool": true }]
+    },
+    {
+      "var": "conditionAmbushingSkill",
+      "input_type": "check",
+      "section": "When In Combat",
+      "label": "Is the active skill an Ambushing Skill?",
+      "tooltip": "Declares that the active skill is being used as an Ambushing Skill (breaking Stealth).",
+      "visibility": { "if_cond": ["AmbushingSkill"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Condition:AmbushingSkill", "mod_type": "FLAG", "value_bool": true }]
+    },
+    {
+      "var": "conditionInStealth",
+      "input_type": "check",
+      "section": "When In Combat",
+      "label": "Are you in Stealth?",
+      "tooltip": "Declares that you are currently in Stealth.",
+      "visibility": { "if_cond": ["InStealth"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Condition:InStealth", "mod_type": "FLAG", "value_bool": true }]
     }
   ]
 }
