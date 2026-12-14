@@ -234,6 +234,9 @@ pub fn calc_block(db: &ModDb, cfg: &CalcConfig) -> BlockResult {
 /// doubling follows the same path as armour, to be filled in later).
 /// Vendor rounding: no explicit round after the per-slot sum, so this follows suit down to 1e-9.
 pub fn calc_ward(db: &ModDb, cfg: &CalcConfig, es_to_ward: bool) -> f64 {
+    if let Some(override_value) = db.override_(cfg, "Ward") {
+        return round(override_value).max(0.0);
+    }
     let base = db.sum_by_name(ModType::Base, cfg, &["Ward"]);
     if base <= 0.0 {
         return 0.0;
@@ -564,5 +567,29 @@ mod tests {
         assert_eq!(luck_transform(50.0, false, true), 25.0);
         assert_eq!(luck_transform(50.0, true, true), 50.0);
         assert_eq!(luck_transform(50.0, false, false), 50.0);
+    }
+
+    #[test]
+    fn ward_override_zeroes_and_replaces_base_before_scaling() {
+        use crate::Modifier;
+
+        let mut db = ModDb::new();
+        db.add_list([
+            Modifier::number("Ward", ModType::Base, 207.0),
+            Modifier::number("Ward", ModType::Inc, 50.0),
+            Modifier::number("EnergyShield", ModType::Inc, 100.0),
+            Modifier::number("Ward", ModType::More, 20.0),
+            Modifier::number("Ward", ModType::Override, 0.0),
+        ]);
+        let cfg = CalcConfig::new();
+        assert_eq!(calc_ward(&db, &cfg, false), 0.0);
+        assert_eq!(calc_ward(&db, &cfg, true), 0.0);
+
+        let mut override_only = ModDb::new();
+        override_only.add_list([
+            Modifier::number("Ward", ModType::Inc, 100.0),
+            Modifier::number("Ward", ModType::Override, 125.0),
+        ]);
+        assert_eq!(calc_ward(&override_only, &cfg, false), 125.0);
     }
 }

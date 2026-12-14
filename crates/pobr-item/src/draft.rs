@@ -237,6 +237,7 @@ impl ParsedItem<'_> {
         //     the Implicits: N header are bucketed by their rune/enchant/
         //     classReq/implicit markers, anything past N goes to explicit ---
         let mut implicit_remaining: usize = 0;
+        let mut runic_ward_seen = false;
 
         while idx < lines.len() {
             let source = lines[idx];
@@ -270,7 +271,13 @@ impl ParsedItem<'_> {
 
             // `Spec: Value` metadata line.
             if let Some((spec, val)) = split_spec_line(line)
-                && apply_spec(&mut draft, spec, val, &mut implicit_remaining)
+                && apply_spec(
+                    &mut draft,
+                    spec,
+                    val,
+                    &mut implicit_remaining,
+                    &mut runic_ward_seen,
+                )
             {
                 continue;
             }
@@ -502,6 +509,7 @@ fn apply_spec(
     spec: &str,
     val: &str,
     implicit_remaining: &mut usize,
+    runic_ward_seen: &mut bool,
 ) -> bool {
     match spec {
         "Unique ID" => draft.header.unique_id = Some(val.to_string()),
@@ -517,7 +525,15 @@ fn apply_spec(
         "Armour" => draft.header.armour = parse_f64(val),
         "Evasion" | "Evasion Rating" => draft.header.evasion = parse_f64(val),
         "Energy Shield" => draft.header.energy_shield = parse_f64(val),
-        "Ward" => draft.header.ward = parse_f64(val),
+        "Runic Ward" => {
+            *runic_ward_seen = true;
+            draft.header.ward = parse_f64(val);
+        }
+        "Ward" => {
+            if !*runic_ward_seen {
+                draft.header.ward = parse_f64(val);
+            }
+        }
         "Catalyst" => draft.catalyst.name = Some(val.to_string()),
         "CatalystQuality" => draft.catalyst.quality = parse_percent(val),
         "Radius" => draft.header.radius_label = Some(first_alpha_run(val)),
@@ -1077,5 +1093,35 @@ Implicits: 0
         assert_eq!(ann.groups, Some(vec![2]));
         assert_eq!(ann.variants, Some(vec![3]));
         fixpoint(raw);
+    }
+
+    #[test]
+    fn runic_ward_header_roundtrips_and_beats_ward_alias() {
+        let raw = "\
+Rarity: RARE
+Phoenix Urge
+Runeforged Monument Greaves
+Armour: 255
+Runic Ward: 207
+Quality: 18
+Item Level: 80
+Implicits: 0
+25% increased Movement Speed";
+        let d = ItemDraft::parse(raw).unwrap();
+        assert_eq!(d.header.armour, Some(255.0));
+        assert_eq!(d.header.ward, Some(207.0));
+        assert_eq!(d.lines.len(), 1);
+        assert_eq!(d.lines[0].text, "25% increased Movement Speed");
+        fixpoint(raw);
+
+        for headers in ["Ward: 150\nRunic Ward: 207", "Runic Ward: 207\nWard: 150"] {
+            let dual = format!(
+                "Rarity: RARE\nFallback Piece\nUnknown Runic Base\n{headers}\nImplicits: 0"
+            );
+            let parsed = ItemDraft::parse(&dual).unwrap();
+            assert_eq!(parsed.header.ward, Some(207.0), "{headers}");
+            assert!(parsed.lines.is_empty(), "{headers}");
+            fixpoint(&dual);
+        }
     }
 }
