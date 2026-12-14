@@ -12,7 +12,6 @@ use std::sync::Arc;
 #[derive(Debug, Clone)]
 pub(super) struct PrimarySkillSnapshot {
     pub group_index: usize,
-    pub active_skill_index: Option<usize>,
     pub raw_values: Vec<(
         &'static str,
         pobr_rules::rules::config_interpreter::ConfigInputValue,

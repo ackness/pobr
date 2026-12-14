@@ -2089,4 +2089,26 @@ fn ambushing_and_boosted_stay_scoped_in_mixed_builds_full_dps_and_triggers() {
         (actual_comet_hit_dps / expected_comet_hit_dps - 1.0).abs() < 1e-6,
         "Comet Full DPS {actual_comet_hit_dps} != expected from Spark source {expected_comet_hit_dps}"
     );
+
+    // Both direct and nested evaluations use the primary group's snapshot.
+    // Discipline supplies no hits, leaving Spark as the only source.
+    let mut siblings = make_spark_primary_build(true);
+    siblings.socket_groups.pop();
+    siblings.socket_groups[0] = full_group(
+        SocketGroup::new()
+            .with_gem_skill("DisciplinePlayer", 20)
+            .with_gem_skill("SparkPlayer", 20)
+            .with_main_active_skill(1),
+    );
+    let aura_selected = full_dps::calculate(&siblings, d, &coc_opts).unwrap();
+    siblings.socket_groups[0].main_active_skill = Some(2);
+    let spark_selected = full_dps::calculate(&siblings, d, &coc_opts).unwrap();
+    for id in ["SparkPlayer", "CometPlayer"] {
+        assert!(row_hit(&spark_selected, id) > 0.0);
+        assert_eq!(
+            row_hit(&aura_selected, id),
+            row_hit(&spark_selected, id),
+            "{id}"
+        );
+    }
 }

@@ -147,6 +147,10 @@ Rigwald's Ferocity 的 `support_rigwald_*_in_weapon_set_*` 等只在对应组生
 幻影先生成效果再 meta 主效果。无显示顺序的旧快照用主效果、附加效果顺序。
 导入、计算、目录和导出共用该顺序。
 
+`Boosted` 和 `AmbushingSkill` 的手动设置作用于主技能组内符合条件的效果。
+Full DPS 计算其他组时移除这两个设置，回查主组中的触发来源时再恢复，
+因此同一来源的直接伤害和触发计算使用相同设置。
+
 `<Gem enabled="false">` 留在 `Build` 的 `GemSkillRef::enabled`，到
 `calc_orchestrator::stage_build_view` 才移除。辅助、技能、buff、精魂、触发和召唤生物都看不到它，
 主动效果序号只数剩余效果。

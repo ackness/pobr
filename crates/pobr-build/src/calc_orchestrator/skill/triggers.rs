@@ -109,8 +109,9 @@ impl pobr_rules::skill_env::TriggerSubCalc for OrchestratorSubCalc<'_> {
         sub_build.main_socket_group = Some(group_index + 1);
         sub_build.socket_groups[group_index].main_active_skill = Some(active_pos);
         if let Some(snap) = &self.context.primary_snapshot {
-            if snap.group_index == group_index && snap.active_skill_index.unwrap_or(1) == active_pos
-            {
+            // Full DPS applies the snapshot to every eligible effect of
+            // the primary group, including this source when read by a sibling.
+            if snap.group_index == group_index {
                 super::super::apply_primary_skill_snapshot(&mut sub_build, snap);
             } else {
                 super::super::clear_primary_skill_snapshot_inputs(&mut sub_build);

@@ -63,11 +63,8 @@ pub(super) fn calculate_prepared(
                 .iter()
                 .position(|group| group.enabled && group.include_in_full_dps)
         });
-    let primary_active_skill = primary_group_index
-        .and_then(|idx| prepared.socket_groups.get(idx))
-        .and_then(|group| group.main_active_skill);
-    let primary_snapshot = primary_group_index
-        .map(|idx| super::extract_primary_skill_snapshot(prepared, idx, primary_active_skill));
+    let primary_snapshot =
+        primary_group_index.map(|idx| super::extract_primary_skill_snapshot(prepared, idx));
     let mut primary = prepared.clone();
     // Every primary-set effect is calculated from this one build, whose selection alone changes.
     let primary_memo = SelectionMemo::new(data);

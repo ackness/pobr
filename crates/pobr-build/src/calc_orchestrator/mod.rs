@@ -1108,7 +1108,6 @@ pub(super) fn clear_primary_skill_snapshot_inputs(build: &mut Build) {
 pub(in crate::calc_orchestrator) fn extract_primary_skill_snapshot(
     build: &Build,
     group_index: usize,
-    active_skill_index: Option<usize>,
 ) -> context::PrimarySkillSnapshot {
     let raw_values = PRIMARY_SKILL_SNAPSHOT_INPUTS
         .into_iter()
@@ -1138,7 +1137,6 @@ pub(in crate::calc_orchestrator) fn extract_primary_skill_snapshot(
         .collect();
     context::PrimarySkillSnapshot {
         group_index,
-        active_skill_index,
         raw_values,
         raw_placeholders,
         conditions,
