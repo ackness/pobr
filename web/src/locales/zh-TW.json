@@ -3779,6 +3779,12 @@
     "missingDefence": "目前{slot}沒有可縮放的{defence}基值。"
   },
   "configHelp": {
+    "conditionConsumedEnduranceChargePast8Seconds": "勾選後，視為你在過去 8 秒內消耗過耐力球。僅持有耐力球不算消耗。",
+    "conditionConsumedFrenzyChargePast8Seconds": "勾選後，視為你在過去 8 秒內消耗過狂怒球。僅持有狂怒球不算消耗。",
+    "conditionConsumedPowerChargePast8Seconds": "勾選後，視為你在過去 8 秒內消耗過暴擊球。僅持有暴擊球不算消耗。",
+    "conditionUsedLifeFlaskPast8Seconds": "勾選後，視為你在過去 8 秒內使用過生命藥劑，即使藥劑效果已經結束。",
+    "conditionUsedManaFlaskPast8Seconds": "勾選後，視為你在過去 8 秒內使用過魔力藥劑，即使藥劑效果已經結束。",
+    "conditionUsedFlaskPast8Seconds": "勾選後，視為你在過去 8 秒內使用過藥劑，即使藥劑效果已經結束。",
     "cadiroArrow": "僅選定弓箭技能的一支箭矢；未指定時不加成。強鳴箭額外連鎖 6 次，每次已發生的連鎖增加 60% 傷害（使用「技能已連鎖次數」設定）；斷片箭裂化至 6 個目標；迴轉箭穿透所有目標並可返回；鑽石箭必定暴擊，暴擊傷害加成增加 60%；貪婪箭僅在其擊殺時增加 600% 掉落稀有度；重擊箭增加 600% 暈眩累積。不假設機率平均、返回的額外擊中或實際掉落結果。",
     "conditionAmbushingSkill": "明確指定所選主技能組中符合條件的技能作為伏擊技能使用（解除潛行；保留從潛行引爆陷阱，不解除潛行的技能仍會被排除）。不會傳遞至次要總每秒傷害技能組或獨立的觸發來源技能。",
     "conditionBeiraIgniteActive": "明確指定敵人已因點燃地面累積至少 50% 易燃而受到點燃。裝備或啟用護符不代表已點燃；以目前最大生命作為製造地面時的快照。一般點燃僅取最強來源，多重點燃的跨來源疊加另列且不加入總傷害。不自動估算使用頻率、累積時間、到期或覆蓋率。",
