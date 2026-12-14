@@ -11,6 +11,68 @@ fn load_build_data() -> BuildData {
         .expect("load the active game pack (run `mise run data:prepare`)")
 }
 
+#[test]
+fn crafting_catalog_uses_native_explicit_rolls() {
+    let game = GameData::new(current_data_dir());
+    let catalog = pobr_build::item_edit::crafting_catalog(&game).unwrap();
+    for (id, level, lines, rolls) in [
+        (
+            "Strength1",
+            1,
+            &["+6 to Strength"][..],
+            &["+(5-8) to Strength"][..],
+        ),
+        (
+            "GlobalChaosSpellGemsLevelTwoHandWeaponPrefix5",
+            78,
+            &["+5 to Level of all Chaos Spell Skills"],
+            &["+5 to Level of all Chaos Spell Skills"],
+        ),
+        (
+            "ReducedMovementSpeedPenalty1",
+            55,
+            &["15% reduced Movement Speed Penalty from using Skills while moving"],
+            &["(10-20)% reduced Movement Speed Penalty from using Skills while moving"],
+        ),
+        (
+            "AddedColdDamage9",
+            75,
+            &["Adds 22 to 34 Cold damage to Attacks"],
+            &["Adds (21-24) to (32-37) Cold damage to Attacks"],
+        ),
+        (
+            "AbyssModTrapKurgalSuffixTrapCooldownRecoveryRate",
+            65,
+            &["20% increased Cooldown Recovery Rate for throwing Traps"],
+            &["(15-25)% increased Cooldown Recovery Rate for throwing Traps"],
+        ),
+        (
+            "AbyssModRadiusJewelPrefixCharmChargesPerSecond",
+            1,
+            &["Charms gain 0.1 charges per Second"],
+            &["Charms gain 0.1 charges per Second"],
+        ),
+    ] {
+        let affix = catalog.mods.iter().find(|affix| affix.id == id).unwrap();
+        assert_eq!(affix.level, level, "{id}");
+        assert_eq!(affix.lines.as_deref().unwrap_or_default(), lines, "{id}");
+        assert_eq!(
+            affix.roll_lines.as_deref().unwrap_or_default(),
+            rolls,
+            "{id}"
+        );
+    }
+
+    let incomplete = catalog
+        .mods
+        .iter()
+        .find(|affix| affix.id == "AbyssModJewelPrefixMinionAreaAndLife")
+        .unwrap();
+    let json = serde_json::to_value(incomplete).unwrap();
+    assert!(json.get("lines").is_none());
+    assert!(json.get("roll_lines").is_none());
+}
+
 // Keep each private assertion individually collected and reported by libtest.
 macro_rules! regressions {
     ($module:ident: $($name:ident),+ $(,)?) => {$(
