@@ -1146,7 +1146,7 @@ mod tests {
     #[test]
     fn export_keeps_the_hidden_weapon_group_and_rejects_an_ambiguous_skill_edit() {
         for (visible, hidden, hidden_slot, source_sets) in [
-            (2, 3, "Weapon 1 Set 3", [1, 2]),
+            (2u8, 3u8, "Weapon 1 Set 3", [1, 2]),
             (3, 2, "Weapon 1 Swap", [1, 3]),
         ] {
             let visible_slot = if visible == 2 {
