@@ -6,6 +6,52 @@ use pobr_build::{
 };
 use pobr_calc::calc::OutputTable;
 
+#[test]
+fn poisonburst_arrow_keeps_the_poison_source_without_a_second_hit() {
+    use pobr_data::item::EquipmentSlot;
+    let evaluate = |set| {
+        let b = Build::new()
+            .with_character(CharacterIdentity {
+                level: 85,
+                class_name: "Ranger".into(),
+                ascendancy_name: String::new(),
+            })
+            .set_item(
+                EquipmentSlot::Weapon1,
+                pobr_rules::parse_pob_xml_item("Rarity: NORMAL\nCrude Bow").unwrap(),
+            )
+            .add_socket_group(SocketGroup::new().with_gem_skill_stat_set(
+                "PoisonBurstArrowPlayer",
+                20,
+                set,
+            ));
+        calculate_with_data(
+            &b,
+            crate::test_data(),
+            &DataOrchestratorOptions {
+                extra_modifier_texts: vec![
+                    "100% chance to Bleed on Hit".into(),
+                    "Leech 10% of Physical Attack Damage as Life".into(),
+                ],
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    };
+    let arrow = evaluate(1);
+    let burst = evaluate(2);
+    assert!(arrow.dps > 0.0 && arrow.total_hit_avg > 0.0);
+    assert!(arrow.life_leech_gain_per_hit > 0.0 && arrow.bleed_dps > 0.0);
+    assert!(burst.poison_dps > 0.0);
+    assert_eq!(burst.life_leech_gain_per_hit, 0.0);
+    assert_eq!(burst.total_hit_avg, 0.0);
+    assert_eq!(burst.average_damage, 0.0);
+    assert_eq!(burst.dps, 0.0);
+    assert_eq!(burst.bleed_dps, 0.0);
+    assert_eq!(burst.ignite_dps, 0.0);
+    assert_eq!(burst.combined_dps, burst.total_dot_dps);
+}
+
 fn calculate(data: &BuildData, skill: &str, lines: &[&str]) -> OutputTable {
     let build = Build::new()
         .with_character(CharacterIdentity {

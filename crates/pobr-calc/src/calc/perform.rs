@@ -2825,8 +2825,12 @@ fn fill_ailments(env: &mut Env, fallback_ranges: &[StoredDamageRange]) {
     let mut trace = TraceGraph::new();
     let mut ailment_terms = Vec::new();
 
+    let poison_without_hit = player.flag(cfg, "PoisonWithoutHit");
     // Damaging ailments: bleed / ignite / poison (Stored-family per-pass + CHANCE_AILMENT merge)
     for kind in [AilmentType::Bleed, AilmentType::Ignite, AilmentType::Poison] {
+        if poison_without_hit && kind != AilmentType::Poison {
+            continue;
+        }
         let independent_poison =
             kind == AilmentType::Poison && has_unlimited_poison && passes.len() == 2;
         let mut surviving_scopes: Vec<(&AilmentPassCtx, &CalcConfig, Option<f64>)> = Vec::new();
