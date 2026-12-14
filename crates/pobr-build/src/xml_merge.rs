@@ -356,10 +356,17 @@ fn preserve_hidden_skill_bindings(
     let hidden_index = usize::from(hidden - 1);
     let visible = |mask: [bool; 3]| source_sets.map(|n| mask[usize::from(n - 1)]);
     let mut retained = vec![None; edited_ids.len()];
+    let unchanged_order = old_ids == edited_ids && originals.len() == projected.len();
     for (index, original) in originals.iter().enumerate() {
         let tag = start_tag(original).ok_or("Cannot read a source skill group")?;
         let mask = skill_weapon_mask(&tag);
         if !mask[hidden_index] {
+            continue;
+        }
+        // A no-op export can contain several instances of the same gem.
+        // When the whole ordered identity list matches, positions are exact.
+        if unchanged_order {
+            retained[index] = Some((tag, mask, projected[index].weapon_set));
             continue;
         }
         // The writer puts the active gem first. Its identity survives support edits.
@@ -387,7 +394,10 @@ fn preserve_hidden_skill_bindings(
             && originals.len() == projected.len()
         {
             retained[target] = Some((tag, mask, projected[index].weapon_set));
-        } else {
+        } else if visible(mask) != [true, true] {
+            // A fully shared skill can be deliberately removed or replaced
+            // in the editor. Only partial or hidden-only bindings would be
+            // silently lost if the original group could not be identified.
             return Err(format!(
                 "Cannot safely match a skill bound to hidden weapon group {hidden}"
             ));
@@ -1141,6 +1151,44 @@ mod tests {
         let exported = merge_preserving_hidden_weapons(base, edited, [1, 2]).unwrap();
         assert!(exported.contains("FireballPlayer"));
         assert!(!exported.contains("SparkPlayer"));
+    }
+
+    #[test]
+    fn a_hidden_weapon_allows_repeated_shared_skills_and_ordinary_edits() {
+        let group = r#"<Skill><Gem skillId="SparkPlayer"/></Skill>"#;
+        let base = format!(
+            r#"<PathOfBuilding2><Build className="Moonkeeper"/>
+<Skills activeSkillSet="1"><SkillSet id="1">{group}{group}</SkillSet></Skills>
+<Items><Item id="3">Rarity: NORMAL
+Wooden Club</Item><ItemSet id="1" weaponSet="1">
+<Slot name="Weapon 1" itemId="1"/><Slot name="Weapon 1 Swap" itemId="2"/>
+<Slot name="Weapon 1 Set 3" itemId="3"/></ItemSet></Items></PathOfBuilding2>"#
+        );
+        for skills in [
+            group.repeat(2),
+            group.replace("SparkPlayer", "FireballPlayer"),
+            String::new(),
+        ] {
+            let edited = format!(
+                r#"<PathOfBuilding2><Build className="Moonkeeper"/>
+<Skills activeSkillSet="1"><SkillSet id="1">{skills}</SkillSet></Skills>
+<Items><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet></Items></PathOfBuilding2>"#
+            );
+            let exported = merge_preserving_hidden_weapons(&base, &edited, [1, 2]).unwrap();
+            assert!(exported.contains(r#"<Slot name="Weapon 1 Set 3" itemId="3"/>"#));
+            assert_eq!(
+                elements(&exported, "Skill").count(),
+                skills.matches("<Skill>").count()
+            );
+            if skills.contains("SparkPlayer") {
+                assert!(
+                    elements(&exported, "Skill")
+                        .all(|s| skill_weapon_mask(&start_tag(s).unwrap()) == [true; 3])
+                );
+            } else {
+                assert!(!exported.contains("SparkPlayer"));
+            }
+        }
     }
 
     #[test]
