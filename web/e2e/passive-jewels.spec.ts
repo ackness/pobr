@@ -26,7 +26,7 @@ const ringText = 'Rarity: UNIQUE\nControlled Metamorphosis\nDiamond\nVersion: Ol
 const saved = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem('pobr-v2-build-state')!).state);
 const circle = (page: Page, id: number) => page.locator(`circle[data-skill-id="${id}"]`);
 const editor = (page: Page) => page.locator('.jewel-editor');
-const draftText = (page: Page) => editor(page).getByRole('textbox', { name: 'Jewel socket', exact: true });
+const draftText = (page: Page, name = 'Jewel socket') => editor(page).getByRole('textbox', { name, exact: true });
 async function chooseSocket(page: Page, id: number) {
   await page.getByRole('combobox', { name: 'Choose an allocated jewel socket' }).click();
   await page.locator(`[role="option"][data-value="${id}"]`).click();
@@ -219,12 +219,13 @@ test('replaces a jewel by its Chinese name from the narrow tree toolbar and conf
   await field.fill('+21 生命上限');
   const sourceButton = editor(page).getByRole('button', { name: '原始文本', exact: true });
   await sourceButton.click();
-  await expect(editor(page).locator('textarea')).toHaveValue('Rarity: MAGIC\nRuby\nImplicits: 0\n+21 生命上限');
+  const draft = draftText(page, '珠宝插槽');
+  await expect(draft).toHaveValue('Rarity: MAGIC\nRuby\nImplicits: 0\n+21 生命上限');
   await editor(page).getByRole('button', { name: '选择传奇珠宝' }).click();
   await editor(page).getByRole('searchbox').fill('浮华');
   await editor(page).getByRole('button', { name: /浮华/ }).click();
   await editor(page).getByRole('button', { name: '填入珠宝草稿' }).click();
-  await expect(editor(page).locator('textarea')).toHaveValue(/The Adorned/);
+  await expect(draft).toHaveValue(/The Adorned/);
   await expect(apply).toBeFocused();
   await apply.press('Enter');
   const details = page.locator(`.tree-node-details[data-skill-id="${socket.skill}"]`);
