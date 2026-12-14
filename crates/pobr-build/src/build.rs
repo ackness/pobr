@@ -351,20 +351,17 @@ pub struct CharacterIdentity {
 pub struct RadiusJewel {
     /// The `skill` id of the tree socket the jewel sits in (`<Socket nodeId>`).
     pub socket_node: u32,
-    /// Radius tier text (raw `Radius:` line, e.g. `Small`/`Medium`/`Large`/`Very Large`).
-    /// `None` when missing (PoB defaults to a jewel radius approximated as Large).
+    /// Radius tier from the upgrade, explicit radius or known base/affinity.
+    /// Unknown radii keep the existing Large fallback.
     pub radius_label: Option<String>,
     /// `... Passive Skills in Radius also grant <mod>` lines (raw text, including the
     /// node-type prefix).
     pub grant_lines: Vec<String>,
-    /// `N% increased Effect of Notable Passive Skills in Radius` (Time-Lost jewels;
-    /// vendor ModParser.lua:6847 → `JewelNotablePassiveSkillEffect` INC, consumed at
-    /// CalcSetup.lua:246-275 which applies a ScaleAddList to the modList of Notable
-    /// nodes within radius). When a jewel has multiple such lines, the last one wins
-    /// (vendor overwrites via `localNotableIncEffect = mod.value`).
-    pub notable_effect_inc: u32,
-    /// Local small-passive effect, additive with global small-passive effect.
-    pub small_effect_inc: u32,
+    /// Signed effect of Notable Passive Skills in Radius. The last increase
+    /// and last reduction on a jewel combine before scaling the node.
+    pub notable_effect_inc: i32,
+    /// Signed local small-passive effect, additive with global small-passive effect.
+    pub small_effect_inc: i32,
     /// Normalized active modifier lines for allocation and conquest consumers.
     pub tree_texts: Vec<String>,
     /// The jewel's rarity and corruption, and the kind of socket it sits in:

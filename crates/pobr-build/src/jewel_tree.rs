@@ -218,8 +218,8 @@ pub fn passive_jewel_state(build: &Build, data: &BuildData) -> PassiveJewelState
         let band = band.or_else(|| {
             if ring_index.is_none()
                 && (!jewel.grant_lines.is_empty()
-                    || jewel.notable_effect_inc > 0
-                    || jewel.small_effect_inc > 0
+                    || jewel.notable_effect_inc != 0
+                    || jewel.small_effect_inc != 0
                     || allocation_effect)
             {
                 bands.iter().find(|band| band.label == "Large")

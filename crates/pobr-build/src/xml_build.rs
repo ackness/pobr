@@ -1351,30 +1351,22 @@ pub fn radius_jewel_from_text(socket_node: u32, text: &str) -> Option<RadiusJewe
         .filter(|l| l.contains("in Radius also grant"))
         .map(strip_brace_tags)
         .collect();
-    let effect = |kind: &str| -> u32 {
-        let suffix = format!("% increased Effect of {kind} Passive Skills in Radius");
-        tree_texts
-            .iter()
-            .filter_map(|line| {
-                line.strip_suffix(&suffix)
-                    .and_then(|n| n.trim().parse().ok())
-            })
-            .next_back()
-            .unwrap_or(0)
+    let effect = |kind: &str| -> i32 {
+        let mut increased = 0;
+        let mut reduced = 0;
+        for line in &tree_texts {
+            if let Some((value, is_reduced)) = radius_passive_effect(line, kind) {
+                if is_reduced {
+                    reduced = value;
+                } else {
+                    increased = value;
+                }
+            }
+        }
+        increased - reduced
     };
     let notable_effect_inc = effect("Notable");
     let small_effect_inc = effect("Small");
-    if grant_lines.is_empty()
-        && notable_effect_inc == 0
-        && small_effect_inc == 0
-        && !text.lines().any(|line| line.trim().starts_with("Radius:"))
-        && !tree_texts.iter().any(|line| {
-            line.to_ascii_lowercase()
-                .starts_with("can allocate passive")
-        })
-    {
-        return None;
-    }
     let lines: Vec<_> = text.lines().map(str::trim).map(strip_brace_tags).collect();
     let radius_label = tree_texts
         .iter()
@@ -1383,7 +1375,47 @@ pub fn radius_jewel_from_text(socket_node: u32, text: &str) -> Option<RadiusJewe
         .or_else(|| lines.iter().find_map(|line| line.strip_prefix("Radius:")))
         .map(str::trim)
         .filter(|s| !s.is_empty())
+        .or_else(|| {
+            // These canonical bases all carry JewelRadiusImplicit (1000 units).
+            // Clipboard/profile imports can omit the PoB Radius metadata.
+            match item.base.to_string().as_str() {
+                "Time-Lost Ruby" | "Time-Lost Emerald" | "Time-Lost Sapphire"
+                | "Time-Lost Diamond" => Some("Small"),
+                // The Abyssal and Kalguur alternate-tree mods both grant 1500 units.
+                "Timeless Jewel"
+                    if tree_texts.iter().any(|line| {
+                        line.eq_ignore_ascii_case(
+                            "Passives in radius are Conquered by the Abyssals",
+                        ) || line
+                            .eq_ignore_ascii_case("Passives in radius are Conquered by the Kalguur")
+                    }) =>
+                {
+                    Some("Very Large")
+                }
+                // The ring directive supplies the actual band in passive_jewel_state.
+                "Diamond"
+                    if tree_texts.iter().any(|line| {
+                        let line = line.to_ascii_lowercase();
+                        line.starts_with("only affects passives in ") && line.ends_with(" ring")
+                    }) =>
+                {
+                    Some("Variable")
+                }
+                _ => None,
+            }
+        })
         .map(str::to_string);
+    if grant_lines.is_empty()
+        && notable_effect_inc == 0
+        && small_effect_inc == 0
+        && radius_label.is_none()
+        && !tree_texts.iter().any(|line| {
+            line.to_ascii_lowercase()
+                .starts_with("can allocate passive")
+        })
+    {
+        return None;
+    }
     Some(RadiusJewel {
         socket_node,
         radius_label,
@@ -1397,6 +1429,21 @@ pub fn radius_jewel_from_text(socket_node: u32, text: &str) -> Option<RadiusJewe
         // socket is one an item grants (`resolve_granted_socket_jewels`).
         socket: JewelSocket::Node(socket_node),
     })
+}
+
+pub(crate) fn radius_passive_effect(line: &str, kind: &str) -> Option<(i32, bool)> {
+    let (value, effect) = line.split_once("% ")?;
+    let (direction, target) = effect.split_once(" Effect of ")?;
+    if target.strip_suffix(" Passive Skills in Radius")? != kind {
+        return None;
+    }
+    let reduced = match direction {
+        "increased" => false,
+        "reduced" => true,
+        _ => return None,
+    };
+    let value = value.trim().parse::<i32>().ok()?;
+    (value >= 0).then_some((value, reduced))
 }
 
 /// Parses radius jewels: collects tree socket jewels (`<Socket nodeId itemId>`) that

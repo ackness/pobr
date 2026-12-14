@@ -1336,16 +1336,17 @@ pub(super) fn stage_inject_jewels(
                 })
                 .cloned(),
         );
-        for (kind, inc) in [
-            ("Small", radius.small_effect_inc),
-            ("Notable", radius.notable_effect_inc),
-        ] {
-            if inc > 0 {
-                radius_texts.push(format!(
-                    "{inc}% increased Effect of {kind} Passive Skills in Radius"
-                ));
-            }
-        }
+        radius_texts.extend(
+            radius
+                .tree_texts
+                .iter()
+                .filter(|line| {
+                    ["Small", "Notable"]
+                        .into_iter()
+                        .any(|kind| crate::xml_build::radius_passive_effect(line, kind).is_some())
+                })
+                .cloned(),
+        );
         if let Some(label) = &radius.radius_label {
             radius_texts.push(format!("Upgrades Radius to {label}"));
         }

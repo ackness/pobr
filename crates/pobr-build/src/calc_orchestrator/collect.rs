@@ -807,14 +807,14 @@ pub(super) fn radius_jewel_grant_modifiers(build: &Build, data: &BuildData) -> V
 /// Local effects overwrite in jewel order, matching PoB2's node-local values.
 fn radius_node_effects(
     expansions: &[RadiusJewelExpansion<'_>],
-) -> std::collections::BTreeMap<u32, u32> {
+) -> std::collections::BTreeMap<u32, i32> {
     let mut effects = std::collections::BTreeMap::new();
     for exp in expansions {
         for (nodes, inc) in [
             (&exp.notable_nodes, exp.jewel.notable_effect_inc),
             (&exp.small_nodes, exp.jewel.small_effect_inc),
         ] {
-            if inc > 0 {
+            if inc != 0 {
                 for node in nodes {
                     effects.insert(*node, inc);
                 }
@@ -878,7 +878,7 @@ pub(crate) fn passive_effect_copies(
             } else {
                 0.0
             };
-        if inc <= 0.0 {
+        if inc == 0.0 {
             continue;
         }
         let scale = 1.0 + inc / 100.0;
