@@ -1,0 +1,23 @@
+{
+  "validated_at": "2026-12-14T06:13:57+00:00",
+  "valid": true,
+  "ascendancies": 6,
+  "build_codes": 21,
+  "distinct_code_hashes": 21,
+  "per_ascendancy": {
+    "Acolyte of Chayula": 5,
+    "Assassin": 2,
+    "Chronomancer": 1,
+    "Infiltrator": 4,
+    "Knight": 4,
+    "Master at Arms": 5
+  },
+  "checks": [
+    "user-collected Conquerors of Wraeclast season 1.0 builds",
+    "unique code hashes",
+    "base64/zlib and PathOfBuilding2 XML",
+    "XML class, ascendancy, level, treeVersion 1_0 and selected main skill",
+    "equipment, tree and skill sections",
+    "SHA-256 and byte lengths recorded per fixture"
+  ]
+}

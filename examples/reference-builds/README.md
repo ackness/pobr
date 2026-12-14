@@ -16,6 +16,8 @@
 
 `batch-2026-10-27/` 保存了抓取脚本联网核验时取得的 23 个新构筑，来自 Forbidden Rites 普通服快照 `1537-20261027-28463`。按账号和角色名排序、排除已有角色后，每个升华取第一个；[selection.json](batch-2026-10-27/selection.json) 记录来源和选择，[validation.json](batch-2026-10-27/validation.json) 记录构筑码完整性校验。这批样本尚未做计算准确度评估，也未加入默认门禁语料。
 
+`batch-2026-12-14/` 收录了用户手工采集自 poe.ninja Conquerors of Wraeclast 赛季（`treeVersion="1_0"`）的 21 个构筑码，覆盖 6 个升华（含 Duelist 的 `Master at Arms` / `Knight` 与 Shadow 的 `Assassin` / `Infiltrator` 四个 1.0 新升华，以及 `Acolyte of Chayula`、`Chronomancer`）；[validation.json](batch-2026-12-14/validation.json) 记录构筑码完整性校验。该批次用于 `crates/pobr-build/tests/parity/e2e_real_build.rs` 的导入、计算与诊断不变量冒烟回归，以及 `mise run accuracy examples/reference-builds/batch-2026-12-14/builds` 测量，不在默认 L2/L3 固定基线门禁里。
+
 一旦按 `holdout/` 里某个构筑的差异改了引擎，这组数字就不再说明“没调过的构筑”。需要新一轮目标时，把 `holdout/` 的构筑移入 `tuned/`，再抓一批新的作 `holdout/`。
 
 ## 抓取

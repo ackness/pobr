@@ -1,0 +1,26 @@
+{
+  "name": "user-2026-12-14-shadow-infiltrator-sniper-s-mark-d07bc4906b19",
+  "source": {
+    "site": "poe.ninja",
+    "league": "Conquerors of Wraeclast",
+    "game_version": "1.0",
+    "collected_at": "2026-12-14",
+    "selection": "user-collected-season-1-0",
+    "game_version_evidence": {
+      "xml_tree_version": "1_0"
+    }
+  },
+  "character": {
+    "class": "Shadow",
+    "ascendancy": "Infiltrator",
+    "level": 95,
+    "main_skill": "Sniper's Mark"
+  },
+  "pob": {
+    "target_version": "0_1",
+    "main_socket_group": 1,
+    "code_sha256": "d07bc4906b19fd40370e5ddd1f0e06cbd2fd05c79db275ea317c7faf8780dca1",
+    "code_chars": 9368,
+    "decoded_bytes": 27764
+  }
+}

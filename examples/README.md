@@ -12,7 +12,7 @@
 | `build-file/` | `.build` 文件导入、身份和保存回归 |
 
 `reference-builds/ninja-top10-2026-10-26` 仍用于扩展性能、节点共享和存档回归。
-`batch-2026-10-27` 的来源元数据参与后续抓取去重。二者都保留现有选择；
+`batch-2026-10-27` 的来源元数据参与后续抓取去重。`batch-2026-12-14` 用于 Conquerors of Wraeclast（1.0）构筑的 `e2e_real_build` 冒烟回归与 `accuracy` 测量。二者均不在默认 L2/L3 门禁里；
 holdout 只用于测量，不用于 triage、诊断或指导修复。
 
 样本中的版本和参考值保持原始身份。数据升级后的重新采集与基线变更按

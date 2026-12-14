@@ -1,0 +1,26 @@
+{
+  "name": "user-2026-12-14-monk-acolyte-of-chayula-poisonburst-arrow-5120b9bc390d",
+  "source": {
+    "site": "poe.ninja",
+    "league": "Conquerors of Wraeclast",
+    "game_version": "1.0",
+    "collected_at": "2026-12-14",
+    "selection": "user-collected-season-1-0",
+    "game_version_evidence": {
+      "xml_tree_version": "1_0"
+    }
+  },
+  "character": {
+    "class": "Monk",
+    "ascendancy": "Acolyte of Chayula",
+    "level": 94,
+    "main_skill": "Poisonburst Arrow"
+  },
+  "pob": {
+    "target_version": "0_1",
+    "main_socket_group": 9,
+    "code_sha256": "5120b9bc390d74fe12ab240541e4e5f91a1c0177ce38a808825d9c16be277452",
+    "code_chars": 11012,
+    "decoded_bytes": 39466
+  }
+}

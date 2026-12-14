@@ -1,0 +1,26 @@
+{
+  "name": "user-2026-12-14-duelist-master-at-arms-pounce-0731604bc09c",
+  "source": {
+    "site": "poe.ninja",
+    "league": "Conquerors of Wraeclast",
+    "game_version": "1.0",
+    "collected_at": "2026-12-14",
+    "selection": "user-collected-season-1-0",
+    "game_version_evidence": {
+      "xml_tree_version": "1_0"
+    }
+  },
+  "character": {
+    "class": "Duelist",
+    "ascendancy": "Master at Arms",
+    "level": 96,
+    "main_skill": "Pounce"
+  },
+  "pob": {
+    "target_version": "0_1",
+    "main_socket_group": 5,
+    "code_sha256": "0731604bc09c04984ab9f8fb55b60f941887eff4ba5c24a85a303aa14dab6664",
+    "code_chars": 10136,
+    "decoded_bytes": 33937
+  }
+}

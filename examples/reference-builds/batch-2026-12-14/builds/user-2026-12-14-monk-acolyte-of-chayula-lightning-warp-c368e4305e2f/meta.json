@@ -1,0 +1,26 @@
+{
+  "name": "user-2026-12-14-monk-acolyte-of-chayula-lightning-warp-c368e4305e2f",
+  "source": {
+    "site": "poe.ninja",
+    "league": "Conquerors of Wraeclast",
+    "game_version": "1.0",
+    "collected_at": "2026-12-14",
+    "selection": "user-collected-season-1-0",
+    "game_version_evidence": {
+      "xml_tree_version": "1_0"
+    }
+  },
+  "character": {
+    "class": "Monk",
+    "ascendancy": "Acolyte of Chayula",
+    "level": 94,
+    "main_skill": "Lightning Warp"
+  },
+  "pob": {
+    "target_version": "0_1",
+    "main_socket_group": 7,
+    "code_sha256": "c368e4305e2fcac4544f829915818a71f2fc9a1d391f4a03b1525b2d34d4e4e0",
+    "code_chars": 10972,
+    "decoded_bytes": 36521
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "name": "user-2026-12-14-shadow-assassin-twister-66cc1412bfa6",
+  "source": {
+    "site": "poe.ninja",
+    "league": "Conquerors of Wraeclast",
+    "game_version": "1.0",
+    "collected_at": "2026-12-14",
+    "selection": "user-collected-season-1-0",
+    "game_version_evidence": {
+      "xml_tree_version": "1_0"
+    }
+  },
+  "character": {
+    "class": "Shadow",
+    "ascendancy": "Assassin",
+    "level": 93,
+    "main_skill": "Twister"
+  },
+  "pob": {
+    "target_version": "0_1",
+    "main_socket_group": 4,
+    "code_sha256": "66cc1412bfa6f0c9b6b2ee5269627616a38a0de9d5d52129130001ccce078ca5",
+    "code_chars": 11380,
+    "decoded_bytes": 38087
+  }
+}

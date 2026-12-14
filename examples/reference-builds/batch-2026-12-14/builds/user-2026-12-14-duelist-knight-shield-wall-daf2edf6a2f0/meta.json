@@ -1,0 +1,26 @@
+{
+  "name": "user-2026-12-14-duelist-knight-shield-wall-daf2edf6a2f0",
+  "source": {
+    "site": "poe.ninja",
+    "league": "Conquerors of Wraeclast",
+    "game_version": "1.0",
+    "collected_at": "2026-12-14",
+    "selection": "user-collected-season-1-0",
+    "game_version_evidence": {
+      "xml_tree_version": "1_0"
+    }
+  },
+  "character": {
+    "class": "Duelist",
+    "ascendancy": "Knight",
+    "level": 94,
+    "main_skill": "Shield Wall"
+  },
+  "pob": {
+    "target_version": "0_1",
+    "main_socket_group": 2,
+    "code_sha256": "daf2edf6a2f0066bb650841c22cda0f0ed92abbdfcfd4e94547fe1f70b7cfc67",
+    "code_chars": 10020,
+    "decoded_bytes": 35455
+  }
+}
