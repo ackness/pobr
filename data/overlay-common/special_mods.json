@@ -5328,6 +5328,35 @@
       "source_note": "Game text of the Blood Mage passives (e.g. 40% / 12% / 6% increased Spell Damage with Spells that cost Life). A spell costs Life when its Life cost, after conversions, is at least 1: the engine's LifeCost stat, set before damage by calc::perform. PoB2 reads the same condition as a StatThreshold over LifeCost; used only as a cross-check."
     },
     {
+      "id": "more_spell_damage_with_spells_that_cost_life",
+      "pattern": "(\\d+)% more spell damage with spells that cost life",
+      "mods": [
+        {
+          "name": "Damage",
+          "type": "MORE",
+          "value": "$1",
+          "flags": [
+            "Spell"
+          ],
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "SpellPaysLife"
+            }
+          ]
+        }
+      ],
+      "exporter": "differs",
+      "game_source": "abyss_mod_spell_damage_+%_final_with_spells_that_cost_life",
+      "verified": false,
+      "batch": "cost",
+      "examples": [
+        "49% more Spell Damage with Spells that cost Life",
+        "81% more Spell Damage with Spells that cost Life"
+      ],
+      "source_note": "PoE2 1.0 Amanamu prefixes AbyssModWandAmanamuPrefixMoreSpellDamageWithSpellsThatCostLife (43-49%) and AbyssModStaffAmanamuPrefixMoreSpellDamageWithSpellsThatCostLife (71-81%). Requires a spell that pays a positive Life cost per use or during the skill. The pinned exporter checks a threshold of 1 in the sum of LifeCost and LifePerSecondCost."
+    },
+    {
       "id": "attacks_add_physical_damage_from_weapon_accuracy",
       "pattern": "attacks using your weapons have added physical damage equal to (\\d+)% of the accuracy rating on the weapon",
       "mods": [

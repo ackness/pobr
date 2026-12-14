@@ -216,13 +216,26 @@ pub fn perform(env: &mut Env) -> Result<(), CalcError> {
             env.cfg.multipliers.insert(name.into(), value);
         }
         // What the skill costs in Life, now that buffs can add to it and the
-        // Mana pool they read is final: "per N Life cost" and "Skills that
-        // cost Life" scale and gate damage by it.
+        // Mana pool they read is final: existing per-use LifeCost consumers
+        // include "per N Life cost" damage modifiers.
         let life_cost = super::skill_mechanics::skill_costs(&env.player.mod_db, &env.cfg).life;
         if life_cost > 0.0 || env.cfg.stats.contains_key("LifeCost") {
             env.cfg.stats.insert("LifeCost".into(), life_cost);
             env.cfg.multipliers.insert("LifeCost".into(), life_cost);
         }
+        let db = &env.player.mod_db;
+        let cfg = &env.cfg;
+        let spell_pays_life = cfg.is_spell()
+            && !cfg.skill_types_intersect(SkillTypes::ATTACK | SkillTypes::TRIGGERED)
+            && !cfg
+                .skill_type_table
+                .from_name("InbuiltTrigger")
+                .is_some_and(|kind| cfg.skill_types_intersect(kind))
+            && !db.flag(cfg, "SkillIsTriggered")
+            && !db.flag(cfg, super::trigger::EVENT_RATE_UNMODELLED)
+            && super::skill_mechanics::pays_life(db, cfg, life_cost);
+        env.cfg
+            .set_pass_condition(super::PassCondition::SpellPaysLife, spell_pays_life);
     }
 
     super::env_finalize::resolve_unholy_might_magnitude(env);
@@ -545,6 +558,7 @@ fn inject_companion_life(env: &mut Env) {
 /// the created population twice and discard the independent Presence override.
 pub fn minion_cfg(env: &Env, minion: &super::Actor) -> CalcConfig {
     let mut cfg = env.cfg.clone();
+    cfg.set_pass_condition(super::PassCondition::SpellPaysLife, false);
     // The shared resistance pass reads the actor's inherent maximum.
     // A minion uses the monster default (75%), independent of the player.
     // This is the one place a configuration's shared constants are edited, so only

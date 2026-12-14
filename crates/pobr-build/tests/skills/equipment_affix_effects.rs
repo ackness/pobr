@@ -78,6 +78,148 @@ fn sword_affix_mana_efficiency_is_scoped_to_channelling_skills() {
 }
 
 #[test]
+fn abyss_spell_damage_requires_a_paid_life_cost() {
+    let data = data();
+    let with_life_cost = |skill| {
+        let mut build = build(skill);
+        build.socket_groups[0] = SocketGroup::new()
+            .with_gem_skill(skill, 16)
+            .with_gem_skill("SupportAtaluiBloodlettingPlayer", 1);
+        build
+    };
+    let check = |data: &BuildData, build: &Build, base, affix, more: f64| {
+        let equip = |lines: &[&str]| {
+            run(
+                &build
+                    .clone()
+                    .set_item(EquipmentSlot::Weapon1, item(base, lines)),
+                data,
+            )
+        };
+        let plain = equip(&[]);
+        let augmented = equip(&[affix]);
+        assert!(
+            augmented.unsupported_modifier_texts().is_empty(),
+            "{base}: {affix}: {:?}",
+            augmented.unsupported_modifier_texts()
+        );
+        let damage_more = |session: &CompletedCalculationSession| {
+            session
+                .env()
+                .player
+                .mod_db
+                .more_by_name(session.config(), &["Damage"])
+        };
+        let rows = augmented.env().player.mod_db.evaluate_named(
+            augmented.config(),
+            &pobr_data::modifier::ModName::from("Damage"),
+        );
+        let affix_row = rows
+            .iter()
+            .find(|row| {
+                row.modifier
+                    .origin
+                    .as_ref()
+                    .and_then(|origin| origin.raw_text.as_deref())
+                    == Some(affix)
+            })
+            .expect("Amanamu damage modifier");
+        assert_eq!(
+            affix_row.modifier.mod_type,
+            pobr_data::modifier::ModType::More
+        );
+        assert_eq!(affix_row.active, more != 1.0, "{base}: {affix}");
+        let roll = affix.split_once('%').unwrap().0.parse::<f64>().unwrap();
+        assert_eq!(affix_row.value, Some(roll));
+        let applied = damage_more(&augmented) / damage_more(&plain);
+        assert!(
+            (applied - more).abs() < 0.005,
+            "{base}: {affix}: {applied} != {more}"
+        );
+        let plain = plain.output();
+        let augmented = augmented.output();
+        assert!(plain.total_hit_avg > 0.0, "{base}: {affix}");
+        let expected_hit = plain.total_hit_avg * applied;
+        if more == 1.0 {
+            close(augmented.total_hit_avg, expected_hit);
+        } else {
+            // Hit ranges are rounded before averaging and crit weighting.
+            assert!(
+                (augmented.total_hit_avg - expected_hit).abs() < 1.0,
+                "{base}: {affix}: {} != {expected_hit}",
+                augmented.total_hit_avg
+            );
+        }
+        close(augmented.life_cost, plain.life_cost);
+        close(augmented.life_per_second_cost, plain.life_per_second_cost);
+        augmented.clone()
+    };
+    // The global Amanamu prefixes roll 43–49% on wands and 71–81% on staves.
+    let wand = "49% more Spell Damage with Spells that cost Life";
+    let staff = "81% more Spell Damage with Spells that cost Life";
+
+    let mana = check(data, &build("FireballPlayer"), "Attuned Wand", wand, 1.0);
+    assert!(mana.mana_cost > 0.0);
+    assert_eq!(mana.life_cost, 0.0);
+    let life = check(
+        data,
+        &with_life_cost("FireballPlayer"),
+        "Attuned Wand",
+        wand,
+        1.49,
+    );
+    assert!(life.life_cost > 0.0);
+    assert_eq!(life.mana_cost, 0.0);
+
+    // Flameblast has a ManaPerMinute cost, with no upfront payment.
+    let mana_channel = check(data, &build("FlameblastPlayer"), "Ashen Staff", staff, 1.0);
+    assert!(mana_channel.mana_per_second_cost > 0.0);
+    let life_channel = with_life_cost("FlameblastPlayer");
+    let life = check(data, &life_channel, "Ashen Staff", staff, 1.81);
+    assert_eq!(life.life_cost, 0.0);
+    assert_eq!(life.mana_per_second_cost, 0.0);
+    assert!(life.life_per_second_cost > 0.0);
+
+    let mut free_data = data.clone();
+    // Use the game's no_cost stat to waive both payment channels after conversion.
+    free_data
+        .skill_stat_sets
+        .get_mut("SupportAtaluiBloodlettingPlayer")
+        .unwrap()
+        .sets[0]
+        .implicit_stats
+        .push("no_cost".into());
+    for (free, weapon, affix) in [
+        (with_life_cost("FireballPlayer"), "Attuned Wand", wand),
+        (life_channel, "Ashen Staff", staff),
+    ] {
+        let out = check(&free_data, &free, weapon, affix, 1.0);
+        assert_eq!(out.life_cost, 0.0);
+        assert_eq!(out.life_per_second_cost, 0.0);
+    }
+
+    // The attack fixture places the global modifier on a bow to isolate its scope.
+    let attack = check(
+        data,
+        &with_life_cost("IceShotPlayer"),
+        "Dualstring Bow",
+        wand,
+        1.0,
+    );
+    assert!(attack.life_cost > 0.0);
+
+    let mut triggered = with_life_cost("CometPlayer");
+    let mut meta = SocketGroup::new()
+        .with_gem_skill("MetaCastOnCritPlayer", 20)
+        .with_gem_skill("CometPlayer", 16)
+        .with_gem_skill("SupportAtaluiBloodlettingPlayer", 1);
+    meta.main_active_skill = Some(2);
+    triggered.socket_groups[0] = meta;
+    let triggered = check(data, &triggered, "Attuned Wand", wand, 1.0);
+    assert!(triggered.life_cost > 0.0);
+}
+
+#[test]
 fn socketed_gatecrasher_lets_physical_hits_contribute_to_shock() {
     use pobr_item::calculation::parse_pob_xml_item;
 
