@@ -383,6 +383,23 @@ fn preserve_hidden_skill_bindings(
             .iter()
             .enumerate()
             .filter(|(_, key)| matches_primary(&old_ids[index], key));
+        if mask == [true; 3] {
+            // Copies can be removed or reordered without changing a shared
+            // binding. Keep the hidden bit when every possible source agrees.
+            for (target, key) in matches {
+                if old_ids
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, old)| matches_primary(old, key))
+                    .all(|(i, _)| {
+                        start_tag(originals[i]).is_some_and(|t| skill_weapon_mask(&t) == mask)
+                    })
+                {
+                    retained[target] = Some((tag.clone(), mask, None));
+                }
+            }
+            continue;
+        }
         let target = matches.next().map(|(target, _)| target);
         if let Some(target) = target
             && matches.next().is_none()
@@ -394,10 +411,7 @@ fn preserve_hidden_skill_bindings(
             && originals.len() == projected.len()
         {
             retained[target] = Some((tag, mask, projected[index].weapon_set));
-        } else if visible(mask) != [true, true] {
-            // A fully shared skill can be deliberately removed or replaced
-            // in the editor. Only partial or hidden-only bindings would be
-            // silently lost if the original group could not be identified.
+        } else {
             return Err(format!(
                 "Cannot safely match a skill bound to hidden weapon group {hidden}"
             ));
@@ -1166,6 +1180,8 @@ Wooden Club</Item><ItemSet id="1" weaponSet="1">
         );
         for skills in [
             group.repeat(2),
+            group.to_owned(),
+            group.repeat(3),
             group.replace("SparkPlayer", "FireballPlayer"),
             String::new(),
         ] {
