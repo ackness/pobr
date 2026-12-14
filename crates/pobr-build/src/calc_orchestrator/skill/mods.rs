@@ -122,13 +122,10 @@ pub(crate) fn skill_base_modifiers(
 /// the unified consumption point for both paths. Returns empty (zero injection) when
 /// all flags are false (unverified/no flags).
 pub(crate) fn dot_flag_modifiers(
-    group: &SocketGroup,
     data: &BuildData,
     skill_id: &str,
+    set_index: Option<u32>,
 ) -> Vec<Modifier> {
-    let set_index = super::resolve::selected_group_effect(data, group)
-        .filter(|effect| effect.skill_id == skill_id)
-        .and_then(|effect| effect.stat_set_index);
     let flags = data.selected_set_dot_flags(skill_id, set_index);
     let mut mods = pobr_rules::skill_env::dot_flag_modifiers(flags, skill_id);
     if skill_id == "TriggeredDecayingHexPlayer" {
@@ -337,12 +334,21 @@ pub(crate) fn main_skill_modifiers(
     group: &SocketGroup,
     data: &BuildData,
     skill_id: &str,
+    set_index: Option<u32>,
     use_alt_quality: bool,
 ) -> Vec<Modifier> {
     let selected = super::resolve::selected_group_effect(data, group)
         .filter(|effect| effect.skill_id == skill_id);
     let quality = selected.as_ref().map_or_default(|gem| gem.quality);
-    let set_index = selected.as_ref().and_then(|gem| gem.stat_set_index);
+    if let Some(requested) = selected.as_ref().and_then(|gem| gem.stat_set_index)
+        && Some(requested) != set_index
+        && let Some(form) = data.select_stat_set(skill_id, Some(requested))
+    {
+        context.support_limits.push(format!(
+            "{skill_id}: active supports prevent the Infusion required by {}",
+            form.set_id
+        ));
+    }
     let quality_stats = selected.map_or_else(Vec::new, |gem| {
         data.effect_stats_with_quality(skill_id, gem.gem_level, quality, set_index, use_alt_quality)
             .quality
@@ -420,6 +426,7 @@ pub(crate) fn unselected_set_global_modifiers(
     group: &SocketGroup,
     data: &BuildData,
     skill_id: &str,
+    set_index: Option<u32>,
     use_alt_quality: bool,
 ) -> Vec<Modifier> {
     let Some(gem) = super::resolve::selected_group_effect(data, group)
@@ -431,7 +438,7 @@ pub(crate) fn unselected_set_global_modifiers(
         gem.skill_id,
         gem.gem_level,
         gem.quality,
-        gem.stat_set_index,
+        set_index,
         use_alt_quality,
     );
     if unselected.is_empty() {
@@ -444,12 +451,12 @@ pub(crate) fn unselected_set_global_modifiers(
     // table that's already accounted for globally isn't re-injected from the
     // unselected sets (the onlyGlobals stage's accounting is unchanged, the stat-level
     // skip is equivalent to :107).
-    let selected_key = data.selected_set_key(gem.skill_id, gem.stat_set_index);
+    let selected_key = data.selected_set_key(gem.skill_id, set_index);
     let selected_stats = data.effect_stats_with_quality(
         gem.skill_id,
         gem.gem_level,
         gem.quality,
-        gem.stat_set_index,
+        set_index,
         use_alt_quality,
     );
     let selected_globals: std::collections::HashSet<&str> = selected_stats

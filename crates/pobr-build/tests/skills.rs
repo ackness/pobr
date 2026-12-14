@@ -113,6 +113,8 @@ mod gem_quality;
 mod grand_spectrum;
 #[path = "skills/granted_skill_reservation.rs"]
 mod granted_skill_reservation;
+#[path = "skills/infusion_inhibition.rs"]
+mod infusion_inhibition;
 #[path = "skills/item_bases.rs"]
 mod item_bases;
 #[path = "skills/limbs.rs"]

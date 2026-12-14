@@ -5,6 +5,7 @@ use super::super::collect::granted_passive_defs;
 use super::super::selection_memo::{SelectionMemo, SelectionScope};
 use crate::build::{Build, SocketGroup};
 use crate::build_data::{BuildData, ResolvedSkillLevel};
+use pobr_data::prelude::DamageType;
 
 pub(crate) fn config_enemy_level(build: &Build) -> Option<u32> {
     use pobr_rules::rules::config_interpreter::ConfigInputValue;
@@ -68,9 +69,47 @@ fn resolved_group_skill<'a>(
     scope: SelectionScope<'a>,
     group: &'a SocketGroup,
 ) -> Option<(ResolvedSkillLevel, pobr_rules::skill_env::ActiveEffect<'a>)> {
-    let effect = selected_group_effect(scope.data, group)?;
+    let mut effect = selected_group_effect(scope.data, group)?;
+    if let Some(set) = scope
+        .data
+        .select_stat_set(effect.skill_id, effect.stat_set_index)
+        && let Some(element) = consumed_infusion_for_form(&set.set_id)
+        && group_prevents_infusion(scope, group, effect.skill_id, element)
+    {
+        effect.stat_set_index = None;
+    }
     let resolved = resolve_skill_level_with_gem_bonus(scope, group, effect)?;
     Some((resolved, effect))
+}
+
+/// Only forms whose game description ties their payload to consumption.
+fn consumed_infusion_for_form(set_id: &str) -> Option<DamageType> {
+    match set_id {
+        "FireballSecondaryProjectilePlayer"
+        | "BallLightningInfusedExplosionPlayer"
+        | "BallLightningIgnitedGround"
+        | "CometFireInfusionPlayer"
+        | "IncinerateGroundPlayer" => Some(DamageType::Fire),
+        "FirestormColdInfusionPlayer"
+        | "FrostDartsExplodePlayer"
+        | "IceNovaColdInfusedPlayer"
+        | "SparkColdInfusedPlayer" => Some(DamageType::Cold),
+        "EmberFusilladeBeamPlayer"
+        | "FirestormLightningInfusionPlayer"
+        | "FrostWallInfusedPlayer" => Some(DamageType::Lightning),
+        _ => None,
+    }
+}
+
+pub(in crate::calc_orchestrator) fn group_prevents_infusion(
+    scope: SelectionScope<'_>,
+    group: &SocketGroup,
+    skill_id: &str,
+    element: DamageType,
+) -> bool {
+    let gems = group.gem_inputs();
+    let enabled = scope.group(group, &gems);
+    pobr_rules::skill_env::group_prevents_infusion(&enabled, scope.data, skill_id, element)
 }
 
 /// Resolves the explicit main context exactly. A missing main group retains the
@@ -240,7 +279,7 @@ pub struct MainSkillSummary {
 pub(in crate::calc_orchestrator) fn main_skill_summary(
     scope: SelectionScope<'_>,
 ) -> Option<MainSkillSummary> {
-    let (_, group, _, _) = resolve_main_skill(scope)?;
+    let (_, group, _, stat_set_index) = resolve_main_skill(scope)?;
     let effect = selected_group_effect(scope.data, group)?;
     let (gem_id, gem_level, bonus_levels) = level_source(scope, group, &effect);
     Some(MainSkillSummary {
@@ -249,7 +288,7 @@ pub(in crate::calc_orchestrator) fn main_skill_summary(
         gem_level,
         bonus_levels,
         quality: effect.quality,
-        stat_set_index: effect.stat_set_index,
+        stat_set_index,
     })
 }
 

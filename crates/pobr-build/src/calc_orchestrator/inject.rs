@@ -704,6 +704,7 @@ pub(super) fn inject_main_skill_mods(
             group,
             data,
             skill_id,
+            ctx.main.main_stat_set_index,
             super::skill::resolve::gemling_quality_flag(build, data),
         ));
         session.add_modifiers(super::skill::mods::skill_timing_modifiers(
@@ -740,12 +741,17 @@ pub(super) fn inject_main_skill_mods(
             group,
             data,
             skill_id,
+            ctx.main.main_stat_set_index,
             super::skill::resolve::gemling_quality_flag(build, data),
         ));
         // 1b-i-d. The selected statSet's dotIs* flags → `DotIs<X>` FLAG (booleans hung
         //         directly on statSet baseMods; calc::skill_dot preserves the dotCfg
         //         bits based on these).
-        session.add_modifiers(dot_flag_modifiers(group, data, skill_id));
+        session.add_modifiers(dot_flag_modifiers(
+            data,
+            skill_id,
+            ctx.main.main_stat_set_index,
+        ));
         // Without an explicit corpse-Life assumption, use the same monster
         // level as enemy mitigation, including the selected tier's floor.
         session.add_modifiers(corpse_explosion_modifiers(

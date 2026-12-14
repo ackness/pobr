@@ -363,6 +363,21 @@ pub(super) fn stage_build_cfg(
         })
         .flatten();
     cfg = cfg.with_skill_distance(skill_distance);
+    if cfg.condition("ArcLightningInfused") {
+        let consumed = main
+            .main_skill
+            .as_ref()
+            .is_some_and(|(_, group, skill_id)| {
+                *skill_id == "ArcPlayer"
+                    && !super::skill::resolve::group_prevents_infusion(
+                        scope,
+                        group,
+                        skill_id,
+                        pobr_data::prelude::DamageType::Lightning,
+                    )
+            });
+        cfg = cfg.with_condition("ArcLightningInfused", consumed);
+    }
     // The game marks only Cadigan's stolen effects, not their ordinary gems.
     cfg = cfg.with_condition(
         "StolenKalguuranSkill",
@@ -371,6 +386,12 @@ pub(super) fn stage_build_cfg(
                 stat.stat == "skill_is_infilitrator_stolen_kalguuran_skill" && stat.value != 0.0
             })
         }),
+    );
+    cfg = cfg.with_condition(
+        "CreatesBuriedBlades",
+        main.main_skill_types
+            .iter()
+            .any(|kind| kind == "CreatesBuriedBlades"),
     );
     // What the main skill is a skill of: "Damage with Warcries", "with Fire
     // Skills" and "Curse Skills" ask its types.

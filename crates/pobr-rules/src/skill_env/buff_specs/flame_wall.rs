@@ -27,6 +27,8 @@ pub fn flame_wall_buff_specs(
             if gem.skill_id != "FlameWallPlayer" {
                 continue;
             }
+            let infused = cfg.condition("FlameWallInfused")
+                && !group_prevents_infusion(&group, data, &gem.skill_id, DamageType::Lightning);
             let level = gem.gem_level
                 + gem.global_levels(gem_level_bonuses, data)
                 + support_granted_gem_levels(
@@ -48,8 +50,9 @@ pub fn flame_wall_buff_specs(
                 .stats
                 .into_iter()
                 .filter_map(|stat| {
-                    let modifier =
-                        skill_stats::flame_wall_projectile_modifier(&stat.stat, stat.value, cfg)?;
+                    let modifier = skill_stats::flame_wall_projectile_modifier(
+                        &stat.stat, stat.value, infused,
+                    )?;
                     let origin = ModifierSource::new(SourceId::new(
                         SourceKind::SkillGem,
                         format!("buff.{}.{}", gem.skill_id, stat.stat),

@@ -331,15 +331,23 @@ fn main_skill_quality_modifiers(
     let skill = data
         .resolve_skill_level_with_set(skill_id, selected.gem_level, selected.stat_set_index)
         .unwrap();
-    main_skill_modifiers(context, &skill, group, data, skill_id, use_alt_quality)
-        .into_iter()
-        .filter(|modifier| {
-            modifier
-                .origin
-                .as_ref()
-                .is_some_and(|origin| origin.source_id.kind == SourceKind::GemQuality)
-        })
-        .collect()
+    main_skill_modifiers(
+        context,
+        &skill,
+        group,
+        data,
+        skill_id,
+        selected.stat_set_index,
+        use_alt_quality,
+    )
+    .into_iter()
+    .filter(|modifier| {
+        modifier
+            .origin
+            .as_ref()
+            .is_some_and(|origin| origin.source_id.kind == SourceKind::GemQuality)
+    })
+    .collect()
 }
 
 /// T1.7: the main skill's quality tier is injected via the stat-map, with
@@ -545,6 +553,7 @@ pub fn unselected_set_global_merge_does_not_inject_flame_wall_payloads() {
         &group,
         &data,
         "FlameWallPlayer",
+        None,
         false,
     );
     assert!(
@@ -559,6 +568,7 @@ pub fn unselected_set_global_merge_does_not_inject_flame_wall_payloads() {
             &empty_group,
             &data,
             "FlameWallPlayer",
+            None,
             false,
         )
         .is_empty()
@@ -605,6 +615,7 @@ pub fn unselected_global_additional_quality_reaches_mapper_and_deduplicates() {
                     &group,
                     &data,
                     "GasArrowPlayer",
+                    None,
                     alt,
                 );
                 assert!(

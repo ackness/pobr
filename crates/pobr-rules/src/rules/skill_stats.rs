@@ -10,7 +10,7 @@ use pobr_calc::calc::constants::{SORCERY_WARD_AEGIS, SORCERY_WARD_ELEMENTAL_AEGI
 use pobr_data::catalog::SkillDamageStat;
 use pobr_data::prelude::*;
 
-use crate::{CalcConfig, ModTag, ModValue, Modifier};
+use crate::{ModTag, ModValue, Modifier};
 
 /// The ailment each element builds up on its own.
 const ELEMENTAL_AILMENTS: [(&str, &str); 3] = [
@@ -324,6 +324,15 @@ pub fn skill_modifiers(stat: &str, value: f64) -> Option<Vec<Modifier>> {
     skill_modifiers_with_charge_benefit(stat, value, 0.0)
 }
 
+fn inhibition_damage(value: f64, held: &str, damage: [&str; 2]) -> Vec<Modifier> {
+    damage
+        .into_iter()
+        .map(|name| {
+            Modifier::number(name, ModType::More, value).with_tag(ModTag::condition(held, false))
+        })
+        .collect()
+}
+
 /// Like [`skill_modifiers`], also scaling consumed-charge effect stats by
 /// [`consumed_charge_benefit_multiplier`] when `double_chance > 0`.
 pub fn skill_modifiers_with_charge_benefit(
@@ -339,6 +348,61 @@ pub fn skill_modifiers_with_charge_benefit(
         upper: false,
     };
     match stat {
+        // GrantedEffectStatSets gives these supports a MORE modifier for the
+        // other two elements while the matching Elemental Infusion is held.
+        "support_cold_inhibitor_fire_and_lightning_damage_+%_final_if_you_have_a_cold_infusion" => {
+            Some(inhibition_damage(
+                value,
+                "HasColdInfusion",
+                ["FireDamage", "LightningDamage"],
+            ))
+        }
+        "support_fire_inhibitor_cold_and_lightning_damage_+%_final_if_you_have_a_fire_infusion" => {
+            Some(inhibition_damage(
+                value,
+                "HasFireInfusion",
+                ["ColdDamage", "LightningDamage"],
+            ))
+        }
+        "support_lightning_inhibitor_fire_and_cold_damage_+%_final_if_you_have_a_lightning_infusion" => {
+            Some(inhibition_damage(
+                value,
+                "HasLightningInfusion",
+                ["FireDamage", "ColdDamage"],
+            ))
+        }
+        "support_infusion_inhibitor_damage_+%_final_if_you_have_infusion" => Some(vec![
+            Modifier::number("Damage", ModType::More, value).with_tag(ModTag::ConditionAnyOf {
+                vars: ["HasFireInfusion", "HasColdInfusion", "HasLightningInfusion"]
+                    .map(str::to_owned)
+                    .into(),
+                negated: false,
+            }),
+        ]),
+        // The selected form and the affected skill's consumed snapshot are
+        // resolved before mapping, using the same linked-support judgement.
+        "cannot_consume_infusions"
+        | "cannot_consume_cold_infusions"
+        | "cannot_consume_fire_infusions"
+        | "cannot_consume_lightning_infusions" => Some(Vec::new()),
+        "arc_chains_gained_from_infusion_consumption" => Some(vec![
+            Modifier::number("ChainCountMax", ModType::Base, value)
+                .with_tag(ModTag::condition("ArcLightningInfused", false)),
+        ]),
+        "arc_damage_+%_final_from_infusion_consumption" => Some(vec![
+            Modifier::number("Damage", ModType::More, value)
+                .with_tag(ModTag::condition("ArcLightningInfused", false)),
+        ]),
+        // Quench spends one Frenzy Charge on the skill that triggers Buried
+        // Blade. The Blade's own bonus depends on the triggering use.
+        "support_buried_blade_%_damage_to_gain_as_cold_when_consuming_frenzy_charges_for_chilled_ground" => {
+            Some(vec![
+                Modifier::number("DamageGainAsCold", ModType::Base, value)
+                    .with_tag(ModTag::condition("CreatesBuriedBlades", false))
+                    .with_tag(has_frenzy())
+                    .with_tag(can_consume()),
+            ])
+        }
         "lightning_spear_additional_number_to_split_when_charged" => Some(vec![
             Modifier::number("SplitCount", ModType::Base, scaled)
                 .with_tag(has_frenzy())
@@ -1596,22 +1660,15 @@ pub(crate) fn player_buff_effect_name(stat: &str) -> Option<&'static str> {
 pub(crate) fn flame_wall_projectile_modifier(
     stat: &str,
     value: f64,
-    cfg: &CalcConfig,
+    infused: bool,
 ) -> Option<Modifier> {
-    if !cfg.condition("FlameWallAddedDamage") {
-        return None;
-    }
     let name = match stat {
         "flame_wall_minimum_added_fire_damage" => "FireDamageMin",
         "flame_wall_maximum_added_fire_damage" => "FireDamageMax",
-        "flame_wall_minimum_added_lightning_damage_to_add_to_projectile"
-            if cfg.condition("FlameWallInfused") =>
-        {
+        "flame_wall_minimum_added_lightning_damage_to_add_to_projectile" if infused => {
             "LightningDamageMin"
         }
-        "flame_wall_maximum_added_lightning_damage_to_add_to_projectile"
-            if cfg.condition("FlameWallInfused") =>
-        {
+        "flame_wall_maximum_added_lightning_damage_to_add_to_projectile" if infused => {
             "LightningDamageMax"
         }
         _ => return None,

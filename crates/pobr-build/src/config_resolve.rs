@@ -49,6 +49,10 @@ const EXPLICIT_BOOLEAN_CONDITIONS: &[(&str, &str)] = &[
     ("companionInPresence", "CompanionInPresence"),
     ("conditionFinality", "Finality"),
     ("conditionFullMana", "FullMana"),
+    ("conditionHasColdInfusion", "HasColdInfusion"),
+    ("conditionHasFireInfusion", "HasFireInfusion"),
+    ("conditionHasLightningInfusion", "HasLightningInfusion"),
+    ("arcLightningInfused", "ArcLightningInfused"),
     ("flameWallAddedDamage", "FlameWallAddedDamage"),
     // Buff assembly reads the infusion before the tagged FLAG could be applied.
     ("flameWallInfused", "FlameWallInfused"),
