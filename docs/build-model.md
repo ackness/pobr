@@ -128,10 +128,15 @@ PoB 的 `Implicits: N` 是序列化行边界，区间内的附魔与符文行也
 
 `Build.weapon_set` 标明 `items` 属于哪组，另一对在 `Build.other_weapons`。
 PoB 导入按主技能选组：武器授予技能必须使用该武器，显式绑定的组用其绑定，
-其余取活动物品集的 `useSecondWeaponSet`（`xml_build::calculation_weapon_set`）。
+其余读取活动物品集的 `weaponSet`，旧版导出回退到 `useSecondWeaponSet`。
 当武器授予技能又作为普通组出现时，以“组首、等级等于授予等级、零品质、未腐化”等信息识别。
 主技能不在物品集活动组时，两组都可用的常驻组绑定到物品集那组，代表平时持有武器。
 树上的组专属点随选组变化。
+
+1.0 的武器大师可用第三组。XML 导入优先保留主技能使用的武器组和当前持有的武器组。
+两者相同时优先保留另一组已装备的武器。主技能用第三组时，装备、技能绑定和专属天赋一起映射到两个计算视图中的一个，
+原生计算保留原始组号，以免误用第一组或第二组的专属加成。
+编辑器仍只能展示两组。三个武器组都有装备时，未纳入视图的装备记入导入报告，专属于该组的技能保留序号并停用。
 
 WASM 的 `weapon_swap.active` 明确指定当前组，`alternate_items` 是另一对。
 `SocketGroup::weapon_set` 绑定另一组时（含 `granted_skills::mark_item_granted_skills` 标记的物品技能），

@@ -52,7 +52,6 @@ use crate::import_report::{ImportReport, ImportedBuild, SkippedItem, UnmodelledS
 use crate::loadout::{BuildSets, SetRef};
 use crate::xml_serde::parse_build_header;
 
-/// Slotted equipment + jewels (no fixed slot) + the active ItemSet's `useSecondWeaponSet` flag.
 /// The items the active `<ItemSet>` and the tree's sockets hold, by where
 /// each sits.
 struct ImportedItems {
@@ -78,7 +77,6 @@ struct SlotAssignments {
     /// slot name. The inactive weapon pair and inactive flasks are left out
     /// on purpose and are not listed here.
     unmodelled: Vec<(String, u32)>,
-    use_second_weapon_set: bool,
 }
 
 /// Parses a PoB Build Code directly into a complete [`Build`] (decode → XML → parse).
@@ -160,15 +158,14 @@ fn parse_build_with_allocated_nodes_impl(
     }
     let header = parse_build_header(xml)?;
 
-    // The weapon set in use (see `calculation_weapon_set`) decides the weapons and
-    // which set of weapon-set-only points is allocated; the filtered allocated-node
-    // set then gates tree socket jewels (a jewel only takes effect in an allocated
-    // socket).
-    let use_second_weapon_set = calculation_weapon_set(xml)?;
+    // The main skill decides both the equipment and the exclusive passive nodes.
+    let item_set = parse_active_item_set(xml)?;
+    let (weapons, socket_groups) = weapon_view(xml, &item_set)?;
+    let main_socket_group = parse_main_socket_group(xml);
     let ParsedPassives {
         allocated: imported_nodes,
         tree_version,
-    } = parse_passive_nodes(xml, use_second_weapon_set)?;
+    } = parse_passive_nodes(xml, weapons.current())?;
     let allocated_nodes = allocation_override
         .map(|nodes| nodes.iter().copied().map(NodeId).collect())
         .unwrap_or(imported_nodes);
@@ -183,7 +180,11 @@ fn parse_build_with_allocated_nodes_impl(
             limbs,
         },
         mut report,
-    ) = parse_items_and_slots(xml, &allocated_set, use_second_weapon_set)?;
+    ) = parse_items_and_slots(
+        xml,
+        &allocated_set,
+        item_set.slots_for(weapons, weapons.current()),
+    )?;
     report.reference_stats = parse_reference_stats(xml, "PlayerStat")?;
     report.minion_reference_stats = parse_reference_stats(xml, "MinionStat")?;
     let attribute_overrides = parse_attribute_overrides(xml)?;
@@ -199,27 +200,13 @@ fn parse_build_with_allocated_nodes_impl(
         })
         .collect();
     // The other weapon set's weapons: a group bound to that set is used with them.
-    let other_weapons = parse_item_set_for_weapons(xml, Some(!use_second_weapon_set))?
+    let other_weapons = item_set
+        .slots_for(weapons, weapons.other())
         .equipment
         .into_iter()
         .filter(|(slot, _)| matches!(slot, EquipmentSlot::Weapon1 | EquipmentSlot::Weapon2))
         .filter_map(|(slot, id)| Some((slot, parse_pob_xml_item(socket_texts.get(&id)?).ok()?)))
         .collect();
-    let mut socket_groups = parse_socket_groups(xml)?;
-    let main_socket_group = parse_main_socket_group(xml);
-    // The main skill is used with the other weapon set than the one the character
-    // holds: a group usable in either set is used in the held one.
-    let held_second = parse_active_item_set(xml)?.use_second_weapon_set;
-    if held_second != use_second_weapon_set {
-        let held = if held_second { 2 } else { 1 };
-        let sets: Vec<u8> = (0..socket_groups.len())
-            .map(|index| group_weapon_set(&socket_groups, index).unwrap_or(held))
-            .collect();
-        for (group, set) in socket_groups.iter_mut().zip(sets) {
-            group.weapon_set = Some(set);
-        }
-    }
-
     let mut build = Build::new()
         .with_character(CharacterIdentity {
             level: header.identity.level,
@@ -240,15 +227,14 @@ fn parse_build_with_allocated_nodes_impl(
     for (slot, item) in items {
         build = build.set_item(slot, item);
     }
-    if use_second_weapon_set {
-        build.weapon_set = WeaponSet::Second;
-    }
+    build.weapon_set = weapons.active;
+    build.third_weapon_slot = weapons.slot_for(3);
     build.party = crate::party::parse_party(xml)?;
     build.other_weapons = other_weapons;
     build.other_weapon_set_nodes = Some(
         allocation_override
             .map(|nodes| nodes.iter().copied().map(NodeId).collect())
-            .unwrap_or(parse_passive_nodes(xml, !use_second_weapon_set)?.allocated),
+            .unwrap_or(parse_passive_nodes(xml, weapons.other())?.allocated),
     );
     build.granted_socket_jewels = granted_socket_jewels;
     build.jewels = jewels;
@@ -618,17 +604,97 @@ fn use_charge_condition(name: &str) -> Option<&'static str> {
     }
 }
 
-/// Extracts `<Build mainSocketGroup="N">` (1-based main skill group index). Returns `None` when missing.
-/// Whether the calculation uses the second weapon set: the set its main skill is
-/// used with. A skill a weapon grants is used holding that weapon, and a group set
-/// to one weapon set is used in that set; any other main skill is used with the
-/// item set's own `useSecondWeaponSet`.
-fn calculation_weapon_set(xml: &str) -> Result<bool, XmlError> {
-    let use_second = parse_active_item_set(xml)?.use_second_weapon_set;
-    let groups = parse_socket_groups(xml)?;
-    Ok(parse_main_socket_group(xml)
-        .and_then(|group| group_weapon_set(&groups, group.checked_sub(1)?))
-        .map_or(use_second, |set| set == 2))
+/// PoE2 1.0 adds a third source set. Keep the two runtime views stable:
+/// the main skill's set and the held set, or one alternate when they coincide.
+#[derive(Clone, Copy)]
+struct WeaponView {
+    source: [u8; 2],
+    active: WeaponSet,
+}
+
+impl WeaponView {
+    fn current(self) -> u8 {
+        self.source[usize::from(self.active.number() - 1)]
+    }
+
+    fn other(self) -> u8 {
+        self.source[usize::from(2 - self.active.number())]
+    }
+
+    fn slot_for(self, source: u8) -> Option<WeaponSet> {
+        self.source.iter().position(|&n| n == source).map(|index| {
+            if index == 0 {
+                WeaponSet::First
+            } else {
+                WeaponSet::Second
+            }
+        })
+    }
+}
+
+fn weapon_view(xml: &str, items: &ItemSetData) -> Result<(WeaponView, Vec<SocketGroup>), XmlError> {
+    let held = items.held;
+    let (mut groups, masks) = parse_socket_groups(xml, held)?;
+    let selected = parse_main_socket_group(xml)
+        .and_then(|n| group_weapon_set(&groups, n.checked_sub(1)?))
+        .unwrap_or(held);
+    let equipped = |set| {
+        items
+            .slots
+            .iter()
+            .any(|(slot, id, _)| *id != 0 && weapon_slot(slot).is_some_and(|(n, _)| n == set))
+    };
+    let source = if selected == 3 || held == 3 {
+        if selected == 2 || held == 2 || (selected == held && equipped(2) && !equipped(1)) {
+            [3, 2]
+        } else {
+            [1, 3]
+        }
+    } else if selected == held && equipped(3) && !equipped(3 - selected) {
+        if selected == 1 { [1, 3] } else { [3, 2] }
+    } else {
+        [1, 2]
+    };
+    let active = if source[0] == selected {
+        WeaponSet::First
+    } else {
+        WeaponSet::Second
+    };
+    let view = WeaponView { source, active };
+    let bindings: Vec<_> = (0..groups.len())
+        .map(|i| group_weapon_set(&groups, i))
+        .collect();
+    for ((group, mask), bound) in groups.iter_mut().zip(masks).zip(bindings) {
+        let allowed = source.map(|n| mask[usize::from(n - 1)]);
+        group.weapon_set = match allowed {
+            [true, false] => Some(1),
+            [false, true] => Some(2),
+            [true, true] if selected != held => {
+                view.slot_for(bound.unwrap_or(held)).map(WeaponSet::number)
+            }
+            [true, true] => None,
+            [false, false] => {
+                // Keep the ordinal without running a third, unavailable group
+                // with either represented set's equipment.
+                group.enabled = false;
+                None
+            }
+        };
+        if let Some((3, hand)) = group.slot.as_deref().and_then(weapon_slot)
+            && let Some(slot) = view.slot_for(3)
+        {
+            let suffix = if slot == WeaponSet::Second {
+                " Swap"
+            } else {
+                ""
+            };
+            group.slot = Some(format!(
+                "Weapon {}{suffix}",
+                if hand == EquipmentSlot::Weapon1 { 1 } else { 2 }
+            ));
+        }
+    }
+    Ok((view, groups))
 }
 
 /// The weapon set a group is used in: its own, or, for the ordinary group a
@@ -695,44 +761,24 @@ fn parse_main_socket_group(xml: &str) -> Option<usize> {
 
 // Passive tree
 
-/// The node set of a single `<Spec>`: the full `nodes` list + the two weapon-set-only
-/// point lists (`<WeaponSet1 nodes>` / `<WeaponSet2 nodes>`, which PoB2's
-/// PassiveSpec.lua:104-144 parses into `node.allocMode = 1|2`; nodes not listed there
-/// have `allocMode = 0` and are always active).
+/// Shared and weapon-exclusive allocations in the selected passive spec.
 #[derive(Default)]
 struct SpecNodes {
     nodes: Vec<NodeId>,
-    weapon_set: [Vec<NodeId>; 2],
+    weapon_set: [Vec<NodeId>; 3],
     /// `<Spec treeVersion>` (e.g. `"0_5"`) — the PoB passive tree version annotation, used for gap B reconciliation.
     tree_version: Option<String>,
 }
 
-/// Extracts the allocated node ids from the `<Spec nodes>` selected by
-/// `<Tree activeSpec>`, filtering out points exclusive to the **non-active weapon set**.
-///
-/// `activeSpec` is a 1-based index; out of range / missing falls back to the first
-/// `<Spec>`. Returns empty when there's no `<Spec>`.
-///
-/// Weapon-set semantics (PoB2 CalcSetup.lua:209-233 / :791-792): **every** mod on a
-/// weapon-set-only point (`allocMode = 1|2`) node — including its own mods and radius
-/// jewel grants — gets a `Condition: WeaponSet<N>` tag appended (the node's own
-/// allocMode takes priority, CalcSetup.lua:222-223; the jewel-source gating at :224-227
-/// only applies to allocMode=0 nodes), and that condition flag is only true for the
-/// currently active weapon set (`useSecondWeaponSet` ? 2 : 1) — the net effect is that
-/// every mod on a non-active set's exclusive points **is entirely inactive**. PoBR
-/// implements this equivalently at the parse layer: exclusive points of the non-active
-/// set are stripped from the allocated nodes before anything else (mod collection /
-/// radius jewel grant counting / per-X multipliers all follow suit automatically; see
-/// `collect::radius_jewel_expansions` for oracle-verified proof).
-///
-/// The result of [`parse_passive_nodes`].
+/// Only shared points and the chosen source set's exclusive points enter
+/// the passive, socket-jewel and radius-jewel calculations.
 struct ParsedPassives {
     /// Active allocated nodes (their own mods participate in the calculation).
     allocated: Vec<NodeId>,
     tree_version: Option<String>,
 }
 
-fn parse_passive_nodes(xml: &str, use_second_weapon_set: bool) -> Result<ParsedPassives, XmlError> {
+fn parse_passive_nodes(xml: &str, weapon_set: u8) -> Result<ParsedPassives, XmlError> {
     let mut reader = Reader::from_str(xml);
     reader.config_mut().trim_text(true);
 
@@ -763,6 +809,7 @@ fn parse_passive_nodes(xml: &str, use_second_weapon_set: bool) -> Result<ParsedP
                 } else if let Some(set_idx) = match name.as_str() {
                     "WeaponSet1" => Some(0),
                     "WeaponSet2" => Some(1),
+                    "WeaponSet3" => Some(2),
                     _ => None,
                 } {
                     // `<WeaponSetN>` is a child of `<Spec>`, so it belongs to the most recent Spec.
@@ -787,12 +834,15 @@ fn parse_passive_nodes(xml: &str, use_second_weapon_set: bool) -> Result<ParsedP
     let spec = specs.swap_remove(idx);
     let tree_version = spec.tree_version;
 
-    // Strip the non-active weapon set's exclusive points (preserving original order, deterministic).
-    let inactive: std::collections::HashSet<NodeId> = spec.weapon_set
-        [if use_second_weapon_set { 0 } else { 1 }]
-    .iter()
-    .copied()
-    .collect();
+    let current = usize::from(weapon_set - 1);
+    let inactive: HashSet<_> = spec
+        .weapon_set
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| *index != current)
+        .flat_map(|(_, nodes)| nodes.iter().copied())
+        .filter(|id| !spec.weapon_set[current].contains(id))
+        .collect();
     let allocated = spec
         .nodes
         .into_iter()
@@ -885,7 +935,7 @@ fn parse_attribute_overrides(xml: &str) -> Result<HashMap<NodeId, AttributeChoic
 fn parse_items_and_slots(
     xml: &str,
     allocated: &std::collections::HashSet<u32>,
-    use_second_weapon_set: bool,
+    slots: SlotAssignments,
 ) -> Result<(ImportedItems, ImportReport), XmlError> {
     let ItemBlocks { items, rejected } = parse_item_blocks(xml)?;
     let SlotAssignments {
@@ -895,9 +945,8 @@ fn parse_items_and_slots(
         inactive_flask_charms: inactive_flask_charm_ids,
         limbs: limb_ids,
         unmodelled,
-        use_second_weapon_set: _,
         equipment_jewels: _,
-    } = parse_item_set_for_weapons(xml, Some(use_second_weapon_set))?;
+    } = slots;
 
     // Where each item id is used, to say what a rejected block leaves empty.
     let mut used_in: HashMap<u32, Vec<String>> = HashMap::new();
@@ -1169,7 +1218,8 @@ pub fn parse_build_sets(xml: &str) -> Result<BuildSets, XmlError> {
 /// Parses the raw item text view of the build XML (see [`RawItemsView`]).
 pub fn parse_raw_items_view(xml: &str) -> Result<RawItemsView, XmlError> {
     let texts = parse_raw_item_texts(xml)?;
-    let second = calculation_weapon_set(xml)?;
+    let item_set = parse_active_item_set(xml)?;
+    let (weapons, _) = weapon_view(xml, &item_set)?;
     let SlotAssignments {
         equipment: slot_assignments,
         jewels: jewel_ids,
@@ -1178,16 +1228,17 @@ pub fn parse_raw_items_view(xml: &str) -> Result<RawItemsView, XmlError> {
         inactive_flask_charms: inactive_flask_charm_ids,
         limbs: mut limb_ids,
         ..
-    } = parse_item_set_for_weapons(xml, Some(second))?;
-    let alternate_weapons = parse_item_set_for_weapons(xml, Some(!second))?
+    } = item_set.slots_for(weapons, weapons.current());
+    let alternate_weapons = item_set
+        .slots_for(weapons, weapons.other())
         .equipment
         .into_iter()
         .filter(|(slot, _)| matches!(slot, EquipmentSlot::Weapon1 | EquipmentSlot::Weapon2))
         .filter_map(|(slot, id)| Some((slot.id().to_string(), texts.get(&id)?.clone())))
         .collect();
     let node_sets = [
-        parse_passive_nodes(xml, false)?.allocated,
-        parse_passive_nodes(xml, true)?.allocated,
+        parse_passive_nodes(xml, weapons.source[0])?.allocated,
+        parse_passive_nodes(xml, weapons.source[1])?.allocated,
     ];
     let weapon_set_nodes = std::array::from_fn(|index| {
         node_sets[index]
@@ -1207,7 +1258,7 @@ pub fn parse_raw_items_view(xml: &str) -> Result<RawItemsView, XmlError> {
         .filter_map(|&(node, id)| Some((node, texts.get(&id)?.clone())))
         .collect();
     socket_jewels.sort_by_key(|(node, _)| *node);
-    let allocated = parse_passive_nodes(xml, second)?.allocated;
+    let allocated = parse_passive_nodes(xml, weapons.current())?.allocated;
     let tree_items: std::collections::HashSet<u32> = socket_items
         .iter()
         .filter(|(node, _)| allocated.contains(&NodeId(*node)))
@@ -1252,7 +1303,7 @@ pub fn parse_raw_items_view(xml: &str) -> Result<RawItemsView, XmlError> {
         inactive_flasks,
         limbs,
         alternate_weapons,
-        active_weapon_set: if second { 2 } else { 1 },
+        active_weapon_set: weapons.active.number(),
         weapon_set_nodes,
     })
 }
@@ -1471,34 +1522,31 @@ fn parse_item_blocks(xml: &str) -> Result<ItemBlocks, XmlError> {
 /// Accumulates a `<ItemSet>`'s slot mapping and weapon-set flag.
 struct ItemSetData {
     id: String,
-    use_second_weapon_set: bool,
+    held: u8,
     /// `(slot name, item_id, active)` — `active` only matters for Flask/Charm slots
     /// (PoB's `<Slot active="true">` marks a flask/charm's enabled state).
     slots: Vec<(String, u32, bool)>,
 }
 
-/// Reads `id` and `useSecondWeaponSet` from an `<ItemSet>` tag (slots are filled in afterward by `<Slot>`).
+/// Numeric weaponSet supersedes the older useSecondWeaponSet flag.
 fn item_set_data(e: &BytesStart<'_>) -> ItemSetData {
     ItemSetData {
         id: attr_value(e, b"id").unwrap_or_default(),
-        use_second_weapon_set: attr_bool(e, b"useSecondWeaponSet"),
+        held: attr_value(e, b"weaponSet")
+            .and_then(|v| v.parse::<u8>().ok())
+            .filter(|n| (1..=3).contains(n))
+            .unwrap_or_else(|| {
+                if attr_bool(e, b"useSecondWeaponSet") {
+                    2
+                } else {
+                    1
+                }
+            }),
         slots: Vec::new(),
     }
 }
 
-/// Parses the `<ItemSet>` selected by `<Items activeItemSet>`, returning
-/// `(equipment slot map, jewel item_id list)`. `itemId="0"` (empty slot) and slot names
-/// outside the enum are ignored; the weapon set toggles per that ItemSet's own
-/// `useSecondWeaponSet`; items in `Jewel*` / `*Socket*` slots go into the jewel list
-/// (injected globally, see orchestrator).
-fn parse_active_item_set(xml: &str) -> Result<SlotAssignments, XmlError> {
-    parse_item_set_for_weapons(xml, None)
-}
-
-fn parse_item_set_for_weapons(
-    xml: &str,
-    second: Option<bool>,
-) -> Result<SlotAssignments, XmlError> {
+fn parse_active_item_set(xml: &str) -> Result<ItemSetData, XmlError> {
     let mut reader = Reader::from_str(xml);
     reader.config_mut().trim_text(true);
 
@@ -1541,50 +1589,59 @@ fn parse_item_set_for_weapons(
         }
     }
 
-    let Some(first_set) = sets.first() else {
-        return Ok(SlotAssignments::default());
-    };
-    let chosen = active_item_set
-        .as_deref()
-        .and_then(|id| sets.iter().find(|s| s.id == id))
-        .unwrap_or(first_set);
-
-    let mut out = SlotAssignments {
-        use_second_weapon_set: chosen.use_second_weapon_set,
-        ..Default::default()
-    };
-    for (slot_name, item_id, active) in &chosen.slots {
-        if *item_id == 0 {
-            continue;
-        }
-        if let Some(slot) =
-            slot_from_pob_name(slot_name, second.unwrap_or(chosen.use_second_weapon_set))
-        {
-            out.equipment.push((slot, *item_id));
-        } else if is_jewel_slot(slot_name) {
-            out.jewels
-                .push((*item_id, item_set_jewel_socket(slot_name)));
-            if is_equipment_jewel_slot(slot_name) {
-                out.equipment_jewels.push((slot_name.clone(), *item_id));
-            }
-        } else if is_flask_charm_slot(slot_name) {
-            // Active items enter the effect pool; unticked items retain only
-            // their per-use duration, recovery and charge properties.
-            // The slot name is kept too (for `SourceId(Flask, "flask.<slot>")` attribution + flask/charm classification).
-            if *active {
-                out.flask_charms.push((slot_name.clone(), *item_id));
-            } else {
-                out.inactive_flask_charms
-                    .push((slot_name.clone(), *item_id));
-            }
-        } else if let Some(slot) = LimbSlot::from_pob_name(slot_name) {
-            out.limbs.push((slot, *item_id));
-        } else if !slot_name.starts_with("Weapon ") {
-            // Not the inactive weapon pair: a slot this engine does not know.
-            out.unmodelled.push((slot_name.clone(), *item_id));
-        }
+    if sets.is_empty() {
+        return Ok(ItemSetData {
+            id: String::new(),
+            held: 1,
+            slots: Vec::new(),
+        });
     }
-    Ok(out)
+    let index = active_item_set
+        .and_then(|id| sets.iter().position(|s| s.id == id))
+        .unwrap_or(0);
+    Ok(sets.swap_remove(index))
+}
+
+impl ItemSetData {
+    fn slots_for(&self, view: WeaponView, set: u8) -> SlotAssignments {
+        let mut out = SlotAssignments::default();
+        for (slot_name, item_id, active) in &self.slots {
+            if *item_id == 0 {
+                continue;
+            }
+            if let Some((source, hand)) = weapon_slot(slot_name) {
+                if source == set {
+                    out.equipment.push((hand, *item_id));
+                } else if !view.source.contains(&source) {
+                    out.unmodelled.push((slot_name.clone(), *item_id));
+                }
+            } else if let Some(slot) = slot_from_pob_name(slot_name) {
+                out.equipment.push((slot, *item_id));
+            } else if is_jewel_slot(slot_name) {
+                out.jewels
+                    .push((*item_id, item_set_jewel_socket(slot_name)));
+                if is_equipment_jewel_slot(slot_name) {
+                    out.equipment_jewels.push((slot_name.clone(), *item_id));
+                }
+            } else if is_flask_charm_slot(slot_name) {
+                // Active items enter the effect pool; unticked items retain only
+                // their per-use duration, recovery and charge properties.
+                // The slot name is kept too (for `SourceId(Flask, "flask.<slot>")` attribution + flask/charm classification).
+                if *active {
+                    out.flask_charms.push((slot_name.clone(), *item_id));
+                } else {
+                    out.inactive_flask_charms
+                        .push((slot_name.clone(), *item_id));
+                }
+            } else if let Some(slot) = LimbSlot::from_pob_name(slot_name) {
+                out.limbs.push((slot, *item_id));
+            } else if !slot_name.starts_with("Weapon ") {
+                // Not the inactive weapon pair: a slot this engine does not know.
+                out.unmodelled.push((slot_name.clone(), *item_id));
+            }
+        }
+        out
+    }
 }
 
 /// PoB flask/charm slot names (`Flask 1`/`Flask 2`/`Charm 1..6`).
@@ -1612,10 +1669,22 @@ fn item_set_jewel_socket(name: &str) -> JewelSocket {
     }
 }
 
-/// PoB `<Slot name>` → [`EquipmentSlot`]. Slot names outside the enum (Charm/Flask/armour
-/// swap groups etc.) return `None` (these sources don't enter the current equipment
-/// calculation). The weapon set toggles per `use_second_weapon_set`.
-fn slot_from_pob_name(name: &str, use_second_weapon_set: bool) -> Option<EquipmentSlot> {
+fn weapon_slot(name: &str) -> Option<(u8, EquipmentSlot)> {
+    let (base, set) = if let Some(base) = name.strip_suffix(" Set 3") {
+        (base, 3)
+    } else if let Some(base) = name.strip_suffix(" Swap") {
+        (base, 2)
+    } else {
+        (name, 1)
+    };
+    match base {
+        "Weapon 1" => Some((set, EquipmentSlot::Weapon1)),
+        "Weapon 2" => Some((set, EquipmentSlot::Weapon2)),
+        _ => None,
+    }
+}
+
+fn slot_from_pob_name(name: &str) -> Option<EquipmentSlot> {
     match name {
         "Helmet" => Some(EquipmentSlot::Helmet),
         "Body Armour" => Some(EquipmentSlot::BodyArmour),
@@ -1629,10 +1698,6 @@ fn slot_from_pob_name(name: &str, use_second_weapon_set: bool) -> Option<Equipme
         // AdditionalRingSlot allocation state (PoB2 CalcSetup.lua:821).
         "Ring 3" => Some(EquipmentSlot::Ring3),
         "Belt" => Some(EquipmentSlot::Belt),
-        "Weapon 1" if !use_second_weapon_set => Some(EquipmentSlot::Weapon1),
-        "Weapon 2" if !use_second_weapon_set => Some(EquipmentSlot::Weapon2),
-        "Weapon 1 Swap" if use_second_weapon_set => Some(EquipmentSlot::Weapon1),
-        "Weapon 2 Swap" if use_second_weapon_set => Some(EquipmentSlot::Weapon2),
         _ => None,
     }
 }
@@ -1642,7 +1707,12 @@ fn slot_from_pob_name(name: &str, use_second_weapon_set: bool) -> Option<Equipme
 /// Parses each `<Skill>` under the `<SkillSet>` selected by `<Skills activeSkillSet>`
 /// into a [`SocketGroup`] (enabled state from `Skill.enabled`, gem ids taken from the
 /// enabled `<Gem gemId>`s).
-fn parse_socket_groups(xml: &str) -> Result<Vec<SocketGroup>, XmlError> {
+fn parse_socket_groups(
+    xml: &str,
+    held: u8,
+) -> Result<(Vec<SocketGroup>, Vec<[bool; 3]>), XmlError> {
+    let mut masks = Vec::new();
+    let mut allowed = [true; 3];
     let mut reader = Reader::from_str(xml);
     reader.config_mut().trim_text(true);
 
@@ -1689,27 +1759,27 @@ fn parse_socket_groups(xml: &str) -> Result<Vec<SocketGroup>, XmlError> {
                         {
                             group = group.with_main_active_skill(n);
                         }
-                        group.weapon_set = match (
-                            attr_bool_default_true(&e, b"set1"),
-                            attr_bool_default_true(&e, b"set2"),
-                        ) {
-                            (true, false) => Some(1),
-                            (false, true) => Some(2),
-                            _ => None,
-                        };
-                        // A skill a weapon grants is used with that weapon's set.
+                        let first = attr_bool_default_true(&e, b"set1");
+                        let second = attr_bool_default_true(&e, b"set2");
+                        let third =
+                            attr_value(&e, b"set3").map_or(first && second, |v| v == "true");
+                        allowed = [first, second, third];
+                        if !allowed[0] && !allowed[1] && !attr_bool(&e, b"set3") {
+                            allowed = [true; 3]; // Legacy unbound group.
+                        }
                         if group
                             .source
                             .as_deref()
                             .is_some_and(|s| s.starts_with("Item:"))
+                            && let Some((n, _)) = group.slot.as_deref().and_then(weapon_slot)
                         {
-                            match group.slot.as_deref() {
-                                Some("Weapon 1" | "Weapon 2") => group.weapon_set = Some(1),
-                                Some("Weapon 1 Swap" | "Weapon 2 Swap") => {
-                                    group.weapon_set = Some(2)
-                                }
-                                _ => {}
-                            }
+                            allowed = [1, 2, 3].map(|i| i == n);
+                        }
+                        if !allowed[usize::from(held - 1)]
+                            || allowed.iter().filter(|v| **v).count() == 1
+                        {
+                            group.weapon_set =
+                                [1, 2, 3].into_iter().find(|&n| allowed[usize::from(n - 1)]);
                         }
                         current = Some(group);
                     }
@@ -1824,6 +1894,7 @@ fn parse_socket_groups(xml: &str) -> Result<Vec<SocketGroup>, XmlError> {
                         && (!group.gem_ids.is_empty() || !group.gem_skills.is_empty())
                     {
                         groups.push(group);
+                        masks.push(allowed);
                     }
                 }
                 "SkillSet" if in_target_set => {
@@ -1838,7 +1909,7 @@ fn parse_socket_groups(xml: &str) -> Result<Vec<SocketGroup>, XmlError> {
         }
     }
 
-    Ok(groups)
+    Ok((groups, masks))
 }
 
 /// Reads the target SkillSet id from `<Skills activeSkillSet>` (returns `None` when missing).
@@ -1919,6 +1990,78 @@ fn attr_bool_default_true(e: &BytesStart<'_>, key: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn third_set_skill_selects_its_own_items_and_nodes_in_both_import_views() {
+        // Master at Arms can allocate a third set. The stored item set may
+        // still point at an earlier pair when the selected skill uses it.
+        let xml = r#"<PathOfBuilding2>
+<Build level="80" className="Duelist" ascendClassName="Master at Arms" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec treeVersion="1_0" nodes="10,20,30,40">
+  <WeaponSet1 nodes="20"/><WeaponSet2 nodes="30"/><WeaponSet3 nodes="40"/>
+</Spec></Tree>
+<Skills activeSkillSet="1"><SkillSet id="1">
+  <Skill set1="false" set2="false" set3="true"><Gem skillId="WolfPouncePlayer" level="6"/></Skill>
+  <Skill set1="true" set2="false" set3="false"><Gem skillId="BoneshatterPlayer" level="8"/></Skill>
+  <Skill set1="false" set2="true" set3="false"><Gem skillId="IceShotPlayer" level="8"/></Skill>
+</SkillSet></Skills>
+<Items activeItemSet="1">
+<Item id="1">Rarity: NORMAL
+Wooden Club</Item>
+<Item id="2">Rarity: NORMAL
+Crude Bow</Item>
+<Item id="3">Rarity: NORMAL
+Changeling Talisman</Item>
+<ItemSet id="1" weaponSet="1">
+  <Slot name="Weapon 1" itemId="1"/><Slot name="Weapon 1 Swap" itemId="2"/>
+  <Slot name="Weapon 1 Set 3" itemId="3"/>
+</ItemSet></Items></PathOfBuilding2>"#;
+        for (held, expected, other, other_node, omitted) in [
+            (1, WeaponSet::Second, "Wooden Club", 20, 2),
+            (2, WeaponSet::First, "Crude Bow", 30, 1),
+            (3, WeaponSet::Second, "Wooden Club", 20, 2),
+        ] {
+            let xml = xml.replace("weaponSet=\"1\"", &format!("weaponSet=\"{held}\""));
+            let ImportedBuild { build, report } = import_build(&xml).unwrap();
+            let raw = parse_raw_items_view(&xml).unwrap();
+            assert_eq!(build.weapon_set, expected);
+            assert_eq!(build.third_weapon_slot, Some(expected));
+            assert_eq!(
+                build.items[&EquipmentSlot::Weapon1].base.to_string(),
+                "Changeling Talisman"
+            );
+            assert_eq!(
+                build.other_weapons[&EquipmentSlot::Weapon1]
+                    .base
+                    .to_string(),
+                other
+            );
+            assert_eq!(build.tree.allocated_nodes, [NodeId(10), NodeId(40)]);
+            assert_eq!(
+                build.other_weapon_set_nodes.as_deref().unwrap(),
+                [NodeId(10), NodeId(other_node)]
+            );
+            assert_eq!(raw.active_weapon_set, expected.number());
+            assert!(raw.equipped[0].1.contains("Changeling Talisman"));
+            assert!(raw.alternate_weapons[0].1.contains(other));
+            assert_eq!(
+                raw.weapon_set_nodes[usize::from(expected.number() - 1)],
+                [40]
+            );
+            assert_eq!(build.socket_groups[0].weapon_set, Some(expected.number()));
+            assert!(!build.socket_groups[omitted].enabled);
+            assert_eq!(report.unmodelled_slots.len(), 1);
+        }
+    }
+
+    #[test]
+    fn numeric_weapon_set_selects_the_held_pair_for_shared_skills() {
+        let xml = r#"<PathOfBuilding2><Build level="80" className="Ranger" mainSocketGroup="1"/>
+<Skills><Skill><Gem skillId="FireballPlayer" level="20"/></Skill></Skills>
+<Items><ItemSet id="1" weaponSet="2" useSecondWeaponSet="false"/></Items></PathOfBuilding2>"#;
+        assert_eq!(parse_build(xml).unwrap().weapon_set, WeaponSet::Second);
+        assert_eq!(parse_raw_items_view(xml).unwrap().active_weapon_set, 2);
+    }
 
     const SAMPLE: &str = r#"<?xml version="1.0"?>
 <PathOfBuilding2>

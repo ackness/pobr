@@ -101,6 +101,7 @@ define_pass_registry! {
         // other set's modifiers are not meant to apply.
         WeaponSet1 => "WeaponSet1",
         WeaponSet2 => "WeaponSet2",
+        WeaponSet3 => "WeaponSet3",
         // `calc::perform`: a minion using a Command skill.
         CommandableSkill => crate::calc::constants::COMMAND_SKILL,
         // `setup_env::reduce_enemy_exposure`: the character can apply exposure of
@@ -112,11 +113,12 @@ define_pass_registry! {
 }
 
 impl PassCondition {
-    /// Condition for the active weapon set (`1` → `WeaponSet1`, `2` → `WeaponSet2`).
+    /// Condition for the active source weapon set.
     pub const fn for_weapon_set(set_number: u8) -> Option<Self> {
         match set_number {
             1 => Some(Self::WeaponSet1),
             2 => Some(Self::WeaponSet2),
+            3 => Some(Self::WeaponSet3),
             _ => None,
         }
     }
@@ -160,7 +162,11 @@ mod tests {
             PassCondition::for_weapon_set(2),
             Some(PassCondition::WeaponSet2)
         );
-        assert_eq!(PassCondition::for_weapon_set(3), None);
+        assert_eq!(
+            PassCondition::for_weapon_set(3),
+            Some(PassCondition::WeaponSet3)
+        );
+        assert_eq!(PassCondition::for_weapon_set(4), None);
     }
 
     #[test]

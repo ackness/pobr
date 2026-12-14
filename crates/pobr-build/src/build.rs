@@ -483,6 +483,10 @@ pub struct Build {
     /// The weapon set in use; its weapons are the ones in `items`. Modifiers
     /// "while using Weapon Set 2" apply to it.
     pub weapon_set: WeaponSet,
+    /// Which of the two runtime views represents an imported third weapon
+    /// set, so that set-specific bonuses still use the original number.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub third_weapon_slot: Option<WeaponSet>,
     /// The other weapon set's weapons (`Weapon1` / `Weapon2`). A group bound to
     /// that set ([`SocketGroup::weapon_set`]), such as a skill one of these
     /// weapons grants, is used with them: the character swaps to the set to
