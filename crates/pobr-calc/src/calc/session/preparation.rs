@@ -173,6 +173,10 @@ impl CalculationSession {
             ("Condition:CanUseBondedModifiers", "CanUseBondedModifiers"),
             ("Condition:ArcaneSurge", "AffectedByArcaneSurge"),
             ("Condition:BallistaSkill", "BallistaSkill"),
+            (
+                "Condition:SandDiskStatSet",
+                crate::calc::PassCondition::SandDiskStatSet.as_str(),
+            ),
             // Counting as Low Life affects conditions, not the recoverable pool.
             ("Condition:LowLife", "LowLife"),
             ("ChaosInoculation", "FullLife"),

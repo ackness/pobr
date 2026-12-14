@@ -25,6 +25,9 @@ fn empty_data_with_monster_scaling() -> pobr_build::BuildData {
     data
 }
 
+#[path = "skills/static_attacks.rs"]
+mod static_attacks;
+
 #[path = "skills/passive_tree_coverage.rs"]
 mod passive_tree_coverage;
 
@@ -33,6 +36,9 @@ mod volatility_events;
 
 #[path = "skills/cadiro_arrows.rs"]
 mod cadiro_arrows;
+
+#[path = "skills/static_resources.rs"]
+mod static_resources;
 
 #[path = "skills/grenade_cooldown.rs"]
 mod grenade_cooldown;
@@ -131,6 +137,7 @@ mod rain;
 mod runic_ward;
 #[path = "skills/shade_life.rs"]
 mod shade_life;
+
 #[path = "skills/shield_block.rs"]
 mod shield_block;
 #[path = "skills/skill_damage_dps.rs"]
@@ -143,6 +150,8 @@ mod spell_hit_rates;
 mod spirit_reservation;
 #[path = "skills/stalking_panther.rs"]
 mod stalking_panther;
+#[path = "skills/static_limits.rs"]
+mod static_limits;
 #[path = "skills/support_gating.rs"]
 mod support_gating;
 #[path = "skills/support_gem_count.rs"]

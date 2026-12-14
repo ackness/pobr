@@ -38,9 +38,14 @@ pub fn modifiers(effect: &str, set: Option<&str>, stat: &str, value: f64) -> Opt
             }
             "firestorm_max_number_of_storms"
             | "icestorm_max_number_of_storms"
-            | "lightning_storm_max_number_of_storms"
-            | "solar_orb_base_maximum_number_of_orbs" => {
+            | "lightning_storm_max_number_of_storms" => {
                 return Some(base(periodic::LIMIT));
+            }
+            "solar_orb_base_maximum_number_of_orbs" => {
+                return Some(vec![
+                    Modifier::number(periodic::LIMIT, ModType::Base, value),
+                    Modifier::number("OrbLimitBase", ModType::Base, value),
+                ]);
             }
             _ => {}
         }

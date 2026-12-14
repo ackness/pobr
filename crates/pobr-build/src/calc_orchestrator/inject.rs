@@ -1254,6 +1254,26 @@ pub(super) fn inject_self_buff_exposure(
     }
 }
 
+/// An item-granted curse on the wearer has no socketed gem, supports or
+/// enemy slot. Supply its unscaled stat before buffs modify the character.
+pub(super) fn inject_self_despair(session: &mut CalculationSession, data: &BuildData) {
+    if !session.has_flag("SelfDespair") {
+        return;
+    }
+    let stats = data.effect_stats("DespairPlayer", 1, 0, None);
+    if let Some(stat) = stats
+        .base
+        .iter()
+        .find(|stat| stat.stat == "base_skill_buff_chaos_damage_resistance_%_to_apply")
+    {
+        session.set_stat("SelfDespairChaosResistance", stat.value);
+    } else {
+        session.record_unsupported_modifier_text(
+            "Self Despair: missing level-one Chaos Resistance".to_owned(),
+        );
+    }
+}
+
 /// Reads the complete source database before actor snapshots and condition
 /// bridging, under the build's multipliers ([`inject_build_multipliers`]).
 pub(super) fn inject_spirit_reservation(

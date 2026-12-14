@@ -10,6 +10,16 @@
   },
   "options": [
     {
+      "var": "multiplierNecroticPoisonsOnEnemy",
+      "input_type": "count_allow_zero",
+      "section": "For Effective DPS",
+      "label": "Necrotic Poisons on the enemy",
+      "tooltip": "Instilled Venom needs at least one Necrotic Poison on the target. Set Withered stacks separately.",
+      "visibility": { "if_mult": ["NecroticPoisonsOnEnemy"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Multiplier:NecroticPoisonsOnEnemy", "mod_type": "BASE", "value": { "kind": "input" } }]
+    },
+    {
       "var": "multiplierImpalesExtractedPast8Seconds",
       "input_type": "count_allow_zero",
       "section": "When In Combat",

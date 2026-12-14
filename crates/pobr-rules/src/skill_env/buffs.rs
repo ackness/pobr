@@ -277,6 +277,13 @@ pub fn spirit_reservation_modifiers(
                     data,
                 );
             let es = data.effect_stats(&gem.skill_id, level, gem.quality, gem.stat_set_index);
+            // Reservation belongs to each effect, regardless of the main skill.
+            if es.all().any(|stat| {
+                stat.stat == "skill_is_infilitrator_stolen_kalguuran_skill" && stat.value != 0.0
+            }) && db.flag(character, "StolenKalguuranSkillNoReservation")
+            {
+                continue;
+            }
             // Only skills explicitly marked by the game keep reserving when
             // their weapon set is inactive (Blink, Convalescence, etc.). Do
             // this before deduplication so an inactive copy cannot hide one

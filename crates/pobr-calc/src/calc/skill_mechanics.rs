@@ -324,7 +324,7 @@ pub fn resolve_projectile_behavior(
 /// Projectile count calculation result.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ProjectileCountResult {
-    /// Total projectile count (projBase × projMore).
+    /// Projectiles fired per use, including expected additional-projectile rolls.
     pub projectile_count: f64,
     /// Base projectile count (sum of Base).
     pub base_count: f64,
@@ -369,11 +369,21 @@ pub fn calc_projectile_count(db: &ModDb, cfg: &CalcConfig) -> ProjectileCountRes
     }
 
     let proj_names = ["ProjectileCount"];
-    let base = db.sum_by_name(ModType::Base, cfg, &proj_names)
-        + 2.0 * db.sum_by_name(ModType::Base, cfg, &["TwoAdditionalProjectilesChance"]) / 100.0
-        + db.sum_by_name(ModType::Base, cfg, &["SurpassingProjectileChance"]) / 100.0;
+    let guaranteed = db.sum_by_name(ModType::Base, cfg, &proj_names);
+    let expected_extras =
+        2.0 * db.sum_by_name(ModType::Base, cfg, &["TwoAdditionalProjectilesChance"]) / 100.0
+            + db.sum_by_name(ModType::Base, cfg, &["SurpassingProjectileChance"]) / 100.0;
+    let base = guaranteed + expected_extras;
     let more = db.more_by_name(cfg, &proj_names);
-    let count = round(base * more);
+    let inc = db.sum_by_name(ModType::Inc, cfg, &proj_names);
+    let count = if inc == 0.0 {
+        round(base * more)
+    } else {
+        // The Bow Rain stat scales the number fired. Round the guaranteed
+        // portion down to whole launches and retain the existing expected extras.
+        let multiplier = (1.0 + inc / 100.0).max(0.0) * more;
+        round(round(guaranteed * multiplier).floor() + expected_extras * multiplier)
+    };
     let additional = (count - 1.0).max(0.0);
 
     ProjectileCountResult {

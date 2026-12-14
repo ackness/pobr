@@ -21,7 +21,7 @@ pub fn detail_kind(stat: &str) -> DetailKind {
     if pobr_calc::calc::utility::item_stat(stat).is_some() {
         return DetailKind::Derived;
     }
-    if BREAKDOWN_STATS.contains(&stat) {
+    if stat == "DecayInflictedPerSecond" || BREAKDOWN_STATS.contains(&stat) {
         return DetailKind::Steps;
     }
     if crate::display::detail::DERIVED_STATS.contains(&stat) {

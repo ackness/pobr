@@ -544,6 +544,13 @@ pub fn fill_defence_panels(env: &mut Env, keystones: &crate::calc::keystones::De
     env.player.output.spirit_unreserved =
         env.player.output.spirit - env.player.output.spirit_reserved;
 
+    // Capacity is static. A Nightguard reservation depends on recent losses,
+    // so do not add the entire pool to the character's EHP or maximum hit.
+    let capacity = db.sum_by_name(ModType::Base, cfg, &["MaximumNightguard"]);
+    let duration = db.max_of_by_name(ModType::Base, cfg, &["NightguardReservationDuration"]);
+    env.player.output.maximum_nightguard = (capacity > 0.0).then_some(capacity.floor());
+    env.player.output.nightguard_reservation_duration = (duration > 0.0).then_some(duration);
+
     // Ward pool (CalcDefence.lua:1144-1296; EnergyShieldToWard comes from the C-1 snapshot)
     env.player.output.ward = calc_ward(db, cfg, keystones.energy_shield_to_ward);
     // Ward regeneration (CalcDefence.lua:1712-1746): the shared regen formula over the

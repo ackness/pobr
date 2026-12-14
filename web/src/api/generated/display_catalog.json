@@ -690,6 +690,12 @@
     "value_type": "Number"
   },
   {
+    "category": "SkillMechanics",
+    "higher_is_better": true,
+    "id": "DecayInflictedPerSecond",
+    "value_type": "Number"
+  },
+  {
     "category": "DotDamage",
     "higher_is_better": true,
     "id": "MirageBurningGroundDPS",
@@ -771,6 +777,30 @@
     "category": "SkillMechanics",
     "higher_is_better": true,
     "id": "ActiveHazardLimit",
+    "value_type": "Number"
+  },
+  {
+    "category": "SkillMechanics",
+    "higher_is_better": true,
+    "id": "TrapLimit",
+    "value_type": "Number"
+  },
+  {
+    "category": "SkillMechanics",
+    "higher_is_better": true,
+    "id": "OrbLimit",
+    "value_type": "Number"
+  },
+  {
+    "category": "SkillMechanics",
+    "higher_is_better": true,
+    "id": "AdditionalOrbLimit",
+    "value_type": "Number"
+  },
+  {
+    "category": "SkillMechanics",
+    "higher_is_better": true,
+    "id": "DifferentCompanionAllowance",
     "value_type": "Number"
   },
   {
@@ -952,6 +982,18 @@
     "higher_is_better": true,
     "id": "ShadeLife",
     "value_type": "Number"
+  },
+  {
+    "category": "SkillMechanics",
+    "higher_is_better": true,
+    "id": "ShadeLimit",
+    "value_type": "Number"
+  },
+  {
+    "category": "SkillMechanics",
+    "higher_is_better": true,
+    "id": "ShadeDuration",
+    "value_type": "TimeSeconds"
   },
   {
     "category": "Offence",
@@ -2263,6 +2305,24 @@
   },
   {
     "category": "SkillMechanics",
+    "higher_is_better": true,
+    "id": "DoubleProjectileChance",
+    "value_type": "Percent"
+  },
+  {
+    "category": "SkillMechanics",
+    "higher_is_better": true,
+    "id": "AdditionalFissureChance",
+    "value_type": "Percent"
+  },
+  {
+    "category": "SkillMechanics",
+    "higher_is_better": true,
+    "id": "AdditionalFissureBranchChance",
+    "value_type": "Percent"
+  },
+  {
+    "category": "SkillMechanics",
     "higher_is_better": false,
     "id": "Cooldown",
     "value_type": "TimeSeconds"
@@ -2422,6 +2482,30 @@
     "higher_is_better": true,
     "id": "Ward",
     "value_type": "Number"
+  },
+  {
+    "category": "Resource",
+    "higher_is_better": true,
+    "id": "MaximumNightguard",
+    "value_type": "Number"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
+    "id": "BaseEnergyShieldRecoveryPerBlock",
+    "value_type": "Number"
+  },
+  {
+    "category": "Cost",
+    "higher_is_better": false,
+    "id": "ManaCostSelfDamage",
+    "value_type": "Number"
+  },
+  {
+    "category": "Resource",
+    "higher_is_better": false,
+    "id": "NightguardReservationDuration",
+    "value_type": "TimeSeconds"
   },
   {
     "category": "Recovery",
@@ -3500,6 +3584,24 @@
   {
     "category": "Recovery",
     "higher_is_better": true,
+    "id": "Flask1GuardOnUse",
+    "value_type": "Number"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
+    "id": "Flask1GuardOnUseDuration",
+    "value_type": "TimeSeconds"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
+    "id": "Flask1LifeRecoveryCanOverflow",
+    "value_type": "Bool"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
     "id": "Flask1EnergyShieldRecovery",
     "value_type": "Number"
   },
@@ -3628,6 +3730,24 @@
     "higher_is_better": true,
     "id": "Flask2GuardDuration",
     "value_type": "TimeSeconds"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
+    "id": "Flask2GuardOnUse",
+    "value_type": "Number"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
+    "id": "Flask2GuardOnUseDuration",
+    "value_type": "TimeSeconds"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
+    "id": "Flask2LifeRecoveryCanOverflow",
+    "value_type": "Bool"
   },
   {
     "category": "Recovery",

@@ -327,6 +327,19 @@ fn extract_covers_every_computed_catalog_entry() {
         full_dps: Some(Default::default()),
         grenade_recharge_rate: Some(Default::default()),
         shade_life: Some(100.0),
+        maximum_nightguard: Some(900.0),
+        nightguard_reservation_duration: Some(5.0),
+        base_es_recovery_per_block: Some(10.0),
+        mana_cost_self_damage: Some(3.0),
+        limit_views: pobr_calc::calc::limit_display::LimitViews {
+            trap_limit: Some(5.0),
+            orb_limit: Some(2.0),
+            additional_orb_limit: Some(1.0),
+            shade_limit: Some(3.0),
+            shade_duration: Some(6.0),
+            different_companion_allowance: Some(2.0),
+            ..Default::default()
+        },
         ..Default::default()
     };
     // Per-slot figures are absent until that slot holds an item.

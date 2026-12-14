@@ -50,3 +50,31 @@ fn archon_config_applies_shared_bonuses() {
         }
     }
 }
+
+#[test]
+fn less_archon_effect_multiplies_the_configured_shared_buff() {
+    for active in [false, true] {
+        let build = parse_build(&format!(
+            r#"<PathOfBuilding2><Build level="80" className="Witch"/>
+<Config><Input name="conditionAffectedByArchon" boolean="{active}"/></Config></PathOfBuilding2>"#
+        ))
+        .unwrap();
+        let options = DataOrchestratorOptions {
+            extra_modifier_texts: [
+                "Archon Buffs also grant +20% to all Elemental Resistances",
+                "50% increased effect of Archon Buffs on you",
+                "66% less effect of [Archon] [Buff|Buffs] on you",
+            ]
+            .map(str::to_string)
+            .into(),
+            ..Default::default()
+        };
+        let plain =
+            calculate_with_data_session(&build, crate::test_data(), &Default::default()).unwrap();
+        let game = calculate_with_data_session(&build, crate::test_data(), &options).unwrap();
+        assert!(game.unsupported_modifier_texts().is_empty());
+        let expected = if active { 20.0 * 1.5 * 0.34 } else { 0.0 };
+        let delta = game.stat_totals("FireResist").0 - plain.stat_totals("FireResist").0;
+        assert!((delta - expected).abs() < 1e-9, "{delta} != {expected}");
+    }
+}

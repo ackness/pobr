@@ -363,6 +363,15 @@ pub(super) fn stage_build_cfg(
         })
         .flatten();
     cfg = cfg.with_skill_distance(skill_distance);
+    // The game marks only Cadigan's stolen effects, not their ordinary gems.
+    cfg = cfg.with_condition(
+        "StolenKalguuranSkill",
+        main.main_skill.as_ref().is_some_and(|(skill, _, _)| {
+            skill.base_damage.iter().any(|stat| {
+                stat.stat == "skill_is_infilitrator_stolen_kalguuran_skill" && stat.value != 0.0
+            })
+        }),
+    );
     // What the main skill is a skill of: "Damage with Warcries", "with Fire
     // Skills" and "Curse Skills" ask its types.
     cfg.keyword_flags = cfg.keyword_flags

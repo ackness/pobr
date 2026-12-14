@@ -93,6 +93,7 @@ define_pass_registry! {
         CanUseBondedModifiers => "CanUseBondedModifiers",
         CanBeElusive => "CanBeElusive",
         BallistaSkill => "BallistaSkill",
+        SandDiskStatSet => "SandDiskStatSet",
         SorceryWard => crate::calc::constants::SORCERY_WARD,
         CeremonialAblution => crate::calc::constants::CEREMONIAL_ABLUTION,
         // Set while the character is prepared (`session/preparation.rs`).

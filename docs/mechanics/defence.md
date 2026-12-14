@@ -4,6 +4,10 @@
 
 ## 资源池、符文护盾与转换
 
+Cadigan's Forge 把胸甲的本地护甲和闪避相加，每满 5 点获得 1 点符文护盾。本地能量护盾另算，每满 5 点获得 2 点。角色全局护甲与闪避增幅不参与换算，生成的符文护盾再受全局增幅。只有标记为 `skill_is_infilitrator_stolen_kalguuran_skill` 的效果享受消耗效率和免保留，普通同名宝石按自己的消耗和保留计算。
+
+Embrace the Night 提供的 Nightguard 上限为 100 加角色等级的 10 倍，每次保留 5 秒。这里展示静态上限和保留时间。可用容量取决于之前受伤的时间和数值，未把容量当作额外生命。
+
 ### Runic Ward
 
 Runic Ward 在生命降至 1 后吸收伤害；[官方 0.5.0 说明](https://www.pathofexile.com/forum/view-thread/3932540)确认了这个触发位置。Grasping Wounds（节点 56162，`life_loss_prevented_%`）只延后生命部分的损失，不保护 Ward。
@@ -129,6 +133,10 @@ Conduit（33979，`keystone_conduit`）把获得的球改给 Presence 友军，�
 Thaumaturgical Dynamism（`ascendancy_gemling_charge_generator_buff_display`）从 `BuffTemplates.AscendancyGemlingChargeGenerator` 的 `gain_random_charge_every_X_ms_from_total_socketed_gem_attribute_requirements = 5000` 得到每 5 秒一次、每秒 0.2 次事件（[buff 数据](https://poe2db.tw/us/Thaumaturgical_Dynamism)）。`calc::charge_generation` 只显示总事件率；Conduit 可改为友军接收，重复授予不叠加。宝石属性需求影响随机球种，但关键词没有概率公式，因此不推算各类概率、当前球数、额外触发链或覆盖率，也不伪造 PoB 对照 key。
 
 ## 自身减益、减速与玩家一侧视图
+
+装备上的无等级绝望诅咒使用当前数据的一级 `DespairPlayer`。读取受到的诅咒效果并对称取整，沿用 PoB2 对自身附加诅咒的处理。基础混沌抗性惩罚为 −35 时，受到的诅咒效果降低 75% 后的惩罚为 −9。不占用施加给敌人的诅咒名额。
+
+[Stolen Sight](https://poe2db.tw/us/Stolen_Sight) 要求身边有致盲的敌人。命中值和闪避值各额外提高 20%，暴击率提高 30%，三项都受施加致盲的幅度修正。Deterioration 则检查角色当前是否流血、被点燃或中毒。已有伤害型异常时阻止施加新的伤害型异常，不会移除原有效果。
 
 `SelfFreezeEffect` / `SelfPoisonEffect` 等自身幅度视图使用非负 `(100 + INC) × MORE` 百分比。`non_damaging_ailment_effect_+%_on_self` 影响冻结、冰缓、感电；`unaffected_by_damaging_ailments` 可使毒效果为零。Blind 没有已知自身时长 stat，`blind_duration_+%` 是向外施加；`SelfBlindDuration` 因而为 100% × `DebuffExpirationModifier / 100`。这些视图本身不模拟来袭冻结、毒或致盲。
 

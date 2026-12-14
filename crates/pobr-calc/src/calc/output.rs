@@ -107,7 +107,10 @@ pub struct OutputTable {
     pub combo_generation: super::combo::ComboGeneration,
     /// Explicit Volatility explosion terms, without event scheduling or damage.
     pub volatility_events: super::volatility_events::VolatilityEvents,
+    /// Damage from legacy snapshots in which Profane Decay was a Chaos DoT.
     pub decay_dps: f64,
+    /// The selected skill's rate of applying the non-damaging Decay debuff.
+    pub decay_inflicted_per_second: f64,
     pub mirage_burning_ground_dps: f64,
 
     pub reservation_dps: f64,
@@ -456,6 +459,12 @@ pub struct OutputTable {
     pub aoe_area_mod: f64,
     /// Projectile count (0 without a projectile mod).
     pub projectile_count: f64,
+    /// Chance for the selected attack to fire double its usual projectile count.
+    pub double_projectile_chance: f64,
+    /// Surpassing chance for one additional branch per fissure.
+    pub additional_fissure_branch_chance: f64,
+    /// Surpassing chance for a separate fissure, before any branches.
+    pub additional_fissure_chance: f64,
     /// Projectile speed multiplier (1 is unchanged).
     pub projectile_speed_mod: f64,
     /// Cooldown (seconds; 0 = no cooldown) and the number of storable uses.
@@ -527,6 +536,13 @@ pub struct OutputTable {
     /// Ward pool (PoB2 `Ward`, per-slot aggregation + EnergyShieldToWard,
     /// CalcDefence.lua:1144-1273).
     pub ward: f64,
+    /// Full capacity and time per reservation, independent of recent damage.
+    pub maximum_nightguard: Option<f64>,
+    pub nightguard_reservation_duration: Option<f64>,
+    /// Base recovery over four seconds from one block. Never counted as instant gain.
+    pub base_es_recovery_per_block: Option<f64>,
+    /// Physical damage before mitigation from paying an upfront Mana cost.
+    pub mana_cost_self_damage: Option<f64>,
     /// Recoverable life pool (PoB2 `LifeRecoverable`, the life pool value used by the EHP loop).
     pub life_recoverable: f64,
     /// ES recovery cap pool (PoB2 `EnergyShieldRecoveryCap`, the ES pool value used by the EHP loop).
@@ -753,6 +769,7 @@ impl Default for OutputTable {
             combo_generation: Default::default(),
             volatility_events: Default::default(),
             decay_dps: 0.0,
+            decay_inflicted_per_second: 0.0,
             mirage_burning_ground_dps: 0.0,
 
             reservation_dps: 0.0,
@@ -989,6 +1006,9 @@ impl Default for OutputTable {
             aoe_radius: 0.0,
             aoe_area_mod: 1.0,
             projectile_count: 0.0,
+            double_projectile_chance: 0.0,
+            additional_fissure_branch_chance: 0.0,
+            additional_fissure_chance: 0.0,
             projectile_speed_mod: 0.0,
             cooldown: 0.0,
             cooldown_stored_uses: 0,
@@ -1019,6 +1039,10 @@ impl Default for OutputTable {
             self_stun_chance: 0.0,
             stun_duration: 0.0,
             ward: 0.0,
+            maximum_nightguard: None,
+            nightguard_reservation_duration: None,
+            base_es_recovery_per_block: None,
+            mana_cost_self_damage: None,
             life_recoverable: 0.0,
             energy_shield_recovery_cap: 0.0,
             physical_damage_reduction: 0.0,

@@ -156,6 +156,7 @@ fn build_display_catalog() -> Vec<DisplayStatDefinition> {
         computed("PoisonChaosMax", Cat::Ailment, Vt::Number),
         computed("ShockChance", Cat::Ailment, Vt::Percent),
         computed("DecayDPS", Cat::DotDamage, Vt::Number),
+        computed("DecayInflictedPerSecond", Cat::SkillMechanics, Vt::Number),
         computed("MirageBurningGroundDPS", Cat::DotDamage, Vt::Number),
         computed("ReservationDPS", Cat::Offence, Vt::Number),
         computed("NetWardRegen", Cat::Recovery, Vt::Number),
@@ -176,6 +177,14 @@ fn build_display_catalog() -> Vec<DisplayStatDefinition> {
         computed("EnemyCurseLimit", Cat::SkillMechanics, Vt::Number),
         computed("EnemyMarkLimit", Cat::SkillMechanics, Vt::Number),
         computed("ActiveHazardLimit", Cat::SkillMechanics, Vt::Number),
+        computed("TrapLimit", Cat::SkillMechanics, Vt::Number),
+        computed("OrbLimit", Cat::SkillMechanics, Vt::Number),
+        computed("AdditionalOrbLimit", Cat::SkillMechanics, Vt::Number),
+        computed(
+            "DifferentCompanionAllowance",
+            Cat::SkillMechanics,
+            Vt::Number,
+        ),
         computed("ActionSpeedMod", Cat::Defence, Vt::Number),
         computed("MovementSpeedMod", Cat::Defence, Vt::Number),
         computed("LightRadiusMod", Cat::Misc, Vt::Number),
@@ -218,6 +227,8 @@ fn build_display_catalog() -> Vec<DisplayStatDefinition> {
         computed("CurseEffectMod", Cat::SkillMechanics, Vt::Number),
         computed("ActiveMinionLimit", Cat::SkillMechanics, Vt::Number),
         computed("ShadeLife", Cat::SkillMechanics, Vt::Number),
+        computed("ShadeLimit", Cat::SkillMechanics, Vt::Number),
+        computed("ShadeDuration", Cat::SkillMechanics, Vt::TimeSeconds),
         computed("ExplodeChance", Cat::Offence, Vt::Percent),
         computed("CombinedAvgToMonsterLife", Cat::Offence, Vt::Percent),
         computed("CritBifurcates", Cat::Offence, Vt::Number),
@@ -499,6 +510,13 @@ fn build_display_catalog() -> Vec<DisplayStatDefinition> {
         computed("AoeRadius", Cat::SkillMechanics, Vt::Number),
         computed("AoeAreaMod", Cat::SkillMechanics, Vt::Number),
         computed("ProjectileCount", Cat::SkillMechanics, Vt::Number),
+        computed("DoubleProjectileChance", Cat::SkillMechanics, Vt::Percent),
+        computed("AdditionalFissureChance", Cat::SkillMechanics, Vt::Percent),
+        computed(
+            "AdditionalFissureBranchChance",
+            Cat::SkillMechanics,
+            Vt::Percent,
+        ),
         computed("Cooldown", Cat::SkillMechanics, Vt::TimeSeconds)
             .with_higher_is_better(Some(false)),
         computed("CooldownStoredUses", Cat::SkillMechanics, Vt::Number),
@@ -542,6 +560,19 @@ fn build_display_catalog() -> Vec<DisplayStatDefinition> {
         computed("StunDuration", Cat::Defence, Vt::TimeSeconds).with_higher_is_better(Some(false)),
         // The Ward pool (Track D; CalcDefence.lua:1144-1273).
         computed("Ward", Cat::Resource, Vt::Number),
+        computed("MaximumNightguard", Cat::Resource, Vt::Number),
+        computed(
+            "BaseEnergyShieldRecoveryPerBlock",
+            Cat::Recovery,
+            Vt::Number,
+        ),
+        computed("ManaCostSelfDamage", Cat::Cost, Vt::Number).with_higher_is_better(Some(false)),
+        computed(
+            "NightguardReservationDuration",
+            Cat::Resource,
+            Vt::TimeSeconds,
+        )
+        .with_higher_is_better(Some(false)),
         computed("WardRegen", Cat::Recovery, Vt::Number),
         // Pool-value semantics (Track F; the pool snapshot values consumed by the EHP loop).
         computed("LifeRecoverable", Cat::Resource, Vt::Number),
@@ -840,11 +871,14 @@ fn build_display_catalog() -> Vec<DisplayStatDefinition> {
                     *field,
                     "Duration"
                         | "GuardDuration"
+                        | "GuardOnUseDuration"
                         | "ConsecratedGroundDuration"
                         | "IgnitedGroundDuration"
                         | "IgnitedGroundIgniteDuration"
                 ) {
                     Vt::TimeSeconds
+                } else if *field == "LifeRecoveryCanOverflow" {
+                    Vt::Bool
                 } else {
                     Vt::Number
                 };
@@ -885,6 +919,25 @@ pub fn extract_display_values(output: &OutputTable) -> Vec<DisplayStatValue> {
                 || def.id.as_str() != "GrenadesPerSecondFromCooldown"
         })
         .filter(|def| output.shade_life.is_some() || def.id.as_str() != "ShadeLife")
+        .filter(|def| match def.id.as_str() {
+            "MaximumNightguard" => output.maximum_nightguard.is_some(),
+            "BaseEnergyShieldRecoveryPerBlock" => output.base_es_recovery_per_block.is_some(),
+            "ManaCostSelfDamage" => output.mana_cost_self_damage.is_some(),
+            "NightguardReservationDuration" => output.nightguard_reservation_duration.is_some(),
+            _ => true,
+        })
+        .filter(|def| {
+            let views = &output.limit_views;
+            match def.id.as_str() {
+                "TrapLimit" => views.trap_limit.is_some(),
+                "OrbLimit" => views.orb_limit.is_some(),
+                "AdditionalOrbLimit" => views.additional_orb_limit.is_some(),
+                "ShadeLimit" => views.shade_limit.is_some(),
+                "ShadeDuration" => views.shade_duration.is_some(),
+                "DifferentCompanionAllowance" => views.different_companion_allowance.is_some(),
+                _ => true,
+            }
+        })
         .filter(|def| {
             pobr_calc::calc::utility::item_stat(def.id.as_str()).is_none()
                 || output.utility_stats.contains_key(def.id.as_str())
@@ -940,6 +993,7 @@ pub fn display_value(output: &OutputTable, id: &str) -> f64 {
         "TotemEnergyShield" => output.totem_energy_shield,
         "TotemDurationMod" => output.totem_duration_mod,
         "DecayDPS" => output.decay_dps,
+        "DecayInflictedPerSecond" => output.decay_inflicted_per_second,
         "MirageBurningGroundDPS" => output.mirage_burning_ground_dps,
 
         "ReservationDPS" => output.reservation_dps,
@@ -958,6 +1012,15 @@ pub fn display_value(output: &OutputTable, id: &str) -> f64 {
         "CurseEffectMod" => output.curse_effect_mod,
         "ActiveMinionLimit" => output.active_minion_limit,
         "ShadeLife" => output.shade_life.unwrap_or_default(),
+        "TrapLimit" => output.limit_views.trap_limit.unwrap_or_default(),
+        "OrbLimit" => output.limit_views.orb_limit.unwrap_or_default(),
+        "AdditionalOrbLimit" => output.limit_views.additional_orb_limit.unwrap_or_default(),
+        "ShadeLimit" => output.limit_views.shade_limit.unwrap_or_default(),
+        "ShadeDuration" => output.limit_views.shade_duration.unwrap_or_default(),
+        "DifferentCompanionAllowance" => output
+            .limit_views
+            .different_companion_allowance
+            .unwrap_or_default(),
         "ExplodeChance" => output.explode_chance,
         "CombinedAvgToMonsterLife" => output.combined_avg_to_monster_life,
         "CritBifurcates" => output.crit_bifurcates,
@@ -1208,6 +1271,9 @@ pub fn display_value(output: &OutputTable, id: &str) -> f64 {
         "AoeRadius" => output.aoe_radius,
         "AoeAreaMod" => output.aoe_area_mod,
         "ProjectileCount" => output.projectile_count,
+        "DoubleProjectileChance" => output.double_projectile_chance,
+        "AdditionalFissureChance" => output.additional_fissure_chance,
+        "AdditionalFissureBranchChance" => output.additional_fissure_branch_chance,
         "Cooldown" => output.cooldown,
         "CooldownStoredUses" => output.cooldown_stored_uses as f64,
         "GrenadesPerSecondFromCooldown" => output.grenade_recharge_rate.unwrap_or_default(),
@@ -1258,6 +1324,12 @@ pub fn display_value(output: &OutputTable, id: &str) -> f64 {
         "SelfStunChance" => output.self_stun_chance,
         "StunDuration" => output.stun_duration,
         "Ward" => output.ward,
+        "MaximumNightguard" => output.maximum_nightguard.unwrap_or_default(),
+        "BaseEnergyShieldRecoveryPerBlock" => output.base_es_recovery_per_block.unwrap_or_default(),
+        "ManaCostSelfDamage" => output.mana_cost_self_damage.unwrap_or_default(),
+        "NightguardReservationDuration" => {
+            output.nightguard_reservation_duration.unwrap_or_default()
+        }
         "WardRegen" => output.ward_regen,
         "LifeRecoverable" => output.life_recoverable,
         "EnergyShieldRecoveryCap" => output.energy_shield_recovery_cap,

@@ -35,7 +35,7 @@
 //!   depend on ground-dot flag data and are not modeled -- they fall through
 //!   to the else branch's `TotalDot = TotalDotInstance` (`:5971-5972`).
 //! - The end-of-pipeline merge adds the skill's own DoT, bleed, poison and
-//!   ignite to hit DPS. Ground and Profane Decay display fields are views of
+//!   ignite to hit DPS. Ground and legacy Profane Decay DPS are views of
 //!   those existing channels, not additional damage to add again. Effective
 //!   CombinedDPS also accounts for Culling Strike and the strongest minimum
 //!   enemy Life reservation (Blood Price's

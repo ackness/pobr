@@ -23,6 +23,18 @@ pub struct LimitViews {
     /// (`rune_hazard_base_number_of_runes_allowed`, Conductive Runes: 20); 0
     /// for any other skill.
     pub hazard_rune_limit: f64,
+    /// Player-wide cap shared by placed traps. Shown for trap skills or with a limit modifier.
+    pub trap_limit: Option<f64>,
+    /// Concurrent orbs for the selected skill, when its stat set supplies a base limit.
+    pub orb_limit: Option<f64>,
+    /// Extra concurrent orbs for an Orb skill whose base limit is unavailable.
+    pub additional_orb_limit: Option<f64>,
+    /// Player-wide cap shared by Shades, shown on skills that create Shades.
+    pub shade_limit: Option<f64>,
+    /// Lifetime of a Shade in seconds.
+    pub shade_duration: Option<f64>,
+    /// Explicit allowance granted by the two-different-Companions modifier.
+    pub different_companion_allowance: Option<f64>,
     pub action_speed_mod: f64,
     /// Movement speed before action speed is applied.
     pub movement_speed_mod: f64,

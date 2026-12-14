@@ -832,7 +832,7 @@ Basket Trap
 
     // Verify Meginord's Pride (+20% more), Long Fuse (scoped to detonation sets only),
     // Planned Fuse (+40% more on grenades), Echoing Cry (-40% more dmg on Seismic Cry / -50% more AoE),
-    // and Decay (-25% more ordinary DoT + explicit Infliction limit) without unknown_stats entries.
+    // and Decay (25% less damage, 100% more infliction) without unknown_stats entries.
     let mk_item = |base_name: &str| Item {
         base: ItemBaseId::from(base_name),
         rarity: ItemRarity::Normal,
@@ -1037,8 +1037,7 @@ Basket Trap
         "Echoing Cry Seismic Cry hit ratio {seismic_hit_ratio}"
     );
 
-    // Contagion + SupportDecayPlayer: this 0.75 ratio covers the modeled spell DoT component only;
-    // the separate Decay infliction bonus remains explicitly limited until Contagion Decay is modeled.
+    // Contagion has separate amounts for Chaos DoT and Decay infliction.
     let decay_base =
         calculate_with_data_session(&build_skill("ContagionPlayer", None), data, &base_options)
             .unwrap();
@@ -1054,14 +1053,10 @@ Basket Trap
         (decay_ratio - 0.75).abs() < 1e-6,
         "Decay DoT ratio {decay_ratio}"
     );
-    assert!(
-        decay_diag
-            .session
-            .unsupported_modifier_texts()
-            .iter()
-            .any(|msg| msg.contains("support Decay infliction bonus not modeled")),
-        "expected Decay infliction limit message in {:?}",
-        decay_diag.session.unsupported_modifier_texts()
+    assert!((decay_base.output().decay_inflicted_per_second - 2817.0 / 60.0).abs() < 1e-8);
+    assert_eq!(
+        decay_diag.session.output().decay_inflicted_per_second,
+        decay_base.output().decay_inflicted_per_second * 2.0
     );
 
     let mapped_support_stats = [
@@ -1070,6 +1065,7 @@ Basket Trap
         "support_stronger_ignites_hit_damage_+%_final",
         "support_stronger_ignites_ignite_effect_+%_final",
         "support_decay_damage_+%_final",
+        "support_decay_decay_inflicted_+%_final",
         "support_meginord_damage_+%_final",
         "support_clustertrap_damage_+%_final",
         "support_long_fuse_detonation_damage_+%_final",

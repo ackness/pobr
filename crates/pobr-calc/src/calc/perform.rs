@@ -817,11 +817,21 @@ fn apply_main_hand_share(minion: &mut super::Actor, cfg: &CalcConfig, env: &Env)
 /// modifiers, scaled by the increased and more effect of buffs and auras on
 /// the minion itself. Not for a hidden monster, nor when the character's
 /// auras cannot affect allies.
-fn apply_extra_auras(minion: &mut super::Actor, cfg: &mut CalcConfig, env: &Env) {
+fn apply_extra_auras(
+    minion: &mut super::Actor,
+    cfg: &mut CalcConfig,
+    env: &Env,
+    in_presence: bool,
+) {
     if minion.mod_db.flag(cfg, "HiddenMonster") {
         return;
     }
     let mut auras = extra_aura_mods(env);
+    if in_presence && env.cfg.mode_buffs && super::buff_pass::can_share_auras(env) {
+        use super::buff_pass::PresenceRegeneration;
+        auras.extend(PresenceRegeneration::MaximumLife.grants(env));
+        auras.extend(PresenceRegeneration::BaseLifeRegen.grants(env));
+    }
     // A Companion-tagged MinionModifier can grant an ExtraAura only to
     // that summoning skill's recipients. Keep it nested until this pass so
     // it obeys the same ally block and recipient effect scaling as the
@@ -1000,15 +1010,22 @@ fn perform_minions(env: &mut Env) {
     for minion in &mut minions {
         // Minions use their own skill and hit the same enemy as the player.
         let mut minion_cfg = minion_cfg(env, minion);
+        let in_presence = !env
+            .cfg
+            .multiplier_if_set("MinionPresenceCount")
+            .is_some_and(|count| count <= 0.0)
+            && (!minion.is_companion
+                || env.cfg.conditions.get("CompanionInPresence") != Some(&false))
+            && !minion.mod_db.flag(&minion_cfg, "HiddenMonster");
         super::consecrated_ground::apply(&mut minion.mod_db, &mut minion_cfg);
         apply_gigantic(minion, &minion_cfg);
         let (auras, conditions) =
-            super::buff_pass::auras_on_minion(env, &minion.mod_db, &minion_cfg);
+            super::buff_pass::auras_on_minion(env, &minion.mod_db, &minion_cfg, in_presence);
         minion.mod_db.add_list(auras);
         for condition in conditions {
             minion_cfg.conditions.insert(condition, true);
         }
-        apply_extra_auras(minion, &mut minion_cfg, env);
+        apply_extra_auras(minion, &mut minion_cfg, env, in_presence);
         // The minion's own buffs and Rage, after the buffs and auras that
         // grant or change them, with the character's rules for both.
         derive_minion_state(env, &minion.mod_db, &mut minion_cfg);
@@ -2211,6 +2228,22 @@ fn fill_skill_mechanics(env: &mut Env) {
     let proj = calc_projectile_count(db, cfg);
     if proj.base_count > 0.0 {
         env.player.output.projectile_count = proj.projectile_count;
+    }
+    if !db.flag(cfg, "NoAdditionalProjectiles") {
+        let projectile_attack = (ModFlags::ATTACK | ModFlags::PROJECTILE).is_subset_of(cfg.flags);
+        let hand = projectile_attack.then(|| main_hand_scope(env)).flatten();
+        let attack_cfg = hand.as_ref().map_or(cfg, |(cfg, _)| cfg);
+        let chance = db.sum_by_name(ModType::Base, attack_cfg, &["DoubleProjectileChance"]);
+        if chance > 0.0 {
+            env.player.output.double_projectile_chance = chance.min(100.0);
+        }
+    }
+    let branch_chance = db.sum_by_name(ModType::Base, cfg, &["AdditionalFissureBranchChance"]);
+    env.player.output.additional_fissure_chance = db
+        .sum_by_name(ModType::Base, cfg, &["AdditionalFissureChance"])
+        .max(0.0);
+    if branch_chance > 0.0 {
+        env.player.output.additional_fissure_branch_chance = branch_chance;
     }
     if cfg.flags.intersects(ModFlags::PROJECTILE) || proj.base_count > 0.0 {
         let projectile_speed = ["ProjectileSpeed"];

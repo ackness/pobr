@@ -141,6 +141,14 @@ Reverie（Shaman Mantle）的 `unique_body_armour_life_flask_life_recovery_+%_fi
 
 `charm_recover_X_mana_when_used`（`Mods.CharmGainManaOnUse1..8`）给 `Charm<N>ManaRecoveryOnUse`；生命同类 `charm_recover_X_life_when_used`（`CharmGainLifeOnUse1..8`）给 `Charm<N>LifeRecoveryOnUse`。两者是每次使用的局部量，不受品质或再生影响。魔力药剂溢出最大魔力的 `local_unique_flask_mana_flask_recovery_can_overcap_mana_during_flask_effect` 暂不改输出，因为已有恢复量未封顶，也未模拟当前魔力。
 
+Arakaali's Gift 的 `charm_recover_life_equal_to_x%_of_mana_flask_recovery_amount` 和反向的 `charm_recover_mana_equal_to_x%_of_life_flask_recovery_amount` 也写入这两个咒符字段。取对应药剂自身恢复量（基础、品质和局部词条）乘词条百分比，未勾选咒符也可查看。若未装备对应药剂，或导入中有多瓶对应药剂而无法确定来源，台账保留该条件诊断。
+
+Belly of the Beast 的 `life_flask_recovery_is_instant` 将生命药剂的恢复全部移入瞬回，Reverie 的禁止瞬回优先。The Gnashing Sash 的 `life_flask_recovery_can_overcap_life` 只显示允许溢出的能力。一次使用实际溢出的生命量取决于使用时的生命值和随后的回复过程，静态模型只给出药剂的名义回复量。
+
+Heavy Drinker（节点 15617）与 Karui Artefacts（节点 49874，Glowswarm 也有同一条魔力药剂词缀）分别在单次使用生命或魔力药剂时给四秒 Guard，最多为最大生命的 200%。生命药剂用施加给玩家的名义单次生命回复量，魔力药剂用药剂自身恢复量，再乘词条百分比。明细显示单次使用的潜在值，同类授予取最大。当前资源导致的回复截断、Guard 实际剩余量和覆盖率均未知。该潜在值只用于明细展示。
+
+DAT 区分了 `flask recovery amount` 和玩家获得的生命回复。药剂量的修正范围参考 PoB2 对同样措辞的弓攻击物理伤害词条的读取方式。Arakaali's Gift 和药剂 Guard 对角色全局恢复修正的交互尚未在游戏内实测。
+
 `local_%_chance_to_gain_flask_charge_on_kill` 为局部 `FlaskChargeOnKillChance`：`*ChargeGen` 增加“每秒击杀 × 几率 / 100 × 充能获取倍率”。频率必须由 `enemyKillsPerSecond`（`Multiplier:EnemyKillsPerSecond`，定义在 `crates/pobr-gamedata/src/domains/config_options/energy_config_options.json`）提供，留空则台账报缺该条件，不假设击杀率。规则 `absent`。Lavianga 的 `local_flask_always_drinking` 显示可用次数零，但保留常驻恢复率。
 
 ### 药剂吸纳与资源扣除

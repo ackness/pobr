@@ -847,6 +847,7 @@ fn calculate_prepared_in_scope(
         session.prepare_giants_blood_dual_wielding();
     }
     inject_build_multipliers(&mut session, build, data);
+    inject_self_despair(&mut session, data);
     inject_spirit_reservation(&mut session, scope);
 
     // Core owns actor-derived values; build supplies starting attributes and equipment facts.

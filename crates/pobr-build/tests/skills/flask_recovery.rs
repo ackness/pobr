@@ -145,3 +145,96 @@ Implicits: 0
     assert!(carrier.used_in.is_empty());
     assert!(!diagnosis.session.config().condition("UsingLifeFlask"));
 }
+
+#[test]
+fn arakaalis_gift_uses_equipped_flask_amounts_and_preserves_a_missing_flask_diagnostic() {
+    let data = crate::test_data();
+    for (mana_id, life_restored, mod_status) in [
+        (4, 204.6, ModifierStatus::Applied),
+        (0, 0.0, ModifierStatus::Inactive),
+    ] {
+        let build = parse_build(&format!(
+            r#"<PathOfBuilding2>
+<Build level="80" className="Huntress"/>
+<Items activeItemSet="1">
+<Item id="1">Rarity: UNIQUE
+Belly of the Beast
+Explorer Armour
+Implicits: 0
+Life Recovery from Flasks is instant
+</Item>
+<Item id="2">Rarity: UNIQUE
+The Gnashing Sash
+Wide Belt
+Implicits: 0
+Life Recovery from Flasks can Overflow Maximum Life
+</Item>
+<Item id="3">Rarity: NORMAL
+Ultimate Life Flask
+Implicits: 0
+</Item>
+<Item id="4">Rarity: NORMAL
+Ultimate Mana Flask
+Quality: +20%
+Implicits: 0
+50% of Recovery applied Instantly
+</Item>
+<Item id="5">Rarity: UNIQUE
+Arakaali's Gift
+Antidote Charm
+Implicits: 0
+Recover Life equal to 55% of Mana Flask's Recovery Amount when used
+Recover Mana equal to 16% of Life Flask's Recovery Amount when used
+</Item>
+<ItemSet id="1">
+<Slot name="Body Armour" itemId="1"/>
+<Slot name="Belt" itemId="2"/>
+<Slot name="Charm 1" itemId="5" active="false"/>
+<Slot name="Flask 1" itemId="3" active="false"/>
+<Slot name="Flask 2" itemId="{mana_id}" active="false"/>
+</ItemSet></Items>
+</PathOfBuilding2>"#
+        ))
+        .unwrap();
+        let diagnosis = diagnose(
+            &build,
+            data,
+            &DataOrchestratorOptions {
+                extra_modifier_texts: vec!["45% less Life Flask Recovery".into()],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let stats = &diagnosis.session.output().utility_stats;
+        let near = |id: &str, expected: f64| {
+            let actual = stats[id];
+            assert!(
+                (actual - expected).abs() < 1e-8,
+                "{id}: {actual} != {expected}"
+            );
+        };
+        // DAT Flasks: Ultimate Life = 920, Ultimate Mana = 310. The
+        // item's recovery amount reflects quality and local modifiers.
+        near("Flask1Recovery", 506.0);
+        near("Flask1InstantRecovery", 506.0);
+        assert_eq!(stats["Flask1RecoveryPerSecond"], 0.0);
+        assert_eq!(stats["Flask1LifeRecoveryCanOverflow"], 1.0);
+        if mana_id != 0 {
+            near("Flask2InstantRecovery", 186.0);
+            assert!(!stats.contains_key("Flask2LifeRecoveryCanOverflow"));
+        }
+        near("Charm1LifeRecoveryOnUse", life_restored);
+        near("Charm1ManaRecoveryOnUse", 147.2);
+        let usage = line_usage(&diagnosis, &build, data);
+        let life_modifier = usage
+            .lines
+            .iter()
+            .flat_map(|row| &row.modifiers)
+            .find(|modifier| modifier.name == "LocalUtility:Charm1:UtilityLifeFromManaFlaskPercent")
+            .unwrap();
+        assert_eq!(life_modifier.status, mod_status, "{life_modifier:?}");
+        if mana_id == 0 {
+            assert!(life_modifier.read_gate.is_some());
+        }
+    }
+}

@@ -125,6 +125,44 @@ fn member_code_resolves_skills_and_stats_and_keeps_outgoing_exports() {
 }
 
 #[test]
+fn presence_regeneration_reaches_an_enabled_party_recipient() {
+    let caster_xml = r#"<PathOfBuilding2><Build level="80" className="Witch"/>
+<Items activeItemSet="1"><Item id="1">Rarity: UNIQUE
+The Fallen Formation
+Lamellar Mail
+Implicits: 0
+Allies in your Presence Regenerate Life equal to 3% of your maximum Life per second
+Allies in your Presence Regenerate Mana equal to 4% of your maximum Mana per second
+</Item><ItemSet id="1"><Slot name="Body Armour" itemId="1"/></ItemSet></Items>
+</PathOfBuilding2>"#;
+    let caster = pobr_build::parse_build(caster_xml).unwrap();
+    let caster_output = calc(&caster);
+    let member = import_member(&encode_pob_code(caster_xml).unwrap(), data()).unwrap();
+    let mut recipient = build();
+    let baseline = calc(&recipient);
+    recipient.party.members.push(member);
+    let shared = calc(&recipient);
+    // The party wire format carries the caster's pools as flat recovery.
+    // The recipient starts with its own inherent Mana regeneration.
+    let actual = [
+        shared.life_regen - baseline.life_regen,
+        shared.mana_regen - baseline.mana_regen,
+    ];
+    let expected = [caster_output.life * 0.03, caster_output.mana * 0.04];
+    for (delta, grant) in actual.into_iter().zip(expected) {
+        assert!(
+            delta > 0.0 && (delta - grant).abs() < 1e-8,
+            "{delta} != {grant}"
+        );
+    }
+    assert_eq!(caster_output.life_regen, 0.0);
+    recipient.party.members[0].enabled = false;
+    let disabled = calc(&recipient);
+    assert_eq!(disabled.life_regen, baseline.life_regen);
+    assert_eq!(disabled.mana_regen, baseline.mana_regen);
+}
+
+#[test]
 fn party_warcry_link_member_stats_and_enemy_mods_use_their_destinations() {
     let mut build =
         build().add_socket_group(SocketGroup::new().with_gem_skill("RaiseZombiePlayer", 20));

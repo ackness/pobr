@@ -3587,6 +3587,20 @@ fn season_1_0_batch_2a_skill_type_and_mechanic_rules_parse_cleanly() {
             10.0,
             "CreatesFissure",
         ),
+        (
+            "10% Surpassing Chance to create an additional Fissure",
+            "AdditionalFissureChance",
+            ModType::Base,
+            10.0,
+            "CreatesFissure",
+        ),
+        (
+            "12% Surpassing Chance for Fissures to Branch an additional time",
+            "AdditionalFissureBranchChance",
+            ModType::Base,
+            12.0,
+            "CreatesFissure",
+        ),
     ] {
         let out = parse_mod(line).unwrap();
         assert!(out.is_complete(), "{line}: {out:?}");
@@ -3623,8 +3637,6 @@ fn season_1_0_batch_2a_skill_type_and_mechanic_rules_parse_cleanly() {
     for unmodelled in [
         "Fragment Skills have 10% reduced Detonation Time",
         "Fragment Skills have 30% increased Detonation Time",
-        "10% Surpassing Chance to create an additional Fissure",
-        "12% Surpassing Chance for Fissures to Branch an additional time",
         "Hazards have 15% Surpassing Chance to Rearm",
         "Traps have 5% Surpassing Chance to Rearm",
         "10% increased Jagged Ground Duration",

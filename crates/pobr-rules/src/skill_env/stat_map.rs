@@ -307,13 +307,6 @@ pub(super) fn mapped_stat_modifiers_observed(
                     crate::ModTag::multiplier("BoltsReloadedPastFourSeconds", 1.0, None),
                 ),
             ]),
-            ("TriggeredDecayingHexPlayer", _, "base_decay_to_inflict_per_minute") => {
-                Some(vec![Modifier::number(
-                    "ChaosDot",
-                    pobr_data::modifier::ModType::Base,
-                    ds.value / 60.0,
-                )])
-            }
             (
                 "GlacialCascadePlayer",
                 Some("2"),
@@ -435,9 +428,6 @@ pub(super) fn support_stat_limit<'a>(
                 // Entry 764 calls this Life sacrifice, not maximum-pool loss.
                 "sacrifice_%_life_on_skill_use" => Some(SupportStatLimit::Unmodeled(
                     "on-use Life sacrifice not modeled",
-                )),
-                "support_decay_decay_inflicted_+%_final" => Some(SupportStatLimit::Unmodeled(
-                    "support Decay infliction bonus not modeled",
                 )),
                 "support_chain_reaction_damage_+%_final_per_trap_in_stealth_trigger_sequence" => {
                     Some(SupportStatLimit::Unmodeled(

@@ -226,12 +226,48 @@ pub(super) fn fill_sidebar(env: &mut Env) {
         .max_of_by_name(ModType::Base, cfg, &["SelectedMinionLimit"])
         .max(0.0)
         .floor();
+    let views = &mut out.limit_views;
+    let additional_traps = db.sum_by_name(ModType::Base, &global, &["AdditionalTrapLimit"]);
+    if additional_traps != 0.0
+        || cfg.skill_types_intersect(SkillTypes::THROWS_TRAP | SkillTypes::TRAPPED)
+    {
+        // GameConstants.datc64: TrapBaseLimit.
+        views.trap_limit = Some((5.0 + additional_traps).max(0.0));
+    }
+    let orb_base = db.sum_by_name(ModType::Base, cfg, &["OrbLimitBase"]);
+    let additional_orbs = db.sum_by_name(ModType::Base, cfg, &["AdditionalOrbLimit"]);
+    if orb_base > 0.0 {
+        views.orb_limit = Some((orb_base + additional_orbs).max(0.0));
+    } else if additional_orbs != 0.0 {
+        views.additional_orb_limit = Some(additional_orbs);
+    }
+    let companion_allowance =
+        db.max_of_by_name(ModType::Base, &global, &["DifferentCompanionAllowance"]);
+    if companion_allowance > 0.0 {
+        views.different_companion_allowance = Some(companion_allowance);
+    }
+    if cfg
+        .skill_type_table
+        .from_name("CreatesShades")
+        .is_some_and(|types| cfg.skill_types_intersect(types))
+    {
+        // GameConstants.datc64: BaseMaximumNumberOfShadesLimit and BaseShadeLifetimeMs.
+        let additional_shades = db.sum_by_name(ModType::Base, &global, &["AdditionalShadeLimit"]);
+        views.shade_limit = Some((3.0 + additional_shades).max(0.0));
+        views.shade_duration = Some(6.0 * factor(db, &global, &["ShadeDuration"]));
+    }
     // The selected stat set supplies skill_shade_base_maximum_life for the
     // Shade it creates. Only apply Shade modifiers where that base is known.
     let shade_life_base = db.sum_by_name(ModType::Base, cfg, &["ShadeLifeBase"]);
     if shade_life_base > 0.0 {
         out.shade_life = Some((shade_life_base * factor(db, cfg, &["ShadeLife"])).round());
     }
+    // These are amounts for one event. Neither predicts a sustained rate.
+    let recovery = db.sum_by_name(ModType::Base, cfg, &["ArmourAsEnergyShieldRecoveryOnBlock"]);
+    out.base_es_recovery_per_block = (recovery > 0.0).then_some(out.armour * recovery / 100.0);
+    let damage = db.sum_by_name(ModType::Base, cfg, &["ManaCostAsPhysicalDamage"]);
+    let paid = out.mana_cost + out.mana * out.mana_percent_cost / 100.0;
+    out.mana_cost_self_damage = (damage > 0.0).then_some(paid.max(0.0) * damage / 100.0);
     out.explode_chance = db
         .sum_by_name(ModType::Base, cfg, &["EnemyExplodeChance"])
         .clamp(0.0, 100.0);
@@ -260,6 +296,8 @@ pub(super) fn fill_sidebar(env: &mut Env) {
     if db.flag(cfg, "ProfaneDecay") {
         out.decay_dps = out.skill_total_dot;
     }
+    let decay_base = db.sum_by_name(ModType::Base, cfg, &["DecayInflicted"]);
+    out.decay_inflicted_per_second = decay_base * factor(db, cfg, &["DecayInflicted"]);
     super::limit_display::fill(env);
     super::cadiro_arrows::fill(env);
     super::volatility_events::calculate(env);

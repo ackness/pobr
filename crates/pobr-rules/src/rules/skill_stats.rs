@@ -514,6 +514,19 @@ fn skill_modifiers_impl(stat: &str, value: f64) -> Option<Vec<Modifier>> {
         "support_derange_damage_over_time_+%_final" => Some(vec![
             Modifier::number("Damage", ModType::More, value).with_flags(ModFlags::DOT),
         ]),
+        // GrantedEffectStatSets gives these skills a separate rate for the
+        // non-damaging Decay debuff. The SupportDecayPlayer damage penalty
+        // below belongs to the skill's damage channel.
+        "base_decay_to_inflict_per_minute" => Some(vec![Modifier::number(
+            "DecayInflicted",
+            ModType::Base,
+            value / 60.0,
+        )]),
+        "support_decay_decay_inflicted_+%_final" => Some(vec![Modifier::number(
+            "DecayInflicted",
+            ModType::More,
+            value,
+        )]),
         // 1.0 support gem MORE multipliers missing from the legacy stat map.
         "support_echoing_cry_damage_+%_final"
         | "support_decay_damage_+%_final"
@@ -644,6 +657,10 @@ fn skill_modifiers_impl(stat: &str, value: f64) -> Option<Vec<Modifier>> {
             ModType::Base,
             value,
         )]),
+        // These stat sets give the maximum number of concurrent orbs.
+        "orb_of_storms_base_maximum_number_of_orbs" | "solar_orb_base_maximum_number_of_orbs" => {
+            Some(vec![Modifier::number("OrbLimitBase", ModType::Base, value)])
+        }
         "skill_shade_base_maximum_life" => Some(vec![Modifier::number(
             "ShadeLifeBase",
             ModType::Base,
@@ -1160,7 +1177,9 @@ fn global_skill_modifiers(stat: &str, value: f64) -> Option<Vec<Modifier>> {
         | "support_cooldown_reduction_cooldown_recovery_+%"
         | "grenade_skill_cooldown_speed_+%" => ("CooldownRecovery", ModType::Inc, value),
         "base_cooldown_speed_+%_final" => ("CooldownRecovery", ModType::More, value),
-        "active_skill_area_of_effect_+%_final" => ("AreaOfEffect", ModType::More, value),
+        "active_skill_area_of_effect_+%_final" | "sand_disk_final_area_of_effect_+%_final" => {
+            ("AreaOfEffect", ModType::More, value)
+        }
         "active_skill_area_of_effect_radius_+%_final" => {
             ("AreaOfEffectRadius", ModType::More, value)
         }
@@ -1242,6 +1261,7 @@ fn global_skill_modifiers(stat: &str, value: f64) -> Option<Vec<Modifier>> {
 fn global_skill_flag_or_compound_modifiers(stat: &str, value: f64) -> Option<Vec<Modifier>> {
     let flags: &[&str] = match stat {
         "spell_damage_modifiers_apply_to_skill_dot" => &["DotIsSpell"],
+        "is_sand_disk_stat_set" => &["Condition:SandDiskStatSet"],
         "projectile_damage_modifiers_apply_to_skill_dot" => &["DotIsProjectile"],
         "poison_duration_is_skill_duration" => &["PoisonDurationIsSkillDuration"],
         "hits_ignore_enemy_fire_resistance" => &["IgnoreFireResistance"],

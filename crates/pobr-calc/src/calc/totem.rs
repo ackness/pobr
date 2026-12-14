@@ -200,7 +200,7 @@ pub(crate) fn aura_resistances(env: &Env) -> [SharedResistance; 4] {
         return out;
     }
     let empty = ModDb::new();
-    let (mut mods, conditions) = super::buff_pass::auras_on_minion(env, &empty, &env.cfg);
+    let (mut mods, conditions) = super::buff_pass::auras_on_minion(env, &empty, &env.cfg, true);
     mods.extend(super::perform::extra_aura_mods(env));
     if mods.is_empty() {
         return out;

@@ -104,8 +104,35 @@ pub(super) fn effect(db: &ModDb, cfg: &CalcConfig, name: &str) -> f64 {
         .max(0.0)
 }
 
+fn apply_self_despair(env: &mut Env) {
+    let cfg = &mut env.cfg;
+    let db = &mut env.player.mod_db;
+    let base = cfg.stat("SelfDespairChaosResistance");
+    if base == 0.0
+        || !db.flag(cfg, "SelfDespair")
+        || db.flag(cfg, "CurseImmune")
+        || db.sum_by_name(ModType::Base, &*cfg, &["AvoidCurse"]) >= 100.0
+    {
+        return;
+    }
+    cfg.conditions.insert("Cursed".into(), true);
+    cfg.conditions.insert("AffectedByDespair".into(), true);
+    *cfg.multipliers.entry("CurseOnSelf".into()).or_default() += 1.0;
+    let scope = cfg.clone().with_skill_name(Some("despair".into()));
+    let reduction = (base * effect(db, &scope, "CurseEffectOnSelf")).round();
+    if reduction != 0.0 && !db.flag(cfg, "UnaffectedByCurses") {
+        let mut modifier = Modifier::number("ChaosResistance", ModType::Base, reduction);
+        modifier.origin = db
+            .named("SelfDespair")
+            .find(|m| m.matches(cfg))
+            .and_then(|m| m.origin.clone());
+        db.add_mod(modifier);
+    }
+}
+
 /// Runs once after item, flask and buff modifiers have reached the player.
 pub(super) fn apply(env: &mut Env) {
+    apply_self_despair(env);
     if !env.cfg.mode_combat {
         return;
     }
