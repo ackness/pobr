@@ -9,6 +9,21 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
+#[derive(Debug, Clone)]
+pub(super) struct PrimarySkillSnapshot {
+    pub group_index: usize,
+    pub active_skill_index: Option<usize>,
+    pub raw_values: Vec<(
+        &'static str,
+        pobr_rules::rules::config_interpreter::ConfigInputValue,
+    )>,
+    pub raw_placeholders: Vec<(
+        &'static str,
+        pobr_rules::rules::config_interpreter::ConfigInputValue,
+    )>,
+    pub conditions: Vec<(&'static str, bool)>,
+}
+
 pub(super) struct CalculationContext {
     pub mode: StatMapMode,
     poe_1_0_enemy_rules: bool,
@@ -18,6 +33,8 @@ pub(super) struct CalculationContext {
     pub support_limits: Vec<String>,
     pub is_trigger_source: bool,
     pub trigger_memo: Option<Rc<RefCell<TriggerMemo>>>,
+    /// Preserved primary skill snapshot config for Full DPS nested trigger source lookups.
+    pub primary_snapshot: Option<PrimarySkillSnapshot>,
     /// Note which stored modifiers the calculation reads, and keep the lines
     /// of the build as they arrive (`diagnosis::diagnose`).
     pub track_reads: bool,
@@ -56,6 +73,7 @@ impl CalculationContext {
             support_limits: Vec::new(),
             is_trigger_source: false,
             trigger_memo: None,
+            primary_snapshot: None,
             track_reads: false,
             received_lines: Vec::new(),
         }
@@ -70,6 +88,7 @@ impl CalculationContext {
             support_limits: Vec::new(),
             is_trigger_source: true,
             trigger_memo: None,
+            primary_snapshot: self.primary_snapshot.clone(),
             track_reads: false,
             received_lines: Vec::new(),
         }

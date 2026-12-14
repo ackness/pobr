@@ -1989,4 +1989,104 @@ fn ambushing_and_boosted_stay_scoped_in_mixed_builds_full_dps_and_triggers() {
         "Trigger source Spark must not inherit Comet's Boosted/Ambushing checkboxes"
     );
     assert!(coc_checked.output().average_damage > coc_plain.output().average_damage);
+
+    // 5. Reverse direction in Full DPS (M3): when primary group 1 (Spark) feeds secondary group 2
+    // (Cast on Critical Comet), Spark's Ambushing crit snapshot must reach the nested trigger-source
+    // calc while Comet itself and unrelated group 3 (Fireball) stay unboosted.
+    let make_spark_primary_build = |with_ambushing: bool| {
+        let xml = r#"<PathOfBuilding2>
+<Build level="82" className="Sorceress" ascendClassName="None" mainSocketGroup="1"/>
+<Skills activeSkillSet="1"><SkillSet id="1">
+  <Skill enabled="true" includeInFullDPS="true" mainActiveSkill="1">
+    <Gem skillId="SparkPlayer" nameSpec="Spark" level="20" quality="0" enabled="true"/>
+  </Skill>
+  <Skill enabled="true" includeInFullDPS="true" mainActiveSkill="2">
+    <Gem skillId="MetaCastOnCritPlayer" nameSpec="Cast on Critical" level="20" quality="0" enabled="true"/>
+    <Gem skillId="CometPlayer" nameSpec="Comet" level="20" quality="0" enabled="true"/>
+  </Skill>
+  <Skill enabled="true" includeInFullDPS="true" mainActiveSkill="1">
+    <Gem skillId="FireballPlayer" nameSpec="Fireball" level="20" quality="0" enabled="true"/>
+  </Skill>
+</SkillSet></Skills>
+</PathOfBuilding2>"#;
+        let mut b = parse_build(xml).unwrap();
+        if with_ambushing {
+            b.config.raw_inputs.values.insert(
+                "conditionAmbushingSkill".into(),
+                ConfigInputValue::Bool(true),
+            );
+        }
+        b
+    };
+    let d = data();
+    let spark_plain_sess =
+        calculate_with_data_session(&make_spark_primary_build(false), d, &coc_opts).unwrap();
+    let spark_checked_sess =
+        calculate_with_data_session(&make_spark_primary_build(true), d, &coc_opts).unwrap();
+    assert!(
+        spark_checked_sess.output().crit_chance > spark_plain_sess.output().crit_chance,
+        "Spark should benefit from Ambushing crit chance"
+    );
+
+    let full_plain = full_dps::calculate(&make_spark_primary_build(false), d, &coc_opts).unwrap();
+    let full_checked = full_dps::calculate(&make_spark_primary_build(true), d, &coc_opts).unwrap();
+    let row_hit = |f: &pobr_calc::calc::output::FullDpsOutput, id: &str| {
+        f.skills
+            .iter()
+            .find(|s| s.skill_id == id)
+            .map(|s| s.hit_dps)
+            .unwrap()
+    };
+    assert!(
+        row_hit(&full_checked, "SparkPlayer") > row_hit(&full_plain, "SparkPlayer"),
+        "Primary Spark Full DPS must increase with Ambushing"
+    );
+    assert!(
+        row_hit(&full_checked, "CometPlayer") > row_hit(&full_plain, "CometPlayer"),
+        "Secondary Comet fed by primary Spark must reflect Spark's boosted crits"
+    );
+    assert_eq!(
+        row_hit(&full_checked, "FireballPlayer"),
+        row_hit(&full_plain, "FireballPlayer"),
+        "Unrelated secondary Fireball group must remain unboosted"
+    );
+
+    let mut comet_only = parse_build(
+        r#"<PathOfBuilding2>
+<Build level="82" className="Sorceress" ascendClassName="None" mainSocketGroup="1"/>
+<Skills activeSkillSet="1"><SkillSet id="1">
+  <Skill enabled="true" mainActiveSkill="2">
+    <Gem skillId="MetaCastOnCritPlayer" nameSpec="Cast on Critical" level="20" quality="0" enabled="true"/>
+    <Gem skillId="CometPlayer" nameSpec="Comet" level="20" quality="0" enabled="true"/>
+  </Skill>
+</SkillSet></Skills>
+</PathOfBuilding2>"#,
+    )
+    .unwrap();
+    comet_only.config.raw_inputs.values.clear();
+    let comet_own = calculate_with_data_session(
+        &comet_only,
+        d,
+        &DataOrchestratorOptions {
+            energy_triggers: false,
+            ..coc_opts.clone()
+        },
+    )
+    .unwrap();
+    let thr = f64::from(d.constants.monster_scaling.ailment_threshold_at(82));
+    let src = spark_checked_sess.output();
+    let energy = 20.0 * src.crit_hit_avg / thr * 1.57;
+    let hits_to_fill = (240.0 / energy).ceil();
+    assert!(
+        hits_to_fill > 1.0,
+        "expected uncapped multi-crit trigger rate"
+    );
+    let expected_rate = src.effective_action_rate * src.hit_chance * src.crit_chance / hits_to_fill;
+    let expected_comet_hit_dps =
+        comet_own.output().dps * expected_rate / comet_own.output().effective_action_rate;
+    let actual_comet_hit_dps = row_hit(&full_checked, "CometPlayer");
+    assert!(
+        (actual_comet_hit_dps / expected_comet_hit_dps - 1.0).abs() < 1e-6,
+        "Comet Full DPS {actual_comet_hit_dps} != expected from Spark source {expected_comet_hit_dps}"
+    );
 }

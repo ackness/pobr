@@ -1714,4 +1714,265 @@ Basket Trap
         "expected TrapTool incompatibility message in {:?}",
         pinned_diag.session.unsupported_modifier_texts()
     );
+
+    // 4. Multi-effect trap (`FreezingTrapThrowPlayer`): selecting ordinal 3 (`IceFragmentsFreezingTrapPlayer`)
+    // binds to Basket Trap on set 2 just like ordinals 1 and 2, matching explicit set-2 control across
+    // all Full DPS rows, while an explicit set-1 pin keeps set 1 and rejects ordinal 3.
+    for ordinal in [1usize, 2, 3] {
+        let build_freeze_xml = |pin: &str| {
+            format!(
+                r#"<PathOfBuilding2>
+<Build level="80" className="Ranger" ascendClassName="None" mainSocketGroup="1"/>
+<Skills activeSkillSet="1"><SkillSet id="1">
+  <Skill enabled="true" includeInFullDPS="true" mainActiveSkill="{ordinal}"{pin}>
+    <Gem skillId="FreezingTrapThrowPlayer" level="20" quality="0" enabled="true"/>
+  </Skill>
+</SkillSet></Skills>
+<Items activeItemSet="1">
+  <Item id="1">Rarity: NORMAL
+Wooden Club
+</Item>
+  <Item id="2">Rarity: NORMAL
+Basket Trap
+</Item>
+  <ItemSet id="1" useSecondWeaponSet="false">
+    <Slot name="Weapon 1" itemId="1"/>
+    <Slot name="Weapon 1 Swap" itemId="2"/>
+  </ItemSet>
+</Items>
+</PathOfBuilding2>"#
+            )
+        };
+        let unbound = pobr_build::parse_build(&build_freeze_xml("")).unwrap();
+        let control =
+            pobr_build::parse_build(&build_freeze_xml(r#" set1="false" set2="true""#)).unwrap();
+        let unbound_full = full_dps::calculate(&unbound, data, &base_options).unwrap();
+        let control_full = full_dps::calculate(&control, data, &base_options).unwrap();
+        assert_eq!(unbound_full.skills.len(), 3, "ordinal={ordinal}");
+        assert!(
+            unbound_full.skills.iter().all(|s| s.error.is_none()),
+            "ordinal={ordinal}: {:?}",
+            unbound_full.skills
+        );
+        let summary = |f: &pobr_calc::calc::output::FullDpsOutput| {
+            f.skills
+                .iter()
+                .map(|s| {
+                    (
+                        s.skill_id.clone(),
+                        s.active_skill_index,
+                        s.hit_dps,
+                        s.dot_dps,
+                        s.dps,
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            summary(&unbound_full),
+            summary(&control_full),
+            "ordinal={ordinal}"
+        );
+        assert_eq!(unbound_full.dps, control_full.dps, "ordinal={ordinal}");
+    }
+    let freeze_set1_pin = pobr_build::parse_build(
+        r#"<PathOfBuilding2>
+<Build level="80" className="Ranger" ascendClassName="None" mainSocketGroup="1"/>
+<Skills activeSkillSet="1"><SkillSet id="1">
+  <Skill enabled="true" includeInFullDPS="true" mainActiveSkill="3" set1="true" set2="false">
+    <Gem skillId="FreezingTrapThrowPlayer" level="20" quality="0" enabled="true"/>
+  </Skill>
+</SkillSet></Skills>
+<Items activeItemSet="1">
+  <Item id="1">Rarity: NORMAL
+Wooden Club
+</Item>
+  <Item id="2">Rarity: NORMAL
+Basket Trap
+</Item>
+  <ItemSet id="1" useSecondWeaponSet="false">
+    <Slot name="Weapon 1" itemId="1"/>
+    <Slot name="Weapon 1 Swap" itemId="2"/>
+  </ItemSet>
+</Items>
+</PathOfBuilding2>"#,
+    )
+    .unwrap();
+    assert_eq!(
+        pobr_build::resolve_main_skill_selection(&freeze_set1_pin, data),
+        None
+    );
+    let freeze_pin_diag = pobr_build::diagnose(&freeze_set1_pin, data, &base_options).unwrap();
+    assert!(
+        freeze_pin_diag
+            .session
+            .unsupported_modifier_texts()
+            .iter()
+            .any(|line| line.contains("requires TrapTool")),
+        "expected TrapTool incompatibility message in {:?}",
+        freeze_pin_diag.session.unsupported_modifier_texts()
+    );
+
+    // 5. Data-driven TrapTool check covers DetonatePlayer and ContingencyPlanPlayer too.
+    for skill_id in ["DetonatePlayer", "ContingencyPlanPlayer"] {
+        let mut group = SocketGroup::new().with_gem_skill(skill_id, 20);
+        group.enabled = true;
+        let mut b = Build::new()
+            .with_character(CharacterIdentity {
+                level: 80,
+                class_name: "Ranger".into(),
+                ascendancy_name: String::new(),
+            })
+            .set_item(EquipmentSlot::Weapon1, mk_item("Wooden Club"))
+            .add_socket_group(group);
+        b.other_weapons
+            .insert(EquipmentSlot::Weapon1, mk_item("Basket Trap"));
+        assert_eq!(
+            pobr_build::resolve_main_skill_selection(&b, data),
+            None,
+            "{skill_id} should bind away from Wooden Club on set 1"
+        );
+        let mut set2_view = b.clone();
+        set2_view.weapon_set = WeaponSet::Second;
+        set2_view
+            .items
+            .insert(EquipmentSlot::Weapon1, mk_item("Basket Trap"));
+        set2_view
+            .other_weapons
+            .insert(EquipmentSlot::Weapon1, mk_item("Wooden Club"));
+        assert_eq!(
+            pobr_build::resolve_main_skill_selection(&set2_view, data),
+            Some((0, 1, skill_id.into())),
+            "{skill_id} should resolve cleanly on set 2 Basket Trap"
+        );
+        let mut pinned = b;
+        pinned.socket_groups[0].weapon_set = Some(1);
+        let diag = pobr_build::diagnose(&pinned, data, &base_options).unwrap();
+        assert!(
+            diag.session
+                .unsupported_modifier_texts()
+                .iter()
+                .any(|line| line.contains("requires TrapTool")),
+            "{skill_id} diagnostic: {:?}",
+            diag.session.unsupported_modifier_texts()
+        );
+    }
+
+    // 6. Name-only "Fire Trap" + Cluster Traps matches identified FireTrapThrowPlayer across
+    // effect list, Full DPS rows, and 0.70 Cluster Traps multiplier on mainActiveSkill="2",
+    // while explicit skillId="FireTrapPlayer" remains authoritative.
+    let cluster_support =
+        r#"<Gem skillId="SupportMultiTrapPlayer" level="1" quality="0" enabled="true"/>"#;
+    let trap_compare_xml = |active_gem: &str, extra_gems: &str| {
+        format!(
+            r#"<PathOfBuilding2>
+<Build level="80" className="Ranger" ascendClassName="None" mainSocketGroup="1"/>
+<Skills activeSkillSet="1"><SkillSet id="1">
+  <Skill enabled="true" includeInFullDPS="true" mainActiveSkill="2">
+    {active_gem}
+    {extra_gems}
+  </Skill>
+</SkillSet></Skills>
+<Items activeItemSet="1">
+  <Item id="1">Rarity: NORMAL
+Wooden Club
+</Item>
+  <Item id="2">Rarity: NORMAL
+Basket Trap
+</Item>
+  <ItemSet id="1" useSecondWeaponSet="false">
+    <Slot name="Weapon 1" itemId="1"/>
+    <Slot name="Weapon 1 Swap" itemId="2"/>
+  </ItemSet>
+</Items>
+</PathOfBuilding2>"#
+        )
+    };
+    let named_plain = pobr_build::parse_build(&trap_compare_xml(
+        r#"<Gem nameSpec="Fire Trap" level="20" quality="0" enabled="true"/>"#,
+        "",
+    ))
+    .unwrap();
+    let named_cluster = pobr_build::parse_build(&trap_compare_xml(
+        r#"<Gem nameSpec="Fire Trap" level="20" quality="0" enabled="true"/>"#,
+        cluster_support,
+    ))
+    .unwrap();
+    let catalog_cluster = pobr_build::parse_build(&trap_compare_xml(
+        r#"<Gem gemId="Metadata/Items/Gems/SkillGemFireTrap" skillId="FireTrapThrowPlayer" nameSpec="Fire Trap" level="20" quality="0" enabled="true"/>"#,
+        cluster_support,
+    ))
+    .unwrap();
+    let named_plain_full = full_dps::calculate(&named_plain, data, &base_options).unwrap();
+    let named_cluster_full = full_dps::calculate(&named_cluster, data, &base_options).unwrap();
+    let catalog_cluster_full = full_dps::calculate(&catalog_cluster, data, &base_options).unwrap();
+    let full_summary = |f: &pobr_calc::calc::output::FullDpsOutput| {
+        f.skills
+            .iter()
+            .map(|s| {
+                (
+                    s.skill_id.clone(),
+                    s.active_skill_index,
+                    s.hit_dps,
+                    s.dot_dps,
+                    s.dps,
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        named_cluster_full
+            .skills
+            .iter()
+            .map(|s| s.skill_id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["FireTrapThrowPlayer", "FireTrapPlayer"]
+    );
+    assert_eq!(
+        full_summary(&named_cluster_full),
+        full_summary(&catalog_cluster_full)
+    );
+    assert_eq!(named_cluster_full.dps, catalog_cluster_full.dps);
+    let plain_det_hit = named_plain_full.skills[1].hit_dps;
+    let cluster_det_hit = named_cluster_full.skills[1].hit_dps;
+    assert!(plain_det_hit > 0.0);
+    assert!(
+        (cluster_det_hit / plain_det_hit - 0.70).abs() < 1e-6,
+        "name-only Fire Trap + Cluster Traps ratio: {} / {} = {}",
+        cluster_det_hit,
+        plain_det_hit,
+        cluster_det_hit / plain_det_hit
+    );
+    let explicit_det = pobr_build::parse_build(
+        r#"<PathOfBuilding2>
+<Build level="80" className="Ranger" ascendClassName="None" mainSocketGroup="1"/>
+<Skills activeSkillSet="1"><SkillSet id="1">
+  <Skill enabled="true" includeInFullDPS="true" set1="false" set2="true">
+    <Gem skillId="FireTrapPlayer" nameSpec="Fire Trap" level="20" quality="0" enabled="true"/>
+  </Skill>
+</SkillSet></Skills>
+<Items activeItemSet="1">
+  <Item id="1">Rarity: NORMAL
+Wooden Club
+</Item>
+  <Item id="2">Rarity: NORMAL
+Basket Trap
+</Item>
+  <ItemSet id="1" useSecondWeaponSet="false">
+    <Slot name="Weapon 1" itemId="1"/>
+    <Slot name="Weapon 1 Swap" itemId="2"/>
+  </ItemSet>
+</Items>
+</PathOfBuilding2>"#,
+    )
+    .unwrap();
+    assert_eq!(
+        full_dps::calculate(&explicit_det, data, &base_options)
+            .unwrap()
+            .skills
+            .iter()
+            .map(|s| s.skill_id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["FireTrapPlayer"]
+    );
 }

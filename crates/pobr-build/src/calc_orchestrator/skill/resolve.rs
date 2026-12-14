@@ -85,9 +85,7 @@ pub(in crate::calc_orchestrator) fn resolve_main_skill<'a>(
             return None;
         }
         let (resolved, effect) = resolved_group_skill(scope, group)?;
-        if let Some(effect_def) = scope.data.granted_effects.get(effect.skill_id)
-            && trap_weapon_incompatibility(build, scope.data, effect_def).is_some()
-        {
+        if group_effect_trap_incompatibility(build, scope.data, group, &effect).is_some() {
             return None;
         }
         Some((resolved, group, effect.skill_id, effect.stat_set_index))
@@ -448,10 +446,22 @@ pub(in crate::calc_orchestrator) fn gem_property_bonuses(
     bonuses
 }
 
+/// Whether an effect requires `TrapTool` (classic `ThrowsTrap` / `TriggeredByTrap`
+/// skills as well as skills like Detonate / Contingency Plan whose facts restrict
+/// weapons exclusively to `TrapTool`).
+pub(crate) fn requires_trap_tool(effect: &pobr_data::catalog::GrantedEffectDef) -> bool {
+    effect
+        .skill_types
+        .iter()
+        .any(|t| t == "ThrowsTrap" || t == "TriggeredByTrap")
+        || (!effect.weapon_restrictions.is_empty()
+            && effect.weapon_restrictions.iter().all(|c| c == "TrapTool"))
+}
+
 /// Weapon item classes required by weapon-restricted attack families
 /// (game skill descriptions: Shapeshift requires Talismans, spears require
 /// Spears, bow skills require Bows, grenades and crossbow ammunition require
-/// Crossbows, Boneshatter and Mace Strike require Maces).
+/// Crossbows, Boneshatter and Mace Strike require Maces, traps require TrapTools).
 pub(crate) fn required_weapon_classes(
     effect: &pobr_data::catalog::GrantedEffectDef,
 ) -> Option<&'static [&'static str]> {
@@ -464,7 +474,7 @@ pub(crate) fn required_weapon_classes(
         Some(&["Bow"])
     } else if has("CrossbowSkill") || has("CrossbowAmmoSkill") || has("Grenade") {
         Some(&["Crossbow"])
-    } else if has("ThrowsTrap") || has("TriggeredByTrap") {
+    } else if requires_trap_tool(effect) {
         Some(&["TrapTool"])
     } else if matches!(
         effect.id.as_str(),
@@ -481,11 +491,7 @@ pub(in crate::calc_orchestrator) fn trap_weapon_incompatibility(
     data: &BuildData,
     effect: &pobr_data::catalog::GrantedEffectDef,
 ) -> Option<String> {
-    let is_trap = effect
-        .skill_types
-        .iter()
-        .any(|t| t == "ThrowsTrap" || t == "TriggeredByTrap");
-    if !is_trap {
+    if !requires_trap_tool(effect) {
         return None;
     }
     let active_class = build
@@ -500,6 +506,28 @@ pub(in crate::calc_orchestrator) fn trap_weapon_incompatibility(
             active_class.unwrap_or("None")
         )
     })
+}
+
+/// Checks `TrapTool` weapon incompatibility for the selected group effect, falling
+/// back to the originating gem's primary effect for additional child effects
+/// (e.g. `IceFragmentsFreezingTrapPlayer` granted by `FreezingTrapThrowPlayer`).
+pub(in crate::calc_orchestrator) fn group_effect_trap_incompatibility(
+    build: &Build,
+    data: &BuildData,
+    group: &SocketGroup,
+    active: &pobr_rules::skill_env::ActiveEffect<'_>,
+) -> Option<String> {
+    data.granted_effects
+        .get(active.skill_id)
+        .and_then(|def| trap_weapon_incompatibility(build, data, def))
+        .or_else(|| {
+            group
+                .gem_skills
+                .get(active.gem_index)
+                .filter(|gem| gem.skill_id != active.skill_id)
+                .and_then(|gem| data.granted_effects.get(&gem.skill_id))
+                .and_then(|def| trap_weapon_incompatibility(build, data, def))
+        })
 }
 
 /// These attack families require their weapon class (see [`required_weapon_classes`]).
@@ -521,19 +549,28 @@ pub(crate) fn bind_required_weapon_sets(build: &Build, data: &BuildData) -> Opti
         if group.weapon_set.is_some() {
             continue;
         }
-        let effect = selected_group_effect(data, group)
-            .and_then(|active| data.granted_effects.get(active.skill_id))
+        let required = selected_group_effect(data, group)
+            .and_then(|active| {
+                data.granted_effects
+                    .get(active.skill_id)
+                    .and_then(required_weapon_classes)
+                    .or_else(|| {
+                        group
+                            .gem_skills
+                            .get(active.gem_index)
+                            .and_then(|gem| data.granted_effects.get(&gem.skill_id))
+                            .and_then(required_weapon_classes)
+                    })
+            })
             .or_else(|| {
                 group
                     .active_skill_id
                     .as_deref()
                     .and_then(|id| data.granted_effects.get(id))
                     .filter(|effect| !effect.is_support)
+                    .and_then(required_weapon_classes)
             });
-        let Some(effect) = effect else { continue };
-        let Some(required) = required_weapon_classes(effect) else {
-            continue;
-        };
+        let Some(required) = required else { continue };
         if !here.is_some_and(|class| required.contains(&class))
             && there.is_some_and(|class| required.contains(&class))
         {

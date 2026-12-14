@@ -767,8 +767,8 @@ fn calculate_prepared_in_scope(
         if let Some(group) = candidate_group
             && group.active_in_weapon_set(build.weapon_set)
             && let Some(effect) = skill::resolve::selected_group_effect(data, group)
-            && let Some(effect_def) = data.granted_effects.get(effect.skill_id)
-            && let Some(msg) = skill::resolve::trap_weapon_incompatibility(build, data, effect_def)
+            && let Some(msg) =
+                skill::resolve::group_effect_trap_incompatibility(build, data, group, &effect)
         {
             session.record_unsupported_modifier_text(msg);
         }
@@ -1088,16 +1088,84 @@ fn resolve_name_spec_gems(build: &Build, data: &BuildData) -> Option<Build> {
     out
 }
 
+const PRIMARY_SKILL_SNAPSHOT_INPUTS: [&str; 2] =
+    ["conditionSkillIsBoosted", "conditionAmbushingSkill"];
+const PRIMARY_SKILL_SNAPSHOT_CONDITIONS: [&str; 2] = ["Boosted", "AmbushingSkill"];
+
 /// Clears primary-skill-only snapshot controls (`Boosted` and `AmbushingSkill`) when
 /// evaluating a secondary Full DPS group or an unrelated trigger source skill, while
 /// leaving character-wide `InStealth` and local `AncestrallyBoosted` intact.
 pub(super) fn clear_primary_skill_snapshot_inputs(build: &mut Build) {
-    for input_name in ["conditionSkillIsBoosted", "conditionAmbushingSkill"] {
+    for input_name in PRIMARY_SKILL_SNAPSHOT_INPUTS {
         build.config.raw_inputs.values.remove(input_name);
         build.config.raw_inputs.placeholders.remove(input_name);
     }
-    for cond_name in ["Boosted", "AmbushingSkill"] {
+    for cond_name in PRIMARY_SKILL_SNAPSHOT_CONDITIONS {
         build.config.conditions.remove(cond_name);
+    }
+}
+
+pub(in crate::calc_orchestrator) fn extract_primary_skill_snapshot(
+    build: &Build,
+    group_index: usize,
+    active_skill_index: Option<usize>,
+) -> context::PrimarySkillSnapshot {
+    let raw_values = PRIMARY_SKILL_SNAPSHOT_INPUTS
+        .into_iter()
+        .filter_map(|key| {
+            build
+                .config
+                .raw_inputs
+                .values
+                .get(key)
+                .map(|val| (key, val.clone()))
+        })
+        .collect();
+    let raw_placeholders = PRIMARY_SKILL_SNAPSHOT_INPUTS
+        .into_iter()
+        .filter_map(|key| {
+            build
+                .config
+                .raw_inputs
+                .placeholders
+                .get(key)
+                .map(|val| (key, val.clone()))
+        })
+        .collect();
+    let conditions = PRIMARY_SKILL_SNAPSHOT_CONDITIONS
+        .into_iter()
+        .filter_map(|key| build.config.conditions.get(key).map(|&val| (key, val)))
+        .collect();
+    context::PrimarySkillSnapshot {
+        group_index,
+        active_skill_index,
+        raw_values,
+        raw_placeholders,
+        conditions,
+    }
+}
+
+pub(in crate::calc_orchestrator) fn apply_primary_skill_snapshot(
+    build: &mut Build,
+    snapshot: &context::PrimarySkillSnapshot,
+) {
+    clear_primary_skill_snapshot_inputs(build);
+    for (key, val) in &snapshot.raw_values {
+        build
+            .config
+            .raw_inputs
+            .values
+            .insert((*key).to_owned(), val.clone());
+    }
+    for (key, val) in &snapshot.raw_placeholders {
+        build
+            .config
+            .raw_inputs
+            .placeholders
+            .insert((*key).to_owned(), val.clone());
+    }
+    for &(key, val) in &snapshot.conditions {
+        build.config.conditions.insert(key.to_owned(), val);
     }
 }
 
