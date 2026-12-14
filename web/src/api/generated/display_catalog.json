@@ -2168,6 +2168,12 @@
   {
     "category": "Ailment",
     "higher_is_better": true,
+    "id": "ElectrocuteDuration",
+    "value_type": "TimeSeconds"
+  },
+  {
+    "category": "Ailment",
+    "higher_is_better": true,
     "id": "FreezeBuildupAvg",
     "value_type": "Percent"
   },

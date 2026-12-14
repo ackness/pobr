@@ -1428,10 +1428,10 @@ fn record_effmult_trace(
 
 // Chill effect calculation
 
-/// The duration and magnitude-modifier inputs of a Shock, Chill or Freeze
-/// the selected skill inflicts, retained for `ShockDuration`,
-/// `ChillDuration`, `FreezeDuration` and `ChillEffectMod` and their derived
-/// views.
+/// The duration and magnitude-modifier inputs of a Shock, Chill, Freeze or
+/// Electrocute the selected skill inflicts, retained for `ShockDuration`,
+/// `ChillDuration`, `FreezeDuration`, `ElectrocuteDuration` and
+/// `ChillEffectMod` and their derived views.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct NonDamagingAilmentTerms {
     pub duration: AilmentDurationTerms,
@@ -1475,7 +1475,7 @@ pub fn non_damaging_ailment_terms(
 ) -> Option<NonDamagingAilmentTerms> {
     if !matches!(
         ailment,
-        AilmentType::Shock | AilmentType::Chill | AilmentType::Freeze
+        AilmentType::Shock | AilmentType::Chill | AilmentType::Freeze | AilmentType::Electrocute
     ) {
         return None;
     }
@@ -2763,7 +2763,8 @@ fn is_default_source(ailment: AilmentType, damage_type: DamageType) -> bool {
         }
         AilmentType::Shock => damage_type == DamageType::Lightning,
         AilmentType::Chill | AilmentType::Freeze => damage_type == DamageType::Cold,
-        AilmentType::Electrocute => damage_type == DamageType::Lightning,
+        // Electrocute requires an explicit `<Type>CanElectrocute` enabling source.
+        AilmentType::Electrocute => false,
     }
 }
 

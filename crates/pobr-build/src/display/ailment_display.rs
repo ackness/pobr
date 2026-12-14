@@ -42,13 +42,14 @@ pub(crate) fn is_display_stat(stat: &str) -> bool {
     stat == "ShockChance" || is_non_damaging_view(stat) || split_stat(stat).is_some()
 }
 
-/// Views of the Shock / Chill / Freeze terms the ailment stage retains.
+/// Views of the Shock / Chill / Freeze / Electrocute terms the ailment stage retains.
 fn is_non_damaging_view(stat: &str) -> bool {
     matches!(
         stat,
         "ShockDuration"
             | "ChillDuration"
             | "FreezeDuration"
+            | "ElectrocuteDuration"
             | "ChillEffectMod"
             | "FreezeBuildupAvg"
     )
@@ -79,6 +80,7 @@ fn non_damaging_detail(env: &Env, stat: &str) -> DerivedDetail {
     let (kind, gate) = match stat {
         "ShockDuration" => (AilmentType::Shock, "CanShock"),
         "FreezeDuration" => (AilmentType::Freeze, "CanFreeze"),
+        "ElectrocuteDuration" => (AilmentType::Electrocute, "CanElectrocute"),
         _ => (AilmentType::Chill, "CanChill"),
     };
     let Some((_, t)) = env.non_damaging_terms.iter().find(|(k, _)| *k == kind) else {

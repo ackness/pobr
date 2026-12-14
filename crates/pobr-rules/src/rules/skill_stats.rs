@@ -1259,12 +1259,31 @@ fn global_skill_flag_or_compound_modifiers(stat: &str, value: f64) -> Option<Vec
         "chaos_damage_can_freeze" => &["ChaosCanFreeze"],
         "chaos_damage_can_shock" => &["ChaosCanShock"],
         "physical_damage_can_freeze" => &["PhysicalCanFreeze"],
+        "base_lightning_damage_can_electrocute" => &["LightningCanElectrocute"],
+        "base_physical_damage_can_electrocute" => &["PhysicalCanElectrocute"],
+        "base_fire_damage_can_electrocute" => &["FireCanElectrocute"],
+        "base_cold_damage_can_electrocute" => &["ColdCanElectrocute"],
+        "base_chaos_damage_can_electrocute" => &["ChaosCanElectrocute"],
+        "all_damage_can_electrocute" => &[
+            "PhysicalCanElectrocute",
+            "FireCanElectrocute",
+            "ColdCanElectrocute",
+            "LightningCanElectrocute",
+            "ChaosCanElectrocute",
+        ],
         _ => &[],
     };
     if !flags.is_empty() {
         return Some(flags.iter().copied().map(Modifier::flag).collect());
     }
     match stat {
+        "all_attack_damage_can_electrocute" => Some(vec![
+            Modifier::flag("PhysicalCanElectrocute").with_flags(ModFlags::ATTACK),
+            Modifier::flag("FireCanElectrocute").with_flags(ModFlags::ATTACK),
+            Modifier::flag("ColdCanElectrocute").with_flags(ModFlags::ATTACK),
+            Modifier::flag("LightningCanElectrocute").with_flags(ModFlags::ATTACK),
+            Modifier::flag("ChaosCanElectrocute").with_flags(ModFlags::ATTACK),
+        ]),
         "curse_area_of_effect_+%" => Some(vec![
             Modifier::number("AreaOfEffect", ModType::Inc, value)
                 .with_keyword_flags(KeywordFlags::CURSE),
@@ -3253,6 +3272,45 @@ mod tests {
                 ModType::More,
                 25.0
             )])
+        );
+        for (stat, expected_flag) in [
+            (
+                "base_lightning_damage_can_electrocute",
+                "LightningCanElectrocute",
+            ),
+            (
+                "base_physical_damage_can_electrocute",
+                "PhysicalCanElectrocute",
+            ),
+            ("base_fire_damage_can_electrocute", "FireCanElectrocute"),
+            ("base_cold_damage_can_electrocute", "ColdCanElectrocute"),
+            ("base_chaos_damage_can_electrocute", "ChaosCanElectrocute"),
+        ] {
+            assert_eq!(
+                skill_modifiers(stat, 1.0),
+                Some(vec![Modifier::flag(expected_flag)]),
+                "{stat}"
+            );
+        }
+        assert_eq!(
+            skill_modifiers("all_damage_can_electrocute", 1.0),
+            Some(vec![
+                Modifier::flag("PhysicalCanElectrocute"),
+                Modifier::flag("FireCanElectrocute"),
+                Modifier::flag("ColdCanElectrocute"),
+                Modifier::flag("LightningCanElectrocute"),
+                Modifier::flag("ChaosCanElectrocute"),
+            ])
+        );
+        assert_eq!(
+            skill_modifiers("all_attack_damage_can_electrocute", 1.0),
+            Some(vec![
+                Modifier::flag("PhysicalCanElectrocute").with_flags(ModFlags::ATTACK),
+                Modifier::flag("FireCanElectrocute").with_flags(ModFlags::ATTACK),
+                Modifier::flag("ColdCanElectrocute").with_flags(ModFlags::ATTACK),
+                Modifier::flag("LightningCanElectrocute").with_flags(ModFlags::ATTACK),
+                Modifier::flag("ChaosCanElectrocute").with_flags(ModFlags::ATTACK),
+            ])
         );
     }
 }

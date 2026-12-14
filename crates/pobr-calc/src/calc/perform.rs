@@ -2974,6 +2974,7 @@ fn fill_ailments(env: &mut Env, fallback_ranges: &[StoredDamageRange]) {
     let cold_hit = cross_type_source_hit(AilmentType::Chill, components, player, cfg);
     let lightning_hit = cross_type_source_hit(AilmentType::Shock, components, player, cfg);
     let freeze_hit = cross_type_source_hit(AilmentType::Freeze, components, player, cfg);
+    let electrocute_hit = cross_type_source_hit(AilmentType::Electrocute, components, player, cfg);
 
     let mut non_damaging_terms = Vec::new();
     // The critical share of the hit's ailments: "with Critical Hits"
@@ -3036,17 +3037,20 @@ fn fill_ailments(env: &mut Env, fallback_ranges: &[StoredDamageRange]) {
         let (electrocute_buildup, _) =
             electrocute_poise_buildup_traced(poise_thr, player, cfg, &mut trace);
         env.player.output.electrocute_buildup_pct = electrocute_buildup;
-        if electrocute_buildup > 0.0
-            && !no_trigger_events(env)
-            && let Some(terms) = super::ailment::ailment_duration_terms(
-                AilmentType::Electrocute,
-                player,
-                Some(enemy),
-                cfg,
-            )
-        {
-            env.player.output.electrocute_duration = terms.value();
-        }
+    }
+    if electrocute_hit > 0.0
+        && !player.flag(cfg, "CannotElectrocute")
+        && !no_trigger_events(env)
+        && let Some(terms) = super::ailment::non_damaging_ailment_terms(
+            AilmentType::Electrocute,
+            player,
+            enemy,
+            cfg,
+            ailment_crit,
+        )
+    {
+        env.player.output.electrocute_duration = terms.duration();
+        non_damaging_terms.push((AilmentType::Electrocute, terms));
     }
     env.player.output.ailment_terms = ailment_terms;
     env.non_damaging_terms = non_damaging_terms;

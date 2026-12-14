@@ -987,17 +987,15 @@ fn stage_build_view<'a>(build: &'a Build, data: &BuildData) -> Cow<'a, Build> {
         build = Cow::Owned(marked);
     }
 
-    if let Some(bound) = skill::resolve::bind_required_weapon_sets(&build, data) {
-        build = Cow::Owned(bound);
-    }
-
-    // nameSpec-only gem references → skill_id backfilled (matching PoB2 SkillsTab
-    // looking up a gem's equivalent by nameSpec): a lineage support (e.g. Atziri's
-    // Communion) lacks skillId/gemId in the XML, only a display name. Matched against
-    // granted_effects ids by normalized name; a miss keeps an empty id (every consumer
-    // silently skips it).
+    // nameSpec-only gem references → skill_id backfilled before weapon-set
+    // auto-binding and gem quality distribution so nameless XML/builder imports
+    // resolve their required weapon class and gem property bonuses consistently.
     if let Some(resolved) = resolve_name_spec_gems(&build, data) {
         build = Cow::Owned(resolved);
+    }
+
+    if let Some(bound) = skill::resolve::bind_required_weapon_sets(&build, data) {
+        build = Cow::Owned(bound);
     }
 
     // Gem quality bonuses: "+N% to Quality of all <X> Skills" (tree small passives/items)

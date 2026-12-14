@@ -524,7 +524,11 @@ pub(crate) fn bind_required_weapon_sets(build: &Build, data: &BuildData) -> Opti
         let effect = group
             .active_skill_id
             .as_deref()
-            .and_then(|id| data.granted_effects.get(id));
+            .and_then(|id| data.granted_effects.get(id))
+            .or_else(|| {
+                selected_group_effect(data, group)
+                    .and_then(|active| data.granted_effects.get(active.skill_id))
+            });
         let Some(effect) = effect else { continue };
         let Some(required) = required_weapon_classes(effect) else {
             continue;

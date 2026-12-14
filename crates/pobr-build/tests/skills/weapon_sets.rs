@@ -1378,3 +1378,219 @@ Basket Trap
         );
     }
 }
+
+#[test]
+fn electrocute_duration_gates_on_permission_and_scales_with_temporal_chains() {
+    let data = data();
+    let base_options = DataOrchestratorOptions::default();
+
+    let trap_build = |with_prolonged: bool, with_temp_chains: bool| {
+        let mut group = SocketGroup::new().with_gem_skill("ElectrocutionTrapPlayer", 20);
+        if with_prolonged {
+            group = group.with_gem_skill("SupportProlongedElectrocutionPlayer", 1);
+        }
+        let mut b = Build::new()
+            .with_character(CharacterIdentity {
+                level: 80,
+                class_name: "Ranger".into(),
+                ascendancy_name: String::new(),
+            })
+            .set_item(
+                EquipmentSlot::Weapon1,
+                Item {
+                    base: ItemBaseId::from("Basket Trap"),
+                    rarity: ItemRarity::Normal,
+                    quality: 0,
+                    corrupted: false,
+                    implicit_texts: vec![],
+                    modifier_texts: vec![],
+                    enchant_texts: vec![],
+                    rolled_defence: RolledDefence::default(),
+                    socketed: Vec::new(),
+                    parsed_stats: vec![],
+                },
+            )
+            .add_socket_group(group);
+        if with_temp_chains {
+            b = b.add_socket_group(SocketGroup::new().with_gem_skill("TemporalChainsPlayer", 20));
+        }
+        b
+    };
+
+    // 1. Ineligible lightning hit (Spark without SupportElectrocutePlayer): buildup coef > 0, duration = 0.
+    let spark = Build::new()
+        .with_character(CharacterIdentity {
+            level: 80,
+            class_name: "Sorceress".into(),
+            ascendancy_name: String::new(),
+        })
+        .add_socket_group(SocketGroup::new().with_gem_skill("SparkPlayer", 20));
+    let spark_plain = calculate_with_data_session(&spark, data, &base_options).unwrap();
+    assert!(spark_plain.output().electrocute_buildup_pct > 0.0);
+    assert_eq!(spark_plain.output().electrocute_duration, 0.0);
+
+    // Adding SupportElectrocutePlayer supplies base_lightning_damage_can_electrocute -> 5.0s duration.
+    let mut spark_electrocute = spark.clone();
+    spark_electrocute.socket_groups[0] = spark_electrocute.socket_groups[0]
+        .clone()
+        .with_gem_skill("SupportElectrocutePlayer", 1);
+    let spark_supported =
+        calculate_with_data_session(&spark_electrocute, data, &base_options).unwrap();
+    assert!((spark_supported.output().electrocute_duration - 5.0).abs() < 1e-6);
+
+    let eff_options = DataOrchestratorOptions::against_reference_enemy();
+    let trap_plain_eff =
+        calculate_with_data_session(&trap_build(false, false), data, &eff_options).unwrap();
+    let trap_chains_eff =
+        calculate_with_data_session(&trap_build(false, true), data, &eff_options).unwrap();
+    let trap_prolonged_chains_eff =
+        calculate_with_data_session(&trap_build(true, true), data, &eff_options).unwrap();
+    let panel_options = DataOrchestratorOptions::default();
+    let trap_chains_panel =
+        calculate_with_data_session(&trap_build(false, true), data, &panel_options).unwrap();
+
+    assert!((trap_plain_eff.output().electrocute_duration - 5.0).abs() < 1e-6);
+    assert!((trap_chains_panel.output().electrocute_duration - 5.0).abs() < 1e-6);
+    assert!(
+        trap_chains_eff.output().electrocute_duration > 5.0,
+        "Temporal Chains should extend effective ElectrocuteDuration beyond 5.0s, got {}",
+        trap_chains_eff.output().electrocute_duration
+    );
+    assert!(
+        (trap_prolonged_chains_eff.output().electrocute_duration
+            / trap_chains_eff.output().electrocute_duration
+            - 1.25)
+            .abs()
+            < 1e-6
+    );
+    assert_eq!(
+        pobr_build::display_value(trap_chains_eff.output(), "ElectrocuteDuration"),
+        trap_chains_eff.output().electrocute_duration
+    );
+}
+
+#[test]
+fn swap_only_trap_gem_and_name_only_groups_bind_for_full_dps() {
+    use pobr_build::build::GemSkillRef;
+    use pobr_build::calc_orchestrator::full_dps;
+
+    let data = data();
+    let base_options = DataOrchestratorOptions::default();
+    let mk_item = |base_name: &str| Item {
+        base: ItemBaseId::from(base_name),
+        rarity: ItemRarity::Normal,
+        quality: 0,
+        corrupted: false,
+        implicit_texts: vec![],
+        modifier_texts: vec![],
+        enchant_texts: vec![],
+        rolled_defence: RolledDefence::default(),
+        socketed: Vec::new(),
+        parsed_stats: vec![],
+    };
+
+    // 1. Public gem builder (`active_skill_id = None`) included in Full DPS on swap set.
+    let mut gem_group = SocketGroup::new().with_gem_skill("FireTrapThrowPlayer", 20);
+    gem_group.include_in_full_dps = true;
+    let mut builder_swap = Build::new()
+        .with_character(CharacterIdentity {
+            level: 80,
+            class_name: "Ranger".into(),
+            ascendancy_name: String::new(),
+        })
+        .set_item(EquipmentSlot::Weapon1, mk_item("Wooden Club"))
+        .add_socket_group(gem_group);
+    builder_swap
+        .other_weapons
+        .insert(EquipmentSlot::Weapon1, mk_item("Basket Trap"));
+
+    // Unbound swap-only group binds away from Set 1 (Wooden Club) to Set 2 (Basket Trap).
+    assert_eq!(
+        pobr_build::resolve_main_skill_selection(&builder_swap, data),
+        None
+    );
+    let mut on_second = builder_swap.clone();
+    on_second.weapon_set = WeaponSet::Second;
+    on_second
+        .items
+        .insert(EquipmentSlot::Weapon1, mk_item("Basket Trap"));
+    on_second
+        .other_weapons
+        .insert(EquipmentSlot::Weapon1, mk_item("Wooden Club"));
+    assert_eq!(
+        pobr_build::resolve_main_skill_selection(&on_second, data),
+        Some((0, 1, "FireTrapThrowPlayer".into()))
+    );
+    let full = full_dps::calculate(&builder_swap, data, &base_options).unwrap();
+    assert!(
+        full.dps > 0.0,
+        "expected swap Full DPS > 0, got {}",
+        full.dps
+    );
+    assert!(
+        full.skills.iter().all(|s| s.error.is_none()),
+        "{:?}",
+        full.skills
+    );
+    assert!(
+        full.skills
+            .iter()
+            .any(|s| s.skill_id == "FireTrapPlayer" && s.dps > 0.0),
+        "{:?}",
+        full.skills
+    );
+
+    // 2. Name-only import (`skill_id = ""`, `name_spec = Some("Fire Trap")`) resolves before binding.
+    let mut name_group = SocketGroup::new();
+    name_group.include_in_full_dps = true;
+    name_group.gem_skills.push(GemSkillRef {
+        skill_id: String::new(),
+        gem_level: 20,
+        name_spec: Some("Fire Trap".into()),
+        ..Default::default()
+    });
+    let mut name_swap = Build::new()
+        .with_character(CharacterIdentity {
+            level: 80,
+            class_name: "Ranger".into(),
+            ascendancy_name: String::new(),
+        })
+        .set_item(EquipmentSlot::Weapon1, mk_item("Wooden Club"))
+        .add_socket_group(name_group);
+    name_swap
+        .other_weapons
+        .insert(EquipmentSlot::Weapon1, mk_item("Basket Trap"));
+    let name_full = full_dps::calculate(&name_swap, data, &base_options).unwrap();
+    assert!(name_full.dps > 0.0);
+    assert!(
+        name_full.skills.iter().all(|s| s.error.is_none()),
+        "{:?}",
+        name_full.skills
+    );
+    assert!(
+        name_full
+            .skills
+            .iter()
+            .any(|s| s.skill_id == "FireTrapPlayer" && s.dps > 0.0),
+        "{:?}",
+        name_full.skills
+    );
+
+    // 3. Explicit pin to incompatible weapon set 1 must still be respected and rejected.
+    let mut pinned = builder_swap.clone();
+    pinned.socket_groups[0].weapon_set = Some(1);
+    assert_eq!(
+        pobr_build::resolve_main_skill_selection(&pinned, data),
+        None
+    );
+    let pinned_diag = pobr_build::diagnose(&pinned, data, &base_options).unwrap();
+    assert!(
+        pinned_diag
+            .session
+            .unsupported_modifier_texts()
+            .iter()
+            .any(|line| line.contains("requires TrapTool")),
+        "expected TrapTool incompatibility message in {:?}",
+        pinned_diag.session.unsupported_modifier_texts()
+    );
+}

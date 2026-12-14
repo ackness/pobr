@@ -675,6 +675,97 @@ fn season_1_0_threshold_life_cost_reservation_and_martial_spell_rules() {
         indom_all.output().limit_views.freeze_threshold
     );
 
+    // Attribution (line_usage) and detail queries (evaluated_stat_mods / stat_totals) must also
+    // report the Mana-based contribution while direct Freeze threshold stays on ES, even at ES = 0.
+    let stun_line = "Add 12% of maximum Energy Shield to your Stun Threshold";
+    let ailment_line = "Add 12% of maximum Energy Shield to your Ailment Threshold";
+    let freeze_line = "Add 15% of maximum Energy Shield to your Freeze Threshold";
+    for has_es in [true, false] {
+        let mut lines = vec!["+200 to maximum Mana", stun_line, ailment_line, freeze_line];
+        if has_es {
+            lines.insert(0, "+200 to maximum Energy Shield");
+        }
+        let diag = pobr_build::diagnose(
+            &indomitable,
+            data(),
+            &DataOrchestratorOptions {
+                extra_modifier_texts: lines.iter().map(|s| (*s).into()).collect(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let mana_used = diag.session.output().mana;
+        let expected_add = (mana_used * 0.12).ceil();
+        let expected_freeze_status = if has_es {
+            (
+                pobr_build::usage::LineStatus::Applied,
+                pobr_build::usage::ModifierStatus::Applied,
+                Some(30.0),
+            )
+        } else {
+            (
+                pobr_build::usage::LineStatus::Inactive,
+                pobr_build::usage::ModifierStatus::Inactive,
+                None,
+            )
+        };
+        assert_eq!(
+            diag.session.output().energy_shield,
+            if has_es { 200.0 } else { 0.0 }
+        );
+        assert_eq!(diag.session.stat_totals("StunThreshold").0, expected_add);
+        assert_eq!(diag.session.stat_totals("AilmentThreshold").0, expected_add);
+        for stat in ["StunThreshold", "AilmentThreshold"] {
+            let rows = diag.session.evaluated_stat_mods(stat);
+            let added_row = rows
+                .iter()
+                .find(|r| r.modifier.mod_type == pobr_data::prelude::ModType::Base)
+                .unwrap();
+            assert!(added_row.active, "{stat}, has_es={has_es}");
+            assert_eq!(
+                added_row.value,
+                Some(expected_add),
+                "{stat}, has_es={has_es}"
+            );
+        }
+        let usage = pobr_build::usage::line_usage(&diag, &indomitable, data());
+        for (line_text, line_status, mod_status, expected_applied) in [
+            (
+                stun_line,
+                pobr_build::usage::LineStatus::Applied,
+                pobr_build::usage::ModifierStatus::Applied,
+                Some(expected_add),
+            ),
+            (
+                ailment_line,
+                pobr_build::usage::LineStatus::Applied,
+                pobr_build::usage::ModifierStatus::Applied,
+                Some(expected_add),
+            ),
+            (
+                freeze_line,
+                expected_freeze_status.0,
+                expected_freeze_status.1,
+                expected_freeze_status.2,
+            ),
+        ] {
+            let entry = usage
+                .lines
+                .iter()
+                .find(|l| l.text.as_deref() == Some(line_text))
+                .unwrap_or_else(|| panic!("missing usage line `{line_text}`"));
+            assert_eq!(entry.status, line_status, "{line_text}, has_es={has_es}");
+            assert_eq!(
+                entry.modifiers[0].status, mod_status,
+                "{line_text}, has_es={has_es}"
+            );
+            assert_eq!(
+                entry.modifiers[0].applied, expected_applied,
+                "{line_text}, has_es={has_es}"
+            );
+        }
+    }
+
     // 2. Karui Artefacts: Attacks gain added Physical damage equal to #% of their Life Cost.
     let attack_build =
         build("BoneshatterPlayer").set_item(EquipmentSlot::Weapon1, item("Wooden Club", &[]));
