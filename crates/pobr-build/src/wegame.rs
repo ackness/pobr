@@ -691,14 +691,26 @@ fn profile_names(
 }
 
 fn gem(item: &Value, names: &GemNames, warnings: &mut BTreeSet<String>) -> Option<DecodedGem> {
-    let name = clean_wegame_text(text(item, "baseType"));
-    let ids = names.get(&(name.clone(), item["support"].as_bool() == Some(true)));
-    let Some(id) = ids.filter(|ids| ids.len() == 1).and_then(|ids| ids.first()) else {
-        warnings.insert(format!("Unknown or ambiguous gem: {name}"));
+    let base = text(item, "baseType").trim();
+    let name = clean_wegame_text(if base.is_empty() {
+        text(item, "typeLine").trim()
+    } else {
+        base
+    });
+    if name.is_empty() {
+        warnings.insert("Unknown or ambiguous gem: ".into());
         return None;
-    };
+    }
+    let support = item["support"].as_bool() == Some(true);
+    let id = names
+        .get(&(name.clone(), support))
+        .filter(|ids| ids.len() == 1)
+        .and_then(|ids| ids.first());
+    if id.is_none() {
+        warnings.insert(format!("Unknown or ambiguous gem: {name}"));
+    }
     let level = property(item, 5).unwrap_or_else(|| {
-        if item["support"].as_bool() != Some(true) {
+        if !support {
             warnings.insert(format!("Missing gem level; using level 1: {name}"));
         }
         1
@@ -707,12 +719,14 @@ fn gem(item: &Value, names: &GemNames, warnings: &mut BTreeSet<String>) -> Optio
         count: None,
         enable_global_1: None,
         enable_global_2: None,
-        skill_id: id.clone(),
+        // Keep the original label on an unresolved slot, just as a PoB
+        // import does. An empty effect ID cannot contribute to calculation.
+        skill_id: id.cloned().unwrap_or_default(),
         level,
         quality: property(item, 6).unwrap_or(0),
         enabled: true,
         stat_set_index: None,
-        name_spec: None,
+        name_spec: id.is_none().then_some(name),
         // The same flag a corrupted piece of equipment carries.
         corrupted: item["corrupted"].as_bool() == Some(true),
         minion: None,
@@ -894,7 +908,7 @@ pub fn decode_wegame_share<E>(
         let Some(active) = gem(&skill, &names, &mut warnings) else {
             continue;
         };
-        let active_id = active.skill_id.clone();
+        let active_id = (!active.skill_id.is_empty()).then(|| active.skill_id.clone());
         let mut gems = vec![active];
         for support in array(&skill, "socketedItems") {
             if let Some(gem) = gem(support, &names, &mut warnings) {
@@ -907,9 +921,11 @@ pub fn decode_wegame_share<E>(
             main_active_skill: None,
             weapon_set: None,
             slot: None,
-            enabled: true,
+            // A linked skill must not become the main skill when the
+            // host cannot be identified. Keep the whole group editable.
+            enabled: active_id.is_some(),
             source: None,
-            active_skill_id: Some(active_id),
+            active_skill_id: active_id,
             gems,
         });
     }
@@ -1059,7 +1075,9 @@ mod tests {
         .unwrap();
         let names = profile_names(&data, &legacy, scopes);
         let mut warnings = BTreeSet::new();
-        assert!(gem(&json!({"baseType":"重名"}), &names.gems, &mut warnings).is_none());
+        let unresolved = gem(&json!({"baseType":"重名"}), &names.gems, &mut warnings).unwrap();
+        assert!(unresolved.skill_id.is_empty());
+        assert_eq!(unresolved.name_spec.as_deref(), Some("重名"));
         assert!(warnings.contains("Unknown or ambiguous gem: 重名"));
     }
 
