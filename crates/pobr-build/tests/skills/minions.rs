@@ -736,6 +736,9 @@ fn packleader_diagnoses_werewolf_pack_without_a_linked_combat_actor() {
     options.extra_modifier_texts.push("Packleader".into());
     let result = pobr_build::diagnose(&build, data, &options).unwrap();
     assert!(result.session.output().minions.is_empty());
+    assert!(result.unmapped_stats.iter().any(|stat| {
+        stat.stat == "can_have_unlimited_pack_companions" && stat.owner == "Packleader"
+    }));
     assert_eq!(result.session.output().active_minion_limit, 0.0);
     assert!(result.unmapped_stats.iter().any(|stat| {
         stat.owner == "skill.WerewolfPackPlayer"

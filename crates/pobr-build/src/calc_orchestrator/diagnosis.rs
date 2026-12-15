@@ -862,6 +862,14 @@ pub fn diagnose(
             reason: record.detail.trim_prefix("unsupported:").to_string(),
         })
         .collect();
+    if session.mod_db().has_name("Packleader") {
+        unmapped_stats.push(UnmappedStat {
+            stat: "can_have_unlimited_pack_companions".into(),
+            owner: "Packleader".into(),
+            reason: "Packleader scales damage, but the shared Pack Companion limit is not modelled"
+                .into(),
+        });
+    }
     if skills
         .iter()
         .any(|skill| skill.skill_id == "WerewolfPackPlayer")
