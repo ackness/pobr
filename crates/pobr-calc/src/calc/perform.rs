@@ -1052,6 +1052,24 @@ fn perform_minions(env: &mut Env) {
             minion_cfg.conditions.insert(condition, true);
         }
         apply_extra_auras(minion, &mut minion_cfg, env, in_presence);
+        if in_presence && env.cfg.mode_buffs {
+            // This Presence modifier grants flat Armour from the item, with
+            // the recipient's own Armour modifiers applied in its defence pass.
+            let grants = env
+                .player
+                .mod_db
+                .evaluate_by_name(&env.cfg, "ArmourGrantedToAllies")
+                .into_iter()
+                .filter(|row| row.active && row.modifier.mod_type == ModType::Base)
+                .filter_map(|row| {
+                    let mut grant = row.modifier.clone();
+                    grant.name = "Armour".into();
+                    grant.value = ModValue::Number(row.value?);
+                    grant.tags.clear();
+                    Some(grant)
+                });
+            minion.mod_db.add_list(grants);
+        }
         // The minion's own buffs and Rage, after the buffs and auras that
         // grant or change them, with the character's rules for both.
         derive_minion_state(env, &minion.mod_db, &mut minion_cfg);

@@ -47,6 +47,7 @@ export function configListOptionLabel(lang: Lang, text: string): string | undefi
   return label ? configCopy(label, locale) : undefined;
 }
 const CONFIG_LABEL_TW_OVERRIDES: Record<string, string> = {
+  conditionReachedLowLifePast20Seconds: '過去 20 秒內曾達到低血狀態？',
   conditionAffectedByArchon: '正受到統治者增益影響？',
   conditionAmbushingSkill: '目前技能為伏擊技能？',
   conditionUsedFromReadyStance: '從準備姿態使用主技能？',
@@ -596,6 +597,7 @@ export const CONFIG_LABEL_ZH: Record<string, string> = {
   conditionLostEnduranceChargeInPast8Sec: '过去 8 秒内失去过耐力球？',
   conditionLowEnergyShield: '总是低能量护盾？',
   conditionLowLife: '总是低血？',
+  conditionReachedLowLifePast20Seconds: '过去 20 秒内曾达到低血？',
   conditionLowMana: '总是低魔？',
   conditionMinionsDiedRecently: '最近有召唤生物死亡？',
   conditionMinionsKilledRecently: '你的召唤生物最近击杀过敌人？',

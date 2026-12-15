@@ -107,6 +107,16 @@
       "effects": [{ "target": "player", "name": "IncomingCorruptedBloodApplied", "mod_type": "BASE", "value": { "kind": "input" } }]
     },
     {
+      "var": "conditionReachedLowLifePast20Seconds",
+      "input_type": "check",
+      "section": "When In Combat",
+      "label": "Did you reach Low Life in the past 20 seconds?",
+      "tooltip": "Set this if you reached Low Life within the item's 20-second window. With the modifier equipped, Low Life conditions apply without changing your actual Life.",
+      "visibility": { "if_cond": ["ReachedLowLifePast20Seconds"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Condition:ReachedLowLifePast20Seconds", "mod_type": "FLAG", "value_bool": true }]
+    },
+    {
       "var": "conditionSkillIsBoosted",
       "input_type": "check",
       "section": "When In Combat",

@@ -1,4 +1,4 @@
-//! Amounts per use and chances for one eligible hit or placement.
+//! Static grants, amounts per use and chances for one eligible hit or placement.
 //! No event frequency, target uptime or additional damage is inferred.
 use pobr_data::prelude::*;
 
@@ -6,6 +6,8 @@ use super::Env;
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ActionEffects {
+    pub rage_on_life_flask_expiry: f64,
+    pub armour_granted_to_allies: f64,
     pub warcry_life_recovery: f64,
     pub warcry_mana_recovery: f64,
     pub banner_life_recovery: f64,
@@ -62,6 +64,8 @@ pub(super) fn calculate(env: &mut Env) {
     let recovered = |pool: f64, percent: f64| (pool * percent / 100.0).floor();
     let warcry = base("WarcryRecoveryPercent");
     let effects = &mut out.action_effects;
+    effects.rage_on_life_flask_expiry = base("RageOnLifeFlaskExpiry");
+    effects.armour_granted_to_allies = base("ArmourGrantedToAllies");
     effects.warcry_life_recovery = recovered(life, warcry);
     effects.warcry_mana_recovery = recovered(mana, warcry);
     effects.presence_death_life_recovery = recovered(life, base("PresenceDeathLifePercent"));

@@ -586,23 +586,56 @@ fn strip_enchant_marker(line: &str) -> (&str, bool) {
     (body.trim_start(), is_enchant)
 }
 
-/// Join only the adjacent two-line Loreweave rarity stat within one item
-/// section. Imported text is borrowed unchanged except for the joined pair's newline.
-pub fn join_loreweave_rarity(texts: &[String]) -> impl Iterator<Item = std::borrow::Cow<'_, str>> {
-    use pobr_data::text::strip_display_markup;
-
-    static RARITY: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r"(?i)^[+-]?\d+(?:\.\d+)?% increased rarity of items found$")
+fn is_loreweave_rarity(first: &str, second: &str) -> bool {
+    static RARITY: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)^[+-]?\d+(?:\.\d+)?% increased rarity of items found$")
             .expect("literal Loreweave rarity pattern")
     });
+    second.eq_ignore_ascii_case("Your other Modifiers to Rarity of Items found do not apply")
+        && RARITY.is_match(first)
+}
+
+/// Join the two-line Loreweave rarity affix within one item modifier section.
+pub fn join_loreweave_rarity(texts: &[String]) -> impl Iterator<Item = std::borrow::Cow<'_, str>> {
+    join_adjacent_modifiers(texts, is_loreweave_rarity)
+}
+
+/// Join known two-line affixes within one item modifier section. Keep the
+/// original line break so the diagnostic still shows the whole description.
+pub fn join_known_wrapped_modifiers(
+    texts: &[String],
+) -> impl Iterator<Item = std::borrow::Cow<'_, str>> {
+    static GLORY_START: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)^skills which require glory generate \d+(?:\.\d+)? glory every$")
+            .expect("Life Flask Glory first line")
+    });
+    static GLORY_END_ZH: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^需要荣耀的技能每秒产生 \d+(?:\.\d+)? 点荣耀$")
+            .expect("Life Flask Glory WeGame second line")
+    });
+    join_adjacent_modifiers(texts, |first, second| {
+        is_loreweave_rarity(first, second)
+            || (second.eq_ignore_ascii_case("second if you have used a Life Flask Recently")
+                && GLORY_START.is_match(first))
+            || (first == "若你近期使用过生命药剂，" && GLORY_END_ZH.is_match(second))
+    })
+}
+
+fn join_adjacent_modifiers(
+    texts: &[String],
+    matches_pair: impl Fn(&str, &str) -> bool,
+) -> impl Iterator<Item = std::borrow::Cow<'_, str>> {
+    use pobr_data::text::strip_display_markup;
+
     let mut lines = texts.iter().peekable();
     std::iter::from_fn(move || {
         let text = lines.next()?;
         if lines.peek().is_some_and(|next| {
-            strip_display_markup(next.trim())
-                .eq_ignore_ascii_case("Your other Modifiers to Rarity of Items found do not apply")
-        }) && RARITY.is_match(&strip_display_markup(text.trim()))
-        {
+            matches_pair(
+                &strip_display_markup(text.trim()),
+                &strip_display_markup(next.trim()),
+            )
+        }) {
             Some(std::borrow::Cow::Owned(format!(
                 "{text}\n{}",
                 lines.next().unwrap()

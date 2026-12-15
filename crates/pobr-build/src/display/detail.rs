@@ -80,6 +80,7 @@ pub fn source_names(stat: &str) -> Vec<String> {
             "MaximumRage",
             "MinimumRage",
             "RageRegen",
+            "RageOnLifeFlaskExpiry",
             "Condition:CanGainRage",
             "Multiplier:RageStack",
         ],
@@ -501,6 +502,8 @@ pub fn source_names(stat: &str) -> Vec<String> {
             "AdditionalProjectilesAddBouncesInstead",
         ],
         "ProjectileSpeedMod" => &["ProjectileSpeed"],
+        "RageOnLifeFlaskExpiry" => &["RageOnLifeFlaskExpiry"],
+        "ArmourGrantedToAllies" => &["ArmourGrantedToAllies"],
         "WarcryLifeRecovery" => &[
             "WarcryRecoveryPercent",
             "CannotGainLife",

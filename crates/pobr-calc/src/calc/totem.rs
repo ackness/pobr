@@ -80,6 +80,7 @@ pub(crate) enum TotemDefence {
 pub(crate) struct TotemDefenceTerms {
     pub(crate) base: f64,
     pub(crate) from_life: f64,
+    pub(crate) from_ally: f64,
     pub(crate) inc: f64,
     pub(crate) more: f64,
     pub(crate) value: f64,
@@ -103,15 +104,24 @@ pub(crate) fn defence_terms(
     } else {
         0.0
     };
+    // As with Aura resistance calculations, the selected totem is taken to
+    // be in the player's Presence when buffs are enabled.
+    let from_ally = if defence == TotemDefence::Armour && cfg.mode_buffs && has_totem(db, cfg) {
+        db.sum_by_name(ModType::Base, cfg, &["ArmourGrantedToAllies"])
+    } else {
+        0.0
+    };
     let base = db.sum_by_name(ModType::Base, cfg, &[base_name])
         + db.sum_by_name(ModType::Base, cfg, &names)
-        + from_life;
+        + from_life
+        + from_ally;
     let inc = db.sum_by_name(ModType::Inc, cfg, &names);
     let more = db.more_by_name(cfg, &names);
     let value = (base * ((1.0 + inc / 100.0) * more).max(0.0)).round();
     TotemDefenceTerms {
         base,
         from_life,
+        from_ally,
         inc,
         more,
         value,
@@ -320,6 +330,9 @@ pub fn detail(env: &Env, stat: &str) -> Option<super::DerivedDetail> {
             ];
             if defence == TotemDefence::EnergyShield {
                 inputs.push(("TotemEnergyShieldFromLife", t.from_life));
+            }
+            if t.from_ally != 0.0 {
+                inputs.push(("ArmourGrantedToAllies", t.from_ally));
             }
             return Some(super::DerivedDetail {
                 formula:

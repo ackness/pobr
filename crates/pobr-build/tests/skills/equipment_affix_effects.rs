@@ -2167,3 +2167,161 @@ fn blade_catcher_mitigates_only_enemy_critical_hits() {
         12500.0,
     );
 }
+
+#[test]
+fn feedback_gear_flask_rage_is_a_single_expiry_and_glory_stays_in_the_ledger() {
+    use pobr_build::usage::{LineStatus, line_usage};
+
+    let data = data();
+    let options = DataOrchestratorOptions::default();
+    let plain = build("FireballPlayer");
+    let base_strength = run(&plain, data).output().strength;
+    for (rage, first, second) in [
+        (
+            "Gain 25 Rage when any Life Flask effect ends if you have at least 200 Strength",
+            "Skills which require Glory generate 10 Glory every",
+            "second if you have used a Life Flask Recently",
+        ),
+        (
+            "你拥有至少 200 点力量时，任意生命药剂效果结束时获得 25 点怒火",
+            "若你近期使用过生命药剂，",
+            "需要荣耀的技能每秒产生 10 点荣耀",
+        ),
+    ] {
+        for (strength, expected) in [(199.0, 0.0), (200.0, 25.0)] {
+            let strength_mod = format!("+{} to Strength", strength - base_strength);
+            let equipped = plain.clone().set_item(
+                EquipmentSlot::Belt,
+                item("Rawhide Belt", &[&strength_mod, rage, first, second]),
+            );
+            let result = pobr_build::diagnose(&equipped, data, &options).unwrap();
+            let out = result.session.output();
+            assert_eq!(out.strength, strength);
+            assert_eq!(out.action_effects.rage_on_life_flask_expiry, expected);
+            assert_eq!(out.rage, 0.0);
+            let ledger = line_usage(&result, &equipped, data);
+            let joined = format!("{first}\n{second}");
+            let wrapped = ledger
+                .lines
+                .iter()
+                .find(|row| row.text.as_deref() == Some(joined.as_str()))
+                .expect("one complete Glory modifier in the line ledger");
+            assert_eq!(wrapped.status, LineStatus::Unmodelled);
+            assert_eq!(wrapped.source_id.as_deref(), Some("item.belt.explicit"));
+            assert!(wrapped.modifiers.is_empty());
+            assert!(!ledger.lines.iter().any(|row| {
+                row.text.as_deref() == Some(first) || row.text.as_deref() == Some(second)
+            }));
+        }
+        let separated = plain.clone().set_item(
+            EquipmentSlot::Belt,
+            item("Rawhide Belt", &[first, "+17 to Strength", second]),
+        );
+        let session = run(&separated, data);
+        assert_eq!(session.output().strength, base_strength + 17.0);
+        assert!(
+            session
+                .unsupported_modifier_texts()
+                .iter()
+                .any(|text| text == first)
+        );
+        assert!(
+            session
+                .unsupported_modifier_texts()
+                .iter()
+                .any(|text| text == second)
+        );
+        let mut split = item("Rawhide Belt", &[second]);
+        split.implicit_texts.push(first.into());
+        let separate_sections = plain.clone().set_item(EquipmentSlot::Belt, split);
+        let session = run(&separate_sections, data);
+        assert_eq!(session.unsupported_modifier_texts().len(), 2);
+    }
+}
+
+#[test]
+fn feedback_gear_implicit_shares_only_the_items_local_armour_and_reduces_self_bleed() {
+    let weapon = item("Felled Greatclub", &["100% increased Armour"]);
+    let mut armour = item("Test Chest", &["受到流血的持续时间缩短 45%"]);
+    armour.rolled_defence.armour = Some(913.0);
+    let mut helmet = item("Test Helmet", &[]);
+    helmet.rolled_defence.armour = Some(100.0);
+    let build = build("RaiseZombiePlayer")
+        .set_item(EquipmentSlot::Weapon1, weapon)
+        .set_item(EquipmentSlot::Helmet, helmet);
+    let without_grant = run(
+        &build
+            .clone()
+            .set_item(EquipmentSlot::BodyArmour, armour.clone()),
+        data(),
+    );
+    for implicit in [
+        "Grants 14% of this item's Armour to Allies in your Presence",
+        "将此物品护甲的 14% 赋予在场的友军",
+    ] {
+        armour.implicit_texts = vec![implicit.into()];
+        let equipped = build
+            .clone()
+            .set_item(EquipmentSlot::BodyArmour, armour.clone());
+        let session = run(&equipped, data());
+        assert!(session.unsupported_modifier_texts().is_empty());
+        let out = session.output();
+        close(out.action_effects.armour_granted_to_allies, 913.0 * 0.14);
+        assert_eq!(out.armour, without_grant.output().armour);
+        assert_eq!(out.self_bleed_duration, 55.0);
+        assert_eq!(out.self_poison_duration, 100.0);
+        let base_minion_armour = without_grant.output().minions[0].armour;
+        assert_eq!(
+            out.minions[0].armour,
+            (base_minion_armour + 913.0 * 0.14).round()
+        );
+        let mut out_of_presence = equipped;
+        out_of_presence
+            .config
+            .multipliers
+            .insert("MinionPresenceCount".into(), 0.0);
+        let excluded = run(&out_of_presence, data());
+        assert_eq!(excluded.output().minions[0].armour, base_minion_armour);
+    }
+}
+
+#[test]
+fn feedback_gear_low_life_is_explicit_and_requires_the_equipped_modifier() {
+    use pobr_rules::rules::config_interpreter::ConfigInputValue;
+
+    let effect = "若你在过去 20 秒内曾达到低血，则仍被视为处于低血";
+    let build = build("FireballPlayer");
+    let options = DataOrchestratorOptions::default();
+    let run = |equipped: bool, history| {
+        let lines = if equipped {
+            vec![effect, "100% increased Damage when on Low Life"]
+        } else {
+            vec!["100% increased Damage when on Low Life"]
+        };
+        let mut build = build
+            .clone()
+            .set_item(EquipmentSlot::Weapon1, item("Short Dagger", &lines));
+        if let Some(history) = history {
+            build.config.raw_inputs.values.insert(
+                "conditionReachedLowLifePast20Seconds".into(),
+                ConfigInputValue::Bool(history),
+            );
+        }
+        calculate_with_data_session(&build, data(), &options).unwrap()
+    };
+    let default = run(true, None);
+    assert!(default.unsupported_modifier_texts().is_empty());
+    assert!(!default.config().condition("LowLife"));
+    let off = run(true, Some(false));
+    let on = run(true, Some(true));
+    let unequipped = run(false, Some(true));
+    assert!(!off.config().condition("LowLife"));
+    assert!(!unequipped.config().condition("LowLife"));
+    assert!(on.config().condition("LowLife"));
+    assert!(on.output().total_hit_avg > default.output().total_hit_avg);
+    assert_eq!(on.output().life, default.output().life);
+    assert_eq!(
+        on.output().life_unreserved,
+        default.output().life_unreserved
+    );
+}

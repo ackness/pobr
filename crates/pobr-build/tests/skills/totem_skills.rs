@@ -953,3 +953,24 @@ fn ancestral_warrior_totem_enforces_non_modifiable_totem_limit_from_host() {
     let output = calculate_with_data(&build, &data, &opts).expect("calculate");
     assert_eq!(output.active_totem_limit, 10.0);
 }
+
+#[test]
+fn feedback_gear_local_armour_reaches_the_selected_totem_only() {
+    use pobr_data::item::EquipmentSlot;
+    use pobr_item::calculation::parse_pob_xml_item;
+
+    let chest = "Rarity: RARE\nTest Chest\nUnknown Plate\nArmour: 913\nImplicits: 1\nGrants 14% of this item's Armour to Allies in your Presence";
+    let with_chest = |summons_totem| {
+        build(summons_totem, "").set_item(
+            EquipmentSlot::BodyArmour,
+            parse_pob_xml_item(chest).unwrap(),
+        )
+    };
+    let options = DataOrchestratorOptions::default();
+    let data = data();
+    let output = calculate_with_data(&with_chest(true), data, &options).unwrap();
+    assert_eq!(output.totem_armour, (418.0_f64 + 913.0 * 0.14).round());
+    let own = calculate_with_data(&with_chest(false), data, &options).unwrap();
+    assert_eq!(own.totem_armour, 0.0);
+    assert_eq!(own.armour, output.armour);
+}

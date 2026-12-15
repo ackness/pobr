@@ -130,7 +130,7 @@ impl SourceWriter {
             (ItemModSection::Enchant, &item.enchant_texts),
         ] {
             let source = holder.source(section);
-            for text in pobr_rules::ingest::item::join_loreweave_rarity(texts) {
+            for text in pobr_rules::ingest::item::join_known_wrapped_modifiers(texts) {
                 self.note_line(&source, &text, LineFate::Parsed);
             }
         }
