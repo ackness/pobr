@@ -182,11 +182,6 @@ pub fn preview_tree_edit_json(input: &str) -> Result<String, String> {
         .map_err(ApiError::into_json)
 }
 
-pub fn preview_tree_conversion_json(input: &str) -> Result<String, String> {
-    api::tree::preview_tree_conversion_json(input, build_data, game_data)
-        .map_err(ApiError::into_json)
-}
-
 #[cfg(test)]
 mod api_error_tests {
     use super::*;

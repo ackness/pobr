@@ -38,7 +38,7 @@ fn jewel(mods: &str) -> String {
 fn time_lost_jewel_displays_its_upgraded_circle_without_granting_allocation() {
     let data = data();
     let socket = data
-        .passive_nodes_for(None)
+        .passive_nodes
         .values()
         .find(|node| node.id.starts_with("jewel_slot") && node.x.is_some() && node.y.is_some())
         .unwrap()
@@ -239,10 +239,7 @@ fn allocation_uses_selected_tree_ring_boundaries_and_stable_class_ids() {
         ),
         node(900008, "ranger596", "RANGER", "normal", 300.0, &[]),
     ];
-    data.versioned_passive_nodes.insert(
-        "9_10".into(),
-        entries.into_iter().map(|n| (n.skill, n)).collect(),
-    );
+    data.passive_nodes = entries.into_iter().map(|n| (n.skill, n)).collect();
     let mut bands = data
         .jewel_radii
         .tree_versions
@@ -255,12 +252,12 @@ fn allocation_uses_selected_tree_ring_boundaries_and_stable_class_ids() {
     bands[index].outer = 200;
     data.jewel_radii
         .tree_versions
-        .insert("9_10".into(), bands.clone());
+        .insert("1_0".into(), bands.clone());
     bands[index].outer = 900;
     data.jewel_radii.tree_versions.insert("9_11".into(), bands);
     data.jewel_radii.distance_multiplier = 2.0;
     let raw = "Rarity: UNIQUE\nControlled Metamorphosis\nDiamond\nImplicits: 0\nOnly affects Passives in Medium Ring\nPassives in Radius can be Allocated without being connected to your tree";
-    let control = build(raw, &[900001]).with_tree_version(Some("9_10".into()));
+    let control = build(raw, &[900001]).with_tree_version(Some("1_0".into()));
     assert_eq!(
         control.radius_jewels[0].radius_label.as_deref(),
         Some("Variable")
@@ -271,7 +268,7 @@ fn allocation_uses_selected_tree_ring_boundaries_and_stable_class_ids() {
         vec![900003, 900004, 900006]
     );
     let raw = format!("{raw}\nCan Allocate Passive Skills from the Ranger's starting point");
-    let build = build(&raw, &[900001]).with_tree_version(Some("9_10".into()));
+    let build = build(&raw, &[900001]).with_tree_version(Some("1_0".into()));
     let state = passive_jewel_state(&build, &data);
     assert_eq!(
         state.allocation_grants[0].nodes,
@@ -281,9 +278,7 @@ fn allocation_uses_selected_tree_ring_boundaries_and_stable_class_ids() {
     assert_eq!(state.rings[0].inner, 200.0);
     assert_eq!(state.rings[0].outer, 400.0);
     assert_eq!(state.handled_modifiers.len(), 3);
-    data.versioned_passive_nodes
-        .get_mut("9_10")
-        .unwrap()
+    data.passive_nodes
         .get_mut(&900001)
         .unwrap()
         .x = None;
@@ -879,7 +874,7 @@ fn conquered_attribute_grants_reproduce_frozen_attribute_deltas() {
                         .collect(),
                     ..Default::default()
                 })
-                .with_tree_version(Some("0_5".into()))
+                .with_tree_version(Some("1_0".into()))
                 .with_jewels(vec![parse_pob_xml_item(&text).unwrap()])
                 .with_radius_jewels(vec![radius_jewel_from_text(socket, &text).unwrap()]);
             let calc = calculate_with_data_session(&build, data, &options).unwrap();

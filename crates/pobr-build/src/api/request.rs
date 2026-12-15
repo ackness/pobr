@@ -321,7 +321,7 @@ pub struct CalculateBuildRequest {
     pub weapon_swap: Option<WeaponSwapInput>,
     #[cfg_attr(feature = "ts-rs", ts(as = "Option<String>", optional))]
     pub pob_code: String,
-    /// Preserve the imported passive tree instead of implicitly migrating it.
+    /// Omit for the current tree. Older and unknown labels are rejected.
     #[cfg_attr(feature = "ts-rs", ts(optional = nullable))]
     pub tree_version: Option<String>,
     /// The character-identity override (level / class / ascendancy; each field optional).
@@ -539,6 +539,8 @@ pub fn apply_build_overrides_with_parser(
     parse_item: impl Fn(&str) -> Result<Item, ItemTextError> + Copy,
 ) -> Result<BuildOverrideIssues, ApiError> {
     let mut issues = BuildOverrideIssues::default();
+    ApiError::validate_tree(build.tree_version.as_deref())?;
+    ApiError::validate_tree(req.tree_version.as_deref())?;
     if let Some(version) = &req.tree_version {
         build.tree_version = Some(version.clone());
     }
@@ -780,6 +782,7 @@ pub fn parse_build_from_request(req: &CalculateBuildRequest) -> Result<Build, Ap
 pub fn import_build_from_request(
     req: &CalculateBuildRequest,
 ) -> Result<(Build, Vec<SlotIssue>), ApiError> {
+    ApiError::validate_tree(req.tree_version.as_deref())?;
     if req.pob_code.trim().is_empty() {
         // Starting a build from scratch (PoB2's "new build" semantics): an
         // empty build with no equipment/skill groups, with character
@@ -808,7 +811,10 @@ pub fn import_build_from_request(
     } else {
         import_build(&xml)
     }
-    .map_err(|e| ApiError::decode_error(format!("parse build: {e}")))?;
+    .map_err(|e| match e {
+        crate::error::XmlError::UnsupportedTree(v) => ApiError::unsupported_tree(&v),
+        _ => ApiError::decode_error(format!("parse build: {e}")),
+    })?;
 
     let mut issues = Vec::new();
     for item in imported.report.missing_items() {

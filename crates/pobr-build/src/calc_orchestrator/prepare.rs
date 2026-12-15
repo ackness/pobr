@@ -369,10 +369,6 @@ pub(super) fn stage_build_cfg(
         build.config.raw_inputs.values.get("conditionLowLife"),
         Some(pobr_rules::rules::config_interpreter::ConfigInputValue::Bool(true))
     );
-    cfg.legacy_spell_block = build
-        .tree_version
-        .as_deref()
-        .is_some_and(|v| v.starts_with("0_"));
     // DistanceRamp's skillDist (matching vendor CalcActiveSkill.lua:671+684, 0.22.0):
     // `effectiveRange = env.configInput.enemyDistance or env.configPlaceholder.enemyDistance`,
     // `skillDist = env.mode_effective and effectiveRange`. From 0.22.0 on, **a

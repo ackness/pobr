@@ -774,7 +774,7 @@ fn parse_main_socket_group(xml: &str) -> Option<usize> {
 struct SpecNodes {
     nodes: Vec<NodeId>,
     weapon_set: [Vec<NodeId>; 3],
-    /// `<Spec treeVersion>` (e.g. `"0_5"`) — the PoB passive tree version annotation, used for gap B reconciliation.
+    /// `<Spec treeVersion>` (e.g. `"1_0"`) — the PoB passive tree version annotation, used for gap B reconciliation.
     tree_version: Option<String>,
 }
 
@@ -809,6 +809,11 @@ fn parse_passive_nodes(xml: &str, weapon_set: u8) -> Result<ParsedPassives, XmlE
                         .map(|v| parse_node_csv(&v))
                         .unwrap_or_default();
                     let tree_version = attr_value(&e, b"treeVersion");
+                    if let Some(v) = &tree_version
+                        && !pobr_gamedata::supported_build_tree(v)
+                    {
+                        return Err(XmlError::UnsupportedTree(v.clone()));
+                    }
                     specs.push(SpecNodes {
                         nodes,
                         tree_version,
@@ -2127,7 +2132,7 @@ Changeling Talisman</Item>
 <PathOfBuilding2>
     <Build level="92" className="Ranger" ascendClassName="Deadeye" viewMode="TREE"/>
     <Tree activeSpec="1">
-        <Spec nodes="100,200,300" treeVersion="0_5"/>
+        <Spec nodes="100,200,300" treeVersion="1_0"/>
     </Tree>
     <Skills activeSkillSet="1">
         <SkillSet id="1">
@@ -2260,7 +2265,7 @@ Item Level: 80
 <PathOfBuilding2>
     <Build level="92" className="Ranger" ascendClassName="Deadeye" viewMode="TREE"/>
     <Tree activeSpec="1">
-        <Spec nodes="100,200,300,400,500" treeVersion="0_5">
+        <Spec nodes="100,200,300,400,500" treeVersion="1_0">
             <WeaponSet1 nodes="200"/>
             <WeaponSet2 nodes="400,500"/>
         </Spec>
@@ -2281,7 +2286,7 @@ Item Level: 80
 <PathOfBuilding2>
     <Build level="92" className="Ranger" ascendClassName="Deadeye" viewMode="TREE"/>
     <Tree activeSpec="1">
-        <Spec nodes="100,200,300,400,500" treeVersion="0_5">
+        <Spec nodes="100,200,300,400,500" treeVersion="1_0">
             <WeaponSet1 nodes="200"/>
             <WeaponSet2 nodes="400,500"/>
         </Spec>
@@ -2301,7 +2306,7 @@ Item Level: 80
 <PathOfBuilding2>
     <Build level="92" className="Ranger" ascendClassName="Deadeye" viewMode="TREE"/>
     <Tree activeSpec="1">
-        <Spec nodes="100,200,300" treeVersion="0_5">
+        <Spec nodes="100,200,300" treeVersion="1_0">
             <Overrides>
                 <AttributeOverride dexNodes="100,200" intNodes="300" strNodes=""/>
             </Overrides>

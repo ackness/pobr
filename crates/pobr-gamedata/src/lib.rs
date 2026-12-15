@@ -27,6 +27,7 @@ pub mod ruleset;
 #[cfg(any(test, feature = "test-pins"))]
 pub mod test_pins;
 mod tree_version;
+pub use tree_version::{CURRENT_TREE_VERSION, supported_build_tree};
 
 use std::fmt;
 use std::fs;
@@ -865,85 +866,6 @@ impl GameData {
             }
             Err(error) => Err(error),
         }
-    }
-
-    /// Loads a historical season's tree-version node table
-    /// (`base/passive_trees/<v>.json`, PoB2-derived compatibility data from
-    /// vendor `TreeData/<v>/tree.lua` in the RePoE owner package — a
-    /// minimal mod field set: skill/name/kind/stats/ascendancy, no
-    /// topology/coordinates). Returns `Ok(None)` when the file is missing
-    /// (the data pack doesn't carry that version) — the consumer
-    /// falls back to the current default tree; other I/O / parse errors
-    /// still propagate, not silenced.
-    pub fn passive_nodes_versioned(
-        &self,
-        tree_version: &str,
-    ) -> Result<Option<Vec<PassiveNodeDef>>, LoadError> {
-        // The version string comes from the build XML's `<Spec treeVersion>`;
-        // only a conservative character set (alphanumeric/underscore) is
-        // allowed, to prevent path-concatenation injection.
-        if !tree_version
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_')
-        {
-            return Ok(None);
-        }
-        let path = self
-            .root()
-            .join("base/passive_trees")
-            .join(format!("{tree_version}.json"));
-        match self.load_json_at::<Vec<PassiveNodeDef>>(path) {
-            Ok(nodes) => Ok(Some(nodes)),
-            Err(LoadError::Io { ref source, .. })
-                if source.kind() == std::io::ErrorKind::NotFound =>
-            {
-                Ok(None)
-            }
-            Err(e) => Err(e),
-        }
-    }
-
-    /// Enumerates the historical tree versions currently stored
-    /// (`base/passive_trees/*.json` filenames). A missing directory means
-    /// an empty list.
-    pub fn available_tree_versions(&self) -> Vec<String> {
-        match self.snapshot_manifest() {
-            Ok(Some(manifest)) if manifest.schema_version >= 3 => {
-                return manifest
-                    .files
-                    .keys()
-                    .filter_map(|key| key.strip_prefix("base/passive_trees/"))
-                    .filter(|name| !name.contains('/'))
-                    .filter_map(|name| name.strip_suffix(".json").map(str::to_string))
-                    .collect();
-            }
-            Err(_) => return Vec::new(),
-            _ => {}
-        }
-        if let Some(table) = &self.files {
-            // In-memory backend: enumerate `base/passive_trees/*.json` keys
-            // (a BTreeMap is already ordered).
-            return table
-                .keys()
-                .iter()
-                .filter_map(|k| k.strip_prefix("base/passive_trees/"))
-                .filter(|rest| !rest.contains('/'))
-                .filter_map(|name| name.strip_suffix(".json").map(str::to_string))
-                .collect();
-        }
-        let dir = self.root().join("base/passive_trees");
-        let Ok(rd) = std::fs::read_dir(dir) else {
-            return Vec::new();
-        };
-        let mut versions: Vec<String> = rd
-            .filter_map(|e| e.ok())
-            .filter_map(|e| {
-                let name = e.file_name().into_string().ok()?;
-                name.strip_suffix(".json").map(str::to_string)
-            })
-            .collect();
-        versions.sort();
-        versions
     }
 }
 

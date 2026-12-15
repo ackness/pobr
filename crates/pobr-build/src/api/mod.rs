@@ -57,6 +57,21 @@ pub struct ApiError {
 }
 
 impl ApiError {
+    pub(crate) fn unsupported_tree(version: &str) -> Self {
+        Self {
+            code: "unknown_tree_version",
+            message: crate::error::XmlError::UnsupportedTree(version.to_owned()).to_string(),
+            slot: None,
+        }
+    }
+
+    pub(crate) fn validate_tree(version: Option<&str>) -> Result<(), Self> {
+        if let Some(v) = version && !pobr_gamedata::supported_build_tree(v) {
+            return Err(Self::unsupported_tree(v));
+        }
+        Ok(())
+    }
+
     pub fn bad_request(message: impl Into<String>) -> Self {
         Self {
             code: "bad_request",

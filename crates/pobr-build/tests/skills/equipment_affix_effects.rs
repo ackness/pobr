@@ -266,8 +266,7 @@ fn granted_jewel_sockets_follow_selected_tree_data_after_renumbering() {
         .unwrap();
         nodes.insert(skill, node);
     }
-    data.versioned_passive_nodes
-        .insert("future_tree".into(), nodes);
+    data.passive_nodes = nodes;
     let xml = |allocated: &str, count: usize, grant: &str, version: &str| {
         format!(
             r#"<PathOfBuilding2><Build level="85" className="Warrior"/>
@@ -305,8 +304,8 @@ Implicits: 0
         let build = pobr_build::parse_build(&xml(allocated, count, grant, version)).unwrap();
         run(&build, &data).output().life
     };
-    let baseline = life("1234", 0, "", "future_tree");
-    let mut direct = pobr_build::parse_build(&xml("1234", 0, "", "future_tree")).unwrap();
+    let baseline = life("1234", 0, "", "1_0");
+    let mut direct = pobr_build::parse_build(&xml("1234", 0, "", "1_0")).unwrap();
     direct.jewels.push((
         pobr_build::build::JewelSocket::Tree,
         item("Ruby", &["+100 to maximum Life"]),
@@ -314,25 +313,22 @@ Implicits: 0
     let life_scale = (run(&direct, &data).output().life - baseline) / 100.0;
     assert!(life_scale > 0.0);
     close(
-        life("1234", 1, "", "future_tree") - baseline,
+        life("1234", 1, "", "1_0") - baseline,
         11.0 * life_scale,
     );
     close(
-        life("1234", 99, "", "future_tree") - baseline,
+        life("1234", 99, "", "1_0") - baseline,
         34.0 * life_scale,
     );
-    close(life("", 2, "", "future_tree"), baseline);
+    close(life("", 2, "", "1_0"), baseline);
     close(
-        life("1234", 2, "Allocates Future Gift", "future_tree") - baseline,
+        life("1234", 2, "Allocates Future Gift", "1_0") - baseline,
         81.0 * life_scale,
     );
-    close(
-        life("1234", 2, "Allocates Future Gift", "unknown_tree"),
-        baseline,
-    );
+    assert!(pobr_build::parse_build(&xml("1234", 2, "Allocates Future Gift", "unknown_tree")).is_err());
     // A jewel allocates a socket as an item does (a Megalomaniac's
     // "Allocates Zarokh's Gift").
-    let by_jewel = xml("1234", 2, "", "future_tree").replace(
+    let by_jewel = xml("1234", 2, "", "1_0").replace(
         "Allocates 2 Sinister Jewel sockets",
         "Allocates 2 Sinister Jewel sockets\nAllocates Future Gift",
     );
@@ -345,9 +341,9 @@ Implicits: 0
     );
     // An inactive tree can reuse the same socket with another item. Neither
     // XML calculation nor the editable view may mix its jewels into this set.
-    let first = xml("1234", 1, "", "future_tree").replace(
+    let first = xml("1234", 1, "", "1_0").replace(
         "</Spec></Tree>",
-        "</Spec><Spec nodes=\"900001\" treeVersion=\"future_tree\"><Sockets><Socket nodeId=\"900001\" itemId=\"4\"/></Sockets></Spec></Tree>",
+        "</Spec><Spec nodes=\"900001\" treeVersion=\"1_0\"><Sockets><Socket nodeId=\"900001\" itemId=\"4\"/></Sockets></Spec></Tree>",
     );
     close(
         run(&pobr_build::parse_build(&first).unwrap(), &data)
@@ -1146,18 +1142,14 @@ fn time_lost_jewels_use_selected_geometry_radius_upgrades_and_combined_effects()
             "skill": skill, "id": format!("fixture_{skill}"), "kind": kind, "x": x, "y": 0.0, "stats": stats
         })).unwrap());
     }
-    // The current tree deliberately has different coordinates. The request must
-    // select the historical geometry instead of borrowing current node positions.
-    data.passive_nodes = nodes.clone();
-    data.passive_nodes.get_mut(&900012).unwrap().x = Some(100.0);
-    data.versioned_passive_nodes.insert("9_10".into(), nodes);
+    data.passive_nodes = nodes;
     let mut base = build("SparkPlayer").with_tree(pobr_data::passive_tree::PassiveTreeSpec {
         allocated_nodes: (900010..=900015)
             .map(pobr_data::passive_tree::NodeId)
             .collect(),
         ..Default::default()
     });
-    base.tree_version = Some("9_10".into());
+    base.tree_version = Some("1_0".into());
     let baseline = run(&base, &data).output().life;
     let life_scale = (run(
         &base.clone().set_item(

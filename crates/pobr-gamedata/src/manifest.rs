@@ -519,21 +519,9 @@ mod tests {
     }
 
     #[test]
-    fn strict_inventory_controls_direct_loads_fallbacks_and_tree_enumeration() {
+    fn strict_inventory_controls_direct_loads_and_fallbacks() {
         let mut files = strict_files();
-        let mut manifest: serde_json::Value =
-            serde_json::from_slice(&files["manifest.json"]).unwrap();
-        manifest["files"]["base/passive_trees/listed.json"] = sha256_hex(b"[]").into();
-        files.insert(
-            "manifest.json".into(),
-            serde_json::to_vec(&manifest).unwrap(),
-        );
-        files.insert("base/passive_trees/listed.json".into(), b"[]".to_vec());
-        for name in [
-            "base/passive_trees/unlisted.json",
-            "base/stats.json",
-            "stats.json",
-        ] {
+        for name in ["base/stats.json", "stats.json"] {
             files.insert(name.into(), b"[]".to_vec());
         }
         files.insert(
@@ -568,9 +556,6 @@ mod tests {
                 data.stats(),
                 Err(crate::LoadError::Io { source, .. }) if source.kind() == std::io::ErrorKind::NotFound
             );
-            assert_eq!(data.available_tree_versions(), ["listed"]);
-            assert!(data.passive_nodes_versioned("listed").unwrap().is_some());
-            assert!(data.passive_nodes_versioned("unlisted").unwrap().is_none());
             let common: serde_json::Value = data.load_overlay_or_common("example.json").unwrap();
             assert_eq!(common["value"], "common");
             assert_eq!(data.validate_manifest().unwrap().schema_version, 3);

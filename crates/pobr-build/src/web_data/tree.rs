@@ -161,12 +161,15 @@ pub fn reconcile_jewel_allocation(
     build: &BuildData,
     req: &ReconcileJewelAllocationRequest,
 ) -> Result<ReconcileJewelAllocationResult, WebDataError> {
+    if let Some(v) = &req.tree_version && !pobr_gamedata::supported_build_tree(v) {
+        return Err(WebDataError::TreeUnavailable(v.clone()));
+    }
     if req.before_grants.is_empty() {
         return Ok(ReconcileJewelAllocationResult {
             retained: req.remaining.clone(),
         });
     }
-    let nodes = build.passive_nodes_for(req.tree_version.as_deref());
+    let nodes = &build.passive_nodes;
     let (_, adj) = build_adjacency(nodes.values());
     let before_set: BTreeSet<u32> = req.allocated.iter().copied().collect();
     let after_set: BTreeSet<u32> = req.remaining.iter().copied().collect();
@@ -187,7 +190,10 @@ pub fn check_tree_connectivity(
     build: &BuildData,
     req: &TreeConnectivityRequest,
 ) -> Result<TreeConnectivityResult, WebDataError> {
-    let nodes = build.passive_nodes_for(req.tree_version.as_deref());
+    if let Some(v) = &req.tree_version && !pobr_gamedata::supported_build_tree(v) {
+        return Err(WebDataError::TreeUnavailable(v.clone()));
+    }
+    let nodes = &build.passive_nodes;
     let Some(root) = req.root else {
         return Ok(TreeConnectivityResult {
             disconnected: false,

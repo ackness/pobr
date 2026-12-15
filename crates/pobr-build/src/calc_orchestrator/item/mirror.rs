@@ -105,7 +105,7 @@ pub(in crate::calc_orchestrator) fn slot_bonus_effect_scales(
     // the phrase ("[Bonuses|bonuses]"), never the verb, so "gained from" is required.
     let relevant = |text: &str| pobr_rules::skill_env::contains_ascii_ci(text, "gained from");
     let mut texts: Vec<String> = Vec::new();
-    let nodes = data.passive_nodes_for(build.tree_version.as_deref());
+    let nodes = &data.passive_nodes;
     for id in &build.tree.allocated_nodes {
         if let Some(node) = nodes.get(&id.0) {
             texts.extend(

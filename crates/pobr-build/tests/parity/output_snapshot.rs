@@ -64,10 +64,7 @@ const STATS: &[&str] = &[
     "Dex",
     "Int",
 ];
-const CORPORA: &[&str] = &[
-    "examples/demo-bd-test/builds",
-    "examples/reference-builds/tuned/builds",
-];
+const CORPORA: &[&str] = &["examples/reference-builds/current/builds"];
 const SCHEMA: &str = "pobr-output-snapshot/v1";
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

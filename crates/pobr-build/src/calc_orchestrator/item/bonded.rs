@@ -60,7 +60,7 @@ pub(crate) fn resolve_bonded_modifiers(build: &Build, data: &BuildData) -> Optio
 /// allocated on the tree, or allocated by an item.
 fn gains_all_bonded(build: &Build, data: &BuildData) -> bool {
     let states = |stat: &String| clean_grant_text(stat).trim() == ALL_BONDED;
-    let nodes = data.passive_nodes_for(build.tree_version.as_deref());
+    let nodes = &data.passive_nodes;
     build
         .tree
         .allocated_nodes

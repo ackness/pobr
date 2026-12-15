@@ -110,7 +110,7 @@ where
     let mut by_skill: BTreeMap<u32, &pobr_data::catalog::PassiveNodeDef> = BTreeMap::new();
     let mut adjacency: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
     for node in data
-        .passive_nodes_for(base_build.tree_version.as_deref())
+        .passive_nodes
         .values()
     {
         by_skill.insert(node.skill, node);
@@ -398,7 +398,7 @@ pub fn apply_variant(
         .any(|id| {
             previously_allocated.contains(id) != final_set.contains(id)
                 && data
-                    .passive_nodes_for(build.tree_version.as_deref())
+                    .passive_nodes
                     .get(id)
                     .is_some_and(|node| {
                         node.kind == pobr_data::catalog::PassiveNodeKind::JewelSocket

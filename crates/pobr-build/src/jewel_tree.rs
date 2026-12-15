@@ -93,16 +93,14 @@ fn conqueror(line: &str) -> Option<&str> {
 /// data never borrows a different tree's identities or invents a seed result.
 pub fn passive_jewel_state(build: &Build, data: &BuildData) -> PassiveJewelState {
     let mut result = PassiveJewelState::default();
-    let nodes = data.passive_nodes_for(build.tree_version.as_deref());
+    let nodes = &data.passive_nodes;
     let catalog = &data.passive_jewels;
     // Historical packs without this domain cannot distinguish class starts
     // from ordinary points safely. Existing radius stat grants use their own path.
     if catalog.class_starts.is_empty() {
         return result;
     }
-    result.class_starts = data
-        .passive_class_starts(build.tree_version.as_deref())
-        .into_owned();
+    result.class_starts = data.passive_class_starts().clone();
     let starts: BTreeSet<_> = result.class_starts.values().copied().collect();
     let eligible = |node: &&PassiveNodeDef| {
         !starts.contains(&node.skill)

@@ -78,12 +78,6 @@ pub struct BuildData {
     pub native_data_version: Option<String>,
     /// Passive node table, keyed by the numeric `skill` id.
     pub passive_nodes: HashMap<u32, PassiveNodeDef>,
-    /// Node table for historical league tree versions (`treeVersion -> skill id -> node
-    /// definition`; a minimal-field extract from vendor `TreeData/<v>/tree.lua`, see
-    /// `base/passive_trees/`). The current default version is **not** in this table —
-    /// [`Self::passive_nodes_for`] falls back to [`Self::passive_nodes`] on a miss; once
-    /// a league updates, the old default version just needs extracting into this table.
-    pub versioned_passive_nodes: HashMap<String, HashMap<u32, PassiveNodeDef>>,
     /// Skill gem table, keyed by stable gem id (e.g. `Metadata/Items/Gem/...`).
     pub skill_gems: HashMap<String, SkillGemDef>,
     /// Class base attribute table, keyed by the English canonical class name (e.g. `Ranger`).
@@ -350,14 +344,9 @@ impl BuildData {
         })
     }
 
-    /// Each class's starting node in the passive tree `tree_version` selects, by the
-    /// ids the passive-jewel catalog names (the lowest node id when several share
-    /// one). Depends on the tree only, so the current tree's answer is kept.
-    pub(crate) fn passive_class_starts(
-        &self,
-        tree_version: Option<&str>,
-    ) -> std::borrow::Cow<'_, std::collections::BTreeMap<String, u32>> {
-        let nodes = self.passive_nodes_for(tree_version);
+    /// The first current starting node for each class.
+    pub(crate) fn passive_class_starts(&self) -> &std::collections::BTreeMap<String, u32> {
+        let nodes = &self.passive_nodes;
         let find = || {
             let mut starts = std::collections::BTreeMap::new();
             for (class, id) in &self.passive_jewels.class_starts {
@@ -371,34 +360,13 @@ impl BuildData {
             }
             starts
         };
-        if std::ptr::eq(nodes, &self.passive_nodes) {
-            std::borrow::Cow::Borrowed(self.derived.class_start_nodes.get_or_init(find))
-        } else {
-            std::borrow::Cow::Owned(find())
-        }
+        self.derived.class_start_nodes.get_or_init(find)
     }
 
-    /// The Notable named `name` (ASCII case ignored) in the passive tree `tree_version`
-    /// selects; when several nodes share the name, the one with the lowest id.
-    pub(crate) fn notable_named(
-        &self,
-        tree_version: Option<&str>,
-        name: &str,
-    ) -> Option<&PassiveNodeDef> {
+    /// The lowest current node ID wins if multiple notables share the same name.
+    pub(crate) fn notable_named(&self, name: &str) -> Option<&PassiveNodeDef> {
         use pobr_data::catalog::PassiveNodeKind;
-        let nodes = self.passive_nodes_for(tree_version);
-        if !std::ptr::eq(nodes, &self.passive_nodes) {
-            // A historical tree is rare, and a name is looked up in it only a few times.
-            return nodes
-                .values()
-                .filter(|def| def.kind == PassiveNodeKind::Notable)
-                .filter(|def| {
-                    def.name
-                        .as_ref()
-                        .is_some_and(|n| n.eq_ignore_ascii_case(name))
-                })
-                .min_by_key(|def| def.skill);
-        }
+        let nodes = &self.passive_nodes;
         let index = self.derived.notable_skill_by_name.get_or_init(|| {
             let mut index: HashMap<String, u32> = HashMap::new();
             for def in nodes.values() {
@@ -629,24 +597,6 @@ impl BuildData {
             })
             .collect();
         data.release_domain("passive_tree.json");
-
-        // Historical league trees (mirroring PoB2's multi-version TreeData):
-        // `base/passive_trees/*.json` is fully preloaded (~0.5-0.8MB per version; a
-        // missing directory = empty table, zero cost).
-        let mut versioned_passive_nodes: HashMap<String, HashMap<u32, PassiveNodeDef>> =
-            HashMap::new();
-        for version in data.available_tree_versions() {
-            if let Some(nodes) = data.passive_nodes_versioned(&version)? {
-                versioned_passive_nodes.insert(
-                    version.clone(),
-                    nodes
-                        .into_iter()
-                        .map(|node| (node.skill, one_stat_per_line(node)))
-                        .collect(),
-                );
-                data.release_domain(&format!("passive_trees/{version}.json"));
-            }
-        }
 
         let skill_gems: HashMap<String, SkillGemDef> = data
             .skill_gems()?
@@ -921,7 +871,6 @@ impl BuildData {
             degraded,
             native_data_version: data.identity()?.data_version.clone(),
             passive_nodes,
-            versioned_passive_nodes,
             skill_gems,
             class_attributes,
             granted_effects,
@@ -965,7 +914,6 @@ impl BuildData {
             degraded: Vec::new(),
             native_data_version: None,
             passive_nodes: HashMap::new(),
-            versioned_passive_nodes: HashMap::new(),
             skill_gems: HashMap::new(),
             class_attributes: HashMap::new(),
             granted_effects: HashMap::new(),

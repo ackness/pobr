@@ -14,9 +14,8 @@ use std::path::Path;
 use serde_json::Value;
 
 use crate::facts::trust::{read_regular, require, strict_json};
-use crate::projections::historical_trees;
 
-pub(crate) const EXPECTED_POLICIES: [&str; 15] = [
+pub(crate) const EXPECTED_POLICIES: [&str; 14] = [
     "actors-minion-links.json",
     "actors-minions.json",
     "actors-spectres.json",
@@ -24,7 +23,6 @@ pub(crate) const EXPECTED_POLICIES: [&str; 15] = [
     "boss-poise.json",
     "gem-effects.json",
     "gem-quality.json",
-    "historical-trees.json",
     "passive-tree.json",
     "runtime-constants.json",
     "skill-overrides.json",
@@ -102,9 +100,6 @@ pub(crate) fn verify_rules_dir(rules_dir: &Path) -> Result<String, String> {
                         .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
                 "rules/policies/passive-tree.json has invalid qualification.context_sha256",
             )?;
-        }
-        if name == "historical-trees.json" {
-            historical_trees::Policy::load(&path)?;
         }
     }
 
@@ -194,7 +189,7 @@ mod tests {
         let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
         let rules_dir = repo_root.join("rules");
         let summary = verify_rules_dir(&rules_dir).expect("rules/ must pass verify-rules");
-        assert!(summary.contains("15 policies"));
+        assert!(summary.contains("14 policies"));
         assert!(summary.contains("14 engine files"));
         assert!(summary.contains("9 common overlays"));
         for shared in ["local_mods.json", "special_mods.json"] {

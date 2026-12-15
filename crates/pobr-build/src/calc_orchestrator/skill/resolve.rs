@@ -478,7 +478,7 @@ pub(in crate::calc_orchestrator) fn gem_property_bonuses(
         build,
         &allocated_ids,
         &granted_stats,
-        data.passive_nodes_for(build.tree_version.as_deref()),
+        data.passive_nodes,
     );
     // The configuration's lines: quest rewards and, read with a config
     // catalog only (as the calculation reads them), custom modifiers.
@@ -797,7 +797,7 @@ pub(crate) fn gemling_quality_flag(build: &Build, data: &BuildData) -> bool {
     pobr_rules::skill_env::gemling_quality_flag(
         &allocated_ids,
         &granted_stats,
-        data.passive_nodes_for(build.tree_version.as_deref()),
+        data.passive_nodes,
     )
 }
 
@@ -898,7 +898,7 @@ pub(crate) fn apply_gem_quality_bonuses(build: &Build, data: &BuildData) -> Opti
 /// CalcSetup.lua:821 — "ignore item in Ring 3" when unallocated). Determined by node mod
 /// text, decoupled from any specific ascendancy.
 pub(crate) fn additional_ring_slot_allocated(build: &Build, data: &BuildData) -> bool {
-    let nodes = data.passive_nodes_for(build.tree_version.as_deref());
+    let nodes = &data.passive_nodes;
     build.tree.allocated_nodes.iter().any(|id| {
         nodes.get(&id.0).is_some_and(|node| {
             node.stats
@@ -931,7 +931,7 @@ pub(crate) fn clean_grant_text(text: &str) -> String {
 /// (JewelSmallPassiveSkillEffect, ModParser.lua:6842) goes through a separate
 /// mechanism, not consumed here.
 pub(crate) fn small_passive_effect_inc(build: &Build, data: &BuildData) -> f64 {
-    let nodes = data.passive_nodes_for(build.tree_version.as_deref());
+    let nodes = &data.passive_nodes;
     small_passive_effect_in(
         build
             .tree

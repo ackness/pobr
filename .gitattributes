@@ -1,2 +1,2 @@
 # Collapse generated reference values in diffs/PR review and language stats.
-examples/demo-bd-test/builds/*/meta.json linguist-generated -diff
+examples/reference-builds/current/builds/*/meta.json linguist-generated -diff

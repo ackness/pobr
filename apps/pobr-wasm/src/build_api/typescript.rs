@@ -134,9 +134,7 @@ fn declarations() -> BTreeMap<&'static str, String> {
     module!(
         "tree",
         tree::EditRequest,
-        tree::EditResponse,
-        tree::ConversionRequest,
-        tree::ConversionResponse
+        tree::EditResponse
     );
     module!(
         "session",

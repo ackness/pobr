@@ -1,6 +1,6 @@
 //! Synthetic-pack unit tests for `web_data` (no dependency on real game data).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use pobr_data::catalog::{
@@ -125,21 +125,16 @@ fn validates_item_class_names_shape_and_meta() {
 
 #[test]
 fn passive_tree_uses_in_memory_build_data_and_reports_unavailable_versions() {
-    let game = memory_game("0.5.5.8", &[], &[]);
+    let game = memory_game("1.0.0.2.5", &[], &[]);
     let mut build = BuildData::empty();
     build.passive_nodes.insert(20, node(20, &[], None));
     build.passive_nodes.insert(10, node(10, &[20], None));
-    build
-        .versioned_passive_nodes
-        .insert("0_4".to_string(), HashMap::from([(2, node(2, &[], None))]));
-
     let default = passive_tree(&game, &build, Some("Default")).unwrap();
     assert_eq!(
         default.iter().map(|n| n.skill).collect::<Vec<_>>(),
         [10, 20]
     );
-    let historical = passive_tree(&game, &build, Some("0_4")).unwrap();
-    assert_eq!(historical.iter().map(|n| n.skill).collect::<Vec<_>>(), [2]);
+    assert!(passive_tree(&game, &build, Some("0_4")).is_err());
     let err = passive_tree(&game, &build, Some("unregistered")).unwrap_err();
     assert!(err.to_string().contains("unavailable"), "{err}");
 }
@@ -156,11 +151,7 @@ fn class_names_and_gem_descriptions_match_web_contracts() {
             "ActiveSkills.Description": { "active": ["Cast a [Spell].", "施放一个[Spell|法术]。"] },
             "PoBR.GemEffects.SupportText": {"variant": ["Support", "辅助说明"]},
             "PoBR.Command.ShortDescription": {"command": ["Command", "命令侍从"]},
-            "PoBR.BaseItemTypes.Name": {"Gem": ["Support", "补译名称"]},
-            "PoBR.LegacyGem.Name": {
-                "Gem|Old": ["Old", "旧技能"], "Gem|Support": ["Support", "不要覆盖"],
-                "Absent|Other": ["Missing", "没有对应基底"]
-            }
+            "PoBR.BaseItemTypes.Name": {"Gem": ["Support", "补译名称"]}
         }),
     );
     let game = memory_game(
@@ -309,10 +300,6 @@ fn class_names_and_gem_descriptions_match_web_contracts() {
     apply_native_gem_names(&mut missing, &build, &catalogs);
     assert_eq!(missing[0]["name_zh_cn"], "补译名称");
     assert_eq!(missing[0]["supplemented_name"], true);
-    assert_eq!(
-        missing[0]["legacy_names"],
-        json!({"Old":["Old","旧技能",null]})
-    );
     for row in &missing[1..] {
         assert!(row.get("name_zh_cn").is_none());
         assert!(row.get("supplemented_name").is_none());

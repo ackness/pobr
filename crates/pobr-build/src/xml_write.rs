@@ -83,7 +83,7 @@ pub struct XmlInput<'a> {
     pub level: u32,
     pub class_name: &'a str,
     pub ascendancy_name: &'a str,
-    /// PoB2's passive-tree version tag (e.g. `0_5`).
+    /// PoB2's passive-tree version tag (e.g. `1_0`).
     pub tree_version: &'a str,
     pub allocated_nodes: &'a [u32],
     /// Attribute-choice small nodes (node skill id -> `"str"|"dex"|"int"`).
@@ -409,7 +409,7 @@ mod tests {
             level: 80,
             class_name: "Witch",
             ascendancy_name: "",
-            tree_version: "0_5",
+            tree_version: "1_0",
             allocated_nodes: &[],
             attribute_choices: &empty_attrs,
             items: Vec::new(),

@@ -302,16 +302,7 @@ fn text_session_with_data(
     Ok(session)
 }
 
-/// Passive tree version reconciliation diagnostic (gap B): the build's recorded
-/// `treeVersion` + node ids that are **allocated but not in the loaded tree**. The
-/// latter is the actual symptom of a tree version mismatch — once a node has been
-/// moved/removed across versions, calc silently skips that id (`pobr_tree`'s node.rs
-/// drops unknown ids via `filter_map`), and this diagnostic makes it explicit.
-///
-/// **Non-fatal / doesn't change calc behavior**: only surfaces a warning for the caller
-/// (CLI / tests / upper layers); "load the matching tree per the build's `treeVersion` +
-/// migrate" is future work (needs a tree-version↔data-version mapping + a multi-tree-
-/// version dataset).
+/// Reports node IDs absent from the current tree.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TreeVersionReport {
     /// The build's `<Spec treeVersion>` annotation (`None` = an old save with no annotation).
@@ -327,10 +318,9 @@ impl TreeVersionReport {
     }
 }
 
-/// Reconciles allocated nodes against the build's selected tree, using the same
-/// fallback as calculation when the requested historical tree is unavailable.
+/// Reconciles allocated nodes against the current tree.
 pub fn diagnose_tree_version(build: &Build, data: &BuildData) -> TreeVersionReport {
-    let nodes = data.passive_nodes_for(build.tree_version.as_deref());
+    let nodes = &data.passive_nodes;
     let unknown_nodes = build
         .tree
         .allocated_nodes
@@ -722,6 +712,9 @@ fn calculate_prepared_in_scope(
     context: &mut CalculationContext,
 ) -> Result<CompletedCalculationSession, BuildError> {
     let (build, data) = (scope.build, scope.data);
+    if let Some(v) = &build.tree_version && !pobr_gamedata::supported_build_tree(v) {
+        return Err(crate::error::XmlError::UnsupportedTree(v.clone()).into());
+    }
     scope.resolve_grip(options)?;
     let main = stage_resolve_main_skill(scope);
     let (mut resolved_config, base_cfg) = stage_resolve_config(build, data, options);

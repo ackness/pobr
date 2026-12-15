@@ -320,7 +320,7 @@ fn blasphemy_quality_scales_only_its_compatible_enabled_curse() {
         let alt = gemling_quality_flag(
             &ids,
             &[],
-            data.passive_nodes_for(build.tree_version.as_deref()),
+            &data.passive_nodes,
         );
         buff_skill_specs(
             &mut StatMapCtx::data(data.stat_map_catalog.as_deref()),

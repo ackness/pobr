@@ -134,9 +134,7 @@ pub fn jewel_bases(game: &GameData) -> Result<Vec<JewelBaseView>, WebDataError> 
         .collect())
 }
 
-/// Projects the requested passive tree (`None` / `""` / `"Default"` / current
-/// tree label -> current tree; otherwise historical `versioned_passive_nodes`).
-///
+/// Projects the current tree. An explicit different version is rejected.
 /// Reads strictly from in-memory [`BuildData`], never re-reading files that
 /// [`GameData::from_memory_releasing`] released during boot.
 pub fn passive_tree(
@@ -144,16 +142,12 @@ pub fn passive_tree(
     build: &BuildData,
     tree_version: Option<&str>,
 ) -> Result<Vec<PassiveNodeView>, WebDataError> {
-    let current = game.tree_version().ok();
-    let requested = tree_version.map(str::trim).filter(|v| !v.is_empty());
-    let table = match requested {
-        None | Some("Default") => &build.passive_nodes,
-        Some(v) if current == Some(v) => &build.passive_nodes,
-        Some(v) => build
-            .versioned_passive_nodes
-            .get(v)
-            .ok_or_else(|| WebDataError::TreeUnavailable(v.to_string()))?,
-    };
+    if let Some(version) = tree_version.map(str::trim).filter(|v| !v.is_empty() && *v != "Default")
+        && version != game.tree_version()?
+    {
+        return Err(WebDataError::TreeUnavailable(version.to_owned()));
+    }
+    let table = &build.passive_nodes;
     let mut nodes: Vec<PassiveNodeView> = table.values().map(PassiveNodeView::from).collect();
     nodes.sort_by_key(|node| node.skill);
     Ok(nodes)
@@ -450,56 +444,6 @@ fn localize_secondary_effects(
     }
 }
 
-pub type LegacyGemNames = BTreeMap<String, (String, Option<String>, Option<String>)>;
-
-// A base ID can survive a redesign. Attach the frozen names to the catalog
-// for display only, keeping the old ID out of active and additional effects.
-fn legacy_names(
-    build: &BuildData,
-    catalogs: &[NativeDisplayTexts],
-) -> BTreeMap<String, LegacyGemNames> {
-    let mut names = BTreeMap::<String, LegacyGemNames>::new();
-    for catalog in catalogs {
-        let Some(scope) = catalog.scopes.get("PoBR.LegacyGem.Name") else {
-            continue;
-        };
-        for (link, pair) in scope {
-            let (Some((base, old)), [Some(english), Some(text)]) = (link.split_once('|'), pair)
-            else {
-                continue;
-            };
-            let Some(current) = build
-                .skill_gems
-                .get(base)
-                .and_then(|gem| gem.granted_effect_id.as_ref())
-            else {
-                continue;
-            };
-            if old == current
-                || old.is_empty()
-                || english.trim().is_empty()
-                || text.trim().is_empty()
-            {
-                continue;
-            }
-            let (source, cn, tw) = names
-                .entry(current.clone())
-                .or_default()
-                .entry(old.to_owned())
-                .or_insert_with(|| (english.clone(), None, None));
-            if source != english {
-                continue;
-            }
-            match catalog.locale.as_str() {
-                "zh-CN" => *cn = Some(text.clone()),
-                "zh-TW" => *tw = Some(text.clone()),
-                _ => {}
-            }
-        }
-    }
-    names
-}
-
 /// Prefer linked gem bases. A triggered effect without its own translated
 /// base may also be named by its exact ActiveSkills ID and current English.
 pub fn apply_native_gem_names(
@@ -511,7 +455,6 @@ pub fn apply_native_gem_names(
         return;
     }
     let mut by_effect: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
-    let mut history = legacy_names(build, catalogs);
     for gem in build.skill_gems.values() {
         if let Some(effect) = gem.granted_effect_id.as_deref() {
             by_effect.entry(effect).or_default().insert(gem.id.as_str());
@@ -532,9 +475,6 @@ pub fn apply_native_gem_names(
             continue;
         };
         localize_secondary_effects(obj, &skill_id, &english, build, catalogs);
-        if let Some(names) = history.remove(&skill_id) {
-            obj.insert("legacy_names".into(), serde_json::json!(names));
-        }
         let ids: Vec<&str> = by_effect
             .get(skill_id.as_str())
             .map(|set| set.iter().copied().collect())

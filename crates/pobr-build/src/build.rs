@@ -441,13 +441,7 @@ pub struct Build {
     pub view_mode: ViewMode,
     /// Allocated passive tree.
     pub tree: PassiveTreeSpec,
-    /// The PoB passive tree version recorded for this build (`<Spec treeVersion>`, e.g.
-    /// `"0_5"`). `None` = an old save with no annotation. **Purely reconciliation
-    /// metadata**: calc still interprets allocated nodes against whatever tree data is
-    /// currently loaded (matching PoB2's "recompute against the current pool"). The
-    /// actual symptom of a tree version mismatch is allocated nodes not present in the
-    /// loaded tree; use [`crate::diagnose_tree_version`] to surface it explicitly (calc
-    /// itself currently skips such nodes silently — see pobr-tree node.rs).
+    /// Explicit passive tree label. A missing label uses the current tree.
     pub tree_version: Option<String>,
     /// Equipment, indexed by [`EquipmentSlot`]. Iterated in `slot.id()` lexical order for
     /// determinism (`EquipmentSlot` only implements `Hash`, not `Ord`, and we can't

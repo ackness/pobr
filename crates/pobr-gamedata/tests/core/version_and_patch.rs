@@ -21,7 +21,7 @@ fn tree_data(version: &str, compatibility: Option<&str>) -> GameData {
 }
 
 #[test]
-fn tree_labels_cover_all_shipped_trees() {
+fn patch_labels_match_the_current_package() {
     for (version, expected) in [
         ("0.1.0", "0_1"),
         ("0.2.0", "0_2"),
@@ -43,14 +43,6 @@ fn tree_labels_cover_all_shipped_trees() {
         game.tree_version().unwrap(),
         game.passive_jewels().unwrap().unwrap().tree_version
     );
-    // Keep the explicit historical cases tied to the package inventory.
-    let known = ["0_1", "0_2", "0_3", "0_4", "0_5"];
-    for label in game.available_tree_versions() {
-        assert!(
-            known.contains(&label.as_str()),
-            "missing table regression for {label}"
-        );
-    }
 }
 
 #[test]

@@ -1,6 +1,4 @@
-//! Shared decoded-build wire DTOs, the legacy China-server `.build` decoder,
-//! and unified JSON build-file dispatch (WeGame share / Build Planner v1 /
-//! legacy `.build`).
+//! Canonical build DTOs and JSON dispatch for Build Planner v1 and WeGame.
 //!
 //! Callers (WASM, CLI, or library consumers) supply lazy data accessors and a
 //! localized line translator so format recognition and structural validation
@@ -11,18 +9,18 @@ use std::rc::Rc;
 
 use pobr_data::build_config::CustomModifierBlock;
 use pobr_gamedata::GameData;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::Value;
 
 use crate::build_data::BuildData;
 use crate::party::Party;
 use crate::planner_file::{
     PlannerError, apply_planner_import, gem_granted_effect_id, parse_planner_file,
-    project_legacy_input,
+    PlannerFile,
 };
 use crate::wegame;
 
-/// Errors produced by JSON build-file decoding (legacy `.build`, planner v1
+/// Errors produced by JSON build-file decoding (planner v1
 /// `.build`, and WeGame share bundles).
 ///
 /// The variants carry the outward error classification (`decode_error` /
@@ -233,7 +231,7 @@ pub struct DecodedLoadout {
 }
 
 /// Canonical editable build JSON contract shared across PoB XML decode,
-/// legacy `.build`, Build Planner v1 `.build`, and WeGame share imports.
+/// Build Planner v1 `.build`, and WeGame share imports.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts-rs", ts(rename = "BuildJson"))]
@@ -280,116 +278,10 @@ pub struct DecodedBuild {
     pub planner_source: Option<String>,
 }
 
-/// The shape of a legacy China-server `.build` file (exported from PoE2's
-/// China-server marketplace: JSON, passives as string slugs, equipment with
-/// only Simplified Chinese mod lines, and gems as base metadata ids with no level/quality).
-#[derive(Debug, Deserialize)]
-struct CnBuildFile {
-    #[serde(default)]
-    name: String,
-    #[serde(default)]
-    ascendancy: Option<String>,
-    // Required collections identify a legacy export; empty arrays are valid.
-    passives: Vec<CnPassive>,
-    items: Vec<CnItem>,
-    skills: Vec<CnSkill>,
-}
-
-#[derive(Debug, Deserialize)]
-struct CnPassive {
-    id: String,
-    #[serde(default)]
-    weapon_set: Option<u8>,
-}
-
-#[derive(Debug, Deserialize)]
-struct CnItem {
-    inventory_id: String,
-    #[serde(default)]
-    additional_text: String,
-}
-
-#[derive(Debug, Deserialize)]
-struct CnSkill {
-    id: String,
-    #[serde(default)]
-    weapon_set: Option<u8>,
-    #[serde(default)]
-    support_skills: Vec<CnPassive>,
-}
-
-/// `.build` slot -> our active equipment slot id (weapon set 1).
-fn cn_inventory_slot(inventory_id: &str) -> Option<&'static str> {
-    Some(match inventory_id {
-        "Weapon1" => "weapon1",
-        "Offhand1" => "weapon2",
-        "Helm1" => "helmet",
-        "BodyArmour1" => "bodyarmour",
-        "Gloves1" => "gloves",
-        "Boots1" => "boots",
-        "Amulet1" => "amulet",
-        "Ring1" => "ring1",
-        "Ring2" => "ring2",
-        "Belt1" => "belt",
-        _ => return None,
-    })
-}
-
-/// `.build` weapon set 2 slot -> our weapon slot id in `weapon_swap.alternate_items`.
-fn cn_alternate_slot(inventory_id: &str) -> Option<&'static str> {
-    Some(match inventory_id {
-        "Weapon2" => "weapon1",
-        "Offhand2" => "weapon2",
-        _ => return None,
-    })
-}
-
-/// Decodes a parsed legacy China-server `.build` JSON object into [`DecodedBuild`].
-///
-/// Structural deserialization and `weapon_set` range validation run before
-/// calling `data` or `game`, preserving the contract's error precedence.
-///
-/// Known limitations: equipment has no base name/rarity (constructed as
-/// RARE plus a placeholder name, with base defence values missing); gems
-/// have no level/quality (defaulted to 20/0).
-pub fn decode_legacy_build_file<E>(
-    value: Value,
-    data: impl Fn() -> Result<Rc<BuildData>, E>,
-    game: impl Fn() -> Result<Rc<GameData>, E>,
+/// Resolve the current planner's identifiers before applying weapon-set and level hints.
+fn planner_build<E>(
+    file: &PlannerFile, data: &BuildData, game: &GameData,
 ) -> Result<DecodedBuild, BuildFileError<E>> {
-    let file: CnBuildFile = serde_json::from_value(value)
-        .map_err(|e| BuildFileError::Decode(format!("invalid .build json: {e}")))?;
-    if file
-        .passives
-        .iter()
-        .any(|p| p.weapon_set.is_some_and(|s| s > 2))
-        || file
-            .skills
-            .iter()
-            .any(|s| s.weapon_set.is_some_and(|w| w > 2))
-    {
-        return Err(BuildFileError::Decode(
-            "invalid .build weapon_set (must be 0, 1, or 2)".into(),
-        ));
-    }
-    let data = data().map_err(BuildFileError::Host)?;
-    let game = game().map_err(BuildFileError::Host)?;
-
-    // Level: from `Lv.98` in the build name.
-    let level = file
-        .name
-        .split("Lv")
-        .nth(1)
-        .and_then(|rest| {
-            let digits: String = rest
-                .chars()
-                .skip_while(|c| !c.is_ascii_digit())
-                .take_while(char::is_ascii_digit)
-                .collect();
-            digits.parse::<u32>().ok()
-        })
-        .unwrap_or(1);
-
     // Ascendancy id (e.g. `Sorceress3`) -> class name plus ascendancy name.
     let mut class_name = String::new();
     let mut ascendancy_name = String::new();
@@ -418,59 +310,16 @@ pub fn decode_legacy_build_file<E>(
         .map(|n| (n.id.as_str(), n.skill))
         .collect();
     let mut allocated_nodes: Vec<u32> = Vec::new();
-    let mut exclusive_nodes = [Vec::<u32>::new(), Vec::new()];
     let mut unknown_passives = 0usize;
-    for p in &file.passives {
-        match slug_to_skill.get(p.id.as_str()) {
-            Some(&skill) => match p.weapon_set {
-                Some(set @ 1..=2) => {
-                    exclusive_nodes[usize::from(set - 1)].push(skill);
-                    if set == 1 {
-                        allocated_nodes.push(skill);
-                    }
-                }
-                _ => allocated_nodes.push(skill),
-            },
-            None => unknown_passives += 1,
+    for passive in &file.passives {
+        if let Some(&skill) = slug_to_skill.get(passive.id()) {
+            allocated_nodes.push(skill);
+        } else {
+            unknown_passives += 1;
         }
     }
-    for nodes in &mut exclusive_nodes {
-        nodes.sort_unstable();
-        nodes.dedup();
-    }
-    if exclusive_nodes[0]
-        .iter()
-        .any(|id| exclusive_nodes[1].contains(id))
-    {
-        return Err(BuildFileError::Decode(
-            "passive appears in both exclusive weapon sets".into(),
-        ));
-    }
-    allocated_nodes.retain(|id| !exclusive_nodes[1].contains(id));
     allocated_nodes.sort_unstable();
     allocated_nodes.dedup();
-
-    // Equipment: only mod lines are available -> construct PoB text (RARE
-    // plus a placeholder name; Chinese mod lines are handled by the calc-side translation layer).
-    let mut equipped: Vec<DecodedSlotItem> = Vec::new();
-    let mut alternate_items: Vec<DecodedSlotItem> = Vec::new();
-    for item in &file.items {
-        let text = format!(
-            "Rarity: RARE\nImported Item\n{}",
-            item.additional_text.trim()
-        );
-        if let Some(slot) = cn_inventory_slot(&item.inventory_id) {
-            equipped.push(DecodedSlotItem {
-                slot: slot.to_string(),
-                text,
-            });
-        } else if let Some(slot) = cn_alternate_slot(&item.inventory_id) {
-            alternate_items.push(DecodedSlotItem {
-                slot: slot.to_string(),
-                text,
-            });
-        }
-    }
 
     // Skill groups: gem base id -> effect id (level/quality default to 20/0).
     let mut unknown_gems = 0usize;
@@ -478,7 +327,7 @@ pub fn decode_legacy_build_file<E>(
         .skills
         .iter()
         .filter_map(|group| {
-            let active = match gem_granted_effect_id(&data, &group.id) {
+            let active = match gem_granted_effect_id(data, group.id()) {
                 Some(id) => id,
                 None => {
                     unknown_gems += 1;
@@ -499,8 +348,8 @@ pub fn decode_legacy_build_file<E>(
                 minion: None,
                 minion_skill: None,
             }];
-            for support in &group.support_skills {
-                match gem_granted_effect_id(&data, &support.id) {
+            for support in group.supports() {
+                match gem_granted_effect_id(data, support.id()) {
                     Some(id) => gems.push(DecodedGem {
                         count: None,
                         enable_global_1: None,
@@ -521,7 +370,7 @@ pub fn decode_legacy_build_file<E>(
             Some(DecodedSocketGroup {
                 include_in_full_dps: false,
                 group_count: None,
-                weapon_set: group.weapon_set.filter(|set| matches!(*set, 1 | 2)),
+                weapon_set: None,
                 slot: None,
                 enabled: true,
                 main_active_skill: None,
@@ -532,20 +381,11 @@ pub fn decode_legacy_build_file<E>(
         })
         .collect();
 
-    let weapon_swap = (!alternate_items.is_empty()
-        || exclusive_nodes.iter().any(|nodes| !nodes.is_empty()))
-    .then_some(DecodedWeaponSwap {
-        source_sets: None,
-        active: 1,
-        alternate_items,
-        exclusive_nodes,
-    });
-
     Ok(DecodedBuild {
         party: Default::default(),
-        weapon_swap,
+        weapon_swap: None,
         character: DecodedCharacter {
-            level,
+            level: 1,
             class_name,
             ascendancy_name,
         },
@@ -555,7 +395,7 @@ pub fn decode_legacy_build_file<E>(
             attribute_choices: BTreeMap::new(),
         },
         items: DecodedItems {
-            equipped,
+            equipped: vec![],
             jewels: Vec::new(),
             socket_jewels: Vec::new(),
             equipment_jewels: Vec::new(),
@@ -583,14 +423,14 @@ pub fn decode_legacy_build_file<E>(
                     "\n[import] skipped: {unknown_passives} unknown passives, {unknown_gems} unknown gems"
                 ));
             }
-            if file.passives.iter().any(|p| p.id.starts_with("jewel_slot")) {
+            if file.passives.iter().any(|p| p.id().starts_with("jewel_slot")) {
                 note.push_str(
                     "\n[import] .build has no jewel body (only socket allocations) -- add jewels manually on the passive tree page",
                 );
             }
             note
         }),
-        // A China-server `.build` has no multi-set concept: give it one
+        // A planner file has no multi-set concept: give it one
         // fully-exempt Default entry, so the frontend's dropdown shape stays consistent.
         loadouts: vec![DecodedLoadout {
             name: "Default".to_string(),
@@ -604,18 +444,8 @@ pub fn decode_legacy_build_file<E>(
     })
 }
 
-/// Decodes any supported JSON build document (WeGame share bundle, Build
-/// Planner v1 `.build`, or legacy China-server `.build`) into the canonical
-/// decoded-build JSON string.
-///
-/// Format dispatch order and identity checks are preserved strictly:
-/// 1. JSON parse & root object check;
-/// 2. `format` key present -> WeGame share (never falls back to legacy);
-/// 3. `items` absent and `name` present -> Build Planner v1 `.build`;
-/// 4. otherwise -> legacy `.build` (requires `passives`, `items`, `skills`).
-///
-/// `data` and `game` are lazy so structural validation always precedes data
-/// initialization checks.
+/// Validate the format before fetching game data. Unknown or retired JSON
+/// must not create an empty character or overwrite an existing workspace.
 pub fn decode_build_file<E>(
     content: &str,
     data: impl Fn() -> Result<Rc<BuildData>, E>,
@@ -635,14 +465,13 @@ pub fn decode_build_file<E>(
     }
     if value.get("items").is_none() && value.get("name").is_some() {
         let file = parse_planner_file::<E>(&value)?;
-        let legacy = project_legacy_input(&file);
-        let decoded = decode_legacy_build_file(legacy, &data, &game)?;
+        let data = data().map_err(BuildFileError::Host)?;
+        let game = game().map_err(BuildFileError::Host)?;
+        let decoded = planner_build(&file, &data, &game)?;
         let mut out = serde_json::to_value(&decoded)
             .map_err(|e| BuildFileError::Internal(format!("decode planner: {e}")))?;
-        let data = data().map_err(BuildFileError::Host)?;
         apply_planner_import::<E>(&mut out, &file, &value, &data)?;
         return Ok(out.to_string());
     }
-    let decoded = decode_legacy_build_file(value, data, game)?;
-    serde_json::to_string(&decoded).map_err(|e| BuildFileError::Internal(format!("serialize: {e}")))
+    Err(BuildFileError::Decode("Unsupported build document. Expected a current planner file or WeGame share.".into()))
 }

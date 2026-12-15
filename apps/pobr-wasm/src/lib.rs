@@ -33,7 +33,7 @@ pub use build_api::{
     check_tree_connectivity_json, class_names_json, config_options_json, enemy_presets_json,
     gem_descriptions_json, jewel_bases_json, localize_lines_detailed_json,
     localize_names_detailed_json, localized_gem_catalog_json, localized_item_crafting_catalog_json,
-    passive_tree_json, passive_tree_meta_json, preview_tree_conversion_json,
+    passive_tree_json, passive_tree_meta_json,
     preview_tree_edit_json, reconcile_jewel_allocation_json, support_groups_compatible_json,
     trade_catalog_json,
 };
@@ -310,13 +310,6 @@ pub mod wasm {
     #[wasm_bindgen(js_name = previewTreeEditJson)]
     pub fn preview_tree_edit_json(request_json: &str) -> Result<String, JsError> {
         crate::build_api::preview_tree_edit_json(request_json).map_err(|err| JsError::new(&err))
-    }
-
-    /// Preview conversion of the active passive spec or every spec to current data.
-    #[wasm_bindgen(js_name = previewTreeConversionJson)]
-    pub fn preview_tree_conversion_json(request_json: &str) -> Result<String, JsError> {
-        crate::build_api::preview_tree_conversion_json(request_json)
-            .map_err(|err| JsError::new(&err))
     }
 
     /// JS entry point: `nodePowerJson(requestJson) -> string` (the tree node power heatmap).

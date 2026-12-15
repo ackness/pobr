@@ -532,7 +532,7 @@ pub(super) fn inject_build_multipliers(
         .allocated_nodes
         .iter()
         .filter(|id| {
-            data.passive_nodes_for(build.tree_version.as_deref())
+            data.passive_nodes
                 .get(&id.0)
                 .is_some_and(|n| n.apply_to_armour)
         })
@@ -1308,10 +1308,7 @@ pub(super) fn stage_inject_jewels(
     // Radius directives are consumed by geometry, not the global mod parser.
     // Exempt only validated directives with available socket geometry; unknown
     // nested grants must remain visible to the trade optimizer's safety gate.
-    let nodes = ctx
-        .scope
-        .data
-        .passive_nodes_for(ctx.scope.build.tree_version.as_deref());
+    let nodes = &ctx.scope.data.passive_nodes;
     let mut radius_texts = Vec::new();
     let tree_state = crate::jewel_tree::passive_jewel_state(ctx.scope.build, ctx.scope.data);
     radius_texts.extend(tree_state.handled_modifiers);
@@ -1534,7 +1531,7 @@ pub(super) fn stage_inject_passives(
     // By node, not by the order the build lists its nodes in: the same tree
     // gives the same diagnostics.
     unsupported.sort_by_key(|(node, _)| *node);
-    let tree_nodes = data.passive_nodes_for(build.tree_version.as_deref());
+    let tree_nodes = &data.passive_nodes;
     for (node, line) in unsupported {
         let ascendancy = tree_nodes
             .get(&node)

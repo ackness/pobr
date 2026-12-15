@@ -59,6 +59,7 @@ where
 {
     let req: CalculateBuildRequest = serde_json::from_str(request_json)
         .map_err(|e| ApiError::bad_request(format!("invalid request json: {e}")))?;
+    ApiError::validate_tree(req.tree_version.as_deref())?;
     let data = get_data()?;
     let ch = req
         .character

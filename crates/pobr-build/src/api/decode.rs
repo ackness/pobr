@@ -383,6 +383,7 @@ pub fn manage_loadout_json(request_json: &str) -> Result<String, ApiError> {
 
 fn decode_selected(code: &str, sel: &SetSelection) -> Result<(BuildJson, String), ApiError> {
     let (build, xml) = decode_selected_build(code, sel).map_err(|error| match error {
+        LoadoutDecodeError::Xml(crate::error::XmlError::UnsupportedTree(v)) => ApiError::unsupported_tree(&v),
         LoadoutDecodeError::MissingConfig | LoadoutDecodeError::MissingSkill => {
             ApiError::bad_request(error.to_string())
         }
@@ -393,7 +394,7 @@ fn decode_selected(code: &str, sel: &SetSelection) -> Result<(BuildJson, String)
 }
 
 /// Decodes any supported JSON build document (WeGame share bundle, Build Planner v1
-/// `.build`, or legacy China-server `.build`) into canonical build JSON.
+/// `.build`, ) into canonical build JSON.
 pub fn decode_build_file_json(
     content: &str,
     get_data: impl Fn() -> Result<std::rc::Rc<BuildData>, ApiError>,

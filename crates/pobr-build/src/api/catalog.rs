@@ -354,11 +354,6 @@ pub struct GemCatalogEntry {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-rs", ts(optional))]
     pub supplemented_name: Option<bool>,
-    /// Retired effect ID to historical names (English, zh-CN, zh-TW).
-    /// Display only. These IDs do not grant any effect of the current gem.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "ts-rs", ts(optional))]
-    pub legacy_names: Option<crate::web_data::catalogs::LegacyGemNames>,
     /// The gem's colour (`"str"` red / `"dex"` green / `"int"` blue; `null`
     /// if unknown), used for category filtering.
     #[cfg_attr(
@@ -608,7 +603,6 @@ pub fn gem_catalog_entries(
             name_zh_tw: zh_names.get(gem.id.as_str()).cloned(),
             name_zh_cn: cn_names.get(gem.id.as_str()).cloned(),
             supplemented_name: None,
-            legacy_names: None,
             colour: match gem.gem_colour {
                 Some(1) => Some("str"),
                 Some(2) => Some("dex"),
