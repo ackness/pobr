@@ -12960,6 +12960,55 @@
       "game_source": "shade_takes_%_damage_before_you in Stats and Perfect Crime (1226) in PassiveSkills",
       "source_note": "One Shade absorbs this share of hits, up to its explicitly configured remaining Life.",
       "examples": ["20% of Damage from [Hit|Hits] is taken from your nearest [Shade]'s Life before you"]
+    },
+    {
+      "id": "ritual_cadence_trigger_interval",
+      "pattern": "^invocation skills instead trigger spells every 2 seconds$",
+      "mods": [
+        {
+          "name": "EnergyInvocationTriggerInterval",
+          "type": "BASE",
+          "value": 2,
+          "flags": ["Spell"],
+          "tags": [{ "type": "SkillType", "skillType": "SkillType:Invocation" }]
+        }
+      ],
+      "batch": "energy",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "PassiveSkills node 11230 (Ritual Cadence), keystone_auto_invocation",
+      "source_note": "Uses a fixed automatic trigger interval for Energy-funded Invoked Spells.",
+      "examples": ["Invocation Skills instead Trigger Spells every 2 seconds"]
+    },
+    {
+      "id": "ritual_cadence_no_energy_while_triggering",
+      "pattern": "^invocation skills cannot gain energy while triggering spells$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "PassiveSkills node 11230 (Ritual Cadence), keystone_auto_invocation",
+      "source_note": "The Energy model does not resolve how long an Invocation spends triggering spells.",
+      "examples": ["Invocation Skills cannot gain Energy while Triggering Spells"]
+    },
+    {
+      "id": "ritual_cadence_energy_cost",
+      "pattern": "^invoked spells consume 50% less energy$",
+      "mods": [
+        {
+          "name": "EnergyTriggerCost",
+          "type": "MORE",
+          "value": -50,
+          "flags": ["Spell"],
+          "tags": [{ "type": "SkillType", "skillType": "SkillType:Invocation" }]
+        }
+      ],
+      "batch": "energy",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "PassiveSkills node 11230 (Ritual Cadence), keystone_auto_invocation",
+      "source_note": "Halves the Energy spent on Invoked Spells per cycle.",
+      "examples": ["Invoked Spells consume 50% less Energy"]
     }
   ]
 }

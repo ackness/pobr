@@ -496,7 +496,11 @@ fn energy_trigger_modifiers<S: TriggerSubCalc>(
         cost,
         "Energy consumed by the socketed spells",
     ));
-    if capacity.is_some() {
+    if capacity.is_some()
+        && data
+            .effect(&meta.skill_id)
+            .is_some_and(|effect| effect.skill_types.iter().any(|ty| ty == "Invocation"))
+    {
         let level = resolve_skill_level(
             data.as_skill_level(),
             &meta.skill_id,

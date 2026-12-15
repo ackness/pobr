@@ -60,8 +60,10 @@
 //! Invocations assume immediate spending unless a manual-use rate is supplied,
 //! with unspent Energy retained and a cooldown/storage cap on throughput.
 //! Missing event sources retain the spell's own rate, with an explicit fallback
-//! explanation. Configured zero event rates still stop triggers. Killed-minion
-//! Power defaults to one.
+//! explanation. Ritual Cadence instead caps Energy-funded triggers at one
+//! cycle per two seconds and has no own-use fallback. Its restriction on Energy
+//! gain during a trigger is not modelled. Configured zero event rates still
+//! stop triggers. Killed-minion Power defaults to one.
 
 use pobr_data::prelude::*;
 
@@ -88,6 +90,8 @@ pub const ENERGY_PER_SHOCK_POWER: &str = "EnergyPerShockPower";
 pub const ENERGY_PER_FREEZE_POWER: &str = "EnergyPerFreezePower";
 pub const ENERGY_COST: &str = "EnergyTriggerCost";
 pub const INVOCATION_COOLDOWN: &str = "EnergyInvocationCooldown";
+/// Fixed interval for automatic Invocation triggers, in seconds.
+pub const INVOCATION_TRIGGER_INTERVAL: &str = "EnergyInvocationTriggerInterval";
 pub const SOURCE_CAST_TIME: &str = "CastTimeMs";
 pub const SOURCE_IGNITE_CHANCE: &str = "IgniteChance";
 pub const SOURCE_IGNITE_DAMAGE: &str = "IgniteDamage";
@@ -293,10 +297,19 @@ pub fn apply_energy_trigger(env: &mut Env) {
     if maximum <= 0.0 {
         return;
     }
-    let cost = sum(ENERGY_COST).max(0.0);
-    let cost = if cost > 0.0 { cost } else { maximum };
     let invocation_cd = sum(INVOCATION_COOLDOWN);
     let invocation = invocation_cd > 0.0;
+    let cost = sum(ENERGY_COST);
+    let cost = if cost > 0.0 { cost } else { maximum };
+    let (cost, auto_interval) = if invocation {
+        (
+            cost * db.more_by_name(cfg, &[ENERGY_COST]),
+            sum(INVOCATION_TRIGGER_INTERVAL),
+        )
+    } else {
+        (cost, 0.0)
+    };
+    let auto_invocation = auto_interval > 0.0;
     let crit = sum(ENERGY_PER_POWER_ON_CRIT);
     let gain_cfg = if crit > 0.0 {
         cfg.clone().with_condition("CritRecently", true)
@@ -330,7 +343,15 @@ pub fn apply_energy_trigger(env: &mut Env) {
         invocation,
         rate_multiplier: 1.0,
     };
-    let invocation_cap = if invocation {
+    let invocation_cap = if auto_invocation {
+        // keystone_auto_invocation replaces manual activation with one trigger
+        // opportunity per interval. A spell cycle still needs enough Energy.
+        if cost <= maximum {
+            auto_interval.recip()
+        } else {
+            0.0
+        }
+    } else if invocation {
         let cooldown_cap = super::trigger::trigger_rate_cap(
             invocation_cd,
             super::trigger::server_tick_rate(cfg.constants.game().server_tick_seconds),
@@ -343,6 +364,9 @@ pub fn apply_energy_trigger(env: &mut Env) {
     } else {
         0.0
     };
+    if auto_invocation {
+        best.trigger_rate_cap = invocation_cap;
+    }
     let mut consider = |source: String, rate: f64, energy: f64| {
         let energy = (energy * gain).max(0.0);
         let rate = rate.max(0.0);
@@ -485,12 +509,16 @@ pub fn apply_energy_trigger(env: &mut Env) {
     out.energy_trigger_maximum = round(maximum);
     // A missing source is unknown, not a configured zero. Explicitly disabling
     // manual activations still stops an Invocation even without a source skill.
-    let stopped = invocation && cfg.multiplier_if_set("EnergyInvocationUsesPerSecond") == Some(0.0);
+    let stopped = invocation
+        && !auto_invocation
+        && cfg.multiplier_if_set("EnergyInvocationUsesPerSecond") == Some(0.0);
     if best.source.is_none() && !stopped {
-        best.at_own_rate = true;
         best.missing_source = Some(missing_source);
-        out.energy_trigger = Some(best);
-        return;
+        if !auto_invocation {
+            best.at_own_rate = true;
+            out.energy_trigger = Some(best);
+            return;
+        }
     }
     out.energy_per_trigger_event = round(best.energy_per_event);
     out.energy_trigger_source = best.source.clone();
