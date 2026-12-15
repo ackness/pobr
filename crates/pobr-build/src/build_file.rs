@@ -15,8 +15,7 @@ use serde_json::Value;
 use crate::build_data::BuildData;
 use crate::party::Party;
 use crate::planner_file::{
-    PlannerError, apply_planner_import, gem_granted_effect_id, parse_planner_file,
-    PlannerFile,
+    PlannerError, PlannerFile, apply_planner_import, gem_granted_effect_id, parse_planner_file,
 };
 use crate::wegame;
 
@@ -280,7 +279,9 @@ pub struct DecodedBuild {
 
 /// Resolve the current planner's identifiers before applying weapon-set and level hints.
 fn planner_build<E>(
-    file: &PlannerFile, data: &BuildData, game: &GameData,
+    file: &PlannerFile,
+    data: &BuildData,
+    game: &GameData,
 ) -> Result<DecodedBuild, BuildFileError<E>> {
     // Ascendancy id (e.g. `Sorceress3`) -> class name plus ascendancy name.
     let mut class_name = String::new();
@@ -473,5 +474,7 @@ pub fn decode_build_file<E>(
         apply_planner_import::<E>(&mut out, &file, &value, &data)?;
         return Ok(out.to_string());
     }
-    Err(BuildFileError::Decode("Unsupported build document. Expected a current planner file or WeGame share.".into()))
+    Err(BuildFileError::Decode(
+        "Unsupported build document. Expected a current planner file or WeGame share.".into(),
+    ))
 }

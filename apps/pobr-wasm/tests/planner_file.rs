@@ -175,7 +175,7 @@ fn unsupported_meta_gems_are_diagnosed_and_old_trees_are_rejected() {
     assert!(
         pobr_wasm::encode_build_file_json(&json!({"code":code,"name":"Old"}).to_string())
             .unwrap_err()
-            .contains("historical")
+            .contains("Unsupported passive tree 0_1")
     );
 }
 

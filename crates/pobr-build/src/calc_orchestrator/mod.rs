@@ -712,7 +712,9 @@ fn calculate_prepared_in_scope(
     context: &mut CalculationContext,
 ) -> Result<CompletedCalculationSession, BuildError> {
     let (build, data) = (scope.build, scope.data);
-    if let Some(v) = &build.tree_version && !pobr_gamedata::supported_build_tree(v) {
+    if let Some(v) = &build.tree_version
+        && !pobr_gamedata::supported_build_tree(v)
+    {
         return Err(crate::error::XmlError::UnsupportedTree(v.clone()).into());
     }
     scope.resolve_grip(options)?;

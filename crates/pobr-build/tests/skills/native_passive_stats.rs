@@ -351,8 +351,12 @@ fn native_passive_transformed_conditional_and_appended_text_never_revives_subset
 fn native_passive_version_requirement_and_gated_nodes_do_not_leak() {
     let mut data = data(false);
     let allocated = build("62518").with_tree_version(Some("0_5".into()));
-    assert!(pobr_build::calculate_with_data(&allocated, &data, &Default::default())
-        .unwrap_err().to_string().contains("Unsupported passive tree"));
+    assert!(
+        pobr_build::calculate_with_data(&allocated, &data, &Default::default())
+            .unwrap_err()
+            .to_string()
+            .contains("Unsupported passive tree")
+    );
     for kind in [PassiveNodeKind::JewelSocket, PassiveNodeKind::Mastery] {
         data.passive_nodes.get_mut(&NODE).unwrap().kind = kind;
         let diagnosis = run(&build("62518"), &data);

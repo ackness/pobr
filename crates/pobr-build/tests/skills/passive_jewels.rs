@@ -240,6 +240,7 @@ fn allocation_uses_selected_tree_ring_boundaries_and_stable_class_ids() {
         node(900008, "ranger596", "RANGER", "normal", 300.0, &[]),
     ];
     data.passive_nodes = entries.into_iter().map(|n| (n.skill, n)).collect();
+    data.reset_derived_indexes();
     let mut bands = data
         .jewel_radii
         .tree_versions
@@ -278,10 +279,7 @@ fn allocation_uses_selected_tree_ring_boundaries_and_stable_class_ids() {
     assert_eq!(state.rings[0].inner, 200.0);
     assert_eq!(state.rings[0].outer, 400.0);
     assert_eq!(state.handled_modifiers.len(), 3);
-    data.passive_nodes
-        .get_mut(&900001)
-        .unwrap()
-        .x = None;
+    data.passive_nodes.get_mut(&900001).unwrap().x = None;
     let missing = passive_jewel_state(&build, &data);
     assert!(missing.allocation_grants[0].nodes.is_empty());
     assert_eq!(missing.allocation_grants[0].roots, vec![900008]);
@@ -791,10 +789,9 @@ fn conquered_attribute_grants_follow_imported_allocation_and_socket_gates() {
 }
 
 #[test]
-fn conquered_attribute_grants_reproduce_frozen_attribute_deltas() {
-    // Reduced attribute snapshots of frozen ritualist-09 and smith-of-kitava-06.
-    // Keep their actual socket geometry, chosen attributes, seeds and explicit rolls.
-    // Unrelated item/tree BASE terms are combined below; no skills or oracle are needed.
+fn conquered_attribute_grants_use_current_socket_geometry() {
+    // All three attribute nodes are within 1,050 units of socket 344 on 1_0.
+    // Keep the modifier and attribute choices independent of character equipment.
     let data = data();
     for (
         class,
@@ -815,8 +812,8 @@ fn conquered_attribute_grants_reproduce_frozen_attribute_deltas() {
             "Huntress",
             "Intelligence",
             7.0,
-            21984,
-            vec![3251, 61403],
+            344,
+            vec![46628, 44872],
             vec![AttributeChoice::Strength, AttributeChoice::Dexterity],
             10913,
             "Tecrod",
@@ -830,8 +827,8 @@ fn conquered_attribute_grants_reproduce_frozen_attribute_deltas() {
             "Warrior",
             "Strength",
             15.0,
-            54127,
-            vec![15182, 54282, 54818],
+            344,
+            vec![46628, 44872, 15782],
             vec![AttributeChoice::Strength; 3],
             2788,
             "Amanamu",

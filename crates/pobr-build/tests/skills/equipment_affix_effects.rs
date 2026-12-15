@@ -312,20 +312,16 @@ Implicits: 0
     ));
     let life_scale = (run(&direct, &data).output().life - baseline) / 100.0;
     assert!(life_scale > 0.0);
-    close(
-        life("1234", 1, "", "1_0") - baseline,
-        11.0 * life_scale,
-    );
-    close(
-        life("1234", 99, "", "1_0") - baseline,
-        34.0 * life_scale,
-    );
+    close(life("1234", 1, "", "1_0") - baseline, 11.0 * life_scale);
+    close(life("1234", 99, "", "1_0") - baseline, 34.0 * life_scale);
     close(life("", 2, "", "1_0"), baseline);
     close(
         life("1234", 2, "Allocates Future Gift", "1_0") - baseline,
         81.0 * life_scale,
     );
-    assert!(pobr_build::parse_build(&xml("1234", 2, "Allocates Future Gift", "unknown_tree")).is_err());
+    assert!(
+        pobr_build::parse_build(&xml("1234", 2, "Allocates Future Gift", "unknown_tree")).is_err()
+    );
     // A jewel allocates a socket as an item does (a Megalomaniac's
     // "Allocates Zarokh's Gift").
     let by_jewel = xml("1234", 2, "", "1_0").replace(

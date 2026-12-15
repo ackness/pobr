@@ -66,10 +66,19 @@ impl ApiError {
     }
 
     pub(crate) fn validate_tree(version: Option<&str>) -> Result<(), Self> {
-        if let Some(v) = version && !pobr_gamedata::supported_build_tree(v) {
+        if let Some(v) = version
+            && !pobr_gamedata::supported_build_tree(v)
+        {
             return Err(Self::unsupported_tree(v));
         }
         Ok(())
+    }
+
+    pub(crate) fn build_xml(error: crate::error::XmlError) -> Self {
+        match error {
+            crate::error::XmlError::UnsupportedTree(v) => Self::unsupported_tree(&v),
+            other => Self::decode_error(format!("parse build: {other}")),
+        }
     }
 
     pub fn bad_request(message: impl Into<String>) -> Self {

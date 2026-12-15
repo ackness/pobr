@@ -33,7 +33,6 @@ pub(crate) use pobr_rules::ingest::passive::{GrantTargetKind, parse_grant_line};
 /// equipment socket take neither.
 pub(crate) fn jewel_socket_increase(
     socket: crate::build::JewelSocket,
-    build: &Build,
     data: &BuildData,
     adorned: impl FnOnce() -> Option<f64>,
 ) -> Option<f64> {
@@ -481,7 +480,6 @@ pub(crate) fn combine_wrapped(texts: Vec<String>, ctx: ParseCtx<'_>) -> (Vec<Str
 /// skips it — equivalent to PoB2's `env.keystonesAdded` deduplication across the
 /// tree/mod dual sources.
 pub(crate) fn keystone_mod_map(
-    build: &Build,
     data: &BuildData,
     allocated: &[AllocatedNode],
 ) -> std::collections::BTreeMap<String, Vec<Modifier>> {
@@ -563,9 +561,7 @@ fn radius_circle(
     build: &Build,
     data: &BuildData,
 ) -> Option<((f64, f64), JewelRadius)> {
-    let socket = data
-        .passive_nodes
-        .get(&jewel.socket_node)?;
+    let socket = data.passive_nodes.get(&jewel.socket_node)?;
     let position = (socket.x?, socket.y?);
     let radius = JewelRadius::Custom(
         parse_jewel_radius(jewel.radius_label.as_deref())
@@ -746,7 +742,7 @@ pub(super) fn radius_jewel_grant_modifiers(build: &Build, data: &BuildData) -> V
         // An increase to a jewel socket's effect makes everything the jewel
         // grants that much stronger, before the node it lands on scales it.
         let jewel_scale = 1.0
-            + jewel_socket_increase(exp.jewel.socket, build, data, || {
+            + jewel_socket_increase(exp.jewel.socket, data, || {
                 jewel_effect.increase(exp.jewel.rarity, exp.jewel.corrupted)
             })
             .unwrap_or(0.0)
@@ -1141,7 +1137,7 @@ mod tests {
                 .insert(id, keystone_node(id, "Shared Keystone", stat));
         }
 
-        let map = keystone_mod_map(&Build::new(), &data, &[]);
+        let map = keystone_mod_map(&data, &[]);
         let mods = map.get("Shared Keystone").expect("keystone resolved");
         assert_eq!(mods.len(), 1);
         assert_eq!(mods[0].value.as_number(), Some(10.0));

@@ -1955,23 +1955,20 @@ mod shared_build_api_tests {
         assert!(planner_content.contains("CLI Planner Roundtrip"));
         assert_eq!(planner_decoded["tree"]["allocated_nodes"], json!([1, 2, 3]));
 
-        let legacy_decoded: Value = serde_json::from_str(
-            &decode::decode_build_file_json(
-                &json!({
-                    "name": "Legacy Test",
-                    "passives": [{"id": "synthetic_node_1"}, {"id": "synthetic_node_3"}],
-                    "items": [],
-                    "skills": []
-                })
-                .to_string(),
-                || Ok(Rc::clone(&data)),
-                || Ok(Rc::clone(&game)),
-                |_| None,
-            )
-            .expect("decode legacy .build"),
+        let retired = decode::decode_build_file_json(
+            &json!({
+                "name": "Legacy Test",
+                "passives": [{"id": "synthetic_node_1"}, {"id": "synthetic_node_3"}],
+                "items": [],
+                "skills": []
+            })
+            .to_string(),
+            || Ok(Rc::clone(&data)),
+            || Ok(Rc::clone(&game)),
+            |_| None,
         )
-        .unwrap();
-        assert_eq!(legacy_decoded["tree"]["allocated_nodes"], json!([1, 3]));
+        .expect_err("retired equipment documents must not open as empty builds");
+        assert_eq!(retired.code, "decode_error");
     }
 }
 

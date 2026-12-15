@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-
 use super::BuildData;
 use pobr_data::catalog::PassiveNodeDef;
 

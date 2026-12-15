@@ -811,10 +811,7 @@ pub fn import_build_from_request(
     } else {
         import_build(&xml)
     }
-    .map_err(|e| match e {
-        crate::error::XmlError::UnsupportedTree(v) => ApiError::unsupported_tree(&v),
-        _ => ApiError::decode_error(format!("parse build: {e}")),
-    })?;
+    .map_err(ApiError::build_xml)?;
 
     let mut issues = Vec::new();
     for item in imported.report.missing_items() {
@@ -952,6 +949,36 @@ mod tests {
     use super::*;
     use crate::api::{decode::decode_build_json, encode::encode_build_json};
     use serde_json::{Value, json};
+
+    #[test]
+    fn retired_tree_cannot_be_masked_by_overrides_or_reintroduced_by_export() {
+        let xml = r#"<PathOfBuilding2><Build level="20" className="Witch"/>
+            <Tree activeSpec="1"><Spec nodes="1" treeVersion="1_0"/>
+            <Spec nodes="2" treeVersion="0_5"/></Tree></PathOfBuilding2>"#;
+        let code = crate::encode_pob_code(xml).unwrap();
+        let error = decode_build_json(&code).unwrap_err();
+        assert_eq!(error.code, "unknown_tree_version");
+        assert!(error.message.contains("0_5"));
+        for request in [
+            json!({"character":{"class_name":"Witch"},"tree_version":"0_5"}),
+            json!({"pob_code":code,"tree_version":"1_0","allocated_nodes":[3]}),
+        ] {
+            let request = serde_json::from_value(request).unwrap();
+            assert_eq!(
+                parse_build_from_request(&request).unwrap_err().code,
+                "unknown_tree_version"
+            );
+        }
+        let request =
+            json!({"base_code":code,"character":{"class_name":"Witch"},"tree_version":"1_0"});
+        let result = encode_build_json(
+            &request.to_string(),
+            || Ok(std::rc::Rc::new(crate::synthetic_build_data())),
+            || Ok(std::rc::Rc::new(crate::synthetic_game())),
+            str::to_owned,
+        );
+        assert_eq!(result.unwrap_err().code, "unknown_tree_version");
+    }
 
     #[test]
     fn third_weapon_set_survives_structured_calculation_and_xml_roundtrip() {

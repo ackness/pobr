@@ -1,14 +1,7 @@
 //! PoB2 comparison / regression test aggregate binary.
 //!
-//! Two kinds of contract:
-//!   A) **Recorded PoB2 reference** — asserts externally recorded exact values
-//!      (PoB2 `player_stats` / oracle) against the active data
-//!      version. L3 agreement gates follow the pinned reference's data version;
-//!      historical fixtures keep their recorded identity. See the maintainer guide.
-//!   B) **Logic / smoke and native L2 snapshot** — relations, ranges,
-//!      determinism, and import correctness run against the
-//!      active `data_version()`. L2 separately
-//!      records native PoBR outputs under the exact runtime lock identity.
+//! Current build import, numerical invariants and native output snapshots.
+//! The separate pobr-parity crate checks the embedded reference values.
 //!
 //! Aggregated test binary: originally separate test files, merged into submodules
 //! (22→4) to cut the number of linked test binaries and speed up builds.

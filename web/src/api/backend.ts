@@ -101,7 +101,7 @@ export interface PobrBackend {
   ): Promise<string>;
   /** Current game planner format, one file per selected source loadout. */
   encodeBuildFile(request: BuildPlannerExportRequest): Promise<BuildPlannerExport>;
-  /** Current planner and legacy China-server .build JSON. */
+  /** Current planner .build JSON and WeGame share documents. */
   decodeBuildFile(content: string): Promise<BuildJson>;
   importTradeItems(items: unknown[]): Promise<TradeItemImportResult[]>;
   calculateBuild(request: CalculateBuildRequest): Promise<CalculateBuildResponse>;

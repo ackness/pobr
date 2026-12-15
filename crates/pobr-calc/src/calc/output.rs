@@ -482,7 +482,7 @@ pub struct OutputTable {
 
     // --- Defence extensions (W0.2 contract fields: default neutral 0; wired
     //     up incrementally by tracks A-F. golden reference =
-    //     examples/demo-bd-test/builds/*/meta.json::player_stats's same-named keys) ---
+    //     the same-named PlayerStat keys in current build exports) ---
     /// Base Spirit pool value (base × inc × more + Override, mirroring PoB2's doActorLifeManaSpirit).
     pub spirit: f64,
     /// Unreserved Spirit remainder (= spirit − spirit_reserved; vendor

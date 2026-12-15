@@ -109,10 +109,7 @@ where
     // Topology: skill id -> node definition plus undirected adjacency.
     let mut by_skill: BTreeMap<u32, &pobr_data::catalog::PassiveNodeDef> = BTreeMap::new();
     let mut adjacency: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
-    for node in data
-        .passive_nodes
-        .values()
-    {
+    for node in data.passive_nodes.values() {
         by_skill.insert(node.skill, node);
         for &target in &node.connections {
             adjacency.entry(node.skill).or_default().push(target);
@@ -397,12 +394,9 @@ pub fn apply_variant(
         .chain(&variant.deallocate_nodes)
         .any(|id| {
             previously_allocated.contains(id) != final_set.contains(id)
-                && data
-                    .passive_nodes
-                    .get(id)
-                    .is_some_and(|node| {
-                        node.kind == pobr_data::catalog::PassiveNodeKind::JewelSocket
-                    })
+                && data.passive_nodes.get(id).is_some_and(|node| {
+                    node.kind == pobr_data::catalog::PassiveNodeKind::JewelSocket
+                })
         });
     // Imported active socket jewels lose their socket identity in Build.jewels.
     // Reparse the original XML against the final allocation only when a socket

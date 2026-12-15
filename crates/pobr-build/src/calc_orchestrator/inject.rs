@@ -1377,11 +1377,10 @@ pub(super) fn stage_inject_jewels(
         // value truncated after rounding to two places. Granted sockets (Sinister
         // sockets) and equipment sockets are not "Jewel Socket Passive Skills";
         // a passive skill that holds a socket scales its jewel by its own effect.
-        let scale =
-            super::collect::jewel_socket_increase(*socket, ctx.scope.build, ctx.scope.data, || {
-                jewel_effect.increase_for(jewel)
-            })
-            .map(|inc| 1.0 + inc / 100.0);
+        let scale = super::collect::jewel_socket_increase(*socket, ctx.scope.data, || {
+            jewel_effect.increase_for(jewel)
+        })
+        .map(|inc| 1.0 + inc / 100.0);
         let mut mods: Vec<pobr_calc::Modifier> = Vec::new();
         for text in texts {
             let outcome = parse_ctx
@@ -1591,7 +1590,7 @@ pub(super) fn stage_inject_passives(
     //     the map is PoBR's equivalent of PoB2's `env.keystonesAdded` dedup
     //     (CalcPerform.lua:66-76; see the keystone_merge.rs module doc for the
     //     tree-path modelling difference).
-    session.set_keystone_mods(keystone_mod_map(build, data, &passive_nodes));
+    session.set_keystone_mods(keystone_mod_map(data, &passive_nodes));
     Ok(())
 }
 

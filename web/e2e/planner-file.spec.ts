@@ -42,17 +42,17 @@ test('planner file import, reload and browser export preserve hints and keep gea
   expect(after.state.socketGroups).toEqual(before.state.socketGroups);
 });
 
-test('legacy planner level validation preserves the current save and allows level 100 to reload', async ({ page }) => {
+test('current PoB file level validation preserves the current save and allows level 100 to reload', async ({ page }) => {
   await page.goto('/build');
   const levelInput = page.getByLabel('Level', { exact: true });
   await expect(levelInput).toBeEnabled({ timeout: 90_000 });
   const saved = () => page.evaluate(key => localStorage.getItem(key), STORAGE.workspace);
   const before = await saved();
-  const source = { name: '', ascendancy: 'Ranger1', passives: [{ id: 'melee18' }], skills: [], items: [] };
   for (const level of [0, 101, 100]) {
-    source.name = `Writer fixture Lv.${level}`;
+    const source = deflateSync(`<PathOfBuilding2><Build level="${level}" className="Ranger"/>
+      <Tree activeSpec="1"><Spec nodes="" treeVersion="1_0"/></Tree><Items/><Skills/></PathOfBuilding2>`).toString('base64url');
     await page.locator('input[type=file]').setInputFiles({
-      name: `Level ${level}.build`, mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(source)),
+      name: `Level ${level}.txt`, mimeType: 'text/plain', buffer: Buffer.from(source),
     });
     if (level === 100) break;
     await expect(page.locator('#bd-import-error')).toHaveText('Character level must be a whole number from 1 to 100.');

@@ -88,8 +88,6 @@ test('unwrapSkillDisplayName prevents markUntranslated and secondary-skill wrapp
   assert.deepEqual(unwrapSkillDisplayName(untranslatedZhCn, 'zh-CN'), { core: 'Spark', markedUntranslated: true });
   assert.deepEqual(unwrapSkillDisplayName(untranslatedZhTw, 'zh-TW'), { core: 'Spark', markedUntranslated: true });
   assert.equal(untranslated(unwrapSkillDisplayName(untranslatedZhCn, 'zh-CN').core), true);
-  assert.deepEqual(unwrapSkillDisplayName(`${untranslatedZhCn}（旧版）`, 'zh-CN'), { core: 'Spark', markedUntranslated: true });
-  assert.deepEqual(unwrapSkillDisplayName('冰冷穿透（舊版）', 'zh-TW'), { core: '冰冷穿透', markedUntranslated: false });
 
   const byId = new Map([
     ['NewSkillPlayer', { skill_id: 'NewSkillPlayer', name: 'NewSkillPlayer' }],

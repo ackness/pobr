@@ -142,7 +142,9 @@ pub fn passive_tree(
     build: &BuildData,
     tree_version: Option<&str>,
 ) -> Result<Vec<PassiveNodeView>, WebDataError> {
-    if let Some(version) = tree_version.map(str::trim).filter(|v| !v.is_empty() && *v != "Default")
+    if let Some(version) = tree_version
+        .map(str::trim)
+        .filter(|v| !v.is_empty() && *v != "Default")
         && version != game.tree_version()?
     {
         return Err(WebDataError::TreeUnavailable(version.to_owned()));

@@ -478,7 +478,7 @@ pub(in crate::calc_orchestrator) fn gem_property_bonuses(
         build,
         &allocated_ids,
         &granted_stats,
-        data.passive_nodes,
+        &data.passive_nodes,
     );
     // The configuration's lines: quest rewards and, read with a config
     // catalog only (as the calculation reads them), custom modifiers.
@@ -794,11 +794,7 @@ pub(crate) fn gemling_quality_flag(build: &Build, data: &BuildData) -> bool {
         .flat_map(|def| def.stats.iter().cloned())
         .collect();
     let allocated_ids: Vec<u32> = build.tree.allocated_nodes.iter().map(|id| id.0).collect();
-    pobr_rules::skill_env::gemling_quality_flag(
-        &allocated_ids,
-        &granted_stats,
-        data.passive_nodes,
-    )
+    pobr_rules::skill_env::gemling_quality_flag(&allocated_ids, &granted_stats, &data.passive_nodes)
 }
 
 /// Whether a GemProperty mod applies to the gem of a given granted effect (matching

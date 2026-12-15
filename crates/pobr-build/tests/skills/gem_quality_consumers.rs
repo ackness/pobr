@@ -317,11 +317,7 @@ fn blasphemy_quality_scales_only_its_compatible_enabled_curse() {
     let data = crate::test_data();
     let specs = |build: &Build| {
         let ids: Vec<_> = build.tree.allocated_nodes.iter().map(|id| id.0).collect();
-        let alt = gemling_quality_flag(
-            &ids,
-            &[],
-            &data.passive_nodes,
-        );
+        let alt = gemling_quality_flag(&ids, &[], &data.passive_nodes);
         buff_skill_specs(
             &mut StatMapCtx::data(data.stat_map_catalog.as_deref()),
             build,

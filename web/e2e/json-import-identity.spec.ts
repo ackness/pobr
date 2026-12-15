@@ -4,8 +4,8 @@ import { headlineDps } from './skillsAndCalcs';
 import { displayedRail, goTo, importInto, openBuild, openImport, openSupportSettings, selectStage, settled } from './buildLibrary';
 import { answerConfirm } from './confirmDialog';
 import { readFileSync } from 'node:fs';
-import { dataFile, dataVersion as version } from './gameData';
-import type { BuildJson, CalculateBuildRequest, CalculateBuildResponse, PassiveNode } from '../src/api/types';
+import { dataVersion as version } from './gameData';
+import type { BuildJson, CalculateBuildRequest, CalculateBuildResponse } from '../src/api/types';
 import type { SavedSession } from '../src/hooks/useBuildSession';
 import type { BuildWorkspace } from '../src/lib/buildWorkspace';
 import { bindT, type Lang } from '../src/lib/i18n';
@@ -15,14 +15,6 @@ import { matrixCell } from './tags';
 import { currentBuild } from './currentBuild';
 
 const frostBomb = currentBuild('frostBomb');
-const marketplaceBuild = {
-  name: 'Current marketplace caster Lv.98', ascendancy: 'Sorceress1',
-  passives: [{ id: 'witch595' }, { id: 'spells18' }, { id: 'intelligence11' }],
-  items: [{ inventory_id: 'Helm1', additional_text: 'Implicits: 0\n+85 to maximum Life' }],
-  skills: [{ id: 'Metadata/Items/Gems/SkillGemFireball', support_skills: [] }],
-};
-const marketplaceSource = JSON.stringify(marketplaceBuild);
-const passiveNodes: PassiveNode[] = JSON.parse(readFileSync(dataFile('base/passive_tree.json'), 'utf8'));
 type Envelope = SavedSession & { workspace: BuildWorkspace };
 type Destination = 'newBuild' | 'currentStage';
 interface BuildCapture {
@@ -202,7 +194,7 @@ for (const lang of ['en-US', 'zh-TW', 'zh-CN'] as const) {
       await openBuild(page);
       expect(await capture(page)).toEqual(before);
       await page.reload();
-      await expect(page.getByLabel(tt('build.level'), { exact: true })).toHaveValue('98', { timeout: 90_000 });
+      await expect(page.getByLabel(tt('build.level'), { exact: true })).toHaveValue(String(before.envelope.state.character.level), { timeout: 90_000 });
       await expectRestored(page, before);
     });
   }
@@ -268,7 +260,7 @@ test('external JSON files reject while malformed PoBR files retain their origina
   await expect(page.getByRole('alert').last()).toBeVisible();
   expect(await capture(page)).toEqual(before);
   await page.reload();
-  await expect(page.getByLabel('Level', { exact: true })).toHaveValue('98', { timeout: 90_000 });
+  await expect(page.getByLabel('Level', { exact: true })).toHaveValue(String(before.envelope.state.character.level), { timeout: 90_000 });
   await expectRestored(page, before);
 });
 
@@ -363,31 +355,30 @@ async function checkDecodedImport(page: Page, source: string) {
   expect(state.pobCode).toBeNull();
 }
 
-test('marketplace .build keeps current character, passives, equipment and gems through file import and reload', async ({ page }) => {
+test('current WeGame character, passives, equipment and gems agree across file import, paste and reload', async ({ page }) => {
+  const source = JSON.stringify({ ...wegameCaster, role: { level: 98, class_name: 'Stormweaver' } });
   await frostWorkspace(page);
   const before = await saved(page);
   await openImport(page);
-  await page.locator('input[type=file]').setInputFiles({ name: 'Current marketplace caster.build', mimeType: 'application/json', buffer: Buffer.from(marketplaceSource) });
+  await page.locator('input[type=file]').setInputFiles({ name: 'Current WeGame caster.json', mimeType: 'application/json', buffer: Buffer.from(source) });
   await expect(page.locator('#ov-title')).toBeVisible({ timeout: 90_000 });
   await settled(page);
   await pinned(page);
-  await checkDecodedImport(page, marketplaceSource);
+  await checkDecodedImport(page, source);
   const after = await capture(page);
   expect(after.envelope.workspace.builds.slice(0, -1)).toEqual(before.workspace.builds);
   expect(after.envelope.state.character).toEqual({ level: 98, class_name: 'Sorceress', ascendancy_name: 'Stormweaver' });
-  const sourceSlugs = new Set(marketplaceBuild.passives.map(passive => passive.id));
-  expect(after.envelope.state.allocatedNodes).toEqual([...new Set(passiveNodes
-    .filter(node => sourceSlugs.has(node.id)).map(node => node.skill))].sort((a, b) => a - b));
-  expect(after.envelope.state.items.find(item => item.slot === 'helmet')!.text).toContain(marketplaceBuild.items[0].additional_text);
+  expect(after.envelope.state.allocatedNodes).toEqual([...wegameCaster.talent_tree.hashes].sort((a, b) => a - b));
+  expect(after.envelope.state.items.find(item => item.slot === 'ring1')!.text).toContain(wegameCaster.equipments[0].explicitMods[1]);
   // Identity of real imported content, not merely collection length/no throw.
   expect(after.envelope.state.socketGroups.flatMap(group => group.gems.map(gem => gem.skill_id))).toContain('FireballPlayer');
   await page.reload();
   await expect(page.locator('#ov-title')).toBeVisible({ timeout: 90_000 });
   await expectRestored(page, after);
   await openBuild(page);
-  await importSource(page, marketplaceSource);
+  await importSource(page, source);
   await pinned(page);
-  await checkDecodedImport(page, marketplaceSource);
+  await checkDecodedImport(page, source);
   const pasted = await capture(page);
   const pastedContent = restoredSnapshot(pasted);
   const fileContent = restoredSnapshot(after);
@@ -410,21 +401,11 @@ test('marketplace .build keeps current character, passives, equipment and gems t
   expect(pastedContent.displayed).toEqual(fileContent.displayed);
 });
 
-test('legacy typed empty collections remain valid without optional name or ascendancy and WeGame JSON remains supported', async ({ page }) => {
+test('retired equipment JSON leaves the active build intact and WeGame remains supported', async ({ page }) => {
   await frostWorkspace(page);
-  const before = await saved(page);
-  const empty = JSON.stringify({ passives: [], items: [], skills: [] });
-  await importSource(page, empty);
-  await checkDecodedImport(page, empty);
-  const emptyState = await capture(page);
-  expect(emptyState.envelope.state.character).toEqual({ level: 1, class_name: '', ascendancy_name: '' });
-  expect(emptyState.envelope.state.allocatedNodes).toEqual([]);
-  expect(emptyState.envelope.state.items).toEqual([]);
-  expect(emptyState.envelope.state.socketGroups).toEqual([]);
-  expect(emptyState.envelope.workspace.builds.slice(0, -1)).toEqual(before.workspace.builds);
-  await page.reload();
-  await expect(page.getByLabel('Level', { exact: true })).toHaveValue('1', { timeout: 90_000 });
-  await expectRestored(page, emptyState);
+  const before = await capture(page);
+  const old = JSON.stringify({ passives: [], items: [], skills: [] });
+  await rejectPaste(page, old, 'newBuild', before);
   await importSource(page, JSON.stringify(wegameCaster));
   await checkDecodedImport(page, JSON.stringify(wegameCaster));
   const wegame = await capture(page);
@@ -490,7 +471,7 @@ test('proper pobr-build file and confirmed workspace backup preserve all stages 
   await selectStage(page, 'Review imports');
   await expectRestored(page, shared);
   await page.reload();
-  await expect(page.getByLabel('Level', { exact: true })).toHaveValue('98', { timeout: 90_000 });
+  await expect(page.getByLabel('Level', { exact: true })).toHaveValue(String(shared.envelope.state.character.level), { timeout: 90_000 });
   await expectRestored(page, shared);
   // The exact version-1 shape rejected by paste remains legitimate as a file.
   const sessionFile: SavedSession = { version: 1, state: structuredClone(raw.state), notes: 'Explicit saved-session replacement' };

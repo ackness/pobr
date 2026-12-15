@@ -170,7 +170,7 @@ pub(in crate::calc_orchestrator) fn slot_bonus_effect_scales(
     let jewel_effect =
         pobr_rules::skill_env::CorruptedJewelEffect::from_jewels(build.jewel_items());
     for (socket, jewel) in &build.jewels {
-        let inc = super::super::collect::jewel_socket_increase(*socket, build, data, || {
+        let inc = super::super::collect::jewel_socket_increase(*socket, data, || {
             jewel_effect.increase_for(jewel)
         });
         let scale = 1.0 + inc.unwrap_or(0.0) / 100.0;

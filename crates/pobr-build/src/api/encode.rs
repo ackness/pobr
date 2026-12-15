@@ -166,8 +166,7 @@ where
                 } else {
                     let xml = decode_pob_code(baseline)
                         .map_err(|e| ApiError::decode_error(e.to_string()))?;
-                    let raw = crate::parse_raw_items_view(&xml)
-                        .map_err(|e| ApiError::decode_error(e.to_string()))?;
+                    let raw = crate::parse_raw_items_view(&xml).map_err(ApiError::build_xml)?;
                     raw.flasks
                         .into_iter()
                         .map(|(slot, text)| UtilitySlotInput {
@@ -395,6 +394,7 @@ where
     {
         Some(code) => match decode_pob_code(code) {
             Ok(base) => {
+                crate::xml_build::check_build_trees(&base).map_err(ApiError::build_xml)?;
                 crate::xml_merge::merge_preserving_hidden_weapons(&base, &xml, source_weapon_sets)
                     .map_err(ApiError::bad_request)?
             }

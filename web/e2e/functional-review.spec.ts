@@ -59,7 +59,9 @@ test('item drafts survive slot and page switches; cancel discards them and savin
 test('jewel drafts survive navigation and unallocating removes both the socket point and its jewel', async ({ page }) => {
   await start(page, frostBomb);
   await goTo(page, 'Tree');
-  const node = page.locator('circle[data-skill-id="7960"]');
+  // The Knight's socket next to Tolerant Equipment is a leaf on this route.
+  const socketId = 36044;
+  const node = page.locator(`circle[data-skill-id="${socketId}"]`);
   await expect(node).toHaveClass(/node-allocated/);
   await node.dispatchEvent('click');
   const draft = 'Rarity: RARE\nJewel Draft\nSapphire\n10% increased maximum Energy Shield';
@@ -68,12 +70,12 @@ test('jewel drafts survive navigation and unallocating removes both the socket p
   await goTo(page, 'Tree');
   await expect(page.getByRole('textbox', { name: 'Jewel socket', exact: true })).toHaveValue(draft);
   await page.getByRole('button', { name: 'Apply changes', exact: true }).click();
-  await expect.poll(async () => (await saved(page)).jewels.find((j: { socket_node: number }) => j.socket_node === 7960)?.text).toBe(draft);
+  await expect.poll(async () => (await saved(page)).jewels.find((j: { socket_node: number }) => j.socket_node === socketId)?.text).toBe(draft);
   await node.dispatchEvent('click');
   await page.getByRole('button', { name: 'Unallocate socket', exact: true }).click();
   await expect(node).not.toHaveClass(/node-allocated/);
-  expect((await saved(page)).allocatedNodes).not.toContain(7960);
-  expect((await saved(page)).jewels.some((j: { socket_node: number }) => j.socket_node === 7960)).toBe(false);
+  expect((await saved(page)).allocatedNodes).not.toContain(socketId);
+  expect((await saved(page)).jewels.some((j: { socket_node: number }) => j.socket_node === socketId)).toBe(false);
   await expect(page.locator('.shell-alert')).toHaveCount(0);
 });
 

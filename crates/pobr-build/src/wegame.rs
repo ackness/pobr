@@ -617,11 +617,7 @@ struct ProfileNames {
 
 /// Only current Simplified Chinese names are authoritative for a Tencent profile.
 /// A base ID can be reused with a different English name between patches.
-fn profile_names(
-    data: &BuildData,
-    legacy: &BTreeMap<String, String>,
-    scopes: ProfileScopes,
-) -> ProfileNames {
+fn profile_names(data: &BuildData, scopes: ProfileScopes) -> ProfileNames {
     let mut names = ProfileNames::default();
     for (id, [source, localized]) in scopes.bases {
         let (Some(english), Some(localized)) = (source, localized) else {
@@ -651,20 +647,16 @@ fn profile_names(
                 .or_insert(Some(english));
         }
     }
-    // Keep older saved shares and English input readable. A historical alias
-    // must not introduce a second candidate for a current, verified name.
-    let mut fallback = GemNames::new();
+    // English imports must resolve to a current effect, too.
     for gem in data.skill_gems.values() {
-        if let Some(effect) = &gem.granted_effect_id {
-            for name in [legacy.get(&gem.id), data.base_item_names.get(&gem.id)]
-                .into_iter()
-                .flatten()
-            {
-                fallback
-                    .entry((name.clone(), gem.is_support))
-                    .or_default()
-                    .insert(effect.clone());
-            }
+        if let (Some(effect), Some(name)) =
+            (&gem.granted_effect_id, data.base_item_names.get(&gem.id))
+        {
+            names
+                .gems
+                .entry((name.clone(), gem.is_support))
+                .or_default()
+                .insert(effect.clone());
         }
     }
     let item_only = |effect: &str| {
@@ -674,14 +666,6 @@ fn profile_names(
                 .iter()
                 .any(|variant| variant.granted_effect_id == effect)
     };
-    // A partial catalog can list just the version granted by an item.
-    // A regular gem in the older dictionary still takes precedence over that.
-    for (key, effects) in fallback {
-        let current = names.gems.entry(key).or_default();
-        if current.iter().all(|effect| item_only(effect)) {
-            current.extend(effects);
-        }
-    }
     for effects in names.gems.values_mut() {
         if effects.len() > 1 && effects.iter().any(|effect| !item_only(effect)) {
             effects.retain(|effect| !item_only(effect));
@@ -813,11 +797,10 @@ pub fn decode_wegame_share<E>(
         }
     }
     let game_opt = || Some(Rc::clone(&game));
-    let legacy = game.base_item_names(WEGAME_LOCALE)?;
     let display = game
         .locale_file::<ProfileDisplayTexts>(WEGAME_LOCALE, "display_texts.json")?
         .unwrap_or_default();
-    let ProfileNames { gems: names, bases } = profile_names(&data, &legacy, display.scopes);
+    let ProfileNames { gems: names, bases } = profile_names(&data, display.scopes);
     let ctx = ItemContext {
         profile_bases: bases,
         ..ItemContext::new(&game_opt, &translate_line)
@@ -1016,7 +999,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn profile_joins_scoped_names_by_id_and_current_english_before_old_aliases() {
+    fn profile_joins_only_current_gems_and_keeps_ambiguous_names_unresolved() {
         let mut data = BuildData::empty();
         for (id, name, effect, support) in [
             ("sword", "Slash", "SlashPlayer", false),
@@ -1035,21 +1018,16 @@ mod tests {
                 .unwrap(),
             );
         }
-        let legacy = BTreeMap::from([
-            ("sword".into(), "旧译".into()),
-            ("renamed".into(), "挥砍".into()),
-        ]);
         let scopes: ProfileScopes = serde_json::from_value(json!({"BaseItemTypes.Name": {
             "sword": ["Slash", "挥砍"], "unique": ["Slash", "挥砍"],
             "support": ["Support", "挥砍"], "renamed": ["Old", "过时"],
             "other": ["Other", null]
         }}))
         .unwrap();
-        let names = profile_names(&data, &legacy, scopes);
+        let names = profile_names(&data, scopes);
         for (name, support, effect) in [
             ("挥砍", false, "SlashPlayer"),
             ("挥砍", true, "SupportPlayer"),
-            ("旧译", false, "SlashPlayer"),
             ("New", false, "NewPlayer"),
         ] {
             assert_eq!(
@@ -1059,21 +1037,13 @@ mod tests {
         }
         assert!(!names.gems.contains_key(&("过时".into(), false)));
 
-        let partial = serde_json::from_value(json!({"BaseItemTypes.Name": {
-            "unique": ["Slash", "旧译"]
-        }}))
-        .unwrap();
-        let names = profile_names(&data, &legacy, partial);
-        assert_eq!(
-            names.gems[&("旧译".into(), false)],
-            BTreeSet::from(["SlashPlayer".into()])
-        );
+        assert!(!names.gems.contains_key(&("旧译".into(), false)));
 
         let scopes = serde_json::from_value(json!({"BaseItemTypes.Name": {
             "sword": ["Slash", "重名"], "other": ["Other", "重名"]
         }}))
         .unwrap();
-        let names = profile_names(&data, &legacy, scopes);
+        let names = profile_names(&data, scopes);
         let mut warnings = BTreeSet::new();
         let unresolved = gem(&json!({"baseType":"重名"}), &names.gems, &mut warnings).unwrap();
         assert!(unresolved.skill_id.is_empty());
@@ -1092,7 +1062,7 @@ mod tests {
         }}))
         .unwrap();
         let ctx = ItemContext {
-            profile_bases: profile_names(&data, &BTreeMap::new(), scopes).bases,
+            profile_bases: profile_names(&data, scopes).bases,
             ..ItemContext::new(&|| None, &|_| Some("Legacy Sword".into()))
         };
         let mut warnings = BTreeSet::new();

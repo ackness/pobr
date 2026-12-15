@@ -130,7 +130,6 @@ impl LosslessValue {
             }
         }
     }
-
 }
 
 pub(crate) fn write_json_string(s: &str, out: &mut String) {

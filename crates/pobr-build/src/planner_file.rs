@@ -409,9 +409,8 @@ pub fn encode_planner_files<E>(
     let map_decode_error = |error: LoadoutDecodeError| -> PlannerError<E> {
         match error {
             LoadoutDecodeError::Xml(crate::error::XmlError::UnsupportedTree(_))
-            | LoadoutDecodeError::MissingConfig | LoadoutDecodeError::MissingSkill => {
-                PlannerError::BadRequest(error.to_string())
-            }
+            | LoadoutDecodeError::MissingConfig
+            | LoadoutDecodeError::MissingSkill => PlannerError::BadRequest(error.to_string()),
             other => PlannerError::Decode(other.to_string()),
         }
     };

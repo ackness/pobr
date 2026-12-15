@@ -9,7 +9,7 @@
 //! - [`build`] — [`Build`] in-memory state (uses REAL `pobr_data` types + a simplified [`SocketGroup`]).
 //! - [`xml_serde`] — PoB Build XML header parsing (quick-xml).
 //! - [`xml_write`] — deterministic PoB Build XML export from edit state.
-//! - [`build_file`] — decoded build DTOs, legacy China-server `.build` decoder, and `.build`/WeGame dispatch.
+//! - [`build_file`] — decoded build DTOs and Build Planner / WeGame dispatch.
 //! - [`planner_file`] — game planner `.build` import/export interpretation (grammar, validation, hints).
 //! - [`wegame`] — public WeGame share and trade/profile item JSON import domain.
 //! - [`item_edit`] — shared item augment, rune reforge, unique draft, and crafting orchestration.

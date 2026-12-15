@@ -228,7 +228,7 @@ fn passive_tree_rejects_noncurrent_versions() {
             panic!("passive tree unexpectedly accepted {version}");
         };
         let error = parse_api_error(error);
-        assert_eq!(error["code"], "bad_request");
+        assert_eq!(error["code"], "unknown_tree_version");
         assert!(error["message"].as_str().unwrap().contains(version));
     }
 }

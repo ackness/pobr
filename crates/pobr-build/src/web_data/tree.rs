@@ -161,7 +161,9 @@ pub fn reconcile_jewel_allocation(
     build: &BuildData,
     req: &ReconcileJewelAllocationRequest,
 ) -> Result<ReconcileJewelAllocationResult, WebDataError> {
-    if let Some(v) = &req.tree_version && !pobr_gamedata::supported_build_tree(v) {
+    if let Some(v) = &req.tree_version
+        && !pobr_gamedata::supported_build_tree(v)
+    {
         return Err(WebDataError::TreeUnavailable(v.clone()));
     }
     if req.before_grants.is_empty() {
@@ -190,7 +192,9 @@ pub fn check_tree_connectivity(
     build: &BuildData,
     req: &TreeConnectivityRequest,
 ) -> Result<TreeConnectivityResult, WebDataError> {
-    if let Some(v) = &req.tree_version && !pobr_gamedata::supported_build_tree(v) {
+    if let Some(v) = &req.tree_version
+        && !pobr_gamedata::supported_build_tree(v)
+    {
         return Err(WebDataError::TreeUnavailable(v.clone()));
     }
     let nodes = &build.passive_nodes;

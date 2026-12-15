@@ -38,7 +38,7 @@ pub enum WebDataError {
     /// A required or declared snapshot file could not be loaded or parsed.
     #[error(transparent)]
     Data(#[from] LoadError),
-    /// A requested historical passive tree version is not present in the pack.
+    /// The requested tree version is not current.
     #[error("Passive tree {0} is unavailable in the loaded data.")]
     TreeUnavailable(String),
     /// A declared display/description sidecar failed shape or identity checks.

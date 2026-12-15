@@ -277,6 +277,7 @@ pub fn manage_loadout_json(request_json: &str) -> Result<String, ApiError> {
         .map_err(|e| ApiError::bad_request(format!("parse request: {e}")))?;
     let xml = decode_pob_code(req.code.trim())
         .map_err(|e| ApiError::decode_error(format!("decode build code: {e}")))?;
+    crate::xml_build::check_build_trees(&xml).map_err(ApiError::build_xml)?;
     let active = active_selection(&xml);
     if let Some(kind) = &req.kind {
         let (kind, id) = match kind.as_str() {
@@ -383,7 +384,9 @@ pub fn manage_loadout_json(request_json: &str) -> Result<String, ApiError> {
 
 fn decode_selected(code: &str, sel: &SetSelection) -> Result<(BuildJson, String), ApiError> {
     let (build, xml) = decode_selected_build(code, sel).map_err(|error| match error {
-        LoadoutDecodeError::Xml(crate::error::XmlError::UnsupportedTree(v)) => ApiError::unsupported_tree(&v),
+        LoadoutDecodeError::Xml(crate::error::XmlError::UnsupportedTree(v)) => {
+            ApiError::unsupported_tree(&v)
+        }
         LoadoutDecodeError::MissingConfig | LoadoutDecodeError::MissingSkill => {
             ApiError::bad_request(error.to_string())
         }

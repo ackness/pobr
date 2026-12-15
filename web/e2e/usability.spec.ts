@@ -6,6 +6,7 @@ import { deflateSync } from 'node:zlib';
 import { animationsSettled } from './buildLibrary';
 import { SMOKE } from './tags';
 import { currentBuild } from './currentBuild';
+import { t } from '../src/lib/i18n';
 
 const saved = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem('pobr-v2-build-state')!));
 
@@ -71,7 +72,7 @@ test('an unsupported passive tree version leaves the current build intact', asyn
   await field.fill(oldTree);
   await page.locator('.import-submit').click();
   const error = page.locator('.bd-import-error');
-  await expect(error).toContainText(/(?:unsupported.*tree|tree.*(?:unsupported|not supported))/is);
+  await expect(error).toHaveText(t('en-US', 'build.unsupportedTreeVersion'));
   await expect(field).toBeFocused();
   await expect(field).toHaveValue(oldTree);
   expect(await saved(page)).toEqual(before);

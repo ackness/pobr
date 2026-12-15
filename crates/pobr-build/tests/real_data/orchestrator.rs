@@ -1605,7 +1605,10 @@ pub fn trigger_subcalc_preserves_disabled_group_positions() {
 pub fn trigger_subcalc_resolves_named_gems_before_scoped_quality() {
     let mut data = repo_data();
     let quality_node = 11641;
-    data.passive_nodes.get_mut(&quality_node).unwrap().native_stats = None;
+    data.passive_nodes
+        .get_mut(&quality_node)
+        .unwrap()
+        .native_stats = None;
     let mut build = trigger_boundary_build("BoneshatterPlayer");
     build.tree.allocated_nodes = vec![NodeId(quality_node)];
     let mut named = build.clone();
@@ -1615,10 +1618,7 @@ pub fn trigger_subcalc_resolves_named_gems_before_scoped_quality() {
         "+2% to Quality of all Attack Skills",
         "+2% to Quality of all Skills with a Strength requirement",
     ] {
-        data.passive_nodes
-            .get_mut(&quality_node)
-            .unwrap()
-            .stats = vec![modifier.into()];
+        data.passive_nodes.get_mut(&quality_node).unwrap().stats = vec![modifier.into()];
         let options = DataOrchestratorOptions::default();
         let explicit = calculate_with_data_session(&build, &data, &options).unwrap();
         let resolved = calculate_with_data_session(&named, &data, &options).unwrap();

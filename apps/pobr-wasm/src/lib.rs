@@ -33,9 +33,8 @@ pub use build_api::{
     check_tree_connectivity_json, class_names_json, config_options_json, enemy_presets_json,
     gem_descriptions_json, jewel_bases_json, localize_lines_detailed_json,
     localize_names_detailed_json, localized_gem_catalog_json, localized_item_crafting_catalog_json,
-    passive_tree_json, passive_tree_meta_json,
-    preview_tree_edit_json, reconcile_jewel_allocation_json, support_groups_compatible_json,
-    trade_catalog_json,
+    passive_tree_json, passive_tree_meta_json, preview_tree_edit_json,
+    reconcile_jewel_allocation_json, support_groups_compatible_json, trade_catalog_json,
 };
 pub use session::calculate_json;
 pub use state::{
@@ -49,7 +48,7 @@ pub use state::{
 /// compares them at boot (see [`wasm::schema_version`]); a mismatch prompts
 /// a hard refresh — closing the door on "stale frontend cache + new wasm
 /// assets" silently breaking.
-pub const SCHEMA_VERSION: u32 = 26;
+pub const SCHEMA_VERSION: u32 = 27;
 
 /// wasm-bindgen bindings: compiled only under the `wasm` feature, exposing
 /// functions with the same names as the host API to JS.
@@ -213,7 +212,7 @@ pub mod wasm {
         crate::build_api::encode_build_file_json(request).map_err(|err| JsError::new(&err))
     }
 
-    /// JS entry point: `decodeBuildFileJson(content) -> string` (a game planner or legacy `.build` file -> a structured build).
+    /// JS entry point: `decodeBuildFileJson(content) -> string` (a game planner file or WeGame share -> a structured build).
     #[wasm_bindgen(js_name = decodeBuildFileJson)]
     pub fn decode_build_file_json(content: &str) -> Result<String, JsError> {
         crate::build_api::decode_build_file_json(content).map_err(|err| JsError::new(&err))

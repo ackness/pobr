@@ -460,7 +460,7 @@ test('strict saved-file rejection stays local and external decoder rejection als
   const before = await capture(page);
   await openBuild(page);
   await openImport(page);
-  const damaged = { version: 1, notes: 'Saved identity wins over valid legacy collections', state: null, passives: [], items: [], skills: [] };
+  const damaged = { version: 1, notes: 'Saved identity wins over retired equipment fields', state: null, passives: [], items: [], skills: [] };
   await page.locator('input[type=file]').setInputFiles({ name: 'damaged-saved-session.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(damaged)) });
   await expect(page.getByRole('alert').last()).toBeVisible();
   expect(await capture(page)).toEqual(before);
@@ -514,7 +514,7 @@ for (const lang of ['en-US', 'zh-TW', 'zh-CN'] as const) {
       const rejectedSource = JSON.stringify(before.envelope);
       let rawImportError = '';
       try { backend.decodeBuildFileJson(rejectedSource); } catch (error) { rawImportError = formatApiError(error); }
-      expect(rawImportError).toContain('passives');
+      expect(rawImportError).toBe('Unsupported build document. Expected a current planner file or WeGame share.');
       await openTree(page, lang);
       await expect(run(page, 'route', lang)).toBeDisabled();
       await expect(run(page, 'joint', lang)).toBeDisabled();

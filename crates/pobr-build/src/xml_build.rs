@@ -786,6 +786,11 @@ struct ParsedPassives {
     tree_version: Option<String>,
 }
 
+/// Also validate inactive specs before reusing original XML for a merge or edit.
+pub(crate) fn check_build_trees(xml: &str) -> Result<(), XmlError> {
+    parse_passive_nodes(xml, 1).map(|_| ())
+}
+
 fn parse_passive_nodes(xml: &str, weapon_set: u8) -> Result<ParsedPassives, XmlError> {
     let mut reader = Reader::from_str(xml);
     reader.config_mut().trim_text(true);
