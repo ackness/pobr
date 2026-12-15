@@ -25,7 +25,7 @@ use pobr_data::prelude::*;
 
 use crate::{CalcConfig, ModDb};
 
-use super::Env;
+use super::{Env, OutputTable};
 
 /// KeywordPopups Armour Break: break against Normal monsters is tripled and
 /// against Magic monsters is doubled.
@@ -442,33 +442,42 @@ pub(crate) fn landed_hit_rate(env: &Env) -> f64 {
     out.effective_action_rate.max(0.0) * multiplier * out.hit_chance.clamp(0.0, 1.0)
 }
 
-/// Average dealt damage per hit by type: the effective pass's mitigated
-/// averages (crit-weighted, before hit chance), or the stored averages in
-/// panel mode; alternating hands contribute equally per hit.
-fn dealt_damage(env: &Env, combined: &[(DamageType, f64)]) -> Vec<(DamageType, f64)> {
-    let out = &env.player.output;
-    let pick = |mitigated: &[(DamageType, f64)], stored: &[(DamageType, f64)]| {
-        if mitigated.is_empty() {
-            stored.to_vec()
-        } else {
-            mitigated.to_vec()
-        }
-    };
-    let hands: Vec<_> = out
-        .main_hand
-        .iter()
-        .chain(out.off_hand.iter())
-        .map(|hand| pick(&hand.mitigated_avg, &hand.stored_combined_avg))
-        .collect();
-    let parts = if hands.is_empty() {
-        vec![combined.to_vec()]
+/// Both alternating and simultaneous dual attacks attempt one hit from each
+/// hand per pair. Divide each hand's chance by the expected landed hits per pair.
+fn landed_hand_weights(out: &OutputTable) -> [f64; 2] {
+    let chances = [&out.main_hand, &out.off_hand]
+        .map(|hand| hand.as_ref().map_or(0.0, |hand| hand.hit_chance));
+    let total: f64 = chances.iter().sum();
+    if total > 0.0 {
+        chances.map(|chance| chance / total)
     } else {
-        hands
-    };
+        [0.0; 2]
+    }
+}
+
+/// Average damage per landed hit by type, using mitigated averages in effective
+/// mode and stored averages in panel mode.
+fn dealt_damage(
+    out: &OutputTable,
+    combined: &[(DamageType, f64)],
+    weights: [f64; 2],
+) -> Vec<(DamageType, f64)> {
+    if out.main_hand.is_none() && out.off_hand.is_none() {
+        return combined.to_vec();
+    }
     let mut totals: Vec<(DamageType, f64)> = Vec::new();
-    for part in &parts {
-        for &(kind, damage) in part {
-            let share = damage / parts.len() as f64;
+    for (hand, weight) in [&out.main_hand, &out.off_hand].into_iter().zip(weights) {
+        let Some(hand) = hand else { continue };
+        if weight == 0.0 {
+            continue;
+        }
+        let damage_by_type = if hand.mitigated_avg.is_empty() {
+            &hand.stored_combined_avg
+        } else {
+            &hand.mitigated_avg
+        };
+        for &(kind, damage) in damage_by_type {
+            let share = damage * weight;
             match totals.iter_mut().find(|(k, _)| *k == kind) {
                 Some(entry) => entry.1 += share,
                 None => totals.push((kind, share)),
@@ -478,7 +487,7 @@ fn dealt_damage(env: &Env, combined: &[(DamageType, f64)]) -> Vec<(DamageType, f
     totals
 }
 
-fn flat_armour_break(env: &Env, cfg: &CalcConfig) -> f64 {
+fn flat_armour_break(env: &Env, cfg: &CalcConfig, [main, off]: [f64; 2]) -> f64 {
     let db = &env.player.mod_db;
     let name = "ArmourBreakPerHit";
     let has_weapon_break = !env.hand_sources.is_empty()
@@ -496,24 +505,17 @@ fn flat_armour_break(env: &Env, cfg: &CalcConfig) -> f64 {
         return base(db, cfg, name);
     }
 
-    // Both alternating and simultaneous dual attacks attempt one hit from each
-    // hand per pair. Weight each hand's flat break by its share of landed hits.
-    let out = &env.player.output;
-    let mut landed = 0.0;
     let mut broken = 0.0;
     for (hand, scope, _) in super::perform::pass_scopes(env) {
-        let output = match hand {
-            crate::HandTag::Single | crate::HandTag::MainHand => out.main_hand.as_ref(),
-            crate::HandTag::OffHand => out.off_hand.as_ref(),
+        let weight = match hand {
+            crate::HandTag::Single | crate::HandTag::MainHand => main,
+            crate::HandTag::OffHand => off,
         };
-        let Some(output) = output else { continue };
-        let weight = output.hit_chance;
         if weight > 0.0 {
-            landed += weight;
             broken += weight * base(db, &hit_cfg(&scope), name);
         }
     }
-    if landed > 0.0 { broken / landed } else { 0.0 }
+    broken
 }
 
 fn armour_break_terms(
@@ -534,7 +536,9 @@ fn armour_break_terms(
             ..Default::default()
         };
     }
-    let damage = dealt_damage(env, combined);
+    let out = &env.player.output;
+    let weights = landed_hand_weights(out);
+    let damage = dealt_damage(out, combined, weights);
     let total: f64 = damage.iter().map(|(_, d)| d).sum();
     let mut from_damage = Vec::new();
     for (kind, name) in DAMAGE_BREAK {
@@ -557,7 +561,6 @@ fn armour_break_terms(
     // critical share of the crit-weighted average, c·m / (1 − c + c·m).
     let percent = base(db, &cfg, PHYSICAL_CRIT_DAMAGE_BREAK);
     if percent != 0.0 {
-        let out = &env.player.output;
         let c = out.crit_chance.clamp(0.0, 1.0);
         let m = out.crit_multiplier.max(0.0);
         let effect = 1.0 - c + c * m;
@@ -585,7 +588,7 @@ fn armour_break_terms(
         ARMOUR_BREAK_VS_NORMAL
     };
     ArmourBreakTerms {
-        flat: flat_armour_break(env, &cfg),
+        flat: flat_armour_break(env, &cfg, weights),
         from_damage,
         increased: db.sum_by_name(ModType::Inc, &cfg, &names),
         more: db.more_by_name(&cfg, &names),
@@ -781,5 +784,39 @@ mod tests {
         assert_eq!(t.per_hit(), 300.0);
         assert_eq!(t.hits_to_fully_break(), 4.0);
         assert_eq!(t.time_to_fully_break(), 2.0);
+    }
+
+    #[test]
+    fn flat_and_damage_based_armour_break_share_landed_hit_weights() {
+        use crate::calc::{Actor, ActorBaseStats, HandOutput, HandSource, WeaponBase};
+        use crate::{ModTag, Modifier};
+
+        let mut env = Env::new(Actor::new(80, ActorBaseStats::default()));
+        env.hand_sources = vec![
+            HandSource::main_hand(WeaponBase::default()),
+            HandSource::off_hand(WeaponBase::default()),
+        ];
+        env.player.output.main_hand = Some(HandOutput {
+            hit_chance: 0.9,
+            mitigated_avg: vec![(DamageType::Physical, 1000.0)],
+            ..Default::default()
+        });
+        env.player.output.off_hand = Some(HandOutput {
+            hit_chance: 0.5,
+            mitigated_avg: vec![(DamageType::Physical, 100.0)],
+            ..Default::default()
+        });
+        env.enemy.mod_db.add_mod(Modifier::flag("Condition:Rare"));
+        // MaceImplicitLocalArmourBreakOnHit2 and AbyssMod1HMaceAmanamuSuffixBreakPercentArmourPhysicalDamage.
+        env.player.mod_db.add_list([
+            Modifier::number("ArmourBreakPerHit", ModType::Base, 224.0)
+                .with_tag(ModTag::condition("MainHandAttack", false)),
+            Modifier::number("PhysicalDamageAsArmourBreak", ModType::Base, 4.0),
+        ]);
+
+        let terms = armour_break_terms(&env, &[], 1.4);
+        assert!((terms.flat - 144.0).abs() < 1e-9);
+        assert!((terms.from_damage[0].1 - 950.0 / 1.4).abs() < 1e-9);
+        assert!((terms.per_hit() - 171.14285714285714).abs() < 1e-9);
     }
 }
