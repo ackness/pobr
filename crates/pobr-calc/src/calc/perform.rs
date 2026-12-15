@@ -129,6 +129,12 @@ pub fn perform(env: &mut Env) -> Result<(), CalcError> {
         env.cfg
             .set_pass_condition(super::PassCondition::Empowered, true);
     }
+    let damage_with_shades = env
+        .player
+        .mod_db
+        .flag(&env.cfg, "Condition:DamageWithShades");
+    env.cfg
+        .set_pass_condition(super::PassCondition::DamageWithShades, damage_with_shades);
 
     apply_resistance_scaled_defences(env);
 
@@ -607,6 +613,8 @@ pub fn minion_cfg(env: &Env, minion: &super::Actor) -> CalcConfig {
     cfg.set_pass_condition(super::PassCondition::SpellPaysLife, false);
     cfg.conditions
         .remove(super::PassCondition::Empowered.as_str());
+    cfg.conditions
+        .remove(super::PassCondition::DamageWithShades.as_str());
     // The shared resistance pass reads the actor's inherent maximum.
     // A minion uses the monster default (75%), independent of the player.
     // This is the one place a configuration's shared constants are edited, so only

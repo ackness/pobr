@@ -1,5 +1,4 @@
 node.10169	Unaffected by [Bleeding]
-node.1022	12% increased damage with [Shade|Shades]
 node.10371	Skills can store up to double their maximum [Glory]
 node.10371	[Banner|Banners] gain 5 [Glory] per second
 node.10414	Skills that consume [Darkness] count as consuming 8% increased amount of [Darkness]
@@ -20,7 +19,6 @@ node.11578	[Shock|Shocking] [Hit|Hits] have a 50% chance to also Shock enemies i
 node.11641	Grants Skill: <underline>{Virtuous Barrier}
 node.11645	[Fragment] Skills have 10% increased Area of Effect per second of [DetonationTime|Detonation Time]
 node.11774	20% chance for Damage of Enemies [Hit|Hitting] you to be [Unlucky]
-node.1226	20% of Damage from [Hit|Hits] is taken from your nearest [Shade]'s Life before you
 node.1226	Grants Skill: <underline>{Scapegoat}
 node.12799	Gain 1 [ReapersTouch|Reaper's Touch] per [Power] of slain [MonsterRarity|Rare] or [MonsterRarity|Unique] Enemies
 node.12822	[Projectile|Projectiles] have 25% chance to [Fork] if you've dealt a [Melee] [Hit] in the past eight seconds
@@ -56,7 +54,6 @@ node.1594	[Plant|Overgrow] allied [Plant|Plants] in your [Presence] when you use
 node.15991	Immune to [Shock] while affected by an [Archon] [Buff]
 node.16276	Body Armour grants 60% increased [Glory] generation
 node.16506	20% increased [ElementalAilments|Elemental] [AilmentApplication|Ailment Application] if you have [Shapeshift|Shapeshifted] to an Animal form [Recently]
-node.17236	12% increased damage with [Shade|Shades]
 node.17330	20% chance for [Bleeding] to be [Aggravate|Aggravated] when Inflicted against Enemies on [JaggedGround|Jagged Ground]
 node.17356	Grants Skill: <underline>{Hollow Resonance}
 node.1739	Grants Skill: <underline>{Hollow Form}
@@ -325,7 +322,6 @@ node.55483	When you have both [BloodGladiator|Champion of Sarn] and [SandGladiat
 node.55796	[RevealWeakness|Reveal] [Weakness|Weaknesses] against [Rarity|Rare and Unique] enemies
 node.5580	Enemies Cannot [Leech] Life From you while you have a [Totem]
 node.5580	Your [Totem|Totems] apply [Ravenous] on [Hit] for 8 seconds
-node.55901	12% increased damage with [Shade|Shades]
 node.55958	Your [BloodGround|Blood Ground] applies [BloodFever|Blood Fever] on enemies, causing them to gain 2% of their maximum Life as [CorruptedBlood|Corrupted Blood] per second
 node.55982	15% increased [Impale] [BuffMagnitude|Magnitude] per [NecroticPoison|Necrotic Poison] on target, up to a maximum of 45%
 node.56112	Remove [Ignite] when you [Warcry]
@@ -374,10 +370,8 @@ node.63451	Gain an [Charges|Endurance Charge] when you [HeavyStun|Heavy Stun] a 
 node.63541	Prevent +15% of Damage from [Deflect|Deflected] [Critical] [Hit|Hits]
 node.64031	Grants Skill: <underline>{Unbound Avatar}
 node.64327	Your [HeavyStunPlayer|Heavy Stun] buildup empties 50% faster
-node.64340	12% increased damage with [Shade|Shades]
 node.64399	[Critical|Critical Hits] [ArmourBreak|Break] 25% increased [Armour|Armour]
 node.64591	Grants Skill: <underline>{Ruzhan's Gambit}
-node.64705	12% increased damage with [Shade|Shades]
 node.64770	You cannot be [Electrocute|Electrocuted]
 node.65256	[Hazard|Hazards] gain 25% [CriticalDamageBonus|Critical Damage Bonus] per second while armed, up to 100%
 node.65518	Grants Skill: <underline>{Dominate}

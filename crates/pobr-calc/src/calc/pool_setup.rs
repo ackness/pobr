@@ -141,11 +141,9 @@ pub fn build_pool_ctx(
 /// Builds the pre-deduction pool snapshot (CalcDefence.lua:2821-2881, plus
 /// the output-read semantics from reducePoolsByDamage's entry point at :490-516).
 ///
-/// The allies section currently only wires up the companion layer
-/// (`TakenFromCompanionBeforeYou` + `TotalCompanionLife`, #12); other
-/// before-you layers like frost shield / spectre / totem / soul link have no
-/// source in vendor either without them equipped, and the structure is left
-/// in place for future additions.
+/// The allies take damage in this order: the companion layer
+/// (`TakenFromCompanionBeforeYou` + `TotalCompanionLife`) and the nearest
+/// Shade's explicitly configured remaining Life.
 ///
 /// `deflect_chance` is the character's chance to Deflect a Hit (%), for what
 /// a companion takes of the damage from Deflected Hits.
@@ -247,6 +245,23 @@ pub fn build_pool_state(
             });
         }
     }
+    // Perfect Crime's shade_takes_%_damage_before_you uses one Shade's
+    // remaining Life. Its creating stat set, when selected, supplies the cap.
+    // Keep the existing companion layer first when both are present. The game
+    // stat does not specify their relative order.
+    let shade_rate = db.sum_by_name(ModType::Base, cfg, &["TakenFromShadeBeforeYou"]);
+    let shade_life = db.sum_by_name(ModType::Base, cfg, &["NearestShadeLife"]);
+    if shade_rate > 0.0 && shade_life.is_finite() && shade_life > 0.0 {
+        let remaining = shade_maximum_life(db, cfg).map_or(shade_life, |max| shade_life.min(max));
+        if remaining > 0.0 {
+            allies.push(AllyLayer {
+                id: "shade",
+                remaining,
+                mitigation_pct: shade_rate,
+                damage_type: None,
+            });
+        }
+    }
     PoolState {
         allies,
         aegis_shared,
@@ -264,6 +279,16 @@ pub fn build_pool_state(
         life_loss_lost_over_time: 0.0,
         life_below_half_loss_lost_over_time: 0.0,
     }
+}
+
+/// Maximum Life of one Shade created by the selected stat set, when known.
+pub(super) fn shade_maximum_life(db: &ModDb, cfg: &CalcConfig) -> Option<f64> {
+    let base = db.sum_by_name(ModType::Base, cfg, &["ShadeLifeBase"]);
+    (base > 0.0).then(|| {
+        let factor = (1.0 + db.sum_by_name(ModType::Inc, cfg, &["ShadeLife"]) / 100.0)
+            * db.more_by_name(cfg, &["ShadeLife"]);
+        (base * factor.max(0.0)).round()
+    })
 }
 
 /// Equivalent to vendor's `calcLib.val` (CalcTools.lua:32-39):

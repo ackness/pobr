@@ -767,6 +767,9 @@ fn skill_modifiers_impl(stat: &str, value: f64) -> Option<Vec<Modifier>> {
         "orb_of_storms_base_maximum_number_of_orbs" | "solar_orb_base_maximum_number_of_orbs" => {
             Some(vec![Modifier::number("OrbLimitBase", ModType::Base, value)])
         }
+        "apply_modifiers_to_damage_with_shades" => {
+            Some(vec![Modifier::flag("Condition:DamageWithShades")])
+        }
         "skill_shade_base_maximum_life" => Some(vec![Modifier::number(
             "ShadeLifeBase",
             ModType::Base,

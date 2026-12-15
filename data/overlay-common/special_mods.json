@@ -12931,6 +12931,35 @@
       "game_source": "local_weapon_implicit_strikes_are_ancestral_boosted_once_every_x_ms and ascendancy_master_at_arms_strikes_are_ancestral_boosted_once_every_x_ms",
       "source_note": "The displayed interval is in seconds. Selects a single boosted Strike through the ancestral boost snapshot; the spear implicit belongs to the weapon supplying the attack.",
       "examples": ["Strikes are Ancestrally Boosted, no more than once every 6 seconds"]
+    },
+    {
+      "id": "increased_damage_with_shades",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased damage with shades$",
+      "mods": [
+        {
+          "name": "Damage",
+          "type": "INC",
+          "value": "$1",
+          "tags": [{"type": "Condition", "var": "DamageWithShades"}]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "damage_with_shades_+% in Stats and Shade Damage (1022, 17236, 64705) in PassiveSkills",
+      "source_note": "Applies to stat sets with apply_modifiers_to_damage_with_shades.",
+      "examples": ["12% increased damage with Shades", "12% increased damage with [Shade|Shades]"]
+    },
+    {
+      "id": "nearest_shade_takes_damage_before_you",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% of damage from hits is taken from your nearest shade's life before you$",
+      "mods": [{"name": "TakenFromShadeBeforeYou", "type": "BASE", "value": "$1"}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "shade_takes_%_damage_before_you in Stats and Perfect Crime (1226) in PassiveSkills",
+      "source_note": "One Shade absorbs this share of hits, up to its explicitly configured remaining Life.",
+      "examples": ["20% of Damage from [Hit|Hits] is taken from your nearest [Shade]'s Life before you"]
     }
   ]
 }

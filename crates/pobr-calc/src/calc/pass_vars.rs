@@ -108,6 +108,8 @@ define_pass_registry! {
         SpellPaysLife => "SpellPaysLife",
         // `calc::perform`: the player's selected skill is empowered.
         Empowered => "Empowered",
+        // `calc::perform`: the selected stat set accepts Shade damage modifiers.
+        DamageWithShades => "DamageWithShades",
         // `calc::perform`: a minion using a Command skill.
         CommandableSkill => crate::calc::constants::COMMAND_SKILL,
         // `setup_env::reduce_enemy_exposure`: the character can apply exposure of

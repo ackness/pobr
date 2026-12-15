@@ -265,12 +265,7 @@ pub(super) fn fill_sidebar(env: &mut Env) {
         views.shade_limit = Some((3.0 + additional_shades).max(0.0));
         views.shade_duration = Some(6.0 * factor(db, &global, &["ShadeDuration"]));
     }
-    // The selected stat set supplies skill_shade_base_maximum_life for the
-    // Shade it creates. Only apply Shade modifiers where that base is known.
-    let shade_life_base = db.sum_by_name(ModType::Base, cfg, &["ShadeLifeBase"]);
-    if shade_life_base > 0.0 {
-        out.shade_life = Some((shade_life_base * factor(db, cfg, &["ShadeLife"])).round());
-    }
+    out.shade_life = super::pool_setup::shade_maximum_life(db, cfg);
     // These are amounts for one event. Neither predicts a sustained rate.
     let recovery = db.sum_by_name(ModType::Base, cfg, &["ArmourAsEnergyShieldRecoveryOnBlock"]);
     out.base_es_recovery_per_block = (recovery > 0.0).then_some(out.armour * recovery / 100.0);
