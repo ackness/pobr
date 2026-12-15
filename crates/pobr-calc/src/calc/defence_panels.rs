@@ -357,7 +357,7 @@ pub fn calc_deflection(
         enemy_accuracy,
         cfg.constants.game().deflection_chance_cap,
     );
-    // :1518-1521 the DeflectIsLucky power.
+    // Guaranteed deflection takes priority over rating and luck.
     if db.flag(cfg, "DeflectAllHits") {
         chance = 100.0;
     } else if db.flag(cfg, "DeflectIsLucky") {

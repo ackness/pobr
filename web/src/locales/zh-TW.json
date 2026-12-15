@@ -2811,6 +2811,7 @@
     "DamageTaken": "承受傷害",
     "DamageTakenPerHit": "每次敵人擊中承受傷害",
     "DamageTakenWhenHit": "承受擊中傷害",
+    "DeflectAllHits": "潛行時必定偏斜擊中（%）",
     "DeflectBeforeLuck": "幸運前偏斜機率（%）",
     "DeflectionBase": "基礎偏斜值",
     "DeflectionScaling": "偏斜調整倍率",

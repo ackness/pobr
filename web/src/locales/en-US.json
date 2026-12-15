@@ -2811,6 +2811,7 @@
     "DamageTaken": "Damage taken",
     "DamageTakenPerHit": "Damage taken per enemy hit",
     "DamageTakenWhenHit": "Damage taken from hits",
+    "DeflectAllHits": "Guaranteed deflection in Stealth (%)",
     "DeflectBeforeLuck": "Deflect chance before luck (%)",
     "DeflectionBase": "Base Deflection Rating",
     "DeflectionScaling": "Deflection scaling multiplier",
