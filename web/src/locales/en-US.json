@@ -1020,8 +1020,6 @@
     "tree.heatPartial": "Heat map is provisional until all nodes are evaluated.",
     "tree.heatError": "Heat map calculation failed. Try computing again.",
     "tree.heatLegend": "{stat}: blue = loss; red → gold = increasing gain; no tint = zero or not evaluated. Colors show single-node gain; hover shows full path gain.",
-    "tree.planNumber": "Passive plan {number}",
-    "tree.details": "Details",
     "tree.resizeSidebar": "Resize sidebar",
     "tree.minimum": "Minimum {stat} ({unit})",
     "tree.constraintBaseline": "Current {stat}: {value}. Enter a minimum or maximum to apply this constraint.",
