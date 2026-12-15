@@ -150,6 +150,7 @@ fn canonical_tag(tag: &ModTag) -> String {
         }
         ModTag::SkillName { names } => format!("SkillName(names=[{}])", names.join(",")),
         ModTag::SlotName(s) => format!("SlotName({s})"),
+        ModTag::SourceSlot(slot) => format!("SourceSlot({})", slot.id()),
         ModTag::ExposureSource(s) => format!("ExposureSource({s})"),
         ModTag::DistanceRamp { ramp } => {
             let points: Vec<String> = ramp

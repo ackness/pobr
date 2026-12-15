@@ -243,7 +243,7 @@ pub(super) fn tag(
         "StatThreshold" => (&["stat", "threshold"], &["stat", "threshold", "upper"]),
         "SkillName" => (&[], &["skillName", "skillNameList", "includeTransfigured"]),
         "DistanceRamp" => (&["ramp"], &["ramp"]),
-        "SlotName" => (&["slotName"], &["slotName"]),
+        "SlotName" | "SourceSlot" => (&["slotName"], &["slotName"]),
         other => return Err(format!("unsupported tag {other}")),
     };
     for field in required {

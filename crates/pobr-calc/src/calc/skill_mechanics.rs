@@ -1142,7 +1142,8 @@ pub fn projectile_behavior_counts(db: &ModDb, enemy: &ModDb, cfg: &CalcConfig) -
         cannot_pierce: !projectile || flag("CannotPierce"),
         pierce_all_targets: flag("PierceAllTargets") || enemy.flag(cfg, "AlwaysPierceSelf"),
         pierce_count: pierce.ceil() as u32,
-        cannot_fork: !projectile || flag("CannotFork"),
+        // Read the restriction so the ledger can report unmet skill requirements.
+        cannot_fork: flag("CannotFork") || !projectile,
         fork_once: flag("ForkOnce"),
         fork_twice: flag("ForkTwice"),
         fork_count_max: sum("ForkCountMax").max(0.0) as u32,

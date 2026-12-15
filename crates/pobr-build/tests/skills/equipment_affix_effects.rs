@@ -567,6 +567,147 @@ fn slot_bonus_effect_scales_more_once_instead_of_multiplying_delta_copies() {
 }
 
 #[test]
+fn snakepit_uses_its_own_ring_slot_and_spell_projectiles() {
+    use EquipmentSlot::{Ring1, Ring2, Ring3};
+    use pobr_build::diagnose;
+    use pobr_build::usage::{LineStatus, ModifierStatus, line_usage};
+    use pobr_data::passive_tree::{NodeId, PassiveTreeSpec};
+
+    let data = data();
+    let left = [
+        (
+            "Left ring slot: Projectiles from Spells cannot Chain",
+            "CannotChain",
+        ),
+        ("Left ring slot: Projectiles from Spells Fork", "ForkOnce"),
+    ];
+    let right = [
+        (
+            "Right ring slot: Projectiles from Spells Chain +1 times",
+            "ChainCountMax",
+        ),
+        (
+            "Right ring slot: Projectiles from Spells cannot Fork",
+            "CannotFork",
+        ),
+    ];
+    for (slot, opposite, affixes, support, baseline, enabled) in [
+        (
+            Ring1,
+            Ring2,
+            left,
+            "SupportChainPlayerTwo",
+            (2.0, 0.0),
+            (0.0, 1.0),
+        ),
+        (
+            Ring2,
+            Ring1,
+            right,
+            "SupportForkPlayer",
+            (0.0, 1.0),
+            (1.0, 0.0),
+        ),
+    ] {
+        let make_build = |skill| {
+            let mut build = build(skill)
+                .with_tree(PassiveTreeSpec {
+                    allocated_nodes: vec![NodeId(34785)],
+                    ..Default::default()
+                })
+                .set_item(Ring1, item("Pearl Ring", &[]))
+                .set_item(Ring2, item("Pearl Ring", &[]))
+                .set_item(EquipmentSlot::Weapon1, item("Twin Bow", &[]));
+            build.socket_groups[0] = SocketGroup::new()
+                .with_gem_skill(skill, 16)
+                .with_gem_skill(support, 1);
+            build
+        };
+        let counts = |session: &CompletedCalculationSession| {
+            (session.output().chain_max, session.output().fork_count)
+        };
+        let spell = "FireballPlayer";
+        assert_eq!(counts(&run(&make_build(spell), data)), baseline);
+
+        let texts = affixes.map(|(text, _)| text);
+        for (skill, actual_slot, expected, reason) in [
+            (spell, slot, enabled, None),
+            (
+                spell,
+                opposite,
+                baseline,
+                Some(format!(
+                    "needs source in {} (source is in {})",
+                    slot.id(),
+                    opposite.id()
+                )),
+            ),
+            (
+                spell,
+                Ring3,
+                baseline,
+                Some(format!(
+                    "needs source in {} (source is in ring3)",
+                    slot.id()
+                )),
+            ),
+            ("IceShotPlayer", slot, baseline, Some("needs Spell".into())),
+            (
+                "CometPlayer",
+                slot,
+                (0.0, 0.0),
+                Some("needs Projectile".into()),
+            ),
+        ] {
+            let build = make_build(skill).set_item(actual_slot, item("Pearl Ring", &texts));
+            let diagnosis = diagnose(&build, data, &DataOrchestratorOptions::default()).unwrap();
+            assert_eq!(
+                counts(&diagnosis.session),
+                expected,
+                "{skill} {actual_slot:?}"
+            );
+
+            let usage = line_usage(&diagnosis, &build, data);
+            let source = format!("item.{}.explicit", actual_slot.id());
+            for (text, name) in affixes {
+                let relevant = usage
+                    .lines
+                    .iter()
+                    .filter(|line| {
+                        line.source_id.as_deref() == Some(source.as_str())
+                            && line.text.as_deref() == Some(text)
+                    })
+                    .collect::<Vec<_>>();
+                assert_eq!(relevant.len(), 1, "{skill} {actual_slot:?} {text}");
+                let line = relevant[0];
+                assert_eq!(line.slot.as_deref(), Some(actual_slot.id()));
+                assert_eq!(line.modifiers.len(), 1);
+                let modifier = &line.modifiers[0];
+                assert_eq!(modifier.name, name);
+                assert_eq!(modifier.reason.as_deref(), reason.as_deref());
+                if actual_slot != slot {
+                    let gate = modifier.read_gate.as_ref().unwrap();
+                    assert_eq!(
+                        gate.state,
+                        format!("the source item is equipped in {}", slot.id())
+                    );
+                    assert!(gate.config_option.is_none());
+                } else {
+                    assert!(modifier.read_gate.is_none());
+                }
+                if reason.is_some() {
+                    assert_eq!(line.status, LineStatus::Inactive);
+                    assert_eq!(modifier.status, ModifierStatus::Inactive);
+                } else {
+                    assert_eq!(line.status, LineStatus::Applied);
+                    assert_eq!(modifier.status, ModifierStatus::Applied);
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn ordinary_jewel_scales_quiver_like_other_global_sources() {
     let data = data();
     let baseline = build("IceShotPlayer")

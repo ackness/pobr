@@ -341,6 +341,7 @@ fn counted_key(modifier: &Modifier) -> u64 {
             ModTag::SkillTypes(types) | ModTag::SkillTypesNeg(types) => types.hash(&mut hasher),
             ModTag::SkillName { names } => names.hash(&mut hasher),
             ModTag::SlotName(slot) => slot.hash(&mut hasher),
+            ModTag::SourceSlot(slot) => slot.hash(&mut hasher),
             ModTag::ExposureSource(source) => source.hash(&mut hasher),
             ModTag::DistanceRamp { ramp } => ramp.len().hash(&mut hasher),
         }

@@ -1,4 +1,4 @@
-use pobr_data::prelude::*;
+use pobr_data::{item::EquipmentSlot, prelude::*};
 
 use crate::{CalcConfig, EvalContext};
 
@@ -288,6 +288,8 @@ pub enum ModTag {
     /// offence / other global query semantics. The slot name is a stable slot
     /// ID (see `EquipmentSlot::id`).
     SlotName(String),
+    /// Applies only when the item supplying this modifier occupies this slot.
+    SourceSlot(EquipmentSlot),
     /// Links an Exposure application to effect modifiers on the same skill instance.
     ExposureSource(String),
     /// Linear interpolation scaling by enemy distance (PoB2's `DistanceRamp`
@@ -349,7 +351,12 @@ impl ModTag {
     /// Whether this tag lets its modifier apply in `cfg`: the tag part of
     /// [`Modifier::matches`].
     #[inline]
-    fn holds(&self, cfg: &CalcConfig, block_charge_consumption: bool) -> bool {
+    fn holds(
+        &self,
+        cfg: &CalcConfig,
+        block_charge_consumption: bool,
+        source_slot: Option<&str>,
+    ) -> bool {
         match self {
             ModTag::Condition {
                 var,
@@ -427,6 +434,7 @@ impl ModTag {
                 .skill_name
                 .as_deref()
                 .is_some_and(|sn| names.iter().any(|n| n.eq_ignore_ascii_case(sn))),
+            ModTag::SourceSlot(slot) => source_slot == Some(slot.id()),
             // Slot restriction is transparent to normal filtering (handled
             // explicitly by ModDb's per-slot query paths).
             ModTag::SlotName(_) | ModTag::ExposureSource(_) => true,
@@ -435,7 +443,12 @@ impl ModTag {
 
     /// What this tag requires, for one that does not [`hold`](Self::holds)
     /// in `cfg`, with what `cfg` has instead where that helps.
-    fn unmet(&self, cfg: &CalcConfig, block_charge_consumption: bool) -> String {
+    fn unmet(
+        &self,
+        cfg: &CalcConfig,
+        block_charge_consumption: bool,
+        source_slot: Option<&str>,
+    ) -> String {
         let actor_key =
             |actor: &Option<ActorRef>| actor.map_or_default(|a| format!("{}.", a.key()));
         let bound = |upper: bool| if upper { "at most" } else { "at least" };
@@ -521,6 +534,13 @@ impl ModTag {
             ModTag::SkillName { names } => match cfg.skill_name.as_deref() {
                 Some(skill) => format!("SkillName {} (the skill is {skill})", names.join(" or ")),
                 None => format!("SkillName {} (no skill)", names.join(" or ")),
+            },
+            ModTag::SourceSlot(slot) => match source_slot {
+                Some(actual) => format!("needs source in {} (source is in {actual})", slot.id()),
+                None => format!(
+                    "needs source in {} (source has no equipment slot)",
+                    slot.id()
+                ),
             },
             // The tags that always hold.
             other => format!("{other:?}"),
@@ -716,7 +736,13 @@ impl Modifier {
             return true;
         }
         let block_charges = blocks_charge_consumption(self.origin.as_ref(), cfg);
-        self.tags.iter().all(|tag| tag.holds(cfg, block_charges))
+        let source_slot = self
+            .origin
+            .as_ref()
+            .and_then(|origin| origin.slot.as_deref());
+        self.tags
+            .iter()
+            .all(|tag| tag.holds(cfg, block_charges, source_slot))
     }
 
     /// Why a query in `ctx` would not count this modifier, or `None` when it
@@ -744,8 +770,16 @@ impl Modifier {
             });
         }
         let block_charges = blocks_charge_consumption(self.origin.as_ref(), cfg);
-        if let Some(tag) = self.tags.iter().find(|tag| !tag.holds(cfg, block_charges)) {
-            return Some(tag.unmet(cfg, block_charges));
+        let source_slot = self
+            .origin
+            .as_ref()
+            .and_then(|origin| origin.slot.as_deref());
+        if let Some(tag) = self
+            .tags
+            .iter()
+            .find(|tag| !tag.holds(cfg, block_charges, source_slot))
+        {
+            return Some(tag.unmet(cfg, block_charges, source_slot));
         }
         let stored = self.value.as_number()?;
         match self.effective_number_ref(ctx) {
@@ -977,6 +1011,7 @@ impl Modifier {
                 | ModTag::SkillTypesNeg(_)
                 | ModTag::SkillName { .. }
                 | ModTag::SlotName(_)
+                | ModTag::SourceSlot(_)
                 | ModTag::ExposureSource(_) => {}
             }
         }

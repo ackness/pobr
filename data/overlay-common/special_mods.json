@@ -12616,6 +12616,82 @@
       "game_source": "local_apply_X_armour_break_on_hit in Stats and MaceImplicitLocalArmourBreakOnHit2 in Mods",
       "source_note": "Counts the weapon's flat Armour Break in the landed-hit average.",
       "examples": ["Breaks 224 Armour on Hit"]
+    },
+    {
+      "id": "left_ring_spell_projectiles_cannot_chain",
+      "pattern": "left ring slot: projectiles from spells cannot chain",
+      "mods": [
+        {
+          "name": "CannotChain",
+          "type": "FLAG",
+          "value": true,
+          "flags": ["Spell", "Projectile"],
+          "tags": [{ "type": "SourceSlot", "slotName": "Ring 1" }]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "local_left_ring_slot_projectiles_from_spells_cannot_chain",
+      "source_note": "Snakepit disables chains from spell projectiles while the ring is in the left slot.",
+      "examples": ["Left ring slot: Projectiles from Spells cannot Chain"]
+    },
+    {
+      "id": "left_ring_spell_projectiles_fork",
+      "pattern": "left ring slot: projectiles from spells fork",
+      "mods": [
+        {
+          "name": "ForkOnce",
+          "type": "FLAG",
+          "value": true,
+          "flags": ["Spell", "Projectile"],
+          "tags": [{ "type": "SourceSlot", "slotName": "Ring 1" }]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "local_left_ring_slot_projectiles_from_spells_fork",
+      "source_note": "Snakepit enables fork for spell projectiles while the ring is in the left slot.",
+      "examples": ["Left ring slot: Projectiles from Spells Fork"]
+    },
+    {
+      "id": "right_ring_spell_projectile_chains",
+      "pattern": "right ring slot: projectiles from spells chain \\+(\\d+) times",
+      "mods": [
+        {
+          "name": "ChainCountMax",
+          "type": "BASE",
+          "value": "$1",
+          "flags": ["Spell", "Projectile"],
+          "tags": [{ "type": "SourceSlot", "slotName": "Ring 2" }]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "local_right_ring_slot_number_of_additional_chains_for_spell_projectiles",
+      "source_note": "Snakepit adds a chain to spell projectiles while the ring is in the right slot.",
+      "examples": ["Right ring slot: Projectiles from Spells Chain +1 times"]
+    },
+    {
+      "id": "right_ring_spell_projectiles_cannot_fork",
+      "pattern": "right ring slot: projectiles from spells cannot fork",
+      "mods": [
+        {
+          "name": "CannotFork",
+          "type": "FLAG",
+          "value": true,
+          "flags": ["Spell", "Projectile"],
+          "tags": [{ "type": "SourceSlot", "slotName": "Ring 2" }]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "local_right_ring_slot_projectiles_from_spells_cannot_fork",
+      "source_note": "Snakepit disables fork for spell projectiles while the ring is in the right slot.",
+      "examples": ["Right ring slot: Projectiles from Spells cannot Fork"]
     }
   ]
 }
