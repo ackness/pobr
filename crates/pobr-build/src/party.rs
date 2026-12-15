@@ -508,7 +508,7 @@ fn parse_modifier(
 }
 
 pub fn import_member(code: &str, data: &BuildData) -> Result<PartyMember, BuildError> {
-    let mut build = crate::parse_build_from_code(code)?;
+    let mut build = crate::import_build_from_code_with_classes(code, &data.passive_classes)?.build;
     let mut member = PartyMember {
         name: format!(
             "{} level {}",

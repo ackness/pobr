@@ -22,6 +22,7 @@ use pobr_data::catalog::curse_priority::CursePriorityDef;
 use pobr_data::catalog::item_granted_skills::ItemGrantedSkillVariant;
 use pobr_data::catalog::jewel_radii::JewelRadiiDef;
 use pobr_data::catalog::local_mods::LocalModsDef;
+use pobr_data::catalog::tree::PassiveClass;
 use pobr_data::catalog::{
     BaseItemDef, CostTypeDef, GemEffectDef, GemQualityMetadata, GrantedEffectDef, PassiveNodeDef,
     QualityStat, RuntimeConstants, SkillGemDef, SkillLevelDef, SkillStatSetDef, TriggerConfigDef,
@@ -82,6 +83,8 @@ pub struct BuildData {
     pub skill_gems: HashMap<String, SkillGemDef>,
     /// Class base attribute table, keyed by the English canonical class name (e.g. `Ranger`).
     pub class_attributes: HashMap<String, ClassBaseAttributes>,
+    /// Stable ascendancy IDs and their names for PoB Spec import and export.
+    pub passive_classes: Vec<PassiveClass>,
     /// Granted effect table, keyed by `GrantedEffects.Id` (e.g.
     /// `ExplosiveGrenadePlayer`) — the target that PoB's `<Gem skillId>` points to, used
     /// to resolve an active skill's cast/cost.
@@ -607,13 +610,12 @@ impl BuildData {
             .collect();
         data.release_domain("skill_gems.json");
 
-        let class_attributes = data
-            .passive_tree_meta()?
-            .classes
-            .into_iter()
+        let passive_classes = data.passive_tree_meta()?.classes;
+        let class_attributes = passive_classes
+            .iter()
             .map(|class| {
                 (
-                    class.name,
+                    class.name.clone(),
                     ClassBaseAttributes {
                         strength: class.base_str,
                         dexterity: class.base_dex,
@@ -876,6 +878,7 @@ impl BuildData {
             passive_nodes,
             skill_gems,
             class_attributes,
+            passive_classes,
             granted_effects,
             granted_effect_levels,
             skill_stat_sets,
@@ -920,6 +923,7 @@ impl BuildData {
             passive_nodes: HashMap::new(),
             skill_gems: HashMap::new(),
             class_attributes: HashMap::new(),
+            passive_classes: Vec::new(),
             granted_effects: HashMap::new(),
             granted_effect_levels: HashMap::new(),
             skill_stat_sets: HashMap::new(),

@@ -8,6 +8,7 @@ use pobr_calc::calc::MinimalInput;
 #[cfg(feature = "ts-rs")]
 use pobr_data::build_config::ConfigInputJson;
 use pobr_data::build_config::CustomModifierBlock;
+use pobr_data::catalog::tree::PassiveClass;
 use pobr_data::display_stat::{DisplayStatCategory, DisplayStatId, DisplayStatValue};
 use pobr_data::item::{EquipmentSlot, Item};
 use pobr_data::monster::EnemyTier;
@@ -20,10 +21,10 @@ use serde::{Deserialize, Serialize};
 use super::{ApiError, limb_slot_from_id, slot_from_id};
 use crate::build::GemSkillRef;
 use crate::build_session::EquipmentTarget;
+use crate::xml_build::import_build_with_classes;
 use crate::{
     Build, BuildData, CharacterIdentity, DataOrchestratorOptions, SocketGroup, WeaponSet,
-    calculate_with_data_session_prepared, decode_pob_code, import_build,
-    import_build_with_allocated_nodes, radius_jewel_from_text,
+    calculate_with_data_session_prepared, decode_pob_code, radius_jewel_from_text,
 };
 
 /// A degraded record for a single source item's **text** failing to parse:
@@ -786,11 +787,25 @@ pub fn parse_build_from_request(req: &CalculateBuildRequest) -> Result<Build, Ap
     Ok(import_build_from_request(req)?.0)
 }
 
+pub(crate) fn parse_build_from_request_with_data(
+    req: &CalculateBuildRequest,
+    data: &BuildData,
+) -> Result<Build, ApiError> {
+    Ok(import_build_from_request_with_classes(req, &data.passive_classes)?.0)
+}
+
 /// The request's baseline build, with an issue for each item its code uses
 /// that could not be read and that the request does not replace. Without
 /// this a `{ pob_code }` request is calculated minus that gear, silently.
 pub fn import_build_from_request(
     req: &CalculateBuildRequest,
+) -> Result<(Build, Vec<SlotIssue>), ApiError> {
+    import_build_from_request_with_classes(req, &[])
+}
+
+pub(crate) fn import_build_from_request_with_classes(
+    req: &CalculateBuildRequest,
+    classes: &[PassiveClass],
 ) -> Result<(Build, Vec<SlotIssue>), ApiError> {
     ApiError::validate_tree(req.tree_version.as_deref())?;
     if req.pob_code.trim().is_empty() {
@@ -816,12 +831,8 @@ pub fn import_build_from_request(
     }
     let xml = decode_pob_code(req.pob_code.trim())
         .map_err(|e| ApiError::decode_error(format!("decode: {e}")))?;
-    let imported = if let Some(nodes) = &req.allocated_nodes {
-        import_build_with_allocated_nodes(&xml, nodes)
-    } else {
-        import_build(&xml)
-    }
-    .map_err(ApiError::build_xml)?;
+    let imported = import_build_with_classes(&xml, req.allocated_nodes.as_deref(), classes)
+        .map_err(ApiError::build_xml)?;
 
     let mut issues = Vec::new();
     for item in imported.report.missing_items() {

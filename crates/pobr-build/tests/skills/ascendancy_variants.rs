@@ -1,6 +1,7 @@
 //! PassiveSkills 1.0.0.2.5. PoB records a choice separately from the allocated parent.
 use pobr_build::{Build, DataOrchestratorOptions, SocketGroup, calculate_with_data, parse_build};
 use pobr_calc::calc::OutputTable;
+use serde_json::{Value, json};
 
 fn build(class: &str, ascendancy: &str, parent: u32, choice: u32, inputs: &str) -> Build {
     parse_build(&format!(
@@ -23,6 +24,87 @@ fn calc(build: &Build) -> OutputTable {
         &DataOrchestratorOptions::against_reference_enemy(),
     )
     .unwrap()
+}
+
+#[test]
+fn active_spec_identity_restores_implanted_gems_and_keeps_explicit_edits() {
+    use pobr_build::api::decode::{
+        decode_build_json_with_classes, decode_build_loadout_json_with_classes,
+    };
+    use pobr_build::api::encode::encode_build_json;
+    use pobr_build::{encode_pob_code, import_build_from_code_with_classes};
+
+    let xml = r#"<PathOfBuilding2>
+    <Build level="95" className="Mercenary" ascendClassName="Witchhunter" mainSocketGroup="1"/>
+    <Tree activeSpec="1">
+        <Spec title="First" treeVersion="1_0" nodes="" classInternalId="Mercenary" ascendancyInternalId="Mercenary2"/>
+        <Spec title="Second" treeVersion="1_0" nodes="60287" classInternalId="Mercenary" ascendancyInternalId="Mercenary3">
+            <Overrides><VariantOverride nodeId="60287" effectId="37397"/></Overrides>
+        </Spec>
+    </Tree>
+    <Skills><Skill enabled="true"><Gem level="20" skillId="FireballPlayer"/></Skill></Skills>
+    </PathOfBuilding2>"#;
+    let code = encode_pob_code(xml).unwrap();
+    let data = crate::test_data();
+    let classes = &data.passive_classes;
+    let select = |code: &str, tree| -> Value {
+        serde_json::from_str(
+            &decode_build_loadout_json_with_classes(
+                &json!({"code": code, "tree": tree}).to_string(),
+                classes,
+            )
+            .unwrap(),
+        )
+        .unwrap()
+    };
+    let first = select(&code, 1);
+    let second = select(&code, 2);
+    assert_eq!(first["character"]["ascendancy_name"], "Witchhunter");
+    assert_eq!(second["character"]["class_name"], "Mercenary");
+    assert_eq!(
+        second["character"]["ascendancy_name"],
+        "Gemling Legionnaire"
+    );
+    assert_eq!(second["tree"]["variant_overrides"], json!({"60287": 37397}));
+    let import = |code| {
+        import_build_from_code_with_classes(code, classes)
+            .unwrap()
+            .build
+    };
+    let active_code = second["code"].as_str().unwrap();
+    let first_build = import(first["code"].as_str().unwrap());
+    let second_build = import(active_code);
+    let base = calc(&first_build).dps;
+    let mut lvl22 = first_build.clone();
+    lvl22.socket_groups[0].gem_skills[0].gem_level = 22;
+    lvl22.socket_groups[0].active_gem_level = Some(22);
+    let expected = calc(&lvl22).dps;
+    assert!(expected > base && base > 0.0);
+    assert_eq!(calc(&second_build).dps, expected);
+
+    let game = pobr_gamedata::GameData::new(pobr_gamedata::current_data_dir());
+    let edited = encode_build_json(
+        &json!({
+            "base_code": active_code,
+            "pob_code": active_code,
+            "character": {"level": 95, "class_name": "Ranger", "ascendancy_name": "Deadeye"},
+            "tree_version": "1_0",
+            "allocated_nodes": [60287],
+            "socket_groups": [{"enabled": true, "gems": [{"skill_id": "FireballPlayer", "level": 20}]}],
+            "main_socket_group": 0
+        }).to_string(),
+        || Ok(data),
+        || Ok(&game),
+        str::to_owned,
+    ).unwrap();
+    let saved_xml = pobr_build::decode_pob_code(&edited).unwrap();
+    assert!(saved_xml.contains(r#"classInternalId="Ranger" ascendancyInternalId="Ranger1""#));
+    let saved: Value =
+        serde_json::from_str(&decode_build_json_with_classes(&edited, classes).unwrap()).unwrap();
+    assert_eq!(saved["character"]["class_name"], "Ranger");
+    assert_eq!(saved["character"]["ascendancy_name"], "Deadeye");
+    assert_eq!(saved["tree"]["variant_overrides"], json!({"60287": 37397}));
+    assert_eq!(select(&edited, 1)["character"], first["character"]);
 }
 
 #[test]

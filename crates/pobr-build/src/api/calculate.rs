@@ -10,7 +10,7 @@ use super::ApiError;
 use super::config_context::ConfigContext;
 use super::request::{
     CalculateBuildRequest, CalculatedBuild, SlotIssue, apply_request_overrides_with,
-    full_dps_for_build, import_build_from_request, orchestrator_options_with,
+    full_dps_for_build, import_build_from_request_with_classes, orchestrator_options_with,
 };
 use crate::breakdown::detail::{
     DetailKind, StatDetail, detail_descriptors_ref, minion_detail_descriptors, minion_stat_detail,
@@ -360,7 +360,8 @@ where
     G: std::ops::Deref<Target = GameData>,
 {
     let data = get_data()?;
-    let (mut build, mut item_errors) = import_build_from_request(req)?;
+    let (mut build, mut item_errors) =
+        import_build_from_request_with_classes(req, &data.passive_classes)?;
     item_errors.extend(apply_request_overrides_with(
         &mut build, req, &data, localize,
     )?);
@@ -469,7 +470,8 @@ where
     let req: CalculateBuildRequest = serde_json::from_str(request_json)
         .map_err(|e| ApiError::bad_request(format!("invalid request json: {e}")))?;
     let data = get_data()?;
-    let (mut build, mut item_errors) = import_build_from_request(&req)?;
+    let (mut build, mut item_errors) =
+        import_build_from_request_with_classes(&req, &data.passive_classes)?;
     item_errors.extend(apply_request_overrides_with(
         &mut build, &req, &data, localize,
     )?);
@@ -539,7 +541,8 @@ where
     let req: CalculateBuildRequest = serde_json::from_str(request_json)
         .map_err(|e| ApiError::bad_request(format!("invalid request json: {e}")))?;
     let data = get_data()?;
-    let (mut build, mut item_errors) = import_build_from_request(&req)?;
+    let (mut build, mut item_errors) =
+        import_build_from_request_with_classes(&req, &data.passive_classes)?;
     item_errors.extend(apply_request_overrides_with(
         &mut build, &req, &data, localize,
     )?);

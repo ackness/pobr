@@ -15,7 +15,9 @@ use serde_json::{Value, json};
 use crate::build::Build;
 use crate::build_data::BuildData;
 use crate::loadout::{LoadoutDecodeError, SetSelection, decode_selected_build, derive_loadouts};
-use crate::xml_build::{parse_build_sets, parse_notes, parse_raw_items_view};
+use crate::xml_build::{
+    parse_build_sets, parse_notes, parse_raw_items_view, resolve_spec_identity,
+};
 
 /// Errors of the planner interpretation. The variants carry the WASM
 /// contract's error classification (`decode_error` / `bad_request` /
@@ -446,12 +448,11 @@ pub fn encode_planner_files<E>(
     let mut files = Vec::new();
     let mut warnings = Vec::new();
     for (index, (name, selection)) in selections.into_iter().enumerate() {
-        let (build, xml) =
+        let (mut build, xml) =
             decode_selected_build(&req.code, &selection).map_err(&map_decode_error)?;
-        let raw = parse_raw_items_view(&xml).map_err(|e| format!("parse items: {e}"))?;
         let file = export_build(
-            &build,
-            &raw,
+            &mut build,
+            &xml,
             &name,
             source.as_ref(),
             &mut warnings,
@@ -509,17 +510,19 @@ fn existing(source: Option<&Value>, collection: &str, id: &str) -> Value {
 }
 
 fn export_build<E>(
-    build: &Build,
-    raw: &crate::xml_build::RawItemsView,
+    build: &mut Build,
+    xml: &str,
     name: &str,
     source: Option<&Value>,
     warnings: &mut Vec<String>,
     data: &impl Fn() -> Result<Rc<BuildData>, E>,
     game: &impl Fn() -> Result<Rc<GameData>, E>,
 ) -> Result<Value, PlannerError<E>> {
+    let raw = parse_raw_items_view(xml).map_err(|e| format!("parse items: {e}"))?;
     let data = data().map_err(PlannerError::Host)?;
     let game = game().map_err(PlannerError::Host)?;
     let meta = game.passive_tree_meta().map_err(|e| e.to_string())?;
+    resolve_spec_identity(xml, &mut build.character, &meta.classes).map_err(|e| e.to_string())?;
     let current = game.tree_version()?;
     if build
         .tree_version
@@ -547,6 +550,12 @@ fn export_build<E>(
         })
     {
         out["ascendancy"] = json!(asc.id);
+    }
+    for (node, effect) in &build.tree.variant_overrides {
+        warnings.push(format!(
+            "{name}: passive {} variant {effect} was omitted because planner .build cannot encode it.",
+            node.0
+        ));
     }
     let mut nodes: Vec<u32> = build.tree.allocated_nodes.iter().map(|n| n.0).collect();
     let exclusive: &[Vec<u32>; 2] = &raw.weapon_set_nodes;

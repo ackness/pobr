@@ -74,6 +74,42 @@ fn export_roundtrips_through_planner_parse_and_projection() {
 }
 
 #[test]
+fn active_spec_identity_and_variant_loss_reported_on_planner_export() {
+    let xml = r#"<PathOfBuilding2><Build level="95" className="Mercenary" ascendClassName="Witchhunter"/>
+<Tree activeSpec="2">
+  <Spec title="First" treeVersion="1_0" nodes="" classInternalId="Mercenary" ascendancyInternalId="Mercenary2"/>
+  <Spec title="Second" treeVersion="1_0" nodes="60287" classInternalId="Mercenary" ascendancyInternalId="Mercenary3">
+    <Overrides><VariantOverride nodeId="60287" effectId="37397"/></Overrides>
+  </Spec>
+</Tree></PathOfBuilding2>"#;
+    let code = encode_pob_code(xml).unwrap();
+    let out = export(&code, json!({}));
+    let file: Value = serde_json::from_str(out["files"][0]["content"].as_str().unwrap()).unwrap();
+    assert_eq!(file["ascendancy"], "Mercenary3");
+    assert_eq!(file["passives"][0]["id"], "AscendancyMercenary3Notable2");
+    assert!(file["passives"][0].get("additional_text").is_none());
+    assert_eq!(
+        out["warnings"],
+        json!([
+            "Domain export: passive 60287 variant 37397 was omitted because planner .build cannot encode it."
+        ])
+    );
+    let all = export(&code, json!({"all_loadouts": true}));
+    let files = all["files"].as_array().unwrap();
+    assert_eq!(files.len(), 2);
+    for (file, ascendancy) in files.iter().zip(["Mercenary2", "Mercenary3"]) {
+        let file: Value = serde_json::from_str(file["content"].as_str().unwrap()).unwrap();
+        assert_eq!(file["ascendancy"], ascendancy);
+    }
+    assert_eq!(
+        all["warnings"],
+        json!([
+            "Domain export - Second: passive 60287 variant 37397 was omitted because planner .build cannot encode it."
+        ])
+    );
+}
+
+#[test]
 fn export_response_matches_recorded_bytes() {
     let code = encode_pob_code(EXPORT_XML).unwrap();
     let (data, game) = setup();

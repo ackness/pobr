@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use super::ApiError;
 use super::request::{
-    CalculateBuildRequest, apply_request_overrides_with, parse_build_from_request,
+    CalculateBuildRequest, apply_request_overrides_with, parse_build_from_request_with_data,
 };
 use crate::BuildData;
 
@@ -64,7 +64,7 @@ where
         ));
     }
     let data = get_data()?;
-    let mut build = parse_build_from_request(&req.request)?;
+    let mut build = parse_build_from_request_with_data(&req.request, &data)?;
     let _ = apply_request_overrides_with(&mut build, &req.request, &data, localize)?;
     let effects = crate::calc_orchestrator::passive_jewel_state(&build, &data);
     let nodes = &data.passive_nodes;

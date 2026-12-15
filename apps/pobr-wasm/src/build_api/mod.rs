@@ -71,11 +71,23 @@ pub fn import_party_member_json(code: &str) -> Result<String, String> {
 }
 
 pub fn decode_build_json(code: &str) -> Result<String, String> {
-    api::decode::decode_build_json(code).map_err(ApiError::into_json)
+    let data = state::build_data().ok();
+    api::decode::decode_build_json_with_classes(
+        code,
+        data.as_ref()
+            .map_or(&[], |data| data.passive_classes.as_slice()),
+    )
+    .map_err(ApiError::into_json)
 }
 
 pub fn decode_build_loadout_json(request_json: &str) -> Result<String, String> {
-    api::decode::decode_build_loadout_json(request_json).map_err(ApiError::into_json)
+    let data = state::build_data().ok();
+    api::decode::decode_build_loadout_json_with_classes(
+        request_json,
+        data.as_ref()
+            .map_or(&[], |data| data.passive_classes.as_slice()),
+    )
+    .map_err(ApiError::into_json)
 }
 
 pub fn manage_loadout_json(request_json: &str) -> Result<String, String> {

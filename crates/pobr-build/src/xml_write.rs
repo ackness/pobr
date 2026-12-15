@@ -127,6 +127,13 @@ fn csv(nodes: impl Iterator<Item = u32>) -> String {
 
 /// Generates the PoB2 Build XML.
 pub fn write_build_xml(input: &XmlInput<'_>) -> String {
+    write_build_xml_with_spec_identity(input, None)
+}
+
+pub(crate) fn write_build_xml_with_spec_identity(
+    input: &XmlInput<'_>,
+    spec_identity: Option<(&str, Option<&str>)>,
+) -> String {
     let mut xml = String::new();
     let w = &mut xml;
 
@@ -185,12 +192,19 @@ pub fn write_build_xml(input: &XmlInput<'_>) -> String {
 
     // Tree (a single Spec; AttributeOverride and Sockets are nested inside it).
     wln!(w, r#"  <Tree activeSpec="1">"#);
-    wln!(
+    w!(
         w,
-        r#"    <Spec treeVersion="{}" nodes="{}">"#,
+        r#"    <Spec treeVersion="{}" nodes="{}""#,
         esc_attr(input.tree_version),
         csv(input.allocated_nodes.iter().copied()),
     );
+    if let Some((class, ascendancy)) = spec_identity {
+        w!(w, r#" classInternalId="{}""#, esc_attr(class));
+        if let Some(ascendancy) = ascendancy {
+            w!(w, r#" ascendancyInternalId="{}""#, esc_attr(ascendancy));
+        }
+    }
+    wln!(w, ">");
     for (source, nodes) in input
         .source_weapon_sets
         .into_iter()

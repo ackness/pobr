@@ -12,7 +12,7 @@ use super::request::{
 use super::{ApiError, limb_slot_from_id, slot_from_id};
 use crate::xml_write::{
     XmlConfigValue, XmlGem, XmlInput, XmlSkillGroup, XmlUtility, weapon_slot_suffix,
-    write_build_xml,
+    write_build_xml_with_spec_identity,
 };
 use crate::{BuildData, decode_pob_code, encode_pob_code};
 
@@ -366,6 +366,28 @@ where
             }
         }
     };
+    let ascendancy_name = ch.ascendancy_name.as_deref().unwrap_or("");
+    let spec_identity = if let Some(source) = base_xml.as_deref()
+        && crate::xml_build::has_selected_spec_identity(source).map_err(ApiError::build_xml)?
+    {
+        let ascendancy_id = if ascendancy_name.is_empty() {
+            Some("")
+        } else {
+            data.passive_classes
+                .iter()
+                .find(|class| class.name == class_name)
+                .and_then(|class| {
+                    class
+                        .ascendancies
+                        .iter()
+                        .find(|asc| asc.name == ascendancy_name)
+                })
+                .map(|asc| asc.id.as_str())
+        };
+        Some((class_name.as_str(), ascendancy_id))
+    } else {
+        None
+    };
     let party = req
         .party
         .clone()
@@ -375,13 +397,13 @@ where
                 .and_then(|xml| crate::party::parse_party(xml).ok())
         })
         .unwrap_or_default();
-    let xml = write_build_xml(&XmlInput {
+    let input = XmlInput {
         active_weapon_set,
         source_weapon_sets,
         weapon_set_nodes,
         level: ch.level.unwrap_or(1),
         class_name: &class_name,
-        ascendancy_name: ch.ascendancy_name.as_deref().unwrap_or(""),
+        ascendancy_name,
         tree_version: &tree_version,
         allocated_nodes: &allocated_nodes,
         attribute_choices: req.attribute_choices.as_ref().unwrap_or(&empty_choices),
@@ -412,7 +434,8 @@ where
         custom_modifier_blocks: &custom_modifier_blocks,
         notes: req.notes.as_deref(),
         party: &party,
-    });
+    };
+    let xml = write_build_xml_with_spec_identity(&input, spec_identity);
     let xml = match base_xml {
         Some(base) => {
             crate::xml_merge::merge_preserving_hidden_weapons(&base, &xml, source_weapon_sets)

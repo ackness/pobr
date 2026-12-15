@@ -95,9 +95,10 @@ pub use loadout::{
 pub use snapshot::BuildSnapshot;
 pub use xml_build::{
     RawItemsView, default_quest_stat_reward_texts, default_true_condition_keys, import_build,
-    import_build_from_code, import_build_with_allocated_nodes, parse_build, parse_build_from_code,
-    parse_build_sets, parse_build_with_allocated_nodes, parse_custom_modifier_blocks, parse_notes,
-    parse_raw_items_view, quest_reward_lines, radius_jewel_from_text,
+    import_build_from_code, import_build_from_code_with_classes, import_build_with_allocated_nodes,
+    parse_build, parse_build_from_code, parse_build_sets, parse_build_with_allocated_nodes,
+    parse_custom_modifier_blocks, parse_notes, parse_raw_items_view, quest_reward_lines,
+    radius_jewel_from_text,
 };
 pub use xml_merge::{
     SetKind, duplicate_set, manage_named_set, merge_active_sets, remove_set, rename_set,
