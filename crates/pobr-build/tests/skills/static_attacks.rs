@@ -992,6 +992,61 @@ fn conditional_affixes_buried_blades_scale_rage_and_shock_separately() {
 }
 
 #[test]
+fn buried_blades_presence_uses_the_enabled_source_limit_and_global_bonuses() {
+    let mut b = with_nodes(build("ChargedSlashPlayer", "Shortsword", 1), "53237,49770");
+    b.config.conditions.insert("CanGainRage".into(), true);
+    b.config
+        .raw_inputs
+        .values
+        .insert("multiplierRage".into(), ConfigInputValue::Number(20.0));
+    b.config.raw_inputs.values.insert(
+        "multiplierBuriedBladesInPresence".into(),
+        ConfigInputValue::Number(40.0),
+    );
+
+    let check = |b: &Build, count: f64, effective_rage: f64| {
+        let session = run(b, &["Adds 10 to 20 Lightning Damage to Attacks"]);
+        assert_eq!(session.config().multiplier("BuriedBladesInPresence"), count);
+        assert_eq!(session.config().multiplier("RageEffect"), effective_rage);
+        assert!((session.output().shock_effect_mod - (1.0 + 0.02 * count)).abs() < 1e-8);
+        assert!(session.unsupported_modifier_texts().is_empty());
+    };
+
+    check(&b, 40.0, 36.0);
+    b = b.add_socket_group(SocketGroup::new().with_gem_skill("EarthrendPlayer", 1));
+    check(&b, 10.0, 24.0);
+    b = b.add_socket_group(SocketGroup::new().with_gem_skill("RainOfSteelPlayer", 1));
+    check(&b, 15.0, 26.0);
+    b.socket_groups[2].weapon_set = Some(2);
+    check(&b, 10.0, 24.0);
+
+    // Both +1 small passives and the +3 notable use the same raw stat as the sword suffix.
+    b = with_nodes(b, "53237,49770,19245,32979,57376");
+    check(&b, 15.0, 26.0);
+    b.items
+        .get_mut(&EquipmentSlot::Weapon1)
+        .unwrap()
+        .modifier_texts
+        .push("+3 to Buried Blade Limit".into());
+    check(&b, 18.0, 27.0);
+
+    b.socket_groups[2].weapon_set = None;
+    check(&b, 23.0, 29.0);
+    b.socket_groups[1].enabled = false;
+    b.socket_groups[2].gem_skills[0].enabled = false;
+    check(&b, 40.0, 36.0);
+
+    b = b.add_socket_group(
+        SocketGroup::new()
+            .with_gem_skill("SparkPlayer", 1)
+            .with_gem_skill("SupportBladeEruptionPlayer", 1),
+    );
+    check(&b, 40.0, 36.0);
+    b.socket_groups[3].gem_skills[0].skill_id = "Melee1HSwordPlayer".into();
+    check(&b, 18.0, 27.0);
+}
+
+#[test]
 fn conditional_affixes_moving_changes_the_penalty_and_projectile_count() {
     let mut b = build("IceShotPlayer", "Crude Bow", 1);
     let flat = run(&b, &[]);

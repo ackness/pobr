@@ -26,6 +26,7 @@ pub const CONSUMED_CHARGE_BENEFIT_DOUBLE_CHANCE: &str =
     "chance_%_to_double_effect_of_removing_charges";
 
 pub const CONSUME_HEAT_STAT: &str = "consume_X_heat_on_skill_use";
+pub const BURIED_BLADE_LIMIT_STAT: &str = "base_maximum_number_of_blade_pillars_allowed";
 
 pub const CHAOS_DAMAGE_PER_DECAY_CONSUMED: &str = "skill_deal_X_chaos_damage_per_decay_consumed";
 pub const HERALD_DECAY_CONSUMED: &str = "HeraldOfChayulaDecayConsumed";
@@ -905,6 +906,8 @@ fn skill_modifiers_impl(stat: &str, value: f64) -> Option<Vec<Modifier>> {
         ]),
         // Build preparation reads the cost to qualify the configured use.
         CONSUME_HEAT_STAT => Some(Vec::new()),
+        // The build reads the generating effect's base limit for the shared Presence snapshot.
+        BURIED_BLADE_LIMIT_STAT => Some(Vec::new()),
         // Explosive Grenade and Cluster Grenade gain extra fire damage when the use consumes Heat.
         "active_skill_all_damage_%_as_fire_if_heat_is_consumed" => Some(vec![
             Modifier::number("SkillDamageGainAsFire", ModType::Base, value)

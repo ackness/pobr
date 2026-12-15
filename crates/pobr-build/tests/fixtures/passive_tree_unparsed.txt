@@ -76,7 +76,6 @@ node.18849	[DamageTypes|All Damage] from [Hit|Hits] [Contributes|Contributes] to
 node.19183	25% increased [BuffMagnitude|Magnitude] of [Bleeding] you inflict if you have consumed Bleeding [Recently]
 node.19195	Remove [Shock] on you when you use a Mana [Flask]
 node.19206	25% chance for Damage of Enemies [Hit|Hitting] you to be [Unlucky]
-node.19245	+1 to [BuriedBlade|Buried Blade] [Limit]
 node.19249	50% reduced duration of [Shock] inflicted on you while you have a [Totem]
 node.19370	Grants Skill: <underline>{Hollow Focus}
 node.19530	Grants Skill: <underline>{Bloodstalker}
@@ -171,7 +170,6 @@ node.32655	[CullingStrike|Culling Strike] against Beasts while your [Companion] 
 node.32705	Grants Skill: <underline>{Navira, the Last Mirage}
 node.32805	[Strike|Strikes] deal [MeleeSplash|Splash Damage]
 node.32905	Non-Keystone Passive Skills in Medium Radius of allocated Keystone Passive Skills can be allocated without being connected to your tree
-node.32979	+3 to [BuriedBlade|Buried Blade] [Limit]
 node.33093	4% increased Cast Speed for each different [Spell] you've Cast in the last eight seconds
 node.33229	Lose 1 [Defiler] when you take [Physical] Damage from a [Hit]
 node.33229	Take -150 Physical Damage from Hits while you have [Defiler]
@@ -345,7 +343,6 @@ node.56237	12% increased [Spell] Damage for each different Non-Instant [Attack] 
 node.5660	Your [Totem|Totems] cannot die if they have been Summoned [Recently]
 node.56860	Your [HeavyStunPlayer|Heavy Stun] buildup empties 50% faster if you've successfully [Parry|Parried] [Recently]
 node.56893	20% chance for [Charm|Charms] you use to not consume Charges
-node.57376	+1 to [BuriedBlade|Buried Blade] [Limit]
 node.57471	80% less [Knockback] Distance for [Block|Blocked] [Hit|Hits]
 node.57538	2% increased Magnitude of [Curse|Curses] you inflict on targets per [Impale] on them up to 20%
 node.5777	[Minion|Minions] gain 20% increased Movement Speed if they have dealt a [Critical|Critical Hit] [Recently]

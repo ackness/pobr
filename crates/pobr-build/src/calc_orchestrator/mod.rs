@@ -888,6 +888,13 @@ fn calculate_prepared_in_scope(
     if ctx.weapons.requires_giants_blood {
         session.prepare_giants_blood_dual_wielding();
     }
+    let blades = session.config().multiplier("BuriedBladesInPresence");
+    if blades > 0.0
+        && let Some(base_limit) = skill::resolve::buried_blade_base_limit(scope)
+    {
+        let limit = base_limit + session.base_sum("BuriedBladeLimit");
+        session.set_multiplier("BuriedBladesInPresence", blades.min(limit.floor().max(0.0)));
+    }
     inject_build_multipliers(&mut session, build, data);
     inject_self_despair(&mut session, data);
     inject_spirit_reservation(&mut session, scope);

@@ -95,7 +95,7 @@
       "batch": "S2",
       "verified": false,
       "game_source": "rage_effect_+%_per_blade_pillar_in_presence",
-      "source_note": "Use the explicit nearby blade count, independent of the maximum blade limit.",
+      "source_note": "Use the configured nearby blade count after applying any known blade limit.",
       "examples": ["2% increased Rage effect per Buried Blade in your Presence"]
     },
     {
@@ -105,7 +105,7 @@
       "batch": "S2",
       "verified": false,
       "game_source": "shock_effect_+%_per_blade_pillar_in_presence",
-      "source_note": "Use the explicit nearby blade count, independent of the maximum blade limit.",
+      "source_note": "Use the configured nearby blade count after applying any known blade limit.",
       "examples": ["2% increased Magnitude of Shock you inflict per Buried Blade in your Presence"]
     },
     {
@@ -12691,6 +12691,17 @@
       "game_source": "local_right_ring_slot_projectiles_from_spells_cannot_fork",
       "source_note": "Snakepit disables fork for spell projectiles while the ring is in the right slot.",
       "examples": ["Right ring slot: Projectiles from Spells cannot Fork"]
+    },
+    {
+      "id": "buried_blade_limit",
+      "pattern": "^\\+(\\d+) to buried blade limit$",
+      "mods": [{"name": "BuriedBladeLimit", "type": "BASE", "value": "$1"}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "base_maximum_number_of_blade_pillars_allowed in Stats, PassiveSkills and Mods",
+      "source_note": "Adds to the limit supplied by an available Buried Blade effect.",
+      "examples": ["+1 to Buried Blade Limit", "+3 to Buried Blade Limit", "+5 to Buried Blade Limit"]
     }
   ]
 }
