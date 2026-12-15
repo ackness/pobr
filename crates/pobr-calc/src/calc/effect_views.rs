@@ -59,7 +59,7 @@ const PHYSICAL_CRIT_DAMAGE_BREAK: &str = "PhysicalCritDamageAsArmourBreak";
 /// One per-hit Armour Break, with the inputs that reconstruct it.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ArmourBreakTerms {
-    /// Flat "Hits Break # Armour" (`apply_X_armour_break_on_hit`).
+    /// Flat Armour Break per landed hit, including each weapon's share.
     pub flat: f64,
     /// (modifier name, average dealt damage of that kind per hit, percentage).
     pub from_damage: Vec<(String, f64, f64)>,
@@ -478,6 +478,44 @@ fn dealt_damage(env: &Env, combined: &[(DamageType, f64)]) -> Vec<(DamageType, f
     totals
 }
 
+fn flat_armour_break(env: &Env, cfg: &CalcConfig) -> f64 {
+    let db = &env.player.mod_db;
+    let name = "ArmourBreakPerHit";
+    let has_weapon_break = !env.hand_sources.is_empty()
+        && db.named(name).any(|modifier| {
+            modifier.mod_type == ModType::Base
+                && modifier.tags.iter().any(|tag| {
+                    matches!(
+                        tag,
+                        crate::ModTag::Condition { var, .. }
+                            if matches!(var.as_str(), "MainHandAttack" | "OffHandAttack")
+                    )
+                })
+        });
+    if !has_weapon_break {
+        return base(db, cfg, name);
+    }
+
+    // Both alternating and simultaneous dual attacks attempt one hit from each
+    // hand per pair. Weight each hand's flat break by its share of landed hits.
+    let out = &env.player.output;
+    let mut landed = 0.0;
+    let mut broken = 0.0;
+    for (hand, scope, _) in super::perform::pass_scopes(env) {
+        let output = match hand {
+            crate::HandTag::Single | crate::HandTag::MainHand => out.main_hand.as_ref(),
+            crate::HandTag::OffHand => out.off_hand.as_ref(),
+        };
+        let Some(output) = output else { continue };
+        let weight = output.hit_chance;
+        if weight > 0.0 {
+            landed += weight;
+            broken += weight * base(db, &hit_cfg(&scope), name);
+        }
+    }
+    if landed > 0.0 { broken / landed } else { 0.0 }
+}
+
 fn armour_break_terms(
     env: &Env,
     combined: &[(DamageType, f64)],
@@ -547,7 +585,7 @@ fn armour_break_terms(
         ARMOUR_BREAK_VS_NORMAL
     };
     ArmourBreakTerms {
-        flat: db.sum_by_name(ModType::Base, &cfg, &names),
+        flat: flat_armour_break(env, &cfg),
         from_damage,
         increased: db.sum_by_name(ModType::Inc, &cfg, &names),
         more: db.more_by_name(&cfg, &names),

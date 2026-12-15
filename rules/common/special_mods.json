@@ -12525,6 +12525,97 @@
         "Skills consuming Heat Gain 15% of Damage as Extra Fire damage",
         "Skills consuming [Heat] [Gain] 15% of Damage as Extra [Fire] damage"
       ]
+    },
+    {
+      "id": "weapon_ambushing_hits_inflict_bleeding",
+      "pattern": "ambushing hits with this weapon inflict bleeding",
+      "mods": [
+        {
+          "name": "BleedChance",
+          "type": "BASE",
+          "value": 100,
+          "flags": ["Attack"],
+          "tags": [
+            {"type": "Condition", "var": "{Hand}Attack"},
+            {"type": "SkillType", "skillType": "SkillType:NonWeaponAttack", "neg": true},
+            {"type": "Condition", "var": "AmbushingSkill"}
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "local_chance_to_inflict_bleeding_%_with_ambushing_skills in Stats and DaggerImplicitBleedFromStealth1 in Mods",
+      "source_note": "The weapon supplies 100% Bleed chance to its own Ambushing Hits with eligible damage.",
+      "examples": ["Ambushing Hits with this weapon inflict Bleeding"]
+    },
+    {
+      "id": "weapon_ambushing_hits_are_lucky",
+      "pattern": "damage of ambushing hits with this weapon is lucky",
+      "mods": [
+        {
+          "name": "LuckyHits",
+          "type": "FLAG",
+          "value": true,
+          "flags": ["Attack"],
+          "tags": [
+            {"type": "Condition", "var": "{Hand}Attack"},
+            {"type": "SkillType", "skillType": "SkillType:NonWeaponAttack", "neg": true},
+            {"type": "Condition", "var": "AmbushingSkill"}
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "local_damage_lucky_with_ambushing_skills in Stats and DaggerImplicitLuckyDamageFromStealth1 in Mods",
+      "source_note": "Applies Lucky damage rolls to the equipped weapon's Ambushing Hits.",
+      "examples": ["Damage of Ambushing Hits with this weapon is Lucky"]
+    },
+    {
+      "id": "weapon_ambushing_hits_break_armour",
+      "pattern": "ambushing hits with this weapon break (\\d+) armour",
+      "mods": [
+        {
+          "name": "ArmourBreakPerHit",
+          "type": "BASE",
+          "value": "$1",
+          "flags": ["Attack"],
+          "tags": [
+            {"type": "Condition", "var": "{Hand}Attack"},
+            {"type": "SkillType", "skillType": "SkillType:NonWeaponAttack", "neg": true},
+            {"type": "Condition", "var": "AmbushingSkill"}
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "local_break_X_armour_with_ambushing_skills in Stats and DaggerImplicitBreakArmour2 in Mods",
+      "source_note": "Counts the weapon's flat Armour Break in the landed-hit average while Ambushing.",
+      "examples": ["Ambushing Hits with this weapon Break 1728 Armour"]
+    },
+    {
+      "id": "weapon_breaks_armour_on_hit",
+      "pattern": "breaks (\\d+) armour on hit",
+      "mods": [
+        {
+          "name": "ArmourBreakPerHit",
+          "type": "BASE",
+          "value": "$1",
+          "flags": ["Attack"],
+          "tags": [
+            {"type": "Condition", "var": "{Hand}Attack"},
+            {"type": "SkillType", "skillType": "SkillType:NonWeaponAttack", "neg": true}
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "local_apply_X_armour_break_on_hit in Stats and MaceImplicitLocalArmourBreakOnHit2 in Mods",
+      "source_note": "Counts the weapon's flat Armour Break in the landed-hit average.",
+      "examples": ["Breaks 224 Armour on Hit"]
     }
   ]
 }

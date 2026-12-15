@@ -81,6 +81,140 @@ const SPLINTER_POISON: [&str; 2] = [
 ];
 
 #[test]
+fn weapon_hand_ambushing_implicits_affect_only_the_weapon_that_hits() {
+    use pobr_build::calculate_with_data_session;
+    use pobr_calc::HandTag;
+    use pobr_rules::rules::config_interpreter::ConfigInputValue;
+
+    let data = load_build_data();
+    let run = |build: &Build| calculate_with_data_session(build, data, &opts(&[])).unwrap();
+    let dagger = "Simple Dagger";
+    let mut plain = dual_build(Some(weapon(dagger, &[])))
+        .set_item(EquipmentSlot::Weapon1, weapon(dagger, &[]))
+        .with_main_socket_group(1);
+    plain.socket_groups[0] = SocketGroup::new().with_active_skill("MeleeDaggerDaggerPlayer", 1);
+    let set_ambushing = |build: &mut Build, value| {
+        build.config.raw_inputs.values.insert(
+            "conditionAmbushingSkill".into(),
+            ConfigInputValue::Bool(value),
+        );
+    };
+    set_ambushing(&mut plain, true);
+    let baseline = run(&plain);
+    assert!(baseline.config().condition("AmbushingSkill"));
+    let base = baseline.output();
+
+    for (slot, hand) in [
+        (EquipmentSlot::Weapon1, HandTag::MainHand),
+        (EquipmentSlot::Weapon2, HandTag::OffHand),
+    ] {
+        let mut local = weapon(dagger, &[]);
+        local.implicit_texts = [
+            "Ambushing Hits with this weapon inflict Bleeding",
+            "Damage of Ambushing Hits with this weapon is Lucky",
+            "Ambushing Hits with this weapon Break 1728 Armour",
+        ]
+        .map(str::to_owned)
+        .into();
+        let mut build = plain.clone().set_item(slot, local);
+        let result = run(&build);
+        assert!(result.unsupported_modifier_texts().is_empty());
+        let out = result.output();
+        let hands = |output: &pobr_calc::calc::OutputTable| {
+            let main = output.main_hand.as_ref().unwrap();
+            let off = output.off_hand.as_ref().unwrap();
+            match hand {
+                HandTag::MainHand => (main.average_hit, off.average_hit),
+                _ => (off.average_hit, main.average_hit),
+            }
+        };
+        assert!(hands(out).0 > hands(base).0);
+        assert_eq!(hands(out).1, hands(base).1);
+        let bleed = result.ailment_stage_terms("BleedDPS").unwrap();
+        assert_eq!(bleed.passes.len(), 1);
+        assert_eq!(bleed.passes[0].0, hand);
+        assert_eq!(bleed.passes[0].1.apply_chance, 1.0);
+        assert!(out.bleed_dps > 0.0);
+        assert_eq!(out.effect_terms.armour_break.flat, 864.0);
+
+        // The explicit disabled input overrides a previously imported condition.
+        build
+            .config
+            .conditions
+            .insert("AmbushingSkill".into(), true);
+        set_ambushing(&mut build, false);
+        let ordinary = run(&build);
+        assert!(!ordinary.config().condition("AmbushingSkill"));
+        assert_eq!(hands(ordinary.output()), hands(base));
+        assert_eq!(ordinary.output().bleed_dps, 0.0);
+        assert_eq!(ordinary.output().effect_terms.armour_break.flat, 0.0);
+
+        // A spell may be Ambushing without attacking with either weapon.
+        let spell = SocketGroup::new().with_active_skill("FireballPlayer", 1);
+        build.socket_groups[0] = spell.clone();
+        set_ambushing(&mut build, true);
+        let result = run(&build);
+        assert!(result.config().condition("AmbushingSkill"));
+        let mut plain_spell = plain.clone();
+        plain_spell.socket_groups[0] = spell;
+        assert_eq!(
+            result.output().total_hit_avg,
+            run(&plain_spell).output().total_hit_avg
+        );
+        assert_eq!(result.output().bleed_dps, 0.0);
+        assert_eq!(result.output().effect_terms.armour_break.flat, 0.0);
+    }
+}
+
+#[test]
+fn weapon_hand_flat_armour_break_uses_only_landed_hits_with_that_weapon() {
+    let data = load_build_data();
+    let options = DataOrchestratorOptions {
+        mode_effective: true,
+        enemy_level: 80,
+        ..opts(&["Hits Break 50 Armour"])
+    };
+    let run = |build: &Build| calculate_with_data(build, data, &options).unwrap();
+    let line = "Breaks 224 Armour on Hit";
+
+    let main = weapon("Wooden Club", &["+3000 to Accuracy Rating"]);
+    let off = weapon("Shortsword", &[]);
+    let dual = dual_build(Some(off.clone())).set_item(EquipmentSlot::Weapon1, main.clone());
+    for (slot, mut item) in [
+        (EquipmentSlot::Weapon1, main),
+        (EquipmentSlot::Weapon2, off),
+    ] {
+        item.implicit_texts.push(line.into());
+        let build = dual.clone().set_item(slot, item);
+        let output = run(&build);
+        let main = output.main_hand.as_ref().unwrap().hit_chance;
+        let off = output.off_hand.as_ref().unwrap().hit_chance;
+        assert!(main > off && off > 0.0);
+        let own = if slot == EquipmentSlot::Weapon1 {
+            main
+        } else {
+            off
+        };
+        let expected = 50.0 + 224.0 * own / (main + off);
+        assert!((output.effect_terms.armour_break.flat - expected).abs() < 1e-9);
+    }
+
+    let local = weapon("Wooden Club", &[line]);
+    let mut build = dual_build(None)
+        .set_item(EquipmentSlot::Weapon1, local)
+        .with_main_socket_group(1);
+    let output = run(&build);
+    assert_eq!(output.effect_terms.armour_break.flat, 274.0);
+    assert_eq!(output.effect_terms.armour_break.per_hit(), 274.0 * 3.0);
+    assert_eq!(output.total_hit_avg, run(&dual_build(None)).total_hit_avg);
+
+    build.socket_groups[0].weapon_set = Some(2);
+    assert_eq!(run(&build).effect_terms.armour_break.flat, 50.0);
+    build.socket_groups[0] = SocketGroup::new().with_active_skill("FireballPlayer", 1);
+    assert_eq!(run(&build).effect_terms.armour_break.flat, 50.0);
+}
+
+#[test]
 fn splinter_poison_follows_the_inflicting_hand_and_keeps_finite_calcs() {
     use pobr_build::calculate_with_data_session;
     use pobr_build::display::catalog::display_value;
