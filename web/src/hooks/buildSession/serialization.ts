@@ -43,17 +43,6 @@ export function applyNamedSkills(state: BuildState, decoded: BuildJson & { code:
     params: { ...state.params, main_socket_group: decoded.main_socket_group ?? undefined } };
 }
 
-/** Conversion changes only passive state and the XML base holding other specs. */
-export function convertedTreeState(state: BuildState, decoded: BuildJson, code: string): BuildState {
-  const sockets = new Set((decoded.items.socket_jewels ?? []).map(j => j.socket_node));
-  return { ...state, pobCode: code, treeVersion: decoded.tree.tree_version,
-    allocatedNodes: decoded.tree.allocated_nodes,
-    attributeChoices: decoded.tree.attribute_choices ?? {},
-    weaponSwap: state.weaponSwap && decoded.weapon_swap
-      ? { ...state.weaponSwap, exclusive_nodes: decoded.weapon_swap.exclusive_nodes } : decoded.weapon_swap,
-    jewels: state.jewels.filter(jewel => sockets.has(jewel.socket_node)) };
-}
-
 /**
  * The library another tab (or an earlier visit) stored, or `null` when the text does not hold one
  * with ids to match by (a plain session from before libraries, or anything unreadable).

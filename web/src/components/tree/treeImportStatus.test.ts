@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import type { PassiveNode, WeaponSwap } from '../../api/types';
 import { buildPassiveGraph } from '../../lib/passiveGraph';
-import { hasDisconnectedTreeNodes, isDisconnectedTree, needsTreeConversion } from './treeImportStatus';
+import { hasDisconnectedTreeNodes, isDisconnectedTree, isInvalidTreeAllocation } from './treeImportStatus';
 
 const node = (skill: number, connections: number[] = [], extra: Partial<PassiveNode> = {}): PassiveNode =>
   ({ id: String(skill), skill, kind: 'normal', connections, ...extra });
@@ -17,11 +17,11 @@ test('warns on a disconnected branch in the inactive set before the player hover
 });
 
 test('reconnecting or refunding retained disconnected nodes clears the warning without conversion', () => {
-  expect(needsTreeConversion('protected_root')).toBe(false);
-  expect(needsTreeConversion('disconnected_weapon_path')).toBe(false);
+  expect(isInvalidTreeAllocation('protected_root')).toBe(false);
+  expect(isInvalidTreeAllocation('disconnected_weapon_path')).toBe(false);
   expect(isDisconnectedTree('disconnected_weapon_path')).toBe(true);
   expect(isDisconnectedTree('disconnected_shared_path')).toBe(true);
-  expect(needsTreeConversion('unknown_node')).toBe(true);
+  expect(isInvalidTreeAllocation('unknown_node')).toBe(true);
   // Move the connecting path into shared nodes so both allocations are also legal.
   const reconnected = { ...swap, exclusive_nodes: [[], [4]] as [number[], number[]] };
   expect(hasDisconnectedTreeNodes(nodes, graph, 1, [], [1, 2, 3], reconnected)).toBe(false);

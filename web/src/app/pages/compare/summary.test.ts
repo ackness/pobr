@@ -53,12 +53,11 @@ describe('compare summary', () => {
     expect(headlineDeltas(rows)).toEqual([]);
   });
 
-  it('counts passive differences only when ids mean the same node', () => {
+  it('counts changed allocations and socketed jewels on the current tree', () => {
     const a = { allocatedNodes: [1, 2, 3], jewels: [{ socket_node: 9, text: 'x' }] };
     const b = { allocatedNodes: [2, 3, 4, 5], jewels: [{ socket_node: 9, text: 'y' }] };
-    expect(treeDifferenceCount(a, b, true)).toBe(4);
-    expect(treeDifferenceCount(a, b, false)).toBeNull();
-    expect(treeDifferenceCount(a, a, true)).toBe(0);
+    expect(treeDifferenceCount(a, b)).toBe(4);
+    expect(treeDifferenceCount(a, a)).toBe(0);
   });
 
   it('formats percentages with a real minus sign', () => {

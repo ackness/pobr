@@ -89,7 +89,6 @@ interface WasmModule {
   itemCraftingCatalogJson(): string;
   normalizeItemDraftJson(text: string): string;
   nodePowerJson(requestJson: string): string;
-  previewTreeConversionJson(requestJson: string): string;
   previewTreeEditJson(requestJson: string): string;
   optimizeVariantsJson(requestJson: string): string;
   supportGroupsCompatibleJson(requestJson: string): string;
@@ -259,9 +258,9 @@ export async function createWasmBackend(): Promise<PobrBackend> {
       await backend.init();
       return JSON.parse(wasm.jewelBasesJson()) as JewelBase[];
     },
-    async loadPassiveTree(treeVersion) {
+    async loadPassiveTree() {
       await backend.init();
-      return JSON.parse(wasm.passiveTreeJson(treeVersion ?? '')) as PassiveNode[];
+      return JSON.parse(wasm.passiveTreeJson('')) as PassiveNode[];
     },
     async reconcileJewelAllocation(request) {
       await backend.init();
@@ -303,9 +302,6 @@ export async function createWasmBackend(): Promise<PobrBackend> {
     },
     async classifyItemLines(text) {
       return JSON.parse(wasm.classifyItemLinesJson(text)) as ItemLineJson[];
-    },
-    async previewTreeConversion(code, allSpecs) {
-      return JSON.parse(wasm.previewTreeConversionJson(JSON.stringify({ code, all_specs: allSpecs })));
     },
     async previewTreeEdit(request, node, mode, action) {
       return JSON.parse(wasm.previewTreeEditJson(JSON.stringify({ request, node, mode, action })));

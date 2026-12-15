@@ -117,7 +117,7 @@ describe('undo history slice', () => {
     renderSession().setCharacter({ level: 40 });
     expect(renderSession().canUndo).toBe(true);
     const imported = { ...defaultStarterSession('Witch'), notes: 'reloaded' };
-    renderSession().importSession(JSON.stringify(imported), 'currentStage');
+    await renderSession().importSession(JSON.stringify(imported), 'currentStage');
     expect(renderSession().canUndo).toBe(false);
     expect(renderSession().canRedo).toBe(false);
     expect(renderSession().character!.level).toBe(1);

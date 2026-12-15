@@ -7,7 +7,7 @@
 import { useCallback } from 'react';
 import type { SetSelection, SocketGroupInput } from '../../api/types';
 import { getBackend } from '../../api/backend';
-import { formatApiError } from '../../api/error';
+import { formatBuildImportError, requireCurrentTree } from '../../api/import';
 import { composeNotes, splitNotes, type Annotations } from '../../lib/annotations';
 import { switchWeapons } from '../../lib/weaponSets';
 import { applyNamedConfig, applyNamedSkills, materialize, paramsFromDecoded, toRequest } from './serialization';
@@ -92,13 +92,14 @@ export function useSkillActions(core: SessionCore, importCode: (code: string, op
         base_code: current.pobCode ?? undefined });
       if (op !== 'select') code = await backend.manageLoadout(code, op, name, { kind, [kind]: id });
       const decoded = await backend.switchLoadout(code, op === 'select' ? { [kind]: id } : {});
+      requireCurrentTree(decoded.tree.tree_version, backend.dataInfo?.tree_version);
       // A response from a stage that has been left must not overwrite the new stage.
       if (stateRef.current !== current) return;
       setBuild(decoded);
       if (kind === 'skill') setSocketGroupRevision(value => value + 1);
       apply(kind === 'config' ? applyNamedConfig(current, decoded) : applyNamedSkills(current, decoded));
     } catch (err) {
-      if (stateRef.current === current) setOperationError(formatApiError(err));
+      if (stateRef.current === current) setOperationError(formatBuildImportError(err));
     } finally {
       setPendingOperations(count => count - 1);
     }
@@ -122,7 +123,9 @@ export function useSkillActions(core: SessionCore, importCode: (code: string, op
       setPendingOperations(count => count + 1);
       setOperationError(null);
       try {
-        const decoded = await (await getBackend()).switchLoadout(code, sel);
+        const backend = await getBackend();
+        const decoded = await backend.switchLoadout(code, sel);
+        requireCurrentTree(decoded.tree.tree_version, backend.dataInfo?.tree_version);
         setBuild(decoded);
         const { overview, annotations } = splitNotes(decoded.notes ?? '');
         notesRef.current = overview;
@@ -141,7 +144,7 @@ export function useSkillActions(core: SessionCore, importCode: (code: string, op
           params: { ...paramsFromDecoded(decoded), main_socket_group: decoded.main_socket_group ?? undefined },
         }, { clean: true });
       } catch (err) {
-        setOperationError(formatApiError(err));
+        setOperationError(formatBuildImportError(err));
       } finally {
         setPendingOperations(count => count - 1);
       }
@@ -178,7 +181,7 @@ export function useSkillActions(core: SessionCore, importCode: (code: string, op
         );
         await importCode(nextCode, { destination: 'currentStage' });
       } catch (err) {
-        setOperationError(formatApiError(err));
+        setOperationError(formatBuildImportError(err));
       } finally {
         setPendingOperations(count => count - 1);
       }

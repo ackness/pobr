@@ -9,7 +9,7 @@ import type { CalculateBuildResponse, PassiveNode, PassiveTreeMeta } from '../..
 import { cleanLine, useLocalizedLines, useLocalizedNames } from '../../hooks/useLocalizedLines';
 import { shownLines } from '../../lib/continuedLines';
 import { passiveNameRequest } from '../tree/passiveNodeNames';
-import { compareTreeAllocations, resolvedTreeVersion, treeAllocationTotals, type OverlayNode, type StageState } from '../../lib/compare';
+import { compareTreeAllocations, treeAllocationTotals, type OverlayNode, type StageState } from '../../lib/compare';
 import { bindT, statNameLabel, type Lang } from '../../lib/i18n';
 import { NODE_RADIUS, hasPosition, passiveTreeEdges, treeExtent, type ViewBox } from '../../lib/treeGeometry';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../ui/tooltip';
@@ -20,51 +20,42 @@ interface Props {
   before?: CalculateBuildResponse;
   after?: CalculateBuildResponse;
   dataVersion: string | null;
-  currentTreeVersion: string | null;
   meta: PassiveTreeMeta | null;
   lang: Lang;
 }
 
 export function TreeComparison(props: Props) {
-  const { a, b, dataVersion, currentTreeVersion, lang } = props;
+  const { dataVersion, lang } = props;
   const tt = bindT(lang);
-  const versionA = resolvedTreeVersion(a.treeVersion, currentTreeVersion);
-  const versionB = resolvedTreeVersion(b.treeVersion, currentTreeVersion);
-  const key = JSON.stringify([versionA, versionB, dataVersion]);
-  const [loaded, setLoaded] = useState<{ key: string; a?: PassiveNode[]; b?: PassiveNode[]; error?: string }>();
+  const [loaded, setLoaded] = useState<{ dataVersion: string | null; nodes?: PassiveNode[]; error?: string }>();
   useEffect(() => {
     let cancelled = false;
-    getBackend().then(async backend => {
-      const [nodesA, nodesB] = await Promise.all([backend.loadPassiveTree(a.treeVersion), backend.loadPassiveTree(b.treeVersion)]);
-      if (!cancelled) setLoaded({ key, a: nodesA, b: nodesB });
-    }).catch(error => { if (!cancelled) setLoaded({ key, error: formatApiError(error) }); });
+    getBackend().then(backend => backend.loadPassiveTree())
+      .then(nodes => { if (!cancelled) setLoaded({ dataVersion, nodes }); })
+      .catch(error => { if (!cancelled) setLoaded({ dataVersion, error: formatApiError(error) }); });
     return () => { cancelled = true; };
-  }, [key]);
-  const current = loaded?.key === key ? loaded : undefined;
+  }, [dataVersion]);
+  const current = loaded?.dataVersion === dataVersion ? loaded : undefined;
   return <section className="compare-trees" aria-label={tt('compare.treeOverlay')}>
     <h3>{tt('compare.treeOverlay')}</h3>
-    {versionA !== versionB && <p>{tt('compare.treeVersion')}{colon(lang)}A · {versionA ?? tt('compare.defaultVersion')} / B · {versionB ?? tt('compare.defaultVersion')}</p>}
-    {versionA !== versionB && <p className="compare-tree-warning" role="note">{tt('compare.treeMismatch')}</p>}
     {!current && <p role="status">{tt('compare.treeLoading')}</p>}
     {current?.error && <p role="alert">{current.error}</p>}
-    {current?.a && current.b && <LoadedTreeComparison key={key} {...props} nodesA={current.a} nodesB={current.b} sameVersion={versionA === versionB} />}
+    {current?.nodes && <LoadedTreeComparison key={dataVersion} {...props} nodes={current.nodes} />}
   </section>;
 }
 
-type LoadedProps = Props & { nodesA: PassiveNode[]; nodesB: PassiveNode[]; sameVersion: boolean };
-
-function LoadedTreeComparison({ a, b, before, after, nodesA, nodesB, sameVersion, meta, lang }: LoadedProps) {
+function LoadedTreeComparison({ a, b, before, after, nodes, meta, lang }: Props & { nodes: PassiveNode[] }) {
   const tt = bindT(lang);
   const [hover, setHover] = useState<{ node: PassiveNode; x: number; y: number } | null>(null);
   const hoverNode = hover?.node;
   const [hoverNodeName] = useLocalizedNames(useMemo(() => hoverNode ? passiveNameRequest(hoverNode) : [], [hoverNode]), lang);
   const hoverName = hoverNode?.name ? hoverNodeName : `#${hoverNode?.skill}`;
-  const overlay = useMemo(() => compareTreeAllocations(a, b, nodesA, nodesB, sameVersion), [a, b, nodesA, nodesB, sameVersion]);
-  const totals = useMemo(() => [treeAllocationTotals(a, nodesA, before?.tree_effects), treeAllocationTotals(b, nodesB, after?.tree_effects)],
-    [a, b, nodesA, nodesB, before?.tree_effects, after?.tree_effects]);
+  const overlay = useMemo(() => compareTreeAllocations(a, b, nodes), [a, b, nodes]);
+  const totals = useMemo(() => [treeAllocationTotals(a, nodes, before?.tree_effects), treeAllocationTotals(b, nodes, after?.tree_effects)],
+    [a, b, nodes, before?.tree_effects, after?.tree_effects]);
   const visible = useMemo(() => {
     const asc = new Set<string>();
-    for (const [state, nodes] of [[a, nodesA], [b, nodesB]] as const) {
+    for (const state of [a, b]) {
       const character = meta?.classes.find(entry => entry.name === state.character.class_name);
       const id = character?.ascendancies?.find(entry => entry.name === state.character.ascendancy_name)?.id;
       if (id) asc.add(id);
@@ -72,7 +63,7 @@ function LoadedTreeComparison({ a, b, before, after, nodesA, nodesB, sameVersion
       for (const node of nodes) if (node.ascendancy_id && allocated.has(node.skill)) asc.add(node.ascendancy_id);
     }
     return overlay.nodes.filter(entry => hasPosition(entry.node) && (!entry.node.ascendancy_id || asc.has(entry.node.ascendancy_id)));
-  }, [overlay, a, b, nodesA, nodesB, meta]);
+  }, [overlay, a, b, nodes, meta]);
   const full = useMemo(() => treeExtent(visible.map(entry => entry.node)), [visible]);
   const focus = useMemo(() => treeExtent(visible.filter(entry => entry.side !== 'none').map(entry => entry.node), 500, 2000) ?? full, [visible, full]);
   const [view, setView] = useState<ViewBox | null>(null);
@@ -85,15 +76,12 @@ function LoadedTreeComparison({ a, b, before, after, nodesA, nodesB, sameVersion
   const inspectNames = inspectable.map(entry => entry.node.name ? inspectNodeNames[inspectNamed++] : `#${entry.node.skill}`);
   const edges = useMemo(() => {
     const aa = new Set(a.allocatedNodes), bb = new Set(b.allocatedNodes);
-    const catalogA = visible.flatMap(entry => entry.a ? [entry.a] : []);
-    const catalogB = visible.flatMap(entry => entry.b ? [entry.b] : []);
-    const groups = sameVersion ? [['both', catalogA] as const] : [['a', catalogA] as const, ['b', catalogB] as const];
-    return groups.flatMap(([side, nodes]) => passiveTreeEdges(nodes).map(edge => {
-      const inA = side !== 'b' && aa.has(edge.from) && aa.has(edge.to);
-      const inB = side !== 'a' && bb.has(edge.from) && bb.has(edge.to);
+    return passiveTreeEdges(visible.map(entry => entry.node)).map(edge => {
+      const inA = aa.has(edge.from) && aa.has(edge.to);
+      const inB = bb.has(edge.from) && bb.has(edge.to);
       return { ...edge, side: inA ? inB ? 'both' : 'a' : inB ? 'b' : 'none' };
-    }));
-  }, [a, b, visible, sameVersion]);
+    });
+  }, [a, b, visible]);
   const paths = useMemo(() => (['none', 'a', 'b', 'both'] as const).map(side => ({ side,
     d: edges.filter(edge => edge.side === side).map(edge => `M${edge.x1},${edge.y1}L${edge.x2},${edge.y2}`).join(' '),
   })), [edges]);
@@ -193,11 +181,11 @@ function LoadedTreeComparison({ a, b, before, after, nodesA, nodesB, sameVersion
       const node = overlay.nodes.find(entry => entry.key === event.target.value)?.node;
       if (node && hasPosition(node) && currentView) setView({ ...currentView, x: node.x - currentView.w / 2, y: node.y - currentView.h / 2 });
     }}><option value="">—</option>{inspectable.map((entry, index) => <option key={entry.key} value={entry.key}>
-      {entry.side === 'both' ? 'A+B' : entry.side === 'a' ? 'A' : entry.side === 'b' ? 'B' : entry.a && entry.b ? 'A/B' : entry.a ? 'A' : 'B'} · #{entry.node.skill} · {inspectNames[index]}
+      {entry.side === 'both' ? 'A+B' : entry.side === 'a' ? 'A' : entry.side === 'b' ? 'B' : 'A/B'} · #{entry.node.skill} · {inspectNames[index]}
     </option>)}</AppSelectControl></label>;
   const nodeDetails = selected && <div className="compare-pair compare-node-details" role="group" aria-label={tt('tree.nodeDetails')}>
-      <NodeDetails node={selected.a} state={a} output={before} side="A" lang={lang} />
-      <NodeDetails node={selected.b} state={b} output={after} side="B" lang={lang} />
+      <NodeDetails node={selected.node} state={a} output={before} side="A" lang={lang} />
+      <NodeDetails node={selected.node} state={b} output={after} side="B" lang={lang} />
     </div>;
   const rest = <>
     <div className="compare-table-wrap"><table className="compare-tree-totals"><caption>{tt('compare.treeTotals')}</caption>

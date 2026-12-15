@@ -1,10 +1,14 @@
 import { readFileSync } from 'node:fs';
+import { deflateSync } from 'node:zlib';
 import { afterEach, expect, test, vi } from 'vitest';
 import { buildCodeTarget, fetchBuildCode } from '../../public/build-import.mjs';
 import { buildImportErrorMessage, resolveBuildInput } from './import';
 
 const fixtures: { url: string; target: string }[] = JSON.parse(readFileSync('worker-tests/fixtures/build-links.json', 'utf8'));
-const code = readFileSync('worker-tests/fixtures/build-code.txt', 'utf8').trim();
+const code = deflateSync(`<PathOfBuilding2>
+<Build level="20" className="Witch"/>
+<Tree><Spec treeVersion="1_0" nodes=""/></Tree>
+</PathOfBuilding2>`).toString('base64url');
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 test.each(fixtures)('resolves $url through the local service and preserves the code', async ({ url, target }) => {

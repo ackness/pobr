@@ -19,7 +19,9 @@ A source PoB loadout is a selection inside the imported file; switching it reloa
 that source into the current stage and warns before discarding edits.
 
 Import a PoB2 code, a supported share link, WeGame data or a `.build` file. Code and
-single-session imports add a build by default; **Replace current stage** is explicit.
+single-session imports add a build by default. Choose **Replace current stage** to overwrite it.
+Imports support the active game version. A build that declares an unsupported
+passive-tree version is rejected with instructions to export a current build.
 Supported links include pobb.in, poe.ninja `/pob/` shares, Pastebin, Rentry, poe2db
 and Maxroll. A poe.ninja character page is not a build-code link. Planner `.build`
 files carry a plan, not full equipment. Check defaults and missing inputs in
@@ -144,8 +146,6 @@ changes invalidate results, and stage changes or reloads reset temporary work.
 
 Heat maps run in cancellable batches of 64 candidates; completed partial results
 become stale after an edit. Manual tree budgets assume all 24 campaign reward points.
-Historical trees calculate/export as imported; convert explicitly before current-tree
-editing.
 
 Comparisons use each side's own config by default, optionally A's for both;
 applying B to A never edits B. [Web contracts](../docs/web-contracts.md) cover exact
@@ -202,9 +202,9 @@ mise run web dev
 
 Setup prepares the common environment without compiling the product. Optional
 oracle/browser/artwork dependencies are prepared by their own tasks. Dev serves
-`http://localhost:5173`. `data:prepare` imports pinned external game/language data,
-support descriptions and historical API samples into ignored local files; none
-are tracked in PoBR. For UI-only work without a WASM build (prepare inputs first):
+`http://localhost:5173`. `data:prepare` imports pinned external game/language data
+and test fixtures into ignored local files. For UI-only work without a WASM
+build, prepare the inputs and run the mock backend.
 
 ```bash
 VITE_POBR_BACKEND=mock mise run web dev
@@ -273,7 +273,7 @@ while page routes receive the app shell. Calculations use the initialized data s
 Ordinary edits request `breakdowns: []`; opening a stat requests one explanation,
 and Config requests `config_context` only while open. Attribution removes and
 recalculates each source on demand (one baseline plus one calculation per source).
-Tree display loads the current or historical tree JSON directly. The Pages Worker
+Tree display uses the current tree from the active data snapshot. The Pages Worker
 handles restricted import/market HTTP requests and never runs Rust calculations.
 See [runtime details](../docs/build-model.md#web-运行时与天赋树规划),
 [development workflow](../docs/development-workflow.md) and

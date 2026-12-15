@@ -8,6 +8,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { BuildJson, ClassNames, ConfigInputValue, PassiveTreeMeta } from '../../api/types';
 import { getBackend } from '../../api/backend';
+import { buildImportErrorMessage, decodeSavedBuild, requireCurrentTree } from '../../api/import';
 import { bootErrorLabel, t, type Lang } from '../../lib/i18n';
 import { activeWorkspaceStage, createWorkspace, defaultStarterSession, parseWorkspace, isStarterWorkspace } from '../../lib/buildWorkspace';
 import { setGameLocales } from '../../lib/gameLocales';
@@ -26,6 +27,7 @@ export function useSessionCore(configContextActive: boolean, lang: Lang) {
   const [dataVersion, setDataVersion] = useState<string | null>(null);
   const dataVersionRef = useRef<string | undefined>(undefined);
   const [currentTreeVersion, setCurrentTreeVersion] = useState<string | null>(null);
+  const currentTreeVersionRef = useRef<string | null>(null);
   // Recreated from current class metadata on every boot; no cleanup metadata is persisted.
   const defaultStarterRef = useRef<SavedSession | null>(null);
   const [bootMessage, setBootMessage] = useState<string | null>('初始化…');
@@ -38,7 +40,7 @@ export function useSessionCore(configContextActive: boolean, lang: Lang) {
   const [state, setState] = useState<BuildState | null>(null);
   const history = useSessionHistory();
   const { record } = history;
-  const persistence = useSessionPersistence({ dataVersionRef });
+  const persistence = useSessionPersistence({ dataVersionRef, currentTreeVersionRef });
   const { stateRef, notesRef, draftsRef, setEditorDrafts, setNotesState, saveToStorage,
     workspaceRef, syncedRef, retainWorkspaceRecovery, setStorageFailed, setWorkspace, noticeTimer } = persistence;
   /** Synchronous mirror of `stateVersion` (incremented inside `apply` to avoid side effects in setState updaters). */
@@ -123,7 +125,8 @@ export function useSessionCore(configContextActive: boolean, lang: Lang) {
         if (!cancelled) {
           dataVersionRef.current = backend.dataVersion;
           setDataVersion(backend.dataVersion ?? null);
-          setCurrentTreeVersion(backend.dataInfo?.tree_version ?? null);
+          currentTreeVersionRef.current = backend.dataInfo?.tree_version ?? null;
+          setCurrentTreeVersion(currentTreeVersionRef.current);
         }
         backend
           .loadClassNames()
@@ -158,26 +161,23 @@ export function useSessionCore(configContextActive: boolean, lang: Lang) {
         }
         if (saved) {
           const current = saved;
+          requireCurrentTree(current.state.treeVersion, backend.dataInfo?.tree_version);
+          const decoded = current.state.pobCode ? await decodeSavedBuild(backend, current.state.pobCode) : null;
+          if (cancelled) return;
           notesRef.current = current.notes;
           setNotesState(current.notes);
-          if (current.state.pobCode) {
-            // Wait for decoding before `apply`: legacy sessions backfill XML config prior to initial calculation.
-            backend
-              .decodeBuild(current.state.pobCode)
-              .then((decoded) => {
-                if (cancelled) return;
-                setBuild(decoded);
-                apply(backfillFromDecoded(current.state, decoded), { auto: true });
-              })
-              .catch(() => !cancelled && apply(current.state, { auto: true }));
-            return;
-          }
-          apply(current.state, { auto: true });
+          setBuild(decoded);
+          apply(decoded ? backfillFromDecoded(current.state, decoded) : current.state, { auto: true });
           return;
         }
         apply(defaultStarterRef.current.state);
       })
-      .catch((err) => !cancelled && setBootError(bootErrorLabel(lang, err)));
+      .catch(err => {
+        if (cancelled) return;
+        const message = err instanceof Error ? err.message : String(err);
+        const localized = buildImportErrorMessage(message, lang);
+        setBootError(localized === message ? bootErrorLabel(lang, err) : localized);
+      });
     return () => {
       cancelled = true;
       clearTimeout(noticeTimer.current);

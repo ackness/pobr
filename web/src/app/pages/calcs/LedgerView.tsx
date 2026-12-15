@@ -145,7 +145,7 @@ export function LedgerView({ session, lang }: { session: BuildSession; lang: Lan
       const backend = await getBackend();
       const [response, options, nodes] = await Promise.all([backend.lineUsage(request), backend.loadConfigOptions(),
         // Node holders are named from the request's tree; without it they keep the text path.
-        backend.loadPassiveTree(request.tree_version).catch(() => [])]);
+        backend.loadPassiveTree().catch(() => [])]);
       if (signal.aborted) return;
       setDone({ version, response, options, nodeIds: new Map(nodes.map(node => [node.skill, node.id])) }); setFilter({ ...NO_FILTER, showInternal: false }); setLimit(PAGE); setOpen(new Set());
     });

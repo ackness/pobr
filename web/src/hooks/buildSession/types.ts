@@ -130,7 +130,6 @@ export interface BuildSession {
   startBaselineComparison: () => void;
   treeVersion?: string | null;
   dataVersion: string | null;
-  currentTreeVersion: string | null;
   workspace: BuildWorkspace | null;
   storageFailed: boolean;
   /** Original unreadable entries remain in storage while recovered edits stay in memory. */
@@ -196,7 +195,7 @@ export interface BuildSession {
   exportCode: () => Promise<string>;
   exportBuildFiles: (name: string, all: boolean) => Promise<import('../../api/types').BuildPlannerExport>;
   /** Restore session from exported JSON; throws on invalid input. */
-  importSession: (json: string, destination?: ImportDestination) => void;
+  importSession: (json: string, destination?: ImportDestination) => Promise<void>;
   importCode: (code: string, options?: ImportOptions) => Promise<boolean>;
   /** Source of the last successful import, for the transient review notice only. */
   importSource: 'wegame' | null;
@@ -224,7 +223,6 @@ export interface BuildSession {
   canUndo: boolean;
   canRedo: boolean;
   undoTree: () => void;
-  applyTreeConversion: (decoded: BuildJson, code: string, expectedVersion: number) => boolean;
   applyTreeEdit: (result: TreeEditResult, request: CalculateBuildRequest, choices?: Record<string, AttributeChoice>) => boolean;
   /** Replace the full attribute-choice map (used by bulk distribution / hotkey tweaks). */
   setAttributeChoices: (choices: Record<string, AttributeChoice>) => void;

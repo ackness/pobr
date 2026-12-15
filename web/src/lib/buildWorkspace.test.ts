@@ -260,7 +260,7 @@ describe('first successful import', () => {
       { flasks: [{ slot: 'Flask 1', text: 'Keep' }] }, { limbs: [{ slot: 'arm1', text: 'Keep' }] },
       { jewels: [{ socket_node: 12, text: 'Keep' }] },
       { weaponSwap: { active: 2, alternate_items: [], exclusive_nodes: [[], []] } },
-      { pobCode: 'Imported' }, { treeVersion: '0_4' }, { plannerSource: '{}' },
+      { pobCode: 'Imported' }, { treeVersion: '1_0' }, { plannerSource: '{}' },
     ];
     const changed = patches.map(patch => updateWorkspaceStage(workspace, { ...blank, state: { ...blank.state, ...patch } }, {}));
     for (const current of [

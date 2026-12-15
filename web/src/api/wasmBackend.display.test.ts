@@ -17,7 +17,7 @@ const state = vi.hoisted(() => ({
   crafting: { bases: [] as unknown[], mods: [] as unknown[] },
   tradeCatalog: { bases: [], mods: [], gems: [] } as unknown,
   jewelBases: [] as JewelBase[],
-  passiveTrees: {} as Record<string, PassiveNode[]>,
+  passiveNodes: [] as PassiveNode[],
   treeMeta: { tree: 'default', classes: [] } as PassiveTreeMeta,
   configOptions: [] as ConfigOption[],
   enemyPresets: null as EnemyPresets | null,
@@ -52,12 +52,7 @@ vi.mock('/src/wasm/pkg/pobr_wasm.js', () => ({
   itemCraftingCatalogJson: () => JSON.stringify(state.crafting),
   tradeCatalogJson: () => JSON.stringify(state.tradeCatalog),
   jewelBasesJson: () => JSON.stringify(state.jewelBases),
-  passiveTreeJson: (version: string) => {
-    const key = !version || version === 'Default' || version === 'future_tree' ? 'current' : version;
-    const nodes = state.passiveTrees[key];
-    if (!nodes) throw new Error(`Passive tree ${version} is unavailable in the loaded data.`);
-    return JSON.stringify(nodes);
-  },
+  passiveTreeJson: () => JSON.stringify(state.passiveNodes),
   passiveTreeMetaJson: () => JSON.stringify(state.treeMeta),
   configOptionsJson: () => JSON.stringify(state.configOptions),
   enemyPresetsJson: () => JSON.stringify(state.enemyPresets),
@@ -104,7 +99,7 @@ afterEach(() => {
   state.crafting = { bases: [], mods: [] };
   state.tradeCatalog = { bases: [], mods: [], gems: [] };
   state.jewelBases = [];
-  state.passiveTrees = {};
+  state.passiveNodes = [];
   state.treeMeta = { tree: 'default', classes: [] };
   state.configOptions = [];
   state.enemyPresets = null;
@@ -137,10 +132,7 @@ test('post-boot catalog, tree, and localization queries issue zero extra fetches
   });
   vi.stubGlobal('fetch', fetch);
 
-  state.passiveTrees = {
-    current: [{ skill: 1, id: 'n1', name: 'Node 1' } as PassiveNode],
-    '0_4': [{ skill: 2, id: 'n2', name: 'Node 2' } as PassiveNode],
-  };
+  state.passiveNodes = [{ skill: 1, id: 'n1', name: 'Node 1', kind: 'normal' }];
   state.tradeCatalog = { bases: ['Sapphire'], mods: [], gems: ['Fire'] };
   state.jewelBases = [{ name: 'Sapphire', drop_level: 1, tags: ['jewel'], implicits: [] }];
   state.configOptions = [{ var: 'usePowerCharges', label: 'Power Charges', input_type: 'check', section: 'General' } as ConfigOption];
@@ -163,11 +155,8 @@ test('post-boot catalog, tree, and localization queries issue zero extra fetches
   const callsAfterInit = fetch.mock.calls.length;
   expect(callsAfterInit).toBe(3);
 
-  expect(await backend.loadPassiveTree('future_tree')).toEqual(state.passiveTrees.current);
-  expect(await backend.loadPassiveTree('Default')).toEqual(state.passiveTrees.current);
-  expect(await backend.loadPassiveTree('0_4')).toEqual(state.passiveTrees['0_4']);
+  expect(await backend.loadPassiveTree()).toEqual(state.passiveNodes);
   expect(backend.dataInfo).toMatchObject({ data_version: '1.0.0.1', tree_version: 'future_tree' });
-  await expect(backend.loadPassiveTree('unregistered')).rejects.toThrow('unavailable');
 
   expect(await backend.loadTradeCatalog()).toEqual(state.tradeCatalog);
   expect(await backend.loadJewelBases()).toEqual(state.jewelBases);

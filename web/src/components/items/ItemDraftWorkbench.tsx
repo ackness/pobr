@@ -45,11 +45,11 @@ export function ItemDraftWorkbench({ initialText, base, catalog, session, lang, 
     let cancelled = false;
     setJewelSockets(null);
     if (!needsPositions) return;
-    getBackend().then(backend => backend.loadPassiveTree(session.treeVersion)).then(nodes => {
+    getBackend().then(backend => backend.loadPassiveTree()).then(nodes => {
       if (!cancelled) setJewelSockets(nodes.filter(node => node.kind === 'jewel_socket').map(node => node.skill));
     }).catch(() => { if (!cancelled) setJewelSockets([]); });
     return () => { cancelled = true; };
-  }, [session.treeVersion, needsPositions]);
+  }, [session.dataVersion, needsPositions]);
   if (error) return <p role="alert">{craftT(lang, 'error')}</p>;
   if (!draft || (needsPositions && !jewelSockets)) return <p role="status">{craftT(lang, 'loading')}</p>;
   const compare = async (text: string) => {

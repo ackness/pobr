@@ -35,7 +35,7 @@ function againstEnemy(result: CalculateBuildResponse, tier: keyof typeof TIER_DA
 export function createMockBackend(): PobrBackend {
   return {
     dataVersion: 'mock',
-    dataInfo: { data_version: 'mock', tree_version: '0_5', locales: [] },
+    dataInfo: { data_version: 'mock', tree_version: '1_0', locales: [] },
     async init(onProgress) {
       onProgress?.('mock 后端就绪');
     },
@@ -171,9 +171,6 @@ export function createMockBackend(): PobrBackend {
     },
     async importTradeItems(items) {
       return items.map(() => ({ error: 'Trade item import requires the calculation backend' }));
-    },
-    async previewTreeConversion() {
-      throw new Error('Tree conversion requires the calculation backend');
     },
     async previewTreeEdit() {
       return { valid: false, reason: 'backend_unavailable', result: null };

@@ -91,7 +91,7 @@ describe('formatHoverDelta & multi-point TreeHoverBenefits', () => {
     expect(renderToStaticMarkup(<TreeTooltipBenefit {...common} preview={{ valid: false, reason: 'backend_unavailable', result: null }} />))
       .toContain('unavailable; try recalculating');
     expect(renderToStaticMarkup(<TreeTooltipBenefit {...common} preview={{ valid: false, reason: 'overlapping_allocations', result: null }} />))
-      .toContain('Convert the imported passive tree');
+      .toContain('This build contains invalid passive allocations.');
     expect(renderToStaticMarkup(<TreeTooltipBenefit {...common} />))
       .toContain('No allocation path is available');
     expect(renderToStaticMarkup(<TreeTooltipBenefit {...common} node={sampleNode('jewel_socket', 50)} allocated opensJewelEditor />))

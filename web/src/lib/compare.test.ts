@@ -37,11 +37,11 @@ describe('diffStats', () => {
   });
 });
 
-import { compareStats, comparisonStats, comparisonRequests, configDifferences, copySection, diffText, formatComparisonDelta, itemDifferences, resolvedTreeVersion, skillDifferences, weaponDifferences, type StageState } from './compare';
+import { compareStats, comparisonStats, comparisonRequests, configDifferences, copySection, diffText, formatComparisonDelta, itemDifferences, skillDifferences, weaponDifferences, type StageState } from './compare';
 import { switchWeapons } from './weaponSets';
 
 const state = (): StageState => ({
-  pobCode: null, treeVersion: '0_5', character: { class_name: 'Ranger', ascendancy_name: '', level: 20 },
+  pobCode: null, treeVersion: '1_0', character: { class_name: 'Ranger', ascendancy_name: '', level: 20 },
   allocatedNodes: [1, 2], attributeChoices: { '2': 'dex' }, items: [{ slot: 'ring1', text: 'Original' }],
   flasks: [], limbs: [], jewels: [], socketGroups: [{ enabled: true, gems: [{ skill_id: 'SparkPlayer', level: 5, quality: 0 }] }],
   annotations: { 'item:ring1': 'Keep this note' }, params: { main_socket_group: 0, config_inputs: { falseFlag: false, zero: 0 } },
@@ -133,11 +133,6 @@ describe('whole-build comparison', () => {
     a.socketGroups[0].source = 'Weapon 1';
     expect(copySection(a, b, { kind: 'skill', index: 0 })).toBe(a);
   });
-  test('resolves Default tree version against current data', () => {
-    expect(resolvedTreeVersion('Default', 'future_tree')).toBe('future_tree');
-    expect(resolvedTreeVersion(undefined, 'future_tree')).toBe('future_tree');
-    expect(resolvedTreeVersion('0_4', 'future_tree')).toBe('0_4');
-  });
 });
 
 
@@ -173,20 +168,20 @@ describe('tree comparison', () => {
     const b = { ...state(), allocatedNodes: [2, 3], jewels: [{ socket_node: 2, text: 'B jewel' }, { socket_node: 4, text: 'Inactive' }] };
     const snapshot = structuredClone([a, b]);
     const nodes = [passive(1), passive(2, { kind: 'jewel_socket' }), passive(3), passive(4, { kind: 'jewel_socket' })];
-    const result = compareTreeAllocations(a, b, nodes, nodes, true);
+    const result = compareTreeAllocations(a, b, nodes);
     expect(result.nodes.map(entry => [entry.key, entry.side])).toEqual([['1', 'a'], ['2', 'both'], ['3', 'b'], ['4', 'none']]);
     expect(result.nodes[1]).toMatchObject({ jewelA: 'A jewel', jewelB: 'B jewel' });
     expect(result.nodes[3]).toMatchObject({ side: 'none', jewelB: 'Inactive' });
     expect([a, b]).toEqual(snapshot);
   });
-  test('does not conflate matching numeric IDs or invent coordinates across tree versions', () => {
-    const a = { ...state(), allocatedNodes: [1, 99] }, b = { ...state(), allocatedNodes: [1] };
-    const current = passive(1, { name: 'Current' }), historical = passive(1, { name: 'Old', x: undefined, y: undefined });
-    const result = compareTreeAllocations(a, b, [current], [historical], false);
-    expect(result.nodes.map(entry => [entry.key, entry.side, entry.node.name])).toEqual([['a:1', 'a', 'Current'], ['b:1', 'b', 'Old']]);
+  test('reports unplaced allocations on both sides without inventing coordinates', () => {
+    const a = { ...state(), allocatedNodes: [1, 99] }, b = { ...state(), allocatedNodes: [1, 2] };
+    const nodes = [passive(1), passive(2, { x: undefined, y: undefined })];
+    const result = compareTreeAllocations(a, b, nodes);
+    expect(result.nodes.map(entry => [entry.key, entry.side])).toEqual([['1', 'both'], ['2', 'b']]);
     expect(result.nodes[1].node.x).toBeUndefined();
     expect(result.unplacedA).toEqual([99]);
-    expect(result.unplacedB).toEqual([1]);
+    expect(result.unplacedB).toEqual([2]);
   });
   test('counts unique passive/ascendancy points without starts, separates saved choices and diagnoses unknown IDs', () => {
     const nodes = [passive(1, { name: 'NEW START' }), passive(2, { name: 'Attribute', stats: ['+5 to any Attribute'] }),

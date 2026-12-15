@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { BuildJson, CalculateBuildRequest, CalculateBuildResponse, PassiveTreeMeta, SkillMetricsResponse } from '../api/types';
+import { buildImportErrorMessage } from '../api/import';
 import { advanceImportReview } from '../app/importReview';
 import { activeWorkspaceStage, addWorkspaceBuild, createWorkspace, defaultStarterSession, duplicateWorkspaceStage, workspaceEnvelope } from '../lib/buildWorkspace';
 import { useBuildSession, type SavedSession } from './useBuildSession';
@@ -51,11 +52,11 @@ async function bootStoredSession(saved: SavedSession) {
 }
 const result = (skill_id: string, value: number) => ({ main_skill: { skill_id }, stats: [{ id: 'CombinedDPS', value }] }) as CalculateBuildResponse;
 const initial = result('FireballPlayer', 100), selected = result('SparkPlayer', 900);
-function importWithoutSelection() {
+async function importWithoutSelection() {
   const saved = defaultStarterSession('Witch');
   saved.state.socketGroups = ['FireballPlayer', 'SparkPlayer'].map(skill_id => ({ enabled: true,
     gems: [{ skill_id, level: 20, quality: 0 }] }));
-  renderSession().importSession(JSON.stringify(saved));
+  await renderSession().importSession(JSON.stringify(saved));
 }
 
 beforeEach(() => {
@@ -95,7 +96,7 @@ it.each([undefined, '0.5.5.5'])('restoring preserves the stamp %s until an edit 
   const { cleanups } = await bootStoredSession(saved);
   const restored = renderSession();
   expect(restored.character?.class_name).toBe('Witch');
-  expect(restored.currentTreeVersion).toBe('future_tree');
+  expect(restored.treeVersion).toBe('future_tree');
   expect(activeWorkspaceStage(restored.workspace!).saved.data_version).toBe(data_version);
   const before = restored.exportWorkspace();
   restored.setEditorDraft('item:ring1', null);
@@ -143,7 +144,7 @@ it.each(['workspace', 'build'] as const)('a %s file keeps mixed stage and baseli
   imported.builds[0].baseline = { saved: old, recordedAt: 1000 };
   const input = format === 'workspace' ? workspaceEnvelope(imported)
     : JSON.stringify({ format: 'pobr-build', version: 1, build: imported.builds[0] });
-  renderSession().importSession(input);
+  await renderSession().importSession(input);
   await vi.waitFor(() => expect(renderSession().busy).toBe(false));
   const versions = (build: typeof imported.builds[number]) => build.stages.map(stage => stage.saved.data_version);
   let session = renderSession();
@@ -167,11 +168,71 @@ it.each([undefined, '0.4.0'])('a session file import preserves its data stamp %s
   const saved = { ...defaultStarterSession('Witch'), data_version: '0.5.5.5' };
   const { cleanups } = await bootStoredSession(saved);
   const imported = { ...saved, data_version: dataVersion, notes: 'Imported saved session' };
-  renderSession().importSession(JSON.stringify(imported), 'currentStage');
+  await renderSession().importSession(JSON.stringify(imported), 'currentStage');
   const envelope = JSON.parse(localStorage.getItem(STORAGE.workspace)!);
   expect(envelope.data_version).toBe(dataVersion);
   expect(activeWorkspaceStage(envelope.workspace).saved.data_version).toBe(dataVersion);
   expect(renderSession().notes).toBe(imported.notes);
+  cleanups.forEach(cleanup => cleanup?.());
+});
+
+it.each(['PoB code', 'Planner file'])('reports an unsupported tree in a %s without replacing unsaved edits', async input => {
+  const { cleanups } = await bootStoredSession(defaultStarterSession('Witch'));
+  const session = renderSession();
+  session.setEditorDraft('item:ring1', 'Keep this unfinished edit');
+  const before = renderSession().exportWorkspace();
+  const library = renderSession().library;
+  const requests = harness.calculate.mock.calls.length;
+  const onError = vi.fn();
+  if (input === 'PoB code') {
+    harness.decode.mockRejectedValue(new Error(JSON.stringify({ code: 'unknown_tree_version', message: 'Unsupported tree 0_5' })));
+  } else {
+    harness.decode.mockResolvedValue({ tree: { tree_version: '0_5' } } as BuildJson);
+  }
+  const code = input === 'PoB code' ? 'synthetic-code' : '{"format":"planner-test"}';
+  expect(await renderSession().importCode(code, { destination: 'currentStage', onError })).toBe(false);
+  expect(onError).toHaveBeenCalledWith('build.unsupportedTreeVersion');
+  expect(buildImportErrorMessage(onError.mock.calls[0][0], 'zh-CN')).toContain('当前游戏版本');
+  expect(renderSession().exportWorkspace()).toBe(before);
+  expect(renderSession().editorDrafts['item:ring1']).toBe('Keep this unfinished edit');
+  expect(renderSession().library).toBe(library);
+  expect(harness.calculate).toHaveBeenCalledTimes(requests);
+  cleanups.forEach(cleanup => cleanup?.());
+});
+
+it.each(['session', 'workspace', 'build'])('refuses an older tree in a %s backup before writing it', async format => {
+  const { cleanups } = await bootStoredSession(defaultStarterSession('Wayfarer'));
+  const before = renderSession().exportWorkspace();
+  const stored = localStorage.getItem(STORAGE.workspace);
+  const saved = defaultStarterSession('Witch');
+  const imported = duplicateWorkspaceStage(createWorkspace(saved), 'Current stage');
+  imported.builds[0].stages[0].saved = { ...saved, state: { ...saved.state, treeVersion: '0_5' } };
+  // A pre-version-field session file can still declare an incompatible tree in its source code.
+  saved.state.pobCode = 'embedded-source';
+  harness.decode.mockRejectedValue(new Error(JSON.stringify({ code: 'unknown_tree_version', message: 'Unsupported tree 0_5' })));
+  const raw = format === 'session' ? JSON.stringify(saved) : format === 'workspace' ? workspaceEnvelope(imported)
+    : JSON.stringify({ format: 'pobr-build', version: 1, build: imported.builds[0] });
+  await expect(renderSession().importSession(raw)).rejects.toThrow('build.unsupportedTreeVersion');
+  expect(renderSession().exportWorkspace()).toBe(before);
+  expect(localStorage.getItem(STORAGE.workspace)).toBe(stored);
+  expect(renderSession().character?.class_name).toBe('Wayfarer');
+  cleanups.forEach(cleanup => cleanup?.());
+});
+
+it.each(['event', 'write'])('preserves the current stage if another tab supplies an incompatible tree through a storage %s', async discovery => {
+  const { cleanups, onStorage } = await bootStoredSession(defaultStarterSession('Wayfarer'));
+  const incoming = structuredClone(renderSession().workspace!);
+  const stage = activeWorkspaceStage(incoming);
+  stage.saved.state.treeVersion = '0_5';
+  stage.saved.state.character.level = 80;
+  const raw = workspaceEnvelope({ ...incoming, restoreEpoch: 2 });
+  localStorage.setItem(STORAGE.workspace, raw);
+  if (discovery === 'event') onStorage({ storageArea: localStorage, key: STORAGE.workspace });
+  renderSession().setNotes('Keep this edit');
+  expect(renderSession().notes).toBe('Keep this edit');
+  expect(renderSession().character?.level).toBe(1);
+  expect(renderSession().workspaceRecovery).toBe(raw);
+  expect(localStorage.getItem(STORAGE.workspace)).toBe(raw);
   cleanups.forEach(cleanup => cleanup?.());
 });
 
@@ -221,7 +282,7 @@ it('delayed highest-DPS metrics and their recalculation finish before the import
   const metrics = deferred<SkillMetricsResponse>(), recalculation = deferred<CalculateBuildResponse>();
   harness.metrics.mockReturnValue(metrics.promise);
   harness.calculate.mockImplementation(async request => request.main_socket_group === 1 ? recalculation.promise : initial);
-  importWithoutSelection();
+  await importWithoutSelection();
   await vi.waitFor(() => expect(renderSession().calc?.main_skill?.skill_id).toBe('FireballPlayer'));
   // The first calculation is already done, but automatic selection is still waiting for metrics.
   const waiting = renderSession();
@@ -248,7 +309,7 @@ it('a rejected metrics request releases busy state so the completed calculation 
   const metrics = deferred<SkillMetricsResponse>();
   harness.metrics.mockReturnValue(metrics.promise);
   harness.calculate.mockResolvedValue(initial);
-  importWithoutSelection();
+  await importWithoutSelection();
   await vi.waitFor(() => expect(renderSession().calc).toBe(initial));
   expect(renderSession().busy).toBe(true);
   metrics.reject(new Error('Metrics unavailable'));
@@ -260,7 +321,7 @@ it.each(['workspace', 'build'] as const)('refuses a %s file with an invalid inac
   const saved = defaultStarterSession('Wayfarer');
   saved.notes = 'Keep these notes';
   harness.calculate.mockResolvedValue(initial);
-  renderSession().importSession(JSON.stringify(saved));
+  await renderSession().importSession(JSON.stringify(saved));
   await vi.waitFor(() => expect(renderSession().calc).toBe(initial));
   const current = renderSession();
   const before = current.exportWorkspace();
@@ -273,7 +334,7 @@ it.each(['workspace', 'build'] as const)('refuses a %s file with an invalid inac
   ];
   const raw = format === 'workspace' ? JSON.stringify({ ...saved, workspace: malformed })
     : JSON.stringify({ format: 'pobr-build', version: 1, build: malformed.builds[0] });
-  expect(() => renderSession().importSession(raw)).toThrow(format === 'workspace' ? 'invalid workspace file' : 'invalid multi-stage build file');
+  await expect(renderSession().importSession(raw)).rejects.toThrow(format === 'workspace' ? 'invalid workspace file' : 'invalid multi-stage build file');
   expect(renderSession().exportWorkspace()).toBe(before);
   expect(renderSession().workspace).toBe(current.workspace);
   expect(renderSession().notes).toBe(saved.notes);
@@ -324,7 +385,7 @@ it('follows a merged active stage while preserving an unrelated unreadable entry
   const saved = defaultStarterSession('Wayfarer');
   const workspace = createWorkspace(saved);
   harness.calculate.mockResolvedValue(initial);
-  renderSession().importSession(workspaceEnvelope(workspace));
+  await renderSession().importSession(workspaceEnvelope(workspace));
   await vi.waitFor(() => expect(renderSession().calc).toBe(initial));
   const changed = structuredClone(renderSession().workspace!);
   const stage = activeWorkspaceStage(changed);
@@ -350,7 +411,7 @@ it.each((['write', 'event'] as const).flatMap(discovery => [
   const addEventListener = vi.fn();
   vi.stubGlobal('window', { addEventListener, removeEventListener: vi.fn(), setTimeout, clearTimeout });
   harness.calculate.mockResolvedValue(initial);
-  renderSession().importSession(JSON.stringify(defaultStarterSession('Wayfarer')));
+  await renderSession().importSession(JSON.stringify(defaultStarterSession('Wayfarer')));
   await vi.waitFor(() => expect(renderSession().calc).toBe(initial));
   localStorage.setItem(STORAGE.workspace, raw);
   if (discovery === 'event') {
@@ -367,7 +428,7 @@ it.each((['write', 'event'] as const).flatMap(discovery => [
 it('keeps recovered deletions when the same stored change is read again before its storage event', async () => {
   vi.stubGlobal('window', { setTimeout, clearTimeout });
   harness.calculate.mockResolvedValue(initial);
-  renderSession().importSession(JSON.stringify(defaultStarterSession('Wayfarer')));
+  await renderSession().importSession(JSON.stringify(defaultStarterSession('Wayfarer')));
   await vi.waitFor(() => expect(renderSession().calc).toBe(initial));
   const saved = defaultStarterSession('Wayfarer');
   const added = addWorkspaceBuild(structuredClone(renderSession().workspace!), 'Remote build', saved);
@@ -392,7 +453,7 @@ it('keeps in-memory recovered edits across later storage events that update anot
   harness.calculate.mockResolvedValue(initial);
   const saved = defaultStarterSession('Wayfarer');
   const workspace = duplicateWorkspaceStage(createWorkspace(saved), 'Inactive');
-  renderSession().importSession(workspaceEnvelope(workspace));
+  await renderSession().importSession(workspaceEnvelope(workspace));
   await vi.waitFor(() => expect(renderSession().calc).toBe(initial));
   hooks.effects.at(-1)!();
   const onStorage = addEventListener.mock.calls.find(([type]) => type === 'storage')![1];
@@ -418,7 +479,7 @@ it.each((['code', 'file'] as const).flatMap(format => [
   [format, 'state'], [format, 'library'],
 ] as const))('a failed %s import during %s preparation leaves display metadata, workspace, notes and library unchanged', async (format, failure) => {
   harness.calculate.mockResolvedValue(initial);
-  renderSession().importSession(JSON.stringify(defaultStarterSession('Wayfarer')));
+  await renderSession().importSession(JSON.stringify(defaultStarterSession('Wayfarer')));
   await vi.waitFor(() => expect(renderSession().calc).toBe(initial));
   const before = renderSession();
   const raw = before.exportWorkspace(), library = JSON.stringify(before.library);
@@ -438,7 +499,7 @@ it.each((['code', 'file'] as const).flatMap(format => [
 
 it('applies a complete code import and assigns collected equipment to the newly imported build', async () => {
   harness.calculate.mockResolvedValue(initial);
-  renderSession().importSession(JSON.stringify(defaultStarterSession('Wayfarer')));
+  await renderSession().importSession(JSON.stringify(defaultStarterSession('Wayfarer')));
   await vi.waitFor(() => expect(renderSession().calc).toBe(initial));
   harness.decode.mockResolvedValue({ character: { class_name: 'Oracle', level: 90, ascendancy_name: '' },
     tree: { allocated_nodes: [], attribute_choices: {} }, socket_groups: [], notes: 'Imported notes', config_inputs: {},

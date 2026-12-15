@@ -444,7 +444,7 @@ it.each([false, true])('shares metrics across annotation edits and navigation wi
     await act(async () => root.render(<Workspace page={page} />));
   };
   await render('skills');
-  await act(async () => { session.importSession(JSON.stringify(saved)); });
+  await act(async () => { await session.importSession(JSON.stringify(saved)); });
   expect(session.bootError).toBeNull();
   expect(session.busy).toBe(false);
   let resolve!: (report: { skills: SkillMetricsEntry[] }) => void;

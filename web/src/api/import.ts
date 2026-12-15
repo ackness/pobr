@@ -1,5 +1,35 @@
 import { BuildLinkError, buildCodeTarget, isBuildCode } from '../../public/build-import.mjs';
 import { t, type Lang, type UiKey } from '../lib/i18n';
+import type { PobrBackend } from './backend';
+import { formatApiError, parseApiError } from './error';
+
+const UNSUPPORTED_TREE = 'build.unsupportedTreeVersion';
+
+export function isUnsupportedTreeVersion(version: string | null | undefined, current: string | null | undefined): boolean {
+  const label = version?.trim();
+  return Boolean(label && label !== 'Default' && current && label !== current);
+}
+
+export function requireCurrentTree(version: string | null | undefined, current: string | null | undefined) {
+  if (isUnsupportedTreeVersion(version, current)) throw new Error(UNSUPPORTED_TREE);
+}
+
+export function formatBuildImportError(error: unknown): string {
+  return parseApiError(error).code === 'unknown_tree_version' ? UNSUPPORTED_TREE : formatApiError(error);
+}
+
+/** Recover metadata for a saved session, even if its optional source was unreadable. */
+export async function decodeSavedBuild(backend: PobrBackend, code: string) {
+  let decoded;
+  try {
+    decoded = await backend.decodeBuild(code);
+  } catch (error) {
+    if (formatBuildImportError(error) === UNSUPPORTED_TREE) throw new Error(UNSUPPORTED_TREE);
+    return null;
+  }
+  requireCurrentTree(decoded?.tree.tree_version, backend.dataInfo?.tree_version);
+  return decoded;
+}
 
 const LINK_ERRORS = {
   invalid_url: 'build.linkInvalid', unsupported_host: 'build.linkHost', ninja_profile: 'build.linkNinjaProfile',
@@ -10,7 +40,8 @@ const LINK_ERRORS = {
 
 /** Import errors keep stable keys until rendered in the selected UI language. */
 export function buildImportErrorMessage(message: string, lang: Lang): string {
-  return message === 'build.invalidLevel' || Object.values(LINK_ERRORS).includes(message as typeof LINK_ERRORS[keyof typeof LINK_ERRORS])
+  return message === 'build.invalidLevel' || message === UNSUPPORTED_TREE || message === 'build.importChanged'
+    || Object.values(LINK_ERRORS).includes(message as typeof LINK_ERRORS[keyof typeof LINK_ERRORS])
     ? t(lang, message as UiKey) : message;
 }
 

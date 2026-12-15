@@ -7,8 +7,7 @@
 import { useCallback } from 'react';
 import type { BuildJson } from '../../api/types';
 import { getBackend } from '../../api/backend';
-import { formatApiError } from '../../api/error';
-import { resolveBuildInput } from '../../api/import';
+import { decodeSavedBuild, formatBuildImportError, isUnsupportedTreeVersion, requireCurrentTree, resolveBuildInput } from '../../api/import';
 import { importedBuildName } from '../../lib/workspaceNames';
 import { activeWorkspaceStage, addWorkspaceBuild, appendImportedBuild, duplicateWorkspaceStage, duplicateWorkspaceBuild, parseWorkspace, recordWorkspaceBaseline, removeWorkspaceBuild, removeWorkspaceStage, renameWorkspaceEntry, replaceComparedStage, selectWorkspaceStage, updateWorkspaceStage, workspaceEnvelope, type StageSnapshot, type BuildWorkspace } from '../../lib/buildWorkspace';
 import { createId } from '../../lib/createId';
@@ -23,8 +22,15 @@ function isCharacterLevel(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 100;
 }
 
+function workspaceSessions(workspace: BuildWorkspace): SavedSession[] {
+  return workspace.builds.flatMap(build => [
+    ...build.stages.map(stage => stage.saved),
+    ...(build.baseline ? [build.baseline.saved] : []),
+  ]);
+}
+
 export function useWorkspaceActions(core: SessionCore, lang: Lang, startBaselineComparison: () => void) {
-  const { apply, stateRef, state, busy, setBuild, dataVersionRef, defaultStarterRef, classNames,
+  const { apply, stateRef, state, busy, setBuild, dataVersionRef, defaultStarterRef, classNames, currentTreeVersion,
     setOperationError, setPendingOperations, setSocketGroupRevision, setCalculated, persistence } = core;
   const { reset: resetHistory } = core.history;
   const { workspaceRef, notesRef, draftsRef, setEditorDrafts, setNotesState, setImportSource,
@@ -97,6 +103,7 @@ export function useWorkspaceActions(core: SessionCore, lang: Lang, startBaseline
         const decoded = isBuildFile
           ? await backend.decodeBuildFile(code)
           : await backend.decodeBuild(code);
+        requireCurrentTree(decoded.tree.tree_version, backend.dataInfo?.tree_version);
         if (!isCharacterLevel(decoded.character.level)) throw new Error('build.invalidLevel');
         const source = isBuildFile && JSON.parse(code).format === 'wegame' ? 'wegame' : null;
         // `<Notes>` may contain a PoBR annotation section: split into overview notes + per-entity annotations.
@@ -134,7 +141,7 @@ export function useWorkspaceActions(core: SessionCore, lang: Lang, startBaseline
         apply(nextState, { clean: true });
         return true;
       } catch (err) {
-        (options.onError ?? setOperationError)(formatApiError(err));
+        (options.onError ?? setOperationError)(formatBuildImportError(err));
         return false;
       } finally {
         setPendingOperations(count => count - 1);
@@ -182,33 +189,54 @@ export function useWorkspaceActions(core: SessionCore, lang: Lang, startBaseline
     const restoredState = stateRef.current;
     const restoredStageId = workspaceRef.current ? activeWorkspaceStage(workspaceRef.current).id : null;
     if (saved.state.pobCode) {
-      void getBackend().then(backend => backend.decodeBuild(saved.state.pobCode!)).then(decoded => {
-        if (!workspaceRef.current || activeWorkspaceStage(workspaceRef.current).id !== restoredStageId
+      void getBackend().then(backend => decodeSavedBuild(backend, saved.state.pobCode!)).then(decoded => {
+        if (!decoded || !workspaceRef.current || activeWorkspaceStage(workspaceRef.current).id !== restoredStageId
           || stateRef.current?.pobCode !== saved.state.pobCode) return;
         setBuild(decoded);
         if (stateRef.current !== restoredState) return;
         const restored = backfillFromDecoded(saved.state, decoded);
         if (JSON.stringify(restored) !== JSON.stringify(saved.state)) apply(restored, { auto: true });
-      }).catch(() => {});
+      }).catch(error => {
+        if (stateRef.current === restoredState) setOperationError(formatBuildImportError(error));
+      });
     }
   }, [apply, resetHistory, stateRef, workspaceRef, notesRef, draftsRef, setBuild, setCalculated,
-    setNotesState, setEditorDrafts, setSocketGroupRevision]);
+    setNotesState, setEditorDrafts, setSocketGroupRevision, setOperationError]);
+
+  const canOpenStage = useCallback((saved: SavedSession) => {
+    if (!isUnsupportedTreeVersion(saved.state.treeVersion, currentTreeVersion)) return true;
+    setOperationError('build.unsupportedTreeVersion');
+    return false;
+  }, [currentTreeVersion, setOperationError]);
 
   const showLibraryStage = useCallback((library: BuildWorkspace) => {
     const stage = activeWorkspaceStage(library);
-    restoreSession(stage.saved, stage.drafts);
-  }, [restoreSession]);
+    if (canOpenStage(stage.saved)) restoreSession(stage.saved, stage.drafts);
+  }, [canOpenStage, restoreSession]);
   persistence.refreshViewRef.current = showLibraryStage;
 
-  const importSession = useCallback((json: string, destination: ImportDestination = 'newBuild') => {
+  const importSession = useCallback(async (json: string, destination: ImportDestination = 'newBuild') => {
     const input = JSON.parse(json);
     // Explicit file imports are atomic; recovery is reserved for stored workspaces.
     let isolated = false;
     const refusePartial = () => { isolated = true; };
+    const validateSources = (sessions: SavedSession[]) => {
+      for (const saved of sessions) requireCurrentTree(saved.state.treeVersion, currentTreeVersion);
+      const codes = new Set(sessions.flatMap(({ state }) => state.pobCode ? [state.pobCode] : []));
+      if (!codes.size) return;
+      const workspace = workspaceRef.current, state = stateRef.current, notes = notesRef.current, drafts = draftsRef.current;
+      return getBackend().then(async backend => {
+        for (const code of codes) await decodeSavedBuild(backend, code);
+        if (workspaceRef.current !== workspace || stateRef.current !== state
+          || notesRef.current !== notes || draftsRef.current !== drafts) throw new Error('build.importChanged');
+      });
+    };
     if (input.format === 'pobr-build' && input.version === 1) {
       const imported = parseWorkspace({ version: 1, activeBuild: input.build?.id, builds: [input.build] }, parseSaved,
         refusePartial);
       if (!imported || isolated || !workspaceRef.current) throw new Error('invalid multi-stage build file');
+      const validation = validateSources(workspaceSessions(imported));
+      if (validation) await validation;
       const source = imported.builds[0];
       const stages = source.stages.map(stage => ({ ...stage, id: createId() }));
       const build = { ...source, id: createId(), stages,
@@ -222,12 +250,16 @@ export function useWorkspaceActions(core: SessionCore, lang: Lang, startBaseline
     if (input.workspace !== undefined) {
       const restored = parseWorkspace(input.workspace, parseSaved, refusePartial);
       if (!restored || isolated) throw new Error('invalid workspace file');
+      const validation = validateSources(workspaceSessions(restored));
+      if (validation) await validation;
       workspaceRef.current = restored;
       const stage = activeWorkspaceStage(restored);
       restoreSession(stage.saved, stage.drafts, true);
     } else {
       const saved = parseSaved(json);
       if (!saved) throw new Error('invalid session file');
+      const validation = validateSources([saved]);
+      if (validation) await validation;
       if (destination === 'newBuild' && workspaceRef.current) {
         workspaceRef.current = addWorkspaceBuild(workspaceRef.current,
           importedBuildName(saved.state.character, classNames, lang), saved, defaultStarterRef.current);
@@ -235,16 +267,18 @@ export function useWorkspaceActions(core: SessionCore, lang: Lang, startBaseline
       restoreSession(saved, {});
     }
     setImportSource(null);
-  }, [restoreSession, classNames, lang, workspaceRef, defaultStarterRef, setImportSource]);
+  }, [restoreSession, classNames, lang, workspaceRef, defaultStarterRef, setImportSource,
+    currentTreeVersion, stateRef, notesRef, draftsRef]);
 
   const selectStage = useCallback((buildId: string, stageId?: string) => {
     if (!workspaceRef.current || busy) return;
     const next = selectWorkspaceStage(workspaceRef.current, buildId, stageId);
     if (next === workspaceRef.current) return;
     const stage = activeWorkspaceStage(next);
+    if (!canOpenStage(stage.saved)) return;
     workspaceRef.current = next;
     restoreSession(stage.saved, stage.drafts);
-  }, [busy, restoreSession, workspaceRef]);
+  }, [busy, canOpenStage, restoreSession, workspaceRef]);
 
   const createLocalBuild = useCallback((name: string) => {
     if (!workspaceRef.current || !stateRef.current || busy || !name.trim()) return;
@@ -273,21 +307,23 @@ export function useWorkspaceActions(core: SessionCore, lang: Lang, startBaseline
     const next = removeWorkspaceBuild(workspaceRef.current, buildId);
     if (next === workspaceRef.current) return;
     const changedActive = next.activeBuild !== workspaceRef.current.activeBuild;
+    if (changedActive && !canOpenStage(activeWorkspaceStage(next).saved)) return;
     persistWorkspace(next);
     if (changedActive) {
       const stage = activeWorkspaceStage(workspaceRef.current ?? next);
       restoreSession(stage.saved, stage.drafts);
     }
-  }, [busy, persistWorkspace, restoreSession, workspaceRef]);
+  }, [busy, canOpenStage, persistWorkspace, restoreSession, workspaceRef]);
 
   const removeStage = useCallback(() => {
     if (!workspaceRef.current || busy) return;
     const next = removeWorkspaceStage(workspaceRef.current);
+    if (!canOpenStage(activeWorkspaceStage(next).saved)) return;
     if (next === workspaceRef.current) return;
     persistWorkspace(next);
     const stage = activeWorkspaceStage(workspaceRef.current ?? next);
     restoreSession(stage.saved, stage.drafts);
-  }, [busy, persistWorkspace, restoreSession, workspaceRef]);
+  }, [busy, canOpenStage, persistWorkspace, restoreSession, workspaceRef]);
 
   const renameWorkspace = useCallback((kind: 'build' | 'stage', name: string, buildId?: string) => {
     if (workspaceRef.current) persistWorkspace(renameWorkspaceEntry(workspaceRef.current, kind, name, buildId));

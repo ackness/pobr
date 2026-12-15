@@ -3,7 +3,7 @@ import type { DiffEntry } from '../../lib/compare';
 import { bindT, type Lang } from '../../lib/i18n';
 import type { HoverPreviewNote, TreeHoverPlan } from './hoverPreviewPlan';
 import { TreeHoverBenefits } from './TreeHoverBenefits';
-import { needsTreeConversion } from './treeImportStatus';
+import { isInvalidTreeAllocation } from './treeImportStatus';
 import { powerGain, treeStatLabel } from './treePresentation';
 
 export function hoverChangeTitle(allocated: boolean, pointCount: number, lang: Lang): string {
@@ -21,7 +21,7 @@ export function hoverPlanNoteKey(note: HoverPreviewNote | null): 'tree.hoverOver
 
 export function unallocatableReasonKey(reason: string | null | undefined) {
   if (reason === 'backend_unavailable') return 'tree.deltaUnavailable' as const;
-  if (needsTreeConversion(reason)) return 'tree.invalidImport' as const;
+  if (isInvalidTreeAllocation(reason)) return 'tree.invalidImport' as const;
   if (reason === 'protected_root') return 'tree.currentStart' as const;
   return 'tree.unallocatable' as const;
 }

@@ -41,7 +41,7 @@ export const mockDecodeBuild: BuildJson = {
   character: { level: 90, class_name: 'Adept', ascendancy_name: 'Channeler' },
   tree: {
     allocated_nodes: [100, 101, 102, 103, 200, 201, 300],
-    tree_version: '0_5',
+    tree_version: '1_0',
     attribute_choices: {},
   },
   items: {

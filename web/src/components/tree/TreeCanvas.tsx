@@ -1,7 +1,7 @@
 import { TreeNodeChanges } from './TreeNodeChanges';
 import { useTreeHover } from './useTreeHover';
 import { useChineseScriptVersion } from '../../hooks/useChineseScriptVersion';
-import { hasDisconnectedTreeNodes, isDisconnectedTree, isImportProblem, needsTreeConversion } from './treeImportStatus';
+import { hasDisconnectedTreeNodes, isDisconnectedTree, isImportProblem, isInvalidTreeAllocation } from './treeImportStatus';
 import { TreeRefundNotice, type RefundReceipt } from './TreeRefundNotice';
 import { TreeHeatmap, useTreeHeatmap } from './TreeHeatmap';
 import { trackBarBottom } from './barClearance';
@@ -16,7 +16,7 @@ import { useSessionAction } from '../shared/useSessionAction';
 import { AppButton, AppSelectControl } from '../shared/controls';
 import { TreeNodeSearch } from './TreeNodeSearch';
 import { TreeLandmarks } from './TreeLandmarks';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { getBackend } from '../../api/backend';
 import type { AttributeChoice, CalculateBuildResponse, PassiveAllocationGrant, PassiveNode, TreeAllocationMode } from '../../api/types';
 import { useTreeEditPreview } from '../../hooks/useTreeEditPreview';
@@ -76,13 +76,11 @@ interface CanvasProps {
   pointSummary: ReturnType<typeof passivePointSummary>;
   importCheckReason: string | null | undefined;
   planner: TreeOptimizerState;
-  /** The tree-conversion controls, shown in the canvas toolbar. */
-  conversion?: ReactNode;
   /** Counts the planner searches started; a new one replaces the heatmap's colours. */
   overlayReset: number;
 }
 
-export function TreeCanvas({ focusNode, consumedLocation, ascendancyFocus, allocationMode, onAllocationMode, session, lang, settledCalc, onJewelSearch, nodes, nodeNames, socketLabels, onSearch, error, routePreview, graph, startSkill, implicitStarts, grants, allocated, pointSummary, importCheckReason, planner, conversion, overlayReset }: CanvasProps) {
+export function TreeCanvas({ focusNode, consumedLocation, ascendancyFocus, allocationMode, onAllocationMode, session, lang, settledCalc, onJewelSearch, nodes, nodeNames, socketLabels, onSearch, error, routePreview, graph, startSkill, implicitStarts, grants, allocated, pointSummary, importCheckReason, planner, overlayReset }: CanvasProps) {
   const plannedNodes = routePreview?.plan ?? null;
   const routeText = messages(lang, 'treeOptimizer');
   const tt = bindT(lang);
@@ -252,7 +250,7 @@ export function TreeCanvas({ focusNode, consumedLocation, ascendancyFocus, alloc
     selectedAllocated ? 'refund' : 'allocate');
   const hoverOpensJewel = Boolean(hover && hover.kind === 'jewel_socket' && allocated.has(hover.skill));
   const hoverPreview = useTreeEditPreview(editRequest, hoverOpensJewel ? null : (hover?.skill ?? null), allocationMode, hover && allocated.has(hover.skill) ? 'refund' : 'allocate');
-  const importProblem = needsTreeConversion(importCheckReason) || needsTreeConversion(editError);
+  const importProblem = isInvalidTreeAllocation(importCheckReason) || isInvalidTreeAllocation(editError);
   const disconnectedImport = (connectivityState?.key === connectivityKey ? connectivityState.disconnected : localDisconnected)
     || isDisconnectedTree(importCheckReason) || isDisconnectedTree(editError);
   const planContext = useMemo(() => ({
@@ -966,7 +964,9 @@ export function TreeCanvas({ focusNode, consumedLocation, ascendancyFocus, alloc
           {ascEl}
           {focusAscEl}
           {resetEl}
-          {conversion}
+          <AppButton disabled={!session.canUndoTree || session.busy} onClick={() => { session.undoTree(); setRefundReceipt(null); }}>
+            {tt('tree.undoEdit')}
+          </AppButton>
         </div>
         {canvasEl}
       </div>
@@ -992,6 +992,6 @@ function treeEditError(reason: string | null, lang: Lang): string {
   if (reason === 'protected_root') return tt('tree.currentStart');
   if (reason === 'wrong_weapon_set') return tt('tree.wrongSet');
   if (isDisconnectedTree(reason)) return tt('tree.disconnectedImport');
-  if (needsTreeConversion(reason)) return tt('tree.invalidImport');
+  if (isInvalidTreeAllocation(reason)) return tt('tree.invalidImport');
   return tt('tree.noLegalPath');
 }

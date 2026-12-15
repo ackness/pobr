@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, FileUp, MoreHorizontal, Plus, Trash2 } from 'lucide-react';
-import { buildFileKind, buildImportErrorMessage } from '../api/import';
+import { buildFileKind, buildImportErrorMessage, formatBuildImportError } from '../api/import';
 import { formatApiError } from '../api/error';
 import type { BuildPlannerExport } from '../api/types';
 import { Button } from '../components/ui/button';
@@ -108,8 +108,8 @@ export function BuildPage({ session, lang, onImported, claimImportFocus, notesFo
       if (kind === 'external') {
         if (await session.importCode(content.trim(), { destination, name: file.name.replace(/\.[^.]+$/, ''),
           onError: message => setFailure({ message, kind: 'file' }) })) onImported();
-      } else { session.importSession(content, destination); onImported(); }
-    } catch (error) { setFailure({ message: formatApiError(error), kind: 'file' }); }
+      } else { await session.importSession(content, destination); onImported(); }
+    } catch (error) { setFailure({ message: formatBuildImportError(error), kind: 'file' }); }
     finally { setImporting(false); }
   };
   const importError = failure && buildImportErrorMessage(failure.message, lang);
