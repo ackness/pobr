@@ -27,6 +27,8 @@ pub const CONSUMED_CHARGE_BENEFIT_DOUBLE_CHANCE: &str =
 
 pub const CONSUME_HEAT_STAT: &str = "consume_X_heat_on_skill_use";
 pub const BURIED_BLADE_LIMIT_STAT: &str = "base_maximum_number_of_blade_pillars_allowed";
+pub const SHADE_BASE_LIFE_STAT: &str = "skill_shade_base_maximum_life";
+pub const SUPPORT_SHADE_LIFE_MORE_STAT: &str = "support_shade_maximum_life_+%_final";
 
 pub const CHAOS_DAMAGE_PER_DECAY_CONSUMED: &str = "skill_deal_X_chaos_damage_per_decay_consumed";
 pub const HERALD_DECAY_CONSUMED: &str = "HeraldOfChayulaDecayConsumed";
@@ -770,12 +772,12 @@ fn skill_modifiers_impl(stat: &str, value: f64) -> Option<Vec<Modifier>> {
         "apply_modifiers_to_damage_with_shades" => {
             Some(vec![Modifier::flag("Condition:DamageWithShades")])
         }
-        "skill_shade_base_maximum_life" => Some(vec![Modifier::number(
+        SHADE_BASE_LIFE_STAT => Some(vec![Modifier::number(
             "ShadeLifeBase",
             ModType::Base,
             value,
         )]),
-        "support_shade_maximum_life_+%_final" => {
+        SUPPORT_SHADE_LIFE_MORE_STAT => {
             Some(vec![Modifier::number("ShadeLife", ModType::More, value)])
         }
         // The action's own movement penalty, with Mobility/Deliberation

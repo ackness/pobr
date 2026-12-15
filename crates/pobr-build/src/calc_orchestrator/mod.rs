@@ -911,6 +911,11 @@ fn calculate_prepared_in_scope(
         let limit = base_limit + session.base_sum("BuriedBladeLimit");
         session.set_multiplier("BuriedBladesInPresence", blades.min(limit.floor().max(0.0)));
     }
+    if session.base_sum("NearestShadeLife") > 0.0
+        && let Some(life) = skill::resolve::shade_life_before_global_modifiers(scope)
+    {
+        session.set_stat("NearestShadeLifeCapBase", life);
+    }
     inject_build_multipliers(&mut session, build, data);
     inject_self_despair(&mut session, data);
     inject_spirit_reservation(&mut session, scope);

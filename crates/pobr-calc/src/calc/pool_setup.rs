@@ -246,13 +246,20 @@ pub fn build_pool_state(
         }
     }
     // Perfect Crime's shade_takes_%_damage_before_you uses one Shade's
-    // remaining Life. Its creating stat set, when selected, supplies the cap.
+    // remaining Life. The cap comes from the strongest available source,
+    // with its own local multipliers already included.
     // Keep the existing companion layer first when both are present. The game
     // stat does not specify their relative order.
     let shade_rate = db.sum_by_name(ModType::Base, cfg, &["TakenFromShadeBeforeYou"]);
     let shade_life = db.sum_by_name(ModType::Base, cfg, &["NearestShadeLife"]);
     if shade_rate > 0.0 && shade_life.is_finite() && shade_life > 0.0 {
-        let remaining = shade_maximum_life(db, cfg).map_or(shade_life, |max| shade_life.min(max));
+        let remaining = cfg
+            .stats
+            .get("NearestShadeLifeCapBase")
+            .map_or(shade_life, |base| {
+                let max = (base * shade_life_increase(db, cfg).max(0.0)).round();
+                shade_life.min(max)
+            });
         if remaining > 0.0 {
             allies.push(AllyLayer {
                 id: "shade",
@@ -285,10 +292,13 @@ pub fn build_pool_state(
 pub(super) fn shade_maximum_life(db: &ModDb, cfg: &CalcConfig) -> Option<f64> {
     let base = db.sum_by_name(ModType::Base, cfg, &["ShadeLifeBase"]);
     (base > 0.0).then(|| {
-        let factor = (1.0 + db.sum_by_name(ModType::Inc, cfg, &["ShadeLife"]) / 100.0)
-            * db.more_by_name(cfg, &["ShadeLife"]);
+        let factor = shade_life_increase(db, cfg) * db.more_by_name(cfg, &["ShadeLife"]);
         (base * factor.max(0.0)).round()
     })
+}
+
+fn shade_life_increase(db: &ModDb, cfg: &CalcConfig) -> f64 {
+    1.0 + db.sum_by_name(ModType::Inc, cfg, &["ShadeLife"]) / 100.0
 }
 
 /// Equivalent to vendor's `calcLib.val` (CalcTools.lua:32-39):

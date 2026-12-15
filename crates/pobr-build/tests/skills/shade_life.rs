@@ -158,14 +158,17 @@ Glass Shank
 #[test]
 fn perfect_crime_uses_only_the_configured_remaining_life_of_one_shade() {
     let data = crate::test_data();
-    let run = |skill, level, nodes, remaining: Option<u32>| {
+    let run_with_sources = |skill, level, nodes, remaining: Option<u32>, linked, other_groups| {
         let input = remaining.map_or_else(String::new, |life| {
             format!(r#"<Input name="nearestShadeLife" number="{life}"/>"#)
         });
         let build = parse_build(&format!(
             r#"<PathOfBuilding2>
 <Build level="80" className="Shadow" ascendClassName="Infiltrator" mainSocketGroup="1"/>
-<Skills><Skill enabled="true"><Gem skillId="{skill}" level="{level}" enabled="true"/></Skill></Skills>
+<Skills><Skill enabled="true"><Gem skillId="{skill}" level="{level}" enabled="true"/>{linked}</Skill>{other_groups}</Skills>
+<Items activeItemSet="1"><Item id="1">Rarity: NORMAL
+Glass Shank
+</Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet></Items>
 <Tree activeSpec="1"><Spec treeVersion="1_0" nodes="{nodes}"/></Tree>
 <Config>{input}</Config>
 </PathOfBuilding2>"#
@@ -173,6 +176,8 @@ fn perfect_crime_uses_only_the_configured_remaining_life_of_one_shade() {
         .unwrap();
         calculate_with_data_session(&build, data, &DataOrchestratorOptions::default()).unwrap()
     };
+    let run =
+        |skill, level, nodes, remaining| run_with_sources(skill, level, nodes, remaining, "", "");
     // Shroud's level-one stat set supplies 25 maximum Shade Life. Perfect
     // Crime grants a 20% share, capped at the one Shade's remaining Life.
     let baseline = run("ShroudPlayer", 1, "", None);
@@ -193,9 +198,29 @@ fn perfect_crime_uses_only_the_configured_remaining_life_of_one_shade() {
     let funded = run("ShroudPlayer", 20, "1226", Some(1000));
     assert_eq!(funded.output().physical_max_hit, (max_hit / 0.8).round());
 
+    // Level 20 Shadow Assault can supply 500 remaining Life while the selected
+    // level 1 Shroud still shows 25. Either socket group arrangement is valid.
+    let assault = r#"<Gem skillId="ShadowAssaultPlayer" level="20" enabled="true"/>"#;
+    let second_group = format!(r#"<Skill enabled="true">{assault}</Skill>"#);
+    for (linked, groups) in [(assault, ""), ("", second_group.as_str())] {
+        let mixed = run_with_sources("ShroudPlayer", 1, "1226", Some(500), linked, groups);
+        assert_eq!(mixed.output().shade_life, Some(25.0));
+        assert_eq!(mixed.output().physical_max_hit, (max_hit / 0.8).round());
+    }
+    let disabled_group = format!(r#"<Skill enabled="false">{assault}</Skill>"#);
+    let disabled = run_with_sources("ShroudPlayer", 1, "1226", Some(500), "", &disabled_group);
+    assert_eq!(disabled.output().physical_max_hit, max_hit + 25.0);
+
+    // Resilient Shades belongs to the source it supports. It can put a
+    // different source above the selected one without changing the sidebar.
+    let supported_group = r#"<Skill enabled="true"><Gem skillId="ShadowAssaultPlayer" level="1" enabled="true"/><Gem skillId="SupportResilientShadesPlayer" level="1" enabled="true"/></Skill>"#;
+    let supported = run_with_sources("ShroudPlayer", 1, "1226", Some(500), "", supported_group);
+    assert_eq!(supported.output().shade_life, Some(25.0));
+    assert_eq!(supported.output().physical_max_hit, max_hit + 30.0);
+
     // A selected attack that creates no Shade has no maximum to report.
     // The independent remaining-life snapshot still describes the one Shade.
-    let other = run("SparkPlayer", 20, "1226", Some(10));
+    let other = run("SparkPlayer", 20, "1226", Some(50));
     assert_eq!(other.output().shade_life, None);
-    assert_eq!(other.output().physical_max_hit, max_hit + 10.0);
+    assert_eq!(other.output().physical_max_hit, max_hit + 50.0);
 }
