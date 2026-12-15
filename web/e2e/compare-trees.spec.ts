@@ -9,7 +9,6 @@ import { busy, pageLink } from './shell';
 import { choose, compareStageA, compareStageB, compareTab } from './treePage';
 
 const nodes: PassiveNode[] = JSON.parse(readFileSync(dataFile('base/passive_tree.json'), 'utf8'));
-const oldNodes: PassiveNode[] = JSON.parse(readFileSync(dataFile('base/passive_trees/0_4.json'), 'utf8'));
 const root = nodes.find(node => node.name === 'RANGER')!;
 const distance = (a: PassiveNode, b: PassiveNode) => Math.hypot(a.x! - b.x!, a.y! - b.y!);
 const sockets = nodes.filter(node => node.kind === 'jewel_socket' && !node.ascendancy_id && node.x !== undefined)
@@ -116,22 +115,21 @@ test('overlay both allocations, inspect socket jewels and attributes, pan and zo
   expect(await snapshot(page)).toEqual(original);
 });
 
-test('version mismatch keeps IDs distinct and warns when a historical allocation has no coordinates', async ({ page }) => {
-  const common = oldNodes.find(node => node.x === undefined && nodes.some(current => current.skill === node.skill && current.x !== undefined && !current.ascendancy_id))!;
+test('current allocations without positions remain inspectable outside the overlay', async ({ page }) => {
+  const unplaced = nodes.find(node => node.id === 'DeliriumAnoint_KaomsBlessing')!;
+  expect(unplaced.x).toBeUndefined();
   const workspace = comparisonWorkspace();
   const [a, b] = workspace.builds[0].stages.map(stage => stage.saved.state);
-  a.allocatedNodes = [common.skill];
-  b.allocatedNodes = [common.skill];
-  b.treeVersion = '0_4';
+  a.allocatedNodes = [root.skill];
+  b.allocatedNodes = [root.skill, unplaced.skill];
   const original = await openComparison(page, workspace);
   const panel = page.getByRole('region', { name: 'Tree comparison', exact: true });
-  await expect(panel).toContainText('A · 0_5 / B · 0_4');
-  await expect(panel).toContainText('Tree versions differ. Matching numeric IDs are not marked as shared');
-  await expect(panel.locator('.compare-tree-legend [data-side="both"]')).toHaveText('◎ Both (0)');
-  await expect(panel.locator('.compare-tree-warning')).toContainText(['Tree versions differ', 'B · Allocated nodes without positions in this version (1)']);
-  await expect(panel.locator(`[data-overlay-key="a:${common.skill}"]`)).toHaveAttribute('data-side', 'a');
-  await expect(panel.locator(`[data-overlay-key="b:${common.skill}"]`)).toHaveCount(0);
-  await choose(page, panel.getByRole('combobox', { name: 'Inspect passive', exact: true }), new RegExp(`^B · #${common.skill} · `));
-  await expect(panel.getByRole('group', { name: 'Node details', exact: true })).toContainText(common.name!);
+  const canvas = panel.locator('.compare-tree-canvas');
+  await expect(canvas.locator(`[data-skill-id="${root.skill}"]`)).toHaveAttribute('data-side', 'both');
+  await expect(canvas.locator(`[data-skill-id="${unplaced.skill}"]`)).toHaveCount(0);
+  await expect(panel.locator('.compare-tree-warning')).toContainText('B · Allocated nodes without positions in this version (1)');
+  await expect(panel.locator('.compare-tree-warning')).toContainText(String(unplaced.skill));
+  await choose(page, panel.getByRole('combobox', { name: 'Inspect passive', exact: true }), new RegExp(`^B · #${unplaced.skill} · `));
+  await expect(panel.getByRole('group', { name: 'Node details', exact: true })).toContainText(unplaced.name!);
   expect(await snapshot(page)).toEqual(original);
 });

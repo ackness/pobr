@@ -15,9 +15,9 @@ import { formatStatValue, STAT_SECTIONS, statFormat, statRowLabel } from '../src
 import { workspaceText } from '../src/lib/workspaceText';
 import * as wasmReplay from '../src/wasm/pkg/pobr_wasm.js';
 import { matrixCell } from './tags';
-import { currentTreeCode } from './treePage';
+import { currentBuild } from './currentBuild';
 
-const frostBomb = currentTreeCode(readFileSync(new URL('../../examples/demo-bd-test/builds/monk-invoker-frost-bomb/code.txt', import.meta.url), 'utf8'));
+const frostBomb = currentBuild('frostBomb');
 const nodes: PassiveNode[] = JSON.parse(readFileSync(dataFile('base/passive_tree.json'), 'utf8'));
 const catalog = JSON.parse(readFileSync(dataFile('overlay/passive_jewels.json'), 'utf8'));
 const starts = new Set<string>(Object.values(catalog.class_starts));
@@ -136,7 +136,7 @@ async function frostWorkspace(page: Page, lang: Lang) {
   await settled(page);
   await openBuild(page);
   await copyStage(page, lang);
-  expect((await saved(page)).state.character).toMatchObject({ level: 98, class_name: 'Monk', ascendancy_name: 'Invoker' });
+  expect((await saved(page)).state.character).toMatchObject({ level: 91, class_name: 'Duelist', ascendancy_name: 'Knight' });
 }
 
 async function syntheticWitch(page: Page, lang: Lang = 'en-US') {

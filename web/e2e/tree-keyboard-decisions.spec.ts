@@ -3,7 +3,6 @@ import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { dataFile, dataVersion as version } from './gameData';
-import { deflateSync } from 'node:zlib';
 import type { CalculateBuildRequest, CalculateBuildResponse, PassiveNode } from '../src/api/types';
 import type { SavedSession } from '../src/hooks/useBuildSession';
 import { bindT } from '../src/lib/i18n';
@@ -15,10 +14,11 @@ import { allocationAccess, buildPassiveGraph, shortestAllocationPath } from '../
 import * as wasmReplay from '../src/wasm/pkg/pobr_wasm.js';
 import { busy, pageLink } from './shell';
 import { answerConfirm } from './confirmDialog';
-import { choose, currentTreeCode, newControlContext, setLanguage } from './treePage';
+import { choose, newControlContext, setLanguage } from './treePage';
 import { matrixCell } from './tags';
+import { currentBuild } from './currentBuild';
 
-const fixture = currentTreeCode(readFileSync(new URL('../../examples/demo-bd-test/builds/monk-invoker-frost-bomb/code.txt', import.meta.url), 'utf8'));
+const fixture = currentBuild('frostBomb');
 const nodes: PassiveNode[] = JSON.parse(readFileSync(dataFile('base/passive_tree.json'), 'utf8'));
 const nav = (page: Page, name: string) => pageLink(page, name);
 const saved = (page: Page): Promise<SavedSession['state']> => page.evaluate(() => JSON.parse(localStorage.getItem('pobr-v2-build-state')!).state);
@@ -440,31 +440,30 @@ test('class confirmation and ascendancy replacement retire selected actions; cur
   expect(reset.jewels).toEqual([]);
 });
 
-test('historical replacement keeps exact version and calculation but exposes no stale keyboard node action', async ({ page }) => {
+test('replacing a stage with a current build drops stale keyboard node actions', async ({ page }) => {
   await seeded(page);
   await keyboardResult(page, 'WITCH', witchRoot);
   await page.locator('.shell-builds-button').click();
-  const code = deflateSync('<PathOfBuilding2><Build level="80" className="Witch"/><Tree activeSpec="1"><Spec nodes="770" treeVersion="0_1"/></Tree><Skills/><Items/></PathOfBuilding2>').toString('base64url');
   await openImport(page);
   await page.getByRole('group', { name: 'Import as', exact: true }).getByRole('button', { name: /^Replace this stage/ }).click();
-  await page.getByRole('textbox', { name: 'Build code', exact: true }).fill(code);
+  await page.getByRole('textbox', { name: 'Build code', exact: true }).fill(fixture);
   await page.locator('.import-submit').click();
   await answerConfirm(page, true);
-  await expect.poll(async () => (await saved(page)).treeVersion).toBe('0_1');
+  await expect.poll(async () => (await saved(page)).pobCode).toBe(fixture);
   await idle(page);
   await nav(page, 'Tree').click();
-  await expect(page.getByRole('main').getByText('Interactive tree editing and route planning are unavailable for historical trees.', { exact: false })).toBeVisible();
-  await expect(page.locator('.tree-canvas, .tree-node-details, .tree-planner')).toHaveCount(0);
-  const historical = await capture(page);
+  await expect(page.locator('.tree-canvas')).toBeVisible();
+  await expect(page.locator('.tree-node-details')).toHaveCount(0);
+  const replacement = await capture(page);
+  expect(replacement.state.treeVersion).toBe('1_0');
   await page.locator('body').click({ position: { x: 2, y: 2 } });
-  // The number keys are page shortcuts in this shell; they leave the Tree page, so come back to it after them.
   for (const key of ['s', 'd', 'i', '1', '2', '3', 'Enter']) await page.keyboard.press(key);
-  expect(await capture(page)).toEqual(historical);
+  expect(await capture(page)).toEqual(replacement);
   await nav(page, 'Tree').click();
-  await expect(page.getByRole('main').getByText('Interactive tree editing and route planning are unavailable for historical trees.', { exact: false })).toBeVisible();
   await page.reload();
-  await expect(page.getByRole('main').getByText('Interactive tree editing and route planning are unavailable for historical trees.', { exact: false })).toBeVisible({ timeout: 90_000 });
-  expect(await capture(page)).toEqual(historical);
+  await expect(page.locator('.tree-canvas')).toBeVisible({ timeout: 90_000 });
+  await expect(page.locator('.tree-node-details')).toHaveCount(0);
+  expect(await capture(page)).toEqual(replacement);
 });
 
 test('weapon-exclusive refund equals pointer cleanup and changing active set cannot reuse selected node actions', async ({ page, browser }) => {

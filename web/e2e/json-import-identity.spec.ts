@@ -12,9 +12,16 @@ import { bindT, type Lang } from '../src/lib/i18n';
 import { workspaceText } from '../src/lib/workspaceText';
 import * as wasmReplay from '../src/wasm/pkg/pobr_wasm.js';
 import { matrixCell } from './tags';
+import { currentBuild } from './currentBuild';
 
-const frostBomb = readFileSync(new URL('../../examples/demo-bd-test/builds/monk-invoker-frost-bomb/code.txt', import.meta.url), 'utf8').trim();
-const legacyBuild = readFileSync(new URL('../../examples/build-file/召唤奥黛丽黑本.build', import.meta.url), 'utf8');
+const frostBomb = currentBuild('frostBomb');
+const marketplaceBuild = {
+  name: 'Current marketplace caster Lv.98', ascendancy: 'Sorceress1',
+  passives: [{ id: 'witch595' }, { id: 'spells18' }, { id: 'intelligence11' }],
+  items: [{ inventory_id: 'Helm1', additional_text: 'Implicits: 0\n+85 to maximum Life' }],
+  skills: [{ id: 'Metadata/Items/Gems/SkillGemFireball', support_skills: [] }],
+};
+const marketplaceSource = JSON.stringify(marketplaceBuild);
 const passiveNodes: PassiveNode[] = JSON.parse(readFileSync(dataFile('base/passive_tree.json'), 'utf8'));
 type Envelope = SavedSession & { workspace: BuildWorkspace };
 type Destination = 'newBuild' | 'currentStage';
@@ -139,12 +146,12 @@ async function frostWorkspace(page: Page, lang: Lang = 'en-US') {
   await importSource(page, frostBomb, lang);
   const tt = bindT(lang);
   const text = workspaceText(lang);
-  await editName(page, text.renameBuild, 'JSON identity Invoker', lang);
+  await editName(page, text.renameBuild, 'JSON identity Knight', lang);
   await editName(page, text.renameStage, 'Original Frost Bomb', lang);
   await editName(page, text.copyStage, 'Review imports', lang);
   await page.getByRole('textbox', { name: tt('tab.notes'), exact: true }).fill('Keep the original build, both stages, raw configuration and item library.');
   await settled(page);
-  expect((await saved(page)).state.character).toMatchObject({ level: 98, class_name: 'Monk', ascendancy_name: 'Invoker' });
+  expect((await saved(page)).state.character).toMatchObject({ level: 91, class_name: 'Duelist', ascendancy_name: 'Knight' });
 }
 
 async function submitPaste(page: Page, value: string, destination: Destination, lang: Lang = 'en-US', cancel = false) {
@@ -356,32 +363,31 @@ async function checkDecodedImport(page: Page, source: string) {
   expect(state.pobCode).toBeNull();
 }
 
-test('committed legacy .build keeps real character, passives, equipment and gems through file import and reload', async ({ page }) => {
+test('marketplace .build keeps current character, passives, equipment and gems through file import and reload', async ({ page }) => {
   await frostWorkspace(page);
   const before = await saved(page);
   await openImport(page);
-  await page.locator('input[type=file]').setInputFiles({ name: '召唤奥黛丽黑本.build', mimeType: 'application/json', buffer: Buffer.from(legacyBuild) });
+  await page.locator('input[type=file]').setInputFiles({ name: 'Current marketplace caster.build', mimeType: 'application/json', buffer: Buffer.from(marketplaceSource) });
   await expect(page.locator('#ov-title')).toBeVisible({ timeout: 90_000 });
   await settled(page);
   await pinned(page);
-  await checkDecodedImport(page, legacyBuild);
+  await checkDecodedImport(page, marketplaceSource);
   const after = await capture(page);
   expect(after.envelope.workspace.builds.slice(0, -1)).toEqual(before.workspace.builds);
-  expect(after.envelope.state.character).toEqual({ level: 98, class_name: 'Sorceress', ascendancy_name: 'Disciple of Varashta' });
-  const source: { passives: { id: string }[]; items: { inventory_id: string; additional_text: string }[] } = JSON.parse(legacyBuild);
-  const sourceSlugs = new Set(source.passives.map(passive => passive.id));
+  expect(after.envelope.state.character).toEqual({ level: 98, class_name: 'Sorceress', ascendancy_name: 'Stormweaver' });
+  const sourceSlugs = new Set(marketplaceBuild.passives.map(passive => passive.id));
   expect(after.envelope.state.allocatedNodes).toEqual([...new Set(passiveNodes
     .filter(node => sourceSlugs.has(node.id)).map(node => node.skill))].sort((a, b) => a - b));
-  expect(after.envelope.state.items.find(item => item.slot === 'helmet')!.text).toContain(source.items.find((item: { inventory_id: string }) => item.inventory_id === 'Helm1')!.additional_text);
+  expect(after.envelope.state.items.find(item => item.slot === 'helmet')!.text).toContain(marketplaceBuild.items[0].additional_text);
   // Identity of real imported content, not merely collection length/no throw.
-  expect(after.envelope.state.socketGroups.flatMap(group => group.gems.map(gem => gem.skill_id))).toContain('SummonSkeletalSnipersPlayer');
+  expect(after.envelope.state.socketGroups.flatMap(group => group.gems.map(gem => gem.skill_id))).toContain('FireballPlayer');
   await page.reload();
   await expect(page.locator('#ov-title')).toBeVisible({ timeout: 90_000 });
   await expectRestored(page, after);
   await openBuild(page);
-  await importSource(page, legacyBuild);
+  await importSource(page, marketplaceSource);
   await pinned(page);
-  await checkDecodedImport(page, legacyBuild);
+  await checkDecodedImport(page, marketplaceSource);
   const pasted = await capture(page);
   const pastedContent = restoredSnapshot(pasted);
   const fileContent = restoredSnapshot(after);

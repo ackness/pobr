@@ -80,7 +80,7 @@ for (const activeStage of ['stage-a', 'stage-b']) {
     const shockKey = 'conditionEnemyShocked';
     const questKey = 'questAct 1ClearfellBeira';
     a.saved.state.pobCode = deflateSync(`<PathOfBuilding2><Build level="20" className="Ranger" mainSocketGroup="1"/>
-      <Tree activeSpec="1"><Spec nodes="" treeVersion="0_5"/></Tree>
+      <Tree activeSpec="1"><Spec nodes="" treeVersion="1_0"/></Tree>
       <Skills><Skill enabled="true"><Gem skillId="SparkPlayer" level="5" enabled="true"/></Skill></Skills>
       <Config><Input name="${shockKey}" boolean="true"/><Input name="${questKey}" boolean="false"/></Config>
       </PathOfBuilding2>`).toString('base64url');

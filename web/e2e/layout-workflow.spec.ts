@@ -2,12 +2,11 @@ import { t } from '../src/lib/i18n';
 import { expect, test, type Page } from '@playwright/test';
 import { buildAction, bdLibraryButton, statRow, statValue } from './shell';
 import { choose, goTo, importAndOpen } from './skillsAndCalcs';
-import { readFileSync } from 'node:fs';
 import { deflateSync } from 'node:zlib';
 import { setLanguage } from './configPage';
-import { currentTreeCode } from './treePage';
+import { currentBuild } from './currentBuild';
 
-const monk = currentTreeCode(readFileSync('../examples/demo-bd-test/builds/monk-invoker-frost-bomb/code.txt', 'utf8'));
+const frostBomb = currentBuild('frostBomb');
 // The skill picker at the top of the results panel.
 const inspected = (page: Page) => page.getByRole('combobox', { name: t('en-US', 'sidebar.mainSkill'), exact: true });
 const saved = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem('pobr-v2-build-state')!).state);
@@ -24,7 +23,7 @@ for (const [lang, buildLabel, stageLabel] of [
 ] as const) {
   test(`translated navigation never covers build or stage selectors in ${lang}`, async ({ page }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    await start(page, monk);
+    await start(page, frostBomb);
     await bdLibraryButton(page).click();
     for (const action of ['Rename build', 'Rename stage']) {
       // Builds are renamed from their row menu; stages from the stage actions.
@@ -56,7 +55,7 @@ for (const [lang, buildLabel, stageLabel] of [
 for (const width of [390, 1440]) {
   test(`equipment selection at ${width}px reveals the editor and every position remains reachable`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
-    await start(page, monk);
+    await start(page, frostBomb);
     const before = await saved(page);
     await page.locator('.paper-doll').getByRole('button', { name: /^Body Armour\b/ }).click();
     const detail = page.locator('.item-detail');
@@ -78,7 +77,7 @@ for (const width of [390, 1440]) {
 }
 
 test('modified filtering excludes defaults, composes with search and follows reset', async ({ page }) => {
-  const code = deflateSync('<PathOfBuilding2><Build level="40" className="Witch"/><Tree activeSpec="1"><Spec nodes="" treeVersion="0_5"/></Tree><Skills/><Items/><Config><Input name="buffOnslaught" boolean="false"/><Input name="conditionEnemyShocked" boolean="true"/></Config></PathOfBuilding2>').toString('base64url');
+  const code = deflateSync('<PathOfBuilding2><Build level="40" className="Witch"/><Tree activeSpec="1"><Spec nodes="" treeVersion="1_0"/></Tree><Skills/><Items/><Config><Input name="buffOnslaught" boolean="false"/><Input name="conditionEnemyShocked" boolean="true"/></Config></PathOfBuilding2>').toString('base64url');
   await start(page, code);
   await goTo(page, 'Configuration');
   await page.getByRole('radio', { name: /^Modified/ }).click();
@@ -110,7 +109,7 @@ test('modified filtering excludes defaults, composes with search and follows res
 });
 
 test('editing and analysis shortcuts reach their target without changing the current build', async ({ page }) => {
-  await start(page, monk);
+  await start(page, frostBomb);
   const before = await saved(page);
   // Skills opens on the main skill's group, ready to edit.
   await goTo(page, 'Skills');
@@ -196,7 +195,7 @@ test('a build without a main selection defaults to its highest-DPS skill and can
 
 test('opening support planning explicitly selects an imported group without a primary', async ({ page }) => {
   const code = deflateSync(`<PathOfBuilding2><Build level="80" className="Witch"/>
-    <Tree activeSpec="1"><Spec nodes="" treeVersion="0_5"/></Tree>
+    <Tree activeSpec="1"><Spec nodes="" treeVersion="1_0"/></Tree>
     <Skills><Skill enabled="true"><Gem skillId="FireballPlayer" level="15" quality="0" enabled="true"/></Skill></Skills>
     <Items/><Config/></PathOfBuilding2>`).toString('base64url');
   await start(page, code);

@@ -3,16 +3,15 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { openItemsAfterImport } from './shell';
 import { answerConfirm } from './confirmDialog';
 import { choose, goTo } from './skillsAndCalcs';
-import { readFileSync } from 'node:fs';
 import { animationsSettled } from './buildLibrary';
 import { deflateSync } from 'node:zlib';
-import { currentTreeCode } from './treePage';
+import { currentBuild } from './currentBuild';
 
 // The skill picker at the top of the results panel. `goTo` opens the menu sheet where the page links are folded away.
 const inspected = (page: Page) => page.getByRole('combobox', { name: t('en-US', 'sidebar.mainSkill'), exact: true });
 const saved = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem('pobr-v2-build-state')!).state);
 const ring = 'Rarity: RARE\nDraft Ring\nSapphire Ring\n+100 to maximum Life';
-const monk = currentTreeCode(readFileSync('../examples/demo-bd-test/builds/monk-invoker-frost-bomb/code.txt', 'utf8'));
+const frostBomb = currentBuild('frostBomb');
 const emptyNotes = deflateSync(`<PathOfBuilding2><Build level="40" className="Witch" mainSocketGroup="1"/><Tree activeSpec="1"><Spec nodes="" treeVersion="1_0"/></Tree><Skills><Skill enabled="true"><Gem skillId="SparkPlayer" gemId="Metadata/Items/Gems/SkillGemSpark" level="5" quality="0" enabled="true"/></Skill><Skill enabled="true"><Gem skillId="FireballPlayer" gemId="Metadata/Items/Gems/SkillGemFireball" level="5" quality="0" enabled="true"/></Skill></Skills><Items/></PathOfBuilding2>`).toString('base64url');
 const remainingScroll = (menu: Locator) => menu.evaluate(element => new Promise<number>(resolve => {
   // Read after scroll handlers and their layout updates have settled.
@@ -58,7 +57,7 @@ test('item drafts survive slot and page switches; cancel discards them and savin
 });
 
 test('jewel drafts survive navigation and unallocating removes both the socket point and its jewel', async ({ page }) => {
-  await start(page, monk);
+  await start(page, frostBomb);
   await goTo(page, 'Tree');
   const node = page.locator('circle[data-skill-id="7960"]');
   await expect(node).toHaveClass(/node-allocated/);
@@ -79,7 +78,7 @@ test('jewel drafts survive navigation and unallocating removes both the socket p
 });
 
 test('weapon binding and gem menus remain clickable at the bottom of the scroll viewport', async ({ page }) => {
-  await start(page, monk);
+  await start(page, frostBomb);
   await goTo(page, 'Skills');
   await page.locator('.skills-toolbar input').fill('Fireball');
   await page.locator('.gem-picker-popover').getByRole('option').first().click();
@@ -222,7 +221,7 @@ test('changing the selected skill hides stale attribution until a new calculatio
 });
 
 test('library utilities equip into utility slots and incompatible equipment cannot be applied', async ({ page }) => {
-  await start(page, monk);
+  await start(page, frostBomb);
   await page.locator('.doll').getByRole('button', { name: /^Flask 1\b/ }).click();
   const original = (await saved(page)).flasks.find((item: { slot: string }) => item.slot === 'Flask 1').text;
   await page.locator('.item-detail-header').getByRole('button', { name: 'Save to item library', exact: true }).click();
@@ -232,7 +231,7 @@ test('library utilities equip into utility slots and incompatible equipment cann
   await expect.poll(async () => (await saved(page)).flasks.find((item: { slot: string }) => item.slot === 'Flask 1')?.text).toBe(original);
   expect((await saved(page)).items.some((item: { slot: string }) => item.slot === 'Flask 1')).toBe(false);
   await library.getByRole('checkbox', { name: /Current slot only/ }).uncheck();
-  const amulet = library.locator('.library-row').filter({ hasText: 'Spirit Choker' });
+  const amulet = library.locator('.library-row').filter({ hasText: 'Stellar Amulet' });
   await expect(amulet.first()).toBeVisible();
   await expect(amulet.getByRole('button', { name: /^(Equip|Compare)$/ })).toHaveCount(0);
 });
@@ -240,7 +239,7 @@ test('library utilities equip into utility slots and incompatible equipment cann
 test('attribution identifies the whole removed group when its selected active gem is not first', async ({ page }) => {
   const code = deflateSync(`<PathOfBuilding2>
     <Build level="40" className="Witch" mainSocketGroup="1"/>
-    <Tree activeSpec="1"><Spec nodes="" treeVersion="0_5"/></Tree>
+    <Tree activeSpec="1"><Spec nodes="" treeVersion="1_0"/></Tree>
     <Skills><Skill enabled="true" mainActiveSkill="2">
       <Gem skillId="SparkPlayer" gemId="Metadata/Items/Gems/SkillGemSpark" level="5" quality="0" enabled="true"/>
       <Gem skillId="FireballPlayer" gemId="Metadata/Items/Gems/SkillGemFireball" level="5" quality="0" enabled="true"/>

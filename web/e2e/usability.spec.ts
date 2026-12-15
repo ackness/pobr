@@ -3,15 +3,15 @@ import { bdLibraryButton, openItemsAfterImport } from './shell';
 import { answerConfirm } from './confirmDialog';
 import { choose, goTo } from './skillsAndCalcs';
 import { deflateSync } from 'node:zlib';
-import { readFileSync } from 'node:fs';
 import { animationsSettled } from './buildLibrary';
 import { SMOKE } from './tags';
+import { currentBuild } from './currentBuild';
 
 const saved = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem('pobr-v2-build-state')!));
 
 const importedCode = deflateSync(`<PathOfBuilding2>
   <Build level="40" className="Witch" mainSocketGroup="1"/>
-  <Tree activeSpec="1"><Spec nodes="" treeVersion="0_5"/></Tree>
+  <Tree activeSpec="1"><Spec nodes="" treeVersion="1_0"/></Tree>
   <Skills><Skill enabled="true"><Gem skillId="SparkPlayer" gemId="Metadata/Items/Gems/SkillGemSpark" level="5" quality="0" enabled="true"/></Skill></Skills>
   <Items/>
   <Config><Input name="enemyLevel" number="82"/><Input name="buffOnslaught" boolean="true"/></Config>
@@ -61,13 +61,29 @@ test('failed code and file imports retain the editor and current build; a valid 
   expect(restored).toEqual(before);
 });
 
+test('an unsupported passive tree version leaves the current build intact', async ({ page }) => {
+  const before = await saved(page);
+  const oldTree = deflateSync(`<PathOfBuilding2><Build level="80" className="Witch"/>
+    <Tree activeSpec="1"><Spec nodes="" treeVersion="0_1"/></Tree>
+    <Skills/><Items/>
+  </PathOfBuilding2>`).toString('base64url');
+  const field = page.getByRole('textbox', { name: 'Build code', exact: true });
+  await field.fill(oldTree);
+  await page.locator('.import-submit').click();
+  const error = page.locator('.bd-import-error');
+  await expect(error).toContainText(/(?:unsupported.*tree|tree.*(?:unsupported|not supported))/is);
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue(oldTree);
+  expect(await saved(page)).toEqual(before);
+});
+
 test('a long paste stays usable and the active build survives sharing and reload', async ({ page, context, browser }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.goto('/');
   await page.locator('.ov-empty button').click({ timeout: 90_000 });
   const code = page.getByRole('textbox', { name: 'Build code', exact: true });
-  const source = readFileSync(new URL('../../examples/demo-bd-test/builds/monk-invoker-frost-bomb/code.txt', import.meta.url), 'utf8').trim();
+  const source = currentBuild('frostBomb');
   await expect(code).toBeFocused();
   await page.evaluate(text => navigator.clipboard.writeText(text), source);
   await page.keyboard.press('ControlOrMeta+v');
@@ -79,7 +95,7 @@ test('a long paste stays usable and the active build survives sharing and reload
   await submit.click();
   await expect(page.locator('#ov-title')).toBeFocused({ timeout: 90_000 });
   const summary = page.locator('.ov-figures');
-  await expect(summary.getByRole('button', { name: /Energy Shield: [\d,]+.*Calculation details/ })).toBeVisible();
+  await expect(summary.getByRole('button', { name: /Life: [\d,]+.*Calculation details/ })).toBeVisible();
   await page.getByRole('button', { name: 'Keep current version for comparison', exact: true }).click();
   await expect(page.locator('.ov-actions').getByRole('button', { name: 'Compare with baseline', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Share current stage', exact: true }).click();

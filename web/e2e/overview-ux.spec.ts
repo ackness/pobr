@@ -6,7 +6,7 @@ import { STORAGE } from '../src/lib/sessionStorage';
 import { SMOKE } from './tags';
 
 const code = deflateSync(`<PathOfBuilding2><Build level="80" className="Witch" mainSocketGroup="1"/>
-<Tree activeSpec="1"><Spec nodes="" treeVersion="0_5"/></Tree>
+<Tree activeSpec="1"><Spec nodes="" treeVersion="1_0"/></Tree>
 <Skills activeSkillSet="1"><SkillSet id="1">
 <Skill enabled="true"><Gem skillId="FireballPlayer" level="15" quality="0" enabled="true"/></Skill>
 <Skill enabled="true"><Gem skillId="SparkPlayer" level="15" quality="0" enabled="true"/></Skill>

@@ -2,12 +2,14 @@
  * Responsive layout checks from mobile to ultrawide, with screenshots for review.
  * Screenshots are written to the ignored e2e/screenshots directory.
  */
+import { currentBuild } from './currentBuild';
 
 import { expect, test } from '@playwright/test';
 import { bdLibraryButton } from './shell';
 import { goTo, importAndOpen } from './skillsAndCalcs';
 import { EXTENDED } from './tags';
-import { currentTreeCode } from './treePage';
+
+const frostBomb = currentBuild('frostBomb');
 
 const BREAKPOINTS = [320, 768, 1024, 1440, 1920, 2560, 3440] as const;
 // 1024 is the only default check of the 1001–1250px rules (trade, config workflow, the 1100/1200 breakpoints).
@@ -98,9 +100,8 @@ test('replacement header fits a narrow screen with classic scrollbar space', asy
 
 for (const width of [390, 1440, 2560]) {
   test(`populated build workflow at ${width}px`, async ({ page }) => {
-    const { readFileSync } = await import('node:fs');
     await page.setViewportSize({ width, height: 1000 });
-    await importAndOpen(page, currentTreeCode(readFileSync('../examples/demo-bd-test/builds/monk-invoker-frost-bomb/code.txt', 'utf8')));
+    await importAndOpen(page, frostBomb);
     await expect(page.locator('.paper-doll')).toBeVisible();
     for (const tab of ['Build library', 'Overview', 'Items', 'Skills', 'Tree', 'Calculations', 'Configuration', 'Upgrades', 'Compare']) {
       if (tab === 'Build library') await bdLibraryButton(page).click();
@@ -109,7 +110,12 @@ for (const width of [390, 1440, 2560]) {
       await expect(page.locator(TAB_ROOTS[tab]).first()).toBeVisible();
       if (tab === 'Items') await page.locator('.paper-doll').getByRole('button', { name: /^Body Armour\b/ }).click();
       if (tab === 'Calculations') await expect(page.locator('.calcs-metric-row').first()).toBeVisible();
-      if (tab === 'Skills') await page.locator('.skill-group-title').nth(4).click();
+      if (tab === 'Skills') {
+        const allGroups = page.getByRole('button', { name: /^All skill groups \(/ });
+        if (await allGroups.isVisible()) await allGroups.click();
+        await page.locator('.skill-group-title').filter({ hasText: /^Time of Need$/ }).click();
+        await expect(page.locator('.skill-detail')).toBeVisible();
+      }
       if (width >= 1920 && tab === 'Skills') {
         // On a wide page the selected skill's detail sits beside the list instead of under it.
         const list = await page.locator('.skill-group-header').nth(0).boundingBox();
@@ -167,9 +173,8 @@ for (const width of [390, 1440, 2560]) {
 }
 
 test('split-desktop (1200px) avoids single-column collapse and super-ultrawide (3440px) opens three-column workbenches', async ({ page }) => {
-  const { readFileSync } = await import('node:fs');
   await page.setViewportSize({ width: 1200, height: 760 });
-  await importAndOpen(page, readFileSync('../examples/demo-bd-test/builds/monk-invoker-frost-bomb/code.txt', 'utf8'));
+  await importAndOpen(page, frostBomb);
   await expect(page.locator('.paper-doll')).toBeVisible();
 
   // 1200px narrow desktop: Items keeps the paper doll beside details, and Skills stays two-column.

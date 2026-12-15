@@ -7,7 +7,7 @@ import { headlineDps, importBuild, settledNumber, shareCode } from './skillsAndC
 // alone decides whether the skill gains a level.
 const source = `<PathOfBuilding2>
   <Build level="90" className="Sorceress" mainSocketGroup="1"/>
-  <Tree activeSpec="1"><Spec nodes="" treeVersion="0_5"/></Tree>
+  <Tree activeSpec="1"><Spec nodes="" treeVersion="1_0"/></Tree>
   <Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1">
     <Gem skillId="CometPlayer" gemId="Metadata/Items/Gems/SkillGemComet" level="20" quality="0" enabled="true"/>
   </Skill></SkillSet></Skills>

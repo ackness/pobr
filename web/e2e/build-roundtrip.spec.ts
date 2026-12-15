@@ -3,12 +3,11 @@ import { expect, test, type Page } from '@playwright/test';
 import { openItemsAfterImport, pageLink, statValue, playerHitDps } from './shell';
 import { openImport, openBuild, openExport, openLoadouts, stableText } from './buildLibrary';
 import { deflateSync, inflateSync } from 'node:zlib';
-import { readFileSync } from 'node:fs';
 
 const skill = (name: string, set?: 1 | 2) => `<Skill enabled="true" set1="${set !== 2}" set2="${set !== 1}"><Gem skillId="${name}Player" gemId="Metadata/Items/Gems/SkillGem${name}" level="5" quality="0" enabled="true"/></Skill>`;
 const xml = `<PathOfBuilding2>
   <Build level="20" className="Witch" mainSocketGroup="1"/>
-  <Tree activeSpec="1"><Spec title="A" nodes="1,2" treeVersion="0_5"/><Spec title="B" nodes="3,4" treeVersion="0_5"/></Tree>
+  <Tree activeSpec="1"><Spec title="A" nodes="3936,46325" treeVersion="1_0"/><Spec title="B" nodes="3936" treeVersion="1_0"/></Tree>
   <Skills activeSkillSet="1"><SkillSet id="1" title="A">${skill('Spark')}</SkillSet><SkillSet id="2" title="B">${skill('Fireball')}${skill('Firestorm')}</SkillSet></Skills>
   <Items activeItemSet="1"><ItemSet id="1" title="A"/><ItemSet id="2" title="B"/></Items>
   <Notes>Original notes</Notes>
@@ -83,11 +82,17 @@ Body Armour grants Hits against you have 100% reduced Critical Damage Bonus</Ite
 });
 
 test('gem quality edits recalculate real WASM results and restore the baseline', async ({ page }) => {
-  const code = readFileSync(new URL('../../examples/demo-bd-test/builds/mercenary-gemling-legionnaire-explosive-grenade/code.txt', import.meta.url), 'utf8').trim();
-  const zeroQuality = inflateSync(Buffer.from(code, 'base64url')).toString('utf8').replace(/quality="\d+"/g, 'quality="0"');
+  const code = deflateSync(`<PathOfBuilding2>
+    <Build level="80" className="Mercenary" mainSocketGroup="1"/>
+    <Tree activeSpec="1"><Spec nodes="" treeVersion="1_0"/></Tree>
+    <Skills>${skill('ExplosiveGrenade').replace('level="5"', 'level="20"')}</Skills>
+    <Items activeItemSet="1"><Item id="1">Rarity: NORMAL
+Varnished Crossbow
+Implicits: 0</Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet></Items>
+  </PathOfBuilding2>`).toString('base64url');
   await page.goto('/build');
   await expect(page.getByLabel('Level', { exact: true })).toBeEnabled({ timeout: 90_000 });
-  await importCode(page, deflateSync(zeroQuality).toString('base64url'));
+  await importCode(page, code);
   const dps = hitDps(page);
   const baseline = await stableText(dps);
   await pageLink(page, 'Skills').click();
@@ -103,7 +108,17 @@ test('gem quality edits recalculate real WASM results and restore the baseline',
 });
 
 test('an imported trigger group retains its main active skill through edits, reload and share', async ({ page }) => {
-  const source = readFileSync(new URL('../../crates/pobr-build/tests/fixtures/coc_cast_on_crit.xml', import.meta.url), 'utf8');
+  const source = `<PathOfBuilding2><Build level="55" className="Warrior" mainSocketGroup="1"/>
+    <Tree activeSpec="1"><Spec nodes="" treeVersion="1_0"/></Tree>
+    <Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="3">
+      <Gem skillId="ArmourBreakerPlayer" level="10" enabled="true"/>
+      <Gem skillId="MetaCastOnCritPlayer" level="10" enabled="true"/>
+      <Gem skillId="FireballPlayer" level="10" enabled="true"/>
+    </Skill></SkillSet></Skills>
+    <Items activeItemSet="1"><Item id="1">Rarity: NORMAL
+Forge Maul
+Implicits: 0</Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet></Items>
+  </PathOfBuilding2>`;
   await page.goto('/build');
   await expect(page.getByLabel('Level', { exact: true })).toBeEnabled({ timeout: 90_000 });
   await importCode(page, deflateSync(source).toString('base64url'));
@@ -182,7 +197,7 @@ test('switch, reload, edit and share preserve the selected loadout and global fi
   await page.getByRole('button', { name: 'Generate PoB code for this stage', exact: true }).click();
   const code = await page.getByRole('textbox', { name: 'Share Code', exact: true }).inputValue();
   const exported = inflateSync(Buffer.from(code, 'base64url')).toString('utf8');
-  expect(exported).toContain('<Spec title="A" nodes="1,2" treeVersion="0_5"/>');
+  expect(exported).toContain('<Spec title="A" nodes="3936,46325" treeVersion="1_0"/>');
   expect(exported.match(/<SkillSet\b[^>]*id="2"/g)).toHaveLength(1);
   expect(exported.match(/<ItemSet\b[^>]*id="2"/g)).toHaveLength(1);
   expect(exported).toContain('<Input name="enemyIsBoss" string="None"/>');
@@ -205,13 +220,13 @@ test('switch, reload, edit and share preserve the selected loadout and global fi
 
   await switchLoadout(page, 0);
   const other = await saved(page);
-  expect(other.state.allocatedNodes).toEqual([1, 2]);
+  expect(other.state.allocatedNodes).toEqual([3936, 46325]);
   expect(other.state.socketGroups[0].gems[0].skill_id).toBe('SparkPlayer');
 });
 
 test('removing groups preserves the main skill and weapon binding until that skill is removed', async ({ page }) => {
   const source = `<PathOfBuilding2><Build level="20" className="Witch" mainSocketGroup="2"/>
-    <Tree activeSpec="1"><Spec nodes="" treeVersion="0_5"/></Tree>
+    <Tree activeSpec="1"><Spec nodes="" treeVersion="1_0"/></Tree>
     <Skills activeSkillSet="1"><SkillSet id="1">${skill('Spark', 1)}${skill('Fireball', 2)}${skill('Firestorm', 1)}</SkillSet></Skills>
     <Items activeItemSet="1"><ItemSet id="1"/></Items></PathOfBuilding2>`;
   await page.goto('/build');

@@ -1,10 +1,10 @@
 import { expect, test, type Page } from '@playwright/test';
-import { readFileSync } from 'node:fs';
 import { openItemsAfterImport } from './shell';
 import { headlineDps } from './skillsAndCalcs';
 import { copyCurrentStage, currentStage, ehpValue, goTo, openCustomModifiers, openOptimizerSettings, openStage, reduceMotion, settledNumber, settledText } from './upgradesPage';
 import type { SocketGroupInput } from '../src/api/types';
 import { SMOKE } from './tags';
+import { currentBuild } from './currentBuild';
 
 const dps = headlineDps;
 const capacity = (page: Page) => page.getByRole('spinbutton', { name: 'Unlocked support sockets', exact: true });
@@ -464,7 +464,7 @@ test('replacing a skill set with identical groups resets selected support worksp
 
 test('cold support handoff waits for the catalog and scrolls to the ready control once', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
-  const code = readFileSync(new URL('../../examples/demo-bd-test/builds/monk-invoker-frost-bomb/code.txt', import.meta.url), 'utf8').trim();
+  const code = currentBuild('frostBomb');
   await page.goto('/build');
   const submit = page.locator('.import-submit');
   await page.getByRole('textbox', { name: 'Build code', exact: true }).fill(code, { timeout: 90_000 });

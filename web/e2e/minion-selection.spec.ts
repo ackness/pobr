@@ -5,7 +5,7 @@ import { choose, goTo, importBuild, shareCode } from './skillsAndCalcs';
 
 const source = `<PathOfBuilding2>
   <Build level="90" className="Huntress" mainSocketGroup="1"/>
-  <Tree activeSpec="1"><Spec nodes="" treeVersion="0_5"/></Tree>
+  <Tree activeSpec="1"><Spec nodes="" treeVersion="1_0"/></Tree>
   <Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1">
     <Gem skillId="SummonBeastPlayer" level="20" quality="0" enabled="true"/>
   </Skill></SkillSet></Skills><Items activeItemSet="1"><ItemSet id="1"/></Items><Config/>

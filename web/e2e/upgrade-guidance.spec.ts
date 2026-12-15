@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs';
 import { deflateSync } from 'node:zlib';
 import { t } from '../src/lib/i18n';
 import { expect, test, type Page } from '@playwright/test';
@@ -9,7 +8,7 @@ import { SMOKE } from './tags';
 import { installTradeCatalogFixture } from './tradeCatalogFixture';
 import { savedState } from './configPage';
 import type { SavedSession } from '../src/hooks/useBuildSession';
-import { currentTreeCode } from './treePage';
+import { currentBuild } from './currentBuild';
 
 async function caster(page: Page) {
   await page.route('**/api/trade/leagues?realm=*', route => route.fulfill({ json: { leagues: ['Standard'] } }));
@@ -266,13 +265,13 @@ test('tree panning keeps the viewport fixed, reveals edge nodes and commits with
   await expect(page.locator('.tree-scene')).not.toHaveAttribute('transform', /translate/);
 });
 
-test('a full Invoker tree needs explicit approval to apply future points', async ({ page }) => {
-  const code = currentTreeCode(readFileSync(new URL('../../examples/demo-bd-test/builds/monk-invoker-frost-bomb/code.txt', import.meta.url), 'utf8'), 89);
+test('a full Acolyte of Chayula tree needs explicit approval to apply future points', async ({ page }) => {
+  const code = currentBuild('chayulaIceShot');
   await page.route('**/api/trade/leagues?realm=*', route => route.fulfill({ json: { leagues: ['Standard'] } }));
   await importBuild(page, code);
   await goTo(page, 'Tree');
   const count = page.locator('.tree-count');
-  await expect(count).toContainText('Used 112 / 112 points', { timeout: 90_000 });
+  await expect(count).toContainText('Used 121 / 121 points', { timeout: 90_000 });
   await page.getByRole('button', { name: 'Plan passive upgrades', exact: true }).click();
   const mode = page.getByRole('combobox', { name: 'Plan', exact: true });
   const run = page.getByRole('button', { name: 'Find upgrade routes', exact: true });
@@ -307,7 +306,7 @@ test('a full Invoker tree needs explicit approval to apply future points', async
   expect(await savedNodes()).toEqual(before);
   await apply.click();
   await dialog.getByRole('button', { name: 'Apply over budget', exact: true }).click();
-  await expect(count).toContainText('Used 115 / 112 points');
+  await expect(count).toContainText('Used 124 / 121 points');
   await expect(count).toContainText('Over budget by 3');
   await expect.poll(async () => (await savedNodes()).length).toBe(before.length + 3);
 });

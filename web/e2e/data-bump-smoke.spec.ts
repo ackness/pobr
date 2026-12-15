@@ -14,6 +14,7 @@
  * can be allocated), not particular numbers: a new data release should pass without edits
  * unless something a player uses broke. Numerical agreement is the parity suites' job.
  */
+import { currentBuild } from './currentBuild';
 
 import { expect, test, type Page, type Response } from '@playwright/test';
 import { readFileSync } from 'node:fs';
@@ -26,7 +27,7 @@ import { goTo, headlineDps, importBuild } from './skillsAndCalcs';
 import { stableText } from './buildLibrary';
 import { SMOKE } from './tags';
 
-const code = readFileSync(new URL('../../examples/demo-bd-test/builds/monk-invoker-frost-bomb/code.txt', import.meta.url), 'utf8').trim();
+const code = currentBuild('frostBomb');
 const nodes: PassiveNode[] = JSON.parse(readFileSync(dataFile('base/passive_tree.json'), 'utf8'));
 
 /** Capture responses from the app and its Worker during a cold import. */
@@ -67,7 +68,7 @@ async function settled(page: Page) {
 const treeGraph = buildPassiveGraph(nodes.filter(node => !node.ascendancy_id));
 const ordinary = (node: PassiveNode) => node.kind === 'normal' && !node.ascendancy_id && node.name !== 'Attribute';
 
-/** Allocated ordinary passives connected to any class start (`0_5 -> 1_0` conversions can leave disconnected islands). */
+/** Allocated ordinary passives connected to a class start. */
 function connectedToStart(allocated: number[]): Set<number> {
   const taken = new Set(allocated);
   const starts = nodes.filter(node => taken.has(node.skill) && node.kind === 'normal' && !node.ascendancy_id
@@ -125,11 +126,9 @@ test('after a data bump: import, skills and supports, crafting, passives, save a
   // The header's data version comes from the active engine's dataInfo response.
   const calculationVersion = await page.locator('.shell-brand-version').getAttribute('title');
   expect(calculationVersion?.split(' · ')[1]).toBe(version);
-  // This build is Chaos Inoculation (Life is always 1), so follow numbers that move with the
-  // tree and the data: Energy Shield and the headline DPS.
-  const energyShield = statValue(page, /^Energy Shield$/).first();
+  const life = statValue(page, /^Life$/).first();
   const dps = headlineDps(page);
-  for (const value of [energyShield, dps]) {
+  for (const value of [life, dps]) {
     await expect(value).not.toHaveText('—');
     await expect(value).not.toHaveText('0');
   }
@@ -163,30 +162,17 @@ test('after a data bump: import, skills and supports, crafting, passives, save a
   await page.keyboard.press('Escape');
   await settled(page);
 
-  // 4. Tree: if the fixture targets an older tree family (e.g. 0_5 on 1_0), convert it to the
-  // live tree first; then refund a leaf passive and allocate another next to the tree.
+  // 4. Refund a leaf passive and allocate another next to the current tree.
   await goTo(page, 'Tree');
-  const historical = page.locator('.tree-historical');
-  const canvas = page.locator('.tree-canvas svg');
-  await expect(canvas.or(historical)).toBeVisible({ timeout: 30_000 });
-  const converted = await historical.isVisible();
-  if (converted) {
-    await historical.getByRole('button', { name: 'Convert to current tree', exact: true }).click();
-    await page.getByRole('button', { name: 'Confirm conversion', exact: true }).click();
-    await settled(page);
-  }
-  await expect(canvas).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator('.tree-canvas svg')).toBeVisible({ timeout: 30_000 });
   const imported = (await savedState(page)).allocatedNodes;
   const sorted = (ids: number[]) => [...ids].sort((a, b) => a - b);
   const leaf = leafNode(imported);
   await expect(page.locator(`circle[data-skill-id="${leaf.skill}"]`)).toHaveClass(/node-allocated/);
   await clickNode(page, leaf.skill);
   await expect(page.locator(`circle[data-skill-id="${leaf.skill}"]`)).not.toHaveClass(/node-allocated/);
-  // Same-tree imports refund only the clicked leaf; cross-major conversions also prune disconnected islands.
-  if (!converted) {
-    const expectedRefunded = sorted(imported.filter(node => node !== leaf.skill));
-    await expect.poll(async () => sorted((await savedState(page)).allocatedNodes)).toEqual(expectedRefunded);
-  }
+  const expectedRefunded = sorted(imported.filter(node => node !== leaf.skill));
+  await expect.poll(async () => sorted((await savedState(page)).allocatedNodes)).toEqual(expectedRefunded);
   await settled(page);
   const refunded = sorted((await savedState(page)).allocatedNodes);
   expect(refunded).not.toContain(leaf.skill);
@@ -199,7 +185,7 @@ test('after a data bump: import, skills and supports, crafting, passives, save a
   const edited = sorted([...refunded, target.skill]);
   await expect.poll(async () => sorted((await savedState(page)).allocatedNodes)).toEqual(edited);
   await settled(page);
-  const energyShieldAfterEdit = await stableText(energyShield);
+  const lifeAfterEdit = await stableText(life);
   const dpsAfterEdit = await stableText(dps);
 
   // 5. Save and reopen: the autosaved build comes back with the edit, its skills and its results.
@@ -209,7 +195,7 @@ test('after a data bump: import, skills and supports, crafting, passives, save a
   await expect(page.locator(`circle[data-skill-id="${target.skill}"]`)).toHaveClass(/node-allocated/);
   await expect(page.locator(`circle[data-skill-id="${leaf.skill}"]`)).not.toHaveClass(/node-allocated/);
   expect(sorted((await savedState(page)).allocatedNodes)).toEqual(edited);
-  await expect(energyShield).toHaveText(energyShieldAfterEdit!, { timeout: 30_000 });
+  await expect(life).toHaveText(lifeAfterEdit!, { timeout: 30_000 });
   await expect(dps).toHaveText(dpsAfterEdit!, { timeout: 30_000 });
   await goTo(page, 'Skills');
   await expect(page.locator('.skill-group.is-main .skill-group-supports')).toHaveText(supportsBefore);

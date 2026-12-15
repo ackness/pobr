@@ -1,4 +1,5 @@
-import { openImport } from './buildLibrary';
+import { importInto } from './buildLibrary';
+import { answerConfirm } from './confirmDialog';
 import { headlineDps } from './skillsAndCalcs';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
@@ -535,30 +536,32 @@ for (const planner of ['route', 'joint'] as const) {
   });
 }
 
-test('historical tree replacement discards current-tree receipts and exposes no interactive planner', async ({ page }) => {
+test('current-tree replacement discards stale route and jewel receipts', async ({ page }) => {
   await syntheticWitch(page);
   await configure(page);
   await addPlacement(page);
   await complete(page, 'joint');
   await complete(page, 'route');
   await page.locator('.shell-builds-button').click();
-  // Synthetic PoB document only; decoding/calculation/version rejection remain real.
-  const historical = deflateSync('<PathOfBuilding2><Build level="80" className="Witch"/><Tree activeSpec="1"><Spec nodes="770" treeVersion="0_1"/></Tree><Skills/><Items/></PathOfBuilding2>').toString('base64url');
-  await openImport(page);
-  await page.getByRole('textbox', { name: 'Build code', exact: true }).fill(historical);
+  const replacement = deflateSync(`<PathOfBuilding2><Build level="80" className="Witch" mainSocketGroup="1"/>
+    <Tree activeSpec="1"><Spec nodes="${allocated.join(',')}" treeVersion="1_0"/></Tree>
+    <Skills><Skill enabled="true"><Gem skillId="FireballPlayer" level="16" quality="0" enabled="true"/></Skill></Skills><Items/>
+  </PathOfBuilding2>`).toString('base64url');
+  await importInto(page, 'currentStage');
+  await page.getByRole('textbox', { name: 'Build code', exact: true }).fill(replacement);
   await page.locator('.import-submit').click();
-  await expect.poll(async () => (await saved(page)).treeVersion).toBe('0_1');
+  await answerConfirm(page, true);
+  await expect.poll(async () => (await saved(page)).jewels).toEqual([]);
+  expect((await saved(page)).allocatedNodes).toEqual(allocated);
+  await expect.poll(async () => (await saved(page)).treeVersion).toBe('1_0');
   await expect(busy(page)).toHaveCount(0);
-  await nav(page, 'Tree').click();
-  await expect(page.getByRole('main').getByText('Interactive tree editing and route planning are unavailable for historical trees.', { exact: false })).toBeVisible();
-  await expect(page.locator('.tree-canvas, .tree-planner, .jewel-plan-results')).toHaveCount(0);
+  await open(page);
+  await expect(page.locator('.tree-canvas')).toBeVisible();
+  await noReceipts(page);
   const before = await saved(page);
-  await awayHistorical(page);
+  await awayAndBack(page);
+  await noReceipts(page);
   expect(await saved(page)).toEqual(before);
+  await configure(page);
+  await complete(page, 'route');
 });
-
-async function awayHistorical(page: Page) {
-  await nav(page, 'Calculations').click();
-  await nav(page, 'Tree').click();
-  await expect(page.locator('.tree-canvas, .tree-planner')).toHaveCount(0);
-}

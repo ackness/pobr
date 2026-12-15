@@ -1,7 +1,7 @@
 import { buildAction } from './shell';
 import { t } from '../src/lib/i18n';
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { readFileSync } from 'node:fs';
+import { currentBuild } from './currentBuild';
 import { deflateSync, inflateSync } from 'node:zlib';
 import type { ConfigInputValue } from '../src/api/types';
 import { choose, configGroupNames, control, currentStageName, go, hitDps, idle, importCode, nativeSelect, noMotion, openConfigGroup, openStage, row, savedState, setLanguage, shareCode } from './configPage';
@@ -42,7 +42,7 @@ function syntheticCode(skills: string[] = ['Fireball', 'Spark'], config: Record<
   }).join('');
   return deflateSync(`<PathOfBuilding2>
     <Build level="85" className="Sorceress" ascendClassName="None" mainSocketGroup="1"/>
-    <Tree activeSpec="1"><Spec nodes="" treeVersion="0_5"/></Tree>
+    <Tree activeSpec="1"><Spec nodes="" treeVersion="1_0"/></Tree>
     <Skills activeSkillSet="1"><SkillSet id="1">${skills.map(name => `<Skill enabled="true"><Gem skillId="${name}Player" gemId="Metadata/Items/Gems/SkillGem${name}" level="16" quality="0" enabled="true"/></Skill>`).join('')}</SkillSet></Skills>
     <Items activeItemSet="1"><Item id="1">Rarity: RARE
 Synthetic Guidance Ring
@@ -135,12 +135,12 @@ test.beforeEach(async ({ page }) => {
 });
 
 for (const [fixture, identity, types] of [
-  ['sorceress-stormweaver-comet', 'Comet', ['Chaos', 'Cold', 'Lightning']],
-  ['ranger-pathfinder-ice-shot', 'Ice Shot', ['Cold', 'Fire', 'Lightning', 'Physical']],
+  ['iceNova', 'Ice Nova', ['Cold', 'Lightning']],
+  ['chayulaIceShot', 'Ice Shot', ['Cold', 'Lightning', 'Physical']],
 ] as const) {
   test(`${identity}: shortcuts match returned positive main-skill hits, not the first imported gem`, async ({ page }) => {
     await ready(page);
-    const code = readFileSync(new URL(`../../examples/demo-bd-test/builds/${fixture}/code.txt`, import.meta.url), 'utf8').trim();
+    const code = currentBuild(fixture);
     await importCode(page, code);
     expect(numeric(await hitDps(page).innerText())).toBeGreaterThan(0);
     await openConfig(page);

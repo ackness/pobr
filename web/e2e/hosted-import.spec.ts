@@ -2,12 +2,22 @@ import { t } from '../src/lib/i18n';
 import { expect, test, type Page, type Route } from '@playwright/test';
 import { openItemsAfterImport } from './shell';
 import { openImport, loadoutSelect, openBuild, openExport, openLoadouts } from './buildLibrary';
-import { readFileSync } from 'node:fs';
-import { inflateSync } from 'node:zlib';
+import { deflateSync, inflateSync } from 'node:zlib';
 import { SMOKE } from './tags';
 
 const mainSkill = (page: Page) => page.getByRole('combobox', { name: t('en-US', 'sidebar.mainSkill'), exact: true });
-const code = readFileSync(new URL('../worker-tests/fixtures/build-code.txt', import.meta.url), 'utf8').trim();
+const code = deflateSync(`<PathOfBuilding2>
+  <Build level="20" className="Witch" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec title="Mapping" nodes="54447" treeVersion="1_0"/><Spec title="Boss" nodes="54447,4739" treeVersion="1_0"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1" title="Mapping"><Skill enabled="true" mainActiveSkill="2">
+    <Gem skillId="SparkPlayer" level="5" quality="0" enabled="true"/>
+    <Gem skillId="FireballPlayer" level="6" quality="10" enabled="true"/>
+  </Skill></SkillSet><SkillSet id="2" title="Boss"><Skill enabled="true">
+    <Gem skillId="FireballPlayer" level="8" quality="0" enabled="true"/>
+  </Skill></SkillSet></Skills>
+  <Items activeItemSet="1"><ItemSet id="1" title="Mapping"/><ItemSet id="2" title="Boss"/></Items>
+  <Notes>Hosted import fixture</Notes>
+</PathOfBuilding2>`).toString('base64url');
 
 test('hosted import keeps selection and loadouts through editing and export; failures preserve the build', SMOKE, async ({ page }, testInfo) => {
   let calls = 0;
