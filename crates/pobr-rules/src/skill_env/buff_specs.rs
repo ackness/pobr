@@ -1058,6 +1058,16 @@ pub fn buff_skill_specs(
                         cannot_consume_charges: judgement
                             .final_skill_types
                             .contains("CannotConsumeCharges"),
+                        remnants_affect_allies_instead: has_type("GeneratesRemnants")
+                            && stat_on_skill_and_judged_supports(
+                                &group,
+                                data,
+                                skill_id,
+                                Some((level, gem.quality, set_index)),
+                                use_alt_quality,
+                                &judgement,
+                                skill_stats::REMNANTS_AFFECT_ALLIES_INSTEAD,
+                            ) > 0.0,
                     };
                     let buff_mods = player_buff_stat_modifiers(
                         ctx,

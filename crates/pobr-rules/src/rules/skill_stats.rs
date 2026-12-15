@@ -39,6 +39,8 @@ pub struct BuffSkill {
     pub consumed_charge_benefit_double_chance: f64,
     /// Whether this skill (or a support linked to it) carries `CannotConsumeCharges`.
     pub cannot_consume_charges: bool,
+    /// Whether this skill's Remnant pickup effects go to allies instead of the player.
+    pub remnants_affect_allies_instead: bool,
 }
 
 impl BuffSkill {
@@ -281,6 +283,9 @@ pub const DANSE_MACABRE_OFFERING_BUFF_EFFECT: &str =
 /// "Remnants from Supported Skills have {0}% increased effect" on a support:
 /// the effect of the Remnants the skill creates, and of the buff they grant.
 pub const REMNANT_EFFECT: &str = "remnant_effect_+%";
+
+/// Selfless Remnants changes who receives the supported skill's pickups.
+pub const REMNANTS_AFFECT_ALLIES_INSTEAD: &str = "remnants_affect_allies_in_presence_instead";
 
 /// The Purple Flames of Chayula the character has collected.
 pub const PURPLE_FLAMES: &str = "PurpleFlamesCount";
@@ -1005,6 +1010,8 @@ fn skill_modifiers_impl(stat: &str, value: f64) -> Option<Vec<Modifier>> {
         OFFERING_BUFF_EFFECT | DANSE_MACABRE_OFFERING_BUFF_EFFECT | REMNANT_EFFECT => {
             Some(Vec::new())
         }
+        // The buff collector reads this recipient override for the supported skill.
+        REMNANTS_AFFECT_ALLIES_INSTEAD => Some(Vec::new()),
         "all_damage_gained_as_cold_instead" => Some(vec![Modifier::flag(GAINS_ONLY_COLD)]),
         // Rapid Casting grants increased cast speed to the supported spell.
         // The stat value is already a percentage, not a time or a MORE factor.
@@ -1739,6 +1746,7 @@ fn player_buff_modifiers_impl(stat: &str, value: f64, skill: BuffSkill) -> Optio
         // the character has is the configured number of Purple Flames
         // collected (`PurpleFlamesCount`). The stat is per Flame; the Flame
         // is a Remnant, so what raises the effect of Remnants raises it.
+        "breach_flame_chaos_addition_%" if skill.remnants_affect_allies_instead => Some(Vec::new()),
         "breach_flame_chaos_addition_%" => Some(vec![
             Modifier::number("DamageGainAsChaos", ModType::Base, value).with_tag(
                 ModTag::multiplier(PURPLE_FLAMES, 1.0, Some(MAXIMUM_PURPLE_FLAMES)),

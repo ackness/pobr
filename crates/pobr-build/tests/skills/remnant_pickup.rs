@@ -226,6 +226,48 @@ fn remnant_pickup_reuses_generation_without_collecting_or_changing_configured_fl
 }
 
 #[test]
+fn selfless_remnants_keep_purple_flame_damage_off_the_player() {
+    let d = data();
+    let calculate = |stacks, selfless: Option<bool>| {
+        let mut b = build(
+            "ThunderstormPlayer",
+            "",
+            &format!(r#"<Input name="purpleFlameStacks" number="{stacks}"/>"#),
+        );
+        let mut breach = pobr_build::SocketGroup::new().with_gem_skill("IntoTheBreachPlayer", 1);
+        if let Some(enabled) = selfless {
+            breach = breach.with_gem_skill("SupportSelflessRemnantsPlayer", 1);
+            breach.gem_skills[1].enabled = enabled;
+        }
+        b.socket_groups.push(breach);
+        run(&b, d)
+    };
+
+    let empty = calculate(0, None);
+    let plain = calculate(3, None);
+    let disabled = calculate(3, Some(false));
+    let supported = calculate(3, Some(true));
+
+    // Each Purple Flame grants 7% extra Chaos damage at gem level 1.
+    close(plain.base_sum("DamageGainAsChaos"), 21.0);
+    close(disabled.base_sum("DamageGainAsChaos"), 21.0);
+    close(supported.base_sum("DamageGainAsChaos"), 0.0);
+    assert!(plain.output().average_burst_damage > empty.output().average_burst_damage);
+    assert!(plain.output().dps > empty.output().dps);
+    close(
+        disabled.output().average_burst_damage,
+        plain.output().average_burst_damage,
+    );
+    close(disabled.output().dps, plain.output().dps);
+    close(
+        supported.output().average_burst_damage,
+        empty.output().average_burst_damage,
+    );
+    close(supported.output().dps, empty.output().dps);
+    close(supported.output().hit_speed, plain.output().hit_speed);
+}
+
+#[test]
 fn remnant_pickup_xml_json_native_off_values_retire_imported_inputs() {
     let d = data();
     let xml = build(
