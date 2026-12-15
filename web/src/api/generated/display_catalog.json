@@ -2400,6 +2400,18 @@
     "value_type": "Number"
   },
   {
+    "category": "Recovery",
+    "higher_is_better": true,
+    "id": "PresenceDeathManaRecovery",
+    "value_type": "Number"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
+    "id": "MinionRevivalLifeRecovery",
+    "value_type": "Number"
+  },
+  {
     "category": "SkillMechanics",
     "higher_is_better": true,
     "id": "BannerLinger",
@@ -2433,6 +2445,24 @@
     "category": "SkillMechanics",
     "higher_is_better": true,
     "id": "GloryPerBoostedSkill",
+    "value_type": "Number"
+  },
+  {
+    "category": "SkillMechanics",
+    "higher_is_better": true,
+    "id": "GloryPerKill",
+    "value_type": "Number"
+  },
+  {
+    "category": "SkillMechanics",
+    "higher_is_better": true,
+    "id": "GloryPerRareOrUniqueInterval",
+    "value_type": "Number"
+  },
+  {
+    "category": "SkillMechanics",
+    "higher_is_better": true,
+    "id": "ValourPerRareOrUniqueInterval",
     "value_type": "Number"
   },
   {

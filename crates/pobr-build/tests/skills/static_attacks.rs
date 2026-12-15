@@ -83,8 +83,9 @@ fn consumed_heat_applies_native_bonuses_and_danger_close_to_the_selected_use() {
         build.config.conditions.insert("ConsumedHeat".into(), true);
         with_node
             .config
-            .conditions
-            .insert("ConsumedHeat".into(), true);
+            .raw_inputs
+            .values
+            .insert("conditionConsumedHeat".into(), ConfigInputValue::Bool(true));
         let native = run(&build, &[]);
         let on = run(&with_node, &[]);
         let consumes = native_fire > 0.0 || native_ignite;
@@ -151,7 +152,11 @@ fn consumed_heat_does_not_carry_to_other_effects_or_groups() {
     let data = crate::test_data();
     let off = full_dps::calculate(&build, data, &options).unwrap();
     let metrics_off = calculate_skill_metrics(&build, data, &options).unwrap();
-    build.config.conditions.insert("ConsumedHeat".into(), true);
+    build
+        .config
+        .raw_inputs
+        .values
+        .insert("conditionConsumedHeat".into(), ConfigInputValue::Bool(true));
     let on = full_dps::calculate(&build, data, &options).unwrap();
     let metrics_on = calculate_skill_metrics(&build, data, &options).unwrap();
 

@@ -10,6 +10,36 @@
   },
   "options": [
     {
+      "var": "conditionBoostedKillingBlowPast8Seconds",
+      "input_type": "check",
+      "section": "When In Combat",
+      "label": "Killed an enemy with a Boosted Skill in the last 8 seconds?",
+      "tooltip": "Only a killing blow from a Boosted Skill qualifies. Your current skill can be different.",
+      "visibility": {"if_cond": ["BoostedKillingBlowPast8Seconds"]},
+      "verified": true,
+      "effects": [{"target": "player", "name": "Condition:BoostedKillingBlowPast8Seconds", "mod_type": "FLAG", "value_bool": true}]
+    },
+    {
+      "var": "conditionJustUsedManaFlask",
+      "input_type": "check",
+      "section": "When In Combat",
+      "label": "Just used a Mana Flask?",
+      "tooltip": "Show the instant after using a Mana Flask. An ongoing flask effect alone does not establish a new use.",
+      "visibility": {"if_cond": ["JustUsedManaFlask"]},
+      "verified": true,
+      "effects": [{"target": "player", "name": "Condition:JustUsedManaFlask", "mod_type": "FLAG", "value_bool": true}]
+    },
+    {
+      "var": "multiplierRageSpentRecently",
+      "input_type": "count_allow_zero",
+      "section": "When In Combat",
+      "label": "Rage spent recently",
+      "tooltip": "Enter Rage spent in the last 4 seconds, excluding passive Rage loss.",
+      "visibility": {"if_mult": ["RageSpentRecently"]},
+      "verified": true,
+      "effects": [{"target": "player", "name": "Multiplier:RageSpentRecently", "mod_type": "BASE", "value": {"kind": "input"}}]
+    },
+    {
       "var": "conditionConsumedHeat",
       "input_type": "check",
       "section": "When In Combat",

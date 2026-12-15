@@ -12,6 +12,50 @@
   },
   "entries": [
     {
+      "id": "onslaught_on_boosted_killing_blow",
+      "pattern": "^gain onslaught for 8 seconds on killing blow with boosted skills$",
+      "mods": [{"name": "Condition:Onslaught", "type": "FLAG", "value": true, "tags": [{"type": "Condition", "var": "BoostedKillingBlowPast8Seconds"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "boosted_skills_grant_onslaught_on_killing_blow_for_x_ms",
+      "source_note": "For Battle (44424) checks the skill that dealt the killing blow, independent of the currently selected skill.",
+      "examples": ["Gain Onslaught for 8 seconds on Killing Blow with Boosted Skills"]
+    },
+    {
+      "id": "onslaught_on_minion_death",
+      "pattern": "^gain onslaught for 4 seconds when a minion dies$",
+      "mods": [{"name": "Condition:Onslaught", "type": "FLAG", "value": true, "tags": [{"type": "Condition", "var": "MinionsDiedRecently"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "gain_onslaught_for_4_seconds_on_minion_death",
+      "source_note": "The four-second window matches the existing minion death history. Multiple grants share one Onslaught buff.",
+      "examples": ["Gain Onslaught for 4 seconds when a Minion Dies"]
+    },
+    {
+      "id": "arcane_surge_on_mana_flask_use",
+      "pattern": "^gain arcane surge when you use a mana flask$",
+      "mods": [{"name": "Condition:ArcaneSurge", "type": "FLAG", "value": true, "tags": [{"type": "Condition", "var": "JustUsedManaFlask"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "gain_arcane_surge_on_mana_flask_use",
+      "source_note": "Calculate the buff immediately after a stated use. A lasting flask effect or use in the last eight seconds cannot prove coverage.",
+      "examples": ["Gain Arcane Surge when you use a Mana Flask"]
+    },
+    {
+      "id": "primal_hunger_rage_regeneration",
+      "pattern": "^regenerate 1 rage per second per 4 rage spent recently$",
+      "mods": [{"name": "RageRegen", "type": "BASE", "value": 1, "tags": [{"type": "Multiplier", "var": "RageSpentRecently", "div": 4}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "keystone_druidic_rage",
+      "source_note": "Primal Hunger (37484) counts complete groups of four Rage actually spent in the last four seconds.",
+      "examples": ["Regenerate 1 Rage per second per 4 Rage spent Recently"]
+    },
+    {
       "id": "ripping_blade_sword_speed",
       "pattern": "^2% increased attack speed with swords per enemy killed recently, up to a maximum of 20%$",
       "mods": [{"name": "AttackSpeed", "type": "INC", "value": 2, "flags": ["Attack", "Sword"], "tags": [{"type": "Multiplier", "var": "EnemyKilledRecently", "limit": 10}]}],

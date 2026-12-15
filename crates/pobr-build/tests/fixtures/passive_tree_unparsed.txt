@@ -266,7 +266,6 @@ node.4367	[Empowered|Empowerment] effect per additional Feather expended
 node.43939	Enemies [Ignite|Ignited] by you permanently take 1% increased [Fire] Damage for each second they have ever been [Ignite|Ignited] by you, up to a maximum of 10%
 node.44005	6% increased Cast Speed for each different [Spell] you've Cast in the last eight seconds
 node.44322	You [Recoup] 10% of damage taken by your [Shade|Shades] as Life
-node.44424	Gain [Onslaught] for 8 seconds on [KillingBlow|Killing Blow] with [Boosted|Boosted Skills]
 node.4447	Enemies [Pinned] by you cannot deal [Critical|Critical Hits]
 node.44573	Skills lose [Combo] 20% slower
 node.44914	30% increased [Flask] Charges gained on kill from [HighAlert|High Alert] Enemies

@@ -636,7 +636,14 @@ Intimidate enemies when they Hit you
         ))
         .unwrap();
         for &condition in conditions {
-            build.config.conditions.insert(condition.into(), true);
+            if condition == "HitByThisEnemyRecently" {
+                build.config.raw_inputs.values.insert(
+                    "conditionHitByThisEnemyRecently".into(),
+                    ConfigInputValue::Bool(true),
+                );
+            } else {
+                build.config.conditions.insert(condition.into(), true);
+            }
         }
         calculate_with_data_session(
             &build,
@@ -682,5 +689,80 @@ Intimidate enemies when they Hit you
             session.output().action_effects.boosted_intimidate_chance,
             0.0
         );
+    }
+}
+
+#[test]
+fn conditional_affixes_distinguish_killing_blow_history_from_this_hit() {
+    let mut b = fixture("FireballPlayer", "44424", 1);
+    let base = run(&b, &[]).output().action_rate;
+    let death = ["Gain Onslaught for 4 seconds when a Minion Dies"];
+    let mut event = |key: &str, value, lines: &[&str]| {
+        b.config
+            .raw_inputs
+            .values
+            .insert(key.into(), ConfigInputValue::Bool(value));
+        run(&b, lines).output().action_rate
+    };
+    assert_eq!(event("conditionSkillIsBoosted", true, &death), base);
+    assert_eq!(event("conditionKilledRecently", true, &death), base);
+    let boosted = event("conditionBoostedKillingBlowPast8Seconds", true, &[]);
+    assert!((boosted / base - 1.20).abs() < 1e-6);
+    assert_eq!(event("conditionMinionsDiedRecently", true, &death), boosted);
+    assert_eq!(
+        event("conditionBoostedKillingBlowPast8Seconds", false, &death),
+        boosted
+    );
+    assert_eq!(event("conditionMinionsDiedRecently", false, &death), base);
+}
+
+#[test]
+fn conditional_affixes_arcane_surge_needs_the_flask_use_and_the_grant() {
+    let mut b = fixture("FireballPlayer", "", 1);
+    let grant = ["Gain Arcane Surge when you use a Mana Flask"];
+    let base = run(&b, &[]);
+    b.config.raw_inputs.values.insert(
+        "conditionUsedManaFlaskPast8Seconds".into(),
+        ConfigInputValue::Bool(true),
+    );
+    assert_eq!(
+        run(&b, &grant).output().action_rate,
+        base.output().action_rate
+    );
+    b.config.raw_inputs.values.insert(
+        "conditionJustUsedManaFlask".into(),
+        ConfigInputValue::Bool(true),
+    );
+    assert_eq!(run(&b, &[]).output().action_rate, base.output().action_rate);
+    let after = run(&b, &grant);
+    assert!(after.output().action_rate > base.output().action_rate);
+    assert!(after.output().mana_regen > base.output().mana_regen);
+    b.config
+        .raw_inputs
+        .values
+        .insert("buffArcaneSurge".into(), ConfigInputValue::Bool(true));
+    assert_eq!(
+        run(&b, &grant).output().mana_regen,
+        after.output().mana_regen
+    );
+}
+
+#[test]
+fn conditional_affixes_primal_hunger_counts_complete_groups_of_spent_rage() {
+    let mut b = fixture("SunderPlayer", "37484", 1);
+    for (spent, expected) in [
+        (-1.0, 0.0),
+        (3.0, 0.0),
+        (4.0, 1.0),
+        (15.0, 3.0),
+        (16.0, 4.0),
+    ] {
+        b.config.raw_inputs.values.insert(
+            "multiplierRageSpentRecently".into(),
+            ConfigInputValue::Number(spent),
+        );
+        let s = run(&b, &[]);
+        assert_eq!(s.output().rage_regen_recovery, expected);
+        assert_eq!(s.output().rage, 0.0);
     }
 }
