@@ -1,7 +1,7 @@
 import { DisclosureChevron } from '../shared/DisclosureChevron';
 import { useAppDialogs } from '../shared/AppDialogs';
 import { useSessionAction } from '../shared/useSessionAction';
-import { useLocalizedLines, nameParts, rarityOf } from '../../hooks/useLocalizedLines';
+import { useGrantedSourceLabels } from '../../hooks/useGrantedSourceLabels';
 import { classDisplayName } from '../../lib/nativeDisplayNames';
 import { AppTooltip, AppButton, AppInput } from '../shared/controls';
 import { NamedSets } from '../shared/NamedSets';
@@ -11,10 +11,10 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, use
 import { getBackend } from '../../api/backend';
 import type { GemCatalogEntry, GemInput, SocketGroupInput } from '../../api/types';
 import type { BuildSession } from '../../hooks/useBuildSession';
-import { bindT, grantedSourceLabel, type Lang } from '../../lib/i18n';
+import { bindT, type Lang } from '../../lib/i18n';
 import { GemPicker, type SupportCompareConfig } from './GemPicker';
 import { GemNameCopy } from './GemNameCopy';
-import { markUntranslated, skillDisplayName } from '../../lib/skillNames';
+import { skillDisplayName } from '../../lib/skillNames';
 import { activeSkillEffects, removeSkillGem, withGemCorrupted, withGemEnabled } from '../../lib/skillSelection';
 export { prettySkillId } from '../../lib/skillNames';
 import { GemOptimizer } from './GemOptimizer';
@@ -45,10 +45,6 @@ interface Props {
 }
 
 type SkillGem = SocketGroupInput['gems'][number];
-
-function itemSourceName(source: SocketGroupInput['source']): string | undefined {
-  return source?.startsWith('Item:') ? source.split(':')[2]?.split(',')[0]?.trim() : '';
-}
 
 export function SkillsPanel({ session, lang, active, focusOptimizer, focusSpirit, onFullDps }: Props) {
   const tt = bindT(lang);
@@ -94,20 +90,7 @@ export function SkillsPanel({ session, lang, active, focusOptimizer, focusSpirit
     spiritSummary.current?.focus();
   });
   useEffect(spiritFocusRequest, [spiritFocusRequest]);
-  const sourceNames = groups.map(group => {
-    if (!group.source?.startsWith('Item:')) return '';
-    const original = itemSourceName(group.source);
-    const item = session.items?.find(item => nameParts(item.text)[0] === original);
-    return item && rarityOf(item.text) === 'unique' ? nameParts(item.text)[0] ?? '' : '';
-  });
-  const translatedSources = useLocalizedLines(sourceNames, lang);
-  const sourceLabel = (index: number) => {
-    const source = groups[index].source;
-    if (source === 'Explode') return gemName('EnemyExplode');
-    const name = sourceNames[index];
-    const original = itemSourceName(source);
-    return original ? grantedSourceLabel(lang, `Item:0:${markUntranslated(name ? translatedSources[index] ?? name : original, original, lang)}`) : grantedSourceLabel(lang, source);
-  };
+  const sourceLabels = useGrantedSourceLabels(session, lang);
   const mainIndex = session.calcParams.main_socket_group;
   // Retain only the selected workspace; group ordinals cannot own it after compaction.
   const [openGroup, setOpenGroup] = useState<{ index: number; revision: number; focusNonce?: number } | null>(null);
@@ -211,7 +194,7 @@ export function SkillsPanel({ session, lang, active, focusOptimizer, focusSpirit
     const trigger = group.gems.find(gem => gem.enabled !== false && byId.get(gem.skill_id)?.tags.includes('Meta'));
     const optimizerSkillKey = optimizerSkillKeys[idx];
     const dps = dpsRows.get(idx);
-    const source = sourceLabel(idx);
+    const source = sourceLabels[idx];
     const spirit = spiritReport?.groups.get(idx);
     // Loading the catalog can change the optimizer's skill key. Focus the settled instance.
     const focusNonce = storedIdx === idx && (catalog.length > 0 || catalogError) ? openGroup?.focusNonce : undefined;
@@ -455,7 +438,7 @@ export function SkillsPanel({ session, lang, active, focusOptimizer, focusSpirit
             {isMain && <span className="skill-group-main">{tt('skills.main')}</span>}
             {group.include_in_full_dps && <span className="ui-badge">{tt('skills.inFullDps')}</span>}
             {source && (
-              <span className="granted-badge">
+              <span className="granted-badge" title={group.source?.match(/^Item:[^:]*:(.+)$/)?.[1]}>
                 {source}
               </span>
             )}

@@ -31,7 +31,11 @@ vi.mock('./GemOptimizer', () => ({ GemOptimizer: () => <div className="gem-optim
 vi.mock('./MinionSelection', () => ({ MinionSelection: () => null }));
 vi.mock('./GemPicker', () => ({ GemPicker: (props: { placeholder: string; disabled: boolean }) => { harness.pickers.push(props); return <input placeholder={props.placeholder} disabled={props.disabled} />; } }));
 vi.mock('../../app/pages/skills/useSkillMetrics', () => ({ useSkillMetrics: () => harness.metrics }));
-vi.mock('../../hooks/useLocalizedLines', async original => ({ ...await original<typeof import('../../hooks/useLocalizedLines')>(), useLocalizedLines: (lines: string[]) => lines.map(line => harness.localized[line] ?? line) }));
+vi.mock('../../hooks/useLocalizedLines', async original => ({
+  ...await original<typeof import('../../hooks/useLocalizedLines')>(),
+  useLocalizedLines: (lines: string[]) => lines.map(line => harness.localized[line] ?? line),
+  useLocalizedNames: (entries: { name: string }[]) => entries.map(({ name }) => harness.localized[name] ?? name),
+}));
 
 const fire: GemCatalogEntry = { skill_id: 'Fireball', name: 'Fireball', name_zh_cn: '火球', name_zh_tw: '火球',
   colour: 'int', is_support: false, is_lineage: false, is_unique_only: false, active_effect_ids: ['Fireball'], tags: [] };
@@ -146,6 +150,30 @@ it('localises the default skill-set title as well as the configuration-set title
   expect(html).not.toContain('Default');
 });
 
+
+it('uses the localized rare base for a source badge and preserves the generated title', () => {
+  const current = session();
+  current.socketGroups[0].source = 'Item:7:Brood Chant, Shrine Sceptre';
+  current.items = [{ slot: 'weapon1', text: 'Rarity: RARE\nBrood Chant\nShrine Sceptre' }];
+  harness.localized['Shrine Sceptre'] = '神殿权杖';
+  hooks.slots = [[fire, support], [], false, false];
+  const html = render(current, false, 'zh-CN');
+  expect(html).toContain('装备附赠 · 神殿权杖');
+  expect(html).toContain('title="Brood Chant, Shrine Sceptre"');
+  expect(html).not.toContain('Brood Chant（未翻译）');
+  expect(current.socketGroups[0].source).toBe('Item:7:Brood Chant, Shrine Sceptre');
+});
+
+it.each([
+  ['Default Attack', '默认攻击'], ['Thorns', '荆棘'], ['Explode', '爆炸'],
+])('localizes the %s exporter badge', (source, expected) => {
+  const current = session();
+  current.socketGroups[0].source = source;
+  hooks.slots = [[fire, support], [], false, false];
+  const html = render(current, false, 'zh-CN');
+  expect(html).toContain(expected);
+  expect(html).not.toContain(source);
+});
 
 it('labels triggered skills and resolves unique item source names through the existing translation path', () => {
   const current = session();

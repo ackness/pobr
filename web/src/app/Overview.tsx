@@ -10,7 +10,8 @@ import { useMainMinion } from '../hooks/useMainMinion';
 import { useSkillCatalog } from '../hooks/useSkillName';
 import { headlineDpsStat, minionDpsNote } from '../lib/mainMinion';
 import { classDisplayName } from '../lib/nativeDisplayNames';
-import { bindT, damageTypeLabel, enemyTierLabel, grantedSourceLabel, slotLabel, statNameLabel, type Lang } from '../lib/i18n';
+import { bindT, damageTypeLabel, enemyTierLabel, slotLabel, statNameLabel, type Lang } from '../lib/i18n';
+import { useGrantedSourceLabels } from '../hooks/useGrantedSourceLabels';
 import { contributionLabel, removalChange } from '../lib/sourceContributions';
 import { hasEquippedSource, type EquipmentSource } from '../lib/equipmentSlots';
 import { activeSkillEffects } from '../lib/skillSelection';
@@ -100,11 +101,12 @@ export function Overview({ session, view, lang, navigate, focusStat, onSpirit, o
   const damageOf = (entry: SkillMetricsEntry) => minion && isCalculated(entry) ? minion.minion.dps : entry.metrics?.combined_dps ?? 0;
   const ranked = (skills ?? []).filter(entry => entry.status === 'calculated' && entry.metrics && (damageOf(entry) > 0 || entry.unmodelled_meta_trigger)).sort((a, b) => damageOf(b) - damageOf(a)).slice(0, 8);
   const top = ranked[0] ? damageOf(ranked[0]) : 0;
+  const sourceLabels = useGrantedSourceLabels(session, lang);
   const skillContext = (entry: SkillMetricsEntry) => {
     const group = session.socketGroups[entry.group_index];
     const repeated = ranked.some(other => other !== entry && other.skill_id === entry.skill_id);
     const supports = repeated ? group?.gems.filter(gem => gem.enabled !== false && catalog.get(gem.skill_id)?.is_support).slice(0, 2).map(gem => skillName(gem.skill_id)) ?? [] : [];
-    const source = group?.source ? grantedSourceLabel(lang, group.source) : '';
+    const source = sourceLabels[entry.group_index];
     const weapon = group?.weapon_set ? `${tt('weapons.set')} ${group.weapon_set}` : '';
     const groupNumber = tt('overview.skillGroup').replace('{index}', String(entry.group_index + 1));
     const effect = ranked.some(other => other !== entry && other.group_index === entry.group_index && other.skill_id === entry.skill_id)

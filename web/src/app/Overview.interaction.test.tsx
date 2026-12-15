@@ -12,6 +12,7 @@ vi.mock('react', async original => ({ ...await original<typeof import('react')>(
   useState: (initial: unknown) => [initial === null && h.skills ? { version: 2, skills: h.skills } : initial, () => {}],
 }));
 vi.mock('../hooks/useSkillName', () => ({ useSkillCatalog: () => new Map() }));
+vi.mock('../hooks/useGrantedSourceLabels', () => ({ useGrantedSourceLabels: () => [] }));
 vi.mock('../hooks/useMainMinion', () => ({ useMainMinion: () => null }));
 vi.mock('../hooks/useUpgradeGoal', () => ({ useUpgradeGoal: () => ({ goal: {}, setGoal: () => {} }) }));
 vi.mock('./jobs/useCancellableJob', () => ({ useCancellableJob: () => ({ result: h.contribution, running: false }) }));

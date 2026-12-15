@@ -1338,6 +1338,7 @@
     "format.listSeparator": "、",
     "format.parenthetical": "{label}（{detail}）",
     "format.parentheticalSuffix": "（{detail}）",
+    "granted.defaultAttack": "默认攻击",
     "granted.fromItem": "装备附赠",
     "granted.fromNamedItem": "装备附赠 · {name}",
     "granted.fromTree": "天赋附赠",

@@ -1338,6 +1338,7 @@
     "format.listSeparator": ", ",
     "format.parenthetical": "{label} ({detail})",
     "format.parentheticalSuffix": " ({detail})",
+    "granted.defaultAttack": "Default Attack",
     "granted.fromItem": "from item",
     "granted.fromNamedItem": "from item · {name}",
     "granted.fromTree": "from tree",
