@@ -120,6 +120,16 @@ pub fn perform(env: &mut Env) -> Result<(), CalcError> {
     // Charges have no inherent bonuses; disabled use retains only the minimum.
     env.cfg = super::survivability::charge_multipliers_panel_default(&env.player.mod_db, &env.cfg);
 
+    // Barrage empowers the attack it grants repeats to. The configured
+    // empowered state also covers skills with another source of empowerment.
+    if env.player.mod_db.flag(&env.cfg, "Condition:Empowered")
+        || (env.cfg.is_attack()
+            && super::scaled_damage::barrage_repeats(&env.player.mod_db, &env.cfg) > 0.0)
+    {
+        env.cfg
+            .set_pass_condition(super::PassCondition::Empowered, true);
+    }
+
     apply_resistance_scaled_defences(env);
 
     // Five-way defensive resource conversion matrix (PoB2 CalcDefence.lua:1301-1390): the amount
@@ -559,6 +569,8 @@ fn inject_companion_life(env: &mut Env) {
 pub fn minion_cfg(env: &Env, minion: &super::Actor) -> CalcConfig {
     let mut cfg = env.cfg.clone();
     cfg.set_pass_condition(super::PassCondition::SpellPaysLife, false);
+    cfg.conditions
+        .remove(super::PassCondition::Empowered.as_str());
     // The shared resistance pass reads the actor's inherent maximum.
     // A minion uses the monster default (75%), independent of the player.
     // This is the one place a configuration's shared constants are edited, so only

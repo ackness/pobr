@@ -6,6 +6,7 @@
 //! a rule here is not looked up in the stat map extracted from PoB2: this is
 //! where that map is replaced, one stat at a time.
 
+use pobr_calc::calc::PassCondition;
 use pobr_calc::calc::constants::{SORCERY_WARD_AEGIS, SORCERY_WARD_ELEMENTAL_AEGIS};
 use pobr_data::catalog::SkillDamageStat;
 use pobr_data::prelude::*;
@@ -358,6 +359,13 @@ pub fn skill_modifiers_with_charge_benefit(
         upper: false,
     };
     match stat {
+        // Rakiata's Flow grants inversion only to empowered elemental hits.
+        "empowered_skills_treat_enemy_resistances_as_negated_on_elemental_damage_hit_%_chance" => {
+            Some(vec![
+                Modifier::number("HitsInvertEleResChance", ModType::Base, value / 100.0)
+                    .with_tag(ModTag::condition(PassCondition::Empowered.as_str(), false)),
+            ])
+        }
         // GrantedEffectStatSets gives these supports a MORE modifier for the
         // other two elements while the matching Elemental Infusion is held.
         "support_cold_inhibitor_fire_and_lightning_damage_+%_final_if_you_have_a_cold_infusion" => {

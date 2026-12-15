@@ -222,13 +222,8 @@ pub fn dps_end_factors(
     // additionalProjectiles → attack speed penalty ReplaceMod) has no fixture
     // coverage and is not implemented for now.
     let barrage_repeats_more = {
-        let barrageable = cfg.skill_types_intersect(SkillTypes::BARRAGEABLE)
-            && db.flag(cfg, "SequentialProjectiles")
-            && !db.flag(cfg, "OneShotProj")
-            && !db.flag(cfg, "NoAdditionalProjectiles")
-            && !db.flag(cfg, "TriggeredBySnipe");
-        let repeats = db.sum_by_name(ModType::Base, cfg, &["BarrageRepeats"]);
-        if barrageable && repeats > 0.0 {
+        let repeats = barrage_repeats(db, cfg);
+        if repeats > 0.0 {
             let repeat_damage_names = ["BarrageRepeatDamage"];
             let repeat_damage = (1.0
                 + db.sum_by_name(ModType::Inc, cfg, &repeat_damage_names) / 100.0)
@@ -264,5 +259,19 @@ pub fn dps_end_factors(
         barrage: barrage_repeats_more,
         dps_multiplier,
         quantity_multiplier,
+    }
+}
+
+/// Repeats granted to the selected skill by the active Barrage buff.
+pub(super) fn barrage_repeats(db: &ModDb, cfg: &CalcConfig) -> f64 {
+    if cfg.skill_types_intersect(SkillTypes::BARRAGEABLE)
+        && db.flag(cfg, "SequentialProjectiles")
+        && !db.flag(cfg, "OneShotProj")
+        && !db.flag(cfg, "NoAdditionalProjectiles")
+        && !db.flag(cfg, "TriggeredBySnipe")
+    {
+        db.sum_by_name(ModType::Base, cfg, &["BarrageRepeats"])
+    } else {
+        0.0
     }
 }

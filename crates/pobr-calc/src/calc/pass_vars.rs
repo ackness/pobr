@@ -105,6 +105,8 @@ define_pass_registry! {
         WeaponSet3 => "WeaponSet3",
         // `calc::perform`: the selected spell actually pays Life.
         SpellPaysLife => "SpellPaysLife",
+        // `calc::perform`: the player's selected skill is empowered.
+        Empowered => "Empowered",
         // `calc::perform`: a minion using a Command skill.
         CommandableSkill => crate::calc::constants::COMMAND_SKILL,
         // `setup_env::reduce_enemy_exposure`: the character can apply exposure of

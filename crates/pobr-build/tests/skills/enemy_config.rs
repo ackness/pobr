@@ -211,6 +211,58 @@ fn base_resistance_input_precedes_preset_exposure_and_rakiatas_hit_inversion() {
 }
 
 #[test]
+fn rakiatas_flow_inverts_resistance_for_barrage_empowered_twister() {
+    use pobr_data::monster::EnemyTier;
+
+    let data = data();
+    for (skill, barrage, explicit, rakiata, inverted) in [
+        ("TwisterPlayer", false, false, true, false),
+        ("WhirlingSlashPlayer", true, false, true, false),
+        ("TwisterPlayer", true, false, false, false),
+        ("TwisterPlayer", true, false, true, true),
+        ("TwisterPlayer", false, true, true, true),
+    ] {
+        let xml = format!(
+            r#"<PathOfBuilding2>
+<Build level="85" className="Huntress" mainSocketGroup="1"/>
+<Skills><Skill enabled="true">
+  <Gem skillId="{skill}" level="20" enabled="true"/>
+  <Gem skillId="SupportRakiatasFlowPlayer" level="1" enabled="{rakiata}"/>
+</Skill><Skill enabled="{barrage}">
+  <Gem skillId="BarragePlayer" level="20" enabled="true"/>
+</Skill></Skills>
+<Items activeItemSet="1"><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet>
+<Item id="1">Rarity: Rare
+Cold Test Spear
+Hardwood Spear
+Implicits: 0
+Adds 100 to 100 Cold Damage
+</Item></Items>
+<Config><Input name="conditionEmpowered" boolean="{explicit}"/>
+<Input name="enemyColdResist" number="50"/></Config>
+</PathOfBuilding2>"#
+        );
+        let options = DataOrchestratorOptions {
+            enemy_tier: EnemyTier::Pinnacle,
+            mode_effective: true,
+            ..Default::default()
+        };
+        let build = parse_build(&xml).unwrap();
+        let result = calculate_with_data_session(&build, data, &options).unwrap();
+        let hit = stat_breakdown(&result, "TotalDPS").unwrap();
+        let cold = hit
+            .mitigation
+            .unwrap()
+            .into_iter()
+            .find(|row| row.damage_type == "Cold")
+            .unwrap();
+        assert!(cold.average > 0.0);
+        assert_eq!(cold.resist_inverted, if inverted { 100.0 } else { 0.0 });
+        close(cold.multiplier, if inverted { 1.5 } else { 0.5 });
+    }
+}
+
+#[test]
 fn enemy_encounter_outputs_without_compatibility_options() {
     use std::{collections::BTreeMap, sync::Arc};
 
