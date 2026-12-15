@@ -787,6 +787,9 @@ fn every_registered_state_reader_is_inactive_off_and_applied_on() {
             "ArmourBreakColdDamageTaken" | "ArmourBreakLightningDamageTaken" => {
                 "Fully Broken Armour you inflict also increases Cold and Lightning Damage Taken from Hits"
             }
+            "ArmourDefenseAgainstDistantHits" => {
+                "Defend with 150% of Armour against Hits from Enemies that are further than 6m away"
+            }
             "ArmourDefenseAgainstProjectileAttacks" => {
                 "Defend with 120% of Armour against Projectile Attacks"
             }
@@ -828,6 +831,13 @@ fn every_registered_state_reader_is_inactive_off_and_applied_on() {
                 "Non-Unique Life Flasks apply their Effects constantly"
             }
             "LifeFlaskCannotBeInstant" => "Recovery from Life Flasks cannot be Instant",
+            "Packleader" => "Packleader",
+            "FlaskLifeRecoveryAppliesToCompanions" => {
+                "Life Recovery from your Flasks also applies to your Companions"
+            }
+            "LifeFlaskRecoveryOnlyToPlayer" => {
+                "Recovery from your Life Flasks cannot be applied to anything other than you"
+            }
             "LifeFlaskAppliesToMana" => "Life flasks also recover Mana",
             "ManaFlaskAppliesToLife" => "Mana flasks also recover Life",
             "FlaskInstantRecovery" => "50% of Recovery applied Instantly",
@@ -879,6 +889,8 @@ fn every_registered_state_reader_is_inactive_off_and_applied_on() {
                 "CannotUseLifeFlasks"
                     | "NonUniqueLifeFlasksConstant"
                     | "LifeFlaskCannotBeInstant"
+                    | "FlaskLifeRecoveryAppliesToCompanions"
+                    | "LifeFlaskRecoveryOnlyToPlayer"
                     | "LifeFlaskAppliesToMana"
                     | "ManaFlaskAppliesToLife"
                     | "LifeFlaskInstantRecovery"
@@ -911,6 +923,9 @@ Implicits: 0
                     if option == "enemyDamageType" {
                         format!(r#"<Config><Input name="enemyDamageType" string="{}"/></Config>"#,
                             if active { "Projectile" } else { "Melee" })
+                    } else if option == "enemyDistance" {
+                        let distance = if active { 61 } else { 60 };
+                        format!(r#"<Config><Input name="enemyDistance" number="{distance}"/></Config>"#)
                     } else if option == "enemyCritChance" {
                         let chance = if active { 100 } else { 0 };
                         format!(r#"<Config><Input name="enemyCritChance" number="{chance}"/></Config>"#)
@@ -939,7 +954,13 @@ Implicits: 0
                 .unwrap_or_default();
             let extra_skill = if name == "BannerElementalResistance" {
                 r#"<Skill enabled="true"><Gem skillId="WarBannerReservationPlayer" level="20"/></Skill>"#
-            } else if name.starts_with("AllyLifeRegenFrom") {
+            } else if name.starts_with("AllyLifeRegenFrom")
+                || (name == "Packleader" && active)
+                || matches!(
+                    name,
+                    "FlaskLifeRecoveryAppliesToCompanions" | "LifeFlaskRecoveryOnlyToPlayer"
+                )
+            {
                 r#"<Skill enabled="true"><Gem skillId="WolfPackPlayer" level="19"/></Skill>"#
             } else {
                 ""
@@ -1006,6 +1027,11 @@ Implicits: 0
                 options
                     .extra_modifier_texts
                     .push("Recovery from Life Flasks cannot be Instant".into());
+            }
+            if name == "LifeFlaskRecoveryOnlyToPlayer" {
+                options
+                    .extra_modifier_texts
+                    .push("Life Recovery from your Flasks also applies to your Companions".into());
             }
             if active && matches!(name, "UnaffectedBySlows" | "SlowEffectOnSelf") {
                 options
@@ -2046,6 +2072,7 @@ fn self_debuff_modifier_views_read_each_previously_unmodelled_line() {
         "20% reduced Duration of Ailments on You",
         "Immune to Corrupted Blood",
         "Immune to Maim",
+        "Flammability cannot be inflicted on you",
         "Immune to Hinder",
     ];
     let usage = ledger(&data, &[], &texts);

@@ -56,6 +56,114 @@ pub(crate) fn selected_group_effect<'a>(
     group_active_effects(data, group).nth(group.main_active_skill.unwrap_or(1).checked_sub(1)?)
 }
 
+/// Highest evidenced cap for a shared Presence snapshot, independent of the selected skill.
+pub(in crate::calc_orchestrator) fn buried_blade_base_limit(
+    scope: SelectionScope<'_>,
+) -> Option<f64> {
+    use pobr_rules::rules::skill_stats::BURIED_BLADE_LIMIT_STAT;
+
+    let (build, data) = (scope.build, scope.data);
+    let usable = |effect: &pobr_data::catalog::GrantedEffectDef| {
+        effect.weapon_restrictions.is_empty()
+            || scope
+                .weapons()
+                .iter()
+                .any(|class| effect.weapon_restrictions.contains(class))
+    };
+    build
+        .enabled_socket_groups()
+        .filter(|group| group.active_in_weapon_set(build.weapon_set))
+        .flat_map(|group| group_active_effects(data, group).map(move |active| (group, active)))
+        .filter_map(|(group, active)| {
+            let blade = data.granted_effects.get(active.skill_id)?;
+            if !blade.skill_types.iter().any(|kind| kind == "BuriedBlade") || !usable(blade) {
+                return None;
+            }
+            let origin = data
+                .granted_effects
+                .get(origin_id(group, active.gem_index)?)?;
+            let host = if origin.is_support {
+                let host = supported_skill(group, scope, active.gem_index).ok()?;
+                data.granted_effects.get(&host.skill_id)?
+            } else {
+                origin
+            };
+            if !usable(host) {
+                return None;
+            }
+            // The generating effect owns the limit even when its Zap form is displayed.
+            let set = data.select_stat_set(active.skill_id, None)?;
+            set.constant_stats
+                .iter()
+                .find(|stat| stat.stat == BURIED_BLADE_LIMIT_STAT)
+                .map(|stat| stat.value)
+                .filter(|value| value.is_finite() && *value > 0.0)
+        })
+        .reduce(f64::max)
+}
+
+/// Largest one-Shade pool from an available skill, including its own supports.
+/// Player-wide increases are applied after all the character's sources arrive.
+pub(in crate::calc_orchestrator) fn shade_life_before_global_modifiers(
+    scope: SelectionScope<'_>,
+) -> Option<f64> {
+    use pobr_rules::rules::skill_stats::{SHADE_BASE_LIFE_STAT, SUPPORT_SHADE_LIFE_MORE_STAT};
+    use pobr_rules::skill_env::{StatSetLookup, group_judgement, support_stat_set_index};
+
+    let (build, data) = (scope.build, scope.data);
+    let use_alt_quality = gemling_quality_flag(build, data);
+    build
+        .enabled_socket_groups()
+        .filter(|group| group.active_in_weapon_set(build.weapon_set))
+        .flat_map(|group| group_active_effects(data, group).map(move |active| (group, active)))
+        .filter_map(|(group, active)| {
+            let def = data.granted_effects.get(active.skill_id)?;
+            if !def.skill_types.iter().any(|kind| kind == "CreatesShades")
+                || (!def.weapon_restrictions.is_empty()
+                    && !scope
+                        .weapons()
+                        .iter()
+                        .any(|class| def.weapon_restrictions.contains(class)))
+                || group_effect_incompatibility(scope, group, &active).is_some()
+            {
+                return None;
+            }
+            let resolved = resolve_skill_level_with_gem_bonus(scope, group, active)?;
+            let base = resolved
+                .base_damage
+                .iter()
+                .find(|stat| stat.stat == SHADE_BASE_LIFE_STAT)?
+                .value;
+            if !base.is_finite() || base <= 0.0 {
+                return None;
+            }
+            let gems = group.gem_inputs();
+            let enabled = scope.group(group, &gems);
+            let local_more: f64 = group_judgement(&enabled, data, active.skill_id)
+                .compatible
+                .iter()
+                .map(|support| {
+                    let gem = &gems[support.gem_index];
+                    let more: f64 = data
+                        .effect_stats_with_quality(
+                            &support.effect_id,
+                            gem.gem_level,
+                            gem.quality,
+                            support_stat_set_index(support, &gems),
+                            use_alt_quality,
+                        )
+                        .all()
+                        .filter(|stat| stat.stat == SUPPORT_SHADE_LIFE_MORE_STAT)
+                        .map(|stat| stat.value)
+                        .sum();
+                    1.0 + more / 100.0
+                })
+                .product();
+            Some(base * local_more.max(0.0))
+        })
+        .reduce(f64::max)
+}
+
 /// Exact active-effect selection; never substitutes damage for utility or missing data.
 #[cfg(test)]
 pub(crate) fn pick_group_main_skill<'a>(

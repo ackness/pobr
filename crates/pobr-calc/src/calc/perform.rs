@@ -103,6 +103,8 @@ pub fn perform(env: &mut Env) -> Result<(), CalcError> {
     super::minion::bridge_count_multipliers(&env.player.mod_db, &mut env.cfg);
 
     super::env_finalize::env_finalize(env); // M3 env-finalize stage (T0 is entirely no-op; blueprint §1 D1)
+    super::skill_mechanics::curse_duration_state(&env.player.mod_db, &env.enemy.mod_db, &env.cfg)
+        .apply(&mut env.cfg);
     // Cry's explicitly active buff is now available; select one boosted use
     // before damage, area and Strike-target queries consume the shared state.
     super::session::preparation::bridge_ancestral_boost(env);
@@ -129,6 +131,12 @@ pub fn perform(env: &mut Env) -> Result<(), CalcError> {
         env.cfg
             .set_pass_condition(super::PassCondition::Empowered, true);
     }
+    let damage_with_shades = env
+        .player
+        .mod_db
+        .flag(&env.cfg, "Condition:DamageWithShades");
+    env.cfg
+        .set_pass_condition(super::PassCondition::DamageWithShades, damage_with_shades);
 
     apply_resistance_scaled_defences(env);
 
@@ -249,6 +257,14 @@ pub fn perform(env: &mut Env) -> Result<(), CalcError> {
     }
 
     super::env_finalize::resolve_unholy_might_magnitude(env);
+
+    // Growing Peril counts full positive points after the player's resistance
+    // cap. Use the same resistance as the defence panel, before skill damage.
+    let chaos =
+        super::offence::resolve_resistance(&env.player.mod_db, &env.cfg, 0.0, "Chaos", false);
+    env.cfg
+        .stats
+        .insert("CappedChaosResistance".into(), chaos.final_value.max(0.0));
 
     // Exposure, after the buffs and debuffs that apply it and the defences
     // some of it scales with: every `<El>Exposure` on the enemy comes down to
@@ -440,9 +456,26 @@ pub fn perform(env: &mut Env) -> Result<(), CalcError> {
     freeze.enabled &= !no_trigger_events(env);
     env.player.output.freeze_buildup_avg = freeze.value();
     env.freeze_buildup_terms = Some(freeze);
-    // The duration of a Freeze this hit builds: reported only when the hit
-    // builds Freeze at all.
-    if freeze.value() > 0.0
+    let mut pin = super::ailment::pin_terms(env, stun_damage, &output.crit_avg);
+    pin.enabled &= !no_trigger_events(env);
+    env.player.output.pin_buildup_avg = pin.value();
+    env.pin_terms = Some(pin);
+    // Skill DoT + combined-DPS family: runs after fill_ailments — TotalDotDPS only reads the
+    // current bleed/poison/ignite values, including an explicitly established charm Ignite.
+    super::beira_ground::calculate(env);
+    fill_skill_dot_stage(env);
+    fill_damage_views(env);
+    fill_resource_cost_rates(env);
+    super::sidebar::fill_sidebar(env);
+    super::effect_views::fill(
+        env,
+        stun_damage,
+        &output.crit_avg,
+        &output.stored_combined_avg,
+    );
+    // Report the duration when the hit builds Freeze or applies it directly
+    // with an Opening Blow. GameConstants.FreezeDuration supplies the base.
+    if (freeze.value() > 0.0 || env.player.output.effect_terms.opening_blow_freeze_chance > 0.0)
         && let Some(terms) = super::ailment::non_damaging_ailment_terms(
             AilmentType::Freeze,
             &env.player.mod_db,
@@ -458,18 +491,6 @@ pub fn perform(env: &mut Env) -> Result<(), CalcError> {
         env.player.output.freeze_duration = terms.duration();
         env.non_damaging_terms.push((AilmentType::Freeze, terms));
     }
-    let mut pin = super::ailment::pin_terms(env, stun_damage, &output.crit_avg);
-    pin.enabled &= !no_trigger_events(env);
-    env.player.output.pin_buildup_avg = pin.value();
-    env.pin_terms = Some(pin);
-    // Skill DoT + combined-DPS family: runs after fill_ailments — TotalDotDPS only reads the
-    // current bleed/poison/ignite values, including an explicitly established charm Ignite.
-    super::beira_ground::calculate(env);
-    fill_skill_dot_stage(env);
-    fill_damage_views(env);
-    fill_resource_cost_rates(env);
-    super::sidebar::fill_sidebar(env);
-    super::effect_views::fill(env, stun_damage, &output.stored_combined_avg);
     super::remnant_pickup::calculate(env);
     env.player.output.channel_time_to_trigger =
         super::energy::channel_time_to_trigger(&env.player.mod_db, &env.cfg);
@@ -594,6 +615,8 @@ pub fn minion_cfg(env: &Env, minion: &super::Actor) -> CalcConfig {
     cfg.set_pass_condition(super::PassCondition::SpellPaysLife, false);
     cfg.conditions
         .remove(super::PassCondition::Empowered.as_str());
+    cfg.conditions
+        .remove(super::PassCondition::DamageWithShades.as_str());
     // The shared resistance pass reads the actor's inherent maximum.
     // A minion uses the monster default (75%), independent of the player.
     // This is the one place a configuration's shared constants are edited, so only
@@ -2308,7 +2331,9 @@ fn fill_skill_mechanics(env: &mut Env) {
     let branch_chance = db.sum_by_name(ModType::Base, cfg, &["AdditionalFissureBranchChance"]);
     env.player.output.additional_fissure_chance = db
         .sum_by_name(ModType::Base, cfg, &["AdditionalFissureChance"])
-        .max(0.0);
+        .max(0.0)
+        + db.sum_by_name(ModType::Base, cfg, &["OrdinaryAdditionalFissureChance"])
+            .clamp(0.0, 100.0);
     if branch_chance > 0.0 {
         env.player.output.additional_fissure_branch_chance = branch_chance;
     }
@@ -2350,6 +2375,7 @@ fn fill_skill_mechanics(env: &mut Env) {
 
     let durations = super::skill_mechanics::skill_durations(db, &env.enemy.mod_db, cfg);
     env.player.output.duration = durations.primary;
+    env.player.output.curse_never_expires = super::skill_mechanics::curse_never_expires(db, cfg);
     env.player.output.duration_secondary = durations.secondary;
     env.player.output.aura_duration = durations.aura;
     env.player.output.reserve_duration = durations.reservation;

@@ -27,6 +27,40 @@
 
 实现位于 `crates/pobr-gamedata/src/domains/config_options/enemy_type_and_consumption_config_options.json` 和 `special_mods.json`，新规则为 `exporter: "absent"`。回归见 [passive_tree_coverage.rs](../../crates/pobr-build/tests/skills/passive_tree_coverage.rs)。`multiplier<X>` 的显式 Input 只计一次：已经从 XML 写入 multiplier 表时，不再重复加上 Combat/Effective 标签对应的配置效果。Placeholder 默认值仍按原路径补入；例如近期异常数输入 4，不会变成 8。
 
+### 本次使用和近期事件
+
+| 状态或来源 | 静态计算采用的条件 |
+|---|---|
+| 消耗热度 | 勾选 `conditionConsumedHeat` 表示所选主技能本次使用时消耗了热度。高爆榴弹、集束榴弹及其小榴弹获得额外火焰伤害，燃烧射击提高点燃幅度。节点 64326 另给 15% 额外火焰伤害。只生成热度、装填、触发或代用技能不会得到该加成。 |
+| 加持技能造成最后一击 | 节点 44424 读取过去 8 秒的独立击杀记录。当前技能可与造成击杀的技能不同。召唤生物在过去 4 秒内死亡也能触发对应装备的猛攻，多个来源只结算一次。 |
+| 药剂和残骸 | `conditionJustUsedManaFlask` 计算刚使用魔力药剂时的秘术增强。`conditionCollectedRemnantRecently` 控制过去 4 秒拾取残骸后获得的再生。药剂仍生效、残骸产生速率都不能确定事件发生时间。 |
+| 荣耀与怒火 | 15606 每点过去 6 秒实际消耗的荣耀提供 3% 攻击伤害增幅，最多 60%。37484 每消耗满 4 点近期怒火才每秒再生 1 点怒火。 |
+| 目标状态 | `conditionEnemyInYourStorm` 以当前目标在风暴内为准。`conditionEnemyHighAlert` 独立于潜行。护甲反施威吓需要这个敌人在过去 4 秒内击中过你。有效模式中敌人的距离以每米 10 单位与角色在场半径比较，边界算在范围内。 |
+
+战吼回复、敌人在场范围内死亡时的回复和召唤生物复活时的回复各按单次事件列出。荣耀按击杀或每个在场的稀有、传奇敌人每 2 秒展示。节点 39210 的勇气只要求至少一个符合条件的敌人在场。没有推算每秒击杀、复活或施放次数。
+
+在场埋藏之刃数量受可用生成技能的上限约束。当前武器组有多种可用来源时，取已知基础上限中的最大值，再加上装备及天赋的上限修正。若无法从技能组确认来源，保留玩家输入的数量。怒火效果和感电幅度共用这个数量。
+
+### 生命、命中和目标历史
+
+- 苦痛灵曲（55048）读取 `conditionHitOnLowLifePast8Seconds`。敌人击中你时必须已经处于低血，恢复到满血后仍可在 8 秒内享受加成。当前低血与近期受击这两个独立条件无法确定先后。
+- 熔化烈焰（43939）的 `multiplierEnemyIgnitedByYouSeconds` 记录你点燃同一目标的累计完整秒数。重叠时间只记一次，每秒使目标受到的火焰伤害提高 1%，最多 10%。点燃结束后仍保留累计时间。
+- 不破之壳（65023）要求攻击者距离严格大于 6 米。符合条件时按 150% 护甲防御。与其他按一定比例护甲防御的来源取最高值。暴击破甲按每只手命中后的暴击占比分开计算，再按落地命中加权，技能固定破甲和武器局部破甲共用这个口径。
+- 8478 让强化攻击的命中施加穿刺。Righteous Descent 选中强化形态时会读取该形态自身的 `base_skill_exerted_itself`。本次施加的穿刺只记录储存伤害，不能在同一击中提取。
+- 受到残暴击中后获得的防卫不抵扣这次击中。翻滚时的防卫分别按翻滚前缺少的能量护盾或应献祭的生命计算。单次收益和代价单独显示，常驻防御池仍只读取明确剩余的防卫。`Charm<N>RageOnUse` 按本次使用前缺少的怒火计算，咒符无法使用或最大充能不足时为零。
+
+### 伙伴和幽影
+
+60992 把药剂的生命恢复分享给每名符合条件的伙伴。配合 47312 时，魔力药剂转出的生命恢复也能分享。数值按一次使用和一名伙伴显示，尚未套用伙伴自身的恢复修正和缺血上限。33255 需要伙伴跨入低血的事件和当时的药剂状态，保留未模拟提示。
+
+Packleader 读取 `multiplierPackleaderMeleeAttacks`。手动填写当前仍有加成的近战攻击次数，每次令兽群伙伴造成的伤害总增 6%，最多 30%。只对有 `CreatesPackCompanion` 标记的技能生效，召唤数量不变。Werewolf Pack 的战斗数据关联缺失，不能借用另一种狼的伤害。
+
+Perfect Crime（1226）令最近一只幽影分担 20% 的击中伤害。`nearestShadeLife` 填该幽影当前剩余生命，留空或零表示没有可分担的生命。若有多个可用来源，分别算上各自的辅助，以单只幽影可达到的最高生命限制输入。当前技能的幽影生命仍单独展示。如果还有伙伴分担，引擎先扣伙伴生命，这一顺序有待游戏内确认。
+
+### 自动祈唤
+
+仪式节律（11230）提供每两秒一次的激活机会，能量消耗减半。允许重复触发的祈唤按储能可支付的完整轮数计算。以容量 500、每轮消耗 120 为例，每次激活最多支付 4 轮，每秒平均最多 2 轮。持续频率还受能量获取速率限制，缺少充能来源时按零计算。游戏数据没有给出触发期间停止充能的时长，估算未扣除这段时间，相关提示仍保留。
+
 ### 识别但没有事件模型的词条
 
 当前 `special_mods.json` 已识别多类事件词条，并标为 `batch: "unmodelled"`：Glory 生成、元素灌注持续／拾取、Seal 获得、Puppet Master、Volatility 获得／爆炸延迟、破甲时长／承受破甲、Offering 生命、尸体消耗、咒符使用、点燃获怒、充能球获得／消耗、怒气保留／流失时序、法术命中 Hinder 几率／时长、招架时状态、普通 Slam 余震附加及分叉额外投射物等。
@@ -41,9 +75,11 @@
 
 游戏口径默认未增幅。`conditionAncestrallyBoosted=true` 或 `warcryMode=MAX` 只在存在来源时选择一次增幅攻击。也可填 `multiplierAncestralBoostElapsedSeconds`，表示该辅助上次增幅此技能后经过几秒；不足原生间隔则未准备好，达到间隔则下一次可增幅。计时优先于 MAX，负数／非有限值不算准备好；显式 false 即使有 Cry 也选择未增幅。
 
-这些仍是原始 API 输入：XML 可写 `<Input name="conditionAncestrallyBoosted" boolean="true"/>`；JSON 用 `config_inputs: {"conditionAncestrallyBoosted": true, "multiplierAncestralBoostElapsedSeconds": 5}`。原始 JSON 覆盖导入 XML；没有原始覆盖时，原生调用方可写 `Build.config.conditions["AncestrallyBoosted"]` / `["AncestralCryActive"]` 和 `multipliers["AncestralBoostElapsedSeconds"]`。读取进入配置诊断，但暂无专用 Web/catalog 项或新标签，现有 Max Hit 控件仍可用。
+XML 可写 `<Input name="conditionAncestrallyBoosted" boolean="true"/>`；JSON 用 `config_inputs: {"conditionAncestrallyBoosted": true, "multiplierAncestralBoostElapsedSeconds": 5}`。原始 JSON 覆盖导入 XML；没有原始覆盖时，原生调用方可写 `Build.config.conditions["AncestrallyBoosted"]` / `["AncestralCryActive"]` 和 `multipliers["AncestralBoostElapsedSeconds"]`。Web 在检测到周期性打击增幅来源时提供经过秒数输入框。
 
 这些输入只描述一次攻击，不能解释轮转平均 DPS。引擎不猜初次是否就绪、冷却恢复缩放、消耗频率或覆盖率；`AVERAGE` 仍保持未增幅，不表示已经求得平均轮转。
+
+Guided Hand（4331）的 `conditionNextAttackAfterHeavyStunningRareOrUnique` 声明所选主技能就是重晕稀有或传奇敌人后 4 秒内尚未消耗的下一次攻击。引擎按该声明计算这次攻击。长矛隐式词条的 `local_weapon_implicit_strikes_are_ancestral_boosted_once_every_x_ms = 6000` 允许使用该武器的 Strike 每 6 秒增幅一次，复用现有显式增幅和冷却快照。这两种来源只应用于所选技能，显式关闭祖灵增幅时均不生效。
 
 [Ancestral Cry](https://poe2db.tw/us/Ancestral_Cry) 还需 `conditionAncestralCryActive=true`，即用户声明其 buff 当前激活。`ancestral_cry_empowered_attacks_strike_X_additional_enemies` 给相同的两目标奖励，技能文字将增幅给近战 Strike 和 Slam；Call/Fist/Cry 共用一次增幅，不相乘。
 

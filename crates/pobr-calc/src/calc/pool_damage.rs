@@ -137,6 +137,14 @@ impl PoolState {
             self.life = (self.life + amount).min(self.life_recovery_cap(life_unreserved));
         }
     }
+
+    /// Recover a fraction of the actual deficit below the current Life ceiling.
+    pub(super) fn recover_missing_life(&mut self, fraction: f64, life_unreserved: f64) {
+        let missing = self.life_recovery_cap(life_unreserved) - self.life;
+        if missing > 0.0 {
+            self.recover_life(missing * fraction, life_unreserved);
+        }
+    }
 }
 
 /// Context that doesn't change per hit (flags / ratios read from the ModDb
@@ -752,9 +760,9 @@ pub fn extend_total_hit_pool(
             pool = apply_protected_layer(pool, protected, 1.0 - guard_rate / 100.0);
         }
     }
-    // A fully absorbing ally contributes its finite pool, just like a
-    // fully absorbing guard. Partial shares use the protected-pool formula.
-    for ally in &pools.allies {
+    // Expand the pool in reverse of the damage reduction order. A fully
+    // absorbing ally contributes its finite pool, just like a shared guard.
+    for ally in pools.allies.iter().rev() {
         if ally.remaining > 0.0 && (ally.damage_type.is_none() || ally.damage_type == Some(dtype)) {
             let rate = ally.mitigation_pct.clamp(0.0, 100.0) / 100.0;
             if rate >= 1.0 {

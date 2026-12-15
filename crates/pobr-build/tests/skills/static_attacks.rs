@@ -59,6 +59,132 @@ fn run(build: &Build, lines: &[&str]) -> CompletedCalculationSession {
 }
 
 #[test]
+fn consumed_heat_applies_native_bonuses_and_danger_close_to_the_selected_use() {
+    use pobr_data::source::SourceKind;
+
+    for (skill, set, active, native_fire, native_ignite) in [
+        ("ExplosiveGrenadePlayer", 1, 1, 0.50, false),
+        ("ClusterGrenadePlayer", 1, 1, 0.50, false),
+        ("ClusterGrenadePlayer", 2, 1, 0.50, false),
+        // Crossbow gems list the firing effect first and the ammo loader second.
+        ("IncendiaryShotAmmoPlayer", 1, 1, 0.0, true),
+        ("IncendiaryShotAmmoPlayer", 1, 2, 0.0, false),
+        ("RapidShotAmmoPlayer", 1, 1, 0.0, false),
+    ] {
+        let mut build = build(skill, "Makeshift Crossbow", set).with_main_socket_group(1);
+        build.socket_groups[0].main_active_skill = Some(active);
+        let mut with_node = with_nodes(build.clone(), "64326");
+        let base = run(&build, &[]);
+        let off = run(&with_node, &[]);
+        assert!(!off.config().condition("ConsumedHeat"));
+        assert!(off.unsupported_modifier_texts().is_empty());
+        assert_eq!(off.output().total_hit_avg, base.output().total_hit_avg);
+        assert_eq!(off.output().ignite_dps, base.output().ignite_dps);
+        build.config.conditions.insert("ConsumedHeat".into(), true);
+        with_node
+            .config
+            .raw_inputs
+            .values
+            .insert("conditionConsumedHeat".into(), ConfigInputValue::Bool(true));
+        let native = run(&build, &[]);
+        let on = run(&with_node, &[]);
+        let consumes = native_fire > 0.0 || native_ignite;
+        assert_eq!(on.config().condition("ConsumedHeat"), consumes, "{skill}");
+        let before = off.output().total_hit_avg;
+        if !consumes {
+            assert_eq!(native.output().total_hit_avg, before, "{skill}");
+            assert_eq!(on.output().total_hit_avg, before, "{skill}");
+            continue;
+        }
+
+        assert!(before > 0.0, "{skill}, set {set}");
+        assert!((native.output().total_hit_avg / before - (1.0 + native_fire)).abs() < 1e-6);
+        assert!((on.output().total_hit_avg / before - (1.15 + native_fire)).abs() < 1e-6);
+        let (modifier, stat) = if native_ignite {
+            let magnitude = |session: &CompletedCalculationSession| {
+                session.ailment_stage_terms("IgniteDPS").unwrap().passes[0]
+                    .1
+                    .magnitude_dps
+            };
+            let before = magnitude(&off);
+            let after = magnitude(&native);
+            assert!(before > 0.0);
+            assert!((after / before - 2.0).abs() < 1e-6, "{before} -> {after}");
+            assert!(magnitude(&on) > after);
+            assert!(native.output().ignite_dps > off.output().ignite_dps);
+            assert!(on.output().ignite_dps > native.output().ignite_dps);
+            (
+                "AilmentMagnitude",
+                "ignite_effect_+%_final_if_heat_is_consumed",
+            )
+        } else {
+            (
+                "SkillDamageGainAsFire",
+                "active_skill_all_damage_%_as_fire_if_heat_is_consumed",
+            )
+        };
+        assert!(on.mod_db().named(modifier).any(|modifier| {
+            modifier.origin.as_ref().is_some_and(|origin| {
+                origin.source_id.kind == SourceKind::SkillGem && origin.source_id.id.ends_with(stat)
+            })
+        }));
+    }
+}
+
+#[test]
+fn consumed_heat_does_not_carry_to_other_effects_or_groups() {
+    use pobr_build::calc_orchestrator::{calculate_skill_metrics, full_dps};
+
+    let mut build = with_nodes(
+        build("ExplosiveGrenadePlayer", "Makeshift Crossbow", 1)
+            .with_main_socket_group(1)
+            .add_socket_group(SocketGroup::new().with_gem_skill("ClusterGrenadePlayer", 1)),
+        "64326",
+    );
+    build.socket_groups[0] = build.socket_groups[0]
+        .clone()
+        .with_gem_skill("ClusterGrenadePlayer", 1);
+    build.socket_groups[0].main_active_skill = Some(1);
+    for group in &mut build.socket_groups {
+        group.include_in_full_dps = true;
+    }
+    let options = DataOrchestratorOptions::default();
+    let data = crate::test_data();
+    let off = full_dps::calculate(&build, data, &options).unwrap();
+    let metrics_off = calculate_skill_metrics(&build, data, &options).unwrap();
+    build
+        .config
+        .raw_inputs
+        .values
+        .insert("conditionConsumedHeat".into(), ConfigInputValue::Bool(true));
+    let on = full_dps::calculate(&build, data, &options).unwrap();
+    let metrics_on = calculate_skill_metrics(&build, data, &options).unwrap();
+
+    assert_eq!(off.skills.len(), 3);
+    assert_eq!(on.skills.len(), 3);
+    for (before, after) in off.skills.iter().zip(&on.skills) {
+        assert!(before.hit_dps > 0.0);
+        if before.group_index == 0 && before.active_skill_index == 1 {
+            assert!(after.hit_dps > before.hit_dps);
+        } else {
+            assert_eq!(after.hit_dps, before.hit_dps);
+        }
+    }
+    assert_eq!(metrics_off.skills.len(), 3);
+    assert_eq!(metrics_on.skills.len(), 3);
+    for (before, after) in metrics_off.skills.iter().zip(&metrics_on.skills) {
+        let hit = |row: &pobr_build::calc_orchestrator::SkillMetrics| {
+            row.output.as_ref().unwrap().total_hit_avg
+        };
+        if before.group_index == 0 && before.active_skill_index == 1 {
+            assert!(hit(after) > hit(before));
+        } else {
+            assert_eq!(hit(after), hit(before));
+        }
+    }
+}
+
+#[test]
 fn liberators_chariot_uses_weapon_damage_for_charge_and_explosion() {
     let sword = "Lithe Blade";
     let base = crate::test_data().weapon_base(sword).unwrap();
@@ -180,6 +306,18 @@ fn static_attack_bow_rain_updates_count_and_rain_reader() {
     assert_eq!(bare.output().projectile_count, 30.0);
     assert_eq!(modified.output().projectile_count, 45.0);
     assert_eq!(modified.rain().unwrap().arrows, 45.0);
+    let arrow = "Rain Skills fire an additional Projectile";
+    let extra = run(&rain, &[arrow]);
+    assert_eq!(extra.rain().unwrap().arrows, 31.0);
+    assert_eq!(
+        run(&rain, &[arrow, BOW_RAIN]).output().projectile_count,
+        46.0
+    );
+    let ice = build("IceShotPlayer", "Crude Bow", 1);
+    assert_eq!(
+        run(&ice, &[arrow]).output().projectile_count,
+        run(&ice, &[]).output().projectile_count
+    );
     let tornado = build("TornadoShotPlayer", "Crude Bow", 1);
     let base_tornado = run(&tornado, &["Skills fire 2 additional Projectiles"]);
     assert!(base_tornado.output().projectile_count >= 2.0);
@@ -429,6 +567,30 @@ fn static_attack_fissure_branches_are_scoped_and_do_not_create_hits() {
             stacked.output().additional_fissure_chance,
             if expected > 0.0 { 15.0 } else { 0.0 }
         );
+        // Entangle is a CreatesFissure spell. Only the earlier Surpassing
+        // modifier requires an attack.
+        let line = "Skills which create Fissures have a 43% chance to create an additional Fissure";
+        let ordinary = run(&build, &[line]);
+        let creates_fissure = skill != "Melee2HMacePlayer";
+        assert_eq!(
+            ordinary.output().additional_fissure_chance,
+            if creates_fissure { 43.0 } else { 0.0 },
+            "{skill}"
+        );
+        let combined = run(
+            &build,
+            &[
+                line,
+                line,
+                line,
+                "15% Surpassing Chance to create an additional Fissure",
+            ],
+        );
+        assert_eq!(
+            combined.output().additional_fissure_chance,
+            if creates_fissure { 100.0 } else { 0.0 } + stacked.output().additional_fissure_chance
+        );
+        assert_eq!(ordinary.output().dps, bare.output().dps);
     }
 }
 
@@ -744,5 +906,231 @@ fn ready_stance_batch_buried_blades_gate_lightning_at_five_and_keep_diagnostics(
             session.output().average_damage > off.output().average_damage,
             expected > 0.0
         );
+    }
+}
+
+#[test]
+fn conditional_affixes_apply_only_to_the_matching_attack_and_count() {
+    let run_count = |skill, weapon, node, key: &str, count| {
+        let mut b = with_nodes(build(skill, weapon, 1), node);
+        b.config
+            .raw_inputs
+            .values
+            .insert(key.to_owned(), ConfigInputValue::Number(count));
+        run(&b, &[]).output().clone()
+    };
+    let sword = |n| {
+        run_count(
+            "ChargedSlashPlayer",
+            "Shortsword",
+            "59263",
+            "multiplierKilledRecently",
+            n,
+        )
+        .action_rate
+    };
+    assert!(sword(0.0) > 0.0);
+    assert_eq!(sword(0.0), sword(-1.0));
+    assert!((sword(4.0) / sword(0.0) - 1.08).abs() < 1e-6);
+    assert!((sword(10.0) / sword(0.0) - 1.2).abs() < 1e-6);
+    assert_eq!(sword(10.0), sword(14.0));
+    let attack = |key, n| {
+        run_count(
+            "Melee2HMacePlayer",
+            "Felled Greatclub",
+            "59263,52684,15606",
+            key,
+            n,
+        )
+    };
+    assert_eq!(
+        attack("multiplierKilledRecently", 10.0).action_rate,
+        attack("multiplierKilledRecently", 0.0).action_rate
+    );
+    let base = attack("multiplierBlindedEnemiesInPresence", 0.0).average_damage;
+    assert!(base > 0.0);
+    for (count, factor) in [(0.5, 1.0), (-1.0, 1.0), (2.0, 1.1), (5.0, 1.25)] {
+        assert!(
+            (attack("multiplierBlindedEnemiesInPresence", count).average_damage / base - factor)
+                .abs()
+                < 1e-6
+        );
+    }
+    for (count, factor) in [(0.0, 1.0), (5.0, 1.15), (20.0, 1.6), (100.0, 1.6)] {
+        assert!(
+            (attack("multiplierGloryConsumedPast6Seconds", count).average_damage / base - factor)
+                .abs()
+                < 1e-6
+        );
+    }
+}
+
+#[test]
+fn conditional_affixes_buried_blades_scale_rage_and_shock_separately() {
+    let mut b = with_nodes(
+        build("Melee2HMacePlayer", "Felled Greatclub", 1),
+        "53237,49770",
+    );
+    b.config.conditions.insert("CanGainRage".into(), true);
+    b.config
+        .raw_inputs
+        .values
+        .insert("multiplierRage".into(), ConfigInputValue::Number(20.0));
+    let mut test = |count| {
+        b.config.raw_inputs.values.insert(
+            "multiplierBuriedBladesInPresence".into(),
+            ConfigInputValue::Number(count),
+        );
+        run(&b, &["Adds 10 to 20 Lightning Damage to Attacks"])
+    };
+    let off = test(0.0);
+    let on = test(5.0);
+    assert_eq!(on.output().rage, 20.0);
+    assert_eq!(on.config().multiplier("RageEffect"), 22.0);
+    assert!(on.output().average_damage > off.output().average_damage);
+    assert!(on.output().shock_effect_mod > off.output().shock_effect_mod);
+}
+
+#[test]
+fn buried_blades_presence_uses_the_enabled_source_limit_and_global_bonuses() {
+    let mut b = with_nodes(build("ChargedSlashPlayer", "Shortsword", 1), "53237,49770");
+    b.config.conditions.insert("CanGainRage".into(), true);
+    b.config
+        .raw_inputs
+        .values
+        .insert("multiplierRage".into(), ConfigInputValue::Number(20.0));
+    b.config.raw_inputs.values.insert(
+        "multiplierBuriedBladesInPresence".into(),
+        ConfigInputValue::Number(40.0),
+    );
+
+    let check = |b: &Build, count: f64, effective_rage: f64| {
+        let session = run(b, &["Adds 10 to 20 Lightning Damage to Attacks"]);
+        assert_eq!(session.config().multiplier("BuriedBladesInPresence"), count);
+        assert_eq!(session.config().multiplier("RageEffect"), effective_rage);
+        assert!((session.output().shock_effect_mod - (1.0 + 0.02 * count)).abs() < 1e-8);
+        assert!(session.unsupported_modifier_texts().is_empty());
+    };
+
+    check(&b, 40.0, 36.0);
+    b = b.add_socket_group(SocketGroup::new().with_gem_skill("EarthrendPlayer", 1));
+    check(&b, 10.0, 24.0);
+    b = b.add_socket_group(SocketGroup::new().with_gem_skill("RainOfSteelPlayer", 1));
+    check(&b, 15.0, 26.0);
+    b.socket_groups[2].weapon_set = Some(2);
+    check(&b, 10.0, 24.0);
+
+    // Both +1 small passives and the +3 notable use the same raw stat as the sword suffix.
+    b = with_nodes(b, "53237,49770,19245,32979,57376");
+    check(&b, 15.0, 26.0);
+    b.items
+        .get_mut(&EquipmentSlot::Weapon1)
+        .unwrap()
+        .modifier_texts
+        .push("+3 to Buried Blade Limit".into());
+    check(&b, 18.0, 27.0);
+
+    b.socket_groups[2].weapon_set = None;
+    check(&b, 23.0, 29.0);
+    b.socket_groups[1].enabled = false;
+    b.socket_groups[2].gem_skills[0].enabled = false;
+    check(&b, 40.0, 36.0);
+
+    b = b.add_socket_group(
+        SocketGroup::new()
+            .with_gem_skill("SparkPlayer", 1)
+            .with_gem_skill("SupportBladeEruptionPlayer", 1),
+    );
+    check(&b, 40.0, 36.0);
+    b.socket_groups[3].gem_skills[0].skill_id = "Melee1HSwordPlayer".into();
+    check(&b, 18.0, 27.0);
+}
+
+#[test]
+fn conditional_affixes_moving_changes_the_penalty_and_projectile_count() {
+    let mut b = build("IceShotPlayer", "Crude Bow", 1);
+    let flat = run(&b, &[]);
+    let line =
+        "Projectile Attacks have a 14% chance to fire two additional Projectiles while moving";
+    assert_eq!(
+        run(&b, &[line]).output().projectile_count,
+        flat.output().projectile_count
+    );
+    b.config
+        .raw_inputs
+        .values
+        .insert("conditionMoving".into(), ConfigInputValue::Bool(true));
+    let moving = run(&b, &[line]);
+    assert!(
+        (moving.output().projectile_count - flat.output().projectile_count - 0.28).abs() < 1e-6
+    );
+    let penalty = run(&with_nodes(b, "3608"), &[]);
+    assert!(flat.output().movement_speed_while_using_skill > 0.0);
+    assert!(
+        penalty.output().movement_speed_while_using_skill
+            < flat.output().movement_speed_while_using_skill
+    );
+    assert_eq!(
+        penalty.output().effective_movement_speed_mod,
+        flat.output().effective_movement_speed_mod
+    );
+}
+
+#[test]
+fn righteous_descent_impales_only_with_the_empowered_stat_set() {
+    let check = |set| {
+        let b = with_nodes(
+            build("RighteousDescentPlayer", "Seaglass Spear", set),
+            "8478",
+        );
+        let s = run(&b, &[]);
+        assert!(s.output().dps > 0.0);
+        (
+            s.config().condition("Empowered"),
+            pobr_build::display_value(s.output(), "ImpaleDamagePerStack"),
+        )
+    };
+    assert_eq!(check(1), (false, 0.0));
+    let (active, stored) = check(2);
+    assert!(active && stored > 0.0);
+}
+
+#[test]
+fn rage_charm_allows_stated_rage_only_when_the_charm_can_be_used() {
+    let check = |nodes, current, extra: &str| {
+        let xml = format!(
+            r#"<PathOfBuilding2><Build level="75" className="Ranger" mainSocketGroup="1"/>
+<Skills><Skill enabled="true"><Gem skillId="IceShotPlayer" level="20" enabled="true"/></Skill></Skills>
+<Items activeItemSet="1"><Item id="1">Rarity: UNIQUE
+Ngamahu's Chosen
+Ruby Charm
+Implicits: 0
+Grants up to your maximum Rage on use
+{extra}
+</Item><Item id="2">Rarity: NORMAL
+Rawhide Belt
+Implicits: 1
+Has 1 Charm Slot
+</Item><Item id="3">Rarity: NORMAL
+Crude Bow
+</Item><ItemSet id="1"><Slot name="Charm 1" itemId="1" active="false"/><Slot name="Belt" itemId="2"/><Slot name="Weapon 1" itemId="3"/></ItemSet></Items>
+<Tree activeSpec="1"><Spec nodes="{nodes}" treeVersion="1_0"/></Tree>
+<Config><Input name="multiplierRage" number="{current}"/></Config></PathOfBuilding2>"#
+        );
+        let b = parse_build(&xml).unwrap();
+        let s = run(&b, &[]);
+        let out = s.output();
+        (out.rage, out.dps, out.utility_stats["Charm1RageOnUse"])
+    };
+    let (rage, base, grant) = check("", 0, "");
+    assert_eq!((rage, grant), (0.0, 30.0));
+    assert!(base > 0.0);
+    let (rage, dps, grant) = check("", 30, "");
+    assert_eq!((rage, grant), (30.0, 0.0));
+    assert!((dps / base - 1.3).abs() < 1e-6);
+    for (nodes, extra) in [("25100", ""), ("", "80% reduced Charges")] {
+        let (rage, dps, grant) = check(nodes, 10, extra);
+        assert_eq!((rage, grant), (0.0, 0.0), "{nodes} {extra}");
+        assert_eq!(dps, base);
     }
 }

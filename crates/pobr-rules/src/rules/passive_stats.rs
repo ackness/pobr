@@ -65,6 +65,9 @@ pub fn map_stat(stat: &NativeStat) -> Result<Modifier, NativePassiveRejection> {
         "number_of_additional_maximum_impale_stacks" => {
             ("AdditionalMaximumImpales", ModType::Base, ModFlags::NONE)
         }
+        super::skill_stats::BURIED_BLADE_LIMIT_STAT => {
+            ("BuriedBladeLimit", ModType::Base, ModFlags::NONE)
+        }
         "surpassing_chance_%_to_extract_up_to_an_additional_impale_stack" => (
             "SurpassingAdditionalImpaleExtractionChance",
             ModType::Base,

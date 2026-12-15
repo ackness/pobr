@@ -89,6 +89,7 @@ pub struct OutputTable {
     pub self_shock_duration: f64,
     pub corrupted_blood_immunity: bool,
     pub maim_immunity: bool,
+    pub flammability_immunity: bool,
     pub hinder_immunity: bool,
 
     /// Inputs retained by the damaging-ailment stage, shared by Calcs and DPS details.
@@ -246,6 +247,8 @@ pub struct OutputTable {
     pub bounce_count: f64,
 
     pub duration: f64,
+    /// The selected curse has no timer. Keep the skill's duration terms finite for calculations.
+    pub curse_never_expires: bool,
     pub duration_secondary: f64,
     pub aura_duration: f64,
     pub reserve_duration: f64,
@@ -755,6 +758,7 @@ impl Default for OutputTable {
             self_shock_duration: 100.0,
             corrupted_blood_immunity: false,
             maim_immunity: false,
+            flammability_immunity: false,
             hinder_immunity: false,
 
             ailment_terms: Vec::new(),
@@ -883,6 +887,7 @@ impl Default for OutputTable {
             bounce_count: 0.0,
 
             duration: 0.0,
+            curse_never_expires: false,
             duration_secondary: 0.0,
             aura_duration: 0.0,
             reserve_duration: 0.0,

@@ -259,7 +259,8 @@ fn every_detail_kind_has_truthful_totals_and_derived_inputs() {
         codes.push(
             pobr_build::encode_pob_code(&format!(
                 r#"<PathOfBuilding2><Build level="80" className="Witch"/>
-<Tree activeSpec="1"><Spec nodes="15617,49874" treeVersion="1_0"/></Tree>
+<Tree activeSpec="1"><Spec nodes="15617,49874,60992" treeVersion="1_0"/></Tree>
+<Skills><Skill enabled="true"><Gem skillId="WolfPackPlayer" level="20"/></Skill></Skills>
 <Items activeItemSet="1"><Item id="1">Rarity: NORMAL
 Ultimate Life Flask
 Implicits: 0
@@ -346,10 +347,11 @@ Life Recovery from Flasks can Overflow Maximum Life
                 || id.starts_with("Charm5")
                 || id.starts_with("Charm6")
                 || id.ends_with("FrenzyChargesOnUse")
+                || id.ends_with("RageOnUse")
         })
         .cloned()
         .collect();
-    let (grenade_result, six_charm_result) = std::thread::spawn(move || {
+    let (grenade_result, six_charm_result, rage_result) = std::thread::spawn(move || {
         fn stage_json_tree(root: &std::path::Path, dir: &std::path::Path, prefix: &str) {
             for entry in std::fs::read_dir(dir).unwrap().flatten() {
                 let path = entry.path();
@@ -409,12 +411,35 @@ Life Recovery from Flasks can Overflow Maximum Life
             "flasks": charms,
             "breakdowns": six_charm_breakdowns,
         }));
-        (grenade_result, six_charm_result)
+        let rage_charms: Vec<_> = (1..=6).map(|slot| json!({
+            "slot": format!("Charm {slot}"),
+            "text": "Rarity: UNIQUE\nNgamahu's Chosen\nRuby Charm\nImplicits: 0\nGrants up to your maximum Rage on use\n",
+            "active": false,
+        })).collect();
+        let rage_result = calculate(json!({
+            "character": {"class_name": "Witch", "level": 80},
+            "items": [{"slot":"belt","text":"Rarity: NORMAL\nRawhide Belt\nImplicits: 1\nHas 6 Charm Slots"}],
+            "flasks": rage_charms,
+            "config_inputs": {"multiplierRage": 12},
+            "breakdowns": six_charm_breakdowns,
+        }));
+        (grenade_result, six_charm_result, rage_result)
     })
     .join()
     .unwrap();
     verify_result(&grenade_result);
     verify_result(&six_charm_result);
+    verify_result(&rage_result);
+    for slot in 1..=6 {
+        let id = format!("Charm{slot}RageOnUse");
+        let row = rage_result["stats"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == id)
+            .unwrap();
+        close(row["value"].as_f64().unwrap(), 18.0, &id);
+    }
     for (id, kind) in &descriptors {
         if *kind == DetailKind::Derived {
             assert!(seen.contains(id), "no fixture checks {id}");

@@ -10,6 +10,177 @@
   },
   "options": [
     {
+      "var": "multiplierPackleaderMeleeAttacks",
+      "input_type": "count_allow_zero",
+      "section": "When In Combat",
+      "label": "Melee attacks currently contributing to Packleader",
+      "tooltip": "Each qualifying attack grants Pack Companions 6% more damage, up to 30%. Count only attacks whose bonus is still active.",
+      "visibility": {"if_mod": ["Packleader"]},
+      "verified": true,
+      "effects": [{"target": "player", "name": "Multiplier:PackleaderMeleeAttacks", "mod_type": "BASE", "value": {"kind": "input"}}]
+    },
+    {
+      "var": "multiplierAncestralBoostElapsedSeconds",
+      "input_type": "float",
+      "section": "When In Combat",
+      "label": "Seconds since the last Ancestral Boost",
+      "tooltip": "For a periodic Strike bonus, enter the elapsed time since the previous boost. Leave blank if the time is unknown.",
+      "visibility": {"if_mod": ["PeriodicStrikeBoostCooldown"]},
+      "verified": true,
+      "effects": []
+    },
+    {
+      "var": "conditionNextAttackAfterHeavyStunningRareOrUnique",
+      "input_type": "check",
+      "section": "When In Combat",
+      "label": "Next attack within 4 seconds of Heavy Stunning a Rare or Unique?",
+      "tooltip": "Only check this for the first attack after that Heavy Stun. The selected skill must be the one receiving the boost.",
+      "visibility": {"if_mod": ["GuidedHandBoostWindow"]},
+      "verified": true,
+      "effects": [{"target": "player", "name": "Condition:NextAttackAfterHeavyStunningRareOrUnique", "mod_type": "FLAG", "value_bool": true}]
+    },
+    {
+      "var": "conditionHitOnLowLifePast8Seconds",
+      "input_type": "check",
+      "section": "When In Combat",
+      "label": "Hit by an enemy while on Low Life in the last 8 seconds?",
+      "tooltip": "Your Life when hit determines the bonus. You may have recovered since then.",
+      "visibility": {"if_cond": ["HitOnLowLifePast8Seconds"]},
+      "verified": true,
+      "effects": [{"target": "player", "name": "Condition:HitOnLowLifePast8Seconds", "mod_type": "FLAG", "value_bool": true}]
+    },
+    {
+      "var": "multiplierEnemyIgnitedByYouSeconds",
+      "input_type": "count_allow_zero",
+      "section": "When In Combat",
+      "label": "Total seconds you have Ignited this enemy",
+      "tooltip": "Count full seconds of Ignite from you on this enemy. Overlapping Ignites count once. Melting Flames caps at 10%.",
+      "visibility": {"if_mult": ["EnemyIgnitedByYouSeconds"]},
+      "verified": true,
+      "effects": [{"target": "player", "name": "Multiplier:EnemyIgnitedByYouSeconds", "mod_type": "BASE", "value": {"kind": "input"}}]
+    },
+    {
+      "var": "nearestShadeLife",
+      "input_type": "count_allow_zero",
+      "section": "When In Combat",
+      "label": "Life remaining on your nearest Shade",
+      "tooltip": "Enter the current Life of the nearest Shade before the hit. Leave blank or zero if none is present.",
+      "visibility": {"if_mod": ["TakenFromShadeBeforeYou"]},
+      "verified": true,
+      "effects": [{"target": "player", "name": "NearestShadeLife", "mod_type": "BASE", "value": {"kind": "input"}}]
+    },
+    {
+      "var": "missingEnergyShieldBeforeDodgeRoll",
+      "input_type": "count_allow_zero",
+      "section": "When In Combat",
+      "label": "Energy Shield missing before a Dodge Roll",
+      "tooltip": "Used for the Guard granted by a single Dodge Roll. This does not change current Energy Shield.",
+      "visibility": {"if_mod": ["GuardOnRollMissingESPercent"]},
+      "verified": true,
+      "effects": [{"target": "player", "name": "MissingEnergyShieldBeforeDodgeRoll", "mod_type": "BASE", "value": {"kind": "input"}}]
+    },
+    {
+      "var": "conditionBoostedKillingBlowPast8Seconds",
+      "input_type": "check",
+      "section": "When In Combat",
+      "label": "Killed an enemy with a Boosted Skill in the last 8 seconds?",
+      "tooltip": "Only a killing blow from a Boosted Skill qualifies. Your current skill can be different.",
+      "visibility": {"if_cond": ["BoostedKillingBlowPast8Seconds"]},
+      "verified": true,
+      "effects": [{"target": "player", "name": "Condition:BoostedKillingBlowPast8Seconds", "mod_type": "FLAG", "value_bool": true}]
+    },
+    {
+      "var": "conditionJustUsedManaFlask",
+      "input_type": "check",
+      "section": "When In Combat",
+      "label": "Just used a Mana Flask?",
+      "tooltip": "Show the instant after using a Mana Flask. An ongoing flask effect alone does not establish a new use.",
+      "visibility": {"if_cond": ["JustUsedManaFlask"]},
+      "verified": true,
+      "effects": [{"target": "player", "name": "Condition:JustUsedManaFlask", "mod_type": "FLAG", "value_bool": true}]
+    },
+    {
+      "var": "multiplierRageSpentRecently",
+      "input_type": "count_allow_zero",
+      "section": "When In Combat",
+      "label": "Rage spent recently",
+      "tooltip": "Enter Rage spent in the last 4 seconds, excluding passive Rage loss.",
+      "visibility": {"if_mult": ["RageSpentRecently"]},
+      "verified": true,
+      "effects": [{"target": "player", "name": "Multiplier:RageSpentRecently", "mod_type": "BASE", "value": {"kind": "input"}}]
+    },
+    {
+      "var": "conditionConsumedHeat",
+      "input_type": "check",
+      "section": "When In Combat",
+      "label": "Did this use of the main skill consume Heat?",
+      "tooltip": "Only applies to a skill that spends Heat. Generating Heat or reloading does not qualify.",
+      "visibility": {"if_cond": ["ConsumedHeat"]},
+      "verified": true,
+      "effects": [{"target": "player", "name": "Condition:ConsumedHeat", "mod_type": "FLAG", "value_bool": true}]
+    },
+    {
+      "var": "conditionHitByThisEnemyRecently",
+      "input_type": "check",
+      "section": "When In Combat",
+      "label": "Has this enemy hit you recently?",
+      "tooltip": "Only count a hit from this target in the last 4 seconds.",
+      "visibility": {"if_cond": ["HitByThisEnemyRecently"]},
+      "imply_conditions": ["BeenHitRecently"],
+      "verified": true,
+      "effects": [{"target": "player", "name": "Condition:HitByThisEnemyRecently", "mod_type": "FLAG", "value_bool": true}]
+    },
+    {
+      "var": "conditionEnemyInYourStorm",
+      "input_type": "check",
+      "section": "When In Combat",
+      "label": "Is the enemy in one of your Storms?",
+      "tooltip": "Applies while the target is inside one of your Storms, regardless of which skill you are calculating.",
+      "visibility": {"if_cond": ["EnemyInYourStorm"]},
+      "verified": true,
+      "effects": [{"target": "player", "name": "Condition:EnemyInYourStorm", "mod_type": "FLAG", "value_bool": true}]
+    },
+    {
+      "var": "conditionEnemyHighAlert",
+      "input_type": "check",
+      "section": "When In Combat",
+      "label": "Is the enemy on High Alert?",
+      "tooltip": "Use the current target’s High Alert state. Breaking Stealth alone does not set this option.",
+      "visibility": {"if_cond": ["EnemyHighAlert"]},
+      "verified": true,
+      "effects": [{"target": "player", "name": "Condition:EnemyHighAlert", "mod_type": "FLAG", "value_bool": true}]
+    },
+    {
+      "var": "conditionCollectedRemnantRecently",
+      "input_type": "check",
+      "section": "When In Combat",
+      "label": "Have you collected a Remnant recently?",
+      "tooltip": "You must have collected a Remnant in the last 4 seconds. Creating one alone does not qualify.",
+      "visibility": {"if_cond": ["CollectedRemnantRecently"]},
+      "verified": true,
+      "effects": [{"target": "player", "name": "Condition:CollectedRemnantRecently", "mod_type": "FLAG", "value_bool": true}]
+    },
+    {
+      "var": "multiplierBlindedEnemiesInPresence",
+      "input_type": "count_allow_zero",
+      "section": "When In Combat",
+      "label": "Blinded enemies in your Presence",
+      "tooltip": "Count all Blinded enemies in your Presence. This count does not Blind the selected target.",
+      "visibility": {"if_mult": ["BlindedEnemiesInPresence"]},
+      "verified": true,
+      "effects": [{"target": "player", "name": "Multiplier:BlindedEnemiesInPresence", "mod_type": "BASE", "value": {"kind": "input"}}]
+    },
+    {
+      "var": "multiplierGloryConsumedPast6Seconds",
+      "input_type": "count_allow_zero",
+      "section": "When In Combat",
+      "label": "Glory spent in the last 6 seconds",
+      "tooltip": "Enter the total Glory actually spent in the last 6 seconds. A skill’s cost alone does not establish a use.",
+      "visibility": {"if_mult": ["GloryConsumedPast6Seconds"]},
+      "verified": true,
+      "effects": [{"target": "player", "name": "Multiplier:GloryConsumedPast6Seconds", "mod_type": "BASE", "value": {"kind": "input"}}]
+    },
+    {
       "var": "conditionHasColdInfusion",
       "input_type": "check",
       "section": "Skill Options",

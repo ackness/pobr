@@ -476,6 +476,12 @@
   {
     "category": "Defence",
     "higher_is_better": true,
+    "id": "FlammabilityImmunity",
+    "value_type": "Bool"
+  },
+  {
+    "category": "Defence",
+    "higher_is_better": true,
     "id": "HinderImmunity",
     "value_type": "Bool"
   },
@@ -2246,6 +2252,12 @@
   {
     "category": "Ailment",
     "higher_is_better": true,
+    "id": "OpeningBlowFreezeChance",
+    "value_type": "Percent"
+  },
+  {
+    "category": "Ailment",
+    "higher_is_better": true,
     "id": "ElectrocuteDuration",
     "value_type": "TimeSeconds"
   },
@@ -2366,6 +2378,30 @@
   {
     "category": "Defence",
     "higher_is_better": true,
+    "id": "GuardOnSavageHit",
+    "value_type": "Number"
+  },
+  {
+    "category": "Defence",
+    "higher_is_better": true,
+    "id": "DodgeRollLifeSacrifice",
+    "value_type": "Number"
+  },
+  {
+    "category": "Defence",
+    "higher_is_better": true,
+    "id": "DodgeRollGuardFromLife",
+    "value_type": "Number"
+  },
+  {
+    "category": "Defence",
+    "higher_is_better": true,
+    "id": "DodgeRollGuardFromMissingES",
+    "value_type": "Number"
+  },
+  {
+    "category": "Defence",
+    "higher_is_better": true,
     "id": "GuardOnBlockDuration",
     "value_type": "TimeSeconds"
   },
@@ -2397,6 +2433,18 @@
     "category": "Recovery",
     "higher_is_better": true,
     "id": "PresenceDeathLifeRecovery",
+    "value_type": "Number"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
+    "id": "PresenceDeathManaRecovery",
+    "value_type": "Number"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
+    "id": "MinionRevivalLifeRecovery",
     "value_type": "Number"
   },
   {
@@ -2433,6 +2481,24 @@
     "category": "SkillMechanics",
     "higher_is_better": true,
     "id": "GloryPerBoostedSkill",
+    "value_type": "Number"
+  },
+  {
+    "category": "SkillMechanics",
+    "higher_is_better": true,
+    "id": "GloryPerKill",
+    "value_type": "Number"
+  },
+  {
+    "category": "SkillMechanics",
+    "higher_is_better": true,
+    "id": "GloryPerRareOrUniqueInterval",
+    "value_type": "Number"
+  },
+  {
+    "category": "SkillMechanics",
+    "higher_is_better": true,
+    "id": "ValourPerRareOrUniqueInterval",
     "value_type": "Number"
   },
   {
@@ -3818,6 +3884,12 @@
   {
     "category": "Recovery",
     "higher_is_better": true,
+    "id": "Flask1CompanionLifeRecoveryOnUse",
+    "value_type": "Number"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
     "id": "Flask1LifeRecoveryCanOverflow",
     "value_type": "Bool"
   },
@@ -3968,6 +4040,12 @@
   {
     "category": "Recovery",
     "higher_is_better": true,
+    "id": "Flask2CompanionLifeRecoveryOnUse",
+    "value_type": "Number"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
     "id": "Flask2LifeRecoveryCanOverflow",
     "value_type": "Bool"
   },
@@ -4076,6 +4154,12 @@
   {
     "category": "Recovery",
     "higher_is_better": true,
+    "id": "Charm1RageOnUse",
+    "value_type": "Number"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
     "id": "Charm1FrenzyChargesOnUse",
     "value_type": "Number"
   },
@@ -4167,6 +4251,12 @@
     "category": "Recovery",
     "higher_is_better": true,
     "id": "Charm2ChargesGained",
+    "value_type": "Number"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
+    "id": "Charm2RageOnUse",
     "value_type": "Number"
   },
   {
@@ -4268,6 +4358,12 @@
   {
     "category": "Recovery",
     "higher_is_better": true,
+    "id": "Charm3RageOnUse",
+    "value_type": "Number"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
     "id": "Charm3FrenzyChargesOnUse",
     "value_type": "Number"
   },
@@ -4359,6 +4455,12 @@
     "category": "Recovery",
     "higher_is_better": true,
     "id": "Charm4ChargesGained",
+    "value_type": "Number"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
+    "id": "Charm4RageOnUse",
     "value_type": "Number"
   },
   {
@@ -4460,6 +4562,12 @@
   {
     "category": "Recovery",
     "higher_is_better": true,
+    "id": "Charm5RageOnUse",
+    "value_type": "Number"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
     "id": "Charm5FrenzyChargesOnUse",
     "value_type": "Number"
   },
@@ -4551,6 +4659,12 @@
     "category": "Recovery",
     "higher_is_better": true,
     "id": "Charm6ChargesGained",
+    "value_type": "Number"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
+    "id": "Charm6RageOnUse",
     "value_type": "Number"
   },
   {

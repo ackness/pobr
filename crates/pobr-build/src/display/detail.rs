@@ -205,6 +205,7 @@ pub fn source_names(stat: &str) -> Vec<String> {
             "SpellsCanExtractImpale",
             "CannotExtractImpale",
         ],
+        "OpeningBlowFreezeChance" => &["FreezeOnOpeningBlow", "CannotFreeze", "FreezeImmune"],
         "FreezeBuildupPct" => &[
             "FreezeBuildup",
             "EnemyFreezeBuildup",
@@ -505,6 +506,7 @@ pub fn source_names(stat: &str) -> Vec<String> {
         "RageOnLifeFlaskExpiry" => &["RageOnLifeFlaskExpiry"],
         "ArmourGrantedToAllies" => &["ArmourGrantedToAllies"],
         "WarcryLifeRecovery" => &[
+            "WarcryLifeRecoveryPercent",
             "WarcryRecoveryPercent",
             "CannotGainLife",
             "CannotRecoverLifeOutsideLeech",
@@ -526,6 +528,19 @@ pub fn source_names(stat: &str) -> Vec<String> {
         ],
         "FinalStrikesInSuccession" => &["FinalStrikesInSuccession"],
         "GuardOnBlockPercent" => &["GuardOnBlockPercent"],
+        "GuardOnSavageHit" => &["GuardOnSavageHitPercent", "GuardMaximumBasedOnEnergyShield"],
+        "DodgeRollLifeSacrifice" => &["SacrificeLifeOnRollPercent", "Condition:CannotDodgeRoll"],
+        "DodgeRollGuardFromLife" => &[
+            "SacrificeLifeOnRollPercent",
+            "GuardMaximumBasedOnEnergyShield",
+            "Condition:CannotDodgeRoll",
+        ],
+        "DodgeRollGuardFromMissingES" => &[
+            "GuardOnRollMissingESPercent",
+            "MissingEnergyShieldBeforeDodgeRoll",
+            "GuardMaximumBasedOnEnergyShield",
+            "Condition:CannotDodgeRoll",
+        ],
         "GuardOnBlockDuration" => &["GuardOnBlockDuration"],
         "DeflectedHitLightStunImmunity" => &["DeflectedHitLightStunImmunity"],
         "EnemyStealthDetectionRangeModifier" => &["NearbyEnemyStealthDetectionRange"],
@@ -540,11 +555,24 @@ pub fn source_names(stat: &str) -> Vec<String> {
         "BannerExpiryGlory" => &["BannerGloryRefundPercent", "SkillGloryRequired"],
         "ValourPerGloryUse" => &["ValourPerTenGlory", "SkillGloryRequired"],
         "GloryPerWarcry" => &["GloryPerWarcry", "GloryGeneration"],
+        "GloryPerKill" => &["GloryPerKill", "GloryGeneration"],
+        "GloryPerRareOrUniqueInterval" => &["GloryPerRareOrUniqueInterval", "GloryGeneration"],
+        "ValourPerRareOrUniqueInterval" => &["ValourPerRareOrUniqueInterval"],
+        "PresenceDeathManaRecovery" => &["PresenceDeathManaPercent", "CannotGainMana"],
+        "MinionRevivalLifeRecovery" => &[
+            "MinionRevivalLifePercent",
+            "CannotGainLife",
+            "CannotRecoverLifeOutsideLeech",
+        ],
         "GloryPerSecondAfterLifeFlask" => &["GloryPerSecondAfterLifeFlask", "GloryGeneration"],
         "GloryPerBoostedSkill" => &["GloryPerBoostedSkill", "GloryGeneration"],
         "GloryGenerationModifier" => &["GloryGeneration"],
         "BoostedIntimidateChance" => &["BoostedIntimidateChance"],
-        "BoostedIntimidateMagnitude" => &["BoostedIntimidateChance", "BoostedIntimidateEffect"],
+        "BoostedIntimidateMagnitude" => &[
+            "BoostedIntimidateChance",
+            "IntimidateEffect",
+            "BoostedIntimidateEffect",
+        ],
         "AttackAggravateChance" => &[
             "AttackAggravateChance",
             "CannotAggravate",
@@ -563,7 +591,9 @@ pub fn source_names(stat: &str) -> Vec<String> {
         "AdditionalHazardElectrocuteUses" => &["AdditionalHazardElectrocuteUses"],
         "DoubleProjectileChance" => &["DoubleProjectileChance"],
         "AdditionalFissureBranchChance" => &["AdditionalFissureBranchChance"],
-        "AdditionalFissureChance" => &["AdditionalFissureChance"],
+        "AdditionalFissureChance" => {
+            &["AdditionalFissureChance", "OrdinaryAdditionalFissureChance"]
+        }
         "Cooldown" | "CooldownStoredUses" => &[
             "SocketedGrenadeCooldown",
             "SkillCooldownBase",
@@ -1025,6 +1055,10 @@ impl SessionDetailExt for CalculationSession {
             "TriggerRateCap" => (
                 "ResolvedTriggerRateCap".into(),
                 vec![("ResolvedTriggerRateCap".into(), out.trigger_rate_cap)],
+            ),
+            "Duration" if out.curse_never_expires => (
+                "UnboundedCurseDuration".into(),
+                vec![("UnboundedCurseDuration".into(), f64::INFINITY)],
             ),
             "Duration" | "DurationSecondary" | "AuraDuration" | "ReserveDuration" => {
                 let env = self.env();

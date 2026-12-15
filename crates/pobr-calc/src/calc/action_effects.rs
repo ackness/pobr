@@ -15,18 +15,27 @@ pub struct ActionEffects {
     pub banner_removes_damaging_ailments: bool,
     pub final_strikes_in_succession: f64,
     pub guard_on_block_percent: f64,
+    pub guard_on_savage_hit: f64,
+    pub dodge_roll_life_sacrifice: f64,
+    pub dodge_roll_guard_from_life: f64,
+    pub dodge_roll_guard_from_missing_es: f64,
     pub guard_on_block_duration: f64,
     pub deflected_hit_light_stun_immunity: bool,
     pub enemy_stealth_detection_range_modifier: f64,
     pub delayed_enemy_hit_damage_percent: f64,
     pub delayed_enemy_hit_damage_delay: f64,
     pub presence_death_life_recovery: f64,
+    pub presence_death_mana_recovery: f64,
+    pub minion_revival_life_recovery: f64,
     pub banner_linger: f64,
     pub banner_expiry_glory: f64,
     pub valour_per_glory_use: f64,
     pub glory_per_warcry: f64,
     pub glory_per_second_after_life_flask: f64,
     pub glory_per_boosted_skill: f64,
+    pub glory_per_kill: f64,
+    pub glory_per_rare_or_unique_interval: f64,
+    pub valour_per_rare_or_unique_interval: f64,
     pub glory_generation_modifier: f64,
     pub boosted_intimidate_chance: f64,
     pub boosted_intimidate_magnitude: f64,
@@ -67,9 +76,26 @@ pub(super) fn calculate(env: &mut Env) {
     let effects = &mut out.action_effects;
     effects.rage_on_life_flask_expiry = base("RageOnLifeFlaskExpiry");
     effects.armour_granted_to_allies = base("ArmourGrantedToAllies");
-    effects.warcry_life_recovery = recovered(life, warcry);
+    effects.warcry_life_recovery = recovered(life, warcry + base("WarcryLifeRecoveryPercent"));
     effects.warcry_mana_recovery = recovered(mana, warcry);
     effects.presence_death_life_recovery = recovered(life, base("PresenceDeathLifePercent"));
+    effects.presence_death_mana_recovery = recovered(mana, base("PresenceDeathManaPercent"));
+    effects.minion_revival_life_recovery = recovered(life, base("MinionRevivalLifePercent"));
+    // A Valour grant requires at least one nearby Rare or Unique. Its value
+    // is independent of their count and of the selected skill's Glory cost.
+    effects.valour_per_rare_or_unique_interval = base("ValourPerRareOrUniqueInterval");
+
+    // These are potential grants from separate events. In particular a
+    // Savage Hit cannot be mitigated by the Guard that it creates.
+    let cap = super::utility::guard_cap(db, cfg, out.life).1;
+    effects.guard_on_savage_hit = recovered(out.life, base("GuardOnSavageHitPercent")).min(cap);
+    if !cfg.condition("CannotDodgeRoll") && !db.flag(cfg, "Condition:CannotDodgeRoll") {
+        let missing = base("MissingEnergyShieldBeforeDodgeRoll").min(out.energy_shield);
+        effects.dodge_roll_guard_from_missing_es =
+            recovered(missing, base("GuardOnRollMissingESPercent")).min(cap);
+        effects.dodge_roll_life_sacrifice = recovered(out.life, base("SacrificeLifeOnRollPercent"));
+        effects.dodge_roll_guard_from_life = effects.dodge_roll_life_sacrifice.min(cap);
+    }
 
     // Both effects describe a single event. The base is the amount blocked
     // or the damaging enemy hit, never the character's average incoming DPS.
@@ -98,6 +124,9 @@ pub(super) fn calculate(env: &mut Env) {
         let generation = factor("GloryGeneration");
         effects.glory_generation_modifier = super::round((generation - 1.0) * 100.0);
         effects.glory_per_warcry = super::round(base("GloryPerWarcry") * generation);
+        effects.glory_per_kill = super::round(base("GloryPerKill") * generation);
+        effects.glory_per_rare_or_unique_interval =
+            super::round(base("GloryPerRareOrUniqueInterval") * generation);
         effects.glory_per_second_after_life_flask = super::round(after_life_flask * generation);
         effects.glory_per_boosted_skill = super::round(base("GloryPerBoostedSkill") * generation);
         effects.valour_per_glory_use = (glory / 10.0).floor() * base("ValourPerTenGlory");
@@ -116,8 +145,11 @@ pub(super) fn calculate(env: &mut Env) {
     if effects.boosted_intimidate_chance > 0.0 {
         // Only the debuff this skill would inflict. A separately configured
         // Intimidate need not have this skill as its source.
-        effects.boosted_intimidate_magnitude =
-            (super::setup_env::INTIMIDATE_DAMAGE_TAKEN * factor("BoostedIntimidateEffect")).floor();
+        effects.boosted_intimidate_magnitude = super::setup_env::intimidate_magnitude(
+            db,
+            cfg,
+            &["IntimidateEffect", "BoostedIntimidateEffect"],
+        );
     }
     if !db.flag(cfg, "CannotAggravate") && !db.flag(cfg, "Condition:CannotAggravate") {
         effects.attack_aggravate_chance = chance("AttackAggravateChance");

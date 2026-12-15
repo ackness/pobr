@@ -77,6 +77,7 @@ fn self_debuff_views_report_modifiers_without_changing_other_outputs() {
             "20% increased Poison Duration on you",
             "Immune to Corrupted Blood",
             "Immune to Maim",
+            "Flammability cannot be inflicted on you",
             "Immune to Hinder",
         ])
         .unwrap();
@@ -98,6 +99,7 @@ fn self_debuff_views_report_modifiers_without_changing_other_outputs() {
         ("SelfShockDuration", 70.0),
         ("CorruptedBloodImmunity", 1.0),
         ("MaimImmunity", 1.0),
+        ("FlammabilityImmunity", 1.0),
         ("HinderImmunity", 1.0),
     ] {
         assert_eq!(display_value(session.output(), id), expected, "{id}");
@@ -114,6 +116,7 @@ fn self_debuff_views_report_modifiers_without_changing_other_outputs() {
         }
     }
     assert_eq!(session.output().total_build_degen, 100.0);
+    assert_eq!(session.output().avoid_ignite, 0.0);
 
     let mut neutral = environment(&[]);
     perform(&mut neutral).unwrap();
@@ -137,7 +140,12 @@ fn self_debuff_views_report_modifiers_without_changing_other_outputs() {
         assert_eq!(display_value(&neutral.player.output, id), 100.0, "{id}");
         assert_eq!(display_value(&reduced.player.output, id), 0.0, "{id}");
     }
-    for id in ["CorruptedBloodImmunity", "MaimImmunity", "HinderImmunity"] {
+    for id in [
+        "CorruptedBloodImmunity",
+        "MaimImmunity",
+        "HinderImmunity",
+        "FlammabilityImmunity",
+    ] {
         assert_eq!(display_value(&neutral.player.output, id), 0.0);
     }
     assert_eq!(reduced.player.output.dps, neutral.player.output.dps);

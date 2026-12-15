@@ -1,5 +1,5 @@
 //! PoB2 Party transport. Text blocks remain editable and round-trip verbatim.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use pobr_calc::calc::session::PartyBuffSpec;
 use pobr_calc::calc::{BuffKind, BuffSpec};
@@ -534,7 +534,8 @@ pub fn import_member(code: &str, data: &BuildData) -> Result<PartyMember, BuildE
         ),
     );
     let mut resolved: BTreeMap<String, String> = BTreeMap::new();
-    for spec in session.party_buff_exports() {
+    let (active_buffs, expired_curses) = session.party_buff_snapshot();
+    for spec in active_buffs {
         let destination = if spec.kind == BuffKind::Curse {
             "Curse"
         } else {
@@ -611,11 +612,15 @@ pub fn import_member(code: &str, data: &BuildData) -> Result<PartyMember, BuildE
         ));
     }
     // Compute supported effects from the current build; keep other exported effects.
+    if !expired_curses.is_empty() {
+        resolved.entry("Curse".into()).or_default();
+    }
     for (name, text) in resolved {
         let existing = member.blocks.remove(&name).unwrap_or_default();
-        member
-            .blocks
-            .insert(name.clone(), merge_resolved_blocks(&name, &text, &existing));
+        let merged = merge_resolved_blocks(&name, &text, &existing, &expired_curses);
+        if !merged.is_empty() {
+            member.blocks.insert(name, merged);
+        }
     }
     if !member.blocks.contains_key("Aura") && !member.blocks.contains_key("Curse") {
         member
@@ -625,8 +630,13 @@ pub fn import_member(code: &str, data: &BuildData) -> Result<PartyMember, BuildE
     Ok(member)
 }
 
-/// Replace supported effects by name, keeping every unmodelled exported block intact.
-fn merge_resolved_blocks(destination: &str, resolved: &str, exported: &str) -> String {
+/// Replace or remove modelled effects by name and retain other exported blocks.
+fn merge_resolved_blocks(
+    destination: &str,
+    resolved: &str,
+    exported: &str,
+    expired: &BTreeSet<String>,
+) -> String {
     fn sections(text: &str, curse: bool) -> Vec<String> {
         let mut lines = text.lines().filter(|line| !line.starts_with("--- Curse"));
         if curse {
@@ -650,18 +660,38 @@ fn merge_resolved_blocks(destination: &str, resolved: &str, exported: &str) -> S
         sections
     }
     let curse = destination == "Curse";
+    // Import treats Despair and Despair_Debuff as the same curse.
+    // Replace both saved spellings before comparing the party's copies.
+    fn effect_name(name: &str, curse: bool) -> &str {
+        if curse {
+            name.trim_end_matches("_Debuff")
+        } else {
+            name
+        }
+    }
     let native = sections(resolved, curse);
     let names: Vec<_> = native
         .iter()
         .filter_map(|s| s.lines().find(|line| !line.trim().is_empty()))
+        .map(|name| effect_name(name, curse))
         .collect();
     let mut result = resolved.to_string();
     for block in sections(exported, curse) {
         if !block
             .lines()
             .find(|line| !line.trim().is_empty())
-            .is_some_and(|name| names.contains(&name))
+            .is_some_and(|name| {
+                let name = effect_name(name, curse);
+                names.contains(&name) || (curse && expired.contains(name))
+            })
         {
+            if curse && result.is_empty() {
+                let limit = exported
+                    .lines()
+                    .find(|line| !line.trim().is_empty() && !line.starts_with("--- Curse"))
+                    .unwrap_or("1");
+                result.push_str(&format!("--- Curse Limit ---\n{limit}\n"));
+            }
             result.push_str(&block);
             result.push_str("---\n");
         }

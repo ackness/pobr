@@ -88,6 +88,73 @@ fn magma_barrier_increases_block_chance() {
     );
 }
 
+#[test]
+fn shield_passives_use_final_attack_block_and_the_shield_skill_type() {
+    let run = |skill, nodes, event, extra: &[&str]| {
+        let xml = format!(
+            r#"<PathOfBuilding2>
+<Build level="80" className="Warrior" mainSocketGroup="1"/>
+<Skills><Skill enabled="true"><Gem skillId="{skill}" level="20" enabled="true"/></Skill></Skills>
+<Tree activeSpec="1"><Spec nodes="{nodes}" treeVersion="1_0"/></Tree>
+<Config><Input name="{event}" boolean="true"/></Config>
+<Items activeItemSet="1">
+<Item id="1">Rarity: NORMAL
+Splintered Tower Shield
+Implicits: 0
+</Item>
+<Item id="2">Rarity: NORMAL
+Wooden Club
+Implicits: 0
+</Item>
+<ItemSet id="1"><Slot name="Weapon 1" itemId="2"/><Slot name="Weapon 2" itemId="1"/></ItemSet>
+</Items>
+</PathOfBuilding2>"#
+        );
+        let build = parse_build(&xml).unwrap();
+        let options = DataOrchestratorOptions {
+            extra_modifier_texts: extra.iter().map(|text| (*text).to_owned()).collect(),
+            ..Default::default()
+        };
+        let output = calculate_with_data(&build, data(), &options).unwrap();
+        let damage: f64 = output.damage_components.iter().map(|part| part.avg()).sum();
+        assert!(damage > 0.0, "{skill}");
+        (output.block_chance, damage)
+    };
+
+    let shield_skill = "ShieldChargePlayer";
+    let active_block = "conditionActiveBlockedRecently";
+    let ordinary_block = "conditionBlockedAttackRecently";
+    let (_, base_damage) = run(shield_skill, "", "", &[]);
+    let (block, damage) = run(shield_skill, "45751", "", &[]);
+    assert_eq!(block, 26.0);
+    assert!((damage / base_damage - 1.50).abs() < 1e-9);
+
+    // The shield has 26% base block. Towering Shield raises it to 33% after
+    // rounding, and Mighty Tower grants 3% damage for every complete 2%.
+    for (event, extra, expected_block, expected_factor) in [
+        ("", &[][..], 26.0, 1.39),
+        (ordinary_block, &[][..], 26.0, 1.39),
+        (active_block, &[][..], 33.0, 1.48),
+        (active_block, &["+1% to Block chance"][..], 34.0, 1.51),
+        (
+            active_block,
+            &["100% increased Block Chance"][..],
+            50.0,
+            1.75,
+        ),
+    ] {
+        let (block, damage) = run(shield_skill, "10500,53823", event, extra);
+        assert_eq!(block, expected_block, "{event} {extra:?}");
+        assert!((damage / base_damage - expected_factor).abs() < 1e-9);
+    }
+
+    // Boneshatter is an attack with the same shield equipped and no ShieldSkill type.
+    let (_, base_damage) = run("BoneshatterPlayer", "", "", &[]);
+    let (block, damage) = run("BoneshatterPlayer", "10500,45751,53823", active_block, &[]);
+    assert_eq!(block, 33.0);
+    assert_eq!(damage, base_damage);
+}
+
 /// Shield bashes use their own attack time and each complete five points
 /// of the shield's defence, never the main-hand weapon or unarmed damage.
 /// Raise Shield assumes a blockable hit arrives whenever the bash can be used;

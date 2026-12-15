@@ -583,6 +583,21 @@ fn critical_spell_armour_break_uses_the_critical_share_of_physical_damage() {
     assert!(crit_physical > 0.0);
     // Boss (Rare/Unique): no rarity multiplier; 10% of the critical part.
     close(display_value(out, "ArmourBreakPerHit"), crit_physical * 0.1);
+    let increased = armour_session(
+        EnemyTier::Boss,
+        CalcConfig::spell(),
+        &[
+            lines[0],
+            lines[1],
+            "Critical Hits Break 25% increased Armour",
+            "Break 50% increased Armour",
+            "Hits Break 100 Armour",
+        ],
+    );
+    close(
+        display_value(increased.output(), "ArmourBreakPerHit"),
+        100.0 * (1.5 + 0.25 * c) + crit_physical * 0.1 * 1.75,
+    );
     // A spell that never crits breaks nothing.
     let mut no_crit = session(
         CalcConfig::spell().with_mode_effective(true),

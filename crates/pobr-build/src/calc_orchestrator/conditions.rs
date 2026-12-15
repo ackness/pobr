@@ -102,6 +102,23 @@ pub(crate) fn apply_condition_implications(mut cfg: CalcConfig) -> CalcConfig {
     if cfg.condition("EnemyIgnited") {
         cfg = cfg.with_condition("EnemyBurning", true);
     }
+    // Clearing the generic checkbox does not cancel an independently
+    // specified hit. Direct BuildConfig users bypass the input interpreter.
+    if [
+        "HitByThisEnemyRecently",
+        "BeenSavageHitRecently",
+        "TakenFireDamageFromEnemyHitRecently",
+        "StunnedRecently",
+        "HitByColdDamageRecently",
+        "HitByFireDamageRecently",
+        "HitByLightningDamageRecently",
+        "HitBySpellDamageRecently",
+    ]
+    .iter()
+    .any(|key| cfg.condition(key))
+    {
+        cfg = cfg.with_condition("BeenHitRecently", true);
+    }
     pobr_calc::calc::env_finalize::apply_past_8s_condition_implications(&mut cfg);
     cfg
 }

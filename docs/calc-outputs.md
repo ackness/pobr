@@ -231,6 +231,7 @@ AverageBurstDamage 再计一次使用的重复；CombinedAvg 与 WithIgniteDPS�
 依技能用平均伤害或 DPS 组合。IgniteDamage 等是单异常 DPS × 有效时间，不能用叠层 DPS 再乘。
 MainHandAccuracy／OffHandAccuracy 各用自己的作用域。
 Duration、DurationSecondary、AuraDuration、ReserveDuration 读取四个游戏持续时间通道，通用加成只用一次。
+永久诅咒的 Duration 沿用现有 JSON `null` 表示无穷。
 范围内部单位除以 10 为 AreaOfEffectRadiusMetres。
 PierceCount／ForkCount／ChainMax／SplitCount 共用禁止与转换规则；概率次数可为小数，无限穿透编码为 100。
 FiringRate 是装填前射速，ReloadTime 是立即装填几率折算前的装填时间。

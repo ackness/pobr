@@ -42,13 +42,15 @@ Crimson Assault 先把流血基础持续时间改为 1 秒，再应用持续时�
 
 INC 合计攻击者的 `Enemy<X>Duration`、`EnemyAilmentDuration`、`EnemyElementalAilmentDuration` 与目标的 `Self<X>Duration`、`SelfAilmentDuration`、`SelfElementalAilmentDuration`。映射包括 `shock_duration_+%`、`chill_duration_+%`、`lightning_ailment_duration_+%`、`cold_ailment_duration_+%`、`freeze_duration_+%`、`chill_and_freeze_duration_+%`；`support_pure_shock_shock_duration_+%_final` 和 `active_skill_freeze_duration_+%_final` 走 MORE。
 
-只有所选命中能够施加时才展示持续时间：感电要求非零几率；冰缓要求冰霜命中且没有 `CannotChill`；冻结要求 `FreezeBuildupAvg > 0`。引擎不由持续时间推算冻结速度或再次冻结的间隔。PoB2 没有对应的 `FreezeDuration` 输出。
+只有所选命中能够施加时才展示持续时间：感电要求非零几率，冰缓要求冰霜命中且没有 `CannotChill`，冻结要求 `FreezeBuildupAvg > 0` 或一次命中能够直接冻结。引擎不由持续时间推算冻结速度或再次冻结的间隔。PoB2 没有对应的 `FreezeDuration` 输出。
 
 冰缓与感电幅度由攻击者和目标两侧倍率相乘。`calc::ailment::effect_mod_factors` 分别读取攻击者的 `Enemy<X>Magnitude` / `AilmentMagnitude`、目标的 `Self<X>Magnitude` / `AilmentMagnitude`，每侧最低为零。`ChillEffectMod` / `ShockEffectMod` 展示乘积，中性值为 1。
 
 攻击者倍率还按暴击占比 c 加权：`(1 − c) × factor + c × factor_with_CriticalStrike`。`AilmentsAreNeverFromCrit` 下 c 为零。这样，`shock_effect_+%_with_critical_strikes` / `chill_effect_+%_with_critical_strikes` 只影响暴击部分。来源伤害仍使用现有非暴击／暴击平均近似，没有分别求两种命中的最终幅度；**没有游戏内实测**。
 
 `FreezeBuildupAvg` 表示一次成功命中平均积累了冻结门槛的百分之几：暴击加权、减免后的可冻结伤害 × `FreezeBuildupPct` × 目标 `FreezeBuildup` / `ImmobilisationBuildup` 倍率。默认来源是冰霜；`<Type>CanFreeze` 可允许其他伤害类型，例如 Pinnacle of Power。实现为 `calc::ailment::freeze_buildup_terms`，共用重度晕眩的减免后伤害。不命中或具有 `CannotFreeze` 时为零。
+
+“Freezes targets with Opening Blows” 对应 `local_always_freeze_on_opening_strike` 及其主手、副手别名。静态计算以满血目标为条件，按两手的落地命中比例加权，记录一次命中直接冻结的百分比 `EffectTerms.opening_blow_freeze_chance`。冻结时长沿用游戏表 `GameConstants.FreezeDuration` 的 4 秒基础值及通用时长修正。冻结积蓄和目标是否已冻结仍使用各自的输入。
 
 `active_skill_hit_damage_freeze_multiplier_+%_final` 提供攻击者的更多累积；Freezing Mark 的 `freezing_mark_hit_damage_freeze_multiplier_+%_final` 提供目标的 MORE。明细保留 `FreezeSourceHitAverage`、`FreezeBuildupPerDamage`、`EnemyFreezeBuildupMultiplier`；持续时间明细保留 `BaseAilmentDuration`、`AilmentDurationIncreased`、`AilmentDurationMore`、`EnemyDebuffDuration`，幅度明细保留 `AttackerChillMagnitude`、`TargetChillMagnitude`。
 
@@ -137,7 +139,7 @@ poise 计算读取 `GameConstants.HeavyStunDamageScale = 58 / 100 = 0.58`、对�
 
 `calc::effect_views` 的下列字段只是展示估计，不自动开启 Fully Broken Armour、Dazed、Maimed、Blinded 等状态。**没有游戏内实测**。
 
-- `ArmourBreakPerHit = (固定破甲 BASE + Σ 减免后伤害 × <Type>DamageAsArmourBreak / 100) × (1 + INC / 100) × MORE × 稀有度倍率`。伤害在暴击加权后、命中率之前；法术暴击破甲只用暴击份额 `c·m / (1 − c + c·m)`。关键词规定对普通怪 3 倍、魔法怪 2 倍；代码分别对 `Condition:Unique`／`Rare`／`RareOrUnique` 取 1 倍、`Condition:Magic` 取 2 倍、其余普通怪取 3 倍。`HitsToFullyBreakArmour = ceil(破甲前敌人护甲 / 每次破甲)`；`TimeToFullyBreakArmour = 次数 / 每秒成功命中数`，后者为动作速率 × 重复次数 × 命中率。来源包括 `armour_break_amount_+%`、`_vs_enemies_affected_by_ailments`、`apply_X_armour_break_on_hit`、`armour_break_{physical,fire}_damage_%_dealt_as_armour_break`、`support_increased_armour_break_armour_break_amount_+%_final`。
+- `ArmourBreakPerHit = (固定破甲 BASE + Σ 减免后伤害 × <Type>DamageAsArmourBreak / 100) × (1 + INC / 100) × MORE × 稀有度倍率`。武器局部固定破甲只计入持有该武器的手。双持时，固定破甲与按伤害换算的破甲共用两手的成功命中权重。每手伤害先按暴击加权，再计入该手的成功命中权重。法术暴击破甲只用暴击份额 `c·m / (1 − c + c·m)`。关键词规定对普通怪 3 倍、魔法怪 2 倍；代码分别对 `Condition:Unique`／`Rare`／`RareOrUnique` 取 1 倍、`Condition:Magic` 取 2 倍、其余普通怪取 3 倍。`HitsToFullyBreakArmour = ceil(破甲前敌人护甲 / 每次破甲)`；`TimeToFullyBreakArmour = 次数 / 每秒成功命中数`，后者为动作速率 × 重复次数 × 命中率。来源包括 `armour_break_amount_+%`、`_vs_enemies_affected_by_ailments`、`apply_X_armour_break_on_hit`、`armour_break_{physical,fire}_damage_%_dealt_as_armour_break`、`support_increased_armour_break_armour_break_amount_+%_final`。
 - `DazeChance` 最高 100%。`DazeUptime` / `MaimUptime` / `BlindUptime` 以 8／4／4 秒为基础，再计时长和过期速度。假设成功命中均匀到达，令 `n = rate × duration`、`k = floor(n)`、`f = n − k`、p 为每击概率，覆盖率为 `f·(1 − (1 − p)^(k+1)) + (1 − f)·(1 − (1 − p)^k)`；p=1 时即 `min(1, rate × duration)`。`maim_on_hit_%`、`attacks_chance_to_blind_on_hit_%` 只给攻击，禁止或免疫使其为零。即使估计接近 100%，也不会自动开启敌人状态。
 - `Maximum{Fire,Cold,Lightning}Infusions = 3 + 对应类型及通用追加值`，基础来自 `BaseMaximumInfusionCount`。`SurroundedRadiusMetres` 从 3 米起按面积加成缩放；`BaseRequiredEnemiesToBeConsideredSurrounded = 5`，不代表自动放置五个敌人。
 - `CurseActivationDelay` 只在选中诅咒时读取：`curse_delay_duration_ms × (1 + delay increase − activation-speed increase) × MORE`。Whispers of Doom 的 `keystone_hex_master` 给 MORE 100（双倍延迟）。

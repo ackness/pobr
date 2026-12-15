@@ -6,6 +6,7 @@
 
 use super::*;
 use pobr_data::constants::BASE_REQUIRED_ENEMIES_TO_BE_SURROUNDED;
+use pobr_data::item::EquipmentSlot;
 use pobr_data::source::{ModifierSource, SourceId, SourceKind};
 
 pub(in crate::calc) fn life_mana_pools(env: &Env) -> (f64, f64) {
@@ -256,9 +257,8 @@ impl CalculationSession {
 }
 
 /// Resolve one attack's Ancestral Boost after enabled buffs have been merged.
-/// A support is a source, not uptime. Explicit elapsed seconds describe the
-/// time since that support last boosted this skill; an explicit snapshot (or
-/// the existing Max Hit choice) can instead select an available boosted use.
+/// Explicit elapsed seconds describe the time since a periodic source last
+/// boosted this skill. A snapshot or Max Hit can select an available use directly.
 /// No attack rotation, Cry expiry, or repeat-use frequency is inferred.
 pub(in crate::calc) fn bridge_ancestral_boost(env: &mut Env) {
     let db = &env.player.mod_db;
@@ -279,8 +279,8 @@ pub(in crate::calc) fn bridge_ancestral_boost(env: &mut Env) {
         // while supplying only its Strike/Slam subtype.
         // Vendor also excludes OtherThingUsesSkill, which the game's
         // ActiveSkillType table does not have (no skill carries it).
-        let eligible = (cfg.flags.intersects(ModFlags::ATTACK) || has_type(SkillTypes::ATTACK))
-            && (strike || slam || special)
+        let self_used_attack = (cfg.flags.intersects(ModFlags::ATTACK)
+            || has_type(SkillTypes::ATTACK))
             && !cfg.skill_types_intersect(
                 SkillTypes::TRIGGERED
                     | SkillTypes::USED_BY_PROXY
@@ -306,17 +306,61 @@ pub(in crate::calc) fn bridge_ancestral_boost(env: &mut Env) {
         };
         // The optional input must stay optional: an absent timer does not
         // mean that the support is ready, nor that an attack just consumed it.
-        let timed_ready = cfg
-            .multiplier_if_set("AncestralBoostElapsedSeconds")
-            .map(|seconds| {
-                seconds.is_finite() && seconds >= 0.0 && interval > 0.0 && seconds >= interval
-            });
+        let elapsed = cfg.multiplier_if_set("AncestralBoostElapsedSeconds");
+        let periodic_ready = |interval: f64| {
+            interval > 0.0
+                && interval.is_finite()
+                && elapsed.map_or(snapshot, |seconds| {
+                    seconds.is_finite() && seconds >= interval
+                })
+        };
+        let skill_allows_boost = !cfg
+            .skill_type_table
+            .from_name("CannotSpiritStrike")
+            .is_some_and(has_type);
+        let primary_sources_ready = self_used_attack
+            && skill_allows_boost
+            && !cfg.skip_primary_ancestral_boost_sources
+            && (sum("GuidedHandBoostWindow") > 0.0
+                || (strike
+                    && db.max_scaled_by_name(
+                        ModType::Base,
+                        cfg,
+                        &["PeriodicStrikeBoostCooldown"],
+                        |modifier, cooldown| {
+                            // The identical implicit text is local to the weapon
+                            // supplying the Strike. A passive has no weapon slot.
+                            let slot = modifier.origin.as_ref().and_then(|o| o.slot.as_deref());
+                            let local_hand = match slot {
+                                Some(slot) if slot == EquipmentSlot::Weapon1.id() => {
+                                    Some(crate::HandTag::MainHand)
+                                }
+                                Some(slot) if slot == EquipmentSlot::Weapon2.id() => {
+                                    Some(crate::HandTag::OffHand)
+                                }
+                                _ => None,
+                            };
+                            let weapon_used = local_hand.is_none_or(|label| {
+                                env.hand_sources.iter().any(|hand| {
+                                    hand.label == label
+                                        && hand.weapon.flags.intersects(ModFlags::WEAPON)
+                                })
+                            });
+                            if weapon_used && periodic_ready(cooldown) {
+                                cooldown
+                            } else {
+                                0.0
+                            }
+                        },
+                    ) > 0.0));
         let cry_targets = sum("AncestralCryStrikeTargets");
         let cry_active = (strike || slam) && cry_targets > 0.0;
+        let support_ready = source && elapsed.map_or(snapshot, |_| periodic_ready(interval));
+        let skill_sources_ready = (strike || slam || special) && (cry_active || support_ready);
         (
-            eligible
+            self_used_attack
                 && requested != Some(false)
-                && (cry_active || (source && timed_ready.unwrap_or(snapshot))),
+                && (primary_sources_ready || skill_sources_ready),
             if cry_active { cry_targets } else { 2.0 },
         )
     };

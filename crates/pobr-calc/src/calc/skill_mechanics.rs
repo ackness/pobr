@@ -934,6 +934,51 @@ pub struct SkillDurations {
     pub reservation: f64,
 }
 
+fn is_timed_curse(cfg: &CalcConfig) -> bool {
+    cfg.skill_types_contain(SkillTypes::APPLIES_CURSE | SkillTypes::DURATION)
+        && !cfg.skill_types_intersect(SkillTypes::AURA)
+}
+
+/// Game stat `curses_never_expire` removes the timer on curses the caster inflicts.
+pub(super) fn curse_never_expires(db: &ModDb, cfg: &CalcConfig) -> bool {
+    is_timed_curse(cfg) && db.flag(cfg, "CursesNeverExpire")
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum CurseDurationState {
+    Active,
+    HalfExpired,
+    Expired,
+}
+
+impl CurseDurationState {
+    pub(super) fn apply(self, cfg: &mut CalcConfig) {
+        cfg.set_pass_condition(
+            super::PassCondition::CurseDurationHalfExpired,
+            self == Self::HalfExpired,
+        );
+    }
+}
+
+/// Read the explicit percentage for the game stat `while_curse_is_50%_expired_curse_effect_+%`.
+pub(super) fn curse_duration_state(
+    db: &ModDb,
+    enemy: &ModDb,
+    cfg: &CalcConfig,
+) -> CurseDurationState {
+    if !cfg.mode_effective || !is_timed_curse(cfg) || curse_never_expires(db, cfg) {
+        return CurseDurationState::Active;
+    }
+    let elapsed = enemy.sum_by_name(ModType::Base, cfg, &["Multiplier:CurseDurationExpired"]);
+    if !elapsed.is_finite() || elapsed < 50.0 {
+        CurseDurationState::Active
+    } else if elapsed < 100.0 {
+        CurseDurationState::HalfExpired
+    } else {
+        CurseDurationState::Expired
+    }
+}
+
 /// The exact duration terms used by both calculation and the detail panel.
 #[derive(Debug, Clone, Copy)]
 pub struct DurationTerms {
@@ -1142,7 +1187,8 @@ pub fn projectile_behavior_counts(db: &ModDb, enemy: &ModDb, cfg: &CalcConfig) -
         cannot_pierce: !projectile || flag("CannotPierce"),
         pierce_all_targets: flag("PierceAllTargets") || enemy.flag(cfg, "AlwaysPierceSelf"),
         pierce_count: pierce.ceil() as u32,
-        cannot_fork: !projectile || flag("CannotFork"),
+        // Read the restriction so the ledger can report unmet skill requirements.
+        cannot_fork: flag("CannotFork") || !projectile,
         fork_once: flag("ForkOnce"),
         fork_twice: flag("ForkTwice"),
         fork_count_max: sum("ForkCountMax").max(0.0) as u32,

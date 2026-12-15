@@ -309,7 +309,14 @@ fn armour_defence(db: &ModDb, cfg: &CalcConfig, category: HitCategory, critical:
         (_, true) => &["ArmourDefense", "ArmourDefenseAgainstCriticalHits"],
         (_, false) => &["ArmourDefense"],
     };
-    db.max_of_by_name(ModType::Base, cfg, names) / 100.0
+    let mut bonus = db.max_of_by_name(ModType::Base, cfg, names);
+    // Impenetrable Shell checks the attacker at the incoming hit. Six
+    // metres is an excluded boundary (ten game distance units per metre).
+    if cfg.skill_distance.is_some_and(|distance| distance > 60.0) {
+        bonus =
+            bonus.max(db.max_of_by_name(ModType::Base, cfg, &["ArmourDefenseAgainstDistantHits"]));
+    }
+    bonus / 100.0
 }
 
 fn effective_applied_armour_with_defence(

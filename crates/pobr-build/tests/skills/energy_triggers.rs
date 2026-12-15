@@ -1326,6 +1326,104 @@ fn manual_invocation_cadence_caps_energy_throughput() {
 }
 
 #[test]
+fn ritual_cadence_caps_invoked_spells_without_assuming_energy() {
+    use pobr_build::diagnose;
+    use pobr_build::usage::{LineStatus, line_usage};
+
+    // PassiveSkills node 11230 carries keystone_auto_invocation. Its two-second
+    // interval and 50% less spent apply to spells invoked by the meta gem.
+    let allocate = |xml: &str| {
+        xml.replace(
+            "</PathOfBuilding2>",
+            r#"<Tree activeSpec="1"><Spec nodes="11230" treeVersion="1_0"/></Tree></PathOfBuilding2>"#,
+        )
+    };
+    let data = data();
+    let meta = "MetaElementalInvocationPlayer";
+    let xml = meta_xml(meta, &[spark()], &[]);
+    let low = options(MONSTER.0, &["100% chance to Shock"]);
+    let plain = calculate(data, &xml, &low);
+    let automatic = calculate(data, &allocate(&xml), &low);
+    let terms = automatic.energy_trigger.as_ref().unwrap();
+    assert_eq!(terms.maximum_energy, 500.0);
+    assert_eq!(terms.energy_per_trigger, 120.0);
+    assert_eq!(automatic.energy_per_trigger_event, 1.68);
+    assert_eq!(
+        automatic.energy_per_trigger_event,
+        plain.energy_per_trigger_event
+    );
+    assert_eq!(automatic.trigger_rate_cap, 2.0);
+    assert!(2.0 * plain.skill_trigger_rate < 0.5);
+    assert!((automatic.skill_trigger_rate - 2.0 * plain.skill_trigger_rate).abs() <= 2e-9);
+    assert_eq!(automatic.total_hit_avg, plain.total_hit_avg);
+    assert!((automatic.dps / plain.dps - 2.0).abs() < 1e-8);
+
+    let high = options(
+        BOSS.0,
+        &[
+            "100% chance to Shock",
+            "Meta Skills gain 10000% increased Energy",
+        ],
+    );
+    let manual_zero = meta_xml(meta, &[spark()], &[("energyInvocationUsesPerSecond", 0.0)]);
+    let high_xml = allocate(&manual_zero);
+    let capped = calculate(data, &high_xml, &high);
+    assert!(capped.energy_trigger.as_ref().unwrap().energy_limited_rate > 2.0);
+    // Elemental Invocation's description permits repeated spells per use.
+    // Four 120-Energy cycles fit in 500 Energy at each two-second opportunity.
+    assert_eq!(capped.trigger_rate_cap, 2.0);
+    assert_eq!(capped.skill_trigger_rate, 2.0);
+    assert_eq!(capped.effective_action_rate, 2.0);
+
+    // Keep the same Energy supply and cost to isolate a synthetic single-cycle
+    // Invocation. The Invocation type and capacity alone cannot grant repeats.
+    let mut single_cycle_data = data.clone();
+    single_cycle_data
+        .granted_effects
+        .get_mut(meta)
+        .unwrap()
+        .active_skill = Some("test_single_cycle_invocation".into());
+    let single = calculate(&single_cycle_data, &high_xml, &high);
+    assert_eq!(single.trigger_rate_cap, 0.5);
+    assert_eq!(single.skill_trigger_rate, 0.5);
+    assert!((capped.dps / single.dps - 4.0).abs() < 1e-8);
+
+    let no_source = allocate(&meta_xml(meta, &[], &[]));
+    let build = parse_build(&no_source).unwrap();
+    let missing = calculate(data, &no_source, &high);
+    let terms = missing.energy_trigger.as_ref().unwrap();
+    assert_eq!(terms.missing_source, Some("EnergyNeedsAilments"));
+    assert!(!terms.at_own_rate);
+    assert_eq!(missing.skill_trigger_rate, 0.0);
+    assert_eq!(missing.combined_dps, 0.0);
+    assert!(missing.total_hit_avg > 0.0);
+    let diagnosis = diagnose(&build, data, &high).unwrap();
+    assert!(
+        line_usage(&diagnosis, &build, data)
+            .lines
+            .iter()
+            .any(|line| {
+                line.source_id.as_deref() == Some("node.11230")
+                    && line
+                        .text
+                        .as_deref()
+                        .is_some_and(|text| text.contains("cannot gain"))
+                    && line.status == LineStatus::Unmodelled
+            })
+    );
+
+    for xml in [
+        build_xml(&[], &[spark()], COMET),
+        build_xml(&[], &[gem("CometPlayer", "Comet")], OTHER),
+    ] {
+        let unrelated = calculate(data, &xml, &high);
+        let allocated = calculate(data, &allocate(&xml), &high);
+        assert_eq!(allocated.energy_trigger, unrelated.energy_trigger);
+        assert_eq!(allocated.dps, unrelated.dps);
+    }
+}
+
+#[test]
 fn invocation_spell_crit_damage_and_damage_require_both_invocation_and_spell() {
     use pobr_build::calculate_with_data_session;
 

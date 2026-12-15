@@ -32,6 +32,14 @@ const RAGE_SOURCE: &str = "Rage";
 /// Applies the character's Rage. Does nothing out of combat or for a
 /// character that cannot gain Rage.
 pub fn apply_rage(env: &mut Env) {
+    if !env.player.mod_db.flag(&env.cfg, "Condition:CanGainRage")
+        && let Some(slot) = super::utility::rage_charm_source(env)
+    {
+        let origin = ModifierSource::new(super::constants::flask_charm_source(slot));
+        env.player
+            .mod_db
+            .add_mod(Modifier::flag("Condition:CanGainRage").with_origin(origin));
+    }
     apply_actor_rage(&mut env.player.mod_db, &mut env.cfg);
 }
 
@@ -84,20 +92,9 @@ impl RageState {
     }
 }
 
-/// An actor's Rage, or `None` out of combat or when it cannot gain Rage.
-pub(crate) fn rage_state(db: &ModDb, cfg: &CalcConfig) -> Option<RageState> {
-    if !cfg.mode_combat {
-        return None;
-    }
-    let rage_name = ["RageRegen"];
-    let can_gain = db.flag(cfg, "Condition:CanGainRage")
-        || cfg.condition("CanGainRage")
-        || db.sum_by_name(ModType::Base, cfg, &rage_name) > 0.0
-        || db.sum_by_name(ModType::Base, cfg, &["RageOnLifeFlaskExpiry"]) > 0.0;
-    if !can_gain {
-        return None;
-    }
-
+/// Current and maximum Rage for a source that can grant it. A charm's
+/// per-use view queries these without applying a Rage buff to the actor.
+pub(super) fn rage_amounts(db: &ModDb, cfg: &CalcConfig) -> (f64, f64) {
     let scaled = |name: &str, base: f64| {
         let names = [name];
         (base + db.sum_by_name(ModType::Base, cfg, &names))
@@ -117,7 +114,24 @@ pub(crate) fn rage_state(db: &ModDb, cfg: &CalcConfig) -> Option<RageState> {
     let stated = db.sum_by_name(ModType::Base, &stated_cfg, &["Multiplier:RageStack"])
         + cfg.multiplier("RageStack");
     let rage = stated.clamp(minimum, maximum);
+    (rage, maximum)
+}
 
+/// An actor's Rage, or `None` out of combat or when it cannot gain Rage.
+pub(crate) fn rage_state(db: &ModDb, cfg: &CalcConfig) -> Option<RageState> {
+    if !cfg.mode_combat {
+        return None;
+    }
+    let rage_name = ["RageRegen"];
+    let can_gain = db.flag(cfg, "Condition:CanGainRage")
+        || cfg.condition("CanGainRage")
+        || db.sum_by_name(ModType::Base, cfg, &rage_name) > 0.0
+        || db.sum_by_name(ModType::Base, cfg, &["RageOnLifeFlaskExpiry"]) > 0.0;
+    if !can_gain {
+        return None;
+    }
+
+    let (rage, maximum) = rage_amounts(db, cfg);
     let effect_names = ["RageEffect"];
     let effective = db.override_(cfg, "RageEffect").unwrap_or_else(|| {
         (rage

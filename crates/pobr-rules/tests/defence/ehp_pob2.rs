@@ -1247,6 +1247,157 @@ fn sorcery_ward_uses_the_same_cap_for_hit_pool_max_hit_and_ehp() {
     }
 }
 
+fn defiance_env(roll: u8, hit: f64, energy_shield: f64, mut mods: Vec<Modifier>) -> Env {
+    if roll > 0 {
+        let parsed = crate::support::parse_mod(&format!(
+            "Recover {roll}% of Missing Life before being Hit by an Enemy"
+        ))
+        .unwrap();
+        assert!(parsed.unparsed.is_none());
+        mods.extend(parsed.mods);
+    }
+    mods.push(Modifier::flag("CannotEvade"));
+    let mut env = player_with(
+        ActorBaseStats {
+            life: 1000.0,
+            energy_shield,
+            ..Default::default()
+        },
+        mods,
+    );
+    env.enemy.mod_db.add_list([
+        Modifier::number("EnemyPhysicalDamage", ModType::Base, hit),
+        Modifier::number("EnemyHitCategory", ModType::Override, 2.0),
+        Modifier::flag("NeverCrit"),
+    ]);
+    env
+}
+
+#[test]
+fn defiance_of_destiny_recovers_actual_missing_life_before_enemy_hits() {
+    let run = |roll, hit, low_life, mods| {
+        let mut env = defiance_env(roll, hit, 0.0, mods);
+        env.cfg.assume_low_life = low_life;
+        perform(&mut env).unwrap();
+        env.player.output
+    };
+
+    let unequipped = run(0, 450.0, false, vec![]);
+    let low_roll = run(20, 450.0, false, vec![]);
+    let high_roll = run(30, 450.0, false, vec![]);
+    assert_eq!(unequipped.total_ehp, 1000.0);
+    // At 20%, the first two hits leave 550 and 190 Life. The third
+    // starts at 352 Life and kills. At 30%, the hit remainders are
+    // 550, 235 and 14.5, and the fourth hit starts at 310.15 Life.
+    assert_eq!(low_roll.total_ehp, 1252.0);
+    assert_eq!(high_roll.total_ehp, 1660.15);
+    assert_eq!(high_roll.life_recoverable, unequipped.life_recoverable);
+    assert_eq!(
+        high_roll.life_regen_recovery,
+        unequipped.life_regen_recovery
+    );
+    assert_eq!(high_roll.physical_max_hit, unequipped.physical_max_hit);
+    assert_eq!(run(30, 1200.0, false, vec![]).total_ehp, 1000.0);
+    // The Low Life snapshot caps recovery at 350. Two hits leave 175
+    // and 52.5, and the third starts at 141.75 and kills.
+    assert_eq!(run(30, 175.0, true, vec![]).total_ehp, 491.75);
+    assert_eq!(run(30, 450.0, false, widow_mods()).total_ehp, 1000.0);
+    for flag in ["CannotGainLife", "CannotRecoverLifeOutsideLeech"] {
+        let disabled = run(30, 450.0, false, vec![Modifier::flag(flag)]);
+        assert_eq!(disabled.total_ehp, unequipped.total_ehp, "{flag}");
+    }
+    let sustained = run(30, 250.0, false, vec![]);
+    assert!(sustained.number_of_damaging_hits.is_infinite());
+    assert!(sustained.number_of_mitigated_hits.is_infinite());
+    assert!(sustained.total_ehp.is_infinite());
+}
+
+#[test]
+fn defiance_of_destiny_simulates_beyond_a_long_shield_drain() {
+    let mut sustained = defiance_env(30, 1.0, 1100.0, vec![]);
+    perform(&mut sustained).unwrap();
+    assert!(
+        sustained
+            .player
+            .output
+            .number_of_damaging_hits
+            .is_infinite()
+    );
+    assert!(sustained.player.output.total_ehp.is_infinite());
+
+    // ES consumes 1100 full hits and the first 125 damage of hit 1101.
+    // Hits 1101–1103 leave 675, 322.5, and 75.75 Life. The lethal hit
+    // starts at 353.025, and recoup sees its full damage.
+    let mut finite = defiance_env(30, 450.0, 495_125.0, vec![]);
+    perform(&mut finite).unwrap();
+    assert_eq!(finite.player.output.total_ehp, 496_703.025);
+    assert_eq!(
+        finite.player.output.ehp_terms.unwrap().recoupable_total,
+        1104.0 * 450.0
+    );
+}
+
+#[test]
+fn defiance_of_destiny_outlasts_a_large_mana_pool_against_small_hits() {
+    let hit = TypedDamage {
+        physical: 1.0,
+        ..Default::default()
+    };
+    let pools = PoolState {
+        life: 1000.0,
+        mana: 1_000_000.0,
+        ..Default::default()
+    };
+    let ctx = PoolCtx {
+        max_life: 1000.0,
+        mom_shared: 50.0,
+        ..Default::default()
+    };
+    let params = EhpLoopParams {
+        life_recovery_before_hit: 0.30,
+        ..default_params()
+    };
+    assert!(number_of_hits_to_die(&hit, &pools, &ctx, &params).is_infinite());
+
+    // At 100% Mind over Matter, 4096 full hits drain Mana. The next two
+    // hits leave 500 and 150 Life. The last starts at 405 before overkill.
+    let hit = TypedDamage {
+        physical: 500.0,
+        ..Default::default()
+    };
+    let pools = PoolState {
+        mana: 2_048_000.0,
+        ..pools
+    };
+    let ctx = PoolCtx {
+        mom_shared: 100.0,
+        ..ctx
+    };
+    let hits = number_of_hits_to_die(&hit, &pools, &ctx, &params);
+    assert!((hits - 4098.81).abs() < 1e-8, "{hits}");
+}
+
+#[test]
+fn defiance_of_destiny_folds_random_block_into_attempts() {
+    let mut env = defiance_env(
+        30,
+        400.0,
+        0.0,
+        vec![
+            Modifier::number("ShieldBlockChance", ModType::Base, 50.0),
+            Modifier::number("LifeOnBlock", ModType::Base, 100.0),
+        ],
+    );
+    perform(&mut env).unwrap();
+    let out = env.player.output;
+    assert_eq!(out.effective_block_chance, 50.0);
+    // The unblocked hits leave 600, 320, and 124 Life. Hit four starts
+    // at 386.8 and kills, for 3.967 hit-equivalents before accounting for block.
+    assert!((out.number_of_damaging_hits - 3.967).abs() < 1e-9);
+    assert!((out.number_of_mitigated_hits - 7.934).abs() < 1e-9);
+    assert_eq!(out.total_ehp, 3173.6);
+}
+
 /// End to end (setup_enemy injects the placeholder → perform): all new fields are
 /// produced, and the F-3 switchover invariant holds — canonical `total_ehp` ==
 /// `total_ehp_pob2`.

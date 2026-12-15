@@ -50,6 +50,7 @@ pub fn view_names(stat: &str) -> &'static [&'static str] {
         ],
         "CorruptedBloodImmunity" => &["CorruptedBloodImmune"],
         "MaimImmunity" => &["MaimImmune"],
+        "FlammabilityImmunity" => &["FlammabilityImmune"],
         "HinderImmunity" => &["HinderImmune"],
         _ => &[],
     }
@@ -95,6 +96,7 @@ pub(super) fn calculate_views(env: &mut Env) {
     out.self_shock_duration = percent("SelfShockDuration");
     out.corrupted_blood_immunity = db.flag(cfg, "CorruptedBloodImmune");
     out.maim_immunity = db.flag(cfg, "MaimImmune");
+    out.flammability_immunity = db.flag(cfg, "FlammabilityImmune");
     out.hinder_immunity = db.flag(cfg, "HinderImmune");
 }
 

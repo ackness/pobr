@@ -957,6 +957,13 @@ fn compile_literal_tag(tag: &TemplateTagDef, skill_type_table: &SkillTypeTable) 
                 .any(|known| known.id() == slot)
                 .then_some(ModTag::SlotName(slot))
         }
+        "SourceSlot" => {
+            let slot = slot_name_to_id(&scalar_text(tag.fields.get("slotName")?)?);
+            EquipmentSlot::ALL
+                .into_iter()
+                .find(|known| known.id() == slot)
+                .map(ModTag::SourceSlot)
+        }
         "MultiplierThreshold" => {
             // Literal var/threshold/upper (vendor's `thresholdVar`/`actor`
             // shapes are skipped). upper defaults to false, matching

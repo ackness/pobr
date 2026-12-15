@@ -126,6 +126,8 @@ Blighted Blade 只在所选匕首攻击满足伏击条件时提供施加凋零�
 
 Mark Effect（`mark_effect_+%`）缩放敌人身上的标记，也缩放 Freezing/Voltaic Mark 给玩家的额外伤害 buff。后者仍假设 buff 当前激活，不估计触发率或覆盖率。自身 buff 用 `CurseBuff`，同名不叠加，按已有整数截断：30% 在 12% increased 下为 33%，21% 下为 36%。队伍导出保留施法者的 Mark Effect。钉定导出器将此文本读为无消费者的 `LocalEffect`，所以规则为 `absent`；依据为游戏 stat 和技能效果，未做游戏内测量。
 
+`curses_never_expire` 使施法者施加的计时诅咒永久持续。有效模式下，`multiplierCurseDurationExpiredOnEnemy` 表示计时诅咒已过的百分比。达到 100% 时，诅咒到期并从敌人身上移除。已过 50% 至不足 100% 时，`while_curse_is_50%_expired_curse_effect_+%` 提高诅咒效果。队伍导出按施法方的输入保存当前有效的诅咒及效果倍率，收方只应用自己的目标减益修正。静态计算不估计诅咒经过的时间。
+
 条件伤害按已有状态计算。`conditionEnemyFrozen` / `conditionEnemyPinned` 由 `config_resolve::bridge_enemy_conditions` 传入；拥有冻结／钉住来源不自动设置敌人状态。启用 Herald 会在 `calc_orchestrator::inject` 设置 `AffectedByHeraldofAsh` / `AffectedByHeraldofThunder`，Coming Calamity 的 40% 元素加成必须匹配 Herald。所选触发效果由 `prepare::stage_resolve_main_skill` 标为 `Triggered`。Asphyxia's Wrath 等附加攻击伤害只给攻击。
 
 Daze 时长、攻击 Maim 几率见[命中效果视图](ailments.md#破甲与命中效果视图)，临近钉住门槛与时长见[Pin](ailments.md#晕眩钉住与-poise)。依据为 `base/stats.json` 中 `damage_+%_vs_frozen_enemies`、`bleeding_magnitude_+%_against_pinned_enemies`、`triggered_spell_spell_damage_+%`、`hit_damage_stun_multiplier_+%`、`daze_duration_+%`、`maim_on_hit_%`、`pin_almost_pinned_enemies`，及天赋 Coming Calamity、Seeing Stars、Maiming Strike、Constricting Command。Daze 时长和攻击 Maim 规则为 `absent`。
@@ -213,7 +215,9 @@ DoT 类型标记只来自当前武器组可用的来源。猛扑的掠食者印�
 
 `skillForkCount` / `skillPierceCount` 分别成为 `ForkedCount` / `PiercedCount`，由 `skill_mechanics::snapshot_projectile_interactions_taken` 限制到技能实际可用次数。未填或填零表示初次命中，没有来源时填更大数字也无效。[Fork](https://poe2db.tw/us/Fork) 分叉后 30% less、[Pierce I](https://poe2db.tw/us/Pierce_I) 穿透后 20% less 通过这些状态生效；它们不是对第一次命中的惩罚，也不是额外命中数。
 
-近距离穿透按 `enemyDistance <= 30`（3 米）提供 `PierceChance`；有效模式未填距离时通常使用 20（2 米），因此会生效。箭矢距离暴击天赋 11526 按 `40% × clamp(enemyDistance / 70, 0, 1)` 增加暴击率，到 7 米封顶，默认 2 米时为 `40% × 20/70`。箭矢加成按距离线性插值是当前模型，未做游戏内路径／时序测量。距离是单目标配置，不是投射物路径模拟；回归见 [passive_tree_coverage.rs](../../crates/pobr-build/tests/skills/passive_tree_coverage.rs)。
+近距离穿透按 `enemyDistance <= 30`（3 米）提供 `PierceChance`。有效模式未填距离时通常使用 20（2 米），因此会生效。
+
+当前天赋树的 Sniper（11526）对箭矢投射物命中提供 `50% × clamp(enemyDistance / 70, 0, 1)` increased 暴击伤害加成，到 7 米封顶。技能用所选 stat set 的 `skill_can_fire_arrows` 区分箭矢，例如冰霜射击的碎片没有此标记。单目标计算用 `enemyDistance` 表示飞行距离，沿用线性插值假设。游戏表给出上限和封顶距离，插值曲线未经游戏内实测。[回归用例](../../crates/pobr-build/tests/skills/passive_tree_coverage.rs)
 
 容量展示也不等于击中次数：`PierceCount` 将穿透几率按 `PierceChance / 100` 并入，全部穿透用 100 作为展示约定；Fork/Chain/Split/Bounce 各遵守禁止标志和对应容量。引擎不会据此假设同一敌人被额外命中，也不会把“分叉时几率多一个投射物”当成 DPS 倍率，该事件仍为 `unmodelled`。
 

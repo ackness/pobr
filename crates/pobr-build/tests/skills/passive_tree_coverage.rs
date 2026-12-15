@@ -357,6 +357,88 @@ Implicits: 0
     }
 }
 
+#[test]
+fn sniper_critical_damage_scales_only_arrow_hits_with_distance() {
+    let data = data();
+    let run = |skill: &str, stat_set: u32, weapon: &str, distance: Option<f64>, allocated: bool| {
+        let config = distance.map_or_else(String::new, |distance| {
+            format!(r#"<Input name="enemyDistance" number="{distance}"/>"#)
+        });
+        let nodes = if allocated { "11526" } else { "" };
+        let build = parse_build(&format!(
+            r#"<PathOfBuilding2><Build level="90" className="Ranger" mainSocketGroup="1"/>
+<Skills><Skill mainActiveSkill="1"><Gem skillId="{skill}" level="20" statSetIndex="{stat_set}"/></Skill></Skills>
+<Items activeItemSet="1"><Item id="1">Rarity: NORMAL
+{weapon}
+</Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet></Items>
+<Tree activeSpec="1"><Spec nodes="{nodes}"/></Tree><Config>{config}</Config></PathOfBuilding2>"#
+        ))
+        .unwrap();
+        let options = DataOrchestratorOptions {
+            mode_effective: true,
+            ..Default::default()
+        };
+        calculate_with_data_session(&build, data, &options).unwrap()
+    };
+
+    // PassiveSkills 11526 and the game stat description give a cap of 50% at 7 m.
+    for (distance, increased) in [
+        (None, 0.5 * 20.0 / 70.0),
+        (Some(0.0), 0.0),
+        (Some(35.0), 0.25),
+        (Some(70.0), 0.5),
+        (Some(100.0), 0.5),
+    ] {
+        let plain = run("IceShotPlayer", 1, "Crude Bow", distance, false);
+        let sniper = run("IceShotPlayer", 1, "Crude Bow", distance, true);
+        let expected = 1.0 + (plain.output().crit_multiplier - 1.0) * (1.0 + increased);
+        let actual = sniper.output().crit_multiplier;
+        assert!(
+            (actual - expected).abs() < 1e-9,
+            "{distance:?}: {actual} vs {expected}"
+        );
+        assert_eq!(sniper.output().crit_chance, plain.output().crit_chance);
+        if distance == Some(70.0) {
+            assert!(plain.output().dps > 0.0 && sniper.output().dps > plain.output().dps);
+            let mut origins = sniper
+                .mod_db()
+                .named("CriticalStrikeMultiplier")
+                .filter_map(|modifier| modifier.origin.as_ref())
+                .filter(|origin| origin.source_id.id == "node.11526");
+            let origin = origins
+                .next()
+                .expect("Sniper modifier has a passive source");
+            assert_eq!(
+                origin.raw_text.as_deref(),
+                Some(data.passive_nodes[&11526].stats.join(" ").as_str())
+            );
+            assert!(origins.next().is_none(), "Sniper was stored more than once");
+        }
+    }
+
+    // The second Ice Shot stat set creates projectiles from the same bow,
+    // but its shards lack the game's skill_can_fire_arrows stat.
+    for (skill, stat_set, weapon) in [
+        ("IceShotPlayer", 2, "Crude Bow"),
+        ("FireballPlayer", 1, "Crude Bow"),
+        ("EarthquakePlayer", 1, "Felled Greatclub"),
+    ] {
+        let plain = run(skill, stat_set, weapon, Some(70.0), false);
+        let sniper = run(skill, stat_set, weapon, Some(70.0), true);
+        assert!(plain.output().dps > 0.0, "{skill} stat set {stat_set}");
+        assert_eq!(
+            sniper.output().crit_multiplier,
+            plain.output().crit_multiplier,
+            "{skill} stat set {stat_set}"
+        );
+        assert_eq!(
+            sniper.output().dps,
+            plain.output().dps,
+            "{skill} stat set {stat_set}"
+        );
+    }
+}
+
 /// "Projectiles that have Forked deal 30% less Damage" (Fork) and "Projectiles that have Pierced deal 20% less
 /// Damage" (Pierce I; the other Pierce sources are increases) read the configured "# of times Skill has Forked/Pierced", at most what the skill can do. With
 /// no count the hit is the first one and neither applies. They used to be dropped with a "conditional numerical

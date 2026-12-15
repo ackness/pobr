@@ -24,8 +24,25 @@ impl UtilityItemSpec {
             && db.flag(cfg, "NonUniqueLifeFlasksConstant")
     }
 
+    fn capacity(&self, db: &ModDb, cfg: &CalcConfig) -> (f64, f64, f64) {
+        let names = [local_name(&self.slot, "FlaskCharges")];
+        let base = self.base.charges_max + sum(db, cfg, ModType::Base, &names);
+        let modifier = factor(db, cfg, &names);
+        (base, modifier, (base * modifier).floor().max(0.0))
+    }
+
+    fn charge_cost(&self, db: &ModDb, cfg: &CalcConfig, names: &[String]) -> (f64, f64, f64) {
+        let local = (self.base.charges_used
+            * factor(db, cfg, &[local_name(&self.slot, "FlaskChargesUsed")]))
+        .floor();
+        let modifier = factor(db, cfg, names);
+        (local, modifier, (local * modifier).floor().max(0.0))
+    }
+
     fn can_use(&self, db: &ModDb, cfg: &CalcConfig) -> bool {
-        !db.flag(cfg, &local_name(&self.slot, "UtilityCannotBeUsed"))
+        // Oasis overrides the slot limit even on a belt that grants Charm slots.
+        !(self.is_charm && db.override_(cfg, "CharmLimit") == Some(0.0))
+            && !db.flag(cfg, &local_name(&self.slot, "UtilityCannotBeUsed"))
             && (self.is_charm || self.base.life <= 0.0 || !db.flag(cfg, "CannotUseLifeFlasks"))
     }
 }
@@ -69,6 +86,7 @@ pub const FLASK_STATS: &[&str] = &[
     "GuardDuration",
     "GuardOnUse",
     "GuardOnUseDuration",
+    "CompanionLifeRecoveryOnUse",
     "LifeRecoveryCanOverflow",
     "EnergyShieldRecovery",
     "EnergyShieldInstantRecovery",
@@ -88,6 +106,7 @@ pub const FLASK_STATS: &[&str] = &[
 ];
 
 pub const CHARM_STATS: &[&str] = &[
+    "RageOnUse",
     "FrenzyChargesOnUse",
     "LifeRecoveryOnUse",
     "ManaRecoveryOnUse",
@@ -137,6 +156,7 @@ pub fn is_local_property(name: &str, text: &str) -> bool {
         name,
         "UtilityLifeOnUse"
             | "UtilityFrenzyChargesOnUse"
+            | "UtilityMaximumRageOnUse"
             | "UtilityManaOnUse"
             | "UtilityLifeFromManaFlaskPercent"
             | "UtilityManaFromLifeFlaskPercent"
@@ -318,14 +338,7 @@ pub(crate) fn snapshot_flask_charges_consumed(env: &mut Env) {
                         item.base.mana > 0.0
                     }
             })
-            .map(|item| {
-                let slot = item.slot.replace(' ', "");
-                let names = vec![local_name(&slot, "FlaskCharges")];
-                let charges_base =
-                    item.base.charges_max + sum(db, &query_cfg, ModType::Base, &names);
-                let charges_mod = factor(db, &query_cfg, &names);
-                (charges_base * charges_mod).floor().max(0.0)
-            })
+            .map(|item| item.capacity(db, &query_cfg).2)
             .fold(0.0_f64, f64::max);
         let consumed = (max_charges * pct / 100.0).floor().max(0.0);
         if consumed > 0.0 {
@@ -335,6 +348,27 @@ pub(crate) fn snapshot_flask_charges_consumed(env: &mut Env) {
     for (mult_key, consumed) in updates {
         env.cfg.multipliers.insert(mult_key.into(), consumed);
     }
+}
+
+/// A usable charm is a possible source for explicitly configured combat
+/// Rage. Merely equipping one never grants any current Rage.
+pub(super) fn rage_charm_source(env: &Env) -> Option<&str> {
+    let db = &env.player.mod_db;
+    for item in env.utility_items.iter().filter(|item| item.is_charm) {
+        let grant = local_name(&item.slot, "UtilityMaximumRageOnUse");
+        if !db.has_name(&grant) {
+            continue;
+        }
+        let cfg = &query_config(&env.cfg);
+        if item.can_use(db, cfg)
+            && charm_slot_in_pack(&item.slot, super::env_finalize::charm_slots(db, cfg))
+            && sum(db, cfg, ModType::Base, &[grant]) > 0.0
+            && item.capacity(db, cfg).2 >= item.charge_cost(db, cfg, &["CharmChargesUsed".into()]).2
+        {
+            return Some(&item.slot);
+        }
+    }
+    None
 }
 
 pub fn calculate(env: &mut Env) {
@@ -430,10 +464,7 @@ pub fn calculate(env: &mut Env) {
                 ("UtilityRateMod", rate_global),
             ],
         );
-        let charges_base =
-            item.base.charges_max + sum(db, cfg, ModType::Base, &local("FlaskCharges"));
-        let charges_mod = factor(db, cfg, &local("FlaskCharges"));
-        let charges_max = (charges_base * charges_mod).floor().max(0.0);
+        let (charges_base, charges_mod, charges_max) = item.capacity(db, cfg);
         write(
             "ChargesMax",
             charges_max,
@@ -443,10 +474,8 @@ pub fn calculate(env: &mut Env) {
                 ("UtilityChargesMod", charges_mod),
             ],
         );
-        let used_local =
-            (item.base.charges_used * factor(db, cfg, &local("FlaskChargesUsed"))).floor();
-        let used_mod = factor(db, cfg, &typed_names("ChargesUsed"));
-        let charges_used = (used_local * used_mod).floor().max(0.0);
+        let (used_local, used_mod, charges_used) =
+            item.charge_cost(db, cfg, &typed_names("ChargesUsed"));
         write(
             "ChargesUsed",
             charges_used,
@@ -523,6 +552,27 @@ pub fn calculate(env: &mut Env) {
         if item.is_charm {
             // A single use grants charges to the player. This is separate
             // from the charm's own charges and the configured charges held.
+            if sum(db, cfg, ModType::Base, &local("UtilityMaximumRageOnUse")) > 0.0 {
+                let eligible = f64::from(
+                    can_use
+                        && charges_max >= charges_used
+                        && charm_slot_in_pack(
+                            &item.slot,
+                            super::env_finalize::charm_slots(db, cfg),
+                        ),
+                );
+                let (current, maximum) = super::rage::rage_amounts(db, cfg);
+                write(
+                    "RageOnUse",
+                    eligible * (maximum - current),
+                    "UtilityCanBeUsed * (UtilityMaximumRage - UtilityCurrentRage)",
+                    &[
+                        ("UtilityCanBeUsed", eligible),
+                        ("UtilityMaximumRage", maximum),
+                        ("UtilityCurrentRage", current),
+                    ],
+                );
+            }
             let frenzy = sum(db, cfg, ModType::Base, &local("UtilityFrenzyChargesOnUse"));
             if frenzy > 0.0 {
                 let eligible = f64::from(can_use && charges_max >= charges_used);
@@ -627,6 +677,32 @@ pub fn calculate(env: &mut Env) {
             );
         }
         let is_life = item.base.life > 0.0;
+        let mana_recovers_life = item.base.mana > 0.0 && db.flag(cfg, "ManaFlaskAppliesToLife");
+        if (is_life || mana_recovers_life)
+            && env
+                .minions
+                .iter()
+                .any(|actor| actor.is_companion && !actor.is_undamageable)
+            && db.flag(cfg, "FlaskLifeRecoveryAppliesToCompanions")
+        {
+            let eligible = f64::from(
+                (!is_life || !db.flag(cfg, "LifeFlaskRecoveryOnlyToPlayer"))
+                    && can_use
+                    && charges_max >= charges_used,
+            );
+            // Nurturing Guardian shares the flask's Life recovery. Show the
+            // per-recipient amount before any recipient-specific modifiers.
+            let shared = instant + recovery * (1.0 - instant_fraction) * duration_global;
+            write(
+                "CompanionLifeRecoveryOnUse",
+                eligible * shared,
+                "UtilityCanRecoverCompanion * UtilitySharedLifeRecovery",
+                &[
+                    ("UtilityCanRecoverCompanion", eligible),
+                    ("UtilitySharedLifeRecovery", shared),
+                ],
+            );
+        }
         let guard_source = if is_life {
             "LifeFlaskGuardOnUsePercent"
         } else {
@@ -754,10 +830,7 @@ pub fn calculate(env: &mut Env) {
                 "Mana",
                 item.base.life > 0.0 && db.flag(cfg, "LifeFlaskAppliesToMana"),
             ),
-            (
-                "Life",
-                item.base.mana > 0.0 && db.flag(cfg, "ManaFlaskAppliesToLife"),
-            ),
+            ("Life", mana_recovers_life),
         ] {
             let applies = applies && can_recover(db, cfg, receiver);
             let receiver_rate = if applies {

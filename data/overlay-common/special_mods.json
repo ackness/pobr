@@ -12,6 +12,519 @@
   },
   "entries": [
     {
+      "id": "cannot_gain_flammability",
+      "pattern": "^flammability cannot be inflicted on you$",
+      "mods": [{"name": "FlammabilityImmune", "type": "FLAG", "value": true}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "cannot_gain_flammability",
+      "source_note": "UniqueCannotGainFlammability1 prevents the player from gaining Flammability. It grants no Ignite avoidance.",
+      "examples": ["Flammability cannot be inflicted on you"]
+    },
+    {
+      "id": "charm_fill_rage",
+      "pattern": "^grants up to your maximum rage on use$",
+      "mods": [{"name": "UtilityMaximumRageOnUse", "type": "BASE", "value": 1}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "charm_grants_up_to_your_maximum_rage_when_used",
+      "source_note": "Replenishes missing Rage on one eligible use of this charm. Does not set the assumed combat Rage.",
+      "examples": ["Grants up to your maximum Rage on use"]
+    },
+    {
+      "id": "critical_armour_break",
+      "pattern": "^critical hits break (\\d+)% increased armour$",
+      "mods": [{"name": "CriticalArmourBreak", "type": "INC", "value": "$1"}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "armour_break_+%_on_critical_strikes",
+      "source_note": "Critical Armour Break (19802). The increase affects the critical share of each flat or damage-derived contribution before the rarity multiplier.",
+      "examples": ["Critical Hits Break 25% increased Armour"]
+    },
+    {
+      "id": "melting_flames_ignite_history",
+      "pattern": "^enemies ignited by you permanently take 1% increased fire damage for each second they have ever been ignited by you, up to a maximum of 10%$",
+      "mods": [{"name": "EnemyModifier", "type": "LIST", "value": {"mods": [{"name": "FireDamageTaken", "type": "INC", "value": 1, "tags": [{"type": "Multiplier", "var": "EnemyIgnitedByYouSeconds", "limit": 10}]}]}, "tags": [{"type": "Condition", "var": "Effective"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "permanent_fire_damage_+%_per_second_of_ignite_up_to_10%",
+      "source_note": "Melting Flames (43939) counts accumulated time on this target, including after Ignite expires. Do not derive time from current Ignite or stack count.",
+      "examples": ["Enemies Ignited by you permanently take 1% increased Fire Damage for each second they have ever been Ignited by you, up to a maximum of 10%"]
+    },
+    {
+      "id": "pain_attunement_low_life_hit",
+      "pattern": "^deal 20% more damage for 8 seconds when you are hit by an enemy when on low life$",
+      "mods": [{"name": "Damage", "type": "MORE", "value": 20, "tags": [{"type": "Condition", "var": "HitOnLowLifePast8Seconds"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "keystone_pain_attunement (55048)",
+      "source_note": "Life at the qualifying hit matters. Current low life and an unrelated recent hit do not establish this event.",
+      "examples": ["Deal 20% more Damage for 8 seconds when you are Hit by an Enemy when on Low Life"]
+    },
+    {
+      "id": "impenetrable_shell_distant_hits",
+      "pattern": "^defend with 150% of armour against hits from enemies that are further than 6m away$",
+      "mods": [{"name": "ArmourDefenseAgainstDistantHits", "type": "BASE", "value": 50}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "defend_with_%_armour_against_hits_from_distance_greater_than_6m",
+      "source_note": "Impenetrable Shell (65023). Apply the strongest eligible defence percentage strictly beyond 60 distance units.",
+      "examples": ["Defend with 150% of Armour against Hits from Enemies that are further than 6m away"]
+    },
+    {
+      "id": "empowered_attacks_impale",
+      "pattern": "^hits with empowered attacks impale$",
+      "mods": [{"name": "ImpalesOnHit", "type": "BASE", "value": 1, "flags": ["Attack", "Hit"], "tags": [{"type": "Condition", "var": "Empowered"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "empowered_attacks_inflict_impale_X_times_on_hit",
+      "source_note": "Weapon Mastery: Malice (8478). A qualifying hit inflicts one Impale and cannot extract it on that hit.",
+      "examples": ["Hits with Empowered Attacks Impale"]
+    },
+    {
+      "id": "explosive_impact_burning_kill",
+      "pattern": "^burning enemies you kill have a (\\d+)% chance to explode, dealing a tenth of their maximum life as fire damage$",
+      "mods": [{"name": "EnemyExplodeChance", "type": "BASE", "value": "$1", "tags": [{"type": "Condition", "var": "EnemyBurning"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "explode_burning_enemies_for_10%_life_as_fire_on_kill_chance_%",
+      "source_note": "Explosive Impact (21206). Only the chance for a burning kill is known. No kill frequency or damage to the primary target is assumed.",
+      "examples": ["Burning Enemies you kill have a 5% chance to Explode, dealing a tenth of their maximum Life as Fire Damage"]
+    },
+    {
+      "id": "recoup_from_open_weakness",
+      "pattern": "^(\\d+)% of damage taken from enemies with an open weakness recouped as life$",
+      "mods": [{"name": "LifeRecoup", "type": "BASE", "value": "$1", "tags": [{"type": "Condition", "var": "EnemyHasOpenWeakness"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "recoup_%_of_damage_taken_from_enemies_with_open_weakness_as_life",
+      "source_note": "Only the attacking enemy's actual Open Weakness qualifies.",
+      "examples": ["100% of damage taken from enemies with an Open Weakness Recouped as Life"]
+    },
+    {
+      "id": "guard_on_savage_hit",
+      "pattern": "^gain guard equal to (\\d+)% of maximum life for 4 seconds on taking savage hit$",
+      "mods": [{"name": "GuardOnSavageHitPercent", "type": "BASE", "value": "$1"}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "gain_guard_%_of_maximum_life_for_4_seconds_on_taking_savage_hit",
+      "source_note": "Four-second grant after a Savage Hit. The hit that triggers it cannot be mitigated by the grant.",
+      "examples": ["Gain Guard equal to 10% of maximum Life for 4 seconds on taking Savage Hit"]
+    },
+    {
+      "id": "guard_from_missing_es_on_roll",
+      "pattern": "^gain guard equal to (\\d+)% of missing energy shield for 4 seconds when you dodge roll$",
+      "mods": [{"name": "GuardOnRollMissingESPercent", "type": "BASE", "value": "$1"}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "gain_guard_equal_to_%_of_your_missing_energy_shield_for_4_seconds_on_dodge_roll",
+      "source_note": "Four-second grant per roll using the stated deficit before the roll, capped at maximum Energy Shield.",
+      "examples": ["Gain Guard equal to 10% of missing Energy Shield for 4 seconds when you Dodge Roll"]
+    },
+    {
+      "id": "sacrifice_life_for_guard_on_roll",
+      "pattern": "^sacrifice (\\d+)% of maximum life to gain that much guard when you dodge roll$",
+      "mods": [{"name": "SacrificeLifeOnRollPercent", "type": "BASE", "value": "$1"}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "sacrifice_%_life_to_gain_as_guard_on_dodge_roll",
+      "source_note": "Display the Life required for one successful sacrifice and its potential Guard. Never subtract it from the persistent Life pool.",
+      "examples": ["Sacrifice 10% of maximum Life to gain that much Guard when you Dodge Roll"]
+    },
+    {
+      "id": "culture_selection_instruction",
+      "pattern": "^choose a culture from which to learn and unlock passive benefits$",
+      "mods": [],
+      "batch": "S0",
+      "verified": false,
+      "game_source": "dummy_display_weaponmaster_culture",
+      "source_note": "Traditions of Combat (34566) is an instruction. The allocated culture nodes (37, 1718, 49874) supply their own modifiers.",
+      "examples": ["Choose a culture from which to learn and unlock passive benefits"]
+    },
+    {
+      "id": "cadigan_forge_heading",
+      "pattern": "^you infiltrated the forges of kalguur, and returned with the secrets of runeforging:$",
+      "mods": [],
+      "batch": "S0",
+      "verified": false,
+      "game_source": "dummy_display_cadigans_forge",
+      "source_note": "Heading on node 15622. The separate lines for body armour, skill cost and reservation are evaluated independently.",
+      "examples": ["You infiltrated the forges of Kalguur, and returned with the secrets of Runeforging:"]
+    },
+    {
+      "id": "onslaught_on_boosted_killing_blow",
+      "pattern": "^gain onslaught for 8 seconds on killing blow with boosted skills$",
+      "mods": [{"name": "Condition:Onslaught", "type": "FLAG", "value": true, "tags": [{"type": "Condition", "var": "BoostedKillingBlowPast8Seconds"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "boosted_skills_grant_onslaught_on_killing_blow_for_x_ms",
+      "source_note": "For Battle (44424) checks the skill that dealt the killing blow, independent of the currently selected skill.",
+      "examples": ["Gain Onslaught for 8 seconds on Killing Blow with Boosted Skills"]
+    },
+    {
+      "id": "onslaught_on_minion_death",
+      "pattern": "^gain onslaught for 4 seconds when a minion dies$",
+      "mods": [{"name": "Condition:Onslaught", "type": "FLAG", "value": true, "tags": [{"type": "Condition", "var": "MinionsDiedRecently"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "gain_onslaught_for_4_seconds_on_minion_death",
+      "source_note": "The four-second window matches the existing minion death history. Multiple grants share one Onslaught buff.",
+      "examples": ["Gain Onslaught for 4 seconds when a Minion Dies"]
+    },
+    {
+      "id": "arcane_surge_on_mana_flask_use",
+      "pattern": "^gain arcane surge when you use a mana flask$",
+      "mods": [{"name": "Condition:ArcaneSurge", "type": "FLAG", "value": true, "tags": [{"type": "Condition", "var": "JustUsedManaFlask"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "gain_arcane_surge_on_mana_flask_use",
+      "source_note": "Calculate the buff immediately after a stated use. A lasting flask effect or use in the last eight seconds cannot prove coverage.",
+      "examples": ["Gain Arcane Surge when you use a Mana Flask"]
+    },
+    {
+      "id": "primal_hunger_rage_regeneration",
+      "pattern": "^regenerate 1 rage per second per 4 rage spent recently$",
+      "mods": [{"name": "RageRegen", "type": "BASE", "value": 1, "tags": [{"type": "Multiplier", "var": "RageSpentRecently", "div": 4}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "keystone_druidic_rage",
+      "source_note": "Primal Hunger (37484) counts complete groups of four Rage actually spent in the last four seconds.",
+      "examples": ["Regenerate 1 Rage per second per 4 Rage spent Recently"]
+    },
+    {
+      "id": "ripping_blade_sword_speed",
+      "pattern": "^2% increased attack speed with swords per enemy killed recently, up to a maximum of 20%$",
+      "mods": [{"name": "AttackSpeed", "type": "INC", "value": 2, "flags": ["Attack", "Sword"], "tags": [{"type": "Multiplier", "var": "EnemyKilledRecently", "limit": 10}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "sword_notable_attack_speed_+%_per_enemy_killed_recently_with_cap",
+      "source_note": "Ripping Blade (59263) shares the explicit kill count with Heavy Blade and has its own cap.",
+      "examples": ["2% increased Attack Speed with Swords per Enemy killed Recently, up to a maximum of 20%"]
+    },
+    {
+      "id": "blistering_sandstorm_physical_damage",
+      "pattern": "^(\\d+)% increased physical damage per blinded enemy in your presence$",
+      "mods": [{"name": "PhysicalDamage", "type": "INC", "value": "$1", "tags": [{"type": "Multiplier", "var": "BlindedEnemiesInPresence"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "physical_damage_+%_per_blind_enemy_in_your_presence",
+      "source_note": "Count nearby Blinded enemies once. The count alone does not set the target's Blind state.",
+      "examples": ["5% increased Physical Damage per Blinded Enemy in your Presence"]
+    },
+    {
+      "id": "thrill_of_the_fight_glory",
+      "pattern": "^consuming glory grants you 3% increased attack damage per glory consumed for 6 seconds, up to 60%$",
+      "mods": [{"name": "Damage", "type": "INC", "value": 3, "flags": ["Attack"], "tags": [{"type": "Multiplier", "var": "GloryConsumedPast6Seconds", "limit": 20}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "%_attack_damage_per_glory_consumed_for_6_seconds_up_to_100",
+      "source_note": "Use the displayed 60% cap on passive 15606. No Glory is spent by selecting a skill.",
+      "examples": ["Consuming Glory grants you 3% increased Attack damage per Glory consumed for 6 seconds, up to 60%"]
+    },
+    {
+      "id": "rage_per_buried_blade",
+      "pattern": "^(\\d+)% increased rage effect per buried blade in your presence$",
+      "mods": [{"name": "RageEffect", "type": "INC", "value": "$1", "tags": [{"type": "Multiplier", "var": "BuriedBladesInPresence"}]}],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "rage_effect_+%_per_blade_pillar_in_presence",
+      "source_note": "Use the configured nearby blade count after applying any known blade limit.",
+      "examples": ["2% increased Rage effect per Buried Blade in your Presence"]
+    },
+    {
+      "id": "shock_per_buried_blade",
+      "pattern": "^(\\d+)% increased magnitude of shock you inflict per buried blade in your presence$",
+      "mods": [{"name": "EnemyShockMagnitude", "type": "INC", "value": "$1", "tags": [{"type": "Multiplier", "var": "BuriedBladesInPresence"}]}],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "shock_effect_+%_per_blade_pillar_in_presence",
+      "source_note": "Use the configured nearby blade count after applying any known blade limit.",
+      "examples": ["2% increased Magnitude of Shock you inflict per Buried Blade in your Presence"]
+    },
+    {
+      "id": "battle_dance_movement_penalty",
+      "pattern": "^(\\d+)% increased movement speed penalty from using skills while moving$",
+      "mods": [{"name": "MovementSpeedPenalty", "type": "INC", "value": "$1"}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "movement_speed_penalty_+%_while_performing_action",
+      "source_note": "Battle Dance (3608) modifies the skill's movement penalty only.",
+      "examples": ["5% increased Movement Speed Penalty from using Skills while moving"]
+    },
+    {
+      "id": "moving_attack_projectiles",
+      "pattern": "^projectile attacks have a (\\d+)% chance to fire two additional projectiles while moving$",
+      "mods": [{"name": "TwoAdditionalProjectilesChance", "type": "BASE", "value": "$1", "flags": ["Attack", "Projectile"], "tags": [{"type": "Condition", "var": "Moving"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "projectile_attacks_%_chance_to_fire_2_additional_projectiles_while_moving",
+      "source_note": "Use the existing expected projectile count only while moving. No additional hit is assumed.",
+      "examples": ["Projectile Attacks have a 14% chance to fire two additional Projectiles while moving"]
+    },
+    {
+      "id": "presence_hit_damage",
+      "pattern": "^(\\d+)% increased damage with hits against targets in your presence$",
+      "mods": [{"name": "Damage", "type": "INC", "value": "$1", "keyword_flags": ["Hit"], "tags": [{"type": "Condition", "var": "EnemyInPresence"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "hit_damage_+%_against_enemies_in_presence",
+      "source_note": "Applies to the hit, independently of any damage over time from that skill.",
+      "examples": ["37% increased Damage with Hits against targets in your Presence"]
+    },
+    {
+      "id": "storm_elemental_resistances",
+      "pattern": "^enemies in your storms have ([+-]\\d+)% to all elemental resistances$",
+      "mods": [{"name": "EnemyModifier", "type": "LIST", "value": {"mods": [{"name": "ElementalResist", "type": "BASE", "value": "$1"}]}, "tags": [{"type": "Condition", "var": "EnemyInYourStorm"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "enemies_in_your_storms_have_resist_all_elements_%",
+      "source_note": "Use the target's explicit location. Merely equipping a Storm does not apply the resistance change.",
+      "examples": ["Enemies in your Storms have -18% to all Elemental Resistances"]
+    },
+    {
+      "id": "damage_against_high_alert",
+      "pattern": "^(\\d+)% increased damage against high alert enemies$",
+      "mods": [{"name": "Damage", "type": "INC", "value": "$1", "tags": [{"type": "Condition", "var": "EnemyHighAlert"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "damage_+%_against_enemies_on_high_alert",
+      "source_note": "High Alert is a distinct state of the chosen enemy, independent of current Stealth.",
+      "examples": ["30% increased Damage against High Alert Enemies"]
+    },
+    {
+      "id": "critical_damage_against_high_alert",
+      "pattern": "^(\\d+)% increased critical damage bonus against high alert enemies$",
+      "mods": [{"name": "CriticalStrikeMultiplier", "type": "INC", "value": "$1", "tags": [{"type": "Condition", "var": "EnemyHighAlert"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "critical_damage_bonus_+_against_enemies_on_high_alert",
+      "source_note": "High Alert is a distinct state of the chosen enemy, independent of current Stealth.",
+      "examples": ["25% increased Critical Damage Bonus against High Alert Enemies"]
+    },
+    {
+      "id": "growing_peril_capped_chaos",
+      "pattern": "^1% increased chaos damage over time per 1% capped chaos resistance$",
+      "mods": [{"name": "ChaosDamage", "type": "INC", "value": 1, "keyword_flags": ["ChaosDot"], "tags": [{"type": "PerStat", "stat": "CappedChaosResistance", "div": 1}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "chaos_damage_over_time_+%_per_x_capped_chaos_damage_resistance_for_growing_peril",
+      "source_note": "Growing Peril (13844) counts complete positive points of the player's capped resistance.",
+      "examples": ["1% increased Chaos Damage over Time per 1% Capped Chaos Resistance"]
+    },
+    {
+      "id": "life_regen_after_remnant",
+      "pattern": "^regenerate (\\d+)% of maximum life per second if you have collected a remnant recently$",
+      "mods": [{"name": "LifeRegenPercent", "type": "BASE", "value": "$1", "tags": [{"type": "Condition", "var": "CollectedRemnantRecently"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "recover_%_life_per_minute_while_you_have_picked_up_a_remnant_recently",
+      "source_note": "The displayed value is per second. Pickup history is distinct from the rate of generating Remnants.",
+      "examples": ["Regenerate 2% of maximum Life per second if you have collected a Remnant Recently"]
+    },
+    {
+      "id": "mana_regen_after_remnant",
+      "pattern": "^regenerate (\\d+)% of maximum mana per second if you have collected a remnant recently$",
+      "mods": [{"name": "ManaRegenPercent", "type": "BASE", "value": "$1", "tags": [{"type": "Condition", "var": "CollectedRemnantRecently"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "recover_%_mana_per_minute_while_you_have_picked_up_a_remnant_recently",
+      "source_note": "The displayed value is per second. Pickup history is distinct from the rate of generating Remnants.",
+      "examples": ["Regenerate 2% of maximum Mana per second if you have collected a Remnant Recently"]
+    },
+    {
+      "id": "shapeshifted_bleeding_immunity",
+      "pattern": "^immune to bleeding while shapeshifted$",
+      "mods": [{"name": "BleedImmune", "type": "FLAG", "value": true, "tags": [{"type": "Condition", "var": "Shapeshifted"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "immune_to_bleeding_while_shapeshifted",
+      "source_note": "Conall the Hunted (34617) checks the current form, independently of recent shapeshifts.",
+      "examples": ["Immune to Bleeding while Shapeshifted"]
+    },
+    {
+      "id": "shapeshifted_maim_immunity",
+      "pattern": "^immune to maim while shapeshifted$",
+      "mods": [{"name": "MaimImmune", "type": "FLAG", "value": true, "tags": [{"type": "Condition", "var": "Shapeshifted"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "immune_to_maim_while_shapeshifted",
+      "source_note": "Conall the Hunted (34617) checks the current form, independently of recent shapeshifts.",
+      "examples": ["Immune to Maim while Shapeshifted"]
+    },
+    {
+      "id": "recent_stealth_break_lucky_deflect",
+      "pattern": "^chance to deflect hits is lucky if stealth has broken recently$",
+      "mods": [{"name": "DeflectIsLucky", "type": "FLAG", "value": true, "tags": [{"type": "Condition", "var": "StealthBrokenRecently"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "deflect_chance_is_lucky_if_stealth_has_broken_recently",
+      "source_note": "Reroll the chance once after the rating cap. Current Stealth is a separate condition.",
+      "examples": ["Chance to Deflect Hits is Lucky if Stealth has broken Recently"]
+    },
+    {
+      "id": "steadfast_resolve_light_stun",
+      "pattern": "^you cannot be light stunned if you've been stunned recently$",
+      "mods": [{"name": "StunImmune", "type": "FLAG", "value": true, "tags": [{"type": "Condition", "var": "StunnedRecently"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "cannot_be_light_stunned_if_you_have_been_stunned_recently",
+      "source_note": "Steadfast Resolve (26479) only prevents the player's light stun roll. It does not modify heavy stun buildup.",
+      "examples": ["You cannot be Light Stunned if you've been Stunned Recently"]
+    },
+    {
+      "id": "adaptive_skin_elemental_resistances",
+      "pattern": "^\\+1% to maximum resistances of each elemental damage type you have been hit with recently$",
+      "mods": [{"name": "FireResistMax", "type": "BASE", "value": 1, "tags": [{"type": "Condition", "var": "HitByFireDamageRecently"}]}, {"name": "ColdResistMax", "type": "BASE", "value": 1, "tags": [{"type": "Condition", "var": "HitByColdDamageRecently"}]}, {"name": "LightningResistMax", "type": "BASE", "value": 1, "tags": [{"type": "Condition", "var": "HitByLightningDamageRecently"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "maximum_elemental_resistance_+%_of_each_elemental_damage_type_youve_been_hit_with_recently",
+      "source_note": "Adaptive Skin (43250) checks each incoming element separately. A generic recent hit grants no maximum resistance.",
+      "examples": ["+1% to Maximum Resistances of each Elemental Damage Type you have been Hit with Recently"]
+    },
+    {
+      "id": "life_flask_recently_periodic_glory_zh",
+      "pattern": "^若你近期使用过生命药剂， ?需要荣耀的技能每秒产生 (\\d+) 点荣耀$",
+      "mods": [{"name": "GloryPerSecondAfterLifeFlask", "type": "BASE", "value": "$1", "tags": [{"type": "Condition", "var": "UsedLifeFlaskRecently"}, {"type": "SkillType", "skillType": "CanGainGlory"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "glory_skills_generate_x_glory_per_second_if_you_have_used_a_life_flask_recently",
+      "source_note": "Complete WeGame wording of the same rolled Glory grant.",
+      "examples": ["若你近期使用过生命药剂，需要荣耀的技能每秒产生 10 点荣耀"]
+    },
+    {
+      "id": "warcry_life_only",
+      "pattern": "^recover (\\d+)% of maximum life when you use a warcry$",
+      "mods": [{"name": "WarcryLifeRecoveryPercent", "type": "BASE", "value": "$1", "tags": [{"type": "SkillType", "skillType": "Warcry"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "restore_life_on_warcry_%",
+      "source_note": "Only the Life part stacks with the combined Life and Mana grant.",
+      "examples": ["Recover 5% of maximum Life when you use a Warcry"]
+    },
+    {
+      "id": "presence_enemy_death_mana_recovery",
+      "pattern": "^recover (\\d+)% of your maximum mana when an enemy dies in your presence$",
+      "mods": [{"name": "PresenceDeathManaPercent", "type": "BASE", "value": "$1"}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "recover_mana_%_on_enemy_death_in_presence",
+      "source_note": "One nearby death regardless of who killed the enemy.",
+      "examples": ["Recover 4% of your maximum Mana when an Enemy dies in your Presence"]
+    },
+    {
+      "id": "life_on_minion_revival",
+      "pattern": "^recover (\\d+)% of maximum life when one of your minions is revived$",
+      "mods": [{"name": "MinionRevivalLifePercent", "type": "BASE", "value": "$1"}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "you_gain_%_life_when_one_of_your_minions_is_revived",
+      "source_note": "Gravedigger (41905) restores Life once per revival, independently of the revival timer.",
+      "examples": ["Recover 2% of maximum Life when one of your Minions is Revived"]
+    },
+    {
+      "id": "glory_per_kill",
+      "pattern": "^generate (\\d+) glory when you kill an enemy$",
+      "mods": [{"name": "GloryPerKill", "type": "BASE", "value": "$1"}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "gain_X_glory_when_an_enemy_is_killed",
+      "source_note": "Ruin (32805). Only the receiving skill needs a Glory cost.",
+      "examples": ["Generate 1 Glory when you kill an enemy"]
+    },
+    {
+      "id": "glory_rare_unique_in_presence",
+      "pattern": "^skills gain (\\d+) glory every 2 seconds for each rare or unique monster in your presence$",
+      "mods": [{"name": "GloryPerRareOrUniqueInterval", "type": "BASE", "value": "$1"}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "gain_X_glory_every_2_seconds_per_rare_unique_monster_in_presence",
+      "source_note": "Glorious Anticipation (63031). Show the amount per qualifying monster per two seconds.",
+      "examples": ["Skills gain 1 Glory every 2 seconds for each Rare or Unique monster in your Presence"]
+    },
+    {
+      "id": "valour_rare_unique_in_presence",
+      "pattern": "^gain (\\d+) valour every 2 seconds while a rare or unique monster is in your presence$",
+      "mods": [{"name": "ValourPerRareOrUniqueInterval", "type": "BASE", "value": "$1"}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "gain_X_valour_every_2_seconds_while_rare_unique_monster_in_presence",
+      "source_note": "Honourbound (39210). This is one grant per two seconds with any number of qualifying enemies.",
+      "examples": ["Gain 4 Valour every 2 seconds while a Rare or Unique monster is in your Presence"]
+    },
+    {
+      "id": "rain_additional_projectile",
+      "pattern": "^rain skills fire an additional projectile$",
+      "mods": [{"name": "ProjectileCount", "type": "BASE", "value": 1, "tags": [{"type": "SkillType", "skillType": "SkillType:Rain"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "rain_skills_fire_X_additional_projectiles",
+      "source_note": "This adds one projectile before count increases, including non-bow Rain skills.",
+      "examples": ["Rain Skills fire an additional Projectile"]
+    },
+    {
+      "id": "rain_additional_projectiles",
+      "pattern": "^rain skills fire (\\d+) additional projectiles$",
+      "mods": [{"name": "ProjectileCount", "type": "BASE", "value": "$1", "tags": [{"type": "SkillType", "skillType": "SkillType:Rain"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "rain_skills_fire_X_additional_projectiles",
+      "source_note": "Plural branch of the flat Rain projectile grant.",
+      "examples": ["Rain Skills fire 2 additional Projectiles"]
+    },
+    {
+      "id": "fissure_creation_chance",
+      "pattern": "^skills which create fissures have a (\\d+)% chance to create an additional fissure$",
+      "mods": [{"name": "OrdinaryAdditionalFissureChance", "type": "BASE", "value": "$1", "tags": [{"type": "SkillType", "skillType": "SkillType:CreatesFissure"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "skill_additional_fissure_chance_%",
+      "source_note": "Cap this ordinary chance at 100% before adding Surpassing chances. No extra hit assumed.",
+      "examples": ["Skills which create Fissures have a 43% chance to create an additional Fissure"]
+    },
+    {
       "id": "flat_stun_and_ailment_threshold",
       "pattern": "\\+(\\d+) to stun and ailment threshold",
       "mods": [
@@ -252,16 +765,16 @@
     },
     {
       "id": "life_flask_recently_periodic_glory",
-      "pattern": "^(?:skills which require glory generate 10 glory every second if you have used a life flask recently|若你近期使用过生命药剂， ?需要荣耀的技能每秒产生 10 点荣耀)$",
-      "mods": [{"name":"GloryPerSecondAfterLifeFlask","type":"BASE","value":10,"tags":[{"type":"Condition","var":"UsedLifeFlaskRecently"},{"type":"SkillType","skillType":"CanGainGlory"}]}],
+      "pattern": "^skills which require glory generate (\\d+) glory every second if you have used a life flask recently$",
+      "mods": [{"name":"GloryPerSecondAfterLifeFlask","type":"BASE","value":"$1","tags":[{"type":"Condition","var":"UsedLifeFlaskRecently"},{"type":"SkillType","skillType":"CanGainGlory"}]}],
       "batch": "S2",
       "verified": false,
       "exporter": "absent",
       "game_source": "1.0.0.2.5 Mods: UniqueGenerateGloryIfLifeFlaskUsed1; Stats: glory_skills_generate_x_glory_per_second_if_you_have_used_a_life_flask_recently",
-      "source_note": "The fixed roll is 10. Only the complete modifier, an explicit recent use and a skill requiring Glory qualify. No automatic flask frequency is assumed.",
+      "source_note": "Use the displayed roll after item modifiers. Only the complete modifier, an explicit recent use and a skill requiring Glory qualify. No automatic flask frequency is assumed.",
       "examples": [
         "Skills which require Glory generate 10 Glory every second if you have used a Life Flask Recently",
-        "若你近期使用过生命药剂，需要荣耀的技能每秒产生 10 点荣耀"
+        "Skills which require Glory generate 9 Glory every second if you have used a Life Flask Recently"
       ]
     },
     {
@@ -7775,15 +8288,14 @@
     },
     {
       "id": "life_flask_recovery_only_to_you_unmodelled",
-      "pattern": "(?:cannot use life flasks non-unique life flasks apply their effects constantly recovery from life flasks cannot be instant )?recovery from your life flasks cannot be applied to anything other than you",
+      "pattern": "cannot use life flasks non-unique life flasks apply their effects constantly recovery from life flasks cannot be instant recovery from your life flasks cannot be applied to anything other than you",
       "mods": [],
       "verified": false,
       "batch": "unmodelled",
       "exporter": "absent",
       "game_source": "non_unique_life_flasks_always_applied_with_no_instant_recovery_only_to_you; overlay/uniques.json: Reverie",
-      "source_note": "Non-player flask-recovery recipient routing is not modelled. The existing utility figures describe the player only; copies to the player's Mana/ES are still self recovery. Do not label the restriction effectless or override FlasksDoNotApplyToPlayer. The combined four-line block remains unmodelled because partially understood blocks must not apply; ordinary item imports split the actionable lines.",
+      "source_note": "Item imports read the four clauses independently. Keep the legacy combined block diagnostic for inputs that do not split the clauses.",
       "examples": [
-        "Recovery from your Life Flasks cannot be applied to anything other than you",
         "Cannot use Life Flasks\nNon-Unique Life Flasks apply their Effects constantly\nRecovery from Life Flasks cannot be Instant\nRecovery from your Life Flasks cannot be applied to anything other than you"
       ]
     },
@@ -11947,15 +12459,14 @@
       "pattern": "^enemies are intimidated for 4 seconds when you immobilise them$",
       "mods": [
         {
-          "name": "EnemyModifier", "type": "LIST",
-          "value": { "mods": [{ "name": "Condition:Intimidated", "type": "FLAG", "value": true }] },
+          "name": "IntimidateThisEnemy", "type": "FLAG", "value": true,
           "tags": [{ "type": "Condition", "var": "ImmobilisedThisEnemyRecently" }]
         }
       ],
       "batch": "S2",
       "verified": false,
       "exporter": "absent",
-      "game_source": "Paralysed in Fear",
+      "game_source": "PassiveSkills nodes 22532 and 53204: enemies_intimidated_x_seconds_when_immobilised = 4",
       "source_note": "The player must have immobilised this target within the four-second Intimidate window.",
       "examples": ["Enemies are Intimidated for 4 seconds when you Immobilise them"]
     },
@@ -12044,6 +12555,560 @@
         "Shades have 13% increased maximum Life",
         "[Shade|Shades] have 15% increased maximum Life"
       ]
+    },
+    {
+      "id": "missing_life_recovery_before_hit",
+      "pattern": "recover (\\d+(?:\\.\\d+)?)% of missing life before being hit by an enemy",
+      "mods": [
+        {
+          "name": "MissingLifeRecoveryBeforeHit",
+          "type": "BASE",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Stats.dat: missing_life_%_gained_as_life_before_hit; Mods.dat: UniqueGainMissingLifeBeforeHit1",
+      "source_note": "Defiance of Destiny. Recover a share of the current missing Life immediately before each enemy hit in the EHP sequence.",
+      "examples": [
+        "Recover 20% of Missing Life before being Hit by an Enemy",
+        "Recover 30% of Missing Life before being Hit by an Enemy"
+      ]
+    },
+    {
+      "id": "shield_skill_damage",
+      "pattern": "(\\d+)% increased damage with shield skills",
+      "mods": [
+        {
+          "name": "Damage",
+          "type": "INC",
+          "value": "$1",
+          "tags": [{ "type": "SkillType", "skillType": "ShieldSkill" }]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "damage_+%_with_shield_skills",
+      "source_note": "Colossal Shield (node 45751) applies only to skills with the game's ShieldSkill type.",
+      "examples": ["50% increased Damage with Shield Skills"]
+    },
+    {
+      "id": "shield_skill_damage_per_attack_block",
+      "pattern": "(\\d+)% increased damage with shield skills per 2% chance to block attack damage",
+      "mods": [
+        {
+          "name": "Damage",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            { "type": "SkillType", "skillType": "ShieldSkill" },
+            { "type": "PerStat", "stat": "BlockChance", "div": 2 }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "damage_+%_with_shield_skills_per_2%_attack_block",
+      "source_note": "Mighty Tower (node 10500) counts complete pairs of final attack block chance.",
+      "examples": ["3% increased Damage with Shield Skills per 2% Chance to Block [Attack] Damage"]
+    },
+    {
+      "id": "block_chance_after_active_block",
+      "pattern": "(\\d+)% increased chance to block if you've blocked a hit with a blocking skill recently",
+      "mods": [
+        {
+          "name": "BlockChance",
+          "type": "INC",
+          "value": "$1",
+          "tags": [{ "type": "Condition", "var": "ActiveBlockedRecently" }]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "block_chance_+%_if_blocked_with_active_block_recently",
+      "source_note": "Towering Shield (node 53823) requires a recent block with a blocking skill.",
+      "examples": ["25% increased Chance to [Block] if you've [Block|Blocked] a [Hit] with a [ActiveBlocking|Blocking] Skill [Recently]"]
+    },
+    {
+      "id": "intimidate_effect",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased effect of intimidate$",
+      "mods": [{"name":"IntimidateEffect","type":"INC","value":"$1"}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "PassiveSkills nodes 7668 and 14865: base_intimidate_effect_+%",
+      "source_note": "Scale Intimidate inflicted by the player when its source is known.",
+      "examples": ["10% increased effect of [Intimidate]", "20% increased effect of [Intimidate]"]
+    },
+    {
+      "id": "intimidate_on_being_hit",
+      "pattern": "^intimidate enemies when they hit you$",
+      "mods": [{"name":"IntimidateThisEnemy","type":"FLAG","value":true,"tags":[{"type":"Condition","var":"HitByThisEnemyRecently"},{"type":"Condition","var":"Effective"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "BodyArmourImplicitIntimidateWhenHit1: intimidate_enemies_for_X_seconds_when_they_hit_you = 4",
+      "source_note": "Conqueror Plate and Runeforged Conqueror Plate share the implicit. The game omits the duration at exactly 4 seconds. The selected enemy must have hit the player within that window.",
+      "examples": ["Intimidate enemies when they Hit you"]
+    },
+    {
+      "id": "skills_consuming_heat_gain_damage_as_fire",
+      "pattern": "skills consuming heat gain (\\d+(?:\\.\\d+)?)% of damage as extra fire damage",
+      "mods": [
+        {
+          "name": "DamageGainAsFire",
+          "type": "BASE",
+          "value": "$1",
+          "tags": [{ "type": "Condition", "var": "ConsumedHeat" }]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "non_skill_all_damage_%_as_fire_if_heat_is_consumed in Stats and PassiveSkills (Danger Close, node 64326)",
+      "source_note": "Apply the extra fire damage to the selected use of an eligible skill when that use consumed Heat.",
+      "examples": [
+        "Skills consuming Heat Gain 15% of Damage as Extra Fire damage",
+        "Skills consuming [Heat] [Gain] 15% of Damage as Extra [Fire] damage"
+      ]
+    },
+    {
+      "id": "weapon_ambushing_hits_inflict_bleeding",
+      "pattern": "ambushing hits with this weapon inflict bleeding",
+      "mods": [
+        {
+          "name": "BleedChance",
+          "type": "BASE",
+          "value": 100,
+          "flags": ["Attack"],
+          "tags": [
+            {"type": "Condition", "var": "{Hand}Attack"},
+            {"type": "SkillType", "skillType": "SkillType:NonWeaponAttack", "neg": true},
+            {"type": "Condition", "var": "AmbushingSkill"}
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "local_chance_to_inflict_bleeding_%_with_ambushing_skills in Stats and DaggerImplicitBleedFromStealth1 in Mods",
+      "source_note": "The weapon supplies 100% Bleed chance to its own Ambushing Hits with eligible damage.",
+      "examples": ["Ambushing Hits with this weapon inflict Bleeding"]
+    },
+    {
+      "id": "weapon_ambushing_hits_are_lucky",
+      "pattern": "damage of ambushing hits with this weapon is lucky",
+      "mods": [
+        {
+          "name": "LuckyHits",
+          "type": "FLAG",
+          "value": true,
+          "flags": ["Attack"],
+          "tags": [
+            {"type": "Condition", "var": "{Hand}Attack"},
+            {"type": "SkillType", "skillType": "SkillType:NonWeaponAttack", "neg": true},
+            {"type": "Condition", "var": "AmbushingSkill"}
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "local_damage_lucky_with_ambushing_skills in Stats and DaggerImplicitLuckyDamageFromStealth1 in Mods",
+      "source_note": "Applies Lucky damage rolls to the equipped weapon's Ambushing Hits.",
+      "examples": ["Damage of Ambushing Hits with this weapon is Lucky"]
+    },
+    {
+      "id": "weapon_ambushing_hits_break_armour",
+      "pattern": "ambushing hits with this weapon break (\\d+) armour",
+      "mods": [
+        {
+          "name": "ArmourBreakPerHit",
+          "type": "BASE",
+          "value": "$1",
+          "flags": ["Attack"],
+          "tags": [
+            {"type": "Condition", "var": "{Hand}Attack"},
+            {"type": "SkillType", "skillType": "SkillType:NonWeaponAttack", "neg": true},
+            {"type": "Condition", "var": "AmbushingSkill"}
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "local_break_X_armour_with_ambushing_skills in Stats and DaggerImplicitBreakArmour2 in Mods",
+      "source_note": "Counts the weapon's flat Armour Break in the landed-hit average while Ambushing.",
+      "examples": ["Ambushing Hits with this weapon Break 1728 Armour"]
+    },
+    {
+      "id": "weapon_breaks_armour_on_hit",
+      "pattern": "breaks (\\d+) armour on hit",
+      "mods": [
+        {
+          "name": "ArmourBreakPerHit",
+          "type": "BASE",
+          "value": "$1",
+          "flags": ["Attack"],
+          "tags": [
+            {"type": "Condition", "var": "{Hand}Attack"},
+            {"type": "SkillType", "skillType": "SkillType:NonWeaponAttack", "neg": true}
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "local_apply_X_armour_break_on_hit in Stats and MaceImplicitLocalArmourBreakOnHit2 in Mods",
+      "source_note": "Counts the weapon's flat Armour Break in the landed-hit average.",
+      "examples": ["Breaks 224 Armour on Hit"]
+    },
+    {
+      "id": "left_ring_spell_projectiles_cannot_chain",
+      "pattern": "left ring slot: projectiles from spells cannot chain",
+      "mods": [
+        {
+          "name": "CannotChain",
+          "type": "FLAG",
+          "value": true,
+          "flags": ["Spell", "Projectile"],
+          "tags": [{ "type": "SourceSlot", "slotName": "Ring 1" }]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "local_left_ring_slot_projectiles_from_spells_cannot_chain",
+      "source_note": "Snakepit disables chains from spell projectiles while the ring is in the left slot.",
+      "examples": ["Left ring slot: Projectiles from Spells cannot Chain"]
+    },
+    {
+      "id": "left_ring_spell_projectiles_fork",
+      "pattern": "left ring slot: projectiles from spells fork",
+      "mods": [
+        {
+          "name": "ForkOnce",
+          "type": "FLAG",
+          "value": true,
+          "flags": ["Spell", "Projectile"],
+          "tags": [{ "type": "SourceSlot", "slotName": "Ring 1" }]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "local_left_ring_slot_projectiles_from_spells_fork",
+      "source_note": "Snakepit enables fork for spell projectiles while the ring is in the left slot.",
+      "examples": ["Left ring slot: Projectiles from Spells Fork"]
+    },
+    {
+      "id": "right_ring_spell_projectile_chains",
+      "pattern": "right ring slot: projectiles from spells chain \\+(\\d+) times",
+      "mods": [
+        {
+          "name": "ChainCountMax",
+          "type": "BASE",
+          "value": "$1",
+          "flags": ["Spell", "Projectile"],
+          "tags": [{ "type": "SourceSlot", "slotName": "Ring 2" }]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "local_right_ring_slot_number_of_additional_chains_for_spell_projectiles",
+      "source_note": "Snakepit adds a chain to spell projectiles while the ring is in the right slot.",
+      "examples": ["Right ring slot: Projectiles from Spells Chain +1 times"]
+    },
+    {
+      "id": "right_ring_spell_projectiles_cannot_fork",
+      "pattern": "right ring slot: projectiles from spells cannot fork",
+      "mods": [
+        {
+          "name": "CannotFork",
+          "type": "FLAG",
+          "value": true,
+          "flags": ["Spell", "Projectile"],
+          "tags": [{ "type": "SourceSlot", "slotName": "Ring 2" }]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "local_right_ring_slot_projectiles_from_spells_cannot_fork",
+      "source_note": "Snakepit disables fork for spell projectiles while the ring is in the right slot.",
+      "examples": ["Right ring slot: Projectiles from Spells cannot Fork"]
+    },
+    {
+      "id": "buried_blade_limit",
+      "pattern": "^\\+(\\d+) to buried blade limit$",
+      "mods": [{"name": "BuriedBladeLimit", "type": "BASE", "value": "$1"}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "base_maximum_number_of_blade_pillars_allowed in Stats, PassiveSkills and Mods",
+      "source_note": "Adds to the limit supplied by an available Buried Blade effect.",
+      "examples": ["+1 to Buried Blade Limit", "+3 to Buried Blade Limit", "+5 to Buried Blade Limit"]
+    },
+    {
+      "id": "life_flask_recovery_applies_to_companions",
+      "pattern": "life recovery from your flasks also applies to your companions",
+      "mods": [{ "name": "FlaskLifeRecoveryAppliesToCompanions", "type": "FLAG", "value": true }],
+      "verified": false,
+      "batch": "S2",
+      "exporter": "absent",
+      "game_source": "life_recovery_from_flasks_applies_to_companions; PassiveSkills: companions3 (60992, Nurturing Guardian)",
+      "source_note": "Shares the original recovery per use of each flask that restores Life, including Mana Flasks with node 47312. Each eligible Companion receives one share before recipient-specific modifiers.",
+      "examples": ["Life Recovery from your Flasks also applies to your Companions"]
+    },
+    {
+      "id": "life_flask_recovery_only_to_player",
+      "pattern": "recovery from your life flasks cannot be applied to anything other than you",
+      "mods": [{ "name": "LifeFlaskRecoveryOnlyToPlayer", "type": "FLAG", "value": true }],
+      "verified": false,
+      "batch": "S2",
+      "exporter": "absent",
+      "game_source": "non_unique_life_flasks_always_applied_with_no_instant_recovery_only_to_you; overlay/uniques.json: Reverie",
+      "source_note": "Blocks the Companion's share of a Life Flask's recovery. The player's Life, Mana and Energy Shield are all self recipients.",
+      "examples": ["Recovery from your Life Flasks cannot be applied to anything other than you"]
+    },
+    {
+      "id": "emergency_aid_companion_flask_use",
+      "pattern": "your companions use your life flasks when reaching low life",
+      "mods": [],
+      "verified": false,
+      "batch": "unmodelled",
+      "exporter": "absent",
+      "game_source": "keystone_emergency_aid; PassiveSkills: passive_keystone_emergency_aid (33255, Emergency Aid)",
+      "source_note": "Requires a Companion crossing into Low Life and an available Life Flask at that event. A static player or Companion life state cannot establish the crossing or which effects the resulting use applies.",
+      "examples": ["Your Companions use your Life Flasks when reaching Low Life"]
+    },
+    {
+      "id": "arrow_crit_damage_with_distance",
+      "pattern": "^arrows gain critical damage bonus as they travel farther, up to (\\d+)% increased critical damage bonus after 7 metres$",
+      "mods": [
+        {
+          "name": "CriticalStrikeMultiplier",
+          "type": "INC",
+          "value": "$1",
+          "flags": ["Projectile"],
+          "keyword_flags": ["Arrow"],
+          "tags": [{"type": "DistanceRamp", "ramp": ["0 0", "70 1"]}]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "arrow_critical_strike_damage_+%_max_as_distance_travelled_increases in Stats and Sniper (11526) in PassiveSkills",
+      "source_note": "The two lines describe one increased Critical Damage Bonus for arrow projectile hits. The game text supplies the cap and its distance. The single-target calculation uses enemyDistance in tenths of a metre and assumes linear growth from zero to the cap at 7 metres.",
+      "examples": ["Arrows gain [CriticalDamageBonus|Critical Damage Bonus] as they travel farther, up to\n50% increased [CriticalDamageBonus|Critical Damage Bonus] after 7 metres"]
+    },
+    {
+      "id": "random_element_gain_per_equipped_rune",
+      "pattern": "gain (\\d+(?:\\.\\d+)?)% of damage as extra damage of a random element per rune socketed in equipped items",
+      "mods": [
+        {
+          "name": "DamageGainAsRandom",
+          "type": "BASE",
+          "value": "$1",
+          "tags": [{ "type": "Multiplier", "var": "RunesInEquipment" }]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "non_skill_base_all_damage_%_to_gain_as_random_element_per_socketed_rune",
+      "source_note": "Emergent Possibility scales the gain as a single random element by the number of Runes socketed in equipped items. Uses the existing Fire, Cold and Lightning average.",
+      "examples": ["Gain 1% of Damage as Extra Damage of a random Element per\nRune Socketed in Equipped Items"]
+    },
+    {
+      "id": "guided_hand_ancestral_boost",
+      "pattern": "^the next attack you use within (\\d+) seconds after heavy stunning a rare or unique enemy is ancestrally boosted$",
+      "mods": [
+        {
+          "name": "GuidedHandBoostWindow",
+          "type": "BASE",
+          "value": "$1",
+          "tags": [{ "type": "Condition", "var": "NextAttackAfterHeavyStunningRareOrUnique" }]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "next_attack_is_ancestrally_boosted_for_x_seconds_on_heavy_stunning_unique_or_rare_enemy",
+      "source_note": "Guided Hand (4331) grants one boosted attack. The explicit snapshot confirms that this is the next attack within the displayed window.",
+      "examples": ["The next Attack you use within 4 seconds after Heavy Stunning a Rare or Unique Enemy is Ancestrally Boosted"]
+    },
+    {
+      "id": "periodic_strike_ancestral_boost",
+      "pattern": "^strikes are ancestrally boosted, no more than once every (\\d+(?:\\.\\d+)?) seconds$",
+      "mods": [{ "name": "PeriodicStrikeBoostCooldown", "type": "BASE", "value": "$1" }],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "local_weapon_implicit_strikes_are_ancestral_boosted_once_every_x_ms and ascendancy_master_at_arms_strikes_are_ancestral_boosted_once_every_x_ms",
+      "source_note": "The displayed interval is in seconds. Selects a single boosted Strike through the ancestral boost snapshot; the spear implicit belongs to the weapon supplying the attack.",
+      "examples": ["Strikes are Ancestrally Boosted, no more than once every 6 seconds"]
+    },
+    {
+      "id": "increased_damage_with_shades",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased damage with shades$",
+      "mods": [
+        {
+          "name": "Damage",
+          "type": "INC",
+          "value": "$1",
+          "tags": [{"type": "Condition", "var": "DamageWithShades"}]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "damage_with_shades_+% in Stats and Shade Damage (1022, 17236, 64705) in PassiveSkills",
+      "source_note": "Applies to stat sets with apply_modifiers_to_damage_with_shades.",
+      "examples": ["12% increased damage with Shades", "12% increased damage with [Shade|Shades]"]
+    },
+    {
+      "id": "nearest_shade_takes_damage_before_you",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% of damage from hits is taken from your nearest shade's life before you$",
+      "mods": [{"name": "TakenFromShadeBeforeYou", "type": "BASE", "value": "$1"}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "shade_takes_%_damage_before_you in Stats and Perfect Crime (1226) in PassiveSkills",
+      "source_note": "One Shade absorbs this share of hits, up to its explicitly configured remaining Life.",
+      "examples": ["20% of Damage from [Hit|Hits] is taken from your nearest [Shade]'s Life before you"]
+    },
+    {
+      "id": "ritual_cadence_trigger_interval",
+      "pattern": "^invocation skills instead trigger spells every 2 seconds$",
+      "mods": [
+        {
+          "name": "EnergyInvocationTriggerInterval",
+          "type": "BASE",
+          "value": 2,
+          "flags": ["Spell"],
+          "tags": [{ "type": "SkillType", "skillType": "SkillType:Invocation" }]
+        }
+      ],
+      "batch": "energy",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "PassiveSkills node 11230 (Ritual Cadence), keystone_auto_invocation",
+      "source_note": "Schedules an automatic Invocation activation every two seconds. Each activation can spend multiple cycles only if the Invocation supports it.",
+      "examples": ["Invocation Skills instead Trigger Spells every 2 seconds"]
+    },
+    {
+      "id": "ritual_cadence_no_energy_while_triggering",
+      "pattern": "^invocation skills cannot gain energy while triggering spells$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "PassiveSkills node 11230 (Ritual Cadence), keystone_auto_invocation",
+      "source_note": "The Energy model does not resolve how long an Invocation spends triggering spells.",
+      "examples": ["Invocation Skills cannot gain Energy while Triggering Spells"]
+    },
+    {
+      "id": "ritual_cadence_energy_cost",
+      "pattern": "^invoked spells consume 50% less energy$",
+      "mods": [
+        {
+          "name": "EnergyTriggerCost",
+          "type": "MORE",
+          "value": -50,
+          "flags": ["Spell"],
+          "tags": [{ "type": "SkillType", "skillType": "SkillType:Invocation" }]
+        }
+      ],
+      "batch": "energy",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "PassiveSkills node 11230 (Ritual Cadence), keystone_auto_invocation",
+      "source_note": "Halves the Energy spent on Invoked Spells per cycle.",
+      "examples": ["Invoked Spells consume 50% less Energy"]
+    },
+    {
+      "id": "curses_never_expire",
+      "pattern": "curses you inflict have infinite duration",
+      "mods": [{"name": "CursesNeverExpire", "type": "FLAG", "value": true}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "curses_never_expire in Stats and Mods (including UniqueCursesNeverExpire1); PassiveSkills node 59",
+      "source_note": "Incessant Cacophony and Cospri's Will remove the timer on curses the character inflicts.",
+      "examples": ["Curses you inflict have infinite Duration"]
+    },
+    {
+      "id": "curse_effect_after_half_duration",
+      "pattern": "your curses have (\\d+)% increased (?:effect|magnitudes) if 50% of curse duration expired",
+      "mods": [
+        {
+          "name": "CurseEffect",
+          "type": "INC",
+          "value": "$1",
+          "tags": [{"type": "Condition", "var": "CurseDurationHalfExpired"}]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "differs",
+      "game_source": "while_curse_is_50%_expired_curse_effect_+% in Stats and stat descriptions; PassiveSkills node 21748",
+      "source_note": "Impending Doom increases the effect of a timed curse in its second half, using the explicit enemy expiry percentage.",
+      "examples": [
+        "Your Curses have 20% increased Effect if 50% of Curse Duration expired",
+        "Your Curses have 20% increased Magnitudes if 50% of Curse Duration expired"
+      ]
+    },
+    {
+      "id": "weapon_freezes_with_opening_blows",
+      "pattern": "freezes targets with opening blows",
+      "mods": [
+        {
+          "name": "FreezeOnOpeningBlow",
+          "type": "FLAG",
+          "value": true,
+          "flags": ["Attack", "Hit"],
+          "tags": [
+            {"type": "Condition", "var": "{Hand}Attack"},
+            {"type": "ActorCondition", "actor": "enemy", "var": "FullLife"},
+            {"type": "SkillType", "skillType": "SkillType:NonWeaponAttack", "neg": true}
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Mods.UniqueLocalFreezeOnFullLife1; Stats.local_always_freeze_on_opening_strike and its hand aliases",
+      "source_note": "The weapon directly Freezes with an Opening Blow. The full-life target condition models an eligible hit for the current static calculation.",
+      "examples": ["Freezes targets with Opening Blows"]
+    },
+    {
+      "id": "packleader",
+      "pattern": "packleader",
+      "mods": [{
+        "name": "Packleader",
+        "type": "LIST",
+        "value": {"mods": [{
+          "name": "Damage",
+          "type": "MORE",
+          "value": 6,
+          "tags": [
+            {"type": "MultiplierThreshold", "var": "PackleaderMeleeAttacks", "threshold": 1},
+            {"type": "Multiplier", "var": "PackleaderMeleeAttacks", "limit": 5}
+          ]
+        }]}
+      }],
+      "verified": false,
+      "batch": "S2",
+      "exporter": "absent",
+      "game_source": "Mods: UniquePackleader1; Stats: pack_companion_damage_+%_final_per_parent_melee_attack and pack_companion_damage_+%_final_per_parent_melee_attack_max; GrantedEffects: CreatesPackCompanion",
+      "source_note": "Grants 6% more damage per explicitly configured contributing melee attack, up to 30%, to minions from Pack Companion skills. Actual pack size comes from the summoning skill.",
+      "examples": ["Packleader"]
     }
   ]
 }

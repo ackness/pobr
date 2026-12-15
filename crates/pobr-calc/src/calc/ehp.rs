@@ -967,6 +967,8 @@ pub struct EhpLoopParams {
     pub speed_up: f64,
     /// Resources recovered per hit (vendor `DamageIn.<X>WhenHit`); zero = no `GainWhenHit`.
     pub gain: GainWhenHit,
+    /// Fraction of missing Life recovered before each enemy hit, in [0, 1].
+    pub life_recovery_before_hit: f64,
 }
 
 /// Average recovery per hit taken, currently recovery on block × block chance
@@ -1029,6 +1031,7 @@ impl EhpLoopParams {
                 game.ehp_calc_speed_up
             },
             gain: GainWhenHit::default(),
+            life_recovery_before_hit: 0.0,
         }
     }
 }
@@ -1041,7 +1044,8 @@ impl EhpLoopParams {
 /// a jump step size, `:3105-3119`); fractional overkill folding
 /// (`:3133-3135`, top level only, cycles=1); `max_damage` / `max_iterations`
 /// ceilings guarantee termination. `params.gain` (vendor `GainWhenHit`) is
-/// recovered after every survived hit (`:2144-2164`).
+/// recovered after every survived hit (`:2144-2164`). Missing-Life recovery
+/// uses a separate loop that updates the deficit before each damaging hit.
 pub fn number_of_hits_to_die(
     damage_in: &TypedDamage,
     pools_full: &PoolState,
@@ -1093,6 +1097,11 @@ fn hits_to_die_with_recoup(
         prevented_per_hit,
         ..Default::default()
     };
+    if params.life_recovery_before_hit > 0.0 {
+        let hits =
+            hits_to_die_with_pre_hit_recovery(damage_in, pools_full, ctx, params, &mut recoup);
+        return (hits, recoup);
+    }
     let hits = hits_to_die_inner(
         damage_in,
         pools_full,
@@ -1103,6 +1112,103 @@ fn hits_to_die_with_recoup(
         &mut recoup,
     );
     (hits, recoup)
+}
+
+fn hits_to_die_with_pre_hit_recovery(
+    hit: &TypedDamage,
+    pools_full: &PoolState,
+    ctx: &PoolCtx,
+    params: &EhpLoopParams,
+    recoup: &mut RecoupAccumulation,
+) -> f64 {
+    let damage = hit.total();
+    if damage <= 0.0 {
+        return f64::INFINITY;
+    }
+    let mut pool = pools_full.clone();
+    let mut hits = 0.0;
+    let gain_active = params.gain.any();
+    // A very small hit can spend millions of iterations draining a secondary
+    // pool (e.g. Mana before Life). Bound the serial part for imported inputs.
+    // Even a 1% recovery closes a fixed deficit to f64 precision in 4096 hits.
+    for _ in 0..4096 {
+        if pool.life <= 0.0 {
+            return hits;
+        }
+        let life_before_recovery = pool.life;
+        if !(ctx.eternal_life && pool.energy_shield > 0.0) {
+            pool.recover_missing_life(params.life_recovery_before_hit, pools_full.life);
+        }
+        let after = reduce_pools(&pool, hit, ctx);
+        let mut next = after.pools;
+        if gain_active && next.life > 0.0 {
+            params.gain.apply(&mut next, pools_full, 1.0, 1.0, ctx);
+        }
+        // Deferred losses are tracked by the deduction, but do not tick in this loop.
+        pool.life = life_before_recovery;
+        pool.life_loss_lost_over_time = next.life_loss_lost_over_time;
+        pool.life_below_half_loss_lost_over_time = next.life_below_half_loss_lost_over_time;
+        let steady = next == pool;
+        // A single, steadily draining pool can absorb identical hits in bulk.
+        // Leave the boundary hit to reduce_pools, including any spill to Life.
+        let mut repeated_hits = 0.0;
+        if !steady && !gain_active {
+            let draining = if pool.energy_shield > next.energy_shield && next.energy_shield > 0.0 {
+                pool.energy_shield = next.energy_shield;
+                Some("energy_shield")
+            } else if pool.mana > next.mana && next.mana > 0.0 {
+                pool.mana = next.mana;
+                Some("mana")
+            } else {
+                None
+            };
+            if let Some(resource) = draining
+                && next == pool
+            {
+                let spent = after
+                    .resources_lost
+                    .iter()
+                    .filter(|(_, layer, _)| *layer == resource)
+                    .map(|(_, _, amount)| amount)
+                    .sum::<f64>();
+                if spent > 0.0 {
+                    let remaining = if resource == "mana" {
+                        &mut next.mana
+                    } else {
+                        &mut next.energy_shield
+                    };
+                    repeated_hits = (*remaining / spent).floor().max(1.0) - 1.0;
+                    *remaining -= repeated_hits * spent;
+                }
+            }
+        }
+        let count = 1.0 + repeated_hits;
+        for (total, amount) in recoup.by_type.iter_mut().zip(after.recoupable_by_type) {
+            *total += amount * count;
+        }
+        for (total, per_hit) in recoup.prevented.iter_mut().zip(recoup.prevented_per_hit) {
+            *total += per_hit * count;
+        }
+        hits += count;
+        if steady {
+            return f64::INFINITY;
+        }
+        if next.life <= 0.0 {
+            return (hits - after.overkill / damage).max(0.0);
+        }
+        pool = next;
+    }
+    // At any positive Life the post-recovery pool is at least the fraction
+    // times the recoverable maximum. Even an unshielded hit must exceed it.
+    if !ctx.damage_instead_reserves_life
+        && damage < params.life_recovery_before_hit * pools_full.life
+    {
+        return f64::INFINITY;
+    }
+    // For longer, non-stationary sequences, use the regular bounded hit
+    // estimate for the remaining pools. Do not count the budget as a death.
+    let mut iterations = 0.0;
+    hits + hits_to_die_inner(hit, &pool, ctx, params, 1.0, &mut iterations, recoup)
 }
 
 /// `numberOfHitsToDie`'s recursive body (`cycles`/`iterations` correspond to
@@ -1753,7 +1859,6 @@ pub fn fill_ehp_pob2(
             (1.0 - ctx.prevented_life_loss / 100.0) * ctx.life_loss_below_half_prevented;
         let prevented_total = ctx.prevented_life_loss > 0.0 || below_half_effective > 0.0;
         let params = EhpLoopParams::from_constants(&cfg.constants, prevented_total);
-        let n_hits = number_of_hits_to_die(&taken_hit, &pools, &ctx, &params);
 
         // The mitigation probability layer (:3155-3247)
         // Average block = the mean of all four variants (vendor `:1067`'s
@@ -1825,6 +1930,7 @@ pub fn fill_ehp_pob2(
         // Recovery on block (:1948-1960 outputs, :3261-3268 `× BlockChance`). PoBR
         // evaluates the "Average" damage category, so spell-block recovery counts
         // half (:3266-3267); `DisableEHPGainOnBlock` turns the whole layer off.
+        let cannot_recover_life_outside_leech = db.flag(cfg, "CannotRecoverLifeOutsideLeech");
         let gain = if cfg
             .conditions
             .get("DisableEHPGainOnBlock")
@@ -1835,7 +1941,7 @@ pub fn fill_ehp_pob2(
         } else {
             let on_block = |name: &str| db.sum_by_name(ModType::Base, cfg, &[name]);
             GainWhenHit {
-                life: if db.flag(cfg, "CannotRecoverLifeOutsideLeech") {
+                life: if cannot_recover_life_outside_leech {
                     0.0
                 } else {
                     on_block("LifeOnBlock") * avg_block_frac
@@ -1860,24 +1966,80 @@ pub fn fill_ehp_pob2(
                 * (1.0 - avoid[i] / 100.0)
         };
         let prevented_per_hit = std::array::from_fn(|i| hit.prevented[i] * landed(i));
-        let (n_mitigated, recoup) = if (configured_damage_chance - 100.0).abs() > f64::EPSILON
+        // Defiance of Destiny (missing_life_%_gained_as_life_before_hit).
+        // The instantaneous recovery belongs to each deterministic hit.
+        let life_recovery_before_hit = db
+            .sum_by_name(ModType::Base, cfg, &["MissingLifeRecoveryBeforeHit"])
+            .clamp(0.0, 100.0)
+            / 100.0;
+        let life_recovery_before_hit =
+            if cannot_recover_life_outside_leech || db.flag(cfg, "CannotGainLife") {
+                0.0
+            } else {
+                life_recovery_before_hit
+            };
+        // Per-type avoidance applies to its damage component. For missing-Life
+        // recovery this expected damage scales the number of attempts.
+        let base_mult = block_effect_mult * deflect_mult;
+        let mitigated_in = TypedDamage {
+            physical: taken_hit.physical * base_mult * (1.0 - avoid[0] / 100.0),
+            fire: taken_hit.fire * base_mult * (1.0 - avoid[1] / 100.0),
+            cold: taken_hit.cold * base_mult * (1.0 - avoid[2] / 100.0),
+            lightning: taken_hit.lightning * base_mult * (1.0 - avoid[3] / 100.0),
+            chaos: taken_hit.chaos * base_mult * (1.0 - avoid[4] / 100.0),
+        };
+        let (n_hits, n_mitigated, recoup) = if life_recovery_before_hit > 0.0 {
+            let hit_params = EhpLoopParams {
+                life_recovery_before_hit,
+                ..params
+            };
+            let guaranteed_block = avg_block_frac >= 1.0;
+            let deterministic_hit = if guaranteed_block {
+                scale_damage(&taken_hit, block_effect_mult)
+            } else {
+                taken_hit
+            };
+            // Random block recovery depends on the interleaving of blocked and
+            // unblocked hits. Only guaranteed block can supply a per-hit gain.
+            let mitigated_params = if guaranteed_block {
+                EhpLoopParams { gain, ..hit_params }
+            } else {
+                hit_params
+            };
+            let hit_fraction = if deterministic_hit.total() > 0.0 {
+                (mitigated_in.total() / deterministic_hit.total()).min(1.0)
+            } else {
+                0.0
+            };
+            let (deterministic_hits, recoup) = hits_to_die_with_recoup(
+                &deterministic_hit,
+                &pools,
+                &ctx,
+                &mitigated_params,
+                prevented_per_hit.map(|amount| {
+                    if hit_fraction > 0.0 {
+                        amount / hit_fraction
+                    } else {
+                        0.0
+                    }
+                }),
+            );
+            let n_hits = if guaranteed_block {
+                number_of_hits_to_die(&taken_hit, &pools, &ctx, &hit_params)
+            } else {
+                deterministic_hits
+            };
+            let n_mitigated = if hit_fraction > 0.0 {
+                deterministic_hits / hit_fraction
+            } else {
+                f64::INFINITY
+            };
+            (n_hits, n_mitigated, recoup)
+        } else if (configured_damage_chance - 100.0).abs() > f64::EPSILON
             || any_recoup
             || prevented_total
             || gain.any()
         {
-            // Per-type reduction (vendor :3277-3300's DamageIn[type] × (1 - avoid_type/100)) --
-            // per-type avoidance can't go through scale_damage's uniform
-            // factor (that's reused elsewhere in the hits_to_die iteration
-            // and must stay uniform). With no per-type avoidance, avoid is
-            // entirely 0, matching the old uniform scaling bit-for-bit.
-            let base_mult = block_effect_mult * deflect_mult;
-            let mitigated_in = super::pool_damage::TypedDamage {
-                physical: taken_hit.physical * base_mult * (1.0 - avoid[0] / 100.0),
-                fire: taken_hit.fire * base_mult * (1.0 - avoid[1] / 100.0),
-                cold: taken_hit.cold * base_mult * (1.0 - avoid[2] / 100.0),
-                lightning: taken_hit.lightning * base_mult * (1.0 - avoid[3] / 100.0),
-                chaos: taken_hit.chaos * base_mult * (1.0 - avoid[4] / 100.0),
-            };
             // :3338 LimitEHPSpeedup = TrackRecoupable or TrackLifeLossOverTime or GainWhenHit.
             let m_params = EhpLoopParams {
                 gain,
@@ -1886,9 +2048,13 @@ pub fn fill_ehp_pob2(
                     any_recoup || prevented_total || gain.any(),
                 )
             };
-            hits_to_die_with_recoup(&mitigated_in, &pools, &ctx, &m_params, prevented_per_hit)
+            let (n_mitigated, recoup) =
+                hits_to_die_with_recoup(&mitigated_in, &pools, &ctx, &m_params, prevented_per_hit);
+            let n_hits = number_of_hits_to_die(&taken_hit, &pools, &ctx, &params);
+            (n_hits, n_mitigated, recoup)
         } else {
-            (n_hits, RecoupAccumulation::default())
+            let n_hits = number_of_hits_to_die(&taken_hit, &pools, &ctx, &params);
+            (n_hits, n_hits, RecoupAccumulation::default())
         };
         let recoupable_by_type = recoup.by_type;
         let recoupable_total = recoupable_by_type.iter().sum();

@@ -364,6 +364,11 @@ impl CalculationSession {
 
     /// The member's outgoing auras and curses, before recipient-side scaling.
     pub fn party_buff_exports(&self) -> Vec<BuffSpec> {
+        self.party_buff_snapshot().0
+    }
+
+    /// Also records which expired curses should replace stale saved exports.
+    pub fn party_buff_snapshot(&self) -> (Vec<BuffSpec>, std::collections::BTreeSet<String>) {
         super::buff_pass::party_exports(&self.env)
     }
 

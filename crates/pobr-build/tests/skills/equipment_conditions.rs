@@ -2325,3 +2325,50 @@ fn weapon_warning_accounts_for_active_children_of_compatible_supports() {
         data()
     ));
 }
+
+#[test]
+fn skill_metrics_keep_ambushing_local_to_the_original_group() {
+    use pobr_build::calc_orchestrator::calculate_skill_metrics;
+    use pobr_rules::rules::config_interpreter::ConfigInputValue;
+
+    let b = Build::new()
+        .with_character(CharacterIdentity {
+            level: 80,
+            class_name: "Shadow".into(),
+            ascendancy_name: String::new(),
+        })
+        .set_item(
+            EquipmentSlot::Weapon1,
+            item(
+                "Simple Dagger",
+                &[
+                    "Ambushing Hits with this weapon Break 1728 Armour",
+                    "Damage of Ambushing Hits with this weapon is Lucky",
+                ],
+            ),
+        )
+        .add_socket_group(SocketGroup::new().with_gem_skill("BladeOfNightPlayer", 20))
+        .add_socket_group(SocketGroup::new().with_gem_skill("CobraLashPlayer", 20));
+    for primary in [0, 1] {
+        let mut b = b.clone().with_main_socket_group(primary + 1);
+        b.config.raw_inputs.values.insert(
+            "conditionAmbushingSkill".into(),
+            ConfigInputValue::Bool(true),
+        );
+        let report = calculate_skill_metrics(&b, data(), &Default::default()).unwrap();
+        for group in [0, 1] {
+            let row = report
+                .skills
+                .iter()
+                .find(|r| r.group_index == group && r.active_skill_index == 1)
+                .unwrap();
+            let out = row.output.as_ref().unwrap();
+            assert!(out.dps > 0.0, "{}", row.skill_id);
+            assert_eq!(
+                out.effect_terms.armour_break.flat,
+                if primary == group { 1728.0 } else { 0.0 },
+                "primary {primary}, group {group}"
+            );
+        }
+    }
+}

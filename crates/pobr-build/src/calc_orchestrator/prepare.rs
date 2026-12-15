@@ -6,6 +6,7 @@ use pobr_data::item::EquipmentSlot;
 use pobr_data::modifier::{ModFlags, ModType};
 use pobr_data::monster::EnemyTier;
 use pobr_data::skill::SkillTypes;
+use pobr_rules::rules::skill_stats::CONSUME_HEAT_STAT;
 
 use super::DataOrchestratorOptions;
 use super::conditions::{apply_condition_implications, build_has_companion_skill};
@@ -36,6 +37,32 @@ pub(super) struct ResolvedMainSkill<'a> {
     /// The support gems connected to the main skill, counted by colour: red,
     /// green, blue.
     pub connected_supports: [u32; 3],
+}
+
+impl ResolvedMainSkill<'_> {
+    pub(super) fn can_consume_heat(&self, cfg: &CalcConfig) -> bool {
+        cfg.flags.intersects(ModFlags::CROSSBOW)
+            && self.main_skill.as_ref().is_some_and(|(skill, group, id)| {
+                group.enabled
+                    && matches!(
+                        *id,
+                        "ExplosiveGrenadePlayer" | "ClusterGrenadePlayer" | "IncendiaryShotPlayer"
+                    )
+                    // The active skill descriptions identify the mini grenades and the
+                    // cone as damage from the same use. Their stat sets inherit the
+                    // primary set's consume stat, with no separate cost of their own.
+                    && skill
+                        .base_damage
+                        .iter()
+                        .any(|stat| stat.stat == CONSUME_HEAT_STAT && stat.value > 0.0)
+            })
+            && !self.main_skill_types.iter().any(|kind| {
+                matches!(
+                    kind.as_str(),
+                    "Triggered" | "Invocation" | "UsedByTotem" | "UsedByProxy"
+                )
+            })
+    }
 }
 
 pub(super) struct ResolvedWeapons {
@@ -331,6 +358,20 @@ pub(super) fn stage_build_cfg(
     for (input, var) in [
         ("multiplierKilledRecently", "EnemyKilledRecently"),
         ("multiplierBuriedBladesInPresence", "BuriedBladesInPresence"),
+        ("multiplierPackleaderMeleeAttacks", "PackleaderMeleeAttacks"),
+        (
+            "multiplierEnemyIgnitedByYouSeconds",
+            "EnemyIgnitedByYouSeconds",
+        ),
+        ("multiplierRageSpentRecently", "RageSpentRecently"),
+        (
+            "multiplierBlindedEnemiesInPresence",
+            "BlindedEnemiesInPresence",
+        ),
+        (
+            "multiplierGloryConsumedPast6Seconds",
+            "GloryConsumedPast6Seconds",
+        ),
     ] {
         if let Some(raw) = build.config.raw_inputs.values.get(input) {
             let count = match raw {
@@ -613,15 +654,9 @@ pub(super) fn stage_build_cfg(
     {
         cfg = cfg.with_condition("UsingFocus", true);
     }
-    // Enemy within Presence (matching vendor CalcPerform.lua:524's
-    // `condList["EnemyInPresence"] = PresenceRadius >= enemyDistance`): the default
-    // Presence radius (a few meters) is always greater than the default enemy distance
-    // → true by default, making the "Enemies in your Presence ..." enemy-side mod
-    // family apply.
-    // ponytail: pobr doesn't model a numeric PresenceRadius/enemyDistance comparison,
-    // always sets it true; if a user pulls enemyDistance out far, the semantics gap is
-    // left for the parity gate to flag before being wired up.
-    if !cfg.conditions.contains_key("EnemyInPresence") {
+    // In panel mode there is no target distance. Otherwise wait for the
+    // character's actual Presence radius, including equipment and buffs.
+    if cfg.skill_distance.is_none() && !cfg.conditions.contains_key("EnemyInPresence") {
         cfg = cfg.with_condition("EnemyInPresence", true);
     }
     // Companion-in-presence condition (matching vendor ConfigOptions.lua:1012-1014's

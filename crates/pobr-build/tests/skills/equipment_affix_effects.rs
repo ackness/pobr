@@ -567,6 +567,147 @@ fn slot_bonus_effect_scales_more_once_instead_of_multiplying_delta_copies() {
 }
 
 #[test]
+fn snakepit_uses_its_own_ring_slot_and_spell_projectiles() {
+    use EquipmentSlot::{Ring1, Ring2, Ring3};
+    use pobr_build::diagnose;
+    use pobr_build::usage::{LineStatus, ModifierStatus, line_usage};
+    use pobr_data::passive_tree::{NodeId, PassiveTreeSpec};
+
+    let data = data();
+    let left = [
+        (
+            "Left ring slot: Projectiles from Spells cannot Chain",
+            "CannotChain",
+        ),
+        ("Left ring slot: Projectiles from Spells Fork", "ForkOnce"),
+    ];
+    let right = [
+        (
+            "Right ring slot: Projectiles from Spells Chain +1 times",
+            "ChainCountMax",
+        ),
+        (
+            "Right ring slot: Projectiles from Spells cannot Fork",
+            "CannotFork",
+        ),
+    ];
+    for (slot, opposite, affixes, support, baseline, enabled) in [
+        (
+            Ring1,
+            Ring2,
+            left,
+            "SupportChainPlayerTwo",
+            (2.0, 0.0),
+            (0.0, 1.0),
+        ),
+        (
+            Ring2,
+            Ring1,
+            right,
+            "SupportForkPlayer",
+            (0.0, 1.0),
+            (1.0, 0.0),
+        ),
+    ] {
+        let make_build = |skill| {
+            let mut build = build(skill)
+                .with_tree(PassiveTreeSpec {
+                    allocated_nodes: vec![NodeId(34785)],
+                    ..Default::default()
+                })
+                .set_item(Ring1, item("Pearl Ring", &[]))
+                .set_item(Ring2, item("Pearl Ring", &[]))
+                .set_item(EquipmentSlot::Weapon1, item("Twin Bow", &[]));
+            build.socket_groups[0] = SocketGroup::new()
+                .with_gem_skill(skill, 16)
+                .with_gem_skill(support, 1);
+            build
+        };
+        let counts = |session: &CompletedCalculationSession| {
+            (session.output().chain_max, session.output().fork_count)
+        };
+        let spell = "FireballPlayer";
+        assert_eq!(counts(&run(&make_build(spell), data)), baseline);
+
+        let texts = affixes.map(|(text, _)| text);
+        for (skill, actual_slot, expected, reason) in [
+            (spell, slot, enabled, None),
+            (
+                spell,
+                opposite,
+                baseline,
+                Some(format!(
+                    "needs source in {} (source is in {})",
+                    slot.id(),
+                    opposite.id()
+                )),
+            ),
+            (
+                spell,
+                Ring3,
+                baseline,
+                Some(format!(
+                    "needs source in {} (source is in ring3)",
+                    slot.id()
+                )),
+            ),
+            ("IceShotPlayer", slot, baseline, Some("needs Spell".into())),
+            (
+                "CometPlayer",
+                slot,
+                (0.0, 0.0),
+                Some("needs Projectile".into()),
+            ),
+        ] {
+            let build = make_build(skill).set_item(actual_slot, item("Pearl Ring", &texts));
+            let diagnosis = diagnose(&build, data, &DataOrchestratorOptions::default()).unwrap();
+            assert_eq!(
+                counts(&diagnosis.session),
+                expected,
+                "{skill} {actual_slot:?}"
+            );
+
+            let usage = line_usage(&diagnosis, &build, data);
+            let source = format!("item.{}.explicit", actual_slot.id());
+            for (text, name) in affixes {
+                let relevant = usage
+                    .lines
+                    .iter()
+                    .filter(|line| {
+                        line.source_id.as_deref() == Some(source.as_str())
+                            && line.text.as_deref() == Some(text)
+                    })
+                    .collect::<Vec<_>>();
+                assert_eq!(relevant.len(), 1, "{skill} {actual_slot:?} {text}");
+                let line = relevant[0];
+                assert_eq!(line.slot.as_deref(), Some(actual_slot.id()));
+                assert_eq!(line.modifiers.len(), 1);
+                let modifier = &line.modifiers[0];
+                assert_eq!(modifier.name, name);
+                assert_eq!(modifier.reason.as_deref(), reason.as_deref());
+                if actual_slot != slot {
+                    let gate = modifier.read_gate.as_ref().unwrap();
+                    assert_eq!(
+                        gate.state,
+                        format!("the source item is equipped in {}", slot.id())
+                    );
+                    assert!(gate.config_option.is_none());
+                } else {
+                    assert!(modifier.read_gate.is_none());
+                }
+                if reason.is_some() {
+                    assert_eq!(line.status, LineStatus::Inactive);
+                    assert_eq!(modifier.status, ModifierStatus::Inactive);
+                } else {
+                    assert_eq!(line.status, LineStatus::Applied);
+                    assert_eq!(modifier.status, ModifierStatus::Applied);
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn ordinary_jewel_scales_quiver_like_other_global_sources() {
     let data = data();
     let baseline = build("IceShotPlayer")
@@ -1450,6 +1591,71 @@ fn ancient_idol_with_rune_base_tag_does_not_penalize_resistance() {
         socketed.output().lightning_resistance - baseline.output().lightning_resistance,
         -8.0,
     );
+}
+
+#[test]
+fn emergent_possibility_gains_random_element_per_equipped_rune() {
+    use pobr_data::constants::DamageType::{Cold, Fire, Lightning};
+
+    // The gloves' two lines are one stat in the Emergent Possibility entry
+    // in the game's socketables. The rune granting it is itself socketed.
+    let rune_mod = "{rune}Gain 1% of Damage as Extra Damage of a random Element per\n{rune}Rune Socketed in Equipped Items";
+    let calculate = |second: bool, rune_mod: &str| {
+        let xml = format!(
+            r#"<PathOfBuilding2><Build level="85" className="Witch" mainSocketGroup="1"/>
+<Skills><Skill enabled="true"><Gem skillId="FireballPlayer" level="20" enabled="true"/></Skill></Skills>
+<Items activeItemSet="1">
+<Item id="1">Rarity: NORMAL
+Secured Wraps
+Rune: Emergent Possibility
+{rune_mod}</Item>
+<Item id="2">Rarity: NORMAL
+Wooden Club
+Rune: Glacial Rune
+</Item>
+<Item id="3">Rarity: NORMAL
+Wooden Club
+Rune: None
+</Item>
+<Item id="4">Rarity: NORMAL
+Leather Vest
+Rune: Carved Majesty
+</Item>
+<Item id="5">Rarity: NORMAL
+Leather Boots
+Rune: Soul Core of Cholotl
+</Item>
+<ItemSet id="1" useSecondWeaponSet="{second}">
+<Slot name="Gloves" itemId="1"/><Slot name="Weapon 1" itemId="2"/>
+<Slot name="Weapon 1 Swap" itemId="3"/><Slot name="Body Armour" itemId="4"/>
+<Slot name="Boots" itemId="5"/>
+</ItemSet></Items></PathOfBuilding2>"#
+        );
+        let build = pobr_build::parse_build(&xml).unwrap();
+        run(&build, data())
+    };
+    let damage = |session: &CompletedCalculationSession, kind| {
+        session
+            .output()
+            .damage_components
+            .iter()
+            .filter(|part| part.damage_type == kind)
+            .map(|part| part.avg())
+            .sum::<f64>()
+    };
+    for (second, runes) in [(false, 2.0), (true, 1.0)] {
+        let baseline = calculate(second, "");
+        let result = calculate(second, rune_mod);
+        assert!(result.unsupported_modifier_texts().is_empty());
+        let base_fire = damage(&baseline, Fire);
+        assert!(base_fire > 0.0);
+        // The entire gain goes to one of three elements on a hit. Each
+        // element's expected gain is one third of the total gain.
+        let gain = base_fire * runes / 100.0 / 3.0;
+        for element in [Fire, Cold, Lightning] {
+            close(damage(&result, element) - damage(&baseline, element), gain);
+        }
+    }
 }
 
 /// A keystone an item grants ("Giant's Blood" on a jewel) applies before

@@ -47,6 +47,16 @@ pub fn env_finalize(env: &mut Env) {
     super::charm_spirits::apply(env);
     // Stage 4 (T3): the nine-way buff dispatch (aura factor / curse priority+limit / debuff→enemy).
     buff_pass(env);
+    // Resolve the target against the same global radius as the panel before
+    // forwarding conditional debuffs. Keep an explicitly supplied state.
+    if let Some(distance) = env.cfg.skill_distance
+        && !env.cfg.conditions.contains_key("EnemyInPresence")
+    {
+        let global = super::sidebar::character_scope(&env.cfg);
+        let radius = super::sidebar::presence_radius(&env.player.mod_db, &global);
+        env.cfg
+            .set_pass_condition(super::PassCondition::EnemyInPresence, distance <= radius);
+    }
     // Applying a mark/curse can satisfy an outer EnemyModifier condition.
     // Forward newly eligible entries now; the existing multiset dedup keeps
     // entries already forwarded before buffs from being added a second time.
@@ -82,6 +92,7 @@ pub fn env_finalize(env: &mut Env) {
     super::bear_form::apply_wyvern_form(env);
     // Stage 7 (T4): applies non-damaging ailments (Chill/Shock → enemy db).
     apply_nondamaging_ailments(env);
+    super::setup_env::apply_player_intimidate(env);
     // Stage 7.5: bridges enemy-side condition flags → cfg conditions (vendor
     // ModStore's GetCondition semantics: a condition's truth value = the
     // conditions table **or** the aggregated modDB `Condition:<X>` FLAG --
@@ -529,6 +540,10 @@ pub fn apply_past_8s_condition_implications(cfg: &mut crate::CalcConfig) {
     if cfg.condition("UsedLifeFlaskRecently") {
         cfg.conditions
             .insert("UsedLifeFlaskPast8Seconds".to_string(), true);
+    }
+    if cfg.condition("JustUsedManaFlask") {
+        cfg.conditions
+            .insert("UsedManaFlaskPast8Seconds".to_string(), true);
     }
     if cfg.condition("UsedLifeFlaskPast8Seconds") || cfg.condition("UsedManaFlaskPast8Seconds") {
         cfg.conditions

@@ -475,6 +475,7 @@ pub fn line_usage(diagnosis: &Diagnosis, build: &Build, data: &BuildData) -> Lin
                         .then(|| {
                             enemy_distance_gate(modifier, context.cfg)
                                 .or_else(|| utility_carrier_gate(modifier))
+                                .or_else(|| source_slot_gate(modifier))
                                 .or_else(|| missing_slot_base_gate(modifier, &slot_bases))
                                 .or_else(|| {
                                     diagnosis
@@ -844,6 +845,21 @@ fn enemy_distance_gate(modifier: &Modifier, cfg: &pobr_calc::CalcConfig) -> Opti
     without_distance.matches(cfg).then_some(ReadGate {
         state: Cow::Borrowed("enemy distance satisfies the modifier's threshold"),
         config_option: Some(Cow::Borrowed("enemyDistance")),
+    })
+}
+
+/// An item modifier that requires its own item to occupy a particular slot.
+fn source_slot_gate(modifier: &Modifier) -> Option<ReadGate> {
+    let actual = modifier
+        .origin
+        .as_ref()
+        .and_then(|origin| origin.slot.as_deref());
+    modifier.tags.iter().find_map(|tag| match tag {
+        pobr_calc::ModTag::SourceSlot(slot) if actual != Some(slot.id()) => Some(ReadGate {
+            state: Cow::Owned(format!("the source item is equipped in {}", slot.id())),
+            config_option: None,
+        }),
+        _ => None,
     })
 }
 

@@ -60,6 +60,8 @@ define_pass_registry! {
     /// or hand it is computing or from what the character has in effect. Absent
     /// from the condition map, they do not hold; nothing is missing.
     pub enum PassCondition {
+        // `calc::skill_mechanics`: explicitly configured progress of a timed curse.
+        CurseDurationHalfExpired => "CurseDurationHalfExpired",
         // `calc::offence` and `calc::crit_pass`: the critical and the
         // non-critical half of a hit.
         CriticalStrike => "CriticalStrike",
@@ -81,6 +83,7 @@ define_pass_registry! {
         EnemyMarked => "EnemyMarked",
         // `env_finalize`: states granted by active enemy-side modifiers.
         EnemyIntimidated => "EnemyIntimidated",
+        EnemyInPresence => "EnemyInPresence",
         EnemyCrushed => "EnemyCrushed",
         EnemyHindered => "EnemyHindered",
         EnemyBleedAggravated => "EnemyBleedAggravated",
@@ -107,6 +110,8 @@ define_pass_registry! {
         SpellPaysLife => "SpellPaysLife",
         // `calc::perform`: the player's selected skill is empowered.
         Empowered => "Empowered",
+        // `calc::perform`: the selected stat set accepts Shade damage modifiers.
+        DamageWithShades => "DamageWithShades",
         // `calc::perform`: a minion using a Command skill.
         CommandableSkill => crate::calc::constants::COMMAND_SKILL,
         // `setup_env::reduce_enemy_exposure`: the character can apply exposure of
@@ -144,6 +149,8 @@ define_pass_registry! {
         ImpalesOnTarget => "ImpalesOnTarget",
         // `calc::perform`: the configured Earthshatter pillars, capped by the selected gem level.
         EarthshatterPillars => "EarthshatterPillars",
+        // The configured parent melee attacks still contributing to Packleader.
+        PackleaderMeleeAttacks => "PackleaderMeleeAttacks",
         // `calc::flameblast`: elapsed channel time and Burgeon's support-gem cap.
         FlameblastChannelMilliseconds => "FlameblastChannelMilliseconds",
         BurgeonDamageCap => "BurgeonDamageCap",

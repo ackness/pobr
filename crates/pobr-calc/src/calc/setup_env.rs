@@ -37,13 +37,48 @@ use crate::{CalcConfig, ModDb, ModTag, Modifier};
 
 use super::{Actor, Env};
 
-/// Base increased damage taken from Intimidate, in percentage points.
-pub(super) const INTIMIDATE_DAMAGE_TAKEN: f64 = 10.0;
+/// Base magnitude of Intimidate's damage taken and damage dealt modifiers.
+const INTIMIDATE_MAGNITUDE: f64 = 10.0;
 
 /// `EnemyConfig` attribution source (a unified id prefix, so TraceGraph can
 /// tell an enemy's inherent stats apart from our applied debuffs).
 fn enemy_source(id: &str) -> ModifierSource {
     ModifierSource::new(SourceId::new(SourceKind::EnemyConfig, id))
+}
+
+pub(super) fn intimidate_magnitude(db: &ModDb, cfg: &CalcConfig, effects: &[&str]) -> f64 {
+    let inc = db.sum_by_name(ModType::Inc, cfg, effects);
+    let scale = ((1.0 + inc / 100.0) * db.more_by_name(cfg, effects)).max(0.0);
+    (INTIMIDATE_MAGNITUDE * scale).floor()
+}
+
+fn intimidate_mods(magnitude: f64, origin: ModifierSource) -> [Modifier; 2] {
+    [("DamageTaken", magnitude), ("Damage", -magnitude)].map(|(name, value)| {
+        Modifier::number(name, ModType::Inc, value)
+            .with_source("enemy intimidated_base")
+            .with_origin(origin.clone())
+            .with_tag(ModTag::condition("EnemyIntimidated", false))
+    })
+}
+
+pub(super) fn apply_player_intimidate(env: &mut Env) {
+    const FLAG: &str = "IntimidateThisEnemy";
+    let db = &env.player.mod_db;
+    if !db.flag(&env.cfg, FLAG) {
+        return;
+    }
+    let magnitude = intimidate_magnitude(db, &env.cfg, &["IntimidateEffect"]);
+    let origin = db
+        .flag_source(&env.cfg, FLAG)
+        .cloned()
+        .unwrap_or_else(|| enemy_source("intimidated_base"));
+    env.cfg
+        .set_pass_condition(super::PassCondition::EnemyIntimidated, true);
+    // Every active player source uses the same magnitude. Replace the single
+    // modifier pair even when the generic enemy condition is also checked.
+    for modifier in intimidate_mods(magnitude, origin) {
+        env.enemy.mod_db.replace_mod(modifier);
+    }
 }
 
 /// The enemy's Evasion Rating, which the chance to hit it is checked against:
@@ -396,23 +431,11 @@ fn inject_enemy_mods(
             .with_tag(ModTag::condition("EnemyDazed", false)),
     );
 
-    // Enemy actor's base condition state mods (vendor CalcSetup.lua:73-77
-    // initModDB -- the Intimidated condition pair every actor's modDB
-    // carries: +10% INC damage taken / −10% INC damage dealt). The condition
-    // var uses `EnemyIntimidated` in the cfg key space (both the
-    // `conditionEnemyIntimidated` config and env_finalize's enemy-side
-    // `Condition:Intimidated` flag bridge set this same key).
-    // ponytail: only implements the enemy-consumed Intimidated pair;
-    // Maimed/Unnerved/Debilitated and other conditions in the same table
-    // have no source in the 18-build corpus -- add them one by one when parity calls them out.
-    for (name, value) in [("DamageTaken", INTIMIDATE_DAMAGE_TAKEN), ("Damage", -10.0)] {
-        db.add_mod(
-            Modifier::number(ModName::from(name), ModType::Inc, value)
-                .with_source("enemy intimidated_base")
-                .with_origin(enemy_source("intimidated_base"))
-                .with_tag(ModTag::condition("EnemyIntimidated", false)),
-        );
-    }
+    // BuffDefinitions.intimidated grants base_damage_taken_+% and damage_+%.
+    db.add_list(intimidate_mods(
+        INTIMIDATE_MAGNITUDE,
+        enemy_source("intimidated_base"),
+    ));
     // Crushed lowers Physical Damage Reduction by 15 (the debuff's stat
     // `base_additional_physical_damage_reduction_%`), below zero too, so the
     // target then takes more physical damage.

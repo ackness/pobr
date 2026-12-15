@@ -25,6 +25,11 @@ const ELEMENTAL_AILMENTS: [(&str, &str); 3] = [
 pub const CONSUMED_CHARGE_BENEFIT_DOUBLE_CHANCE: &str =
     "chance_%_to_double_effect_of_removing_charges";
 
+pub const CONSUME_HEAT_STAT: &str = "consume_X_heat_on_skill_use";
+pub const BURIED_BLADE_LIMIT_STAT: &str = "base_maximum_number_of_blade_pillars_allowed";
+pub const SHADE_BASE_LIFE_STAT: &str = "skill_shade_base_maximum_life";
+pub const SUPPORT_SHADE_LIFE_MORE_STAT: &str = "support_shade_maximum_life_+%_final";
+
 pub const CHAOS_DAMAGE_PER_DECAY_CONSUMED: &str = "skill_deal_X_chaos_damage_per_decay_consumed";
 pub const HERALD_DECAY_CONSUMED: &str = "HeraldOfChayulaDecayConsumed";
 
@@ -764,12 +769,15 @@ fn skill_modifiers_impl(stat: &str, value: f64) -> Option<Vec<Modifier>> {
         "orb_of_storms_base_maximum_number_of_orbs" | "solar_orb_base_maximum_number_of_orbs" => {
             Some(vec![Modifier::number("OrbLimitBase", ModType::Base, value)])
         }
-        "skill_shade_base_maximum_life" => Some(vec![Modifier::number(
+        "apply_modifiers_to_damage_with_shades" => {
+            Some(vec![Modifier::flag("Condition:DamageWithShades")])
+        }
+        SHADE_BASE_LIFE_STAT => Some(vec![Modifier::number(
             "ShadeLifeBase",
             ModType::Base,
             value,
         )]),
-        "support_shade_maximum_life_+%_final" => {
+        SUPPORT_SHADE_LIFE_MORE_STAT => {
             Some(vec![Modifier::number("ShadeLife", ModType::More, value)])
         }
         // The action's own movement penalty, with Mobility/Deliberation
@@ -900,6 +908,21 @@ fn skill_modifiers_impl(stat: &str, value: f64) -> Option<Vec<Modifier>> {
             Modifier::number("DamageGainAsFire", ModType::Base, value).with_tag(
                 ModTag::multiplier(pobr_calc::calc::channel::STAGES, 1.0, None),
             ),
+        ]),
+        // Build preparation reads the cost to qualify the configured use.
+        CONSUME_HEAT_STAT => Some(Vec::new()),
+        // The build reads the generating effect's base limit for the shared Presence snapshot.
+        BURIED_BLADE_LIMIT_STAT => Some(Vec::new()),
+        // Explosive Grenade and Cluster Grenade gain extra fire damage when the use consumes Heat.
+        "active_skill_all_damage_%_as_fire_if_heat_is_consumed" => Some(vec![
+            Modifier::number("SkillDamageGainAsFire", ModType::Base, value)
+                .with_tag(ModTag::condition("ConsumedHeat", false)),
+        ]),
+        // Incendiary Shot's Heat bonus scales Ignite magnitude.
+        "ignite_effect_+%_final_if_heat_is_consumed" => Some(vec![
+            Modifier::number("AilmentMagnitude", ModType::More, value)
+                .with_keyword_flags(KeywordFlags::IGNITE)
+                .with_tag(ModTag::condition("ConsumedHeat", false)),
         ]),
         // Supporting Fire: "{0} Volleys" per command, each dealing
         // the attack's damage. Volley count changes DPS, not each hit.
@@ -1388,6 +1411,7 @@ fn global_skill_flag_or_compound_modifiers(stat: &str, value: f64) -> Option<Vec
     let flags: &[&str] = match stat {
         "spell_damage_modifiers_apply_to_skill_dot" => &["DotIsSpell"],
         "is_sand_disk_stat_set" => &["Condition:SandDiskStatSet"],
+        "base_skill_exerted_itself" => &["Condition:Empowered"],
         "projectile_damage_modifiers_apply_to_skill_dot" => &["DotIsProjectile"],
         "poison_duration_is_skill_duration" => &["PoisonDurationIsSkillDuration"],
         "hits_ignore_enemy_fire_resistance" => &["IgnoreFireResistance"],
