@@ -10,9 +10,15 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) fn validate(nodes: &[PassiveNodeDef], meta: &PassiveTreeMeta) -> Result<(), String> {
     let mut classes = BTreeSet::new();
+    let mut class_ids = BTreeSet::new();
     let mut asc = BTreeSet::new();
     let mut selectors = BTreeSet::new();
     for class in &meta.classes {
+        if let Some(id) = class.integer_id
+            && !class_ids.insert(id)
+        {
+            return Err(format!("duplicate Characters.IntegerId {id}"));
+        }
         if class.name.is_empty() || !classes.insert(class.name.as_str()) {
             return Err("empty/duplicate prepared class name".into());
         }
@@ -126,6 +132,13 @@ pub(super) fn metadata(
         let row = facts.characters[&name];
         let source = facts.tables.row("Characters", row)?;
         let mut attrs = Vec::new();
+        if let Some(raw_id) = source.get("IntegerId") {
+            let id = u32::try_from(integer(raw_id, "IntegerId")?)
+                .map_err(|_| format!("negative Characters.IntegerId for {name}"))?;
+            output["integer_id"] = json!(id);
+            attrs.push(json!({"column":"IntegerId","field":"integer_id","raw":id,"output":id,
+                "source_pointer":format!("/rows/{row}/values/IntegerId"),"legacy":raw["classes"][position]["integer_id"]}));
+        }
         for (field, target) in [
             ("BaseStrength", "base_str"),
             ("BaseDexterity", "base_dex"),
@@ -138,7 +151,7 @@ pub(super) fn metadata(
         }
         let retained: Vec<_> = if position < meta.classes.len() {
             raw["classes"][position].as_object().ok_or("invalid prepared class")?.iter()
-            .filter(|(field,_)|!["base_str","base_dex","base_int"].contains(&field.as_str()))
+            .filter(|(field,_)|!["integer_id","base_str","base_dex","base_int"].contains(&field.as_str()))
             .map(|(field,value)|Ok(json!({"field":field,"policy_pointer":format!("/legacy_metadata/value/classes/{position}/{}",token(field)),"value_sha256":sha256_hex(&reader::json_bytes(value)?)})))
             .collect::<Result<_,String>>()?
         } else {

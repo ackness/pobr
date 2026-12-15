@@ -183,6 +183,8 @@ RePoE 发布 ───┐
 
 ### 3.1 数据契约版本
 
+`base/passive_tree_meta.json` 的职业记录可带 `integer_id`，由当前补丁 `Characters.IntegerId` 提供。PoB 分享码中的 `Spec.classInternalId` 使用这个数字，`ascendancyInternalId` 使用升华的字符串 ID。职业列表按名称排序，不能用数组位置代替职业编号。缺少此字段时不会从列表位置推断编号。
+
 数据包里的运行 JSON 由 `pobr-data` 的类型定义，`pobr-gamedata` 读取；两边对"一个包是什么意思"的约定
 用 `pobr_data::CONTRACT_VERSION`（`crates/pobr-data/src/lib.rs`）表示，当前为 **1**。
 

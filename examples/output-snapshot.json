@@ -1,6 +1,6 @@
 {
   "schema": "pobr-output-snapshot/v1",
-  "runtime_identity": "8b9718df755f6d18af4407043c38821fe29e527a0ac0228fd5150886531fbef4",
+  "runtime_identity": "4e2edb7490aba66391704b21f6dba133fc463ffec18d2ee0a3d30568d62fdf55",
   "engine_version": "0.1.3",
   "builds": {
     "examples/reference-builds/current/builds/user-2026-12-14-duelist-knight-companion-plague-harvester-8dcc778b0251": {
