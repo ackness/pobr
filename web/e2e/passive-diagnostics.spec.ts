@@ -22,6 +22,7 @@ const attributeChoices = Object.fromEntries(nodes.filter(node => node.name === '
 // the exact Tree:<id>: missing timeless jewel seed data engine diagnostic.
 const baselineReasons = [11736, 18651, 26905, 63863, 8821].map(id => `Tree:${id}: missing timeless jewel seed data`);
 const newReasons = ['Tree:27785: missing timeless jewel seed data', 'Tree:36293: missing timeless jewel seed data'];
+const seedMessage = 'Missing Timeless Jewel seed data for this passive.';
 const timeless = 'Rarity: UNIQUE\nHeroic Tragedy\nTimeless Jewel\nRadius: Very Large\nImplicits: 0\nRemembrancing 1234 songworthy deeds by the line of Vorana\nPassives in radius are Conquered by the Kalguur\nHistoric';
 const replacement = 'Rarity: MAGIC\nRuby\nImplicits: 0\n+20 to maximum Life';
 const nav = (page: Page, name: string) => pageLink(page, name);
@@ -74,7 +75,7 @@ async function assertPairedDiagnostics(page: Page) {
   if (await evaluation.getAttribute('open') === null) await evaluation.locator(':scope > summary').click();
   await expect(baseline(page)).toHaveCount(1);
   await baseline(page).locator(':scope > summary').click();
-  await expect(baseline(page).locator('.unincluded-lines > li')).toHaveText(baselineReasons.map(() => 'missing timeless jewel seed data'));
+  await expect(baseline(page).locator('.unincluded-lines > li')).toHaveText(baselineReasons.map(() => seedMessage));
   await expectOriginalModifiersKeyboard(baseline(page));
   expect((await baseline(page).locator('.unincluded-raw > pre').textContent())?.trim().split('\n').sort()).toEqual([...baselineReasons].sort());
   for (const reason of newReasons) await expect(baseline(page)).not.toContainText(reason);
@@ -87,7 +88,7 @@ async function assertPairedDiagnostics(page: Page) {
   await expect(route).toHaveCount(1);
   const routeDetails = route.locator(':scope > details');
   await routeDetails.locator(':scope > summary').click();
-  await expect(route.locator('.unincluded-lines > li')).toHaveCount(newReasons.length);
+  await expect(route.locator('.unincluded-lines > li')).toHaveText(newReasons.map(() => seedMessage));
   await expectOriginalModifiersKeyboard(routeDetails);
   await expect(route.locator('.unincluded-raw > pre')).toHaveText(newReasons.join('\n'));
   for (const reason of baselineReasons) await expect(route).not.toContainText(reason);
@@ -164,6 +165,7 @@ for (const edit of ['copied stage', 'jewel input'] as const) {
       const reasons = await exclusions(page).locator(':scope > li .unincluded-raw > pre').allTextContents();
       for (const reason of reasons) expect(reason).toMatch(/^Tree:\d+: (?!missing timeless jewel seed data)/);
       await expect(page.locator('.tree-planner-body')).not.toContainText('missing timeless jewel seed data');
+      await expect(page.locator('.tree-planner-body')).not.toContainText(seedMessage);
       await expect(page.locator('.shell-alert')).toHaveCount(0);
     }
   });
