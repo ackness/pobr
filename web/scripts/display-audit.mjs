@@ -25,6 +25,7 @@ import { snapshotFiles } from './sync-data.mjs';
 import { sha256 } from './wasm-build-inputs.mjs';
 import {
   cleanLine,
+  itemBaseRequest,
   isContinuation,
   linesToTranslateForLocale,
   localizedLinesDetailedForLocale,
@@ -626,7 +627,7 @@ export async function runCli(argv = process.argv.slice(2)) {
           for (const line of classified.value) {
             if (AUDITED_ITEM_KINDS.has(line.kind) && line.text.trim()) {
               if (line.kind === 'base') {
-                itemRows.push({ where: item.where, kind: line.kind, text: '', original: line.text, nameRequest: { kind: 'base', name: line.text } });
+                itemRows.push({ where: item.where, kind: line.kind, text: '', original: line.text, nameRequest: itemBaseRequest(line.text, item.text) });
               } else {
                 itemRows.push({ where: item.where, kind: line.kind, text: line.text, original: line.text });
               }

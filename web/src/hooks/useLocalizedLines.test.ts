@@ -46,6 +46,8 @@ it('removes item markup and rarity headers from display lines', () => {
   const raw = 'Rarity: RARE\nExample\nEnergy Shield: 500\n{crafted}+10 to [MaximumLife|maximum Life]';
   expect(itemLines(raw)).toEqual(['Example', 'Energy Shield: 500', '+10 to maximum Life']);
   expect(cleanLine('{crafted}[Strength]')).toBe('Strength');
+  expect(cleanLine('Grants Skill: <underline>{Sorcery Ward}')).toBe('Grants Skill: Sorcery Ward');
+  expect(cleanLine("{variant:1}Grants Skill: <underline>{Navira's Well}")).toBe("Grants Skill: Navira's Well");
 });
 
 it('matches translations by position, so one line can be covered in one place and stand alone in another', () => {
@@ -104,6 +106,9 @@ it('merges a wrapped Bonded effect before whole-line and fallback translation, p
   expect(cn).toEqual(['羁绊：收集元素灌注时有 12% 的几率额外获得一个同类元素灌注', '', '羁绊：执政官恢复期的结束速度加快 30%', '+40 生命上限']);
   expect(localizedLines(lines, 'en-US', [])[0]).toBe(`${head} ${tail}`);
   expect(localizedLines([lines[2]], 'zh-TW', ['連結：恢復期加快 30%'])).toEqual(['連結：恢復期加快 30%']);
+  const repeated = [head, `Bonded: ${tail}`, lines[2], lines[3]];
+  expect(linesToTranslate(repeated, 'zh-CN')).toEqual(sent);
+  expect(localizedLines(repeated, 'en-US', [])).toEqual([`${head} ${tail}`, '', lines[2], lines[3]]);
   expect(lines).toEqual([head, tail, lines[2], '+40 to maximum Life']);
   expect(linesToTranslate(['Bonded: +40 to maximum Life', '+50 to maximum Mana'], 'zh-CN').slice(0, 2))
     .toEqual(['Bonded: +40 to maximum Life', '+50 to maximum Mana']);

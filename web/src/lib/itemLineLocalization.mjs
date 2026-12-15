@@ -80,22 +80,38 @@ export function lineText(source, translated) {
 /** PoB wraps some rune descriptions mid-sentence. Keep positions for classified
  * rows, but send the complete effect to the language pack before translating. */
 export function mergeModifierContinuations(lines) {
+  return mergeRuneLines(lines, false);
+}
+
+// Classified item rows have stable indices. A repeated prefix on a lowercase
+// continuation can be removed here without changing the source modifier list.
+function mergeRuneLines(lines, stripRepeatedPrefix) {
   const merged = [...lines];
   for (let index = 0; index < merged.length; index++) {
     if (!/^Bonded:\s*/.test(merged[index])) continue;
     let next = index + 1;
-    while (next < merged.length && /\b(?:a|an|the|to|of|and|or|with|gain)\s*$/i.test(merged[index])
-      && /^[a-z]/.test(merged[next]) && !/^[a-z]+:/.test(merged[next])) {
-      merged[index] += ` ${merged[next].trim()}`;
+    while (next < merged.length && /\b(?:a|an|the|to|of|and|or|with|gain)\s*$/i.test(merged[index])) {
+      // Some exports repeat the prefix on every wrapped fragment.
+      const continuation = stripRepeatedPrefix ? merged[next].replace(BONDED, '') : merged[next];
+      if (!/^[a-z]/.test(continuation) || /^[a-z]+:/.test(continuation)) break;
+      merged[index] += ` ${continuation.trim()}`;
       merged[next++] = '';
     }
   }
   return merged;
 }
 
+/** Only the canonical item metadata line identifies an otherwise ambiguous base. */
+export function itemBaseRequest(name, raw) {
+  const ids = new Set([...raw.matchAll(/^[ \t]*Base Type Id:[ \t]*(Metadata\/Items\/[A-Za-z0-9_/]+)[ \t]*\r?$/gm)].map(match => match[1]));
+  return ids.size === 1 ? { kind: 'base', name, id: [...ids][0] } : { kind: 'base', name };
+}
+
 /** Strip inline `{tags}` and `[A|B]` annotations (PoB internal mod markup) for display. */
 export function cleanLine(line) {
   return line
+    // The braced text in this game tag is a visible skill name, unlike item metadata.
+    .replace(/<underline>\{([^{}\r\n]+)\}/g, '$1')
     .replace(/\{[^}]*\}/g, '')
     .replace(/\[([^\]|]*)\|([^\]]*)\]/g, '$2')
     .replace(/\[([^\]]*)\]/g, '$1')
@@ -115,7 +131,7 @@ export function localizeStructLineForLocale(line, locale) {
 }
 
 export function linesToTranslateForLocale(lines, locale) {
-  lines = mergeModifierContinuations(lines);
+  lines = mergeRuneLines(lines, true);
   const sent = lines.map((line) => {
     if (!line || localizeStructLineForLocale(line, locale)) return '';
     return runeLineParts(line)?.name ?? line.match(CATALYST_QUALITY)?.[1] ?? line;
@@ -133,7 +149,7 @@ function composedBonded(line, effect, prefix) {
 
 /** Detailed display lines preserving `origin` alongside `text` for every rendered line. */
 export function localizedLinesDetailedForLocale(lines, lang, locale, translated) {
-  const merged = mergeModifierContinuations(lines);
+  const merged = mergeRuneLines(lines, true);
   if (merged.some((line, index) => line !== lines[index])) lines = merged;
   if (lang === 'en-US') return lines.map(text => ({ text, origin: null }));
   let extra = lines.length;
@@ -175,7 +191,7 @@ export function localizedLinesDetailedForLocale(lines, lang, locale, translated)
 }
 
 export function localizedLinesForLocale(lines, lang, locale, translated) {
-  const merged = mergeModifierContinuations(lines);
+  const merged = mergeRuneLines(lines, true);
   const active = merged.some((line, index) => line !== lines[index]) ? merged : lines;
   if (lang === 'en-US') return active;
   return localizedLinesDetailedForLocale(

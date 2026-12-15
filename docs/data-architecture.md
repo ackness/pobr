@@ -153,6 +153,11 @@ RePoE 发布 ───┐
   关联由语言包按 facts 摘要锁定。多个变体不一致时不显示短说明。
   `PoBR.LegacyGem.Name` 按历史基底与旧效果 ID 提供冻结名称。目录的 `legacy_names` 仅用于显示旧构筑，
   保留导入时的旧效果 ID，不参与技能选择、效果匹配或数值计算。
+- **职业及装备显示。** 职业和升华名称按当前游戏数据的英文与身份核对。物品原文含单一
+  `Base Type Id` 时，`localizeNamesDetailedJson` 的 `base` 请求可传 `id`；
+  基底 ID 和名称必须同时匹配。不传 ID 时，同名基底须有一致译名才可采用。
+  `Grants Skill:` 和 `Grants Skill: Level` 的补译只用于显示，技能名按完整名称和宝石基底核实。
+  原文、物品词缀、技能身份及计算不因显示语言而改变。
 - **寻址。** Release 产物按 `repository` + `tag` + `asset` 下载（匿名 HTTPS；私有仓库设
   `POBR_RELEASE_TRANSPORT=gh` 用 `gh` 的登录），按锁中的字节数与 SHA-256 校验后按内容缓存。
   已锁定的旧 `handoff/*` 产物继续按 40 位 commit SHA + 路径浅拉取；这些 tag 保活被钉住的 commit，不得删除或移动，

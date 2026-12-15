@@ -1,4 +1,5 @@
 import { isItemModifier } from '../../lib/itemTextEdit';
+import { itemBaseRequest } from '../../lib/itemLineLocalization.mjs';
 import { UnincludedModifiers } from '../shared/UnincludedModifiers';
 import { SwapGainCard } from '../items/SwapGainCard';
 import { charmSlotCap } from '../../lib/equipmentSlots';
@@ -109,7 +110,7 @@ export function ItemReplacementCheck({ session, lang, active, objective, catalog
     && compareObjectiveStats(best.stats, report.baseline, objective) < 0 ? best.slot : undefined;
   const affixes = (selected?.lines ?? report?.lines ?? []).filter(isItemModifier);
   const originalName = report?.lines.find(line => line.kind === 'name')?.text ?? '';
-  const baseNames = useLocalizedNames(report ? [{ kind: 'base', name: report.base.name }] : [], lang);
+  const baseNames = useLocalizedNames(report ? [itemBaseRequest(report.base.name, text)] : [], lang);
   const name = useLocalizedLines([originalName], lang);
   const baseName = report ? itemNameLabel(report.base.name, baseNames[0], lang) : '';
   const translated = useLocalizedLines(['', ...affixes.map(line => line.text)], lang);

@@ -202,6 +202,9 @@ test('base lines resolve through every BaseItemTypes id with that English, never
   const base = (name: string) => ({ kind: 'base' as const, name });
   expect(index.resolve(base('Sapphire'), 'zh-CN')).toBe('蓝玉');
   expect(index.resolve(base('Twin'), 'zh-CN')).toBeNull();
+  expect(index.resolve({ ...base('Twin'), id: 'A2' }, 'zh-CN')).toBe('乙');
+  expect(index.resolve({ ...base('Twin'), id: 'B1' }, 'zh-CN')).toBeNull();
+  expect(index.resolve({ ...base('Agreed'), id: 'not-current' }, 'zh-CN')).toBeNull();
   expect(index.resolve(base('Agreed'), 'zh-CN')).toBe('同');
   expect(index.resolve(base('Unowned'), 'zh-CN')).toBeUndefined();
   expect(index.resolve(base('Not a base'), 'zh-CN')).toBeUndefined();

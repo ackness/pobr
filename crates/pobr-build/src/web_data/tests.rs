@@ -337,6 +337,112 @@ fn class_names_and_gem_descriptions_match_web_contracts() {
 }
 
 #[test]
+fn grant_lines_preserve_the_level_and_use_only_verified_gem_names() {
+    let cn = valid_display_texts(
+        "test",
+        "zh-CN",
+        json!({
+            "Grants Skill:": "获得技能：", "Grants Skill: Level": "获得技能：等级",
+            "DNT Coating": "开发占位（DNT Coating）"
+        }),
+        json!({"BaseItemTypes.Name":{
+            "Metadata/Items/Gem/A":["Link","羁绊"],
+            "Metadata/Items/Gem/C":["Twin","同名甲"],
+            "Metadata/Items/Gem/D":["Twin","同名乙"]
+        }}),
+    );
+    let tw = valid_display_texts(
+        "test",
+        "zh-TW",
+        json!({}),
+        json!({
+            "BaseItemTypes.Name":{"Metadata/Items/Gems/B":["Ward","結界"]}
+        }),
+    );
+    let localizer = DisplayLocalizer::from_parts(
+        vec![
+            validate_native_display_texts(&cn, "test", "zh-CN").unwrap(),
+            validate_native_display_texts(&tw, "test", "zh-TW").unwrap(),
+        ],
+        vec![
+            ("Metadata/Items/Gem/A".into(), "Link".into()),
+            ("Metadata/Items/Gems/B".into(), "Ward".into()),
+            ("Metadata/Items/Gem/C".into(), "Twin".into()),
+            ("Metadata/Items/Gem/D".into(), "Twin".into()),
+            ("Metadata/Items/Armours/Ward".into(), "Ward".into()),
+        ],
+        None,
+        vec![],
+    )
+    .unwrap();
+    let lines = [
+        "Grants Skill: Level 17 Link",
+        "Grants Skill: <underline>{Ward}",
+        "Grants Skill: Level x Link",
+        "Grants Skill: Twin",
+        "Grants Skill: Link",
+        "Grants Skill: Unknown",
+        "Grants Skill: Level 9 DNT Coating",
+    ]
+    .map(str::to_owned);
+    let mut rendered: Vec<_> = lines.iter().map(|line| (line.clone(), None)).collect();
+    rendered[4].0 = "已有整行译文".into();
+    let out = localizer.localize_prerendered_lines(
+        &lines,
+        rendered,
+        "zh-CN",
+        &["zh-CN".into(), "zh-TW".into()],
+    );
+    assert_eq!(out[0].text, "获得技能：等级 17 羁绊");
+    assert_eq!(out[1].text, "获得技能：結界");
+    assert!(out[1].script_convert);
+    for i in [2, 3, 5] {
+        assert_eq!(out[i].text, lines[i]);
+    }
+    assert_eq!(out[4].text, "已有整行译文");
+    assert_eq!(out[6].text, "获得技能：等级 9 开发占位（DNT Coating）");
+}
+
+#[test]
+fn base_id_resolves_same_name_variants_without_lending_their_translation() {
+    let tw = valid_display_texts(
+        "test",
+        "zh-TW",
+        json!({}),
+        json!({
+            "BaseItemTypes.Name":{"A":["Sword","甲劍"],"B":["Sword","乙劍"],"C":["Old","舊劍"]}
+        }),
+    );
+    let localizer = DisplayLocalizer::from_parts(
+        vec![validate_native_display_texts(&tw, "test", "zh-TW").unwrap()],
+        ["A", "B", "C"]
+            .into_iter()
+            .map(|id| (id.into(), "Sword".into()))
+            .collect(),
+        None,
+        vec![],
+    )
+    .unwrap();
+    let requests: Vec<GameNameRequest> = serde_json::from_value(json!([
+        {"kind":"base","name":"Sword","id":"A"},
+        {"kind":"base","name":"Sword","id":"B"},
+        {"kind":"base","name":"Sword"},
+        {"kind":"base","name":"Sword","id":"C"},
+        {"kind":"base","name":"Sword","id":"Unknown"},
+        {"kind":"base","name":"Sword","id":null}
+    ]))
+    .unwrap();
+    let labels = localizer.localize_names_with(&requests, "zh-TW", &["zh-TW".into()], |pending| {
+        assert!(pending.is_empty());
+        vec![]
+    });
+    assert_eq!(
+        labels.iter().map(|s| s.text.as_str()).collect::<Vec<_>>(),
+        ["甲劍", "乙劍", "Sword", "Sword", "Sword", "Sword"]
+    );
+}
+
+#[test]
 fn localizer_enforces_strict_item_class_ids_mentions_and_supplement_priority() {
     let wolf_id = "Metadata/Monsters/Wolves/WolfCompanion";
     let display_cn = validate_native_display_texts(
@@ -415,6 +521,14 @@ fn localizer_enforces_strict_item_class_ids_mentions_and_supplement_priority() {
     assert_eq!(cn_out[2].text, "Blocked");
     assert_eq!(cn_out[3].text, "官方译文");
     assert_eq!(cn_out[3].origin, None);
+    let partial = localizer.localize_prerendered_lines(
+        &["OfficialYield".into()],
+        vec![("零散 OfficialYield".into(), None)],
+        "zh-CN",
+        &["zh-CN".into()],
+    );
+    assert_eq!(partial[0].text, "补充让位");
+    assert_eq!(partial[0].origin, Some(TextOrigin::Agent));
 
     // 2. Strict vs legacy itemClass + monster chain script_convert + supplement yielding.
     let requests: Vec<GameNameRequest> = serde_json::from_value(json!([
@@ -620,6 +734,8 @@ fn international_display_names_do_not_change_item_import_or_override_passive_dic
 
 #[test]
 fn display_localizer_runs_with_locale_session_templates() {
+    let mut tw = valid_display_texts("test", "zh-TW", json!({"Conduit":"能量連結"}), json!({}));
+    tw["origins"] = json!({"entries":{"Conduit":"agent"}});
     let game = memory_game(
         "test",
         &["zh-CN", "zh-TW"],
@@ -627,9 +743,11 @@ fn display_localizer_runs_with_locale_session_templates() {
             ("i18n/zh-CN/_meta.json", json!({ "fallback": [] })),
             (
                 "i18n/zh-CN/stat_lines.json",
-                json!([{ "src": "生命上限 +{0}", "en": "+{0} to maximum Life" }]),
+                json!([{ "src": "生命上限 +{0}", "en": "+{0} to maximum Life" },
+                    {"src":"能量连接", "en":"Conduit"}]),
             ),
             ("i18n/zh-TW/_meta.json", json!({ "fallback": [] })),
+            ("i18n/zh-TW/display_texts.json", tw),
         ],
     );
     let build = Rc::new(BuildData::empty());
@@ -637,11 +755,14 @@ fn display_localizer_runs_with_locale_session_templates() {
     let localizer = DisplayLocalizer::load(&game, vec![]).unwrap();
     let res = localizer.localize_lines_detailed(
         &mut session,
-        &["+50 to maximum Life".to_string()],
+        &["+50 to maximum Life".to_string(), "Conduit".to_string()],
         "zh-TW",
     );
     assert_eq!(res[0].text, "生命上限 +50");
     assert!(res[0].script_convert);
+    assert_eq!(res[1].text, "能量連結");
+    assert_eq!(res[1].origin, Some(TextOrigin::Agent));
+    assert!(!res[1].script_convert);
 }
 
 #[test]

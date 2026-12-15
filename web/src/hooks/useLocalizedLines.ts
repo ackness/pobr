@@ -11,6 +11,7 @@ import type { Lang } from '../lib/i18n';
 import { legacyGameLocale } from '../lib/gameLocales';
 import {
   cleanLine,
+  itemBaseRequest,
   linesToTranslateForLocale,
   localizeStructLineForLocale,
   localizedLinesForLocale,
@@ -50,7 +51,8 @@ export function useItemDisplayNames(texts: (string | undefined)[], lang: Lang): 
   const parts = texts.map((t) => (t ? nameParts(t) : []));
   // The second part of a rare/unique pair is the item format's base line, resolved by base identity.
   const translated = useLocalizedLines(parts.flatMap((p) => p.slice(0, 1)), lang);
-  const bases = useLocalizedNames(parts.flatMap((p) => p.slice(1).map((name) => ({ kind: 'base' as const, name }))), lang);
+  const bases = useLocalizedNames(parts.flatMap((p, index) =>
+    p.slice(1).map(name => itemBaseRequest(name, texts[index] ?? ''))), lang);
   let name = 0, base = 0;
   return parts.map((p) => p.map((_, index) => index === 0 ? translated[name++] : bases[base++]).join('·'));
 }

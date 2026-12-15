@@ -6,6 +6,7 @@ export type LegacyGameLocale = 'zh-CN' | 'zh-TW' | undefined;
 export function isContinuation(source: string, translated: string | undefined): boolean;
 export function lineText(source: string, translated: string | undefined): string;
 export function mergeModifierContinuations(lines: readonly string[]): string[];
+export function itemBaseRequest(name: string, raw: string): { kind: 'base'; name: string; id?: string };
 export function cleanLine(line: string): string;
 export function localizeStructLineForLocale(line: string, locale: LegacyGameLocale): string | null;
 export function linesToTranslateForLocale(lines: readonly string[], locale: LegacyGameLocale): string[];
