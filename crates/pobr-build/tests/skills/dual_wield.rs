@@ -753,6 +753,42 @@ fn weapon_local_critical_chance_is_scoped_and_multiplicative() {
 /// own damage (Item.lua weaponData), like the physical one: only the hand
 /// attacking with it gains the damage.
 #[test]
+fn intrinsic_lightning_stays_with_its_source_hand() {
+    let data = load_build_data();
+    let mut plain = data.clone();
+    let id = plain.base_item("Storm Dagger").unwrap().id.clone();
+    let implicit = plain.intrinsic_weapon_damage.remove(&id).unwrap();
+    assert_eq!(implicit.physical, [10.0, 60.0]);
+    let dagger = plain
+        .base_items
+        .get_mut("Storm Dagger")
+        .unwrap()
+        .weapon
+        .as_mut()
+        .unwrap();
+    dagger.physical_min = 10;
+    dagger.physical_max = 60;
+    let run = |lines: &[&str], data: &pobr_build::BuildData| {
+        calculate_with_data(
+            &dual_build(Some(weapon("Storm Dagger", lines))),
+            data,
+            &opts(&[]),
+        )
+        .unwrap()
+    };
+    let actual = run(&[], &data);
+    let control = run(&["Adds 4 to 25 Lightning Damage"], &plain);
+    let physical = run(&[], &plain);
+    let other = actual.off_hand.unwrap().average_hit;
+    assert_eq!(other, control.off_hand.unwrap().average_hit);
+    assert!(other > physical.off_hand.unwrap().average_hit);
+    assert_eq!(
+        actual.main_hand.unwrap().average_hit,
+        physical.main_hand.unwrap().average_hit
+    );
+}
+
+#[test]
 fn weapon_local_added_damage_stays_on_its_own_hand() {
     let data = load_build_data();
     let plain = calculate_with_data(

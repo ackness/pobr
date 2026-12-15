@@ -18,6 +18,12 @@ Raise Shield 的说明 “Release immediately after Blocking when an enemy is cl
 
 [Parry 的天赋文本](https://poe2db.tw/us/Parry)中，命中范围与晕眩累积只属于 Parry 技能本身。当前规则按技能名匹配：`Parry Hit Area of Effect` 给 `AreaOfEffect`，`Parry has ... Stun Buildup` 给 `EnemyHeavyStunBuildup`，不会作用到其他技能。对应游戏 stat 为 `parry_hit_area_of_effect_+%`、`parry_stun_buildup_+%`，两条规则均为 `exporter: "absent"`。它们与“正在招架时”的防御、“成功招架后的下一次攻击”不同：后两类仍缺招架事件模型，台账保留 `unmodelled`。规则与回归见 `special_mods.json` 和 [passive_tree_coverage.rs](../../crates/pobr-build/tests/skills/passive_tree_coverage.rs)。
 
+## 武器基底的固有伤害
+
+通过 `BaseItemTypes` 的隐式词缀 ID 读取 `Mods` 中的 `local_weapon_implicit_hidden_*`。分配基础伤害时，各伤害类型都按原始上下限计算，各自向下取整。物理部分再加入本地物理点伤，应用本地物理增幅和品质。额外固定点伤按类型计入对应手。复制武器伤害的召唤物也使用这些范围。
+
+例如 Infernal Crossbow 的原始范围为 29–164，`CrossbowImplicitFireDamageAndIgniteDuration1` 指定其中 35% 为火焰伤害，得到物理 18–106、火焰 10–57。Fanatic Bow 的 `BowImplicitBaseChaosDamage3` 直接附加 28–64 混沌伤害，保留原物理范围。仅凭同名基底无法区分的符文锻造变种不推断伤害类型。
+
 ## 1.0 技能使用频率与冻结消耗
 
 国际服 1.0.0 的 `GrantedEffectsPerLevel` 在 `ReservationMultiplier` 后增加了一个毫秒字段。

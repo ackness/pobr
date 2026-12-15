@@ -517,27 +517,24 @@ pub fn spawn_minions(
             });
             let mut group_minion_modifiers = session.minion_modifiers_for(skill_types.clone());
             if let Some(item) = copied_item {
-                for text in crate::skill_env::item_text::weapon_mod_texts(item) {
-                    let text = crate::skill_env::item_text::clean_item_text(text);
-                    if let Some((kind, min, max)) = pobr_item::local::parse_bare_added_damage(&text)
-                        && kind != pobr_data::constants::DamageType::Physical
-                    {
-                        for (bound, value) in [("Min", min), ("Max", max)] {
-                            group_minion_modifiers.push(MinionModifierEntry {
-                                inner: crate::Modifier::number(
-                                    format!("{kind:?}Damage{bound}"),
-                                    pobr_data::modifier::ModType::Base,
-                                    value,
-                                )
-                                .with_origin(stat_origin(
-                                    &skill_id,
-                                    SourceKind::SkillGem,
-                                    "copied_weapon",
-                                    value,
-                                )),
-                                minion_type: None,
-                            });
-                        }
+                for (kind, min, max) in
+                    super::weapon::copied_weapon_damage(item, data.as_weapon_item_lookup())
+                {
+                    for (bound, value) in [("Min", min), ("Max", max)] {
+                        group_minion_modifiers.push(MinionModifierEntry {
+                            inner: crate::Modifier::number(
+                                format!("{kind:?}Damage{bound}"),
+                                pobr_data::modifier::ModType::Base,
+                                value,
+                            )
+                            .with_origin(stat_origin(
+                                &skill_id,
+                                SourceKind::SkillGem,
+                                "copied_weapon",
+                                value,
+                            )),
+                            minion_type: None,
+                        });
                     }
                 }
             }

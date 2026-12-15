@@ -117,6 +117,8 @@ pub struct BuildData {
     /// that share a name (an ordinary gem and the one a unique grants) keep only
     /// one entry here; look a name up by id with [`Self::base_item_names`].
     pub base_items: HashMap<String, BaseItemDef>,
+    /// Fixed base damage from hidden implicit stats, keyed by unambiguous base ID.
+    pub intrinsic_weapon_damage: HashMap<String, pobr_rules::skill_env::WeaponDamage>,
     /// Earlier armour rows sharing a canonical name with the primary row.
     pub alternative_armour_bases: HashMap<String, Vec<BaseItemDef>>,
     /// The English canonical name of every base item, keyed by its id. Unlike
@@ -691,6 +693,7 @@ impl BuildData {
         let cost_types = data.cost_types()?;
 
         let all_bases = data.base_items()?;
+        let intrinsic_weapon_damage = equipment::intrinsic_weapon_damage(data, &all_bases)?;
         let base_item_names = all_bases
             .iter()
             .map(|b| (b.id.clone(), b.name.clone()))
@@ -882,6 +885,7 @@ impl BuildData {
             gem_effects,
             cost_types,
             base_items,
+            intrinsic_weapon_damage,
             alternative_armour_bases,
             base_item_names,
             constants: Arc::new(constants),
@@ -925,6 +929,7 @@ impl BuildData {
             gem_effects: HashMap::new(),
             cost_types: Vec::new(),
             base_items: HashMap::new(),
+            intrinsic_weapon_damage: HashMap::new(),
             alternative_armour_bases: HashMap::new(),
             base_item_names: BTreeMap::new(),
             constants: Arc::default(),

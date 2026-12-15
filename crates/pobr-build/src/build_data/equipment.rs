@@ -1,7 +1,53 @@
 use super::BuildData;
 use pobr_data::catalog::{ArmourBaseStats, BaseItemDef, WeaponBaseStats};
 use pobr_data::item::Item;
+use pobr_gamedata::{GameData, LoadError};
+use pobr_rules::skill_env::WeaponDamage;
 use pobr_rules::skill_env::{item_local_defences_from_base, item_per_level_defence};
+use std::collections::{HashMap, HashSet};
+
+pub(super) fn intrinsic_weapon_damage(
+    game: &GameData,
+    bases: &[BaseItemDef],
+) -> Result<HashMap<String, WeaponDamage>, LoadError> {
+    let mut seen = HashSet::new();
+    // Imported text can name several runemastered bases with different
+    // elements. A name alone cannot identify the chosen variant.
+    let ambiguous: HashSet<_> = bases
+        .iter()
+        .filter(|b| b.weapon.is_some())
+        .filter_map(|b| (!seen.insert(&b.name)).then_some(&b.name))
+        .collect();
+    let mods = match game.mods() {
+        Ok(mods) => mods,
+        Err(LoadError::Io { source, .. }) if source.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(HashMap::new());
+        }
+        Err(error) => return Err(error),
+    };
+    let hidden: HashMap<_, _> = mods
+        .into_iter()
+        .filter(|m| {
+            m.stats
+                .iter()
+                .any(|s| s.stat_id.starts_with("local_weapon_implicit_hidden_"))
+        })
+        .map(|m| (m.id, m.stats))
+        .collect();
+    Ok(bases
+        .iter()
+        .filter(|base| !ambiguous.contains(&base.name))
+        .filter_map(|base| {
+            let stats = base
+                .implicits
+                .iter()
+                .filter_map(|id| hidden.get(id))
+                .flatten();
+            let damage = WeaponDamage::from_implicits(base.weapon.as_ref()?, stats)?;
+            Some((base.id.clone(), damage))
+        })
+        .collect())
+}
 
 impl BuildData {
     /// Resolve an imported item name without rewriting it. PoB's normal/magic
@@ -110,6 +156,10 @@ impl pobr_rules::skill_env::UnarmedDataLookup for BuildData {
 impl pobr_rules::skill_env::WeaponBaseLookup for BuildData {
     fn weapon_base(&self, base_name: &str) -> Option<&WeaponBaseStats> {
         self.weapon_base(base_name)
+    }
+
+    fn intrinsic_damage(&self, name: &str) -> Option<&WeaponDamage> {
+        self.intrinsic_weapon_damage.get(&self.base_item(name)?.id)
     }
 }
 

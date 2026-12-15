@@ -1141,6 +1141,33 @@ pub(super) fn inject_items(
                 &data.high_precision,
             );
         }
+        if is_weapon_item
+            && !weapon_source_inactive
+            && let Some(base) = data.base_item(&item.base.to_string())
+            && let Some(damage) = data.intrinsic_weapon_damage.get(&base.id)
+        {
+            // These are part of the weapon, not scalable equipment bonuses.
+            let origin = ModifierSource::new(SourceId::new(
+                SourceKind::Item,
+                format!("item.{}.base", slot.id()),
+            ))
+            .with_slot(slot.id())
+            .with_raw_text(&base.name);
+            let start = ingest.modifiers.len();
+            for &(kind, min, max) in &damage.other {
+                for (bound, value) in [("Min", min), ("Max", max)] {
+                    ingest.modifiers.push(
+                        Modifier::number(
+                            format!("{}Damage{bound}", kind.as_str()),
+                            ModType::Base,
+                            value,
+                        )
+                        .with_origin(origin.clone()),
+                    );
+                }
+            }
+            pobr_rules::apply_weapon_hand_conditions(&mut ingest.modifiers[start..], slot);
+        }
         session.add_item_ingest(slot, &filtered, ingest);
     }
     Ok(())
