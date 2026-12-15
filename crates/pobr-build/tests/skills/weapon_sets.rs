@@ -647,7 +647,7 @@ Wooden Club
     );
 
     // FireTrapThrowPlayer also auto-binds (ThrowsTrap -> TrapTool), propagates Cluster Traps
-    // damage penalty once to its own TriggeredByTrap effect (mainActiveSkill=2), and never leaks to
+    // damage penalty once to its own TriggeredByTrap effect (mainActiveSkill=1), and never leaks to
     // unrelated skills in the same socket group.
     let multi_trap_xml = |use_second: bool,
                           main_active_skill: usize,
@@ -677,7 +677,7 @@ Basket Trap
     };
     let multi_trap_set1 = import_build(&multi_trap_xml(
         false,
-        1,
+        2,
         "",
         r#"<Gem enabled="true" level="1" nameSpec="Cluster Traps" quality="0" skillId="SupportMultiTrapPlayer"/>"#,
     ))
@@ -689,7 +689,7 @@ Basket Trap
     );
     let multi_trap_throw = import_build(&multi_trap_xml(
         true,
-        1,
+        2,
         "",
         r#"<Gem enabled="true" level="1" nameSpec="Cluster Traps" quality="0" skillId="SupportMultiTrapPlayer"/>"#,
     ))
@@ -697,7 +697,7 @@ Basket Trap
     .build;
     assert_eq!(
         pobr_build::resolve_main_skill_selection(&multi_trap_throw, data),
-        Some((0, 1, "FireTrapThrowPlayer".into()))
+        Some((0, 2, "FireTrapThrowPlayer".into()))
     );
     let multi_trap_diag =
         pobr_build::diagnose(&multi_trap_throw, data, &base_options).expect("diagnose multi trap");
@@ -710,27 +710,27 @@ Basket Trap
         "SupportMultiTrapPlayer (-30% more Damage) should apply on throw stage, got {dmg_more}"
     );
 
-    let fire_trap_dmg_plain = import_build(&multi_trap_xml(true, 2, "", ""))
-        .expect("import FireTrap effect 2 plain")
+    let fire_trap_dmg_plain = import_build(&multi_trap_xml(true, 1, "", ""))
+        .expect("import plain Fire Trap damage effect")
         .build;
     assert_eq!(
         pobr_build::resolve_main_skill_selection(&fire_trap_dmg_plain, data),
-        Some((0, 2, "FireTrapPlayer".into()))
+        Some((0, 1, "FireTrapPlayer".into()))
     );
     let fire_trap_dmg_multi = import_build(&multi_trap_xml(
         true,
-        2,
+        1,
         "",
         r#"<Gem enabled="true" level="1" nameSpec="Cluster Traps" quality="0" skillId="SupportMultiTrapPlayer"/>"#,
     ))
-    .expect("import FireTrap effect 2 with Cluster Traps")
+    .expect("import Fire Trap damage effect with Cluster Traps")
     .build;
     let plain_hit = calculate_with_data_session(&fire_trap_dmg_plain, data, &base_options)
         .unwrap()
         .output()
         .total_hit_avg;
     let multi_trap_effect_diag = pobr_build::diagnose(&fire_trap_dmg_multi, data, &base_options)
-        .expect("diagnose FireTrap effect 2 with Cluster Traps");
+        .expect("diagnose Fire Trap damage effect with Cluster Traps");
     assert!(plain_hit > 0.0);
     let cluster_ratio = multi_trap_effect_diag.session.output().total_hit_avg / plain_hit;
     assert!(
@@ -1164,7 +1164,7 @@ Basket Trap
     // 1. Calculated Traps (+15% more Trap Damage) and Chain Reaction (-25% more Damage + stealth-sequence limit)
     // scale FireTrapPlayer via FireTrapThrowPlayer without affecting FireballPlayer.
     let trap_plain_dps = calculate_with_data_session(
-        &import_build(&multi_trap_xml(2, "", "")).unwrap().build,
+        &import_build(&multi_trap_xml(1, "", "")).unwrap().build,
         data,
         &base_options,
     )
@@ -1191,7 +1191,7 @@ Basket Trap
     {
         let calc_trap_diag = pobr_build::diagnose(
             &import_build(&multi_trap_xml(
-                2,
+                1,
                 "",
                 r#"<Gem enabled="true" level="1" nameSpec="Calculated Traps" quality="0" skillId="SupportCalculatedTrapsPlayer"/>"#,
             ))
@@ -1231,7 +1231,7 @@ Basket Trap
     {
         let chain_reaction_diag = pobr_build::diagnose(
             &import_build(&multi_trap_xml(
-                2,
+                1,
                 "",
                 r#"<Gem enabled="true" level="1" nameSpec="Chain Reaction" quality="0" skillId="SupportChainReactionPlayer"/>"#,
             ))
@@ -1501,12 +1501,12 @@ Basket Trap
             frag_spear_hyrris.unsupported_modifier_texts()
         );
 
-        // Multi-effect trap (`FreezingTrapThrowPlayer` ordinal 3 = `IceFragmentsFreezingTrapPlayer`):
+        // Multi-effect trap (`FreezingTrapThrowPlayer` ordinal 2 = `IceFragmentsFreezingTrapPlayer`):
         // child effect inherits the TrapTool restriction from its host gem, so Bow-only Hyrris's
         // Draw is rejected by both group compatibility and runtime calculation.
         let make_trap_frag = |with_hyrris: bool| {
             let mut b = build_skill("Basket Trap", "FreezingTrapThrowPlayer", None);
-            b.socket_groups[0].main_active_skill = Some(3);
+            b.socket_groups[0].main_active_skill = Some(2);
             if with_hyrris {
                 b.socket_groups[0] = b.socket_groups[0]
                     .clone()
@@ -1801,7 +1801,9 @@ fn swap_only_trap_gem_and_name_only_groups_bind_for_full_dps() {
     };
 
     // 1. Public gem builder (`active_skill_id = None`) included in Full DPS on swap set.
-    let mut gem_group = SocketGroup::new().with_gem_skill("FireTrapThrowPlayer", 20);
+    let mut gem_group = SocketGroup::new()
+        .with_gem_skill("FireTrapThrowPlayer", 20)
+        .with_main_active_skill(2);
     gem_group.include_in_full_dps = true;
     let mut builder_swap = Build::new()
         .with_character(CharacterIdentity {
@@ -1830,7 +1832,7 @@ fn swap_only_trap_gem_and_name_only_groups_bind_for_full_dps() {
         .insert(EquipmentSlot::Weapon1, mk_item("Wooden Club"));
     assert_eq!(
         pobr_build::resolve_main_skill_selection(&on_second, data),
-        Some((0, 1, "FireTrapThrowPlayer".into()))
+        Some((0, 2, "FireTrapThrowPlayer".into()))
     );
     let full = full_dps::calculate(&builder_swap, data, &base_options).unwrap();
     assert!(
@@ -1974,9 +1976,9 @@ Basket Trap
         pinned_diag.session.unsupported_modifier_texts()
     );
 
-    // 4. Multi-effect trap (`FreezingTrapThrowPlayer`): selecting ordinal 3 (`IceFragmentsFreezingTrapPlayer`)
-    // binds to Basket Trap on set 2 just like ordinals 1 and 2, matching explicit set-2 control across
-    // all Full DPS rows, while an explicit set-1 pin keeps set 1 and rejects ordinal 3.
+    // 4. Every Freezing Trap effect binds to Basket Trap on set 2, matching explicit set-2 control
+    // across all Full DPS rows. An explicit set-1 pin keeps set 1 and rejects the ice fragments
+    // (ordinal 2).
     for ordinal in [1usize, 2, 3] {
         let build_freeze_xml = |pin: &str| {
             format!(
@@ -2038,7 +2040,7 @@ Basket Trap
         r#"<PathOfBuilding2>
 <Build level="80" className="Ranger" ascendClassName="None" mainSocketGroup="1"/>
 <Skills activeSkillSet="1"><SkillSet id="1">
-  <Skill enabled="true" includeInFullDPS="true" mainActiveSkill="3" set1="true" set2="false">
+  <Skill enabled="true" includeInFullDPS="true" mainActiveSkill="2" set1="true" set2="false">
     <Gem skillId="FreezingTrapThrowPlayer" level="20" quality="0" enabled="true"/>
   </Skill>
 </SkillSet></Skills>
@@ -2118,7 +2120,7 @@ Basket Trap
     }
 
     // 6. Name-only "Fire Trap" + Cluster Traps matches identified FireTrapThrowPlayer across
-    // effect list, Full DPS rows, and 0.70 Cluster Traps multiplier on mainActiveSkill="2",
+    // effect list, Full DPS rows, and 0.70 Cluster Traps multiplier on mainActiveSkill="1",
     // while explicit skillId="FireTrapPlayer" remains authoritative.
     let cluster_support =
         r#"<Gem skillId="SupportMultiTrapPlayer" level="1" quality="0" enabled="true"/>"#;
@@ -2127,7 +2129,7 @@ Basket Trap
             r#"<PathOfBuilding2>
 <Build level="80" className="Ranger" ascendClassName="None" mainSocketGroup="1"/>
 <Skills activeSkillSet="1"><SkillSet id="1">
-  <Skill enabled="true" includeInFullDPS="true" mainActiveSkill="2">
+  <Skill enabled="true" includeInFullDPS="true" mainActiveSkill="1">
     {active_gem}
     {extra_gems}
   </Skill>
@@ -2185,15 +2187,15 @@ Basket Trap
             .iter()
             .map(|s| s.skill_id.as_str())
             .collect::<Vec<_>>(),
-        vec!["FireTrapThrowPlayer", "FireTrapPlayer"]
+        vec!["FireTrapPlayer", "FireTrapThrowPlayer"]
     );
     assert_eq!(
         full_summary(&named_cluster_full),
         full_summary(&catalog_cluster_full)
     );
     assert_eq!(named_cluster_full.dps, catalog_cluster_full.dps);
-    let plain_det_hit = named_plain_full.skills[1].hit_dps;
-    let cluster_det_hit = named_cluster_full.skills[1].hit_dps;
+    let plain_det_hit = named_plain_full.skills[0].hit_dps;
+    let cluster_det_hit = named_cluster_full.skills[0].hit_dps;
     assert!(plain_det_hit > 0.0);
     assert!(
         (cluster_det_hit / plain_det_hit - 0.70).abs() < 1e-6,

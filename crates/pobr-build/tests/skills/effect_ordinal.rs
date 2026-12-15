@@ -60,6 +60,27 @@ Basket Trap
 }
 
 #[test]
+fn trap_display_order_fallback_requires_the_original_effect_links() {
+    use pobr_rules::skill_env::EffectLookup;
+
+    let primary = "FreezingTrapThrowPlayer";
+    let mut link = crate::test_data().gem_effects[primary].clone();
+    link.granted_effect_display_order.clear();
+    let mut data = pobr_build::BuildData::empty();
+    data.gem_effects.insert(primary.into(), link.clone());
+    assert_eq!(data.effect_display_order(primary), &[1, 2, 0]);
+
+    link.granted_effect_display_order = vec![2, 0, 1];
+    data.gem_effects.insert(primary.into(), link.clone());
+    assert_eq!(data.effect_display_order(primary), &[2, 0, 1]);
+
+    link.granted_effect_display_order.clear();
+    link.additional_granted_effect_ids.swap(0, 1);
+    data.gem_effects.insert(primary.into(), link);
+    assert!(data.effect_display_order(primary).is_empty());
+}
+
+#[test]
 fn gem_base_id_resolves_before_a_renamed_gem_display_name() {
     let data = crate::test_data();
     let gem_id = "Metadata/Items/Gem/SkillGemGalvanicShards";

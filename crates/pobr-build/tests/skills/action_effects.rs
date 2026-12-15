@@ -329,7 +329,7 @@ fn trap_order_inherits_hazard_and_trap_chances_without_stacking_positions() {
         "Traps have 50% Surpassing Chance to Rearm",
     ];
     let run_for = |id, n| run(&fixture(id, "37688,55114", n), &lines);
-    let trap = run_for("FreezingTrapThrowPlayer", 1);
+    let trap = run_for("FreezingTrapThrowPlayer", 3);
     let v = &trap.output().action_effects;
     // Specialty Sapper adds another 10% to Hazards.
     assert_eq!(v.rearm_chance, 75.0);
@@ -361,7 +361,7 @@ fn trap_order_inherits_hazard_and_trap_chances_without_stacking_positions() {
             .additional_hazard_electrocute_uses,
         1.0
     );
-    let payload = run_for("FreezingTrapThrowPlayer", 2);
+    let payload = run_for("FreezingTrapThrowPlayer", 1);
     assert_eq!(payload.output().action_effects.rearm_chance, 0.0);
     assert_eq!(
         payload

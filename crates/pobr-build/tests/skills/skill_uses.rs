@@ -65,16 +65,16 @@ fn trap_cooldown_stock_belongs_to_the_placement_action() {
             &[],
         )
     };
-    let base = run(1, "");
-    let engineering = run(1, "53287");
-    let both = run(1, "53287,58418");
+    let base = run(3, "");
+    let engineering = run(3, "53287");
+    let both = run(3, "53287,58418");
     assert_eq!(base.output().cooldown_stored_uses, 2);
     assert_eq!(engineering.output().cooldown_stored_uses, 3);
     assert_eq!(engineering.output().cooldown, base.output().cooldown);
     assert_eq!(both.output().cooldown_stored_uses, 4);
     assert!((both.output().cooldown - 6.0 / 1.3).abs() < 1e-8);
 
-    let payload = run(2, "53287");
+    let payload = run(1, "53287");
     assert_eq!(payload.output().cooldown_stored_uses, 0);
     assert_eq!(
         payload

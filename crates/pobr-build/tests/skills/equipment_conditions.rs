@@ -1908,7 +1908,9 @@ fn ambushing_and_boosted_stay_scoped_in_mixed_builds_full_dps_and_triggers() {
         .set_item(EquipmentSlot::Weapon1, item("Basket Trap", &[]))
         .with_main_socket_group(1)
         .add_socket_group(full_group(
-            SocketGroup::new().with_gem_skill("FireTrapThrowPlayer", 20),
+            SocketGroup::new()
+                .with_gem_skill("FireTrapThrowPlayer", 20)
+                .with_main_active_skill(2),
         ))
         .add_socket_group(full_group(
             SocketGroup::new().with_gem_skill("FireballPlayer", 20),
