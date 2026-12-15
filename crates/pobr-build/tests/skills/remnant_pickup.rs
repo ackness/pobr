@@ -225,28 +225,32 @@ fn remnant_pickup_reuses_generation_without_collecting_or_changing_configured_fl
     );
 }
 
-#[test]
-fn selfless_remnants_keep_purple_flame_damage_off_the_player() {
-    let d = data();
-    let calculate = |stacks, selfless: Option<bool>| {
-        let mut b = build(
-            "ThunderstormPlayer",
-            "",
-            &format!(r#"<Input name="purpleFlameStacks" number="{stacks}"/>"#),
-        );
+fn thunderstorm_with_purple_flames(
+    stacks: u32,
+    selfless_links: &[Option<bool>],
+) -> CompletedCalculationSession {
+    let mut b = build(
+        "ThunderstormPlayer",
+        "",
+        &format!(r#"<Input name="purpleFlameStacks" number="{stacks}"/>"#),
+    );
+    for &selfless in selfless_links {
         let mut breach = pobr_build::SocketGroup::new().with_gem_skill("IntoTheBreachPlayer", 1);
         if let Some(enabled) = selfless {
             breach = breach.with_gem_skill("SupportSelflessRemnantsPlayer", 1);
             breach.gem_skills[1].enabled = enabled;
         }
         b.socket_groups.push(breach);
-        run(&b, d)
-    };
+    }
+    run(&b, data())
+}
 
-    let empty = calculate(0, None);
-    let plain = calculate(3, None);
-    let disabled = calculate(3, Some(false));
-    let supported = calculate(3, Some(true));
+#[test]
+fn selfless_remnants_keep_purple_flame_damage_off_the_player() {
+    let empty = thunderstorm_with_purple_flames(0, &[None]);
+    let plain = thunderstorm_with_purple_flames(3, &[None]);
+    let disabled = thunderstorm_with_purple_flames(3, &[Some(false)]);
+    let supported = thunderstorm_with_purple_flames(3, &[Some(true)]);
 
     // Each Purple Flame grants 7% extra Chaos damage at gem level 1.
     close(plain.base_sum("DamageGainAsChaos"), 21.0);
@@ -265,6 +269,36 @@ fn selfless_remnants_keep_purple_flame_damage_off_the_player() {
     );
     close(supported.output().dps, empty.output().dps);
     close(supported.output().hit_speed, plain.output().hit_speed);
+}
+
+#[test]
+fn selfless_remnants_only_redirect_their_linked_purple_flames() {
+    let empty = thunderstorm_with_purple_flames(0, &[None]);
+    let plain = thunderstorm_with_purple_flames(3, &[None]);
+
+    for links in [[None, None], [Some(true), None], [None, Some(true)]] {
+        let session = thunderstorm_with_purple_flames(3, &links);
+        assert_eq!(
+            session.mods_named("DamageGainAsChaos").len(),
+            1,
+            "{links:?}"
+        );
+        close(session.base_sum("DamageGainAsChaos"), 21.0);
+        close(
+            session.output().average_burst_damage,
+            plain.output().average_burst_damage,
+        );
+        close(session.output().dps, plain.output().dps);
+    }
+
+    let both_linked = thunderstorm_with_purple_flames(3, &[Some(true), Some(true)]);
+    assert!(both_linked.mods_named("DamageGainAsChaos").is_empty());
+    close(both_linked.base_sum("DamageGainAsChaos"), 0.0);
+    close(
+        both_linked.output().average_burst_damage,
+        empty.output().average_burst_damage,
+    );
+    close(both_linked.output().dps, empty.output().dps);
 }
 
 #[test]
