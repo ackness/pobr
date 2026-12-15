@@ -246,7 +246,6 @@ node.42441	When you Consume a [Charges|Charge], [Trigger] Elemental Surge to gai
 node.42441	When you Consume a [Charges|Charge], [Trigger] Elemental Surge to gain 1 [Surge|Fire Surge]
 node.42441	When you Consume a [Charges|Charge], [Trigger] Elemental Surge to gain 1 [Surge|Lightning Surge]
 node.43090	20% increased [Electrocute|Electrocution] Duration
-node.4331	The next [Attack] you use within 4 seconds after [HeavyStun|Heavy Stunning] a [Rarity|Rare or Unique] Enemy is [AncestralBoost|Ancestrally Boosted]
 node.43370	Gain [SandGladiator|Champion of Sarn] for 8 seconds when you enter a [ReadyStance|Sand Stance]
 node.43396	50% reduced duration of [Chill] inflicted on you while you have a [Totem]
 node.43426	Grants Skill: <underline>{Navira's Well}

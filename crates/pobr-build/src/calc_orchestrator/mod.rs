@@ -750,6 +750,7 @@ fn calculate_prepared_in_scope(
     let main = stage_resolve_main_skill(scope);
     let (mut resolved_config, base_cfg) = stage_resolve_config(build, data, options);
     let (mut cfg, enemy_tier) = stage_build_cfg(scope, options, &main, &resolved_config, base_cfg);
+    cfg.skip_primary_ancestral_boost_sources = main.is_event || !context.use_primary_effect_inputs;
     if main.is_event || !context.use_primary_effect_inputs {
         cfg = cfg
             .with_condition("UsedFromReadyStance", false)

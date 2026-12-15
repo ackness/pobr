@@ -59,6 +59,8 @@
 
 这些输入只描述一次攻击，不能解释轮转平均 DPS。引擎不猜初次是否就绪、冷却恢复缩放、消耗频率或覆盖率；`AVERAGE` 仍保持未增幅，不表示已经求得平均轮转。
 
+Guided Hand（4331）的 `conditionNextAttackAfterHeavyStunningRareOrUnique` 声明所选主技能就是重晕稀有或传奇敌人后 4 秒内尚未消耗的下一次攻击。引擎按该声明计算这次攻击。长矛隐式词条的 `local_weapon_implicit_strikes_are_ancestral_boosted_once_every_x_ms = 6000` 允许使用该武器的 Strike 每 6 秒增幅一次，复用现有显式增幅和冷却快照。这两种来源只应用于所选技能，显式关闭祖灵增幅时均不生效。
+
 [Ancestral Cry](https://poe2db.tw/us/Ancestral_Cry) 还需 `conditionAncestralCryActive=true`，即用户声明其 buff 当前激活。`ancestral_cry_empowered_attacks_strike_X_additional_enemies` 给相同的两目标奖励，技能文字将增幅给近战 Strike 和 Slam；Call/Fist/Cry 共用一次增幅，不相乘。
 
 `ancestral_cry_non_skill_physical_to_fire_convert_%` 通过非技能转换把该增幅攻击 100% 物理转火。Advanced Thaumaturgy 开启的额外品质在同一 buff 状态给全局火伤；普通品质只延长每个消耗球带来的时长。触发攻击（含 Volcanic Steps/Eruption）、图腾／代理、无关技能不继承玩家使用增幅。八秒原生时长、每个可移除耐力球 50% more 时长、Glory、消耗与火山触发均不代表自动覆盖；没有时序实测。

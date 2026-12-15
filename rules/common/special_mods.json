@@ -12902,6 +12902,35 @@
       "game_source": "non_skill_base_all_damage_%_to_gain_as_random_element_per_socketed_rune",
       "source_note": "Emergent Possibility scales the gain as a single random element by the number of Runes socketed in equipped items. Uses the existing Fire, Cold and Lightning average.",
       "examples": ["Gain 1% of Damage as Extra Damage of a random Element per\nRune Socketed in Equipped Items"]
+    },
+    {
+      "id": "guided_hand_ancestral_boost",
+      "pattern": "^the next attack you use within (\\d+) seconds after heavy stunning a rare or unique enemy is ancestrally boosted$",
+      "mods": [
+        {
+          "name": "GuidedHandBoostWindow",
+          "type": "BASE",
+          "value": "$1",
+          "tags": [{ "type": "Condition", "var": "NextAttackAfterHeavyStunningRareOrUnique" }]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "next_attack_is_ancestrally_boosted_for_x_seconds_on_heavy_stunning_unique_or_rare_enemy",
+      "source_note": "Guided Hand (4331) grants one boosted attack. The explicit snapshot confirms that this is the next attack within the displayed window.",
+      "examples": ["The next Attack you use within 4 seconds after Heavy Stunning a Rare or Unique Enemy is Ancestrally Boosted"]
+    },
+    {
+      "id": "periodic_strike_ancestral_boost",
+      "pattern": "^strikes are ancestrally boosted, no more than once every (\\d+(?:\\.\\d+)?) seconds$",
+      "mods": [{ "name": "PeriodicStrikeBoostCooldown", "type": "BASE", "value": "$1" }],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "local_weapon_implicit_strikes_are_ancestral_boosted_once_every_x_ms and ascendancy_master_at_arms_strikes_are_ancestral_boosted_once_every_x_ms",
+      "source_note": "The displayed interval is in seconds. Selects a single boosted Strike through the ancestral boost snapshot; the spear implicit belongs to the weapon supplying the attack.",
+      "examples": ["Strikes are Ancestrally Boosted, no more than once every 6 seconds"]
     }
   ]
 }

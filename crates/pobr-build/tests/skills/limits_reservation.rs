@@ -204,6 +204,126 @@ const BOOSTED: &str = r#"<Input name="conditionAncestrallyBoosted" boolean="true
 const CRY_ACTIVE: &str = r#"<Input name="conditionAncestralCryActive" boolean="true"/>"#;
 
 #[test]
+fn ancestral_boost_guided_hand_selects_only_the_next_player_attack() {
+    let mut build = parse_build(
+        r#"<PathOfBuilding2>
+        <Build level="80" className="Warrior" mainSocketGroup="1"/>
+        <Skills>
+          <Skill includeInFullDPS="true"><Gem skillId="EarthshatterPlayer" level="20"/></Skill>
+          <Skill includeInFullDPS="true"><Gem skillId="ArmourBreakerPlayer" level="20"/></Skill>
+        </Skills>
+        <Items activeItemSet="1"><Item id="1">Rarity: NORMAL
+Wooden Club
+</Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet></Items>
+        </PathOfBuilding2>"#,
+    )
+    .unwrap();
+    let options = DataOrchestratorOptions::default();
+    let hit_dps = |build: &pobr_build::Build| {
+        let report =
+            pobr_build::calc_orchestrator::full_dps::calculate(build, data(), &options).unwrap();
+        ["EarthshatterPlayer", "ArmourBreakerPlayer"].map(|id| {
+            let row = report.skills.iter().find(|row| row.skill_id == id).unwrap();
+            assert!(row.hit_dps > 0.0, "{id}: {row:?}");
+            row.hit_dps
+        })
+    };
+    let condition = "NextAttackAfterHeavyStunningRareOrUnique";
+    build.config.conditions.insert(condition.into(), true);
+    let no_node = hit_dps(&build);
+    build
+        .tree
+        .allocated_nodes
+        .push(pobr_data::passive_tree::NodeId(4331));
+    build.config.conditions.remove(condition);
+    build
+        .config
+        .conditions
+        .insert("AncestrallyBoosted".into(), true);
+    let unconfirmed = hit_dps(&build);
+    assert_eq!(unconfirmed, no_node);
+
+    build.config.conditions.remove("AncestrallyBoosted");
+    build.config.conditions.insert(condition.into(), true);
+    let boosted = hit_dps(&build);
+    assert!(boosted[0] > unconfirmed[0] * 1.3);
+    assert_eq!(boosted[1], unconfirmed[1]);
+    let session = calculate_with_data_session(&build, data(), &options).unwrap();
+    assert_eq!(session.base_sum("GuidedHandBoostWindow"), 4.0);
+    assert_eq!(
+        session.mod_db().sum(
+            ModType::Inc,
+            session.config(),
+            &[ModName::from("AreaOfEffect")]
+        ),
+        25.0
+    );
+    build
+        .config
+        .conditions
+        .insert("AncestrallyBoosted".into(), false);
+    assert_eq!(hit_dps(&build), unconfirmed);
+}
+
+#[test]
+fn ancestral_boost_periodic_spear_implicit_selects_one_eligible_strike() {
+    // SpearImplicitAncestralBoost1: local interval 6000 ms on Seaglass Spear.
+    let xml = r#"<PathOfBuilding2>
+        <Build level="80" className="Huntress" mainSocketGroup="1"/>
+        <Skills><Skill><Gem skillId="RakePlayer" level="20"/></Skill>
+        <Skill><Gem skillId="RakePlayer" level="20"/></Skill></Skills>
+        <Items activeItemSet="1"><Item id="1">Rarity: NORMAL
+Seaglass Spear
+Implicits: 1
+Strikes are Ancestrally Boosted, no more than once every 6 seconds
+</Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet></Items>
+        </PathOfBuilding2>"#;
+    let options = DataOrchestratorOptions::default();
+    let calculate =
+        |build: &pobr_build::Build| calculate_with_data_session(build, data(), &options).unwrap();
+    let mut build = parse_build(xml).unwrap();
+    let off = calculate(&build);
+    let strike_targets = |out: &OutputTable| display_value(out, "StrikeTargets");
+    assert_eq!(strike_targets(off.output()), 1.0);
+    build
+        .config
+        .conditions
+        .insert("AncestrallyBoosted".into(), true);
+    assert_eq!(strike_targets(calculate(&build).output()), 3.0);
+    for (elapsed, targets) in [(5.999, 1.0), (6.0, 3.0)] {
+        build
+            .config
+            .multipliers
+            .insert("AncestralBoostElapsedSeconds".into(), elapsed);
+        let session = calculate(&build);
+        assert_eq!(strike_targets(session.output()), targets, "{elapsed}");
+        assert_eq!(session.output().total_hit_avg, off.output().total_hit_avg);
+        assert_eq!(session.output().action_rate, off.output().action_rate);
+    }
+
+    let report =
+        pobr_build::calc_orchestrator::calculate_skill_metrics(&build, data(), &options).unwrap();
+    assert_eq!(
+        strike_targets(report.skills[0].output.as_ref().unwrap()),
+        3.0
+    );
+    assert_eq!(
+        strike_targets(report.skills[1].output.as_ref().unwrap()),
+        1.0
+    );
+    for skill in ["SpearfieldPlayer", "DisengagePlayer"] {
+        let mut ineligible = parse_build(&xml.replace("RakePlayer", skill)).unwrap();
+        ineligible.config = build.config.clone();
+        assert!(
+            !calculate(&ineligible)
+                .config()
+                .condition("AncestrallyBoosted"),
+            "{skill}"
+        );
+    }
+}
+
+#[test]
 fn ancestral_boost_raw_config_edits_and_native_state_are_tracked() {
     let mut build = parse_build(
         r#"<PathOfBuilding2>
