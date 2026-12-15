@@ -440,8 +440,8 @@ mise run full                             # 显式本地 Rust 全量检查，不
 其 actionlint 1.7.12 尚不认识 GitHub 已支持的 `queue: max`，只豁免该特定未知键错误，
 其余语法与表达式检查仍启用；队列语义见 [GitHub 文档](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency)。
 
-完整运行输入由唯一的 [`pipeline/data.lock.json`](../pipeline/data.lock.json) 临时组合；各实物消费者显式准备当前版本，
-需要多版本实测时，按明确的旧版本锁另行准备并保持 CURRENT。`runtime` 作业从已准备的快照组出精简发行包，由同次 WASM 消费；
+完整运行输入由唯一的 [`pipeline/data.lock.json`](../pipeline/data.lock.json) 临时组合。各实物消费者显式准备当前版本。
+需要复现旧版本时，在独立工作树使用对应的代码和数据锁。`runtime` 作业从已准备的快照组出精简发行包，由同次 WASM 消费，
 不把来源大表打进 `web-dist`，也不把完整快照存回 PoBR Git；见[构建数据](../pipeline/runtime/build-data.md)与
 [运行时数据组合封存](../pipeline/runtime/runtime-bundle.md)。
 
@@ -588,9 +588,9 @@ mise run snapshot:record                    # 同一份比较，审阅后重录�
 
 ## 新补丁验收
 
-`mise run data:accept` 按顺序运行 `multi_version` 定向测试、L2 语料全部构筑的 CLI 计算、
+`mise run data:accept` 按顺序运行当前包元数据测试（`multi_version`）、当前赛季全部构筑的 CLI 计算、
 同一语料的 `audit:display --strict`，最后经 `mise run e2e smoke --grep data-bump-smoke.spec.ts`
-运行换数据冒烟。语料目录从 L2 快照读取，并包含目录中新加入的构筑。
+运行换数据冒烟。命令直接读取 [current/builds](../examples/reference-builds/current/builds/) 中的构筑码，目录为空时验收失败。
 显示审计复用 E2E 的依赖、数据同步和 WASM 新鲜度检查，浏览器步骤再按需准备 dist。
 数据准备只使用本地缓存中的锁定归档；缺归档时会提示先运行 `mise run data:prepare` 后重试。
 新 worktree 的缓存准备见[本地复用](#本地复用)，缺浏览器时运行 `mise run setup:e2e`。
