@@ -1060,7 +1060,8 @@ pub fn ignite_traced(
     threshold: f64,
     trace: &mut TraceGraph,
 ) -> (DamagingAilmentOutput, TraceNodeId) {
-    let chance = ignite_application(source, player, enemy, cfg, threshold, 0.0, trace);
+    let chance = ignite_application(source, player, enemy, cfg, threshold, trace)
+        .chance("Ignite", 0.0, trace);
     ignite_from_application(source, player, enemy, cfg, chance, trace)
 }
 
@@ -1072,22 +1073,15 @@ pub(super) struct ApplicationChance {
     node: TraceNodeId,
 }
 
-/// GameConstants 1.0.0.2.5: BaseFlammabilityDuration is 8 s against monsters.
-/// Only repeated hits on the same target contribute. The current hit already
-/// appears in both legs and must be excluded from the history estimate.
 pub(super) fn ignite_application(
     source: &AilmentSource,
     player: &ModDb,
     enemy: &ModDb,
     cfg: &CalcConfig,
     threshold: f64,
-    landed_per_second: f64,
     trace: &mut TraceGraph,
-) -> ApplicationChance {
-    let prior_hits = (landed_per_second * pobr_data::monster::FLAMMABILITY_DURATION - 1.0).max(0.0);
-    threshold_chance_traced(
-        source, player, enemy, cfg, "Ignite", threshold, prior_hits, trace,
-    )
+) -> ThresholdApplication {
+    threshold_application_traced(source, player, enemy, cfg, "Ignite", threshold, trace)
 }
 
 pub(super) fn ignite_from_application(
@@ -1140,20 +1134,17 @@ mod flammability_tests {
     fn previous_hits_contribute_their_ordinary_mean_once_before_each_leg_is_capped() {
         let db = ModDb::new();
         let cfg = CalcConfig::new();
-        let chance = |rate| {
-            ignite_application(
-                &AilmentSource {
-                    hit_avg: 500.0,
-                    crit_avg: 6000.0,
-                    crit_chance: 0.25,
-                },
-                &db,
-                &db,
-                &cfg,
-                1000.0,
-                rate,
-                &mut TraceGraph::new(),
-            )
+        let chance = |rate: f64| {
+            let source = AilmentSource {
+                hit_avg: 500.0,
+                crit_avg: 6000.0,
+                crit_chance: 0.25,
+            };
+            let mut trace = TraceGraph::new();
+            let application = ignite_application(&source, &db, &db, &cfg, 1000.0, &mut trace);
+            let prior_hits = (rate * pobr_data::monster::FLAMMABILITY_DURATION - 1.0).max(0.0);
+            let prior = application.flammability(source.crit_chance, prior_hits);
+            application.chance("Ignite", prior, &mut trace)
         };
         // One normal hit adds 10 points and a critical hit adds 120. At
         // two hits per window the one prior hit therefore contributes 37.5.
@@ -1188,7 +1179,8 @@ pub fn shock_traced(
         return (0.0, 0.0, node);
     }
     let chance_terms =
-        threshold_chance_traced(source, player, enemy, cfg, "Shock", threshold, 0.0, trace);
+        threshold_application_traced(source, player, enemy, cfg, "Shock", threshold, trace)
+            .chance("Shock", 0.0, trace);
     let (chance, _base) = weighted_source_damage(source, chance_terms.on_hit, chance_terms.on_crit);
     // Shock magnitude is computed from the crit-weighted source damage's ratio to the threshold
     // (PoB2 uses average damage).
@@ -1271,21 +1263,58 @@ fn flat_chance_traced(
     (chance, node)
 }
 
-/// Resolve the application chances for ordinary and critical hits independently.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "internal traced threshold-chance helper passing actor dbs and ailment inputs directly"
-)]
-fn threshold_chance_traced(
+#[derive(Clone, Copy)]
+pub(super) struct ThresholdApplication {
+    hit: f64,
+    crit: f64,
+    base: TraceNodeId,
+    enemy_base: TraceNodeId,
+}
+
+impl ThresholdApplication {
+    pub(super) fn flammability(self, crit_chance: f64, hits: f64) -> f64 {
+        if hits <= 0.0 {
+            return 0.0;
+        }
+        let crit_share = crit_chance.clamp(0.0, 1.0);
+        (self.hit * (1.0 - crit_share) + self.crit * crit_share) * hits
+    }
+
+    pub(super) fn chance(
+        self,
+        ailment: &str,
+        prior_flammability: f64,
+        trace: &mut TraceGraph,
+    ) -> ApplicationChance {
+        let prior_flammability = prior_flammability.min(100.0);
+        let on_hit = (self.hit + prior_flammability).min(100.0);
+        let on_crit = (self.crit + prior_flammability).min(100.0);
+        let node = trace.add_node(
+            format!("{ailment}ChanceOnHit"),
+            round(on_hit),
+            TraceOperation::Chance,
+        );
+        trace.add_edge(self.base, node);
+        trace.add_edge(self.enemy_base, node);
+        ApplicationChance {
+            on_hit,
+            on_crit,
+            prior_flammability,
+            node,
+        }
+    }
+}
+
+/// Resolve the uncapped threshold magnitudes for ordinary and critical hits.
+fn threshold_application_traced(
     source: &AilmentSource,
     player: &ModDb,
     enemy: &ModDb,
     cfg: &CalcConfig,
     ailment: &str,
     threshold: f64,
-    prior_hits: f64,
     trace: &mut TraceGraph,
-) -> ApplicationChance {
+) -> ThresholdApplication {
     // Keyword scope: chance mods with the corresponding KeywordFlag apply only to this ailment
     // (non-damaging ailments like shock have no dedicated KeywordFlag → the cfg passes through unchanged).
     let cfg = &ailment_scoped_cfg(cfg, ailment_type_of(ailment));
@@ -1322,28 +1351,11 @@ fn threshold_chance_traced(
         inc,
         more,
     );
-    // Sum magnitudes before capping either chance. The earlier hits use the
-    // ordinary critical rate, not the bias from selecting the strongest Ignite.
-    let crit_share = source.crit_chance.clamp(0.0, 1.0);
-    let prior_flammability = if prior_hits > 0.0 {
-        ((hit * (1.0 - crit_share) + crit * crit_share) * prior_hits).min(100.0)
-    } else {
-        0.0
-    };
-    let on_hit = (hit + prior_flammability).min(100.0);
-    let on_crit = (crit + prior_flammability).min(100.0);
-    let node = trace.add_node(
-        format!("{ailment}ChanceOnHit"),
-        round(on_hit),
-        TraceOperation::Chance,
-    );
-    trace.add_edge(base.node_id, node);
-    trace.add_edge(enemy_base.node_id, node);
-    ApplicationChance {
-        on_hit,
-        on_crit,
-        prior_flammability,
-        node,
+    ThresholdApplication {
+        hit,
+        crit,
+        base: base.node_id,
+        enemy_base: enemy_base.node_id,
     }
 }
 

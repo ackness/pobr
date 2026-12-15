@@ -335,6 +335,93 @@ fn simultaneous_dual_wielding_averages_scaled_speed_before_added_attack_time() {
     assert!((timed.combined.dps - 40.0 * 14.0 / 17.0).abs() < 1e-6);
 }
 
+#[test]
+fn sustained_flammability_uses_each_hands_landed_hits() {
+    use pobr_calc::HandTag;
+    use pobr_calc::calc::{
+        actor::{Actor, ActorBaseStats},
+        env::Env,
+        hand_pass::SIMULTANEOUS_DUAL_WIELD_ATTACK,
+        perform::perform,
+    };
+
+    let run = |(main_rate, off_rate), both_hit, off_hand_block, off_hand_magnitude| {
+        let mut env = Env::new(Actor::new(1, ActorBaseStats::default()));
+        env.cfg = CalcConfig::attack().with_condition("SustainedFlammability", true);
+        env.cfg.mode_effective = true;
+        let constants = std::sync::Arc::make_mut(&mut env.cfg.constants);
+        constants.poe_1_0_enemy_rules = true;
+        constants.monster_scaling.ailment_threshold = vec![1000];
+        let weapon = |magnitude, rate| WeaponBase {
+            hit_min: magnitude * 50.0,
+            hit_max: magnitude * 50.0,
+            attack_rate: Some(rate),
+            ..WeaponBase::default()
+        };
+        env.hand_sources = vec![
+            HandSource::main_hand(weapon(10.0, main_rate)),
+            HandSource::off_hand(weapon(off_hand_magnitude, off_rate)),
+        ];
+        env.player.mod_db.add_mod(Modifier::flag("CannotBeEvaded"));
+        env.player.mod_db.add_mod(Modifier::number(
+            "PhysicalDamageConvertToFire",
+            ModType::Base,
+            100.0,
+        ));
+        if both_hit {
+            env.player
+                .mod_db
+                .add_mod(Modifier::flag(SIMULTANEOUS_DUAL_WIELD_ATTACK));
+        }
+        env.enemy.mod_db.add_mod(
+            Modifier::number("BlockChance", ModType::Base, off_hand_block)
+                .with_tag(ModTag::condition("OffHandAttack", false)),
+        );
+        perform(&mut env).unwrap();
+        let terms = env
+            .player
+            .output
+            .ailment_terms
+            .into_iter()
+            .find(|(kind, _)| *kind == AilmentType::Ignite)
+            .unwrap()
+            .1;
+        let [(HandTag::MainHand, main), (HandTag::OffHand, off)] = terms.passes.as_slice() else {
+            panic!("expected both weapon passes");
+        };
+        [*main, *off]
+    };
+    #[track_caller]
+    fn check(actual: f64, expected: f64) {
+        assert!((actual - expected).abs() < 1e-8, "{actual} != {expected}");
+    }
+
+    // Both weapons attack once per second, either by alternating or per use.
+    // BaseFlammabilityDuration is 8 s. The inspected hit is included once.
+    for (rates, both_hit) in [((1.5, 3.0), false), ((0.75, 1.25), true)] {
+        let [main, off] = run(rates, both_hit, 0.0, 1.0);
+        check(main.apply_chance, 0.88);
+        check(off.apply_chance, 0.88);
+        check(main.prior_flammability, 78.0);
+        check(off.prior_flammability, 87.0);
+
+        let [main, off] = run(rates, both_hit, 50.0, 1.0);
+        check(main.hit_chance, 1.0);
+        check(off.hit_chance, 0.5);
+        check(main.apply_chance, 0.84);
+        check(off.apply_chance, 0.84);
+        check(main.prior_flammability, 74.0);
+        check(off.prior_flammability, 83.0);
+    }
+
+    // Half an expected off-hand hit adds 60 points from its raw 120-point
+    // magnitude. Capping the individual hit at 100 first would yield 50.
+    let [main, off] = run((0.125, 0.125), true, 50.0, 120.0);
+    check(main.prior_flammability, 60.0);
+    check(main.apply_chance, 0.70);
+    check(off.apply_chance, 1.0);
+}
+
 /// Per-hand weapon-flag routing: a mod carrying a weapon flag (the MACE flag produced by
 /// dual-writing `with Maces`) only routes to the hand whose weapon matches — the MH mace leg
 /// gets the damage bonus, the OH sword leg does not (vendor weapon1Cfg/weapon2Cfg flags are
