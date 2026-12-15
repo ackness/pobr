@@ -60,10 +60,12 @@
 //! Invocations assume immediate spending unless a manual-use rate is supplied,
 //! with unspent Energy retained and a cooldown/storage cap on throughput.
 //! Missing event sources retain the spell's own rate, with an explicit fallback
-//! explanation. Ritual Cadence instead caps Energy-funded triggers at one
-//! cycle per two seconds and has no own-use fallback. Its restriction on Energy
-//! gain during a trigger is not modelled. Configured zero event rates still
-//! stop triggers. Killed-minion Power defaults to one.
+//! explanation. Ritual Cadence gives an activation opportunity every two
+//! seconds with no own-use fallback. An activation can spend multiple cycles
+//! when the Invocation supports it. The estimate uses average Energy gain
+//! and does not model the time during which triggering blocks Energy gain.
+//! Configured zero event rates still stop triggers. Killed-minion Power defaults
+//! to one.
 
 use pobr_data::prelude::*;
 
@@ -90,8 +92,10 @@ pub const ENERGY_PER_SHOCK_POWER: &str = "EnergyPerShockPower";
 pub const ENERGY_PER_FREEZE_POWER: &str = "EnergyPerFreezePower";
 pub const ENERGY_COST: &str = "EnergyTriggerCost";
 pub const INVOCATION_COOLDOWN: &str = "EnergyInvocationCooldown";
-/// Fixed interval for automatic Invocation triggers, in seconds.
+/// Fixed interval for automatic Invocation activations, in seconds.
 pub const INVOCATION_TRIGGER_INTERVAL: &str = "EnergyInvocationTriggerInterval";
+/// The selected Invocation can trigger more than once per activation.
+pub const INVOCATION_CAN_REPEAT: &str = "EnergyInvocationCanRepeat";
 pub const SOURCE_CAST_TIME: &str = "CastTimeMs";
 pub const SOURCE_IGNITE_CHANCE: &str = "IgniteChance";
 pub const SOURCE_IGNITE_DAMAGE: &str = "IgniteDamage";
@@ -301,13 +305,14 @@ pub fn apply_energy_trigger(env: &mut Env) {
     let invocation = invocation_cd > 0.0;
     let cost = sum(ENERGY_COST);
     let cost = if cost > 0.0 { cost } else { maximum };
-    let (cost, auto_interval) = if invocation {
+    let (cost, auto_interval, can_repeat) = if invocation {
         (
             cost * db.more_by_name(cfg, &[ENERGY_COST]),
             sum(INVOCATION_TRIGGER_INTERVAL),
+            db.flag(cfg, INVOCATION_CAN_REPEAT),
         )
     } else {
-        (cost, 0.0)
+        (cost, 0.0, false)
     };
     let auto_invocation = auto_interval > 0.0;
     let crit = sum(ENERGY_PER_POWER_ON_CRIT);
@@ -344,13 +349,12 @@ pub fn apply_energy_trigger(env: &mut Env) {
         rate_multiplier: 1.0,
     };
     let invocation_cap = if auto_invocation {
-        // keystone_auto_invocation replaces manual activation with one trigger
-        // opportunity per interval. A spell cycle still needs enough Energy.
-        if cost <= maximum {
-            auto_interval.recip()
-        } else {
-            0.0
-        }
+        // keystone_auto_invocation replaces manual activation with one
+        // activation opportunity per interval. Only repeated invocations
+        // can spend more than one cycle from stored Energy at that opportunity.
+        let cycles = (maximum / cost).floor();
+        let cycles = if can_repeat { cycles } else { cycles.min(1.0) };
+        cycles / auto_interval
     } else if invocation {
         let cooldown_cap = super::trigger::trigger_rate_cap(
             invocation_cd,

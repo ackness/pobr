@@ -1352,7 +1352,7 @@ fn ritual_cadence_caps_invoked_spells_without_assuming_energy() {
         automatic.energy_per_trigger_event,
         plain.energy_per_trigger_event
     );
-    assert_eq!(automatic.trigger_rate_cap, 0.5);
+    assert_eq!(automatic.trigger_rate_cap, 2.0);
     assert!(2.0 * plain.skill_trigger_rate < 0.5);
     assert!((automatic.skill_trigger_rate - 2.0 * plain.skill_trigger_rate).abs() <= 2e-9);
     assert_eq!(automatic.total_hit_avg, plain.total_hit_avg);
@@ -1366,10 +1366,27 @@ fn ritual_cadence_caps_invoked_spells_without_assuming_energy() {
         ],
     );
     let manual_zero = meta_xml(meta, &[spark()], &[("energyInvocationUsesPerSecond", 0.0)]);
-    let capped = calculate(data, &allocate(&manual_zero), &high);
-    assert!(capped.energy_trigger.as_ref().unwrap().energy_limited_rate > 0.5);
-    assert_eq!(capped.skill_trigger_rate, 0.5);
-    assert_eq!(capped.effective_action_rate, 0.5);
+    let high_xml = allocate(&manual_zero);
+    let capped = calculate(data, &high_xml, &high);
+    assert!(capped.energy_trigger.as_ref().unwrap().energy_limited_rate > 2.0);
+    // Elemental Invocation's description permits repeated spells per use.
+    // Four 120-Energy cycles fit in 500 Energy at each two-second opportunity.
+    assert_eq!(capped.trigger_rate_cap, 2.0);
+    assert_eq!(capped.skill_trigger_rate, 2.0);
+    assert_eq!(capped.effective_action_rate, 2.0);
+
+    // Keep the same Energy supply and cost to isolate a synthetic single-cycle
+    // Invocation. The Invocation type and capacity alone cannot grant repeats.
+    let mut single_cycle_data = data.clone();
+    single_cycle_data
+        .granted_effects
+        .get_mut(meta)
+        .unwrap()
+        .active_skill = Some("test_single_cycle_invocation".into());
+    let single = calculate(&single_cycle_data, &high_xml, &high);
+    assert_eq!(single.trigger_rate_cap, 0.5);
+    assert_eq!(single.skill_trigger_rate, 0.5);
+    assert!((capped.dps / single.dps - 4.0).abs() < 1e-8);
 
     let no_source = allocate(&meta_xml(meta, &[], &[]));
     let build = parse_build(&no_source).unwrap();

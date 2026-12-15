@@ -497,10 +497,25 @@ fn energy_trigger_modifiers<S: TriggerSubCalc>(
         "Energy consumed by the socketed spells",
     ));
     if capacity.is_some()
-        && data
-            .effect(&meta.skill_id)
-            .is_some_and(|effect| effect.skill_types.iter().any(|ty| ty == "Invocation"))
+        && let Some(effect) = data.effect(&meta.skill_id)
+        && effect.skill_types.iter().any(|ty| ty == "Invocation")
     {
+        // These ActiveSkills.Description rows say the socketed spells can
+        // trigger multiple times in one activation if enough Energy is stored.
+        if matches!(
+            effect.active_skill.as_deref(),
+            Some(
+                "barrier_invocation"
+                    | "elemental_invocation"
+                    | "reapers_invocation"
+                    | "spellslinger_invocation"
+            )
+        ) {
+            mods.push(mk_trigger_flag(
+                energy::INVOCATION_CAN_REPEAT,
+                "Invocation can trigger multiple times per activation",
+            ));
+        }
         let level = resolve_skill_level(
             data.as_skill_level(),
             &meta.skill_id,

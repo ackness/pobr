@@ -12988,7 +12988,7 @@
       "verified": false,
       "exporter": "absent",
       "game_source": "PassiveSkills node 11230 (Ritual Cadence), keystone_auto_invocation",
-      "source_note": "Uses a fixed automatic trigger interval for Energy-funded Invoked Spells.",
+      "source_note": "Schedules an automatic Invocation activation every two seconds. Each activation can spend multiple cycles only if the Invocation supports it.",
       "examples": ["Invocation Skills instead Trigger Spells every 2 seconds"]
     },
     {
