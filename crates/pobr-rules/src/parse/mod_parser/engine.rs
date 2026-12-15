@@ -1249,11 +1249,18 @@ fn normalize_pobr_name(
 
 /// PoBR-owned Rust modifier rules for lines outside the data-driven parser tables.
 fn try_match_pobr_rule(lower: &str, original: &str) -> Option<ParseOutcome> {
-    // Unfurled Finger's text describes a flag. Slot eligibility is checked
-    // separately against allocated passives, never granted by parsing alone.
-    if lower == "+1 ring slot" {
+    let flag = match lower {
+        // Unfurled Finger's slot eligibility is checked against allocated passives.
+        "+1 ring slot" => Some("AdditionalRingSlot"),
+        // Stats.maximum_guard_is_based_on_energy_shield
+        "maximum amount of guard is based on maximum energy shield instead" => {
+            Some("GuardMaximumBasedOnEnergyShield")
+        }
+        _ => None,
+    };
+    if let Some(flag) = flag {
         return Some(ParseOutcome {
-            mods: vec![Modifier::flag("AdditionalRingSlot").with_source(original)],
+            mods: vec![Modifier::flag(flag).with_source(original)],
             status: ParseStatus::Parsed,
             unparsed: None,
             special_meta: None,

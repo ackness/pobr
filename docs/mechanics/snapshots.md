@@ -61,11 +61,18 @@ Nature's Archon 仍有证据冲突：关键词称 25% more 伤害，而 `ArchonN
 
 ## 地面与咒符事件
 
+### 防卫的剩余量和上限
+
+`guardAmount` 记录角色受击后仍有的防卫。与启用的咒符和 Olroth's Resolve 的剩余防卫取最高值，进入有效生命池和最大承伤计算。多次获得防卫不会相加。
+默认上限为生命上限的两倍。装备带有 `maximum_guard_is_based_on_energy_shield` 时，改用能量护盾上限的两倍，不受当前可回复量影响。能量护盾上限为零时也适用。
+
+药剂每次使用能获得的防卫见 `Flask<N>GuardOnUse`。原生计算不会仅凭药剂启用状态推断这个增益还在。导出对照的假设见[诊断说明](../diagnostics.md)。
+
 ### Olroth's Resolve 的 Guard
 
 [物品文本](https://poe2db.tw/us/Olroths_Resolve)的 `local_unique_flask_gain_%_of_current_ward_as_guard_when_flask_effect_ends` 表示药效结束后，以当时 Ward 获得持续 10 秒的 Guard。已装备药剂即使关闭也保留事件属性。
 
-`olrothGuard` 是用户输入的、先前使用后仍剩余的 Guard，已经考虑期间承伤且仍在十秒内；缺失或零不给 Guard。引擎不从当前／最大 Ward 或药剂覆盖率反推，重新用药也不自动移除旧 Guard。与咒符 Guard 取最强，最高为 200% 最大生命，进入 EHP／最大承伤池，不改 Ward。
+`olrothGuard` 记录上次药效结束后十秒内的剩余防卫。缺失或零不会产生防卫。重新用药不会自动移除旧防卫，输入值也不改变结界（Ward）。
 
 药效、品质、药剂持续时间不缩放这个结束事件。`Flask<N>GuardAfterEffect` / `GuardDuration` 显示该栏位输入经上限限制的值和名义时长，明细可还原，无伪造 PoB key。规则为 `absent`；没有游戏内时序实测。
 

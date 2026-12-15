@@ -50,6 +50,16 @@
       "effects": [{ "target": "player", "name": "Multiplier:NecroticPoisonsOnEnemy", "mod_type": "BASE", "value": { "kind": "input" } }]
     },
     {
+      "var": "guardAmount",
+      "input_type": "count_allow_zero",
+      "section": "When In Combat",
+      "label": "Remaining Guard",
+      "tooltip": "Enter the Guard left after earlier hits. The strongest active grant applies, capped at twice maximum Life or twice maximum Energy Shield if an item changes the cap.",
+      "visibility": { "if_mult": ["GuardAmount"] },
+      "verified": true,
+      "effects": []
+    },
+    {
       "var": "conditionSustainedFlammability",
       "input_type": "check",
       "section": "For Effective DPS",

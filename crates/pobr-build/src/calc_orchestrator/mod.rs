@@ -149,6 +149,8 @@ pub struct DataOrchestratorOptions {
     pub ancestral_boost_snapshots: bool,
     /// Model continued hits on a single target for the full Flammability window.
     pub sustained_flammability: bool,
+    /// Assume selected flasks just granted Guard. No uptime is implied by default.
+    pub fresh_flask_guard: bool,
     /// Evaluate all groups marked includeInFullDPS. Defaults to false.
     pub full_dps: bool,
 }
@@ -169,6 +171,7 @@ impl Default for DataOrchestratorOptions {
             periodic_uptime: true,
             ancestral_boost_snapshots: true,
             sustained_flammability: false,
+            fresh_flask_guard: false,
             full_dps: false,
         }
     }

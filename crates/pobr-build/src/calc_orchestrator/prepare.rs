@@ -366,6 +366,27 @@ pub(super) fn stage_build_cfg(
     }
     cfg.periodic_hits_assume_sustained = !options.periodic_uptime;
     if data.constants.poe_1_0_enemy_rules {
+        // A stated amount, even zero, supersedes the fresh-use assumption.
+        // An equipped but inactive flask still has a per-use display value.
+        if let Some(value) = build.config.raw_inputs.values.get("guardAmount") {
+            let amount = match value {
+                pobr_rules::rules::config_interpreter::ConfigInputValue::Number(n)
+                    if n.is_finite() && *n > 0.0 =>
+                {
+                    *n
+                }
+                _ => 0.0,
+            };
+            cfg.multipliers.insert("GuardAmount".into(), amount);
+        } else if options.fresh_flask_guard {
+            for (slot, _) in &build.utility_slots {
+                match slot.as_str() {
+                    "Flask 1" => cfg = cfg.with_condition("FreshFlask1Guard", true),
+                    "Flask 2" => cfg = cfg.with_condition("FreshFlask2Guard", true),
+                    _ => {}
+                }
+            }
+        }
         let sustained = matches!(
             build
                 .config
