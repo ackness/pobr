@@ -178,7 +178,7 @@ git push origin v0.x.y
    `gh run watch <run-id> --exit-status`; do not treat a 502 watch drop as CI failure.
 10. **`builds:fetch` fails upstream (`missing or ambiguous latest-season snapshot` / 429):**
     Fall back to the freshest cached `.cache/ninja-*` directory with
-    `builds/*/code.txt` (or `examples/reference-builds/tuned`) for
+    `builds/*/code.txt` (or `examples/reference-builds/current`) for
     `mise run audit:display --release v0.x.y --strict`, and note the fallback in
     the release report.
 11. **macOS sandbox `xcode-select` error on `/usr/bin/git`:** On macOS agent

@@ -17,7 +17,7 @@ INC 表示相加的 increased／reduced，MORE 表示相乘的 more／less。
 清理已结束任务的临时目录前，先确认进程占用和证据保留需求，不按版本号或目录日期自动删除。
 
 schema 3 的 `manifest.json` 列出运行时文件和 SHA-256 摘要。
-原生文件与 WASM 内存数据都只承认清单中的文件，历史树枚举也受清单约束。
+原生文件与 WASM 内存数据都只承认清单中的文件，天赋树只加载当前版本。
 `BuildData::load` 先验证完整快照，再决定可选数据能否降级。旧 schema 1/2 保持兼容行为。
 `patch/` 和 `overlay-common/` 是独立覆盖层，不属于快照文件哈希清单。
 正式生成和 Web 同步先检查候选目录，再替换；失败恢复旧目录，不自动认可新的 golden 对照值。
@@ -28,8 +28,7 @@ schema 3 的 `manifest.json` 列出运行时文件和 SHA-256 摘要。
 完整 CLI、marginal 与 WASM 响应的 `provenance` 包含 `engine_version`、`data_version`、`data_sha256`。
 摘要定位的是文件字节，JSON 空白变化也会改摘要。复现还需构筑、条件和开发构建的源码 revision。
 
-测试与 PoB2 对照针对活动版本。升版时用
-`examples/demo-bd-test/tools/recapture_golden.py`、`recapture_panel_golden.py` 重采对照值。
+测试与 PoB2 对照采用当前赛季样本。用 `mise run triage` 比较当前构筑码与两个计算器的输出。
 parity 下降说明需要调查新版差异，不能为通过而降低基线。
 
 宝石品质由 RePoE `pobr-data-adapter` 的 `--ordinary-domain gem-quality` 从固定目标事实与品质政策生成，沿用 `overlay/` 路径。
@@ -44,7 +43,7 @@ parity 下降说明需要调查新版差异，不能为通过而降低基线。
 `GameData` 天赋域进入 `BuildData`；缺省仍走文本解析。包绑定数据版本、构筑的
 `treeVersion`、节点编号／定义 ID 和完整原始文本。当前只接受默认树上未变换的普通
 单 stat、无条件玩家节点；显示文本必须是一个完整行，原生目录也可同时省略节点与包的
-显示文本，不捏造英语词条。职业变体、属性选择、需求、升华、历史树与珠宝征服／
+显示文本，不捏造英语词条。职业变体、属性选择、需求、升华与珠宝征服／
 替换／追加都不能复用旧包，文本变动也会使绑定失效。
 
 内建语义规则集中在 `pobr-core::rules::passive_stats`：精确匹配
@@ -179,9 +178,8 @@ Full DPS 计算其他组时移除这两个设置，回查主组中的触发来�
 Svalinn 的 Cast on Block 自身没有基础保留；Direstrike II 和 Herbalism II 的 40／30 精魂
 只在持盾组计入，再应用保留效率。
 
-tuned Titan His Scattering Calamity 的主技能在第一组，其他常驻技能绑定平时持有的第二组，
-所以算第一组时保留为 0。来源参考值按另一组保留，与钉定 PoB2 不同。
-这里仅改变保留量。另一组常驻技能的 buff／光环仍按生效处理，与 PoB2 和参考值一致。
+如果主技能在第一组，所有会保留精魂的常驻技能只绑定第二组且没有跨组保留词条，
+计算第一组时它们的精魂保留为 0。另一组常驻技能的 buff／光环仍按生效处理。
 切武器后这些 buff 在游戏中是否保持，尚无说明或实测，不能据此推断游戏行为。
 超出精魂池时的输出规则见[精魂保留](calc-outputs.md#精魂保留)。
 
@@ -202,16 +200,16 @@ JSON/WASM 握手为 22（20 起 Web 初始化需要 `displayCatalogJson`，21 �
 
 ### Planner 与 WeGame
 
-`build_api::decode_build_file_json` 支持游戏 Planner v1 `.build`、旧国服 items 格式和 WeGame。
+`build_api::decode_build_file_json` 支持游戏 Planner v1 `.build`和 WeGame。
 `encode_build_file_json({ code, name, all_loadouts, source })` 返回文件名／JSON 内容的 files 与去重 warnings，
 可逐来源 loadout 导出，不切会话。
 Planner 使用游戏天赋／宝石 id 和武器组。装备只是提示，不生成装备、药剂、珠宝；
 角色默认 1 级，宝石默认 1/0，仅精确 `Level N, Q% Quality` 提示可恢复宝石值。
 `planner_source` 保存作者、链接、说明、等级区间和文本，区间不参与计算。
-未知 id 诊断，导出跳过 meta、无映射项、无装备栏映射的珠宝／肢体，历史树先转换。
+未知 id 诊断，导出跳过 meta、无映射项、无装备栏映射的珠宝／肢体。
 已有格式契约和合成测试，尚无游戏内导入验证。
 
-WeGame 在 `apps/pobr-wasm/src/build_api/wegame.rs` 统一平台写法，不能统一的写 `[import]` 笔记。
+WeGame 在 `crates/pobr-build/src/wegame.rs` 统一平台写法，不能统一的写 `[import]` 笔记。
 简中宝石按“名、是否辅助”查找；普通宝石优先同名的 item_granted_skills／Unique 变体，
 仍有歧义报 `Unknown or ambiguous gem`。等级／品质读开头数字，如 `20(最高等级)`。
 `PassiveJewel_<n>` 指游戏 PassiveJewelSlots 行号，该行 Slot 对应 PassiveSkills.Id。
@@ -308,7 +306,7 @@ Rust 只本地化并解码变更槽的装备原文，重新计算时复用其他
    无原生摘要或旧清单时改用 initStagedData 在 WASM 中哈希。
 
 `init_staged_data*` 用 `GameData::from_memory_releasing`。
-BuildData 解析完仅自身读取的 passive_tree、passive_trees/*、skill_gems、granted_effects、
+BuildData 解析完仅自身读取的 passive_tree、skill_gems、granted_effects、
 granted_effect_levels、granted_effect_stat_sets 后 release_domain，减少原文与解析结果同时驻留。
 键仍保留供身份和枚举；再读已释放文件时 debug panic、release 报错，不能假装缺文件降级。
 base_items、mods、stat_descriptions、i18n、overlay 等后续仍读，不能释放。
@@ -332,16 +330,9 @@ sync-data 生成 data/h/404.html，分别覆盖这两类路径；平台 404 响�
 
 计算、市场目录与树使用初始化固定的数据版本；再初始化清翻译和词缀阶级缓存。
 非法嵌套存档不覆盖当前内容；启动失败保留原始字节并可下载恢复。
-缺历史树显示元数据时保留导入／计算，但禁用不可靠的编辑／规划。
+明确指定旧版天赋树的构筑在导入时返回不支持该版本的错误。
 
-### 历史树转换与热力图
-
-`tree_convert::preview_conversion` 生成独立 XML。
-WASM `preview_tree_conversion_json({ code, all_specs })` 返回新码及逐 Spec 的保留、删除、共用／两组断路列表。
-节点同时匹配编号、种类、身份：两边有 slug 用 slug，否则比较去标记旧名和升华身份。
-词条数值变化不删节点，缺历史目录报错。当前与未选 Spec 原文不变；
-存续孔、组专属点、属性、不透明 XML 保留，失效孔珠宝留在物品池。
-连通按当前树与珠宝授权判断，断路先保留；明确修复／退点后仍经 AllocationTree::edit 验证连通和预算。
+### 当前天赋树与热力图
 
 `node_power_json` 显式 nodes 每次最多 16 个，返回单点 delta、distance: 0，不保证合法路线。
 省略 nodes 时按邻接搜索，max_depth 默认 5、最多 12。Web 完整变体另算路线／每点收益。

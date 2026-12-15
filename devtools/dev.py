@@ -325,7 +325,7 @@ def gate_step(root, step):
         return run(["cargo", "test", "-q", "-p", "pobr-calc", "-p", "pobr-rules"])
     if step == "build":
         return run(["cargo", "test", "-q", "-p", "pobr-build", "--lib", "--test", "skills",
-                    "--test", "display", "--test", "codec", "--test", "dualrun", "--test", "tree_convert"])
+                    "--test", "display", "--test", "codec", "--test", "dualrun", "--test", "planner_file"])
     if step == "parity":
         result = run(["cargo", "test", "-q", "-p", "pobr-build", "--test", "parity"])
         if result:

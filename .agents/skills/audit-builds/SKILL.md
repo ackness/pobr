@@ -45,7 +45,7 @@ validation tiers, and data boundaries to the
   commit `.cache/`, `web/src/fixtures/*.json`, or scratch reports). Stop
   scraping immediately on HTTP `429`, Cloudflare, or anti-bot gates and fall
   back to offline corpora. Never run `triage`, `diagnose`, or `compare` on
-  `examples/reference-builds/holdout/`. Run strictly one Cargo command at a
+  a designated measurement-only holdout. Run strictly one Cargo command at a
   time.
 
 ## Workflow
@@ -65,8 +65,7 @@ and non-PoB formats.
   `.cache/<batch>/builds/<build-id>/code.txt` (with optional `meta.json`), after
   verifying the decoded XML uses `<PathOfBuilding2>`.
 - If live scraping hits HTTP `429` or anti-bot checks, stop at once and audit
-  existing `.cache/` batches plus `examples/wasm-benchmark/builds` and
-  `examples/reference-builds/tuned/builds`.
+  existing current-season `.cache/` batches and `examples/reference-builds/current/builds`.
 
 ### 2. Batch Triage and Cluster Discrepancies
 
@@ -122,7 +121,7 @@ For each cluster, inspect a representative build before touching code:
 2. Verify L2 invariance and accuracy baselines:
    ```bash
    mise run snapshot:report   # Expect 0 unexpected L2 output changes
-   mise run accuracy          # Confirm no regressions on benchmark/tuned/holdout
+   mise run accuracy          # Confirm no regressions on the current build corpus
    ```
    An unexpected L2 diff is an immediate warning to re-check intentional designs.
 3. Rebuild `pobr-cli` and re-run triage to confirm the target cluster dropped

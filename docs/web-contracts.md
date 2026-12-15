@@ -9,7 +9,7 @@ stat 是游戏属性标识，stat set 是技能效果的一组数值，ModDb 是
 候选运行时可使用[三块 JSON 发行包](../pipeline/runtime/runtime-bundle.md#三块-json-发行包)：
 核心、规则／共享兼容与选定语言共用一份 release manifest。Web 校验 release、块和文件摘要后，
 将原有相对路径及精确 UTF-8 文本送入既有 WASM staging，CLI materialize 得到相同字节。
-`trade_catalog.gems`、历史天赋节点、原始文本与 null 翻译阻断保持可用。
+`trade_catalog.gems`、原始文本与 null 翻译阻断保持可用。
 块使用 immutable 内容路径；缺 SHA-256 支持或混合版本／区服／语言时拒绝初始化。
 旧版逐文件清单保持兼容，默认站点仍选择已采用的数据；显式候选同步不代表正式采用。
 
@@ -404,13 +404,13 @@ BD 库在导入框旁显示失败原因，解码详情可展开，已有计算�
 取回后用普通解码器，保留效果序号、非活动方案和笔记。失败不改当前 BD。
 poe.ninja 角色页提示使用 `/pob/` 或构筑码。导入只读，不向来源上传 BD。
 
-游戏 Planner v1 `.build`、旧国服和 WeGame 入口均保留，文本框与文件入口见[导入和分享格式](import-formats.md)。
+游戏 Planner v1 `.build` 和 WeGame 入口均保留，文本框与文件入口见[导入和分享格式](import-formats.md)。
 可下载当前阶段的 Planner 文件。有原始 PoB 码时，也可准备此阶段的来源配装文件并逐个下载，不切阶段。
 WeGame 回执从已验证的来源格式决定是否提供导入笔记入口，不以笔记文本推断漏项或计数。
 装备提示不生成物品；角色默认 1 级，宝石默认 1/0，只有精确等级提示恢复宝石值。
 `plannerSource` 保留作者、链接、说明、等级区间与文本供再导出，区间不计算。
 无升华时补选职业不清空方案。导出跳过 meta、无游戏 id 或无栏位映射的条目并警告；
-历史树先转换，尚无游戏内导入验证。
+只支持当前天赋树，尚无游戏内导入验证。
 
 Vite 从根 Cargo workspace 元数据读取应用发布版本。后端成功初始化后才显示数据版本。
 静态资源缓存和 404 规则见[运行时说明](build-model.md#web-运行时与天赋树规划)。
@@ -606,7 +606,7 @@ PoB 导出更新角色、主技能、配置、笔记，保留其他方案及所�
 <a id="web-passive-tree-editing"></a>
 ## 天赋树编辑
 
-`dataInfo()` 返回 `{data_version, tree_version, locales}`，Web 的树文件选择、历史树提示和对比读取其中的标签。
+`dataInfo()` 返回 `{data_version, tree_version, locales}`，Web 依据当前树标签校验导入的构筑。
 标签唯一来源为 `GameData::tree_version()` 的 PoBR 规则表；游戏补丁前缀无条目时报告 `unknown_tree_version`。
 `passive_jewels.json` 的兼容标签只用于校验，不一致时报告 `tree_version_mismatch`，不推导或回退标签。
 
@@ -639,7 +639,7 @@ quest_points 为 0–24、默认 24。返回 `{ valid, reason, result, current_p
 请求须已载入活动组分配；应用前再次检查请求和模式仍相同，保留另一组属性与装备。
 悬停数值用完整验证路线，属性快捷键不能加断路点。
 
-断路／不支持导入保持原状并诊断。历史树转换前仅计算／导出。
+断路／不支持导入保持原状并诊断。
 断路可明确修复或退点，最终仍校验连通与预算，其他无效状态拒绝编辑。
 切组／阶段、导出重导入保留非活动分配。自动规划仍不能退武器组专属点。
 
@@ -652,19 +652,9 @@ quest_points 为 0–24、默认 24。返回 `{ valid, reason, result, current_p
 筛选或折叠取消时保留已完成行；BD、目标、过路属性或数据变更使其失效，离页取消。
 无路、错误、新增未支持项不评分；基准限制可见，未知值排在已评分后面。点名称只定位，不加点。
 
-### 历史天赋树转换
+### 天赋树版本
 
-“转换为当前天赋树”先预览当前 Spec（天赋方案），可勾全部方案。
-版本 15 的 `preview_tree_conversion_json({ code, all_specs })` 返回独立 code 与逐 Spec 的
-kept、dropped（旧名、词条、原因、珠宝物品编号）、disconnected、disconnected_by_set。
-节点按编号、种类与身份匹配；无稳定 slug 时比较去展示标记的名称和升华身份。
-数值变化不等于换节点，历史目录不可用则报错，当前版本 Spec 原文保持。
-
-预览／取消不改会话，确认才替换天赋与完整 XML 底稿。会话已变化则旧预览不可确认；
-切武器组会保留预览面板，但版本变化后标为过期，需重新预览。保留存续孔和两组点，断路只报告不自动退点；失效孔的珠宝留在 XML 物品池。
-导出重导入保留新版本和分组。
-天赋加点、属性选择、方案应用、转换共用最多 30 步内存历史；转换撤销恢复其他 Spec 和原始 XML。
-其他 BD 编辑或切阶段结束历史，刷新不持久化。
+只使用当前数据包的天赋树。显式指定其他版本时返回 `unknown_tree_version`，不得覆盖当前工作区。无标签和 `Default` 使用当前树。天赋加点、属性选择与方案应用仍可撤销。
 
 <a id="web-configuration"></a>
 ## 配置
