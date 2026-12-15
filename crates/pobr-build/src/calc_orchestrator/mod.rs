@@ -52,6 +52,9 @@ use crate::build::Build;
 use crate::build_data::BuildData;
 use crate::error::BuildError;
 
+mod events;
+pub(crate) use events::main_event_in_view;
+pub use events::{BuildEvent, BuildEventKind, MainBuildEvent};
 pub mod full_dps;
 mod granted_skills;
 pub(crate) mod item;
@@ -342,6 +345,7 @@ pub struct SkillMetrics {
     pub active_skill_index: usize,
     pub skill_id: String,
     pub output: Option<OutputTable>,
+    pub event: Option<BuildEvent>,
     pub unsupported_modifiers: Vec<String>,
     pub error: Option<String>,
 }
@@ -375,6 +379,7 @@ pub fn calculate_skill_metrics(
             continue;
         }
         for effect in group_active_effects(data, group) {
+            let event = BuildEventKind::for_effect(group, &effect);
             scoped.main_socket_group = Some(group_index + 1);
             scoped.socket_groups[group_index].main_active_skill = Some(effect.active_skill_index);
             let mut row = SkillMetrics {
@@ -382,14 +387,16 @@ pub fn calculate_skill_metrics(
                 active_skill_index: effect.active_skill_index,
                 skill_id: effect.skill_id.to_string(),
                 output: None,
+                event: None,
                 unsupported_modifiers: Vec::new(),
                 error: None,
             };
-            if !data.granted_effects.contains_key(effect.skill_id)
-                || data
-                    .granted_effect_levels
-                    .get(effect.skill_id)
-                    .is_none_or(Vec::is_empty)
+            if event.is_none()
+                && (!data.granted_effects.contains_key(effect.skill_id)
+                    || data
+                        .granted_effect_levels
+                        .get(effect.skill_id)
+                        .is_none_or(Vec::is_empty))
             {
                 row.error = Some(format!(
                     "Cannot resolve effect {} at group {} active skill {} (gem level {}, stat set {:?})",
@@ -408,7 +415,11 @@ pub fn calculate_skill_metrics(
                 match calculate_prepared_in_scope(memo.scoped_to(&scoped), options, &mut context) {
                     Ok(session) => {
                         row.unsupported_modifiers = session.unsupported_modifier_texts().to_vec();
-                        row.output = Some(session.output().clone());
+                        if let Some(kind) = event {
+                            row.event = Some(kind.measure(&session, group));
+                        } else {
+                            row.output = Some(session.output().clone());
+                        }
                     }
                     Err(error) => row.error = Some(error.to_string()),
                 }
@@ -721,7 +732,7 @@ fn calculate_prepared_in_scope(
     let main = stage_resolve_main_skill(scope);
     let (mut resolved_config, base_cfg) = stage_resolve_config(build, data, options);
     let (mut cfg, enemy_tier) = stage_build_cfg(scope, options, &main, &resolved_config, base_cfg);
-    if !context.use_primary_effect_inputs {
+    if main.is_event || !context.use_primary_effect_inputs {
         cfg = cfg
             .with_condition("UsedFromReadyStance", false)
             .with_condition("Empowered", false);
@@ -1200,6 +1211,14 @@ pub(in crate::calc_orchestrator) fn apply_primary_skill_snapshot(
 fn stage_create_session(ctx: &StageCtx<'_>, cfg: CalcConfig) -> SourceWriter {
     let data = ctx.scope.data;
     let mut session = CalculationSession::new(ctx.weapons.base_input).with_config(cfg);
+    if ctx.main.is_event {
+        // Keep the character calculation, with no ordinary skill hit, use
+        // rate or derived ailment DPS. The event is measured separately.
+        session.add_modifiers([
+            Modifier::flag(pobr_calc::calc::trigger::EVENT_RATE_UNMODELLED),
+            Modifier::flag("DealNoDamage"),
+        ]);
+    }
     // The injection pipeline: injects the runtime constants bundle loaded by GameData
     // into calc (must come after with_config — with_config replaces cfg wholesale).
     session.set_constants(data.constants.clone());

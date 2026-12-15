@@ -2,6 +2,7 @@
 //! bonuses, and skill-name derivation.
 
 use super::super::collect::granted_passive_defs;
+use super::super::events::BuildEventKind;
 use super::super::selection_memo::{SelectionMemo, SelectionScope};
 use crate::build::{Build, SocketGroup};
 use crate::build_data::{BuildData, ResolvedSkillLevel};
@@ -68,8 +69,8 @@ pub(crate) fn pick_group_main_skill<'a>(
 fn resolved_group_skill<'a>(
     scope: SelectionScope<'a>,
     group: &'a SocketGroup,
+    mut effect: pobr_rules::skill_env::ActiveEffect<'a>,
 ) -> Option<(ResolvedSkillLevel, pobr_rules::skill_env::ActiveEffect<'a>)> {
-    let mut effect = selected_group_effect(scope.data, group)?;
     if let Some(set) = scope
         .data
         .select_stat_set(effect.skill_id, effect.stat_set_index)
@@ -112,27 +113,65 @@ pub(in crate::calc_orchestrator) fn group_prevents_infusion(
     pobr_rules::skill_env::group_prevents_infusion(&enabled, scope.data, skill_id, element)
 }
 
-/// Resolves the explicit main context exactly. A missing main group retains the
-/// panel's first-resolvable-group fallback within the active weapon set; an
-/// invalid explicit choice never does.
-pub(in crate::calc_orchestrator) fn resolve_main_skill<'a>(
+pub(in crate::calc_orchestrator) enum MainSelection<'a> {
+    Skill(ResolvedSkillLevel, &'a SocketGroup, &'a str, Option<u32>),
+    Event {
+        group_index: usize,
+        effect: pobr_rules::skill_env::ActiveEffect<'a>,
+        kind: BuildEventKind,
+    },
+}
+
+/// Resolves the explicit selection exactly, or takes the first resolvable
+/// selection in the active weapon set when no group was selected.
+pub(in crate::calc_orchestrator) fn resolve_main_selection<'a>(
     scope: SelectionScope<'a>,
-) -> Option<(ResolvedSkillLevel, &'a SocketGroup, &'a str, Option<u32>)> {
+) -> Option<MainSelection<'a>> {
     let build = scope.build;
-    let resolve = |group: &'a SocketGroup| {
+    let resolve = |(group_index, group): (usize, &'a SocketGroup)| {
         if !group.active_in_weapon_set(build.weapon_set) {
             return None;
         }
-        let (resolved, effect) = resolved_group_skill(scope, group)?;
+        let effect = selected_group_effect(scope.data, group)?;
+        if let Some(kind) = BuildEventKind::for_effect(group, &effect) {
+            return Some(MainSelection::Event {
+                group_index,
+                effect,
+                kind,
+            });
+        }
+        let (resolved, effect) = resolved_group_skill(scope, group, effect)?;
         if group_effect_incompatibility(scope, group, &effect).is_some() {
             return None;
         }
-        Some((resolved, group, effect.skill_id, effect.stat_set_index))
+        Some(MainSelection::Skill(
+            resolved,
+            group,
+            effect.skill_id,
+            effect.stat_set_index,
+        ))
     };
     if let Some(n) = build.main_socket_group {
-        return resolve(build.socket_groups.get(n.checked_sub(1)?)?);
+        let index = n.checked_sub(1)?;
+        return resolve((index, build.socket_groups.get(index)?));
     }
-    build.enabled_socket_groups().find_map(resolve)
+    build
+        .socket_groups
+        .iter()
+        .enumerate()
+        .filter(|(_, group)| group.enabled)
+        .find_map(resolve)
+}
+
+pub(in crate::calc_orchestrator) fn resolve_main_skill<'a>(
+    scope: SelectionScope<'a>,
+) -> Option<(ResolvedSkillLevel, &'a SocketGroup, &'a str, Option<u32>)> {
+    match resolve_main_selection(scope)? {
+        MainSelection::Skill(resolved, group, id, stat_set) => {
+            Some((resolved, group, id, stat_set))
+        }
+        MainSelection::Event { .. } => None,
+    }
 }
 
 /// Returns the same exact group, complete active-effect ordinal and effect id as

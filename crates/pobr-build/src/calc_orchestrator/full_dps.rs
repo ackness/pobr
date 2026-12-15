@@ -168,6 +168,14 @@ pub(super) fn calculate_prepared(
                 unsupported_modifiers: Vec::new(),
                 error: None,
             };
+            if super::BuildEventKind::for_effect(&view.socket_groups[group_index], &effect)
+                .is_some()
+            {
+                row.unsupported_modifiers
+                    .push(super::events::EVENT_RATE_LIMIT.to_owned());
+                result.skills.push(row);
+                continue;
+            }
             let resolved = data.granted_effects.contains_key(effect.skill_id)
                 && data
                     .granted_effect_levels

@@ -2501,6 +2501,123 @@ fn skill_metrics_retains_utility_and_unavailable_skills() {
 }
 
 #[test]
+fn exporter_events_keep_their_selection_and_report_only_static_values() {
+    ensure_data();
+    let xml = r#"<PathOfBuilding2>
+<Build level="80" className="Witch" mainSocketGroup="1"/>
+<Skills activeSkillSet="1"><SkillSet id="1">
+  <Skill enabled="true" source="Thorns" mainActiveSkill="1" includeInFullDPS="true">
+    <Gem skillId="ThornsPlayer" level="1" quality="0" enabled="true"/>
+  </Skill>
+  <Skill enabled="true" source="Explode">
+    <Gem skillId="EnemyExplode" level="1" quality="0" enabled="true"/>
+  </Skill>
+  <Skill enabled="true"><Gem skillId="FireballPlayer" level="20"/></Skill>
+  <Skill enabled="true"><Gem skillId="ThornsPlayer" level="1"/></Skill>
+  <Skill enabled="true" source="Thorns">
+    <Gem skillId="ThornsPlayer" gemId="Metadata/Items/Gem/SkillGemFireball" level="1"/>
+  </Skill>
+</SkillSet></Skills></PathOfBuilding2>"#;
+    let code = pobr_build::encode_pob_code(xml).unwrap();
+    let request = serde_json::json!({
+        "pob_code": code,
+        "breakdowns": [],
+        "full_dps": true,
+        "config_inputs": {"conditionEnemyCursed": true},
+        "extra_modifiers": [
+            "20 to 40 Physical Thorns damage",
+            "50% increased Thorns Damage",
+            "100% increased Spell Damage",
+            "Cursed Enemies killed by you, or by Allies in your Presence, have a 33% chance to explode, dealing a quarter of their maximum Life as Chaos damage",
+            "Unrecognised diagnostic test modifier"
+        ]
+    });
+    let metrics = |request: &Value| -> Value {
+        serde_json::from_str(&pobr_wasm::skill_metrics_json(&request.to_string()).unwrap()).unwrap()
+    };
+    let calculate = |request: &Value| -> Value {
+        serde_json::from_str(&pobr_wasm::calculate_build_json(&request.to_string()).unwrap())
+            .unwrap()
+    };
+    let report = metrics(&request);
+    let rows = report["skills"].as_array().unwrap();
+    assert_eq!(rows.len(), 5);
+    for (index, kind) in [(0, "thorns"), (1, "enemy_explode")] {
+        let row = &rows[index];
+        assert_eq!(row["group_index"], index);
+        assert_eq!(row["active_skill_index"], 1);
+        assert_eq!(row["status"], "event");
+        assert_eq!(row["event"]["kind"], kind);
+        assert!(row["metrics"].is_null());
+        assert!(row["error"].is_null());
+        assert!(
+            row["unsupported_modifiers"]
+                .as_array()
+                .unwrap()
+                .contains(&Value::from("Unrecognised diagnostic test modifier"))
+        );
+    }
+    assert_eq!(rows[0]["event"]["average_hit"], 45.0);
+    assert_eq!(rows[1]["event"]["chance_percent"], 33.0);
+    assert!(rows[2]["metrics"]["combined_dps"].as_f64().unwrap() > 0.0);
+    for row in &rows[3..] {
+        assert_eq!(row["status"], "unavailable");
+        assert!(row.get("event").is_none());
+        assert!(
+            row["error"]
+                .as_str()
+                .unwrap()
+                .contains("Cannot resolve effect")
+        );
+    }
+
+    let thorns = calculate(&request);
+    assert_eq!(thorns["main_event"]["group_index"], 0);
+    assert_eq!(thorns["main_event"]["skill_id"], "ThornsPlayer");
+    assert_eq!(thorns["main_event"]["event"], rows[0]["event"]);
+    assert!(thorns["main_skill"].is_null());
+    assert_eq!(thorns["full_dps"]["dps"], 0.0);
+    assert!(thorns["full_dps"]["skills"][0]["error"].is_null());
+
+    let mut explode_request = request.clone();
+    explode_request["main_socket_group"] = 1.into();
+    let explode = calculate(&explode_request);
+    assert!(explode["main_skill"].is_null());
+    assert_eq!(explode["main_event"]["group_index"], 1);
+    assert_eq!(explode["main_event"]["event"], rows[1]["event"]);
+    explode_request["config_inputs"]["conditionEnemyCursed"] = false.into();
+    assert!(
+        metrics(&explode_request)["skills"][1]["event"]
+            .get("chance_percent")
+            .is_none()
+    );
+
+    let decoded: Value =
+        serde_json::from_str(&pobr_wasm::decode_build_json(&code).unwrap()).unwrap();
+    let groups: Vec<_> = decoded["socket_groups"].as_array().unwrap()[..3]
+        .iter()
+        .cloned()
+        .map(|mut group| {
+            group.as_object_mut().unwrap().remove("active_skill_id");
+            group
+        })
+        .collect();
+    let export = pobr_wasm::encode_build_json(
+        &serde_json::json!({
+            "character": decoded["character"],
+            "socket_groups": groups,
+            "main_socket_group": 0,
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let mut reimport = request;
+    reimport["pob_code"] = export.into();
+    assert_eq!(calculate(&reimport)["main_event"], thorns["main_event"]);
+    assert_eq!(metrics(&reimport)["skills"].as_array().unwrap().len(), 3);
+}
+
+#[test]
 fn unmodelled_meta_trigger_has_structured_main_and_per_skill_limits() {
     ensure_data();
     // The same socketed-host fixtures as pobr-build's energy_triggers suite.

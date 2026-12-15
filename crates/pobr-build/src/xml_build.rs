@@ -1896,6 +1896,13 @@ fn parse_socket_groups(
                                 cur.active_gem_quality = Some(quality);
                             }
                             let effect_pending = skill_id.is_none();
+                            let event_source = skill_id.as_deref().is_some_and(|id| {
+                                crate::calc_orchestrator::BuildEventKind::from_export(
+                                    cur.source.as_deref(),
+                                    id,
+                                )
+                                .is_some()
+                            });
                             cur.gem_requirement_levels.push(own_level);
                             cur.gem_skills.push(crate::build::GemSkillRef {
                                 enabled,
@@ -1910,7 +1917,11 @@ fn parse_socket_groups(
                                 quality,
                                 stat_set_index,
                                 stat_set_indexes: std::collections::BTreeMap::new(),
-                                base_gem_id: if effect_pending { gem_id.clone() } else { None },
+                                base_gem_id: if effect_pending || event_source {
+                                    gem_id.clone()
+                                } else {
+                                    None
+                                },
                                 name_spec: if effect_pending { name_spec } else { None },
                                 corrupted,
                                 minion,

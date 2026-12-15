@@ -2020,6 +2020,7 @@ mod tests {
         let diagnosis = Diagnosis {
             session,
             main_skill: None,
+            main_event: None,
             skills: vec![crate::MainSkillSummary {
                 skill_id: "MissingSkill".into(),
                 gem_id: String::new(),

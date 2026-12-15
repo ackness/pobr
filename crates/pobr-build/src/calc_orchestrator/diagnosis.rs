@@ -101,6 +101,7 @@ pub struct Diagnosis {
     /// has no skill that resolves. A wrong skill or level drops no input, so
     /// nothing below would show it.
     pub main_skill: Option<MainSkillSummary>,
+    pub main_event: Option<super::MainBuildEvent>,
     /// Every active effect of the enabled groups and the level and quality
     /// it runs at: a gem at another level than the exporting tool's changes
     /// what its buff or aura gives without dropping an input.
@@ -810,6 +811,8 @@ pub fn diagnose(
     let mut context = CalculationContext::new(data, &options);
     context.track_reads = true;
     let session = calculate_with_context(build, data, &options, &mut context)?;
+    let view = super::prepared_build_view(build, data, &options);
+    let main_event = super::main_event_in_view(&view, data, &session);
     let reads = session.modifier_reads();
     let variables = session.read_variables();
 
@@ -863,12 +866,12 @@ pub fn diagnose(
         .collect();
     let unset_conditions = group_unset_conditions(&session, data);
 
-    let view = super::prepared_build_view(build, data, &options);
     let memo = super::SelectionMemo::new(data);
     let scope = memo.scoped_to(&view);
     scope.resolve_grip(&options)?;
     Ok(Diagnosis {
         main_skill: super::skill::resolve::main_skill_summary(scope),
+        main_event,
         skills: super::skill::resolve::skill_summaries(scope),
         read_names: session
             .read_modifier_names()

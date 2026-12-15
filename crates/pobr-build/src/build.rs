@@ -56,7 +56,7 @@ pub struct GemSkillRef {
     /// **1-based**). Empty when omitted; takes priority over `stat_set_index` for exact effect ids.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub stat_set_indexes: std::collections::BTreeMap<String, u32>,
-    /// PoB `<Gem gemId>` used to resolve the primary effect when `skillId` is absent.
+    /// PoB `<Gem gemId>` for unresolved gems or to disambiguate event entries.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base_gem_id: Option<String>,
     /// PoB `<Gem nameSpec>` used to resolve a slot without a known effect or gem id,

@@ -22,11 +22,12 @@ use super::item::weapon::{
     WeaponContribution, dual_wield_off_hand_contribution, weapon_contribution,
 };
 use super::selection_memo::SelectionScope;
-use super::skill::resolve::resolve_main_skill;
+use super::skill::resolve::{MainSelection, resolve_main_selection};
 use super::skill::triggers::recognize_trigger_config;
 
 pub(super) struct ResolvedMainSkill<'a> {
     pub main_skill: Option<(ResolvedSkillLevel, &'a SocketGroup, &'a str)>,
+    pub is_event: bool,
     pub main_stat_set_index: Option<u32>,
     pub main_effect: Option<&'a GrantedEffectDef>,
     pub main_skill_types: Vec<String>,
@@ -56,9 +57,11 @@ pub(super) fn stage_resolve_main_skill(scope: SelectionScope<'_>) -> ResolvedMai
     // The main skill's per-level parameters (cast/attack time → action rate; cost /
     // cooldown injected via BASE mods). Resolved before building the session, so the
     // action rate can be written into base_input + the cfg damage flags can be set based on its type.
-    let resolved = resolve_main_skill(scope);
-    let main_stat_set_index = resolved.as_ref().and_then(|(_, _, _, set)| *set);
-    let main_skill = resolved.map(|(skill, group, id, _)| (skill, group, id));
+    let (main_skill, main_stat_set_index, is_event) = match resolve_main_selection(scope) {
+        Some(MainSelection::Skill(skill, group, id, set)) => (Some((skill, group, id)), set, false),
+        Some(MainSelection::Event { .. }) => (None, None, true),
+        None => (None, None, false),
+    };
 
     // Main skill type → cfg damage flags (Attack/Spell/Projectile/Area/Melee), making
     // `increased <Projectile|Area|Spell|Melee> Damage` apply to this skill (damage
@@ -153,6 +156,7 @@ pub(super) fn stage_resolve_main_skill(scope: SelectionScope<'_>) -> ResolvedMai
         .unwrap_or(SkillTypes::NONE);
     ResolvedMainSkill {
         main_skill,
+        is_event,
         main_stat_set_index,
         main_effect,
         main_skill_types,
