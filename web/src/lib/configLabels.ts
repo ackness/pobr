@@ -67,7 +67,7 @@ const CONFIG_LABEL_TW_OVERRIDES: Record<string, string> = {
   conditionInStealth: '目前處於潛行狀態？',
   multiplierPackleaderMeleeAttacks: '目前為獸群夥伴提供加成的近戰攻擊次數',
   multiplierAncestralBoostElapsedSeconds: '上次先祖強化後經過的秒數',
-  multiplierCurseDurationExpiredOnEnemy: '敵人身上詛咒已持續的時間占比（%）',
+  multiplierCurseDurationExpiredOnEnemy: '敵人身上詛咒已持續的時間比例（%）',
   conditionNextAttackAfterHeavyStunningRareOrUnique: '沉重暈眩稀有或傳奇敵人後 4 秒內的首次攻擊？',
   conditionHitOnLowLifePast8Seconds: '過去 8 秒內在低血時被敵人擊中過？',
   multiplierEnemyIgnitedByYouSeconds: '你點燃此敵人的累計秒數',
