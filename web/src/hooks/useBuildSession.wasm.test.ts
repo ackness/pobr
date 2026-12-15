@@ -1,6 +1,7 @@
 /** Actual editing-state conversion against the built WASM, not a second DTO projection. */
 import { beforeAll, describe, expect, test } from 'vitest';
 import { readFile, readdir } from 'node:fs/promises';
+import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { env } from 'node:process';
@@ -809,6 +810,70 @@ describe.skipIf(env.POBR_WASM_CONTRACT !== '1')('real TS request to WASM weapon 
       }
     }
   }, 120_000);
+
+  test.runIf(env.POBR_NINJA_1215)('December 15 capture survives editor import, swap, event selection and export', async () => {
+    const root = env.POBR_NINJA_1215!;
+    const staged = JSON.parse(await readFile(join(root, 'validation.json'), 'utf8')) as {
+      decisions: { build: string; retained: boolean }[];
+    };
+    const ids = (build: BuildJson) => build.socket_groups.map(group => group.gems.map(gem => gem.skill_id));
+    const ready = (report: SkillMetricsResponse, fixture: string) => {
+      expect(report.item_errors, fixture).toEqual([]);
+      for (const row of report.skills) {
+        expect(row.error, fixture).toBeNull();
+        if (row.status === 'event') {
+          expect(row.metrics, fixture).toBeNull();
+          expect(row.event?.kind, fixture).toBe(row.skill_id === 'ThornsPlayer' ? 'thorns' : 'enemy_explode');
+        } else {
+          expect(row.status, fixture).toBe('calculated');
+          expect(row.metrics, fixture).not.toBeNull();
+          expect(Object.values(row.metrics!).every(Number.isFinite), fixture).toBe(true);
+        }
+      }
+    };
+    expect(new Set(staged.decisions.map(d => d.build)).size).toBe(63);
+    let rows = 0, events = 0;
+    for (const { build: fixture, retained } of staged.decisions) {
+      expect(fixture).toMatch(/^ninja-\d\d$/);
+      const sourceCode = (await readFile(join(root, retained ? 'builds' : 'excluded', fixture, 'code.txt'), 'utf8')).trim();
+      const b = decode(sourceCode);
+      const state: SavedSession['state'] = {
+        ...materialize(b), pobCode: sourceCode, character: b.character, annotations: {},
+        allocatedNodes: b.tree.allocated_nodes, attributeChoices: b.tree.attribute_choices,
+        params: { ...paramsFromDecoded(b), main_socket_group: b.main_socket_group ?? undefined },
+      };
+      const request = buildEditorRequest(state, true);
+      const actual = calculate(request);
+      expect(actual.item_errors, fixture).toEqual([]);
+      expect(actual.main_skill, fixture).not.toBeNull();
+      const direct = calculate({ pob_code: sourceCode, breakdowns: [] });
+      expect(actual.main_skill?.skill_id, fixture).toBe(direct.main_skill?.skill_id);
+      expect(actual.main_skill?.combined_dps, fixture).toBeCloseTo(direct.main_skill!.combined_dps, 5);
+      const reopened = encode({ ...toRequest(state), base_code: sourceCode });
+      expect(ids(decode(reopened)), fixture).toEqual(ids(b));
+      const restored = calculate({ pob_code: reopened, breakdowns: [] });
+      expect(restored.item_errors, fixture).toEqual([]);
+      expect(restored.main_skill?.skill_id, fixture).toBe(actual.main_skill?.skill_id);
+      expect(restored.main_skill?.combined_dps, fixture).toBeCloseTo(actual.main_skill!.combined_dps, 5);
+      const report = metrics(request);
+      ready(report, fixture);
+      rows += report.skills.length;
+      for (const row of report.skills.filter(skill => skill.status === 'event')) {
+        const selected = calculate({ ...request, main_socket_group: row.group_index });
+        expect(selected.main_event, fixture).toEqual({
+          group_index: row.group_index, active_skill_index: row.active_skill_index, skill_id: row.skill_id, event: row.event,
+        });
+        expect(selected.main_skill, fixture).toBeNull();
+        events++;
+      }
+      if (state.weaponSwap) {
+        const alternate = switchWeapons(state, state.weaponSwap.active === 1 ? 2 : 1);
+        ready(metrics(buildEditorRequest(alternate, false)), fixture);
+      }
+    }
+    expect(rows).toBeGreaterThanOrEqual(1036);
+    expect(events).toBe(18);
+  }, 240_000);
 
   test('actual materialization preserves all-set reservation, attack contexts, Full DPS and export', () => {
     const request = toRequest(state);

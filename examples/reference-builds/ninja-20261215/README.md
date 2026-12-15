@@ -53,6 +53,20 @@ mise exec -- python3 -m devtools diag triage "$ROOT/builds" --jobs 4 --json "$RO
 To reuse a `pobr-parity` binary built from the same PoBR revision, assign its
 absolute path to `POBR_BIN` and skip the Cargo command.
 
+After building the Web client, run the WASM import and display checks on
+both sets. Each enabled effect is evaluated independently. Static thorns
+and explosion events are counted separately from skills with a rate.
+
+```bash
+mise exec -- node web/scripts/display-audit.mjs --strict --skill-metrics \
+  --json "$ROOT/display.json" "$ROOT/builds" "$ROOT/excluded"
+POBR_NINJA_1215="$PWD/$ROOT" mise exec -- pnpm --dir web run test:wasm-contract
+```
+
+Inspect `results[].skillMetrics` for the calculated, event and failure counts.
+Untranslated text and unsupported modifiers are reported separately from
+calculation errors.
+
 `accuracy` and `triage` compare the saved XML `PlayerStat` and `MinionStat`
 values. `triage` recalculates those builds with the PoB2 pin. Use these runs to
 identify calculation differences for investigation.
