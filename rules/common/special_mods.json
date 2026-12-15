@@ -143,7 +143,7 @@
     },
     {
       "id": "storm_elemental_resistances",
-      "pattern": "^enemies in your storms have ([+-]?\\d+)% to all elemental resistances$",
+      "pattern": "^enemies in your storms have ([+-]\\d+)% to all elemental resistances$",
       "mods": [{"name": "EnemyModifier", "type": "LIST", "value": {"mods": [{"name": "ElementalResist", "type": "BASE", "value": "$1"}]}, "tags": [{"type": "Condition", "var": "EnemyInYourStorm"}]}],
       "batch": "S2",
       "verified": false,
