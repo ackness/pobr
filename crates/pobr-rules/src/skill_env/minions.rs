@@ -1159,17 +1159,23 @@ fn picks_a_monster(data: &(impl EffectLookup + ?Sized), skill_id: &str) -> bool 
 
 /// The minions the skill `skill_id` summons. A Spectre's or a tamed beast's
 /// gem summons the monster the player chose for it (`chosen`, PoB's `<Gem
-/// skillMinion>`), as does a skill with no minions of its own; any other
-/// skill summons its own minions, whichever one the player shows.
+/// skillMinion>`), as does a skill with no minions of its own. Pack skills
+/// require a catalog mapping to their own actors.
 fn summoned_minions<'a>(
     data: &'a (impl MinionLookup + EffectLookup + ?Sized),
     skill_id: &str,
     chosen: Option<&'a str>,
 ) -> Vec<&'a String> {
     let own = data.effect_minion_list(skill_id);
+    let creates_pack = data.effect(skill_id).is_some_and(|effect| {
+        effect
+            .skill_types
+            .iter()
+            .any(|kind| kind == "CreatesPackCompanion")
+    });
     match chosen {
         Some(id)
-            if (picks_a_monster(data, skill_id) || own.is_empty())
+            if (picks_a_monster(data, skill_id) || (own.is_empty() && !creates_pack))
                 && data.minion_def(id).is_some() =>
         {
             let def = data.minion_def(id).expect("checked");

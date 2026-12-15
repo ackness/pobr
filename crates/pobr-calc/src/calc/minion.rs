@@ -374,9 +374,18 @@ pub fn extract_minion_modifier_entries<'a>(
 /// of a Companion skill only). Each keeps the line it came from.
 pub fn granted_minion_modifiers(db: &ModDb, cfg: &CalcConfig) -> Vec<MinionModifierEntry> {
     let mut entries = Vec::new();
-    for outer in db.named("MinionModifier") {
+    let packleader = cfg
+        .skill_type_table
+        .from_name("CreatesPackCompanion")
+        .filter(|pack| cfg.skill_types.intersects(pack))
+        .into_iter()
+        .flat_map(|_| db.named("Packleader"));
+    for outer in db.named("MinionModifier").chain(packleader) {
         if outer.mod_type != ModType::List || !outer.matches(cfg) {
             continue;
+        }
+        if outer.name.as_str() == "Packleader" {
+            db.note_used(outer);
         }
         for inner in outer.value.as_nested_mods().into_iter().flatten() {
             let mut inner = inner.clone();

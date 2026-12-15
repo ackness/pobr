@@ -149,6 +149,8 @@ define_pass_registry! {
         ImpalesOnTarget => "ImpalesOnTarget",
         // `calc::perform`: the configured Earthshatter pillars, capped by the selected gem level.
         EarthshatterPillars => "EarthshatterPillars",
+        // The configured parent melee attacks still contributing to Packleader.
+        PackleaderMeleeAttacks => "PackleaderMeleeAttacks",
         // `calc::flameblast`: elapsed channel time and Burgeon's support-gem cap.
         FlameblastChannelMilliseconds => "FlameblastChannelMilliseconds",
         BurgeonDamageCap => "BurgeonDamageCap",

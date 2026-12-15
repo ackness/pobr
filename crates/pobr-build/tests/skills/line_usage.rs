@@ -831,6 +831,7 @@ fn every_registered_state_reader_is_inactive_off_and_applied_on() {
                 "Non-Unique Life Flasks apply their Effects constantly"
             }
             "LifeFlaskCannotBeInstant" => "Recovery from Life Flasks cannot be Instant",
+            "Packleader" => "Packleader",
             "LifeFlaskAppliesToCompanions" => {
                 "Life Recovery from your Flasks also applies to your Companions"
             }
@@ -954,6 +955,7 @@ Implicits: 0
             let extra_skill = if name == "BannerElementalResistance" {
                 r#"<Skill enabled="true"><Gem skillId="WarBannerReservationPlayer" level="20"/></Skill>"#
             } else if name.starts_with("AllyLifeRegenFrom")
+                || (name == "Packleader" && active)
                 || matches!(
                     name,
                     "LifeFlaskAppliesToCompanions" | "LifeFlaskRecoveryOnlyToPlayer"

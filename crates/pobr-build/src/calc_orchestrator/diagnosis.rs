@@ -68,13 +68,13 @@ impl ModifierRef {
     }
 }
 
-/// A gem stat with a stat-map entry the engine could not apply.
+/// A gem stat the engine could not apply.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnmappedStat {
     pub stat: String,
     /// The gem or support it belongs to.
     pub owner: String,
-    /// Why: the stat map's rejection category.
+    /// Why the calculation could not use this stat.
     pub reason: String,
 }
 
@@ -109,7 +109,7 @@ pub struct Diagnosis {
     /// Modifier lines no rule parses: items, jewels, allocated passive nodes
     /// (`Tree:<node>: …`) and config text.
     pub unparsed_lines: Vec<String>,
-    /// Gem stats the stat map has an entry for and the engine rejected.
+    /// Gem stats with a rejected mapping or a known missing calculation.
     pub unmapped_stats: Vec<UnmappedStat>,
     /// `(owner, stat)`: the gem stats with no stat-map entry at all. Most are
     /// display or animation data, so this is where to look for a missing
@@ -466,6 +466,13 @@ pub const READ_UNDER_A_STATE: &[(&str, ReadGate)] = &[
         "LifeFlaskCannotBeInstant",
         ReadGate {
             state: Cow::Borrowed("a Life Flask is equipped"),
+            config_option: None,
+        },
+    ),
+    (
+        "Packleader",
+        ReadGate {
+            state: Cow::Borrowed("the build models a minion from a Pack Companion skill"),
             config_option: None,
         },
     ),
@@ -838,6 +845,10 @@ pub fn diagnose(
     let main_event = super::main_event_in_view(&view, data, &session);
     let reads = session.modifier_reads();
     let variables = session.read_variables();
+    let memo = super::SelectionMemo::new(data);
+    let scope = memo.scoped_to(&view);
+    scope.resolve_grip(&options)?;
+    let skills = super::skill::resolve::skill_summaries(scope);
 
     let mut unmapped_stats: Vec<UnmappedStat> = context
         .compare_records
@@ -849,6 +860,17 @@ pub fn diagnose(
             reason: record.detail.trim_prefix("unsupported:").to_string(),
         })
         .collect();
+    if skills
+        .iter()
+        .any(|skill| skill.skill_id == "WerewolfPackPlayer")
+        && data.effect_minion_list("WerewolfPackPlayer").is_empty()
+    {
+        unmapped_stats.push(UnmappedStat {
+            stat: "skill_werewolf_pack_size".into(),
+            owner: "skill.WerewolfPackPlayer".into(),
+            reason: "Werewolf Pack has a defined pack size but no linked minion combat data".into(),
+        });
+    }
     unmapped_stats.sort_by(|a, b| (&a.owner, &a.stat).cmp(&(&b.owner, &b.stat)));
     unmapped_stats.dedup();
     let mut unknown_stats: Vec<(String, String)> = context
@@ -889,13 +911,10 @@ pub fn diagnose(
         .collect();
     let unset_conditions = group_unset_conditions(&session, data);
 
-    let memo = super::SelectionMemo::new(data);
-    let scope = memo.scoped_to(&view);
-    scope.resolve_grip(&options)?;
     Ok(Diagnosis {
         main_skill: super::skill::resolve::main_skill_summary(scope),
         main_event,
-        skills: super::skill::resolve::skill_summaries(scope),
+        skills,
         read_names: session
             .read_modifier_names()
             .iter()

@@ -13075,6 +13075,29 @@
       "game_source": "Mods.UniqueLocalFreezeOnFullLife1; Stats.local_always_freeze_on_opening_strike and its hand aliases",
       "source_note": "The weapon directly Freezes with an Opening Blow. The full-life target condition models an eligible hit for the current static calculation.",
       "examples": ["Freezes targets with Opening Blows"]
+    },
+    {
+      "id": "packleader",
+      "pattern": "packleader",
+      "mods": [{
+        "name": "Packleader",
+        "type": "LIST",
+        "value": {"mods": [{
+          "name": "Damage",
+          "type": "MORE",
+          "value": 6,
+          "tags": [
+            {"type": "MultiplierThreshold", "var": "PackleaderMeleeAttacks", "threshold": 1},
+            {"type": "Multiplier", "var": "PackleaderMeleeAttacks", "limit": 5}
+          ]
+        }]}
+      }],
+      "verified": false,
+      "batch": "S2",
+      "exporter": "absent",
+      "game_source": "Mods: UniquePackleader1; Stats: pack_companion_damage_+%_final_per_parent_melee_attack and pack_companion_damage_+%_final_per_parent_melee_attack_max; GrantedEffects: CreatesPackCompanion",
+      "source_note": "Grants 6% more damage per explicitly configured contributing melee attack, up to 30%, to minions from Pack Companion skills. Actual pack size comes from the summoning skill.",
+      "examples": ["Packleader"]
     }
   ]
 }

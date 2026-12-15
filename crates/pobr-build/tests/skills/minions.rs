@@ -658,6 +658,90 @@ fn cackling_companions_creates_as_many_hyenas_as_it_says() {
     assert_eq!(session.base_sum("Multiplier:MinionPresenceCount"), 7.0);
 }
 
+#[test]
+fn packleader_scales_only_pack_companions_without_changing_their_count() {
+    use pobr_build::calculate_with_data_session;
+    use pobr_calc::calc::PassMultiplier;
+
+    let data = load_data();
+    let build = Build::new()
+        .add_socket_group(SocketGroup::new().with_gem_skill("FireballPlayer", 20))
+        .add_socket_group(SocketGroup::new().with_gem_skill("WolfPackPlayer", 20))
+        .add_socket_group(SocketGroup::new().with_gem_skill("HyenaCacklePlayer", 7))
+        .add_socket_group(SocketGroup::new().with_gem_skill("SummonAzmerianWolfPlayer", 20));
+    let options = default_opts();
+    let plain = calculate_with_data_session(&build, data, &options).unwrap();
+    let mut packleader = options;
+    packleader.extra_modifier_texts.push("Packleader".into());
+    for (count, factor) in [
+        (None, 1.0),
+        (Some(-1.0), 1.0),
+        (Some(2.0), 1.12),
+        (Some(8.0), 1.30),
+    ] {
+        let mut build = build.clone();
+        if let Some(count) = count {
+            build.config.multipliers.insert(
+                PassMultiplier::PackleaderMeleeAttacks.as_str().into(),
+                count,
+            );
+        }
+        let buffed = calculate_with_data_session(&build, data, &packleader).unwrap();
+        let (before, after) = (plain.output(), buffed.output());
+        assert_eq!(before.dps, after.dps);
+        assert_eq!(before.active_minion_limit, after.active_minion_limit);
+        assert_eq!(before.minions.len(), 3);
+        assert_eq!(after.minions.len(), 3);
+        for (minion, scale) in [
+            ("WolfMinion", factor),
+            ("HyenaMinion", factor),
+            ("AzmerianWolf", 1.0),
+        ] {
+            let dps = |output: &pobr_calc::calc::OutputTable| {
+                output
+                    .minions
+                    .iter()
+                    .find(|row| row.minion_id == minion)
+                    .unwrap()
+                    .dps
+            };
+            let base = dps(before);
+            assert!(base > 0.0, "{minion}");
+            assert!(
+                (dps(after) / base - scale).abs() < 1e-8,
+                "{minion}, count={count:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn packleader_diagnoses_werewolf_pack_without_a_linked_combat_actor() {
+    let data = load_data();
+    let build = pobr_build::parse_build(
+        r#"<PathOfBuilding2><Build level="90" className="Druid" mainSocketGroup="1"/>
+<Skills><Skill><Gem skillId="FireballPlayer" level="20"/></Skill>
+<Skill><Gem skillId="WerewolfPackPlayer" level="20" skillMinion="Metadata/Monsters/Werewolves/WerewolfPack1"/></Skill></Skills>
+</PathOfBuilding2>"#,
+    )
+    .unwrap();
+    let size = data.effect_stats("WerewolfPackPlayer", 20, 0, None);
+    assert!(
+        size.all()
+            .any(|stat| stat.stat == "skill_werewolf_pack_size" && stat.value == 4.0)
+    );
+    let mut options = default_opts();
+    options.extra_modifier_texts.push("Packleader".into());
+    let result = pobr_build::diagnose(&build, data, &options).unwrap();
+    assert!(result.session.output().minions.is_empty());
+    assert_eq!(result.session.output().active_minion_limit, 0.0);
+    assert!(result.unmapped_stats.iter().any(|stat| {
+        stat.owner == "skill.WerewolfPackPlayer"
+            && stat.stat == "skill_werewolf_pack_size"
+            && stat.reason.contains("no linked minion combat data")
+    }));
+}
+
 /// Predator's Mark has Duration, Mark and `triggerable_in_any_set`, separate
 /// from Pounce's attack requirements. Preserve the selected mark snapshot in
 /// another weapon context without inferring a recasting rate or uptime.
