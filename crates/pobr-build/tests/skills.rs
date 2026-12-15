@@ -28,6 +28,9 @@ fn empty_data_with_monster_scaling() -> pobr_build::BuildData {
 #[path = "skills/static_attacks.rs"]
 mod static_attacks;
 
+#[path = "skills/ascendancy_variants.rs"]
+mod ascendancy_variants;
+
 #[path = "skills/passive_tree_coverage.rs"]
 mod passive_tree_coverage;
 

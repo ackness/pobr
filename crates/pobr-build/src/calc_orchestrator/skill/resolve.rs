@@ -507,11 +507,14 @@ pub(in crate::calc_orchestrator) fn gem_property_bonuses(
     // allocated one, e.g. the "+5% to Quality of all Skills" of Paragon.
     let allocated: std::collections::HashSet<u32> =
         build.tree.allocated_nodes.iter().map(|id| id.0).collect();
-    let granted_stats: Vec<String> = granted_passive_defs(build, data)
+    let mut granted_stats: Vec<String> = granted_passive_defs(build, data)
         .iter()
         .filter(|def| !allocated.contains(&def.skill))
         .flat_map(|def| def.stats.iter().cloned())
         .collect();
+    if let Some(text) = super::super::ascendancy_choices::implant(build, data) {
+        granted_stats.push(text.to_owned());
+    }
     let allocated_ids: Vec<u32> = build.tree.allocated_nodes.iter().map(|id| id.0).collect();
     let mut bonuses = pobr_rules::skill_env::gem_property_bonuses(
         build,

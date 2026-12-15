@@ -65,6 +65,7 @@ use skill::{
     minions::spawn_minions,
     resolve::{additional_ring_slot_allocated, apply_gem_quality_bonuses, group_active_effects},
 };
+mod ascendancy_choices;
 mod collect;
 mod conditions;
 use collect::*;

@@ -1561,6 +1561,7 @@ pub(super) fn stage_inject_passives(
     //      into allocNodes): matched by name against Notable nodes and appended as
     //      an AllocatedNode (same node-level attribution).
     append_granted_passives(build, data, &mut passive_nodes, &mut unsupported);
+    super::ascendancy_choices::inject(session, build, data);
     // By node, not by the order the build lists its nodes in: the same tree
     // gives the same diagnostics.
     unsupported.sort_by_key(|(node, _)| *node);

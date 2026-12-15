@@ -358,7 +358,9 @@ pub fn calc_deflection(
         cfg.constants.game().deflection_chance_cap,
     );
     // :1518-1521 the DeflectIsLucky power.
-    if db.flag(cfg, "DeflectIsLucky") {
+    if db.flag(cfg, "DeflectAllHits") {
+        chance = 100.0;
+    } else if db.flag(cfg, "DeflectIsLucky") {
         chance = luck_transform(chance, true, false);
     }
     let effect_pct = deflect_effect_terms(db, cfg).percent();
