@@ -771,6 +771,10 @@ fn conditional_affixes_primal_hunger_counts_complete_groups_of_spent_rage() {
 fn conditional_affixes_edits_clear_imported_history_and_recompute_implied_hits() {
     let events = [
         "ActiveBlockedRecently",
+        "BeenHitRecently",
+        "HitBySpellDamageRecently",
+        "BeenSavageHitRecently",
+        "TakenFireDamageFromEnemyHitRecently",
         "HitByColdDamageRecently",
         "HitByFireDamageRecently",
         "HitByLightningDamageRecently",
@@ -803,6 +807,11 @@ fn conditional_affixes_edits_clear_imported_history_and_recompute_implied_hits()
     for name in events {
         assert!(!off.config().condition(name), "{name}");
     }
+    b.config.raw_inputs.values.insert(
+        "conditionActiveBlockedRecently".into(),
+        ConfigInputValue::Number(0.0),
+    );
+    assert!(!run(&b, &[]).config().condition("ActiveBlockedRecently"));
     assert_eq!(off.output().max_fire_resistance, 75.0);
     assert!(!off.config().condition("BeenHitRecently"));
     assert!(!off.output().maim_immunity);
@@ -814,6 +823,14 @@ fn conditional_affixes_edits_clear_imported_history_and_recompute_implied_hits()
     let hit = run(&b, &[]);
     assert!(hit.config().condition("BeenHitRecently"));
     assert!(!hit.config().condition("HitByFireDamageRecently"));
+    b.config
+        .raw_inputs
+        .values
+        .remove("conditionHitByThisEnemyRecently");
+    b.config
+        .conditions
+        .insert("HitByThisEnemyRecently".into(), true);
+    assert!(run(&b, &[]).config().condition("BeenHitRecently"));
 }
 
 #[test]

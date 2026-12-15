@@ -48,6 +48,16 @@ use crate::handlers::{campaign_progress_from_config, enemy_tier_from_config, sha
 const EXPLICIT_BOOLEAN_CONDITIONS: &[(&str, &str)] = &[
     ("companionInPresence", "CompanionInPresence"),
     ("conditionActiveBlockedRecently", "ActiveBlockedRecently"),
+    ("conditionBeenHitRecently", "BeenHitRecently"),
+    (
+        "conditionHitBySpellDamageRecently",
+        "HitBySpellDamageRecently",
+    ),
+    ("conditionBeenSavageHitRecently", "BeenSavageHitRecently"),
+    (
+        "conditionTakenFireDamageFromEnemyHitRecently",
+        "TakenFireDamageFromEnemyHitRecently",
+    ),
     (
         "conditionHitByColdDamageRecently",
         "HitByColdDamageRecently",
@@ -64,7 +74,6 @@ const EXPLICIT_BOOLEAN_CONDITIONS: &[(&str, &str)] = &[
     ("conditionMinionsDiedRecently", "MinionsDiedRecently"),
     ("conditionShapeshifted", "Shapeshifted"),
     ("conditionMoving", "Moving"),
-    ("conditionFinality", "Finality"),
     ("conditionFullMana", "FullMana"),
     ("conditionHasColdInfusion", "HasColdInfusion"),
     ("conditionHasFireInfusion", "HasFireInfusion"),
@@ -533,8 +542,8 @@ fn bridge_combat_player_conditions(
 }
 
 /// Applies the bounded raw boolean authority after interpreter merges and bridges.
-/// Missing or non-boolean inputs leave existing behavior intact; raw inputs are not
-/// modified, so resolving a calculation cannot change imported values or types.
+/// Checkboxes also accept numeric values in the interpreter. Keep the original
+/// raw values intact so resolving a calculation never edits the saved build.
 fn apply_explicit_boolean_conditions(conditions: &mut HashMap<String, bool>, build: &Build) {
     // Finality is a checkbox snapshot: explicit off/invalid inputs retire
     // imported state just like false; only the boolean true enables it.
@@ -545,15 +554,12 @@ fn apply_explicit_boolean_conditions(conditions: &mut HashMap<String, bool>, bui
         );
     }
     for (input_name, cond_var) in EXPLICIT_BOOLEAN_CONDITIONS {
-        if let Some(pobr_rules::rules::config_interpreter::ConfigInputValue::Bool(enabled)) =
-            build.config.raw_inputs.values.get(*input_name)
-        {
-            if let Some(condition) = conditions.get_mut(*cond_var) {
-                *condition = *enabled;
-            } else {
-                conditions.insert((*cond_var).to_string(), *enabled);
-            }
-        }
+        let enabled = match build.config.raw_inputs.values.get(*input_name) {
+            Some(ConfigInputValue::Bool(value)) => *value,
+            Some(ConfigInputValue::Number(n)) => *n != 0.0,
+            _ => continue,
+        };
+        conditions.insert((*cond_var).to_string(), enabled);
     }
 }
 

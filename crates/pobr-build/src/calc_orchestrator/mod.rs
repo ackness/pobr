@@ -376,10 +376,21 @@ pub fn calculate_skill_metrics(
     // Every effect is calculated from this one build, whose selection alone changes.
     let memo = SelectionMemo::new(data);
     let primary = skill::resolve::main_skill_selection_in_view(&prepared, data);
+    // Boosted and Ambushing describe the original group, not every effect
+    // temporarily selected to populate the overview. Trigger sources still
+    // need the original snapshot when they resolve to that group.
+    let snapshot = primary
+        .as_ref()
+        .map(|(index, _, _)| extract_primary_skill_snapshot(&prepared, *index));
+    clear_primary_skill_snapshot_inputs(&mut scoped);
     let mut skills = Vec::new();
     for (group_index, group) in prepared.socket_groups.iter().enumerate() {
         if !group.enabled || !group.active_in_weapon_set(build.weapon_set) {
             continue;
+        }
+        let group_snapshot = snapshot.as_ref().filter(|s| s.group_index == group_index);
+        if let Some(snapshot) = group_snapshot {
+            apply_primary_skill_snapshot(&mut scoped, snapshot);
         }
         for effect in group_active_effects(data, group) {
             let event = BuildEventKind::for_effect(group, &effect);
@@ -411,6 +422,7 @@ pub fn calculate_skill_metrics(
                 ));
             } else {
                 let mut context = CalculationContext::new(data, options);
+                context.primary_snapshot = snapshot.clone();
                 context.use_primary_effect_inputs =
                     primary.as_ref().is_some_and(|(group, active, _)| {
                         (*group, *active) == (group_index, effect.active_skill_index)
@@ -430,6 +442,9 @@ pub fn calculate_skill_metrics(
             skills.push(row);
         }
         scoped.socket_groups[group_index].main_active_skill = group.main_active_skill;
+        if group_snapshot.is_some() {
+            clear_primary_skill_snapshot_inputs(&mut scoped);
+        }
     }
     Ok(SkillMetricsReport { skills })
 }
