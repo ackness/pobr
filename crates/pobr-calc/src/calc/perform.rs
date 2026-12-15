@@ -322,6 +322,22 @@ pub fn perform(env: &mut Env) -> Result<(), CalcError> {
         super::PassMultiplier::ImpalesOnTarget.as_str().into(),
         impales,
     );
+    let pillar_limit =
+        env.player
+            .mod_db
+            .sum_by_name(ModType::Base, &env.cfg, &["EarthshatterPillarLimit"]);
+    if pillar_limit.is_finite() && pillar_limit > 0.0 {
+        let count = env
+            .cfg
+            .multiplier_if_set("ConfiguredEarthshatterPillars")
+            .filter(|value| value.is_finite() && value.fract() == 0.0)
+            .unwrap_or(0.0)
+            .clamp(0.0, pillar_limit.floor());
+        env.cfg.multipliers.insert(
+            super::PassMultiplier::EarthshatterPillars.as_str().into(),
+            count,
+        );
+    }
 
     let input = player_input(env);
     apply_unleash_seal_dps(env, &input);

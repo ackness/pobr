@@ -303,6 +303,20 @@ pub(crate) fn resolve_config_with_rules(
             .insert("AncestralBoostElapsedSeconds".into(), *seconds);
     }
 
+    if let Some(input) = config
+        .raw_inputs
+        .values
+        .get("multiplierEarthshatterPillars")
+    {
+        let count = match input {
+            ConfigInputValue::Number(value) => *value,
+            _ => 0.0,
+        };
+        config
+            .multipliers
+            .insert("ConfiguredEarthshatterPillars".into(), count);
+    }
+
     let definitions = match catalog {
         Some(catalog) => catalog.options.as_slice(),
         None => owned_config_options_for_rules(poe_1_0),

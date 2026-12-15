@@ -139,6 +139,8 @@ define_pass_registry! {
         LowestAttribute => "LowestAttribute",
         // `calc::perform`: explicitly configured Impales, capped by the character's limit.
         ImpalesOnTarget => "ImpalesOnTarget",
+        // `calc::perform`: the configured Earthshatter pillars, capped by the selected gem level.
+        EarthshatterPillars => "EarthshatterPillars",
     }
 }
 

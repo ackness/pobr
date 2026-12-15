@@ -1164,6 +1164,7 @@ impl HitPass {
         let terms =
             super::crit_pass::non_crit_terms(db, cfg, input.base_hit_min, input.base_hit_max);
         let pass = &self.crit_pass;
+        let pillar_damage = db.more_by_name(cfg, &["EarthshatterPillarHitDamage"]);
         if terms.len() != pass.non_crit_components.len() || terms.len() != pass.stored_hit_avg.len()
         {
             return None;
@@ -1177,7 +1178,7 @@ impl HitPass {
                 base_min: terms.base_min,
                 base_max: terms.base_max,
                 inc: terms.inc,
-                more: terms.more,
+                more: terms.more * pillar_damage,
                 more_min: terms.more_min,
                 more_max: terms.more_max,
                 min: component.min,
@@ -1656,7 +1657,12 @@ fn total_dps_traced(
         },
     );
     let base_hit_avg = (input.base_hit_min + input.base_hit_max) / 2.0;
-    let damage_names = ["PhysicalDamage", "AttackDamage", "Damage"];
+    let damage_names = [
+        "PhysicalDamage",
+        "AttackDamage",
+        "Damage",
+        "EarthshatterPillarHitDamage",
+    ];
     // Non-crit leg sub-graph.
     let cfg_hit = hit_cfg.clone().with_condition("CriticalStrike", false);
     trace.begin_pass(crate::PassId::new(

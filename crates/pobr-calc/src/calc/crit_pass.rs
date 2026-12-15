@@ -186,27 +186,11 @@ where
     // Crit leg's extra multiplier (`:4028-4032` pass==1 allMult ×= CritMultiplier).
     let crit_leg_mult = base_mult * crit.multiplier;
 
-    let non_crit = finish_leg(db, &cfg_hit, hit_unscaled, base_mult, false);
-    let crit_leg = finish_leg(db, &cfg_crit, crit_unscaled, crit_leg_mult, true);
+    let mut non_crit = finish_leg(db, &cfg_hit, hit_unscaled, base_mult, false);
+    let mut crit_leg = finish_leg(db, &cfg_crit, crit_unscaled, crit_leg_mult, true);
 
     let c = crit.chance;
 
-    // Stored family (pre-resist, `:4047-4057`), merged by damage type union so
-    // crit-only or non-crit-only damage types are preserved and never mis-paired.
-    let stored_crit_avg = crit_leg.avgs.clone();
-    let stored_hit_avg = non_crit.avgs.clone();
-    let mut stored_combined_avg: Vec<(DamageType, f64)> = non_crit
-        .avgs
-        .iter()
-        .map(|(ty, hit_avg)| (*ty, hit_avg * (1.0 - c)))
-        .collect();
-    for (ty, crit_avg) in &crit_leg.avgs {
-        if let Some((_, value)) = stored_combined_avg.iter_mut().find(|(kind, _)| kind == ty) {
-            *value += crit_avg * c;
-        } else {
-            stored_combined_avg.push((*ty, crit_avg * c));
-        }
-    }
     // Stored min/max family (`:4050-4056`): union of non-crit and crit leg
     // ranges by damage type (missing side folded in as 0, matching vendor's
     // `or 0` semantics; min/max are not folded by lucky).
@@ -249,6 +233,41 @@ where
             stored_ranges,
             ..Default::default()
         };
+    }
+
+    // Earthshatter's quality scales the hit before defences and leaves the
+    // already captured damaging-ailment source ranges at their original values.
+    let pillar_damage = db.more_by_name(cfg, &["EarthshatterPillarHitDamage"]);
+    if pillar_damage != 1.0 {
+        for leg in [&mut non_crit, &mut crit_leg] {
+            for ((component, (_, average)), raw_average) in leg
+                .components
+                .iter_mut()
+                .zip(&mut leg.avgs)
+                .zip(&mut leg.raw_avgs)
+            {
+                component.min *= pillar_damage;
+                component.max *= pillar_damage;
+                *average *= pillar_damage;
+                *raw_average *= pillar_damage;
+            }
+        }
+    }
+
+    // Pre-resist hit averages, blended by damage type across both legs.
+    let stored_crit_avg = crit_leg.avgs.clone();
+    let stored_hit_avg = non_crit.avgs.clone();
+    let mut stored_combined_avg: Vec<(DamageType, f64)> = non_crit
+        .avgs
+        .iter()
+        .map(|(ty, hit_avg)| (*ty, hit_avg * (1.0 - c)))
+        .collect();
+    for (ty, crit_avg) in &crit_leg.avgs {
+        if let Some((_, value)) = stored_combined_avg.iter_mut().find(|(kind, _)| kind == ty) {
+            *value += crit_avg * c;
+        } else {
+            stored_combined_avg.push((*ty, crit_avg * c));
+        }
     }
 
     // Per-type mitigated averages of both legs, filled where the legs are

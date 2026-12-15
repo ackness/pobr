@@ -850,6 +850,21 @@ fn skill_modifiers_impl(stat: &str, value: f64) -> Option<Vec<Modifier>> {
                     None,
                 )),
         ]),
+        "spike_slam_max_spikes" => Some(vec![Modifier::number(
+            "EarthshatterPillarLimit",
+            ModType::Base,
+            value,
+        )]),
+        // DAT Earthshatter quality: more damage with hits per existing Earthen Pillar.
+        "earthshatter_damage_+%_final_per_spike" => Some(vec![
+            Modifier::number("EarthshatterPillarHitDamage", ModType::More, value).with_tag(
+                ModTag::multiplier(
+                    pobr_calc::calc::PassMultiplier::EarthshatterPillars.as_str(),
+                    1.0,
+                    None,
+                ),
+            ),
+        ]),
         // Graven Stakes' explosion uses the stack count on the attached target.
         "graven_stakes_explosion_hit_damage_+%_final_per_impale_on_attached_target" => Some(vec![
             Modifier::number("Damage", ModType::More, value)

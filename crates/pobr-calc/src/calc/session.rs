@@ -1403,8 +1403,10 @@ impl CalculationSession {
         let db = &env.player.mod_db;
         let cfg_hit =
             super::crit_pass::non_crit_cfg(&super::offence::hit_cfg(db, &env.enemy.mod_db, cfg));
+        let mut shared = super::damage::evaluate_generic_scaling(db, &cfg_hit);
+        shared.extend(db.evaluate_names_by_name(&cfg_hit, &["EarthshatterPillarHitDamage"]));
         HitDamageMods {
-            shared: super::damage::evaluate_generic_scaling(db, &cfg_hit),
+            shared,
             by_type: types
                 .iter()
                 .map(|ty| (*ty, super::damage::evaluate_type_scaling(db, &cfg_hit, *ty)))
