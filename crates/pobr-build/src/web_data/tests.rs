@@ -264,6 +264,8 @@ fn class_names_and_gem_descriptions_match_web_contracts() {
         json!({"skill_id":"Effect","name":"Renamed"}),
         json!({"skill_id":"Support","name":"Support","name_zh_cn":"辅助",
             "effect_forms":[{"skill_id":"Effect"},{"skill_id":"Unknown"},{"skill_id":"Support"}]}),
+        json!({"skill_id":"Source","name":"Cast","name_zh_cn":"施法",
+            "effect_forms":[{"skill_id":"Effect"}]}),
     ];
     apply_native_gem_names(&mut entries, &build, &[tw]);
     assert_eq!(entries[0]["name_zh_tw"], "施放");
@@ -275,6 +277,21 @@ fn class_names_and_gem_descriptions_match_web_contracts() {
     assert_eq!(forms[0]["name_zh_tw"], "施放");
     assert!(forms[1].get("name_zh_tw").is_none());
     assert!(forms[2].get("name_zh_tw").is_none());
+    assert!(entries[3]["effect_forms"][0].get("name_zh_tw").is_none());
+    for template in ["號令：{0}", "飛速生長(<<support_context_attack>>)"] {
+        let localized = valid_display_texts(
+            "test",
+            "zh-TW",
+            json!({}),
+            json!({"ActiveSkills.DisplayedName":{"active":["Command",template]}}),
+        );
+        let names = validate_native_display_texts(&localized, "test", "zh-TW").unwrap();
+        let mut rows = vec![
+            json!({"skill_id":"Source","name":"Skill","effect_forms":[{"skill_id":"Effect"}]}),
+        ];
+        apply_native_gem_names(&mut rows, &build, &[names]);
+        assert!(rows[0]["effect_forms"][0].get("name_zh_tw").is_none());
+    }
 
     let index = gem_descriptions(&game, &build, || Ok(catalogs.clone()))
         .unwrap()

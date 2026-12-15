@@ -390,6 +390,7 @@ pub fn gem_descriptions(
 fn localize_secondary_effects(
     entry: &mut serde_json::Map<String, Value>,
     primary: &str,
+    gem_name: &str,
     build: &BuildData,
     catalogs: &[NativeDisplayTexts],
 ) {
@@ -423,8 +424,17 @@ fn localize_secondary_effects(
             else {
                 continue;
             };
-            if !english.trim().is_empty() && !name.trim().is_empty() && name != english {
-                form[key] = Value::String(name.clone());
+            // Same-name effects keep the gem's region-specific label (e.g.
+            // War Banner). Templates need context this catalog doesn't have.
+            let english = english.trim();
+            let name = name.trim();
+            if !english.eq_ignore_ascii_case(gem_name)
+                && !english.is_empty()
+                && !name.is_empty()
+                && name != english
+                && !name.contains(['{', '}', '<', '>', '[', ']'])
+            {
+                form[key] = Value::String(name.to_owned());
             }
         }
     }
@@ -460,7 +470,7 @@ pub fn apply_native_gem_names(
         let Some(english) = obj.get("name").and_then(Value::as_str).map(str::to_owned) else {
             continue;
         };
-        localize_secondary_effects(obj, &skill_id, build, catalogs);
+        localize_secondary_effects(obj, &skill_id, &english, build, catalogs);
         let ids: Vec<&str> = by_effect
             .get(skill_id.as_str())
             .map(|set| set.iter().copied().collect())

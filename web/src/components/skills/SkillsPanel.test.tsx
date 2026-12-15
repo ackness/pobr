@@ -67,6 +67,19 @@ it('lists every replaced group and gems, cancelling or approving the template wi
   expect(current.applySkillSet).not.toHaveBeenCalled();
 });
 
+it('waits for localized skill names before showing imported groups and preserves access after a load error', () => {
+  const current = session();
+  hooks.slots = [[], [], false, false];
+  const loading = render(current, false, 'zh-CN');
+  expect(loading).toContain('role="status"');
+  expect(loading).not.toContain('class="skill-group ');
+  expect(loading).not.toContain('Fireball');
+  hooks.slots = [[fire, support], [], false, false];
+  expect(render(current, false, 'zh-CN')).toContain('火球');
+  hooks.slots = [[], [], true, false];
+  expect(render(current, false, 'zh-CN')).toContain('Fireball');
+});
+
 it('shows support level and quality as inapplicable and keeps count/corruption in gem options', () => {
   const current = session();
   hooks.slots = [[fire, support], [], false, false];

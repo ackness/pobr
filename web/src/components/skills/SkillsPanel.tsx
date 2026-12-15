@@ -59,7 +59,11 @@ export function SkillsPanel({ session, lang, active, focusOptimizer, focusSpirit
   useEffect(() => {
     let active = true;
     getBackend().then(backend => backend.gemCatalog())
-      .then(gems => { if (active) setEntries(gems); })
+      .then(gems => {
+        if (!active) return;
+        if (gems.length) setEntries(gems);
+        else setCatalogError(true);
+      })
       .catch(() => { if (active) setCatalogError(true); });
     loadTradeCatalog().then(loaded => { if (active) setTrade(loaded.gems ?? []); })
       .catch(() => { if (active) setTrade([]); });
@@ -560,7 +564,8 @@ export function SkillsPanel({ session, lang, active, focusOptimizer, focusSpirit
         </div>}
       </div>}
       {catalogError && <p className="opt-error">{supportText(lang, 'catalogError')}</p>}
-      {!catalogError && !catalog.length && <p className="skills-hint">{supportText(lang, 'loading')}</p>}
+      {/* Without the catalog, a support can look like an active skill and IDs appear as English names. */}
+      {!catalogError && !catalog.length ? <p className="skills-hint" role="status">{supportText(lang, 'loading')}</p> :
       <div className="skill-groups" data-list-expanded={showAllGroups || undefined}>
         <aside className="skill-group-list">
           {groups.length > 0 ? toolbar : active && <div className="skills-empty">
@@ -575,7 +580,7 @@ export function SkillsPanel({ session, lang, active, focusOptimizer, focusSpirit
         </AppButton>}
         </aside>
         {groupViews.find(view => view.detail)?.detail}
-      </div>
+      </div>}
       {active && <details className="skills-advanced" open={session.library.skillSets.length > 0 || undefined}>
         <summary className="disclosure" data-disclosure-level="group">{tt('sets.title')}</summary>
         <SkillSets session={session} lang={lang} catalog={byId} />
