@@ -1247,30 +1247,37 @@ fn sorcery_ward_uses_the_same_cap_for_hit_pool_max_hit_and_ehp() {
     }
 }
 
+fn defiance_env(roll: u8, hit: f64, energy_shield: f64, mut mods: Vec<Modifier>) -> Env {
+    if roll > 0 {
+        let parsed = crate::support::parse_mod(&format!(
+            "Recover {roll}% of Missing Life before being Hit by an Enemy"
+        ))
+        .unwrap();
+        assert!(parsed.unparsed.is_none());
+        mods.extend(parsed.mods);
+    }
+    mods.push(Modifier::flag("CannotEvade"));
+    let mut env = player_with(
+        ActorBaseStats {
+            life: 1000.0,
+            energy_shield,
+            ..Default::default()
+        },
+        mods,
+    );
+    env.enemy.mod_db.add_list([
+        Modifier::number("EnemyPhysicalDamage", ModType::Base, hit),
+        Modifier::number("EnemyHitCategory", ModType::Override, 2.0),
+        Modifier::flag("NeverCrit"),
+    ]);
+    env
+}
+
 #[test]
 fn defiance_of_destiny_recovers_actual_missing_life_before_enemy_hits() {
-    let run = |roll, hit, low_life, mut mods: Vec<Modifier>| {
-        if roll > 0 {
-            let parsed = crate::support::parse_mod(&format!(
-                "Recover {roll}% of Missing Life before being Hit by an Enemy"
-            ))
-            .unwrap();
-            assert!(parsed.unparsed.is_none());
-            mods.extend(parsed.mods);
-        }
-        mods.push(Modifier::flag("CannotEvade"));
-        let mut env = player_with(
-            ActorBaseStats {
-                life: 1000.0,
-                ..Default::default()
-            },
-            mods,
-        );
+    let run = |roll, hit, low_life, mods| {
+        let mut env = defiance_env(roll, hit, 0.0, mods);
         env.cfg.assume_low_life = low_life;
-        env.enemy.mod_db.add_list([
-            Modifier::number("EnemyPhysicalDamage", ModType::Base, hit),
-            Modifier::flag("NeverCrit"),
-        ]);
         perform(&mut env).unwrap();
         env.player.output
     };
@@ -1299,7 +1306,56 @@ fn defiance_of_destiny_recovers_actual_missing_life_before_enemy_hits() {
         let disabled = run(30, 450.0, false, vec![Modifier::flag(flag)]);
         assert_eq!(disabled.total_ehp, unequipped.total_ehp, "{flag}");
     }
-    assert!(run(30, 250.0, false, vec![]).total_ehp.is_infinite());
+    let sustained = run(30, 250.0, false, vec![]);
+    assert!(sustained.number_of_damaging_hits.is_infinite());
+    assert!(sustained.number_of_mitigated_hits.is_infinite());
+    assert!(sustained.total_ehp.is_infinite());
+}
+
+#[test]
+fn defiance_of_destiny_simulates_beyond_a_long_shield_drain() {
+    let mut sustained = defiance_env(30, 1.0, 1100.0, vec![]);
+    perform(&mut sustained).unwrap();
+    assert!(
+        sustained
+            .player
+            .output
+            .number_of_damaging_hits
+            .is_infinite()
+    );
+    assert!(sustained.player.output.total_ehp.is_infinite());
+
+    // ES consumes 1100 full hits and the first 125 damage of hit 1101.
+    // Hits 1101–1103 leave 675, 322.5, and 75.75 Life. The lethal hit
+    // starts at 353.025, and recoup sees its full damage.
+    let mut finite = defiance_env(30, 450.0, 495_125.0, vec![]);
+    perform(&mut finite).unwrap();
+    assert_eq!(finite.player.output.total_ehp, 496_703.025);
+    assert_eq!(
+        finite.player.output.ehp_terms.unwrap().recoupable_total,
+        1104.0 * 450.0
+    );
+}
+
+#[test]
+fn defiance_of_destiny_folds_random_block_into_attempts() {
+    let mut env = defiance_env(
+        30,
+        400.0,
+        0.0,
+        vec![
+            Modifier::number("ShieldBlockChance", ModType::Base, 50.0),
+            Modifier::number("LifeOnBlock", ModType::Base, 100.0),
+        ],
+    );
+    perform(&mut env).unwrap();
+    let out = env.player.output;
+    assert_eq!(out.effective_block_chance, 50.0);
+    // The unblocked hits leave 600, 320, and 124 Life. Hit four starts
+    // at 386.8 and kills, for 3.967 hit-equivalents before accounting for block.
+    assert!((out.number_of_damaging_hits - 3.967).abs() < 1e-9);
+    assert!((out.number_of_mitigated_hits - 7.934).abs() < 1e-9);
+    assert_eq!(out.total_ehp, 3173.6);
 }
 
 /// End to end (setup_enemy injects the placeholder → perform): all new fields are
