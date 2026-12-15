@@ -83,6 +83,8 @@ export function SkillsPanel({ session, lang, active, focusOptimizer, focusSpirit
     : gem.name_spec ? `${gem.name_spec} · ${tt('skills.unresolved')}` : tt('skills.unresolved');
 
   const groups = session.socketGroups;
+  const loadingCatalog = !catalogError && !catalog.length;
+  const waitingForNames = lang !== 'en-US' && loadingCatalog && groups.length > 0;
   const [spiritRequested, setSpiritRequested] = useState(0);
   const spiritReport = useSpiritReservations(session, active && (spiritRequested > 0 || focusSpirit !== undefined), spiritRequested);
   const spiritSummary = useRef<HTMLDivElement>(null);
@@ -564,9 +566,9 @@ export function SkillsPanel({ session, lang, active, focusOptimizer, focusSpirit
         </div>}
       </div>}
       {catalogError && <p className="opt-error">{supportText(lang, 'catalogError')}</p>}
-      {/* Without the catalog, a support can look like an active skill and IDs appear as English names. */}
-      {!catalogError && !catalog.length ? <p className="skills-hint" role="status">{supportText(lang, 'loading')}</p> :
-      <div className="skill-groups" data-list-expanded={showAllGroups || undefined}>
+      {loadingCatalog && <p className="skills-hint" role="status">{supportText(lang, 'loading')}</p>}
+      {/* Keep the editors mounted during a language change, but don't flash prettified IDs in Chinese. */}
+      <div className="skill-groups" hidden={waitingForNames} data-list-expanded={showAllGroups || undefined}>
         <aside className="skill-group-list">
           {groups.length > 0 ? toolbar : active && <div className="skills-empty">
             <h3>{tt('skills.firstSkillTitle')}</h3>
@@ -580,7 +582,7 @@ export function SkillsPanel({ session, lang, active, focusOptimizer, focusSpirit
         </AppButton>}
         </aside>
         {groupViews.find(view => view.detail)?.detail}
-      </div>}
+      </div>
       {active && <details className="skills-advanced" open={session.library.skillSets.length > 0 || undefined}>
         <summary className="disclosure" data-disclosure-level="group">{tt('sets.title')}</summary>
         <SkillSets session={session} lang={lang} catalog={byId} />

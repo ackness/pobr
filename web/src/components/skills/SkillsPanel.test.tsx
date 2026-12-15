@@ -72,12 +72,15 @@ it('waits for localized skill names before showing imported groups and preserves
   hooks.slots = [[], [], false, false];
   const loading = render(current, false, 'zh-CN');
   expect(loading).toContain('role="status"');
-  expect(loading).not.toContain('class="skill-group ');
-  expect(loading).not.toContain('Fireball');
+  expect(loading).toContain('class="skill-groups" hidden=""');
   hooks.slots = [[fire, support], [], false, false];
-  expect(render(current, false, 'zh-CN')).toContain('火球');
+  const ready = render(current, false, 'zh-CN');
+  expect(ready).not.toContain('class="skill-groups" hidden');
+  expect(ready).toContain('火球');
   hooks.slots = [[], [], true, false];
-  expect(render(current, false, 'zh-CN')).toContain('Fireball');
+  const failed = render(current, false, 'zh-CN');
+  expect(failed).not.toContain('class="skill-groups" hidden');
+  expect(failed).toContain('Fireball');
 });
 
 it('shows support level and quality as inapplicable and keeps count/corruption in gem options', () => {
