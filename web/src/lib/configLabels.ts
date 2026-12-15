@@ -48,6 +48,7 @@ export function configListOptionLabel(lang: Lang, text: string): string | undefi
 }
 const CONFIG_LABEL_TW_OVERRIDES: Record<string, string> = {
   conditionReachedLowLifePast20Seconds: '過去 20 秒內曾達到低血狀態？',
+  conditionUsedLifeFlaskRecently: '近期使用過生命藥劑？',
   conditionAffectedByArchon: '正受到統治者增益影響？',
   conditionAmbushingSkill: '目前技能為伏擊技能？',
   conditionUsedFromReadyStance: '從準備姿態使用主技能？',
@@ -318,8 +319,9 @@ export function configTooltip(lang: Lang, variable: string, fallback?: string): 
 export const CONFIG_LABEL_ZH: Record<string, string> = {
   conditionAffectedByArchon: '正受到执政官增益影响？',
   conditionAmbushingSkill: '当前技能为伏击技能？',
-  conditionUsedFromReadyStance: '从蓄势姿态使用主技能？',
-  conditionUsedReadyStanceSkillRecently: '近期从蓄势姿态使用过技能？',
+  conditionUsedFromReadyStance: '从备战姿态使用主技能？',
+  conditionUsedReadyStanceSkillRecently: '近期从备战姿态使用过技能？',
+  conditionUsedLifeFlaskRecently: '近期使用过生命药剂？',
   multiplierBuriedBladesInPresence: '你周围的葬刃数量',
   conditionConsumedEnduranceChargePast8Seconds: '过去 8 秒内消耗过耐力球？',
   conditionConsumedFrenzyChargePast8Seconds: '过去 8 秒内消耗过狂怒球？',

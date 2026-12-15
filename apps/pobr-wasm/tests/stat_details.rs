@@ -347,7 +347,10 @@ Life Recovery from Flasks can Overflow Maximum Life
     let six_charm_breakdowns: Vec<String> = descriptors
         .keys()
         .filter(|id| {
-            id.starts_with("Charm4") || id.starts_with("Charm5") || id.starts_with("Charm6")
+            id.starts_with("Charm4")
+                || id.starts_with("Charm5")
+                || id.starts_with("Charm6")
+                || id.ends_with("FrenzyChargesOnUse")
         })
         .cloned()
         .collect();
@@ -394,13 +397,16 @@ Life Recovery from Flasks can Overflow Maximum Life
         let grenade_result = calculate(
             json!({"pob_code": grenade_code, "breakdowns": ["GrenadesPerSecondFromCooldown"]}),
         );
+        // Per-use properties remain visible on inactive slots. Exercise
+        // every supported slot address with the same known local effect.
+        let charms: Vec<_> = (1..=6).map(|slot| json!({
+            "slot": format!("Charm {slot}"),
+            "text": "Rarity: UNIQUE\nValako's Roar\nTopaz Charm\nImplicits: 0\nGrants a Frenzy Charge on use\n",
+            "active": slot % 2 == 0,
+        })).collect();
         let six_charm_result = calculate(json!({
             "character": {"class_name": "Witch", "level": 80},
-            "flasks": [
-                {"slot": "Charm 4", "text": "Rarity: NORMAL\nRuby Charm\nImplicits: 0\n", "active": true},
-                {"slot": "Charm 5", "text": "Rarity: NORMAL\nSapphire Charm\nImplicits: 0\n", "active": true},
-                {"slot": "Charm 6", "text": "Rarity: NORMAL\nSilver Charm\nImplicits: 0\n", "active": true},
-            ],
+            "flasks": charms,
             "breakdowns": six_charm_breakdowns,
         }));
         (grenade_result, six_charm_result)

@@ -107,6 +107,74 @@ fn planted_banner_uses_the_linked_glory_cost_and_the_reservation_never_refunds_i
 }
 
 #[test]
+fn meginord_glory_needs_a_recent_life_flask_and_a_glory_cost() {
+    let mut banner = fixture("WarBannerReservationPlayer", "", 1);
+    let belt = parse_build(
+        r#"<PathOfBuilding2><Items activeItemSet="1">
+<Item id="1">Rarity: UNIQUE
+Meginord's Girdle
+Rawhide Belt
+Implicits: 0
+若你近期使用过生命药剂，
+需要荣耀的技能每秒产生 10 点荣耀
+20% increased Glory generation for Banner Skills
+</Item><ItemSet id="1"><Slot name="Belt" itemId="1"/></ItemSet>
+</Items></PathOfBuilding2>"#,
+    )
+    .unwrap();
+    banner.items = belt.items;
+    let rate = |b: &Build| {
+        run(b, &[])
+            .output()
+            .action_effects
+            .glory_per_second_after_life_flask
+    };
+    assert_eq!(rate(&banner), 0.0);
+    banner.config.raw_inputs.values.insert(
+        "conditionUsedLifeFlaskPast8Seconds".into(),
+        ConfigInputValue::Bool(true),
+    );
+    assert_eq!(rate(&banner), 0.0);
+    banner.config.raw_inputs.values.clear();
+    banner.config.raw_inputs.values.insert(
+        "conditionUsedLifeFlaskRecently".into(),
+        ConfigInputValue::Bool(true),
+    );
+    let recent = run(&banner, &[]);
+    assert_eq!(
+        recent
+            .output()
+            .action_effects
+            .glory_per_second_after_life_flask,
+        12.0
+    );
+    assert!(recent.config().condition("UsedLifeFlaskPast8Seconds"));
+    assert!(!recent.config().condition("UsingLifeFlask"));
+    banner.socket_groups[0].main_active_skill = Some(2);
+    assert_eq!(rate(&banner), 0.0);
+}
+
+#[test]
+fn sand_in_the_eyes_checks_the_player_immunity_separately() {
+    let mut b = fixture("FireballPlayer", "25619", 1);
+    let lines = [
+        "25% Global chance to Blind Enemies on Hit",
+        "Cannot be Blinded while on Full Life",
+    ];
+    b.config.conditions.insert("FullLife".into(), false);
+    let normal = run(&b, &lines);
+    assert_eq!(normal.output().effect_terms.self_blind_chance_on_hit, 25.0);
+    b.config.conditions.insert("FullLife".into(), true);
+    let immune = run(&b, &lines);
+    assert!(immune.config().condition("FullLife"));
+    assert_eq!(immune.output().effect_terms.self_blind_chance_on_hit, 0.0);
+    assert_eq!(
+        immune.output().effect_terms.uptime[2],
+        normal.output().effect_terms.uptime[2]
+    );
+}
+
+#[test]
 fn conditional_defence_shows_one_event_without_changing_persistent_pools() {
     let b = fixture("FireballPlayer", "60095,25344", 1);
     let base = run(&b, &[]);
@@ -177,8 +245,9 @@ fn final_strike_repeat_is_an_option_for_combo_skills_only() {
 
 #[test]
 fn heavy_blade_caps_only_the_sword_area_from_recent_kills() {
-    let test = |skill: &str, weapon: &str, kills: f64| {
-        let b=parse_build(&format!(r#"<PathOfBuilding2>
+    for mode_effective in [true, false] {
+        let test = |skill: &str, weapon: &str, kills: f64| {
+            let b=parse_build(&format!(r#"<PathOfBuilding2>
 <Build level="79" className="Duelist" mainSocketGroup="1"/>
 <Skills><Skill mainActiveSkill="1" enabled="true"><Gem skillId="{skill}" level="15" enabled="true"/></Skill></Skills>
 <Items activeItemSet="1"><Item id="1">Rarity: NORMAL
@@ -187,33 +256,36 @@ fn heavy_blade_caps_only_the_sword_area_from_recent_kills() {
 <Config><Input name="multiplierKilledRecently" number="{kills}"/></Config>
 <Tree activeSpec="1"><Spec nodes="27290" treeVersion="1_0"/></Tree>
 </PathOfBuilding2>"#)).unwrap();
-        let session = calculate_with_data_session(
-            &b,
-            crate::test_data(),
-            &DataOrchestratorOptions {
-                mode_effective: true,
-                extra_modifier_texts: vec!["20% increased Area of Effect".into()],
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        session.output().aoe_area_mod
-    };
-    let sword = |kills| test("ChargedSlashPlayer", "Shortsword", kills);
-    let base = sword(0.0);
-    let partial = sword(4.0);
-    let cap = sword(10.0);
-    assert!(partial > base && cap > partial, "{base} {partial} {cap}");
-    assert_eq!(cap, sword(14.0));
-    assert!(((partial - base) / (cap - base) - 0.4).abs() < 1e-6);
-    assert_eq!(
-        test("FireballPlayer", "Shortsword", 10.0),
-        test("FireballPlayer", "Shortsword", 0.0)
-    );
-    assert_eq!(
-        test("SunderPlayer", "Felled Greatclub", 10.0),
-        test("SunderPlayer", "Felled Greatclub", 0.0)
-    );
+            let session = calculate_with_data_session(
+                &b,
+                crate::test_data(),
+                &DataOrchestratorOptions {
+                    mode_effective,
+                    extra_modifier_texts: vec!["20% increased Area of Effect".into()],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            session.output().aoe_area_mod
+        };
+        let sword = |kills| test("ChargedSlashPlayer", "Shortsword", kills);
+        let base = sword(0.0);
+        assert_eq!(base, sword(-1.0));
+        assert_eq!(base, sword(2.5));
+        let partial = sword(4.0);
+        let cap = sword(10.0);
+        assert!(partial > base && cap > partial, "{base} {partial} {cap}");
+        assert_eq!(cap, sword(14.0));
+        assert!(((partial - base) / (cap - base) - 0.4).abs() < 1e-6);
+        assert_eq!(
+            test("FireballPlayer", "Shortsword", 10.0),
+            test("FireballPlayer", "Shortsword", 0.0)
+        );
+        assert_eq!(
+            test("SunderPlayer", "Felled Greatclub", 10.0),
+            test("SunderPlayer", "Felled Greatclub", 0.0)
+        );
+    }
 }
 
 #[test]

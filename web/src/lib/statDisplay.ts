@@ -217,6 +217,7 @@ export const STAT_SECTIONS: StatSectionDef[] = [
       { id: 'BannerExpiryGlory', format: 'float2', hideZero: true },
       { id: 'ValourPerGloryUse', format: 'float2', hideZero: true },
       { id: 'GloryPerWarcry', format: 'float2', hideZero: true },
+      { id: 'GloryPerSecondAfterLifeFlask', format: 'float2', hideZero: true },
       { id: 'GloryPerBoostedSkill', format: 'float2', hideZero: true },
       { id: 'GloryGenerationModifier', hideZero: true },
       { id: 'BoostedIntimidateChance', hideZero: true },

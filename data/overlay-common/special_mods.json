@@ -252,16 +252,16 @@
     },
     {
       "id": "life_flask_recently_periodic_glory",
-      "pattern": "^(?:skills which require glory generate \\d+(?:\\.\\d+)? glory every second if you have used a life flask recently|若你近期使用过生命药剂， ?需要荣耀的技能每秒产生 \\d+(?:\\.\\d+)? 点荣耀)$",
-      "mods": [],
-      "batch": "unmodelled",
+      "pattern": "^(?:skills which require glory generate 10 glory every second if you have used a life flask recently|若你近期使用过生命药剂， ?需要荣耀的技能每秒产生 10 点荣耀)$",
+      "mods": [{"name":"GloryPerSecondAfterLifeFlask","type":"BASE","value":10,"tags":[{"type":"Condition","var":"UsedLifeFlaskRecently"},{"type":"SkillType","skillType":"CanGainGlory"}]}],
+      "batch": "S2",
       "verified": false,
       "exporter": "absent",
       "game_source": "1.0.0.2.5 Mods: UniqueGenerateGloryIfLifeFlaskUsed1; Stats: glory_skills_generate_x_glory_per_second_if_you_have_used_a_life_flask_recently",
-      "source_note": "The native description wraps across two lines. Periodic Glory generation after recent flask use remains unmodelled and visible in the line ledger.",
+      "source_note": "The fixed roll is 10. Only the complete modifier, an explicit recent use and a skill requiring Glory qualify. No automatic flask frequency is assumed.",
       "examples": [
-        "Skills which require Glory generate 10 Glory every\nsecond if you have used a Life Flask Recently",
-        "若你近期使用过生命药剂，\n需要荣耀的技能每秒产生 10 点荣耀"
+        "Skills which require Glory generate 10 Glory every second if you have used a Life Flask Recently",
+        "若你近期使用过生命药剂，需要荣耀的技能每秒产生 10 点荣耀"
       ]
     },
     {
@@ -11621,6 +11621,28 @@
       ]
     },
     {
+      "id": "ready_stance_bleeding_magnitude",
+      "pattern": "^skills used while readied have 40% increased bleeding magnitude$",
+      "mods": [{"name":"AilmentMagnitude","type":"INC","value":40,"keyword_flags":["Bleed"],"tags":[{"type":"Condition","var":"UsedFromReadyStance"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "base_bleeding_effect_+%_if_used_from_readied (Slicing Stance 33216)",
+      "source_note": "Only Bleeding inflicted by the selected Readied use gains magnitude. The attack hit is unchanged.",
+      "examples": ["Skills used while Readied have 40% increased Bleeding Magnitude"]
+    },
+    {
+      "id": "buried_blade_presence_damage",
+      "pattern": "^12% increased damage while a buried blade is in your presence$",
+      "mods": [{"name":"Damage","type":"INC","value":12,"tags":[{"type":"MultiplierThreshold","var":"BuriedBladesInPresence","threshold":1}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "damage_+%_while_blade_pillar_in_presence (nodes 2993, 40396, 43857 and 49444)",
+      "source_note": "One or more blades in Presence enable the bonus once per allocated node.",
+      "examples": ["12% increased Damage while a Buried Blade is in your Presence"]
+    },
+    {
       "id": "ready_stance_recent_damage",
       "pattern": "^(10|15)% increased damage if you have used a skill from ready stance recently$",
       "mods": [
@@ -11640,6 +11662,7 @@
       "verified": false,
       "exporter": "absent",
       "game_source": "1.0.0.2.5 Stats.datc64: damage_+%_if_you_have_used_a_skill_from_readied_stance_recently",
+      "source_note": "Nodes 3516, 39564 and 62039. A recent use is a character-wide input, separate from the current skill's stance.",
       "examples": [
         "15% increased Damage if you have used a skill from [ReadyStance|Ready Stance] [Recently]",
         "10% increased Damage if you have used a skill from Ready Stance Recently"
@@ -11665,6 +11688,7 @@
       "verified": false,
       "exporter": "absent",
       "game_source": "1.0.0.2.5 Stats.datc64: non_skill_base_all_damage_%_to_gain_as_physical_if_used_from_readied",
+      "source_note": "Node 23227. The selected ReadiedSkill gains extra physical damage only on a use from Ready Stance.",
       "examples": [
         "Skills used while [ReadyStance|Readied] [Gain] 5% of Damage as Extra [Physical] Damage"
       ]
@@ -11689,18 +11713,19 @@
       "verified": false,
       "exporter": "absent",
       "game_source": "1.0.0.2.5 Stats.datc64: skill_area_of_effect_+%_if_used_from_readied",
+      "source_note": "Node 23227. Apply the area modifier to the selected use from Ready Stance.",
       "examples": [
         "Skills used while [ReadyStance|Readied] have 10% increased Area of Effect"
       ]
     },
     {
       "id": "ready_stance_critical_damage",
-      "pattern": "^skills used while readied have 10% increased critical damage bonus$",
+      "pattern": "^skills used while readied have (\\d+)% increased critical damage bonus$",
       "mods": [
         {
           "name": "CriticalStrikeMultiplier",
           "type": "INC",
-          "value": 10,
+          "value": "$1",
           "tags": [
             {
               "type": "Condition",
@@ -11713,8 +11738,11 @@
       "verified": false,
       "exporter": "absent",
       "game_source": "1.0.0.2.5 Stats.datc64: critical_strike_multiplier_+_if_used_from_readied",
+      "source_note": "Nodes 39564, 38663 and 49618 share the same conditional stat, with rolls of 10, 20 and 50 percent respectively.",
       "examples": [
-        "Skills used while [ReadyStance|Readied] have 10% increased [CriticalDamageBonus|Critical Damage Bonus]"
+        "Skills used while [ReadyStance|Readied] have 10% increased [CriticalDamageBonus|Critical Damage Bonus]",
+        "Skills used while Readied have 20% increased Critical Damage Bonus",
+        "Skills used while Readied have 50% increased Critical Damage Bonus"
       ]
     },
     {
@@ -11741,6 +11769,7 @@
       "verified": false,
       "exporter": "absent",
       "game_source": "1.0.0.2.5 Stats.datc64: sword_skills_used_from_readied_stance_gain_additional_echoing_strike_chance_%",
+      "source_note": "Node 46565. The eligible sword attack displays its chance to echo without adding a guaranteed hit.",
       "examples": [
         "[Sword] Skills used from [ReadyStance|Ready Stance] have 20% chance to be [Echo|Echoed]"
       ]
@@ -11766,8 +11795,35 @@
       "verified": false,
       "exporter": "absent",
       "game_source": "1.0.0.2.5 Stats.datc64: lightning_damage_+%_while_5_blade_pillar_in_presence",
+      "source_note": "Node 21816. Count the blades in Presence once and only increase Lightning damage at the threshold.",
       "examples": [
         "35% increased [Lightning] Damage while at least 5 [BuriedBlade|Buried Blades] are in your [Presence]"
+      ]
+    },
+    {
+      "id": "buried_blades_presence_damage",
+      "pattern": "^35% increased damage while at least 5 buried blades are in your presence$",
+      "mods": [
+        {
+          "name": "Damage",
+          "type": "INC",
+          "value": 35,
+          "tags": [
+            {
+              "type": "MultiplierThreshold",
+              "var": "BuriedBladesInPresence",
+              "threshold": 5
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "1.0.0.2.5 Stats.datc64: damage_+%_while_5_blade_pillar_in_presence",
+      "source_note": "Throne of Blades (53600). The five-blade threshold grants generic increased damage, separately from node 21816.",
+      "examples": [
+        "35% increased Damage while at least 5 [BuriedBlade|Buried Blades] are in your [Presence]"
       ]
     },
     {

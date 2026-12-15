@@ -212,8 +212,12 @@ SkillDPS 逐技能信息由总览与 Full DPS 行承担。
 | `DeflectedHitLightStunImmunity` | 仅偏转的击中不能造成轻度晕眩，不提供通用晕眩免疫。 |
 | `EnemyStealthDetectionRangeModifier` | 10 米内敌人的潜行探测范围增减百分比，不推断角色潜行状态。 |
 | `BannerRemovesDamagingAilments` | 选中消耗荣耀的旗帜放置动作时可移除伤害型异常状态，保留技能与其他技能无此收益。 |
+| `GloryPerSecondAfterLifeFlask` | 选择消耗荣耀的技能并明确勾选近期使用生命药剂时，按荣耀产生修正计算每秒获得量。8 秒内用过或启用药剂效果均不代表近期使用。 |
 | `FinalStrikesInSuccession` | 允许重复最后一击时，显示具备 `PerformsFinalStrike` 的技能可连续使用的终结打击次数，不更改命中次数或持续伤害。 |
 | `SelfBlindChanceOnHit` | 以每次命中对敌人施加致盲的几率计算反施给自己的几率，检查双方免疫。当前是否被致盲仍读取配置。 |
+| `RageOnLifeFlaskExpiry` | 使用角色最终力量判断门槛，显示一次生命药剂效果结束时可获得的怒火。不会设置当前怒火。 |
+| `ArmourGrantedToAllies` | 取给予护甲的装备自身的本地护甲乘以给予比例。仅授予在场的合格友军，角色自己的护甲不重复增加。 |
+| `ReadyStanceSwordEchoChance` | 主技能从备战姿态使用且属于合格的剑类攻击时显示回响几率。技能总览和完整 DPS 中的其他效果单独判断，不额外乘算伤害。 |
 
 ### 平均伤害、区间与别名
 

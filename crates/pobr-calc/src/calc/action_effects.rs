@@ -25,6 +25,7 @@ pub struct ActionEffects {
     pub banner_expiry_glory: f64,
     pub valour_per_glory_use: f64,
     pub glory_per_warcry: f64,
+    pub glory_per_second_after_life_flask: f64,
     pub glory_per_boosted_skill: f64,
     pub glory_generation_modifier: f64,
     pub boosted_intimidate_chance: f64,
@@ -90,10 +91,14 @@ pub(super) fn calculate(env: &mut Env) {
     // A support can lower the cost. The reservation effect has no Glory
     // cost and must not grant the placement or expiry benefits.
     let glory = base("SkillGloryRequired") * db.more_by_name(cfg, &["SkillGloryRequired"]);
+    // Let the skill and history tags account for an inactive belt even
+    // when the selected skill does not use Glory.
+    let after_life_flask = base("GloryPerSecondAfterLifeFlask");
     if glory > 0.0 {
         let generation = factor("GloryGeneration");
         effects.glory_generation_modifier = super::round((generation - 1.0) * 100.0);
         effects.glory_per_warcry = super::round(base("GloryPerWarcry") * generation);
+        effects.glory_per_second_after_life_flask = super::round(after_life_flask * generation);
         effects.glory_per_boosted_skill = super::round(base("GloryPerBoostedSkill") * generation);
         effects.valour_per_glory_use = (glory / 10.0).floor() * base("ValourPerTenGlory");
         if cfg.skill_types_contain(SkillTypes::BANNER) {

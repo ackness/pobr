@@ -107,6 +107,16 @@
       "effects": [{ "target": "player", "name": "IncomingCorruptedBloodApplied", "mod_type": "BASE", "value": { "kind": "input" } }]
     },
     {
+      "var": "conditionUsedLifeFlaskRecently",
+      "input_type": "check",
+      "section": "When In Combat",
+      "label": "Used a Life Flask Recently?",
+      "tooltip": "Set this if you used a Life Flask in the last 4 seconds. An active effect alone does not establish when the flask was used.",
+      "visibility": { "if_cond": ["UsedLifeFlaskRecently"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Condition:UsedLifeFlaskRecently", "mod_type": "FLAG", "value_bool": true }]
+    },
+    {
       "var": "conditionReachedLowLifePast20Seconds",
       "input_type": "check",
       "section": "When In Combat",

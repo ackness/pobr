@@ -542,6 +542,48 @@ fn ready_stance_snapshot_stays_with_primary_group_and_history_applies_to_both() 
 }
 
 #[test]
+fn ready_stance_critical_damage_tiers_and_general_buried_blade_damage_are_distinct() {
+    use pobr_data::modifier::ModType;
+    let mut sword = with_nodes(build("EarthrendPlayer", "Shortsword", 1), "38663,49618");
+    let base = run(&sword, &[]).output().crit_multiplier - 1.0;
+    sword
+        .config
+        .conditions
+        .insert("UsedFromReadyStance".into(), true);
+    let ready = run(&sword, &[]);
+    assert!((ready.output().crit_multiplier - 1.0 - base * 1.7).abs() < 1e-8);
+    let mut fire = with_nodes(build("FireballPlayer", "Shortsword", 1), "2993,53600");
+    for (count, bonus) in [(0.0, 0.0), (1.0, 12.0), (4.0, 12.0), (5.0, 47.0)] {
+        fire.config.raw_inputs.values.insert(
+            "multiplierBuriedBladesInPresence".into(),
+            ConfigInputValue::Number(count),
+        );
+        let session = run(&fire, &[]);
+        assert_eq!(
+            session
+                .mod_db()
+                .sum_by_name(ModType::Inc, session.config(), &["Damage"]),
+            bonus
+        );
+    }
+}
+
+#[test]
+fn ready_stance_bleeding_magnitude_does_not_scale_the_hit() {
+    let mut sword = with_nodes(build("EarthrendPlayer", "Shortsword", 1), "33216");
+    let lines = ["100% chance to cause Bleeding on Hit"];
+    let off = run(&sword, &lines);
+    sword
+        .config
+        .conditions
+        .insert("UsedFromReadyStance".into(), true);
+    let on = run(&sword, &lines);
+    assert!(off.output().bleed_dps > 0.0);
+    assert!((on.output().bleed_dps / off.output().bleed_dps - 1.4).abs() < 1e-6);
+    assert_eq!(on.output().total_hit_avg, off.output().total_hit_avg);
+}
+
+#[test]
 fn ready_stance_batch_buried_blades_gate_lightning_at_five_and_keep_diagnostics() {
     use pobr_data::modifier::ModType;
 

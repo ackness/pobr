@@ -2206,9 +2206,10 @@ fn feedback_gear_flask_rage_is_a_single_expiry_and_glory_stays_in_the_ledger() {
                 .iter()
                 .find(|row| row.text.as_deref() == Some(joined.as_str()))
                 .expect("one complete Glory modifier in the line ledger");
-            assert_eq!(wrapped.status, LineStatus::Unmodelled);
+            assert_eq!(wrapped.status, LineStatus::Inactive);
             assert_eq!(wrapped.source_id.as_deref(), Some("item.belt.explicit"));
-            assert!(wrapped.modifiers.is_empty());
+            assert_eq!(wrapped.modifiers.len(), 1);
+            assert_eq!(out.action_effects.glory_per_second_after_life_flask, 0.0);
             assert!(!ledger.lines.iter().any(|row| {
                 row.text.as_deref() == Some(first) || row.text.as_deref() == Some(second)
             }));
@@ -2302,6 +2303,10 @@ fn feedback_gear_low_life_is_explicit_and_requires_the_equipped_modifier() {
             .clone()
             .set_item(EquipmentSlot::Weapon1, item("Short Dagger", &lines));
         if let Some(history) = history {
+            build
+                .config
+                .conditions
+                .insert("ReachedLowLifePast20Seconds".into(), true);
             build.config.raw_inputs.values.insert(
                 "conditionReachedLowLifePast20Seconds".into(),
                 ConfigInputValue::Bool(history),
