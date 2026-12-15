@@ -476,6 +476,12 @@
   {
     "category": "Defence",
     "higher_is_better": true,
+    "id": "FlammabilityImmunity",
+    "value_type": "Bool"
+  },
+  {
+    "category": "Defence",
+    "higher_is_better": true,
     "id": "HinderImmunity",
     "value_type": "Bool"
   },
@@ -4148,6 +4154,12 @@
   {
     "category": "Recovery",
     "higher_is_better": true,
+    "id": "Charm1RageOnUse",
+    "value_type": "Number"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
     "id": "Charm1FrenzyChargesOnUse",
     "value_type": "Number"
   },
@@ -4239,6 +4251,12 @@
     "category": "Recovery",
     "higher_is_better": true,
     "id": "Charm2ChargesGained",
+    "value_type": "Number"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
+    "id": "Charm2RageOnUse",
     "value_type": "Number"
   },
   {
@@ -4340,6 +4358,12 @@
   {
     "category": "Recovery",
     "higher_is_better": true,
+    "id": "Charm3RageOnUse",
+    "value_type": "Number"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
     "id": "Charm3FrenzyChargesOnUse",
     "value_type": "Number"
   },
@@ -4431,6 +4455,12 @@
     "category": "Recovery",
     "higher_is_better": true,
     "id": "Charm4ChargesGained",
+    "value_type": "Number"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
+    "id": "Charm4RageOnUse",
     "value_type": "Number"
   },
   {
@@ -4532,6 +4562,12 @@
   {
     "category": "Recovery",
     "higher_is_better": true,
+    "id": "Charm5RageOnUse",
+    "value_type": "Number"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
     "id": "Charm5FrenzyChargesOnUse",
     "value_type": "Number"
   },
@@ -4623,6 +4659,12 @@
     "category": "Recovery",
     "higher_is_better": true,
     "id": "Charm6ChargesGained",
+    "value_type": "Number"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
+    "id": "Charm6RageOnUse",
     "value_type": "Number"
   },
   {
