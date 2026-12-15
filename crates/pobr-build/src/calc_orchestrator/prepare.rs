@@ -368,6 +368,20 @@ pub(super) fn stage_build_cfg(
             .insert("FrostfireIgniteBonusUnits".into(), units);
     }
     cfg.periodic_hits_assume_sustained = !options.periodic_uptime;
+    if data.constants.poe_1_0_enemy_rules {
+        let sustained = matches!(
+            build
+                .config
+                .raw_inputs
+                .values
+                .get("conditionSustainedFlammability"),
+            Some(pobr_rules::rules::config_interpreter::ConfigInputValue::Bool(true))
+        );
+        cfg = cfg.with_condition(
+            "SustainedFlammability",
+            !disabled && (sustained || options.sustained_flammability),
+        );
+    }
     cfg.ancestral_boost_assume_supported = !options.ancestral_boost_snapshots;
     cfg.assume_low_life = matches!(
         build.config.raw_inputs.values.get("conditionLowLife"),

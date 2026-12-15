@@ -133,13 +133,26 @@ pub fn threshold_derived_chance(
     inc: f64,
     more: f64,
 ) -> (f64, f64) {
+    let (hit, crit) =
+        threshold_magnitudes((hit_avg, crit_avg), threshold, multiplier, base, inc, more);
+    (hit.clamp(0.0, 100.0), crit.clamp(0.0, 100.0))
+}
+
+fn threshold_magnitudes(
+    (hit_avg, crit_avg): (f64, f64),
+    threshold: f64,
+    multiplier: f64,
+    base: f64,
+    inc: f64,
+    more: f64,
+) -> (f64, f64) {
     if threshold <= 0.0 {
         return (0.0, 0.0);
     }
     let scale = (1.0 + inc / 100.0) * more;
     let on_hit = (hit_avg / threshold * multiplier + base) * scale;
     let on_crit = (crit_avg / threshold * multiplier + base) * scale;
-    (on_hit.clamp(0.0, 100.0), on_crit.clamp(0.0, 100.0))
+    (on_hit.max(0.0), on_crit.max(0.0))
 }
 
 /// Intrinsic-chance application chance (bleed/poison), returns `chance` (percentage points,
@@ -858,6 +871,8 @@ pub struct AilmentTerms {
     /// The chance for a hit to apply the ailment at the average hit and at
     /// `damage_roll` (fractions).
     pub apply_chance: f64,
+    /// Estimated percentage points contributed by earlier hits on this target.
+    pub prior_flammability: f64,
     /// Average source damage of a newly applied instance, before over-stacking.
     pub application_source_damage: f64,
     pub apply_chance_rolled: f64,
@@ -1045,6 +1060,44 @@ pub fn ignite_traced(
     threshold: f64,
     trace: &mut TraceGraph,
 ) -> (DamagingAilmentOutput, TraceNodeId) {
+    let chance = ignite_application(source, player, enemy, cfg, threshold, 0.0, trace);
+    ignite_from_application(source, player, enemy, cfg, chance, trace)
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct ApplicationChance {
+    on_hit: f64,
+    on_crit: f64,
+    pub prior_flammability: f64,
+    node: TraceNodeId,
+}
+
+/// GameConstants 1.0.0.2.5: BaseFlammabilityDuration is 8 s against monsters.
+/// Only repeated hits on the same target contribute. The current hit already
+/// appears in both legs and must be excluded from the history estimate.
+pub(super) fn ignite_application(
+    source: &AilmentSource,
+    player: &ModDb,
+    enemy: &ModDb,
+    cfg: &CalcConfig,
+    threshold: f64,
+    landed_per_second: f64,
+    trace: &mut TraceGraph,
+) -> ApplicationChance {
+    let prior_hits = (landed_per_second * pobr_data::monster::FLAMMABILITY_DURATION - 1.0).max(0.0);
+    threshold_chance_traced(
+        source, player, enemy, cfg, "Ignite", threshold, prior_hits, trace,
+    )
+}
+
+pub(super) fn ignite_from_application(
+    source: &AilmentSource,
+    player: &ModDb,
+    enemy: &ModDb,
+    cfg: &CalcConfig,
+    chance: ApplicationChance,
+    trace: &mut TraceGraph,
+) -> (DamagingAilmentOutput, TraceNodeId) {
     if let Some(node) = prohibited_ailment_node(player, cfg, "CannotIgnite", "IgniteDPS", trace) {
         return (
             DamagingAilmentOutput {
@@ -1058,16 +1111,6 @@ pub fn ignite_traced(
             node,
         );
     }
-    let (chance_hit, chance_crit, chance_node) = threshold_chance_traced(
-        source,
-        player,
-        enemy,
-        cfg,
-        "Ignite",
-        IGNITE_CHANCE_MULTIPLIER,
-        threshold,
-        trace,
-    );
     let damage_type = ignite_damage_type(player, cfg);
     let (output, node) = compute_damaging_ailment(
         source,
@@ -1076,9 +1119,9 @@ pub fn ignite_traced(
         cfg,
         AilmentType::Ignite,
         damage_type,
-        chance_hit,
-        chance_crit,
-        chance_node,
+        chance.on_hit,
+        chance.on_crit,
+        chance.node,
         trace,
     );
     if damage_type == DamageType::Chaos {
@@ -1087,6 +1130,44 @@ pub fn ignite_traced(
         trace.add_edge(flag_node, node);
     }
     (output, node)
+}
+
+#[cfg(test)]
+mod flammability_tests {
+    use super::*;
+
+    #[test]
+    fn previous_hits_contribute_their_ordinary_mean_once_before_each_leg_is_capped() {
+        let db = ModDb::new();
+        let cfg = CalcConfig::new();
+        let chance = |rate| {
+            ignite_application(
+                &AilmentSource {
+                    hit_avg: 500.0,
+                    crit_avg: 6000.0,
+                    crit_chance: 0.25,
+                },
+                &db,
+                &db,
+                &cfg,
+                1000.0,
+                rate,
+                &mut TraceGraph::new(),
+            )
+        };
+        // One normal hit adds 10 points and a critical hit adds 120. At
+        // two hits per window the one prior hit therefore contributes 37.5.
+        for rate in [0.0, 0.1, 0.125] {
+            let first = chance(rate);
+            assert_eq!(first.prior_flammability, 0.0);
+            assert_eq!((first.on_hit, first.on_crit), (10.0, 100.0));
+        }
+        let second = chance(0.25);
+        assert_eq!(second.prior_flammability, 37.5);
+        assert_eq!((second.on_hit, second.on_crit), (47.5, 100.0));
+        let saturated = chance(10.0);
+        assert_eq!((saturated.on_hit, saturated.on_crit), (100.0, 100.0));
+    }
 }
 
 /// Shock's chance-derived chance + effect magnitude (a non-damaging ailment), writes to the TraceGraph.
@@ -1106,17 +1187,9 @@ pub fn shock_traced(
     if let Some(node) = prohibited_ailment_node(player, cfg, "CannotShock", "ShockEffect", trace) {
         return (0.0, 0.0, node);
     }
-    let (chance_hit, chance_crit, chance_node) = threshold_chance_traced(
-        source,
-        player,
-        enemy,
-        cfg,
-        "Shock",
-        SHOCK_CHANCE_MULTIPLIER,
-        threshold,
-        trace,
-    );
-    let (chance, _base) = weighted_source_damage(source, chance_hit, chance_crit);
+    let chance_terms =
+        threshold_chance_traced(source, player, enemy, cfg, "Shock", threshold, 0.0, trace);
+    let (chance, _base) = weighted_source_damage(source, chance_terms.on_hit, chance_terms.on_crit);
     // Shock magnitude is computed from the crit-weighted source damage's ratio to the threshold
     // (PoB2 uses average damage).
     let weighted_hit =
@@ -1135,7 +1208,7 @@ pub fn shock_traced(
     let node = trace.add_node("ShockEffect", round(magnitude), TraceOperation::Chance);
     // Chain the chance contribution into the shock-effect node, so the effect can be traced back
     // to its ShockChance source.
-    trace.add_edge(chance_node, node);
+    trace.add_edge(chance_terms.node, node);
     // Chain the effectMod mod attribution into the shock-effect node (mirrors chill_traced).
     let mag_inc_traced =
         player.sum_traced_by_name(ModType::Inc, cfg, &mag_names, trace, "Shock magnitude INC");
@@ -1198,8 +1271,7 @@ fn flat_chance_traced(
     (chance, node)
 }
 
-/// Chance-derived chance (ignite/shock) with trace. Returns `(chance_on_hit, chance_on_crit, chance_node)`
-/// (percentage points + node).
+/// Resolve the application chances for ordinary and critical hits independently.
 #[expect(
     clippy::too_many_arguments,
     reason = "internal traced threshold-chance helper passing actor dbs and ailment inputs directly"
@@ -1210,10 +1282,10 @@ fn threshold_chance_traced(
     enemy: &ModDb,
     cfg: &CalcConfig,
     ailment: &str,
-    multiplier: f64,
     threshold: f64,
+    prior_hits: f64,
     trace: &mut TraceGraph,
-) -> (f64, f64, TraceNodeId) {
+) -> ApplicationChance {
     // Keyword scope: chance mods with the corresponding KeywordFlag apply only to this ailment
     // (non-damaging ailments like shock have no dedicated KeywordFlag → the cfg passes through unchanged).
     let cfg = &ailment_scoped_cfg(cfg, ailment_type_of(ailment));
@@ -1238,15 +1310,28 @@ fn threshold_chance_traced(
         + enemy.sum_by_name(ModType::Inc, cfg, &self_chance);
     let more = player.more_by_name(cfg, &chance_names) * enemy.more_by_name(cfg, &self_chance);
 
-    let (on_hit, on_crit) = threshold_derived_chance(
-        source.hit_avg,
-        source.crit_avg,
+    let (hit, crit) = threshold_magnitudes(
+        (source.hit_avg, source.crit_avg),
         threshold,
-        multiplier,
+        if ailment == "Ignite" {
+            IGNITE_CHANCE_MULTIPLIER
+        } else {
+            SHOCK_CHANCE_MULTIPLIER
+        },
         base.value + enemy_base.value,
         inc,
         more,
     );
+    // Sum magnitudes before capping either chance. The earlier hits use the
+    // ordinary critical rate, not the bias from selecting the strongest Ignite.
+    let crit_share = source.crit_chance.clamp(0.0, 1.0);
+    let prior_flammability = if prior_hits > 0.0 {
+        ((hit * (1.0 - crit_share) + crit * crit_share) * prior_hits).min(100.0)
+    } else {
+        0.0
+    };
+    let on_hit = (hit + prior_flammability).min(100.0);
+    let on_crit = (crit + prior_flammability).min(100.0);
     let node = trace.add_node(
         format!("{ailment}ChanceOnHit"),
         round(on_hit),
@@ -1254,7 +1339,12 @@ fn threshold_chance_traced(
     );
     trace.add_edge(base.node_id, node);
     trace.add_edge(enemy_base.node_id, node);
-    (on_hit, on_crit, node)
+    ApplicationChance {
+        on_hit,
+        on_crit,
+        prior_flammability,
+        node,
+    }
 }
 
 /// The core of damaging ailments: crit-weighted base → magnitude (inc/more) → effMult →

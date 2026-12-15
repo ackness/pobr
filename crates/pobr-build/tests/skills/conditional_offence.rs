@@ -42,6 +42,55 @@ fn close(actual: f64, expected: f64) {
 }
 
 #[test]
+fn sustained_flammability_is_a_separate_same_target_assumption() {
+    let data = data();
+    let run = |input: &str| calc(&build("FireballPlayer", "", input), &data, &[]);
+    let first = run("");
+    let ignited = run(r#"<Input name="conditionEnemyIgnited" boolean="true"/>"#);
+    let repeated = run(r#"<Input name="conditionSustainedFlammability" boolean="true"/>"#);
+    let disabled = run(r#"<Input name="conditionSustainedFlammability" boolean="false"/>"#);
+    let ignite = |out: &OutputTable| {
+        out.ailment_terms
+            .iter()
+            .find(|(kind, _)| *kind == pobr_data::prelude::AilmentType::Ignite)
+            .unwrap()
+            .1
+            .passes[0]
+            .1
+    };
+    let single = ignite(&first);
+    assert!(single.apply_chance > 0.0 && single.apply_chance < 1.0);
+    close(ignite(&disabled).apply_chance, single.apply_chance);
+    close(ignite(&ignited).apply_chance, single.apply_chance);
+    let sustained = ignite(&repeated);
+    assert!(sustained.apply_chance > single.apply_chance);
+    close(single.prior_flammability, 0.0);
+    close(
+        sustained.prior_flammability,
+        (single.hits_per_second * single.hit_chance * 8.0 - 1.0) * single.apply_chance * 100.0,
+    );
+    let placeholder = run(r#"<Placeholder name="conditionSustainedFlammability" boolean="true"/>"#);
+    close(ignite(&placeholder).prior_flammability, 0.0);
+    let supported = parse_build(&format!(
+        r#"<PathOfBuilding2><Build level="80" className="Sorceress" mainSocketGroup="1"/>
+        <Skills><Skill>{}{}</Skill></Skills>
+        <Config><Input name="conditionSustainedFlammability" boolean="true"/></Config>
+        </PathOfBuilding2>"#,
+        gem("FireballPlayer"),
+        gem("SupportElementalFocusPlayer")
+    ))
+    .unwrap();
+    let no_ignite = calc(&supported, &data, &[]);
+    assert!(no_ignite.dps > 0.0);
+    close(no_ignite.ignite_dps, 0.0);
+    close(sustained.duration, single.duration);
+    close(first.dps, repeated.dps);
+    close(first.action_rate, repeated.action_rate);
+    close(first.shock_chance, repeated.shock_chance);
+    assert!(repeated.ignite_dps > first.ignite_dps);
+}
+
+#[test]
 fn earthshatter_quality_reads_explicit_pillars_for_hits_only() {
     use pobr_build::calculate_with_data_session;
     use pobr_rules::rules::config_interpreter::ConfigInputValue;

@@ -50,6 +50,16 @@
       "effects": [{ "target": "player", "name": "Multiplier:NecroticPoisonsOnEnemy", "mod_type": "BASE", "value": { "kind": "input" } }]
     },
     {
+      "var": "conditionSustainedFlammability",
+      "input_type": "check",
+      "section": "For Effective DPS",
+      "label": "Sustained hits on the same enemy for 8 seconds?",
+      "tooltip": "Estimate Flammability from prior hits of this skill using its hit rate and critical chance. Leave unchecked to use only the current hit. Other skills do not contribute.",
+      "visibility": { "if_cond": ["SustainedFlammability"] },
+      "verified": true,
+      "effects": []
+    },
+    {
       "var": "heraldOfChayulaDecayConsumed",
       "input_type": "count_allow_zero",
       "section": "Skill Options",

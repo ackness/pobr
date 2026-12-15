@@ -150,6 +150,8 @@ pub struct DataOrchestratorOptions {
     /// Resolve Ancestral Boost for an explicitly selected attack snapshot.
     /// Defaults to `true`; `false` retains the always-boosted support state.
     pub ancestral_boost_snapshots: bool,
+    /// Model continued hits on a single target for the full Flammability window.
+    pub sustained_flammability: bool,
     /// Evaluate all groups marked includeInFullDPS. Defaults to false.
     pub full_dps: bool,
 }
@@ -169,6 +171,7 @@ impl Default for DataOrchestratorOptions {
             rain_landings: true,
             periodic_uptime: true,
             ancestral_boost_snapshots: true,
+            sustained_flammability: false,
             full_dps: false,
         }
     }

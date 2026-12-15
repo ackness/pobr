@@ -204,6 +204,7 @@ pub struct ReferenceCheck {
     pub at_own_rate_of_use: bool,
     pub rain_hits_whenever_allowed: bool,
     pub periodic_hits_assume_sustained: bool,
+    pub sustained_flammability: bool,
     pub exporter_absent_rules_omitted: bool,
     pub compared: usize,
     pub agreeing: usize,
@@ -336,6 +337,7 @@ pub fn calculate_build_detailed(
                 .is_some_and(|terms| !terms.at_own_rate));
     let rain_hits_whenever_allowed = compares && output.rain.is_some();
     let periodic_hits_assume_sustained = compares && session.has_periodic_hits();
+    let can_build_flammability = compares && session.ailment_stage_terms("IgniteDPS").is_some();
     let exporter_absent_rules_omitted = compares
         && detected_rules
             .iter()
@@ -345,6 +347,7 @@ pub fn calculate_build_detailed(
         && (at_own_rate
             || rain_hits_whenever_allowed
             || periodic_hits_assume_sustained
+            || can_build_flammability
             || exporter_absent_rules_omitted))
         .then(|| {
             calculate_with_data_session(&build, ref_data, &on_reference_basis(active_opts.clone()))
@@ -373,6 +376,12 @@ pub fn calculate_build_detailed(
             at_own_rate_of_use: at_own_rate,
             rain_hits_whenever_allowed,
             periodic_hits_assume_sustained,
+            sustained_flammability: reference_out.ailment_terms.iter().any(|(_, terms)| {
+                terms
+                    .passes
+                    .iter()
+                    .any(|(_, pass)| pass.prior_flammability > 0.0)
+            }),
             exporter_absent_rules_omitted,
             compared: rows.len(),
             agreeing: rows.len() - differing.len(),
@@ -830,6 +839,13 @@ fn write_skill_dot(s: &mut String, pad: &str, rows: &[SkillDotRow]) {
 }
 
 fn write_ailment(s: &mut String, pad: &str, ailment: &AilmentBreakdown) {
+    if let Some(prior) = ailment.prior_flammability {
+        let _ = writeln!(
+            s,
+            "{pad}estimated Flammability from prior hits: {}%",
+            num(prior)
+        );
+    }
     let _ = writeln!(
         s,
         "{pad}applied by a hit of {} (crit {}) at roll {} · {}% of instances from crits · chance {}% · hit chance {}%",
@@ -1150,6 +1166,7 @@ pub fn render_breakdowns(report: &CalculateBuildReport) -> String {
         && (reference.at_own_rate_of_use
             || reference.rain_hits_whenever_allowed
             || reference.periodic_hits_assume_sustained
+            || reference.sustained_flammability
             || reference.exporter_absent_rules_omitted)
     {
         let _ = writeln!(

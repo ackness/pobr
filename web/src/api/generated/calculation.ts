@@ -25,6 +25,10 @@ crit_share: number,
  */
 apply_chance: number,
 /**
+ * Estimated contribution of earlier hits in percentage points, capped at 100.
+ */
+prior_flammability?: number,
+/**
  * The chance to hit, in percent.
  */
 hit_chance: number,

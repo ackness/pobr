@@ -278,11 +278,14 @@ reference_report 和 golden_canary 位于 `tools/pobr-parity/tests/parity/`，�
 `DataOrchestratorOptions::against_reference_enemy()` 选 EFFECTIVE、Pinnacle、全部引擎模型，
 `pobr_parity::on_reference_basis()` 再关闭导出工具没有的模型，并与离线裁剪后的 `ParityData::reference_data()` 配合运行。
 参考口径让 meta 内法术按自身速率，箭雨每到允许间隔就命中，球／风暴始终覆盖目标（periodic_uptime = false）。
+对 1.0 敌人，参考口径还按同一技能持续命中同一目标 8 秒估算易燃。
+原生计算需显式勾选 `conditionSustainedFlammability` 才使用这一估算。敌人已点燃不代表有持续命中历史。
+PoBR 明细的 `prior_flammability` 以百分点显示先前命中的贡献，上限为 100。它影响点燃几率及最强实例的选择，不能再乘到单层伤害上。
 新增独立模型把开关加入 `tools/pobr-parity/src/basis.rs::on_reference_basis`，单条词条用下面的 exporter 标记；模型仍需游戏数值测试。
 
 `diagnose` 第 2 节用参考口径，丢输入部分用全部模型开启的 against_reference_enemy，避免误报只被新模型读取的词条。
 生产 CLI `pobr` 只含游戏口径，energy_trigger 列容量、事件来源和频率；`pobr-parity calculate-build` 的 reference 可另算并标
-at_own_rate_of_use、rain_hits_whenever_allowed、periodic_hits_assume_sustained。
+at_own_rate_of_use、rain_hits_whenever_allowed、periodic_hits_assume_sustained、sustained_flammability。
 箭雨 output.rain 保留落箭／命中间隔及每几箭命中一次。
 
 ### exporter 规则

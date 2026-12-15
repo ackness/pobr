@@ -110,6 +110,10 @@ pub const SHOCK_CHANCE_MULTIPLIER: f64 = 25.0;
 /// Source: PoB2 `src/Data/Misc.lua::data.gameConstants["IgniteChanceMultiplier"] = 20`.
 pub const IGNITE_CHANCE_MULTIPLIER: f64 = 20.0;
 
+/// Monster Flammability lifetime in seconds (1.0.0.2.5 GameConstants,
+/// BaseFlammabilityDuration). The player-specific constant is different.
+pub const FLAMMABILITY_DURATION: f64 = 8.0;
+
 /// Chill effect multiplier (linear scaling): `chillEffect = CHILL_EFFECT_MULTIPLIER * (damage / threshold) * effectMod`.
 ///
 /// Source: PoB2 `src/Data/Misc.lua::data.gameConstants["ChillEffectMultiplier"] = 100`.

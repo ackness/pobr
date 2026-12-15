@@ -380,6 +380,10 @@ pub struct AilmentBreakdown {
     pub crit_share: f64,
     /// The chance for a hit to apply the ailment, in percent.
     pub apply_chance: f64,
+    /// Estimated contribution of earlier hits in percentage points, capped at 100.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-rs", ts(optional))]
+    pub prior_flammability: Option<f64>,
     /// The chance to hit, in percent.
     pub hit_chance: f64,
     /// How long one instance lasts, in seconds: its duration stretched by
@@ -507,6 +511,7 @@ fn ailment_breakdown(
         damage_roll: terms.damage_roll,
         crit_share: terms.crit_weight() * 100.0,
         apply_chance: terms.apply_chance * 100.0,
+        prior_flammability: (terms.prior_flammability > 0.0).then_some(terms.prior_flammability),
         hit_chance: terms.hit_chance * 100.0,
         duration: terms.duration,
         hits_per_second: terms.hits_per_second,

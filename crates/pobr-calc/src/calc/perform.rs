@@ -2523,13 +2523,32 @@ fn damaging_ailment_for_pass(
     if hit50 <= 0.0 && crit50 <= 0.0 {
         return None;
     }
+    let probe = make_source(hit50, crit50, ctx.crit_chance);
+    // A selected high damage roll changes the strongest instance, not the
+    // average hit sequence that built up Flammability.
+    let sustained = (kind == AilmentType::Ignite
+        && cfg.condition("SustainedFlammability")
+        && speed * ctx.hit_chance * pobr_data::monster::FLAMMABILITY_DURATION > 1.0)
+        .then(|| {
+            super::ailment::ignite_application(
+                &probe,
+                player,
+                enemy,
+                cfg,
+                threshold,
+                speed * ctx.hit_chance,
+                trace,
+            )
+        });
     let run = |source: &AilmentSource, trace: &mut TraceGraph| match kind {
         AilmentType::Bleed => bleed_traced(source, player, enemy, cfg, trace),
+        AilmentType::Ignite if let Some(chance) = sustained => {
+            super::ailment::ignite_from_application(source, player, enemy, cfg, chance, trace)
+        }
         AilmentType::Ignite => ignite_traced(source, player, enemy, cfg, threshold, trace),
         AilmentType::Poison => poison_traced(source, player, enemy, cfg, trace),
         _ => unreachable!("damaging ailment only"),
     };
-    let probe = make_source(hit50, crit50, ctx.crit_chance);
     let (probe_out, _) = run(&probe, trace);
     // A prohibited or zero-chance ailment has no active instance. Do not turn
     // it into the missing-rate fallback's assumed maximum stack count.
@@ -2598,6 +2617,7 @@ fn damaging_ailment_for_pass(
         magnitude_dps: out.magnitude_dps,
         expected_dps: out.expected_dps,
         apply_chance: probe_out.chance,
+        prior_flammability: sustained.map_or(0.0, |chance| chance.prior_flammability),
         application_source_damage: probe_out.source_damage,
         apply_chance_rolled: out.chance,
         hit_chance: ctx.hit_chance,

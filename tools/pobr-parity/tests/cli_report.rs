@@ -495,6 +495,55 @@ fn calculate_build_reports_the_minion_of_the_main_skill() {
 }
 
 #[test]
+fn repeated_ignite_reference_is_reported_without_changing_the_first_hit() {
+    let xml = r#"<PathOfBuilding2>
+<Build level="90" className="Sorceress" mainSocketGroup="1">
+  <PlayerStat stat="IgniteDPS" value="0"/>
+</Build>
+<Skills><Skill enabled="true"><Gem skillId="FireballPlayer" level="20" enabled="true"/></Skill></Skills>
+</PathOfBuilding2>"#;
+    let request = CalculateBuildRequest {
+        code: encode_code(xml).unwrap(),
+        data_dir: repo_data_dir(),
+        enemy_level: 0,
+        enemy_tier: EnemyTier::Pinnacle,
+        mode_effective: true,
+    };
+    let run = |reference_basis| {
+        calculate_build_detailed(
+            &request,
+            &BuildDetail {
+                breakdown: vec!["IgniteDPS".into()],
+                reference_basis,
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    };
+    let first = run(false);
+    let sustained = run(true);
+    assert!(sustained.output.ignite_dps > first.output.ignite_dps);
+    assert_eq!(first.output.dps, sustained.output.dps);
+    for report in [&first, &sustained] {
+        let comparison = report.reference.as_ref().unwrap();
+        assert!(comparison.sustained_flammability);
+        assert_eq!(comparison.differing[0].pobr, sustained.output.ignite_dps);
+    }
+    let prior = |report: &pobr_parity::calculate::CalculateBuildReport| {
+        report.breakdowns[0]
+            .breakdown
+            .as_ref()
+            .unwrap()
+            .ailment
+            .as_ref()
+            .unwrap()
+            .prior_flammability
+    };
+    assert_eq!(prior(&first), None);
+    assert!(prior(&sustained).unwrap() > 0.0);
+}
+
+#[test]
 fn periodic_spells_compare_on_continuous_exposure_despite_short_duration() {
     let xml = r#"<PathOfBuilding2>
 <Build level="90" className="Sorceress" ascendClassName="None" mainSocketGroup="1">
