@@ -2326,6 +2326,8 @@
     "CorruptedBloodImmune": "Corrupted Blood Immunity",
     "MaimImmunity": "Maim Immunity",
     "MaimImmune": "Maim Immunity",
+    "FlammabilityImmunity": "Flammability cannot be inflicted on you",
+    "FlammabilityImmune": "Flammability cannot be inflicted on you",
     "HinderImmunity": "Hinder Immunity",
     "HinderImmune": "Hinder Immunity",
     "IgniteChancePerHit": "Ignite chance per hit",

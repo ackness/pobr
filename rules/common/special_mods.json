@@ -12,6 +12,17 @@
   },
   "entries": [
     {
+      "id": "cannot_gain_flammability",
+      "pattern": "^flammability cannot be inflicted on you$",
+      "mods": [{"name": "FlammabilityImmune", "type": "FLAG", "value": true}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "cannot_gain_flammability",
+      "source_note": "UniqueCannotGainFlammability1 prevents the player from gaining Flammability. It grants no Ignite avoidance.",
+      "examples": ["Flammability cannot be inflicted on you"]
+    },
+    {
       "id": "charm_fill_rage",
       "pattern": "^grants up to your maximum rage on use$",
       "mods": [{"name": "UtilityMaximumRageOnUse", "type": "BASE", "value": 1}],

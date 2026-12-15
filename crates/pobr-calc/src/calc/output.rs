@@ -89,6 +89,7 @@ pub struct OutputTable {
     pub self_shock_duration: f64,
     pub corrupted_blood_immunity: bool,
     pub maim_immunity: bool,
+    pub flammability_immunity: bool,
     pub hinder_immunity: bool,
 
     /// Inputs retained by the damaging-ailment stage, shared by Calcs and DPS details.
@@ -757,6 +758,7 @@ impl Default for OutputTable {
             self_shock_duration: 100.0,
             corrupted_blood_immunity: false,
             maim_immunity: false,
+            flammability_immunity: false,
             hinder_immunity: false,
 
             ailment_terms: Vec::new(),

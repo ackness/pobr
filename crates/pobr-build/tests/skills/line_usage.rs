@@ -2072,6 +2072,7 @@ fn self_debuff_modifier_views_read_each_previously_unmodelled_line() {
         "20% reduced Duration of Ailments on You",
         "Immune to Corrupted Blood",
         "Immune to Maim",
+        "Flammability cannot be inflicted on you",
         "Immune to Hinder",
     ];
     let usage = ledger(&data, &[], &texts);

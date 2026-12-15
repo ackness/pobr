@@ -2326,6 +2326,8 @@
     "CorruptedBloodImmune": "免疫腐化之血",
     "MaimImmunity": "免疫瘫痪",
     "MaimImmune": "免疫瘫痪",
+    "FlammabilityImmunity": "无法对你施加易燃",
+    "FlammabilityImmune": "无法对你施加易燃",
     "HinderImmunity": "免疫缓速",
     "HinderImmune": "免疫缓速",
     "IgniteChancePerHit": "点燃每次击中几率",
