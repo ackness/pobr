@@ -633,7 +633,9 @@ pub fn calculate(env: &mut Env) {
             "ManaFlaskGuardOnUsePercent"
         };
         let guard_percent = if base_recovery > 0.0 {
-            db.max_of_by_name(ModType::Base, cfg, &[guard_source])
+            // Same-use recovery percentages add. Only the resulting Guard
+            // grants compete with each other when resolving the hit pool.
+            db.sum_by_name(ModType::Base, cfg, &[guard_source])
         } else {
             0.0
         };

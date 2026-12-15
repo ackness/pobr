@@ -260,6 +260,25 @@ fn self_only_and_whole_reverie_block_keep_explicit_unmodelled_diagnostics() {
 }
 
 #[test]
+fn same_flask_guard_percentages_add_before_the_cap() {
+    let mut session = super::support::session(MinimalInput {
+        base_life: 300.0,
+        ..Default::default()
+    });
+    let (item, mut base) = flask(false, ItemRarity::Normal, &[]);
+    base.mana = 200.0;
+    session.add_utility_base("Flask 2", &item, &base);
+    session.add_flask_charm("Flask 2", &item);
+    // Karui Artefacts and Glowswarm grant the same stat on a single use.
+    let line =
+        "Using a Mana Flask grants Guard equal to 100% of Flask's recovery amount for 4 seconds";
+    session.add_modifier_texts(&[line, line]).unwrap();
+    session.perform_minimal().unwrap();
+    near(&session, "Flask2GuardOnUse", 400.0);
+    near(&session, "Flask2GuardOnUseDuration", 4.0);
+}
+
+#[test]
 fn guard_cap_uses_maximum_energy_shield_only_with_the_equipment_modifier() {
     for (es, override_cap, expected) in [
         (0.0, false, 500.0),
