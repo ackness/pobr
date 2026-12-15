@@ -411,7 +411,7 @@ pub fn calculate_skill_metrics(
                 ));
             } else {
                 let mut context = CalculationContext::new(data, options);
-                context.use_ready_stance_snapshot =
+                context.use_primary_effect_inputs =
                     primary.as_ref().is_some_and(|(group, active, _)| {
                         (*group, *active) == (group_index, effect.active_skill_index)
                     });
@@ -724,10 +724,21 @@ fn calculate_prepared_in_scope(
     let (build, data) = (scope.build, scope.data);
     scope.resolve_grip(options)?;
     let main = stage_resolve_main_skill(scope);
-    let (resolved_config, base_cfg) = stage_resolve_config(build, data, options);
+    let (mut resolved_config, base_cfg) = stage_resolve_config(build, data, options);
     let (mut cfg, enemy_tier) = stage_build_cfg(scope, options, &main, &resolved_config, base_cfg);
-    if !context.use_ready_stance_snapshot && cfg.condition("UsedFromReadyStance") {
-        cfg = cfg.with_condition("UsedFromReadyStance", false);
+    if !context.use_primary_effect_inputs {
+        cfg = cfg
+            .with_condition("UsedFromReadyStance", false)
+            .with_condition("Empowered", false);
+        // The config interpreter also emits player flags. Do not let a
+        // manual snapshot reappear via that path. Barrage is evaluated
+        // independently for each eligible attack during the calculation.
+        resolved_config.player_mods.retain(|m| {
+            !matches!(
+                m.name.as_str(),
+                "Condition:Empowered" | "Condition:UsedFromReadyStance"
+            )
+        });
     }
     let weapons = stage_weapon_bases(build, data, &main, options.base_input);
     let ctx = StageCtx {

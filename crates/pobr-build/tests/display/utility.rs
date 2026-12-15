@@ -177,7 +177,10 @@ fn charm_capacity_and_frenzy_grants_are_local_and_do_not_set_player_charges() {
     for (slot, lines) in [
         ("Charm 1", vec!["Grants a Frenzy Charge on use"]),
         ("Charm 2", vec!["能量球上限提高 54%"]),
-        ("Charm 3", vec!["Grants 3 Frenzy Charges on use"]),
+        (
+            "Charm 3",
+            vec!["Grants 3 Frenzy Charges on use", "能量球上限提高\u{a0}54%"],
+        ),
     ] {
         let item = charm(&lines);
         session.add_utility_base(slot, &item, &base);
@@ -191,6 +194,7 @@ fn charm_capacity_and_frenzy_grants_are_local_and_do_not_set_player_charges() {
     let out = session.output();
     assert_eq!(out.utility_stats["Charm2ChargesMax"], 61.0);
     assert_eq!(out.utility_stats["Charm2Uses"], 3.0);
+    assert_eq!(out.utility_stats["Charm3ChargesMax"], 61.0);
     assert_eq!(out.utility_stats["Charm1ChargesMax"], 40.0);
     assert_eq!(out.utility_stats["Charm1FrenzyChargesOnUse"], 1.0);
     assert_eq!(out.utility_stats["Charm3FrenzyChargesOnUse"], 3.0);

@@ -324,10 +324,25 @@ pub(super) fn stage_build_cfg(
     {
         cfg = cfg.with_condition("UsedFromReadyStance", false);
     }
-    if let Some(blades) = cfg.multipliers.get_mut("BuriedBladesInPresence")
-        && (!blades.is_finite() || *blades < 0.0 || blades.fract() != 0.0)
-    {
-        *blades = 0.0;
+    // XML calls the count KilledRecently, while the tag reads
+    // EnemyKilledRecently. Use a single explicit count in either view,
+    // including zero when clearing a previously imported value.
+    for (input, var) in [
+        ("multiplierKilledRecently", "EnemyKilledRecently"),
+        ("multiplierBuriedBladesInPresence", "BuriedBladesInPresence"),
+    ] {
+        if let Some(raw) = build.config.raw_inputs.values.get(input) {
+            let count = match raw {
+                pobr_rules::rules::config_interpreter::ConfigInputValue::Number(n) => *n,
+                _ => 0.0,
+            };
+            cfg.multipliers.insert(var.to_string(), count);
+        }
+        if let Some(count) = cfg.multipliers.get_mut(var)
+            && (!count.is_finite() || *count < 0.0 || count.fract() != 0.0)
+        {
+            *count = 0.0;
+        }
     }
     if data.constants.poe_1_0_enemy_rules {
         // Only a player-entered, positive whole number describes an actual consumption;

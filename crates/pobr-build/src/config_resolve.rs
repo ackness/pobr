@@ -78,6 +78,12 @@ const EXPLICIT_BOOLEAN_CONDITIONS: &[(&str, &str)] = &[
     ("conditionSkillIsBoosted", "Boosted"),
     ("conditionAmbushingSkill", "AmbushingSkill"),
     ("conditionUsedFromReadyStance", "UsedFromReadyStance"),
+    ("conditionUsedLifeFlaskRecently", "UsedLifeFlaskRecently"),
+    (
+        "conditionReachedLowLifePast20Seconds",
+        "ReachedLowLifePast20Seconds",
+    ),
+    ("conditionEmpowered", "Empowered"),
     (
         "conditionUsedReadyStanceSkillRecently",
         "UsedReadyStanceSkillRecently",

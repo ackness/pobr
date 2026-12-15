@@ -188,7 +188,7 @@ pub(super) fn calculate_prepared(
                     continue;
                 }
                 let mut context = CalculationContext::new(data, options);
-                context.use_ready_stance_snapshot = !use_other
+                context.use_primary_effect_inputs = !use_other
                     && primary_selection
                         .as_ref()
                         .is_some_and(|(group, active, _)| {

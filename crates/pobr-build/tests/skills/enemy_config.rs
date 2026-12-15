@@ -263,6 +263,64 @@ Adds 100 to 100 Cold Damage
 }
 
 #[test]
+fn rakiata_manual_empowerment_is_local_to_the_selected_skill() {
+    use pobr_build::calc_orchestrator::{calculate_skill_metrics, full_dps};
+    use pobr_rules::rules::config_interpreter::ConfigInputValue;
+    let mut b = parse_build(
+        r#"<PathOfBuilding2>
+<Build level="85" className="Huntress" mainSocketGroup="1"/>
+<Skills><Skill enabled="true">
+  <Gem skillId="TwisterPlayer" level="20" enabled="true"/>
+  <Gem skillId="SupportRakiatasFlowPlayer" level="1" enabled="true"/>
+</Skill><Skill enabled="true">
+  <Gem skillId="WhirlingSlashPlayer" level="20" enabled="true"/>
+  <Gem skillId="SupportRakiatasFlowPlayer" level="1" enabled="true"/>
+</Skill></Skills>
+<Items activeItemSet="1"><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet>
+<Item id="1">Rarity: Rare
+Cold Test Spear
+Hardwood Spear
+Implicits: 0
+Adds 100 to 100 Cold Damage
+</Item></Items>
+<Config><Input name="conditionEmpowered" boolean="true"/>
+<Input name="enemyColdResist" number="50"/></Config>
+</PathOfBuilding2>"#,
+    )
+    .unwrap();
+    for group in &mut b.socket_groups {
+        group.include_in_full_dps = true;
+    }
+    let options = DataOrchestratorOptions::against_reference_enemy();
+    let calc = |b: &pobr_build::Build| {
+        let metrics = calculate_skill_metrics(b, data(), &options).unwrap();
+        let full = full_dps::calculate(b, data(), &options).unwrap();
+        ["TwisterPlayer", "WhirlingSlashPlayer"].map(|id| {
+            let hit = metrics
+                .skills
+                .iter()
+                .find(|r| r.skill_id == id)
+                .unwrap()
+                .output
+                .as_ref()
+                .unwrap()
+                .average_damage;
+            let dps = full.skills.iter().find(|r| r.skill_id == id).unwrap().dps;
+            assert!(hit > 0.0 && dps > 0.0);
+            (hit, dps)
+        })
+    };
+    let on = calc(&b);
+    b.config
+        .raw_inputs
+        .values
+        .insert("conditionEmpowered".into(), ConfigInputValue::Bool(false));
+    let off = calc(&b);
+    assert!(on[0].0 > off[0].0 && on[0].1 > off[0].1);
+    assert_eq!(on[1], off[1]);
+}
+
+#[test]
 fn enemy_encounter_outputs_without_compatibility_options() {
     use std::{collections::BTreeMap, sync::Arc};
 

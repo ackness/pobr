@@ -670,6 +670,7 @@ pub(super) fn fill(
         && blind.enabled
         && hit_rate > 0.0
         && !db.flag(cfg, "BlindImmune")
+        && !db.flag(cfg, "Condition:CannotBeBlinded")
     {
         blind.chance
     } else {

@@ -340,7 +340,8 @@ pub fn ingest_flask_charm_with_ctx(slot_name: &str, item: &Item, ctx: ParseCtx<'
         // character charges. Keep this fallback inside the charm slot.
         if matches!(classify_utility_item(item), UtilityItemKind::Charm)
             && let Some(percent) = text
-                .strip_prefix("能量球上限提高 ")
+                .strip_prefix("能量球上限提高")
+                .map(str::trim_start)
                 .and_then(|s| s.strip_suffix('%'))
                 .and_then(|s| s.parse::<u32>().ok())
         {
