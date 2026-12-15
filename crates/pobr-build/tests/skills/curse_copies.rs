@@ -206,6 +206,14 @@ false
     assert!(!expired.blocks["Curse"].contains("Despair"));
     assert!(expired.blocks["Curse"].starts_with("--- Curse Limit ---\n2\nOther Curse\n"));
     assert_eq!(receive(expired, 0), 0.0);
+
+    // Replacing a sent curse also replaces the old tool's suffixed alias.
+    let old = saved.replace("Despair\n100", "Despair_Debuff\n120");
+    let active = send(0, "21748", "", &old);
+    assert_eq!(receive(active.clone(), 75), -49.0);
+    assert!(!active.blocks["Curse"].contains("Despair_Debuff"));
+    assert!(active.blocks["Curse"].contains("Other Curse"));
+    assert_eq!(receive(send(100, "21748", "", &old), 0), 0.0);
 }
 
 #[test]

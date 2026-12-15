@@ -660,10 +660,20 @@ fn merge_resolved_blocks(
         sections
     }
     let curse = destination == "Curse";
+    // Import treats Despair and Despair_Debuff as the same curse.
+    // Replace both saved spellings before comparing the party's copies.
+    fn effect_name(name: &str, curse: bool) -> &str {
+        if curse {
+            name.trim_end_matches("_Debuff")
+        } else {
+            name
+        }
+    }
     let native = sections(resolved, curse);
     let names: Vec<_> = native
         .iter()
         .filter_map(|s| s.lines().find(|line| !line.trim().is_empty()))
+        .map(|name| effect_name(name, curse))
         .collect();
     let mut result = resolved.to_string();
     for block in sections(exported, curse) {
@@ -671,8 +681,8 @@ fn merge_resolved_blocks(
             .lines()
             .find(|line| !line.trim().is_empty())
             .is_some_and(|name| {
-                names.contains(&name)
-                    || (curse && expired.contains(name.trim_end_matches("_Debuff")))
+                let name = effect_name(name, curse);
+                names.contains(&name) || (curse && expired.contains(name))
             })
         {
             if curse && result.is_empty() {
