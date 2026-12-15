@@ -4,6 +4,36 @@ Notable changes to PoBR, the browser build planner at [pobr.win](https://pobr.wi
 
 Versions follow [SemVer](https://semver.org/). While the version is 0.0.x, any release may change behaviour; changes that need action from WASM, CLI or data consumers are listed under **Breaking changes**. How a release section is written: [RELEASING.md](RELEASING.md#4-发版上线).
 
+## [0.1.4] - 2026-12-15
+
+PoBR now keeps your Path of Exile 2 1.0 ascendancy choices when you switch passive setups. You can model specific combat events and see how much protection or recovery a single use provides.
+
+### Breaking changes
+
+- PoBR supports the current 1.0 passive tree only. Imports that specify a retired tree or use the old equipment-only JSON format are rejected. Tree conversion has been removed. Use a 1.0 PoB code to bring a build into the editor. (#470)
+- The WASM schema moves from 26 to 27. Remove calls to `previewTreeConversionJson` and handle `event` in skill metrics. An event can have a single-hit value or trigger chance with no sustained DPS. (#470)
+
+### Added
+
+- Configure prior hits against the same target to estimate Flammability, set remaining Guard and choose how many Earthshatter pillars already exist. (#470)
+- Model a hit taken on Low Life, Heat spent on a skill, time spent igniting an enemy and the Life left on your nearest Shade. See per-use Rage, Guard and companion recovery in calculation details. (#471)
+
+### Fixed
+
+- Switching passive setups restores the selected class, ascendancy and node choices. Planner exports warn when a choice needs a PoB code to survive a round trip. (#470)
+- Trap gems keep their intended effect order. WeGame imports preserve unresolved gems and their links. Skill names, forms and granted skill sources have clearer Chinese labels. (#470)
+- Exposure uses the supports of the skill that applied it. Weapon damage, dual-wield Flammability, Flameblast and Spiral Volley calculations now account for more of their individual modifiers. (#470)
+- Shield attacks use final attack block, ring effects follow the equipped slot and local Armour Break uses each hand’s successful hits. Recovery before a hit uses the Life missing at that point. (#471)
+- Timed curses expire at 100% elapsed duration. Party imports keep the caster’s curse strength. Repeated Invocations can spend several cycles of stored Energy per activation. (#471)
+
+### Data
+
+- The game patch remains 1.0.0.2.5. The runtime includes current class identifiers and updated modifier rules, and omits the five retired passive trees. (#470, #471)
+
+### For developers
+
+- Preserve `variant_overrides` when editing a passive setup. For an event selected as the main skill, read `main_event` when `main_skill` is null. (#470)
+
 ## [0.1.3] - 2026-12-14
 
 PoBR now recognizes more Path of Exile 2 1.0 builds and keeps weapon set choices intact when you edit them. You can craft more bases from current game data and compare the unique items already in your build or library.
@@ -657,6 +687,7 @@ pobr.win now calculates with game data 0.5.5.5 (was 0.5.5.4.2), imported from th
 
 Notes for 0.0.43 and earlier are on [GitHub Releases](https://github.com/ackness/pobr/releases).
 
+[0.1.4]: https://github.com/ackness/pobr/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/ackness/pobr/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/ackness/pobr/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/ackness/pobr/compare/v0.1.0...v0.1.1
