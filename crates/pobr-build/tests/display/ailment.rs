@@ -867,6 +867,45 @@ fn ignite_traced_chance_scales_with_threshold() {
     assert!(low_thr.expected_dps > high_thr.expected_dps);
 }
 
+#[test]
+fn ignite_from_one_hit_keeps_flammability_and_magnitude_separate() {
+    let cfg = CalcConfig::attack()
+        .with_damage_type(DamageType::Fire)
+        .with_mode_effective(true)
+        .with_constants(ailment_pack_constants("1.0.0.2.5", None));
+    let source = AilmentSource::new(1_000.0, 1.0, 0.0, false);
+    let mut enemy = ModDb::new();
+    enemy.add_mod(Modifier::number("FireResist", ModType::Base, 25.0));
+
+    for (flammability_inc, magnitude_inc, chance, magnitude, expected_dps) in [
+        (0.0, 0.0, 0.2, 150.0, 30.0),
+        (100.0, 0.0, 0.4, 150.0, 60.0),
+        (0.0, 50.0, 0.2, 225.0, 45.0),
+    ] {
+        let mut player = ModDb::new();
+        player.add_list([
+            Modifier::number("EnemyIgniteChance", ModType::Inc, flammability_inc),
+            Modifier::number("AilmentMagnitude", ModType::Inc, magnitude_inc),
+        ]);
+        let (ignite, _) = ignite_traced(
+            &source,
+            &player,
+            &enemy,
+            &cfg,
+            1_000.0,
+            &mut TraceGraph::new(),
+        );
+
+        // GameConstants: IgniteChanceMultiplier = 20, IgniteHitDamagePercentPerMinute = 1200,
+        // BaseIgniteDuration = 5. Fire resistance reduces the resulting DoT, after its source
+        // damage has determined the current hit's Flammability and Ignite magnitude.
+        assert_eq!(ignite.chance, chance);
+        assert_eq!(ignite.magnitude_dps, magnitude);
+        assert_eq!(ignite.duration_secs, 5.0);
+        assert_eq!(ignite.expected_dps, expected_dps);
+    }
+}
+
 // Step 3 (Lane B): chill effect / freeze+electrocute poise buildup / stacked weighted average
 
 // Chill effect (chill-effect-missing)
