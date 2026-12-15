@@ -554,7 +554,11 @@ pub fn source_names(stat: &str) -> Vec<String> {
         "GloryPerBoostedSkill" => &["GloryPerBoostedSkill", "GloryGeneration"],
         "GloryGenerationModifier" => &["GloryGeneration"],
         "BoostedIntimidateChance" => &["BoostedIntimidateChance"],
-        "BoostedIntimidateMagnitude" => &["BoostedIntimidateChance", "BoostedIntimidateEffect"],
+        "BoostedIntimidateMagnitude" => &[
+            "BoostedIntimidateChance",
+            "IntimidateEffect",
+            "BoostedIntimidateEffect",
+        ],
         "AttackAggravateChance" => &[
             "AttackAggravateChance",
             "CannotAggravate",

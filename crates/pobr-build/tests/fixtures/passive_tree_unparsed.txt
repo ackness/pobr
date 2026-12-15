@@ -48,7 +48,6 @@ node.14559	When you create a [Shade] consume all your [Charges|Power Charges] to
 node.14777	100% increased [StunThreshold|Stun Threshold] during [Empowered] [Attack|Attacks]
 node.14777	[Empowered] [Attack|Attacks] have 50% increased [Stun] Buildup
 node.14799	Enemies you Kill inflict 20% of their [Decay] on another enemy within 3 metres
-node.14865	20% increased effect of [Intimidate]
 node.1502	Remove a [Curse] after Channelling for 2 seconds
 node.15114	[Plant|Plants] have a 20% chance to immediately [Plant|Overgrow]
 node.15234	Gain added [Fire] [Attack] damage equal to 30% of thrown weapon's [Fire] damage
@@ -404,7 +403,6 @@ node.6681	[Totem|Totems] Regenerate 2% of maximum Life per second
 node.7040	Grants Skill: <underline>{Liberator's Chariot}
 node.7302	Echoed [Spell|Spells] have 25% increased Area of Effect
 node.750	[Strike|Strikes] deal [MeleeSplash|Splash Damage]
-node.7668	10% increased effect of [Intimidate]
 node.7979	Grants Skill: <underline>{Elemental Surge}
 node.7979	When you Consume a [Charges|Charge], [Trigger] Elemental Surge to gain 1 [Surge|Cold Surge]
 node.7979	When you Consume a [Charges|Charge], [Trigger] Elemental Surge to gain 1 [Surge|Fire Surge]

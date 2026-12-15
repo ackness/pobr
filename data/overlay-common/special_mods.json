@@ -12438,6 +12438,17 @@
       "game_source": "block_chance_+%_if_blocked_with_active_block_recently",
       "source_note": "Towering Shield (node 53823) requires a recent block with a blocking skill.",
       "examples": ["25% increased Chance to [Block] if you've [Block|Blocked] a [Hit] with a [ActiveBlocking|Blocking] Skill [Recently]"]
+    },
+    {
+      "id": "intimidate_effect",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased effect of intimidate$",
+      "mods": [{"name":"IntimidateEffect","type":"INC","value":"$1"}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "PassiveSkills nodes 7668 and 14865: base_intimidate_effect_+%",
+      "source_note": "Scale Intimidate inflicted by the player. Currently read for the selected skill's eligible Boosted on-hit Intimidate.",
+      "examples": ["10% increased effect of [Intimidate]", "20% increased effect of [Intimidate]"]
     }
   ]
 }

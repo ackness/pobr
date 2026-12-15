@@ -411,6 +411,62 @@ fn boosted_hit_and_aggravate_chances_never_set_enemy_state() {
 }
 
 #[test]
+fn crushing_fear_scales_only_sourced_on_hit_intimidate() {
+    let calculate = |nodes, boosted, intimidated| {
+        let mut build = fixture("SunderPlayer", nodes, 1);
+        for (input, value) in [
+            ("conditionSkillIsBoosted", boosted),
+            ("conditionEnemyIntimidated", intimidated),
+            ("conditionBeenHitRecently", true),
+            ("conditionChampionIntimidate", true),
+        ] {
+            build
+                .config
+                .raw_inputs
+                .values
+                .insert(input.into(), ConfigInputValue::Bool(value));
+        }
+        calculate_with_data_session(
+            &build,
+            crate::test_data(),
+            &DataOrchestratorOptions {
+                mode_effective: true,
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    };
+    let on_hit = |session: &CompletedCalculationSession| {
+        let effects = &session.output().action_effects;
+        (
+            effects.boosted_intimidate_chance,
+            effects.boosted_intimidate_magnitude,
+        )
+    };
+
+    let no_source = calculate("7668", true, false);
+    assert_eq!(on_hit(&no_source), (0.0, 0.0));
+    assert!(!no_source.config().condition("EnemyIntimidated"));
+
+    let control = calculate("16981", true, false);
+    let scaled = calculate("16981,7668", true, false);
+    assert_eq!(on_hit(&control), (50.0, 13.0));
+    assert_eq!(on_hit(&scaled), (50.0, 14.0));
+    assert!(!scaled.config().condition("EnemyIntimidated"));
+
+    let configured = calculate("16981", true, true);
+    let both = calculate("16981,7668", true, true);
+    assert!(both.config().condition("EnemyIntimidated"));
+    assert_eq!(on_hit(&both), (50.0, 14.0));
+    assert!(configured.output().dps > control.output().dps);
+    assert_eq!(scaled.output().dps, control.output().dps);
+    assert_eq!(both.output().dps, configured.output().dps);
+
+    let unboosted = calculate("16981,7668", false, true);
+    assert_eq!(on_hit(&unboosted), (0.0, 0.0));
+}
+
+#[test]
 fn trap_order_inherits_hazard_and_trap_chances_without_stacking_positions() {
     let lines = [
         "Hazards have 15% Surpassing Chance to Rearm",
