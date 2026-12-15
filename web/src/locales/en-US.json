@@ -1565,6 +1565,7 @@
     "skills.noDamageA11y": "deals no damage",
     "skills.selectedOnly": "Show selected skill only",
     "skills.triggeredEffect": "Triggered",
+    "skills.legacyGem": "Legacy",
     "stat.allTargets": "All targets",
     "stat.charmMetric": "Charm {slot} · {label}",
     "stat.flaskMetric": "Flask {slot} · {label}",

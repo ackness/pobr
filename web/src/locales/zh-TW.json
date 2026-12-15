@@ -1565,6 +1565,7 @@
     "skills.noDamageA11y": "不造成傷害",
     "skills.selectedOnly": "收起其他技能",
     "skills.triggeredEffect": "觸發",
+    "skills.legacyGem": "舊版",
     "stat.allTargets": "所有目標",
     "stat.charmMetric": "護符 {slot} · {label}",
     "stat.flaskMetric": "藥劑 {slot} · {label}",

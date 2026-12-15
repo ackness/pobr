@@ -151,6 +151,8 @@ RePoE 发布 ───┐
   客户端译文优先。补译按稳定 ID 和完全一致的原文匹配，仅供展示，不能用于导入时反查宝石。
   指令宝石没有自身说明时，`PoBR.Command.ShortDescription` 按宝石变体 ID 提供关联技能的英文短说明及译文。
   关联由语言包按 facts 摘要锁定。多个变体不一致时不显示短说明。
+  `PoBR.LegacyGem.Name` 按历史基底与旧效果 ID 提供冻结名称。目录的 `legacy_names` 仅用于显示旧构筑，
+  保留导入时的旧效果 ID，不参与技能选择、效果匹配或数值计算。
 - **寻址。** Release 产物按 `repository` + `tag` + `asset` 下载（匿名 HTTPS；私有仓库设
   `POBR_RELEASE_TRANSPORT=gh` 用 `gh` 的登录），按锁中的字节数与 SHA-256 校验后按内容缓存。
   已锁定的旧 `handoff/*` 产物继续按 40 位 commit SHA + 路径浅拉取；这些 tag 保活被钉住的 commit，不得删除或移动，

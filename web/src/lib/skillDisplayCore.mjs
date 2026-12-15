@@ -64,6 +64,18 @@ export function skillDisplayNameWith(id, lang, byId, localizeName, uiText, origi
     }
   }
   if (isSyntheticSkill(id)) return uiText(lang, SYNTHETIC_SKILL_LABELS[id]);
+  // Historical names are display metadata. Never route a retired effect
+  // through the current gem occupying its base, or through the picker.
+  const history = new Set();
+  for (const gem of byId.values()) {
+    if (!gem.legacy_names || !Object.hasOwn(gem.legacy_names, id)) continue;
+    const [english, cn, tw] = gem.legacy_names[id];
+    const name = localizeName(lang, english, cn, tw);
+    history.add(markUntranslatedWith(normalizeGemName(name), normalizeGemName(english), lang, uiText));
+  }
+  if (history.size === 1) return uiText(lang, 'format.parenthetical', {
+    label: [...history][0], detail: uiText(lang, 'skills.legacyGem'),
+  });
   const fallback = normalizeGemName(originalName || prettySkillId(id));
   // The empty catalog is also the loading state. Keep the original name until we can check it.
   return byId.size ? markUntranslatedWith(fallback, fallback, lang, uiText) : fallback;

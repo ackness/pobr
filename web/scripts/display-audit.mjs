@@ -305,7 +305,8 @@ export function unwrapSkillDisplayName(text, lang) {
   let unwrapped = text;
   const triggered = escapeRegExp(uiText(lang, 'skills.triggeredEffect'));
   const additional = escapeRegExp(uiText(lang, 'skills.additionalEffect'));
-  const detailPattern = `(?:${triggered}|${additional})(?: \\d+)?`;
+  const legacy = escapeRegExp(uiText(lang, 'skills.legacyGem'));
+  const detailPattern = `(?:(?:${triggered}|${additional})(?: \\d+)?|${legacy})`;
   const parentheticalTemplate = uiText(lang, 'format.parenthetical');
   if (parentheticalTemplate.includes('{label}') && parentheticalTemplate.includes('{detail}')) {
     const markerLabel = '__POBR_LABEL__';

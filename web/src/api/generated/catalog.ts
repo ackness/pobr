@@ -93,6 +93,11 @@ name_zh_cn: string | null,
  */
 supplemented_name?: boolean,
 /**
+ * Retired effect ID to historical names (English, zh-CN, zh-TW).
+ * Display only. These IDs do not grant any effect of the current gem.
+ */
+legacy_names?: { [key in string]: [string, string | null, string | null] },
+/**
  * The gem's colour (`"str"` red / `"dex"` green / `"int"` blue; `null`
  * if unknown), used for category filtering.
  */

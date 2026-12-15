@@ -156,7 +156,11 @@ fn class_names_and_gem_descriptions_match_web_contracts() {
             "ActiveSkills.Description": { "active": ["Cast a [Spell].", "施放一个[Spell|法术]。"] },
             "PoBR.GemEffects.SupportText": {"variant": ["Support", "辅助说明"]},
             "PoBR.Command.ShortDescription": {"command": ["Command", "命令侍从"]},
-            "PoBR.BaseItemTypes.Name": {"Gem": ["Support", "补译名称"]}
+            "PoBR.BaseItemTypes.Name": {"Gem": ["Support", "补译名称"]},
+            "PoBR.LegacyGem.Name": {
+                "Gem|Old": ["Old", "旧技能"], "Gem|Support": ["Support", "不要覆盖"],
+                "Absent|Other": ["Missing", "没有对应基底"]
+            }
         }),
     );
     let game = memory_game(
@@ -305,6 +309,10 @@ fn class_names_and_gem_descriptions_match_web_contracts() {
     apply_native_gem_names(&mut missing, &build, &catalogs);
     assert_eq!(missing[0]["name_zh_cn"], "补译名称");
     assert_eq!(missing[0]["supplemented_name"], true);
+    assert_eq!(
+        missing[0]["legacy_names"],
+        json!({"Old":["Old","旧技能",null]})
+    );
     for row in &missing[1..] {
         assert!(row.get("name_zh_cn").is_none());
         assert!(row.get("supplemented_name").is_none());

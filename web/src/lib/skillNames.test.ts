@@ -15,6 +15,21 @@ test('secondary trigger names reuse localized gem names without rewriting IDs', 
   expect(catalog.size).toBe(1);
 });
 
+test('retired effects use their frozen labels without becoming picker entries or changing the live gem', () => {
+  const gem: GemCatalogEntry = { ...wind, name: 'Elemental Penetration', name_zh_cn: '元素穿透', legacy_names: {
+    OldCold: ['Cold Penetration', '冰霜穿透', '冰冷穿透'],
+    OldLightning: ['Lightning Penetration', '闪电穿透', '閃電穿透'],
+  } };
+  const map = new Map([[gem.skill_id, gem]]);
+  expect(skillDisplayName('OldCold', 'zh-CN', map)).toBe('冰霜穿透（旧版）');
+  expect(skillDisplayName('OldLightning', 'zh-TW', map)).toBe('閃電穿透（舊版）');
+  expect(skillDisplayName('OldCold', 'en-US', map)).toBe('Cold Penetration (Legacy)');
+  expect(skillDisplayName(gem.skill_id, 'zh-CN', map)).toBe('元素穿透');
+  expect(map.size).toBe(1);
+  map.set('OldCold', { ...wind, skill_id: 'OldCold' });
+  expect(skillDisplayName('OldCold', 'zh-CN', map)).toBe('风舞者');
+});
+
 test('exact skill names win over aliases and unknown IDs remain identifiable', () => {
   const exact = { ...wind, skill_id: 'TriggeredWindDancerPlayer', name_zh_cn: '独立技能' };
   expect(skillDisplayName(exact.skill_id, 'zh-CN', new Map([...catalog, [exact.skill_id, exact]]))).toBe('独立技能');

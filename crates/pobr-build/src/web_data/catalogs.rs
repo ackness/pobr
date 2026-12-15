@@ -450,6 +450,56 @@ fn localize_secondary_effects(
     }
 }
 
+pub type LegacyGemNames = BTreeMap<String, (String, Option<String>, Option<String>)>;
+
+// A base ID can survive a redesign. Attach the frozen names to the catalog
+// for display only, keeping the old ID out of active and additional effects.
+fn legacy_names(
+    build: &BuildData,
+    catalogs: &[NativeDisplayTexts],
+) -> BTreeMap<String, LegacyGemNames> {
+    let mut names = BTreeMap::<String, LegacyGemNames>::new();
+    for catalog in catalogs {
+        let Some(scope) = catalog.scopes.get("PoBR.LegacyGem.Name") else {
+            continue;
+        };
+        for (link, pair) in scope {
+            let (Some((base, old)), [Some(english), Some(text)]) = (link.split_once('|'), pair)
+            else {
+                continue;
+            };
+            let Some(current) = build
+                .skill_gems
+                .get(base)
+                .and_then(|gem| gem.granted_effect_id.as_ref())
+            else {
+                continue;
+            };
+            if old == current
+                || old.is_empty()
+                || english.trim().is_empty()
+                || text.trim().is_empty()
+            {
+                continue;
+            }
+            let (source, cn, tw) = names
+                .entry(current.clone())
+                .or_default()
+                .entry(old.to_owned())
+                .or_insert_with(|| (english.clone(), None, None));
+            if source != english {
+                continue;
+            }
+            match catalog.locale.as_str() {
+                "zh-CN" => *cn = Some(text.clone()),
+                "zh-TW" => *tw = Some(text.clone()),
+                _ => {}
+            }
+        }
+    }
+    names
+}
+
 /// Prefer linked gem bases. A triggered effect without its own translated
 /// base may also be named by its exact ActiveSkills ID and current English.
 pub fn apply_native_gem_names(
@@ -461,6 +511,7 @@ pub fn apply_native_gem_names(
         return;
     }
     let mut by_effect: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    let mut history = legacy_names(build, catalogs);
     for gem in build.skill_gems.values() {
         if let Some(effect) = gem.granted_effect_id.as_deref() {
             by_effect.entry(effect).or_default().insert(gem.id.as_str());
@@ -481,6 +532,9 @@ pub fn apply_native_gem_names(
             continue;
         };
         localize_secondary_effects(obj, &skill_id, &english, build, catalogs);
+        if let Some(names) = history.remove(&skill_id) {
+            obj.insert("legacy_names".into(), serde_json::json!(names));
+        }
         let ids: Vec<&str> = by_effect
             .get(skill_id.as_str())
             .map(|set| set.iter().copied().collect())
