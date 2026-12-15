@@ -206,3 +206,34 @@ You are Cursed with Despair</Item>
     );
     assert!(fully_reduced.config().condition("Cursed"));
 }
+
+#[test]
+fn season_events_selection_headings_keep_their_own_ledger_rows_and_the_chosen_benefits() {
+    use pobr_build::usage::{LineStatus, line_usage};
+    let data = crate::test_data();
+    let options = DataOrchestratorOptions::default();
+    let evaluate = |nodes| {
+        let b=parse_build(&format!(r#"<PathOfBuilding2>
+<Build level="80" className="Duelist" ascendClassName="Master at Arms" mainSocketGroup="1"/>
+<Skills><Skill enabled="true"><Gem enabled="true" skillId="FireballPlayer" level="20"/></Skill></Skills>
+<Tree activeSpec="1"><Spec nodes="{nodes}" treeVersion="1_0"/></Tree></PathOfBuilding2>"#)).unwrap();
+        let d = pobr_build::diagnose(&b, data, &options).unwrap();
+        (d.session.output().life, line_usage(&d, &b, data))
+    };
+    let (base, _) = evaluate("");
+    let (header, usage) = evaluate("34566,15622");
+    assert_eq!(header, base);
+    for text in [
+        "Choose a culture from which to learn and unlock passive benefits",
+        "You infiltrated the forges of Kalguur, and returned with the secrets of Runeforging:",
+    ] {
+        let line = usage
+            .lines
+            .iter()
+            .find(|r| r.text.as_deref() == Some(text))
+            .unwrap();
+        assert_eq!(line.status, LineStatus::NoEffect);
+    }
+    let (selected, _) = evaluate("34566,49874");
+    assert_eq!(selected, base + 200.0);
+}

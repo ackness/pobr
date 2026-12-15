@@ -1277,3 +1277,55 @@ fn damage_over_time_pool_has_ward_without_hit_only_layers() {
     assert!(display_value(session.output(), "ChaosDotEHP").is_infinite());
     close(display_value(session.output(), "FireTakenDotMult"), 1.0);
 }
+
+#[test]
+fn season_events_distant_armour_uses_strict_distance_and_the_strongest_defence() {
+    let run = |distance: f64, lines: &[&str]| {
+        let text = format!(
+            r#"{}<Input name="enemyDistance" number="{distance}"/>"#,
+            single_hit("Physical", 1000.0)
+        );
+        let b=parse_build(&format!(r#"<PathOfBuilding2><Build level="80" className="Warrior"/><Config>{text}</Config></PathOfBuilding2>"#)).unwrap();
+        let mut mods = vec!["+3000 to Armour".to_string()];
+        mods.extend(lines.iter().map(|line| line.to_string()));
+        let s = calculate_with_data_session(
+            &b,
+            data(),
+            &DataOrchestratorOptions {
+                mode_effective: true,
+                extra_modifier_texts: mods,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        s.output().physical_max_hit
+    };
+    let line = "Defend with 150% of Armour against Hits from Enemies that are further than 6m away";
+    let base = run(60.0, &[]);
+    close(run(60.0, &[line]), base);
+    let far = run(61.0, &[line]);
+    assert!(far > base);
+    close(run(60.1, &[line]), far);
+    close(far, run(61.0, &["Defend with 150% of Armour"]));
+    close(
+        run(61.0, &[line, "Defend with 170% of Armour"]),
+        run(61.0, &["Defend with 170% of Armour"]),
+    );
+}
+
+#[test]
+fn season_events_recoup_requires_an_open_weakness_on_the_attacker() {
+    let lines = ["100% of damage taken from enemies with an Open Weakness Recouped as Life"];
+    let mut inputs = single_hit("Physical", 500.0);
+    let closed = calc(data(), &inputs, &lines);
+    assert_eq!(closed.output().life_recoup_rate, 0.0);
+    inputs.push_str(r#"<Input name="conditionEnemyHasOpenWeakness" boolean="true"/>"#);
+    let on = calc(data(), &inputs, &lines);
+    assert!(on.output().life_recoup_rate > 0.0);
+    let ordinary = calc(data(), &inputs, &["100% of Damage taken Recouped as Life"]);
+    close(
+        on.output().life_recoup_rate,
+        ordinary.output().life_recoup_rate,
+    );
+    close(on.output().life_regen, closed.output().life_regen);
+}

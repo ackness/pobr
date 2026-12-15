@@ -53,7 +53,6 @@ node.15114	[Plant|Plants] have a 20% chance to immediately [Plant|Overgrow]
 node.15234	Gain added [Fire] [Attack] damage equal to 30% of thrown weapon's [Fire] damage
 node.15287	[Hit|Hits] ignore [Physical|Physical] Damage Reduction of [Pinned] Enemy Monsters
 node.15479	Consuming Redblade-Forged causes a Forged Mirage to [Echo] the [Strike]
-node.15622	You infiltrated the forges of Kalguur, and returned with the secrets of Runeforging:
 node.15740	30% chance to gain a random [ElementalInfusion|Elemental Infusion] when you use a Mana [Flask]
 node.1594	[Plant|Overgrow] allied [Plant|Plants] in your [Presence] when you use a [Flask]
 node.15991	Immune to [Shock] while affected by an [Archon] [Buff]
@@ -79,15 +78,12 @@ node.19206	25% chance for Damage of Enemies [Hit|Hitting] you to be [Unlucky]
 node.19249	50% reduced duration of [Shock] inflicted on you while you have a [Totem]
 node.19370	Grants Skill: <underline>{Hollow Focus}
 node.19530	Grants Skill: <underline>{Bloodstalker}
-node.19802	[Critical|Critical Hits] [ArmourBreak|Break] 25% increased [Armour|Armour]
 node.1988	Grants Skill: <underline>{Supporting Fire}
 node.20159	Grants Skill: <underline>{Assassin's Mark}
 node.2021	30% of Mana Recovery from [Flask|Flasks] also applies to Life
 node.20495	[Withered] also causes enemies to deal 1% reduced Damage
 node.20511	[Empowered] [Attack|Attacks] [Gain] 15% of [Physical] Damage as Extra [Fire] damage
 node.20677	Collect all [Remnant|Remnants] in your [Presence] when [Stealth] breaks
-node.21206	[Burning] Enemies you kill have a 5% chance to Explode, dealing a
-node.21206	tenth of their maximum Life as [Fire] Damage
 node.21251	25% Chance to revive a random Permanent [Minion] whenever you use a [Command|Command] Skill
 node.21453	10% chance to Defend with 200% of [Armour]
 node.21748	Your [Curse|Curses] have 20% increased [BuffEffect|Effect] if 50% of [Curse] Duration expired
@@ -178,7 +174,6 @@ node.33852	5% reduced Movement Speed Penalty from using Cold Skills while moving
 node.34207	Grants Skill: <underline>{Ruzhan, the Blazing Sword}
 node.34313	Damage of Enemies [Hit|Hitting] you is [Unlucky]
 node.34419	Become [Ignite|Ignited] when you deal a [Critical|Critical Hit], taking 15% of your maximum Life and [EnergyShield|Energy Shield] as [Fire] Damage per second
-node.34566	Choose a culture from which to learn and unlock passive benefits
 node.34567	Grants Skill: <underline>{Archon of Chayula}
 node.34817	Grants Skill: <underline>{Herald of Chayula}
 node.34908	[Deflect|Deflected] [Hit|Hits] cannot inflict [Bleeding] on you
@@ -261,7 +256,6 @@ node.43592	5% increased Sand Disk Travel Distance
 node.4367	Dodging can expend up to 3 Owl Feathers, granting Primal Bounty 100% more
 node.4367	Gain Owl Feathers 50% faster
 node.4367	[Empowered|Empowerment] effect per additional Feather expended
-node.43939	Enemies [Ignite|Ignited] by you permanently take 1% increased [Fire] Damage for each second they have ever been [Ignite|Ignited] by you, up to a maximum of 10%
 node.44005	6% increased Cast Speed for each different [Spell] you've Cast in the last eight seconds
 node.44322	You [Recoup] 10% of damage taken by your [Shade|Shades] as Life
 node.4447	Enemies [Pinned] by you cannot deal [Critical|Critical Hits]
@@ -389,7 +383,6 @@ node.64399	[Critical|Critical Hits] [ArmourBreak|Break] 25% increased [Armour|Ar
 node.64591	Grants Skill: <underline>{Ruzhan's Gambit}
 node.64705	12% increased damage with [Shade|Shades]
 node.64770	You cannot be [Electrocute|Electrocuted]
-node.65023	Defend with 150% of [Armour] against [Hit|Hits] from Enemies that are further than 6m away
 node.65256	[Hazard|Hazards] gain 25% [CriticalDamageBonus|Critical Damage Bonus] per second while armed, up to 100%
 node.65518	Grants Skill: <underline>{Dominate}
 node.665	Enemies you kill on [BloodGround|Blood Ground] have a 10% chance to explode, dealing a tenth of their maximum Life as [Physical] Damage
@@ -405,7 +398,6 @@ node.7979	When you Consume a [Charges|Charge], [Trigger] Elemental Surge to gain
 node.8273	25% chance on [Consume|Consuming] a [Shock] on an Enemy to reapply it
 node.8415	Grants Skill: <underline>{Life Remnants}
 node.8478	[Ambushing] [Hit|Hits] inflict [CorruptedBlood|Corrupted Blood] equal to 30% of Damage
-node.8478	[Hit|Hits] with [Empowered|Empowered Attacks] [Impale|Impale]
 node.8827	Skills used while [ReadyStance|Readied] have 30% increased amount [Leech|Leeched]
 node.8916	Enemies you [HeavyStun|Heavy Stun] while [Shapeshift|Shapeshifted] are [Intimidate|Intimidated] for 6 seconds
 node.9009	20% increased Skill Effect Duration for [Plant|Plant] Skills

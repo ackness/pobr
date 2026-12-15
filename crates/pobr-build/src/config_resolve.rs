@@ -95,6 +95,8 @@ const EXPLICIT_BOOLEAN_CONDITIONS: &[(&str, &str)] = &[
     ("conditionEnemyLightningExposure", "EnemyLightningExposure"),
     ("conditionEnemyArmourBroken", "EnemyArmourBroken"),
     ("conditionEnemyIgnited", "EnemyIgnited"),
+    ("conditionEnemyHasOpenWeakness", "EnemyHasOpenWeakness"),
+    ("conditionEnemyBurning", "EnemyBurning"),
     ("conditionEnemyPoisoned", "EnemyPoisoned"),
     ("conditionEnemyChilled", "EnemyChilled"),
     ("conditionEnemyFrozen", "EnemyFrozen"),
@@ -105,6 +107,14 @@ const EXPLICIT_BOOLEAN_CONDITIONS: &[(&str, &str)] = &[
     ("conditionAmbushingSkill", "AmbushingSkill"),
     ("conditionUsedFromReadyStance", "UsedFromReadyStance"),
     ("conditionUsedLifeFlaskRecently", "UsedLifeFlaskRecently"),
+    (
+        "conditionNextAttackAfterHeavyStunningRareOrUnique",
+        "NextAttackAfterHeavyStunningRareOrUnique",
+    ),
+    (
+        "conditionHitOnLowLifePast8Seconds",
+        "HitOnLowLifePast8Seconds",
+    ),
     (
         "conditionBoostedKillingBlowPast8Seconds",
         "BoostedKillingBlowPast8Seconds",

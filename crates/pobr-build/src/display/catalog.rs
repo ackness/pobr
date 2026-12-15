@@ -520,6 +520,10 @@ fn build_display_catalog() -> Vec<DisplayStatDefinition> {
         computed("BannerRemovesDamagingAilments", Cat::Recovery, Vt::Bool),
         computed("FinalStrikesInSuccession", Cat::SkillMechanics, Vt::Number),
         computed("GuardOnBlockPercent", Cat::Defence, Vt::Percent),
+        computed("GuardOnSavageHit", Cat::Defence, Vt::Number),
+        computed("DodgeRollLifeSacrifice", Cat::Defence, Vt::Number),
+        computed("DodgeRollGuardFromLife", Cat::Defence, Vt::Number),
+        computed("DodgeRollGuardFromMissingES", Cat::Defence, Vt::Number),
         computed("GuardOnBlockDuration", Cat::Defence, Vt::TimeSeconds),
         computed("DeflectedHitLightStunImmunity", Cat::Defence, Vt::Bool),
         computed(
@@ -1372,6 +1376,10 @@ pub fn display_value(output: &OutputTable, id: &str) -> f64 {
         }
         "FinalStrikesInSuccession" => output.action_effects.final_strikes_in_succession,
         "GuardOnBlockPercent" => output.action_effects.guard_on_block_percent,
+        "GuardOnSavageHit" => output.action_effects.guard_on_savage_hit,
+        "DodgeRollLifeSacrifice" => output.action_effects.dodge_roll_life_sacrifice,
+        "DodgeRollGuardFromLife" => output.action_effects.dodge_roll_guard_from_life,
+        "DodgeRollGuardFromMissingES" => output.action_effects.dodge_roll_guard_from_missing_es,
         "GuardOnBlockDuration" => output.action_effects.guard_on_block_duration,
         "DeflectedHitLightStunImmunity" => {
             f64::from(output.action_effects.deflected_hit_light_stun_immunity)

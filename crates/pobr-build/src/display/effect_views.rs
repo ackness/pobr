@@ -34,6 +34,13 @@ fn armour_break_inputs(t: &ArmourBreakTerms) -> (String, Vec<(String, f64)>) {
         inputs.push((dealt_id, *dealt));
         inputs.push((name.clone(), *percent));
     }
+    let critical = if t.critical_increased != 0.0 {
+        inputs.push(("CriticalArmourBreakBase".into(), t.critical_base));
+        inputs.push(("CriticalArmourBreak".into(), t.critical_increased));
+        " + CriticalArmourBreakBase * CriticalArmourBreak / 100"
+    } else {
+        ""
+    };
     inputs.extend([
         ("ArmourBreakIncreased".into(), t.increased),
         ("ArmourBreakMore".into(), t.more),
@@ -41,7 +48,7 @@ fn armour_break_inputs(t: &ArmourBreakTerms) -> (String, Vec<(String, f64)>) {
     ]);
     (
         format!(
-            "max((ArmourBreakFlat{damage}) * (1 + ArmourBreakIncreased / 100) * ArmourBreakMore * ArmourBreakRarityMultiplier, 0)"
+            "max(((ArmourBreakFlat{damage}) * (1 + ArmourBreakIncreased / 100){critical}) * ArmourBreakMore * ArmourBreakRarityMultiplier, 0)"
         ),
         inputs,
     )

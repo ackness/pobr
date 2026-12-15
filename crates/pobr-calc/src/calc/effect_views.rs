@@ -61,6 +61,9 @@ const PHYSICAL_CRIT_DAMAGE_BREAK: &str = "PhysicalCritDamageAsArmourBreak";
 pub struct ArmourBreakTerms {
     /// Flat Armour Break per landed hit, including each weapon's share.
     pub flat: f64,
+    /// Expected pre-scaling break contributed by critical hits only.
+    pub critical_base: f64,
+    pub critical_increased: f64,
     /// (modifier name, average dealt damage of that kind per hit, percentage).
     pub from_damage: Vec<(String, f64, f64)>,
     pub increased: f64,
@@ -79,7 +82,10 @@ impl ArmourBreakTerms {
             .iter()
             .map(|(_, damage, percent)| damage * percent / 100.0)
             .sum();
-        ((self.flat + damage) * (1.0 + self.increased / 100.0) * self.more * self.rarity_multiplier)
+        (((self.flat + damage) * (1.0 + self.increased / 100.0)
+            + self.critical_base * self.critical_increased / 100.0)
+            * self.more
+            * self.rarity_multiplier)
             .max(0.0)
     }
 
@@ -461,6 +467,7 @@ fn dealt_damage(
     out: &OutputTable,
     combined: &[(DamageType, f64)],
     weights: [f64; 2],
+    critical_only: bool,
 ) -> Vec<(DamageType, f64)> {
     if out.main_hand.is_none() && out.off_hand.is_none() {
         return combined.to_vec();
@@ -471,7 +478,9 @@ fn dealt_damage(
         if weight == 0.0 {
             continue;
         }
-        let damage_by_type = if hand.mitigated_avg.is_empty() {
+        let damage_by_type = if critical_only {
+            &hand.crit_avg
+        } else if hand.mitigated_avg.is_empty() {
             &hand.stored_combined_avg
         } else {
             &hand.mitigated_avg
@@ -487,7 +496,7 @@ fn dealt_damage(
     totals
 }
 
-fn flat_armour_break(env: &Env, cfg: &CalcConfig, [main, off]: [f64; 2]) -> f64 {
+fn flat_armour_break(env: &Env, cfg: &CalcConfig, [main, off]: [f64; 2]) -> (f64, f64) {
     let db = &env.player.mod_db;
     let name = "ArmourBreakPerHit";
     let has_weapon_break = !env.hand_sources.is_empty()
@@ -502,25 +511,36 @@ fn flat_armour_break(env: &Env, cfg: &CalcConfig, [main, off]: [f64; 2]) -> f64 
                 })
         });
     if !has_weapon_break {
-        return base(db, cfg, name);
+        let flat = base(db, cfg, name);
+        return (flat, flat * env.player.output.crit_chance);
     }
 
     let mut broken = 0.0;
+    let mut critical = 0.0;
     for (hand, scope, _) in super::perform::pass_scopes(env) {
         let weight = match hand {
             crate::HandTag::Single | crate::HandTag::MainHand => main,
             crate::HandTag::OffHand => off,
         };
         if weight > 0.0 {
-            broken += weight * base(db, &hit_cfg(&scope), name);
+            let amount = weight * base(db, &hit_cfg(&scope), name);
+            broken += amount;
+            let source = match hand {
+                crate::HandTag::Single | crate::HandTag::MainHand => {
+                    env.player.output.main_hand.as_ref()
+                }
+                crate::HandTag::OffHand => env.player.output.off_hand.as_ref(),
+            };
+            critical += amount * source.map_or(0.0, |hand| hand.crit_chance);
         }
     }
-    broken
+    (broken, critical)
 }
 
 fn armour_break_terms(
     env: &Env,
     combined: &[(DamageType, f64)],
+    crit_avg: &[(DamageType, f64)],
     hit_rate: f64,
 ) -> ArmourBreakTerms {
     let db = &env.player.mod_db;
@@ -538,43 +558,48 @@ fn armour_break_terms(
     }
     let out = &env.player.output;
     let weights = landed_hand_weights(out);
-    let damage = dealt_damage(out, combined, weights);
-    let total: f64 = damage.iter().map(|(_, d)| d).sum();
+    let damage = dealt_damage(out, combined, weights, false);
+    let (flat, mut critical_base) = flat_armour_break(env, &cfg, weights);
+    let critical_increased = db.sum_by_name(ModType::Inc, &cfg, &["CriticalArmourBreak"]);
+    let spell_crit_percent = base(db, &cfg, PHYSICAL_CRIT_DAMAGE_BREAK);
+    // crit_avg already includes the chance to crit and the mitigation of
+    // that leg. A second multiplication by critical chance would undercount.
+    let critical = if critical_increased != 0.0 || spell_crit_percent != 0.0 {
+        dealt_damage(out, crit_avg, weights, true)
+    } else {
+        Vec::new()
+    };
     let mut from_damage = Vec::new();
-    for (kind, name) in DAMAGE_BREAK {
+    for (kind, name) in DAMAGE_BREAK
+        .into_iter()
+        .map(|(k, n)| (Some(k), n))
+        .chain([(None, HIT_DAMAGE_BREAK)])
+    {
         let percent = base(db, &cfg, name);
         if percent != 0.0 {
-            let dealt = damage
-                .iter()
-                .filter(|(k, _)| *k == kind)
-                .map(|(_, d)| d)
-                .sum();
-            from_damage.push((name.to_string(), dealt, percent));
+            let sum = |parts: &[(DamageType, f64)]| {
+                parts
+                    .iter()
+                    .filter(|(k, _)| kind.is_none_or(|t| t == *k))
+                    .map(|(_, d)| d)
+                    .sum::<f64>()
+            };
+            from_damage.push((name.to_string(), sum(&damage), percent));
+            critical_base += sum(&critical) * percent / 100.0;
         }
     }
-    let percent = base(db, &cfg, HIT_DAMAGE_BREAK);
-    if percent != 0.0 {
-        from_damage.push((HIT_DAMAGE_BREAK.to_string(), total, percent));
-    }
-    // "Break Armour on Critical Hit with Spells equal to #% of Physical
-    // Damage dealt": only critical hits break, so the dealt damage is the
-    // critical share of the crit-weighted average, c·m / (1 − c + c·m).
-    let percent = base(db, &cfg, PHYSICAL_CRIT_DAMAGE_BREAK);
-    if percent != 0.0 {
-        let c = out.crit_chance.clamp(0.0, 1.0);
-        let m = out.crit_multiplier.max(0.0);
-        let effect = 1.0 - c + c * m;
-        let share = if effect > 0.0 { c * m / effect } else { 0.0 };
-        let physical: f64 = damage
+    if spell_crit_percent != 0.0 {
+        let physical: f64 = critical
             .iter()
             .filter(|(k, _)| *k == DamageType::Physical)
             .map(|(_, d)| d)
             .sum();
         from_damage.push((
             PHYSICAL_CRIT_DAMAGE_BREAK.to_string(),
-            physical * share,
-            percent,
+            physical,
+            spell_crit_percent,
         ));
+        critical_base += physical * spell_crit_percent / 100.0;
     }
     let names = ["ArmourBreakPerHit"];
     let rarity_multiplier = if enemy.flag(&cfg, "Condition:Unique")
@@ -588,7 +613,9 @@ fn armour_break_terms(
         ARMOUR_BREAK_VS_NORMAL
     };
     ArmourBreakTerms {
-        flat: flat_armour_break(env, &cfg, weights),
+        flat,
+        critical_base,
+        critical_increased,
         from_damage,
         increased: db.sum_by_name(ModType::Inc, &cfg, &names),
         more: db.more_by_name(&cfg, &names),
@@ -696,6 +723,7 @@ fn pin_application_terms(env: &Env, hit_rate: f64) -> PinApplicationTerms {
 pub(super) fn fill(
     env: &mut Env,
     combined: &[(DamageType, f64)],
+    crit_avg: &[(DamageType, f64)],
     pre_mitigation: &[(DamageType, f64)],
 ) {
     let hit_rate = landed_hit_rate(env);
@@ -718,7 +746,7 @@ pub(super) fn fill(
         0.0
     };
     let terms = EffectTerms {
-        armour_break: armour_break_terms(env, combined, hit_rate),
+        armour_break: armour_break_terms(env, combined, crit_avg, hit_rate),
         pin: pin_application_terms(env, hit_rate),
         impale: impale_terms(env, pre_mitigation, hit_rate),
         uptime,
@@ -773,6 +801,8 @@ mod tests {
     fn hits_to_fully_break_round_up() {
         let t = ArmourBreakTerms {
             flat: 100.0,
+            critical_base: 0.0,
+            critical_increased: 0.0,
             from_damage: vec![("PhysicalDamageAsArmourBreak".into(), 1000.0, 10.0)],
             increased: 50.0,
             more: 1.0,
@@ -798,6 +828,8 @@ mod tests {
         ];
         env.player.output.main_hand = Some(HandOutput {
             hit_chance: 0.9,
+            crit_chance: 0.25,
+            crit_avg: vec![(DamageType::Physical, 400.0)],
             mitigated_avg: vec![(DamageType::Physical, 1000.0)],
             ..Default::default()
         });
@@ -814,9 +846,18 @@ mod tests {
             Modifier::number("PhysicalDamageAsArmourBreak", ModType::Base, 4.0),
         ]);
 
-        let terms = armour_break_terms(&env, &[], 1.4);
+        let terms = armour_break_terms(&env, &[], &[], 1.4);
         assert!((terms.flat - 144.0).abs() < 1e-9);
         assert!((terms.from_damage[0].1 - 950.0 / 1.4).abs() < 1e-9);
         assert!((terms.per_hit() - 171.14285714285714).abs() < 1e-9);
+
+        env.player
+            .mod_db
+            .add_mod(Modifier::number("CriticalArmourBreak", ModType::Inc, 25.0));
+        let boosted = armour_break_terms(&env, &[], &[], 1.4);
+        // Only main-hand crits break extra Armour. The flat part uses
+        // critical chance, the other part uses the crit share of damage.
+        let expected = 0.9 / 1.4 * (224.0 * 0.25 + 400.0 * 0.04) * 0.25;
+        assert!((boosted.per_hit() - terms.per_hit() - expected).abs() < 1e-9);
     }
 }

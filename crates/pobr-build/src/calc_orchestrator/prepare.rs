@@ -358,6 +358,10 @@ pub(super) fn stage_build_cfg(
     for (input, var) in [
         ("multiplierKilledRecently", "EnemyKilledRecently"),
         ("multiplierBuriedBladesInPresence", "BuriedBladesInPresence"),
+        (
+            "multiplierEnemyIgnitedByYouSeconds",
+            "EnemyIgnitedByYouSeconds",
+        ),
         ("multiplierRageSpentRecently", "RageSpentRecently"),
         (
             "multiplierBlindedEnemiesInPresence",

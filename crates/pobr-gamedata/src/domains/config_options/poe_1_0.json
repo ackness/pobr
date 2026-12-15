@@ -10,6 +10,56 @@
   },
   "options": [
     {
+      "var": "conditionNextAttackAfterHeavyStunningRareOrUnique",
+      "input_type": "check",
+      "section": "When In Combat",
+      "label": "Next attack within 4 seconds of Heavy Stunning a Rare or Unique?",
+      "tooltip": "Only check this for the first attack after that Heavy Stun. The selected skill must be the one receiving the boost.",
+      "visibility": {"if_mod": ["GuidedHandBoostWindow"]},
+      "verified": true,
+      "effects": [{"target": "player", "name": "Condition:NextAttackAfterHeavyStunningRareOrUnique", "mod_type": "FLAG", "value_bool": true}]
+    },
+    {
+      "var": "conditionHitOnLowLifePast8Seconds",
+      "input_type": "check",
+      "section": "When In Combat",
+      "label": "Hit by an enemy while on Low Life in the last 8 seconds?",
+      "tooltip": "Your Life when hit determines the bonus. You may have recovered since then.",
+      "visibility": {"if_cond": ["HitOnLowLifePast8Seconds"]},
+      "verified": true,
+      "effects": [{"target": "player", "name": "Condition:HitOnLowLifePast8Seconds", "mod_type": "FLAG", "value_bool": true}]
+    },
+    {
+      "var": "multiplierEnemyIgnitedByYouSeconds",
+      "input_type": "count_allow_zero",
+      "section": "When In Combat",
+      "label": "Total seconds you have Ignited this enemy",
+      "tooltip": "Count full seconds of Ignite from you on this enemy. Overlapping Ignites count once. Melting Flames caps at 10%.",
+      "visibility": {"if_mult": ["EnemyIgnitedByYouSeconds"]},
+      "verified": true,
+      "effects": [{"target": "player", "name": "Multiplier:EnemyIgnitedByYouSeconds", "mod_type": "BASE", "value": {"kind": "input"}}]
+    },
+    {
+      "var": "nearestShadeLife",
+      "input_type": "count_allow_zero",
+      "section": "When In Combat",
+      "label": "Life remaining on your nearest Shade",
+      "tooltip": "Enter the current Life of the nearest Shade before the hit. Leave blank or zero if none is present.",
+      "visibility": {"if_mod": ["TakenFromShadeBeforeYou"]},
+      "verified": true,
+      "effects": [{"target": "player", "name": "NearestShadeLife", "mod_type": "BASE", "value": {"kind": "input"}}]
+    },
+    {
+      "var": "missingEnergyShieldBeforeDodgeRoll",
+      "input_type": "count_allow_zero",
+      "section": "When In Combat",
+      "label": "Energy Shield missing before a Dodge Roll",
+      "tooltip": "Used for the Guard granted by a single Dodge Roll. This does not change current Energy Shield.",
+      "visibility": {"if_mod": ["GuardOnRollMissingESPercent"]},
+      "verified": true,
+      "effects": [{"target": "player", "name": "MissingEnergyShieldBeforeDodgeRoll", "mod_type": "BASE", "value": {"kind": "input"}}]
+    },
+    {
       "var": "conditionBoostedKillingBlowPast8Seconds",
       "input_type": "check",
       "section": "When In Combat",

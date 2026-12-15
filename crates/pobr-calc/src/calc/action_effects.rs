@@ -15,6 +15,10 @@ pub struct ActionEffects {
     pub banner_removes_damaging_ailments: bool,
     pub final_strikes_in_succession: f64,
     pub guard_on_block_percent: f64,
+    pub guard_on_savage_hit: f64,
+    pub dodge_roll_life_sacrifice: f64,
+    pub dodge_roll_guard_from_life: f64,
+    pub dodge_roll_guard_from_missing_es: f64,
     pub guard_on_block_duration: f64,
     pub deflected_hit_light_stun_immunity: bool,
     pub enemy_stealth_detection_range_modifier: f64,
@@ -80,6 +84,18 @@ pub(super) fn calculate(env: &mut Env) {
     // A Valour grant requires at least one nearby Rare or Unique. Its value
     // is independent of their count and of the selected skill's Glory cost.
     effects.valour_per_rare_or_unique_interval = base("ValourPerRareOrUniqueInterval");
+
+    // These are potential grants from separate events. In particular a
+    // Savage Hit cannot be mitigated by the Guard that it creates.
+    let cap = super::utility::guard_cap(db, cfg, out.life).1;
+    effects.guard_on_savage_hit = recovered(out.life, base("GuardOnSavageHitPercent")).min(cap);
+    if !cfg.condition("CannotDodgeRoll") && !db.flag(cfg, "Condition:CannotDodgeRoll") {
+        let missing = base("MissingEnergyShieldBeforeDodgeRoll").min(out.energy_shield);
+        effects.dodge_roll_guard_from_missing_es =
+            recovered(missing, base("GuardOnRollMissingESPercent")).min(cap);
+        effects.dodge_roll_life_sacrifice = recovered(out.life, base("SacrificeLifeOnRollPercent"));
+        effects.dodge_roll_guard_from_life = effects.dodge_roll_life_sacrifice.min(cap);
+    }
 
     // Both effects describe a single event. The base is the amount blocked
     // or the damaging enemy hit, never the character's average incoming DPS.

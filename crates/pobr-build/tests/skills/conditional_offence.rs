@@ -564,3 +564,57 @@ fn presence_hit_damage_uses_the_displayed_radius_and_includes_its_boundary() {
     close(extended, 1.37);
     close(test(60, true).1, 1.0);
 }
+
+#[test]
+fn season_events_melting_flames_counts_only_the_targets_previous_ignited_seconds() {
+    let lines = [
+        "Enemies Ignited by you permanently take 1% increased Fire Damage for each second they have ever been Ignited by you, up to a maximum of 10%",
+    ];
+    for (skill, fire) in [("FireballPlayer", true), ("IceNovaPlayer", false)] {
+        for (seconds, inc) in [
+            (-1.0, 0.0),
+            (0.0, 0.0),
+            (4.0, 4.0),
+            (10.0, 10.0),
+            (15.0, 10.0),
+        ] {
+            let b = build(
+                skill,
+                "",
+                &format!(
+                    r#"<Input name="multiplierEnemyIgnitedByYouSeconds" number="{seconds}"/>"#
+                ),
+            );
+            let base = calc(&b, data(), &[]);
+            let out = calc(&b, data(), &lines);
+            close(
+                out.dps / base.dps,
+                if fire { 1.0 + inc / 100.0 } else { 1.0 },
+            );
+            if fire && base.ignite_dps > 0.0 {
+                close(out.ignite_dps / base.ignite_dps, 1.0 + inc / 100.0);
+            }
+        }
+    }
+    let b = build(
+        "FireballPlayer",
+        "",
+        r#"<Input name="conditionEnemyIgnited" boolean="true"/>"#,
+    );
+    close(calc(&b, data(), &[]).dps, calc(&b, data(), &lines).dps);
+}
+
+#[test]
+fn season_events_explosive_impact_requires_a_burning_kill_and_never_grants_main_skill_dps() {
+    let mut b = build("FireballPlayer", "", "");
+    b.tree=parse_build(r#"<PathOfBuilding2><Tree activeSpec="1"><Spec nodes="21206" treeVersion="1_0"/></Tree></PathOfBuilding2>"#).unwrap().tree;
+    let base = calc(&b, data(), &[]);
+    assert_eq!(base.explode_chance, 0.0);
+    b.config.conditions.insert("EnemyBurning".into(), true);
+    let burning = calc(&b, data(), &[]);
+    close(burning.explode_chance, 5.0);
+    close(burning.dps, base.dps);
+    b.config.conditions.clear();
+    b.config.conditions.insert("EnemyIgnited".into(), true);
+    close(calc(&b, data(), &[]).explode_chance, 5.0);
+}

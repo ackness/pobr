@@ -12,6 +12,136 @@
   },
   "entries": [
     {
+      "id": "critical_armour_break",
+      "pattern": "^critical hits break (\\d+)% increased armour$",
+      "mods": [{"name": "CriticalArmourBreak", "type": "INC", "value": "$1"}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "armour_break_+%_on_critical_strikes",
+      "source_note": "Critical Armour Break (19802). The increase affects the critical share of each flat or damage-derived contribution before the rarity multiplier.",
+      "examples": ["Critical Hits Break 25% increased Armour"]
+    },
+    {
+      "id": "melting_flames_ignite_history",
+      "pattern": "^enemies ignited by you permanently take 1% increased fire damage for each second they have ever been ignited by you, up to a maximum of 10%$",
+      "mods": [{"name": "EnemyModifier", "type": "LIST", "value": {"mods": [{"name": "FireDamageTaken", "type": "INC", "value": 1, "tags": [{"type": "Multiplier", "var": "EnemyIgnitedByYouSeconds", "limit": 10}]}]}, "tags": [{"type": "Condition", "var": "Effective"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "permanent_fire_damage_+%_per_second_of_ignite_up_to_10%",
+      "source_note": "Melting Flames (43939) counts accumulated time on this target, including after Ignite expires. Do not derive time from current Ignite or stack count.",
+      "examples": ["Enemies Ignited by you permanently take 1% increased Fire Damage for each second they have ever been Ignited by you, up to a maximum of 10%"]
+    },
+    {
+      "id": "pain_attunement_low_life_hit",
+      "pattern": "^deal 20% more damage for 8 seconds when you are hit by an enemy when on low life$",
+      "mods": [{"name": "Damage", "type": "MORE", "value": 20, "tags": [{"type": "Condition", "var": "HitOnLowLifePast8Seconds"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "keystone_pain_attunement (55048)",
+      "source_note": "Life at the qualifying hit matters. Current low life and an unrelated recent hit do not establish this event.",
+      "examples": ["Deal 20% more Damage for 8 seconds when you are Hit by an Enemy when on Low Life"]
+    },
+    {
+      "id": "impenetrable_shell_distant_hits",
+      "pattern": "^defend with 150% of armour against hits from enemies that are further than 6m away$",
+      "mods": [{"name": "ArmourDefenseAgainstDistantHits", "type": "BASE", "value": 50}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "defend_with_%_armour_against_hits_from_distance_greater_than_6m",
+      "source_note": "Impenetrable Shell (65023). Apply the strongest eligible defence percentage strictly beyond 60 distance units.",
+      "examples": ["Defend with 150% of Armour against Hits from Enemies that are further than 6m away"]
+    },
+    {
+      "id": "empowered_attacks_impale",
+      "pattern": "^hits with empowered attacks impale$",
+      "mods": [{"name": "ImpalesOnHit", "type": "BASE", "value": 1, "flags": ["Attack", "Hit"], "tags": [{"type": "Condition", "var": "Empowered"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "empowered_attacks_inflict_impale_X_times_on_hit",
+      "source_note": "Weapon Mastery: Malice (8478). A qualifying hit inflicts one Impale and cannot extract it on that hit.",
+      "examples": ["Hits with Empowered Attacks Impale"]
+    },
+    {
+      "id": "explosive_impact_burning_kill",
+      "pattern": "^burning enemies you kill have a (\\d+)% chance to explode, dealing a tenth of their maximum life as fire damage$",
+      "mods": [{"name": "EnemyExplodeChance", "type": "BASE", "value": "$1", "tags": [{"type": "Condition", "var": "EnemyBurning"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "explode_burning_enemies_for_10%_life_as_fire_on_kill_chance_%",
+      "source_note": "Explosive Impact (21206). Only the chance for a burning kill is known. No kill frequency or damage to the primary target is assumed.",
+      "examples": ["Burning Enemies you kill have a 5% chance to Explode, dealing a tenth of their maximum Life as Fire Damage"]
+    },
+    {
+      "id": "recoup_from_open_weakness",
+      "pattern": "^(\\d+)% of damage taken from enemies with an open weakness recouped as life$",
+      "mods": [{"name": "LifeRecoup", "type": "BASE", "value": "$1", "tags": [{"type": "Condition", "var": "EnemyHasOpenWeakness"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "recoup_%_of_damage_taken_from_enemies_with_open_weakness_as_life",
+      "source_note": "Only the attacking enemy's actual Open Weakness qualifies.",
+      "examples": ["100% of damage taken from enemies with an Open Weakness Recouped as Life"]
+    },
+    {
+      "id": "guard_on_savage_hit",
+      "pattern": "^gain guard equal to (\\d+)% of maximum life for 4 seconds on taking savage hit$",
+      "mods": [{"name": "GuardOnSavageHitPercent", "type": "BASE", "value": "$1"}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "gain_guard_%_of_maximum_life_for_4_seconds_on_taking_savage_hit",
+      "source_note": "Four-second grant after a Savage Hit. The hit that triggers it cannot be mitigated by the grant.",
+      "examples": ["Gain Guard equal to 10% of maximum Life for 4 seconds on taking Savage Hit"]
+    },
+    {
+      "id": "guard_from_missing_es_on_roll",
+      "pattern": "^gain guard equal to (\\d+)% of missing energy shield for 4 seconds when you dodge roll$",
+      "mods": [{"name": "GuardOnRollMissingESPercent", "type": "BASE", "value": "$1"}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "gain_guard_equal_to_%_of_your_missing_energy_shield_for_4_seconds_on_dodge_roll",
+      "source_note": "Four-second grant per roll using the stated deficit before the roll, capped at maximum Energy Shield.",
+      "examples": ["Gain Guard equal to 10% of missing Energy Shield for 4 seconds when you Dodge Roll"]
+    },
+    {
+      "id": "sacrifice_life_for_guard_on_roll",
+      "pattern": "^sacrifice (\\d+)% of maximum life to gain that much guard when you dodge roll$",
+      "mods": [{"name": "SacrificeLifeOnRollPercent", "type": "BASE", "value": "$1"}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "sacrifice_%_life_to_gain_as_guard_on_dodge_roll",
+      "source_note": "Display the Life required for one successful sacrifice and its potential Guard. Never subtract it from the persistent Life pool.",
+      "examples": ["Sacrifice 10% of maximum Life to gain that much Guard when you Dodge Roll"]
+    },
+    {
+      "id": "culture_selection_instruction",
+      "pattern": "^choose a culture from which to learn and unlock passive benefits$",
+      "mods": [],
+      "batch": "S0",
+      "verified": false,
+      "game_source": "dummy_display_weaponmaster_culture",
+      "source_note": "Traditions of Combat (34566) is an instruction. The allocated culture nodes (37, 1718, 49874) supply their own modifiers.",
+      "examples": ["Choose a culture from which to learn and unlock passive benefits"]
+    },
+    {
+      "id": "cadigan_forge_heading",
+      "pattern": "^you infiltrated the forges of kalguur, and returned with the secrets of runeforging:$",
+      "mods": [],
+      "batch": "S0",
+      "verified": false,
+      "game_source": "dummy_display_cadigans_forge",
+      "source_note": "Heading on node 15622. The separate lines for body armour, skill cost and reservation are evaluated independently.",
+      "examples": ["You infiltrated the forges of Kalguur, and returned with the secrets of Runeforging:"]
+    },
+    {
       "id": "onslaught_on_boosted_killing_blow",
       "pattern": "^gain onslaught for 8 seconds on killing blow with boosted skills$",
       "mods": [{"name": "Condition:Onslaught", "type": "FLAG", "value": true, "tags": [{"type": "Condition", "var": "BoostedKillingBlowPast8Seconds"}]}],

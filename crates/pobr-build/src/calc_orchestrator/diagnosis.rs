@@ -252,6 +252,13 @@ pub const READ_UNDER_A_STATE: &[(&str, ReadGate)] = &[
     ),
     // `calc::taken::armour_defence` uses the enemy hit category and critical hit state.
     (
+        "ArmourDefenseAgainstDistantHits",
+        ReadGate {
+            state: Cow::Borrowed("the attacking enemy is farther than six metres away"),
+            config_option: Some(Cow::Borrowed("enemyDistance")),
+        },
+    ),
+    (
         "ArmourDefenseAgainstProjectileAttacks",
         ReadGate {
             state: Cow::Borrowed("the incoming enemy hit is a projectile attack"),

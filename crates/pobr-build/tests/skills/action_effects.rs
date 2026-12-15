@@ -897,3 +897,97 @@ fn fearful_paralysis_scales_intimidate_once_across_sources() {
         assert!((session.output().dps / control - (1.0 + magnitude / 100.0)).abs() < 1e-9);
     }
 }
+
+#[test]
+fn season_events_pain_attunement_tracks_life_at_the_hit_not_current_life() {
+    let mut b = fixture("FireballPlayer", "55048", 1);
+    let base = run(&b, &[]).output().dps;
+    b.config.conditions.insert("LowLife".into(), true);
+    b.config.conditions.insert("BeenHitRecently".into(), true);
+    assert_eq!(run(&b, &[]).output().dps, base);
+    b.config.conditions.clear();
+    b.config.raw_inputs.values.insert(
+        "conditionHitOnLowLifePast8Seconds".into(),
+        ConfigInputValue::Bool(true),
+    );
+    let active = run(&b, &[]);
+    assert!(!active.config().condition("LowLife"));
+    assert!(!active.config().condition("BeenHitRecently"));
+    assert!((active.output().dps / base - 1.2).abs() < 1e-6);
+    b.config
+        .conditions
+        .insert("HitOnLowLifePast8Seconds".into(), true);
+    b.config.raw_inputs.values.insert(
+        "conditionHitOnLowLifePast8Seconds".into(),
+        ConfigInputValue::Bool(false),
+    );
+    assert_eq!(run(&b, &[]).output().dps, base);
+}
+
+#[test]
+fn season_events_empowered_attacks_store_impale_damage_without_assuming_an_extraction() {
+    let mut b = fixture("Melee2HMacePlayer", "8478", 1);
+    let check =
+        |build: &Build| pobr_build::display_value(run(build, &[]).output(), "ImpaleDamagePerStack");
+    assert_eq!(check(&b), 0.0);
+    b.config
+        .raw_inputs
+        .values
+        .insert("conditionEmpowered".into(), ConfigInputValue::Bool(true));
+    let s = run(&b, &[]);
+    let value = check(&b);
+    assert!(value > 0.0);
+    assert!((value / s.output().total_hit_avg - 0.30).abs() < 1e-6);
+    assert_eq!(
+        pobr_build::display_value(s.output(), "ImpalesExtractedPerHit"),
+        0.0
+    );
+    let mut spell = fixture("EtherealKnivesPlayer", "", 1);
+    spell.config = b.config.clone();
+    let control = check(&spell);
+    spell.tree = b.tree;
+    assert_eq!(check(&spell), control);
+}
+
+#[test]
+fn season_events_guard_amounts_do_not_inflate_permanent_hit_pools() {
+    let b = fixture("FireballPlayer", "", 1);
+    let lines = [
+        "Gain Guard equal to 10% of maximum Life for 4 seconds on taking Savage Hit",
+        "Sacrifice 10% of maximum Life to gain that much Guard when you Dodge Roll",
+        "Gain Guard equal to 10% of missing Energy Shield for 4 seconds when you Dodge Roll",
+    ];
+    let baseline = run(&b, &[]);
+    let session = run(&b, &lines);
+    let out = session.output();
+    let stat = |key| pobr_build::display_value(out, key);
+    assert_eq!(stat("GuardOnSavageHit"), (out.life * 0.1).floor());
+    assert_eq!(stat("DodgeRollLifeSacrifice"), (out.life * 0.1).floor());
+    assert_eq!(
+        stat("DodgeRollGuardFromLife"),
+        stat("DodgeRollLifeSacrifice")
+    );
+    assert_eq!(stat("DodgeRollGuardFromMissingES"), 0.0);
+    assert_eq!(out.life, baseline.output().life);
+    assert_eq!(out.total_ehp, baseline.output().total_ehp);
+    let mut b = b;
+    b.config.raw_inputs.values.insert(
+        "missingEnergyShieldBeforeDodgeRoll".into(),
+        ConfigInputValue::Number(99999.0),
+    );
+    let over = run(&b, &[lines[2], "+500 to maximum Energy Shield"]);
+    assert!(over.output().energy_shield > 0.0);
+    assert_eq!(
+        pobr_build::display_value(over.output(), "DodgeRollGuardFromMissingES"),
+        (over.output().energy_shield * 0.1).floor()
+    );
+    b.config.raw_inputs.values.insert(
+        "missingEnergyShieldBeforeDodgeRoll".into(),
+        ConfigInputValue::Number(123.0),
+    );
+    let partial = run(&b, &[lines[2], "+500 to maximum Energy Shield"]);
+    assert_eq!(
+        pobr_build::display_value(partial.output(), "DodgeRollGuardFromMissingES"),
+        12.0
+    );
+}
