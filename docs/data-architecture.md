@@ -146,6 +146,11 @@ RePoE 发布 ───┐
     只接受稳定 Id 存在且源英文与目标英文逐字相等的记录，不能把 Id 当英文，也不能用源表反造目标映射。
     译文写入 `i18n/<locale>/display_texts.json` 的同名作用域，值为 `[目标英文原文, 译文原文]`，两者均保留原文。
     新增成员或英文匹配不赋予来源发布资格，也不认证未知的源补丁／服别。
+- **宝石显示补译。** 语言包可在 `display_texts.json` 的 `PoBR.BaseItemTypes.Name`、
+  `PoBR.ActiveSkills.Description` 和 `PoBR.GemEffects.SupportText` 中附带经复核的补译。
+  客户端译文优先。补译按稳定 ID 和完全一致的原文匹配，仅供展示，不能用于导入时反查宝石。
+  指令宝石没有自身说明时，`PoBR.Command.ShortDescription` 按宝石变体 ID 提供关联技能的英文短说明及译文。
+  关联由语言包按 facts 摘要锁定。多个变体不一致时不显示短说明。
 - **寻址。** Release 产物按 `repository` + `tag` + `asset` 下载（匿名 HTTPS；私有仓库设
   `POBR_RELEASE_TRANSPORT=gh` 用 `gh` 的登录），按锁中的字节数与 SHA-256 校验后按内容缓存。
   已锁定的旧 `handoff/*` 产物继续按 40 位 commit SHA + 路径浅拉取；这些 tag 保活被钉住的 commit，不得删除或移动，

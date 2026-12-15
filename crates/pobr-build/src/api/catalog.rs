@@ -350,6 +350,10 @@ pub struct GemCatalogEntry {
     /// The Simplified Chinese name (the `i18n/zh-CN/base_items.json`
     /// sidecar, transcribed from the China-server dictionary; `null` if missing).
     pub name_zh_cn: Option<String>,
+    /// Name from a reviewed display supplement, never an import alias.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-rs", ts(optional))]
+    pub supplemented_name: Option<bool>,
     /// The gem's colour (`"str"` red / `"dex"` green / `"int"` blue; `null`
     /// if unknown), used for category filtering.
     #[cfg_attr(
@@ -379,6 +383,10 @@ pub struct GemCatalogEntry {
 pub struct EffectForms {
     pub skill_id: String,
     pub stat_sets: Vec<SkillForm>,
+    /// English source of the localized effect name, for matching section labels.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-rs", ts(optional))]
+    pub effect_name: Option<String>,
     /// Localized active effect names when a secondary effect has no gem of its own.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-rs", ts(optional))]
@@ -461,6 +469,7 @@ fn effect_forms(data: &BuildData, skill_id: &str) -> EffectForms {
         })
         .collect();
     EffectForms {
+        effect_name: None,
         skill_id: skill_id.into(),
         stat_sets,
         name_zh_cn: None,
@@ -593,6 +602,7 @@ pub fn gem_catalog_entries(
                 .unwrap_or_else(|| gem.id.clone()),
             name_zh_tw: zh_names.get(gem.id.as_str()).cloned(),
             name_zh_cn: cn_names.get(gem.id.as_str()).cloned(),
+            supplemented_name: None,
             colour: match gem.gem_colour {
                 Some(1) => Some("str"),
                 Some(2) => Some("dex"),

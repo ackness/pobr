@@ -1,6 +1,6 @@
 import { localizedName } from './chinese';
 import type { GemCatalogEntry } from '../api/types';
-import { damageTypeLabel, t, type Lang, type UiKey } from './i18n';
+import { damageTypeLabel, messages, t, type Lang, type UiKey } from './i18n';
 import {
   gemDisplayNameWith,
   isSyntheticSkill,
@@ -211,6 +211,35 @@ export function markUntranslated(name: string, original: string, lang: Lang): st
   return markUntranslatedWith(name, original, lang, t);
 }
 
+// A secondary effect can be granted by several gems. Resolve a real section
+// through its own effect or a matching parent title, only on agreement.
+function linkedFormName(label: string, id: string, lang: Lang, catalog: ReadonlyMap<string, GemCatalogEntry>): string | undefined {
+  const names = new Set<string>();
+  const matching = /^(Malignant Growth) \(\[Matching\|([SA])\]\)$/.exec(label);
+  const untiered = (title: string) => normalizeGemName(title).replace(/ [IVX]+$/, '');
+  for (const gem of catalog.values()) {
+    const form = gem.effect_forms?.find(effect => effect.skill_id === id
+      && effect.stat_sets.some(section => section.id === id && section.label === label));
+    if (!form) continue;
+    if (matching) {
+      const base = [...catalog.values()].filter(entry => entry.name === matching[1]);
+      if (base.length !== 1) return;
+      const title = localizedName(lang, '', base[0].name_zh_cn, base[0].name_zh_tw);
+      if (!title || title === matching[1]) return;
+      const detail = messages(lang, 'gemTag')[matching[2] === 'S' ? 'Spell' : 'Attack'];
+      return t(lang, 'format.parenthetical', { label: title, detail });
+    }
+    if (form.effect_name === label) {
+      const name = localizedName(lang, '', form.name_zh_cn, form.name_zh_tw);
+      if (name && name !== label) names.add(name);
+    } else if (untiered(gem.name).toLowerCase() === label.toLowerCase()) {
+      const parent = localizedName(lang, '', gem.name_zh_cn, gem.name_zh_tw);
+      if (parent && parent !== gem.name) names.add(untiered(parent));
+    }
+  }
+  return names.size === 1 ? [...names][0] : undefined;
+}
+
 /** Forms share the gem/effect resolver before falling back to the original label. */
 export function skillFormName(label: string, id: string, lang: Lang, catalog: ReadonlyMap<string, GemCatalogEntry>): string {
   if (lang === 'en-US') return normalizeGemName(label);
@@ -224,6 +253,8 @@ export function skillFormName(label: string, id: string, lang: Lang, catalog: Re
     if (SKILL_FORM_DAMAGE_TYPES.has(label)) return damageTypeLabel(lang, label);
     if (Object.hasOwn(SKILL_FORM_KEYS, label)) return t(lang, SKILL_FORM_KEYS[label as keyof typeof SKILL_FORM_KEYS]);
   }
+  const linked = linkedFormName(label, id, lang, catalog);
+  if (linked) return linked;
   const fallback = normalizeGemName(label);
   return catalog.size ? markUntranslated(fallback, fallback, lang) : fallback;
 }

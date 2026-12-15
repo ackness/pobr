@@ -240,6 +240,15 @@ export function nativeGemNames(
         result[catalog.locale === 'zh-CN' ? 'name_zh_cn' : 'name_zh_tw'] = name ?? entry.name;
       }
     }
+    if (![result.name_zh_cn, result.name_zh_tw].some(name => name?.trim() && name !== entry.name)) {
+      for (const catalog of catalogs) {
+        const scope = catalog.scopes['PoBR.BaseItemTypes.Name'];
+        const name = scope && linkedName(scope, ids, entry.name);
+        if (!name) continue;
+        result[catalog.locale === 'zh-CN' ? 'name_zh_cn' : 'name_zh_tw'] = name;
+        result.supplemented_name = true;
+      }
+    }
     return result;
   });
 }

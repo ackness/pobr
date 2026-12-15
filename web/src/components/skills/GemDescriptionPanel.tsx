@@ -63,6 +63,7 @@ export function GemDescriptionPanel({ gem, index, lang, onAdd, descriptionId, co
   const manaChanged = item?.manaBefore !== undefined && item.manaAfter !== undefined && Math.abs(item.manaAfter - item.manaBefore) > 1e-4;
   return <section className="gem-description-panel" aria-label={tt('picker.description')}>
     <strong className="gem-description-name">{name}{showEnglishName && <> / <span lang="en">{englishName}</span></>}</strong>
+    {showEnglishName && gem.supplemented_name && <small className="gem-description-original">{tt('picker.supplementName')}</small>}
     {comparison && <div className="gem-compare-detail" data-status={item?.status ?? (comparison.pending ? 'pending' : 'idle')}>
       <div className="gem-compare-detail-head">
         <span>{tt('picker.comparePreviewLabel')}</span>
@@ -112,6 +113,8 @@ export function GemDescriptionPanel({ gem, index, lang, onAdd, descriptionId, co
       </>}
     </div>}
     {description ? <div className="gem-description-copy">
+      {description.command && <small className="gem-description-original">{tt('picker.commandSummary')}</small>}
+      {description.supplement && <small className="gem-description-original">{tt('picker.supplementText')}</small>}
       {description.english && lang !== 'en-US' && <small className="gem-description-original">{tt('picker.originalText')}</small>}
       <p id={descriptionId} className="gem-description-text" lang={description.lang}>{description.text}</p>
     </div> : <p className="skills-hint">{supportText(lang, 'descriptionUnavailable')}</p>}

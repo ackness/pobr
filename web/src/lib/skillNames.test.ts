@@ -116,6 +116,27 @@ test('official gem names take precedence over a section label and conflicting na
   expect(skillFormName('Strikes', 'unknown', 'zh-TW', gems)).toBe('Strikes（尚未翻譯）');
 });
 
+test('only identical section and effect identities use a child name, an untiered parent or a matching category', () => {
+  const form = (id: string, label: string) => ({
+    skill_id: id, stat_sets: [{ index: 1, id, label, stage: null }],
+  });
+  const spell = 'Malignant Growth ([Matching|S])', attack = 'Malignant Growth ([Matching|A])';
+  const gem = { ...wind, name: 'Malignant Growth', name_zh_cn: '恶性生长', name_zh_tw: '惡性生長',
+    effect_forms: [form('SpellEffect', spell), form('AttackEffect', attack),
+      { ...form('Child', 'Child name'), effect_name: 'Child name', name_zh_cn: '子技能' }] };
+  const tier = { ...wind, skill_id: 'Support', name: 'Fan The Flames II', name_zh_cn: '煽风点火 II',
+    effect_forms: [form('Triggered', 'Fan the Flames')] };
+  const map = new Map<string, GemCatalogEntry>([[gem.skill_id, gem], [tier.skill_id, tier]]);
+  expect(skillFormName(spell, 'SpellEffect', 'zh-CN', map)).toBe('恶性生长（法术）');
+  expect(skillFormName(attack, 'AttackEffect', 'zh-TW', map)).toBe('惡性生長（攻擊）');
+  expect(skillFormName(spell, 'AttackEffect', 'zh-CN', map)).toContain('未翻译');
+  expect(skillFormName('Child name', 'Child', 'zh-CN', map)).toBe('子技能');
+  expect(skillFormName('Different name', 'Child', 'zh-CN', map)).toContain('未翻译');
+  expect(skillFormName('Fan the Flames', 'Triggered', 'zh-CN', map)).toBe('煽风点火');
+  map.set('Other', { ...tier, skill_id: 'Other', name_zh_cn: '另一译名' });
+  expect(skillFormName('Fan the Flames', 'Triggered', 'zh-CN', map)).toContain('未翻译');
+});
+
 test('section matching preserves unknown compound labels and the loading fallback', () => {
   const label = 'Malignant Growth ([Matching|S])';
   expect(skillFormName(label, 'unknown', 'zh-CN', catalog)).toBe(`${label}（未翻译）`);

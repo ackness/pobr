@@ -14,6 +14,16 @@ const catalog = (scopes: NativeDisplayTexts['scopes'], locale: 'zh-CN' | 'zh-TW'
 });
 const link = { id: 'Gem/Fire', granted_effect_id: 'Effect' };
 
+test('display-only gem names are exact and yield to an existing translation in either script', () => {
+  const fallback = catalog({ 'PoBR.BaseItemTypes.Name': { [link.id]: ['Fire', '烈火'] } });
+  const missing = { ...gem, name_zh_cn: null, name_zh_tw: null };
+  expect(nativeGemNames([missing], [link], [], [fallback])[0]).toMatchObject({ name_zh_cn: '烈火', supplemented_name: true });
+  const renamed = { ...missing, name: 'Fire II' };
+  expect(nativeGemNames([renamed], [link], [], [fallback])).toEqual([renamed]);
+  const tw = catalog({ 'BaseItemTypes.Name': { [link.id]: ['Fire', '火焰'] } }, 'zh-TW');
+  expect(nativeGemNames([missing], [link], [], [fallback, tw])).toEqual([{ ...missing, name_zh_tw: '火焰' }]);
+});
+
 test('gem names follow stable links, overlay membership and current English, including secondary display aliases', () => {
   const source = catalog({ 'BaseItemTypes.Name': { 'Gem/Fire': ['Fire', '烈火'], 'Item/Fire': ['Fire', '别的物品'] } });
   const entries = nativeGemNames([gem], [{ ...link, granted_effect_id: 'OldEffect' }],

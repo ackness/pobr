@@ -369,6 +369,15 @@ pub fn gem_descriptions(
                     catalog.scopes.get(key).cloned().unwrap_or_default(),
                 );
             }
+            for key in [
+                "PoBR.ActiveSkills.Description",
+                "PoBR.GemEffects.SupportText",
+                "PoBR.Command.ShortDescription",
+            ] {
+                if let Some(rows) = catalog.scopes.get(key).filter(|rows| !rows.is_empty()) {
+                    projected.insert(key.to_string(), rows.clone());
+                }
+            }
             GemDescriptionCatalog {
                 locale: catalog.locale,
                 scopes: projected,
@@ -434,6 +443,7 @@ fn localize_secondary_effects(
                 && name != english
                 && !name.contains(['{', '}', '<', '>', '[', ']'])
             {
+                form["effect_name"] = Value::String(english.to_owned());
                 form[key] = Value::String(name.to_owned());
             }
         }
@@ -514,6 +524,28 @@ pub fn apply_native_gem_names(
             // international name can safely replace it via script conversion.
             if obj.get("name_zh_cn").and_then(Value::as_str) == Some(&english) {
                 obj.insert("name_zh_cn".into(), Value::Null);
+            }
+        }
+        // Prefer either verified script over a display-only supplement.
+        if ["name_zh_cn", "name_zh_tw"].iter().any(|key| {
+            obj.get(*key)
+                .and_then(Value::as_str)
+                .is_some_and(|s| !s.trim().is_empty() && s != english)
+        }) {
+            continue;
+        }
+        for catalog in catalogs {
+            let Some(scope) = catalog.scopes.get("PoBR.BaseItemTypes.Name") else {
+                continue;
+            };
+            let field = match catalog.locale.as_str() {
+                "zh-CN" => "name_zh_cn",
+                "zh-TW" => "name_zh_tw",
+                _ => continue,
+            };
+            if let LinkedName::Resolved(text) = linked_name(scope, &ids, &english) {
+                obj.insert(field.to_owned(), Value::String(text.to_owned()));
+                obj.insert("supplemented_name".into(), Value::Bool(true));
             }
         }
     }

@@ -153,7 +153,10 @@ fn class_names_and_gem_descriptions_match_web_contracts() {
         json!({
             "Characters.Name": { "Warrior": ["Warrior", null] },
             "Ascendancy.Name": { "Warrior1": ["Titan", "泰坦"] },
-            "ActiveSkills.Description": { "active": ["Cast a [Spell].", "施放一个[Spell|法术]。"] }
+            "ActiveSkills.Description": { "active": ["Cast a [Spell].", "施放一个[Spell|法术]。"] },
+            "PoBR.GemEffects.SupportText": {"variant": ["Support", "辅助说明"]},
+            "PoBR.Command.ShortDescription": {"command": ["Command", "命令侍从"]},
+            "PoBR.BaseItemTypes.Name": {"Gem": ["Support", "补译名称"]}
         }),
     );
     let game = memory_game(
@@ -275,6 +278,7 @@ fn class_names_and_gem_descriptions_match_web_contracts() {
     assert_eq!(entries[2]["name_zh_cn"], "辅助");
     let forms = &entries[2]["effect_forms"];
     assert_eq!(forms[0]["name_zh_tw"], "施放");
+    assert_eq!(forms[0]["effect_name"], "Cast");
     assert!(forms[1].get("name_zh_tw").is_none());
     assert!(forms[2].get("name_zh_tw").is_none());
     assert!(entries[3]["effect_forms"][0].get("name_zh_tw").is_none());
@@ -293,6 +297,18 @@ fn class_names_and_gem_descriptions_match_web_contracts() {
         assert!(rows[0]["effect_forms"][0].get("name_zh_tw").is_none());
     }
 
+    let mut missing = vec![
+        json!({"skill_id":"Support","name":"Support"}),
+        json!({"skill_id":"Support","name":"Renamed"}),
+        json!({"skill_id":"Support","name":"Support","name_zh_tw":"輔助"}),
+    ];
+    apply_native_gem_names(&mut missing, &build, &catalogs);
+    assert_eq!(missing[0]["name_zh_cn"], "补译名称");
+    assert_eq!(missing[0]["supplemented_name"], true);
+    for row in &missing[1..] {
+        assert!(row.get("name_zh_cn").is_none());
+        assert!(row.get("supplemented_name").is_none());
+    }
     let index = gem_descriptions(&game, &build, || Ok(catalogs.clone()))
         .unwrap()
         .expect("gem_descriptions present");
@@ -306,6 +322,10 @@ fn class_names_and_gem_descriptions_match_web_contracts() {
             .contains_key("ActiveSkills.Description")
     );
     assert!(!index.catalogs[0].scopes.contains_key("Characters.Name"));
+    let scopes = &index.catalogs[0].scopes;
+    assert!(scopes.contains_key("PoBR.GemEffects.SupportText"));
+    assert!(scopes.contains_key("PoBR.Command.ShortDescription"));
+    assert!(!scopes.contains_key("PoBR.BaseItemTypes.Name"));
 }
 
 #[test]
