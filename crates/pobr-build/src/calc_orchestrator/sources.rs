@@ -274,8 +274,14 @@ impl SourceWriter {
         self.session.add_enemy_modifiers(modifiers)
     }
 
-    pub fn apply_enemy_exposure(&mut self, elements: [bool; 3], magnitude: f64) {
-        self.session.apply_enemy_exposure(elements, magnitude)
+    pub fn apply_enemy_exposure(
+        &mut self,
+        elements: [bool; 3],
+        magnitude: f64,
+        source: Option<&str>,
+    ) {
+        self.session
+            .apply_enemy_exposure_from(elements, magnitude, source)
     }
 
     pub fn record_unsupported_modifier_text(&mut self, text: String) {

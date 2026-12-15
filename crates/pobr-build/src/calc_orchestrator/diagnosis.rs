@@ -672,7 +672,7 @@ pobr_calc::define_pass_registry! {
         PluralityGreenSocketedSupports => "PluralityGreenSocketedSupports",
         PluralityBlueSocketedSupports => "PluralityBlueSocketedSupports",
         StolenKalguuranSkill => "StolenKalguuranSkill",
-        // `inject::inject_self_buff_exposure`: any enabled skill inflicts Incision.
+        // `inject::inject_skill_debuffs`: any enabled skill inflicts Incision.
         CanInflictIncision => "CanInflictIncision",
         // `inject::inject_enemy`: the config input of the same name.
         DisableEHPGainOnBlock => "DisableEHPGainOnBlock",

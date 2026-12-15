@@ -558,15 +558,34 @@ impl CalculationSession {
     ///
     /// [`reduce_enemy_exposure`]: super::setup_env::reduce_enemy_exposure
     pub fn apply_enemy_exposure(&mut self, elements: [bool; 3], magnitude: f64) {
-        for (on, (element, condition)) in elements.iter().zip(super::setup_env::EXPOSURE_ELEMENTS) {
-            if *on {
-                self.env.enemy.mod_db.add_list([Modifier::number(
+        self.apply_enemy_exposure_from(elements, magnitude, None);
+    }
+
+    /// Injected Exposure with the compatible effect modifiers of one skill.
+    pub fn apply_enemy_exposure_from(
+        &mut self,
+        elements: [bool; 3],
+        magnitude: f64,
+        source: Option<&str>,
+    ) {
+        for (on, (element, condition)) in elements
+            .into_iter()
+            .zip(super::setup_env::EXPOSURE_ELEMENTS)
+        {
+            if on {
+                let mut modifier = Modifier::number(
                     ModName::from(format!("{element}Exposure")),
                     ModType::Base,
                     magnitude,
                 )
                 .with_tag(crate::ModTag::condition(condition.as_str(), false))
-                .with_source("config exposure")]);
+                .with_source("config exposure");
+                if let Some(source) = source {
+                    modifier
+                        .tags
+                        .push(crate::ModTag::ExposureSource(source.to_owned()));
+                }
+                self.env.enemy.mod_db.add_mod(modifier);
             }
         }
     }

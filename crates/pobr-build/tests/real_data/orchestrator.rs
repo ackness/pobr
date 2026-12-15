@@ -8,7 +8,6 @@ use super::skill::buffs::{
 use super::skill::mods::{main_skill_modifiers, unselected_set_global_modifiers};
 use super::skill::resolve::{GemPropertyBonus, GemPropertyKind};
 use super::skill::triggers::{trigger_modifiers, trigger_source_stats};
-use super::stat_map::exposure_support_modifiers;
 use super::*;
 use super::{calculate_with_data, calculate_with_data_report, calculate_with_data_session};
 use crate::build::{Build, CharacterIdentity, SocketGroup};
@@ -769,14 +768,8 @@ pub fn support_buff_specs_maps_precision_accuracy_inc() {
     );
 }
 
-/// Extended detection for exposure hosts outside the main group: when the
-/// host itself carries no exposure debuff payload but the exposure ability
-/// comes from a support (Fire Exposure's
-/// `inflict_exposure_for_x_ms_on_ignite` → `flag("InflictExposure",
-/// on-Ignited)`, vendor SkillStatMap.lua:1701-1703), Potent Exposure's
-/// `<El>ExposureEffect` in the same group is still injected globally (vendor
-/// CalcPerform.lua:3196-3200 gates the exposure-source config on
-/// `HasMod(FLAG, "InflictExposure")`; oracle sorceress-stormweaver-comet: skillInc=20).
+/// Fire Exposure's ignite trigger makes its supported skill eligible for a
+/// configured Fire Exposure. Compare/debug retains Potent Exposure's full mapping.
 pub fn exposure_support_modifiers_detects_support_granted_inflict() {
     let data = repo_data();
     let aux = SocketGroup::new()
@@ -784,14 +777,25 @@ pub fn exposure_support_modifiers_detects_support_granted_inflict() {
         .with_gem_skill("SupportFireExposurePlayer", 1)
         .with_gem_skill("SupportPotentExposurePlayer", 1);
     let build = Build::new().add_socket_group(aux);
-    let mods = exposure_support_modifiers(&mut test_context(&data), &build, &data, None);
+    let mut context = test_context(&data);
+    let sources =
+        pobr_rules::skill_env::skill_exposures(&mut context.stat_map_ctx(), &build, &data, None);
+    assert!(
+        sources
+            .iter()
+            .any(|source| source.inflicts == [true, false, false])
+    );
+    let mods: Vec<_> = sources
+        .into_iter()
+        .flat_map(|source| source.modifiers)
+        .collect();
     let names: Vec<&str> = mods.iter().map(|m| m.name.as_str()).collect();
     for el in ["Fire", "Cold", "Lightning"] {
         let name = format!("{el}ExposureEffect");
         let m = mods
             .iter()
             .find(|m| m.name.as_str() == name)
-            .unwrap_or_else(|| panic!("{name} should be injected globally (got {names:?})"));
+            .unwrap_or_else(|| panic!("{name} should be retained for its source (got {names:?})"));
         assert_eq!(m.mod_type, ModType::Inc);
         assert_eq!(m.value.as_number(), Some(30.0), "Potent Exposure lv1 = 30");
     }
@@ -802,8 +806,9 @@ pub fn exposure_support_modifiers_detects_support_granted_inflict() {
             .with_gem_skill("SupportPotentExposurePlayer", 1),
     );
     assert!(
-        exposure_support_modifiers(&mut test_context(&data), &plain, &data, None).is_empty(),
-        "host with no exposure source: the Potent effect mod does not leak globally"
+        pobr_rules::skill_env::skill_exposures(&mut context.stat_map_ctx(), &plain, &data, None)
+            .is_empty(),
+        "host with no exposure source: the Potent effect mod has no Exposure application"
     );
 }
 

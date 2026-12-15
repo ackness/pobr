@@ -840,13 +840,14 @@ fn calculate_prepared_in_scope(
     // 4b/4b'/4b''. Aura·curse BuffSpec + support-granted buffs + herald presence count/conditions.
     inject_buffs_and_heralds(context, &mut session, scope);
 
-    // Mark's self offensive buff + non-main-group exposure supports.
-    inject_self_buff_exposure(
+    let exposure_sources = inject_skill_debuffs(
         context,
         &mut session,
-        build,
-        data,
-        ctx.main.main_skill.as_ref().map(|(_, g, _)| *g),
+        scope,
+        ctx.main
+            .main_skill
+            .as_ref()
+            .map(|(_, group, skill)| (*group, *skill)),
     );
 
     // 5/5a/5b. Enemy configuration (setup_enemy) + the config interpreter's enemy bucket + player-applied elemental exposure.
@@ -857,6 +858,7 @@ fn calculate_prepared_in_scope(
         options,
         ctx.enemy_tier,
         &ctx.resolved_config,
+        exposure_sources,
     );
 
     // 6. Extra global text (campaign rewards / debug overrides).

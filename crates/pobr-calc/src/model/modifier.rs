@@ -288,6 +288,8 @@ pub enum ModTag {
     /// offence / other global query semantics. The slot name is a stable slot
     /// ID (see `EquipmentSlot::id`).
     SlotName(String),
+    /// Links an Exposure application to effect modifiers on the same skill instance.
+    ExposureSource(String),
     /// Linear interpolation scaling by enemy distance (PoB2's `DistanceRamp`
     /// tag, ModStore.lua:574-590): the MORE/INC modifiers behind Close Combat
     /// / Far Combat / Point Blank / Far Shot and similar "melee/ranged damage
@@ -427,7 +429,7 @@ impl ModTag {
                 .is_some_and(|sn| names.iter().any(|n| n.eq_ignore_ascii_case(sn))),
             // Slot restriction is transparent to normal filtering (handled
             // explicitly by ModDb's per-slot query paths).
-            ModTag::SlotName(_) => true,
+            ModTag::SlotName(_) | ModTag::ExposureSource(_) => true,
         }
     }
 
@@ -622,6 +624,13 @@ pub fn mark_resistance_expansions<'a>(modifiers: impl Iterator<Item = &'a mut Mo
 }
 
 impl Modifier {
+    pub fn exposure_source(&self) -> Option<&str> {
+        self.tags.iter().find_map(|tag| match tag {
+            ModTag::ExposureSource(source) => Some(source.as_str()),
+            _ => None,
+        })
+    }
+
     pub fn number(name: impl Into<ModName>, mod_type: ModType, value: f64) -> Self {
         Self::new(name, mod_type, ModValue::Number(value))
     }
@@ -967,7 +976,8 @@ impl Modifier {
                 | ModTag::SkillTypes(_)
                 | ModTag::SkillTypesNeg(_)
                 | ModTag::SkillName { .. }
-                | ModTag::SlotName(_) => {}
+                | ModTag::SlotName(_)
+                | ModTag::ExposureSource(_) => {}
             }
         }
 

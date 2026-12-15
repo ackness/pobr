@@ -964,7 +964,10 @@ pub fn buff_skill_specs(
     let effect_stats = |skill_id: &str, level: u32, quality: u32, set_index: Option<u32>| {
         data.effect_stats_with_quality(skill_id, level, quality, set_index, use_alt_quality)
     };
+    let mut group_index = 0;
     groups.for_each_enabled_group(&mut |group| {
+        let group_idx = group_index;
+        group_index += 1;
         for (idx, gem) in group.gems.iter().enumerate() {
             let level_gem = if data
                 .effect(&gem.skill_id)
@@ -1080,10 +1083,21 @@ pub fn buff_skill_specs(
                         continue;
                     }
                     let first_copy = seen.insert(skill_id.to_string());
-                    // Keep the existing debuff selection. Ordinary player buffs
-                    // must reach the same-name strongest-modifier merger with
-                    // every usable copy, including its value and source.
-                    if (first_copy || has_chaos_dot) && !debuff_mods.is_empty() {
+                    // Each Exposure keeps its own raw magnitude until the
+                    // resistance pass compares the fully scaled sources.
+                    debuff_mods.retain_mut(|modifier| {
+                        if pobr_calc::calc::setup_env::is_exposure(modifier.name.as_str()) {
+                            modifier
+                                .tags
+                                .push(pobr_calc::ModTag::ExposureSource(exposure_source(
+                                    group_idx, idx, skill_id, 0,
+                                )));
+                            true
+                        } else {
+                            first_copy || has_chaos_dot
+                        }
+                    });
+                    if !debuff_mods.is_empty() {
                         specs.push(BuffSpec {
                             name: buff_skill_name(data, skill_id),
                             kind: BuffKind::Debuff,
@@ -1822,35 +1836,39 @@ pub fn warcry_skill_specs(
     specs
 }
 
-/// Injects the **exposure supports** of every non-main group: a group whose active
-/// skill produces a debuff-exposure payload (or carries an exposure-inflicting
-/// payload through itself/a compatible support) contributes its compatible supports'
-/// `*ExposureEffect` mods (matching vendor's exposure-source criterion
-/// `HasMod("FLAG", "InflictExposure")`, CalcPerform.lua:3196-3200).
-///
-/// `main_group_index` = the index of the main skill's group in the enabled-group
-/// enumeration order (skipped — the main group's own supports are already injected by
-/// the primary support path).
-pub fn exposure_support_modifiers(
+/// One application source and the compatible supports affecting its Exposure.
+pub struct SkillExposure {
+    pub source: String,
+    /// Elements that can use the configured magnitude. Direct debuffs supply
+    /// their own magnitude through the buff pass.
+    pub inflicts: [bool; 3],
+    pub modifiers: Vec<Modifier>,
+}
+
+fn exposure_source(group: usize, gem: usize, skill: &str, judgement: usize) -> String {
+    format!("{group}:{gem}:{skill}:{judgement}")
+}
+
+/// Potent Exposure's `exposure_effect_+%` belongs to the supported skill.
+/// Keep each active effect (including each minion skill) as a separate source.
+pub fn skill_exposures(
     ctx: &mut StatMapCtx<'_>,
     groups: &dyn SocketGroupView,
     data: &dyn BuffEnv,
-    main_group_index: Option<usize>,
-) -> Vec<Modifier> {
-    use std::collections::BTreeSet;
-    let mut mods = Vec::new();
-    let mut group_index = 0usize;
+    main: Option<(usize, &str)>,
+) -> Vec<SkillExposure> {
+    use std::collections::BTreeMap;
+
+    let mut sources = Vec::new();
+    let mut group_index = 0;
     groups.for_each_enabled_group(&mut |group| {
-        let idx = group_index;
+        let group_idx = group_index;
         group_index += 1;
-        if main_group_index == Some(idx) || !group.active_in_weapon_set {
+        if !group.active_in_weapon_set {
             return;
         }
-        // Exposure-source host: the group's active skill itself produces a debuff
-        // exposure payload, or itself/a compatible support carries an
-        // exposure-inflicting payload → that group's compatible support list.
-        let mut support_entries: BTreeSet<(usize, String)> = BTreeSet::new();
-        for gem in group.gems {
+        let mut mapped_supports = BTreeMap::new();
+        for (gem_idx, gem) in group.gems.iter().enumerate() {
             let effect_ids = std::iter::once(gem.skill_id.as_str()).chain(
                 data.additional_effects(&gem.skill_id)
                     .iter()
@@ -1860,122 +1878,112 @@ pub fn exposure_support_modifiers(
                 if data.effect(skill_id).is_none_or(|effect| effect.is_support) {
                     continue;
                 }
-                for judgement in skill_judgements(&group, data, skill_id, true) {
-                    if !hosts_exposure(ctx, &group, data, gem, skill_id, &judgement, None) {
+                let set_index = gem.stat_set_index_for_exact(skill_id);
+                let stats = data.effect_stats(skill_id, gem.gem_level, gem.quality, set_index);
+                let set_key = data.selected_set_key(skill_id, set_index);
+                for (judgement_idx, judgement) in
+                    skill_judgements(&group, data, skill_id, true).enumerate()
+                {
+                    let direct = judgement_idx == 0
+                        && crate::skill_env::stat_map::has_debuff_payload(
+                            ctx.catalog,
+                            &stats,
+                            skill_id,
+                            set_key.as_deref(),
+                        );
+                    let inflict_stats = judgement
+                        .compatible
+                        .iter()
+                        .map(|sup| {
+                            let gem = &group.gems[sup.gem_index];
+                            let set_index = support_stat_set_index(sup, group.gems);
+                            (
+                                sup.effect_id.as_str(),
+                                data.effect_stats(&sup.effect_id, gem.gem_level, 0, set_index),
+                                data.selected_set_key(&sup.effect_id, set_index),
+                            )
+                        })
+                        .collect::<Vec<_>>();
+                    let has_inflict = |element| {
+                        std::iter::once((skill_id, &stats, set_key.as_deref()))
+                            .chain(
+                                inflict_stats
+                                    .iter()
+                                    .map(|(id, stats, key)| (*id, stats, key.as_deref())),
+                            )
+                            .any(|(id, stats, key)| {
+                                crate::skill_env::stat_map::has_exposure_inflict_stats(
+                                    ctx.catalog,
+                                    stats,
+                                    id,
+                                    key,
+                                    element,
+                                )
+                            })
+                    };
+                    let inflicts = pobr_calc::calc::setup_env::EXPOSURE_ELEMENTS
+                        .map(|(element, _)| has_inflict(Some(element)));
+                    if !direct && !inflicts.contains(&true) {
                         continue;
                     }
-                    for sup in judgement.compatible {
-                        support_entries.insert((sup.gem_index, sup.effect_id));
-                    }
+                    // Secondary hosts still require a recognized mapping before
+                    // sharing support payloads. Native trigger IDs can enable
+                    // the configured base Exposure with an empty catalog.
+                    let is_main = judgement_idx == 0 && main == Some((group_idx, skill_id));
+                    let source = exposure_source(group_idx, gem_idx, skill_id, judgement_idx);
+                    let modifiers = if direct || has_inflict(None) || is_main {
+                        judgement
+                            .compatible
+                            .iter()
+                            .flat_map(|sup| {
+                                // The main skill support path already records the
+                                // mapping. Reuse each link's observed result within
+                                // the group when it supports several active skills.
+                                let cache_key = (sup.gem_index, sup.effect_id.clone(), is_main);
+                                mapped_supports
+                                    .entry(cache_key)
+                                    .or_insert_with(|| {
+                                        let gem = &group.gems[sup.gem_index];
+                                        let set_index = support_stat_set_index(sup, group.gems);
+                                        let stats = data.effect_stats(
+                                            &sup.effect_id,
+                                            gem.gem_level,
+                                            0,
+                                            set_index,
+                                        );
+                                        let key = data.selected_set_key(&sup.effect_id, set_index);
+                                        let mut silent = StatMapCtx::data(ctx.catalog);
+                                        mapped_stat_modifiers(
+                                            if is_main { &mut silent } else { ctx },
+                                            &stats.base,
+                                            SourceKind::SupportGem,
+                                            &sup.effect_id,
+                                            &sup.effect_id,
+                                            key.as_deref(),
+                                        )
+                                        .into_iter()
+                                        .filter(|m| {
+                                            pobr_calc::calc::setup_env::is_exposure_effect(
+                                                m.name.as_str(),
+                                            )
+                                        })
+                                        .collect::<Vec<_>>()
+                                    })
+                                    .clone()
+                            })
+                            .map(|m| m.with_tag(pobr_calc::ModTag::ExposureSource(source.clone())))
+                            .collect()
+                    } else {
+                        Vec::new()
+                    };
+                    sources.push(SkillExposure {
+                        source,
+                        inflicts,
+                        modifiers,
+                    });
                 }
             }
         }
-        for (idx, effect_id) in support_entries {
-            let gem = &group.gems[idx];
-            let set_index = gem.stat_set_index_for_exact(&effect_id);
-            // Current quality-bearing support owners have no exposure-effect stats.
-            let stats = data.effect_stats(&effect_id, gem.gem_level, 0, set_index);
-            let set_key = data.selected_set_key(&effect_id, set_index);
-            mods.extend(
-                mapped_stat_modifiers(
-                    ctx,
-                    &stats.base,
-                    SourceKind::SupportGem,
-                    &effect_id,
-                    &effect_id,
-                    set_key.as_deref(),
-                )
-                .into_iter()
-                .filter(|m| m.name.as_str().ends_with("ExposureEffect")),
-            );
-        }
     });
-    mods
-}
-
-/// Whether a skill or an applicable support inflicts Exposure of this element.
-/// With no element specified, also include direct debuffs such as Frost Bomb
-/// when identifying hosts for Exposure-effect supports.
-fn hosts_exposure(
-    ctx: &mut StatMapCtx<'_>,
-    group: &EnabledGroup<'_>,
-    data: &dyn BuffEnv,
-    gem: &GemInput,
-    skill_id: &str,
-    judgement: &GroupSupportJudgement,
-    element: Option<&str>,
-) -> bool {
-    let set_index = gem.stat_set_index_for_exact(skill_id);
-    let es = data.effect_stats(skill_id, gem.gem_level, gem.quality, set_index);
-    let set_key = data.selected_set_key(skill_id, set_index);
-    (element.is_none()
-        && crate::skill_env::stat_map::has_debuff_payload(
-            ctx.catalog,
-            &es,
-            skill_id,
-            set_key.as_deref(),
-        ))
-        || crate::skill_env::stat_map::has_exposure_inflict_stats(
-            ctx.catalog,
-            &es,
-            skill_id,
-            set_key.as_deref(),
-            element,
-        )
-        || judgement.compatible.iter().any(|sup| {
-            let host = &group.gems[sup.gem_index];
-            // Current quality-bearing support owners have no exposure-infliction stats.
-            let set_index = support_stat_set_index(sup, group.gems);
-            let sup_stats = data.effect_stats(&sup.effect_id, host.gem_level, 0, set_index);
-            let sup_key = data.selected_set_key(&sup.effect_id, set_index);
-            crate::skill_env::stat_map::has_exposure_inflict_stats(
-                ctx.catalog,
-                &sup_stats,
-                &sup.effect_id,
-                sup_key.as_deref(),
-                element,
-            )
-        })
-}
-
-/// Whether any enabled skill or an applicable support can inflict Exposure
-/// of the requested element, including via a summoned minion's skill.
-/// Direct exposure debuffs already apply their own magnitude to the enemy.
-pub fn groups_inflict_exposure(
-    ctx: &mut StatMapCtx<'_>,
-    groups: &dyn SocketGroupView,
-    data: &dyn BuffEnv,
-    element: &str,
-) -> bool {
-    let mut inflicts = false;
-    groups.for_each_enabled_group(&mut |group| {
-        if inflicts {
-            return;
-        }
-        inflicts = group.gems.iter().any(|gem| {
-            let effect_ids = std::iter::once(gem.skill_id.as_str()).chain(
-                data.additional_effects(&gem.skill_id)
-                    .iter()
-                    .map(String::as_str),
-            );
-            effect_ids.into_iter().any(|skill_id| {
-                data.effect(skill_id)
-                    .is_some_and(|effect| !effect.is_support)
-                    && skill_judgements(&group, data, skill_id, true)
-                        .into_iter()
-                        .any(|judgement| {
-                            hosts_exposure(
-                                ctx,
-                                &group,
-                                data,
-                                gem,
-                                skill_id,
-                                &judgement,
-                                Some(element),
-                            )
-                        })
-            })
-        });
-    });
-    inflicts
+    sources
 }

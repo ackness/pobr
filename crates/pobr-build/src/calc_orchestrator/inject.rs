@@ -51,7 +51,6 @@ use super::skill::mods::{
 use super::skill::resolve::parse_gem_property_bonus;
 use super::skill::triggers::trigger_modifiers;
 use super::sources::{GEM_PROPERTY_READER, LineFate, LineHolder, SourceWriter, item_sections_mut};
-use super::stat_map::exposure_support_modifiers;
 use super::{DataOrchestratorOptions, SelectionScope, StageCtx};
 use crate::build::{Build, SocketGroup};
 use crate::build_data::BuildData;
@@ -630,6 +629,7 @@ pub(super) fn inject_enemy(
     options: &DataOrchestratorOptions,
     enemy_tier: EnemyTier,
     resolved_config: &crate::config_resolve::ResolvedConfig,
+    exposure_sources: Vec<(String, [bool; 3])>,
 ) {
     // Use the build's resolved level, also used for corpse Life; the
     // calculation session's actor does not carry the character's level.
@@ -675,7 +675,15 @@ pub(super) fn inject_enemy(
             } else {
                 20.0
             };
-            session.apply_enemy_exposure(exposure, magnitude);
+            let mut remaining = exposure;
+            for (source, inflicts) in exposure_sources {
+                let scoped = std::array::from_fn(|i| exposure[i] && inflicts[i]);
+                session.apply_enemy_exposure(scoped, magnitude, Some(&source));
+                for (remaining, scoped) in remaining.iter_mut().zip(scoped) {
+                    *remaining &= !scoped;
+                }
+            }
+            session.apply_enemy_exposure(remaining, magnitude, None);
         }
     }
 }
@@ -811,15 +819,21 @@ pub(super) fn inject_main_skill_mods(
                 skill_id, skill, build, data,
             ));
         }
-        session.add_modifiers(support_modifiers(
-            context,
-            group,
-            data,
-            skill_id,
-            ctx.main.main_stat_set_index,
-            super::skill::resolve::gemling_quality_flag(build, data),
-            Some(ctx.scope.weapons()),
-        ));
+        session.add_modifiers(
+            support_modifiers(
+                context,
+                group,
+                data,
+                skill_id,
+                ctx.main.main_stat_set_index,
+                super::skill::resolve::gemling_quality_flag(build, data),
+                Some(ctx.scope.weapons()),
+            )
+            .into_iter()
+            .filter(|modifier| {
+                !pobr_calc::calc::setup_env::is_exposure_effect(modifier.name.as_str())
+            }),
+        );
 
         // 1b-iii. Trigger chain:
         // ① Data-driven recognition (trigger_configs.json's four-level key → a match
@@ -1224,37 +1238,36 @@ pub(super) fn inject_limbs(
     Ok(())
 }
 
-/// Mark's self offensive buff and non-main-group exposure support sources.
-pub(super) fn inject_self_buff_exposure(
+/// Enemy conditions and debuffs inflicted by skills anywhere in the build.
+pub(super) fn inject_skill_debuffs(
     context: &mut CalculationContext,
     session: &mut SourceWriter,
-    build: &Build,
-    data: &BuildData,
-    main_skill_group: Option<&SocketGroup>,
-) {
-    // Mark self-buffs are assembled with their skill's BuffSpec, so Mark Effect
-    // can scale them after all sources have been collected.
-    // 4c'. Exposure-effect supports outside the main group: the `<El>ExposureEffect`
-    //     INC of compatible supports in the secondary group where the exposure source
-    //     lives is injected globally. The main group's supports are already fully
-    //     injected by support_modifiers, and are skipped inside this function to avoid
-    //     double injection.
-    session.add_modifiers(exposure_support_modifiers(
-        context,
-        build,
-        data,
-        main_skill_group,
-    ));
-    //      A skill group inflicting exposure lets the configured exposure on
-    //      the enemy hold, whichever skill is being calculated.
-    for (element, condition) in pobr_calc::calc::setup_env::EXPOSURE_ELEMENTS {
-        if pobr_rules::skill_env::groups_inflict_exposure(
-            &mut context.stat_map_ctx(),
-            build,
-            data,
-            element,
-        ) {
-            session.set_condition(condition.as_str(), true);
+    scope: super::SelectionScope<'_>,
+    main: Option<(&SocketGroup, &str)>,
+) -> Vec<(String, [bool; 3])> {
+    let (build, data) = (scope.build, scope.data);
+    let main = main.and_then(|(group, skill)| {
+        build
+            .enabled_socket_groups()
+            .position(|candidate| std::ptr::eq(candidate, group))
+            .map(|index| (index, skill))
+    });
+    let mut exposure_sources = Vec::new();
+    for exposure in
+        pobr_rules::skill_env::skill_exposures(&mut context.stat_map_ctx(), &scope, data, main)
+    {
+        session.add_modifiers(exposure.modifiers);
+        for (inflicts, (_, condition)) in exposure
+            .inflicts
+            .iter()
+            .zip(pobr_calc::calc::setup_env::EXPOSURE_ELEMENTS)
+        {
+            if *inflicts {
+                session.set_condition(condition.as_str(), true);
+            }
+        }
+        if exposure.inflicts.contains(&true) {
+            exposure_sources.push((exposure.source, exposure.inflicts));
         }
     }
     // 4c''. Infliction by any enabled skill makes the configured enemy
@@ -1323,6 +1336,7 @@ pub(super) fn inject_self_buff_exposure(
             .with_origin(origin),
         ]);
     }
+    exposure_sources
 }
 
 /// An item-granted curse on the wearer has no socketed gem, supports or
