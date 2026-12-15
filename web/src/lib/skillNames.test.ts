@@ -69,3 +69,42 @@ test('untranslated form labels keep their distinct form instead of being renamed
   expect(skillFormName('Untranslated Form', wind.skill_id, 'zh-CN', catalog)).toBe('Untranslated Form（未翻译）');
   expect(skillDisplayName('ImportedUnknownId', 'zh-CN', catalog, 'Original gem name')).toBe('Original gem name（未翻译）');
 });
+
+test.each([
+  ['Strikes', '打击', '打擊'],
+  ['Readied Spin', '准备姿态旋斩', '準備姿態旋斬'],
+  ['Charged Blades', '蓄能刀刃', '蓄能刀刃'],
+  ['Minion Info', '召唤生物信息', '召喚物資訊'],
+  ['Command', '指令', '號令'],
+  ['Combust', '燃尽', '戰燃'],
+  ['Vs Dazed', '对恍惚敌人', '對目眩敵人'],
+])('localizes the %s section in both Chinese locales', (label, zhCN, zhTW) => {
+  expect(skillFormName(label, 'form', 'zh-CN', catalog)).toBe(zhCN);
+  expect(skillFormName(label, 'form', 'zh-TW', catalog)).toBe(zhTW);
+  expect(skillFormName(label, 'form', 'en-US', catalog)).toBe(label);
+});
+
+test('a same-ID case variant reuses the official gem name', () => {
+  const cull = { ...wind, skill_id: 'CullTheWeakPlayer', name: 'Cull The Weak', name_zh_cn: '终结弱者', name_zh_tw: '撲殺弱者' };
+  const gems = new Map([[cull.skill_id, cull]]);
+  expect(skillFormName('Cull the Weak', cull.skill_id, 'zh-CN', gems)).toBe('终结弱者');
+  expect(skillFormName('Cull the Weak', cull.skill_id, 'zh-TW', gems)).toBe('撲殺弱者');
+  expect(skillFormName('Cull the Weak', 'differentEffect', 'zh-CN', gems)).toBe('Cull the Weak（未翻译）');
+});
+
+test('official gem names take precedence over a section label and conflicting names stay unresolved', () => {
+  const first = { ...wind, skill_id: 'FirstPlayer', name: 'Strikes', name_zh_cn: '连击', name_zh_tw: '連擊' };
+  const second = { ...wind, skill_id: 'SecondPlayer', name: 'Strikes', name_zh_cn: '猛攻', name_zh_tw: '猛攻' };
+  const gems = new Map([[first.skill_id, first], [second.skill_id, second]]);
+  expect(skillFormName('Strikes', first.skill_id, 'zh-CN', gems)).toBe('连击');
+  expect(skillFormName('Strikes', 'form', 'zh-TW', new Map([[second.skill_id, second]]))).toBe('猛攻');
+  expect(skillFormName('Strikes', 'unknown', 'zh-CN', gems)).toBe('Strikes（未翻译）');
+  expect(skillFormName('Strikes', 'unknown', 'zh-TW', gems)).toBe('Strikes（尚未翻譯）');
+});
+
+test('section matching preserves unknown compound labels and the loading fallback', () => {
+  const label = 'Malignant Growth ([Matching|S])';
+  expect(skillFormName(label, 'unknown', 'zh-CN', catalog)).toBe(`${label}（未翻译）`);
+  expect(skillFormName(label, 'unknown', 'zh-TW', catalog)).toBe(`${label}（尚未翻譯）`);
+  expect(skillFormName(label, 'unknown', 'zh-TW', new Map())).toBe(label);
+});

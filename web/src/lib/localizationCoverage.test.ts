@@ -91,6 +91,8 @@ describe('source localization coverage', () => {
           expect(copy.trim(), `${ns}/${key}: ${lang}`).not.toBe('');
           // Retain the audited Traditional description verbatim (OpenCC rewrites 台).
           if (lang === 'zh-TW' && ns === 'ui' && key === 'shell.mobileNavigationHint' && copy === '選擇工作台頁面') continue;
+          // Retain the game's Verisium spelling in this form label (OpenCC rewrites 里).
+          if (lang === 'zh-TW' && ns === 'ui' && key === 'skills.formVerisiumInfused' && copy === '維里西姆灌注') continue;
           if (chineseScript(copy, lang) !== copy) wrongScript.push(`${ns}/${key}: ${lang}`);
         }
       }
