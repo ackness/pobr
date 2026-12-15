@@ -2,7 +2,7 @@
 <PathOfBuilding2>
   <Build level="85" className="Sorceress" targetVersion="0_1" mainSocketGroup="1"/>
   <Tree activeSpec="1">
-    <Spec treeVersion="test_tree" nodes="3,1">
+    <Spec treeVersion="test_tree" nodes="3,1" classInternalId="7" ascendancyInternalId="">
       <WeaponSet1 nodes=""/>
       <WeaponSet2 nodes=""/>
       <AttributeOverride strNodes="3" dexNodes="1" intNodes=""/>
