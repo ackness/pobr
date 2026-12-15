@@ -749,6 +749,12 @@ fn calculate_prepared_in_scope(
             )
         });
     }
+    if !context.use_primary_effect_inputs || !main.can_consume_heat(&cfg) {
+        cfg = cfg.with_condition("ConsumedHeat", false);
+        resolved_config
+            .player_mods
+            .retain(|m| m.name.as_str() != "Condition:ConsumedHeat");
+    }
     let weapons = stage_weapon_bases(build, data, &main, options.base_input);
     let ctx = StageCtx {
         scope,

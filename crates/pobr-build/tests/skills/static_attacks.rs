@@ -59,6 +59,90 @@ fn run(build: &Build, lines: &[&str]) -> CompletedCalculationSession {
 }
 
 #[test]
+fn consumed_heat_adds_danger_close_fire_damage_to_the_selected_use() {
+    for (skill, set, active, consumes) in [
+        ("ExplosiveGrenadePlayer", 1, 1, true),
+        ("ClusterGrenadePlayer", 1, 1, true),
+        ("ClusterGrenadePlayer", 2, 1, true),
+        // Crossbow gems list the firing effect first and the ammo loader second.
+        ("IncendiaryShotAmmoPlayer", 1, 1, true),
+        ("IncendiaryShotAmmoPlayer", 1, 2, false),
+        ("RapidShotAmmoPlayer", 1, 1, false),
+    ] {
+        let mut build = with_nodes(
+            build(skill, "Makeshift Crossbow", set).with_main_socket_group(1),
+            "64326",
+        );
+        build.socket_groups[0].main_active_skill = Some(active);
+        let off = run(&build, &[]);
+        assert!(off.unsupported_modifier_texts().is_empty());
+        assert!(!off.config().condition("ConsumedHeat"));
+        build.config.conditions.insert("ConsumedHeat".into(), true);
+        let on = run(&build, &[]);
+        assert_eq!(on.config().condition("ConsumedHeat"), consumes, "{skill}");
+        let before = off.output().total_hit_avg;
+        if consumes {
+            assert!(before > 0.0, "{skill}, set {set}");
+            assert!(
+                (on.output().total_hit_avg / before - 1.15).abs() < 1e-6,
+                "{skill}, set {set}"
+            );
+        } else {
+            assert_eq!(on.output().total_hit_avg, before, "{skill}");
+        }
+    }
+}
+
+#[test]
+fn consumed_heat_does_not_carry_to_other_effects_or_groups() {
+    use pobr_build::calc_orchestrator::{calculate_skill_metrics, full_dps};
+
+    let mut build = with_nodes(
+        build("ExplosiveGrenadePlayer", "Makeshift Crossbow", 1)
+            .with_main_socket_group(1)
+            .add_socket_group(SocketGroup::new().with_gem_skill("ClusterGrenadePlayer", 1)),
+        "64326",
+    );
+    build.socket_groups[0] = build.socket_groups[0]
+        .clone()
+        .with_gem_skill("ClusterGrenadePlayer", 1);
+    build.socket_groups[0].main_active_skill = Some(1);
+    for group in &mut build.socket_groups {
+        group.include_in_full_dps = true;
+    }
+    let options = DataOrchestratorOptions::default();
+    let data = crate::test_data();
+    let off = full_dps::calculate(&build, data, &options).unwrap();
+    let metrics_off = calculate_skill_metrics(&build, data, &options).unwrap();
+    build.config.conditions.insert("ConsumedHeat".into(), true);
+    let on = full_dps::calculate(&build, data, &options).unwrap();
+    let metrics_on = calculate_skill_metrics(&build, data, &options).unwrap();
+
+    assert_eq!(off.skills.len(), 3);
+    assert_eq!(on.skills.len(), 3);
+    for (before, after) in off.skills.iter().zip(&on.skills) {
+        assert!(before.hit_dps > 0.0);
+        if before.group_index == 0 && before.active_skill_index == 1 {
+            assert!(after.hit_dps > before.hit_dps);
+        } else {
+            assert_eq!(after.hit_dps, before.hit_dps);
+        }
+    }
+    assert_eq!(metrics_off.skills.len(), 3);
+    assert_eq!(metrics_on.skills.len(), 3);
+    for (before, after) in metrics_off.skills.iter().zip(&metrics_on.skills) {
+        let hit = |row: &pobr_build::calc_orchestrator::SkillMetrics| {
+            row.output.as_ref().unwrap().total_hit_avg
+        };
+        if before.group_index == 0 && before.active_skill_index == 1 {
+            assert!(hit(after) > hit(before));
+        } else {
+            assert_eq!(hit(after), hit(before));
+        }
+    }
+}
+
+#[test]
 fn liberators_chariot_uses_weapon_damage_for_charge_and_explosion() {
     let sword = "Lithe Blade";
     let base = crate::test_data().weapon_base(sword).unwrap();

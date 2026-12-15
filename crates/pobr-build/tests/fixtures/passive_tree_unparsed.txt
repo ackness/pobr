@@ -387,7 +387,6 @@ node.63365	20% reduced Life Regeneration Rate of targets per [Impale|Impale] you
 node.63451	Gain an [Charges|Endurance Charge] when you [HeavyStun|Heavy Stun] a [Rarity|Rare or Unique] Enemy
 node.63541	Prevent +15% of Damage from [Deflect|Deflected] [Critical] [Hit|Hits]
 node.64031	Grants Skill: <underline>{Unbound Avatar}
-node.64326	Skills consuming [Heat] [Gain] 15% of Damage as Extra [Fire] damage
 node.64327	Your [HeavyStunPlayer|Heavy Stun] buildup empties 50% faster
 node.64340	12% increased damage with [Shade|Shades]
 node.64399	[Critical|Critical Hits] [ArmourBreak|Break] 25% increased [Armour|Armour]

@@ -38,6 +38,31 @@ pub(super) struct ResolvedMainSkill<'a> {
     pub connected_supports: [u32; 3],
 }
 
+impl ResolvedMainSkill<'_> {
+    pub(super) fn can_consume_heat(&self, cfg: &CalcConfig) -> bool {
+        cfg.flags.intersects(ModFlags::CROSSBOW)
+            && self.main_skill.as_ref().is_some_and(|(skill, group, id)| {
+                group.enabled
+                    && matches!(
+                        *id,
+                        "ExplosiveGrenadePlayer" | "ClusterGrenadePlayer" | "IncendiaryShotPlayer"
+                    )
+                    // The active skill descriptions identify the mini grenades and the
+                    // cone as damage from the same use. Their stat sets inherit the
+                    // primary set's consume stat, with no separate cost of their own.
+                    && skill.base_damage.iter().any(|stat| {
+                        stat.stat == "consume_X_heat_on_skill_use" && stat.value > 0.0
+                    })
+            })
+            && !self.main_skill_types.iter().any(|kind| {
+                matches!(
+                    kind.as_str(),
+                    "Triggered" | "Invocation" | "UsedByTotem" | "UsedByProxy"
+                )
+            })
+    }
+}
+
 pub(super) struct ResolvedWeapons {
     pub base_input: MinimalInput,
     pub dmg_mult: f64,

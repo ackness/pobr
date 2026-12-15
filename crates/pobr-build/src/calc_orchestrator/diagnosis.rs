@@ -640,6 +640,8 @@ pobr_calc::define_pass_registry! {
         HelmetArmourHigherThanEvasion => "HelmetArmourHigherThanEvasion",
         HelmetEvasionHigherThanArmour => "HelmetEvasionHigherThanArmour",
         CrossbowGrenadeSpendsCooldownPerProjectile => "CrossbowGrenadeSpendsCooldownPerProjectile",
+        // The build config's Heat snapshot is scoped to an eligible selected use.
+        ConsumedHeat => "ConsumedHeat",
         // `conditions::combat_conditions`: what using the main skill means.
         HitRecently => "HitRecently",
         HitSpellRecently => "HitSpellRecently",

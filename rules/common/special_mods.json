@@ -12460,6 +12460,27 @@
       "game_source": "BodyArmourImplicitIntimidateWhenHit1: intimidate_enemies_for_X_seconds_when_they_hit_you = 4",
       "source_note": "Conqueror Plate and Runeforged Conqueror Plate share the implicit. The game omits the duration at exactly 4 seconds. The selected enemy must have hit the player within that window.",
       "examples": ["Intimidate enemies when they Hit you"]
+    },
+    {
+      "id": "skills_consuming_heat_gain_damage_as_fire",
+      "pattern": "skills consuming heat gain (\\d+(?:\\.\\d+)?)% of damage as extra fire damage",
+      "mods": [
+        {
+          "name": "DamageGainAsFire",
+          "type": "BASE",
+          "value": "$1",
+          "tags": [{ "type": "Condition", "var": "ConsumedHeat" }]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "non_skill_all_damage_%_as_fire_if_heat_is_consumed in Stats and PassiveSkills (Danger Close, node 64326)",
+      "source_note": "Apply the extra fire damage to the selected use of an eligible skill when that use consumed Heat.",
+      "examples": [
+        "Skills consuming Heat Gain 15% of Damage as Extra Fire damage",
+        "Skills consuming [Heat] [Gain] 15% of Damage as Extra [Fire] damage"
+      ]
     }
   ]
 }
