@@ -2305,6 +2305,45 @@ fn configured_exposure_uses_the_inflicting_skills_supports() {
 }
 
 #[test]
+fn configured_exposure_can_persist_after_switching_sets_without_casting_a_swap_skill() {
+    let data = load_build_data();
+    let run = |first, second, configured, enabled, support| {
+        let xml = format!(
+            r#"<PathOfBuilding2>
+<Build level="80" className="Shadow" mainSocketGroup="1"/>
+<Skills><Skill set1="false" set2="true"><Gem level="20" skillId="IceNovaPlayer"/></Skill>
+<Skill enabled="{enabled}" set1="{first}" set2="{second}"><Gem level="20" skillId="IceTippedArrowsPlayer"/>
+<Gem level="1" skillId="{support}"/></Skill></Skills>
+<Items activeItemSet="1"><Item id="1">Rarity: NORMAL
+Tribal Bow
+</Item><Item id="2">Rarity: NORMAL
+Seaglass Spear
+</Item><ItemSet id="1" weaponSet="1"><Slot name="Weapon 1" itemId="1"/>
+<Slot name="Weapon 1 Swap" itemId="2"/></ItemSet></Items>
+<Config><Input name="conditionEnemyColdExposure" boolean="{configured}"/></Config>
+</PathOfBuilding2>"#
+        );
+        let build = pobr_build::parse_build(&xml).unwrap();
+        let mut opts = panel_opts();
+        opts.mode_effective = true;
+        calculate_with_data(&build, data, &opts).unwrap().dps
+    };
+    // The main skill moves to set 2. A shared secondary group remains
+    // attached to the normally held set 1, just like an explicit set-1 group.
+    let cold = "SupportColdExposurePlayer";
+    let base = run(true, false, false, true, cold);
+    assert!(base > 0.0);
+    assert_eq!(run(true, false, true, false, cold), base);
+    assert_eq!(
+        run(true, false, true, true, "SupportFireExposurePlayer"),
+        base
+    );
+    for (first, second) in [(true, false), (true, true), (false, true)] {
+        assert!((run(first, second, true, true, cold) / base - 1.30).abs() < 1e-6);
+    }
+}
+
+#[test]
 fn direct_exposure_copies_compete_after_their_own_scaling() {
     use pobr_build::{Build, SocketGroup};
 

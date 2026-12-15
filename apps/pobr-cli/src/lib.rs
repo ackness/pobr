@@ -654,6 +654,10 @@ fn explain_tag(tag: &ModTag) -> TagExplain {
             kind: "SlotName".to_string(),
             detail: format!("only applies to equipment slot `{slot}`"),
         },
+        ModTag::ExposureSource(id) => TagExplain {
+            kind: "ExposureSource".to_string(),
+            detail: format!("only applies to Exposure from skill source `{id}`"),
+        },
         ModTag::DistanceRamp { ramp } => TagExplain {
             kind: "DistanceRamp".to_string(),
             detail: format!(

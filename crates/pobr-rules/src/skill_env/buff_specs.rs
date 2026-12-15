@@ -1864,9 +1864,9 @@ pub fn skill_exposures(
     groups.for_each_enabled_group(&mut |group| {
         let group_idx = group_index;
         group_index += 1;
-        if !group.active_in_weapon_set {
-            return;
-        }
+        // A configured Exposure describes a debuff already on the target.
+        // A prior hit in the other set can have inflicted it. The swap
+        // skill's own direct payload (e.g. oil ground) stays inactive.
         let mut mapped_supports = BTreeMap::new();
         for (gem_idx, gem) in group.gems.iter().enumerate() {
             let effect_ids = std::iter::once(gem.skill_id.as_str()).chain(
@@ -1884,7 +1884,8 @@ pub fn skill_exposures(
                 for (judgement_idx, judgement) in
                     skill_judgements(&group, data, skill_id, true).enumerate()
                 {
-                    let direct = judgement_idx == 0
+                    let direct = group.active_in_weapon_set
+                        && judgement_idx == 0
                         && crate::skill_env::stat_map::has_debuff_payload(
                             ctx.catalog,
                             &stats,
