@@ -278,6 +278,7 @@ pub fn validate_special_mods_exporter_file(path: &Path) -> Result<usize, Exporte
 /// reference-basis pruned `BuildData` (all `absent` rules disabled), and a
 /// cache of single-rule re-enabled parser rule sets for `exporter_rule_impacts`.
 pub struct ParityData {
+    fresh_guard: bool,
     data_dir: PathBuf,
     full_data: BuildData,
     reference_data: BuildData,
@@ -296,9 +297,52 @@ pub struct ParityData {
 impl ParityData {
     /// Loads full + reference-pruned data for `data_dir`.
     pub fn load(data_dir: &Path) -> Result<Self, ExporterRuleError> {
+        Self::load_for_comparison(data_dir, false)
+    }
+
+    /// The same game patch can be exported with or without active Guard.
+    /// Keep the optional comparison independent of the default cached data.
+    pub fn for_comparison(
+        data_dir: &Path,
+        fresh_guard: bool,
+    ) -> Result<Arc<Self>, ExporterRuleError> {
+        if fresh_guard {
+            Ok(Arc::new(Self::load_for_comparison(data_dir, true)?))
+        } else {
+            cached_parity_data(data_dir)
+        }
+    }
+
+    pub fn reference_options(
+        &self,
+        options: pobr_build::DataOrchestratorOptions,
+    ) -> pobr_build::DataOrchestratorOptions {
+        let mut reference = crate::basis::on_reference_basis(options);
+        reference.fresh_flask_guard = self.fresh_guard;
+        reference
+    }
+
+    fn load_for_comparison(data_dir: &Path, fresh_guard: bool) -> Result<Self, ExporterRuleError> {
         let game = GameData::new(data_dir);
         let full_data = BuildData::load(&game)?;
-        let special_exporter_rules = load_special_mod_exporter_rules(data_dir)?;
+        let mut special_exporter_rules = load_special_mod_exporter_rules(data_dir)?;
+        // The 1.0 oracle (0.26.0, ModParser and CalcPerform.addFlaskGuard)
+        // recognises all three grants. The packaged annotations predate it.
+        // Keep the rules for comparison even when recovery or timing differs.
+        let fresh_guard = fresh_guard && full_data.constants.poe_1_0_enemy_rules;
+        if fresh_guard {
+            for id in [
+                "charm_guard",
+                "mana_flask_grants_guard_on_use",
+                "life_flask_grants_guard_on_use",
+            ] {
+                if let Some(rule) = special_exporter_rules.get_mut(id)
+                    && rule.exporter == ExporterCoverage::Absent
+                {
+                    rule.exporter = ExporterCoverage::Differs;
+                }
+            }
+        }
         let ruleset = game.load_ruleset()?;
         let mod_parser_rules = game.mod_parser_rules()?;
         let raw_special_vendor_start = ruleset.special_vendor_start;
@@ -331,6 +375,7 @@ impl ParityData {
         )?;
 
         Ok(Self {
+            fresh_guard,
             data_dir: data_dir.to_path_buf(),
             full_data,
             reference_data,

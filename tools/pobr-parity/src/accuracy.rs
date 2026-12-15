@@ -8,11 +8,10 @@ use pobr_build::{
     DataOrchestratorOptions, ImportedBuild, calculate_with_data_session, import_build_from_code,
 };
 
-use crate::basis::reference_conditions;
 use crate::corpus::CURRENT_BUILDS;
 use crate::diagnose::repo_root;
 use crate::exporter_impact::exporter_rule_impacts;
-use crate::exporter_rules::{ExporterCoverage, ParityData, cached_parity_data};
+use crate::exporter_rules::{ExporterCoverage, ParityData};
 use crate::reference_check::{ReferenceRow, compare_build_to_reference, damage_row};
 
 pub const TOL: f64 = 0.05;
@@ -56,8 +55,8 @@ pub fn corpus_agreement(
 ) -> Result<Agreement, String> {
     let full_data = parity.full_data();
     let ref_data = parity.reference_data();
-    let ref_options = reference_conditions();
     let native_options = DataOrchestratorOptions::against_reference_enemy();
+    let ref_options = parity.reference_options(native_options.clone());
 
     let mut total = Agreement::default();
     for dir in builds_in(root)? {
@@ -153,8 +152,14 @@ pub fn run_accuracy(
     dir: Option<&Path>,
     data_dir: &Path,
     impact: bool,
+    fresh_guard: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let parity = cached_parity_data(data_dir)?;
+    let parity = ParityData::for_comparison(data_dir, fresh_guard)?;
+    if fresh_guard {
+        println!(
+            "Reference includes active charm Guard and assumes fresh flask Guard unless an amount was specified."
+        );
+    }
     let repo = repo_root();
 
     let Some(root) = dir else {

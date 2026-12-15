@@ -28,9 +28,8 @@ use pobr_rules::session::CalculationSession;
 use serde::Serialize;
 use thiserror::Error;
 
-use crate::basis::on_reference_basis;
 use crate::exporter_impact::{ExporterRuleImpact, exporter_rule_impacts};
-use crate::exporter_rules::{ExporterCoverage, ExporterRuleError, cached_parity_data};
+use crate::exporter_rules::{ExporterCoverage, ExporterRuleError, ParityData};
 use crate::pob_keys::pob_key_for_catalog_id;
 use crate::reference_check::{MINION_ROWS, ReferenceRow, compare_build_to_reference};
 
@@ -60,6 +59,7 @@ pub struct CalculateBuildRequest {
 
 #[derive(Debug, Clone, Default)]
 pub struct BuildDetail {
+    pub fresh_guard: bool,
     pub full_dps: bool,
     pub breakdown: Vec<String>,
     pub reference_basis: bool,
@@ -205,6 +205,7 @@ pub struct ReferenceCheck {
     pub rain_hits_whenever_allowed: bool,
     pub periodic_hits_assume_sustained: bool,
     pub sustained_flammability: bool,
+    pub fresh_flask_guard: bool,
     pub exporter_absent_rules_omitted: bool,
     pub compared: usize,
     pub agreeing: usize,
@@ -262,7 +263,7 @@ pub fn calculate_build_detailed(
     } = import_build_from_code(&req.code)?;
 
     let game_data = GameData::new(req.data_dir.clone());
-    let parity_data = cached_parity_data(&req.data_dir)?;
+    let parity_data = ParityData::for_comparison(&req.data_dir, detail.fresh_guard)?;
     let full_data = parity_data.full_data();
     let ref_data = parity_data.reference_data();
 
@@ -297,7 +298,7 @@ pub fn calculate_build_detailed(
     let (active_data, active_opts, session, full_rules_session_for_detect) = if detail
         .reference_basis
     {
-        let ref_opts = on_reference_basis(base_opts.clone());
+        let ref_opts = parity_data.reference_options(base_opts.clone());
         let ref_session = calculate_with_data_session(&build, ref_data, &ref_opts)?;
         // To enumerate all non-same rules present on the build (including
         // suppressed absent rules), reuse `diagnosis.session` when available,
@@ -338,6 +339,15 @@ pub fn calculate_build_detailed(
     let rain_hits_whenever_allowed = compares && output.rain.is_some();
     let periodic_hits_assume_sustained = compares && session.has_periodic_hits();
     let can_build_flammability = compares && session.ailment_stage_terms("IgniteDPS").is_some();
+    let fresh_flask_guard = compares
+        && detail.fresh_guard
+        && !build.config.raw_inputs.values.contains_key("guardAmount")
+        && build.utility_slots.iter().any(|(slot, _)| {
+            let key = format!("{}GuardOnUse", slot.replace(' ', ""));
+            out.utility_stats
+                .get(&key)
+                .is_some_and(|grant| *grant > 0.0)
+        });
     let exporter_absent_rules_omitted = compares
         && detected_rules
             .iter()
@@ -348,9 +358,14 @@ pub fn calculate_build_detailed(
             || rain_hits_whenever_allowed
             || periodic_hits_assume_sustained
             || can_build_flammability
+            || fresh_flask_guard
             || exporter_absent_rules_omitted))
         .then(|| {
-            calculate_with_data_session(&build, ref_data, &on_reference_basis(active_opts.clone()))
+            calculate_with_data_session(
+                &build,
+                ref_data,
+                &parity_data.reference_options(active_opts.clone()),
+            )
         })
         .transpose()?;
 
@@ -385,6 +400,7 @@ pub fn calculate_build_detailed(
             exporter_absent_rules_omitted,
             compared: rows.len(),
             agreeing: rows.len() - differing.len(),
+            fresh_flask_guard,
             differing,
         }
     });
@@ -1167,6 +1183,7 @@ pub fn render_breakdowns(report: &CalculateBuildReport) -> String {
             || reference.rain_hits_whenever_allowed
             || reference.periodic_hits_assume_sustained
             || reference.sustained_flammability
+            || reference.fresh_flask_guard
             || reference.exporter_absent_rules_omitted)
     {
         let _ = writeln!(

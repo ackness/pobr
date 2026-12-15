@@ -281,6 +281,9 @@ reference_report 和 golden_canary 位于 `tools/pobr-parity/tests/parity/`，�
 对 1.0 敌人，参考口径还按同一技能持续命中同一目标 8 秒估算易燃。
 原生计算需显式勾选 `conditionSustainedFlammability` 才使用这一估算。敌人已点燃不代表有持续命中历史。
 PoBR 明细的 `prior_flammability` 以百分点显示先前命中的贡献，上限为 100。它影响点燃几率及最强实例的选择，不能再乘到单层伤害上。
+
+对照 PoB2 0.26.0 的药剂和咒符防卫时，给 `pobr-parity accuracy` 或 `pobr-parity calculate-build` 加上 `--fresh-guard`。此选项只改变参考口径，保留咒符和两种药剂的防卫规则。未指定 `guardAmount` 时按启用药剂刚使用的状态比较，单套报告中的 `fresh_flask_guard` 标明这一假设。显式输入零也会关闭此假设。相同游戏版本的导出值对防卫的处理不同，工具不根据数值接近程度选择口径。原生计算沿用[剩余防卫](mechanics/snapshots.md)。
+
 新增独立模型把开关加入 `tools/pobr-parity/src/basis.rs::on_reference_basis`，单条词条用下面的 exporter 标记；模型仍需游戏数值测试。
 
 `diagnose` 第 2 节用参考口径，丢输入部分用全部模型开启的 against_reference_enemy，避免误报只被新模型读取的词条。

@@ -11,7 +11,6 @@ use pobr_build::{Build, DataOrchestratorOptions, ImportReport, calculate_with_da
 use pobr_rules::session::CalculationSession;
 use serde::Serialize;
 
-use crate::basis::on_reference_basis;
 use crate::exporter_rules::{ExporterCoverage, ExporterRuleError, ParityData};
 use crate::reference_check::compare_build_to_reference;
 
@@ -29,7 +28,7 @@ pub struct ExporterRuleImpact {
 /// - `full_rules_session` must have been calculated with `parity.full_data()`
 ///   so all non-`same` rules present on the build are observable.
 /// - `reference_session` must have been calculated with
-///   `parity.reference_data()` and `on_reference_basis(options)`.
+///   `parity.reference_data()` and `parity.reference_options(options)`.
 pub fn exporter_rule_impacts(
     build: &Build,
     parity: &ParityData,
@@ -44,7 +43,7 @@ pub fn exporter_rule_impacts(
         reference_session.output(),
         import,
     );
-    let ref_opts = on_reference_basis(options.clone());
+    let ref_opts = parity.reference_options(options.clone());
 
     parity
         .detected_exporter_rules(full_rules_session)

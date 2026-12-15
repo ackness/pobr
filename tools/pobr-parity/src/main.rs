@@ -42,6 +42,9 @@ enum Command {
 
 #[derive(Debug, Args)]
 struct CalculateBuildArgs {
+    /// Compare active charm Guard and initial Guard from selected flasks (PoB2 0.26).
+    #[arg(long)]
+    fresh_guard: bool,
     /// Evaluate every skill marked for Full DPS.
     #[arg(long)]
     full_dps: bool,
@@ -88,6 +91,9 @@ struct DiagnoseArgs {
 
 #[derive(Debug, Args)]
 struct AccuracyArgs {
+    /// Compare active charm Guard and initial Guard from selected flasks (PoB2 0.26).
+    #[arg(long)]
+    fresh_guard: bool,
     /// Directory of `*/code.txt` builds. Omit for totals across the current corpus.
     dir: Option<PathBuf>,
     /// Version data directory. Defaults to `data/CURRENT`.
@@ -215,6 +221,7 @@ fn run(cli: Cli) -> Result<Option<String>, Box<dyn std::error::Error>> {
         Command::CalculateBuild(args) => {
             let as_text = (!args.breakdown.is_empty() || args.usage) && !args.json;
             let detail = BuildDetail {
+                fresh_guard: args.fresh_guard,
                 full_dps: args.full_dps,
                 breakdown: args.breakdown.clone(),
                 reference_basis: args.reference_basis,
@@ -256,7 +263,12 @@ fn run(cli: Cli) -> Result<Option<String>, Box<dyn std::error::Error>> {
         }
         Command::Accuracy(args) => {
             let data_dir = data_dir_or_current(args.data_dir);
-            pobr_parity::accuracy::run_accuracy(args.dir.as_deref(), &data_dir, !args.no_impact)?;
+            pobr_parity::accuracy::run_accuracy(
+                args.dir.as_deref(),
+                &data_dir,
+                !args.no_impact,
+                args.fresh_guard,
+            )?;
             Ok(None)
         }
         Command::Snapshot(args) => {
