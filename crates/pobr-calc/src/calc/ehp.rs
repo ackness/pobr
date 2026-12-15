@@ -1128,7 +1128,13 @@ fn hits_to_die_with_pre_hit_recovery(
     let mut pool = pools_full.clone();
     let mut hits = 0.0;
     let gain_active = params.gain.any();
-    while pool.life > 0.0 {
+    // A very small hit can spend millions of iterations draining a secondary
+    // pool (e.g. Mana before Life). Bound the serial part for imported inputs.
+    // Even a 1% recovery closes a fixed deficit to f64 precision in 4096 hits.
+    for _ in 0..4096 {
+        if pool.life <= 0.0 {
+            return hits;
+        }
         let life_before_recovery = pool.life;
         if !(ctx.eternal_life && pool.energy_shield > 0.0) {
             pool.recover_missing_life(params.life_recovery_before_hit, pools_full.life);
@@ -1183,7 +1189,17 @@ fn hits_to_die_with_pre_hit_recovery(
         }
         pool = next;
     }
-    hits
+    // At any positive Life the post-recovery pool is at least the fraction
+    // times the recoverable maximum. Even an unshielded hit must exceed it.
+    if !ctx.damage_instead_reserves_life
+        && damage < params.life_recovery_before_hit * pools_full.life
+    {
+        return f64::INFINITY;
+    }
+    // For longer, non-stationary sequences, use the regular bounded hit
+    // estimate for the remaining pools. Do not count the budget as a death.
+    let mut iterations = 0.0;
+    hits + hits_to_die_inner(hit, &pool, ctx, params, 1.0, &mut iterations, recoup)
 }
 
 /// `numberOfHitsToDie`'s recursive body (`cycles`/`iterations` correspond to

@@ -1338,6 +1338,29 @@ fn defiance_of_destiny_simulates_beyond_a_long_shield_drain() {
 }
 
 #[test]
+fn defiance_of_destiny_outlasts_a_large_mana_pool_against_small_hits() {
+    let hit = TypedDamage {
+        physical: 1.0,
+        ..Default::default()
+    };
+    let pools = PoolState {
+        life: 1000.0,
+        mana: 1_000_000.0,
+        ..Default::default()
+    };
+    let ctx = PoolCtx {
+        max_life: 1000.0,
+        mom_shared: 50.0,
+        ..Default::default()
+    };
+    let params = EhpLoopParams {
+        life_recovery_before_hit: 0.30,
+        ..default_params()
+    };
+    assert!(number_of_hits_to_die(&hit, &pools, &ctx, &params).is_infinite());
+}
+
+#[test]
 fn defiance_of_destiny_folds_random_block_into_attempts() {
     let mut env = defiance_env(
         30,
