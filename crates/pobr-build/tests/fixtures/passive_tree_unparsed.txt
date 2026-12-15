@@ -38,7 +38,6 @@ node.13482	Enemies you [ArmourBreak|Fully Armour Break] are [Maim|Maimed]
 node.13482	Enemies you [ArmourBreak|Fully Armour Break] cannot Regenerate Life
 node.13524	Skills have a 15% chance to not consume [Glory]
 node.13693	5% [Surpassing] chance per monster [Power] for [Freeze] you inflict to be [Consume|Consumable] +1 time before being removed
-node.13844	1% increased [Chaos|Chaos Damage over Time] per 1% Capped [Chaos|Chaos Resistance]
 node.1403	10% increased Life Regeneration rate per [Hazard] [Trigger|Triggered] in the past 8 seconds, up to 30%
 node.1403	10% increased Mana Regeneration rate per [Hazard] [Trigger|Triggered] in the past 8 seconds, up to 30%
 node.14131	Grants Skill: <underline>{Ruzhan's Fury}
@@ -56,7 +55,6 @@ node.15114	[Plant|Plants] have a 20% chance to immediately [Plant|Overgrow]
 node.15234	Gain added [Fire] [Attack] damage equal to 30% of thrown weapon's [Fire] damage
 node.15287	[Hit|Hits] ignore [Physical|Physical] Damage Reduction of [Pinned] Enemy Monsters
 node.15479	Consuming Redblade-Forged causes a Forged Mirage to [Echo] the [Strike]
-node.15606	Consuming [Glory] grants you 3% increased [Attack] damage per [Glory] consumed for 6 seconds, up to 60%
 node.15622	You infiltrated the forges of Kalguur, and returned with the secrets of Runeforging:
 node.15740	30% chance to gain a random [ElementalInfusion|Elemental Infusion] when you use a Mana [Flask]
 node.1594	[Plant|Overgrow] allied [Plant|Plants] in your [Presence] when you use a [Flask]
@@ -129,7 +127,6 @@ node.25683	Grants Skill: <underline>{Ruzhan's Reckoning}
 node.25781	[Leech] recovers based on [Chaos] Damage as well as [Physical] Damage
 node.25823	50% more [Armour] from Equipped Boots while you have a [Totem]
 node.26282	Grants Skill: <underline>{Exsanguinate}
-node.26479	You cannot be [LightStun|Light Stunned] if you've been [Stun|Stunned] [Recently]
 node.26638	Grants Skill: <underline>{Temporal Rift}
 node.26959	Tempests destroyed by [Projectile|Projectiles] [Trigger] Icy Slam under enemies within their radius
 node.27009	50% increased [Minion] Damage while you have at least two different active [Offering|Offerings]
@@ -174,7 +171,6 @@ node.31129	[Minion|Minions] [Reviving|Revive] 35% faster if all your [Minion|Min
 node.326	8% increased [Attack] Area of Effect while wielding a [Quarterstaff]
 node.32655	[CullingStrike|Culling Strike] against Beasts while your [Companion] is in your [Presence]
 node.32705	Grants Skill: <underline>{Navira, the Last Mirage}
-node.32805	Generate 1 [Glory] when you kill an enemy
 node.32805	[Strike|Strikes] deal [MeleeSplash|Splash Damage]
 node.32905	Non-Keystone Passive Skills in Medium Radius of allocated Keystone Passive Skills can be allocated without being connected to your tree
 node.32979	+3 to [BuriedBlade|Buried Blade] [Limit]
@@ -188,8 +184,6 @@ node.34313	Damage of Enemies [Hit|Hitting] you is [Unlucky]
 node.34419	Become [Ignite|Ignited] when you deal a [Critical|Critical Hit], taking 15% of your maximum Life and [EnergyShield|Energy Shield] as [Fire] Damage per second
 node.34566	Choose a culture from which to learn and unlock passive benefits
 node.34567	Grants Skill: <underline>{Archon of Chayula}
-node.34617	Immune to [Bleeding] while [Shapeshift|Shapeshifted]
-node.34617	Immune to [Maim] while [Shapeshift|Shapeshifted]
 node.34817	Grants Skill: <underline>{Herald of Chayula}
 node.34908	[Deflect|Deflected] [Hit|Hits] cannot inflict [Bleeding] on you
 node.34908	[Deflect|Deflected] [Hit|Hits] cannot inflict [Maim] on you
@@ -197,7 +191,6 @@ node.35046	Final [Cascadable|Echo] of [Cascadable|Cascadable] [Spell|Spells] als
 node.35225	10% reduced Movement Speed Penalty while [ReadyStance|Readied]
 node.35417	40% increased [ElementalAilments|Elemental] [AilmentApplication|Ailment Application] if you have [Shapeshift|Shapeshifted] to an Animal form [Recently]
 node.3605	Grants Skill: <underline>{Time Snap}
-node.3608	5% increased Movement Speed Penalty from using Skills while moving
 node.36085	Recover 2% of maximum Mana on kill against enemies affected by [NecroticPoison|Necrotic Poison]
 node.36109	Grants Skill: <underline>{Kelari's Malediction}
 node.3663	The next [Fire] [Spell] you cast yourself after using a [Warcry] is [AncestralBoost|Ancestrally Boosted]
@@ -229,7 +222,6 @@ node.38263	• [Trigger] Dart Traps when one of your [Hazard|Hazards] detonate
 node.38737	10% reduced Movement Speed Penalty while [ReadyStance|Readied]
 node.38813	Grants Skill: <underline>{Queen's Procession}
 node.39204	20% increased [BuffEffect|Effect] of [ArcaneSurge|Arcane Surge] on you per ten percent missing Mana
-node.39210	Gain 4 [Valour] every 2 seconds while a [Rarity|Rare or Unique] monster is in your [Presence]
 node.39210	Grants Skill: <underline>{Honourbound Blade}
 node.39411	Grants Skill: <underline>{Ancestral Spirits}
 node.39552	• 1 Boots socket
@@ -256,7 +248,6 @@ node.41401	Gain a Vivid Wisp for every 10 metres you move, up to a maximum of 3
 node.41401	Grants Skill: <underline>{Vivid Stampede}
 node.41619	Life [Flask] Effects do not Queue
 node.41751	-0.2 seconds to current [ESRecharge|Energy Shield Recharge] delay per [Combo] expended when using Skills
-node.41905	Recover 2% of maximum Life when one of your [Minion|Minions] is [Reviving|Revived]
 node.4197	Grants Skill: <underline>{Moment of Vulnerability}
 node.42032	10% increased Damage for each [Hazard] triggered in the last 8 seconds, up to 50%
 node.42035	Grants Skill: <underline>{Inevitable Agony}
@@ -266,7 +257,6 @@ node.42441	When you Consume a [Charges|Charge], [Trigger] Elemental Surge to gai
 node.42441	When you Consume a [Charges|Charge], [Trigger] Elemental Surge to gain 1 [Surge|Fire Surge]
 node.42441	When you Consume a [Charges|Charge], [Trigger] Elemental Surge to gain 1 [Surge|Lightning Surge]
 node.43090	20% increased [Electrocute|Electrocution] Duration
-node.43250	+1% to [MaximumResistances|Maximum Resistances] of each [ElementalDamage|Elemental] Damage Type you have been [Hit] with [Recently]
 node.4331	The next [Attack] you use within 4 seconds after [HeavyStun|Heavy Stunning] a [Rarity|Rare or Unique] Enemy is [AncestralBoost|Ancestrally Boosted]
 node.43370	Gain [SandGladiator|Champion of Sarn] for 8 seconds when you enter a [ReadyStance|Sand Stance]
 node.43396	50% reduced duration of [Chill] inflicted on you while you have a [Totem]
@@ -281,7 +271,6 @@ node.44322	You [Recoup] 10% of damage taken by your [Shade|Shades] as Life
 node.44424	Gain [Onslaught] for 8 seconds on [KillingBlow|Killing Blow] with [Boosted|Boosted Skills]
 node.4447	Enemies [Pinned] by you cannot deal [Critical|Critical Hits]
 node.44573	Skills lose [Combo] 20% slower
-node.44914	30% increased Damage against [HighAlert|High Alert] Enemies
 node.44914	30% increased [Flask] Charges gained on kill from [HighAlert|High Alert] Enemies
 node.45602	Grants Skill: <underline>{Navira's Oasis}
 node.45751	50% increased Damage with Shield Skills
@@ -289,7 +278,6 @@ node.45874	Fissure Skills have +1 to [Limit]
 node.46070	Expend an Owl Feather when you Dodge to trigger Primal Bounty
 node.46070	Gain a Primal Owl Feather every 4 seconds, up to a maximum of 3
 node.46070	Grants Skill: <underline>{Primal Bounty}
-node.46124	Regenerate 2% of maximum Mana per second if you have collected a [Remnant] [Recently]
 node.46444	Your [Strike|Strikes] are [VampiricBoost|Vampirically Boosted] once every 6 seconds
 node.46444	[Intimidate] enemies in your [Presence] on kill
 node.46444	[ParriedDebuff|Parried] [Debuff] lasts for an additional +1 second
@@ -313,7 +301,6 @@ node.49189	[Remnant|Remnants] you create reappear once, 3 seconds after being co
 node.49467	You have [Onslaught] while at maximum [Satiated]
 node.49473	5% chance for [Attack|Attacks] to [Maim|Maim] on [Hit] against [Bleeding|Bleeding] Enemies
 node.49769	7% chance to Avoid Death from [Hit|Hits]
-node.49770	2% increased [BuffMagnitude|Magnitude] of [Shock] you inflict per [BuriedBlade|Buried Blade] in your [Presence]
 node.49819	1% Increased [Blind|Blind] Effect per [Darkness|Darkness] spent in the last 8 seconds up to 30%
 node.49819	1% Increased [Chaos|Chaos] Damage per [Darkness|Darkness] spent in the last 8 seconds up to 30%
 node.4985	Recover 50% of maximum Life when you [HeavyStun|Heavy Stun] a [Rarity|Rare or Unique] Enemy
@@ -337,14 +324,11 @@ node.52448	Trigger Elemental Expression on [Melee] [Critical|Critical Hit]
 node.52449	Molten Eruptions grant Redblade-Forged on [Hit]
 node.5252	Conduit of the Stormy Seas also [Trigger|Triggers] Brinerot Arc when you use a [Strike] within its radius
 node.52618	When you [Shapeshift] to Human form, gain 10% increased [Spell] Damage per second you were [Shapeshift|Shapeshifted], up to a maximum of 80%, for 8 seconds
-node.52684	5% increased [Physical] Damage per [Blind|Blinded] Enemy in your [Presence]
 node.52703	Grants Skill: <underline>{Blood Reservoir}
 node.5284	10% increased [CriticalDamageBonus|Critical Damage Bonus] for each Enemy you've [Pinned] in the past 8 seconds, up to 50%
 node.52880	Remove [CorruptedBlood|Corrupted Blood] equal to 2% of your maximum Life per second
 node.52977	[Impale|Impales] inflicted on targets [Pinned] by you have 50% increased [BuffMagnitude|Magnitude]
-node.53237	2% increased [Rage] effect per [BuriedBlade|Buried Blade] in your [Presence]
 node.53527	[ArmourBreak|Break] 50% of [Armour] on [HeavyStun|Heavy Stunning] an Enemy
-node.53566	[Projectile] [Attack|Attacks] have a 12% chance to fire two additional [Projectile|Projectiles] while moving
 node.53823	25% increased Chance to [Block] if you've [Block|Blocked] a [Hit] with a [ActiveBlocking|Blocking] Skill [Recently]
 node.53835	Skills that have consumed a [Charges|Frenzy Charge] [Gain] 15% of Damage as Extra [Cold] Damage
 node.54425	Increases and Reductions to Mana Regeneration Rate also
@@ -378,7 +362,6 @@ node.58932	[Sacrifice] 5% of maximum [EnergyShield|Energy Shield] when you Cast 
 node.58932	[Sacrifice|Sacrificing] [EnergyShield|Energy Shield] does not interrupt [ESRecharge|Recharge]
 node.59	[Curse|Curses] you inflict have infinite Duration
 node.59214	Enemies you [Curse] cannot Recharge [EnergyShield|Energy Shield]
-node.59263	2% increased [Attack] Speed with Swords per Enemy killed [Recently], up to a maximum of 20%
 node.59372	Your [Hit|Hits] are [CrushingBlow|Crushing Blows]
 node.59781	Immune to [Bleeding] while affected by an [Archon] [Buff]
 node.59913	Grants Skill: <underline>{Called Shots}
@@ -396,20 +379,17 @@ node.6127	Gain a stack of [Jade] every second
 node.6127	Grants Skill: <underline>{Encase in Jade}
 node.61586	Gain [Combo] from all [Attack] [Hit|Hits]
 node.61586	Skills can build and retain [Combo] regardless of [WeaponSets|Weapon Set]
-node.61601	25% increased [CriticalDamageBonus|Critical Damage Bonus] against [HighAlert|High Alert] Enemies
 node.61983	Double [Adaptation] Effect
 node.61983	[Adaptation|Adaptations] have a duration of 5 seconds
 node.62321	Gain added [Lightning] [Attack] damage equal to 30% of thrown weapon's [Lightning] damage
 node.62609	Your [Totem|Totems] grant [Onslaught] to allies in their [Presence] if they have been Summoned for 4 seconds
 node.62743	Grants Skill: <underline>{Wild Protector}
 node.62804	10% increased Life Recovery rate per 5% missing Unreserved Life
-node.63031	Skills gain 1 [Glory] every 2 seconds for each [Rarity|Rare or Unique] monster in your [Presence]
 node.63086	5% increased [BuffMagnitude|Magnitude] of [Bleeding] for each time you have [Hit] an Enemy [Recently], up to 50%
 node.63282	[Darkness] [Remnant|Remnants] you create also grant 5 [Shadowcloak]
 node.63365	20% reduced Life Regeneration Rate of targets per [Impale|Impale] you have Extracted from them in the past 8 seconds
 node.63451	Gain an [Charges|Endurance Charge] when you [HeavyStun|Heavy Stun] a [Rarity|Rare or Unique] Enemy
 node.63541	Prevent +15% of Damage from [Deflect|Deflected] [Critical] [Hit|Hits]
-node.63739	Regenerate 2% of maximum Life per second if you have collected a [Remnant] [Recently]
 node.64031	Grants Skill: <underline>{Unbound Avatar}
 node.64326	Skills consuming [Heat] [Gain] 15% of Damage as Extra [Fire] damage
 node.64327	Your [HeavyStunPlayer|Heavy Stun] buildup empties 50% faster

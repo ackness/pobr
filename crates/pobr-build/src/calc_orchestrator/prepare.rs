@@ -331,6 +331,14 @@ pub(super) fn stage_build_cfg(
     for (input, var) in [
         ("multiplierKilledRecently", "EnemyKilledRecently"),
         ("multiplierBuriedBladesInPresence", "BuriedBladesInPresence"),
+        (
+            "multiplierBlindedEnemiesInPresence",
+            "BlindedEnemiesInPresence",
+        ),
+        (
+            "multiplierGloryConsumedPast6Seconds",
+            "GloryConsumedPast6Seconds",
+        ),
     ] {
         if let Some(raw) = build.config.raw_inputs.values.get(input) {
             let count = match raw {

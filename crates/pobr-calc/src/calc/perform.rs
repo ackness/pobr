@@ -250,6 +250,14 @@ pub fn perform(env: &mut Env) -> Result<(), CalcError> {
 
     super::env_finalize::resolve_unholy_might_magnitude(env);
 
+    // Growing Peril counts full positive points after the player's resistance
+    // cap. Use the same resistance as the defence panel, before skill damage.
+    let chaos =
+        super::offence::resolve_resistance(&env.player.mod_db, &env.cfg, 0.0, "Chaos", false);
+    env.cfg
+        .stats
+        .insert("CappedChaosResistance".into(), chaos.final_value.max(0.0));
+
     // Exposure, after the buffs and debuffs that apply it and the defences
     // some of it scales with: every `<El>Exposure` on the enemy comes down to
     // the strongest, folded into its resistance. The sole reduction point:
@@ -2308,7 +2316,9 @@ fn fill_skill_mechanics(env: &mut Env) {
     let branch_chance = db.sum_by_name(ModType::Base, cfg, &["AdditionalFissureBranchChance"]);
     env.player.output.additional_fissure_chance = db
         .sum_by_name(ModType::Base, cfg, &["AdditionalFissureChance"])
-        .max(0.0);
+        .max(0.0)
+        + db.sum_by_name(ModType::Base, cfg, &["OrdinaryAdditionalFissureChance"])
+            .clamp(0.0, 100.0);
     if branch_chance > 0.0 {
         env.player.output.additional_fissure_branch_chance = branch_chance;
     }

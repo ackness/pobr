@@ -8,6 +8,13 @@ test('season 1.0 combat checkboxes have zh-CN and zh-TW labels and help', () => 
     ['conditionSkillIsBoosted', '当前技能处于加持状态？', '目前技能處於強化狀態？'],
     ['conditionAmbushingSkill', '当前技能为伏击技能？', '目前技能為伏擊技能？'],
     ['conditionInStealth', '当前处于潜行状态？', '目前處於潛行狀態？'],
+    ['conditionConsumedHeat', '主技能这次使用时消耗了热度？', '主技能這次使用時消耗了熱能？'],
+    ['conditionHitByThisEnemyRecently', '这名敌人近期击中过你？', '這名敵人近期擊中過你？'],
+    ['conditionEnemyInYourStorm', '敌人在你的风暴中？', '敵人在你的風暴中？'],
+    ['conditionEnemyHighAlert', '敌人处于高度戒备状态？', '敵人處於高度戒備狀態？'],
+    ['conditionCollectedRemnantRecently', '近期拾取过残骸？', '近期拾取過痕跡？'],
+    ['multiplierBlindedEnemiesInPresence', '在场范围内被致盲的敌人数量', '存在範圍內被致盲的敵人數量'],
+    ['multiplierGloryConsumedPast6Seconds', '过去 6 秒内消耗的荣耀', '過去 6 秒內消耗的榮耀'],
   ] as const) {
     const option = { var: variable, label: `English ${variable}` };
     expect(configLabel('en-US', option)).toBe(`English ${variable}`);

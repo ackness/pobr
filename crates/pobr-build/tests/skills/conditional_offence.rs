@@ -435,3 +435,107 @@ fn added_attack_damage_is_not_spell_damage_or_a_unique_condition() {
     };
     close(average(&added) - average(&plain), (2.0 + 4.0) * 3.12);
 }
+
+#[test]
+fn conditional_affixes_distinguish_hit_damage_storm_resistance_and_high_alert() {
+    use pobr_rules::rules::config_interpreter::ConfigInputValue;
+    let data = data();
+    let mut b = build("EssenceDrainPlayer", "", "");
+    let base = calc(&b, data, &[]);
+    let presence = ["37% increased Damage with Hits against targets in your Presence"];
+    let hit = calc(&b, data, &presence);
+    let mut dot = b.clone();
+    dot.socket_groups[0].gem_skills[0].stat_set_index = Some(2);
+    let dot_base = calc(&dot, data, &[]).skill_total_dot;
+    assert!(base.dps > 0.0 && dot_base > 0.0);
+    close(hit.dps / base.dps, 1.37);
+    close(calc(&dot, data, &presence).skill_total_dot, dot_base);
+    b.config.conditions.insert("EnemyInPresence".into(), false);
+    close(calc(&b, data, &presence).dps, base.dps);
+
+    let lines = [
+        "Enemies in your Storms have -18% to all Elemental Resistances",
+        "Enemies in your Storms have -25% to all Elemental Resistances",
+    ];
+    for (skill, elemental) in [
+        ("FireballPlayer", true),
+        ("IceNovaPlayer", true),
+        ("SparkPlayer", true),
+        ("EssenceDrainPlayer", false),
+    ] {
+        let mut b = build(
+            skill,
+            "",
+            r#"<Input name="conditionEnemyInYourStorm" boolean="true"/>
+        <Input name="enemyFireResist" number="0"/><Input name="enemyColdResist" number="0"/><Input name="enemyLightningResist" number="0"/>"#,
+        );
+        let base = calc(&b, data, &[]);
+        assert!(base.dps > 0.0);
+        close(
+            calc(&b, data, &lines).dps / base.dps,
+            if elemental { 1.43 } else { 1.0 },
+        );
+        b.config.raw_inputs.values.insert(
+            "conditionEnemyInYourStorm".into(),
+            ConfigInputValue::Bool(false),
+        );
+        close(calc(&b, data, &lines).dps, base.dps);
+    }
+
+    let alert = [
+        "30% increased Damage against High Alert Enemies",
+        "25% increased Critical Damage Bonus against High Alert Enemies",
+    ];
+    let off = calc(&b, data, &alert);
+    close(off.dps, base.dps);
+    b.config.raw_inputs.values.insert(
+        "conditionEnemyHighAlert".into(),
+        ConfigInputValue::Bool(true),
+    );
+    let on = calc(&b, data, &alert);
+    dot.config.raw_inputs = b.config.raw_inputs.clone();
+    close(calc(&dot, data, &alert).skill_total_dot / dot_base, 1.30);
+    assert!(on.crit_multiplier > off.crit_multiplier);
+}
+
+#[test]
+fn conditional_affixes_growing_peril_uses_capped_resistance_and_only_chaos_dot() {
+    let b = build(
+        "EssenceDrainPlayer",
+        "",
+        r#"<Input name="resistancePenalty" number="0"/>"#,
+    );
+    let mut dot = b.clone();
+    dot.socket_groups[0].gem_skills[0].stat_set_index = Some(2);
+    for (line, expected) in [
+        ("-20% to Chaos Resistance", 0.0),
+        ("+21% to Chaos Resistance", 21.0),
+        ("+111% to Chaos Resistance", 75.0),
+    ] {
+        let base = calc(&b, data(), &[line]);
+        let boosted = calc(
+            &b,
+            data(),
+            &[
+                line,
+                "1% increased Chaos Damage over Time per 1% Capped Chaos Resistance",
+            ],
+        );
+        close(base.chaos_resistance.max(0.0), expected);
+        close(boosted.dps, base.dps);
+        let plain = calc(&dot, data(), &[line]);
+        let scaled = calc(
+            &dot,
+            data(),
+            &[
+                line,
+                "1% increased Chaos Damage over Time per 1% Capped Chaos Resistance",
+            ],
+        );
+        assert!(plain.skill_total_dot > 0.0);
+        close(
+            scaled.skill_total_dot / plain.skill_total_dot,
+            1.0 + expected / 100.0,
+        );
+    }
+}

@@ -21,12 +21,17 @@ pub struct ActionEffects {
     pub delayed_enemy_hit_damage_percent: f64,
     pub delayed_enemy_hit_damage_delay: f64,
     pub presence_death_life_recovery: f64,
+    pub presence_death_mana_recovery: f64,
+    pub minion_revival_life_recovery: f64,
     pub banner_linger: f64,
     pub banner_expiry_glory: f64,
     pub valour_per_glory_use: f64,
     pub glory_per_warcry: f64,
     pub glory_per_second_after_life_flask: f64,
     pub glory_per_boosted_skill: f64,
+    pub glory_per_kill: f64,
+    pub glory_per_rare_or_unique_interval: f64,
+    pub valour_per_rare_or_unique_interval: f64,
     pub glory_generation_modifier: f64,
     pub boosted_intimidate_chance: f64,
     pub boosted_intimidate_magnitude: f64,
@@ -67,9 +72,14 @@ pub(super) fn calculate(env: &mut Env) {
     let effects = &mut out.action_effects;
     effects.rage_on_life_flask_expiry = base("RageOnLifeFlaskExpiry");
     effects.armour_granted_to_allies = base("ArmourGrantedToAllies");
-    effects.warcry_life_recovery = recovered(life, warcry);
+    effects.warcry_life_recovery = recovered(life, warcry + base("WarcryLifeRecoveryPercent"));
     effects.warcry_mana_recovery = recovered(mana, warcry);
     effects.presence_death_life_recovery = recovered(life, base("PresenceDeathLifePercent"));
+    effects.presence_death_mana_recovery = recovered(mana, base("PresenceDeathManaPercent"));
+    effects.minion_revival_life_recovery = recovered(life, base("MinionRevivalLifePercent"));
+    // A Valour grant requires at least one nearby Rare or Unique. Its value
+    // is independent of their count and of the selected skill's Glory cost.
+    effects.valour_per_rare_or_unique_interval = base("ValourPerRareOrUniqueInterval");
 
     // Both effects describe a single event. The base is the amount blocked
     // or the damaging enemy hit, never the character's average incoming DPS.
@@ -98,6 +108,9 @@ pub(super) fn calculate(env: &mut Env) {
         let generation = factor("GloryGeneration");
         effects.glory_generation_modifier = super::round((generation - 1.0) * 100.0);
         effects.glory_per_warcry = super::round(base("GloryPerWarcry") * generation);
+        effects.glory_per_kill = super::round(base("GloryPerKill") * generation);
+        effects.glory_per_rare_or_unique_interval =
+            super::round(base("GloryPerRareOrUniqueInterval") * generation);
         effects.glory_per_second_after_life_flask = super::round(after_life_flask * generation);
         effects.glory_per_boosted_skill = super::round(base("GloryPerBoostedSkill") * generation);
         effects.valour_per_glory_use = (glory / 10.0).floor() * base("ValourPerTenGlory");

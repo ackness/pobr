@@ -12,6 +12,323 @@
   },
   "entries": [
     {
+      "id": "ripping_blade_sword_speed",
+      "pattern": "^2% increased attack speed with swords per enemy killed recently, up to a maximum of 20%$",
+      "mods": [{"name": "AttackSpeed", "type": "INC", "value": 2, "flags": ["Attack", "Sword"], "tags": [{"type": "Multiplier", "var": "EnemyKilledRecently", "limit": 10}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "sword_notable_attack_speed_+%_per_enemy_killed_recently_with_cap",
+      "source_note": "Ripping Blade (59263) shares the explicit kill count with Heavy Blade and has its own cap.",
+      "examples": ["2% increased Attack Speed with Swords per Enemy killed Recently, up to a maximum of 20%"]
+    },
+    {
+      "id": "blistering_sandstorm_physical_damage",
+      "pattern": "^(\\d+)% increased physical damage per blinded enemy in your presence$",
+      "mods": [{"name": "PhysicalDamage", "type": "INC", "value": "$1", "tags": [{"type": "Multiplier", "var": "BlindedEnemiesInPresence"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "physical_damage_+%_per_blind_enemy_in_your_presence",
+      "source_note": "Count nearby Blinded enemies once. The count alone does not set the target's Blind state.",
+      "examples": ["5% increased Physical Damage per Blinded Enemy in your Presence"]
+    },
+    {
+      "id": "thrill_of_the_fight_glory",
+      "pattern": "^consuming glory grants you 3% increased attack damage per glory consumed for 6 seconds, up to 60%$",
+      "mods": [{"name": "Damage", "type": "INC", "value": 3, "flags": ["Attack"], "tags": [{"type": "Multiplier", "var": "GloryConsumedPast6Seconds", "limit": 20}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "%_attack_damage_per_glory_consumed_for_6_seconds_up_to_100",
+      "source_note": "Use the displayed 60% cap on passive 15606. No Glory is spent by selecting a skill.",
+      "examples": ["Consuming Glory grants you 3% increased Attack damage per Glory consumed for 6 seconds, up to 60%"]
+    },
+    {
+      "id": "rage_per_buried_blade",
+      "pattern": "^(\\d+)% increased rage effect per buried blade in your presence$",
+      "mods": [{"name": "RageEffect", "type": "INC", "value": "$1", "tags": [{"type": "Multiplier", "var": "BuriedBladesInPresence"}]}],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "rage_effect_+%_per_blade_pillar_in_presence",
+      "source_note": "Use the explicit nearby blade count, independent of the maximum blade limit.",
+      "examples": ["2% increased Rage effect per Buried Blade in your Presence"]
+    },
+    {
+      "id": "shock_per_buried_blade",
+      "pattern": "^(\\d+)% increased magnitude of shock you inflict per buried blade in your presence$",
+      "mods": [{"name": "EnemyShockMagnitude", "type": "INC", "value": "$1", "tags": [{"type": "Multiplier", "var": "BuriedBladesInPresence"}]}],
+      "batch": "S2",
+      "verified": false,
+      "game_source": "shock_effect_+%_per_blade_pillar_in_presence",
+      "source_note": "Use the explicit nearby blade count, independent of the maximum blade limit.",
+      "examples": ["2% increased Magnitude of Shock you inflict per Buried Blade in your Presence"]
+    },
+    {
+      "id": "battle_dance_movement_penalty",
+      "pattern": "^(\\d+)% increased movement speed penalty from using skills while moving$",
+      "mods": [{"name": "MovementSpeedPenalty", "type": "INC", "value": "$1"}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "movement_speed_penalty_+%_while_performing_action",
+      "source_note": "Battle Dance (3608) modifies the skill's movement penalty only.",
+      "examples": ["5% increased Movement Speed Penalty from using Skills while moving"]
+    },
+    {
+      "id": "moving_attack_projectiles",
+      "pattern": "^projectile attacks have a (\\d+)% chance to fire two additional projectiles while moving$",
+      "mods": [{"name": "TwoAdditionalProjectilesChance", "type": "BASE", "value": "$1", "flags": ["Attack", "Projectile"], "tags": [{"type": "Condition", "var": "Moving"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "projectile_attacks_%_chance_to_fire_2_additional_projectiles_while_moving",
+      "source_note": "Use the existing expected projectile count only while moving. No additional hit is assumed.",
+      "examples": ["Projectile Attacks have a 14% chance to fire two additional Projectiles while moving"]
+    },
+    {
+      "id": "presence_hit_damage",
+      "pattern": "^(\\d+)% increased damage with hits against targets in your presence$",
+      "mods": [{"name": "Damage", "type": "INC", "value": "$1", "keyword_flags": ["Hit"], "tags": [{"type": "Condition", "var": "EnemyInPresence"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "hit_damage_+%_against_enemies_in_presence",
+      "source_note": "Applies to the hit, independently of any damage over time from that skill.",
+      "examples": ["37% increased Damage with Hits against targets in your Presence"]
+    },
+    {
+      "id": "storm_elemental_resistances",
+      "pattern": "^enemies in your storms have ([+-]?\\d+)% to all elemental resistances$",
+      "mods": [{"name": "EnemyModifier", "type": "LIST", "value": {"mods": [{"name": "ElementalResist", "type": "BASE", "value": "$1"}]}, "tags": [{"type": "Condition", "var": "EnemyInYourStorm"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "enemies_in_your_storms_have_resist_all_elements_%",
+      "source_note": "Use the target's explicit location. Merely equipping a Storm does not apply the resistance change.",
+      "examples": ["Enemies in your Storms have -18% to all Elemental Resistances"]
+    },
+    {
+      "id": "damage_against_high_alert",
+      "pattern": "^(\\d+)% increased damage against high alert enemies$",
+      "mods": [{"name": "Damage", "type": "INC", "value": "$1", "tags": [{"type": "Condition", "var": "EnemyHighAlert"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "damage_+%_against_enemies_on_high_alert",
+      "source_note": "High Alert is a distinct state of the chosen enemy, independent of current Stealth.",
+      "examples": ["30% increased Damage against High Alert Enemies"]
+    },
+    {
+      "id": "critical_damage_against_high_alert",
+      "pattern": "^(\\d+)% increased critical damage bonus against high alert enemies$",
+      "mods": [{"name": "CriticalStrikeMultiplier", "type": "INC", "value": "$1", "tags": [{"type": "Condition", "var": "EnemyHighAlert"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "critical_damage_bonus_+_against_enemies_on_high_alert",
+      "source_note": "High Alert is a distinct state of the chosen enemy, independent of current Stealth.",
+      "examples": ["25% increased Critical Damage Bonus against High Alert Enemies"]
+    },
+    {
+      "id": "growing_peril_capped_chaos",
+      "pattern": "^1% increased chaos damage over time per 1% capped chaos resistance$",
+      "mods": [{"name": "ChaosDamage", "type": "INC", "value": 1, "keyword_flags": ["ChaosDot"], "tags": [{"type": "PerStat", "stat": "CappedChaosResistance", "div": 1}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "chaos_damage_over_time_+%_per_x_capped_chaos_damage_resistance_for_growing_peril",
+      "source_note": "Growing Peril (13844) counts complete positive points of the player's capped resistance.",
+      "examples": ["1% increased Chaos Damage over Time per 1% Capped Chaos Resistance"]
+    },
+    {
+      "id": "life_regen_after_remnant",
+      "pattern": "^regenerate (\\d+)% of maximum life per second if you have collected a remnant recently$",
+      "mods": [{"name": "LifeRegenPercent", "type": "BASE", "value": "$1", "tags": [{"type": "Condition", "var": "CollectedRemnantRecently"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "recover_%_life_per_minute_while_you_have_picked_up_a_remnant_recently",
+      "source_note": "The displayed value is per second. Pickup history is distinct from the rate of generating Remnants.",
+      "examples": ["Regenerate 2% of maximum Life per second if you have collected a Remnant Recently"]
+    },
+    {
+      "id": "mana_regen_after_remnant",
+      "pattern": "^regenerate (\\d+)% of maximum mana per second if you have collected a remnant recently$",
+      "mods": [{"name": "ManaRegenPercent", "type": "BASE", "value": "$1", "tags": [{"type": "Condition", "var": "CollectedRemnantRecently"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "recover_%_mana_per_minute_while_you_have_picked_up_a_remnant_recently",
+      "source_note": "The displayed value is per second. Pickup history is distinct from the rate of generating Remnants.",
+      "examples": ["Regenerate 2% of maximum Mana per second if you have collected a Remnant Recently"]
+    },
+    {
+      "id": "shapeshifted_bleeding_immunity",
+      "pattern": "^immune to bleeding while shapeshifted$",
+      "mods": [{"name": "BleedImmune", "type": "FLAG", "value": true, "tags": [{"type": "Condition", "var": "Shapeshifted"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "immune_to_bleeding_while_shapeshifted",
+      "source_note": "Conall the Hunted (34617) checks the current form, independently of recent shapeshifts.",
+      "examples": ["Immune to Bleeding while Shapeshifted"]
+    },
+    {
+      "id": "shapeshifted_maim_immunity",
+      "pattern": "^immune to maim while shapeshifted$",
+      "mods": [{"name": "MaimImmune", "type": "FLAG", "value": true, "tags": [{"type": "Condition", "var": "Shapeshifted"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "immune_to_maim_while_shapeshifted",
+      "source_note": "Conall the Hunted (34617) checks the current form, independently of recent shapeshifts.",
+      "examples": ["Immune to Maim while Shapeshifted"]
+    },
+    {
+      "id": "recent_stealth_break_lucky_deflect",
+      "pattern": "^chance to deflect hits is lucky if stealth has broken recently$",
+      "mods": [{"name": "DeflectIsLucky", "type": "FLAG", "value": true, "tags": [{"type": "Condition", "var": "StealthBrokenRecently"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "deflect_chance_is_lucky_if_stealth_has_broken_recently",
+      "source_note": "Reroll the chance once after the rating cap. Current Stealth is a separate condition.",
+      "examples": ["Chance to Deflect Hits is Lucky if Stealth has broken Recently"]
+    },
+    {
+      "id": "steadfast_resolve_light_stun",
+      "pattern": "^you cannot be light stunned if you've been stunned recently$",
+      "mods": [{"name": "StunImmune", "type": "FLAG", "value": true, "tags": [{"type": "Condition", "var": "StunnedRecently"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "cannot_be_light_stunned_if_you_have_been_stunned_recently",
+      "source_note": "Steadfast Resolve (26479) only prevents the player's light stun roll. It does not modify heavy stun buildup.",
+      "examples": ["You cannot be Light Stunned if you've been Stunned Recently"]
+    },
+    {
+      "id": "adaptive_skin_elemental_resistances",
+      "pattern": "^\\+1% to maximum resistances of each elemental damage type you have been hit with recently$",
+      "mods": [{"name": "FireResistMax", "type": "BASE", "value": 1, "tags": [{"type": "Condition", "var": "HitByFireDamageRecently"}]}, {"name": "ColdResistMax", "type": "BASE", "value": 1, "tags": [{"type": "Condition", "var": "HitByColdDamageRecently"}]}, {"name": "LightningResistMax", "type": "BASE", "value": 1, "tags": [{"type": "Condition", "var": "HitByLightningDamageRecently"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "maximum_elemental_resistance_+%_of_each_elemental_damage_type_youve_been_hit_with_recently",
+      "source_note": "Adaptive Skin (43250) checks each incoming element separately. A generic recent hit grants no maximum resistance.",
+      "examples": ["+1% to Maximum Resistances of each Elemental Damage Type you have been Hit with Recently"]
+    },
+    {
+      "id": "life_flask_recently_periodic_glory_zh",
+      "pattern": "^若你近期使用过生命药剂， ?需要荣耀的技能每秒产生 (\\d+) 点荣耀$",
+      "mods": [{"name": "GloryPerSecondAfterLifeFlask", "type": "BASE", "value": "$1", "tags": [{"type": "Condition", "var": "UsedLifeFlaskRecently"}, {"type": "SkillType", "skillType": "CanGainGlory"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "glory_skills_generate_x_glory_per_second_if_you_have_used_a_life_flask_recently",
+      "source_note": "Complete WeGame wording of the same rolled Glory grant.",
+      "examples": ["若你近期使用过生命药剂，需要荣耀的技能每秒产生 10 点荣耀"]
+    },
+    {
+      "id": "warcry_life_only",
+      "pattern": "^recover (\\d+)% of maximum life when you use a warcry$",
+      "mods": [{"name": "WarcryLifeRecoveryPercent", "type": "BASE", "value": "$1", "tags": [{"type": "SkillType", "skillType": "Warcry"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "restore_life_on_warcry_%",
+      "source_note": "Only the Life part stacks with the combined Life and Mana grant.",
+      "examples": ["Recover 5% of maximum Life when you use a Warcry"]
+    },
+    {
+      "id": "presence_enemy_death_mana_recovery",
+      "pattern": "^recover (\\d+)% of your maximum mana when an enemy dies in your presence$",
+      "mods": [{"name": "PresenceDeathManaPercent", "type": "BASE", "value": "$1"}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "recover_mana_%_on_enemy_death_in_presence",
+      "source_note": "One nearby death regardless of who killed the enemy.",
+      "examples": ["Recover 4% of your maximum Mana when an Enemy dies in your Presence"]
+    },
+    {
+      "id": "life_on_minion_revival",
+      "pattern": "^recover (\\d+)% of maximum life when one of your minions is revived$",
+      "mods": [{"name": "MinionRevivalLifePercent", "type": "BASE", "value": "$1"}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "you_gain_%_life_when_one_of_your_minions_is_revived",
+      "source_note": "Gravedigger (41905) restores Life once per revival, independently of the revival timer.",
+      "examples": ["Recover 2% of maximum Life when one of your Minions is Revived"]
+    },
+    {
+      "id": "glory_per_kill",
+      "pattern": "^generate (\\d+) glory when you kill an enemy$",
+      "mods": [{"name": "GloryPerKill", "type": "BASE", "value": "$1"}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "gain_X_glory_when_an_enemy_is_killed",
+      "source_note": "Ruin (32805). Only the receiving skill needs a Glory cost.",
+      "examples": ["Generate 1 Glory when you kill an enemy"]
+    },
+    {
+      "id": "glory_rare_unique_in_presence",
+      "pattern": "^skills gain (\\d+) glory every 2 seconds for each rare or unique monster in your presence$",
+      "mods": [{"name": "GloryPerRareOrUniqueInterval", "type": "BASE", "value": "$1"}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "gain_X_glory_every_2_seconds_per_rare_unique_monster_in_presence",
+      "source_note": "Glorious Anticipation (63031). Show the amount per qualifying monster per two seconds.",
+      "examples": ["Skills gain 1 Glory every 2 seconds for each Rare or Unique monster in your Presence"]
+    },
+    {
+      "id": "valour_rare_unique_in_presence",
+      "pattern": "^gain (\\d+) valour every 2 seconds while a rare or unique monster is in your presence$",
+      "mods": [{"name": "ValourPerRareOrUniqueInterval", "type": "BASE", "value": "$1"}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "gain_X_valour_every_2_seconds_while_rare_unique_monster_in_presence",
+      "source_note": "Honourbound (39210). This is one grant per two seconds with any number of qualifying enemies.",
+      "examples": ["Gain 4 Valour every 2 seconds while a Rare or Unique monster is in your Presence"]
+    },
+    {
+      "id": "rain_additional_projectile",
+      "pattern": "^rain skills fire an additional projectile$",
+      "mods": [{"name": "ProjectileCount", "type": "BASE", "value": 1, "tags": [{"type": "SkillType", "skillType": "SkillType:Rain"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "rain_skills_fire_X_additional_projectiles",
+      "source_note": "This adds one projectile before count increases, including non-bow Rain skills.",
+      "examples": ["Rain Skills fire an additional Projectile"]
+    },
+    {
+      "id": "rain_additional_projectiles",
+      "pattern": "^rain skills fire (\\d+) additional projectiles$",
+      "mods": [{"name": "ProjectileCount", "type": "BASE", "value": "$1", "tags": [{"type": "SkillType", "skillType": "SkillType:Rain"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "rain_skills_fire_X_additional_projectiles",
+      "source_note": "Plural branch of the flat Rain projectile grant.",
+      "examples": ["Rain Skills fire 2 additional Projectiles"]
+    },
+    {
+      "id": "fissure_creation_chance",
+      "pattern": "^skills which create fissures have a (\\d+)% chance to create an additional fissure$",
+      "mods": [{"name": "OrdinaryAdditionalFissureChance", "type": "BASE", "value": "$1", "tags": [{"type": "SkillType", "skillType": "SkillType:CreatesFissure"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "skill_additional_fissure_chance_%",
+      "source_note": "Cap this ordinary chance at 100% before adding Surpassing chances. No extra hit assumed.",
+      "examples": ["Skills which create Fissures have a 43% chance to create an additional Fissure"]
+    },
+    {
       "id": "flat_stun_and_ailment_threshold",
       "pattern": "\\+(\\d+) to stun and ailment threshold",
       "mods": [
@@ -252,16 +569,16 @@
     },
     {
       "id": "life_flask_recently_periodic_glory",
-      "pattern": "^(?:skills which require glory generate 10 glory every second if you have used a life flask recently|若你近期使用过生命药剂， ?需要荣耀的技能每秒产生 10 点荣耀)$",
-      "mods": [{"name":"GloryPerSecondAfterLifeFlask","type":"BASE","value":10,"tags":[{"type":"Condition","var":"UsedLifeFlaskRecently"},{"type":"SkillType","skillType":"CanGainGlory"}]}],
+      "pattern": "^skills which require glory generate (\\d+) glory every second if you have used a life flask recently$",
+      "mods": [{"name":"GloryPerSecondAfterLifeFlask","type":"BASE","value":"$1","tags":[{"type":"Condition","var":"UsedLifeFlaskRecently"},{"type":"SkillType","skillType":"CanGainGlory"}]}],
       "batch": "S2",
       "verified": false,
       "exporter": "absent",
       "game_source": "1.0.0.2.5 Mods: UniqueGenerateGloryIfLifeFlaskUsed1; Stats: glory_skills_generate_x_glory_per_second_if_you_have_used_a_life_flask_recently",
-      "source_note": "The fixed roll is 10. Only the complete modifier, an explicit recent use and a skill requiring Glory qualify. No automatic flask frequency is assumed.",
+      "source_note": "Use the displayed roll after item modifiers. Only the complete modifier, an explicit recent use and a skill requiring Glory qualify. No automatic flask frequency is assumed.",
       "examples": [
         "Skills which require Glory generate 10 Glory every second if you have used a Life Flask Recently",
-        "若你近期使用过生命药剂，需要荣耀的技能每秒产生 10 点荣耀"
+        "Skills which require Glory generate 9 Glory every second if you have used a Life Flask Recently"
       ]
     },
     {

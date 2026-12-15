@@ -60,6 +60,94 @@ fn warcry_and_presence_recovery_use_final_pools_without_leaking_into_regeneratio
 }
 
 #[test]
+fn conditional_affixes_distinguish_recovery_events() {
+    let b = fixture("SeismicCryPlayer", "1169,41905", 1);
+    let lines = [
+        "Recover 5% of maximum Life when you use a Warcry",
+        "Recover 4% of your maximum Mana when an Enemy dies in your Presence",
+    ];
+    let s = run(&b, &lines);
+    let out = s.output();
+    assert_eq!(
+        out.action_effects.warcry_life_recovery,
+        (out.life * 0.07).floor()
+    );
+    assert_eq!(
+        out.action_effects.warcry_mana_recovery,
+        (out.mana * 0.02).floor()
+    );
+    assert_eq!(
+        pobr_build::display_value(out, "PresenceDeathManaRecovery"),
+        (out.mana * 0.04).floor()
+    );
+    assert_eq!(
+        pobr_build::display_value(out, "MinionRevivalLifeRecovery"),
+        (out.life * 0.02).floor()
+    );
+    assert_eq!(out.mana_regen, run(&b, &[]).output().mana_regen);
+    let other = run(&fixture("FireballPlayer", "", 1), &lines);
+    assert_eq!(other.output().action_effects.warcry_life_recovery, 0.0);
+    let blocked = run(
+        &b,
+        &[lines[0], lines[1], "Cannot gain Life", "Cannot gain Mana"],
+    );
+    for stat in [
+        "WarcryLifeRecovery",
+        "PresenceDeathManaRecovery",
+        "MinionRevivalLifeRecovery",
+    ] {
+        assert_eq!(
+            pobr_build::display_value(blocked.output(), stat),
+            0.0,
+            "{stat}"
+        );
+    }
+}
+
+#[test]
+fn conditional_affixes_measure_each_glory_event_without_assuming_a_rate() {
+    let mut b = fixture("WarBannerReservationPlayer", "32805,39210,63031", 1);
+    let glory = "Skills which require Glory generate 9 Glory every second if you have used a Life Flask Recently";
+    let lines = [glory, "20% increased Glory generation for Banner Skills"];
+    assert_eq!(
+        run(&b, &lines)
+            .output()
+            .action_effects
+            .glory_per_second_after_life_flask,
+        0.0
+    );
+    b.config.raw_inputs.values.insert(
+        "conditionUsedLifeFlaskRecently".into(),
+        ConfigInputValue::Bool(true),
+    );
+    let s = run(&b, &lines);
+    let out = s.output();
+    assert_eq!(out.action_effects.glory_per_second_after_life_flask, 10.8);
+    assert_eq!(pobr_build::display_value(out, "GloryPerKill"), 1.2);
+    assert_eq!(
+        pobr_build::display_value(out, "GloryPerRareOrUniqueInterval"),
+        1.2
+    );
+    assert_eq!(
+        pobr_build::display_value(out, "ValourPerRareOrUniqueInterval"),
+        4.0
+    );
+    b.socket_groups[0].main_active_skill = Some(2);
+    let reserved = run(&b, &lines);
+    for stat in [
+        "GloryPerSecondAfterLifeFlask",
+        "GloryPerKill",
+        "GloryPerRareOrUniqueInterval",
+    ] {
+        assert_eq!(
+            pobr_build::display_value(reserved.output(), stat),
+            0.0,
+            "{stat}"
+        );
+    }
+}
+
+#[test]
 fn planted_banner_uses_the_linked_glory_cost_and_the_reservation_never_refunds_it() {
     let mut banner = fixture(
         "WarBannerReservationPlayer",
@@ -415,4 +503,57 @@ fn spell_and_charge_chances_follow_the_selected_skill_without_granting_a_repeat(
     );
     assert_eq!(fireball.output().repeats, normal.output().repeats);
     assert_eq!(fireball.output().dps, normal.output().dps);
+}
+
+#[test]
+fn conditional_affixes_defences_require_their_own_recent_events() {
+    let mut b = fixture("FireballPlayer", "43250,26479,63739,46124", 1);
+    let lines = [
+        "+2000 to Evasion Rating",
+        "Gain Deflection Rating equal to 40% of Evasion Rating",
+        "Chance to Deflect Hits is Lucky if Stealth has broken Recently",
+    ];
+    let baseline = run(&b, &lines);
+    let base = baseline.output();
+    assert!(base.deflect_chance > 0.0 && base.deflect_chance < 95.0);
+    assert!(base.avoid_stun < 100.0);
+    for key in [
+        "conditionHitByColdDamageRecently",
+        "conditionHitByFireDamageRecently",
+        "conditionStealthBrokenRecently",
+        "conditionStunnedRecently",
+        "conditionCollectedRemnantRecently",
+    ] {
+        b.config
+            .raw_inputs
+            .values
+            .insert(key.into(), ConfigInputValue::Bool(true));
+    }
+    let changed = run(&b, &lines);
+    let on = changed.output();
+    assert_eq!(on.max_fire_resistance, base.max_fire_resistance + 1.0);
+    assert_eq!(on.max_cold_resistance, base.max_cold_resistance + 1.0);
+    assert_eq!(on.max_lightning_resistance, base.max_lightning_resistance);
+    assert_eq!(on.max_chaos_resistance, base.max_chaos_resistance);
+    assert_eq!(on.avoid_stun, 100.0);
+    assert_eq!(on.stun_threshold, base.stun_threshold);
+    assert!(on.deflect_chance > base.deflect_chance);
+    assert!((on.mana_regen - base.mana_regen - on.mana * 0.02).abs() < 0.01);
+    assert!((on.life_regen - base.life_regen - on.life * 0.02).abs() < 0.01);
+}
+
+#[test]
+fn conditional_affixes_shapeshifting_confers_only_the_two_immunities() {
+    let mut b = fixture("FireballPlayer", "34617", 1);
+    let human = run(&b, &[]);
+    assert_eq!(human.output().avoid_bleeding, 0.0);
+    assert!(!human.output().maim_immunity);
+    b.config
+        .raw_inputs
+        .values
+        .insert("conditionShapeshifted".into(), ConfigInputValue::Bool(true));
+    let animal = run(&b, &[]);
+    assert_eq!(animal.output().avoid_bleeding, 100.0);
+    assert!(animal.output().maim_immunity);
+    assert_eq!(animal.output().avoid_poison, human.output().avoid_poison);
 }

@@ -79,6 +79,14 @@ const EXPLICIT_BOOLEAN_CONDITIONS: &[(&str, &str)] = &[
     ("conditionAmbushingSkill", "AmbushingSkill"),
     ("conditionUsedFromReadyStance", "UsedFromReadyStance"),
     ("conditionUsedLifeFlaskRecently", "UsedLifeFlaskRecently"),
+    ("conditionConsumedHeat", "ConsumedHeat"),
+    ("conditionHitByThisEnemyRecently", "HitByThisEnemyRecently"),
+    ("conditionEnemyInYourStorm", "EnemyInYourStorm"),
+    ("conditionEnemyHighAlert", "EnemyHighAlert"),
+    (
+        "conditionCollectedRemnantRecently",
+        "CollectedRemnantRecently",
+    ),
     (
         "conditionReachedLowLifePast20Seconds",
         "ReachedLowLifePast20Seconds",

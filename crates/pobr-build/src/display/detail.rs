@@ -505,6 +505,7 @@ pub fn source_names(stat: &str) -> Vec<String> {
         "RageOnLifeFlaskExpiry" => &["RageOnLifeFlaskExpiry"],
         "ArmourGrantedToAllies" => &["ArmourGrantedToAllies"],
         "WarcryLifeRecovery" => &[
+            "WarcryLifeRecoveryPercent",
             "WarcryRecoveryPercent",
             "CannotGainLife",
             "CannotRecoverLifeOutsideLeech",
@@ -540,6 +541,15 @@ pub fn source_names(stat: &str) -> Vec<String> {
         "BannerExpiryGlory" => &["BannerGloryRefundPercent", "SkillGloryRequired"],
         "ValourPerGloryUse" => &["ValourPerTenGlory", "SkillGloryRequired"],
         "GloryPerWarcry" => &["GloryPerWarcry", "GloryGeneration"],
+        "GloryPerKill" => &["GloryPerKill", "GloryGeneration"],
+        "GloryPerRareOrUniqueInterval" => &["GloryPerRareOrUniqueInterval", "GloryGeneration"],
+        "ValourPerRareOrUniqueInterval" => &["ValourPerRareOrUniqueInterval"],
+        "PresenceDeathManaRecovery" => &["PresenceDeathManaPercent", "CannotGainMana"],
+        "MinionRevivalLifeRecovery" => &[
+            "MinionRevivalLifePercent",
+            "CannotGainLife",
+            "CannotRecoverLifeOutsideLeech",
+        ],
         "GloryPerSecondAfterLifeFlask" => &["GloryPerSecondAfterLifeFlask", "GloryGeneration"],
         "GloryPerBoostedSkill" => &["GloryPerBoostedSkill", "GloryGeneration"],
         "GloryGenerationModifier" => &["GloryGeneration"],
@@ -563,7 +573,9 @@ pub fn source_names(stat: &str) -> Vec<String> {
         "AdditionalHazardElectrocuteUses" => &["AdditionalHazardElectrocuteUses"],
         "DoubleProjectileChance" => &["DoubleProjectileChance"],
         "AdditionalFissureBranchChance" => &["AdditionalFissureBranchChance"],
-        "AdditionalFissureChance" => &["AdditionalFissureChance"],
+        "AdditionalFissureChance" => {
+            &["AdditionalFissureChance", "OrdinaryAdditionalFissureChance"]
+        }
         "Cooldown" | "CooldownStoredUses" => &[
             "SocketedGrenadeCooldown",
             "SkillCooldownBase",

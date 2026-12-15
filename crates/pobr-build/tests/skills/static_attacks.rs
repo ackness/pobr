@@ -180,6 +180,18 @@ fn static_attack_bow_rain_updates_count_and_rain_reader() {
     assert_eq!(bare.output().projectile_count, 30.0);
     assert_eq!(modified.output().projectile_count, 45.0);
     assert_eq!(modified.rain().unwrap().arrows, 45.0);
+    let arrow = "Rain Skills fire an additional Projectile";
+    let extra = run(&rain, &[arrow]);
+    assert_eq!(extra.rain().unwrap().arrows, 31.0);
+    assert_eq!(
+        run(&rain, &[arrow, BOW_RAIN]).output().projectile_count,
+        46.0
+    );
+    let ice = build("IceShotPlayer", "Crude Bow", 1);
+    assert_eq!(
+        run(&ice, &[arrow]).output().projectile_count,
+        run(&ice, &[]).output().projectile_count
+    );
     let tornado = build("TornadoShotPlayer", "Crude Bow", 1);
     let base_tornado = run(&tornado, &["Skills fire 2 additional Projectiles"]);
     assert!(base_tornado.output().projectile_count >= 2.0);
@@ -429,6 +441,30 @@ fn static_attack_fissure_branches_are_scoped_and_do_not_create_hits() {
             stacked.output().additional_fissure_chance,
             if expected > 0.0 { 15.0 } else { 0.0 }
         );
+        // Entangle is a CreatesFissure spell. Only the earlier Surpassing
+        // modifier requires an attack.
+        let line = "Skills which create Fissures have a 43% chance to create an additional Fissure";
+        let ordinary = run(&build, &[line]);
+        let creates_fissure = skill != "Melee2HMacePlayer";
+        assert_eq!(
+            ordinary.output().additional_fissure_chance,
+            if creates_fissure { 43.0 } else { 0.0 },
+            "{skill}"
+        );
+        let combined = run(
+            &build,
+            &[
+                line,
+                line,
+                line,
+                "15% Surpassing Chance to create an additional Fissure",
+            ],
+        );
+        assert_eq!(
+            combined.output().additional_fissure_chance,
+            if creates_fissure { 100.0 } else { 0.0 } + stacked.output().additional_fissure_chance
+        );
+        assert_eq!(ordinary.output().dps, bare.output().dps);
     }
 }
 
@@ -745,4 +781,116 @@ fn ready_stance_batch_buried_blades_gate_lightning_at_five_and_keep_diagnostics(
             expected > 0.0
         );
     }
+}
+
+#[test]
+fn conditional_affixes_apply_only_to_the_matching_attack_and_count() {
+    let run_count = |skill, weapon, node, key: &str, count| {
+        let mut b = with_nodes(build(skill, weapon, 1), node);
+        b.config
+            .raw_inputs
+            .values
+            .insert(key.to_owned(), ConfigInputValue::Number(count));
+        run(&b, &[]).output().clone()
+    };
+    let sword = |n| {
+        run_count(
+            "ChargedSlashPlayer",
+            "Shortsword",
+            "59263",
+            "multiplierKilledRecently",
+            n,
+        )
+        .action_rate
+    };
+    assert!(sword(0.0) > 0.0);
+    assert_eq!(sword(0.0), sword(-1.0));
+    assert!((sword(4.0) / sword(0.0) - 1.08).abs() < 1e-6);
+    assert!((sword(10.0) / sword(0.0) - 1.2).abs() < 1e-6);
+    assert_eq!(sword(10.0), sword(14.0));
+    let attack = |key, n| {
+        run_count(
+            "Melee2HMacePlayer",
+            "Felled Greatclub",
+            "59263,52684,15606",
+            key,
+            n,
+        )
+    };
+    assert_eq!(
+        attack("multiplierKilledRecently", 10.0).action_rate,
+        attack("multiplierKilledRecently", 0.0).action_rate
+    );
+    let base = attack("multiplierBlindedEnemiesInPresence", 0.0).average_damage;
+    assert!(base > 0.0);
+    for (count, factor) in [(0.5, 1.0), (-1.0, 1.0), (2.0, 1.1), (5.0, 1.25)] {
+        assert!(
+            (attack("multiplierBlindedEnemiesInPresence", count).average_damage / base - factor)
+                .abs()
+                < 1e-6
+        );
+    }
+    for (count, factor) in [(0.0, 1.0), (5.0, 1.15), (20.0, 1.6), (100.0, 1.6)] {
+        assert!(
+            (attack("multiplierGloryConsumedPast6Seconds", count).average_damage / base - factor)
+                .abs()
+                < 1e-6
+        );
+    }
+}
+
+#[test]
+fn conditional_affixes_buried_blades_scale_rage_and_shock_separately() {
+    let mut b = with_nodes(
+        build("Melee2HMacePlayer", "Felled Greatclub", 1),
+        "53237,49770",
+    );
+    b.config.conditions.insert("CanGainRage".into(), true);
+    b.config
+        .raw_inputs
+        .values
+        .insert("multiplierRage".into(), ConfigInputValue::Number(20.0));
+    let mut test = |count| {
+        b.config.raw_inputs.values.insert(
+            "multiplierBuriedBladesInPresence".into(),
+            ConfigInputValue::Number(count),
+        );
+        run(&b, &["Adds 10 to 20 Lightning Damage to Attacks"])
+    };
+    let off = test(0.0);
+    let on = test(5.0);
+    assert_eq!(on.output().rage, 20.0);
+    assert_eq!(on.config().multiplier("RageEffect"), 22.0);
+    assert!(on.output().average_damage > off.output().average_damage);
+    assert!(on.output().shock_effect_mod > off.output().shock_effect_mod);
+}
+
+#[test]
+fn conditional_affixes_moving_changes_the_penalty_and_projectile_count() {
+    let mut b = build("IceShotPlayer", "Crude Bow", 1);
+    let flat = run(&b, &[]);
+    let line =
+        "Projectile Attacks have a 14% chance to fire two additional Projectiles while moving";
+    assert_eq!(
+        run(&b, &[line]).output().projectile_count,
+        flat.output().projectile_count
+    );
+    b.config
+        .raw_inputs
+        .values
+        .insert("conditionMoving".into(), ConfigInputValue::Bool(true));
+    let moving = run(&b, &[line]);
+    assert!(
+        (moving.output().projectile_count - flat.output().projectile_count - 0.28).abs() < 1e-6
+    );
+    let penalty = run(&with_nodes(b, "3608"), &[]);
+    assert!(flat.output().movement_speed_while_using_skill > 0.0);
+    assert!(
+        penalty.output().movement_speed_while_using_skill
+            < flat.output().movement_speed_while_using_skill
+    );
+    assert_eq!(
+        penalty.output().effective_movement_speed_mod,
+        flat.output().effective_movement_speed_mod
+    );
 }
