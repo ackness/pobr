@@ -3614,6 +3614,7 @@
     "ExtraRandomChargeChance": "获得能量球时额外获得随机球的几率",
     "ExtraSpellRepeatChance": "法术额外重复几率",
     "CascadableSpellEchoChance": "可连锁施放法术的回响几率",
+    "ReadyStanceSwordEchoChance": "蓄势姿态剑类技能回响几率",
     "RearmChance": "基础超越重置几率",
     "FirstStealthTrapRearmChance": "打破潜行时第一个陷阱的重置几率",
     "SecondStealthTrapRearmChance": "打破潜行时第二个陷阱的重置几率",

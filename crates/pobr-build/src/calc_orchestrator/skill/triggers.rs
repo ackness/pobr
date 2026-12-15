@@ -461,6 +461,54 @@ mod trigger_memo_tests {
     use crate::calc_cache::TriggerMemo;
 
     #[test]
+    fn ready_stance_snapshot_does_not_change_trigger_source_damage() {
+        let data = BuildData::load(&pobr_gamedata::GameData::new(
+            pobr_gamedata::current_data_dir(),
+        ))
+        .unwrap();
+        let mut build = crate::parse_build(
+            r#"<PathOfBuilding2>
+<Build level="80" className="Duelist" mainSocketGroup="1"/>
+<Skills><Skill mainActiveSkill="1" enabled="true"><Gem skillId="EarthrendPlayer" level="20" enabled="true"/></Skill></Skills>
+<Items activeItemSet="1"><Item id="1">Rarity: NORMAL
+Shortsword
+</Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet></Items>
+<Tree activeSpec="1"><Spec nodes="23227,39564" treeVersion="1_0"/></Tree>
+</PathOfBuilding2>"#,
+        )
+        .unwrap();
+        let options = DataOrchestratorOptions::default();
+        let source_damage = |build: &Build| {
+            let group = &build.socket_groups[0];
+            trigger_source_stats(
+                &mut CalculationContext::new(&data, &options),
+                SelectionMemo::new(&data).scoped_to(build),
+                &options,
+                group,
+                &group.gem_skills[0],
+                "CometPlayer",
+            )
+            .unwrap()
+            .crit_hit_damage
+        };
+        let off = source_damage(&build);
+        assert!(off > 0.0);
+        build
+            .config
+            .conditions
+            .insert("UsedFromReadyStance".into(), true);
+        let main = crate::calculate_with_data_session(&build, &data, &options).unwrap();
+        assert!(main.output().crit_hit_avg > off);
+        assert_eq!(source_damage(&build), off);
+
+        build
+            .config
+            .conditions
+            .insert("UsedReadyStanceSkillRecently".into(), true);
+        assert!(source_damage(&build) > off);
+    }
+
+    #[test]
     fn trigger_memo_hit_replays_support_limits() {
         let data = BuildData::empty();
         let options = DataOrchestratorOptions::default();

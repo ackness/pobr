@@ -32,6 +32,7 @@ pub struct ActionEffects {
     pub extra_random_charge_chance: f64,
     pub extra_spell_repeat_chance: f64,
     pub cascadable_spell_echo_chance: f64,
+    pub ready_stance_sword_echo_chance: f64,
     pub rearm_chance: f64,
     pub first_stealth_trap_rearm_chance: f64,
     pub second_stealth_trap_rearm_chance: f64,
@@ -116,6 +117,7 @@ pub(super) fn calculate(env: &mut Env) {
     effects.extra_random_charge_chance = chance("ExtraRandomChargeChance");
     effects.extra_spell_repeat_chance = chance("ExtraSpellRepeatChance");
     effects.cascadable_spell_echo_chance = chance("CascadableSpellEchoChance");
+    effects.ready_stance_sword_echo_chance = chance("ReadyStanceSwordEchoChance");
 
     // A trap placement can be both ThrowsTrap and Hazard. Each position
     // inherits the shared chance exactly once, including values above 100%.

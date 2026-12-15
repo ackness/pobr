@@ -375,3 +375,218 @@ fn static_attack_recent_parry_does_not_establish_a_parried_target() {
         bare.output().freeze_buildup_avg
     );
 }
+
+#[test]
+fn ready_stance_passives_use_independent_inputs_and_report_static_echo_chance() {
+    use pobr_data::modifier::ModType;
+
+    // Locked passives: two 15% nodes, a 10% node with Crit, AoE + Extra Physical, and Sword Echo.
+    let mut sword = with_nodes(
+        build("EarthrendPlayer", "Shortsword", 1),
+        "3516,62039,39564,23227,46565",
+    );
+    let off = run(&sword, &[]);
+    assert!(off.unsupported_modifier_texts().is_empty());
+    let sum = |session: &CompletedCalculationSession, kind, name| {
+        session
+            .mod_db()
+            .sum_by_name(kind, session.config(), &[name])
+    };
+    assert_eq!(sum(&off, ModType::Inc, "Damage"), 0.0);
+    assert_eq!(sum(&off, ModType::Base, "DamageGainAsPhysical"), 0.0);
+    assert_eq!(
+        off.output().action_effects.ready_stance_sword_echo_chance,
+        0.0
+    );
+
+    sword.config.raw_inputs.values.insert(
+        "conditionUsedFromReadyStance".into(),
+        ConfigInputValue::Bool(true),
+    );
+    let readied = run(&sword, &[]);
+    assert!(!readied.config().condition("UsedReadyStanceSkillRecently"));
+    assert_eq!(sum(&readied, ModType::Inc, "Damage"), 0.0);
+    assert_eq!(sum(&readied, ModType::Base, "DamageGainAsPhysical"), 5.0);
+    assert!((readied.output().aoe_area_mod - off.output().aoe_area_mod - 0.1).abs() < 1e-8);
+    let base_crit_bonus = off.output().crit_multiplier - 1.0;
+    assert!((readied.output().crit_multiplier - 1.0 - base_crit_bonus * 1.1).abs() < 1e-8);
+    assert!(readied.output().average_damage > off.output().average_damage);
+    assert_eq!(readied.output().action_rate, off.output().action_rate);
+    assert_eq!(
+        pobr_build::display::catalog::display_value(readied.output(), "ReadyStanceSwordEchoChance"),
+        20.0
+    );
+    let without_echo = with_nodes(sword.clone(), "3516,62039,39564,23227");
+    assert_eq!(readied.output().dps, run(&without_echo, &[]).output().dps);
+
+    sword.config.raw_inputs.values.insert(
+        "conditionUsedReadyStanceSkillRecently".into(),
+        ConfigInputValue::Bool(true),
+    );
+    sword.config.raw_inputs.values.insert(
+        "conditionUsedFromReadyStance".into(),
+        ConfigInputValue::Bool(false),
+    );
+    sword
+        .config
+        .conditions
+        .insert("UsedFromReadyStance".into(), true);
+    let recently = run(&sword, &[]);
+    assert!(!recently.config().condition("UsedFromReadyStance"));
+    assert_eq!(sum(&recently, ModType::Inc, "Damage"), 40.0);
+    assert_eq!(
+        recently.output().crit_multiplier,
+        off.output().crit_multiplier
+    );
+    assert_eq!(recently.output().aoe_area_mod, off.output().aoe_area_mod);
+    assert_eq!(
+        recently
+            .output()
+            .action_effects
+            .ready_stance_sword_echo_chance,
+        0.0
+    );
+
+    for (skill, weapon) in [
+        ("FireballPlayer", "Shortsword"),
+        ("ParryPlayer", "Shortsword"),
+    ] {
+        let mut other = build(skill, weapon, 1);
+        if skill == "ParryPlayer" {
+            let shield = build(skill, "Leather Buckler", 1);
+            other.items.insert(
+                EquipmentSlot::Weapon2,
+                shield.items[&EquipmentSlot::Weapon1].clone(),
+            );
+        }
+        let mut other = with_nodes(other, "39564,23227,46565");
+        other.config.raw_inputs.values.insert(
+            "conditionUsedFromReadyStance".into(),
+            ConfigInputValue::Bool(true),
+        );
+        let result = run(&other, &[]);
+        assert_eq!(
+            result.config().condition("UsedFromReadyStance"),
+            skill == "ParryPlayer"
+        );
+        assert_eq!(
+            result
+                .output()
+                .action_effects
+                .ready_stance_sword_echo_chance,
+            0.0
+        );
+    }
+}
+
+#[test]
+fn ready_stance_snapshot_stays_with_primary_group_and_history_applies_to_both() {
+    use pobr_build::calc_orchestrator::{calculate_skill_metrics, full_dps};
+
+    let mut sword = with_nodes(
+        build("EarthrendPlayer", "Shortsword", 1),
+        "23227,39564,46565",
+    );
+    sword = sword
+        .with_main_socket_group(1)
+        .add_socket_group(SocketGroup::new().with_gem_skill("ChargedSlashPlayer", 1));
+    for group in &mut sword.socket_groups {
+        group.include_in_full_dps = true;
+    }
+    let options = DataOrchestratorOptions::default();
+    let data = crate::test_data();
+    let off = full_dps::calculate(&sword, data, &options).unwrap();
+    let row_dps = |result: &pobr_calc::calc::output::FullDpsOutput, skill| {
+        result
+            .skills
+            .iter()
+            .find(|row| row.skill_id == skill)
+            .unwrap()
+            .dps
+    };
+    let primary = "EarthrendPlayer";
+    let secondary = "ChargedSlashPlayer";
+    assert!(row_dps(&off, primary) > 0.0);
+    assert!(row_dps(&off, secondary) > 0.0);
+
+    sword
+        .config
+        .conditions
+        .insert("UsedFromReadyStance".into(), true);
+    let on = full_dps::calculate(&sword, data, &options).unwrap();
+    assert!(row_dps(&on, primary) > row_dps(&off, primary));
+    assert_eq!(row_dps(&on, secondary), row_dps(&off, secondary));
+    let overview = calculate_skill_metrics(&sword, data, &options).unwrap();
+    let echo = |skill| {
+        overview
+            .skills
+            .iter()
+            .find(|row| row.skill_id == skill)
+            .unwrap()
+            .output
+            .as_ref()
+            .unwrap()
+            .action_effects
+            .ready_stance_sword_echo_chance
+    };
+    assert_eq!(echo(primary), 20.0);
+    assert_eq!(echo(secondary), 0.0);
+
+    sword
+        .config
+        .conditions
+        .insert("UsedReadyStanceSkillRecently".into(), true);
+    let history = full_dps::calculate(&sword, data, &options).unwrap();
+    assert!(row_dps(&history, primary) > row_dps(&on, primary));
+    assert!(row_dps(&history, secondary) > row_dps(&on, secondary));
+}
+
+#[test]
+fn ready_stance_batch_buried_blades_gate_lightning_at_five_and_keep_diagnostics() {
+    use pobr_data::modifier::ModType;
+
+    let mut spark = with_nodes(build("SparkPlayer", "Shortsword", 1), "21816");
+    let off = run(&spark, &[]);
+    assert!(off.output().average_damage > 0.0);
+    let options = DataOrchestratorOptions::default();
+    let data = crate::test_data();
+    let diagnosis = diagnose(&spark, data, &options).unwrap();
+    let usage = line_usage(&diagnosis, &spark, data);
+    let blades = usage
+        .lines
+        .iter()
+        .find(|line| {
+            line.text
+                .as_deref()
+                .is_some_and(|text| text.contains("Buried Blades"))
+        })
+        .unwrap();
+    assert_eq!(blades.status, LineStatus::Inactive);
+    assert_eq!(
+        blades.modifiers[0]
+            .read_gate
+            .as_ref()
+            .unwrap()
+            .config_option
+            .as_deref(),
+        Some("multiplierBuriedBladesInPresence")
+    );
+
+    for (count, expected) in [(0.0, 0.0), (4.0, 0.0), (5.0, 35.0), (6.0, 35.0), (5.5, 0.0)] {
+        spark.config.raw_inputs.values.insert(
+            "multiplierBuriedBladesInPresence".into(),
+            ConfigInputValue::Number(count),
+        );
+        let session = run(&spark, &[]);
+        assert_eq!(
+            session
+                .mod_db()
+                .sum_by_name(ModType::Inc, session.config(), &["LightningDamage"]),
+            expected
+        );
+        assert_eq!(
+            session.output().average_damage > off.output().average_damage,
+            expected > 0.0
+        );
+    }
+}

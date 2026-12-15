@@ -307,6 +307,28 @@ pub(super) fn stage_build_cfg(
     if disabled {
         cfg = cfg.with_condition("ComboReceiverDisabled", true);
     }
+    // The DAT marks skills that can be used from Ready Stance as ReadiedSkill.
+    // A triggered or delegated action is not the player's configured use.
+    if cfg.condition("UsedFromReadyStance")
+        && (disabled
+            || !main
+                .main_skill_types
+                .iter()
+                .any(|kind| kind == "ReadiedSkill")
+            || main.main_skill_types.iter().any(|kind| {
+                matches!(
+                    kind.as_str(),
+                    "Triggered" | "Invocation" | "UsedByTotem" | "UsedByProxy"
+                )
+            }))
+    {
+        cfg = cfg.with_condition("UsedFromReadyStance", false);
+    }
+    if let Some(blades) = cfg.multipliers.get_mut("BuriedBladesInPresence")
+        && (!blades.is_finite() || *blades < 0.0 || blades.fract() != 0.0)
+    {
+        *blades = 0.0;
+    }
     if data.constants.poe_1_0_enemy_rules {
         // Only a player-entered, positive whole number describes an actual consumption;
         // never infer remaining Freezes from a placeholder, rarity, or a stale multiplier.

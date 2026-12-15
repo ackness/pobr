@@ -3614,6 +3614,7 @@
     "ExtraRandomChargeChance": "Chance of an extra random Charge on gain",
     "ExtraSpellRepeatChance": "Additional spell repeat chance",
     "CascadableSpellEchoChance": "Cascadable spell Echo chance",
+    "ReadyStanceSwordEchoChance": "Ready Stance Sword Skill Echo chance",
     "RearmChance": "Base Surpassing rearm chance",
     "FirstStealthTrapRearmChance": "First trap rearm chance on breaking Stealth",
     "SecondStealthTrapRearmChance": "Second trap rearm chance on breaking Stealth",

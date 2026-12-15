@@ -31,6 +31,8 @@ pub(super) struct CalculationContext {
     /// Whole calculated support-payload limits, including explicitly scoped trigger sources.
     pub support_limits: Vec<String>,
     pub is_trigger_source: bool,
+    /// The manual Ready Stance snapshot belongs to the selected primary effect.
+    pub use_ready_stance_snapshot: bool,
     pub trigger_memo: Option<Rc<RefCell<TriggerMemo>>>,
     /// Preserved primary skill snapshot config for Full DPS nested trigger source lookups.
     pub primary_snapshot: Option<PrimarySkillSnapshot>,
@@ -71,6 +73,7 @@ impl CalculationContext {
             compare_records: Vec::new(),
             support_limits: Vec::new(),
             is_trigger_source: false,
+            use_ready_stance_snapshot: true,
             trigger_memo: None,
             primary_snapshot: None,
             track_reads: false,
@@ -86,6 +89,7 @@ impl CalculationContext {
             compare_records: Vec::new(),
             support_limits: Vec::new(),
             is_trigger_source: true,
+            use_ready_stance_snapshot: false,
             trigger_memo: None,
             primary_snapshot: self.primary_snapshot.clone(),
             track_reads: false,

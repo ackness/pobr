@@ -378,6 +378,7 @@ pub fn calculate_skill_metrics(
     let mut scoped = prepared.as_ref().clone();
     // Every effect is calculated from this one build, whose selection alone changes.
     let memo = SelectionMemo::new(data);
+    let primary = skill::resolve::main_skill_selection_in_view(&prepared, data);
     let mut skills = Vec::new();
     for (group_index, group) in prepared.socket_groups.iter().enumerate() {
         if !group.enabled || !group.active_in_weapon_set(build.weapon_set) {
@@ -410,6 +411,10 @@ pub fn calculate_skill_metrics(
                 ));
             } else {
                 let mut context = CalculationContext::new(data, options);
+                context.use_ready_stance_snapshot =
+                    primary.as_ref().is_some_and(|(group, active, _)| {
+                        (*group, *active) == (group_index, effect.active_skill_index)
+                    });
                 match calculate_prepared_in_scope(memo.scoped_to(&scoped), options, &mut context) {
                     Ok(session) => {
                         row.unsupported_modifiers = session.unsupported_modifier_texts().to_vec();
@@ -720,7 +725,10 @@ fn calculate_prepared_in_scope(
     scope.resolve_grip(options)?;
     let main = stage_resolve_main_skill(scope);
     let (resolved_config, base_cfg) = stage_resolve_config(build, data, options);
-    let (cfg, enemy_tier) = stage_build_cfg(scope, options, &main, &resolved_config, base_cfg);
+    let (mut cfg, enemy_tier) = stage_build_cfg(scope, options, &main, &resolved_config, base_cfg);
+    if !context.use_ready_stance_snapshot && cfg.condition("UsedFromReadyStance") {
+        cfg = cfg.with_condition("UsedFromReadyStance", false);
+    }
     let weapons = stage_weapon_bases(build, data, &main, options.base_input);
     let ctx = StageCtx {
         scope,

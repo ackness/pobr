@@ -49,6 +49,9 @@ export function configListOptionLabel(lang: Lang, text: string): string | undefi
 const CONFIG_LABEL_TW_OVERRIDES: Record<string, string> = {
   conditionAffectedByArchon: '正受到統治者增益影響？',
   conditionAmbushingSkill: '目前技能為伏擊技能？',
+  conditionUsedFromReadyStance: '從準備姿態使用主技能？',
+  conditionUsedReadyStanceSkillRecently: '近期曾從準備姿態使用技能？',
+  multiplierBuriedBladesInPresence: '你周圍的埋葬之刃數量',
   conditionConsumedEnduranceChargePast8Seconds: '過去 8 秒內消耗過耐力球？',
   conditionConsumedFrenzyChargePast8Seconds: '過去 8 秒內消耗過狂怒球？',
   conditionConsumedPowerChargePast8Seconds: '過去 8 秒內消耗過暴擊球？',
@@ -314,6 +317,9 @@ export function configTooltip(lang: Lang, variable: string, fallback?: string): 
 export const CONFIG_LABEL_ZH: Record<string, string> = {
   conditionAffectedByArchon: '正受到执政官增益影响？',
   conditionAmbushingSkill: '当前技能为伏击技能？',
+  conditionUsedFromReadyStance: '从蓄势姿态使用主技能？',
+  conditionUsedReadyStanceSkillRecently: '近期从蓄势姿态使用过技能？',
+  multiplierBuriedBladesInPresence: '你周围的葬刃数量',
   conditionConsumedEnduranceChargePast8Seconds: '过去 8 秒内消耗过耐力球？',
   conditionConsumedFrenzyChargePast8Seconds: '过去 8 秒内消耗过狂怒球？',
   conditionConsumedPowerChargePast8Seconds: '过去 8 秒内消耗过暴击球？',

@@ -224,6 +224,7 @@ export const STAT_SECTIONS: StatSectionDef[] = [
       { id: 'FinalStrikesInSuccession', format: 'int', hideZero: true },
       { id: 'ExtraSpellRepeatChance', hideZero: true },
       { id: 'CascadableSpellEchoChance', hideZero: true },
+      { id: 'ReadyStanceSwordEchoChance', hideZero: true },
       { id: 'RearmChance', hideZero: true },
       { id: 'FirstStealthTrapRearmChance', hideZero: true },
       { id: 'SecondStealthTrapRearmChance', hideZero: true },

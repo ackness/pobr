@@ -549,6 +549,7 @@ pub fn source_names(stat: &str) -> Vec<String> {
         "ExtraRandomChargeChance" => &["ExtraRandomChargeChance"],
         "ExtraSpellRepeatChance" => &["ExtraSpellRepeatChance"],
         "CascadableSpellEchoChance" => &["CascadableSpellEchoChance"],
+        "ReadyStanceSwordEchoChance" => &["ReadyStanceSwordEchoChance"],
         "RearmChance" => &["RearmChance"],
         "FirstStealthTrapRearmChance" => &["RearmChance", "FirstStealthTrapRearmBonus"],
         "SecondStealthTrapRearmChance" => &["RearmChance", "SecondStealthTrapRearmBonus"],

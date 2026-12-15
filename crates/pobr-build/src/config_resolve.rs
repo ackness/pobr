@@ -77,6 +77,11 @@ const EXPLICIT_BOOLEAN_CONDITIONS: &[(&str, &str)] = &[
     ("parryActive", "ParryActive"),
     ("conditionSkillIsBoosted", "Boosted"),
     ("conditionAmbushingSkill", "AmbushingSkill"),
+    ("conditionUsedFromReadyStance", "UsedFromReadyStance"),
+    (
+        "conditionUsedReadyStanceSkillRecently",
+        "UsedReadyStanceSkillRecently",
+    ),
     ("conditionInStealth", "InStealth"),
     (
         "conditionInflictedDamagingAilmentPast8Seconds",

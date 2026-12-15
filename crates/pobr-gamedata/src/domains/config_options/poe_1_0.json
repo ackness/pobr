@@ -117,6 +117,33 @@
       "effects": [{ "target": "player", "name": "Condition:Boosted", "mod_type": "FLAG", "value_bool": true }]
     },
     {
+      "var": "conditionUsedFromReadyStance",
+      "input_type": "check",
+      "section": "When In Combat",
+      "label": "Use the main skill from Ready Stance?",
+      "visibility": { "if_cond": ["UsedFromReadyStance"], "if_skill_type": ["ReadiedSkill"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Condition:UsedFromReadyStance", "mod_type": "FLAG", "value_bool": true }]
+    },
+    {
+      "var": "conditionUsedReadyStanceSkillRecently",
+      "input_type": "check",
+      "section": "When In Combat",
+      "label": "Used a skill from Ready Stance Recently?",
+      "visibility": { "if_cond": ["UsedReadyStanceSkillRecently"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Condition:UsedReadyStanceSkillRecently", "mod_type": "FLAG", "value_bool": true }]
+    },
+    {
+      "var": "multiplierBuriedBladesInPresence",
+      "input_type": "count_allow_zero",
+      "section": "When In Combat",
+      "label": "Buried Blades in your Presence",
+      "visibility": { "if_mult": ["BuriedBladesInPresence"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Multiplier:BuriedBladesInPresence", "mod_type": "BASE", "value": { "kind": "input" } }]
+    },
+    {
       "var": "conditionAmbushingSkill",
       "input_type": "check",
       "section": "When In Combat",

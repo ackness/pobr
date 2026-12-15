@@ -550,6 +550,11 @@ fn build_display_catalog() -> Vec<DisplayStatDefinition> {
         ),
         computed("RearmChance", Cat::SkillMechanics, Vt::Percent),
         computed(
+            "ReadyStanceSwordEchoChance",
+            Cat::SkillMechanics,
+            Vt::Percent,
+        ),
+        computed(
             "FirstStealthTrapRearmChance",
             Cat::SkillMechanics,
             Vt::Percent,
@@ -1368,6 +1373,7 @@ pub fn display_value(output: &OutputTable, id: &str) -> f64 {
         "ExtraRandomChargeChance" => output.action_effects.extra_random_charge_chance,
         "ExtraSpellRepeatChance" => output.action_effects.extra_spell_repeat_chance,
         "CascadableSpellEchoChance" => output.action_effects.cascadable_spell_echo_chance,
+        "ReadyStanceSwordEchoChance" => output.action_effects.ready_stance_sword_echo_chance,
         "RearmChance" => output.action_effects.rearm_chance,
         "FirstStealthTrapRearmChance" => output.action_effects.first_stealth_trap_rearm_chance,
         "SecondStealthTrapRearmChance" => output.action_effects.second_stealth_trap_rearm_chance,

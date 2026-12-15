@@ -11439,6 +11439,156 @@
       ]
     },
     {
+      "id": "ready_stance_recent_damage",
+      "pattern": "^(10|15)% increased damage if you have used a skill from ready stance recently$",
+      "mods": [
+        {
+          "name": "Damage",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "UsedReadyStanceSkillRecently"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "1.0.0.2.5 Stats.datc64: damage_+%_if_you_have_used_a_skill_from_readied_stance_recently",
+      "examples": [
+        "15% increased Damage if you have used a skill from [ReadyStance|Ready Stance] [Recently]",
+        "10% increased Damage if you have used a skill from Ready Stance Recently"
+      ]
+    },
+    {
+      "id": "ready_stance_extra_physical",
+      "pattern": "^skills used while readied gain 5% of damage as extra physical damage$",
+      "mods": [
+        {
+          "name": "DamageGainAsPhysical",
+          "type": "BASE",
+          "value": 5,
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "UsedFromReadyStance"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "1.0.0.2.5 Stats.datc64: non_skill_base_all_damage_%_to_gain_as_physical_if_used_from_readied",
+      "examples": [
+        "Skills used while [ReadyStance|Readied] [Gain] 5% of Damage as Extra [Physical] Damage"
+      ]
+    },
+    {
+      "id": "ready_stance_area",
+      "pattern": "^skills used while readied have 10% increased area of effect$",
+      "mods": [
+        {
+          "name": "AreaOfEffect",
+          "type": "INC",
+          "value": 10,
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "UsedFromReadyStance"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "1.0.0.2.5 Stats.datc64: skill_area_of_effect_+%_if_used_from_readied",
+      "examples": [
+        "Skills used while [ReadyStance|Readied] have 10% increased Area of Effect"
+      ]
+    },
+    {
+      "id": "ready_stance_critical_damage",
+      "pattern": "^skills used while readied have 10% increased critical damage bonus$",
+      "mods": [
+        {
+          "name": "CriticalStrikeMultiplier",
+          "type": "INC",
+          "value": 10,
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "UsedFromReadyStance"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "1.0.0.2.5 Stats.datc64: critical_strike_multiplier_+_if_used_from_readied",
+      "examples": [
+        "Skills used while [ReadyStance|Readied] have 10% increased [CriticalDamageBonus|Critical Damage Bonus]"
+      ]
+    },
+    {
+      "id": "ready_stance_sword_echo",
+      "pattern": "^sword skills used from ready stance have 20% chance to be echoed$",
+      "mods": [
+        {
+          "name": "ReadyStanceSwordEchoChance",
+          "type": "BASE",
+          "value": 20,
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "UsedFromReadyStance"
+            }
+          ],
+          "flags": [
+            "Attack",
+            "Sword"
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "1.0.0.2.5 Stats.datc64: sword_skills_used_from_readied_stance_gain_additional_echoing_strike_chance_%",
+      "examples": [
+        "[Sword] Skills used from [ReadyStance|Ready Stance] have 20% chance to be [Echo|Echoed]"
+      ]
+    },
+    {
+      "id": "buried_blades_presence_lightning_damage",
+      "pattern": "^35% increased lightning damage while at least 5 buried blades are in your presence$",
+      "mods": [
+        {
+          "name": "LightningDamage",
+          "type": "INC",
+          "value": 35,
+          "tags": [
+            {
+              "type": "MultiplierThreshold",
+              "var": "BuriedBladesInPresence",
+              "threshold": 5
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "1.0.0.2.5 Stats.datc64: lightning_damage_+%_while_5_blade_pillar_in_presence",
+      "examples": [
+        "35% increased [Lightning] Damage while at least 5 [BuriedBlade|Buried Blades] are in your [Presence]"
+      ]
+    },
+    {
       "id": "ambushing_skills_damage",
       "pattern": "^(\\d+(?:\\.\\d+)?)% increased damage with ambushing skills$",
       "mods": [
