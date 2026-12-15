@@ -3244,6 +3244,8 @@ mod tests {
             r#"{ "global": {
                  "inflict_all_exposure_on_hit": {
                    "mods": [ { "kind": "flag", "name": "InflictExposure", "mod_type": "FLAG", "value": true } ] },
+                 "inflict_exposure_for_x_ms_on_cold_crit": {
+                   "mods": [ { "kind": "flag", "name": "InflictExposure", "mod_type": "FLAG", "value": true } ] },
                  "base_inflict_fire_exposure_on_hit_%_chance": {
                    "mods": [ { "kind": "mod", "name": "FireExposureChance", "mod_type": "BASE" } ] },
                  "plain_damage": {
@@ -3271,6 +3273,12 @@ mod tests {
             );
         }
         assert!(mapped("base_inflict_fire_exposure_on_hit_%_chance", None));
+        assert!(mapped("support_apply_exposure_for_X_ms_on_freeze", None));
+        assert!(!mapped(
+            "support_apply_exposure_for_X_ms_on_freeze",
+            Some("Fire")
+        ));
+        assert!(!mapped("inflict_exposure_for_x_ms_on_ignite", None));
         assert!(!mapped("plain_damage", None));
         assert!(!mapped("no_such_stat", None));
     }

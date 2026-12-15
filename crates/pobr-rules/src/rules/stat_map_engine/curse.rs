@@ -209,11 +209,22 @@ pub fn has_exposure_inflict_payload(
         "inflict_exposure_for_x_ms_on_shock" => Some("Lightning"),
         _ => None,
     };
-    if let Some(support_element) = support_element {
-        return element.is_none_or(|element| support_element == element);
+    if let (Some(support), Some(requested)) = (support_element, element) {
+        return support == requested;
     }
+    // Sharing a secondary group's Exposure-effect supports still requires
+    // a mapped host. An explicitly empty catalog disables this channel.
+    // The 1.0 freeze trigger replaces cold crit for host detection only.
     catalog
-        .and_then(|catalog| catalog.lookup(effect_id, set_key, stat))
+        .and_then(|catalog| {
+            catalog.lookup(effect_id, set_key, stat).or_else(|| {
+                if stat == "support_apply_exposure_for_X_ms_on_freeze" {
+                    catalog.lookup(effect_id, set_key, "inflict_exposure_for_x_ms_on_cold_crit")
+                } else {
+                    None
+                }
+            })
+        })
         .is_some_and(|entry| entry.mods.iter().any(|m| is_exposure_inflict(m, element)))
 }
 
