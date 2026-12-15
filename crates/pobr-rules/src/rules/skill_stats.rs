@@ -25,6 +25,8 @@ const ELEMENTAL_AILMENTS: [(&str, &str); 3] = [
 pub const CONSUMED_CHARGE_BENEFIT_DOUBLE_CHANCE: &str =
     "chance_%_to_double_effect_of_removing_charges";
 
+pub const CONSUME_HEAT_STAT: &str = "consume_X_heat_on_skill_use";
+
 pub const CHAOS_DAMAGE_PER_DECAY_CONSUMED: &str = "skill_deal_X_chaos_damage_per_decay_consumed";
 pub const HERALD_DECAY_CONSUMED: &str = "HeraldOfChayulaDecayConsumed";
 
@@ -900,6 +902,19 @@ fn skill_modifiers_impl(stat: &str, value: f64) -> Option<Vec<Modifier>> {
             Modifier::number("DamageGainAsFire", ModType::Base, value).with_tag(
                 ModTag::multiplier(pobr_calc::calc::channel::STAGES, 1.0, None),
             ),
+        ]),
+        // Build preparation reads the cost to qualify the configured use.
+        CONSUME_HEAT_STAT => Some(Vec::new()),
+        // Explosive Grenade and Cluster Grenade gain extra fire damage when the use consumes Heat.
+        "active_skill_all_damage_%_as_fire_if_heat_is_consumed" => Some(vec![
+            Modifier::number("SkillDamageGainAsFire", ModType::Base, value)
+                .with_tag(ModTag::condition("ConsumedHeat", false)),
+        ]),
+        // Incendiary Shot's Heat bonus scales Ignite magnitude.
+        "ignite_effect_+%_final_if_heat_is_consumed" => Some(vec![
+            Modifier::number("AilmentMagnitude", ModType::More, value)
+                .with_keyword_flags(KeywordFlags::IGNITE)
+                .with_tag(ModTag::condition("ConsumedHeat", false)),
         ]),
         // Supporting Fire: "{0} Volleys" per command, each dealing
         // the attack's damage. Volley count changes DPS, not each hit.

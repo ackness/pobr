@@ -59,37 +59,74 @@ fn run(build: &Build, lines: &[&str]) -> CompletedCalculationSession {
 }
 
 #[test]
-fn consumed_heat_adds_danger_close_fire_damage_to_the_selected_use() {
-    for (skill, set, active, consumes) in [
-        ("ExplosiveGrenadePlayer", 1, 1, true),
-        ("ClusterGrenadePlayer", 1, 1, true),
-        ("ClusterGrenadePlayer", 2, 1, true),
+fn consumed_heat_applies_native_bonuses_and_danger_close_to_the_selected_use() {
+    use pobr_data::source::SourceKind;
+
+    for (skill, set, active, native_fire, native_ignite) in [
+        ("ExplosiveGrenadePlayer", 1, 1, 0.50, false),
+        ("ClusterGrenadePlayer", 1, 1, 0.50, false),
+        ("ClusterGrenadePlayer", 2, 1, 0.50, false),
         // Crossbow gems list the firing effect first and the ammo loader second.
-        ("IncendiaryShotAmmoPlayer", 1, 1, true),
-        ("IncendiaryShotAmmoPlayer", 1, 2, false),
-        ("RapidShotAmmoPlayer", 1, 1, false),
+        ("IncendiaryShotAmmoPlayer", 1, 1, 0.0, true),
+        ("IncendiaryShotAmmoPlayer", 1, 2, 0.0, false),
+        ("RapidShotAmmoPlayer", 1, 1, 0.0, false),
     ] {
-        let mut build = with_nodes(
-            build(skill, "Makeshift Crossbow", set).with_main_socket_group(1),
-            "64326",
-        );
+        let mut build = build(skill, "Makeshift Crossbow", set).with_main_socket_group(1);
         build.socket_groups[0].main_active_skill = Some(active);
-        let off = run(&build, &[]);
-        assert!(off.unsupported_modifier_texts().is_empty());
+        let mut with_node = with_nodes(build.clone(), "64326");
+        let base = run(&build, &[]);
+        let off = run(&with_node, &[]);
         assert!(!off.config().condition("ConsumedHeat"));
+        assert!(off.unsupported_modifier_texts().is_empty());
+        assert_eq!(off.output().total_hit_avg, base.output().total_hit_avg);
+        assert_eq!(off.output().ignite_dps, base.output().ignite_dps);
         build.config.conditions.insert("ConsumedHeat".into(), true);
-        let on = run(&build, &[]);
+        with_node
+            .config
+            .conditions
+            .insert("ConsumedHeat".into(), true);
+        let native = run(&build, &[]);
+        let on = run(&with_node, &[]);
+        let consumes = native_fire > 0.0 || native_ignite;
         assert_eq!(on.config().condition("ConsumedHeat"), consumes, "{skill}");
         let before = off.output().total_hit_avg;
-        if consumes {
-            assert!(before > 0.0, "{skill}, set {set}");
-            assert!(
-                (on.output().total_hit_avg / before - 1.15).abs() < 1e-6,
-                "{skill}, set {set}"
-            );
-        } else {
+        if !consumes {
+            assert_eq!(native.output().total_hit_avg, before, "{skill}");
             assert_eq!(on.output().total_hit_avg, before, "{skill}");
+            continue;
         }
+
+        assert!(before > 0.0, "{skill}, set {set}");
+        assert!((native.output().total_hit_avg / before - (1.0 + native_fire)).abs() < 1e-6);
+        assert!((on.output().total_hit_avg / before - (1.15 + native_fire)).abs() < 1e-6);
+        let (modifier, stat) = if native_ignite {
+            let magnitude = |session: &CompletedCalculationSession| {
+                session.ailment_stage_terms("IgniteDPS").unwrap().passes[0]
+                    .1
+                    .magnitude_dps
+            };
+            let before = magnitude(&off);
+            let after = magnitude(&native);
+            assert!(before > 0.0);
+            assert!((after / before - 2.0).abs() < 1e-6, "{before} -> {after}");
+            assert!(magnitude(&on) > after);
+            assert!(native.output().ignite_dps > off.output().ignite_dps);
+            assert!(on.output().ignite_dps > native.output().ignite_dps);
+            (
+                "AilmentMagnitude",
+                "ignite_effect_+%_final_if_heat_is_consumed",
+            )
+        } else {
+            (
+                "SkillDamageGainAsFire",
+                "active_skill_all_damage_%_as_fire_if_heat_is_consumed",
+            )
+        };
+        assert!(on.mod_db().named(modifier).any(|modifier| {
+            modifier.origin.as_ref().is_some_and(|origin| {
+                origin.source_id.kind == SourceKind::SkillGem && origin.source_id.id.ends_with(stat)
+            })
+        }));
     }
 }
 

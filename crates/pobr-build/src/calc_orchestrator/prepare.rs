@@ -6,6 +6,7 @@ use pobr_data::item::EquipmentSlot;
 use pobr_data::modifier::{ModFlags, ModType};
 use pobr_data::monster::EnemyTier;
 use pobr_data::skill::SkillTypes;
+use pobr_rules::rules::skill_stats::CONSUME_HEAT_STAT;
 
 use super::DataOrchestratorOptions;
 use super::conditions::{apply_condition_implications, build_has_companion_skill};
@@ -50,9 +51,10 @@ impl ResolvedMainSkill<'_> {
                     // The active skill descriptions identify the mini grenades and the
                     // cone as damage from the same use. Their stat sets inherit the
                     // primary set's consume stat, with no separate cost of their own.
-                    && skill.base_damage.iter().any(|stat| {
-                        stat.stat == "consume_X_heat_on_skill_use" && stat.value > 0.0
-                    })
+                    && skill
+                        .base_damage
+                        .iter()
+                        .any(|stat| stat.stat == CONSUME_HEAT_STAT && stat.value > 0.0)
             })
             && !self.main_skill_types.iter().any(|kind| {
                 matches!(
