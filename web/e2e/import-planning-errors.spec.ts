@@ -15,9 +15,9 @@ import { formatStatValue, STAT_SECTIONS, statFormat, statRowLabel } from '../src
 import { workspaceText } from '../src/lib/workspaceText';
 import * as wasmReplay from '../src/wasm/pkg/pobr_wasm.js';
 import { matrixCell } from './tags';
-import { currentTreeCode } from './treePage';
+import { currentBuild } from './currentBuild';
 
-const frostBomb = currentTreeCode(readFileSync(new URL('../../examples/demo-bd-test/builds/monk-invoker-frost-bomb/code.txt', import.meta.url), 'utf8'));
+const frostBomb = currentBuild('frostBomb');
 const nodes: PassiveNode[] = JSON.parse(readFileSync(dataFile('base/passive_tree.json'), 'utf8'));
 const catalog = JSON.parse(readFileSync(dataFile('overlay/passive_jewels.json'), 'utf8'));
 const starts = new Set<string>(Object.values(catalog.class_starts));
@@ -136,7 +136,7 @@ async function frostWorkspace(page: Page, lang: Lang) {
   await settled(page);
   await openBuild(page);
   await copyStage(page, lang);
-  expect((await saved(page)).state.character).toMatchObject({ level: 98, class_name: 'Monk', ascendancy_name: 'Invoker' });
+  expect((await saved(page)).state.character).toMatchObject({ level: 91, class_name: 'Duelist', ascendancy_name: 'Knight' });
 }
 
 async function syntheticWitch(page: Page, lang: Lang = 'en-US') {
@@ -460,7 +460,7 @@ test('strict saved-file rejection stays local and external decoder rejection als
   const before = await capture(page);
   await openBuild(page);
   await openImport(page);
-  const damaged = { version: 1, notes: 'Saved identity wins over valid legacy collections', state: null, passives: [], items: [], skills: [] };
+  const damaged = { version: 1, notes: 'Saved identity wins over retired equipment fields', state: null, passives: [], items: [], skills: [] };
   await page.locator('input[type=file]').setInputFiles({ name: 'damaged-saved-session.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(damaged)) });
   await expect(page.getByRole('alert').last()).toBeVisible();
   expect(await capture(page)).toEqual(before);
@@ -514,7 +514,7 @@ for (const lang of ['en-US', 'zh-TW', 'zh-CN'] as const) {
       const rejectedSource = JSON.stringify(before.envelope);
       let rawImportError = '';
       try { backend.decodeBuildFileJson(rejectedSource); } catch (error) { rawImportError = formatApiError(error); }
-      expect(rawImportError).toContain('passives');
+      expect(rawImportError).toBe('Unsupported build document. Expected a current planner file or WeGame share.');
       await openTree(page, lang);
       await expect(run(page, 'route', lang)).toBeDisabled();
       await expect(run(page, 'joint', lang)).toBeDisabled();

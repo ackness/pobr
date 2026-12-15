@@ -50,7 +50,15 @@ origin: TextOrigin | null, };
 
 export type DisplayCatalogEntry = { id: string, category: DisplayStatCategory, value_type: StatValueType, higher_is_better: boolean | null, };
 
-export type EffectForms = { skill_id: string, stat_sets: Array<SkillForm>, };
+export type EffectForms = { skill_id: string, stat_sets: Array<SkillForm>,
+/**
+ * English source of the localized effect name, for matching section labels.
+ */
+effect_name?: string,
+/**
+ * Localized active effect names when a secondary effect has no gem of its own.
+ */
+name_zh_cn?: string, name_zh_tw?: string, };
 
 export type GemCatalogEntry = {
 /**
@@ -80,6 +88,10 @@ name_zh_tw: string | null,
  * sidecar, transcribed from the China-server dictionary; `null` if missing).
  */
 name_zh_cn: string | null,
+/**
+ * Name from a reviewed display supplement, never an import alias.
+ */
+supplemented_name?: boolean,
 /**
  * The gem's colour (`"str"` red / `"dex"` green / `"int"` blue; `null`
  * if unknown), used for category filtering.

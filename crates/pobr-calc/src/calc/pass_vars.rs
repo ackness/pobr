@@ -105,6 +105,8 @@ define_pass_registry! {
         WeaponSet3 => "WeaponSet3",
         // `calc::perform`: the selected spell actually pays Life.
         SpellPaysLife => "SpellPaysLife",
+        // `calc::perform`: the player's selected skill is empowered.
+        Empowered => "Empowered",
         // `calc::perform`: a minion using a Command skill.
         CommandableSkill => crate::calc::constants::COMMAND_SKILL,
         // `setup_env::reduce_enemy_exposure`: the character can apply exposure of
@@ -112,6 +114,9 @@ define_pass_registry! {
         CanApplyFireExposure => "CanApplyFireExposure",
         CanApplyColdExposure => "CanApplyColdExposure",
         CanApplyLightningExposure => "CanApplyLightningExposure",
+        // Exposed to the Inferno grants ailment_duration_+%_vs_exposed
+        // against enemies with an applied Exposure.
+        EnemyHasExposure => "EnemyHasExposure",
     }
 }
 
@@ -137,6 +142,11 @@ define_pass_registry! {
         LowestAttribute => "LowestAttribute",
         // `calc::perform`: explicitly configured Impales, capped by the character's limit.
         ImpalesOnTarget => "ImpalesOnTarget",
+        // `calc::perform`: the configured Earthshatter pillars, capped by the selected gem level.
+        EarthshatterPillars => "EarthshatterPillars",
+        // `calc::flameblast`: elapsed channel time and Burgeon's support-gem cap.
+        FlameblastChannelMilliseconds => "FlameblastChannelMilliseconds",
+        BurgeonDamageCap => "BurgeonDamageCap",
     }
 }
 

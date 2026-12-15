@@ -134,9 +134,7 @@ pub fn jewel_bases(game: &GameData) -> Result<Vec<JewelBaseView>, WebDataError> 
         .collect())
 }
 
-/// Projects the requested passive tree (`None` / `""` / `"Default"` / current
-/// tree label -> current tree; otherwise historical `versioned_passive_nodes`).
-///
+/// Projects the current tree. An explicit different version is rejected.
 /// Reads strictly from in-memory [`BuildData`], never re-reading files that
 /// [`GameData::from_memory_releasing`] released during boot.
 pub fn passive_tree(
@@ -144,16 +142,14 @@ pub fn passive_tree(
     build: &BuildData,
     tree_version: Option<&str>,
 ) -> Result<Vec<PassiveNodeView>, WebDataError> {
-    let current = game.tree_version().ok();
-    let requested = tree_version.map(str::trim).filter(|v| !v.is_empty());
-    let table = match requested {
-        None | Some("Default") => &build.passive_nodes,
-        Some(v) if current == Some(v) => &build.passive_nodes,
-        Some(v) => build
-            .versioned_passive_nodes
-            .get(v)
-            .ok_or_else(|| WebDataError::TreeUnavailable(v.to_string()))?,
-    };
+    if let Some(version) = tree_version
+        .map(str::trim)
+        .filter(|v| !v.is_empty() && *v != "Default")
+        && version != game.tree_version()?
+    {
+        return Err(WebDataError::TreeUnavailable(version.to_owned()));
+    }
+    let table = &build.passive_nodes;
     let mut nodes: Vec<PassiveNodeView> = table.values().map(PassiveNodeView::from).collect();
     nodes.sort_by_key(|node| node.skill);
     Ok(nodes)
@@ -369,6 +365,15 @@ pub fn gem_descriptions(
                     catalog.scopes.get(key).cloned().unwrap_or_default(),
                 );
             }
+            for key in [
+                "PoBR.ActiveSkills.Description",
+                "PoBR.GemEffects.SupportText",
+                "PoBR.Command.ShortDescription",
+            ] {
+                if let Some(rows) = catalog.scopes.get(key).filter(|rows| !rows.is_empty()) {
+                    projected.insert(key.to_string(), rows.clone());
+                }
+            }
             GemDescriptionCatalog {
                 locale: catalog.locale,
                 scopes: projected,
@@ -383,6 +388,62 @@ pub fn gem_descriptions(
         requirements,
         catalogs,
     }))
+}
+
+/// Different gems can grant the same secondary effect. Resolve the name
+/// through that effect's active skill, independently of catalog order.
+fn localize_secondary_effects(
+    entry: &mut serde_json::Map<String, Value>,
+    primary: &str,
+    gem_name: &str,
+    build: &BuildData,
+    catalogs: &[NativeDisplayTexts],
+) {
+    let Some(forms) = entry.get_mut("effect_forms").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for form in forms {
+        let Some(id) = form.get("skill_id").and_then(Value::as_str) else {
+            continue;
+        };
+        if id == primary {
+            continue;
+        }
+        let Some(active) = build
+            .granted_effects
+            .get(id)
+            .and_then(|effect| effect.active_skill.as_deref())
+        else {
+            continue;
+        };
+        for catalog in catalogs {
+            let key = match catalog.locale.as_str() {
+                "zh-CN" => "name_zh_cn",
+                "zh-TW" => "name_zh_tw",
+                _ => continue,
+            };
+            let Some([Some(english), Some(name)]) = catalog
+                .scopes
+                .get("ActiveSkills.DisplayedName")
+                .and_then(|scope| scope.get(active))
+            else {
+                continue;
+            };
+            // Same-name effects keep the gem's region-specific label (e.g.
+            // War Banner). Templates need context this catalog doesn't have.
+            let english = english.trim();
+            let name = name.trim();
+            if !english.eq_ignore_ascii_case(gem_name)
+                && !english.is_empty()
+                && !name.is_empty()
+                && name != english
+                && !name.contains(['{', '}', '<', '>', '[', ']'])
+            {
+                form["effect_name"] = Value::String(english.to_owned());
+                form[key] = Value::String(name.to_owned());
+            }
+        }
+    }
 }
 
 /// Prefer linked gem bases. A triggered effect without its own translated
@@ -415,6 +476,7 @@ pub fn apply_native_gem_names(
         let Some(english) = obj.get("name").and_then(Value::as_str).map(str::to_owned) else {
             continue;
         };
+        localize_secondary_effects(obj, &skill_id, &english, build, catalogs);
         let ids: Vec<&str> = by_effect
             .get(skill_id.as_str())
             .map(|set| set.iter().copied().collect())
@@ -458,6 +520,28 @@ pub fn apply_native_gem_names(
             // international name can safely replace it via script conversion.
             if obj.get("name_zh_cn").and_then(Value::as_str) == Some(&english) {
                 obj.insert("name_zh_cn".into(), Value::Null);
+            }
+        }
+        // Prefer either verified script over a display-only supplement.
+        if ["name_zh_cn", "name_zh_tw"].iter().any(|key| {
+            obj.get(*key)
+                .and_then(Value::as_str)
+                .is_some_and(|s| !s.trim().is_empty() && s != english)
+        }) {
+            continue;
+        }
+        for catalog in catalogs {
+            let Some(scope) = catalog.scopes.get("PoBR.BaseItemTypes.Name") else {
+                continue;
+            };
+            let field = match catalog.locale.as_str() {
+                "zh-CN" => "name_zh_cn",
+                "zh-TW" => "name_zh_tw",
+                _ => continue,
+            };
+            if let LinkedName::Resolved(text) = linked_name(scope, &ids, &english) {
+                obj.insert(field.to_owned(), Value::String(text.to_owned()));
+                obj.insert("supplemented_name".into(), Value::Bool(true));
             }
         }
     }

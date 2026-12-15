@@ -13,6 +13,7 @@ import {
 } from '../src/lib/itemLineLocalization.mjs';
 import { sha256 } from './wasm-build-inputs.mjs';
 import {
+  auditSkillMetrics,
   checkMissingLanguages,
   gemDisplayName,
   isAuditedContinuation,
@@ -30,6 +31,22 @@ import {
   validateReleaseTag,
   verifyArchiveChecksum,
 } from './display-audit.mjs';
+
+test('all-effect audit distinguishes static events from failed or incomplete skill calculations', () => {
+  const errors = [];
+  const metrics = { combined_dps: 0, hit_dps: 0, dot_dps: 0, average_hit: 0, action_rate: 1, mana_cost: 0, life_cost: 0, cooldown: 0 };
+  const skill = { status: 'calculated', skill_id: 'Curse', metrics };
+  const thorns = { status: 'event', skill_id: 'ThornsPlayer', event: { kind: 'thorns', average_hit: 8 }, metrics: null };
+  const counts = auditSkillMetrics({ item_errors: [], skills: [
+    skill, thorns, { ...thorns, skill_id: 'EnemyExplode', event: { kind: 'enemy_explode' } },
+    { ...skill, metrics: { ...metrics, action_rate: null } },
+    { ...thorns, status: 'unavailable', error: 'failed to resolve' },
+    { ...thorns, skill_id: 'Unknown' },
+  ] }, kind => errors.push(kind));
+  assert.deepEqual(counts, { calculated: 1, events: 2, failed: 3 });
+  assert.deepEqual(errors, ['non-finite skill metrics', 'skill metrics error', 'skill metrics unresolved']);
+  assert.ok(errors.every(kind => sectionOf(kind).strict));
+});
 
 test('display audit loads its ESM display helpers directly in Node without TypeScript hooks before opening the package', () => {
   // This directory has no WASM package. Reaching its missing data file proves

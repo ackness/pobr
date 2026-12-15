@@ -6,8 +6,8 @@ use serde::Serialize;
 
 use super::ApiError;
 use super::request::{
-    CalculateBuildRequest, SlotIssue, apply_request_overrides_with, import_build_from_request,
-    orchestrator_options_with,
+    CalculateBuildRequest, SlotIssue, apply_request_overrides_with,
+    import_build_from_request_with_classes, orchestrator_options_with,
 };
 use crate::BuildData;
 use crate::usage::LineUsage;
@@ -33,7 +33,8 @@ where
     let req: CalculateBuildRequest = serde_json::from_str(request_json)
         .map_err(|e| ApiError::bad_request(format!("invalid request json: {e}")))?;
     let data = get_data()?;
-    let (mut build, mut item_errors) = import_build_from_request(&req)?;
+    let (mut build, mut item_errors) =
+        import_build_from_request_with_classes(&req, &data.passive_classes)?;
     item_errors.extend(apply_request_overrides_with(
         &mut build, &req, &data, localize,
     )?);

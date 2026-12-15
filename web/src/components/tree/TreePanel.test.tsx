@@ -18,7 +18,6 @@ vi.mock('../../hooks/useLocalizedLines', async original => ({
   useLocalizedNames: (names: { name: string }[]) => names.map(entry => entry.name),
 }));
 vi.mock('./TreeOptimizer', () => ({ TreeOptimizer: () => null, useTreeOptimizer: () => ({}) }));
-vi.mock('./TreeConversionControls', () => ({ TreeConversionControls: () => null, useTreeConversion: () => ({}) }));
 
 const nodes: PassiveNode[] = [{ skill: 1, id: 'critical', name: 'Critical Power', kind: 'normal',
   stats: ['10% increased Critical Hit Chance'] }];

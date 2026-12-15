@@ -1259,6 +1259,11 @@ pub(super) fn derived_view(session: &CalculationSession, stat: &str) -> Option<D
                         ("DeflectionBase".into(), base), ("EvasionAsDeflection".into(), evasion),
                         ("ArmourAsDeflection".into(), armour), ("DeflectionScaling".into(), scaling),
                     ])
+            } else if db.flag(cfg, "DeflectAllHits") {
+                (
+                    "DeflectAllHits".into(),
+                    vec![("DeflectAllHits".into(), 100.0)],
+                )
             } else {
                 let rating = base + (evasion + armour) * scaling;
                 let accuracy = pobr_calc::calc::setup_env::enemy_accuracy(&env.enemy, cfg);

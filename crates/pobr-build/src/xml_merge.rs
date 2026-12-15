@@ -806,6 +806,12 @@ fn merge_attrs(old_el: &str, new_el: &str, tag: &str) -> String {
     for (name, value) in &old_attrs {
         if (tag == "ItemSet" && matches!(name.as_str(), "weaponSet" | "pobrWeaponSets"))
             || (tag == "Skill" && name == "set3")
+            || (tag == "Spec"
+                && matches!(
+                    name.as_str(),
+                    "classId" | "ascendClassId" | "ascendancyInternalId"
+                )
+                && new_attrs.iter().any(|(key, _)| key == "classInternalId"))
         {
             continue;
         }

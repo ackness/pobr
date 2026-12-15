@@ -30,7 +30,7 @@ fn code(key: &str, value: Option<bool>, skill: &str) -> String {
     pobr_build::encode_pob_code(&format!(
         r#"<PathOfBuilding2>
           <Build level="85" className="Sorceress" ascendClassName="None" mainSocketGroup="1"/>
-          <Tree activeSpec="1"><Spec nodes="" treeVersion="0_5"/></Tree>
+          <Tree activeSpec="1"><Spec nodes="" treeVersion="1_0"/></Tree>
           <Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true">
             <Gem skillId="{skill}Player" gemId="Metadata/Items/Gems/SkillGem{skill}" level="16" quality="0" enabled="true"/>
           </Skill></SkillSet></Skills>

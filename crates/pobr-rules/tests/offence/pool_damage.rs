@@ -3,10 +3,8 @@
 //! Every fixture's expected value is **hand-computed from the PoB2 formula**;
 //! comments cite line numbers in
 //! `vendor/PathOfBuilding-PoE2/src/Modules/CalcDefence.lua`.
-//! The final two oracle cross-checks pull numbers from pob2-oracle (tools/pob2-oracle)
-//! run against the mainOutput dump of
-//! `examples/demo-bd-test/builds/{sorceress-stormweaver-comet,
-//! witch-abyssal-lich-detonate-dead}/decoded.xml` (captured 2026-06-11).
+//! The final two fixtures use recorded numerical inputs to check the MoM
+//! and Eternal Life pool formulas.
 
 use pobr_calc::calc::pool_damage::{
     AllyLayer, PoolCtx, PoolState, TypedDamage, extend_total_hit_pool, reduce_pools,

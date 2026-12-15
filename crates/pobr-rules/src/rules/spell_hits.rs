@@ -2,7 +2,7 @@
 //! but describe a separate explosion, not the primary orb's repeated hits.
 
 use crate::{ModTag, Modifier};
-use pobr_calc::calc::{flameblast, periodic, rain};
+use pobr_calc::calc::{PassMultiplier, flameblast, periodic, rain};
 use pobr_data::prelude::*;
 
 pub fn modifiers(effect: &str, set: Option<&str>, stat: &str, value: f64) -> Option<Vec<Modifier>> {
@@ -65,6 +65,29 @@ pub fn modifiers(effect: &str, set: Option<&str>, stat: &str, value: f64) -> Opt
             _ => return None,
         };
         return Some(result);
+    }
+    if matches!(effect, "SupportBurgeonPlayer" | "SupportBurgeonPlayerTwo") {
+        return match stat {
+            // "{0}% more Damage per second spent Channelling, up to {1}%".
+            "support_chanelling_damage_+%_final_per_second_channelling" => Some(vec![
+                Modifier::number("Damage", ModType::More, value / 1000.0).with_tag(
+                    ModTag::Multiplier {
+                        var: PassMultiplier::FlameblastChannelMilliseconds
+                            .as_str()
+                            .into(),
+                        div: 1.0,
+                        limit: None,
+                        actor: None,
+                        limit_var: Some(PassMultiplier::BurgeonDamageCap.as_str().into()),
+                        limit_actor: None,
+                        invert: false,
+                        limit_total: true,
+                    },
+                ),
+            ]),
+            "support_channelling_damage_cap" => Some(base(flameblast::BURGEON_CAP)),
+            _ => None,
+        };
     }
     None
 }

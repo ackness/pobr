@@ -10,7 +10,25 @@ import type { SavedSession } from '../src/hooks/useBuildSession';
 import type { BuildWorkspace } from '../src/lib/buildWorkspace';
 
 type Envelope = SavedSession & { workspace: BuildWorkspace };
-const cometCode = readFileSync(new URL('../../examples/demo-bd-test/builds/sorceress-stormweaver-comet/code.txt', import.meta.url), 'utf8').trim();
+const cometCode = deflateSync(`<PathOfBuilding2>
+  <Build level="98" className="Sorceress" ascendClassName="Stormweaver" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec nodes="54447,4739,22419" treeVersion="1_0"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true"><Gem skillId="CometPlayer" level="20" quality="0" enabled="true"/></Skill>
+    <Skill enabled="true">
+      <Gem skillId="FirestormPlayer" level="18" quality="10" enabled="true"/>
+      <Gem nameSpec="Unleash" level="0" quality="0" count="1" enableGlobal1="true" enableGlobal2="true"/>
+      <Gem skillId="SupportSpellCascadePlayer" level="1" quality="0" enabled="true"/>
+    </Skill>
+  </SkillSet></Skills>
+  <Items activeItemSet="1"><Item id="1">Rarity: RARE
+Synthetic Comet Ring
+Sapphire Ring
+Implicits: 0
++80 to maximum Life
+40% increased Spell Damage</Item><ItemSet id="1"><Slot name="Ring 1" itemId="1"/></ItemSet></Items>
+  <Notes>Keep the unresolved support in its middle slot.</Notes>
+</PathOfBuilding2>`).toString('base64url');
 const hitDps = (page: Page) => playerHitDps(page);
 const mainSkill = (page: Page) => page.getByRole('combobox', { name: t('en-US', 'sidebar.mainSkill'), exact: true });
 
@@ -28,13 +46,13 @@ function activeSaved(envelope: Envelope): SavedSession {
 }
 
 function assertUnresolvedSlot(saved: SavedSession) {
-  expect(saved.state.socketGroups[8].gems[0].skill_id).toBe('FirestormPlayer');
-  // The committed source explicitly sets count="1" and both enableGlobal flags.
-  expect(saved.state.socketGroups[8].gems[1]).toEqual({
+  expect(saved.state.socketGroups[1].gems[0].skill_id).toBe('FirestormPlayer');
+  // The synthetic source explicitly sets count="1" and both enableGlobal flags.
+  expect(saved.state.socketGroups[1].gems[1]).toEqual({
     skill_id: '', level: 0, quality: 0, name_spec: 'Unleash',
     count: 1, enable_global_1: true, enable_global_2: true,
   });
-  expect(saved.state.socketGroups[8].gems[2].skill_id).toBe('SupportSpellCascadePlayer');
+  expect(saved.state.socketGroups[1].gems[2].skill_id).toBe('SupportSpellCascadePlayer');
 }
 
 const idle = settled;
@@ -96,7 +114,7 @@ async function downloadJson(page: Page, action: string) {
   return { path, value: JSON.parse(readFileSync(path, 'utf8')) };
 }
 
-// Only actual UI actions write browser storage. The committed PoB code, decoding,
+// Only actual UI actions write browser storage. The synthetic PoB code, decoding,
 // calculation and reload all use the installed real WASM and synced game data.
 /** The inspected group opens by itself; a click on an open group would close it. */
 async function expandGroup(group: Locator) {
@@ -105,7 +123,7 @@ async function expandGroup(group: Locator) {
   await expect(title).toHaveAttribute('aria-expanded', 'true');
 }
 
-test('committed Comet import reloads its entire saved stage and unresolved middle slot', async ({ page }) => {
+test('current Comet import reloads its entire saved stage and unresolved middle slot', async ({ page }) => {
   const before = await importComet(page);
   const beforeDps = (await stableText(hitDps(page)))!;
   expect(Number(beforeDps.replaceAll(',', ''))).toBeGreaterThan(0);
@@ -138,7 +156,7 @@ test('inactive Comet stages survive multibuild reload, switching and deliberate 
   await page.getByRole('textbox', { name: 'Notes', exact: true }).fill('Deliberate edits — keep the unresolved Unleash slot');
   await idle(page);
   await pageLink(page, 'Skills').click();
-  const firestorm = page.locator('.skill-group').nth(8);
+  const firestorm = page.locator('.skill-group').nth(1);
   await expandGroup(firestorm);
   const activeGem = page.locator('.skill-detail').locator('.skill-gem').nth(0);
   await activeGem.getByRole('spinbutton', { name: 'Level', exact: true }).fill('20');
@@ -149,8 +167,8 @@ test('inactive Comet stages survive multibuild reload, switching and deliberate 
   const expected = structuredClone(imported);
   expected.state.character.level = 99;
   expected.notes = 'Deliberate edits — keep the unresolved Unleash slot';
-  expected.state.socketGroups[8].gems[0].level = 20;
-  expected.state.socketGroups[8].gems[0].quality = 21;
+  expected.state.socketGroups[1].gems[0].level = 20;
+  expected.state.socketGroups[1].gems[0].quality = 21;
   expect(edited).toEqual(expected);
   assertUnresolvedSlot(edited);
   await page.locator('.shell-builds-button').click();
@@ -233,7 +251,7 @@ test('Comet PoB share-code reimport retains the unresolved slot and source gem m
   const unresolvedMetadata = await page.evaluate(value => {
     const document = new DOMParser().parseFromString(value, 'application/xml');
     const groups = document.querySelectorAll('Skills > SkillSet > Skill');
-    const gem = groups[8]?.querySelectorAll('Gem')[1];
+    const gem = groups[1]?.querySelectorAll('Gem')[1];
     return gem ? Object.fromEntries(Array.from(gem.attributes, attribute => [attribute.name, attribute.value])) : null;
   }, xml);
   expect(unresolvedMetadata).toMatchObject({
@@ -314,7 +332,7 @@ test('malformed inactive Comet stage import preserves the current workspace and 
   const before = await snapshot(page);
   const library = await page.evaluate(() => localStorage.getItem('pobr-v2-library'));
   const malformed = structuredClone(before);
-  activeBuild(malformed).stages[0].saved.state.socketGroups[8].gems[1].quality = -1;
+  activeBuild(malformed).stages[0].saved.state.socketGroups[1].gems[1].quality = -1;
   await openImport(page);
   await page.locator('input[type=file]').setInputFiles({
     name: 'malformed-workspace.json', mimeType: 'application/json',

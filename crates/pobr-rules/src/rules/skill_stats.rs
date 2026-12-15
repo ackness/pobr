@@ -6,6 +6,7 @@
 //! a rule here is not looked up in the stat map extracted from PoB2: this is
 //! where that map is replaced, one stat at a time.
 
+use pobr_calc::calc::PassCondition;
 use pobr_calc::calc::constants::{SORCERY_WARD_AEGIS, SORCERY_WARD_ELEMENTAL_AEGIS};
 use pobr_data::catalog::SkillDamageStat;
 use pobr_data::prelude::*;
@@ -24,6 +25,9 @@ const ELEMENTAL_AILMENTS: [(&str, &str); 3] = [
 pub const CONSUMED_CHARGE_BENEFIT_DOUBLE_CHANCE: &str =
     "chance_%_to_double_effect_of_removing_charges";
 
+pub const CHAOS_DAMAGE_PER_DECAY_CONSUMED: &str = "skill_deal_X_chaos_damage_per_decay_consumed";
+pub const HERALD_DECAY_CONSUMED: &str = "HeraldOfChayulaDecayConsumed";
+
 /// Average benefit multiplier from consuming a charge given the chance (%) to
 /// double its effect (`1.0` when `0%`, `1.2` when `20%`, capped at `2.0`).
 pub fn consumed_charge_benefit_multiplier(double_chance: f64) -> f64 {
@@ -39,6 +43,8 @@ pub struct BuffSkill {
     pub consumed_charge_benefit_double_chance: f64,
     /// Whether this skill (or a support linked to it) carries `CannotConsumeCharges`.
     pub cannot_consume_charges: bool,
+    /// Whether this skill's Remnant pickup effects go to allies instead of the player.
+    pub remnants_affect_allies_instead: bool,
 }
 
 impl BuffSkill {
@@ -282,6 +288,9 @@ pub const DANSE_MACABRE_OFFERING_BUFF_EFFECT: &str =
 /// the effect of the Remnants the skill creates, and of the buff they grant.
 pub const REMNANT_EFFECT: &str = "remnant_effect_+%";
 
+/// Selfless Remnants changes who receives the supported skill's pickups.
+pub const REMNANTS_AFFECT_ALLIES_INSTEAD: &str = "remnants_affect_allies_in_presence_instead";
+
 /// The Purple Flames of Chayula the character has collected.
 pub const PURPLE_FLAMES: &str = "PurpleFlamesCount";
 
@@ -353,6 +362,13 @@ pub fn skill_modifiers_with_charge_benefit(
         upper: false,
     };
     match stat {
+        // Rakiata's Flow grants inversion only to empowered elemental hits.
+        "empowered_skills_treat_enemy_resistances_as_negated_on_elemental_damage_hit_%_chance" => {
+            Some(vec![
+                Modifier::number("HitsInvertEleResChance", ModType::Base, value / 100.0)
+                    .with_tag(ModTag::condition(PassCondition::Empowered.as_str(), false)),
+            ])
+        }
         // GrantedEffectStatSets gives these supports a MORE modifier for the
         // other two elements while the matching Elemental Infusion is held.
         "support_cold_inhibitor_fire_and_lightning_damage_+%_final_if_you_have_a_cold_infusion" => {
@@ -596,6 +612,24 @@ fn skill_modifiers_impl(stat: &str, value: f64) -> Option<Vec<Modifier>> {
             ModType::More,
             value,
         )]),
+        // GrantedEffectStatSets gives this damage only to Herald of Chayula's
+        // Explosion. Killing Blows and Dreamer's Wrath can consume Decay, but
+        // neither the amount consumed nor how often that happens follows from
+        // the Herald's own speed or its Decay inflicted per hit.
+        CHAOS_DAMAGE_PER_DECAY_CONSUMED => {
+            let per_decay = ModTag::multiplier(HERALD_DECAY_CONSUMED, 1.0, None);
+            Some(vec![
+                Modifier::number("ChaosDamageMin", ModType::Base, value)
+                    .with_tag(per_decay.clone()),
+                Modifier::number("ChaosDamageMax", ModType::Base, value).with_tag(per_decay),
+                Modifier::flag("DealNoDamage").with_tag(ModTag::MultiplierThreshold {
+                    var: HERALD_DECAY_CONSUMED.into(),
+                    threshold: 0.0,
+                    upper: true,
+                }),
+                Modifier::flag(pobr_calc::calc::trigger::EVENT_RATE_UNMODELLED),
+            ])
+        }
         // 1.0 support gem MORE multipliers missing from the legacy stat map.
         "support_echoing_cry_damage_+%_final"
         | "support_decay_damage_+%_final"
@@ -837,6 +871,21 @@ fn skill_modifiers_impl(stat: &str, value: f64) -> Option<Vec<Modifier>> {
                     None,
                 )),
         ]),
+        "spike_slam_max_spikes" => Some(vec![Modifier::number(
+            "EarthshatterPillarLimit",
+            ModType::Base,
+            value,
+        )]),
+        // DAT Earthshatter quality: more damage with hits per existing Earthen Pillar.
+        "earthshatter_damage_+%_final_per_spike" => Some(vec![
+            Modifier::number("EarthshatterPillarHitDamage", ModType::More, value).with_tag(
+                ModTag::multiplier(
+                    pobr_calc::calc::PassMultiplier::EarthshatterPillars.as_str(),
+                    1.0,
+                    None,
+                ),
+            ),
+        ]),
         // Graven Stakes' explosion uses the stack count on the attached target.
         "graven_stakes_explosion_hit_damage_+%_final_per_impale_on_attached_target" => Some(vec![
             Modifier::number("Damage", ModType::More, value)
@@ -1005,6 +1054,8 @@ fn skill_modifiers_impl(stat: &str, value: f64) -> Option<Vec<Modifier>> {
         OFFERING_BUFF_EFFECT | DANSE_MACABRE_OFFERING_BUFF_EFFECT | REMNANT_EFFECT => {
             Some(Vec::new())
         }
+        // The buff collector reads this recipient override for the supported skill.
+        REMNANTS_AFFECT_ALLIES_INSTEAD => Some(Vec::new()),
         "all_damage_gained_as_cold_instead" => Some(vec![Modifier::flag(GAINS_ONLY_COLD)]),
         // Rapid Casting grants increased cast speed to the supported spell.
         // The stat value is already a percentage, not a time or a MORE factor.
@@ -1739,6 +1790,7 @@ fn player_buff_modifiers_impl(stat: &str, value: f64, skill: BuffSkill) -> Optio
         // the character has is the configured number of Purple Flames
         // collected (`PurpleFlamesCount`). The stat is per Flame; the Flame
         // is a Remnant, so what raises the effect of Remnants raises it.
+        "breach_flame_chaos_addition_%" if skill.remnants_affect_allies_instead => Some(Vec::new()),
         "breach_flame_chaos_addition_%" => Some(vec![
             Modifier::number("DamageGainAsChaos", ModType::Base, value).with_tag(
                 ModTag::multiplier(PURPLE_FLAMES, 1.0, Some(MAXIMUM_PURPLE_FLAMES)),

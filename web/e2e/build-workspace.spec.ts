@@ -9,9 +9,12 @@ import { STORAGE } from '../src/lib/sessionStorage';
 import { defaultStarterSession, workspaceEnvelope, type BuildStage, type BuildWorkspace } from '../src/lib/buildWorkspace';
 import { PREFERENCES_KEY } from '../src/app/preferences';
 
-const code = (level: number, nodes: string, notes: string) => deflateSync(`<PathOfBuilding2>
+const rangerStarter = [50459, 56651];
+const rangerEndgame = [...rangerStarter, 38143];
+
+const code = (level: number, nodes: number[], notes: string) => deflateSync(`<PathOfBuilding2>
 <Build level="${level}" className="Ranger" ascendClassName="Deadeye"/>
-<Tree activeSpec="1"><Spec nodes="${nodes}" treeVersion="0_5"/></Tree>
+<Tree activeSpec="1"><Spec nodes="${nodes.join(',')}" treeVersion="1_0"/></Tree>
 <Skills/><Items/><Notes>${notes}</Notes></PathOfBuilding2>`).toString('base64url');
 
 async function ready(page: Page) {
@@ -43,14 +46,14 @@ async function snapshot(page: Page) {
 test('independent builds and stages preserve passive routes and notes across reload and sharing', SMOKE, async ({ page }) => {
   await page.goto('/build');
   await ready(page);
-  await importCode(page, code(30, '1,2', 'Leveling Ice Shot'));
+  await importCode(page, code(30, rangerStarter, 'Leveling Ice Shot'));
   await editName(page, 'Rename build', 'Ice Shot');
   await editName(page, 'Rename stage', 'Starter');
   await editName(page, 'Copy current stage', 'Endgame');
-  await importCode(page, code(90, '3,4', 'Endgame equipment and passive route'), 'currentStage');
+  await importCode(page, code(90, rangerEndgame, 'Endgame equipment and passive route'), 'currentStage');
   await selectStage(page, 'Starter');
   await expect(page.getByLabel('Level', { exact: true })).toHaveValue('30');
-  expect((await snapshot(page)).state.allocatedNodes).toEqual([1, 2]);
+  expect((await snapshot(page)).state.allocatedNodes).toEqual(rangerStarter);
   expect((await snapshot(page)).notes).toBe('Leveling Ice Shot');
   await expect(page.locator('.shell-save-state[data-busy]')).toHaveCount(0);
   await editName(page, 'New build', 'Whirlwind');
@@ -65,7 +68,7 @@ test('independent builds and stages preserve passive routes and notes across rel
   await expect(page.locator('.shell-save-state[data-busy]')).toHaveCount(0);
   await selectStage(page, 'Endgame');
   await expect(page.getByLabel('Level', { exact: true })).toHaveValue('90');
-  expect((await snapshot(page)).state.allocatedNodes).toEqual([3, 4]);
+  expect((await snapshot(page)).state.allocatedNodes).toEqual(rangerEndgame);
   await expect(page.locator('.shell-save-state[data-busy]')).toHaveCount(0);
 
   await openExport(page);
@@ -213,7 +216,7 @@ test('restoring a fresh workspace confirms success and focuses the empty overvie
   const backupPromise = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Back up local builds', exact: true }).click();
   const backup = await backupPromise;
-  await importCode(page, code(30, '1,2', 'Temporary build'));
+  await importCode(page, code(30, rangerStarter, 'Temporary build'));
   await openImport(page);
   await page.locator('input[type=file]').setInputFiles((await backup.path())!);
   await answerConfirm(page, true);
@@ -231,7 +234,7 @@ test('library shows saved builds before import and shares both current and recor
   await ready(page);
   const field = page.getByRole('textbox', { name: 'Build code', exact: true });
   await expect(field).toBeFocused();
-  await importCode(page, code(80, '1,2', 'Baseline notes'));
+  await importCode(page, code(80, rangerStarter, 'Baseline notes'));
   const details = page.locator('details.bd-import');
   await expect(details).toHaveJSProperty('open', false);
   await expect(field).toBeHidden();
@@ -295,20 +298,20 @@ test('stage switching preserves unapplied item drafts and fits a narrow viewport
 // over and wraps it into a build; the same single-session shape is also read from the current key.
 for (const [where, key] of [['the first interface key', 'pobr-build-state'], ['the current key', 'pobr-v2-build-state']] as const) {
   test(`a legacy single save under ${where} migrates without losing character or notes`, async ({ page }) => {
-    await page.addInitScript(key => {
+    await page.addInitScript(({ key, rangerStarter }) => {
       if (localStorage.getItem('pobr-v2-storage-initialized') || localStorage.getItem('pobr-v2-build-state')) return;
       localStorage.setItem(key, JSON.stringify({ version: 1, notes: 'Legacy details', state: {
         pobCode: null, character: { level: 74, class_name: 'Ranger', ascendancy_name: 'Deadeye' },
-        allocatedNodes: [1, 2], socketGroups: [], items: [], params: { config_inputs: {} },
+        allocatedNodes: rangerStarter, socketGroups: [], items: [], params: { config_inputs: {} },
       } }));
-    }, key);
+    }, { key, rangerStarter });
     await page.goto('/build');
     await ready(page);
     await expect(page.getByLabel('Level', { exact: true })).toHaveValue('74');
     const migrated = await snapshot(page);
     expect(migrated.notes).toBe('Legacy details');
     expect(migrated.workspace.builds[0].stages[0].saved.notes).toBe('Legacy details');
-    expect(migrated.state.allocatedNodes).toEqual([1, 2]);
+    expect(migrated.state.allocatedNodes).toEqual(rangerStarter);
     // Whatever the first interface saved stays as it was.
     if (key === 'pobr-build-state') expect(JSON.parse((await page.evaluate(() => localStorage.getItem('pobr-build-state')))!).state.character.level).toBe(74);
   });
@@ -338,7 +341,7 @@ test('failed browser persistence stays visible while in-memory stages remain edi
 test('malformed shared files leave the active stage and browser save untouched', async ({ page }) => {
   await page.goto('/build');
   await ready(page);
-  await importCode(page, code(30, '1,2', 'Keep this build'));
+  await importCode(page, code(30, rangerStarter, 'Keep this build'));
   const before = await snapshot(page);
   const invalid = { version: 1, notes: 'Invalid import', state: { ...before.state,
     flasks: {}, socketGroups: [{ enabled: true, gems: [null] }], params: { config_inputs: {} } } };
@@ -353,29 +356,30 @@ test('malformed shared files leave the active stage and browser save untouched',
   expect((await snapshot(page)).notes).toBe('Keep this build');
 });
 
-test('imported skill forms and historical tree versions survive editing, reload and export', async ({ page }) => {
-  const historical = deflateSync(`<PathOfBuilding2><Build level="80" className="Witch"/>
-<Tree activeSpec="1"><Spec nodes="770" treeVersion="0_1"/></Tree>
+test('imported skill forms and current tree allocations survive editing, reload and export', async ({ page }) => {
+  const current = deflateSync(`<PathOfBuilding2><Build level="80" className="Witch"/>
+<Tree activeSpec="1"><Spec nodes="54447,4739" treeVersion="1_0"/></Tree>
 <Skills><Skill enabled="true"><Gem gemId="Metadata/Items/Gems/SkillGemIceNova" skillId="IceNovaPlayer" level="20" quality="0" statSetIndex="2" enabled="true"/></Skill></Skills><Items/></PathOfBuilding2>`).toString('base64url');
   await page.goto('/build');
   await ready(page);
-  await importCode(page, historical);
+  await importCode(page, current);
   await page.getByLabel('Level', { exact: true }).fill('81');
   await expect(page.locator('.shell-save-state[data-busy]')).toHaveCount(0);
   await page.reload();
   await ready(page);
   const restored = await snapshot(page);
-  expect(restored.state.treeVersion).toBe('0_1');
+  expect(restored.state.treeVersion).toBe('1_0');
+  expect(restored.state.allocatedNodes).toEqual([54447, 4739]);
   expect(restored.state.socketGroups[0].gems[0].stat_set_index).toBe(2);
   await openExport(page);
   await page.getByRole('button', { name: 'Generate PoB code for this stage', exact: true }).click();
   const shared = await page.getByRole('textbox', { name: 'Share Code', exact: true }).inputValue();
   const xml = inflateSync(Buffer.from(shared, 'base64url')).toString('utf8');
-  expect(xml).toContain('treeVersion="0_1"');
+  expect(xml).toContain('treeVersion="1_0"');
   expect(xml).toContain('statSetIndex="2"');
   await pageLink(page, 'Tree').click();
-  await expect(page.getByRole('main').getByText('Interactive tree editing and route planning are unavailable for historical trees.', { exact: false })).toBeVisible();
-  await expect(page.locator('svg.tree-svg')).toHaveCount(0);
+  await expect(page.locator('.tree-canvas svg')).toBeVisible();
+  await expect(page.locator('circle[data-skill-id="4739"]')).toHaveClass(/node-allocated/);
 });
 
 test('planning catalogs stay on the initialized snapshot after a deployment', async ({ page }) => {
@@ -429,7 +433,7 @@ test('new imports keep the current build and replacement requires an explicit de
   const original = await snapshot(page);
   // A new build is the default destination of an import.
   await expect(page.getByRole('group', { name: 'Import as', exact: true }).getByRole('button').first()).toHaveAttribute('aria-pressed', 'true');
-  await importCode(page, code(80, '1,2', 'Imported notes'));
+  await importCode(page, code(80, rangerStarter, 'Imported notes'));
   const imported = await snapshot(page);
   expect(imported.workspace.builds).toHaveLength(2);
   expect(imported.workspace.builds[0]).toEqual(original.workspace.builds[0]);
@@ -442,7 +446,7 @@ test('new imports keep the current build and replacement requires an explicit de
   await expect(page.getByRole('textbox', { name: 'Notes', exact: true })).toHaveValue('My original notes');
   await expect(page.locator('.shell-save-state[data-busy]')).toHaveCount(0);
   await importInto(page, 'currentStage');
-  await page.getByRole('textbox', { name: 'Build code', exact: true }).fill(code(95, '3,4', 'Replacement'));
+  await page.getByRole('textbox', { name: 'Build code', exact: true }).fill(code(95, rangerEndgame, 'Replacement'));
   await page.locator('.import-submit').click();
   await answerConfirm(page, false);
   expect((await snapshot(page)).state.character.level).toBe(42);
@@ -463,7 +467,7 @@ test('automatic import collection deduplicates within a build and retains each s
   const rolledRing = ring.replace('+50', '+51');
   const ringCode = (second: string) => deflateSync(`<PathOfBuilding2>
     <Build level="80" className="Ranger"/>
-    <Tree activeSpec="1"><Spec nodes="" treeVersion="0_5"/></Tree><Skills/>
+    <Tree activeSpec="1"><Spec nodes="" treeVersion="1_0"/></Tree><Skills/>
     <Items activeItemSet="1"><Item id="1">${ring}</Item><Item id="2">${second}</Item>
       <ItemSet id="1"><Slot name="Ring 1" itemId="1"/><Slot name="Ring 2" itemId="2"/></ItemSet>
     </Items></PathOfBuilding2>`).toString('base64url');
@@ -522,7 +526,7 @@ test('import recovers legacy library slot eligibility without deleting user-owne
   await expect(page.locator('.items-library').getByRole('button', { name: 'Equip', exact: true })).toHaveCount(1);
   await page.locator('.shell-builds-button').click();
   await importCode(page, deflateSync(`<PathOfBuilding2>
-    <Build level="80" className="Ranger"/><Tree activeSpec="1"><Spec nodes="" treeVersion="0_5"/></Tree>
+    <Build level="80" className="Ranger"/><Tree activeSpec="1"><Spec nodes="" treeVersion="1_0"/></Tree>
     <Skills/><Items activeItemSet="1"><Item id="1">${ring}</Item>
     <ItemSet id="1"><Slot name="Ring 2" itemId="1"/></ItemSet></Items></PathOfBuilding2>`).toString('base64url'));
   const expected = await page.evaluate(() => JSON.parse(localStorage.getItem('pobr-v2-library')!).items);
@@ -555,7 +559,7 @@ test('alternate weapon imports remain usable candidates without changing the ina
   await page.goto('/build');
   await ready(page);
   await importCode(page, deflateSync(`<PathOfBuilding2>
-    <Build level="80" className="Ranger"/><Tree activeSpec="1"><Spec nodes="" treeVersion="0_5"/></Tree>
+    <Build level="80" className="Ranger"/><Tree activeSpec="1"><Spec nodes="" treeVersion="1_0"/></Tree>
     <Skills/><Items activeItemSet="1">
     <Item id="1">${main}</Item><Item id="2">${alternate}</Item><Item id="3">${offhand}</Item>
     <ItemSet id="1" useSecondWeaponSet="false">
@@ -589,7 +593,7 @@ test('identical weapon text retains observed main-hand and offhand library eligi
   const weapon = 'Rarity: RARE\nTwin Club\nDriftwood Club\nImplicits: 0\n+10 to maximum Life';
   const other = weapon.replace('Twin Club', 'Other Club').replace('+10', '+20');
   const source = (dual: boolean) => deflateSync(`<PathOfBuilding2>
-    <Build level="80" className="Warrior"/><Tree activeSpec="1"><Spec nodes="" treeVersion="0_5"/></Tree>
+    <Build level="80" className="Warrior"/><Tree activeSpec="1"><Spec nodes="" treeVersion="1_0"/></Tree>
     <Skills/><Items activeItemSet="1"><Item id="1">${weapon}</Item><Item id="2">${other}</Item>
     <ItemSet id="1" useSecondWeaponSet="false"><Slot name="Weapon 1" itemId="1"/>
     ${dual ? '<Slot name="Weapon 2" itemId="2"/><Slot name="Weapon 1 Swap" itemId="1"/><Slot name="Weapon 2 Swap" itemId="1"/>' : ''}

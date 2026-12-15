@@ -507,20 +507,33 @@ fn helmet_immunities_compare_local_final_ratings_strictly() {
 }
 
 #[test]
-fn tolerant_equipment_grants_the_tuned_witchhunter_poison_immunity() {
-    let code = include_str!(
-        "../../../../examples/reference-builds/tuned/builds/ninja-2026-10-13-mercenary-witchhunter-crossbow-shot-084d3b2ad49a/code.txt"
-    );
-    let mut build = parse_build(&pobr_build::decode_pob_code(code).unwrap()).unwrap();
+fn tolerant_equipment_grants_poison_immunity_in_the_second_weapon_set() {
+    let mut build = parse_build(r#"<PathOfBuilding2>
+<Build level="80" className="Mercenary" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec treeVersion="1_0" nodes="2843"/></Tree>
+<Skills><Skill set1="false" set2="true"><Gem skillId="FireballPlayer" level="20"/></Skill></Skills>
+<Items activeItemSet="1">
+<Item id="1">Rarity: NORMAL
+Shabby Hood
+Implicits: 0
+</Item>
+<Item id="2">Rarity: NORMAL
+Staunching Charm
+Implicits: 1
+Grants Immunity to Bleeding
+</Item>
+<ItemSet id="1"><Slot name="Helmet" itemId="1"/><Slot name="Charm 1" itemId="2" active="true"/></ItemSet>
+</Items></PathOfBuilding2>"#).unwrap();
     assert_eq!(build.weapon_set, WeaponSet::Second);
-    let immune = run(&build, &[]);
+    let immune = run(&build, &["+1 Charm Slot"]);
     assert_eq!(immune.output().avoid_poison, 100.0);
     assert!(immune.has_flag("PoisonImmune"));
     build.tree.allocated_nodes.retain(|node| node.0 != 2843);
-    let without = run(&build, &[]);
+    let without = run(&build, &["+1 Charm Slot"]);
     assert!(!without.has_flag("PoisonImmune"));
     assert_eq!(without.output().avoid_poison, 0.0);
-    // Its Staunching Charm supplies Bleeding immunity independently.
+    // The activated Staunching Charm supplies Bleeding immunity independently.
+    assert_eq!(immune.output().avoid_bleeding, 100.0);
     assert_eq!(
         immune.output().avoid_bleeding,
         without.output().avoid_bleeding
@@ -1895,7 +1908,9 @@ fn ambushing_and_boosted_stay_scoped_in_mixed_builds_full_dps_and_triggers() {
         .set_item(EquipmentSlot::Weapon1, item("Basket Trap", &[]))
         .with_main_socket_group(1)
         .add_socket_group(full_group(
-            SocketGroup::new().with_gem_skill("FireTrapThrowPlayer", 20),
+            SocketGroup::new()
+                .with_gem_skill("FireTrapThrowPlayer", 20)
+                .with_main_active_skill(2),
         ))
         .add_socket_group(full_group(
             SocketGroup::new().with_gem_skill("FireballPlayer", 20),

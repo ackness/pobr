@@ -8,13 +8,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { BuildJson, ClassNames, ConfigInputValue, PassiveTreeMeta } from '../../api/types';
 import { getBackend } from '../../api/backend';
+import { buildImportErrorMessage, decodeSavedBuild, requireCurrentTree } from '../../api/import';
 import { bootErrorLabel, t, type Lang } from '../../lib/i18n';
 import { activeWorkspaceStage, createWorkspace, defaultStarterSession, parseWorkspace, isStarterWorkspace } from '../../lib/buildWorkspace';
 import { setGameLocales } from '../../lib/gameLocales';
 import { highestDpsSkill } from '../../lib/skillSelection';
 import { skillWeaponSet, switchWeapons } from '../../lib/weaponSets';
 import { STORAGE } from '../../lib/sessionStorage';
-import { backfillFromDecoded, paramsFromConfigInputs, parseSaved, skillMetricsForState, toRequest } from './serialization';
+import { backfillFromDecoded, backfillWorkspaceVariants, paramsFromConfigInputs, parseSaved, skillMetricsForState, toRequest, workspaceSessions } from './serialization';
 import { useSessionHistory } from './history';
 import { useSessionPersistence } from './persistence';
 import { useWorkerSync } from './workerSync';
@@ -26,6 +27,7 @@ export function useSessionCore(configContextActive: boolean, lang: Lang) {
   const [dataVersion, setDataVersion] = useState<string | null>(null);
   const dataVersionRef = useRef<string | undefined>(undefined);
   const [currentTreeVersion, setCurrentTreeVersion] = useState<string | null>(null);
+  const currentTreeVersionRef = useRef<string | null>(null);
   // Recreated from current class metadata on every boot; no cleanup metadata is persisted.
   const defaultStarterRef = useRef<SavedSession | null>(null);
   const [bootMessage, setBootMessage] = useState<string | null>('初始化…');
@@ -38,7 +40,7 @@ export function useSessionCore(configContextActive: boolean, lang: Lang) {
   const [state, setState] = useState<BuildState | null>(null);
   const history = useSessionHistory();
   const { record } = history;
-  const persistence = useSessionPersistence({ dataVersionRef });
+  const persistence = useSessionPersistence({ dataVersionRef, currentTreeVersionRef });
   const { stateRef, notesRef, draftsRef, setEditorDrafts, setNotesState, saveToStorage,
     workspaceRef, syncedRef, retainWorkspaceRecovery, setStorageFailed, setWorkspace, noticeTimer } = persistence;
   /** Synchronous mirror of `stateVersion` (incremented inside `apply` to avoid side effects in setState updaters). */
@@ -123,7 +125,8 @@ export function useSessionCore(configContextActive: boolean, lang: Lang) {
         if (!cancelled) {
           dataVersionRef.current = backend.dataVersion;
           setDataVersion(backend.dataVersion ?? null);
-          setCurrentTreeVersion(backend.dataInfo?.tree_version ?? null);
+          currentTreeVersionRef.current = backend.dataInfo?.tree_version ?? null;
+          setCurrentTreeVersion(currentTreeVersionRef.current);
         }
         backend
           .loadClassNames()
@@ -142,42 +145,46 @@ export function useSessionCore(configContextActive: boolean, lang: Lang) {
           setStorageFailed(true);
           raw = null;
         }
-        let saved: SavedSession | null = null;
         if (raw) {
           const envelope = JSON.parse(raw);
-          saved = parseSaved(raw);
+          const saved = parseSaved(raw);
           const restored = envelope.workspace === undefined ? saved && createWorkspace(saved)
             : parseWorkspace(envelope.workspace, parseSaved, () => retainWorkspaceRecovery(raw));
           if (!restored) throw new Error(t(lang, 'shell.invalidWorkspaceFormat'));
-          saved = activeWorkspaceStage(restored).saved;
+          const stage = activeWorkspaceStage(restored);
+          const current = stage.saved;
           workspaceRef.current = restored;
           setWorkspace(restored);
           syncedRef.current = { raw, library: restored };
-          draftsRef.current = activeWorkspaceStage(restored).drafts;
+          draftsRef.current = stage.drafts;
           setEditorDrafts(draftsRef.current);
-        }
-        if (saved) {
-          const current = saved;
+          requireCurrentTree(current.state.treeVersion, backend.dataInfo?.tree_version);
+          const decoded = current.state.pobCode ? await decodeSavedBuild(backend, current.state.pobCode) : null;
+          const sources = new Map<string, BuildJson | null>();
+          if (current.state.pobCode) sources.set(current.state.pobCode, decoded);
+          for (const { state } of workspaceSessions(restored)) {
+            if (cancelled || stateRef.current) return;
+            if (state.variantOverrides !== undefined || !state.pobCode || sources.has(state.pobCode)) continue;
+            // An incompatible inactive source must not prevent opening the active stage.
+            sources.set(state.pobCode, await decodeSavedBuild(backend, state.pobCode).catch(() => null));
+          }
+          if (cancelled || stateRef.current) return;
+          workspaceRef.current = backfillWorkspaceVariants(workspaceRef.current, sources);
+          const state = activeWorkspaceStage(workspaceRef.current).saved.state;
           notesRef.current = current.notes;
           setNotesState(current.notes);
-          if (current.state.pobCode) {
-            // Wait for decoding before `apply`: legacy sessions backfill XML config prior to initial calculation.
-            backend
-              .decodeBuild(current.state.pobCode)
-              .then((decoded) => {
-                if (cancelled) return;
-                setBuild(decoded);
-                apply(backfillFromDecoded(current.state, decoded), { auto: true });
-              })
-              .catch(() => !cancelled && apply(current.state, { auto: true }));
-            return;
-          }
-          apply(current.state, { auto: true });
+          setBuild(decoded);
+          apply(decoded ? backfillFromDecoded(state, decoded) : state, { auto: true });
           return;
         }
         apply(defaultStarterRef.current.state);
       })
-      .catch((err) => !cancelled && setBootError(bootErrorLabel(lang, err)));
+      .catch(err => {
+        if (cancelled) return;
+        const message = err instanceof Error ? err.message : String(err);
+        const localized = buildImportErrorMessage(message, lang);
+        setBootError(localized === message ? bootErrorLabel(lang, err) : localized);
+      });
     return () => {
       cancelled = true;
       clearTimeout(noticeTimer.current);
@@ -249,6 +256,7 @@ export function useSessionCore(configContextActive: boolean, lang: Lang) {
     state.character.level > 1 || state.character.ascendancy_name
     || state.items.length || state.flasks.length || state.limbs.length || state.jewels.length
     || state.socketGroups.length || state.allocatedNodes.length
+    || Object.keys(state.variantOverrides ?? {}).length
     || state.weaponSwap?.alternate_items.length
     || state.weaponSwap?.exclusive_nodes.some(nodes => nodes.length > 0)
     || Object.keys(state.annotations).length

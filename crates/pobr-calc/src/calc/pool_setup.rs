@@ -186,16 +186,23 @@ pub fn build_pool_state(
         0.0
     };
     // Game charm_gain_X_guard_for_duration: one Guard buff, strongest wins,
-    // absorbing all hit damage, capped at 200% maximum Life (Guard keyword).
+    // absorbing all hit damage up to the shared Guard cap.
     // Enabled charms already have their local/global effect applied.
-    let charm_guard = db
-        .max_of_by_name(ModType::Base, cfg, &["CharmGuard"])
-        .clamp(0.0, 2.0 * base.max_life.max(0.0));
+    let charm_guard = db.max_of_by_name(ModType::Base, cfg, &["CharmGuard"]);
     let olroth_guard = ["Flask1", "Flask2"]
         .map(|slot| super::utility::olroth_guard(db, cfg, slot, base.max_life))
         .into_iter()
         .fold(0.0, f64::max);
-    let granted_guard = charm_guard.max(olroth_guard);
+    let current = if cfg.mode_combat {
+        cfg.multiplier_if_set("GuardAmount")
+            .unwrap_or_else(|| cfg.stat("FreshFlaskGuard"))
+    } else {
+        0.0
+    };
+    let granted_guard = charm_guard
+        .max(olroth_guard)
+        .max(current)
+        .clamp(0.0, super::utility::guard_cap(db, cfg, base.max_life).1);
     if granted_guard > 0.0 && granted_guard >= guard_shared {
         guard_shared = granted_guard;
         guard_shared_rate = 100.0;

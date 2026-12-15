@@ -14,6 +14,20 @@ const BLIND_II: &str = r#"<Gem gemId="Metadata/Items/Gems/SupportGemBlindTwo" sk
 
 use crate::test_data as data;
 
+#[test]
+fn sand_in_the_eyes_reflects_the_hit_roll_without_assuming_a_current_blind() {
+    let chance = "25% Global chance to Blind Enemies on Hit";
+    let reflect = "Blind you inflict with Hits against Enemies is also applied to You";
+    let base = calculate(data(), false, true, &[chance]);
+    let applied = calculate(data(), false, true, &[chance, reflect]);
+    assert_eq!(base.effect_terms.self_blind_chance_on_hit, 0.0);
+    assert_eq!(applied.effect_terms.self_blind_chance_on_hit, 25.0);
+    assert_eq!(base.hit_chance, applied.hit_chance);
+    assert_eq!(base.evasion, applied.evasion);
+    let no_source = calculate(data(), true, true, &[reflect]);
+    assert_eq!(no_source.effect_terms.self_blind_chance_on_hit, 0.0);
+}
+
 /// A bow attacker with some Evasion and Deflection Rating, against an enemy
 /// that is or is not stated to be Blinded.
 fn calculate(data: &BuildData, blinded: bool, effective: bool, extra: &[&str]) -> OutputTable {

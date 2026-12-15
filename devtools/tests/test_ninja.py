@@ -13,7 +13,7 @@ from devtools import ninja_api as collector
 
 XML = b'''<PathOfBuilding2>
 <Build className="Warrior" ascendClassName="Titan" level="100" mainSocketGroup="1" targetVersion="0_1"/>
-<Tree><Spec treeVersion="0_5"/></Tree>
+<Tree><Spec treeVersion="1_0"/></Tree>
 <Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1">
 <Gem nameSpec="Resonating Shield" skillId="ResonatingShield" level="20" enabled="true"/>
 </Skill></SkillSet></Skills></PathOfBuilding2>'''
@@ -23,7 +23,7 @@ CANDIDATE = {"account": "public-1234", "character": "Example", "base_class": "Wa
 MANIFEST = {"league": {"name": "Forbidden Rites", "url": "forbiddenrites"},
             "snapshot": {"version": "pinned", "snapshotName": "forbidden-rites"}}
 DATA = {"account": "public-1234", "name": "Example", "league": "Forbidden Rites",
-        "passiveTreeName": "PassiveTree-0.5", "pathOfBuildingExport": CODE}
+        "passiveTreeName": "PassiveTree-1.0", "pathOfBuildingExport": CODE}
 
 
 def export(data=None):
@@ -49,7 +49,7 @@ class ExportTests(unittest.TestCase):
         code, meta = export()
         self.assertEqual(code, CODE)
         self.assertEqual(meta["character"]["main_skill"], "Resonating Shield")
-        self.assertEqual(meta["source"]["game_version"], "0.5")
+        self.assertEqual(meta["source"]["game_version"], "1.0")
         self.assertEqual(meta["pob"]["target_version"], "0_1")
         self.assertEqual(meta["pob"]["code_sha256"], collector.sha256(CODE.encode()))
         self.assertEqual(meta["pob"]["code_chars"], len(CODE))
@@ -68,7 +68,7 @@ class ExportTests(unittest.TestCase):
 
     def test_identity_season_and_game_version_must_match(self):
         for change in ({"account": "other"}, {"name": "other"},
-                       {"league": "Runes of Aldur"}, {"passiveTreeName": "PassiveTree-0.4"}):
+                       {"league": "Other league"}, {"passiveTreeName": "PassiveTree-2.0"}):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 export({**DATA, **change})
 
@@ -125,18 +125,23 @@ class CliTests(unittest.TestCase):
                               cwd=cwd or self.work,
                               env=self.env, capture_output=True, text=True, timeout=15)
 
-    def test_ingest_preserves_demo_schema_and_rejects_poe1(self):
+    def test_ingest_preserves_fixture_schema_and_rejects_poe1(self):
         source = self.work / "character input.json"
-        output = self.work / "demo output"
+        output = self.work / "fixture output"
         source.write_text(json.dumps({"account": "public-1234", "name": "Example",
-                                      "league": "Runes of Aldur", "pob": CODE}))
+                                      "league": "Forbidden Rites", "leagueUrl": "forbiddenrites",
+                                      "passiveTreeName": "PassiveTree-1.0", "pob": CODE}))
         result = self.run_cli("ingest", source, "--output", output, cwd=self.repo)
         self.assertEqual(result.returncode, 0, result.stderr)
         fixture = output / "warrior-titan-resonating-shield"
         self.assertEqual({p.name for p in fixture.iterdir()},
                          {"code.txt", "decoded.xml", "meta.json", "stats.json", "notes.md"})
         self.assertEqual((fixture / "decoded.xml").read_bytes(), XML)
-        self.assertEqual(json.loads((fixture / "meta.json").read_text())["source"]["game_version"], "0.5.0")
+        meta = json.loads((fixture / "meta.json").read_text())["source"]
+        self.assertEqual(meta["game_version"], "1.0")
+        self.assertEqual(meta["url"], "https://poe.ninja/poe2/builds/forbiddenrites/character/public-1234/Example")
+        notes = (fixture / "notes.md").read_text()
+        self.assertIn("Forbidden Rites (1.0)", notes)
         poe1 = base64.urlsafe_b64encode(zlib.compress(XML.replace(b"PathOfBuilding2", b"PathOfBuilding"))).decode()
         source.write_text(json.dumps({"pob": poe1}))
         result = self.run_cli("ingest", source.name, "--output", "rejected")
@@ -147,7 +152,7 @@ class CliTests(unittest.TestCase):
     def test_ascendancy_replay_uses_only_the_pinned_character_request(self):
         manifest = {**MANIFEST, "selection": "ascendancy-last-v1",
                     "candidates": [CANDIDATE], "failures": []}
-        folder = self.work / "holdout set"
+        folder = self.work / "explicit sample"
         folder.mkdir()
         selection = folder / "selection.json"
         selection.write_text(json.dumps(manifest))

@@ -30,7 +30,7 @@ export function deriveFindings(calc: CalculateBuildResponse | null, hasSkills: b
   const num = (id: string) => { const value = stat.get(id); return typeof value === 'number' && Number.isFinite(value) ? value : null; };
   const found: Finding[] = [];
 
-  if (hasSkills && !calc.main_skill) found.push({ kind: 'no-main-skill', severity: 'bad', route: 'skills' });
+  if (hasSkills && !calc.main_skill && !calc.main_event) found.push({ kind: 'no-main-skill', severity: 'bad', route: 'skills' });
   if (calc.main_skill && calc.unmodelled_meta_trigger) found.push({ kind: 'unmodelled-meta-trigger', severity: 'warn', route: 'skills', trigger: calc.unmodelled_meta_trigger });
   if (calc.item_errors.length) found.push({ kind: 'item-errors', severity: 'bad', route: 'items', slots: calc.item_errors.map(issue => issue.slot) });
 

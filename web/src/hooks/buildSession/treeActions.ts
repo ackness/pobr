@@ -1,22 +1,22 @@
 /**
- * Tree panel actions: allocation edits, attribute choices, conversions and the
+ * Tree panel actions: allocation edits, attribute choices and the
  * jewel editor (whose preflight may reject a replacement without superseding the
  * current baseline calculation).
  */
 
 import { useCallback, useRef } from 'react';
-import type { AttributeChoice, BuildJson, CalculateBuildRequest, CalculateBuildResponse, JewelInput } from '../../api/types';
+import type { AttributeChoice, CalculateBuildRequest, CalculateBuildResponse, JewelInput } from '../../api/types';
 import { getBackend } from '../../api/backend';
 import { formatApiError } from '../../api/error';
 import { classStartSkill, reconcileJewelAllocation } from '../../lib/passiveGraph';
 import { applyTreeAllocation, switchWeapons } from '../../lib/weaponSets';
-import { convertedTreeState, prepareTreePlan, toRequest } from './serialization';
+import { prepareTreePlan, toRequest } from './serialization';
 import type { SessionCore } from './core';
 import type { BuildState, TreePlan } from './types';
 import type { TreeEditResult } from '../../api/types';
 
 export function useTreeActions(core: SessionCore) {
-  const { apply, stateRef, versionRef, busy, calc, calcError, setBuild, setOperationError, setPendingOperations } = core;
+  const { apply, stateRef, busy, calc, calcError, setBuild, setOperationError, setPendingOperations } = core;
   // Jewel preflight may be rejected without superseding the current baseline calculation.
   const jewelSeqRef = useRef(0);
 
@@ -77,14 +77,6 @@ export function useTreeActions(core: SessionCore) {
     [apply, stateRef],
   );
 
-  const applyTreeConversion = useCallback((decoded: BuildJson, code: string, expectedVersion: number) => {
-    const current = stateRef.current;
-    if (!current || versionRef.current !== expectedVersion) return false;
-    apply(convertedTreeState(current, decoded, code), { treeEdit: true });
-    setBuild(decoded);
-    return true;
-  }, [apply, stateRef, versionRef, setBuild]);
-
   const setJewels = useCallback(
     (jewels: JewelInput[], onApplied?: () => void, allocation?: number[]) => {
       const current = stateRef.current;
@@ -111,7 +103,7 @@ export function useTreeActions(core: SessionCore) {
       setOperationError(null);
       getBackend().then(async backend => {
         const reconcile = backend.reconcileJewelAllocation?.bind(backend);
-        const nodes = reconcile ? null : await backend.loadPassiveTree(current.treeVersion);
+        const nodes = reconcile ? null : await backend.loadPassiveTree();
         const active = current.weaponSwap?.active ?? 1;
         const sets: (1 | 2)[] = inactive ? [active, active === 1 ? 2 : 1] : [active];
         const removed = new Set<number>();
@@ -189,6 +181,6 @@ export function useTreeActions(core: SessionCore) {
     setBuild(previous.build);
   }, [apply, setBuild, stepTree]);
 
-  return { toggleNode, setAllocatedNodes, applyTreeEdit, setAttributeChoices, applyTreeConversion,
+  return { toggleNode, setAllocatedNodes, applyTreeEdit, setAttributeChoices,
     setJewels, applyTreePlan, removeJewelSocket, undoTree };
 }

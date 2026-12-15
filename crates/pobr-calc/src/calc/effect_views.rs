@@ -176,6 +176,8 @@ pub struct EffectTerms {
     pub impale: ImpaleTerms,
     /// Daze, Maim and Blind, in [`DEBUFFS`] order.
     pub uptime: [DebuffUptimeTerms; 3],
+    /// Sand in the Eyes reflects a successful hit's Blind, without a second roll.
+    pub self_blind_chance_on_hit: f64,
     /// Fire, Cold and Lightning maximum Infusions (base + added).
     pub infusions: [ScaledTerms; 3],
     /// Surrounded radius (tenths of a metre before the area factor).
@@ -662,11 +664,24 @@ pub(super) fn fill(
     let generates_remnants = cfg.skill_types_intersect(SkillTypes::GENERATES_REMNANTS);
     let mut remnants = scaled(db, cfg, 1.0, &["AdditionalRemnantChance"], &[]);
     remnants.enabled = generates_remnants;
+    let uptime = uptime_terms(env, hit_rate);
+    let blind = &uptime[2];
+    let self_blind_chance_on_hit = if db.flag(cfg, "ReflectBlindToSelf")
+        && blind.enabled
+        && hit_rate > 0.0
+        && !db.flag(cfg, "BlindImmune")
+        && !db.flag(cfg, "Condition:CannotBeBlinded")
+    {
+        blind.chance
+    } else {
+        0.0
+    };
     let terms = EffectTerms {
         armour_break: armour_break_terms(env, combined, hit_rate),
         pin: pin_application_terms(env, hit_rate),
         impale: impale_terms(env, pre_mitigation, hit_rate),
-        uptime: uptime_terms(env, hit_rate),
+        uptime,
+        self_blind_chance_on_hit,
         infusions: INFUSIONS.map(|(_, name)| {
             scaled(
                 db,

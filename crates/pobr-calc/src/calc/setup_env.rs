@@ -528,38 +528,10 @@ pub fn apply_enemy_incision(db: &mut ModDb, player_db: &ModDb, cfg: &CalcConfig)
     );
 }
 
-/// Exposure: strongest-wins + effect scaling (PoB2 CalcPerform.lua:3215-3247
-/// "Apply exposures"): reduces the multiple `<Element>Exposure BASE` sources
-/// in the enemy modDB for each element down to **the single strongest one**,
-/// then writes it, scaled by the player-side effect, into the corresponding
-/// `<Element>Resist BASE -magnitude`:
-///
-/// ```text
-/// magnitude = floor( (value + extraExposure)                  -- :3222 player's ExtraExposure/Extra<El>Exposure BASE
-///                    × (1 + <El>ExposureEffect_inc / 100)     -- :3223 player's exposure effect INC (approximated by merging global+skill)
-///                    × ExposureEffectOnSelf_more )            -- :3224 enemy-side effect-on-self (Boss MORE −50)
-/// magnitude = max(magnitude, Override(ExposureMin))           -- :3238-3241
-/// ```
-///
-/// Vendor scales each exposure source independently before taking the max
-/// (a skill-scoped effect only amplifies that skill's exposure, :3226-3231);
-/// PoBR's flat db has no per-source skill scope, so it takes `max_of` the
-/// raw value first and then applies scaling uniformly -- scenarios with
-/// multiple sources with differing effect coefficients are tracked as
-/// TODO(parity) (the sample corpus only has single-source cases).
-///
-/// Call timing: a downstream wave injects the player-applied exposure
-/// debuffs (`FireExposure BASE 20`, etc.) into the enemy modDB and **then**
-/// calls this function to perform the reduction. Exposure magnitude is
-/// convention-positive (e.g. `20`), negated when written to `*Resist BASE`.
-/// Attributed to an exposure sub-source under `EnemyConfig`.
-///
-/// Sources: docs/mechanics/reference/debuffs.md §Exposure; PoB2 CalcPerform.lua:3215-3247.
-pub fn reduce_enemy_exposure(db: &mut ModDb, player_db: &ModDb, cfg: &CalcConfig) {
-    // `exposureEffectOnSelf = enemyDB:More(nil, "ExposureEffectOnSelf")` (:3224):
-    // a Boss's `MORE -50` → 0.5. This mod is gated by `Condition:Effective`,
-    // which doesn't match in the panel view (`mode_effective == false`) →
-    // factor 1.0, consistent with historical output.
+/// Reduce each element to its strongest fully scaled Exposure application.
+/// Extra Exposure is added before the player's global and source-specific
+/// effect and the target's effect-on-self. ExposureMin can raise the result.
+pub fn reduce_enemy_exposure(db: &mut ModDb, player_db: &ModDb, cfg: &CalcConfig) -> bool {
     let exposure_effect_on_self = db.more_by_name(cfg, &["ExposureEffectOnSelf"]);
     let cfg = &with_exposure_sources(db, player_db, cfg);
     // Refraction's banner: whole thousands of Armour, capped at 50% in 1.0
@@ -574,6 +546,7 @@ pub fn reduce_enemy_exposure(db: &mut ModDb, player_db: &ModDb, cfg: &CalcConfig
     } else {
         banner_exposure
     };
+    let mut exposed = false;
     for (exposure_name, resist_name, extra_name, effect_name) in [
         (
             "FireExposure",
@@ -594,25 +567,29 @@ pub fn reduce_enemy_exposure(db: &mut ModDb, player_db: &ModDb, cfg: &CalcConfig
             "LightningExposureEffect",
         ),
     ] {
-        let raw = db
-            .max_of_by_name(ModType::Base, cfg, &[exposure_name])
-            .max(banner_exposure);
-        if raw <= 0.0 {
-            continue;
-        }
-        // :3222 the player's extra exposure amount (BASE, added before scaling).
         let extra = player_db.sum_by_name(ModType::Base, cfg, &["ExtraExposure", extra_name]);
-        // :3223 the player's exposure effect INC (vendor sums global + skill
-        // separately then adds them; PoBR approximates this with a single flat-db sum).
-        let effect_inc = player_db.sum_by_name(ModType::Inc, cfg, &[effect_name]);
-        // :3227 m_floor((value + extra) × (1 + effect/100) × effectOnSelf).
-        let mut magnitude =
-            ((raw + extra) * (1.0 + effect_inc / 100.0) * exposure_effect_on_self).floor();
-        // :3238-3241 the player's ExposureMin Override raises the floor.
-        if let Some(min) = player_db.override_(cfg, "ExposureMin") {
-            magnitude = magnitude.max(min);
-        }
+        let scale = |raw: f64, source: Option<&str>| {
+            if raw <= 0.0 {
+                return 0.0;
+            }
+            let effect_inc = player_db.sum_where(ModType::Inc, cfg, &[effect_name], |modifier| {
+                modifier
+                    .exposure_source()
+                    .is_none_or(|id| Some(id) == source)
+            });
+            let magnitude =
+                ((raw + extra) * (1.0 + effect_inc / 100.0) * exposure_effect_on_self).floor();
+            player_db
+                .override_(cfg, "ExposureMin")
+                .map_or(magnitude, |min| magnitude.max(min))
+        };
+        let magnitude = db
+            .max_scaled_by_name(ModType::Base, cfg, &[exposure_name], |modifier, raw| {
+                scale(raw, modifier.exposure_source())
+            })
+            .max(scale(banner_exposure, None));
         if magnitude > 0.0 {
+            exposed = true;
             db.add_mod(
                 Modifier::number(ModName::from(resist_name), ModType::Base, -magnitude)
                     .with_source(format!("exposure {exposure_name}"))
@@ -623,6 +600,7 @@ pub fn reduce_enemy_exposure(db: &mut ModDb, player_db: &ModDb, cfg: &CalcConfig
             );
         }
     }
+    exposed
 }
 
 /// How much Physical Damage Reduction a Crushed target loses.
@@ -635,6 +613,17 @@ pub const EXPOSURE_ELEMENTS: [(&str, super::PassCondition); 3] = [
     ("Cold", super::PassCondition::CanApplyColdExposure),
     ("Lightning", super::PassCondition::CanApplyLightningExposure),
 ];
+
+pub fn is_exposure(name: &str) -> bool {
+    matches!(name, "FireExposure" | "ColdExposure" | "LightningExposure")
+}
+
+pub fn is_exposure_effect(name: &str) -> bool {
+    matches!(
+        name,
+        "FireExposureEffect" | "ColdExposureEffect" | "LightningExposureEffect"
+    )
+}
 
 /// `cfg` with `CanApply<Element>Exposure` set for each element the character
 /// can apply exposure of. Exposure is a debuff the character inflicts, so the

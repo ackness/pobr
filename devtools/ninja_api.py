@@ -9,7 +9,7 @@ import xml.etree.ElementTree as ET
 import zlib
 from urllib.parse import quote, urlencode
 
-from .pobcode import decode_pob_code, extract_meta
+from .pobcode import decode_pob_code, export_tree_version, extract_meta
 
 ORIGIN = "https://poe.ninja"
 INDEX_URL = ORIGIN + "/poe2/api/data/build-index-state"
@@ -170,10 +170,7 @@ def export_fixture(data, candidate, manifest, fetched_at, api_url):
         raise ValueError(f"export class differs from selected filter: {ch}")
     if not ch["main_skill"] or ch["level"] <= 0:
         raise ValueError("export lacks a real selected main skill or character level")
-    tree = root.find("Tree/Spec")
-    tree_version = tree.get("treeVersion") if tree is not None else None
-    if not tree_version or not re.fullmatch(r"\d+(?:_\d+)+", tree_version):
-        raise ValueError("export has no usable game tree version")
+    tree_version = export_tree_version(root)
     game_version = tree_version.replace("_", ".")
     if data.get("passiveTreeName") != "PassiveTree-" + game_version:
         raise ValueError("export game tree version disagrees with API passiveTreeName")

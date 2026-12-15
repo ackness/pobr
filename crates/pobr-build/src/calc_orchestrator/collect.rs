@@ -33,7 +33,6 @@ pub(crate) use pobr_rules::ingest::passive::{GrantTargetKind, parse_grant_line};
 /// equipment socket take neither.
 pub(crate) fn jewel_socket_increase(
     socket: crate::build::JewelSocket,
-    build: &Build,
     data: &BuildData,
     adorned: impl FnOnce() -> Option<f64>,
 ) -> Option<f64> {
@@ -45,7 +44,7 @@ pub(crate) fn jewel_socket_increase(
         JewelSocket::Node(node) => node,
         JewelSocket::Granted | JewelSocket::Equipment => return None,
     };
-    let nodes = data.passive_nodes_for(build.tree_version.as_deref());
+    let nodes = &data.passive_nodes;
     match nodes.get(&node) {
         Some(def) if def.kind != PassiveNodeKind::JewelSocket => {
             let inc: f64 = def
@@ -92,7 +91,7 @@ pub(crate) fn resolve_granted_socket_jewels(build: &Build, data: &BuildData) -> 
     if build.granted_socket_jewels.is_empty() {
         return None;
     }
-    let nodes = data.passive_nodes_for(build.tree_version.as_deref());
+    let nodes = &data.passive_nodes;
     let mut sinister: Vec<_> = nodes
         .values()
         .filter(|node| node.kind == PassiveNodeKind::JewelSocket)
@@ -208,11 +207,7 @@ pub(crate) fn resolve_passive_nodes(
         class_name: &build.character.class_name,
         ascendancy_name: &build.character.ascendancy_name,
     };
-    // Multi-version tree support (mirroring PoB2's TreeData/<v>): an old-league build
-    // selects historical tree mods by `<Spec treeVersion>` (e.g. node 53853 "Backup
-    // Plan" has two mod lines 50/50 in 0_3 vs three lines 20/40/40 in 0_5); falls back
-    // to the default tree when there's no matching historical tree data.
-    let nodes = data.passive_nodes_for(build.tree_version.as_deref());
+    let nodes = &data.passive_nodes;
     let transformations = crate::jewel_tree::passive_jewel_state(build, data);
     let mut collected: std::collections::HashMap<_, _> =
         collect_allocated_mods_for_class(&build.tree, nodes, class)
@@ -258,7 +253,6 @@ pub(crate) fn resolve_passive_nodes(
                 let ineligible = if data.native_data_version.as_deref()
                     != Some(packet.data_version.as_str())
                     || packet.tree_version != build.tree_version
-                    || !std::ptr::eq(nodes, &data.passive_nodes)
                 {
                     Some(NativePassiveRejection::VersionMismatch)
                 } else if transformations.nodes.contains_key(&node_id.0)
@@ -411,7 +405,7 @@ pub(crate) fn granted_passive_defs<'d>(
     let mut seen: std::collections::HashSet<u32> = std::collections::HashSet::new();
     let mut out = Vec::new();
     for name in granted {
-        let def = data.notable_named(build.tree_version.as_deref(), &name);
+        let def = data.notable_named(&name);
         let Some(def) = def else {
             continue; // Unknown name (outside the tree/a variant), safely skipped (under-counting is the safe failure mode).
         };
@@ -486,14 +480,13 @@ pub(crate) fn combine_wrapped(texts: Vec<String>, ctx: ParseCtx<'_>) -> (Vec<Str
 /// skips it — equivalent to PoB2's `env.keystonesAdded` deduplication across the
 /// tree/mod dual sources.
 pub(crate) fn keystone_mod_map(
-    build: &Build,
     data: &BuildData,
     allocated: &[AllocatedNode],
 ) -> std::collections::BTreeMap<String, Vec<Modifier>> {
     let allocated_ids: std::collections::HashSet<u32> =
         allocated.iter().map(|n| n.node_id.0).collect();
     let mut candidates: Vec<(u32, &pobr_data::catalog::PassiveNodeDef)> = data
-        .passive_nodes_for(build.tree_version.as_deref())
+        .passive_nodes
         .iter()
         .filter(|(id, def)| {
             def.kind == pobr_data::catalog::PassiveNodeKind::Keystone && !allocated_ids.contains(id)
@@ -568,9 +561,7 @@ fn radius_circle(
     build: &Build,
     data: &BuildData,
 ) -> Option<((f64, f64), JewelRadius)> {
-    let socket = data
-        .passive_nodes_for(build.tree_version.as_deref())
-        .get(&jewel.socket_node)?;
+    let socket = data.passive_nodes.get(&jewel.socket_node)?;
     let position = (socket.x?, socket.y?);
     let radius = JewelRadius::Custom(
         parse_jewel_radius(jewel.radius_label.as_deref())
@@ -589,7 +580,7 @@ pub fn radius_jewel_membership(
     data: &BuildData,
     nodes: &[u32],
 ) -> std::collections::BTreeMap<u32, Vec<usize>> {
-    let tree_nodes = data.passive_nodes_for(build.tree_version.as_deref());
+    let tree_nodes = &data.passive_nodes;
     let mut positions: std::collections::HashMap<u32, (f64, f64)> = nodes
         .iter()
         .filter_map(|skill| {
@@ -652,7 +643,7 @@ pub(crate) fn radius_jewel_expansions<'a>(
     // contributes +7 (critModList has exactly one entry `7 @ Tree:32763`, CritChance
     // 8.55). PoBR's parse layer already strips non-active-set exclusive points, so using
     // `tree.allocated_nodes` directly here is equivalent.
-    let tree_nodes = data.passive_nodes_for(build.tree_version.as_deref());
+    let tree_nodes = &data.passive_nodes;
     let mut allocated: std::collections::HashSet<u32> =
         build.tree.allocated_nodes.iter().map(|n| n.0).collect();
     // A Notable an item allocates ("Allocates <Notable>": an anointment, a
@@ -751,7 +742,7 @@ pub(super) fn radius_jewel_grant_modifiers(build: &Build, data: &BuildData) -> V
         // An increase to a jewel socket's effect makes everything the jewel
         // grants that much stronger, before the node it lands on scales it.
         let jewel_scale = 1.0
-            + jewel_socket_increase(exp.jewel.socket, build, data, || {
+            + jewel_socket_increase(exp.jewel.socket, data, || {
                 jewel_effect.increase(exp.jewel.rarity, exp.jewel.corrupted)
             })
             .unwrap_or(0.0)
@@ -863,7 +854,7 @@ pub(crate) fn passive_effect_copies(
     }
     let node_effect = radius_node_effects(&radius_jewel_expansions(build, data));
     let global_small = small_passive_effect_inc(build, data);
-    let tree_nodes = data.passive_nodes_for(build.tree_version.as_deref());
+    let tree_nodes = &data.passive_nodes;
     let mut out: Vec<Modifier> = Vec::new();
     for node in passive_nodes {
         let Some(def) = tree_nodes.get(&node.node_id.0) else {
@@ -986,10 +977,8 @@ pub(crate) fn filter_item_parseable(
     for (section, texts) in item_sections_mut(&mut filtered) {
         let source = holder.source(section);
         let originals: std::collections::HashSet<String> = texts.iter().cloned().collect();
-        // Loreweave's first line already parses alone, so combine_wrapped
-        // would accept it and drop its exclusion. Keep that exact pair whole
-        // before the ordinary gates, with the same raw origin as core ingest.
-        let paired = pobr_rules::ingest::item::join_loreweave_rarity(texts)
+        // Keep known wrapped affixes whole, with the same raw origin as core ingest.
+        let paired = pobr_rules::ingest::item::join_known_wrapped_modifiers(texts)
             .map(std::borrow::Cow::into_owned)
             .collect();
         let (merged, dropped) = combine_wrapped(paired, ctx);
@@ -1148,7 +1137,7 @@ mod tests {
                 .insert(id, keystone_node(id, "Shared Keystone", stat));
         }
 
-        let map = keystone_mod_map(&Build::new(), &data, &[]);
+        let map = keystone_mod_map(&data, &[]);
         let mods = map.get("Shared Keystone").expect("keystone resolved");
         assert_eq!(mods.len(), 1);
         assert_eq!(mods[0].value.as_number(), Some(10.0));

@@ -28,7 +28,7 @@
 use crate::build::Build;
 use crate::build_code::decode_pob_code;
 use crate::error::{BuildCodeError, XmlError};
-use crate::xml_build::{parse_build, parse_build_sets};
+use crate::xml_build::parse_build_sets;
 
 /// A reference to one set: its XML document order (1-based, matching the value
 /// semantics of `activeSpec` / `activeItemSet` / `activeSkillSet`) plus its display name.
@@ -240,6 +240,14 @@ pub fn decode_selected_build(
     code: &str,
     sel: &SetSelection,
 ) -> Result<(Build, String), LoadoutDecodeError> {
+    decode_selected_build_with_classes(code, sel, &[])
+}
+
+pub(crate) fn decode_selected_build_with_classes(
+    code: &str,
+    sel: &SetSelection,
+    classes: &[pobr_data::catalog::tree::PassiveClass],
+) -> Result<(Build, String), LoadoutDecodeError> {
     let raw = decode_pob_code(code.trim()).map_err(LoadoutDecodeError::Code)?;
     let mut selection = sel.clone();
     if let Some(id) = sel.config {
@@ -260,8 +268,9 @@ pub fn decode_selected_build(
         }
     }
     let xml = select_sets(&raw, &selection);
-    let build = parse_build(&xml).map_err(LoadoutDecodeError::Xml)?;
-    Ok((build, xml))
+    let imported = crate::xml_build::import_build_with_classes(&xml, None, classes)
+        .map_err(LoadoutDecodeError::Xml)?;
+    Ok((imported.build, xml))
 }
 
 /// Rewrites the selected active attributes in the build XML and returns the new XML —
@@ -628,18 +637,17 @@ mod xml_tests {
     use super::*;
     use crate::xml_build::parse_build_sets;
 
-    /// A real PoB2 build from the repo: exactly one set per category → a single fully-exempt Default group.
+    /// One set in each category derives a single default loadout.
     #[test]
-    fn real_build_yields_a_single_default_loadout() {
-        // Arrange
-        let xml = std::fs::read_to_string(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../examples/demo-bd-test/builds/witch-blood-mage-coiling-bolts/decoded.xml"
-        ))
-        .expect("read the real build XML");
+    fn single_set_build_yields_a_single_default_loadout() {
+        let xml = r#"<PathOfBuilding2>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" nodes=""/></Tree>
+  <Items activeItemSet="1"><ItemSet id="1" title="Default"/></Items>
+  <Skills activeSkillSet="1"><SkillSet id="1"/></Skills>
+</PathOfBuilding2>"#;
 
         // Act
-        let sets = parse_build_sets(&xml).expect("parse the set list");
+        let sets = parse_build_sets(xml).expect("parse the set list");
         let loadouts = derive_loadouts(&sets);
 
         // Assert

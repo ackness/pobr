@@ -11,7 +11,7 @@
 		</SkillSet>
 	</Skills>
 	<Tree activeSpec="1">
-		<Spec treeVersion="0_3" nodes="" masteryEffects=""/>
+		<Spec treeVersion="1_0" nodes="" masteryEffects=""/>
 	</Tree>
 	<Items activeItemSet="1">
 		<Item id="1">

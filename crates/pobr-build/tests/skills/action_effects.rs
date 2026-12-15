@@ -63,7 +63,7 @@ fn warcry_and_presence_recovery_use_final_pools_without_leaking_into_regeneratio
 fn planted_banner_uses_the_linked_glory_cost_and_the_reservation_never_refunds_it() {
     let mut banner = fixture(
         "WarBannerReservationPlayer",
-        "53367,43791,62455,39210,47490",
+        "53367,43791,62455,39210,47490,56388",
         1,
     );
     let lines = [
@@ -76,6 +76,7 @@ fn planted_banner_uses_the_linked_glory_cost_and_the_reservation_never_refunds_i
     let effects = &out.action_effects;
     assert_eq!(effects.banner_life_recovery, (out.life * 0.08).floor());
     assert_eq!(effects.banner_mana_recovery, (out.mana * 0.08).floor());
+    assert!(effects.banner_removes_damaging_ailments);
     assert_eq!(effects.banner_linger, 2.0);
     assert_eq!(effects.banner_expiry_glory, 15.0);
     assert_eq!(effects.valour_per_glory_use, 40.0);
@@ -96,7 +97,195 @@ fn planted_banner_uses_the_linked_glory_cost_and_the_reservation_never_refunds_i
     let reserved = run(&banner, &lines);
     assert_eq!(reserved.output().action_effects.banner_expiry_glory, 0.0);
     assert_eq!(reserved.output().action_effects.banner_life_recovery, 0.0);
+    assert!(
+        !reserved
+            .output()
+            .action_effects
+            .banner_removes_damaging_ailments
+    );
     assert_eq!(reserved.output().action_effects.glory_per_warcry, 0.0);
+}
+
+#[test]
+fn meginord_glory_needs_a_recent_life_flask_and_a_glory_cost() {
+    let mut banner = fixture("WarBannerReservationPlayer", "", 1);
+    let belt = parse_build(
+        r#"<PathOfBuilding2><Items activeItemSet="1">
+<Item id="1">Rarity: UNIQUE
+Meginord's Girdle
+Rawhide Belt
+Implicits: 0
+若你近期使用过生命药剂，
+需要荣耀的技能每秒产生 10 点荣耀
+20% increased Glory generation for Banner Skills
+</Item><ItemSet id="1"><Slot name="Belt" itemId="1"/></ItemSet>
+</Items></PathOfBuilding2>"#,
+    )
+    .unwrap();
+    banner.items = belt.items;
+    let rate = |b: &Build| {
+        run(b, &[])
+            .output()
+            .action_effects
+            .glory_per_second_after_life_flask
+    };
+    assert_eq!(rate(&banner), 0.0);
+    banner.config.raw_inputs.values.insert(
+        "conditionUsedLifeFlaskPast8Seconds".into(),
+        ConfigInputValue::Bool(true),
+    );
+    assert_eq!(rate(&banner), 0.0);
+    banner.config.raw_inputs.values.clear();
+    banner.config.raw_inputs.values.insert(
+        "conditionUsedLifeFlaskRecently".into(),
+        ConfigInputValue::Bool(true),
+    );
+    let recent = run(&banner, &[]);
+    assert_eq!(
+        recent
+            .output()
+            .action_effects
+            .glory_per_second_after_life_flask,
+        12.0
+    );
+    assert!(recent.config().condition("UsedLifeFlaskPast8Seconds"));
+    assert!(!recent.config().condition("UsingLifeFlask"));
+    banner.socket_groups[0].main_active_skill = Some(2);
+    assert_eq!(rate(&banner), 0.0);
+}
+
+#[test]
+fn sand_in_the_eyes_checks_the_player_immunity_separately() {
+    let mut b = fixture("FireballPlayer", "25619", 1);
+    let lines = [
+        "25% Global chance to Blind Enemies on Hit",
+        "Cannot be Blinded while on Full Life",
+    ];
+    b.config.conditions.insert("FullLife".into(), false);
+    let normal = run(&b, &lines);
+    assert_eq!(normal.output().effect_terms.self_blind_chance_on_hit, 25.0);
+    b.config.conditions.insert("FullLife".into(), true);
+    let immune = run(&b, &lines);
+    assert!(immune.config().condition("FullLife"));
+    assert_eq!(immune.output().effect_terms.self_blind_chance_on_hit, 0.0);
+    assert_eq!(
+        immune.output().effect_terms.uptime[2],
+        normal.output().effect_terms.uptime[2]
+    );
+}
+
+#[test]
+fn conditional_defence_shows_one_event_without_changing_persistent_pools() {
+    let b = fixture("FireballPlayer", "60095,25344", 1);
+    let base = run(&b, &[]);
+    let active = run(
+        &b,
+        &[
+            "Gain Guard for 4 seconds equal to 12% of Damage Blocked",
+            "Cannot be Light Stunned by Deflected Hits",
+            "4 seconds after being Damaged by an Enemy Hit, take Damage equal to 30% of that Hit's Damage",
+        ],
+    );
+    let out = active.output();
+    assert_eq!(base.output().action_effects.guard_on_block_percent, 25.0);
+    assert_eq!(out.action_effects.guard_on_block_percent, 37.0);
+    assert_eq!(out.action_effects.guard_on_block_duration, 4.0);
+    assert_eq!(
+        out.action_effects.enemy_stealth_detection_range_modifier,
+        -15.0
+    );
+    assert!(out.action_effects.deflected_hit_light_stun_immunity);
+    assert_eq!(out.avoid_stun, base.output().avoid_stun);
+    assert_eq!(out.stun_threshold, base.output().stun_threshold);
+    assert_eq!(out.action_effects.delayed_enemy_hit_damage_percent, 30.0);
+    assert_eq!(out.action_effects.delayed_enemy_hit_damage_delay, 4.0);
+    assert_eq!(out.total_ehp_pob2, base.output().total_ehp_pob2);
+    assert_eq!(out.life_regen, base.output().life_regen);
+    assert!(!active.config().condition("InStealth"));
+    let phased = run(&fixture("FireballPlayer", "28153", 1), &[]);
+    assert_eq!(
+        pobr_build::display_value(phased.output(), "DelayedEnemyHitDamagePercent"),
+        30.0
+    );
+    assert_eq!(
+        pobr_build::display_value(phased.output(), "GuardOnBlockDuration"),
+        0.0
+    );
+}
+
+#[test]
+fn final_strike_repeat_is_an_option_for_combo_skills_only() {
+    let combo = fixture("WolfShredPlayer", "13437", 1);
+    let normal = run(&combo, &[]);
+    let duplicate = run(
+        &combo,
+        &["Final Strikes can be performed twice in succession"],
+    );
+    assert_eq!(
+        normal.output().action_effects.final_strikes_in_succession,
+        2.0
+    );
+    assert_eq!(
+        duplicate
+            .output()
+            .action_effects
+            .final_strikes_in_succession,
+        2.0
+    );
+    assert_eq!(
+        pobr_build::display_value(normal.output(), "TotalDPS"),
+        pobr_build::display_value(duplicate.output(), "TotalDPS")
+    );
+    let other = run(&fixture("SunderPlayer", "13437", 1), &[]);
+    assert_eq!(
+        other.output().action_effects.final_strikes_in_succession,
+        0.0
+    );
+}
+
+#[test]
+fn heavy_blade_caps_only_the_sword_area_from_recent_kills() {
+    for mode_effective in [true, false] {
+        let test = |skill: &str, weapon: &str, kills: f64| {
+            let b=parse_build(&format!(r#"<PathOfBuilding2>
+<Build level="79" className="Duelist" mainSocketGroup="1"/>
+<Skills><Skill mainActiveSkill="1" enabled="true"><Gem skillId="{skill}" level="15" enabled="true"/></Skill></Skills>
+<Items activeItemSet="1"><Item id="1">Rarity: NORMAL
+{weapon}
+</Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet></Items>
+<Config><Input name="multiplierKilledRecently" number="{kills}"/></Config>
+<Tree activeSpec="1"><Spec nodes="27290" treeVersion="1_0"/></Tree>
+</PathOfBuilding2>"#)).unwrap();
+            let session = calculate_with_data_session(
+                &b,
+                crate::test_data(),
+                &DataOrchestratorOptions {
+                    mode_effective,
+                    extra_modifier_texts: vec!["20% increased Area of Effect".into()],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            session.output().aoe_area_mod
+        };
+        let sword = |kills| test("ChargedSlashPlayer", "Shortsword", kills);
+        let base = sword(0.0);
+        assert_eq!(base, sword(-1.0));
+        assert_eq!(base, sword(2.5));
+        let partial = sword(4.0);
+        let cap = sword(10.0);
+        assert!(partial > base && cap > partial, "{base} {partial} {cap}");
+        assert_eq!(cap, sword(14.0));
+        assert!(((partial - base) / (cap - base) - 0.4).abs() < 1e-6);
+        assert_eq!(
+            test("FireballPlayer", "Shortsword", 10.0),
+            test("FireballPlayer", "Shortsword", 0.0)
+        );
+        assert_eq!(
+            test("SunderPlayer", "Felled Greatclub", 10.0),
+            test("SunderPlayer", "Felled Greatclub", 0.0)
+        );
+    }
 }
 
 #[test]
@@ -140,7 +329,7 @@ fn trap_order_inherits_hazard_and_trap_chances_without_stacking_positions() {
         "Traps have 50% Surpassing Chance to Rearm",
     ];
     let run_for = |id, n| run(&fixture(id, "37688,55114", n), &lines);
-    let trap = run_for("FreezingTrapThrowPlayer", 1);
+    let trap = run_for("FreezingTrapThrowPlayer", 3);
     let v = &trap.output().action_effects;
     // Specialty Sapper adds another 10% to Hazards.
     assert_eq!(v.rearm_chance, 75.0);
@@ -172,7 +361,7 @@ fn trap_order_inherits_hazard_and_trap_chances_without_stacking_positions() {
             .additional_hazard_electrocute_uses,
         1.0
     );
-    let payload = run_for("FreezingTrapThrowPlayer", 2);
+    let payload = run_for("FreezingTrapThrowPlayer", 1);
     assert_eq!(payload.output().action_effects.rearm_chance, 0.0);
     assert_eq!(
         payload

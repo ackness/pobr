@@ -88,6 +88,7 @@ pub const FLASK_STATS: &[&str] = &[
 ];
 
 pub const CHARM_STATS: &[&str] = &[
+    "FrenzyChargesOnUse",
     "LifeRecoveryOnUse",
     "ManaRecoveryOnUse",
     "ConsecratedGroundDuration",
@@ -135,6 +136,7 @@ pub fn is_local_property(name: &str, text: &str) -> bool {
     if matches!(
         name,
         "UtilityLifeOnUse"
+            | "UtilityFrenzyChargesOnUse"
             | "UtilityManaOnUse"
             | "UtilityLifeFromManaFlaskPercent"
             | "UtilityManaFromLifeFlaskPercent"
@@ -176,6 +178,18 @@ pub fn query_config(cfg: &CalcConfig) -> CalcConfig {
     cfg
 }
 
+/// Guard is limited by twice the maximum pool, not its recoverable portion.
+pub(super) fn guard_cap(db: &ModDb, cfg: &CalcConfig, max_life: f64) -> (&'static str, f64) {
+    if db.flag(cfg, "GuardMaximumBasedOnEnergyShield") {
+        (
+            "GuardEnergyShieldCap",
+            2.0 * cfg.stat("MaximumEnergyShield").max(0.0),
+        )
+    } else {
+        ("GuardLifeCap", 2.0 * max_life.max(0.0))
+    }
+}
+
 /// A snapshot of Guard still present from an earlier Olroth use. Reusing the
 /// flask does not remove that buff. The input is remaining Guard, not maximum
 /// Ward: neither elapsed time nor intervening damage can be inferred here.
@@ -190,14 +204,24 @@ pub fn olroth_guard(db: &ModDb, cfg: &CalcConfig, slot: &str, max_life: f64) -> 
     }
     cfg.multiplier_if_set("OlrothGuard")
         .unwrap_or(0.0)
-        .clamp(0.0, 2.0 * max_life.max(0.0))
+        .clamp(0.0, guard_cap(db, cfg, max_life).1)
 }
 
 /// Runs after Life is resolved; the same snapshot feeds the hit-pool setup.
 pub fn calculate_guard_views(env: &mut Env) {
     let cfg = query_config(&env.cfg);
+    let (cap_name, cap) = guard_cap(&env.player.mod_db, &cfg, env.player.output.life);
+    let mut fresh: f64 = 0.0;
     for item in env.utility_items.iter().filter(|item| !item.is_charm) {
         let slot = item.slot.replace(' ', "");
+        if cfg.mode_combat && cfg.condition(&format!("Fresh{slot}Guard")) {
+            let grant = env
+                .player
+                .output
+                .utility_stats
+                .get(&format!("{slot}GuardOnUse"));
+            fresh = fresh.max(grant.copied().unwrap_or_default());
+        }
         let duration_name = local_name(&slot, "UtilityWardAsGuardDuration");
         let duration =
             env.player
@@ -208,13 +232,13 @@ pub fn calculate_guard_views(env: &mut Env) {
             (
                 "GuardDuration",
                 duration,
-                "UtilityGuardBaseDuration",
+                "UtilityGuardBaseDuration".to_owned(),
                 vec![("UtilityGuardBaseDuration".into(), duration)],
             ),
             (
                 "GuardAfterEffect",
                 amount,
-                "UtilityGuardEnabled * min(max(OlrothGuard, 0), GuardLifeCap)",
+                format!("UtilityGuardEnabled * min(max(OlrothGuard, 0), {cap_name})"),
                 vec![
                     (
                         "UtilityGuardEnabled".into(),
@@ -228,21 +252,17 @@ pub fn calculate_guard_views(env: &mut Env) {
                         "OlrothGuard".into(),
                         cfg.multiplier_if_set("OlrothGuard").unwrap_or(0.0),
                     ),
-                    ("GuardLifeCap".into(), 2.0 * env.player.output.life.max(0.0)),
+                    (cap_name.into(), cap),
                 ],
             ),
         ] {
             let id = format!("{slot}{field}");
             env.player.output.utility_stats.insert(id.clone(), value);
-            env.utility_details.insert(
-                id,
-                UtilityTerms {
-                    formula: formula.into(),
-                    inputs,
-                },
-            );
+            env.utility_details
+                .insert(id, UtilityTerms { formula, inputs });
         }
     }
+    env.cfg.stats.insert("FreshFlaskGuard".into(), fresh);
 }
 
 fn sum(db: &ModDb, cfg: &CalcConfig, kind: ModType, names: &[String]) -> f64 {
@@ -501,6 +521,21 @@ pub fn calculate(env: &mut Env) {
             ],
         );
         if item.is_charm {
+            // A single use grants charges to the player. This is separate
+            // from the charm's own charges and the configured charges held.
+            let frenzy = sum(db, cfg, ModType::Base, &local("UtilityFrenzyChargesOnUse"));
+            if frenzy > 0.0 {
+                let eligible = f64::from(can_use && charges_max >= charges_used);
+                write(
+                    "FrenzyChargesOnUse",
+                    eligible * frenzy,
+                    "UtilityCanBeUsed * UtilityFrenzyChargesOnUse",
+                    &[
+                        ("UtilityCanBeUsed", eligible),
+                        ("UtilityFrenzyChargesOnUse", frenzy),
+                    ],
+                );
+            }
             for (resource, from, flat_name, percent_name) in [
                 (
                     "Life",
@@ -598,7 +633,9 @@ pub fn calculate(env: &mut Env) {
             "ManaFlaskGuardOnUsePercent"
         };
         let guard_percent = if base_recovery > 0.0 {
-            db.max_of_by_name(ModType::Base, cfg, &[guard_source])
+            // Same-use recovery percentages add. Only the resulting Guard
+            // grants compete with each other when resolving the hit pool.
+            db.sum_by_name(ModType::Base, cfg, &[guard_source])
         } else {
             0.0
         };
@@ -608,7 +645,7 @@ pub fn calculate(env: &mut Env) {
             let applies = !is_life
                 || (!db.flag(cfg, "FlasksDoNotApplyToPlayer") && can_recover(db, cfg, "Life"));
             let eligible = f64::from(can_use && charges_max >= charges_used && applies);
-            let life_cap = 2.0 * env.player.output.life.max(0.0);
+            let (cap_name, cap) = guard_cap(db, cfg, env.player.output.life);
             let (amount, amount_name) = if is_life {
                 (total, "UtilityRecovery")
             } else {
@@ -616,15 +653,15 @@ pub fn calculate(env: &mut Env) {
             };
             write(
                 "GuardOnUse",
-                eligible * (amount * guard_percent / 100.0).clamp(0.0, life_cap),
+                eligible * (amount * guard_percent / 100.0).clamp(0.0, cap),
                 &format!(
-                    "UtilityCanGrantGuard * min(max({amount_name} * UtilityGuardPercent / 100, 0), GuardLifeCap)"
+                    "UtilityCanGrantGuard * min(max({amount_name} * UtilityGuardPercent / 100, 0), {cap_name})"
                 ),
                 &[
                     ("UtilityCanGrantGuard", eligible),
                     (amount_name, amount),
                     ("UtilityGuardPercent", guard_percent),
-                    ("GuardLifeCap", life_cap),
+                    (cap_name, cap),
                 ],
             );
             write(

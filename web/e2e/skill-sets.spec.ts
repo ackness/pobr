@@ -6,7 +6,7 @@ import { answerConfirm } from './confirmDialog';
 import { choose, goTo, importBuild, shareCode } from './skillsAndCalcs';
 
 const code = deflateSync(`<PathOfBuilding2><Build level="30" className="Witch" mainSocketGroup="2"/>
-<Tree activeSpec="1"><Spec title="Mapping" nodes="" treeVersion="0_5"/><Spec title="Boss" nodes="" treeVersion="0_5"/></Tree>
+<Tree activeSpec="1"><Spec title="Mapping" nodes="" treeVersion="1_0"/><Spec title="Boss" nodes="" treeVersion="1_0"/></Tree>
 <Skills activeSkillSet="7"><SkillSet id="7" title="Mapping"><Skill enabled="true" set1="true" set2="true" label="Keep label"><Gem skillId="SparkPlayer" level="5" quality="7" enabled="true" enableGlobal1="true" enableGlobal2="false"/></Skill><Skill enabled="true" set1="true" set2="false"><Gem skillId="FireballPlayer" level="8" quality="0" enabled="true"/></Skill></SkillSet><SkillSet id="3" title="Boss" mainSocketGroup="1"><Skill enabled="true"><Gem skillId="IceNovaPlayer" level="10" quality="0" enabled="true"/></Skill></SkillSet></Skills>
 <Config><Input name="futureConfig" string="keep"/></Config></PathOfBuilding2>`).toString('base64url');
 

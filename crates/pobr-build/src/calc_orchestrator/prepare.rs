@@ -22,11 +22,12 @@ use super::item::weapon::{
     WeaponContribution, dual_wield_off_hand_contribution, weapon_contribution,
 };
 use super::selection_memo::SelectionScope;
-use super::skill::resolve::resolve_main_skill;
+use super::skill::resolve::{MainSelection, resolve_main_selection};
 use super::skill::triggers::recognize_trigger_config;
 
 pub(super) struct ResolvedMainSkill<'a> {
     pub main_skill: Option<(ResolvedSkillLevel, &'a SocketGroup, &'a str)>,
+    pub is_event: bool,
     pub main_stat_set_index: Option<u32>,
     pub main_effect: Option<&'a GrantedEffectDef>,
     pub main_skill_types: Vec<String>,
@@ -56,9 +57,11 @@ pub(super) fn stage_resolve_main_skill(scope: SelectionScope<'_>) -> ResolvedMai
     // The main skill's per-level parameters (cast/attack time → action rate; cost /
     // cooldown injected via BASE mods). Resolved before building the session, so the
     // action rate can be written into base_input + the cfg damage flags can be set based on its type.
-    let resolved = resolve_main_skill(scope);
-    let main_stat_set_index = resolved.as_ref().and_then(|(_, _, _, set)| *set);
-    let main_skill = resolved.map(|(skill, group, id, _)| (skill, group, id));
+    let (main_skill, main_stat_set_index, is_event) = match resolve_main_selection(scope) {
+        Some(MainSelection::Skill(skill, group, id, set)) => (Some((skill, group, id)), set, false),
+        Some(MainSelection::Event { .. }) => (None, None, true),
+        None => (None, None, false),
+    };
 
     // Main skill type → cfg damage flags (Attack/Spell/Projectile/Area/Melee), making
     // `increased <Projectile|Area|Spell|Melee> Damage` apply to this skill (damage
@@ -116,19 +119,16 @@ pub(super) fn stage_resolve_main_skill(scope: SelectionScope<'_>) -> ResolvedMai
             types
         })
         .unwrap_or_default();
-    // `replace_off_hand_unarmed_attack_stats_with_shield_type`: shield
-    // bashes replace the unarmed source, even without NonWeaponAttack.
-    if main_skill.as_ref().is_some_and(|(skill, _, _)| {
-        skill.base_damage.iter().any(|stat| {
-            matches!(
-                stat.stat.as_str(),
-                "replace_off_hand_unarmed_attack_stats_with_shield_type"
-                    | "replace_off_hand_unarmed_attack_stats_with_shield_wieldable_type"
-            )
+    // Include shield bashes that use an off-hand source without declaring
+    // the NonWeaponAttack type.
+    if main_effect
+        .zip(main_skill.as_ref())
+        .is_some_and(|(effect, (skill, _, _))| {
+            pobr_rules::skill_env::uses_shield_attack_source(effect, skill)
         })
-    }) && !main_skill_types
-        .iter()
-        .any(|kind| kind == "NonWeaponAttack")
+        && !main_skill_types
+            .iter()
+            .any(|kind| kind == "NonWeaponAttack")
     {
         main_skill_types.push("NonWeaponAttack".into());
     }
@@ -153,6 +153,7 @@ pub(super) fn stage_resolve_main_skill(scope: SelectionScope<'_>) -> ResolvedMai
         .unwrap_or(SkillTypes::NONE);
     ResolvedMainSkill {
         main_skill,
+        is_event,
         main_stat_set_index,
         main_effect,
         main_skill_types,
@@ -307,6 +308,43 @@ pub(super) fn stage_build_cfg(
     if disabled {
         cfg = cfg.with_condition("ComboReceiverDisabled", true);
     }
+    // The DAT marks skills that can be used from Ready Stance as ReadiedSkill.
+    // A triggered or delegated action is not the player's configured use.
+    if cfg.condition("UsedFromReadyStance")
+        && (disabled
+            || !main
+                .main_skill_types
+                .iter()
+                .any(|kind| kind == "ReadiedSkill")
+            || main.main_skill_types.iter().any(|kind| {
+                matches!(
+                    kind.as_str(),
+                    "Triggered" | "Invocation" | "UsedByTotem" | "UsedByProxy"
+                )
+            }))
+    {
+        cfg = cfg.with_condition("UsedFromReadyStance", false);
+    }
+    // XML calls the count KilledRecently, while the tag reads
+    // EnemyKilledRecently. Use a single explicit count in either view,
+    // including zero when clearing a previously imported value.
+    for (input, var) in [
+        ("multiplierKilledRecently", "EnemyKilledRecently"),
+        ("multiplierBuriedBladesInPresence", "BuriedBladesInPresence"),
+    ] {
+        if let Some(raw) = build.config.raw_inputs.values.get(input) {
+            let count = match raw {
+                pobr_rules::rules::config_interpreter::ConfigInputValue::Number(n) => *n,
+                _ => 0.0,
+            };
+            cfg.multipliers.insert(var.to_string(), count);
+        }
+        if let Some(count) = cfg.multipliers.get_mut(var)
+            && (!count.is_finite() || *count < 0.0 || count.fract() != 0.0)
+        {
+            *count = 0.0;
+        }
+    }
     if data.constants.poe_1_0_enemy_rules {
         // Only a player-entered, positive whole number describes an actual consumption;
         // never infer remaining Freezes from a placeholder, rarity, or a stale multiplier.
@@ -327,15 +365,46 @@ pub(super) fn stage_build_cfg(
             .insert("FrostfireIgniteBonusUnits".into(), units);
     }
     cfg.periodic_hits_assume_sustained = !options.periodic_uptime;
+    if data.constants.poe_1_0_enemy_rules {
+        // A stated amount, even zero, supersedes the fresh-use assumption.
+        // An equipped but inactive flask still has a per-use display value.
+        if let Some(value) = build.config.raw_inputs.values.get("guardAmount") {
+            let amount = match value {
+                pobr_rules::rules::config_interpreter::ConfigInputValue::Number(n)
+                    if n.is_finite() && *n > 0.0 =>
+                {
+                    *n
+                }
+                _ => 0.0,
+            };
+            cfg.multipliers.insert("GuardAmount".into(), amount);
+        } else if options.fresh_flask_guard {
+            for (slot, _) in &build.utility_slots {
+                match slot.as_str() {
+                    "Flask 1" => cfg = cfg.with_condition("FreshFlask1Guard", true),
+                    "Flask 2" => cfg = cfg.with_condition("FreshFlask2Guard", true),
+                    _ => {}
+                }
+            }
+        }
+        let sustained = matches!(
+            build
+                .config
+                .raw_inputs
+                .values
+                .get("conditionSustainedFlammability"),
+            Some(pobr_rules::rules::config_interpreter::ConfigInputValue::Bool(true))
+        );
+        cfg = cfg.with_condition(
+            "SustainedFlammability",
+            !disabled && (sustained || options.sustained_flammability),
+        );
+    }
     cfg.ancestral_boost_assume_supported = !options.ancestral_boost_snapshots;
     cfg.assume_low_life = matches!(
         build.config.raw_inputs.values.get("conditionLowLife"),
         Some(pobr_rules::rules::config_interpreter::ConfigInputValue::Bool(true))
     );
-    cfg.legacy_spell_block = build
-        .tree_version
-        .as_deref()
-        .is_some_and(|v| v.starts_with("0_"));
     // DistanceRamp's skillDist (matching vendor CalcActiveSkill.lua:671+684, 0.22.0):
     // `effectiveRange = env.configInput.enemyDistance or env.configPlaceholder.enemyDistance`,
     // `skillDist = env.mode_effective and effectiveRange`. From 0.22.0 on, **a

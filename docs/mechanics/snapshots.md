@@ -59,13 +59,30 @@ Invigorating Archon 的移速和元素抗性受 Archon 效果及自身 buff 效�
 
 Nature's Archon 仍有证据冲突：关键词称 25% more 伤害，而 `ArchonNature` BuffTemplates 显示 `plant_skill_damage_+% = 25`（increased）。实现其固有伤害前需进一步核对，不能用关键词或 PoB2 任一方直接定案。
 
+## 同一目标上的易燃
+
+默认只计本次击中。在配置页勾选“已连续击中同一敌人 8 秒？”后，计算会根据同一技能的命中频率、暴击几率和每击易燃幅度估算之前命中的贡献。双持时分别按每只手的实际命中频率估算，扣除当前一击后再汇总。其他技能和其他目标不计入。
+
+下面用 1.0.0.2.5 上的 95 级女巫对照。角色未分配天赋，也没有装备，只使用 20 级火球。两次计算的非暴击击中都是 332.5，持续命中的估算使施加几率从 0.1% 提高到 0.67%。平均层数由命中率、施加几率、持续时间和每秒击中次数相乘得到。小于 0.01 的正数显示为 `< 0.01`。
+
+| 仅本次击中 | 连续击中 8 秒 |
+|---|---|
+| ![单次击中的点燃明细](../assets/ignite-single.png) | ![持续击中后的点燃明细](../assets/ignite-sustained.png) |
+
 ## 地面与咒符事件
+
+### 防卫的剩余量和上限
+
+`guardAmount` 记录角色受击后仍有的防卫。与启用的咒符和 Olroth's Resolve 的剩余防卫取最高值，进入有效生命池和最大承伤计算。多次获得防卫不会相加。
+默认上限为生命上限的两倍。装备带有 `maximum_guard_is_based_on_energy_shield` 时，改用能量护盾上限的两倍，不受当前可回复量影响。能量护盾上限为零时也适用。
+
+药剂每次使用能获得的防卫见 `Flask<N>GuardOnUse`。原生计算不会仅凭药剂启用状态推断这个增益还在。导出对照的假设见[诊断说明](../diagnostics.md)。
 
 ### Olroth's Resolve 的 Guard
 
 [物品文本](https://poe2db.tw/us/Olroths_Resolve)的 `local_unique_flask_gain_%_of_current_ward_as_guard_when_flask_effect_ends` 表示药效结束后，以当时 Ward 获得持续 10 秒的 Guard。已装备药剂即使关闭也保留事件属性。
 
-`olrothGuard` 是用户输入的、先前使用后仍剩余的 Guard，已经考虑期间承伤且仍在十秒内；缺失或零不给 Guard。引擎不从当前／最大 Ward 或药剂覆盖率反推，重新用药也不自动移除旧 Guard。与咒符 Guard 取最强，最高为 200% 最大生命，进入 EHP／最大承伤池，不改 Ward。
+`olrothGuard` 记录上次药效结束后十秒内的剩余防卫。缺失或零不会产生防卫。重新用药不会自动移除旧防卫，输入值也不改变结界（Ward）。
 
 药效、品质、药剂持续时间不缩放这个结束事件。`Flask<N>GuardAfterEffect` / `GuardDuration` 显示该栏位输入经上限限制的值和名义时长，明细可还原，无伪造 PoB key。规则为 `absent`；没有游戏内时序实测。
 

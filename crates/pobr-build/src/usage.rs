@@ -360,7 +360,7 @@ impl From<&ModifierRef> for UsageRef {
 /// See the module docs.
 pub fn line_usage(diagnosis: &Diagnosis, build: &Build, data: &BuildData) -> LineUsage {
     let session = &diagnosis.session;
-    let nodes = data.passive_nodes_for(build.tree_version.as_deref());
+    let nodes = &data.passive_nodes;
     let main = EvalContext::new(session.config());
     // `offence::hit_pass` adds Hit for damage aggregation; the base skill
     // config deliberately lacks it because ailments use their own keywords.
@@ -1340,7 +1340,7 @@ fn lines_without_modifiers(
     data: &BuildData,
     stored: &[UsageLine],
 ) -> Vec<UsageLine> {
-    let nodes = data.passive_nodes_for(build.tree_version.as_deref());
+    let nodes = &data.passive_nodes;
     let with_modifiers: BTreeSet<(String, &str, &str)> = stored
         .iter()
         .filter_map(|line| {
@@ -2020,6 +2020,7 @@ mod tests {
         let diagnosis = Diagnosis {
             session,
             main_skill: None,
+            main_event: None,
             skills: vec![crate::MainSkillSummary {
                 skill_id: "MissingSkill".into(),
                 gem_id: String::new(),

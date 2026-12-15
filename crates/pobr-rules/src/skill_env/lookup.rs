@@ -268,6 +268,11 @@ pub struct EnabledGroup<'a> {
 pub trait WeaponBaseLookup {
     /// Returns the weapon base stats for `base_name`, or `None` if not a weapon base.
     fn weapon_base(&self, base_name: &str) -> Option<&WeaponBaseStats>;
+
+    /// Intrinsic damage ranges from a base's hidden implicit stats, before local rolls.
+    fn intrinsic_damage(&self, _name: &str) -> Option<&super::WeaponDamage> {
+        None
+    }
 }
 
 /// Armour base stats lookup (the `base_items` domain's armour segment).

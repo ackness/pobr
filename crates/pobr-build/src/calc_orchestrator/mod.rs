@@ -52,6 +52,9 @@ use crate::build::Build;
 use crate::build_data::BuildData;
 use crate::error::BuildError;
 
+mod events;
+pub(crate) use events::main_event_in_view;
+pub use events::{BuildEvent, BuildEventKind, MainBuildEvent};
 pub mod full_dps;
 mod granted_skills;
 pub(crate) mod item;
@@ -62,6 +65,7 @@ use skill::{
     minions::spawn_minions,
     resolve::{additional_ring_slot_allocated, apply_gem_quality_bonuses, group_active_effects},
 };
+mod ascendancy_choices;
 mod collect;
 mod conditions;
 use collect::*;
@@ -90,10 +94,6 @@ mod enemy_config;
 mod inject;
 mod requirements;
 use inject::*;
-
-/// The default exposure magnitude (matching PoB2 ConfigOptions.lua: each
-/// `conditionEnemy*Exposure` = -20% resistance).
-const EXPOSURE_MAGNITUDE: f64 = 20.0;
 
 /// Orchestrator options: allows injecting the base [`MinimalInput`] (character base
 /// life/resistances etc., assembled by the caller).
@@ -147,6 +147,10 @@ pub struct DataOrchestratorOptions {
     /// Resolve Ancestral Boost for an explicitly selected attack snapshot.
     /// Defaults to `true`; `false` retains the always-boosted support state.
     pub ancestral_boost_snapshots: bool,
+    /// Model continued hits on a single target for the full Flammability window.
+    pub sustained_flammability: bool,
+    /// Assume selected flasks just granted Guard. No uptime is implied by default.
+    pub fresh_flask_guard: bool,
     /// Evaluate all groups marked includeInFullDPS. Defaults to false.
     pub full_dps: bool,
 }
@@ -166,6 +170,8 @@ impl Default for DataOrchestratorOptions {
             rain_landings: true,
             periodic_uptime: true,
             ancestral_boost_snapshots: true,
+            sustained_flammability: false,
+            fresh_flask_guard: false,
             full_dps: false,
         }
     }
@@ -302,16 +308,7 @@ fn text_session_with_data(
     Ok(session)
 }
 
-/// Passive tree version reconciliation diagnostic (gap B): the build's recorded
-/// `treeVersion` + node ids that are **allocated but not in the loaded tree**. The
-/// latter is the actual symptom of a tree version mismatch — once a node has been
-/// moved/removed across versions, calc silently skips that id (`pobr_tree`'s node.rs
-/// drops unknown ids via `filter_map`), and this diagnostic makes it explicit.
-///
-/// **Non-fatal / doesn't change calc behavior**: only surfaces a warning for the caller
-/// (CLI / tests / upper layers); "load the matching tree per the build's `treeVersion` +
-/// migrate" is future work (needs a tree-version↔data-version mapping + a multi-tree-
-/// version dataset).
+/// Reports node IDs absent from the current tree.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TreeVersionReport {
     /// The build's `<Spec treeVersion>` annotation (`None` = an old save with no annotation).
@@ -327,10 +324,9 @@ impl TreeVersionReport {
     }
 }
 
-/// Reconciles allocated nodes against the build's selected tree, using the same
-/// fallback as calculation when the requested historical tree is unavailable.
+/// Reconciles allocated nodes against the current tree.
 pub fn diagnose_tree_version(build: &Build, data: &BuildData) -> TreeVersionReport {
-    let nodes = data.passive_nodes_for(build.tree_version.as_deref());
+    let nodes = &data.passive_nodes;
     let unknown_nodes = build
         .tree
         .allocated_nodes
@@ -352,6 +348,7 @@ pub struct SkillMetrics {
     pub active_skill_index: usize,
     pub skill_id: String,
     pub output: Option<OutputTable>,
+    pub event: Option<BuildEvent>,
     pub unsupported_modifiers: Vec<String>,
     pub error: Option<String>,
 }
@@ -378,12 +375,14 @@ pub fn calculate_skill_metrics(
     let mut scoped = prepared.as_ref().clone();
     // Every effect is calculated from this one build, whose selection alone changes.
     let memo = SelectionMemo::new(data);
+    let primary = skill::resolve::main_skill_selection_in_view(&prepared, data);
     let mut skills = Vec::new();
     for (group_index, group) in prepared.socket_groups.iter().enumerate() {
         if !group.enabled || !group.active_in_weapon_set(build.weapon_set) {
             continue;
         }
         for effect in group_active_effects(data, group) {
+            let event = BuildEventKind::for_effect(group, &effect);
             scoped.main_socket_group = Some(group_index + 1);
             scoped.socket_groups[group_index].main_active_skill = Some(effect.active_skill_index);
             let mut row = SkillMetrics {
@@ -391,14 +390,16 @@ pub fn calculate_skill_metrics(
                 active_skill_index: effect.active_skill_index,
                 skill_id: effect.skill_id.to_string(),
                 output: None,
+                event: None,
                 unsupported_modifiers: Vec::new(),
                 error: None,
             };
-            if !data.granted_effects.contains_key(effect.skill_id)
-                || data
-                    .granted_effect_levels
-                    .get(effect.skill_id)
-                    .is_none_or(Vec::is_empty)
+            if event.is_none()
+                && (!data.granted_effects.contains_key(effect.skill_id)
+                    || data
+                        .granted_effect_levels
+                        .get(effect.skill_id)
+                        .is_none_or(Vec::is_empty))
             {
                 row.error = Some(format!(
                     "Cannot resolve effect {} at group {} active skill {} (gem level {}, stat set {:?})",
@@ -410,10 +411,18 @@ pub fn calculate_skill_metrics(
                 ));
             } else {
                 let mut context = CalculationContext::new(data, options);
+                context.use_primary_effect_inputs =
+                    primary.as_ref().is_some_and(|(group, active, _)| {
+                        (*group, *active) == (group_index, effect.active_skill_index)
+                    });
                 match calculate_prepared_in_scope(memo.scoped_to(&scoped), options, &mut context) {
                     Ok(session) => {
                         row.unsupported_modifiers = session.unsupported_modifier_texts().to_vec();
-                        row.output = Some(session.output().clone());
+                        if let Some(kind) = event {
+                            row.event = Some(kind.measure(&session, group));
+                        } else {
+                            row.output = Some(session.output().clone());
+                        }
                     }
                     Err(error) => row.error = Some(error.to_string()),
                 }
@@ -717,10 +726,29 @@ fn calculate_prepared_in_scope(
     context: &mut CalculationContext,
 ) -> Result<CompletedCalculationSession, BuildError> {
     let (build, data) = (scope.build, scope.data);
+    if let Some(v) = &build.tree_version
+        && !pobr_gamedata::supported_build_tree(v)
+    {
+        return Err(crate::error::XmlError::UnsupportedTree(v.clone()).into());
+    }
     scope.resolve_grip(options)?;
     let main = stage_resolve_main_skill(scope);
-    let (resolved_config, base_cfg) = stage_resolve_config(build, data, options);
-    let (cfg, enemy_tier) = stage_build_cfg(scope, options, &main, &resolved_config, base_cfg);
+    let (mut resolved_config, base_cfg) = stage_resolve_config(build, data, options);
+    let (mut cfg, enemy_tier) = stage_build_cfg(scope, options, &main, &resolved_config, base_cfg);
+    if main.is_event || !context.use_primary_effect_inputs {
+        cfg = cfg
+            .with_condition("UsedFromReadyStance", false)
+            .with_condition("Empowered", false);
+        // The config interpreter also emits player flags. Do not let a
+        // manual snapshot reappear via that path. Barrage is evaluated
+        // independently for each eligible attack during the calculation.
+        resolved_config.player_mods.retain(|m| {
+            !matches!(
+                m.name.as_str(),
+                "Condition:Empowered" | "Condition:UsedFromReadyStance"
+            )
+        });
+    }
     let weapons = stage_weapon_bases(build, data, &main, options.base_input);
     let ctx = StageCtx {
         scope,
@@ -742,7 +770,10 @@ fn calculate_prepared_in_scope(
     inject_character_base(&mut session, build, data, options, &ctx.resolved_config);
 
     // 1b/1b-ii/1c. Main skill base/quality/unselected-set/DoT/corpse-explosion/crossbow/support/trigger + damage multiplier + weapon crit.
-    inject_main_skill_mods(context, &mut session, &ctx);
+    let spiral_volley = matches!(ctx.main.main_skill, Some((_, _, "SpiralVolleyPlayer")));
+    if !spiral_volley {
+        inject_main_skill_mods(context, &mut session, &ctx, 0.0);
+    }
     if data.constants.poe_1_0_enemy_rules
         && let Some((_, group, "MetaMortarCannonPlayer")) = ctx.main.main_skill.as_ref()
     {
@@ -798,7 +829,10 @@ fn calculate_prepared_in_scope(
     stage_inject_config_mods(&mut session, &ctx)?;
 
     // 3/3a'/3b/3b'/3c. Passive tree nodes + anointed notables + small/Notable effect scaling + keystone mapping.
-    stage_inject_passives(&mut session, &ctx)?;
+    let passive_charge_double_chance = stage_inject_passives(&mut session, &ctx)?;
+    if spiral_volley {
+        inject_main_skill_mods(context, &mut session, &ctx, passive_charge_double_chance);
+    }
 
     // 4. Skill gems: classified active/support, each injected via its own attribution entry point.
     inject_skill_gems(&mut session, build, data)?;
@@ -806,13 +840,14 @@ fn calculate_prepared_in_scope(
     // 4b/4b'/4b''. Aura·curse BuffSpec + support-granted buffs + herald presence count/conditions.
     inject_buffs_and_heralds(context, &mut session, scope);
 
-    // Mark's self offensive buff + non-main-group exposure supports.
-    inject_self_buff_exposure(
+    let exposure_sources = inject_skill_debuffs(
         context,
         &mut session,
-        build,
-        data,
-        ctx.main.main_skill.as_ref().map(|(_, g, _)| *g),
+        scope,
+        ctx.main
+            .main_skill
+            .as_ref()
+            .map(|(_, group, skill)| (*group, *skill)),
     );
 
     // 5/5a/5b. Enemy configuration (setup_enemy) + the config interpreter's enemy bucket + player-applied elemental exposure.
@@ -823,6 +858,7 @@ fn calculate_prepared_in_scope(
         options,
         ctx.enemy_tier,
         &ctx.resolved_config,
+        exposure_sources,
     );
 
     // 6. Extra global text (campaign rewards / debug overrides).
@@ -1186,6 +1222,14 @@ pub(in crate::calc_orchestrator) fn apply_primary_skill_snapshot(
 fn stage_create_session(ctx: &StageCtx<'_>, cfg: CalcConfig) -> SourceWriter {
     let data = ctx.scope.data;
     let mut session = CalculationSession::new(ctx.weapons.base_input).with_config(cfg);
+    if ctx.main.is_event {
+        // Keep the character calculation, with no ordinary skill hit, use
+        // rate or derived ailment DPS. The event is measured separately.
+        session.add_modifiers([
+            Modifier::flag(pobr_calc::calc::trigger::EVENT_RATE_UNMODELLED),
+            Modifier::flag("DealNoDamage"),
+        ]);
+    }
     // The injection pipeline: injects the runtime constants bundle loaded by GameData
     // into calc (must come after with_config — with_config replaces cfg wholesale).
     session.set_constants(data.constants.clone());

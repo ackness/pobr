@@ -65,7 +65,7 @@ export type GameNameRequest =
   /** A passive node: its PassiveSkills Id (`passive_tree.json` `id`) and its current effective name. */
   | { kind: 'passive'; id: string; name: string }
   /** A line the item classifier or the item format marks as the base type. */
-  | { kind: 'base'; name: string }
+  | { kind: 'base'; name: string; id?: string }
   /** Native ItemClasses.Id; name remains the legacy display fallback for old packs. */
   | { kind: 'itemClass'; id?: string; name: string }
   /** A minion: its game MonsterVarieties Id (the WASM `monster_variety_id`) and English name. Only the
@@ -173,6 +173,11 @@ export class NativeNameIndex {
       return texts.size === 1 && matches[0][1][1] ? { text: matches[0][1][1], origin: scopeOrigin(catalog, 'ItemClasses.Name', matches.map(([id]) => id)) } : null;
     }
     const scope = catalog.scopes['BaseItemTypes.Name'];
+    if (request.id !== undefined) {
+      if (!this.baseIds.get(request.name)?.includes(request.id)) return null;
+      const text = scopedName(scope, request.id, request.name);
+      return text ? { text, origin: scopeOrigin(catalog, 'BaseItemTypes.Name', [request.id]) } : null;
+    }
     if (!scope) return undefined;
     const ids = this.baseIds.get(request.name) ?? [];
     const text = linkedName(scope, ids, request.name);
@@ -191,7 +196,8 @@ export class NativeNameIndex {
   } {
     const scoped = requests.map(request => this.resolveDetailed(request, lang));
     // A source-bound class never borrows a text-path translation, including supplements.
-    const textPath = requests.map((request, index) => !(this.itemClasses !== undefined && itemClassIdRequest(request))
+    const textPath = requests.map((request, index) => !(request.kind === 'base' && request.id !== undefined)
+      && !(this.itemClasses !== undefined && itemClassIdRequest(request))
       && (scoped[index] === undefined || (request.kind !== 'monster' && !!scoped[index]?.origin)));
     // A tree repeats names (many "Mana Regeneration" nodes): translate each once.
     const pending = [...new Set(requests.filter((_, index) => textPath[index]).map(request => request.name))];
@@ -238,6 +244,15 @@ export function nativeGemNames(
           }
         }
         result[catalog.locale === 'zh-CN' ? 'name_zh_cn' : 'name_zh_tw'] = name ?? entry.name;
+      }
+    }
+    if (![result.name_zh_cn, result.name_zh_tw].some(name => name?.trim() && name !== entry.name)) {
+      for (const catalog of catalogs) {
+        const scope = catalog.scopes['PoBR.BaseItemTypes.Name'];
+        const name = scope && linkedName(scope, ids, entry.name);
+        if (!name) continue;
+        result[catalog.locale === 'zh-CN' ? 'name_zh_cn' : 'name_zh_tw'] = name;
+        result.supplemented_name = true;
       }
     }
     return result;

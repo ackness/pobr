@@ -54,8 +54,8 @@ describe('runtime release transport', () => {
       }
       expect(new TextDecoder().decode(files.get('base/skills.json'))).toContain('9223372036854775807');
       expect(JSON.parse(new TextDecoder().decode(files.get('overlay/trade_catalog.json'))).gems).toHaveLength(1);
-      const recovered = await fetchReleaseFile(f.manifest, 'base/passive_trees/0_1.json', f.fetchBytes, digest);
-      expect(recovered).toEqual(files.get('base/passive_trees/0_1.json'));
+      const recovered = await fetchReleaseFile(f.manifest, 'base/skills.json', f.fetchBytes, digest);
+      expect(recovered).toEqual(files.get('base/skills.json'));
       // Repeat startup requests exactly the same immutable URLs; HTTP caching
       // belongs to the browser/host and is not simulated as a timing result.
       await loadDataPack({ manifest: f.manifest, fetchBytes: f.fetchBytes, digest, stage: () => {} });
@@ -169,10 +169,7 @@ describe('runtime release transport', () => {
       expect(count).toBe(release.files.length);
       const trade = JSON.parse(new TextDecoder().decode(tradeBytes));
       expect(trade.gems.length).toBeGreaterThan(0);
-      const historical = ['0_1', '0_2', '0_3', '0_4'];
-      if (release.version.startsWith('1.')) historical.push('0_5');
-      expect(release.files.filter(name => name.startsWith('base/passive_trees/')))
-        .toEqual(historical.map(version => `base/passive_trees/${version}.json`));
+      expect(release.files).toContain('base/passive_tree.json');
       expect(release.locale).toBe('zh-CN');
     } finally { rmSync(root, { recursive: true, force: true }); }
   }, 30_000);

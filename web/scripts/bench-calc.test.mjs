@@ -17,7 +17,7 @@ function harness(t) {
   const data = join(root, 'web/public/data');
   const pkg = join(root, 'web/src/wasm/pkg');
   for (const directory of [scripts, join(data, 'synthetic'), pkg]) mkdirSync(directory, { recursive: true });
-  for (const file of ['bench-calc.mjs', 'wasm-build-inputs.mjs']) {
+  for (const file of ['bench-calc.mjs', 'current-builds.mjs', 'wasm-build-inputs.mjs']) {
     copyFileSync(new URL(file, import.meta.url), join(scripts, file));
   }
   const manifest = { version: 'synthetic', files: ['base.json'], digests: { 'base.json': hash('{}') } };

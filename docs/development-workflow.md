@@ -404,7 +404,7 @@ master 兜底或手动分支 CI 在生产锁变更或比较范围不明时单跑
 | `release` | 全部矩阵格（`POBR_E2E_ALL=1 --grep-invert @quarantine`），再依次运行三个独立配置（calcs-config、item-display、controls），合并汇总（本机约 12 分钟） | 每次发版前，见 [RELEASING.md](../RELEASING.md#4-发版上线) |
 
 运行前的检查：缺 `node_modules` 时离线安装；缺 lockfile 对应的 Chromium 时停止并提示 `mise run setup:e2e`；
-数据锁、manifest、`data/<版本>/patch`、`data/overlay-common`、`examples/demo-bd-test/builds` 与两个同步脚本的哈希变化
+数据锁、manifest、`data/<版本>/patch`、`data/overlay-common`、`examples/reference-builds/current/builds` 与两个同步脚本的哈希变化
 （或缺 `web/public/data`）时，按锁离线校验安装（`build_data --install data --offline`）、检查归属并运行 `pnpm sync-data`，
 没变时不再校验；每次都运行 `build-wasm.mjs`，它自己核对指纹、绑定哈希、schema 与构建输入，新鲜时约 0.2 秒直接复用；
 源码（含 `src/wasm/pkg`）、构建配置、`VITE_*` 或数据变化、`dist/index.html` 被替换时运行 `vite build`，不重复 typecheck；
@@ -440,8 +440,8 @@ mise run full                             # 显式本地 Rust 全量检查，不
 其 actionlint 1.7.12 尚不认识 GitHub 已支持的 `queue: max`，只豁免该特定未知键错误，
 其余语法与表达式检查仍启用；队列语义见 [GitHub 文档](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency)。
 
-完整运行输入由唯一的 [`pipeline/data.lock.json`](../pipeline/data.lock.json) 临时组合；各实物消费者显式准备当前版本，
-需要多版本实测时，按明确的旧版本锁另行准备并保持 CURRENT。`runtime` 作业从已准备的快照组出精简发行包，由同次 WASM 消费；
+完整运行输入由唯一的 [`pipeline/data.lock.json`](../pipeline/data.lock.json) 临时组合。各实物消费者显式准备当前版本。
+需要复现旧版本时，在独立工作树使用对应的代码和数据锁。`runtime` 作业从已准备的快照组出精简发行包，由同次 WASM 消费，
 不把来源大表打进 `web-dist`，也不把完整快照存回 PoBR Git；见[构建数据](../pipeline/runtime/build-data.md)与
 [运行时数据组合封存](../pipeline/runtime/runtime-bundle.md)。
 
@@ -588,9 +588,9 @@ mise run snapshot:record                    # 同一份比较，审阅后重录�
 
 ## 新补丁验收
 
-`mise run data:accept` 按顺序运行 `multi_version` 定向测试、L2 语料全部构筑的 CLI 计算、
+`mise run data:accept` 按顺序运行当前包元数据测试（`multi_version`）、当前赛季全部构筑的 CLI 计算、
 同一语料的 `audit:display --strict`，最后经 `mise run e2e smoke --grep data-bump-smoke.spec.ts`
-运行换数据冒烟。语料目录从 L2 快照读取，并包含目录中新加入的构筑；不读取 holdout。
+运行换数据冒烟。命令直接读取 [current/builds](../examples/reference-builds/current/builds/) 中的构筑码，目录为空时验收失败。
 显示审计复用 E2E 的依赖、数据同步和 WASM 新鲜度检查，浏览器步骤再按需准备 dist。
 数据准备只使用本地缓存中的锁定归档；缺归档时会提示先运行 `mise run data:prepare` 后重试。
 新 worktree 的缓存准备见[本地复用](#本地复用)，缺浏览器时运行 `mise run setup:e2e`。
@@ -620,7 +620,7 @@ mise run accuracy [dir of */code.txt]                             # A corpus aga
 mise exec -- cargo run -p pobr-cli -- calculate-build --file <code.txt> --breakdown TotalDPS,Life   # How the stats asked for arrive
 ```
 
-`triage` 是数值差异的第一步，一次对照基准组与 tuned 组的全部构筑，`diagnose` / `compare` 只用于它解释不了的单个构筑；
+`triage` 是数值差异的第一步，一次对照当前赛季构筑，`diagnose` / `compare` 只用于它解释不了的单个构筑；
 流程见[维护者指南的“排查数值差异”](maintainer-guide.md#排查数值差异诊断闭环)，
 各工具输出的含义见[诊断工具与逐行台账](diagnostics.md)。
 `triage` 与 `compare` 需要 vendor 与 LuaJIT，PoB2 的结果按构筑码缓存在 `.cache/pob2-oracle/`，两者共用。`lookup` 只读
@@ -655,8 +655,7 @@ mise exec -- cargo run -p pobr-cli -- calculate-build --file <code.txt> --breakd
     包括完整重算、打开属性解释的后续请求和逐技能摘要。每个样本增加不同词条，避免响应或计算缓存代答。
     `perf_timing` 则重复同一请求，测缓存命中。
   - `mise exec -- cargo test -p pobr-wasm --features diagnostics --test perf_corpus`：默认遍历四个集合：
-    `demo-bd-test/builds`、`wasm-benchmark/builds`、`reference-builds/tuned/builds`、
-    `reference-builds/ninja-top10-2026-10-26/builds`。不包括 holdout，样本数由这些目录的当前内容决定。它测无明细重算、默认明细、单属性明细、逐技能摘要和天赋变体，输出响应哈希与耗时。
+    `examples/reference-builds/current/builds`。样本量以目录实际内容为准，测试无明细重算、默认明细、单属性明细、逐技能摘要和天赋变体，输出响应哈希与耗时。
     `POBR_CORPUS_OUT=<file>` 保存表；在两个引擎版本上比较哈希，可检查响应是否逐字节保持一致。
     `POBR_CORPUS_ONLY` / `POBR_CORPUS_LIMIT` 缩小范围，`POBR_CORPUS_DIRS` 可替换默认集合，
     `POBR_CORPUS_DUMP=<dir>` 保存用于定位差异的响应。

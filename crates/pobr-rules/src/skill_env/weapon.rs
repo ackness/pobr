@@ -5,6 +5,8 @@
 //! ModFlags bits), driven entirely by lookup traits + the equipment view so the same
 //! logic can be reused without `Build`/`BuildData`.
 
+use pobr_data::catalog::{GrantedEffectDef, ModStat, WeaponBaseStats};
+use pobr_data::constants::DamageType;
 use pobr_data::item::{EquipmentSlot, Item};
 use pobr_data::modifier::ModFlags;
 
@@ -17,6 +19,123 @@ use crate::skill_env::lookup::{
     WeaponBaseLookup, WeaponTypeLookup,
 };
 use crate::skill_env::resolve::ResolvedSkillLevel;
+
+/// WeaponTypes gives the undivided base. Hidden Mods entries split that
+/// range, add flat damage, or do both. They never apply to an item's rolls.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WeaponDamage {
+    pub physical: [f64; 2],
+    pub other: Vec<(DamageType, f64, f64)>,
+}
+
+impl WeaponDamage {
+    pub fn from_implicits<'a>(
+        base: &WeaponBaseStats,
+        stats: impl Iterator<Item = &'a ModStat>,
+    ) -> Option<Self> {
+        let mut shares = [0_u32; 4];
+        let mut added = [[0_u32; 2]; 4];
+        let mut found = false;
+        for stat in stats {
+            let Some(name) = stat.stat_id.strip_prefix("local_weapon_implicit_hidden_") else {
+                continue;
+            };
+            if stat.min != stat.max {
+                return None;
+            }
+            let value = u32::try_from(stat.min).ok()?;
+            let (field, kind) = if let Some(kind) = name.strip_prefix("%_base_damage_is_") {
+                (None, kind)
+            } else {
+                let part = name.strip_prefix("added_")?.strip_suffix("_damage")?;
+                let (bound, kind) = part.split_once('_')?;
+                (
+                    Some(match bound {
+                        "minimum" => 0,
+                        "maximum" => 1,
+                        _ => return None,
+                    }),
+                    kind,
+                )
+            };
+            let index = match kind {
+                "fire" => 0,
+                "cold" => 1,
+                "lightning" => 2,
+                "chaos" => 3,
+                _ => return None,
+            };
+            let target = match field {
+                None => &mut shares[index],
+                Some(i) => &mut added[index][i],
+            };
+            *target = target.checked_add(value)?;
+            found = true;
+        }
+        if !found {
+            return None;
+        }
+        let remaining = shares
+            .iter()
+            .try_fold(100u32, |n, &pct| n.checked_sub(pct))?;
+        // Truncate each type independently, including the physical remainder.
+        let split = |pct: u32| {
+            [base.physical_min, base.physical_max]
+                .map(|damage| (u64::from(damage) * u64::from(pct) / 100) as f64)
+        };
+        let mut other = Vec::new();
+        for (i, kind) in [
+            DamageType::Fire,
+            DamageType::Cold,
+            DamageType::Lightning,
+            DamageType::Chaos,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let [lo, hi] = split(shares[i]);
+            let min = lo + f64::from(added[i][0]);
+            let max = hi + f64::from(added[i][1]);
+            if min > max {
+                return None;
+            }
+            if max > 0.0 {
+                other.push((kind, min, max));
+            }
+        }
+        Some(Self {
+            physical: split(remaining),
+            other,
+        })
+    }
+}
+
+/// A copy of the weapon carries both its innate nonphysical damage and its
+/// local added damage. Ordinary attacks receive the rolls from item ingestion.
+pub fn copied_weapon_damage(
+    item: &Item,
+    data: &dyn WeaponItemLookup,
+) -> Vec<(DamageType, f64, f64)> {
+    let intrinsic = data.intrinsic_damage(&item.base.to_string());
+    [
+        DamageType::Fire,
+        DamageType::Cold,
+        DamageType::Lightning,
+        DamageType::Chaos,
+    ]
+    .into_iter()
+    .filter_map(|kind| {
+        let (mut min, mut max) = pobr_item::local::weapon_local_added_damage(item, kind);
+        if let Some(&(_, lo, hi)) =
+            intrinsic.and_then(|base| base.other.iter().find(|r| r.0 == kind))
+        {
+            min += lo;
+            max += hi;
+        }
+        (min != 0.0 || max != 0.0).then_some((kind, min, max))
+    })
+    .collect()
+}
 
 /// An attack skill's weapon base contribution: physical hit damage (quality already
 /// applied) + attack rate + crit chance.
@@ -49,6 +168,24 @@ where
     }
 }
 
+/// Whether the attack draws its base damage from the shield stat set.
+pub fn uses_shield_attack_source(effect: &GrantedEffectDef, skill: &ResolvedSkillLevel) -> bool {
+    effect.is_non_weapon_attack()
+        || skill
+            .base_damage
+            .iter()
+            .any(|stat| match stat.stat.as_str() {
+                "replace_off_hand_unarmed_attack_stats_with_shield_type" => true,
+                // Mounted Charge has the off-hand unarmed replacement flag but
+                // no off-hand damage stats or shield requirement. Its Charge
+                // and Explosion apply their attack multipliers to weapon damage.
+                "replace_off_hand_unarmed_attack_stats_with_shield_wieldable_type" => {
+                    effect.id != "MountedChargePlayer"
+                }
+                _ => false,
+            })
+}
+
 /// Resolves the main weapon's (Weapon1) base contribution to an **attack skill**,
 /// mirroring PoB2's `CalcSetup.lua` weaponData assembly. Returns `None` for a spell
 /// skill / no weapon equipped / unknown base (spells don't use weapon damage).
@@ -73,18 +210,7 @@ pub fn weapon_contribution(
     if !effect.is_attack() {
         return None;
     }
-    // Shield attacks use their own damage and attack time. Raise Shield and
-    // Parry declare that source with the game's replacement stat rather than
-    // the NonWeaponAttack type.
-    if effect.is_non_weapon_attack()
-        || skill.base_damage.iter().any(|stat| {
-            matches!(
-                stat.stat.as_str(),
-                "replace_off_hand_unarmed_attack_stats_with_shield_type"
-                    | "replace_off_hand_unarmed_attack_stats_with_shield_wieldable_type"
-            )
-        })
-    {
+    if uses_shield_attack_source(effect, skill) {
         return Some(non_weapon_attack_contribution(skill, equipment, data));
     }
     // No main-hand weapon → unarmed (PoB2's `data.unarmedWeaponData[classId]`): physical
@@ -126,7 +252,8 @@ pub fn weapon_item_contribution(
     item: &Item,
     data: &dyn WeaponItemLookup,
 ) -> Option<WeaponContribution> {
-    let w = data.weapon_base(&item.base.to_string())?;
+    let name = item.base.to_string();
+    let w = data.weapon_base(&name)?;
     let quality = 1.0 + f64::from(item.quality) / 100.0;
     let (local_add_min, local_add_max) = weapon_local_phys_adds(item);
     let local_inc = 1.0 + weapon_local_phys_inc(item) / 100.0;
@@ -146,16 +273,20 @@ pub fn weapon_item_contribution(
         0.0
     };
     let flags = data
-        .base_item(&item.base.to_string())
+        .base_item(&name)
         .and_then(|def| data.weapon_type_info(&def.item_class))
         .map(|wt| ModFlags::weapon_flags(&wt.id, &wt.flag, wt.one_hand, wt.melee))
         .unwrap_or(ModFlags::NONE);
     let (phys_min, phys_max) = if weapon_has_no_physical_damage(item) {
         (0.0, 0.0)
     } else {
+        let [min, max] = data.intrinsic_damage(&name).map_or(
+            [f64::from(w.physical_min), f64::from(w.physical_max)],
+            |damage| damage.physical,
+        );
         (
-            (f64::from(w.physical_min) + local_add_min) * local_inc * quality,
-            (f64::from(w.physical_max) + local_add_max) * local_inc * quality,
+            (min + local_add_min) * local_inc * quality,
+            (max + local_add_max) * local_inc * quality,
         )
     };
     Some(WeaponContribution {

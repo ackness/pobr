@@ -526,6 +526,10 @@ pub fn apply_past_8s_condition_implications(cfg: &mut crate::CalcConfig) {
         cfg.conditions
             .insert("ConsumedPowerChargePast8Seconds".to_string(), true);
     }
+    if cfg.condition("UsedLifeFlaskRecently") {
+        cfg.conditions
+            .insert("UsedLifeFlaskPast8Seconds".to_string(), true);
+    }
     if cfg.condition("UsedLifeFlaskPast8Seconds") || cfg.condition("UsedManaFlaskPast8Seconds") {
         cfg.conditions
             .insert("UsedFlaskPast8Seconds".to_string(), true);

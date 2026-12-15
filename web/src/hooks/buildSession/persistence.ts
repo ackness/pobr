@@ -5,6 +5,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { isUnsupportedTreeVersion } from '../../api/import';
 import { activeWorkspaceStage, createWorkspace, updateWorkspaceStage, workspaceEnvelope, type BuildWorkspace } from '../../lib/buildWorkspace';
 import { mergeLibraries, mergeWorkspaces } from '../../lib/workspaceMerge';
 import { readPreference, STORAGE } from '../../lib/sessionStorage';
@@ -30,9 +31,10 @@ export function mergeEffect(before: BuildWorkspace, after: BuildWorkspace, confl
 export interface PersistenceOptions {
   /** Written by the boot sequence once the backend reports its data version. */
   dataVersionRef: { current: string | undefined };
+  currentTreeVersionRef: { current: string | null };
 }
 
-export function useSessionPersistence({ dataVersionRef }: PersistenceOptions) {
+export function useSessionPersistence({ dataVersionRef, currentTreeVersionRef }: PersistenceOptions) {
   const [workspace, setWorkspace] = useState<BuildWorkspace | null>(null);
   const workspaceRef = useRef<BuildWorkspace | null>(null);
   const [storageFailed, setStorageFailed] = useState(false);
@@ -42,6 +44,11 @@ export function useSessionPersistence({ dataVersionRef }: PersistenceOptions) {
     recoveryBackupRef.current ??= raw;
     setWorkspaceRecovery(recoveryBackupRef.current);
   }, []);
+  const canFollowWorkspace = useCallback((workspace: BuildWorkspace, raw: string) => {
+    if (!isUnsupportedTreeVersion(activeWorkspaceStage(workspace).saved.state.treeVersion, currentTreeVersionRef.current)) return true;
+    retainWorkspaceRecovery(raw);
+    return false;
+  }, [currentTreeVersionRef, retainWorkspaceRecovery]);
   const [notes, setNotesState] = useState<string>(
     () => readPreference(STORAGE.notes) ?? '',
   );
@@ -76,8 +83,8 @@ export function useSessionPersistence({ dataVersionRef }: PersistenceOptions) {
         if (theirs && workspaceEpoch(theirs) >= epoch) {
           // Merge within one generation. An edit made before a restore can't revive its old workspace.
           if (!replaceStored) {
-            if (workspaceEpoch(theirs) > epoch) write = theirs;
-            else ({ workspace: write, conflicts } = mergeWorkspaces(base, next, theirs));
+            const candidate = workspaceEpoch(theirs) > epoch ? { workspace: theirs, conflicts: [] } : mergeWorkspaces(base, next, theirs);
+            if (canFollowWorkspace(candidate.workspace, stored)) ({ workspace: write, conflicts } = candidate);
           }
           epoch = workspaceEpoch(theirs);
           // Recovery may pause the write below; this stored revision was still consumed.
@@ -104,7 +111,7 @@ export function useSessionPersistence({ dataVersionRef }: PersistenceOptions) {
       // The stage on screen is not the stored one any more: show the stored one, after this edit is done.
       if (viewChanged || workspaceEpoch(write) !== workspaceEpoch(next)) queueMicrotask(() => refreshViewRef.current(write));
     }
-  }, [announce, retainWorkspaceRecovery]);
+  }, [announce, canFollowWorkspace, retainWorkspaceRecovery]);
   const saveToStorage = useCallback((next: BuildState, text: string, preserveVersion = false, replaceStored = false) => {
     const version = preserveVersion && workspaceRef.current
       ? activeWorkspaceStage(workspaceRef.current).saved.data_version : dataVersionRef.current;
@@ -163,7 +170,7 @@ export function useSessionPersistence({ dataVersionRef }: PersistenceOptions) {
 
   return {
     workspace, setWorkspace, workspaceRef, storageFailed, setStorageFailed,
-    workspaceRecovery, recoveryBackupRef, retainWorkspaceRecovery,
+    workspaceRecovery, recoveryBackupRef, retainWorkspaceRecovery, canFollowWorkspace,
     notes, notesRef, setNotesState, setNotes,
     importSource, setImportSource,
     stateRef,
@@ -184,7 +191,7 @@ export function useSessionPersistence({ dataVersionRef }: PersistenceOptions) {
  * library back. The stage view refresh goes through `refreshViewRef` (wired by
  * the session hook) so this listener never re-binds for it. */
 export function useFollowStoredSession(persistence: ReturnType<typeof useSessionPersistence>) {
-  const { announce, persistLibrary, persistWorkspace, retainWorkspaceRecovery,
+  const { announce, canFollowWorkspace, persistLibrary, persistWorkspace, retainWorkspaceRecovery,
     workspaceRef, syncedRef, libraryRef, librarySyncedRef, setLibrary, setWorkspace, refreshViewRef } = persistence;
   useEffect(() => {
     const onStorage = (event: StorageEvent) => {
@@ -221,6 +228,7 @@ export function useFollowStoredSession(persistence: ReturnType<typeof useSession
       }
       const replaced = epoch > workspaceEpoch(base);
       const { workspace: merged, conflicts } = replaced ? { workspace: theirs, conflicts: [] } : mergeWorkspaces(base, mine, theirs);
+      if (!canFollowWorkspace(merged, raw)) return;
       syncedRef.current = { raw: stored, library: theirs };
       if (!replaced && sameValue(libraryContent(merged), libraryContent(mine))) return;
       const { viewChanged, kind } = mergeEffect(mine, merged, conflicts);
@@ -233,6 +241,6 @@ export function useFollowStoredSession(persistence: ReturnType<typeof useSession
     };
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);
-  }, [announce, persistLibrary, persistWorkspace, retainWorkspaceRecovery,
+  }, [announce, canFollowWorkspace, persistLibrary, persistWorkspace, retainWorkspaceRecovery,
     workspaceRef, syncedRef, libraryRef, librarySyncedRef, setLibrary, setWorkspace, refreshViewRef]);
 }

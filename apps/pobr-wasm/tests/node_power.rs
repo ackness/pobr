@@ -1,5 +1,8 @@
-//! Integration test for the tree node power heatmap (a real ninja build):
+//! Integration test for the tree node power heatmap (a current reference build):
 //! BFS depth gating plus non-all-zero single-node trial-allocation deltas.
+
+#[path = "support/current_builds.rs"]
+mod current_builds;
 
 use pobr_gamedata::repo_data_root;
 use serde_json::{Value, json};
@@ -9,12 +12,7 @@ fn node_power_within_depth_and_finds_positive_nodes() {
     let dir = repo_data_root().join(pobr_gamedata::data_version());
     pobr_wasm::init_data_from_dir(dir.to_str().unwrap()).expect("init data");
 
-    let repo_root = repo_data_root();
-    let repo_root = repo_root.parent().expect("repo root");
-    let code = std::fs::read_to_string(repo_root.join("examples/poe-ninja/2.txt"))
-        .expect("ninja code")
-        .trim()
-        .to_string();
+    let code = current_builds::code(current_builds::FROST_BOMB);
 
     let request = json!({
         "request": { "pob_code": code },

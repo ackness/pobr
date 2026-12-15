@@ -42,6 +42,113 @@ fn close(actual: f64, expected: f64) {
 }
 
 #[test]
+fn sustained_flammability_is_a_separate_same_target_assumption() {
+    let data = data();
+    let run = |input: &str| calc(&build("FireballPlayer", "", input), &data, &[]);
+    let first = run("");
+    let ignited = run(r#"<Input name="conditionEnemyIgnited" boolean="true"/>"#);
+    let repeated = run(r#"<Input name="conditionSustainedFlammability" boolean="true"/>"#);
+    let disabled = run(r#"<Input name="conditionSustainedFlammability" boolean="false"/>"#);
+    let ignite = |out: &OutputTable| {
+        out.ailment_terms
+            .iter()
+            .find(|(kind, _)| *kind == pobr_data::prelude::AilmentType::Ignite)
+            .unwrap()
+            .1
+            .passes[0]
+            .1
+    };
+    let single = ignite(&first);
+    assert!(single.apply_chance > 0.0 && single.apply_chance < 1.0);
+    close(ignite(&disabled).apply_chance, single.apply_chance);
+    close(ignite(&ignited).apply_chance, single.apply_chance);
+    let sustained = ignite(&repeated);
+    assert!(sustained.apply_chance > single.apply_chance);
+    close(single.prior_flammability, 0.0);
+    close(
+        sustained.prior_flammability,
+        (single.hits_per_second * single.hit_chance * 8.0 - 1.0) * single.apply_chance * 100.0,
+    );
+    let placeholder = run(r#"<Placeholder name="conditionSustainedFlammability" boolean="true"/>"#);
+    close(ignite(&placeholder).prior_flammability, 0.0);
+    let supported = parse_build(&format!(
+        r#"<PathOfBuilding2><Build level="80" className="Sorceress" mainSocketGroup="1"/>
+        <Skills><Skill>{}{}</Skill></Skills>
+        <Config><Input name="conditionSustainedFlammability" boolean="true"/></Config>
+        </PathOfBuilding2>"#,
+        gem("FireballPlayer"),
+        gem("SupportElementalFocusPlayer")
+    ))
+    .unwrap();
+    let no_ignite = calc(&supported, &data, &[]);
+    assert!(no_ignite.dps > 0.0);
+    close(no_ignite.ignite_dps, 0.0);
+    close(sustained.duration, single.duration);
+    close(first.dps, repeated.dps);
+    close(first.action_rate, repeated.action_rate);
+    close(first.shock_chance, repeated.shock_chance);
+    assert!(repeated.ignite_dps > first.ignite_dps);
+}
+
+#[test]
+fn earthshatter_quality_reads_explicit_pillars_for_hits_only() {
+    use pobr_build::calculate_with_data_session;
+    use pobr_rules::rules::config_interpreter::ConfigInputValue;
+
+    let data = data();
+    let options = DataOrchestratorOptions {
+        extra_modifier_texts: vec!["100% chance to Poison on Hit".into()],
+        ..Default::default()
+    };
+    for selected_set in [1, 2] {
+        let mut build = parse_build(&format!(
+            r#"<PathOfBuilding2>
+<Build level="80" className="Warrior" mainSocketGroup="1"/>
+<Skills><Skill mainActiveSkill="1"><Gem skillId="EarthshatterPlayer" statSetIndex="{selected_set}" level="20" quality="20" enabled="true"/></Skill></Skills>
+<Items activeItemSet="1"><Item id="1">Rarity: NORMAL
+Wooden Club
+Implicits: 0
+</Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet></Items>
+</PathOfBuilding2>"#
+        ))
+        .unwrap();
+        let limit = data
+            .effect_stats("EarthshatterPlayer", 20, 0, Some(selected_set))
+            .base
+            .into_iter()
+            .find(|stat| stat.stat == "spike_slam_max_spikes")
+            .unwrap()
+            .value;
+        assert!(limit > 4.0);
+        let plain = calculate_with_data_session(&build, data, &options).unwrap();
+        assert!(plain.output().total_hit_avg > 0.0);
+        assert!(plain.output().poison_dps > 0.0);
+
+        for (requested, count) in [(0.0, 0.0), (4.0, 4.0), (999.0, limit), (2.5, 0.0)] {
+            build.config.raw_inputs.values.insert(
+                "multiplierEarthshatterPillars".into(),
+                ConfigInputValue::Number(requested),
+            );
+            let result = calculate_with_data_session(&build, data, &options).unwrap();
+            close(result.config().multiplier("EarthshatterPillars"), count);
+            close(
+                result.output().total_hit_avg / plain.output().total_hit_avg,
+                1.0 + 0.06 * count,
+            );
+            close(result.output().poison_dps, plain.output().poison_dps);
+            close(result.output().action_rate, plain.output().action_rate);
+            if count > 0.0 {
+                assert!(result.hit_damage_mods(0, &[]).shared.iter().any(|row| {
+                    row.modifier.name.as_str() == "EarthshatterPillarHitDamage"
+                        && row.active
+                        && row.value == Some(6.0 * count)
+                }));
+            }
+        }
+    }
+}
+
+#[test]
 fn arc_remaining_chain_quality_scales_the_selected_hit() {
     use pobr_build::calculate_with_data_session;
     use pobr_data::passive_tree::NodeId;

@@ -47,7 +47,7 @@ class WorkflowTests(unittest.TestCase):
         self.write("data/test/generated/special_derived.json", "{}")
         self.write("data/test/generated/special_vendor.json", "{}")
         self.write("data/overlay-common/special_mods.json", "{}")
-        self.write("examples/demo-bd-test/builds/sample/decoded.xml", "<Build/>")
+        self.write("examples/reference-builds/current/builds/sample/decoded.xml", "<Build/>")
         self.write("bin/cargo", '''#!/usr/bin/env python3
 import json, os, pathlib, sys
 args = sys.argv[1:]
@@ -331,7 +331,7 @@ sys.exit(int(os.environ.get("MISE_EXIT", "0")))
             (["diagnose"], "usage: mise run diagnose <build dir | code file | committed build name fragment>\n"),
             (["diagnose", "--x"], "usage: mise run diagnose <build dir | code file | committed build name fragment>\n"),
             (["compare", "--refresh"], "usage: mise run compare <build dir | code file | committed build name fragment> [Stat ...] [--refresh]\n"),
-            (["accuracy", "--x"], "usage: mise run accuracy [dir of */code.txt; default: totals of every committed set]\n"),
+            (["accuracy", "--x"], "usage: mise run accuracy [dir of */code.txt; default: the current reference corpus]\n"),
             (["lookup"], "usage: mise run lookup <skill id | stat id | base item | passive node | unique> [--level N] [--version V]\n"),
             (["snapshot:record", "x"], "usage: mise run snapshot:<record|report>\n"),
         ]
@@ -983,17 +983,18 @@ class ReferenceBuildSelectionTests(unittest.TestCase):
         self.assertEqual(self.fetch.ascendancies(["Witch", "Lich", "Monk", "Invoker"]),
                          ["Invoker", "Lich"])
 
-    def test_committed_characters_are_read_from_every_set(self):
+    def test_committed_characters_are_read_only_from_the_supplied_corpus(self):
         with tempfile.TemporaryDirectory() as temp:
-            examples = Path(temp)
-            for corpus, account in (("one/builds/x", "a"), ("two/nested/builds/y", "b")):
-                folder = examples / corpus
+            root = Path(temp)
+            for path, account in (("current/builds/x", "a"), ("current/builds/y", "b"),
+                                  ("elsewhere/builds/z", "c")):
+                folder = root / path
                 folder.mkdir(parents=True)
                 (folder / "meta.json").write_text(json.dumps(
                     {"source": {"account": account, "character": "name"}}), encoding="utf-8")
-            (examples / "one/builds/z").mkdir()
-            (examples / "one/builds/z/meta.json").write_text("{}", encoding="utf-8")
-            self.assertEqual(self.fetch.committed_characters(examples),
+            (root / "current/builds/no-source").mkdir()
+            (root / "current/builds/no-source/meta.json").write_text("{}", encoding="utf-8")
+            self.assertEqual(self.fetch.committed_characters(root / "current/builds"),
                              {("a", "name"), ("b", "name")})
 
 
@@ -1365,6 +1366,52 @@ class TriageTests(unittest.TestCase):
 
         self.triage = triage
 
+    def test_current_corpus_matches_the_active_patch_family_and_validation_record(self):
+        import hashlib
+        from collections import Counter
+
+        corpus = REPO / self.triage.CURRENT_BUILDS
+        record = json.loads((corpus.parent / "validation.json").read_text(encoding="utf-8"))
+        patch = (REPO / "data/CURRENT").read_text(encoding="utf-8").strip()
+        family = ".".join(patch.split(".")[:2])
+        hashes, ascendancies = set(), Counter()
+        builds = self.triage.build_dirs(self.triage.DEFAULT_SETS)
+        self.assertTrue(builds)
+        self.assertEqual(len(builds), record["build_codes"])
+        for _, folder in builds:
+            with self.subTest(build=folder.name):
+                meta = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
+                code = (folder / "code.txt").read_text(encoding="utf-8").strip()
+                digest = hashlib.sha256(code.encode()).hexdigest()
+                self.assertEqual(digest, meta["pob"]["code_sha256"])
+                self.assertNotIn(digest, hashes)
+                hashes.add(digest)
+                self.assertEqual(meta["source"]["game_version"], family)
+                xml = ET.fromstring(self.triage.compare.decode_code(code))
+                versions = {spec.get("treeVersion") for spec in xml.findall("./Tree/Spec")}
+                self.assertEqual(versions, {family.replace(".", "_")})
+                ascendancy = xml.find("Build").get("ascendClassName")
+                self.assertEqual(ascendancy, meta["character"]["ascendancy"])
+                ascendancies[ascendancy] += 1
+        self.assertEqual(len(hashes), record["distinct_code_hashes"])
+        self.assertEqual(dict(ascendancies), record["per_ascendancy"])
+
+    def test_triage_json_identifies_both_calculators_and_the_input(self):
+        import hashlib
+
+        xml = "<PathOfBuilding/>"
+        result = self.triage.analyse("build", "set", {"data_version": "test-patch"}, {}, xml, [])
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.object(self.triage, "build_dirs", return_value=[("set", Path(tmp))]), \
+                patch.object(self.triage, "run_all", return_value=([result], [], "pob2-revision")), \
+                contextlib.redirect_stdout(io.StringIO()):
+            path = Path(tmp) / "report.json"
+            self.assertEqual(self.triage.main(["--json", str(path)]), 0)
+            report = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(report["vendor_commit"], "pob2-revision")
+        self.assertEqual(report["results"][0]["data_version"], "test-patch")
+        self.assertEqual(report["results"][0]["xml_sha256"], hashlib.sha256(xml.encode()).hexdigest())
+
     def test_beyond_pob2_aggregates_rule_impact_without_conflating_agreement(self):
         results = []
         for changed in [2, 0, 3]:
@@ -1497,10 +1544,21 @@ class TriageTests(unittest.TestCase):
                          template("19% Chance to gain a Charge"))
         self.assertEqual(template("Config: +1.5% to all Resistances"), "#% to all Resistances")
 
-    def test_the_holdout_set_is_not_triaged(self):
-        with self.assertRaises(SystemExit) as raised:
-            self.triage.build_dirs(["examples/reference-builds/holdout/builds"])
-        self.assertIn("mise run accuracy", str(raised.exception))
+    def test_triage_uses_current_by_default_and_accepts_explicit_external_builds(self):
+        with tempfile.TemporaryDirectory() as repo, tempfile.TemporaryDirectory() as external:
+            repo = Path(repo)
+            corpus = "examples/reference-builds/current/builds"
+            current = repo / corpus / "current-example"
+            custom = Path(external) / "custom-example"
+            for folder in (current, custom):
+                folder.mkdir(parents=True)
+                (folder / "code.txt").write_text("synthetic code")
+            with patch.object(self.triage, "REPO", repo):
+                self.assertEqual(self.triage.build_dirs(self.triage.DEFAULT_SETS), [(corpus, current)])
+                self.assertEqual(self.triage.build_dirs([custom]), [(external, custom)])
+                self.assertEqual(self.triage.build_dirs([external]), [(external, custom)])
+                with self.assertRaisesRegex(SystemExit, "no such set or build directory"):
+                    self.triage.build_dirs(["missing"])
 
     def test_skills_meet_by_id_and_pob2_name(self):
         key = self.triage.skill_key
@@ -2084,6 +2142,7 @@ class SkillSweepTests(unittest.TestCase):
         root = REPO / "data"
         cls.data = root / (root / "CURRENT").read_text().strip()
         cls.bases = cls.sweep.read_json(cls.data / "base/base_items.json")
+        cls.tree_version = cls.sweep.active_tree_version(cls.data)
         # Fixed oracle identities make XML tests independent of the vendor checkout.
         cls.vendor_gems = {
             "FireballPlayer": [{"gameId": "Metadata/Items/Gem/SkillGemFireball",
@@ -2100,12 +2159,13 @@ class SkillSweepTests(unittest.TestCase):
         return next(c for c in self.cases if c["skill_id"] == effect_id)
 
     def test_fireball_uses_real_export_identity_and_explicit_main_selection(self):
-        xml, equipment = self.sweep.synthetic_xml(self.case("FireballPlayer"), self.bases)
+        xml, equipment = self.sweep.synthetic_xml(self.case("FireballPlayer"), self.bases, self.tree_version)
         root = ET.fromstring(xml)
         self.assertEqual(root.tag, "PathOfBuilding2")
         self.assertEqual(root.find("Build").get("level"), "90")
         self.assertEqual(root.find("Build").get("mainSocketGroup"), "1")
         self.assertEqual(root.find("Tree/Spec").get("classId"), "1")
+        self.assertEqual(root.find("Tree/Spec").get("treeVersion"), self.tree_version)
         skill = root.find("Skills/SkillSet/Skill")
         self.assertEqual(skill.get("mainActiveSkill"), "1")
         self.assertEqual(skill.get("mainActiveSkillCalcs"), "1")
@@ -2120,7 +2180,7 @@ class SkillSweepTests(unittest.TestCase):
         self.assertEqual(zlib.decompress(base64.urlsafe_b64decode(encoded)).decode(), xml)
 
     def test_attack_uses_a_normal_data_base_and_matching_equipped_slot(self):
-        xml, equipment = self.sweep.synthetic_xml(self.case("IceStrikePlayer"), self.bases)
+        xml, equipment = self.sweep.synthetic_xml(self.case("IceStrikePlayer"), self.bases, self.tree_version)
         root = ET.fromstring(xml)
         self.assertEqual(equipment[0]["item_class"], "Warstaff")
         item = root.find("Items/Item")
@@ -2134,7 +2194,7 @@ class SkillSweepTests(unittest.TestCase):
     def test_non_attack_shapeshift_skill_gets_its_required_weapon(self):
         case = self.case("WolfArcticHowlPlayer")
         self.assertNotIn("Attack", case["skill_types"])
-        xml, equipment = self.sweep.synthetic_xml(case, self.bases)
+        xml, equipment = self.sweep.synthetic_xml(case, self.bases, self.tree_version)
         self.assertEqual(equipment[0]["item_class"], "Talisman")
         self.assertEqual(ET.fromstring(xml).find("Items/ItemSet/Slot").get("name"), "Weapon 1")
 
@@ -2158,7 +2218,7 @@ class SkillSweepTests(unittest.TestCase):
                             and not c["is_primary"])
                 self.assertEqual((shot["active_skill_index"], primary["active_skill_index"]), (1, 2))
                 self.assertIn("CrossbowSkill", shot["skill_types"])
-                xml, equipment = self.sweep.synthetic_xml(shot, self.bases)
+                xml, equipment = self.sweep.synthetic_xml(shot, self.bases, self.tree_version)
                 skill = ET.fromstring(xml).find("Skills/SkillSet/Skill")
                 self.assertEqual(skill.get("mainActiveSkill"), "1")
                 self.assertEqual(skill.get("mainActiveSkillCalcs"), "1")
@@ -2179,7 +2239,7 @@ class SkillSweepTests(unittest.TestCase):
                 self.assertFalse(active["is_primary"])
                 self.assertEqual(active["primary_skill_id"], primary_id)
                 self.assertEqual((active["active_skill_index"], primary["active_skill_index"]), (1, 2))
-                xml, _ = self.sweep.synthetic_xml(active, self.bases)
+                xml, _ = self.sweep.synthetic_xml(active, self.bases, self.tree_version)
                 self.assertEqual(ET.fromstring(xml).find("Skills/SkillSet/Skill/Gem").get("skillId"), primary_id)
 
     def test_missing_originating_gem_is_not_counted_as_vendor_supported(self):
@@ -2194,7 +2254,7 @@ class SkillSweepTests(unittest.TestCase):
         self.assertEqual(self.sweep.summarize([{**row, "is_primary": True}])["vendor_supported"], 1)
 
     def test_unknown_vendor_gem_uses_effect_id_without_invalid_gem_id(self):
-        xml, _ = self.sweep.synthetic_xml(self.case("Melee1HAxePlayer"), self.bases)
+        xml, _ = self.sweep.synthetic_xml(self.case("Melee1HAxePlayer"), self.bases, self.tree_version)
         gem = ET.fromstring(xml).find("Skills/SkillSet/Skill/Gem")
         self.assertEqual(gem.get("skillId"), "Melee1HAxePlayer")
         self.assertIsNone(gem.get("gemId"))
@@ -2212,7 +2272,7 @@ class SkillSweepTests(unittest.TestCase):
     def test_every_case_generates_a_valid_build_without_oracle(self):
         for case in self.cases:
             with self.subTest(skill=case["skill_id"]):
-                xml, equipment = self.sweep.synthetic_xml(case, self.bases)
+                xml, equipment = self.sweep.synthetic_xml(case, self.bases, self.tree_version)
                 root = ET.fromstring(xml)
                 self.assertEqual(len(root.findall("Skills/SkillSet/Skill/Gem")), 1)
                 self.assertEqual(len(root.findall("Items/Item")), len(equipment))
@@ -2368,17 +2428,17 @@ class SkillSweepTests(unittest.TestCase):
                   "main_skill": {"skill_id": "FireballPlayer", "combined_dps": 100}}
         with tempfile.TemporaryDirectory() as temp, patch.object(self.sweep, "CACHE", Path(temp)):
             with patch.object(self.sweep, "run", side_effect=[json.dumps(engine), json.dumps(oracle)]) as run:
-                first = self.sweep.measure(case, self.bases, Path("pobr"), "commit", b"wrapper", False)
+                first = self.sweep.measure(case, self.bases, self.tree_version, Path("pobr"), "commit", b"wrapper", False)
                 self.assertEqual(run.call_count, 2)
                 self.assertFalse(first["oracle_cached"])
             with patch.object(self.sweep, "run", return_value="{}") as run:
-                second = self.sweep.measure(case, self.bases, Path("pobr"), "commit", b"wrapper", False)
+                second = self.sweep.measure(case, self.bases, self.tree_version, Path("pobr"), "commit", b"wrapper", False)
                 self.assertEqual(run.call_count, 1)
                 self.assertEqual(second["classification"], "error")
                 self.assertTrue(second["oracle_cached"])
                 self.assertEqual(second["pob2"]["main_skill"], "FireballPlayer")
             with patch.object(self.sweep, "run", side_effect=[json.dumps(engine), json.dumps(oracle)]) as run:
-                refreshed = self.sweep.measure(case, self.bases, Path("pobr"), "commit", b"wrapper", True)
+                refreshed = self.sweep.measure(case, self.bases, self.tree_version, Path("pobr"), "commit", b"wrapper", True)
                 self.assertEqual(run.call_count, 2)
                 self.assertFalse(refreshed["oracle_cached"])
 
@@ -2641,15 +2701,15 @@ class OutputCoverageTests(unittest.TestCase):
         self.assertIsNone(self.coverage.number("inf"))
         json.dumps(row, allow_nan=False)
 
-    def test_holdout_and_nested_holdout_are_rejected(self):
+    def test_explicit_code_set_and_nested_builds_are_deduplicated(self):
         with tempfile.TemporaryDirectory() as root:
-            path = Path(root) / "holdout" / "build"
-            path.mkdir(parents=True)
-            (path / "code.txt").write_text("example")
-            with self.assertRaisesRegex(ValueError, "holdout"):
-                self.coverage.build_files([path])
-            with self.assertRaisesRegex(ValueError, "holdout"):
-                self.coverage.build_files([Path(root)])
+            root = Path(root)
+            code = root / "custom" / "build" / "code.txt"
+            code.parent.mkdir(parents=True)
+            code.write_text("example")
+            self.assertEqual(self.coverage.build_files([root, code.parent, code]), [code])
+            with self.assertRaisesRegex(ValueError, "no builds"):
+                self.coverage.build_files([root / "missing"])
 
     def test_spirit_pool_cap_is_explained_without_changing_agreement(self):
         # Bonestorm's skills reserve 100 + 54 + 60 + 30 = 244, in a pool of

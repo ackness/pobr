@@ -1,6 +1,9 @@
 //! Native calculation-only tracking comparison. No JSON response cache or network.
 //! Run: cargo test -p pobr-wasm --features diagnostics --test config_context_timing -- --ignored --nocapture
 
+#[path = "support/current_builds.rs"]
+mod current_builds;
+
 use pobr_build::calc_orchestrator::calculate_with_data_session_tracked;
 use pobr_build::{BuildData, DataOrchestratorOptions, calculate_with_data_session};
 use std::hint::black_box;
@@ -16,14 +19,8 @@ fn median(samples: &mut [Duration; 5]) -> f64 {
 fn compare_config_context_tracking() {
     let game = pobr_gamedata::GameData::new(pobr_gamedata::current_data_dir());
     let data = BuildData::load(&game).expect("data");
-    let root = pobr_gamedata::repo_data_root().join("../examples/wasm-benchmark/builds");
-    let mut paths: Vec<_> = std::fs::read_dir(root)
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .filter(|path| path.join("code.txt").is_file())
-        .collect();
-    paths.sort();
-    assert_eq!(paths.len(), 8);
+    let paths = current_builds::directories();
+    assert_eq!(paths.len(), 21);
     // Same options as a web { pob_code } request, with no Full DPS roll-up.
     let options = DataOrchestratorOptions {
         mode_effective: true,

@@ -9,7 +9,7 @@
 //! - [`build`] — [`Build`] in-memory state (uses REAL `pobr_data` types + a simplified [`SocketGroup`]).
 //! - [`xml_serde`] — PoB Build XML header parsing (quick-xml).
 //! - [`xml_write`] — deterministic PoB Build XML export from edit state.
-//! - [`build_file`] — decoded build DTOs, legacy China-server `.build` decoder, and `.build`/WeGame dispatch.
+//! - [`build_file`] — decoded build DTOs and Build Planner / WeGame dispatch.
 //! - [`planner_file`] — game planner `.build` import/export interpretation (grammar, validation, hints).
 //! - [`wegame`] — public WeGame share and trade/profile item JSON import domain.
 //! - [`item_edit`] — shared item augment, rune reforge, unique draft, and crafting orchestration.
@@ -55,7 +55,6 @@ pub mod planner_file;
 pub mod provenance;
 pub mod snapshot;
 pub mod support;
-pub mod tree_convert;
 pub mod usage;
 pub mod web_data;
 pub mod wegame;
@@ -96,9 +95,10 @@ pub use loadout::{
 pub use snapshot::BuildSnapshot;
 pub use xml_build::{
     RawItemsView, default_quest_stat_reward_texts, default_true_condition_keys, import_build,
-    import_build_from_code, import_build_with_allocated_nodes, parse_build, parse_build_from_code,
-    parse_build_sets, parse_build_with_allocated_nodes, parse_custom_modifier_blocks, parse_notes,
-    parse_raw_items_view, quest_reward_lines, radius_jewel_from_text,
+    import_build_from_code, import_build_from_code_with_classes, import_build_with_allocated_nodes,
+    parse_build, parse_build_from_code, parse_build_sets, parse_build_with_allocated_nodes,
+    parse_custom_modifier_blocks, parse_notes, parse_raw_items_view, quest_reward_lines,
+    radius_jewel_from_text,
 };
 pub use xml_merge::{
     SetKind, duplicate_set, manage_named_set, merge_active_sets, remove_set, rename_set,

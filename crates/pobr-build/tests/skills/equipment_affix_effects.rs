@@ -266,8 +266,7 @@ fn granted_jewel_sockets_follow_selected_tree_data_after_renumbering() {
         .unwrap();
         nodes.insert(skill, node);
     }
-    data.versioned_passive_nodes
-        .insert("future_tree".into(), nodes);
+    data.passive_nodes = nodes;
     let xml = |allocated: &str, count: usize, grant: &str, version: &str| {
         format!(
             r#"<PathOfBuilding2><Build level="85" className="Warrior"/>
@@ -305,34 +304,27 @@ Implicits: 0
         let build = pobr_build::parse_build(&xml(allocated, count, grant, version)).unwrap();
         run(&build, &data).output().life
     };
-    let baseline = life("1234", 0, "", "future_tree");
-    let mut direct = pobr_build::parse_build(&xml("1234", 0, "", "future_tree")).unwrap();
+    let baseline = life("1234", 0, "", "1_0");
+    let mut direct = pobr_build::parse_build(&xml("1234", 0, "", "1_0")).unwrap();
     direct.jewels.push((
         pobr_build::build::JewelSocket::Tree,
         item("Ruby", &["+100 to maximum Life"]),
     ));
     let life_scale = (run(&direct, &data).output().life - baseline) / 100.0;
     assert!(life_scale > 0.0);
+    close(life("1234", 1, "", "1_0") - baseline, 11.0 * life_scale);
+    close(life("1234", 99, "", "1_0") - baseline, 34.0 * life_scale);
+    close(life("", 2, "", "1_0"), baseline);
     close(
-        life("1234", 1, "", "future_tree") - baseline,
-        11.0 * life_scale,
-    );
-    close(
-        life("1234", 99, "", "future_tree") - baseline,
-        34.0 * life_scale,
-    );
-    close(life("", 2, "", "future_tree"), baseline);
-    close(
-        life("1234", 2, "Allocates Future Gift", "future_tree") - baseline,
+        life("1234", 2, "Allocates Future Gift", "1_0") - baseline,
         81.0 * life_scale,
     );
-    close(
-        life("1234", 2, "Allocates Future Gift", "unknown_tree"),
-        baseline,
+    assert!(
+        pobr_build::parse_build(&xml("1234", 2, "Allocates Future Gift", "unknown_tree")).is_err()
     );
     // A jewel allocates a socket as an item does (a Megalomaniac's
     // "Allocates Zarokh's Gift").
-    let by_jewel = xml("1234", 2, "", "future_tree").replace(
+    let by_jewel = xml("1234", 2, "", "1_0").replace(
         "Allocates 2 Sinister Jewel sockets",
         "Allocates 2 Sinister Jewel sockets\nAllocates Future Gift",
     );
@@ -345,9 +337,9 @@ Implicits: 0
     );
     // An inactive tree can reuse the same socket with another item. Neither
     // XML calculation nor the editable view may mix its jewels into this set.
-    let first = xml("1234", 1, "", "future_tree").replace(
+    let first = xml("1234", 1, "", "1_0").replace(
         "</Spec></Tree>",
-        "</Spec><Spec nodes=\"900001\" treeVersion=\"future_tree\"><Sockets><Socket nodeId=\"900001\" itemId=\"4\"/></Sockets></Spec></Tree>",
+        "</Spec><Spec nodes=\"900001\" treeVersion=\"1_0\"><Sockets><Socket nodeId=\"900001\" itemId=\"4\"/></Sockets></Spec></Tree>",
     );
     close(
         run(&pobr_build::parse_build(&first).unwrap(), &data)
@@ -1146,18 +1138,14 @@ fn time_lost_jewels_use_selected_geometry_radius_upgrades_and_combined_effects()
             "skill": skill, "id": format!("fixture_{skill}"), "kind": kind, "x": x, "y": 0.0, "stats": stats
         })).unwrap());
     }
-    // The current tree deliberately has different coordinates. The request must
-    // select the historical geometry instead of borrowing current node positions.
-    data.passive_nodes = nodes.clone();
-    data.passive_nodes.get_mut(&900012).unwrap().x = Some(100.0);
-    data.versioned_passive_nodes.insert("9_10".into(), nodes);
+    data.passive_nodes = nodes;
     let mut base = build("SparkPlayer").with_tree(pobr_data::passive_tree::PassiveTreeSpec {
         allocated_nodes: (900010..=900015)
             .map(pobr_data::passive_tree::NodeId)
             .collect(),
         ..Default::default()
     });
-    base.tree_version = Some("9_10".into());
+    base.tree_version = Some("1_0".into());
     let baseline = run(&base, &data).output().life;
     let life_scale = (run(
         &base.clone().set_item(
@@ -1648,27 +1636,36 @@ fn an_item_granting_unholy_might_gains_chaos_damage() {
 
 #[test]
 fn virtuous_barrier_counts_purity_of_fires_attribute_requirement() {
-    let data = data();
-    let imported = pobr_build::import_build_from_code(include_str!(
-        "../../../../examples/reference-builds/tuned/builds/ninja-2026-10-13-mercenary-gemling-legionnaire-twister-682f26ed1957/code.txt"
-    ))
-    .unwrap();
-    let result = calculate_with_data_session(
-        &imported.build,
-        &data,
-        &DataOrchestratorOptions::against_reference_enemy(),
-    )
-    .unwrap();
-    // The skill text counts skills requiring Intelligence, including the
-    // sceptre's Purity of Fire: base 3 + Purity + Herald of Ice + Ghost Dance
-    // + Trinity = 7 motes. Base 5% + floor(19 quality * 0.125) = 7% per mote.
-    // The ring adds another 23% regeneration rate: 49 + 23 = 72% total.
+    let xml = r#"<PathOfBuilding2>
+<Build level="90" className="Mercenary" ascendClassName="Gemling Legionnaire" mainSocketGroup="1"/>
+<Skills>
+<Skill><Gem gemId="Metadata/Items/Gems/SkillGemAscendancyVirtuousBarrier" skillId="VirtuousBarrierPlayer" level="20" quality="19"/></Skill>
+{purity}
+</Skills></PathOfBuilding2>"#;
+    let options = DataOrchestratorOptions {
+        extra_modifier_texts: vec![
+            "23% increased Life Regeneration Rate".into(),
+            "Regenerate 100 Life per second".into(),
+        ],
+        ..DataOrchestratorOptions::against_reference_enemy()
+    };
+    let calculate = |purity| {
+        let build = pobr_build::parse_build(&xml.replace("{purity}", purity)).unwrap();
+        calculate_with_data_session(&build, data(), &options).unwrap()
+    };
+    let base = calculate("");
+    let result = calculate(
+        r#"<Skill><Gem gemId="Metadata/Items/Gems/SkillGemPurityOfFire" skillId="PurityOfFirePlayer" level="1"/></Skill>"#,
+    );
+    // Purity of Fire requires Intelligence and Strength, so it adds one
+    // Intelligence mote. Each mote grants 5 + floor(19 * 0.125) = 7% regeneration rate.
+    close(base.config().multipliers["IntelligenceMoteSkillCount"], 3.0);
     close(
         result.config().multipliers["IntelligenceMoteSkillCount"],
-        7.0,
+        4.0,
     );
-    close(result.stat_totals("LifeRegen").1, 72.0);
-    assert!((result.output().life_regen_recovery - 110.3391).abs() < 0.0001);
+    close(result.stat_totals("LifeRegen").1, 51.0);
+    close(result.output().life_regen_recovery, 151.0);
 }
 
 #[test]
@@ -1706,27 +1703,49 @@ fn spell_echo_area_uses_the_selected_repeat_view() {
 }
 
 #[test]
-fn chaos_max_hit_uses_the_imported_tacati_resistance() {
-    let data = data();
-    let imported = pobr_build::import_build_from_code(include_str!(
-        "../../../../examples/reference-builds/tuned/builds/ninja-2026-10-14-warrior-smith-of-kitava-shield-wall-fb03d7dce08e/code.txt"
-    ))
-    .unwrap();
-    let result = calculate_with_data_session(
-        &imported.build,
-        &data,
-        &DataOrchestratorOptions::against_reference_enemy(),
-    )
-    .unwrap();
-    // The boots say +11% Chaos Resistance from Tacati and +53% on the
-    // item, not the socketable catalog's current +13%. A 386 Chaos hit
-    // therefore deals 386 * (1 - 0.64) = 138.96, rather than 131.24.
+fn chaos_max_hit_uses_the_imported_tacati_resistance_and_ward() {
+    let xml = r#"<PathOfBuilding2>
+<Build level="1" className="Warrior"/>
+<Items activeItemSet="1">
+<Item id="1">Rarity: RARE
+Test Boots
+Leather Boots
+Sockets: S
+Rune: Soul Core of Tacati
+Implicits: 1
+{enchant}{rune}+13% to Chaos Resistance
++51% to Chaos Resistance
+</Item>
+<ItemSet id="1"><Slot name="Boots" itemId="1"/></ItemSet>
+</Items></PathOfBuilding2>"#;
+    let build = pobr_build::parse_build(xml).unwrap();
+    let options = DataOrchestratorOptions {
+        inject_character_base: false,
+        extra_modifier_texts: vec!["+200 to maximum Runic Ward".into()],
+        base_input: MinimalInput {
+            base_life: 1000.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let calculate = |options| calculate_with_data_session(&build, data(), options).unwrap();
+    let result = calculate(&options);
     close(result.output().chaos_resistance, 64.0);
-    close(result.ehp_terms().unwrap().taken_hit[4], 138.96);
-    // The Brass Dome's 117 base + 991 local Ward (1.0.0.1 Runeforged Champion Cuirass),
-    // with its sockets and quality, contributes to 2401 Ward, which must remain in the max-hit pool.
-    close(result.output().ward, 2401.0);
-    close(result.output().chaos_max_hit, 8665.0);
+    close(result.output().ward, 200.0);
+    let without_ward = DataOrchestratorOptions {
+        extra_modifier_texts: vec![],
+        ..options.clone()
+    };
+    let no_ward = calculate(&without_ward);
+    for (session, ward) in [(&result, 200.0), (&no_ward, 0.0)] {
+        let terms = session.ehp_terms().unwrap();
+        let chaos = pobr_data::constants::DamageType::Chaos as usize;
+        close(terms.taken_hit[chaos], terms.enemy_damage[chaos] * 0.36);
+        assert_eq!(
+            session.output().chaos_max_hit,
+            ((session.output().life + ward) / 0.36).round(),
+        );
+    }
 }
 
 #[test]
@@ -2165,5 +2184,168 @@ fn blade_catcher_mitigates_only_enemy_critical_hits() {
             .mitigation
             .effective_applied_armour[0],
         12500.0,
+    );
+}
+
+#[test]
+fn feedback_gear_flask_rage_is_a_single_expiry_and_glory_stays_in_the_ledger() {
+    use pobr_build::usage::{LineStatus, line_usage};
+
+    let data = data();
+    let options = DataOrchestratorOptions::default();
+    let plain = build("FireballPlayer");
+    let base_strength = run(&plain, data).output().strength;
+    for (rage, first, second) in [
+        (
+            "Gain 25 Rage when any Life Flask effect ends if you have at least 200 Strength",
+            "Skills which require Glory generate 10 Glory every",
+            "second if you have used a Life Flask Recently",
+        ),
+        (
+            "你拥有至少 200 点力量时，任意生命药剂效果结束时获得 25 点怒火",
+            "若你近期使用过生命药剂，",
+            "需要荣耀的技能每秒产生 10 点荣耀",
+        ),
+    ] {
+        for (strength, expected) in [(199.0, 0.0), (200.0, 25.0)] {
+            let strength_mod = format!("+{} to Strength", strength - base_strength);
+            let equipped = plain.clone().set_item(
+                EquipmentSlot::Belt,
+                item("Rawhide Belt", &[&strength_mod, rage, first, second]),
+            );
+            let result = pobr_build::diagnose(&equipped, data, &options).unwrap();
+            let out = result.session.output();
+            assert_eq!(out.strength, strength);
+            assert_eq!(out.action_effects.rage_on_life_flask_expiry, expected);
+            assert_eq!(out.rage, 0.0);
+            let ledger = line_usage(&result, &equipped, data);
+            let joined = format!("{first}\n{second}");
+            let wrapped = ledger
+                .lines
+                .iter()
+                .find(|row| row.text.as_deref() == Some(joined.as_str()))
+                .expect("one complete Glory modifier in the line ledger");
+            assert_eq!(wrapped.status, LineStatus::Inactive);
+            assert_eq!(wrapped.source_id.as_deref(), Some("item.belt.explicit"));
+            assert_eq!(wrapped.modifiers.len(), 1);
+            assert_eq!(out.action_effects.glory_per_second_after_life_flask, 0.0);
+            assert!(!ledger.lines.iter().any(|row| {
+                row.text.as_deref() == Some(first) || row.text.as_deref() == Some(second)
+            }));
+        }
+        let separated = plain.clone().set_item(
+            EquipmentSlot::Belt,
+            item("Rawhide Belt", &[first, "+17 to Strength", second]),
+        );
+        let session = run(&separated, data);
+        assert_eq!(session.output().strength, base_strength + 17.0);
+        assert!(
+            session
+                .unsupported_modifier_texts()
+                .iter()
+                .any(|text| text == first)
+        );
+        assert!(
+            session
+                .unsupported_modifier_texts()
+                .iter()
+                .any(|text| text == second)
+        );
+        let mut split = item("Rawhide Belt", &[second]);
+        split.implicit_texts.push(first.into());
+        let separate_sections = plain.clone().set_item(EquipmentSlot::Belt, split);
+        let session = run(&separate_sections, data);
+        assert_eq!(session.unsupported_modifier_texts().len(), 2);
+    }
+}
+
+#[test]
+fn feedback_gear_implicit_shares_only_the_items_local_armour_and_reduces_self_bleed() {
+    let weapon = item("Felled Greatclub", &["100% increased Armour"]);
+    let mut armour = item("Test Chest", &["受到流血的持续时间缩短 45%"]);
+    armour.rolled_defence.armour = Some(913.0);
+    let mut helmet = item("Test Helmet", &[]);
+    helmet.rolled_defence.armour = Some(100.0);
+    let build = build("RaiseZombiePlayer")
+        .set_item(EquipmentSlot::Weapon1, weapon)
+        .set_item(EquipmentSlot::Helmet, helmet);
+    let without_grant = run(
+        &build
+            .clone()
+            .set_item(EquipmentSlot::BodyArmour, armour.clone()),
+        data(),
+    );
+    for implicit in [
+        "Grants 14% of this item's Armour to Allies in your Presence",
+        "将此物品护甲的 14% 赋予在场的友军",
+    ] {
+        armour.implicit_texts = vec![implicit.into()];
+        let equipped = build
+            .clone()
+            .set_item(EquipmentSlot::BodyArmour, armour.clone());
+        let session = run(&equipped, data());
+        assert!(session.unsupported_modifier_texts().is_empty());
+        let out = session.output();
+        close(out.action_effects.armour_granted_to_allies, 913.0 * 0.14);
+        assert_eq!(out.armour, without_grant.output().armour);
+        assert_eq!(out.self_bleed_duration, 55.0);
+        assert_eq!(out.self_poison_duration, 100.0);
+        let base_minion_armour = without_grant.output().minions[0].armour;
+        assert_eq!(
+            out.minions[0].armour,
+            (base_minion_armour + 913.0 * 0.14).round()
+        );
+        let mut out_of_presence = equipped;
+        out_of_presence
+            .config
+            .multipliers
+            .insert("MinionPresenceCount".into(), 0.0);
+        let excluded = run(&out_of_presence, data());
+        assert_eq!(excluded.output().minions[0].armour, base_minion_armour);
+    }
+}
+
+#[test]
+fn feedback_gear_low_life_is_explicit_and_requires_the_equipped_modifier() {
+    use pobr_rules::rules::config_interpreter::ConfigInputValue;
+
+    let effect = "若你在过去 20 秒内曾达到低血，则仍被视为处于低血";
+    let build = build("FireballPlayer");
+    let options = DataOrchestratorOptions::default();
+    let run = |equipped: bool, history| {
+        let lines = if equipped {
+            vec![effect, "100% increased Damage when on Low Life"]
+        } else {
+            vec!["100% increased Damage when on Low Life"]
+        };
+        let mut build = build
+            .clone()
+            .set_item(EquipmentSlot::Weapon1, item("Short Dagger", &lines));
+        if let Some(history) = history {
+            build
+                .config
+                .conditions
+                .insert("ReachedLowLifePast20Seconds".into(), true);
+            build.config.raw_inputs.values.insert(
+                "conditionReachedLowLifePast20Seconds".into(),
+                ConfigInputValue::Bool(history),
+            );
+        }
+        calculate_with_data_session(&build, data(), &options).unwrap()
+    };
+    let default = run(true, None);
+    assert!(default.unsupported_modifier_texts().is_empty());
+    assert!(!default.config().condition("LowLife"));
+    let off = run(true, Some(false));
+    let on = run(true, Some(true));
+    let unequipped = run(false, Some(true));
+    assert!(!off.config().condition("LowLife"));
+    assert!(!unequipped.config().condition("LowLife"));
+    assert!(on.config().condition("LowLife"));
+    assert!(on.output().total_hit_avg > default.output().total_hit_avg);
+    assert_eq!(on.output().life, default.output().life);
+    assert_eq!(
+        on.output().life_unreserved,
+        default.output().life_unreserved
     );
 }

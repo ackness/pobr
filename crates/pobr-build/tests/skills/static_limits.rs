@@ -52,10 +52,10 @@ fn traps_share_the_character_limit_without_changing_cooldown_stock() {
         )
     };
     // TrapBaseLimit is 5. Clever Construction (63659) and a trap affix each add one.
-    let base = run(1, "", &[]);
+    let base = run(3, "", &[]);
     let lines: &[&str] = &["+1 to Trap Limit"];
-    let increased = run(1, "63659", lines);
-    let payload = run(2, "63659", lines);
+    let increased = run(3, "63659", lines);
+    let payload = run(1, "63659", lines);
     assert_eq!(displayed(&base, "TrapLimit"), Some(5.0));
     assert_eq!(displayed(&increased, "TrapLimit"), Some(7.0));
     assert_eq!(displayed(&payload, "TrapLimit"), Some(7.0));

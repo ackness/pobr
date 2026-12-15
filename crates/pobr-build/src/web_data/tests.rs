@@ -1,6 +1,6 @@
 //! Synthetic-pack unit tests for `web_data` (no dependency on real game data).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use pobr_data::catalog::{
@@ -125,21 +125,16 @@ fn validates_item_class_names_shape_and_meta() {
 
 #[test]
 fn passive_tree_uses_in_memory_build_data_and_reports_unavailable_versions() {
-    let game = memory_game("0.5.5.8", &[], &[]);
+    let game = memory_game("1.0.0.2.5", &[], &[]);
     let mut build = BuildData::empty();
     build.passive_nodes.insert(20, node(20, &[], None));
     build.passive_nodes.insert(10, node(10, &[20], None));
-    build
-        .versioned_passive_nodes
-        .insert("0_4".to_string(), HashMap::from([(2, node(2, &[], None))]));
-
     let default = passive_tree(&game, &build, Some("Default")).unwrap();
     assert_eq!(
         default.iter().map(|n| n.skill).collect::<Vec<_>>(),
         [10, 20]
     );
-    let historical = passive_tree(&game, &build, Some("0_4")).unwrap();
-    assert_eq!(historical.iter().map(|n| n.skill).collect::<Vec<_>>(), [2]);
+    assert!(passive_tree(&game, &build, Some("0_4")).is_err());
     let err = passive_tree(&game, &build, Some("unregistered")).unwrap_err();
     assert!(err.to_string().contains("unavailable"), "{err}");
 }
@@ -153,7 +148,10 @@ fn class_names_and_gem_descriptions_match_web_contracts() {
         json!({
             "Characters.Name": { "Warrior": ["Warrior", null] },
             "Ascendancy.Name": { "Warrior1": ["Titan", "泰坦"] },
-            "ActiveSkills.Description": { "active": ["Cast a [Spell].", "施放一个[Spell|法术]。"] }
+            "ActiveSkills.Description": { "active": ["Cast a [Spell].", "施放一个[Spell|法术]。"] },
+            "PoBR.GemEffects.SupportText": {"variant": ["Support", "辅助说明"]},
+            "PoBR.Command.ShortDescription": {"command": ["Command", "命令侍从"]},
+            "PoBR.BaseItemTypes.Name": {"Gem": ["Support", "补译名称"]}
         }),
     );
     let game = memory_game(
@@ -262,7 +260,10 @@ fn class_names_and_gem_descriptions_match_web_contracts() {
     let mut entries = vec![
         json!({"skill_id":"Effect","name":"Cast","name_zh_cn":"Cast"}),
         json!({"skill_id":"Effect","name":"Renamed"}),
-        json!({"skill_id":"Support","name":"Support","name_zh_cn":"辅助"}),
+        json!({"skill_id":"Support","name":"Support","name_zh_cn":"辅助",
+            "effect_forms":[{"skill_id":"Effect"},{"skill_id":"Unknown"},{"skill_id":"Support"}]}),
+        json!({"skill_id":"Source","name":"Cast","name_zh_cn":"施法",
+            "effect_forms":[{"skill_id":"Effect"}]}),
     ];
     apply_native_gem_names(&mut entries, &build, &[tw]);
     assert_eq!(entries[0]["name_zh_tw"], "施放");
@@ -270,7 +271,39 @@ fn class_names_and_gem_descriptions_match_web_contracts() {
     assert!(entries[1].get("name_zh_tw").is_none());
     assert_eq!(entries[2]["name_zh_tw"], "輔助");
     assert_eq!(entries[2]["name_zh_cn"], "辅助");
+    let forms = &entries[2]["effect_forms"];
+    assert_eq!(forms[0]["name_zh_tw"], "施放");
+    assert_eq!(forms[0]["effect_name"], "Cast");
+    assert!(forms[1].get("name_zh_tw").is_none());
+    assert!(forms[2].get("name_zh_tw").is_none());
+    assert!(entries[3]["effect_forms"][0].get("name_zh_tw").is_none());
+    for template in ["號令：{0}", "飛速生長(<<support_context_attack>>)"] {
+        let localized = valid_display_texts(
+            "test",
+            "zh-TW",
+            json!({}),
+            json!({"ActiveSkills.DisplayedName":{"active":["Command",template]}}),
+        );
+        let names = validate_native_display_texts(&localized, "test", "zh-TW").unwrap();
+        let mut rows = vec![
+            json!({"skill_id":"Source","name":"Skill","effect_forms":[{"skill_id":"Effect"}]}),
+        ];
+        apply_native_gem_names(&mut rows, &build, &[names]);
+        assert!(rows[0]["effect_forms"][0].get("name_zh_tw").is_none());
+    }
 
+    let mut missing = vec![
+        json!({"skill_id":"Support","name":"Support"}),
+        json!({"skill_id":"Support","name":"Renamed"}),
+        json!({"skill_id":"Support","name":"Support","name_zh_tw":"輔助"}),
+    ];
+    apply_native_gem_names(&mut missing, &build, &catalogs);
+    assert_eq!(missing[0]["name_zh_cn"], "补译名称");
+    assert_eq!(missing[0]["supplemented_name"], true);
+    for row in &missing[1..] {
+        assert!(row.get("name_zh_cn").is_none());
+        assert!(row.get("supplemented_name").is_none());
+    }
     let index = gem_descriptions(&game, &build, || Ok(catalogs.clone()))
         .unwrap()
         .expect("gem_descriptions present");
@@ -284,6 +317,128 @@ fn class_names_and_gem_descriptions_match_web_contracts() {
             .contains_key("ActiveSkills.Description")
     );
     assert!(!index.catalogs[0].scopes.contains_key("Characters.Name"));
+    let scopes = &index.catalogs[0].scopes;
+    assert!(scopes.contains_key("PoBR.GemEffects.SupportText"));
+    assert!(scopes.contains_key("PoBR.Command.ShortDescription"));
+    assert!(!scopes.contains_key("PoBR.BaseItemTypes.Name"));
+}
+
+#[test]
+fn grant_lines_preserve_the_level_and_use_only_verified_gem_names() {
+    let mut cn = valid_display_texts(
+        "test",
+        "zh-CN",
+        json!({
+            "Grants Skill:": "获得技能：", "Grants Skill: Level": "获得技能：等级",
+            "DNT Coating": "开发占位（DNT Coating）",
+            "Blood Nova": "鲜血新星", "Unknown": "其他词条", "Twin": "同名词条"
+        }),
+        json!({"BaseItemTypes.Name":{
+            "Metadata/Items/Gem/A":["Link","羁绊"],
+            "Metadata/Items/Gem/C":["Twin","同名甲"],
+            "Metadata/Items/Gem/D":["Twin","同名乙"]
+        }}),
+    );
+    let tw = valid_display_texts(
+        "test",
+        "zh-TW",
+        json!({}),
+        json!({
+            "BaseItemTypes.Name":{"Metadata/Items/Gems/B":["Ward","結界"]}
+        }),
+    );
+    cn["origins"] =
+        json!({"entries": {"Blood Nova":"agent","Unknown":"agent","Twin":"agent"}, "scopes":{}});
+    let localizer = DisplayLocalizer::from_parts(
+        vec![
+            validate_native_display_texts(&cn, "test", "zh-CN").unwrap(),
+            validate_native_display_texts(&tw, "test", "zh-TW").unwrap(),
+        ],
+        vec![
+            ("Metadata/Items/Gem/A".into(), "Link".into()),
+            (
+                "Metadata/Items/Gems/TriggeredNova".into(),
+                "Blood Nova".into(),
+            ),
+            ("Metadata/Items/Gems/B".into(), "Ward".into()),
+            ("Metadata/Items/Gem/C".into(), "Twin".into()),
+            ("Metadata/Items/Gem/D".into(), "Twin".into()),
+            ("Metadata/Items/Armours/Ward".into(), "Ward".into()),
+        ],
+        None,
+        vec![],
+    )
+    .unwrap();
+    let lines = [
+        "Grants Skill: Level 17 Link",
+        "Grants Skill: <underline>{Ward}",
+        "Grants Skill: Level x Link",
+        "Grants Skill: Twin",
+        "Grants Skill: Link",
+        "Grants Skill: Unknown",
+        "Grants Skill: Level 9 DNT Coating",
+        "Grants Skill: Level 17 Blood Nova",
+        "Grants Skill: Level 2 Blood Nova",
+    ]
+    .map(str::to_owned);
+    let mut rendered: Vec<_> = lines.iter().map(|line| (line.clone(), None)).collect();
+    rendered[4].0 = "已有整行译文".into();
+    let out = localizer.localize_prerendered_lines(
+        &lines,
+        rendered,
+        "zh-CN",
+        &["zh-CN".into(), "zh-TW".into()],
+    );
+    assert_eq!(out[0].text, "获得技能：等级 17 羁绊");
+    assert_eq!(out[1].text, "获得技能：結界");
+    assert!(out[1].script_convert);
+    for i in [2, 3, 5] {
+        assert_eq!(out[i].text, lines[i]);
+    }
+    assert_eq!(out[4].text, "已有整行译文");
+    assert_eq!(out[6].text, "获得技能：等级 9 开发占位（DNT Coating）");
+    assert_eq!(out[7].text, "获得技能：等级 17 鲜血新星");
+    assert_eq!(out[7].origin, Some(TextOrigin::Agent));
+    assert_eq!(out[8].text, "获得技能：等级 2 鲜血新星");
+}
+
+#[test]
+fn base_id_resolves_same_name_variants_without_lending_their_translation() {
+    let tw = valid_display_texts(
+        "test",
+        "zh-TW",
+        json!({}),
+        json!({
+            "BaseItemTypes.Name":{"A":["Sword","甲劍"],"B":["Sword","乙劍"],"C":["Old","舊劍"]}
+        }),
+    );
+    let localizer = DisplayLocalizer::from_parts(
+        vec![validate_native_display_texts(&tw, "test", "zh-TW").unwrap()],
+        ["A", "B", "C"]
+            .into_iter()
+            .map(|id| (id.into(), "Sword".into()))
+            .collect(),
+        None,
+        vec![],
+    )
+    .unwrap();
+    let requests: Vec<GameNameRequest> = serde_json::from_value(json!([
+        {"kind":"base","name":"Sword","id":"A"},
+        {"kind":"base","name":"Sword","id":"B"},
+        {"kind":"base","name":"Sword"},
+        {"kind":"base","name":"Sword","id":"C"},
+        {"kind":"base","name":"Sword","id":"Unknown"},
+        {"kind":"base","name":"Sword","id":null}
+    ]))
+    .unwrap();
+    let labels = localizer.localize_names_with(&requests, "zh-TW", &["zh-TW".into()], |pending| {
+        assert!(pending.is_empty());
+        vec![]
+    });
+    assert_eq!(
+        labels.iter().map(|s| s.text.as_str()).collect::<Vec<_>>(),
+        ["甲劍", "乙劍", "Sword", "Sword", "Sword", "Sword"]
+    );
 }
 
 #[test]
@@ -365,6 +520,14 @@ fn localizer_enforces_strict_item_class_ids_mentions_and_supplement_priority() {
     assert_eq!(cn_out[2].text, "Blocked");
     assert_eq!(cn_out[3].text, "官方译文");
     assert_eq!(cn_out[3].origin, None);
+    let partial = localizer.localize_prerendered_lines(
+        &["OfficialYield".into()],
+        vec![("零散 OfficialYield".into(), None)],
+        "zh-CN",
+        &["zh-CN".into()],
+    );
+    assert_eq!(partial[0].text, "补充让位");
+    assert_eq!(partial[0].origin, Some(TextOrigin::Agent));
 
     // 2. Strict vs legacy itemClass + monster chain script_convert + supplement yielding.
     let requests: Vec<GameNameRequest> = serde_json::from_value(json!([
@@ -570,6 +733,8 @@ fn international_display_names_do_not_change_item_import_or_override_passive_dic
 
 #[test]
 fn display_localizer_runs_with_locale_session_templates() {
+    let mut tw = valid_display_texts("test", "zh-TW", json!({"Conduit":"能量連結"}), json!({}));
+    tw["origins"] = json!({"entries":{"Conduit":"agent"}});
     let game = memory_game(
         "test",
         &["zh-CN", "zh-TW"],
@@ -577,9 +742,11 @@ fn display_localizer_runs_with_locale_session_templates() {
             ("i18n/zh-CN/_meta.json", json!({ "fallback": [] })),
             (
                 "i18n/zh-CN/stat_lines.json",
-                json!([{ "src": "生命上限 +{0}", "en": "+{0} to maximum Life" }]),
+                json!([{ "src": "生命上限 +{0}", "en": "+{0} to maximum Life" },
+                    {"src":"能量连接", "en":"Conduit"}]),
             ),
             ("i18n/zh-TW/_meta.json", json!({ "fallback": [] })),
+            ("i18n/zh-TW/display_texts.json", tw),
         ],
     );
     let build = Rc::new(BuildData::empty());
@@ -587,11 +754,14 @@ fn display_localizer_runs_with_locale_session_templates() {
     let localizer = DisplayLocalizer::load(&game, vec![]).unwrap();
     let res = localizer.localize_lines_detailed(
         &mut session,
-        &["+50 to maximum Life".to_string()],
+        &["+50 to maximum Life".to_string(), "Conduit".to_string()],
         "zh-TW",
     );
     assert_eq!(res[0].text, "生命上限 +50");
     assert!(res[0].script_convert);
+    assert_eq!(res[1].text, "能量連結");
+    assert_eq!(res[1].origin, Some(TextOrigin::Agent));
+    assert!(!res[1].script_convert);
 }
 
 #[test]

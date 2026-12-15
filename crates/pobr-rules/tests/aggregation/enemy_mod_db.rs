@@ -922,6 +922,34 @@ fn exposure_effect_inc_scales_magnitude_before_effect_on_self() {
 }
 
 #[test]
+fn exposure_compares_scaled_sources_with_global_and_local_effect() {
+    let scoped = |name, mod_type, value, source: &str| {
+        Modifier::number(name, mod_type, value)
+            .with_tag(pobr_calc::ModTag::ExposureSource(source.to_owned()))
+    };
+    let mut enemy = ModDb::new();
+    enemy.add_mod(Modifier::number("FireExposure", ModType::Base, 30.0));
+    enemy.add_mod(scoped("FireExposure", ModType::Base, 25.0, "fire"));
+    enemy.add_mod(scoped("ColdExposure", ModType::Base, 30.0, "cold"));
+    let mut player = ModDb::new();
+    player.add_mod(Modifier::number("FireExposureEffect", ModType::Inc, 10.0));
+    player.add_mod(scoped("FireExposureEffect", ModType::Inc, 30.0, "fire"));
+    player.add_mod(scoped("FireExposureEffect", ModType::Inc, 30.0, "cold"));
+
+    let cfg = CalcConfig::attack();
+    assert!(reduce_enemy_exposure(&mut enemy, &player, &cfg));
+    // Global effect gives the 30% source 33%. The 25% source wins with 35%.
+    assert_eq!(
+        enemy.sum_by_name(ModType::Base, &cfg, &["FireResist"]),
+        -35.0
+    );
+    assert_eq!(
+        enemy.sum_by_name(ModType::Base, &cfg, &["ColdResist"]),
+        -30.0
+    );
+}
+
+#[test]
 fn extra_exposure_adds_before_scaling() {
     // Player ExtraExposure BASE 10: the extra amount is added before scaling
     // (vendor :3222/:3227): floor((20+10) × 1.0 × 1.0) = 30.

@@ -14,6 +14,9 @@ from unittest.mock import patch
 from devtools import data_migrate as migrate
 
 
+CORPUS = "examples/reference-builds/current/builds"
+
+
 class MigrationTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -35,10 +38,10 @@ class MigrationTests(unittest.TestCase):
         self.config = {"rule": "r", "excluded": {}}
         self.put(migrate.CONFIG, {"rule": "r", "excluded": {"removed": {}}})
         builds = {}
-        for corpus in migrate.CORPORA:
-            self.put(f"{corpus}/sample/code.txt", "code")
-            self.put(f"{corpus}/sample/decoded.xml", "<xml/>")
-            builds[f"{corpus}/sample"] = {"Life": "1.000000"}
+        for name in ("sample", "other"):
+            self.put(f"{CORPUS}/{name}/code.txt", "code")
+            self.put(f"{CORPUS}/{name}/decoded.xml", "<xml/>")
+            builds[f"{CORPUS}/{name}"] = {"Life": "1.000000"}
         self.snapshot = {"schema": "pobr-output-snapshot/v1", "runtime_identity": "old",
                          "engine_version": "1", "builds": builds}
         self.put(migrate.SNAPSHOT, self.snapshot)
@@ -89,6 +92,7 @@ class MigrationTests(unittest.TestCase):
         config_draft = migrate.read_json(out / "drafts/configGameRelevance.json")
         self.assertNotIn("data_version", config_draft)
         self.assertEqual(report["steps"]["l2"]["changed_stats"], 0)
+        self.assertEqual(report["steps"]["l2"]["builds"], 2)
         self.assertFalse(report["steps"]["l2"]["draft_written"])
         self.assertFalse((out / "drafts/output-snapshot.json").exists())
         self.assertEqual(len(self.calls), 1)
@@ -174,6 +178,12 @@ class MigrationTests(unittest.TestCase):
         del self.candidate["builds"][next(iter(self.candidate["builds"]))]
         self.assertEqual(self.collect()[0], 1)
 
+    def test_new_current_build_must_be_in_l2_collection(self):
+        self.put(f"{CORPUS}/new/code.txt", "code")
+        result, report = self.collect()
+        self.assertEqual(result, 1)
+        self.assertIn("incomplete L2 collection", report["steps"]["l2"]["error"])
+
     def test_l2_nan_is_incomplete(self):
         self.candidate["builds"][next(iter(self.candidate["builds"]))]["Life"] = "NaN"
         self.assertEqual(self.collect()[0], 1)
@@ -183,7 +193,7 @@ class MigrationTests(unittest.TestCase):
         def mutating(command, **kwargs):
             result = original(command, **kwargs)
             if "POBR_SNAPSHOT_MODE" in kwargs.get("env", {}):
-                self.put("examples/demo-bd-test/builds/sample/code.txt", "changed")
+                self.put(f"{CORPUS}/sample/code.txt", "changed")
             return result
         self.runner = mutating
         result, report = self.collect()

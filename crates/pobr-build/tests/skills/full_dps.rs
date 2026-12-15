@@ -474,23 +474,26 @@ fn full_dps_uses_the_triggered_spell_rate_and_counted_totems() {
 
 #[test]
 fn full_dps_does_not_count_the_generated_copy_of_an_editable_item_skill_twice() {
-    let mut build = pobr_build::parse_build_from_code(include_str!(
-        "../../../../examples/wasm-benchmark/builds/ninja-2026-10-11-druid-oracle-lightning-bolt-950c9ad4451d/code.txt"
-    )).unwrap();
-    for group in &mut build.socket_groups {
-        group.include_in_full_dps = group
-            .gem_skills
-            .iter()
-            .any(|gem| gem.skill_id == "UniqueBreachLightningBoltPlayer");
-    }
+    let build = parse_build(r#"<PathOfBuilding2>
+<Build level="90" className="Witch" mainSocketGroup="1"/>
+<Items activeItemSet="1"><Item id="1">Rarity: RARE
+Test Staff
+Ashen Staff
+Implicits: 1
+Grants Skill: Level 20 Firebolt
+</Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet></Items>
+<Skills><Skill enabled="true"><Gem skillId="SparkPlayer" level="20"/></Skill>
+<Skill enabled="true" includeInFullDPS="true" slot="Weapon 1" source="Item:1:Test Staff, Ashen Staff">
+<Gem skillId="FireboltPlayer" level="20" enabled="true"/>
+</Skill></Skills></PathOfBuilding2>"#).unwrap();
     let full = full_dps::calculate(&build, data(), &DataOrchestratorOptions::default()).unwrap();
     let bolts: Vec<_> = full
         .skills
         .iter()
-        .filter(|row| row.skill_id == "UniqueBreachLightningBoltPlayer")
+        .filter(|row| row.skill_id == "FireboltPlayer")
         .collect();
     assert_eq!(bolts.len(), 1);
-    assert_eq!(bolts[0].group_index, 2);
+    assert_eq!(bolts[0].group_index, 1);
     assert!(bolts[0].hit_dps > 0.0);
 }
 

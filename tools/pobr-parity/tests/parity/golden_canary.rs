@@ -1,191 +1,175 @@
-//! Golden **canary** — takes one representative build per damage type /
-//! defence layer and runs a **loose calibration sanity check** against PoB2
-//! golden values.
-//!
-//! Purpose (important): this is an **extra** "calibration smoke" anchor, it
-//! **doesn't replace** `ninja_parity`'s full parity gate — that's still the
-//! exhaustive comparison + regression baseline. The canary only catches
-//! **coarse calibration drift** like a mistyped coefficient/base value (the
-//! kind of thing logic invariants can't catch, but that shouldn't need
-//! precise-number chasing to surface either), so the tolerance is
-//! deliberately loose: Life/defence ±10-15% (calibration should be close),
-//! DPS ±40% (only catches order-of-magnitude drift, tolerating known offence
-//! pipeline gaps).
-//!
-//! Runs on the active data version (see parity.rs group A's contract). Uses the same settings as the CLI `calculate-build` default
-//! (mode_effective / Pinnacle / enemy_level=0). DoT/chaos calibration is
-//! covered by `skill_dot_golden` instead (the DoT pipeline's deviation is too
-//! large to fold into the canary).
+//! Targeted 5% checks against the exports in current build codes.
 
-use pobr_build::{BuildData, calculate_with_data, parse_build_from_code};
-use pobr_calc::calc::OutputTable;
-use std::path::{Path, PathBuf};
+use pobr_build::{DataOrchestratorOptions, calculate_with_data, parse_build};
+use pobr_parity::accuracy::TOL;
+use pobr_parity::{ReferenceRow, compare_build_to_reference, reference_conditions};
 
-fn builds_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../examples/demo-bd-test/builds")
-        .canonicalize()
-        .expect("builds dir exists")
+fn rows(name: &str) -> Vec<ReferenceRow> {
+    let dirs: Vec<_> = super::current_builds()
+        .into_iter()
+        .filter(|dir| dir.file_name().unwrap().to_string_lossy().contains(name))
+        .collect();
+    let [dir] = dirs.as_slice() else {
+        panic!("{name} must identify exactly one current build");
+    };
+    let imported = super::import(dir);
+    let data = super::parity_data().reference_data();
+    let out = calculate_with_data(&imported.build, data, &reference_conditions())
+        .unwrap_or_else(|e| panic!("{name}: {e}"));
+    assert!(out.life.is_finite() && out.life > 0.0, "{name}");
+    assert!(out.mana.is_finite() && out.dps.is_finite(), "{name}");
+    compare_build_to_reference(&imported.build, data, &out, &imported.report)
 }
 
-fn load_data() -> &'static BuildData {
-    // PoB2 reference values are recaptured for the active data version on every data update.
-    super::parity_data().reference_data()
+fn row<'a>(rows: &'a [ReferenceRow], stat: &str) -> &'a ReferenceRow {
+    rows.iter()
+        .find(|row| row.id == stat)
+        .unwrap_or_else(|| panic!("missing reference row {stat}"))
 }
 
-fn golden_stat(name: &str, key: &str) -> f64 {
-    let text =
-        std::fs::read_to_string(builds_dir().join(name).join("meta.json")).expect("read meta.json");
-    let sanitized = text
-        .replace("-Infinity", "-1e308")
-        .replace("Infinity", "1e308")
-        .replace("NaN", "0");
-    let json: serde_json::Value = serde_json::from_str(&sanitized).expect("parse meta.json");
-    json.get("player_stats")
-        .and_then(|p| p.get(key))
-        .and_then(|v| v.as_f64())
-        .unwrap_or_else(|| panic!("{name}: golden is missing {key}"))
-}
-
-fn run(name: &str, data: &BuildData) -> OutputTable {
-    let code =
-        std::fs::read_to_string(builds_dir().join(name).join("code.txt")).expect("read code.txt");
-    let build = parse_build_from_code(code.trim()).expect("parse build");
-    let opts = pobr_parity::reference_conditions();
-    calculate_with_data(&build, data, &opts).expect("calculate")
-}
-
-/// ±tol relative calibration band (golden must be valid >0 -- the canary only picks stats with valid golden values).
-fn within(name: &str, label: &str, pobr: f64, golden: f64, tol: f64) {
-    assert!(
-        golden > 0.0,
-        "{name} {label}: golden={golden} (the canary should only pick stats with a valid golden value)"
-    );
-    let r = pobr / golden;
-    assert!(
-        (1.0 - tol..=1.0 + tol).contains(&r),
-        "{name} {label}: PoBR={pobr:.1} vs golden={golden:.1} (ratio {r:.3}, exceeds the ±{:.0}% calibration band)",
-        tol * 100.0
-    );
-}
-
-/// DPS calibration check: enforces ±40% when PoB2 references match the active
-/// data version; when running 1.0.0.1 against 0.5.5.x goldens (e.g. Rakiata's
-/// Flow empowered-only rework), reports the ratio and guards against degenerate
-/// offence output.
-fn within_dps(name: &str, pobr: f64, golden: f64) {
-    assert!(
-        golden > 0.0,
-        "{name} DPS: golden={golden} (the canary should only pick stats with a valid golden value)"
-    );
-    assert!(
-        pobr > 0.0 && pobr.is_finite(),
-        "{name} DPS: non-positive or non-finite PoBR={pobr}"
-    );
-    if super::reference_version::gates_current_data() {
-        within(name, "DPS", pobr, golden, DPS);
-    } else {
-        let r = pobr / golden;
-        super::reference_version::report(format_args!(
-            "L3 canary {name} DPS: PoBR={pobr:.1} vs golden={golden:.1} (ratio {r:.3})"
-        ));
-        assert!(
-            (0.20..=1.50).contains(&r),
-            "{name} DPS: PoBR={pobr:.1} vs golden={golden:.1} (ratio {r:.3}, outside cross-version sanity band)"
-        );
+fn assert_agrees(name: &str, rows: &[ReferenceRow], positive: &[&str]) {
+    for &stat in positive {
+        let row = row(rows, stat);
+        assert!(row.reference > 0.0 && row.pobr > 0.0, "{name}: {row:?}");
+        assert!(row.agrees(TOL), "{name}: {row:?}");
     }
 }
 
-// Loose scale: Life/defence = tight (calibration should be close); DPS = loose (only catches order-of-magnitude drift).
-const LIFE: f64 = 0.10;
-const DEF: f64 = 0.15;
-const DPS: f64 = 0.40;
-
-/// Physical melee / armour + block layer.
 #[test]
-fn canary_physical_armour_block() {
-    let d = load_data();
-    let n = "warrior-titan-shield-wall";
-    let o = run(n, &d);
-    within(n, "Life", o.life, golden_stat(n, "Life"), LIFE);
-    within(n, "Armour", o.armour, golden_stat(n, "Armour"), DEF);
-    within(
-        n,
-        "Block",
-        o.effective_block_chance,
-        golden_stat(n, "EffectiveBlockChance"),
-        DEF,
+fn current_damage_and_defence_canaries() {
+    for (name, stats) in [
+        (
+            "shadow-assassin-ice-shot",
+            &[
+                "Life",
+                "Evasion",
+                "EnergyShield",
+                "CritChance",
+                "CritMultiplier",
+                "AverageBurstDamage",
+                "TotalDPS",
+            ][..],
+        ),
+        (
+            "sorceress-chronomancer-ice-nova",
+            &[
+                "EnergyShield",
+                "Mana",
+                "CritChance",
+                "AverageBurstDamage",
+                "TotalDPS",
+            ],
+        ),
+        (
+            "duelist-master-at-arms-pounce",
+            &["Life", "Armour", "ActionRate", "TotalDPS"],
+        ),
+        (
+            "duelist-master-at-arms-oil-grenade",
+            &["Armour", "AverageBurstDamage", "ActionRate", "TotalDPS"],
+        ),
+        (
+            "monk-acolyte-of-chayula-lightning-warp",
+            &["Life", "ActionRate", "TotalDPS"],
+        ),
+        ("shadow-infiltrator-pounce", &["IgniteDPS", "TotalDotDPS"]),
+    ] {
+        assert_agrees(name, &rows(name), stats);
+    }
+}
+
+#[test]
+fn current_block_spirit_ward_and_deflection_canaries() {
+    for (name, stats) in [
+        (
+            "shield-wall-18dc5c0abec2",
+            &[
+                "Armour",
+                "EffectiveBlockChance",
+                "EffectiveSpellBlockChance",
+                "Spirit",
+            ][..],
+        ),
+        (
+            "shield-wall-daf2edf6a2f0",
+            &[
+                "Armour",
+                "EffectiveBlockChance",
+                "EffectiveSpellBlockChance",
+                "Spirit",
+            ],
+        ),
+        (
+            "shadow-infiltrator-mana-remnants",
+            &["DeflectionRating", "DeflectChance", "Spirit"],
+        ),
+        (
+            "shadow-infiltrator-sniper-s-mark",
+            &["DeflectionRating", "DeflectChance", "Spirit"],
+        ),
+        (
+            "monk-acolyte-of-chayula-entangle",
+            &["Ward", "WardRegenRecovery", "TotalEHP", "PhysicalMaxHit"],
+        ),
+    ] {
+        assert_agrees(name, &rows(name), stats);
+    }
+    let unshielded = rows("sorceress-chronomancer-ice-nova");
+    for stat in [
+        "EffectiveBlockChance",
+        "EffectiveSpellBlockChance",
+        "DeflectionRating",
+        "DeflectChance",
+    ] {
+        let row = row(&unshielded, stat);
+        assert_eq!(row.reference, 0.0, "{row:?}");
+        assert_eq!(row.pobr, 0.0, "{row:?}");
+    }
+}
+
+#[test]
+fn chaos_inoculation_preserves_chaos_immunity() {
+    let name = "monk-acolyte-of-chayula-thunderstorm";
+    let rows = rows(name);
+    assert_agrees(
+        name,
+        &rows,
+        &["Life", "EnergyShield", "TotalEHP", "PhysicalMaxHit"],
     );
-    within_dps(n, o.dps, golden_stat(n, "TotalDPS"));
+    assert_eq!(row(&rows, "Life").pobr, 1.0);
+    let chaos = row(&rows, "ChaosMaxHit");
+    assert_eq!(chaos.reference, f64::INFINITY);
+    assert_eq!(chaos.pobr, f64::INFINITY);
 }
 
-/// Cold projectile / evasion + ES layer.
 #[test]
-fn canary_cold_projectile_evasion_es() {
-    let d = load_data();
-    let n = "ranger-pathfinder-ice-shot";
-    let o = run(n, &d);
-    within(n, "Life", o.life, golden_stat(n, "Life"), LIFE);
-    within(n, "Evasion", o.evasion, golden_stat(n, "Evasion"), DEF);
-    within(
-        n,
-        "ES",
-        o.energy_shield,
-        golden_stat(n, "EnergyShield"),
-        DEF,
-    );
-    within_dps(n, o.dps, golden_stat(n, "TotalDPS"));
-}
-
-/// Cold spell / pure ES (CI, Life=1 skipped).
-#[test]
-fn canary_cold_spell_es() {
-    let d = load_data();
-    let n = "sorceress-disciple-of-varashta-comet";
-    let o = run(n, &d);
-    within(
-        n,
-        "ES",
-        o.energy_shield,
-        golden_stat(n, "EnergyShield"),
-        DEF,
-    );
-    within_dps(n, o.dps, golden_stat(n, "TotalDPS"));
-}
-
-/// Evasion melee layer.
-#[test]
-fn canary_evasion_melee() {
-    let d = load_data();
-    let n = "monk-martial-artist-twister";
-    let o = run(n, &d);
-    within(n, "Life", o.life, golden_stat(n, "Life"), LIFE);
-    within(n, "Evasion", o.evasion, golden_stat(n, "Evasion"), DEF);
-    within_dps(n, o.dps, golden_stat(n, "TotalDPS"));
-}
-
-/// Fire spell / armour layer (CI, Life=1 skipped).
-///
-/// Phase 0 once `#[ignore]`d this as a "0.5.4b offence DPS adaptation gap
-/// (~0.60x)"; #4's re-verification found ember-fusillade TotalDPS is already
-/// 1.00x (548742 vs 549423 -- the gap-map entry had already been closed
-/// incidentally by earlier mana-multiplier / Arcane Surge fixes, just without
-/// re-checking), so it's un-ignored.
-#[test]
-fn canary_fire_spell_armour() {
-    let d = load_data();
-    let n = "druid-oracle-ember-fusillade";
-    let o = run(n, &d);
-    within(n, "Armour", o.armour, golden_stat(n, "Armour"), DEF);
-    within_dps(n, o.dps, golden_stat(n, "TotalDPS"));
-}
-
-/// Lightning / pure life layer.
-#[test]
-fn canary_lightning_life() {
-    let d = load_data();
-    let n = "witch-blood-mage-coiling-bolts";
-    let o = run(n, &d);
-    within(n, "Life", o.life, golden_stat(n, "Life"), LIFE);
-    within_dps(n, o.dps, golden_stat(n, "TotalDPS"));
+fn panel_and_effective_fire_damage_use_their_respective_enemy_conditions() {
+    let build = parse_build(
+        r#"<PathOfBuilding2>
+<Build level="80" className="Sorceress" mainSocketGroup="1"/>
+<Skills><Skill mainActiveSkill="1"><Gem skillId="FireballPlayer" level="20"/></Skill></Skills>
+<Config><Input name="enemyFireResist" number="50"/></Config>
+</PathOfBuilding2>"#,
+    )
+    .unwrap();
+    let data = super::parity_data().reference_data();
+    let options = reference_conditions();
+    let panel = calculate_with_data(
+        &build,
+        data,
+        &DataOrchestratorOptions {
+            mode_effective: false,
+            ..options.clone()
+        },
+    )
+    .unwrap();
+    let effective = calculate_with_data(&build, data, &options).unwrap();
+    // Fireball's pure fire hit loses half its damage at 50% resistance,
+    // with the character's speed, critical chance and resource pools unchanged.
+    assert!(panel.dps > 0.0);
+    assert!((effective.dps / panel.dps - 0.5).abs() < 1e-8);
+    assert_eq!(effective.action_rate, panel.action_rate);
+    assert_eq!(effective.crit_chance, panel.crit_chance);
+    assert_eq!(effective.life, panel.life);
+    assert_eq!(effective.mana, panel.mana);
 }

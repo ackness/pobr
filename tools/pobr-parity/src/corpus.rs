@@ -4,6 +4,9 @@ use std::collections::BTreeMap;
 
 use pobr_rules::parse::mod_parser::ParseStatus;
 
+/// Committed reference builds for the live game version.
+pub const CURRENT_BUILDS: &str = "examples/reference-builds/current/builds";
+
 /// Template normalization: numbers → `#`, whitespace collapsed, lowercased, PoB2 bracket
 /// markers stripped (`[A|B]`→`B`). Lines with the same template but different values
 /// count as one.
@@ -39,9 +42,7 @@ pub fn normalize_template(text: &str) -> String {
 }
 
 /// Strips PoB2 bracket markers: `[internal name|display name]`→display name, `[name]`→name.
-/// Public because the report side needs the same normalization when comparing against
-/// the vendor ModCache golden data (whose keys are the expanded text).
-pub fn strip_brackets(text: &str) -> String {
+fn strip_brackets(text: &str) -> String {
     if !text.contains('[') {
         return text.to_string();
     }

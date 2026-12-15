@@ -87,6 +87,35 @@ it('missing English members never acquire text from a language catalog', () => {
   expect(gemDescription(data, active, 'zh-CN')).toBeNull();
 });
 
+it('uses reviewed descriptions only for exact missing source pairs, after both official scripts', () => {
+  const supplement = catalog('zh-CN', pair('范围补译'), 'PoBR.GemEffects.SupportText');
+  const result = gemDescription(index([supplement]), support, 'zh-CN');
+  expect(result).toEqual({ text: '范围补译', lang: 'zh-CN', english: false, supplement: true });
+  expect(gemDescription(index([supplement]), support, 'en-US')).toEqual(english);
+  expect(gemDescription(index([supplement, catalog('zh-TW', pair('範圍'))]), support, 'zh-CN'))
+    .toEqual({ text: '范围', lang: 'zh-CN', english: false });
+  for (const records of [pair('不匹配', raw.trim()), pair('[标记损坏'), { VariantOne: [raw, '缺少第二种'] as [string, string] }]) {
+    const data = index([catalog('zh-CN', records, 'PoBR.GemEffects.SupportText')]);
+    expect(gemDescription(data, support, 'zh-CN')).toEqual(english);
+  }
+});
+
+it('resolves command summaries by variant only with consistent sources and no active description', () => {
+  const command = 'PoBR.Command.ShortDescription';
+  const records = catalog('zh-CN', { Summon: ['[Command] a leap.', '命令侍从跳跃。'] }, command);
+  const summary = buildGemDescriptionIndex(file(), [{
+    gem_id: 'One', granted_effect_id: active.skill_id, variant_id: 'Summon',
+  }], {}, [records], []);
+  expect(gemDescription(summary, active, 'zh-CN')).toMatchObject({ text: '命令侍从跳跃。', command: true, supplement: true });
+  expect(gemDescription(summary, active, 'en-US')).toEqual({ text: 'Command a leap.', lang: 'en', command: true, english: true });
+  expect(gemDescription({ ...summary, activeSkills: { ActiveEffect: 'active_id' } }, active, 'en-US')?.text).toBe('Cast a Spell.');
+  expect(gemDescription(summary, { ...active, skill_id: 'Other' }, 'zh-CN')).toBeNull();
+  const stale = catalog('zh-TW', { Summon: ['Differing command', '舊文'] }, command);
+  expect(gemDescription({ ...summary, catalogs: [records, stale] }, active, 'zh-CN')).toBeNull();
+  summary.variants.ActiveEffect.push('Unverified');
+  expect(gemDescription(summary, active, 'zh-CN')).toBeNull();
+});
+
 it.each(['[Broken', 'Broken]', '[outer [inner]]', '[Projectile|Projectiles|投射物]'])('skips a translation with leftover brackets: %s', text => {
   const data = index([catalog('zh-TW', pair(text)), catalog('zh-CN', pair('范围'))]);
   expect(gemDescription(data, support, 'zh-TW')).toEqual({ text: '範圍', lang: 'zh-TW', english: false });

@@ -5,7 +5,6 @@ use pobr_build::calc_orchestrator::calculate_with_data_session_tracked;
 use pobr_build::display_value;
 use pobr_build::{
     DataOrchestratorOptions, calculate_with_data, calculate_with_data_session, parse_build,
-    parse_build_from_code,
 };
 use pobr_calc::calc::{MinimalInput, OutputTable};
 use pobr_data::prelude::{DamageType, ModName, ModType};
@@ -113,14 +112,20 @@ fn ancestral_boost_reference_retains_supported_strike_targets() {
         display_value(&calculate(FIREBALL, &[]), "StrikeTargets"),
         0.0
     );
-    // Invoker Flicker Strike (tuned build): the Strike hits one enemy and its
-    // Ancestral Call support's boosted Strike targets 2 additional Enemies.
-    let mut build = parse_build_from_code(include_str!(
-        "../../../../examples/reference-builds/tuned/builds/ninja-2026-10-13-monk-invoker-flicker-strike-e3b8bfa3a005/code.txt"
-    ))
+    // Hit and Run adds HasUsageCondition. Ancestral Call II excludes it.
+    let mut build = parse_build(
+        r#"<PathOfBuilding2>
+<Build level="90" className="Monk" mainSocketGroup="1"/>
+<Items activeItemSet="1"><Item id="1">Rarity: NORMAL
+Wrapped Quarterstaff
+Implicits: 0
+</Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet></Items>
+<Skills><Skill><Gem skillId="FlickerStrikePlayer" level="20"/>
+<Gem skillId="SupportAncestralCallPlayerTwo" level="1"/>
+<Gem skillId="SupportHitAndRunPlayer" level="1"/>
+</Skill></Skills></PathOfBuilding2>"#,
+    )
     .unwrap();
-    // In 1.0.0.1, SupportAncestralCallPlayerTwo excludes HasUsageCondition, which
-    // SupportHitAndRunPlayer adds in this 0.5 build's main socket group.
     let out = calculate_with_data(
         &build,
         data(),

@@ -67,7 +67,7 @@ facts 包与语言包的序号各自递增，`<n>` 与 `<m>` 不必相同。
 | --- | --- | --- |
 | `web/src/lib/configGameRelevance.json` | 新游戏包且排除集合改变时 | `data:adopt` 自动同步已验候选（也可 `mise exec -- python3 -m devtools config-relevance` 复核） |
 | `examples/output-snapshot.json` | 任何构筑计算输出值改变时 | 0 数值差异时无需重录（`output_snapshot_matches` 允许 `runtime_identity` 变化自动通过）；有输出变化时审阅并填写 L2 每行归因后运行 `mise run snapshot:record` |
-| `devs/reference-sources.json` 的 `pob2.data_version` 和 PoB2 golden（如 `examples/demo-bd-test/panel-golden.json`） | PoB2 跟上当前补丁时 | 核实 pin 的游戏版本，用对应 PoB2 重抓参考；落后期间保留旧身份，不给旧 golden 重贴新版本 |
+| `devs/reference-sources.json` | 更新 PoB2 对照工具时 | 核对 commit 和天赋树，未知的游戏数据补丁留空。用当前样本运行三方对照 |
 
 按[维护者指南的 L2 / L3 规则](docs/maintainer-guide.md#parity-体系回归基准)逐行归因并接受数据变化；
 计算语义修复放在另一个引擎 PR。接受后的输出成为新锁的 L2 快照。
@@ -286,7 +286,7 @@ CHANGELOG 的一节用英文写，读者依次是 pobr.win 的玩家、使用 WA
 - 显示检查：`mise run builds:fetch .cache/ninja-<日期>` 抓当前赛季的 poe.ninja 构筑，再运行
   `mise run audit:display --release v0.x.y --strict .cache/ninja-<日期>`。应以 0 退出：Errors 与 Raw ids 两节为空，
   宝石目录的原始 ID 名为 0。
-  若上游 `builds:fetch` 临时失败（如 `missing or ambiguous latest-season snapshot` 或限流），可回退到最近一次本地 `.cache/ninja-*` 缓存或 `examples/reference-builds/tuned`，并在报告中注明回退来源。
+  若上游 `builds:fetch` 临时失败（如 `missing or ambiguous latest-season snapshot` 或限流），可回退到最近一次本地 `.cache/ninja-*` 缓存或 `examples/reference-builds/current`，并在报告中注明回退来源。
   想在打 tag 前先看，对本地 `mise run web build` 的结果运行同一命令，去掉 `--release`。
   报告各节的含义见 [diagnostics.md](docs/diagnostics.md#前端显示审计)。
 

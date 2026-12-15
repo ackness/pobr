@@ -54,7 +54,7 @@ description = "Prepare tracked production pins from a verified replay of the rev
 run = "python3 -B -m devtools.adopt_data"
 
 [tasks."data:accept"]
-description = "Accept a new patch: version smoke, L2 corpus computes, strict display audit and data-bump browser smoke (`--skip <step>` for partial runs)"
+description = "Accept a new patch: active package smoke, current corpus computes, strict display audit and data-bump browser smoke (`--skip <step>` for partial runs)"
 run = "python3 -m devtools data:accept"
 
 [tasks."data:migrate"]
@@ -142,7 +142,7 @@ description = "One build against the pinned PoB2, stat by stat: `mise run compar
 run = "python3 -m devtools --setup-oracle diag compare"
 
 [tasks.triage]
-description = "Every worked build against its reference and the pinned PoB2 at once, differences gathered across builds: `mise run triage [set dir | build dir ...]` (needs `mise run vendor` and LuaJIT)"
+description = "Current reference builds against their saved values and the pinned PoB2: `mise run triage [set dir | build dir ...]` (needs `mise run vendor` and LuaJIT)"
 run = "python3 -m devtools --setup-oracle diag triage"
 
 [tasks.lookup]
@@ -150,7 +150,7 @@ description = "The game data records of an id or a name: `mise run lookup <skill
 run = "python3 -m devtools data lookup"
 
 [tasks.gaps]
-description = "Rank game-text gaps by worked builds and player sources: `mise run gaps [--json FILE] [--limit N] [--kind unique|passive|mods|...]`"
+description = "Rank game-text gaps by current reference builds and player sources: `mise run gaps [--json FILE] [--limit N] [--kind unique|passive|mods|...]`"
 run = "python3 -m devtools diag gaps"
 
 [tasks.gap]
@@ -158,7 +158,7 @@ description = "Research one game line: `mise run gap \"<template or text>\"` (st
 run = "python3 -m devtools diag gap"
 
 [tasks."config:coverage"]
-description = "Config readers across benchmark + tuned builds, registered handlers and remaining gaps: `mise run config:coverage [--json FILE]`"
+description = "Config readers across current reference builds, registered handlers and remaining gaps: `mise run config:coverage [--json FILE]`"
 run = "python3 -m devtools config-coverage"
 
 [tasks."skills:sweep"]
@@ -166,7 +166,7 @@ description = "Every primary player active skill in a synthetic build against th
 run = "python3 -m devtools --setup-oracle diag skills:sweep"
 
 [tasks.accuracy]
-description = "Build codes against the reference values they carry: totals of every committed set, or `mise run accuracy <dir>` for one set's differences"
+description = "Current build codes against the reference values they carry, or `mise run accuracy <dir>` for an explicit corpus"
 run = "python3 -m devtools diag accuracy"
 
 [tasks."snapshot:record"]
@@ -234,7 +234,7 @@ description = "Finish mise bootstrap: verify tools and install frozen Web depend
 run = "bash devs/scripts/setup-environment.sh"
 
 [tasks.versions]
-description = "List prepared data versions and run the version-independence smoke"
+description = "List prepared data versions and smoke-test the active package"
 run = "python3 -m devtools dev versions"
 
 [tasks."data:status"]

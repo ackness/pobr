@@ -19,7 +19,7 @@ class RuntimePackTests(unittest.TestCase):
         self.write("data/CURRENT", b"9.1\n")
         contents = {
             "base/skills.json": b'[{"id":"raw","stats":[3,2,1],"i64":9223372036854775807,"value":0.10000000149011612,"text":"a\\r\\nb"}]',
-            "base/passive_trees/0_1.json": b'[{"skill":42,"stats":["old build"]}]',
+            "base/passive_tree.json": b'[{"skill":42,"stats":["current build"]}]',
             "overlay/trade_catalog.json": b'{"_meta":{"source":"retained compatibility"},"gems":[{"id":"support"}],"bases":[]}',
             "generated/special_vendor.json": b'{"_meta":{"build":"only"},"entries":[{"id":"rule","batch":"S0","verified":false,"game_source":"stat_id","examples":["audit"],"vendor_pattern":"audit","source_note":"audit","mods":[]}]}',
             "i18n/zh-CN/skills.json": '{"raw":"技能"}'.encode(),
@@ -65,7 +65,7 @@ class RuntimePackTests(unittest.TestCase):
         self.assertEqual(json.loads(files["base/skills.json"])[0]["stats"], [3, 2, 1])
         self.assertEqual(json.loads(files["base/skills.json"])[0]["text"], "a\r\nb")
         self.assertEqual(json.loads(files["i18n/zh-CN/display_texts.json"])["entries"], {"blocked": None})
-        self.assertIn("base/passive_trees/0_1.json", files)
+        self.assertIn("base/passive_tree.json", files)
         self.assertEqual(json.loads(files["overlay/trade_catalog.json"])["gems"], [{"id": "support"}])
         self.assertNotIn("i18n/zh-TW/skills.json", files)
         self.assertNotIn("i18n/zh-CN/_meta.json", files)

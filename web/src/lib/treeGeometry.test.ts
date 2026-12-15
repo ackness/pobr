@@ -10,7 +10,7 @@ describe('shared tree geometry', () => {
       node(3, { x: undefined }), node(5, { ascendancy_id: 'Deadeye' })];
     expect(passiveTreeEdges(nodes)).toEqual([{ from: 4, to: 1, x1: 400, y1: 0, x2: 100, y2: 0 }]);
   });
-  test('does not invent historical positions and retains centred minimum bounds', () => {
+  test('does not invent missing positions and retains centred minimum bounds', () => {
     expect(hasPosition(node(1, { x: NaN }))).toBe(false);
     expect(treeExtent([node(1, { y: undefined })])).toBeNull();
     expect(treeExtent([node(2)], 100, 1000)).toEqual({ x: -300, y: -500, w: 1000, h: 1000 });

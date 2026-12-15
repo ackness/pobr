@@ -165,6 +165,46 @@ fn charm(lines: &[&str]) -> Item {
 }
 
 #[test]
+fn charm_capacity_and_frenzy_grants_are_local_and_do_not_set_player_charges() {
+    let mut session = super::support::session(MinimalInput::default());
+    let base = UtilityBaseStats {
+        life: 0.0,
+        mana: 0.0,
+        duration: 3.0,
+        charges_max: 40.0,
+        charges_used: 20.0,
+    };
+    for (slot, lines) in [
+        ("Charm 1", vec!["Grants a Frenzy Charge on use"]),
+        ("Charm 2", vec!["能量球上限提高 54%"]),
+        (
+            "Charm 3",
+            vec!["Grants 3 Frenzy Charges on use", "能量球上限提高\u{a0}54%"],
+        ),
+    ] {
+        let item = charm(&lines);
+        session.add_utility_base(slot, &item, &base);
+        if slot == "Charm 3" {
+            session.add_inactive_utility_properties(slot, &item);
+        } else {
+            session.add_flask_charm(slot, &item);
+        }
+    }
+    session.perform_minimal().unwrap();
+    let out = session.output();
+    assert_eq!(out.utility_stats["Charm2ChargesMax"], 61.0);
+    assert_eq!(out.utility_stats["Charm2Uses"], 3.0);
+    assert_eq!(out.utility_stats["Charm3ChargesMax"], 61.0);
+    assert_eq!(out.utility_stats["Charm1ChargesMax"], 40.0);
+    assert_eq!(out.utility_stats["Charm1FrenzyChargesOnUse"], 1.0);
+    assert_eq!(out.utility_stats["Charm3FrenzyChargesOnUse"], 3.0);
+    assert!(!out.utility_stats.contains_key("Charm2FrenzyChargesOnUse"));
+    assert_eq!(out.charge_frenzy_current, 0.0);
+    assert!(session.derived_detail("Charm1FrenzyChargesOnUse").is_some());
+    assert!(session.unsupported_modifier_texts().is_empty());
+}
+
+#[test]
 fn charm_mana_recovery_is_per_use_local_and_does_not_add_regeneration() {
     let mut session = super::support::session(MinimalInput::default());
     let base = UtilityBaseStats {

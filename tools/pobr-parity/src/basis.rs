@@ -16,6 +16,7 @@ use pobr_build::DataOrchestratorOptions;
 ///   continuous exposure.
 /// - Explicit Ancestral Boost snapshots (`ancestral_boost_snapshots = false`):
 ///   retain the exporter's always-boosted support state.
+/// - Flammability: compare repeated hits on one target across its full window.
 ///
 /// Exporter-absent parser/stat rules are pruned separately at the `BuildData`
 /// layer via [`crate::exporter_rules::ParityData`].
@@ -25,6 +26,7 @@ pub fn on_reference_basis(options: DataOrchestratorOptions) -> DataOrchestratorO
         rain_landings: false,
         periodic_uptime: false,
         ancestral_boost_snapshots: false,
+        sustained_flammability: true,
         ..options
     }
 }

@@ -42,6 +42,8 @@ pub enum BuildCodeError {
 /// PoB Build XML processing error.
 #[derive(Debug, Error)]
 pub enum XmlError {
+    #[error("Unsupported passive tree {0}. Only {current} is supported.", current = pobr_gamedata::CURRENT_TREE_VERSION)]
+    UnsupportedTree(String),
     /// XML parsing failed (syntax / encoding issue).
     #[error("xml parse error: {0}")]
     Parse(String),

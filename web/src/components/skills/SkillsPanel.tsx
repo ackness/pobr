@@ -1,7 +1,8 @@
 import { DisclosureChevron } from '../shared/DisclosureChevron';
 import { useAppDialogs } from '../shared/AppDialogs';
 import { useSessionAction } from '../shared/useSessionAction';
-import { useLocalizedLines, nameParts, rarityOf } from '../../hooks/useLocalizedLines';
+import { useGrantedSourceLabels } from '../../hooks/useGrantedSourceLabels';
+import { buildEventNote } from '../../lib/buildEvent';
 import { classDisplayName } from '../../lib/nativeDisplayNames';
 import { AppTooltip, AppButton, AppInput } from '../shared/controls';
 import { NamedSets } from '../shared/NamedSets';
@@ -11,10 +12,10 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, use
 import { getBackend } from '../../api/backend';
 import type { GemCatalogEntry, GemInput, SocketGroupInput } from '../../api/types';
 import type { BuildSession } from '../../hooks/useBuildSession';
-import { bindT, grantedSourceLabel, type Lang } from '../../lib/i18n';
+import { bindT, type Lang } from '../../lib/i18n';
 import { GemPicker, type SupportCompareConfig } from './GemPicker';
 import { GemNameCopy } from './GemNameCopy';
-import { markUntranslated, skillDisplayName } from '../../lib/skillNames';
+import { skillDisplayName } from '../../lib/skillNames';
 import { activeSkillEffects, removeSkillGem, withGemCorrupted, withGemEnabled } from '../../lib/skillSelection';
 export { prettySkillId } from '../../lib/skillNames';
 import { GemOptimizer } from './GemOptimizer';
@@ -46,10 +47,6 @@ interface Props {
 
 type SkillGem = SocketGroupInput['gems'][number];
 
-function itemSourceName(source: SocketGroupInput['source']): string | undefined {
-  return source?.startsWith('Item:') ? source.split(':')[2]?.split(',')[0]?.trim() : '';
-}
-
 export function SkillsPanel({ session, lang, active, focusOptimizer, focusSpirit, onFullDps }: Props) {
   const tt = bindT(lang);
   const [entries, setEntries] = useState<GemCatalogEntry[]>([]);
@@ -59,7 +56,11 @@ export function SkillsPanel({ session, lang, active, focusOptimizer, focusSpirit
   useEffect(() => {
     let active = true;
     getBackend().then(backend => backend.gemCatalog())
-      .then(gems => { if (active) setEntries(gems); })
+      .then(gems => {
+        if (!active) return;
+        if (gems.length) setEntries(gems);
+        else setCatalogError(true);
+      })
       .catch(() => { if (active) setCatalogError(true); });
     loadTradeCatalog().then(loaded => { if (active) setTrade(loaded.gems ?? []); })
       .catch(() => { if (active) setTrade([]); });
@@ -79,6 +80,8 @@ export function SkillsPanel({ session, lang, active, focusOptimizer, focusSpirit
     : gem.name_spec ? `${gem.name_spec} · ${tt('skills.unresolved')}` : tt('skills.unresolved');
 
   const groups = session.socketGroups;
+  const loadingCatalog = !catalogError && !catalog.length;
+  const waitingForNames = lang !== 'en-US' && loadingCatalog && groups.length > 0;
   const [spiritRequested, setSpiritRequested] = useState(0);
   const spiritReport = useSpiritReservations(session, active && (spiritRequested > 0 || focusSpirit !== undefined), spiritRequested);
   const spiritSummary = useRef<HTMLDivElement>(null);
@@ -88,20 +91,7 @@ export function SkillsPanel({ session, lang, active, focusOptimizer, focusSpirit
     spiritSummary.current?.focus();
   });
   useEffect(spiritFocusRequest, [spiritFocusRequest]);
-  const sourceNames = groups.map(group => {
-    if (!group.source?.startsWith('Item:')) return '';
-    const original = itemSourceName(group.source);
-    const item = session.items?.find(item => nameParts(item.text)[0] === original);
-    return item && rarityOf(item.text) === 'unique' ? nameParts(item.text)[0] ?? '' : '';
-  });
-  const translatedSources = useLocalizedLines(sourceNames, lang);
-  const sourceLabel = (index: number) => {
-    const source = groups[index].source;
-    if (source === 'Explode') return gemName('EnemyExplode');
-    const name = sourceNames[index];
-    const original = itemSourceName(source);
-    return original ? grantedSourceLabel(lang, `Item:0:${markUntranslated(name ? translatedSources[index] ?? name : original, original, lang)}`) : grantedSourceLabel(lang, source);
-  };
+  const sourceLabels = useGrantedSourceLabels(session, lang);
   const mainIndex = session.calcParams.main_socket_group;
   // Retain only the selected workspace; group ordinals cannot own it after compaction.
   const [openGroup, setOpenGroup] = useState<{ index: number; revision: number; focusNonce?: number } | null>(null);
@@ -205,7 +195,8 @@ export function SkillsPanel({ session, lang, active, focusOptimizer, focusSpirit
     const trigger = group.gems.find(gem => gem.enabled !== false && byId.get(gem.skill_id)?.tags.includes('Meta'));
     const optimizerSkillKey = optimizerSkillKeys[idx];
     const dps = dpsRows.get(idx);
-    const source = sourceLabel(idx);
+    const eventNote = dps?.kind === 'event' ? buildEventNote(dps.event, lang) : undefined;
+    const source = sourceLabels[idx];
     const spirit = spiritReport?.groups.get(idx);
     // Loading the catalog can change the optimizer's skill key. Focus the settled instance.
     const focusNonce = storedIdx === idx && (catalog.length > 0 || catalogError) ? openGroup?.focusNonce : undefined;
@@ -449,7 +440,7 @@ export function SkillsPanel({ session, lang, active, focusOptimizer, focusSpirit
             {isMain && <span className="skill-group-main">{tt('skills.main')}</span>}
             {group.include_in_full_dps && <span className="ui-badge">{tt('skills.inFullDps')}</span>}
             {source && (
-              <span className="granted-badge">
+              <span className="granted-badge" title={group.source?.match(/^Item:[^:]*:(.+)$/)?.[1]}>
                 {source}
               </span>
             )}
@@ -465,10 +456,11 @@ export function SkillsPanel({ session, lang, active, focusOptimizer, focusSpirit
               </Fragment>)}
             </span>
           )}
-          <span className="skill-dps-value" data-kind={dps?.kind ?? 'unavailable'} title={dps?.kind === 'minion' ? tt('skills.minionDps') : dps?.kind === 'summoner' ? tt('skills.summonerPending') : undefined}>
+          <span className="skill-dps-value" data-kind={dps?.kind ?? 'unavailable'} title={dps?.kind === 'minion' ? tt('skills.minionDps') : dps?.kind === 'summoner' ? tt('skills.summonerPending') : eventNote}>
             {dps?.kind === 'damage' ? <>{formatStatValue(dps.dps, 'float2', lang)}<span className="sr-only"> DPS</span></>
               : dps?.kind === 'minion' ? <>{formatStatValue(dps.dps, 'float2', lang)}<span className="sr-only"> {tt('skills.minionDps')}</span></>
               : dps?.kind === 'summoner' ? <span className="sr-only">{tt('skills.summonerPending')}</span>
+              : eventNote ? <span className="sr-only">{eventNote}</span>
               : dps?.kind === 'none' ? <span className="sr-only">{tt('skills.noDamageA11y')}</span> : null}
           </span>
           <span className="skill-dps-bar" aria-hidden="true">
@@ -509,6 +501,7 @@ export function SkillsPanel({ session, lang, active, focusOptimizer, focusSpirit
             {source && <span className="skill-detail-tag">{source}</span>}
           </div>
           {dps?.kind === 'damage' && <div className="skill-detail-dps"><span>{tt('sidebar.combinedDps')}</span><strong>{formatStatValue(dps.dps, 'float2', lang)}</strong></div>}
+          {eventNote && <p className="skills-hint">{eventNote}</p>}
           {dps?.kind === 'damage' && <EnergyTriggerNote trigger={dps.unmodelled_meta_trigger} catalog={byId} lang={lang} />}
           {dps?.kind === 'minion' && <div className="skill-detail-dps"><span>{tt('skills.minionDps')}</span><strong>{formatStatValue(dps.dps, 'float2', lang)}</strong></div>}
           {dps?.kind === 'summoner' && <p className="skill-detail-dps">{tt('skills.summonerPending')}</p>}
@@ -560,8 +553,9 @@ export function SkillsPanel({ session, lang, active, focusOptimizer, focusSpirit
         </div>}
       </div>}
       {catalogError && <p className="opt-error">{supportText(lang, 'catalogError')}</p>}
-      {!catalogError && !catalog.length && <p className="skills-hint">{supportText(lang, 'loading')}</p>}
-      <div className="skill-groups" data-list-expanded={showAllGroups || undefined}>
+      {loadingCatalog && <p className="skills-hint" role="status">{supportText(lang, 'loading')}</p>}
+      {/* Keep the editors mounted during a language change, but don't flash prettified IDs in Chinese. */}
+      <div className="skill-groups" hidden={waitingForNames} data-list-expanded={showAllGroups || undefined}>
         <aside className="skill-group-list">
           {groups.length > 0 ? toolbar : active && <div className="skills-empty">
             <h3>{tt('skills.firstSkillTitle')}</h3>

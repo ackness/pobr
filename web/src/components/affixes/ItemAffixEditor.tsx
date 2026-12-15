@@ -2,6 +2,7 @@ import { useEffect, useState, type Ref } from 'react';
 import { getBackend } from '../../api/backend';
 import { linesToTranslate, localizedLines, translateLineBatch } from '../../hooks/useLocalizedLines';
 import { craftT } from '../../lib/itemCraftingText';
+import { itemBaseRequest } from '../../lib/itemLineLocalization.mjs';
 import { bindT, type Lang } from '../../lib/i18n';
 import { editedProperty, editSourceText, isFracturedLine, isItemModifier, itemEditRows, renderEditRows, sourceRecords, writeItemEdits } from '../../lib/itemTextEdit';
 import { AppButton, AppInput, AppTextarea } from '../shared/controls';
@@ -83,7 +84,7 @@ function ItemFields({ base, lang, onChange }: { base: string; lang: Lang; onChan
       // A base line is a base identity, not a modifier: name it like the rest of the UI does.
       const bases = fields.filter(row => row.line?.kind === 'base');
       if (lang !== 'en-US' && bases.length) {
-        const names = await backend.translateNames(bases.map(row => ({ kind: 'base' as const, name: row.text })), lang).catch(() => []);
+        const names = await backend.translateNames(bases.map(row => itemBaseRequest(row.text, base)), lang).catch(() => []);
         bases.forEach((row, i) => { if (names[i]) row.display = names[i]; });
       }
       return fields;

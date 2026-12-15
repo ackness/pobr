@@ -26,6 +26,101 @@ fn close(a: f64, b: f64) {
 }
 
 #[test]
+fn guard_compares_fresh_selected_flasks_without_inventing_live_uptime() {
+    let parity = ParityData::for_comparison(&repo_data_root().join(data_version()), true).unwrap();
+    let run = |active, charm, input, reference| {
+        let build = parse_build(&format!(
+            r#"<PathOfBuilding2>
+<Build level="95" className="Duelist" ascendClassName="Master at Arms"/>
+<Tree activeSpec="1"><Spec treeVersion="1_0" nodes="49874"/></Tree>
+<Config>{input}</Config>
+<Items activeItemSet="1"><Item id="1">Rarity: NORMAL
+Ultimate Mana Flask
+Implicits: 0
+</Item><Item id="2">Rarity: MAGIC
+Thawing Charm
+Implicits: 0
+Also grants 100 Guard
+</Item><Item id="3">Rarity: NORMAL
+Rawhide Belt
+Implicits: 1
+Has 1 Charm Slot
+</Item><ItemSet id="1"><Slot name="Belt" itemId="3"/><Slot name="Flask 2" itemId="1" active="{active}"/>
+<Slot name="Charm 1" itemId="2" active="{charm}"/></ItemSet></Items>
+</PathOfBuilding2>"#
+        ))
+        .unwrap();
+        let (data, options) = if reference {
+            (
+                parity.reference_data(),
+                parity.reference_options(DataOrchestratorOptions::against_reference_enemy()),
+            )
+        } else {
+            (
+                parity.full_data(),
+                DataOrchestratorOptions::against_reference_enemy(),
+            )
+        };
+        let session = calculate_with_data_session(&build, data, &options).unwrap();
+        session.output().clone()
+    };
+    let baseline = run(false, false, "", false);
+    let live = run(true, false, "", false);
+    let grant = live.utility_stats["Flask2GuardOnUse"];
+    assert!(grant > 100.0);
+    close(baseline.physical_max_hit, live.physical_max_hit);
+    let fresh = run(true, false, "", true);
+    let inactive = run(false, false, "", true);
+    let both = run(true, true, "", true);
+    assert!(fresh.physical_max_hit > inactive.physical_max_hit);
+    close(fresh.physical_max_hit, both.physical_max_hit);
+    let charm = run(false, true, "", true);
+    assert!(charm.physical_max_hit > inactive.physical_max_hit);
+    let remaining = r#"<Input name="guardAmount" number="100"/>"#;
+    for reference in [true, false] {
+        close(
+            run(
+                true,
+                false,
+                r#"<Input name="guardAmount" number="0"/>"#,
+                reference,
+            )
+            .physical_max_hit,
+            baseline.physical_max_hit,
+        );
+        close(
+            run(
+                true,
+                false,
+                r#"<Input name="guardAmount" boolean="true"/>"#,
+                reference,
+            )
+            .physical_max_hit,
+            baseline.physical_max_hit,
+        );
+        close(
+            run(true, false, remaining, reference).physical_max_hit,
+            charm.physical_max_hit,
+        );
+    }
+    let placeholder = r#"<Placeholder name="guardAmount" number="100"/>"#;
+    close(
+        run(false, false, placeholder, false).physical_max_hit,
+        baseline.physical_max_hit,
+    );
+    close(
+        run(
+            false,
+            false,
+            r#"<Input name="guardAmount" number="-5"/>"#,
+            false,
+        )
+        .physical_max_hit,
+        baseline.physical_max_hit,
+    );
+}
+
+#[test]
 fn archon_absent_rules_are_excluded_on_reference_basis() {
     let parity = parity();
     let build = parse_build(
@@ -375,7 +470,7 @@ Creates Ignited Ground for 4 seconds when used, Igniting enemies as though deali
     let remnant_build = parse_build(
         r#"<PathOfBuilding2>
 <Build level="90" className="Sorceress" mainSocketGroup="1"/>
-<Tree activeSpec="1"><Spec nodes="46124,40985" treeVersion="0_5"/></Tree>
+<Tree activeSpec="1"><Spec nodes="46124,40985" treeVersion="1_0"/></Tree>
 <Skills><Skill mainActiveSkill="1"><Gem skillId="FireballPlayer" level="20"/></Skill></Skills>
 <Config><Input name="remnantPickupsPerSecond" number="2"/><Input name="createdRemnantPickupsPerSecond" number="4"/></Config>
 </PathOfBuilding2>"#,

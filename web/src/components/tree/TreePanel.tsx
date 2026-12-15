@@ -1,13 +1,12 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { getBackend } from '../../api/backend';
 import { formatApiError } from '../../api/error';
 import type { CalculateBuildResponse, PassiveNode, TreeAllocationMode } from '../../api/types';
 import type { BuildSession } from '../../hooks/useBuildSession';
 import { useTreeEditPreview } from '../../hooks/useTreeEditPreview';
-import { bindT, t, type Lang } from '../../lib/i18n';
+import { t, type Lang } from '../../lib/i18n';
 import { buildPassiveGraph, classStartSkill, implicitClassStarts } from '../../lib/passiveGraph';
 import type { PassivePlan } from '../../lib/passivePlanner';
-import { TreeConversionControls, useTreeConversion } from './TreeConversionControls';
 import { jewelSocketNames } from './jewelSocketNames';
 import { passivePointSummary } from './treePresentation';
 import { useTreeOptimizer } from './TreeOptimizer';
@@ -29,21 +28,11 @@ interface RoutePreview { plan: PassivePlan }
 
 /** Passive tree viewer: SVG rendering + allocated highlights + pan/zoom / hover mods + click-to-allocate recalc. */
 export function TreePanel(props: Props) {
-  const { session, lang, active } = props;
-  const conversion = useTreeConversion(session, lang, active);
-  const currentTree = session.currentTreeVersion;
-  if (session.treeVersion && session.treeVersion !== 'Default' && currentTree && session.treeVersion !== currentTree) {
-    if (!active) return null;
-    const text = t(lang, 'tree.historicalVersion', { version: session.treeVersion });
-    return <section className="ui-page tree-historical"><p role="status">{bindT(lang)('tree.invalidImport')}</p><TreeConversionControls session={session} conversion={conversion} /><p>{text}</p></section>;
-  }
-  // The conversion controls sit in the canvas toolbar, not above the page.
-  return <EditableTreePanel key={JSON.stringify([session.dataVersion, session.treeVersion])} {...props}
-    conversion={active ? <TreeConversionControls session={session} conversion={conversion} /> : undefined} />;
+  return <EditableTreePanel key={props.session.dataVersion} {...props} />;
 }
 
 /** Retain planner inputs and complete receipts, never the interactive canvas. */
-function EditableTreePanel({ session, lang, active, settledCalc, focusPlanner, onJewelSearch, conversion }: Props & { conversion?: ReactNode }) {
+function EditableTreePanel({ session, lang, active, settledCalc, focusPlanner, onJewelSearch }: Props) {
   const [allocationMode, setAllocationMode] = useState<TreeAllocationMode>(0);
   const mode = allocationMode === 0 ? 0 : session.activeWeaponSet;
   const changeMode = (next: TreeAllocationMode) => {
@@ -111,5 +100,5 @@ function EditableTreePanel({ session, lang, active, settledCalc, focusPlanner, o
   return <TreeCanvas key={canvasContext} session={session} lang={lang} settledCalc={settledCalc} onJewelSearch={onJewelSearch}
     consumedLocation={consumedLocation} ascendancyFocus={ascendancyFocus} socketLabels={socketLabels} onSearch={setNameSearch}
     graph={graph} startSkill={startSkill} implicitStarts={implicitStarts} grants={grants} allocated={allocated} pointSummary={pointSummary}
-    importCheckReason={importCheck?.reason} focusNode={located && located.nonce > (focusPlanner?.nonce ?? -1) ? located : focusPlanner?.node !== undefined ? focusPlanner : undefined} allocationMode={mode} onAllocationMode={changeMode} nodes={rawNodes ? nodes : null} nodeNames={nodeNames} error={error} routePreview={routePreview} planner={planner} conversion={conversion} overlayReset={overlayReset} />;
+    importCheckReason={importCheck?.reason} focusNode={located && located.nonce > (focusPlanner?.nonce ?? -1) ? located : focusPlanner?.node !== undefined ? focusPlanner : undefined} allocationMode={mode} onAllocationMode={changeMode} nodes={rawNodes ? nodes : null} nodeNames={nodeNames} error={error} routePreview={routePreview} planner={planner} overlayReset={overlayReset} />;
 }

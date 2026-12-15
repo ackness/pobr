@@ -8,7 +8,7 @@ test.use(noMotion);
 const reward = 'questInterlude 2Khari CrossingMolten Shrine';
 const code = deflateSync(`<PathOfBuilding2>
   <Build level="90" className="Ranger" ascendClassName="Deadeye" mainSocketGroup="2"/>
-  <Tree activeSpec="1"><Spec nodes="" treeVersion="0_5"/></Tree>
+  <Tree activeSpec="1"><Spec nodes="" treeVersion="1_0"/></Tree>
   <Skills activeSkillSet="1"><SkillSet id="1">
     <Skill enabled="true"><Gem skillId="FireballPlayer" gemId="Metadata/Items/Gems/SkillGemFireball" level="20" quality="0" enabled="true"/></Skill>
     <Skill enabled="true"><Gem skillId="WindDancerPlayer" gemId="Metadata/Items/Gems/SkillGemWindDancer" level="20" quality="0" enabled="true"/></Skill>

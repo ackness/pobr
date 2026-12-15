@@ -14,17 +14,33 @@ use pobr_rules::rules::config_interpreter::ConfigInputValue;
 use pobr_rules::session::{CalculationSession, CompletedCalculationSession};
 
 use crate::test_data as data;
-fn legacy_data() -> BuildData {
-    let mut d = data().clone();
-    std::sync::Arc::make_mut(&mut d.constants).poe_1_0_enemy_rules = false;
-    d
+
+const INSTABILITY_NODE: u32 = 900_000_001;
+
+fn volatility_mechanics_data(one_zero: bool) -> BuildData {
+    let mut data = data().clone();
+    std::sync::Arc::make_mut(&mut data.constants).poe_1_0_enemy_rules = one_zero;
+    // Supply the same synthetic source to both rulesets so the comparison
+    // isolates the rules change rather than the removal of its passive node.
+    let source = serde_json::from_value(serde_json::json!({
+        "skill": INSTABILITY_NODE,
+        "id": "test_volatility_source",
+        "kind": "notable",
+        "stats": ["25% chance that when Volatility on you explodes, you regain an equivalent amount of Volatility"],
+    })).unwrap();
+    data.passive_nodes.insert(INSTABILITY_NODE, source);
+    data
 }
 fn build(config: &str, source: bool, cap: bool) -> Build {
-    let nodes = if source { "43944" } else { "" };
+    let nodes = if source {
+        INSTABILITY_NODE.to_string()
+    } else {
+        String::new()
+    };
     let mut build = parse_build(&format!(
         r#"<PathOfBuilding2>
 <Build level="90" className="Ranger" mainSocketGroup="1"/>
-<Tree activeSpec="1"><Spec treeVersion="0_4" nodes="{nodes}"/></Tree>
+<Tree activeSpec="1"><Spec treeVersion="1_0" nodes="{nodes}"/></Tree>
 <Skills><Skill><Gem skillId="FireballPlayer" level="20"/></Skill></Skills>
 <Config>{config}</Config></PathOfBuilding2>"#
     ))
@@ -183,7 +199,7 @@ fn volatility_source_off_noncombat_and_invalid_inputs_are_inactive() {
 
 #[test]
 fn volatility_passive_source_xml_json_native_and_reference_basis_agree() {
-    let data = legacy_data();
+    let data = volatility_mechanics_data(false);
     let xml = r#"<Input name="volatilityExplosionQuantity" number="40"/><Input name="volatilityExplosionsPerSecond" number="0.5"/>"#;
     let with_source = build(xml, true, true);
     let session = run(&with_source, &data);
@@ -254,7 +270,7 @@ fn volatility_passive_source_xml_json_native_and_reference_basis_agree() {
 
 #[test]
 fn volatility_false_zero_invalid_raw_values_retire_imported_snapshots() {
-    let data = legacy_data();
+    let data = volatility_mechanics_data(false);
     for key in [
         "volatilityExplosionQuantity",
         "volatilityExplosionsPerSecond",
@@ -306,7 +322,7 @@ fn volatility_false_zero_invalid_raw_values_retire_imported_snapshots() {
 
 #[test]
 fn volatility_details_rebuild_values_and_retain_source_and_config_wiring() {
-    let data = legacy_data();
+    let data = volatility_mechanics_data(false);
     let session = run(
         &build(
             r#"<Input name="volatilityExplosionQuantity" number="40"/><Input name="volatilityExplosionsPerSecond" number="0.5"/>"#,
@@ -368,8 +384,7 @@ fn volatility_details_rebuild_values_and_retain_source_and_config_wiring() {
 
 #[test]
 fn volatility_events_and_config_options_are_retired_in_1_0() {
-    let mut one_zero = data().clone();
-    std::sync::Arc::make_mut(&mut one_zero.constants).poe_1_0_enemy_rules = true;
+    let one_zero = volatility_mechanics_data(true);
     let session = run(
         &build(
             r#"<Input name="volatilityExplosionQuantity" number="40"/><Input name="volatilityExplosionsPerSecond" number="0.5"/>"#,

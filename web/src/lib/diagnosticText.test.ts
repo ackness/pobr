@@ -16,6 +16,16 @@ test('unsupported line prefixes are localized and the raw text is untouched', ()
   expect(unsupportedLine('+5 to [Spirit]', 'en-US')).toEqual({ source: null, text: '+5 to Spirit' });
 });
 
+test('engine limitations retain the source without passing internal codes to the translator', () => {
+  expect(unsupportedLine('Tree:62439: missing timeless jewel seed data', 'zh-CN')).toEqual({
+    source: '天赋 #62439', text: '缺少永恒珠宝在该天赋上的种子数据。',
+  });
+  const raw = 'Weapon weapon1: unsupported weapon flag TrapTool; generic weapon classification and UsingTrapTool conditions remain available';
+  expect(unsupportedLine(raw, 'zh-CN').source).toBe('主手');
+  expect(unsupportedLine(raw, 'zh-TW').text).toContain('陷阱武器');
+  expect(unsupportedLine(raw.replace('UsingTrapTool', 'UsingStaff'), 'zh-CN').text).toContain('UsingStaff');
+});
+
 test('known reason codes get labels and unknown ones stay raw', () => {
   expect(ledgerReasonLabel('unknown_mod_name', 'en-US')).toBe('Unknown modifier name');
   expect(ledgerReasonLabel('unknown_mod_name', 'zh-CN')).toBe('未知的词缀名称');

@@ -9,7 +9,7 @@ stat 是游戏属性标识，stat set 是技能效果的一组数值，ModDb 是
 候选运行时可使用[三块 JSON 发行包](../pipeline/runtime/runtime-bundle.md#三块-json-发行包)：
 核心、规则／共享兼容与选定语言共用一份 release manifest。Web 校验 release、块和文件摘要后，
 将原有相对路径及精确 UTF-8 文本送入既有 WASM staging，CLI materialize 得到相同字节。
-`trade_catalog.gems`、历史天赋节点、原始文本与 null 翻译阻断保持可用。
+`trade_catalog.gems`、原始文本与 null 翻译阻断保持可用。
 块使用 immutable 内容路径；缺 SHA-256 支持或混合版本／区服／语言时拒绝初始化。
 旧版逐文件清单保持兼容，默认站点仍选择已采用的数据；显式候选同步不代表正式采用。
 
@@ -334,6 +334,10 @@ Worker 修改用实际 workerd 验证；玩家流程用真实 WASM、合成 HTTP
 旧存档缺此字段仍可加载；打开、自动选择技能和回填来源元数据保留原版本，编辑保存与单阶段导出记录当前数据版本。
 活动阶段的记录版本与当前版本不同时，页面提示当前已按新数据计算；其他阶段的版本不随活动阶段修改。
 
+PoB 天赋方案的 `VariantOverride` 保存为 `BuildState.variantOverrides`，键为节点 ID，值为效果 ID。
+导入从所选方案读取，计算与分享码导出通过 `variant_overrides` 传递，包含暂未分配的节点。
+阶段、对比基线与备份各自保留这一映射。旧存档缺失字段时可从该存档可读原码的活动方案回填，已保存的映射（包括空映射）优先。
+
 BD 库的“下载此 BD（全部阶段）”生成 `format: "pobr-build"` JSON，包含一个 BD 的全部已保存阶段与笔记，
 不含未应用草稿。若该 BD 已记录对比基线，下载前标明包含该快照；快照保留记录当时的装备、天赋和笔记，
 旧笔记可能与当前阶段笔记同时出现在文件中。导入校验后分配新 id 并追加。
@@ -404,13 +408,13 @@ BD 库在导入框旁显示失败原因，解码详情可展开，已有计算�
 取回后用普通解码器，保留效果序号、非活动方案和笔记。失败不改当前 BD。
 poe.ninja 角色页提示使用 `/pob/` 或构筑码。导入只读，不向来源上传 BD。
 
-游戏 Planner v1 `.build`、旧国服和 WeGame 入口均保留，文本框与文件入口见[导入和分享格式](import-formats.md)。
+游戏 Planner v1 `.build` 和 WeGame 入口均保留，文本框与文件入口见[导入和分享格式](import-formats.md)。
 可下载当前阶段的 Planner 文件。有原始 PoB 码时，也可准备此阶段的来源配装文件并逐个下载，不切阶段。
 WeGame 回执从已验证的来源格式决定是否提供导入笔记入口，不以笔记文本推断漏项或计数。
 装备提示不生成物品；角色默认 1 级，宝石默认 1/0，只有精确等级提示恢复宝石值。
 `plannerSource` 保留作者、链接、说明、等级区间与文本供再导出，区间不计算。
 无升华时补选职业不清空方案。导出跳过 meta、无游戏 id 或无栏位映射的条目并警告；
-历史树先转换，尚无游戏内导入验证。
+只支持当前天赋树，尚无游戏内导入验证。
 
 Vite 从根 Cargo workspace 元数据读取应用发布版本。后端成功初始化后才显示数据版本。
 静态资源缓存和 404 规则见[运行时说明](build-model.md#web-运行时与天赋树规划)。
@@ -525,6 +529,8 @@ WeGame 的 `IncursionArmRight/Left`、`IncursionLegRight/Left` 分别对应第�
 
 形态另用授予宝石的 `stat_set_index`。`effect_forms` 按游戏顺序列出 index、稳定 id、标签，
 缺标签用本地化回退，没有可选 index 则不提供。技能与 Calcs 共用 `SkillFormControls`，导出重导入保留。
+附属技能可在 `effect_forms` 中提供 `name_zh_cn` 和 `name_zh_tw`，由授予效果关联的
+`ActiveSkills.DisplayedName` 取得。多个宝石共用同一附属效果时，优先使用效果自身的译名。
 只为引擎读取的层数提供输入：Flameblast → `skillFlameblastStages`／`FlameblastStage`，
 分阶段引导攻击 → `skillChannelStages`／`ChannelStages`，Incinerate → `skillIncinerateStages`／`IncinerateStage`。
 目录 `stage` 给出 `config_input`、min、max、default；空值用默认，XML 保留。
@@ -535,6 +541,8 @@ WeGame 的 `IncursionArmRight/Left`、`IncursionLegRight/Left` 分别对应第�
 由 WeGame 字段或 PoB `<Gem corrupted>` 往返；影响要求腐化的词条，不自行改等级。
 窄于 444px 时宝石名另占一行。缺稳定 id 的插槽保留原名与等级等元数据，计算排除，
 导出 PoB 无法安全恢复名称时明确报错；PoBR JSON 仍保留。
+WeGame 导入遇到未知或重名的宿主时保留整组并停用，避免误选其中的另一颗主动宝石。
+未知辅助只保留自己的插槽，不停用能识别的宿主。
 
 ### 武器组
 
@@ -565,12 +573,17 @@ JSON／PoB 保存两组和专属点，组绑定通过 `set1`／`set2` 往返。
 
 总览的「移除后影响」按来源类型和槽位 ID 打开当前穿戴的装备、药剂、咒符或义肢。点击来源或用键盘激活该行后，焦点移到装备详情，已有草稿继续保留。技能组及无法对应到已穿戴物品的来源只显示贡献值和名称。从装备页直接返回总览会恢复指标、列表位置和来源行焦点。换装或切换武器组后需重新计算贡献，切换构筑或阶段会清除这次定位。
 
-版本 8 起 `skillMetricsJson` 替代 `fullDpsJson`，返回 `skills`、`item_errors`。
-行标识为 `group_index`、`active_skill_index`、`skill_id`；可计算行含命中／持续／综合 DPS、
-平均命中、行动频率、魔力／生命消耗和冷却。功能零值保留；失败／非有限行是 unavailable，
-指标为 null 并有错误，不隐藏其他行。每行保留未支持诊断，`MainSkillInfo` 带效果序号。
-Blood Mage 基准明确选组 5 效果 2 `ChaosFrogExplosionPlayer`；`DoomBlastPlayer` 是效果 3，
-不能按标题猜。这证明效果身份与载荷，不证明诅咒到期触发频率的 parity。
+`skillMetricsJson` 返回 `skills` 和 `item_errors`。每行以 `group_index`、`active_skill_index`、`skill_id` 标识，
+保留未支持诊断。协议 27 有三种状态。
+
+- `calculated` 返回命中、持续与综合 DPS，以及平均命中、行动频率、魔力和生命消耗、冷却。零值保留。
+- `event` 表示构筑码生成的荆棘或击杀爆炸。此时 `metrics` 和 `error` 均为空。
+  `event.average_hit` 表示减伤前的单次非暴击荆棘平均伤害，`event.chance_percent` 表示符合条件的击杀触发爆炸的百分比。
+  证据不足时相应字段缺省。事件不参与最高 DPS 排名，选为主组时 `calculateBuildJson` 返回 `main_event` 且 `main_skill` 为空。
+- `unavailable` 用于无法解析或计算失败的效果，`metrics` 为空并保留错误，不影响其他行。
+
+例如本赛季样本 ninja-59 的主宝石为 Despair，所选第三个效果是辅助授予的 `ChaosFrogExplosionPlayer`。
+比较数值前应先核对效果身份及触发频率。
 
 `include_in_full_dps` 纳入组；`group_count` 为空时用各宝石可为小数的 `count`，0 排除实例。
 只有存在纳入组时会话才请求 `full_dps: true`，此时侧栏显示 FullDPS／FullDotDPS，含算出的 0。
@@ -602,7 +615,7 @@ PoB 导出更新角色、主技能、配置、笔记，保留其他方案及所�
 <a id="web-passive-tree-editing"></a>
 ## 天赋树编辑
 
-`dataInfo()` 返回 `{data_version, tree_version, locales}`，Web 的树文件选择、历史树提示和对比读取其中的标签。
+`dataInfo()` 返回 `{data_version, tree_version, locales}`，Web 依据当前树标签校验导入的构筑。
 标签唯一来源为 `GameData::tree_version()` 的 PoBR 规则表；游戏补丁前缀无条目时报告 `unknown_tree_version`。
 `passive_jewels.json` 的兼容标签只用于校验，不一致时报告 `tree_version_mismatch`，不推导或回退标签。
 
@@ -635,7 +648,7 @@ quest_points 为 0–24、默认 24。返回 `{ valid, reason, result, current_p
 请求须已载入活动组分配；应用前再次检查请求和模式仍相同，保留另一组属性与装备。
 悬停数值用完整验证路线，属性快捷键不能加断路点。
 
-断路／不支持导入保持原状并诊断。历史树转换前仅计算／导出。
+断路／不支持导入保持原状并诊断。
 断路可明确修复或退点，最终仍校验连通与预算，其他无效状态拒绝编辑。
 切组／阶段、导出重导入保留非活动分配。自动规划仍不能退武器组专属点。
 
@@ -648,19 +661,9 @@ quest_points 为 0–24、默认 24。返回 `{ valid, reason, result, current_p
 筛选或折叠取消时保留已完成行；BD、目标、过路属性或数据变更使其失效，离页取消。
 无路、错误、新增未支持项不评分；基准限制可见，未知值排在已评分后面。点名称只定位，不加点。
 
-### 历史天赋树转换
+### 天赋树版本
 
-“转换为当前天赋树”先预览当前 Spec（天赋方案），可勾全部方案。
-版本 15 的 `preview_tree_conversion_json({ code, all_specs })` 返回独立 code 与逐 Spec 的
-kept、dropped（旧名、词条、原因、珠宝物品编号）、disconnected、disconnected_by_set。
-节点按编号、种类与身份匹配；无稳定 slug 时比较去展示标记的名称和升华身份。
-数值变化不等于换节点，历史目录不可用则报错，当前版本 Spec 原文保持。
-
-预览／取消不改会话，确认才替换天赋与完整 XML 底稿。会话已变化则旧预览不可确认；
-切武器组会保留预览面板，但版本变化后标为过期，需重新预览。保留存续孔和两组点，断路只报告不自动退点；失效孔的珠宝留在 XML 物品池。
-导出重导入保留新版本和分组。
-天赋加点、属性选择、方案应用、转换共用最多 30 步内存历史；转换撤销恢复其他 Spec 和原始 XML。
-其他 BD 编辑或切阶段结束历史，刷新不持久化。
+只使用当前数据包的天赋树。显式指定其他版本时返回 `unknown_tree_version`，不得覆盖当前工作区。无标签和 `Default` 使用当前树。天赋加点、属性选择与方案应用仍可撤销。
 
 <a id="web-configuration"></a>
 ## 配置

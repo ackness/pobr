@@ -40,17 +40,7 @@ pub(in crate::calc_orchestrator) fn spawn_minions(
     {
         use pobr_data::constants::DamageType;
         let mut damage = vec![(DamageType::Physical, weapon.phys_min, weapon.phys_max)];
-        for kind in [
-            DamageType::Fire,
-            DamageType::Cold,
-            DamageType::Lightning,
-            DamageType::Chaos,
-        ] {
-            let (min, max) = pobr_item::local::weapon_local_added_damage(item, kind);
-            if min != 0.0 || max != 0.0 {
-                damage.push((kind, min, max));
-            }
-        }
+        damage.extend(pobr_rules::skill_env::copied_weapon_damage(item, data));
         session.set_main_hand_weapon_damage_components(damage);
     }
 }

@@ -1196,17 +1196,40 @@ fn instantiate_template(
         let Some(name) = resolve_name(&m.name, captures, enums).filter(|n| !n.is_empty()) else {
             continue;
         };
-        let value = match instantiate_value(
-            &m.value,
-            captures,
-            m.mod_type,
-            enums,
-            source,
-            name == "EnemyModifier",
-            skill_type_table,
-        ) {
-            Some(v) => v,
-            None => continue,
+        // Retain the static chance from the legacy explosion list for the
+        // event query. The outer modifier keeps its source and conditions.
+        let value = if name == "ExplodeMod"
+            && m.mod_type == ModType::List
+            && let TemplateValueDef::List(fields) = &m.value
+        {
+            let chance = match fields.get("value") {
+                Some(TemplateScalarDef::Number(value)) => Some(*value),
+                Some(TemplateScalarDef::Text(value)) => capture_index(value)
+                    .and_then(|index| captures.get(index - 1))
+                    .and_then(|value| value.parse::<f64>().ok()),
+                _ => None,
+            };
+            let Some(chance) = chance.filter(|chance| chance.is_finite()) else {
+                continue;
+            };
+            ModValue::NestedMods(vec![Modifier::number(
+                "EnemyExplodeChance",
+                ModType::Base,
+                chance,
+            )])
+        } else {
+            let Some(value) = instantiate_value(
+                &m.value,
+                captures,
+                m.mod_type,
+                enums,
+                source,
+                name == "EnemyModifier",
+                skill_type_table,
+            ) else {
+                continue;
+            };
+            value
         };
         let mut modifier = Modifier::new(name, m.mod_type, value).with_source(source);
         if !m.flags.is_empty() {

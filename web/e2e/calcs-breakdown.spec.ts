@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { deflateSync, inflateSync } from 'node:zlib';
+import { currentBuild } from './currentBuild';
 import { pageLink, statRow } from './shell';
 import { choose, closeInspector, detailValue, importBuild, openStat, expandFormulaDetails, expandModifierSources } from './skillsAndCalcs';
 import { formatStatValue } from '../src/lib/statDisplay';
@@ -8,12 +8,42 @@ import { setLanguage } from './configPage';
 import { bindT } from '../src/lib/i18n';
 import { SMOKE } from './tags';
 
-// A committed PoB2 build whose Armour bucket holds a conditional line that is not met
-// ("if you haven't been Hit Recently") next to active INC and MORE lines.
-const code = readFileSync(
-  fileURLToPath(new URL('../../examples/demo-bd-test/builds/mercenary-tactician-wolf-pack/code.txt', import.meta.url)),
-  'utf8',
-).trim();
+// A current-tree minion build with both applied armour modifiers and an unmet condition.
+const code = deflateSync(`<PathOfBuilding2>
+  <Build level="95" className="Mercenary" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec nodes="" treeVersion="1_0"/></Tree>
+  <Skills>
+    <Skill enabled="true"><Gem skillId="WolfPackPlayer" level="25" enabled="true"/></Skill>
+    <Skill enabled="true"><Gem skillId="FireballPlayer" level="20" enabled="true"/></Skill>
+  </Skills>
+  <Config><CustomModifierBlock title="Breakdown inputs" enabled="true">+600 to Armour
+30% increased Armour
+20% more Armour
+50% increased Armour if you haven't been Hit Recently
++100 to maximum Life
++200 to maximum Energy Shield
++200 to Evasion Rating
++40 to Spirit
++136% to Fire Resistance
++40% to Chaos Resistance
+800% increased Minion Damage</CustomModifierBlock><Input name="conditionBeenHitRecently" boolean="true"/></Config>
+</PathOfBuilding2>`).toString('base64url');
+
+const shieldWallXml = inflateSync(Buffer.from(currentBuild('shieldWall'), 'base64url')).toString('utf8');
+// Keep Shield Wall below the hit cap and give it a physical ailment alongside its native ignite.
+const shieldWall = deflateSync(shieldWallXml.replace('</Config>', `<CustomModifierBlock title="Breakdown inputs" enabled="true">
+100% chance to inflict Bleeding on Hit
+90% reduced Accuracy Rating
+Adds 20 to 30 Lightning Damage to Attacks
+100% increased chance to Ignite
+40% increased Armour from Equipped Body Armour
+</CustomModifierBlock></Config>`)).toString('base64url');
+const essenceDrain = deflateSync(`<PathOfBuilding2>
+  <Build level="80" className="Witch" mainSocketGroup="1"/>
+  <Tree activeSpec="1"><Spec nodes="54447,4739" treeVersion="1_0"/></Tree>
+  <Skills><Skill enabled="true"><Gem skillId="EssenceDrainPlayer" statSetIndex="2" level="18" enabled="true"/></Skill></Skills>
+  <Config><CustomModifierBlock title="Chaos scaling" enabled="true">50% increased Chaos Damage</CustomModifierBlock></Config>
+</PathOfBuilding2>`).toString('base64url');
 
 const num = (text: string | null) => Number((text ?? '').replace(/[^0-9.-]/g, ''));
 
@@ -162,6 +192,8 @@ test('headline sidebar stats open the lines behind them', async ({ page }) => {
     await closeInspector(page);
   }
 
+  // Select a player hit to inspect its speed and crit formula on the same character.
+  await choose(page, page.getByRole('combobox', { name: 'Calculated skill', exact: true }), /^Fireball.*Group 2/);
   // Skill speed starts from the weapon or skill base rate, which is not a modifier line.
   const speed = await openStat(page, 'ActionRate');
   await expect(speed.locator('tr.formula-base th')).toContainText('Starting value');
@@ -179,11 +211,7 @@ test('headline sidebar stats open the lines behind them', async ({ page }) => {
 
 test('hit chance shows the accuracy check against enemy evasion', async ({ page }) => {
   // An attack build whose accuracy does not quite guarantee a hit.
-  const titan = readFileSync(
-    fileURLToPath(new URL('../../examples/demo-bd-test/builds/warrior-titan-shield-wall/code.txt', import.meta.url)),
-    'utf8',
-  ).trim();
-  await importBuild(page, titan);
+  await importBuild(page, shieldWall);
 
   // Accuracy is a stat of its own, built from its modifier lines.
   const accuracy = await openStat(page, 'Accuracy');
@@ -204,11 +232,7 @@ test('hit chance shows the accuracy check against enemy evasion', async ({ page 
 });
 
 test('average hit and total DPS show how they are built', async ({ page }) => {
-  const titan = readFileSync(
-    fileURLToPath(new URL('../../examples/demo-bd-test/builds/warrior-titan-shield-wall/code.txt', import.meta.url)),
-    'utf8',
-  ).trim();
-  await importBuild(page, titan);
+  await importBuild(page, shieldWall);
 
   // Average hit: one row per damage type; the averages add up to the non-critical hit the
   // steps start from, and the steps end at the value shown.
@@ -271,19 +295,12 @@ test('average hit and total DPS show how they are built', async ({ page }) => {
   await expect(dps.locator('.enemy-lines details')).not.toHaveCount(0);
 });
 
-const loadBuild = async (page: Page, build: string) => {
-  const text = readFileSync(
-    fileURLToPath(new URL(`../../examples/demo-bd-test/builds/${build}/code.txt`, import.meta.url)),
-    'utf8',
-  ).trim();
-  await importBuild(page, text);
-};
 const stepResult = async (row: Locator) => num(await row.locator('.formula-result').textContent());
 
 test('combined DPS adds the damage over time to the hits', async ({ page }) => {
   // A hit build with two ailments: the results panel's combined DPS opens steps that start at
   // the hit DPS and add the damage over time, which itself lists each ailment.
-  await loadBuild(page, 'warrior-titan-shield-wall');
+  await importBuild(page, shieldWall);
   await page.locator('#character-stats .rail-hero-value.is-link').click();
   const inspector = page.locator('.insp');
   await expect(inspector.locator('h2')).toHaveText('Combined DPS');
@@ -319,7 +336,7 @@ test('combined DPS adds the damage over time to the hits', async ({ page }) => {
 
 test("a skill's own damage over time is listed per type", async ({ page }) => {
   // One row per type with its scaling and the enemy's multiplier, adding up to the first step.
-  await loadBuild(page, 'sorceress-chronomancer-essence-drain');
+  await importBuild(page, essenceDrain);
   // The row is "DoT DPS"; the inspector names the stat it opens.
   const own = await inspectFromRail(page, /^DoT DPS$/, 'Total DoT DPS');
   const table = own.locator('.skill-dot-table');
@@ -336,7 +353,7 @@ test("a skill's own damage over time is listed per type", async ({ page }) => {
 test('an ailment shows the hit it comes from and how many are active', async ({ page }) => {
   // Ignite on a hit build: the steps run from the hit to the shown DPS, and the table below
   // gives the numbers behind the hit and the active instance count.
-  await loadBuild(page, 'warrior-titan-shield-wall');
+  await importBuild(page, shieldWall);
   await pageLink(page, 'Calculations').click();
   const ignite = await openStat(page, 'IgniteDPS');
   const source = await stepResult(ignite.locator('tr.formula-ailment_source'));
@@ -351,12 +368,15 @@ test('an ailment shows the hit it comes from and how many are active', async ({ 
   expect(num(await detail.locator('tr.ailment-sourceHit td').textContent())).toBeGreaterThan(0);
   expect(num(await detail.locator('tr.ailment-maxStacks td').textContent())).toBeGreaterThanOrEqual(1);
   // The lines behind the inputs of the steps are listed below.
-  await expect(ignite.locator('.ailment-lines details')).not.toHaveCount(0);
+  const chanceLines = ignite.locator('.ailment-lines-chance');
+  await chanceLines.locator(':scope > summary').click();
+  await expandModifierSources(chanceLines);
+  await expect(chanceLines.locator('.modifier-rows')).toContainText('100% increased chance to Ignite');
 });
 
 test('a defence lists what each item slot adds on its own', async ({ page }) => {
   // Lines scoped to one item slot: the per-slot rows add up to the step of the formula.
-  await loadBuild(page, 'warrior-titan-shield-wall');
+  await importBuild(page, shieldWall);
   await pageLink(page, 'Calculations').click();
   const armour = await openStat(page, 'Armour');
   const slots = armour.locator('.defence-slots-table');
@@ -369,7 +389,7 @@ test('a defence lists what each item slot adds on its own', async ({ page }) => 
 
 test('on-demand details cover steps, sources, derived inputs and an explicit empty state', async ({ page }) => {
   test.setTimeout(60_000);
-  await loadBuild(page, 'monk-invoker-frost-bomb');
+  await importBuild(page, currentBuild('frostBomb'));
 
   // From the results panel: a number with a calculation behind it opens that calculation.
   const life = await inspectFromRail(page, /^Life$/, 'Life');

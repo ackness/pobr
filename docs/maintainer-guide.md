@@ -142,7 +142,7 @@ mise run audit:display [--release <tag>] <构筑集>  # 不开浏览器看网页
 
 ## 运行时数据与会话
 
-- 活动数据版本在运行时解析：`POBR_DATA_VERSION` → `POBR_DATA_ROOT/CURRENT`（默认仓库的 `data/`），都缺失时报错。普通测试按准备好的 CURRENT 取数据；固定历史对照必须显式绑定对应外部版本锁／manifest 与参考身份，不能给旧 golden 重贴当前版本。运行数据目录是忽略的临时物化物，不在 Git 保留多份完整快照；需要回滚或多版本实测时显式准备独立旧版锁。数据升级导致实际参考变化时，按证据选择 `examples/demo-bd-test/tools/recapture_golden.py`／`recapture_panel_golden.py`；结果变化的接受规则见 [Parity 体系](#parity-体系回归基准)。
+- 活动数据版本依次读取 `POBR_DATA_VERSION`、`POBR_DATA_ROOT/CURRENT`（默认仓库的 `data/`）。两者均缺失时报错。导入和计算只支持当前天赋树。数据升级后的验证见 [Parity 体系](#parity-体系回归基准)。
 - schema 3 的 `manifest.json` 列出运行时文件与 SHA-256，未列的文件视为不存在；`patch/` 与 `overlay-common/` 是独立覆盖层。`GameData` 首次访问时验证并缓存不可变快照，替换磁盘数据后必须创建新实例。
 - `GameData::identity()` 用摘要标识快照、共享覆盖层与有效 patch，进入完整计算响应的 `provenance`（`engine_version`、`data_version`、`data_sha256`）。
 - `CalculationSession` / `Env` 只执行一次（再次 `perform` 返回 `AlreadyPerformed`）；构筑入口返回只读的 `CompletedCalculationSession`。重算创建新会话，避免再次应用资源转换。
@@ -201,8 +201,8 @@ mise run audit:display [--release <tag>] <构筑集>  # 不开浏览器看网页
 | 层 | 证据 | 门禁 |
 | --- | --- | --- |
 | L1 机制 | 合成输入和按游戏规则推导的断言；golden / dual-run 固定中间值与配置含义 | 默认执行；仍读游戏数据的夹具尚需逐步去版本化 |
-| L2 输出快照 | [output_snapshot.rs](../crates/pobr-build/tests/parity/output_snapshot.rs) 计算 demo 与 tuned 语料的 PoBR 原生输出 | 默认 `output_snapshot_matches` 在计算前验证实际加载的 `GameData` 身份与活动锁一致，并按指标精确比较；所有指标 0 差异时不因 `runtime_identity` 变动而失败，有输出变化时输出差异表与（提供 `POBR_SNAPSHOT_BASELINE_DATA` 时的）事实差异分组根因摘要 |
-| L3 PoB2 | `ninja_parity` 的 EFFECTIVE / COMBAT 吻合率与 `reference_agreement_does_not_regress` 的分组构筑数、行数 | 固定 PoB2 与当前数据版本匹配时断言基线；不匹配时仍计算并打印报告，跳过吻合率断言 |
+| L2 输出快照 | [output_snapshot.rs](../crates/pobr-build/tests/parity/output_snapshot.rs) 计算当前赛季语料的 PoBR 原生输出 | 默认 `output_snapshot_matches` 在计算前验证实际加载的 `GameData` 身份与活动锁一致，并按指标精确比较；所有指标 0 差异时不因 `runtime_identity` 变动而失败，有输出变化时输出差异表与（提供 `POBR_SNAPSHOT_BASELINE_DATA` 时的）事实差异分组根因摘要 |
+| L3 外部对照 | `reference_agreement_does_not_regress` 比较当前构筑码内的导出值，`triage` 用 PoB2 辅助定位 | 维持构筑数、可比较行数和吻合数下限。PoB2 仅供调查 |
 | L4 线上反馈 | 未计入的词缀和机制、数据版本、玩家报告 | 提供修复线索，不作数值门禁 |
 
 **一个 PR 只动一个轴**：引擎（Rust 与自有规则）或数据锁。引擎 PR 不得意外改变结果；有意变化须在 PR 说明逐行列出并审阅后重录 L2。数据 PR 保持引擎不动，对 L2 每一行归因后接受，随锁更新快照：
@@ -213,17 +213,17 @@ mise run audit:display [--release <tag>] <构筑集>  # 不开浏览器看网页
 
 `snapshot:report` 与 `data:bump` 只生成待填写的归因栏，不自动推断原因（提供 `POBR_SNAPSHOT_BASELINE_DATA` 时可附带按事实差异分组的候选摘要，证据不足的行保持待归因）。归因与证据贴进 PR，不把临时报告存入仓库。triage 的 `engine` / `both` 指向引擎调查，`reference` 指向参考版本，`known` 指向已有解释；这些是定位线索，不等于游戏变化的证据。需持续保留的有意 PoB2 差异仍登记到 `known-differences.json`。同 PR 迁移数据派生的配置相关性清单、覆盖率基线和有变化的 L2 快照算数据轴。
 
-L2 的 [examples/output-snapshot.json](../examples/output-snapshot.json) 记录锁的 `runtime_identity`、录制时 workspace 应用版本 `engine_version`，以及 `demo-bd-test/builds/*/code.txt` 和 `reference-builds/tuned/builds/*/code.txt` 的输出；不读 holdout 或 PoB2 参考值。使用 `against_reference_enemy()`（Pinnacle 首领、EFFECTIVE、全部引擎模型和自有规则开启），按构筑码选定的主技能计算。录制前验证实际 `GameData::identity()` 与锁一致，避免其他数据目录或本地 patch 被贴上当前锁身份。应用发版不要求重录；`engine_version` 是录制来源，不是相等断言。
+L2 的 [examples/output-snapshot.json](../examples/output-snapshot.json) 记录 `runtime_identity`、`engine_version` 和当前构筑目录的原生数值，按构筑路径和指标名比较。更换样本时先在旧引擎与新引擎上分别测量同一批当前样本，区分样本变更与算法变化。
 
 稳定字段列表由测试的 `STATS` 维护：DPS 家族（`TotalDPS`、`CombinedDPS`、`WithDotDPS`、`TotalDotDPS`、Ignite / Poison / Bleed）、AverageDamage、ActionRate、CritChance / CritMultiplier；Life / EnergyShield / Mana / Spirit 及未保留资源；Armour / Evasion、四抗及上限、Block / SpellBlock / Evade / Deflect；TotalEHP 与五类 MaxHit；三资源的 RegenRecovery / NetRegen、Life / Mana LeechGainRate；Str / Dex / Int。另录主技能的 `MinionTotalDPS` / `MinionLife`（没有召唤生物时为 0）。单位与 Calcs 显示 catalog 相同，概率为百分数。有限数按小数点后六位舍入（不是六位有效数字），负零归零；同一舍入区间内小于 `0.000001` 的变化可能不报告。无穷显式存为 `Infinity` / `-Infinity`；`NaN` 是计算错误，即使两边相同也拒绝验证、报告与录制。值用字符串避免 JSON 数字精度和无穷歧义；构筑与 stat 按键排序，增删也报告。重录和报告命令见[开发工作流](development-workflow.md#l2-输出快照命令)。
 
-L3 的版本对应关系由 [devs/reference-sources.json](../devs/reference-sources.json) 中 `pob2.data_version` 明确声明，指该 commit 验证过的游戏补丁号，精确匹配活动 `data_version()`；不由 commit 日期推断。更新 pin 时核实并同步该字段，PoB2 落后时保留旧值与旧 golden 身份。当固定 PoB2 参考版本与活动数据版本不匹配时，仍计算并打印 L3 报告，按既有规则跳过吻合率断言。匹配时 COMBAT golden 还必须声明同一版本。恢复同版本参考后重新测量 L3；引擎 PR 不能为通过检查随意降低基线，只有游戏文本或数据证明参考有误时才按证据调整，在常量旁写明构筑、stat 与依据。L3 门禁防退步，不证明正确。`tools/pob2-oracle` 为 `compare` 与 `triage` 提供逐分量分解。
+[devs/reference-sources.json](../devs/reference-sources.json) 固定 PoB2 对照版本。只有确认完整数据补丁时才填写 `pob2.data_version`；只有树版本可证时另记 `tree_version`。引擎变更不能为通过测试下调基线。核对模式、主技能、角色条件、游戏表与计算分解后再判断偏差。
 
 - 与构筑码参考值比较的入口统一用 `DataOrchestratorOptions::reference_conditions()` = `against_reference_enemy()`（有效口径、Pinnacle 首领、引擎模型全开）+ `on_reference_basis()`（关掉导出工具没有的模型）。新增导出工具没有的**模型**时把开关加进 `on_reference_basis()`；单条**词条规则**用 `exporter` 字段，不逐构筑降基线。模型本身用游戏数值的测试验证，不靠参考值。
-- 语料：`examples/demo-bd-test/builds/`（2026-06 抓取，parity 门禁）；`examples/wasm-benchmark/builds/`（8 个）与 `examples/reference-builds/tuned/`（找差异、修引擎）；`examples/reference-builds/holdout/`（**只测量**：不对它运行 `triage` / `diagnose` / `compare`，不按它的差异挑选要修的内容）。`ninja-top10-2026-10-26/`、`batch-2026-10-27/` 等额外批次不在默认门禁里，见 [reference-builds](../examples/reference-builds/README.md)。
+- 语料为 [当前赛季构筑](../examples/reference-builds/README.md)。临时采集和诊断输出放入忽略的 `.cache/`。
 - 依赖本地 vendor 的对照可能跳过，要如实记录，不能把跳过当作公式已验证。
 
-集成测试目标：`pobr-calc` 是 `aggregation`、`defence`、`engine`、`offence`；`pobr-rules` 是 `aggregation`、`defence`、`engine`、`golden`、`offence`、`parser`、`real_data`、`sources`；`pobr-build` 是 `codec`、`display`、`dualrun`、`parity`、`real_data`、`skills`、`tree_convert`。子目录里的文件是这些目标的模块，`--test` 用汇总目标名。参考口径的细节见 [diagnostics.md](diagnostics.md#参考口径导出工具规则与语料)。
+集成测试目标：`pobr-calc` 是 `aggregation`、`defence`、`engine`、`offence`；`pobr-rules` 是 `aggregation`、`defence`、`engine`、`golden`、`offence`、`parser`、`real_data`、`sources`；`pobr-build` 是 `codec`、`display`、`dualrun`、`parity`、`real_data`、`skills`。子目录里的文件是这些目标的模块，`--test` 用汇总目标名。参考口径的细节见 [diagnostics.md](diagnostics.md#参考口径导出工具规则与语料)。
 
 ## 排查数值差异（诊断闭环）
 
@@ -244,7 +244,7 @@ PoBR 主要计算静态构筑及选定条件下的结果，不追求还原游戏
 
 先批量、后单个；各工具的输出见 [diagnostics.md](diagnostics.md)。
 
-1. `mise run triage` 一次计算基准组与 tuned 组的全部构筑和固定版本 PoB2，把不一致的行分为 `engine` / `both`（引擎要修）、`reference`（参考值来自另一版导出工具，不用修）和 `known`（`devs/scripts/known-differences.json` 已登记的有意差异），并跨构筑汇总线索与计算丢掉的输入。holdout 组只用 `mise run accuracy` 测量，不对它 triage 或诊断。
+1. `mise run triage` 用固定 PoB2 复算当前样本。对照 PoBR 偏离导出值的行，`engine` 表示 PoB2 接近导出值，`reference` 表示两个计算器接近，`both` 表示三方不同。分类给出调查顺序。只将有机制证据的有意差异记入 `devs/scripts/known-differences.json`。
 2. 按涉及构筑最多的原因成批修复。线索包括 triage 的共同原因、未解析行的模板，以及各构筑逐行台账
    （`calculate-build --usage`）显示计算丢掉的输入：规则认得但没有模型的行、没有读取方的 modifier 名、
    没人设置的条件、被拒的宝石 stat。不论该行是否有数值差异，都要检查。

@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use super::request::{
     CalculateBuildRequest, CalculatedBuild, GemInput, JewelInput, SlotItemInput, SocketGroupInput,
     UtilitySlotInput, apply_request_overrides_with, calculate_build, orchestrator_options_with,
-    parse_build_from_request, run_session_for_build,
+    parse_build_from_request_with_data, run_session_for_build,
 };
 use super::{ApiError, slot_from_id};
 use crate::build::GemSkillRef;
@@ -99,7 +99,7 @@ where
     }
     let data = get_data()?;
 
-    let mut base_build = parse_build_from_request(&req.request)?;
+    let mut base_build = parse_build_from_request_with_data(&req.request, &data)?;
     // Degraded records don't go into this response — the main panel's
     // calculate already reports the same item_errors.
     let _ = apply_request_overrides_with(&mut base_build, &req.request, &data, localize)?;
@@ -109,10 +109,7 @@ where
     // Topology: skill id -> node definition plus undirected adjacency.
     let mut by_skill: BTreeMap<u32, &pobr_data::catalog::PassiveNodeDef> = BTreeMap::new();
     let mut adjacency: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
-    for node in data
-        .passive_nodes_for(base_build.tree_version.as_deref())
-        .values()
-    {
+    for node in data.passive_nodes.values() {
         by_skill.insert(node.skill, node);
         for &target in &node.connections {
             adjacency.entry(node.skill).or_default().push(target);
@@ -397,12 +394,9 @@ pub fn apply_variant(
         .chain(&variant.deallocate_nodes)
         .any(|id| {
             previously_allocated.contains(id) != final_set.contains(id)
-                && data
-                    .passive_nodes_for(build.tree_version.as_deref())
-                    .get(id)
-                    .is_some_and(|node| {
-                        node.kind == pobr_data::catalog::PassiveNodeKind::JewelSocket
-                    })
+                && data.passive_nodes.get(id).is_some_and(|node| {
+                    node.kind == pobr_data::catalog::PassiveNodeKind::JewelSocket
+                })
         });
     // Imported active socket jewels lose their socket identity in Build.jewels.
     // Reparse the original XML against the final allocation only when a socket
@@ -536,7 +530,7 @@ where
     }
     let data = get_data()?;
 
-    let mut base_build = parse_build_from_request(&req.request)?;
+    let mut base_build = parse_build_from_request_with_data(&req.request, &data)?;
     // Degraded records don't go into this response — the main panel's
     // calculate already reports the same item_errors.
     let _ = apply_request_overrides_with(&mut base_build, &req.request, &data, localize)?;
@@ -670,7 +664,7 @@ where
     };
     let calc_req = &req.request;
     let data = get_data()?;
-    let mut build = parse_build_from_request(calc_req)?;
+    let mut build = parse_build_from_request_with_data(calc_req, &data)?;
     // Degraded records don't go into this response — the main panel's
     // calculate already reports the same item_errors.
     let _ = apply_request_overrides_with(&mut build, calc_req, &data, localize)?;

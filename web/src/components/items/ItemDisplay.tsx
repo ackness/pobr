@@ -3,6 +3,7 @@ import type { ItemLineJson } from '../../api/types';
 import { getBackend } from '../../api/backend';
 import { itemLines, rarityOf, useLocalizedLines, useLocalizedNames } from '../../hooks/useLocalizedLines';
 import { isContinuation } from '../../lib/continuedLines';
+import { itemBaseRequest } from '../../lib/itemLineLocalization.mjs';
 import { bindT, messages, originKindLabel, t, type Lang } from '../../lib/i18n';
 import { itemAttributeType, itemDamageType, itemDisplaySections, itemModTagLabel, itemValueParts, type DisplayItemLine } from '../../lib/itemDisplay';
 import { useUi } from '../shared/UiContext';
@@ -26,10 +27,13 @@ function useClassifiedLines(text: string): ItemLineJson[] | null {
 
 /** Classified base lines resolve by base identity; every other line keeps the text path. */
 export function useItemLineTexts(lines: readonly ItemLineJson[], lang: Lang): string[] {
-  const translated = useLocalizedLines(lines.map(line => line.kind === 'base' ? '' : line.text), lang);
-  const bases = useLocalizedNames(lines.flatMap(line => line.kind === 'base' ? [{ kind: 'base' as const, name: line.text }] : []), lang);
+  const raw = lines.map(line => line.text).join('\n');
+  const singleBase = !lines.some(line => line.kind === 'base') && !!itemBaseRequest('', raw).id;
+  const isBase = (line: ItemLineJson) => line.kind === 'base' || (singleBase && line.kind === 'name');
+  const translated = useLocalizedLines(lines.map(line => isBase(line) ? '' : line.text), lang);
+  const bases = useLocalizedNames(lines.flatMap(line => isBase(line) ? [itemBaseRequest(line.text, raw)] : []), lang);
   let base = 0;
-  return lines.map((line, index) => line.kind === 'base' ? bases[base++] ?? line.text : translated[index] ?? line.text);
+  return lines.map((line, index) => isBase(line) ? bases[base++] ?? line.text : translated[index] ?? line.text);
 }
 
 export function ItemDisplay({ text, lang, rawDetails = false }: { text: string; lang: Lang; rawDetails?: boolean }) {

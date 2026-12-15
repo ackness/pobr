@@ -1,126 +1,55 @@
-//! Skill DoT golden fixture: an essence-drain build (a ready-made pure-DoT
-//! build in the corpus) run end-to-end through real data orchestration and
-//! compared against the PoB2 golden `TotalDot` (meta.json::player_stats, the
-//! same Lua-side export used by tools/pob2-oracle).
-//!
-//! Current coverage and known gaps (recorded in the acceptance report; see the
-//! commit message / skill_dot.rs module doc for details):
-//! - The `<Type>Dot` base-value chain (statmap
-//!   `base_<type>_damage_to_deal_per_minute / 60`) ✅ works — `skill_total_dot`
-//!   is non-zero for the first time.
-//! - The PoB2 full-bit table (permanently switched on): this build's TotalDot
-//!   **hits golden value-for-value (ratio = 1.0000)** — Swift Affliction's
-//!   `Damage MORE (Dot)` reaches the bucket via the DOT bit.
-//! - dotIsSpell data gap: the ingested `.dat` doesn't include the value-less
-//!   boolean stat (`spell_damage_modifiers_apply_to_skill_dot`), so the Spell
-//!   bit is conservatively stripped; this build hitting value-for-value shows
-//!   this gap doesn't manifest in this corpus, so it's left for a build that
-//!   actually consumes dotIsSpell to verify.
+//! Skill DoT calculation from the current granted-effect rows.
 
-use pobr_build::{BuildData, DataOrchestratorOptions, calculate_with_data, parse_build_from_code};
-use pobr_calc::calc::MinimalInput;
-use pobr_data::monster::EnemyTier;
-use std::path::{Path, PathBuf};
+use pobr_build::{Build, DataOrchestratorOptions, SocketGroup, calculate_with_data, parse_build};
 
-fn build_dir(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../examples/demo-bd-test/builds")
-        .join(name)
-        .canonicalize()
-        .expect("build dir exists")
-}
-
-fn load_data() -> &'static BuildData {
-    // PoB2 reference values are recaptured for the active data version on every data update.
-    super::test_data()
-}
-
-fn golden_stat(dir: &Path, key: &str) -> Option<f64> {
-    let text = std::fs::read_to_string(dir.join("meta.json")).expect("read meta.json");
-    let sanitized = text
-        .replace("-Infinity", "-1e308")
-        .replace("Infinity", "1e308")
-        .replace("NaN", "0");
-    let json: serde_json::Value = serde_json::from_str(&sanitized).expect("parse meta.json");
-    json.get("player_stats")?.get(key)?.as_f64()
-}
-
-fn run_build(dir: &Path, data: &BuildData) -> pobr_calc::calc::OutputTable {
-    let code = std::fs::read_to_string(dir.join("code.txt")).expect("read code.txt");
-    let build = parse_build_from_code(code.trim()).expect("parse build");
-    let opts = DataOrchestratorOptions {
-        base_input: MinimalInput::default(),
-        inject_character_base: true,
-        enemy_level: 0,
-        enemy_tier: EnemyTier::Pinnacle,
-        mode_effective: true, // PoB2's main panel (golden export) is always EFFECTIVE
-        extra_modifier_texts: vec![],
-        ..Default::default()
-    };
-    calculate_with_data(&build, data, &opts).expect("calculate")
-}
-
-/// essence-drain: the skill DoT chain is live + compared against the PoB2 oracle's `TotalDot` (a regression pin).
 #[test]
-fn essence_drain_skill_dot_vs_pob2_golden() {
-    let dir = build_dir("sorceress-chronomancer-essence-drain");
-    let data = load_data();
-    let out = run_build(&dir, &data);
-    let golden_total_dot = golden_stat(&dir, "TotalDot").expect("golden TotalDot");
+fn essence_drain_skill_dot_uses_swift_afflictions_more_multiplier() {
+    let data = super::test_data();
+    let build = parse_build(
+        r#"<PathOfBuilding2>
+<Build className="Sorceress" level="80" mainSocketGroup="1"/>
+<Skills><Skill mainActiveSkill="1">
+<Gem skillId="EssenceDrainPlayer" statSetIndex="2" level="14" quality="0"/>
+<Gem skillId="SupportSwiftAfflictionPlayerTwo" level="1" quality="0"/>
+</Skill></Skills></PathOfBuilding2>"#,
+    )
+    .expect("import Essence Drain");
+    let options = DataOrchestratorOptions::default();
+    let out =
+        calculate_with_data(&build, data, &options).expect("calculate supported Essence Drain");
+    let mut unsupported = build.clone();
+    unsupported.socket_groups[0].gem_skills[1].enabled = false;
+    let base =
+        calculate_with_data(&unsupported, data, &options).expect("calculate plain Essence Drain");
 
+    // Level 14 has 10218 base chaos damage per minute. Swift Affliction II grants 30% more DoT.
+    let damage_per_second = 10218.0 / 60.0;
     assert!(
-        out.skill_total_dot > 0.0,
-        "the DoT chain must be live (<Type>Dot base → instance → TotalDot): {out:#?}"
-    );
-    let ratio = out.skill_total_dot / golden_total_dot;
-    println!(
-        "essence-drain TotalDot: pobr={:.2} golden={:.2} ratio={:.4}",
-        out.skill_total_dot, golden_total_dot, ratio
-    );
-
-    // Regression pin: with the PoB2 full-bit table permanently switched on, the DOT bit
-    // reaches the bucket, and Swift Affliction's `Damage MORE (Dot)` hits dotCfg via the DOT bit.
-    // In 1.0.0.1, EssenceDrainDotPlayer L14 base chaos DoT changed 10774 -> 10218 per minute
-    // (0.9484x relative to the 0.5.5.x PoB2 golden), so the 5% match gate is centered on 0.95.
-    let pin = 0.90..=1.00;
-    assert!(
-        pin.contains(&ratio),
-        "TotalDot's ratio to golden is outside the pinned range {pin:?}: ratio={ratio:.4} (pobr={} golden={})",
-        out.skill_total_dot,
-        golden_total_dot
-    );
-
-    // Self-check for the combined family: WithDotDPS = TotalDPS + TotalDot; CombinedDPS >= WithDotDPS.
-    assert!(
-        (out.with_dot_dps - (out.dps + out.skill_total_dot)).abs() < 1e-6,
-        "WithDotDPS identity is violated: {out:#?}"
+        (base.skill_total_dot - damage_per_second).abs() < 1e-6,
+        "{}",
+        base.skill_total_dot
     );
     assert!(
-        out.total_dot_dps >= out.skill_total_dot,
-        "TotalDotDPS must be ≥ the skill's TotalDot: {out:#?}"
+        (out.skill_total_dot - damage_per_second * 1.3).abs() < 1e-6,
+        "{}",
+        out.skill_total_dot
     );
+    assert!((out.with_dot_dps - (out.dps + out.skill_total_dot)).abs() < 1e-6);
+    assert!(out.total_dot_dps >= out.skill_total_dot);
 }
 
-/// A non-DoT build (comet): skill DoT contract fields stay neutrally zero
-/// (skill dot doesn't fire spuriously), and the combined-family fields satisfy
-/// the composition identity.
 #[test]
 fn non_dot_build_keeps_skill_dot_neutral() {
-    let dir = build_dir("sorceress-stormweaver-comet");
-    let data = load_data();
-    let out = run_build(&dir, &data);
-    assert_eq!(
-        out.skill_dot_instance, 0.0,
-        "a non-DoT skill must not produce a skill DoT instance: {out:#?}"
-    );
+    let build = Build::new().add_socket_group(SocketGroup::new().with_gem_skill("CometPlayer", 20));
+    let out = calculate_with_data(
+        &build,
+        super::test_data(),
+        &DataOrchestratorOptions::default(),
+    )
+    .expect("calculate Comet");
+    assert!(out.dps > 0.0, "Comet must deal damage");
+    assert_eq!(out.skill_dot_instance, 0.0);
     assert_eq!(out.skill_total_dot, 0.0);
-    assert_eq!(
-        out.with_dot_dps, 0.0,
-        "no skill dot: WithDotDPS stays neutral"
-    );
-    // CombinedDPS = TotalDPS + TotalDotDPS (ailment DoT still folds into the combined family).
-    assert!(
-        (out.combined_dps - (out.dps + out.total_dot_dps)).abs() < 1e-6,
-        "CombinedDPS identity is violated: {out:#?}"
-    );
+    assert_eq!(out.with_dot_dps, 0.0);
+    assert!((out.combined_dps - (out.dps + out.total_dot_dps)).abs() < 1e-6);
 }

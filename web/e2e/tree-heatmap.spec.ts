@@ -5,9 +5,9 @@ import type { PassiveNode } from '../src/api/types';
 import { buildPassiveGraph } from '../src/lib/passiveGraph';
 import { choose, goTo, settled } from './buildLibrary';
 import { importBuild } from './skillsAndCalcs';
-import { currentTreeCode } from './treePage';
+import { currentBuild } from './currentBuild';
 
-const code = currentTreeCode(readFileSync(new URL('../../examples/poe-ninja/2.txt', import.meta.url), 'utf8'));
+const code = currentBuild('frostBomb');
 const nodes: PassiveNode[] = JSON.parse(readFileSync(dataFile('base/passive_tree.json'), 'utf8'));
 const graph = buildPassiveGraph(nodes);
 
@@ -16,14 +16,14 @@ test('refunding an allocated leaf marks the computed heat map stale', async ({ p
   await goTo(page, 'Tree');
   await expect.poll(() => page.locator('.tree-nodes circle').count(), { timeout: 30_000 }).toBeGreaterThan(1000);
 
-  // Acceleration is a non-socket leaf in this committed build, connected only to #3431.
+  // Attack Damage with Ally is a non-socket leaf of the current Knight tree.
   // Prove the fixture precondition before refunding it once; no probing arbitrary nodes.
   const allocated: number[] = await page.evaluate(() => JSON.parse(localStorage.getItem('pobr-v2-build-state')!).state.allocatedNodes);
-  expect(allocated).toContain(43082);
-  expect(graph.get(43082)?.filter(skill => allocated.includes(skill))).toEqual([3431]);
-  const leaf = page.locator('circle[data-skill-id="43082"]');
+  expect(allocated).toContain(45215);
+  expect(graph.get(45215)?.filter(skill => allocated.includes(skill))).toEqual([14761]);
+  const leaf = page.locator('circle[data-skill-id="45215"]');
   await expect(leaf).toHaveClass(/node-allocated/);
-  await page.getByRole('combobox', { name: 'Search nodes…', exact: true }).fill('Acceleration');
+  await page.getByRole('combobox', { name: 'Search nodes…', exact: true }).fill('45215');
   await expect(page.locator('circle.node-search-hit')).toHaveCount(1);
   await page.locator('.tree-search').getByRole('button', { name: 'Next', exact: true }).click();
 

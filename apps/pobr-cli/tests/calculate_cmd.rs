@@ -173,21 +173,38 @@ fn decode_errors_on_invalid_code() {
 
 // calculate-build: PoB Build Code -> a full Build -> end-to-end attributed calculation
 
-const DEADEYE_CODE: &str = include_str!("../../../examples/demo-bd-test/ninja-bd-deadeye.txt");
-/// A Comet in a Cast on Critical, filled by Spark.
-const GEMLING_COMET_CODE: &str = include_str!(
-    "../../../examples/wasm-benchmark/builds/ninja-2026-10-11-mercenary-gemling-legionnaire-comet-c60ba778fabb/code.txt"
+const ICE_SHOT_CODE: &str = include_str!(
+    "../../../examples/reference-builds/current/builds/user-2026-12-14-shadow-assassin-ice-shot-0ddd08bf0789/code.txt"
+);
+const PLAGUE_HARVESTER_CODE: &str = include_str!(
+    "../../../examples/reference-builds/current/builds/user-2026-12-14-duelist-knight-companion-plague-harvester-8dcc778b0251/code.txt"
 );
 
-/// A Rain of Arrows with 169% increased Projectile Speed.
-const RAIN_OF_ARROWS_CODE: &str = include_str!(
-    "../../../examples/reference-builds/tuned/builds/ninja-2026-10-13-huntress-amazon-rain-of-arrows-0826116e6c98/code.txt"
-);
+const TRIGGERED_COMET_XML: &str = r#"<PathOfBuilding2>
+<Build level="90" className="Sorceress" mainSocketGroup="1"/>
+<Skills>
+  <Skill enabled="true" mainActiveSkill="2">
+    <Gem skillId="MetaCastOnCritPlayer" level="20" enabled="true"/>
+    <Gem skillId="CometPlayer" level="20" enabled="true"/>
+  </Skill>
+  <Skill enabled="true"><Gem skillId="SparkPlayer" level="20" enabled="true"/></Skill>
+</Skills>
+<Config activeConfigSet="1"><ConfigSet id="1">
+  <CustomModifierBlock title="Test">100% increased Spell Damage</CustomModifierBlock>
+</ConfigSet></Config>
+</PathOfBuilding2>"#;
 
-/// A Spirit Walker whose main skill is a tamed beast's (Zekoa).
-const TAMED_BEAST_CODE: &str = include_str!(
-    "../../../examples/reference-builds/tuned/builds/ninja-2026-10-13-huntress-spirit-walker-companion-zekoa-the-headcrusher-14d04f6ecc92/code.txt"
-);
+const RAIN_OF_ARROWS_XML: &str = r#"<PathOfBuilding2>
+<Build level="90" className="Ranger" mainSocketGroup="1"/>
+<Skills><Skill mainActiveSkill="1"><Gem skillId="RainOfArrowsPlayer" level="20"/></Skill></Skills>
+<Items activeItemSet="1"><Item id="1">Rarity: NORMAL
+Crude Bow
+Implicits: 0
+</Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet></Items>
+<Config activeConfigSet="1"><ConfigSet id="1">
+  <CustomModifierBlock title="Test">188% increased Projectile Speed</CustomModifierBlock>
+</ConfigSet></Config>
+</PathOfBuilding2>"#;
 
 fn repo_data_dir() -> std::path::PathBuf {
     pobr_gamedata::repo_data_root().join(pobr_gamedata::data_version())
@@ -196,7 +213,7 @@ fn repo_data_dir() -> std::path::PathBuf {
 #[test]
 fn full_build_and_marginal_reports_preserve_rejected_modifiers() {
     let unknown = "Synthetic unsupported architecture audit modifier";
-    let xml = decode_code(DEADEYE_CODE).unwrap();
+    let xml = decode_code(ICE_SHOT_CODE).unwrap();
     assert!(xml.contains("</Item>"));
     let code = encode_code(&xml.replacen("</Item>", &format!("\n{unknown}\n</Item>"), 1)).unwrap();
     let report = calculate_build(&CalculateBuildRequest {
@@ -254,7 +271,7 @@ fn full_build_and_marginal_reports_preserve_rejected_modifiers() {
 #[test]
 fn calculate_build_summarizes_and_computes_from_code() {
     let req = CalculateBuildRequest {
-        code: DEADEYE_CODE.to_string(),
+        code: ICE_SHOT_CODE.to_string(),
         data_dir: repo_data_dir(),
         enemy_level: 80,
         enemy_tier: EnemyTier::Pinnacle,
@@ -263,15 +280,15 @@ fn calculate_build_summarizes_and_computes_from_code() {
     let report = calculate_build(&req).expect("calculate-build succeeds");
 
     // Build summary: identity and per-source counts are recovered by the production parser.
-    assert_eq!(report.build.level, 98);
-    assert_eq!(report.build.class_name, "Ranger");
-    assert!(report.build.ascendancy_name.contains("Deadeye"));
+    assert_eq!(report.build.level, 94);
+    assert_eq!(report.build.class_name, "Shadow");
+    assert_eq!(report.build.ascendancy_name, "Assassin");
     assert!(report.build.allocated_node_count > 0);
     assert!(report.build.equipped_item_count > 0);
     assert!(report.build.socket_group_count > 0);
 
     // Output: CharacterBase plus equipment plus passives raise life; hit chance falls within a valid range.
-    let char_base_life = 28.0 + 12.0 * 98.0 + 2.0 * 7.0;
+    let char_base_life = 28.0 + 12.0 * f64::from(report.build.level) + 2.0 * 7.0;
     assert!(
         report.output.life > char_base_life,
         "life {} should exceed char base {}",
@@ -280,23 +297,13 @@ fn calculate_build_summarizes_and_computes_from_code() {
     );
     assert!(report.output.life.is_finite());
     assert!(report.output.hit_chance >= 0.0 && report.output.hit_chance <= 1.0);
-    // PoE2's base crit multiplier is 2.0 (no additional damage-increase mod lines).
-    assert_eq!(report.output.crit_multiplier, 2.0);
-
-    // gap B: the report carries passive-tree version reconciliation
-    // diagnostics (a real PoB2 build always has <Spec treeVersion>). Doesn't
-    // pin the exact unknown-node count (data-version dependent), only checks
-    // that it's captured and self-consistent.
-    let diag = &report.tree_version;
-    assert!(
-        diag.build_tree_version.is_some(),
-        "build's treeVersion should be captured"
-    );
+    assert_eq!(report.output.crit_multiplier, 2.2);
     assert_eq!(
-        diag.unknown_node_count,
-        diag.unknown_nodes.len(),
-        "unknown_node_count should be self-consistent with unknown_nodes"
+        report.tree_version.build_tree_version.as_deref(),
+        Some("1_0")
     );
+    assert_eq!(report.tree_version.unknown_node_count, 0);
+    assert!(report.tree_version.unknown_nodes.is_empty());
 }
 
 /// A build whose gloves cannot be read is still calculated, and says so.
@@ -309,12 +316,12 @@ fn calculate_build_reports_an_item_it_could_not_read() {
         enemy_tier: EnemyTier::Pinnacle,
         mode_effective: true,
     };
-    let intact = calculate_build(&request(DEADEYE_CODE.to_string())).unwrap();
+    let intact = calculate_build(&request(ICE_SHOT_CODE.to_string())).unwrap();
     assert!(intact.missing_items.is_empty());
 
-    // Item 9 is in the Gloves slot of this code.
-    let xml = decode_code(DEADEYE_CODE).unwrap();
-    let gloves = xml.find("<Item id=\"9\">").expect("item 9");
+    // Item 19 is in the Gloves slot of this code.
+    let xml = decode_code(ICE_SHOT_CODE).unwrap();
+    let gloves = xml.find("<Item id=\"19\">").expect("item 19");
     let broken = format!(
         "{}{}",
         &xml[..gloves],
@@ -324,7 +331,7 @@ fn calculate_build_reports_an_item_it_could_not_read() {
 
     assert_eq!(report.missing_items.len(), 1);
     let missing = &report.missing_items[0];
-    assert_eq!(missing.item_id, 9);
+    assert_eq!(missing.item_id, 19);
     assert_eq!(missing.used_in, ["gloves"]);
     assert!(missing.reason.contains("rarity"), "{}", missing.reason);
     assert!(!missing.name.is_empty());
@@ -338,7 +345,7 @@ fn calculate_build_reports_an_item_it_could_not_read() {
 #[test]
 fn calculate_build_reports_a_triggered_spell_at_the_rate_of_triggers() {
     let report = calculate_build(&CalculateBuildRequest {
-        code: GEMLING_COMET_CODE.trim().to_string(),
+        code: encode_code(TRIGGERED_COMET_XML).unwrap(),
         data_dir: repo_data_dir(),
         enemy_level: 0,
         enemy_tier: EnemyTier::Pinnacle,
@@ -350,7 +357,7 @@ fn calculate_build_reports_a_triggered_spell_at_the_rate_of_triggers() {
         .energy_trigger
         .as_ref()
         .expect("the main skill is in a Cast on Critical");
-    // Comet alone in 1.0.0.1: 2.4 s base cast time -> 240 Energy (10 per 0.1 s).
+    // Comet has a 2.4 s base cast time and stores 10 Energy per 0.1 s.
     assert_eq!(trigger.maximum_energy, 240.0);
     assert_eq!(trigger.source_skill.as_deref(), Some("SparkPlayer"));
     assert!(trigger.energy_per_critical_hit > 0.0);
@@ -359,7 +366,7 @@ fn calculate_build_reports_a_triggered_spell_at_the_rate_of_triggers() {
 
     // A skill used by hand has no energy trigger.
     let by_hand = calculate_build(&CalculateBuildRequest {
-        code: DEADEYE_CODE.to_string(),
+        code: ICE_SHOT_CODE.to_string(),
         data_dir: repo_data_dir(),
         enemy_level: 0,
         enemy_tier: EnemyTier::Pinnacle,
@@ -401,7 +408,7 @@ fn calculate_build_reports_unmodelled_meta_triggers_as_unsupported() {
 #[test]
 fn calculate_build_reports_a_rain_by_its_landing_arrows() {
     let report = calculate_build(&CalculateBuildRequest {
-        code: RAIN_OF_ARROWS_CODE.trim().to_string(),
+        code: encode_code(RAIN_OF_ARROWS_XML).unwrap(),
         data_dir: repo_data_dir(),
         enemy_level: 0,
         enemy_tier: EnemyTier::Pinnacle,
@@ -413,9 +420,8 @@ fn calculate_build_reports_a_rain_by_its_landing_arrows() {
         .rain
         .as_ref()
         .expect("the main skill is a rain");
-    // 148% increased and Projectile Acceleration III's 40% increased (188%
-    // increased total in 1.0.0.1): an arrow every 0.08 / 2.88 s, and the fifth
-    // after a hit is the first to land once 0.12 s have passed.
+    // At 188% increased Projectile Speed, the fifth arrow is the first
+    // to land at least 0.12 s after the preceding hit.
     assert!((rain.landing_interval - 0.08 / 2.88).abs() < 1e-9);
     assert_eq!(rain.hit_interval, 0.12);
     assert_eq!(rain.arrows_per_hit, 5.0);
@@ -428,7 +434,7 @@ fn calculate_build_reports_a_rain_by_its_landing_arrows() {
 #[test]
 fn calculate_build_breaks_down_the_stats_asked_for() {
     let request = CalculateBuildRequest {
-        code: DEADEYE_CODE.to_string(),
+        code: ICE_SHOT_CODE.to_string(),
         data_dir: repo_data_dir(),
         enemy_level: 0,
         enemy_tier: EnemyTier::Pinnacle,
@@ -522,7 +528,7 @@ fn calculate_build_breaks_down_the_stats_asked_for() {
 #[test]
 fn calculate_build_reports_what_became_of_each_line() {
     let request = CalculateBuildRequest {
-        code: GEMLING_COMET_CODE.trim().to_string(),
+        code: encode_code(TRIGGERED_COMET_XML).unwrap(),
         data_dir: repo_data_dir(),
         enemy_level: 0,
         enemy_tier: EnemyTier::Pinnacle,
@@ -555,11 +561,20 @@ fn json<T: serde::Serialize>(value: &T) -> serde_json::Value {
 
 #[test]
 fn calculate_build_panel_vs_effective_hit_chance() {
+    let xml = r#"<PathOfBuilding2>
+<Build level="80" className="Ranger" mainSocketGroup="1"/>
+<Skills><Skill mainActiveSkill="1"><Gem skillId="IceShotPlayer" level="20"/></Skill></Skills>
+<Items activeItemSet="1"><Item id="1">Rarity: NORMAL
+Crude Bow
+Implicits: 0
+</Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet></Items>
+<Config><Input name="enemyBlockChance" number="20"/></Config>
+</PathOfBuilding2>"#;
     let base = CalculateBuildRequest {
-        code: DEADEYE_CODE.to_string(),
+        code: encode_code(xml).unwrap(),
         data_dir: repo_data_dir(),
         enemy_level: 80,
-        enemy_tier: EnemyTier::Pinnacle,
+        enemy_tier: EnemyTier::None,
         mode_effective: false,
     };
     let panel = calculate_build(&base).expect("panel");
@@ -569,10 +584,11 @@ fn calculate_build_panel_vs_effective_hit_chance() {
     })
     .expect("effective");
 
-    // The panel basis ignores enemy evasion, so hit chance should be >= the effective basis.
+    // Both modes check Accuracy. Effective hits also account for the enemy's 20% Block.
+    assert!(panel.output.hit_chance > 0.0);
     assert!(
-        panel.output.hit_chance >= effective.output.hit_chance,
-        "panel {} >= effective {}",
+        (0.8 * panel.output.hit_chance - effective.output.hit_chance).abs() < 1e-8,
+        "panel {}, effective {}",
         panel.output.hit_chance,
         effective.output.hit_chance
     );
@@ -591,13 +607,12 @@ fn calculate_build_errors_on_invalid_code() {
     assert!(!format!("{err}").is_empty());
 }
 
-/// A build whose main skill summons a minion: its minions are in the output,
-/// the code's `<MinionStat>` values are compared with the main skill's
-/// minion, and `Minion:<stat>` breaks down that minion's stat.
+/// A build whose main skill summons a minion reports its output and
+/// supports `Minion:<stat>` breakdowns.
 #[test]
 fn calculate_build_reports_the_minion_of_the_main_skill() {
     let request = CalculateBuildRequest {
-        code: TAMED_BEAST_CODE.trim().to_string(),
+        code: PLAGUE_HARVESTER_CODE.trim().to_string(),
         data_dir: repo_data_dir(),
         enemy_level: 0,
         enemy_tier: EnemyTier::Pinnacle,
@@ -611,7 +626,7 @@ fn calculate_build_reports_the_minion_of_the_main_skill() {
         },
     )
     .unwrap();
-    let beast = "Metadata/Monsters/Quadrilla/QuadrillaBossMinion2";
+    let beast = "Metadata/Monsters/PlagueBringer/PlagueBringer";
     let minion = report
         .output
         .minions
@@ -892,7 +907,7 @@ fn lang_reads_localized_item_text_and_shows_the_base_in_the_locale() {
 #[test]
 fn lang_shows_a_build_reports_mod_lines_in_the_locale() {
     let request = CalculateBuildRequest {
-        code: DEADEYE_CODE.to_string(),
+        code: ICE_SHOT_CODE.to_string(),
         data_dir: repo_data_dir(),
         enemy_level: 0,
         enemy_tier: EnemyTier::Pinnacle,
@@ -951,7 +966,7 @@ fn lang_shows_a_build_reports_mod_lines_in_the_locale() {
 #[test]
 fn lang_marks_the_translation_repositorys_own_text() {
     let request = CalculateBuildRequest {
-        code: DEADEYE_CODE.to_string(),
+        code: ICE_SHOT_CODE.to_string(),
         data_dir: repo_data_dir(),
         enemy_level: 0,
         enemy_tier: EnemyTier::Pinnacle,

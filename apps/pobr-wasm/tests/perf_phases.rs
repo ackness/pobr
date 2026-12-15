@@ -1,8 +1,11 @@
 //! Phase-level timing of one recalc (diagnostic; not a gate).
 //! `cargo test -p pobr-wasm --features diagnostics --test perf_phases --release -- --ignored --nocapture`
 //!
-//! `POBR_DATA_VERSION` selects the dataset (default: golden parity version).
+//! `POBR_DATA_VERSION` selects the dataset (default: current data version).
 //! `POBR_PERF_ITERS` repeats the steady-state samples (default: 3).
+
+#[path = "support/current_builds.rs"]
+mod current_builds;
 
 use pobr_build::{DataOrchestratorOptions, calculate_with_data, calculate_with_data_session};
 use pobr_gamedata::{data_version, repo_data_root};
@@ -35,10 +38,7 @@ fn phase_timing() {
     let data = pobr_build::BuildData::load(&game).expect("load");
     println!("BuildData::load: {:?}", t.elapsed());
 
-    let code = std::fs::read_to_string(
-        repo_data_root().join("../examples/demo-bd-test/builds/monk-invoker-frost-bomb/code.txt"),
-    )
-    .expect("code");
+    let code = current_builds::code(current_builds::FROST_BOMB);
 
     let t = Instant::now();
     let xml = pobr_build::decode_pob_code(code.trim()).expect("decode");

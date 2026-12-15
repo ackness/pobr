@@ -8,7 +8,6 @@ use super::skill::buffs::{
 use super::skill::mods::{main_skill_modifiers, unselected_set_global_modifiers};
 use super::skill::resolve::{GemPropertyBonus, GemPropertyKind};
 use super::skill::triggers::{trigger_modifiers, trigger_source_stats};
-use super::stat_map::exposure_support_modifiers;
 use super::*;
 use super::{calculate_with_data, calculate_with_data_report, calculate_with_data_session};
 use crate::build::{Build, CharacterIdentity, SocketGroup};
@@ -50,19 +49,6 @@ pub fn selected_tree_controls_gem_properties_and_equipment_effects() {
         allocated_nodes: vec![NodeId(11641)],
         ..Default::default()
     });
-    build.tree_version = Some("0_4".into());
-    assert!(
-        SelectionMemo::new(&data)
-            .scoped_to(&build)
-            .gem_property_bonuses()
-            .contains(&GemPropertyBonus {
-                value: 10,
-                kind: GemPropertyKind::Quality,
-                category: String::new(),
-                corrupted_only: false,
-                attr_req: None,
-            })
-    );
     let current = Build {
         tree_version: None,
         ..build.clone()
@@ -75,20 +61,16 @@ pub fn selected_tree_controls_gem_properties_and_equipment_effects() {
             .any(|b| b.kind == GemPropertyKind::Quality)
     );
 
-    // Different definitions for one stable ID must affect every consumer through
-    // the same selected table, including equipment effects and granted notables.
-    let mut old_node = data.passive_nodes_for(Some("0_4"))[&11641].clone();
-    old_node.skill = 900_001;
-    old_node.name = Some("Historical Test Notable".into());
-    old_node.stats = vec![
+    // A current notable can affect equipment, gem properties and anointments together.
+    let mut notable = data.passive_nodes[&11641].clone();
+    notable.skill = 900_001;
+    notable.name = Some("Current Test Notable".into());
+    notable.stats = vec![
         "+1 Ring Slot".into(),
         "+2 to Level of all Skills".into(),
         "50% increased bonuses gained from Equipped Rings".into(),
     ];
-    data.versioned_passive_nodes
-        .get_mut("0_4")
-        .unwrap()
-        .insert(old_node.skill, old_node);
+    data.passive_nodes.insert(notable.skill, notable);
     build.tree.allocated_nodes = vec![NodeId(900_001)];
     assert!(diagnose_tree_version(&build, &data).is_clean());
     assert!(skill::resolve::additional_ring_slot_allocated(
@@ -109,9 +91,8 @@ pub fn selected_tree_controls_gem_properties_and_equipment_effects() {
     );
 
     let mut amulet = life_item("0");
-    amulet.enchant_texts = vec!["Allocates Historical Test Notable".into()];
-    let mut granted = Build::new().set_item(EquipmentSlot::Amulet, amulet);
-    granted.tree_version = Some("0_4".into());
+    amulet.enchant_texts = vec!["Allocates Current Test Notable".into()];
+    let granted = Build::new().set_item(EquipmentSlot::Amulet, amulet);
     assert_eq!(
         granted_passive_defs(&granted, &data)
             .iter()
@@ -338,7 +319,10 @@ fn main_skill_quality_modifiers(
         data,
         skill_id,
         selected.stat_set_index,
-        use_alt_quality,
+        super::skill::mods::SkillModifierOptions {
+            use_alt_quality,
+            ..Default::default()
+        },
     )
     .into_iter()
     .filter(|modifier| {
@@ -784,14 +768,8 @@ pub fn support_buff_specs_maps_precision_accuracy_inc() {
     );
 }
 
-/// Extended detection for exposure hosts outside the main group: when the
-/// host itself carries no exposure debuff payload but the exposure ability
-/// comes from a support (Fire Exposure's
-/// `inflict_exposure_for_x_ms_on_ignite` → `flag("InflictExposure",
-/// on-Ignited)`, vendor SkillStatMap.lua:1701-1703), Potent Exposure's
-/// `<El>ExposureEffect` in the same group is still injected globally (vendor
-/// CalcPerform.lua:3196-3200 gates the exposure-source config on
-/// `HasMod(FLAG, "InflictExposure")`; oracle sorceress-stormweaver-comet: skillInc=20).
+/// Fire Exposure's ignite trigger makes its supported skill eligible for a
+/// configured Fire Exposure. Compare/debug retains Potent Exposure's full mapping.
 pub fn exposure_support_modifiers_detects_support_granted_inflict() {
     let data = repo_data();
     let aux = SocketGroup::new()
@@ -799,14 +777,25 @@ pub fn exposure_support_modifiers_detects_support_granted_inflict() {
         .with_gem_skill("SupportFireExposurePlayer", 1)
         .with_gem_skill("SupportPotentExposurePlayer", 1);
     let build = Build::new().add_socket_group(aux);
-    let mods = exposure_support_modifiers(&mut test_context(&data), &build, &data, None);
+    let mut context = test_context(&data);
+    let sources =
+        pobr_rules::skill_env::skill_exposures(&mut context.stat_map_ctx(), &build, &data, None);
+    assert!(
+        sources
+            .iter()
+            .any(|source| source.inflicts == [true, false, false])
+    );
+    let mods: Vec<_> = sources
+        .into_iter()
+        .flat_map(|source| source.modifiers)
+        .collect();
     let names: Vec<&str> = mods.iter().map(|m| m.name.as_str()).collect();
     for el in ["Fire", "Cold", "Lightning"] {
         let name = format!("{el}ExposureEffect");
         let m = mods
             .iter()
             .find(|m| m.name.as_str() == name)
-            .unwrap_or_else(|| panic!("{name} should be injected globally (got {names:?})"));
+            .unwrap_or_else(|| panic!("{name} should be retained for its source (got {names:?})"));
         assert_eq!(m.mod_type, ModType::Inc);
         assert_eq!(m.value.as_number(), Some(30.0), "Potent Exposure lv1 = 30");
     }
@@ -817,8 +806,9 @@ pub fn exposure_support_modifiers_detects_support_granted_inflict() {
             .with_gem_skill("SupportPotentExposurePlayer", 1),
     );
     assert!(
-        exposure_support_modifiers(&mut test_context(&data), &plain, &data, None).is_empty(),
-        "host with no exposure source: the Potent effect mod does not leak globally"
+        pobr_rules::skill_env::skill_exposures(&mut context.stat_map_ctx(), &plain, &data, None)
+            .is_empty(),
+        "host with no exposure source: the Potent effect mod has no Exposure application"
     );
 }
 
@@ -1622,14 +1612,12 @@ pub fn trigger_subcalc_preserves_disabled_group_positions() {
 
 pub fn trigger_subcalc_resolves_named_gems_before_scoped_quality() {
     let mut data = repo_data();
-    let quality_node = data
-        .passive_nodes_for(Some("0_4"))
-        .values()
-        .find(|node| node.stats == ["+2% to Quality of all Skills"])
-        .expect("quality-only passive")
-        .skill;
+    let quality_node = 11641;
+    data.passive_nodes
+        .get_mut(&quality_node)
+        .unwrap()
+        .native_stats = None;
     let mut build = trigger_boundary_build("BoneshatterPlayer");
-    build.tree_version = Some("0_4".into());
     build.tree.allocated_nodes = vec![NodeId(quality_node)];
     let mut named = build.clone();
     named.socket_groups[0].gem_skills[0].skill_id.clear();
@@ -1638,12 +1626,7 @@ pub fn trigger_subcalc_resolves_named_gems_before_scoped_quality() {
         "+2% to Quality of all Attack Skills",
         "+2% to Quality of all Skills with a Strength requirement",
     ] {
-        data.versioned_passive_nodes
-            .get_mut("0_4")
-            .unwrap()
-            .get_mut(&quality_node)
-            .unwrap()
-            .stats = vec![modifier.into()];
+        data.passive_nodes.get_mut(&quality_node).unwrap().stats = vec![modifier.into()];
         let options = DataOrchestratorOptions::default();
         let explicit = calculate_with_data_session(&build, &data, &options).unwrap();
         let resolved = calculate_with_data_session(&named, &data, &options).unwrap();
@@ -1657,15 +1640,12 @@ pub fn trigger_subcalc_resolves_named_gems_before_scoped_quality() {
 }
 
 pub fn trigger_subcalc_applies_quality_bonuses_once() {
-    let data = repo_data();
+    let mut data = repo_data();
     let options = DataOrchestratorOptions::default();
-    let quality_node = data
-        .passive_nodes_for(Some("0_4"))
-        .values()
-        .find(|node| node.stats == ["+2% to Quality of all Skills"])
-        .expect("quality-only passive");
+    let quality_node = data.passive_nodes.get_mut(&11641).unwrap();
+    quality_node.native_stats = None;
+    quality_node.stats = vec!["+2% to Quality of all Skills".into()];
     let mut build = trigger_boundary_build("IceStrikePlayer");
-    build.tree_version = Some("0_4".into());
     build.tree.allocated_nodes = vec![NodeId(quality_node.skill)];
     let bonus = calculate_with_data_session(&build, &data, &options).unwrap();
     assert_trigger_source_matches_direct(&build, &data, &bonus);
@@ -1925,7 +1905,7 @@ pub mod imported_condition_edits {
         crate::xml_build::parse_build(&format!(
             r#"<PathOfBuilding2>
               <Build level="85" className="Sorceress" ascendClassName="None" mainSocketGroup="1"/>
-              <Tree activeSpec="1"><Spec nodes="" treeVersion="0_5"/></Tree>
+              <Tree activeSpec="1"><Spec nodes="" treeVersion="1_0"/></Tree>
               <Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true">
                 <Gem skillId="{skill}Player" gemId="Metadata/Items/Gems/SkillGem{skill}" level="16" quality="0" enabled="true"/>
               </Skill></SkillSet></Skills>

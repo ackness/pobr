@@ -89,10 +89,6 @@ export function comparisonStats(output: CalculateBuildResponse): DisplayStatValu
   ] : [])];
 }
 
-export function resolvedTreeVersion(version: string | null | undefined, currentTreeVersion: string | null): string | null {
-  return version && version !== 'Default' ? version : currentTreeVersion;
-}
-
 export async function compareBuilds(a: CalculateBuildRequest, b: CalculateBuildRequest, basis: ConfigBasis) {
   const backend = await getBackend();
   const [requestA, requestB] = comparisonRequests(a, b, basis);
@@ -211,38 +207,25 @@ export interface OverlayNode {
   key: string;
   node: import('../api/types').PassiveNode;
   side: AllocationSide;
-  a?: import('../api/types').PassiveNode;
-  b?: import('../api/types').PassiveNode;
   jewelA?: string;
   jewelB?: string;
 }
 
-/** IDs are shared identities only inside the same version. Missing coordinates stay missing. */
-export function compareTreeAllocations(a: StageState, b: StageState,
-  nodesA: import('../api/types').PassiveNode[], nodesB: import('../api/types').PassiveNode[], sameVersion: boolean) {
+export function compareTreeAllocations(a: StageState, b: StageState, catalog: import('../api/types').PassiveNode[]) {
   const aa = new Set(a.allocatedNodes), bb = new Set(b.allocatedNodes);
-  const byA = new Map(nodesA.map(node => [node.skill, node])), byB = new Map(nodesB.map(node => [node.skill, node]));
+  const byId = new Map(catalog.map(node => [node.skill, node]));
   const jewelsA = new Map(a.jewels.map(jewel => [jewel.socket_node, jewel.text]));
   const jewelsB = new Map(b.jewels.map(jewel => [jewel.socket_node, jewel.text]));
-  const nodes: OverlayNode[] = [];
-  if (sameVersion) {
-    for (const id of new Set([...byA.keys(), ...byB.keys()])) {
-      const nodeA = byA.get(id), nodeB = byB.get(id);
-      nodes.push({ key: String(id), node: nodeA ?? nodeB!, a: nodeA, b: nodeB,
-        side: aa.has(id) ? bb.has(id) ? 'both' : 'a' : bb.has(id) ? 'b' : 'none',
-        jewelA: jewelsA.get(id), jewelB: jewelsB.get(id) });
-    }
-  } else {
-    for (const [label, catalog, allocated, jewels] of [['a', nodesA, aa, jewelsA], ['b', nodesB, bb, jewelsB]] as const) {
-      for (const node of catalog) nodes.push({ key: `${label}:${node.skill}`, node, [label]: node,
-        side: allocated.has(node.skill) ? label : 'none', [label === 'a' ? 'jewelA' : 'jewelB']: jewels.get(node.skill) });
-    }
-  }
-  const missing = (ids: Set<number>, catalog: Map<number, import('../api/types').PassiveNode>) => [...ids].filter(id => {
-    const node = catalog.get(id);
+  const nodes: OverlayNode[] = catalog.map(node => {
+    const id = node.skill;
+    return { key: String(id), node, side: aa.has(id) ? bb.has(id) ? 'both' : 'a' : bb.has(id) ? 'b' : 'none',
+      jewelA: jewelsA.get(id), jewelB: jewelsB.get(id) };
+  });
+  const unplaced = (ids: Set<number>) => [...ids].filter(id => {
+    const node = byId.get(id);
     return !node || !hasPosition(node);
   }).sort((x, y) => x - y);
-  return { nodes, unplacedA: missing(aa, byA), unplacedB: missing(bb, byB) };
+  return { nodes, unplacedA: unplaced(aa), unplacedB: unplaced(bb) };
 }
 
 export function treeAllocationTotals(state: StageState, nodes: import('../api/types').PassiveNode[], effects?: import('../api/types').PassiveJewelState) {

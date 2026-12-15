@@ -5,12 +5,12 @@ export function isDisconnectedTree(reason: string | null | undefined): boolean {
   return reason === 'disconnected_shared_path' || reason === 'disconnected_weapon_path';
 }
 
-export function needsTreeConversion(reason: string | null | undefined): boolean {
+export function isInvalidTreeAllocation(reason: string | null | undefined): boolean {
   return ['overlapping_allocations', 'shared_only_node', 'unknown_node'].includes(reason ?? '');
 }
 
 export function isImportProblem(reason: string | null | undefined): boolean {
-  return isDisconnectedTree(reason) || needsTreeConversion(reason);
+  return isDisconnectedTree(reason) || isInvalidTreeAllocation(reason);
 }
 
 /** Check each complete weapon set independently: the other set cannot supply a path. */

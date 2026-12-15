@@ -192,6 +192,8 @@ Reverie 禁止生命药剂使用时 `Uses` 为零，单瓶恢复属性仍保留�
 可在未勾选槽中准入，但不将属性读数加进 `Net*Regen`。
 
 `Charm<N>LifeRecoveryOnUse` / `ManaRecoveryOnUse` 包含 Arakaali's Gift 按装备药剂算出的咒符单次回复。
+`Charm<N>FrenzyChargesOnUse` 表示可用咒符一次使用授予的狂怒球数，未扣除角色已达上限的部分。
+该数值与咒符的充能次数分开计算，不改变配置中的当前球数。
 `Flask<N>LifeRecoveryCanOverflow` 表示生命药剂可让生命溢出。`Flask<N>GuardOnUse` /
 `GuardOnUseDuration` 是药剂单次使用可获得的 Guard 与名义持续时间。
 
@@ -200,6 +202,22 @@ Reverie 禁止生命药剂使用时 `Uses` 为零，单瓶恢复属性仍保留�
 ChannelTimeToTrigger 为 Cast While Channelling 从空 Energy 到首次触发的秒数（总容量／持续获取速率，含增益），
 不改变持续 DPS、重复频率或返还。目录不提供 CausticGroundDPS、MirageCausticGroundDPS、SustainableTrauma、TrapCooldown。
 SkillDPS 逐技能信息由总览与 Full DPS 行承担。
+
+### 单次效果与限定条件
+
+| 输出 | 口径 |
+|---|---|
+| `GuardOnBlockPercent`、`GuardOnBlockDuration` | 按一次实际格挡掉的伤害计算的防卫值比例和名义持续秒数。同类来源加总比例，持续时间不累加。未知格挡量时不假设当前防卫值。 |
+| `DelayedEnemyHitDamagePercent`、`DelayedEnemyHitDamageDelay` | 敌人击中并造成伤害后再次承受伤害的比例和延迟秒数。未把延迟损失算进有效生命、最大承伤或回复。 |
+| `DeflectedHitLightStunImmunity` | 仅偏转的击中不能造成轻度晕眩，不提供通用晕眩免疫。 |
+| `EnemyStealthDetectionRangeModifier` | 10 米内敌人的潜行探测范围增减百分比，不推断角色潜行状态。 |
+| `BannerRemovesDamagingAilments` | 选中消耗荣耀的旗帜放置动作时可移除伤害型异常状态，保留技能与其他技能无此收益。 |
+| `GloryPerSecondAfterLifeFlask` | 选择消耗荣耀的技能并明确勾选近期使用生命药剂时，按荣耀产生修正计算每秒获得量。8 秒内用过或启用药剂效果均不代表近期使用。 |
+| `FinalStrikesInSuccession` | 允许重复最后一击时，显示具备 `PerformsFinalStrike` 的技能可连续使用的终结打击次数，不更改命中次数或持续伤害。 |
+| `SelfBlindChanceOnHit` | 以每次命中对敌人施加致盲的几率计算反施给自己的几率，检查双方免疫。当前是否被致盲仍读取配置。 |
+| `RageOnLifeFlaskExpiry` | 使用角色最终力量判断门槛，显示一次生命药剂效果结束时可获得的怒火。不会设置当前怒火。 |
+| `ArmourGrantedToAllies` | 取给予护甲的装备自身的本地护甲乘以给予比例。仅授予在场的合格友军，角色自己的护甲不重复增加。 |
+| `ReadyStanceSwordEchoChance` | 主技能从备战姿态使用且属于合格的剑类攻击时显示回响几率。技能总览和完整 DPS 中的其他效果单独判断，不额外乘算伤害。 |
 
 ### 平均伤害、区间与别名
 

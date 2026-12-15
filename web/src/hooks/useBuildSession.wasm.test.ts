@@ -1,10 +1,11 @@
 /** Actual editing-state conversion against the built WASM, not a second DTO projection. */
 import { beforeAll, describe, expect, test } from 'vitest';
 import { readFile, readdir } from 'node:fs/promises';
+import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { env } from 'node:process';
-import { deflateSync } from 'node:zlib';
+import { deflateSync, inflateSync } from 'node:zlib';
 import { backfillFromDecoded, buildEditorRequest, materialize, paramsFromDecoded, parseSaved, toRequest, type SavedSession } from './useBuildSession';
 import { calculateEditor, serveEditorSession, type EditorSessionTransport } from '../api/editorSession';
 import type { PobrBackend } from '../api/backend';
@@ -42,6 +43,14 @@ Adds 100 to 200 Physical Damage
 </Items>
 </PathOfBuilding2>`;
 const code = deflateSync(source).toString('base64url');
+const currentBuilds = new URL('../../../examples/reference-builds/current/builds/', import.meta.url);
+
+async function currentBuildFolders() {
+  const fixtures = (await readdir(currentBuilds, { withFileTypes: true }))
+    .filter(entry => entry.isDirectory()).map(entry => entry.name).sort();
+  expect(fixtures).toHaveLength(21);
+  return fixtures;
+}
 const stat = (response: CalculateBuildResponse, id: string) => response.stats.find(row => row.id === id)?.value;
 
 // Run after build-wasm + sync-data. The ordinary frontend unit gate needs no
@@ -50,6 +59,7 @@ describe.skipIf(env.POBR_WASM_CONTRACT !== '1')('real TS request to WASM weapon 
   let calculate: (request: CalculateBuildRequest) => CalculateBuildResponse;
   let calculateJson: (request: string) => string;
   let decode: (code: string) => BuildJson;
+  let selectTree: (code: string, tree: number) => BuildJson;
   let encode: (request: CalculateBuildRequest & { base_code?: string }) => string;
   let metrics: (request: CalculateBuildRequest) => SkillMetricsResponse;
   let usage: (request: CalculateBuildRequest) => LineUsageResponse;
@@ -81,6 +91,7 @@ describe.skipIf(env.POBR_WASM_CONTRACT !== '1')('real TS request to WASM weapon 
     calculateJson = request => wasm.calculateBuildJson(request);
     calculate = request => JSON.parse(calculateJson(JSON.stringify(request)));
     decode = code => JSON.parse(wasm.decodeBuildJson(code));
+    selectTree = (code, tree) => JSON.parse(wasm.decodeBuildLoadoutJson(JSON.stringify({ code, tree })));
     encode = request => wasm.encodeBuildJson(JSON.stringify(request));
     metrics = request => JSON.parse(wasm.skillMetricsJson(JSON.stringify(request)));
     usage = request => JSON.parse(wasm.lineUsageJson(JSON.stringify(request)));
@@ -131,12 +142,10 @@ describe.skipIf(env.POBR_WASM_CONTRACT !== '1')('real TS request to WASM weapon 
   }
 
   test('single Config edits match every full response over the real RPC, including the first round trip', async () => {
-    const corpus = new URL('../../../examples/wasm-benchmark/builds/', import.meta.url);
-    const fixtures = (await readdir(corpus, { withFileTypes: true })).filter(entry => entry.isDirectory()).map(entry => entry.name).sort();
-    expect(fixtures).toHaveLength(8);
+    const fixtures = await currentBuildFolders();
     const sizes = [];
     for (const fixture of fixtures) {
-      const original = (await readFile(new URL(`${fixture}/code.txt`, corpus), 'utf8')).trim();
+      const original = (await readFile(new URL(`${fixture}/code.txt`, currentBuilds), 'utf8')).trim();
       const decoded = decode(original);
       const base: SavedSession['state'] = { ...materialize(decoded), pobCode: original, character: decoded.character,
         allocatedNodes: decoded.tree.allocated_nodes, attributeChoices: decoded.tree.attribute_choices,
@@ -177,12 +186,10 @@ describe.skipIf(env.POBR_WASM_CONTRACT !== '1')('real TS request to WASM weapon 
   }, 120_000);
 
   test('single equipment edits, replacements and removals preserve the full RPC result and cut round-trip bytes', async () => {
-    const corpus = new URL('../../../examples/wasm-benchmark/builds/', import.meta.url);
-    const fixtures = (await readdir(corpus, { withFileTypes: true })).filter(entry => entry.isDirectory()).map(entry => entry.name).sort();
-    expect(fixtures).toHaveLength(8);
+    const fixtures = await currentBuildFolders();
     const sizes = [];
     for (const fixture of fixtures) {
-      const original = (await readFile(new URL(`${fixture}/code.txt`, corpus), 'utf8')).trim();
+      const original = (await readFile(new URL(`${fixture}/code.txt`, currentBuilds), 'utf8')).trim();
       const decoded = decode(original);
       const base = { ...materialize(decoded), pobCode: original, character: decoded.character,
         allocatedNodes: decoded.tree.allocated_nodes, attributeChoices: decoded.tree.attribute_choices,
@@ -435,10 +442,26 @@ describe.skipIf(env.POBR_WASM_CONTRACT !== '1')('real TS request to WASM weapon 
     expect(unknown.current_points).toBeNull();
   });
 
-  test('equipped unselected utilities survive the real edit, save, reload, request and XML workflow', async () => {
-    const xml = await readFile(new URL('../../../apps/pobr-wasm/tests/fixtures/utility-selection.xml', import.meta.url), 'utf8');
-    const importedCode = deflateSync(xml).toString('base64url');
+  test('equipped unselected utilities survive the real edit, save, reload, request and XML workflow', () => {
+    const importedCode = encode({
+      character: { class_name: 'Huntress', ascendancy_name: 'Amazon', level: 80 },
+      // The Amazon notable makes the life flask also recover mana.
+      allocated_nodes: [47312],
+      items: [
+        { slot: 'bodyarmour', text: ['Rarity: UNIQUE', 'Reverie', 'Shaman Mantle', 'Implicits: 0',
+          'Cannot use Life Flasks', 'Non-Unique Life Flasks apply their Effects constantly',
+          'Recovery from Life Flasks cannot be Instant', 'Recovery from your Life Flasks cannot be applied to anything other than you',
+          '45% less Life Flask Recovery'].join('\n') },
+        { slot: 'belt', text: 'Rarity: NORMAL\nRawhide Belt\nCharm Slots: 1\nImplicits: 1\nHas 1 Charm Slot' },
+      ],
+      flasks: [
+        { slot: 'Flask 1', text: 'Rarity: NORMAL\nUltimate Life Flask\nImplicits: 0\n50% of Recovery applied Instantly\n+40% to Fire Resistance during effect', active: false },
+        { slot: 'Flask 2', text: 'Rarity: NORMAL\nUltimate Mana Flask\nImplicits: 0', active: true },
+        { slot: 'Charm 1', text: 'Rarity: NORMAL\nRuby Charm\nImplicits: 0', active: false },
+      ],
+    });
     const decoded = decode(importedCode);
+    expect(decoded.tree.tree_version).toBe(dataInfo?.tree_version);
     const imported: SavedSession['state'] = {
       ...materialize(decoded), pobCode: importedCode, character: decoded.character,
       allocatedNodes: decoded.tree.allocated_nodes, attributeChoices: decoded.tree.attribute_choices,
@@ -451,6 +474,7 @@ describe.skipIf(env.POBR_WASM_CONTRACT !== '1')('real TS request to WASM weapon 
     };
     const restored = restore(imported);
     expect(restored.flasks.find(item => item.slot === 'Flask 1')?.active).toBe(false);
+    expect(restored.flasks.find(item => item.slot === 'Flask 2')?.active).toBe(true);
     expect(restored.flasks.find(item => item.slot === 'Charm 1')?.active).toBe(false);
     const request = { ...toRequest(restored), breakdowns: [] };
     const calculated = calculate(request);
@@ -749,13 +773,11 @@ describe.skipIf(env.POBR_WASM_CONTRACT !== '1')('real TS request to WASM weapon 
   }, 120_000);
 
   test('worked build codes agree with real frontend requests and optional native CLI', async () => {
-    const directory = new URL('../../../examples/wasm-benchmark/builds/', import.meta.url);
-    const builds = (await readdir(directory, { withFileTypes: true })).filter(entry => entry.isDirectory()).sort((a, b) => a.name.localeCompare(b.name));
-    expect(builds.length).toBeGreaterThan(0);
-    for (const entry of builds) {
-      const path = new URL(`${entry.name}/code.txt`, directory);
+    for (const fixture of await currentBuildFolders()) {
+      const path = new URL(`${fixture}/code.txt`, currentBuilds);
       const original = (await readFile(path, 'utf8')).trim();
       const decoded = decode(original);
+      expect(decoded.tree.tree_version, fixture).toBe(dataInfo?.tree_version);
       const edited: SavedSession['state'] = {
         ...materialize(decoded), pobCode: original, character: decoded.character,
         allocatedNodes: decoded.tree.allocated_nodes, attributeChoices: decoded.tree.attribute_choices,
@@ -764,10 +786,10 @@ describe.skipIf(env.POBR_WASM_CONTRACT !== '1')('real TS request to WASM weapon 
       const request = { ...toRequest(edited), full_dps: true, breakdowns: [] };
       const actual = calculate(request);
       const direct = calculate({ pob_code: original, full_dps: true, breakdowns: [] });
-      expect(actual, entry.name).toEqual(direct);
+      expect(actual, fixture).toEqual(direct);
       for (const base_code of [undefined, original]) {
         const savedCode = encode({ ...request, base_code });
-        expect(calculate({ pob_code: savedCode, full_dps: true, breakdowns: [] }), `${entry.name}: save/reopen`).toEqual(actual);
+        expect(calculate({ pob_code: savedCode, full_dps: true, breakdowns: [] }), `${fixture}: save/reopen`).toEqual(actual);
         expect(decode(savedCode).items.equipment_jewels?.map(jewel => ({ ...jewel, text: jewel.text.trim() })))
           .toEqual(decoded.items.equipment_jewels?.map(jewel => ({ ...jewel, text: jewel.text.trim() })));
       }
@@ -777,19 +799,137 @@ describe.skipIf(env.POBR_WASM_CONTRACT !== '1')('real TS request to WASM weapon 
         const native = JSON.parse(execFileSync(env.POBR_CLI_CONTRACT_BIN, ['calculate-build', '--file', fileURLToPath(path),
           '--data-dir', `${dataRoot}/${actual.provenance!.data_version}`, '--full-dps', '--breakdown', 'Life', '--json'],
         { encoding: 'utf8', timeout: 60_000, maxBuffer: 16 * 1024 * 1024 }));
-        expect(native.provenance, entry.name).toEqual(actual.provenance);
-        expect(native.main_skill, entry.name).toEqual(actual.main_skill);
+        expect(native.provenance, fixture).toEqual(actual.provenance);
+        expect(native.main_skill, fixture).toEqual(actual.main_skill);
         // CLI omits empty skill lists; WASM exposes the empty list in its Full DPS object.
-        expect(native.output.full_dps_skills ?? [], entry.name).toEqual(actual.full_dps?.skills ?? []);
-        expect(native.output.full_dps, entry.name).toBe(actual.full_dps?.dps);
-        expect(native.output.full_dot_dps, entry.name).toBe(actual.full_dps?.dot_dps);
+        expect(native.output.full_dps_skills ?? [], fixture).toEqual(actual.full_dps?.skills ?? []);
+        expect(native.output.full_dps, fixture).toBe(actual.full_dps?.dps);
+        expect(native.output.full_dot_dps, fixture).toBe(actual.full_dps?.dot_dps);
         for (const [field, id] of [['life', 'Life'], ['mana', 'Mana'], ['energy_shield', 'EnergyShield'],
           ['armour', 'Armour'], ['evasion', 'Evasion'], ['dps', 'TotalDPS'], ['mana_cost', 'ManaCost']] as const) {
-          expect(native.output[field], `${entry.name}: ${id}`).toBe(stat(actual, id));
+          expect(native.output[field], `${fixture}: ${id}`).toBe(stat(actual, id));
         }
       }
     }
   }, 120_000);
+
+  test('passive variants survive save and export independently for each tree spec', () => {
+    const original = deflateSync(`<PathOfBuilding2>
+<Build level="90" className="Mercenary" ascendClassName="Gemling Legionnaire"/>
+<Tree activeSpec="2">
+  <Spec title="First" nodes="60287"><Overrides><VariantOverride nodeId="60287" effectId="63259"/></Overrides></Spec>
+  <Spec title="Second" nodes=""><Overrides><VariantOverride nodeId="60287" effectId="37397"/></Overrides></Spec>
+  <Spec title="Third" nodes=""/>
+</Tree>
+</PathOfBuilding2>`).toString('base64url');
+    const active = decode(original);
+    expect(active.tree.allocated_nodes).toEqual([]);
+    expect(active.tree.variant_overrides).toEqual({ '60287': 37397 });
+    const state: SavedSession['state'] = {
+      ...materialize(active), pobCode: original, character: active.character, annotations: {},
+      allocatedNodes: active.tree.allocated_nodes, attributeChoices: active.tree.attribute_choices,
+      params: paramsFromDecoded(active),
+    };
+    const saved = parseSaved(JSON.stringify({ version: 1, notes: '', state }))!;
+    const request = toRequest(saved.state);
+    expect(request.variant_overrides).toEqual({ '60287': 37397 });
+
+    const standalone = encode(request);
+    expect(decode(standalone).tree.variant_overrides).toEqual(request.variant_overrides);
+    const replacement = { '60287': 63259 };
+    const edited = encode({ ...request, base_code: original, variant_overrides: replacement });
+    expect(decode(edited).tree.variant_overrides).toEqual(replacement);
+    expect(selectTree(edited, 1).tree.variant_overrides).toEqual({ '60287': 63259 });
+    expect(selectTree(edited, 3).tree.variant_overrides ?? {}).toEqual({});
+
+    const cleared = encode({ ...request, base_code: original, variant_overrides: {} });
+    expect(decode(cleared).tree.variant_overrides ?? {}).toEqual({});
+    expect(selectTree(cleared, 1).tree.variant_overrides).toEqual({ '60287': 63259 });
+  });
+
+  test.runIf(env.POBR_NINJA_1215)('December 15 capture survives editor import, swap, event selection and export', async () => {
+    const root = env.POBR_NINJA_1215!;
+    const staged = JSON.parse(await readFile(join(root, 'validation.json'), 'utf8')) as {
+      decisions: { build: string; retained: boolean }[];
+    };
+    const ids = (build: BuildJson) => build.socket_groups.map(group => group.gems.map(gem => gem.skill_id));
+    const ready = (report: SkillMetricsResponse, fixture: string) => {
+      expect(report.item_errors, fixture).toEqual([]);
+      for (const row of report.skills) {
+        expect(row.error, fixture).toBeNull();
+        if (row.status === 'event') {
+          expect(row.metrics, fixture).toBeNull();
+          expect(row.event?.kind, fixture).toBe(row.skill_id === 'ThornsPlayer' ? 'thorns' : 'enemy_explode');
+        } else {
+          expect(row.status, fixture).toBe('calculated');
+          expect(row.metrics, fixture).not.toBeNull();
+          expect(Object.values(row.metrics!).every(Number.isFinite), fixture).toBe(true);
+        }
+      }
+    };
+    expect(new Set(staged.decisions.map(d => d.build)).size).toBe(63);
+    let rows = 0, events = 0, variantCount = 0;
+    for (const { build: fixture, retained } of staged.decisions) {
+      expect(fixture).toMatch(/^ninja-\d\d$/);
+      const sourceCode = (await readFile(join(root, retained ? 'builds' : 'excluded', fixture, 'code.txt'), 'utf8')).trim();
+      const xml = inflateSync(Buffer.from(sourceCode, 'base64url')).toString('utf8');
+      // This capture has one Spec per code. The synthetic case above covers active-spec selection.
+      const expected = Object.fromEntries([...xml.matchAll(/<VariantOverride\b([^>]*?)\/>/g)].map(([, attrs]) => {
+        const node = attrs.match(/\bnodeId="(\d+)"/)?.[1];
+        const effect = attrs.match(/\beffectId="(\d+)"/)?.[1];
+        if (node === undefined || effect === undefined) throw new Error(`${fixture}: malformed variant override`);
+        return [node, Number(effect)];
+      }));
+      const b = decode(sourceCode);
+      const variants = b.tree.variant_overrides ?? {};
+      expect(variants, fixture).toEqual(expected);
+      variantCount += Object.keys(variants).length;
+      if (fixture === 'ninja-24') expect(variants['60287'], fixture).toBe(63259);
+      if (fixture === 'ninja-26') expect(variants['60287'], fixture).toBe(37397);
+      const state: SavedSession['state'] = {
+        ...materialize(b), pobCode: sourceCode, character: b.character, annotations: {},
+        allocatedNodes: b.tree.allocated_nodes, attributeChoices: b.tree.attribute_choices,
+        params: { ...paramsFromDecoded(b), main_socket_group: b.main_socket_group ?? undefined },
+      };
+      const saved = parseSaved(JSON.stringify({ version: 1, notes: '', state }))!;
+      const request = buildEditorRequest(saved.state, true);
+      expect(request.variant_overrides, fixture).toEqual(variants);
+      const actual = calculate(request);
+      expect(actual.item_errors, fixture).toEqual([]);
+      expect(actual.main_skill, fixture).not.toBeNull();
+      const direct = calculate({ pob_code: sourceCode, breakdowns: [] });
+      expect(actual.main_skill?.skill_id, fixture).toBe(direct.main_skill?.skill_id);
+      expect(actual.main_skill?.combined_dps, fixture).toBeCloseTo(direct.main_skill!.combined_dps, 5);
+      const reopened = encode({ ...toRequest(saved.state), base_code: sourceCode });
+      const decodedAgain = decode(reopened);
+      expect(ids(decodedAgain), fixture).toEqual(ids(b));
+      expect(decodedAgain.tree.variant_overrides ?? {}, fixture).toEqual(variants);
+      const restored = calculate({ pob_code: reopened, breakdowns: [] });
+      expect(restored.item_errors, fixture).toEqual([]);
+      expect(restored.main_skill?.skill_id, fixture).toBe(actual.main_skill?.skill_id);
+      expect(restored.main_skill?.combined_dps, fixture).toBeCloseTo(actual.main_skill!.combined_dps, 5);
+      const report = metrics(request);
+      ready(report, fixture);
+      rows += report.skills.length;
+      for (const row of report.skills.filter(skill => skill.status === 'event')) {
+        const selected = calculate({ ...request, main_socket_group: row.group_index });
+        expect(selected.main_event, fixture).toEqual({
+          group_index: row.group_index, active_skill_index: row.active_skill_index, skill_id: row.skill_id, event: row.event,
+        });
+        expect(selected.main_skill, fixture).toBeNull();
+        events++;
+      }
+      if (state.weaponSwap) {
+        const alternate = switchWeapons(state, state.weaponSwap.active === 1 ? 2 : 1);
+        const alternateRequest = buildEditorRequest(alternate, false);
+        expect(alternateRequest.variant_overrides, fixture).toEqual(variants);
+        ready(metrics(alternateRequest), fixture);
+      }
+    }
+    expect(rows).toBeGreaterThanOrEqual(1036);
+    expect(events).toBe(18);
+    expect(variantCount).toBe(68);
+  }, 240_000);
 
   test('actual materialization preserves all-set reservation, attack contexts, Full DPS and export', () => {
     const request = toRequest(state);
@@ -850,8 +990,12 @@ describe.skipIf(env.POBR_WASM_CONTRACT !== '1')('real TS request to WASM weapon 
     expect(stat(actual, 'SpiritReserved')).toBe(0); // Legacy callers discarded Blink's enabled state.
   });
 
-  test('ordinary Infernalist export preserves omitted conditions and real edit-state calculations', async () => {
-    const original = (await readFile(new URL('../../../examples/reference-builds/ninja-top10-2026-10-26/builds/infernalist-01/code.txt', import.meta.url), 'utf8')).trim();
+  test('Infernalist export preserves omitted conditions and real edit-state calculations', () => {
+    const original = deflateSync(`<PathOfBuilding2>
+<Build level="90" className="Witch" ascendClassName="Infernalist" mainSocketGroup="1"/>
+<Skills><Skill enabled="true" mainActiveSkill="2">${gem('MetaCastOnMinionDeathPlayer')}${gem('CometPlayer')}</Skill></Skills>
+<Config><Input name="energyMinionDeathsPerSecond" number="6"/></Config>
+</PathOfBuilding2>`).toString('base64url');
     const importedState = (code: string): SavedSession['state'] => {
       const decoded = decode(code);
       return {

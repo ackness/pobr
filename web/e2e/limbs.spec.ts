@@ -9,7 +9,7 @@ const slots = (list: { slot: string }[]) => list.map(item => item.slot);
 
 const leg = 'Rarity: NORMAL\nEvasive Leg\nImplicits: 1\n25% increased Evasion Rating';
 const code = deflateSync(`<PathOfBuilding2><Build level="90" className="Ranger"/>
-  <Tree activeSpec="1"><Spec nodes="" treeVersion="0_5"/></Tree><Skills/>
+  <Tree activeSpec="1"><Spec nodes="" treeVersion="1_0"/></Tree><Skills/>
   <Items activeItemSet="1"><Item id="1">
 Rarity: NORMAL
 Strider Vest

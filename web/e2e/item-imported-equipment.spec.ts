@@ -1,11 +1,33 @@
 import { expect, test } from '@playwright/test';
-import { readFileSync } from 'node:fs';
 import { deflateSync } from 'node:zlib';
 import { goTo } from './buildLibrary';
 import { importBuild } from './skillsAndCalcs';
 import { setLanguage } from './treePage';
 
-const code = readFileSync(new URL('../../examples/poe-ninja/2.txt', import.meta.url), 'utf8').trim();
+const code = deflateSync(`<PathOfBuilding2><Build level="85" className="Duelist"/>
+  <Tree activeSpec="1"><Spec nodes="" treeVersion="1_0"/></Tree>
+  <Items activeItemSet="1">
+    <Item id="1">Rarity: RARE
+Synthetic Amulet
+Absent Amulet
+Implicits: 0
++50 to maximum Life</Item>
+    <Item id="2">Rarity: RARE
+Spare Amulet
+Jade Amulet
+Implicits: 0
++30 to maximum Life</Item>
+    <Item id="3">Rarity: RARE
+Synthetic Cuirass
+Warlord Cuirass
+Sockets: S S S
+Rune: Perfect Iron Rune
+Implicits: 0
++100 to Armour</Item>
+    <ItemSet id="1" title="Equipped"><Slot name="Amulet" itemId="1"/><Slot name="Body Armour" itemId="3"/></ItemSet>
+    <ItemSet id="2" title="Spare"><Slot name="Amulet" itemId="2"/></ItemSet>
+  </Items>
+</PathOfBuilding2>`).toString('base64url');
 
 test('imported equipment has native bases, slot candidates and editable rune sockets', async ({ page }) => {
   await importBuild(page, code);

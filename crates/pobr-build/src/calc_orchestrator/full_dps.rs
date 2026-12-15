@@ -50,13 +50,11 @@ pub(super) fn calculate_prepared(
     });
     let trigger_memo = (options.stat_map_mode != StatMapMode::Compare)
         .then(|| trigger_memo.unwrap_or_else(|| Rc::new(RefCell::new(TriggerMemo::new(64)))));
+    let primary_selection = super::skill::resolve::main_skill_selection_in_view(prepared, data);
     let primary_group_index = prepared
         .main_socket_group
         .and_then(|n| n.checked_sub(1))
-        .or_else(|| {
-            super::skill::resolve::main_skill_selection_in_view(prepared, data)
-                .map(|(group_index, _, _)| group_index)
-        })
+        .or_else(|| primary_selection.as_ref().map(|(group, _, _)| *group))
         .or_else(|| {
             prepared
                 .socket_groups
@@ -170,6 +168,14 @@ pub(super) fn calculate_prepared(
                 unsupported_modifiers: Vec::new(),
                 error: None,
             };
+            if super::BuildEventKind::for_effect(&view.socket_groups[group_index], &effect)
+                .is_some()
+            {
+                row.unsupported_modifiers
+                    .push(super::events::EVENT_RATE_LIMIT.to_owned());
+                result.skills.push(row);
+                continue;
+            }
             let resolved = data.granted_effects.contains_key(effect.skill_id)
                 && data
                     .granted_effect_levels
@@ -190,6 +196,12 @@ pub(super) fn calculate_prepared(
                     continue;
                 }
                 let mut context = CalculationContext::new(data, options);
+                context.use_primary_effect_inputs = !use_other
+                    && primary_selection
+                        .as_ref()
+                        .is_some_and(|(group, active, _)| {
+                            (*group, *active) == (group_index, effect.active_skill_index)
+                        });
                 context.trigger_memo = trigger_memo.clone();
                 context.primary_snapshot = primary_snapshot.clone();
                 calculate_prepared_in_scope(selection, options, &mut context)

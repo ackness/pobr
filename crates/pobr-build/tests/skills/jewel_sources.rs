@@ -2,28 +2,17 @@
 //! the build's jewels), and what a radius jewel grants a passive node to that
 //! node, so every line of a breakdown names where it comes from.
 
-use std::path::Path;
-
 use pobr_build::breakdown::{BREAKDOWN_STATS, stat_breakdown};
-use pobr_build::{
-    DataOrchestratorOptions, calculate_with_data_session, decode_pob_code, parse_build,
-};
+use pobr_build::{DataOrchestratorOptions, calculate_with_data_session, parse_build_from_code};
 
 #[test]
 fn every_line_of_a_jewelled_build_names_its_source() {
     let data = crate::test_data();
-    // A Gemling Legionnaire with rare and unique jewels in tree sockets and a
-    // radius jewel whose grants reach Mana.
-    let builds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/wasm-benchmark/builds");
-    let folder = std::fs::read_dir(&builds)
-        .expect("benchmark builds")
-        .flatten()
-        .map(|entry| entry.path())
-        .find(|path| path.to_string_lossy().contains("gemling-legionnaire-comet"))
-        .expect("the Gemling Legionnaire comet build");
-    let code = std::fs::read_to_string(folder.join("code.txt")).expect("code");
-    let build = parse_build(&decode_pob_code(code.trim()).expect("decode")).expect("parse");
-    let session = calculate_with_data_session(&build, &data, &DataOrchestratorOptions::default())
+    // The current Ice Shot build has rare and unique passive jewels.
+    let build = parse_build_from_code(include_str!(
+        "../../../../examples/reference-builds/current/builds/user-2026-12-14-monk-acolyte-of-chayula-ice-shot-72cced22ce69/code.txt"
+    )).expect("parse jewel source build");
+    let session = calculate_with_data_session(&build, data, &DataOrchestratorOptions::default())
         .expect("calculate");
     let mut jewel_lines = 0;
     for stat in BREAKDOWN_STATS {
@@ -47,7 +36,24 @@ fn every_line_of_a_jewelled_build_names_its_source() {
         }
     }
     assert!(jewel_lines > 0, "the jewels' own lines name them");
-    // From Nothing's line wraps in the item text; the tree reads it whole.
+}
+
+#[test]
+fn from_nothings_wrapped_allocation_line_is_consumed() {
+    let build = parse_build_from_code(include_str!(
+        "../../../../examples/reference-builds/current/builds/user-2026-12-14-monk-acolyte-of-chayula-thunderstorm-c7dbd9cb71cb/code.txt"
+    )).expect("import Thunderstorm build");
+    let data = crate::test_data();
+    let state = pobr_build::jewel_tree::passive_jewel_state(&build, data);
+    assert!(
+        state.handled_modifiers.iter().any(|line| {
+            line.starts_with("Passives in Radius of Avatar of Fire can be Allocated")
+                && line.ends_with("without being connected to your tree")
+        }),
+        "the tree should consume the joined From Nothing directive"
+    );
+    let session = calculate_with_data_session(&build, data, &DataOrchestratorOptions::default())
+        .expect("calculate Thunderstorm");
     let unparsed = session.unsupported_modifier_texts();
     assert!(
         !unparsed

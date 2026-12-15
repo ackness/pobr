@@ -19,7 +19,7 @@ fn reverie_and_azmeri_use_equipped_flask_bases_and_preserve_recipient_diagnostic
                     r#"<PathOfBuilding2>
 <Build level="80" className="Huntress" ascendClassName="Amazon"/>
 <Config><Input name="resistancePenalty" number="0"/></Config>
-<Tree activeSpec="1"><Spec nodes="{nodes}" treeVersion="0_5"/></Tree>
+<Tree activeSpec="1"><Spec nodes="{nodes}" treeVersion="1_0"/></Tree>
 <Items activeItemSet="1">
 <Item id="1">Rarity: UNIQUE
 Reverie

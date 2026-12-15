@@ -325,7 +325,7 @@ def gate_step(root, step):
         return run(["cargo", "test", "-q", "-p", "pobr-calc", "-p", "pobr-rules"])
     if step == "build":
         return run(["cargo", "test", "-q", "-p", "pobr-build", "--lib", "--test", "skills",
-                    "--test", "display", "--test", "codec", "--test", "dualrun", "--test", "tree_convert"])
+                    "--test", "display", "--test", "codec", "--test", "dualrun", "--test", "planner_file"])
     if step == "parity":
         result = run(["cargo", "test", "-q", "-p", "pobr-build", "--test", "parity"])
         if result:
@@ -500,22 +500,15 @@ Official patch discovery, raw extraction, and locale generation live in the owne
 
 
 def versions(root):
-    say("Prepared data versions + multi-version agnostic smoke test")
+    say("Prepared data versions and active package smoke test")
     data_root, version = data_version(root)
     print("data/ version directories:")
     for path in sorted(data_root.glob("[0-9]*")):
         if path.is_dir():
             print(f"    {path.name}")
-    print(f"Active data version: {version} (tests and PoB2 oracle values target it)")
-    print("Switch to another version (zero code changes): export POBR_DATA_VERSION=<ver>  "
-          "or write data/CURRENT")
-    print("→ multi_version smoke (BuildData::load + calc per version):")
-    result = subprocess.run(["cargo", "test", "-p", "pobr-build", "--test", "parity",
-                             "multi_version", "--", "--nocapture"], capture_output=True, text=True)
-    interesting = re.compile(r"multi-version\]|test result:")
-    sys.stdout.writelines(line + "\n" for line in (result.stdout + result.stderr).splitlines()
-                          if interesting.search(line))
-    return result.returncode
+    print(f"Active data version: {version}", flush=True)
+    return run(["cargo", "test", "-p", "pobr-build", "--test", "parity",
+                "multi_version::", "--", "--nocapture"])
 
 
 def lua(root, args):
@@ -588,12 +581,12 @@ PoBR development commands (mise tasks; `python3 -m devtools dev` accepts the sam
   mise run timings build parity             Compile only, with HTML timings
   mise run diagnose <build>                 One build: import losses, reference differences, dropped inputs
   mise run compare <build> [Stat ...]       One build against the pinned PoB2: totals and differing modifier lines
-  mise run triage [set or build dir ...]    Every worked build at once: whose differences, and their shared causes
+  mise run triage [set or build dir ...]    Current builds by default: whose differences, and their shared causes
   mise run skills:sweep [--jobs N]           Every primary player active skill against the pinned PoB2
   mise run lookup <id or name> [--level N]  Game data records of a skill, stat, base item, passive node or unique
   mise run gaps [--kind unique] [--limit N] Ranked game-text gaps across the worked builds
   mise run gap "<template or text>"        Stats, full sources, ledger fates and nearby rules for one line
-  mise run accuracy [corpus dir]            Totals of every committed set, or one set's builds against their reference
+  mise run accuracy [corpus dir]            Current builds or an explicit corpus, against their reference values
   mise run snapshot:report                  L2 changed stats with empty attribution cells
   mise run snapshot:record                  Re-record L2 after reviewing intentional changes
   mise run builds:fetch <set dir> [--pick first|last]  One poe.ninja build per ascendancy into a reference set

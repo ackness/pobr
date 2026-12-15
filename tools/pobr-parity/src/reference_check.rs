@@ -87,7 +87,7 @@ pub fn compare_to_reference(
 }
 
 /// The minion rows: (row id, the reference's `<MinionStat>` name).
-const MINION_ROWS: [(&str, &str); 17] = [
+pub(crate) const MINION_ROWS: [(&str, &str); 17] = [
     ("MinionTotalDPS", "TotalDPS"),
     ("MinionLife", "Life"),
     ("MinionEnergyShield", "EnergyShield"),

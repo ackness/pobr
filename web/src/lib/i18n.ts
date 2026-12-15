@@ -92,6 +92,9 @@ export function grantedSourceLabel(
   source: string | null | undefined,
 ): string | null {
   if (!source) return null;
+  if (source === 'Default Attack') return t(lang, 'granted.defaultAttack');
+  if (source === 'Explode') return t(lang, 'skill.synthetic.EnemyExplode');
+  if (source === 'Thorns') return t(lang, 'skill.synthetic.ThornsPlayer');
   const [kind, , detail] = source.split(':');
   if (kind === 'Item') {
     const name = detail?.split(',')[0]?.trim();

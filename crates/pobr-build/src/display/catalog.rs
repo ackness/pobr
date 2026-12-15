@@ -485,6 +485,7 @@ fn build_display_catalog() -> Vec<DisplayStatDefinition> {
         computed("DazeUptime", Cat::Ailment, Vt::Percent),
         computed("MaimUptime", Cat::Ailment, Vt::Percent),
         computed("BlindUptime", Cat::Ailment, Vt::Percent),
+        computed("SelfBlindChanceOnHit", Cat::Ailment, Vt::Percent).with_higher_is_better(None),
         computed("MaximumFireInfusions", Cat::SkillMechanics, Vt::Number),
         computed("MaximumColdInfusions", Cat::SkillMechanics, Vt::Number),
         computed("MaximumLightningInfusions", Cat::SkillMechanics, Vt::Number),
@@ -511,14 +512,36 @@ fn build_display_catalog() -> Vec<DisplayStatDefinition> {
         computed("AoeAreaMod", Cat::SkillMechanics, Vt::Number),
         computed("ProjectileCount", Cat::SkillMechanics, Vt::Number),
         computed("WarcryLifeRecovery", Cat::Recovery, Vt::Number),
+        computed("RageOnLifeFlaskExpiry", Cat::Resource, Vt::Number),
+        computed("ArmourGrantedToAllies", Cat::Defence, Vt::Number),
         computed("WarcryManaRecovery", Cat::Recovery, Vt::Number),
         computed("BannerLifeRecovery", Cat::Recovery, Vt::Number),
         computed("BannerManaRecovery", Cat::Recovery, Vt::Number),
+        computed("BannerRemovesDamagingAilments", Cat::Recovery, Vt::Bool),
+        computed("FinalStrikesInSuccession", Cat::SkillMechanics, Vt::Number),
+        computed("GuardOnBlockPercent", Cat::Defence, Vt::Percent),
+        computed("GuardOnBlockDuration", Cat::Defence, Vt::TimeSeconds),
+        computed("DeflectedHitLightStunImmunity", Cat::Defence, Vt::Bool),
+        computed(
+            "EnemyStealthDetectionRangeModifier",
+            Cat::Avoidance,
+            Vt::Percent,
+        )
+        .with_higher_is_better(Some(false)),
+        computed("DelayedEnemyHitDamagePercent", Cat::Defence, Vt::Percent)
+            .with_higher_is_better(Some(false)),
+        computed("DelayedEnemyHitDamageDelay", Cat::Defence, Vt::TimeSeconds)
+            .with_higher_is_better(None),
         computed("PresenceDeathLifeRecovery", Cat::Recovery, Vt::Number),
         computed("BannerLinger", Cat::SkillMechanics, Vt::TimeSeconds),
         computed("BannerExpiryGlory", Cat::SkillMechanics, Vt::Number),
         computed("ValourPerGloryUse", Cat::SkillMechanics, Vt::Number),
         computed("GloryPerWarcry", Cat::SkillMechanics, Vt::Number),
+        computed(
+            "GloryPerSecondAfterLifeFlask",
+            Cat::SkillMechanics,
+            Vt::Number,
+        ),
         computed("GloryPerBoostedSkill", Cat::SkillMechanics, Vt::Number),
         computed("GloryGenerationModifier", Cat::SkillMechanics, Vt::Percent),
         computed("BoostedIntimidateChance", Cat::Ailment, Vt::Percent),
@@ -533,6 +556,11 @@ fn build_display_catalog() -> Vec<DisplayStatDefinition> {
             Vt::Percent,
         ),
         computed("RearmChance", Cat::SkillMechanics, Vt::Percent),
+        computed(
+            "ReadyStanceSwordEchoChance",
+            Cat::SkillMechanics,
+            Vt::Percent,
+        ),
         computed(
             "FirstStealthTrapRearmChance",
             Cat::SkillMechanics,
@@ -1302,6 +1330,7 @@ pub fn display_value(output: &OutputTable, id: &str) -> f64 {
         "DazeUptime" => output.effect_terms.uptime[0].uptime(),
         "MaimUptime" => output.effect_terms.uptime[1].uptime(),
         "BlindUptime" => output.effect_terms.uptime[2].uptime(),
+        "SelfBlindChanceOnHit" => output.effect_terms.self_blind_chance_on_hit,
         "MaximumFireInfusions" => output.effect_terms.maximum_infusions(0),
         "MaximumColdInfusions" => output.effect_terms.maximum_infusions(1),
         "MaximumLightningInfusions" => output.effect_terms.maximum_infusions(2),
@@ -1320,14 +1349,31 @@ pub fn display_value(output: &OutputTable, id: &str) -> f64 {
         "AoeAreaMod" => output.aoe_area_mod,
         "ProjectileCount" => output.projectile_count,
         "WarcryLifeRecovery" => output.action_effects.warcry_life_recovery,
+        "RageOnLifeFlaskExpiry" => output.action_effects.rage_on_life_flask_expiry,
+        "ArmourGrantedToAllies" => output.action_effects.armour_granted_to_allies,
         "WarcryManaRecovery" => output.action_effects.warcry_mana_recovery,
         "BannerLifeRecovery" => output.action_effects.banner_life_recovery,
         "BannerManaRecovery" => output.action_effects.banner_mana_recovery,
+        "BannerRemovesDamagingAilments" => {
+            f64::from(output.action_effects.banner_removes_damaging_ailments)
+        }
+        "FinalStrikesInSuccession" => output.action_effects.final_strikes_in_succession,
+        "GuardOnBlockPercent" => output.action_effects.guard_on_block_percent,
+        "GuardOnBlockDuration" => output.action_effects.guard_on_block_duration,
+        "DeflectedHitLightStunImmunity" => {
+            f64::from(output.action_effects.deflected_hit_light_stun_immunity)
+        }
+        "EnemyStealthDetectionRangeModifier" => {
+            output.action_effects.enemy_stealth_detection_range_modifier
+        }
+        "DelayedEnemyHitDamagePercent" => output.action_effects.delayed_enemy_hit_damage_percent,
+        "DelayedEnemyHitDamageDelay" => output.action_effects.delayed_enemy_hit_damage_delay,
         "PresenceDeathLifeRecovery" => output.action_effects.presence_death_life_recovery,
         "BannerLinger" => output.action_effects.banner_linger,
         "BannerExpiryGlory" => output.action_effects.banner_expiry_glory,
         "ValourPerGloryUse" => output.action_effects.valour_per_glory_use,
         "GloryPerWarcry" => output.action_effects.glory_per_warcry,
+        "GloryPerSecondAfterLifeFlask" => output.action_effects.glory_per_second_after_life_flask,
         "GloryPerBoostedSkill" => output.action_effects.glory_per_boosted_skill,
         "GloryGenerationModifier" => output.action_effects.glory_generation_modifier,
         "BoostedIntimidateChance" => output.action_effects.boosted_intimidate_chance,
@@ -1337,6 +1383,7 @@ pub fn display_value(output: &OutputTable, id: &str) -> f64 {
         "ExtraRandomChargeChance" => output.action_effects.extra_random_charge_chance,
         "ExtraSpellRepeatChance" => output.action_effects.extra_spell_repeat_chance,
         "CascadableSpellEchoChance" => output.action_effects.cascadable_spell_echo_chance,
+        "ReadyStanceSwordEchoChance" => output.action_effects.ready_stance_sword_echo_chance,
         "RearmChance" => output.action_effects.rearm_chance,
         "FirstStealthTrapRearmChance" => output.action_effects.first_stealth_trap_rearm_chance,
         "SecondStealthTrapRearmChance" => output.action_effects.second_stealth_trap_rearm_chance,

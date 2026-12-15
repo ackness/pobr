@@ -47,7 +47,6 @@ export type {
 export {
   applyNamedConfig,
   applyNamedSkills,
-  convertedTreeState,
   readStoredWorkspace,
   toRequest,
   buildEditorRequest,
@@ -96,8 +95,8 @@ export function useBuildSession(configContextActive = false, lang: Lang = 'en-US
 
   return {
     saveComparisonBaseline: workspaceActions.saveComparisonBaseline, comparisonRevision, startBaselineComparison,
-    treeVersion: state?.treeVersion,
-    dataVersion: core.dataVersion, currentTreeVersion: core.currentTreeVersion,
+    treeVersion: core.currentTreeVersion,
+    dataVersion: core.dataVersion,
     workspace: persistence.workspace, storageFailed: persistence.storageFailed,
     workspaceRecovery: persistence.workspaceRecovery, syncNotice: persistence.syncNotice,
     dismissSyncNotice: persistence.dismissSyncNotice, applyComparedStage: workspaceActions.applyComparedStage,
@@ -153,7 +152,7 @@ export function useBuildSession(configContextActive = false, lang: Lang = 'en-US
     toggleNode: treeActions.toggleNode,
     setAllocatedNodes: treeActions.setAllocatedNodes,
     applyTreeEdit: treeActions.applyTreeEdit,
-    applyTreeConversion: treeActions.applyTreeConversion, undoTree: treeActions.undoTree, canUndoTree: history.canUndoTree,
+    undoTree: treeActions.undoTree, canUndoTree: history.canUndoTree,
     undoEdit, redoEdit, canUndo: history.canUndo, canRedo: history.canRedo,
     setAttributeChoices: treeActions.setAttributeChoices,
     setSocketGroups: skillActions.setSocketGroups,

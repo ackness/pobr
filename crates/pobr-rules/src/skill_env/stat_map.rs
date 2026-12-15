@@ -708,21 +708,20 @@ pub fn has_debuff_payload(
     })
 }
 
-/// Whether an effect's statset carries an **exposure-inflicting** payload
-/// (`InflictExposure` flag / `<El>ExposureChance` BASE, determined by
-/// [`stat_map_engine::has_exposure_inflict_payload`]'s existence check).
+/// Whether an effect's stat set can inflict Exposure of this element (any element
+/// when unspecified). The configured enemy state supplies prior application.
 pub fn has_exposure_inflict_stats(
     catalog: Option<&StatMapCatalog>,
     stats: &EffectStats,
     skill_id: &str,
     set_key: Option<&str>,
+    element: Option<&str>,
 ) -> bool {
-    let Some(catalog) = catalog else {
-        return false;
-    };
     stats.all().any(|ds| {
         ds.value != 0.0
-            && stat_map_engine::has_exposure_inflict_payload(catalog, skill_id, set_key, &ds.stat)
+            && stat_map_engine::has_exposure_inflict_payload(
+                catalog, skill_id, set_key, &ds.stat, element,
+            )
     })
 }
 

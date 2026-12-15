@@ -163,6 +163,51 @@ fn wegame_reads_gem_levels_and_names_as_the_game_lists_them() {
 }
 
 #[test]
+fn wegame_keeps_unresolved_gems_editable_without_promoting_a_linked_active() {
+    init();
+    let mut share = fixture();
+    share["skills"] = json!([
+        {"baseType":"待识别的宿主","support":false,"corrupted":true,
+         "properties":[{"type":5,"values":[["17",0]]},{"type":6,"values":[["+18%",1]]}],
+         "socketedItems":[{"baseType":"Fireball","support":false},{"baseType":"释出","support":true}]},
+        {"typeLine":"冰霜射击","support":false,"properties":[{"type":5,"values":[["12",0]]}],
+         "socketedItems":[{"baseType":"待识别的辅助","support":true},{"baseType":"释出","support":true}]}
+    ]);
+    let decoded: Value =
+        serde_json::from_str(&pobr_wasm::decode_build_file_json(&share.to_string()).unwrap())
+            .unwrap();
+    let sockets = &decoded["socket_groups"];
+    assert_eq!(sockets.as_array().unwrap().len(), 2);
+    assert_eq!(sockets[0]["enabled"], false);
+    assert!(sockets[0]["active_skill_id"].is_null());
+    let host = &sockets[0]["gems"][0];
+    assert_eq!(host["skill_id"], "");
+    assert_eq!(host["name_spec"], "待识别的宿主");
+    assert_eq!(host["level"], 17);
+    assert_eq!(host["quality"], 18);
+    assert_eq!(host["corrupted"], true);
+    assert_eq!(sockets[0]["gems"][1]["skill_id"], "FireballPlayer");
+    assert_eq!(sockets[0]["gems"][2]["skill_id"], "SupportUnleashPlayer");
+    assert_eq!(sockets[1]["enabled"], true);
+    assert_eq!(sockets[1]["active_skill_id"], "IceShotPlayer");
+    assert_eq!(sockets[1]["gems"][1]["name_spec"], "待识别的辅助");
+    assert_eq!(sockets[1]["gems"][1]["skill_id"], "");
+    assert_eq!(sockets[1]["gems"][2]["skill_id"], "SupportUnleashPlayer");
+    for label in ["待识别的宿主", "待识别的辅助"] {
+        assert!(
+            decoded["notes"]
+                .as_str()
+                .unwrap()
+                .contains(&format!("Unknown or ambiguous gem: {label}"))
+        );
+    }
+    let req = json!({"character":decoded["character"],"socket_groups":groups(&decoded)});
+    let result: Value =
+        serde_json::from_str(&pobr_wasm::calculate_build_json(&req.to_string()).unwrap()).unwrap();
+    assert_eq!(result["main_skill"]["skill_id"], "IceShotPlayer");
+}
+
+#[test]
 fn wegame_keeps_a_knights_nested_active_skill_and_its_supports() {
     init();
     let mut share = fixture();

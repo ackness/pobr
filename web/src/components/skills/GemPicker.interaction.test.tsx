@@ -198,6 +198,18 @@ it.each([
   expect(add.children).toBe(visible);
 });
 
+it('labels non-official name and description supplements in the gem picker', () => {
+  const gem = { ...gems[0], supplemented_name: true };
+  const index: typeof data = { ...data, catalogs: [{ locale: 'zh-CN', scopes: {
+    'PoBR.GemEffects.SupportText': { AreaVariant: [data.scopes['GemEffects.SupportText'].AreaVariant, '辅助范围技能。'] as [string, string] },
+  } }] };
+  const html = renderToStaticMarkup(<GemDescriptionPanel gem={gem} index={index} lang="zh-CN" />);
+  expect(html).toContain('名称为非官方补译');
+  expect(html).toContain('说明为非官方补译');
+  expect(html).toContain('辅助范围技能。');
+  expect(renderToStaticMarkup(<GemDescriptionPanel gem={gem} index={index} lang="en-US" />)).not.toContain('Unofficial');
+});
+
 it('aria-describedby links only to the currently shown description text', () => {
   let html = open();
   const id = ui.input['aria-describedby'];

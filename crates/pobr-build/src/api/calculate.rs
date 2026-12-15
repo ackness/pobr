@@ -10,7 +10,7 @@ use super::ApiError;
 use super::config_context::ConfigContext;
 use super::request::{
     CalculateBuildRequest, CalculatedBuild, SlotIssue, apply_request_overrides_with,
-    full_dps_for_build, import_build_from_request, orchestrator_options_with,
+    full_dps_for_build, import_build_from_request_with_classes, orchestrator_options_with,
 };
 use crate::breakdown::detail::{
     DetailKind, StatDetail, detail_descriptors_ref, minion_detail_descriptors, minion_stat_detail,
@@ -19,6 +19,7 @@ use crate::breakdown::detail::{
 use crate::breakdown::{
     BREAKDOWN_STATS, BreakdownActor, MainSkillBreakdown, main_skill_breakdown_in_view,
 };
+use crate::calc_orchestrator::{BuildEvent, MainBuildEvent, main_event_in_view};
 use crate::{Build, BuildData};
 
 /// What a full calculation says regardless of which breakdowns are asked for: the
@@ -32,6 +33,7 @@ pub struct CalculationSnapshot {
     pub config_context: Option<ConfigContext>,
     pub unsupported_modifiers: Vec<String>,
     pub main_skill: Option<MainSkillBreakdown>,
+    pub main_event: Option<MainBuildEvent>,
     pub item_errors: Vec<SlotIssue>,
     pub tree_effects: crate::jewel_tree::PassiveJewelState,
 }
@@ -77,6 +79,10 @@ pub struct CalculateBuildResponse<'a> {
     pub breakdown_descriptors: Option<&'static BTreeMap<String, DetailKind>>,
     /// The main skill's identity plus damage breakdown (`null` = the build has no resolvable damage main skill).
     pub main_skill: Option<&'a MainSkillBreakdown>,
+    /// The selected PoB event and its static values, when the main group selects one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-rs", ts(optional))]
+    pub main_event: Option<&'a MainBuildEvent>,
     /// Degraded records for a single equipment/flask/jewel item's text
     /// failing to parse (that item is skipped, everything else still
     /// calculates; the frontend flags it red by slot). An empty array means
@@ -296,18 +302,21 @@ where
     G: std::ops::Deref<Target = GameData>,
 {
     let options = orchestrator_options_with(req, localize)?;
-    let (mut session, config_context, prepared) = if req.config_context {
+    let (mut session, prepared) = if req.config_context {
         let (session, prepared) =
             crate::calc_orchestrator::calculate_with_data_session_tracked(build, data, &options)
                 .map_err(|e| format!("calculate: {e}"))?;
-        let context = super::config_context::collect(&prepared, data, &session);
-        (session, Some(context), std::borrow::Cow::Owned(prepared))
+        (session, std::borrow::Cow::Owned(prepared))
     } else {
         let (session, prepared) =
             crate::calculate_with_data_session_prepared(build, data, &options)
                 .map_err(|e| format!("calculate: {e}"))?;
-        (session, None, prepared)
+        (session, prepared)
     };
+    let main_event = main_event_in_view(&prepared, data, &session);
+    let config_context = req
+        .config_context
+        .then(|| super::config_context::collect(&prepared, data, &session));
     if req.full_dps {
         let full = full_dps_provider(build, data, req)?;
         session = session.with_full_dps(full);
@@ -324,6 +333,7 @@ where
         config_context,
         unsupported_modifiers: session.unsupported_modifier_texts().to_vec(),
         main_skill: main_skill_breakdown_in_view(&prepared, data, session.output()),
+        main_event,
         item_errors,
         tree_effects: crate::calc_orchestrator::passive_jewel_state_in_view(&prepared, data),
         calculated,
@@ -350,7 +360,8 @@ where
     G: std::ops::Deref<Target = GameData>,
 {
     let data = get_data()?;
-    let (mut build, mut item_errors) = import_build_from_request(req)?;
+    let (mut build, mut item_errors) =
+        import_build_from_request_with_classes(req, &data.passive_classes)?;
     item_errors.extend(apply_request_overrides_with(
         &mut build, req, &data, localize,
     )?);
@@ -411,6 +422,7 @@ pub fn render_snapshot(
         breakdowns,
         breakdown_descriptors: req.include_descriptors.then_some(descriptors),
         main_skill: snapshot.main_skill.as_ref(),
+        main_event: snapshot.main_event.as_ref(),
         item_errors: &snapshot.item_errors,
         tree_effects: &snapshot.tree_effects,
     };
@@ -458,7 +470,8 @@ where
     let req: CalculateBuildRequest = serde_json::from_str(request_json)
         .map_err(|e| ApiError::bad_request(format!("invalid request json: {e}")))?;
     let data = get_data()?;
-    let (mut build, mut item_errors) = import_build_from_request(&req)?;
+    let (mut build, mut item_errors) =
+        import_build_from_request_with_classes(&req, &data.passive_classes)?;
     item_errors.extend(apply_request_overrides_with(
         &mut build, &req, &data, localize,
     )?);
@@ -495,9 +508,12 @@ pub struct SkillMetricsJson {
     pub group_index: usize,
     pub active_skill_index: usize,
     pub skill_id: String,
-    #[cfg_attr(feature = "ts-rs", ts(type = "'calculated' | 'unavailable'"))]
+    #[cfg_attr(feature = "ts-rs", ts(type = "'calculated' | 'event' | 'unavailable'"))]
     pub status: &'static str,
     pub metrics: Option<SkillMetricValues>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-rs", ts(optional))]
+    pub event: Option<BuildEvent>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-rs", ts(optional))]
     pub unmodelled_meta_trigger: Option<UnmodelledMetaTrigger>,
@@ -525,7 +541,8 @@ where
     let req: CalculateBuildRequest = serde_json::from_str(request_json)
         .map_err(|e| ApiError::bad_request(format!("invalid request json: {e}")))?;
     let data = get_data()?;
-    let (mut build, mut item_errors) = import_build_from_request(&req)?;
+    let (mut build, mut item_errors) =
+        import_build_from_request_with_classes(&req, &data.passive_classes)?;
     item_errors.extend(apply_request_overrides_with(
         &mut build, &req, &data, localize,
     )?);
@@ -572,10 +589,13 @@ where
                     skill_id: skill.skill_id,
                     status: if metrics.is_some() {
                         "calculated"
+                    } else if skill.event.is_some() {
+                        "event"
                     } else {
                         "unavailable"
                     },
                     metrics,
+                    event: skill.event,
                     unmodelled_meta_trigger,
                     unsupported_modifiers: skill.unsupported_modifiers,
                     error,

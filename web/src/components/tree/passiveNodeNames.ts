@@ -23,28 +23,26 @@ const passiveStatsKey = (node: Pick<PassiveNode, 'skill'>): string => `stats:${n
 
 type PassiveNodesBySkill = ReadonlyMap<string, PassiveNode>;
 const NO_PASSIVE_NODES: PassiveNodesBySkill = new Map();
-const passiveTrees = new WeakMap<PobrBackend, Map<string | undefined, Promise<PassiveNodesBySkill>>>();
+const passiveTrees = new WeakMap<PobrBackend, Promise<PassiveNodesBySkill>>();
 
 /** Share the loaded tree and its skill index across passive-source displays. */
-export function usePassiveNodesBySkill(enabled: boolean, treeVersion?: string): PassiveNodesBySkill {
-  const [loaded, setLoaded] = useState<{ treeVersion?: string; nodes: PassiveNodesBySkill } | null>(null);
+export function usePassiveNodesBySkill(enabled: boolean): PassiveNodesBySkill {
+  const [loaded, setLoaded] = useState<PassiveNodesBySkill | null>(null);
   useEffect(() => {
     if (!enabled) return;
     let cancelled = false;
     getBackend().then(backend => {
-      let versions = passiveTrees.get(backend);
-      if (!versions) { versions = new Map(); passiveTrees.set(backend, versions); }
-      let pending = versions.get(treeVersion);
+      let pending = passiveTrees.get(backend);
       if (!pending) {
-        pending = backend.loadPassiveTree(treeVersion).then(nodes => new Map(nodes.map(node => [String(node.skill), node])));
-        versions.set(treeVersion, pending);
-        pending.catch(() => { versions.delete(treeVersion); });
+        pending = backend.loadPassiveTree().then(nodes => new Map(nodes.map(node => [String(node.skill), node])));
+        passiveTrees.set(backend, pending);
+        pending.catch(() => { passiveTrees.delete(backend); });
       }
       return pending;
-    }).then(nodes => { if (!cancelled) setLoaded({ treeVersion, nodes }); }).catch(() => {});
+    }).then(nodes => { if (!cancelled) setLoaded(nodes); }).catch(() => {});
     return () => { cancelled = true; };
-  }, [enabled, treeVersion]);
-  return loaded && loaded.treeVersion === treeVersion ? loaded.nodes : NO_PASSIVE_NODES;
+  }, [enabled]);
+  return loaded ?? NO_PASSIVE_NODES;
 }
 
 /** Search uses the same complete descriptions and continuation handling as modifier displays. */

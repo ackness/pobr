@@ -175,43 +175,57 @@ pub fn curse_local_effect(
     (inc, more)
 }
 
-/// Whether an element is an **exposure-infliction capability** payload (used
-/// for host detection, not for reading a value): vendor
-/// `flag("InflictExposure", …)` (SkillStatMap.lua:1692-1715, in its
-/// on_shock / on_cold_crit / on_ignite / on_hit forms) or
-/// `<El>ExposureChance BASE` (:1689-1690 / :1704-1707). Corresponds to the
-/// Config exposure-source host test in CalcPerform.lua:3196-3200
-/// `getSkillExposureEffect`: `HasMod("BASE", cfg, el.."ExposureChance") or
-/// HasMod("FLAG", "InflictExposure")`. PoBR approximates by ignoring gating
-/// tags on the flag (on-Ignited and similar conditions -- vendor's `HasMod`
-/// with a cfg is likewise a loose existence check that ignores conditions).
-fn is_exposure_inflict(element: &StatMapMod) -> bool {
-    if element.kind == "group" {
-        return element.mods.iter().any(is_exposure_inflict);
+fn is_exposure_inflict(modifier: &StatMapMod, element: Option<&str>) -> bool {
+    if modifier.kind == "group" {
+        return modifier
+            .mods
+            .iter()
+            .any(|m| is_exposure_inflict(m, element));
     }
-    element
-        .name
-        .as_deref()
-        .is_some_and(|n| n == "InflictExposure" || n.ends_with("ExposureChance"))
+    modifier.name.as_deref().is_some_and(|name| {
+        name == "InflictExposure"
+            || name
+                .strip_suffix("ExposureChance")
+                .is_some_and(|kind| element.is_none_or(|element| kind == element))
+    })
 }
 
-/// Whether a stat carries an exposure-infliction payload
-/// ([`is_exposure_inflict`]; an **existence** check with the same rule as
-/// [`has_curse_payload`] -- doesn't require it to be on the allow-list).
-/// Lets the orchestration layer detect an exposure host: only when the
-/// host's exposure capability comes from a support (Fire Exposure
-/// `inflict_exposure_for_x_ms_on_ignite`) does an exposure-effect support in
-/// the same group (Potent Exposure) get its `<El>ExposureEffect` injected
-/// globally.
+/// Whether a stat can inflict the requested element's Exposure. With no
+/// element specified, any Exposure is enough to identify a supporting skill.
 pub fn has_exposure_inflict_payload(
-    catalog: &StatMapCatalog,
+    catalog: Option<&StatMapCatalog>,
     effect_id: &str,
     set_key: Option<&str>,
     stat: &str,
+    element: Option<&str>,
 ) -> bool {
+    // The trigger stats on Fire/Cold/Lightning Exposure Support specify the
+    // element, including Cold Exposure's freeze trigger in 1.0.
+    let support_element = match stat {
+        "inflict_exposure_for_x_ms_on_ignite" => Some("Fire"),
+        "inflict_exposure_for_x_ms_on_cold_crit" | "support_apply_exposure_for_X_ms_on_freeze" => {
+            Some("Cold")
+        }
+        "inflict_exposure_for_x_ms_on_shock" => Some("Lightning"),
+        _ => None,
+    };
+    if let (Some(support), Some(requested)) = (support_element, element) {
+        return support == requested;
+    }
+    // Sharing a secondary group's Exposure-effect supports still requires
+    // a mapped host. An explicitly empty catalog disables this channel.
+    // The 1.0 freeze trigger replaces cold crit for host detection only.
     catalog
-        .lookup(effect_id, set_key, stat)
-        .is_some_and(|entry| entry.mods.iter().any(is_exposure_inflict))
+        .and_then(|catalog| {
+            catalog.lookup(effect_id, set_key, stat).or_else(|| {
+                if stat == "support_apply_exposure_for_X_ms_on_freeze" {
+                    catalog.lookup(effect_id, set_key, "inflict_exposure_for_x_ms_on_cold_crit")
+                } else {
+                    None
+                }
+            })
+        })
+        .is_some_and(|entry| entry.mods.iter().any(|m| is_exposure_inflict(m, element)))
 }
 
 /// Enemy-side ModName translation table (curse domain, PoB2 enemyDB name →

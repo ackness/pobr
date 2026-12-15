@@ -167,9 +167,8 @@ function editorPatch(previous: CalculateBuildRequest, next: CalculateBuildReques
   const fields = new Set([...Object.keys(previous), ...Object.keys(next)] as Key[]);
   const changed = new Set([...fields].filter(key => !sameJson(previous[key], next[key])));
   const groups = Object.entries(GROUPS).filter(([, keys]) => keys.some(key => changed.has(key)));
-  // Fields outside every group (tree_version, party, jewels, limbs, extra
-  // modifiers, detail selection) are never patched; a group change plus any
-  // other change rebases.
+  // Fields outside every group (including variant_overrides) require a new
+  // session so a patch cannot reuse a session with different passive effects.
   const covered = new Set(Object.values(GROUPS).flat());
   if ([...changed].some(key => !covered.has(key))) return;
   if (!groups.length) return;

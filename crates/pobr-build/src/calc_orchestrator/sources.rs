@@ -130,7 +130,7 @@ impl SourceWriter {
             (ItemModSection::Enchant, &item.enchant_texts),
         ] {
             let source = holder.source(section);
-            for text in pobr_rules::ingest::item::join_loreweave_rarity(texts) {
+            for text in pobr_rules::ingest::item::join_known_wrapped_modifiers(texts) {
                 self.note_line(&source, &text, LineFate::Parsed);
             }
         }
@@ -274,8 +274,14 @@ impl SourceWriter {
         self.session.add_enemy_modifiers(modifiers)
     }
 
-    pub fn apply_enemy_exposure(&mut self, elements: [bool; 3], magnitude: f64) {
-        self.session.apply_enemy_exposure(elements, magnitude)
+    pub fn apply_enemy_exposure(
+        &mut self,
+        elements: [bool; 3],
+        magnitude: f64,
+        source: Option<&str>,
+    ) {
+        self.session
+            .apply_enemy_exposure_from(elements, magnitude, source)
     }
 
     pub fn record_unsupported_modifier_text(&mut self, text: String) {

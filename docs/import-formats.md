@@ -19,13 +19,12 @@ PoBR 把不同来源的角色方案（BD）转换为同一个 `Build`。各格�
 | WeGame 分享链接 | `www.wegame.com.cn/helper/poe2/#/share/<key>` | Worker 合并五个公开接口，`build_api/wegame.rs` 读取结果 |
 | WeGame 分享 JSON | 对象含 `format` 字段，再校验格式、版本和角色 | 同上 |
 | 游戏 Build Planner v1 `.build` | 没有 `items`，有 `name`，再校验 Planner 结构 | `pobr-build/src/planner_file.rs` |
-| 旧国服 `.build` | 有 `items`，且 `passives`、`items`、`skills` 都是数组 | `pobr-build/src/build_file.rs` |
 | PoBR 单阶段存档、全部阶段文件、工作区备份 | 由存档加载器校验版本及 `state`／`workspace` 等结构 | 从文件导入，不交给 `.build` 解码器猜测 |
 
 ### 在 BD 库选择入口
 
 - **粘贴**：PoB2 代码、下表支持的分享链接，或 `.build`／WeGame JSON 的正文。
-- **从文件导入**：游戏内规划器或旧国服 `.build`、PoBR 单阶段存档、全部阶段文件或工作区备份。也可以选含 PoB2 代码的文本文件。
+- **从文件导入**：游戏内规划器 `.build`、PoBR 单阶段存档、全部阶段文件或工作区备份。也可以选含 PoB2 代码的文本文件。
 
 分享链接支持 `pobb.in`、`poe.ninja/poe2/pob`、`pastebin.com`、`rentry.co`、
 `poe2db.tw/pob`、`maxroll.gg/poe2/pob` 和 WeGame。poe.ninja 的**角色页**没有可直接读取的构筑码；
@@ -37,17 +36,17 @@ PoBR 把不同来源的角色方案（BD）转换为同一个 `Build`。各格�
 <a id="what-each-one-carries"></a>
 ## 各格式携带什么
 
-| 内容 | PoB2 码（含上述分享站点） | WeGame 分享 | Planner v1 `.build` | 旧国服 `.build` |
-|---|---|---|---|---|
-| 角色等级、职业、升华 | 有 | 有；升华角色的 `class_name` 是升华名 | 等级固定默认 1；可带升华 | 等级从名称的 `Lv.N` 读取，可带升华 |
-| 天赋树 | 节点 id、树版本、武器组专属点、属性选择 | 节点 hash、`specialisations` 专属点、`skill_overrides` 属性选择 | 游戏节点 id、武器组；识别属性提示 | 节点 slug（映射为 id），可选 `weapon_set` 专属点 |
-| 装备 | 完整文本，含变体、数值范围和符文 | 按栏位的 JSON，由导入器重建文本 | 只有提示，不生成物品 | 缺少基底名和稀有度，以占位基底和 RARE 构造；支持 `Weapon2`/`Offhand2` 备选武器组 |
-| 技能和辅助 | 稳定 id、等级、品质、启用状态、效果序号、配置组 | 只有简中名；等级和品质来自属性字符串 | 游戏宝石 id；默认 1 级、0 品质，精确的 `Level N, Q% Quality` 提示可恢复数值 | 宝石 id；默认 20 级、0 品质 |
-| 主技能选择 | 有 | 无 | 无 | 无 |
-| 天赋／物品授予技能的来源 | `Tree:<node>`、物品来源、`enableGlobal` 等 | 无来源标记，作为普通组出现 | 不携带 | 不携带 |
-| 技能的武器组绑定 | 有 | 无 | 可携带（导入与导出保留 `weapon_set`） | 可携带（可选 `weapon_set`） |
-| 战斗配置和参考值 | 有配置及 `PlayerStat` 等参考值 | 只有任务奖励 | 无 | 无 |
-| 树上珠宝 | 插槽节点 id | `PassiveJewel_<n>` 或节点 id | 无 | 无 |
+| 内容 | PoB2 码（含上述分享站点） | WeGame 分享 | Planner v1 `.build` |
+|---|---|---|---|
+| 角色等级、职业、升华 | 有 | 有；升华角色的 `class_name` 是升华名 | 等级固定默认 1；可带升华 |
+| 天赋树 | 节点 id、树版本、武器组专属点、属性选择 | 节点 hash、`specialisations` 专属点、`skill_overrides` 属性选择 | 游戏节点 id、武器组；识别属性提示 |
+| 装备 | 完整文本，含变体、数值范围和符文 | 按栏位的 JSON，由导入器重建文本 | 只有提示，不生成物品 |
+| 技能和辅助 | 稳定 id、等级、品质、启用状态、效果序号、配置组 | 只有简中名；等级和品质来自属性字符串 | 游戏宝石 id；默认 1 级、0 品质，精确的 `Level N, Q% Quality` 提示可恢复数值 |
+| 主技能选择 | 有 | 无 | 无 |
+| 天赋／物品授予技能的来源 | `Tree:<node>`、物品来源、`enableGlobal` 等 | 无来源标记，作为普通组出现 | 不携带 |
+| 技能的武器组绑定 | 有 | 无 | 可携带（导入与导出保留 `weapon_set`） |
+| 战斗配置和参考值 | 有配置及 `PlayerStat` 等参考值 | 只有任务奖励 | 无 |
+| 树上珠宝 | 插槽节点 id | `PassiveJewel_<n>` 或节点 id | 无 |
 
 <a id="per-field-differences-the-importer-normalises"></a>
 ## 导入器怎样处理写法差异
@@ -83,13 +82,13 @@ PoBR 把不同来源的角色方案（BD）转换为同一个 `Build`。各格�
 只理解一部分的词条行保留原文并报告，不应用已读懂的片段。
 
 <a id="planner-v1-and-older-cn-build"></a>
-### Planner v1 与旧国服 `.build`
+### Planner v1 .build
 
-Planner 的装备栏只保存建议，不能还原装备、药剂或珠宝。旧国服格式虽能重建词条，
-也缺少可靠的基底和稀有度。两者的宝石等级还可能使用默认值；导入后应补齐信息再看数值。
+Planner 的装备栏仅保存建议，宝石等级可能使用默认值。旧版国服装备文档已停止支持，导入会直接报错。
 Planner 保留作者、链接、说明、等级区间和提示，供本地保存与再导出；等级区间不参与计算。
+PoB 分享码按所选天赋方案的职业和升华解码并保留分支选择。导出为游戏内 `.build` 时，当前格式只能保存天赋节点，无法保存分支选择。下载区域会列出省略的节点和效果编号。需要保留这些选择时请使用 PoB 分享码。
 导出会跳过 meta 宝石、无游戏映射的条目和无栏位映射的珠宝／肢体，并列出警告。
-历史树要先转换为当前树。格式测试使用合成数据，尚未在游戏内验证导入。
+显式指定旧树版本的构筑无法导入。格式测试使用合成数据，尚未在游戏内验证导入。
 
 <a id="rules-for-a-new-or-changed-format"></a>
 ## 新增或修改导入格式时

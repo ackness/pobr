@@ -50,7 +50,7 @@ build rather than a build recommendation. [Capture details and more views](docs/
    bar, or **Import or create a build** on the empty Overview.
 2. Open **Import a build** and paste a **PoB2 build code** or a supported share
    link such as **WeGame PoE2** or a poe.ninja build-share page. Use **Import from
-   file** for a game planner or older China-client `.build` file, or a PoBR save
+   file** for a current game planner `.build` file, or a PoBR save
    or backup. You can also start a new character.
 3. Check your main skill, combat configuration and unsupported effects, then use
    **Upgrades**, **Skills** or **Tree** to compare changes.

@@ -199,6 +199,188 @@
       "examples": ["Take 30% of Mana Costs you pay for Skills as Physical Damage"]
     },
     {
+      "id": "life_flask_expiry_rage",
+      "pattern": "^gain (\\d+(?:\\.\\d+)?) rage when any life flask effect ends if you have at least 200 strength$",
+      "mods": [
+        {
+          "name": "RageOnLifeFlaskExpiry",
+          "type": "BASE",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "StatThreshold",
+              "stat": "Strength",
+              "threshold": 200
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "1.0.0.2.5 Mods: UniqueGenerateRageOnLifeFlaskEndedIfEnoughStrength1; Stats: gain_x_rage_on_life_flask_effect_ended_if_at_least_200_strength",
+      "source_note": "The final Strength threshold gates the potential Rage granted by one Life Flask expiry. No expiry frequency or current Rage is inferred.",
+      "examples": [
+        "Gain 25 Rage when any Life Flask effect ends if you have at least 200 Strength"
+      ]
+    },
+    {
+      "id": "life_flask_expiry_rage_wegame",
+      "pattern": "^你拥有至少 200 点力量时，任意生命药剂效果结束时获得 (\\d+(?:\\.\\d+)?) 点怒火$",
+      "mods": [
+        {
+          "name": "RageOnLifeFlaskExpiry",
+          "type": "BASE",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "StatThreshold",
+              "stat": "Strength",
+              "threshold": 200
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "1.0.0.2.5 Mods: UniqueGenerateRageOnLifeFlaskEndedIfEnoughStrength1; Stats: gain_x_rage_on_life_flask_effect_ended_if_at_least_200_strength",
+      "source_note": "The final Strength threshold gates the potential Rage granted by one Life Flask expiry. No expiry frequency or current Rage is inferred.",
+      "examples": [
+        "你拥有至少 200 点力量时，任意生命药剂效果结束时获得 25 点怒火"
+      ]
+    },
+    {
+      "id": "life_flask_recently_periodic_glory",
+      "pattern": "^(?:skills which require glory generate 10 glory every second if you have used a life flask recently|若你近期使用过生命药剂， ?需要荣耀的技能每秒产生 10 点荣耀)$",
+      "mods": [{"name":"GloryPerSecondAfterLifeFlask","type":"BASE","value":10,"tags":[{"type":"Condition","var":"UsedLifeFlaskRecently"},{"type":"SkillType","skillType":"CanGainGlory"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "1.0.0.2.5 Mods: UniqueGenerateGloryIfLifeFlaskUsed1; Stats: glory_skills_generate_x_glory_per_second_if_you_have_used_a_life_flask_recently",
+      "source_note": "The fixed roll is 10. Only the complete modifier, an explicit recent use and a skill requiring Glory qualify. No automatic flask frequency is assumed.",
+      "examples": [
+        "Skills which require Glory generate 10 Glory every second if you have used a Life Flask Recently",
+        "若你近期使用过生命药剂，需要荣耀的技能每秒产生 10 点荣耀"
+      ]
+    },
+    {
+      "id": "local_armour_granted_to_allies",
+      "pattern": "^grants (\\d+(?:\\.\\d+)?)% of this item's armour to allies in your presence$",
+      "mods": [
+        {
+          "name": "ArmourGrantedToAllies",
+          "type": "BASE",
+          "value": {
+            "ref": "$1",
+            "ops": [
+              {
+                "div": 100
+              }
+            ]
+          },
+          "tags": [
+            {
+              "type": "Multiplier",
+              "var": "ArmourOn{SlotName}"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "1.0.0.2.5 Mods: BodyArmourImplicitInspiring1; Stats: local_%_of_item_armour_granted_to_allies_in_presence",
+      "source_note": "Use the granting item's local Armour before global scaling. The grant belongs to eligible allies in Presence.",
+      "examples": [
+        "Grants 14% of this item's Armour to Allies in your Presence"
+      ]
+    },
+    {
+      "id": "local_armour_granted_to_allies_wegame",
+      "pattern": "^将此物品护甲的 (\\d+(?:\\.\\d+)?)% 赋予在场的友军$",
+      "mods": [
+        {
+          "name": "ArmourGrantedToAllies",
+          "type": "BASE",
+          "value": {
+            "ref": "$1",
+            "ops": [
+              {
+                "div": 100
+              }
+            ]
+          },
+          "tags": [
+            {
+              "type": "Multiplier",
+              "var": "ArmourOn{SlotName}"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "1.0.0.2.5 Mods: BodyArmourImplicitInspiring1; Stats: local_%_of_item_armour_granted_to_allies_in_presence",
+      "source_note": "Use the granting item's local Armour before global scaling. The grant belongs to eligible allies in Presence.",
+      "examples": [
+        "将此物品护甲的 14% 赋予在场的友军"
+      ]
+    },
+    {
+      "id": "reduced_bleeding_duration_on_you_wegame",
+      "pattern": "^受到流血的持续时间缩短 (\\d+(?:\\.\\d+)?)%$",
+      "mods": [
+        {
+          "name": "SelfBleedDuration",
+          "type": "INC",
+          "value": {
+            "ref": "$1",
+            "ops": [
+              {
+                "negate": {}
+              }
+            ]
+          }
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "1.0.0.2.5 Stats: self_bleed_duration_+%",
+      "source_note": "WeGame wording for reduced Duration of Bleeding on You. Uses the existing player-side duration calculation.",
+      "examples": [
+        "受到流血的持续时间缩短 45%"
+      ]
+    },
+    {
+      "id": "count_as_low_life_after_reaching_low_life",
+      "pattern": "^(?:you count as on low life if you reached low life in the past 20 seconds|若你在过去 20 秒内曾达到低血，则仍被视为处于低血)$",
+      "mods": [
+        {
+          "name": "Condition:LowLife",
+          "type": "FLAG",
+          "value": true,
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "ReachedLowLifePast20Seconds"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "1.0.0.2.5 Mods: UniqueCountAsLowLife1; Stats: unique_count_as_low_life_for_X_ms_on_reaching_low_life (20000 ms)",
+      "source_note": "An explicit 20-second history snapshot enables Low Life conditions through the existing bridge. The actual Life pool is unchanged.",
+      "examples": [
+        "You count as on Low Life if you reached Low Life in the past 20 seconds",
+        "若你在过去 20 秒内曾达到低血，则仍被视为处于低血"
+      ]
+    },
+    {
       "id": "cadigan_forge_body_armour_ward",
       "pattern": "^(?:•\\s*)?\\+(\\d+) to maximum runic ward per 5 armour and evasion on equipped body armour$",
       "mods": [{
@@ -1110,6 +1292,122 @@
       "game_source": "restore_life_and_mana_on_warcry_%",
       "source_note": "Use the character's final pools and recovery restrictions once per Warcry. Do not treat this as regeneration.",
       "examples": ["Recover 2% of maximum Life and Mana when you use a Warcry"]
+    },
+    {
+      "id": "guard_from_blocked_damage",
+      "pattern": "^gain guard for 4 seconds equal to (\\d+(?:\\.\\d+)?)% of damage blocked$",
+      "mods": [
+        {"name":"GuardOnBlockPercent","type":"BASE","value":"$1"},
+        {"name":"GuardOnBlockDuration","type":"BASE","value":4}
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "gain_guard_equal_to_%_of_damage_blocked_on_block (Righteous Bastion 60095, AssassinCoinRighteousBastion1)",
+      "source_note": "Show the total percentage of blocked damage and the four-second grant duration. Multiple sources do not extend the duration. No active Guard is assumed.",
+      "examples": ["Gain Guard for 4 seconds equal to 25% of Damage Blocked"]
+    },
+    {
+      "id": "charm_frenzy_charge_on_use",
+      "pattern": "^grants a frenzy charge on use$",
+      "mods": [{"name":"UtilityFrenzyChargesOnUse","type":"BASE","value":1}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "local_flask_gain_frenzy_charges_on_use (FlaskGainFrenzyChargeUniqueFlask2)",
+      "source_note": "Valako's Roar, single charge wording. This is the grant per charm use, before the character's charge limit.",
+      "examples": ["Grants a Frenzy Charge on use"]
+    },
+    {
+      "id": "charm_frenzy_charges_on_use",
+      "pattern": "^grants (\\d+) frenzy charges on use$",
+      "mods": [{"name":"UtilityFrenzyChargesOnUse","type":"BASE","value":"$1"}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "local_flask_gain_frenzy_charges_on_use (FlaskGainFrenzyChargeUniqueFlask2)",
+      "source_note": "Valako's Roar, plural wording. The pinned parser leaves the charge type and use requirement unparsed.",
+      "examples": ["Grants 2 Frenzy Charges on use"]
+    },
+    {
+      "id": "deflected_hit_light_stun_immunity",
+      "pattern": "^cannot be light stunned by deflected hits$",
+      "mods": [{"name":"DeflectedHitLightStunImmunity","type":"FLAG","value":true}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "cannot_be_light_stunned_by_deflected_hits (UniqueCannotBeLightStunnedByDeflectedHits1)",
+      "source_note": "Atziri's Step protects against Light Stun on a deflected hit only. It grants no general Stun immunity.",
+      "examples": ["Cannot be Light Stunned by Deflected Hits"]
+    },
+    {
+      "id": "banner_remove_damaging_ailments",
+      "pattern": "^remove all damaging ailments on you when you place a banner$",
+      "mods": [{"name":"BannerRemovesDamagingAilments","type":"FLAG","value":true,"tags":[{"type":"SkillType","skillType":"Banner"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "remove_all_damaging_ailments_when_you_place_a_banner (Reinforced Rallying 56388)",
+      "source_note": "The Banner placement action removes existing damaging ailments once. Its reservation grants no immunity.",
+      "examples": ["Remove all Damaging Ailments on you when you place a Banner"]
+    },
+    {
+      "id": "repeat_final_strike",
+      "pattern": "^final strikes can be performed twice in succession$",
+      "mods": [{"name":"FinalStrikesInSuccession","type":"BASE","value":2,"tags":[{"type":"SkillType","skillType":"PerformsFinalStrike"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "repeat_last_step_of_combo_attack (Weapon Mastery Conviction 13437)",
+      "source_note": "Applies only to skills with a final strike. The second strike is available to the player. It is not a guaranteed extra hit.",
+      "examples": ["Final Strikes can be performed twice in succession"]
+    },
+    {
+      "id": "nearby_enemy_stealth_detection_range",
+      "pattern": "^enemies within 10 metres have (\\d+)% reduced stealth detection range$",
+      "mods": [{"name":"NearbyEnemyStealthDetectionRange","type":"INC","value":{"ref":"$1","ops":[{"negate":{}}]}}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "enemies_in_10m_stealth_detection_radius_+% (Reduced Enemy Detection Range 25344)",
+      "source_note": "Reports the signed modifier within ten metres, without changing the configured Stealth state or assuming a base detection radius.",
+      "examples": ["Enemies within 10 metres have 15% reduced Stealth detection range"]
+    },
+    {
+      "id": "delayed_enemy_hit_damage",
+      "pattern": "^4 seconds after being damaged by an enemy hit, take damage equal to (\\d+)% of that hit's damage$",
+      "mods": [
+        {"name":"DelayedEnemyHitDamagePercent","type":"BASE","value":"$1"},
+        {"name":"DelayedEnemyHitDamageDelay","type":"BASE","value":4}
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "chronomancer_take_%_of_hit_damage_4_seconds_after_being_hit (Phased Form 28153)",
+      "source_note": "Report the delayed damage fraction and delay separately from the immediate less damage taken modifier. No second hit or sustained loss is assumed.",
+      "examples": ["4 seconds after being Damaged by an Enemy Hit, take Damage equal to 30% of that Hit's Damage"]
+    },
+    {
+      "id": "reflect_blind_to_self",
+      "pattern": "^blind you inflict with hits against enemies is also applied to you$",
+      "mods": [{"name":"ReflectBlindToSelf","type":"FLAG","value":true}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "blind_reflected_to_self (Sand in the Eyes 25619)",
+      "source_note": "A successful Blind from a hit is also applied to the player. Show the chance per landed hit without setting either actor's current state.",
+      "examples": ["Blind you inflict with Hits against Enemies is also applied to You"]
+    },
+    {
+      "id": "sword_area_per_enemy_killed_recently",
+      "pattern": "^sword skills have 3% increased area of effect per enemy killed recently, up to a maximum of 30%$",
+      "mods": [{"name":"AreaOfEffect","type":"INC","value":3,"flags":["Attack","Sword"],"tags":[{"type":"Multiplier","var":"EnemyKilledRecently","limit":10}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "sword_notable_area_of_effect_+%_per_enemy_killed_recently_with_cap and sword_notable_area_of_effect_+%_per_enemy_killed_recently_cap (Heavy Blade 27290)",
+      "source_note": "Use the configured recent kill count on sword attacks and cap this contribution independently of other area modifiers.",
+      "examples": ["Sword Skills have 3% increased Area of Effect per Enemy killed Recently, up to a maximum of 30%"]
     },
     {
       "id": "banner_recover_life",
@@ -11320,6 +11618,212 @@
       "source_note": "1.0 Boosted skill AoE rule gated on Condition:Boosted (implied automatically from active Ancestral Boost unless explicitly disabled).",
       "examples": [
         "Boosted Skills have 8% increased Area of Effect"
+      ]
+    },
+    {
+      "id": "ready_stance_bleeding_magnitude",
+      "pattern": "^skills used while readied have 40% increased bleeding magnitude$",
+      "mods": [{"name":"AilmentMagnitude","type":"INC","value":40,"keyword_flags":["Bleed"],"tags":[{"type":"Condition","var":"UsedFromReadyStance"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "base_bleeding_effect_+%_if_used_from_readied (Slicing Stance 33216)",
+      "source_note": "Only Bleeding inflicted by the selected Readied use gains magnitude. The attack hit is unchanged.",
+      "examples": ["Skills used while Readied have 40% increased Bleeding Magnitude"]
+    },
+    {
+      "id": "buried_blade_presence_damage",
+      "pattern": "^12% increased damage while a buried blade is in your presence$",
+      "mods": [{"name":"Damage","type":"INC","value":12,"tags":[{"type":"MultiplierThreshold","var":"BuriedBladesInPresence","threshold":1}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "damage_+%_while_blade_pillar_in_presence (nodes 2993, 40396, 43857 and 49444)",
+      "source_note": "One or more blades in Presence enable the bonus once per allocated node.",
+      "examples": ["12% increased Damage while a Buried Blade is in your Presence"]
+    },
+    {
+      "id": "ready_stance_recent_damage",
+      "pattern": "^(10|15)% increased damage if you have used a skill from ready stance recently$",
+      "mods": [
+        {
+          "name": "Damage",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "UsedReadyStanceSkillRecently"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "1.0.0.2.5 Stats.datc64: damage_+%_if_you_have_used_a_skill_from_readied_stance_recently",
+      "source_note": "Nodes 3516, 39564 and 62039. A recent use is a character-wide input, separate from the current skill's stance.",
+      "examples": [
+        "15% increased Damage if you have used a skill from [ReadyStance|Ready Stance] [Recently]",
+        "10% increased Damage if you have used a skill from Ready Stance Recently"
+      ]
+    },
+    {
+      "id": "ready_stance_extra_physical",
+      "pattern": "^skills used while readied gain 5% of damage as extra physical damage$",
+      "mods": [
+        {
+          "name": "DamageGainAsPhysical",
+          "type": "BASE",
+          "value": 5,
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "UsedFromReadyStance"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "1.0.0.2.5 Stats.datc64: non_skill_base_all_damage_%_to_gain_as_physical_if_used_from_readied",
+      "source_note": "Node 23227. The selected ReadiedSkill gains extra physical damage only on a use from Ready Stance.",
+      "examples": [
+        "Skills used while [ReadyStance|Readied] [Gain] 5% of Damage as Extra [Physical] Damage"
+      ]
+    },
+    {
+      "id": "ready_stance_area",
+      "pattern": "^skills used while readied have 10% increased area of effect$",
+      "mods": [
+        {
+          "name": "AreaOfEffect",
+          "type": "INC",
+          "value": 10,
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "UsedFromReadyStance"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "1.0.0.2.5 Stats.datc64: skill_area_of_effect_+%_if_used_from_readied",
+      "source_note": "Node 23227. Apply the area modifier to the selected use from Ready Stance.",
+      "examples": [
+        "Skills used while [ReadyStance|Readied] have 10% increased Area of Effect"
+      ]
+    },
+    {
+      "id": "ready_stance_critical_damage",
+      "pattern": "^skills used while readied have (\\d+)% increased critical damage bonus$",
+      "mods": [
+        {
+          "name": "CriticalStrikeMultiplier",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "UsedFromReadyStance"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "1.0.0.2.5 Stats.datc64: critical_strike_multiplier_+_if_used_from_readied",
+      "source_note": "Nodes 39564, 38663 and 49618 share the same conditional stat, with rolls of 10, 20 and 50 percent respectively.",
+      "examples": [
+        "Skills used while [ReadyStance|Readied] have 10% increased [CriticalDamageBonus|Critical Damage Bonus]",
+        "Skills used while Readied have 20% increased Critical Damage Bonus",
+        "Skills used while Readied have 50% increased Critical Damage Bonus"
+      ]
+    },
+    {
+      "id": "ready_stance_sword_echo",
+      "pattern": "^sword skills used from ready stance have 20% chance to be echoed$",
+      "mods": [
+        {
+          "name": "ReadyStanceSwordEchoChance",
+          "type": "BASE",
+          "value": 20,
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "UsedFromReadyStance"
+            }
+          ],
+          "flags": [
+            "Attack",
+            "Sword"
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "1.0.0.2.5 Stats.datc64: sword_skills_used_from_readied_stance_gain_additional_echoing_strike_chance_%",
+      "source_note": "Node 46565. The eligible sword attack displays its chance to echo without adding a guaranteed hit.",
+      "examples": [
+        "[Sword] Skills used from [ReadyStance|Ready Stance] have 20% chance to be [Echo|Echoed]"
+      ]
+    },
+    {
+      "id": "buried_blades_presence_lightning_damage",
+      "pattern": "^35% increased lightning damage while at least 5 buried blades are in your presence$",
+      "mods": [
+        {
+          "name": "LightningDamage",
+          "type": "INC",
+          "value": 35,
+          "tags": [
+            {
+              "type": "MultiplierThreshold",
+              "var": "BuriedBladesInPresence",
+              "threshold": 5
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "1.0.0.2.5 Stats.datc64: lightning_damage_+%_while_5_blade_pillar_in_presence",
+      "source_note": "Node 21816. Count the blades in Presence once and only increase Lightning damage at the threshold.",
+      "examples": [
+        "35% increased [Lightning] Damage while at least 5 [BuriedBlade|Buried Blades] are in your [Presence]"
+      ]
+    },
+    {
+      "id": "buried_blades_presence_damage",
+      "pattern": "^35% increased damage while at least 5 buried blades are in your presence$",
+      "mods": [
+        {
+          "name": "Damage",
+          "type": "INC",
+          "value": 35,
+          "tags": [
+            {
+              "type": "MultiplierThreshold",
+              "var": "BuriedBladesInPresence",
+              "threshold": 5
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "1.0.0.2.5 Stats.datc64: damage_+%_while_5_blade_pillar_in_presence",
+      "source_note": "Throne of Blades (53600). The five-blade threshold grants generic increased damage, separately from node 21816.",
+      "examples": [
+        "35% increased Damage while at least 5 [BuriedBlade|Buried Blades] are in your [Presence]"
       ]
     },
     {

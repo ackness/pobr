@@ -14,6 +14,16 @@ const catalog = (scopes: NativeDisplayTexts['scopes'], locale: 'zh-CN' | 'zh-TW'
 });
 const link = { id: 'Gem/Fire', granted_effect_id: 'Effect' };
 
+test('display-only gem names are exact and yield to an existing translation in either script', () => {
+  const fallback = catalog({ 'PoBR.BaseItemTypes.Name': { [link.id]: ['Fire', '烈火'] } });
+  const missing = { ...gem, name_zh_cn: null, name_zh_tw: null };
+  expect(nativeGemNames([missing], [link], [], [fallback])[0]).toMatchObject({ name_zh_cn: '烈火', supplemented_name: true });
+  const renamed = { ...missing, name: 'Fire II' };
+  expect(nativeGemNames([renamed], [link], [], [fallback])).toEqual([renamed]);
+  const tw = catalog({ 'BaseItemTypes.Name': { [link.id]: ['Fire', '火焰'] } }, 'zh-TW');
+  expect(nativeGemNames([missing], [link], [], [fallback, tw])).toEqual([{ ...missing, name_zh_tw: '火焰' }]);
+});
+
 test('gem names follow stable links, overlay membership and current English, including secondary display aliases', () => {
   const source = catalog({ 'BaseItemTypes.Name': { 'Gem/Fire': ['Fire', '烈火'], 'Item/Fire': ['Fire', '别的物品'] } });
   const entries = nativeGemNames([gem], [{ ...link, granted_effect_id: 'OldEffect' }],
@@ -192,6 +202,9 @@ test('base lines resolve through every BaseItemTypes id with that English, never
   const base = (name: string) => ({ kind: 'base' as const, name });
   expect(index.resolve(base('Sapphire'), 'zh-CN')).toBe('蓝玉');
   expect(index.resolve(base('Twin'), 'zh-CN')).toBeNull();
+  expect(index.resolve({ ...base('Twin'), id: 'A2' }, 'zh-CN')).toBe('乙');
+  expect(index.resolve({ ...base('Twin'), id: 'B1' }, 'zh-CN')).toBeNull();
+  expect(index.resolve({ ...base('Agreed'), id: 'not-current' }, 'zh-CN')).toBeNull();
   expect(index.resolve(base('Agreed'), 'zh-CN')).toBe('同');
   expect(index.resolve(base('Unowned'), 'zh-CN')).toBeUndefined();
   expect(index.resolve(base('Not a base'), 'zh-CN')).toBeUndefined();

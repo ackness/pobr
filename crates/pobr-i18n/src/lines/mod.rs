@@ -20,6 +20,64 @@ mod engine;
 
 pub use engine::LineTranslator;
 
+/// The crafter can unwrap a sentence, and diagnostics can report a jewel's
+/// seed independently. These alternatives are for display only. Do not join
+/// separate effects or override an existing one-line translation.
+fn display_alternatives(templates: &[StatLineTemplate]) -> Vec<StatLineTemplate> {
+    let existing: std::collections::HashSet<_> = templates.iter().map(|t| t.src.as_str()).collect();
+    let mut candidates = std::collections::BTreeMap::new();
+    for template in templates {
+        let Some((head, tail)) = template.src.split_once('\n') else {
+            continue;
+        };
+        let (joined, text) = if head
+            .starts_with("Glorifying the defilement of {1} souls in tribute to ")
+            && tail
+                == "Passives in radius are Conquered by the Abyssals\nDesecration makes this item unstable"
+        {
+            let Some((localized, rest)) = template.en.split_once('\n') else {
+                continue;
+            };
+            if !localized.contains("{1}") || rest.contains('{') || rest.lines().count() != 2 {
+                continue;
+            }
+            (head.to_string(), localized.to_string())
+        } else if !tail.contains('\n')
+            && !tail.trim().is_empty()
+            && matches!(
+                head.split_whitespace().next_back(),
+                Some("a" | "an" | "that" | "on" | "other")
+            )
+        {
+            (
+                format!("{} {}", head.trim_end(), tail.trim_start()),
+                template.en.split_whitespace().collect::<Vec<_>>().join(" "),
+            )
+        } else {
+            continue;
+        };
+        if existing.contains(joined.as_str()) {
+            continue;
+        }
+        candidates
+            .entry(joined.clone())
+            .and_modify(|candidate: &mut Option<StatLineTemplate>| {
+                if candidate
+                    .as_ref()
+                    .is_some_and(|prev| prev.en != text || prev.origin != template.origin)
+                {
+                    *candidate = None;
+                }
+            })
+            .or_insert(Some(StatLineTemplate {
+                src: joined,
+                en: text,
+                origin: template.origin,
+            }));
+    }
+    candidates.into_values().flatten().collect()
+}
+
 /// `(id, English name)` pairs in a fixed order, so a localized name shared by
 /// several bases resolves to the same English one on every run.
 fn sorted_bases<'a>(
@@ -347,7 +405,7 @@ impl LineRenderer {
         packs: &[&LocalePack],
         english_bases: impl IntoIterator<Item = (&'a str, &'a str)>,
     ) -> Option<Self> {
-        let templates: Vec<StatLineTemplate> = packs
+        let mut templates: Vec<StatLineTemplate> = packs
             .iter()
             .flat_map(|pack| pack.stat_lines().iter())
             .map(|t| StatLineTemplate {
@@ -359,6 +417,7 @@ impl LineRenderer {
         if templates.is_empty() {
             return None;
         }
+        templates.extend(display_alternatives(&templates));
         let bases = sorted_bases(english_bases);
         let mut names: HashMap<String, String> = HashMap::new();
         let mut affixes: HashMap<String, String> = HashMap::new();

@@ -19,9 +19,14 @@ const encode = value => JSON.stringify(value, (_, item) => item && typeof item =
 const version = '9.1';
 const runtime = hash('SYNTHETIC candidate runtime; not game data');
 const packageName = 'pobr-wasm-v0.0.0-synthetic-web';
-const worked = ['monk-invoker-frost-bomb', 'mercenary-tactician-wolf-pack', 'ranger-deadeye-explosive-grenade'];
+const worked = [
+  'user-2026-12-14-sorceress-chronomancer-ice-nova-b3502949c4dc',
+  'user-2026-12-14-duelist-knight-frost-bomb-19843ddc0937',
+  'user-2026-12-14-duelist-master-at-arms-sunder-5176f46f8275',
+];
 const sentinel = 'POBR_SYNTHETIC_RUNTIME_CANDIDATE_UNSUPPORTED_7B21A6CF_DO_NOT_MODEL';
-const codes = worked.map(name => readFileSync(join(repo, `examples/demo-bd-test/builds/${name}/code.txt`), 'utf8').trim());
+const paths = worked.map(name => `examples/reference-builds/current/builds/${name}/code.txt`);
+const codes = paths.map(path => readFileSync(join(repo, path), 'utf8').trim());
 
 // Minimal ustar writer keeps fixtures tiny and can represent deliberately unsafe
 // entries without ever writing those paths to disk.
@@ -225,6 +230,9 @@ test('synthetic CLI consumes only explicit candidate layers, real worked inputs 
   assert.equal(receipt.candidate.staged_files.length, 5);
   assert.equal(receipt.calculations.length, 6);
   assert.deepEqual(receipt.calculations.slice(0, 3).map(row => row.name), worked);
+  assert.deepEqual(receipt.calculations.slice(0, 3).map(row => row.input),
+    paths.map(path => ({ path, sha256: hash(readFileSync(join(repo, path))) })));
+  assert.equal(receipt.code.files['web/scripts/current-builds.mjs'], hash(readFileSync(join(repo, 'web/scripts/current-builds.mjs'))));
   assert.deepEqual(receipt.edit_check, { modifier: '+100 to maximum Life', life_delta: 100 });
   assert.equal(receipt.diagnostic_check.synthetic_modifier, sentinel);
   assert.deepEqual(receipt.diagnostic_check.direct, { source: 'extra_modifiers', expected_diagnostic: sentinel });

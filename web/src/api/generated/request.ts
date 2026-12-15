@@ -35,7 +35,7 @@ full_dps?: boolean,
  */
 weapon_swap?: WeaponSwap | null, pob_code?: string,
 /**
- * Preserve the imported passive tree instead of implicitly migrating it.
+ * Omit for the current tree. Older and unknown labels are rejected.
  */
 tree_version?: string | null,
 /**
@@ -52,6 +52,11 @@ allocated_nodes?: Array<number>,
  * `"str"|"dex"|"int"`; wholesale replaces them).
  */
 attribute_choices?: { [key in string]: AttributeChoice },
+/**
+ * Alternate effect IDs keyed by passive node ID. Omission keeps the code's choices;
+ * a supplied map replaces them, including when empty.
+ */
+variant_overrides?: { [key in string]: number },
 /**
  * The skill-group override (manual editing: wholesale replaces them;
  * `None` = keep the code's decoded result).

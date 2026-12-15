@@ -50,6 +50,46 @@
       "effects": [{ "target": "player", "name": "Multiplier:NecroticPoisonsOnEnemy", "mod_type": "BASE", "value": { "kind": "input" } }]
     },
     {
+      "var": "guardAmount",
+      "input_type": "count_allow_zero",
+      "section": "When In Combat",
+      "label": "Remaining Guard",
+      "tooltip": "Enter the Guard left after earlier hits. The strongest active grant applies, capped at twice maximum Life or twice maximum Energy Shield if an item changes the cap.",
+      "visibility": { "if_mult": ["GuardAmount"] },
+      "verified": true,
+      "effects": []
+    },
+    {
+      "var": "conditionSustainedFlammability",
+      "input_type": "check",
+      "section": "For Effective DPS",
+      "label": "Sustained hits on the same enemy for 8 seconds?",
+      "tooltip": "Estimate Flammability from prior hits of this skill using its hit rate and critical chance. Leave unchecked to use only the current hit. Other skills do not contribute.",
+      "visibility": { "if_cond": ["SustainedFlammability"] },
+      "verified": true,
+      "effects": []
+    },
+    {
+      "var": "heraldOfChayulaDecayConsumed",
+      "input_type": "count_allow_zero",
+      "section": "Skill Options",
+      "label": "Decay consumed by Herald of Chayula",
+      "tooltip": "Select Explosion and enter the Decay consumed from one target. This affects the hit without assuming how often explosions occur.",
+      "visibility": { "if_skill": ["HeraldOfChayulaPlayer"] },
+      "verified": true,
+      "effects": []
+    },
+    {
+      "var": "multiplierEarthshatterPillars",
+      "input_type": "count_allow_zero",
+      "section": "Skill Options",
+      "label": "Existing Earthshatter pillars",
+      "tooltip": "Count the Earthen Pillars already present for this hit. The skill's limit caps the count. Leave at zero for the first hit.",
+      "visibility": { "if_skill": ["EarthshatterPlayer"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Multiplier:ConfiguredEarthshatterPillars", "mod_type": "BASE", "value": { "kind": "input" } }]
+    },
+    {
       "var": "multiplierImpalesExtractedPast8Seconds",
       "input_type": "count_allow_zero",
       "section": "When In Combat",
@@ -107,6 +147,26 @@
       "effects": [{ "target": "player", "name": "IncomingCorruptedBloodApplied", "mod_type": "BASE", "value": { "kind": "input" } }]
     },
     {
+      "var": "conditionUsedLifeFlaskRecently",
+      "input_type": "check",
+      "section": "When In Combat",
+      "label": "Used a Life Flask Recently?",
+      "tooltip": "Set this if you used a Life Flask in the last 4 seconds. An active effect alone does not establish when the flask was used.",
+      "visibility": { "if_cond": ["UsedLifeFlaskRecently"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Condition:UsedLifeFlaskRecently", "mod_type": "FLAG", "value_bool": true }]
+    },
+    {
+      "var": "conditionReachedLowLifePast20Seconds",
+      "input_type": "check",
+      "section": "When In Combat",
+      "label": "Did you reach Low Life in the past 20 seconds?",
+      "tooltip": "Set this if you reached Low Life within the item's 20-second window. With the modifier equipped, Low Life conditions apply without changing your actual Life.",
+      "visibility": { "if_cond": ["ReachedLowLifePast20Seconds"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Condition:ReachedLowLifePast20Seconds", "mod_type": "FLAG", "value_bool": true }]
+    },
+    {
       "var": "conditionSkillIsBoosted",
       "input_type": "check",
       "section": "When In Combat",
@@ -115,6 +175,33 @@
       "visibility": { "if_cond": ["Boosted"] },
       "verified": true,
       "effects": [{ "target": "player", "name": "Condition:Boosted", "mod_type": "FLAG", "value_bool": true }]
+    },
+    {
+      "var": "conditionUsedFromReadyStance",
+      "input_type": "check",
+      "section": "When In Combat",
+      "label": "Use the main skill from Ready Stance?",
+      "visibility": { "if_cond": ["UsedFromReadyStance"], "if_skill_type": ["ReadiedSkill"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Condition:UsedFromReadyStance", "mod_type": "FLAG", "value_bool": true }]
+    },
+    {
+      "var": "conditionUsedReadyStanceSkillRecently",
+      "input_type": "check",
+      "section": "When In Combat",
+      "label": "Used a skill from Ready Stance Recently?",
+      "visibility": { "if_cond": ["UsedReadyStanceSkillRecently"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Condition:UsedReadyStanceSkillRecently", "mod_type": "FLAG", "value_bool": true }]
+    },
+    {
+      "var": "multiplierBuriedBladesInPresence",
+      "input_type": "count_allow_zero",
+      "section": "When In Combat",
+      "label": "Buried Blades in your Presence",
+      "visibility": { "if_mult": ["BuriedBladesInPresence"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Multiplier:BuriedBladesInPresence", "mod_type": "BASE", "value": { "kind": "input" } }]
     },
     {
       "var": "conditionAmbushingSkill",

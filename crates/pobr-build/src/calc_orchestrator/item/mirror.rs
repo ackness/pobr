@@ -105,7 +105,7 @@ pub(in crate::calc_orchestrator) fn slot_bonus_effect_scales(
     // the phrase ("[Bonuses|bonuses]"), never the verb, so "gained from" is required.
     let relevant = |text: &str| pobr_rules::skill_env::contains_ascii_ci(text, "gained from");
     let mut texts: Vec<String> = Vec::new();
-    let nodes = data.passive_nodes_for(build.tree_version.as_deref());
+    let nodes = &data.passive_nodes;
     for id in &build.tree.allocated_nodes {
         if let Some(node) = nodes.get(&id.0) {
             texts.extend(
@@ -170,7 +170,7 @@ pub(in crate::calc_orchestrator) fn slot_bonus_effect_scales(
     let jewel_effect =
         pobr_rules::skill_env::CorruptedJewelEffect::from_jewels(build.jewel_items());
     for (socket, jewel) in &build.jewels {
-        let inc = super::super::collect::jewel_socket_increase(*socket, build, data, || {
+        let inc = super::super::collect::jewel_socket_increase(*socket, data, || {
             jewel_effect.increase_for(jewel)
         });
         let scale = 1.0 + inc.unwrap_or(0.0) / 100.0;

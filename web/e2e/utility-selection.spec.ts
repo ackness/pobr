@@ -1,11 +1,31 @@
 import { expect, test, type Page } from '@playwright/test';
-import { readFileSync } from 'node:fs';
 import { deflateSync, inflateSync } from 'node:zlib';
 import { importAndOpen, shareCode } from './skillsAndCalcs';
 import { busy } from './shell';
 
-const xml = readFileSync(new URL('../../apps/pobr-wasm/tests/fixtures/utility-selection.xml', import.meta.url), 'utf8');
-const code = deflateSync(xml.replace('</ItemSet>', '<Slot name="Charm 6" itemId="6" active="true"/></ItemSet>')).toString('base64url');
+const code = deflateSync(`<PathOfBuilding2>
+  <Build level="80" className="Huntress" ascendClassName="Amazon"/>
+  <Tree activeSpec="1"><Spec nodes="" treeVersion="1_0"/></Tree>
+  <Items activeItemSet="1">
+    <Item id="1">Rarity: NORMAL
+Ultimate Life Flask
+Implicits: 0
++40% to Fire Resistance during effect</Item>
+    <Item id="2">Rarity: NORMAL
+Ruby Charm
+Implicits: 0</Item>
+    <Item id="3">Rarity: NORMAL
+Heavy Belt
+Implicits: 1
+Has 3 Charm Slots</Item>
+    <ItemSet id="1">
+      <Slot name="Flask 1" itemId="1" active="false"/>
+      <Slot name="Charm 1" itemId="2" active="false"/>
+      <Slot name="Charm 6" itemId="2" active="true"/>
+      <Slot name="Belt" itemId="3"/>
+    </ItemSet>
+  </Items>
+</PathOfBuilding2>`).toString('base64url');
 const utilities = (page: Page) => page.evaluate(() =>
   (JSON.parse(localStorage.getItem('pobr-v2-build-state')!).state.flasks as { slot: string; text: string; active: boolean }[]));
 const selected = (page: Page) => page.getByRole('checkbox', { name: 'Selected for use', exact: true });

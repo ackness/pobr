@@ -1,13 +1,9 @@
 //! Ordinary edit-state export must not turn absent catalog defaults into false.
 
-use serde_json::{Value, json};
+#[path = "support/current_builds.rs"]
+mod current_builds;
 
-const INFERNALIST_CODE: &str = include_str!(
-    "../../../examples/reference-builds/ninja-top10-2026-10-26/builds/infernalist-01/code.txt"
-);
-const EQUIPMENT_JEWEL_CODE: &str = include_str!(
-    "../../../examples/wasm-benchmark/builds/ninja-2026-10-11-druid-oracle-lightning-bolt-950c9ad4451d/code.txt"
-);
+use serde_json::{Value, json};
 
 fn init() {
     pobr_wasm::init_data_from_dir(&pobr_gamedata::current_data_dir().to_string_lossy()).unwrap();
@@ -310,22 +306,28 @@ fn utility_selection_keeps_engine_gates_and_validates_legacy_inputs() {
 #[test]
 fn equipment_jewels_survive_materialization_tree_edits_and_save() {
     init();
-    let decoded = decode(EQUIPMENT_JEWEL_CODE);
+    let code = current_builds::code(current_builds::ICE_NOVA);
+    let decoded = decode(&code);
     let jewels = &decoded["items"]["equipment_jewels"];
     assert_eq!(jewels.as_array().unwrap().len(), 1);
     assert_eq!(jewels[0]["slot"], "Gloves Jewel Socket 1");
-    assert!(jewels[0]["text"].as_str().unwrap().contains("Kraken Eye"));
+    assert!(
+        jewels[0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Phoenix Solace")
+    );
     let original = materialized(&decoded);
     assert_eq!(
         calculate(&original),
         calculate(&json!({
-            "pob_code": EQUIPMENT_JEWEL_CODE.trim(), "full_dps": original["full_dps"], "breakdowns": []
+            "pob_code": code, "full_dps": original["full_dps"], "breakdowns": []
         }))
     );
     for with_base in [false, true] {
         let mut request = original.clone();
         if with_base {
-            request["base_code"] = json!(EQUIPMENT_JEWEL_CODE.trim());
+            request["base_code"] = json!(code);
         }
         let reopened = assert_roundtrip(&request);
         let restored = &reopened["items"]["equipment_jewels"];
@@ -350,7 +352,7 @@ fn equipment_jewels_survive_materialization_tree_edits_and_save() {
     assert_eq!(
         calculate(&no_tree),
         calculate(&json!({
-            "pob_code": EQUIPMENT_JEWEL_CODE.trim(), "jewels": [],
+            "pob_code": code, "jewels": [],
             "full_dps": no_tree["full_dps"], "breakdowns": []
         }))
     );
@@ -361,10 +363,21 @@ fn equipment_jewels_survive_materialization_tree_edits_and_save() {
     }
 }
 
+fn energy_trigger_code() -> String {
+    pobr_build::encode_pob_code(r#"<PathOfBuilding2>
+<Build level="80" className="Witch" ascendClassName="Infernalist" mainSocketGroup="1"/>
+<Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="2">
+<Gem skillId="MetaCastOnCritPlayer" level="20" enabled="true"/>
+<Gem skillId="FireballPlayer" level="20" enabled="true"/>
+</Skill><Skill enabled="true"><Gem skillId="SparkPlayer" level="20" enabled="true"/></Skill><Skill enabled="true"><Gem skillId="DemonFormPlayer" level="20" enabled="true"/></Skill></SkillSet></Skills>
+</PathOfBuilding2>"#).unwrap()
+}
+
 #[test]
-fn ordinary_infernalist_save_and_level_edit_preserve_complete_results() {
+fn energy_trigger_save_and_level_edit_preserve_complete_results() {
     init();
-    let decoded = decode(INFERNALIST_CODE);
+    let code = energy_trigger_code();
+    let decoded = decode(&code);
     let original = materialized(&decoded);
     assert!(original["config_inputs"].get("inDemonForm").is_none());
     let direct = calculate(&original);
@@ -376,9 +389,7 @@ fn ordinary_infernalist_save_and_level_edit_preserve_complete_results() {
     );
     assert_eq!(
         direct,
-        calculate(
-            &json!({"pob_code": INFERNALIST_CODE.trim(), "full_dps": original["full_dps"], "breakdowns": []})
-        ),
+        calculate(&json!({"pob_code": code, "full_dps": original["full_dps"], "breakdowns": []})),
         "the edit-state projection must agree with the imported source"
     );
     let level = decoded["character"]["level"].as_u64().unwrap();
@@ -387,7 +398,7 @@ fn ordinary_infernalist_save_and_level_edit_preserve_complete_results() {
             let mut request = original.clone();
             request["character"]["level"] = json!(current_level);
             if with_base {
-                request["base_code"] = json!(INFERNALIST_CODE.trim());
+                request["base_code"] = json!(code);
             }
             let reopened = assert_roundtrip(&request);
             assert_eq!(reopened["character"]["level"], current_level);
@@ -398,7 +409,8 @@ fn ordinary_infernalist_save_and_level_edit_preserve_complete_results() {
 #[test]
 fn explicit_condition_edits_and_reset_preserve_the_current_calculation() {
     init();
-    let original = materialized(&decode(INFERNALIST_CODE));
+    let code = energy_trigger_code();
+    let original = materialized(&decode(&code));
     let mut rates = Vec::new();
     for enabled in [false, true] {
         let mut request = original.clone();
@@ -406,7 +418,7 @@ fn explicit_condition_edits_and_reset_preserve_the_current_calculation() {
         rates.push(calculate(&request)["energy_trigger"]["events_per_second"].clone());
         for with_base in [true, false] {
             if with_base {
-                request["base_code"] = json!(INFERNALIST_CODE.trim());
+                request["base_code"] = json!(code);
             } else {
                 request.as_object_mut().unwrap().remove("base_code");
             }
@@ -469,7 +481,7 @@ fn catalog_defaults_and_unknown_config_preserve_active_and_inactive_sets() {
             }
             let saved = pobr_wasm::encode_build_json(
                 &json!({
-                    "base_code": code, "character": decoded["character"], "tree_version": "0_5",
+                    "base_code": code, "character": decoded["character"], "tree_version": decoded["tree"]["tree_version"],
                     "config_inputs": config,
                 })
                 .to_string(),

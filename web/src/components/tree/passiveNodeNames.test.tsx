@@ -8,7 +8,7 @@ import { passiveNameKey, passiveNodeMatcher, passiveNodeName, translatePassiveCa
 const translate = vi.hoisted(() => vi.fn<(names: readonly GameNameRequest[], lang: Lang) => string[]>());
 const ui = vi.hoisted(() => ({ effects: [] as (() => void | (() => void))[], backend: {
   translateLines: vi.fn<(lines: string[], lang: Lang) => Promise<string[]>>(),
-  loadPassiveTree: vi.fn<(version?: string | null) => Promise<PassiveNode[]>>(),
+  loadPassiveTree: vi.fn<() => Promise<PassiveNode[]>>(),
 } }));
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(),
   useEffect: (effect: () => void | (() => void)) => { ui.effects.push(effect); },
@@ -148,18 +148,14 @@ test('stat translation waits for a non-English search and reuses its tree/langua
   nextCleanup?.();
 });
 
-test('passive-source displays load one shared skill index per backend and tree version', async () => {
-  function Probe({ enabled = true, version }: { enabled?: boolean; version?: string }) {
-    usePassiveNodesBySkill(enabled, version);
+test('passive-source displays load one shared skill index per backend', async () => {
+  function Probe({ enabled = true }: { enabled?: boolean }) {
+    usePassiveNodesBySkill(enabled);
     return null;
   }
   renderToStaticMarkup(<><Probe enabled={false} /><Probe /><Probe /></>);
   const cleanups = ui.effects.splice(0).map(effect => effect());
   await vi.waitFor(() => expect(ui.backend.loadPassiveTree).toHaveBeenCalledTimes(1));
-  expect(ui.backend.loadPassiveTree).toHaveBeenCalledWith(undefined);
-  renderToStaticMarkup(<><Probe version="0_4" /><Probe version="0_4" /></>);
-  cleanups.push(...ui.effects.splice(0).map(effect => effect()));
-  await vi.waitFor(() => expect(ui.backend.loadPassiveTree).toHaveBeenCalledTimes(2));
-  expect(ui.backend.loadPassiveTree).toHaveBeenLastCalledWith('0_4');
+  expect(ui.backend.loadPassiveTree).toHaveBeenCalledWith();
   cleanups.forEach(cleanup => cleanup?.());
 });

@@ -1,4 +1,4 @@
-import type { SkillMetricsEntry, UnmodelledMetaTrigger } from '../../../api/types';
+import type { BuildEvent, SkillMetricsEntry, UnmodelledMetaTrigger } from '../../../api/types';
 
 /**
  * What a socket group's selected skill does on its own. `damage` carries a figure, `none`
@@ -11,6 +11,7 @@ import type { SkillMetricsEntry, UnmodelledMetaTrigger } from '../../../api/type
 export type GroupDps =
   | { kind: 'damage'; dps: number; unmodelled_meta_trigger?: UnmodelledMetaTrigger }
   | { kind: 'minion'; dps: number }
+  | { kind: 'event'; event: BuildEvent }
   | { kind: 'summoner' }
   | { kind: 'none' }
   | { kind: 'unavailable' };
@@ -37,6 +38,7 @@ export function groupDps(skills: readonly SkillMetricsEntry[], groups: readonly 
     const metrics = entry?.status === 'calculated' ? entry.metrics : null;
     if (minion && minion.group_index === index && minion.active_skill_index === effect && Number.isFinite(minion.dps))
       rows.set(index, { kind: 'minion', dps: minion.dps });
+    else if (entry?.status === 'event' && entry.event) rows.set(index, { kind: 'event', event: entry.event });
     else if (!metrics || !Number.isFinite(metrics.combined_dps)) rows.set(index, { kind: 'unavailable' });
     else if (entry?.unmodelled_meta_trigger) rows.set(index, { kind: 'damage', dps: metrics.combined_dps, unmodelled_meta_trigger: entry.unmodelled_meta_trigger });
     else if (metrics.combined_dps > 0) rows.set(index, { kind: 'damage', dps: metrics.combined_dps });

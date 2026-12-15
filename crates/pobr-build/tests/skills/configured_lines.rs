@@ -29,7 +29,7 @@ fn build_of(skill: &str, gem_attributes: &str, nodes: &str, config: &str) -> Bui
     let xml = format!(
         r#"<PathOfBuilding2>
 <Build level="80" className="Sorceress" ascendClassName="None" mainSocketGroup="1"/>
-<Tree activeSpec="1"><Spec nodes="{nodes}" treeVersion="0_5"/></Tree>
+<Tree activeSpec="1"><Spec nodes="{nodes}" treeVersion="1_0"/></Tree>
 <Skills defaultGemLevel="20" activeSkillSet="1"><SkillSet id="1">
   <Skill enabled="true" mainActiveSkill="1">
     <Gem gemId="Metadata/Items/Gem/SkillGem{skill}" skillId="{skill}Player" nameSpec="{skill}" enabled="true" {gem_attributes}/>

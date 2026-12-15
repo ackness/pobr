@@ -24,10 +24,9 @@
 
 ## 输入来源
 
-角色来自仓库公开回归样本
-[`monk-invoker-frost-bomb`](../../examples/demo-bd-test/builds/monk-invoker-frost-bomb/meta.json)，
-使用其 [`code.txt`](../../examples/demo-bd-test/builds/monk-invoker-frost-bomb/code.txt) 在「BD 库」中导入。
-样本最初于 2026-06-07 从 poe.ninja 抓取，角色为 98 级祈求者，当前选中的技能是寒霜爆。
+现有图片记录的是 2026 年 6 月的寒霜爆示例。重新截图请使用
+[当前赛季冰霜新星示例](../../examples/reference-builds/current/builds/user-2026-12-14-sorceress-chronomancer-ice-nova-b3502949c4dc/meta.json)，
+在「BD 库」中导入其 [构筑码](../../examples/reference-builds/current/builds/user-2026-12-14-sorceress-chronomancer-ice-nova-b3502949c4dc/code.txt)。
 这不是最新赛季的配装建议。
 
 换装比较使用人为编写的演示物品，名称为 `Documentation Example`。

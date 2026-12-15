@@ -35,19 +35,13 @@ import tempfile
 import zlib
 from xml.etree import ElementTree
 
+from . import CURRENT_BUILDS
 from .worktree import checkout
 
 REPO = checkout() or Path.cwd()
 CACHE = Path(os.environ.get("POBR_CACHE_DIR") or REPO / ".cache").resolve() / "pob2-oracle"
 ORACLE = REPO / "tools/pob2-oracle"
 VENDOR = REPO / "vendor/PathOfBuilding-PoE2"
-# The committed builds a name fragment is looked up in, as for `mise run
-# diagnose`. The holdout set of `examples/reference-builds` is only measured.
-WORKED_CORPORA = (
-    "examples/reference-builds/tuned/builds",
-    "examples/wasm-benchmark/builds",
-    "examples/demo-bd-test/builds",
-)
 # Relative difference above which two totals disagree (as the CLI's reference check).
 TOLERANCE = 0.05
 
@@ -157,9 +151,7 @@ def resolve_target(target: str) -> tuple[str, Path]:
         return (path.resolve().parent.name if path.name == "code.txt" else path.name), path
     matches = sorted(
         folder
-        for corpus in WORKED_CORPORA
-        if (REPO / corpus).is_dir()
-        for folder in (REPO / corpus).iterdir()
+        for folder in (REPO / CURRENT_BUILDS).glob("*")
         if target in folder.name and (folder / "code.txt").is_file()
     )
     if len(matches) == 1:

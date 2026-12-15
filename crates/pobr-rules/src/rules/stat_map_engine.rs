@@ -3238,51 +3238,49 @@ mod tests {
         );
     }
 
-    /// Existence check for an exposure-infliction payload:
-    /// `flag("InflictExposure", …)` (mirrors Fire Exposure's
-    /// `inflict_exposure_for_x_ms_on_ignite`, SkillStatMap.lua:1701-1703,
-    /// where the gating tag doesn't affect the check) and
-    /// `<El>ExposureChance BASE` (:1689-1690) both hit; an ordinary payload
-    /// / a catalog miss -> doesn't exist.
     #[test]
-    fn has_exposure_inflict_payload_matches_flag_and_chance() {
+    fn exposure_capabilities_keep_the_element_of_the_source() {
         let catalog = catalog_json(
             r#"{ "global": {
-                 "inflict_exposure_for_x_ms_on_ignite": {
-                   "mods": [ { "kind": "mod", "name": "ExposureDuration", "mod_type": "BASE",
-                               "tags": [ { "type": "ActorCondition", "actor": "enemy", "var": "Ignited" } ] },
-                             { "kind": "flag", "name": "InflictExposure", "mod_type": "FLAG", "value": true,
-                               "tags": [ { "type": "ActorCondition", "actor": "enemy", "var": "Ignited" } ] } ] },
+                 "inflict_all_exposure_on_hit": {
+                   "mods": [ { "kind": "flag", "name": "InflictExposure", "mod_type": "FLAG", "value": true } ] },
+                 "inflict_exposure_for_x_ms_on_cold_crit": {
+                   "mods": [ { "kind": "flag", "name": "InflictExposure", "mod_type": "FLAG", "value": true } ] },
                  "base_inflict_fire_exposure_on_hit_%_chance": {
                    "mods": [ { "kind": "mod", "name": "FireExposureChance", "mod_type": "BASE" } ] },
                  "plain_damage": {
                    "mods": [ { "kind": "mod", "name": "Damage", "mod_type": "INC" } ] } },
                  "per_stat_set": {} }"#,
         );
-        assert!(has_exposure_inflict_payload(
-            &catalog,
-            "X",
-            None,
-            "inflict_exposure_for_x_ms_on_ignite"
+        let native_stats = [
+            ("Fire", "inflict_exposure_for_x_ms_on_ignite"),
+            ("Cold", "support_apply_exposure_for_X_ms_on_freeze"),
+            ("Lightning", "inflict_exposure_for_x_ms_on_shock"),
+        ];
+        let mapped =
+            |stat, element| has_exposure_inflict_payload(Some(&catalog), "X", None, stat, element);
+        for (element, _) in native_stats {
+            for (stat_element, stat) in native_stats {
+                assert_eq!(
+                    has_exposure_inflict_payload(None, "X", None, stat, Some(element)),
+                    element == stat_element
+                );
+            }
+            assert!(mapped("inflict_all_exposure_on_hit", Some(element)));
+            assert_eq!(
+                mapped("base_inflict_fire_exposure_on_hit_%_chance", Some(element)),
+                element == "Fire"
+            );
+        }
+        assert!(mapped("base_inflict_fire_exposure_on_hit_%_chance", None));
+        assert!(mapped("support_apply_exposure_for_X_ms_on_freeze", None));
+        assert!(!mapped(
+            "support_apply_exposure_for_X_ms_on_freeze",
+            Some("Fire")
         ));
-        assert!(has_exposure_inflict_payload(
-            &catalog,
-            "X",
-            None,
-            "base_inflict_fire_exposure_on_hit_%_chance"
-        ));
-        assert!(!has_exposure_inflict_payload(
-            &catalog,
-            "X",
-            None,
-            "plain_damage"
-        ));
-        assert!(!has_exposure_inflict_payload(
-            &catalog,
-            "X",
-            None,
-            "no_such_stat"
-        ));
+        assert!(!mapped("inflict_exposure_for_x_ms_on_ignite", None));
+        assert!(!mapped("plain_damage", None));
+        assert!(!mapped("no_such_stat", None));
     }
 
     /// The **existence** check for a curse payload (vendor's buffList

@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 
 use pobr_build::extract_display_values;
 use pobr_build::{
-    Build, BuildData, DataOrchestratorOptions, calculate_with_data, parse_build_from_code,
+    Build, BuildData, DataOrchestratorOptions, calculate_with_data,
+    import_build_from_code_with_classes,
 };
 use pobr_gamedata::GameData;
 use serde::{Deserialize, Serialize};
@@ -64,10 +65,7 @@ const STATS: &[&str] = &[
     "Dex",
     "Int",
 ];
-const CORPORA: &[&str] = &[
-    "examples/demo-bd-test/builds",
-    "examples/reference-builds/tuned/builds",
-];
+const CORPORA: &[&str] = &["examples/reference-builds/current/builds"];
 const SCHEMA: &str = "pobr-output-snapshot/v1";
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -645,8 +643,9 @@ fn capture_with_refs(identity: String) -> (Snapshot, BTreeMap<String, BuildRefs>
         for dir in dirs {
             let name = format!("{corpus}/{}", dir.file_name().unwrap().to_str().unwrap());
             let code = std::fs::read_to_string(dir.join("code.txt")).expect("read code.txt");
-            let build = parse_build_from_code(code.trim())
-                .unwrap_or_else(|e| panic!("{name}: import failed: {e}"));
+            let build = import_build_from_code_with_classes(code.trim(), &data.passive_classes)
+                .unwrap_or_else(|e| panic!("{name}: import failed: {e}"))
+                .build;
             let output = calculate_with_data(&build, &data, &options)
                 .unwrap_or_else(|e| panic!("{name}: calculation failed: {e}"));
             let values: BTreeMap<_, _> = extract_display_values(&output)

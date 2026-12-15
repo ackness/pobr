@@ -13,9 +13,9 @@ use super::ApiError;
 use super::calculate::calculate_retained_build;
 use super::request::{
     BuildOverrideIssues, CalculateBuildRequest, EquipmentEntry, SlotIssue, SocketGroupInput,
-    apply_build_overrides_with_parser, config_overrides, equipment_slot, import_build_from_request,
-    json_to_config_value, parse_attribute_choice, parse_equipment_with_parser,
-    socket_group_from_input,
+    apply_build_overrides_with_parser, config_overrides, equipment_slot,
+    import_build_from_request_with_classes, json_to_config_value, parse_attribute_choice,
+    parse_equipment_with_parser, socket_group_from_input,
 };
 use crate::build_session::{
     BuildBaseline, BuildPatch, BuildSession, EquipmentTarget, TreeJewelRecord,
@@ -377,7 +377,8 @@ impl EditSession {
     {
         let mut request: CalculateBuildRequest = serde_json::from_str(request_json)
             .map_err(|e| ApiError::bad_request(format!("invalid request json: {e}")))?;
-        let (mut build, imported_issues) = import_build_from_request(&request)?;
+        let (mut build, imported_issues) =
+            import_build_from_request_with_classes(&request, &data.passive_classes)?;
         let baseline = BuildBaseline {
             character: build.character.clone(),
             main_socket_group: build.main_socket_group,

@@ -3,7 +3,7 @@ import { choose, go, importCode, pickerValue, shareCode } from './configPage';
 import { deflateSync, inflateSync } from 'node:zlib';
 
 const code = deflateSync(`<PathOfBuilding2><Build level="30" className="Witch" mainSocketGroup="1"/>
-<Tree activeSpec="1"><Spec title="Mapping" nodes="" treeVersion="0_5"/><Spec title="Boss" nodes="" treeVersion="0_5"/></Tree>
+<Tree activeSpec="1"><Spec title="Mapping" nodes="" treeVersion="1_0"/><Spec title="Boss" nodes="" treeVersion="1_0"/></Tree>
 <Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true"><Gem skillId="SparkPlayer" level="5" enabled="true"/></Skill></SkillSet></Skills>
 <Config activeConfigSet="7"><ConfigSet id="7" title="Mapping"><Input name="multiplierKilledRecently" number="0"/><Input name="futureInput" string="keep"/></ConfigSet><ConfigSet id="3" title="Boss"><Input name="multiplierKilledRecently" number="2"/></ConfigSet></Config></PathOfBuilding2>`).toString('base64url');
 

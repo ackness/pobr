@@ -1,5 +1,6 @@
 //! Authenticated physical skill facts through the existing ordinary converters.
 
+mod attack_time;
 mod receipt;
 mod validation;
 
@@ -43,7 +44,8 @@ pub(super) fn convert(
 ) -> Result<Converted, String> {
     let source = validation::PhysicalSkills::checked_with_coverage(input, _coverage)?;
     let mut bundle = skills::adapt_skills_from(&source)?;
-    let sets = skills::adapt_stat_sets_from(&source)?;
+    let added_attack_times = attack_time::read(input, &source.tables)?;
+    let sets = skills::adapt_stat_sets_from(&source, added_attack_times.as_ref())?;
     let costs = skills::adapt_cost_types_from(&source)?;
 
     let mut item_class_ids = Vec::with_capacity(source.tables.len("ItemClasses"));
@@ -132,7 +134,13 @@ pub(super) fn convert(
             })?;
     }
     let types = active_skill_types(&source.tables)?;
-    let receipt = receipt::build(input, &source, &bundle, &sets.sets)?;
+    let receipt = receipt::build(
+        input,
+        &source,
+        &bundle,
+        &sets.sets,
+        added_attack_times.is_some(),
+    )?;
     let base = BTreeMap::from([
         ("skill_gems.json".into(), super::pretty_bytes(&bundle.gems)?),
         (

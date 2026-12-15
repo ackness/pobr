@@ -1,10 +1,9 @@
 //! Parity debugging tool: dumps the per-component breakdown of PoBR's
-//! damage_components (min/max/avg/type_path) for a given demo build, to be
+//! damage_components (min/max/avg/type_path) for a current build, to be
 //! compared against `tools/pob2-oracle`'s vendor-side
 //! `<Type>Stored{Hit,Crit}{Min,Max}` / `<Type>SummedBase` for locating
-//! per-type deviations (this is how the deadeye gain-as fallback root cause
-//! was pinned down). Uses the same harness settings as elsewhere
-//! (Pinnacle / enemy_level 0 / effective).
+//! per-type deviations. Uses the reference enemy settings (Pinnacle / enemy
+//! level 0 / effective).
 //! Usage: cargo run -p pobr-build --example dump_components [build-dir-name]
 
 use pobr_build::{BuildData, DataOrchestratorOptions, calculate_with_data, parse_build_from_code};
@@ -16,9 +15,9 @@ use std::path::Path;
 fn main() {
     let name = std::env::args()
         .nth(1)
-        .unwrap_or_else(|| "ranger-deadeye-explosive-grenade".into());
+        .unwrap_or_else(|| "user-2026-12-14-monk-acolyte-of-chayula-ice-shot-72cced22ce69".into());
     let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../examples/demo-bd-test/builds")
+        .join("../../examples/reference-builds/current/builds")
         .join(&name);
     let data = GameData::new(pobr_gamedata::current_data_dir());
     let data = BuildData::load(&data).expect("load BuildData");

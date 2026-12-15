@@ -323,6 +323,13 @@ fn write_skill_dot(s: &mut String, pad: &str, rows: &[SkillDotRow]) {
 }
 
 fn write_ailment(s: &mut String, pad: &str, ailment: &AilmentBreakdown) {
+    if let Some(prior) = ailment.prior_flammability {
+        let _ = writeln!(
+            s,
+            "{pad}estimated Flammability from prior hits: {}%",
+            num(prior)
+        );
+    }
     let _ = writeln!(
         s,
         "{pad}applied by a hit of {} (crit {}) at roll {} · {}% of instances from crits · chance {}% · hit chance {}%",

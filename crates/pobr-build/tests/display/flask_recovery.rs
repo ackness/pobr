@@ -260,6 +260,63 @@ fn self_only_and_whole_reverie_block_keep_explicit_unmodelled_diagnostics() {
 }
 
 #[test]
+fn same_flask_guard_percentages_add_before_the_cap() {
+    let mut session = super::support::session(MinimalInput {
+        base_life: 300.0,
+        ..Default::default()
+    });
+    let (item, mut base) = flask(false, ItemRarity::Normal, &[]);
+    base.mana = 200.0;
+    session.add_utility_base("Flask 2", &item, &base);
+    session.add_flask_charm("Flask 2", &item);
+    // Karui Artefacts and Glowswarm grant the same stat on a single use.
+    let line =
+        "Using a Mana Flask grants Guard equal to 100% of Flask's recovery amount for 4 seconds";
+    session.add_modifier_texts(&[line, line]).unwrap();
+    session.perform_minimal().unwrap();
+    near(&session, "Flask2GuardOnUse", 400.0);
+    near(&session, "Flask2GuardOnUseDuration", 4.0);
+}
+
+#[test]
+fn guard_cap_uses_maximum_energy_shield_only_with_the_equipment_modifier() {
+    for (es, override_cap, expected) in [
+        (0.0, false, 500.0),
+        (0.0, true, 0.0),
+        (75.0, true, 150.0),
+        (600.0, true, 1000.0),
+    ] {
+        let mut session = super::support::session(MinimalInput {
+            base_life: 250.0,
+            ..Default::default()
+        })
+        .with_config(CalcConfig::default().with_mode_combat(true));
+        session.add_modifiers([Modifier::number("EnergyShield", ModType::Base, es)]);
+        let (item, base) = flask(false, ItemRarity::Normal, &[]);
+        session.add_utility_base("Flask 2", &item, &base);
+        session.add_flask_charm("Flask 2", &item);
+        session.add_modifier_texts(&["Using a Mana Flask grants Guard equal to 100% of Flask's recovery amount for 4 seconds"]).unwrap();
+        if override_cap {
+            session
+                .add_modifier_texts(&[
+                    "Maximum amount of Guard is based on maximum Energy Shield instead",
+                ])
+                .unwrap();
+        }
+        session.perform_minimal().unwrap();
+        assert!(session.unsupported_modifier_texts().is_empty());
+        near(&session, "Flask2GuardOnUse", expected);
+        // A projected grant is not evidence that any Guard remains.
+        assert_eq!(session.output().physical_max_hit, 250.0 + es);
+        let detail = session.derived_detail("Flask2GuardOnUse").unwrap();
+        assert_eq!(
+            detail.formula.contains("GuardEnergyShieldCap"),
+            override_cap
+        );
+    }
+}
+
+#[test]
 fn flask_guard_is_a_capped_per_use_grant_even_with_effects_disabled() {
     for (cannot_use, redirected, mana_percent, mana_guard) in [
         (false, false, 40, 400.0),

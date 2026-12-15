@@ -21,9 +21,10 @@ use pobr_data::modifier::ModType;
 use pobr_data::monster::EnemyTier;
 use pobr_data::source::{ModifierSource, SourceId, SourceKind};
 use pobr_rules::ItemModSection;
+use pobr_rules::rules::config_interpreter::ConfigInputValue;
+use pobr_rules::rules::skill_stats::{CHAOS_DAMAGE_PER_DECAY_CONSUMED, HERALD_DECAY_CONSUMED};
 use pobr_rules::session::CalculationSession;
 
-use super::EXPOSURE_MAGNITUDE;
 use super::collect::{
     append_granted_passives, character_base, engine_ctx, filter_item_parseable, gate_parses,
     keystone_mod_map, parse_grant_line, passive_effect_copies, resolve_gems, resolve_passive_nodes,
@@ -50,7 +51,6 @@ use super::skill::mods::{
 use super::skill::resolve::parse_gem_property_bonus;
 use super::skill::triggers::trigger_modifiers;
 use super::sources::{GEM_PROPERTY_READER, LineFate, LineHolder, SourceWriter, item_sections_mut};
-use super::stat_map::exposure_support_modifiers;
 use super::{DataOrchestratorOptions, SelectionScope, StageCtx};
 use crate::build::{Build, SocketGroup};
 use crate::build_data::BuildData;
@@ -532,7 +532,7 @@ pub(super) fn inject_build_multipliers(
         .allocated_nodes
         .iter()
         .filter(|id| {
-            data.passive_nodes_for(build.tree_version.as_deref())
+            data.passive_nodes
                 .get(&id.0)
                 .is_some_and(|n| n.apply_to_armour)
         })
@@ -629,6 +629,7 @@ pub(super) fn inject_enemy(
     options: &DataOrchestratorOptions,
     enemy_tier: EnemyTier,
     resolved_config: &crate::config_resolve::ResolvedConfig,
+    exposure_sources: Vec<pobr_rules::skill_env::SkillExposure>,
 ) {
     // Use the build's resolved level, also used for corpse Life; the
     // calculation session's actor does not carry the character's level.
@@ -647,9 +648,8 @@ pub(super) fn inject_enemy(
         session.set_condition("DisableEHPGainOnBlock", true);
     }
 
-    // 5b. Player-applied elemental exposure (build config's `conditionEnemy*Exposure`)
-    //     → an enemy resistance reduction (PoB2 config's default -20% per point). Only
-    //     takes effect under effective semantics, must run after setup_enemy.
+    // The 1.0.0 patch notes raised unspecified Exposure from 20% to 30%.
+    // Skill debuffs with their own magnitude enter separately.
     if options.mode_effective {
         let exposure = [
             resolved_config
@@ -670,7 +670,24 @@ pub(super) fn inject_enemy(
         ]
         .map(|c| c.unwrap_or(false));
         if exposure.iter().any(|&on| on) {
-            session.apply_enemy_exposure(exposure, EXPOSURE_MAGNITUDE);
+            let magnitude = if data.constants.poe_1_0_enemy_rules {
+                30.0
+            } else {
+                20.0
+            };
+            let mut remaining = exposure;
+            for source in exposure_sources {
+                let scoped = std::array::from_fn(|i| exposure[i] && source.inflicts[i]);
+                session.apply_enemy_exposure(
+                    scoped,
+                    source.prior_pulse.unwrap_or(magnitude),
+                    Some(&source.source),
+                );
+                for (remaining, scoped) in remaining.iter_mut().zip(scoped) {
+                    *remaining &= !scoped;
+                }
+            }
+            session.apply_enemy_exposure(remaining, magnitude, None);
         }
     }
 }
@@ -682,6 +699,7 @@ pub(super) fn inject_main_skill_mods(
     context: &mut CalculationContext,
     session: &mut SourceWriter,
     ctx: &StageCtx<'_>,
+    passive_charge_double_chance: f64,
 ) {
     let (build, data, options) = (ctx.scope.build, ctx.scope.data, ctx.options);
     let main_skill = &ctx.main.main_skill;
@@ -698,6 +716,31 @@ pub(super) fn inject_main_skill_mods(
         {
             session.set_main_skill_level(gem_level, bonus_levels);
         }
+        if skill
+            .base_damage
+            .iter()
+            .any(|stat| stat.stat == CHAOS_DAMAGE_PER_DECAY_CONSUMED && stat.value > 0.0)
+        {
+            // This input describes one explosion, including Decay accumulated
+            // from any source. A config placeholder cannot supply that event.
+            let consumed = match build
+                .config
+                .raw_inputs
+                .values
+                .get("heraldOfChayulaDecayConsumed")
+            {
+                Some(ConfigInputValue::Number(value)) if value.is_finite() && *value >= 0.0 => {
+                    value.trunc()
+                }
+                _ => {
+                    context.support_limits.push(format!(
+                        "{skill_id}: Explosion damage requires an explicit amount of Decay consumed (heraldOfChayulaDecayConsumed)"
+                    ));
+                    0.0
+                }
+            };
+            session.set_multiplier(HERALD_DECAY_CONSUMED, consumed);
+        }
         session.add_modifiers(main_skill_modifiers(
             context,
             skill,
@@ -705,7 +748,10 @@ pub(super) fn inject_main_skill_mods(
             data,
             skill_id,
             ctx.main.main_stat_set_index,
-            super::skill::resolve::gemling_quality_flag(build, data),
+            super::skill::mods::SkillModifierOptions {
+                use_alt_quality: super::skill::resolve::gemling_quality_flag(build, data),
+                passive_charge_double_chance,
+            },
         ));
         session.add_modifiers(super::skill::mods::skill_timing_modifiers(
             data,
@@ -777,15 +823,21 @@ pub(super) fn inject_main_skill_mods(
                 skill_id, skill, build, data,
             ));
         }
-        session.add_modifiers(support_modifiers(
-            context,
-            group,
-            data,
-            skill_id,
-            ctx.main.main_stat_set_index,
-            super::skill::resolve::gemling_quality_flag(build, data),
-            Some(ctx.scope.weapons()),
-        ));
+        session.add_modifiers(
+            support_modifiers(
+                context,
+                group,
+                data,
+                skill_id,
+                ctx.main.main_stat_set_index,
+                super::skill::resolve::gemling_quality_flag(build, data),
+                Some(ctx.scope.weapons()),
+            )
+            .into_iter()
+            .filter(|modifier| {
+                !pobr_calc::calc::setup_env::is_exposure_effect(modifier.name.as_str())
+            }),
+        );
 
         // 1b-iii. Trigger chain:
         // ① Data-driven recognition (trigger_configs.json's four-level key → a match
@@ -1111,6 +1163,33 @@ pub(super) fn inject_items(
                 &data.high_precision,
             );
         }
+        if is_weapon_item
+            && !weapon_source_inactive
+            && let Some(base) = data.base_item(&item.base.to_string())
+            && let Some(damage) = data.intrinsic_weapon_damage.get(&base.id)
+        {
+            // These are part of the weapon, not scalable equipment bonuses.
+            let origin = ModifierSource::new(SourceId::new(
+                SourceKind::Item,
+                format!("item.{}.base", slot.id()),
+            ))
+            .with_slot(slot.id())
+            .with_raw_text(&base.name);
+            let start = ingest.modifiers.len();
+            for &(kind, min, max) in &damage.other {
+                for (bound, value) in [("Min", min), ("Max", max)] {
+                    ingest.modifiers.push(
+                        Modifier::number(
+                            format!("{}Damage{bound}", kind.as_str()),
+                            ModType::Base,
+                            value,
+                        )
+                        .with_origin(origin.clone()),
+                    );
+                }
+            }
+            pobr_rules::apply_weapon_hand_conditions(&mut ingest.modifiers[start..], slot);
+        }
         session.add_item_ingest(slot, &filtered, ingest);
     }
     Ok(())
@@ -1163,33 +1242,36 @@ pub(super) fn inject_limbs(
     Ok(())
 }
 
-/// Mark's self offensive buff and non-main-group exposure support sources.
-pub(super) fn inject_self_buff_exposure(
+/// Enemy conditions and debuffs inflicted by skills anywhere in the build.
+pub(super) fn inject_skill_debuffs(
     context: &mut CalculationContext,
     session: &mut SourceWriter,
-    build: &Build,
-    data: &BuildData,
-    main_skill_group: Option<&SocketGroup>,
-) {
-    // Mark self-buffs are assembled with their skill's BuffSpec, so Mark Effect
-    // can scale them after all sources have been collected.
-    // 4c'. Exposure-effect supports outside the main group: the `<El>ExposureEffect`
-    //     INC of compatible supports in the secondary group where the exposure source
-    //     lives is injected globally. The main group's supports are already fully
-    //     injected by support_modifiers, and are skipped inside this function to avoid
-    //     double injection.
-    session.add_modifiers(exposure_support_modifiers(
-        context,
-        build,
-        data,
-        main_skill_group,
-    ));
-    //      A skill group inflicting exposure lets the configured exposure on
-    //      the enemy hold, whichever skill is being calculated.
-    if pobr_rules::skill_env::groups_inflict_exposure(&mut context.stat_map_ctx(), build, data) {
-        use pobr_calc::calc::setup_env::EXPOSURE_ELEMENTS;
-        for (_, condition) in EXPOSURE_ELEMENTS {
-            session.set_condition(condition.as_str(), true);
+    scope: super::SelectionScope<'_>,
+    main: Option<(&SocketGroup, &str)>,
+) -> Vec<pobr_rules::skill_env::SkillExposure> {
+    let (build, data) = (scope.build, scope.data);
+    let main = main.and_then(|(group, skill)| {
+        build
+            .enabled_socket_groups()
+            .position(|candidate| std::ptr::eq(candidate, group))
+            .map(|index| (index, skill))
+    });
+    let mut exposure_sources = Vec::new();
+    for mut exposure in
+        pobr_rules::skill_env::skill_exposures(&mut context.stat_map_ctx(), &scope, data, main)
+    {
+        session.add_modifiers(std::mem::take(&mut exposure.modifiers));
+        for (inflicts, (_, condition)) in exposure
+            .inflicts
+            .iter()
+            .zip(pobr_calc::calc::setup_env::EXPOSURE_ELEMENTS)
+        {
+            if *inflicts {
+                session.set_condition(condition.as_str(), true);
+            }
+        }
+        if exposure.inflicts.contains(&true) {
+            exposure_sources.push(exposure);
         }
     }
     // 4c''. Infliction by any enabled skill makes the configured enemy
@@ -1258,6 +1340,7 @@ pub(super) fn inject_self_buff_exposure(
             .with_origin(origin),
         ]);
     }
+    exposure_sources
 }
 
 /// An item-granted curse on the wearer has no socketed gem, supports or
@@ -1308,10 +1391,7 @@ pub(super) fn stage_inject_jewels(
     // Radius directives are consumed by geometry, not the global mod parser.
     // Exempt only validated directives with available socket geometry; unknown
     // nested grants must remain visible to the trade optimizer's safety gate.
-    let nodes = ctx
-        .scope
-        .data
-        .passive_nodes_for(ctx.scope.build.tree_version.as_deref());
+    let nodes = &ctx.scope.data.passive_nodes;
     let mut radius_texts = Vec::new();
     let tree_state = crate::jewel_tree::passive_jewel_state(ctx.scope.build, ctx.scope.data);
     radius_texts.extend(tree_state.handled_modifiers);
@@ -1380,11 +1460,10 @@ pub(super) fn stage_inject_jewels(
         // value truncated after rounding to two places. Granted sockets (Sinister
         // sockets) and equipment sockets are not "Jewel Socket Passive Skills";
         // a passive skill that holds a socket scales its jewel by its own effect.
-        let scale =
-            super::collect::jewel_socket_increase(*socket, ctx.scope.build, ctx.scope.data, || {
-                jewel_effect.increase_for(jewel)
-            })
-            .map(|inc| 1.0 + inc / 100.0);
+        let scale = super::collect::jewel_socket_increase(*socket, ctx.scope.data, || {
+            jewel_effect.increase_for(jewel)
+        })
+        .map(|inc| 1.0 + inc / 100.0);
         let mut mods: Vec<pobr_calc::Modifier> = Vec::new();
         for text in texts {
             let outcome = parse_ctx
@@ -1516,7 +1595,7 @@ fn add_config_lines(
 pub(super) fn stage_inject_passives(
     session: &mut SourceWriter,
     ctx: &StageCtx<'_>,
-) -> Result<(), BuildError> {
+) -> Result<f64, BuildError> {
     let (build, data) = (ctx.scope.build, ctx.scope.data);
     // 3. Passive tree: NodeId → node mod text (node-level attribution).
     let mut unsupported = Vec::new();
@@ -1531,19 +1610,33 @@ pub(super) fn stage_inject_passives(
     //      into allocNodes): matched by name against Notable nodes and appended as
     //      an AllocatedNode (same node-level attribution).
     append_granted_passives(build, data, &mut passive_nodes, &mut unsupported);
+    super::ascendancy_choices::inject(session, build, data);
     // By node, not by the order the build lists its nodes in: the same tree
     // gives the same diagnostics.
     unsupported.sort_by_key(|(node, _)| *node);
-    let tree_nodes = data.passive_nodes_for(build.tree_version.as_deref());
+    let tree_nodes = &data.passive_nodes;
+    let spiral_volley = matches!(ctx.main.main_skill, Some((_, _, "SpiralVolleyPlayer")));
+    let mut charge_double_chance = 0.0;
     for (node, line) in unsupported {
         let ascendancy = tree_nodes
             .get(&node)
             .is_some_and(|def| def.ascendancy_id.is_some());
         let source = pobr_rules::ingest::passive::node_source(node, ascendancy);
-        // A gem level or quality bonus is read from the node's text
-        // (`gem_property_bonuses`), whether or not a rule parses it, and so is
-        // what the node says about the socket it holds.
-        if parse_gem_property_bonus(&line).is_some() {
+        // Thrilling Chase uses chance_%_to_double_effect_of_removing_frenzy_charges.
+        // Add it to the gem and support chances before mapping Spiral Volley's stats.
+        if spiral_volley
+            && let Some(chance) = pobr_data::text::strip_display_markup(&line)
+                .strip_prefix("Benefits from consuming Frenzy Charges for your Skills have ")
+                .and_then(|text| text.strip_suffix("% chance to be doubled"))
+                .and_then(|text| text.parse::<u32>().ok())
+        {
+            charge_double_chance += f64::from(chance);
+            session.note_line(
+                &source,
+                &line,
+                LineFate::ReadBy("Spiral Volley charge benefits"),
+            );
+        } else if parse_gem_property_bonus(&line).is_some() {
             session.note_line(&source, &line, LineFate::ReadBy(GEM_PROPERTY_READER));
         } else if super::collect::is_socket_line(&line) {
             let reader = super::collect::SOCKETED_JEWEL_READER;
@@ -1594,8 +1687,8 @@ pub(super) fn stage_inject_passives(
     //     the map is PoBR's equivalent of PoB2's `env.keystonesAdded` dedup
     //     (CalcPerform.lua:66-76; see the keystone_merge.rs module doc for the
     //     tree-path modelling difference).
-    session.set_keystone_mods(keystone_mod_map(build, data, &passive_nodes));
-    Ok(())
+    session.set_keystone_mods(keystone_mod_map(data, &passive_nodes));
+    Ok(charge_double_chance)
 }
 
 /// 6. Inject extra global texts (campaign rewards / debug overrides).

@@ -2,6 +2,14 @@
 
 use crate::{GameData, LoadError};
 
+/// The supported build format follows the current passive-tree family.
+pub const CURRENT_TREE_VERSION: &str = "1_0";
+
+/// Blank and Default select the current tree, never a historical fallback.
+pub fn supported_build_tree(version: &str) -> bool {
+    matches!(version.trim(), "" | "Default" | CURRENT_TREE_VERSION)
+}
+
 // New patch families need an explicit entry once their tree label is known.
 const TREE_VERSIONS: &[(&str, &str)] = &[
     ("0.1", "0_1"),
@@ -9,7 +17,7 @@ const TREE_VERSIONS: &[(&str, &str)] = &[
     ("0.3", "0_3"),
     ("0.4", "0_4"),
     ("0.5", "0_5"),
-    ("1.0", "1_0"),
+    ("1.0", CURRENT_TREE_VERSION),
 ];
 
 impl GameData {

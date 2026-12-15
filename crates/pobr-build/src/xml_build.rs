@@ -36,6 +36,7 @@ use quick_xml::events::{BytesRef, BytesStart, Event};
 
 use crate::build_config::BuildConfig;
 use pobr_data::build_config::CustomModifierBlock;
+use pobr_data::catalog::tree::PassiveClass;
 use pobr_data::item::{EquipmentSlot, Item, LimbSlot};
 use pobr_data::monster::EnemyTier;
 use pobr_data::passive_tree::{AttributeChoice, NodeId, PassiveTreeSpec};
@@ -93,6 +94,15 @@ pub fn import_build_from_code(code: &str) -> Result<ImportedBuild, BuildError> {
     Ok(import_build(&xml)?)
 }
 
+/// Imports a code and resolves the selected Spec's IDs using the active game's class catalog.
+pub fn import_build_from_code_with_classes(
+    code: &str,
+    classes: &[PassiveClass],
+) -> Result<ImportedBuild, BuildError> {
+    let xml = decode_pob_code(code.trim())?;
+    Ok(import_build_with_classes(&xml, None, classes)?)
+}
+
 /// Parses a PoB Build XML into a complete [`Build`] (character + passive tree + equipment + skill gem groups).
 pub fn parse_build(xml: &str) -> Result<Build, XmlError> {
     Ok(import_build(xml)?.build)
@@ -100,7 +110,7 @@ pub fn parse_build(xml: &str) -> Result<Build, XmlError> {
 
 /// [`parse_build`] with the [`ImportReport`].
 pub fn import_build(xml: &str) -> Result<ImportedBuild, XmlError> {
-    parse_build_with_allocated_nodes_impl(xml, None)
+    import_build_with_classes(xml, None, &[])
 }
 
 /// Parse the original XML while using a final passive allocation to gate tree
@@ -117,7 +127,7 @@ pub fn import_build_with_allocated_nodes(
     xml: &str,
     allocated_nodes: &[u32],
 ) -> Result<ImportedBuild, XmlError> {
-    parse_build_with_allocated_nodes_impl(xml, Some(allocated_nodes))
+    import_build_with_classes(xml, Some(allocated_nodes), &[])
 }
 
 /// `<PlayerStat stat value>` (or `<MinionStat …>`, as `element` names) under
@@ -147,9 +157,10 @@ fn parse_reference_stats(xml: &str, element: &str) -> Result<BTreeMap<String, f6
     Ok(stats)
 }
 
-fn parse_build_with_allocated_nodes_impl(
+pub(crate) fn import_build_with_classes(
     xml: &str,
     allocation_override: Option<&[u32]>,
+    classes: &[PassiveClass],
 ) -> Result<ImportedBuild, XmlError> {
     if xml.trim_start().starts_with('{') {
         return Err(XmlError::Parse(
@@ -165,7 +176,10 @@ fn parse_build_with_allocated_nodes_impl(
     let ParsedPassives {
         allocated: imported_nodes,
         tree_version,
+        identity: spec_identity,
     } = parse_passive_nodes(xml, weapons.current())?;
+    let mut identity = header.identity;
+    spec_identity.apply(&mut identity, classes);
     let allocated_nodes = allocation_override
         .map(|nodes| nodes.iter().copied().map(NodeId).collect())
         .unwrap_or(imported_nodes);
@@ -187,7 +201,10 @@ fn parse_build_with_allocated_nodes_impl(
     )?;
     report.reference_stats = parse_reference_stats(xml, "PlayerStat")?;
     report.minion_reference_stats = parse_reference_stats(xml, "MinionStat")?;
-    let attribute_overrides = parse_attribute_overrides(xml)?;
+    let PassiveOverrides {
+        attributes: attribute_overrides,
+        variants: variant_overrides,
+    } = parse_passive_overrides(xml)?;
     let radius_jewels = parse_radius_jewels(xml, &allocated_set)?;
     let socket_texts = parse_raw_item_texts(xml)?;
     let granted_socket_jewels = parse_socket_node_items(xml)?
@@ -208,15 +225,12 @@ fn parse_build_with_allocated_nodes_impl(
         .filter_map(|(slot, id)| Some((slot, parse_pob_xml_item(socket_texts.get(&id)?).ok()?)))
         .collect();
     let mut build = Build::new()
-        .with_character(CharacterIdentity {
-            level: header.identity.level,
-            class_name: header.identity.class_name,
-            ascendancy_name: header.identity.ascendancy_name,
-        })
+        .with_character(identity)
         .with_view_mode(header.view_mode)
         .with_tree(PassiveTreeSpec {
             allocated_nodes,
             attribute_overrides,
+            variant_overrides,
             ..Default::default()
         })
         .with_tree_version(tree_version);
@@ -774,8 +788,9 @@ fn parse_main_socket_group(xml: &str) -> Option<usize> {
 struct SpecNodes {
     nodes: Vec<NodeId>,
     weapon_set: [Vec<NodeId>; 3],
-    /// `<Spec treeVersion>` (e.g. `"0_5"`) — the PoB passive tree version annotation, used for gap B reconciliation.
+    /// `<Spec treeVersion>` (e.g. `"1_0"`) — the PoB passive tree version annotation, used for gap B reconciliation.
     tree_version: Option<String>,
+    identity: SpecIdentity,
 }
 
 /// Only shared points and the chosen source set's exclusive points enter
@@ -784,6 +799,75 @@ struct ParsedPassives {
     /// Active allocated nodes (their own mods participate in the calculation).
     allocated: Vec<NodeId>,
     tree_version: Option<String>,
+    identity: SpecIdentity,
+}
+
+#[derive(Default)]
+struct SpecIdentity {
+    class_id: Option<String>,
+    ascendancy_id: Option<String>,
+}
+
+impl SpecIdentity {
+    fn apply(self, identity: &mut CharacterIdentity, classes: &[PassiveClass]) {
+        let Self {
+            class_id,
+            ascendancy_id,
+        } = self;
+        if class_id.is_none() && ascendancy_id.is_none() {
+            return;
+        }
+        let class = match class_id.as_deref().filter(|id| !id.is_empty()) {
+            Some(id) => {
+                let numeric = id.parse::<u32>().ok();
+                classes.iter().find(|class| match numeric {
+                    Some(n) => class.integer_id == Some(n),
+                    None => class.name == id,
+                })
+            }
+            None => classes
+                .iter()
+                .find(|class| {
+                    class
+                        .ascendancies
+                        .iter()
+                        .any(|a| Some(a.id.as_str()) == ascendancy_id.as_deref())
+                })
+                .or_else(|| {
+                    classes
+                        .iter()
+                        .find(|class| class.name == identity.class_name)
+                }),
+        };
+        let Some(class) = class else { return };
+        let changed_class = identity.class_name != class.name;
+        identity.class_name.clone_from(&class.name);
+        match ascendancy_id.as_deref() {
+            Some("" | "None") => identity.ascendancy_name.clear(),
+            Some(id) if let Some(ascendancy) = class.ascendancies.iter().find(|a| a.id == id) => {
+                identity.ascendancy_name.clone_from(&ascendancy.name);
+            }
+            _ if changed_class => identity.ascendancy_name.clear(),
+            _ => {}
+        }
+    }
+}
+
+/// Resolves active Spec identity for callers that obtain game data lazily after XML validation.
+pub(crate) fn resolve_spec_identity(
+    xml: &str,
+    character: &mut CharacterIdentity,
+    classes: &[PassiveClass],
+) -> Result<(), XmlError> {
+    parse_passive_nodes(xml, 1)?
+        .identity
+        .apply(character, classes);
+    Ok(())
+}
+
+/// Also validate inactive specs before reusing original XML for a merge or edit.
+pub(crate) fn check_build_trees(xml: &str) -> Result<(), XmlError> {
+    parse_passive_nodes(xml, 1).map(|_| ())
 }
 
 fn parse_passive_nodes(xml: &str, weapon_set: u8) -> Result<ParsedPassives, XmlError> {
@@ -809,9 +893,18 @@ fn parse_passive_nodes(xml: &str, weapon_set: u8) -> Result<ParsedPassives, XmlE
                         .map(|v| parse_node_csv(&v))
                         .unwrap_or_default();
                     let tree_version = attr_value(&e, b"treeVersion");
+                    if let Some(v) = &tree_version
+                        && !pobr_gamedata::supported_build_tree(v)
+                    {
+                        return Err(XmlError::UnsupportedTree(v.clone()));
+                    }
                     specs.push(SpecNodes {
                         nodes,
                         tree_version,
+                        identity: SpecIdentity {
+                            class_id: attr_value(&e, b"classInternalId"),
+                            ascendancy_id: attr_value(&e, b"ascendancyInternalId"),
+                        },
                         ..Default::default()
                     });
                 } else if let Some(set_idx) = match name.as_str() {
@@ -836,6 +929,7 @@ fn parse_passive_nodes(xml: &str, weapon_set: u8) -> Result<ParsedPassives, XmlE
         return Ok(ParsedPassives {
             allocated: Vec::new(),
             tree_version: None,
+            identity: SpecIdentity::default(),
         });
     }
     let idx = active_spec.saturating_sub(1).min(specs.len() - 1);
@@ -859,6 +953,7 @@ fn parse_passive_nodes(xml: &str, weapon_set: u8) -> Result<ParsedPassives, XmlE
     Ok(ParsedPassives {
         allocated,
         tree_version,
+        identity: spec.identity,
     })
 }
 
@@ -871,48 +966,67 @@ fn parse_node_csv(value: &str) -> Vec<NodeId> {
         .collect()
 }
 
-/// Parses the active Spec's `<Overrides><AttributeOverride strNodes/dexNodes/intNodes>`
-/// into a mapping of attribute-choice nodes to their selected attribute (matching PoB2's
-/// `PassiveSpec.lua::SwitchAttributeNode` semantics).
-///
-/// Selects the Spec by `<Tree activeSpec>`, consistent with [`parse_passive_nodes`];
-/// returns an empty map for a build with no Overrides (every attribute-choice node
-/// contributes no attribute).
-fn parse_attribute_overrides(xml: &str) -> Result<HashMap<NodeId, AttributeChoice>, XmlError> {
+#[derive(Default)]
+pub(crate) struct PassiveOverrides {
+    pub(crate) attributes: HashMap<NodeId, AttributeChoice>,
+    pub(crate) variants: HashMap<NodeId, u32>,
+}
+
+/// Reads choices from the active Spec, using the same index as [`parse_passive_nodes`].
+pub(crate) fn parse_passive_overrides(xml: &str) -> Result<PassiveOverrides, XmlError> {
     let mut reader = Reader::from_str(xml);
     reader.config_mut().trim_text(true);
+    reader.config_mut().expand_empty_elements = true;
 
     let mut active_spec: usize = 1;
-    let mut specs: Vec<HashMap<NodeId, AttributeChoice>> = Vec::new();
+    let mut specs: Vec<PassiveOverrides> = Vec::new();
+    let mut parents = Vec::new();
 
     loop {
         match reader.read_event() {
-            Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
+            Ok(Event::Start(e)) => {
                 let name = element_name(&e);
-                if name == "Tree" {
-                    if let Some(v) = attr_value(&e, b"activeSpec")
-                        && let Ok(n) = v.parse::<usize>()
-                        && n >= 1
+                match name.as_str() {
+                    "Tree"
+                        if let Some(v) = attr_value(&e, b"activeSpec")
+                            && let Ok(n) = v.parse::<usize>()
+                            && n >= 1 =>
                     {
                         active_spec = n;
                     }
-                } else if name == "Spec" {
-                    specs.push(HashMap::new());
-                } else if name == "AttributeOverride"
-                    && let Some(current) = specs.last_mut()
-                {
-                    for (attr, choice) in [
-                        (b"strNodes".as_slice(), AttributeChoice::Strength),
-                        (b"dexNodes".as_slice(), AttributeChoice::Dexterity),
-                        (b"intNodes".as_slice(), AttributeChoice::Intelligence),
-                    ] {
-                        if let Some(v) = attr_value(&e, attr) {
-                            for node in parse_node_csv(&v) {
-                                current.insert(node, choice);
+                    "Spec" => specs.push(PassiveOverrides::default()),
+                    "AttributeOverride" if let Some(current) = specs.last_mut() => {
+                        for (attr, choice) in [
+                            (b"strNodes".as_slice(), AttributeChoice::Strength),
+                            (b"dexNodes".as_slice(), AttributeChoice::Dexterity),
+                            (b"intNodes".as_slice(), AttributeChoice::Intelligence),
+                        ] {
+                            if let Some(v) = attr_value(&e, attr) {
+                                for node in parse_node_csv(&v) {
+                                    current.attributes.insert(node, choice);
+                                }
                             }
                         }
                     }
+                    "VariantOverride"
+                        if parents.iter().rev().take(3).map(String::as_str).eq([
+                            "Overrides",
+                            "Spec",
+                            "Tree",
+                        ]) && let Some(current) = specs.last_mut()
+                            && let Some(node) =
+                                attr_value(&e, b"nodeId").and_then(|v| v.parse().ok())
+                            && let Some(effect) =
+                                attr_value(&e, b"effectId").and_then(|v| v.parse().ok()) =>
+                    {
+                        current.variants.insert(NodeId(node), effect);
+                    }
+                    _ => {}
                 }
+                parents.push(name);
+            }
+            Ok(Event::End(_)) => {
+                parents.pop();
             }
             Ok(Event::Eof) => break,
             Err(e) => return Err(XmlError::Parse(e.to_string())),
@@ -921,7 +1035,7 @@ fn parse_attribute_overrides(xml: &str) -> Result<HashMap<NodeId, AttributeChoic
     }
 
     if specs.is_empty() {
-        return Ok(HashMap::new());
+        return Ok(PassiveOverrides::default());
     }
     let idx = active_spec.saturating_sub(1).min(specs.len() - 1);
     Ok(specs.swap_remove(idx))
@@ -1886,6 +2000,13 @@ fn parse_socket_groups(
                                 cur.active_gem_quality = Some(quality);
                             }
                             let effect_pending = skill_id.is_none();
+                            let event_source = skill_id.as_deref().is_some_and(|id| {
+                                crate::calc_orchestrator::BuildEventKind::from_export(
+                                    cur.source.as_deref(),
+                                    id,
+                                )
+                                .is_some()
+                            });
                             cur.gem_requirement_levels.push(own_level);
                             cur.gem_skills.push(crate::build::GemSkillRef {
                                 enabled,
@@ -1900,7 +2021,11 @@ fn parse_socket_groups(
                                 quality,
                                 stat_set_index,
                                 stat_set_indexes: std::collections::BTreeMap::new(),
-                                base_gem_id: if effect_pending { gem_id.clone() } else { None },
+                                base_gem_id: if effect_pending || event_source {
+                                    gem_id.clone()
+                                } else {
+                                    None
+                                },
                                 name_spec: if effect_pending { name_spec } else { None },
                                 corrupted,
                                 minion,
@@ -2127,7 +2252,7 @@ Changeling Talisman</Item>
 <PathOfBuilding2>
     <Build level="92" className="Ranger" ascendClassName="Deadeye" viewMode="TREE"/>
     <Tree activeSpec="1">
-        <Spec nodes="100,200,300" treeVersion="0_5"/>
+        <Spec nodes="100,200,300" treeVersion="1_0"/>
     </Tree>
     <Skills activeSkillSet="1">
         <SkillSet id="1">
@@ -2260,7 +2385,7 @@ Item Level: 80
 <PathOfBuilding2>
     <Build level="92" className="Ranger" ascendClassName="Deadeye" viewMode="TREE"/>
     <Tree activeSpec="1">
-        <Spec nodes="100,200,300,400,500" treeVersion="0_5">
+        <Spec nodes="100,200,300,400,500" treeVersion="1_0">
             <WeaponSet1 nodes="200"/>
             <WeaponSet2 nodes="400,500"/>
         </Spec>
@@ -2281,7 +2406,7 @@ Item Level: 80
 <PathOfBuilding2>
     <Build level="92" className="Ranger" ascendClassName="Deadeye" viewMode="TREE"/>
     <Tree activeSpec="1">
-        <Spec nodes="100,200,300,400,500" treeVersion="0_5">
+        <Spec nodes="100,200,300,400,500" treeVersion="1_0">
             <WeaponSet1 nodes="200"/>
             <WeaponSet2 nodes="400,500"/>
         </Spec>
@@ -2301,7 +2426,7 @@ Item Level: 80
 <PathOfBuilding2>
     <Build level="92" className="Ranger" ascendClassName="Deadeye" viewMode="TREE"/>
     <Tree activeSpec="1">
-        <Spec nodes="100,200,300" treeVersion="0_5">
+        <Spec nodes="100,200,300" treeVersion="1_0">
             <Overrides>
                 <AttributeOverride dexNodes="100,200" intNodes="300" strNodes=""/>
             </Overrides>

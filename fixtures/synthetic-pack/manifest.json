@@ -1,7 +1,7 @@
 {
   "schema_version": 3,
   "contract_version": 1,
-  "poe_version": "0.5.synthetic",
+  "poe_version": "1.0.synthetic",
   "domains": {
     "base": [
       "active_skill_types",

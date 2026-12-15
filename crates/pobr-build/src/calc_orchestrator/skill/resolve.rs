@@ -2,6 +2,7 @@
 //! bonuses, and skill-name derivation.
 
 use super::super::collect::granted_passive_defs;
+use super::super::events::BuildEventKind;
 use super::super::selection_memo::{SelectionMemo, SelectionScope};
 use crate::build::{Build, SocketGroup};
 use crate::build_data::{BuildData, ResolvedSkillLevel};
@@ -68,8 +69,8 @@ pub(crate) fn pick_group_main_skill<'a>(
 fn resolved_group_skill<'a>(
     scope: SelectionScope<'a>,
     group: &'a SocketGroup,
+    mut effect: pobr_rules::skill_env::ActiveEffect<'a>,
 ) -> Option<(ResolvedSkillLevel, pobr_rules::skill_env::ActiveEffect<'a>)> {
-    let mut effect = selected_group_effect(scope.data, group)?;
     if let Some(set) = scope
         .data
         .select_stat_set(effect.skill_id, effect.stat_set_index)
@@ -112,27 +113,65 @@ pub(in crate::calc_orchestrator) fn group_prevents_infusion(
     pobr_rules::skill_env::group_prevents_infusion(&enabled, scope.data, skill_id, element)
 }
 
-/// Resolves the explicit main context exactly. A missing main group retains the
-/// panel's first-resolvable-group fallback within the active weapon set; an
-/// invalid explicit choice never does.
-pub(in crate::calc_orchestrator) fn resolve_main_skill<'a>(
+pub(in crate::calc_orchestrator) enum MainSelection<'a> {
+    Skill(ResolvedSkillLevel, &'a SocketGroup, &'a str, Option<u32>),
+    Event {
+        group_index: usize,
+        effect: pobr_rules::skill_env::ActiveEffect<'a>,
+        kind: BuildEventKind,
+    },
+}
+
+/// Resolves the explicit selection exactly, or takes the first resolvable
+/// selection in the active weapon set when no group was selected.
+pub(in crate::calc_orchestrator) fn resolve_main_selection<'a>(
     scope: SelectionScope<'a>,
-) -> Option<(ResolvedSkillLevel, &'a SocketGroup, &'a str, Option<u32>)> {
+) -> Option<MainSelection<'a>> {
     let build = scope.build;
-    let resolve = |group: &'a SocketGroup| {
+    let resolve = |(group_index, group): (usize, &'a SocketGroup)| {
         if !group.active_in_weapon_set(build.weapon_set) {
             return None;
         }
-        let (resolved, effect) = resolved_group_skill(scope, group)?;
+        let effect = selected_group_effect(scope.data, group)?;
+        if let Some(kind) = BuildEventKind::for_effect(group, &effect) {
+            return Some(MainSelection::Event {
+                group_index,
+                effect,
+                kind,
+            });
+        }
+        let (resolved, effect) = resolved_group_skill(scope, group, effect)?;
         if group_effect_incompatibility(scope, group, &effect).is_some() {
             return None;
         }
-        Some((resolved, group, effect.skill_id, effect.stat_set_index))
+        Some(MainSelection::Skill(
+            resolved,
+            group,
+            effect.skill_id,
+            effect.stat_set_index,
+        ))
     };
     if let Some(n) = build.main_socket_group {
-        return resolve(build.socket_groups.get(n.checked_sub(1)?)?);
+        let index = n.checked_sub(1)?;
+        return resolve((index, build.socket_groups.get(index)?));
     }
-    build.enabled_socket_groups().find_map(resolve)
+    build
+        .socket_groups
+        .iter()
+        .enumerate()
+        .filter(|(_, group)| group.enabled)
+        .find_map(resolve)
+}
+
+pub(in crate::calc_orchestrator) fn resolve_main_skill<'a>(
+    scope: SelectionScope<'a>,
+) -> Option<(ResolvedSkillLevel, &'a SocketGroup, &'a str, Option<u32>)> {
+    match resolve_main_selection(scope)? {
+        MainSelection::Skill(resolved, group, id, stat_set) => {
+            Some((resolved, group, id, stat_set))
+        }
+        MainSelection::Event { .. } => None,
+    }
 }
 
 /// Returns the same exact group, complete active-effect ordinal and effect id as
@@ -468,17 +507,20 @@ pub(in crate::calc_orchestrator) fn gem_property_bonuses(
     // allocated one, e.g. the "+5% to Quality of all Skills" of Paragon.
     let allocated: std::collections::HashSet<u32> =
         build.tree.allocated_nodes.iter().map(|id| id.0).collect();
-    let granted_stats: Vec<String> = granted_passive_defs(build, data)
+    let mut granted_stats: Vec<String> = granted_passive_defs(build, data)
         .iter()
         .filter(|def| !allocated.contains(&def.skill))
         .flat_map(|def| def.stats.iter().cloned())
         .collect();
+    if let Some(text) = super::super::ascendancy_choices::implant(build, data) {
+        granted_stats.push(text.to_owned());
+    }
     let allocated_ids: Vec<u32> = build.tree.allocated_nodes.iter().map(|id| id.0).collect();
     let mut bonuses = pobr_rules::skill_env::gem_property_bonuses(
         build,
         &allocated_ids,
         &granted_stats,
-        data.passive_nodes_for(build.tree_version.as_deref()),
+        &data.passive_nodes,
     );
     // The configuration's lines: quest rewards and, read with a config
     // catalog only (as the calculation reads them), custom modifiers.
@@ -794,11 +836,7 @@ pub(crate) fn gemling_quality_flag(build: &Build, data: &BuildData) -> bool {
         .flat_map(|def| def.stats.iter().cloned())
         .collect();
     let allocated_ids: Vec<u32> = build.tree.allocated_nodes.iter().map(|id| id.0).collect();
-    pobr_rules::skill_env::gemling_quality_flag(
-        &allocated_ids,
-        &granted_stats,
-        data.passive_nodes_for(build.tree_version.as_deref()),
-    )
+    pobr_rules::skill_env::gemling_quality_flag(&allocated_ids, &granted_stats, &data.passive_nodes)
 }
 
 /// Whether a GemProperty mod applies to the gem of a given granted effect (matching
@@ -898,7 +936,7 @@ pub(crate) fn apply_gem_quality_bonuses(build: &Build, data: &BuildData) -> Opti
 /// CalcSetup.lua:821 — "ignore item in Ring 3" when unallocated). Determined by node mod
 /// text, decoupled from any specific ascendancy.
 pub(crate) fn additional_ring_slot_allocated(build: &Build, data: &BuildData) -> bool {
-    let nodes = data.passive_nodes_for(build.tree_version.as_deref());
+    let nodes = &data.passive_nodes;
     build.tree.allocated_nodes.iter().any(|id| {
         nodes.get(&id.0).is_some_and(|node| {
             node.stats
@@ -931,7 +969,7 @@ pub(crate) fn clean_grant_text(text: &str) -> String {
 /// (JewelSmallPassiveSkillEffect, ModParser.lua:6842) goes through a separate
 /// mechanism, not consumed here.
 pub(crate) fn small_passive_effect_inc(build: &Build, data: &BuildData) -> f64 {
-    let nodes = data.passive_nodes_for(build.tree_version.as_deref());
+    let nodes = &data.passive_nodes;
     small_passive_effect_in(
         build
             .tree

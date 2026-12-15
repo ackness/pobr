@@ -8,6 +8,7 @@ use pobr_calc::calc::MinimalInput;
 #[cfg(feature = "ts-rs")]
 use pobr_data::build_config::ConfigInputJson;
 use pobr_data::build_config::CustomModifierBlock;
+use pobr_data::catalog::tree::PassiveClass;
 use pobr_data::display_stat::{DisplayStatCategory, DisplayStatId, DisplayStatValue};
 use pobr_data::item::{EquipmentSlot, Item};
 use pobr_data::monster::EnemyTier;
@@ -20,10 +21,10 @@ use serde::{Deserialize, Serialize};
 use super::{ApiError, limb_slot_from_id, slot_from_id};
 use crate::build::GemSkillRef;
 use crate::build_session::EquipmentTarget;
+use crate::xml_build::import_build_with_classes;
 use crate::{
     Build, BuildData, CharacterIdentity, DataOrchestratorOptions, SocketGroup, WeaponSet,
-    calculate_with_data_session_prepared, decode_pob_code, import_build,
-    import_build_with_allocated_nodes, radius_jewel_from_text,
+    calculate_with_data_session_prepared, decode_pob_code, radius_jewel_from_text,
 };
 
 /// A degraded record for a single source item's **text** failing to parse:
@@ -321,7 +322,7 @@ pub struct CalculateBuildRequest {
     pub weapon_swap: Option<WeaponSwapInput>,
     #[cfg_attr(feature = "ts-rs", ts(as = "Option<String>", optional))]
     pub pob_code: String,
-    /// Preserve the imported passive tree instead of implicitly migrating it.
+    /// Omit for the current tree. Older and unknown labels are rejected.
     #[cfg_attr(feature = "ts-rs", ts(optional = nullable))]
     pub tree_version: Option<String>,
     /// The character-identity override (level / class / ascendancy; each field optional).
@@ -336,6 +337,10 @@ pub struct CalculateBuildRequest {
         ts(as = "Option<BTreeMap<String, pobr_data::passive_tree::AttributeChoice>>")
     )]
     pub attribute_choices: Option<BTreeMap<u32, String>>,
+    /// Alternate effect IDs keyed by passive node ID. Omission keeps the code's choices;
+    /// a supplied map replaces them, including when empty.
+    #[cfg_attr(feature = "ts-rs", ts(as = "Option<BTreeMap<String, u32>>"))]
+    pub variant_overrides: Option<BTreeMap<u32, u32>>,
     /// The skill-group override (manual editing: wholesale replaces them;
     /// `None` = keep the code's decoded result).
     pub socket_groups: Option<Vec<SocketGroupInput>>,
@@ -539,6 +544,8 @@ pub fn apply_build_overrides_with_parser(
     parse_item: impl Fn(&str) -> Result<Item, ItemTextError> + Copy,
 ) -> Result<BuildOverrideIssues, ApiError> {
     let mut issues = BuildOverrideIssues::default();
+    ApiError::validate_tree(build.tree_version.as_deref())?;
+    ApiError::validate_tree(req.tree_version.as_deref())?;
     if let Some(version) = &req.tree_version {
         build.tree_version = Some(version.clone());
     }
@@ -562,6 +569,12 @@ pub fn apply_build_overrides_with_parser(
             .map(|(&node, choice)| Ok((NodeId(node), parse_attribute_choice(choice)?)))
             .collect::<Result<_, String>>()
             .map_err(ApiError::bad_request)?;
+    }
+    if let Some(choices) = &req.variant_overrides {
+        build.tree.variant_overrides = choices
+            .iter()
+            .map(|(&node, &effect)| (NodeId(node), effect))
+            .collect();
     }
     if let Some(groups) = &req.socket_groups {
         build.socket_groups = groups
@@ -774,12 +787,27 @@ pub fn parse_build_from_request(req: &CalculateBuildRequest) -> Result<Build, Ap
     Ok(import_build_from_request(req)?.0)
 }
 
+pub(crate) fn parse_build_from_request_with_data(
+    req: &CalculateBuildRequest,
+    data: &BuildData,
+) -> Result<Build, ApiError> {
+    Ok(import_build_from_request_with_classes(req, &data.passive_classes)?.0)
+}
+
 /// The request's baseline build, with an issue for each item its code uses
 /// that could not be read and that the request does not replace. Without
 /// this a `{ pob_code }` request is calculated minus that gear, silently.
 pub fn import_build_from_request(
     req: &CalculateBuildRequest,
 ) -> Result<(Build, Vec<SlotIssue>), ApiError> {
+    import_build_from_request_with_classes(req, &[])
+}
+
+pub(crate) fn import_build_from_request_with_classes(
+    req: &CalculateBuildRequest,
+    classes: &[PassiveClass],
+) -> Result<(Build, Vec<SlotIssue>), ApiError> {
+    ApiError::validate_tree(req.tree_version.as_deref())?;
     if req.pob_code.trim().is_empty() {
         // Starting a build from scratch (PoB2's "new build" semantics): an
         // empty build with no equipment/skill groups, with character
@@ -803,12 +831,8 @@ pub fn import_build_from_request(
     }
     let xml = decode_pob_code(req.pob_code.trim())
         .map_err(|e| ApiError::decode_error(format!("decode: {e}")))?;
-    let imported = if let Some(nodes) = &req.allocated_nodes {
-        import_build_with_allocated_nodes(&xml, nodes)
-    } else {
-        import_build(&xml)
-    }
-    .map_err(|e| ApiError::decode_error(format!("parse build: {e}")))?;
+    let imported = import_build_with_classes(&xml, req.allocated_nodes.as_deref(), classes)
+        .map_err(ApiError::build_xml)?;
 
     let mut issues = Vec::new();
     for item in imported.report.missing_items() {
@@ -946,6 +970,163 @@ mod tests {
     use super::*;
     use crate::api::{decode::decode_build_json, encode::encode_build_json};
     use serde_json::{Value, json};
+
+    #[test]
+    fn passive_variant_overrides_roundtrip_through_structured_requests_and_xml() {
+        let xml = r#"<PathOfBuilding2><Build level="20" className="Witch"/>
+            <Tree activeSpec="2">
+                <Spec title="First" nodes="60287" treeVersion="1_0">
+                    <Overrides><VariantOverride nodeId="60287" effectId="63259"/></Overrides>
+                </Spec>
+                <Spec title="Second" nodes="100" treeVersion="1_0">
+                    <Overrides>
+                        <AttributeOverride dexNodes="100"/>
+                        <VariantOverride nodeId="60287" effectId="37397"/>
+                    </Overrides>
+                    <VariantOverride nodeId="60287" effectId="1"/>
+                </Spec>
+            </Tree></PathOfBuilding2>"#;
+        let code = crate::encode_pob_code(xml).unwrap();
+        let decode_tree = |code: &str| {
+            let decoded: Value = serde_json::from_str(&decode_build_json(code).unwrap()).unwrap();
+            decoded["tree"].clone()
+        };
+        assert_eq!(
+            decode_tree(&code)["variant_overrides"],
+            json!({"60287": 37397})
+        );
+
+        let data = crate::synthetic_build_data();
+        let game = crate::synthetic_game();
+        let request = json!({
+            "pob_code": code,
+            "base_code": code,
+            "character": {"class_name": "Witch"},
+            "tree_version": "1_0",
+            "main_socket_group": 0,
+            "allocated_nodes": [100],
+            "attribute_choices": {"100": "int"}
+        });
+        let build_from_request = |request: &Value| {
+            let req = serde_json::from_value(request.clone()).unwrap();
+            let mut build = parse_build_from_request(&req).unwrap();
+            apply_request_overrides_with(&mut build, &req, &data, str::to_owned).unwrap();
+            build
+        };
+        let export = |request: &Value| {
+            encode_build_json(
+                &request.to_string(),
+                || Ok(&data),
+                || Ok(&game),
+                str::to_owned,
+            )
+            .unwrap()
+        };
+
+        let inherited = build_from_request(&request);
+        assert_eq!(inherited.tree.allocated_nodes, [NodeId(100)]);
+        assert_eq!(
+            inherited.tree.variant_overrides,
+            [(NodeId(60287), 37397)].into()
+        );
+        let mut edited = request.clone();
+        edited["variant_overrides"] = json!({"60287": 63259, "200": 7});
+        let replaced = build_from_request(&edited);
+        assert_eq!(
+            replaced.tree.variant_overrides,
+            [(NodeId(60287), 63259), (NodeId(200), 7)].into()
+        );
+        assert_eq!(
+            inherited.tree.attribute_overrides,
+            replaced.tree.attribute_overrides
+        );
+        assert!(!crate::snapshot::same_build(&inherited, &replaced));
+        let key = |request: &Value| {
+            super::super::calculate::selection_cache_key(&request.to_string(), true, true)
+        };
+        assert_ne!(key(&request), key(&edited));
+
+        let mut cleared = request.clone();
+        cleared["variant_overrides"] = json!({});
+        assert!(
+            build_from_request(&cleared)
+                .tree
+                .variant_overrides
+                .is_empty()
+        );
+
+        for absent in ["base_code", "pob_code"] {
+            let mut source_only = request.clone();
+            source_only.as_object_mut().unwrap().remove(absent);
+            assert_eq!(
+                decode_tree(&export(&source_only))["variant_overrides"],
+                json!({"60287": 37397})
+            );
+        }
+        for (request, expected) in [
+            (&request, Some(json!({"60287": 37397}))),
+            (&edited, Some(json!({"60287": 63259, "200": 7}))),
+            (&cleared, None),
+        ] {
+            let exported = export(request);
+            let tree = decode_tree(&exported);
+            assert_eq!(tree.get("variant_overrides"), expected.as_ref());
+            assert_eq!(tree["attribute_choices"], json!({"100": "int"}));
+            let saved = crate::decode_pob_code(&exported).unwrap();
+            let first = crate::select_sets(
+                &saved,
+                &crate::SetSelection {
+                    tree: Some(1),
+                    ..Default::default()
+                },
+            );
+            assert_eq!(
+                crate::xml_build::parse_build(&first)
+                    .unwrap()
+                    .tree
+                    .variant_overrides,
+                [(NodeId(60287), 63259)].into()
+            );
+        }
+
+        let mut structured = edited;
+        structured.as_object_mut().unwrap().remove("base_code");
+        structured.as_object_mut().unwrap().remove("pob_code");
+        assert_eq!(
+            decode_tree(&export(&structured))["variant_overrides"],
+            json!({"60287": 63259, "200": 7})
+        );
+    }
+
+    #[test]
+    fn retired_tree_cannot_be_masked_by_overrides_or_reintroduced_by_export() {
+        let xml = r#"<PathOfBuilding2><Build level="20" className="Witch"/>
+            <Tree activeSpec="1"><Spec nodes="1" treeVersion="1_0"/>
+            <Spec nodes="2" treeVersion="0_5"/></Tree></PathOfBuilding2>"#;
+        let code = crate::encode_pob_code(xml).unwrap();
+        let error = decode_build_json(&code).unwrap_err();
+        assert_eq!(error.code, "unknown_tree_version");
+        assert!(error.message.contains("0_5"));
+        for request in [
+            json!({"character":{"class_name":"Witch"},"tree_version":"0_5"}),
+            json!({"pob_code":code,"tree_version":"1_0","allocated_nodes":[3]}),
+        ] {
+            let request = serde_json::from_value(request).unwrap();
+            assert_eq!(
+                parse_build_from_request(&request).unwrap_err().code,
+                "unknown_tree_version"
+            );
+        }
+        let request =
+            json!({"base_code":code,"character":{"class_name":"Witch"},"tree_version":"1_0"});
+        let result = encode_build_json(
+            &request.to_string(),
+            || Ok(std::rc::Rc::new(crate::synthetic_build_data())),
+            || Ok(std::rc::Rc::new(crate::synthetic_game())),
+            str::to_owned,
+        );
+        assert_eq!(result.unwrap_err().code, "unknown_tree_version");
+    }
 
     #[test]
     fn third_weapon_set_survives_structured_calculation_and_xml_roundtrip() {

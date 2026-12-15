@@ -6,15 +6,11 @@
 //! parity fixes land, but the shape is the frontend contract; this test
 //! failing means the contract broke, and `web/src/api/types.ts` must be updated in sync before updating this file.
 
+#[path = "support/current_builds.rs"]
+mod current_builds;
+
 use pobr_gamedata::repo_data_root;
 use serde_json::Value;
-
-/// A real demo build (shared with ninja_parity).
-fn demo_code() -> String {
-    let path =
-        repo_data_root().join("../examples/demo-bd-test/builds/monk-invoker-frost-bomb/code.txt");
-    std::fs::read_to_string(path).expect("read demo code")
-}
 
 /// Data initialization (storage is thread_local — cargo test runs each test
 /// on its own thread, so each initializes independently).
@@ -92,9 +88,11 @@ fn display_catalog_json_shape() {
 
 #[test]
 fn decode_build_json_shape() {
-    let json: Value =
-        serde_json::from_str(&pobr_wasm::decode_build_json(&demo_code()).expect("decode"))
-            .expect("valid json");
+    let json: Value = serde_json::from_str(
+        &pobr_wasm::decode_build_json(&current_builds::code(current_builds::FROST_BOMB))
+            .expect("decode"),
+    )
+    .expect("valid json");
     assert_keys(
         &json,
         &[
@@ -145,8 +143,10 @@ fn decode_build_json_shape() {
         "weapon_swap",
     );
 
-    // Content sanity for a real build: has a class, has equipment, has allocated nodes, has skill groups.
-    assert!(!json["character"]["class_name"].as_str().unwrap().is_empty());
+    assert_eq!(json["character"]["class_name"], "Duelist");
+    assert_eq!(json["character"]["ascendancy_name"], "Knight");
+    let game = pobr_gamedata::GameData::new(pobr_gamedata::current_data_dir());
+    assert_eq!(json["tree"]["tree_version"], game.tree_version().unwrap());
     assert!(
         !json["tree"]["allocated_nodes"]
             .as_array()
@@ -199,7 +199,14 @@ fn decode_build_json_shape() {
 #[test]
 fn calculate_build_json_shape() {
     ensure_data();
-    let request = serde_json::json!({ "pob_code": demo_code() }).to_string();
+    let request = serde_json::json!({
+        "pob_code": current_builds::code(current_builds::ICE_NOVA),
+        "items": [
+            {"slot": "weapon2", "text": "Rarity: NORMAL\nWoven Focus\nImplicits: 0"},
+        ],
+        "extra_modifiers": ["75% increased Energy Shield from Equipped Focus"],
+    })
+    .to_string();
     let json: Value =
         serde_json::from_str(&pobr_wasm::calculate_build_json(&request).expect("calculate"))
             .expect("valid json");
@@ -352,7 +359,7 @@ fn calculate_build_json_shape() {
         "Life should be positive"
     );
 
-    // breakdown: the demo build is an ES-based build, so EnergyShield
+    // breakdown: the Ice Nova build has Energy Shield from gear, so EnergyShield
     // always has mod-line sources (an aggregation name like Life only shows
     // up in breakdowns when mod lines exist — base life is injected via MinimalInput).
     let es_bd = &json["breakdowns"]["EnergyShield"];
@@ -827,6 +834,19 @@ fn check_formula(
             }
             // Two weapon passes: each hand's own steps end at the value
             // merged here.
+            // Some attacks use both weapons' speeds inside each offence pass.
+            // These are the inputs to that pass's mean, with no nested passes.
+            "main_hand" if stat == "ActionRate" && stats.is_none() => {
+                assert!(hands.is_empty() && operand > 0.0, "{at}: main weapon speed");
+                operand
+            }
+            "off_hand_average" if stat == "ActionRate" && stats.is_none() => {
+                assert!(
+                    hands.is_empty() && operand > 0.0,
+                    "{at}: offhand weapon speed"
+                );
+                (previous + operand) / 2.0
+            }
             "main_hand" => {
                 assert!(close(operand, hand_value(0)), "{at}: main hand");
                 operand
@@ -1313,19 +1333,37 @@ fn check_formula(
 #[test]
 fn breakdown_formulas_end_at_the_displayed_value() {
     ensure_data();
-    let builds = repo_data_root().join("../examples/demo-bd-test/builds");
-    let mut dirs: Vec<_> = std::fs::read_dir(&builds)
-        .expect("fixture builds")
-        .filter_map(|entry| Some(entry.ok()?.path()))
-        .filter(|dir| dir.join("code.txt").is_file())
-        .collect();
-    dirs.sort();
+    let dirs = current_builds::directories();
     let mut covered = std::collections::BTreeMap::<String, usize>::new();
     let mut unexplained = std::collections::BTreeMap::<String, usize>::new();
     let mut tally = FormulaTally::default();
-    for dir in &dirs {
-        let code = std::fs::read_to_string(dir.join("code.txt")).unwrap();
-        let request = serde_json::json!({ "pob_code": code.trim() }).to_string();
+    let mut cases: Vec<_> = dirs
+        .iter()
+        .map(|dir| {
+            let code = std::fs::read_to_string(dir.join("code.txt")).unwrap();
+            (
+                dir.display().to_string(),
+                serde_json::json!({"pob_code": code.trim()}),
+            )
+        })
+        .collect();
+    // The current reference set lacks Bleeding, a critical-hit bifurcation
+    // and skill DoT source lines. Exercise each on inputs from the active data.
+    cases.extend([
+        ("bleeding and bifurcation".into(), serde_json::json!({
+            "character": {"level": 80, "class_name": "Huntress"},
+            "items": [{"slot": "weapon1", "text": "Rarity: UNIQUE\nTangletongue\nForked Spear\nImplicits: 0\n+7% to Critical Hit Chance\nBifurcates Critical Hits"}],
+            "socket_groups": [{"gems": [{"skill_id": "SpearThrowPlayer", "level": 20}]}],
+            "extra_modifiers": ["100% chance to cause Bleeding on Hit"],
+        })),
+        ("skill damage over time".into(), serde_json::json!({
+            "character": {"level": 80, "class_name": "Witch"},
+            "socket_groups": [{"gems": [{"skill_id": "EssenceDrainPlayer", "level": 20, "stat_set_index": 2}]}],
+            "extra_modifiers": ["40% increased Chaos Damage", "Damage Penetrates 15% Chaos Resistance"],
+        })),
+    ]);
+    for (name, request) in &cases {
+        let request = request.to_string();
         let json: Value =
             serde_json::from_str(&pobr_wasm::calculate_build_json(&request).expect("calculate"))
                 .expect("valid json");
@@ -1336,7 +1374,7 @@ fn breakdown_formulas_end_at_the_displayed_value() {
                 *unexplained.entry(stat.clone()).or_default() += 1;
                 continue;
             }
-            let at = format!("{}: {stat}", dir.display());
+            let at = format!("{name}: {stat}");
             let shown = stats
                 .iter()
                 .find(|s| s["id"] == stat.as_str())
@@ -1345,6 +1383,17 @@ fn breakdown_formulas_end_at_the_displayed_value() {
                 .unwrap();
             check_formula(&at, stat, breakdown, shown, Some(stats), &mut tally);
             *covered.entry(stat.clone()).or_default() += 1;
+        }
+        for stat in ["CombinedDPS", "TotalDotDPS"] {
+            let shown = stats.iter().find(|row| row["id"] == stat).unwrap()["value"]
+                .as_f64()
+                .unwrap();
+            if shown > 0.0 {
+                assert!(
+                    breakdowns[stat]["formula"].is_object(),
+                    "{name}: {stat} has no formula"
+                );
+            }
         }
         // These are explained on every build that lists them.
         for stat in [
@@ -1367,8 +1416,7 @@ fn breakdown_formulas_end_at_the_displayed_value() {
             if let Some(breakdown) = breakdowns.get(stat) {
                 assert!(
                     !breakdown["formula"].is_null(),
-                    "{}: {stat} has no formula",
-                    dir.display()
+                    "{name}: {stat} has no formula"
                 );
             }
         }
@@ -1387,11 +1435,10 @@ fn breakdown_formulas_end_at_the_displayed_value() {
         slot_rows,
     } = tally;
     println!(
-        "formula coverage over {} builds: {covered:?}; without formula {unexplained:?}; ops {ops:?}",
-        dirs.len()
+        "formula coverage over {} cases: {covered:?}; without formula {unexplained:?}; ops {ops:?}",
+        cases.len()
     );
-    // No fixture build attacks with two weapons.
-    assert_eq!(hands, 0);
+    assert!(hands > 0, "no current build exercises both weapon passes");
     for stat in [
         "Life",
         "FireResist",
@@ -1460,8 +1507,6 @@ fn breakdown_formulas_end_at_the_displayed_value() {
     assert!(
         ailment_source_types > covered["IgniteDPS"] + covered["BleedDPS"] + covered["PoisonDPS"]
     );
-    // Every build that deals damage has its combined DPS explained.
-    assert!(covered["CombinedDPS"] >= 17 && covered["TotalDotDPS"] >= 17);
 }
 
 /// Cases the fixture builds do not contain: two weapons with different
@@ -1589,13 +1634,14 @@ fn breakdowns_merge_two_weapon_passes_and_show_the_reload() {
         &["TotalDotDPS", "CombinedDPS", "Accuracy"],
     );
 
-    // The grenade build's Crossbow Shot group fires a magazine, then reloads.
-    let code = std::fs::read_to_string(repo_data_root().join(
-        "../examples/demo-bd-test/builds/mercenary-gemling-legionnaire-explosive-grenade/code.txt",
-    ))
-    .unwrap();
-    let crossbow =
-        calculate(serde_json::json!({ "pob_code": code.trim(), "main_socket_group": 0 }));
+    // Crossbow Shot fires a magazine before reloading.
+    let crossbow = calculate(serde_json::json!({
+        "character": {"level": 50, "class_name": "Mercenary"},
+        "items": [{"slot": "weapon1", "text": "Rarity: MAGIC\nMakeshift Crossbow\nImplicits: 0\nAdds 10 to 30 Fire Damage"}],
+        "extra_modifiers": ["50% chance to Ignite", "25% increased Attack Damage"],
+        "socket_groups": [{"enabled": true, "slot": "weapon1",
+            "gems": [{"skill_id": "MeleeCrossbowPlayer", "level": 1}]}],
+    }));
     assert_eq!(crossbow["main_skill"]["skill_id"], "MeleeCrossbowPlayer");
     let tally = check(
         "crossbow",
@@ -1626,14 +1672,7 @@ fn breakdowns_merge_two_weapon_passes_and_show_the_reload() {
 #[test]
 fn breakdowns_cover_stats_aggregated_under_other_names() {
     ensure_data();
-    let builds = repo_data_root().join("../examples/demo-bd-test/builds");
-    let mut dirs: Vec<_> = std::fs::read_dir(&builds)
-        .expect("fixture builds")
-        .filter_map(|entry| Some(entry.ok()?.path()))
-        .filter(|dir| dir.join("code.txt").is_file())
-        .collect();
-    dirs.sort();
-    assert!(!dirs.is_empty());
+    let dirs = current_builds::directories();
     let expected = [
         "Life",
         "Mana",
@@ -1683,23 +1722,21 @@ fn breakdowns_cover_stats_aggregated_under_other_names() {
                 dir.display()
             );
         }
-        // Chaos resistance is displayed with PoB2's value.
-        // The PoB2 export contains `Infinity` / `NaN` literals, which are not JSON.
-        let meta = std::fs::read_to_string(dir.join("meta.json"))
+
+        let xml = pobr_build::decode_pob_code(code.trim()).unwrap();
+        let reference = pobr_build::import_build(&xml)
             .unwrap()
-            .replace("-Infinity", "-1e308")
-            .replace("Infinity", "1e308")
-            .replace("NaN", "0");
-        let meta: Value = serde_json::from_str(&meta).unwrap();
-        if let Some(golden) = meta["player_stats"]["ChaosResist"].as_f64() {
-            let shown = stats
-                .iter()
-                .find(|s| s["id"] == "ChaosResist")
-                .unwrap_or_else(|| panic!("{}: ChaosResist not displayed", dir.display()))["value"]
-                .as_f64()
-                .unwrap();
-            assert_eq!(shown, golden, "{}: ChaosResist", dir.display());
-        }
+            .report
+            .reference_stats;
+        let shown = stats.iter().find(|row| row["id"] == "ChaosResist").unwrap()["value"]
+            .as_f64()
+            .unwrap();
+        assert_eq!(
+            shown,
+            reference["ChaosResist"],
+            "{}: ChaosResist",
+            dir.display()
+        );
     }
     for stat in expected {
         assert!(
@@ -1710,21 +1747,22 @@ fn breakdowns_cover_stats_aggregated_under_other_names() {
 }
 
 #[test]
-fn calculate_build_json_main_group_override_changes_output() {
+fn calculate_build_json_extra_modifier_changes_energy_shield() {
     ensure_data();
     let base: Value = serde_json::from_str(
         &pobr_wasm::calculate_build_json(
-            &serde_json::json!({ "pob_code": demo_code() }).to_string(),
+            &serde_json::json!({ "pob_code": current_builds::code(current_builds::ICE_NOVA) })
+                .to_string(),
         )
         .expect("baseline"),
     )
     .unwrap();
-    // Injecting an extra mod line should change the output (the demo build
-    // is CI/ES-based, verified with an ES mod line).
+    // Injecting an extra mod line should change the output (the imported build
+    // has gear that grants Energy Shield).
     let overridden: Value = serde_json::from_str(
         &pobr_wasm::calculate_build_json(
             &serde_json::json!({
-                "pob_code": demo_code(),
+                "pob_code": current_builds::code(current_builds::ICE_NOVA),
                 "extra_modifiers": ["100% increased maximum Energy Shield"],
             })
             .to_string(),
@@ -1755,7 +1793,13 @@ fn calculate_build_json_main_group_override_changes_output() {
 #[test]
 fn imported_group_main_skill_survives_materialization_and_export() {
     ensure_data();
-    let xml = include_str!("../../../crates/pobr-build/tests/fixtures/coc_cast_on_crit.xml");
+    let xml = r#"<PathOfBuilding2>
+<Build level="80" className="Witch" mainSocketGroup="1"/>
+<Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="3">
+<Gem skillId="ArmourBreakerPlayer" level="10" enabled="true"/>
+<Gem skillId="MetaCastOnCritPlayer" level="10" enabled="true"/>
+<Gem skillId="FireballPlayer" level="10" enabled="true"/>
+</Skill></SkillSet></Skills></PathOfBuilding2>"#;
     let code = pobr_build::encode_pob_code(xml).unwrap();
     let decoded: Value =
         serde_json::from_str(&pobr_wasm::decode_build_json(&code).unwrap()).unwrap();
@@ -2097,8 +2141,18 @@ fn gem_catalog_links_secondary_skills_without_adding_picker_entries() {
 #[test]
 fn quest_reward_override_applies_to_imported_build() {
     ensure_data();
+    let code = pobr_build::encode_pob_code(
+        r#"<PathOfBuilding2>
+<Build level="80" className="Witch"/>
+<Config activeConfigSet="1"><ConfigSet id="1">
+<Input name="questAct 1FreythornKing In The Mists" boolean="true"/>
+<Input name="questAct 3Azak BogIgnagduk" boolean="true"/>
+<Input name="questInterlude 3Kriar VillageLythara" boolean="true"/>
+</ConfigSet></Config></PathOfBuilding2>"#,
+    )
+    .unwrap();
     let spirit_with = |config_inputs: Value| -> f64 {
-        let mut request = serde_json::json!({ "pob_code": demo_code() });
+        let mut request = serde_json::json!({ "pob_code": code });
         if !config_inputs.is_null() {
             request["config_inputs"] = config_inputs;
         }
@@ -2121,11 +2175,10 @@ fn quest_reward_override_applies_to_imported_build() {
         "questAct 3Azak BogIgnagduk": false,
         "questInterlude 3Kriar VillageLythara": false,
     }));
-    // The three Spirit quests total +100 base (when the inc multiplier is >= 0, the delta is never less than 100).
-    assert!(
-        granted - opted_out >= 99.0,
-        "quest opt-out should drop Spirit (granted={granted} opted_out={opted_out})"
-    );
+    // The three Spirit quests grant 100 base Spirit. The output floors the
+    // available pool at one when all three are disabled.
+    assert_eq!(granted, 100.0);
+    assert_eq!(opted_out, 1.0);
 }
 
 /// The flask/charm override channel: `flasks` wholesale replaces
@@ -2448,6 +2501,123 @@ fn skill_metrics_retains_utility_and_unavailable_skills() {
 }
 
 #[test]
+fn exporter_events_keep_their_selection_and_report_only_static_values() {
+    ensure_data();
+    let xml = r#"<PathOfBuilding2>
+<Build level="80" className="Witch" mainSocketGroup="1"/>
+<Skills activeSkillSet="1"><SkillSet id="1">
+  <Skill enabled="true" source="Thorns" mainActiveSkill="1" includeInFullDPS="true">
+    <Gem skillId="ThornsPlayer" level="1" quality="0" enabled="true"/>
+  </Skill>
+  <Skill enabled="true" source="Explode">
+    <Gem skillId="EnemyExplode" level="1" quality="0" enabled="true"/>
+  </Skill>
+  <Skill enabled="true"><Gem skillId="FireballPlayer" level="20"/></Skill>
+  <Skill enabled="true"><Gem skillId="ThornsPlayer" level="1"/></Skill>
+  <Skill enabled="true" source="Thorns">
+    <Gem skillId="ThornsPlayer" gemId="Metadata/Items/Gem/SkillGemFireball" level="1"/>
+  </Skill>
+</SkillSet></Skills></PathOfBuilding2>"#;
+    let code = pobr_build::encode_pob_code(xml).unwrap();
+    let request = serde_json::json!({
+        "pob_code": code,
+        "breakdowns": [],
+        "full_dps": true,
+        "config_inputs": {"conditionEnemyCursed": true},
+        "extra_modifiers": [
+            "20 to 40 Physical Thorns damage",
+            "50% increased Thorns Damage",
+            "100% increased Spell Damage",
+            "Cursed Enemies killed by you, or by Allies in your Presence, have a 33% chance to explode, dealing a quarter of their maximum Life as Chaos damage",
+            "Unrecognised diagnostic test modifier"
+        ]
+    });
+    let metrics = |request: &Value| -> Value {
+        serde_json::from_str(&pobr_wasm::skill_metrics_json(&request.to_string()).unwrap()).unwrap()
+    };
+    let calculate = |request: &Value| -> Value {
+        serde_json::from_str(&pobr_wasm::calculate_build_json(&request.to_string()).unwrap())
+            .unwrap()
+    };
+    let report = metrics(&request);
+    let rows = report["skills"].as_array().unwrap();
+    assert_eq!(rows.len(), 5);
+    for (index, kind) in [(0, "thorns"), (1, "enemy_explode")] {
+        let row = &rows[index];
+        assert_eq!(row["group_index"], index);
+        assert_eq!(row["active_skill_index"], 1);
+        assert_eq!(row["status"], "event");
+        assert_eq!(row["event"]["kind"], kind);
+        assert!(row["metrics"].is_null());
+        assert!(row["error"].is_null());
+        assert!(
+            row["unsupported_modifiers"]
+                .as_array()
+                .unwrap()
+                .contains(&Value::from("Unrecognised diagnostic test modifier"))
+        );
+    }
+    assert_eq!(rows[0]["event"]["average_hit"], 45.0);
+    assert_eq!(rows[1]["event"]["chance_percent"], 33.0);
+    assert!(rows[2]["metrics"]["combined_dps"].as_f64().unwrap() > 0.0);
+    for row in &rows[3..] {
+        assert_eq!(row["status"], "unavailable");
+        assert!(row.get("event").is_none());
+        assert!(
+            row["error"]
+                .as_str()
+                .unwrap()
+                .contains("Cannot resolve effect")
+        );
+    }
+
+    let thorns = calculate(&request);
+    assert_eq!(thorns["main_event"]["group_index"], 0);
+    assert_eq!(thorns["main_event"]["skill_id"], "ThornsPlayer");
+    assert_eq!(thorns["main_event"]["event"], rows[0]["event"]);
+    assert!(thorns["main_skill"].is_null());
+    assert_eq!(thorns["full_dps"]["dps"], 0.0);
+    assert!(thorns["full_dps"]["skills"][0]["error"].is_null());
+
+    let mut explode_request = request.clone();
+    explode_request["main_socket_group"] = 1.into();
+    let explode = calculate(&explode_request);
+    assert!(explode["main_skill"].is_null());
+    assert_eq!(explode["main_event"]["group_index"], 1);
+    assert_eq!(explode["main_event"]["event"], rows[1]["event"]);
+    explode_request["config_inputs"]["conditionEnemyCursed"] = false.into();
+    assert!(
+        metrics(&explode_request)["skills"][1]["event"]
+            .get("chance_percent")
+            .is_none()
+    );
+
+    let decoded: Value =
+        serde_json::from_str(&pobr_wasm::decode_build_json(&code).unwrap()).unwrap();
+    let groups: Vec<_> = decoded["socket_groups"].as_array().unwrap()[..3]
+        .iter()
+        .cloned()
+        .map(|mut group| {
+            group.as_object_mut().unwrap().remove("active_skill_id");
+            group
+        })
+        .collect();
+    let export = pobr_wasm::encode_build_json(
+        &serde_json::json!({
+            "character": decoded["character"],
+            "socket_groups": groups,
+            "main_socket_group": 0,
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let mut reimport = request;
+    reimport["pob_code"] = export.into();
+    assert_eq!(calculate(&reimport)["main_event"], thorns["main_event"]);
+    assert_eq!(metrics(&reimport)["skills"].as_array().unwrap().len(), 3);
+}
+
+#[test]
 fn unmodelled_meta_trigger_has_structured_main_and_per_skill_limits() {
     ensure_data();
     // The same socketed-host fixtures as pobr-build's energy_triggers suite.
@@ -2617,10 +2787,13 @@ fn unmodelled_meta_trigger_has_structured_main_and_per_skill_limits() {
 #[test]
 fn encode_build_roundtrip_matches_direct_calculation() {
     ensure_data();
-    // Build a "full override" request from the real demo build's decoded
+    // Build a "full override" request from the current reference build's decoded
     // result (including a manually-added item).
-    let decoded: Value =
-        serde_json::from_str(&pobr_wasm::decode_build_json(&demo_code()).expect("decode")).unwrap();
+    let decoded: Value = serde_json::from_str(
+        &pobr_wasm::decode_build_json(&current_builds::code(current_builds::FROST_BOMB))
+            .expect("decode"),
+    )
+    .unwrap();
     let ch = &decoded["character"];
     let items: Vec<Value> = decoded["items"]["equipped"]
         .as_array()
@@ -2932,30 +3105,45 @@ fn attribute_choice_changes_derived_stats() {
     );
 }
 
-/// China-server `.build` file import: decoding a real sample (passive slug
-/// mapping / gem effect mapping / Simplified Chinese equipment mod lines)
-/// -> directly calculable.
+/// The current WeGame document maps Chinese equipment, passives and skills into a calculation request.
 #[test]
 fn decode_cn_build_file_and_calculate() {
     ensure_data();
-    let path = repo_data_root().join("../examples/build-file/召唤奥黛丽黑本.build");
-    let content = std::fs::read_to_string(path).expect("read .build");
+    let content = serde_json::json!({
+        "format": "wegame", "version": 1,
+        "role": {"level": 85, "class_name": "Stormweaver"},
+        "equipments": [{
+            "baseType": "Twig Focus", "name": "Fixture Focus", "frameType": 2,
+            "inventoryId": "Offhand", "properties": [{"type": 18, "values": [["100", 1]]}],
+            "explicitMods": ["[EnergyShield|能量护盾]提高 50%"]
+        }],
+        "talent_tree": {"hashes": [3936], "quest_stats": []},
+        "jewel_data": "[]",
+        "skills": [{"baseType": "冰霜射击", "support": false, "properties": [{"type": 5, "values": [["12", 0]]}]}],
+    }).to_string();
     let decoded: Value =
         serde_json::from_str(&pobr_wasm::decode_build_file_json(&content).expect("decode .build"))
             .expect("valid json");
     // The shape is isomorphic to decode_build_json's.
     assert_eq!(decoded["character"]["class_name"], "Sorceress");
-    assert_eq!(decoded["character"]["level"], 98);
-    assert!(decoded["tree"]["allocated_nodes"].as_array().unwrap().len() > 100);
-    let groups = decoded["socket_groups"].as_array().unwrap();
-    assert!(groups.len() >= 10, "groups={}", groups.len());
-    assert!(
-        groups
-            .iter()
-            .all(|g| !g["gems"].as_array().unwrap().is_empty())
+    assert_eq!(decoded["character"]["level"], 85);
+    assert_eq!(
+        decoded["tree"]["allocated_nodes"],
+        serde_json::json!([3936])
     );
+    let groups = decoded["socket_groups"].as_array().unwrap();
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0]["gems"][0]["skill_id"], "IceShotPlayer");
+    assert_eq!(groups[0]["gems"][0]["level"], 12);
     let items = decoded["items"]["equipped"].as_array().unwrap();
-    assert!(items.len() >= 10, "items={}", items.len());
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["slot"], "weapon2");
+    assert!(
+        items[0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("50% increased Energy Shield")
+    );
 
     // Calculate directly from the decoded output (Simplified Chinese mod lines go through the translation layer): Life/ES should be positive.
     let request = serde_json::json!({
@@ -3032,7 +3220,7 @@ fn attribution_json_shape() {
     ensure_data();
     let fields = ["Life", "EnergyShield", "Evasion", "TotalDPS"];
     let request = serde_json::json!({
-        "request": { "pob_code": demo_code() },
+        "request": { "pob_code": current_builds::code(current_builds::FROST_BOMB) },
         "fields": fields,
     })
     .to_string();
@@ -3057,18 +3245,10 @@ fn attribution_json_shape() {
 
 #[test]
 fn memory_backend_matches_dir_backend() {
-    // The GameData in-memory backend (the wasm data-injection path)
-    // must cover both the historical golden and the current data producer.
+    // Compare the two runtime backends over different classes and gear.
     let mut requests = Vec::new();
-    for fixture in [
-        "monk-invoker-frost-bomb",
-        "sorceress-stormweaver-comet",
-        "mercenary-gemling-legionnaire-explosive-grenade",
-    ] {
-        let code = std::fs::read_to_string(repo_data_root().join(format!(
-            "../examples/demo-bd-test/builds/{fixture}/code.txt"
-        )))
-        .expect("read demo code");
+    for fixture in current_builds::BENCHMARK_BUILDS {
+        let code = current_builds::code(fixture);
         let decoded: Value =
             serde_json::from_str(&pobr_wasm::decode_build_json(&code).expect("decode")).unwrap();
         for quality in [0, 19, 20] {
@@ -3289,7 +3469,7 @@ fn walk_files(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
 #[test]
 fn materialized_request_matches_pob_code_calculation() {
     ensure_data();
-    let code = demo_code();
+    let code = current_builds::code(current_builds::FROST_BOMB);
     let via_code: Value = serde_json::from_str(
         &pobr_wasm::calculate_build_json(&serde_json::json!({ "pob_code": code }).to_string())
             .expect("calc via code"),
@@ -3523,9 +3703,22 @@ fn structured_errors_and_item_degrade() {
 #[test]
 fn pob_code_request_reports_an_item_the_code_lost() {
     ensure_data();
-    let xml = pobr_build::decode_pob_code(&demo_code()).unwrap();
-    // Item 2 is in the Gloves slot of the demo code.
-    let gloves = xml.find("<Item id=\"2\">").expect("item 2");
+    let xml =
+        pobr_build::decode_pob_code(&current_builds::code(current_builds::FROST_BOMB)).unwrap();
+    let glove_slot = xml
+        .lines()
+        .find(|line| line.contains(r#"name="Gloves""#))
+        .unwrap();
+    let glove_id = glove_slot
+        .split(r#"itemId=""#)
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap();
+    let gloves = xml
+        .find(&format!(r#"<Item id="{glove_id}""#))
+        .expect("gloves item");
     let broken = format!(
         "{}{}",
         &xml[..gloves],
@@ -3546,7 +3739,9 @@ fn pob_code_request_reports_an_item_the_code_lost() {
     let replaced = calculate(serde_json::json!({ "pob_code": code, "items": [] }));
     assert_eq!(replaced["item_errors"], serde_json::json!([]));
 
-    let intact = calculate(serde_json::json!({ "pob_code": demo_code() }));
+    let intact = calculate(
+        serde_json::json!({ "pob_code": current_builds::code(current_builds::FROST_BOMB) }),
+    );
     assert_eq!(intact["item_errors"], serde_json::json!([]));
 }
 
@@ -3623,9 +3818,11 @@ fn response_cache_ignores_irrelevant_skill_selection() {
 /// A real single-set build: exactly one fully-exempt Default loadout, marked as currently selected.
 #[test]
 fn real_build_exposes_a_single_default_loadout() {
-    let json: Value =
-        serde_json::from_str(&pobr_wasm::decode_build_json(&demo_code()).expect("decode"))
-            .expect("valid json");
+    let json: Value = serde_json::from_str(
+        &pobr_wasm::decode_build_json(&current_builds::code(current_builds::FROST_BOMB))
+            .expect("decode"),
+    )
+    .expect("valid json");
 
     let loadouts = json["loadouts"].as_array().expect("loadouts array");
     assert_eq!(loadouts.len(), 1);
@@ -3646,12 +3843,12 @@ fn switching_loadout_changes_tree_and_skills() {
     let xml = r#"<PathOfBuilding2>
   <Build level="1" className="Witch"/>
   <Tree activeSpec="1">
-    <Spec title="早期 {a}" nodes="1,2" treeVersion="0_5"/>
-    <Spec title="后期 {b}" nodes="3,4,5" treeVersion="0_5"/>
+    <Spec title="早期 {a}" nodes="3936,46325" treeVersion="1_0"/>
+    <Spec title="后期 {b}" nodes="770,2491,7960" treeVersion="1_0"/>
   </Tree>
   <Skills activeSkillSet="1">
-    <SkillSet id="1" title="起手 {a}"><Skill enabled="true"><Gem skillId="Fireball" gemId="Metadata/Items/Gems/SkillGemFireball" level="1" quality="0" enabled="true"/></Skill></SkillSet>
-    <SkillSet id="2" title="成型 {b}"><Skill enabled="true"><Gem skillId="Firestorm" gemId="Metadata/Items/Gems/SkillGemFirestorm" level="1" quality="0" enabled="true"/></Skill></SkillSet>
+    <SkillSet id="1" title="起手 {a}"><Skill enabled="true"><Gem skillId="FireballPlayer" gemId="Metadata/Items/Gems/SkillGemFireball" level="1" quality="0" enabled="true"/></Skill></SkillSet>
+    <SkillSet id="2" title="成型 {b}"><Skill enabled="true"><Gem skillId="FirestormPlayer" gemId="Metadata/Items/Gems/SkillGemFirestorm" level="1" quality="0" enabled="true"/></Skill></SkillSet>
   </Skills>
   <Items activeItemSet="1">
     <ItemSet id="1" title="便宜 {a}"/>
@@ -3691,7 +3888,7 @@ fn switching_loadout_changes_tree_and_skills() {
     assert_eq!(second["active_loadout"], 1);
     let gem = &second["socket_groups"][0]["gems"][0]["skill_id"];
     assert_eq!(
-        gem, "Firestorm",
+        gem, "FirestormPlayer",
         "the skill set should switch with the group"
     );
 
@@ -3707,8 +3904,8 @@ fn switching_loadout_changes_tree_and_skills() {
 const EXPORT_BASE: &str = r#"<PathOfBuilding2>
   <Build level="20" className="Witch" ascendClassName="Infernalist" mainSocketGroup="1"/>
   <Tree activeSpec="2">
-    <Spec title="A" nodes="1,2" treeVersion="0_5"/>
-    <Spec title="B" nodes="3,4" treeVersion="0_5"/>
+    <Spec title="A" nodes="3936,46325" treeVersion="1_0"/>
+    <Spec title="B" nodes="770,2491" treeVersion="1_0"/>
   </Tree>
   <Skills activeSkillSet="2">
     <SkillSet id="1" title="A"><Skill enabled="true"><Gem skillId="SparkPlayer" gemId="Metadata/Items/Gems/SkillGemSpark" level="1" quality="0" enabled="true"/></Skill></SkillSet>
@@ -4050,16 +4247,19 @@ fn exporting_second_loadout_preserves_set_identity_and_item_references() {
     let request = serde_json::json!({
         "base_code": pobr_build::encode_pob_code(EXPORT_BASE).unwrap(),
         "character": { "level": 90, "class_name": "Witch" },
-        "allocated_nodes": [9],
+        "allocated_nodes": [7960],
         "socket_groups": [{ "gems": [{ "skill_id": "FireballPlayer", "level": 5 }] }],
         "items": [{ "slot": "ring1", "text": ring }],
-        "jewels": [{ "socket_node": 9, "text": jewel }]
+        "jewels": [{ "socket_node": 7960, "text": jewel }]
     });
     let code = pobr_wasm::encode_build_json(&request.to_string()).unwrap();
     let decoded: Value =
         serde_json::from_str(&pobr_wasm::decode_build_json(&code).unwrap()).unwrap();
     assert_eq!(decoded["active_loadout"], 1);
-    assert_eq!(decoded["tree"]["allocated_nodes"], serde_json::json!([9]));
+    assert_eq!(
+        decoded["tree"]["allocated_nodes"],
+        serde_json::json!([7960])
+    );
     assert_eq!(
         decoded["socket_groups"][0]["gems"][0]["skill_id"],
         "FireballPlayer"
@@ -4086,7 +4286,10 @@ fn exporting_second_loadout_preserves_set_identity_and_item_references() {
         .unwrap(),
     )
     .unwrap();
-    assert_eq!(other["tree"]["allocated_nodes"], serde_json::json!([1, 2]));
+    assert_eq!(
+        other["tree"]["allocated_nodes"],
+        serde_json::json!([3936, 46325])
+    );
     assert_eq!(
         other["socket_groups"][0]["gems"][0]["skill_id"],
         "SparkPlayer"
@@ -4112,12 +4315,12 @@ fn exporting_a_multi_loadout_build_keeps_the_other_sets() {
     let base_xml = r#"<PathOfBuilding2>
   <Build level="1" className="Witch"/>
   <Tree activeSpec="1">
-    <Spec title="早期 {a}" nodes="1,2" treeVersion="0_5"/>
-    <Spec title="后期 {b}" nodes="3,4,5" treeVersion="0_5"/>
+    <Spec title="早期 {a}" nodes="3936,46325" treeVersion="1_0"/>
+    <Spec title="后期 {b}" nodes="770,2491,7960" treeVersion="1_0"/>
   </Tree>
   <Skills activeSkillSet="1">
-    <SkillSet id="1" title="早期 {a}"><Skill enabled="true"><Gem skillId="Fireball" gemId="Metadata/Items/Gems/SkillGemFireball" level="1" quality="0" enabled="true"/></Skill></SkillSet>
-    <SkillSet id="2" title="后期 {b}"><Skill enabled="true"><Gem skillId="Firestorm" gemId="Metadata/Items/Gems/SkillGemFirestorm" level="1" quality="0" enabled="true"/></Skill></SkillSet>
+    <SkillSet id="1" title="早期 {a}"><Skill enabled="true"><Gem skillId="FireballPlayer" gemId="Metadata/Items/Gems/SkillGemFireball" level="1" quality="0" enabled="true"/></Skill></SkillSet>
+    <SkillSet id="2" title="后期 {b}"><Skill enabled="true"><Gem skillId="FirestormPlayer" gemId="Metadata/Items/Gems/SkillGemFirestorm" level="1" quality="0" enabled="true"/></Skill></SkillSet>
   </Skills>
   <Items activeItemSet="1">
     <ItemSet id="1" title="早期 {a}"/>
@@ -4129,7 +4332,7 @@ fn exporting_a_multi_loadout_build_keeps_the_other_sets() {
     // Edit the current set (change the tree), export with base_code.
     let req = serde_json::json!({
         "character": { "level": 1, "class_name": "Witch" },
-        "allocated_nodes": [9, 9, 9],
+        "allocated_nodes": [15855, 45824],
         "base_code": base_code,
     })
     .to_string();
@@ -4154,11 +4357,11 @@ fn exporting_a_multi_loadout_build_keeps_the_other_sets() {
     }
     // The edit landed on the active set.
     assert!(
-        out_xml.contains(r#"nodes="9,9,9""#),
+        out_xml.contains(r#"nodes="15855,45824""#),
         "the edit was not written back: {out_xml}"
     );
     assert!(
-        out_xml.contains(r#"nodes="3,4,5""#),
+        out_xml.contains(r#"nodes="770,2491,7960""#),
         "the other tree set was overwritten"
     );
 
@@ -4189,8 +4392,8 @@ fn exporting_without_base_code_still_produces_a_single_set() {
 fn managing_loadouts_duplicates_renames_and_removes() {
     let xml = r#"<PathOfBuilding2>
   <Build level="1" className="Witch"/>
-  <Tree activeSpec="1"><Spec title="早期 {a}" nodes="1,2" treeVersion="0_5"/></Tree>
-  <Skills activeSkillSet="1"><SkillSet id="1" title="早期 {a}"><Skill enabled="true"><Gem skillId="Fireball" gemId="G" level="1" quality="0" enabled="true"/></Skill></SkillSet></Skills>
+  <Tree activeSpec="1"><Spec title="早期 {a}" nodes="3936,46325" treeVersion="1_0"/></Tree>
+  <Skills activeSkillSet="1"><SkillSet id="1" title="早期 {a}"><Skill enabled="true"><Gem skillId="FireballPlayer" gemId="Metadata/Items/Gems/SkillGemFireball" level="1" quality="0" enabled="true"/></Skill></SkillSet></Skills>
   <Items activeItemSet="1"><ItemSet id="1" title="早期 {a}"/></Items>
 </PathOfBuilding2>"#;
     let code = pobr_build::encode_pob_code(xml).expect("encode");
@@ -4277,19 +4480,21 @@ fn support_group_batch_preserves_order_and_rejects_unknown_skills() {
 }
 
 #[test]
-fn materialized_skill_form_and_historical_tree_match_import_and_export() {
+fn materialized_skill_form_and_current_tree_match_import_and_export() {
     let dir = repo_data_root().join(pobr_gamedata::data_version());
     pobr_wasm::init_data_from_dir(dir.to_str().unwrap()).unwrap();
+    let game = pobr_gamedata::GameData::new(&dir);
+    let tree_version = game.tree_version().unwrap();
     let original = serde_json::json!({
         "character": { "class_name": "Witch", "level": 80 },
-        "tree_version": "0_1",
+        "tree_version": tree_version,
         "allocated_nodes": [770],
         "socket_groups": [{ "gems": [{ "skill_id": "IceNovaPlayer", "level": 20, "quality": 0, "stat_set_index": 2 }] }],
     });
     let code = pobr_wasm::encode_build_json(&original.to_string()).unwrap();
     let decoded: Value =
         serde_json::from_str(&pobr_wasm::decode_build_json(&code).unwrap()).unwrap();
-    assert_eq!(decoded["tree"]["tree_version"], "0_1");
+    assert_eq!(decoded["tree"]["tree_version"], tree_version);
     assert_eq!(decoded["socket_groups"][0]["gems"][0]["stat_set_index"], 2);
     let mut groups = decoded["socket_groups"].clone();
     for group in groups.as_array_mut().unwrap() {
@@ -4331,7 +4536,7 @@ fn materialized_skill_form_and_historical_tree_match_import_and_export() {
     assert_ne!(stat(&calc(&primary), "TotalDPS"), stat(&actual, "TotalDPS"));
     let mut current_tree = request.clone();
     current_tree.as_object_mut().unwrap().remove("tree_version");
-    assert_ne!(stat(&calc(&current_tree), "Mana"), stat(&actual, "Mana"));
+    assert_eq!(calc(&current_tree), actual);
 
     let exported = pobr_wasm::encode_build_json(&request.to_string()).unwrap();
     assert_eq!(

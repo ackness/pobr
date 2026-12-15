@@ -93,6 +93,7 @@ fn apply_stolen_sight(env: &mut Env) {
 fn blind_percent(db: &ModDb, cfg: &CalcConfig) -> Option<f64> {
     if !db.flag(cfg, BLINDED)
         || db.flag(cfg, "BlindImmune")
+        || db.flag(cfg, "Condition:CannotBeBlinded")
         || db
             .named("Evasion")
             .any(|modifier| modifier.source.as_deref() == Some(BLIND_SOURCE))

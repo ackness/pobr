@@ -7,11 +7,9 @@ import { waitForPageTransition } from './navigation';
 import { bdLibraryButton, busy, pageLink } from './shell';
 import { goTo, importBuild } from './skillsAndCalcs';
 import { SMOKE } from './tags';
+import { currentBuild } from './currentBuild';
 
-const demoCode = readFileSync(
-  new URL('../../examples/demo-bd-test/builds/monk-invoker-frost-bomb/code.txt', import.meta.url),
-  'utf8',
-).trim();
+const frostBomb = currentBuild('frostBomb');
 
 function baselineCspHeader(): string {
   const headers = readFileSync(new URL('../public/_headers', import.meta.url), 'utf8');
@@ -85,7 +83,7 @@ test('live CSP from public/_headers allows WASM boot and navigation without viol
     });
   });
 
-  await importBuild(page, demoCode);
+  await importBuild(page, frostBomb);
   await expect(busy(page)).toHaveCount(0, { timeout: 90_000 });
   // Exercise lazy-loaded OpenCC chunks under the live CSP before navigating back in English.
   await setLanguage(page, 'zh-TW');
@@ -105,7 +103,7 @@ test('live CSP from public/_headers allows WASM boot and navigation without viol
 
 test('core workspace views pass axe-core WCAG 2.2 AA checks', SMOKE, async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await importBuild(page, demoCode);
+  await importBuild(page, frostBomb);
   await analyzeView(page, 'Overview');
   await setLanguage(page, 'zh-CN');
   await analyzeView(page, 'Overview (zh-CN)');

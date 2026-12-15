@@ -9,7 +9,6 @@ use std::rc::Rc;
 
 use pobr_build::planner_file::{
     PlannerError, apply_planner_import, encode_planner_files, parse_planner_file,
-    project_legacy_input,
 };
 use pobr_build::{BuildData, encode_pob_code};
 use pobr_gamedata::{GameData, current_data_dir};
@@ -50,16 +49,7 @@ fn export_roundtrips_through_planner_parse_and_projection() {
     assert_eq!(out["warnings"], json!([]));
     let file: Value = serde_json::from_str(out["files"][0]["content"].as_str().unwrap()).unwrap();
 
-    // The export is a valid planner document, and the projection carries the
-    // facts the legacy decode resolves (ids only, no levels or weapon sets).
-    let parsed = parse_planner_file::<String>(&file).unwrap();
-    let legacy = project_legacy_input(&parsed);
-    assert_eq!(legacy["items"], json!([]));
-    assert_eq!(legacy["ascendancy"], json!("Ranger1"));
-    let passives = legacy["passives"].as_array().unwrap();
-    assert_eq!(passives.len(), 2);
-    assert!(passives.iter().all(|p| p.get("weapon_set").is_none()));
-    assert_eq!(legacy["skills"][0]["id"], file["skills"][0]["id"]);
+    parse_planner_file::<String>(&file).unwrap();
 
     // Planner facts survive in the export: weapon sets, gem hints, attribute choice.
     let active = file["passives"]
@@ -81,6 +71,42 @@ fn export_roundtrips_through_planner_parse_and_projection() {
         json!("Level 17, 12% Quality")
     );
     assert_eq!(file["skills"][0]["weapon_set"], json!(0));
+}
+
+#[test]
+fn active_spec_identity_and_variant_loss_reported_on_planner_export() {
+    let xml = r#"<PathOfBuilding2><Build level="95" className="Mercenary" ascendClassName="Witchhunter"/>
+<Tree activeSpec="2">
+  <Spec title="First" treeVersion="1_0" nodes="" classInternalId="9" ascendancyInternalId="Mercenary2"/>
+  <Spec title="Second" treeVersion="1_0" nodes="60287" classId="9" ascendClassId="3" classInternalId="9" ascendancyInternalId="Mercenary3">
+    <Overrides><VariantOverride nodeId="60287" effectId="37397"/></Overrides>
+  </Spec>
+</Tree></PathOfBuilding2>"#;
+    let code = encode_pob_code(xml).unwrap();
+    let out = export(&code, json!({}));
+    let file: Value = serde_json::from_str(out["files"][0]["content"].as_str().unwrap()).unwrap();
+    assert_eq!(file["ascendancy"], "Mercenary3");
+    assert_eq!(file["passives"][0]["id"], "AscendancyMercenary3Notable2");
+    assert!(file["passives"][0].get("additional_text").is_none());
+    assert_eq!(
+        out["warnings"],
+        json!([
+            "Domain export: passive 60287 variant 37397 was omitted because planner .build cannot encode it."
+        ])
+    );
+    let all = export(&code, json!({"all_loadouts": true}));
+    let files = all["files"].as_array().unwrap();
+    assert_eq!(files.len(), 2);
+    for (file, ascendancy) in files.iter().zip(["Mercenary2", "Mercenary3"]) {
+        let file: Value = serde_json::from_str(file["content"].as_str().unwrap()).unwrap();
+        assert_eq!(file["ascendancy"], ascendancy);
+    }
+    assert_eq!(
+        all["warnings"],
+        json!([
+            "Domain export - Second: passive 60287 variant 37397 was omitted because planner .build cannot encode it."
+        ])
+    );
 }
 
 #[test]
@@ -108,7 +134,7 @@ fn export_response_matches_recorded_bytes() {
 /// sets, attribute choices, gem hints and notes land exactly where the WASM
 /// contract expects them.
 #[test]
-fn apply_overlays_planner_facts_onto_legacy_output() {
+fn apply_overlays_planner_facts_onto_planner_output() {
     let (data, _) = setup();
     let file = json!({
         "name": "Overlay",
@@ -126,7 +152,7 @@ fn apply_overlays_planner_facts_onto_legacy_output() {
         "inventory_slots": [{"inventory_id": "Weapon1", "slot_x": 1, "unique_name": "Hint bow"}]
     });
     let parsed = parse_planner_file::<String>(&file).unwrap();
-    // A legacy decode-shaped output as the WASM legacy pipeline emits it for
+    // A planner output as the WASM pipeline emits it for
     // the projected input (items empty, gems at the 20/0 default).
     let mut out = json!({
         "character": {"level": 1},
@@ -164,7 +190,7 @@ fn apply_overlays_planner_facts_onto_legacy_output() {
 /// A malformed host output (missing the positions the overlay rewrites) is an
 /// internal error, never a panic in the domain.
 #[test]
-fn malformed_legacy_output_is_an_internal_error_not_a_panic() {
+fn malformed_planner_output_is_an_internal_error_not_a_panic() {
     let (data, _) = setup();
     let file = json!({"name": "Overlay"});
     let parsed = parse_planner_file::<String>(&file).unwrap();
@@ -176,7 +202,7 @@ fn malformed_legacy_output_is_an_internal_error_not_a_panic() {
     ] {
         let error = apply_planner_import::<String>(&mut out, &parsed, &file, &data).unwrap_err();
         assert!(
-            matches!(&error, PlannerError::Internal(message) if message.starts_with("legacy decode output")),
+            matches!(&error, PlannerError::Internal(message) if message.starts_with("planner decode output")),
             "{error}"
         );
     }
@@ -272,7 +298,7 @@ fn historical_trees_are_rejected_as_bad_requests() {
     )
     .unwrap_err();
     assert!(
-        matches!(&error, PlannerError::BadRequest(message) if message.contains("historical")),
+        matches!(&error, PlannerError::BadRequest(message) if message.contains("Unsupported passive tree")),
         "{error}"
     );
 }

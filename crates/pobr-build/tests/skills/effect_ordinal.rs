@@ -28,6 +28,59 @@ fn crossbow_display_order_selects_shot_before_ammo() {
 }
 
 #[test]
+fn shrapnel_trap_display_order_selects_damage_before_throw() {
+    let data = crate::test_data();
+    // GemEffects.GrantedEffectDisplayOrder for ShrapnelTrap is [1, 0].
+    for (ordinal, expected) in [(1, "ShrapnelTrapPlayer"), (2, "ShrapnelTrapThrowPlayer")] {
+        let build = parse_build(&format!(
+            r#"<PathOfBuilding2><Build className="Huntress" level="90" mainSocketGroup="1"/>
+<Skills><Skill mainActiveSkill="{ordinal}"><Gem gemId="Metadata/Items/Gems/SkillGemShrapnelTrap" skillId="ShrapnelTrapThrowPlayer" level="20"/></Skill></Skills>
+<Items activeItemSet="1"><Item id="1">Rarity: NORMAL
+Basket Trap
+</Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet></Items></PathOfBuilding2>"#
+        ))
+        .unwrap();
+        assert_eq!(
+            resolve_main_skill_selection(&build, data),
+            Some((0, ordinal, expected.into()))
+        );
+        let output = pobr_build::calculate_with_data(
+            &build,
+            data,
+            &pobr_build::DataOrchestratorOptions::default(),
+        )
+        .unwrap();
+        if ordinal == 1 {
+            assert!(output.dps.is_finite() && output.dps > 0.0);
+            assert!(output.action_rate.is_finite() && output.action_rate > 0.0);
+        } else {
+            assert_eq!(output.dps, 0.0);
+        }
+    }
+}
+
+#[test]
+fn trap_display_order_fallback_requires_the_original_effect_links() {
+    use pobr_rules::skill_env::EffectLookup;
+
+    let primary = "FreezingTrapThrowPlayer";
+    let mut link = crate::test_data().gem_effects[primary].clone();
+    link.granted_effect_display_order.clear();
+    let mut data = pobr_build::BuildData::empty();
+    data.gem_effects.insert(primary.into(), link.clone());
+    assert_eq!(data.effect_display_order(primary), &[1, 2, 0]);
+
+    link.granted_effect_display_order = vec![2, 0, 1];
+    data.gem_effects.insert(primary.into(), link.clone());
+    assert_eq!(data.effect_display_order(primary), &[2, 0, 1]);
+
+    link.granted_effect_display_order.clear();
+    link.additional_granted_effect_ids.swap(0, 1);
+    data.gem_effects.insert(primary.into(), link);
+    assert!(data.effect_display_order(primary).is_empty());
+}
+
+#[test]
 fn gem_base_id_resolves_before_a_renamed_gem_display_name() {
     let data = crate::test_data();
     let gem_id = "Metadata/Items/Gem/SkillGemGalvanicShards";

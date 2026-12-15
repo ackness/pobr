@@ -4,12 +4,7 @@
 //! validation) and the import/export interpretation live here. Inventory
 //! entries are hints, never complete item records.
 //!
-//! Import decodes **through** the legacy `.build` interpretation: the
-//! planner file is projected into a legacy-shaped document, the host
-//! decodes that with its shared legacy pipeline, and [`apply_planner_import`]
-//! overlays the planner-specific facts (weapon sets, attribute choices, gem
-//! level/quality hints, notes). Keeping the projection as data preserves
-//! the two formats' shared ID resolution instead of duplicating it.
+//! Import resolves current node and gem IDs, then applies explicit planner hints.
 
 use std::rc::Rc;
 
@@ -20,11 +15,13 @@ use serde_json::{Value, json};
 use crate::build::Build;
 use crate::build_data::BuildData;
 use crate::loadout::{LoadoutDecodeError, SetSelection, decode_selected_build, derive_loadouts};
-use crate::xml_build::{parse_build_sets, parse_notes, parse_raw_items_view};
+use crate::xml_build::{
+    parse_build_sets, parse_notes, parse_raw_items_view, resolve_spec_identity,
+};
 
 /// Errors of the planner interpretation. The variants carry the WASM
 /// contract's error classification (`decode_error` / `bad_request` /
-/// internal); `Host` wraps whatever the caller's data accessors or legacy
+/// internal); `Host` wraps whatever the caller's data accessors or planner
 /// decode pipeline return, so the adapter's own error type round-trips
 /// unchanged.
 #[derive(Debug, thiserror::Error)]
@@ -43,7 +40,7 @@ pub enum PlannerError<E = std::convert::Infallible> {
     /// Any other serialization or lookup failure (the contract's `internal`).
     #[error("{0}")]
     Internal(String),
-    /// The host pipeline's own error (legacy `.build` decode, data access).
+    /// The host pipeline's own error (data access).
     #[error("{0}")]
     Host(E),
 }
@@ -56,7 +53,7 @@ impl<E> From<String> for PlannerError<E> {
 
 #[derive(Debug, Deserialize)]
 #[serde(untagged)]
-enum Entry {
+pub(crate) enum Entry {
     Id(String),
     Object {
         id: String,
@@ -73,19 +70,22 @@ enum Entry {
 
 #[derive(Debug, Deserialize)]
 #[serde(untagged)]
-enum Interval {
+pub(crate) enum Interval {
     Level(u32),
     Range([u32; 2]),
 }
 
 impl Entry {
-    fn id(&self) -> &str {
+    pub(crate) fn id(&self) -> &str {
         match self {
             Self::Id(id) | Self::Object { id, .. } => id,
         }
     }
-    fn object(&self) -> Value {
-        json!({"id": self.id()})
+    pub(crate) fn supports(&self) -> &[Self] {
+        match self {
+            Self::Object { support_skills, .. } => support_skills,
+            Self::Id(_) => &[],
+        }
     }
     fn validate(&self) -> bool {
         match self {
@@ -131,15 +131,15 @@ struct InventoryHint {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PlannerFile {
-    name: String,
+    pub(crate) name: String,
     author: Option<String>,
     link: Option<String>,
     description: Option<String>,
-    ascendancy: Option<String>,
+    pub(crate) ascendancy: Option<String>,
     #[serde(default)]
-    passives: Vec<Entry>,
+    pub(crate) passives: Vec<Entry>,
     #[serde(default)]
-    skills: Vec<Entry>,
+    pub(crate) skills: Vec<Entry>,
     #[serde(default)]
     inventory_slots: Vec<InventoryHint>,
 }
@@ -165,27 +165,6 @@ pub fn parse_planner_file<E>(value: &Value) -> Result<PlannerFile, PlannerError<
     Ok(file)
 }
 
-/// Projects a validated planner file into the legacy `.build` document the
-/// host's shared legacy pipeline decodes. Equipment text is deliberately
-/// absent: planner inventory entries are hints only.
-pub fn project_legacy_input(file: &PlannerFile) -> Value {
-    let skills: Vec<_> = file
-        .skills
-        .iter()
-        .map(|e| {
-            let supports = match e {
-                Entry::Object { support_skills, .. } => {
-                    support_skills.iter().map(Entry::object).collect()
-                }
-                _ => Vec::new(),
-            };
-            json!({"id": e.id(), "support_skills": supports})
-        })
-        .collect();
-    json!({"name": file.name, "ascendancy": file.ascendancy,
-        "passives": file.passives.iter().map(Entry::object).collect::<Vec<_>>(), "skills": skills, "items": []})
-}
-
 /// Gem base metadata id -> the primary granted effect id (`.build` formats mix
 /// both `Gem`/`Gems` prefixes; normalized before looking up the skill_gems table).
 pub fn gem_granted_effect_id(data: &BuildData, gem_id: &str) -> Option<String> {
@@ -199,13 +178,7 @@ pub fn gem_granted_effect_id(data: &BuildData, gem_id: &str) -> Option<String> {
         .or_else(|| lookup(&gem_id.replace("/Gem/", "/Gems/")))
 }
 
-/// Applies the planner-specific facts onto the legacy pipeline's decoded
-/// output (`out`), in place: exclusive weapon-set nodes, attribute choices,
-/// gem level/quality hints, the import notes and the preserved source.
-///
-/// `out` must be the legacy `.build` decode of [`project_legacy_input`] for
-/// the same file — the socket-group alignment below zips the decoded groups
-/// against the file's skills in document order.
+/// Apply hints to the decoded current nodes and skill groups in document order.
 pub fn apply_planner_import<E>(
     out: &mut Value,
     file: &PlannerFile,
@@ -213,7 +186,7 @@ pub fn apply_planner_import<E>(
     data: &BuildData,
 ) -> Result<(), PlannerError<E>> {
     // The overlay rewrites these positions in place; verify the host output's
-    // shape up front instead of unwrapping per access (a malformed legacy
+    // shape up front instead of unwrapping per access (a malformed intermediate
     // output is a host bug — internal — never a panic in the domain).
     for (path, segments, is_array) in [
         (
@@ -239,7 +212,7 @@ pub fn apply_planner_import<E>(
         };
         if wrong_shape {
             return Err(PlannerError::Internal(format!(
-                "legacy decode output missing {path}"
+                "planner decode output missing {path}"
             )));
         }
     }
@@ -248,7 +221,7 @@ pub fn apply_planner_import<E>(
         .is_some_and(|groups| groups.iter().any(|group| !group["gems"].is_array()))
     {
         return Err(PlannerError::Internal(
-            "legacy decode output missing socket group gems".into(),
+            "planner decode output missing socket group gems".into(),
         ));
     }
     if out["tree"]["allocated_nodes"]
@@ -256,7 +229,7 @@ pub fn apply_planner_import<E>(
         .is_some_and(|ids| ids.iter().any(|id| !id.is_u64()))
     {
         return Err(PlannerError::Internal(
-            "legacy decode output has non-numeric allocated nodes".into(),
+            "planner decode output has non-numeric allocated nodes".into(),
         ));
     }
     let mut exclusive = [Vec::<u32>::new(), Vec::new()];
@@ -437,9 +410,9 @@ pub fn encode_planner_files<E>(
     }
     let map_decode_error = |error: LoadoutDecodeError| -> PlannerError<E> {
         match error {
-            LoadoutDecodeError::MissingConfig | LoadoutDecodeError::MissingSkill => {
-                PlannerError::BadRequest(error.to_string())
-            }
+            LoadoutDecodeError::Xml(crate::error::XmlError::UnsupportedTree(_))
+            | LoadoutDecodeError::MissingConfig
+            | LoadoutDecodeError::MissingSkill => PlannerError::BadRequest(error.to_string()),
             other => PlannerError::Decode(other.to_string()),
         }
     };
@@ -475,12 +448,11 @@ pub fn encode_planner_files<E>(
     let mut files = Vec::new();
     let mut warnings = Vec::new();
     for (index, (name, selection)) in selections.into_iter().enumerate() {
-        let (build, xml) =
+        let (mut build, xml) =
             decode_selected_build(&req.code, &selection).map_err(&map_decode_error)?;
-        let raw = parse_raw_items_view(&xml).map_err(|e| format!("parse items: {e}"))?;
         let file = export_build(
-            &build,
-            &raw,
+            &mut build,
+            &xml,
             &name,
             source.as_ref(),
             &mut warnings,
@@ -538,17 +510,19 @@ fn existing(source: Option<&Value>, collection: &str, id: &str) -> Value {
 }
 
 fn export_build<E>(
-    build: &Build,
-    raw: &crate::xml_build::RawItemsView,
+    build: &mut Build,
+    xml: &str,
     name: &str,
     source: Option<&Value>,
     warnings: &mut Vec<String>,
     data: &impl Fn() -> Result<Rc<BuildData>, E>,
     game: &impl Fn() -> Result<Rc<GameData>, E>,
 ) -> Result<Value, PlannerError<E>> {
+    let raw = parse_raw_items_view(xml).map_err(|e| format!("parse items: {e}"))?;
     let data = data().map_err(PlannerError::Host)?;
     let game = game().map_err(PlannerError::Host)?;
     let meta = game.passive_tree_meta().map_err(|e| e.to_string())?;
+    resolve_spec_identity(xml, &mut build.character, &meta.classes).map_err(|e| e.to_string())?;
     let current = game.tree_version()?;
     if build
         .tree_version
@@ -556,7 +530,7 @@ fn export_build<E>(
         .is_some_and(|v| v != "Default" && v != current)
     {
         return Err(PlannerError::BadRequest(
-            "The game planner uses the current passive tree; historical trees cannot be exported without conversion.".into(),
+            "The game planner supports only the current passive tree.".into(),
         ));
     }
     let mut out = json!({"name": name, "passives":[],"skills":[],"inventory_slots":[]});
@@ -576,6 +550,12 @@ fn export_build<E>(
         })
     {
         out["ascendancy"] = json!(asc.id);
+    }
+    for (node, effect) in &build.tree.variant_overrides {
+        warnings.push(format!(
+            "{name}: passive {} variant {effect} was omitted because planner .build cannot encode it.",
+            node.0
+        ));
     }
     let mut nodes: Vec<u32> = build.tree.allocated_nodes.iter().map(|n| n.0).collect();
     let exclusive: &[Vec<u32>; 2] = &raw.weapon_set_nodes;

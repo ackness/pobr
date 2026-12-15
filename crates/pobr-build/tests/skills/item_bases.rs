@@ -96,6 +96,98 @@ fn shield_local_defences_match_the_defence_panel_and_skill_scaling() {
 }
 
 #[test]
+fn hidden_weapon_splits_precede_the_local_physical_modifiers() {
+    let data = test_data();
+    let loaded = imported(
+        "Weapon 1",
+        "Rarity: MAGIC\nHeavy Infernal Crossbow\nQuality: 20\nImplicits: 1\n20% more Ignite duration\nAdds 31 to 52 Physical Damage\n100% increased Physical Damage",
+        "RapidShotPlayer",
+    );
+    let weapon = &loaded.items[&EquipmentSlot::Weapon1];
+    let local = weapon_item_contribution(weapon, data).unwrap();
+    // 29–164 base, 35% fire. Floor both ranges before local physical scaling.
+    assert!((local.phys_min - (18.0 + 31.0) * 2.0 * 1.2).abs() < 1e-8);
+    assert!((local.phys_max - (106.0 + 52.0) * 2.0 * 1.2).abs() < 1e-8);
+    let session = calculate_with_data_session(&loaded, data, &Default::default()).unwrap();
+    for (name, value) in [("FireDamageMin", 10.0), ("FireDamageMax", 57.0)] {
+        let rows = session.mods_named(name);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].value.as_number(), Some(value));
+    }
+    // Compare with a synthetic physical-only base and the same fire damage
+    // explicitly added to that weapon, through the full hit pipeline.
+    let mut plain = data.clone();
+    plain.intrinsic_weapon_damage.clear();
+    let base = plain
+        .base_items
+        .get_mut("Infernal Crossbow")
+        .unwrap()
+        .weapon
+        .as_mut()
+        .unwrap();
+    base.physical_min = 18;
+    base.physical_max = 106;
+    let mut control = loaded.clone();
+    control
+        .items
+        .get_mut(&EquipmentSlot::Weapon1)
+        .unwrap()
+        .modifier_texts
+        .push("Adds 10 to 57 Fire Damage".into());
+    let expected = calculate_with_data(&control, &plain, &Default::default()).unwrap();
+    assert!(session.output().dps > 0.0);
+    assert_eq!(session.output().dps, expected.dps);
+    assert_eq!(session.output().ignite_dps, expected.ignite_dps);
+}
+
+#[test]
+fn intrinsic_ranges_share_the_original_base_and_are_kept_out_of_spells() {
+    use pobr_data::constants::DamageType::{Chaos, Cold, Lightning};
+    use pobr_rules::skill_env::WeaponBaseLookup;
+    let data = test_data();
+    let staff = data
+        .intrinsic_damage("Runeforged Crescent Quarterstaff")
+        .unwrap();
+    assert_eq!(staff.physical, [0.0, 0.0]);
+    assert_eq!(
+        staff.other,
+        vec![(Cold, 38.0, 79.0), (Lightning, 38.0, 79.0)]
+    );
+    let bow = data.intrinsic_damage("Fanatic Bow").unwrap();
+    assert_eq!(bow.physical, [45.0, 75.0]);
+    assert_eq!(bow.other, vec![(Chaos, 28.0, 64.0)]);
+    let mixed = data.intrinsic_damage("Runeforged Sturdy Crossbow").unwrap();
+    assert_eq!(mixed.physical, [4.0, 40.0]);
+    assert_eq!(mixed.other, vec![(Lightning, 25.0, 297.0)]);
+    assert!(data.intrinsic_damage("Runemastered Torment Club").is_none());
+    let spell = imported(
+        "Weapon 1",
+        "Rarity: NORMAL\nFanatic Bow\nImplicits: 0",
+        "FireballPlayer",
+    );
+    let session = calculate_with_data_session(&spell, data, &Default::default()).unwrap();
+    assert!(session.mods_named("ChaosDamageMin").is_empty());
+}
+
+#[test]
+fn manifest_weapon_retains_intrinsic_damage_exactly_once() {
+    let data = test_data();
+    let run = |source, data: &pobr_build::BuildData| {
+        let b = imported("Weapon 1", source, "ManifestWeaponPlayer");
+        calculate_with_data(&b, data, &Default::default())
+            .unwrap()
+            .minions[0]
+            .dps
+    };
+    let mut plain = data.clone();
+    plain.intrinsic_weapon_damage.clear();
+    let item = "Rarity: NORMAL\nBolting Quarterstaff\nImplicits: 0";
+    let explicit = format!("{item}\nAdds 1 to 100 Lightning Damage");
+    assert!(run(item, data) > run(item, &plain));
+    assert_eq!(run(item, data), run(&explicit, &plain));
+}
+
+#[test]
 fn manifest_weapon_copies_a_magic_structured_hammer_and_its_local_damage() {
     let data = test_data();
     let magic_text = "Rarity: MAGIC\nSquire's Structured Hammer\nQuality: 20\nImplicits: 1\n40% chance to Daze on Hit\n16% increased Physical Damage\n+20 to Accuracy Rating";

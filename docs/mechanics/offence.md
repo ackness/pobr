@@ -18,7 +18,21 @@ Raise Shield 的说明 “Release immediately after Blocking when an enemy is cl
 
 [Parry 的天赋文本](https://poe2db.tw/us/Parry)中，命中范围与晕眩累积只属于 Parry 技能本身。当前规则按技能名匹配：`Parry Hit Area of Effect` 给 `AreaOfEffect`，`Parry has ... Stun Buildup` 给 `EnemyHeavyStunBuildup`，不会作用到其他技能。对应游戏 stat 为 `parry_hit_area_of_effect_+%`、`parry_stun_buildup_+%`，两条规则均为 `exporter: "absent"`。它们与“正在招架时”的防御、“成功招架后的下一次攻击”不同：后两类仍缺招架事件模型，台账保留 `unmodelled`。规则与回归见 `special_mods.json` 和 [passive_tree_coverage.rs](../../crates/pobr-build/tests/skills/passive_tree_coverage.rs)。
 
+## 武器基底的固有伤害
+
+通过 `BaseItemTypes` 的隐式词缀 ID 读取 `Mods` 中的 `local_weapon_implicit_hidden_*`。分配基础伤害时，各伤害类型都按原始上下限计算，各自向下取整。物理部分再加入本地物理点伤，应用本地物理增幅和品质。额外固定点伤按类型计入对应手。复制武器伤害的召唤物也使用这些范围。
+
+例如 Infernal Crossbow 的原始范围为 29–164，`CrossbowImplicitFireDamageAndIgniteDuration1` 指定其中 35% 为火焰伤害，得到物理 18–106、火焰 10–57。Fanatic Bow 的 `BowImplicitBaseChaosDamage3` 直接附加 28–64 混沌伤害，保留原物理范围。仅凭同名基底无法区分的符文锻造变种不推断伤害类型。
+
 ## 1.0 技能使用频率与冻结消耗
+
+国际服 1.0.0 的 `GrantedEffectsPerLevel` 在 `ReservationMultiplier` 后增加了一个毫秒字段。
+仅在核对游戏版本、列位置、类型和记录宽度后，打包器才将该列映射到
+`additional_weapon_base_attack_time_ms`。以 Sunder 为例，主波增加 700 毫秒，冲击波明确忽略该项。
+同名显式数值优先，已排除的继承值不进入子效果。不同等级的新增攻时若不一致，构建会报告错误。
+
+尖刺战吼（Earthshatter）品质按命中时已经存在的土柱数计算。配置中填入非负整数，
+以技能当前等级的土柱上限截断。默认按零根计算，不从使用频率推测。该增伤只用于击中，异常状态仍使用原始来源伤害。
 
 抑制灌注辅助（Inhibition）分别判断当前持有的元素灌注和技能能否消耗它。单元素辅助在持有指定灌注时，给另外两种元素的伤害各乘一次倍率。通用辅助按任意一种灌注生效一次。只有兼容的同组辅助能阻止消耗。若所选分段必须消耗受禁止的灌注，则改用基础分段并显示原因。电弧的额外伤害和连锁、烈焰之墙的附加闪电伤害也遵守对应消耗条件。
 
@@ -68,6 +82,12 @@ Brutality 的禁止元素／混沌 stat 经玩家和召唤生物共用映射进�
 
 ## 敌人抗性、曝露与承伤
 
+强效曝露只放大它所辅助的技能施加的曝露。每份来源先分别应用全局和本技能的倍率，再对同一元素取最高值。明确勾选敌人已有某元素的曝露时，另一武器组中已启用的技能也可能是先前施加它的来源。冰霜炸弹的脉冲按基础曝露计算，不推断此前的脉冲次数。仅携带另一组技能不会自动施放它，也不会自动建立油地面。
+
+1.0 的 Rakiata's Flow 仅在技能受强化时反转元素命中的敌人抗性。
+弹幕增益只有在当前攻击确实获得重复次数时才提供强化。配置中手动勾选的强化仅作用于选中的技能效果。
+两种来源同时有效时只反转一次。
+
 显式 `enemyFireResist`／`enemyColdResist`／`enemyLightningResist`／`enemyChaosResist` 替换对应敌人等级预设的基础抗性，包括明确填写的零；未填写的类型仍用预设。它们不是最终抗性覆盖，诅咒、曝露和其他增减仍正常生效。Rakiata 的反转只用于元素命中，持续伤害读取未反转的抗性。
 
 Dimensional Weakspot（2344，`treat_enemy_resistances_as_negated_on_elemental_damage_hit_%_chance`）让 15% 的元素命中反转抗性。普通命中与反转命中各自处理穿透和忽略抗性，再按概率汇总；穿透不能低于其下限，因此不能先平均抗性再穿透。敌人抗性 50%、穿透 8%、反转概率 15% 时，伤害倍率为 `0.85 × 0.58 + 0.15 × 1.5 = 0.718`。
@@ -80,9 +100,11 @@ The Coming Calamity 的敌人抗性覆盖保留 `EnemyInPresence` 条件，嵌�
 
 元素曝露在角色的防御算出之后归并（`calc::setup_env::reduce_enemy_exposure`，由 `perform` 调用）：Refraction III 的 “Banner applies {0}% Elemental Exposure per 1000 Armour”（`support_tempered_valour_banner_applies_%_elemental_exposure_per_1000_armour`，旗帜插下时）按角色护甲的每满 1000 点计，与其他曝露一起取最强的一份，再按敌人身上的曝露效果缩放。
 
-配置的 “Is the enemy Exposed to Fire?” 是角色自己施加的减益，只在角色能施加该元素的曝露时成立（条件 `CanApply<元素>Exposure`，`setup_env::with_exposure_sources`）：某个技能或辅助它的宝石施加曝露（`skill_env::groups_inflict_exposure`），角色有 “Inflict Fire Exposure on Hit” 这类词条，旗帜按护甲施加曝露，或敌人身上已有其他来源的曝露。
+配置的 “Is the enemy Exposed to Fire?” 表示角色已施加对应元素的曝露。它需要同元素的来源（条件 `CanApply<元素>Exposure`，`setup_env::with_exposure_sources`），可以是技能及其适用的辅助宝石、角色的击中曝露词条、旗帜或其它已生效的曝露。1.0 起未单独指定幅度的曝露基础值为 30%，早期版本为 20%。同一元素取最强的曝露，因此配置信号与技能曝露不会叠加。[1.0 官方补丁说明](https://pathofexile2.com/community/post/683)
 
-没有来源时配置不生效，与 PoB2 相同（它在没有来源时隐藏这个选项）。技能自己施加的减益由 `skill_stats::debuff_modifiers` 按游戏 stat 定义，先于抽取的 stat 映射，品质加在同一个数值上（两条同名曝露只取最强的一条，分开会丢掉品质）：Oil Barrage 的油地面施加曝露（`skill_base_oil_exposure_-_to_total_elemental_resistance`，20，品质每 1% 加 0.25），假设敌人站在油里。Crushed 使目标的物理伤害减免降低 15，可以降到负数，目标随之承受更多物理伤害（减益的 stat `base_additional_physical_damage_reduction_%`，[poe2db Crushed](https://poe2db.tw/us/Crushed)；`setup_env` 的敌人基础词条，条件 `EnemyCrushed`，由敌人的 `Condition:Crushed` 或配置设置）。
+技能直接施加的曝露读取技能自身的数值。油地面使用 `skill_base_oil_exposure_-_to_total_elemental_resistance`，基础值与适用的品质加成合为同一条减益。当前计算对可用的油地面技能假设目标处于油内，要求激活的武器组能使用该技能。目标至少有一项生效的曝露时，Exposed to the Inferno 这类要求敌人已有曝露的词条才会生效。
+
+Crushed 使目标的物理伤害减免降低 15，可以降到负数，目标随之承受更多物理伤害。减益的 stat 是 `base_additional_physical_damage_reduction_%`，由敌人的 `Condition:Crushed` 或配置设置 `EnemyCrushed`。[PoE2DB Crushed](https://poe2db.tw/us/Crushed)
 
 Styrn's Ferocity 的 “Supported Skills Crush targets they Hit for 8 seconds”（`support_knights_ferocity_crush_on_hit_ms`）不论辅助哪个会命中的技能，都让敌人处于 Crushed（`skill_env::skill_crushing_on_hit`）：Raise Shield 打出的命中让 Shield Wall 打的敌人被 Crush，假设 8 秒内用过它。
 
@@ -91,6 +113,14 @@ Culling Strike（Reap 的 `kill_enemy_on_hit_if_under_10%_life`，游戏文本�
 敌人的 `<Element>Resistance` 与 `<Element>Resist` 在减免及明细中是同义名字。因此 Xoph 的 Presence 减抗可与曝露合计；若有获胜的显式抗性覆盖，仍跳过这些基础修正。命中、DoT、召唤生物和 Sacred Flame 共用结果。
 
 ## 条件、buff 与光环
+
+备战姿态使用、近期从该姿态使用过技能、在场葬刃数分别读取独立输入。
+第一次只判断选中的技能是否具有 `ReadiedSkill` 且由角色直接使用。
+近期伤害可以影响其他技能，葬刃的通用伤害和闪电伤害分别在至少五把时生效。
+重刃按近期击杀数给剑类攻击每个敌人 3% 范围，最多 30%，不根据击杀速率或单个击杀开关推算数量。
+
+进入裂隙连接兼容的无私残骸时，紫焰收益转给友军，玩家不再获得这份额外混沌伤害。
+存在其他未转移的同名来源时，玩家仍能获得一次收益。
 
 Blighted Blade 只在所选匕首攻击满足伏击条件时提供施加凋零的能力。Instilled Venom 要求技能可以击中，且目标身上有至少一层坏死中毒（`multiplierNecroticPoisonsOnEnemy`）。普通中毒不能代替坏死中毒。两项天赋都读取另行设置的凋零层数，不根据命中几率和持续时间估算层数。
 

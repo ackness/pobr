@@ -2172,6 +2172,12 @@
     "value_type": "Percent"
   },
   {
+    "category": "Ailment",
+    "higher_is_better": null,
+    "id": "SelfBlindChanceOnHit",
+    "value_type": "Percent"
+  },
+  {
     "category": "SkillMechanics",
     "higher_is_better": true,
     "id": "MaximumFireInfusions",
@@ -2310,6 +2316,18 @@
     "value_type": "Number"
   },
   {
+    "category": "Resource",
+    "higher_is_better": true,
+    "id": "RageOnLifeFlaskExpiry",
+    "value_type": "Number"
+  },
+  {
+    "category": "Defence",
+    "higher_is_better": true,
+    "id": "ArmourGrantedToAllies",
+    "value_type": "Number"
+  },
+  {
     "category": "Recovery",
     "higher_is_better": true,
     "id": "WarcryManaRecovery",
@@ -2326,6 +2344,54 @@
     "higher_is_better": true,
     "id": "BannerManaRecovery",
     "value_type": "Number"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
+    "id": "BannerRemovesDamagingAilments",
+    "value_type": "Bool"
+  },
+  {
+    "category": "SkillMechanics",
+    "higher_is_better": true,
+    "id": "FinalStrikesInSuccession",
+    "value_type": "Number"
+  },
+  {
+    "category": "Defence",
+    "higher_is_better": true,
+    "id": "GuardOnBlockPercent",
+    "value_type": "Percent"
+  },
+  {
+    "category": "Defence",
+    "higher_is_better": true,
+    "id": "GuardOnBlockDuration",
+    "value_type": "TimeSeconds"
+  },
+  {
+    "category": "Defence",
+    "higher_is_better": true,
+    "id": "DeflectedHitLightStunImmunity",
+    "value_type": "Bool"
+  },
+  {
+    "category": "Avoidance",
+    "higher_is_better": false,
+    "id": "EnemyStealthDetectionRangeModifier",
+    "value_type": "Percent"
+  },
+  {
+    "category": "Defence",
+    "higher_is_better": false,
+    "id": "DelayedEnemyHitDamagePercent",
+    "value_type": "Percent"
+  },
+  {
+    "category": "Defence",
+    "higher_is_better": null,
+    "id": "DelayedEnemyHitDamageDelay",
+    "value_type": "TimeSeconds"
   },
   {
     "category": "Recovery",
@@ -2355,6 +2421,12 @@
     "category": "SkillMechanics",
     "higher_is_better": true,
     "id": "GloryPerWarcry",
+    "value_type": "Number"
+  },
+  {
+    "category": "SkillMechanics",
+    "higher_is_better": true,
+    "id": "GloryPerSecondAfterLifeFlask",
     "value_type": "Number"
   },
   {
@@ -2415,6 +2487,12 @@
     "category": "SkillMechanics",
     "higher_is_better": true,
     "id": "RearmChance",
+    "value_type": "Percent"
+  },
+  {
+    "category": "SkillMechanics",
+    "higher_is_better": true,
+    "id": "ReadyStanceSwordEchoChance",
     "value_type": "Percent"
   },
   {
@@ -3998,6 +4076,12 @@
   {
     "category": "Recovery",
     "higher_is_better": true,
+    "id": "Charm1FrenzyChargesOnUse",
+    "value_type": "Number"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
     "id": "Charm1LifeRecoveryOnUse",
     "value_type": "Number"
   },
@@ -4083,6 +4167,12 @@
     "category": "Recovery",
     "higher_is_better": true,
     "id": "Charm2ChargesGained",
+    "value_type": "Number"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
+    "id": "Charm2FrenzyChargesOnUse",
     "value_type": "Number"
   },
   {
@@ -4178,6 +4268,12 @@
   {
     "category": "Recovery",
     "higher_is_better": true,
+    "id": "Charm3FrenzyChargesOnUse",
+    "value_type": "Number"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
     "id": "Charm3LifeRecoveryOnUse",
     "value_type": "Number"
   },
@@ -4263,6 +4359,12 @@
     "category": "Recovery",
     "higher_is_better": true,
     "id": "Charm4ChargesGained",
+    "value_type": "Number"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
+    "id": "Charm4FrenzyChargesOnUse",
     "value_type": "Number"
   },
   {
@@ -4358,6 +4460,12 @@
   {
     "category": "Recovery",
     "higher_is_better": true,
+    "id": "Charm5FrenzyChargesOnUse",
+    "value_type": "Number"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
     "id": "Charm5LifeRecoveryOnUse",
     "value_type": "Number"
   },
@@ -4443,6 +4551,12 @@
     "category": "Recovery",
     "higher_is_better": true,
     "id": "Charm6ChargesGained",
+    "value_type": "Number"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
+    "id": "Charm6FrenzyChargesOnUse",
     "value_type": "Number"
   },
   {

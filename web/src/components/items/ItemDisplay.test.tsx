@@ -13,6 +13,19 @@ vi.mock('../../hooks/useLocalizedLines', async original => ({
   useLocalizedLines: hooks.lines, useLocalizedNames: hooks.names,
 }));
 
+it('keeps an explicit base ID for ambiguous imported names, including a one-line normal header', () => {
+  const id = 'Metadata/Items/Weapons/TwoHandWeapons/TwoHandSwords/FourTwoHandSwordVerisium3a';
+  const name = 'Runemastered Vampiric Longsword';
+  const metadata: ItemLineJson = { kind: 'struct', text: `Base Type Id: ${id}` };
+  function Probe({ rows }: { rows: ItemLineJson[] }) {
+    return <span>{useItemLineTexts(rows, 'zh-TW').join('|')}</span>;
+  }
+  for (const header of [[{ kind: 'name', text: name }], [{ kind: 'name', text: 'Rare' }, { kind: 'base', text: name }]] as ItemLineJson[][]) {
+    renderToStaticMarkup(<Probe rows={[...header, metadata]} />);
+    expect(hooks.names).toHaveBeenLastCalledWith([{ kind: 'base', name, id }], 'zh-TW');
+  }
+});
+
 const lines: ItemLineJson[] = [
   { kind: 'name', text: 'Woe Rain' }, { kind: 'base', text: 'Seeker Bow' },
   { kind: 'struct', text: 'Item Level: 81' },

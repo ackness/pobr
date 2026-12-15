@@ -164,6 +164,10 @@ pub struct PassiveAscendancy {
 /// A summary of one class (base attributes + ascendancy list).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PassiveClass {
+    /// Characters.IntegerId used by a PoB Spec's classInternalId. Metadata
+    /// is sorted by display name, so a class's array index is unrelated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub integer_id: Option<u32>,
     /// Class name (English canonical, e.g. `Warrior`).
     pub name: String,
     /// Base strength / dexterity / intelligence.

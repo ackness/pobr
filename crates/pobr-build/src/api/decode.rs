@@ -1,6 +1,7 @@
 //! Build decoding and loadout management: PoB Build Code -> structured build JSON
 //! (`decode_build_json`), loadout switching/management, and `.build`/WeGame dispatch.
 
+use pobr_data::catalog::tree::PassiveClass;
 use pobr_gamedata::GameData;
 use pobr_rules::rules::config_interpreter::ConfigInputValue;
 use serde::{Deserialize, Serialize};
@@ -13,7 +14,7 @@ use crate::build_file::{
     DecodedSocketGroup as SocketGroupJson, DecodedSocketJewel as SocketJewelJson,
     DecodedTree as TreeJson, DecodedUtilitySlot as UtilitySlotJson, DecodedWeaponSwap,
 };
-use crate::loadout::{LoadoutDecodeError, decode_selected_build};
+use crate::loadout::{LoadoutDecodeError, decode_selected_build_with_classes};
 use crate::planner_file::{PlannerError, encode_planner_files};
 use crate::{
     Build, BuildData, SetKind, SetSelection, active_selection, decode_pob_code, derive_loadouts,
@@ -106,6 +107,12 @@ pub fn build_to_json(build: &Build, xml: &str) -> Result<BuildJson, String> {
                 .attribute_overrides
                 .iter()
                 .map(|(node, choice)| (node.0, choice.as_str()))
+                .collect(),
+            variant_overrides: build
+                .tree
+                .variant_overrides
+                .iter()
+                .map(|(node, &effect)| (node.0, effect))
                 .collect(),
         },
         items: ItemsJson {
@@ -205,7 +212,14 @@ pub fn build_to_json(build: &Build, xml: &str) -> Result<BuildJson, String> {
 
 /// PoB Build Code -> structured build JSON (pure decoding; needs no game data).
 pub fn decode_build_json(code: &str) -> Result<String, ApiError> {
-    let (build, _) = decode_selected(code, &SetSelection::default())?;
+    decode_build_json_with_classes(code, &[])
+}
+
+pub fn decode_build_json_with_classes(
+    code: &str,
+    classes: &[PassiveClass],
+) -> Result<String, ApiError> {
+    let (build, _) = decode_selected(code, &SetSelection::default(), classes)?;
     Ok(serde_json::to_string(&build).map_err(|e| format!("serialize: {e}"))?)
 }
 
@@ -233,6 +247,13 @@ pub struct SelectedLoadoutJson {
 }
 
 pub fn decode_build_loadout_json(request_json: &str) -> Result<String, ApiError> {
+    decode_build_loadout_json_with_classes(request_json, &[])
+}
+
+pub fn decode_build_loadout_json_with_classes(
+    request_json: &str,
+    classes: &[PassiveClass],
+) -> Result<String, ApiError> {
     let req: LoadoutRequest = serde_json::from_str(request_json)
         .map_err(|e| ApiError::bad_request(format!("parse request: {e}")))?;
     let (build, xml) = decode_selected(
@@ -243,6 +264,7 @@ pub fn decode_build_loadout_json(request_json: &str) -> Result<String, ApiError>
             skill: req.skill,
             config: req.config,
         },
+        classes,
     )?;
     let selected = SelectedLoadoutJson {
         build,
@@ -277,6 +299,7 @@ pub fn manage_loadout_json(request_json: &str) -> Result<String, ApiError> {
         .map_err(|e| ApiError::bad_request(format!("parse request: {e}")))?;
     let xml = decode_pob_code(req.code.trim())
         .map_err(|e| ApiError::decode_error(format!("decode build code: {e}")))?;
+    crate::xml_build::check_build_trees(&xml).map_err(ApiError::build_xml)?;
     let active = active_selection(&xml);
     if let Some(kind) = &req.kind {
         let (kind, id) = match kind.as_str() {
@@ -381,19 +404,27 @@ pub fn manage_loadout_json(request_json: &str) -> Result<String, ApiError> {
     )
 }
 
-fn decode_selected(code: &str, sel: &SetSelection) -> Result<(BuildJson, String), ApiError> {
-    let (build, xml) = decode_selected_build(code, sel).map_err(|error| match error {
-        LoadoutDecodeError::MissingConfig | LoadoutDecodeError::MissingSkill => {
-            ApiError::bad_request(error.to_string())
-        }
-        _ => ApiError::decode_error(error.to_string()),
-    })?;
+fn decode_selected(
+    code: &str,
+    sel: &SetSelection,
+    classes: &[PassiveClass],
+) -> Result<(BuildJson, String), ApiError> {
+    let (build, xml) =
+        decode_selected_build_with_classes(code, sel, classes).map_err(|error| match error {
+            LoadoutDecodeError::Xml(crate::error::XmlError::UnsupportedTree(v)) => {
+                ApiError::unsupported_tree(&v)
+            }
+            LoadoutDecodeError::MissingConfig | LoadoutDecodeError::MissingSkill => {
+                ApiError::bad_request(error.to_string())
+            }
+            _ => ApiError::decode_error(error.to_string()),
+        })?;
     let json = build_to_json(&build, &xml)?;
     Ok((json, xml))
 }
 
 /// Decodes any supported JSON build document (WeGame share bundle, Build Planner v1
-/// `.build`, or legacy China-server `.build`) into canonical build JSON.
+/// `.build`, ) into canonical build JSON.
 pub fn decode_build_file_json(
     content: &str,
     get_data: impl Fn() -> Result<std::rc::Rc<BuildData>, ApiError>,

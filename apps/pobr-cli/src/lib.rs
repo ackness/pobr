@@ -20,7 +20,7 @@ use std::path::PathBuf;
 
 use pobr_build::{
     Build, BuildData, DataOrchestratorOptions, ImportedBuild, calculate_with_data_session,
-    diagnose_tree_version, import_build_from_code, parse_build_from_code,
+    diagnose_tree_version, import_build_from_code_with_classes,
 };
 use pobr_calc::calc::{MinimalInput, MinimalOutput, OutputTable};
 use pobr_calc::{ActorRef, ModTag, ModValue, Modifier};
@@ -654,6 +654,10 @@ fn explain_tag(tag: &ModTag) -> TagExplain {
             kind: "SlotName".to_string(),
             detail: format!("only applies to equipment slot `{slot}`"),
         },
+        ModTag::ExposureSource(id) => TagExplain {
+            kind: "ExposureSource".to_string(),
+            detail: format!("only applies to Exposure from skill source `{id}`"),
+        },
         ModTag::DistanceRamp { ramp } => TagExplain {
             kind: "DistanceRamp".to_string(),
             detail: format!(
@@ -1159,7 +1163,7 @@ pub struct CalculateBuildReport {
     pub origins: Origins,
 }
 
-/// Computes end-to-end from a PoB Build Code: decode -> [`parse_build_from_code`]
+/// Computes end-to-end from a PoB Build Code: decode -> [`import_build_from_code_with_classes`]
 /// -> [`BuildData::load`] -> [`calculate_with_data_session`], returning a Build summary plus the key output fields.
 pub fn calculate_build(req: &CalculateBuildRequest) -> Result<CalculateBuildReport, CliError> {
     calculate_build_detailed(req, &BuildDetail::default())
@@ -1171,13 +1175,12 @@ pub fn calculate_build_detailed(
     req: &CalculateBuildRequest,
     detail: &BuildDetail,
 ) -> Result<CalculateBuildReport, CliError> {
+    let game_data = GameData::new(req.data_dir.clone());
+    let build_data = BuildData::load(&game_data)?;
     let ImportedBuild {
         build,
         report: import,
-    } = import_build_from_code(&req.code)?;
-
-    let game_data = GameData::new(req.data_dir.clone());
-    let build_data = BuildData::load(&game_data)?;
+    } = import_build_from_code_with_classes(&req.code, &build_data.passive_classes)?;
 
     let opts = DataOrchestratorOptions {
         base_input: MinimalInput::default(),
@@ -1430,9 +1433,10 @@ pub struct MarginalReport {
 /// `extra_modifier_texts`; every other orchestration option (enemy /
 /// basis / character-base injection) is identical, so the delta is caused purely by the candidate mod line.
 pub fn marginal_contribution(req: &MarginalRequest) -> Result<MarginalReport, CliError> {
-    let build = parse_build_from_code(&req.build_code)?;
     let game_data = GameData::new(req.data_dir.clone());
     let build_data = BuildData::load(&game_data)?;
+    let build =
+        import_build_from_code_with_classes(&req.build_code, &build_data.passive_classes)?.build;
 
     let base_opts = DataOrchestratorOptions {
         base_input: MinimalInput::default(),
@@ -1829,6 +1833,7 @@ mod shared_build_api_tests {
             tree_version,
             allocated_nodes: &[1, 2, 3],
             attribute_choices: &BTreeMap::new(),
+            variant_overrides: &BTreeMap::new(),
             items: vec![("Ring 1".to_string(), ring.to_string())],
             flasks: Vec::new(),
             jewels: Vec::new(),
@@ -1955,23 +1960,20 @@ mod shared_build_api_tests {
         assert!(planner_content.contains("CLI Planner Roundtrip"));
         assert_eq!(planner_decoded["tree"]["allocated_nodes"], json!([1, 2, 3]));
 
-        let legacy_decoded: Value = serde_json::from_str(
-            &decode::decode_build_file_json(
-                &json!({
-                    "name": "Legacy Test",
-                    "passives": [{"id": "synthetic_node_1"}, {"id": "synthetic_node_3"}],
-                    "items": [],
-                    "skills": []
-                })
-                .to_string(),
-                || Ok(Rc::clone(&data)),
-                || Ok(Rc::clone(&game)),
-                |_| None,
-            )
-            .expect("decode legacy .build"),
+        let retired = decode::decode_build_file_json(
+            &json!({
+                "name": "Legacy Test",
+                "passives": [{"id": "synthetic_node_1"}, {"id": "synthetic_node_3"}],
+                "items": [],
+                "skills": []
+            })
+            .to_string(),
+            || Ok(Rc::clone(&data)),
+            || Ok(Rc::clone(&game)),
+            |_| None,
         )
-        .unwrap();
-        assert_eq!(legacy_decoded["tree"]["allocated_nodes"], json!([1, 3]));
+        .expect_err("retired equipment documents must not open as empty builds");
+        assert_eq!(retired.code, "decode_error");
     }
 }
 

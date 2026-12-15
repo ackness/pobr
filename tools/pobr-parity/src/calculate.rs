@@ -19,7 +19,7 @@ use pobr_build::usage::{
 };
 use pobr_build::{
     Build, BuildError, DataOrchestratorOptions, ImportedBuild, calculate_with_data_session,
-    diagnose_tree_version, import_build_from_code, main_skill_minion,
+    diagnose_tree_version, import_build_from_code_with_classes, main_skill_minion,
 };
 use pobr_calc::calc::{MinimalInput, MinionOutput as CoreMinionOutput};
 use pobr_data::monster::EnemyTier;
@@ -28,11 +28,10 @@ use pobr_rules::session::CalculationSession;
 use serde::Serialize;
 use thiserror::Error;
 
-use crate::basis::on_reference_basis;
 use crate::exporter_impact::{ExporterRuleImpact, exporter_rule_impacts};
-use crate::exporter_rules::{ExporterCoverage, ExporterRuleError, cached_parity_data};
+use crate::exporter_rules::{ExporterCoverage, ExporterRuleError, ParityData};
 use crate::pob_keys::pob_key_for_catalog_id;
-use crate::reference_check::{ReferenceRow, compare_build_to_reference};
+use crate::reference_check::{MINION_ROWS, ReferenceRow, compare_build_to_reference};
 
 /// Relative difference above which a stat is listed in [`ReferenceCheck::differing`].
 pub const REFERENCE_TOLERANCE: f64 = 0.05;
@@ -60,6 +59,7 @@ pub struct CalculateBuildRequest {
 
 #[derive(Debug, Clone, Default)]
 pub struct BuildDetail {
+    pub fresh_guard: bool,
     pub full_dps: bool,
     pub breakdown: Vec<String>,
     pub reference_basis: bool,
@@ -204,6 +204,8 @@ pub struct ReferenceCheck {
     pub at_own_rate_of_use: bool,
     pub rain_hits_whenever_allowed: bool,
     pub periodic_hits_assume_sustained: bool,
+    pub sustained_flammability: bool,
+    pub fresh_flask_guard: bool,
     pub exporter_absent_rules_omitted: bool,
     pub compared: usize,
     pub agreeing: usize,
@@ -255,14 +257,13 @@ pub fn calculate_build_detailed(
     req: &CalculateBuildRequest,
     detail: &BuildDetail,
 ) -> Result<CalculateBuildReport, ParityCalculateError> {
+    let game_data = GameData::new(req.data_dir.clone());
+    let parity_data = ParityData::for_comparison(&req.data_dir, detail.fresh_guard)?;
+    let full_data = parity_data.full_data();
     let ImportedBuild {
         build,
         report: import,
-    } = import_build_from_code(&req.code)?;
-
-    let game_data = GameData::new(req.data_dir.clone());
-    let parity_data = cached_parity_data(&req.data_dir)?;
-    let full_data = parity_data.full_data();
+    } = import_build_from_code_with_classes(&req.code, &full_data.passive_classes)?;
     let ref_data = parity_data.reference_data();
 
     let base_opts = DataOrchestratorOptions {
@@ -296,7 +297,7 @@ pub fn calculate_build_detailed(
     let (active_data, active_opts, session, full_rules_session_for_detect) = if detail
         .reference_basis
     {
-        let ref_opts = on_reference_basis(base_opts.clone());
+        let ref_opts = parity_data.reference_options(base_opts.clone());
         let ref_session = calculate_with_data_session(&build, ref_data, &ref_opts)?;
         // To enumerate all non-same rules present on the build (including
         // suppressed absent rules), reuse `diagnosis.session` when available,
@@ -336,6 +337,16 @@ pub fn calculate_build_detailed(
                 .is_some_and(|terms| !terms.at_own_rate));
     let rain_hits_whenever_allowed = compares && output.rain.is_some();
     let periodic_hits_assume_sustained = compares && session.has_periodic_hits();
+    let can_build_flammability = compares && session.ailment_stage_terms("IgniteDPS").is_some();
+    let fresh_flask_guard = compares
+        && detail.fresh_guard
+        && !build.config.raw_inputs.values.contains_key("guardAmount")
+        && build.utility_slots.iter().any(|(slot, _)| {
+            let key = format!("{}GuardOnUse", slot.replace(' ', ""));
+            out.utility_stats
+                .get(&key)
+                .is_some_and(|grant| *grant > 0.0)
+        });
     let exporter_absent_rules_omitted = compares
         && detected_rules
             .iter()
@@ -345,9 +356,15 @@ pub fn calculate_build_detailed(
         && (at_own_rate
             || rain_hits_whenever_allowed
             || periodic_hits_assume_sustained
+            || can_build_flammability
+            || fresh_flask_guard
             || exporter_absent_rules_omitted))
         .then(|| {
-            calculate_with_data_session(&build, ref_data, &on_reference_basis(active_opts.clone()))
+            calculate_with_data_session(
+                &build,
+                ref_data,
+                &parity_data.reference_options(active_opts.clone()),
+            )
         })
         .transpose()?;
 
@@ -373,9 +390,16 @@ pub fn calculate_build_detailed(
             at_own_rate_of_use: at_own_rate,
             rain_hits_whenever_allowed,
             periodic_hits_assume_sustained,
+            sustained_flammability: reference_out.ailment_terms.iter().any(|(_, terms)| {
+                terms
+                    .passes
+                    .iter()
+                    .any(|(_, pass)| pass.prior_flammability > 0.0)
+            }),
             exporter_absent_rules_omitted,
             compared: rows.len(),
             agreeing: rows.len() - differing.len(),
+            fresh_flask_guard,
             differing,
         }
     });
@@ -589,12 +613,18 @@ fn breakdown_entries(
     stats
         .iter()
         .map(|stat| {
-            if let Some(name) = stat.strip_prefix(MINION_PREFIX) {
-                let row = rows.iter().find(|row| row.pob_key == *stat);
+            let minion_stat = stat.strip_prefix(MINION_PREFIX).or_else(|| {
+                MINION_ROWS
+                    .iter()
+                    .find_map(|&(id, name)| (stat == id).then_some(name))
+            });
+            if let Some(name) = minion_stat {
+                let pob_key = format!("{MINION_PREFIX}{name}");
+                let row = rows.iter().find(|row| row.pob_key == pob_key);
                 return StatBreakdownEntry {
                     stat: stat.clone(),
                     value: minion.and_then(|(_, minion)| minion_value(minion, name)),
-                    pob_key: Some(stat.clone()),
+                    pob_key: Some(pob_key),
                     reference: row.map(|row| row.reference),
                     breakdown: minion
                         .and_then(|(index, _)| minion_stat_breakdown(session, index, name)),
@@ -824,6 +854,13 @@ fn write_skill_dot(s: &mut String, pad: &str, rows: &[SkillDotRow]) {
 }
 
 fn write_ailment(s: &mut String, pad: &str, ailment: &AilmentBreakdown) {
+    if let Some(prior) = ailment.prior_flammability {
+        let _ = writeln!(
+            s,
+            "{pad}estimated Flammability from prior hits: {}%",
+            num(prior)
+        );
+    }
     let _ = writeln!(
         s,
         "{pad}applied by a hit of {} (crit {}) at roll {} · {}% of instances from crits · chance {}% · hit chance {}%",
@@ -1144,6 +1181,8 @@ pub fn render_breakdowns(report: &CalculateBuildReport) -> String {
         && (reference.at_own_rate_of_use
             || reference.rain_hits_whenever_allowed
             || reference.periodic_hits_assume_sustained
+            || reference.sustained_flammability
+            || reference.fresh_flask_guard
             || reference.exporter_absent_rules_omitted)
     {
         let _ = writeln!(

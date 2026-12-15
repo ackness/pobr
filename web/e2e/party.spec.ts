@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { deflateSync } from 'node:zlib';
 import { go, idle } from './configPage';
 
-const code = deflateSync(Buffer.from('<PathOfBuilding2><Build level="80" className="Witch"/><Tree activeSpec="1"><Spec nodes="" treeVersion="0_5"/></Tree><Skills><Skill enabled="true"><Gem skillId="DisciplinePlayer" level="20" enabled="true"/></Skill></Skills><Items/></PathOfBuilding2>')).toString('base64url');
+const code = deflateSync(Buffer.from('<PathOfBuilding2><Build level="80" className="Witch"/><Tree activeSpec="1"><Spec nodes="" treeVersion="1_0"/></Tree><Skills><Skill enabled="true"><Gem skillId="DisciplinePlayer" level="20" enabled="true"/></Skill></Skills><Items/></PathOfBuilding2>')).toString('base64url');
 
 test('party members can be imported, edited, disabled, restored and removed', async ({ page }) => {
   await page.goto('/build');

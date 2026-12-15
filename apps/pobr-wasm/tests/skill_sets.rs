@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 fn fixture() -> String {
     pobr_build::encode_pob_code(r#"<PathOfBuilding2>
 <Build level="30" className="Witch" mainSocketGroup="2"/>
-<Tree activeSpec="1"><Spec title="Mapping {map}" nodes="" treeVersion="0_5"/><Spec title="Boss {boss}" nodes="" treeVersion="0_5"/></Tree>
+<Tree activeSpec="1"><Spec title="Mapping {map}" nodes="" treeVersion="1_0"/><Spec title="Boss {boss}" nodes="" treeVersion="1_0"/></Tree>
 <Skills activeSkillSet="7"><SkillSet id="7" title="Mapping {map}" future="keep">
 <Skill enabled="true" mainActiveSkill="1" set1="true" set2="true" label="Spark label"><Gem skillId="SparkPlayer" nameSpec="Spark" level="5" quality="7" enabled="true" future="gem" enableGlobal1="true" enableGlobal2="false" count="3"/></Skill>
 <Skill enabled="true" mainActiveSkill="1" set1="true" set2="false" includeInFullDPS="true" groupCount="2"><Gem skillId="FireballPlayer" level="8" quality="0" enabled="true"/></Skill>

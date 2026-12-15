@@ -4,7 +4,7 @@
 // errors, raw ids in names, untranslated text and unsupported lines.
 //
 //   node web/scripts/display-audit.mjs [--release <tag> | --package <dir | .tar.gz> | --data-root <dir>]
-//        [--refresh] [--langs en-US,zh-CN,zh-TW] [--json FILE] [--samples N] [--no-lines] [--strict]
+//        [--refresh] [--langs en-US,zh-CN,zh-TW] [--json FILE] [--samples N] [--no-lines] [--skill-metrics] [--strict]
 //        <set dir | build dir | code.txt ...>
 //
 // Engine: by default the current Web build (web/src/wasm/pkg + web/public/data, from
@@ -25,12 +25,13 @@ import { snapshotFiles } from './sync-data.mjs';
 import { sha256 } from './wasm-build-inputs.mjs';
 import {
   cleanLine,
+  itemBaseRequest,
   isContinuation,
   linesToTranslateForLocale,
   localizedLinesDetailedForLocale,
 } from '../src/lib/itemLineLocalization.mjs';
 import { applyLocalizedTexts, chineseScript, encodeNameRequests, ensureChineseScript, scopedClassName } from '../src/lib/scriptFallback.mjs';
-import { gemDisplayNameWith, markUntranslatedWith, skillDisplayNameWith } from '../src/lib/skillDisplayCore.mjs';
+import { gemDisplayNameWith, isSyntheticSkill, markUntranslatedWith, skillDisplayNameWith } from '../src/lib/skillDisplayCore.mjs';
 
 const repoRoot = fileURLToPath(new URL('../../', import.meta.url));
 const webDir = join(repoRoot, 'web');
@@ -351,6 +352,34 @@ export function isCatalogRawId(text, id, lang = SOURCE_LANG) {
 export const untranslated = text => !CJK.test(text) && /[A-Za-z]{3,}/.test(text.replace(/\{[^}]*\}|[+-]?\d[\d.,%]*/g, ''));
 const statOf = (stats, id) => stats.find(stat => stat.id === id)?.value;
 
+/** Recalculating every effect also exercises skills outside the selected group. */
+export function auditSkillMetrics(report, add) {
+  const counts = { calculated: 0, events: 0, failed: 0 };
+  for (const problem of report.item_errors) add('skill metrics item error', JSON.stringify(problem));
+  for (const row of report.skills) {
+    const where = `g${row.group_index} #${row.active_skill_index} ${row.skill_id}`;
+    if (row.error) {
+      add('skill metrics error', `${where}: ${row.error}`);
+    } else if (row.status === 'event' && row.metrics === null && isSyntheticSkill(row.skill_id)
+        && row.event?.kind === (row.skill_id === 'ThornsPlayer' ? 'thorns' : 'enemy_explode')
+        && [row.event.average_hit, row.event.chance_percent].every(v => v == null || Number.isFinite(v))) {
+      counts.events++;
+      continue;
+    } else if (row.status === 'calculated' && row.metrics) {
+      if (['combined_dps', 'hit_dps', 'dot_dps', 'average_hit', 'action_rate', 'mana_cost', 'life_cost', 'cooldown']
+        .every(key => Number.isFinite(row.metrics[key]))) {
+        counts.calculated++;
+        continue;
+      }
+      add('non-finite skill metrics', where);
+    } else {
+      add('skill metrics unresolved', where);
+    }
+    counts.failed++;
+  }
+  return counts;
+}
+
 /** Report sections, most serious first. `strict` sections fail --strict. */
 export const SECTIONS = [
   { title: 'Errors', strict: true, test: kind => /error|exception|unresolved$|non-finite|<= 0|missing item/.test(kind) },
@@ -384,6 +413,7 @@ export async function runCli(argv = process.argv.slice(2)) {
       json: { type: 'string' },
       langs: { type: 'string', default: 'en-US,zh-CN,zh-TW' },
       'no-lines': { type: 'boolean', default: false },
+      'skill-metrics': { type: 'boolean', default: false },
       samples: { type: 'string', default: '5' },
       strict: { type: 'boolean', default: false },
       refresh: { type: 'boolean', default: false },
@@ -391,7 +421,7 @@ export async function runCli(argv = process.argv.slice(2)) {
   });
   const sourceModes = Number(Boolean(opt.package)) + Number(Boolean(opt.release)) + Number(Boolean(opt['data-root']));
   if (!positionals.length || sourceModes > 1) {
-    console.error('usage: display-audit.mjs [--release <tag> | --package <dir|.tar.gz> | --data-root <dir>] [--json FILE] [--strict] <set dir | build dir | code.txt ...>');
+    console.error('usage: display-audit.mjs [--release <tag> | --package <dir|.tar.gz> | --data-root <dir>] [--json FILE] [--skill-metrics] [--strict] <set dir | build dir | code.txt ...>');
     process.exit(2);
   }
   const SAMPLES = Number(opt.samples);
@@ -499,7 +529,7 @@ export async function runCli(argv = process.argv.slice(2)) {
           const names = Object.fromEntries(LANGS.map(lang => [lang, label(gem, lang)]));
           row.gems.push({ skill_id: gem.skill_id, ...names });
           if (!gem.skill_id) { add('unresolved gem', `g${index}: ${gem.name_spec ?? '(no name)'}`); continue; }
-          if (!byId.has(gem.skill_id)) {
+          if (!byId.has(gem.skill_id) && !isSyntheticSkill(gem.skill_id)) {
             const isSecondary = [...byId.values()].some(e => e.additional_skill_ids?.includes(gem.skill_id));
             add(isSecondary ? 'gem shown via secondary-skill alias' : 'gem not in catalog (prettified id)',
               `g${index}: ${gem.skill_id} → "${names[LANGS[0]]}"`);
@@ -526,7 +556,8 @@ export async function runCli(argv = process.argv.slice(2)) {
       const life = statOf(stats, 'Life'), es = statOf(stats, 'EnergyShield');
       r.summary = { life, es, combined_dps: out.main_skill?.combined_dps, full_dps: out.full_dps?.dps,
         main_skill: out.main_skill?.skill_id ?? null, minions: (out.minions ?? []).map(m => `${m.name}:${Math.round(m.dps)}`) };
-      if (!out.main_skill) add('main skill unresolved', `main_socket_group=${build.main_socket_group}`);
+      if (out.main_event && isSyntheticSkill(out.main_event.skill_id)) r.summary.main_event = out.main_event.skill_id;
+      else if (!out.main_skill) add('main skill unresolved', `main_socket_group=${build.main_socket_group}`);
       else {
         for (const lang of LANGS) {
           const shown = skillDisplayName(out.main_skill.skill_id, lang, byId, undefined, declaredLocales);
@@ -597,6 +628,7 @@ export async function runCli(argv = process.argv.slice(2)) {
       const metrics = call('skillMetricsJson', JSON.stringify(request));
       if (metrics.error) add('skillMetrics error', metrics.error);
       else {
+        if (opt['skill-metrics']) r.skillMetrics = auditSkillMetrics(metrics.value, add);
         for (const skill of metrics.value?.skills ?? []) {
           for (const lang of LANGS) {
             const shown = skillDisplayName(skill.skill_id, lang, byId, undefined, declaredLocales);
@@ -604,7 +636,7 @@ export async function runCli(argv = process.argv.slice(2)) {
             const why = rawIdReason(core, skill.skill_id);
             if (why) add(`skillMetrics name is ${why} [${lang}]`, `${skill.skill_id} → "${shown}"`);
           }
-          for (const [field, value] of Object.entries(skill.metrics ?? {})) {
+          if (!opt['skill-metrics']) for (const [field, value] of Object.entries(skill.metrics ?? {})) {
             if (typeof value === 'number' && !Number.isFinite(value)) {
               add('non-finite skill metric', `${skill.skill_id}.${field}=${value}`);
             }
@@ -625,7 +657,7 @@ export async function runCli(argv = process.argv.slice(2)) {
           for (const line of classified.value) {
             if (AUDITED_ITEM_KINDS.has(line.kind) && line.text.trim()) {
               if (line.kind === 'base') {
-                itemRows.push({ where: item.where, kind: line.kind, text: '', original: line.text, nameRequest: { kind: 'base', name: line.text } });
+                itemRows.push({ where: item.where, kind: line.kind, text: '', original: line.text, nameRequest: itemBaseRequest(line.text, item.text) });
               } else {
                 itemRows.push({ where: item.where, kind: line.kind, text: line.text, original: line.text });
               }

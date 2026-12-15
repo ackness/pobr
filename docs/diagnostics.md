@@ -68,8 +68,8 @@ AdditionalRingSlot、GemlingQuality 由构筑预处理读天赋原文，分别�
 
 ### triage、diagnose 与 compare
 
-1. `mise run triage` 一次计算 benchmark、tuned 与钉定 PoB2。可指定组或构筑目录；拒绝 holdout。
-   它按共同原因汇总，先修影响多个构筑的原因，整批后再跑。
+1. `mise run triage` 一次计算当前构筑与固定版本 PoB2。也可显式指定本地目录。
+   `mise run triage --json .cache/triage.json` 会在报告中记录 PoB2 提交号、各构筑使用的 PoBR 数据版本和原始 XML 摘要，方便复查两次测量的输入是否相同。
 2. 只有 triage 解释不了的行，才用 `mise run diagnose <构筑>`。
    第 1 节导入损耗，第 2 节参考差异，第 3–9 节丢输入；第 6 节含未设置条件，配置可设置者另列 config: off。
 3. 看游戏口径公式用 `mise exec -- cargo run -p pobr-cli -- calculate-build --file <code.txt> --breakdown <Stat,...>`；
@@ -77,7 +77,7 @@ AdditionalRingSlot、GemlingQuality 由构筑预处理读天赋原文，分别�
    查游戏记录用 `mise run lookup <id 或名字>`。
 4. 再用 `mise run compare <构筑> [Stat ...]` 对照 PoB2 的总值、比值、BASE／INC／MORE 和逐来源词条。
    省略 stat 时取参考值中不一致的行；ActionRate 优先对 HitSpeed，否则 Speed。
-   召唤生物为 `Minion:<stat>`。更细值可用 tools/pob2-oracle/run.sh。
+   召唤物可用差异表的行名或 PoB2 键。例如 `MinionTotalDPS` 和 `Minion:TotalDPS` 都取主技能选中的召唤物。更细值可用 tools/pob2-oracle/run.sh。
 5. 以游戏文本和数据判断谁对，不把参考或 PoB2 当真值。有意差异记录到
    [PoB2 差异](pob2-differences.md)与 devs/scripts/known-differences.json。
 
@@ -87,7 +87,8 @@ triage 按三方数值把差异行分为：
 |---|---|
 | engine | PoB2 与构筑码参考值一致，PoBR 不同。 |
 | both | 三方都不同。 |
-| reference | PoBR 与当前 PoB2 一致，来源参考来自另一版本，通常无需改引擎。 |
+| reference | PoBR 与 PoB2 接近，两者都偏离导出值。先核对导出版本和配置，两套计算器也可能同时遗漏机制。 |
+| no oracle | 缺少可比较的数值，无法据此定位差异。 |
 | known | 已登记的有意差异；PoB2 额外保留项链授予技能精魂也自动归入。 |
 
 engine／both 的汇总包括：按来源／类型对齐的词条差异、已存未生效词条、伤害因子、敌人抗性／穿透／承伤、
@@ -103,7 +104,7 @@ triage 对每个构筑收集 usage，另汇总未建模、所有样本均未读�
 
 ### gaps 与 gap
 
-`mise run gaps` 合并当前 generated/modifier-audit.json 和 benchmark／tuned 的逐行台账。
+`mise run gaps` 合并当前 generated/modifier-audit.json 和当前赛季构筑的逐行台账。
 数字替换为 # 形成模板。先按丢输入的构筑数，再按来源（unique、passive、mods、compound、jewel_node、bases）
 优先级和数量排序。纯 translation 不入队，队列只收有审计来源的游戏文本。
 它是诊断清单，不是必须实现的待办；是否建模仍按实际输出需要判断。
@@ -116,7 +117,7 @@ triage 对每个构筑收集 usage，另汇总未建模、所有样本均未读�
 | no_effect | 已登记无输出的条目，供复查。 |
 | ledger_gap | 仅在构筑台账见到；可用研究卡查询，不是审计队列来源。 |
 
-gaps 与 triage 共用所有 worked 构筑（可用于调查的 benchmark／tuned 样本）的读取并集，按实际去向另分桶：
+gaps 与 triage 共用所有 worked 构筑（可用于调查的 当前赛季 样本）的读取并集，按实际去向另分桶：
 
 | 桶 | 判定 |
 |---|---|
@@ -133,7 +134,7 @@ gaps 与 triage 共用所有 worked 构筑（可用于调查的 benchmark／tune
 --all 展示全部桶，--kind 按来源过滤，--limit 只限文本行数，--json 保存完整所选队列与变体／台账。
 命令默认构建一次 CLI，不运行 PoB2，可用 `--binary <pobr>` 复用程序。
 usage 缓存为 `.cache/build-usage/`，按构筑码、程序内容、脚本及数据路径／大小／mtime 失效，--refresh 强制重算。
-两条工具不读 holdout。
+
 
 `mise run gap "<模板或文本>"` 输出数字变体、stat_descriptions.json 对应的单 stat 或 compound 全部成员，
 逐个核对 base/stats.json，列来源完整文本、节点名、携带该行的 worked 构筑、台账桶与原因。
@@ -157,10 +158,10 @@ known 只适用于所选 stat set 的显示／无伤害规则、已写明的模�
 
 全扫描写 `.cache/skill-sweep/report.json`／report.txt，--skill 默认写 report-selected.json／txt，
 显式 --json／--text 优先。保留完整轮次再做定向。oracle 缓存键含 XML、vendor commit 和 wrapper。
-该扫描不读 holdout。
+
 
 `mise exec -- python3 -m devtools output-coverage` 用已构建的 target/debug/pobr-parity，按 `pobr-parity pob-keys --json`
-对照 benchmark、tuned、demo 的 oracle 完整输出，拒绝 holdout。
+对照当前赛季构筑的 PoB2 完整输出。
 逐字段报告有限值样本数、非零样本、5%／10% 吻合数和最差构筑。
 --oracle-cache 只读 compare 共用缓存，--refresh-missing 补缺。
 没有样本不等于通过，大量零值吻合也不证明非零机制正确。
@@ -251,9 +252,9 @@ non_s0_has_traceable_provenance 要求其他批次有 modifier 或 handler，unm
 ## 配置覆盖
 
 `mise run config:coverage [--json <文件>]` 按分区报告 read、handler、implied、unread、no_effect。
-它复用 benchmark／tuned 的 usage 读取并集及 condition_reads、multiplier_reads、referenced_variables 和条件清单，
+它复用当前赛季构筑的 usage 读取并集及 condition_reads、multiplier_reads、referenced_variables 和条件清单，
 列缺技能、无精确引用、未注册 handler、stub、上下文限制，以及空 effects 中的 scalar 读取／缺失机制。
---binary 复用 CLI，--refresh 重算，不读 holdout。
+--binary 复用 CLI，--refresh 重算。
 这只说明读取覆盖；静态引用、handler 注册、近似名字都不证明选项改变数值。
 已穿透／连锁次数不能当穿透／连锁上限别名。
 
@@ -273,15 +274,21 @@ detonateDeadCorpseLife 可给现有物理／混沌尸体伤害份额
 
 ### 两种计算口径
 
-ninja_parity、reference_report、golden_canary 位于 `tools/pobr-parity/tests/parity/`，使用 `pobr_parity::reference_conditions()`：
+reference_report 和 golden_canary 位于 `tools/pobr-parity/tests/parity/`，使用 `pobr_parity::reference_conditions()`。
 `DataOrchestratorOptions::against_reference_enemy()` 选 EFFECTIVE、Pinnacle、全部引擎模型，
 `pobr_parity::on_reference_basis()` 再关闭导出工具没有的模型，并与离线裁剪后的 `ParityData::reference_data()` 配合运行。
 参考口径让 meta 内法术按自身速率，箭雨每到允许间隔就命中，球／风暴始终覆盖目标（periodic_uptime = false）。
+对 1.0 敌人，参考口径还按同一技能持续命中同一目标 8 秒估算易燃。
+原生计算需显式勾选 `conditionSustainedFlammability` 才使用这一估算。敌人已点燃不代表有持续命中历史。
+PoBR 明细的 `prior_flammability` 以百分点显示先前命中的贡献，上限为 100。它影响点燃几率及最强实例的选择，不能再乘到单层伤害上。
+
+对照 PoB2 0.26.0 的药剂和咒符防卫时，给 `pobr-parity accuracy` 或 `pobr-parity calculate-build` 加上 `--fresh-guard`。此选项只改变参考口径，保留咒符和两种药剂的防卫规则。未指定 `guardAmount` 时按启用药剂刚使用的状态比较，单套报告中的 `fresh_flask_guard` 标明这一假设。显式输入零也会关闭此假设。相同游戏版本的导出值对防卫的处理不同，工具不根据数值接近程度选择口径。原生计算沿用[剩余防卫](mechanics/snapshots.md)。
+
 新增独立模型把开关加入 `tools/pobr-parity/src/basis.rs::on_reference_basis`，单条词条用下面的 exporter 标记；模型仍需游戏数值测试。
 
 `diagnose` 第 2 节用参考口径，丢输入部分用全部模型开启的 against_reference_enemy，避免误报只被新模型读取的词条。
 生产 CLI `pobr` 只含游戏口径，energy_trigger 列容量、事件来源和频率；`pobr-parity calculate-build` 的 reference 可另算并标
-at_own_rate_of_use、rain_hits_whenever_allowed、periodic_hits_assume_sustained。
+at_own_rate_of_use、rain_hits_whenever_allowed、periodic_hits_assume_sustained、sustained_flammability。
 箭雨 output.rain 保留落箭／命中间隔及每几箭命中一次。
 
 ### exporter 规则
@@ -294,18 +301,8 @@ at_own_rate_of_use、rain_hits_whenever_allowed、periodic_hits_assume_sustained
 
 accuracy／triage 的 beyond PoB2 固定其余参考模型，每次恢复一条 absent 规则，统计出现构筑、
 数值改变构筑和行数，不用 5% 阈值。多规则影响同一行不能相加；differs 两边都开，模式变化为 0。
-holdout 只报计数，不报身份。影响统计不证明正确性。
+影响统计不证明正确性。
 
 ### 语料与基线
 
-- examples/demo-bd-test/builds/ 是 2026-06 上季首周的回归语料，不覆盖后续物品／机制。
-- examples/wasm-benchmark/builds/ 的 8 个和 reference-builds/tuned/ 用于调查修复。
-  tuned 含每升华三份，来自 2026-10-13 及后续两批，在 10-15 合并。
-- reference-builds/holdout/ 是 2026-10-15 第二次抓取的每升华另一份，只测量，
-  不运行 triage／diagnose／compare，不按其差异挑修复。accuracy 默认报三组总数。
-
-reference_agreement_does_not_regress 要求每组吻合构筑数／行数不低于 reference_report.rs 基线。
-主技能召唤构筑的伤害看该召唤生物 TotalDPS。提升后上调，不能为通过下调；
-升数据版需按 ninja_parity 重录，其他参考错误必须有游戏依据并记录影响。
-门禁防回退，不证明真值；新增展示字段使更多 PlayerStat 行进入比较，也不等于计算更准。
-新目标／赛季用 builds:fetch，旧 holdout 转 tuned，新批作 holdout，见[参考构筑说明](../examples/reference-builds/README.md)。
+默认测量 [当前构筑](../examples/reference-builds/README.md)。`reference_agreement_does_not_regress` 要求当前样本的构筑数、可比行数和吻合数不低于复核过的基线。有召唤物伤害参考时，主伤害取召唤物 TotalDPS。注意零伤害与纯辅助技能也可能吻合。没有任何单个计算器或导出工具可以替代游戏机制证据。

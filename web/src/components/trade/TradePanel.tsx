@@ -179,10 +179,10 @@ export function TradePanel({ session, lang, active, focus, onSkills, onTree, ini
 
   useEffect(() => {
     loadTradeCatalog().then(setCatalog).catch(() => setCatalogError(true));
-    getBackend().then(backend => backend.loadPassiveTree(session.treeVersion)).then(nodes => {
+    getBackend().then(backend => backend.loadPassiveTree()).then(nodes => {
       setTreeNodes(nodes);
     }).catch(() => {});
-  }, [session.treeVersion]);
+  }, [session.dataVersion]);
   useEffect(() => {
     let cancelled = false;
     setLeagues(REALM_LEAGUES[realm]); setLeagueFallback(false);

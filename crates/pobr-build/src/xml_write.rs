@@ -83,11 +83,13 @@ pub struct XmlInput<'a> {
     pub level: u32,
     pub class_name: &'a str,
     pub ascendancy_name: &'a str,
-    /// PoB2's passive-tree version tag (e.g. `0_5`).
+    /// PoB2's passive-tree version tag (e.g. `1_0`).
     pub tree_version: &'a str,
     pub allocated_nodes: &'a [u32],
     /// Attribute-choice small nodes (node skill id -> `"str"|"dex"|"int"`).
     pub attribute_choices: &'a BTreeMap<u32, String>,
+    /// Alternate effect IDs keyed by passive node ID.
+    pub variant_overrides: &'a BTreeMap<u32, u32>,
     /// `(PoB slot name, raw text)`, e.g. `("Ring 1", "Rarity: ...")`.
     pub items: Vec<(String, String)>,
     /// Equipped flasks/charms, including their selection.
@@ -125,6 +127,13 @@ fn csv(nodes: impl Iterator<Item = u32>) -> String {
 
 /// Generates the PoB2 Build XML.
 pub fn write_build_xml(input: &XmlInput<'_>) -> String {
+    write_build_xml_with_spec_identity(input, None)
+}
+
+pub(crate) fn write_build_xml_with_spec_identity(
+    input: &XmlInput<'_>,
+    spec_identity: Option<(u32, &str)>,
+) -> String {
     let mut xml = String::new();
     let w = &mut xml;
 
@@ -183,12 +192,21 @@ pub fn write_build_xml(input: &XmlInput<'_>) -> String {
 
     // Tree (a single Spec; AttributeOverride and Sockets are nested inside it).
     wln!(w, r#"  <Tree activeSpec="1">"#);
-    wln!(
+    w!(
         w,
-        r#"    <Spec treeVersion="{}" nodes="{}">"#,
+        r#"    <Spec treeVersion="{}" nodes="{}""#,
         esc_attr(input.tree_version),
         csv(input.allocated_nodes.iter().copied()),
     );
+    if let Some((class, ascendancy)) = spec_identity {
+        w!(
+            w,
+            r#" classInternalId="{}" ascendancyInternalId="{}""#,
+            class,
+            esc_attr(ascendancy)
+        );
+    }
+    wln!(w, ">");
     for (source, nodes) in input
         .source_weapon_sets
         .into_iter()
@@ -216,6 +234,18 @@ pub fn write_build_xml(input: &XmlInput<'_>) -> String {
             pick("dex"),
             pick("int"),
         );
+    }
+    if !input.variant_overrides.is_empty() {
+        wln!(w, "      <Overrides>");
+        for (node, effect) in input.variant_overrides {
+            wln!(
+                w,
+                r#"        <VariantOverride nodeId="{}" effectId="{}"/>"#,
+                node,
+                effect
+            );
+        }
+        wln!(w, "      </Overrides>");
     }
     if !socket_lines.is_empty() {
         wln!(w, "      <Sockets>");
@@ -409,9 +439,10 @@ mod tests {
             level: 80,
             class_name: "Witch",
             ascendancy_name: "",
-            tree_version: "0_5",
+            tree_version: "1_0",
             allocated_nodes: &[],
             attribute_choices: &empty_attrs,
+            variant_overrides: &BTreeMap::new(),
             items: Vec::new(),
             flasks: Vec::new(),
             jewels: Vec::new(),

@@ -1,27 +1,21 @@
 //! `pobr-parity accuracy`: agreement with the reference values build codes
-//! carry, for any directory of `*/code.txt` or all committed corpora.
+//! carry, for the current corpus or an explicit directory of `*/code.txt`.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use pobr_build::{
-    DataOrchestratorOptions, ImportedBuild, calculate_with_data_session, import_build_from_code,
+    BuildData, DataOrchestratorOptions, ImportedBuild, calculate_with_data_session,
+    import_build_from_code_with_classes,
 };
 
-use crate::basis::reference_conditions;
+use crate::corpus::CURRENT_BUILDS;
 use crate::diagnose::repo_root;
 use crate::exporter_impact::exporter_rule_impacts;
-use crate::exporter_rules::{ExporterCoverage, ParityData, cached_parity_data};
+use crate::exporter_rules::{ExporterCoverage, ParityData};
 use crate::reference_check::{ReferenceRow, compare_build_to_reference, damage_row};
 
 pub const TOL: f64 = 0.05;
-
-/// The three committed reference corpora (in the same order as `reference_report`).
-pub const COMMITTED_CORPORA: [&str; 3] = [
-    "examples/wasm-benchmark/builds",
-    "examples/reference-builds/tuned/builds",
-    "examples/reference-builds/holdout/builds",
-];
 
 /// Build directories (`*/code.txt`) under `root`, sorted by path.
 pub fn builds_in(root: &Path) -> Result<Vec<PathBuf>, String> {
@@ -34,10 +28,11 @@ pub fn builds_in(root: &Path) -> Result<Vec<PathBuf>, String> {
     Ok(dirs)
 }
 
-fn import(dir: &Path) -> Result<ImportedBuild, String> {
+fn import(dir: &Path, data: &BuildData) -> Result<ImportedBuild, String> {
     let code = std::fs::read_to_string(dir.join("code.txt"))
         .map_err(|e| format!("read {}/code.txt: {e}", dir.display()))?;
-    import_build_from_code(&code).map_err(|e| format!("{}: import failed: {e}", dir.display()))
+    import_build_from_code_with_classes(&code, &data.passive_classes)
+        .map_err(|e| format!("{}: import failed: {e}", dir.display()))
 }
 
 /// How a corpus compares with the reference its codes carry.
@@ -49,43 +44,34 @@ pub struct Agreement {
     pub agreeing_rows: usize,
     /// stat id -> (agreeing builds, compared builds)
     pub per_stat: BTreeMap<String, (usize, usize)>,
-    /// rule_id -> (coverage, present builds, changed builds, changed rows); no holdout identities.
+    /// rule_id -> (coverage, present builds, changed builds, changed rows)
     pub beyond: BTreeMap<String, (ExporterCoverage, usize, usize, usize)>,
 }
 
-/// Compares every build under `root`; `verbose` prints each build's misses
-/// (automatically suppressed for `holdout`).
+/// Compares every build under `root`; `verbose` prints each build's misses.
 pub fn corpus_agreement(
     root: &Path,
     parity: &ParityData,
     verbose: bool,
     impact: bool,
 ) -> Result<Agreement, String> {
-    let verbose = verbose && !root.components().any(|part| part.as_os_str() == "holdout");
     let full_data = parity.full_data();
     let ref_data = parity.reference_data();
-    let ref_options = reference_conditions();
     let native_options = DataOrchestratorOptions::against_reference_enemy();
+    let ref_options = parity.reference_options(native_options.clone());
 
     let mut total = Agreement::default();
     for dir in builds_in(root)? {
         let name = dir.file_name().unwrap().to_string_lossy().to_string();
-        let ImportedBuild { build, report } = import(&dir)?;
+        let ImportedBuild { build, report } = import(&dir, full_data)?;
         if report.reference_stats.is_empty() {
             if verbose {
                 println!("\n##### {name} :: no reference stats in the code #####");
             }
             continue;
         }
-        let ref_session = match calculate_with_data_session(&build, ref_data, &ref_options) {
-            Ok(session) => session,
-            Err(error) => {
-                if verbose {
-                    println!("\n##### {name} :: calculation failed: {error} #####");
-                }
-                continue;
-            }
-        };
+        let ref_session = calculate_with_data_session(&build, ref_data, &ref_options)
+            .map_err(|error| format!("{name}: calculation failed: {error}"))?;
         if impact {
             let full_session = calculate_with_data_session(&build, full_data, &ref_options)
                 .map_err(|e| format!("{name}: full-rules calculation failed: {e}"))?;
@@ -163,13 +149,19 @@ fn percent(part: usize, whole: usize) -> f64 {
     100.0 * part as f64 / whole.max(1) as f64
 }
 
-/// Runs the `accuracy` dashboard for one directory or every committed corpus.
+/// Runs the `accuracy` dashboard for one directory or the current corpus.
 pub fn run_accuracy(
     dir: Option<&Path>,
     data_dir: &Path,
     impact: bool,
+    fresh_guard: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let parity = cached_parity_data(data_dir)?;
+    let parity = ParityData::for_comparison(data_dir, fresh_guard)?;
+    if fresh_guard {
+        println!(
+            "Reference includes active charm Guard and assumes fresh flask Guard unless an amount was specified."
+        );
+    }
     let repo = repo_root();
 
     let Some(root) = dir else {
@@ -181,21 +173,19 @@ pub fn run_accuracy(
             "{:<44}{:>8}{:>14}{:>20}",
             "set", "builds", "TotalDPS", "rows"
         );
-        for corpus in COMMITTED_CORPORA {
-            let total = corpus_agreement(&repo.join(corpus), &parity, false, impact)?;
-            println!(
-                "{:<44}{:>8}{:>8} {:>4.0}%{:>11}/{:<5}{:>5.1}%",
-                corpus,
-                total.builds,
-                total.dps_builds,
-                percent(total.dps_builds, total.builds),
-                total.agreeing_rows,
-                total.rows,
-                percent(total.agreeing_rows, total.rows)
-            );
-            if impact {
-                print_beyond(&total);
-            }
+        let total = corpus_agreement(&repo.join(CURRENT_BUILDS), &parity, false, impact)?;
+        println!(
+            "{:<44}{:>8}{:>8} {:>4.0}%{:>11}/{:<5}{:>5.1}%",
+            CURRENT_BUILDS,
+            total.builds,
+            total.dps_builds,
+            percent(total.dps_builds, total.builds),
+            total.agreeing_rows,
+            total.rows,
+            percent(total.agreeing_rows, total.rows)
+        );
+        if impact {
+            print_beyond(&total);
         }
         return Ok(());
     };

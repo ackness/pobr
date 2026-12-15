@@ -10,7 +10,7 @@ import type { CraftingMetadata } from './itemCrafting';
  */
 
 import type {
-  SocketGroupInput, TreeConversionResponse, TreeAllocationMode, TreeEditAction, TreeEditResponse,
+  SocketGroupInput, TreeAllocationMode, TreeEditAction, TreeEditResponse,
   AttributionRequest,
   ClassNames,
   AttributionResponse,
@@ -101,7 +101,7 @@ export interface PobrBackend {
   ): Promise<string>;
   /** Current game planner format, one file per selected source loadout. */
   encodeBuildFile(request: BuildPlannerExportRequest): Promise<BuildPlannerExport>;
-  /** Current planner and legacy China-server .build JSON. */
+  /** Current planner .build JSON and WeGame share documents. */
   decodeBuildFile(content: string): Promise<BuildJson>;
   importTradeItems(items: unknown[]): Promise<TradeItemImportResult[]>;
   calculateBuild(request: CalculateBuildRequest): Promise<CalculateBuildResponse>;
@@ -124,12 +124,11 @@ export interface PobrBackend {
   /** Trace how each modifier line entered calculation (slower than `calculateBuild`; fetch on demand). */
   lineUsage(request: CalculateBuildRequest): Promise<LineUsageResponse>;
   /** Passive tree projection served from the engine's in-memory game data. */
-  loadPassiveTree(treeVersion?: string | null): Promise<PassiveNode[]>;
+  loadPassiveTree(): Promise<PassiveNode[]>;
   /** Reconcile retained passive allocations in Rust after changing jewels. */
   reconcileJewelAllocation?(request: ReconcileJewelAllocationRequest): Promise<ReconcileJewelAllocationResult>;
   /** Check passive-tree connectivity and radius-free nodes in Rust. */
   checkTreeConnectivity?(request: TreeConnectivityRequest): Promise<TreeConnectivityResult>;
-  previewTreeConversion(code: string, allSpecs: boolean): Promise<TreeConversionResponse>;
   previewTreeEdit(request: CalculateBuildRequest, node: number, mode: TreeAllocationMode, action: TreeEditAction): Promise<TreeEditResponse>;
   /** Catalog from the same immutable data snapshot used by calculation. */
   loadTradeCatalog(): Promise<unknown>;

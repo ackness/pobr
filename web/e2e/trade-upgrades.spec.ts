@@ -11,7 +11,7 @@ const searchQuery = (href: string) => JSON.parse(new URL(href).searchParams.get(
 test('essence passive options use real-WASM gains and Puppet Master can be required without a damage weight', async ({ page }) => {
   const code = (nodes: string) => deflateSync(`<PathOfBuilding2>
     <Build level="85" className="Witch"/>
-    <Tree activeSpec="1"><Spec nodes="${nodes}" treeVersion="0_5"/></Tree>
+    <Tree activeSpec="1"><Spec nodes="${nodes}" treeVersion="1_0"/></Tree>
     <Skills/>
     <Items activeItemSet="1">
       <Item id="1">Rarity: RARE
@@ -102,7 +102,7 @@ test('alloy hybrid effects enter real-WASM weights and the crafted item market m
 test('imported PoB armour and belt use their full explicit Sum as the market minimum', async ({ page }) => {
   const code = deflateSync(`<PathOfBuilding2>
     <Build level="85" className="Witch"/>
-    <Tree activeSpec="1"><Spec nodes="" treeVersion="0_5"/></Tree>
+    <Tree activeSpec="1"><Spec nodes="" treeVersion="1_0"/></Tree>
     <Skills/>
     <Items activeItemSet="1">
       <Item id="1">
@@ -435,7 +435,7 @@ test('applying a gem replacement preserves the evaluated secondary effect throug
     ].includes(gem.skill_id));
   });
   const code = deflateSync(`<PathOfBuilding2><Build level="80" className="Witch" mainSocketGroup="1"/>
-    <Tree activeSpec="1"><Spec nodes="" treeVersion="0_5"/></Tree>
+    <Tree activeSpec="1"><Spec nodes="" treeVersion="1_0"/></Tree>
     <Skills><Skill enabled="true" mainActiveSkill="3" set1="false" set2="true">
       <Gem skillId="ElementalWeaknessPlayer" level="15" quality="20" enabled="true"/>
       <Gem skillId="ViciousHexSupportPlayer" level="1" quality="20" enabled="true"/>
@@ -476,7 +476,7 @@ test('applying a gem replacement preserves the evaluated secondary effect throug
 test('a partial current score still fills the search minimum from the recognised lines', async ({ page }) => {
   const code = deflateSync(`<PathOfBuilding2>
     <Build level="85" className="Witch"/>
-    <Tree activeSpec="1"><Spec nodes="" treeVersion="0_5"/></Tree>
+    <Tree activeSpec="1"><Spec nodes="" treeVersion="1_0"/></Tree>
     <Skills/>
     <Items activeItemSet="1">
       <Item id="1">Rarity: RARE

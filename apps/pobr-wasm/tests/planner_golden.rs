@@ -126,7 +126,7 @@ fn planner_errors_match_recorded_bytes_and_precedence() {
             )
             .unwrap_err(),
             pobr_wasm::encode_build_file_json(
-                &json!({"code":pobr_build::encode_pob_code(r#"<PathOfBuilding2><Build level="1" className="Ranger"/><Tree activeSpec="1"><Spec treeVersion="0_5" nodes=""/></Tree><Skills/><Items/></PathOfBuilding2>"#).unwrap(),"name":"x"}).to_string(),
+                &json!({"code":pobr_build::encode_pob_code(r#"<PathOfBuilding2><Build level="1" className="Ranger"/><Tree activeSpec="1"><Spec treeVersion="1_0" nodes=""/></Tree><Skills/><Items/></PathOfBuilding2>"#).unwrap(),"name":"x"}).to_string(),
             )
             .unwrap_err(),
         )

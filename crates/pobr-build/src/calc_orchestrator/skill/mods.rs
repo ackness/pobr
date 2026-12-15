@@ -325,6 +325,12 @@ pub(in crate::calc_orchestrator) fn crossbow_reload_modifiers(
     mods
 }
 
+#[derive(Default)]
+pub(crate) struct SkillModifierOptions {
+    pub use_alt_quality: bool,
+    pub passive_charge_double_chance: f64,
+}
+
 /// Map the resolved selected skill's stats with ordinary and enabled additional
 /// quality added before mapping. Use the resolved base values: effective gem
 /// levels can differ from the originating gem's level, including granted effects.
@@ -335,8 +341,12 @@ pub(crate) fn main_skill_modifiers(
     data: &BuildData,
     skill_id: &str,
     set_index: Option<u32>,
-    use_alt_quality: bool,
+    options: SkillModifierOptions,
 ) -> Vec<Modifier> {
+    let SkillModifierOptions {
+        use_alt_quality,
+        passive_charge_double_chance,
+    } = options;
     let selected = super::resolve::selected_group_effect(data, group)
         .filter(|effect| effect.skill_id == skill_id);
     let quality = selected.as_ref().map_or_default(|gem| gem.quality);
@@ -367,7 +377,7 @@ pub(crate) fn main_skill_modifiers(
         skill_id,
         set_index,
         use_alt_quality,
-    );
+    ) + passive_charge_double_chance;
     let mut mods = skill_base_modifiers(
         context,
         skill,
@@ -377,6 +387,27 @@ pub(crate) fn main_skill_modifiers(
         quality_stats,
         double_chance,
     );
+    if skill_id == "MountedChargePlayer" {
+        // The DAT attack time and startup lock are both 500 ms. Movement
+        // speed changes travel, whose distance and collision time are unknown.
+        // Use the startup as the nominal interval for the DPS panel.
+        if let Some(time) = skill.use_time_s.filter(|time| *time > 0.0) {
+            mods.push(
+                Modifier::number("SkillUseRate", ModType::Base, 1.0 / time)
+                    .with_source("skill.MountedChargePlayer.attackTime"),
+            );
+        }
+        if data
+            .select_stat_set(skill_id, set_index)
+            .is_some_and(|set| set.set_id == "MountedChargeBannerAuraPlayer")
+        {
+            // The Banners stat set describes the aura placed after the charge.
+            // It inherits the parent's attack tags and multiplier without a hit.
+            mods.push(
+                Modifier::flag("DealNoDamage").with_source("skill.MountedChargeBannerAuraPlayer"),
+            );
+        }
+    }
     // These old stat sets describe Corrupted Blood in damage/minute, not stored Life.
     if data.constants.poe_1_0_enemy_rules
         && matches!(

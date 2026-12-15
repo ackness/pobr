@@ -3,7 +3,7 @@ import type { BuildWorkspace } from '../../src/lib/buildWorkspace';
 
 export function comparisonWorkspace(): BuildWorkspace {
   const saved = (life: number, bonus: number, level: number): SavedSession => ({ version: 1, notes: `Keep notes ${life}`, state: {
-    pobCode: null, treeVersion: '0_5', character: { class_name: 'Ranger', ascendancy_name: '', level: 20 },
+    pobCode: null, treeVersion: '1_0', character: { class_name: 'Ranger', ascendancy_name: '', level: 20 },
     allocatedNodes: [], attributeChoices: {}, items: [{ slot: 'ring1', text: `Rarity: RARE\nLife Ring\nCoral Ring\nImplicits: 0\n+${life} to maximum Life` }],
     flasks: [], limbs: [], jewels: [], annotations: { 'item:ring1': `Keep annotation ${life}` },
     socketGroups: [{ enabled: true, main_active_skill: 1, gems: [{ skill_id: 'SparkPlayer', level, quality: 0 }] }],

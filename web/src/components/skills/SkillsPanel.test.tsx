@@ -31,7 +31,11 @@ vi.mock('./GemOptimizer', () => ({ GemOptimizer: () => <div className="gem-optim
 vi.mock('./MinionSelection', () => ({ MinionSelection: () => null }));
 vi.mock('./GemPicker', () => ({ GemPicker: (props: { placeholder: string; disabled: boolean }) => { harness.pickers.push(props); return <input placeholder={props.placeholder} disabled={props.disabled} />; } }));
 vi.mock('../../app/pages/skills/useSkillMetrics', () => ({ useSkillMetrics: () => harness.metrics }));
-vi.mock('../../hooks/useLocalizedLines', async original => ({ ...await original<typeof import('../../hooks/useLocalizedLines')>(), useLocalizedLines: (lines: string[]) => lines.map(line => harness.localized[line] ?? line) }));
+vi.mock('../../hooks/useLocalizedLines', async original => ({
+  ...await original<typeof import('../../hooks/useLocalizedLines')>(),
+  useLocalizedLines: (lines: string[]) => lines.map(line => harness.localized[line] ?? line),
+  useLocalizedNames: (entries: { name: string }[]) => entries.map(({ name }) => harness.localized[name] ?? name),
+}));
 
 const fire: GemCatalogEntry = { skill_id: 'Fireball', name: 'Fireball', name_zh_cn: '火球', name_zh_tw: '火球',
   colour: 'int', is_support: false, is_lineage: false, is_unique_only: false, active_effect_ids: ['Fireball'], tags: [] };
@@ -65,6 +69,22 @@ it('lists every replaced group and gems, cancelling or approving the template wi
   harness.valid = false;
   await apply();
   expect(current.applySkillSet).not.toHaveBeenCalled();
+});
+
+it('waits for localized skill names before showing imported groups and preserves access after a load error', () => {
+  const current = session();
+  hooks.slots = [[], [], false, false];
+  const loading = render(current, false, 'zh-CN');
+  expect(loading).toContain('role="status"');
+  expect(loading).toContain('class="skill-groups" hidden=""');
+  hooks.slots = [[fire, support], [], false, false];
+  const ready = render(current, false, 'zh-CN');
+  expect(ready).not.toContain('class="skill-groups" hidden');
+  expect(ready).toContain('火球');
+  hooks.slots = [[], [], true, false];
+  const failed = render(current, false, 'zh-CN');
+  expect(failed).not.toContain('class="skill-groups" hidden');
+  expect(failed).toContain('Fireball');
 });
 
 it('shows support level and quality as inapplicable and keeps count/corruption in gem options', () => {
@@ -131,6 +151,30 @@ it('localises the default skill-set title as well as the configuration-set title
 });
 
 
+it('uses the localized rare base for a source badge and preserves the generated title', () => {
+  const current = session();
+  current.socketGroups[0].source = 'Item:7:Brood Chant, Shrine Sceptre';
+  current.items = [{ slot: 'weapon1', text: 'Rarity: RARE\nBrood Chant\nShrine Sceptre' }];
+  harness.localized['Shrine Sceptre'] = '神殿权杖';
+  hooks.slots = [[fire, support], [], false, false];
+  const html = render(current, false, 'zh-CN');
+  expect(html).toContain('装备附赠 · 神殿权杖');
+  expect(html).toContain('title="Brood Chant, Shrine Sceptre"');
+  expect(html).not.toContain('Brood Chant（未翻译）');
+  expect(current.socketGroups[0].source).toBe('Item:7:Brood Chant, Shrine Sceptre');
+});
+
+it.each([
+  ['Default Attack', '默认攻击'], ['Thorns', '荆棘'], ['Explode', '爆炸'],
+])('localizes the %s exporter badge', (source, expected) => {
+  const current = session();
+  current.socketGroups[0].source = source;
+  hooks.slots = [[fire, support], [], false, false];
+  const html = render(current, false, 'zh-CN');
+  expect(html).toContain(expected);
+  expect(html).not.toContain(source);
+});
+
 it('labels triggered skills and resolves unique item source names through the existing translation path', () => {
   const current = session();
   const trigger = { ...fire, skill_id: 'Trigger', name: 'Trigger', tags: ['Meta'], active_effect_ids: ['Trigger'] };
@@ -179,6 +223,21 @@ it('keeps supported synthetic skills named even though they have no gem-catalog 
   const html = render(current);
   expect(html).toContain('Thorns');
   expect(html).not.toContain('Unrecognized active skill');
+});
+
+it('shows a selected Thorns hit as an event with no DPS bar', () => {
+  const current = session();
+  current.socketGroups[0].gems = [{ skill_id: 'ThornsPlayer', level: 1, quality: 0 }];
+  current.socketGroups[0].source = 'Thorns';
+  harness.metrics = { revision: current.socketGroupRevision, skills: [{
+    group_index: 0, active_skill_index: 1, skill_id: 'ThornsPlayer', status: 'event', error: null,
+    unsupported_modifiers: [], metrics: null, event: { kind: 'thorns', average_hit: 7.5 },
+  }] };
+  hooks.slots = [[fire, support], [], false, false];
+  const html = render(current, false, 'zh-CN');
+  expect(html).toContain('data-kind="event"');
+  expect(html).toContain('每次触发荆棘的平均伤害为 7.5');
+  expect(html).not.toContain('data-kind="damage"');
 });
 
 

@@ -29,7 +29,7 @@ mise run data:bundle:verify -- --bundle .cache/data-bundles/first
 ```sh
 mise run data:bundle:verify -- --bundle .cache/data-bundles/first --expected-id "$POBR_BUNDLE_ID"
 POBR_DATA_ROOT="$PWD/.cache/data-bundles/first/data" mise exec -- cargo run -p pobr-cli -- \
-  calculate-build --file examples/demo-bd-test/builds/sorceress-disciple-of-varashta-comet/code.txt --json
+  calculate-build --file examples/reference-builds/current/builds/user-2026-12-14-sorceress-chronomancer-ice-nova-b3502949c4dc/code.txt --json
 ```
 
 选择另一个已验证组合的 `data/` 目录即可进行独立的读取/回滚演练，无需改动仓库活动包。
@@ -55,7 +55,7 @@ Full CI `runtime` 任务中由同次 WASM 消费，数据锁的 `release_id` 固
 选定 locale 的 `display_texts` 随翻译库的语言发布进入完整快照，组包时直接读取。
 
 玩家目录恰有四个文件：`manifest.json` 与 `blocks/{core,rules,locale}.json`。
-核心包含全部 base 域及历史 `passive_trees`；规则块包含 overlay、generated、共享规则与兼容表，
+核心包含当前游戏的全部 base 域；规则块包含 overlay、generated、共享规则与兼容表，
 包括 SkillsPanel 使用的 `trade_catalog.gems`。语言块包含一个选定 locale 的外部固定词典、
 `display_texts` 与新的 schema-3 文件清单。locale 与 gameplay realm 分别登记，不能互相推导。
 

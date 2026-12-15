@@ -1,74 +1,41 @@
-//! End-to-end integration test: a real PoB2 ninja build code -> full calculation.
-//!
-//! Goal: verify the `decode -> parse_build -> calculate_with_data` pipeline
-//! runs end-to-end and key outputs land within a sane range (doesn't require
-//! matching PoB2's numbers exactly).
-//!
-//! Unlike earlier versions: this test **uses the production parser directly**
-//! ([`pobr_build::parse_build_from_code`]), no more hand-written XML
-//! extraction inside the test. This also folds the production XML->Build
-//! parsing path into the end-to-end regression.
-//!
-//! Assembly scope (handled by `parse_build`):
-//! - Character identity (level / class / ascendancy): fully parsed.
-//! - Passive tree nodes: `<Tree activeSpec>` picks the `<Spec nodes>`.
-//! - Skill gem groups: `<Skills activeSkillSet>` picks each `<Skill>` under the `<SkillSet>`.
-//! - Gear: `<Item>` text blocks are parsed via `parse_pob_xml_item`; `<ItemSet>` slots map to `EquipmentSlot`.
-//! - CharacterBase: injected via BuildData's per-class attribute table (`inject_character_base`).
-//! - Enemy: Pinnacle level 80 (effective-DPS convention).
-//!
-//! Gaps (recorded as deferred, don't block e2e passing):
-//! - The gem -> modifier-text pipeline isn't exported yet (see the
-//!   calc_orchestrator module doc) -> gems themselves contribute no modifier,
-//!   but source attribution registration still works.
-//! - Slots outside the `EquipmentSlot` enum (Charm / Flask / Ring 3, etc.) are
-//!   ignored (not fed into the current calculation).
-//! - Mastery effects (masteryEffects) aren't parsed yet -> Mastery node mods
-//!   don't feed into the calculation.
+//! Import, calculation and diagnostic checks for the current build corpus.
 
-use pobr_build::{BuildData, DataOrchestratorOptions, calculate_with_data, parse_build_from_code};
+use pobr_build::{DataOrchestratorOptions, calculate_with_data, parse_build_from_code};
 use pobr_calc::calc::MinimalInput;
 use pobr_data::monster::EnemyTier;
 use pobr_data::passive_tree::PassiveTreeSpec;
 
-// fixtures
+use super::test_data as load_game_data;
+use crate::current_builds::{ICE_NOVA_CODE, ICE_SHOT_CODE, code_paths};
 
-const DEADEYE_CODE: &str = include_str!("../../../../examples/demo-bd-test/ninja-bd-deadeye.txt");
-
-const MARTIAL_ARTIST_CODE: &str =
-    include_str!("../../../../examples/demo-bd-test/ninja-bd-marial-artist.txt");
-
-// Data loading (shared GameData + BuildData across every test in this suite)
-
-fn load_game_data() -> &'static BuildData {
-    super::test_data()
-}
-
-// Test bodies
-
-/// Deadeye build: the full end-to-end pipeline (gear / passive tree / gems / CharacterBase / enemy).
+/// Ice Shot build: the full end-to-end pipeline (gear / passive tree / gems / CharacterBase / enemy).
 #[test]
-fn deadeye_e2e_full_pipeline_succeeds() {
+fn ice_shot_e2e_full_pipeline_succeeds() {
     let build_data = load_game_data();
-    let build = parse_build_from_code(DEADEYE_CODE).expect("parse deadeye build");
+    let build = parse_build_from_code(ICE_SHOT_CODE).expect("parse Ice Shot build");
 
     // Assert: the production parser correctly reconstructs gear / passive tree / socket groups.
     assert!(
         !build.items.is_empty(),
-        "expected items from deadeye build, got none"
+        "expected items from the Ice Shot build, got none"
     );
     assert!(
         !build.tree.allocated_nodes.is_empty(),
-        "expected passive nodes from deadeye build, got none"
+        "expected passive nodes from the Ice Shot build, got none"
     );
     assert!(
         !build.socket_groups.is_empty(),
-        "expected socket groups from deadeye build, got none"
+        "expected socket groups from the Ice Shot build, got none"
     );
     // Character identity parses correctly.
     assert_eq!(build.character.level, 98);
-    assert_eq!(build.character.class_name, "Ranger");
-    assert!(build.character.ascendancy_name.contains("Deadeye"));
+    assert_eq!(build.character.class_name, "Monk");
+    assert!(
+        build
+            .character
+            .ascendancy_name
+            .contains("Acolyte of Chayula")
+    );
 
     let opts = DataOrchestratorOptions {
         base_input: MinimalInput::default(),
@@ -80,18 +47,15 @@ fn deadeye_e2e_full_pipeline_succeeds() {
         ..Default::default()
     };
 
-    let out = calculate_with_data(&build, &build_data, &opts)
-        .expect("calculate_with_data should succeed for deadeye build");
+    let out = calculate_with_data(&build, build_data, &opts)
+        .expect("calculate_with_data should succeed for the Ice Shot build");
 
     // Sanity assertions
-    // CharacterBase (level 98 Ranger: 28 + 12*98 + 2*7 = 1218) comes from the per-class attribute table.
-    // Gear / passive nodes should push life higher still. Conservative assertion: life > CharacterBase's own value.
-    let ranger_char_base_life = 28.0 + 12.0 * 98.0 + 2.0 * 7.0;
+    let base = pobr_build::Build::new().with_character(build.character.clone());
+    let base = calculate_with_data(&base, build_data, &opts).expect("character base only");
     assert!(
-        out.life > ranger_char_base_life,
-        "life ({}) should exceed CharacterBase alone ({}); items/passives should add more",
-        out.life,
-        ranger_char_base_life
+        out.life > base.life,
+        "items and passives should add to base life"
     );
     assert!(out.life.is_finite(), "life must be finite");
 
@@ -124,11 +88,11 @@ fn deadeye_e2e_full_pipeline_succeeds() {
     }
 }
 
-/// Deadeye build: verifies each source's contribution step by step (base vs passives vs gear).
+/// Ice Shot build: verifies each source's contribution step by step (base vs passives vs gear).
 #[test]
-fn deadeye_e2e_contributions_are_additive() {
+fn ice_shot_e2e_contributions_are_additive() {
     let build_data = load_game_data();
-    let full = parse_build_from_code(DEADEYE_CODE).expect("parse deadeye");
+    let full = parse_build_from_code(ICE_SHOT_CODE).expect("parse Ice Shot");
 
     let base_opts = DataOrchestratorOptions {
         base_input: MinimalInput::default(),
@@ -140,7 +104,7 @@ fn deadeye_e2e_contributions_are_additive() {
     // Step 1: CharacterBase only (no gear / no passives).
     let build_base = pobr_build::Build::new().with_character(full.character.clone());
     let out_base =
-        calculate_with_data(&build_base, &build_data, &base_opts).expect("base only calc");
+        calculate_with_data(&build_base, build_data, &base_opts).expect("base only calc");
 
     // Step 2: CharacterBase + passive tree.
     let build_with_tree = build_base.clone().with_tree(PassiveTreeSpec {
@@ -148,12 +112,12 @@ fn deadeye_e2e_contributions_are_additive() {
         ..Default::default()
     });
     let out_with_tree =
-        calculate_with_data(&build_with_tree, &build_data, &base_opts).expect("with tree calc");
+        calculate_with_data(&build_with_tree, build_data, &base_opts).expect("with tree calc");
 
     // Step 3: the full build (CharacterBase + passive tree + gear + gems).
-    let out_full = calculate_with_data(&full, &build_data, &base_opts).expect("full calc");
+    let out_full = calculate_with_data(&full, build_data, &base_opts).expect("full calc");
 
-    // Assert: life increases monotonically (CharacterBase <= +tree <= +items).
+    // Assert that the tree and full build each preserve or increase base life.
     assert!(
         out_with_tree.life >= out_base.life,
         "adding passive tree should not decrease life: base={} tree={}",
@@ -168,13 +132,13 @@ fn deadeye_e2e_contributions_are_additive() {
     );
 }
 
-/// Martial Artist build: end-to-end pipeline for a non-Ranger class.
+/// Ice Nova build: end-to-end pipeline for a spell build.
 #[test]
-fn martial_artist_e2e_full_pipeline_succeeds() {
+fn ice_nova_e2e_full_pipeline_succeeds() {
     let build_data = load_game_data();
-    let build = parse_build_from_code(MARTIAL_ARTIST_CODE).expect("parse martial artist build");
+    let build = parse_build_from_code(ICE_NOVA_CODE).expect("parse Ice Nova build");
 
-    assert_eq!(build.character.class_name, "Monk");
+    assert_eq!(build.character.class_name, "Sorceress");
     assert!(!build.items.is_empty(), "expected items");
     assert!(!build.tree.allocated_nodes.is_empty(), "expected nodes");
 
@@ -187,22 +151,22 @@ fn martial_artist_e2e_full_pipeline_succeeds() {
         ..Default::default()
     };
 
-    let out = calculate_with_data(&build, &build_data, &opts)
-        .expect("calculate_with_data should succeed for martial artist build");
+    let out = calculate_with_data(&build, build_data, &opts)
+        .expect("calculate_with_data should succeed for Ice Nova build");
 
     assert!(out.life.is_finite(), "life must be finite");
     assert!(out.mana.is_finite(), "mana must be finite");
     assert!(
         out.life > 0.0,
-        "martial artist life should be > 0 (CharacterBase injected)"
+        "Ice Nova life should be > 0 (CharacterBase injected)"
     );
 }
 
 /// Determinism: two calls with identical input produce identical results.
 #[test]
-fn deadeye_e2e_is_deterministic() {
+fn ice_shot_e2e_is_deterministic() {
     let build_data = load_game_data();
-    let build = parse_build_from_code(DEADEYE_CODE).expect("parse");
+    let build = parse_build_from_code(ICE_SHOT_CODE).expect("parse");
 
     let opts = DataOrchestratorOptions {
         base_input: MinimalInput::default(),
@@ -213,8 +177,8 @@ fn deadeye_e2e_is_deterministic() {
         ..Default::default()
     };
 
-    let out1 = calculate_with_data(&build, &build_data, &opts).expect("first calc");
-    let out2 = calculate_with_data(&build, &build_data, &opts).expect("second calc");
+    let out1 = calculate_with_data(&build, build_data, &opts).expect("first calc");
+    let out2 = calculate_with_data(&build, build_data, &opts).expect("second calc");
 
     assert_eq!(out1.life, out2.life, "life is not deterministic");
     assert_eq!(out1.mana, out2.mana, "mana is not deterministic");
@@ -228,8 +192,8 @@ fn deadeye_e2e_is_deterministic() {
 /// Parse determinism: parsing the same build code twice yields equivalent Builds (item-slot->base mapping / nodes / socket groups).
 #[test]
 fn parse_build_is_deterministic() {
-    let a = parse_build_from_code(DEADEYE_CODE).expect("parse a");
-    let b = parse_build_from_code(DEADEYE_CODE).expect("parse b");
+    let a = parse_build_from_code(ICE_SHOT_CODE).expect("parse a");
+    let b = parse_build_from_code(ICE_SHOT_CODE).expect("parse b");
 
     assert_eq!(
         a.tree.allocated_nodes, b.tree.allocated_nodes,
@@ -259,9 +223,9 @@ fn parse_build_is_deterministic() {
 
 /// Effective vs panel convention: with mode_effective=true, hit chance should be <= mode_effective=false (panel = 100%).
 #[test]
-fn deadeye_e2e_effective_dps_lower_hit_chance() {
+fn ice_shot_e2e_effective_dps_lower_hit_chance() {
     let build_data = load_game_data();
-    let build = parse_build_from_code(DEADEYE_CODE).expect("parse");
+    let build = parse_build_from_code(ICE_SHOT_CODE).expect("parse");
 
     let panel_opts = DataOrchestratorOptions {
         base_input: MinimalInput::default(),
@@ -276,9 +240,9 @@ fn deadeye_e2e_effective_dps_lower_hit_chance() {
         ..panel_opts.clone()
     };
 
-    let panel = calculate_with_data(&build, &build_data, &panel_opts).expect("panel calc");
+    let panel = calculate_with_data(&build, build_data, &panel_opts).expect("panel calc");
     let effective =
-        calculate_with_data(&build, &build_data, &effective_opts).expect("effective calc");
+        calculate_with_data(&build, build_data, &effective_opts).expect("effective calc");
 
     // Panel-convention hit chance should be >= effective (panel doesn't account for enemy evasion).
     assert!(
@@ -300,27 +264,16 @@ fn deadeye_e2e_effective_dps_lower_hit_chance() {
 fn season_1_0_batch_imports_calculates_and_diagnoses_cleanly() {
     let data = load_game_data();
     let options = DataOrchestratorOptions::against_reference_enemy();
-    let batch_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../examples/reference-builds/batch-2026-12-14/builds");
-    let mut build_dirs: Vec<_> = std::fs::read_dir(&batch_dir)
-        .expect("read batch-2026-12-14/builds")
-        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-        .filter(|path| path.join("code.txt").is_file())
-        .collect();
-    build_dirs.sort();
-    assert_eq!(
-        build_dirs.len(),
-        21,
-        "expected 21 season 1.0 builds in {}",
-        batch_dir.display()
-    );
-
-    for dir in build_dirs {
-        let name = dir.file_name().unwrap().to_string_lossy().to_string();
-        let code = std::fs::read_to_string(dir.join("code.txt")).expect("read code.txt");
+    let paths = code_paths();
+    assert_eq!(paths.len(), 21, "expected 21 current season builds");
+    let game = pobr_gamedata::GameData::new(pobr_gamedata::current_data_dir());
+    let tree_version = game.tree_version().expect("current tree version");
+    for (name, path) in paths {
+        let code = std::fs::read_to_string(path).expect("read code.txt");
         let imported = pobr_build::import_build_from_code(&code)
             .unwrap_or_else(|err| panic!("{name}: import failed: {err}"));
         let build = imported.build;
+        assert_eq!(build.tree_version.as_deref(), Some(tree_version), "{name}");
         assert!(
             !build.items.is_empty(),
             "{name}: expected equipped items, got none"
@@ -369,6 +322,10 @@ fn season_1_0_batch_imports_calculates_and_diagnoses_cleanly() {
             diag.unparsed_lines,
             diag.session.unsupported_modifier_texts(),
             "{name}: diagnose unparsed lines disagree with session"
+        );
+        assert!(
+            !diag.read_names.is_empty(),
+            "{name}: empty diagnostic read set"
         );
     }
 }

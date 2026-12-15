@@ -1,6 +1,8 @@
 # 与 PoB2 的关系：数据来源与已知差异
 
-原则见[维护者指南的“与 PoB2 的关系”](maintainer-guide.md#与-pob2-的关系逐步独立)。本文列出 PoBR 仍依赖 PoB2 的数据、按游戏规则有意与 PoB2 不同的地方，以及冻结语料中逐行解释过的参考值差异。
+原则见[维护者指南的“与 PoB2 的关系”](maintainer-guide.md#与-pob2-的关系逐步独立)。本文列出 PoBR 仍依赖 PoB2 的数据、按游戏规则有意与 PoB2 不同的地方，以及当时逐行解释过的参考值差异。
+
+文中标为 tuned 的旧赛季案例只保留当时的机制分析。当前回归使用[本赛季构筑](../examples/reference-builds/README.md)，按[固定提交](../devs/reference-sources.json)重跑 PoB2。旧测量不参与当前差异判定。
 
 登记方式：差异的规则与依据写在这里（规则本身属于某个机制时写在对应的[机制约定](mechanics/README.md)并在这里链接）；逐行的构筑与 stat 写进 `devs/scripts/known-differences.json`，`reason` 指向本文或对应的机制文档。导出工具没有实现的词条规则只标 `exporter: "absent"`，由参考口径自动排除，不在这里逐条登记（见[参考口径](diagnostics.md#参考口径导出工具规则与语料)）。
 
@@ -61,7 +63,7 @@
 运行定义因此不更新，也不据此认证官方 buff 或咒符语义。
 
 PoBR 不从 vendor 生成或刷新上述文件，修改属于 owner 仓库；缺失来源时没有本地回退。解析规则与 PoB2 parser 的对照见[词条审计](../pipeline/README.md#词条审计)。
-`examples/demo-bd-test/builds/*/meta.json` 的回归对照值由 `tools/pob2-oracle` 重录，用于防回归，不是独立游戏真值。
+当前回归样本见[参考构筑](../examples/reference-builds/README.md)。使用固定 PoB2 独立重算，按主技能与配置口径判断偏差。历史案例保留原始数值和当时的版本背景。
 
 这些依赖仅限制部分新版本数据接入，不代表 PoBR 只能计算 PoB2 已支持的机制：`rules/skill_stats.rs` 的自有映射与带 `game_source` 的规则已覆盖多项导出器缺失效果，并在审计中以 `exporter: "absent"` 登记。
 

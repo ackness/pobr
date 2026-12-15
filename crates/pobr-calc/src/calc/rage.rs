@@ -92,7 +92,8 @@ pub(crate) fn rage_state(db: &ModDb, cfg: &CalcConfig) -> Option<RageState> {
     let rage_name = ["RageRegen"];
     let can_gain = db.flag(cfg, "Condition:CanGainRage")
         || cfg.condition("CanGainRage")
-        || db.sum_by_name(ModType::Base, cfg, &rage_name) > 0.0;
+        || db.sum_by_name(ModType::Base, cfg, &rage_name) > 0.0
+        || db.sum_by_name(ModType::Base, cfg, &["RageOnLifeFlaskExpiry"]) > 0.0;
     if !can_gain {
         return None;
     }

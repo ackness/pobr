@@ -32,9 +32,8 @@ target/
 /.autoloop/
 /docs/product-loop.md
 /docs/product-loop-memo.md
-# 无测试引用的示例 build 文件（召唤奥黛丽黑本.build 被 contract_golden 引用，仍入库）
-/examples/build-file/万兽御主.build
-/examples/build-file/重生之古灵高手.build
+# 本地规划器导出文件
+/examples/**/*.build
 
 # ── 本地资料（不纳入版本控制）──
 # PoB 参考仓库（本地临时 clone，仅用于数据勘察 / 对照）

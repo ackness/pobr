@@ -2,7 +2,8 @@ use std::collections::BTreeMap;
 
 use super::{BuildData, ClassBaseAttributes, EffectStats, ResolvedSkillLevel, UnselectedSetStats};
 use pobr_data::catalog::{
-    GrantedEffectDef, SkillDamageStat, SkillGemDef, SkillLevelDef, StatSetDef, TriggerConfigDef,
+    GemEffectDef, GrantedEffectDef, SkillDamageStat, SkillGemDef, SkillLevelDef, StatSetDef,
+    TriggerConfigDef,
 };
 use pobr_data::minion::MinionDef;
 
@@ -331,10 +332,13 @@ impl pobr_rules::skill_env::EffectLookup for BuildData {
     }
 
     fn effect_display_order(&self, primary_id: &str) -> &[usize] {
-        self.gem_effects
-            .get(primary_id)
-            .map(|g| g.granted_effect_display_order.as_slice())
-            .unwrap_or(&[])
+        let Some(gem) = self.gem_effects.get(primary_id) else {
+            return &[];
+        };
+        if !gem.granted_effect_display_order.is_empty() {
+            return &gem.granted_effect_display_order;
+        }
+        trap_effect_display_order(primary_id, gem)
     }
 
     fn effect(&self, id: &str) -> Option<&GrantedEffectDef> {
@@ -347,6 +351,39 @@ impl pobr_rules::skill_env::EffectLookup for BuildData {
             .map(|g| g.additional_granted_effect_ids.as_slice())
             .unwrap_or(&[])
     }
+}
+
+/// Display orders from 1.0.0.2.5 GemEffects.GrantedEffectDisplayOrder that
+/// the runtime projection omits. A changed gem or effect list uses its own order.
+fn trap_effect_display_order(primary_id: &str, gem: &GemEffectDef) -> &'static [usize] {
+    let (variant, additional, order): (&str, &[&str], &[usize]) = match primary_id {
+        "ClusterTrapThrowPlayer" => ("ClusterTrap", &["ClusterTrapPlayer"], &[1, 0]),
+        "ConcussiveTrapThrowPlayer" => ("ConcussiveTrap", &["ConcussiveTrapPlayer"], &[1, 0]),
+        "ElectrocutionTrapThrowPlayer" => {
+            ("ElectrocutionTrap", &["ElectrocutionTrapPlayer"], &[1, 0])
+        }
+        "FireTrapThrowPlayer" => ("FireTrap", &["FireTrapPlayer"], &[1, 0]),
+        "FreezingTrapThrowPlayer" => (
+            "FreezingTrap",
+            &["FreezingTrapPlayer", "IceFragmentsFreezingTrapPlayer"],
+            &[1, 2, 0],
+        ),
+        "NullTrapThrowPlayer" => (
+            "NullTrap",
+            &["NullTrapPlayer", "EngulfedInDarknessPlayer"],
+            &[1, 2, 0],
+        ),
+        "PoisonTrapThrowPlayer" => ("PoisonTrap", &["PoisonTrapPlayer"], &[1, 0]),
+        "ShrapnelTrapThrowPlayer" => ("ShrapnelTrap", &["ShrapnelTrapPlayer"], &[1, 0]),
+        _ => return &[],
+    };
+    if gem.variant_id == variant
+        && gem.granted_effect_id == primary_id
+        && gem.additional_granted_effect_ids.as_slice() == additional
+    {
+        return order;
+    }
+    &[]
 }
 
 impl pobr_rules::skill_env::StatSetLookup for BuildData {

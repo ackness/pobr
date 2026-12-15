@@ -111,8 +111,7 @@ fn official_shorthands_and_optional_collections_are_accepted() {
 #[test]
 fn unmapped_charm_warns_and_preserves_known_planner_coordinates() {
     init();
-    let source = include_str!("fixtures/utility-selection.xml")
-        .replace(r#"treeVersion="0_5""#, r#"treeVersion="1_0""#);
+    let source = include_str!("fixtures/utility-selection.xml");
     let with_high = source.replace(
         "</ItemSet>",
         r#"<Slot name="Charm 6" itemId="6" active="true"/></ItemSet>"#,
@@ -123,7 +122,7 @@ fn unmapped_charm_warns_and_preserves_known_planner_coordinates() {
             serde_json::from_str(result["files"][0]["content"].as_str().unwrap()).unwrap();
         (file["inventory_slots"].clone(), result["warnings"].clone())
     };
-    let (original, _) = inventory(&source);
+    let (original, _) = inventory(source);
     assert!(
         original
             .as_array()
@@ -176,7 +175,7 @@ fn unsupported_meta_gems_are_diagnosed_and_old_trees_are_rejected() {
     assert!(
         pobr_wasm::encode_build_file_json(&json!({"code":code,"name":"Old"}).to_string())
             .unwrap_err()
-            .contains("historical")
+            .contains("Unsupported passive tree 0_1")
     );
 }
 

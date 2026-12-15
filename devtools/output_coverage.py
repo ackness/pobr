@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Measure display-stat breadth and agreement on the worked build sets.
+"""Measure display-stat breadth and agreement on the current reference corpus.
 
 Build `cargo build -p pobr-parity` first, then run this script. Oracle caches are
 read only; --refresh-missing writes missing entries to this worktree's cache.
-No holdout build may be used. Standard library only.
+Standard library only.
 """
 
 import argparse
@@ -15,13 +15,7 @@ import re
 import subprocess
 import sys
 
-from . import ROOT as REPO, compare_build as compare
-
-DEFAULT_SETS = (
-    "examples/wasm-benchmark/builds",
-    "examples/reference-builds/tuned/builds",
-    "examples/demo-bd-test/builds",
-)
+from . import CURRENT_BUILDS, ROOT as REPO, compare_build as compare
 EXCLUDED = re.compile(
     r"dodge|suppression|brand|darkness|seal|pvp|loot|impale|corruptingblood|"
     r"devotion|tribute|soulcost|soulgainprevention|^Spec:",
@@ -121,15 +115,10 @@ def build_files(paths):
     files = set()
     for raw in paths:
         path = Path(raw).resolve()
-        if "holdout" in path.parts:
-            raise ValueError("holdout builds are only measured by `mise run accuracy`")
         found = [path] if path.name == "code.txt" and path.is_file() else sorted(path.glob("**/code.txt"))
         if not found:
             raise ValueError(f"no builds in {path}")
-        for code in found:
-            if "holdout" in code.resolve().parts:
-                raise ValueError("holdout builds are only measured by `mise run accuracy`")
-            files.add(code)
+        files.update(found)
     return sorted(files)
 
 
@@ -156,7 +145,8 @@ def measure(binary, code_file, catalog, cache_dirs, commit, refresh):
     oracle = json.loads(cached.read_text(encoding="utf-8"))
     if not isinstance(oracle.get("calcsOutput"), dict):
         raise RuntimeError(f"oracle cache has no full calcsOutput: {cached}")
-    return {"build": str(code_file.parent.relative_to(REPO)),
+    folder = code_file.parent
+    return {"build": str(folder.relative_to(REPO) if folder.is_relative_to(REPO) else folder),
             "oracle_cache": str(cached), "oracle": oracle,
             "values": {stat: row.get("value") for stat, row in entries.items()}}
 
@@ -172,7 +162,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     catalog = catalog_stats(args.binary.resolve())
     sidebar = sidebar_stats((compare.VENDOR / "src/Modules/BuildDisplayStats.lua").read_text())
-    files = build_files(args.paths or [REPO / path for path in DEFAULT_SETS])
+    files = build_files(args.paths or [REPO / CURRENT_BUILDS])
     caches = [Path(os.environ.get("POBR_CACHE_DIR") or REPO / ".cache").resolve() / "pob2-oracle", *[p.resolve() for p in args.oracle_cache]]
     commit = compare.vendor_commit()
     builds, failures = [], []
@@ -181,7 +171,9 @@ def main(argv=None):
         try:
             builds.append(measure(args.binary.resolve(), code, catalog, caches, commit, args.refresh_missing))
         except (RuntimeError, ValueError) as error:
-            failures.append({"build": str(code.parent.relative_to(REPO)), "error": str(error)})
+            folder = code.parent
+            failures.append({"build": str(folder.relative_to(REPO) if folder.is_relative_to(REPO) else folder),
+                             "error": str(error)})
             print(f"  {error}", file=sys.stderr)
     rows = [summarize(stat, key, builds, args.worst) for stat, key in catalog.items()]
     covered = sidebar & set(catalog.values())

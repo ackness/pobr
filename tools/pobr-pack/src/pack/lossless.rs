@@ -68,26 +68,6 @@ impl LosslessValue {
         }
     }
 
-    pub(crate) fn as_bool(&self) -> Option<bool> {
-        match self {
-            Self::Bool(b) => Some(*b),
-            _ => None,
-        }
-    }
-
-    pub(crate) fn as_u64(&self) -> Option<u64> {
-        match self {
-            Self::Number(raw) => {
-                if raw.contains(['.', 'e', 'E', '-']) {
-                    None
-                } else {
-                    raw.parse::<u64>().ok()
-                }
-            }
-            _ => None,
-        }
-    }
-
     pub(crate) fn get(&self, key: &str) -> Option<&LosslessValue> {
         self.as_object()?
             .iter()
@@ -113,15 +93,6 @@ impl LosslessValue {
     pub(crate) fn to_compact_bytes(&self) -> Vec<u8> {
         let mut out = String::new();
         self.write_compact(&mut out);
-        out.push('\n');
-        out.into_bytes()
-    }
-
-    /// Two-space indented JSON preserving object insertion order, lossless number tokens, and trailing `\n`.
-    /// Matches Python `pins.py::runtime_encoded`.
-    pub(crate) fn to_pretty_bytes(&self) -> Vec<u8> {
-        let mut out = String::new();
-        self.write_pretty(&mut out, 0);
         out.push('\n');
         out.into_bytes()
     }
@@ -159,63 +130,8 @@ impl LosslessValue {
             }
         }
     }
-
-    fn write_pretty(&self, out: &mut String, indent: usize) {
-        match self {
-            Self::Null => out.push_str("null"),
-            Self::Bool(true) => out.push_str("true"),
-            Self::Bool(false) => out.push_str("false"),
-            Self::Number(raw) => out.push_str(raw),
-            Self::String(s) => write_json_string(s, out),
-            Self::Array(items) => {
-                if items.is_empty() {
-                    out.push_str("[]");
-                    return;
-                }
-                out.push_str("[\n");
-                let child = indent + 2;
-                for (i, item) in items.iter().enumerate() {
-                    if i > 0 {
-                        out.push_str(",\n");
-                    }
-                    push_spaces(out, child);
-                    item.write_pretty(out, child);
-                }
-                out.push('\n');
-                push_spaces(out, indent);
-                out.push(']');
-            }
-            Self::Object(entries) => {
-                if entries.is_empty() {
-                    out.push_str("{}");
-                    return;
-                }
-                out.push_str("{\n");
-                let child = indent + 2;
-                for (i, (k, v)) in entries.iter().enumerate() {
-                    if i > 0 {
-                        out.push_str(",\n");
-                    }
-                    push_spaces(out, child);
-                    write_json_string(k, out);
-                    out.push_str(": ");
-                    v.write_pretty(out, child);
-                }
-                out.push('\n');
-                push_spaces(out, indent);
-                out.push('}');
-            }
-        }
-    }
 }
 
-fn push_spaces(out: &mut String, count: usize) {
-    for _ in 0..count {
-        out.push(' ');
-    }
-}
-
-/// Encode a JSON string matching Python `json.dumps(s, ensure_ascii=False)` and `serde_json`.
 pub(crate) fn write_json_string(s: &str, out: &mut String) {
     let encoded = serde_json::to_string(s).expect("string serialization cannot fail");
     out.push_str(&encoded);
@@ -428,17 +344,6 @@ mod tests {
         assert_eq!(
             compact,
             "{\"a\":1,\"b\":-0.0,\"c\":1e-5,\"s\":\"中文/a\\nb\",\"z\":1.0}\n"
-        );
-    }
-
-    #[test]
-    fn pretty_preserves_insertion_order() {
-        let raw = br#"{"z": 1.0, "a": [1, 2.50]}"#;
-        let val = LosslessValue::parse(raw).unwrap();
-        let pretty = String::from_utf8(val.to_pretty_bytes()).unwrap();
-        assert_eq!(
-            pretty,
-            "{\n  \"z\": 1.0,\n  \"a\": [\n    1,\n    2.50\n  ]\n}\n"
         );
     }
 

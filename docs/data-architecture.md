@@ -146,6 +146,16 @@ RePoE 发布 ───┐
     只接受稳定 Id 存在且源英文与目标英文逐字相等的记录，不能把 Id 当英文，也不能用源表反造目标映射。
     译文写入 `i18n/<locale>/display_texts.json` 的同名作用域，值为 `[目标英文原文, 译文原文]`，两者均保留原文。
     新增成员或英文匹配不赋予来源发布资格，也不认证未知的源补丁／服别。
+- **宝石显示补译。** 语言包可在 `display_texts.json` 的 `PoBR.BaseItemTypes.Name`、
+  `PoBR.ActiveSkills.Description` 和 `PoBR.GemEffects.SupportText` 中附带经复核的补译。
+  客户端译文优先。补译按稳定 ID 和完全一致的原文匹配，仅供展示，不能用于导入时反查宝石。
+  指令宝石没有自身说明时，`PoBR.Command.ShortDescription` 按宝石变体 ID 提供关联技能的英文短说明及译文。
+  关联由语言包按 facts 摘要锁定。多个变体不一致时不显示短说明。
+- **职业及装备显示。** 职业和升华名称按当前游戏数据的英文与身份核对。物品原文含单一
+  `Base Type Id` 时，`localizeNamesDetailedJson` 的 `base` 请求可传 `id`；
+  基底 ID 和名称必须同时匹配。不传 ID 时，同名基底须有一致译名才可采用。
+  `Grants Skill:` 和 `Grants Skill: Level` 的补译只用于显示，技能名按完整名称和宝石基底核实。
+  原文、物品词缀、技能身份及计算不因显示语言而改变。
 - **寻址。** Release 产物按 `repository` + `tag` + `asset` 下载（匿名 HTTPS；私有仓库设
   `POBR_RELEASE_TRANSPORT=gh` 用 `gh` 的登录），按锁中的字节数与 SHA-256 校验后按内容缓存。
   已锁定的旧 `handoff/*` 产物继续按 40 位 commit SHA + 路径浅拉取；这些 tag 保活被钉住的 commit，不得删除或移动，
@@ -172,6 +182,8 @@ RePoE 发布 ───┐
   运行包不携带这些代码，收据保留其身份。
 
 ### 3.1 数据契约版本
+
+`base/passive_tree_meta.json` 的职业记录可带 `integer_id`，由当前补丁 `Characters.IntegerId` 提供。PoB 分享码中的 `Spec.classInternalId` 使用这个数字，`ascendancyInternalId` 使用升华的字符串 ID。职业列表按名称排序，不能用数组位置代替职业编号。缺少此字段时不会从列表位置推断编号。
 
 数据包里的运行 JSON 由 `pobr-data` 的类型定义，`pobr-gamedata` 读取；两边对"一个包是什么意思"的约定
 用 `pobr_data::CONTRACT_VERSION`（`crates/pobr-data/src/lib.rs`）表示，当前为 **1**。
@@ -340,8 +352,8 @@ RePoE 发布 ───┐
 容差按字段、显示舍入和目标设备制定，并保留可重跑基线；没有证据时不承诺固定准确率或毫秒目标。
 影响受支持输出的来源或数值疑点阻止对应候选激活；目录收录、字段转换和计算支持分别验收。
 
-验收使用已收集的真实 BD 码和 benchmark／tuned／examples 语料：记录解码与导入、装备／技能／辅助／天赋／配置保留、
-可计算、未支持诊断以及保存导出重开的结果，列出实际执行数与跳过原因。Holdout 只按既有 accuracy 流程测量。
+验收使用[当前赛季构筑](../examples/reference-builds/README.md)，记录解码、导入、计算、未支持诊断和保存后重新打开的结果。
+逐项核对装备、技能、辅助、天赋和配置是否保留，列出实际执行数与跳过原因。
 同补丁同语义比较迁移前后结果；新补丁的游戏改值、旧参考差异与迁移缺陷分开报告。
 
 | 领域 | 退出旧写入路径的条件 |

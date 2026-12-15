@@ -1155,6 +1155,71 @@ fn a_range_on_the_first_line_of_a_description_joins_the_next_line() {
 }
 
 #[test]
+fn abyssal_seed_diagnostics_preserve_roll_and_origin_without_matching_unrelated_fragments() {
+    let pack = templates_pack(
+        "zh-CN",
+        serde_json::json!([
+            {"src":"赞颂以阿曼娜姆之名亵渎的 {1} 个灵魂\n范围内的天赋被深渊抑制\n渎灵会使物品不稳定。",
+             "en":"Glorifying the defilement of {1} souls in tribute to Amanamu\nPassives in radius are Conquered by the Abyssals\nDesecration makes this item unstable","origin":"agent"},
+            {"src":"取得\n{1} 点生命","en":"Gain\n{1} Life"}
+        ]),
+    );
+    let renderer = LineRenderer::new(&[&pack], []).unwrap();
+    assert_eq!(
+        renderer.render_line_with_origin(
+            "Glorifying the defilement of 8682 souls in tribute to Amanamu"
+        ),
+        Some((
+            "赞颂以阿曼娜姆之名亵渎的 8682 个灵魂".into(),
+            Some(TextOrigin::Agent)
+        ))
+    );
+    assert!(renderer.render_line("Gain").is_none());
+    assert!(
+        renderer
+            .render_line("Glorifying the defilement of 8682 souls in tribute to Other")
+            .is_none()
+    );
+}
+
+#[test]
+fn display_also_accepts_unwrapped_sentences_without_joining_independent_effects() {
+    let pack = templates_pack(
+        "zh-CN",
+        serde_json::json!([
+            {"src":"击中时施加\n{0}% 的伤害","en":"Inflict on\nHit {0}% of Damage","origin":"agent"},
+            {"src":"获得\n额外灌注","en":"Gain an\nadditional Infusion"},
+            {"src":"获得生命\n获得魔力","en":"Gain Life\nGain Mana"},
+            {"src":"换行\n版本","en":"Apply a\nMark"},
+            {"src":"原有译文","en":"Apply a Mark"},
+            {"src":"第一种","en":"Use a\nSkill"},
+            {"src":"第二种","en":"Use a \nSkill"}
+        ]),
+    );
+    let renderer = LineRenderer::new(&[&pack], []).unwrap();
+    assert_eq!(
+        renderer.render_line_with_origin("Inflict on Hit 37% of Damage"),
+        Some(("击中时施加 37% 的伤害".into(), Some(TextOrigin::Agent)))
+    );
+    assert_eq!(
+        render(&renderer, &["Gain an", "additional Infusion"]),
+        ["获得", "额外灌注"]
+    );
+    assert_eq!(
+        renderer
+            .render_line("Gain an additional Infusion")
+            .as_deref(),
+        Some("获得 额外灌注")
+    );
+    assert_eq!(
+        renderer.render_line("Apply a Mark").as_deref(),
+        Some("原有译文")
+    );
+    assert_eq!(renderer.render_line("Use a Skill"), None);
+    assert_eq!(renderer.render_line("Gain Life Gain Mana"), None);
+}
+
+#[test]
 fn a_whole_line_supplement_wins_over_an_official_composition_for_ranges_too() {
     use pobr_data::catalog::TextOrigin::Agent;
     // A per-skill row is more specific than the generic composition: the

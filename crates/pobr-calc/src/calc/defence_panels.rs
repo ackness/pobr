@@ -142,7 +142,6 @@ pub fn calc_block(db: &ModDb, cfg: &CalcConfig) -> BlockResult {
     // Generic Block in 1.0 covers strikes and projectiles regardless of
     // the hit's source. Keep a distinct spell base when explicitly given.
     let shared = cfg.constants.poe_1_0_enemy_rules
-        && !cfg.legacy_spell_block
         && !db
             .named("SpellBlockChance")
             .any(|m| m.mod_type == ModType::Base && m.matches(cfg));
@@ -358,8 +357,10 @@ pub fn calc_deflection(
         enemy_accuracy,
         cfg.constants.game().deflection_chance_cap,
     );
-    // :1518-1521 the DeflectIsLucky power.
-    if db.flag(cfg, "DeflectIsLucky") {
+    // Guaranteed deflection takes priority over rating and luck.
+    if db.flag(cfg, "DeflectAllHits") {
+        chance = 100.0;
+    } else if db.flag(cfg, "DeflectIsLucky") {
         chance = luck_transform(chance, true, false);
     }
     let effect_pct = deflect_effect_terms(db, cfg).percent();
@@ -595,9 +596,6 @@ mod tests {
         let block = calc_block(&db, &cfg);
         assert_eq!(block.effective_block_chance, 65.19);
         assert_eq!(block.effective_spell_block_chance, 41.0);
-        cfg.legacy_spell_block = true;
-        assert_eq!(calc_block(&db, &cfg).spell_block_chance, 0.0);
-        cfg.legacy_spell_block = false;
         db.add_list([
             Modifier::number("BlockChanceMax", ModType::Base, 2.0),
             Modifier::number("BlockChance", ModType::Base, 20.0),

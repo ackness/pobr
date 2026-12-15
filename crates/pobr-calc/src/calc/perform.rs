@@ -120,6 +120,16 @@ pub fn perform(env: &mut Env) -> Result<(), CalcError> {
     // Charges have no inherent bonuses; disabled use retains only the minimum.
     env.cfg = super::survivability::charge_multipliers_panel_default(&env.player.mod_db, &env.cfg);
 
+    // Barrage empowers the attack it grants repeats to. The configured
+    // empowered state also covers skills with another source of empowerment.
+    if env.player.mod_db.flag(&env.cfg, "Condition:Empowered")
+        || (env.cfg.is_attack()
+            && super::scaled_damage::barrage_repeats(&env.player.mod_db, &env.cfg) > 0.0)
+    {
+        env.cfg
+            .set_pass_condition(super::PassCondition::Empowered, true);
+    }
+
     apply_resistance_scaled_defences(env);
 
     // Five-way defensive resource conversion matrix (PoB2 CalcDefence.lua:1301-1390): the amount
@@ -245,7 +255,13 @@ pub fn perform(env: &mut Env) -> Result<(), CalcError> {
     // the strongest, folded into its resistance. The sole reduction point:
     // `CalculationSession::apply_enemy_exposure` only injects (reducing
     // twice would lower the resistance twice).
-    super::setup_env::reduce_enemy_exposure(&mut env.enemy.mod_db, &env.player.mod_db, &env.cfg);
+    let exposed = super::setup_env::reduce_enemy_exposure(
+        &mut env.enemy.mod_db,
+        &env.player.mod_db,
+        &env.cfg,
+    );
+    env.cfg
+        .set_pass_condition(super::PassCondition::EnemyHasExposure, exposed);
     super::setup_env::scale_enemy_daze(&mut env.enemy.mod_db, &env.player.mod_db, &env.cfg);
     super::setup_env::apply_enemy_incision(&mut env.enemy.mod_db, &env.player.mod_db, &env.cfg);
 
@@ -312,8 +328,25 @@ pub fn perform(env: &mut Env) -> Result<(), CalcError> {
         super::PassMultiplier::ImpalesOnTarget.as_str().into(),
         impales,
     );
+    let pillar_limit =
+        env.player
+            .mod_db
+            .sum_by_name(ModType::Base, &env.cfg, &["EarthshatterPillarLimit"]);
+    if pillar_limit.is_finite() && pillar_limit > 0.0 {
+        let count = env
+            .cfg
+            .multiplier_if_set("ConfiguredEarthshatterPillars")
+            .filter(|value| value.is_finite() && value.fract() == 0.0)
+            .unwrap_or(0.0)
+            .clamp(0.0, pillar_limit.floor());
+        env.cfg.multipliers.insert(
+            super::PassMultiplier::EarthshatterPillars.as_str().into(),
+            count,
+        );
+    }
 
     let input = player_input(env);
+    super::flameblast::configure_burgeon(&env.player.mod_db, &mut env.cfg, &input);
     apply_unleash_seal_dps(env, &input);
     // The hand-pass entry point. When `hand_sources` is empty (non-attack skill / old entry
     // point), `run_hand_passes` passes straight through to `calculate_minimal_vs_enemy`, behavior
@@ -559,6 +592,8 @@ fn inject_companion_life(env: &mut Env) {
 pub fn minion_cfg(env: &Env, minion: &super::Actor) -> CalcConfig {
     let mut cfg = env.cfg.clone();
     cfg.set_pass_condition(super::PassCondition::SpellPaysLife, false);
+    cfg.conditions
+        .remove(super::PassCondition::Empowered.as_str());
     // The shared resistance pass reads the actor's inherent maximum.
     // A minion uses the monster default (75%), independent of the player.
     // This is the one place a configuration's shared constants are edited, so only
@@ -1040,6 +1075,24 @@ fn perform_minions(env: &mut Env) {
             minion_cfg.conditions.insert(condition, true);
         }
         apply_extra_auras(minion, &mut minion_cfg, env, in_presence);
+        if in_presence && env.cfg.mode_buffs {
+            // This Presence modifier grants flat Armour from the item, with
+            // the recipient's own Armour modifiers applied in its defence pass.
+            let grants = env
+                .player
+                .mod_db
+                .evaluate_by_name(&env.cfg, "ArmourGrantedToAllies")
+                .into_iter()
+                .filter(|row| row.active && row.modifier.mod_type == ModType::Base)
+                .filter_map(|row| {
+                    let mut grant = row.modifier.clone();
+                    grant.name = "Armour".into();
+                    grant.value = ModValue::Number(row.value?);
+                    grant.tags.clear();
+                    Some(grant)
+                });
+            minion.mod_db.add_list(grants);
+        }
         // The minion's own buffs and Rage, after the buffs and auras that
         // grant or change them, with the character's rules for both.
         derive_minion_state(env, &minion.mod_db, &mut minion_cfg);
@@ -2401,6 +2454,22 @@ struct AilmentPassCtx {
     speed: f64,
 }
 
+impl AilmentPassCtx {
+    fn source(
+        &self,
+        (hit, crit): (f64, f64),
+        crit_chance: f64,
+        never_from_crit: bool,
+    ) -> AilmentSource {
+        // The Stored critical leg already includes the real crit damage.
+        AilmentSource {
+            hit_avg: hit,
+            crit_avg: if never_from_crit { hit } else { crit },
+            crit_chance: if never_from_crit { 0.0 } else { crit_chance },
+        }
+    }
+}
+
 /// One damaging ailment's result for a single pass (the input surface for CHANCE_AILMENT's cross-hand merge).
 struct AilmentPassResult {
     dps: f64,
@@ -2443,6 +2512,7 @@ fn damaging_ailment_for_pass(
     cfg: &CalcConfig,
     threshold: f64,
     never_from_crit: bool,
+    sustained: Option<super::ailment::ApplicationChance>,
     trace: &mut TraceGraph,
 ) -> Option<AilmentPassResult> {
     let (name, cannot_flag) = match kind {
@@ -2454,36 +2524,21 @@ fn damaging_ailment_for_pass(
     if player.flag(cfg, cannot_flag) {
         return None;
     }
-    // `AilmentsAreNeverFromCrit`: the crit source is set to the non-crit damage and the crit
-    // chance is zeroed (same semantics as `AilmentSource::new`; the Stored path constructs this
-    // directly, with the crit leg coming from real crit-leg aggregation).
-    let make_source = |hit: f64, crit: f64, crit_chance: f64| {
-        if never_from_crit {
-            AilmentSource {
-                hit_avg: hit,
-                crit_avg: hit,
-                crit_chance: 0.0,
-            }
-        } else {
-            AilmentSource {
-                hit_avg: hit,
-                crit_avg: crit,
-                crit_chance,
-            }
-        }
-    };
     // Pass 1 (50% roll, bare crit): the chance to apply + duration → the active-stack estimate.
     let (hit50, crit50) = stored_source_at_roll(kind, &ctx.ranges, player, cfg, 50.0);
     if hit50 <= 0.0 && crit50 <= 0.0 {
         return None;
     }
+    let probe = ctx.source((hit50, crit50), ctx.crit_chance, never_from_crit);
     let run = |source: &AilmentSource, trace: &mut TraceGraph| match kind {
         AilmentType::Bleed => bleed_traced(source, player, enemy, cfg, trace),
+        AilmentType::Ignite if let Some(chance) = sustained => {
+            super::ailment::ignite_from_application(source, player, enemy, cfg, chance, trace)
+        }
         AilmentType::Ignite => ignite_traced(source, player, enemy, cfg, threshold, trace),
         AilmentType::Poison => poison_traced(source, player, enemy, cfg, trace),
         _ => unreachable!("damaging ailment only"),
     };
-    let probe = make_source(hit50, crit50, ctx.crit_chance);
     let (probe_out, _) = run(&probe, trace);
     // A prohibited or zero-chance ailment has no active instance. Do not turn
     // it into the missing-rate fallback's assumed maximum stack count.
@@ -2525,8 +2580,9 @@ fn damaging_ailment_for_pass(
     let ailment_crit = ailment_crit_chance(ctx.crit_chance, sp);
     let roll = roll_average(&stack);
     // Pass 2: the high-roll source + over-stacking crit → the final magnitude.
-    let (hit_rolled, crit_rolled) = stored_source_at_roll(kind, &ctx.ranges, player, cfg, roll);
-    let source = make_source(hit_rolled, crit_rolled, ailment_crit);
+    let rolled = stored_source_at_roll(kind, &ctx.ranges, player, cfg, roll);
+    let source = ctx.source(rolled, ailment_crit, never_from_crit);
+    let (hit_rolled, crit_rolled) = rolled;
     let (out, _) = run(&source, trace);
     if dbg_env!("POBR_DBG_AILMENT").is_some() {
         eprintln!(
@@ -2552,6 +2608,7 @@ fn damaging_ailment_for_pass(
         magnitude_dps: out.magnitude_dps,
         expected_dps: out.expected_dps,
         apply_chance: probe_out.chance,
+        prior_flammability: sustained.map_or(0.0, |chance| chance.prior_flammability),
         application_source_damage: probe_out.source_damage,
         apply_chance_rolled: out.chance,
         hit_chance: ctx.hit_chance,
@@ -2879,24 +2936,88 @@ fn fill_ailments(env: &mut Env, fallback_ranges: &[StoredDamageRange]) {
     let mut ailment_terms = Vec::new();
 
     let poison_without_hit = player.flag(cfg, "PoisonWithoutHit");
+    let scoped_passes: Vec<_> = passes
+        .iter()
+        .filter_map(|ctx| {
+            let pass_cfg = &scopes.iter().find(|(hand, _)| *hand == ctx.hand)?.1;
+            let cadence_rate = pass_cfg.hand_cadence.as_deref().map(|cadence| {
+                cadence.dps_rate.max(0.0)
+                    * super::scaled_damage::dps_end_factors(player, pass_cfg, None)
+                        .dps_multiplier
+                        .max(0.0)
+            });
+            Some((ctx, pass_cfg, cadence_rate))
+        })
+        .collect();
     // Damaging ailments: bleed / ignite / poison (Stored-family per-pass + CHANCE_AILMENT merge)
     for kind in [AilmentType::Bleed, AilmentType::Ignite, AilmentType::Poison] {
         if poison_without_hit && kind != AilmentType::Poison {
             continue;
         }
+        let history: Vec<_> = if kind == AilmentType::Ignite
+            && scoped_passes
+                .iter()
+                .any(|(_, scope, _)| scope.condition("SustainedFlammability"))
+        {
+            let simultaneous = env.double_hits_when_dual_wielding
+                || player.flag(cfg, super::hand_pass::SIMULTANEOUS_DUAL_WIELD_ATTACK);
+            let fallback_hand_rate =
+                hit_speed * ailment_dps_mult * if simultaneous { 1.0 } else { 0.5 };
+            scoped_passes
+                .iter()
+                .map(|&(ctx, scope, cadence_rate)| {
+                    if player.flag(scope, "CannotIgnite") {
+                        return None;
+                    }
+                    let roll = stored_source_at_roll(kind, &ctx.ranges, player, scope, 50.0);
+                    if roll.0 <= 0.0 && roll.1 <= 0.0 {
+                        return None;
+                    }
+                    let speed = if passes.len() == 2 {
+                        cadence_rate.unwrap_or(fallback_hand_rate)
+                    } else {
+                        ctx.speed
+                    };
+                    // BaseFlammabilityDuration in 1.0.0.2.5 is 8 s against monsters.
+                    let window_hits =
+                        speed * ctx.hit_chance * pobr_data::monster::FLAMMABILITY_DURATION;
+                    let source = ctx.source(roll, ctx.crit_chance, never_from_crit);
+                    let application = super::ailment::ignite_application(
+                        &source, player, enemy, scope, threshold, &mut trace,
+                    );
+                    Some((application, source.crit_chance, window_hits))
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         let independent_poison =
             kind == AilmentType::Poison && has_unlimited_poison && passes.len() == 2;
-        let mut surviving_scopes: Vec<(&AilmentPassCtx, &CalcConfig, Option<f64>)> = Vec::new();
-        let mut results: Vec<AilmentPassResult> = passes
+        let mut surviving_scopes = Vec::new();
+        let mut results: Vec<AilmentPassResult> = scoped_passes
             .iter()
-            .filter_map(|ctx| {
-                let pass_cfg = &scopes.iter().find(|(hand, _)| *hand == ctx.hand)?.1;
-                let cadence_rate = pass_cfg.hand_cadence.as_deref().map(|cadence| {
-                    cadence.dps_rate.max(0.0)
-                        * super::scaled_damage::dps_end_factors(player, pass_cfg, None)
-                            .dps_multiplier
-                            .max(0.0)
-                });
+            .enumerate()
+            .filter_map(|(index, &(ctx, pass_cfg, cadence_rate))| {
+                let sustained = history.get(index).copied().flatten().and_then(
+                    |(application, _, window_hits)| {
+                        if !pass_cfg.condition("SustainedFlammability") {
+                            return None;
+                        }
+                        // The inspected hit supplies its own magnitude below. Each other
+                        // hit contributes its hand's ordinary (pre-selection) mean.
+                        let prior: f64 = history
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(hand, entry)| {
+                                let (other, crit_chance, hits) = (*entry)?;
+                                let current = if hand == index { 1.0 } else { 0.0 };
+                                Some(other.flammability(crit_chance, hits - current))
+                            })
+                            .sum();
+                        (window_hits > 1.0 || prior > 0.0)
+                            .then(|| application.chance("Ignite", prior, &mut trace))
+                    },
+                );
                 let speed = if let Some(per_hand_rate) = cadence_rate {
                     if independent_poison || passes.len() != 2 {
                         per_hand_rate
@@ -2929,9 +3050,10 @@ fn fill_ailments(env: &mut Env, fallback_ranges: &[StoredDamageRange]) {
                     pass_cfg,
                     threshold,
                     never_from_crit,
+                    sustained,
                     &mut trace,
                 )?;
-                surviving_scopes.push((ctx, pass_cfg, cadence_rate));
+                surviving_scopes.push((ctx, pass_cfg, cadence_rate, sustained));
                 Some(result)
             })
             .collect();
@@ -2940,7 +3062,7 @@ fn fill_ailments(env: &mut Env, fallback_ranges: &[StoredDamageRange]) {
         if passes.len() == 2
             && results.len() == 1
             && !(kind == AilmentType::Poison && has_unlimited_poison)
-            && let Some(&(ctx, pass_cfg, Some(per_hand_rate))) = surviving_scopes.first()
+            && let Some(&(ctx, pass_cfg, Some(per_hand_rate), sustained)) = surviving_scopes.first()
             && let Some(single) = damaging_ailment_for_pass(
                 kind,
                 ctx,
@@ -2950,6 +3072,7 @@ fn fill_ailments(env: &mut Env, fallback_ranges: &[StoredDamageRange]) {
                 pass_cfg,
                 threshold,
                 never_from_crit,
+                sustained,
                 &mut trace,
             )
         {

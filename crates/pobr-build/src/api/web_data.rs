@@ -86,9 +86,7 @@ impl WebDataCache {
 pub fn map_web_data_error(err: WebDataError) -> ApiError {
     match err {
         WebDataError::Data(load_err) => ApiError::from(load_err),
-        WebDataError::TreeUnavailable(version) => ApiError::bad_request(format!(
-            "Passive tree {version} is unavailable in the loaded data."
-        )),
+        WebDataError::TreeUnavailable(version) => ApiError::unsupported_tree(&version),
         WebDataError::InvalidSidecar(message) => ApiError::from(message),
     }
 }

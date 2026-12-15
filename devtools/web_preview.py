@@ -11,6 +11,7 @@ import tarfile
 import tempfile
 from pathlib import Path
 
+from . import CURRENT_BUILDS
 from .e2e import Inputs, ROOT, Stop
 
 
@@ -30,7 +31,7 @@ def stage_tunnel_inputs(stage):
         path.write_bytes(content)
 
     with subprocess.Popen([
-        "git", "archive", "HEAD", "web/public", "examples/demo-bd-test/builds",
+        "git", "-C", str(ROOT), "archive", "HEAD", "web/public", CURRENT_BUILDS,
     ], cwd=ROOT, stdout=subprocess.PIPE) as git:
         with tarfile.open(fileobj=git.stdout, mode="r|") as archive:
             archive.extractall(stage, filter="data")

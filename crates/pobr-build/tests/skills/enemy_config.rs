@@ -169,14 +169,14 @@ fn base_resistance_input_precedes_preset_exposure_and_rakiatas_hit_inversion() {
             stat: "treat_enemy_resistances_as_negated_on_elemental_damage_hit_%_chance".into(),
             value: 100.0,
         });
-    // Exposure is -20, halved by the selected boss. Rakiata's Flow applies
-    // only to elemental hits, not ignite: explicit zero => -10 resistance,
-    // +10 for the hit, so hit ×0.9 and ignite ×1.1.
+    // 1.0 Exposure is -30, halved by the selected boss. With explicit zero
+    // resistance, the enemy has -15% for ignite and +15% for the inverted hit.
+    assert!(data.constants.poe_1_0_enemy_rules);
     for (input, hit_mult, ignite_mult) in [
-        (None, 1.4, 0.6),
-        (Some(0.0), 0.9, 1.1),
-        (Some(30.0), 1.2, 0.8),
-        (Some(-20.0), 0.7, 1.3),
+        (None, 1.35, 0.65),
+        (Some(0.0), 0.85, 1.15),
+        (Some(30.0), 1.15, 0.85),
+        (Some(-20.0), 0.65, 1.35),
     ] {
         let resistance = input
             .map(|value| format!(r#"<Input name="enemyFireResist" number="{value}"/>"#))
@@ -208,6 +208,156 @@ fn base_resistance_input_precedes_preset_exposure_and_rakiatas_hit_inversion() {
         );
         assert_eq!(display_value(effective.output(), "CurrentShock"), 0.0);
     }
+}
+
+#[test]
+fn configured_exposure_requires_a_source_of_the_same_element() {
+    use pobr_build::display_value;
+    use pobr_data::monster::EnemyTier;
+
+    let data = data();
+    let options = DataOrchestratorOptions {
+        enemy_tier: EnemyTier::Pinnacle,
+        mode_effective: true,
+        extra_modifier_texts: vec![
+            "15% increased duration of Ailments against enemies with Exposure".into(),
+        ],
+        ..Default::default()
+    };
+    for (support, configured, exposed) in [
+        ("SupportFireExposurePlayer", true, true),
+        ("SupportFireExposurePlayer", false, false),
+        ("SupportColdExposurePlayer", true, false),
+        ("SupportLightningExposurePlayer", true, false),
+    ] {
+        let build = offensive_build(
+            &format!(
+                r#"<Input name="enemyFireResist" number="50"/>
+<Input name="conditionEnemyFireExposure" boolean="{configured}"/>"#
+            ),
+            support,
+        );
+        let session = calculate_with_data_session(&build, data, &options).unwrap();
+        assert!(session.unsupported_modifier_texts().is_empty());
+        close(
+            display_value(session.output(), "IgniteEffMult"),
+            if exposed { 0.65 } else { 0.50 },
+        );
+        close(
+            display_value(session.output(), "IgniteDuration"),
+            if exposed { 5.75 } else { 5.00 },
+        );
+    }
+}
+
+#[test]
+fn rakiatas_flow_inverts_resistance_for_barrage_empowered_twister() {
+    use pobr_data::monster::EnemyTier;
+
+    let data = data();
+    for (skill, barrage, explicit, rakiata, inverted) in [
+        ("TwisterPlayer", false, false, true, false),
+        ("WhirlingSlashPlayer", true, false, true, false),
+        ("TwisterPlayer", true, false, false, false),
+        ("TwisterPlayer", true, false, true, true),
+        ("TwisterPlayer", false, true, true, true),
+    ] {
+        let xml = format!(
+            r#"<PathOfBuilding2>
+<Build level="85" className="Huntress" mainSocketGroup="1"/>
+<Skills><Skill enabled="true">
+  <Gem skillId="{skill}" level="20" enabled="true"/>
+  <Gem skillId="SupportRakiatasFlowPlayer" level="1" enabled="{rakiata}"/>
+</Skill><Skill enabled="{barrage}">
+  <Gem skillId="BarragePlayer" level="20" enabled="true"/>
+</Skill></Skills>
+<Items activeItemSet="1"><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet>
+<Item id="1">Rarity: Rare
+Cold Test Spear
+Hardwood Spear
+Implicits: 0
+Adds 100 to 100 Cold Damage
+</Item></Items>
+<Config><Input name="conditionEmpowered" boolean="{explicit}"/>
+<Input name="enemyColdResist" number="50"/></Config>
+</PathOfBuilding2>"#
+        );
+        let options = DataOrchestratorOptions {
+            enemy_tier: EnemyTier::Pinnacle,
+            mode_effective: true,
+            ..Default::default()
+        };
+        let build = parse_build(&xml).unwrap();
+        let result = calculate_with_data_session(&build, data, &options).unwrap();
+        let hit = stat_breakdown(&result, "TotalDPS").unwrap();
+        let cold = hit
+            .mitigation
+            .unwrap()
+            .into_iter()
+            .find(|row| row.damage_type == "Cold")
+            .unwrap();
+        assert!(cold.average > 0.0);
+        assert_eq!(cold.resist_inverted, if inverted { 100.0 } else { 0.0 });
+        close(cold.multiplier, if inverted { 1.5 } else { 0.5 });
+    }
+}
+
+#[test]
+fn rakiata_manual_empowerment_is_local_to_the_selected_skill() {
+    use pobr_build::calc_orchestrator::{calculate_skill_metrics, full_dps};
+    use pobr_rules::rules::config_interpreter::ConfigInputValue;
+    let mut b = parse_build(
+        r#"<PathOfBuilding2>
+<Build level="85" className="Huntress" mainSocketGroup="1"/>
+<Skills><Skill enabled="true">
+  <Gem skillId="TwisterPlayer" level="20" enabled="true"/>
+  <Gem skillId="SupportRakiatasFlowPlayer" level="1" enabled="true"/>
+</Skill><Skill enabled="true">
+  <Gem skillId="WhirlingSlashPlayer" level="20" enabled="true"/>
+  <Gem skillId="SupportRakiatasFlowPlayer" level="1" enabled="true"/>
+</Skill></Skills>
+<Items activeItemSet="1"><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet>
+<Item id="1">Rarity: Rare
+Cold Test Spear
+Hardwood Spear
+Implicits: 0
+Adds 100 to 100 Cold Damage
+</Item></Items>
+<Config><Input name="conditionEmpowered" boolean="true"/>
+<Input name="enemyColdResist" number="50"/></Config>
+</PathOfBuilding2>"#,
+    )
+    .unwrap();
+    for group in &mut b.socket_groups {
+        group.include_in_full_dps = true;
+    }
+    let options = DataOrchestratorOptions::against_reference_enemy();
+    let calc = |b: &pobr_build::Build| {
+        let metrics = calculate_skill_metrics(b, data(), &options).unwrap();
+        let full = full_dps::calculate(b, data(), &options).unwrap();
+        ["TwisterPlayer", "WhirlingSlashPlayer"].map(|id| {
+            let hit = metrics
+                .skills
+                .iter()
+                .find(|r| r.skill_id == id)
+                .unwrap()
+                .output
+                .as_ref()
+                .unwrap()
+                .average_damage;
+            let dps = full.skills.iter().find(|r| r.skill_id == id).unwrap().dps;
+            assert!(hit > 0.0 && dps > 0.0);
+            (hit, dps)
+        })
+    };
+    let on = calc(&b);
+    b.config
+        .raw_inputs
+        .values
+        .insert("conditionEmpowered".into(), ConfigInputValue::Bool(false));
+    let off = calc(&b);
+    assert!(on[0].0 > off[0].0 && on[0].1 > off[0].1);
+    assert_eq!(on[1], off[1]);
 }
 
 #[test]

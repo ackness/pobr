@@ -5,6 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { resolve, dirname } from 'node:path';
 import { deepStrictEqual } from 'node:assert';
 import { parseArgs } from 'node:util';
+import { buildCodePath, probeBuilds } from './current-builds.mjs';
 import { bindingFiles, sha256 } from './wasm-build-inputs.mjs';
 
 const started = performance.now();
@@ -116,15 +117,14 @@ engines.push({ name: 'current', ...await loadEngine(currentPath) });
 const statIds = ['TotalDPS', 'TotalEHP', 'Life', 'Mana', 'EnergyShield', 'Armour', 'Evasion',
   'FireResist', 'ColdResist', 'LightningResist', 'ChaosResist', 'ActionRate', 'ManaCost',
   'CritChance', 'ProjectileCount', 'AoeRadius'];
-const fixtures = ['monk-invoker-frost-bomb', 'mercenary-tactician-wolf-pack', 'ranger-deadeye-explosive-grenade'];
 const measurements = [];
 const median = values => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
 const normalize = value => Array.isArray(value) ? value.map(normalize) : value && typeof value === 'object'
   ? Object.fromEntries(Object.keys(value).sort().map(key => [key, key === 'unsupported' || key === 'unsupported_modifiers'
     ? [...value[key]].sort() : normalize(value[key])])) : value;
 
-for (const fixture of fixtures) {
-  const code = await readFile(resolve(root, 'examples/demo-bd-test/builds', fixture, 'code.txt'), 'utf8');
+for (const fixture of probeBuilds) {
+  const code = await readFile(resolve(root, buildCodePath(fixture)), 'utf8');
   const request = { pob_code: code.trim() };
   const variants = Array.from({ length: 16 }, (_, index) => ({
     set_items: [{ slot: 'ring1', text: `Rarity: RARE\nBenchmark Ring\nSapphire Ring\n--------\n+${40 + index} to maximum Life\n${10 + index}% increased Cold Damage` }],

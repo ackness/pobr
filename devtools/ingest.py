@@ -2,11 +2,12 @@
 
 Input: a JSON file with compact fields from `/poe2/api/builds/<snapshot>/character`:
   account/name/league/class/level/lastSeenUtc/keystones/defensiveStats/skills/pob
+  Optional: leagueUrl (the index's URL segment), passiveTreeName
 
 Output: builds/<class>-<ascendancy>-<main-skill>/
   code.txt   = PoB code
   stats.json = poe.ninja Stats snapshot (defensiveStats + skill DPS + keystones)
-  meta.json / decoded.xml = generated via make_fixture.py
+  meta.json / decoded.xml = metadata and XML from the input code
   notes.md   = auto-generated summary
 """
 
@@ -15,8 +16,8 @@ import urllib.parse
 import xml.etree.ElementTree as ET
 from datetime import date
 
-from .ninja_api import slug, sha256
-from .pobcode import decode_pob_code, extract_meta
+from .ninja_api import ORIGIN, slug, sha256
+from .pobcode import decode_pob_code, export_tree_version, extract_meta
 
 
 def collect(args):
@@ -24,8 +25,17 @@ def collect(args):
     c = json.loads(char_json.read_text())
     code = c.pop("pob").strip()
     xml = decode_pob_code(code)
-    if ET.fromstring(xml).tag != "PathOfBuilding2":
+    root = ET.fromstring(xml)
+    if root.tag != "PathOfBuilding2":
         raise ValueError("export is not PathOfBuilding2 XML")
+    game_version = export_tree_version(root).replace("_", ".")
+    if "passiveTreeName" in c and c["passiveTreeName"] != f"PassiveTree-{game_version}":
+        raise ValueError("export game tree version disagrees with API passiveTreeName")
+    account, character = c["account"], c["name"]
+    url = None
+    if league_url := c.get("leagueUrl"):
+        path = "/".join(urllib.parse.quote(value, safe="") for value in (league_url, "character", account, character))
+        url = f"{ORIGIN}/poe2/builds/{path}"
     m = extract_meta(xml)
     ch = m["character"]
     name = "-".join(
@@ -43,19 +53,15 @@ def collect(args):
     (d / "code.txt").write_text(code + "\n")
     (d / "decoded.xml").write_bytes(xml)
 
-    url = (
-        "https://poe.ninja/poe2/builds/runesofaldur/character/"
-        + urllib.parse.quote(c["account"]) + "/" + urllib.parse.quote(c["name"])
-    )
     meta = {
         "name": name,
         "source": {
             "site": "poe.ninja",
             "url": url,
-            "account": c["account"],
-            "character": c["name"],
+            "account": account,
+            "character": character,
             "league": c.get("league"),
-            "game_version": "0.5.0",
+            "game_version": game_version,
             "fetched_at": date.today().isoformat(),
         },
     }
@@ -73,10 +79,13 @@ def collect(args):
         for dd in s.get("dps", []):
             dps_lines.append(f"  - {dd['name']}: DPS {dd['dps']:,} (DoT {dd['dotDps']:,})")
     ds = c.get("defensiveStats", {})
+    source = f"{account} / {character}"
+    if url:
+        source = f"[{source}]({url})"
     notes = f"""# {ch['class']} / {ch['ascendancy']} — {ch['main_skill']}
 
-- **Source**: [{c['account']} / {c['name']}]({url})
-- **League**: {c.get('league')} (0.5.0 Runes of Aldur), fetched {date.today().isoformat()}
+- **Source**: {source}
+- **League**: {c.get('league')} ({game_version}), fetched {date.today().isoformat()}
 - **Level**: {ch['level']}
 - **Main skill**: {ch['main_skill']} (see meta.json `skill_groups`)
 - **Defence** (poe.ninja Stats): Life {ds.get('life')} / ES {ds.get('energyShield')} / EHP {ds.get('effectiveHealthPool')}, Res {ds.get('fireResistance')}/{ds.get('coldResistance')}/{ds.get('lightningResistance')}/{ds.get('chaosResistance')}

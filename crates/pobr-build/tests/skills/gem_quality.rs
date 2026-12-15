@@ -2,7 +2,7 @@
 //!
 //! Coverage: XML `<Gem quality>` parsing -> `BuildData::effect_stats` quality
 //! segment (trunc semantics) -> dual-run directional assertion
-//! (stormweaver-comet 15×q20 fixture).
+//! on the current Ice Nova build.
 //!
 //! **Oracle comparison**: golden values for the quality segment come from
 //! PoB2's real framework function `calcLib.buildSkillInstanceStats`
@@ -28,7 +28,6 @@
 use pobr_build::{BuildData, DataOrchestratorOptions, calculate_with_data, parse_build_from_code};
 use pobr_calc::calc::MinimalInput;
 use pobr_data::monster::EnemyTier;
-use std::path::Path;
 
 use crate::test_data as load_data;
 
@@ -38,20 +37,13 @@ mod consumers;
 #[path = "gem_quality_applicability.rs"]
 mod applicability;
 
-/// Build code for the stormweaver-comet fixture (15 q20 gems).
-fn stormweaver_code() -> String {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../examples/demo-bd-test/builds/sorceress-stormweaver-comet/code.txt");
-    std::fs::read_to_string(path).expect("read stormweaver code.txt")
-}
-
 fn opts() -> DataOrchestratorOptions {
     DataOrchestratorOptions {
         base_input: MinimalInput::default(),
         inject_character_base: true,
         enemy_level: 0,
         enemy_tier: EnemyTier::Pinnacle,
-        mode_effective: false,
+        mode_effective: true,
         extra_modifier_texts: vec![],
         ..Default::default()
     }
@@ -154,15 +146,17 @@ fn quality_segment_matches_pob2_oracle() {
     assert_eq!(seg("SupportSpellEchoPlayer", 19, 20), vec![]);
 }
 
-/// q20 fixture (stormweaver-comet) end-to-end: XML quality parses into the
+/// The current Ice Nova build imports gem quality into the
 /// build model, plus a dual-run directional assertion (quality active vs
 /// quality zeroed, DPS/defence must not decrease).
 #[test]
-fn stormweaver_comet_q20_fixture_dual_run() {
+fn current_ice_nova_q20_fixture_dual_run() {
     let bd = load_data();
-    let build = parse_build_from_code(stormweaver_code().trim()).expect("parse build");
+    let mut build = parse_build_from_code(include_str!(
+        "../../../../examples/reference-builds/current/builds/user-2026-12-14-sorceress-chronomancer-ice-nova-b3502949c4dc/code.txt"
+    )).expect("import Ice Nova build");
 
-    // XML parsing layer: the fixture has 15 quality=20 gems (per decoded.xml).
+    // XML parsing layer: the active skill set has nine quality=20 gems.
     let q20_count: usize = build
         .socket_groups
         .iter()
@@ -170,10 +164,15 @@ fn stormweaver_comet_q20_fixture_dual_run() {
         .filter(|g| g.quality == 20)
         .count();
     assert_eq!(
-        q20_count, 15,
-        "all 15 q20 gems in decoded.xml should enter the build model"
+        q20_count, 9,
+        "all nine q20 gems in the active set should enter the build model"
     );
 
+    // Ice Nova's quality grants more damage against chilled enemies.
+    build.config.raw_inputs.values.insert(
+        "conditionEnemyChilled".into(),
+        pobr_rules::rules::config_interpreter::ConfigInputValue::Bool(true),
+    );
     // Dual run: a copy with quality zeroed out (everything else identical).
     let mut stripped = build.clone();
     for group in &mut stripped.socket_groups {
@@ -189,8 +188,8 @@ fn stormweaver_comet_q20_fixture_dual_run() {
     assert!(with_q.dps.is_finite() && with_q.life.is_finite());
     // Directional assertion: quality can only help (every quality stat in this build is positive), so DPS/defence must not decrease.
     assert!(
-        with_q.dps >= no_q.dps,
-        "DPS must not decrease once quality applies: {} < {}",
+        with_q.dps > no_q.dps,
+        "Ice Nova should deal more damage once quality applies: {} <= {}",
         with_q.dps,
         no_q.dps
     );

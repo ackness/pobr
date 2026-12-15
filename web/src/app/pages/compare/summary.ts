@@ -55,17 +55,15 @@ export function headlineDeltas(rows: StatComparison[], damageStat?: string): Hea
     .flatMap(row => row ? [{ id: row.id, percent: row.percent!, tone: deltaTone(row.id, row.delta) }] : []).slice(0, 2);
 }
 
-/** Passive allocation differences. Numeric ids only mean the same node inside one tree version. */
+/** Passive allocation differences on the current tree. */
 export function treeDifferenceCount(
   a: { allocatedNodes: number[]; jewels: { socket_node: number; text: string }[] },
   b: { allocatedNodes: number[]; jewels: { socket_node: number; text: string }[] },
-  sameVersion: boolean,
-): number | null {
+): number {
   const left = new Set(a.allocatedNodes), right = new Set(b.allocatedNodes);
   const jewels = (state: typeof a) => new Map(state.jewels.map(jewel => [jewel.socket_node, jewel.text]));
   const ja = jewels(a), jb = jewels(b);
   const changedJewels = [...new Set([...ja.keys(), ...jb.keys()])].filter(id => ja.get(id) !== jb.get(id)).length;
-  if (!sameVersion) return changedJewels === 0 && left.size === 0 && right.size === 0 ? 0 : null;
   const moved = [...left].filter(id => !right.has(id)).length + [...right].filter(id => !left.has(id)).length;
   return moved + changedJewels;
 }

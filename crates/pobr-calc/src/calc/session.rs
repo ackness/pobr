@@ -558,15 +558,34 @@ impl CalculationSession {
     ///
     /// [`reduce_enemy_exposure`]: super::setup_env::reduce_enemy_exposure
     pub fn apply_enemy_exposure(&mut self, elements: [bool; 3], magnitude: f64) {
-        for (on, (element, condition)) in elements.iter().zip(super::setup_env::EXPOSURE_ELEMENTS) {
-            if *on {
-                self.env.enemy.mod_db.add_list([Modifier::number(
+        self.apply_enemy_exposure_from(elements, magnitude, None);
+    }
+
+    /// Injected Exposure with the compatible effect modifiers of one skill.
+    pub fn apply_enemy_exposure_from(
+        &mut self,
+        elements: [bool; 3],
+        magnitude: f64,
+        source: Option<&str>,
+    ) {
+        for (on, (element, condition)) in elements
+            .into_iter()
+            .zip(super::setup_env::EXPOSURE_ELEMENTS)
+        {
+            if on {
+                let mut modifier = Modifier::number(
                     ModName::from(format!("{element}Exposure")),
                     ModType::Base,
                     magnitude,
                 )
                 .with_tag(crate::ModTag::condition(condition.as_str(), false))
-                .with_source("config exposure")]);
+                .with_source("config exposure");
+                if let Some(source) = source {
+                    modifier
+                        .tags
+                        .push(crate::ModTag::ExposureSource(source.to_owned()));
+                }
+                self.env.enemy.mod_db.add_mod(modifier);
             }
         }
     }
@@ -1403,8 +1422,10 @@ impl CalculationSession {
         let db = &env.player.mod_db;
         let cfg_hit =
             super::crit_pass::non_crit_cfg(&super::offence::hit_cfg(db, &env.enemy.mod_db, cfg));
+        let mut shared = super::damage::evaluate_generic_scaling(db, &cfg_hit);
+        shared.extend(db.evaluate_names_by_name(&cfg_hit, &["EarthshatterPillarHitDamage"]));
         HitDamageMods {
-            shared: super::damage::evaluate_generic_scaling(db, &cfg_hit),
+            shared,
             by_type: types
                 .iter()
                 .map(|ty| (*ty, super::damage::evaluate_type_scaling(db, &cfg_hit, *ty)))

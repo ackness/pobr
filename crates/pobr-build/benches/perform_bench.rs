@@ -13,11 +13,7 @@
 //! with results posted to the PR, matching the `mod_db_bench` convention. See
 //! `devs/scripts/bench-baseline.md` for the baseline-recording process.
 //!
-//! Corpus choice: the ninja 18-build set has no strict dual-wield build, so we
-//! use the heaviest attack-side build, monk flicker-strike (exercises the
-//! hand/crit main path of the dual pass), plus a spell control, sorceress
-//! comet (crit-pass path, no hand-pass branching). A real dual-wield case can
-//! be added once a dual-wield fixture lands.
+//! The current corpus supplies the Ice Shot attack and Ice Nova spell cases.
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use std::hint::black_box;
@@ -30,7 +26,7 @@ use pobr_gamedata::{GameData, repo_data_root};
 
 fn builds_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../examples/demo-bd-test/builds")
+        .join("../../examples/reference-builds/current/builds")
         .canonicalize()
         .expect("builds dir exists")
 }
@@ -59,12 +55,12 @@ fn bench_perform(c: &mut Criterion) {
         let game = GameData::new(repo_data_root().join(pobr_gamedata::data_version()));
         BuildData::load(&game).expect("load BuildData")
     };
-    let attack = load_build("monk-martial-artist-flicker-strike");
-    let spell = load_build("sorceress-stormweaver-comet");
+    let attack = load_build("user-2026-12-14-monk-acolyte-of-chayula-ice-shot-72cced22ce69");
+    let spell = load_build("user-2026-12-14-sorceress-chronomancer-ice-nova-b3502949c4dc");
     let opts = options();
 
     // Attack build: the main path exercised by both the hand pass and crit pass.
-    c.bench_function("perform_attack_flicker", |b| {
+    c.bench_function("perform_attack_ice_shot", |b| {
         b.iter(|| {
             black_box(calculate_with_data(black_box(&attack), &data, &opts))
                 .expect("calculate attack build")
@@ -72,7 +68,7 @@ fn bench_perform(c: &mut Criterion) {
     });
 
     // Spell build control: no hand-pass branching, isolates the crit pass's individual contribution.
-    c.bench_function("perform_spell_comet", |b| {
+    c.bench_function("perform_spell_ice_nova", |b| {
         b.iter(|| {
             black_box(calculate_with_data(black_box(&spell), &data, &opts))
                 .expect("calculate spell build")

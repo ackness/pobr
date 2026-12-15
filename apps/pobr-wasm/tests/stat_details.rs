@@ -1,4 +1,7 @@
 //! On-demand detail contract across real fixtures. No holdout diagnosis.
+#[path = "support/current_builds.rs"]
+mod current_builds;
+
 use pobr_build::breakdown::detail::{DetailKind, detail_descriptors};
 use serde_json::{Value, json};
 
@@ -248,7 +251,6 @@ fn every_detail_kind_has_truthful_totals_and_derived_inputs() {
             .map(|(id, _)| id)
             .collect::<Vec<_>>()
     );
-    let fixtures = pobr_gamedata::repo_data_root().join("../examples/demo-bd-test/builds");
     let mut seen = std::collections::BTreeSet::new();
     let mut codes = vec![utility_fixture::code()];
     // Both flask slots can carry a Life Flask. Include each arrangement so
@@ -276,11 +278,8 @@ Life Recovery from Flasks can Overflow Maximum Life
             .unwrap(),
         );
     }
-    for entry in std::fs::read_dir(fixtures).unwrap() {
-        let path = entry.unwrap().path().join("code.txt");
-        if path.is_file() {
-            codes.push(std::fs::read_to_string(path).unwrap());
-        }
+    for build in current_builds::directories() {
+        codes.push(std::fs::read_to_string(build.join("code.txt")).unwrap());
     }
     let mut verify_result = |result: &Value| {
         let stats: std::collections::BTreeMap<_, _> = result["stats"]
@@ -340,14 +339,13 @@ Life Recovery from Flasks can Overflow Maximum Life
         let result = calculate(json!({"pob_code":code,"breakdowns":requested,"full_dps":true}));
         verify_result(&result);
     }
-    let grenade_code = std::fs::read_to_string(pobr_gamedata::repo_data_root().join(
-        "../examples/demo-bd-test/builds/mercenary-gemling-legionnaire-explosive-grenade/code.txt",
-    ))
-    .unwrap();
     let six_charm_breakdowns: Vec<String> = descriptors
         .keys()
         .filter(|id| {
-            id.starts_with("Charm4") || id.starts_with("Charm5") || id.starts_with("Charm6")
+            id.starts_with("Charm4")
+                || id.starts_with("Charm5")
+                || id.starts_with("Charm6")
+                || id.ends_with("FrenzyChargesOnUse")
         })
         .cloned()
         .collect();
@@ -392,15 +390,23 @@ Life Recovery from Flasks can Overflow Maximum Life
         stage_json_tree(&common, &common, "overlay-common/");
         pobr_wasm::init_staged_data_verified().unwrap();
         let grenade_result = calculate(
-            json!({"pob_code": grenade_code, "breakdowns": ["GrenadesPerSecondFromCooldown"]}),
+            json!({
+                "character": {"level": 50, "class_name": "Mercenary"},
+                "items": [{"slot": "weapon1", "text": "Rarity: NORMAL\nMakeshift Crossbow\nImplicits: 0"}],
+                "socket_groups": [{"enabled": true, "gems": [{"skill_id": "ExplosiveGrenadePlayer", "level": 1}]}],
+                "breakdowns": ["GrenadesPerSecondFromCooldown"],
+            }),
         );
+        // Per-use properties remain visible on inactive slots. Exercise
+        // every supported slot address with the same known local effect.
+        let charms: Vec<_> = (1..=6).map(|slot| json!({
+            "slot": format!("Charm {slot}"),
+            "text": "Rarity: UNIQUE\nValako's Roar\nTopaz Charm\nImplicits: 0\nGrants a Frenzy Charge on use\n",
+            "active": slot % 2 == 0,
+        })).collect();
         let six_charm_result = calculate(json!({
             "character": {"class_name": "Witch", "level": 80},
-            "flasks": [
-                {"slot": "Charm 4", "text": "Rarity: NORMAL\nRuby Charm\nImplicits: 0\n", "active": true},
-                {"slot": "Charm 5", "text": "Rarity: NORMAL\nSapphire Charm\nImplicits: 0\n", "active": true},
-                {"slot": "Charm 6", "text": "Rarity: NORMAL\nSilver Charm\nImplicits: 0\n", "active": true},
-            ],
+            "flasks": charms,
             "breakdowns": six_charm_breakdowns,
         }));
         (grenade_result, six_charm_result)
@@ -419,11 +425,7 @@ Life Recovery from Flasks can Overflow Maximum Life
 #[test]
 fn lazy_minion_details_keep_values_and_actor_identity() {
     init();
-    let code = std::fs::read_to_string(
-        pobr_gamedata::repo_data_root()
-            .join("../examples/demo-bd-test/builds/mercenary-tactician-wolf-pack/code.txt"),
-    )
-    .unwrap();
+    let code = current_builds::code(current_builds::COMPANION);
     let plain = calculate(json!({"pob_code":code,"breakdowns":[]}));
     let minions = plain["minions"].as_array().unwrap();
     assert!(!minions.is_empty());
@@ -843,18 +845,12 @@ fn flask_end_guard_and_dynamism_events_have_reconstructible_details_and_config()
     assert!(max_hit(&result) > max_hit(&without));
 }
 
-fn demo_code(build: &str) -> String {
-    let path = pobr_gamedata::repo_data_root()
-        .join(format!("../examples/demo-bd-test/builds/{build}/code.txt"));
-    std::fs::read_to_string(path).unwrap().trim().to_string()
-}
-
 /// A client that holds the descriptor table can ask not to receive it again: the
 /// response loses that one field and nothing else.
 #[test]
 fn descriptors_come_from_their_own_export_and_inline_only_on_request() {
     init();
-    let code = demo_code("monk-invoker-frost-bomb");
+    let code = current_builds::code(current_builds::FROST_BOMB);
     let default = calculate(json!({ "pob_code": code, "breakdowns": [] }));
     let mut inline =
         calculate(json!({ "pob_code": code, "breakdowns": [], "include_descriptors": true }));
@@ -892,8 +888,8 @@ fn descriptors_are_available_without_game_data() {
 #[test]
 fn a_detail_request_matches_a_fresh_calculation() {
     init();
-    for build in ["monk-invoker-frost-bomb", "mercenary-tactician-wolf-pack"] {
-        let code = demo_code(build);
+    for build in [current_builds::FROST_BOMB, current_builds::COMPANION] {
+        let code = current_builds::code(build);
         // Cold: no earlier calculation of this input is held.
         let fresh = calculate(json!({
             "pob_code": code,

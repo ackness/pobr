@@ -461,7 +461,7 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
         )?;
     }
 
-    // 6. Derived & projected members (special-derived, historical-trees, crafting-catalog,
+    // 6. Derived & projected members (special-derived, crafting-catalog,
     // gem-descriptions, item-class-names).
     let derived_bytes = special_derived::project(
         snapshot
@@ -473,17 +473,6 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
         "generated/special_derived.json".into(),
         derived_bytes,
     )?;
-
-    for (rel, bytes) in projections::historical_trees::project_all(
-        &policies.join("historical-trees.json"),
-        &legacy_data_dir.join("base/passive_trees"),
-    )? {
-        insert_unique(&mut snapshot, rel, bytes)?;
-    }
-    if target_tree_version.is_some_and(|v| v != "0_5") {
-        let bytes = read_regular(&legacy_data_dir.join("base/passive_tree.json"))?;
-        insert_unique(&mut snapshot, "base/passive_trees/0_5.json".into(), bytes)?;
-    }
 
     let crafting_dir = resolve_crafting_dir(
         crafting_root.as_ref().map(InputDir::path),

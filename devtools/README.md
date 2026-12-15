@@ -49,7 +49,6 @@ oracle 任务的 `setup:oracle` 准备在参数解析之后执行。
 
 `mise.toml` 与 GitHub Actions 中的 Python 开发任务直接调用 `python3 -m devtools ...`；
 旧的 `devs/scripts/` 重复入口与独立 poe.ninja 包装脚本已收拢移除。
-`examples/demo-bd-test/tools/make_fixture.py` 复用本包的 PoB 码解码与元数据提取，其 CLI 不变；
 `pipeline/diagnostics/diff_data.py` 保留为薄兼容入口；
 `devtools/dev.py` 实现 Cargo/shell 包装子命令；`diagnose`/`accuracy`/`snapshot`/`mod-audit` 的
 实现位于独立的离线工具 crate `tools/pobr-parity`，本包只转发参数并透传退出码。
@@ -59,7 +58,7 @@ oracle 任务的 `setup:oracle` 准备在参数解析之后执行。
 - `pobcode.py`：PoB2 构筑码解码与 XML 元数据提取（`make_fixture.py` 的共享层）。
 - `ninja_api.py`：poe.ninja PoE2 公开索引 wire format（protobuf 字段读取、索引行、类字典）与通用采集原语。
 - `benchmarks.py` / `ascendancy.py`：`benchmarks`（性能基准语料）与 `ascendancy`（按升华取样的参考构筑）两种采集流程。
-- `ingest.py`：原始 character JSON → 原 demo-bd-test 语料 schema 的本地转换。用 `--output .cache/demo-ingest` 将新输出写入临时目录。
+- `ingest.py` 将原始 character JSON 转换为本地构筑。默认写入 `.cache/ninja-ingest/builds`。
 - `ci_plan.py` / `check_pr.py` / `e2e.py` / `web_preview.py`：CI 选路、推送前检查、分级 E2E 与本地预览。
 - `accept_data.py` / `config_relevance.py` / `data_migrate.py` / `patch_status.py` / `patch_sync.py`：补丁状态、候选同步、迁移收集与验收。
 - `check_docs.py` / `translation_coverage.py` / `config_coverage.py` / `output_coverage.py` / `cache_report.py`：文档、翻译、配置、输出覆盖率与缓存统计。

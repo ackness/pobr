@@ -5,6 +5,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildCodePath, smokeBuild } from './current-builds.mjs';
 import { sha256 } from './wasm-build-inputs.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
@@ -23,7 +24,7 @@ try {
     assert.equal(bytes.length, file.bytes, file.name);
     assert.equal(sha256(bytes), file.sha256, file.name);
   }
-  const fixture = join(root, 'examples/demo-bd-test/builds/monk-invoker-frost-bomb/code.txt');
+  const fixture = join(root, buildCodePath(smokeBuild));
   // Run both the convenient root example and the portable skill's own script.
   execFileSync(process.execPath, ['example.mjs'], { cwd, stdio: 'inherit', timeout: 60_000 });
   execFileSync(process.execPath, ['skills/use-pobr-wasm/scripts/demo.mjs', '--package', cwd, '--build-code', fixture],

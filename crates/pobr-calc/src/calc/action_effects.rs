@@ -1,4 +1,4 @@
-//! Amounts per use and chances for one eligible hit or placement.
+//! Static grants, amounts per use and chances for one eligible hit or placement.
 //! No event frequency, target uptime or additional damage is inferred.
 use pobr_data::prelude::*;
 
@@ -6,15 +6,26 @@ use super::Env;
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ActionEffects {
+    pub rage_on_life_flask_expiry: f64,
+    pub armour_granted_to_allies: f64,
     pub warcry_life_recovery: f64,
     pub warcry_mana_recovery: f64,
     pub banner_life_recovery: f64,
     pub banner_mana_recovery: f64,
+    pub banner_removes_damaging_ailments: bool,
+    pub final_strikes_in_succession: f64,
+    pub guard_on_block_percent: f64,
+    pub guard_on_block_duration: f64,
+    pub deflected_hit_light_stun_immunity: bool,
+    pub enemy_stealth_detection_range_modifier: f64,
+    pub delayed_enemy_hit_damage_percent: f64,
+    pub delayed_enemy_hit_damage_delay: f64,
     pub presence_death_life_recovery: f64,
     pub banner_linger: f64,
     pub banner_expiry_glory: f64,
     pub valour_per_glory_use: f64,
     pub glory_per_warcry: f64,
+    pub glory_per_second_after_life_flask: f64,
     pub glory_per_boosted_skill: f64,
     pub glory_generation_modifier: f64,
     pub boosted_intimidate_chance: f64,
@@ -24,6 +35,7 @@ pub struct ActionEffects {
     pub extra_random_charge_chance: f64,
     pub extra_spell_repeat_chance: f64,
     pub cascadable_spell_echo_chance: f64,
+    pub ready_stance_sword_echo_chance: f64,
     pub rearm_chance: f64,
     pub first_stealth_trap_rearm_chance: f64,
     pub second_stealth_trap_rearm_chance: f64,
@@ -53,22 +65,47 @@ pub(super) fn calculate(env: &mut Env) {
     let recovered = |pool: f64, percent: f64| (pool * percent / 100.0).floor();
     let warcry = base("WarcryRecoveryPercent");
     let effects = &mut out.action_effects;
+    effects.rage_on_life_flask_expiry = base("RageOnLifeFlaskExpiry");
+    effects.armour_granted_to_allies = base("ArmourGrantedToAllies");
     effects.warcry_life_recovery = recovered(life, warcry);
     effects.warcry_mana_recovery = recovered(mana, warcry);
     effects.presence_death_life_recovery = recovered(life, base("PresenceDeathLifePercent"));
 
+    // Both effects describe a single event. The base is the amount blocked
+    // or the damaging enemy hit, never the character's average incoming DPS.
+    effects.guard_on_block_percent = base("GuardOnBlockPercent");
+    if effects.guard_on_block_percent > 0.0 {
+        effects.guard_on_block_duration =
+            db.max_of_by_name(ModType::Base, cfg, &["GuardOnBlockDuration"]);
+    }
+    effects.delayed_enemy_hit_damage_percent = base("DelayedEnemyHitDamagePercent");
+    if effects.delayed_enemy_hit_damage_percent > 0.0 {
+        effects.delayed_enemy_hit_damage_delay =
+            db.max_of_by_name(ModType::Base, cfg, &["DelayedEnemyHitDamageDelay"]);
+    }
+    effects.deflected_hit_light_stun_immunity = db.flag(cfg, "DeflectedHitLightStunImmunity");
+    effects.enemy_stealth_detection_range_modifier = inc("NearbyEnemyStealthDetectionRange");
+    effects.final_strikes_in_succession =
+        db.max_of_by_name(ModType::Base, cfg, &["FinalStrikesInSuccession"]);
+
     // A support can lower the cost. The reservation effect has no Glory
     // cost and must not grant the placement or expiry benefits.
     let glory = base("SkillGloryRequired") * db.more_by_name(cfg, &["SkillGloryRequired"]);
+    // Let the skill and history tags account for an inactive belt even
+    // when the selected skill does not use Glory.
+    let after_life_flask = base("GloryPerSecondAfterLifeFlask");
     if glory > 0.0 {
         let generation = factor("GloryGeneration");
         effects.glory_generation_modifier = super::round((generation - 1.0) * 100.0);
         effects.glory_per_warcry = super::round(base("GloryPerWarcry") * generation);
+        effects.glory_per_second_after_life_flask = super::round(after_life_flask * generation);
         effects.glory_per_boosted_skill = super::round(base("GloryPerBoostedSkill") * generation);
         effects.valour_per_glory_use = (glory / 10.0).floor() * base("ValourPerTenGlory");
         if cfg.skill_types_contain(SkillTypes::BANNER) {
             effects.banner_life_recovery = recovered(life, base("BannerLifeRecoveryPercent"));
             effects.banner_mana_recovery = recovered(mana, base("BannerManaRecoveryPercent"));
+            effects.banner_removes_damaging_ailments =
+                db.flag(cfg, "BannerRemovesDamagingAilments");
             effects.banner_expiry_glory =
                 super::round(glory * base("BannerGloryRefundPercent") / 100.0);
             effects.banner_linger = base("BannerLinger");
@@ -89,6 +126,7 @@ pub(super) fn calculate(env: &mut Env) {
     effects.extra_random_charge_chance = chance("ExtraRandomChargeChance");
     effects.extra_spell_repeat_chance = chance("ExtraSpellRepeatChance");
     effects.cascadable_spell_echo_chance = chance("CascadableSpellEchoChance");
+    effects.ready_stance_sword_echo_chance = chance("ReadyStanceSwordEchoChance");
 
     // A trap placement can be both ThrowsTrap and Hazard. Each position
     // inherits the shared chance exactly once, including values above 100%.

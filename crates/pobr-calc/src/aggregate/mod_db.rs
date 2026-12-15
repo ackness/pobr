@@ -341,6 +341,7 @@ fn counted_key(modifier: &Modifier) -> u64 {
             ModTag::SkillTypes(types) | ModTag::SkillTypesNeg(types) => types.hash(&mut hasher),
             ModTag::SkillName { names } => names.hash(&mut hasher),
             ModTag::SlotName(slot) => slot.hash(&mut hasher),
+            ModTag::ExposureSource(source) => source.hash(&mut hasher),
             ModTag::DistanceRamp { ramp } => ramp.len().hash(&mut hasher),
         }
     }
@@ -869,6 +870,16 @@ impl ModDb {
         cfg: &CalcConfig,
         names: &[impl Borrow<str>],
     ) -> f64 {
+        self.max_scaled_by_name(mod_type, cfg, names, |_, value| value)
+    }
+
+    pub(crate) fn max_scaled_by_name(
+        &self,
+        mod_type: ModType,
+        cfg: &CalcConfig,
+        names: &[impl Borrow<str>],
+        mut scale: impl FnMut(&Modifier, f64) -> f64,
+    ) -> f64 {
         let query = Query::Max(mod_type, names);
         // The strongest one is the one that counts.
         let mut strongest = None;
@@ -879,7 +890,7 @@ impl ModDb {
             .filter(|modifier| modifier.mod_type == mod_type && modifier.matches(cfg))
             .filter_map(|modifier| Some((modifier, modifier.effective_number(cfg)?)))
             .fold(0.0_f64, |max, (modifier, value)| {
-                let next = f64::max(max, value);
+                let next = f64::max(max, scale(modifier, value));
                 if next != max {
                     strongest = Some(modifier);
                 }

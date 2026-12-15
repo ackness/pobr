@@ -48,7 +48,11 @@ pub enum GameNameRequest {
     #[serde(rename = "passive")]
     Passive { id: String, name: String },
     #[serde(rename = "base")]
-    Base { name: String },
+    Base {
+        #[serde(default, deserialize_with = "deserialize_explicit_opt")]
+        id: Option<Option<String>>,
+        name: String,
+    },
     #[serde(rename = "itemClass")]
     ItemClass {
         /// `None`: field omitted (legacy text lookup allowed).
@@ -70,7 +74,7 @@ impl GameNameRequest {
     pub fn name(&self) -> &str {
         match self {
             Self::Passive { name, .. }
-            | Self::Base { name }
+            | Self::Base { name, .. }
             | Self::ItemClass { name, .. }
             | Self::Monster { name, .. } => name,
         }
@@ -718,6 +722,94 @@ impl DisplayLocalizer {
         (entry.name.clone(), false)
     }
 
+    // Item grants can include a level. Passive grants can carry an underlined
+    // name. Resolve the complete title before formatting a translated grant.
+    fn skill_grant(&self, line: &str, lang: &str, chain: &[String]) -> Option<LocalizedText> {
+        let grant = line.strip_prefix("Grants Skill: ")?;
+        let (key, level, title) = if let Some(value) = grant.strip_prefix("Level ") {
+            let (level, title) = value.split_once(' ')?;
+            if level.is_empty() || !level.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            ("Grants Skill: Level", Some(level), title)
+        } else {
+            ("Grants Skill:", None, grant)
+        };
+        let title = title
+            .strip_prefix("<underline>{")
+            .and_then(|s| s.strip_suffix('}'))
+            .unwrap_or(title);
+        let catalog = self.catalogs.get(lang)?;
+        let prefix = catalog.entries.get(key)?.as_deref()?;
+        let format = |name: &str| match level {
+            Some(n) => format!("{prefix} {n} {name}"),
+            None => format!("{prefix}{name}"),
+        };
+        // Retired developer placeholders have no live gem. Require an exact
+        // annotated literal and preserve the original marker in the label.
+        if title.starts_with("DNT ") && !self.base_ids.contains_key(title) {
+            let note = catalog.entries.get(title)?.as_deref()?.trim();
+            if !note.contains(title) {
+                return None;
+            }
+            return Some(LocalizedText::plain(
+                format(note),
+                catalog.entry_origins.get(title).copied().flatten(),
+            ));
+        }
+        let ids: Vec<_> = self
+            .base_ids
+            .get(title)?
+            .iter()
+            .map(String::as_str)
+            .filter(|id| {
+                id.starts_with("Metadata/Items/Gem/") || id.starts_with("Metadata/Items/Gems/")
+            })
+            .collect();
+        // A grant can have a gem base but no scoped translation (Blood Nova).
+        // Use an attributed, exact display label only for a single known gem.
+        // An existing scoped translation or explicit block always takes priority.
+        if let [id] = ids.as_slice()
+            && self.base_ids.get(title)?.len() == 1
+            && let Some(origin) = catalog.entry_origins.get(title).copied().flatten()
+            && let Some(name) = catalog.entries.get(title).and_then(Option::as_deref)
+            && !name.trim().is_empty()
+            && name != title
+            && !chain.iter().any(|locale| {
+                self.catalogs
+                    .get(locale)
+                    .and_then(|texts| texts.scopes.get(BASE_ITEMS_SCOPE))
+                    .is_some_and(|scope| scope.contains_key(*id))
+            })
+        {
+            return Some(LocalizedText::plain(format(name), Some(origin)));
+        }
+        for language in chain {
+            let Some(source) = self.catalogs.get(language) else {
+                continue;
+            };
+            let Some(scope) = source.scopes.get(BASE_ITEMS_SCOPE) else {
+                continue;
+            };
+            let LinkedName::Resolved(name) = linked_name(scope, &ids, title) else {
+                continue;
+            };
+            if name == title {
+                continue;
+            }
+            let origin = catalog
+                .entry_origins
+                .get(key)
+                .copied()
+                .flatten()
+                .or_else(|| scope_origin(source, BASE_ITEMS_SCOPE, &ids));
+            let mut shown = LocalizedText::plain(format(name), origin);
+            shown.script_convert = language != lang;
+            return Some(shown);
+        }
+        None
+    }
+
     fn localize_one_line(
         &self,
         line: &str,
@@ -725,6 +817,7 @@ impl DisplayLocalizer {
         rendered_origin: Option<TextOrigin>,
         lang: &str,
         chain: &[String],
+        template_locale: &str,
     ) -> LocalizedText {
         if lang == SOURCE_LANGUAGE {
             return LocalizedText::plain(line, None);
@@ -736,7 +829,18 @@ impl DisplayLocalizer {
                 .and_then(|catalog| catalog.entry_origins.get(line))
                 .copied()
                 .flatten();
-            if origin.is_none() || rendered_origin.is_some() || rendered_text == line {
+            // A whole name for the requested region also beats fragments
+            // composed by the other region's fallback dictionary.
+            if origin.is_none()
+                || rendered_origin.is_some()
+                || rendered_text == line
+                || rendered_text.split_whitespace().any(|word| {
+                    word.len() > 2
+                        && word.bytes().all(|b| b.is_ascii_alphabetic())
+                        && line.split_whitespace().any(|source| source == word)
+                })
+                || (template_locale != lang && !rendered_text.is_empty())
+            {
                 return LocalizedText::plain(text.clone(), origin);
             }
         }
@@ -758,6 +862,11 @@ impl DisplayLocalizer {
         }
         if blocked {
             return LocalizedText::plain(line, None);
+        }
+        if rendered_text == line
+            && let Some(grant) = self.skill_grant(line, lang, chain)
+        {
+            return grant;
         }
         if let Some(english_key) = self.by_name.get(line.trim())
             && let Some(entry) = self.by_english.get(english_key)
@@ -827,17 +936,27 @@ impl DisplayLocalizer {
                 .collect();
         }
         let chain = Self::game_text_chain(session, lang);
-        let rendered: Vec<(String, Option<TextOrigin>)> =
-            match Self::line_template_locale(session, &chain)
-                .and_then(|code| session.line_renderer(&code))
-            {
-                Some(renderer) => renderer.render_lines_with_origins(lines.iter().cloned()),
-                None => lines.iter().cloned().map(|line| (line, None)).collect(),
-            };
+        let template_locale = Self::line_template_locale(session, &chain);
+        let rendered: Vec<(String, Option<TextOrigin>)> = match template_locale
+            .as_deref()
+            .and_then(|code| session.line_renderer(code))
+        {
+            Some(renderer) => renderer.render_lines_with_origins(lines.iter().cloned()),
+            None => lines.iter().cloned().map(|line| (line, None)).collect(),
+        };
         lines
             .iter()
             .zip(rendered)
-            .map(|(line, (text, origin))| self.localize_one_line(line, text, origin, lang, &chain))
+            .map(|(line, (text, origin))| {
+                self.localize_one_line(
+                    line,
+                    text,
+                    origin,
+                    lang,
+                    &chain,
+                    template_locale.as_deref().unwrap_or(lang),
+                )
+            })
             .collect()
     }
 
@@ -853,7 +972,9 @@ impl DisplayLocalizer {
         lines
             .iter()
             .zip(rendered)
-            .map(|(line, (text, origin))| self.localize_one_line(line, text, origin, lang, chain))
+            .map(|(line, (text, origin))| {
+                self.localize_one_line(line, text, origin, lang, chain, lang)
+            })
             .collect()
     }
 
@@ -884,7 +1005,7 @@ impl DisplayLocalizer {
                         GameNameRequest::Passive { name, .. } => {
                             self.cn_passives.get(name).map(String::as_str)
                         }
-                        GameNameRequest::Base { name } => self
+                        GameNameRequest::Base { name, .. } => self
                             .by_english
                             .get(name)
                             .and_then(|entry| entry.name_zh_cn.as_deref()),
@@ -1016,7 +1137,22 @@ impl DisplayLocalizer {
                     ScopedNameResult::Unresolved
                 }
             }
-            GameNameRequest::Base { name } => {
+            GameNameRequest::Base { name, id: Some(id) } => {
+                let Some(id) = id.as_deref().filter(|id| {
+                    self.base_ids
+                        .get(name)
+                        .is_some_and(|ids| ids.iter().any(|base| base == id))
+                }) else {
+                    return ScopedNameResult::Unresolved;
+                };
+                match scoped_name(catalog.scopes.get(BASE_ITEMS_SCOPE), id, name) {
+                    ScopedLookup::Resolved(text) => ScopedNameResult::Resolved(
+                        LocalizedText::plain(text, scope_origin(catalog, BASE_ITEMS_SCOPE, &[id])),
+                    ),
+                    _ => ScopedNameResult::Unresolved,
+                }
+            }
+            GameNameRequest::Base { name, id: None } => {
                 let Some(scope) = catalog.scopes.get(BASE_ITEMS_SCOPE) else {
                     return ScopedNameResult::Unowned;
                 };
@@ -1081,10 +1217,11 @@ impl DisplayLocalizer {
         let mut pending = Vec::new();
         let mut pending_seen = HashSet::new();
         for (req, result) in requests.iter().zip(&scoped) {
-            let strict_item_class = self.item_classes.is_some()
-                && matches!(req, GameNameRequest::ItemClass { id: Some(_), .. });
+            let strict_item = matches!(req, GameNameRequest::Base { id: Some(_), .. })
+                || (self.item_classes.is_some()
+                    && matches!(req, GameNameRequest::ItemClass { id: Some(_), .. }));
             let is_monster = matches!(req, GameNameRequest::Monster { .. });
-            let takes_text = !strict_item_class
+            let takes_text = !strict_item
                 && match result {
                     ScopedNameResult::Unowned => true,
                     ScopedNameResult::Resolved(item) => !is_monster && item.origin.is_some(),

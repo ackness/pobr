@@ -25,7 +25,7 @@ const LIFE: &str = "{enchant}{rune}Bonded: 3% increased maximum Life";
 const MANA: &str = "{enchant}{rune}Bonded: 3% increased maximum Mana";
 const SOUL: &str = "{enchant}{rune}Can roll Soul modifiers";
 
-/// "Wisdom of the Maji" on the 0_4 passive tree: "Gain the benefits of Bonded
+/// "Wisdom of the Maji" on the current passive tree: "Gain the benefits of Bonded
 /// modifiers on Runes and Idols".
 const WISDOM_OF_THE_MAJI: &str = "42253";
 
@@ -95,7 +95,7 @@ fn bonded_modifiers_do_nothing_without_their_benefit() {
 fn the_passive_gives_the_bonded_modifiers_of_runes_too() {
     let data = data();
     let tree = |nodes: &str| {
-        format!(r#"<Tree activeSpec="1"><Spec nodes="{nodes}" treeVersion="0_4"/></Tree>"#)
+        format!(r#"<Tree activeSpec="1"><Spec nodes="{nodes}" treeVersion="1_0"/></Tree>"#)
     };
     let socketed = ["Medved's Tending"];
     let ordinary = [
@@ -140,7 +140,7 @@ fn reforged_iron_rune_bonds_life_and_mana_only_with_the_passive() {
     assert!(reforged.contains("Bonded: +20 to maximum Mana"));
 
     let tree = format!(
-        r#"<Tree activeSpec="1"><Spec nodes="{WISDOM_OF_THE_MAJI}" treeVersion="0_4"/></Tree>"#
+        r#"<Tree activeSpec="1"><Spec nodes="{WISDOM_OF_THE_MAJI}" treeVersion="1_0"/></Tree>"#
     );
     let plain = calculate_armour(data, armour, "");
     let plain_with_passive = calculate_armour(data, armour, &tree);

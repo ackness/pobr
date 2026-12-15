@@ -9,16 +9,13 @@ import { TreeOptimizer, useTreeOptimizer } from './TreeOptimizer';
 import { NodePowerTable } from './NodePowerTable';
 import { TreeRefundNotice } from './TreeRefundNotice';
 import { PlannerResultsNotice } from './PlannerResultsNotice';
-import { TreeConversionControls, useTreeConversion } from './TreeConversionControls';
 import { JewelPassivePlanner, type JewelPassivePlannerState } from './JewelPassivePlanner';
 import { usePassiveNodeNames } from './passiveNodeNames';
-import { TreePanel } from './TreePanel';
 
 // Replay the real event handlers in the repository's node-only test environment.
 const ui = vi.hoisted(() => ({ buttons: [] as ComponentProps<'button'>[],
   inputs: [] as ComponentProps<'input'>[], refs: [] as { current: unknown }[],
-  captureEffects: false,
-  evaluate: vi.fn(), convert: vi.fn(), decode: vi.fn(), translate: vi.fn() }));
+  captureEffects: false, evaluate: vi.fn(), translate: vi.fn() }));
 const hooks = await vi.hoisted(async () => {
   const { createHookHarness } = await import('../../testing/hookHarness');
   return createHookHarness({ refs: { onRead: ref => { ui.refs.push(ref); } }, memo: 'eager',
@@ -34,7 +31,7 @@ vi.mock('../shared/AppDialogs', () => ({ useAppDialogs: () => ({ confirm: vi.fn(
 vi.mock('../../lib/nodePower', async original => ({ ...await original<typeof import('../../lib/nodePower')>(),
   evaluateNodePower: (...args: unknown[]) => ui.evaluate(...args),
 }));
-vi.mock('../../api/backend', () => ({ getBackend: async () => ({ previewTreeConversion: ui.convert, decodeBuild: ui.decode, loadPassiveTree: async () => [], translateLines: ui.translate }) }));
+vi.mock('../../api/backend', () => ({ getBackend: async () => ({ loadPassiveTree: async () => [], translateLines: ui.translate }) }));
 vi.mock('../shared/controls', () => ({
   AppButton: (props: ComponentProps<'button'>) => { ui.buttons.push(props); return <button {...props} />; },
   AppInput: (props: ComponentProps<'input'>) => { ui.inputs.push(props); return <input {...props} />; },
@@ -61,16 +58,6 @@ const session = { currentRequest: () => ({ allocated_nodes: [1] }), allocatedNod
   character: { class_name: 'Witch' }, jewels: [], calc: { tree_effects: effects }, busy: false } as unknown as BuildSession;
 
 beforeEach(() => { hooks.reset(); ui.captureEffects = false; vi.clearAllMocks(); });
-
-test('the historical-tree notice compares against the exported label for 1.0 data', () => {
-  const current = { ...session, dataVersion: '1.0.0.1', currentTreeVersion: 'future_tree', treeVersion: 'future_tree' };
-  // Inspect the branch before mounting the large editable canvas.
-  hooks.beginRender();
-  expect(TreePanel({ session: current, lang: 'en-US', active: true })!.props.className).not.toBe('ui-page tree-historical');
-  hooks.reset();
-  const historical = render(() => TreePanel({ session: { ...current, treeVersion: '0_5' }, lang: 'en-US', active: true })!);
-  expect(historical.html).toContain('This build uses passive tree 0_5');
-});
 
 test('report opens with an entry empty state, evaluates, locates a result and resets back to the entry', async () => {
   const focus = vi.fn();
@@ -159,25 +146,6 @@ test('the results link scrolls to the visible heading and moves keyboard focus',
   expect(target.focus).toHaveBeenCalledWith({ preventScroll: true });
 });
 
-test('conversion scope is inside conversion options and the request and button follow its selection', async () => {
-  const exportCode = vi.fn(async () => 'original');
-  let conversion: ReturnType<typeof useTreeConversion>;
-  const make = () => {
-    conversion = useTreeConversion({ ...session, exportCode }, 'en-US', true);
-    return <TreeConversionControls session={session} conversion={conversion} />;
-  };
-  expect(render(make).html).toContain('<summary class="disclosure">Conversion options</summary>');
-  expect(button('Convert to current tree')).toBeDefined();
-  ui.inputs.find(props => props.type === 'checkbox')!.onChange?.({ target: { checked: true } } as never);
-  render(make);
-  expect(button('Convert (all passive specs)')).toBeDefined();
-  ui.convert.mockResolvedValue({ code: 'converted', specs: [] });
-  ui.decode.mockResolvedValue({});
-  await conversion!.createPreview();
-  expect(ui.convert).toHaveBeenCalledWith('original', true);
-  expect(exportCode).toHaveBeenCalledTimes(1);
-});
-
 test('jewel planning locates the selected socket and its child section can collapse', () => {
   const locate = vi.fn(), stop = vi.fn();
   const planner = { session, lang: 'en-US', nodeLabel: () => 'Jewel socket · Near Power', onLocate: locate,
@@ -234,7 +202,6 @@ test.each(['en-US', 'zh-CN', 'zh-TW'] as const)('report and open route planner h
   expect(html.match(new RegExp(`aria-label="${routeLabel}"`, 'g'))).toHaveLength(1);
 });
 
-
 test('cancelling a report retains completed rows and counts skipped and unprocessed candidates', async () => {
   const extra = node(3, 'Island', [], 'notable');
   const fourth = node(4, 'Later', [1], 'notable');
@@ -277,30 +244,6 @@ test('refund notice waits for recalculation, keeps total refunded points and inv
   click('Undo refund'); expect(undo).toHaveBeenCalledOnce();
   updated = { ...updated, stateVersion: 2 };
   expect(render(make).html).toBe('');
-});
-
-test('conversion preview cleans raw modifier markup, hides versions in details and confirms the reviewed snapshot', async () => {
-  const apply = vi.fn(() => true);
-  const state = { ...session, exportCode: async () => 'original', applyTreeConversion: apply };
-  let conversion: ReturnType<typeof useTreeConversion>;
-  const make = () => {
-    conversion = useTreeConversion(state, 'en-US', true);
-    return <TreeConversionControls session={state} conversion={conversion} />;
-  };
-  const lost = { id: 9, name: 'Spirit', stats: ['{crafted}+10 to [Spirit|Spirit]'], reason: 'missing', jewel_item_id: null };
-  const result = { code: 'converted', specs: [{ index: 0, title: 'Spec 1', from_version: '0_4', to_version: '0_5',
-    kept: [1], dropped: [lost], disconnected: [], disconnected_by_set: [[], [], []], allocation: { shared: [1], exclusive: [[], []] } }] };
-  ui.convert.mockResolvedValue(result); ui.decode.mockResolvedValue({ character: {} });
-  render(make); await conversion!.createPreview();
-  const html = render(make).html;
-  expect(html).toContain('<h3>Passive plan 1</h3>');
-  expect(html).toContain('<summary class="disclosure">Details</summary><p>Spec 1 · 0_4 → 0_5</p>');
-  expect(html).toContain('+10 to Spirit');
-  expect(html).not.toContain('{crafted}'); expect(html).not.toContain('[Spirit|');
-  expect(html).toContain('class="tree-conversion-footer"');
-  click('Confirm conversion');
-  expect(apply).toHaveBeenCalledWith({ character: {} }, 'converted', 0);
-  expect(render(make).html).not.toContain('tree-conversion-footer');
 });
 
 test('passive plans keep unchanged metrics out of the compact row and reveal exact values in route details', () => {

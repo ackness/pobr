@@ -40,9 +40,21 @@ export function skillDisplayNameWith(id, lang, byId, localizeName, uiText, origi
   const primary = byId.get(id);
   if (primary) return gemDisplayNameWith(primary, lang, localizeName, uiText);
   if (lang !== SOURCE_LANG) {
+    // Shared effects (such as Buried Blade) can come from several gems.
+    // Prefer their own active-skill name to the first parent's label.
+    let fallback;
     for (const gem of byId.values()) {
       const index = gem.additional_skill_ids?.indexOf(id) ?? -1;
       if (index < 0) continue;
+      const effect = gem.effect_forms?.find(entry => entry.skill_id === id);
+      if (effect) {
+        const name = localizeName(lang, '', effect.name_zh_cn, effect.name_zh_tw);
+        if (name) return name;
+      }
+      fallback ??= { gem, index };
+    }
+    if (fallback) {
+      const { gem, index } = fallback;
       const kind = uiText(lang, id.startsWith('Triggered') ? 'skills.triggeredEffect' : 'skills.additionalEffect');
       const detail = gem.additional_skill_ids.length > 1 ? `${kind} ${index + 1}` : kind;
       return uiText(lang, 'format.parenthetical', {

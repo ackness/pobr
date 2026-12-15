@@ -2247,9 +2247,174 @@ Implicits: 0
     );
 }
 
+#[test]
+fn configured_exposure_uses_the_inflicting_skills_supports() {
+    use pobr_build::{Build, SocketGroup};
+    use pobr_rules::rules::config_interpreter::ConfigInputValue;
+
+    let data = load_build_data();
+    let fire = || {
+        SocketGroup::new()
+            .with_gem_skill("FireballPlayer", 20)
+            .with_gem_skill("SupportFireExposurePlayer", 1)
+    };
+    let cold = SocketGroup::new()
+        .with_gem_skill("IceNovaPlayer", 20)
+        .with_gem_skill("SupportColdExposurePlayer", 1)
+        .with_gem_skill("SupportPotentExposurePlayer", 1);
+    let mut build = Build::new()
+        .add_socket_group(fire())
+        .with_main_socket_group(1);
+    let mut opts = panel_opts();
+    opts.mode_effective = true;
+    let bare = calculate_with_data(&build, &data, &opts).unwrap().dps;
+    build.config.raw_inputs.values.insert(
+        "conditionEnemyFireExposure".into(),
+        ConfigInputValue::Bool(true),
+    );
+    let cross_element = build.clone().add_socket_group(cold);
+    let non_inflicting = cross_element.clone().add_socket_group(
+        SocketGroup::new()
+            .with_gem_skill("FireballPlayer", 20)
+            .with_gem_skill("SupportPotentExposurePlayer", 1),
+    );
+    let potent = || fire().with_gem_skill("SupportPotentExposurePlayer", 1);
+    let same_element = cross_element.clone().add_socket_group(potent());
+    let duplicate = same_element.clone().add_socket_group(potent());
+    let mut main_supported = duplicate.clone();
+    main_supported.socket_groups[0] = potent();
+    let base_exposure = if data.constants.poe_1_0_enemy_rules {
+        30.0
+    } else {
+        20.0
+    };
+    for (build, exposure) in [
+        (cross_element, base_exposure),
+        (non_inflicting, base_exposure),
+        (same_element, base_exposure * 1.30),
+        (duplicate, base_exposure * 1.30),
+        (main_supported, base_exposure * 1.30),
+    ] {
+        let dps = calculate_with_data(&build, &data, &opts).unwrap().dps;
+        assert!(
+            (dps / bare - (1.0 + exposure / 100.0)).abs() < 1e-8,
+            "expected {exposure}% fire exposure, inferred {}%",
+            (dps / bare - 1.0) * 100.0
+        );
+    }
+}
+
+#[test]
+fn configured_exposure_can_persist_after_switching_sets_without_casting_a_swap_skill() {
+    let data = load_build_data();
+    let run = |first, second, configured, enabled, support| {
+        let xml = format!(
+            r#"<PathOfBuilding2>
+<Build level="80" className="Shadow" mainSocketGroup="1"/>
+<Skills><Skill set1="false" set2="true"><Gem level="20" skillId="IceNovaPlayer"/></Skill>
+<Skill enabled="{enabled}" set1="{first}" set2="{second}"><Gem level="20" skillId="IceTippedArrowsPlayer"/>
+<Gem level="1" skillId="{support}"/></Skill></Skills>
+<Items activeItemSet="1"><Item id="1">Rarity: NORMAL
+Tribal Bow
+</Item><Item id="2">Rarity: NORMAL
+Seaglass Spear
+</Item><ItemSet id="1" weaponSet="1"><Slot name="Weapon 1" itemId="1"/>
+<Slot name="Weapon 1 Swap" itemId="2"/></ItemSet></Items>
+<Config><Input name="conditionEnemyColdExposure" boolean="{configured}"/></Config>
+</PathOfBuilding2>"#
+        );
+        let build = pobr_build::parse_build(&xml).unwrap();
+        let mut opts = panel_opts();
+        opts.mode_effective = true;
+        calculate_with_data(&build, data, &opts).unwrap().dps
+    };
+    // The main skill moves to set 2. A shared secondary group remains
+    // attached to the normally held set 1, just like an explicit set-1 group.
+    let cold = "SupportColdExposurePlayer";
+    let base = run(true, false, false, true, cold);
+    assert!(base > 0.0);
+    assert_eq!(run(true, false, true, false, cold), base);
+    assert_eq!(
+        run(true, false, true, true, "SupportFireExposurePlayer"),
+        base
+    );
+    for (first, second) in [(true, false), (true, true), (false, true)] {
+        assert!((run(first, second, true, true, cold) / base - 1.30).abs() < 1e-6);
+    }
+}
+
+#[test]
+fn frost_bomb_from_the_other_set_only_counts_for_an_explicitly_exposed_enemy() {
+    let data = load_build_data();
+    let run = |configured, enabled, potent| {
+        let support = if potent {
+            r#"<Gem level="1" skillId="SupportPotentExposurePlayer"/>"#
+        } else {
+            ""
+        };
+        let xml = format!(
+            r#"<PathOfBuilding2>
+<Build level="80" className="Witch" mainSocketGroup="1"/>
+<Skills><Skill set1="true" set2="false"><Gem level="20" skillId="IceNovaPlayer"/></Skill>
+<Skill enabled="{enabled}" set1="false" set2="true"><Gem level="20" skillId="FrostBombPlayer"/>{support}</Skill></Skills>
+<Config><Input name="conditionEnemyColdExposure" boolean="{configured}"/></Config>
+</PathOfBuilding2>"#
+        );
+        let build = pobr_build::parse_build(&xml).unwrap();
+        let mut opts = panel_opts();
+        opts.mode_effective = true;
+        calculate_with_data(&build, data, &opts).unwrap().dps
+    };
+    let base = run(false, false, false);
+    assert!(base > 0.0);
+    assert_eq!(run(false, true, true), base);
+    assert_eq!(run(true, false, true), base);
+    assert!((run(true, true, false) / base - 1.30).abs() < 1e-6);
+    assert!((run(true, true, true) / base - 1.39).abs() < 1e-6);
+}
+
+#[test]
+fn direct_exposure_copies_compete_after_their_own_scaling() {
+    use pobr_build::{Build, SocketGroup};
+
+    let mut data = load_build_data().clone();
+    let frost_bomb = || SocketGroup::new().with_gem_skill("FrostBombPlayer", 20);
+    let fireball = Build::new()
+        .add_socket_group(SocketGroup::new().with_gem_skill("FireballPlayer", 20))
+        .with_main_socket_group(1);
+    let mut opts = panel_opts();
+    opts.mode_effective = true;
+    let bare = calculate_with_data(&fireball, &data, &opts).unwrap().dps;
+    // Both Frost Bomb copies have the same direct exposure stat. Only the
+    // second copy carries Potent Exposure.
+    let frost_stats = &mut data
+        .skill_stat_sets
+        .get_mut("FrostBombPlayer")
+        .unwrap()
+        .sets[0];
+    frost_stats
+        .constant_stats
+        .iter_mut()
+        .find(|stat| stat.stat == "active_skill_all_elemental_exposure_magnitude")
+        .unwrap()
+        .value = 25.0;
+    let single = fireball.add_socket_group(frost_bomb());
+    let two_sources = single
+        .clone()
+        .add_socket_group(frost_bomb().with_gem_skill("SupportPotentExposurePlayer", 1));
+    for (build, exposure) in [(single, 25.0), (two_sources, 32.0)] {
+        let dps = calculate_with_data(&build, &data, &opts).unwrap().dps;
+        assert!(
+            (dps / bare - (1.0 + exposure / 100.0)).abs() < 1e-8,
+            "expected {exposure}% fire exposure, inferred {}%",
+            (dps / bare - 1.0) * 100.0
+        );
+    }
+}
+
 /// Exposure supports linked to a minion summoning skill (e.g. Ancestral
 /// Spirits + Fire Exposure + Potent Exposure) apply via the summoned minions'
-/// attack skills, enabling configured Fire Exposure and Potent Exposure's +20%
+/// attack skills, enabling configured Fire Exposure and Potent Exposure's +30%
 /// exposure effect.
 #[test]
 fn minion_attack_skill_hosts_fire_and_potent_exposure_supports() {
@@ -2271,6 +2436,7 @@ fn minion_attack_skill_hosts_fire_and_potent_exposure_supports() {
     );
     let mut opts = panel_opts();
     opts.mode_effective = true;
+    opts.enemy_tier = EnemyTier::Pinnacle;
     let without_host = calculate_with_data(&build, &data, &opts).unwrap();
 
     let with_spirits = build.add_socket_group(
@@ -2281,10 +2447,10 @@ fn minion_attack_skill_hosts_fire_and_potent_exposure_supports() {
     );
     let exposed = calculate_with_data(&with_spirits, &data, &opts).unwrap();
     // Pinnacle boss has 50% Fire Resist and -50% ExposureEffectOnSelf:
-    // base 20% * 1.30 (Potent Exposure) * 0.50 = 13% -> Fire res drops 50% -> 37% (0.63 / 0.50 = 1.26x).
+    // floor(30% * 1.30 * 0.50) = 19% -> Fire res drops to 31% (0.69 / 0.50 = 1.38x).
     assert!(
-        (exposed.dps / without_host.dps - 1.26).abs() < 1e-3,
-        "Ancestral Spirits + Fire/Potent Exposure should apply -13% Fire Exposure (1.26x): {} vs {}",
+        (exposed.dps / without_host.dps - 1.38).abs() < 1e-3,
+        "Ancestral Spirits + Fire/Potent Exposure should apply -19% Fire Exposure (1.38x): {} vs {}",
         exposed.dps,
         without_host.dps
     );

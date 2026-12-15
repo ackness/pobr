@@ -35,20 +35,13 @@ PoB2 仓库、完整 commit 与输出协议由 [reference-sources.json](../../de
 # 从仓库根目录运行：
 mise exec -- bash tools/pob2-oracle/run.sh <decoded.xml> [out.json]
 
-# 例：deadeye build（meta.json golden 对照）
-mise exec -- bash tools/pob2-oracle/run.sh \
-  examples/demo-bd-test/builds/ranger-deadeye-explosive-grenade/decoded.xml \
-  /tmp/deadeye_oracle.json
+# 解码当前赛季冰霜新星样本
+mkdir -p .cache
+mise exec -- cargo run -q -p pobr-cli -- decode-code "$(cat examples/reference-builds/current/builds/user-2026-12-14-sorceress-chronomancer-ice-nova-b3502949c4dc/code.txt)" > .cache/current-build.xml
+mise exec -- bash tools/pob2-oracle/run.sh .cache/current-build.xml .cache/current-oracle.json
 ```
 
-不给 `out.json` 时打到 stdout。
-
-也可先把 PoB build code 解码成 XML 再跑（与 PoBR 测试同一份 build）：
-
-```bash
-mise exec -- cargo run -q -p pobr-cli -- decode-code "$(cat examples/demo-bd-test/ninja-bd-deadeye.txt)" > /tmp/x.xml
-mise exec -- bash tools/pob2-oracle/run.sh /tmp/x.xml /tmp/x_oracle.json
-```
+省略输出文件时，写入标准输出。
 
 ## 输出字段（JSON）
 

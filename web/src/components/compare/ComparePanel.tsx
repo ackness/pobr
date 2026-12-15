@@ -10,8 +10,9 @@ import type { BuildSession } from '../../hooks/useBuildSession';
 import { toRequest } from '../../hooks/useBuildSession';
 import { useSkillCatalog } from '../../hooks/useSkillName';
 import { formatApiError } from '../../api/error';
+import { isUnsupportedTreeVersion } from '../../api/import';
 import type { SocketGroupInput } from '../../api/types';
-import { compareBuilds, comparisonGemForm, hasComparisonSource, isPercentageStat, defaultCompareSides, configDifferences, copySection, formatComparisonDelta, itemDifferences, resolvedTreeVersion, skillDifferences, weaponDifferences, type ConfigBasis, type CopySection } from '../../lib/compare';
+import { compareBuilds, comparisonGemForm, hasComparisonSource, isPercentageStat, defaultCompareSides, configDifferences, copySection, formatComparisonDelta, itemDifferences, skillDifferences, weaponDifferences, type ConfigBasis, type CopySection } from '../../lib/compare';
 import { bindT, slotLabel, statCategoryLabel, statNameLabel, t, type Lang } from '../../lib/i18n';
 import { activeSkillEffects } from '../../lib/skillSelection';
 import { skillDisplayName } from '../../lib/skillNames';
@@ -72,18 +73,19 @@ export function ComparePanel({ session, lang, onShare }: { session: BuildSession
   const [tab, setTab] = useState<CompareTab | null>(null);
   const a = options.find(entry => entry.stageId === aId) ?? defaults.a;
   const b = options.find(entry => entry.stageId === bId);
+  const unsupportedTree = [a, b].some(entry => isUnsupportedTreeVersion(entry?.saved.state.treeVersion, session.treeVersion));
   const key = JSON.stringify([a?.saved.state, b?.saved.state, basis]);
   const [result, setResult] = useState<{ key: string; value?: Awaited<ReturnType<typeof compareBuilds>>; error?: string } | null>(null);
   useEffect(() => {
-    if (!a || !b) return;
+    if (!a || !b || unsupportedTree) return;
     let cancelled = false;
     compareBuilds(toRequest(a.saved.state), toRequest(b.saved.state), basis)
       .then(value => { if (!cancelled) setResult({ key, value }); })
       .catch(error => { if (!cancelled) setResult({ key, error: formatApiError(error) }); });
     return () => { cancelled = true; };
-  }, [key]);
+  }, [key, unsupportedTree]);
   const [unrounded, setUnrounded] = useState(false);
-  const current = result?.key === key ? result : null;
+  const current = !unsupportedTree && result?.key === key ? result : null;
   const loading = !current;
   const value = current?.value;
   const drafts = !!a && Object.keys(a.drafts).length > 0;
@@ -196,11 +198,10 @@ export function ComparePanel({ session, lang, onShare }: { session: BuildSession
     { key: tt('compare.mods'), before: pair.a.params.custom_modifier_blocks ?? pair.a.params.extra_modifiers,
       after: pair.b.params.custom_modifier_blocks ?? pair.b.params.extra_modifiers, action: { kind: 'modifiers' } as CopySection },
   ].filter(row => JSON.stringify(row.before) !== JSON.stringify(row.after)) : [];
-  const sameTree = !!pair && resolvedTreeVersion(pair.a.treeVersion, session.currentTreeVersion) === resolvedTreeVersion(pair.b.treeVersion, session.currentTreeVersion);
-  const treeChanges = pair ? treeDifferenceCount(pair.a, pair.b, sameTree) : 0;
+  const treeChanges = pair ? treeDifferenceCount(pair.a, pair.b) : 0;
   const counts: DiffCounts = {
     stats: value ? value.stats.filter(row => row.changed).length : 0,
-    items: itemChanges.length + weaponChanges.length, skills: skillChanges.length, config: configChanges.length, tree: treeChanges ?? 0,
+    items: itemChanges.length + weaponChanges.length, skills: skillChanges.length, config: configChanges.length, tree: treeChanges,
   };
   const activeTab: CompareTab = tab ?? (value ? defaultCompareTab(counts) : 'stats');
   const tabLabel: Record<CompareTab, string> = { stats: tt('compare.stats'), items: tt('tab.items'), skills: tt('tab.skills'), config: tt('tab.config'), tree: tt('tab.tree') };
@@ -232,13 +233,13 @@ export function ComparePanel({ session, lang, onShare }: { session: BuildSession
           <small id="compare-basis-scope">{tt('compare.basisScope')}</small>
         </div>
         {a && b && <p className="cmp-note">{tt('compare.direction')}</p>}
-        {a && b && <div className="cmp-summary" role="status">
+        {a && b && !unsupportedTree && <div className="cmp-summary" role="status">
           {loading ? <span>{tt('compare.calculating')}</span> : <>
             {headlines.map(line => <span className="cmp-headline" key={line.id} data-tone={line.tone}>{statDefs.get(line.id)?.label ?? statNameLabel(lang, line.id)} <b>{signedPercent(line.percent)}</b></span>)}
-            <span className="cmp-sentence">{summaryLine(lang, counts)}{treeChanges === null && ` ${tt('compare.treeMismatch')}`}</span></>}
+            <span className="cmp-sentence">{summaryLine(lang, counts)}</span></>}
         </div>}
         {minion && <p className="cmp-note">{minionDpsNote(lang, minionName ?? minion.name, minionOutput?.stats.find(stat => stat.id === 'ActiveMinionLimit')?.value)}</p>}
-        {a && b && <>
+        {a && b && !unsupportedTree && <>
           <TabsList className="cmp-tablist segmented" aria-label={tt('compare.sections')}>
             {COMPARE_TABS.map(id => <TabsTab key={id} value={id} className="cmp-tab">
               {tabLabel[id]}<span className="cmp-count" data-zero={counts[id] === 0 || (id === 'stats' && !value) || undefined}>{id === 'stats' && !value ? '…' : id === 'tree' && treeChanges === null ? '≠' : counts[id]}</span>
@@ -246,7 +247,7 @@ export function ComparePanel({ session, lang, onShare }: { session: BuildSession
           </TabsList>
         </>}
       </div>
-      {a && b ? <>
+      {unsupportedTree ? <p role="alert" className="cmp-note cmp-warn">{tt('build.unsupportedTreeVersion')}</p> : a && b ? <>
         {(Object.keys(a.drafts).length > 0 || Object.keys(b.drafts).length > 0) && <p className="cmp-note">{tt('compare.draftHint')}</p>}
         {drafts && <p role="note" className="cmp-note cmp-warn">{tt('compare.drafts')}</p>}
         {message && <p role="status" className="cmp-note cmp-message">{message}</p>}
@@ -317,7 +318,7 @@ export function ComparePanel({ session, lang, onShare }: { session: BuildSession
 
         <TabsPanel value="tree" className="cmp-panel">
           <TreeComparison a={a.saved.state} b={b.saved.state} before={value?.before} after={value?.after}
-            dataVersion={session.dataVersion} currentTreeVersion={session.currentTreeVersion} meta={session.treeMeta} lang={lang} />
+            dataVersion={session.dataVersion} meta={session.treeMeta} lang={lang} />
         </TabsPanel>
       </> : <div className="cmp-empty"><p>{tt(defaults.b ? 'compare.chooseB' : 'compare.noBaseline')}</p><p>{tt('compare.needStages')}</p>
         <div className="cmp-empty-actions">

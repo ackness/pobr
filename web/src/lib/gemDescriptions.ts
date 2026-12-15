@@ -8,10 +8,11 @@ import { isRecord as object } from './record';
 
 const ACTIVE = 'ActiveSkills.Description';
 const SUPPORT = 'GemEffects.SupportText';
+const COMMAND = 'PoBR.Command.ShortDescription';
 type Scope = typeof ACTIVE | typeof SUPPORT;
 type DescriptionScopes = Record<Scope, Record<string, string>>;
 export type GemAttribute = 'str' | 'dex' | 'int';
-export interface GemDescription { text: string; lang: Lang | 'en'; english: boolean }
+export interface GemDescription { text: string; lang: Lang | 'en'; english: boolean; supplement?: true; command?: true }
 export interface GemDescriptionLink extends GemNameOverride { variant_id: string }
 export interface GemRequirementLink extends GemNameLink { str_pct?: number; dex_pct?: number; int_pct?: number }
 
@@ -67,6 +68,8 @@ export function buildGemDescriptionIndex(
   return { scopes, variants, activeSkills: describedActiveSkills, requirements,
     catalogs: catalogs.map(({ locale, scopes }) => ({ locale, scopes: {
       [ACTIVE]: scopes[ACTIVE] ?? {}, [SUPPORT]: scopes[SUPPORT] ?? {},
+      ...Object.fromEntries([`PoBR.${ACTIVE}`, `PoBR.${SUPPORT}`, COMMAND]
+        .filter(key => scopes[key]).map(key => [key, scopes[key]])),
     } })) };
 }
 
@@ -87,23 +90,45 @@ export async function loadGemDescriptionIndex(
     activeSkills, display, gems as GemRequirementLink[]);
 }
 
-function resolveMember(index: GemDescriptionIndex, scope: Scope, id: string, raw: string, lang: Lang): GemDescription | null {
+function resolveMember(index: GemDescriptionIndex, scope: Scope | typeof COMMAND, id: string, raw: string, lang: Lang): GemDescription | null {
   const text = renderGemDescription(raw);
   if (!text || /[[\]]/.test(text)) return null;
   const english: GemDescription = { text, lang: 'en', english: true };
-  for (const code of gameTextChain(lang)) {
-    const record = index.catalogs.find(catalog => catalog.locale === code)?.scopes[scope]?.[id];
-    if (!record || record[0] !== raw) continue;
-    const translated = renderGemDescription(record[1] ?? '');
-    if (!translated || translated === text) {
-      if (lang === 'zh-CN') continue;
-      return english;
+  const keys = scope === COMMAND ? [COMMAND] : [scope, `PoBR.${scope}`];
+  for (const key of keys) {
+    for (const code of gameTextChain(lang)) {
+      const record = index.catalogs.find(catalog => catalog.locale === code)?.scopes[key]?.[id];
+      if (!record || record[0] !== raw) continue;
+      const translated = renderGemDescription(record[1] ?? '');
+      if (!translated || translated === text) {
+        if (lang === 'zh-CN') continue;
+        break;
+      }
+      if (/[[\]]/.test(translated)) continue;
+      const shown = code === lang ? translated : chineseScript(translated, lang);
+      if (shown === text) break;
+      const supplement = scope === COMMAND ? code === 'zh-CN' : key !== scope;
+      return { text: shown, lang, english: false, ...(supplement && { supplement: true }) };
     }
-    if (/[[\]]/.test(translated)) continue;
-    const shown = code === lang ? translated : chineseScript(translated, lang);
-    return shown === text ? english : { text: shown, lang, english: false };
   }
   return english;
+}
+
+// The command itself has no Description. A facts-pinned link supplies the
+// commanded skill's ShortDescription per variant, never on a shared active ID.
+function commandDescription(index: GemDescriptionIndex, variants: string[], lang: Lang): GemDescription | null {
+  let first: GemDescription | null = null;
+  let source: string | undefined;
+  for (const id of variants) {
+    const sources = index.catalogs.map(catalog => catalog.scopes[COMMAND]?.[id]?.[0]).filter(Boolean);
+    const raw = sources[0];
+    if (!raw || sources.some(value => value !== raw) || (source && source !== raw)) return null;
+    const value = resolveMember(index, COMMAND, id, raw, lang);
+    if (!value || (first && (first.text !== value.text || first.lang !== value.lang))) return null;
+    source = raw;
+    first = value;
+  }
+  return first && { ...first, command: true };
 }
 
 /** Resolve every English-bearing variant independently, then require consensus. Never pick by order. */
@@ -112,12 +137,13 @@ export function gemDescription(index: GemDescriptionIndex, gem: Pick<GemCatalogE
   const active = index.activeSkills[gem.skill_id];
   const ids = gem.is_support ? index.variants[gem.skill_id] ?? [] : active ? [active] : [];
   const members = ids.filter(id => Object.hasOwn(index.scopes[scope], id));
-  if (!members.length) return null;
+  if (!members.length) return gem.is_support ? null : commandDescription(index, index.variants[gem.skill_id] ?? [], lang);
   const raw = index.scopes[scope][members[0]];
   if (!members.every(id => index.scopes[scope][id] === raw)) return null;
   const resolved = members.map(id => resolveMember(index, scope, id, raw, lang));
   const first = resolved[0];
   if (!first) return null;
-  return resolved.every(value => value?.text === first.text && value?.lang === first.lang && value?.english === first.english)
-    ? first : resolveMember(index, scope, members[0], raw, 'en-US');
+  if (!resolved.every(value => value?.text === first.text && value?.lang === first.lang && value?.english === first.english))
+    return resolveMember(index, scope, members[0], raw, 'en-US');
+  return resolved.some(value => value?.supplement) ? { ...first, supplement: true } : first;
 }

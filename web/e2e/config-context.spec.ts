@@ -1,22 +1,25 @@
 import { expect, test } from '@playwright/test';
 import { control, go, idle, importCode, openConfigGroup, savedState, shareCode } from './configPage';
 import { deflateSync, inflateSync } from 'node:zlib';
-import { readFileSync } from 'node:fs';
+import { currentBuild } from './currentBuild';
 
 const code = (inputs = '') => deflateSync(`<PathOfBuilding2>
   <Build level="20" className="Witch" mainSocketGroup="1"/>
-  <Tree activeSpec="1"><Spec nodes="" treeVersion="0_5"/></Tree>
+  <Tree activeSpec="1"><Spec nodes="" treeVersion="1_0"/></Tree>
   <Skills><Skill enabled="true"><Gem skillId="SparkPlayer" level="5" enabled="true"/></Skill></Skills>
   <Config>${inputs}</Config><Notes>Config visibility fixture</Notes>
 </PathOfBuilding2>`).toString('base64url');
 
 test('editing a deep combat option keeps the scroll position throughout recalculation', async ({ page }) => {
-  const source = readFileSync(new URL('../../examples/wasm-benchmark/builds/ninja-2026-10-11-ranger-deadeye-ice-shot-b6ce7b3a4329/code.txt', import.meta.url), 'utf8').trim();
+  const source = currentBuild('iceShot');
   await page.goto('/build');
   await importCode(page, source);
   await go(page, 'Configuration');
   await expect(page.locator('.shell-save-state[data-busy]')).toHaveCount(0);
-  const option = page.locator('#config-conditionCritRecently');
+  await page.locator('.config-view').getByRole('radio', { name: 'All', exact: true }).click();
+  const option = control(page, 'conditionCritRecently');
+  const group = page.locator('.config-section').filter({ has: option });
+  await openConfigGroup(page, await group.locator('.disclosure-label').innerText());
   await option.scrollIntoViewIfNeeded();
   const top = await page.locator('#shell-main').evaluate(el => el.scrollTop);
   expect(top).toBeGreaterThan(100);
