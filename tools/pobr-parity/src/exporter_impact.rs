@@ -30,7 +30,6 @@ pub struct ExporterRuleImpact {
 ///   so all non-`same` rules present on the build are observable.
 /// - `reference_session` must have been calculated with
 ///   `parity.reference_data()` and `on_reference_basis(options)`.
-/// - Returns no build identity: holdout callers aggregate counts only.
 pub fn exporter_rule_impacts(
     build: &Build,
     parity: &ParityData,

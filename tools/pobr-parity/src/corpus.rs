@@ -4,6 +4,9 @@ use std::collections::BTreeMap;
 
 use pobr_rules::parse::mod_parser::ParseStatus;
 
+/// Committed reference builds for the live game version.
+pub const CURRENT_BUILDS: &str = "examples/reference-builds/current/builds";
+
 /// Template normalization: numbers → `#`, whitespace collapsed, lowercased, PoB2 bracket
 /// markers stripped (`[A|B]`→`B`). Lines with the same template but different values
 /// count as one.

@@ -19,6 +19,7 @@ use pobr_gamedata::GameData;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::corpus::CURRENT_BUILDS;
 use crate::diagnose::repo_root;
 
 const STATS: &[&str] = &[
@@ -73,10 +74,7 @@ const STATS: &[&str] = &[
     "Int",
 ];
 
-const CORPORA: &[&str] = &[
-    "examples/demo-bd-test/builds",
-    "examples/reference-builds/tuned/builds",
-];
+const CORPORA: &[&str] = &[CURRENT_BUILDS];
 
 const SCHEMA: &str = "pobr-output-snapshot/v1";
 

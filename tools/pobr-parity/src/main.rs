@@ -88,7 +88,7 @@ struct DiagnoseArgs {
 
 #[derive(Debug, Args)]
 struct AccuracyArgs {
-    /// Directory of `*/code.txt` builds. Omit for totals across all committed sets.
+    /// Directory of `*/code.txt` builds. Omit for totals across the current corpus.
     dir: Option<PathBuf>,
     /// Version data directory. Defaults to `data/CURRENT`.
     #[arg(long)]

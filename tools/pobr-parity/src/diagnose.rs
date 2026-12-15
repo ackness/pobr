@@ -9,19 +9,13 @@ use pobr_build::{
     import_build_from_code,
 };
 
+use crate::accuracy::builds_in;
 use crate::basis::on_reference_basis;
+use crate::corpus::CURRENT_BUILDS;
 use crate::exporter_rules::cached_parity_data;
 use crate::reference_check::compare_build_to_reference;
 
 const TOL: f64 = 0.05;
-
-/// The committed builds a name fragment is looked up in. The holdout set of
-/// `examples/reference-builds` is left out on purpose: it is only measured.
-pub const WORKED_CORPORA: [&str; 3] = [
-    "examples/reference-builds/tuned/builds",
-    "examples/wasm-benchmark/builds",
-    "examples/demo-bd-test/builds",
-];
 
 /// Resolves the repository root from `CARGO_MANIFEST_DIR` (`tools/pobr-parity`).
 pub fn repo_root() -> PathBuf {
@@ -39,17 +33,13 @@ fn build_code(target: &str, repo: &Path) -> Result<(String, String), String> {
     if path.is_file() {
         return Ok((target.to_string(), read(&path)?));
     }
-    let mut matches: Vec<PathBuf> = WORKED_CORPORA
-        .iter()
-        .flat_map(|corpus| std::fs::read_dir(repo.join(corpus)).into_iter().flatten())
-        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-        .filter(|dir| dir.join("code.txt").is_file())
+    let matches: Vec<PathBuf> = builds_in(&repo.join(CURRENT_BUILDS))?
+        .into_iter()
         .filter(|dir| {
             dir.file_name()
                 .is_some_and(|name| name.to_string_lossy().contains(target))
         })
         .collect();
-    matches.sort();
     match matches.as_slice() {
         [dir] => Ok((
             dir.file_name().unwrap().to_string_lossy().to_string(),
@@ -69,10 +59,10 @@ fn build_code(target: &str, repo: &Path) -> Result<(String, String), String> {
 }
 
 fn committed_codes(repo: &Path) -> Vec<String> {
-    WORKED_CORPORA
-        .iter()
-        .flat_map(|corpus| std::fs::read_dir(repo.join(corpus)).into_iter().flatten())
-        .filter_map(|entry| std::fs::read_to_string(entry.ok()?.path().join("code.txt")).ok())
+    builds_in(&repo.join(CURRENT_BUILDS))
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|dir| std::fs::read_to_string(dir.join("code.txt")).ok())
         .collect()
 }
 

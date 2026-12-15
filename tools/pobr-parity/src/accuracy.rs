@@ -1,5 +1,5 @@
 //! `pobr-parity accuracy`: agreement with the reference values build codes
-//! carry, for any directory of `*/code.txt` or all committed corpora.
+//! carry, for the current corpus or an explicit directory of `*/code.txt`.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -9,19 +9,13 @@ use pobr_build::{
 };
 
 use crate::basis::reference_conditions;
+use crate::corpus::CURRENT_BUILDS;
 use crate::diagnose::repo_root;
 use crate::exporter_impact::exporter_rule_impacts;
 use crate::exporter_rules::{ExporterCoverage, ParityData, cached_parity_data};
 use crate::reference_check::{ReferenceRow, compare_build_to_reference, damage_row};
 
 pub const TOL: f64 = 0.05;
-
-/// The three committed reference corpora (in the same order as `reference_report`).
-pub const COMMITTED_CORPORA: [&str; 3] = [
-    "examples/wasm-benchmark/builds",
-    "examples/reference-builds/tuned/builds",
-    "examples/reference-builds/holdout/builds",
-];
 
 /// Build directories (`*/code.txt`) under `root`, sorted by path.
 pub fn builds_in(root: &Path) -> Result<Vec<PathBuf>, String> {
@@ -49,19 +43,17 @@ pub struct Agreement {
     pub agreeing_rows: usize,
     /// stat id -> (agreeing builds, compared builds)
     pub per_stat: BTreeMap<String, (usize, usize)>,
-    /// rule_id -> (coverage, present builds, changed builds, changed rows); no holdout identities.
+    /// rule_id -> (coverage, present builds, changed builds, changed rows)
     pub beyond: BTreeMap<String, (ExporterCoverage, usize, usize, usize)>,
 }
 
-/// Compares every build under `root`; `verbose` prints each build's misses
-/// (automatically suppressed for `holdout`).
+/// Compares every build under `root`; `verbose` prints each build's misses.
 pub fn corpus_agreement(
     root: &Path,
     parity: &ParityData,
     verbose: bool,
     impact: bool,
 ) -> Result<Agreement, String> {
-    let verbose = verbose && !root.components().any(|part| part.as_os_str() == "holdout");
     let full_data = parity.full_data();
     let ref_data = parity.reference_data();
     let ref_options = reference_conditions();
@@ -163,7 +155,7 @@ fn percent(part: usize, whole: usize) -> f64 {
     100.0 * part as f64 / whole.max(1) as f64
 }
 
-/// Runs the `accuracy` dashboard for one directory or every committed corpus.
+/// Runs the `accuracy` dashboard for one directory or the current corpus.
 pub fn run_accuracy(
     dir: Option<&Path>,
     data_dir: &Path,
@@ -181,21 +173,19 @@ pub fn run_accuracy(
             "{:<44}{:>8}{:>14}{:>20}",
             "set", "builds", "TotalDPS", "rows"
         );
-        for corpus in COMMITTED_CORPORA {
-            let total = corpus_agreement(&repo.join(corpus), &parity, false, impact)?;
-            println!(
-                "{:<44}{:>8}{:>8} {:>4.0}%{:>11}/{:<5}{:>5.1}%",
-                corpus,
-                total.builds,
-                total.dps_builds,
-                percent(total.dps_builds, total.builds),
-                total.agreeing_rows,
-                total.rows,
-                percent(total.agreeing_rows, total.rows)
-            );
-            if impact {
-                print_beyond(&total);
-            }
+        let total = corpus_agreement(&repo.join(CURRENT_BUILDS), &parity, false, impact)?;
+        println!(
+            "{:<44}{:>8}{:>8} {:>4.0}%{:>11}/{:<5}{:>5.1}%",
+            CURRENT_BUILDS,
+            total.builds,
+            total.dps_builds,
+            percent(total.dps_builds, total.builds),
+            total.agreeing_rows,
+            total.rows,
+            percent(total.agreeing_rows, total.rows)
+        );
+        if impact {
+            print_beyond(&total);
         }
         return Ok(());
     };
