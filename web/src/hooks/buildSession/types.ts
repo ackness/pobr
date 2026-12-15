@@ -50,6 +50,8 @@ export interface BuildState {
   allocatedNodes: number[];
   /** 3-way attribute choice per travel node (skill id -> `str`/`dex`/`int`). */
   attributeChoices: Record<string, AttributeChoice>;
+  /** Passive variant effect IDs by node ID, including unallocated nodes. Missing in legacy saves. */
+  variantOverrides?: Record<string, number>;
   /** Socket groups (materialized on import, editable afterward; always uploaded as a full replacement). */
   socketGroups: SocketGroupInput[];
   /** Raw text per equipment slot (same full-replacement semantics). */

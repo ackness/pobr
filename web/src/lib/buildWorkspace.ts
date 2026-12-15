@@ -77,6 +77,7 @@ function starterContent(saved: SavedSession): string {
   return JSON.stringify({ ...saved, data_version: undefined, state: { ...state,
     treeVersion: state.treeVersion ?? null, weaponSwap: state.weaponSwap ?? null,
     equipmentJewels: state.equipmentJewels ?? [],
+    variantOverrides: state.variantOverrides ?? {},
   } }, (_key, value) => value && typeof value === 'object' && !Array.isArray(value)
     ? Object.fromEntries(Object.entries(value).filter(([, entry]) => entry !== undefined).sort(([a], [b]) => a.localeCompare(b))) : value);
 }

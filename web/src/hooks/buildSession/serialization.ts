@@ -20,6 +20,7 @@ import { parseWorkspace, type BuildWorkspace } from '../../lib/buildWorkspace';
 import { createId } from '../../lib/createId';
 import { validWeaponSwap, weaponSetRequest, switchWeapons } from '../../lib/weaponSets';
 import { getBackend } from '../../api/backend';
+import { isUnsupportedTreeVersion } from '../../api/import';
 import type { Annotations } from '../../lib/annotations';
 import type {
   BuildState,
@@ -67,6 +68,7 @@ export function toRequest(state: BuildState): CalculateBuildRequest {
     character: state.character,
     allocated_nodes: state.allocatedNodes,
     attribute_choices: state.attributeChoices,
+    variant_overrides: state.variantOverrides,
     ...weaponSetRequest(state),
     ...(state.socketGroups.some(group => group.include_in_full_dps) ? { full_dps: true } : {}),
     items: state.items,
@@ -253,12 +255,15 @@ export function parseSaved(json: string): SavedSession | null {
     const equipmentJewels = state.equipmentJewels;
     const annotations = state.annotations ?? {};
     const attributeChoices = state.attributeChoices ?? {};
+    const variantOverrides = state.variantOverrides;
     const params = state.params ?? {};
     if (!utilityList(flasks) || !itemList(limbs)
       || !Array.isArray(jewels) || !jewels.every(jewel => record(jewel) && uint(jewel.socket_node) && typeof jewel.text === 'string')
       || equipmentJewels !== undefined && !itemList(equipmentJewels)
       || !textMap(annotations) || !record(attributeChoices)
       || !Object.entries(attributeChoices).every(([node, choice]) => /^\d+$/.test(node) && uint(Number(node)) && typeof choice === 'string' && ['str', 'dex', 'int'].includes(choice))
+      || variantOverrides !== undefined && (!record(variantOverrides)
+        || !Object.entries(variantOverrides).every(([node, effect]) => /^(0|[1-9]\d*)$/.test(node) && uint(Number(node)) && uint(effect)))
       || !record(params) || !optionalIndex(params.main_socket_group)
       || !optionalText(params.enemy_tier)
       || params.extra_modifiers != null && !strings(params.extra_modifiers)
@@ -286,6 +291,7 @@ export function parseSaved(json: string): SavedSession | null {
           ascendancy_name: typeof character.ascendancy_name === 'string' ? character.ascendancy_name : '' },
         allocatedNodes: state.allocatedNodes,
         attributeChoices: attributeChoices as Record<string, AttributeChoice>,
+        ...(variantOverrides !== undefined ? { variantOverrides: variantOverrides as Record<string, number> } : {}),
         socketGroups,
         items: state.items,
         weaponSwap,
@@ -321,12 +327,44 @@ function itemName(text: string): string {
   );
 }
 
+/** Restore only a missing map from the saved code's active tree. An empty map is explicit. */
+function backfillVariantOverrides(state: BuildState, decoded: BuildJson): BuildState {
+  if (state.variantOverrides !== undefined || !decoded.tree
+    || isUnsupportedTreeVersion(state.treeVersion, decoded.tree.tree_version)) return state;
+  return { ...state, variantOverrides: decoded.tree.variant_overrides ?? {} };
+}
+
+/** The active stage, inactive stages and the comparison baseline each own their source code. */
+export function workspaceSessions(workspace: BuildWorkspace): SavedSession[] {
+  return workspace.builds.flatMap(build => [
+    ...build.stages.map(stage => stage.saved),
+    ...(build.baseline ? [build.baseline.saved] : []),
+  ]);
+}
+
+export function backfillWorkspaceVariants(workspace: BuildWorkspace, sources: ReadonlyMap<string, BuildJson | null>): BuildWorkspace {
+  const restore = <T extends { saved: SavedSession }>(entry: T): T => {
+    const state = entry.saved.state;
+    const decoded = state.pobCode ? sources.get(state.pobCode) : null;
+    const next = decoded ? backfillVariantOverrides(state, decoded) : state;
+    return next === state ? entry : { ...entry, saved: { ...entry.saved, state: next } };
+  };
+  const builds = workspace.builds.map(build => {
+    const stages = build.stages.map(restore);
+    const baseline = build.baseline && restore(build.baseline);
+    return baseline === build.baseline && stages.every((stage, index) => stage === build.stages[index])
+      ? build : { ...build, stages, baseline };
+  });
+  return builds.every((build, index) => build === workspace.builds[index]) ? workspace : { ...workspace, builds };
+}
+
 /**
  * Legacy session migration: calc requests no longer include `pob_code` (see `toRequest`),
  * so XML config and main socket group previously backed by Rust-side decoding are backfilled
  * from decoded data on restore (saved explicit values win).
  */
 export function backfillFromDecoded(state: BuildState, decoded: BuildJson): BuildState {
+  state = backfillVariantOverrides(state, decoded);
   // This field was not stored by earlier clients, including ones that already
   // finished the original source backfill. An explicit [] is a saved removal.
   if (state.equipmentJewels === undefined && decoded.items?.equipment_jewels !== undefined) {
@@ -386,10 +424,11 @@ export function backfillFromDecoded(state: BuildState, decoded: BuildJson): Buil
 /** Decoded build -> editable socket-group/item state (materialized once, full-replacement thereafter). */
 export function materialize(
   decoded: BuildJson,
-): Pick<BuildState, 'plannerSource' | 'treeVersion' | 'socketGroups' | 'items' | 'flasks' | 'limbs' | 'jewels' | 'equipmentJewels' | 'weaponSwap'> {
+): Pick<BuildState, 'plannerSource' | 'treeVersion' | 'variantOverrides' | 'socketGroups' | 'items' | 'flasks' | 'limbs' | 'jewels' | 'equipmentJewels' | 'weaponSwap'> {
   return {
     ...(decoded.planner_source ? { plannerSource: decoded.planner_source } : {}),
     treeVersion: decoded.tree.tree_version,
+    variantOverrides: decoded.tree.variant_overrides ?? {},
     weaponSwap: decoded.weapon_swap,
     socketGroups: decoded.socket_groups.map((g) => ({
       weapon_set: g.weapon_set,

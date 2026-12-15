@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { env } from 'node:process';
-import { deflateSync } from 'node:zlib';
+import { deflateSync, inflateSync } from 'node:zlib';
 import { backfillFromDecoded, buildEditorRequest, materialize, paramsFromDecoded, parseSaved, toRequest, type SavedSession } from './useBuildSession';
 import { calculateEditor, serveEditorSession, type EditorSessionTransport } from '../api/editorSession';
 import type { PobrBackend } from '../api/backend';
@@ -59,6 +59,7 @@ describe.skipIf(env.POBR_WASM_CONTRACT !== '1')('real TS request to WASM weapon 
   let calculate: (request: CalculateBuildRequest) => CalculateBuildResponse;
   let calculateJson: (request: string) => string;
   let decode: (code: string) => BuildJson;
+  let selectTree: (code: string, tree: number) => BuildJson;
   let encode: (request: CalculateBuildRequest & { base_code?: string }) => string;
   let metrics: (request: CalculateBuildRequest) => SkillMetricsResponse;
   let usage: (request: CalculateBuildRequest) => LineUsageResponse;
@@ -90,6 +91,7 @@ describe.skipIf(env.POBR_WASM_CONTRACT !== '1')('real TS request to WASM weapon 
     calculateJson = request => wasm.calculateBuildJson(request);
     calculate = request => JSON.parse(calculateJson(JSON.stringify(request)));
     decode = code => JSON.parse(wasm.decodeBuildJson(code));
+    selectTree = (code, tree) => JSON.parse(wasm.decodeBuildLoadoutJson(JSON.stringify({ code, tree })));
     encode = request => wasm.encodeBuildJson(JSON.stringify(request));
     metrics = request => JSON.parse(wasm.skillMetricsJson(JSON.stringify(request)));
     usage = request => JSON.parse(wasm.lineUsageJson(JSON.stringify(request)));
@@ -811,6 +813,40 @@ describe.skipIf(env.POBR_WASM_CONTRACT !== '1')('real TS request to WASM weapon 
     }
   }, 120_000);
 
+  test('passive variants survive save and export independently for each tree spec', () => {
+    const original = deflateSync(`<PathOfBuilding2>
+<Build level="90" className="Mercenary" ascendClassName="Gemling Legionnaire"/>
+<Tree activeSpec="2">
+  <Spec title="First" nodes="60287"><Overrides><VariantOverride nodeId="60287" effectId="63259"/></Overrides></Spec>
+  <Spec title="Second" nodes=""><Overrides><VariantOverride nodeId="60287" effectId="37397"/></Overrides></Spec>
+  <Spec title="Third" nodes=""/>
+</Tree>
+</PathOfBuilding2>`).toString('base64url');
+    const active = decode(original);
+    expect(active.tree.allocated_nodes).toEqual([]);
+    expect(active.tree.variant_overrides).toEqual({ '60287': 37397 });
+    const state: SavedSession['state'] = {
+      ...materialize(active), pobCode: original, character: active.character, annotations: {},
+      allocatedNodes: active.tree.allocated_nodes, attributeChoices: active.tree.attribute_choices,
+      params: paramsFromDecoded(active),
+    };
+    const saved = parseSaved(JSON.stringify({ version: 1, notes: '', state }))!;
+    const request = toRequest(saved.state);
+    expect(request.variant_overrides).toEqual({ '60287': 37397 });
+
+    const standalone = encode(request);
+    expect(decode(standalone).tree.variant_overrides).toEqual(request.variant_overrides);
+    const replacement = { '60287': 63259 };
+    const edited = encode({ ...request, base_code: original, variant_overrides: replacement });
+    expect(decode(edited).tree.variant_overrides).toEqual(replacement);
+    expect(selectTree(edited, 1).tree.variant_overrides).toEqual({ '60287': 63259 });
+    expect(selectTree(edited, 3).tree.variant_overrides ?? {}).toEqual({});
+
+    const cleared = encode({ ...request, base_code: original, variant_overrides: {} });
+    expect(decode(cleared).tree.variant_overrides ?? {}).toEqual({});
+    expect(selectTree(cleared, 1).tree.variant_overrides).toEqual({ '60287': 63259 });
+  });
+
   test.runIf(env.POBR_NINJA_1215)('December 15 capture survives editor import, swap, event selection and export', async () => {
     const root = env.POBR_NINJA_1215!;
     const staged = JSON.parse(await readFile(join(root, 'validation.json'), 'utf8')) as {
@@ -832,25 +868,42 @@ describe.skipIf(env.POBR_WASM_CONTRACT !== '1')('real TS request to WASM weapon 
       }
     };
     expect(new Set(staged.decisions.map(d => d.build)).size).toBe(63);
-    let rows = 0, events = 0;
+    let rows = 0, events = 0, variantCount = 0;
     for (const { build: fixture, retained } of staged.decisions) {
       expect(fixture).toMatch(/^ninja-\d\d$/);
       const sourceCode = (await readFile(join(root, retained ? 'builds' : 'excluded', fixture, 'code.txt'), 'utf8')).trim();
+      const xml = inflateSync(Buffer.from(sourceCode, 'base64url')).toString('utf8');
+      // This capture has one Spec per code. The synthetic case above covers active-spec selection.
+      const expected = Object.fromEntries([...xml.matchAll(/<VariantOverride\b([^>]*?)\/>/g)].map(([, attrs]) => {
+        const node = attrs.match(/\bnodeId="(\d+)"/)?.[1];
+        const effect = attrs.match(/\beffectId="(\d+)"/)?.[1];
+        if (node === undefined || effect === undefined) throw new Error(`${fixture}: malformed variant override`);
+        return [node, Number(effect)];
+      }));
       const b = decode(sourceCode);
+      const variants = b.tree.variant_overrides ?? {};
+      expect(variants, fixture).toEqual(expected);
+      variantCount += Object.keys(variants).length;
+      if (fixture === 'ninja-24') expect(variants['60287'], fixture).toBe(63259);
+      if (fixture === 'ninja-26') expect(variants['60287'], fixture).toBe(37397);
       const state: SavedSession['state'] = {
         ...materialize(b), pobCode: sourceCode, character: b.character, annotations: {},
         allocatedNodes: b.tree.allocated_nodes, attributeChoices: b.tree.attribute_choices,
         params: { ...paramsFromDecoded(b), main_socket_group: b.main_socket_group ?? undefined },
       };
-      const request = buildEditorRequest(state, true);
+      const saved = parseSaved(JSON.stringify({ version: 1, notes: '', state }))!;
+      const request = buildEditorRequest(saved.state, true);
+      expect(request.variant_overrides, fixture).toEqual(variants);
       const actual = calculate(request);
       expect(actual.item_errors, fixture).toEqual([]);
       expect(actual.main_skill, fixture).not.toBeNull();
       const direct = calculate({ pob_code: sourceCode, breakdowns: [] });
       expect(actual.main_skill?.skill_id, fixture).toBe(direct.main_skill?.skill_id);
       expect(actual.main_skill?.combined_dps, fixture).toBeCloseTo(direct.main_skill!.combined_dps, 5);
-      const reopened = encode({ ...toRequest(state), base_code: sourceCode });
-      expect(ids(decode(reopened)), fixture).toEqual(ids(b));
+      const reopened = encode({ ...toRequest(saved.state), base_code: sourceCode });
+      const decodedAgain = decode(reopened);
+      expect(ids(decodedAgain), fixture).toEqual(ids(b));
+      expect(decodedAgain.tree.variant_overrides ?? {}, fixture).toEqual(variants);
       const restored = calculate({ pob_code: reopened, breakdowns: [] });
       expect(restored.item_errors, fixture).toEqual([]);
       expect(restored.main_skill?.skill_id, fixture).toBe(actual.main_skill?.skill_id);
@@ -868,11 +921,14 @@ describe.skipIf(env.POBR_WASM_CONTRACT !== '1')('real TS request to WASM weapon 
       }
       if (state.weaponSwap) {
         const alternate = switchWeapons(state, state.weaponSwap.active === 1 ? 2 : 1);
-        ready(metrics(buildEditorRequest(alternate, false)), fixture);
+        const alternateRequest = buildEditorRequest(alternate, false);
+        expect(alternateRequest.variant_overrides, fixture).toEqual(variants);
+        ready(metrics(alternateRequest), fixture);
       }
     }
     expect(rows).toBeGreaterThanOrEqual(1036);
     expect(events).toBe(18);
+    expect(variantCount).toBe(68);
   }, 240_000);
 
   test('actual materialization preserves all-set reservation, attack contexts, Full DPS and export', () => {

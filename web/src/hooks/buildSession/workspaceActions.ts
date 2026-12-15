@@ -13,20 +13,13 @@ import { activeWorkspaceStage, addWorkspaceBuild, appendImportedBuild, duplicate
 import { createId } from '../../lib/createId';
 import { composeNotes, splitNotes } from '../../lib/annotations';
 import { skillWeaponSet, switchWeapons } from '../../lib/weaponSets';
-import { backfillFromDecoded, createLibraryItem, materialize, paramsFromDecoded, parseSaved, toRequest } from './serialization';
+import { backfillFromDecoded, backfillWorkspaceVariants, createLibraryItem, materialize, paramsFromDecoded, parseSaved, toRequest, workspaceSessions } from './serialization';
 import type { SessionCore } from './core';
 import type { BuildState, ImportDestination, ImportOptions, LibraryItem, SavedSession, SkillSet } from './types';
 import type { Lang } from '../../lib/i18n';
 
 function isCharacterLevel(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 100;
-}
-
-function workspaceSessions(workspace: BuildWorkspace): SavedSession[] {
-  return workspace.builds.flatMap(build => [
-    ...build.stages.map(stage => stage.saved),
-    ...(build.baseline ? [build.baseline.saved] : []),
-  ]);
 }
 
 export function useWorkspaceActions(core: SessionCore, lang: Lang, startBaselineComparison: () => void) {
@@ -173,22 +166,23 @@ export function useWorkspaceActions(core: SessionCore, lang: Lang, startBaseline
     [apply, setBuild, notesRef, setNotesState],
   );
 
-  const restoreSession = useCallback((saved: SavedSession, drafts: Record<string, string>, replaceStored = false) => {
+  const restoreSession = useCallback((saved: SavedSession, drafts: Record<string, string>, replaceStored = false,
+    decodedSource?: BuildJson | null) => {
     if (workspaceRef.current) workspaceRef.current = updateWorkspaceStage(workspaceRef.current, saved, drafts);
     setSocketGroupRevision(value => value + 1);
-    setBuild(null);
+    setBuild(decodedSource ?? null);
     setCalculated(null);
     notesRef.current = saved.notes;
     setNotesState(saved.notes);
     draftsRef.current = drafts;
     setEditorDrafts(drafts);
     resetHistory();
-    apply(saved.state, { auto: true, replaceStored });
+    apply(decodedSource ? backfillFromDecoded(saved.state, decodedSource) : saved.state, { auto: true, replaceStored });
     // Decode only display/export metadata. A delayed response must never replace
     // a newer stage or edits made while it was loading.
     const restoredState = stateRef.current;
     const restoredStageId = workspaceRef.current ? activeWorkspaceStage(workspaceRef.current).id : null;
-    if (saved.state.pobCode) {
+    if (saved.state.pobCode && decodedSource === undefined) {
       void getBackend().then(backend => decodeSavedBuild(backend, saved.state.pobCode!)).then(decoded => {
         if (!decoded || !workspaceRef.current || activeWorkspaceStage(workspaceRef.current).id !== restoredStageId
           || stateRef.current?.pobCode !== saved.state.pobCode) return;
@@ -226,45 +220,49 @@ export function useWorkspaceActions(core: SessionCore, lang: Lang, startBaseline
       if (!codes.size) return;
       const workspace = workspaceRef.current, state = stateRef.current, notes = notesRef.current, drafts = draftsRef.current;
       return getBackend().then(async backend => {
-        for (const code of codes) await decodeSavedBuild(backend, code);
+        const sources = new Map<string, BuildJson | null>();
+        for (const code of codes) sources.set(code, await decodeSavedBuild(backend, code));
         if (workspaceRef.current !== workspace || stateRef.current !== state
           || notesRef.current !== notes || draftsRef.current !== drafts) throw new Error('build.importChanged');
+        return sources;
       });
     };
     if (input.format === 'pobr-build' && input.version === 1) {
-      const imported = parseWorkspace({ version: 1, activeBuild: input.build?.id, builds: [input.build] }, parseSaved,
+      let imported = parseWorkspace({ version: 1, activeBuild: input.build?.id, builds: [input.build] }, parseSaved,
         refusePartial);
       if (!imported || isolated || !workspaceRef.current) throw new Error('invalid multi-stage build file');
       const validation = validateSources(workspaceSessions(imported));
-      if (validation) await validation;
+      const sources = validation && await validation;
+      if (sources) imported = backfillWorkspaceVariants(imported, sources);
       const source = imported.builds[0];
       const stages = source.stages.map(stage => ({ ...stage, id: createId() }));
       const build = { ...source, id: createId(), stages,
         activeStage: stages[source.stages.findIndex(stage => stage.id === source.activeStage)].id };
       workspaceRef.current = appendImportedBuild(workspaceRef.current, build, defaultStarterRef.current);
       const stage = activeWorkspaceStage(workspaceRef.current);
-      restoreSession(stage.saved, stage.drafts);
+      restoreSession(stage.saved, stage.drafts, false, sources?.get(stage.saved.state.pobCode ?? ''));
       setImportSource(null);
       return;
     }
     if (input.workspace !== undefined) {
-      const restored = parseWorkspace(input.workspace, parseSaved, refusePartial);
+      let restored = parseWorkspace(input.workspace, parseSaved, refusePartial);
       if (!restored || isolated) throw new Error('invalid workspace file');
       const validation = validateSources(workspaceSessions(restored));
-      if (validation) await validation;
+      const sources = validation && await validation;
+      if (sources) restored = backfillWorkspaceVariants(restored, sources);
       workspaceRef.current = restored;
       const stage = activeWorkspaceStage(restored);
-      restoreSession(stage.saved, stage.drafts, true);
+      restoreSession(stage.saved, stage.drafts, true, sources?.get(stage.saved.state.pobCode ?? ''));
     } else {
       const saved = parseSaved(json);
       if (!saved) throw new Error('invalid session file');
       const validation = validateSources([saved]);
-      if (validation) await validation;
+      const sources = validation && await validation;
       if (destination === 'newBuild' && workspaceRef.current) {
         workspaceRef.current = addWorkspaceBuild(workspaceRef.current,
           importedBuildName(saved.state.character, classNames, lang), saved, defaultStarterRef.current);
       }
-      restoreSession(saved, {});
+      restoreSession(saved, {}, false, sources?.get(saved.state.pobCode ?? ''));
     }
     setImportSource(null);
   }, [restoreSession, classNames, lang, workspaceRef, defaultStarterRef, setImportSource,

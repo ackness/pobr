@@ -191,6 +191,31 @@ describe('saved-session validation', () => {
     expect(parseSaved(JSON.stringify(saved))).toEqual(saved);
   });
 
+  test('keeps passive variant maps intact and restores only a missing map from the source', () => {
+    const variants = { '60287': 63259, '4294967295': 4294967295 };
+    const decoded = { tree: { tree_version: '1_0', variant_overrides: variants },
+      socket_groups: [], items: { equipped: [] } } as unknown as BuildJson;
+    expect(materialize(decoded).variantOverrides).toEqual(variants);
+    const legacy = parseState({ pobCode: 'source', sourceBackfillComplete: true })!.state;
+    expect(toRequest(legacy).variant_overrides).toBeUndefined();
+    const recovered = backfillFromDecoded(legacy, decoded);
+    expect(toRequest(recovered).variant_overrides).toEqual(variants);
+    expect(recovered.allocatedNodes).toEqual([770]);
+    for (const variantOverrides of [{}, { '60287': 37397 }]) {
+      const restored = parseState({ ...legacy, variantOverrides })!.state;
+      expect(backfillFromDecoded(restored, decoded)).toBe(restored);
+      expect(toRequest(restored).variant_overrides).toEqual(variantOverrides);
+    }
+    const otherTree = { ...legacy, treeVersion: '0_5' };
+    expect(backfillFromDecoded(otherTree, decoded)).toBe(otherTree);
+  });
+
+  test.each([null, [], { '060287': 63259 }, { '4294967296': 63259 }, { '60287': '63259' },
+    { '60287': -1 }, { '60287': 1.5 }, { '60287': 4294967296 }].map(variantOverrides => [variantOverrides]))
+    ('rejects malformed saved passive variant map %j', variantOverrides => {
+      expect(parseState({ variantOverrides })).toBeNull();
+    });
+
   test('normalizes omitted legacy fields and partial params before they reach rendering', () => {
     const restored = parseState({ treeVersion: undefined, params: {}, attributeChoices: undefined,
       flasks: undefined, limbs: undefined, jewels: undefined, annotations: undefined });
@@ -560,14 +585,15 @@ test('planner source survives saves without entering calculation requests', () =
 });
 
 test('selecting a named config changes only configuration and its persisted XML base', () => {
-  const current = { ...saved.state, params: { ...saved.state.params, main_socket_group: 4, extra_modifiers: ['old'] } };
+  const current = { ...saved.state, variantOverrides: { '60287': 63259 },
+    params: { ...saved.state.params, main_socket_group: 4, extra_modifiers: ['old'] } };
   const decoded = { code: 'selected-code', config_inputs: { enemyIsBoss: 'Pinnacle', future: false },
     custom_modifier_blocks: [{ title: 'New', enabled: false, text: 'keep' }] } as unknown as BuildJson & { code: string };
   const next = applyNamedConfig(current, decoded);
   expect(next.params).toEqual({ config_inputs: { future: false }, enemy_tier: 'pinnacle',
     custom_modifier_blocks: decoded.custom_modifier_blocks, main_socket_group: 4 });
   expect(next.pobCode).toBe('selected-code');
-  for (const key of ['character', 'socketGroups', 'items', 'flasks', 'limbs', 'jewels', 'allocatedNodes', 'attributeChoices', 'weaponSwap', 'annotations'] as const) {
+  for (const key of ['character', 'socketGroups', 'items', 'flasks', 'limbs', 'jewels', 'allocatedNodes', 'attributeChoices', 'variantOverrides', 'weaponSwap', 'annotations'] as const) {
     expect(next[key]).toBe(current[key]);
   }
   expect(parseSaved(JSON.stringify({ ...saved, state: next }))?.state.params).toEqual(next.params);
@@ -576,8 +602,9 @@ test('selecting a named config changes only configuration and its persisted XML 
 });
 
 test('selecting a named skill set replaces its main group and bindings while keeping other edits', () => {
-  const current = { ...saved.state, params: { ...saved.state.params, main_socket_group: 4, extra_modifiers: ['keep'] } };
-  const decoded = { code: 'skill-code', main_socket_group: 1, tree: {}, items: { equipped: [] },
+  const current = { ...saved.state, variantOverrides: { '60287': 63259 },
+    params: { ...saved.state.params, main_socket_group: 4, extra_modifiers: ['keep'] } };
+  const decoded = { code: 'skill-code', main_socket_group: 1, tree: { variant_overrides: { '60287': 37397 } }, items: { equipped: [] },
     socket_groups: [
       { enabled: true, weapon_set: 2, gems: [{ skill_id: 'SparkPlayer', level: 10, quality: 5, enable_global_1: false, enable_global_2: true }] },
       { enabled: true, weapon_set: 1, main_active_skill: 2, gems: [{ skill_id: 'FireballPlayer', level: 9, quality: 0 }] },
@@ -587,7 +614,7 @@ test('selecting a named skill set replaces its main group and bindings while kee
   expect(next.socketGroups[0]).toMatchObject({ weapon_set: 2, gems: [{ skill_id: 'SparkPlayer', level: 10, enable_global_2: true }] });
   expect(next.socketGroups[1]).toMatchObject({ weapon_set: 1, main_active_skill: 2 });
   expect(next.pobCode).toBe('skill-code');
-  for (const key of ['character', 'items', 'flasks', 'limbs', 'jewels', 'allocatedNodes', 'attributeChoices', 'weaponSwap', 'annotations'] as const) {
+  for (const key of ['character', 'items', 'flasks', 'limbs', 'jewels', 'allocatedNodes', 'attributeChoices', 'variantOverrides', 'weaponSwap', 'annotations'] as const) {
     expect(next[key]).toBe(current[key]);
   }
   const restored = parseSaved(JSON.stringify({ ...saved, state: next }));

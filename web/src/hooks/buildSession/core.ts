@@ -15,7 +15,7 @@ import { setGameLocales } from '../../lib/gameLocales';
 import { highestDpsSkill } from '../../lib/skillSelection';
 import { skillWeaponSet, switchWeapons } from '../../lib/weaponSets';
 import { STORAGE } from '../../lib/sessionStorage';
-import { backfillFromDecoded, paramsFromConfigInputs, parseSaved, skillMetricsForState, toRequest } from './serialization';
+import { backfillFromDecoded, backfillWorkspaceVariants, paramsFromConfigInputs, parseSaved, skillMetricsForState, toRequest, workspaceSessions } from './serialization';
 import { useSessionHistory } from './history';
 import { useSessionPersistence } from './persistence';
 import { useWorkerSync } from './workerSync';
@@ -145,29 +145,36 @@ export function useSessionCore(configContextActive: boolean, lang: Lang) {
           setStorageFailed(true);
           raw = null;
         }
-        let saved: SavedSession | null = null;
         if (raw) {
           const envelope = JSON.parse(raw);
-          saved = parseSaved(raw);
+          const saved = parseSaved(raw);
           const restored = envelope.workspace === undefined ? saved && createWorkspace(saved)
             : parseWorkspace(envelope.workspace, parseSaved, () => retainWorkspaceRecovery(raw));
           if (!restored) throw new Error(t(lang, 'shell.invalidWorkspaceFormat'));
-          saved = activeWorkspaceStage(restored).saved;
+          const stage = activeWorkspaceStage(restored);
+          const current = stage.saved;
           workspaceRef.current = restored;
           setWorkspace(restored);
           syncedRef.current = { raw, library: restored };
-          draftsRef.current = activeWorkspaceStage(restored).drafts;
+          draftsRef.current = stage.drafts;
           setEditorDrafts(draftsRef.current);
-        }
-        if (saved) {
-          const current = saved;
           requireCurrentTree(current.state.treeVersion, backend.dataInfo?.tree_version);
           const decoded = current.state.pobCode ? await decodeSavedBuild(backend, current.state.pobCode) : null;
-          if (cancelled) return;
+          const sources = new Map<string, BuildJson | null>();
+          if (current.state.pobCode) sources.set(current.state.pobCode, decoded);
+          for (const { state } of workspaceSessions(restored)) {
+            if (cancelled || stateRef.current) return;
+            if (state.variantOverrides !== undefined || !state.pobCode || sources.has(state.pobCode)) continue;
+            // An incompatible inactive source must not prevent opening the active stage.
+            sources.set(state.pobCode, await decodeSavedBuild(backend, state.pobCode).catch(() => null));
+          }
+          if (cancelled || stateRef.current) return;
+          workspaceRef.current = backfillWorkspaceVariants(workspaceRef.current, sources);
+          const state = activeWorkspaceStage(workspaceRef.current).saved.state;
           notesRef.current = current.notes;
           setNotesState(current.notes);
           setBuild(decoded);
-          apply(decoded ? backfillFromDecoded(current.state, decoded) : current.state, { auto: true });
+          apply(decoded ? backfillFromDecoded(state, decoded) : state, { auto: true });
           return;
         }
         apply(defaultStarterRef.current.state);
@@ -249,6 +256,7 @@ export function useSessionCore(configContextActive: boolean, lang: Lang) {
     state.character.level > 1 || state.character.ascendancy_name
     || state.items.length || state.flasks.length || state.limbs.length || state.jewels.length
     || state.socketGroups.length || state.allocatedNodes.length
+    || Object.keys(state.variantOverrides ?? {}).length
     || state.weaponSwap?.alternate_items.length
     || state.weaponSwap?.exclusive_nodes.some(nodes => nodes.length > 0)
     || Object.keys(state.annotations).length

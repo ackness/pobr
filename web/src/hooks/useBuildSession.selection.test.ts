@@ -8,8 +8,9 @@ import { STORAGE } from '../lib/sessionStorage';
 
 // Replay the real hook's state and callbacks; boot effects are unnecessary for importing a saved session.
 const harness = vi.hoisted(() => ({ calculate: vi.fn<(request: CalculateBuildRequest) => Promise<CalculateBuildResponse>>(),
-  metrics: vi.fn<() => Promise<SkillMetricsResponse>>(),
+  metrics: vi.fn<(request: CalculateBuildRequest) => Promise<SkillMetricsResponse>>(),
   decode: vi.fn<(code: string) => Promise<BuildJson>>(),
+  encode: vi.fn<(request: CalculateBuildRequest) => Promise<string>>(),
   manageLoadout: vi.fn<() => Promise<string>>(),
   switchLoadout: vi.fn<() => Promise<BuildJson & { code: string }>>(),
   init: vi.fn<() => Promise<void>>(),
@@ -23,6 +24,7 @@ vi.mock('react', () => hooks.mockReact());
 vi.mock('../api/backend', () => ({ getBackend: async () => ({
   calculateBuild: harness.calculate, skillMetrics: harness.metrics,
   decodeBuild: harness.decode, decodeBuildFile: harness.decode,
+  encodeBuild: harness.encode,
   manageLoadout: harness.manageLoadout, switchLoadout: harness.switchLoadout,
   init: harness.init, gameLocales: async () => [], loadClassNames: async () => ({ classes: {}, ascendancies: {} }),
   dataVersion: '1.0.0.1', dataInfo: { data_version: '1.0.0.1', tree_version: 'future_tree', locales: [] },
@@ -39,8 +41,8 @@ function renderSession(lang: 'en-US' | 'zh-CN' | 'zh-TW' = 'zh-CN') {
   hooks.beginRender();
   return useBuildSession(false, lang);
 }
-async function bootStoredSession(saved: SavedSession) {
-  localStorage.setItem(STORAGE.workspace, workspaceEnvelope(createWorkspace(saved)));
+async function bootStoredSession(saved: SavedSession, workspace = createWorkspace(saved)) {
+  localStorage.setItem(STORAGE.workspace, workspaceEnvelope(workspace));
   harness.calculate.mockResolvedValue(initial);
   const addEventListener = vi.fn();
   vi.stubGlobal('window', { addEventListener, removeEventListener: vi.fn(), setTimeout, clearTimeout });
@@ -62,6 +64,7 @@ async function importWithoutSelection() {
 beforeEach(() => {
   hooks.reset();
   harness.calculate.mockReset(); harness.metrics.mockReset(); harness.decode.mockReset();
+  harness.encode.mockReset();
   harness.manageLoadout.mockReset(); harness.switchLoadout.mockReset();
   harness.init.mockReset().mockResolvedValue(undefined);
   harness.meta.mockResolvedValue({ tree: 'Default', classes: [{ name: 'Wayfarer', base_str: 30, base_dex: 7, base_int: 7 }] });
@@ -118,6 +121,7 @@ it.each([undefined, '0.5.5.5'])('source backfill and automatic skill selection p
     config_inputs: { conditionFullLife: true }, items: { equipped: [] },
     socket_groups: saved.state.socketGroups,
   } as unknown as BuildJson;
+  decoded.tree.variant_overrides = { '60287': 63259 };
   harness.decode.mockResolvedValue(decoded);
   harness.metrics.mockResolvedValue({ item_errors: [], skills: [{
     group_index: 0, active_skill_index: 1, skill_id: 'SparkPlayer', status: 'calculated',
@@ -130,18 +134,47 @@ it.each([undefined, '0.5.5.5'])('source backfill and automatic skill selection p
   expect(stage.saved.state.treeVersion).toBe('future_tree');
   expect(stage.saved.state.params.main_socket_group).toBe(0);
   expect(stage.saved.state.params.config_inputs.conditionFullLife).toBe(true);
+  expect(stage.saved.state.variantOverrides).toEqual({ '60287': 63259 });
+  expect(harness.metrics.mock.lastCall?.[0].variant_overrides).toEqual(stage.saved.state.variantOverrides);
+  expect(harness.calculate.mock.lastCall?.[0].variant_overrides).toEqual(stage.saved.state.variantOverrides);
   expect(stage.saved.data_version).toBe(data_version);
   expect(JSON.parse(localStorage.getItem(STORAGE.workspace)!).data_version).toBe(data_version);
   cleanups.forEach(cleanup => cleanup?.());
 });
 
-it.each(['workspace', 'build'] as const)('a %s file keeps mixed stage and baseline stamps through import, selection and export', async format => {
+it('recovers inactive stages and baselines on boot without resurrecting cleared variants', async () => {
+  const legacy = defaultStarterSession('Witch');
+  legacy.state.pobCode = 'legacy-source';
+  const workspace = duplicateWorkspaceStage(createWorkspace(legacy), 'Current');
+  activeWorkspaceStage(workspace).saved = { ...legacy, state: { ...legacy.state, variantOverrides: {} } };
+  workspace.builds[0].baseline = { saved: legacy, recordedAt: 1000 };
+  harness.decode.mockResolvedValue({ character: legacy.state.character,
+    tree: { tree_version: 'future_tree', variant_overrides: { '60287': 63259 } },
+    config_inputs: {}, socket_groups: [], items: { equipped: [] },
+  } as unknown as BuildJson);
+  const { cleanups } = await bootStoredSession(legacy, workspace);
+  const restored = renderSession();
+  expect(restored.currentRequest()?.variant_overrides).toEqual({});
+  const build = JSON.parse(restored.exportLocalBuild()).build as typeof workspace.builds[number];
+  expect(build.stages[0].saved.state.variantOverrides).toEqual({ '60287': 63259 });
+  expect(build.baseline!.saved.state.variantOverrides).toEqual({ '60287': 63259 });
+  expect(harness.decode).toHaveBeenCalledExactlyOnceWith('legacy-source');
+  cleanups.forEach(cleanup => cleanup?.());
+});
+
+it.each(['workspace', 'build'] as const)('a %s file keeps stage and baseline stamps and passive variants through import, selection and export', async format => {
   const { cleanups } = await bootStoredSession(defaultStarterSession('Witch'));
   const legacy = { ...defaultStarterSession('Witch'), notes: 'Legacy stage' };
-  const old = { ...legacy, notes: 'Old stage', data_version: '0.4.0' };
+  legacy.state.pobCode = 'legacy-source';
+  const old = { ...legacy, notes: 'Old stage', data_version: '0.4.0',
+    state: { ...legacy.state, variantOverrides: { '60287': 37397 } } };
+  harness.decode.mockResolvedValue({ character: legacy.state.character,
+    tree: { tree_version: 'future_tree', variant_overrides: { '60287': 63259 } },
+    config_inputs: {}, socket_groups: [], items: { equipped: [] },
+  } as unknown as BuildJson);
   const imported = duplicateWorkspaceStage(createWorkspace(legacy), 'Old');
   activeWorkspaceStage(imported).saved = old;
-  imported.builds[0].baseline = { saved: old, recordedAt: 1000 };
+  imported.builds[0].baseline = { saved: { ...legacy, data_version: '0.4.0' }, recordedAt: 1000 };
   const input = format === 'workspace' ? workspaceEnvelope(imported)
     : JSON.stringify({ format: 'pobr-build', version: 1, build: imported.builds[0] });
   await renderSession().importSession(input);
@@ -151,16 +184,24 @@ it.each(['workspace', 'build'] as const)('a %s file keeps mixed stage and baseli
   let build = session.workspace!.builds.find(build => build.id === session.workspace!.activeBuild)!;
   expect(versions(build)).toEqual([undefined, '0.4.0']);
   expect(build.baseline!.saved.data_version).toBe('0.4.0');
+  expect(session.currentRequest()?.variant_overrides).toEqual({ '60287': 37397 });
+  expect(build.baseline!.saved.state.variantOverrides).toEqual({ '60287': 63259 });
   session.selectStage(build.id, build.stages[0].id);
   await vi.waitFor(() => expect(renderSession().busy).toBe(false));
   session = renderSession();
-  expect(JSON.parse(session.exportLocalBuild()).build.stages.map((stage: { saved: SavedSession }) => stage.saved.data_version))
-    .toEqual([undefined, '0.4.0']);
-  expect(activeWorkspaceStage(JSON.parse(session.exportWorkspace()).workspace).saved.data_version).toBeUndefined();
+  expect(session.currentRequest()?.variant_overrides).toEqual({ '60287': 63259 });
+  const exportedBuild = JSON.parse(session.exportLocalBuild()).build as typeof build;
+  expect(versions(exportedBuild)).toEqual([undefined, '0.4.0']);
+  expect(exportedBuild.stages.map(stage => stage.saved.state.variantOverrides))
+    .toEqual([{ '60287': 63259 }, { '60287': 37397 }]);
+  const exportedStage = activeWorkspaceStage(JSON.parse(session.exportWorkspace()).workspace);
+  expect(exportedStage.saved.data_version).toBeUndefined();
+  expect(exportedStage.saved.state.variantOverrides).toEqual({ '60287': 63259 });
   session.saveComparisonBaseline();
   build = renderSession().workspace!.builds.find(entry => entry.id === build.id)!;
   expect(versions(build)).toEqual(['1.0.0.1', '0.4.0']);
   expect(build.baseline!.saved.data_version).toBe('1.0.0.1');
+  expect(build.baseline!.saved.state.variantOverrides).toEqual({ '60287': 63259 });
   cleanups.forEach(cleanup => cleanup?.());
 });
 
@@ -497,14 +538,16 @@ it.each((['code', 'file'] as const).flatMap(format => [
   expect(localStorage.getItem(STORAGE.workspace)).toBe(raw);
 });
 
-it('applies a complete code import and assigns collected equipment to the newly imported build', async () => {
+it.each(['complete-build-code', '{}', 'https://pobb.in/mock'])('imports %s with its passive variants and collected equipment', async code => {
   harness.calculate.mockResolvedValue(initial);
   await renderSession().importSession(JSON.stringify(defaultStarterSession('Wayfarer')));
   await vi.waitFor(() => expect(renderSession().calc).toBe(initial));
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ code: 'syntheticBuildCode' })));
   harness.decode.mockResolvedValue({ character: { class_name: 'Oracle', level: 90, ascendancy_name: '' },
-    tree: { allocated_nodes: [], attribute_choices: {} }, socket_groups: [], notes: 'Imported notes', config_inputs: {},
+    tree: { allocated_nodes: [], attribute_choices: {}, variant_overrides: { '60287': 63259 } },
+    socket_groups: [], notes: 'Imported notes', config_inputs: {},
     items: { equipped: [{ slot: 'relic', text: 'Future relic' }] } } as unknown as BuildJson);
-  expect(await renderSession().importCode('complete-build-code')).toBe(true);
+  expect(await renderSession().importCode(code)).toBe(true);
   const imported = renderSession();
   expect(imported.character?.class_name).toBe('Oracle');
   expect(imported.notes).toBe('Imported notes');
@@ -513,6 +556,12 @@ it('applies a complete code import and assigns collected equipment to the newly 
   expect(imported.library.items[0].sourceBuild?.id).toBe(imported.workspace?.activeBuild);
   expect(imported.library.items[0].text).toBe('Future relic');
   expect(localStorage.getItem(STORAGE.workspace)).toBe(imported.exportWorkspace());
+  expect(imported.allocatedNodes).toEqual([]);
+  expect(JSON.parse(imported.exportSession()).state.variantOverrides).toEqual({ '60287': 63259 });
+  expect(imported.currentRequest()?.variant_overrides).toEqual({ '60287': 63259 });
+  harness.encode.mockResolvedValue('encoded');
+  await expect(imported.exportCode()).resolves.toBe('encoded');
+  expect(harness.encode.mock.lastCall?.[0].variant_overrides).toEqual({ '60287': 63259 });
 });
 
 it('manageLoadout reloads into the current stage instead of creating a new workspace build', async () => {
@@ -550,7 +599,7 @@ it('switchLoadout and newBuild persist atomically without writing torn state/not
   saved.notes = 'Old notes';
   harness.decode.mockResolvedValueOnce({
     character: { class_name: 'Witch', level: 50, ascendancy_name: '' },
-    tree: { allocated_nodes: [], attribute_choices: {} },
+    tree: { allocated_nodes: [], attribute_choices: {}, variant_overrides: { '60287': 63259 } },
     socket_groups: [], notes: 'Old notes', config_inputs: {},
     items: { equipped: [] },
   } as unknown as BuildJson);
@@ -565,7 +614,7 @@ it('switchLoadout and newBuild persist atomically without writing torn state/not
   harness.switchLoadout.mockResolvedValue({
     code: 'switched-code',
     character: { class_name: 'Witch', level: 90, ascendancy_name: '' },
-    tree: { allocated_nodes: [], attribute_choices: {} },
+    tree: { allocated_nodes: [], attribute_choices: {}, variant_overrides: { '60287': 37397 } },
     socket_groups: [], notes: 'Switched notes', config_inputs: {},
     items: { equipped: [] },
   } as unknown as BuildJson & { code: string });
@@ -573,6 +622,7 @@ it('switchLoadout and newBuild persist atomically without writing torn state/not
   expect(writes).toHaveLength(1);
   const switched = JSON.parse(writes[0]);
   expect(switched.state.character.level).toBe(90);
+  expect(switched.state.variantOverrides).toEqual({ '60287': 37397 });
   expect(switched.notes).toBe('Switched notes');
 
   writes.length = 0;
@@ -580,6 +630,7 @@ it('switchLoadout and newBuild persist atomically without writing torn state/not
   expect(writes).toHaveLength(1);
   const reset = JSON.parse(writes[0]);
   expect(reset.state.character.class_name).toBe('Ranger');
+  expect(reset.state.variantOverrides).toBeUndefined();
   expect(reset.state.character.level).toBe(1);
   expect(reset.notes).toBe('');
   cleanups.forEach(cleanup => cleanup?.());
