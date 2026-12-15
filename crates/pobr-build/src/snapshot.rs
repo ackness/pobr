@@ -138,6 +138,7 @@ pub(crate) fn same_build(a: &Build, b: &Build) -> bool {
         allocated_nodes,
         mastery_effects,
         attribute_overrides,
+        variant_overrides,
     } = tree;
     party == &b.party
         && character == &b.character
@@ -145,6 +146,7 @@ pub(crate) fn same_build(a: &Build, b: &Build) -> bool {
         && allocated_nodes == &b.tree.allocated_nodes
         && mastery_effects == &b.tree.mastery_effects
         && attribute_overrides == &b.tree.attribute_overrides
+        && variant_overrides == &b.tree.variant_overrides
         && tree_version == &b.tree_version
         && same_item_map(items, &b.items)
         && jewels.len() == b.jewels.len()

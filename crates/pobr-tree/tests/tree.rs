@@ -377,6 +377,7 @@ fn mastery_with_selection_injects_chosen_effect() {
         allocated_nodes: vec![NodeId(1), NodeId(6)],
         mastery_effects,
         attribute_overrides: HashMap::new(),
+        variant_overrides: HashMap::new(),
     };
 
     // Act
@@ -404,6 +405,7 @@ fn mastery_selection_injects_second_effect() {
         allocated_nodes: vec![NodeId(6)],
         mastery_effects,
         attribute_overrides: HashMap::new(),
+        variant_overrides: HashMap::new(),
     };
 
     // Act
@@ -424,6 +426,7 @@ fn mastery_without_selection_is_still_gated() {
         allocated_nodes: vec![NodeId(1), NodeId(6)],
         mastery_effects: HashMap::new(), // no selection at all
         attribute_overrides: HashMap::new(),
+        variant_overrides: HashMap::new(),
     };
 
     // Act
@@ -461,6 +464,7 @@ fn multiple_mastery_selections_are_independent() {
         allocated_nodes: vec![NodeId(10), NodeId(11)],
         mastery_effects,
         attribute_overrides: HashMap::new(),
+        variant_overrides: HashMap::new(),
     };
 
     // Act
@@ -490,6 +494,7 @@ fn mastery_selection_source_id_is_passive_node() {
         allocated_nodes: vec![NodeId(6)],
         mastery_effects,
         attribute_overrides: HashMap::new(),
+        variant_overrides: HashMap::new(),
     };
 
     // Act

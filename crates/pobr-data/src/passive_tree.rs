@@ -57,4 +57,7 @@ pub struct PassiveTreeSpec {
     /// Attribute picked on each `+5 to any Attribute` node. Same rule: a node
     /// missing from the map grants nothing.
     pub attribute_overrides: HashMap<NodeId, AttributeChoice>,
+    /// Alternate effect selected for a node, including nodes not currently allocated.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub variant_overrides: HashMap<NodeId, u32>,
 }
