@@ -13,6 +13,7 @@ use serde::Deserialize;
 /// an actor level and each stat an interpolation, but the export has
 /// neither column; PoB2 draws the line here too.
 const USER_LEVEL_ROWS: usize = 5;
+const ADDED_ATTACK_TIME_STAT: &str = "additional_weapon_base_attack_time_ms";
 
 #[derive(Deserialize)]
 struct RawStatId {
@@ -279,6 +280,7 @@ pub(super) fn crit_from_statset_levels(
 /// consumption side defaults to the main set, which is the migration invariant).
 pub(crate) fn adapt_stat_sets_from(
     en: &(impl super::SkillTables + ?Sized),
+    added_attack_times: Option<&BTreeMap<&str, i32>>,
 ) -> Result<StatSetsBundle, String> {
     // stat row index -> stable id (positioned by `_index`, out-of-range entries stay an empty string).
     let raw_stats = en.read_table::<RawStatId>("Stats")?;
@@ -459,7 +461,8 @@ pub(crate) fn adapt_stat_sets_from(
         }
         main_levels.sort_by_key(|l| l.gem_level);
 
-        let mut def_sets = vec![StatSetDef {
+        let added_attack_time = added_attack_times.and_then(|times| times.get(link.id.as_str()));
+        let mut main = StatSetDef {
             set_id: main_set.id.clone(),
             label: labels[main_idx].clone(),
             // Import/export compatibility indices are supplied separately.
@@ -477,7 +480,11 @@ pub(crate) fn adapt_stat_sets_from(
             explode_corpse: false,
             implicit_stats: main_implicit.clone(),
             levels: main_levels,
-        }];
+        };
+        if let Some(&milliseconds) = added_attack_time {
+            project_added_attack_time(&mut main, main_set, &stat_id, milliseconds);
+        }
+        let mut def_sets = vec![main];
 
         // Additional sets (vendor's base-merge semantics, skills.lua:498-553).
         for &add_raw in &link.additional_stat_sets {
@@ -537,7 +544,7 @@ pub(crate) fn adapt_stat_sets_from(
                 }
             }
             levels.sort_by_key(|l| l.gem_level);
-            def_sets.push(StatSetDef {
+            let mut additional = StatSetDef {
                 set_id: add_set.id.clone(),
                 label: labels[add_idx].clone(),
                 vendor_set_index: None,
@@ -549,7 +556,11 @@ pub(crate) fn adapt_stat_sets_from(
                 explode_corpse: false,
                 implicit_stats: resolve_implicit(&main_implicit, add_set),
                 levels,
-            });
+            };
+            if let Some(&milliseconds) = added_attack_time {
+                project_added_attack_time(&mut additional, add_set, &stat_id, milliseconds);
+            }
+            def_sets.push(additional);
         }
 
         // All sets are empty (no constants, no level rows, no valueless stats) -> skip this effect.
@@ -566,6 +577,36 @@ pub(crate) fn adapt_stat_sets_from(
     out.sort_by(|a, b| a.effect_id.cmp(&b.effect_id));
 
     Ok(StatSetsBundle { sets: out })
+}
+
+fn project_added_attack_time(
+    output: &mut StatSetDef,
+    source: &RawStatSet,
+    stat_ids: &[String],
+    milliseconds: i32,
+) {
+    // The effect-level value applies to each use. A stat set can opt out of
+    // it (e.g. Sunder's Shockwave) or supply the named stat itself.
+    let ignored = source.ignored_stats.iter().any(|&index| {
+        stat_ids
+            .get(index)
+            .is_some_and(|id| id == ADDED_ATTACK_TIME_STAT)
+    });
+    let explicit = output
+        .implicit_stats
+        .iter()
+        .any(|id| id == ADDED_ATTACK_TIME_STAT)
+        || output
+            .constant_stats
+            .iter()
+            .chain(output.levels.iter().flat_map(|level| &level.stats))
+            .any(|stat| stat.stat == ADDED_ATTACK_TIME_STAT);
+    if !ignored && !explicit {
+        output.constant_stats.push(SkillDamageStat {
+            stat: ADDED_ATTACK_TIME_STAT.into(),
+            value: f64::from(milliseconds),
+        });
+    }
 }
 
 #[cfg(test)]
@@ -605,6 +646,63 @@ mod tests {
     }
 
     #[test]
+    fn added_attack_time_follows_stat_set_inheritance_without_overriding_authored_stats() {
+        let dir = tables(
+            "added-attack-time",
+            &[
+                (
+                    "Stats.json",
+                    json!([{"_index":0,"Id":ADDED_ATTACK_TIME_STAT}]),
+                ),
+                (
+                    "GrantedEffects.json",
+                    json!([
+                        {"Id":"ExampleAttack","StatSet":0,"AdditionalStatSets":[1,2,3,4]},
+                        {"Id":"OtherAttack","StatSet":0}
+                    ]),
+                ),
+                (
+                    "GrantedEffectStatSets.json",
+                    json!([
+                        {"Id":"Main"},
+                        {"Id":"Inherited"},
+                        {"Id":"SecondaryHit","IgnoredStats":[0]},
+                        {"Id":"AuthoredConstant","ConstantStats":[0],"ConstantStatsValues":[250]},
+                        {"Id":"AuthoredLevel"}
+                    ]),
+                ),
+                (
+                    "GrantedEffectStatSetsPerLevel.json",
+                    json!([
+                        {"StatSet":0,"GemLevel":1,"BaseMultiplier":1000},
+                        {"StatSet":1,"GemLevel":1,"BaseMultiplier":1000},
+                        {"StatSet":2,"GemLevel":1,"BaseMultiplier":1000},
+                        {"StatSet":4,"GemLevel":1,"AdditionalStats":[0],"AdditionalStatsValues":[500]}
+                    ]),
+                ),
+            ],
+        );
+        let times = BTreeMap::from([("ExampleAttack", 700)]);
+        let bundle = adapt_stat_sets_from(dir.as_path(), Some(&times)).unwrap();
+        let sets = &bundle.sets[0].sets;
+        let matching_values = |set: &StatSetDef| {
+            set.constant_stats
+                .iter()
+                .chain(set.levels.iter().flat_map(|level| &level.stats))
+                .filter(|stat| stat.stat == ADDED_ATTACK_TIME_STAT)
+                .map(|stat| stat.value)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(matching_values(&sets[0]), [700.0]);
+        assert_eq!(matching_values(&sets[1]), [700.0]);
+        assert!(matching_values(&sets[2]).is_empty());
+        assert_eq!(matching_values(&sets[3]), [250.0]);
+        assert_eq!(matching_values(&sets[4]), [500.0]);
+        assert!(matching_values(&bundle.sets[1].sets[0]).is_empty());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn labels_follow_foreign_keys_without_changing_set_identity_or_order() {
         let dir = label_tables(
             "labels",
@@ -619,7 +717,7 @@ mod tests {
                 {"_index": 7, "Id": "PrimaryLabel", "Text": "Primary form"}
             ])),
         );
-        let bundle = adapt_stat_sets_from(dir.as_path()).unwrap();
+        let bundle = adapt_stat_sets_from(dir.as_path(), None).unwrap();
         let sets = &bundle.sets[0].sets;
         assert_eq!(bundle.sets[0].effect_id, "ExamplePlayer");
         assert_eq!(
@@ -646,7 +744,7 @@ mod tests {
             ]),
             None,
         );
-        let bundle = adapt_stat_sets_from(dir.as_path()).unwrap();
+        let bundle = adapt_stat_sets_from(dir.as_path(), None).unwrap();
         assert!(bundle.sets[0].sets.iter().all(|set| set.label.is_none()));
         fs::remove_dir_all(dir).unwrap();
     }
@@ -670,7 +768,7 @@ mod tests {
                 json!([{"Id": "Primary", "Label": 7}]),
                 labels,
             );
-            let error = adapt_stat_sets_from(dir.as_path())
+            let error = adapt_stat_sets_from(dir.as_path(), None)
                 .err()
                 .expect("invalid label input must fail");
             assert!(error.contains(expected), "{name}: {error}");
@@ -722,7 +820,7 @@ mod tests {
                 ),
             ],
         );
-        let bundle = adapt_stat_sets_from(dir.as_path()).unwrap();
+        let bundle = adapt_stat_sets_from(dir.as_path(), None).unwrap();
         let implicit = |effect: &str| -> Vec<Vec<String>> {
             let def = bundle
                 .sets

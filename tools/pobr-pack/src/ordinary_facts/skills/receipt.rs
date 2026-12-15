@@ -15,6 +15,7 @@ pub(super) fn build(
     source: &PhysicalSkills<'_>,
     bundle: &SkillsBundle,
     converted_sets: &[SkillStatSetDef],
+    added_attack_time_mapped: bool,
 ) -> Result<Value, String> {
     let tables = &source.tables;
     let effect_levels = groups(tables, "GrantedEffectsPerLevel", "GrantedEffect")?;
@@ -182,6 +183,9 @@ pub(super) fn build(
         if table == "GrantedEffectsPerLevel" && source.optional_level_multiplier {
             used.insert("BaseMultiplier");
         }
+        if table == "GrantedEffectsPerLevel" && added_attack_time_mapped {
+            used.insert(super::attack_time::SOURCE_FIELD);
+        }
         let columns: Vec<_> = list(&input.documents[&payload]["physical_fields"])?
             .iter()
             .filter(|v| v.as_str().is_some_and(|f| !used.contains(f)))
@@ -195,7 +199,7 @@ pub(super) fn build(
             "status":"retained in pinned source; not applied by this domain"}),
         );
     }
-    Ok(json!({
+    let mut receipt = json!({
         "skill_gems":bundle.gems.len(),"granted_effects":bundle.effects.len(),
         "granted_effect_level_rows":bundle.levels.values().map(Vec::len).sum::<usize>(),
         "granted_effect_stat_set_effects":converted_sets.len(),"cost_types":tables.len("CostTypes"),
@@ -231,7 +235,16 @@ pub(super) fn build(
             {"fields":["minion_list","add_minion_list","minion_uses","minion_has_item_set"],"affected_ids":"provenance.effects","reason":"prepared minion/equipment mappings pending; empty/false does not certify absence of minion behavior"},
             {"fields":["translation","gem effect display ordering outside SkillGemDef"],"affected_ids":"provenance.gems and provenance.effects","reason":"no language/vendor sidecar in this domain"}
         ]
-    }))
+    });
+    if added_attack_time_mapped {
+        receipt["optional_columns"]["GrantedEffectsPerLevel.Unknown6"] = json!({
+            "present": true,
+            "projection": "constant additional_weapon_base_attack_time_ms per stat set",
+            "scope": "PoE2 international 1.0.0 releases with the verified 120-byte DAT row layout",
+            "policy": "positive level-invariant attack value; named stat and IgnoredStats take precedence"
+        });
+    }
+    Ok(receipt)
 }
 
 fn groups(
