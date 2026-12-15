@@ -1,4 +1,4 @@
-import { bindT, lookup, type Lang } from './i18n';
+import { bindT, lookup, slotLabel, type Lang } from './i18n';
 
 /** `[Curse|Curses]` -> `Curses`, `[Curse]` -> `Curse`: the engine keeps the game's reference markup in diagnostics. */
 export function stripReferenceMarkup(text: string): string {
@@ -15,7 +15,15 @@ export interface UnsupportedLine { source: string | null; text: string }
 export function unsupportedLine(raw: string, lang: Lang): UnsupportedLine {
   const tt = bindT(lang);
   const tree = /^Tree:(\d+): ([\s\S]*)$/.exec(raw);
-  if (tree) return { source: tt('diagnostics.passive', { node: tree[1] }), text: stripReferenceMarkup(tree[2]) };
+  if (tree) return {
+    source: tt('diagnostics.passive', { node: tree[1] }),
+    text: tree[2] === 'missing timeless jewel seed data' ? tt('diagnostics.timelessSeed') : stripReferenceMarkup(tree[2]),
+  };
+  const trap = /^Weapon (weapon[12]): unsupported weapon flag TrapTool; generic weapon classification and UsingTrapTool conditions remain available$/.exec(raw);
+  if (trap && lang !== 'en-US') return { source: slotLabel(lang, trap[1]), text: tt('diagnostics.trapTool') };
+  if (lang !== 'en-US' && raw === 'HeraldOfChayulaPlayer: Explosion damage requires an explicit amount of Decay consumed (heraldOfChayulaDecayConsumed)') {
+    return { source: null, text: tt('diagnostics.heraldDecay') };
+  }
   const config = /^Config: ([\s\S]*)$/.exec(raw);
   if (config) return { source: tt('diagnostics.setup'), text: stripReferenceMarkup(config[1]) };
   return { source: null, text: stripReferenceMarkup(raw) };

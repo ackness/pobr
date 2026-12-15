@@ -1155,6 +1155,34 @@ fn a_range_on_the_first_line_of_a_description_joins_the_next_line() {
 }
 
 #[test]
+fn abyssal_seed_diagnostics_preserve_roll_and_origin_without_matching_unrelated_fragments() {
+    let pack = templates_pack(
+        "zh-CN",
+        serde_json::json!([
+            {"src":"赞颂以阿曼娜姆之名亵渎的 {1} 个灵魂\n范围内的天赋被深渊抑制\n渎灵会使物品不稳定。",
+             "en":"Glorifying the defilement of {1} souls in tribute to Amanamu\nPassives in radius are Conquered by the Abyssals\nDesecration makes this item unstable","origin":"agent"},
+            {"src":"取得\n{1} 点生命","en":"Gain\n{1} Life"}
+        ]),
+    );
+    let renderer = LineRenderer::new(&[&pack], []).unwrap();
+    assert_eq!(
+        renderer.render_line_with_origin(
+            "Glorifying the defilement of 8682 souls in tribute to Amanamu"
+        ),
+        Some((
+            "赞颂以阿曼娜姆之名亵渎的 8682 个灵魂".into(),
+            Some(TextOrigin::Agent)
+        ))
+    );
+    assert!(renderer.render_line("Gain").is_none());
+    assert!(
+        renderer
+            .render_line("Glorifying the defilement of 8682 souls in tribute to Other")
+            .is_none()
+    );
+}
+
+#[test]
 fn display_also_accepts_unwrapped_sentences_without_joining_independent_effects() {
     let pack = templates_pack(
         "zh-CN",

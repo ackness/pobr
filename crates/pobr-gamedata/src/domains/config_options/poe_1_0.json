@@ -50,6 +50,16 @@
       "effects": [{ "target": "player", "name": "Multiplier:NecroticPoisonsOnEnemy", "mod_type": "BASE", "value": { "kind": "input" } }]
     },
     {
+      "var": "heraldOfChayulaDecayConsumed",
+      "input_type": "count_allow_zero",
+      "section": "Skill Options",
+      "label": "Decay consumed by Herald of Chayula",
+      "tooltip": "Select Explosion and enter the Decay consumed from one target. This affects the hit without assuming how often explosions occur.",
+      "visibility": { "if_skill": ["HeraldOfChayulaPlayer"] },
+      "verified": true,
+      "effects": []
+    },
+    {
       "var": "multiplierEarthshatterPillars",
       "input_type": "count_allow_zero",
       "section": "Skill Options",

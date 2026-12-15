@@ -723,7 +723,7 @@ impl DisplayLocalizer {
     }
 
     // Item grants can include a level. Passive grants can carry an underlined
-    // name. Only use unambiguous gem links for the complete English title.
+    // name. Resolve the complete title before formatting a translated grant.
     fn skill_grant(&self, line: &str, lang: &str, chain: &[String]) -> Option<LocalizedText> {
         let grant = line.strip_prefix("Grants Skill: ")?;
         let (key, level, title) = if let Some(value) = grant.strip_prefix("Level ") {
@@ -766,6 +766,24 @@ impl DisplayLocalizer {
                 id.starts_with("Metadata/Items/Gem/") || id.starts_with("Metadata/Items/Gems/")
             })
             .collect();
+        // A grant can have a gem base but no scoped translation (Blood Nova).
+        // Use an attributed, exact display label only for a single known gem.
+        // An existing scoped translation or explicit block always takes priority.
+        if let [id] = ids.as_slice()
+            && self.base_ids.get(title)?.len() == 1
+            && let Some(origin) = catalog.entry_origins.get(title).copied().flatten()
+            && let Some(name) = catalog.entries.get(title).and_then(Option::as_deref)
+            && !name.trim().is_empty()
+            && name != title
+            && !chain.iter().any(|locale| {
+                self.catalogs
+                    .get(locale)
+                    .and_then(|texts| texts.scopes.get(BASE_ITEMS_SCOPE))
+                    .is_some_and(|scope| scope.contains_key(*id))
+            })
+        {
+            return Some(LocalizedText::plain(format(name), Some(origin)));
+        }
         for language in chain {
             let Some(source) = self.catalogs.get(language) else {
                 continue;

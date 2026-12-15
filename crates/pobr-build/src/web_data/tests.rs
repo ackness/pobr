@@ -325,12 +325,13 @@ fn class_names_and_gem_descriptions_match_web_contracts() {
 
 #[test]
 fn grant_lines_preserve_the_level_and_use_only_verified_gem_names() {
-    let cn = valid_display_texts(
+    let mut cn = valid_display_texts(
         "test",
         "zh-CN",
         json!({
             "Grants Skill:": "获得技能：", "Grants Skill: Level": "获得技能：等级",
-            "DNT Coating": "开发占位（DNT Coating）"
+            "DNT Coating": "开发占位（DNT Coating）",
+            "Blood Nova": "鲜血新星", "Unknown": "其他词条", "Twin": "同名词条"
         }),
         json!({"BaseItemTypes.Name":{
             "Metadata/Items/Gem/A":["Link","羁绊"],
@@ -346,6 +347,8 @@ fn grant_lines_preserve_the_level_and_use_only_verified_gem_names() {
             "BaseItemTypes.Name":{"Metadata/Items/Gems/B":["Ward","結界"]}
         }),
     );
+    cn["origins"] =
+        json!({"entries": {"Blood Nova":"agent","Unknown":"agent","Twin":"agent"}, "scopes":{}});
     let localizer = DisplayLocalizer::from_parts(
         vec![
             validate_native_display_texts(&cn, "test", "zh-CN").unwrap(),
@@ -353,6 +356,10 @@ fn grant_lines_preserve_the_level_and_use_only_verified_gem_names() {
         ],
         vec![
             ("Metadata/Items/Gem/A".into(), "Link".into()),
+            (
+                "Metadata/Items/Gems/TriggeredNova".into(),
+                "Blood Nova".into(),
+            ),
             ("Metadata/Items/Gems/B".into(), "Ward".into()),
             ("Metadata/Items/Gem/C".into(), "Twin".into()),
             ("Metadata/Items/Gem/D".into(), "Twin".into()),
@@ -370,6 +377,8 @@ fn grant_lines_preserve_the_level_and_use_only_verified_gem_names() {
         "Grants Skill: Link",
         "Grants Skill: Unknown",
         "Grants Skill: Level 9 DNT Coating",
+        "Grants Skill: Level 17 Blood Nova",
+        "Grants Skill: Level 2 Blood Nova",
     ]
     .map(str::to_owned);
     let mut rendered: Vec<_> = lines.iter().map(|line| (line.clone(), None)).collect();
@@ -388,6 +397,9 @@ fn grant_lines_preserve_the_level_and_use_only_verified_gem_names() {
     }
     assert_eq!(out[4].text, "已有整行译文");
     assert_eq!(out[6].text, "获得技能：等级 9 开发占位（DNT Coating）");
+    assert_eq!(out[7].text, "获得技能：等级 17 鲜血新星");
+    assert_eq!(out[7].origin, Some(TextOrigin::Agent));
+    assert_eq!(out[8].text, "获得技能：等级 2 鲜血新星");
 }
 
 #[test]
