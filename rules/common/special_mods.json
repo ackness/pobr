@@ -12,6 +12,17 @@
   },
   "entries": [
     {
+      "id": "charm_fill_rage",
+      "pattern": "^grants up to your maximum rage on use$",
+      "mods": [{"name": "UtilityMaximumRageOnUse", "type": "BASE", "value": 1}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "charm_grants_up_to_your_maximum_rage_when_used",
+      "source_note": "Replenishes missing Rage on one eligible use of this charm. Does not set the assumed combat Rage.",
+      "examples": ["Grants up to your maximum Rage on use"]
+    },
+    {
       "id": "critical_armour_break",
       "pattern": "^critical hits break (\\d+)% increased armour$",
       "mods": [{"name": "CriticalArmourBreak", "type": "INC", "value": "$1"}],

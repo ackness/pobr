@@ -945,3 +945,40 @@ fn dynamism_reports_generation_events_without_assigning_held_charge_counts() {
         assert!(!detail.formula.is_empty());
     }
 }
+
+#[test]
+fn rage_charm_only_reports_the_replenishment_available_on_its_own_use() {
+    use pobr_calc::Modifier;
+    for (current, charges, expected) in [
+        (0.0, 40.0, 35.0),
+        (14.0, 40.0, 21.0),
+        (35.0, 40.0, 0.0),
+        (0.0, 10.0, 0.0),
+    ] {
+        let mut session = super::support::session(MinimalInput::default());
+        let base = UtilityBaseStats {
+            life: 0.0,
+            mana: 0.0,
+            duration: 3.0,
+            charges_max: charges,
+            charges_used: 20.0,
+        };
+        let item = charm(&["Grants up to your maximum Rage on use"]);
+        session.add_utility_base("Charm 1", &item, &base);
+        session.add_inactive_utility_properties("Charm 1", &item);
+        session.add_utility_base("Charm 2", &charm(&[]), &base);
+        session.add_modifiers([Modifier::number("MaximumRage", ModType::Base, 5.0)]);
+        session.add_modifiers([Modifier::number(
+            "Multiplier:RageStack",
+            ModType::Base,
+            current,
+        )]);
+        session.perform_minimal().unwrap();
+        let out = session.output();
+        assert!(session.unsupported_modifier_texts().is_empty());
+        assert_eq!(out.rage, 0.0);
+        assert_eq!(out.utility_stats["Charm1RageOnUse"], expected);
+        assert!(!out.utility_stats.contains_key("Charm2RageOnUse"));
+        assert!(session.derived_detail("Charm1RageOnUse").is_some());
+    }
+}

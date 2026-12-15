@@ -89,6 +89,7 @@ pub const FLASK_STATS: &[&str] = &[
 ];
 
 pub const CHARM_STATS: &[&str] = &[
+    "RageOnUse",
     "FrenzyChargesOnUse",
     "LifeRecoveryOnUse",
     "ManaRecoveryOnUse",
@@ -138,6 +139,7 @@ pub fn is_local_property(name: &str, text: &str) -> bool {
         name,
         "UtilityLifeOnUse"
             | "UtilityFrenzyChargesOnUse"
+            | "UtilityMaximumRageOnUse"
             | "UtilityManaOnUse"
             | "UtilityLifeFromManaFlaskPercent"
             | "UtilityManaFromLifeFlaskPercent"
@@ -524,6 +526,20 @@ pub fn calculate(env: &mut Env) {
         if item.is_charm {
             // A single use grants charges to the player. This is separate
             // from the charm's own charges and the configured charges held.
+            if sum(db, cfg, ModType::Base, &local("UtilityMaximumRageOnUse")) > 0.0 {
+                let eligible = f64::from(can_use && charges_max >= charges_used);
+                let (current, maximum) = super::rage::rage_amounts(db, cfg);
+                write(
+                    "RageOnUse",
+                    eligible * (maximum - current),
+                    "UtilityCanBeUsed * (UtilityMaximumRage - UtilityCurrentRage)",
+                    &[
+                        ("UtilityCanBeUsed", eligible),
+                        ("UtilityMaximumRage", maximum),
+                        ("UtilityCurrentRage", current),
+                    ],
+                );
+            }
             let frenzy = sum(db, cfg, ModType::Base, &local("UtilityFrenzyChargesOnUse"));
             if frenzy > 0.0 {
                 let eligible = f64::from(can_use && charges_max >= charges_used);
