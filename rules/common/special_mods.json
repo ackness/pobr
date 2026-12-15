@@ -13041,6 +13041,29 @@
         "Your Curses have 20% increased Effect if 50% of Curse Duration expired",
         "Your Curses have 20% increased Magnitudes if 50% of Curse Duration expired"
       ]
+    },
+    {
+      "id": "weapon_freezes_with_opening_blows",
+      "pattern": "freezes targets with opening blows",
+      "mods": [
+        {
+          "name": "FreezeOnOpeningBlow",
+          "type": "FLAG",
+          "value": true,
+          "flags": ["Attack", "Hit"],
+          "tags": [
+            {"type": "Condition", "var": "{Hand}Attack"},
+            {"type": "ActorCondition", "actor": "enemy", "var": "FullLife"},
+            {"type": "SkillType", "skillType": "SkillType:NonWeaponAttack", "neg": true}
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Mods.UniqueLocalFreezeOnFullLife1; Stats.local_always_freeze_on_opening_strike and its hand aliases",
+      "source_note": "The weapon directly Freezes with an Opening Blow. The full-life target condition models an eligible hit for the current static calculation.",
+      "examples": ["Freezes targets with Opening Blows"]
     }
   ]
 }

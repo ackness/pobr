@@ -42,13 +42,15 @@ Crimson Assault 先把流血基础持续时间改为 1 秒，再应用持续时�
 
 INC 合计攻击者的 `Enemy<X>Duration`、`EnemyAilmentDuration`、`EnemyElementalAilmentDuration` 与目标的 `Self<X>Duration`、`SelfAilmentDuration`、`SelfElementalAilmentDuration`。映射包括 `shock_duration_+%`、`chill_duration_+%`、`lightning_ailment_duration_+%`、`cold_ailment_duration_+%`、`freeze_duration_+%`、`chill_and_freeze_duration_+%`；`support_pure_shock_shock_duration_+%_final` 和 `active_skill_freeze_duration_+%_final` 走 MORE。
 
-只有所选命中能够施加时才展示持续时间：感电要求非零几率；冰缓要求冰霜命中且没有 `CannotChill`；冻结要求 `FreezeBuildupAvg > 0`。引擎不由持续时间推算冻结速度或再次冻结的间隔。PoB2 没有对应的 `FreezeDuration` 输出。
+只有所选命中能够施加时才展示持续时间：感电要求非零几率，冰缓要求冰霜命中且没有 `CannotChill`，冻结要求 `FreezeBuildupAvg > 0` 或一次命中能够直接冻结。引擎不由持续时间推算冻结速度或再次冻结的间隔。PoB2 没有对应的 `FreezeDuration` 输出。
 
 冰缓与感电幅度由攻击者和目标两侧倍率相乘。`calc::ailment::effect_mod_factors` 分别读取攻击者的 `Enemy<X>Magnitude` / `AilmentMagnitude`、目标的 `Self<X>Magnitude` / `AilmentMagnitude`，每侧最低为零。`ChillEffectMod` / `ShockEffectMod` 展示乘积，中性值为 1。
 
 攻击者倍率还按暴击占比 c 加权：`(1 − c) × factor + c × factor_with_CriticalStrike`。`AilmentsAreNeverFromCrit` 下 c 为零。这样，`shock_effect_+%_with_critical_strikes` / `chill_effect_+%_with_critical_strikes` 只影响暴击部分。来源伤害仍使用现有非暴击／暴击平均近似，没有分别求两种命中的最终幅度；**没有游戏内实测**。
 
 `FreezeBuildupAvg` 表示一次成功命中平均积累了冻结门槛的百分之几：暴击加权、减免后的可冻结伤害 × `FreezeBuildupPct` × 目标 `FreezeBuildup` / `ImmobilisationBuildup` 倍率。默认来源是冰霜；`<Type>CanFreeze` 可允许其他伤害类型，例如 Pinnacle of Power。实现为 `calc::ailment::freeze_buildup_terms`，共用重度晕眩的减免后伤害。不命中或具有 `CannotFreeze` 时为零。
+
+“Freezes targets with Opening Blows” 对应 `local_always_freeze_on_opening_strike` 及其主手、副手别名。静态计算以满血目标为条件，按两手的落地命中比例加权，记录一次命中直接冻结的百分比 `EffectTerms.opening_blow_freeze_chance`。冻结时长沿用游戏表 `GameConstants.FreezeDuration` 的 4 秒基础值及通用时长修正。冻结积蓄和目标是否已冻结仍使用各自的输入。
 
 `active_skill_hit_damage_freeze_multiplier_+%_final` 提供攻击者的更多累积；Freezing Mark 的 `freezing_mark_hit_damage_freeze_multiplier_+%_final` 提供目标的 MORE。明细保留 `FreezeSourceHitAverage`、`FreezeBuildupPerDamage`、`EnemyFreezeBuildupMultiplier`；持续时间明细保留 `BaseAilmentDuration`、`AilmentDurationIncreased`、`AilmentDurationMore`、`EnemyDebuffDuration`，幅度明细保留 `AttackerChillMagnitude`、`TargetChillMagnitude`。
 

@@ -215,6 +215,110 @@ fn weapon_hand_flat_armour_break_uses_only_landed_hits_with_that_weapon() {
 }
 
 #[test]
+fn opening_blow_freeze_uses_only_landed_hits_with_the_affixed_weapon() {
+    use pobr_build::calculate_with_data_session;
+    use pobr_rules::rules::config_interpreter::ConfigInputValue;
+
+    let data = load_build_data();
+    let run = |build: &Build, extra| {
+        calculate_with_data_session(
+            build,
+            data,
+            &DataOrchestratorOptions {
+                mode_effective: true,
+                enemy_level: 80,
+                ..opts(extra)
+            },
+        )
+        .unwrap()
+    };
+    let set_full_life = |build: &mut Build, full| {
+        build.config.raw_inputs.values.insert(
+            "conditionEnemyFullLife".into(),
+            ConfigInputValue::Bool(full),
+        );
+    };
+    let line = "Freezes targets with Opening Blows";
+    let mut dual = dual_build(Some(weapon("Shortsword", &[]))).set_item(
+        EquipmentSlot::Weapon1,
+        weapon("Wooden Club", &["+3000 to Accuracy Rating"]),
+    );
+    set_full_life(&mut dual, true);
+    for slot in [EquipmentSlot::Weapon1, EquipmentSlot::Weapon2] {
+        let mut build = dual.clone();
+        build
+            .items
+            .get_mut(&slot)
+            .unwrap()
+            .modifier_texts
+            .push(line.into());
+        let session = run(&build, &[]);
+        assert!(session.unsupported_modifier_texts().is_empty());
+        let out = session.output();
+        let main = out.main_hand.as_ref().unwrap().hit_chance;
+        let off = out.off_hand.as_ref().unwrap().hit_chance;
+        assert!(main > off && off > 0.0);
+        let own = if slot == EquipmentSlot::Weapon1 {
+            main
+        } else {
+            off
+        };
+        assert!(
+            (out.effect_terms.opening_blow_freeze_chance - 100.0 * own / (main + off)).abs() < 1e-9
+        );
+        assert_eq!(out.freeze_buildup_avg, 0.0);
+        // GameConstants.FreezeDuration: 4000 ms on a non-player target.
+        assert_eq!(out.freeze_duration, 4.0);
+        assert!(!session.config().condition("EnemyFrozen"));
+    }
+
+    let mut single =
+        dual_build(None).set_item(EquipmentSlot::Weapon1, weapon("Wooden Club", &[line]));
+    set_full_life(&mut single, true);
+    let duration = ["25% increased Duration of Ailments you inflict"];
+    let session = run(&single, &duration);
+    assert_eq!(
+        session.output().effect_terms.opening_blow_freeze_chance,
+        100.0
+    );
+    assert_eq!(session.output().freeze_duration, 5.0);
+    let blocked = run(&single, &["Cannot inflict Elemental Ailments"]);
+    assert_eq!(
+        blocked.output().effect_terms.opening_blow_freeze_chance,
+        0.0
+    );
+    assert_eq!(blocked.output().freeze_duration, 0.0);
+
+    let cold = ["Adds 12 to 12 Cold Damage"];
+    let mut plain = single
+        .clone()
+        .set_item(EquipmentSlot::Weapon1, weapon("Wooden Club", &cold));
+    let baseline = run(&plain, &[]);
+    let buildup = baseline.output().freeze_buildup_avg;
+    assert!(buildup > 0.0);
+    plain
+        .items
+        .get_mut(&EquipmentSlot::Weapon1)
+        .unwrap()
+        .modifier_texts
+        .push(line.into());
+    assert_eq!(run(&plain, &[]).output().freeze_buildup_avg, buildup);
+    set_full_life(&mut plain, false);
+    let ordinary = run(&plain, &[]);
+    assert_eq!(
+        ordinary.output().effect_terms.opening_blow_freeze_chance,
+        0.0
+    );
+    assert_eq!(ordinary.output().freeze_buildup_avg, buildup);
+    assert_eq!(ordinary.output().freeze_duration, 4.0);
+
+    single.socket_groups[0] = SocketGroup::new().with_active_skill("FireballPlayer", 1);
+    let spell = run(&single, &[]);
+    assert_eq!(spell.output().effect_terms.opening_blow_freeze_chance, 0.0);
+    assert_eq!(spell.output().freeze_duration, 0.0);
+}
+
+#[test]
 fn splinter_poison_follows_the_inflicting_hand_and_keeps_finite_calcs() {
     use pobr_build::calculate_with_data_session;
     use pobr_build::display::catalog::display_value;

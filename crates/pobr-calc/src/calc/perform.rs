@@ -459,24 +459,6 @@ pub fn perform(env: &mut Env) -> Result<(), CalcError> {
     freeze.enabled &= !no_trigger_events(env);
     env.player.output.freeze_buildup_avg = freeze.value();
     env.freeze_buildup_terms = Some(freeze);
-    // The duration of a Freeze this hit builds: reported only when the hit
-    // builds Freeze at all.
-    if freeze.value() > 0.0
-        && let Some(terms) = super::ailment::non_damaging_ailment_terms(
-            AilmentType::Freeze,
-            &env.player.mod_db,
-            &env.enemy.mod_db,
-            &env.cfg,
-            super::ailment::ailment_crit_share(
-                &env.player.mod_db,
-                &env.cfg,
-                env.player.output.crit_chance,
-            ),
-        )
-    {
-        env.player.output.freeze_duration = terms.duration();
-        env.non_damaging_terms.push((AilmentType::Freeze, terms));
-    }
     let mut pin = super::ailment::pin_terms(env, stun_damage, &output.crit_avg);
     pin.enabled &= !no_trigger_events(env);
     env.player.output.pin_buildup_avg = pin.value();
@@ -494,6 +476,24 @@ pub fn perform(env: &mut Env) -> Result<(), CalcError> {
         &output.crit_avg,
         &output.stored_combined_avg,
     );
+    // Report the duration when the hit builds Freeze or applies it directly
+    // with an Opening Blow. GameConstants.FreezeDuration supplies the base.
+    if (freeze.value() > 0.0 || env.player.output.effect_terms.opening_blow_freeze_chance > 0.0)
+        && let Some(terms) = super::ailment::non_damaging_ailment_terms(
+            AilmentType::Freeze,
+            &env.player.mod_db,
+            &env.enemy.mod_db,
+            &env.cfg,
+            super::ailment::ailment_crit_share(
+                &env.player.mod_db,
+                &env.cfg,
+                env.player.output.crit_chance,
+            ),
+        )
+    {
+        env.player.output.freeze_duration = terms.duration();
+        env.non_damaging_terms.push((AilmentType::Freeze, terms));
+    }
     super::remnant_pickup::calculate(env);
     env.player.output.channel_time_to_trigger =
         super::energy::channel_time_to_trigger(&env.player.mod_db, &env.cfg);
