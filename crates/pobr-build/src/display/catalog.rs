@@ -1153,6 +1153,7 @@ pub fn display_value(output: &OutputTable, id: &str) -> f64 {
         "SplitCount" => output.split_count,
         "BounceCount" => output.bounce_count,
         "AreaOfEffectRadiusMetres" => output.aoe_radius / 10.0,
+        "Duration" if output.curse_never_expires => f64::INFINITY,
         "Duration" => output.duration,
         "DurationSecondary" => output.duration_secondary,
         "AuraDuration" => output.aura_duration,

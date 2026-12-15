@@ -126,6 +126,8 @@ Blighted Blade 只在所选匕首攻击满足伏击条件时提供施加凋零�
 
 Mark Effect（`mark_effect_+%`）缩放敌人身上的标记，也缩放 Freezing/Voltaic Mark 给玩家的额外伤害 buff。后者仍假设 buff 当前激活，不估计触发率或覆盖率。自身 buff 用 `CurseBuff`，同名不叠加，按已有整数截断：30% 在 12% increased 下为 33%，21% 下为 36%。队伍导出保留施法者的 Mark Effect。钉定导出器将此文本读为无消费者的 `LocalEffect`，所以规则为 `absent`；依据为游戏 stat 和技能效果，未做游戏内测量。
 
+`curses_never_expire` 使施法者施加的计时诅咒永久持续。`while_curse_is_50%_expired_curse_effect_+%` 在有效模式下读取显式输入 `multiplierCurseDurationExpiredOnEnemy`。输入按百分比解释，只有仍处于计时状态的诅咒在已过 50% 至不足 100% 时获得这项 increased Curse Effect。静态计算不估计诅咒经过的时间。
+
 条件伤害按已有状态计算。`conditionEnemyFrozen` / `conditionEnemyPinned` 由 `config_resolve::bridge_enemy_conditions` 传入；拥有冻结／钉住来源不自动设置敌人状态。启用 Herald 会在 `calc_orchestrator::inject` 设置 `AffectedByHeraldofAsh` / `AffectedByHeraldofThunder`，Coming Calamity 的 40% 元素加成必须匹配 Herald。所选触发效果由 `prepare::stage_resolve_main_skill` 标为 `Triggered`。Asphyxia's Wrath 等附加攻击伤害只给攻击。
 
 Daze 时长、攻击 Maim 几率见[命中效果视图](ailments.md#破甲与命中效果视图)，临近钉住门槛与时长见[Pin](ailments.md#晕眩钉住与-poise)。依据为 `base/stats.json` 中 `damage_+%_vs_frozen_enemies`、`bleeding_magnitude_+%_against_pinned_enemies`、`triggered_spell_spell_damage_+%`、`hit_damage_stun_multiplier_+%`、`daze_duration_+%`、`maim_on_hit_%`、`pin_almost_pinned_enemies`，及天赋 Coming Calamity、Seeing Stars、Maiming Strike、Constricting Command。Daze 时长和攻击 Maim 规则为 `absent`。

@@ -13009,6 +13009,38 @@
       "game_source": "PassiveSkills node 11230 (Ritual Cadence), keystone_auto_invocation",
       "source_note": "Halves the Energy spent on Invoked Spells per cycle.",
       "examples": ["Invoked Spells consume 50% less Energy"]
+    },
+    {
+      "id": "curses_never_expire",
+      "pattern": "curses you inflict have infinite duration",
+      "mods": [{"name": "CursesNeverExpire", "type": "FLAG", "value": true}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "curses_never_expire in Stats and Mods (including UniqueCursesNeverExpire1); PassiveSkills node 59",
+      "source_note": "Incessant Cacophony and Cospri's Will remove the timer on curses the character inflicts.",
+      "examples": ["Curses you inflict have infinite Duration"]
+    },
+    {
+      "id": "curse_effect_after_half_duration",
+      "pattern": "your curses have (\\d+)% increased (?:effect|magnitudes) if 50% of curse duration expired",
+      "mods": [
+        {
+          "name": "CurseEffect",
+          "type": "INC",
+          "value": "$1",
+          "tags": [{"type": "Condition", "var": "CurseDurationHalfExpired"}]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "differs",
+      "game_source": "while_curse_is_50%_expired_curse_effect_+% in Stats and stat descriptions; PassiveSkills node 21748",
+      "source_note": "Impending Doom increases the effect of a timed curse in its second half, using the explicit enemy expiry percentage.",
+      "examples": [
+        "Your Curses have 20% increased Effect if 50% of Curse Duration expired",
+        "Your Curses have 20% increased Magnitudes if 50% of Curse Duration expired"
+      ]
     }
   ]
 }

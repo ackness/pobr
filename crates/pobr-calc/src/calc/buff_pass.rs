@@ -862,7 +862,7 @@ pub fn buff_pass(env: &mut Env) {
                 {
                     continue;
                 }
-                let curse_cfg = caster_cfg
+                let mut curse_cfg = caster_cfg
                     .clone()
                     .with_skill_types(spec.skill_types.clone())
                     .with_keyword_flags(crate::calc::skill_flags::skill_keyword_flags(
@@ -876,6 +876,13 @@ pub fn buff_pass(env: &mut Env) {
                     || spec.ignore_curse_limit;
                 if !((env.cfg.mode_effective && (!hexproof || ignores_hexproof)) || spec.is_mark) {
                     continue;
+                }
+                if party.is_none() {
+                    super::skill_mechanics::configure_curse_duration_effect(
+                        &caster.mod_db,
+                        &env.enemy.mod_db,
+                        &mut curse_cfg,
+                    );
                 }
                 let curse_effect: &[&str] = if spec.is_mark {
                     &["CurseEffect", "MarkEffect"]
@@ -1233,7 +1240,7 @@ pub(super) fn party_exports(env: &Env) -> Vec<super::session::BuffSpec> {
         if is_curse_aura && env.player.mod_db.flag(&env.cfg, "SelfAurasOnlyAffectYou") {
             continue;
         }
-        let cfg = env
+        let mut cfg = env
             .cfg
             .clone()
             .with_skill_types(spec.skill_types.clone())
@@ -1241,6 +1248,13 @@ pub(super) fn party_exports(env: &Env) -> Vec<super::session::BuffSpec> {
                 &spec.skill_types,
                 &env.cfg.skill_type_table,
             ));
+        if spec.kind == BuffKind::Curse {
+            super::skill_mechanics::configure_curse_duration_effect(
+                &env.player.mod_db,
+                &env.enemy.mod_db,
+                &mut cfg,
+            );
+        }
         let names: &[&str] = if spec.kind == BuffKind::Aura {
             &["AuraEffect", "BuffEffect"]
         } else if spec.is_mark {

@@ -246,6 +246,8 @@ pub struct OutputTable {
     pub bounce_count: f64,
 
     pub duration: f64,
+    /// The selected curse has no timer. Keep the skill's duration terms finite for calculations.
+    pub curse_never_expires: bool,
     pub duration_secondary: f64,
     pub aura_duration: f64,
     pub reserve_duration: f64,
@@ -883,6 +885,7 @@ impl Default for OutputTable {
             bounce_count: 0.0,
 
             duration: 0.0,
+            curse_never_expires: false,
             duration_secondary: 0.0,
             aura_duration: 0.0,
             reserve_duration: 0.0,

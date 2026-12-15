@@ -81,7 +81,6 @@ node.20511	[Empowered] [Attack|Attacks] [Gain] 15% of [Physical] Damage as Extra
 node.20677	Collect all [Remnant|Remnants] in your [Presence] when [Stealth] breaks
 node.21251	25% Chance to revive a random Permanent [Minion] whenever you use a [Command|Command] Skill
 node.21453	10% chance to Defend with 200% of [Armour]
-node.21748	Your [Curse|Curses] have 20% increased [BuffEffect|Effect] if 50% of [Curse] Duration expired
 node.21877	Enemies within 2 metres of your [Shade|Shades] are [Haunted]
 node.22050	Cannot inflict non-[NecroticPoison|Necrotic] [Poison] on targets already inflicted with non-[NecroticPoison|Necrotic] [Poison]
 node.22050	Non-[NecroticPoison|Necrotic] [Poison] you inflict has 50% chance to be re-inflicted as [NecroticPoison|Necrotic Poison] after expiring, with an unscalable duration of 16 seconds
@@ -339,7 +338,6 @@ node.58646	[Adaptation|Adapt] to the highest [ElementalDamage|Elemental Damage T
 node.58747	Grants Skill: <underline>{Time Freeze}
 node.58932	[Sacrifice] 5% of maximum [EnergyShield|Energy Shield] when you Cast a [Spell]
 node.58932	[Sacrifice|Sacrificing] [EnergyShield|Energy Shield] does not interrupt [ESRecharge|Recharge]
-node.59	[Curse|Curses] you inflict have infinite Duration
 node.59214	Enemies you [Curse] cannot Recharge [EnergyShield|Energy Shield]
 node.59372	Your [Hit|Hits] are [CrushingBlow|Crushing Blows]
 node.59781	Immune to [Bleeding] while affected by an [Archon] [Buff]

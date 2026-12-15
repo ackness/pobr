@@ -1055,6 +1055,10 @@ impl SessionDetailExt for CalculationSession {
                 "ResolvedTriggerRateCap".into(),
                 vec![("ResolvedTriggerRateCap".into(), out.trigger_rate_cap)],
             ),
+            "Duration" if out.curse_never_expires => (
+                "UnboundedCurseDuration".into(),
+                vec![("UnboundedCurseDuration".into(), f64::INFINITY)],
+            ),
             "Duration" | "DurationSecondary" | "AuraDuration" | "ReserveDuration" => {
                 let env = self.env();
                 if stat == "Duration"

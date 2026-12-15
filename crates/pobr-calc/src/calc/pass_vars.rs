@@ -60,6 +60,8 @@ define_pass_registry! {
     /// or hand it is computing or from what the character has in effect. Absent
     /// from the condition map, they do not hold; nothing is missing.
     pub enum PassCondition {
+        // `calc::skill_mechanics`: explicitly configured progress of a timed curse.
+        CurseDurationHalfExpired => "CurseDurationHalfExpired",
         // `calc::offence` and `calc::crit_pass`: the critical and the
         // non-critical half of a hit.
         CriticalStrike => "CriticalStrike",

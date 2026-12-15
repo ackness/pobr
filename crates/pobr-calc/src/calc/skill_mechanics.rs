@@ -934,6 +934,30 @@ pub struct SkillDurations {
     pub reservation: f64,
 }
 
+fn is_timed_curse(cfg: &CalcConfig) -> bool {
+    cfg.skill_types_contain(SkillTypes::APPLIES_CURSE | SkillTypes::DURATION)
+        && !cfg.skill_types_intersect(SkillTypes::AURA)
+}
+
+/// Game stat `curses_never_expire` removes the timer on curses the caster inflicts.
+pub(super) fn curse_never_expires(db: &ModDb, cfg: &CalcConfig) -> bool {
+    is_timed_curse(cfg) && db.flag(cfg, "CursesNeverExpire")
+}
+
+/// The game stat `while_curse_is_50%_expired_curse_effect_+%` applies during
+/// the second half of a timed curse. Read the explicitly configured percentage.
+pub(super) fn configure_curse_duration_effect(db: &ModDb, enemy: &ModDb, cfg: &mut CalcConfig) {
+    let half_expired = cfg.mode_effective
+        && is_timed_curse(cfg)
+        && !curse_never_expires(db, cfg)
+        && (50.0..100.0).contains(&enemy.sum_by_name(
+            ModType::Base,
+            &*cfg,
+            &["Multiplier:CurseDurationExpired"],
+        ));
+    cfg.set_pass_condition(super::PassCondition::CurseDurationHalfExpired, half_expired);
+}
+
 /// The exact duration terms used by both calculation and the detail panel.
 #[derive(Debug, Clone, Copy)]
 pub struct DurationTerms {
