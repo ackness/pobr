@@ -5,6 +5,14 @@ import { formatApiError, parseApiError } from './error';
 
 const UNSUPPORTED_TREE = 'build.unsupportedTreeVersion';
 
+/** Keep unknown planner diagnostics intact, including their original file names. */
+export function plannerExportWarning(message: string, lang: Lang): string {
+  const variant = /^(.+): passive (\d+) variant (\d+) was omitted because planner \.build cannot encode it\.$/u.exec(message);
+  if (!variant) return message;
+  const [, name, node, effect] = variant;
+  return t(lang, 'plannerFile.variantOmitted', { name, node, effect });
+}
+
 export function isUnsupportedTreeVersion(version: string | null | undefined, current: string | null | undefined): boolean {
   const label = version?.trim();
   return Boolean(label && label !== 'Default' && current && label !== current);

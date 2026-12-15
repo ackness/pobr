@@ -1,11 +1,19 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import { buildFileKind, buildImportErrorMessage, resolveBuildInput } from './import';
+import { buildFileKind, buildImportErrorMessage, plannerExportWarning, resolveBuildInput } from './import';
 // The exact module deployed to Pages is also exercised by the Vite tests.
 // @ts-expect-error Plain worker module has no TypeScript declarations.
 import worker, { fetchShare, shareKey } from '../../public/_worker.js';
 
 const url = 'https://www.wegame.com.cn/helper/poe2/#/share/SyntheticShareKey_123456';
 afterEach(() => vi.unstubAllGlobals());
+
+test('planner variant omissions preserve the loadout name and identify the lost choice', () => {
+  const warning = 'Build: A: passive 60287 variant 37397 was omitted because planner .build cannot encode it.';
+  expect(plannerExportWarning(warning, 'zh-CN')).toContain('「Build: A」的 .build 文件无法保存天赋 60287 选中的效果 37397');
+  expect(plannerExportWarning(warning, 'zh-TW')).toContain('天賦 60287 選取的效果 37397');
+  expect(plannerExportWarning(warning, 'en-US')).toContain('Use a PoB code');
+  expect(plannerExportWarning('Another warning', 'zh-CN')).toBe('Another warning');
+});
 
 describe('WeGame import', () => {
   test('validates the host, scheme and fragment', () => {

@@ -83,6 +83,28 @@ test('an unmatched PoB source offers only the current stage export', async ({ pa
   expect((await download).suggestedFilename()).toMatch(/\.build$/);
 });
 
+test('current planner export warns when a selected ascendancy effect needs a PoB code', async ({ page }) => {
+  await page.goto('/build');
+  await expect(page.getByLabel('Level', { exact: true })).toBeEnabled({ timeout: 90_000 });
+  const code = deflateSync(`<PathOfBuilding2><Build level="95" className="Mercenary" ascendClassName="Witchhunter"/>
+    <Tree activeSpec="2"><Spec title="First" treeVersion="1_0" nodes="" classInternalId="Mercenary" ascendancyInternalId="Mercenary2"/>
+    <Spec title="Second" treeVersion="1_0" nodes="60287" classInternalId="Mercenary" ascendancyInternalId="Mercenary3">
+      <Overrides><VariantOverride nodeId="60287" effectId="37397"/></Overrides>
+    </Spec></Tree><Skills/><Items/></PathOfBuilding2>`).toString('base64url');
+  await page.getByRole('textbox', { name: 'Build code', exact: true }).fill(code);
+  await page.locator('.import-submit').click();
+  await expect(page.locator('#ov-title')).toBeVisible();
+  await openBuild(page);
+  await expect(page.getByRole('combobox', { name: 'Ascendancy', exact: true })).toContainText('Gemling Legionnaire');
+  await openExport(page);
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download current .build', exact: true }).click();
+  const file = await download;
+  expect(JSON.parse(readFileSync((await file.path())!, 'utf8')).ascendancy).toBe('Mercenary3');
+  await expect(page.locator('.bd-export')).toContainText('passive 60287’s selected effect 37397');
+  await expect(page.locator('.bd-export')).toContainText('Use a PoB code');
+});
+
 test('all source loadouts provide separate downloadable files without switching the stage', async ({ page }) => {
   await page.goto('/build');
   await expect(page.getByLabel('Level', { exact: true })).toBeEnabled({ timeout: 90_000 });

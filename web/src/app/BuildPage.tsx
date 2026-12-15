@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, FileUp, MoreHorizontal, Plus, Trash2 } from 'lucide-react';
-import { buildFileKind, buildImportErrorMessage, formatBuildImportError } from '../api/import';
+import { buildFileKind, buildImportErrorMessage, formatBuildImportError, plannerExportWarning } from '../api/import';
 import { formatApiError } from '../api/error';
 import type { BuildPlannerExport } from '../api/types';
 import { Button } from '../components/ui/button';
@@ -350,7 +350,7 @@ export function BuildPage({ session, lang, onImported, claimImportFocus, notesFo
         {hasImportedLoadouts && <Button variant="outline" disabled={session.busy || generating} onClick={() => exportPlanner(true)}>{tt('plannerFile.all')}</Button>}</div>
       {plannerFiles && <div aria-live="polite" className="bd-actions bd-actions-start">{plannerFiles.files.map(file => <Button key={file.filename} variant="ghost" onClick={() => download(file.content, file.filename)}>{file.filename}</Button>)}
         {plannerFiles.files.length === 0 && plannerFiles.warnings.length === 0 && <p className="bd-hint">{tt('plannerFile.noFiles')}</p>}
-        {plannerFiles.warnings.map(warning => <p className="bd-hint" key={warning}>{warning}</p>)}</div>}
+        {plannerFiles.warnings.map(warning => <p className="bd-hint" key={warning}>{plannerExportWarning(warning, lang)}</p>)}</div>}
 
       <h3 className="bd-subtitle">{text.backupTitle}</h3>
       <p className="bd-hint">{text.backupHint}</p>

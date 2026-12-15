@@ -154,6 +154,7 @@
     "plannerFile.current": "Download current .build",
     "plannerFile.noLoadouts": "The source has no matching PoB loadouts. You can still download the current stage.",
     "plannerFile.noFiles": "No .build files were generated.",
+    "plannerFile.variantOmitted": "The .build file for {name} omits passive {node}’s selected effect {effect}. Use a PoB code to keep this choice.",
     "plannerFile.all": "Prepare this stage’s imported PoB loadouts (.build)",
     "build.importHint": "From PoB2, or a supported share link from WeGame, poe.ninja or pobb.in.",
     "build.supportedFormats": "Supported formats (opens in a new tab)",

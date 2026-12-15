@@ -154,6 +154,7 @@
     "plannerFile.current": "下载当前 .build",
     "plannerFile.noLoadouts": "来源中没有匹配的 PoB 配装。仍可下载当前阶段。",
     "plannerFile.noFiles": "未生成 .build 文件。",
+    "plannerFile.variantOmitted": "「{name}」的 .build 文件无法保存天赋 {node} 选中的效果 {effect}。请用 PoB 分享码保留这个选择。",
     "plannerFile.all": "准备此阶段导入的 PoB 配装（.build）",
     "build.importHint": "支持 PoB2 代码，以及 WeGame、poe.ninja、pobb.in 的构筑分享链接。",
     "build.supportedFormats": "支持的格式（在新标签页打开）",
