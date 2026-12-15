@@ -114,16 +114,32 @@ fn critical_roll_view(env: &Env) -> f64 {
     }
 }
 
-pub(super) fn fill_sidebar(env: &mut Env) {
-    fill_threshold_and_kill_views(env);
-    let bifurcates = critical_roll_view(env);
-    let db = &env.player.mod_db;
-    let cfg = &env.cfg;
+pub(super) fn character_scope(cfg: &CalcConfig) -> CalcConfig {
     let mut global = cfg.clone();
     global.flags = ModFlags::NONE;
     global.keyword_flags = KeywordFlags::NONE;
     global.skill_types = SkillTypes::NONE;
     global.skill_name = None;
+    global
+}
+
+/// Radius in game units (ten per metre), also used by enemyDistance.
+pub(super) fn presence_radius(db: &ModDb, global: &CalcConfig) -> f64 {
+    // Presence is independent of skill AoE. Its base radius is 4 m since
+    // Content Update 0.2.0 (pathofexile.com/forum/view-thread/3740562).
+    let radius = 40.0 + db.sum_by_name(ModType::Base, global, &["PresenceRadius"]);
+
+    (super::skill_mechanics::calc_radius(radius, factor(db, global, &["PresenceArea"]))
+        * factor(db, global, &["PresenceRadius"]))
+    .floor()
+}
+
+pub(super) fn fill_sidebar(env: &mut Env) {
+    fill_threshold_and_kill_views(env);
+    let bifurcates = critical_roll_view(env);
+    let db = &env.player.mod_db;
+    let cfg = &env.cfg;
+    let global = character_scope(cfg);
     let archon = crate::calc::archon::timing(db, &global);
     let out = &mut env.player.output;
     // ShockEffectMod describes magnitude scaling, independently of the
@@ -197,14 +213,7 @@ pub(super) fn fill_sidebar(env: &mut Env) {
         out.movement_speed_while_using_skill =
             movement * (1.0 - (1.0 - factor(db, cfg, &["SkillMovementSpeed"])) * penalty).max(0.0);
     }
-    // Presence is independent of skill AoE. Its base radius is 4 m since
-    // Content Update 0.2.0 (pathofexile.com/forum/view-thread/3740562).
-    let radius = 40.0 + db.sum_by_name(ModType::Base, &global, &["PresenceRadius"]);
-    out.presence_radius_metres =
-        (super::skill_mechanics::calc_radius(radius, factor(db, &global, &["PresenceArea"]))
-            * factor(db, &global, &["PresenceRadius"]))
-        .floor()
-            / 10.0;
+    out.presence_radius_metres = presence_radius(db, &global) / 10.0;
     if cfg.skill_types_intersect(SkillTypes::AURA) {
         let names: &[&str] = if db.flag(cfg, "AuraCannotAffectSelf") {
             &["AuraEffect", "SelectedAuraEffect"]

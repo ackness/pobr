@@ -81,6 +81,7 @@ define_pass_registry! {
         EnemyMarked => "EnemyMarked",
         // `env_finalize`: states granted by active enemy-side modifiers.
         EnemyIntimidated => "EnemyIntimidated",
+        EnemyInPresence => "EnemyInPresence",
         EnemyCrushed => "EnemyCrushed",
         EnemyHindered => "EnemyHindered",
         EnemyBleedAggravated => "EnemyBleedAggravated",

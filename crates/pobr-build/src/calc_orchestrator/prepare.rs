@@ -649,15 +649,9 @@ pub(super) fn stage_build_cfg(
     {
         cfg = cfg.with_condition("UsingFocus", true);
     }
-    // Enemy within Presence (matching vendor CalcPerform.lua:524's
-    // `condList["EnemyInPresence"] = PresenceRadius >= enemyDistance`): the default
-    // Presence radius (a few meters) is always greater than the default enemy distance
-    // → true by default, making the "Enemies in your Presence ..." enemy-side mod
-    // family apply.
-    // ponytail: pobr doesn't model a numeric PresenceRadius/enemyDistance comparison,
-    // always sets it true; if a user pulls enemyDistance out far, the semantics gap is
-    // left for the parity gate to flag before being wired up.
-    if !cfg.conditions.contains_key("EnemyInPresence") {
+    // In panel mode there is no target distance. Otherwise wait for the
+    // character's actual Presence radius, including equipment and buffs.
+    if cfg.skill_distance.is_none() && !cfg.conditions.contains_key("EnemyInPresence") {
         cfg = cfg.with_condition("EnemyInPresence", true);
     }
     // Companion-in-presence condition (matching vendor ConfigOptions.lua:1012-1014's

@@ -766,3 +766,52 @@ fn conditional_affixes_primal_hunger_counts_complete_groups_of_spent_rage() {
         assert_eq!(s.output().rage, 0.0);
     }
 }
+
+#[test]
+fn conditional_affixes_edits_clear_imported_history_and_recompute_implied_hits() {
+    let events = [
+        "ActiveBlockedRecently",
+        "HitByColdDamageRecently",
+        "HitByFireDamageRecently",
+        "HitByLightningDamageRecently",
+        "StunnedRecently",
+        "MinionsDiedRecently",
+        "Shapeshifted",
+        "Moving",
+    ];
+    let inputs = events
+        .iter()
+        .map(|name| format!(r#"<Input name="condition{name}" boolean="true"/>"#))
+        .collect::<String>();
+    let mut b = parse_build(&format!(
+        r#"<PathOfBuilding2>
+<Build level="80" className="Duelist" mainSocketGroup="1"/>
+<Skills><Skill enabled="true"><Gem skillId="FireballPlayer" level="20"/></Skill></Skills>
+<Config>{inputs}</Config>
+<Tree activeSpec="1"><Spec nodes="43250,26479,34617" treeVersion="1_0"/></Tree></PathOfBuilding2>"#
+    ))
+    .unwrap();
+    let imported = run(&b, &[]);
+    for name in events {
+        assert!(imported.config().condition(name), "{name}");
+        b.config
+            .raw_inputs
+            .values
+            .insert(format!("condition{name}"), ConfigInputValue::Bool(false));
+    }
+    let off = run(&b, &[]);
+    for name in events {
+        assert!(!off.config().condition(name), "{name}");
+    }
+    assert_eq!(off.output().max_fire_resistance, 75.0);
+    assert!(!off.config().condition("BeenHitRecently"));
+    assert!(!off.output().maim_immunity);
+    assert!(off.output().avoid_stun < 100.0);
+    b.config.raw_inputs.values.insert(
+        "conditionHitByThisEnemyRecently".into(),
+        ConfigInputValue::Bool(true),
+    );
+    let hit = run(&b, &[]);
+    assert!(hit.config().condition("BeenHitRecently"));
+    assert!(!hit.config().condition("HitByFireDamageRecently"));
+}

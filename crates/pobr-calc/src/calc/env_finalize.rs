@@ -47,6 +47,16 @@ pub fn env_finalize(env: &mut Env) {
     super::charm_spirits::apply(env);
     // Stage 4 (T3): the nine-way buff dispatch (aura factor / curse priority+limit / debuff→enemy).
     buff_pass(env);
+    // Resolve the target against the same global radius as the panel before
+    // forwarding conditional debuffs. Keep an explicitly supplied state.
+    if let Some(distance) = env.cfg.skill_distance
+        && !env.cfg.conditions.contains_key("EnemyInPresence")
+    {
+        let global = super::sidebar::character_scope(&env.cfg);
+        let radius = super::sidebar::presence_radius(&env.player.mod_db, &global);
+        env.cfg
+            .set_pass_condition(super::PassCondition::EnemyInPresence, distance <= radius);
+    }
     // Applying a mark/curse can satisfy an outer EnemyModifier condition.
     // Forward newly eligible entries now; the existing multiset dedup keeps
     // entries already forwarded before buffs from being added a second time.

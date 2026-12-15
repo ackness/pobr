@@ -56,6 +56,7 @@
       "label": "Has this enemy hit you recently?",
       "tooltip": "Only count a hit from this target in the last 4 seconds.",
       "visibility": {"if_cond": ["HitByThisEnemyRecently"]},
+      "imply_conditions": ["BeenHitRecently"],
       "verified": true,
       "effects": [{"target": "player", "name": "Condition:HitByThisEnemyRecently", "mod_type": "FLAG", "value_bool": true}]
     },

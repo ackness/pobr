@@ -47,6 +47,23 @@ use crate::handlers::{campaign_progress_from_config, enemy_tier_from_config, sha
 /// that channel is activated, or exposure will be counted twice.
 const EXPLICIT_BOOLEAN_CONDITIONS: &[(&str, &str)] = &[
     ("companionInPresence", "CompanionInPresence"),
+    ("conditionActiveBlockedRecently", "ActiveBlockedRecently"),
+    (
+        "conditionHitByColdDamageRecently",
+        "HitByColdDamageRecently",
+    ),
+    (
+        "conditionHitByFireDamageRecently",
+        "HitByFireDamageRecently",
+    ),
+    (
+        "conditionHitByLightningDamageRecently",
+        "HitByLightningDamageRecently",
+    ),
+    ("conditionStunnedRecently", "StunnedRecently"),
+    ("conditionMinionsDiedRecently", "MinionsDiedRecently"),
+    ("conditionShapeshifted", "Shapeshifted"),
+    ("conditionMoving", "Moving"),
     ("conditionFinality", "Finality"),
     ("conditionFullMana", "FullMana"),
     ("conditionHasColdInfusion", "HasColdInfusion"),

@@ -539,3 +539,28 @@ fn conditional_affixes_growing_peril_uses_capped_resistance_and_only_chaos_dot()
         );
     }
 }
+
+#[test]
+fn presence_hit_damage_uses_the_displayed_radius_and_includes_its_boundary() {
+    let test = |distance, area: bool| {
+        let b = build(
+            "FireballPlayer",
+            "",
+            &format!(r#"<Input name="enemyDistance" number="{distance}"/>"#),
+        );
+        let base = calc(&b, data(), &[]);
+        let mut lines = vec!["37% increased Damage with Hits against targets in your Presence"];
+        if area {
+            lines.push("100% increased Presence Area of Effect");
+        }
+        let out = calc(&b, data(), &lines);
+        (out.presence_radius_metres, out.dps / base.dps)
+    };
+    close(test(40, false).1, 1.37);
+    close(test(41, false).1, 1.0);
+    close(test(100, false).1, 1.0);
+    let (radius, extended) = test(50, true);
+    assert!(radius > 5.0);
+    close(extended, 1.37);
+    close(test(60, true).1, 1.0);
+}
