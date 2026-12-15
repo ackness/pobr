@@ -119,19 +119,16 @@ pub(super) fn stage_resolve_main_skill(scope: SelectionScope<'_>) -> ResolvedMai
             types
         })
         .unwrap_or_default();
-    // `replace_off_hand_unarmed_attack_stats_with_shield_type`: shield
-    // bashes replace the unarmed source, even without NonWeaponAttack.
-    if main_skill.as_ref().is_some_and(|(skill, _, _)| {
-        skill.base_damage.iter().any(|stat| {
-            matches!(
-                stat.stat.as_str(),
-                "replace_off_hand_unarmed_attack_stats_with_shield_type"
-                    | "replace_off_hand_unarmed_attack_stats_with_shield_wieldable_type"
-            )
+    // Include shield bashes that use an off-hand source without declaring
+    // the NonWeaponAttack type.
+    if main_effect
+        .zip(main_skill.as_ref())
+        .is_some_and(|(effect, (skill, _, _))| {
+            pobr_rules::skill_env::uses_shield_attack_source(effect, skill)
         })
-    }) && !main_skill_types
-        .iter()
-        .any(|kind| kind == "NonWeaponAttack")
+        && !main_skill_types
+            .iter()
+            .any(|kind| kind == "NonWeaponAttack")
     {
         main_skill_types.push("NonWeaponAttack".into());
     }

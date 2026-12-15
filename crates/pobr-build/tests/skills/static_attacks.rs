@@ -59,6 +59,54 @@ fn run(build: &Build, lines: &[&str]) -> CompletedCalculationSession {
 }
 
 #[test]
+fn liberators_chariot_uses_weapon_damage_for_charge_and_explosion() {
+    let sword = "Lithe Blade";
+    let base = crate::test_data().weapon_base(sword).unwrap();
+    for (set, multiplier) in [(1, 8.76), (2, 11.68)] {
+        // GrantedEffectStatSets gives the two damage parts separate level-20
+        // attack multipliers. Both use the sword, including its local damage.
+        let mut chariot = build("MountedChargePlayer", sword, set);
+        chariot.socket_groups[0] =
+            SocketGroup::new().with_gem_skill_stat_set("MountedChargePlayer", 20, set);
+        chariot
+            .items
+            .get_mut(&EquipmentSlot::Weapon1)
+            .unwrap()
+            .modifier_texts
+            .push("Adds 10 to 20 Physical Damage".into());
+        chariot = chariot.set_item(
+            EquipmentSlot::Weapon2,
+            pobr_rules::parse_pob_xml_item("Rarity: NORMAL\nSplintered Tower Shield").unwrap(),
+        );
+        let session = run(&chariot, &[]);
+        let output = session.output();
+        let hand = output.main_hand.as_ref().expect("sword damage source");
+        assert!(output.off_hand.is_none(), "shield is not a damage source");
+        assert!(ModFlags::SWORD.is_subset_of(session.config().flags));
+        assert!(hand.crit_chance > 0.0);
+        assert_eq!(output.action_rate, 2.0);
+        let damage = output
+            .damage_components
+            .iter()
+            .find(|part| part.damage_type == DamageType::Physical)
+            .unwrap();
+        assert!((damage.min - (f64::from(base.physical_min) + 10.0) * multiplier).abs() < 1e-6);
+        assert!((damage.max - (f64::from(base.physical_max) + 20.0) * multiplier).abs() < 1e-6);
+        let faster = run(&chariot, &["50% increased Attack Speed"]);
+        assert_eq!(faster.output().action_rate, output.action_rate);
+        assert_eq!(faster.output().average_damage, output.average_damage);
+    }
+}
+
+#[test]
+fn liberators_chariot_banner_does_not_hit() {
+    let chariot = build("MountedChargePlayer", "Lithe Blade", 3);
+    let session = run(&chariot, &["Adds 10 to 20 Fire Damage to Attacks"]);
+    assert_eq!(session.output().average_damage, 0.0);
+    assert_eq!(session.output().combined_dps, 0.0);
+}
+
+#[test]
 fn herald_of_chayula_explosion_uses_explicit_decay_without_a_sustained_rate() {
     let herald = "HeraldOfChayulaPlayer";
     let decay_input = "heraldOfChayulaDecayConsumed";

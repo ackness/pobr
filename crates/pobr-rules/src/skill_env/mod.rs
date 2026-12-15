@@ -83,6 +83,6 @@ pub use weapon::{
     WeaponContribution, WeaponContributionLookup, WeaponItemLookup, can_dual_wield,
     dual_wield_off_hand_contribution, dual_wield_off_hand_contribution_with_giants_blood,
     non_weapon_attack_contribution, off_hand_defence, per_shield_defence_scale,
-    shield_elemental_damage_modifiers, unarmed_contribution, weapon_contribution,
-    weapon_item_contribution,
+    shield_elemental_damage_modifiers, unarmed_contribution, uses_shield_attack_source,
+    weapon_contribution, weapon_item_contribution,
 };

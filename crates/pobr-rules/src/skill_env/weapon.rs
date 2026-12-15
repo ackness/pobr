@@ -5,6 +5,7 @@
 //! ModFlags bits), driven entirely by lookup traits + the equipment view so the same
 //! logic can be reused without `Build`/`BuildData`.
 
+use pobr_data::catalog::GrantedEffectDef;
 use pobr_data::item::{EquipmentSlot, Item};
 use pobr_data::modifier::ModFlags;
 
@@ -49,6 +50,24 @@ where
     }
 }
 
+/// Whether the attack draws its base damage from the shield stat set.
+pub fn uses_shield_attack_source(effect: &GrantedEffectDef, skill: &ResolvedSkillLevel) -> bool {
+    effect.is_non_weapon_attack()
+        || skill
+            .base_damage
+            .iter()
+            .any(|stat| match stat.stat.as_str() {
+                "replace_off_hand_unarmed_attack_stats_with_shield_type" => true,
+                // Mounted Charge has the off-hand unarmed replacement flag but
+                // no off-hand damage stats or shield requirement. Its Charge
+                // and Explosion apply their attack multipliers to weapon damage.
+                "replace_off_hand_unarmed_attack_stats_with_shield_wieldable_type" => {
+                    effect.id != "MountedChargePlayer"
+                }
+                _ => false,
+            })
+}
+
 /// Resolves the main weapon's (Weapon1) base contribution to an **attack skill**,
 /// mirroring PoB2's `CalcSetup.lua` weaponData assembly. Returns `None` for a spell
 /// skill / no weapon equipped / unknown base (spells don't use weapon damage).
@@ -73,18 +92,7 @@ pub fn weapon_contribution(
     if !effect.is_attack() {
         return None;
     }
-    // Shield attacks use their own damage and attack time. Raise Shield and
-    // Parry declare that source with the game's replacement stat rather than
-    // the NonWeaponAttack type.
-    if effect.is_non_weapon_attack()
-        || skill.base_damage.iter().any(|stat| {
-            matches!(
-                stat.stat.as_str(),
-                "replace_off_hand_unarmed_attack_stats_with_shield_type"
-                    | "replace_off_hand_unarmed_attack_stats_with_shield_wieldable_type"
-            )
-        })
-    {
+    if uses_shield_attack_source(effect, skill) {
         return Some(non_weapon_attack_contribution(skill, equipment, data));
     }
     // No main-hand weapon → unarmed (PoB2's `data.unarmedWeaponData[classId]`): physical

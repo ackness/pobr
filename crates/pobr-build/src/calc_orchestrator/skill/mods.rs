@@ -377,6 +377,27 @@ pub(crate) fn main_skill_modifiers(
         quality_stats,
         double_chance,
     );
+    if skill_id == "MountedChargePlayer" {
+        // The DAT attack time and startup lock are both 500 ms. Movement
+        // speed changes travel, whose distance and collision time are unknown.
+        // Use the startup as the nominal interval for the DPS panel.
+        if let Some(time) = skill.use_time_s.filter(|time| *time > 0.0) {
+            mods.push(
+                Modifier::number("SkillUseRate", ModType::Base, 1.0 / time)
+                    .with_source("skill.MountedChargePlayer.attackTime"),
+            );
+        }
+        if data
+            .select_stat_set(skill_id, set_index)
+            .is_some_and(|set| set.set_id == "MountedChargeBannerAuraPlayer")
+        {
+            // The Banners stat set describes the aura placed after the charge.
+            // It inherits the parent's attack tags and multiplier without a hit.
+            mods.push(
+                Modifier::flag("DealNoDamage").with_source("skill.MountedChargeBannerAuraPlayer"),
+            );
+        }
+    }
     // These old stat sets describe Corrupted Blood in damage/minute, not stored Life.
     if data.constants.poe_1_0_enemy_rules
         && matches!(
