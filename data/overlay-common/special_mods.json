@@ -12884,6 +12884,24 @@
       "game_source": "arrow_critical_strike_damage_+%_max_as_distance_travelled_increases in Stats and Sniper (11526) in PassiveSkills",
       "source_note": "The two lines describe one increased Critical Damage Bonus for arrow projectile hits. The game text supplies the cap and its distance. The single-target calculation uses enemyDistance in tenths of a metre and assumes linear growth from zero to the cap at 7 metres.",
       "examples": ["Arrows gain [CriticalDamageBonus|Critical Damage Bonus] as they travel farther, up to\n50% increased [CriticalDamageBonus|Critical Damage Bonus] after 7 metres"]
+    },
+    {
+      "id": "random_element_gain_per_equipped_rune",
+      "pattern": "gain (\\d+(?:\\.\\d+)?)% of damage as extra damage of a random element per rune socketed in equipped items",
+      "mods": [
+        {
+          "name": "DamageGainAsRandom",
+          "type": "BASE",
+          "value": "$1",
+          "tags": [{ "type": "Multiplier", "var": "RunesInEquipment" }]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "non_skill_base_all_damage_%_to_gain_as_random_element_per_socketed_rune",
+      "source_note": "Emergent Possibility scales the gain as a single random element by the number of Runes socketed in equipped items. Uses the existing Fire, Cold and Lightning average.",
+      "examples": ["Gain 1% of Damage as Extra Damage of a random Element per\nRune Socketed in Equipped Items"]
     }
   ]
 }

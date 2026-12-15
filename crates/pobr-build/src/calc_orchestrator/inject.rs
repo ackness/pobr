@@ -400,22 +400,25 @@ fn is_grand_spectrum(jewel: &pobr_data::item::Item) -> bool {
         .any(|line| line.ends_with("per socketed Grand Spectrum"))
 }
 
-/// The augments in the equipment's sockets, as `(Idols, the others)`. The
-/// game's base items class every augment (Rune, Soul Core, Idol) as
-/// `SoulCore`. The socketable category distinguishes Idols: some ancient
-/// Idols, such as Carved Majesty, only have the generic `rune` base tag.
-/// A socket entry that is no augment,
-/// such as the skill a Talisman grants, is not counted.
-fn augments_in_equipment(build: &Build, data: &BuildData) -> (usize, usize) {
-    let (mut idols, mut others) = (0, 0);
+/// Counts Idols, non-Idol augments, and Runes in the current equipment.
+/// The game's `SoulCoreTypes.SocketedStat` gives Runes their own
+/// `num_socketed_runes` count. Ancient Idols such as Carved Majesty can also
+/// have the generic `rune` base tag.
+/// Only named sockets with a confirmed Rune category count as Runes.
+fn augments_in_equipment(build: &Build, data: &BuildData) -> (usize, usize, usize) {
+    let (mut idols, mut others, mut runes) = (0, 0, 0);
     for name in build.items.values().flat_map(|item| &item.socketed) {
+        let augment = data.augments.get(name);
+        if augment.is_some_and(|augment| augment.slots.values().any(|slot| slot.kind == "Rune")) {
+            runes += 1;
+        }
         let Some(base) = data.base_items.get(name) else {
             continue;
         };
         if base.item_class != "SoulCore" {
             continue;
         }
-        let is_idol = data.augments.get(name).map_or_else(
+        let is_idol = augment.map_or_else(
             || base.tags.iter().any(|tag| tag == "idol"),
             |augment| augment.slots.values().any(|slot| slot.kind == "Idol"),
         );
@@ -425,7 +428,7 @@ fn augments_in_equipment(build: &Build, data: &BuildData) -> (usize, usize) {
             others += 1;
         }
     }
-    (idols, others)
+    (idols, others, runes)
 }
 
 /// Build-derived counts and equipment facts; actor-derived values belong to core.
@@ -496,11 +499,11 @@ pub(super) fn inject_build_multipliers(
     // in the build's sockets, whatever their base.
     let grand_spectrums = build.jewel_items().filter(|jewel| is_grand_spectrum(jewel));
     session.set_multiplier("GrandSpectrum", grand_spectrums.count() as f64);
-    // "… per Idol in your Equipment" and "… per non-Idol Augment in your
-    // Equipment": what the equipment's sockets hold.
-    let (idols, others) = augments_in_equipment(build, data);
+    // The equipment view holds the weapons of the set used for this calculation.
+    let (idols, others, runes) = augments_in_equipment(build, data);
     session.set_multiplier("IdolsInEquipment", idols as f64);
     session.set_multiplier("NonIdolAugmentsInEquipment", others as f64);
+    session.set_multiplier("RunesInEquipment", runes as f64);
     // An equipped charm occupies its slot even when its effect is unselected.
     let charms = build
         .utility_slots

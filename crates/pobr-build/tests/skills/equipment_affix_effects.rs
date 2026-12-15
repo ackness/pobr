@@ -1593,6 +1593,71 @@ fn ancient_idol_with_rune_base_tag_does_not_penalize_resistance() {
     );
 }
 
+#[test]
+fn emergent_possibility_gains_random_element_per_equipped_rune() {
+    use pobr_data::constants::DamageType::{Cold, Fire, Lightning};
+
+    // The gloves' two lines are one stat in the Emergent Possibility entry
+    // in the game's socketables. The rune granting it is itself socketed.
+    let rune_mod = "{rune}Gain 1% of Damage as Extra Damage of a random Element per\n{rune}Rune Socketed in Equipped Items";
+    let calculate = |second: bool, rune_mod: &str| {
+        let xml = format!(
+            r#"<PathOfBuilding2><Build level="85" className="Witch" mainSocketGroup="1"/>
+<Skills><Skill enabled="true"><Gem skillId="FireballPlayer" level="20" enabled="true"/></Skill></Skills>
+<Items activeItemSet="1">
+<Item id="1">Rarity: NORMAL
+Secured Wraps
+Rune: Emergent Possibility
+{rune_mod}</Item>
+<Item id="2">Rarity: NORMAL
+Wooden Club
+Rune: Glacial Rune
+</Item>
+<Item id="3">Rarity: NORMAL
+Wooden Club
+Rune: None
+</Item>
+<Item id="4">Rarity: NORMAL
+Leather Vest
+Rune: Carved Majesty
+</Item>
+<Item id="5">Rarity: NORMAL
+Leather Boots
+Rune: Soul Core of Cholotl
+</Item>
+<ItemSet id="1" useSecondWeaponSet="{second}">
+<Slot name="Gloves" itemId="1"/><Slot name="Weapon 1" itemId="2"/>
+<Slot name="Weapon 1 Swap" itemId="3"/><Slot name="Body Armour" itemId="4"/>
+<Slot name="Boots" itemId="5"/>
+</ItemSet></Items></PathOfBuilding2>"#
+        );
+        let build = pobr_build::parse_build(&xml).unwrap();
+        run(&build, data())
+    };
+    let damage = |session: &CompletedCalculationSession, kind| {
+        session
+            .output()
+            .damage_components
+            .iter()
+            .filter(|part| part.damage_type == kind)
+            .map(|part| part.avg())
+            .sum::<f64>()
+    };
+    for (second, runes) in [(false, 2.0), (true, 1.0)] {
+        let baseline = calculate(second, "");
+        let result = calculate(second, rune_mod);
+        assert!(result.unsupported_modifier_texts().is_empty());
+        let base_fire = damage(&baseline, Fire);
+        assert!(base_fire > 0.0);
+        // The entire gain goes to one of three elements on a hit. Each
+        // element's expected gain is one third of the total gain.
+        let gain = base_fire * runes / 100.0 / 3.0;
+        for element in [Fire, Cold, Lightning] {
+            close(damage(&result, element) - damage(&baseline, element), gain);
+        }
+    }
+}
+
 /// A keystone an item grants ("Giant's Blood" on a jewel) applies before
 /// the attributes are derived: its "Inherent Life granted by Strength is
 /// halved" makes 100 Strength grant 100 Life instead of 200.

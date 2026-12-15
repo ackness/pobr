@@ -613,11 +613,17 @@ pub fn join_known_wrapped_modifiers(
         Regex::new(r"^需要荣耀的技能每秒产生 \d+(?:\.\d+)? 点荣耀$")
             .expect("Life Flask Glory WeGame second line")
     });
+    static RUNE_GAIN_START: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)^gain \d+(?:\.\d+)?% of damage as extra damage of a random element per$")
+            .expect("Emergent Possibility first line")
+    });
     join_adjacent_modifiers(texts, |first, second| {
         is_loreweave_rarity(first, second)
             || (second.eq_ignore_ascii_case("second if you have used a Life Flask Recently")
                 && GLORY_START.is_match(first))
             || (first == "若你近期使用过生命药剂，" && GLORY_END_ZH.is_match(second))
+            || (second.eq_ignore_ascii_case("Rune Socketed in Equipped Items")
+                && RUNE_GAIN_START.is_match(first))
     })
 }
 
