@@ -10,6 +10,7 @@ use pobr_data::modifier::ModType;
 
 const DESPAIR: &str = r#"<Gem gemId="Metadata/Items/Gems/SkillGemDespair" skillId="DespairPlayer" nameSpec="Despair" level="20" quality="0" enabled="true"/>"#;
 const HEIGHTENED_CURSE: &str = r#"<Gem gemId="Metadata/Items/Gems/SupportGemHeightenedCurse" skillId="SupportCurseEffectPlayer" nameSpec="Heightened Curse" level="1" quality="0" enabled="true"/>"#;
+const BLASPHEMY: &str = r#"<Gem skillId="SupportBlasphemyPlayer" level="20" enabled="true"/>"#;
 
 /// Essence Drain's damage with the curse groups `groups` after it.
 fn chaos_damage(data: &BuildData, groups: &[&str]) -> f64 {
@@ -49,6 +50,35 @@ fn the_enemy_has_the_strongest_copy_of_a_curse() {
 const NEVER_EXPIRES: &str = "Curses you inflict have infinite Duration";
 const HALF_EXPIRED: &str = "Your Curses have 20% increased Effect if 50% of Curse Duration expired";
 
+fn elapsed_input(percent: u32) -> String {
+    format!(r#"<Input name="multiplierCurseDurationExpiredOnEnemy" number="{percent}"/>"#)
+}
+
+fn effective_against_normal_enemy() -> DataOrchestratorOptions {
+    DataOrchestratorOptions {
+        mode_effective: true,
+        enemy_tier: pobr_data::monster::EnemyTier::None,
+        ..Default::default()
+    }
+}
+
+fn chaos_resistance_from(
+    session: &pobr_rules::session::CalculationSession,
+    source_prefix: &str,
+) -> f64 {
+    session
+        .enemy_mod_db()
+        .named("ChaosResist")
+        .filter(|m| {
+            m.mod_type == ModType::Base
+                && m.origin
+                    .as_ref()
+                    .is_some_and(|origin| origin.source_id.id.starts_with(source_prefix))
+        })
+        .filter_map(|m| m.value.as_number())
+        .sum()
+}
+
 fn curse_duration_build(main_group: u32, nodes: &str, item_line: &str, config: &str) -> Build {
     let items = if item_line.is_empty() {
         String::new()
@@ -84,43 +114,42 @@ fn half_expired_curse_effect_follows_the_explicit_enemy_percentage() {
         let build = curse_duration_build(1, nodes, item_line, input);
         let options = DataOrchestratorOptions {
             mode_effective,
-            enemy_tier: pobr_data::monster::EnemyTier::None,
-            ..Default::default()
+            ..effective_against_normal_enemy()
         };
         let session = calculate_with_data_session(&build, data, &options).unwrap();
         assert!(session.unsupported_modifier_texts().is_empty());
-        let resistance: f64 = session
-            .enemy_mod_db()
-            .named("ChaosResist")
-            .filter(|m| {
-                m.mod_type == ModType::Base
-                    && m.origin
-                        .as_ref()
-                        .is_some_and(|origin| origin.source_id.id.starts_with("curse."))
-            })
-            .filter_map(|m| m.value.as_number())
-            .sum();
-        (resistance, session.output().dps)
-    };
-    let input = |expired| {
-        format!(r#"<Input name="multiplierCurseDurationExpiredOnEnemy" number="{expired}"/>"#)
+        (
+            chaos_resistance_from(&session, "curse."),
+            session.output().dps,
+        )
     };
     let baseline = run("", "", "", true);
     // Level 20 Despair grants -49% chaos resistance. Scaling truncates -58.8 to -58.
     assert_eq!(baseline.0, -49.0);
     assert_eq!(run("21748", "", "", true), baseline);
-    assert_eq!(run("21748", "", &input(49), true), baseline);
-    assert_eq!(run("21748", "", &input(100), true), baseline);
-    let boosted = run("21748", "", &input(50), true);
+    assert_eq!(run("21748", "", &elapsed_input(49), true), baseline);
+    let boosted = run("21748", "", &elapsed_input(50), true);
     assert_eq!(boosted.0, -58.0);
     assert!(boosted.1 > baseline.1);
-    assert_eq!(run("21748", "", &input(75), true), boosted);
-    assert_eq!(run("", HALF_EXPIRED, &input(50), true), boosted);
-    assert_eq!(run("59,21748", "", &input(50), true), baseline);
-    assert_eq!(run("21748", NEVER_EXPIRES, &input(50), true), baseline);
-    assert_eq!(run("21748", "", &input(50), false).0, 0.0);
+    assert_eq!(run("21748", "", &elapsed_input(99), true), boosted);
+    assert_eq!(run("", HALF_EXPIRED, &elapsed_input(50), true), boosted);
+    assert_eq!(run("59,21748", "", &elapsed_input(50), true), baseline);
+    assert_eq!(
+        run("21748", NEVER_EXPIRES, &elapsed_input(50), true),
+        baseline
+    );
+    assert_eq!(run("21748", "", &elapsed_input(50), false).0, 0.0);
 
-    let build = curse_duration_build(2, "21748", "", &input(50));
+    let expired = elapsed_input(100);
+    let mut unhexed = curse_duration_build(1, "21748", "", "");
+    unhexed.socket_groups[1].enabled = false;
+    let options = effective_against_normal_enemy();
+    let no_curse = calculate_with_data(&unhexed, data, &options).unwrap();
+    assert_eq!(run("21748", "", &expired, true), (0.0, no_curse.dps));
+    assert_eq!(run("59,21748", "", &expired, true), baseline);
+    assert_eq!(run("21748", NEVER_EXPIRES, &expired, true), baseline);
+
+    let build = curse_duration_build(2, "21748", "", &elapsed_input(50));
     let selected = calculate_with_data_session(
         &build,
         data,
@@ -128,6 +157,55 @@ fn half_expired_curse_effect_follows_the_explicit_enemy_percentage() {
     )
     .unwrap();
     assert_eq!(selected.output().curse_effect_mod, 1.2);
+}
+
+#[test]
+fn party_curses_use_the_casters_elapsed_percentage() {
+    use pobr_build::party::import_member;
+
+    let data = crate::test_data();
+    let send = |percent, nodes, support, saved| {
+        let config = elapsed_input(percent);
+        let xml = format!(
+            r#"<PathOfBuilding2><Build level="80" className="Witch" ascendClassName="Lich"/>
+<Skills><Skill enabled="true">{DESPAIR}{support}</Skill></Skills>
+<Tree activeSpec="1"><Spec nodes="{nodes}"/></Tree>
+<Config>{config}</Config>{saved}</PathOfBuilding2>"#
+        );
+        import_member(&pobr_build::encode_pob_code(&xml).unwrap(), data).unwrap()
+    };
+    let receive = |member, percent| {
+        let mut build = curse_duration_build(1, "21748", "", &elapsed_input(percent));
+        build.socket_groups[1].enabled = false;
+        build.party.members.push(member);
+        let session =
+            calculate_with_data_session(&build, data, &effective_against_normal_enemy()).unwrap();
+        chaos_resistance_from(&session, "party.")
+    };
+    assert_eq!(receive(send(75, "21748", "", ""), 0), -58.0);
+    assert_eq!(receive(send(75, "21748", "", ""), 100), -58.0);
+    assert_eq!(receive(send(0, "21748", "", ""), 75), -49.0);
+    assert_eq!(receive(send(100, "59,21748", "", ""), 75), -49.0);
+    let aura = receive(send(0, "21748", BLASPHEMY, ""), 0);
+    assert!(aura < 0.0);
+    assert_eq!(receive(send(100, "21748", BLASPHEMY, ""), 0), aura);
+
+    let saved = r#"<Party><ExportedBuffs name="Curse">--- Curse Limit ---
+2
+Despair
+100
+false
+-49|Skill:DespairPlayer|ChaosResist|BASE|-|-|type=GlobalEffect/effectType=Curse
+---
+Other Curse
+100
+false
+-7|Skill:OtherCurse|FireResist|BASE|-|-|type=GlobalEffect/effectType=Curse
+---</ExportedBuffs></Party>"#;
+    let expired = send(100, "21748", "", saved);
+    assert!(!expired.blocks["Curse"].contains("Despair"));
+    assert!(expired.blocks["Curse"].starts_with("--- Curse Limit ---\n2\nOther Curse\n"));
+    assert_eq!(receive(expired, 0), 0.0);
 }
 
 #[test]

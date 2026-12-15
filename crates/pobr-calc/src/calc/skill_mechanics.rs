@@ -944,18 +944,39 @@ pub(super) fn curse_never_expires(db: &ModDb, cfg: &CalcConfig) -> bool {
     is_timed_curse(cfg) && db.flag(cfg, "CursesNeverExpire")
 }
 
-/// The game stat `while_curse_is_50%_expired_curse_effect_+%` applies during
-/// the second half of a timed curse. Read the explicitly configured percentage.
-pub(super) fn configure_curse_duration_effect(db: &ModDb, enemy: &ModDb, cfg: &mut CalcConfig) {
-    let half_expired = cfg.mode_effective
-        && is_timed_curse(cfg)
-        && !curse_never_expires(db, cfg)
-        && (50.0..100.0).contains(&enemy.sum_by_name(
-            ModType::Base,
-            &*cfg,
-            &["Multiplier:CurseDurationExpired"],
-        ));
-    cfg.set_pass_condition(super::PassCondition::CurseDurationHalfExpired, half_expired);
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum CurseDurationState {
+    Active,
+    HalfExpired,
+    Expired,
+}
+
+impl CurseDurationState {
+    pub(super) fn apply(self, cfg: &mut CalcConfig) {
+        cfg.set_pass_condition(
+            super::PassCondition::CurseDurationHalfExpired,
+            self == Self::HalfExpired,
+        );
+    }
+}
+
+/// Read the explicit percentage for the game stat `while_curse_is_50%_expired_curse_effect_+%`.
+pub(super) fn curse_duration_state(
+    db: &ModDb,
+    enemy: &ModDb,
+    cfg: &CalcConfig,
+) -> CurseDurationState {
+    if !cfg.mode_effective || !is_timed_curse(cfg) || curse_never_expires(db, cfg) {
+        return CurseDurationState::Active;
+    }
+    let elapsed = enemy.sum_by_name(ModType::Base, cfg, &["Multiplier:CurseDurationExpired"]);
+    if !elapsed.is_finite() || elapsed < 50.0 {
+        CurseDurationState::Active
+    } else if elapsed < 100.0 {
+        CurseDurationState::HalfExpired
+    } else {
+        CurseDurationState::Expired
+    }
 }
 
 /// The exact duration terms used by both calculation and the detail panel.

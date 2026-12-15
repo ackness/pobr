@@ -103,11 +103,8 @@ pub fn perform(env: &mut Env) -> Result<(), CalcError> {
     super::minion::bridge_count_multipliers(&env.player.mod_db, &mut env.cfg);
 
     super::env_finalize::env_finalize(env); // M3 env-finalize stage (T0 is entirely no-op; blueprint §1 D1)
-    super::skill_mechanics::configure_curse_duration_effect(
-        &env.player.mod_db,
-        &env.enemy.mod_db,
-        &mut env.cfg,
-    );
+    super::skill_mechanics::curse_duration_state(&env.player.mod_db, &env.enemy.mod_db, &env.cfg)
+        .apply(&mut env.cfg);
     // Cry's explicitly active buff is now available; select one boosted use
     // before damage, area and Strike-target queries consume the shared state.
     super::session::preparation::bridge_ancestral_boost(env);

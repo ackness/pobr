@@ -126,7 +126,7 @@ Blighted Blade 只在所选匕首攻击满足伏击条件时提供施加凋零�
 
 Mark Effect（`mark_effect_+%`）缩放敌人身上的标记，也缩放 Freezing/Voltaic Mark 给玩家的额外伤害 buff。后者仍假设 buff 当前激活，不估计触发率或覆盖率。自身 buff 用 `CurseBuff`，同名不叠加，按已有整数截断：30% 在 12% increased 下为 33%，21% 下为 36%。队伍导出保留施法者的 Mark Effect。钉定导出器将此文本读为无消费者的 `LocalEffect`，所以规则为 `absent`；依据为游戏 stat 和技能效果，未做游戏内测量。
 
-`curses_never_expire` 使施法者施加的计时诅咒永久持续。`while_curse_is_50%_expired_curse_effect_+%` 在有效模式下读取显式输入 `multiplierCurseDurationExpiredOnEnemy`。输入按百分比解释，只有仍处于计时状态的诅咒在已过 50% 至不足 100% 时获得这项 increased Curse Effect。静态计算不估计诅咒经过的时间。
+`curses_never_expire` 使施法者施加的计时诅咒永久持续。有效模式下，`multiplierCurseDurationExpiredOnEnemy` 表示计时诅咒已过的百分比。达到 100% 时，诅咒到期并从敌人身上移除。已过 50% 至不足 100% 时，`while_curse_is_50%_expired_curse_effect_+%` 提高诅咒效果。队伍导出按施法方的输入保存当前有效的诅咒及效果倍率，收方只应用自己的目标减益修正。静态计算不估计诅咒经过的时间。
 
 条件伤害按已有状态计算。`conditionEnemyFrozen` / `conditionEnemyPinned` 由 `config_resolve::bridge_enemy_conditions` 传入；拥有冻结／钉住来源不自动设置敌人状态。启用 Herald 会在 `calc_orchestrator::inject` 设置 `AffectedByHeraldofAsh` / `AffectedByHeraldofThunder`，Coming Calamity 的 40% 元素加成必须匹配 Herald。所选触发效果由 `prepare::stage_resolve_main_skill` 标为 `Triggered`。Asphyxia's Wrath 等附加攻击伤害只给攻击。
 

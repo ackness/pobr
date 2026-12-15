@@ -82,7 +82,7 @@
 //! to `(SourceKind::Buff, "aura.<skill_id>" / "curse.<skill_id>" /
 //! "buff.<skill_id>")`; the scaling multiplier is recorded in `raw_text`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use pobr_data::catalog::curse_priority::CursePriorityDef;
 use pobr_data::prelude::*;
@@ -878,11 +878,15 @@ pub fn buff_pass(env: &mut Env) {
                     continue;
                 }
                 if party.is_none() {
-                    super::skill_mechanics::configure_curse_duration_effect(
+                    let duration = super::skill_mechanics::curse_duration_state(
                         &caster.mod_db,
                         &env.enemy.mod_db,
-                        &mut curse_cfg,
+                        &curse_cfg,
                     );
+                    if duration == super::skill_mechanics::CurseDurationState::Expired {
+                        continue;
+                    }
+                    duration.apply(&mut curse_cfg);
                 }
                 let curse_effect: &[&str] = if spec.is_mark {
                     &["CurseEffect", "MarkEffect"]
@@ -1222,8 +1226,9 @@ fn received_effect(db: &ModDb, cfg: &crate::CalcConfig, aura: bool) -> f64 {
     (1.0 + db.sum_by_name(ModType::Inc, cfg, names) / 100.0) * db.more_by_name(cfg, names)
 }
 
-pub(super) fn party_exports(env: &Env) -> Vec<super::session::BuffSpec> {
+pub(super) fn party_exports(env: &Env) -> (Vec<super::session::BuffSpec>, BTreeSet<String>) {
     let mut result = Vec::new();
+    let mut expired_curses = BTreeSet::new();
     let can_share = can_share_auras(env);
     for spec in &env.buff_skills {
         if !matches!(spec.kind, BuffKind::Aura | BuffKind::Curse) {
@@ -1249,11 +1254,18 @@ pub(super) fn party_exports(env: &Env) -> Vec<super::session::BuffSpec> {
                 &env.cfg.skill_type_table,
             ));
         if spec.kind == BuffKind::Curse {
-            super::skill_mechanics::configure_curse_duration_effect(
+            // The outgoing curse reflects the caster's stated enemy state,
+            // even when the session was built for the character panel.
+            let duration = super::skill_mechanics::curse_duration_state(
                 &env.player.mod_db,
                 &env.enemy.mod_db,
-                &mut cfg,
+                &cfg.clone().with_mode_effective(true),
             );
+            if duration == super::skill_mechanics::CurseDurationState::Expired {
+                expired_curses.insert(spec.name.clone());
+                continue;
+            }
+            duration.apply(&mut cfg);
         }
         let names: &[&str] = if spec.kind == BuffKind::Aura {
             &["AuraEffect", "BuffEffect"]
@@ -1322,7 +1334,12 @@ pub(super) fn party_exports(env: &Env) -> Vec<super::session::BuffSpec> {
             });
         }
     }
-    result
+    for spec in &result {
+        if spec.kind == BuffKind::Curse {
+            expired_curses.remove(&spec.name);
+        }
+    }
+    (result, expired_curses)
 }
 
 #[cfg(test)]
