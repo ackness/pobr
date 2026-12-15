@@ -1640,27 +1640,36 @@ fn an_item_granting_unholy_might_gains_chaos_damage() {
 
 #[test]
 fn virtuous_barrier_counts_purity_of_fires_attribute_requirement() {
-    let data = data();
-    let imported = pobr_build::import_build_from_code(include_str!(
-        "../../../../examples/reference-builds/tuned/builds/ninja-2026-10-13-mercenary-gemling-legionnaire-twister-682f26ed1957/code.txt"
-    ))
-    .unwrap();
-    let result = calculate_with_data_session(
-        &imported.build,
-        &data,
-        &DataOrchestratorOptions::against_reference_enemy(),
-    )
-    .unwrap();
-    // The skill text counts skills requiring Intelligence, including the
-    // sceptre's Purity of Fire: base 3 + Purity + Herald of Ice + Ghost Dance
-    // + Trinity = 7 motes. Base 5% + floor(19 quality * 0.125) = 7% per mote.
-    // The ring adds another 23% regeneration rate: 49 + 23 = 72% total.
+    let xml = r#"<PathOfBuilding2>
+<Build level="90" className="Mercenary" ascendClassName="Gemling Legionnaire" mainSocketGroup="1"/>
+<Skills>
+<Skill><Gem gemId="Metadata/Items/Gems/SkillGemAscendancyVirtuousBarrier" skillId="VirtuousBarrierPlayer" level="20" quality="19"/></Skill>
+{purity}
+</Skills></PathOfBuilding2>"#;
+    let options = DataOrchestratorOptions {
+        extra_modifier_texts: vec![
+            "23% increased Life Regeneration Rate".into(),
+            "Regenerate 100 Life per second".into(),
+        ],
+        ..DataOrchestratorOptions::against_reference_enemy()
+    };
+    let calculate = |purity| {
+        let build = pobr_build::parse_build(&xml.replace("{purity}", purity)).unwrap();
+        calculate_with_data_session(&build, data(), &options).unwrap()
+    };
+    let base = calculate("");
+    let result = calculate(
+        r#"<Skill><Gem gemId="Metadata/Items/Gems/SkillGemPurityOfFire" skillId="PurityOfFirePlayer" level="1"/></Skill>"#,
+    );
+    // Purity of Fire requires Intelligence and Strength, so it adds one
+    // Intelligence mote. Each mote grants 5 + floor(19 * 0.125) = 7% regeneration rate.
+    close(base.config().multipliers["IntelligenceMoteSkillCount"], 3.0);
     close(
         result.config().multipliers["IntelligenceMoteSkillCount"],
-        7.0,
+        4.0,
     );
-    close(result.stat_totals("LifeRegen").1, 72.0);
-    assert!((result.output().life_regen_recovery - 110.3391).abs() < 0.0001);
+    close(result.stat_totals("LifeRegen").1, 51.0);
+    close(result.output().life_regen_recovery, 151.0);
 }
 
 #[test]
@@ -1698,27 +1707,49 @@ fn spell_echo_area_uses_the_selected_repeat_view() {
 }
 
 #[test]
-fn chaos_max_hit_uses_the_imported_tacati_resistance() {
-    let data = data();
-    let imported = pobr_build::import_build_from_code(include_str!(
-        "../../../../examples/reference-builds/tuned/builds/ninja-2026-10-14-warrior-smith-of-kitava-shield-wall-fb03d7dce08e/code.txt"
-    ))
-    .unwrap();
-    let result = calculate_with_data_session(
-        &imported.build,
-        &data,
-        &DataOrchestratorOptions::against_reference_enemy(),
-    )
-    .unwrap();
-    // The boots say +11% Chaos Resistance from Tacati and +53% on the
-    // item, not the socketable catalog's current +13%. A 386 Chaos hit
-    // therefore deals 386 * (1 - 0.64) = 138.96, rather than 131.24.
+fn chaos_max_hit_uses_the_imported_tacati_resistance_and_ward() {
+    let xml = r#"<PathOfBuilding2>
+<Build level="1" className="Warrior"/>
+<Items activeItemSet="1">
+<Item id="1">Rarity: RARE
+Test Boots
+Leather Boots
+Sockets: S
+Rune: Soul Core of Tacati
+Implicits: 1
+{enchant}{rune}+13% to Chaos Resistance
++51% to Chaos Resistance
+</Item>
+<ItemSet id="1"><Slot name="Boots" itemId="1"/></ItemSet>
+</Items></PathOfBuilding2>"#;
+    let build = pobr_build::parse_build(xml).unwrap();
+    let options = DataOrchestratorOptions {
+        inject_character_base: false,
+        extra_modifier_texts: vec!["+200 to maximum Runic Ward".into()],
+        base_input: MinimalInput {
+            base_life: 1000.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let calculate = |options| calculate_with_data_session(&build, data(), options).unwrap();
+    let result = calculate(&options);
     close(result.output().chaos_resistance, 64.0);
-    close(result.ehp_terms().unwrap().taken_hit[4], 138.96);
-    // The Brass Dome's 117 base + 991 local Ward (1.0.0.1 Runeforged Champion Cuirass),
-    // with its sockets and quality, contributes to 2401 Ward, which must remain in the max-hit pool.
-    close(result.output().ward, 2401.0);
-    close(result.output().chaos_max_hit, 8665.0);
+    close(result.output().ward, 200.0);
+    let without_ward = DataOrchestratorOptions {
+        extra_modifier_texts: vec![],
+        ..options.clone()
+    };
+    let no_ward = calculate(&without_ward);
+    for (session, ward) in [(&result, 200.0), (&no_ward, 0.0)] {
+        let terms = session.ehp_terms().unwrap();
+        let chaos = pobr_data::constants::DamageType::Chaos as usize;
+        close(terms.taken_hit[chaos], terms.enemy_damage[chaos] * 0.36);
+        assert_eq!(
+            session.output().chaos_max_hit,
+            ((session.output().life + ward) / 0.36).round(),
+        );
+    }
 }
 
 #[test]

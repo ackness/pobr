@@ -87,20 +87,18 @@ fn red_support_gem_count_activates_threshold_line() {
     );
 }
 
-/// The Gemling Legionnaire's Integrated Efficiency scales with the supports
-/// connected to the calculated skill. Oracle on the gemling fixture with the
-/// three lines added as custom modifiers: TotalDPS 86211.36 → 89596.91
-/// (×1.03927, from the red supports; the skill has no green or blue support).
+/// A connected red support scales damage. The unrepresented colours leave
+/// skill speed and critical chance unchanged.
 #[test]
 fn integrated_efficiency_scales_with_connected_supports() {
     let data = load_build_data();
-    let code = std::fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(
-            "../../examples/demo-bd-test/builds/mercenary-gemling-legionnaire-explosive-grenade/code.txt",
-        ),
-    )
-    .expect("fixture code");
-    let build = pobr_build::parse_build_from_code(code.trim()).expect("parse code");
+    let build = pobr_build::Build::new()
+        .add_socket_group(
+            pobr_build::SocketGroup::new()
+                .with_gem_skill("FireballPlayer", 20)
+                .with_gem_skill("SupportEfficiencyPlayer", 1),
+        )
+        .with_main_socket_group(1);
     let calc = |extra: &[&str]| {
         let opts = DataOrchestratorOptions {
             base_input: MinimalInput::default(),
@@ -119,7 +117,7 @@ fn integrated_efficiency_scales_with_connected_supports() {
         "Skills have 20% increased Critical Hit Chance per Connected Blue Support Gem",
     ]);
     let ratio = with.dps / base.dps;
-    assert!((ratio - 1.04025).abs() < 5e-4, "dps ratio = {ratio}");
+    assert!((ratio - 1.20).abs() < 1e-8, "dps ratio = {ratio}");
     assert_eq!(with.action_rate, base.action_rate);
     assert_eq!(with.crit_chance, base.crit_chance);
 }

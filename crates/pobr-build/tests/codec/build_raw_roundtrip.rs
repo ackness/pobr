@@ -1,10 +1,10 @@
 //! BuildRaw round-trip golden regression (the edit view has no parity target to check against).
 //!
-//! Hard contract (gate): for every `<Item>` text block in real ninja builds,
+//! Hard contract (gate): for every `<Item>` text block in current real builds,
 //! `parse(build_raw(parse(x))) == parse(x)` (a semantic fixed point).
 //!
 //! Corpus = every `<Item>` block embedded in
-//! `examples/demo-bd-test/builds/*/decoded.xml` (~360 items), covering
+//! the decoded imports in `examples/reference-builds/current/builds`, covering
 //! rare/unique/jewel, the Implicits header, `{enchant}{rune}`/`{fractured}`/`{desecrated}`
 //! annotations, Sockets/Rune, defence items, catalysts and other real-world shapes.
 //!
@@ -13,21 +13,12 @@
 //! but PoB2's own BuildRaw doesn't guarantee byte-stability either, so this
 //! isn't hard-asserted.
 
+use pobr_build::decode_pob_code;
 use pobr_item::ItemDraft;
-use std::path::PathBuf;
 
-/// Locates `examples/demo-bd-test/builds` (two levels up from the crate manifest dir to the workspace root).
-fn builds_dir() -> PathBuf {
-    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    // crates/pobr-item -> workspace root
-    manifest
-        .parent()
-        .and_then(|p| p.parent())
-        .map(|root| root.join("examples/demo-bd-test/builds"))
-        .expect("workspace root")
-}
+use crate::current_builds::code_paths;
 
-/// Extracts every `<Item ...>...</Item>` item text block from decoded.xml.
+/// Extracts every `<Item ...>...</Item>` item text block from decoded build XML.
 ///
 /// A PoB XML `<Item>`'s body is HTML-escaped item text (`&apos;`, etc.) plus
 /// a trailing `<ModRange/>` child element. Extraction takes the plain-text
@@ -70,18 +61,16 @@ fn unescape_xml(s: &str) -> String {
 
 /// Collects the corpus: every Item block from every build.
 fn corpus() -> Vec<(String, String)> {
-    let dir = builds_dir();
     let mut out = Vec::new();
-    let Ok(entries) = std::fs::read_dir(&dir) else {
-        return out;
-    };
-    for entry in entries.flatten() {
-        let xml_path = entry.path().join("decoded.xml");
-        if let Ok(xml) = std::fs::read_to_string(&xml_path) {
-            let build_name = entry.file_name().to_string_lossy().to_string();
-            for (i, block) in extract_item_blocks(&xml).into_iter().enumerate() {
-                out.push((format!("{build_name}#{i}"), block));
-            }
+    let paths = code_paths();
+    assert_eq!(paths.len(), 21, "expected the full current build corpus");
+    for (name, path) in paths {
+        let code = std::fs::read_to_string(path).expect("read build code");
+        let xml = decode_pob_code(&code).expect("decode build code");
+        let blocks = extract_item_blocks(&xml);
+        assert!(!blocks.is_empty(), "{name}: no item blocks");
+        for (i, block) in blocks.into_iter().enumerate() {
+            out.push((format!("{name}#{i}"), block));
         }
     }
     out
@@ -93,9 +82,8 @@ fn semantic_fixpoint_roundtrip_all_real_items() {
     let corpus = corpus();
     assert!(
         corpus.len() >= 100,
-        "expected ≥100 real item blocks, got {} (builds dir = {:?})",
-        corpus.len(),
-        builds_dir()
+        "expected ≥100 real item blocks, got {}",
+        corpus.len()
     );
     let mut exact = 0usize;
     let mut diff = 0usize;

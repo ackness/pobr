@@ -7,3 +7,8 @@
 mod build_code;
 #[path = "codec/config_fixtures.rs"]
 mod config_fixtures;
+
+#[path = "codec/build_raw_roundtrip.rs"]
+mod build_raw_roundtrip;
+#[path = "support/current_builds.rs"]
+mod current_builds;

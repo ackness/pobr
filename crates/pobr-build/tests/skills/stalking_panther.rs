@@ -37,7 +37,7 @@ fn evasion(data: &BuildData, worn: &[Piece], notable: bool) -> f64 {
     let xml = format!(
         r#"<PathOfBuilding2>
 <Build level="80" className="Huntress" ascendClassName="Amazon"/>
-<Tree activeSpec="1"><Spec nodes="{nodes}" treeVersion="0_5"/></Tree>
+<Tree activeSpec="1"><Spec nodes="{nodes}" treeVersion="1_0"/></Tree>
 <Items activeItemSet="1">{items}<ItemSet id="1">{slots}</ItemSet></Items>
 </PathOfBuilding2>"#
     );

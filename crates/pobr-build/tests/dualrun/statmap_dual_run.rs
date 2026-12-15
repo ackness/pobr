@@ -74,7 +74,7 @@ fn load_stat_map_catalog(data: &GameData) -> StatMapCatalog {
 
 fn builds_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../examples/demo-bd-test/builds")
+        .join("../../examples/reference-builds/current/builds")
         .canonicalize()
         .expect("builds dir exists")
 }
@@ -144,8 +144,9 @@ fn compare_mode_is_pure_observation() {
     let game_data = load_game_data();
     let catalog = Arc::new(load_stat_map_catalog(&game_data));
     let data = BuildData::load(&game_data).expect("load BuildData");
-    // Uses a fixed sample build (same as the quality fixture, has 15×q20 gems and covers three sampling points).
-    let code_path = builds_dir().join("sorceress-stormweaver-comet/code.txt");
+    // This current build has quality gems and supported skills.
+    let code_path =
+        builds_dir().join("user-2026-12-14-sorceress-chronomancer-ice-nova-b3502949c4dc/code.txt");
     let code = std::fs::read_to_string(&code_path).expect("read observation build fixture");
     let build = parse_build_from_code(code.trim()).expect("parse build");
 
@@ -180,15 +181,15 @@ fn compare_mode_is_pure_observation() {
 }
 
 /// Observation-record locator helper: runs a single build (env
-/// `POBR_L2_BUILD`, defaults to stormweaver) once under Compare mode and
+/// `POBR_L2_BUILD`, defaults to the Ice Nova build) once under Compare mode and
 /// prints the **runtime** per-stat mapping-level outcome records (with
 /// sampling-point context) — a root-cause locator for field-level deviations
 /// (which stat is unmapped/Unsupported at which sampling point).
 #[test]
 #[ignore = "manual observation locator; set POBR_L2_BUILD; see module documentation"]
 fn l2_runtime_compare_records() {
-    let build_name =
-        std::env::var("POBR_L2_BUILD").unwrap_or_else(|_| "sorceress-stormweaver-comet".into());
+    let build_name = std::env::var("POBR_L2_BUILD")
+        .unwrap_or_else(|_| "user-2026-12-14-sorceress-chronomancer-ice-nova-b3502949c4dc".into());
     let game_data = load_game_data();
     let catalog = Arc::new(load_stat_map_catalog(&game_data));
     let data = BuildData::load(&game_data).expect("load BuildData");

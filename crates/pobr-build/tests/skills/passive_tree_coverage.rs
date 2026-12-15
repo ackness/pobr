@@ -295,19 +295,28 @@ fn a_granted_skill_line_is_read_by_the_skill_the_build_lists() {
     assert_eq!(disabled.status, LineStatus::Unparsed, "{disabled:?}");
 }
 
-/// Passive 11526: "Arrows gain Critical Hit Chance as they travel farther, up to 40% increased Critical Hit
-/// Chance after 7 metres". The bonus follows the configured enemy distance (tenths of a metre) up to 70. Without a
-/// configured distance the effective mode uses the default 20, like every distance ramp. The tree words the stat
-/// over two lines.
+/// A wrapped distance-ramp modifier retains its configured distance, including
+/// the default 2 m in effective mode, and caps the bonus at 7 m.
 #[test]
 fn arrow_critical_chance_grows_with_the_configured_distance() {
-    let data = data();
+    let mut data = data().clone();
+    let node: pobr_data::catalog::PassiveNodeDef = serde_json::from_value(serde_json::json!({
+        "skill": 900_000_001_u32,
+        "id": "test_arrow_distance",
+        "kind": "notable",
+        "stats": [
+            "Arrows gain Critical Hit Chance as they travel farther, up to",
+            "40% increased Critical Hit Chance after 7 metres",
+        ],
+    }))
+    .unwrap();
+    data.passive_nodes.insert(node.skill, node);
     let inc = |node: bool, distance: Option<f64>| -> f64 {
         let config = distance.map_or_else(String::new, |distance| {
             format!(r#"<Input name="enemyDistance" number="{distance}"/>"#)
         });
         let tree = if node {
-            r#"<Tree activeSpec="1"><Spec treeVersion="0_5" nodes="11526"/></Tree>"#
+            r#"<Tree activeSpec="1"><Spec treeVersion="1_0" nodes="900000001"/></Tree>"#
         } else {
             ""
         };
@@ -326,7 +335,7 @@ Implicits: 0
             mode_effective: true,
             ..Default::default()
         };
-        let session = calculate_with_data_session(&build, data, &options).unwrap();
+        let session = calculate_with_data_session(&build, &data, &options).unwrap();
         session.mod_db().sum(
             ModType::Inc,
             session.config(),

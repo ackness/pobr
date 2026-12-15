@@ -161,7 +161,7 @@ fn a_main_skill_a_weapon_grants_is_used_in_that_weapons_set() {
 fn other_weapon_tree_controls_granted_skill_requirements() {
     let xml = r#"<PathOfBuilding2>
 <Build level="100" className="Huntress" mainSocketGroup="1"/>
-<Tree activeSpec="1"><Spec treeVersion="0_5" nodes="48198,49220,42658">
+<Tree activeSpec="1"><Spec treeVersion="1_0" nodes="48198,49220,42658">
 <WeaponSet1 nodes="48198,49220"/><WeaponSet2 nodes="42658"/>
 <Overrides><AttributeOverride intNodes="42658"/></Overrides>
 </Spec></Tree>
@@ -239,7 +239,7 @@ fn other_weapon_tree_preserves_imported_jewels_until_their_socket_is_active() {
                 .join(",");
             let xml = format!(
                 r#"<PathOfBuilding2><Build level="100" className="Ranger"/>
-<Tree activeSpec="1"><Spec treeVersion="0_5" nodes="{nodes}">
+<Tree activeSpec="1"><Spec treeVersion="1_0" nodes="{nodes}">
 <WeaponSet1 nodes="{first}"/><WeaponSet2 nodes="{second}"/>
 <Sockets><Socket nodeId="2491" itemId="1"/><Socket nodeId="7960" itemId="2"/><Socket nodeId="21984" itemId="3"/></Sockets>
 </Spec></Tree>

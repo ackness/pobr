@@ -628,18 +628,17 @@ mod xml_tests {
     use super::*;
     use crate::xml_build::parse_build_sets;
 
-    /// A real PoB2 build from the repo: exactly one set per category → a single fully-exempt Default group.
+    /// One set in each category derives a single default loadout.
     #[test]
-    fn real_build_yields_a_single_default_loadout() {
-        // Arrange
-        let xml = std::fs::read_to_string(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../examples/demo-bd-test/builds/witch-blood-mage-coiling-bolts/decoded.xml"
-        ))
-        .expect("read the real build XML");
+    fn single_set_build_yields_a_single_default_loadout() {
+        let xml = r#"<PathOfBuilding2>
+  <Tree activeSpec="1"><Spec treeVersion="1_0" nodes=""/></Tree>
+  <Items activeItemSet="1"><ItemSet id="1" title="Default"/></Items>
+  <Skills activeSkillSet="1"><SkillSet id="1"/></Skills>
+</PathOfBuilding2>"#;
 
         // Act
-        let sets = parse_build_sets(&xml).expect("parse the set list");
+        let sets = parse_build_sets(xml).expect("parse the set list");
         let loadouts = derive_loadouts(&sets);
 
         // Assert

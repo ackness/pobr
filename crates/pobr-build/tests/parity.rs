@@ -7,7 +7,7 @@
 //!      historical fixtures keep their recorded identity. See the maintainer guide.
 //!   B) **Logic / smoke and native L2 snapshot** — relations, ranges,
 //!      determinism, and import correctness run against the
-//!      active `data_version()` (or every ingested version). L2 separately
+//!      active `data_version()`. L2 separately
 //!      records native PoBR outputs under the exact runtime lock identity.
 //!
 //! Aggregated test binary: originally separate test files, merged into submodules
@@ -20,8 +20,7 @@
 #![allow(clippy::all)]
 
 /// One immutable snapshot per test process, matching `skills.rs`.
-/// `multi_version.rs` and `output_snapshot.rs` load explicitly for multi-version
-/// and lock-identity checks.
+/// Suites that validate data identity or independent loads open their own snapshots.
 fn test_data() -> &'static pobr_build::BuildData {
     static DATA: std::sync::LazyLock<pobr_build::BuildData> = std::sync::LazyLock::new(|| {
         pobr_build::BuildData::load(&pobr_gamedata::GameData::new(
@@ -42,10 +41,9 @@ mod skill_dot_golden;
 #[path = "parity/stored_hand_output.rs"]
 mod stored_hand_output;
 
-// B) Version-independent logic / smoke / self-snapshot regression (active version / all versions)
-#[path = "parity/diagnose_build.rs"]
-// diagnosis observer invariant across committed builds
-mod diagnose_build;
+// B) Logic, smoke and self-snapshot checks for the active version
+#[path = "support/current_builds.rs"]
+mod current_builds;
 #[path = "parity/e2e_real_build.rs"]
 // real build end-to-end: only asserts ranges/determinism/import correctness
 mod e2e_real_build;
@@ -53,13 +51,13 @@ mod e2e_real_build;
 // minimal text-only calculation and codec regressions
 mod golden_regression;
 #[path = "parity/multi_version.rs"]
-// iterates every ingested version, proving calc is version-independent
+// data acceptance entry point for the active game snapshot
 mod multi_version;
 #[path = "parity/output_snapshot.rs"]
 mod output_snapshot;
 #[path = "parity/special_oracle_differential.rs"]
 // active special_mods vs live oracle (skip-guarded)
 mod special_oracle_differential;
-// gap B: per-build treeVersion capture + mismatch diagnosis
+// current tree label and unknown-node diagnosis
 #[path = "parity/tree_version_diag.rs"]
 mod tree_version_diag;

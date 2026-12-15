@@ -2,7 +2,7 @@
 
 use pobr_build::{
     Build, CharacterIdentity, DataOrchestratorOptions, SocketGroup, calculate_skill_metrics,
-    calculate_with_data, parse_build_from_code, resolve_main_skill_selection,
+    calculate_with_data, parse_build, resolve_main_skill_selection,
 };
 
 use crate::test_data as data;
@@ -16,22 +16,31 @@ fn build() -> Build {
 }
 
 #[test]
-fn blood_mage_preserves_explicit_effect_and_exposes_doom_blast() {
+fn curse_supports_preserve_explicit_effect_and_expose_doom_blast() {
     let data = data();
-    let build = parse_build_from_code(include_str!(
-        "../../../../examples/wasm-benchmark/builds/ninja-2026-10-11-witch-blood-mage-impending-doom-add19135df93/code.txt"
-    )).unwrap();
-    assert_eq!(build.main_socket_group, Some(5));
-    assert_eq!(build.socket_groups[4].main_active_skill, Some(2));
+    let build = parse_build(
+        r#"<PathOfBuilding2>
+<Build level="90" className="Witch" ascendClassName="Blood Mage" mainSocketGroup="2"/>
+<Skills>
+<Skill><Gem skillId="SparkPlayer" level="20"/></Skill>
+<Skill mainActiveSkill="2">
+<Gem skillId="ElementalWeaknessPlayer" level="20"/>
+<Gem skillId="SupportDoedresUndoingPlayer" level="1"/>
+<Gem skillId="ViciousHexSupportPlayer" level="1"/>
+</Skill></Skills></PathOfBuilding2>"#,
+    )
+    .unwrap();
+    assert_eq!(build.main_socket_group, Some(2));
+    assert_eq!(build.socket_groups[1].main_active_skill, Some(2));
     assert_eq!(
-        resolve_main_skill_selection(&build, &data),
-        Some((4, 2, "ChaosFrogExplosionPlayer".into())),
+        resolve_main_skill_selection(&build, data),
+        Some((1, 2, "ChaosFrogExplosionPlayer".into())),
     );
     let options = DataOrchestratorOptions::default();
     // Doedre's Undoing precedes Impending Doom, so its effect owns ordinal 2.
     // Inspect Doom Blast explicitly rather than guessing from the build title.
     let mut doom_build = build.clone();
-    doom_build.socket_groups[4].main_active_skill = Some(3);
+    doom_build.socket_groups[1].main_active_skill = Some(3);
     let panel = calculate_with_data(&doom_build, &data, &options).unwrap();
     assert!(
         panel.total_hit_avg > 0.0,
@@ -41,7 +50,7 @@ fn blood_mage_preserves_explicit_effect_and_exposes_doom_blast() {
     let doom = report
         .skills
         .iter()
-        .find(|row| row.group_index == 4 && row.active_skill_index == 3)
+        .find(|row| row.group_index == 1 && row.active_skill_index == 3)
         .unwrap();
     assert_eq!(doom.skill_id, "DoomBlastPlayer");
     assert!(doom.error.is_none(), "{:?}", doom.error);
@@ -53,7 +62,7 @@ fn blood_mage_preserves_explicit_effect_and_exposes_doom_blast() {
         doom.output.as_ref().unwrap().combined_dps,
         panel.combined_dps
     );
-    assert!(report.skills.iter().any(|row| row.group_index == 4
+    assert!(report.skills.iter().any(|row| row.group_index == 1
         && row.active_skill_index == 1
         && row.skill_id == "ElementalWeaknessPlayer"));
 }

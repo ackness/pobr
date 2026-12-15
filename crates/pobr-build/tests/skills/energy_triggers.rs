@@ -1065,64 +1065,51 @@ fn ailment_energy_counts_ignite_damage_and_freeze_buildup_but_not_chill() {
 }
 
 #[test]
-fn energy_meta_worked_builds_keep_reference_dps_and_expose_game_rates() {
+fn energy_meta_rates_and_dps_formulas_use_the_trigger_source() {
     let data = data();
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    for (path, meta, spell, ordinal, inputs) in [
+    let fireball = gem("FireballPlayer", "Fireball");
+    for (meta, spell, sources, inputs, extra) in [
         (
-            "examples/wasm-benchmark/builds/ninja-2026-10-11-sorceress-stormweaver-comet-f085a4410120",
             "MetaCastOnElementalAilmentPlayer",
             "CometPlayer",
-            2,
+            vec![fireball],
             vec![],
+            vec!["100% chance to Ignite"],
         ),
         (
-            "examples/reference-builds/tuned/builds/ninja-2026-10-13-druid-shaman-comet-dd7f512456b6",
             "MetaCastOnBlockPlayer",
             "IceNovaPlayer",
-            3,
+            vec![],
             vec![("energyIncomingHitRate", 8.0)],
+            vec!["+50% to Block chance"],
         ),
         (
-            "examples/wasm-benchmark/builds/ninja-2026-10-11-witch-blood-mage-impending-doom-add19135df93",
             "MetaSpellslingerPlayer",
             "LivingBombPlayer",
-            2,
+            vec![spark()],
+            vec![],
             vec![],
         ),
         (
-            "examples/reference-builds/tuned/builds/ninja-2026-10-13-druid-shaman-comet-dd7f512456b6",
             "MetaCastOnMinionDeathPlayer",
             "CometPlayer",
-            2,
-            vec![("energyMinionDeathsPerSecond", 6.0)],
+            vec![],
+            vec![
+                ("energyMinionDeathsPerSecond", 6.0),
+                ("energyMinionPower", 2.0),
+            ],
+            vec![],
         ),
     ] {
-        let code = std::fs::read_to_string(root.join(path).join("code.txt")).unwrap();
-        let mut build = parse_build(&pobr_build::decode_pob_code(&code).unwrap()).unwrap();
-        let group = build
-            .socket_groups
-            .iter()
-            .position(|g| {
-                g.gem_skills.iter().any(|gem| gem.skill_id == meta)
-                    && g.gem_skills.iter().any(|gem| gem.skill_id == spell)
-            })
-            .unwrap();
-        build.main_socket_group = Some(group + 1);
-        build.socket_groups[group].main_active_skill = Some(ordinal);
-        for (name, value) in inputs {
-            build.config.raw_inputs.values.insert(
-                name.into(),
-                pobr_rules::rules::config_interpreter::ConfigInputValue::Number(value),
-            );
-        }
+        let xml = meta_xml(meta, &sources, &inputs).replace("CometPlayer", spell);
+        let mut build = parse_build(&xml).unwrap();
         assert_eq!(
             pobr_build::resolve_main_skill_selection(&build, &data)
                 .unwrap()
                 .2,
             spell
         );
-        let options = DataOrchestratorOptions::against_reference_enemy();
+        let options = options(BOSS.0, &extra);
         let session = pobr_build::calculate_with_data_session(&build, &data, &options).unwrap();
         let game = session.output();
         let own = calculate_with_data(
@@ -1130,7 +1117,7 @@ fn energy_meta_worked_builds_keep_reference_dps_and_expose_game_rates() {
             &data,
             &DataOrchestratorOptions {
                 energy_triggers: false,
-                ..options
+                ..options.clone()
             },
         )
         .unwrap();
@@ -1154,12 +1141,7 @@ fn energy_meta_worked_builds_keep_reference_dps_and_expose_game_rates() {
             ] {
                 build.config.raw_inputs.values.remove(key);
             }
-            let unset = calculate_with_data(
-                &build,
-                &data,
-                &DataOrchestratorOptions::against_reference_enemy(),
-            )
-            .unwrap();
+            let unset = calculate_with_data(&build, data, &options).unwrap();
             assert!(unset.energy_trigger.as_ref().unwrap().at_own_rate, "{meta}");
             assert_eq!(unset.energy_trigger_source, None, "{meta}");
             assert_eq!(unset.dps, own.dps, "{meta}");

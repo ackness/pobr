@@ -14,11 +14,26 @@ use pobr_rules::rules::config_interpreter::ConfigInputValue;
 use pobr_rules::session::{CalculationSession, CompletedCalculationSession};
 
 use crate::test_data as data;
+// Arcane Remnants now grants conditional regeneration. Keep the pickup
+// mechanic test independent of that change with a synthetic collector passive.
+fn data_with_collector_passive() -> BuildData {
+    let mut data = data().clone();
+    let node: pobr_data::catalog::PassiveNodeDef = serde_json::from_value(serde_json::json!({
+        "skill": 900_000_002_u32,
+        "id": "test_remnant_collector",
+        "kind": "notable",
+        "stats": ["Recover 3% of Maximum Mana when you collect a Remnant"],
+    }))
+    .unwrap();
+    data.passive_nodes.insert(node.skill, node);
+    data
+}
+
 fn build(skill: &str, nodes: &str, config: &str) -> Build {
     parse_build(&format!(
         r#"<PathOfBuilding2>
 <Build level="90" className="Sorceress" mainSocketGroup="1"/>
-<Tree activeSpec="1"><Spec nodes="{nodes}" treeVersion="0_5"/></Tree>
+<Tree activeSpec="1"><Spec nodes="{nodes}" treeVersion="1_0"/></Tree>
 <Skills><Skill mainActiveSkill="1"><Gem skillId="{skill}" level="20"/></Skill></Skills>
 <Config>{config}</Config></PathOfBuilding2>"#
     ))
@@ -58,11 +73,11 @@ fn sources() -> Vec<Modifier> {
 }
 
 #[test]
-fn remnant_pickup_current_passives_separate_collector_recovery_and_creator_effects() {
-    let d = data();
+fn remnant_pickup_passives_separate_collector_recovery_and_creator_effects() {
+    let d = data_with_collector_passive();
     let input = r#"<Input name="remnantPickupsPerSecond" number="2"/><Input name="createdRemnantPickupsPerSecond" number="4"/>"#;
-    let arcane = run(&build("FireballPlayer", "46124", input), &d);
-    let both = run(&build("FireballPlayer", "46124,40985", input), &d);
+    let arcane = run(&build("FireballPlayer", "900000002", input), &d);
+    let both = run(&build("FireballPlayer", "900000002,40985", input), &d);
     assert!(
         both.unsupported_modifier_texts().is_empty(),
         "{:?}",
@@ -303,14 +318,14 @@ fn selfless_remnants_only_redirect_their_linked_purple_flames() {
 
 #[test]
 fn remnant_pickup_xml_json_native_off_values_retire_imported_inputs() {
-    let d = data();
+    let d = data_with_collector_passive();
     let xml = build(
         "FireballPlayer",
-        "46124,40985",
+        "900000002,40985",
         r#"<Input name="remnantPickupsPerSecond" number="2"/><Input name="createdRemnantPickupsPerSecond" number="3"/><Input name="remnantPickupMissingMana" number="5"/>"#,
     );
     let expected = run(&xml, &d);
-    let mut b = build("FireballPlayer", "46124,40985", "");
+    let mut b = build("FireballPlayer", "900000002,40985", "");
     for ((_, name), n) in CONFIG_INPUTS.iter().zip([2.0, 3.0, 5.0]) {
         b.config.multipliers.insert((*name).into(), n);
     }
@@ -340,7 +355,7 @@ fn remnant_pickup_xml_json_native_off_values_retire_imported_inputs() {
     let xml_off = run(
         &build(
             "FireballPlayer",
-            "46124,40985",
+            "900000002,40985",
             r#"<Input name="remnantPickupsPerSecond" boolean="false"/><Input name="createdRemnantPickupsPerSecond" number="0"/><Input name="remnantPickupMissingMana" string="0"/>"#,
         ),
         &d,
@@ -385,9 +400,9 @@ fn remnant_pickup_no_source_noncombat_and_details_keep_event_scope() {
             close(value(&off, id), 0.0);
         }
     }
-    let d = data();
+    let d = data_with_collector_passive();
     let baseline = run(&build("SkeletalWarriorPlayer", "", ""), &d);
-    let modified = run(&build("SkeletalWarriorPlayer", "46124,40985", ""), &d);
+    let modified = run(&build("SkeletalWarriorPlayer", "900000002,40985", ""), &d);
     assert_eq!(baseline.output().minions, modified.output().minions);
     let detail = modified
         .derived_detail("RemnantManaRecoverablePerPickup")

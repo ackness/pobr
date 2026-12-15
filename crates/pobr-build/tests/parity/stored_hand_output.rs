@@ -1,24 +1,8 @@
 //! Comparison of the `Stored<Type>*` family (HandOutput) against real builds.
 //!
-//! vendor `CalcOffence.lua:4047-4057`: `Stored<Type>CritAvg/HitAvg/CombinedAvg`
-//! feeds ailment magnitude, and must satisfy two structural identities
-//! (verified against the oracle 2026-06-12, vendor 0.18.0, via
-//! `tools/pob2-oracle/run.sh`'s `mainHandOutput` dump for three builds):
-//!
-//! 1. `StoredCritAvg == StoredHitAvg × CritMultiplier` (when there's no
-//!    CriticalStrike condition mod; oracle flicker-strike: Physical
-//!    7524.775 == 1551.5 × 4.85 ✓, bow-shot: Physical 39061.245 == 8938.5 ×
-//!    4.37 ✓, twister: Cold 17750.4 == 3440 × 5.16 ✓).
-//! 2. `StoredCombinedAvg == CritAvg×c + HitAvg×(1−c)` (c = that hand's
-//!    CritChance; oracle flicker-strike: Physical
-//!    6549.84 == 7524.775×0.836784 + 1551.5×0.163216 ✓).
-//!
-//! Bit-for-bit absolute-value comparison is the job of the overall damage
-//! parity effort (offence currently @10% ≈44%, converging gradually via the
-//! ninja_parity gate); this test only pins down that PoBR's **structural
-//! identities**, isomorphic to vendor's, hold on >=3 real builds, and that the
-//! Stored family is non-empty in HandOutput (a precondition for an unbroken
-//! ailment chain).
+//! Crit averages scale the hit averages by the hit's crit multiplier when
+//! there is no crit-only modifier. Combined averages weight both legs by
+//! crit chance. Ailment calculations consume these per-hand values.
 
 use pobr_build::{BuildData, DataOrchestratorOptions, calculate_with_data, parse_build_from_code};
 use pobr_calc::calc::{MinimalInput, OutputTable};
@@ -26,14 +10,14 @@ use pobr_data::monster::EnemyTier;
 use std::path::{Path, PathBuf};
 
 const BUILDS: &[&str] = &[
-    "monk-martial-artist-flicker-strike",
-    "huntress-ritualist-bow-shot",
-    "monk-martial-artist-twister",
+    "user-2026-12-14-monk-acolyte-of-chayula-ice-shot-72cced22ce69",
+    "user-2026-12-14-shadow-assassin-ice-shot-0ddd08bf0789",
+    "user-2026-12-14-duelist-master-at-arms-sunder-5176f46f8275",
 ];
 
 fn builds_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../examples/demo-bd-test/builds")
+        .join("../../examples/reference-builds/current/builds")
         .canonicalize()
         .expect("builds dir exists")
 }
@@ -54,7 +38,7 @@ fn run_build(dir: &Path, data: &BuildData) -> OutputTable {
 }
 
 #[test]
-fn stored_family_holds_vendor_identities_on_three_real_builds() {
+fn stored_family_holds_crit_identities_on_three_real_builds() {
     let data = super::test_data();
 
     for name in BUILDS {

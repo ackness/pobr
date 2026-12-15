@@ -34,7 +34,7 @@ fn build_with(in_totem: bool, supports: &str, config: &str) -> Build {
     let xml = format!(
         r#"<PathOfBuilding2>
 <Build level="80" className="Sorceress" ascendClassName="None" mainSocketGroup="1"/>
-<Tree activeSpec="1"><Spec nodes="" treeVersion="0_5"/></Tree>
+<Tree activeSpec="1"><Spec nodes="" treeVersion="1_0"/></Tree>
 <Skills defaultGemLevel="20" activeSkillSet="1"><SkillSet id="1">
   <Skill enabled="true" mainActiveSkill="{main}">
     {totem}
@@ -505,7 +505,7 @@ fn build_with_aura(aura: &str) -> Build {
     let xml = format!(
         r#"<PathOfBuilding2>
 <Build level="80" className="Sorceress" ascendClassName="None" mainSocketGroup="1"/>
-<Tree activeSpec="1"><Spec nodes="" treeVersion="0_5"/></Tree>
+<Tree activeSpec="1"><Spec nodes="" treeVersion="1_0"/></Tree>
 <Skills defaultGemLevel="20" activeSkillSet="1"><SkillSet id="1">
   <Skill enabled="true" mainActiveSkill="2">
     {SPELL_TOTEM}
@@ -649,7 +649,7 @@ fn mortar(in_totem: bool) -> Build {
     parse_build(&format!(
         r#"<PathOfBuilding2>
 <Build level="80" className="Warrior" ascendClassName="None" mainSocketGroup="1"/>
-<Tree activeSpec="1"><Spec nodes="" treeVersion="0_5"/></Tree>
+<Tree activeSpec="1"><Spec nodes="" treeVersion="1_0"/></Tree>
 <Items activeItemSet="1"><Item id="1">Rarity: NORMAL
 Makeshift Crossbow
 </Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet></Items>
@@ -936,7 +936,7 @@ fn ancestral_warrior_totem_enforces_non_modifiable_totem_limit_from_host() {
     let build = parse_build(
         r#"<PathOfBuilding2>
 <Build level="80" className="Warrior" ascendClassName="None" mainSocketGroup="1"/>
-<Tree activeSpec="1"><Spec nodes="" treeVersion="0_5"/></Tree>
+<Tree activeSpec="1"><Spec nodes="" treeVersion="1_0"/></Tree>
 <Skills defaultGemLevel="20" activeSkillSet="1"><SkillSet id="1">
   <Skill enabled="true" mainActiveSkill="2">
     <Gem skillId="AncestralWarriorTotemPlayer" enabled="true" level="20" quality="0"/>

@@ -10,74 +10,32 @@
 
 use pobr_build::{
     Build, CharacterIdentity, DataOrchestratorOptions, SocketGroup, calculate_with_data,
-    parse_build_from_code,
 };
 use pobr_data::catalog::{GrantedEffectDef, SkillLevelDef};
 use serde_json::json;
-use std::path::Path;
 
 use crate::test_data as repo_data;
 
-/// Oracle comparison: druid-oracle-comet — Comet + a compatible cost-multiplier
-/// support (current compatible set = Magnified Area II (+30%)).
-///
-/// **PoB2 golden**: the headless oracle (`tools/pob2-oracle/run.sh`, matching
-/// meta.json `player_stats.ManaCost = 577`) reports
-/// `ManaCostRaw = 577.72 = 404 × 1.43`, where 404 is Comet **L29**'s base cost
-/// and 1.43 is `floor4(More("SupportManaMultiplier"))`.
-///
-/// **Current state (re-verified and re-pinned 2026-07)**: PoBR's output of 577
-/// matches the PoB2 golden **exactly** — level L29 (tree GemProperty +1
-/// counted), multiplier chain 1.43 = ER(1.1) × MagArea(1.3) (Boundless Energy
-/// II still excluded — matching PoB2's own asymmetry). The old anchor of 525,
-/// which recorded an "ER rejected" residual state, no longer reproduces; this
-/// test was silently red under that old anchor for a while (the skills suite
-/// isn't in the targeted gate set, so it got re-pinned incidentally while
-/// working on the support-gem-count slice).
-/// - Historical note: an even older anchor of 301 was once read as
-///   `floor(211 × 1.43)` (L22 with ER counted), but it was actually a numeric
-///   coincidence with `floor(232 × 1.3)` (L23 with ER excluded) — both
-///   expressions happen to equal 301. Once the level bug was fixed the two
-///   readings diverged (527 vs 479), and the anchor was set to 479 based on
-///   the actual chain.
 #[test]
-fn oracle_druid_comet_mana_cost_with_support_multipliers() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../examples/demo-bd-test/builds/druid-oracle-comet");
-    let code = std::fs::read_to_string(dir.join("code.txt")).expect("read code.txt");
-    let build = parse_build_from_code(code.trim()).expect("decode build");
+fn current_comet_mana_cost_stacks_compatible_support_multipliers() {
     let data = repo_data();
-    let opts = DataOrchestratorOptions {
-        inject_character_base: true,
-        ..Default::default()
+    let comet = SocketGroup::new().with_gem_skill("CometPlayer", 29);
+    let build = |group| {
+        Build::new()
+            .add_socket_group(group)
+            .with_main_socket_group(1)
     };
-    let out = calculate_with_data(&build, &data, &opts).expect("calc");
-
-    // Current multiplier chain: floor4(1.1 × 1.3) = 1.43 (ER + MagArea II; Boundless excluded --
-    // matches PoB2, see the function doc comment).
-    let support_mult = 1.43;
-    // This assertion pins the **multiplier chain**, not the level resolution: the
-    // output must equal floor(base × 1.43) for some Comet level row's cost
-    // (still constrains the chain's shape even if level resolution changes).
-    let comet_rows = &data.granted_effect_levels["CometPlayer"];
-    let matched = comet_rows.iter().find(|r| {
-        r.cost_amounts
-            .first()
-            .is_some_and(|&c| (f64::from(c) * support_mult).floor() == out.mana_cost)
-    });
-    assert!(
-        matched.is_some(),
-        "mana cost {} must = floor(base × 1.43) (the current compatible-set multiplier chain), and base must be \
-         some Comet level row's cost -- the multiplier chain or compatibility ruling has drifted",
-        out.mana_cost
-    );
-    // The concrete value is pinned to the PoB2 golden (meta.json
-    // player_stats.ManaCost = 577 = floor(L29 base 404 × 1.43); update
-    // explicitly and re-verify against the oracle if level/chain logic changes).
-    assert_eq!(
-        out.mana_cost, 577.0,
-        "Comet L29 base 404 × 1.43 → floor = 577 (= PoB2 golden)"
-    );
+    let options = DataOrchestratorOptions::default();
+    let bare = calculate_with_data(&build(comet.clone()), data, &options).unwrap();
+    let supported = comet
+        .with_gem_skill("SupportBlindPlayer", 1)
+        .with_gem_skill("SupportMagnifiedAreaPlayerTwo", 1)
+        .with_gem_skill("SupportBoundlessEnergyPlayerTwo", 1);
+    let out = calculate_with_data(&build(supported), data, &options).unwrap();
+    // Level 29 costs 404 Mana. Blind and Magnified Effect II
+    // multiply it by 1.10 and 1.30. Boundless Energy II is inapplicable here.
+    assert_eq!(bare.mana_cost, 404.0);
+    assert_eq!(out.mana_cost, (404.0_f64 * 1.43).floor());
 }
 
 /// Synthetic end-to-end: a compatible support's multiplier reaches cost;
