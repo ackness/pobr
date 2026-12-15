@@ -9,13 +9,11 @@ use pobr_build::{
     import_build_from_code,
 };
 
-use crate::accuracy::builds_in;
+use crate::accuracy::{TOL, builds_in};
 use crate::basis::on_reference_basis;
 use crate::corpus::CURRENT_BUILDS;
 use crate::exporter_rules::cached_parity_data;
 use crate::reference_check::compare_build_to_reference;
-
-const TOL: f64 = 0.05;
 
 /// Resolves the repository root from `CARGO_MANIFEST_DIR` (`tools/pobr-parity`).
 pub fn repo_root() -> PathBuf {

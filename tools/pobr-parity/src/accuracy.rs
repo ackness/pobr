@@ -69,15 +69,8 @@ pub fn corpus_agreement(
             }
             continue;
         }
-        let ref_session = match calculate_with_data_session(&build, ref_data, &ref_options) {
-            Ok(session) => session,
-            Err(error) => {
-                if verbose {
-                    println!("\n##### {name} :: calculation failed: {error} #####");
-                }
-                continue;
-            }
-        };
+        let ref_session = calculate_with_data_session(&build, ref_data, &ref_options)
+            .map_err(|error| format!("{name}: calculation failed: {error}"))?;
         if impact {
             let full_session = calculate_with_data_session(&build, full_data, &ref_options)
                 .map_err(|e| format!("{name}: full-rules calculation failed: {e}"))?;

@@ -375,7 +375,7 @@ Creates Ignited Ground for 4 seconds when used, Igniting enemies as though deali
     let remnant_build = parse_build(
         r#"<PathOfBuilding2>
 <Build level="90" className="Sorceress" mainSocketGroup="1"/>
-<Tree activeSpec="1"><Spec nodes="46124,40985" treeVersion="0_5"/></Tree>
+<Tree activeSpec="1"><Spec nodes="46124,40985" treeVersion="1_0"/></Tree>
 <Skills><Skill mainActiveSkill="1"><Gem skillId="FireballPlayer" level="20"/></Skill></Skills>
 <Config><Input name="remnantPickupsPerSecond" number="2"/><Input name="createdRemnantPickupsPerSecond" number="4"/></Config>
 </PathOfBuilding2>"#,

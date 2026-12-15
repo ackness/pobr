@@ -3,12 +3,13 @@
 use pobr_cli::{MarginalRequest, marginal_contribution};
 use pobr_data::monster::EnemyTier;
 
-/// A real demo build code (shared with the calculate-build integration test).
-const DEADEYE_CODE: &str = include_str!("../../../examples/demo-bd-test/ninja-bd-deadeye.txt");
+const ICE_SHOT_CODE: &str = include_str!(
+    "../../../examples/reference-builds/current/builds/user-2026-12-14-shadow-assassin-ice-shot-0ddd08bf0789/code.txt"
+);
 
-fn deadeye_request(mod_texts: Vec<String>) -> MarginalRequest {
+fn ice_shot_request(mod_texts: Vec<String>) -> MarginalRequest {
     MarginalRequest {
-        build_code: DEADEYE_CODE.to_string(),
+        build_code: ICE_SHOT_CODE.to_string(),
         data_dir: pobr_gamedata::current_data_dir(),
         enemy_level: 0,
         enemy_tier: EnemyTier::Pinnacle,
@@ -22,7 +23,7 @@ fn deadeye_request(mod_texts: Vec<String>) -> MarginalRequest {
 #[test]
 fn adding_life_raises_life_through_increase_multipliers() {
     let report =
-        marginal_contribution(&deadeye_request(vec!["+500 to maximum Life".to_string()])).unwrap();
+        marginal_contribution(&ice_shot_request(vec!["+500 to maximum Life".to_string()])).unwrap();
     let life = report
         .deltas
         .iter()
@@ -42,7 +43,7 @@ fn adding_life_raises_life_through_increase_multipliers() {
 #[test]
 fn adding_increased_damage_raises_dps() {
     let report =
-        marginal_contribution(&deadeye_request(vec!["40% increased Damage".to_string()])).unwrap();
+        marginal_contribution(&ice_shot_request(vec!["40% increased Damage".to_string()])).unwrap();
     let dps = report
         .deltas
         .iter()

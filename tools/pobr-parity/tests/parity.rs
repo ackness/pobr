@@ -1,10 +1,11 @@
-//! PoB2 reference comparison and corpus parity regression suite.
-//!
-//! All tests in this binary compare PoBR outputs against externally recorded
-//! PoB2 values (`meta.json::player_stats`, `panel-golden.json`, or embedded
-//! `<PlayerStat>` / `<MinionStat>` XML values) using `pobr-parity`'s offline
-//! exporter-rule pruning and reference-basis options.
-#![allow(clippy::all)]
+//! Current reference comparison and corpus regression suite.
+
+use std::path::{Path, PathBuf};
+
+use pobr_build::{ImportedBuild, import_build_from_code};
+use pobr_parity::accuracy::builds_in;
+use pobr_parity::corpus::CURRENT_BUILDS;
+use pobr_parity::diagnose::repo_root;
 
 fn parity_data() -> &'static pobr_parity::ParityData {
     static DATA: std::sync::LazyLock<pobr_parity::ParityData> = std::sync::LazyLock::new(|| {
@@ -14,15 +15,23 @@ fn parity_data() -> &'static pobr_parity::ParityData {
     &DATA
 }
 
-#[path = "parity/defence_panels_golden.rs"]
-mod defence_panels_golden;
+fn corpus_dir() -> PathBuf {
+    repo_root().join(CURRENT_BUILDS)
+}
+
+fn current_builds() -> Vec<PathBuf> {
+    builds_in(&corpus_dir()).expect("read current reference builds")
+}
+
+fn import(dir: &Path) -> ImportedBuild {
+    let code = std::fs::read_to_string(dir.join("code.txt")).expect("read code.txt");
+    import_build_from_code(&code)
+        .unwrap_or_else(|e| panic!("{}: import failed: {e}", dir.display()))
+}
+
 #[path = "parity/golden_canary.rs"]
 mod golden_canary;
-#[path = "parity/ninja_parity.rs"]
-mod ninja_parity;
-#[path = "parity/pob2_parity.rs"]
-mod pob2_parity;
+#[path = "parity/modifier_corpus.rs"]
+mod modifier_corpus;
 #[path = "parity/reference_report.rs"]
 mod reference_report;
-#[path = "parity/reference_version.rs"]
-mod reference_version;

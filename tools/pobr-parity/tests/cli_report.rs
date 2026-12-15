@@ -6,21 +6,57 @@ use pobr_parity::calculate::{
     render_breakdowns,
 };
 
-const DEADEYE_CODE: &str = include_str!("../../../examples/demo-bd-test/ninja-bd-deadeye.txt");
-/// A Comet in a Cast on Critical, filled by Spark.
-const GEMLING_COMET_CODE: &str = include_str!(
-    "../../../examples/wasm-benchmark/builds/ninja-2026-10-11-mercenary-gemling-legionnaire-comet-c60ba778fabb/code.txt"
+const ICE_SHOT_CODE: &str = include_str!(
+    "../../../examples/reference-builds/current/builds/user-2026-12-14-shadow-assassin-ice-shot-0ddd08bf0789/code.txt"
+);
+const PLAGUE_HARVESTER_CODE: &str = include_str!(
+    "../../../examples/reference-builds/current/builds/user-2026-12-14-duelist-knight-companion-plague-harvester-8dcc778b0251/code.txt"
 );
 
-/// A Rain of Arrows with 169% increased Projectile Speed.
-const RAIN_OF_ARROWS_CODE: &str = include_str!(
-    "../../../examples/reference-builds/tuned/builds/ninja-2026-10-13-huntress-amazon-rain-of-arrows-0826116e6c98/code.txt"
-);
+// Synthetic exporter inputs: Comet's 2.4 s cast time and Rain of Arrows'
+// 0.12 s hit cooldown give the reference rates.
+const COMET_CAST_RATE: f64 = 1.0 / 2.4;
+const RAIN_REFERENCE_RATE: f64 = 1.0 / 0.12;
 
-/// A Spirit Walker whose main skill is a tamed beast's (Zekoa).
-const TAMED_BEAST_CODE: &str = include_str!(
-    "../../../examples/reference-builds/tuned/builds/ninja-2026-10-13-huntress-spirit-walker-companion-zekoa-the-headcrusher-14d04f6ecc92/code.txt"
-);
+fn triggered_comet_code() -> String {
+    encode_code(&format!(
+        r#"<PathOfBuilding2>
+<Build level="90" className="Sorceress" mainSocketGroup="1">
+  <PlayerStat stat="Speed" value="{COMET_CAST_RATE}"/>
+</Build>
+<Skills>
+  <Skill enabled="true" mainActiveSkill="2">
+    <Gem skillId="MetaCastOnCritPlayer" level="20" enabled="true"/>
+    <Gem skillId="CometPlayer" level="20" enabled="true"/>
+  </Skill>
+  <Skill enabled="true"><Gem skillId="SparkPlayer" level="20" enabled="true"/></Skill>
+</Skills>
+<Config activeConfigSet="1"><ConfigSet id="1">
+  <CustomModifierBlock title="Test">100% increased Spell Damage</CustomModifierBlock>
+</ConfigSet></Config>
+</PathOfBuilding2>"#
+    ))
+    .unwrap()
+}
+
+fn rain_of_arrows_code() -> String {
+    encode_code(&format!(
+        r#"<PathOfBuilding2>
+<Build level="90" className="Ranger" mainSocketGroup="1">
+  <PlayerStat stat="Speed" value="{RAIN_REFERENCE_RATE}"/>
+</Build>
+<Skills><Skill mainActiveSkill="1"><Gem skillId="RainOfArrowsPlayer" level="20"/></Skill></Skills>
+<Items activeItemSet="1"><Item id="1">Rarity: NORMAL
+Crude Bow
+Implicits: 0
+</Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet></Items>
+<Config activeConfigSet="1"><ConfigSet id="1">
+  <CustomModifierBlock title="Test">188% increased Projectile Speed</CustomModifierBlock>
+</ConfigSet></Config>
+</PathOfBuilding2>"#
+    ))
+    .unwrap()
+}
 
 fn repo_data_dir() -> std::path::PathBuf {
     pobr_gamedata::repo_data_root().join(pobr_gamedata::data_version())
@@ -31,7 +67,7 @@ fn repo_data_dir() -> std::path::PathBuf {
 #[test]
 fn calculate_build_compares_with_the_reference_the_code_carries() {
     let exported = CalculateBuildRequest {
-        code: DEADEYE_CODE.to_string(),
+        code: ICE_SHOT_CODE.to_string(),
         data_dir: repo_data_dir(),
         enemy_level: 0,
         enemy_tier: EnemyTier::Pinnacle,
@@ -77,7 +113,7 @@ fn calculate_build_compares_with_the_reference_the_code_carries() {
 #[test]
 fn calculate_build_reports_a_triggered_spell_at_the_rate_of_triggers() {
     let report = calculate_build(&CalculateBuildRequest {
-        code: GEMLING_COMET_CODE.trim().to_string(),
+        code: triggered_comet_code(),
         data_dir: repo_data_dir(),
         enemy_level: 0,
         enemy_tier: EnemyTier::Pinnacle,
@@ -89,7 +125,7 @@ fn calculate_build_reports_a_triggered_spell_at_the_rate_of_triggers() {
         .energy_trigger
         .as_ref()
         .expect("the main skill is in a Cast on Critical");
-    // Comet alone in 1.0.0.1: 2.4 s base cast time -> 240 Energy (10 per 0.1 s).
+    // Comet has a 2.4 s base cast time and stores 10 Energy per 0.1 s.
     assert_eq!(trigger.maximum_energy, 240.0);
     assert_eq!(trigger.source_skill.as_deref(), Some("SparkPlayer"));
     assert!(trigger.energy_per_critical_hit > 0.0);
@@ -100,28 +136,13 @@ fn calculate_build_reports_a_triggered_spell_at_the_rate_of_triggers() {
         .reference
         .expect("the code carries PlayerStat values");
     assert!(reference.at_own_rate_of_use);
-    // The exporter's Speed is the Comet's own cast rate (exported on 0.5.5 at
-    // 2.0 s cast time; 1.0.0.1 Comet casts in 2.4 s, so own rate is 2.0/2.4 of
-    // the 0.5.5 reference rather than the trigger rate).
-    if let Some(action_rate) = reference
-        .differing
-        .iter()
-        .find(|row| row.stat == "ActionRate")
-    {
-        assert!(
-            (action_rate.pobr - trigger.triggers_per_second).abs() > 0.05,
-            "reference ActionRate should compare Comet's own cast rate, not trigger rate: {action_rate:?}"
-        );
-        let ratio = action_rate.ratio.expect("ActionRate ratio");
-        assert!(
-            (ratio - 2.0 / 2.4).abs() < 0.02,
-            "expected 1.0 Comet 2.4s vs 0.5.5 2.0s cast-time ratio: {action_rate:?}"
-        );
-    }
+    assert!((trigger.triggers_per_second - COMET_CAST_RATE).abs() > 0.05);
+    assert_eq!(reference.compared, 1);
+    assert_eq!(reference.agreeing, 1, "{:?}", reference.differing);
 
     // A skill used by hand is compared as it is reported.
     let by_hand = calculate_build(&CalculateBuildRequest {
-        code: DEADEYE_CODE.to_string(),
+        code: ICE_SHOT_CODE.to_string(),
         data_dir: repo_data_dir(),
         enemy_level: 0,
         enemy_tier: EnemyTier::Pinnacle,
@@ -174,7 +195,7 @@ fn calculate_build_compares_unmodelled_meta_triggers_at_their_own_rate() {
 #[test]
 fn calculate_build_reports_a_rain_by_its_landing_arrows() {
     let report = calculate_build(&CalculateBuildRequest {
-        code: RAIN_OF_ARROWS_CODE.trim().to_string(),
+        code: rain_of_arrows_code(),
         data_dir: repo_data_dir(),
         enemy_level: 0,
         enemy_tier: EnemyTier::Pinnacle,
@@ -186,9 +207,8 @@ fn calculate_build_reports_a_rain_by_its_landing_arrows() {
         .rain
         .as_ref()
         .expect("the main skill is a rain");
-    // 148% increased and Projectile Acceleration III's 40% increased (188%
-    // increased total in 1.0.0.1): an arrow every 0.08 / 2.88 s, and the fifth
-    // after a hit is the first to land once 0.12 s have passed.
+    // At 188% increased Projectile Speed, the fifth arrow is the first
+    // to land at least 0.12 s after the preceding hit.
     assert!((rain.landing_interval - 0.08 / 2.88).abs() < 1e-9);
     assert_eq!(rain.hit_interval, 0.12);
     assert_eq!(rain.arrows_per_hit, 5.0);
@@ -199,15 +219,9 @@ fn calculate_build_reports_a_rain_by_its_landing_arrows() {
         .expect("the code carries PlayerStat values");
     assert!(reference.rain_hits_whenever_allowed);
     assert!(!reference.at_own_rate_of_use);
-    // The exporter's hit rate, 1 / 0.12 s, is the one compared with it.
-    assert!(
-        reference
-            .differing
-            .iter()
-            .all(|row| row.stat != "ActionRate"),
-        "{:?}",
-        reference.differing
-    );
+    assert!((rain.hits_per_second - RAIN_REFERENCE_RATE).abs() > 0.05);
+    assert_eq!(reference.compared, 1);
+    assert_eq!(reference.agreeing, 1, "{:?}", reference.differing);
 }
 
 /// `--breakdown` lists the stats asked for in that order, each with the
@@ -216,7 +230,7 @@ fn calculate_build_reports_a_rain_by_its_landing_arrows() {
 #[test]
 fn calculate_build_breaks_down_the_stats_asked_for() {
     let request = CalculateBuildRequest {
-        code: DEADEYE_CODE.to_string(),
+        code: ICE_SHOT_CODE.to_string(),
         data_dir: repo_data_dir(),
         enemy_level: 0,
         enemy_tier: EnemyTier::Pinnacle,
@@ -310,7 +324,7 @@ fn calculate_build_breaks_down_the_stats_asked_for() {
 #[test]
 fn calculate_build_on_the_reference_basis_answers_the_exporters_question() {
     let request = CalculateBuildRequest {
-        code: GEMLING_COMET_CODE.trim().to_string(),
+        code: triggered_comet_code(),
         data_dir: repo_data_dir(),
         enemy_level: 0,
         enemy_tier: EnemyTier::Pinnacle,
@@ -334,14 +348,9 @@ fn calculate_build_on_the_reference_basis_answers_the_exporters_question() {
         .as_ref()
         .expect("the code carries PlayerStat values");
     assert!(!reference.at_own_rate_of_use);
-    assert!(
-        reference
-            .differing
-            .iter()
-            .all(|row| row.stat != "ActionRate"),
-        "{:?}",
-        reference.differing
-    );
+    assert!((report.output.action_rate - COMET_CAST_RATE).abs() < 1e-8);
+    assert_eq!(reference.compared, 1);
+    assert_eq!(reference.agreeing, 1, "{:?}", reference.differing);
     assert_eq!(report.breakdowns[0].value, Some(report.output.action_rate));
 }
 
@@ -351,7 +360,7 @@ fn calculate_build_on_the_reference_basis_answers_the_exporters_question() {
 #[test]
 fn calculate_build_reports_what_became_of_each_line() {
     let request = CalculateBuildRequest {
-        code: GEMLING_COMET_CODE.trim().to_string(),
+        code: triggered_comet_code(),
         data_dir: repo_data_dir(),
         enemy_level: 0,
         enemy_tier: EnemyTier::Pinnacle,
@@ -400,7 +409,7 @@ fn json<T: serde::Serialize>(value: &T) -> serde_json::Value {
 #[test]
 fn calculate_build_reports_the_minion_of_the_main_skill() {
     let request = CalculateBuildRequest {
-        code: TAMED_BEAST_CODE.trim().to_string(),
+        code: PLAGUE_HARVESTER_CODE.trim().to_string(),
         data_dir: repo_data_dir(),
         enemy_level: 0,
         enemy_tier: EnemyTier::Pinnacle,
@@ -414,7 +423,7 @@ fn calculate_build_reports_the_minion_of_the_main_skill() {
         },
     )
     .unwrap();
-    let beast = "Metadata/Monsters/Quadrilla/QuadrillaBossMinion2";
+    let beast = "Metadata/Monsters/PlagueBringer/PlagueBringer";
     let minion = report
         .output
         .minions
@@ -513,8 +522,21 @@ fn periodic_spells_compare_on_continuous_exposure_despite_short_duration() {
 
 #[test]
 fn exporter_absent_rules_are_reported_without_changing_reference_agreement() {
+    // Level 20 Fireball costs 104 Mana before the ring's modifier.
+    let xml = r#"<PathOfBuilding2>
+<Build level="80" className="Witch" mainSocketGroup="1">
+  <PlayerStat stat="ManaCost" value="104"/>
+</Build>
+<Skills><Skill enabled="true"><Gem skillId="FireballPlayer" level="20" enabled="true"/></Skill></Skills>
+<Items activeItemSet="1"><Item id="1">Rarity: RARE
+Test Ring
+Sapphire Ring
+Implicits: 0
+39% increased Mana Cost Efficiency of Spells
+</Item><ItemSet id="1"><Slot name="Ring 1" itemId="1"/></ItemSet></Items>
+</PathOfBuilding2>"#;
     let request = CalculateBuildRequest {
-        code: GEMLING_COMET_CODE.trim().to_string(),
+        code: encode_code(xml).unwrap(),
         data_dir: repo_data_dir(),
         enemy_level: 0,
         enemy_tier: EnemyTier::Pinnacle,
@@ -531,7 +553,8 @@ fn exporter_absent_rules_are_reported_without_changing_reference_agreement() {
     .unwrap();
     let reference = report.reference.as_ref().unwrap();
     assert!(reference.exporter_absent_rules_omitted);
-    assert!(reference.differing.iter().all(|row| row.stat != "ManaCost"));
+    assert_eq!(reference.compared, 1);
+    assert_eq!(reference.agreeing, 1, "{:?}", reference.differing);
     assert!(
         report
             .beyond_pob2
