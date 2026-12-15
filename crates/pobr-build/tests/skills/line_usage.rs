@@ -787,6 +787,9 @@ fn every_registered_state_reader_is_inactive_off_and_applied_on() {
             "ArmourBreakColdDamageTaken" | "ArmourBreakLightningDamageTaken" => {
                 "Fully Broken Armour you inflict also increases Cold and Lightning Damage Taken from Hits"
             }
+            "ArmourDefenseAgainstDistantHits" => {
+                "Defend with 150% of Armour against Hits from Enemies that are further than 6m away"
+            }
             "ArmourDefenseAgainstProjectileAttacks" => {
                 "Defend with 120% of Armour against Projectile Attacks"
             }
@@ -919,6 +922,9 @@ Implicits: 0
                     if option == "enemyDamageType" {
                         format!(r#"<Config><Input name="enemyDamageType" string="{}"/></Config>"#,
                             if active { "Projectile" } else { "Melee" })
+                    } else if option == "enemyDistance" {
+                        let distance = if active { 61 } else { 60 };
+                        format!(r#"<Config><Input name="enemyDistance" number="{distance}"/></Config>"#)
                     } else if option == "enemyCritChance" {
                         let chance = if active { 100 } else { 0 };
                         format!(r#"<Config><Input name="enemyCritChance" number="{chance}"/></Config>"#)

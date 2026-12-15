@@ -235,5 +235,7 @@ fn season_events_selection_headings_keep_their_own_ledger_rows_and_the_chosen_be
         assert_eq!(line.status, LineStatus::NoEffect);
     }
     let (selected, _) = evaluate("34566,49874");
-    assert_eq!(selected, base + 200.0);
+    // Compare the granted flat Life after the same class-wide modifiers.
+    assert!(selected > base);
+    assert_eq!(selected, evaluate("49874").0);
 }

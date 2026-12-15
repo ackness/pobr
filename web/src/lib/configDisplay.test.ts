@@ -8,6 +8,7 @@ test('season 1.0 combat inputs have zh-CN and zh-TW labels and help', () => {
     ['conditionSkillIsBoosted', '当前技能处于加持状态？', '目前技能處於強化狀態？'],
     ['conditionAmbushingSkill', '当前技能为伏击技能？', '目前技能為伏擊技能？'],
     ['conditionInStealth', '当前处于潜行状态？', '目前處於潛行狀態？'],
+    ['multiplierAncestralBoostElapsedSeconds', '上次祖灵加持后经过的秒数', '上次先祖強化後經過的秒數'],
     ['conditionNextAttackAfterHeavyStunningRareOrUnique', '重度晕眩稀有或传奇敌人后 4 秒内的第一次攻击？', '沉重暈眩稀有或傳奇敵人後 4 秒內的首次攻擊？'],
     ['conditionHitOnLowLifePast8Seconds', '过去 8 秒内在低血时被敌人击中过？', '過去 8 秒內在低血時被敵人擊中過？'],
     ['multiplierEnemyIgnitedByYouSeconds', '你点燃此敌人的累计秒数', '你點燃此敵人的累計秒數'],

@@ -2366,6 +2366,30 @@
   {
     "category": "Defence",
     "higher_is_better": true,
+    "id": "GuardOnSavageHit",
+    "value_type": "Number"
+  },
+  {
+    "category": "Defence",
+    "higher_is_better": true,
+    "id": "DodgeRollLifeSacrifice",
+    "value_type": "Number"
+  },
+  {
+    "category": "Defence",
+    "higher_is_better": true,
+    "id": "DodgeRollGuardFromLife",
+    "value_type": "Number"
+  },
+  {
+    "category": "Defence",
+    "higher_is_better": true,
+    "id": "DodgeRollGuardFromMissingES",
+    "value_type": "Number"
+  },
+  {
+    "category": "Defence",
+    "higher_is_better": true,
     "id": "GuardOnBlockDuration",
     "value_type": "TimeSeconds"
   },
@@ -3848,6 +3872,12 @@
   {
     "category": "Recovery",
     "higher_is_better": true,
+    "id": "Flask1CompanionLifeRecoveryOnUse",
+    "value_type": "Number"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
     "id": "Flask1LifeRecoveryCanOverflow",
     "value_type": "Bool"
   },
@@ -3994,6 +4024,12 @@
     "higher_is_better": true,
     "id": "Flask2GuardOnUseDuration",
     "value_type": "TimeSeconds"
+  },
+  {
+    "category": "Recovery",
+    "higher_is_better": true,
+    "id": "Flask2CompanionLifeRecoveryOnUse",
+    "value_type": "Number"
   },
   {
     "category": "Recovery",

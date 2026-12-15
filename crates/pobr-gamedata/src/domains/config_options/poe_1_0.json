@@ -10,6 +10,16 @@
   },
   "options": [
     {
+      "var": "multiplierAncestralBoostElapsedSeconds",
+      "input_type": "float",
+      "section": "When In Combat",
+      "label": "Seconds since the last Ancestral Boost",
+      "tooltip": "For a periodic Strike bonus, enter the elapsed time since the previous boost. Leave blank if the time is unknown.",
+      "visibility": {"if_mod": ["PeriodicStrikeBoostCooldown"]},
+      "verified": true,
+      "effects": []
+    },
+    {
       "var": "conditionNextAttackAfterHeavyStunningRareOrUnique",
       "input_type": "check",
       "section": "When In Combat",

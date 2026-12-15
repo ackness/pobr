@@ -244,7 +244,10 @@ Wooden Club
     assert_eq!(unconfirmed, no_node);
 
     build.config.conditions.remove("AncestrallyBoosted");
-    build.config.conditions.insert(condition.into(), true);
+    build.config.raw_inputs.values.insert(
+        "conditionNextAttackAfterHeavyStunningRareOrUnique".into(),
+        pobr_rules::rules::config_interpreter::ConfigInputValue::Bool(true),
+    );
     let boosted = hit_dps(&build);
     assert!(boosted[0] > unconfirmed[0] * 1.3);
     assert_eq!(boosted[1], unconfirmed[1]);

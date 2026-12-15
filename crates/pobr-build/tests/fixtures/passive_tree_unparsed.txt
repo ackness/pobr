@@ -106,7 +106,6 @@ node.24344	Skills that have consumed a [Charges|Frenzy Charge] [Gain] 15% of Dam
 node.24387	20% increased Sand Disk Travel Distance
 node.24438	50% reduced duration of [Ignite|Ignites] inflicted on you while you have a [Totem]
 node.24491	[Invoke|Invocated] [Spell|Spells] have 40% chance to consume half as much [Energy]
-node.2511	[Critical|Critical Hits] [ArmourBreak|Break] 25% increased [Armour|Armour]
 node.2516	[Spell|Spells] which do not already consume [Charges|Power Charges] consume a [Charges|Power Charge] if able to deal 40% more Damage
 node.25239	Grants Skill: <underline>{Demon Form}
 node.25653	Grants Skill: <underline>{Kelari's Judgement}
@@ -135,7 +134,6 @@ node.28254	Central [Projectile] of Owl Feather-[Empowered] Skills leaves a trail
 node.28254	Vivid Stags leap towards enemies
 node.28272	20% increased Skill Effect Duration for [Plant|Plant] Skills
 node.28329	[Fragment] Skills fire 3 additional [Projectile|Projectiles] if no [Fragment|Fragments] have been triggered [Recently]
-node.28722	[Critical|Critical Hits] [ArmourBreak|Break] 25% increased [Armour|Armour]
 node.28745	Grants Skill: <underline>{Apocalypse}
 node.29066	[Ignite|Ignites] you inflict [AilmentSpread|spread] to other Enemies that
 node.29066	stay within 1.5 metres for 0.5 seconds
@@ -368,7 +366,6 @@ node.63451	Gain an [Charges|Endurance Charge] when you [HeavyStun|Heavy Stun] a 
 node.63541	Prevent +15% of Damage from [Deflect|Deflected] [Critical] [Hit|Hits]
 node.64031	Grants Skill: <underline>{Unbound Avatar}
 node.64327	Your [HeavyStunPlayer|Heavy Stun] buildup empties 50% faster
-node.64399	[Critical|Critical Hits] [ArmourBreak|Break] 25% increased [Armour|Armour]
 node.64591	Grants Skill: <underline>{Ruzhan's Gambit}
 node.64770	You cannot be [Electrocute|Electrocuted]
 node.65256	[Hazard|Hazards] gain 25% [CriticalDamageBonus|Critical Damage Bonus] per second while armed, up to 100%

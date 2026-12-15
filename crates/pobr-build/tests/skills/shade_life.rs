@@ -3,7 +3,6 @@ use pobr_build::{
     extract_display_values, parse_build,
 };
 use pobr_data::passive_tree::NodeId;
-use pobr_gamedata::ruleset::ConfigCatalog;
 use pobr_rules::session::CompletedCalculationSession;
 
 const SHADE_LIFE_AFFIX: &str = "Shades have 13% increased maximum Life";
@@ -158,25 +157,7 @@ Glass Shank
 
 #[test]
 fn perfect_crime_uses_only_the_configured_remaining_life_of_one_shade() {
-    let mut data = crate::test_data().clone();
-    // The configuration catalog is supplied separately. Exercise its player
-    // BASE channel through the real config interpreter and the allocated node.
-    let mut options = data.config_catalog.as_ref().unwrap().options.clone();
-    options.push(
-        serde_json::from_value(serde_json::json!({
-            "var": "nearestShadeLife",
-            "section": "Skill Options",
-            "input_type": "count_allow_zero",
-            "effects": [{
-                "target": "player",
-                "name": "NearestShadeLife",
-                "mod_type": "BASE",
-                "value": {"kind": "input"}
-            }]
-        }))
-        .unwrap(),
-    );
-    data.config_catalog = Some(std::sync::Arc::new(ConfigCatalog::new(options)));
+    let data = crate::test_data();
     let run = |skill, level, nodes, remaining: Option<u32>| {
         let input = remaining.map_or_else(String::new, |life| {
             format!(r#"<Input name="nearestShadeLife" number="{life}"/>"#)
@@ -190,7 +171,7 @@ fn perfect_crime_uses_only_the_configured_remaining_life_of_one_shade() {
 </PathOfBuilding2>"#
         ))
         .unwrap();
-        calculate_with_data_session(&build, &data, &DataOrchestratorOptions::default()).unwrap()
+        calculate_with_data_session(&build, data, &DataOrchestratorOptions::default()).unwrap()
     };
     // Shroud's level-one stat set supplies 25 maximum Shade Life. Perfect
     // Crime grants a 20% share, capped at the one Shade's remaining Life.
