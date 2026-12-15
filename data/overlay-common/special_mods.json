@@ -12447,8 +12447,19 @@
       "verified": false,
       "exporter": "absent",
       "game_source": "PassiveSkills nodes 7668 and 14865: base_intimidate_effect_+%",
-      "source_note": "Scale Intimidate inflicted by the player. Currently read for the selected skill's eligible Boosted on-hit Intimidate.",
+      "source_note": "Scale Intimidate inflicted by the player when its source is known.",
       "examples": ["10% increased effect of [Intimidate]", "20% increased effect of [Intimidate]"]
+    },
+    {
+      "id": "intimidate_on_being_hit",
+      "pattern": "^intimidate enemies when they hit you$",
+      "mods": [{"name":"IntimidateEnemiesOnBeingHit","type":"FLAG","value":true,"tags":[{"type":"Condition","var":"HitByThisEnemyRecently"},{"type":"Condition","var":"Effective"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "BodyArmourImplicitIntimidateWhenHit1: intimidate_enemies_for_X_seconds_when_they_hit_you = 4",
+      "source_note": "Conqueror Plate and Runeforged Conqueror Plate share the implicit. The game omits the duration at exactly 4 seconds. The selected enemy must have hit the player within that window.",
+      "examples": ["Intimidate enemies when they Hit you"]
     }
   ]
 }

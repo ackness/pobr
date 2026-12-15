@@ -82,6 +82,7 @@ pub fn env_finalize(env: &mut Env) {
     super::bear_form::apply_wyvern_form(env);
     // Stage 7 (T4): applies non-damaging ailments (Chill/Shock → enemy db).
     apply_nondamaging_ailments(env);
+    super::setup_env::apply_intimidate_on_being_hit(env);
     // Stage 7.5: bridges enemy-side condition flags → cfg conditions (vendor
     // ModStore's GetCondition semantics: a condition's truth value = the
     // conditions table **or** the aggregated modDB `Condition:<X>` FLAG --

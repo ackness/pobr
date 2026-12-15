@@ -56,10 +56,7 @@ pub(super) fn calculate(env: &mut Env) {
     let base = |name| db.sum_by_name(ModType::Base, cfg, &[name]).max(0.0);
     let chance = |name| base(name).min(100.0);
     let inc = |name| db.sum_by_name(ModType::Inc, cfg, &[name]);
-    let factor = |names: &[&str]| {
-        let inc = db.sum_by_name(ModType::Inc, cfg, names);
-        ((1.0 + inc / 100.0) * db.more_by_name(cfg, names)).max(0.0)
-    };
+    let factor = |name| ((1.0 + inc(name) / 100.0) * db.more_by_name(cfg, &[name])).max(0.0);
     let life = if db.flag(cfg, "CannotGainLife") || db.flag(cfg, "CannotRecoverLifeOutsideLeech") {
         0.0
     } else {
@@ -108,7 +105,7 @@ pub(super) fn calculate(env: &mut Env) {
     // when the selected skill does not use Glory.
     let after_life_flask = base("GloryPerSecondAfterLifeFlask");
     if glory > 0.0 {
-        let generation = factor(&["GloryGeneration"]);
+        let generation = factor("GloryGeneration");
         effects.glory_generation_modifier = super::round((generation - 1.0) * 100.0);
         effects.glory_per_warcry = super::round(base("GloryPerWarcry") * generation);
         effects.glory_per_kill = super::round(base("GloryPerKill") * generation);
@@ -132,9 +129,11 @@ pub(super) fn calculate(env: &mut Env) {
     if effects.boosted_intimidate_chance > 0.0 {
         // Only the debuff this skill would inflict. A separately configured
         // Intimidate need not have this skill as its source.
-        let effect = factor(&["IntimidateEffect", "BoostedIntimidateEffect"]);
-        effects.boosted_intimidate_magnitude =
-            (super::setup_env::INTIMIDATE_DAMAGE_TAKEN * effect).floor();
+        effects.boosted_intimidate_magnitude = super::setup_env::intimidate_magnitude(
+            db,
+            cfg,
+            &["IntimidateEffect", "BoostedIntimidateEffect"],
+        );
     }
     if !db.flag(cfg, "CannotAggravate") && !db.flag(cfg, "Condition:CannotAggravate") {
         effects.attack_aggravate_chance = chance("AttackAggravateChance");

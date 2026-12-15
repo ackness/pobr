@@ -613,3 +613,74 @@ fn conditional_affixes_shapeshifting_confers_only_the_two_immunities() {
     assert!(animal.output().maim_immunity);
     assert_eq!(animal.output().avoid_poison, human.output().avoid_poison);
 }
+
+#[test]
+fn intimidate_when_hit_requires_the_current_enemy_and_scales_once() {
+    use pobr_data::prelude::ModType;
+
+    let calculate = |plate: &str, nodes: &str, conditions: &[&str]| {
+        let (plate, item) = if plate.is_empty() {
+            ("Conqueror Plate", 0)
+        } else {
+            (plate, 1)
+        };
+        let mut build = parse_build(&format!(
+            r#"<PathOfBuilding2><Build level="80" className="Duelist" mainSocketGroup="1"/>
+<Skills><Skill enabled="true"><Gem skillId="FireballPlayer" level="20" enabled="true"/></Skill></Skills>
+<Items activeItemSet="1"><Item id="1">Rarity: NORMAL
+{plate}
+Implicits: 1
+Intimidate enemies when they Hit you
+</Item><ItemSet id="1"><Slot name="Body Armour" itemId="{item}"/></ItemSet></Items>
+<Tree activeSpec="1"><Spec nodes="{nodes}" treeVersion="1_0"/></Tree></PathOfBuilding2>"#
+        ))
+        .unwrap();
+        for &condition in conditions {
+            build.config.conditions.insert(condition.into(), true);
+        }
+        calculate_with_data_session(
+            &build,
+            crate::test_data(),
+            &DataOrchestratorOptions {
+                mode_effective: true,
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    };
+
+    let hit = "HitByThisEnemyRecently";
+    let generic = "EnemyIntimidated";
+    let plate = "Conqueror Plate";
+    let control = calculate("", "", &[]).output().dps;
+    assert!(control > 0.0);
+    let cases: [(&str, &str, &[_], f64); 6] = [
+        ("", "7668", &[hit], 0.0),
+        (plate, "7668", &["HitRecently", "BeenHitRecently"], 0.0),
+        (plate, "7668", &[generic], 10.0),
+        (plate, "", &[hit], 10.0),
+        (plate, "7668", &[hit], 11.0),
+        ("Runeforged Conqueror Plate", "7668", &[hit, generic], 11.0),
+    ];
+    for (plate, nodes, conditions, magnitude) in cases {
+        let session = calculate(plate, nodes, conditions);
+        let cfg = session.config();
+        let enemy_stat = |name| {
+            session
+                .enemy_mod_db()
+                .sum_by_name(ModType::Inc, cfg, &[name])
+        };
+        assert_eq!(cfg.condition(generic), magnitude > 0.0, "{conditions:?}");
+        assert_eq!(enemy_stat("DamageTaken"), magnitude, "{conditions:?}");
+        assert_eq!(enemy_stat("Damage"), -magnitude, "{conditions:?}");
+        let ratio = session.output().dps / control;
+        assert!(
+            (ratio - (1.0 + magnitude / 100.0)).abs() < 1e-9,
+            "{conditions:?}: {ratio}"
+        );
+        assert_eq!(
+            session.output().action_effects.boosted_intimidate_chance,
+            0.0
+        );
+    }
+}
