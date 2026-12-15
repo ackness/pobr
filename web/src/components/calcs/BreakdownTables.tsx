@@ -289,7 +289,7 @@ export function AilmentView({ ailment, lang }: { ailment: AilmentDetail; lang: L
     ...(ailment.rate !== 1 ? [['rate', `÷${formatNumber(ailment.rate)}`] as [Key, string]] : []),
     ['duration', seconds(ailment.duration)],
     ['hitsPerSecond', formatNumber(ailment.hits_per_second)],
-    ...(ailment.stacks > 0 ? [['stacks', formatNumber(ailment.stacks)] as [Key, string]] : []),
+    ...(ailment.stacks > 0 ? [['stacks', ailment.stacks < 0.01 ? '< 0.01' : formatNumber(ailment.stacks)] as [Key, string]] : []),
     ['maxStacks', ailment.max_stacks === 0 ? '∞' : formatNumber(ailment.max_stacks)],
   ];
   const lineGroups = (

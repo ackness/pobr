@@ -626,7 +626,7 @@
     "calcs.ailment.priorFlammability": "先前击中积累的易燃（估算）",
     "calcs.ailment.duration": "持续时间",
     "calcs.ailment.hitsPerSecond": "每秒击中次数",
-    "calcs.ailment.stacks": "敌人身上的平均层数（以上四项相乘）",
+    "calcs.ailment.stacks": "敌人身上的平均层数",
     "calcs.ailment.maxStacks": "最多同时造成伤害的层数",
     "calcs.ailment.baseDuration": "未计词缀的持续时间",
     "calcs.ailment.enemyDuration": "敌人身上效果带来的持续时间倍率",

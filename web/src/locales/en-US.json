@@ -626,7 +626,7 @@
     "calcs.ailment.priorFlammability": "Estimated Flammability from earlier hits",
     "calcs.ailment.duration": "Duration",
     "calcs.ailment.hitsPerSecond": "Hits per second",
-    "calcs.ailment.stacks": "On the enemy on average (the four above multiplied)",
+    "calcs.ailment.stacks": "Average stacks on the enemy",
     "calcs.ailment.maxStacks": "Most that deal damage at once",
     "calcs.ailment.baseDuration": "Duration before modifiers",
     "calcs.ailment.enemyDuration": "Duration multiplier from effects on the enemy",

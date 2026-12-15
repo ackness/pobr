@@ -10,6 +10,15 @@ import { bindT, type Lang, type UiKey } from '../../lib/i18n';
 
 const empty: Breakdown = { base_total: 0, inc_total: 0, more_total: 1, mods: [], formula: null };
 
+test('a small positive stack estimate stays visible beside the prior Flammability row', () => {
+  const breakdown = { ...mockIgniteBreakdown, ailment: { ...mockIgniteBreakdown.ailment, stacks: 0.004, prior_flammability: 0.57 } };
+  const html = renderToStaticMarkup(<BreakdownTable breakdown={breakdown} lang="zh-CN" />);
+  expect(html).toContain('先前击中积累的易燃（估算）');
+  expect(html).toContain('0.57%');
+  expect(html).toContain('敌人身上的平均层数');
+  expect(html).toContain('&lt; 0.01');
+});
+
 test.each([[0, '∞'], [3, '3']] as const)('ailment details show the stack ceiling %s', (cap, displayed) => {
   const breakdown = { ...mockIgniteBreakdown, ailment: { ...mockIgniteBreakdown.ailment, max_stacks: cap } };
   const html = renderToStaticMarkup(<BreakdownTable breakdown={breakdown} lang="zh-CN" />);
