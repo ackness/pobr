@@ -1409,6 +1409,7 @@ fn global_skill_flag_or_compound_modifiers(stat: &str, value: f64) -> Option<Vec
     let flags: &[&str] = match stat {
         "spell_damage_modifiers_apply_to_skill_dot" => &["DotIsSpell"],
         "is_sand_disk_stat_set" => &["Condition:SandDiskStatSet"],
+        "base_skill_exerted_itself" => &["Condition:Empowered"],
         "projectile_damage_modifiers_apply_to_skill_dot" => &["DotIsProjectile"],
         "poison_duration_is_skill_duration" => &["PoisonDurationIsSkillDuration"],
         "hits_ignore_enemy_fire_resistance" => &["IgnoreFireResistance"],

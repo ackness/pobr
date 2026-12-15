@@ -1075,3 +1075,22 @@ fn conditional_affixes_moving_changes_the_penalty_and_projectile_count() {
         flat.output().effective_movement_speed_mod
     );
 }
+
+#[test]
+fn righteous_descent_impales_only_with_the_empowered_stat_set() {
+    let check = |set| {
+        let b = with_nodes(
+            build("RighteousDescentPlayer", "Seaglass Spear", set),
+            "8478",
+        );
+        let s = run(&b, &[]);
+        assert!(s.output().dps > 0.0);
+        (
+            s.config().condition("Empowered"),
+            pobr_build::display_value(s.output(), "ImpaleDamagePerStack"),
+        )
+    };
+    assert_eq!(check(1), (false, 0.0));
+    let (active, stored) = check(2);
+    assert!(active && stored > 0.0);
+}

@@ -543,7 +543,12 @@ fn flat_armour_break(env: &Env, cfg: &CalcConfig, [main, off]: [f64; 2]) -> (f64
         });
     if !has_weapon_break {
         let flat = base(db, cfg, name);
-        return (flat, flat * env.player.output.crit_chance);
+        let out = &env.player.output;
+        let crit = match (&out.main_hand, &out.off_hand) {
+            (Some(a), Some(b)) => main * a.crit_chance + off * b.crit_chance,
+            _ => out.crit_chance,
+        };
+        return (flat, flat * crit);
     }
 
     let mut broken = 0.0;
@@ -891,5 +896,15 @@ mod tests {
         // critical chance, the other part uses the crit share of damage.
         let expected = 0.9 / 1.4 * (224.0 * 0.25 + 400.0 * 0.04) * 0.25;
         assert!((boosted.per_hit() - terms.per_hit() - expected).abs() < 1e-9);
+
+        // A flat skill grant applies to both hands, whose crit chances
+        // must still be weighted by successful hits.
+        env.player.mod_db = ModDb::default();
+        env.player.mod_db.add_list([
+            Modifier::number("ArmourBreakPerHit", ModType::Base, 4918.0),
+            Modifier::number("CriticalArmourBreak", ModType::Inc, 25.0),
+        ]);
+        let both = armour_break_terms(&env, &[], &[], 1.4);
+        assert!((both.per_hit() - 4918.0 * (1.0 + 0.25 * 0.25 * 0.9 / 1.4)).abs() < 1e-9);
     }
 }
