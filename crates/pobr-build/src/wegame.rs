@@ -967,6 +967,7 @@ pub fn decode_wegame_share<E>(
             allocated_nodes: nodes.into_iter().collect(),
             tree_version: None,
             attribute_choices: choices,
+            variant_overrides: BTreeMap::new(),
         },
         items: DecodedItems {
             equipped,

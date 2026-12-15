@@ -336,6 +336,10 @@ pub struct CalculateBuildRequest {
         ts(as = "Option<BTreeMap<String, pobr_data::passive_tree::AttributeChoice>>")
     )]
     pub attribute_choices: Option<BTreeMap<u32, String>>,
+    /// Alternate effect IDs keyed by passive node ID. Omission keeps the code's choices;
+    /// a supplied map replaces them, including when empty.
+    #[cfg_attr(feature = "ts-rs", ts(as = "Option<BTreeMap<String, u32>>"))]
+    pub variant_overrides: Option<BTreeMap<u32, u32>>,
     /// The skill-group override (manual editing: wholesale replaces them;
     /// `None` = keep the code's decoded result).
     pub socket_groups: Option<Vec<SocketGroupInput>>,
@@ -564,6 +568,12 @@ pub fn apply_build_overrides_with_parser(
             .map(|(&node, choice)| Ok((NodeId(node), parse_attribute_choice(choice)?)))
             .collect::<Result<_, String>>()
             .map_err(ApiError::bad_request)?;
+    }
+    if let Some(choices) = &req.variant_overrides {
+        build.tree.variant_overrides = choices
+            .iter()
+            .map(|(&node, &effect)| (NodeId(node), effect))
+            .collect();
     }
     if let Some(groups) = &req.socket_groups {
         build.socket_groups = groups
@@ -949,6 +959,133 @@ mod tests {
     use super::*;
     use crate::api::{decode::decode_build_json, encode::encode_build_json};
     use serde_json::{Value, json};
+
+    #[test]
+    fn passive_variant_overrides_roundtrip_through_structured_requests_and_xml() {
+        let xml = r#"<PathOfBuilding2><Build level="20" className="Witch"/>
+            <Tree activeSpec="2">
+                <Spec title="First" nodes="60287" treeVersion="1_0">
+                    <Overrides><VariantOverride nodeId="60287" effectId="63259"/></Overrides>
+                </Spec>
+                <Spec title="Second" nodes="100" treeVersion="1_0">
+                    <Overrides>
+                        <AttributeOverride dexNodes="100"/>
+                        <VariantOverride nodeId="60287" effectId="37397"/>
+                    </Overrides>
+                    <VariantOverride nodeId="60287" effectId="1"/>
+                </Spec>
+            </Tree></PathOfBuilding2>"#;
+        let code = crate::encode_pob_code(xml).unwrap();
+        let decode_tree = |code: &str| {
+            let decoded: Value = serde_json::from_str(&decode_build_json(code).unwrap()).unwrap();
+            decoded["tree"].clone()
+        };
+        assert_eq!(
+            decode_tree(&code)["variant_overrides"],
+            json!({"60287": 37397})
+        );
+
+        let data = crate::synthetic_build_data();
+        let game = crate::synthetic_game();
+        let request = json!({
+            "pob_code": code,
+            "base_code": code,
+            "character": {"class_name": "Witch"},
+            "tree_version": "1_0",
+            "main_socket_group": 0,
+            "allocated_nodes": [100],
+            "attribute_choices": {"100": "int"}
+        });
+        let build_from_request = |request: &Value| {
+            let req = serde_json::from_value(request.clone()).unwrap();
+            let mut build = parse_build_from_request(&req).unwrap();
+            apply_request_overrides_with(&mut build, &req, &data, str::to_owned).unwrap();
+            build
+        };
+        let export = |request: &Value| {
+            encode_build_json(
+                &request.to_string(),
+                || Ok(&data),
+                || Ok(&game),
+                str::to_owned,
+            )
+            .unwrap()
+        };
+
+        let inherited = build_from_request(&request);
+        assert_eq!(inherited.tree.allocated_nodes, [NodeId(100)]);
+        assert_eq!(
+            inherited.tree.variant_overrides,
+            [(NodeId(60287), 37397)].into()
+        );
+        let mut edited = request.clone();
+        edited["variant_overrides"] = json!({"60287": 63259, "200": 7});
+        let replaced = build_from_request(&edited);
+        assert_eq!(
+            replaced.tree.variant_overrides,
+            [(NodeId(60287), 63259), (NodeId(200), 7)].into()
+        );
+        assert_eq!(
+            inherited.tree.attribute_overrides,
+            replaced.tree.attribute_overrides
+        );
+        assert!(!crate::snapshot::same_build(&inherited, &replaced));
+        let key = |request: &Value| {
+            super::super::calculate::selection_cache_key(&request.to_string(), true, true)
+        };
+        assert_ne!(key(&request), key(&edited));
+
+        let mut cleared = request.clone();
+        cleared["variant_overrides"] = json!({});
+        assert!(
+            build_from_request(&cleared)
+                .tree
+                .variant_overrides
+                .is_empty()
+        );
+
+        for absent in ["base_code", "pob_code"] {
+            let mut source_only = request.clone();
+            source_only.as_object_mut().unwrap().remove(absent);
+            assert_eq!(
+                decode_tree(&export(&source_only))["variant_overrides"],
+                json!({"60287": 37397})
+            );
+        }
+        for (request, expected) in [
+            (&request, Some(json!({"60287": 37397}))),
+            (&edited, Some(json!({"60287": 63259, "200": 7}))),
+            (&cleared, None),
+        ] {
+            let exported = export(request);
+            let tree = decode_tree(&exported);
+            assert_eq!(tree.get("variant_overrides"), expected.as_ref());
+            assert_eq!(tree["attribute_choices"], json!({"100": "int"}));
+            let saved = crate::decode_pob_code(&exported).unwrap();
+            let first = crate::select_sets(
+                &saved,
+                &crate::SetSelection {
+                    tree: Some(1),
+                    ..Default::default()
+                },
+            );
+            assert_eq!(
+                crate::xml_build::parse_build(&first)
+                    .unwrap()
+                    .tree
+                    .variant_overrides,
+                [(NodeId(60287), 63259)].into()
+            );
+        }
+
+        let mut structured = edited;
+        structured.as_object_mut().unwrap().remove("base_code");
+        structured.as_object_mut().unwrap().remove("pob_code");
+        assert_eq!(
+            decode_tree(&export(&structured))["variant_overrides"],
+            json!({"60287": 63259, "200": 7})
+        );
+    }
 
     #[test]
     fn retired_tree_cannot_be_masked_by_overrides_or_reintroduced_by_export() {

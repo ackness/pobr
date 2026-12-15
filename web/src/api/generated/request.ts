@@ -53,6 +53,11 @@ allocated_nodes?: Array<number>,
  */
 attribute_choices?: { [key in string]: AttributeChoice },
 /**
+ * Alternate effect IDs keyed by passive node ID. Omission keeps the code's choices;
+ * a supplied map replaces them, including when empty.
+ */
+variant_overrides?: { [key in string]: number },
+/**
  * The skill-group override (manual editing: wholesale replaces them;
  * `None` = keep the code's decoded result).
  */

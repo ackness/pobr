@@ -132,6 +132,10 @@ export type TreeJson = { allocated_nodes: Array<number>, tree_version: string | 
 /**
  * Attribute-choice small nodes (node skill id -> `"str"|"dex"|"int"`).
  */
-attribute_choices: { [key in string]: AttributeChoice }, };
+attribute_choices: { [key in string]: AttributeChoice },
+/**
+ * Alternate effect IDs keyed by passive node ID.
+ */
+variant_overrides?: { [key in string]: number }, };
 
 export type UtilitySlotJson = { slot: string, text: string, active: boolean, };

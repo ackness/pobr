@@ -1829,6 +1829,7 @@ mod shared_build_api_tests {
             tree_version,
             allocated_nodes: &[1, 2, 3],
             attribute_choices: &BTreeMap::new(),
+            variant_overrides: &BTreeMap::new(),
             items: vec![("Ring 1".to_string(), ring.to_string())],
             flasks: Vec::new(),
             jewels: Vec::new(),

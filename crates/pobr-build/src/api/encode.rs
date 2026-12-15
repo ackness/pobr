@@ -336,14 +336,43 @@ where
             .map_err(ApiError::from)?
             .to_string(),
     };
+    // A corrupted base draft falls back to the single-set export.
+    let base_xml = req
+        .base_code
+        .as_deref()
+        .and_then(|code| decode_pob_code(code.trim()).ok());
+    if let Some(base) = &base_xml {
+        crate::xml_build::check_build_trees(base).map_err(ApiError::build_xml)?;
+    }
+    let variant_overrides = match req.variant_overrides {
+        Some(choices) => choices,
+        None => {
+            let source_xml = if base_xml.is_none() && !req.pob_code.trim().is_empty() {
+                Some(
+                    decode_pob_code(req.pob_code.trim())
+                        .map_err(|e| ApiError::decode_error(e.to_string()))?,
+                )
+            } else {
+                None
+            };
+            match base_xml.as_deref().or(source_xml.as_deref()) {
+                Some(source) => crate::xml_build::parse_passive_overrides(source)
+                    .map_err(ApiError::build_xml)?
+                    .variants
+                    .into_iter()
+                    .map(|(node, effect)| (node.0, effect))
+                    .collect(),
+                None => BTreeMap::new(),
+            }
+        }
+    };
     let party = req
         .party
         .clone()
         .or_else(|| {
-            req.base_code
+            base_xml
                 .as_deref()
-                .and_then(|code| decode_pob_code(code).ok())
-                .and_then(|xml| crate::party::parse_party(&xml).ok())
+                .and_then(|xml| crate::party::parse_party(xml).ok())
         })
         .unwrap_or_default();
     let xml = write_build_xml(&XmlInput {
@@ -356,6 +385,7 @@ where
         tree_version: &tree_version,
         allocated_nodes: &allocated_nodes,
         attribute_choices: req.attribute_choices.as_ref().unwrap_or(&empty_choices),
+        variant_overrides: &variant_overrides,
         items,
         flasks: flasks
             .iter()
@@ -383,23 +413,11 @@ where
         notes: req.notes.as_deref(),
         party: &party,
     });
-    // With a base draft, write back the active sets and global fields, preserving
-    // the other loadouts; if the base draft is corrupted, degrade to a
-    // pure-edit-state output (better to lose the other sets than fail the export outright).
-    let xml = match req
-        .base_code
-        .as_deref()
-        .map(str::trim)
-        .filter(|c| !c.is_empty())
-    {
-        Some(code) => match decode_pob_code(code) {
-            Ok(base) => {
-                crate::xml_build::check_build_trees(&base).map_err(ApiError::build_xml)?;
-                crate::xml_merge::merge_preserving_hidden_weapons(&base, &xml, source_weapon_sets)
-                    .map_err(ApiError::bad_request)?
-            }
-            Err(_) => xml,
-        },
+    let xml = match base_xml {
+        Some(base) => {
+            crate::xml_merge::merge_preserving_hidden_weapons(&base, &xml, source_weapon_sets)
+                .map_err(ApiError::bad_request)?
+        }
         None => xml,
     };
     Ok(encode_pob_code(&xml).map_err(|e| format!("encode: {e}"))?)

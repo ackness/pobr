@@ -107,6 +107,12 @@ pub fn build_to_json(build: &Build, xml: &str) -> Result<BuildJson, String> {
                 .iter()
                 .map(|(node, choice)| (node.0, choice.as_str()))
                 .collect(),
+            variant_overrides: build
+                .tree
+                .variant_overrides
+                .iter()
+                .map(|(node, &effect)| (node.0, effect))
+                .collect(),
         },
         items: ItemsJson {
             equipped: raw_items

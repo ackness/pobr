@@ -88,6 +88,8 @@ pub struct XmlInput<'a> {
     pub allocated_nodes: &'a [u32],
     /// Attribute-choice small nodes (node skill id -> `"str"|"dex"|"int"`).
     pub attribute_choices: &'a BTreeMap<u32, String>,
+    /// Alternate effect IDs keyed by passive node ID.
+    pub variant_overrides: &'a BTreeMap<u32, u32>,
     /// `(PoB slot name, raw text)`, e.g. `("Ring 1", "Rarity: ...")`.
     pub items: Vec<(String, String)>,
     /// Equipped flasks/charms, including their selection.
@@ -216,6 +218,18 @@ pub fn write_build_xml(input: &XmlInput<'_>) -> String {
             pick("dex"),
             pick("int"),
         );
+    }
+    if !input.variant_overrides.is_empty() {
+        wln!(w, "      <Overrides>");
+        for (node, effect) in input.variant_overrides {
+            wln!(
+                w,
+                r#"        <VariantOverride nodeId="{}" effectId="{}"/>"#,
+                node,
+                effect
+            );
+        }
+        wln!(w, "      </Overrides>");
     }
     if !socket_lines.is_empty() {
         wln!(w, "      <Sockets>");
@@ -412,6 +426,7 @@ mod tests {
             tree_version: "1_0",
             allocated_nodes: &[],
             attribute_choices: &empty_attrs,
+            variant_overrides: &BTreeMap::new(),
             items: Vec::new(),
             flasks: Vec::new(),
             jewels: Vec::new(),

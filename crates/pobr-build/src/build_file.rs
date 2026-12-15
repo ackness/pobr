@@ -85,6 +85,10 @@ pub struct DecodedTree {
         ts(as = "BTreeMap<String, pobr_data::passive_tree::AttributeChoice>")
     )]
     pub attribute_choices: BTreeMap<u32, &'static str>,
+    /// Alternate effect IDs keyed by passive node ID.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    #[cfg_attr(feature = "ts-rs", ts(as = "Option<BTreeMap<String, u32>>", optional))]
+    pub variant_overrides: BTreeMap<u32, u32>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -394,6 +398,7 @@ fn planner_build<E>(
             allocated_nodes,
             tree_version: None,
             attribute_choices: BTreeMap::new(),
+            variant_overrides: BTreeMap::new(),
         },
         items: DecodedItems {
             equipped: vec![],

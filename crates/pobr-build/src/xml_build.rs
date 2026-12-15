@@ -187,7 +187,10 @@ fn parse_build_with_allocated_nodes_impl(
     )?;
     report.reference_stats = parse_reference_stats(xml, "PlayerStat")?;
     report.minion_reference_stats = parse_reference_stats(xml, "MinionStat")?;
-    let attribute_overrides = parse_attribute_overrides(xml)?;
+    let PassiveOverrides {
+        attributes: attribute_overrides,
+        variants: variant_overrides,
+    } = parse_passive_overrides(xml)?;
     let radius_jewels = parse_radius_jewels(xml, &allocated_set)?;
     let socket_texts = parse_raw_item_texts(xml)?;
     let granted_socket_jewels = parse_socket_node_items(xml)?
@@ -217,6 +220,7 @@ fn parse_build_with_allocated_nodes_impl(
         .with_tree(PassiveTreeSpec {
             allocated_nodes,
             attribute_overrides,
+            variant_overrides,
             ..Default::default()
         })
         .with_tree_version(tree_version);
@@ -881,48 +885,67 @@ fn parse_node_csv(value: &str) -> Vec<NodeId> {
         .collect()
 }
 
-/// Parses the active Spec's `<Overrides><AttributeOverride strNodes/dexNodes/intNodes>`
-/// into a mapping of attribute-choice nodes to their selected attribute (matching PoB2's
-/// `PassiveSpec.lua::SwitchAttributeNode` semantics).
-///
-/// Selects the Spec by `<Tree activeSpec>`, consistent with [`parse_passive_nodes`];
-/// returns an empty map for a build with no Overrides (every attribute-choice node
-/// contributes no attribute).
-fn parse_attribute_overrides(xml: &str) -> Result<HashMap<NodeId, AttributeChoice>, XmlError> {
+#[derive(Default)]
+pub(crate) struct PassiveOverrides {
+    pub(crate) attributes: HashMap<NodeId, AttributeChoice>,
+    pub(crate) variants: HashMap<NodeId, u32>,
+}
+
+/// Reads choices from the active Spec, using the same index as [`parse_passive_nodes`].
+pub(crate) fn parse_passive_overrides(xml: &str) -> Result<PassiveOverrides, XmlError> {
     let mut reader = Reader::from_str(xml);
     reader.config_mut().trim_text(true);
+    reader.config_mut().expand_empty_elements = true;
 
     let mut active_spec: usize = 1;
-    let mut specs: Vec<HashMap<NodeId, AttributeChoice>> = Vec::new();
+    let mut specs: Vec<PassiveOverrides> = Vec::new();
+    let mut parents = Vec::new();
 
     loop {
         match reader.read_event() {
-            Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
+            Ok(Event::Start(e)) => {
                 let name = element_name(&e);
-                if name == "Tree" {
-                    if let Some(v) = attr_value(&e, b"activeSpec")
-                        && let Ok(n) = v.parse::<usize>()
-                        && n >= 1
+                match name.as_str() {
+                    "Tree"
+                        if let Some(v) = attr_value(&e, b"activeSpec")
+                            && let Ok(n) = v.parse::<usize>()
+                            && n >= 1 =>
                     {
                         active_spec = n;
                     }
-                } else if name == "Spec" {
-                    specs.push(HashMap::new());
-                } else if name == "AttributeOverride"
-                    && let Some(current) = specs.last_mut()
-                {
-                    for (attr, choice) in [
-                        (b"strNodes".as_slice(), AttributeChoice::Strength),
-                        (b"dexNodes".as_slice(), AttributeChoice::Dexterity),
-                        (b"intNodes".as_slice(), AttributeChoice::Intelligence),
-                    ] {
-                        if let Some(v) = attr_value(&e, attr) {
-                            for node in parse_node_csv(&v) {
-                                current.insert(node, choice);
+                    "Spec" => specs.push(PassiveOverrides::default()),
+                    "AttributeOverride" if let Some(current) = specs.last_mut() => {
+                        for (attr, choice) in [
+                            (b"strNodes".as_slice(), AttributeChoice::Strength),
+                            (b"dexNodes".as_slice(), AttributeChoice::Dexterity),
+                            (b"intNodes".as_slice(), AttributeChoice::Intelligence),
+                        ] {
+                            if let Some(v) = attr_value(&e, attr) {
+                                for node in parse_node_csv(&v) {
+                                    current.attributes.insert(node, choice);
+                                }
                             }
                         }
                     }
+                    "VariantOverride"
+                        if parents.iter().rev().take(3).map(String::as_str).eq([
+                            "Overrides",
+                            "Spec",
+                            "Tree",
+                        ]) && let Some(current) = specs.last_mut()
+                            && let Some(node) =
+                                attr_value(&e, b"nodeId").and_then(|v| v.parse().ok())
+                            && let Some(effect) =
+                                attr_value(&e, b"effectId").and_then(|v| v.parse().ok()) =>
+                    {
+                        current.variants.insert(NodeId(node), effect);
+                    }
+                    _ => {}
                 }
+                parents.push(name);
+            }
+            Ok(Event::End(_)) => {
+                parents.pop();
             }
             Ok(Event::Eof) => break,
             Err(e) => return Err(XmlError::Parse(e.to_string())),
@@ -931,7 +954,7 @@ fn parse_attribute_overrides(xml: &str) -> Result<HashMap<NodeId, AttributeChoic
     }
 
     if specs.is_empty() {
-        return Ok(HashMap::new());
+        return Ok(PassiveOverrides::default());
     }
     let idx = active_spec.saturating_sub(1).min(specs.len() - 1);
     Ok(specs.swap_remove(idx))
