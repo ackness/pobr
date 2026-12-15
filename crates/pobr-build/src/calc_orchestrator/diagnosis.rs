@@ -477,9 +477,11 @@ pub const READ_UNDER_A_STATE: &[(&str, ReadGate)] = &[
         },
     ),
     (
-        "LifeFlaskAppliesToCompanions",
+        "FlaskLifeRecoveryAppliesToCompanions",
         ReadGate {
-            state: Cow::Borrowed("a Life Flask is equipped and a damageable Companion is modelled"),
+            state: Cow::Borrowed(
+                "a flask that restores Life is equipped and a damageable Companion is modelled",
+            ),
             config_option: None,
         },
     ),

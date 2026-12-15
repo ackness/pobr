@@ -832,7 +832,7 @@ fn every_registered_state_reader_is_inactive_off_and_applied_on() {
             }
             "LifeFlaskCannotBeInstant" => "Recovery from Life Flasks cannot be Instant",
             "Packleader" => "Packleader",
-            "LifeFlaskAppliesToCompanions" => {
+            "FlaskLifeRecoveryAppliesToCompanions" => {
                 "Life Recovery from your Flasks also applies to your Companions"
             }
             "LifeFlaskRecoveryOnlyToPlayer" => {
@@ -889,7 +889,7 @@ fn every_registered_state_reader_is_inactive_off_and_applied_on() {
                 "CannotUseLifeFlasks"
                     | "NonUniqueLifeFlasksConstant"
                     | "LifeFlaskCannotBeInstant"
-                    | "LifeFlaskAppliesToCompanions"
+                    | "FlaskLifeRecoveryAppliesToCompanions"
                     | "LifeFlaskRecoveryOnlyToPlayer"
                     | "LifeFlaskAppliesToMana"
                     | "ManaFlaskAppliesToLife"
@@ -958,7 +958,7 @@ Implicits: 0
                 || (name == "Packleader" && active)
                 || matches!(
                     name,
-                    "LifeFlaskAppliesToCompanions" | "LifeFlaskRecoveryOnlyToPlayer"
+                    "FlaskLifeRecoveryAppliesToCompanions" | "LifeFlaskRecoveryOnlyToPlayer"
                 )
             {
                 r#"<Skill enabled="true"><Gem skillId="WolfPackPlayer" level="19"/></Skill>"#

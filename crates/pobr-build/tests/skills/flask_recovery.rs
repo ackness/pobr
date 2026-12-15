@@ -217,6 +217,70 @@ Implicits: 0
 }
 
 #[test]
+fn azmeri_brew_shares_mana_flask_life_recovery_once_with_companions() {
+    let data = crate::test_data();
+    for (nodes, flask_mod, self_only, uses, share) in [
+        ("60992", "", false, 7.0, None),
+        ("47312", "", false, 7.0, None),
+        ("47312,60992", "", false, 7.0, Some(310.0)),
+        ("47312,60992", "", true, 7.0, Some(310.0)),
+        (
+            "47312,60992",
+            "This Flask cannot be Used but applies its Effect constantly",
+            false,
+            0.0,
+            Some(0.0),
+        ),
+        (
+            "47312,60992",
+            "700% increased Charges used",
+            false,
+            0.0,
+            Some(0.0),
+        ),
+    ] {
+        let build = parse_build(&format!(
+            r#"<PathOfBuilding2>
+<Build level="80" className="Huntress" ascendClassName="Amazon"/>
+<Skills><Skill><Gem skillId="WolfPackPlayer" level="20"/></Skill></Skills>
+<Tree activeSpec="1"><Spec nodes="{nodes}"/></Tree>
+<Items activeItemSet="1"><Item id="1">Rarity: NORMAL
+Ultimate Mana Flask
+Implicits: 0
+{flask_mod}
+</Item><ItemSet id="1"><Slot name="Flask 2" itemId="1" active="false"/></ItemSet></Items>
+</PathOfBuilding2>"#
+        ))
+        .unwrap();
+        let mut options = DataOrchestratorOptions::default();
+        if self_only {
+            options.extra_modifier_texts.push(
+                "Recovery from your Life Flasks cannot be applied to anything other than you"
+                    .into(),
+            );
+        }
+        let session = pobr_build::calculate_with_data_session(&build, data, &options).unwrap();
+        let out = session.output();
+        let stats = &out.utility_stats;
+        // BaseItemTypes: 310 recovery, 75 maximum charges and 10 charges per use.
+        // The seven available uses and six Wolves do not scale this per-Wolf figure.
+        assert_eq!(out.active_minion_limit, 6.0);
+        assert_eq!(stats["Flask2ChargesMax"], 75.0);
+        assert_eq!(stats["Flask2Uses"], uses);
+        assert_eq!(stats["Flask2Recovery"], 310.0);
+        assert_eq!(
+            stats["Flask2LifeRecovery"],
+            if nodes.contains("47312") { 310.0 } else { 0.0 }
+        );
+        assert_eq!(
+            stats.get("Flask2CompanionLifeRecoveryOnUse").copied(),
+            share,
+            "nodes={nodes}, flask modifier={flask_mod}, self-only={self_only}"
+        );
+    }
+}
+
+#[test]
 fn unselected_flask_without_constant_effect_is_not_an_applied_payload() {
     let data = crate::test_data();
     let build = parse_build(

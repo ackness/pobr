@@ -644,15 +644,16 @@ pub fn calculate(env: &mut Env) {
             );
         }
         let is_life = item.base.life > 0.0;
-        if is_life
+        let mana_recovers_life = item.base.mana > 0.0 && db.flag(cfg, "ManaFlaskAppliesToLife");
+        if (is_life || mana_recovers_life)
             && env
                 .minions
                 .iter()
                 .any(|actor| actor.is_companion && !actor.is_undamageable)
-            && db.flag(cfg, "LifeFlaskAppliesToCompanions")
+            && db.flag(cfg, "FlaskLifeRecoveryAppliesToCompanions")
         {
             let eligible = f64::from(
-                !db.flag(cfg, "LifeFlaskRecoveryOnlyToPlayer")
+                (!is_life || !db.flag(cfg, "LifeFlaskRecoveryOnlyToPlayer"))
                     && can_use
                     && charges_max >= charges_used,
             );
@@ -796,10 +797,7 @@ pub fn calculate(env: &mut Env) {
                 "Mana",
                 item.base.life > 0.0 && db.flag(cfg, "LifeFlaskAppliesToMana"),
             ),
-            (
-                "Life",
-                item.base.mana > 0.0 && db.flag(cfg, "ManaFlaskAppliesToLife"),
-            ),
+            ("Life", mana_recovers_life),
         ] {
             let applies = applies && can_recover(db, cfg, receiver);
             let receiver_rate = if applies {

@@ -12846,12 +12846,12 @@
     {
       "id": "life_flask_recovery_applies_to_companions",
       "pattern": "life recovery from your flasks also applies to your companions",
-      "mods": [{ "name": "LifeFlaskAppliesToCompanions", "type": "FLAG", "value": true }],
+      "mods": [{ "name": "FlaskLifeRecoveryAppliesToCompanions", "type": "FLAG", "value": true }],
       "verified": false,
       "batch": "S2",
       "exporter": "absent",
       "game_source": "life_recovery_from_flasks_applies_to_companions; PassiveSkills: companions3 (60992, Nurturing Guardian)",
-      "source_note": "Shows the source Life Flask's recovery per use for each eligible Companion, before recipient-specific modifiers. A use requires a usable flask with sufficient maximum charges.",
+      "source_note": "Shares the original recovery per use of each flask that restores Life, including Mana Flasks with node 47312. Each eligible Companion receives one share before recipient-specific modifiers.",
       "examples": ["Life Recovery from your Flasks also applies to your Companions"]
     },
     {
