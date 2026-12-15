@@ -1,10 +1,10 @@
 """PoB2 build code decoding and XML metadata extraction.
 
-Shared layer of `examples/demo-bd-test/tools/make_fixture.py`: URL-safe
-Base64(zlib(XML)) decoding matches pobr-build::decode_pob_code (tolerant
-padding, zlib inflate).
+URL-safe Base64(zlib(XML)) decoding matches pobr-build::decode_pob_code
+(tolerant padding, zlib inflate).
 """
 import base64
+import re
 import xml.etree.ElementTree as ET
 import zlib
 
@@ -13,6 +13,16 @@ def decode_pob_code(code: str) -> bytes:
     code = code.strip()
     pad = "=" * (-len(code) % 4)
     return zlib.decompress(base64.urlsafe_b64decode(code + pad))
+
+
+def export_tree_version(root):
+    tree = root.find("Tree")
+    specs = tree.findall("Spec") if tree is not None else []
+    active = int(tree.get("activeSpec", "1")) - 1 if specs else -1
+    version = specs[active].get("treeVersion", "") if 0 <= active < len(specs) else ""
+    if not re.fullmatch(r"\d+(?:_\d+)+", version):
+        raise ValueError("export has no usable game tree version")
+    return version
 
 
 def extract_meta(xml_bytes: bytes) -> dict:

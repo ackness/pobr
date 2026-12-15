@@ -9,6 +9,7 @@ import re
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from devtools import e2e
 
@@ -113,13 +114,23 @@ class TierTests(unittest.TestCase):
         self.assertTrue(all(re.escape(f"{stem}.spec.ts") in grep for stem in readers), (name, readers))
 
     def test_build_fixtures_run_their_spec_readers(self):
-        # A build that specs import runs those specs.
-        name = "examples/demo-bd-test/builds/monk-invoker-frost-bomb/code.txt"
-        grep = main_grep(affected(name))
-        for stem in sorted(e2e.spec_inputs(E2E)[name]):
-            self.assertIn(re.escape(f"{stem}.spec.ts"), grep)
-        # Docs beside the builds stay documentation.
-        self.assertEqual(affected("examples/demo-bd-test/builds/druid-oracle-comet/notes.md").suites, ())
+        name = "examples/reference-builds/current/builds/example/code.txt"
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            specs = root / "web/e2e"
+            specs.mkdir(parents=True)
+            for stem in ("import", "edit"):
+                (specs / f"{stem}.spec.ts").write_text(f"const fixture = '../../{name}';")
+            code = root / name
+            code.parent.mkdir(parents=True)
+            code.write_text("synthetic code")
+            with patch.object(e2e, "ROOT", root):
+                inputs = e2e.spec_inputs(specs)
+            self.assertEqual(inputs[name], {"import", "edit"})
+            grep = main_grep(e2e.select("affected", [name], e2e.spec_stems(specs), inputs))
+            for stem in inputs[name]:
+                self.assertIn(re.escape(f"{stem}.spec.ts"), grep)
+        self.assertEqual(affected(str(Path(name).with_name("notes.md"))).suites, ())
 
     def test_grep_matches_whole_file_names_only(self):
         pattern = re.compile(e2e.grep_for(("tree-convert",), STEMS))

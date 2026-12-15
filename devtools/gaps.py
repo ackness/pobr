@@ -1,4 +1,4 @@
-"""Rank game-text gaps, or research one line, without consulting holdout or PoB2.
+"""Rank game-text gaps, or research one line, from game data and the current corpus.
 
     mise run gaps [--json FILE] [--limit N] [--kind unique|passive|mods|...] [--all]
     mise run gap "<template or text>"
@@ -53,7 +53,7 @@ def classify(status, vendor_status, ledger=False):
 
 
 def collect_usage(binary, refresh=False, jobs=3):
-    """Only the two worked sets, through triage's collector; no oracle required."""
+    """Read the current corpus through triage's collector; no oracle required."""
     found = triage.build_dirs(triage.DEFAULT_SETS)
     token = triage.usage_token(binary)
     results, failures = [], []

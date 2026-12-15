@@ -14,7 +14,7 @@ import sys
 import tempfile
 import uuid
 
-from . import ROOT, config_relevance
+from . import CURRENT_BUILDS, ROOT, config_relevance
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 from pipeline.runtime import data_bundle
@@ -23,7 +23,6 @@ from pipeline.runtime.data_snapshot import workspace_lock
 
 CONFIG = "web/src/lib/configGameRelevance.json"
 SNAPSHOT = "examples/output-snapshot.json"
-CORPORA = ("examples/demo-bd-test/builds", "examples/reference-builds/tuned/builds")
 
 
 def read_json(path):
@@ -68,7 +67,7 @@ def source_fingerprints(root):
         "data/CURRENT", CONFIG, SNAPSHOT,
         "devtools/config_relevance.py", "devtools/data_migrate.py",
     )}
-    for directory in ("crates", "examples"):
+    for directory in ("crates", CURRENT_BUILDS):
         paths.update(path for path in (root / directory).rglob("*")
                      if path.is_file() and (path.suffix in {".rs", ".toml", ".json"}
                                            or path.name in {"code.txt", "decoded.xml"}))
@@ -110,9 +109,9 @@ def validate_l2(root, raw, candidate, identity):
     before = read_json(root / SNAPSHOT)
     for snapshot in (before, candidate):
         validate_snapshot(snapshot)
-    expected_builds = {path.parent.relative_to(root).as_posix() for corpus in CORPORA
-                       for path in (root / corpus).glob("*/code.txt")}
-    if any(not list((root / corpus).glob("*/code.txt")) for corpus in CORPORA):
+    expected_builds = {path.parent.relative_to(root).as_posix()
+                       for path in (root / CURRENT_BUILDS).glob("*/code.txt") if path.is_file()}
+    if not expected_builds:
         raise ValueError("missing L2 corpus")
     if set(candidate["builds"]) != expected_builds:
         raise ValueError("incomplete L2 collection")
@@ -153,9 +152,9 @@ def collect(root, out, skip, run=subprocess.run):
               "manual_review": [
                   "Review every draft; this command never applies or accepts it.",
                   "When L2 outputs change, attribute every row before adopting drafts/output-snapshot.json; zero-diff locks need no re-record.",
-                  "Check inline data assertions, WASM translation canaries and inherited fallbacks.",
-                  "For a new patch family, check tree_version and compatibility labels; do not guess them.",
-                  "Keep PoB2 references and historical Web fixtures bound to their original identities.",
+                  "Check inline data assertions and WASM translation canaries.",
+                  "For a new patch family, verify the passive tree version against the game data.",
+                  "Keep PoB2 references bound to their original identities.",
                   "Run data:accept and exact-head full CI after reviewed edits.",
               ]}
 

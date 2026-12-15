@@ -4,7 +4,7 @@
 
 Runs the parity engine (`pobr-parity calculate-build --breakdown all --json
 --reference-basis --usage`) and the PoB2 oracle once for each build of the
-sets, the benchmark and tuned sets by default, several builds at a time. Each
+current corpus by default, several builds at a time. Each
 reference row that differs falls in one class by what the pinned PoB2 says
 today:
 
@@ -36,8 +36,7 @@ two sides calculate at another level or quality, which change a buff, aura or
 curse without any of the above. Fix what several builds share
 first, then rerun.
 
-The holdout set is only measured (`mise run accuracy`), never triaged. The
-oracle's results share `mise run compare`'s cache, so a build triaged once
+The oracle's results share `mise run compare`'s cache, so a build triaged once
 compares at once. Standard library only.
 """
 
@@ -53,12 +52,12 @@ import subprocess
 import sys
 import tempfile
 
-from . import compare_build as compare, lookup
+from . import CURRENT_BUILDS, compare_build as compare, lookup
 from .worktree import checkout
 
 REPO = checkout() or Path.cwd()
 
-DEFAULT_SETS = ("examples/wasm-benchmark/builds", "examples/reference-builds/tuned/builds")
+DEFAULT_SETS = (CURRENT_BUILDS,)
 KNOWN_DIFFERENCES = REPO / "devs/scripts/known-differences.json"
 # The bases whose granted skill reserves no Spirit (game table ItemInherentSkills).
 RESERVATION_FREE_FILE = "item_granted_skills.json"
@@ -648,13 +647,11 @@ def build_dirs(paths) -> list:
     for raw in paths:
         path = Path(raw)
         path = path if path.is_absolute() else REPO / path
-        if "holdout" in path.parts:
-            raise SystemExit("triage: the holdout set is only measured (`mise run accuracy`); "
-                             "triage the benchmark and tuned sets")
         if (path / "code.txt").is_file():
-            found.append((str(path.parent.relative_to(REPO)), path))
+            parent = path.parent
+            found.append((str(parent.relative_to(REPO) if parent.is_relative_to(REPO) else parent), path))
         elif path.is_dir():
-            found += [(raw, folder) for folder in sorted(path.iterdir())
+            found += [(str(raw), folder) for folder in sorted(path.iterdir())
                       if (folder / "code.txt").is_file()]
         else:
             raise SystemExit(f"triage: {raw}: no such set or build directory")
@@ -1018,7 +1015,7 @@ def main(argv=None, *, prepare=None) -> int:
         description="Every worked build against its reference and the pinned PoB2 at once: "
                     "which differing rows are the engine's, and what explains them across builds.")
     parser.add_argument("paths", nargs="*", default=list(DEFAULT_SETS),
-                        help="build sets or build directories (default: the benchmark and tuned sets)")
+                        help="build sets or build directories (default: the current reference corpus)")
     parser.add_argument("--jobs", type=int, default=min(8, os.cpu_count() or 4),
                         help="builds calculated at a time")
     parser.add_argument("--refresh", action="store_true",

@@ -94,7 +94,7 @@ def write_synthetic_snapshot(out_data, out_web_pack, out_relevance, *, patch="0.
     Path(out_relevance).write_bytes(json.dumps(rel_doc, sort_keys=True, indent=2).encode("utf-8") + b"\n")
 
 
-BUILD = "examples/demo-bd-test/builds/b1"
+BUILD = "examples/reference-builds/current/builds/b1"
 L2_BASELINE = {"runtime_identity": "0" * 64, "engine_version": "0.0.58"}
 
 

@@ -1,7 +1,6 @@
 """Collect build codes for the accuracy report from the public poe.ninja index.
 
-    mise run builds:fetch .cache/reference-tuned --pick first
-    mise run builds:fetch .cache/reference-holdout --pick last
+    mise run builds:fetch .cache/reference-sample --pick first
 
 One character per ascendancy of the latest softcore league: the index's rows for
 that ascendancy sorted by (account, character), without the characters a
@@ -12,7 +11,7 @@ recorded as a failure and not replaced.
 
 Requires Python 3 and curl. `<set>/selection.json` records the league, the
 snapshot and every candidate; `<set>/builds/<name>/` holds `code.txt` and
-`meta.json` in the layout of `examples/wasm-benchmark/builds`.
+`meta.json`.
 """
 import binascii
 import json
@@ -24,17 +23,17 @@ from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlencode
 
-from . import ROOT, ninja_api as ninja
+from . import CURRENT_BUILDS, ROOT, ninja_api as ninja
 from .pobcode import decode_pob_code
 
 BASE_CLASSES = frozenset(base for base, _ in ninja.REPRESENTATIVES)
 PICKS = ("first", "last")
 
 
-def committed_characters(examples):
-    """(account, character) of every build already under `examples/`."""
+def committed_characters(builds):
+    """(account, character) of every build in the supplied corpus."""
     taken = set()
-    for meta in sorted(examples.glob("**/builds/*/meta.json")):
+    for meta in sorted(builds.glob("*/meta.json")):
         source = json.loads(meta.read_text()).get("source") or {}
         if source.get("account") and source.get("character"):
             taken.add((source["account"], source["character"]))
@@ -99,9 +98,10 @@ def collect(args):
     else:
         if manifest_path.exists():
             raise ValueError(f"{manifest_path} exists; --replay re-fetches what it records")
-        if not (ROOT / "examples/reference-builds").is_dir():
-            raise ValueError("live selection must run from a PoBR checkout to exclude existing fixtures")
-        manifest = discover(args.pick, args.timeout, committed_characters(ROOT / "examples"))
+        builds = ROOT / CURRENT_BUILDS
+        if not builds.is_dir():
+            raise ValueError(f"live selection requires the current corpus: {CURRENT_BUILDS}")
+        manifest = discover(args.pick, args.timeout, committed_characters(builds))
     fetched_at = datetime.now(UTC).isoformat(timespec="seconds")
     manifest["fetched_at"] = fetched_at
     manifest["failures"] = [f for f in manifest["failures"] if "candidate" not in f]
@@ -130,7 +130,7 @@ def collect(args):
 
 
 def add_arguments(parser):
-    parser.add_argument("set", type=Path, help="Directory of the set, e.g. examples/reference-builds/tuned")
+    parser.add_argument("set", type=Path, help="Output directory for the sample, e.g. .cache/reference-sample")
     parser.add_argument("--pick", choices=PICKS, default="first",
                         help="Which of an ascendancy's free rows to take")
     parser.add_argument("--replay", action="store_true",

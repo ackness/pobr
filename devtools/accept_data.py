@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Accept a new data patch: version smoke, L2 corpus, strict display audit and browser smoke.
+"""Accept a new data patch: package smoke, current corpus, strict display audit and browser smoke.
 
   mise run data:accept [--skip multi-version|corpus|display|e2e] ...
 
@@ -8,34 +8,20 @@ numbers or writing snapshots; L2 attribution and full release E2E remain separat
 """
 
 import argparse
-import json
 import os
-from pathlib import Path
 import subprocess
 import time
 
-from . import ROOT, e2e
-from .triage import build_dirs
+from . import CURRENT_BUILDS, ROOT, e2e
 
 
 STEPS = ("multi-version", "corpus", "display", "e2e")
 
 
 def corpus_codes(root):
-    # The snapshot owns the L2 corpus selection; include newly added builds too.
-    snapshot = json.loads((root / "examples/output-snapshot.json").read_text(encoding="utf-8"))
-    corpora = sorted({Path(name).parent for name in snapshot["builds"]})
-    if not corpora:
-        raise ValueError("the L2 snapshot has no corpora")
-    codes = []
-    for corpus in corpora:
-        try:
-            found = build_dirs([str(root / corpus)])
-        except SystemExit as error:
-            raise ValueError(str(error)) from error
-        if not found:
-            raise ValueError(f"empty L2 corpus: {corpus}")
-        codes.extend(folder / "code.txt" for _, folder in found)
+    codes = sorted(path for path in (root / CURRENT_BUILDS).glob("*/code.txt") if path.is_file())
+    if not codes:
+        raise ValueError(f"no build codes in {CURRENT_BUILDS}")
     return codes
 
 

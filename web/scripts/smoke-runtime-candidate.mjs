@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
+import { buildCodePath, probeBuilds } from './current-builds.mjs';
 import { snapshotFiles } from './sync-data.mjs';
 import { sha256 } from './wasm-build-inputs.mjs';
 
@@ -17,7 +18,6 @@ const object = value => value !== null && typeof value === 'object' && !Array.is
 // The materializer's small bundle receipt uses sorted-key, compact UTF-8 JSON.
 const canonical = value => JSON.stringify(value, (_, item) => object(item)
   ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) : item);
-const workedBuilds = ['monk-invoker-frost-bomb', 'mercenary-tactician-wolf-pack', 'ranger-deadeye-explosive-grenade'];
 // Deliberately outside game modifier grammar; this must remain a dropped input.
 const unsupportedSentinel = 'POBR_SYNTHETIC_RUNTIME_CANDIDATE_UNSUPPORTED_7B21A6CF_DO_NOT_MODEL';
 const savedSentinelDiagnostic = `Config: ${unsupportedSentinel}`;
@@ -242,10 +242,11 @@ export async function smokeRuntimeCandidate({ package: packageDir, data, expecte
   const initialHead = head();
   const packageDirectory = stamp(noSymlinks(packageRoot));
   const inputs = inputReader();
-  const codeFiles = ['web/scripts/smoke-runtime-candidate.mjs', 'web/scripts/sync-data.mjs', 'web/scripts/wasm-build-inputs.mjs', 'web/src/api/types.ts'];
+  const codeFiles = ['web/scripts/smoke-runtime-candidate.mjs', 'web/scripts/current-builds.mjs',
+    'web/scripts/sync-data.mjs', 'web/scripts/wasm-build-inputs.mjs', 'web/src/api/types.ts'];
   const code = Object.fromEntries(codeFiles.map(name => [name, sha256(inputs.read(join(repo, name)))]));
-  const workedRequests = workedBuilds.map(name => {
-    const source = `examples/demo-bd-test/builds/${name}/code.txt`;
+  const workedRequests = probeBuilds.map(name => {
+    const source = buildCodePath(name);
     const bytes = inputs.read(join(repo, source));
     const pob_code = bytes.toString('utf8').trim();
     assert.ok(pob_code.length, `Empty worked build: ${name}`);

@@ -100,9 +100,10 @@ def collect(args):
 
 
 def add_arguments(parser):
+    cache = ROOT / ".cache/ninja-benchmarks"
     parser.add_argument("--selection-file", type=Path, help="Replay a recorded pinned snapshot and candidates")
     parser.add_argument("--selection", choices=[ninja.SELECTION], default=ninja.SELECTION)
     parser.add_argument("--timeout", type=int, default=30, help="Finite per-request timeout in seconds")
-    parser.add_argument("--output", type=Path, default=ROOT / "examples/wasm-benchmark/builds")
-    parser.add_argument("--cache", type=Path, default=ROOT / ".cache/ninja-benchmarks")
-    parser.add_argument("--manifest", type=Path, default=ROOT / "examples/wasm-benchmark/selection.json")
+    parser.add_argument("--output", type=Path, default=cache / "builds", help="Fixture directory (default: .cache/ninja-benchmarks/builds)")
+    parser.add_argument("--cache", type=Path, default=cache)
+    parser.add_argument("--manifest", type=Path, default=cache / "selection.json", help="Selection report (default: .cache/ninja-benchmarks/selection.json)")

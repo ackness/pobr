@@ -2,7 +2,6 @@
 
 import contextlib
 import io
-import json
 import os
 from pathlib import Path
 import subprocess
@@ -18,15 +17,11 @@ class AcceptanceTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
-        self.corpus = "examples/demo/builds"
+        self.corpus = "examples/reference-builds/current/builds"
         for name in ("b", "a"):
             code = self.root / self.corpus / name / "code.txt"
             code.parent.mkdir(parents=True)
             code.write_text("code", encoding="utf-8")
-        snapshot = self.root / "examples/output-snapshot.json"
-        # A new build absent from the recorded snapshot still has to compute.
-        snapshot.write_text(json.dumps({"builds": {f"{self.corpus}/a": {}}}), encoding="utf-8")
-        self.snapshot = snapshot
         self.calls = []
         self.failures = {}
         for method in ("node_modules", "data", "wasm"):
@@ -117,28 +112,27 @@ class AcceptanceTests(unittest.TestCase):
         ])
 
     def test_empty_or_missing_corpus_fails_both_corpus_steps(self):
-        for contents in ({"builds": {}}, {"builds": {"examples/missing/builds/a": {}}}):
-            with self.subTest(contents=contents):
-                self.snapshot.write_text(json.dumps(contents), encoding="utf-8")
+        corpus = self.root / self.corpus
+        for code in corpus.glob("*/code.txt"):
+            code.unlink()
+            code.parent.rmdir()
+        for missing in (False, True):
+            with self.subTest(missing=missing):
+                if missing:
+                    corpus.rmdir()
                 code, output = self.accept()
                 self.assertEqual(code, 1)
                 self.assertIn("| corpus | FAIL |", output)
                 self.assertIn("| display | FAIL |", output)
                 self.assertIn("| e2e | PASS |", output)
+                self.assertIn(f"no build codes in {self.corpus}", output)
 
-    def test_holdout_corpus_is_rejected_before_calculation_or_display(self):
-        holdout = "examples/reference-builds/holdout/builds/a"
-        code = self.root / holdout / "code.txt"
-        code.parent.mkdir(parents=True)
-        code.write_text("code", encoding="utf-8")
-        self.snapshot.write_text(json.dumps({"builds": {holdout: {}}}), encoding="utf-8")
-        result, output = self.accept()
-        self.assertEqual(result, 1)
-        self.assertIn("holdout set is only measured", output)
-        self.assertIn("| corpus | FAIL |", output)
-        self.assertIn("| display | FAIL |", output)
-        self.assertFalse(any("calculate-build" in command or "audit:display" in command
-                             for command, _ in self.calls))
+    def test_builds_outside_current_corpus_are_excluded(self):
+        other = self.root / "examples/reference-builds/external/builds/extra/code.txt"
+        other.parent.mkdir(parents=True)
+        other.write_text("external code", encoding="utf-8")
+        self.assertEqual(self.accept()[0], 0)
+        self.assertNotIn("extra/code.txt", str(self.calls))
 
     def test_skip_does_not_hide_other_failures(self):
         self.failures = {"calculate-build": 1}

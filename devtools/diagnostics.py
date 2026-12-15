@@ -28,7 +28,7 @@ USAGE = {
     "lookup": "mise run lookup <skill id | stat id | base item | passive node | unique> [--level N] [--version V]",
     "diagnose": "mise run diagnose <build dir | code file | committed build name fragment>",
     "compare": "mise run compare <build dir | code file | committed build name fragment> [Stat ...] [--refresh]",
-    "accuracy": "mise run accuracy [dir of */code.txt; default: totals of every committed set]",
+    "accuracy": "mise run accuracy [dir of */code.txt; default: the current reference corpus]",
     "diff": "mise run data:diff <verA> <verB> [--domain tree|mods|bases|skill_levels|skill_stats|special_mods|uniques] [--limit N]",
     "snapshot:report": "mise run snapshot:<record|report>",
     "snapshot:record": "mise run snapshot:<record|report>",

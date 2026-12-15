@@ -246,7 +246,7 @@ class ExternalDataShardTests(unittest.TestCase):
         workflow = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
         web_job = workflow.split("\n  web:\n", 1)[1].split("\n  runtime:\n", 1)[0]
         audit = web_job.split("- name: Strict display audit\n", 1)[1].split("      - name:", 1)[0]
-        command = "node web/scripts/display-audit.mjs --strict examples/demo-bd-test/builds examples/reference-builds/tuned/builds examples/wasm-benchmark/builds"
+        command = "node web/scripts/display-audit.mjs --strict examples/reference-builds/current/builds"
         self.assertIn(command, audit)
         self.assertIn('>> "$GITHUB_STEP_SUMMARY"', audit)
         self.assertLess(web_job.index(command), web_job.index("- name: Upload dist for deploy"))
@@ -263,7 +263,7 @@ class ExternalDataShardTests(unittest.TestCase):
         for cmd in ("pnpm i18n:check", "pnpm typecheck", "pnpm test", "pnpm test:worker"):
             self.assertLess(web_job.index(cmd), prepare_pos, cmd)
         self.assertIn(
-            "node web/scripts/display-audit.mjs --strict examples/demo-bd-test/builds examples/reference-builds/tuned/builds examples/wasm-benchmark/builds",
+            "node web/scripts/display-audit.mjs --strict examples/reference-builds/current/builds",
             web_job,
         )
         self.assertIn("pnpm exec playwright test --grep @smoke", web_job)

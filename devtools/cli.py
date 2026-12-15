@@ -16,7 +16,7 @@ COMMANDS = {
     "check-pr": ("devtools.check_pr", "Run offline local PR checks plus affected-crate Rust tests"),
     "e2e": ("devtools.e2e", "Run tiered local Playwright suites"),
     "web-preview": ("devtools.web_preview", "Build and serve the local Web preview or Cloudflare tunnel"),
-    "data:accept": ("devtools.accept_data", "Run post-bump acceptance checks (multi-version, corpus, display, smoke)"),
+    "data:accept": ("devtools.accept_data", "Run post-bump acceptance checks (package, current corpus, display, browser smoke)"),
     "data:migrate": ("devtools.data_migrate", "Collect data migration measurements and review-only drafts"),
     "patch:status": ("devtools.patch_status", "Read-only cross-repository patch handoff evidence"),
     "patch:sync": ("devtools.patch_sync", "Build a candidate v3 lock and offline runtime snapshot in .cache/"),
@@ -65,7 +65,8 @@ def main(argv=None):
         mode.set_defaults(collect=module.collect)
         if module is ingest:
             mode.add_argument("character_json", type=Path)
-            mode.add_argument("--output", type=Path, default=ROOT / "examples/demo-bd-test/builds")
+            mode.add_argument("--output", type=Path, default=ROOT / ".cache/ninja-ingest/builds",
+                              help="Fixture directory (default: .cache/ninja-ingest/builds)")
         else:
             module.add_arguments(mode)
     for name, (_, summary) in COMMANDS.items():

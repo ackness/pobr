@@ -117,6 +117,14 @@ def read_json(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def active_tree_version(data):
+    path = data / "overlay/passive_jewels.json"
+    version = read_json(path).get("tree_version")
+    if not isinstance(version, str) or not re.fullmatch(r"\d+(?:_\d+)+", version):
+        raise ValueError(f"missing or invalid tree_version in {path}")
+    return version
+
+
 def vendor_metadata(vendor):
     """Read identities and weapon-requirement text from the generated gem table.
 
@@ -295,12 +303,12 @@ def item_text(base):
     return "\n" + "\n".join([*lines, "Implicits: 0"]) + "\n"
 
 
-def synthetic_xml(case, bases):
+def synthetic_xml(case, bases, tree_version):
     root = ET.Element("PathOfBuilding2")
     ET.SubElement(root, "Build", {"level": "90", "className": "Witch", "ascendClassName": "None",
         "mainSocketGroup": "1", "targetVersion": "0_1", "viewMode": "TREE", "characterLevelAutoMode": "false"})
     tree = ET.SubElement(root, "Tree", {"activeSpec": "1"})
-    ET.SubElement(tree, "Spec", {"treeVersion": "0_5", "classId": "1", "classInternalId": "1",
+    ET.SubElement(tree, "Spec", {"treeVersion": tree_version, "classId": "1", "classInternalId": "1",
                                "ascendClassId": "0", "nodes": ""})
     skills = ET.SubElement(root, "Skills", {"activeSkillSet": "1", "defaultGemLevel": "normalMaximum"})
     skill_set = ET.SubElement(skills, "SkillSet", {"id": "1"})
@@ -483,11 +491,11 @@ def classify(expected, pobr, pob2, case=None):
     return ("differs" if differences else "agree"), differences, None
 
 
-def measure(case, bases, binary, commit, wrapper, refresh):
+def measure(case, bases, tree_version, binary, commit, wrapper, refresh):
     row = {k: v for k, v in case.items() if k not in {"gem", "oracle_gem"}}
     row.update(pobr=None, pob2=None, classification="error", differing_metrics=[], reasons=[])
     try:
-        xml, equipment = synthetic_xml(case, bases)
+        xml, equipment = synthetic_xml(case, bases, tree_version)
         key = cache_key(xml, commit, wrapper)
         folder = CACHE / key
         folder.mkdir(parents=True, exist_ok=True)
@@ -613,6 +621,7 @@ def main(argv=None, *, prepare=None):
     root = Path(os.environ.get("POBR_DATA_ROOT") or REPO / "data").resolve()
     version = os.environ.get("POBR_DATA_VERSION") or (root / "CURRENT").read_text().strip()
     directory = root / version
+    tree_version = active_tree_version(directory)
     if not (VENDOR / "src/HeadlessWrapper.lua").is_file():
         parser.error("missing pinned PoB2 checkout; run mise run vendor")
     commit = run(["git", "-C", str(VENDOR), "rev-parse", "HEAD"]).strip()
@@ -643,7 +652,7 @@ def main(argv=None, *, prepare=None):
     started = time.monotonic()
     rows = []
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        futures = [pool.submit(measure, case, bases, binary, commit, wrapper, args.refresh) for case in cases]
+        futures = [pool.submit(measure, case, bases, tree_version, binary, commit, wrapper, args.refresh) for case in cases]
         for future in as_completed(futures):
             rows.append(future.result())
             if len(rows) % 25 == 0 or len(rows) == len(cases):
