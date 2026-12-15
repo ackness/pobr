@@ -687,6 +687,7 @@ pub(super) fn inject_main_skill_mods(
     context: &mut CalculationContext,
     session: &mut SourceWriter,
     ctx: &StageCtx<'_>,
+    passive_charge_double_chance: f64,
 ) {
     let (build, data, options) = (ctx.scope.build, ctx.scope.data, ctx.options);
     let main_skill = &ctx.main.main_skill;
@@ -735,7 +736,10 @@ pub(super) fn inject_main_skill_mods(
             data,
             skill_id,
             ctx.main.main_stat_set_index,
-            super::skill::resolve::gemling_quality_flag(build, data),
+            super::skill::mods::SkillModifierOptions {
+                use_alt_quality: super::skill::resolve::gemling_quality_flag(build, data),
+                passive_charge_double_chance,
+            },
         ));
         session.add_modifiers(super::skill::mods::skill_timing_modifiers(
             data,
@@ -1573,7 +1577,7 @@ fn add_config_lines(
 pub(super) fn stage_inject_passives(
     session: &mut SourceWriter,
     ctx: &StageCtx<'_>,
-) -> Result<(), BuildError> {
+) -> Result<f64, BuildError> {
     let (build, data) = (ctx.scope.build, ctx.scope.data);
     // 3. Passive tree: NodeId → node mod text (node-level attribution).
     let mut unsupported = Vec::new();
@@ -1593,15 +1597,28 @@ pub(super) fn stage_inject_passives(
     // gives the same diagnostics.
     unsupported.sort_by_key(|(node, _)| *node);
     let tree_nodes = &data.passive_nodes;
+    let spiral_volley = matches!(ctx.main.main_skill, Some((_, _, "SpiralVolleyPlayer")));
+    let mut charge_double_chance = 0.0;
     for (node, line) in unsupported {
         let ascendancy = tree_nodes
             .get(&node)
             .is_some_and(|def| def.ascendancy_id.is_some());
         let source = pobr_rules::ingest::passive::node_source(node, ascendancy);
-        // A gem level or quality bonus is read from the node's text
-        // (`gem_property_bonuses`), whether or not a rule parses it, and so is
-        // what the node says about the socket it holds.
-        if parse_gem_property_bonus(&line).is_some() {
+        // Thrilling Chase uses chance_%_to_double_effect_of_removing_frenzy_charges.
+        // Add it to the gem and support chances before mapping Spiral Volley's stats.
+        if spiral_volley
+            && let Some(chance) = pobr_data::text::strip_display_markup(&line)
+                .strip_prefix("Benefits from consuming Frenzy Charges for your Skills have ")
+                .and_then(|text| text.strip_suffix("% chance to be doubled"))
+                .and_then(|text| text.parse::<u32>().ok())
+        {
+            charge_double_chance += f64::from(chance);
+            session.note_line(
+                &source,
+                &line,
+                LineFate::ReadBy("Spiral Volley charge benefits"),
+            );
+        } else if parse_gem_property_bonus(&line).is_some() {
             session.note_line(&source, &line, LineFate::ReadBy(GEM_PROPERTY_READER));
         } else if super::collect::is_socket_line(&line) {
             let reader = super::collect::SOCKETED_JEWEL_READER;
@@ -1653,7 +1670,7 @@ pub(super) fn stage_inject_passives(
     //     (CalcPerform.lua:66-76; see the keystone_merge.rs module doc for the
     //     tree-path modelling difference).
     session.set_keystone_mods(keystone_mod_map(data, &passive_nodes));
-    Ok(())
+    Ok(charge_double_chance)
 }
 
 /// 6. Inject extra global texts (campaign rewards / debug overrides).

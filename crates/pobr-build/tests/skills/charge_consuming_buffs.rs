@@ -6,13 +6,16 @@
 //! Charge the character has, so a character using Power Charges gains 15% per
 //! charge, and one without charges gains nothing.
 
-use pobr_build::{BuildData, DataOrchestratorOptions, calculate_with_data, parse_build};
+use pobr_build::{
+    BuildData, DataOrchestratorOptions, calculate_with_data, calculate_with_data_session,
+    parse_build,
+};
 
 const FIREBALL: &str = r#"<Gem gemId="Metadata/Items/Gem/SkillGemFireball" skillId="FireballPlayer" nameSpec="Fireball" level="20" quality="0" enabled="true"/>"#;
 const BONESTORM: &str = r#"<Gem gemId="Metadata/Items/Gem/SkillGemBonestorm" skillId="BonestormPlayer" nameSpec="Bonestorm" level="20" quality="0" enabled="true"/>"#;
 const PINNACLE: &str = r#"<Gem gemId="Metadata/Items/Gem/SkillGemPinnacleOfPower" skillId="PinnacleOfPowerPlayer" nameSpec="Pinnacle of Power" level="20" quality="0" enabled="true"/>"#;
-/// "Benefits from consuming Charges for Supported Skill have 20% chance to be
-/// doubled" (`chance_%_to_double_effect_of_removing_charges = 20`).
+/// "Benefits from consuming Charges for Supported Skill have 25% chance to be
+/// doubled" (`chance_%_to_double_effect_of_removing_charges = 25`).
 const HEIGHTENED_CHARGES: &str = r#"<Gem gemId="Metadata/Items/Gem/SupportGemTwofold" skillId="SupportHeightenedChargesPlayer" nameSpec="Heightened Charges" level="1" quality="0" enabled="true"/>"#;
 const INHIBITOR: &str = r#"<Gem gemId="Metadata/Items/Gem/SupportGemInhibitor" skillId="SupportChargeInhibitionPlayer" nameSpec="Inhibitor" level="1" quality="0" enabled="true"/>"#;
 
@@ -156,20 +159,36 @@ fn weapon_output(
     gems: &str,
     use_frenzy_charges: bool,
 ) -> pobr_calc::calc::OutputTable {
+    weapon_session(data, weapon_base, gems, use_frenzy_charges, "", false)
+        .output()
+        .clone()
+}
+
+fn weapon_session(
+    data: &BuildData,
+    weapon_base: &str,
+    gems: &str,
+    use_frenzy_charges: bool,
+    nodes: &str,
+    consumed_frenzy_recently: bool,
+) -> pobr_rules::session::CompletedCalculationSession {
     let xml = format!(
         r#"<PathOfBuilding2>
-<Build level="80" className="Ranger" ascendClassName="None" mainSocketGroup="1"/>
+<Build level="80" className="Ranger" ascendClassName="Deadeye" mainSocketGroup="1"/>
 <Skills defaultGemLevel="20" activeSkillSet="1"><SkillSet id="1">
   <Skill enabled="true" mainActiveSkill="1">{gems}</Skill>
 </SkillSet></Skills>
 <Items activeItemSet="1"><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet><Item id="1">Rarity: Normal
 {weapon_base}
 </Item></Items>
-<Config><Input name="useFrenzyCharges" boolean="{use_frenzy_charges}"/></Config>
+<Tree activeSpec="1"><Spec nodes="{nodes}" treeVersion="1_0"/></Tree>
+<Config><Input name="useFrenzyCharges" boolean="{use_frenzy_charges}"/>
+<Input name="conditionConsumedFrenzyChargePast8Seconds" boolean="{consumed_frenzy_recently}"/></Config>
 </PathOfBuilding2>"#
     );
     let build = parse_build(&xml).expect("parse synthetic attack build");
-    calculate_with_data(&build, data, &DataOrchestratorOptions::default()).expect("calculate")
+    calculate_with_data_session(&build, data, &DataOrchestratorOptions::default())
+        .expect("calculate")
 }
 
 #[test]
@@ -258,6 +277,49 @@ fn spiral_volley_scales_with_frenzy_charges_heightened_charges_and_inhibitor() {
         inhibited.total_hit_avg,
         base.total_hit_avg
     );
+}
+
+#[test]
+fn spiral_volley_applies_thrilling_chase_once_to_damage_and_chains() {
+    use pobr_data::modifier::ModType;
+
+    const SPIRAL_VOLLEY: &str = r#"<Gem gemId="Metadata/Items/Gems/SkillGemSpiralVolley" skillId="SpiralVolleyPlayer" nameSpec="Spiral Volley" level="20" quality="0" enabled="true"/>"#;
+    let data = data();
+    let run = |gems, use_charges, nodes, recent| {
+        weapon_session(data, "Crude Bow", gems, use_charges, nodes, recent)
+    };
+    let linked = format!("{SPIRAL_VOLLEY}{HEIGHTENED_CHARGES}");
+    let idle = run(&linked, false, "23508", false);
+    let charged = run(&linked, true, "23508", false);
+    let inhibited = format!("{linked}{INHIBITOR}");
+    let inhibited = run(&inhibited, true, "23508", false);
+
+    // Three spendable charges, with the 50% passive and 25% support chances.
+    let expected_more = (1.0 + 1.75) * (1.0 + 0.60 * 3.0 * 1.75);
+    let expected_more = (expected_more * 100.0_f64).round() / 100.0;
+    assert!(
+        (charged.output().total_hit_avg / idle.output().total_hit_avg - expected_more).abs() < 1e-9,
+        "charged hit {}, idle hit {}, chains {}, charges {}",
+        charged.output().total_hit_avg,
+        idle.output().total_hit_avg,
+        charged.output().chain_max,
+        charged.config().multiplier("RemovableFrenzyCharge"),
+    );
+    assert_eq!(charged.output().chain_max, 2.0 * 3.0 * 1.75);
+    assert_eq!(idle.output().chain_max, 0.0);
+    assert_eq!(inhibited.output().chain_max, 0.0);
+    assert!((inhibited.output().total_hit_avg / idle.output().total_hit_avg - 1.15).abs() < 1e-9);
+    assert_eq!(idle.output().projectile_count, 25.0);
+    assert_eq!(charged.output().projectile_count, 25.0);
+
+    let inc = |session: &pobr_rules::session::CompletedCalculationSession| {
+        session
+            .mod_db()
+            .sum_by_name(ModType::Inc, session.config(), &["Damage"])
+    };
+    let nodes = "23508,11472,19880,40270";
+    assert_eq!(inc(&run(&linked, true, nodes, false)), inc(&charged));
+    assert_eq!(inc(&run(&linked, true, nodes, true)), inc(&charged) + 65.0);
 }
 
 #[test]

@@ -320,7 +320,10 @@ fn main_skill_quality_modifiers(
         data,
         skill_id,
         selected.stat_set_index,
-        use_alt_quality,
+        super::skill::mods::SkillModifierOptions {
+            use_alt_quality,
+            ..Default::default()
+        },
     )
     .into_iter()
     .filter(|modifier| {

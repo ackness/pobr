@@ -325,6 +325,12 @@ pub(in crate::calc_orchestrator) fn crossbow_reload_modifiers(
     mods
 }
 
+#[derive(Default)]
+pub(crate) struct SkillModifierOptions {
+    pub use_alt_quality: bool,
+    pub passive_charge_double_chance: f64,
+}
+
 /// Map the resolved selected skill's stats with ordinary and enabled additional
 /// quality added before mapping. Use the resolved base values: effective gem
 /// levels can differ from the originating gem's level, including granted effects.
@@ -335,8 +341,12 @@ pub(crate) fn main_skill_modifiers(
     data: &BuildData,
     skill_id: &str,
     set_index: Option<u32>,
-    use_alt_quality: bool,
+    options: SkillModifierOptions,
 ) -> Vec<Modifier> {
+    let SkillModifierOptions {
+        use_alt_quality,
+        passive_charge_double_chance,
+    } = options;
     let selected = super::resolve::selected_group_effect(data, group)
         .filter(|effect| effect.skill_id == skill_id);
     let quality = selected.as_ref().map_or_default(|gem| gem.quality);
@@ -367,7 +377,7 @@ pub(crate) fn main_skill_modifiers(
         skill_id,
         set_index,
         use_alt_quality,
-    );
+    ) + passive_charge_double_chance;
     let mut mods = skill_base_modifiers(
         context,
         skill,

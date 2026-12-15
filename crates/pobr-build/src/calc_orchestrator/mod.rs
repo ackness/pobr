@@ -770,7 +770,10 @@ fn calculate_prepared_in_scope(
     inject_character_base(&mut session, build, data, options, &ctx.resolved_config);
 
     // 1b/1b-ii/1c. Main skill base/quality/unselected-set/DoT/corpse-explosion/crossbow/support/trigger + damage multiplier + weapon crit.
-    inject_main_skill_mods(context, &mut session, &ctx);
+    let spiral_volley = matches!(ctx.main.main_skill, Some((_, _, "SpiralVolleyPlayer")));
+    if !spiral_volley {
+        inject_main_skill_mods(context, &mut session, &ctx, 0.0);
+    }
     if data.constants.poe_1_0_enemy_rules
         && let Some((_, group, "MetaMortarCannonPlayer")) = ctx.main.main_skill.as_ref()
     {
@@ -826,7 +829,10 @@ fn calculate_prepared_in_scope(
     stage_inject_config_mods(&mut session, &ctx)?;
 
     // 3/3a'/3b/3b'/3c. Passive tree nodes + anointed notables + small/Notable effect scaling + keystone mapping.
-    stage_inject_passives(&mut session, &ctx)?;
+    let passive_charge_double_chance = stage_inject_passives(&mut session, &ctx)?;
+    if spiral_volley {
+        inject_main_skill_mods(context, &mut session, &ctx, passive_charge_double_chance);
+    }
 
     // 4. Skill gems: classified active/support, each injected via its own attribution entry point.
     inject_skill_gems(&mut session, build, data)?;
