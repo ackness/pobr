@@ -2246,6 +2246,12 @@
   {
     "category": "Ailment",
     "higher_is_better": true,
+    "id": "OpeningBlowFreezeChance",
+    "value_type": "Percent"
+  },
+  {
+    "category": "Ailment",
+    "higher_is_better": true,
     "id": "ElectrocuteDuration",
     "value_type": "TimeSeconds"
   },

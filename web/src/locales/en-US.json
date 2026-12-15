@@ -3757,6 +3757,7 @@
     "DelayedEnemyHitDamagePercent": "Enemy hit damage taken again after delay",
     "DelayedEnemyHitDamageDelay": "Delay before taking damage again (s)",
     "SelfBlindChanceOnHit": "Chance to Blind yourself per hit",
+    "OpeningBlowFreezeChance": "Direct Freeze chance per landed Opening Blow",
     "BannerManaRecovery": "Mana recovered per Banner placement",
     "PresenceDeathLifeRecovery": "Life per nearby enemy death in Presence",
     "PresenceDeathManaRecovery": "Mana per enemy death in your Presence",

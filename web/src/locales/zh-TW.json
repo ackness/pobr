@@ -3757,6 +3757,7 @@
     "DelayedEnemyHitDamagePercent": "延遲再次承受的敵人擊中傷害比例",
     "DelayedEnemyHitDamageDelay": "再次承受傷害的延遲（秒）",
     "SelfBlindChanceOnHit": "每次擊中使自己致盲的機率",
+    "OpeningBlowFreezeChance": "起手重擊命中時直接冰凍的機率",
     "BannerManaRecovery": "每次放置旗幟回復魔力",
     "PresenceDeathLifeRecovery": "每名鄰近敵人死亡時回復生命",
     "PresenceDeathManaRecovery": "存在範圍內每有一名敵人死亡時回復的魔力",

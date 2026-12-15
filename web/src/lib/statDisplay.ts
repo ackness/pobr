@@ -232,6 +232,7 @@ export const STAT_SECTIONS: StatSectionDef[] = [
       { id: 'BoostedIntimidateChance', hideZero: true },
       { id: 'BoostedIntimidateMagnitude', hideZero: true },
       { id: 'AttackAggravateChance', hideZero: true },
+      { id: 'OpeningBlowFreezeChance', hideZero: true },
       { id: 'ChargePreservationChance', hideZero: true },
       { id: 'FinalStrikesInSuccession', format: 'int', hideZero: true },
       { id: 'ExtraSpellRepeatChance', hideZero: true },

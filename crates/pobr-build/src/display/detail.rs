@@ -205,6 +205,7 @@ pub fn source_names(stat: &str) -> Vec<String> {
             "SpellsCanExtractImpale",
             "CannotExtractImpale",
         ],
+        "OpeningBlowFreezeChance" => &["FreezeOnOpeningBlow", "CannotFreeze", "FreezeImmune"],
         "FreezeBuildupPct" => &[
             "FreezeBuildup",
             "EnemyFreezeBuildup",
