@@ -1,4 +1,4 @@
-//! Equivalence and timing over the committed build corpora (diagnostic; not a gate).
+//! Equivalence and timing over the current build corpus (diagnostic; not a gate).
 //!
 //! For every build code it runs the WASM calculation paths the web frontend uses and
 //! prints one line per build: a hash of each response and the time it took. Run the
@@ -12,29 +12,16 @@
 //!
 //! `POBR_CORPUS_STAGED=1` loads the data the way the browser does (staged as bytes, files released
 //! as they are parsed) instead of from the directory; the hashes must not change.
-//! `POBR_CORPUS_DIRS` (colon separated, relative to `examples/`) replaces the default
-//! sets. The holdout set is never a default: it is for measuring accuracy only.
-//! `POBR_CORPUS_LIMIT` caps the builds taken from each set, `POBR_CORPUS_ONLY` keeps
+//! `POBR_CORPUS_LIMIT` caps the number of builds, `POBR_CORPUS_ONLY` keeps
 //! the builds whose path contains the text, and `POBR_CORPUS_DUMP=<dir>` writes the
 //! edit-recalc and skill-metrics responses of each build there.
+
+#[path = "support/current_builds.rs"]
+mod current_builds;
 
 use pobr_gamedata::repo_data_root;
 use std::hash::{Hash, Hasher};
 use std::time::{Duration, Instant};
-
-const DEFAULT_SETS: [&str; 4] = [
-    "demo-bd-test/builds",
-    "wasm-benchmark/builds",
-    "reference-builds/tuned/builds",
-    "reference-builds/ninja-top10-2026-10-26/builds",
-];
-
-fn sets() -> Vec<String> {
-    match std::env::var("POBR_CORPUS_DIRS") {
-        Ok(dirs) => dirs.split(':').map(str::to_owned).collect(),
-        Err(_) => DEFAULT_SETS.map(str::to_owned).to_vec(),
-    }
-}
 
 fn digest(text: &str) -> String {
     let mut hasher = std::hash::DefaultHasher::new();
@@ -65,7 +52,7 @@ fn tree_variants(code: &str) -> Vec<serde_json::Value> {
     use serde_json::{Value, json};
     let decoded: Value =
         serde_json::from_str(&pobr_wasm::decode_build_json(code).expect("decode")).expect("json");
-    let allocated: Vec<u64> = decoded["allocated_nodes"]
+    let allocated: Vec<u64> = decoded["tree"]["allocated_nodes"]
         .as_array()
         .map(|nodes| nodes.iter().filter_map(Value::as_u64).collect())
         .unwrap_or_default();
@@ -159,99 +146,87 @@ fn corpus_equivalence_and_timing() {
     ];
     let mut totals = [Duration::ZERO; 5];
     let mut count = 0;
-    for set in sets() {
-        let root = repo_data_root().join("../examples").join(&set);
-        let mut builds: Vec<_> = std::fs::read_dir(&root)
-            .unwrap_or_else(|error| panic!("{}: {error}", root.display()))
-            .filter_map(Result::ok)
-            .map(|entry| entry.path())
-            .filter(|path| path.join("code.txt").is_file())
-            .collect();
-        builds.sort();
-        let only = std::env::var("POBR_CORPUS_ONLY").ok();
-        builds.retain(|path| {
-            only.as_deref()
-                .is_none_or(|needle| path.to_string_lossy().contains(needle))
-        });
-        for path in builds.into_iter().take(limit) {
-            let code = std::fs::read_to_string(path.join("code.txt"))
-                .expect("read code")
-                .trim()
-                .to_string();
-            let name = format!(
-                "{set}/{}",
-                path.file_name().and_then(|name| name.to_str()).unwrap()
-            );
-            // The edit recalculation first, then its detail follow-up, then the
-            // unspecified-breakdown request, then per-skill metrics.
-            let request = |extra: serde_json::Value| {
-                let mut request = serde_json::json!({ "pob_code": code });
-                for (key, value) in extra.as_object().unwrap() {
-                    request[key] = value.clone();
-                }
-                request.to_string()
-            };
-            // `POBR_CORPUS_INLINE_DESCRIPTORS=1` asks for the detail-kind table inline, as
-            // responses carried it before it became opt-in, to compare with older tables.
-            let inline = std::env::var_os("POBR_CORPUS_INLINE_DESCRIPTORS")
-                .map(|_| serde_json::json!({ "include_descriptors": true }))
-                .unwrap_or_else(|| serde_json::json!({}));
-            let with_inline = |mut extra: serde_json::Value| {
-                for (key, value) in inline.as_object().unwrap() {
-                    extra[key] = value.clone();
-                }
-                extra
-            };
-            let empty = request(with_inline(serde_json::json!({ "breakdowns": [] })));
-            let detail = request(with_inline(serde_json::json!({ "breakdowns": ["Life"] })));
-            let default_calculation = request(with_inline(serde_json::json!({})));
-            let default = request(serde_json::json!({}));
-            let (h_empty, t_empty) = timed(|| pobr_wasm::calculate_build_json(&empty));
-            let (h_detail, t_detail) = timed(|| pobr_wasm::calculate_build_json(&detail));
-            let (h_default, t_default) =
-                timed(|| pobr_wasm::calculate_build_json(&default_calculation));
-            let (h_metrics, t_metrics) = timed(|| pobr_wasm::skill_metrics_json(&default));
-            // Salted per build so no response is served from the response cache.
-            let variants_request = serde_json::json!({
-                "request": { "pob_code": code },
-                "stats": ["TotalDPS", "TotalEHP", "Life", "Mana", "ManaCost", "ActionRate",
-                    "FireResist", "ColdResist", "LightningResist", "ChaosResist", "Spirit",
-                    "SpiritReserved", "EnergyShield", "Armour", "Evasion"],
-                "variants": tree_variants(&code),
-                "include_baseline": true,
-            })
+    let mut builds = current_builds::directories();
+    let only = std::env::var("POBR_CORPUS_ONLY").ok();
+    builds.retain(|path| {
+        only.as_deref()
+            .is_none_or(|needle| path.to_string_lossy().contains(needle))
+    });
+    for path in builds.into_iter().take(limit) {
+        let code = std::fs::read_to_string(path.join("code.txt"))
+            .expect("read code")
+            .trim()
             .to_string();
-            let (h_variants, t_variants) =
-                timed(|| pobr_wasm::optimize_variants_json(&variants_request));
-            if let Ok(dump_dir) = std::env::var("POBR_CORPUS_DUMP") {
-                // The responses themselves, to find what differs between two runs.
-                let stem = name.replace('/', "__");
-                std::fs::create_dir_all(&dump_dir).expect("create dump dir");
-                for (label, response) in [
-                    ("empty", pobr_wasm::calculate_build_json(&empty)),
-                    ("metrics", pobr_wasm::skill_metrics_json(&default)),
-                ] {
-                    let text = response.unwrap_or_else(|error| format!("ERR:{error}"));
-                    std::fs::write(format!("{dump_dir}/{stem}.{label}.json"), text)
-                        .expect("write dump");
-                }
+        let name = path.file_name().unwrap().to_string_lossy();
+        // The edit recalculation first, then its detail follow-up, then the
+        // unspecified-breakdown request, then per-skill metrics.
+        let request = |extra: serde_json::Value| {
+            let mut request = serde_json::json!({ "pob_code": code });
+            for (key, value) in extra.as_object().unwrap() {
+                request[key] = value.clone();
             }
-            for (total, time) in totals
-                .iter_mut()
-                .zip([t_empty, t_default, t_detail, t_metrics, t_variants])
-            {
-                *total += time;
+            request.to_string()
+        };
+        // `POBR_CORPUS_INLINE_DESCRIPTORS=1` asks for the detail-kind table inline, as
+        // responses carried it before it became opt-in, to compare with older tables.
+        let inline = std::env::var_os("POBR_CORPUS_INLINE_DESCRIPTORS")
+            .map(|_| serde_json::json!({ "include_descriptors": true }))
+            .unwrap_or_else(|| serde_json::json!({}));
+        let with_inline = |mut extra: serde_json::Value| {
+            for (key, value) in inline.as_object().unwrap() {
+                extra[key] = value.clone();
             }
-            count += 1;
-            lines.push(format!(
-                "{name}\t{h_empty}\t{h_default}\t{h_detail}\t{h_metrics}\t{h_variants}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\t{:.2}",
-                ms(t_empty),
-                ms(t_default),
-                ms(t_detail),
-                ms(t_metrics),
-                ms(t_variants),
-            ));
+            extra
+        };
+        let empty = request(with_inline(serde_json::json!({ "breakdowns": [] })));
+        let detail = request(with_inline(serde_json::json!({ "breakdowns": ["Life"] })));
+        let default_calculation = request(with_inline(serde_json::json!({})));
+        let default = request(serde_json::json!({}));
+        let (h_empty, t_empty) = timed(|| pobr_wasm::calculate_build_json(&empty));
+        let (h_detail, t_detail) = timed(|| pobr_wasm::calculate_build_json(&detail));
+        let (h_default, t_default) =
+            timed(|| pobr_wasm::calculate_build_json(&default_calculation));
+        let (h_metrics, t_metrics) = timed(|| pobr_wasm::skill_metrics_json(&default));
+        // Salted per build so no response is served from the response cache.
+        let variants_request = serde_json::json!({
+            "request": { "pob_code": code },
+            "stats": ["TotalDPS", "TotalEHP", "Life", "Mana", "ManaCost", "ActionRate",
+                "FireResist", "ColdResist", "LightningResist", "ChaosResist", "Spirit",
+                "SpiritReserved", "EnergyShield", "Armour", "Evasion"],
+            "variants": tree_variants(&code),
+            "include_baseline": true,
+        })
+        .to_string();
+        let (h_variants, t_variants) =
+            timed(|| pobr_wasm::optimize_variants_json(&variants_request));
+        if let Ok(dump_dir) = std::env::var("POBR_CORPUS_DUMP") {
+            // The responses themselves, to find what differs between two runs.
+            let stem = name.replace('/', "__");
+            std::fs::create_dir_all(&dump_dir).expect("create dump dir");
+            for (label, response) in [
+                ("empty", pobr_wasm::calculate_build_json(&empty)),
+                ("metrics", pobr_wasm::skill_metrics_json(&default)),
+            ] {
+                let text = response.unwrap_or_else(|error| format!("ERR:{error}"));
+                std::fs::write(format!("{dump_dir}/{stem}.{label}.json"), text)
+                    .expect("write dump");
+            }
         }
+        for (total, time) in totals
+            .iter_mut()
+            .zip([t_empty, t_default, t_detail, t_metrics, t_variants])
+        {
+            *total += time;
+        }
+        count += 1;
+        lines.push(format!(
+            "{name}\t{h_empty}\t{h_default}\t{h_detail}\t{h_metrics}\t{h_variants}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\t{:.2}",
+            ms(t_empty),
+            ms(t_default),
+            ms(t_detail),
+            ms(t_metrics),
+            ms(t_variants),
+        ));
     }
     println!("builds: {count}");
     for (label, total) in [

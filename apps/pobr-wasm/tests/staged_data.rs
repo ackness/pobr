@@ -1,22 +1,21 @@
 //! Staging a data pack the way the browser does, as bytes, and the two ways of
 //! initializing it: hashing every listed file here, or trusting a caller that did.
 
-use pobr_gamedata::repo_data_root;
+#[path = "support/current_builds.rs"]
+mod current_builds;
 
 #[path = "support/staged_pack.rs"]
 mod staged_pack;
 
-fn demo_request() -> String {
-    let path =
-        repo_data_root().join("../examples/demo-bd-test/builds/monk-invoker-frost-bomb/code.txt");
-    let code = std::fs::read_to_string(path).unwrap();
+fn reference_request() -> String {
+    let code = current_builds::code(current_builds::FROST_BOMB);
     serde_json::json!({ "pob_code": code.trim(), "breakdowns": [] }).to_string()
 }
 
 #[test]
 fn bytes_and_text_staging_and_both_inits_build_the_same_data() {
     let files = staged_pack::pack();
-    let request = demo_request();
+    let request = reference_request();
 
     // Text staging, every file hashed here: the reference.
     for (path, bytes) in files {

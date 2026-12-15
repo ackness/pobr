@@ -3,6 +3,9 @@
 //! calculation of each node gives, to the last bit: the power of a node is compared with
 //! the one-node variant the generic variant evaluator calculates from scratch.
 
+#[path = "support/current_builds.rs"]
+mod current_builds;
+
 use pobr_gamedata::repo_data_root;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -337,23 +340,7 @@ fn heatmap_matches_full_calculations_on_the_corpus() {
         .ok()
         .and_then(|value| value.parse().ok())
         .unwrap_or(2);
-    let mut builds = Vec::new();
-    for set in [
-        "demo-bd-test/builds",
-        "wasm-benchmark/builds",
-        "reference-builds/tuned/builds",
-        "reference-builds/ninja-top10-2026-10-26/builds",
-    ] {
-        let root = repo_data_root().join("../examples").join(set);
-        let mut dirs: Vec<_> = std::fs::read_dir(&root)
-            .unwrap()
-            .filter_map(Result::ok)
-            .map(|entry| entry.path())
-            .filter(|path| path.join("code.txt").is_file())
-            .collect();
-        dirs.sort();
-        builds.extend(dirs);
-    }
+    let builds = current_builds::directories();
     let (mut checked_builds, mut checked_nodes, mut changing_nodes) = (0, 0, 0);
     let mut failures = Vec::new();
     for path in builds.into_iter().step_by(every) {

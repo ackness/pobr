@@ -9,10 +9,17 @@ fn init() {
 #[test]
 fn edit_export_keeps_single_set_xml_bytes() {
     init();
-    let request = include_str!("fixtures/xml-export-request.json");
-    let code = pobr_wasm::encode_build_json(request).unwrap();
+    let game = pobr_gamedata::GameData::new(pobr_gamedata::current_data_dir());
+    let tree_version = game.tree_version().unwrap();
+    // The golden's synthetic label is a parameter. Compare all output bytes
+    // with the active tree version substituted into both sides.
+    let request =
+        include_str!("fixtures/xml-export-request.json").replace("test_tree", tree_version);
+    let expected =
+        include_str!("fixtures/xml-export-expected.xml").replace("test_tree", tree_version);
+    let code = pobr_wasm::encode_build_json(&request).unwrap();
     let xml = pobr_build::decode_pob_code(&code).unwrap();
-    assert_eq!(xml, include_str!("fixtures/xml-export-expected.xml"));
+    assert_eq!(xml, expected);
 }
 
 #[test]

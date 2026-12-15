@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 fn fixture() -> String {
     pobr_build::encode_pob_code(r#"<PathOfBuilding2>
 <Build level="30" className="Witch" mainSocketGroup="1"/>
-<Tree activeSpec="1"><Spec title="Mapping {map}" nodes="" treeVersion="0_5"/><Spec title="Boss {boss}" nodes="" treeVersion="0_5"/></Tree>
+<Tree activeSpec="1"><Spec title="Mapping {map}" nodes="" treeVersion="1_0"/><Spec title="Boss {boss}" nodes="" treeVersion="1_0"/></Tree>
 <Skills activeSkillSet="1"><SkillSet id="1" title="Shared"><Skill enabled="true" mainActiveSkill="1" enabled1="true" enabled2="false"><Gem skillId="SparkPlayer" level="5" enabled="true"/></Skill></SkillSet></Skills>
 <Config activeConfigSet="7" future="keep"><ConfigSet id="7" title="Mapping {map}" extension="keep"><Input name="enemyIsBoss" string="None"/><Input name="futureKey" number="0" extension="raw"/><Input name="futureSwitch" boolean="false"/><Input name="futureText" string="a &amp; b"/><Input name="opaque" future="body"/><Future><Nested value="keep"/></Future><CustomModifierBlock title="Optional" enabled="false">+100 to maximum Life</CustomModifierBlock></ConfigSet><ConfigSet id="3" title="Boss {boss}"><Input name="enemyIsBoss" string="Pinnacle"/></ConfigSet></Config>
 <Notes>unchanged</Notes></PathOfBuilding2>"#).unwrap()

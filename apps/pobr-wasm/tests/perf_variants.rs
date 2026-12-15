@@ -12,6 +12,9 @@
 //!
 //! `POBR_PERF_BUILD` keeps the benchmark builds whose name contains the text.
 
+#[path = "support/current_builds.rs"]
+mod current_builds;
+
 use pobr_gamedata::repo_data_root;
 use serde_json::{Value, json};
 use std::time::Instant;
@@ -21,16 +24,6 @@ fn ensure_data() {
         let dir = pobr_gamedata::current_data_dir();
         pobr_wasm::init_data_from_dir(dir.to_str().unwrap()).expect("init data");
     }
-}
-
-fn code(build: &str) -> String {
-    let path = repo_data_root().join(format!(
-        "../examples/wasm-benchmark/builds/{build}/code.txt"
-    ));
-    std::fs::read_to_string(path)
-        .expect("read code")
-        .trim()
-        .to_string()
 }
 
 /// Ordinary main-tree nodes that are not part of the build, in tree order.
@@ -52,21 +45,17 @@ fn candidate_nodes(allocated: &[u64]) -> Vec<u64> {
 #[ignore = "timing diagnostic; run explicitly with --ignored --nocapture"]
 fn passive_variant_batch_timing() {
     ensure_data();
-    for build in [
-        "ninja-2026-10-11-sorceress-stormweaver-comet-f085a4410120",
-        "ninja-2026-10-11-witch-blood-mage-impending-doom-add19135df93",
-        "ninja-2026-10-11-warrior-titan-his-scattering-calamity-a46026af415f",
-    ] {
+    for build in current_builds::BENCHMARK_BUILDS {
         if let Ok(only) = std::env::var("POBR_PERF_BUILD")
             && !build.contains(&only)
         {
             continue;
         }
-        let code = code(build);
+        let code = current_builds::code(build);
         let request = json!({ "pob_code": code }).to_string();
         let decoded: Value =
             serde_json::from_str(&pobr_wasm::decode_build_json(&code).unwrap()).unwrap();
-        let allocated: Vec<u64> = decoded["allocated_nodes"]
+        let allocated: Vec<u64> = decoded["tree"]["allocated_nodes"]
             .as_array()
             .map(|a| a.iter().filter_map(Value::as_u64).collect())
             .unwrap_or_default();

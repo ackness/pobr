@@ -2,8 +2,18 @@
 
 use serde_json::{Value, json};
 
-const COMET_CODE: &str =
-    include_str!("../../../examples/demo-bd-test/builds/sorceress-stormweaver-comet/code.txt");
+fn unresolved_code() -> String {
+    pobr_build::encode_pob_code(
+        r#"<PathOfBuilding2>
+<Build level="85" className="Sorceress" mainSocketGroup="1"/>
+<Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true">
+<Gem skillId="FirestormPlayer" level="20" enabled="true"/>
+<Gem nameSpec="Unleash" level="0" enabled="true" count="1" enableGlobal1="true" enableGlobal2="true"/>
+<Gem skillId="SupportSpellCascadePlayer" level="1" enabled="true"/>
+</Skill></SkillSet></Skills></PathOfBuilding2>"#,
+    )
+    .unwrap()
+}
 
 fn init() {
     pobr_wasm::init_data_from_dir(&pobr_gamedata::current_data_dir().to_string_lossy()).unwrap();
@@ -65,18 +75,18 @@ fn fireball_request() -> Value {
 }
 
 #[test]
-fn committed_comet_decode_preserves_the_named_zero_level_slot() {
-    let decoded = decode(COMET_CODE);
+fn current_code_decode_preserves_the_named_zero_level_slot() {
+    let decoded = decode(&unresolved_code());
     assert_eq!(
-        decoded["socket_groups"][8]["gems"][1],
+        decoded["socket_groups"][0]["gems"][1],
         json!({ "skill_id": "", "level": 0, "quality": 0, "name_spec": "Unleash", "count": 1.0, "enable_global_1": true, "enable_global_2": true })
     );
     assert_eq!(
-        decoded["socket_groups"][8]["gems"][0]["skill_id"],
+        decoded["socket_groups"][0]["gems"][0]["skill_id"],
         "FirestormPlayer"
     );
     assert_eq!(
-        decoded["socket_groups"][8]["gems"][2]["skill_id"],
+        decoded["socket_groups"][0]["gems"][2]["skill_id"],
         "SupportSpellCascadePlayer"
     );
     for group in decoded["socket_groups"].as_array().unwrap() {
@@ -92,11 +102,11 @@ fn committed_comet_decode_preserves_the_named_zero_level_slot() {
 }
 
 #[test]
-fn comet_export_reimport_preserves_slots_and_complete_direct_calculation() {
+fn unresolved_export_reimport_preserves_slots_and_complete_direct_calculation() {
     init();
-    let original = decode(COMET_CODE);
+    let original = decode(&unresolved_code());
     let mut request = materialized(&original);
-    request["base_code"] = json!(COMET_CODE.trim());
+    request["base_code"] = json!(unresolved_code());
     let before = calculate(&request);
     let (_, exported) = export(&request);
     assert_eq!(exported["socket_groups"], original["socket_groups"]);
@@ -106,9 +116,9 @@ fn comet_export_reimport_preserves_slots_and_complete_direct_calculation() {
 #[test]
 fn unresolved_name_metadata_never_changes_direct_calculation_or_diagnostics() {
     init();
-    let original = materialized(&decode(COMET_CODE));
+    let original = materialized(&decode(&unresolved_code()));
     let mut absent = original.clone();
-    absent["socket_groups"][8]["gems"][1]
+    absent["socket_groups"][0]["gems"][1]
         .as_object_mut()
         .unwrap()
         .remove("name_spec");
@@ -120,11 +130,11 @@ fn unresolved_name_metadata_never_changes_direct_calculation_or_diagnostics() {
         json!("Fireball"),
     ] {
         let mut request = original.clone();
-        request["socket_groups"][8]["gems"][1]["name_spec"] = name;
+        request["socket_groups"][0]["gems"][1]["name_spec"] = name;
         assert_eq!(calculate(&request), baseline);
     }
     let mut removed = original;
-    removed["socket_groups"][8]["gems"]
+    removed["socket_groups"][0]["gems"]
         .as_array_mut()
         .unwrap()
         .remove(1);
@@ -175,17 +185,17 @@ fn unresolved_export_keeps_current_properties_group_metadata_and_escaped_name() 
 #[test]
 fn removed_unresolved_slot_is_not_resurrected_from_the_base_code() {
     init();
-    let original = decode(COMET_CODE);
+    let original = decode(&unresolved_code());
     let mut request = materialized(&original);
-    request["base_code"] = json!(COMET_CODE.trim());
-    request["socket_groups"][8]["gems"]
+    request["base_code"] = json!(unresolved_code());
+    request["socket_groups"][0]["gems"]
         .as_array_mut()
         .unwrap()
         .remove(1);
     let (xml, decoded) = export(&request);
     assert_eq!(
-        decoded["socket_groups"][8]["gems"],
-        request["socket_groups"][8]["gems"]
+        decoded["socket_groups"][0]["gems"],
+        request["socket_groups"][0]["gems"]
     );
     assert!(!xml.contains("nameSpec=\"Unleash\""));
 }

@@ -92,25 +92,11 @@ fn real_data_releasing_mode_serves_all_web_catalogs_and_localization() {
             serde_json::from_str(&pobr_wasm::passive_tree_json(current_tree).unwrap()).unwrap();
         let default_nodes = default_tree.as_array().unwrap();
         assert!(default_nodes.len() > 1000);
-        assert_eq!(default_nodes.len(), explicit_tree.as_array().unwrap().len());
+        assert_eq!(default_tree, explicit_tree);
         assert!(
             default_nodes
                 .iter()
                 .all(|n| n.get("native_stats").is_none())
-        );
-
-        let historical_tree: Value =
-            serde_json::from_str(&pobr_wasm::passive_tree_json("0_4").unwrap()).unwrap();
-        assert!(historical_tree.as_array().unwrap().len() > 1000);
-
-        let missing_err =
-            parse_api_error(pobr_wasm::passive_tree_json("unregistered").unwrap_err());
-        assert_eq!(missing_err["code"], "bad_request");
-        assert!(
-            missing_err["message"]
-                .as_str()
-                .unwrap()
-                .contains("unavailable")
         );
 
         // Catalog endpoints match raw pack expectations.
@@ -231,6 +217,20 @@ fn real_data_releasing_mode_serves_all_web_catalogs_and_localization() {
     })
     .join()
     .unwrap();
+}
+
+#[test]
+fn passive_tree_rejects_noncurrent_versions() {
+    let dir = pobr_gamedata::current_data_dir();
+    pobr_wasm::init_data_from_dir(dir.to_str().unwrap()).unwrap();
+    for version in ["0_4", "unregistered"] {
+        let Err(error) = pobr_wasm::passive_tree_json(version) else {
+            panic!("passive tree unexpectedly accepted {version}");
+        };
+        let error = parse_api_error(error);
+        assert_eq!(error["code"], "bad_request");
+        assert!(error["message"].as_str().unwrap().contains(version));
+    }
 }
 
 #[test]

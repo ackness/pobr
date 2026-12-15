@@ -1,6 +1,9 @@
-//! Integration test for generic variant evaluation (a real ninja build):
+//! Integration test for generic variant evaluation (a current reference build):
 //! the gem/mod-text/equipment/node channels, plus single-variant error
 //! isolation, plus the include_baseline toggle.
+
+#[path = "support/current_builds.rs"]
+mod current_builds;
 
 use pobr_gamedata::repo_data_root;
 use serde_json::{Value, json};
@@ -8,12 +11,7 @@ use serde_json::{Value, json};
 fn setup() -> String {
     let dir = repo_data_root().join(pobr_gamedata::data_version());
     pobr_wasm::init_data_from_dir(dir.to_str().unwrap()).expect("init data");
-    let repo_root = repo_data_root();
-    let repo_root = repo_root.parent().expect("repo root");
-    std::fs::read_to_string(repo_root.join("examples/poe-ninja/2.txt"))
-        .expect("ninja code")
-        .trim()
-        .to_string()
+    current_builds::code(current_builds::FROST_BOMB)
 }
 
 #[test]

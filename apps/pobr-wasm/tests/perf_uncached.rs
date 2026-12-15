@@ -10,14 +10,10 @@
 //!
 //! `POBR_PERF_ITERS` sets the samples per scenario (default 15).
 
-use pobr_gamedata::repo_data_root;
-use std::time::{Duration, Instant};
+#[path = "support/current_builds.rs"]
+mod current_builds;
 
-const DEMO_BUILDS: [&str; 3] = [
-    "monk-invoker-frost-bomb",
-    "mercenary-tactician-wolf-pack",
-    "ranger-deadeye-explosive-grenade",
-];
+use std::time::{Duration, Instant};
 
 fn iterations() -> usize {
     std::env::var("POBR_PERF_ITERS")
@@ -29,14 +25,6 @@ fn iterations() -> usize {
 fn median(samples: &mut [Duration]) -> Duration {
     samples.sort_unstable();
     samples[samples.len() / 2]
-}
-
-fn code(build: &str) -> String {
-    let path = repo_data_root().join(format!("../examples/demo-bd-test/builds/{build}/code.txt"));
-    std::fs::read_to_string(path)
-        .expect("read demo code")
-        .trim()
-        .to_string()
 }
 
 /// A calculation input no earlier sample used: its own extra Life line.
@@ -132,9 +120,9 @@ fn uncached_recalc_timing() {
     // the engine can be compared byte for byte on the same requests.
     let mut dump = String::new();
     let mut variant = 1;
-    for build in DEMO_BUILDS {
+    for build in current_builds::BENCHMARK_BUILDS {
         println!("{build}");
-        let code = code(build);
+        let code = current_builds::code(build);
         let hits_before = pobr_wasm::state::response_cache_hits();
         let (mut default, mut empty, mut detail) = (vec![], vec![], vec![]);
         let (mut default_bytes, mut empty_bytes, mut detail_bytes) = (0, 0, 0);

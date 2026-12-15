@@ -1,7 +1,10 @@
-//! A one-shot audit probe: enumerates tree node mod lines plus demo build
+//! A one-shot audit probe: enumerates tree node mod lines plus current build
 //! equipment/jewel mod lines, runs the en->zh display translation, and
 //! dumps unmatched lines to target/zh_gap_report.txt.
 //! Run with: cargo test -p pobr-wasm --features diagnostics --test zh_gap_probe -- --nocapture --ignored
+
+#[path = "support/current_builds.rs"]
+mod current_builds;
 
 use std::collections::BTreeMap;
 
@@ -86,17 +89,10 @@ fn dump_untranslated_lines() {
         }
     }
 
-    // 2. demo build equipment/jewel mod lines (a real item corpus).
-    let repo_root = repo_data_root();
-    let builds_dir = repo_root
-        .parent()
-        .expect("root")
-        .join("examples/demo-bd-test/builds");
-    for entry in std::fs::read_dir(&builds_dir).expect("builds dir") {
-        let xml_path = entry.expect("entry").path().join("decoded.xml");
-        let Ok(xml) = std::fs::read_to_string(&xml_path) else {
-            continue;
-        };
+    // 2. Equipment and jewel mod lines from the current build corpus.
+    for build in current_builds::directories() {
+        let code = std::fs::read_to_string(build.join("code.txt")).expect("build code");
+        let xml = pobr_build::decode_pob_code(code.trim()).expect("build XML");
         let items = pobr_build::parse_raw_items_view(&xml).expect("items view");
         let all_texts = items
             .equipped

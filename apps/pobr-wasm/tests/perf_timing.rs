@@ -8,7 +8,9 @@
 //! cargo test -p pobr-wasm --features diagnostics --test perf_timing -- --ignored --nocapture
 //! ```
 
-use pobr_gamedata::repo_data_root;
+#[path = "support/current_builds.rs"]
+mod current_builds;
+
 use std::time::Instant;
 
 fn ensure_data() {
@@ -18,21 +20,12 @@ fn ensure_data() {
     }
 }
 
-fn demo_code(build: &str) -> String {
-    let path = repo_data_root().join(format!("../examples/demo-bd-test/builds/{build}/code.txt"));
-    std::fs::read_to_string(path).expect("read demo code")
-}
-
 #[test]
 #[ignore = "timing diagnostic; run explicitly with --ignored --nocapture"]
 fn recalc_hot_path_timing() {
     ensure_data();
-    for build in [
-        "monk-invoker-frost-bomb",
-        "mercenary-tactician-wolf-pack",
-        "ranger-deadeye-explosive-grenade",
-    ] {
-        let request = serde_json::json!({ "pob_code": demo_code(build) }).to_string();
+    for build in current_builds::BENCHMARK_BUILDS {
+        let request = serde_json::json!({ "pob_code": current_builds::code(build) }).to_string();
 
         // Warm-up (first call pays any lazy one-time costs).
         pobr_wasm::calculate_build_json(&request).expect("calc");

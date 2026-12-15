@@ -6,16 +6,13 @@
 //! backend. After a contract change, publish the ignored output through the
 //! independent RePoE fixture artifact and update the build-data lock.
 
+#[path = "support/current_builds.rs"]
+mod current_builds;
+
 use pobr_gamedata::repo_data_root;
 
 #[path = "support/utility.rs"]
 mod utility_fixture;
-
-fn demo_code() -> String {
-    let path =
-        repo_data_root().join("../examples/demo-bd-test/builds/monk-invoker-frost-bomb/code.txt");
-    std::fs::read_to_string(path).expect("read demo code")
-}
 
 fn fixtures_dir() -> std::path::PathBuf {
     repo_data_root().join("../web/src/fixtures")
@@ -41,7 +38,7 @@ fn generate_stat_detail_fixtures() {
     pobr_wasm::init_data_from_dir(pobr_gamedata::current_data_dir().to_str().unwrap()).unwrap();
     let descriptors = pobr_build::breakdown::detail::detail_descriptors();
     let ids: Vec<_> = descriptors.keys().collect();
-    let request = serde_json::json!({"pob_code": demo_code(), "breakdowns": ids, "full_dps": true});
+    let request = serde_json::json!({"pob_code": current_builds::code(current_builds::FROST_BOMB), "breakdowns": ids, "full_dps": true});
     let response: serde_json::Value =
         serde_json::from_str(&pobr_wasm::calculate_build_json(&request.to_string()).unwrap())
             .unwrap();
@@ -49,7 +46,6 @@ fn generate_stat_detail_fixtures() {
         .keys()
         .flat_map(|id| pobr_build::display::detail::source_names(id))
         .collect();
-    let fixtures = repo_data_root().join("../examples/demo-bd-test/builds");
     let mut responses = vec![
         response.clone(),
         serde_json::from_str(
@@ -61,11 +57,8 @@ fn generate_stat_detail_fixtures() {
         )
         .unwrap(),
     ];
-    for entry in std::fs::read_dir(fixtures).unwrap() {
-        let code = entry.unwrap().path().join("code.txt");
-        if !code.is_file() {
-            continue;
-        }
+    for build in current_builds::directories() {
+        let code = build.join("code.txt");
         let request = serde_json::json!({"pob_code": std::fs::read_to_string(code).unwrap(), "breakdowns": ids, "full_dps": true});
         responses.push(
             serde_json::from_str(&pobr_wasm::calculate_build_json(&request.to_string()).unwrap())
@@ -92,9 +85,11 @@ fn generate_stat_detail_fixtures() {
         serde_json::to_string_pretty(&inputs).unwrap() + "\n",
     )
     .unwrap();
-    let calculate =
-        pobr_wasm::calculate_build_json(&serde_json::json!({"pob_code": demo_code()}).to_string())
-            .unwrap();
+    let calculate = pobr_wasm::calculate_build_json(
+        &serde_json::json!({"pob_code": current_builds::code(current_builds::FROST_BOMB)})
+            .to_string(),
+    )
+    .unwrap();
     std::fs::write(out.join("calculate.json"), pretty(&calculate)).unwrap();
 }
 
@@ -106,7 +101,7 @@ fn generate_web_fixtures() {
     let out = fixtures_dir();
     std::fs::create_dir_all(&out).expect("mkdir fixtures");
 
-    let code = demo_code();
+    let code = current_builds::code(current_builds::FROST_BOMB);
     let decode = pobr_wasm::decode_build_json(&code).expect("decode");
     std::fs::write(out.join("decode.json"), pretty(&decode)).unwrap();
 
