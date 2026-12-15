@@ -133,6 +133,34 @@ test('a Boosted killing blow grants Onslaught across skills and can be cleared a
   await expect(hitDps(page)).toHaveText(boosted);
 });
 
+test('Pain Attunement reads life at the hit and preserves that event across reload', async ({ page }) => {
+  await ready(page);
+  const key = 'conditionHitOnLowLifePast8Seconds';
+  await importBuild(page, deflateSync(`<PathOfBuilding2>
+    <Build level="90" className="Witch" mainSocketGroup="1"/>
+    <Tree activeSpec="1"><Spec nodes="55048" treeVersion="1_0"/></Tree>
+    <Skills><Skill enabled="true"><Gem skillId="FireballPlayer" level="20" enabled="true"/></Skill></Skills>
+  </PathOfBuilding2>`).toString('base64url'));
+  await go(page, '配置');
+  await find(page, key);
+  const setting = control(page, key);
+  await expect(page.locator('.config-item').filter({ has: setting })).toContainText('过去 8 秒内在低血时被敌人击中过');
+  await expect(setting).not.toBeChecked();
+  const baseline = await hitDps(page).innerText();
+  await setting.check();
+  await expect(hitDps(page)).not.toHaveText(baseline);
+  await idle(page);
+  const boosted = await hitDps(page).innerText();
+  const number = (text: string) => Number(text.replaceAll(',', ''));
+  expect(number(boosted) / number(baseline)).toBeCloseTo(1.2, 1);
+  await page.reload();
+  await find(page, key);
+  await expect(setting).toBeChecked();
+  await expect(hitDps(page)).toHaveText(boosted);
+  await setting.uncheck();
+  await expect(hitDps(page)).toHaveText(baseline);
+});
+
 test('localized triggered skill uses a readable popup and keyboard selection', async ({ page }) => {
   await ready(page);
   await importBuild(page);
