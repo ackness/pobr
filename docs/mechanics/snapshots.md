@@ -27,6 +27,18 @@
 
 实现位于 `crates/pobr-gamedata/src/domains/config_options/enemy_type_and_consumption_config_options.json` 和 `special_mods.json`，新规则为 `exporter: "absent"`。回归见 [passive_tree_coverage.rs](../../crates/pobr-build/tests/skills/passive_tree_coverage.rs)。`multiplier<X>` 的显式 Input 只计一次：已经从 XML 写入 multiplier 表时，不再重复加上 Combat/Effective 标签对应的配置效果。Placeholder 默认值仍按原路径补入；例如近期异常数输入 4，不会变成 8。
 
+### 本次使用和近期事件
+
+| 状态或来源 | 静态计算采用的条件 |
+|---|---|
+| 消耗热度 | 勾选 `conditionConsumedHeat` 表示所选主技能本次使用时消耗了热度。高爆榴弹、集束榴弹及其小榴弹获得额外火焰伤害，燃烧射击提高点燃幅度。节点 64326 另给 15% 额外火焰伤害。只生成热度、装填、触发或代用技能不会得到该加成。 |
+| 加持技能造成最后一击 | 节点 44424 读取过去 8 秒的独立击杀记录。当前技能可与造成击杀的技能不同。召唤生物在过去 4 秒内死亡也能触发对应装备的猛攻，多个来源只结算一次。 |
+| 药剂和残骸 | `conditionJustUsedManaFlask` 计算刚使用魔力药剂时的秘术增强。`conditionCollectedRemnantRecently` 控制过去 4 秒拾取残骸后获得的再生。药剂仍生效、残骸产生速率都不能确定事件发生时间。 |
+| 荣耀与怒火 | 15606 每点过去 6 秒实际消耗的荣耀提供 3% 攻击伤害增幅，最多 60%。37484 每消耗满 4 点近期怒火才每秒再生 1 点怒火。 |
+| 目标状态 | `conditionEnemyInYourStorm` 以当前目标在风暴内为准。`conditionEnemyHighAlert` 独立于潜行。护甲反施威吓需要这个敌人在过去 4 秒内击中过你。有效模式中敌人的距离以每米 10 单位与角色在场半径比较，边界算在范围内。 |
+
+战吼回复、敌人在场范围内死亡时的回复和召唤生物复活时的回复各按单次事件列出。荣耀按击杀或每个在场的稀有、传奇敌人每 2 秒展示。节点 39210 的勇气只要求至少一个符合条件的敌人在场。没有推算每秒击杀、复活或施放次数。
+
 ### 识别但没有事件模型的词条
 
 当前 `special_mods.json` 已识别多类事件词条，并标为 `batch: "unmodelled"`：Glory 生成、元素灌注持续／拾取、Seal 获得、Puppet Master、Volatility 获得／爆炸延迟、破甲时长／承受破甲、Offering 生命、尸体消耗、咒符使用、点燃获怒、充能球获得／消耗、怒气保留／流失时序、法术命中 Hinder 几率／时长、招架时状态、普通 Slam 余震附加及分叉额外投射物等。

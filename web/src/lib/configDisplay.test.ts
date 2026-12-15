@@ -3,7 +3,7 @@ import { configListLabel, configValueLabel } from './configDisplay';
 import { configLabel, configTooltip } from './configLabels';
 import type { ConfigOption } from '../api/types';
 
-test('season 1.0 combat checkboxes have zh-CN and zh-TW labels and help', () => {
+test('season 1.0 combat inputs have zh-CN and zh-TW labels and help', () => {
   for (const [variable, labelCn, labelTw] of [
     ['conditionSkillIsBoosted', '当前技能处于加持状态？', '目前技能處於強化狀態？'],
     ['conditionAmbushingSkill', '当前技能为伏击技能？', '目前技能為伏擊技能？'],
