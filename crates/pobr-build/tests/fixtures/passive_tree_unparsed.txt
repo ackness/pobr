@@ -358,7 +358,6 @@ node.60267	Mana [Flask|Flasks] gain 0.5 charges per Second while they have less 
 node.60273	[Debuff|Debuffs] inflicted by [Hazard|Hazards] have 30% increased [SlowMagnitudeModifier|Slow Magnitude]
 node.60298	Grants Skill: <underline>{Temper Weapon}
 node.60955	Your [Warcry|Warcries] cause your [MoltenFissure|Molten Fissures] to [Aftershock]
-node.60992	Life Recovery from your [Flask|Flasks] also applies to your [Companion|Companions]
 node.61104	50% chance to [Knockback|Knock Back] [Bleeding] Enemies with [Hit|Hits]
 node.61197	Gain 1 [Satiated] each second while standing on [BloodGround|Blood Ground]
 node.6127	Gain a stack of [Jade] every second

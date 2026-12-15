@@ -8266,15 +8266,14 @@
     },
     {
       "id": "life_flask_recovery_only_to_you_unmodelled",
-      "pattern": "(?:cannot use life flasks non-unique life flasks apply their effects constantly recovery from life flasks cannot be instant )?recovery from your life flasks cannot be applied to anything other than you",
+      "pattern": "cannot use life flasks non-unique life flasks apply their effects constantly recovery from life flasks cannot be instant recovery from your life flasks cannot be applied to anything other than you",
       "mods": [],
       "verified": false,
       "batch": "unmodelled",
       "exporter": "absent",
       "game_source": "non_unique_life_flasks_always_applied_with_no_instant_recovery_only_to_you; overlay/uniques.json: Reverie",
-      "source_note": "Non-player flask-recovery recipient routing is not modelled. The existing utility figures describe the player only; copies to the player's Mana/ES are still self recovery. Do not label the restriction effectless or override FlasksDoNotApplyToPlayer. The combined four-line block remains unmodelled because partially understood blocks must not apply; ordinary item imports split the actionable lines.",
+      "source_note": "Item imports read the four clauses independently. Keep the legacy combined block diagnostic for inputs that do not split the clauses.",
       "examples": [
-        "Recovery from your Life Flasks cannot be applied to anything other than you",
         "Cannot use Life Flasks\nNon-Unique Life Flasks apply their Effects constantly\nRecovery from Life Flasks cannot be Instant\nRecovery from your Life Flasks cannot be applied to anything other than you"
       ]
     },
@@ -12832,6 +12831,39 @@
       "game_source": "base_maximum_number_of_blade_pillars_allowed in Stats, PassiveSkills and Mods",
       "source_note": "Adds to the limit supplied by an available Buried Blade effect.",
       "examples": ["+1 to Buried Blade Limit", "+3 to Buried Blade Limit", "+5 to Buried Blade Limit"]
+    },
+    {
+      "id": "life_flask_recovery_applies_to_companions",
+      "pattern": "life recovery from your flasks also applies to your companions",
+      "mods": [{ "name": "LifeFlaskAppliesToCompanions", "type": "FLAG", "value": true }],
+      "verified": false,
+      "batch": "S2",
+      "exporter": "absent",
+      "game_source": "life_recovery_from_flasks_applies_to_companions; PassiveSkills: companions3 (60992, Nurturing Guardian)",
+      "source_note": "Shows the source Life Flask's recovery per use for each eligible Companion, before recipient-specific modifiers. A use requires a usable flask with sufficient maximum charges.",
+      "examples": ["Life Recovery from your Flasks also applies to your Companions"]
+    },
+    {
+      "id": "life_flask_recovery_only_to_player",
+      "pattern": "recovery from your life flasks cannot be applied to anything other than you",
+      "mods": [{ "name": "LifeFlaskRecoveryOnlyToPlayer", "type": "FLAG", "value": true }],
+      "verified": false,
+      "batch": "S2",
+      "exporter": "absent",
+      "game_source": "non_unique_life_flasks_always_applied_with_no_instant_recovery_only_to_you; overlay/uniques.json: Reverie",
+      "source_note": "Blocks the Companion's share of a Life Flask's recovery. The player's Life, Mana and Energy Shield are all self recipients.",
+      "examples": ["Recovery from your Life Flasks cannot be applied to anything other than you"]
+    },
+    {
+      "id": "emergency_aid_companion_flask_use",
+      "pattern": "your companions use your life flasks when reaching low life",
+      "mods": [],
+      "verified": false,
+      "batch": "unmodelled",
+      "exporter": "absent",
+      "game_source": "keystone_emergency_aid; PassiveSkills: passive_keystone_emergency_aid (33255, Emergency Aid)",
+      "source_note": "Requires a Companion crossing into Low Life and an available Life Flask at that event. A static player or Companion life state cannot establish the crossing or which effects the resulting use applies.",
+      "examples": ["Your Companions use your Life Flasks when reaching Low Life"]
     }
   ]
 }

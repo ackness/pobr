@@ -1,10 +1,12 @@
-//! Reverie item lines and the real Azmeri Brew node reach the utility path.
+//! Life Flask recipients and restrictions reach the real utility calculation.
 
+use pobr_build::SessionDetailExt;
+use pobr_build::display::extract_display_values;
 use pobr_build::usage::{LineStatus, ModifierStatus, line_usage};
 use pobr_build::{DataOrchestratorOptions, diagnose, parse_build};
 
 #[test]
-fn reverie_and_azmeri_use_equipped_flask_bases_and_preserve_recipient_diagnostic() {
+fn reverie_and_azmeri_use_equipped_flask_bases() {
     let data = crate::test_data();
     for rarity in ["NORMAL", "UNIQUE"] {
         for selected in [false, true] {
@@ -112,9 +114,105 @@ Implicits: 0
                     "{rarity} selected={selected}: {carrier:?}"
                 );
                 let row = usage.lines.iter().find(|row| row.text.as_deref() == Some("Recovery from your Life Flasks cannot be applied to anything other than you")).unwrap();
-                assert_eq!(row.status, LineStatus::Unmodelled, "{row:?}");
+                assert_eq!(row.status, LineStatus::Inactive, "{row:?}");
+                assert!(row.modifiers[0].read_gate.is_some());
             }
         }
+    }
+}
+
+#[test]
+fn companion_flask_recovery_is_a_single_use_of_the_equipped_life_flask() {
+    let data = crate::test_data();
+    let run = |nodes: &str, skill: &str, restriction: &str| {
+        let build = parse_build(&format!(
+            r#"<PathOfBuilding2>
+<Build level="80" className="Druid" mainSocketGroup="1"/>
+<Skills><Skill enabled="true"><Gem skillId="{skill}" level="20"/></Skill></Skills>
+<Tree activeSpec="1"><Spec nodes="{nodes}"/></Tree>
+<Config><Input name="conditionLowLife" boolean="true"/></Config>
+<Items activeItemSet="1">
+<Item id="1">Rarity: MAGIC
+Saturated Ultimate Life Flask
+Quality: +20%
+Implicits: 0
+50% of Recovery applied Instantly
+</Item>
+<Item id="2">Rarity: NORMAL
+Ultimate Mana Flask
+Implicits: 0
+</Item>
+<ItemSet id="1"><Slot name="Flask 1" itemId="1" active="false"/>
+<Slot name="Flask 2" itemId="2" active="false"/></ItemSet>
+</Items></PathOfBuilding2>"#
+        ))
+        .unwrap();
+        let mut options = DataOrchestratorOptions {
+            extra_modifier_texts: vec![
+                "45% less Life Flask Recovery".into(),
+                "50% increased Life Recovery Rate".into(),
+            ],
+            ..Default::default()
+        };
+        if !restriction.is_empty() {
+            options.extra_modifier_texts.push(restriction.into());
+        }
+        let diagnosis = diagnose(&build, data, &options).unwrap();
+        let usage = line_usage(&diagnosis, &build, data);
+        (diagnosis.session, usage)
+    };
+    let (plain, _) = run("", "WolfPackPlayer", "");
+    let (grant, _) = run("60992", "WolfPackPlayer", "");
+    let (both, usage) = run("60992,33255", "WolfPackPlayer", "");
+    let (other_minion, _) = run("60992", "SummonSkeletalWarriorsPlayer", "");
+    let id = "Flask1CompanionLifeRecoveryOnUse";
+    let stats = &both.output().utility_stats;
+    // DAT Flasks: 920 Life * 1.20 quality * 0.55 flask recovery.
+    // Only the player's gradual half gets the player's 50% recovery rate.
+    assert!((stats[id] - 607.2).abs() < 1e-8);
+    assert!((stats["Flask1Recovery"] - 759.0).abs() < 1e-8);
+    assert!(!stats.contains_key("Flask2CompanionLifeRecoveryOnUse"));
+    assert!(!plain.output().utility_stats.contains_key(id));
+    assert!(!other_minion.output().minions.is_empty());
+    assert!(!other_minion.output().utility_stats.contains_key(id));
+    assert_eq!(stats, &grant.output().utility_stats);
+    assert_eq!(both.output().life_regen, plain.output().life_regen);
+    assert!(both.config().assume_low_life);
+    assert!(!both.config().condition("UsingLifeFlask"));
+    assert!(!both.config().condition("UsedLifeFlaskPast8Seconds"));
+    let displayed = extract_display_values(both.output());
+    assert_eq!(
+        displayed
+            .iter()
+            .find(|stat| stat.id.as_str() == id)
+            .unwrap()
+            .value,
+        stats[id]
+    );
+    assert!(both.derived_detail(id).is_some());
+
+    for (node, status) in [
+        ("node.60992", LineStatus::Applied),
+        ("node.33255", LineStatus::Unmodelled),
+    ] {
+        let row = usage
+            .lines
+            .iter()
+            .find(|row| row.source_id.as_deref() == Some(node))
+            .unwrap();
+        assert_eq!(row.status, status, "{row:?}");
+    }
+
+    for restriction in [
+        "Cannot use Life Flasks",
+        "Recovery from your Life Flasks cannot be applied to anything other than you",
+    ] {
+        let (blocked, _) = run("60992", "WolfPackPlayer", restriction);
+        assert_eq!(blocked.output().utility_stats[id], 0.0, "{restriction}");
+        assert_eq!(
+            blocked.output().utility_stats["Flask1Recovery"],
+            stats["Flask1Recovery"]
+        );
     }
 }
 

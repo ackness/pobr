@@ -828,6 +828,12 @@ fn every_registered_state_reader_is_inactive_off_and_applied_on() {
                 "Non-Unique Life Flasks apply their Effects constantly"
             }
             "LifeFlaskCannotBeInstant" => "Recovery from Life Flasks cannot be Instant",
+            "LifeFlaskAppliesToCompanions" => {
+                "Life Recovery from your Flasks also applies to your Companions"
+            }
+            "LifeFlaskRecoveryOnlyToPlayer" => {
+                "Recovery from your Life Flasks cannot be applied to anything other than you"
+            }
             "LifeFlaskAppliesToMana" => "Life flasks also recover Mana",
             "ManaFlaskAppliesToLife" => "Mana flasks also recover Life",
             "FlaskInstantRecovery" => "50% of Recovery applied Instantly",
@@ -879,6 +885,8 @@ fn every_registered_state_reader_is_inactive_off_and_applied_on() {
                 "CannotUseLifeFlasks"
                     | "NonUniqueLifeFlasksConstant"
                     | "LifeFlaskCannotBeInstant"
+                    | "LifeFlaskAppliesToCompanions"
+                    | "LifeFlaskRecoveryOnlyToPlayer"
                     | "LifeFlaskAppliesToMana"
                     | "ManaFlaskAppliesToLife"
                     | "LifeFlaskInstantRecovery"
@@ -939,7 +947,12 @@ Implicits: 0
                 .unwrap_or_default();
             let extra_skill = if name == "BannerElementalResistance" {
                 r#"<Skill enabled="true"><Gem skillId="WarBannerReservationPlayer" level="20"/></Skill>"#
-            } else if name.starts_with("AllyLifeRegenFrom") {
+            } else if name.starts_with("AllyLifeRegenFrom")
+                || matches!(
+                    name,
+                    "LifeFlaskAppliesToCompanions" | "LifeFlaskRecoveryOnlyToPlayer"
+                )
+            {
                 r#"<Skill enabled="true"><Gem skillId="WolfPackPlayer" level="19"/></Skill>"#
             } else {
                 ""
@@ -1006,6 +1019,11 @@ Implicits: 0
                 options
                     .extra_modifier_texts
                     .push("Recovery from Life Flasks cannot be Instant".into());
+            }
+            if name == "LifeFlaskRecoveryOnlyToPlayer" {
+                options
+                    .extra_modifier_texts
+                    .push("Life Recovery from your Flasks also applies to your Companions".into());
             }
             if active && matches!(name, "UnaffectedBySlows" | "SlowEffectOnSelf") {
                 options

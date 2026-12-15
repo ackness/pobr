@@ -69,6 +69,7 @@ pub const FLASK_STATS: &[&str] = &[
     "GuardDuration",
     "GuardOnUse",
     "GuardOnUseDuration",
+    "CompanionLifeRecoveryOnUse",
     "LifeRecoveryCanOverflow",
     "EnergyShieldRecovery",
     "EnergyShieldInstantRecovery",
@@ -627,6 +628,31 @@ pub fn calculate(env: &mut Env) {
             );
         }
         let is_life = item.base.life > 0.0;
+        if is_life
+            && env
+                .minions
+                .iter()
+                .any(|actor| actor.is_companion && !actor.is_undamageable)
+            && db.flag(cfg, "LifeFlaskAppliesToCompanions")
+        {
+            let eligible = f64::from(
+                !db.flag(cfg, "LifeFlaskRecoveryOnlyToPlayer")
+                    && can_use
+                    && charges_max >= charges_used,
+            );
+            // Nurturing Guardian shares the flask's Life recovery. Show the
+            // per-recipient amount before any recipient-specific modifiers.
+            let shared = instant + recovery * (1.0 - instant_fraction) * duration_global;
+            write(
+                "CompanionLifeRecoveryOnUse",
+                eligible * shared,
+                "UtilityCanRecoverCompanion * UtilitySharedLifeRecovery",
+                &[
+                    ("UtilityCanRecoverCompanion", eligible),
+                    ("UtilitySharedLifeRecovery", shared),
+                ],
+            );
+        }
         let guard_source = if is_life {
             "LifeFlaskGuardOnUsePercent"
         } else {

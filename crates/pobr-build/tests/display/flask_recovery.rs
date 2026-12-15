@@ -243,20 +243,20 @@ fn azmeri_receiver_restrictions_do_not_block_the_other_resource() {
 }
 
 #[test]
-fn self_only_and_whole_reverie_block_keep_explicit_unmodelled_diagnostics() {
-    for text in [
-        SELF_ONLY.to_string(),
-        [CANNOT_USE, CONSTANT, NO_INSTANT, SELF_ONLY].join("\n"),
-    ] {
-        let parsed = super::support::parse_mod(&text).unwrap();
-        assert!(parsed.mods.is_empty(), "must not partially apply {text}");
-        let meta = parsed.special_meta.expect("explicit unmodelled rule");
-        assert_eq!(meta.entry_id, "life_flask_recovery_only_to_you_unmodelled");
-        assert!(
-            !meta.no_effect,
-            "recipient restriction must not be declared effectless"
-        );
-    }
+fn standalone_reverie_restriction_reads_without_partially_applying_the_whole_block() {
+    let standalone = super::support::parse_mod(SELF_ONLY).unwrap();
+    assert_eq!(standalone.mods.len(), 1);
+    assert_eq!(
+        standalone.mods[0].name.as_str(),
+        "LifeFlaskRecoveryOnlyToPlayer"
+    );
+
+    let text = [CANNOT_USE, CONSTANT, NO_INSTANT, SELF_ONLY].join("\n");
+    let parsed = super::support::parse_mod(&text).unwrap();
+    assert!(parsed.mods.is_empty(), "must not partially apply {text}");
+    let meta = parsed.special_meta.expect("explicit unmodelled rule");
+    assert_eq!(meta.entry_id, "life_flask_recovery_only_to_you_unmodelled");
+    assert!(!meta.no_effect);
 }
 
 #[test]
