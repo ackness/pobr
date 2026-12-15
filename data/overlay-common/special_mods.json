@@ -12864,6 +12864,26 @@
       "game_source": "keystone_emergency_aid; PassiveSkills: passive_keystone_emergency_aid (33255, Emergency Aid)",
       "source_note": "Requires a Companion crossing into Low Life and an available Life Flask at that event. A static player or Companion life state cannot establish the crossing or which effects the resulting use applies.",
       "examples": ["Your Companions use your Life Flasks when reaching Low Life"]
+    },
+    {
+      "id": "arrow_crit_damage_with_distance",
+      "pattern": "^arrows gain critical damage bonus as they travel farther, up to (\\d+)% increased critical damage bonus after 7 metres$",
+      "mods": [
+        {
+          "name": "CriticalStrikeMultiplier",
+          "type": "INC",
+          "value": "$1",
+          "flags": ["Projectile"],
+          "keyword_flags": ["Arrow"],
+          "tags": [{"type": "DistanceRamp", "ramp": ["0 0", "70 1"]}]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "arrow_critical_strike_damage_+%_max_as_distance_travelled_increases in Stats and Sniper (11526) in PassiveSkills",
+      "source_note": "The two lines describe one increased Critical Damage Bonus for arrow projectile hits. The game text supplies the cap and its distance. The single-target calculation uses enemyDistance in tenths of a metre and assumes linear growth from zero to the cap at 7 metres.",
+      "examples": ["Arrows gain [CriticalDamageBonus|Critical Damage Bonus] as they travel farther, up to\n50% increased [CriticalDamageBonus|Critical Damage Bonus] after 7 metres"]
     }
   ]
 }

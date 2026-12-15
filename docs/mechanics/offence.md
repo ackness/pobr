@@ -213,7 +213,9 @@ DoT 类型标记只来自当前武器组可用的来源。猛扑的掠食者印�
 
 `skillForkCount` / `skillPierceCount` 分别成为 `ForkedCount` / `PiercedCount`，由 `skill_mechanics::snapshot_projectile_interactions_taken` 限制到技能实际可用次数。未填或填零表示初次命中，没有来源时填更大数字也无效。[Fork](https://poe2db.tw/us/Fork) 分叉后 30% less、[Pierce I](https://poe2db.tw/us/Pierce_I) 穿透后 20% less 通过这些状态生效；它们不是对第一次命中的惩罚，也不是额外命中数。
 
-近距离穿透按 `enemyDistance <= 30`（3 米）提供 `PierceChance`；有效模式未填距离时通常使用 20（2 米），因此会生效。箭矢距离暴击天赋 11526 按 `40% × clamp(enemyDistance / 70, 0, 1)` 增加暴击率，到 7 米封顶，默认 2 米时为 `40% × 20/70`。箭矢加成按距离线性插值是当前模型，未做游戏内路径／时序测量。距离是单目标配置，不是投射物路径模拟；回归见 [passive_tree_coverage.rs](../../crates/pobr-build/tests/skills/passive_tree_coverage.rs)。
+近距离穿透按 `enemyDistance <= 30`（3 米）提供 `PierceChance`。有效模式未填距离时通常使用 20（2 米），因此会生效。
+
+当前天赋树的 Sniper（11526）对箭矢投射物命中提供 `50% × clamp(enemyDistance / 70, 0, 1)` increased 暴击伤害加成，到 7 米封顶。技能用所选 stat set 的 `skill_can_fire_arrows` 区分箭矢，例如冰霜射击的碎片没有此标记。单目标计算用 `enemyDistance` 表示飞行距离，沿用线性插值假设。游戏表给出上限和封顶距离，插值曲线未经游戏内实测。[回归用例](../../crates/pobr-build/tests/skills/passive_tree_coverage.rs)
 
 容量展示也不等于击中次数：`PierceCount` 将穿透几率按 `PierceChance / 100` 并入，全部穿透用 100 作为展示约定；Fork/Chain/Split/Bounce 各遵守禁止标志和对应容量。引擎不会据此假设同一敌人被额外命中，也不会把“分叉时几率多一个投射物”当成 DPS 倍率，该事件仍为 `unmodelled`。
 

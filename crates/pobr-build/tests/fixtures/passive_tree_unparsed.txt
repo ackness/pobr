@@ -16,8 +16,6 @@ node.11178	50% chance to gain [Onslaught|Onslaught] on [KillingBlow|Killing Blow
 node.11312	Grants Skill: <underline>{Into The Shadows}
 node.11376	Enemies your [Undead] [Minion|Minions] [Critical|Critically] [Hit] have 75% reduced Life Regeneration Rate for 4 seconds
 node.11428	[Archon] Buffs also grant 30% increased [CriticalDamageBonus|Critical Damage Bonus]
-node.11526	50% increased [CriticalDamageBonus|Critical Damage Bonus] after 7 metres
-node.11526	Arrows gain [CriticalDamageBonus|Critical Damage Bonus] as they travel farther, up to
 node.11578	[Shock|Shocking] [Hit|Hits] have a 50% chance to also Shock enemies in a 1.5 metre radius
 node.11641	Grants Skill: <underline>{Virtuous Barrier}
 node.11645	[Fragment] Skills have 10% increased Area of Effect per second of [DetonationTime|Detonation Time]
