@@ -30,12 +30,12 @@ const GOLDEN_MAXIMUM_ENERGY: f64 = 120.0;
 const GOLDEN_ENERGY_PER_CRITICAL_HIT: f64 = 0.005642624;
 /// Fireballs per second: Armour Breaker's critical hits per second over the
 /// whole number of them that fills the gem.
-const GOLDEN_SKILL_TRIGGER_RATE: f64 = 0.000002530;
+const GOLDEN_SKILL_TRIGGER_RATE: f64 = 0.000002078;
 /// With sufficient Energy per event, each critical hit can trigger once:
-/// 1.449275362 uses/s × 0.742558559 hit chance × 0.05 crit chance.
-const GOLDEN_TRIGGER_RATE_CAP: f64 = 0.053808591;
+/// 1.190476190 uses/s × 0.742558559 hit chance × 0.05 crit chance.
+const GOLDEN_TRIGGER_RATE_CAP: f64 = 0.044199914;
 /// The Fireball's average hit at the rate above.
-const GOLDEN_DPS: f64 = 0.000223349;
+const GOLDEN_DPS: f64 = 0.000183465;
 /// The Fireball's own numbers.
 const GOLDEN_MAIN_CRIT_CHANCE: f64 = 0.07;
 const GOLDEN_MAIN_HIT_CHANCE: f64 = 1.0;
@@ -45,8 +45,8 @@ const GOLDEN_MAIN_TOTAL_HIT_AVG: f64 = 88.275;
 const GOLDEN_OWN_ACTION_RATE: f64 = 0.833333333;
 const GOLDEN_OWN_DPS: f64 = 73.562499971;
 
-/// Armour Breaker with the Wooden Club, as when it is the selected skill.
-const GOLDEN_SRC_EFFECTIVE_ACTION_RATE: f64 = 1.449275362;
+/// The Wooden Club takes 690 ms and Armour Breaker adds 150 ms in 1.0.
+const GOLDEN_SRC_EFFECTIVE_ACTION_RATE: f64 = 1000.0 / (690.0 + 150.0);
 const GOLDEN_SRC_HIT_CHANCE: f64 = 0.742558559;
 const GOLDEN_SRC_CRIT_CHANCE: f64 = 0.05;
 
@@ -150,6 +150,8 @@ fn coc_trigger_rate_is_critical_hits_over_hits_to_fill() {
         GOLDEN_SRC_EFFECTIVE_ACTION_RATE * GOLDEN_SRC_HIT_CHANCE * GOLDEN_SRC_CRIT_CHANCE;
     let hits_to_fill = (GOLDEN_MAXIMUM_ENERGY / GOLDEN_ENERGY_PER_CRITICAL_HIT).ceil();
     let expected = critical_hits_per_second / hits_to_fill;
+    assert!((critical_hits_per_second - GOLDEN_TRIGGER_RATE_CAP).abs() < 1e-9);
+    assert!((expected * GOLDEN_MAIN_TOTAL_HIT_AVG - GOLDEN_DPS).abs() < 1e-9);
     // The constants are themselves rounded to nine decimal places.
     assert!(
         (expected - GOLDEN_SKILL_TRIGGER_RATE).abs() < 1e-9,
