@@ -654,6 +654,10 @@ fn explain_tag(tag: &ModTag) -> TagExplain {
             kind: "SlotName".to_string(),
             detail: format!("only applies to equipment slot `{slot}`"),
         },
+        ModTag::SourceSlot(slot) => TagExplain {
+            kind: "SourceSlot".to_string(),
+            detail: format!("the item granting the modifier must be in `{}`", slot.id()),
+        },
         ModTag::ExposureSource(id) => TagExplain {
             kind: "ExposureSource".to_string(),
             detail: format!("only applies to Exposure from skill source `{id}`"),
@@ -1743,6 +1747,13 @@ mod explain_tests {
     }
 
     /// Smoke test for the text renderer: contains the raw text, status, and tag sections.
+    #[test]
+    fn source_slot_explains_where_the_item_has_to_be_equipped() {
+        let tag = explain_tag(&ModTag::SourceSlot(EquipmentSlot::Ring1));
+        assert_eq!(tag.kind, "SourceSlot");
+        assert!(tag.detail.contains("ring1"));
+    }
+
     #[test]
     fn render_explain_smoke() {
         let report = explain_mod("25% increased Fire Damage while on Full Life", rules()).unwrap();
