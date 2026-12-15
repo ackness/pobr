@@ -818,7 +818,13 @@ impl SpecIdentity {
             return;
         }
         let class = match class_id.as_deref().filter(|id| !id.is_empty()) {
-            Some(id) => classes.iter().find(|class| class.name == id),
+            Some(id) => {
+                let numeric = id.parse::<u32>().ok();
+                classes.iter().find(|class| match numeric {
+                    Some(n) => class.integer_id == Some(n),
+                    None => class.name == id,
+                })
+            }
             None => classes
                 .iter()
                 .find(|class| {
@@ -857,11 +863,6 @@ pub(crate) fn resolve_spec_identity(
         .identity
         .apply(character, classes);
     Ok(())
-}
-
-pub(crate) fn has_selected_spec_identity(xml: &str) -> Result<bool, XmlError> {
-    let identity = parse_passive_nodes(xml, 1)?.identity;
-    Ok(identity.class_id.is_some() || identity.ascendancy_id.is_some())
 }
 
 /// Also validate inactive specs before reusing original XML for a merge or edit.

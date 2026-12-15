@@ -87,8 +87,8 @@ test('current planner export warns when a selected ascendancy effect needs a PoB
   await page.goto('/build');
   await expect(page.getByLabel('Level', { exact: true })).toBeEnabled({ timeout: 90_000 });
   const code = deflateSync(`<PathOfBuilding2><Build level="95" className="Mercenary" ascendClassName="Witchhunter"/>
-    <Tree activeSpec="2"><Spec title="First" treeVersion="1_0" nodes="" classInternalId="Mercenary" ascendancyInternalId="Mercenary2"/>
-    <Spec title="Second" treeVersion="1_0" nodes="60287" classInternalId="Mercenary" ascendancyInternalId="Mercenary3">
+    <Tree activeSpec="2"><Spec title="First" treeVersion="1_0" nodes="" classInternalId="9" ascendancyInternalId="Mercenary2"/>
+    <Spec title="Second" treeVersion="1_0" nodes="60287" classId="9" ascendClassId="3" classInternalId="9" ascendancyInternalId="Mercenary3">
       <Overrides><VariantOverride nodeId="60287" effectId="37397"/></Overrides>
     </Spec></Tree><Skills/><Items/></PathOfBuilding2>`).toString('base64url');
   await page.getByRole('textbox', { name: 'Build code', exact: true }).fill(code);

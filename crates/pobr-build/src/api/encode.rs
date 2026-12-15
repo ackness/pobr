@@ -367,27 +367,26 @@ where
         }
     };
     let ascendancy_name = ch.ascendancy_name.as_deref().unwrap_or("");
-    let spec_identity = if let Some(source) = base_xml.as_deref()
-        && crate::xml_build::has_selected_spec_identity(source).map_err(ApiError::build_xml)?
-    {
-        let ascendancy_id = if ascendancy_name.is_empty() {
-            Some("")
-        } else {
-            data.passive_classes
-                .iter()
-                .find(|class| class.name == class_name)
-                .and_then(|class| {
-                    class
-                        .ascendancies
-                        .iter()
-                        .find(|asc| asc.name == ascendancy_name)
-                })
-                .map(|asc| asc.id.as_str())
-        };
-        Some((class_name.as_str(), ascendancy_id))
-    } else {
-        None
-    };
+    // Both a standalone code and a merged active Spec need the game's
+    // numeric class ID. An empty ascendancyInternalId means unascended.
+    let spec_identity = data
+        .passive_classes
+        .iter()
+        .find(|class| class.name == class_name)
+        .and_then(|class| {
+            let id = class.integer_id?;
+            let ascendancy = if matches!(ascendancy_name, "" | "None") {
+                ""
+            } else {
+                class
+                    .ascendancies
+                    .iter()
+                    .find(|asc| asc.name == ascendancy_name)?
+                    .id
+                    .as_str()
+            };
+            Some((id, ascendancy))
+        });
     let party = req
         .party
         .clone()

@@ -37,8 +37,8 @@ fn active_spec_identity_restores_implanted_gems_and_keeps_explicit_edits() {
     let xml = r#"<PathOfBuilding2>
     <Build level="95" className="Mercenary" ascendClassName="Witchhunter" mainSocketGroup="1"/>
     <Tree activeSpec="1">
-        <Spec title="First" treeVersion="1_0" nodes="" classInternalId="Mercenary" ascendancyInternalId="Mercenary2"/>
-        <Spec title="Second" treeVersion="1_0" nodes="60287" classInternalId="Mercenary" ascendancyInternalId="Mercenary3">
+        <Spec title="First" treeVersion="1_0" nodes="" classInternalId="9" ascendancyInternalId="Mercenary2"/>
+        <Spec title="Second" treeVersion="1_0" nodes="60287" classId="9" ascendClassId="3" classInternalId="9" ascendancyInternalId="Mercenary3">
             <Overrides><VariantOverride nodeId="60287" effectId="37397"/></Overrides>
         </Spec>
     </Tree>
@@ -98,13 +98,33 @@ fn active_spec_identity_restores_implanted_gems_and_keeps_explicit_edits() {
         str::to_owned,
     ).unwrap();
     let saved_xml = pobr_build::decode_pob_code(&edited).unwrap();
-    assert!(saved_xml.contains(r#"classInternalId="Ranger" ascendancyInternalId="Ranger1""#));
+    assert!(saved_xml.contains(r#"classInternalId="2" ascendancyInternalId="Ranger1""#));
+    assert!(!saved_xml.contains(r#"classId="9""#));
+    assert!(!saved_xml.contains(r#"ascendClassId="3""#));
     let saved: Value =
         serde_json::from_str(&decode_build_json_with_classes(&edited, classes).unwrap()).unwrap();
     assert_eq!(saved["character"]["class_name"], "Ranger");
     assert_eq!(saved["character"]["ascendancy_name"], "Deadeye");
     assert_eq!(saved["tree"]["variant_overrides"], json!({"60287": 37397}));
     assert_eq!(select(&edited, 1)["character"], first["character"]);
+    let standalone = encode_build_json(
+        &json!({"character":{"level":50,"class_name":"Ranger","ascendancy_name":""},
+            "tree_version":"1_0","allocated_nodes":[]})
+        .to_string(),
+        || Ok(data),
+        || Ok(&game),
+        str::to_owned,
+    )
+    .unwrap();
+    let raw = pobr_build::decode_pob_code(&standalone).unwrap();
+    assert!(raw.contains(r#"classInternalId="2" ascendancyInternalId="""#));
+    let changed = xml.replace(
+        r#"classInternalId="9" ascendancyInternalId="Mercenary3""#,
+        r#"classInternalId="2" ascendancyInternalId="""#,
+    );
+    let plain = select(&encode_pob_code(&changed).unwrap(), 2);
+    assert_eq!(plain["character"]["class_name"], "Ranger");
+    assert_eq!(plain["character"]["ascendancy_name"], "");
 }
 
 #[test]

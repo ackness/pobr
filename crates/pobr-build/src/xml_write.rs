@@ -132,7 +132,7 @@ pub fn write_build_xml(input: &XmlInput<'_>) -> String {
 
 pub(crate) fn write_build_xml_with_spec_identity(
     input: &XmlInput<'_>,
-    spec_identity: Option<(&str, Option<&str>)>,
+    spec_identity: Option<(u32, &str)>,
 ) -> String {
     let mut xml = String::new();
     let w = &mut xml;
@@ -199,10 +199,12 @@ pub(crate) fn write_build_xml_with_spec_identity(
         csv(input.allocated_nodes.iter().copied()),
     );
     if let Some((class, ascendancy)) = spec_identity {
-        w!(w, r#" classInternalId="{}""#, esc_attr(class));
-        if let Some(ascendancy) = ascendancy {
-            w!(w, r#" ascendancyInternalId="{}""#, esc_attr(ascendancy));
-        }
+        w!(
+            w,
+            r#" classInternalId="{}" ascendancyInternalId="{}""#,
+            class,
+            esc_attr(ascendancy)
+        );
     }
     wln!(w, ">");
     for (source, nodes) in input

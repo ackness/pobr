@@ -77,8 +77,8 @@ fn export_roundtrips_through_planner_parse_and_projection() {
 fn active_spec_identity_and_variant_loss_reported_on_planner_export() {
     let xml = r#"<PathOfBuilding2><Build level="95" className="Mercenary" ascendClassName="Witchhunter"/>
 <Tree activeSpec="2">
-  <Spec title="First" treeVersion="1_0" nodes="" classInternalId="Mercenary" ascendancyInternalId="Mercenary2"/>
-  <Spec title="Second" treeVersion="1_0" nodes="60287" classInternalId="Mercenary" ascendancyInternalId="Mercenary3">
+  <Spec title="First" treeVersion="1_0" nodes="" classInternalId="9" ascendancyInternalId="Mercenary2"/>
+  <Spec title="Second" treeVersion="1_0" nodes="60287" classId="9" ascendClassId="3" classInternalId="9" ascendancyInternalId="Mercenary3">
     <Overrides><VariantOverride nodeId="60287" effectId="37397"/></Overrides>
   </Spec>
 </Tree></PathOfBuilding2>"#;
