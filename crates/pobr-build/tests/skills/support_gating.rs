@@ -2249,7 +2249,7 @@ Implicits: 0
 
 /// Exposure supports linked to a minion summoning skill (e.g. Ancestral
 /// Spirits + Fire Exposure + Potent Exposure) apply via the summoned minions'
-/// attack skills, enabling configured Fire Exposure and Potent Exposure's +20%
+/// attack skills, enabling configured Fire Exposure and Potent Exposure's +30%
 /// exposure effect.
 #[test]
 fn minion_attack_skill_hosts_fire_and_potent_exposure_supports() {
@@ -2271,6 +2271,7 @@ fn minion_attack_skill_hosts_fire_and_potent_exposure_supports() {
     );
     let mut opts = panel_opts();
     opts.mode_effective = true;
+    opts.enemy_tier = EnemyTier::Pinnacle;
     let without_host = calculate_with_data(&build, &data, &opts).unwrap();
 
     let with_spirits = build.add_socket_group(
@@ -2281,10 +2282,10 @@ fn minion_attack_skill_hosts_fire_and_potent_exposure_supports() {
     );
     let exposed = calculate_with_data(&with_spirits, &data, &opts).unwrap();
     // Pinnacle boss has 50% Fire Resist and -50% ExposureEffectOnSelf:
-    // base 20% * 1.30 (Potent Exposure) * 0.50 = 13% -> Fire res drops 50% -> 37% (0.63 / 0.50 = 1.26x).
+    // floor(30% * 1.30 * 0.50) = 19% -> Fire res drops to 31% (0.69 / 0.50 = 1.38x).
     assert!(
-        (exposed.dps / without_host.dps - 1.26).abs() < 1e-3,
-        "Ancestral Spirits + Fire/Potent Exposure should apply -13% Fire Exposure (1.26x): {} vs {}",
+        (exposed.dps / without_host.dps - 1.38).abs() < 1e-3,
+        "Ancestral Spirits + Fire/Potent Exposure should apply -19% Fire Exposure (1.38x): {} vs {}",
         exposed.dps,
         without_host.dps
     );

@@ -552,10 +552,11 @@ pub fn apply_enemy_incision(db: &mut ModDb, player_db: &ModDb, cfg: &CalcConfig)
 /// debuffs (`FireExposure BASE 20`, etc.) into the enemy modDB and **then**
 /// calls this function to perform the reduction. Exposure magnitude is
 /// convention-positive (e.g. `20`), negated when written to `*Resist BASE`.
-/// Attributed to an exposure sub-source under `EnemyConfig`.
+/// Attributed to an exposure sub-source under `EnemyConfig`. Returns whether
+/// any Exposure reduced the target's resistance.
 ///
 /// Sources: docs/mechanics/reference/debuffs.md §Exposure; PoB2 CalcPerform.lua:3215-3247.
-pub fn reduce_enemy_exposure(db: &mut ModDb, player_db: &ModDb, cfg: &CalcConfig) {
+pub fn reduce_enemy_exposure(db: &mut ModDb, player_db: &ModDb, cfg: &CalcConfig) -> bool {
     // `exposureEffectOnSelf = enemyDB:More(nil, "ExposureEffectOnSelf")` (:3224):
     // a Boss's `MORE -50` → 0.5. This mod is gated by `Condition:Effective`,
     // which doesn't match in the panel view (`mode_effective == false`) →
@@ -574,6 +575,7 @@ pub fn reduce_enemy_exposure(db: &mut ModDb, player_db: &ModDb, cfg: &CalcConfig
     } else {
         banner_exposure
     };
+    let mut exposed = false;
     for (exposure_name, resist_name, extra_name, effect_name) in [
         (
             "FireExposure",
@@ -613,6 +615,7 @@ pub fn reduce_enemy_exposure(db: &mut ModDb, player_db: &ModDb, cfg: &CalcConfig
             magnitude = magnitude.max(min);
         }
         if magnitude > 0.0 {
+            exposed = true;
             db.add_mod(
                 Modifier::number(ModName::from(resist_name), ModType::Base, -magnitude)
                     .with_source(format!("exposure {exposure_name}"))
@@ -623,6 +626,7 @@ pub fn reduce_enemy_exposure(db: &mut ModDb, player_db: &ModDb, cfg: &CalcConfig
             );
         }
     }
+    exposed
 }
 
 /// How much Physical Damage Reduction a Crushed target loses.

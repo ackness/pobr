@@ -114,6 +114,9 @@ define_pass_registry! {
         CanApplyFireExposure => "CanApplyFireExposure",
         CanApplyColdExposure => "CanApplyColdExposure",
         CanApplyLightningExposure => "CanApplyLightningExposure",
+        // Exposed to the Inferno grants ailment_duration_+%_vs_exposed
+        // against enemies with an applied Exposure.
+        EnemyHasExposure => "EnemyHasExposure",
     }
 }
 

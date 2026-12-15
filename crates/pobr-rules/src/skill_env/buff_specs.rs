@@ -1861,7 +1861,7 @@ pub fn exposure_support_modifiers(
                     continue;
                 }
                 for judgement in skill_judgements(&group, data, skill_id, true) {
-                    if !hosts_exposure(ctx, &group, data, gem, &judgement, true) {
+                    if !hosts_exposure(ctx, &group, data, gem, skill_id, &judgement, None) {
                         continue;
                     }
                     for sup in judgement.compatible {
@@ -1893,37 +1893,34 @@ pub fn exposure_support_modifiers(
     mods
 }
 
-/// Whether a skill gem in `group` hosts an exposure source: the skill itself,
-/// or a support that applies to it, inflicts exposure (Fire Exposure's
-/// "inflict Exposure on Ignite"); with `with_debuffs`, also a skill whose own
-/// debuff is exposure (Frost Bomb).
+/// Whether a skill or an applicable support inflicts Exposure of this element.
+/// With no element specified, also include direct debuffs such as Frost Bomb
+/// when identifying hosts for Exposure-effect supports.
 fn hosts_exposure(
     ctx: &mut StatMapCtx<'_>,
     group: &EnabledGroup<'_>,
     data: &dyn BuffEnv,
     gem: &GemInput,
+    skill_id: &str,
     judgement: &GroupSupportJudgement,
-    with_debuffs: bool,
+    element: Option<&str>,
 ) -> bool {
-    let es = data.effect_stats(
-        &gem.skill_id,
-        gem.gem_level,
-        gem.quality,
-        gem.stat_set_index,
-    );
-    let set_key = data.selected_set_key(&gem.skill_id, gem.stat_set_index);
-    (with_debuffs
+    let set_index = gem.stat_set_index_for_exact(skill_id);
+    let es = data.effect_stats(skill_id, gem.gem_level, gem.quality, set_index);
+    let set_key = data.selected_set_key(skill_id, set_index);
+    (element.is_none()
         && crate::skill_env::stat_map::has_debuff_payload(
             ctx.catalog,
             &es,
-            &gem.skill_id,
+            skill_id,
             set_key.as_deref(),
         ))
         || crate::skill_env::stat_map::has_exposure_inflict_stats(
             ctx.catalog,
             &es,
-            &gem.skill_id,
+            skill_id,
             set_key.as_deref(),
+            element,
         )
         || judgement.compatible.iter().any(|sup| {
             let host = &group.gems[sup.gem_index];
@@ -1936,19 +1933,19 @@ fn hosts_exposure(
                 &sup_stats,
                 &sup.effect_id,
                 sup_key.as_deref(),
+                element,
             )
         })
 }
 
-/// Whether any enabled skill group inflicts exposure: a skill, or a support
-/// applying to it (including attacks made by its summoned minions), that
-/// inflicts it. The configured exposure on the enemy needs such a source
-/// (`calc::setup_env::reduce_enemy_exposure`); a skill whose debuff is
-/// exposure puts that exposure on the enemy itself.
+/// Whether any enabled skill or an applicable support can inflict Exposure
+/// of the requested element, including via a summoned minion's skill.
+/// Direct exposure debuffs already apply their own magnitude to the enemy.
 pub fn groups_inflict_exposure(
     ctx: &mut StatMapCtx<'_>,
     groups: &dyn SocketGroupView,
     data: &dyn BuffEnv,
+    element: &str,
 ) -> bool {
     let mut inflicts = false;
     groups.for_each_enabled_group(&mut |group| {
@@ -1966,7 +1963,17 @@ pub fn groups_inflict_exposure(
                     .is_some_and(|effect| !effect.is_support)
                     && skill_judgements(&group, data, skill_id, true)
                         .into_iter()
-                        .any(|judgement| hosts_exposure(ctx, &group, data, gem, &judgement, false))
+                        .any(|judgement| {
+                            hosts_exposure(
+                                ctx,
+                                &group,
+                                data,
+                                gem,
+                                skill_id,
+                                &judgement,
+                                Some(element),
+                            )
+                        })
             })
         });
     });

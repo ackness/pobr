@@ -94,10 +94,6 @@ mod inject;
 mod requirements;
 use inject::*;
 
-/// The default exposure magnitude (matching PoB2 ConfigOptions.lua: each
-/// `conditionEnemy*Exposure` = -20% resistance).
-const EXPOSURE_MAGNITUDE: f64 = 20.0;
-
 /// Orchestrator options: allows injecting the base [`MinimalInput`] (character base
 /// life/resistances etc., assembled by the caller).
 #[derive(Debug, Clone, Default)]

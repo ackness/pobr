@@ -169,14 +169,14 @@ fn base_resistance_input_precedes_preset_exposure_and_rakiatas_hit_inversion() {
             stat: "treat_enemy_resistances_as_negated_on_elemental_damage_hit_%_chance".into(),
             value: 100.0,
         });
-    // Exposure is -20, halved by the selected boss. Rakiata's Flow applies
-    // only to elemental hits, not ignite: explicit zero => -10 resistance,
-    // +10 for the hit, so hit ×0.9 and ignite ×1.1.
+    // 1.0 Exposure is -30, halved by the selected boss. With explicit zero
+    // resistance, the enemy has -15% for ignite and +15% for the inverted hit.
+    assert!(data.constants.poe_1_0_enemy_rules);
     for (input, hit_mult, ignite_mult) in [
-        (None, 1.4, 0.6),
-        (Some(0.0), 0.9, 1.1),
-        (Some(30.0), 1.2, 0.8),
-        (Some(-20.0), 0.7, 1.3),
+        (None, 1.35, 0.65),
+        (Some(0.0), 0.85, 1.15),
+        (Some(30.0), 1.15, 0.85),
+        (Some(-20.0), 0.65, 1.35),
     ] {
         let resistance = input
             .map(|value| format!(r#"<Input name="enemyFireResist" number="{value}"/>"#))
@@ -207,6 +207,46 @@ fn base_resistance_input_precedes_preset_exposure_and_rakiatas_hit_inversion() {
             "{input:?}: ignite multiplier"
         );
         assert_eq!(display_value(effective.output(), "CurrentShock"), 0.0);
+    }
+}
+
+#[test]
+fn configured_exposure_requires_a_source_of_the_same_element() {
+    use pobr_build::display_value;
+    use pobr_data::monster::EnemyTier;
+
+    let data = data();
+    let options = DataOrchestratorOptions {
+        enemy_tier: EnemyTier::Pinnacle,
+        mode_effective: true,
+        extra_modifier_texts: vec![
+            "15% increased duration of Ailments against enemies with Exposure".into(),
+        ],
+        ..Default::default()
+    };
+    for (support, configured, exposed) in [
+        ("SupportFireExposurePlayer", true, true),
+        ("SupportFireExposurePlayer", false, false),
+        ("SupportColdExposurePlayer", true, false),
+        ("SupportLightningExposurePlayer", true, false),
+    ] {
+        let build = offensive_build(
+            &format!(
+                r#"<Input name="enemyFireResist" number="50"/>
+<Input name="conditionEnemyFireExposure" boolean="{configured}"/>"#
+            ),
+            support,
+        );
+        let session = calculate_with_data_session(&build, data, &options).unwrap();
+        assert!(session.unsupported_modifier_texts().is_empty());
+        close(
+            display_value(session.output(), "IgniteEffMult"),
+            if exposed { 0.65 } else { 0.50 },
+        );
+        close(
+            display_value(session.output(), "IgniteDuration"),
+            if exposed { 5.75 } else { 5.00 },
+        );
     }
 }
 

@@ -25,7 +25,6 @@ use pobr_rules::rules::config_interpreter::ConfigInputValue;
 use pobr_rules::rules::skill_stats::{CHAOS_DAMAGE_PER_DECAY_CONSUMED, HERALD_DECAY_CONSUMED};
 use pobr_rules::session::CalculationSession;
 
-use super::EXPOSURE_MAGNITUDE;
 use super::collect::{
     append_granted_passives, character_base, engine_ctx, filter_item_parseable, gate_parses,
     keystone_mod_map, parse_grant_line, passive_effect_copies, resolve_gems, resolve_passive_nodes,
@@ -649,9 +648,8 @@ pub(super) fn inject_enemy(
         session.set_condition("DisableEHPGainOnBlock", true);
     }
 
-    // 5b. Player-applied elemental exposure (build config's `conditionEnemy*Exposure`)
-    //     → an enemy resistance reduction (PoB2 config's default -20% per point). Only
-    //     takes effect under effective semantics, must run after setup_enemy.
+    // The 1.0.0 patch notes raised unspecified Exposure from 20% to 30%.
+    // Skill debuffs with their own magnitude enter separately.
     if options.mode_effective {
         let exposure = [
             resolved_config
@@ -672,7 +670,12 @@ pub(super) fn inject_enemy(
         ]
         .map(|c| c.unwrap_or(false));
         if exposure.iter().any(|&on| on) {
-            session.apply_enemy_exposure(exposure, EXPOSURE_MAGNITUDE);
+            let magnitude = if data.constants.poe_1_0_enemy_rules {
+                30.0
+            } else {
+                20.0
+            };
+            session.apply_enemy_exposure(exposure, magnitude);
         }
     }
 }
@@ -1213,9 +1216,13 @@ pub(super) fn inject_self_buff_exposure(
     ));
     //      A skill group inflicting exposure lets the configured exposure on
     //      the enemy hold, whichever skill is being calculated.
-    if pobr_rules::skill_env::groups_inflict_exposure(&mut context.stat_map_ctx(), build, data) {
-        use pobr_calc::calc::setup_env::EXPOSURE_ELEMENTS;
-        for (_, condition) in EXPOSURE_ELEMENTS {
+    for (element, condition) in pobr_calc::calc::setup_env::EXPOSURE_ELEMENTS {
+        if pobr_rules::skill_env::groups_inflict_exposure(
+            &mut context.stat_map_ctx(),
+            build,
+            data,
+            element,
+        ) {
             session.set_condition(condition.as_str(), true);
         }
     }

@@ -92,9 +92,11 @@ The Coming Calamity 的敌人抗性覆盖保留 `EnemyInPresence` 条件，嵌�
 
 元素曝露在角色的防御算出之后归并（`calc::setup_env::reduce_enemy_exposure`，由 `perform` 调用）：Refraction III 的 “Banner applies {0}% Elemental Exposure per 1000 Armour”（`support_tempered_valour_banner_applies_%_elemental_exposure_per_1000_armour`，旗帜插下时）按角色护甲的每满 1000 点计，与其他曝露一起取最强的一份，再按敌人身上的曝露效果缩放。
 
-配置的 “Is the enemy Exposed to Fire?” 是角色自己施加的减益，只在角色能施加该元素的曝露时成立（条件 `CanApply<元素>Exposure`，`setup_env::with_exposure_sources`）：某个技能或辅助它的宝石施加曝露（`skill_env::groups_inflict_exposure`），角色有 “Inflict Fire Exposure on Hit” 这类词条，旗帜按护甲施加曝露，或敌人身上已有其他来源的曝露。
+配置的 “Is the enemy Exposed to Fire?” 表示角色已施加对应元素的曝露。它需要同元素的来源（条件 `CanApply<元素>Exposure`，`setup_env::with_exposure_sources`），可以是技能及其适用的辅助宝石、角色的击中曝露词条、旗帜或其它已生效的曝露。1.0 起未单独指定幅度的曝露基础值为 30%，早期版本为 20%。同一元素取最强的曝露，因此配置信号与技能曝露不会叠加。[1.0 官方补丁说明](https://pathofexile2.com/community/post/683)
 
-没有来源时配置不生效，与 PoB2 相同（它在没有来源时隐藏这个选项）。技能自己施加的减益由 `skill_stats::debuff_modifiers` 按游戏 stat 定义，先于抽取的 stat 映射，品质加在同一个数值上（两条同名曝露只取最强的一条，分开会丢掉品质）：Oil Barrage 的油地面施加曝露（`skill_base_oil_exposure_-_to_total_elemental_resistance`，20，品质每 1% 加 0.25），假设敌人站在油里。Crushed 使目标的物理伤害减免降低 15，可以降到负数，目标随之承受更多物理伤害（减益的 stat `base_additional_physical_damage_reduction_%`，[poe2db Crushed](https://poe2db.tw/us/Crushed)；`setup_env` 的敌人基础词条，条件 `EnemyCrushed`，由敌人的 `Condition:Crushed` 或配置设置）。
+技能直接施加的曝露读取技能自身的数值。油地面使用 `skill_base_oil_exposure_-_to_total_elemental_resistance`，基础值与适用的品质加成合为同一条减益。当前计算对可用的油地面技能假设目标处于油内，要求激活的武器组能使用该技能。目标至少有一项生效的曝露时，Exposed to the Inferno 这类要求敌人已有曝露的词条才会生效。
+
+Crushed 使目标的物理伤害减免降低 15，可以降到负数，目标随之承受更多物理伤害。减益的 stat 是 `base_additional_physical_damage_reduction_%`，由敌人的 `Condition:Crushed` 或配置设置 `EnemyCrushed`。[PoE2DB Crushed](https://poe2db.tw/us/Crushed)
 
 Styrn's Ferocity 的 “Supported Skills Crush targets they Hit for 8 seconds”（`support_knights_ferocity_crush_on_hit_ms`）不论辅助哪个会命中的技能，都让敌人处于 Crushed（`skill_env::skill_crushing_on_hit`）：Raise Shield 打出的命中让 Shield Wall 打的敌人被 Crush，假设 8 秒内用过它。
 
