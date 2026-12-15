@@ -4054,6 +4054,7 @@
     "conditionHasFireInfusion": "当前持有火焰灌注。技能是否消耗灌注需另行设置。",
     "conditionHasLightningInfusion": "当前持有闪电灌注。技能是否消耗灌注需另行设置。",
     "conditionInStealth": "明确指定你当前处于潜行状态。",
+    "multiplierPackleaderMeleeAttacks": "每次符合条件的攻击使兽群伙伴的伤害总增 6%，最多总增 30%。只计算加成仍在生效的攻击。",
     "multiplierAncestralBoostElapsedSeconds": "周期性打击加成按实际间隔判断是否就绪。不知道上次触发时间时留空。",
     "conditionNextAttackAfterHeavyStunningRareOrUnique": "只有这次攻击是重度晕眩该敌人后的第一次攻击，且还在 4 秒内，才勾选此项。",
     "conditionHitOnLowLifePast8Seconds": "只看被击中时是否处于低血。之后回复生命不会提前结束增伤。",

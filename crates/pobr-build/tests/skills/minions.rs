@@ -661,7 +661,7 @@ fn cackling_companions_creates_as_many_hyenas_as_it_says() {
 #[test]
 fn packleader_scales_only_pack_companions_without_changing_their_count() {
     use pobr_build::calculate_with_data_session;
-    use pobr_calc::calc::PassMultiplier;
+    use pobr_rules::rules::config_interpreter::ConfigInputValue;
 
     let data = load_data();
     let build = Build::new()
@@ -676,14 +676,16 @@ fn packleader_scales_only_pack_companions_without_changing_their_count() {
     for (count, factor) in [
         (None, 1.0),
         (Some(-1.0), 1.0),
+        (Some(0.0), 1.0),
+        (Some(1.5), 1.0),
         (Some(2.0), 1.12),
         (Some(8.0), 1.30),
     ] {
         let mut build = build.clone();
         if let Some(count) = count {
-            build.config.multipliers.insert(
-                PassMultiplier::PackleaderMeleeAttacks.as_str().into(),
-                count,
+            build.config.raw_inputs.values.insert(
+                "multiplierPackleaderMeleeAttacks".into(),
+                ConfigInputValue::Number(count),
             );
         }
         let buffed = calculate_with_data_session(&build, data, &packleader).unwrap();

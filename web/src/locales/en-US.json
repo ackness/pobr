@@ -4054,6 +4054,7 @@
     "conditionHasFireInfusion": "You currently hold a Fire Infusion. Consumption by a skill is configured separately.",
     "conditionHasLightningInfusion": "You currently hold a Lightning Infusion. Consumption by a skill is configured separately.",
     "conditionInStealth": "Declares that you are currently in Stealth.",
+    "multiplierPackleaderMeleeAttacks": "Each qualifying attack grants Pack Companions 6% more damage, up to 30%. Count only attacks whose bonus is still active.",
     "multiplierAncestralBoostElapsedSeconds": "For a periodic Strike bonus, enter the elapsed time since the previous boost. Leave blank if the time is unknown.",
     "conditionNextAttackAfterHeavyStunningRareOrUnique": "Only check this for the first attack after that Heavy Stun. The selected skill must be the one receiving the boost.",
     "conditionHitOnLowLifePast8Seconds": "Your Life when hit determines the bonus. You may have recovered since then.",
