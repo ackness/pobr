@@ -32,7 +32,7 @@ use crate::basis::on_reference_basis;
 use crate::exporter_impact::{ExporterRuleImpact, exporter_rule_impacts};
 use crate::exporter_rules::{ExporterCoverage, ExporterRuleError, cached_parity_data};
 use crate::pob_keys::pob_key_for_catalog_id;
-use crate::reference_check::{ReferenceRow, compare_build_to_reference};
+use crate::reference_check::{MINION_ROWS, ReferenceRow, compare_build_to_reference};
 
 /// Relative difference above which a stat is listed in [`ReferenceCheck::differing`].
 pub const REFERENCE_TOLERANCE: f64 = 0.05;
@@ -589,12 +589,18 @@ fn breakdown_entries(
     stats
         .iter()
         .map(|stat| {
-            if let Some(name) = stat.strip_prefix(MINION_PREFIX) {
-                let row = rows.iter().find(|row| row.pob_key == *stat);
+            let minion_stat = stat.strip_prefix(MINION_PREFIX).or_else(|| {
+                MINION_ROWS
+                    .iter()
+                    .find_map(|&(id, name)| (stat == id).then_some(name))
+            });
+            if let Some(name) = minion_stat {
+                let pob_key = format!("{MINION_PREFIX}{name}");
+                let row = rows.iter().find(|row| row.pob_key == pob_key);
                 return StatBreakdownEntry {
                     stat: stat.clone(),
                     value: minion.and_then(|(_, minion)| minion_value(minion, name)),
-                    pob_key: Some(stat.clone()),
+                    pob_key: Some(pob_key),
                     reference: row.map(|row| row.reference),
                     breakdown: minion
                         .and_then(|(index, _)| minion_stat_breakdown(session, index, name)),

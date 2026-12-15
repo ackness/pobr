@@ -2,8 +2,10 @@
   "schema_version": 1,
   "pob2": {
     "repository": "https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2.git",
-    "commit": "bb52d6b368307457eb9c54bb13f1829993d390b1",
-    "data_version": "0.5.5.5",
-    "protocol": "pob2-oracle/v1"
+    "commit": "3d6df1a6600976d50131baa5698e606f31e51db5",
+    "data_version": null,
+    "protocol": "pob2-oracle/v1",
+    "tree_version": "1_0",
+    "release": "0.26.0"
   }
 }

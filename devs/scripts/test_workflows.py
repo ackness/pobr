@@ -1366,6 +1366,52 @@ class TriageTests(unittest.TestCase):
 
         self.triage = triage
 
+    def test_current_corpus_matches_the_active_patch_family_and_validation_record(self):
+        import hashlib
+        from collections import Counter
+
+        corpus = REPO / self.triage.CURRENT_BUILDS
+        record = json.loads((corpus.parent / "validation.json").read_text(encoding="utf-8"))
+        patch = (REPO / "data/CURRENT").read_text(encoding="utf-8").strip()
+        family = ".".join(patch.split(".")[:2])
+        hashes, ascendancies = set(), Counter()
+        builds = self.triage.build_dirs(self.triage.DEFAULT_SETS)
+        self.assertTrue(builds)
+        self.assertEqual(len(builds), record["build_codes"])
+        for _, folder in builds:
+            with self.subTest(build=folder.name):
+                meta = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
+                code = (folder / "code.txt").read_text(encoding="utf-8").strip()
+                digest = hashlib.sha256(code.encode()).hexdigest()
+                self.assertEqual(digest, meta["pob"]["code_sha256"])
+                self.assertNotIn(digest, hashes)
+                hashes.add(digest)
+                self.assertEqual(meta["source"]["game_version"], family)
+                xml = ET.fromstring(self.triage.compare.decode_code(code))
+                versions = {spec.get("treeVersion") for spec in xml.findall("./Tree/Spec")}
+                self.assertEqual(versions, {family.replace(".", "_")})
+                ascendancy = xml.find("Build").get("ascendClassName")
+                self.assertEqual(ascendancy, meta["character"]["ascendancy"])
+                ascendancies[ascendancy] += 1
+        self.assertEqual(len(hashes), record["distinct_code_hashes"])
+        self.assertEqual(dict(ascendancies), record["per_ascendancy"])
+
+    def test_triage_json_identifies_both_calculators_and_the_input(self):
+        import hashlib
+
+        xml = "<PathOfBuilding/>"
+        result = self.triage.analyse("build", "set", {"data_version": "test-patch"}, {}, xml, [])
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.object(self.triage, "build_dirs", return_value=[("set", Path(tmp))]), \
+                patch.object(self.triage, "run_all", return_value=([result], [], "pob2-revision")), \
+                contextlib.redirect_stdout(io.StringIO()):
+            path = Path(tmp) / "report.json"
+            self.assertEqual(self.triage.main(["--json", str(path)]), 0)
+            report = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(report["vendor_commit"], "pob2-revision")
+        self.assertEqual(report["results"][0]["data_version"], "test-patch")
+        self.assertEqual(report["results"][0]["xml_sha256"], hashlib.sha256(xml.encode()).hexdigest())
+
     def test_beyond_pob2_aggregates_rule_impact_without_conflating_agreement(self):
         results = []
         for changed in [2, 0, 3]:

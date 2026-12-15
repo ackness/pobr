@@ -10,8 +10,8 @@ today:
 
   engine     PoB2 agrees with the reference and the engine does not.
   both       the engine, PoB2 and the reference all differ.
-  reference  the engine agrees with PoB2 and the reference does not: the value
-             comes from another version of the exporting tool.
+  reference  the engine agrees with PoB2 but differs from the exported value.
+             Check the export version and assumptions before drawing conclusions.
   known      a difference the repository explains
              (devs/scripts/known-differences.json).
 
@@ -601,6 +601,7 @@ def analyse(name: str, corpus: str, report: dict, oracle: dict, xml: str, known:
     ledger = ledger_findings(report.get("usage"))
     return {
         "build": name, "short": short(name), "set": corpus, "compared": reference.get("compared"),
+        "data_version": report.get("data_version"), "xml_sha256": xml_sha256,
         "rows": rows, "leads": leads, "pools": pool_line, "ehp": ehp_lines,
         "unsupported": report.get("unsupported_modifiers") or [],
         "ledger": ledger,
@@ -1033,7 +1034,7 @@ def main(argv=None, *, prepare=None) -> int:
         raise SystemExit("triage: no builds found")
     results, failures, commit = run_all(found, max(1, args.jobs), args.refresh)
     if args.json:
-        payload = {"results": results, "failures": failures,
+        payload = {"vendor_commit": commit, "results": results, "failures": failures,
                    "leads": [{"kind": key[0], "type": key[1], "key": key[2], **entry}
                              for key, entry in gather_leads(results)],
                    "unsupported": [{"template": key, **entry}

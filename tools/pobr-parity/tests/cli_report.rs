@@ -418,7 +418,13 @@ fn calculate_build_reports_the_minion_of_the_main_skill() {
     let report = calculate_build_detailed(
         &request,
         &BuildDetail {
-            breakdown: vec!["Minion:Life".into(), "Minion:FireResist".into()],
+            breakdown: vec![
+                "Minion:Life".into(),
+                "Minion:FireResist".into(),
+                "MinionLife".into(),
+                "MinionTotalDPS".into(),
+                "Minion:TotalDPS".into(),
+            ],
             ..BuildDetail::default()
         },
     )
@@ -455,6 +461,16 @@ fn calculate_build_reports_the_minion_of_the_main_skill() {
     assert_eq!(entry.stat, "Minion:Life");
     assert_eq!(entry.pob_key.as_deref(), Some("Minion:Life"));
     assert_eq!(entry.value, Some(minion.life));
+    // Triage asks for the row ID. A manual comparison can use the PoB2 key.
+    for (row, key, value) in [(2, 0, minion.life), (3, 4, minion.dps)] {
+        let by_id = &report.breakdowns[row];
+        let by_key = &report.breakdowns[key];
+        assert_eq!(by_id.value, Some(value));
+        assert_eq!(by_id.value, by_key.value);
+        assert_eq!(by_id.pob_key, by_key.pob_key);
+        assert_eq!(by_id.reference, by_key.reference);
+        assert_eq!(json(&by_id.breakdown), json(&by_key.breakdown));
+    }
     assert!(
         entry.reference.is_some(),
         "the code carries the minion's Life"
