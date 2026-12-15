@@ -1247,6 +1247,61 @@ fn sorcery_ward_uses_the_same_cap_for_hit_pool_max_hit_and_ehp() {
     }
 }
 
+#[test]
+fn defiance_of_destiny_recovers_actual_missing_life_before_enemy_hits() {
+    let run = |roll, hit, low_life, mut mods: Vec<Modifier>| {
+        if roll > 0 {
+            let parsed = crate::support::parse_mod(&format!(
+                "Recover {roll}% of Missing Life before being Hit by an Enemy"
+            ))
+            .unwrap();
+            assert!(parsed.unparsed.is_none());
+            mods.extend(parsed.mods);
+        }
+        mods.push(Modifier::flag("CannotEvade"));
+        let mut env = player_with(
+            ActorBaseStats {
+                life: 1000.0,
+                ..Default::default()
+            },
+            mods,
+        );
+        env.cfg.assume_low_life = low_life;
+        env.enemy.mod_db.add_list([
+            Modifier::number("EnemyPhysicalDamage", ModType::Base, hit),
+            Modifier::flag("NeverCrit"),
+        ]);
+        perform(&mut env).unwrap();
+        env.player.output
+    };
+
+    let unequipped = run(0, 450.0, false, vec![]);
+    let low_roll = run(20, 450.0, false, vec![]);
+    let high_roll = run(30, 450.0, false, vec![]);
+    assert_eq!(unequipped.total_ehp, 1000.0);
+    // At 20%, the first two hits leave 550 and 190 Life. The third
+    // starts at 352 Life and kills. At 30%, the hit remainders are
+    // 550, 235 and 14.5, and the fourth hit starts at 310.15 Life.
+    assert_eq!(low_roll.total_ehp, 1252.0);
+    assert_eq!(high_roll.total_ehp, 1660.15);
+    assert_eq!(high_roll.life_recoverable, unequipped.life_recoverable);
+    assert_eq!(
+        high_roll.life_regen_recovery,
+        unequipped.life_regen_recovery
+    );
+    assert_eq!(high_roll.physical_max_hit, unequipped.physical_max_hit);
+    assert_eq!(run(30, 1200.0, false, vec![]).total_ehp, 1000.0);
+    // The Low Life snapshot caps recovery at 350. Two hits leave 175
+    // and 52.5, and the third starts at 141.75 and kills.
+    assert_eq!(run(30, 175.0, true, vec![]).total_ehp, 491.75);
+    assert_eq!(run(30, 450.0, false, widow_mods()).total_ehp, 1000.0);
+    for flag in ["CannotGainLife", "CannotRecoverLifeOutsideLeech"] {
+        let disabled = run(30, 450.0, false, vec![Modifier::flag(flag)]);
+        assert_eq!(disabled.total_ehp, unequipped.total_ehp, "{flag}");
+    }
+    assert!(run(30, 250.0, false, vec![]).total_ehp.is_infinite());
+}
+
 /// End to end (setup_enemy injects the placeholder → perform): all new fields are
 /// produced, and the F-3 switchover invariant holds — canonical `total_ehp` ==
 /// `total_ehp_pob2`.

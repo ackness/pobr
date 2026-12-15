@@ -137,6 +137,14 @@ impl PoolState {
             self.life = (self.life + amount).min(self.life_recovery_cap(life_unreserved));
         }
     }
+
+    /// Recover a fraction of the actual deficit below the current Life ceiling.
+    pub(super) fn recover_missing_life(&mut self, fraction: f64, life_unreserved: f64) {
+        let missing = self.life_recovery_cap(life_unreserved) - self.life;
+        if missing > 0.0 {
+            self.recover_life(missing * fraction, life_unreserved);
+        }
+    }
 }
 
 /// Context that doesn't change per hit (flags / ratios read from the ModDb

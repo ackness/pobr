@@ -12361,6 +12361,26 @@
         "Shades have 13% increased maximum Life",
         "[Shade|Shades] have 15% increased maximum Life"
       ]
+    },
+    {
+      "id": "missing_life_recovery_before_hit",
+      "pattern": "recover (\\d+(?:\\.\\d+)?)% of missing life before being hit by an enemy",
+      "mods": [
+        {
+          "name": "MissingLifeRecoveryBeforeHit",
+          "type": "BASE",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Stats.dat: missing_life_%_gained_as_life_before_hit; Mods.dat: UniqueGainMissingLifeBeforeHit1",
+      "source_note": "Defiance of Destiny. Recover a share of the current missing Life immediately before each enemy hit in the EHP sequence.",
+      "examples": [
+        "Recover 20% of Missing Life before being Hit by an Enemy",
+        "Recover 30% of Missing Life before being Hit by an Enemy"
+      ]
     }
   ]
 }
