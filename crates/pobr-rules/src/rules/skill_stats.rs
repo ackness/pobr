@@ -25,6 +25,9 @@ const ELEMENTAL_AILMENTS: [(&str, &str); 3] = [
 pub const CONSUMED_CHARGE_BENEFIT_DOUBLE_CHANCE: &str =
     "chance_%_to_double_effect_of_removing_charges";
 
+pub const CHAOS_DAMAGE_PER_DECAY_CONSUMED: &str = "skill_deal_X_chaos_damage_per_decay_consumed";
+pub const HERALD_DECAY_CONSUMED: &str = "HeraldOfChayulaDecayConsumed";
+
 /// Average benefit multiplier from consuming a charge given the chance (%) to
 /// double its effect (`1.0` when `0%`, `1.2` when `20%`, capped at `2.0`).
 pub fn consumed_charge_benefit_multiplier(double_chance: f64) -> f64 {
@@ -609,6 +612,24 @@ fn skill_modifiers_impl(stat: &str, value: f64) -> Option<Vec<Modifier>> {
             ModType::More,
             value,
         )]),
+        // GrantedEffectStatSets gives this damage only to Herald of Chayula's
+        // Explosion. Killing Blows and Dreamer's Wrath can consume Decay, but
+        // neither the amount consumed nor how often that happens follows from
+        // the Herald's own speed or its Decay inflicted per hit.
+        CHAOS_DAMAGE_PER_DECAY_CONSUMED => {
+            let per_decay = ModTag::multiplier(HERALD_DECAY_CONSUMED, 1.0, None);
+            Some(vec![
+                Modifier::number("ChaosDamageMin", ModType::Base, value)
+                    .with_tag(per_decay.clone()),
+                Modifier::number("ChaosDamageMax", ModType::Base, value).with_tag(per_decay),
+                Modifier::flag("DealNoDamage").with_tag(ModTag::MultiplierThreshold {
+                    var: HERALD_DECAY_CONSUMED.into(),
+                    threshold: 0.0,
+                    upper: true,
+                }),
+                Modifier::flag(pobr_calc::calc::trigger::EVENT_RATE_UNMODELLED),
+            ])
+        }
         // 1.0 support gem MORE multipliers missing from the legacy stat map.
         "support_echoing_cry_damage_+%_final"
         | "support_decay_damage_+%_final"

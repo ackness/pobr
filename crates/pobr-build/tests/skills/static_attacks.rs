@@ -4,7 +4,7 @@ use pobr_build::{
     diagnose, parse_build,
 };
 use pobr_data::item::{EquipmentSlot, Item, ItemBaseId, ItemRarity, RolledDefence};
-use pobr_data::prelude::ModFlags;
+use pobr_data::prelude::{DamageType, ModFlags};
 use pobr_rules::rules::config_interpreter::ConfigInputValue;
 use pobr_rules::session::CompletedCalculationSession;
 
@@ -56,6 +56,72 @@ fn run(build: &Build, lines: &[&str]) -> CompletedCalculationSession {
         },
     )
     .unwrap()
+}
+
+#[test]
+fn herald_of_chayula_explosion_uses_explicit_decay_without_a_sustained_rate() {
+    let herald = "HeraldOfChayulaPlayer";
+    let decay_input = "heraldOfChayulaDecayConsumed";
+    let added_damage = ["Adds 10 to 20 Chaos Damage to Attacks"];
+    let mut explosion = build(herald, "Glass Shank", 2);
+    explosion
+        .config
+        .raw_inputs
+        .placeholders
+        .insert(decay_input.into(), ConfigInputValue::Number(120.0));
+
+    // The target's Decay must be explicit, even with flat added damage or
+    // a placeholder. The Herald's Buff and Dreamer's Wrath deal no damage.
+    let unknown = run(&explosion, &added_damage);
+    assert_eq!(unknown.output().average_damage, 0.0);
+    assert_eq!(unknown.output().dps, 0.0);
+    for (skill_id, set) in [(herald, 1), ("HeraldOfChayulaActivePlayer", 1), (herald, 2)] {
+        let mut no_hit = build(skill_id, "Glass Shank", set);
+        let consumed = if skill_id == herald && set == 2 {
+            0.0
+        } else {
+            120.0
+        };
+        no_hit
+            .config
+            .raw_inputs
+            .values
+            .insert(decay_input.into(), ConfigInputValue::Number(consumed));
+        let session = run(&no_hit, &added_damage);
+        assert_eq!(session.output().average_damage, 0.0, "{skill_id} {set}");
+        assert_eq!(session.output().combined_dps, 0.0, "{skill_id} {set}");
+    }
+
+    // GrantedEffectStatSets gives the non-weapon Explosion exactly 1 Chaos
+    // damage per Decay consumed. Increased Chaos damage scales the hit.
+    for (consumed, lines, expected) in [
+        (60.0, &[][..], 60.0),
+        (120.0, &[][..], 120.0),
+        (120.0, &["50% increased Chaos Damage"][..], 180.0),
+    ] {
+        explosion
+            .config
+            .raw_inputs
+            .values
+            .insert(decay_input.into(), ConfigInputValue::Number(consumed));
+        let session = run(&explosion, lines);
+        let output = session.output();
+        let chaos = output
+            .damage_components
+            .iter()
+            .find(|component| component.damage_type == DamageType::Chaos)
+            .unwrap();
+        assert_eq!((chaos.min, chaos.max), (expected, expected));
+        assert!(output.damage_components.iter().all(|component| {
+            component.damage_type == DamageType::Chaos
+                || (component.min == 0.0 && component.max == 0.0)
+        }));
+        assert!(output.average_damage > 0.0);
+        assert_eq!(output.effective_action_rate, 0.0);
+        assert_eq!(output.skill_trigger_rate, 0.0);
+        assert_eq!(output.dps, 0.0);
+        assert_eq!(output.combined_dps, 0.0);
+    }
 }
 
 #[test]

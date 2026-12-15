@@ -21,6 +21,8 @@ use pobr_data::modifier::ModType;
 use pobr_data::monster::EnemyTier;
 use pobr_data::source::{ModifierSource, SourceId, SourceKind};
 use pobr_rules::ItemModSection;
+use pobr_rules::rules::config_interpreter::ConfigInputValue;
+use pobr_rules::rules::skill_stats::{CHAOS_DAMAGE_PER_DECAY_CONSUMED, HERALD_DECAY_CONSUMED};
 use pobr_rules::session::CalculationSession;
 
 use super::EXPOSURE_MAGNITUDE;
@@ -697,6 +699,31 @@ pub(super) fn inject_main_skill_mods(
             super::skill::resolve::selected_effect_levels(ctx.scope, group)
         {
             session.set_main_skill_level(gem_level, bonus_levels);
+        }
+        if skill
+            .base_damage
+            .iter()
+            .any(|stat| stat.stat == CHAOS_DAMAGE_PER_DECAY_CONSUMED && stat.value > 0.0)
+        {
+            // This input describes one explosion, including Decay accumulated
+            // from any source. A config placeholder cannot supply that event.
+            let consumed = match build
+                .config
+                .raw_inputs
+                .values
+                .get("heraldOfChayulaDecayConsumed")
+            {
+                Some(ConfigInputValue::Number(value)) if value.is_finite() && *value >= 0.0 => {
+                    value.trunc()
+                }
+                _ => {
+                    context.support_limits.push(format!(
+                        "{skill_id}: Explosion damage requires an explicit amount of Decay consumed (heraldOfChayulaDecayConsumed)"
+                    ));
+                    0.0
+                }
+            };
+            session.set_multiplier(HERALD_DECAY_CONSUMED, consumed);
         }
         session.add_modifiers(main_skill_modifiers(
             context,
