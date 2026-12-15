@@ -13,3 +13,5 @@
 ## 更新
 
 外部候选用 `mise run builds:fetch .cache/reference-candidate` 单独采集，确认当前联赛、天赋树版本和代码哈希，再替换本目录。默认集只用于回归和诊断，不能推算未见构筑的准确率。额外样本可用 `mise run accuracy <本地构筑目录>` 单独评估。不要将原始账号、私人分享或本地日志提交到仓库。
+
+[2026 年 12 月 15 日的 poe.ninja 样本](ninja-20261215/README.md)可用原始 ZIP 本地重建，适合单独运行 accuracy 和 triage。
