@@ -141,6 +141,9 @@ define_pass_registry! {
         ImpalesOnTarget => "ImpalesOnTarget",
         // `calc::perform`: the configured Earthshatter pillars, capped by the selected gem level.
         EarthshatterPillars => "EarthshatterPillars",
+        // `calc::flameblast`: elapsed channel time and Burgeon's support-gem cap.
+        FlameblastChannelMilliseconds => "FlameblastChannelMilliseconds",
+        BurgeonDamageCap => "BurgeonDamageCap",
     }
 }
 

@@ -1417,8 +1417,21 @@ pub fn skill_timings(db: &ModDb, cfg: &CalcConfig, base_use_time: f64) -> SkillT
         "MineLayingSpeed",
         Some("SkillMineThrowingTime"),
     );
-    let minimum = sum("ChannelMinimumTime").max(sum(super::flameblast::MIN_CHANNEL) / 1000.0);
-    let channel = if minimum > 0.0
+    let minimum = sum("ChannelMinimumTime");
+    let channel = if let Some(time) = super::flameblast::effective_channel_time(
+        db,
+        cfg,
+        &super::MinimalInput {
+            base_action_rate: if base_use_time > 0.0 {
+                1.0 / base_use_time
+            } else {
+                0.0
+            },
+            ..Default::default()
+        },
+    ) {
+        round(time)
+    } else if minimum > 0.0
         || sum("SkillChannelStages") > 0.0
         || sum("SkillChannelStageTimeOverride") > 0.0
     {
@@ -1430,12 +1443,7 @@ pub fn skill_timings(db: &ModDb, cfg: &CalcConfig, base_use_time: f64) -> SkillT
         } else {
             0.0
         };
-        let stages = if sum(super::flameblast::MAX_STAGES) > 0.0 {
-            cfg.multiplier_if_set(super::flameblast::STAGE)
-                .unwrap_or(1.0)
-        } else {
-            sum("SkillChannelStages").max(1.0)
-        };
+        let stages = sum("SkillChannelStages").max(1.0);
         round((stage * stages).max(minimum))
     } else {
         0.0

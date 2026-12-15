@@ -1,8 +1,10 @@
 //! Repeated spell hits come from the game's timing stats, not cast speed.
 use pobr_build::SessionDetailExt;
 use pobr_build::{
-    Build, CharacterIdentity, DataOrchestratorOptions, SocketGroup, calculate_with_data_session,
+    Build, BuildConfig, CharacterIdentity, DataOrchestratorOptions, SocketGroup,
+    calculate_with_data_session,
 };
+use pobr_rules::rules::config_interpreter::ConfigInputValue;
 
 use crate::test_data as data;
 
@@ -116,6 +118,68 @@ fn flameblast_channel_display_excludes_its_release_and_cooldown() {
     assert_eq!(session.output().channel_time, 0.49);
     assert_eq!(session.output().cooldown, 0.0);
     assert!(1.0 / session.output().action_rate > session.output().channel_time);
+}
+
+#[test]
+fn flameblast_burgeon_scales_the_release_hit_with_channel_time() {
+    let options = DataOrchestratorOptions {
+        extra_modifier_texts: vec!["100% increased Action Speed".into()],
+        ..Default::default()
+    };
+    for (stages, channel_time, more_burgeon) in [
+        (None, 0.245, 4.9),
+        (Some(4.0), 0.5, 10.0),
+        (Some(99.0), 1.25, 25.0),
+    ] {
+        let mut build = build("FlameblastPlayer");
+        build.socket_groups[0] = build.socket_groups[0]
+            .clone()
+            .with_gem_skill("FlameblastPlayer", 20);
+        if let Some(stages) = stages {
+            let mut config = BuildConfig::new();
+            config.raw_inputs.values.insert(
+                "skillFlameblastStages".into(),
+                ConfigInputValue::Number(stages),
+            );
+            build = build.with_config(config);
+        }
+        let plain = calculate_with_data_session(&build, data(), &options).unwrap();
+        build.socket_groups[0] = build.socket_groups[0]
+            .clone()
+            .with_gem_skill("SupportBurgeonPlayerTwo", 1);
+        let supported = calculate_with_data_session(&build, data(), &options).unwrap();
+        let output = supported.output();
+        assert_eq!(output.channel_time, channel_time);
+        assert!((output.action_rate - 1.0 / (channel_time + 0.3)).abs() < 1e-6);
+        assert_eq!(output.action_rate, plain.output().action_rate);
+        // Check the effective support modifier with its original gem source.
+        let modifiers = supported.env().player.mod_db.contributions(
+            pobr_data::modifier::ModType::More,
+            supported.config(),
+            &["Damage".into()],
+        );
+        assert!(modifiers.iter().any(|row| {
+            (row.value - more_burgeon).abs() < 1e-9
+                && row.origin.as_ref().is_some_and(|origin| {
+                    origin.source_id.id
+                        == "SupportBurgeonPlayerTwo.support_chanelling_damage_+%_final_per_second_channelling"
+                })
+        }));
+        assert!(output.total_hit_avg > plain.output().total_hit_avg);
+        assert!((output.dps - output.total_hit_avg * output.action_rate).abs() < 1e-5);
+    }
+
+    let mut capped = build("FlameblastPlayer")
+        .with_config(BuildConfig::new().with_multiplier("FlameblastStage", 10.0));
+    capped.socket_groups[0] = SocketGroup::new()
+        .with_gem_skill("FlameblastPlayer", 20)
+        .with_gem_skill("SupportBurgeonPlayerTwo", 1);
+    let session =
+        calculate_with_data_session(&capped, data(), &DataOrchestratorOptions::default()).unwrap();
+    assert_eq!(session.output().channel_time, 2.5);
+    // At 2.5 s, the 20% per second bonus reaches its 40% cap. Ten stages give 8.5x.
+    let expected = (244.0 + 367.0) / 2.0 * 8.5 * 1.4 * 1.08;
+    assert!((session.output().total_hit_avg - expected).abs() < 1e-6);
 }
 
 #[test]

@@ -340,6 +340,7 @@ pub fn perform(env: &mut Env) -> Result<(), CalcError> {
     }
 
     let input = player_input(env);
+    super::flameblast::configure_burgeon(&env.player.mod_db, &mut env.cfg, &input);
     apply_unleash_seal_dps(env, &input);
     // The hand-pass entry point. When `hand_sources` is empty (non-attack skill / old entry
     // point), `run_hand_passes` passes straight through to `calculate_minimal_vs_enemy`, behavior

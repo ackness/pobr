@@ -2,6 +2,7 @@
 //! stats give the per-stage bonus, maximum stages, minimum channel time and
 //! release animation. The default is the first stage, not zero stages.
 
+use super::{MinimalInput, PassMultiplier, offence, skill_use_time};
 use crate::{CalcConfig, ModDb};
 use pobr_data::prelude::*;
 
@@ -9,40 +10,78 @@ pub const STAGE: &str = "FlameblastStage";
 pub const MAX_STAGES: &str = "FlameblastMaxStages";
 pub const MIN_CHANNEL: &str = "FlameblastMinimumChannelTime";
 pub const RELEASE: &str = "FlameblastReleaseTime";
+pub const BURGEON_CAP: &str = "BurgeonDamageCap";
 
 pub(crate) fn configure(db: &ModDb, cfg: &mut CalcConfig) {
-    let maximum = db.sum_by_name(ModType::Base, &*cfg, &[MAX_STAGES]);
-    if maximum >= 1.0 {
-        let stage = cfg
-            .multiplier_if_set(STAGE)
-            .unwrap_or(1.0)
-            .floor()
-            .clamp(1.0, maximum);
+    if let Some(stage) = stages(db, cfg) {
         cfg.multipliers.insert(STAGE.into(), stage);
     }
 }
 
-/// Time for the chosen stages, then the release. Called before action speed
-/// and cooldown limits, so cast speed only shortens the channel's stage time.
-pub(crate) fn release_time(db: &ModDb, cfg: &CalcConfig, stage_time: f64) -> f64 {
+fn stages(db: &ModDb, cfg: &CalcConfig) -> Option<f64> {
     let maximum = db.sum_by_name(ModType::Base, cfg, &[MAX_STAGES]);
-    if maximum < 1.0 {
-        return stage_time;
-    }
-    let stages = cfg
-        .multiplier_if_set(STAGE)
-        .unwrap_or(1.0)
-        .floor()
-        .clamp(1.0, maximum);
+    (maximum >= 1.0).then(|| {
+        cfg.multiplier_if_set(STAGE)
+            .unwrap_or(1.0)
+            .floor()
+            .clamp(1.0, maximum)
+    })
+}
+
+fn channel_time(db: &ModDb, cfg: &CalcConfig, stages: f64, stage_time: f64) -> f64 {
     let minimum = db.sum_by_name(ModType::Base, cfg, &[MIN_CHANNEL]) / 1000.0;
-    let release = db.sum_by_name(ModType::Base, cfg, &[RELEASE]) / 1000.0;
-    (stage_time * stages).max(minimum) + release
+    (stage_time * stages).max(minimum)
+}
+
+/// Time for the chosen stages, then the release. Cast speed shortens the
+/// stages. The action speed factor applies to the whole use in the rate pass.
+pub(crate) fn release_time(db: &ModDb, cfg: &CalcConfig, stage_time: f64) -> f64 {
+    stages(db, cfg).map_or(stage_time, |count| {
+        let release = db.sum_by_name(ModType::Base, cfg, &[RELEASE]) / 1000.0;
+        channel_time(db, cfg, count, stage_time) + release
+    })
+}
+
+/// Time spent channelling before release, using the same speed and minimum as
+/// the use rate. Neither the release animation nor cooldown adds channel time.
+pub(crate) fn effective_channel_time(
+    db: &ModDb,
+    cfg: &CalcConfig,
+    input: &MinimalInput,
+) -> Option<f64> {
+    let stages = stages(db, cfg)?;
+    let stage_rate = offence::scaled_skill_rate(db, cfg, input);
+    let action_speed = skill_use_time::action_speed_factor(db, cfg);
+    if stage_rate <= 0.0 || action_speed <= 0.0 {
+        return Some(0.0);
+    }
+    Some(channel_time(db, cfg, stages, 1.0 / stage_rate) / action_speed)
+}
+
+pub(crate) fn configure_burgeon(db: &ModDb, cfg: &mut CalcConfig, input: &MinimalInput) {
+    let Some(time) = effective_channel_time(db, cfg, input) else {
+        return;
+    };
+    let cap = db.sum_by_name(ModType::Base, &*cfg, &[BURGEON_CAP]);
+    if cap <= 0.0 || db.flag(cfg, "SkillIsTriggered") {
+        return;
+    }
+    // Burgeon scales with time spent channelling. Use elapsed milliseconds so
+    // the integer multiplier tag can represent a fraction of a second.
+    cfg.multipliers.insert(
+        PassMultiplier::FlameblastChannelMilliseconds
+            .as_str()
+            .into(),
+        time * 1000.0,
+    );
+    cfg.multipliers
+        .insert(PassMultiplier::BurgeonDamageCap.as_str().into(), cap);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::calc::offence::{MinimalInput, calculate_minimal, calculate_minimal_traced};
+    use crate::calc::offence::{calculate_minimal, calculate_minimal_traced};
     use crate::{ModTag, Modifier};
 
     fn skill() -> ModDb {
