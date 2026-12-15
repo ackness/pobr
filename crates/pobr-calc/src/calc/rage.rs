@@ -32,6 +32,14 @@ const RAGE_SOURCE: &str = "Rage";
 /// Applies the character's Rage. Does nothing out of combat or for a
 /// character that cannot gain Rage.
 pub fn apply_rage(env: &mut Env) {
+    if !env.player.mod_db.flag(&env.cfg, "Condition:CanGainRage")
+        && let Some(slot) = super::utility::rage_charm_source(env)
+    {
+        let origin = ModifierSource::new(super::constants::flask_charm_source(slot));
+        env.player
+            .mod_db
+            .add_mod(Modifier::flag("Condition:CanGainRage").with_origin(origin));
+    }
     apply_actor_rage(&mut env.player.mod_db, &mut env.cfg);
 }
 

@@ -966,8 +966,13 @@ fn rage_charm_only_reports_the_replenishment_available_on_its_own_use() {
         let item = charm(&["Grants up to your maximum Rage on use"]);
         session.add_utility_base("Charm 1", &item, &base);
         session.add_inactive_utility_properties("Charm 1", &item);
-        session.add_utility_base("Charm 2", &charm(&[]), &base);
-        session.add_modifiers([Modifier::number("MaximumRage", ModType::Base, 5.0)]);
+        session.add_utility_base("Charm 2", &item, &base);
+        session.add_inactive_utility_properties("Charm 2", &item);
+        session.add_utility_base("Charm 3", &charm(&[]), &base);
+        session.add_modifiers([
+            Modifier::number("CharmLimit", ModType::Base, 1.0),
+            Modifier::number("MaximumRage", ModType::Base, 5.0),
+        ]);
         session.add_modifiers([Modifier::number(
             "Multiplier:RageStack",
             ModType::Base,
@@ -978,7 +983,8 @@ fn rage_charm_only_reports_the_replenishment_available_on_its_own_use() {
         assert!(session.unsupported_modifier_texts().is_empty());
         assert_eq!(out.rage, 0.0);
         assert_eq!(out.utility_stats["Charm1RageOnUse"], expected);
-        assert!(!out.utility_stats.contains_key("Charm2RageOnUse"));
+        assert_eq!(out.utility_stats["Charm2RageOnUse"], 0.0);
+        assert!(!out.utility_stats.contains_key("Charm3RageOnUse"));
         assert!(session.derived_detail("Charm1RageOnUse").is_some());
     }
 }

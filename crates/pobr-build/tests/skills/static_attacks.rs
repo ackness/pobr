@@ -1094,3 +1094,43 @@ fn righteous_descent_impales_only_with_the_empowered_stat_set() {
     let (active, stored) = check(2);
     assert!(active && stored > 0.0);
 }
+
+#[test]
+fn rage_charm_allows_stated_rage_only_when_the_charm_can_be_used() {
+    let check = |nodes, current, extra: &str| {
+        let xml = format!(
+            r#"<PathOfBuilding2><Build level="75" className="Ranger" mainSocketGroup="1"/>
+<Skills><Skill enabled="true"><Gem skillId="IceShotPlayer" level="20" enabled="true"/></Skill></Skills>
+<Items activeItemSet="1"><Item id="1">Rarity: UNIQUE
+Ngamahu's Chosen
+Ruby Charm
+Implicits: 0
+Grants up to your maximum Rage on use
+{extra}
+</Item><Item id="2">Rarity: NORMAL
+Rawhide Belt
+Implicits: 1
+Has 1 Charm Slot
+</Item><Item id="3">Rarity: NORMAL
+Crude Bow
+</Item><ItemSet id="1"><Slot name="Charm 1" itemId="1" active="false"/><Slot name="Belt" itemId="2"/><Slot name="Weapon 1" itemId="3"/></ItemSet></Items>
+<Tree activeSpec="1"><Spec nodes="{nodes}" treeVersion="1_0"/></Tree>
+<Config><Input name="multiplierRage" number="{current}"/></Config></PathOfBuilding2>"#
+        );
+        let b = parse_build(&xml).unwrap();
+        let s = run(&b, &[]);
+        let out = s.output();
+        (out.rage, out.dps, out.utility_stats["Charm1RageOnUse"])
+    };
+    let (rage, base, grant) = check("", 0, "");
+    assert_eq!((rage, grant), (0.0, 30.0));
+    assert!(base > 0.0);
+    let (rage, dps, grant) = check("", 30, "");
+    assert_eq!((rage, grant), (30.0, 0.0));
+    assert!((dps / base - 1.3).abs() < 1e-6);
+    for (nodes, extra) in [("25100", ""), ("", "80% reduced Charges")] {
+        let (rage, dps, grant) = check(nodes, 10, extra);
+        assert_eq!((rage, grant), (0.0, 0.0), "{nodes} {extra}");
+        assert_eq!(dps, base);
+    }
+}
