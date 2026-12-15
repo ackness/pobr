@@ -72,8 +72,8 @@ test('untranslated form labels keep their distinct form instead of being renamed
 
 test.each([
   ['Strikes', '打击', '打擊'],
-  ['Readied Spin', '准备姿态旋斩', '準備姿態旋斬'],
-  ['Charged Blades', '蓄能刀刃', '蓄能刀刃'],
+  ['Readied Spin', '就绪回旋', '準備姿態旋斬'],
+  ['Charged Blades', '充能之刃', '蓄能刀刃'],
   ['Minion Info', '召唤生物信息', '召喚物資訊'],
   ['Command', '指令', '號令'],
   ['Combust', '燃尽', '戰燃'],
