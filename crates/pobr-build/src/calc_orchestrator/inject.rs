@@ -629,7 +629,7 @@ pub(super) fn inject_enemy(
     options: &DataOrchestratorOptions,
     enemy_tier: EnemyTier,
     resolved_config: &crate::config_resolve::ResolvedConfig,
-    exposure_sources: Vec<(String, [bool; 3])>,
+    exposure_sources: Vec<pobr_rules::skill_env::SkillExposure>,
 ) {
     // Use the build's resolved level, also used for corpse Life; the
     // calculation session's actor does not carry the character's level.
@@ -676,9 +676,13 @@ pub(super) fn inject_enemy(
                 20.0
             };
             let mut remaining = exposure;
-            for (source, inflicts) in exposure_sources {
-                let scoped = std::array::from_fn(|i| exposure[i] && inflicts[i]);
-                session.apply_enemy_exposure(scoped, magnitude, Some(&source));
+            for source in exposure_sources {
+                let scoped = std::array::from_fn(|i| exposure[i] && source.inflicts[i]);
+                session.apply_enemy_exposure(
+                    scoped,
+                    source.prior_pulse.unwrap_or(magnitude),
+                    Some(&source.source),
+                );
                 for (remaining, scoped) in remaining.iter_mut().zip(scoped) {
                     *remaining &= !scoped;
                 }
@@ -1244,7 +1248,7 @@ pub(super) fn inject_skill_debuffs(
     session: &mut SourceWriter,
     scope: super::SelectionScope<'_>,
     main: Option<(&SocketGroup, &str)>,
-) -> Vec<(String, [bool; 3])> {
+) -> Vec<pobr_rules::skill_env::SkillExposure> {
     let (build, data) = (scope.build, scope.data);
     let main = main.and_then(|(group, skill)| {
         build
@@ -1253,10 +1257,10 @@ pub(super) fn inject_skill_debuffs(
             .map(|index| (index, skill))
     });
     let mut exposure_sources = Vec::new();
-    for exposure in
+    for mut exposure in
         pobr_rules::skill_env::skill_exposures(&mut context.stat_map_ctx(), &scope, data, main)
     {
-        session.add_modifiers(exposure.modifiers);
+        session.add_modifiers(std::mem::take(&mut exposure.modifiers));
         for (inflicts, (_, condition)) in exposure
             .inflicts
             .iter()
@@ -1267,7 +1271,7 @@ pub(super) fn inject_skill_debuffs(
             }
         }
         if exposure.inflicts.contains(&true) {
-            exposure_sources.push((exposure.source, exposure.inflicts));
+            exposure_sources.push(exposure);
         }
     }
     // 4c''. Infliction by any enabled skill makes the configured enemy

@@ -1839,6 +1839,9 @@ pub fn warcry_skill_specs(
 /// One application source and the compatible supports affecting its Exposure.
 pub struct SkillExposure {
     pub source: String,
+    /// A timed pulse from a previously used set can still be on the
+    /// target. Only an explicit enemy state enables this amount.
+    pub prior_pulse: Option<f64>,
     /// Elements that can use the configured magnitude. Direct debuffs supply
     /// their own magnitude through the buff pass.
     pub inflicts: [bool; 3],
@@ -1884,7 +1887,21 @@ pub fn skill_exposures(
                 for (judgement_idx, judgement) in
                     skill_judgements(&group, data, skill_id, true).enumerate()
                 {
-                    let direct = group.active_in_weapon_set
+                    // Frost Bomb's pulse leaves an elemental debuff on the enemy.
+                    // Unlike ground, that debuff can follow a weapon swap. Do not
+                    // infer a pulse count or automatically apply an inactive skill.
+                    let prior_pulse = (!group.active_in_weapon_set && judgement_idx == 0)
+                        .then(|| {
+                            stats
+                                .all()
+                                .find(|s| {
+                                    s.stat == "active_skill_all_elemental_exposure_magnitude"
+                                        && s.value > 0.0
+                                })
+                                .map(|s| s.value)
+                        })
+                        .flatten();
+                    let direct = (group.active_in_weapon_set || prior_pulse.is_some())
                         && judgement_idx == 0
                         && crate::skill_env::stat_map::has_debuff_payload(
                             ctx.catalog,
@@ -1922,8 +1939,10 @@ pub fn skill_exposures(
                                 )
                             })
                     };
-                    let inflicts = pobr_calc::calc::setup_env::EXPOSURE_ELEMENTS
-                        .map(|(element, _)| has_inflict(Some(element)));
+                    let inflicts =
+                        pobr_calc::calc::setup_env::EXPOSURE_ELEMENTS.map(|(element, _)| {
+                            (direct && prior_pulse.is_some()) || has_inflict(Some(element))
+                        });
                     if !direct && !inflicts.contains(&true) {
                         continue;
                     }
@@ -1979,6 +1998,7 @@ pub fn skill_exposures(
                     };
                     sources.push(SkillExposure {
                         source,
+                        prior_pulse,
                         inflicts,
                         modifiers,
                     });

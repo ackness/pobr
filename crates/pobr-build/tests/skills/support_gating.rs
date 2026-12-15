@@ -2344,6 +2344,36 @@ Seaglass Spear
 }
 
 #[test]
+fn frost_bomb_from_the_other_set_only_counts_for_an_explicitly_exposed_enemy() {
+    let data = load_build_data();
+    let run = |configured, enabled, potent| {
+        let support = if potent {
+            r#"<Gem level="1" skillId="SupportPotentExposurePlayer"/>"#
+        } else {
+            ""
+        };
+        let xml = format!(
+            r#"<PathOfBuilding2>
+<Build level="80" className="Witch" mainSocketGroup="1"/>
+<Skills><Skill set1="true" set2="false"><Gem level="20" skillId="IceNovaPlayer"/></Skill>
+<Skill enabled="{enabled}" set1="false" set2="true"><Gem level="20" skillId="FrostBombPlayer"/>{support}</Skill></Skills>
+<Config><Input name="conditionEnemyColdExposure" boolean="{configured}"/></Config>
+</PathOfBuilding2>"#
+        );
+        let build = pobr_build::parse_build(&xml).unwrap();
+        let mut opts = panel_opts();
+        opts.mode_effective = true;
+        calculate_with_data(&build, data, &opts).unwrap().dps
+    };
+    let base = run(false, false, false);
+    assert!(base > 0.0);
+    assert_eq!(run(false, true, true), base);
+    assert_eq!(run(true, false, true), base);
+    assert!((run(true, true, false) / base - 1.30).abs() < 1e-6);
+    assert!((run(true, true, true) / base - 1.39).abs() < 1e-6);
+}
+
+#[test]
 fn direct_exposure_copies_compete_after_their_own_scaling() {
     use pobr_build::{Build, SocketGroup};
 
