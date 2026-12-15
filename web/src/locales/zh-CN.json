@@ -3891,6 +3891,7 @@
     "conditionInStealth": "明确指定你当前处于潜行状态。",
     "conditionInflictedDamagingAilmentPast8Seconds": "过去 8 秒内你曾施加伤害型异常状态。敌人当前有异常状态并不能证明是你施加的。",
     "conditionExtractedImpalePast8Seconds": "过去 8 秒内你的击中曾提取穿刺。仅施加穿刺不算提取。",
+    "multiplierEarthshatterPillars": "填写此次命中前已存在的土柱数量，最多计入技能当前的土柱上限。首次命中时填 0。",
     "multiplierImpalesExtractedPast8Seconds": "填写你已提取的穿刺层数，不包括敌人身上剩余的穿刺。此天赋最多计入 10 层。",
     "multiplierNecroticPoisonsOnEnemy": "目标至少有一层坏死中毒时，Instilled Venom 才能使击中施加凋零。凋零层数需单独设置。",
     "multiplierEnemiesIgnitedPast8Seconds": "同一敌人只计算一次。攻击范围加成最多计入 10 个敌人。",

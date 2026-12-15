@@ -3891,6 +3891,7 @@
     "conditionInStealth": "Declares that you are currently in Stealth.",
     "conditionInflictedDamagingAilmentPast8Seconds": "You inflicted a Damaging Ailment in the past 8 seconds. An existing ailment on the enemy alone does not count.",
     "conditionExtractedImpalePast8Seconds": "Your Hits extracted Impale in the past 8 seconds. Applying Impale alone does not count.",
+    "multiplierEarthshatterPillars": "Count the Earthen Pillars already present for this hit. The skill's limit caps the count. Leave at zero for the first hit.",
     "multiplierImpalesExtractedPast8Seconds": "Count Impales you extracted, excluding stacks still on the target. Torturer's Thrill counts up to 10.",
     "multiplierNecroticPoisonsOnEnemy": "Instilled Venom needs at least one Necrotic Poison on the target. Set Withered stacks separately.",
     "multiplierEnemiesIgnitedPast8Seconds": "Count each enemy once. Up to 10 enemies increase the area of your attacks.",
