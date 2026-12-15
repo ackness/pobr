@@ -28,6 +28,38 @@ fn crossbow_display_order_selects_shot_before_ammo() {
 }
 
 #[test]
+fn shrapnel_trap_display_order_selects_damage_before_throw() {
+    let data = crate::test_data();
+    // GemEffects.GrantedEffectDisplayOrder for ShrapnelTrap is [1, 0].
+    for (ordinal, expected) in [(1, "ShrapnelTrapPlayer"), (2, "ShrapnelTrapThrowPlayer")] {
+        let build = parse_build(&format!(
+            r#"<PathOfBuilding2><Build className="Huntress" level="90" mainSocketGroup="1"/>
+<Skills><Skill mainActiveSkill="{ordinal}"><Gem gemId="Metadata/Items/Gems/SkillGemShrapnelTrap" skillId="ShrapnelTrapThrowPlayer" level="20"/></Skill></Skills>
+<Items activeItemSet="1"><Item id="1">Rarity: NORMAL
+Basket Trap
+</Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet></Items></PathOfBuilding2>"#
+        ))
+        .unwrap();
+        assert_eq!(
+            resolve_main_skill_selection(&build, data),
+            Some((0, ordinal, expected.into()))
+        );
+        let output = pobr_build::calculate_with_data(
+            &build,
+            data,
+            &pobr_build::DataOrchestratorOptions::default(),
+        )
+        .unwrap();
+        if ordinal == 1 {
+            assert!(output.dps.is_finite() && output.dps > 0.0);
+            assert!(output.action_rate.is_finite() && output.action_rate > 0.0);
+        } else {
+            assert_eq!(output.dps, 0.0);
+        }
+    }
+}
+
+#[test]
 fn gem_base_id_resolves_before_a_renamed_gem_display_name() {
     let data = crate::test_data();
     let gem_id = "Metadata/Items/Gem/SkillGemGalvanicShards";

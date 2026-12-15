@@ -331,10 +331,19 @@ impl pobr_rules::skill_env::EffectLookup for BuildData {
     }
 
     fn effect_display_order(&self, primary_id: &str) -> &[usize] {
-        self.gem_effects
-            .get(primary_id)
-            .map(|g| g.granted_effect_display_order.as_slice())
-            .unwrap_or(&[])
+        let Some(gem) = self.gem_effects.get(primary_id) else {
+            return &[];
+        };
+        // The 1.0.0.2.5 projection omits ShrapnelTrap's
+        // GemEffects.GrantedEffectDisplayOrder. Use the DAT order for this pair
+        // until the package provides it.
+        if gem.granted_effect_display_order.is_empty()
+            && primary_id == "ShrapnelTrapThrowPlayer"
+            && gem.additional_granted_effect_ids.as_slice() == ["ShrapnelTrapPlayer"]
+        {
+            return &[1, 0];
+        }
+        &gem.granted_effect_display_order
     }
 
     fn effect(&self, id: &str) -> Option<&GrantedEffectDef> {
