@@ -1148,31 +1148,40 @@ fn hits_to_die_with_pre_hit_recovery(
         pool.life = life_before_recovery;
         pool.life_loss_lost_over_time = next.life_loss_lost_over_time;
         pool.life_below_half_loss_lost_over_time = next.life_below_half_loss_lost_over_time;
-        // If only ES drains, each hit spends the same ES until it can no
-        // longer cover that share. Leave the shield boundary to reduce_pools.
-        let shield_spent = if !gain_active && next.energy_shield > 0.0 {
-            after
-                .resources_lost
-                .iter()
-                .filter(|(_, layer, _)| *layer == "energy_shield")
-                .map(|(_, _, amount)| amount)
-                .sum::<f64>()
-        } else {
-            0.0
-        };
-        let steady = shield_spent == 0.0 && next == pool;
-        let repeated_hits = if shield_spent > 0.0 {
-            pool.energy_shield = next.energy_shield;
-            if next == pool {
-                let extra = (next.energy_shield / shield_spent).floor().max(1.0) - 1.0;
-                next.energy_shield -= extra * shield_spent;
-                extra
+        let steady = next == pool;
+        // A single, steadily draining pool can absorb identical hits in bulk.
+        // Leave the boundary hit to reduce_pools, including any spill to Life.
+        let mut repeated_hits = 0.0;
+        if !steady && !gain_active {
+            let draining = if pool.energy_shield > next.energy_shield && next.energy_shield > 0.0 {
+                pool.energy_shield = next.energy_shield;
+                Some("energy_shield")
+            } else if pool.mana > next.mana && next.mana > 0.0 {
+                pool.mana = next.mana;
+                Some("mana")
             } else {
-                0.0
+                None
+            };
+            if let Some(resource) = draining
+                && next == pool
+            {
+                let spent = after
+                    .resources_lost
+                    .iter()
+                    .filter(|(_, layer, _)| *layer == resource)
+                    .map(|(_, _, amount)| amount)
+                    .sum::<f64>();
+                if spent > 0.0 {
+                    let remaining = if resource == "mana" {
+                        &mut next.mana
+                    } else {
+                        &mut next.energy_shield
+                    };
+                    repeated_hits = (*remaining / spent).floor().max(1.0) - 1.0;
+                    *remaining -= repeated_hits * spent;
+                }
             }
-        } else {
-            0.0
-        };
+        }
         let count = 1.0 + repeated_hits;
         for (total, amount) in recoup.by_type.iter_mut().zip(after.recoupable_by_type) {
             *total += amount * count;

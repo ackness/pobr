@@ -1358,6 +1358,23 @@ fn defiance_of_destiny_outlasts_a_large_mana_pool_against_small_hits() {
         ..default_params()
     };
     assert!(number_of_hits_to_die(&hit, &pools, &ctx, &params).is_infinite());
+
+    // At 100% Mind over Matter, 4096 full hits drain Mana. The next two
+    // hits leave 500 and 150 Life. The last starts at 405 before overkill.
+    let hit = TypedDamage {
+        physical: 500.0,
+        ..Default::default()
+    };
+    let pools = PoolState {
+        mana: 2_048_000.0,
+        ..pools
+    };
+    let ctx = PoolCtx {
+        mom_shared: 100.0,
+        ..ctx
+    };
+    let hits = number_of_hits_to_die(&hit, &pools, &ctx, &params);
+    assert!((hits - 4098.81).abs() < 1e-8, "{hits}");
 }
 
 #[test]
