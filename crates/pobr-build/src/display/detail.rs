@@ -513,6 +513,20 @@ pub fn source_names(stat: &str) -> Vec<String> {
             "CannotRecoverLifeOutsideLeech",
         ],
         "BannerManaRecovery" => &["BannerManaRecoveryPercent", "CannotGainMana"],
+        "BannerRemovesDamagingAilments" => &["BannerRemovesDamagingAilments"],
+        "SelfBlindChanceOnHit" => &[
+            "ReflectBlindToSelf",
+            "BlindChance",
+            "BlindImmune",
+            "CannotBlind",
+        ],
+        "FinalStrikesInSuccession" => &["FinalStrikesInSuccession"],
+        "GuardOnBlockPercent" => &["GuardOnBlockPercent"],
+        "GuardOnBlockDuration" => &["GuardOnBlockDuration"],
+        "DeflectedHitLightStunImmunity" => &["DeflectedHitLightStunImmunity"],
+        "EnemyStealthDetectionRangeModifier" => &["NearbyEnemyStealthDetectionRange"],
+        "DelayedEnemyHitDamagePercent" => &["DelayedEnemyHitDamagePercent"],
+        "DelayedEnemyHitDamageDelay" => &["DelayedEnemyHitDamageDelay"],
         "PresenceDeathLifeRecovery" => &[
             "PresenceDeathLifePercent",
             "CannotGainLife",
@@ -769,7 +783,7 @@ impl SessionDetailExt for CalculationSession {
         } else {
             self.env().cfg.clone()
         };
-        if stat == "DazeChance" {
+        if matches!(stat, "DazeChance" | "SelfBlindChanceOnHit") {
             cfg.flags |= pobr_data::prelude::ModFlags::HIT;
             cfg.keyword_flags = cfg.keyword_flags | pobr_data::prelude::KeywordFlags::HIT;
         }

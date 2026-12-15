@@ -1112,6 +1112,122 @@
       "examples": ["Recover 2% of maximum Life and Mana when you use a Warcry"]
     },
     {
+      "id": "guard_from_blocked_damage",
+      "pattern": "^gain guard for 4 seconds equal to (\\d+(?:\\.\\d+)?)% of damage blocked$",
+      "mods": [
+        {"name":"GuardOnBlockPercent","type":"BASE","value":"$1"},
+        {"name":"GuardOnBlockDuration","type":"BASE","value":4}
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "gain_guard_equal_to_%_of_damage_blocked_on_block (Righteous Bastion 60095, AssassinCoinRighteousBastion1)",
+      "source_note": "Show the total percentage of blocked damage and the four-second grant duration. Multiple sources do not extend the duration. No active Guard is assumed.",
+      "examples": ["Gain Guard for 4 seconds equal to 25% of Damage Blocked"]
+    },
+    {
+      "id": "charm_frenzy_charge_on_use",
+      "pattern": "^grants a frenzy charge on use$",
+      "mods": [{"name":"UtilityFrenzyChargesOnUse","type":"BASE","value":1}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "local_flask_gain_frenzy_charges_on_use (FlaskGainFrenzyChargeUniqueFlask2)",
+      "source_note": "Valako's Roar, single charge wording. This is the grant per charm use, before the character's charge limit.",
+      "examples": ["Grants a Frenzy Charge on use"]
+    },
+    {
+      "id": "charm_frenzy_charges_on_use",
+      "pattern": "^grants (\\d+) frenzy charges on use$",
+      "mods": [{"name":"UtilityFrenzyChargesOnUse","type":"BASE","value":"$1"}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "local_flask_gain_frenzy_charges_on_use (FlaskGainFrenzyChargeUniqueFlask2)",
+      "source_note": "Valako's Roar, plural wording. The pinned parser leaves the charge type and use requirement unparsed.",
+      "examples": ["Grants 2 Frenzy Charges on use"]
+    },
+    {
+      "id": "deflected_hit_light_stun_immunity",
+      "pattern": "^cannot be light stunned by deflected hits$",
+      "mods": [{"name":"DeflectedHitLightStunImmunity","type":"FLAG","value":true}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "cannot_be_light_stunned_by_deflected_hits (UniqueCannotBeLightStunnedByDeflectedHits1)",
+      "source_note": "Atziri's Step protects against Light Stun on a deflected hit only. It grants no general Stun immunity.",
+      "examples": ["Cannot be Light Stunned by Deflected Hits"]
+    },
+    {
+      "id": "banner_remove_damaging_ailments",
+      "pattern": "^remove all damaging ailments on you when you place a banner$",
+      "mods": [{"name":"BannerRemovesDamagingAilments","type":"FLAG","value":true,"tags":[{"type":"SkillType","skillType":"Banner"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "remove_all_damaging_ailments_when_you_place_a_banner (Reinforced Rallying 56388)",
+      "source_note": "The Banner placement action removes existing damaging ailments once. Its reservation grants no immunity.",
+      "examples": ["Remove all Damaging Ailments on you when you place a Banner"]
+    },
+    {
+      "id": "repeat_final_strike",
+      "pattern": "^final strikes can be performed twice in succession$",
+      "mods": [{"name":"FinalStrikesInSuccession","type":"BASE","value":2,"tags":[{"type":"SkillType","skillType":"PerformsFinalStrike"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "repeat_last_step_of_combo_attack (Weapon Mastery Conviction 13437)",
+      "source_note": "Applies only to skills with a final strike. The second strike is available to the player. It is not a guaranteed extra hit.",
+      "examples": ["Final Strikes can be performed twice in succession"]
+    },
+    {
+      "id": "nearby_enemy_stealth_detection_range",
+      "pattern": "^enemies within 10 metres have (\\d+)% reduced stealth detection range$",
+      "mods": [{"name":"NearbyEnemyStealthDetectionRange","type":"INC","value":{"ref":"$1","ops":[{"negate":{}}]}}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "enemies_in_10m_stealth_detection_radius_+% (Reduced Enemy Detection Range 25344)",
+      "source_note": "Reports the signed modifier within ten metres, without changing the configured Stealth state or assuming a base detection radius.",
+      "examples": ["Enemies within 10 metres have 15% reduced Stealth detection range"]
+    },
+    {
+      "id": "delayed_enemy_hit_damage",
+      "pattern": "^4 seconds after being damaged by an enemy hit, take damage equal to (\\d+)% of that hit's damage$",
+      "mods": [
+        {"name":"DelayedEnemyHitDamagePercent","type":"BASE","value":"$1"},
+        {"name":"DelayedEnemyHitDamageDelay","type":"BASE","value":4}
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "chronomancer_take_%_of_hit_damage_4_seconds_after_being_hit (Phased Form 28153)",
+      "source_note": "Report the delayed damage fraction and delay separately from the immediate less damage taken modifier. No second hit or sustained loss is assumed.",
+      "examples": ["4 seconds after being Damaged by an Enemy Hit, take Damage equal to 30% of that Hit's Damage"]
+    },
+    {
+      "id": "reflect_blind_to_self",
+      "pattern": "^blind you inflict with hits against enemies is also applied to you$",
+      "mods": [{"name":"ReflectBlindToSelf","type":"FLAG","value":true}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "blind_reflected_to_self (Sand in the Eyes 25619)",
+      "source_note": "A successful Blind from a hit is also applied to the player. Show the chance per landed hit without setting either actor's current state.",
+      "examples": ["Blind you inflict with Hits against Enemies is also applied to You"]
+    },
+    {
+      "id": "sword_area_per_enemy_killed_recently",
+      "pattern": "^sword skills have 3% increased area of effect per enemy killed recently, up to a maximum of 30%$",
+      "mods": [{"name":"AreaOfEffect","type":"INC","value":3,"flags":["Attack","Sword"],"tags":[{"type":"Multiplier","var":"EnemyKilledRecently","limit":10}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "sword_notable_area_of_effect_+%_per_enemy_killed_recently_with_cap and sword_notable_area_of_effect_+%_per_enemy_killed_recently_cap (Heavy Blade 27290)",
+      "source_note": "Use the configured recent kill count on sword attacks and cap this contribution independently of other area modifiers.",
+      "examples": ["Sword Skills have 3% increased Area of Effect per Enemy killed Recently, up to a maximum of 30%"]
+    },
+    {
       "id": "banner_recover_life",
       "pattern": "^recover (\\d+(?:\\.\\d+)?)% of maximum life when you place a banner$",
       "mods": [{"name":"BannerLifeRecoveryPercent","type":"BASE","value":"$1","tags":[{"type":"SkillType","skillType":"Banner"}]}],

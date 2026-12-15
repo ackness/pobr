@@ -336,6 +336,22 @@ pub fn ingest_flask_charm_with_ctx(slot_name: &str, item: &Item, ctx: ParseCtx<'
     let mut nested: Vec<Modifier> = Vec::new();
     let mut ingest = ItemIngest::default();
     for text in weapon_mod_texts(item) {
+        // WeGame can render local_max_charges_+% with the same word as
+        // character charges. Keep this fallback inside the charm slot.
+        if matches!(classify_utility_item(item), UtilityItemKind::Charm)
+            && let Some(percent) = text
+                .strip_prefix("能量球上限提高 ")
+                .and_then(|s| s.strip_suffix('%'))
+                .and_then(|s| s.parse::<u32>().ok())
+        {
+            let name = pobr_calc::calc::utility::local_name(slot_name, "FlaskCharges");
+            ingest.modifiers.push(
+                Modifier::number(name.as_str(), ModType::Inc, f64::from(percent))
+                    .with_source(text.clone())
+                    .with_origin(make_origin(text)),
+            );
+            continue;
+        }
         if let Some(value) = parse_local_effect_inc(text) {
             nested.push(
                 Modifier::number(LOCAL_UTILITY_EFFECT_NAME, ModType::Inc, value)

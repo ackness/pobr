@@ -10,6 +10,14 @@ pub struct ActionEffects {
     pub warcry_mana_recovery: f64,
     pub banner_life_recovery: f64,
     pub banner_mana_recovery: f64,
+    pub banner_removes_damaging_ailments: bool,
+    pub final_strikes_in_succession: f64,
+    pub guard_on_block_percent: f64,
+    pub guard_on_block_duration: f64,
+    pub deflected_hit_light_stun_immunity: bool,
+    pub enemy_stealth_detection_range_modifier: f64,
+    pub delayed_enemy_hit_damage_percent: f64,
+    pub delayed_enemy_hit_damage_delay: f64,
     pub presence_death_life_recovery: f64,
     pub banner_linger: f64,
     pub banner_expiry_glory: f64,
@@ -57,6 +65,23 @@ pub(super) fn calculate(env: &mut Env) {
     effects.warcry_mana_recovery = recovered(mana, warcry);
     effects.presence_death_life_recovery = recovered(life, base("PresenceDeathLifePercent"));
 
+    // Both effects describe a single event. The base is the amount blocked
+    // or the damaging enemy hit, never the character's average incoming DPS.
+    effects.guard_on_block_percent = base("GuardOnBlockPercent");
+    if effects.guard_on_block_percent > 0.0 {
+        effects.guard_on_block_duration =
+            db.max_of_by_name(ModType::Base, cfg, &["GuardOnBlockDuration"]);
+    }
+    effects.delayed_enemy_hit_damage_percent = base("DelayedEnemyHitDamagePercent");
+    if effects.delayed_enemy_hit_damage_percent > 0.0 {
+        effects.delayed_enemy_hit_damage_delay =
+            db.max_of_by_name(ModType::Base, cfg, &["DelayedEnemyHitDamageDelay"]);
+    }
+    effects.deflected_hit_light_stun_immunity = db.flag(cfg, "DeflectedHitLightStunImmunity");
+    effects.enemy_stealth_detection_range_modifier = inc("NearbyEnemyStealthDetectionRange");
+    effects.final_strikes_in_succession =
+        db.max_of_by_name(ModType::Base, cfg, &["FinalStrikesInSuccession"]);
+
     // A support can lower the cost. The reservation effect has no Glory
     // cost and must not grant the placement or expiry benefits.
     let glory = base("SkillGloryRequired") * db.more_by_name(cfg, &["SkillGloryRequired"]);
@@ -69,6 +94,8 @@ pub(super) fn calculate(env: &mut Env) {
         if cfg.skill_types_contain(SkillTypes::BANNER) {
             effects.banner_life_recovery = recovered(life, base("BannerLifeRecoveryPercent"));
             effects.banner_mana_recovery = recovered(mana, base("BannerManaRecoveryPercent"));
+            effects.banner_removes_damaging_ailments =
+                db.flag(cfg, "BannerRemovesDamagingAilments");
             effects.banner_expiry_glory =
                 super::round(glory * base("BannerGloryRefundPercent") / 100.0);
             effects.banner_linger = base("BannerLinger");
