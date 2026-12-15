@@ -12,6 +12,7 @@ import { headlineDpsStat, minionDpsNote } from '../lib/mainMinion';
 import { classDisplayName } from '../lib/nativeDisplayNames';
 import { bindT, damageTypeLabel, enemyTierLabel, slotLabel, statNameLabel, type Lang } from '../lib/i18n';
 import { useGrantedSourceLabels } from '../hooks/useGrantedSourceLabels';
+import { buildEventNote } from '../lib/buildEvent';
 import { contributionLabel, removalChange } from '../lib/sourceContributions';
 import { hasEquippedSource, type EquipmentSource } from '../lib/equipmentSlots';
 import { activeSkillEffects } from '../lib/skillSelection';
@@ -175,7 +176,8 @@ export function Overview({ session, view, lang, navigate, focusStat, onSpirit, o
   const figures = [
     minion
       ? { id: `Minion:${minion.minion.index}:TotalDPS`, label: tt('sidebar.minionHitDps'), value: minion.minion.dps, format: dash(n => formatStatValue(n, 'float2')), sub: minionDpsNote(lang, minion.name, value('ActiveMinionLimit')), tone: 'dps' }
-      : { id: 'CombinedDPS', label: tt('sidebar.combinedDps'), value: main?.combined_dps ?? null, format: dash(n => formatStatValue(n, 'float2')), sub: main ? skillName(main.skill_id) : tt('overview.noSkill'), tone: 'dps' },
+      : { id: 'CombinedDPS', label: tt('sidebar.combinedDps'), value: main?.combined_dps ?? null, format: dash(n => formatStatValue(n, 'float2')),
+        sub: main ? skillName(main.skill_id) : calc?.main_event ? buildEventNote(calc.main_event.event, lang) : tt('overview.noSkill'), tone: 'dps' },
     { id: 'TotalEHP', label: statRowLabel(lang, 'TotalEHP'), value: value('TotalEHP'), format: dash(int), sub: weakest ? tt('overview.weakestHit').replace('{type}', damageTypeLabel(lang, weakest[0])).replace('{value}', int(weakest[1])) : '', tone: 'ehp' },
     { id: resource, label: statRowLabel(lang, resource), value: value(resource), format: dash(int),
       sub: `${statRowLabel(lang, otherResource)} ${dash(int)(value(otherResource))} · ${statRowLabel(lang, 'Mana')} ${dash(int)(value('Mana'))}`, tone: 'life' },
@@ -197,9 +199,9 @@ export function Overview({ session, view, lang, navigate, focusStat, onSpirit, o
     <dl className="ov-figures" aria-busy={session.busy}>
       {figures.map(figure => <div key={figure.id} className={`ov-figure is-${figure.tone}`}>
         <dt>{figure.label}</dt>
-        <dd><button type="button" aria-label={`${figure.label}${colon(lang)}${figure.format(figure.value)} · ${tt('overview.sources').replace(/\s*›\s*$/, '')}`} onClick={() => focusStat(figure.id)}>
+        {figure.id === 'CombinedDPS' && calc?.main_event ? <dd>—</dd> : <dd><button type="button" aria-label={`${figure.label}${colon(lang)}${figure.format(figure.value)} · ${tt('overview.sources').replace(/\s*›\s*$/, '')}`} onClick={() => focusStat(figure.id)}>
           <AnimatedNumber value={figure.value} format={figure.format} />{' '}<span className="ov-source">{tt('overview.sources')}</span>
-        </button></dd>
+        </button></dd>}
         <dd className="ov-figure-note">
           <small>{figure.sub}</small>
           {figure.tone === 'dps' && <EnergyTriggerNote calc={calc} groups={session.socketGroups} lang={lang} />}

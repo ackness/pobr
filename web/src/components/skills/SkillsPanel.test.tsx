@@ -225,6 +225,21 @@ it('keeps supported synthetic skills named even though they have no gem-catalog 
   expect(html).not.toContain('Unrecognized active skill');
 });
 
+it('shows a selected Thorns hit as an event with no DPS bar', () => {
+  const current = session();
+  current.socketGroups[0].gems = [{ skill_id: 'ThornsPlayer', level: 1, quality: 0 }];
+  current.socketGroups[0].source = 'Thorns';
+  harness.metrics = { revision: current.socketGroupRevision, skills: [{
+    group_index: 0, active_skill_index: 1, skill_id: 'ThornsPlayer', status: 'event', error: null,
+    unsupported_modifiers: [], metrics: null, event: { kind: 'thorns', average_hit: 7.5 },
+  }] };
+  hooks.slots = [[fire, support], [], false, false];
+  const html = render(current, false, 'zh-CN');
+  expect(html).toContain('data-kind="event"');
+  expect(html).toContain('每次触发荆棘的平均伤害为 7.5');
+  expect(html).not.toContain('data-kind="damage"');
+});
+
 
 for (const lang of ['en-US', 'zh-CN', 'zh-TW'] as const) {
   for (const state of ['disabledActive', 'missingActive', 'unrecognisedActive'] as const) {

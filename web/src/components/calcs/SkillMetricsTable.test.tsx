@@ -19,6 +19,23 @@ const row = (skill_id: string, index = 0): SkillMetricsEntry => ({ group_index: 
 const gem = (skill_id: string, tags: string[]): GemCatalogEntry => ({ skill_id, tags, name: skill_id,
   active_effect_ids: [skill_id], is_support: false, is_lineage: false, is_unique_only: false, colour: null, name_zh_cn: null, name_zh_tw: null });
 
+test('triggered events show per-event values without implying a DPS rate or an unresolved skill', () => {
+  const skills: SkillMetricsEntry[] = [
+    { ...row('ThornsPlayer', 0), metrics: null, status: 'event', event: { kind: 'thorns', average_hit: 45.5 } },
+    { ...row('EnemyExplode', 1), metrics: null, status: 'event', event: { kind: 'enemy_explode', chance_percent: 33 } },
+    { ...row('ThornsPlayer', 2), metrics: null, status: 'event', event: { kind: 'thorns' } },
+  ];
+  const report = { skills, item_errors: [] };
+  const session = { socketGroups: skills.map(() => ({ enabled: true, gems: [] })), calcParams: {} } as unknown as BuildSession;
+  const html = renderToStaticMarkup(<SkillMetricsTable session={session} lang="zh-CN" report={report} displayed={report} />);
+  expect(html).toContain('平均伤害为 45.5');
+  expect(html).toContain('33% 的几率');
+  expect(html).toContain('单次伤害未知');
+  expect(html).not.toContain('暂不支持计算此技能');
+  expect(html).not.toContain('Infinity');
+  expect(html.match(/<td class="mod-value">—<\/td>/g)).toHaveLength(18);
+});
+
 test('skill metrics use the same damage, rate and cost precision as the results panel', () => {
   harness.catalog = new Map();
   const report: SkillMetricsResponse = { item_errors: [], skills: [{ ...row('Fireball'), metrics: {

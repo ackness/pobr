@@ -4,6 +4,7 @@ import type { BuildSession } from '../../hooks/useBuildSession';
 import { useSkillCatalog } from '../../hooks/useSkillName';
 import { bindT, type Lang } from '../../lib/i18n';
 import { useGrantedSourceLabels } from '../../hooks/useGrantedSourceLabels';
+import { buildEventNote } from '../../lib/buildEvent';
 import { mainMinion } from '../../lib/mainMinion';
 import { highestDpsSkill, isNonDamagingSkill, isSummonerSkill } from '../../lib/skillSelection';
 import { formatStatValue } from '../../lib/statDisplay';
@@ -91,9 +92,10 @@ export function SkillMetricsTable({ session, lang, report, displayed }: {
             </td>)}
             <td className="skill-metrics-diagnostics">
               {available && minionDps === null && <EnergyTriggerNote trigger={entry.unmodelled_meta_trigger} catalog={catalog} lang={lang} />}
-              {report && !available && <p>{tt('calcs.unavailable')}</p>}
+              {report && !available && <p>{entry.status === 'event' && entry.event
+                ? buildEventNote(entry.event, lang) : tt('calcs.unavailable')}</p>}
               {summoner && minionDps === null && <p>{tt('skills.summonerPending')}</p>}
-              {report && available && entry.unsupported_modifiers.length > 0 && <p>{tt('calcs.excludedModifiers')}</p>}
+              {report && (available || entry.event) && entry.unsupported_modifiers.length > 0 && <p>{tt('calcs.excludedModifiers')}</p>}
               {report && entry.error && <details onClick={event => event.stopPropagation()}>
                 <summary className="disclosure">{tt('calcs.errorDetails')}</summary><p>{entry.error}</p>
               </details>}

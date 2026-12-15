@@ -16,6 +16,12 @@ describe('deriveFindings', () => {
     expect(deriveFindings(null, true)).toEqual([]);
   });
 
+  it('distinguishes a selected hit event from a missing main skill', () => {
+    const main_event = { group_index: 0, active_skill_index: 1, skill_id: 'ThornsPlayer', event: { kind: 'thorns' as const } };
+    expect(kinds(calc({}, { main_skill: null, main_event }))).toEqual([]);
+    expect(kinds(calc({}, { main_skill: null }))).toContain('no-main-skill');
+  });
+
   it('explains a main skill whose meta gem has no Energy event rate model', () => {
     const unmodelled_meta_trigger = { meta_gem_id: 'MetaCastOnDodgePlayer', host_skill_id: 'CometPlayer' };
     expect(deriveFindings(calc({}, { unmodelled_meta_trigger }), true)).toEqual([

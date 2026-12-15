@@ -227,6 +227,18 @@ slot: string | null, };
 
 export type BreakdownModType = "BASE" | "INC" | "MORE" | "FLAG" | "OVERRIDE" | "LIST";
 
+export type BuildEvent = { kind: BuildEventKind,
+/**
+ * Modelled non-critical Thorns hit before enemy mitigation.
+ */
+average_hit?: number,
+/**
+ * Percentage for a qualifying kill, when the source can be determined.
+ */
+chance_percent?: number, };
+
+export type BuildEventKind = "thorns" | "enemy_explode";
+
 export type CalculateBuildResponse = { provenance?: CalculationProvenance, minions?: Array<MinionOutput>, main_minion_index?: number | null,
 /**
  * Absent unless requested. Rows include counts and their allocated DPS.
@@ -262,6 +274,10 @@ breakdown_descriptors?: { [key in string]: DetailKind },
  * The main skill's identity plus damage breakdown (`null` = the build has no resolvable damage main skill).
  */
 main_skill: MainSkillBreakdown | null,
+/**
+ * The selected PoB event and its static values, when the main group selects one.
+ */
+main_event?: MainBuildEvent,
 /**
  * Degraded records for a single equipment/flask/jewel item's text
  * failing to parse (that item is skipped, everything else still
@@ -550,6 +566,8 @@ export type JewelNodeOverride = { name: string, stats: Array<string>, replace: b
 
 export type JewelRing = { source: number, center: number, inner: number, outer: number, };
 
+export type MainBuildEvent = { group_index: number, active_skill_index: number, skill_id: string, event: BuildEvent, };
+
 export type MainSkillBreakdown = {
 /**
  * The selected skill group (0-based, aligned with the build's socket groups).
@@ -677,7 +695,7 @@ mods: Array<BreakdownMod>, };
 
 export type SkillMetricValues = { hit_dps: number, dot_dps: number, combined_dps: number, average_hit: number, action_rate: number, mana_cost: number, life_cost: number, cooldown: number, };
 
-export type SkillMetricsEntry = { group_index: number, active_skill_index: number, skill_id: string, status: 'calculated' | 'unavailable', metrics: SkillMetricValues | null, unmodelled_meta_trigger?: UnmodelledMetaTrigger, unsupported_modifiers: Array<string>, error: string | null, };
+export type SkillMetricsEntry = { group_index: number, active_skill_index: number, skill_id: string, status: 'calculated' | 'event' | 'unavailable', metrics: SkillMetricValues | null, event?: BuildEvent, unmodelled_meta_trigger?: UnmodelledMetaTrigger, unsupported_modifiers: Array<string>, error: string | null, };
 
 export type SkillMetricsResponse = { skills: Array<SkillMetricsEntry>, item_errors: Array<SlotIssue>, };
 

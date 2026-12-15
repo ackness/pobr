@@ -569,12 +569,17 @@ JSON／PoB 保存两组和专属点，组绑定通过 `set1`／`set2` 往返。
 
 总览的「移除后影响」按来源类型和槽位 ID 打开当前穿戴的装备、药剂、咒符或义肢。点击来源或用键盘激活该行后，焦点移到装备详情，已有草稿继续保留。技能组及无法对应到已穿戴物品的来源只显示贡献值和名称。从装备页直接返回总览会恢复指标、列表位置和来源行焦点。换装或切换武器组后需重新计算贡献，切换构筑或阶段会清除这次定位。
 
-版本 8 起 `skillMetricsJson` 替代 `fullDpsJson`，返回 `skills`、`item_errors`。
-行标识为 `group_index`、`active_skill_index`、`skill_id`；可计算行含命中／持续／综合 DPS、
-平均命中、行动频率、魔力／生命消耗和冷却。功能零值保留；失败／非有限行是 unavailable，
-指标为 null 并有错误，不隐藏其他行。每行保留未支持诊断，`MainSkillInfo` 带效果序号。
-Blood Mage 基准明确选组 5 效果 2 `ChaosFrogExplosionPlayer`；`DoomBlastPlayer` 是效果 3，
-不能按标题猜。这证明效果身份与载荷，不证明诅咒到期触发频率的 parity。
+`skillMetricsJson` 返回 `skills` 和 `item_errors`。每行以 `group_index`、`active_skill_index`、`skill_id` 标识，
+保留未支持诊断。协议 27 有三种状态。
+
+- `calculated` 返回命中、持续与综合 DPS，以及平均命中、行动频率、魔力和生命消耗、冷却。零值保留。
+- `event` 表示构筑码生成的荆棘或击杀爆炸。此时 `metrics` 和 `error` 均为空。
+  `event.average_hit` 表示减伤前的单次非暴击荆棘平均伤害，`event.chance_percent` 表示符合条件的击杀触发爆炸的百分比。
+  证据不足时相应字段缺省。事件不参与最高 DPS 排名，选为主组时 `calculateBuildJson` 返回 `main_event` 且 `main_skill` 为空。
+- `unavailable` 用于无法解析或计算失败的效果，`metrics` 为空并保留错误，不影响其他行。
+
+例如本赛季样本 ninja-59 的主宝石为 Despair，所选第三个效果是辅助授予的 `ChaosFrogExplosionPlayer`。
+比较数值前应先核对效果身份及触发频率。
 
 `include_in_full_dps` 纳入组；`group_count` 为空时用各宝石可为小数的 `count`，0 排除实例。
 只有存在纳入组时会话才请求 `full_dps: true`，此时侧栏显示 FullDPS／FullDotDPS，含算出的 0。

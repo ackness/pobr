@@ -2,6 +2,7 @@ import { DisclosureChevron } from '../shared/DisclosureChevron';
 import { useAppDialogs } from '../shared/AppDialogs';
 import { useSessionAction } from '../shared/useSessionAction';
 import { useGrantedSourceLabels } from '../../hooks/useGrantedSourceLabels';
+import { buildEventNote } from '../../lib/buildEvent';
 import { classDisplayName } from '../../lib/nativeDisplayNames';
 import { AppTooltip, AppButton, AppInput } from '../shared/controls';
 import { NamedSets } from '../shared/NamedSets';
@@ -194,6 +195,7 @@ export function SkillsPanel({ session, lang, active, focusOptimizer, focusSpirit
     const trigger = group.gems.find(gem => gem.enabled !== false && byId.get(gem.skill_id)?.tags.includes('Meta'));
     const optimizerSkillKey = optimizerSkillKeys[idx];
     const dps = dpsRows.get(idx);
+    const eventNote = dps?.kind === 'event' ? buildEventNote(dps.event, lang) : undefined;
     const source = sourceLabels[idx];
     const spirit = spiritReport?.groups.get(idx);
     // Loading the catalog can change the optimizer's skill key. Focus the settled instance.
@@ -454,10 +456,11 @@ export function SkillsPanel({ session, lang, active, focusOptimizer, focusSpirit
               </Fragment>)}
             </span>
           )}
-          <span className="skill-dps-value" data-kind={dps?.kind ?? 'unavailable'} title={dps?.kind === 'minion' ? tt('skills.minionDps') : dps?.kind === 'summoner' ? tt('skills.summonerPending') : undefined}>
+          <span className="skill-dps-value" data-kind={dps?.kind ?? 'unavailable'} title={dps?.kind === 'minion' ? tt('skills.minionDps') : dps?.kind === 'summoner' ? tt('skills.summonerPending') : eventNote}>
             {dps?.kind === 'damage' ? <>{formatStatValue(dps.dps, 'float2', lang)}<span className="sr-only"> DPS</span></>
               : dps?.kind === 'minion' ? <>{formatStatValue(dps.dps, 'float2', lang)}<span className="sr-only"> {tt('skills.minionDps')}</span></>
               : dps?.kind === 'summoner' ? <span className="sr-only">{tt('skills.summonerPending')}</span>
+              : eventNote ? <span className="sr-only">{eventNote}</span>
               : dps?.kind === 'none' ? <span className="sr-only">{tt('skills.noDamageA11y')}</span> : null}
           </span>
           <span className="skill-dps-bar" aria-hidden="true">
@@ -498,6 +501,7 @@ export function SkillsPanel({ session, lang, active, focusOptimizer, focusSpirit
             {source && <span className="skill-detail-tag">{source}</span>}
           </div>
           {dps?.kind === 'damage' && <div className="skill-detail-dps"><span>{tt('sidebar.combinedDps')}</span><strong>{formatStatValue(dps.dps, 'float2', lang)}</strong></div>}
+          {eventNote && <p className="skills-hint">{eventNote}</p>}
           {dps?.kind === 'damage' && <EnergyTriggerNote trigger={dps.unmodelled_meta_trigger} catalog={byId} lang={lang} />}
           {dps?.kind === 'minion' && <div className="skill-detail-dps"><span>{tt('skills.minionDps')}</span><strong>{formatStatValue(dps.dps, 'float2', lang)}</strong></div>}
           {dps?.kind === 'summoner' && <p className="skill-detail-dps">{tt('skills.summonerPending')}</p>}

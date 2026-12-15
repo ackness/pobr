@@ -9,6 +9,13 @@ const entry = (group_index: number, active_skill_index: number, combined_dps: nu
 });
 
 describe('groupDps', () => {
+  it('keeps event amounts separate from zero damage, errors and sustained DPS', () => {
+    const event = { kind: 'thorns', average_hit: 800 } as const;
+    const rows = groupDps([{ ...entry(0, 1, null, 'event'), event }, entry(1, 1, 20)], [{}, {}]);
+    expect(rows.get(0)).toEqual({ kind: 'event', event });
+    expect(topDps(rows)).toBe(20);
+  });
+
   it('reads the effect each group has selected, defaulting to the first', () => {
     const rows = groupDps([entry(0, 1, 100), entry(0, 2, 900), entry(1, 1, 50)], [{ main_active_skill: 2 }, {}]);
     expect(rows.get(0)).toEqual({ kind: 'damage', dps: 900 });

@@ -9,6 +9,7 @@ import { useMainMinion } from '../hooks/useMainMinion';
 import { useSkillCatalog } from '../hooks/useSkillName';
 import { MAIN_MINION_DPS, minionDpsNote } from '../lib/mainMinion';
 import { skillDisplayName } from '../lib/skillNames';
+import { buildEventNote } from '../lib/buildEvent';
 import { formatNumber, STAT_SECTIONS, statRowLabel, statSectionLabel, formatStatValue, statMap, formatStat } from '../lib/statDisplay';
 import { detailKind } from '../lib/statDetails';
 import { bindT, damageTypeLabel, enemyTierLabel, statNameLabel, type Lang } from '../lib/i18n';
@@ -100,7 +101,8 @@ function Headline({ route, session, view, lang, onStatClick, changes, onNavigate
       <span>{findings.length === 0 ? tt('sidebar.noFindings') : tt('sidebar.findingsCount', { count: findings.length })}<small>{tt('sidebar.viewOverview')}</small></span>
       <ChevronRight /></button>}
     {groups.length === 0 && <p className="rail-empty">{tt('sidebar.addSkill')}</p>}
-    {groups.length > 0 && !mainSkill && !minion && <p className="rail-empty">{view.stale && !calc ? tt('build.calculating') : tt('sidebar.noMainSkill')}</p>}
+    {groups.length > 0 && !mainSkill && !minion && <p className="rail-empty">{calc?.main_event
+      ? buildEventNote(calc.main_event.event, lang) : view.stale && !calc ? tt('build.calculating') : tt('sidebar.noMainSkill')}</p>}
     {mainSkill && mainSkill.group_index !== selected && <p className="rail-empty">{tt('sidebar.computedSkill')}{colon(lang)}{name(mainSkill.skill_id)}</p>}
     {minion && (() => {
       const id = `Minion:${minion.minion.index}:TotalDPS`;
