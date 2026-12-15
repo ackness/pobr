@@ -5,7 +5,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use pobr_build::{
-    DataOrchestratorOptions, ImportedBuild, calculate_with_data_session, import_build_from_code,
+    BuildData, DataOrchestratorOptions, ImportedBuild, calculate_with_data_session,
+    import_build_from_code_with_classes,
 };
 
 use crate::corpus::CURRENT_BUILDS;
@@ -27,10 +28,11 @@ pub fn builds_in(root: &Path) -> Result<Vec<PathBuf>, String> {
     Ok(dirs)
 }
 
-fn import(dir: &Path) -> Result<ImportedBuild, String> {
+fn import(dir: &Path, data: &BuildData) -> Result<ImportedBuild, String> {
     let code = std::fs::read_to_string(dir.join("code.txt"))
         .map_err(|e| format!("read {}/code.txt: {e}", dir.display()))?;
-    import_build_from_code(&code).map_err(|e| format!("{}: import failed: {e}", dir.display()))
+    import_build_from_code_with_classes(&code, &data.passive_classes)
+        .map_err(|e| format!("{}: import failed: {e}", dir.display()))
 }
 
 /// How a corpus compares with the reference its codes carry.
@@ -61,7 +63,7 @@ pub fn corpus_agreement(
     let mut total = Agreement::default();
     for dir in builds_in(root)? {
         let name = dir.file_name().unwrap().to_string_lossy().to_string();
-        let ImportedBuild { build, report } = import(&dir)?;
+        let ImportedBuild { build, report } = import(&dir, full_data)?;
         if report.reference_stats.is_empty() {
             if verbose {
                 println!("\n##### {name} :: no reference stats in the code #####");

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use pobr_build::{
     DataOrchestratorOptions, ImportedBuild, ModifierRef, calculate_with_data, diagnose,
-    import_build_from_code,
+    import_build_from_code_with_classes,
 };
 
 use crate::accuracy::{TOL, builds_in};
@@ -88,10 +88,11 @@ fn from_config(modifier: &ModifierRef) -> bool {
 pub fn run_diagnose(target: &str, data_dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let repo = repo_root();
     let (name, code) = build_code(target, &repo)?;
-    let ImportedBuild { build, report } =
-        import_build_from_code(&code).map_err(|e| format!("{name}: import failed: {e}"))?;
     let parity = cached_parity_data(data_dir)?;
     let data = parity.full_data();
+    let ImportedBuild { build, report } =
+        import_build_from_code_with_classes(&code, &data.passive_classes)
+            .map_err(|e| format!("{name}: import failed: {e}"))?;
     let ref_data = parity.reference_data();
     let options = DataOrchestratorOptions::against_reference_enemy();
     let diagnosis =
@@ -292,7 +293,7 @@ pub fn run_diagnose(target: &str, data_dir: &Path) -> Result<(), Box<dyn std::er
 
     let mut read_somewhere: BTreeSet<String> = diagnosis.read_names.iter().cloned().collect();
     for other in committed_codes(&repo) {
-        if let Ok(imported) = import_build_from_code(&other)
+        if let Ok(imported) = import_build_from_code_with_classes(&other, &data.passive_classes)
             && let Ok(other) = diagnose(&imported.build, data, &options)
         {
             read_somewhere.extend(other.read_names);

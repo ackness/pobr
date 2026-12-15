@@ -19,7 +19,7 @@ use pobr_build::usage::{
 };
 use pobr_build::{
     Build, BuildError, DataOrchestratorOptions, ImportedBuild, calculate_with_data_session,
-    diagnose_tree_version, import_build_from_code, main_skill_minion,
+    diagnose_tree_version, import_build_from_code_with_classes, main_skill_minion,
 };
 use pobr_calc::calc::{MinimalInput, MinionOutput as CoreMinionOutput};
 use pobr_data::monster::EnemyTier;
@@ -257,14 +257,13 @@ pub fn calculate_build_detailed(
     req: &CalculateBuildRequest,
     detail: &BuildDetail,
 ) -> Result<CalculateBuildReport, ParityCalculateError> {
-    let ImportedBuild {
-        build,
-        report: import,
-    } = import_build_from_code(&req.code)?;
-
     let game_data = GameData::new(req.data_dir.clone());
     let parity_data = ParityData::for_comparison(&req.data_dir, detail.fresh_guard)?;
     let full_data = parity_data.full_data();
+    let ImportedBuild {
+        build,
+        report: import,
+    } = import_build_from_code_with_classes(&req.code, &full_data.passive_classes)?;
     let ref_data = parity_data.reference_data();
 
     let base_opts = DataOrchestratorOptions {
