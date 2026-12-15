@@ -61,8 +61,8 @@ fn intimidate_mods(magnitude: f64, origin: ModifierSource) -> [Modifier; 2] {
     })
 }
 
-pub(super) fn apply_intimidate_on_being_hit(env: &mut Env) {
-    const FLAG: &str = "IntimidateEnemiesOnBeingHit";
+pub(super) fn apply_player_intimidate(env: &mut Env) {
+    const FLAG: &str = "IntimidateThisEnemy";
     let db = &env.player.mod_db;
     if !db.flag(&env.cfg, FLAG) {
         return;
@@ -74,8 +74,8 @@ pub(super) fn apply_intimidate_on_being_hit(env: &mut Env) {
         .unwrap_or_else(|| enemy_source("intimidated_base"));
     env.cfg
         .set_pass_condition(super::PassCondition::EnemyIntimidated, true);
-    // The armour supplies the magnitude of the same debuff as the generic
-    // enemy condition. Replace its pair even when that condition is checked.
+    // Every active player source uses the same magnitude. Replace the single
+    // modifier pair even when the generic enemy condition is also checked.
     for modifier in intimidate_mods(magnitude, origin) {
         env.enemy.mod_db.replace_mod(modifier);
     }

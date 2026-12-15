@@ -815,3 +815,68 @@ fn conditional_affixes_edits_clear_imported_history_and_recompute_implied_hits()
     assert!(hit.config().condition("BeenHitRecently"));
     assert!(!hit.config().condition("HitByFireDamageRecently"));
 }
+
+#[test]
+fn fearful_paralysis_scales_intimidate_once_across_sources() {
+    use pobr_data::{item::EquipmentSlot, prelude::ModType};
+
+    let calculate = |nodes, immobilised_by_player, with_plate| {
+        let mut build = fixture("FireballPlayer", nodes, 1);
+        build.config.raw_inputs.values.insert(
+            "conditionImmobilisedThisEnemyRecently".into(),
+            ConfigInputValue::Bool(immobilised_by_player),
+        );
+        build
+            .config
+            .conditions
+            .insert("EnemyImmobilised".into(), true);
+        if with_plate {
+            let plate = pobr_item::calculation::parse_pob_xml_item(
+                "Rarity: NORMAL\nConqueror Plate\nImplicits: 1\nIntimidate enemies when they Hit you",
+            )
+            .unwrap();
+            build = build.set_item(EquipmentSlot::BodyArmour, plate);
+            for condition in ["HitByThisEnemyRecently", "EnemyIntimidated"] {
+                build.config.conditions.insert(condition.into(), true);
+            }
+        }
+        calculate_with_data_session(
+            &build,
+            crate::test_data(),
+            &DataOrchestratorOptions {
+                mode_effective: true,
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    };
+
+    let control = calculate("22532,7668", false, false).output().dps;
+    assert!(control > 0.0);
+    for (nodes, immobilised, with_plate, magnitude) in [
+        ("22532,7668", false, false, 0.0),
+        ("22532", true, false, 10.0),
+        ("22532,7668", true, false, 11.0),
+        ("22532,7668", true, true, 11.0),
+    ] {
+        let session = calculate(nodes, immobilised, with_plate);
+        let cfg = session.config();
+        assert_eq!(
+            session
+                .mod_db()
+                .named("IntimidateThisEnemy")
+                .filter(|modifier| modifier.matches(cfg))
+                .count(),
+            usize::from(immobilised) + usize::from(with_plate)
+        );
+        let enemy_stat = |name| {
+            session
+                .enemy_mod_db()
+                .sum_by_name(ModType::Inc, cfg, &[name])
+        };
+        assert_eq!(cfg.condition("EnemyIntimidated"), magnitude > 0.0);
+        assert_eq!(enemy_stat("DamageTaken"), magnitude);
+        assert_eq!(enemy_stat("Damage"), -magnitude);
+        assert!((session.output().dps / control - (1.0 + magnitude / 100.0)).abs() < 1e-9);
+    }
+}

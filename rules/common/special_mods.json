@@ -12308,15 +12308,14 @@
       "pattern": "^enemies are intimidated for 4 seconds when you immobilise them$",
       "mods": [
         {
-          "name": "EnemyModifier", "type": "LIST",
-          "value": { "mods": [{ "name": "Condition:Intimidated", "type": "FLAG", "value": true }] },
+          "name": "IntimidateThisEnemy", "type": "FLAG", "value": true,
           "tags": [{ "type": "Condition", "var": "ImmobilisedThisEnemyRecently" }]
         }
       ],
       "batch": "S2",
       "verified": false,
       "exporter": "absent",
-      "game_source": "Paralysed in Fear",
+      "game_source": "PassiveSkills nodes 22532 and 53204: enemies_intimidated_x_seconds_when_immobilised = 4",
       "source_note": "The player must have immobilised this target within the four-second Intimidate window.",
       "examples": ["Enemies are Intimidated for 4 seconds when you Immobilise them"]
     },
@@ -12497,7 +12496,7 @@
     {
       "id": "intimidate_on_being_hit",
       "pattern": "^intimidate enemies when they hit you$",
-      "mods": [{"name":"IntimidateEnemiesOnBeingHit","type":"FLAG","value":true,"tags":[{"type":"Condition","var":"HitByThisEnemyRecently"},{"type":"Condition","var":"Effective"}]}],
+      "mods": [{"name":"IntimidateThisEnemy","type":"FLAG","value":true,"tags":[{"type":"Condition","var":"HitByThisEnemyRecently"},{"type":"Condition","var":"Effective"}]}],
       "batch": "S2",
       "verified": false,
       "exporter": "absent",
