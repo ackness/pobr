@@ -4,7 +4,6 @@ node.10371	Skills can store up to double their maximum [Glory]
 node.10371	[Banner|Banners] gain 5 [Glory] per second
 node.10414	Skills that consume [Darkness] count as consuming 8% increased amount of [Darkness]
 node.10451	-1 second to [EnergyShield|Energy Shield] [ESRecharge|Recharge Delay] when you enter [Stealth]
-node.10500	3% increased Damage with Shield Skills per 2% Chance to Block [Attack] Damage
 node.1053	Unlocks: Soul Contracts
 node.1053	You can equip up to 2 Prospero's Coins
 node.1053	[Rarity|Unique] Bosses drop Prospero's Coins when slain
@@ -273,7 +272,6 @@ node.4447	Enemies [Pinned] by you cannot deal [Critical|Critical Hits]
 node.44573	Skills lose [Combo] 20% slower
 node.44914	30% increased [Flask] Charges gained on kill from [HighAlert|High Alert] Enemies
 node.45602	Grants Skill: <underline>{Navira's Oasis}
-node.45751	50% increased Damage with Shield Skills
 node.45874	Fissure Skills have +1 to [Limit]
 node.46070	Expend an Owl Feather when you Dodge to trigger Primal Bounty
 node.46070	Gain a Primal Owl Feather every 4 seconds, up to a maximum of 3
@@ -329,7 +327,6 @@ node.5284	10% increased [CriticalDamageBonus|Critical Damage Bonus] for each Ene
 node.52880	Remove [CorruptedBlood|Corrupted Blood] equal to 2% of your maximum Life per second
 node.52977	[Impale|Impales] inflicted on targets [Pinned] by you have 50% increased [BuffMagnitude|Magnitude]
 node.53527	[ArmourBreak|Break] 50% of [Armour] on [HeavyStun|Heavy Stunning] an Enemy
-node.53823	25% increased Chance to [Block] if you've [Block|Blocked] a [Hit] with a [ActiveBlocking|Blocking] Skill [Recently]
 node.53835	Skills that have consumed a [Charges|Frenzy Charge] [Gain] 15% of Damage as Extra [Cold] Damage
 node.54425	Increases and Reductions to Mana Regeneration Rate also
 node.54425	apply to amount of Mana Recovered by [Flask|Flasks]

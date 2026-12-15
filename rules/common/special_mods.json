@@ -12381,6 +12381,63 @@
         "Recover 20% of Missing Life before being Hit by an Enemy",
         "Recover 30% of Missing Life before being Hit by an Enemy"
       ]
+    },
+    {
+      "id": "shield_skill_damage",
+      "pattern": "(\\d+)% increased damage with shield skills",
+      "mods": [
+        {
+          "name": "Damage",
+          "type": "INC",
+          "value": "$1",
+          "tags": [{ "type": "SkillType", "skillType": "ShieldSkill" }]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "damage_+%_with_shield_skills",
+      "source_note": "Colossal Shield (node 45751) applies only to skills with the game's ShieldSkill type.",
+      "examples": ["50% increased Damage with Shield Skills"]
+    },
+    {
+      "id": "shield_skill_damage_per_attack_block",
+      "pattern": "(\\d+)% increased damage with shield skills per 2% chance to block attack damage",
+      "mods": [
+        {
+          "name": "Damage",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            { "type": "SkillType", "skillType": "ShieldSkill" },
+            { "type": "PerStat", "stat": "BlockChance", "div": 2 }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "damage_+%_with_shield_skills_per_2%_attack_block",
+      "source_note": "Mighty Tower (node 10500) counts complete pairs of final attack block chance.",
+      "examples": ["3% increased Damage with Shield Skills per 2% Chance to Block [Attack] Damage"]
+    },
+    {
+      "id": "block_chance_after_active_block",
+      "pattern": "(\\d+)% increased chance to block if you've blocked a hit with a blocking skill recently",
+      "mods": [
+        {
+          "name": "BlockChance",
+          "type": "INC",
+          "value": "$1",
+          "tags": [{ "type": "Condition", "var": "ActiveBlockedRecently" }]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "block_chance_+%_if_blocked_with_active_block_recently",
+      "source_note": "Towering Shield (node 53823) requires a recent block with a blocking skill.",
+      "examples": ["25% increased Chance to [Block] if you've [Block|Blocked] a [Hit] with a [ActiveBlocking|Blocking] Skill [Recently]"]
     }
   ]
 }
