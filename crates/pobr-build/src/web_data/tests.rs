@@ -262,7 +262,8 @@ fn class_names_and_gem_descriptions_match_web_contracts() {
     let mut entries = vec![
         json!({"skill_id":"Effect","name":"Cast","name_zh_cn":"Cast"}),
         json!({"skill_id":"Effect","name":"Renamed"}),
-        json!({"skill_id":"Support","name":"Support","name_zh_cn":"辅助"}),
+        json!({"skill_id":"Support","name":"Support","name_zh_cn":"辅助",
+            "effect_forms":[{"skill_id":"Effect"},{"skill_id":"Unknown"},{"skill_id":"Support"}]}),
     ];
     apply_native_gem_names(&mut entries, &build, &[tw]);
     assert_eq!(entries[0]["name_zh_tw"], "施放");
@@ -270,6 +271,10 @@ fn class_names_and_gem_descriptions_match_web_contracts() {
     assert!(entries[1].get("name_zh_tw").is_none());
     assert_eq!(entries[2]["name_zh_tw"], "輔助");
     assert_eq!(entries[2]["name_zh_cn"], "辅助");
+    let forms = &entries[2]["effect_forms"];
+    assert_eq!(forms[0]["name_zh_tw"], "施放");
+    assert!(forms[1].get("name_zh_tw").is_none());
+    assert!(forms[2].get("name_zh_tw").is_none());
 
     let index = gem_descriptions(&game, &build, || Ok(catalogs.clone()))
         .unwrap()

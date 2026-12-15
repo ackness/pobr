@@ -23,6 +23,20 @@ test('exact skill names win over aliases and unknown IDs remain identifiable', (
   expect(skillDisplayName('TriggeredWindDancerPlayer', 'zh-CN', new Map([[wind.skill_id, { ...wind, additional_skill_ids: undefined }]]))).toBe('Triggered Wind Dancer（未翻译）');
 });
 
+test('a shared secondary skill uses its own localized name regardless of parent ordering', () => {
+  const second = { ...wind, skill_id: 'OtherPlayer', name_zh_cn: '其他宝石', effect_forms: [
+    { skill_id: 'TriggeredWindDancerPlayer', stat_sets: [], name_zh_cn: '衍生效果', name_zh_tw: '衍生效果' },
+  ] };
+  for (const rows of [[wind, second], [second, wind]]) {
+    const gems = new Map(rows.map(entry => [entry.skill_id, entry]));
+    for (const lang of ['zh-CN', 'zh-TW'] as const) {
+      expect(skillDisplayName('TriggeredWindDancerPlayer', lang, gems)).toBe('衍生效果');
+    }
+    expect(skillDisplayName('WindDancerPlayer', 'zh-CN', gems)).toBe('风舞者');
+    expect(skillDisplayName('TriggeredWindDancerPlayer', 'en-US', gems)).toBe('Triggered Wind Dancer');
+  }
+});
+
 test('summoner gem names omit the unresolved monster template in each language', () => {
   const summoner = { ...wind, name: 'Companion: {0}', name_zh_cn: '召唤伙伴：{0}', name_zh_tw: '召喚夥伴：{0}' };
   expect(gemDisplayName(summoner, 'en-US')).toBe('Companion');

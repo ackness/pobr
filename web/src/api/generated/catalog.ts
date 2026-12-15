@@ -50,7 +50,11 @@ origin: TextOrigin | null, };
 
 export type DisplayCatalogEntry = { id: string, category: DisplayStatCategory, value_type: StatValueType, higher_is_better: boolean | null, };
 
-export type EffectForms = { skill_id: string, stat_sets: Array<SkillForm>, };
+export type EffectForms = { skill_id: string, stat_sets: Array<SkillForm>,
+/**
+ * Localized active effect names when a secondary effect has no gem of its own.
+ */
+name_zh_cn?: string, name_zh_tw?: string, };
 
 export type GemCatalogEntry = {
 /**

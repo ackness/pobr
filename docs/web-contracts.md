@@ -525,6 +525,8 @@ WeGame 的 `IncursionArmRight/Left`、`IncursionLegRight/Left` 分别对应第�
 
 形态另用授予宝石的 `stat_set_index`。`effect_forms` 按游戏顺序列出 index、稳定 id、标签，
 缺标签用本地化回退，没有可选 index 则不提供。技能与 Calcs 共用 `SkillFormControls`，导出重导入保留。
+附属技能可在 `effect_forms` 中提供 `name_zh_cn` 和 `name_zh_tw`，由授予效果关联的
+`ActiveSkills.DisplayedName` 取得。多个宝石共用同一附属效果时，优先使用效果自身的译名。
 只为引擎读取的层数提供输入：Flameblast → `skillFlameblastStages`／`FlameblastStage`，
 分阶段引导攻击 → `skillChannelStages`／`ChannelStages`，Incinerate → `skillIncinerateStages`／`IncinerateStage`。
 目录 `stage` 给出 `config_input`、min、max、default；空值用默认，XML 保留。
@@ -535,6 +537,8 @@ WeGame 的 `IncursionArmRight/Left`、`IncursionLegRight/Left` 分别对应第�
 由 WeGame 字段或 PoB `<Gem corrupted>` 往返；影响要求腐化的词条，不自行改等级。
 窄于 444px 时宝石名另占一行。缺稳定 id 的插槽保留原名与等级等元数据，计算排除，
 导出 PoB 无法安全恢复名称时明确报错；PoBR JSON 仍保留。
+WeGame 导入遇到未知或重名的宿主时保留整组并停用，避免误选其中的另一颗主动宝石。
+未知辅助只保留自己的插槽，不停用能识别的宿主。
 
 ### 武器组
 

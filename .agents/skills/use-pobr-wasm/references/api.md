@@ -80,6 +80,7 @@ does not estimate peak memory.
 | Export | Input | Result |
 | --- | --- | --- |
 | `decodeBuildJson(code)` | PoB2 build code string | JSON string describing imported build/loadouts |
+| `decodeBuildFileJson(content)` | File text, including a WeGame share bundle already fetched by the host | Decoded build as a JSON string |
 | `calculateBuildJson(json)` | `CalculateBuildRequest` serialized as JSON | `CalculateBuildResponse` JSON string |
 | `skillMetricsJson(json)` | Calculation request JSON; no main selection required | `SkillMetricsResponse` JSON string with independent `skills` and `item_errors` |
 | `attributionJson(json)` | `AttributionRequest` JSON | Source contribution JSON string |
@@ -92,6 +93,25 @@ does not estimate peak memory.
 | `availableLocales()` | No argument; data initialized | JSON `[{ code, fallback, chain, templates }]`: the data pack's locales, the fallbacks each `_meta.json` declares, the resolved chain, and whether its own pack has mod-line templates |
 | `dataInfo()` | No argument; data initialized | JSON `{ data_version, tree_version, locales }`: loaded game data version, PoBR passive-tree version label, and declared locales |
 | `gameName(lang, kind, id)` | Locale code, a name table (`base_item`, `skill`, `affix`, `passive_node`, `word`, `rare_word`) and its key (stable id for `base_item`/`skill`, English text otherwise) | The first name the locale's declared chain has, as that chain locale writes it (no script conversion), or `undefined` (also for `en-US` and undeclared locales: show the English name); an unknown `kind` throws |
+
+For imported gems, keep `skill_id` as the calculation key and use the initialized
+catalog for display. A WeGame gem that cannot be identified keeps its original
+`name_spec` and an empty ID. The decoder disables groups with an unresolved host.
+For example, after loading a WeGame JSON bundle into `content`, list its names
+in Simplified Chinese with a Traditional Chinese or English fallback.
+
+```js
+const build = JSON.parse(engine.decodeBuildFileJson(content));
+const gems = new Map(JSON.parse(engine.gemCatalogJson()).map(g => [g.skill_id, g]));
+const labels = build.socket_groups.map(group => group.gems.map(slot => {
+  const gem = gems.get(slot.skill_id);
+  return gem?.name_zh_cn || gem?.name_zh_tw || gem?.name || slot.name_spec || slot.skill_id;
+}));
+```
+
+Secondary skills may have their own `name_zh_cn` and `name_zh_tw` on the matching
+`effect_forms` entry. Use its effect ID to find the name when several gems grant
+the same effect.
 
 Translation uses the data pack's `i18n/<lang>/` templates and names (and the
 fallbacks its `_meta.json` declares). A line nothing recognizes, or every line

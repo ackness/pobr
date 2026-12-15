@@ -385,6 +385,51 @@ pub fn gem_descriptions(
     }))
 }
 
+/// Different gems can grant the same secondary effect. Resolve the name
+/// through that effect's active skill, independently of catalog order.
+fn localize_secondary_effects(
+    entry: &mut serde_json::Map<String, Value>,
+    primary: &str,
+    build: &BuildData,
+    catalogs: &[NativeDisplayTexts],
+) {
+    let Some(forms) = entry.get_mut("effect_forms").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for form in forms {
+        let Some(id) = form.get("skill_id").and_then(Value::as_str) else {
+            continue;
+        };
+        if id == primary {
+            continue;
+        }
+        let Some(active) = build
+            .granted_effects
+            .get(id)
+            .and_then(|effect| effect.active_skill.as_deref())
+        else {
+            continue;
+        };
+        for catalog in catalogs {
+            let key = match catalog.locale.as_str() {
+                "zh-CN" => "name_zh_cn",
+                "zh-TW" => "name_zh_tw",
+                _ => continue,
+            };
+            let Some([Some(english), Some(name)]) = catalog
+                .scopes
+                .get("ActiveSkills.DisplayedName")
+                .and_then(|scope| scope.get(active))
+            else {
+                continue;
+            };
+            if !english.trim().is_empty() && !name.trim().is_empty() && name != english {
+                form[key] = Value::String(name.clone());
+            }
+        }
+    }
+}
+
 /// Prefer linked gem bases. A triggered effect without its own translated
 /// base may also be named by its exact ActiveSkills ID and current English.
 pub fn apply_native_gem_names(
@@ -415,6 +460,7 @@ pub fn apply_native_gem_names(
         let Some(english) = obj.get("name").and_then(Value::as_str).map(str::to_owned) else {
             continue;
         };
+        localize_secondary_effects(obj, &skill_id, build, catalogs);
         let ids: Vec<&str> = by_effect
             .get(skill_id.as_str())
             .map(|set| set.iter().copied().collect())

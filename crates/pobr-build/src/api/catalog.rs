@@ -379,6 +379,13 @@ pub struct GemCatalogEntry {
 pub struct EffectForms {
     pub skill_id: String,
     pub stat_sets: Vec<SkillForm>,
+    /// Localized active effect names when a secondary effect has no gem of its own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-rs", ts(optional))]
+    pub name_zh_cn: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-rs", ts(optional))]
+    pub name_zh_tw: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -456,6 +463,8 @@ fn effect_forms(data: &BuildData, skill_id: &str) -> EffectForms {
     EffectForms {
         skill_id: skill_id.into(),
         stat_sets,
+        name_zh_cn: None,
+        name_zh_tw: None,
     }
 }
 
