@@ -63,7 +63,7 @@ fn unescape_xml(s: &str) -> String {
 fn corpus() -> Vec<(String, String)> {
     let mut out = Vec::new();
     let paths = code_paths();
-    assert_eq!(paths.len(), 25, "expected the full current build corpus");
+    assert_eq!(paths.len(), 32, "expected the full current build corpus");
     for (name, path) in paths {
         let code = std::fs::read_to_string(path).expect("read build code");
         let xml = decode_pob_code(&code).expect("decode build code");

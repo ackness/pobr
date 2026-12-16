@@ -10,7 +10,7 @@ fn committed_builds_import_without_missing_items() {
         .tree_version()
         .expect("current tree version");
     let dirs = super::current_builds();
-    assert_eq!(dirs.len(), 25);
+    assert_eq!(dirs.len(), 32);
     for dir in dirs {
         let ImportedBuild { build, report } = super::import(&dir);
         assert_eq!(
@@ -50,7 +50,7 @@ fn reference_agreement_does_not_regress() {
 
     // Measured on the season's committed 1_0 codes with game data 1.0.0.2.5.
     // These are the exports in the codes, with no dependency on the vendor pin.
-    assert_eq!(total.builds, 25, "every build must reach the comparison");
+    assert_eq!(total.builds, 32, "every build must reach the comparison");
     assert!(total.rows >= 1968, "lost reference rows ({})", total.rows);
     assert!(
         total.dps_builds >= 9,
