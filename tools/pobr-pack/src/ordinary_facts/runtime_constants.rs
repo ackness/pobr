@@ -8,7 +8,6 @@ use crate::facts::reader::{self, Tables, VerifiedFacts};
 use crate::raw_source::sha256_hex;
 use pobr_data::catalog::character_constants::CharacterConstantsDef;
 use pobr_data::catalog::game_constants::GameConstantsDef;
-use pobr_data::catalog::jewel_radii::JewelRadiiDef;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -238,9 +237,6 @@ fn numeric_fields(file: &str, raw: &Value) -> Result<BTreeSet<String>, String> {
         "character_constants.json" => serde_json::to_value(
             serde_json::from_value::<CharacterConstantsDef>(raw.clone())
                 .map_err(|e| e.to_string())?,
-        ),
-        "jewel_radii.json" => serde_json::to_value(
-            serde_json::from_value::<JewelRadiiDef>(raw.clone()).map_err(|e| e.to_string())?,
         ),
         _ => return Err("unknown constants DTO file".into()),
     }

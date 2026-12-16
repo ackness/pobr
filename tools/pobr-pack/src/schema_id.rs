@@ -34,8 +34,7 @@ pub(crate) const SKILL_OVERRIDES: &str = "skill_overrides/v1";
 pub(crate) const MINIONS: &str = "minions/v1";
 pub(crate) const SPECTRES: &str = "spectres/v1";
 pub(crate) const GRANTED_EFFECT_MINIONS: &str = "granted_effect_minions/v1";
-/// `overlay-common/passive_jewel_slots.json` declares this spelling.
-#[cfg(test)]
+/// `overlay/passive_jewel_slots.json` declares this spelling.
 pub(crate) const PASSIVE_JEWEL_SLOTS: &str = "passive_jewel_slots/v1";
 /// `overlay-common/boss_poise_thresholds.json` declares this spelling.
 #[cfg(test)]
@@ -63,9 +62,6 @@ pub(crate) const GAME_CONSTANTS: SchemaId = SchemaId {
 };
 pub(crate) const CHARACTER_CONSTANTS: SchemaId = SchemaId {
     id: "character_constants/v1",
-};
-pub(crate) const JEWEL_RADII: SchemaId = SchemaId {
-    id: "jewel_radii/v1",
 };
 /// The member `base/passive_tree.json` (a `PassiveNodeDef` array). The
 /// passive-tree domain reuses its ID ([`PASSIVE_TREE_DOMAIN`]).

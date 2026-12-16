@@ -200,12 +200,6 @@
       "file": "character_constants.json",
       "source_id": "BaseWardRegenerationPercentPerMinute",
       "target_pointer": "/ward_regeneration_per_minute_pct"
-    },
-    {
-      "additional_divisors": [],
-      "file": "jewel_radii.json",
-      "source_id": "PassiveTreeJewelDistanceMultiplier",
-      "target_pointer": "/distance_multiplier"
     }
   ],
   "normalization": "value_over_divisor_then_divide_in_order/v1",
@@ -222,12 +216,6 @@
       "relative_path": "base/character_constants.json",
       "schema": "character_constants/v1",
       "sha256": "e64bd63f5c2288447ff22e878297752aae8ec5ee9a6135e460f514914ed22150"
-    },
-    {
-      "file": "jewel_radii.json",
-      "relative_path": "base/jewel_radii.json",
-      "schema": "jewel_radii/v1",
-      "sha256": "00c1e71af6666521c2e1fc3afd7af7f5eb9cb14b1a4537dbb44e8f2de6d7d336"
     }
   ],
   "source_snapshot": {
@@ -236,5 +224,5 @@
     "sha256": "bfd31a4607da98af53b139ed101f31a67a3122e4520434fd2e3fda14672fcca4",
     "snapshot_version": "0.5.5.4.2"
   },
-  "statement": "Regenerate 32 declared numeric leaves across game_constants, character_constants, and jewel_radii from exact target GameConstants Id/Value/Divisor and existing DTO units (including game.base_maximum_rage inserted from BaseMaximumRage). Preserve all other raw fields, unknowns, arrays, missing fields, type/scaling relationships and unowned bounds from the exact 0.5.5.4.2 inputs as explicit compatibility. No new mechanism, actor law, source approval, complete-patch certification or adoption."
+  "statement": "Regenerate 31 declared numeric leaves across game_constants and character_constants from exact target GameConstants Id/Value/Divisor and existing DTO units (including game.base_maximum_rage inserted from BaseMaximumRage). Preserve all other raw fields, unknowns, arrays, missing fields, type/scaling relationships and unowned bounds from the exact 0.5.5.4.2 inputs as explicit compatibility. No new mechanism, actor law, source approval, complete-patch certification or adoption."
 }

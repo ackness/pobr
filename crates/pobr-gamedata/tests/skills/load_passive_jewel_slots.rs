@@ -1,11 +1,27 @@
+use std::collections::BTreeSet;
+
 use pobr_gamedata::{GameData, data_version, repo_data_root};
 
 #[test]
 fn curated_jewel_slot_rows_load_and_name_tree_sockets() {
     let game = GameData::new(repo_data_root().join(data_version()));
     let slots = game.passive_jewel_slots().unwrap();
-    // Official 0.5.5.4.2 PassiveJewelSlots: 31 rows. A WeGame share's `PassiveJewel_<n>` is row n.
-    assert_eq!(slots.slots.len(), 31);
+    // Projected directly from target PassiveJewelSlots: contiguous physical rows 0..N
+    // (31 rows in 0.5.5, 68 rows in 1.0). A WeGame share's `PassiveJewel_<n>` is row n.
+    assert!(
+        slots.slots.len() >= 31,
+        "expected at least 31 jewel slots, got {}",
+        slots.slots.len()
+    );
+    let mut seen_ids = BTreeSet::new();
+    for (expected_idx, slot) in slots.slots.iter().enumerate() {
+        assert_eq!(slot.index as usize, expected_idx, "contiguous row index");
+        assert!(
+            seen_ids.insert(slot.passive_id.as_str()),
+            "duplicate passive_id {}",
+            slot.passive_id
+        );
+    }
     assert_eq!(
         slots.passive_id_for_wegame_socket("PassiveJewel_4"),
         Some("jewel_slot1960")
@@ -22,11 +38,17 @@ fn curated_jewel_slot_rows_load_and_name_tree_sockets() {
         slots.passive_id_for_wegame_socket("PassiveJewel_17"),
         Some("jewel_slot1976")
     );
-    // Not a slot name, or a row the table does not have.
+    // 1.0 PassiveJewelSlots extends beyond the 0.5.5 31-row snapshot (row 31 is jewel_slot1983).
+    assert_eq!(
+        slots.passive_id_for_wegame_socket("PassiveJewel_31"),
+        Some("jewel_slot1983")
+    );
+    // Not a slot name, or a row past the table end.
     assert_eq!(slots.passive_id_for_wegame_socket("jewel_slot1960"), None);
-    assert_eq!(slots.passive_id_for_wegame_socket("PassiveJewel_31"), None);
+    let past_end = format!("PassiveJewel_{}", slots.slots.len());
+    assert_eq!(slots.passive_id_for_wegame_socket(&past_end), None);
     assert_eq!(slots.passive_id_for_wegame_socket("PassiveJewel_x"), None);
-    // Every socket that the tree has is named once, and only sinister rows carry the flag.
+    // Every socket that the tree has is named once, and graph IDs match the passive tree.
     let tree = game.passive_nodes().unwrap();
     for slot in slots
         .slots
