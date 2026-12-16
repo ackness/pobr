@@ -250,7 +250,7 @@ responses to PoBR. Mocks support UI work; they do not verify engine behavior.
 ## Layout and data flow
 
 `src/app/` owns routes, settings and the shell; `src/components/` contains feature
-panels and shared shadcn/Radix controls. `src/hooks/useBuildSession.ts` manages edits,
+panels and shared shadcn / `@ui-sdk` controls. `src/hooks/useBuildSession.ts` manages edits,
 imports and calculations. `src/api/` contains JSON types, generated requests and
 WASM/mock backends; `src/lib/` holds helpers, `src/fixtures/` mock data and
 `src/styles/` shared styles. Use shared controls and application dialogs for new UI.

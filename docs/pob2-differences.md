@@ -8,15 +8,15 @@
 
 ## 数据来源现状与退出顺序
 
-活动目标由唯一[数据锁](../pipeline/data.lock.json)和 `data/CURRENT` 指定，从 RePoE 与翻译库的 Release 临时导入
-（见[构建数据](../pipeline/runtime/build-data.md)），再由[运行包组合](../pipeline/runtime/runtime-bundle.md)打成精简发行包；
-发布与采用状态见[数据现状](data-status.md)。下面的路径相对 `data/<版本>/`，共享输入位于 `data/overlay-common/`。
+活动目标由唯一[数据锁](../pipeline/data.lock.json)（`pobr-data-lock/v3`）和 `data/CURRENT` 指定，按锁下载 RePoE 的 `facts`、翻译库的 `locale` 与固定 `compat_seed` 后，由 `tools/pobr-pack` 与 `rules/` 本地编译为运行快照和精简发行包
+（见[构建数据](../pipeline/runtime/build-data.md)与[运行包组合](../pipeline/runtime/runtime-bundle.md)）；
+发布与采用状态见[数据现状](data-status.md)。下面的路径相对 `data/<版本>/`，共享输入位于 `data/overlay-common/`（源表在 `rules/common/`）。
 `_meta.generator`／`_meta.vendor_commit` 保留原生成身份，不能单凭文件名或旧 metadata
 把混合来源文件整体算作客户端事实或 PoB2 输出。PoB2 测试参考由 `devs/reference-sources.json` 独立固定，不决定生产数据版本。
 
 ### 直接来自游戏的数据
 
-- 普通领域 adapter 从固定 RePoE 客户端事实生成物品基底、词缀、stat、技能及等级；普通天赋树使用 DAT／PSG、CSD 与明确保留的兼容字段。字段所有权和未知项分别记录，不把整个 `base/` 目录视为已完成自主迁源。`ActiveSkills.DisplayedName` 用于 buff 名、`AffectedBy<名字>` 条件和诅咒优先级（`skill_env::buff_skill_name`）。
+- `tools/pobr-pack` 与 `rules/policies/` 从固定 RePoE 客户端 `facts` 生成物品基底、词缀、stat、技能及等级；普通天赋树使用 DAT／PSG、CSD 与明确保留的兼容字段。字段所有权和未知项分别记录，不把整个 `base/` 目录视为已完成自主迁源。`ActiveSkills.DisplayedName` 用于 buff 名、`AffectedBy<名字>` 条件和诅咒优先级（`skill_env::buff_skill_name`）。
 - stat set 保留 `base_is_projectile` 等无值 stat；召唤生物技能另保留按使用者等级成长的效能。
 - `base/skill_gems.json` 的效果链接、宝石标签来自 `GemEffects` / `GemTags`；各宝石等级所需角色等级来自 `ItemExperiencePerLevel`。品质另由 `overlay/gem_quality_stats.json` 提供。
 - 技能类型名表来自 `base/active_skill_types.json`（`ActiveSkillType` 行序，PoB2 `SkillType.<Id>` = 行号 + 1），引擎不再内嵌副本；基础最大怒气来自 `base/game_constants.json` 的 `base_maximum_rage`。珠宝范围读数据包的 `base/jewel_radii.json`，但数值仍转录自 PoB2（见下表）。引擎仍保留的表及理由见 `crates/pobr-data/tests/no_embedded_data.rs`。
@@ -25,11 +25,11 @@
 
 ### 冻结输入与退出顺序
 
-仍依赖 PoB2 或手工整理的输入只在这里维护一份清单。权威的冻结队列是 RePoE 的
+仍依赖 PoB2 或手工整理的输入只在这里维护一份清单。当前 v3 锁里，未迁出的 PoB2 兼容解释文件由固定 `compat_seed`（`handoff/rollback-0.5.5.4.2-20261101`）与 `rules/engine/`、`rules/common/` 提供；历史冻结队列记录在 RePoE 的
 [`release/0.5.5.8/frozen-inputs.json`](https://github.com/ackness/repoe/blob/master/release/0.5.5.8/frozen-inputs.json)，
 它按成员记录类别、字节与摘要、原因和退出方式；本表不复制摘要。
-表中标“冻结”的是该队列的全部成员，它们以固定字节随游戏包发布，没有 RePoE producer 或缺固定输入。
-标“重放”的已有 RePoE adapter，但从固定的 `0.5.5.4.2` codec 或 prepared 政策重放 PoB2 解释，不在冻结队列中，退出同样按本表顺序。
+表中标“冻结”的是该队列的全部成员，它们以固定字节随 `compat_seed` 或规则表进入快照，没有原生 facts producer 或缺固定输入。
+标“重放”的已有原生投影，但仍从固定的 `0.5.5.4.2` codec 或 prepared 政策重放 PoB2 解释，不在冻结队列中，退出同样按本表顺序。
 
 **顺序按对计算结果的影响排，不按文件大小。** parser 规则与 config 语义归 PoBR；
 事实按可证客户端输入迁源，兼容成员按[已登记兼容来源](data-architecture.md#已登记兼容来源)维护。
@@ -39,8 +39,8 @@
 | 顺序 | 输入（现状） | 对计算的影响 | 归属与退出 |
 | --- | --- | --- | --- |
 | 1 | `overlay/mod_parser_rules.json`、`generated/special_vendor.json`、`overlay/special_mods.json`（冻结） | 所有构筑的每一行词条 | PoBR：改为自有 Rust parser／special 规则；新的解析能力已只写进 Rust 规则 |
-| 2 | `overlay/skill_stat_map.json`（重放） | 所有技能的 stat→modifier 解释 | PoBR：并入 `rules/skill_stats.rs`（以游戏 stat id 为键，先于抽取映射查询） |
-| 3 | `overlay/config_options.json`（冻结） | 配置项对应的条件与数值；`if*`／`tooltip` 只决定界面可见性 | PoBR：改为自有 config 语义；项目自有的九份配置选项已编译进 `pobr-gamedata` |
+| 2 | `overlay/skill_stat_map.json`（重放） | 所有技能的 stat→modifier 解释 | PoBR：并入 `crates/pobr-rules/src/rules/skill_stats.rs`（以游戏 stat id 为键，先于抽取映射查询） |
+| 3 | `overlay/config_options.json`（冻结） | 配置项对应的条件与数值；`if*`／`tooltip` 只决定界面可见性 | PoBR：改为自有 config 语义；项目自有的十份配置选项（`crates/pobr-gamedata/src/domains/config_options/`，含 `poe_1_0.json`）已编译进 `pobr-gamedata` |
 | 4 | `base/base_player_mods.json`、`base/enemy_presets.json`（冻结，由 PoB2 常量迁移） | 每个构筑的玩家基线与敌人预设 | PoBR：移入自有规则与模拟预设；数值部分可由 RePoE 从客户端常量生成 |
 | 5 | `overlay-common/buff_definitions.json`、`overlay/curse_priority.json`（冻结） | 光环、buff 与诅咒的生效和选择 | PoBR：自有 Rust buff 规则，或由 RePoE 生成客户端 `BuffDefinitions` 事实；诅咒优先级同理 |
 | 6 | `overlay/mod_scalability.json`、`overlay-common/high_precision_mods.json`（冻结） | 词条随效果倍率缩放与数值精度 | 缩放：RePoE 从客户端 Mods／Stats 生成；精度：PoBR 自有规则 |
@@ -53,9 +53,9 @@
 | 13 | `overlay/trade_catalog.json`、`overlay/trade_stat_map.json`（冻结） | 无：只用于交易与打造界面 | RePoE：从客户端 Mods／BaseItemTypes 与固定的交易站 stats 来源生成 |
 | 14 | `overlay-common/` 的 `boss_poise_thresholds.json`、`item_granted_skills.json`、`passive_jewel_slots.json`、`totem_varieties.json`、`vendor_name_aliases.json`（冻结） | 无：版本 overlay 优先；别名表没有读取方 | PoBR 不再为这些域读取 `overlay-common/` 后，由 RePoE 从包中移除 |
 
-不在清单里的输入：`data/overlay-common/local_mods.json` 与 `special_mods.json` 是 PoBR 入库的自有规则（锁的 `shared_files`），
+不在清单里的输入：`data/overlay-common/local_mods.json` 与 `special_mods.json` 是 PoBR 入库的自有规则（v3 由 `pipeline/runtime/v3_lock.py` 的 `OWNED_SHARED` 指定，并与 `rules/common/` 同名文件保持逐字节一致），
 包含项目维护的兼容规则及独立游戏规则，不能统称为 PoB2 语义；`overlay/stat_id_map.json` 是从描述与现有 parser 派生的本地维护资料，
-不是生产中的 stat 注入通道或已验证的游戏语义。符文与描述已有客户端事实／CSD adapter，未完整表示的整项回退与 scoped 解释的现状见[数据现状](data-status.md#领域现状)（计数在其链接的 RePoE 文档），
+不是生产中的 stat 注入通道或已验证的游戏语义。符文与描述已有客户端事实／CSD 投影，未完整表示的整项回退与 scoped 解释的现状见[数据现状](data-status.md#领域现状)（计数在其链接的 RePoE 文档），
 领域退出条件见[数据架构](data-architecture.md#8-质量目标与领域退出条件)。
 
 `buff_definitions` 的 `vendor_ref` 记录的 15 个 PoB2 行段在当前参考中逐字节相同，但 RePoE 的[固定来源对账](https://github.com/ackness/repoe/blob/db7f3d5d129d82e5788990658795d5a4ad15a4df/RePoE/docs/buff_source_reconciliation.md)
@@ -65,7 +65,7 @@
 PoBR 不从 vendor 生成或刷新上述文件，修改属于 owner 仓库；缺失来源时没有本地回退。解析规则与 PoB2 parser 的对照见[词条审计](../pipeline/README.md#词条审计)。
 当前回归样本见[参考构筑](../examples/reference-builds/README.md)。使用固定 PoB2 独立重算，按主技能与配置口径判断偏差。历史案例保留原始数值和当时的版本背景。
 
-这些依赖仅限制部分新版本数据接入，不代表 PoBR 只能计算 PoB2 已支持的机制：`rules/skill_stats.rs` 的自有映射与带 `game_source` 的规则已覆盖多项导出器缺失效果，并在审计中以 `exporter: "absent"` 登记。
+这些依赖仅限制部分新版本数据接入，不代表 PoBR 只能计算 PoB2 已支持的机制：`crates/pobr-rules/src/rules/skill_stats.rs` 的自有映射与带 `game_source` 的规则已覆盖多项导出器缺失效果，并在审计中以 `exporter: "absent"` 登记。
 
 ## 已知的有意差异
 
@@ -79,7 +79,7 @@ PoBR 不从 vendor 生成或刷新上述文件，修改属于 owner 仓库；缺
 
 钉定的 PoB2 仍叠加实例，保留按资源池计算的单实例偷取量上限，并把“increased amount … Leeched”当作最大速率加成。tuned 组的 Deadeye（Twister，`bed1edc6d8b2`）`ManaLeechGainRate` 为 PoBR 80.72 对参考值 166.17；Pathfinder（Ice Shot，`728cbde29279`）同一字段为 162.96 对 190.12；Blood Mage（Arc，`5bc8be0fa967`）`LifeLeechGainRate` 为 513.68 对 575.23。
 
-去掉单实例偷取量上限后，原来吻合的三行 `LifeLeechGainRate` 也出现有意差异：Warbringer（Shield Wall，`1e4e329e5e5c`）为 582.978 对 552.40416，Blood Mage（Comet，`bc750d615159`）为 641.43144 对 207.01274，Gemling Legionnaire（Frostbolt，`42f790c0f9ba`）为 0.2 对 0.0635；这些行已登记在 `devs/scripts/known-differences.json`。前述默认速率上限仍是兼容约定，平均命中频率也只是覆盖时间估计；这些数值不是游戏内实测结果。
+去掉单实例偷取量上限后，原来吻合的三行 `LifeLeechGainRate` 也出现有意差异：Warbringer（Shield Wall，`1e4e329e5e5c`）为 582.978 对 552.40416，Blood Mage（Comet，`bc750d615159`）为 641.43144 对 207.01274，Gemling Legionnaire（Frostbolt，`42f790c0f9ba`）为 0.2 对 0.0635（该批旧赛季豁免已随旧语料退役从 `devs/scripts/known-differences.json` 移除）。前述默认速率上限仍是兼容约定，平均命中频率也只是覆盖时间估计；这些数值不是游戏内实测结果。
 
 ### 导入符文原文
 
@@ -93,7 +93,7 @@ PoB2 用自己的符文表覆盖物品原文；PoBR 以物品原文为准。同�
 
 Ribrattle 自身可施加三个诅咒，不能借用玩家的诅咒上限。其怪物 Enfeeble 的原生 stat 是 `accuracy_rating_+% = -60` 与 `base_skill_buff_damage_+%_final_to_apply = -60`，没有另一条 Unique 目标数值；Pinnacle 的 50% less curse effect 使它提供 30% reduced Accuracy 和 30% less Damage。当前参考工具按玩家上限选择灵体诅咒，并把该伤害降低限定到非 Unique 目标，低估了这一选定状态的防御。
 
-2026-11-03 固定的 Smith of Kitava 构筑（XML SHA-256 `ff6431d438f30bfe4e2cfbb8b2e411d6e13a99eea2aed5e45079ed9ef07caccf`）在参考口径下 EHP 为 2,012,602；只关闭 `raiseSpectreEnableCurses` 后为 871,516，准确复现原导出值，生命、能盾、护甲、闪避值与抗性都不变。诅咒降低来袭伤害，同时改善护甲减伤和闪避率，所以 EHP 增幅大于单独除以 0.7。这里假设灵体在场且诅咒已经施加，不表示实战始终覆盖。原生怪物数值来自 `base/granted_effect_stat_sets.json`，灵体技能与上限来自 `overlay/spectres.json`；回归见 `tests/skills/minion_curses.rs`。
+2026-11-03 固定的 Smith of Kitava 构筑（XML SHA-256 `ff6431d438f30bfe4e2cfbb8b2e411d6e13a99eea2aed5e45079ed9ef07caccf`）在参考口径下 EHP 为 2,012,602；只关闭 `raiseSpectreEnableCurses` 后为 871,516，准确复现原导出值，生命、能盾、护甲、闪避值与抗性都不变。诅咒降低来袭伤害，同时改善护甲减伤和闪避率，所以 EHP 增幅大于单独除以 0.7。这里假设灵体在场且诅咒已经施加，不表示实战始终覆盖。原生怪物数值来自 `base/granted_effect_stat_sets.json`，灵体技能与上限来自 `overlay/spectres.json`；回归见 `crates/pobr-build/tests/skills/minion_curses.rs`。
 
 ### 尸体伤害类型
 
@@ -129,7 +129,7 @@ PoB2 只对仅由物品授予的技能（`fromItem`，如 Purity of Ice）这样
 
 ### 箭雨与 Hailstorm Rounds
 
-Rain of Arrows 的命中频率按游戏的两条规则计算（`pobr-core/src/calc/rain.rs`）：“One arrow lands every 0.08 seconds”（`rain_of_arrows_delay_per_arrow`，“Modifiers to Projectile speed apply to arrow landing frequency”）和 “Can Hit each enemy only once every 0.12 seconds”（`rain_hit_delay_ms`）。
+Rain of Arrows 的命中频率按游戏的两条规则计算（`crates/pobr-calc/src/calc/rain.rs`）：“One arrow lands every 0.08 seconds”（`rain_of_arrows_delay_per_arrow`，“Modifiers to Projectile speed apply to arrow landing frequency”）和 “Can Hit each enemy only once every 0.12 seconds”（`rain_hit_delay_ms`）。
 
 命中只能来自落下的箭：间隔过后落下的第一支箭命中，所以每 ⌈0.12 ÷ 落箭间隔⌉ 支箭命中一次；一次使用射出 N 支箭（技能的投射物数量），一场箭雨最多命中 ⌈N ÷ 该数⌉ 次，使用得慢、箭雨在下一次使用前已经落完时按每次使用的命中数封顶（“Maximum 1 arrow rain”）。PoB2 把命中间隔记为 max(0.08, 0.12) 秒，等于假设敌人每次能被命中时恰好有箭落下，也不计投射物速度：没有投射物速度时游戏规则给出每秒 6.25 次，PoB2 为 8.33 次；tuned 组的 Rain of Arrows 构筑（169% 增加的投射物速度和 Projectile Acceleration III 的 40% 更多投射物速度，每 0.0212 秒落一支）是每 6 支箭命中一次，每秒 7.85 次。
 
@@ -139,7 +139,7 @@ Hailstorm Rounds 没有模拟散布和弹匣交界处的命中锁定相位，**�
 
 ### 周期命中
 
-球与风暴的命中间隔读游戏 stat，不随施法速率改变。实现为 `pobr-core/src/calc/periodic.rs`，映射在 `rules::spell_hits::modifiers`。
+球与风暴的命中间隔读游戏 stat，不随施法速率改变。实现为 `crates/pobr-calc/src/calc/periodic.rs`，映射在 `rules::spell_hits::modifiers`。
 
 | 技能 | 游戏间隔与当前计算 |
 |---|---|
@@ -152,7 +152,7 @@ Hailstorm Rounds 没有模拟散布和弹匣交界处的命中锁定相位，**�
 
 ### 引导与释放周期
 
-引导攻击（Detonating Arrow、Supercharged Slam、Perfect Strike、Gathering Storm、Snipe、Shield Charge，`calc::channel::skill_modifiers`）的一次使用近似为“释放前引导 + 释放”（`pobr-core/src/calc/channel.rs`）。引导取 `base_minimum_channel_time_ms`、`channel_start_lock_cancelling_of_attack_time_%` × 攻击时间、层数 × 攻击时间中最大的一个；完美时机只给出窗口宽度（如 `perfect_strike_timing_window_base_ms`），没有开启时间的 stat，所以完美与普通 stat set 各算自己的伤害，时间都用最短引导 / 起手锁定。
+引导攻击（Detonating Arrow、Supercharged Slam、Perfect Strike、Gathering Storm、Snipe、Shield Charge，`calc::channel::skill_modifiers`）的一次使用近似为“释放前引导 + 释放”（`crates/pobr-calc/src/calc/channel.rs`）。引导取 `base_minimum_channel_time_ms`、`channel_start_lock_cancelling_of_attack_time_%` × 攻击时间、层数 × 攻击时间中最大的一个；完美时机只给出窗口宽度（如 `perfect_strike_timing_window_base_ms`），没有开启时间的 stat，所以完美与普通 stat set 各算自己的伤害，时间都用最短引导 / 起手锁定。
 
 释放取 `channel_end_duration_as_%_of_attack_time` 的比例，或 `channel_skill_end_animation_duration_override_ms`（有时优先，两者不相加）；比例随攻击速度缩放，固定毫秒不缩放，只有动画倍率、没有基础时长的阶段不另计。层数同时用于伤害和时间，默认取上限（含品质），构筑配置的 multiplier `ChannelStages`（配置输入 `skillChannelStages`，Web 技能页的层数输入）可覆盖（取整并限制在 1 到上限）：Detonating Arrow 每层 `detonating_arrow_all_damage_%_to_gain_as_fire_per_stage` = 120；Supercharged Slam 每层 “40% more Damage with Hits for each stage”（只加命中），“Releases 1 Aftershock per Stage”，冲击 stat set 计冲击加全部余震、余震 stat set 只计余震，用等级行 850 毫秒不受攻击速度影响的攻击时间，余震延迟不阻止下一次引导。
 
@@ -223,7 +223,7 @@ The Vertex 的 “Equipment has no Attribute Requirements”（游戏 stat `glob
 
 ### Energy 触发频率
 
-Cast on Critical 里的法术，PoBR 按宝石触发它的频率计算 DPS 和使用速率（`pobr-core/src/calc/energy.rs`）。钉定 PoB2 没有能量模型，触发配置要求同组有攻击技能（PoE1 的用法）；找不到时退回法术自身施放速率，所以构筑码自带的参考值按自身速率计算。
+Cast on Critical 里的法术，PoBR 按宝石触发它的频率计算 DPS 和使用速率（`crates/pobr-calc/src/calc/energy.rs`）。钉定 PoB2 没有能量模型，触发配置要求同组有攻击技能（PoE1 的用法）；找不到时退回法术自身施放速率，所以构筑码自带的参考值按自身速率计算。
 
 当前能量计算使用以下输入：
 
@@ -279,7 +279,7 @@ Lich 的 Crystalline Phylactery 让其中的珠宝按两倍计（见 [`Build.jew
 
 ### 熊形态护甲
 
-Bear form 按游戏的形态说明 “+10 to Armour per level” 给 10 × 角色等级的护甲，并让 30% 的护甲也作用于元素伤害（`pobr-core/src/calc/bear_form.rs`，主技能带 `Shapeshift` 与 `Bear` 类型时生效）；PoB2 多给 10 点（10 + 10 × 等级），参考值因此略高（约 0.2%）。
+Bear form 按游戏的形态说明 “+10 to Armour per level” 给 10 × 角色等级的护甲，并让 30% 的护甲也作用于元素伤害（`crates/pobr-calc/src/calc/bear_form.rs`，主技能带 `Shapeshift` 与 `Bear` 类型时生效）；PoB2 多给 10 点（10 + 10 × 等级），参考值因此略高（约 0.2%）。
 
 ### Predator’s Mark 与召狼
 
@@ -321,7 +321,7 @@ Evergrasping Ring 的 “Enemies in your Presence Gain (6-12)% of Damage as Extr
 
 Vile Effusion 按目标上不同混沌 DoT 类型数发射，类型与状态假设见[黑暗雕像](mechanics/offence.md#黑暗雕像)。原生额外投射物的 targeting 数值不是单目标命中次数，也没有额外基础一发。不能用某份参考结果的四倍关系代替类型检查。
 
-[公开 Lich 样本 `27c94`](https://poe.ninja/poe2/pob/27c94) 的原始配置有四种有效类型，修复后的单图腾命中 DPS 为 50,262.84，与原参考接近。该样本的原生 Vile Effusion 混沌命中还能由兼容的 Poison II（`base_chance_to_poison_on_hit_% = 60`）施加中毒；游戏技能没有禁止中毒的 stat。[技能与辅助说明](https://www.poe2wiki.net/wiki/Dark_Effigy)也允许这一组合。PoBR 保留 2,464.24 的中毒 DPS，原参考和钉定 PoB2 此项为零。原生禁止中毒、无有效伤害或零持续时间仍使结果为零；回归见 `tests/skills/dark_effigy.rs`。这里的持续状态假设不证明实际战斗中的覆盖率。
+[公开 Lich 样本 `27c94`](https://poe.ninja/poe2/pob/27c94) 的原始配置有四种有效类型，修复后的单图腾命中 DPS 为 50,262.84，与原参考接近。该样本的原生 Vile Effusion 混沌命中还能由兼容的 Poison II（`base_chance_to_poison_on_hit_% = 60`）施加中毒；游戏技能没有禁止中毒的 stat。[技能与辅助说明](https://www.poe2wiki.net/wiki/Dark_Effigy)也允许这一组合。PoBR 保留 2,464.24 的中毒 DPS，原参考和钉定 PoB2 此项为零。原生禁止中毒、无有效伤害或零持续时间仍使结果为零；回归见 `crates/pobr-build/tests/skills/dark_effigy.rs`。这里的持续状态假设不证明实际战斗中的覆盖率。
 
 ### 咒符生效与参考口径
 
@@ -329,7 +329,7 @@ Vile Effusion 按目标上不同混沌 DoT 类型数发射，类型与状态假�
 
 ## 冻结语料中逐行解释的参考值差异
 
-以下数值保留对应冻结语料的记录口径。详细豁免仍以 `known-differences.json` 的构筑、stat 和输入 hash 为准；单条差异解释不能推及整个 DPS 或 EHP。
+以下数值保留对应旧赛季冻结语料的机制分析记录。旧赛季条目已随语料退役清空，`devs/scripts/known-differences.json` 当前为空（`differences: []`）；本赛季新的逐行豁免须以当前构筑、stat 和解码 XML hash 另行登记，单条差异解释不能推及整个 DPS 或 EHP。
 
 ### 致盲、图腾与受击池
 

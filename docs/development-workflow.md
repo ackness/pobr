@@ -102,17 +102,16 @@ Rust、生产数据和管线 PR 自动执行完整验证。开 PR 后直接查�
 mise run check:pr                             # Before pushing: changed areas, offline
 mise run check:pr --quick                     # While editing: fmt, cargo check, i18n, types, changed unit tests
 mise run e2e                                  # Browser: @smoke + specs mapped from the change (see below)
-mise run data:migrate                         # Offline migration candidates after data:bump
-mise run data:accept                           # New-patch acceptance (see 新补丁验收)
+mise run data:migrate                         # Offline migration candidates after data:adopt / data:bump
+mise run data:accept                          # New-patch acceptance (see 新补丁验收)
 mise run hooks:install                        # Opt in once per clone; shared by worktrees
 mise run targets                              # List current suites without compiling
 mise run verify build skills support_gating:: # Selected tests, fmt and Clippy
-mise run test core parser mod_parser::        # One integration suite and filter
+mise run test rules parser mod_parser::       # One integration suite and filter
 mise run test item lib                        # Library unit tests
 mise run lint build skills                    # fmt and selected Clippy target
 mise run build                                # Application CLI only
 mise run cache                                # Read-only storage and file counts
-mise run regen                                # After a rule edit: regenerate parser artifacts, test the generator
 mise run gate                                 # Optional local batch validation on a warm checkout
 mise run gate --only core,parity              # Rerun only the failed steps
 mise run warm <warm checkout>                 # New worktree: copy its target/debug (CoW, else cp -a)
@@ -182,7 +181,8 @@ mise run check:workflows                             # Automation contracts; no 
 | [tools/](../tools/README.md) | 有固定入口的 Rust 工具与 Lua 参考引擎桥接 |
 | [pipeline/](../pipeline/README.md) | 数据锁、组合声明、导入/适配程序及其测试 |
 | [devs/](../devs/README.md) | 开发/CI 命令、有效基线与 fixtures |
-| [data/](data-directory.md) | 活动版本指针与自有规则；外部完整数据按锁临时准备 |
+| `rules/` | 常青领域策略、引擎预设与共享覆盖规则（供 `tools/pobr-pack` 编译快照） |
+| [data/](data-directory.md) | 活动版本指针与自有规则；完整运行快照按锁临时准备 |
 | [examples/](../examples/README.md) | 构筑输入、来源和回归语料；保留仍被动态遍历的组 |
 | [docs/](README.md)（含保留出处的早期机制资料 `mechanics/reference/`） | 当前指南与契约 |
 | [docs/assets/](assets/README.md)、`web/public/` | README 图片、带来源的界面说明、应用静态资源；不是临时截图目录 |
@@ -292,7 +292,7 @@ WASM 构建记录校验 Rust 源码、共享配置 JSON、manifest/lockfile、JS
 工具版本、相关环境/Cargo 配置，以及绑定哈希与实际 schema。
 输入和产物未变时跳过 wasm-pack，保留原编译 commit 与 dirty 标记；
 缺失、损坏或旧格式记录需要一次正常重建。普通 UI、文档和运行时游戏数据修改不会触发 WASM 重编译；
-PoBR 自有的 `*_config_options.json` 在 `crates/pobr-gamedata/src/domains/config_options/`，编译进引擎，
+PoBR 自有的配置选项 JSON 位于 `crates/pobr-gamedata/src/domains/config_options/`（十份文件，含 `poe_1_0.json`），编译进引擎，
 随 crate 源码一起计入输入，修改或新增会重新构建；
 游戏数据变化仍需 `mise run web sync-data`。
 
@@ -392,7 +392,7 @@ master 兜底或手动分支 CI 在生产锁变更或比较范围不明时单跑
 
 ### 浏览器测试
 
-验收补丁候选时，在已准备 Web 依赖、当前源码的 WASM 包和 Playwright Chromium 的工作树运行 `mise exec -- node web/scripts/test-candidate.mjs <patch:sync 输出目录>`。命令读取候选回执、快照和配置相关性文件，在独立目录构建站点并同步三个 Web 分块。浏览器测试核对实际响应的清单与分块地址，再用真实构筑验证导入、计算、工艺、天赋和重开存档。在输出目录参数后追加 `--smoke` 可在同一候选上运行所有 `@smoke` 用例。v3 候选 PR 的 CI 使用 `--smoke`，不安装生产 v2 锁。L2 报告缺失或身份错误时立即失败；报告有效但数值有变化时，仍执行浏览器测试，然后将该次候选检查标为失败，保留逐项差异和浏览器日志供审阅。每次结果保存在 `.cache/browser-candidates/`。
+验收补丁候选时，在已准备 Web 依赖、当前源码的 WASM 包和 Playwright Chromium 的工作树运行 `mise exec -- node web/scripts/test-candidate.mjs <patch:sync 输出目录>`。命令读取候选回执、快照和配置相关性文件，在独立目录构建站点并同步三个 Web 分块。浏览器测试核对实际响应的清单与分块地址，再用真实构筑验证导入、计算、工艺、天赋和重开存档。在输出目录参数后追加 `--smoke` 可在同一候选上运行所有 `@smoke` 用例。v3 候选 PR 的 CI 使用 `--smoke`，不安装当前生产锁。L2 报告缺失或身份错误时立即失败；报告有效但数值有变化时，仍执行浏览器测试，然后将该次候选检查标为失败，保留逐项差异和浏览器日志供审阅。每次结果保存在 `.cache/browser-candidates/`。
 
 `mise run e2e [层级] [--workers N] [Playwright 参数]`（[e2e.py](../devtools/e2e.py)）按层级运行 Playwright：
 
@@ -501,7 +501,7 @@ Dependabot 每日分组检查 Actions 更新；Cargo、Rust toolchain、Web 与�
 发版是单独的升版 PR，只改 workspace 版本并在 CHANGELOG.md 写本版一节，不与功能或数据 bump 混在一起；从开 PR 到推 tag、核对部署和回退的步骤见
 [RELEASING.md](../RELEASING.md)。本节说明这些步骤背后的检查与 workflow。
 
-应用版本由 `[workspace.package].version` 管理；七个基础库与 `data/CURRENT` 独立版本。
+应用版本由 `[workspace.package].version` 管理；八个基础库与 `data/CURRENT` 独立版本。
 更新应用版本后用 `mise exec -- cargo metadata --format-version 1 > /dev/null` 刷新锁文件。
 [release-policy.py](../devs/scripts/release-policy.py) 按 SemVer 判断升级，检查所有继承 workspace
 版本的应用/工具锁版本，并要求 CHANGELOG.md 有该版本一节（格式见 RELEASING.md）；
@@ -566,11 +566,11 @@ mise run snapshot:record                    # 同一份比较，审阅后重录�
 `build` 是含语料目录的相对路径；将持久的有意差异转入 `known-differences.json` 时，按该登记表的目录名片段约定缩短 `build`。
 `POBR_OUTPUT_SNAPSHOT=<绝对路径>` 选择副本作比较或录制；默认是 `examples/output-snapshot.json`。
 `POBR_SNAPSHOT_LOCK=<绝对路径>` 指定报告所用的锁；实际数据身份仍须与它一致。
-`data:bump` 的自动报告、输出流与失败处理见 [RELEASING.md](../RELEASING.md#2-新游戏补丁pobr-改锁)。
+`data:adopt`（历史 v2 为 `data:bump`）的流程与失败处理见 [RELEASING.md](../RELEASING.md#2-新游戏补丁pobr-改锁)。
 
 ## 数据迁移报告
 
-`mise run data:migrate` 在 `data:bump` 后、`data:accept` 前离线核对本地数据与当前锁，
+`mise run data:migrate` 在改锁（`data:adopt` / `data:bump`）后、`data:accept` 前离线核对本地数据与当前锁，
 收集迁移候选，不修改已跟踪文件。默认写入新的 `.cache/data-migrate/<timestamp>-<id>/`；
 可用 `mise run data:migrate -- --out <path>` 指定本 worktree 的 `.cache/data-migrate/` 下尚不存在的直接子目录。
 可传入 `--skip l2`，跳过该项会使结果不完整。
@@ -640,7 +640,7 @@ mise exec -- cargo run -p pobr-cli -- calculate-build --file <code.txt> --breakd
 
 - `mise run smoke`：聚合、解析、Build Code 的代表测试，不先构建整个工作区；不能替代完整门禁。`smoke` 是环境检查，已有相关测试通过后无需再补一次。
 - `mise exec -- python3 devs/scripts/test_workflows.py`：检查脚本失败传递、临时目录清理与工作区保护，以及 `compare` 的来源对齐和 `lookup` 的查找（用合成数据），不调用真实 Cargo。
-- `generated/special_derived.json` 随 owner 包导入，它与天赋树的逐字节一致由 RePoE 的 `mise run adapter:keystones` 检查；合并后的词条规则校验与审计通过 `pobr-parity mod-audit`（或 `pipeline/diagnostics/modifier-audit.sh`）执行。
+- `generated/special_derived.json` 在 v3 路径由 `tools/pobr-pack`（`tools/pobr-pack/src/special_derived.rs`）从目标天赋树编译生成；合并后的词条规则校验与审计通过 `pobr-parity mod-audit`（或 `pipeline/diagnostics/modifier-audit.sh`）执行。
 - `mise exec -- node web/scripts/bench-calc.mjs`：用三个已提交构筑测真实 WASM 的非缓存计算和 16 项批量计算。
   需要先构建 WASM、同步数据；`--reference <old-pkg>` 另检查完整输出是否一致，适用于保持行为的优化。
   v2 报告另记录数据读取/校验、WASM 初始化各阶段、任何预热前的首次计算、实际构建收据和进程峰值 RSS。
@@ -654,10 +654,10 @@ mise exec -- cargo run -p pobr-cli -- calculate-build --file <code.txt> --breakd
   - `mise exec -- cargo test -p pobr-wasm --features diagnostics --test perf_uncached`：三个构筑的 Web 重算路径，
     包括完整重算、打开属性解释的后续请求和逐技能摘要。每个样本增加不同词条，避免响应或计算缓存代答。
     `perf_timing` 则重复同一请求，测缓存命中。
-  - `mise exec -- cargo test -p pobr-wasm --features diagnostics --test perf_corpus`：默认遍历四个集合：
+  - `mise exec -- cargo test -p pobr-wasm --features diagnostics --test perf_corpus`：遍历
     `examples/reference-builds/current/builds`。样本量以目录实际内容为准，测试无明细重算、默认明细、单属性明细、逐技能摘要和天赋变体，输出响应哈希与耗时。
     `POBR_CORPUS_OUT=<file>` 保存表；在两个引擎版本上比较哈希，可检查响应是否逐字节保持一致。
-    `POBR_CORPUS_ONLY` / `POBR_CORPUS_LIMIT` 缩小范围，`POBR_CORPUS_DIRS` 可替换默认集合，
+    `POBR_CORPUS_ONLY` / `POBR_CORPUS_LIMIT` 缩小范围，
     `POBR_CORPUS_DUMP=<dir>` 保存用于定位差异的响应。
     `POBR_CORPUS_STAGED=1` 使用浏览器分阶段注入字节、解析后释放原文件的方式加载数据，哈希应不变。
     `POBR_CORPUS_INLINE_DESCRIPTORS=1` 把明细类型表放回响应，便于与它改为可选前的记录比较。

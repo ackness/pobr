@@ -16,7 +16,7 @@ PoBR 把 `35% increased Fire Damage` 这样的文本解析成 `Modifier`，再�
 解析分两层：
 
 1. **通用解析器**（`overlay/mod_parser_rules.json`）由 PoB2 的
-   `Modules/ModParser.lua` 转换而来，随 RePoE owner 包固定导入。它处理 `N% increased X`、`+N to X`、`N% more X`、
+   `Modules/ModParser.lua` 转换而来（v3 源文件位于 `rules/engine/overlay/mod_parser_rules.json`，随 `tools/pobr-pack` 编译进运行快照）。它处理 `N% increased X`、`+N to X`、`N% more X`、
    按属性缩放和条件后缀等常见句式。通常无需修改它，见第 3 节。
 2. **特殊规则**（`overlay/special_mods.json`）是人工维护的整行匹配表，处理通用语法
    无法表达的传奇、基石和特殊措辞。新增人工词条通常放在这里，见第 4 节。
@@ -36,7 +36,7 @@ PoBR 把 `35% increased Fire Damage` 这样的文本解析成 `Modifier`，再�
 | 文件 | 来源与语法 | 何时修改 |
 |------|------------|----------|
 | `special_mods.json` | 人工维护；Rust 正则与受限值表达式 | 添加或修复整行特殊词条 |
-| `mod_parser_rules.json` | PoB2 转换的兼容数据，随 owner 包导入；Lua pattern | 只读；用于查明通用语法，见第 3 节 |
+| `mod_parser_rules.json` | PoB2 转换的兼容数据（`rules/engine/overlay/mod_parser_rules.json`）；Lua pattern | 只读；用于查明通用语法，见第 3 节 |
 
 **新增人工规则通常放在 `rules/common/special_mods.json` 与 `data/overlay-common/special_mods.json`（两者须保持逐字节一致）。**
 `pobr-pack` 编译活动 v3 数据包时读取 `rules/common/`，`data:prepare` 会校验跟踪的 `data/overlay-common/{local_mods,special_mods}.json` 与之逐字节一致，且修改共享规则会改变运行身份，因此同一 PR 需同步更新 `pipeline/data.lock.json` 的输出 pin（经严格回放与 `mise run data:adopt`）。
@@ -271,7 +271,7 @@ aho-corasick 预筛选使用的最长字面子串，后者记录 `^` 锚定。�
   `handlers/explode.rs`：读取 `ctx.inputs`，返回 `HandlerOutcome::player_mods(...)`。
 - `config:<name>` / `buff:<name>`：属于 `overlay/config_options.json` /
   `buff_definitions.json` 的另一条入口，在
-  `crates/pobr-rules/src/handlers/mod.rs` 统一注册。
+  `crates/pobr-rules/src/handlers.rs` 统一注册。
 
 handler 注册数必须 `< 100`，特殊 handler 条目占全部特殊规则的比例必须 `< 10%`，
 由 `crates/pobr-rules/tests/parser/special_mods_gate.rs` 检查。

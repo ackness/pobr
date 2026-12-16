@@ -51,8 +51,7 @@ Time-Lost（失落）范围词缀搜索不等于 Timeless 种子搜索，不能�
 恢复等小数词缀复用 `high_precision_mods.json`，伤害区间的两端都参与缩放。
 新机制仍需有实际读取它的计算逻辑与验证；能解析不代表有数值效果。
 
-`overlay/passive_jewels.json` 是从固定 PoB2 源代码转换的兼容数据，以固定字节随 RePoE owner 包导入；
-更新它属于 owner 仓库。职业起点以稳定 ID 匹配所选树，环带选择、
+`overlay/passive_jewels.json` 是从固定 PoB2 源代码转换的兼容数据（v3 源文件位于 `rules/engine/overlay/passive_jewels.json`，随 `tools/pobr-pack` 编译进运行快照）。职业起点以稳定 ID 匹配所选树，环带选择、
 征服者、基石名称和词条都来自数据，不能在代码中沿用旧常数。
 旧包缺少此文件仍可加载；新增的独立分配和征服功能保持禁用，原有半径词条授予不受影响。
 没有环带选择数据时不会猜测有歧义的 Variable 半径。
@@ -92,4 +91,4 @@ PoB2 的固定数据写明 Circular Teachings 移除敏捷的固有收益，但�
 半径效果使用当前树的坐标。缺少坐标时不推测距离。
 目前搜索覆盖已分配的普通树插槽，额外授予的特殊插槽可以计算已导入珠宝，搜索界面尚不枚举它们。
 
-代码核对入口：`pobr-build` 的 `jewel_tree`、`pobr-tree` 的 `allocation`、`pobr-build/tests/skills/passive_jewels.rs`、`web/src/lib/tradeOptimizer.ts`。种子缺失与未知词条仍保留诊断，搜索或自动规划不能将它们当作零效果。
+代码核对入口：`pobr-build` 的 `jewel_tree`、`pobr-tree` 的 `allocation`、`crates/pobr-build/tests/skills/passive_jewels.rs`、`web/src/lib/tradeOptimizer.ts`。种子缺失与未知词条仍保留诊断，搜索或自动规划不能将它们当作零效果。

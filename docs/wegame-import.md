@@ -46,9 +46,8 @@ WeGame 不提供 PoB 战斗配置、主技能选择或技能与武器组的绑�
 
 ## 旧国服 `.build` 与 PoBR 存档
 
-旧国服 `.build` JSON 必须含 `passives`、`items`、`skills` 三个数组，可以为空。
-名称和额外元数据可选。无关 JSON、缺少数组或类型错误会在修改当前 BD、阶段或物品库前失败。
-显式 `format` 字段仍选择 WeGame 解码器，再执行原有的版本与角色检查。
+旧版国服装备 `.build` JSON（含顶层 `items`）已停止支持，`decode_build_file` 会直接返回不支持错误；无关 JSON 或格式错误会在修改当前 BD、阶段或物品库前失败。
+显式 `format` 字段选择 WeGame 解码器，再执行版本与角色检查；无 `items` 且含 `name` 的对象走游戏 Build Planner v1 `.build` 解码器。
 
 PoBR 单阶段存档、全部阶段文件和工作区备份请使用“从文件导入”，不要粘贴到 `.build` 输入框。
 完整工作区备份恢复前会确认替换范围。

@@ -240,7 +240,7 @@ dropped_pre_flag_tags（审计 Partial）仍是另一项诊断。
 在 ModDb 之外消费的名字登记进 `diagnosis.rs::READ_OUTSIDE_THE_DATABASE`，并注明消费者。
 只在某个状态下读取的名字登记进 `READ_UNDER_A_STATE`，给出读取方、状态和配置 id，
 如受减速时的 slow potency，或等待 conditionAffectedByArchon 的共享加成。
-每个登记必须在 `tests/skills/line_usage.rs` 用状态关闭／开启的构筑验证 inactive → applied，不能拿登记掩盖未实现。
+每个登记必须在 `crates/pobr-build/tests/skills/line_usage.rs` 用状态关闭／开启的构筑验证 inactive → applied，不能拿登记掩盖未实现。
 
 任务奖励和自定义行解析失败时为 `Config:<行>`，其他行照常生效，None 不产生行。
 所有输出均不受影响的规则可用 mods: []、batch: S0（如经验获取）；
@@ -261,7 +261,7 @@ non_s0_has_traceable_provenance 要求其他批次有 modifier 或 handler，unm
 not_in_game 从 `(read + handler) / options` 的相关分母排除。
 config_relevance.py 核对所需技能的游戏效果 id／名称及宝石物品名；其他控件只有在基础游戏或
 继承的 overlay 物品／stat 描述都无机制词证据时才排除。overlay 来自导出工具，不是独立游戏来源。
-歧义和旧 stat 留在分母，这不证明可玩性。选项目录与 `GameData::config_options` 一致：导入目录叠加全部自有 `*_config_options.json`。
+歧义和旧 stat 留在分母，这不证明可玩性。选项目录与 `GameData::config_options` 一致：导入目录叠加 `crates/pobr-gamedata/src/domains/config_options/` 中的全部自有配置选项（含 `poe_1_0.json`）。
 运行该脚本可再生成 Web 筛选 `web/src/lib/configGameRelevance.json`（应用在构建时绑定 `data/CURRENT`）；`mise run check:workflows` 检查它与准备好的快照一致，
 CI 在数据锁、脚本或该清单变化时运行这项检查（PR 的 automation contracts）。
 ShockVal 等动态名字线索不算观察到的读取。

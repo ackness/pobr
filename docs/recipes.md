@@ -33,7 +33,7 @@ PR 自动检查与 master 合并验证 的职责见[开发工作流](development
 
    | 情况 | 修改位置 |
    |------|----------|
-   | 已有 modifier 名称，只需提供数值或条件 | `data/overlay-common/special_mods.json` 中的条目 |
+   | 已有 modifier 名称，只需提供数值或条件 | `rules/common/special_mods.json` 与 `data/overlay-common/special_mods.json`（两者保持逐字节一致） |
    | 技能或辅助宝石 stat | `crates/pobr-rules/src/rules/skill_stats.rs` 的 stat id → modifier 映射，并用其中的 `exporter_rule` 记录来源 |
    | JSON 无法表达的逻辑 | `crates/pobr-rules/src/rules/handlers/` 中的 handler，并在条目中填写 `handler_id` |
    | 能识别，且不影响任何计算输出 | `"mods": []`、`"batch": "S0"` |
@@ -93,7 +93,7 @@ PoB2（`vendor/`）只用于交叉核对，不引用其行号来解释游戏规�
 ## 批量改动与门禁
 
 同一领域的多个条目放在一个分支，依次实现；每项按实际风险选择审阅、编译或测试。
-最后一次规则修改后统一运行一次 `mise run regen`，再提交。
+最后一次规则修改后统一运行 `pobr-parity mod-audit --check`、`cargo test -p pobr-parity --test real_data` 并同步刷新生产锁输出 pin，再提交。
 
 协调者汇总多个分支后核对 PR 自动运行结果。
 需要本地批次诊断时，在 warm checkout 选择一次门禁：

@@ -86,7 +86,7 @@ INC 合计攻击者的 `Enemy<X>Duration`、`EnemyAilmentDuration`、`EnemyEleme
 
 poise 计算读取 `GameConstants.HeavyStunDamageScale = 58 / 100 = 0.58`、对应等级的 `DefaultMonsterStats.PoiseThreshold`、角色的 `EnemyHeavyStunBuildup` / `EnemyImmobilisationBuildup`，以及敌人的累积和门槛修正。独特稀有度的 500% MORE（`Mods.MonsterUnique2`，即 6 倍）再乘 `MonsterVarieties.PoiseThreshold / 100`，均受 `Condition:Effective` 限制。
 
-活动版本的首领表由版本层 `overlay/boss_poise_thresholds.json` 提供（0.5.5.8 由 `pobr-data-adapter ordinary boss-poise` 生成），并保留 `data/overlay-common/boss_poise_thresholds.json` 作为旧快照回退（保留 0.5.5.4.2 的行 ID 与导出 SHA-256）：普通 Boss 用 313（带 `BossHealthBar` 的 MAP 行众数）；Pinnacle/Uber 用 Xesht 行 1946 的 1700，即 17 倍。导出中没有独立 Uber variety。这是代表性默认值，不表示所有首领门槛一样。`base/enemy_presets.json` 中的 vendor Map Boss/Xesht poise 不用于此计算。
+活动版本的首领表由版本层 `overlay/boss_poise_thresholds.json` 提供（v3 由 `tools/pobr-pack` 的 `ordinary_facts/boss_poise.rs` 生成），并保留 `rules/common/boss_poise_thresholds.json`（`data:prepare` 安装至 `data/overlay-common/boss_poise_thresholds.json`）作为旧快照回退（保留 0.5.5.4.2 的行 ID 与导出 SHA-256）：普通 Boss 用 313（带 `BossHealthBar` 的 MAP 行众数）；Pinnacle/Uber 用 Xesht 行 1946 的 1700，即 17 倍。导出中没有独立 Uber variety。这是代表性默认值，不表示所有首领门槛一样。`base/enemy_presets.json` 中的 vendor Map Boss/Xesht poise 不用于此计算。
 
 `CannotStun` / `CannotHeavyStun` 禁止累积。Mauling Stuns 与 Focused Thrust 共用距离处理，要求 `enemyDistance <= 米数 × 10`；未提供距离时沿用该处理器的零距离约定。
 
@@ -112,7 +112,7 @@ poise 计算读取 `GameConstants.HeavyStunDamageScale = 58 / 100 = 0.58`、对�
 
 ## 1.0 敌方减益与旧版兼容
 
-[1.0 中文补丁说明（运营公告转载）](https://poe2db.tw/cn/Version_1.0.0)是以下预览规则的依据，尚未经正式国际服客户端验证。只由已载入数据包 `manifest.poe_version` 的 `1.0` 补丁系列启用；构筑码的树版本并不选择战斗规则。这不是对完整 1.0 数据包或天赋树的支持声明。
+以下 1.0 规则最初依据 [1.0 补丁说明](https://poe2db.tw/cn/Version_1.0.0)实现，由已载入数据包 `manifest.poe_version` 的 `1.0` 补丁系列（当前活动锁为国际服 `1.0.0.2.5`）经 `poe_1_0_enemy_rules` 启用；构筑码的树版本并不选择战斗规则。其中中毒、流血、点燃基础时长与流血基础系数优先读取数据包 `GameConstants` 常量表，其余分支规则尚待按客户端常量进一步迁源与实测。
 
 - **暴击弱点**：`0.5.5.10` 保留实际旧算法，每层 +0.5 个百分点基础暴击率，最多 20 层。1.0 每层在提高／降低及总增／总降之后加 1 个百分点，最多 10 层，仍受暴击率上限及“无法暴击”约束。其他来源的基础暴击加成不移动。例：基础 10%、暴击率提高 200%、两层弱点，旧版为 33%，新版为 32%（命中确认及幸运重掷之前）。默认持续 8 秒只用于说明，不推断覆盖率。
 - **普通死亡凋零**：现用数据每层使敌人承受的混沌伤害提高 5%；1.0 改为每层使敌人承受的持续伤害提高 5%，均最多 10 层。混沌击中不再受益，混沌持续伤害不重复计算。这里不模拟自身所受凋零。
