@@ -307,15 +307,17 @@ Rust 使用 `Swatinem/rust-cache`，按平台、工具链与用途隔离；完�
 不因工作流使用了 cache Action 就认定已经复用。
 
 WASM 另外缓存体积较小的绑定与构建记录，key 直接来自源码指纹和构建输入，不能用 commit SHA
-或仅 lockfile 代替。命中后 `build-wasm` 仍验证源码、环境、绑定哈希及实际 schema。
+或仅 lockfile 代替；`ci.yml`（`wasm-build`）、`pr.yml`（独立 `web` 与 `candidate`）及 [warm-cache.yml](../.github/workflows/warm-cache.yml)
+使用完全相同的 `setup-tools` 输入与 `wasm-bindings-v2` 缓存前缀，避免跨工作流反复重建。命中后 `build-wasm` 仍验证源码、环境、绑定哈希及实际 schema。
 CI 的 key 与构建都直接用 Node 执行，避免 pnpm 为脚本注入的临时 PATH 使构建记录每次失效。
 真实 WASM 契约、同步数据、站点构建、打包与解包后的真实计算每次照常执行。Rust 依赖缓存还保存 wasm-pack 下载的
 预编译 bindgen/Binaryen 工具；固定 LuaJIT 无官方二进制，只缓存源码 pin 对应的可执行文件，
-仅缺失时编译。工具安装不使用 `cargo install` / `go install`。
+仅缺失时编译。Playwright Chromium 浏览器缓存（`~/.cache/ms-playwright`，按 `web/pnpm-lock.yaml` 分键）仅由默认分支的 `warm-cache.yml` 与 `data-smoke` 保存，PR 作业只读恢复，不占用 PR 缓存配额。工具安装不使用 `cargo install` / `go install`。
+当 PR 合并到 `master` 且 `pr.yml` 复用原 PR 结果跳过 `ci.yml` 时，`warm-cache.yml` 在 WASM 输入或 `web/pnpm-lock.yaml` 变化后独立于 `PR gate` 在 `master` 上刷新上述两份默认分支缓存（直接从 `master` 构建，不复制 PR 产物）。
 按仓库 10 GiB 缓存预算控制存储，不缓存 dist、node_modules、已导入的 `data/<版本>/` 或历史诊断产物。
 
 完整 CI 通过 [prepare-data](../.github/actions/prepare-data/action.yml) 的 `share` 模式只编译一次生产快照。
-三个 Rust 分片、Web、脚本和运行包验证使用本次运行内的 `prepared-data`，分别核对生产锁字节、生产作业输出的 bundle ID、所有文件摘要、运行身份、契约与独立测试夹具。
+三个 Rust 分片、Web 构建与浏览器冒烟（`web-build`、`web-smoke`、`data-smoke`）、脚本和运行包验证使用本次运行内的 `prepared-data`，分别核对生产锁字节、生产作业输出的 bundle ID、所有文件摘要、运行身份、契约与独立测试夹具。
 缺失或不一致即失败。该产物保留 14 天，过期后需要重跑整个工作流。独立 Web 或脚本检查仍从锁准备数据。
 所有路径都执行 `check-data.sh` 核对数据归属和工作树。审阅锁的候选快照与当前生产数据分开验证。
 
@@ -341,6 +343,7 @@ workflow 负责事件、环境、权限；`mise.toml` / `devs/scripts` 负责命
 | --- | --- | --- |
 | [pr.yml](../.github/workflows/pr.yml) | PR 按整个变更范围自动选择验证，master 核实合并证据 | `PR gate` |
 | [ci.yml](../.github/workflows/ci.yml) | 可复用完整门禁、手动 dispatch、每日 19:00 UTC 的 master 回归 | `Full gate` |
+| [warm-cache.yml](../.github/workflows/warm-cache.yml) | `master` 上 WASM 输入或 `web/pnpm-lock.yaml` 变化后异步预热默认分支 WASM 与 Playwright 缓存（不阻断门禁） | 非门禁 |
 | [release.yml](../.github/workflows/release.yml) | `v*` tag；校验发布身份、完整验证后发布同次产物并按条件部署 | Release / deploy jobs |
 
 PR 比较被测试的 merge commit 与 base parent，包含整个 PR；master 比较 push 的 before/after，
@@ -364,7 +367,12 @@ PR 不在 workflow 层过滤文档，以免必需检查永久 pending：只运�
 与 doctest；新 workspace 成员自动进入第三组。`ci-rust-tests.py` 和回归测试保证所有包恰好覆盖一次。
 分片 `fail-fast: false`，一个失败不会取消其他组；完整 gate 必须收到所有分片成功才通过。
 每个分片用固定 Python 验证并安装同一次运行的快照。
-格式、Clippy、Web 与自动化契约彼此独立；产物发布仍等待全部验证。
+格式、Clippy、WASM 绑定构建（`wasm-build`）、离线 Web 检查（`web-checks`）与快照编译（`prepare`）从零时刻并行启动；
+`web-build` 等待 `prepare` 与 `wasm-build` 完成后运行真实数据单测、E2E 类型检查、真实 WASM 契约、Vite 打包、严格显示审计与独立 WASM 打包，
+随后 `runtime` 与 3 分片的 Playwright `@smoke`（`web-smoke`，PR）或 `data-smoke`（分支锁变更）并行收尾。
+当 PR 的非文档改动完全限定在 `tools/pobr-pack/`（不含 `Cargo.toml`）、`rules/` 或 `data/overlay-common/` 时，
+`ci_plan.py` 可跳过离线 `web-checks`（i18n/lint/tsc/vitest/worker），其余真实数据单测、WASM 契约、严格显示审计与 `@smoke` 全部保留；
+涉及 `crates/` 时不跳过 `web-checks`（部分 Web 单测直接读取 `crates/` 文件）。产物发布仍等待全部验证。
 
 `PR gate` 要求检测器与每个选中的 job 成功，拒绝失败、取消、缺失与意外跳过。
 选中完整 CI 的 PR 不再并行运行内容重叠的单独 Rust、Web、脚本作业。
