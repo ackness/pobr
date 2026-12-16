@@ -30,27 +30,6 @@ pub(super) const OWNED_FIELDS: [&str; 22] = [
     "spectre_reservation",
     "companion_reservation",
 ];
-const VARIETY_FIELDS: [&str; 11] = [
-    "Id",
-    "Name",
-    "Tags",
-    "MonsterType",
-    "LifeMultiplier",
-    "DamageMultiplier",
-    "AttackSpeed",
-    "MaximumAttackDistance",
-    "MovementSpeed",
-    "AttackCrit",
-    "ExperienceMultiplier",
-];
-const TYPE_FIELDS: [&str; 6] = [
-    "Id",
-    "DamageSpread",
-    "Armour",
-    "Evasion",
-    "EnergyShieldFromLife",
-    "MonsterResistances",
-];
 const RESISTANCES: [(&str, &str); 8] = [
     ("Fire1", "fire_resist"),
     ("Cold1", "cold_resist"),
@@ -61,11 +40,6 @@ const RESISTANCES: [(&str, &str); 8] = [
     ("Lightning3", "companion_lightning_resist"),
     ("Chaos3", "companion_chaos_resist"),
 ];
-
-pub(super) struct Projected {
-    pub values: Map<String, Value>,
-    pub receipt: Value,
-}
 
 pub(super) fn check_columns(input: &VerifiedFacts) -> Result<(), String> {
     for table in super::TABLES {
@@ -151,7 +125,10 @@ pub(super) fn identities(
         .collect()
 }
 
-pub(super) fn project(tables: &Tables<'_>, variety_row: usize) -> Result<Projected, String> {
+pub(super) fn project(
+    tables: &Tables<'_>,
+    variety_row: usize,
+) -> Result<Map<String, Value>, String> {
     let variety = tables.row("MonsterVarieties", variety_row)?;
     let type_row = reference(tables, "MonsterTypes", &variety["MonsterType"])?;
     let kind = tables.row("MonsterTypes", type_row)?;
@@ -161,12 +138,9 @@ pub(super) fn project(tables: &Tables<'_>, variety_row: usize) -> Result<Project
         .ok_or("Name: string required; empty is allowed")?;
     values.insert("name".into(), json!(name));
     let mut tags = Vec::new();
-    let mut tag_occurrences = Vec::new();
-    for (position, value) in array(&variety["Tags"], "Tags")?.iter().enumerate() {
+    for value in array(&variety["Tags"], "Tags")? {
         let source_row = reference(tables, "Tags", value)?;
-        let id = &tables.row("Tags", source_row)?["Id"];
-        tags.push(id.clone());
-        tag_occurrences.push(json!({"position":position,"source_row":source_row,"id":id}));
+        tags.push(tables.row("Tags", source_row)?["Id"].clone());
     }
     values.insert("monster_tags".into(), json!(tags));
     for (field, output, divisor) in [
@@ -219,11 +193,9 @@ pub(super) fn project(tables: &Tables<'_>, variety_row: usize) -> Result<Project
     if refs.is_empty() {
         return Err("MonsterResistances: nonempty reference list required".into());
     }
-    let mut resistances = Vec::new();
     for (position, value) in refs.iter().enumerate() {
         let source_row = reference(tables, "MonsterResistances", value)?;
         let row = tables.row("MonsterResistances", source_row)?;
-        let mut arrays = BTreeMap::new();
         for (field, output) in RESISTANCES {
             let elements = array(&row[field], field)?;
             for value in elements {
@@ -235,54 +207,23 @@ pub(super) fn project(tables: &Tables<'_>, variety_row: usize) -> Result<Project
                 })?;
                 values.insert(output.into(), json!(f64::from(integer(first, field)?)));
             }
-            arrays.insert(field,json!({"raw":elements,"selected_element_index":if position==0{Some(0)}else{None},
-                "unapplied_element_range":{"start":usize::from(position==0),"end_exclusive":elements.len()}}));
         }
-        resistances.push(json!({"position":position,"source_row":source_row,"id":row["Id"],"selected":position==0,"arrays":arrays}));
     }
-    let raw_variety: BTreeMap<_, _> = VARIETY_FIELDS
-        .iter()
-        .map(|field| (*field, &variety[*field]))
-        .collect();
-    let raw_type: BTreeMap<_, _> = TYPE_FIELDS
-        .iter()
-        .map(|field| (*field, &kind[*field]))
-        .collect();
-    Ok(Projected {
-        values,
-        receipt: json!({
-            "variety":{"source_row":variety_row,"id":variety["Id"],"raw":raw_variety},
-            "monster_type":{"source_row":type_row,"id":kind["Id"],"raw":raw_type},
-            "tag_occurrences":tag_occurrences,"resistance_occurrences":resistances,
-            "resistance_selection":{"reference_position":0,"array_element_index":0,"strategy":"archived first reference / first element; further occurrences are unapplied in this projection, not effectless; separate normal resistance sum/injection unchanged"},
-            "crit_normalization":{"raw":crit,"percentage":percentage,"output":rounded,"formula":"floor((raw * 100.0) * 100.0 + 0.5) / 100.0; negative ties towards positive infinity; no f32 recast"},
-            "reservation":{"raw_percent":xp,"x":x,"spectre":spectre,"companion":companion,
-                "spectre_formula":"floor(x.powf(0.75) * 50.0)","companion_formula":"(floor(x.sqrt() * 100.0) / 100.0) * 30.0"}
-        }),
-    })
+    Ok(values)
 }
 
 /// The catalog selects actors; this source list selects their actual ordered skills.
-pub(super) fn skills(
-    tables: &Tables<'_>,
-    variety_row: usize,
-) -> Result<(Vec<String>, Vec<Value>), String> {
+pub(super) fn skills(tables: &Tables<'_>, variety_row: usize) -> Result<Vec<String>, String> {
     let variety = tables.row("MonsterVarieties", variety_row)?;
     let mut ids = Vec::new();
-    let mut occurrences = Vec::new();
-    for (position, value) in array(&variety["GrantedEffects"], "GrantedEffects")?
-        .iter()
-        .enumerate()
-    {
+    for value in array(&variety["GrantedEffects"], "GrantedEffects")? {
         let source_row = reference(tables, "GrantedEffects", value)?;
         let id = tables.row("GrantedEffects", source_row)?["Id"]
             .as_str()
             .ok_or("invalid skill Id")?;
         ids.push(id.to_owned());
-        occurrences.push(json!({"position":position,"id":id,"source_row":source_row,"table":"GrantedEffects",
-            "owner":{"table":"MonsterVarieties","source_row":variety_row,"field":"GrantedEffects"},"origin":"target-ordered-reference"}));
     }
-    Ok((ids, occurrences))
+    Ok(ids)
 }
 
 fn integer(value: &Value, field: &str) -> Result<i32, String> {
@@ -304,45 +245,4 @@ fn reference(tables: &Tables<'_>, table: &str, value: &Value) -> Result<usize, S
         .ok_or_else(|| format!("{table}: required physical reference must be usize"))?;
     tables.row(table, row)?;
     Ok(row)
-}
-
-pub(super) fn mapping() -> Value {
-    json!({"name":"MonsterVarieties.Name (empty string retained)","monster_tags":"MonsterVarieties.Tags -> ordered Tags.Id",
-        "life":"MonsterVarieties.LifeMultiplier / 100.0","damage":"MonsterVarieties.DamageMultiplier / 100.0",
-        "damage_spread":"MonsterTypes.DamageSpread / 100.0","attack_time":"MonsterVarieties.AttackSpeed / 1000.0 (ms to seconds)",
-        "attack_range":"MonsterVarieties.MaximumAttackDistance unchanged","base_movement_speed":"MonsterVarieties.MovementSpeed unchanged",
-        "crit_chance":"floor((MonsterVarieties.AttackCrit * 100.0) * 100.0 + 0.5) / 100.0",
-        "armour":"MonsterTypes.Armour / 100.0; omit if raw zero","evasion":"MonsterTypes.Evasion / 100.0; omit if raw zero","energy_shield":"MonsterTypes.EnergyShieldFromLife / 100.0; omit if raw zero",
-        "fire_resist":"MonsterTypes.MonsterResistances[0] -> Fire1[0]","cold_resist":"MonsterTypes.MonsterResistances[0] -> Cold1[0]",
-        "lightning_resist":"MonsterTypes.MonsterResistances[0] -> Lightning1[0]","chaos_resist":"MonsterTypes.MonsterResistances[0] -> Chaos1[0]",
-        "companion_fire_resist":"MonsterTypes.MonsterResistances[0] -> Fire3[0]","companion_cold_resist":"MonsterTypes.MonsterResistances[0] -> Cold3[0]",
-        "companion_lightning_resist":"MonsterTypes.MonsterResistances[0] -> Lightning3[0]","companion_chaos_resist":"MonsterTypes.MonsterResistances[0] -> Chaos3[0]",
-        "spectre_reservation":"floor((MonsterVarieties.ExperienceMultiplier / 100.0).powf(0.75) * 50.0)",
-        "companion_reservation":"(floor((MonsterVarieties.ExperienceMultiplier / 100.0).sqrt() * 100.0) / 100.0) * 30.0"})
-}
-
-pub(super) fn unmapped(
-    input: &VerifiedFacts,
-    tables: &Tables<'_>,
-    target_skills: bool,
-    prepared: bool,
-) -> Result<Vec<Value>, String> {
-    let selected: &[&str] = if prepared {
-        &super::PREPARED_TABLES
-    } else {
-        &super::TABLES
-    };
-    selected.iter().map(|table|{
-        let used:Vec<&str>=match *table {
-            "MonsterVarieties"=>VARIETY_FIELDS.iter().copied().chain(target_skills.then_some("GrantedEffects")).chain(prepared.then_some(["MainHand_ItemClass","OffHand_ItemClass","MonsterCategory"]).into_iter().flatten()).collect(),
-            "MonsterTypes"=>TYPE_FIELDS.iter().copied().chain(if prepared { Some(super::prepared::resolve_damage_flag_column(input)?) } else { None }).collect(),
-            "MonsterResistances"=>std::iter::once("Id").chain(RESISTANCES.iter().map(|(f,_)|*f)).collect(),_=>vec!["Id"],
-        };
-        let path=format!("tables/{table}.json");
-        let columns:Vec<_>=input.documents[&path]["columns"].as_array().ok_or("missing columns")?.iter()
-            .filter(|c|c["physical_fields"].as_array().is_some_and(|fields|fields.iter().any(|f|!used.iter().any(|u|f.as_str()==Some(*u))))).collect();
-        Ok(json!({"table":table,"payload":path,"consumed_columns":used,"columns":columns,
-            "source_row_range":{"start":0,"end_exclusive":tables.len(table)},
-            "scope":"all table identities checked; only catalog-referenced rows/fields projected. Remaining fields, unselected creature relationships and rarity/level semantics not certified or declared effectless"}))
-    }).collect()
 }

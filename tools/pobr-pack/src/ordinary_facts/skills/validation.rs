@@ -11,7 +11,7 @@ use crate::skills::SkillTables;
 use super::super::convert::column;
 use super::super::coverage::{Action, Coverage, Issue};
 
-pub(super) const FIELDS: [(&str, &str); 18] = [
+const FIELDS: [(&str, &str); 18] = [
     ("BaseItemTypes", "Id Name"),
     (
         "SkillGems",
@@ -58,9 +58,9 @@ pub(super) const FIELDS: [(&str, &str); 18] = [
 
 pub(super) struct PhysicalSkills<'a> {
     pub tables: Tables<'a>,
-    pub reservation_multiplier_field: &'static str,
-    pub optional_level_multiplier: bool,
-    pub isolated_gems: BTreeSet<usize>,
+    reservation_multiplier_field: &'static str,
+    optional_level_multiplier: bool,
+    isolated_gems: BTreeSet<usize>,
 }
 
 impl<'a> PhysicalSkills<'a> {
@@ -482,7 +482,6 @@ mod tests {
             manifest: json!({}),
             manifest_bytes: Vec::new(),
             documents: BTreeMap::new(),
-            bytes: BTreeMap::new(),
         };
         let tables = Tables::selected(&facts, &[]).unwrap();
         for good in [json!(0), json!(1), json!(2)] {
@@ -517,7 +516,6 @@ mod tests {
                 manifest: json!({}),
                 manifest_bytes: Vec::new(),
                 documents,
-                bytes: BTreeMap::new(),
             }
         };
         assert_eq!(

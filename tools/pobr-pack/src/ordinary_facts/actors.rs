@@ -6,7 +6,7 @@ mod prepared;
 mod projection;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use pobr_data::catalog::actors::MinionsDef;
 use serde_json::{Value, json};
@@ -68,15 +68,8 @@ impl Catalog {
     }
 }
 
-#[expect(
-    dead_code,
-    reason = "domain receipt and sidecar provenance retained from adapter converter"
-)]
 pub(super) struct Converted {
     pub overlay: BTreeMap<String, Vec<u8>>,
-    pub policy_bytes: Vec<u8>,
-    pub protected_parents: [PathBuf; 1],
-    pub receipt: Value,
 }
 
 pub(super) fn validate_policy_doc(doc: Value, catalog: Catalog) -> Result<(), String> {
@@ -98,8 +91,7 @@ pub(crate) fn project_prepared_actor_for_test(
     let pinned = read_json(&policy_path, "actor policy")?;
     let policy: policy::Policy =
         serde_json::from_value(pinned.document).map_err(|e| format!("actor policy: {e}"))?;
-    let projected = source.project(&tables, variety_row, &policy.prepared_fields)?;
-    Ok(projected.values)
+    source.project(&tables, variety_row, &policy.prepared_fields)
 }
 
 pub(super) fn convert_with_prepared(
@@ -113,7 +105,6 @@ pub(super) fn convert_with_prepared(
     let policy: policy::Policy =
         serde_json::from_value(pinned_policy.document).map_err(|e| format!("actor policy: {e}"))?;
     policy.validate(catalog)?;
-    let owned_fields = policy.owned_fields();
 
     let tables = Tables::selected(input, &PREPARED_TABLES)?;
     projection::check_columns(input)?;
@@ -125,12 +116,8 @@ pub(super) fn convert_with_prepared(
 
     let mut kept_entries = Vec::with_capacity(policy.entries.len());
     let mut ids = BTreeSet::new();
-    let mut aliases: BTreeMap<String, Vec<Value>> = BTreeMap::new();
-    let mut records = Vec::with_capacity(policy.entries.len());
-    let mut projected_fields = 0;
-    let mut target_skill_occurrences = 0;
 
-    for (policy_row, entry) in policy.entries.iter().enumerate() {
+    for entry in &policy.entries {
         if !ids.insert(entry.id.clone()) {
             return Err(format!("duplicate catalog Id {}", entry.id));
         }
@@ -142,16 +129,10 @@ pub(super) fn convert_with_prepared(
         let mut projected = projection::project(&tables, variety_row)
             .map_err(|e| format!("catalog {} / MonsterVarieties/{variety_row}: {e}", entry.id))?;
         let prepared = prepared_source.project(&tables, variety_row, &policy.prepared_fields)?;
-        projected.values.extend(prepared.values);
-        projected.receipt["prepared_fields"] = prepared.receipt;
+        projected.extend(prepared);
 
-        let (skill_ids, occurrences) = projection::skills(&tables, variety_row)?;
-        projected
-            .values
-            .insert("skill_list".into(), json!(skill_ids));
-        projected.receipt["target_skill_references"] =
-            tables.row("MonsterVarieties", variety_row)?["GrantedEffects"].clone();
-        target_skill_occurrences += occurrences.len();
+        let skill_ids = projection::skills(&tables, variety_row)?;
+        projected.insert("skill_list".into(), json!(skill_ids));
 
         let mut object = serde_json::Map::new();
         object.insert("id".into(), json!(entry.id));
@@ -181,41 +162,8 @@ pub(super) fn convert_with_prepared(
             );
         }
 
-        let field_records: Vec<_> = owned_fields
-            .iter()
-            .map(|&field| {
-                let value = projected.values.get(field);
-                json!({
-                    "field": field,
-                    "present": value.is_some(),
-                    "output": value,
-                    "omission": if value.is_none() {
-                        Some("source absent, zero optional scaling or declared non-weapon class")
-                    } else {
-                        None
-                    },
-                })
-            })
-            .collect();
-        projected_fields += projected.values.len();
-        object.extend(projected.values);
-
-        let output = Value::Object(object);
-        aliases
-            .entry(variety_id.into())
-            .or_default()
-            .push(json!({"policy_row": policy_row, "id": entry.id}));
-        records.push(json!({
-            "policy_row": policy_row,
-            "id": entry.id,
-            "variety_id": variety_id,
-            "alias": entry.id != variety_id,
-            "projection": projected.receipt,
-            "owned_fields": field_records,
-            "skill_occurrences": occurrences,
-            "output_entry_sha256": sha256_hex(&reader::json_bytes(&output)?),
-        }));
-        kept_entries.push(output);
+        object.extend(projected);
+        kept_entries.push(Value::Object(object));
     }
 
     kept_entries.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
@@ -234,37 +182,7 @@ pub(super) fn convert_with_prepared(
     let _: MinionsDef = serde_json::from_value(document.clone())
         .map_err(|e| format!("converted actor catalog: {e}"))?;
 
-    let mut mapping = projection::mapping();
-    mapping["skill_list"] =
-        json!("MonsterVarieties.GrantedEffects -> ordered GrantedEffects.Id including duplicates");
-    mapping["monster_category"] = json!(
-        "MonsterVarieties.MonsterCategory -> MonsterCategories.Tag -> Tags.Id via policy vocabulary"
-    );
-    mapping["weapon_type1/weapon_type2"] =
-        json!("MainHand_ItemClass/OffHand_ItemClass -> ItemClasses.Id via policy vocabulary");
-    mapping["base_damage_ignores_attack_speed"] =
-        json!("MonsterTypes.BaseDamageIgnoresAttackSpeed/Flag0 at physical column 8");
-
-    let receipt = json!({
-        "catalog": catalog.name(),
-        "entries": records.len(),
-        "projected_field_occurrences": projected_fields,
-        "target_skill_occurrences": target_skill_occurrences,
-        "source_records": records,
-        "variety_aliases": aliases,
-        "policy_sha256": policy_sha256,
-        "facts_manifest_sha256": sha256_hex(&input.manifest_bytes),
-        "source_identity": input.manifest["source_identity"],
-        "projection_schema": policy.projection_schema,
-        "mapping": mapping,
-        "statement": policy.statement,
-        "unconsumed_source": projection::unmapped(input, &tables, true, true)?,
-    });
-
     Ok(Converted {
         overlay: BTreeMap::from([(catalog.file().into(), super::pretty_bytes(&document)?)]),
-        policy_bytes: pinned_policy.bytes,
-        protected_parents: [pinned_policy.parent],
-        receipt,
     })
 }

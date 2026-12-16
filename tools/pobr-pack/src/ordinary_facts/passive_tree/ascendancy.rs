@@ -2,7 +2,6 @@
 
 use super::source::{self, Facts};
 use crate::facts::reader::{VerifiedFacts, selected};
-use crate::raw_source::sha256_hex;
 use pobr_data::catalog::{PassiveAscendancy, PassiveClass, PassiveTreeMeta};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -23,7 +22,6 @@ pub(super) struct Source {
     pub entries: BTreeMap<usize, Entry>,
     pub excluded_rows: BTreeSet<usize>,
     pub links: BTreeMap<String, Vec<Link>>,
-    pub receipt: Value,
 }
 
 fn index(value: &Value) -> Result<usize, String> {
@@ -102,7 +100,6 @@ impl Source {
         let mut entries = BTreeMap::new();
         let mut excluded_rows = BTreeSet::new();
         let mut names = BTreeSet::new();
-        let mut records = Vec::new();
         for row in 0..tables.len("Ascendancy") {
             let raw = tables.row("Ascendancy", row)?;
             let id = text(&raw["Id"])?;
@@ -119,17 +116,7 @@ impl Source {
                 .as_bool()
                 .ok_or("invalid ascendancy Disabled")?;
             let name = raw["Name"].as_str().ok_or("invalid ascendancy Name")?;
-            let is_excluded = disabled || is_placeholder_name(name);
-            records.push(json!({
-                "source_row": row,
-                "id": id,
-                "name": name,
-                "character_row": character_row,
-                "character": character,
-                "disabled": disabled,
-                "excluded": is_excluded,
-            }));
-            if is_excluded {
+            if disabled || is_placeholder_name(name) {
                 excluded_rows.insert(row);
                 continue;
             }
@@ -149,7 +136,6 @@ impl Source {
 
         let mut links: BTreeMap<String, Vec<Link>> = BTreeMap::new();
         let mut keys = BTreeSet::new();
-        let mut relations = Vec::new();
         for row in 0..tables.len("AscendancyPassiveSkillOverrides") {
             let raw = tables.row("AscendancyPassiveSkillOverrides", row)?;
             let owner = index(&raw["AscendancyToOverrideFor"])?;
@@ -162,7 +148,7 @@ impl Source {
             let base = index(&raw["SkillToOverride"])?;
             let target = index(&raw["Override"])?;
             let base_raw = facts.tables.row("PassiveSkills", base)?;
-            let target_raw = facts.tables.row("PassiveSkills", target)?;
+            facts.tables.row("PassiveSkills", target)?;
             let base_id = text(&base_raw["Id"])?;
             if !keys.insert((base, owner)) {
                 return Err("duplicate ascendancy replacement owner".into());
@@ -171,27 +157,12 @@ impl Source {
                 target,
                 selector: asc.name.clone(),
             });
-            relations.push(json!({
-                "source_row": row,
-                "ascendancy_id": asc.id,
-                "selector": asc.name,
-                "base_id": base_id,
-                "target_id": target_raw["Id"],
-            }));
         }
 
-        let receipt = json!({
-            "manifest_sha256": sha256_hex(&extra.manifest_bytes),
-            "active_ascendancies": entries.len(),
-            "excluded_ascendancies": excluded_rows.len(),
-            "ascendancies": records,
-            "relationships": relations,
-        });
         Ok(Self {
             entries,
             excluded_rows,
             links,
-            receipt,
         })
     }
 

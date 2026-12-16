@@ -7,17 +7,16 @@
 //! 2. `passive-tree.json` retains a valid 64-hex `qualification.context_sha256`.
 //! 3. All required policy, engine, and common rule files exist and parse as strict JSON.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
-use serde::Deserialize;
 use serde_json::Value;
 
 use crate::facts::trust::{read_regular, require, strict_json};
 use crate::{ordinary_facts, projections};
 
-pub(crate) const EXPECTED_POLICIES: [&str; 20] = [
+const EXPECTED_POLICIES: [&str; 20] = [
     "actors-minion-links.json",
     "actors-minions.json",
     "actors-spectres.json",
@@ -152,178 +151,10 @@ fn validate_policy_schema(name: &str, doc: Value) -> Result<(), String> {
         "jewel-radii.json" => projections::jewel_radii::validate_policy_doc(doc),
         "passive-jewels.json" => projections::passive_jewels::validate_policy_doc(doc),
         "unarmed-data.json" => projections::unarmed_data::validate_policy_doc(doc),
-        "uniques.json" => validate_uniques_policy_doc(doc),
+        "uniques.json" => projections::uniques::validate_policy_doc(doc),
         "weapon-types.json" => projections::weapon_types::validate_policy_doc(doc),
         other => Err(format!("no schema validator registered for policy {other}")),
     }
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct UniquesPolicySchema {
-    schema: String,
-    statement: String,
-    #[serde(default)]
-    #[expect(
-        dead_code,
-        reason = "field validated structurally via serde deny_unknown_fields"
-    )]
-    implicit_display_skills: BTreeMap<String, String>,
-    #[serde(default)]
-    #[expect(
-        dead_code,
-        reason = "field validated structurally via serde deny_unknown_fields"
-    )]
-    unrendered_stats: BTreeSet<String>,
-    #[expect(
-        dead_code,
-        reason = "field validated structurally via serde deny_unknown_fields"
-    )]
-    item_class_to_type: BTreeMap<String, String>,
-    entries: Vec<CuratedUniqueSchema>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct CuratedUniqueSchema {
-    name: String,
-    base_item_id: String,
-    #[serde(default)]
-    #[expect(
-        dead_code,
-        reason = "field validated structurally via serde deny_unknown_fields"
-    )]
-    extra_implicit_mod_ids: Vec<String>,
-    #[serde(default)]
-    #[expect(
-        dead_code,
-        reason = "field validated structurally via serde deny_unknown_fields"
-    )]
-    granted_skill_mod_ids: Vec<String>,
-    #[serde(default)]
-    explicit_mod_ids: Vec<String>,
-    #[serde(default)]
-    #[expect(
-        dead_code,
-        reason = "field validated structurally via serde deny_unknown_fields"
-    )]
-    limited_to_from_table: bool,
-    #[serde(default)]
-    mod_pools: Vec<ModPoolSchema>,
-    #[serde(default)]
-    #[expect(
-        dead_code,
-        reason = "field validated structurally via serde deny_unknown_fields"
-    )]
-    provenance: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ModPoolSchema {
-    selector: ModPoolSelectorSchema,
-    groups: Vec<u32>,
-    #[serde(default)]
-    #[expect(
-        dead_code,
-        reason = "field validated structurally via serde deny_unknown_fields"
-    )]
-    desecrated: bool,
-}
-
-#[derive(Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-enum ModPoolSelectorSchema {
-    SpawnWeightTag {
-        tag: String,
-    },
-    IdPrefixes {
-        prefixes: Vec<String>,
-        #[expect(
-            dead_code,
-            reason = "field validated structurally via serde deny_unknown_fields"
-        )]
-        domain: i32,
-        #[expect(
-            dead_code,
-            reason = "field validated structurally via serde deny_unknown_fields"
-        )]
-        generation_type: i32,
-    },
-}
-
-fn validate_uniques_policy_doc(doc: Value) -> Result<(), String> {
-    let policy: UniquesPolicySchema =
-        serde_json::from_value(doc).map_err(|e| format!("uniques policy: {e}"))?;
-    require(
-        policy.schema == "pobr-uniques-policy/v1" && !policy.statement.trim().is_empty(),
-        "uniques: policy schema or statement mismatch",
-    )?;
-    let mut seen_names = BTreeSet::new();
-    for entry in &policy.entries {
-        require(
-            !entry.name.trim().is_empty() && !entry.base_item_id.trim().is_empty(),
-            "uniques: policy entry has empty name or base_item_id",
-        )?;
-        require(
-            seen_names.insert(entry.name.as_str()),
-            &format!("uniques: duplicate policy entry {:?}", entry.name),
-        )?;
-        require(
-            !entry.explicit_mod_ids.is_empty() || !entry.mod_pools.is_empty(),
-            &format!(
-                "uniques: policy entry {:?} must declare explicit_mod_ids or mod_pools",
-                entry.name
-            ),
-        )?;
-        let mut seen_groups = BTreeSet::new();
-        for pool in &entry.mod_pools {
-            require(
-                !pool.groups.is_empty(),
-                &format!(
-                    "uniques: policy entry {:?} has pool with empty groups",
-                    entry.name
-                ),
-            )?;
-            for &group in &pool.groups {
-                require(
-                    group > 0,
-                    &format!(
-                        "uniques: policy entry {:?} has non-positive pool group {group}",
-                        entry.name
-                    ),
-                )?;
-                require(
-                    seen_groups.insert(group),
-                    &format!(
-                        "uniques: policy entry {:?} has duplicate pool group {group}",
-                        entry.name
-                    ),
-                )?;
-            }
-            match &pool.selector {
-                ModPoolSelectorSchema::SpawnWeightTag { tag } => {
-                    require(
-                        !tag.trim().is_empty(),
-                        &format!(
-                            "uniques: policy entry {:?} has empty spawn_weight_tag",
-                            entry.name
-                        ),
-                    )?;
-                }
-                ModPoolSelectorSchema::IdPrefixes { prefixes, .. } => {
-                    require(
-                        !prefixes.is_empty() && prefixes.iter().all(|p| !p.trim().is_empty()),
-                        &format!(
-                            "uniques: policy entry {:?} has empty id_prefixes",
-                            entry.name
-                        ),
-                    )?;
-                }
-            }
-        }
-    }
-    Ok(())
 }
 
 fn list_json_files(dir: &Path) -> Result<BTreeSet<String>, String> {

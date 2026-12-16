@@ -99,7 +99,6 @@ mod tests {
             }),
             manifest_bytes: Vec::new(),
             documents: BTreeMap::from([("tables/ItemClasses.json".into(), doc)]),
-            bytes: BTreeMap::new(),
         }
     }
 

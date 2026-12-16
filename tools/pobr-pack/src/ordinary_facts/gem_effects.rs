@@ -8,7 +8,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use pobr_data::catalog::GemEffectDef;
-use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::coverage::{Action, Coverage, Issue};
@@ -32,14 +31,10 @@ const OWN_GEM_FIELDS: [&str; 7] = [
     "ItemExperienceType",
 ];
 
-#[expect(dead_code, reason = "domain receipt retained from adapter converter")]
 pub(super) struct Converted {
     pub overlay: BTreeMap<String, Vec<u8>>,
-    pub policy_bytes: Vec<u8>,
-    pub receipt: Value,
 }
 
-#[derive(Serialize)]
 struct Reference {
     source_row: usize,
     id: String,
@@ -48,12 +43,6 @@ struct Reference {
 struct Variant {
     primary: Option<Reference>,
     additional: Vec<Reference>,
-}
-
-struct Target {
-    gems: BTreeMap<String, GemEffectDef>,
-    sources: BTreeMap<String, Value>,
-    exclusions: Vec<Value>,
 }
 
 pub(super) fn validate_policy_doc(doc: Value) -> Result<(), String> {
@@ -73,17 +62,8 @@ pub(super) fn convert(
     policy.validate()?;
     let tables = gem_tables(input, &TABLES)?;
     check_columns(input)?;
-    let target = target(input, &tables, coverage)?;
-    let (gems, collisions) = finalize_gems(target.gems, &policy)?;
-    let records: Vec<_> = gems
-        .iter()
-        .enumerate()
-        .map(|(output_row, gem)| {
-            json!({
-                "output_row":output_row,"gem_id":gem.gem_id,"source":target.sources[&gem.gem_id],
-            })
-        })
-        .collect();
+    let target_gems = target(input, &tables, coverage)?;
+    let gems = finalize_gems(target_gems, &policy)?;
     let policy_sha256 = sha256_hex(&policy_input.bytes);
     let overlay = json!({
         "_meta":{
@@ -97,34 +77,15 @@ pub(super) fn convert(
             "owner_precedence":policy.owner_precedence
         },"gems":gems
     });
-    let receipt = json!({
-        "gems":gems.len(),
-        "policy":{"bytes":policy_input.bytes.len(),"sha256":policy_sha256},
-        "source_records":records,"filtered_placeholders":target.exclusions,
-        "owner_precedence":policy.owner_precedence,"shared_primary_owners":collisions,
-        "mapping":{
-            "gem_id":"SkillGems.BaseItemType -> BaseItemTypes.Id; same is_placeholder(Name) and nullable no-base exclusion",
-            "variant_id":"single SkillGems.GemEffects -> GemEffects.Id",
-            "granted_effect_id":"GemEffects.GrantedEffect -> GrantedEffects.Id",
-            "additional_granted_effect_ids":"GemEffects.AdditionalGrantedEffects -> ordered GrantedEffects.Id occurrences",
-            "additional_stat_set_ids":"primary GrantedEffects.AdditionalStatSets -> ordered GrantedEffectStatSets.Id occurrences",
-            "granted_effect_display_order":"evergreen policy overrides plus *AmmoPlayer [1, 0] rule; empty keeps consumer fallback"
-        },
-        "reference_occurrences":"positions below are zero-based positions within their named physical reference array; source_row is the validated _row, never an Id or _index value",
-        "unconsumed_source":unmapped(input, &tables)?,
-        "statement":policy.statement,
-    });
     Ok(Converted {
         overlay: BTreeMap::from([("gem_effects.json".into(), super::pretty_bytes(&overlay)?)]),
-        policy_bytes: policy_input.bytes,
-        receipt,
     })
 }
 
 fn finalize_gems(
     mut target_gems: BTreeMap<String, GemEffectDef>,
     policy: &policy::Policy,
-) -> Result<(Vec<GemEffectDef>, Vec<Value>), String> {
+) -> Result<Vec<GemEffectDef>, String> {
     for (gem_id, order) in &policy.display_orders {
         let gem = target_gems.get_mut(gem_id).ok_or_else(|| {
             format!("gem-effects policy display_orders references absent gem {gem_id:?}")
@@ -178,17 +139,12 @@ fn finalize_gems(
     }
 
     let mut preferred = BTreeMap::new();
-    let mut collisions = Vec::new();
     for (primary, members) in &groups {
-        let declared = policy.preferred_primary_owners.get(primary);
-        let owner = declared.unwrap_or(&members[0]);
+        let owner = policy
+            .preferred_primary_owners
+            .get(primary)
+            .unwrap_or(&members[0]);
         preferred.insert(primary.clone(), owner.clone());
-        if members.len() > 1 {
-            collisions.push(json!({
-                "primary":primary,"members":members,"preferred":owner,
-                "reason":if declared.is_some() {"policy preferred owner"} else {"first gem_id in existing base sort"}
-            }));
-        }
     }
     let mut gems: Vec<_> = target_gems.into_values().collect();
     gems.sort_by(|a, b| {
@@ -196,7 +152,7 @@ fn finalize_gems(
         let b_preferred = preferred[&b.granted_effect_id] == b.gem_id;
         (a_preferred, &a.gem_id).cmp(&(b_preferred, &b.gem_id))
     });
-    Ok((gems, collisions))
+    Ok(gems)
 }
 
 pub(super) fn gem_issue(
@@ -311,7 +267,7 @@ fn target(
     input: &VerifiedFacts,
     tables: &Tables<'_>,
     coverage: &mut Coverage,
-) -> Result<Target, String> {
+) -> Result<BTreeMap<String, GemEffectDef>, String> {
     // Validate every consumed field/reference, including unused variants and excluded gems.
     for row in 0..tables.len("BaseItemTypes") {
         tables.row("BaseItemTypes", row)?["Name"]
@@ -350,11 +306,7 @@ fn target(
             )?,
         });
     }
-    let mut result = Target {
-        gems: BTreeMap::new(),
-        sources: BTreeMap::new(),
-        exclusions: Vec::new(),
-    };
+    let mut gems = BTreeMap::new();
     let mut base_keys = BTreeSet::new();
     for row in 0..tables.len("SkillGems") {
         let values = tables.row("SkillGems", row)?;
@@ -453,11 +405,9 @@ fn target(
             ));
         }
         let Some(base) = base else {
-            result.exclusions.push(json!({"skill_gem_source_row":row,"reason":"null BaseItemType dev placeholder","gem_effects":occurrences(&gem_variants)}));
             continue;
         };
         if placeholder {
-            result.exclusions.push(json!({"skill_gem_source_row":row,"base":base,"name":name,"reason":"existing is_placeholder(Name)","gem_effects":occurrences(&gem_variants)}));
             continue;
         }
         let Some(variant) = gem_variants.first() else {
@@ -473,16 +423,7 @@ fn target(
         let link = &variants[variant.source_row];
         let primary = required_primary(row, link.primary.as_ref())?;
         let additional_sets = &sets[primary.source_row];
-        result.sources.insert(
-            base.id.clone(),
-            json!({
-                "skill_gem_source_row":row,"base":base,
-                "gem_effects":[{"position":0,"target":variant}],"primary":primary,
-                "additional_granted_effects":occurrences(&link.additional),
-                "additional_stat_sets":occurrences(additional_sets)
-            }),
-        );
-        result.gems.insert(
+        gems.insert(
             base.id.clone(),
             GemEffectDef {
                 gem_id: base.id,
@@ -498,7 +439,7 @@ fn target(
             },
         );
     }
-    Ok(result)
+    Ok(gems)
 }
 
 fn gem_key(value: &Value) -> Option<usize> {
@@ -552,14 +493,6 @@ fn refs(
         .collect()
 }
 
-fn occurrences(references: &[Reference]) -> Vec<Value> {
-    references
-        .iter()
-        .enumerate()
-        .map(|(position, target)| json!({"position":position,"target":target}))
-        .collect()
-}
-
 fn used(table: &str) -> &'static [&'static str] {
     match table {
         "BaseItemTypes" => &["Id", "Name"],
@@ -593,32 +526,6 @@ fn check_columns(input: &VerifiedFacts) -> Result<(), String> {
         }
     }
     Ok(())
-}
-
-fn unmapped(input: &VerifiedFacts, tables: &Tables<'_>) -> Result<Vec<Value>, String> {
-    let mut result = Vec::new();
-    for table in TABLES {
-        let doc = &input.documents[&format!("tables/{table}.json")];
-        let columns: Vec<_> = doc["columns"]
-            .as_array()
-            .ok_or("missing columns")?
-            .iter()
-            .filter(|c| {
-                c["physical_fields"].as_array().is_some_and(|fields| {
-                    fields
-                        .iter()
-                        .any(|f| !used(table).iter().any(|name| f.as_str() == Some(*name)))
-                })
-            })
-            .collect();
-        result.push(json!({
-            "table":table,"payload":format!("tables/{table}.json"),"columns":columns,
-            "source_row_range":{"start":0,"end_exclusive":tables.len(table)},
-            "identity":"Id in each pinned physical row; SkillGems identifies its BaseItemType; source_records/exclusions locate consumed output links",
-            "status":"remaining fields not consumed by this link domain; no inference that unapplied mechanics are effectless"
-        }));
-    }
-    Ok(result)
 }
 
 #[cfg(test)]
@@ -680,8 +587,7 @@ mod tests {
         };
         policy.validate().unwrap();
 
-        let (gems, collisions) = finalize_gems(base_gems.clone(), &policy).unwrap();
-        assert_eq!(collisions.len(), 1);
+        let gems = finalize_gems(base_gems.clone(), &policy).unwrap();
         let by_id: BTreeMap<&str, &GemEffectDef> =
             gems.iter().map(|g| (g.gem_id.as_str(), g)).collect();
         assert_eq!(by_id["GemAmmo"].granted_effect_display_order, vec![1, 0]);

@@ -4,14 +4,13 @@
 pub(super) mod policy;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use pobr_data::catalog::{StatSetLabelDef, StatSetLabelsDef};
-use serde::Serialize;
 use serde_json::{Value, json};
 
-use crate::facts::reader::{self, Tables, VerifiedFacts};
+use crate::facts::reader::{Tables, VerifiedFacts};
+use crate::facts::trust::{read_regular, strict_json};
 use crate::ordinary_facts::convert::text;
 use crate::raw_source::sha256_hex;
 use crate::schema_id;
@@ -29,43 +28,27 @@ pub(super) const TABLES: [&str; 7] = [
 const GENERATOR: &str = "pobr-pack stat-set-labels";
 const HIDDEN_LABEL_ID: &str = "Hidden";
 
-#[expect(
-    dead_code,
-    reason = "sidecar provenance retained from adapter converter"
-)]
 pub(super) struct Converted {
     pub overlay: BTreeMap<String, Vec<u8>>,
-    pub policy_bytes: Vec<u8>,
-    pub protected_parents: Vec<PathBuf>,
-    pub receipt: Value,
 }
 
 pub(super) struct Pinned {
     pub bytes: Vec<u8>,
     pub document: Value,
-    pub parent: PathBuf,
 }
 
 pub(super) fn read_json(path: &Path, name: &str) -> Result<Pinned, String> {
-    let path = path.canonicalize().map_err(|e| format!("{name}: {e}"))?;
-    let bytes = fs::read(&path).map_err(|e| format!("{name}: {e}"))?;
-    let document = reader::strict_json(&bytes).map_err(|e| format!("{name}: {e}"))?;
-    Ok(Pinned {
-        bytes,
-        document,
-        parent: path.parent().ok_or("input has no parent")?.into(),
-    })
+    let bytes = read_regular(path).map_err(|e| format!("{name}: {e}"))?;
+    let document = strict_json(&bytes).map_err(|e| format!("{name}: {e}"))?;
+    Ok(Pinned { bytes, document })
 }
 
-#[derive(Serialize)]
 struct SetRef {
     source_row: usize,
     set_id: String,
 }
 
-#[derive(Serialize)]
-pub(super) struct Owner {
-    effect_source_row: usize,
+struct Owner {
     primary: SetRef,
     additional: Vec<SetRef>,
 }
@@ -101,20 +84,8 @@ pub(super) fn convert(input: &VerifiedFacts, policy_path: &Path) -> Result<Conve
     let _: StatSetLabelsDef = serde_json::from_value(document.clone())
         .map_err(|e| format!("stat_set_labels: output DTO validation failed: {e}"))?;
     let bytes = super::pretty_bytes(&document)?;
-    let receipt = json!({
-        "label_records": labels.len(),
-        "index_override_skills": policy.index_overrides.keys().collect::<Vec<_>>(),
-        "empty_labels": labels.iter().filter(|r| r.label.is_empty()).count(),
-        "policy_sha256": policy_sha256,
-        "facts_manifest_sha256": sha256_hex(&input.manifest_bytes),
-        "source_identity": input.manifest["source_identity"],
-        "statement": policy.statement,
-    });
     Ok(Converted {
         overlay: BTreeMap::from([("stat_set_labels.json".into(), bytes)]),
-        policy_bytes: policy_input.bytes,
-        protected_parents: vec![policy_input.parent],
-        receipt,
     })
 }
 
@@ -311,8 +282,7 @@ fn resolve_label_text(
     String::new()
 }
 
-/// Parse the ordered physical references of one owner; callers choose their used subset.
-pub(super) fn read_owner(tables: &Tables<'_>, effect_source_row: usize) -> Result<Owner, String> {
+fn read_owner(tables: &Tables<'_>, effect_source_row: usize) -> Result<Owner, String> {
     let row = tables.row("GrantedEffects", effect_source_row)?;
     let primary = resolve(tables, &row["StatSet"])
         .map_err(|e| format!("GrantedEffects/{effect_source_row}.StatSet: {e}"))?;
@@ -326,7 +296,6 @@ pub(super) fn read_owner(tables: &Tables<'_>, effect_source_row: usize) -> Resul
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| format!("GrantedEffects/{effect_source_row}.AdditionalStatSets: {e}"))?;
     Ok(Owner {
-        effect_source_row,
         primary,
         additional,
     })
@@ -566,10 +535,9 @@ mod tests {
             ),
         ]);
         VerifiedFacts {
-            root: PathBuf::new(),
+            root: std::path::PathBuf::new(),
             manifest: json!({}),
             manifest_bytes: Vec::new(),
-            bytes: BTreeMap::new(),
             documents: docs,
         }
     }
