@@ -952,7 +952,9 @@ pub(crate) fn filter_item_parseable(
     // The dedicated reader of one original line (a dedicated consumer's text,
     // a gem property bonus, or half of a dedicated wrapped pair).
     let reader_of = |text: &String| -> Option<&'static str> {
-        if dedicated_texts.contains(text) {
+        if pobr_item::calculation::resistance_magnitude(text).is_some() {
+            Some("explicit resistance affix rolls (item calculation)")
+        } else if dedicated_texts.contains(text) {
             Some(dedicated_reader)
         } else if parse_gem_property_bonus(text).is_some() {
             Some(GEM_PROPERTY_READER)
