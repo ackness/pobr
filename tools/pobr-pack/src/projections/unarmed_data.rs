@@ -87,7 +87,7 @@ fn validate_policy(policy: &Policy) -> Result<(), String> {
     Ok(())
 }
 
-fn load_verified_character_metadata(
+pub(crate) fn load_verified_character_metadata(
     facts: &VerifiedFacts,
     metadata_path: &Path,
 ) -> Result<Value, String> {
@@ -98,53 +98,58 @@ fn load_verified_character_metadata(
 
     require(
         manifest_doc["format"] == "repoe-native-metadata/v1",
-        "unarmed-data: invalid character metadata manifest format",
+        "character metadata: invalid manifest format",
     )?;
     require(
         metadata_doc["format"] == "repoe-native-metadata-archive/v1",
-        "unarmed-data: invalid character metadata archive format",
+        "character metadata: invalid archive format",
     )?;
     let fp = &manifest_doc["files"]["metadata.json"];
     require(
         fp["bytes"] == json!(metadata_bytes.len())
             && fp["sha256"] == json!(sha256_hex(&metadata_bytes)),
-        "unarmed-data: character metadata.json fingerprint mismatch",
+        "character metadata: metadata.json fingerprint mismatch",
     )?;
     for key in ["game", "game_patch", "realm"] {
         require(
             manifest_doc["source_identity"][key] == facts.manifest["source_identity"][key],
-            &format!("unarmed-data: character metadata source identity mismatch on {key}"),
+            &format!("character metadata: source identity mismatch on {key}"),
         )?;
     }
     Ok(metadata_doc)
 }
 
-fn extract_unarmed_crit_fraction(metadata_doc: &Value) -> Result<f64, String> {
+pub(crate) fn extract_plain_character_ot_i32(
+    metadata_doc: &Value,
+    key: &str,
+) -> Result<i32, String> {
     let assignments = metadata_doc["files"][CHARACTER_OT]["assignments"]
         .as_array()
-        .ok_or_else(|| format!("unarmed-data: missing {CHARACTER_OT} assignments"))?;
+        .ok_or_else(|| format!("character metadata: missing {CHARACTER_OT} assignments"))?;
     let matches: Vec<&Value> = assignments
         .iter()
         .filter(|a| {
-            a["key_raw"].as_str() == Some(UNARMED_CRIT_KEY)
-                && a["plain_stats_scope"].as_bool() == Some(true)
+            a["key_raw"].as_str() == Some(key) && a["plain_stats_scope"].as_bool() == Some(true)
         })
         .collect();
     let [entry] = matches.as_slice() else {
         return Err(format!(
-            "unarmed-data: expected exactly one plain-Stats {UNARMED_CRIT_KEY} in {CHARACTER_OT}, found {}",
+            "character metadata: expected exactly one plain-Stats {key} in {CHARACTER_OT}, found {}",
             matches.len()
         ));
     };
     let raw = entry["value_raw"]
         .as_str()
-        .ok_or("unarmed-data: unarmed_base_critical_strike_chance missing value_raw string")?;
-    let basis_points = raw
-        .parse::<u32>()
-        .map_err(|_| format!("unarmed-data: invalid integer {UNARMED_CRIT_KEY}={raw:?}"))?;
+        .ok_or_else(|| format!("character metadata: {key} missing value_raw string"))?;
+    raw.parse::<i32>()
+        .map_err(|_| format!("character metadata: invalid integer {key}={raw:?}"))
+}
+
+fn extract_unarmed_crit_fraction(metadata_doc: &Value) -> Result<f64, String> {
+    let basis_points = extract_plain_character_ot_i32(metadata_doc, UNARMED_CRIT_KEY)?;
     require(
-        basis_points <= 10_000,
-        &format!("unarmed-data: {UNARMED_CRIT_KEY}={basis_points} exceeds 10000 basis points"),
+        (0..=10_000).contains(&basis_points),
+        &format!("unarmed-data: {UNARMED_CRIT_KEY}={basis_points} out of 0..=10000 basis points"),
     )?;
     Ok(f64::from(basis_points) / 10_000.0)
 }

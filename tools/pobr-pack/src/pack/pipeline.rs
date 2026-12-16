@@ -305,16 +305,23 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
         )?,
         args.strict && cross_major_compat,
     )?;
+    let character_metadata = resolve_required_path(
+        None,
+        facts_root.path(),
+        &[
+            "characters/metadata/metadata.json",
+            "facts/characters/metadata/metadata.json",
+        ],
+        "characters/metadata/metadata.json",
+    )?;
     record_domain(
         &mut snapshot,
         &mut coverage_issues,
         "runtime-constants",
         ordinary_facts::run_runtime_constants(
             &mut facts,
-            &CodecArgs::from_paths(
-                legacy_data_dir.join("manifest.json"),
-                policies.join("runtime-constants.json"),
-            )?,
+            &character_metadata,
+            &policies.join("runtime-constants.json"),
         )?,
     )?;
 
@@ -572,15 +579,6 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
         item_class_bytes,
     )?;
 
-    let character_metadata = resolve_required_path(
-        None,
-        facts_root.path(),
-        &[
-            "characters/metadata/metadata.json",
-            "facts/characters/metadata/metadata.json",
-        ],
-        "characters/metadata/metadata.json",
-    )?;
     let unarmed_bytes = projections::unarmed_data::project(
         &mut facts,
         &character_metadata,

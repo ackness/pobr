@@ -1,6 +1,7 @@
 //! `base/character_constants.json` loader (character level/attribute-derived
-//! constants, values migrated out of `pobr-core::character`, sourced from
-//! PoB2's `data.characterConstants`).
+//! constants assembled by `tools/pobr-pack` from `GameConstants` and
+//! `Metadata/Characters/Character.ot` bindings over PoBR-owned defaults in
+//! `rules/policies/runtime-constants.json`).
 
 use pobr_data::catalog::character_constants::CharacterConstantsDef;
 

@@ -434,10 +434,11 @@ pub(crate) fn run_boss_poise(
 
 pub(crate) fn run_runtime_constants(
     facts: &mut VerifiedFacts,
-    codec: &CodecArgs,
+    character_metadata_path: &Path,
+    policy_path: &Path,
 ) -> Result<DomainOutput, String> {
     facts.ensure_tables(&runtime_constants::TABLES)?;
-    let converted = runtime_constants::convert(facts, codec)?;
+    let converted = runtime_constants::convert(facts, character_metadata_path, policy_path)?;
     let files = converted
         .base
         .into_iter()
