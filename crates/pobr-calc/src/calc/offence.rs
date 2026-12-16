@@ -224,7 +224,7 @@ impl ResistanceResolution {
             None => steps.scaled(self.base, self.flat, self.inc, self.more),
         }
         if steps.current() != self.total {
-            steps.set(FormulaOp::Round, 0.0, self.total);
+            steps.set(FormulaOp::Truncate, 0.0, self.total);
         }
         steps.at_most(FormulaOp::Cap, self.max);
         steps.at_least(self.floor);
@@ -506,7 +506,52 @@ pub(crate) struct SharedResistance {
     pub(crate) max: f64,
 }
 
-fn shared_fire_resistance(db: &ModDb, cfg: &CalcConfig, element: &str) -> SharedResistance {
+/// Evaluates the Fire Resistance modifiers that Smith of Kitava's Coal Stoker
+/// (`modifiers_to_fire_resistance_also_apply_to_cold_lightning_resistance_at_%_value`)
+/// shares with Cold or Lightning Resistance, scaling active `BASE`/`INC` values
+/// by the configured share while keeping inactive rows visible for breakdowns.
+pub(crate) fn shared_fire_resistance_rows<'a>(
+    db: &'a ModDb,
+    cfg: &CalcConfig,
+    element: &str,
+) -> Vec<crate::ModEvaluation<'a>> {
+    if !matches!(element, "Cold" | "Lightning") {
+        return Vec::new();
+    }
+    let rate = db.sum_by_name(
+        ModType::Base,
+        cfg,
+        &["FireResistanceAlsoGrantsColdAndLightning"],
+    ) / 100.0;
+    if rate <= 0.0 {
+        return Vec::new();
+    }
+    db.evaluate_names_by_name(cfg, &["FireResistance", "FireResist"])
+        .into_iter()
+        .filter(|row| matches!(row.modifier.mod_type, ModType::Base | ModType::Inc))
+        .filter(|row| {
+            row.modifier.origin.as_ref().is_none_or(|origin| {
+                origin.source_id.id != crate::calc::constants::RESISTANCE_PENALTY_SOURCE
+            })
+        })
+        .filter(|row| {
+            row.modifier.expanded_from
+                != Some(crate::model::modifier::ModExpansion::AllElementalResistance)
+        })
+        .map(|mut row| {
+            if row.active {
+                row.value = row.value.map(|v| v * rate);
+            }
+            row
+        })
+        .collect()
+}
+
+pub(crate) fn shared_fire_resistance(
+    db: &ModDb,
+    cfg: &CalcConfig,
+    element: &str,
+) -> SharedResistance {
     let mut shared = SharedResistance {
         flat: 0.0,
         inc: 0.0,
@@ -515,10 +560,20 @@ fn shared_fire_resistance(db: &ModDb, cfg: &CalcConfig, element: &str) -> Shared
     if !matches!(element, "Cold" | "Lightning") {
         return shared;
     }
-    let total = |names: &[&str], mod_type: ModType| -> f64 {
-        db.evaluate_names_by_name(cfg, names)
+    for row in shared_fire_resistance_rows(db, cfg, element) {
+        if let Some(value) = row.active.then_some(row.value).flatten() {
+            match row.modifier.mod_type {
+                ModType::Base => shared.flat += value,
+                ModType::Inc => shared.inc += value,
+                _ => {}
+            }
+        }
+    }
+    if db.flag(cfg, "MaximumFireResistanceAlsoGrantsColdAndLightning") {
+        shared.max = db
+            .evaluate_names_by_name(cfg, &["MaximumFireResistance", "FireResistMax"])
             .into_iter()
-            .filter(|row| row.active && row.modifier.mod_type == mod_type)
+            .filter(|row| row.active && row.modifier.mod_type == ModType::Base)
             .filter(|row| {
                 row.modifier.origin.as_ref().is_none_or(|origin| {
                     origin.source_id.id != crate::calc::constants::RESISTANCE_PENALTY_SOURCE
@@ -529,20 +584,7 @@ fn shared_fire_resistance(db: &ModDb, cfg: &CalcConfig, element: &str) -> Shared
                     != Some(crate::model::modifier::ModExpansion::AllElementalResistance)
             })
             .filter_map(|row| row.value)
-            .sum()
-    };
-    let rate = db.sum_by_name(
-        ModType::Base,
-        cfg,
-        &["FireResistanceAlsoGrantsColdAndLightning"],
-    ) / 100.0;
-    if rate > 0.0 {
-        let fire = ["FireResistance", "FireResist"];
-        shared.flat = total(&fire, ModType::Base) * rate;
-        shared.inc = total(&fire, ModType::Inc) * rate;
-    }
-    if db.flag(cfg, "MaximumFireResistanceAlsoGrantsColdAndLightning") {
-        shared.max = total(&["MaximumFireResistance", "FireResistMax"], ModType::Base);
+            .sum();
     }
     shared
 }

@@ -156,13 +156,14 @@ export type BreakdownFormulaStep = {
  * `base` / `flat` / `enemy_flat` / `converted` / `increased` / `more` / `added_time` /
  * `action_speed` / `override` / `cap` / `cooldown_cap` /
  * `server_tick_cap` / `floor` / `bonus_to_multiplier` / `gear_adjusted` /
- * `gained` / `slot_scaled` / `flat_after` / `round` / `hit_chance` /
+ * `gained` / `slot_scaled` / `flat_after` / `round` / `truncate` / `hit_chance` /
  * `lucky` / `bifurcate` / `inevitable` / `inevitable_penalty` /
  * `bifurcate_bonus` / `enemy_increased` / `accuracy_rating` /
  * `vs_evasion` / `always_hits` / `enemy_block` / `non_crit_hit` /
  * `crit_hits` / `average_hit` / `enemy_mitigation` / `uses_per_second` /
  * `chance_to_hit` / `dps_multiplier` / `skill_dot` / `poison_dps` /
- * `ignite_dps` / `bleed_dps` / `hit_dps` / `dot_dps` / `ailment_source` /
+ * `ignite_dps` / `bleed_dps` / `hit_dps` / `dot_dps` /
+ * `culling_strike` / `enemy_life_reservation` / `ailment_source` /
  * `per_second` / `active_stacks` / `chance_to_apply` / `ailment_effect` /
  * `ailment_rate` / `enemy_increase_added` / `never_crit` /
  * `no_crit_bonus` / `main_hand` / `off_hand_average` / `off_hand_added` /
@@ -348,7 +349,7 @@ missing_source: string | null, events_per_second: number, energy_per_event: numb
  */
 rate_multiplier: number, };
 
-export type FormulaOp = "base" | "flat" | "enemy_flat" | "converted" | "increased" | "more" | "added_time" | "action_speed" | "override" | "cap" | "cooldown_cap" | "server_tick_cap" | "floor" | "bonus_to_multiplier" | "gear_adjusted" | "gained" | "slot_scaled" | "flat_after" | "round" | "hit_chance" | "lucky" | "bifurcate" | "inevitable" | "inevitable_penalty" | "bifurcate_bonus" | "enemy_increased" | "accuracy_rating" | "vs_evasion" | "always_hits" | "enemy_block" | "non_crit_hit" | "crit_hits" | "average_hit" | "enemy_mitigation" | "uses_per_second" | "chance_to_hit" | "dps_multiplier" | "skill_dot" | "poison_dps" | "ignite_dps" | "bleed_dps" | "hit_dps" | "dot_dps" | "ailment_source" | "per_second" | "active_stacks" | "chance_to_apply" | "ailment_effect" | "ailment_rate" | "enemy_increase_added" | "never_crit" | "no_crit_bonus" | "main_hand" | "off_hand_average" | "off_hand_added" | "off_hand_either" | "off_hand_alternating" | "reload" | "energy_trigger" | "hit_interval" | "channel_attack_time" | "channel_maximum_stages" | "channel_default_stages" | "channel_requested_stages" | "channel_stages" | "channel_time" | "channel_release" | "stronger_hand" | "stronger_share" | "weaker_hand";
+export type FormulaOp = "base" | "flat" | "enemy_flat" | "converted" | "increased" | "more" | "added_time" | "action_speed" | "override" | "cap" | "cooldown_cap" | "server_tick_cap" | "floor" | "bonus_to_multiplier" | "gear_adjusted" | "gained" | "slot_scaled" | "flat_after" | "round" | "truncate" | "hit_chance" | "lucky" | "bifurcate" | "inevitable" | "inevitable_penalty" | "bifurcate_bonus" | "enemy_increased" | "accuracy_rating" | "vs_evasion" | "always_hits" | "enemy_block" | "non_crit_hit" | "crit_hits" | "average_hit" | "enemy_mitigation" | "uses_per_second" | "chance_to_hit" | "dps_multiplier" | "skill_dot" | "poison_dps" | "ignite_dps" | "bleed_dps" | "hit_dps" | "dot_dps" | "culling_strike" | "enemy_life_reservation" | "ailment_source" | "per_second" | "active_stacks" | "chance_to_apply" | "ailment_effect" | "ailment_rate" | "enemy_increase_added" | "never_crit" | "no_crit_bonus" | "main_hand" | "off_hand_average" | "off_hand_added" | "off_hand_either" | "off_hand_alternating" | "reload" | "energy_trigger" | "hit_interval" | "channel_attack_time" | "channel_maximum_stages" | "channel_default_stages" | "channel_requested_stages" | "channel_stages" | "channel_time" | "channel_release" | "stronger_hand" | "stronger_share" | "weaker_hand";
 
 export type FullDpsOutput = { dps: number, dot_dps: number, skills: Array<FullDpsSkill>, };
 
