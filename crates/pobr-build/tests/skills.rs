@@ -231,5 +231,7 @@ mod combo;
 #[path = "skills/remnant_pickup.rs"]
 mod remnant_pickup;
 
+#[path = "skills/mods23_generic_passives.rs"]
+mod mods23_generic_passives;
 #[path = "skills/native_passive_stats.rs"]
 mod native_passive_stats;

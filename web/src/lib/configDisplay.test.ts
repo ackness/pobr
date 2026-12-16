@@ -74,6 +74,9 @@ test('season 1.0 combat inputs have zh-CN and zh-TW labels and help', () => {
     ['availableNightguard', '可用夜幕守护（Nightguard）', '可用夜幕守護（Nightguard）'],
     ['conditionEnemyNearMarkedEnemy', '此敌人是否位于另一名你标记的敌人附近？', '此敵人是否位於另一名你標記的敵人附近？'],
     ['conditionUsedCharmRecently', '近期使用过咒符？', '近期使用過護符？'],
+    ['multiplierSacrificialFlame', '献祭之火层数', '獻祭之火層數'],
+    ['killingBlowOverkillDamage', '最后一击的溢出伤害', '最後一擊的溢出傷害'],
+    ['killingBlowEnemyDecay', '最后一击时敌人的朽坏值', '最後一擊時敵人的衰敗值'],
   ] as const) {
     const option = { var: variable, label: `English ${variable}` };
     expect(configLabel('en-US', option)).toBe(`English ${variable}`);

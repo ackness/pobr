@@ -415,7 +415,8 @@ pub fn perform(env: &mut Env) -> Result<(), CalcError> {
         env.player.output.curse_slots = curse.curse_slots.clone();
     }
     env.player.breakdown = BreakdownTable::from_steps(output.breakdown);
-    let enemy_accuracy = super::setup_env::enemy_accuracy(&env.enemy, &env.cfg);
+    let enemy_accuracy =
+        super::setup_env::enemy_accuracy_for_player(&env.enemy, &env.player.mod_db, &env.cfg);
     calc_defence(&mut env.player, &env.cfg, enemy_accuracy);
     super::armour_break::player_armour_break(env);
 
@@ -2429,6 +2430,9 @@ fn fill_skill_mechanics(env: &mut Env) {
     env.player.output.chain_max = behaviors.chain;
     env.player.output.split_count = behaviors.split;
     env.player.output.bounce_count = behaviors.bounce;
+    env.player.output.terrain_chain_chance = behaviors.terrain_chain_chance;
+    env.player.output.detonation_time = super::skill_mechanics::calc_detonation_time(db, cfg);
+    env.player.output.melee_strike_range = super::skill_mechanics::calc_melee_strike_range(env);
 
     let durations = super::skill_mechanics::skill_durations(db, &env.enemy.mod_db, cfg);
     env.player.output.duration = durations.primary;

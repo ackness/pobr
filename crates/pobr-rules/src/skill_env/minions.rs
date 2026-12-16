@@ -694,6 +694,7 @@ pub fn spawn_minions(
                             attack_rate: Some(weapon.attack_rate),
                             crit_chance: weapon.crit_chance,
                             flags: weapon.flags,
+                            range: weapon.range,
                         }),
                     },
                 );

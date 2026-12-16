@@ -93,6 +93,26 @@ pub fn enemy_accuracy(enemy: &Actor, cfg: &CalcConfig) -> f64 {
     enemy_rating(enemy, cfg, "Accuracy", enemy.base.accuracy)
 }
 
+/// The enemy's Accuracy Rating against a defending actor, applying the distance
+/// falloff penalty when the defender has `EnemyAccuracyDistancePenalty` (Stay
+/// Light, Use Cover / Vigilant View) and an enemy distance is configured.
+pub fn enemy_accuracy_for_player(enemy: &Actor, player_db: &ModDb, cfg: &CalcConfig) -> f64 {
+    let mut accuracy = enemy_accuracy(enemy, cfg);
+    if player_db.flag(cfg, "EnemyAccuracyDistancePenalty")
+        && !enemy.mod_db.flag(cfg, "NoAccuracyDistancePenalty")
+        && let Some(distance) = cfg.skill_distance
+    {
+        let game = cfg.constants.game();
+        let span = game.accuracy_falloff_end - game.accuracy_falloff_start;
+        if span > 0.0 && distance > game.accuracy_falloff_start {
+            let t = ((distance - game.accuracy_falloff_start) / span).clamp(0.0, 1.0);
+            let factor = (1.0 - t * game.max_accuracy_range_penalty / 100.0).max(0.0);
+            accuracy *= factor;
+        }
+    }
+    accuracy
+}
+
 fn enemy_rating(enemy: &Actor, cfg: &CalcConfig, name: &str, scalar: f64) -> f64 {
     let names = [name];
     let db = &enemy.mod_db;

@@ -20347,7 +20347,7 @@
     },
     {
       "id": "global_ignite_spread",
-      "pattern": "^ignites you inflict spread to other enemies that\\s+stay within (\\d+(?:\\.\\d+)?) metres for (\\d+(?:\\.\\d+)?) seconds?$",
+      "pattern": "^ignites you inflict spread to other enemies that\\s+stay within (\\d+(?:\\.\\d+)?) metres? for (\\d+(?:\\.\\d+)?) seconds?$",
       "mods": [
         {
           "name": "IgniteSpreadDelay",
@@ -20530,6 +20530,472 @@
       "examples": [
         "Has +3 to Evasion Rating per 2 player levels",
         "Has +1 to maximum Energy Shield per 2 player levels"
+      ]
+    },
+    {
+      "id": "oath_of_the_brotherhood_collect_remnants_stealth",
+      "pattern": "^collect all remnants in your presence when stealth breaks$",
+      "mods": [],
+      "batch": "S0",
+      "verified": false,
+      "game_source": "PassiveSkills.criticals29; Stats.collect_all_remnants_in_presence_when_losing_stealth",
+      "source_note": "Spatial auto-collection convenience when Stealth breaks; remnant pickup frequency is configured explicitly via remnantPickupsPerSecond and cannot be inferred from stealth transitions.",
+      "examples": [
+        "Collect all Remnants in your Presence when Stealth breaks"
+      ]
+    },
+    {
+      "id": "decimating_strike",
+      "pattern": "^decimating strike$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "PassiveSkills.AscendancyMercenary2Notable2; Stats.decimating_strike",
+      "source_note": "Randomly removes 5%-30% of an enemy's maximum Life on the opening hit against a Full Life target; purely random opening-blow damage is not modelled in static DPS.",
+      "examples": [
+        "Decimating Strike"
+      ]
+    },
+    {
+      "id": "amanamus_gaze_exclusive_movement_speed",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% increased movement speed per 15 spirit, up to a maximum of 40%\\s+other modifiers to movement speed except for sprinting do not apply$",
+      "mods": [
+        {
+          "name": "MovementSpeed",
+          "type": "INC",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "PerStat",
+              "stat": "Spirit",
+              "div": 15
+            },
+            {
+              "type": "GlobalLimit",
+              "globalLimit": 40,
+              "globalLimitKey": "AmanamusGazeMovementSpeed"
+            }
+          ]
+        },
+        {
+          "name": "MovementSpeedExclusive",
+          "type": "FLAG",
+          "value": true
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "differs",
+      "game_source": "Stats.abyss_socketable_movement_speed_is_only_base_+%_per_15_spirit_up_to_+40%; Amanamu's Gaze",
+      "source_note": "Grants Spirit-scaled Movement Speed capped at 40% total (even when scaled by socketed augment effect) while excluding all other Movement Speed modifiers except Sprinting. Paired by join_known_wrapped_modifiers so both lines share the same origin.",
+      "examples": [
+        "1% increased Movement Speed per 15 Spirit, up to a maximum of 40%\nOther Modifiers to Movement Speed except for Sprinting do not apply"
+      ]
+    },
+    {
+      "id": "queen_of_the_forest_exclusive_movement_speed",
+      "pattern": "^increases movement speed by (\\d+(?:\\.\\d+)?)%, plus (\\d+(?:\\.\\d+)?)% per (\\d+(?:\\.\\d+)?) evasion rating, up to a maximum of (\\d+(?:\\.\\d+)?)%\\s+other modifiers to movement speed except for sprinting do not apply$",
+      "mods": [
+        {
+          "name": "QueenOfTheForestMovementSpeedBase",
+          "type": "BASE",
+          "value": "$1"
+        },
+        {
+          "name": "QueenOfTheForestMovementSpeedPerStep",
+          "type": "BASE",
+          "value": "$2"
+        },
+        {
+          "name": "QueenOfTheForestEvasionDivisor",
+          "type": "BASE",
+          "value": "$3"
+        },
+        {
+          "name": "QueenOfTheForestMovementSpeedCap",
+          "type": "BASE",
+          "value": "$4"
+        },
+        {
+          "name": "MovementSpeedExclusive",
+          "type": "FLAG",
+          "value": true
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Stats.movement_speed_is_only_base_+1%_per_x_evasion_rating; Queen of the Forest",
+      "source_note": "Grants base plus Evasion-scaled Movement Speed up to the stated cap while excluding all other Movement Speed modifiers except Sprinting. Evaluated in calc::sidebar after final Evasion Rating.",
+      "examples": [
+        "Increases Movement Speed by 25%, plus 1% per 500 Evasion Rating, up to a maximum of 75%\nOther Modifiers to Movement Speed except for Sprinting do not apply"
+      ]
+    },
+    {
+      "id": "overkill_damage_to_nearby_enemies",
+      "pattern": "^deal (\\d+(?:\\.\\d+)?)% of overkill damage to enemies within (\\d+(?:\\.\\d+)?) metres? of the enemy killed$",
+      "mods": [
+        {
+          "name": "OverkillDamageToNearbyPercent",
+          "type": "BASE",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Stats.overkill_damage_%_to_nearby_enemies; Trampletoe",
+      "source_note": "Computes killing-blow overkill splash damage from the user-configured killingBlowOverkillDamage input in calc::combat_effects::killing_blow without inventing overkill amounts.",
+      "examples": [
+        "Deal 30% of Overkill damage to enemies within 2 metres of the enemy killed"
+      ]
+    },
+    {
+      "id": "prized_pain_melee_thorns_chance",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% chance to deal your thorns damage to enemies you hit(?: with (?:melee attacks|parry))?$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Stats.melee_attack_deal_thorns_damage_chance_%_on_hit; Prized Pain",
+      "source_note": "BuildEventKind::Thorns computes defensive Thorns hit damage, but offensive melee-hit Thorns triggers are not yet integrated into the attack hit pipeline.",
+      "examples": [
+        "15% chance to deal your Thorns Damage to Enemies you Hit with Melee Attacks"
+      ]
+    },
+    {
+      "id": "gem_studded_heading",
+      "pattern": "^for each colour of socketed support gem that is most numerous, gain:$",
+      "mods": [],
+      "batch": "S0",
+      "verified": false,
+      "game_source": "PassiveSkills.AscendancyMercenary3Notable3 (Gem Studded)",
+      "source_note": "Pure introductory heading for Gem Studded; all three colour-conditioned bullet effects are parsed and calculated separately. Overrides special_vendor empty entry.",
+      "examples": [
+        "For each colour of Socketed Support Gem that is most numerous, gain:"
+      ]
+    },
+    {
+      "id": "grants_sands_of_time",
+      "pattern": "^grants sands of time$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "PassiveSkills.AscendancySorceress2Notable8 (Quicksand Hourglass)",
+      "source_note": "Sands of Time alternating Cast Speed / Area of Effect peak values and cycle duration are absent from exported game data.",
+      "examples": [
+        "Grants Sands of Time"
+      ]
+    },
+    {
+      "id": "sand_disk_travel_distance",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% (?:increased|reduced) sand disk travel distance$",
+      "mods": [],
+      "batch": "S0",
+      "verified": false,
+      "game_source": "Stats.sand_disk_movement_speed_+%; Dekhara Swiftness",
+      "source_note": "Sand Disk travel distance does not affect any calculated damage, speed, area, or defensive output.",
+      "examples": [
+        "20% increased Sand Disk Travel Distance",
+        "30% reduced Sand Disk Travel Distance"
+      ]
+    },
+    {
+      "id": "runic_meridians_additional_sockets_heading",
+      "pattern": "^additional rune-only sockets:$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "PassiveSkills.AscendancyMonk1Notable5; Stats.enable_chakras",
+      "source_note": "Character body-tattoo rune sockets are not represented in the Build model. Overrides special_vendor empty entry.",
+      "examples": [
+        "additional Rune-only sockets:"
+      ]
+    },
+    {
+      "id": "way_of_the_stonefist_transform_first",
+      "pattern": "^gloves you equip have their base type transformed to fists of stone while equipped, and$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "PassiveSkills.AscendancyMonk1Notable8; Stats.ascendancy_hand_wraps",
+      "source_note": "Imported builds already carry transformed Fists of Stone item text; live transformation of arbitrary gloves lacks a transformation table in game data.",
+      "examples": [
+        "Gloves you equip have their Base Type transformed to Fists of Stone while equipped, and"
+      ]
+    },
+    {
+      "id": "way_of_the_stonefist_transform_second",
+      "pattern": "^their explicit modifiers are transformed into more powerful related modifiers$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "PassiveSkills.AscendancyMonk1Notable8; Stats.ascendancy_hand_wraps",
+      "source_note": "Imported builds already carry transformed Fists of Stone item text; live transformation of arbitrary gloves lacks a transformation table in game data.",
+      "examples": [
+        "their Explicit Modifiers are transformed into more powerful related Modifiers"
+      ]
+    },
+    {
+      "id": "the_natural_order_capture_unique_beasts",
+      "pattern": "^tame beast can capture unique beasts$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "PassiveSkills.AscendancyHuntress2Notable7; Stats.tame_beast_can_target_unique_beasts",
+      "source_note": "Unique Tamed Beast monster definitions are not catalogued in game data.",
+      "examples": [
+        "Tame Beast can capture Unique Beasts"
+      ]
+    },
+    {
+      "id": "the_natural_order_unique_tamed_beast_limit",
+      "pattern": "^can have up to one unique tamed beast summoned$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "PassiveSkills.AscendancyHuntress2Notable7; Stats.tame_beast_can_target_unique_beasts",
+      "source_note": "Unique Tamed Beast monster definitions are not catalogued in game data.",
+      "examples": [
+        "Can have up to one Unique Tamed Beast summoned"
+      ]
+    },
+    {
+      "id": "the_natural_order_unique_tamed_beast_movement_speed",
+      "pattern": "^unique tamed beasts have (\\d+(?:\\.\\d+)?)% (?:increased|reduced) movement speed$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "PassiveSkills.AscendancyHuntress2Notable7 (The Natural Order)",
+      "source_note": "Unique Tamed Beast monster definitions are not catalogued and minion movement speed is not an output.",
+      "examples": [
+        "Unique Tamed Beasts have 30% increased movement speed"
+      ]
+    },
+    {
+      "id": "the_natural_order_unique_tamed_beast_azmeri_spirit",
+      "pattern": "^unique tamed beasts are possessed by random azmeri spirits, changing every (?:\\d+(?:\\.\\d+)? seconds?|second)$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "PassiveSkills.AscendancyHuntress2Notable7; Stats.tamed_beasts_randomly_possessed_every_x_ms",
+      "source_note": "Randomly rotating Azmeri Spirit possession on Unique Tamed Beasts cannot be statically determined and Unique Tamed Beast definitions are absent.",
+      "examples": [
+        "Unique Tamed Beasts are Possessed by random Azmeri Spirits, changing every 20 seconds"
+      ]
+    },
+    {
+      "id": "necrolyte_decay_transfer_on_kill",
+      "pattern": "^enemies you kill inflict (\\d+(?:\\.\\d+)?)% of their decay on another enemy within (\\d+(?:\\.\\d+)?) metres?$",
+      "mods": [
+        {
+          "name": "DecayTransferOnKillPercent",
+          "type": "BASE",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "PassiveSkills.decay1 (Necrolyte); Stats.inflict_%_of_killed_targets_decay_to_another_target",
+      "source_note": "Computes Decay transferred on kill from the user-configured killingBlowEnemyDecay input in calc::combat_effects::killing_blow.",
+      "examples": [
+        "Enemies you Kill inflict 20% of their Decay on another enemy within 3 metres"
+      ]
+    },
+    {
+      "id": "ignore_glove_attribute_requirements",
+      "pattern": "^ignore attribute requirements to equip gloves$",
+      "mods": [
+        {
+          "name": "IgnoreGloveAttributeRequirements",
+          "type": "FLAG",
+          "value": true
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "PassiveSkills.AscendancyMonk1Notable8 (Way of the Stonefist); Stats.ignore_attribute_requirements_for_gloves",
+      "source_note": "Consumed by attribute requirement checks and per-slot requirement multipliers to omit the Gloves slot.",
+      "examples": [
+        "Ignore Attribute Requirements to equip Gloves"
+      ]
+    },
+    {
+      "id": "storms_recollection_remnant_reappear",
+      "pattern": "^remnants you create reappear once, (\\d+(?:\\.\\d+)?) seconds? after being collected$",
+      "mods": [
+        {
+          "name": "CreatedRemnantReappearCount",
+          "type": "BASE",
+          "value": 1
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "PassiveSkills.AscendancySorceress1Notable9 (Storm's Recollection); Stats.remnants_you_create_reappear_X_ms_after_being_collected",
+      "source_note": "Each created Remnant can be collected one additional time after reappearing; scales CreatedRemnantPotentialEffectGrantsPerUse in calc::remnant_pickup.",
+      "examples": [
+        "Remnants you create reappear once, 3 seconds after being collected"
+      ]
+    },
+    {
+      "id": "price_of_power_more",
+      "pattern": "^spells which do not already consume power charges consume a power charge if able to deal (\\d+(?:\\.\\d+)?)% more damage$",
+      "mods": [
+        {
+          "name": "Damage",
+          "type": "MORE",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "SkillType",
+              "skillType": "Spell"
+            },
+            {
+              "type": "SkillType",
+              "skillType": "SkillConsumesPowerChargesOnUse",
+              "neg": true
+            },
+            {
+              "type": "MultiplierThreshold",
+              "var": "RemovablePowerCharge",
+              "threshold": 1
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "PassiveSkills.AscendancyWitch3Notable7 (Price of Power)",
+      "source_note": "Applies multiplicative damage to Spells that do not already consume Power Charges on use when a removable Power Charge is available (respects usePowerCharges and CannotConsumeCharges).",
+      "examples": [
+        "Spells which do not already consume Power Charges consume a Power Charge if able to deal 40% more Damage"
+      ]
+    },
+    {
+      "id": "price_of_power_less",
+      "pattern": "^spells which do not already consume power charges consume a power charge if able to deal (\\d+(?:\\.\\d+)?)% less damage$",
+      "mods": [
+        {
+          "name": "Damage",
+          "type": "MORE",
+          "value": {
+            "ref": "$1",
+            "ops": [
+              {
+                "negate": {}
+              }
+            ]
+          },
+          "tags": [
+            {
+              "type": "SkillType",
+              "skillType": "Spell"
+            },
+            {
+              "type": "SkillType",
+              "skillType": "SkillConsumesPowerChargesOnUse",
+              "neg": true
+            },
+            {
+              "type": "MultiplierThreshold",
+              "var": "RemovablePowerCharge",
+              "threshold": 1
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "PassiveSkills.AscendancyWitch3Notable7 (Price of Power)",
+      "source_note": "Negative counterpart of price_of_power_more.",
+      "examples": [
+        "Spells which do not already consume Power Charges consume a Power Charge if able to deal 40% less Damage"
+      ]
+    },
+    {
+      "id": "bejewelled_dummy_display",
+      "pattern": "^bejewelled$",
+      "mods": [],
+      "batch": "S0",
+      "verified": false,
+      "game_source": "Stats.dummy_display_stat_bejewelled_base",
+      "source_note": "Pure item display keyword indicating a Jewel socket on the item base; socketed Jewels are parsed separately.",
+      "examples": [
+        "Bejewelled"
+      ]
+    },
+    {
+      "id": "non_fire_damage_taken_as_fire",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% of non-fire damage is taken as fire damage$",
+      "mods": [
+        {
+          "name": "PhysicalDamageTakenAsFire",
+          "type": "BASE",
+          "value": "$1"
+        },
+        {
+          "name": "ColdDamageTakenAsFire",
+          "type": "BASE",
+          "value": "$1"
+        },
+        {
+          "name": "LightningDamageTakenAsFire",
+          "type": "BASE",
+          "value": "$1"
+        },
+        {
+          "name": "ChaosDamageTakenAsFire",
+          "type": "BASE",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Stats.all_damage_taken_%_as_fire_damage; Xoph's Blood",
+      "source_note": "Shifts Physical, Cold, Lightning, and Chaos damage taken into Fire damage in calc::taken and calc::recovery.",
+      "examples": [
+        "16% of Non-Fire Damage is taken as Fire damage"
+      ]
+    },
+    {
+      "id": "gain_damage_as_extra_fire_per_sacrificial_flame",
+      "pattern": "^gain (\\d+(?:\\.\\d+)?)% of damage as extra fire damage per sacrificial flame$",
+      "mods": [
+        {
+          "name": "DamageGainAsFire",
+          "type": "BASE",
+          "value": "$1",
+          "tags": [
+            {
+              "type": "Multiplier",
+              "var": "SacrificialFlame"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Stats.non_skill_base_all_damage_%_to_gain_as_fire_per_sacrificial_flame; Oro's Sacrifice",
+      "source_note": "Scales extra Fire damage gained from all damage types by the configured SacrificialFlame stack count.",
+      "examples": [
+        "Gain 10% of Damage as Extra Fire Damage per Sacrificial Flame"
       ]
     }
   ]

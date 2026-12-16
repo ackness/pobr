@@ -1078,6 +1078,23 @@ fn stage_build_view<'a>(build: &'a Build, data: &BuildData) -> Cow<'a, Build> {
             build.to_mut().items.remove(&slot);
         }
     }
+    // Lord of the Wilds (passive_keystone_lord_of_the_wilds): a non-Unique
+    // Sceptre in Weapon2 is only permitted alongside a Talisman in Weapon1 when
+    // the keystone is allocated.
+    if build
+        .items
+        .get(&EquipmentSlot::Weapon1)
+        .and_then(|item| data.base_item(&item.base.to_string()))
+        .is_some_and(|base| base.item_class == "Talisman")
+        && let Some(offhand) = build.items.get(&EquipmentSlot::Weapon2)
+        && data
+            .base_item(&offhand.base.to_string())
+            .is_some_and(|base| base.item_class == "Sceptre")
+        && (!lord_of_the_wilds_unlocked(&build, data)
+            || offhand.rarity == pobr_data::item::ItemRarity::Unique)
+    {
+        build.to_mut().items.remove(&EquipmentSlot::Weapon2);
+    }
 
     for slot in [
         EquipmentSlot::Belt,
@@ -1601,6 +1618,25 @@ fn prospero_coins_unlocked(build: &Build, data: &BuildData) -> bool {
         data.passive_nodes
             .get(&id.0)
             .is_some_and(|node| node.id == "AscendancyShadow1Notable5")
+    })
+}
+
+/// Lord of the Wilds (passive_keystone_lord_of_the_wilds, node 61942).
+/// Only an allocated passive carrying "You can equip a non-Unique Sceptre
+/// while wielding a Talisman" allows a non-Unique Sceptre in Weapon2 alongside
+/// a Talisman in Weapon1.
+pub(crate) fn lord_of_the_wilds_unlocked(build: &Build, data: &BuildData) -> bool {
+    let nodes = &data.passive_nodes;
+    build.tree.allocated_nodes.iter().any(|id| {
+        nodes.get(&id.0).is_some_and(|node| {
+            node.stats.iter().any(|s| {
+                skill::resolve::clean_grant_text(s)
+                    .trim()
+                    .eq_ignore_ascii_case(
+                        "you can equip a non-unique sceptre while wielding a talisman",
+                    )
+            })
+        })
     })
 }
 

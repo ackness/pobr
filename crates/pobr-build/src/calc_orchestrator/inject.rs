@@ -29,7 +29,7 @@ use super::collect::{
     append_granted_passives, character_base, engine_ctx, filter_item_parseable, gate_parses,
     keystone_mod_map, parse_grant_line, passive_effect_copies, resolve_gems, resolve_passive_nodes,
 };
-use super::conditions::grenade_type_count;
+use super::conditions::{ammo_type_count, grenade_type_count};
 use super::context::CalculationContext;
 use super::item::defence::{
     defence_base_modifiers, is_local_spirit_mod, item_spirit_modifiers, item_ward_modifiers,
@@ -522,6 +522,7 @@ pub(super) fn inject_build_multipliers(
     // deduplicated) — the Demolitionist ascendancy's "… for every different Grenade
     // fired …"'s Multiplier limitVar denominator.
     session.set_multiplier("GrenadeTypes", grenade_type_count(build, data));
+    session.set_multiplier("AmmoTypes", ammo_type_count(build, data));
     // The Gemling ascendancy's Virtuous Barrier per-Attribute-Mote count
     // (virtuous_mote_counts). Consumed only by Virtuous Barrier's
     // `<res> INC ×<Attr>MoteSkillCount`; for a build without this ascendancy,
@@ -553,10 +554,15 @@ pub(super) fn inject_build_multipliers(
     // source for "Gain Armour equal to N% of total Strength Requirements of Equipped
     // Boots, Gloves and Helmet" (a PercentStat, `StrRequirementsOn<slot>`).
     // The separate requirement snapshot also includes gems and supports.
-    for (var, value) in super::requirements::requirement_snapshots(build, data) {
+    let ignore_glove_requirements = session
+        .mod_db()
+        .flag(session.config(), "IgnoreGloveAttributeRequirements");
+    for (var, value) in
+        super::requirements::requirement_snapshots(build, data, ignore_glove_requirements)
+    {
         session.set_stat(var, value);
     }
-    for (var, value) in per_slot_attribute_requirements(build, data) {
+    for (var, value) in per_slot_attribute_requirements(build, data, ignore_glove_requirements) {
         session.set_stat(var, value);
     }
 }
@@ -568,9 +574,13 @@ pub(super) fn inject_build_multipliers(
 pub(super) fn per_slot_attribute_requirements(
     build: &Build,
     data: &BuildData,
+    ignore_glove_requirements: bool,
 ) -> Vec<(String, f64)> {
     let mut out = Vec::new();
     for (slot, item) in build.equipped_items() {
+        if ignore_glove_requirements && slot == EquipmentSlot::Gloves {
+            continue;
+        }
         let Some(def) = data.base_item(&item.base.to_string()) else {
             continue;
         };

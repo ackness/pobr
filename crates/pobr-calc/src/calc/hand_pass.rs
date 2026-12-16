@@ -82,6 +82,8 @@ pub struct WeaponBase {
     /// non-weapon-attack source always has `NONE` (identically passes
     /// through the upstream cfg).
     pub flags: ModFlags,
+    /// Base weapon strike range in game distance units (decimetres; /10 gives metres).
+    pub range: f64,
 }
 
 /// Per-hand calculation context override (equivalent to PoB2's weapon1Cfg/weapon2Cfg).

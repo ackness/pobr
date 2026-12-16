@@ -34,6 +34,8 @@ pub struct CombatEffects {
     pub minion_revival_speed_modifier: f64,
     pub purify_on_killing_blow_chance: f64,
     pub purify_explosion_base_damage: f64,
+    pub overkill_nearby_damage: f64,
+    pub decay_transferred_on_kill: f64,
     pub offering_life: f64,
     pub offering_cannot_be_damaged: bool,
 }
@@ -343,29 +345,11 @@ fn secondary_targets(env: &Env, effects: &mut CombatEffects) {
         else {
             continue;
         };
-        // Take the shortest positive delay across every matching weapon or global
-        // Ignite spread source (never sum delays when multiple sources coexist).
-        let mut shortest: Option<(&crate::Modifier, f64)> = None;
-        for name in ["WeaponIgniteSpreadDelay", "IgniteSpreadDelay"] {
-            for modifier in db.named(name) {
-                if modifier.mod_type != ModType::Base || !modifier.matches(&hand_cfg) {
-                    continue;
-                }
-                let Some(value) = modifier.effective_number(&hand_cfg) else {
-                    continue;
-                };
-                if value > 0.0 && shortest.is_none_or(|(_, current)| value < current) {
-                    shortest = Some((modifier, value));
-                }
-            }
-        }
-        let Some((winner, delay)) = shortest else {
-            continue;
-        };
-        db.note_used(winner);
         // The Flame of Hope: 0.5 s within 2 m. Faster burn shortens the
-        // spread delay; target-side expiration rates do not hasten spread.
-        let rate = if db.flag(&hand_cfg, "IgniteFasterAffectsSpread") {
+        // weapon spread delay only; target-side expiration rates do not hasten spread.
+        let weapon_rate = if db.has_name("WeaponIgniteSpreadDelay")
+            && db.flag(&hand_cfg, "IgniteFasterAffectsSpread")
+        {
             factor(
                 db,
                 &super::ailment::ailment_scoped_cfg(&hand_cfg, AilmentType::Ignite),
@@ -374,10 +358,38 @@ fn secondary_targets(env: &Env, effects: &mut CombatEffects) {
         } else {
             1.0
         };
-        if rate <= 0.0 {
-            continue;
+        // Take the shortest positive effective delay across every matching weapon
+        // or global Ignite spread source (never sum delays when multiple coexist).
+        let mut shortest: Option<(&crate::Modifier, f64)> = None;
+        for name in ["WeaponIgniteSpreadDelay", "IgniteSpreadDelay"] {
+            let rate = if name == "WeaponIgniteSpreadDelay" {
+                weapon_rate
+            } else {
+                1.0
+            };
+            if rate <= 0.0 {
+                continue;
+            }
+            for modifier in db.named(name) {
+                if modifier.mod_type != ModType::Base || !modifier.matches(&hand_cfg) {
+                    continue;
+                }
+                let Some(value) = modifier.effective_number(&hand_cfg) else {
+                    continue;
+                };
+                if value <= 0.0 {
+                    continue;
+                }
+                let effective = value / rate;
+                if shortest.is_none_or(|(_, current)| effective < current) {
+                    shortest = Some((modifier, effective));
+                }
+            }
         }
-        let delay = delay / rate;
+        let Some((winner, delay)) = shortest else {
+            continue;
+        };
+        db.note_used(winner);
         effects.ignite_spread_delay = if effects.ignite_spread_delay > 0.0 {
             effects.ignite_spread_delay.min(delay)
         } else {
@@ -433,6 +445,30 @@ fn killing_blow(env: &Env, effects: &mut CombatEffects) {
         effects.blood_loss_life_leech =
             gradual.instance_total * recovery + amount * instant_fraction;
         effects.blood_loss_life_leech_rate = gradual.display_rate_per_second * recovery;
+    }
+
+    // Trampletoe (overkill_damage_%_to_nearby_enemies): explicit overkill
+    // splash from a user-configured overkill amount on the killing blow.
+    let overkill_share = db.sum_by_name(ModType::Base, cfg, &["OverkillDamageToNearbyPercent"]);
+    let overkill = db
+        .override_(cfg, "KillingBlowOverkillDamage")
+        .filter(|v| v.is_finite())
+        .unwrap_or(0.0)
+        .max(0.0);
+    if overkill_share.is_finite() && overkill_share > 0.0 && overkill > 0.0 {
+        effects.overkill_nearby_damage = overkill * (overkill_share / 100.0);
+    }
+
+    // Necrolyte (inflict_%_of_killed_targets_decay_to_another_target): Decay
+    // magnitude transferred from the slain target to another nearby enemy.
+    let decay_share = db.sum_by_name(ModType::Base, cfg, &["DecayTransferOnKillPercent"]);
+    let decay = db
+        .override_(cfg, "KillingBlowEnemyDecay")
+        .filter(|v| v.is_finite())
+        .unwrap_or(0.0)
+        .max(0.0);
+    if decay_share.is_finite() && decay_share > 0.0 && decay > 0.0 {
+        effects.decay_transferred_on_kill = decay * (decay_share / 100.0);
     }
 
     if !cfg.flags.intersects(ModFlags::HIT) || !db.has_name("PurifyOnKillingBlowChance") {
@@ -575,4 +611,46 @@ pub(super) fn calculate(env: &mut Env) {
         killing_blow(env, &mut effects);
     }
     env.player.output.combat_effects = effects;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::calc::actor::{Actor, ActorBaseStats};
+    use crate::{ModDb, Modifier};
+
+    #[test]
+    fn non_finite_killing_blow_inputs_produce_zero_not_nan_or_inf() {
+        for bad in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+            let mut db = ModDb::new();
+            db.add_mod(Modifier::number(
+                "OverkillDamageToNearbyPercent",
+                ModType::Base,
+                30.0,
+            ));
+            db.add_mod(Modifier::number(
+                "KillingBlowOverkillDamage",
+                ModType::Override,
+                bad,
+            ));
+            db.add_mod(Modifier::number(
+                "DecayTransferOnKillPercent",
+                ModType::Base,
+                20.0,
+            ));
+            db.add_mod(Modifier::number(
+                "KillingBlowEnemyDecay",
+                ModType::Override,
+                bad,
+            ));
+            let mut player = Actor::new(80, ActorBaseStats::default());
+            player.mod_db = db;
+            let mut env = Env::new(player);
+            env.cfg.mode_effective = true;
+            let mut effects = CombatEffects::default();
+            killing_blow(&env, &mut effects);
+            assert_eq!(effects.overkill_nearby_damage, 0.0);
+            assert_eq!(effects.decay_transferred_on_kill, 0.0);
+        }
+    }
 }

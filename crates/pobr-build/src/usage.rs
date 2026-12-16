@@ -395,6 +395,23 @@ pub fn line_usage(diagnosis: &Diagnosis, build: &Build, data: &BuildData) -> Lin
     };
     let uses = breakdown_uses(session);
     let slot_bases = slot_defence_bases(session);
+    let global_cfg = pobr_calc::calc::sidebar::character_scope(session.config());
+    let movement_speed_allowed = session
+        .mod_db()
+        .flag(&global_cfg, "MovementSpeedExclusive")
+        .then(|| pobr_calc::calc::sidebar::movement_speed_filter(session.mod_db(), &global_cfg));
+    let loot_rarity_allowed = session
+        .mod_db()
+        .flag(&global_cfg, "LootRarityExclusive")
+        .then(|| pobr_calc::calc::sidebar::loot_rarity_filter(session.mod_db(), &global_cfg));
+    let exclusive = ExclusiveFilters {
+        movement_speed: movement_speed_allowed
+            .as_ref()
+            .map(|f| f as &dyn Fn(&Modifier) -> bool),
+        loot_rarity: loot_rarity_allowed
+            .as_ref()
+            .map(|f| f as &dyn Fn(&Modifier) -> bool),
+    };
 
     // The stored modifiers by the line they came from. Whole-db iteration
     // has no order across names; the map and the sort below give one.
@@ -472,6 +489,7 @@ pub fn line_usage(diagnosis: &Diagnosis, build: &Build, data: &BuildData) -> Lin
                             &variables,
                             &minions,
                             &slot_bases,
+                            &exclusive,
                         )
                     };
                 UsageModifier {
@@ -504,6 +522,12 @@ pub fn line_usage(diagnosis: &Diagnosis, build: &Build, data: &BuildData) -> Lin
                                 .or_else(|| source_slot_gate(modifier))
                                 .or_else(|| missing_slot_base_gate(modifier, &slot_bases))
                                 .or_else(|| {
+                                    modifier
+                                        .matches(context.cfg)
+                                        .then(|| exclusive_modifier_gate(modifier, &exclusive))
+                                        .flatten()
+                                })
+                                .or_else(|| {
                                     diagnosis
                                         .reads
                                         .sites
@@ -530,6 +554,14 @@ pub fn line_usage(diagnosis: &Diagnosis, build: &Build, data: &BuildData) -> Lin
                                         .contains_key(modifier.name.as_str())
                                         .then(|| {
                                             multiplier_threshold_gate(modifier, context.cfg, data)
+                                                .or_else(|| {
+                                                    skill_name_gate(modifier, context.cfg, |name| {
+                                                        data.granted_effects.keys().any(|id| {
+                                                            pobr_rules::skill_env::skill_name_from_id(id)
+                                                                .eq_ignore_ascii_case(name)
+                                                        })
+                                                    })
+                                                })
                                         })
                                         .flatten()
                                 })
@@ -1037,6 +1069,68 @@ fn damage_type_for_read_name(name: &str) -> Option<pobr_data::prelude::DamageTyp
     }
 }
 
+/// A modifier whose sole unmet requirement is a `SkillName` tag naming a
+/// granted effect that actually exists in `data.granted_effects`: gated on the
+/// selected main skill rather than dropped, while typos or bogus skill names
+/// (e.g. a skill type mistagged as `SkillName`) still surface as dropped.
+fn skill_name_gate(
+    modifier: &Modifier,
+    cfg: &pobr_calc::CalcConfig,
+    has_skill: impl Fn(&str) -> bool,
+) -> Option<ReadGate> {
+    if modifier.matches(cfg) {
+        return None;
+    }
+    let names = modifier.tags.iter().find_map(|tag| match tag {
+        pobr_calc::ModTag::SkillName { names } => Some(names.as_slice()),
+        _ => None,
+    })?;
+    let valid_match = names.iter().any(|name| {
+        has_skill(name) && modifier.matches(&cfg.clone().with_skill_name(Some(name.clone())))
+    });
+    valid_match.then(|| ReadGate {
+        state: Cow::Owned(format!("the main skill is {}", names.join(" or "))),
+        config_option: None,
+    })
+}
+
+/// Active exclusive-modifier filters (`MovementSpeedExclusive`,
+/// `LootRarityExclusive`) evaluated in the global character scope.
+struct ExclusiveFilters<'a> {
+    movement_speed: Option<&'a dyn Fn(&Modifier) -> bool>,
+    loot_rarity: Option<&'a dyn Fn(&Modifier) -> bool>,
+}
+
+/// A modifier excluded because an active exclusive modifier (Amanamu's Gaze /
+/// Queen of the Forest for Movement Speed, or Loreweave for Rarity of Items
+/// Found) overrides all other modifiers of that stat.
+fn exclusive_modifier_gate(
+    modifier: &Modifier,
+    exclusive: &ExclusiveFilters<'_>,
+) -> Option<ReadGate> {
+    match modifier.name.as_str() {
+        "MovementSpeed" => exclusive
+            .movement_speed
+            .filter(|allowed| !allowed(modifier))
+            .map(|_| ReadGate {
+                state: Cow::Borrowed("no exclusive Movement Speed modifier overrides it"),
+                config_option: None,
+            }),
+        "ArmourMovementPenalty" => exclusive.movement_speed.map(|_| ReadGate {
+            state: Cow::Borrowed("no exclusive Movement Speed modifier overrides it"),
+            config_option: None,
+        }),
+        "LootRarity" => exclusive
+            .loot_rarity
+            .filter(|allowed| !allowed(modifier))
+            .map(|_| ReadGate {
+                state: Cow::Borrowed("no exclusive Rarity of Items Found modifier overrides it"),
+                config_option: None,
+            }),
+        _ => None,
+    }
+}
+
 fn is_equipment_slot_id(id: &str) -> bool {
     pobr_data::item::EquipmentSlot::ALL
         .iter()
@@ -1072,30 +1166,48 @@ fn is_per_slot_defence_key(name: &str) -> bool {
 /// by the build/engine itself (not a user config input, and not an unprovided
 /// missing variable).
 fn is_build_derived_multiplier(name: &str) -> bool {
-    if matches!(
-        name,
-        "RedSupportGems"
-            | "GreenSupportGems"
-            | "BlueSupportGems"
-            | "LifeCost"
-            | "Life"
-            | "Mana"
-            | "Spirit"
-            | "LifeUnreserved"
-            | "ManaUnreserved"
-            | "LifeReserved"
-            | "ManaReserved"
-            | "BlockChance"
-            | "SpellBlockChance"
-            | "Strength"
-            | "Dexterity"
-            | "Intelligence"
-            | "LowestAttribute"
-            | "Tribute"
-            | "EmptyCharms"
-            | "Level"
-            | "IncreasedCullingStrikeThreshold"
-    ) {
+    if pobr_calc::calc::PassMultiplier::contains(name)
+        || matches!(
+            name,
+            "RedSupportGems"
+                | "GreenSupportGems"
+                | "BlueSupportGems"
+                | "ConnectedRedSupportGems"
+                | "ConnectedGreenSupportGems"
+                | "ConnectedBlueSupportGems"
+                | "GrenadeTypes"
+                | "AmmoTypes"
+                | "EnemyElementalAilmentCount"
+                | "AllocatedConnectedNotable"
+                | "RunesInEquipment"
+                | "IdolsInEquipment"
+                | "NonIdolAugmentsInEquipment"
+                | "StrengthMoteSkillCount"
+                | "DexterityMoteSkillCount"
+                | "IntelligenceMoteSkillCount"
+                | "EmptyCharmSlots"
+                | "EquippedUniqueItems"
+                | "EquippedCorruptedItems"
+                | "LifeCost"
+                | "Life"
+                | "Mana"
+                | "Spirit"
+                | "LifeUnreserved"
+                | "ManaUnreserved"
+                | "LifeReserved"
+                | "ManaReserved"
+                | "BlockChance"
+                | "SpellBlockChance"
+                | "Strength"
+                | "Dexterity"
+                | "Intelligence"
+                | "LowestAttribute"
+                | "Tribute"
+                | "EmptyCharms"
+                | "Level"
+                | "IncreasedCullingStrikeThreshold"
+        )
+    {
         return true;
     }
     if let Some(rest) = name.strip_prefix("RunesSocketedIn") {
@@ -1180,36 +1292,55 @@ fn multiplier_zero_gate(
             ModTag::Multiplier {
                 var,
                 div,
+                limit_var,
                 actor: None,
                 ..
             } => {
                 let base: f64 = var.split('|').map(|part| cfg.multiplier(part)).sum();
-                if (base / div.max(f64::EPSILON) + 0.0001).floor() != 0.0 {
-                    continue;
-                }
-                if let Some(catalog) = catalog {
+                if (base / div.max(f64::EPSILON) + 0.0001).floor() == 0.0 {
+                    if let Some(catalog) = catalog {
+                        for part in var.split('|') {
+                            if let Some(option) = multiplier_option_setting(catalog, part) {
+                                return Some(ReadGate {
+                                    state: Cow::Owned(format_zero(var, base, *div)),
+                                    config_option: Some(Cow::Owned(option)),
+                                });
+                            }
+                        }
+                    }
                     for part in var.split('|') {
-                        if let Some(option) = multiplier_option_setting(catalog, part) {
+                        if let Some(option) = enemy_multiplier_option_setting(part) {
                             return Some(ReadGate {
                                 state: Cow::Owned(format_zero(var, base, *div)),
-                                config_option: Some(Cow::Owned(option)),
+                                config_option: Some(Cow::Borrowed(option)),
                             });
                         }
                     }
-                }
-                for part in var.split('|') {
-                    if let Some(option) = enemy_multiplier_option_setting(part) {
-                        return Some(ReadGate {
+                    if build_fallback.is_none() && var.split('|').all(is_build_derived_multiplier) {
+                        build_fallback = Some(ReadGate {
                             state: Cow::Owned(format_zero(var, base, *div)),
-                            config_option: Some(Cow::Borrowed(option)),
+                            config_option: None,
                         });
                     }
                 }
-                if build_fallback.is_none() && var.split('|').all(is_build_derived_multiplier) {
-                    build_fallback = Some(ReadGate {
-                        state: Cow::Owned(format_zero(var, base, *div)),
-                        config_option: None,
-                    });
+                if let Some(limit_name) = limit_var {
+                    let limit_val = cfg.multiplier(limit_name);
+                    if limit_val <= 0.0 {
+                        if let Some(option) =
+                            catalog.and_then(|c| multiplier_option_setting(c, limit_name))
+                        {
+                            return Some(ReadGate {
+                                state: Cow::Owned(format!("{limit_name} limit is {limit_val}")),
+                                config_option: Some(Cow::Owned(option)),
+                            });
+                        }
+                        if build_fallback.is_none() && is_build_derived_multiplier(limit_name) {
+                            build_fallback = Some(ReadGate {
+                                state: Cow::Owned(format!("{limit_name} limit is {limit_val}")),
+                                config_option: None,
+                            });
+                        }
+                    }
                 }
             }
             ModTag::PerStat {
@@ -1317,6 +1448,7 @@ fn judge(
     variables: &Variables<'_>,
     minions: &MinionReads,
     slot_bases: &BTreeSet<(String, String)>,
+    exclusive: &ExclusiveFilters<'_>,
 ) -> (ModifierStatus, Option<String>) {
     let name = modifier.name.as_str();
     if name == "MinionModifier" {
@@ -1337,6 +1469,9 @@ fn judge(
         return judged;
     }
     let Some(sites) = reads.sites.get(name) else {
+        if let Some(gate) = exclusive_modifier_gate(modifier, exclusive) {
+            return (ModifierStatus::Inactive, Some(gate.reason()));
+        }
         if let Some(gate) = read_under_a_state(name) {
             return (ModifierStatus::Inactive, Some(gate.reason()));
         }
@@ -1347,6 +1482,9 @@ fn judge(
     }
     if let Some(gate) = missing_slot_base_gate(modifier, slot_bases) {
         return (ModifierStatus::Inactive, Some(gate.state.into_owned()));
+    }
+    if let Some(gate) = exclusive_modifier_gate(modifier, exclusive) {
+        return (ModifierStatus::Inactive, Some(gate.reason()));
     }
     // It would count in the main skill's context. A consumer that inspects
     // the modifiers itself is taken to use one that does.
@@ -2493,6 +2631,8 @@ mod tests {
             "RedSupportGems",
             "GreenSupportGems",
             "BlueSupportGems",
+            "AmmoTypes",
+            "GrenadeTypes",
             "RunesSocketedInbodyarmour",
         ] {
             assert!(
@@ -2515,5 +2655,44 @@ mod tests {
             assert!(is_build_derived_multiplier(both), "{both}");
             assert!(is_build_derived_stat(both), "{both}");
         }
+    }
+
+    #[test]
+    fn skill_name_gate_requires_known_skill_and_no_other_unmet_tag() {
+        use pobr_calc::ModTag;
+
+        let cfg = pobr_calc::CalcConfig::new().with_skill_name(Some("ice shot".into()));
+        let known = |name: &str| {
+            ["ReleaseDartsPlayer", "TriggeredMountainsWakePlayer"]
+                .iter()
+                .any(|id| pobr_rules::skill_env::skill_name_from_id(id).eq_ignore_ascii_case(name))
+        };
+
+        // Known granted effect as sole unmet tag → state-gated.
+        let dart = Modifier::flag("SkillIsTriggered").with_tag(ModTag::SkillName {
+            names: vec!["release darts".into()],
+        });
+        let gate = skill_name_gate(&dart, &cfg, known).expect("known skill should gate");
+        assert_eq!(&*gate.state, "the main skill is release darts");
+        assert!(gate.config_option.is_none());
+
+        // Bogus/typo skill name → no gate (remains dropped).
+        let typo = Modifier::flag("SkillIsTriggered").with_tag(ModTag::SkillName {
+            names: vec!["grenade".into()],
+        });
+        assert!(skill_name_gate(&typo, &cfg, known).is_none());
+
+        // Mixed with an unknown condition → no gate (does not hide missing condition).
+        let mixed = dart.clone().with_tag(ModTag::Condition {
+            var: "NothingSetsThis".into(),
+            negated: false,
+            actor: None,
+        });
+        assert!(skill_name_gate(&mixed, &cfg, known).is_none());
+
+        // Already matching main skill → no gate.
+        let matching_cfg =
+            pobr_calc::CalcConfig::new().with_skill_name(Some("release darts".into()));
+        assert!(skill_name_gate(&dart, &matching_cfg, known).is_none());
     }
 }

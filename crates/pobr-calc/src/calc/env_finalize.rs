@@ -29,6 +29,36 @@ use crate::Modifier;
 
 use super::Env;
 
+/// Threads of Chaos ("Grants Unravelling"): while affected by Unravelling,
+/// Chaos Damage also contributes to Freeze, Ignite, or Shock per the selected
+/// `conditionUnravelling` choice (`ColdUnravel` / `FireUnravel` / `LightningUnravel`).
+fn apply_unravelling(env: &mut Env) {
+    let global = super::sidebar::character_scope(&env.cfg);
+    if !env.player.mod_db.flag(&global, "Unravelling") {
+        return;
+    }
+    let origin = env
+        .player
+        .mod_db
+        .flag_source(&global, "Unravelling")
+        .cloned();
+    for (cond, flag_name) in [
+        ("ColdUnravel", "ChaosCanFreeze"),
+        ("FireUnravel", "ChaosCanIgnite"),
+        ("LightningUnravel", "ChaosCanShock"),
+    ] {
+        let cond_flag = format!("Condition:{cond}");
+        if env.cfg.condition(cond) || env.player.mod_db.flag(&global, &cond_flag) {
+            let modifier = Modifier::flag(flag_name).with_source("Unravelling");
+            env.player.mod_db.add_mod(match &origin {
+                Some(o) => modifier
+                    .with_origin(o.clone().with_stat(flag_name).with_mod_type(ModType::Flag)),
+                None => modifier,
+            });
+        }
+    }
+}
+
 fn enforce_cannot_sprint(env: &mut Env) {
     if env.cfg.condition("Sprinting") && env.player.mod_db.flag(&env.cfg, "Condition:CannotSprint")
     {
@@ -77,6 +107,7 @@ pub fn env_finalize(env: &mut Env) {
     expand_misc_buffs(env);
     apply_tailwind(env);
     apply_druidic_prowess(env);
+    apply_unravelling(env);
     // Stage 5 keystones granted by flasks/buffs and Stage 6 misc buffs can add
     // or activate EnemyModifier entries; forward newly eligible ones idempotently.
     forward_enemy_modifiers(env);

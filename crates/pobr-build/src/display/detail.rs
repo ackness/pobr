@@ -245,6 +245,11 @@ pub fn source_names(stat: &str) -> Vec<String> {
         "Int" => &["Intelligence"],
         "EffectiveMovementSpeedMod" => &[
             "MovementSpeed",
+            "MovementSpeedExclusive",
+            "QueenOfTheForestMovementSpeedBase",
+            "QueenOfTheForestMovementSpeedPerStep",
+            "QueenOfTheForestEvasionDivisor",
+            "QueenOfTheForestMovementSpeedCap",
             "ArmourMovementPenalty",
             "ActionSpeed",
             "SlowEffectOnSelf",
@@ -254,6 +259,11 @@ pub fn source_names(stat: &str) -> Vec<String> {
         ],
         "MovementSpeedWhileUsingSkill" => &[
             "MovementSpeed",
+            "MovementSpeedExclusive",
+            "QueenOfTheForestMovementSpeedBase",
+            "QueenOfTheForestMovementSpeedPerStep",
+            "QueenOfTheForestEvasionDivisor",
+            "QueenOfTheForestMovementSpeedCap",
             "ActionSpeed",
             "SlowEffectOnSelf",
             "UnaffectedBySlows",
@@ -280,6 +290,11 @@ pub fn source_names(stat: &str) -> Vec<String> {
         "ActionSpeedMod" => &["ActionSpeed", "SlowEffectOnSelf", "UnaffectedBySlows"],
         "MovementSpeedMod" => &[
             "MovementSpeed",
+            "MovementSpeedExclusive",
+            "QueenOfTheForestMovementSpeedBase",
+            "QueenOfTheForestMovementSpeedPerStep",
+            "QueenOfTheForestEvasionDivisor",
+            "QueenOfTheForestMovementSpeedCap",
             "ArmourMovementPenalty",
             "MovementSpeedCannotBeBelowBase",
             "Condition:IgnoreMovementPenalties",
@@ -361,6 +376,14 @@ pub fn source_names(stat: &str) -> Vec<String> {
             "ProjectileCount",
             "TwoAdditionalProjectilesChance",
             "SurpassingProjectileChance",
+        ],
+        "TerrainChainChance" => &["TerrainChainChance", "CannotChain", "NoAdditionalChains"],
+        "DetonationTime" => &["DetonationTime"],
+        "MeleeStrikeRange" => &[
+            "MeleeWeaponRangeMetre",
+            "MeleeWeaponRange",
+            "UnarmedRangeMetre",
+            "UnarmedRange",
         ],
         "StoredUses" => &[
             "SkillStoredUsesBase",
@@ -727,6 +750,8 @@ pub fn source_names(stat: &str) -> Vec<String> {
             "Condition:KillingBlowWithOffHand",
             "PurifiedCorpseLife",
         ],
+        "OverkillNearbyDamage" => &["OverkillDamageToNearbyPercent", "KillingBlowOverkillDamage"],
+        "DecayTransferredOnKill" => &["DecayTransferOnKillPercent", "KillingBlowEnemyDecay"],
         "OfferingLife" => &["OfferingBaseLife", "OfferingLife", "MinionModifier"],
         "OfferingCannotBeDamaged" => &[
             "RecentlyCreatedOfferingsCannotBeDamaged",
@@ -1087,6 +1112,34 @@ impl SessionDetailExt for CalculationSession {
                             rarity.more_by_name(cfg, &names),
                         ),
                         more_precision: rarity.more_precision_for(query_name),
+                        rows: db
+                            .evaluate_names_by_name(cfg, &names)
+                            .into_iter()
+                            .map(|mut row| {
+                                row.active &= keep(row.modifier);
+                                row
+                            })
+                            .collect(),
+                        name,
+                    };
+                }
+                if matches!(
+                    stat,
+                    "EffectiveMovementSpeedMod"
+                        | "MovementSpeedMod"
+                        | "MovementSpeedWhileUsingSkill"
+                ) && query_name == "MovementSpeed"
+                    && db.flag(cfg, "MovementSpeedExclusive")
+                {
+                    let keep = pobr_calc::calc::sidebar::movement_speed_filter(db, cfg);
+                    let movement = db.filtered(&keep);
+                    return SourceGroup {
+                        totals: (
+                            movement.sum_by_name(ModType::Base, cfg, &names),
+                            movement.sum_by_name(ModType::Inc, cfg, &names),
+                            movement.more_by_name(cfg, &names),
+                        ),
+                        more_precision: movement.more_precision_for(query_name),
                         rows: db
                             .evaluate_names_by_name(cfg, &names)
                             .into_iter()

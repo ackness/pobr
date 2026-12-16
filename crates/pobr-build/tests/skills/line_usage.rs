@@ -1078,9 +1078,55 @@ Implicits: 1
             "FullArmourBreakCountsAsFullLife" => {
                 "Targets you Fully Armour Break count as on Full Life"
             }
+            "TotemPlacementSpeed" => "10% increased Totem Placement speed",
+            "WarcrySpeed" => "10% increased Warcry Speed",
+            "DaggerDamage" => "15% increased Damage with Daggers",
+            "QuarterstaffDamage" => "15% increased Damage with Quarterstaves",
+            "SwordDamage" => "15% increased Damage with Swords",
+            "AxeDamage" => "15% increased Damage with Axes",
+            "ClawDamage" => "15% increased Damage with Claws",
+            "FlailDamage" => "15% increased Damage with Flails",
+            "MaceDamage" => "15% increased Damage with Maces",
+            "SpearDamage" => "15% increased Damage with Spears",
+            "BowDamage" => "15% increased Damage with Bows",
+            "CrossbowDamage" => "15% increased Damage with Crossbows",
+            "UnarmedDamage" => "15% increased Unarmed Damage",
+            "MeleeWeaponRangeMetre" => "+0.2 metres to Melee Strike Range with Daggers",
+            "MeleeWeaponRange" => "+2 to Melee Weapon Range",
+            "UnarmedRangeMetre" => "+0.2 metres to Melee Strike Range",
+            "UnarmedRange" => "+2 to Melee Strike Range",
+            "TerrainChainChance" => {
+                "Projectiles have 50% chance to Chain an additional time from terrain"
+            }
+            "DetonationTime" => "20% increased Detonation Time",
+            "BoostedIntimidateEffect" => {
+                "30% increased effect of Intimidate inflicted by Boosted Skills"
+            }
+            "DodgeRollDistance" => "+0.3 metres to Dodge Roll distance",
+            "OverkillDamageToNearbyPercent" => {
+                "Deal 30% of Overkill damage to enemies within 2 metres of the enemy killed"
+            }
+            "DecayTransferOnKillPercent" => {
+                "Enemies you Kill inflict 20% of their Decay on another enemy within 3 metres"
+            }
             _ => panic!("new registered reader {name} needs an off/on fixture"),
         };
         for active in [false, true] {
+            let weapon_damage_base = match name {
+                "DaggerDamage" | "MeleeWeaponRangeMetre" | "MeleeWeaponRange" => {
+                    Some("Ethereal Blade")
+                }
+                "QuarterstaffDamage" => Some("Wrapped Quarterstaff"),
+                "SwordDamage" => Some("Shortsword"),
+                "AxeDamage" => Some("Dull Hatchet"),
+                "ClawDamage" => Some("Crude Claw"),
+                "FlailDamage" => Some("Splintered Flail"),
+                "MaceDamage" => Some("Wooden Club"),
+                "SpearDamage" => Some("Hardwood Spear"),
+                "BowDamage" => Some("Crude Bow"),
+                "CrossbowDamage" => Some("Makeshift Crossbow"),
+                _ => None,
+            };
             let weapon_reader = matches!(
                 name,
                 "WeaponIgniteSpreadDelay"
@@ -1105,6 +1151,10 @@ Implicits: 1
                     | "ColdCanBleed"
                     | "LightningCanBleed"
                     | "IgnoreNonNegativeEleRes"
+                    | "UnarmedDamage"
+                    | "UnarmedRangeMetre"
+                    | "UnarmedRange"
+                    | "TerrainChainChance"
                     | "IgniteSpreadDelay"
             );
             let glory_reader = matches!(
@@ -1127,14 +1177,41 @@ Implicits: 1
                 name,
                 "AdditionalImpalesExtracted" | "SurpassingAdditionalImpaleExtractionChance"
             );
-            let skill = if (damage_reader || (weapon_reader && !impale_extract_reader)) && !active {
+            let skill = if (damage_reader
+                || (weapon_reader && !impale_extract_reader)
+                || weapon_damage_base.is_some())
+                && !active
+            {
                 "ManaRemnantsPlayer"
+            } else if matches!(
+                name,
+                "OverkillDamageToNearbyPercent" | "DecayTransferOnKillPercent"
+            ) && !active
+            {
+                "ShockwaveTotemPlayer"
+            } else if name == "BowDamage" && active {
+                "IceShotPlayer"
+            } else if name == "CrossbowDamage" && active {
+                "PermafrostBoltsPlayer"
             } else if impale_inflict_reader || impale_extract_reader {
                 "MeleeDaggerPlayer"
-            } else if weapon_reader || (name == "PeriodicStrikeBoostCooldown" && active) {
+            } else if weapon_reader
+                || (name == "PeriodicStrikeBoostCooldown" && active)
+                || ((weapon_damage_base.is_some()
+                    || matches!(name, "UnarmedDamage" | "UnarmedRangeMetre" | "UnarmedRange"))
+                    && active)
+            {
                 "MeleePlayer"
-            } else if name == "RecentlySummonedTotemsCannotDie" {
+            } else if matches!(
+                name,
+                "RecentlySummonedTotemsCannotDie" | "TotemPlacementSpeed"
+            ) && (active || name == "RecentlySummonedTotemsCannotDie")
+            {
                 "ShockwaveTotemPlayer"
+            } else if name == "WarcrySpeed" && active {
+                "InfernalCryPlayer"
+            } else if name == "DetonationTime" && active {
+                "OilGrenadePlayer"
             } else if matches!(
                 name,
                 "OfferingLife" | "RecentlyCreatedOfferingsCannotBeDamaged"
@@ -1396,6 +1473,31 @@ Implicits: 0
 {config}{flask}</PathOfBuilding2>"#
                 ))
                 .unwrap()
+            } else if name == "DodgeRollDistance" && active {
+                parse_build(
+                    r#"<PathOfBuilding2>
+<Build level="80" className="Witch" mainSocketGroup="1"/>
+<Skills><Skill enabled="true" mainActiveSkill="2">
+<Gem skillId="MetaCastOnDodgePlayer" level="20" enabled="true"/>
+<Gem skillId="FireballPlayer" level="20" enabled="true"/>
+</Skill></Skills>
+</PathOfBuilding2>"#,
+                )
+                .unwrap()
+            } else if let Some(base) = weapon_damage_base
+                && active
+            {
+                parse_build(&format!(
+                    r#"<PathOfBuilding2>
+<Build level="80" className="Witch" mainSocketGroup="1"/>
+<Skills><Skill enabled="true"><Gem skillId="{skill}" level="20" enabled="true"/></Skill></Skills>
+<Items activeItemSet="1"><Item id="1">Rarity: NORMAL
+{base}
+Implicits: 0
+</Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet></Items>
+{config}</PathOfBuilding2>"#
+                ))
+                .unwrap()
             } else {
                 parse_build(&format!(
                     r#"<PathOfBuilding2>
@@ -1433,6 +1535,8 @@ Implicits: 0
                             | "ShockCanStack"
                             | "ShockStacksMax"
                             | "FullArmourBreakCountsAsFullLife"
+                            | "OverkillDamageToNearbyPercent"
+                            | "DecayTransferOnKillPercent"
                     ),
                 extra_modifier_texts: if is_local_flask_reader || weapon_reader {
                     Vec::new()
@@ -1480,6 +1584,12 @@ Implicits: 0
                 options
                     .extra_modifier_texts
                     .push("Base Maximum Nightguard is 100".into());
+            }
+            if active && name == "BoostedIntimidateEffect" {
+                build.config.conditions.insert("Boosted".into(), true);
+                options
+                    .extra_modifier_texts
+                    .push("Boosted Skills have a 50% chance to Intimidate on hit".into());
             }
             if name == "FlaskInstantRecovery" && !active {
                 options

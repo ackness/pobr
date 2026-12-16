@@ -243,6 +243,10 @@ pub(super) fn tag(
         "StatThreshold" => (&["stat", "threshold"], &["stat", "threshold", "upper"]),
         "SkillName" => (&[], &["skillName", "skillNameList", "includeTransfigured"]),
         "DistanceRamp" => (&["ramp"], &["ramp"]),
+        "GlobalLimit" => (
+            &["globalLimit", "globalLimitKey"],
+            &["globalLimit", "globalLimitKey"],
+        ),
         "SlotName" | "SourceSlot" => (&["slotName"], &["slotName"]),
         other => return Err(format!("unsupported tag {other}")),
     };
@@ -261,7 +265,7 @@ pub(super) fn tag(
                     return Err(format!("{field} requires a boolean"));
                 }
             }
-            "div" | "limit" | "percent" | "threshold" => {
+            "div" | "limit" | "globalLimit" | "percent" | "threshold" => {
                 if field == "percent"
                     && let TemplateScalarDef::Text(s) = value
                 {
@@ -275,8 +279,8 @@ pub(super) fn tag(
                 if field == "div" && *n <= 0.0 {
                     return Err("div must be positive".into());
                 }
-                if field == "limit" && *n < 0.0 {
-                    return Err("limit must be nonnegative".into());
+                if matches!(field.as_str(), "limit" | "globalLimit") && *n < 0.0 {
+                    return Err(format!("{field} must be nonnegative"));
                 }
             }
             "skillNameList" | "skillTypeList" | "varList" | "ramp" => {

@@ -1029,6 +1029,14 @@ fn compile_literal_tag(tag: &TemplateTagDef, skill_type_table: &SkillTypeTable) 
             }
             (!ramp.is_empty()).then_some(ModTag::DistanceRamp { ramp })
         }
+        "GlobalLimit" => {
+            let value = scalar_number(tag.fields.get("globalLimit")?)?;
+            let key = scalar_text(tag.fields.get("globalLimitKey")?)?;
+            if key.is_empty() || key.starts_with('$') || !value.is_finite() || value < 0.0 {
+                return None;
+            }
+            Some(ModTag::GlobalLimit { value, key })
+        }
         // Unmapped tag shape: validation rejects the containing entry.
         _ => None,
     }
@@ -1522,6 +1530,41 @@ mod tests {
                 actor: None,
             }]
         );
+    }
+
+    #[test]
+    fn global_limit_tag_maps_and_validates() {
+        let d = def(
+            r#"{"id":"gl","pattern":"gain (\\d+)% speed per 15 spirit","mods":[
+                {"name":"MovementSpeed","type":"INC","value":"$1",
+                 "tags":[
+                   {"type":"PerStat","stat":"Spirit","div":15.0},
+                   {"type":"GlobalLimit","globalLimit":40.0,"globalLimitKey":"TestCap"}
+                 ]}],"batch":"S2"}"#,
+        );
+        let r = rules(vec![d]);
+        let reg = HandlerRegistry::new();
+        let m = r.try_match("gain 2% speed per 15 spirit", &reg).unwrap();
+        assert_eq!(
+            m.mods[0].tags,
+            vec![
+                ModTag::PerStat {
+                    stat: "Spirit".into(),
+                    div: 15.0,
+                    limit: None,
+                    limit_var: None,
+                    actor: None,
+                },
+                ModTag::GlobalLimit {
+                    value: 40.0,
+                    key: "TestCap".into(),
+                },
+            ]
+        );
+        let bad_neg = def(r#"{"id":"gl_bad","pattern":"noop","mods":[
+                {"name":"MovementSpeed","type":"INC","value":1,
+                 "tags":[{"type":"GlobalLimit","globalLimit":-1.0,"globalLimitKey":"Bad"}]}],"batch":"S2"}"#);
+        assert!(SpecialModRules::compile(&[bad_neg], &HandlerRegistry::new()).is_err());
     }
 
     /// vendor→PoBR mod name translation (translate_vendor_name):

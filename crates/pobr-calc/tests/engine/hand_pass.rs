@@ -75,6 +75,7 @@ fn single_hand_source_equals_legacy_input_fold_per_value() {
         attack_rate: Some(1.4),
         crit_chance: 5.0,
         flags: ModFlags::NONE,
+        range: 0.0,
     };
 
     // Legacy fold semantics: write the weapon base directly into MinimalInput and run once.
@@ -139,6 +140,7 @@ fn main_hand_condition_mod_applies_inside_main_hand_pass() {
         attack_rate: Some(1.0),
         crit_chance: 5.0,
         flags: ModFlags::NONE,
+        range: 0.0,
     };
 
     let without_condition = run_hand_passes(
@@ -184,6 +186,7 @@ fn dual_wield_combines_per_vendor_modes_hand_calculated() {
         attack_rate: Some(1.0),
         crit_chance: 5.0,
         flags: ModFlags::NONE,
+        range: 0.0,
     };
     let sword = WeaponBase {
         hit_min: 30.0,
@@ -191,6 +194,7 @@ fn dual_wield_combines_per_vendor_modes_hand_calculated() {
         attack_rate: Some(2.0),
         crit_chance: 5.0,
         flags: ModFlags::NONE,
+        range: 0.0,
     };
 
     let out = run_hand_passes(
@@ -251,6 +255,7 @@ fn double_hits_dps_is_sum_not_halved() {
         attack_rate: Some(1.0),
         crit_chance: 5.0,
         flags: ModFlags::NONE,
+        range: 0.0,
     };
     let sword = WeaponBase {
         hit_min: 30.0,
@@ -258,6 +263,7 @@ fn double_hits_dps_is_sum_not_halved() {
         attack_rate: Some(2.0),
         crit_chance: 5.0,
         flags: ModFlags::NONE,
+        range: 0.0,
     };
     let passes = [HandSource::main_hand(mace), HandSource::off_hand(sword)];
 
@@ -448,6 +454,7 @@ fn weapon_flag_mod_routes_to_matching_hand_only() {
         attack_rate: Some(1.0),
         crit_chance: 5.0,
         flags: mace_flags,
+        range: 0.0,
     };
     let sword = WeaponBase {
         hit_min: 10.0,
@@ -455,6 +462,7 @@ fn weapon_flag_mod_routes_to_matching_hand_only() {
         attack_rate: Some(1.0),
         crit_chance: 5.0,
         flags: sword_flags,
+        range: 0.0,
     };
 
     let out = run_hand_passes(
@@ -497,6 +505,7 @@ fn empty_weapon_flags_keep_upstream_cfg_flags() {
         attack_rate: Some(1.0),
         crit_chance: 5.0,
         flags: ModFlags::NONE,
+        range: 0.0,
     };
 
     let baseline = run_hand_passes(
@@ -583,6 +592,7 @@ fn dual_wield_preserves_off_hand_only_damage_types() {
         attack_rate: Some(1.0),
         crit_chance: 0.0,
         flags: ModFlags::NONE,
+        range: 0.0,
     };
     let passes = [HandSource::main_hand(weapon), HandSource::off_hand(weapon)];
 
@@ -650,6 +660,7 @@ fn preset_hand_conditions_do_not_leak_across_passes() {
         attack_rate: Some(1.0),
         crit_chance: 0.0,
         flags: ModFlags::NONE,
+        range: 0.0,
     };
 
     let out = run_hand_passes(

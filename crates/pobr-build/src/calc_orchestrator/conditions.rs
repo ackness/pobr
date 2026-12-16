@@ -239,6 +239,28 @@ pub(crate) fn grenade_type_count(build: &Build, data: &BuildData) -> f64 {
     seen.len() as f64
 }
 
+/// Counts the number of distinct granted effects among enabled active skills with
+/// `SkillType.CrossbowAmmoSkill`, deduplicated. The Multiplier `limitVar`
+/// denominator (`AmmoTypes`) for Full Salvo ("for each type of Ammunition fired
+/// in the past 10 seconds").
+pub(crate) fn ammo_type_count(build: &Build, data: &BuildData) -> f64 {
+    let mut seen = std::collections::HashSet::new();
+    for group in build.enabled_socket_groups() {
+        for gem in &group.gem_skills {
+            if seen.contains(gem.skill_id.as_str()) {
+                continue;
+            }
+            let Some(effect) = data.granted_effects.get(&gem.skill_id) else {
+                continue;
+            };
+            if !effect.is_support && effect.skill_types.iter().any(|t| t == "CrossbowAmmoSkill") {
+                seen.insert(gem.skill_id.as_str());
+            }
+        }
+    }
+    seen.len() as f64
+}
+
 /// Combat conditions that follow from the character using the main skill, by its
 /// final skill types:
 ///

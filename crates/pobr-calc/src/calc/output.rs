@@ -250,6 +250,12 @@ pub struct OutputTable {
     pub chain_max: f64,
     pub split_count: f64,
     pub bounce_count: f64,
+    /// Chance (0-100%) for projectiles to chain an additional time from terrain.
+    pub terrain_chain_chance: f64,
+    /// Grenade / fuse detonation time in seconds (0 when the skill has none).
+    pub detonation_time: f64,
+    /// Melee strike range in metres for melee attacks (0 for non-melee skills).
+    pub melee_strike_range: f64,
 
     pub duration: f64,
     /// The selected curse has no timer. Keep the skill's duration terms finite for calculations.
@@ -894,6 +900,9 @@ impl Default for OutputTable {
             req_str: 0.0,
             req_dex: 0.0,
             req_int: 0.0,
+            terrain_chain_chance: 0.0,
+            detonation_time: 0.0,
+            melee_strike_range: 0.0,
 
             pierce_count: 0.0,
             fork_count: 0.0,

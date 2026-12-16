@@ -166,6 +166,14 @@ pub(crate) const READ_OUTSIDE_THE_DATABASE: &[(&str, &str)] = &[
         "ExtraPoints",
         "granted passive points (pobr_tree::allocation::AllocationTree::edit)",
     ),
+    (
+        "PassivePointsToWeaponSetPoints",
+        "weapon set passive point budget (pobr_tree::allocation::AllocationTree::spend)",
+    ),
+    (
+        "EldritchEmpowerment",
+        "enables the Eldritch Empowerment sacrifice configuration option (config_options)",
+    ),
     ("JewelData", "radius, conquest and socket data (jewel_tree)"),
     (
         "MinionModifier",
@@ -1025,6 +1033,182 @@ pub const READ_UNDER_A_STATE: &[(&str, ReadGate)] = &[
             config_option: Some(Cow::Borrowed("conditionEnemyArmourBroken")),
         },
     ),
+    // `calc::skill_mechanics::skill_timings`: Totem and Warcry speeds only
+    // apply when the selected skill has a base placement/cast time.
+    (
+        "TotemPlacementSpeed",
+        ReadGate {
+            state: Cow::Borrowed("a Totem skill is selected"),
+            config_option: None,
+        },
+    ),
+    (
+        "WarcrySpeed",
+        ReadGate {
+            state: Cow::Borrowed("a Warcry skill is selected"),
+            config_option: None,
+        },
+    ),
+    // `calc::damage::aggregate_inc_more`: weapon-type damage increases are only
+    // queried when the selected skill hits with that weapon class.
+    (
+        "DaggerDamage",
+        ReadGate {
+            state: Cow::Borrowed("the selected skill attacks with a Dagger"),
+            config_option: None,
+        },
+    ),
+    (
+        "QuarterstaffDamage",
+        ReadGate {
+            state: Cow::Borrowed("the selected skill attacks with a Quarterstaff"),
+            config_option: None,
+        },
+    ),
+    (
+        "SwordDamage",
+        ReadGate {
+            state: Cow::Borrowed("the selected skill attacks with a Sword"),
+            config_option: None,
+        },
+    ),
+    (
+        "AxeDamage",
+        ReadGate {
+            state: Cow::Borrowed("the selected skill attacks with an Axe"),
+            config_option: None,
+        },
+    ),
+    (
+        "ClawDamage",
+        ReadGate {
+            state: Cow::Borrowed("the selected skill attacks with a Claw"),
+            config_option: None,
+        },
+    ),
+    (
+        "FlailDamage",
+        ReadGate {
+            state: Cow::Borrowed("the selected skill attacks with a Flail"),
+            config_option: None,
+        },
+    ),
+    (
+        "MaceDamage",
+        ReadGate {
+            state: Cow::Borrowed("the selected skill attacks with a Mace"),
+            config_option: None,
+        },
+    ),
+    (
+        "SpearDamage",
+        ReadGate {
+            state: Cow::Borrowed("the selected skill attacks with a Spear"),
+            config_option: None,
+        },
+    ),
+    (
+        "BowDamage",
+        ReadGate {
+            state: Cow::Borrowed("the selected skill attacks with a Bow"),
+            config_option: None,
+        },
+    ),
+    (
+        "CrossbowDamage",
+        ReadGate {
+            state: Cow::Borrowed("the selected skill attacks with a Crossbow"),
+            config_option: None,
+        },
+    ),
+    (
+        "UnarmedDamage",
+        ReadGate {
+            state: Cow::Borrowed("the selected skill is an Unarmed attack"),
+            config_option: None,
+        },
+    ),
+    // `calc::skill_mechanics::calc_melee_strike_range`: read only for melee attacks.
+    (
+        "MeleeWeaponRangeMetre",
+        ReadGate {
+            state: Cow::Borrowed("the selected skill is a weapon Melee attack"),
+            config_option: None,
+        },
+    ),
+    (
+        "MeleeWeaponRange",
+        ReadGate {
+            state: Cow::Borrowed("the selected skill is a weapon Melee attack"),
+            config_option: None,
+        },
+    ),
+    (
+        "UnarmedRangeMetre",
+        ReadGate {
+            state: Cow::Borrowed("the selected skill is an Unarmed Melee attack"),
+            config_option: None,
+        },
+    ),
+    (
+        "UnarmedRange",
+        ReadGate {
+            state: Cow::Borrowed("the selected skill is an Unarmed Melee attack"),
+            config_option: None,
+        },
+    ),
+    // `calc::skill_mechanics::projectile_behavior_counts`: read only for
+    // projectile skills that can chain from terrain.
+    (
+        "TerrainChainChance",
+        ReadGate {
+            state: Cow::Borrowed(
+                "the selected skill fires projectiles that can chain from terrain",
+            ),
+            config_option: None,
+        },
+    ),
+    // `calc::skill_mechanics::calc_detonation_time`: INC/MORE read only when
+    // the selected skill has a base detonation fuse time.
+    (
+        "DetonationTime",
+        ReadGate {
+            state: Cow::Borrowed("the selected skill has a detonation time"),
+            config_option: None,
+        },
+    ),
+    // `calc::action_effects::calculate`: read only when the selected skill has
+    // a non-zero BoostedIntimidateChance.
+    (
+        "BoostedIntimidateEffect",
+        ReadGate {
+            state: Cow::Borrowed("the selected skill can inflict Boosted Intimidate"),
+            config_option: None,
+        },
+    ),
+    // `calc::energy`: read only when a Cast-on-Dodge Meta trigger skill is selected.
+    (
+        "DodgeRollDistance",
+        ReadGate {
+            state: Cow::Borrowed("a Cast-on-Dodge Meta trigger skill is selected"),
+            config_option: None,
+        },
+    ),
+    // `calc::combat_effects::killing_blow`.
+    (
+        "OverkillDamageToNearbyPercent",
+        ReadGate {
+            state: Cow::Borrowed("a non-proxy skill is evaluated in effective mode"),
+            config_option: None,
+        },
+    ),
+    (
+        "DecayTransferOnKillPercent",
+        ReadGate {
+            state: Cow::Borrowed("a non-proxy skill is evaluated in effective mode"),
+            config_option: None,
+        },
+    ),
 ];
 
 pub(crate) fn read_under_a_state(name: &str) -> Option<ReadGate> {
@@ -1102,6 +1286,10 @@ pub(crate) fn read_from_build_structure(
             "gem quality grants socketed skills an additional effect",
             "alternate gem quality effects (skill::resolve::gemling_quality_flag)",
         ),
+        "LordOfTheWilds" => (
+            "you can equip a non-unique sceptre while wielding a talisman",
+            "off-hand non-Unique Sceptre alongside a Talisman (lord_of_the_wilds_unlocked)",
+        ),
         _ => return None,
     };
     let origin = modifier.origin.as_ref()?;
@@ -1124,6 +1312,7 @@ pub(crate) fn read_from_build_structure(
         "EnableProsperosCoins" => super::prospero_coins_unlocked(build, data),
         "AdditionalWeaponSet" => super::additional_weapon_set_unlocked(build, data),
         "GemlingQuality" => super::skill::resolve::gemling_quality_flag(build, data),
+        "LordOfTheWilds" => super::lord_of_the_wilds_unlocked(build, data),
         _ => unreachable!(),
     };
     active.then_some(reader)
@@ -1147,6 +1336,7 @@ pobr_calc::define_pass_registry! {
         // the equipped helmet's local defence comparison.
         OffHandIsEmpty => "OffHandIsEmpty",
         UsingOneHandedWeapon => "UsingOneHandedWeapon",
+        UsingTwoHandedWeapon => "UsingTwoHandedWeapon",
         HelmetArmourHigherThanEvasion => "HelmetArmourHigherThanEvasion",
         HelmetEvasionHigherThanArmour => "HelmetEvasionHigherThanArmour",
         AllEquippedArmourGrantEnergyShield => "AllEquippedArmourGrantEnergyShield",

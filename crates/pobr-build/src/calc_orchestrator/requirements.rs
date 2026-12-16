@@ -7,7 +7,11 @@ use pobr_rules::parse::mod_parser::parse_mod_engine;
 
 use crate::{build::Build, build_data::BuildData};
 
-pub(super) fn requirement_snapshots(build: &Build, data: &BuildData) -> Vec<(String, f64)> {
+pub(super) fn requirement_snapshots(
+    build: &Build,
+    data: &BuildData,
+    ignore_glove_requirements: bool,
+) -> Vec<(String, f64)> {
     let mut values = BTreeMap::<String, f64>::new();
     let mut maximum = |category: &str, requirements: [f64; 3]| {
         for (attr, requirement) in ["Str", "Dex", "Int"].into_iter().zip(requirements) {
@@ -17,7 +21,10 @@ pub(super) fn requirement_snapshots(build: &Build, data: &BuildData) -> Vec<(Str
             *value = value.max(requirement);
         }
     };
-    for (_, item) in build.equipped_items() {
+    for (slot, item) in build.equipped_items() {
+        if ignore_glove_requirements && slot == EquipmentSlot::Gloves {
+            continue;
+        }
         let Some(base) = data.base_item_with_defence_hint(item) else {
             continue;
         };
@@ -207,7 +214,9 @@ mod tests {
         granted.source = Some("Item:1".into());
         granted.gem_skills[0].gem_level = 2;
         build.socket_groups.push(granted);
-        let values: BTreeMap<_, _> = requirement_snapshots(&build, &data).into_iter().collect();
+        let values: BTreeMap<_, _> = requirement_snapshots(&build, &data, false)
+            .into_iter()
+            .collect();
         assert_eq!(values["GemRequirementStr"], 42.0);
         assert_eq!(values["GemRequirementInt"], 106.0);
         assert_eq!(values["SupportRequirementDex"], 10.0);
@@ -279,7 +288,9 @@ mod tests {
 
         let build =
             Build::new().add_socket_group(SocketGroup::new().with_gem_skill("SharedSkill", 1));
-        let values: BTreeMap<_, _> = requirement_snapshots(&build, &data).into_iter().collect();
+        let values: BTreeMap<_, _> = requirement_snapshots(&build, &data, false)
+            .into_iter()
+            .collect();
         assert_eq!(values["GemRequirementStr"], 0.0);
         assert!(values["GemRequirementInt"] > 0.0);
     }
