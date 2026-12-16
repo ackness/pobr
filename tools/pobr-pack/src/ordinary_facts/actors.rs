@@ -79,6 +79,29 @@ pub(super) struct Converted {
     pub receipt: Value,
 }
 
+pub(super) fn validate_policy_doc(doc: Value, catalog: Catalog) -> Result<(), String> {
+    let policy: policy::Policy =
+        serde_json::from_value(doc).map_err(|e| format!("actor policy: {e}"))?;
+    policy.validate(catalog)
+}
+
+#[cfg(test)]
+pub(crate) fn project_prepared_actor_for_test(
+    input: &VerifiedFacts,
+    extra: &reader::selected::Input,
+    variety_row: usize,
+) -> Result<serde_json::Map<String, Value>, String> {
+    let tables = Tables::selected(input, &PREPARED_TABLES)?;
+    let source = prepared::Source::open(input, &tables, extra)?;
+    let policy_path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../rules/policies/actors-minions.json");
+    let pinned = read_json(&policy_path, "actor policy")?;
+    let policy: policy::Policy =
+        serde_json::from_value(pinned.document).map_err(|e| format!("actor policy: {e}"))?;
+    let projected = source.project(&tables, variety_row, &policy.prepared_fields)?;
+    Ok(projected.values)
+}
+
 pub(super) fn convert_with_prepared(
     input: &VerifiedFacts,
     policy_path: &Path,
@@ -94,6 +117,7 @@ pub(super) fn convert_with_prepared(
 
     let tables = Tables::selected(input, &PREPARED_TABLES)?;
     projection::check_columns(input)?;
+    let prepared_source = prepared::Source::open(input, &tables, extra)?;
     let identities: BTreeMap<_, _> = TABLES
         .iter()
         .map(|&table| Ok((table, projection::identities(&tables, table)?)))
@@ -117,12 +141,11 @@ pub(super) fn convert_with_prepared(
 
         let mut projected = projection::project(&tables, variety_row)
             .map_err(|e| format!("catalog {} / MonsterVarieties/{variety_row}: {e}", entry.id))?;
-        let prepared =
-            prepared::project(input, &tables, extra, variety_row, &policy.prepared_fields)?;
+        let prepared = prepared_source.project(&tables, variety_row, &policy.prepared_fields)?;
         projected.values.extend(prepared.values);
         projected.receipt["prepared_fields"] = prepared.receipt;
 
-        let (skill_ids, occurrences) = projection::skills(input, &tables, variety_row)?;
+        let (skill_ids, occurrences) = projection::skills(&tables, variety_row)?;
         projected
             .values
             .insert("skill_list".into(), json!(skill_ids));
@@ -146,9 +169,14 @@ pub(super) fn convert_with_prepared(
             object.insert("spawn_location".into(), json!(entry.spawn_location));
         }
         if !entry.mod_list.is_empty() {
+            let defs: Vec<_> = entry
+                .mod_list
+                .iter()
+                .map(policy::CuratedMinionMod::to_def)
+                .collect();
             object.insert(
                 "mod_list".into(),
-                serde_json::to_value(&entry.mod_list)
+                serde_json::to_value(&defs)
                     .map_err(|e| format!("catalog {} mod_list: {e}", entry.id))?,
             );
         }

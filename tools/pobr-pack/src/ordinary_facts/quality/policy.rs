@@ -34,10 +34,8 @@ pub(in crate::ordinary_facts) struct Pinned {
     pub(super) parent: PathBuf,
 }
 
-pub(in crate::ordinary_facts) fn read(args: &Args) -> Result<Pinned, String> {
-    let input = super::super::stat_set_codec::read_json(&args.path, "quality policy")?;
-    let policy: Policy =
-        serde_json::from_value(input.document).map_err(|e| format!("quality policy: {e}"))?;
+pub(in crate::ordinary_facts) fn validate_doc(doc: serde_json::Value) -> Result<Policy, String> {
+    let policy: Policy = serde_json::from_value(doc).map_err(|e| format!("quality policy: {e}"))?;
     if !matches!(
         policy.schema.as_str(),
         "pobr-ordinary-quality-policy/v1" | "pobr-ordinary-quality-policy/v2"
@@ -55,6 +53,12 @@ pub(in crate::ordinary_facts) fn read(args: &Args) -> Result<Pinned, String> {
     {
         return Err("invalid quality target applicability".into());
     }
+    Ok(policy)
+}
+
+pub(in crate::ordinary_facts) fn read(args: &Args) -> Result<Pinned, String> {
+    let input = super::super::stat_set_codec::read_json(&args.path, "quality policy")?;
+    let policy = validate_doc(input.document)?;
     Ok(Pinned {
         sha256: sha256_hex(&input.bytes),
         policy,

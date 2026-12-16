@@ -146,6 +146,12 @@ pub(super) struct Converted {
     pub receipt: Value,
 }
 
+pub(super) fn validate_policy_doc(doc: Value) -> Result<(), String> {
+    let policy: Policy =
+        serde_json::from_value(doc).map_err(|e| format!("description policy: {e}"))?;
+    validate_policy(&policy)
+}
+
 pub(super) fn convert(
     input: &VerifiedFacts,
     policy_path: &Path,
