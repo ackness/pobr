@@ -172,6 +172,8 @@ Snap 的 `snap_damage_+%_final_if_created_from_unique`（“{0}% more damage wit
 
 层数由配置输入 `skillFlameblastStages` 设置（Web 技能页的层数输入，`config_resolve::resolve_config` 写入 `FlameblastStage`，留空沿用默认）；PoB2 构筑码里自己的层数选择还没有接入。
 
+Burgeon 辅助（`SupportBurgeonPlayer` / `Two` / `Three`，`rules::spell_hits`、`calc::flameblast::configure_burgeon`）统一使用 `ChannelMilliseconds` 与上限 `BurgeonDamageCap`（不再局限于 Flameblast）：对 Flameblast 读取其有效引导时间，对具备固定引导释放周期的 `ChannelCycle` 技能（含双持分/同手周期）读取该周期的 `channel_time`，对持续引导或无固定释放周期的技能读取用户显式配置的引导时长（`multiplierChannelling` → `ChannellingTime`）；未配置且非触发时，不虚构引导时长，报告缺失引导时长诊断并在 `config_context` 中暴露 `multiplierChannelling`。触发技能不获得 Burgeon 加成。
+
 Spell Echo 的 `echoed_spell_area_of_effect_+%` 只增大回响。`repeatMode` 的 Average 按“回响次数／总施放次数”加权，Final / Final DPS 用完整加成，None 用原始施放范围。20 级 Frost Bomb 半径为 24 + 7 单位，一次回响的 40% increased 与 Spell Cascade 的 20% less 合用，Average 面积 ×0.96、半径 3.0 米；原始施放 2.7 米，回响 3.2 米。实现见 `calc::skill_mechanics::calc_aoe`。
 
 `light_radius_+%` 不自动增大技能范围，必须有明确转移：`light_radius_additive_modifiers_apply_to_area_%_value` 按物品 25–50% 的值复制 INC；命中与伤害分别由 `light_radius_increases_apply_to_accuracy`、`light_radius_additive_modifiers_apply_to_damage` 允许。复制保留条件和来源，只复制 increased/reduced。`LightRadiusMod` 本身也读取光照修正，所以没有转移时台账仍可显示被该视图读取。

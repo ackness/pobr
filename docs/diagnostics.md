@@ -259,10 +259,10 @@ non_s0_has_traceable_provenance 要求其他批次有 modifier 或 handler，unm
 已穿透／连锁次数不能当穿透／连锁上限别名。
 
 not_in_game 从 `(read + handler) / options` 的相关分母排除。
-config_relevance.py 核对所需技能的游戏效果 id／名称及宝石物品名；其他控件只有在基础游戏或
+相关性判定统一由 `pobr-pack config-relevance` 实现（`devtools/config_relevance.py` 为薄包装），核对所需技能的游戏效果 id／名称及宝石物品名；其他控件只有在基础游戏或
 继承的 overlay 物品／stat 描述都无机制词证据时才排除。overlay 来自导出工具，不是独立游戏来源。
-歧义和旧 stat 留在分母，这不证明可玩性。选项目录与 `GameData::config_options` 一致：导入目录叠加 `crates/pobr-gamedata/src/domains/config_options/` 中的全部自有配置选项（含 `poe_1_0.json`）。
-运行该脚本可再生成 Web 筛选 `web/src/lib/configGameRelevance.json`（应用在构建时绑定 `data/CURRENT`）；`mise run check:workflows` 检查它与准备好的快照一致，
+歧义和旧 stat 留在分母，这不证明可玩性。选项目录与 `GameData::effective_config_rows()` 一致：导入目录叠加 `crates/pobr-gamedata/src/domains/config_options/` 中的全部十五份自有配置选项 JSON（14 份 `*_config_options.json` 与 `poe_1_0.json`）并按版本过滤 1.0 已退役项。
+运行 `mise exec -- python3 -m devtools config-relevance`（或直接调用 `pobr-pack config-relevance`）可再生成 Web 筛选 `web/src/lib/configGameRelevance.json`（应用在构建时绑定 `data/CURRENT`）；`mise run check:workflows` 检查它与准备好的快照一致，
 CI 在数据锁、脚本或该清单变化时运行这项检查（PR 的 automation contracts）。
 ShockVal 等动态名字线索不算观察到的读取。
 

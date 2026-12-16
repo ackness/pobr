@@ -129,7 +129,7 @@ mise run audit:display [--release <tag>] <构筑集>  # 不开浏览器看网页
 | `crates/pobr-item` | `ParsedItem` 共享物品原文分段；编辑视图（`ItemDraft`）保留注解与未选变体，计算视图解析已选词条与局部属性。`pobr-rules` 负责词条规则映射与来源接入，`pobr-calc` 负责汇总与计算 |
 | `apps/pobr-cli` | CLI `pobr`：`calculate` / `calculate-build` / `parse-mod` / `explain-mod` / `parse-item` / `decode-code` / `encode-code`，全局 `--lang <code>` 按数据包语言包读入与显示词条行；命令逻辑在 lib |
 | `apps/pobr-wasm` | 薄 WASM FFI 边界壳与 `build_api/` 的 `ts-rs` 契约导出；默认 features 可在宿主测试，`wasm` 启用绑定，`diagnostics` 启用计时与 fixture 生成目标 |
-| `tools/pobr-pack` | 离线事实与语言打包工具，服务 v3 `patch:sync` 流水线 |
+| `tools/pobr-pack` | 离线事实与语言编译器及配置相关性工具（`build` / `config-relevance` / `verify-rules`），服务生产 `data:prepare`、`data:migrate` 与 v3 `patch:sync` 流水线 |
 | `tools/pobr-parity` | 离线 PoB2 对账、exporter 规则裁剪、语料诊断与词条规则校验/审计（`calculate-build` / `diagnose` / `accuracy` / `snapshot` / `pob-keys` / `mod-audit`），严格不进入 `pobr-cli` / `pobr-wasm` 依赖树 |
 | `tools/pob2-oracle` | 非 workspace 成员（Lua wrapper）：无界面启动固定版本 PoB2，把完整计算分解输出为 JSON |
 
@@ -186,10 +186,10 @@ mise run audit:display [--release <tag>] <构筑集>  # 不开浏览器看网页
 方向（项目所有者，2026-10）：PoBR 是独立实现的引擎，不是 PoB2 的移植。PoB2 构筑码的导入导出是要保留的产品功能；它的代码和数据是要逐步减少的依赖。“逐步”是约束的一部分：不做一次性重写，每一步都保持门禁通过。
 
 - 机制以游戏自己的定义为依据：`data/<版本>/base/` 的 stat id、技能数据和常量，词条文本，官方 patch notes。代码和测试的出处写这些（例如 `attack_damage_final_permyriad_per_rage = 100`，范例见 `crates/pobr-calc/src/calc/rage.rs`）；PoB2 只用于交叉核对。
-- 技能 stat 的含义写进 `crates/pobr-rules/src/rules/skill_stats.rs`：以游戏 stat id 为键，用引擎自己的 modifier 表达。这张表先于随 owner 包导入、由 PoB2 转换的 `skill_stat_map.json` 查询；抽取映射拒绝或缺失的 stat（`mise run diagnose` 第 4 节）优先在这里补，不扩充按 PoB2 名称写的白名单。
+- 技能 stat 的含义写进 `crates/pobr-rules/src/rules/skill_stats.rs`：以游戏 stat id 为键，用引擎自己的 modifier 表达。这张表先于本仓冻结并逐步收编的 `rules/engine/overlay/skill_stat_map.json` 查询；抽取映射拒绝或缺失的 stat（`mise run diagnose` 第 4 节）优先在这里补，不扩充按 PoB2 名称写的白名单。
 - 不新增“因为 vendor `X.lua:行号` 这样写”式的注释：行号随 vendor 升级失效，也说明不了游戏规则。改到旧代码时顺手换成规则本身的描述。
 - 结果不同时，先按游戏词条和数据判断谁对，不默认 PoB2 正确。PoBR 自有的词条规则声明 `exporter: "absent"`（导出工具没有实现）或 `"differs"`（口径不同），并填 `game_source`；absent 规则在参考口径下自动排除。确认的有意差异写进 [pob2-differences.md](pob2-differences.md)，逐行登记到 `devs/scripts/known-differences.json`。
-- 普通技能、树、基底、符文、actor 与描述已逐批由目标事实接回原消费者；parser、config 与敌人／诅咒预设已迁入本仓 `rules/engine/`，`--compat-seed` 仅余 4 份 PoB2 兼容文件（原样拷贝的 `generated/special_vendor.json`、`overlay/trade_catalog.json`，以及作为底表的 `overlay/skill_stat_map.json`、`overlay/uniques.json`）。按字段区分自主事实、策展与历史 codec，不把整个已迁域重新归为 PoB2 导出依赖。现存依赖和退出顺序见 [pob2-differences.md](pob2-differences.md#数据来源现状与退出顺序)；自有规则仍以游戏依据和实际输出需求实现。
+- 普通技能、树、基底、符文、actor 与描述已逐批由目标事实接回原消费者；parser、skill stat 映射、config 与敌人／诅咒预设已迁入本仓 `rules/engine/`（5 份文件），`--compat-seed` 仅余 3 份 PoB2 兼容文件（`COMPAT_SEED_FROZEN` 原样拷贝的 `generated/special_vendor.json`、`overlay/trade_catalog.json`，以及作为底表的 `overlay/uniques.json`，叠加投影与策展共 448 件传奇）。按字段区分自主事实、策展与历史 codec，不把整个已迁域重新归为 PoB2 导出依赖。现存依赖和退出顺序见 [pob2-differences.md](pob2-differences.md#数据来源现状与退出顺序)；自有规则仍以游戏依据和实际输出需求实现。
 
 `vendor/PathOfBuilding-PoE2/` 是固定 commit 的完整检出（gitignore；`mise run vendor` 按 `devs/reference-sources.json` 的独立参考 pin 克隆，`mise run vendor:lua "<pattern>"` 搜索）。核对公式时读本地 Lua，不去网上找。生产数据的来源与参考测试版本分别维护，见[数据管线](../pipeline/README.md)。
 
@@ -210,7 +210,7 @@ mise run audit:display [--release <tag>] <构筑集>  # 不开浏览器看网页
 - `new content unsupported`（新内容不支持）：进入覆盖率报告并开后续任务；
 - `unexplained`（说不清）：开 issue 调查，不阻塞数据合并。
 
-`snapshot:report` 与 `data:migrate` 只生成待填写的归因栏，不自动推断原因（直接运行 `snapshot:report` 时提供 `POBR_SNAPSHOT_BASELINE_DATA` 可附带按事实差异分组的候选摘要，证据不足的行保持待归因）。归因与证据贴进 PR，不把临时报告存入仓库。triage 的 `engine` / `both` 指向引擎调查，`reference` 指向参考版本，`known` 指向已有解释；这些是定位线索，不等于游戏变化的证据。需持续保留的有意 PoB2 差异仍登记到 `known-differences.json`。同 PR 迁移数据派生的配置相关性清单和有变化的 L2 快照算数据轴。
+`snapshot:report` 与 `data:migrate` 只生成待填写的归因栏，不自动推断原因（提供 `POBR_SNAPSHOT_BASELINE_DATA` 时可附带按事实差异分组的候选摘要，证据不足的行保持待归因）。归因与证据贴进 PR，不把临时报告存入仓库。triage 的 `engine` / `both` 指向引擎调查，`reference` 指向参考版本，`known` 指向已有解释；这些是定位线索，不等于游戏变化的证据。需持续保留的有意 PoB2 差异仍登记到 `known-differences.json`。同 PR 迁移数据派生的配置相关性清单和有变化的 L2 快照算数据轴。
 
 L2 的 [examples/output-snapshot.json](../examples/output-snapshot.json) 记录 `runtime_identity`、`engine_version` 和当前构筑目录的原生数值，按构筑路径和指标名比较。更换样本时先在旧引擎与新引擎上分别测量同一批当前样本，区分样本变更与算法变化。
 

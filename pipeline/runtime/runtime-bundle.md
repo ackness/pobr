@@ -55,8 +55,8 @@ Full CI `runtime` 任务中由同次 WASM 消费，由 `pobr-pack` 与 `runtime_
 
 玩家目录恰有四个文件：`manifest.json` 与 `blocks/{core,rules,locale}.json`。
 核心包含当前游戏的全部 base 域；规则块包含 overlay、generated、共享规则与兼容表，
-包括 SkillsPanel 使用的 `trade_catalog.gems`。语言块包含一个选定 locale 的外部固定词典、
-`display_texts` 与新的 schema-3 文件清单。locale 与 gameplay realm 分别登记，不能互相推导。
+包括 SkillsPanel 使用的 `trade_catalog.gems`。语言块包含选定 locale 的外部固定词典、
+`display_texts`（当 `locale == "zh-CN"` 且 `_meta.json` 声明 `fallback: ["zh-TW"]` 时，一并附带校验过的 `i18n/zh-TW/display_texts.json` 供简中缺译回退）与新的 schema-3 文件清单。locale 与 gameplay realm 分别登记，不能互相推导。
 
 每块的 `files` 是原有相对路径到 **JSON 字符串** 的映射。内层文档使用排序对象键和紧凑空白，
 原始数组顺序、数字 token、字符串和 null 保持不变；Web 将字符串重新编码为 UTF-8，
@@ -101,34 +101,31 @@ Web sync 验证后只发布 manifest 与三个按 SHA-256 寻址的块，不复�
 发布先准备完整临时目录，再替换目标目录；替换失败会恢复原目录。如果恢复操作也失败，
 错误信息给出保留的 `previous` 备份路径，可将该完整目录恢复到原位置后重试，不能只恢复 manifest。
 `loadDataPack` 每次只读取一块，核对 release、块、成员及内部 snapshot inventory，再沿用现有 staging；
-仅保留页面后续读取的文件。单独请求虚拟文件时由其块恢复。重复启动请求相同 immutable URL。
+每份文件送入 WASM 后即从 JS 侧删除（不再在 JS 侧保留文件副本）。单独请求虚拟文件时由其块恢复。重复启动请求相同 immutable URL。
 新块格式必须有 SHA-256 支持，缺少时失败；原有 manifest/schema-1/2/3 加载兼容路径仍保留。
 未知格式、混合 target/locale、损坏块、缺失成员或错配 snapshot 都拒绝初始化。
 
 ## 独立数据仓库输入与 CI
 
-完整运行输入由 [`build_data.py`](build-data.md) 在临时目录组合：RePoE游戏包、
-翻译库语言及PoBR自有解释规则逐一认证，必须恢复锁中的完整snapshot/runtime身份。
-PoBR自己的Git/artifact ref不能供应完整数据。本地组合封存（`data:bundle`）只用于诊断，
+完整运行输入由 [`build_data.py`](build-data.md) 与 `active_data.py` 在临时目录准备：v3 活动锁下，RePoE 的 `facts` Release、翻译库的 `locale` Release、固定 `compat_seed` 与 PoBR 自有 `rules/` 逐一认证后由 `tools/pobr-pack` 编译，产出与 `generated/prepared-receipt.json` 匹配的完整 snapshot/runtime 身份（历史 v2 锁则直接认证两 owner 归档并恢复锁内声明的 snapshot/runtime 身份）。
+PoBR 自己的 Git/artifact ref 不能供应完整数据。本地组合封存（`data:bundle`）只用于诊断，
 不是正式外部数据发布或默认获取通道。
 
 ```sh
 mise run data:prepare
-mise run data:pack build --out .cache/runtime-pack     # 从已准备的 owner 快照组精简三块
+mise run data:pack build --out .cache/runtime-pack     # 从已准备的快照组精简三块
 mise run data:pack verify --pack .cache/runtime-pack/player
 ```
 
-`build` 逐项校验已安装快照的 schema-3 清单摘要，确认其运行身份匹配活动 v3 `prepared-receipt.json`（含 `lock_sha256`、`compiler_inputs_sha256` 与 `snapshot_manifest`；历史 v2 锁直接比对锁内身份），再投影成三块；
+`build` 逐项校验已安装快照的 schema-3 清单摘要，确认其运行身份匹配活动 v3 `generated/prepared-receipt.json`（含 `lock_sha256`、`compiler_inputs_sha256` 与 `snapshot_manifest`；历史 v2 锁直接比对锁内身份），再投影成三块；
 结果必须与编译回执的 `release_id`（及 CI `runtime` 强制传入的非空 `--expected-id`）一致。
-它不重跑任何领域生产或显示生成：这些字节已在 owner 发布中，PoBR 只负责打包。
-数据锁固定 game 与 language 两个 owner 的 Release 附件（仓库、tag、附件名）及其字节数与 SHA-256。
+它不重跑 `pobr-pack` 领域编译或翻译库的显示生成：快照字节已由 `data:prepare` 编译并经回执封存，此处只负责传输投影与打包。
+v3 活动数据锁只固定 `inputs.facts` 与 `inputs.locale` 两个 owner 的 Release 附件（仓库、tag、附件名、字节数与 SHA-256）、固定 `compat_seed` 及可选 `test_fixtures`。
 
-Full CI在需要实物的Rust、Web和自动化测试前显式prepare。`runtime`任务等待同次WASM构建，
-自己prepare并从快照组精简三块，
-再由同次WASM消费；失败／跳过会阻止Full gate。
-游戏／语言源表、verification与版本binding不进入Web玩家包。
-远端CI、来源准入、完整消费者验收和采用仍须分别确认。
+Full CI 由 `prepare` 作业通过 `prepare-data`（`share` 模式）只编译一次生产快照并输出 `bundle_id` / `runtime_identity` / `release_id`；需要实物的 Rust、Web、自动化脚本与 `runtime` 作业通过 `restore` 模式恢复并核验同一快照。`runtime` 作业等待 `web-build` 与 `prepare`，用 `--expected-id` 从恢复后的快照组出精简三块，再由同次构建的独立 WASM 消费；失败／跳过会阻止 Full gate。
+游戏／语言源表、verification 与版本 binding 不进入 Web 玩家包。
+远端 CI、来源准入、完整消费者验收和采用仍须分别确认。
 
-定向验证：`test_build_data.py`覆盖两owner组合、数据锁schema与tag、临时安装与同补丁完整陈旧安装的原位刷新、回退版本、缺失／损坏pin和禁网cache；
-`test_runtime_pack.py`覆盖三块传输、从快照组包与CLI物化。
-这些合成契约不等于Rust真实生产、数值parity或远端CI证据。
+定向验证：`test_v3_lock.py` 与 `test_active_data.py` 覆盖 v3 纯输入锁、`active_data` 编译与 `prepared-receipt.json` 校验；`test_build_data.py` 覆盖历史 v2 两 owner 组合、数据锁 schema 与 tag、临时安装与同补丁完整陈旧安装的原位刷新、回退版本、缺失／损坏 pin 和禁网 cache；
+`test_runtime_pack.py` 覆盖三块传输（含 `zh-TW/display_texts.json` 附带规则）、从快照组包与 CLI 物化。
+这些合成契约不等于 Rust 真实生产、数值 parity 或远端 CI 证据。

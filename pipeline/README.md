@@ -1,12 +1,8 @@
 # PoBR 数据管线（pipeline）
 
-本目录按唯一数据锁 [`data.lock.json`](data.lock.json) 临时导入 RePoE 的游戏包与翻译库的语言包，
-封存为运行目录与精简发行包。
+本目录按唯一活动数据锁 [`data.lock.json`](data.lock.json)（`pobr-data-lock/v3`）下载不可变外部输入——RePoE 的中性游戏事实包（`facts/<patch>-<n>`）、翻译库的语言包（`locale/<patch>-<m>`）与固定兼容底表 `compat_seed`——并结合本仓常青规则 [`rules/`](../rules/README.md) 通过 [`tools/pobr-pack`](../tools/README.md) 本地编译为运行目录与精简发行包。
 
-PoBR 不生产数据。把 RePoE 事实转换成运行 JSON 的
-[`pobr-data-adapter`](https://github.com/ackness/repoe/blob/master/tools/pobr-data-adapter/README.md) 及其领域政策在 RePoE，
-[特殊制作目录](https://github.com/ackness/repoe/blob/master/RePoE/docs/release/pobr_crafting_catalog.md)也由 RePoE 投影后放进游戏包；
-尚未迁移的字段以 PoB2／社区兼容数据的形式随 owner 包固定导入，不称为已从客户端自主再生。
+PoBR 不直接解码游戏客户端或生产原始游戏事实。原始 DAT/CSD/PSG 解码与中性 `facts/<patch>-<n>`（以及异步 `china-text/*`）由 RePoE 生产；将中性事实投影为 PoBR 运行时 JSON（含特殊制作目录、天赋树、技能、宝石说明、物品类别名称与策展传奇等）已由本仓 `tools/pobr-pack/` 与 `rules/` 完成（历史 `0.5.5.x` v2 路径曾由 RePoE 的 `tools/pobr-data-adapter` 投影后打包发布）。尚未完全迁源的极少数兼容字段保留在固定 `--compat-seed`（`handoff/rollback-0.5.5.4.2-20261101`）的 3 个文件中（`COMPAT_SEED_FROZEN` 原样拷贝 `generated/special_vendor.json`、`overlay/trade_catalog.json`，以及 `overlay/uniques.json` 兼容底表），不称为已从客户端自主再生。
 
 三仓库职责与存储边界见[数据架构](../docs/data-architecture.md)，当前接入状态见[数据现状](../docs/data-status.md)，
 换数据、发版与回退的步骤见 [RELEASING.md](../RELEASING.md)。
@@ -15,9 +11,10 @@ PoBR 不生产数据。把 RePoE 事实转换成运行 JSON 的
 
 | 目录 | 内容与入口 |
 | --- | --- |
-| [data.lock.json](data.lock.json) | 唯一数据锁：目标、locale、两个 owner 的 Release 附件（或旧 `handoff/*` 的 commit + 路径）与 SHA-256 及 `compat_seed`/`test_fixtures`（派生输出身份由输入与 `rules/`/`tools/pobr-pack/` 可复现计算，不入锁） |
-| [runtime/](runtime/build-data.md) | 按锁临时导入、快照封存与精简发行包（`data:prepare`、`data:pack`）；按另一份锁的本地选择与回退演练（`data:update`，见[锁驱动的本地选择](runtime/locked-update.md)） |
-| [imports/](imports/sources.lock.json) | Release 附件与固定 Git 传输、`data:bump`、测试夹具导入、数据归属检查；台账仅存消费范围接受决定 |
+| [data.lock.json](data.lock.json) | 唯一活动生产锁（`pobr-data-lock/v3` 纯输入锁）：目标、locale、`inputs.facts` 与 `inputs.locale` 的 Release 附件与 SHA-256、固定 `compat_seed` 及可选 `test_fixtures`（派生输出身份由输入与 `rules/`/`tools/pobr-pack/` 可复现计算，写入忽略的 `generated/prepared-receipt.json`，不入锁；历史 v2 锁仍支持回放） |
+| [data.lock.v3.json](data.lock.v3.json) | 单文件审阅锁：由 `patch:sync:pr` / `patch-sync-pr.yml` 更新并经 `candidate` 作业验证，合入后再通过严格回放与 `mise run data:adopt` 晋升至 `data.lock.json` |
+| [runtime/](runtime/build-data.md) | 按锁编译／准备运行快照、写入回执与精简发行包（`data:prepare`、`data:pack`）；按另一份锁的本地选择与回退演练（`data:update`，见[锁驱动的本地选择](runtime/locked-update.md)） |
+| [imports/](imports/sources.lock.json) | Release 附件与固定 Git 传输、测试夹具导入、数据归属与自有规则同步检查（`check_data_ownership.py`），以及历史 v2 锁工具 `data:bump`；台账仅存消费范围接受决定 |
 | [diagnostics/](diagnostics/README.md) | 数据版本差异、描述来源核对与词条审计；不自动采用数据 |
 
 各功能的说明、锁和测试与实现放在一起。Python 从仓库根目录以模块运行，
@@ -33,12 +30,12 @@ PoBR 不生产数据。把 RePoE 事实转换成运行 JSON 的
 
 | 域 | 当前来源 | 生产与保留边界 |
 | --- | --- | --- |
-| 物品基底／词缀／Stat／技能宝石 | 固定自有RePoE客户端DAT事实 | [普通领域adapter](https://github.com/ackness/repoe/blob/master/tools/pobr-data-adapter/docs/ordinary-facts.md)接回原DTO；未拥有字段及旧编解码仍保留兼容 |
-| 宝石品质 | 目标GrantedEffectQualityStats／GrantedEffects／Stats事实 | [品质生成说明](https://github.com/ackness/repoe/blob/master/tools/pobr-data-adapter/policies/gem-quality/README.md)；计算仍按固定effect-wide策略，不认证全部细分scope |
-| 词条显示文本 | 固定客户端CSD＋明确保留的兼容文本 | [普通描述生产者](https://github.com/ackness/repoe/blob/master/tools/pobr-data-adapter/docs/ordinary-stat-descriptions.md)、树／符文renderer；未表达项保留诊断或整项回退 |
-| 被动天赋树 | 目标DAT／Default PSG事实与固定兼容字段 | 普通树已迁源；placement／armour等未拥有语义保留 |
-| 特殊制作目录 | 独立RePoE七表中立事实，RePoE按PoBR目录政策筛选／聚合后放进游戏 part | [目录投影](https://github.com/ackness/repoe/blob/master/RePoE/docs/release/pobr_crafting_catalog.md)保留八槽与未表达原值诊断；来源语言缺失保持unknown；不代表完整效果或概率 |
-| 规则／目录／翻译 | PoBR自有规则、随owner包导入的PoB2／社区兼容目录、固定语言库与客户端文本投影 | 逐项记录来源和适用边界；保留输入不代表全部自主生产，SC客户端身份与CN数值不因中文显示而认证 |
+| 物品基底／词缀／Stat／技能宝石／符文／actor | RePoE 中性 `facts/<patch>-<n>`（客户端 DAT/OT 事实） | 本仓 `tools/pobr-pack` 结合 `rules/policies/` 直接投影到 PoBR 运行 DTO；仅少量策展名单或历史构筑码编号覆盖保留在常青政策中 |
+| 宝石品质 | 目标 `GrantedEffectQualityStats`／`GrantedEffects`／`Stats` 事实 | `tools/pobr-pack` + `rules/policies/gem-quality.json` 投影（历史设计说明见[上游品质文档](https://github.com/ackness/repoe/blob/master/tools/pobr-data-adapter/policies/gem-quality/README.md)）；不认证全部细分 scope |
+| 词条显示文本与可缩放性 | 目标客户端 CSD 与查表事实 | `tools/pobr-pack` + `rules/policies/stat-descriptions.json` 投影 `overlay/stat_descriptions.json`（global/passive/aura）与 `overlay/mod_scalability.json`；未表达项保留显式诊断 |
+| 被动天赋树与珠宝 | 目标 DAT／PSG 事实、天赋树 CSD 与同版本官方树参考 | `tools/pobr-pack` + `rules/policies/{passive-tree,jewel-radii,passive-jewels}.json` 直接投影（退出 `compat_seed`）；`base/jewel_tables.json` 另收录 4 张亲和表（97 条预解析 `affinities`）与 7 张永恒珠宝原始表 |
+| 特殊制作目录 | RePoE 打包于 `facts` 的七表中立制作事实 | `tools/pobr-pack` 投影为 `overlay/trade_crafting_sources.json`，保留八槽与未表达原值诊断；来源语言缺失保持 unknown；不代表完整效果或概率 |
+| 规则／兼容目录／传奇／翻译 | `rules/common/`（4 份）与 `rules/engine/`（5 份）本仓规则、固定 `--compat-seed` 剩余 3 份文件（`special_vendor`、`trade_catalog` 与 `uniques` 435 件底表，叠加 3 件查表钻石与 `rules/policies/uniques.json` 10 件策展传奇共 448 件）、翻译库 `locale/<patch>-<m>` | 逐项记录来源和适用边界；保留输入不代表全部自主生产，SC 客户端身份与 CN 数值不因中文显示而认证 |
 
 ## 来源与 owner 工具
 
@@ -49,16 +46,17 @@ PoBR 不生产数据。把 RePoE 事实转换成运行 JSON 的
 不认证全部机制、SC 客户端身份或分发许可。PoB2 的测试参考版本独立登记在
 [devs/reference-sources.json](../devs/reference-sources.json)。
 
-客户端采集、官方版本发现、DAT 列名与 schema 映射、事实导出、领域候选（普通事实、原生事实、天赋树）和输入包
-`inputs/<patch>-<n>` 都在 RePoE，入口见其[客户端资源获取](https://github.com/ackness/repoe/blob/master/RePoE/docs/client/client-sources.md)与上文的 adapter 说明。
-这些步骤不改 PoBR 的锁，也不切换活动数据。活动数据仍含随 owner 包导入的 PoB2 兼容字段，按字段的现状见
+客户端采集、官方版本发现、DAT 列名与 schema 映射，以及中性事实发布 `facts/<patch>-<n>`（与异步 `china-text/*`）都在 RePoE，
+入口见其[客户端资源获取](https://github.com/ackness/repoe/blob/master/RePoE/docs/client/client-sources.md)与
+[RePoE RELEASING.md](https://github.com/ackness/repoe/blob/master/RELEASING.md)。
+这些步骤不改 PoBR 的锁，也不切换活动数据。活动数据中仍保留的 PoB2 兼容字段（`rules/engine/` 与 `--compat-seed` 3 份文件）按字段的现状见
 [与 PoB2 的差异](../docs/pob2-differences.md#数据来源现状与退出顺序)。
 
 ## 运行时数据组合封存
 
 运行包的版本文件与共享规则可独立封存并核验，见[运行时数据组合封存](runtime/runtime-bundle.md)。
-精简发行包由 `mise run data:pack build` 直接从已准备的快照组装，并与 `data:prepare` 编译产生的 `release_id`（历史锁或 CI `--expected-id`）核对一致；
-CI 不重跑 owner 的领域生产或显示生成。
+精简发行包由 `mise run data:pack build` 直接从已准备的快照组装，并与 `data:prepare` 编译写入 `generated/prepared-receipt.json` 的 `release_id`（历史 v2 锁直接比对锁内身份；CI `runtime` 作业强制校验 `--expected-id`）核对一致；
+Full CI 在 `prepare` 作业中通过 `prepare-data`（`share` 模式）只编译一次生产快照，下游分片与 `runtime` 通过 `restore` 复用并核验，不重复编译或重跑 owner 生产。
 
 ## 词条审计
 
@@ -99,8 +97,8 @@ mise exec -- bash pipeline/diagnostics/modifier-audit.sh
 
 PoB2 本身把两层工作分开：`Data/StatDescriptions` 等从游戏数据导出文本，
 `Modules/ModParser.lua` 将文本映射到 modifier，`Modules/Calc*.lua` 消费这些 modifier。
-PoBR 沿用这个边界：从 PoB2 转换的解析规则（`mod_parser_rules.json`、`special_vendor.json`）随 RePoE owner 包固定导入，
-PoBR 的修正放在 `data/overlay-common/special_mods.json`，更新数据后自动继承；真正的新机制仍需要实现和数值回归测试。
+PoBR 沿用这个边界：原由 PoB2 转换的解析规则中，`mod_parser_rules.json` 已迁入本仓 `rules/engine/overlay/mod_parser_rules.json`，`special_vendor.json` 保留在固定 `--compat-seed` 中；
+PoBR 自有修正维护在 `rules/common/special_mods.json` 与 `data/overlay-common/special_mods.json`（两者逐字节同步），更新数据后自动继承；真正的新机制仍需要实现和数值回归测试。
 
 ## 语言数据与宝石说明
 
@@ -113,7 +111,7 @@ PoBR 按锁导入，不在本仓库重新生成、下载词典或跟踪上游 HE
 选定 locale 的显示侧表 `i18n/<locale>/display_texts.json` 随语言包导入，接入普通 Web `translateLines`：
 精确来源查询、跨表同名冲突和缺译保留，不改原始构筑文本或计算。审核补译只消费精确绑定的已审核记录，草稿不生效。
 
-宝石说明的英文来自游戏包的可选 `overlay/gem_descriptions.json`，译文来自语言包
+宝石说明的英文由 `tools/pobr-pack`（`projections/gem_descriptions.rs`）从目标 `facts` 投影至运行快照的可选成员 `overlay/gem_descriptions.json`（历史 v2 路径随游戏包分发），译文来自语言包
 `display_texts.json` 的 `GemEffects.SupportText` 与 `ActiveSkills.Description` 作用域。
 Web 的宝石选择器与辅助推荐共用说明面板，按稳定 ID 和完整英文查询译文；没有英文文件时不显示说明。
 文件形状与来源约定见[数据架构](../docs/data-architecture.md#3-发布与导入契约)，显示与语言回退见
@@ -121,44 +119,40 @@ Web 的宝石选择器与辅助推荐共用说明面板，按稳定 ID 和完整
 
 ## 固定输入、版本与候选
 
-当前输入只由[数据锁](data.lock.json)声明（导入细节见[build-data](runtime/build-data.md)）；
+当前输入只由[数据锁](data.lock.json)声明（编译与导入细节见[build-data](runtime/build-data.md)）；
 `data/CURRENT` 只选择本地运行版本。PoBR 不安装表导出工具，也不下载原始索引或导出官方原表；
 成功观察到一个补丁号也不能认证全部原料、机制或改变 CURRENT。
 
 ```sh
+mise run patch:sync --lock pipeline/data.lock.v3.json --fetch --strict --verify-display --verify-l2 --out .cache/<replay>
 mise run data:adopt .cache/<replay>     # 把严格回放通过的 v3 审阅锁写入生产锁（历史 v2 锁用 data:bump）
 mise run data:version                   # 本地选中版本
-mise run data:prepare                   # 临时导入当前固定目标，不更改 CURRENT
-mise run data:check                     # 离线检查：跟踪数据归属，导入后工作树干净
+mise run data:prepare                   # 按锁编译／导入当前固定目标，写入 prepared-receipt.json，不更改 CURRENT
+mise run data:check                     # 离线检查：跟踪数据归属、rules/common 同步，导入后工作树干净
 mise run data:pack build --out .cache/runtime-pack   # 从已准备的快照组精简发行包
 mise run data:update --lock <另一份锁> --out .cache/update-review   # 只在本地：准备候选或演练回退
 ```
 
-`data:check` 不联网、不导入：先由 `pipeline.imports.check_data_ownership` 确认 `data/` 只跟踪 `CURRENT`
-与锁中声明的自有共享规则，再断言导入后没有未忽略的新文件或被改动的跟踪文件。导入产物的忽略规则集中在根
-`.gitignore` 的同一区块。CI 中每个导入数据的 job 先恢复 `.cache/data-import-downloads` 的内容寻址缓存
-（命中后仍逐项校验摘要），导入后运行同一检查。
+`data:check` 不联网、不导入：先由 `pipeline.imports.check_data_ownership`（`check` 与 `check_owned_shared_sync`）确认 `data/` 只跟踪 `CURRENT`
+与自有共享规则（v3 由 `pipeline/runtime/v3_lock.py` 的 `OWNED_SHARED` 指定，即 `local_mods.json`、`special_mods.json`，并断言它们与 `rules/common/` 同名文件逐字节一致；历史 v2 读取锁的 `shared_files`），
+再断言准备后没有未忽略的新文件或被改动的跟踪文件。产物忽略规则集中在根 `.gitignore` 的同一区块。
+Full CI 中由 `prepare` 作业通过 `prepare-data`（`share` 模式，复用 `.cache/data-import-downloads` 内容寻址缓存并逐项校验摘要）只编译一次生产快照并输出 `bundle_id`/`runtime_identity`/`release_id`；
+下游作业以 `restore` 模式恢复并校验同一快照，再运行 `check-data.sh`。
 
 `data:update` 不改数据锁，不是采用路径：它按另一份锁准备完整候选，或经 `--activate` 与预期 CURRENT
-在本地原子选择它（保留隔离的版本／GameData／parity 门禁、失败回滚及同版本目标 patch），见
+在本地原子选择它（保留隔离的版本／GameData／L2 parity 门禁、失败回滚及同版本目标 patch），见
 [锁驱动的本地选择](runtime/locked-update.md)。它不会修改 vendor pin、来源接受、数值 golden 或部署。
 
-schema-3 manifest 封存默认运行字节；维护报告和本地 patch 不进入玩家包。
+schema-3 manifest 封存默认运行字节；维护报告、`generated/prepared-receipt.json` 和本地 patch 不进入玩家包。
 完整游戏／语言输入、运行目录与缓存均为临时或忽略内容，不进入 PoBR Git／data artifact refs。
 
 ## 扩展 / 升版
 
-新补丁、只换语言、发版与回退的步骤只写在 [RELEASING.md](../RELEASING.md)。`data:bump` 的校验规则：
+新补丁、只换语言、发版与回退的步骤只写在 [RELEASING.md](../RELEASING.md)。v3 主流程的校验规则：
 
-- **目标**：目标改变时必须在一次调用中 bump 两个 owner，只 bump 一个会被拒绝。命令原子替换锁与 `data/CURRENT`；
-  随后的 `data:prepare` 失败时恢复原字节并以非零退出。
-- **测试夹具**：可选的 `test_fixtures` 是与补丁无关的 API 响应样本；换目标时保留，条目加 `target` 记录它们发布时的目标；缺省时跳过。
-- **receipt 绑定**：receipt 的 `package`（ZIP 与根 manifest 的字节数与 SHA-256）存在时必须与下载的包一致；
-  `repoe-release-receipt/v2` 必须带它；旧 receipt 不带时仍可读。
-- **契约**：新游戏快照未声明 `contract_version` 时拒绝，报错指向 RePoE 声明中 snapshot-manifest job 的
-  `contract_version: "adapter"`（见 RePoE 的 [RELEASING.md](https://github.com/ackness/repoe/blob/master/RELEASING.md)）。
-- **数据派生消费者**：`web/src/lib/configGameRelevance.json` 与 `examples/output-snapshot.json` 仅在各自规则或构筑计算输出实际变化时随 bump PR 更新，不再因补丁号或 `runtime_identity` 变化机械改写；做法见
-  [RELEASING.md](../RELEASING.md)；计算语义、vendor 参考与数值 golden 的更新分别维护。
-- **新数据域**：在 RePoE 的固定 schema／事实导出中补齐来源，由其 `pobr-data-adapter` 接既有 DTO；
-  PoBR 定义数据类型（[数据契约版本](../docs/data-architecture.md#31-数据契约版本)），验证契约与消费者。
-  采集失败时，owner 包中的 PoB2 兼容字段只能作为显式保留依赖，不能静默充当目标补丁的官方事实。
+- **审阅锁与正式采用（`patch:sync` / `patch:sync:pr` / `data:adopt`）**：待采用的 `facts/<patch>-<n>` 与 `locale/<patch>-<m>` 先经 `patch:sync:pr`（或 `patch-sync-pr.yml`）写入单文件审阅锁 [`data.lock.v3.json`](data.lock.v3.json)，校验目标一致、`locale` 的 `source.facts` 与所选 `facts` 精确绑定，并由 `candidate` 作业验收。合入后在本地运行严格回放，由 `mise run data:adopt <replay-dir>` 拒绝补丁或 owner 序号降级、核验严格显示审计与零差异 L2，并原子写入纯输入 v3 `data.lock.json`、`data/CURRENT` 与受影响的 `web/src/lib/configGameRelevance.json`。
+- **测试夹具**：可选的 `test_fixtures` 是与补丁无关的 API 响应样本；`data:adopt` 换目标时保留既有 pin，条目保留它们发布时的 `target`；缺省时跳过。
+- **契约**：`tools/pobr-pack` 封存快照 manifest 时写入当前 `pobr_data::CONTRACT_VERSION`，`data:prepare` 与加载器均严格校验一致。
+- **数据派生消费者**：`web/src/lib/configGameRelevance.json`（由 `pobr-pack config-relevance` 与 `data:adopt` 统一生成）与 `examples/output-snapshot.json` 仅在各自规则或构筑计算输出实际变化时随采用 PR 更新，不再因补丁号、`runtime_identity` 或纯输入 v3 锁刷新而机械改写；做法见 [RELEASING.md](../RELEASING.md)；计算语义、vendor 参考与数值 golden 的更新分别维护。
+- **新数据域**：在 RePoE 的固定 schema／中性事实导出（`facts/*`）中补齐原始表与补充表；在 PoBR 定义数据类型（[数据契约版本](../docs/data-architecture.md#31-数据契约版本)），在 `tools/pobr-pack/` 与 `rules/policies/` 实现投影与常青策略并验证消费者。采集失败时，固定 `--compat-seed` 中的 PoB2 兼容文件只能作为显式保留依赖，不能静默充当目标补丁的官方事实。
+- **历史 v2 兼容工具（`data:bump`）**：`mise run data:bump` 仅保留用于历史 `pobr-data-lock/v2` 锁（对 v3 锁会直接拒绝并提示改用 `patch:sync` + `data:adopt`）；其仍保留双 owner 同步改锁、`repoe-release-receipt/v2` `package` 绑定与 `contract_version` 检查。

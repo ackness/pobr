@@ -21,7 +21,7 @@ PoBR 一侧的换数据、发版与回退步骤见 [RELEASING.md](../RELEASING.m
 | 采用流程 | 审阅锁 `pipeline/data.lock.v3.json` 经 `patch:sync` 严格回放后由 `mise run data:adopt` 写入生产锁；真实数据测试采用结构不变量（精确计数迁至合成夹具），L2 在 0 数值变化时允许跨锁自动通过 | 每次数据采用须通过审阅、PR gate 与 Full CI |
 | 新补丁迁移与回退 | 换目标时同步完成双包改锁、组合安装、消费者绑定迁移与四步组合验收；正式包与本地已验组合保持成员、运行及紧凑身份一致 | 线上回退须在发版窗口手动验收；数据 PR 与应用发版分别完成采用和上线 |
 | 部署 | 锁合并到 master 只跑 Full CI；生产站点只由稳定 `v0.x.y` tag 部署（[RELEASING.md](../RELEASING.md)）。线上数据是该 tag 提交上的锁（`git show v0.x.y:pipeline/data.lock.json`），站点顶栏显示版本号 | 无 |
-| 发行包 | Web 与独立 WASM 发布逐文件快照；紧凑发行身份须与当前锁重算结果一致，本地 release E2E 与 CI 验证对应应用候选 | 见下表“玩家验收与性能” |
+| 发行包 | Web 与独立 WASM 发布逐文件快照；紧凑发行身份须与当前锁编译产出的 `generated/prepared-receipt.json`（及 CI `runtime --expected-id`）一致，本地 release E2E 与 CI 验证对应应用候选 | 见下表“玩家验收与性能” |
 
 ## 领域现状
 
