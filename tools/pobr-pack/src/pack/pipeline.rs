@@ -13,7 +13,7 @@ use crate::facts::trust::{read_regular, require};
 use crate::ordinary_facts::{
     self, BranchCodecArgs, CodecArgs, PassiveTreeRefreshArgs, coverage::AdapterMode,
 };
-use crate::pack::{config_relevance, runtime_pack, verify_rules, zip_util::InputDir};
+use crate::pack::{config_relevance, jewel_tables, runtime_pack, verify_rules, zip_util::InputDir};
 use crate::projections;
 use crate::raw_source::sha256_hex;
 use crate::special_derived;
@@ -321,6 +321,7 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
             facts_root.path(),
             "minions/supplement",
             &ACTOR_SUPPLEMENT_TABLES,
+            &[],
         )?;
         record_domain(
             &mut snapshot,
@@ -343,6 +344,7 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
             facts_root.path(),
             "spectres/supplement",
             &ACTOR_SUPPLEMENT_TABLES,
+            &[],
         )?;
         record_domain_checked(
             &mut snapshot,
@@ -379,12 +381,14 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
         compat_root.path(),
     )?;
 
+    let mut jewel_tables = BTreeMap::new();
     {
         let tree_supp = open_supplement(
             &mut facts,
             facts_root.path(),
             "passive-tree/supplement",
             &PASSIVE_TREE_SUPPLEMENT_TABLES,
+            jewel_tables::TIMELESS_TABLES,
         )?;
         let refresh = PassiveTreeRefreshArgs {
             reference: tree_reference,
@@ -407,6 +411,7 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
             )?,
             args.strict && cross_major_compat,
         )?;
+        jewel_tables::collect(tree_supp, jewel_tables::TIMELESS_TABLES, &mut jewel_tables);
     }
 
     // Socketables uses the global CSD inside tree-descriptions/descriptions.json.
@@ -444,6 +449,7 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
             facts_root.path(),
             "stat-descriptions/supplement",
             &STAT_DESC_SUPPLEMENT_TABLES,
+            jewel_tables::AFFINITY_TABLES,
         )?;
         record_domain(
             &mut snapshot,
@@ -459,6 +465,10 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
                 Some(&sd_supp),
             )?,
         )?;
+        jewel_tables::collect(sd_supp, jewel_tables::AFFINITY_TABLES, &mut jewel_tables);
+    }
+    if let Some(bytes) = jewel_tables::encode(&jewel_tables)? {
+        insert_unique(&mut snapshot, jewel_tables::PATH.into(), bytes)?;
     }
 
     // 6. Derived & projected members (special-derived, crafting-catalog,
@@ -823,12 +833,22 @@ fn open_supplement(
     facts_root: &Path,
     legacy_rel: &str,
     unified_tables: &[&str],
+    optional_tables: &[&str],
 ) -> Result<reader::selected::Input, String> {
     let legacy_dir = facts_root.join(legacy_rel);
     if legacy_dir.join("manifest.json").is_file() {
         return reader::selected::open(&legacy_dir, &facts.manifest);
     }
-    reader::selected::from_facts(facts, unified_tables)
+    let tables: Vec<&str> = unified_tables
+        .iter()
+        .copied()
+        .chain(optional_tables.iter().copied().filter(|name| {
+            facts.manifest["files"]
+                .get(format!("tables/{name}.json"))
+                .is_some()
+        }))
+        .collect();
+    reader::selected::from_facts(facts, &tables)
 }
 
 fn resolve_tree_reference_path(
