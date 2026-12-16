@@ -601,7 +601,10 @@ export function SkillSets({ session, lang, catalog }: { session: BuildSession; l
           }}>
             {tt('sets.apply')}
           </AppButton>
-          <AppButton className="skill-remove" title={tt('sets.remove')} aria-label={`${tt('sets.remove')}: ${set.name}`} onClick={() => session.removeSkillSet(set.id)}>
+          <AppButton className="skill-remove" title={tt('sets.remove')} aria-label={`${tt('sets.remove')}: ${set.name}`} onClick={async () => {
+            const valid = captureAction();
+            if (await dialogs.confirm(tt('sets.confirmRemove', { name: set.name }), tt('sets.remove')) && valid()) session.removeSkillSet(set.id);
+          }}>
             ×
           </AppButton>
         </span>

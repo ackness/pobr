@@ -690,6 +690,36 @@ it('falls back to starter session when localStorage.getItem throws at boot, whil
   badCleanups.forEach(cleanup => cleanup?.());
 });
 
+it('keeps unsaved items and templates through workspace saves and retries the whole library', async () => {
+  const { cleanups, onStorage } = await bootStoredSession(defaultStarterSession('Witch'));
+  const write = localStorage.setItem.bind(localStorage);
+  const blocked = vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
+    if (key === STORAGE.library) throw new DOMException('Full', 'QuotaExceededError');
+    write(key, value);
+  });
+  renderSession().saveLibraryItem('item', 'Ring', 'ring1');
+  renderSession().saveSkillSet('Skills');
+  renderSession().setNotes('Workspace still writable');
+  const failed = renderSession();
+  expect(failed.storageFailed).toBe(false);
+  expect(failed.libraryStorageFailed).toBe(true);
+  expect(failed.library.items[0].text).toBe('Ring');
+  expect(failed.library.skillSets[0].name).toBe('Skills');
+  expect(localStorage.getItem(STORAGE.library)).toBeNull();
+  // Two updates from another tab must not make an unsaved entry look deleted.
+  for (const name of ['First', 'Second']) {
+    write(STORAGE.library, JSON.stringify({ items: [], skillSets: [{ id: 'remote', name, groups: [] }] }));
+    onStorage({ storageArea: localStorage, key: STORAGE.library });
+  }
+  expect(renderSession().library.items[0].text).toBe('Ring');
+  expect(renderSession().library.skillSets.map(set => set.name)).toEqual(['Second', 'Skills']);
+  blocked.mockRestore();
+  failed.retryLibrarySave();
+  expect(renderSession().libraryStorageFailed).toBe(false);
+  expect(JSON.parse(localStorage.getItem(STORAGE.library)!)).toEqual(renderSession().library);
+  cleanups.forEach(cleanup => cleanup?.());
+});
+
 it('consecutive setter calls on the same snapshot read stateRef.current and keep both edits', async () => {
   harness.calculate.mockResolvedValue(initial);
   const { cleanups } = await bootStoredSession(defaultStarterSession('Witch'));

@@ -5,6 +5,8 @@ import { localizedName } from '../../lib/chinese';
 import { replaceUtility } from '../../lib/utilityItems';
 import { ItemAffixEditor } from '../affixes/ItemAffixEditor';
 import { AppButton, AppInput } from '../shared/controls';
+import { useAppDialogs } from '../shared/AppDialogs';
+import { useSessionAction } from '../shared/useSessionAction';
 import { UniqueCatalog } from './UniqueCatalog';
 import { uniqueT } from '../../lib/uniqueCatalogText';
 import { ItemCrafter, EquippedItemCrafter, useEquippedItemDraft } from './ItemCrafter';
@@ -674,6 +676,8 @@ function LibrarySection({
   onTry: (entry: LibraryItem, opener: HTMLButtonElement) => void; onCloseFit: () => void;
 }) {
   const tt = bindT(lang);
+  const dialogs = useAppDialogs(lang);
+  const captureAction = useSessionAction(session);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [slotOnly, setSlotOnly] = useState(true);
@@ -782,7 +786,10 @@ function LibrarySection({
               </AppButton>}
               <AppButton
                 title={tt('lib.delete')}
-                onClick={() => {
+                onClick={async () => {
+                  const valid = captureAction();
+                  const name = names[all.indexOf(entry)] ?? entry.name;
+                  if (!await dialogs.confirm(tt('lib.confirmDelete', { name }), tt('lib.delete')) || !valid()) return;
                   if (fitId === entry.id) onCloseFit();
                   session.removeLibraryItem(entry.id);
                 }}

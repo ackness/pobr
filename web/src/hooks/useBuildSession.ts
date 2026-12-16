@@ -98,6 +98,7 @@ export function useBuildSession(configContextActive = false, lang: Lang = 'en-US
     treeVersion: core.currentTreeVersion,
     dataVersion: core.dataVersion,
     workspace: persistence.workspace, storageFailed: persistence.storageFailed,
+    libraryStorageFailed: persistence.libraryStorageFailed, retryLibrarySave: persistence.retryLibrarySave,
     workspaceRecovery: persistence.workspaceRecovery, syncNotice: persistence.syncNotice,
     dismissSyncNotice: persistence.dismissSyncNotice, applyComparedStage: workspaceActions.applyComparedStage,
     selectStage: workspaceActions.selectStage, createLocalBuild: workspaceActions.createLocalBuild,

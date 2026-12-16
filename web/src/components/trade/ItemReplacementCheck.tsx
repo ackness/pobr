@@ -277,7 +277,7 @@ export function ItemReplacementCheck({ session, lang, active, objective, catalog
     </div>
     {candidate && <div className="replacement-actions"><AppButton disabled={busy || session.busy || affixDirty || saved || !active} onClick={() => {
       session.saveLibraryItem(candidate.kind, candidateText, selected?.slot.startsWith('Jewel@') ? undefined : selected?.slot); setSaved(true);
-    }}>{craftT(lang, saved ? 'saved' : 'save')}</AppButton></div>}
+    }}>{saved && session.libraryStorageFailed ? t(lang, 'lib.inMemory') : craftT(lang, saved ? 'saved' : 'save')}</AppButton></div>}
     {error && <div className="trade-notice trade-error">
       <p role="alert">{errorText(error)}</p>
       {!candidate && error === 'no-compatible-slot' && <div className="replacement-actions">

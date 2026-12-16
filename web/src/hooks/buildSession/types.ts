@@ -134,6 +134,8 @@ export interface BuildSession {
   dataVersion: string | null;
   workspace: BuildWorkspace | null;
   storageFailed: boolean;
+  libraryStorageFailed: boolean;
+  retryLibrarySave: () => void;
   /** Unmodified browser save from before opening a blank build at startup. */
   unsupportedTreeBackup?: string | null;
   /** Original unreadable entries remain in storage while recovered edits stay in memory. */
