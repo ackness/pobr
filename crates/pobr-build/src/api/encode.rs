@@ -7,7 +7,8 @@ use pobr_data::item::EquipmentSlot;
 use pobr_gamedata::GameData;
 
 use super::request::{
-    CalculateBuildRequest, UtilitySlotInput, validate_equipment_jewels, validate_utilities,
+    CalculateBuildRequest, UtilitySlotInput, normalize_beast_companion, normalize_tattoo_runes,
+    validate_equipment_jewels, validate_utilities,
 };
 use super::{ApiError, limb_slot_from_id, slot_from_id};
 use crate::xml_write::{
@@ -170,7 +171,10 @@ where
         crate::xml_build::check_build_trees(base).map_err(ApiError::build_xml)?;
     }
     let source_xml = if base_xml.is_none()
-        && (req.flasks.is_none() || req.variant_overrides.is_none())
+        && (req.flasks.is_none()
+            || req.variant_overrides.is_none()
+            || req.tattoo_runes.is_none()
+            || req.beast_companion.is_none())
         && !req.pob_code.trim().is_empty()
     {
         Some(
@@ -404,16 +408,20 @@ where
                 .and_then(|xml| crate::party::parse_party(xml).ok())
         })
         .unwrap_or_default();
-    let tattoo_runes = baseline
-        .map(crate::xml_build::parse_active_tattoo_runes)
-        .transpose()
-        .map_err(ApiError::build_xml)?
-        .unwrap_or_default();
-    let beast_companion = baseline
-        .map(crate::xml_build::parse_beast_companion)
-        .transpose()
-        .map_err(ApiError::build_xml)?
-        .flatten();
+    let tattoo_runes = match (&req.tattoo_runes, baseline) {
+        (Some(runes), _) => normalize_tattoo_runes(runes),
+        (None, None) => BTreeMap::new(),
+        (None, Some(source)) => {
+            crate::xml_build::parse_active_tattoo_runes(source).map_err(ApiError::build_xml)?
+        }
+    };
+    let beast_companion = match (&req.beast_companion, baseline) {
+        (Some(beast), _) => normalize_beast_companion(beast),
+        (None, None) => None,
+        (None, Some(source)) => {
+            crate::xml_build::parse_beast_companion(source).map_err(ApiError::build_xml)?
+        }
+    };
     let input = XmlInput {
         active_weapon_set,
         weapon_set_nodes: &weapon_set_nodes,

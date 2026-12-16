@@ -137,6 +137,13 @@ pub struct DecodedItems {
     pub flasks: Vec<DecodedUtilitySlot>,
     /// Transcendent limbs, by stable slot id (`arm1` … `leg2`).
     pub limbs: Vec<DecodedSlotItem>,
+    /// Body-tattoo runes from Runic Meridians (`<RuneSlot slotName="..." runeName="..."/>`), keyed by slot name.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[cfg_attr(
+        feature = "ts-rs",
+        ts(as = "Option<BTreeMap<String, String>>", optional)
+    )]
+    pub tattoo_runes: BTreeMap<String, String>,
 }
 
 fn is_true(value: &bool) -> bool {
@@ -354,6 +361,10 @@ pub struct DecodedBuild {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-rs", ts(optional))]
     pub planner_source: Option<String>,
+    /// Captured beast companion monster variety id (`<BeastCompanion id="..."/>`), when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-rs", ts(optional))]
+    pub beast_companion: Option<String>,
     /// Structured non-fatal diagnostics emitted while decoding a build file (e.g. WeGame share).
     /// Omitted when empty to keep PoB XML and planner responses backward-compatible.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -493,6 +504,7 @@ fn planner_build<E>(
             equipment_jewels: Vec::new(),
             flasks: Vec::new(),
             limbs: Vec::new(),
+            tattoo_runes: BTreeMap::new(),
         },
         socket_groups,
         main_socket_group: None,
@@ -533,6 +545,7 @@ fn planner_build<E>(
         }],
         active_loadout: Some(0),
         planner_source: None,
+        beast_companion: None,
         import_warnings: Vec::new(),
     })
 }

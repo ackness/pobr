@@ -1247,6 +1247,7 @@ pub fn decode_wegame_share<E>(
             equipment_jewels,
             flasks,
             limbs,
+            tattoo_runes: BTreeMap::new(),
         },
         socket_groups: groups,
         main_socket_group: None,
@@ -1262,6 +1263,7 @@ pub fn decode_wegame_share<E>(
         }],
         active_loadout: Some(0),
         planner_source: None,
+        beast_companion: None,
         import_warnings,
     })
 }

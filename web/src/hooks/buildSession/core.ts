@@ -288,6 +288,8 @@ export function useSessionCore(configContextActive: boolean, lang: Lang) {
     || state.items.length || state.flasks.length || state.limbs.length || state.jewels.length
     || state.socketGroups.length || state.allocatedNodes.length
     || Object.keys(state.variantOverrides ?? {}).length
+    || Object.keys(state.tattooRunes ?? {}).length
+    || Boolean(state.beastCompanion?.trim())
     || state.weaponSwap?.alternate_items.length
     || state.weaponSwap?.third_items?.length
     || state.weaponSwap?.exclusive_nodes.some(nodes => nodes.length > 0)

@@ -76,6 +76,8 @@ export function toRequest(state: BuildState): CalculateBuildRequest {
     limbs: state.limbs,
     jewels: state.jewels,
     equipment_jewels: state.equipmentJewels ?? [],
+    ...(state.tattooRunes !== undefined ? { tattoo_runes: state.tattooRunes } : {}),
+    ...(state.beastCompanion !== undefined ? { beast_companion: state.beastCompanion ?? '' } : {}),
     main_socket_group: state.params.main_socket_group,
     enemy_tier: state.params.enemy_tier,
     extra_modifiers: state.params.extra_modifiers,
@@ -265,6 +267,8 @@ export function parseSaved(json: string): SavedSession | null {
     const limbs = state.limbs ?? [];
     const jewels = state.jewels ?? [];
     const equipmentJewels = state.equipmentJewels;
+    const tattooRunes = state.tattooRunes;
+    const beastCompanion = state.beastCompanion;
     const annotations = state.annotations ?? {};
     const attributeChoices = state.attributeChoices ?? {};
     const variantOverrides = state.variantOverrides;
@@ -275,6 +279,9 @@ export function parseSaved(json: string): SavedSession | null {
           && Object.entries(jewel.timeless_choices).every(([node, id]) => /^(0|[1-9]\d*)$/.test(node)
             && uint(Number(node)) && typeof id === 'string' && id.length > 0))))
       || equipmentJewels !== undefined && !itemList(equipmentJewels)
+      || tattooRunes !== undefined && (!record(tattooRunes)
+        || !Object.entries(tattooRunes).every(([slot, rune]) => slot.trim().length > 0 && typeof rune === 'string'))
+      || beastCompanion !== undefined && !optionalText(beastCompanion)
       || !textMap(annotations) || !record(attributeChoices)
       || !Object.entries(attributeChoices).every(([node, choice]) => /^\d+$/.test(node) && uint(Number(node)) && typeof choice === 'string' && ['str', 'dex', 'int'].includes(choice))
       || variantOverrides !== undefined && (!record(variantOverrides)
@@ -314,6 +321,8 @@ export function parseSaved(json: string): SavedSession | null {
         limbs,
         jewels: jewels as JewelInput[],
         ...(equipmentJewels !== undefined ? { equipmentJewels } : {}),
+        ...(tattooRunes !== undefined ? { tattooRunes: tattooRunes as Record<string, string> } : {}),
+        ...(beastCompanion !== undefined ? { beastCompanion: beastCompanion as string | null } : {}),
         annotations: annotations as Annotations,
         params: paramsFromConfigInputs(configInputs as Record<string, ConfigInputValue>, {
           ...(params.main_socket_group != null ? { main_socket_group: Number(params.main_socket_group) } : {}),
@@ -385,6 +394,12 @@ export function backfillFromDecoded(state: BuildState, decoded: BuildJson): Buil
   if (state.equipmentJewels === undefined && decoded.items?.equipment_jewels !== undefined) {
     state = { ...state, equipmentJewels: decoded.items.equipment_jewels };
   }
+  if (state.tattooRunes === undefined && decoded.items?.tattoo_runes !== undefined) {
+    state = { ...state, tattooRunes: { ...decoded.items.tattoo_runes } };
+  }
+  if (state.beastCompanion === undefined && decoded.beast_companion !== undefined) {
+    state = { ...state, beastCompanion: decoded.beast_companion };
+  }
   if (state.sourceBackfillComplete) return state;
   const decodedParams = paramsFromDecoded(decoded);
   const savedParams = paramsFromConfigInputs(state.params.config_inputs, state.params);
@@ -442,9 +457,10 @@ export function backfillFromDecoded(state: BuildState, decoded: BuildJson): Buil
 /** Decoded build -> editable socket-group/item state (materialized once, full-replacement thereafter). */
 export function materialize(
   decoded: BuildJson,
-): Pick<BuildState, 'plannerSource' | 'treeVersion' | 'variantOverrides' | 'socketGroups' | 'items' | 'flasks' | 'limbs' | 'jewels' | 'equipmentJewels' | 'weaponSwap'> {
+): Pick<BuildState, 'plannerSource' | 'treeVersion' | 'variantOverrides' | 'socketGroups' | 'items' | 'flasks' | 'limbs' | 'jewels' | 'equipmentJewels' | 'tattooRunes' | 'beastCompanion' | 'weaponSwap'> {
   return {
     ...(decoded.planner_source ? { plannerSource: decoded.planner_source } : {}),
+    ...(decoded.beast_companion !== undefined ? { beastCompanion: decoded.beast_companion } : {}),
     treeVersion: decoded.tree.tree_version,
     variantOverrides: decoded.tree.variant_overrides ?? {},
     weaponSwap: decoded.weapon_swap,
@@ -476,6 +492,7 @@ export function materialize(
     })),
     items: decoded.items.equipped.map((item) => ({ slot: item.slot, text: item.text })),
     equipmentJewels: (decoded.items.equipment_jewels ?? []).map(item => ({ slot: item.slot, text: item.text })),
+    tattooRunes: { ...decoded.items.tattoo_runes },
     flasks: (decoded.items.flasks ?? []).map((f) => ({ slot: f.slot, text: f.text, active: f.active ?? true })),
     limbs: (decoded.items.limbs ?? []).map((limb) => ({ slot: limb.slot, text: limb.text })),
     jewels: (decoded.items.socket_jewels ?? []).map(jewel => ({

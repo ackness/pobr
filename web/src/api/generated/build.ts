@@ -33,6 +33,10 @@ active_loadout: number | null,
  */
 planner_source?: string,
 /**
+ * Captured beast companion monster variety id (`<BeastCompanion id="..."/>`), when present.
+ */
+beast_companion?: string,
+/**
  * Structured non-fatal diagnostics emitted while decoding a build file (e.g. WeGame share).
  * Omitted when empty to keep PoB XML and planner responses backward-compatible.
  */
@@ -95,7 +99,11 @@ socket_jewels: Array<SocketJewelJson>, equipment_jewels?: Array<SlotItemJson>, f
 /**
  * Transcendent limbs, by stable slot id (`arm1` … `leg2`).
  */
-limbs: Array<SlotItemJson>, };
+limbs: Array<SlotItemJson>,
+/**
+ * Body-tattoo runes from Runic Meridians (`<RuneSlot slotName="..." runeName="..."/>`), keyed by slot name.
+ */
+tattoo_runes?: { [key in string]: string }, };
 
 export type LoadoutJson = { name: string, tree: number, item: number | null, skill: number | null, config?: number | null, };
 
@@ -134,6 +142,10 @@ active_loadout: number | null,
  * Original Build Planner JSON, attached only by the planner import projection.
  */
 planner_source?: string,
+/**
+ * Captured beast companion monster variety id (`<BeastCompanion id="..."/>`), when present.
+ */
+beast_companion?: string,
 /**
  * Structured non-fatal diagnostics emitted while decoding a build file (e.g. WeGame share).
  * Omitted when empty to keep PoB XML and planner responses backward-compatible.

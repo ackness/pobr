@@ -300,6 +300,38 @@ describe('saved-session validation', () => {
       .toEqual([{ ...jewel, slot: 'Jewel 123' }]);
   });
 
+  test('tattoo runes and beast companion survive materialization, persistence and backfill without resurrection', () => {
+    const tattooRunes = { 'Body Armour 1': 'Greater Glacial Rune', 'Gloves 1': 'Greater Desert Rune' };
+    const beast = 'Metadata/Monsters/Quadrilla/QuadrillaBossMinion1';
+    const decoded = {
+      tree: {}, socket_groups: [], beast_companion: beast,
+      items: { equipped: [], tattoo_runes: tattooRunes },
+    } as unknown as BuildJson;
+    const materialized = materialize(decoded);
+    expect(materialized.tattooRunes).toEqual(tattooRunes);
+    expect(materialized.beastCompanion).toBe(beast);
+    const legacy = parseState({ sourceBackfillComplete: true })!.state;
+    expect(legacy.tattooRunes).toBeUndefined();
+    expect(legacy.beastCompanion).toBeUndefined();
+    expect(toRequest(legacy).tattoo_runes).toBeUndefined();
+    expect(toRequest(legacy).beast_companion).toBeUndefined();
+    const restored = backfillFromDecoded(legacy, decoded);
+    expect(toRequest(restored).tattoo_runes).toEqual(tattooRunes);
+    expect(toRequest(restored).beast_companion).toBe(beast);
+    const persisted = parseSaved(JSON.stringify({ ...saved, state: restored }))!.state;
+    expect(persisted.tattooRunes).toEqual(tattooRunes);
+    expect(persisted.beastCompanion).toBe(beast);
+    const cleared = parseState({ sourceBackfillComplete: true, tattooRunes: {}, beastCompanion: null })!.state;
+    expect(toRequest(backfillFromDecoded(cleared, decoded)).tattoo_runes).toEqual({});
+    expect(toRequest(backfillFromDecoded(cleared, decoded)).beast_companion).toBe('');
+    for (const badRunes of [[], null, { '': 'Greater Glacial Rune' }, { 'Gloves 1': 42 }]) {
+      expect(parseState({ tattooRunes: badRunes })).toBeNull();
+    }
+    for (const badBeast of [42, true, {}, []]) {
+      expect(parseState({ beastCompanion: badBeast })).toBeNull();
+    }
+  });
+
   test.each([
     { character: { class_name: 'Witch', level: '80' } },
     { character: { class_name: 'Witch', level: -1 } },
