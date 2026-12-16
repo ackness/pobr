@@ -18,13 +18,12 @@ use crate::projections;
 use crate::raw_source::sha256_hex;
 use crate::special_derived;
 
-const COMPAT_SEED_FROZEN: [&str; 3] = [
+const COMPAT_SEED_FROZEN: [&str; 2] = [
     "generated/special_vendor.json",
     "overlay/trade_catalog.json",
-    "overlay/uniques.json",
 ];
 
-const STAT_DESC_SUPPLEMENT_TABLES: [&str; 12] = [
+const STAT_DESC_SUPPLEMENT_TABLES: [&str; 14] = [
     "AlternateQualityTypes",
     "BaseItemTypes",
     "ItemClasses",
@@ -36,7 +35,9 @@ const STAT_DESC_SUPPLEMENT_TABLES: [&str; 12] = [
     "SkillGems",
     "SkillGemsForUniqueStat",
     "UltimatumWagerTypes",
+    "UniqueJewelLimits",
     "UniqueMagesLegacy",
+    "Words",
 ];
 
 const PASSIVE_TREE_SUPPLEMENT_TABLES: [&str; 7] = [
@@ -361,7 +362,7 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
 
     let mut jewel_tables = BTreeMap::new();
     {
-        let tree_supp = open_supplement(
+        let mut tree_supp = open_supplement(
             &mut facts,
             facts_root.path(),
             "passive-tree/supplement",
@@ -422,7 +423,11 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
             "overlay/passive_jewels.json".into(),
             passive_jewels_bytes,
         )?;
-        jewel_tables::collect(tree_supp, jewel_tables::TIMELESS_TABLES, &mut jewel_tables);
+        jewel_tables::collect(
+            &mut tree_supp,
+            jewel_tables::TIMELESS_TABLES,
+            &mut jewel_tables,
+        );
     }
 
     // Socketables uses the global CSD inside tree-descriptions/descriptions.json.
@@ -457,7 +462,7 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
         )?;
         let loaded_descriptions =
             ordinary_facts::load_item_descriptions(&facts, &item_descriptions)?;
-        let sd_supp = open_supplement(
+        let mut sd_supp = open_supplement(
             &mut facts,
             facts_root.path(),
             "stat-descriptions/supplement",
@@ -505,13 +510,32 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
             "overlay/item_granted_skills.json".into(),
             item_grants_bytes,
         )?;
-        jewel_tables::collect(sd_supp, jewel_tables::AFFINITY_TABLES, &mut jewel_tables);
-    }
-    let stat_descriptions_bytes = snapshot
-        .get("overlay/stat_descriptions.json")
-        .map(Vec::as_slice);
-    if let Some(bytes) = jewel_tables::encode(&jewel_tables, &mut facts, stat_descriptions_bytes)? {
-        insert_unique(&mut snapshot, jewel_tables::PATH.into(), bytes)?;
+        jewel_tables::collect(
+            &mut sd_supp,
+            jewel_tables::AFFINITY_TABLES,
+            &mut jewel_tables,
+        );
+        let stat_descriptions_bytes = snapshot
+            .get("overlay/stat_descriptions.json")
+            .map(Vec::as_slice);
+        if let Some(bytes) =
+            jewel_tables::encode(&jewel_tables, &mut facts, stat_descriptions_bytes)?
+        {
+            insert_unique(&mut snapshot, jewel_tables::PATH.into(), bytes)?;
+        }
+        let jewel_radii_bytes = snapshot
+            .get("base/jewel_radii.json")
+            .ok_or("missing base/jewel_radii.json")?;
+        let jewel_tables_bytes = snapshot.get(jewel_tables::PATH).map(Vec::as_slice);
+        let uniques_bytes = projections::uniques::project(
+            &legacy_data_dir.join("overlay/uniques.json"),
+            &mut facts,
+            &sd_supp,
+            &loaded_descriptions,
+            jewel_radii_bytes,
+            jewel_tables_bytes,
+        )?;
+        insert_unique(&mut snapshot, "overlay/uniques.json".into(), uniques_bytes)?;
     }
 
     // 6. Derived & projected members (special-derived, crafting-catalog,

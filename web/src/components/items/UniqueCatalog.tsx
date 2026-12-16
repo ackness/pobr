@@ -15,7 +15,7 @@ import { bindT, slotLabel, type Lang } from '../../lib/i18n';
 import { itemClassName, itemClassLabel, itemNameLabel } from '../../lib/itemCrafting';
 import { craftT } from '../../lib/itemCraftingText';
 import { basesForSlot, loadTradeCatalog, type TradeCatalog } from '../../lib/tradeOptimizer';
-import { resolvedUniqueRolls, defaultUniqueSelection, filterUniques, importedUniques, uniqueGroups, uniqueOptions, uniquePreviewCatalog, uniqueRolls, type CatalogUnique } from '../../lib/uniqueCatalog';
+import { resolvedUniqueRolls, defaultUniqueSelection, filterUniques, importedUniques, selectUniqueVersion, uniqueGroups, uniqueOptions, uniquePreviewCatalog, uniqueRolls, type CatalogUnique } from '../../lib/uniqueCatalog';
 import { uniqueT } from '../../lib/uniqueCatalogText';
 import { AppSelect } from '../shared/AppSelect';
 import { AppRange } from '../shared/AppRange';
@@ -224,7 +224,7 @@ function UniqueItem({ entry, catalog, session, lang, onJewelDraft }: {
       <div className="item-crafter-fields">
         {!!versions.length && <label>{t('version')}<AppSelect ariaLabel={t('version')} value={String(selection.version)}
           options={versions.map((name, i) => ({ value: String(i + 1), label: versionLabels[i] ?? name }))}
-          onChange={value => update({ ...selection, version: Number(value), rolls: {} })} /></label>}
+          onChange={value => update(selectUniqueVersion(entry, selection, Number(value)))} /></label>}
         {!!variants.length && !groups.length && <label>{t('variant')}<AppSelect ariaLabel={t('variant')} value={String(selection.variant)} options={variantOptions}
           onChange={value => update({ ...selection, variant: Number(value) })} /></label>}
         {!groups.length && selection.alts.map((value, index) => <label key={index}>{t('alt')} {index + 1}

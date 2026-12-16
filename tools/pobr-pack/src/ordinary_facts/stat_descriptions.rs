@@ -37,6 +37,26 @@ impl VerifiedDescriptions {
     pub(crate) fn descriptions_manifest_sha256(&self) -> &str {
         &self.descriptions_manifest_sha256
     }
+
+    #[cfg(test)]
+    pub(crate) fn for_test(document: Value) -> Self {
+        let bytes = serde_json::to_vec(&document).expect("serialize test csd");
+        let sha = sha256_hex(&bytes);
+        Self {
+            csd: Pinned {
+                document,
+                bytes,
+                parent: PathBuf::new(),
+            },
+            manifest: Pinned {
+                document: json!({}),
+                bytes: b"{}".to_vec(),
+                parent: PathBuf::new(),
+            },
+            descriptions_sha256: sha.clone(),
+            descriptions_manifest_sha256: sha,
+        }
+    }
 }
 
 pub(crate) fn load_descriptions(

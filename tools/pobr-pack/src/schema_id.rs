@@ -37,6 +37,8 @@ pub(crate) const GRANTED_EFFECT_MINIONS: &str = "granted_effect_minions/v1";
 pub(crate) const PASSIVE_JEWEL_SLOTS: &str = "passive_jewel_slots/v1";
 /// `overlay/passive_jewels.json` declares this spelling.
 pub(crate) const PASSIVE_JEWELS: &str = "passive-jewels/v1";
+/// `overlay/uniques.json` declares this spelling.
+pub(crate) const UNIQUES: &str = "uniques/v1";
 /// `overlay-common/boss_poise_thresholds.json` declares this spelling.
 #[cfg(test)]
 pub(crate) const BOSS_POISE_THRESHOLDS: &str = "boss_poise_thresholds/v1";

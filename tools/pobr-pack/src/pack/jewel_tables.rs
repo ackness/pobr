@@ -35,7 +35,7 @@ pub(super) const TIMELESS_TABLES: &[&str] = &[
 const AFFINITY_BONUS_SLOTS: usize = 7;
 
 pub(super) fn collect(
-    mut supplement: Input,
+    supplement: &mut Input,
     names: &[&'static str],
     tables: &mut BTreeMap<&'static str, Value>,
 ) {
@@ -571,14 +571,14 @@ mod tests {
 
     #[test]
     fn jewel_tables_preserve_physical_documents_and_resolve_affinities() {
-        let affinities = affinity_supplement();
-        let timeless = timeless_supplement();
+        let mut affinities = affinity_supplement();
+        let mut timeless = timeless_supplement();
         let mut expected = affinities.documents.clone();
         expected.extend(timeless.documents.clone());
 
         let mut tables = BTreeMap::new();
-        collect(affinities, AFFINITY_TABLES, &mut tables);
-        collect(timeless, TIMELESS_TABLES, &mut tables);
+        collect(&mut affinities, AFFINITY_TABLES, &mut tables);
+        collect(&mut timeless, TIMELESS_TABLES, &mut tables);
         let mut facts = minimal_facts();
         let sd = json!({
             "scopes": {
@@ -626,7 +626,7 @@ mod tests {
     fn jewel_tables_omit_absent_and_reject_incomplete_or_reordered_inputs() {
         let mut tables = BTreeMap::new();
         let mut facts = minimal_facts();
-        let dummy = Input {
+        let mut dummy = Input {
             manifest: Value::Null,
             manifest_bytes: Vec::new(),
             documents: BTreeMap::from([(
@@ -634,10 +634,11 @@ mod tests {
                 table_doc("PassiveSkills", &["Id"], vec![json!({"Id": 1})]),
             )]),
         };
-        collect(dummy, TIMELESS_TABLES, &mut tables);
+        collect(&mut dummy, TIMELESS_TABLES, &mut tables);
         assert!(encode(&tables, &mut facts, None).unwrap().is_none());
 
-        collect(affinity_supplement(), AFFINITY_TABLES, &mut tables);
+        let mut aff_supp = affinity_supplement();
+        collect(&mut aff_supp, AFFINITY_TABLES, &mut tables);
         assert!(
             encode(&tables, &mut facts, None)
                 .unwrap_err()
@@ -649,7 +650,7 @@ mod tests {
             .documents
             .get_mut("tables/PassiveJewelSlots.json")
             .unwrap()["rows"][0]["_row"] = json!(1);
-        collect(timeless, TIMELESS_TABLES, &mut tables);
+        collect(&mut timeless, TIMELESS_TABLES, &mut tables);
         assert!(
             encode(&tables, &mut facts, None)
                 .unwrap_err()

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { UniqueEntry } from '../api/uniques';
 import type { TradeCatalog } from './tradeOptimizer';
-import { resolvedUniqueRolls, defaultUniqueSelection, filterUniques, importedUniques, uniqueGroups, uniqueOptions, uniquePreviewCatalog, uniqueRolls } from './uniqueCatalog';
+import { resolvedUniqueRolls, defaultUniqueSelection, filterUniques, importedUniques, selectUniqueVersion, uniqueGroups, uniqueOptions, uniquePreviewCatalog, uniqueRolls } from './uniqueCatalog';
 
 const ring: UniqueEntry = { id: 0, name: 'Example Ring', item_type: 'ring', bases: [{ name: 'Iron Ring', item_class: 'Ring' }], raw:
   'Example Ring\nIron Ring\nVariant: Old\nVariant: Current\nImplicits: 0\n{variant:1}+(10-20) to maximum Life\n{variant:2}+(30-40) to maximum Life\n+(5-10)% to Cold Resistance' };
@@ -88,4 +88,41 @@ it('matches an externally signed negative range to its resolved negative value',
   expect(resolvedUniqueRolls([{ text: '-(10-20)% to Fire Resistance' }, { text: '+(10-20) to maximum Life' }],
     'Rarity: UNIQUE\nName\nIron Ring\n-15% to Fire Resistance\n+15 to maximum Life'))
     .toEqual(['-15% to Fire Resistance', '+15 to maximum Life']);
+});
+
+it('reconciles version-scoped variant groups when switching unique versions', () => {
+  const affinityJewel: UniqueEntry = {
+    id: 2,
+    name: "Pale Sovereign's Demand",
+    item_type: 'jewel',
+    bases: [{ name: 'Diamond', item_class: 'Jewel' }],
+    raw: [
+      "Pale Sovereign's Demand",
+      'Diamond',
+      'Version: Lesser + Moderate',
+      'Version: Lesser + Moderate + Greater',
+      'Selected Version: 1',
+      'Selected Variant: 1',
+      'Variant: Lesser Glacial Affinity',
+      'Variant: Lesser Molten Affinity',
+      'Variant: Moderate Impact Affinity',
+      'Variant: Greater Glacial Affinity',
+      'Limited to: 1',
+      'Implicits: 0',
+      '{variant:1}{group:1}Grants Lesser Glacial Affinity',
+      '{variant:2}{group:1}Grants Lesser Molten Affinity',
+      '{variant:3}{group:2}Grants Moderate Impact Affinity',
+      '{variant:4}{group:3}{version:2}Grants Greater Glacial Affinity',
+    ].join('\n'),
+  };
+  const v1 = defaultUniqueSelection(affinityJewel);
+  expect(v1.version).toBe(1);
+  expect(v1.groups).toEqual({ 1: 1, 2: 3 });
+  const picked = { ...v1, groups: { 1: 2, 2: 3 } };
+  const v2 = selectUniqueVersion(affinityJewel, picked, 2);
+  expect(v2.version).toBe(2);
+  expect(v2.groups).toEqual({ 1: 2, 2: 3, 3: 4 });
+  const backToV1 = selectUniqueVersion(affinityJewel, v2, 1);
+  expect(backToV1.version).toBe(1);
+  expect(backToV1.groups).toEqual({ 1: 2, 2: 3 });
 });
