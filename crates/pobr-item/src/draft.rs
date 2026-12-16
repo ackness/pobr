@@ -259,6 +259,9 @@ impl ParsedItem<'_> {
         // --- Bucket state machine: defaults to explicit; the N lines after
         //     the Implicits: N header are bucketed by their rune/enchant/
         //     classReq/implicit markers, anything past N goes to explicit ---
+        let has_implicits_header = lines
+            .iter()
+            .any(|l| split_spec_line(l.text).is_some_and(|(spec, _)| spec == "Implicits"));
         let mut implicit_remaining: usize = 0;
         let mut runic_ward_seen = false;
 
@@ -306,9 +309,12 @@ impl ParsedItem<'_> {
             }
 
             // Everything else is a mod line, except variant-gated base lines
-            // emitted inside the header block before `Implicits:`.
+            // emitted inside the header block before an `Implicits:` header.
+            // Items without an `Implicits:` header (e.g. clipboard blocks) carry
+            // variant-annotated modifiers directly after the header lines.
             let (ann, text) = parse_mod_line(line);
-            if draft.implicit_count.is_none()
+            if has_implicits_header
+                && draft.implicit_count.is_none()
                 && draft.variant.has_selection_headers()
                 && !ann.rune
                 && !ann.enchant
@@ -1314,5 +1320,35 @@ Implicits: 1
 {enchant}{rune}+20 to maximum Life
 {version:2}{group:1}{variant:2}+(120-150) to Evasion";
         fixpoint(versioned);
+
+        // Without an `Implicits:` header, variant/version/base-annotated lines
+        // remain explicit modifiers rather than being absorbed as variant base lines.
+        for (headers, mod_line) in [
+            (
+                "Variant: First\nVariant: Second\nSelected Variant: 1",
+                "{variant:1}+190 to maximum Life",
+            ),
+            (
+                "Version: First\nVersion: Second\nSelected Version: 1",
+                "{version:1}+190 to maximum Life",
+            ),
+            (
+                "Base Variant: First\nBase Variant: Second\nSelected Base Variant: 1",
+                "{base:1}+190 to maximum Life",
+            ),
+        ] {
+            let no_implicits = format!(
+                "Rarity: RARE\nApocalypse Pelt\nFalconer's Jacket\nItem Level: 81\n{headers}\n{mod_line}"
+            );
+            let parsed = ItemDraft::parse(&no_implicits).unwrap();
+            assert!(parsed.variant.base_lines.is_empty(), "{no_implicits}");
+            assert_eq!(parsed.lines.len(), 1, "{no_implicits}");
+            assert_eq!(parsed.lines[0].bucket, LineBucket::Explicit);
+            assert_eq!(parsed.lines[0].text, "+190 to maximum Life");
+            let display = classify_display_lines(&no_implicits);
+            let last = display.last().unwrap();
+            assert_eq!(last.kind, DisplayLineKind::Explicit, "{no_implicits}");
+            assert_eq!(last.text, "+190 to maximum Life", "{no_implicits}");
+        }
     }
 }
