@@ -231,6 +231,8 @@ DoT 类型标记只来自当前武器组可用的来源。猛扑的掠食者印�
 
 ## 静态上限与暗影持续时间
 
+天赋 36776（`your_shades_are_spectral`）按 [Spectral Shade](https://poe2db.tw/us/Spectral_Shade) 将幽影的物理伤害全部转为混沌伤害。与幽影伤害加成共用 `apply_modifiers_to_damage_with_shades` 标记，只计算标记所在的技能形态。创建幽影的角色攻击不继承转换。规则为 `absent`，没有游戏内实测。
+
 1.0.0.2.5 的 `GameConstants.datc64` 给出 `TrapBaseLimit = 5`、`BaseMaximumNumberOfShadesLimit = 3` 和 `BaseShadeLifetimeMs = 6000`。`base_number_of_traps_allowed` 和 `base_number_of_shades_limit_+` 分别增加全角色共享的陷阱和暗影上限。`shade_duration_+%` 缩放暗影本身的持续时间。暗影持续时间和上限随创建暗影的技能显示，暗影生命继续取所选技能形态的 `skill_shade_base_maximum_life`。
 
 `orb_skill_limit_+` 增加所选 Orb 技能可以同时维持的法球个数。Orb of Storms 和 Solar Orb 的 `GrantedEffectStatSets` 各给出 1 个的基础上限。缺少基础上限的 Orb 技能只显示已知的增减个数。两类上限均独立于技能的冷却储存次数。

@@ -10715,6 +10715,17 @@
       "examples": ["Consume 1 Crushing Pressure to Trigger Mountain's Wake every 0.20 seconds while moving"]
     },
     {
+      "id": "spectral_shade_physical_to_chaos",
+      "pattern": "^your shades are spectral$",
+      "mods": [{"name": "PhysicalDamageConvertToChaos", "type": "BASE", "value": 100, "tags": [{"type": "Condition", "var": "DamageWithShades"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "PassiveSkills 36776, your_shades_are_spectral and apply_modifiers_to_damage_with_shades. Spectral Shade keyword: https://poe2db.tw/us/Spectral_Shade",
+      "source_note": "Convert Physical to Chaos on the Shade damage stat set only. Creating a Shade does not change the damage of the player attack.",
+      "examples": ["Your [Shade|Shades] are [SpectralShade|Spectral]", "Your Shades are Spectral"]
+    },
+    {
       "id": "lose_all_tailwind_when_hit",
       "pattern": "^lose all tailwind when hit$",
       "mods": [],

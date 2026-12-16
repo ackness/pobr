@@ -169,7 +169,6 @@ node.3663	The next [Fire] [Spell] you cast yourself after using a [Warcry] is [A
 node.36630	10% chance for [Attack|Attacks] to [Maim|Maim] on [Hit] against [Bleeding|Bleeding] Enemies
 node.36659	You can [ArmourOverbreak|Break Enemy Armour to below 0]
 node.36659	[ArmourBreak|Fully Broken Armour] you inflict increases all Damage Taken from [Hit|Hits] instead
-node.36776	Your [Shade|Shades] are [SpectralShade|Spectral]
 node.36891	Non-[Rarity|Unique] Time-Lost [Jewel|Jewels] have 40% increased radius
 node.3698	Enemies in [JaggedGround|Jagged Ground] you create take 10% increased Damage
 node.37	[Hit|Hits] from your Sand Disks inflict 1 [WindBlades|Wind Blade]
