@@ -101,6 +101,64 @@ describe('whole-build comparison', () => {
     expect(next.allocatedNodes).toEqual(a.allocatedNodes);
     expect(next.weaponSwap).toEqual({ ...a.weaponSwap, alternate_items: b.items });
   });
+  test('compares and copies all three weapon sets without clobbering Set 1 when A is active on Set 3', () => {
+    const a: StageState = {
+      ...state(),
+      allocatedNodes: [1, 30],
+      items: [{ slot: 'weapon1', text: 'A Set 3' }, { slot: 'ring1', text: 'Ring' }],
+      weaponSwap: {
+        active: 3,
+        alternate_items: [{ slot: 'weapon1', text: 'A Set 1' }],
+        third_items: [{ slot: 'weapon1', text: 'A Set 2' }],
+        exclusive_nodes: [[10], [20]],
+        third_exclusive_nodes: [30],
+      },
+    };
+    const b: StageState = {
+      ...state(),
+      allocatedNodes: [1, 10],
+      items: [{ slot: 'weapon1', text: 'B Set 1' }, { slot: 'ring1', text: 'Ring' }],
+      weaponSwap: {
+        active: 1,
+        alternate_items: [{ slot: 'weapon1', text: 'B Set 2' }],
+        third_items: [{ slot: 'weapon1', text: 'B Set 3' }],
+        exclusive_nodes: [[10], [20]],
+        third_exclusive_nodes: [30],
+      },
+    };
+    expect(weaponDifferences(a, b)).toEqual([
+      { set: 1, slot: 'weapon1', before: 'A Set 1', after: 'B Set 1' },
+      { set: 2, slot: 'weapon1', before: 'A Set 2', after: 'B Set 2' },
+      { set: 3, slot: 'weapon1', before: 'A Set 3', after: 'B Set 3' },
+    ]);
+
+    // Copying Set 2 while A is active on Set 3 must update third_items (Set 2) and keep alternate_items (Set 1) intact.
+    const copiedSet2 = copySection(a, b, { kind: 'weapon', set: 2, slot: 'weapon1' });
+    expect(copiedSet2.weaponSwap?.active).toBe(3);
+    expect(copiedSet2.weaponSwap?.alternate_items).toEqual([{ slot: 'weapon1', text: 'A Set 1' }]);
+    expect(copiedSet2.weaponSwap?.third_items).toEqual([{ slot: 'weapon1', text: 'B Set 2' }]);
+    expect(copiedSet2.items).toEqual(a.items);
+    expect(switchWeapons(copiedSet2, 1).items.find(i => i.slot === 'weapon1')?.text).toBe('A Set 1');
+    expect(switchWeapons(copiedSet2, 2).items.find(i => i.slot === 'weapon1')?.text).toBe('B Set 2');
+    expect(switchWeapons(copiedSet2, 3).items.find(i => i.slot === 'weapon1')?.text).toBe('A Set 3');
+
+    // Copying Set 1 while A is active on Set 3 updates alternate_items (Set 1) and preserves Set 2 and Set 3.
+    const copiedSet1 = copySection(a, b, { kind: 'weapon', set: 1, slot: 'weapon1' });
+    expect(copiedSet1.weaponSwap?.alternate_items).toEqual([{ slot: 'weapon1', text: 'B Set 1' }]);
+    expect(copiedSet1.weaponSwap?.third_items).toEqual([{ slot: 'weapon1', text: 'A Set 2' }]);
+
+    // Copying Set 3 while A is active on Set 3 updates active items (Set 3) and preserves Set 1 and Set 2.
+    const copiedSet3 = copySection(a, b, { kind: 'weapon', set: 3, slot: 'weapon1' });
+    expect(copiedSet3.items.find(i => i.slot === 'weapon1')?.text).toBe('B Set 3');
+    expect(copiedSet3.weaponSwap?.alternate_items).toEqual([{ slot: 'weapon1', text: 'A Set 1' }]);
+    expect(copiedSet3.weaponSwap?.third_items).toEqual([{ slot: 'weapon1', text: 'A Set 2' }]);
+
+    // Copying Set 3 while A is active on Set 1 populates third_items.
+    const aOn1 = switchWeapons(a, 1);
+    const copiedSet3Onto1 = copySection(aOn1, b, { kind: 'weapon', set: 3, slot: 'weapon1' });
+    expect(copiedSet3Onto1.weaponSwap?.third_items).toEqual([{ slot: 'weapon1', text: 'B Set 3' }]);
+    expect(copiedSet3Onto1.weaponSwap?.alternate_items).toEqual([{ slot: 'weapon1', text: 'A Set 2' }]);
+  });
   test('keeps missing, false and zero separate while copying config', () => {
     const a = state(), b = { ...state(), params: { config_inputs: { added: false, zero: 0 } } };
     expect(configDifferences(a, b)).toEqual([{ key: 'added', before: undefined, after: false }, { key: 'falseFlag', before: false, after: undefined }]);

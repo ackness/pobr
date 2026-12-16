@@ -8,7 +8,7 @@ import { hasPosition, isAttributeNode } from './treeGeometry';
 import { implicitClassStarts } from './passiveGraph';
 import { STAT_SECTIONS, formatStatValue, statFormat, type StatFormat, type Lang } from './statDisplay';
 import { t } from './i18n';
-import { switchWeapons } from './weaponSets';
+import { hasThirdWeaponSet, otherWeaponSets, switchWeapons, type WeaponSetNumber } from './weaponSets';
 import { gemStatSetIndex } from './skillSelection';
 import { getBackend } from '../api/backend';
 import type { CalculateBuildRequest, CalculateBuildResponse, DisplayStatValue, GemCatalogEntry, SocketGroupInput } from '../api/types';
@@ -121,7 +121,7 @@ export function diffText(a = '', b = '') {
 
 export type ItemSection = 'items' | 'flasks' | 'limbs';
 export type CopySection = { kind: 'item'; section: ItemSection; slot: string }
-  | { kind: 'weapon'; set: 1 | 2; slot: string }
+  | { kind: 'weapon'; set: WeaponSetNumber; slot: string }
   | { kind: 'skill'; index: number } | { kind: 'config'; key: string }
   | { kind: 'enemy' } | { kind: 'modifiers' };
 
@@ -135,7 +135,8 @@ export function itemDifferences(a: StageState, b: StageState) {
 }
 
 export function weaponDifferences(a: StageState, b: StageState) {
-  return ([1, 2] as const).flatMap(set => {
+  const sets: readonly WeaponSetNumber[] = hasThirdWeaponSet(a) || hasThirdWeaponSet(b) ? [1, 2, 3] : [1, 2];
+  return sets.flatMap(set => {
     const aa = switchWeapons(a, set), bb = switchWeapons(b, set);
     return ['weapon1', 'weapon2'].map(slot => ({ set, slot,
       before: aa.items.find(item => item.slot === slot)?.text,
@@ -163,8 +164,15 @@ export function copySection(a: StageState, b: StageState, section: CopySection):
     const item = switchWeapons(b, section.set).items.find(item => item.slot === section.slot);
     const swap = a.weaponSwap ?? { active: 1 as const, alternate_items: [], exclusive_nodes: [[], []] as [number[], number[]] };
     if (swap.active === section.set) return copySection(a, { ...b, items: item ? [item] : [] }, { kind: 'item', section: 'items', slot: section.slot });
+    const [altSet] = otherWeaponSets(swap.active);
+    if (section.set === altSet) {
+      return { ...a, weaponSwap: { ...swap,
+        alternate_items: [...swap.alternate_items.filter(item => item.slot !== section.slot), ...(item ? [{ ...item }] : [])],
+      } };
+    }
+    const thirdItems = [...(swap.third_items ?? []).filter(item => item.slot !== section.slot), ...(item ? [{ ...item }] : [])];
     return { ...a, weaponSwap: { ...swap,
-      alternate_items: [...swap.alternate_items.filter(item => item.slot !== section.slot), ...(item ? [{ ...item }] : [])],
+      ...(swap.third_items !== undefined || thirdItems.length > 0 ? { third_items: thirdItems } : {}),
     } };
   }
   if (section.kind === 'item') {

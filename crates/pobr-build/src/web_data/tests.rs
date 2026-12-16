@@ -1113,10 +1113,84 @@ fn reconcile_jewel_allocation_and_connectivity_match_tree_rules() {
             tree_version: None,
             allocated: vec![1, 2, 4],
             exclusive_nodes: None,
+            third_exclusive_nodes: None,
             root: Some(1),
             grants: vec![],
         },
     )
     .unwrap();
     assert!(conn.disconnected);
+}
+
+#[test]
+fn check_tree_connectivity_checks_third_weapon_set_independently() {
+    let mut build = BuildData::empty();
+    for n in [
+        node(1, &[2, 3], None),
+        node(2, &[5], None),
+        node(3, &[4], None),
+        node(4, &[], None),
+        node(5, &[], None),
+    ] {
+        build.passive_nodes.insert(n.skill, n);
+    }
+
+    // Active Set 3 holds [1, 3, 4] where 3 and 4 are Set 3 exclusive and 2 is Set 1 exclusive.
+    // All three weapon sets are independently connected from root 1.
+    let valid = check_tree_connectivity(
+        &build,
+        &TreeConnectivityRequest {
+            tree_version: None,
+            allocated: vec![1, 3, 4],
+            exclusive_nodes: Some([vec![2], vec![]]),
+            third_exclusive_nodes: Some(vec![3, 4]),
+            root: Some(1),
+            grants: vec![],
+        },
+    )
+    .unwrap();
+    assert!(!valid.disconnected);
+
+    // Active Set 3 holds [1, 3] (3 is Set 3 exclusive), while Set 1 holds [4] (only adjacent to 3).
+    // Node 3 must not leak into shared nodes and falsely bridge Set 1's node 4.
+    let leaked_bridge = check_tree_connectivity(
+        &build,
+        &TreeConnectivityRequest {
+            tree_version: None,
+            allocated: vec![1, 3],
+            exclusive_nodes: Some([vec![4], vec![]]),
+            third_exclusive_nodes: Some(vec![3]),
+            root: Some(1),
+            grants: vec![],
+        },
+    )
+    .unwrap();
+    assert!(leaked_bridge.disconnected);
+
+    // Active Set 1 holds [1, 2], while inactive Set 3 holds disconnected node 4 (node 3 unallocated).
+    let disconnected_third = check_tree_connectivity(
+        &build,
+        &TreeConnectivityRequest {
+            tree_version: None,
+            allocated: vec![1, 2],
+            exclusive_nodes: Some([vec![2], vec![]]),
+            third_exclusive_nodes: Some(vec![4]),
+            root: Some(1),
+            grants: vec![],
+        },
+    )
+    .unwrap();
+    assert!(disconnected_third.disconnected);
+
+    // Legacy JSON callers omitting `third_exclusive_nodes` remain accepted.
+    let legacy: TreeConnectivityRequest = serde_json::from_str(
+        r#"{"allocated":[1,2],"exclusive_nodes":[[2],[]],"root":1,"grants":[]}"#,
+    )
+    .unwrap();
+    assert!(legacy.third_exclusive_nodes.is_none());
+    assert!(
+        !check_tree_connectivity(&build, &legacy)
+            .unwrap()
+            .disconnected
+    );
 }
