@@ -496,13 +496,13 @@ pub(crate) fn run_passive_tree(
 
 pub(crate) fn run_socketables(
     facts: &mut VerifiedFacts,
-    codec: &CodecArgs,
+    policy_path: &Path,
     descriptions: &Path,
     mode: AdapterMode,
 ) -> Result<DomainOutput, String> {
     facts.ensure_tables(&socketables::TABLES)?;
     let mut coverage = Coverage::new(mode, "socketables");
-    let mut converted = socketables::convert(facts, codec, descriptions, &mut coverage)?;
+    let mut converted = socketables::convert(facts, policy_path, descriptions, &mut coverage)?;
     let (issue_count, issue_kinds) = finish_coverage(coverage, &mut converted.receipt)?;
     let files = converted
         .overlay

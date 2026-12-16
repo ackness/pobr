@@ -164,8 +164,31 @@ fn runes_samples() {
         ]
     );
     // Target-rendered CSD keeps packet/line order, not vendor display ordinals.
-    // Whole-entry compatibility may still retain its separately pinned order.
     assert!(weapon.stat_order.is_empty());
+    // All socketables (including Fox Idol, Idol of Silk, Serle's Triumph, and
+    // the ASCII import alias) are projected directly from facts + CSD.
+    let fox = find("Fox Idol");
+    assert_eq!(
+        fox.slots["body armour"].lines,
+        [
+            "Other Idols socketed in this item gain the benefits of their Bonded modifiers",
+            "Bonded: +5% to Quality of all Skills",
+        ]
+    );
+    assert!(fox.slots["body armour"].rank.is_empty());
+    assert!(fox.slots["body armour"].stat_order.is_empty());
+    let silk = find("Idol of Silk");
+    assert_eq!(
+        silk.slots["buckler"].lines,
+        ["Bonded: 30% increased Parry Range"]
+    );
+    assert!(silk.slots["buckler"].rank.is_empty());
+    let serle = find("Serle's Triumph");
+    assert_eq!(serle.slots["armour"].lines, ["+1 Suffix Modifier allowed"]);
+    assert!(serle.slots["armour"].rank.is_empty());
+    let alias = find("Legacy of Mjolner");
+    let canonical = find("Legacy of Mjölner");
+    assert_eq!(alias.slots, canonical.slots);
 }
 
 /// uniques: two layers — The Anvil's (Data/Uniques/amulet.lua:5-15) raw

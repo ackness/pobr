@@ -433,10 +433,7 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
             "socketables",
             ordinary_facts::run_socketables(
                 &mut facts,
-                &CodecArgs::from_paths(
-                    legacy_data_dir.join("overlay/runes.json"),
-                    policies.join("socketables.json"),
-                )?,
+                &policies.join("socketables.json"),
                 &tree_descriptions,
                 mode,
             )?,

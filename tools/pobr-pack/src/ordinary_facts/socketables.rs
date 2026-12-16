@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use pobr_data::catalog::item_overlay::{RuneDef, RuneSlotDef, RunesDef};
+use pobr_data::catalog::item_overlay::{RuneDef, RuneSlotDef};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -34,28 +34,22 @@ struct Policy {
     #[serde(default)]
     category_item_classes_aliases: BTreeMap<String, Vec<Vec<String>>>,
     limit_groups: BTreeMap<String, Option<String>>,
-    compatibility_slot_aliases: BTreeMap<String, Vec<String>>,
     import_aliases: BTreeMap<String, Vec<String>>,
     excluded: BTreeMap<String, String>,
-    compatibility: BTreeMap<String, Compatibility>,
     #[serde(default)]
     normal_compound_zeroes: BTreeMap<String, CompoundZero>,
+    #[serde(default)]
+    unrendered_stats: BTreeMap<String, Vec<UnrenderedStat>>,
     statement: String,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Compatibility {
-    name: String,
-    effects_sha256: String,
-    #[serde(default)]
-    effects_sha256_aliases: Vec<String>,
-}
-
-impl Compatibility {
-    fn matches_effects(&self, hash: &str) -> bool {
-        self.effects_sha256 == hash || self.effects_sha256_aliases.iter().any(|h| h == hash)
-    }
+struct UnrenderedStat {
+    category: String,
+    packet: String,
+    stat: String,
+    value: i64,
 }
 
 fn default_normal_packet() -> String {
@@ -78,25 +72,24 @@ struct CompoundZero {
 pub(super) struct Converted {
     pub overlay: BTreeMap<String, Vec<u8>>,
     pub policy_bytes: Vec<u8>,
-    pub source_bytes: Vec<u8>,
     pub protected_parents: Vec<PathBuf>,
     pub receipt: Value,
 }
 
 pub(super) fn convert(
     input: &VerifiedFacts,
-    args: &super::CodecArgs,
+    policy_path: &Path,
     descriptions: &Path,
     coverage: &mut Coverage,
 ) -> Result<Converted, String> {
-    let policy_input = read_json(&args.policy, "socketable policy")?;
+    let policy_input = read_json(policy_path, "socketable policy")?;
+    let policy_sha256 = sha256_hex(&policy_input.bytes);
     let policy: Policy =
         serde_json::from_value(policy_input.document).map_err(|e| e.to_string())?;
-    if policy.schema != "pobr-ordinary-socketables-policy/v1" || policy.statement.trim().is_empty()
+    if policy.schema != "pobr-ordinary-socketables-policy/v2" || policy.statement.trim().is_empty()
     {
         return Err("socketable policy identity mismatch".into());
     }
-    let legacy = read_json(&args.source, "socketable compatibility")?;
     let csd = read_json(descriptions, "socketable descriptions")?;
     let manifest = read_json(
         &descriptions.with_file_name("manifest.json"),
@@ -120,27 +113,21 @@ pub(super) fn convert(
         records,
         excluded,
         aliases,
-    } = project(&tables, &policy, &legacy.document, &renderer, coverage)?;
+    } = project(&tables, &policy, &renderer, coverage)?;
     let receipt = json!({"records":records,"excluded":excluded,"import_aliases":aliases,
-        "target_fields":"membership, name, type, level, flags, limit, full ordered stat packets; global CSD rendered as a whole socketable",
-        "compatibility":{"sha256":args.source_sha256,"metadata":legacy.document["_meta"],"statement":policy.statement},
-        "policy_sha256":args.policy_sha256,
+        "target_fields":"membership, name, type, level, flags, limit, full ordered stat packets; global CSD rendered as a whole socketable without compat_seed",
+        "policy_sha256":policy_sha256,
+        "statement":policy.statement,
         "descriptions":{"sha256":descriptions_sha256,"manifest_sha256":descriptions_manifest_sha256,
             "source_identity":manifest.document["source_identity"]},
         "unconsumed":"SoulCores TierHigher/Description/ExtraDescription/Flag0/CanSocketInMartialArtistSlots; category Unknown0 and limit Text/Flag0 are retained in source, not new runtime laws. Display rank/stat_order are absent for target-rendered text; source packet order is retained."});
-    let document = json!({"_meta":{"generator":"pobr-data-adapter ordinary socketables",
+    let document = json!({"_meta":{"generator":"pobr-pack ordinary socketables",
         "facts_manifest_sha256":sha256_hex(&input.manifest_bytes),"source_identity":input.manifest["source_identity"],
-        "compatibility_source_sha256":args.source_sha256,"policy_sha256":args.policy_sha256},"runes":runes});
+        "policy_sha256":policy_sha256},"runes":runes});
     Ok(Converted {
         overlay: BTreeMap::from([("runes.json".into(), super::pretty_bytes(&document)?)]),
         policy_bytes: policy_input.bytes,
-        source_bytes: legacy.bytes,
-        protected_parents: vec![
-            policy_input.parent,
-            legacy.parent,
-            csd.parent,
-            manifest.parent,
-        ],
+        protected_parents: vec![policy_input.parent, csd.parent, manifest.parent],
         receipt,
     })
 }
@@ -289,17 +276,9 @@ struct Projected {
 fn project(
     tables: &Tables<'_>,
     policy: &Policy,
-    legacy: &Value,
     renderer: &Renderer<'_>,
     coverage: &mut Coverage,
 ) -> Result<Projected, String> {
-    let old: RunesDef = serde_json::from_value(legacy.clone()).map_err(|e| e.to_string())?;
-    let mut legacy_by_name = BTreeMap::new();
-    for rune in &old.runes {
-        if legacy_by_name.insert(rune.name.as_str(), rune).is_some() {
-            return Err("duplicate legacy socketable name".into());
-        }
-    }
     let mut effects = BTreeMap::<usize, Vec<(usize, Value)>>::new();
     for row in 0..tables.len("SoulCoreStats") {
         let raw = tables.row("SoulCoreStats", row)?;
@@ -348,6 +327,11 @@ fn project(
     let mut names = BTreeSet::new();
     let mut exclusions_used = BTreeSet::new();
     let mut unused_compound_zeroes: BTreeSet<_> = policy.normal_compound_zeroes.keys().collect();
+    let mut unused_unrendered: BTreeSet<(String, usize)> = policy
+        .unrendered_stats
+        .iter()
+        .flat_map(|(id, rules)| (0..rules.len()).map(move |idx| (id.clone(), idx)))
+        .collect();
     for source_row in 0..tables.len("SoulCores") {
         let raw = tables.row("SoulCores", source_row)?;
         let id = resolve(tables, "BaseItemTypes", &raw["BaseItemType"], "Id")?;
@@ -431,16 +415,8 @@ fn project(
         let mut slots = BTreeMap::<String, RuneSlotDef>::new();
         let mut selected = Vec::new();
         let mut failed = Vec::new();
-        let compat_matches = policy
-            .compatibility
-            .get(&id)
-            .is_some_and(|b| b.matches_effects(&effects_hash));
-        let compound_zero = if compat_matches {
-            unused_compound_zeroes.remove(&id);
-            None
-        } else {
-            policy.normal_compound_zeroes.get(&id)
-        };
+        let compound_zero = policy.normal_compound_zeroes.get(&id);
+        let unrendered_rules = policy.unrendered_stats.get(&id).map(Vec::as_slice);
         for (row, p) in &packets {
             let category = text(&p["category"])?;
             let Some(targets) = policy.categories.get(category) else {
@@ -463,8 +439,42 @@ fn project(
             }
             let mut lines = Vec::new();
             for (key, prefix) in [("normal", ""), ("bonded", "Bonded: ")] {
-                let values: Vec<(String, i64)> =
+                let raw_values: Vec<(String, i64)> =
                     serde_json::from_value(p[key].clone()).map_err(|e| e.to_string())?;
+                let mut values = Vec::with_capacity(raw_values.len());
+                let mut omitted = Vec::new();
+                for (stat, val) in raw_values {
+                    let matched_rule = unrendered_rules.and_then(|rules| {
+                        rules.iter().enumerate().find(|(_, r)| {
+                            r.category == category
+                                && r.packet == key
+                                && r.stat == stat
+                                && r.value == val
+                        })
+                    });
+                    if let Some((rule_idx, _)) = matched_rule {
+                        if renderer.render(&[(stat.clone(), val)]).is_ok() {
+                            return Err(format!(
+                                "socketable unrendered_stats rule for {id} ({category}/{key}/{stat}={val}) now has a CSD description"
+                            ));
+                        }
+                        unused_unrendered.remove(&(id.clone(), rule_idx));
+                        omitted.push(json!({"stat": stat, "value": val}));
+                    } else {
+                        values.push((stat, val));
+                    }
+                }
+                if values.is_empty() {
+                    if !omitted.is_empty() {
+                        selected.push(json!({
+                            "source_row": row,
+                            "packet": key,
+                            "prefix": prefix,
+                            "omitted_unrendered_stats": omitted,
+                        }));
+                    }
+                    continue;
+                }
                 let completion =
                     compound_zero.filter(|rule| rule.packet == key && rule.category == category);
                 let rendered = if let Some(rule) = completion {
@@ -491,6 +501,9 @@ fn project(
                             selection["completed_compound_stat"] =
                                 json!({"id":rule.member,"value":0});
                         }
+                        if !omitted.is_empty() {
+                            selection["omitted_unrendered_stats"] = json!(omitted);
+                        }
                         selected.push(selection);
                     }
                     Err(error) => failed.push(json!({"source_row":row,"packet":key,"error":error})),
@@ -504,99 +517,33 @@ fn project(
                     .extend(lines.clone());
             }
         }
-        let mode = if failed.is_empty() {
-            "target-csd"
-        } else {
+        if !failed.is_empty() {
             if compound_zero.is_some() {
                 return Err(format!(
                     "unrenderable socketable with compound binding {id}: {failed:?}"
                 ));
             }
-            let Some(binding) = policy.compatibility.get(&id) else {
-                coverage.decide(
-                    Issue::new(
-                        "unrenderable-new-socketable",
-                        &id,
-                        Action::Quarantined,
-                        format!("unrenderable new socketable {id}: {failed:?}"),
-                    )
-                    .observed("name", json!(name))
-                    .observed("effects_sha256", json!(effects_hash))
-                    .observed("failed", json!(failed)),
-                )?;
-                continue;
-            };
-            if !binding.matches_effects(&effects_hash) {
-                coverage.decide(
-                    Issue::new(
-                        "unrenderable-socketable-effects-changed",
-                        &id,
-                        Action::Quarantined,
-                        format!("unrenderable socketable effects changed: {id}"),
-                    )
-                    .observed("name", json!(name))
-                    .observed("effects_sha256", json!(effects_hash))
-                    .observed("policy_effects_sha256", json!(binding.effects_sha256)),
-                )?;
-                continue;
-            }
-            let prepared = legacy_by_name
-                .get(binding.name.as_str())
-                .ok_or_else(|| format!("missing socketable compatibility {}", binding.name))?;
-            let mut prepared_slots = BTreeMap::new();
-            for (key, value) in &prepared.slots {
-                let targets = policy
-                    .compatibility_slot_aliases
-                    .get(key)
-                    .cloned()
-                    .unwrap_or_else(|| vec![key.clone()]);
-                if targets.is_empty() {
-                    return Err("empty compatibility slot alias".into());
-                }
-                for target in targets {
-                    if prepared_slots.insert(target, value).is_some() {
-                        return Err("overlapping compatibility slot aliases".into());
-                    }
-                }
-            }
-            if slots.keys().ne(prepared_slots.keys()) {
-                coverage.decide(
-                    Issue::new(
-                        "unrenderable-socketable-slots-changed",
-                        &id,
-                        Action::Quarantined,
-                        format!("unrenderable socketable slot set changed: {id}"),
-                    )
-                    .observed("slots", json!(slots.keys().collect::<Vec<_>>()))
-                    .observed(
-                        "legacy_slots",
-                        json!(prepared_slots.keys().collect::<Vec<_>>()),
-                    ),
-                )?;
-                continue;
-            }
-            for (key, slot) in &mut slots {
-                let old = prepared_slots[key];
-                slot.lines.clone_from(&old.lines);
-                slot.rank.clone_from(&old.rank);
-                slot.stat_order.clone_from(&old.stat_order);
-            }
-            selected.clear(); // No partially target-rendered socketable is emitted.
-            "whole-socketable-compatibility"
-        };
-        records.push(json!({"id":id,"source_row":source_row,"name":name,"mode":mode,
+            coverage.decide(
+                Issue::new(
+                    "unrenderable-socketable",
+                    &id,
+                    Action::Quarantined,
+                    format!("unrenderable socketable {id}: {failed:?}"),
+                )
+                .observed("name", json!(name))
+                .observed("effects_sha256", json!(effects_hash))
+                .observed("failed", json!(failed)),
+            )?;
+            continue;
+        }
+        records.push(json!({"id":id,"source_row":source_row,"name":name,"mode":"target-csd",
             "effects_sha256":effects_hash,"packets":packets,"selected_descriptions":selected,"unrenderable":failed}));
         if let Some(alias_names) = policy.import_aliases.get(&id) {
             alias_ids.insert(id.clone());
-            if alias_names.is_empty() {
+            if alias_names.is_empty() || alias_names.iter().any(|a| a.trim().is_empty()) {
                 return Err("empty socketable import aliases".into());
             }
             for alias in alias_names {
-                if !legacy_by_name.contains_key(alias.as_str()) {
-                    return Err(format!(
-                        "socketable import alias has no historical identity: {alias}"
-                    ));
-                }
                 aliases.push(json!({"id":id,"canonical_name":name,"historical_name":alias}));
                 alias_runes.push(RuneDef {
                     name: alias.clone(),
@@ -633,6 +580,28 @@ fn project(
             .observed("ids", json!(unused_present_compounds)),
         )?;
     }
+    let unused_present_unrendered: Vec<_> = unused_unrendered
+        .into_iter()
+        .filter(|(id, _)| seen.contains(id))
+        .map(|(id, idx)| {
+            let rule = &policy.unrendered_stats[&id][idx];
+            format!(
+                "{id}:{}/{}/{}={}",
+                rule.category, rule.packet, rule.stat, rule.value
+            )
+        })
+        .collect();
+    if !unused_present_unrendered.is_empty() {
+        coverage.decide(
+            Issue::new(
+                "unused-socketable-unrendered-stats",
+                "socketables",
+                Action::Listed,
+                format!("unused socketable unrendered_stats rules: {unused_present_unrendered:?}"),
+            )
+            .observed("rules", json!(unused_present_unrendered)),
+        )?;
+    }
     if alias_ids.len() != policy.import_aliases.len() {
         for unused in policy
             .import_aliases
@@ -660,4 +629,321 @@ fn project(
         excluded,
         aliases,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::facts::reader::VerifiedFacts;
+    use crate::ordinary_facts::coverage::AdapterMode;
+
+    fn table_doc(name: &str, rows: Vec<Value>) -> Value {
+        let fields: Vec<String> = rows
+            .first()
+            .and_then(Value::as_object)
+            .map(|o| o.keys().cloned().collect())
+            .unwrap_or_default();
+        let columns: Vec<Value> = fields
+            .iter()
+            .enumerate()
+            .map(|(i, f)| {
+                json!({
+                    "source_column": i,
+                    "physical_fields": [f],
+                    "schema": {"type": "i32"},
+                })
+            })
+            .collect();
+        let wrapped: Vec<Value> = rows
+            .into_iter()
+            .enumerate()
+            .map(|(idx, values)| json!({"_row": idx, "values": values}))
+            .collect();
+        let count = wrapped.len();
+        json!({
+            "table": name,
+            "raw_resource": format!("Data/Balance/{name}.datc64"),
+            "row_key": "Physical row",
+            "physical_fields": fields,
+            "columns": columns,
+            "rows": wrapped,
+            "validation": {"rows": count, "warnings": [], "schema_row_bytes": 1, "actual_row_bytes": 1},
+        })
+    }
+
+    fn sample_facts() -> VerifiedFacts {
+        let docs = BTreeMap::from([
+            (
+                "tables/BaseItemTypes.json".into(),
+                table_doc(
+                    "BaseItemTypes",
+                    vec![
+                        json!({"Id": "Metadata/Items/SoulCores/TalismanFox", "Name": "Fox Idol"}),
+                        json!({"Id": "Metadata/Items/SoulCores/IdolSpecial7", "Name": "Idol of Silk"}),
+                        json!({"Id": "Metadata/Items/SoulCores/RuneMjolner", "Name": "Legacy of Mjölner"}),
+                    ],
+                ),
+            ),
+            (
+                "tables/ItemClasses.json".into(),
+                table_doc(
+                    "ItemClasses",
+                    vec![json!({"Id": "Body Armour"}), json!({"Id": "Buckler"})],
+                ),
+            ),
+            (
+                "tables/SoulCoreTypes.json".into(),
+                table_doc(
+                    "SoulCoreTypes",
+                    vec![json!({"Id": "Idol"}), json!({"Id": "Rune"})],
+                ),
+            ),
+            (
+                "tables/SoulCoreLimits.json".into(),
+                table_doc(
+                    "SoulCoreLimits",
+                    vec![json!({"Id": "GenericLimit1", "Limit": 1})],
+                ),
+            ),
+            (
+                "tables/SoulCoreStatCategories.json".into(),
+                table_doc(
+                    "SoulCoreStatCategories",
+                    vec![
+                        json!({"Id": "Body Armour", "TargetItemClasses": [0]}),
+                        json!({"Id": "Buckler", "TargetItemClasses": [1]}),
+                    ],
+                ),
+            ),
+            (
+                "tables/Stats.json".into(),
+                table_doc(
+                    "Stats",
+                    vec![
+                        json!({"Id": "local_non_fox_idols_gain_additional_socketable_mods"}),
+                        json!({"Id": "display_additional_socketable_mods_for_idols"}),
+                        json!({"Id": "companions_gain_onslaught_when_you_parry"}),
+                        json!({"Id": "active_block_maximum_distance_+%"}),
+                    ],
+                ),
+            ),
+            (
+                "tables/SoulCores.json".into(),
+                table_doc(
+                    "SoulCores",
+                    vec![
+                        json!({
+                            "BaseItemType": 0, "Type": 0, "Limit": 0, "RequiredLevel": 1,
+                            "IsSocketBound": false, "CanSocketInUniqueItems": true,
+                            "CanSocketInJewellery": false, "CanSocketInCorruptedSanctified": false
+                        }),
+                        json!({
+                            "BaseItemType": 1, "Type": 0, "Limit": 0, "RequiredLevel": 1,
+                            "IsSocketBound": false, "CanSocketInUniqueItems": true,
+                            "CanSocketInJewellery": false, "CanSocketInCorruptedSanctified": false
+                        }),
+                        json!({
+                            "BaseItemType": 2, "Type": 1, "Limit": null, "RequiredLevel": 1,
+                            "IsSocketBound": false, "CanSocketInUniqueItems": true,
+                            "CanSocketInJewellery": false, "CanSocketInCorruptedSanctified": false
+                        }),
+                    ],
+                ),
+            ),
+            (
+                "tables/SoulCoreStats.json".into(),
+                table_doc(
+                    "SoulCoreStats",
+                    vec![
+                        json!({
+                            "SoulCore": 0, "StatCategory": 0,
+                            "Stats": [0, 1], "StatsValues": [1, 1],
+                            "BondedStats": [], "BondedStatsValues": []
+                        }),
+                        json!({
+                            "SoulCore": 1, "StatCategory": 1,
+                            "Stats": [2], "StatsValues": [1],
+                            "BondedStats": [3], "BondedStatsValues": [30]
+                        }),
+                        json!({
+                            "SoulCore": 2, "StatCategory": 1,
+                            "Stats": [3], "StatsValues": [20],
+                            "BondedStats": [], "BondedStatsValues": []
+                        }),
+                    ],
+                ),
+            ),
+        ]);
+        VerifiedFacts {
+            root: PathBuf::new(),
+            manifest: json!({}),
+            manifest_bytes: Vec::new(),
+            bytes: BTreeMap::new(),
+            documents: docs,
+        }
+    }
+
+    fn sample_csd(include_parry_onslaught: bool) -> Value {
+        let mut records = vec![
+            json!({
+                "kind": "description",
+                "ids": ["local_non_fox_idols_gain_additional_socketable_mods"],
+                "groups": [{
+                    "language_origin": "implicit-default",
+                    "declared_language": null,
+                    "branches": [{
+                        "restrictions_raw": [],
+                        "template_syntax_diagnostics": [],
+                        "condition_tokens_raw": ["#"],
+                        "quantifiers_lexical": [],
+                        "quantifier_tokens_raw": [],
+                        "template_raw": "Other [Idol|Idols] socketed in this item gain the benefits of their [ShamanOnlyMods|Bonded] modifiers"
+                    }]
+                }]
+            }),
+            json!({
+                "kind": "description",
+                "ids": ["active_block_maximum_distance_+%"],
+                "groups": [{
+                    "language_origin": "implicit-default",
+                    "declared_language": null,
+                    "branches": [{
+                        "restrictions_raw": [],
+                        "template_syntax_diagnostics": [],
+                        "condition_tokens_raw": ["1|#"],
+                        "quantifiers_lexical": [],
+                        "quantifier_tokens_raw": [],
+                        "template_raw": "{0}% increased [Parry] Range"
+                    }]
+                }]
+            }),
+        ];
+        if include_parry_onslaught {
+            records.push(json!({
+                "kind": "description",
+                "ids": ["companions_gain_onslaught_when_you_parry"],
+                "groups": [{
+                    "language_origin": "implicit-default",
+                    "declared_language": null,
+                    "branches": [{
+                        "restrictions_raw": [],
+                        "template_syntax_diagnostics": [],
+                        "condition_tokens_raw": ["#"],
+                        "quantifiers_lexical": [],
+                        "quantifier_tokens_raw": [],
+                        "template_raw": "Companions gain Onslaught when you Parry"
+                    }]
+                }]
+            }));
+        }
+        json!({
+            "files": {
+                "Data/StatDescriptions/stat_descriptions.csd": {
+                    "path": "Data/StatDescriptions/stat_descriptions.csd",
+                    "records": records,
+                }
+            }
+        })
+    }
+
+    fn sample_policy() -> Policy {
+        Policy {
+            schema: "pobr-ordinary-socketables-policy/v2".into(),
+            categories: BTreeMap::from([
+                ("Body Armour".into(), vec!["body armour".into()]),
+                ("Buckler".into(), vec!["buckler".into()]),
+            ]),
+            category_item_classes: BTreeMap::from([
+                ("Body Armour".into(), vec!["Body Armour".into()]),
+                ("Buckler".into(), vec!["Buckler".into()]),
+            ]),
+            category_item_classes_aliases: BTreeMap::new(),
+            limit_groups: BTreeMap::from([("GenericLimit1".into(), None)]),
+            import_aliases: BTreeMap::from([(
+                "Metadata/Items/SoulCores/RuneMjolner".into(),
+                vec!["Legacy of Mjolner".into()],
+            )]),
+            excluded: BTreeMap::new(),
+            normal_compound_zeroes: BTreeMap::new(),
+            unrendered_stats: BTreeMap::from([
+                (
+                    "Metadata/Items/SoulCores/TalismanFox".into(),
+                    vec![UnrenderedStat {
+                        category: "Body Armour".into(),
+                        packet: "normal".into(),
+                        stat: "display_additional_socketable_mods_for_idols".into(),
+                        value: 1,
+                    }],
+                ),
+                (
+                    "Metadata/Items/SoulCores/IdolSpecial7".into(),
+                    vec![UnrenderedStat {
+                        category: "Buckler".into(),
+                        packet: "normal".into(),
+                        stat: "companions_gain_onslaught_when_you_parry".into(),
+                        value: 1,
+                    }],
+                ),
+            ]),
+            statement: "test".into(),
+        }
+    }
+
+    #[test]
+    fn filters_declared_unrendered_companion_stats_and_preserves_import_aliases() {
+        let facts = sample_facts();
+        let tables = Tables::selected(&facts, &TABLES).unwrap();
+        let csd = sample_csd(false);
+        let renderer = Renderer::global(&csd).unwrap();
+        let mut coverage = Coverage::new(AdapterMode::Strict, "socketables");
+        let projected = project(&tables, &sample_policy(), &renderer, &mut coverage).unwrap();
+        let by_name: BTreeMap<_, _> = projected
+            .runes
+            .iter()
+            .map(|r| (r.name.as_str(), r))
+            .collect();
+
+        assert_eq!(
+            by_name["Fox Idol"].slots["body armour"].lines,
+            ["Other Idols socketed in this item gain the benefits of their Bonded modifiers"]
+        );
+        assert_eq!(
+            by_name["Idol of Silk"].slots["buckler"].lines,
+            ["Bonded: 30% increased Parry Range"]
+        );
+        assert_eq!(
+            by_name["Legacy of Mjolner"].slots["buckler"].lines,
+            by_name["Legacy of Mjölner"].slots["buckler"].lines
+        );
+    }
+
+    #[test]
+    fn rejects_unrendered_stat_rule_when_csd_renders_stat() {
+        let facts = sample_facts();
+        let tables = Tables::selected(&facts, &TABLES).unwrap();
+        let csd = sample_csd(true);
+        let renderer = Renderer::global(&csd).unwrap();
+        let mut coverage = Coverage::new(AdapterMode::Strict, "socketables");
+        let err = project(&tables, &sample_policy(), &renderer, &mut coverage)
+            .err()
+            .expect("must reject when CSD now renders stat");
+        assert!(
+            err.contains("now has a CSD description"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn repo_policy_validates_without_compat_seed() {
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../rules/policies/socketables.json");
+        let pinned = read_json(&path, "repo socketables policy").unwrap();
+        let policy: Policy = serde_json::from_value(pinned.document).unwrap();
+        assert_eq!(policy.schema, "pobr-ordinary-socketables-policy/v2");
+        assert_eq!(policy.unrendered_stats.len(), 3);
+        assert_eq!(
+            policy.import_aliases["Metadata/Items/SoulCores/RuneOlrothsLegacyMjölner"],
+            ["Legacy of Mjolner"]
+        );
+    }
 }
