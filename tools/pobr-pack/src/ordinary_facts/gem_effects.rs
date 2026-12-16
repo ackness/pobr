@@ -1,12 +1,13 @@
-//! Target gem links, with separately pinned legacy display and owner precedence.
+//! Target gem links paired with evergreen display-order and shared-primary owner precedence
+//! (`overlay/gem_effects.json`, schema `gem_effects/v1`, no `compat_seed` dependency).
 
 mod policy;
 
 use crate::schema_id;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::path::Path;
 
-use pobr_data::catalog::{GemEffectDef, GemEffectsDef};
+use pobr_data::catalog::GemEffectDef;
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -31,15 +32,10 @@ const OWN_GEM_FIELDS: [&str; 7] = [
     "ItemExperienceType",
 ];
 
-#[expect(
-    dead_code,
-    reason = "sidecar provenance retained from adapter converter"
-)]
+#[expect(dead_code, reason = "domain receipt retained from adapter converter")]
 pub(super) struct Converted {
     pub overlay: BTreeMap<String, Vec<u8>>,
-    pub source_bytes: Vec<u8>,
     pub policy_bytes: Vec<u8>,
-    pub protected_parents: [PathBuf; 2],
     pub receipt: Value,
 }
 
@@ -62,190 +58,43 @@ struct Target {
 
 pub(super) fn convert(
     input: &VerifiedFacts,
-    args: &super::CodecArgs,
+    policy_path: &Path,
     coverage: &mut Coverage,
 ) -> Result<Converted, String> {
-    // Share the established pin-before-parse auxiliary reader, not a second envelope.
-    let policy_input = super::stat_set_codec::read_json(&args.policy, "codec policy")?;
+    let policy_input = super::stat_set_codec::read_json(policy_path, "gem-effects policy")?;
     let policy: policy::Policy = serde_json::from_value(policy_input.document)
         .map_err(|e| format!("gem-effects policy: {e}"))?;
     policy.validate()?;
-    let source = super::stat_set_codec::read_json(&args.source, "codec source")?;
-    policy::validate_metadata(&source.document["_meta"])?;
-    if source.document["_meta"] != policy.source.metadata {
-        return Err("codec source metadata differs from policy legacy identity".into());
-    }
-    let codec: GemEffectsDef =
-        serde_json::from_value(source.document).map_err(|e| format!("gem-effects codec: {e}"))?;
     let tables = gem_tables(input, &TABLES)?;
     check_columns(input)?;
-    let mut target = target(input, &tables, coverage)?;
-    let mut legacy_gems = BTreeSet::new();
-    let mut legacy_owners = BTreeMap::new();
-    let mut matches = Vec::new();
-    for (codec_source_row, old) in codec.gems.iter().enumerate() {
-        if old.gem_id.is_empty() || old.variant_id.is_empty() || old.granted_effect_id.is_empty() {
-            return Err(format!("codec row {codec_source_row}: empty link identity"));
-        }
-        if !legacy_gems.insert(&old.gem_id)
-            || legacy_owners
-                .insert(old.granted_effect_id.clone(), old.gem_id.clone())
-                .is_some()
-        {
-            return Err(format!(
-                "codec row {codec_source_row}: duplicate gem/primary identity"
-            ));
-        }
-        let Some(new) = target.gems.get_mut(&old.gem_id) else {
-            coverage.decide(
-                Issue::new(
-                    "codec-gem-absent",
-                    &old.gem_id,
-                    Action::Quarantined,
-                    format!(
-                        "codec row {codec_source_row}: gem {} absent from target normal gems",
-                        old.gem_id
-                    ),
-                )
-                .observed("legacy", tuple(old)),
-            )?;
-            continue;
-        };
-        let mut mismatch = false;
-        for (field, equal) in [
-            ("variant_id", old.variant_id == new.variant_id),
-            (
-                "granted_effect_id",
-                old.granted_effect_id == new.granted_effect_id,
-            ),
-            (
-                "additional_granted_effect_ids",
-                old.additional_granted_effect_ids == new.additional_granted_effect_ids,
-            ),
-            (
-                "additional_stat_set_ids",
-                old.additional_stat_set_ids == new.additional_stat_set_ids,
-            ),
-        ] {
-            if !equal {
-                coverage.decide(
-                    Issue::new(
-                        "codec-tuple-mismatch",
-                        &old.gem_id,
-                        Action::EmittedWithGap,
-                        format!(
-                            "codec row {codec_source_row} ({}): target tuple mismatch: {field}",
-                            old.gem_id
-                        ),
-                    )
-                    .observed("legacy", tuple(old))
-                    .observed("target", tuple(new)),
-                )?;
-                mismatch = true;
-                break;
-            }
-        }
-        if mismatch {
-            continue;
-        }
-        let mut display_positions = BTreeSet::new();
-        for &position in &old.granted_effect_display_order {
-            // Partial orders are valid. Only duplicate/out-of-range positions fail.
-            if position > new.additional_granted_effect_ids.len()
-                || !display_positions.insert(position)
-            {
-                return Err(format!(
-                    "codec row {codec_source_row}: invalid display order position {position}"
-                ));
-            }
-        }
-        new.granted_effect_display_order
-            .clone_from(&old.granted_effect_display_order);
-        matches.push(json!({
-            "gem_id":old.gem_id, "codec_source_row":codec_source_row,
-            "target_tuple":"all four relationship fields match exactly, including ordered occurrences",
-            "granted_effect_display_order":old.granted_effect_display_order,
-            "effect_count":1 + new.additional_granted_effect_ids.len()
-        }));
-    }
-    // Crossbow ammunition gems list their ammo-loading skill first and firing skill second;
-    // place the firing shot first so new or renamed 1.0 crossbow gems select the firing skill.
-    for gem in target.gems.values_mut() {
-        if gem.granted_effect_display_order.is_empty()
-            && gem.granted_effect_id.ends_with("AmmoPlayer")
-            && gem.additional_granted_effect_ids.len() == 1
-        {
-            gem.granted_effect_display_order = vec![1, 0];
-        }
-    }
-    let new_gems: Vec<_> = target
-        .gems
-        .keys()
-        .filter(|id| !legacy_gems.contains(id))
-        .cloned()
-        .collect();
-
-    // This ordering preserves BuildData's existing base-first + overlay-last-wins
-    // selection while retaining every gem for GameData's by-gem lookup.
-    let mut groups: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for (gem_id, gem) in &target.gems {
-        groups
-            .entry(gem.granted_effect_id.clone())
-            .or_default()
-            .push(gem_id.clone());
-    }
-    let mut preferred = BTreeMap::new();
-    let mut collisions = Vec::new();
-    for (primary, members) in &groups {
-        let legacy = legacy_owners.get(primary).filter(|id| members.contains(id));
-        let owner = legacy.unwrap_or(&members[0]);
-        preferred.insert(primary.clone(), owner.clone());
-        if members.len() > 1 {
-            collisions.push(json!({
-                "primary":primary,"members":members,"preferred":owner,
-                "reason":if legacy.is_some() {"legacy codec owner"} else {"first gem_id in existing base sort"}
-            }));
-        }
-    }
-    let mut gems: Vec<_> = target.gems.into_values().collect();
-    gems.sort_by(|a, b| {
-        let a_preferred = preferred[&a.granted_effect_id] == a.gem_id;
-        let b_preferred = preferred[&b.granted_effect_id] == b.gem_id;
-        (a_preferred, &a.gem_id).cmp(&(b_preferred, &b.gem_id))
-    });
+    let target = target(input, &tables, coverage)?;
+    let (gems, collisions) = finalize_gems(target.gems, &policy)?;
     let records: Vec<_> = gems
         .iter()
         .enumerate()
         .map(|(output_row, gem)| {
             json!({
                 "output_row":output_row,"gem_id":gem.gem_id,"source":target.sources[&gem.gem_id],
-                "preferred_primary_owner":preferred[&gem.granted_effect_id] == gem.gem_id
             })
         })
         .collect();
-    let legacy_source = json!({
-        "file":"legacy-gem-effects.json", "sha256":sha256_hex(&source.bytes),"bytes":source.bytes.len(),
-        "snapshot_version":policy.source.snapshot_version,"reference_path":policy.source.path,
-        "metadata":policy.source.metadata,
-        "status":"legacy display/owner compatibility input; not target acquisition or numeric data"
-    });
+    let policy_sha256 = sha256_hex(&policy_input.bytes);
     let overlay = json!({
         "_meta":{
-            "schema":schema_id::GEM_EFFECTS, "generator":"pobr-data-adapter ordinary-facts gem-effects",
+            "schema":schema_id::GEM_EFFECTS,
+            "generator":"pobr-pack ordinary-facts gem-effects",
             "game_patch":input.manifest["source_identity"]["game_patch"],
             "source_identity":input.manifest["source_identity"],
             "facts_manifest_sha256":sha256_hex(&input.manifest_bytes),
             "relationships":"target physical facts; ordered references preserved",
-            "legacy_codec":legacy_source,"codec_policy_sha256":sha256_hex(&policy_input.bytes),
+            "policy_sha256":policy_sha256,
             "owner_precedence":policy.owner_precedence
         },"gems":gems
     });
     let receipt = json!({
-        "gems":gems.len(),"new_gems_without_legacy_codec":new_gems.len(),
-        "new_gems_without_legacy_codec_ids":new_gems,
-        "legacy_source":legacy_source,
-        "codec_policy":{"file":"codec-policy.json","bytes":policy_input.bytes.len(),"sha256":sha256_hex(&policy_input.bytes)},
-        "legacy_tuple_matches":matches,"source_records":records,"filtered_placeholders":target.exclusions,
+        "gems":gems.len(),
+        "policy":{"bytes":policy_input.bytes.len(),"sha256":policy_sha256},
+        "source_records":records,"filtered_placeholders":target.exclusions,
         "owner_precedence":policy.owner_precedence,"shared_primary_owners":collisions,
         "mapping":{
             "gem_id":"SkillGems.BaseItemType -> BaseItemTypes.Id; same is_placeholder(Name) and nullable no-base exclusion",
@@ -253,29 +102,95 @@ pub(super) fn convert(
             "granted_effect_id":"GemEffects.GrantedEffect -> GrantedEffects.Id",
             "additional_granted_effect_ids":"GemEffects.AdditionalGrantedEffects -> ordered GrantedEffects.Id occurrences",
             "additional_stat_set_ids":"primary GrantedEffects.AdditionalStatSets -> ordered GrantedEffectStatSets.Id occurrences",
-            "granted_effect_display_order":"pinned legacy codec only; partial distinct in-range zero-based order retained, empty keeps consumer fallback"
+            "granted_effect_display_order":"evergreen policy overrides plus *AmmoPlayer [1, 0] rule; empty keeps consumer fallback"
         },
         "reference_occurrences":"positions below are zero-based positions within their named physical reference array; source_row is the validated _row, never an Id or _index value",
         "unconsumed_source":unmapped(input, &tables)?,
-        "compatibility_statement":policy.statement,
-        "pending":"complete target package, prepared assets, full ordinary BD/Web selection and later-exporter compatibility are not established; unapplied mechanics are not effectless"
+        "statement":policy.statement,
     });
     Ok(Converted {
         overlay: BTreeMap::from([("gem_effects.json".into(), super::pretty_bytes(&overlay)?)]),
-        source_bytes: source.bytes,
         policy_bytes: policy_input.bytes,
-        protected_parents: [source.parent, policy_input.parent],
         receipt,
     })
 }
 
-fn tuple(gem: &GemEffectDef) -> Value {
-    json!([
-        gem.variant_id,
-        gem.granted_effect_id,
-        gem.additional_granted_effect_ids,
-        gem.additional_stat_set_ids
-    ])
+fn finalize_gems(
+    mut target_gems: BTreeMap<String, GemEffectDef>,
+    policy: &policy::Policy,
+) -> Result<(Vec<GemEffectDef>, Vec<Value>), String> {
+    for (gem_id, order) in &policy.display_orders {
+        let gem = target_gems.get_mut(gem_id).ok_or_else(|| {
+            format!("gem-effects policy display_orders references absent gem {gem_id:?}")
+        })?;
+        for &position in order {
+            if position > gem.additional_granted_effect_ids.len() {
+                return Err(format!(
+                    "gem-effects policy display_orders {gem_id:?}: out-of-range position {position} (effect count {})",
+                    1 + gem.additional_granted_effect_ids.len()
+                ));
+            }
+        }
+        gem.granted_effect_display_order.clone_from(order);
+    }
+    // Crossbow ammunition gems list their ammo-loading skill first and firing skill second;
+    // place the firing shot first so new or renamed 1.0 crossbow gems select the firing skill.
+    for gem in target_gems.values_mut() {
+        if gem.granted_effect_display_order.is_empty()
+            && gem.granted_effect_id.ends_with("AmmoPlayer")
+            && gem.additional_granted_effect_ids.len() == 1
+        {
+            gem.granted_effect_display_order = vec![1, 0];
+        }
+    }
+
+    // This ordering preserves BuildData's existing base-first + overlay-last-wins
+    // selection while retaining every gem for GameData's by-gem lookup.
+    let mut groups: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (gem_id, gem) in &target_gems {
+        groups
+            .entry(gem.granted_effect_id.clone())
+            .or_default()
+            .push(gem_id.clone());
+    }
+    for (primary, owner) in &policy.preferred_primary_owners {
+        let members = groups.get(primary).ok_or_else(|| {
+            format!(
+                "gem-effects policy preferred_primary_owners references absent primary {primary:?}"
+            )
+        })?;
+        if members.len() < 2 {
+            return Err(format!(
+                "gem-effects policy preferred_primary_owners {primary:?} has no collision ({members:?})"
+            ));
+        }
+        if !members.contains(owner) {
+            return Err(format!(
+                "gem-effects policy preferred_primary_owners {primary:?} owner {owner:?} not in {members:?}"
+            ));
+        }
+    }
+
+    let mut preferred = BTreeMap::new();
+    let mut collisions = Vec::new();
+    for (primary, members) in &groups {
+        let declared = policy.preferred_primary_owners.get(primary);
+        let owner = declared.unwrap_or(&members[0]);
+        preferred.insert(primary.clone(), owner.clone());
+        if members.len() > 1 {
+            collisions.push(json!({
+                "primary":primary,"members":members,"preferred":owner,
+                "reason":if declared.is_some() {"policy preferred owner"} else {"first gem_id in existing base sort"}
+            }));
+        }
+    }
+    let mut gems: Vec<_> = target_gems.into_values().collect();
+    gems.sort_by(|a, b| {
+        let a_preferred = preferred[&a.granted_effect_id] == a.gem_id;
+        let b_preferred = preferred[&b.granted_effect_id] == b.gem_id;
+        (a_preferred, &a.gem_id).cmp(&(b_preferred, &b.gem_id))
+    });
+    Ok((gems, collisions))
 }
 
 pub(super) fn gem_issue(
@@ -698,4 +613,99 @@ fn unmapped(input: &VerifiedFacts, tables: &Tables<'_>) -> Result<Vec<Value>, St
         }));
     }
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn gem(id: &str, primary: &str, extra: &[&str]) -> GemEffectDef {
+        GemEffectDef {
+            gem_id: id.into(),
+            variant_id: format!("variant_{id}"),
+            granted_effect_id: primary.into(),
+            additional_granted_effect_ids: extra.iter().map(|s| (*s).into()).collect(),
+            additional_stat_set_ids: Vec::new(),
+            granted_effect_display_order: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn repo_policy_validates_without_compat_seed() {
+        let path =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../rules/policies/gem-effects.json");
+        let input = super::super::stat_set_codec::read_json(&path, "gem-effects policy").unwrap();
+        let policy: policy::Policy = serde_json::from_value(input.document).unwrap();
+        policy.validate().unwrap();
+        assert_eq!(policy.display_orders.len(), 7);
+        assert_eq!(policy.preferred_primary_owners.len(), 1);
+    }
+
+    #[test]
+    fn applies_display_orders_ammo_rule_and_preferred_primary_owners() {
+        let base_gems = BTreeMap::from([
+            (
+                "GemAmmo".into(),
+                gem("GemAmmo", "BoltAmmoPlayer", &["BoltPlayer"]),
+            ),
+            (
+                "GemBanner".into(),
+                gem("GemBanner", "BannerReservePlayer", &["BannerPlayer"]),
+            ),
+            (
+                "GemUnleashA".into(),
+                gem("GemUnleashA", "UnleashPlayer", &[]),
+            ),
+            (
+                "gemUnleashB".into(),
+                gem("gemUnleashB", "UnleashPlayer", &[]),
+            ),
+        ]);
+        let policy = policy::Policy {
+            schema: policy::POLICY_SCHEMA.into(),
+            owner_precedence: policy::OWNER_PRECEDENCE.into(),
+            statement: "test".into(),
+            display_orders: BTreeMap::from([("GemBanner".into(), vec![1, 0])]),
+            preferred_primary_owners: BTreeMap::from([(
+                "UnleashPlayer".into(),
+                "gemUnleashB".into(),
+            )]),
+        };
+        policy.validate().unwrap();
+
+        let (gems, collisions) = finalize_gems(base_gems.clone(), &policy).unwrap();
+        assert_eq!(collisions.len(), 1);
+        let by_id: BTreeMap<&str, &GemEffectDef> =
+            gems.iter().map(|g| (g.gem_id.as_str(), g)).collect();
+        assert_eq!(by_id["GemAmmo"].granted_effect_display_order, vec![1, 0]);
+        assert_eq!(by_id["GemBanner"].granted_effect_display_order, vec![1, 0]);
+        // Non-preferred Unleash gem must serialize before preferred owner so overlay last-wins picks gemUnleashB.
+        let pos_a = gems.iter().position(|g| g.gem_id == "GemUnleashA").unwrap();
+        let pos_b = gems.iter().position(|g| g.gem_id == "gemUnleashB").unwrap();
+        assert!(pos_a < pos_b, "expected GemUnleashA before gemUnleashB");
+
+        let mut bad_order = policy::Policy {
+            schema: policy::POLICY_SCHEMA.into(),
+            owner_precedence: policy::OWNER_PRECEDENCE.into(),
+            statement: "test".into(),
+            display_orders: BTreeMap::from([("GemBanner".into(), vec![2])]),
+            preferred_primary_owners: BTreeMap::new(),
+        };
+        assert!(
+            finalize_gems(base_gems.clone(), &bad_order)
+                .unwrap_err()
+                .contains("out-of-range position")
+        );
+
+        bad_order.display_orders.clear();
+        bad_order
+            .preferred_primary_owners
+            .insert("BoltAmmoPlayer".into(), "GemAmmo".into());
+        assert!(
+            finalize_gems(base_gems, &bad_order)
+                .unwrap_err()
+                .contains("has no collision")
+        );
+    }
 }

@@ -599,7 +599,8 @@ impl GameData {
     /// (`granted_effect_id` / `additional_granted_effect_ids`) and tags. A
     /// snapshot adapted before the adapter joined the game's `GemEffects`
     /// table has neither: its edges are merged in by `gem_id` from
-    /// `overlay/gem_effects.json` (extracted from vendor `Data/Gems.lua`),
+    /// `overlay/gem_effects.json` (projected by `tools/pobr-pack` from target
+    /// `SkillGems`/`GemEffects`/`GrantedEffects` + `rules/policies/gem-effects.json`),
     /// which says the same as the game's table for the gems both list.
     pub fn skill_gems(&self) -> Result<Vec<SkillGemDef>, LoadError> {
         let mut gems: Vec<SkillGemDef> = self.load_domain("skill_gems.json")?;

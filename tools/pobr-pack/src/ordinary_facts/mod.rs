@@ -226,12 +226,12 @@ pub(crate) fn run_stat_set_codec(
 
 pub(crate) fn run_gem_effects(
     facts: &mut VerifiedFacts,
-    codec: &CodecArgs,
+    policy_path: &Path,
     mode: AdapterMode,
 ) -> Result<DomainOutput, String> {
     facts.ensure_tables(&gem_effects::TABLES)?;
     let mut coverage = Coverage::new(mode, "gem-effects");
-    let mut converted = gem_effects::convert(facts, codec, &mut coverage)?;
+    let mut converted = gem_effects::convert(facts, policy_path, &mut coverage)?;
     let (issue_count, issue_kinds) = finish_coverage(coverage, &mut converted.receipt)?;
     let files = converted
         .overlay

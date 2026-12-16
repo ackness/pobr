@@ -1,87 +1,58 @@
-//! Pinned compatibility decisions, separate from target relationship facts.
+//! Evergreen gem-effects display-order and shared-primary owner precedence policy.
 
-use crate::schema_id;
+use std::collections::{BTreeMap, BTreeSet};
+
 use serde::Deserialize;
-use serde_json::{Value, json};
+
+pub(super) const POLICY_SCHEMA: &str = "pobr-ordinary-gem-effects-policy/v2";
+pub(super) const OWNER_PRECEDENCE: &str = "base-first-policy-owner-overlay-last/v2";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Policy {
-    schema: String,
-    pub source: Source,
-    pub statement: String,
+    pub schema: String,
     pub owner_precedence: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Source {
-    pub snapshot_version: String,
-    pub path: String,
-    pub metadata: Value,
+    pub statement: String,
+    #[serde(default)]
+    pub display_orders: BTreeMap<String, Vec<usize>>,
+    #[serde(default)]
+    pub preferred_primary_owners: BTreeMap<String, String>,
 }
 
 impl Policy {
     pub fn validate(&self) -> Result<(), String> {
-        if self.schema != "pobr-ordinary-gem-effects-policy/v1" {
+        if self.schema != POLICY_SCHEMA {
             return Err("unsupported gem-effects policy schema".into());
         }
-        if self.owner_precedence != "base-first-legacy-owner-overlay-last/v1" {
+        if self.owner_precedence != OWNER_PRECEDENCE {
             return Err("unsupported gem-effects owner precedence policy".into());
         }
-        validate_metadata(&self.source.metadata)?;
-        if self.source.snapshot_version.trim().is_empty()
-            || self.source.path
-                != format!(
-                    "data/{}/overlay/gem_effects.json",
-                    self.source.snapshot_version
-                )
-            || !self.source.metadata["regen_command"]
-                .as_str()
-                .is_some_and(|cmd| cmd.ends_with(&format!("--out {}", self.source.path)))
-        {
-            return Err(
-                "codec legacy version/path differs from original extraction metadata".into(),
-            );
-        }
         if self.statement.trim().is_empty() {
-            return Err("gem-effects policy needs a compatibility statement".into());
+            return Err("gem-effects policy needs a statement".into());
+        }
+        for (gem_id, order) in &self.display_orders {
+            if gem_id.trim().is_empty() || order.is_empty() {
+                return Err(format!(
+                    "gem-effects policy display_orders entry {gem_id:?} must be non-empty"
+                ));
+            }
+            let mut seen = BTreeSet::new();
+            for &pos in order {
+                if !seen.insert(pos) {
+                    return Err(format!(
+                        "gem-effects policy display_orders {gem_id:?} has duplicate position {pos}"
+                    ));
+                }
+            }
+        }
+        for (primary, owner) in &self.preferred_primary_owners {
+            if primary.trim().is_empty() || owner.trim().is_empty() {
+                return Err(
+                    "gem-effects policy preferred_primary_owners requires non-empty primary and owner"
+                        .into(),
+                );
+            }
         }
         Ok(())
     }
-}
-
-pub(super) fn validate_metadata(meta: &Value) -> Result<(), String> {
-    if meta["schema"] != schema_id::GEM_EFFECTS
-        || meta["generator"] != "sync-pob-catalog extract-lua"
-        || meta["vendor"] != "PathOfBuilding-PoE2"
-        || meta["extracted_files"] != json!(["Data/Gems.lua"])
-    {
-        return Err("unsupported codec source metadata schema/generator/vendor/files".into());
-    }
-    hex(
-        meta["vendor_commit"]
-            .as_str()
-            .ok_or("missing codec vendor commit")?,
-        40,
-    )?;
-    for field in ["vendor_commit_subject", "regen_command"] {
-        if !meta[field].as_str().is_some_and(|s| !s.trim().is_empty()) {
-            return Err(format!("codec metadata needs {field}"));
-        }
-    }
-    Ok(())
-}
-
-fn hex(value: &str, length: usize) -> Result<(), String> {
-    if value.len() != length
-        || !value
-            .bytes()
-            .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
-    {
-        return Err(format!(
-            "codec policy expected {length} lowercase hexadecimal characters"
-        ));
-    }
-    Ok(())
 }

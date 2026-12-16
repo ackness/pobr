@@ -225,19 +225,11 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
         )?,
     )?;
 
-    record_domain_checked(
+    record_domain(
         &mut snapshot,
         &mut coverage_issues,
         "gem-effects",
-        ordinary_facts::run_gem_effects(
-            &mut facts,
-            &CodecArgs::from_paths(
-                legacy_data_dir.join("overlay/gem_effects.json"),
-                policies.join("gem-effects.json"),
-            )?,
-            compat_mode,
-        )?,
-        args.strict && cross_major_compat,
+        ordinary_facts::run_gem_effects(&mut facts, &policies.join("gem-effects.json"), mode)?,
     )?;
     record_domain_checked(
         &mut snapshot,
@@ -716,7 +708,6 @@ pub(crate) fn tree_version_for_patch(patch: &str) -> Option<&'static str> {
 
 fn allowed_cross_major_drift_kinds(domain: &str) -> &'static [&'static str] {
     match domain {
-        "gem-effects" => &["codec-tuple-mismatch"],
         "stat-set-codec" => &["codec-owner-unknown", "codec-ownership-unlisted"],
         "skill-stat-map" => &[
             "scope-binding-incomplete",
