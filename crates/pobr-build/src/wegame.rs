@@ -710,6 +710,7 @@ fn gem(item: &Value, names: &GemNames, warnings: &mut BTreeSet<String>) -> Optio
         quality: property(item, 6).unwrap_or(0),
         enabled: true,
         stat_set_index: None,
+        stat_set_indexes: std::collections::BTreeMap::new(),
         name_spec: id.is_none().then_some(name),
         // The same flag a corrupted piece of equipment carries.
         corrupted: item["corrupted"].as_bool() == Some(true),

@@ -137,6 +137,11 @@ export type GemInput = { enabled?: boolean, count?: number | null, enable_global
  */
 stat_set_index?: number | null,
 /**
+ * Per-granted-effect stat-set selections (PoB2 `<StatSetIndex grantedEffect="X" index="N"/>`,
+ * 1-based); takes precedence over `stat_set_index` for exact effect ids.
+ */
+stat_set_indexes?: { [key in string]: number },
+/**
  * Source display metadata for unresolved slots; never used to resolve calculation effects.
  */
 name_spec?: string | null,

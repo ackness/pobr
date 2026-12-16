@@ -230,8 +230,14 @@ export function parseSaved(json: string): SavedSession | null {
           || !optionalCount(gem.count) || !optionalBool(gem.enable_global_1) || !optionalBool(gem.enable_global_2)
           || !optionalBool(gem.enabled)
           || gem.corrupted != null && typeof gem.corrupted !== 'boolean') return null;
+        const statSetIndexes = gem.stat_set_indexes;
+        if (statSetIndexes != null && (!record(statSetIndexes)
+          || !Object.entries(statSetIndexes).every(([effect, index]) => effect.length > 0 && uint(index) && index >= 1))) return null;
+        const statSetEntries = statSetIndexes ? Object.entries(statSetIndexes) : [];
         gems.push({ skill_id: gem.skill_id, level: gem.level, quality: gem.quality,
           ...(gem.stat_set_index != null ? { stat_set_index: Number(gem.stat_set_index) } : {}),
+          ...(statSetEntries.length > 0
+            ? { stat_set_indexes: Object.fromEntries(statSetEntries.map(([effect, index]) => [effect, Number(index)])) } : {}),
           ...(gem.name_spec !== undefined ? { name_spec: gem.name_spec as string | null } : {}),
           ...(typeof gem.minion === 'string' ? { minion: gem.minion } : {}),
           ...(gem.minion_skill != null ? { minion_skill: Number(gem.minion_skill) } : {}),
@@ -400,6 +406,9 @@ export function backfillFromDecoded(state: BuildState, decoded: BuildJson): Buil
         main_active_skill: group.main_active_skill ?? original.main_active_skill,
         gems: group.gems.map((gem, i) => ({ ...gem,
           stat_set_index: gem.stat_set_index ?? original.gems[i].stat_set_index,
+          ...(gem.stat_set_indexes === undefined && gem.stat_set_index == null
+            && original.gems[i].stat_set_indexes && Object.keys(original.gems[i].stat_set_indexes).length > 0
+            ? { stat_set_indexes: { ...original.gems[i].stat_set_indexes } } : {}),
           ...(canRecoverName && gem.skill_id === '' && gem.name_spec === undefined && original.gems[i].name_spec !== undefined
             ? { name_spec: original.gems[i].name_spec } : {}),
         })),
@@ -443,6 +452,8 @@ export function materialize(
         level: gem.level,
         quality: gem.quality,
         stat_set_index: gem.stat_set_index,
+        ...(gem.stat_set_indexes && Object.keys(gem.stat_set_indexes).length > 0
+          ? { stat_set_indexes: { ...gem.stat_set_indexes } } : {}),
         ...(gem.name_spec !== undefined ? { name_spec: gem.name_spec } : {}),
         ...(gem.count != null ? { count: gem.count } : {}),
         ...(gem.enable_global_1 != null ? { enable_global_1: gem.enable_global_1 } : {}),
