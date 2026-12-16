@@ -17,11 +17,11 @@
     },
     "locale": {
       "repository": "ackness/poe2-zh-cn-stats",
-      "tag": "locale/1.0.0.2.5-2",
+      "tag": "locale/1.0.0.2.5-3",
       "asset": "pobr-locale-1.0.0.2.5.zip",
-      "url": "https://github.com/ackness/poe2-zh-cn-stats/releases/download/locale/1.0.0.2.5-2/pobr-locale-1.0.0.2.5.zip",
-      "bytes": 9527722,
-      "sha256": "421af5cd189a3de45740d2d85d3a9747cb717bc76f95f17e259e22df0067c87a"
+      "url": "https://github.com/ackness/poe2-zh-cn-stats/releases/download/locale/1.0.0.2.5-3/pobr-locale-1.0.0.2.5.zip",
+      "bytes": 9620457,
+      "sha256": "78e9b438017ad4d7fd05762c54749d8ef54ab81dabe4dabd8f98345da81afcf4"
     }
   },
   "compat_seed": {
@@ -34,10 +34,10 @@
   },
   "snapshot_manifest": {
     "bytes": 7498,
-    "sha256": "ebb4952ecbecd4049f02bf324eff1acb4f28e67132c1c506a82fe0a6b387deb8"
+    "sha256": "a2b7b862a000eec5e0e8ea4846920e90f031a8b528b308296f6b4349301945bd"
   },
-  "runtime_identity": "fae9cc1c76881348f373a9eee7604c1c2d7fafe12458a728bac6c29f7c7fc7a0",
-  "release_id": "6b2238ae4372330226429a870a0f4c2c00f482a32e470acce1ffa3e65a82b979",
+  "runtime_identity": "bff372445df9a41ca670f481fd00d787662ed02d5e542644b1f2b05046e54ae5",
+  "release_id": "ede1477ee4a16933d79f72bc1a3dbea77cf1eca55e5383e2cfaabf930563fdf9",
   "test_fixtures": {
     "repository": "ackness/repoe",
     "revision": "dbd35717c0807e42e398093d72554ea91b149809",
