@@ -225,6 +225,13 @@ SkillDPS 逐技能信息由总览与 Full DPS 行承担。
 | `RageOnLifeFlaskExpiry` | 使用角色最终力量判断门槛，显示一次生命药剂效果结束时可获得的怒火。不会设置当前怒火。 |
 | `ArmourGrantedToAllies` | 取给予护甲的装备自身的本地护甲乘以给予比例。仅授予在场的合格友军，角色自己的护甲不重复增加。 |
 | `ReadyStanceSwordEchoChance` | 主技能从备战姿态使用且属于合格的剑类攻击时显示回响几率。技能总览和完整 DPS 中的其他效果单独判断，不额外乘算伤害。 |
+| `SprintHitHeavyStunBuildup` | 疾跑（`conditionSprinting`）期间被击中时造成的重度晕眩累积百分比（默认 100%，Unwavering Stance 覆写为 35%，晕眩免疫时为 0）；疾跑固有 +50% 移速加成并入 `EffectiveMovementSpeedMod`，Unwavering Stance 仅将其减半。 |
+| `ArmourBreakDuration`、`ArmourBreakTaken`、`ArmourBreakMaimActive`、`EnemyLifeRegenerationBlocked`、`EnemyLifeRegeneration` | 破甲持续时间（1.0 基础 15 秒，取自 `GameConstants.BaseBrokenArmourDurationMs`）；配置 `incomingArmourBreak` 时按 `ArmourBreakTaken` 扣除玩家最终护甲；配置 `timeSinceEnemyArmourBreak` 与完全破甲时按时间窗口判定瘫痪（4 秒内，-15% 敌人闪避）与阻止敌人生命再生；敌人有效再生另计深渊腐化（6 秒或无限持续，-50% × 幅度）。 |
+| `WitheredStacksEffective`、`WitheredStacksPersist`、`AbyssalWastingActive`、`AbyssalWastingPersists` | 显式 `multiplierWitheredStackCount`（含 0）优先；留空时若玩家自身有凋零来源且满足无限持续或由你点燃不过期，则默认按 10 层稳态计算，否则为 0。深渊腐化消费 `AbyssalWasted` 并以 `timeSinceAbyssalWasting` 判定是否过期。 |
+| `MeleeSplashTargets`、`MeleeSplashSecondaryDPS`、`IgniteSpreadDelay`、`IgniteSpreadTargets`、`IgniteSpreadTotalDamage`、`CurseSpreadTargets`、`CurseSpreadApplications` | 以 `nearbySecondaryEnemyCount` 计入范围内的额外目标（不含主目标）：近战溅射计算额外目标 DPS；武器点燃扩散按延迟（受更快点燃缩减）与 `nearbyIgniteStayTime` 计算剩余时间扩散总伤害；魔蛊扩散在 `conditionCursedEnemyDied` 为真时仅统计玩家施加的魔蛊。 |
+| `CrushingBlowPrimedThreshold`、`CrushingBlowHeavyStuns` | 合格击中技能的预备重度晕眩阈值（普通 40%／魔法 50%／稀有 60%／传奇 70%）；敌人击中前累积达到阈值且未重度晕眩时设置 `AlwaysHeavyStunning` 并保证重度晕眩。 |
+| `TotemCannotDie`、`BloodLossKillingBlowLifeLeech`、`BloodLossKillingBlowLifeLeechRate`、`CompanionReviveTime`、`PurifyOnKillingBlowChance`、`PurifyExplosionBaseDamage`、`OfferingLife` | 近期召唤图腾免死标志；最后一击按配置敌人失血量计算独立生命偷取实例与速率；伙伴复活时间（15 秒基础，通用与纯伙伴复活速度缩放）；武器本地净化灵柩几率与 10% 灵柩最大生命基础闪电爆炸伤害（`GameConstants.PurifiedCorpseExplodeLifePercent`）；奉献尖刺最大生命（`BoneOffering` 35%、`Pain/SoulOffering` 18% × 对应等级 `AllyLife`，受奉献与通用召唤物最大生命缩放）。 |
+| `Flask<N>CompanionLifeRecoveryOnLowLife`、`Flask<N>CompanionLifeFlaskChargesOnLowLife` | Emergency Aid 下可受伤伙伴触发低血事件时使用装备生命药剂的单次恢复与消耗充能。 |
 
 ### 平均伤害、区间与别名
 

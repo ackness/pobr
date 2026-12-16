@@ -613,6 +613,45 @@ fn build_display_catalog() -> Vec<DisplayStatDefinition> {
             Cat::SkillMechanics,
             Vt::Number,
         ),
+        computed("SprintHitHeavyStunBuildup", Cat::Defence, Vt::Percent)
+            .with_higher_is_better(Some(false)),
+        computed("ArmourBreakDuration", Cat::Ailment, Vt::TimeSeconds),
+        computed("ArmourBreakTaken", Cat::Defence, Vt::Number).with_higher_is_better(Some(false)),
+        computed("ArmourBreakMaimActive", Cat::Ailment, Vt::Bool),
+        computed("EnemyLifeRegenerationBlocked", Cat::Ailment, Vt::Bool),
+        computed("EnemyLifeRegeneration", Cat::Ailment, Vt::Number)
+            .with_higher_is_better(Some(false)),
+        computed("WitheredStacksEffective", Cat::Ailment, Vt::Number),
+        computed("WitheredStacksPersist", Cat::Ailment, Vt::Bool),
+        computed("AbyssalWastingActive", Cat::Ailment, Vt::Bool),
+        computed("AbyssalWastingPersists", Cat::Ailment, Vt::Bool),
+        computed("MeleeSplashTargets", Cat::SkillMechanics, Vt::Number),
+        computed("MeleeSplashSecondaryDPS", Cat::Offence, Vt::Number),
+        computed("IgniteSpreadDelay", Cat::Ailment, Vt::TimeSeconds)
+            .with_higher_is_better(Some(false)),
+        computed("IgniteSpreadTargets", Cat::Ailment, Vt::Number),
+        computed("IgniteSpreadTotalDamage", Cat::DotDamage, Vt::Number),
+        computed("CurseSpreadTargets", Cat::SkillMechanics, Vt::Number),
+        computed("CurseSpreadApplications", Cat::SkillMechanics, Vt::Number),
+        computed("CrushingBlowPrimedThreshold", Cat::Ailment, Vt::Percent)
+            .with_higher_is_better(Some(false)),
+        computed("CrushingBlowHeavyStuns", Cat::Ailment, Vt::Bool),
+        computed("TotemCannotDie", Cat::Defence, Vt::Bool),
+        computed("BloodLossKillingBlowLifeLeech", Cat::Recovery, Vt::Number),
+        computed(
+            "BloodLossKillingBlowLifeLeechRate",
+            Cat::Recovery,
+            Vt::Number,
+        ),
+        computed("CompanionReviveTime", Cat::SkillMechanics, Vt::TimeSeconds)
+            .with_higher_is_better(Some(false)),
+        computed(
+            "PurifyOnKillingBlowChance",
+            Cat::SkillMechanics,
+            Vt::Percent,
+        ),
+        computed("PurifyExplosionBaseDamage", Cat::Offence, Vt::Number),
+        computed("OfferingLife", Cat::Resource, Vt::Number),
         computed("DoubleProjectileChance", Cat::SkillMechanics, Vt::Percent),
         computed("AdditionalFissureChance", Cat::SkillMechanics, Vt::Percent),
         computed(
@@ -1001,7 +1040,10 @@ fn build_display_catalog() -> Vec<DisplayStatDefinition> {
                 let definition = DisplayStatDefinition::computed(id.as_str(), category, vt);
                 let definition = if matches!(
                     *field,
-                    "ChargesUsed" | "ManaRemovedOnUse" | "LifeRemovedOnUse"
+                    "ChargesUsed"
+                        | "ManaRemovedOnUse"
+                        | "LifeRemovedOnUse"
+                        | "CompanionLifeFlaskChargesOnLowLife"
                 ) {
                     definition.with_higher_is_better(Some(false))
                 } else if kind == "Flask" && *field == "Duration" {
@@ -1447,6 +1489,34 @@ pub fn display_value(output: &OutputTable, id: &str) -> f64 {
         "AdditionalHazardElectrocuteUses" => {
             output.action_effects.additional_hazard_electrocute_uses
         }
+        "SprintHitHeavyStunBuildup" => output.combat_effects.sprint_hit_heavy_stun_buildup,
+        "ArmourBreakDuration" => output.combat_effects.armour_break_duration,
+        "ArmourBreakTaken" => output.combat_effects.armour_break_taken,
+        "ArmourBreakMaimActive" => f64::from(output.combat_effects.armour_break_maim_active),
+        "EnemyLifeRegenerationBlocked" => {
+            f64::from(output.combat_effects.enemy_life_regeneration_blocked)
+        }
+        "EnemyLifeRegeneration" => output.combat_effects.enemy_life_regeneration,
+        "WitheredStacksEffective" => output.combat_effects.withered_stacks,
+        "WitheredStacksPersist" => f64::from(output.combat_effects.withered_stacks_persist),
+        "AbyssalWastingActive" => f64::from(output.combat_effects.abyssal_wasting_active),
+        "AbyssalWastingPersists" => f64::from(output.combat_effects.abyssal_wasting_persists),
+        "MeleeSplashTargets" => output.combat_effects.splash_targets,
+        "MeleeSplashSecondaryDPS" => output.combat_effects.splash_secondary_dps,
+        "IgniteSpreadDelay" => output.combat_effects.ignite_spread_delay,
+        "IgniteSpreadTargets" => output.combat_effects.ignite_spread_targets,
+        "IgniteSpreadTotalDamage" => output.combat_effects.ignite_spread_total_damage,
+        "CurseSpreadTargets" => output.combat_effects.curse_spread_targets,
+        "CurseSpreadApplications" => output.combat_effects.curse_spread_applications,
+        "CrushingBlowPrimedThreshold" => output.combat_effects.crushing_blow_primed_threshold,
+        "CrushingBlowHeavyStuns" => f64::from(output.combat_effects.crushing_blow_heavy_stuns),
+        "TotemCannotDie" => f64::from(output.combat_effects.totem_cannot_die),
+        "BloodLossKillingBlowLifeLeech" => output.combat_effects.blood_loss_life_leech,
+        "BloodLossKillingBlowLifeLeechRate" => output.combat_effects.blood_loss_life_leech_rate,
+        "CompanionReviveTime" => output.combat_effects.companion_revive_time,
+        "PurifyOnKillingBlowChance" => output.combat_effects.purify_on_killing_blow_chance,
+        "PurifyExplosionBaseDamage" => output.combat_effects.purify_explosion_base_damage,
+        "OfferingLife" => output.combat_effects.offering_life,
         "DoubleProjectileChance" => output.double_projectile_chance,
         "AdditionalFissureChance" => output.additional_fissure_chance,
         "AdditionalFissureBranchChance" => output.additional_fissure_branch_chance,

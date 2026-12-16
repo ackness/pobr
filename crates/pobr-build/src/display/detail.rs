@@ -615,6 +615,74 @@ pub fn source_names(stat: &str) -> Vec<String> {
         "ThirdStealthTrapRearmChance" => &["RearmChance", "ThirdStealthTrapRearmBonus"],
         "AdditionalHazardFreezeUses" => &["AdditionalHazardFreezeUses"],
         "AdditionalHazardElectrocuteUses" => &["AdditionalHazardElectrocuteUses"],
+        "SprintHitHeavyStunBuildup" => {
+            &["SprintHitHeavyStunBuildup", "StunImmune", "HeavyStunImmune"]
+        }
+        "ArmourBreakDuration" => &["ArmourBreakDuration"],
+        "ArmourBreakTaken" => &[
+            "IncomingArmourBreak",
+            "ArmourBreakTaken",
+            "ArmourBreakImmune",
+        ],
+        "ArmourBreakMaimActive" => &["MaimOnFullArmourBreak", "CannotMaim"],
+        "EnemyLifeRegenerationBlocked" => &["DisableEnemyRegenerationOnFullArmourBreak"],
+        "EnemyLifeRegeneration" => &[
+            "DisableEnemyRegenerationOnFullArmourBreak",
+            "AbyssalWastingInfiniteDuration",
+            "AbyssalWastingEffect",
+        ],
+        "WitheredStacksEffective" | "WitheredStacksPersist" => &[
+            "Condition:CanWither",
+            "WitheredInfiniteDuration",
+            "WitheredPreservedByIgnite",
+            "Condition:EnemyIgnitedByYou",
+        ],
+        "AbyssalWastingActive" | "AbyssalWastingPersists" => {
+            &["AbyssalWastingInfiniteDuration", "AbyssalWastingEffect"]
+        }
+        "MeleeSplashTargets" | "MeleeSplashSecondaryDPS" => &[
+            "StrikeHasMeleeSplash",
+            "NearbySecondaryEnemyCount",
+            "MeleeSplashDamage",
+        ],
+        "IgniteSpreadDelay" | "IgniteSpreadTargets" | "IgniteSpreadTotalDamage" => &[
+            "WeaponIgniteSpreadDelay",
+            "IgniteFasterAffectsSpread",
+            "IgniteFaster",
+            "NearbySecondaryEnemyCount",
+            "NearbyIgniteStayTime",
+        ],
+        "CurseSpreadTargets" | "CurseSpreadApplications" => &[
+            "CurseSpreadOnDeath",
+            "Condition:CursedEnemyDied",
+            "NearbySecondaryEnemyCount",
+        ],
+        "CrushingBlowPrimedThreshold" | "CrushingBlowHeavyStuns" => &[
+            "CrushingBlows",
+            "CannotHeavyStun",
+            "CannotStun",
+            "PinBuildupInsteadOfHeavyStunBuildup",
+        ],
+        "TotemCannotDie" => &[
+            "RecentlySummonedTotemsCannotDie",
+            "Condition:SelectedTotemSummonedRecently",
+        ],
+        "BloodLossKillingBlowLifeLeech" | "BloodLossKillingBlowLifeLeechRate" => &[
+            "KillingBlowBloodLossLeech",
+            "KillingBlowEnemyBloodLoss",
+            "LifeLeechAmount",
+            "LifeLeechRate",
+            "LifeRecoveryRate",
+            "InstantLifeLeech",
+            "MaxLifeLeechRate",
+        ],
+        "CompanionReviveTime" => &["MinionRevivalSpeed", "CompanionOnlyReviveSpeed"],
+        "PurifyOnKillingBlowChance" | "PurifyExplosionBaseDamage" => &[
+            "PurifyOnKillingBlowChance",
+            "Condition:KillingBlowWithOffHand",
+            "PurifiedCorpseLife",
+        ],
+        "OfferingLife" => &["OfferingBaseLife", "OfferingLife", "MinionModifier"],
         "DoubleProjectileChance" => &["DoubleProjectileChance"],
         "AdditionalFissureBranchChance" => &["AdditionalFissureBranchChance"],
         "AdditionalFissureChance" => {

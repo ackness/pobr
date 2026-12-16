@@ -587,6 +587,141 @@ pub const READ_UNDER_A_STATE: &[(&str, ReadGate)] = &[
             config_option: None,
         },
     ),
+    // `calc::combat_effects` & `calc::sidebar`: read while Sprinting.
+    (
+        "SprintHitHeavyStunBuildup",
+        ReadGate {
+            state: Cow::Borrowed("the character is Sprinting and not Stun immune"),
+            config_option: Some(Cow::Borrowed("conditionSprinting")),
+        },
+    ),
+    (
+        "SprintMovementBonus",
+        ReadGate {
+            state: Cow::Borrowed("the character is Sprinting"),
+            config_option: Some(Cow::Borrowed("conditionSprinting")),
+        },
+    ),
+    // `calc::armour_break::player_armour_break`: read when incoming Armour Break is configured.
+    (
+        "ArmourBreakTaken",
+        ReadGate {
+            state: Cow::Borrowed("an incoming Armour Break amount is configured"),
+            config_option: Some(Cow::Borrowed("incomingArmourBreak")),
+        },
+    ),
+    // `calc::withered::snapshot`: persistent Withered requires a player source of Withered.
+    (
+        "WitheredInfiniteDuration",
+        ReadGate {
+            state: Cow::Borrowed("the character can inflict Withered in effective mode"),
+            config_option: None,
+        },
+    ),
+    (
+        "WitheredPreservedByIgnite",
+        ReadGate {
+            state: Cow::Borrowed(
+                "the character can inflict Withered and the enemy is Ignited by you",
+            ),
+            config_option: Some(Cow::Borrowed("conditionEnemyIgnitedByYou")),
+        },
+    ),
+    // `calc::combat_effects::enemy_recovery`: Abyssal Wasting infinite duration requires a source.
+    (
+        "AbyssalWastingInfiniteDuration",
+        ReadGate {
+            state: Cow::Borrowed("the enemy can be afflicted by Abyssal Wasting in effective mode"),
+            config_option: None,
+        },
+    ),
+    // `calc::combat_effects::secondary_targets`: weapon Ignite spread requires an igniting weapon attack.
+    (
+        "WeaponIgniteSpreadDelay",
+        ReadGate {
+            state: Cow::Borrowed("the selected weapon attack can inflict Ignite in effective mode"),
+            config_option: None,
+        },
+    ),
+    (
+        "IgniteFasterAffectsSpread",
+        ReadGate {
+            state: Cow::Borrowed(
+                "the weapon grants Ignite spread and the selected attack can Ignite in effective mode",
+            ),
+            config_option: None,
+        },
+    ),
+    // `calc::combat_effects::crushing_blow_threshold`: only hit skills can Crushing Blow.
+    (
+        "CrushingBlows",
+        ReadGate {
+            state: Cow::Borrowed("the selected skill hits"),
+            config_option: None,
+        },
+    ),
+    // `calc::combat_effects::apply_maim_on_armour_break`: requires player-inflicted full break within 4s.
+    (
+        "MaimOnFullArmourBreak",
+        ReadGate {
+            state: Cow::Borrowed(
+                "the player fully broke the enemy's Armour within the 4 second Maim duration",
+            ),
+            config_option: Some(Cow::Borrowed("timeSinceEnemyArmourBreak")),
+        },
+    ),
+    // `calc::combat_effects::enemy_recovery`: requires player-inflicted full break within duration.
+    (
+        "DisableEnemyRegenerationOnFullArmourBreak",
+        ReadGate {
+            state: Cow::Borrowed("the player fully broke the enemy's Armour"),
+            config_option: Some(Cow::Borrowed("timeSinceEnemyArmourBreak")),
+        },
+    ),
+    // `calc::combat_effects::calculate`: requires a Totem skill summoned recently.
+    (
+        "RecentlySummonedTotemsCannotDie",
+        ReadGate {
+            state: Cow::Borrowed("a Totem skill is selected and was summoned recently"),
+            config_option: Some(Cow::Borrowed("conditionSelectedTotemSummonedRecently")),
+        },
+    ),
+    // `calc::combat_effects::calculate`: Companion-only revival speed requires only Companions active.
+    (
+        "CompanionOnlyReviveSpeed",
+        ReadGate {
+            state: Cow::Borrowed(
+                "all active minions are Companions and at least one is damageable",
+            ),
+            config_option: None,
+        },
+    ),
+    // `calc::utility::calculate`: Emergency Aid requires a Life Flask, damageable Companion and Low Life event.
+    (
+        "CompanionUsesLifeFlaskAtLowLife",
+        ReadGate {
+            state: Cow::Borrowed(
+                "a Life Flask is equipped and a damageable Companion reaches Low Life",
+            ),
+            config_option: Some(Cow::Borrowed("conditionCompanionReachedLowLife")),
+        },
+    ),
+    // `calc::combat_effects::killing_blow`: weapon-local corpse purification requires a hitting weapon attack.
+    (
+        "PurifyOnKillingBlowChance",
+        ReadGate {
+            state: Cow::Borrowed("a hitting weapon attack is evaluated in effective mode"),
+            config_option: None,
+        },
+    ),
+    // `calc::combat_effects::calculate`: Offering Life scaling requires an Offering skill.
+    (
+        "OfferingLife",
+        ReadGate {
+            state: Cow::Borrowed("an Offering skill is selected"),
+            config_option: None,
+        },
+    ),
 ];
 
 pub(crate) fn read_under_a_state(name: &str) -> Option<ReadGate> {

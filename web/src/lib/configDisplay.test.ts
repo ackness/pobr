@@ -28,6 +28,22 @@ test('season 1.0 combat inputs have zh-CN and zh-TW labels and help', () => {
     ['conditionCollectedRemnantRecently', '近期拾取过残骸？', '近期拾取過痕跡？'],
     ['multiplierBlindedEnemiesInPresence', '在场范围内被致盲的敌人数量', '存在範圍內被致盲的敵人數量'],
     ['multiplierGloryConsumedPast6Seconds', '过去 6 秒内消耗的荣耀', '過去 6 秒內消耗的榮耀'],
+    ['enemyDamageRollVariation', '敌方击中伤害浮动（%）', '敵人擊中傷害浮動（%）'],
+    ['incomingArmourBreak', '承受的原始破甲量', '承受的原始破甲量'],
+    ['timeSinceEnemyArmourBreak', '完全破甲后经过的时间（秒）', '完全破甲後經過的時間（秒）'],
+    ['enemyLifeRegeneration', '敌人每秒基础生命再生', '敵人每秒基礎生命再生'],
+    ['timeSinceAbyssalWasting', '施加深渊腐化后经过的时间（秒）', '施加深淵腐化後經過的時間（秒）'],
+    ['conditionEnemyIgnitedByYou', '敌人是否由你点燃？', '敵人是否由你點燃？'],
+    ['nearbySecondaryEnemyCount', '范围内的其他敌人数', '範圍內的其他敵人數'],
+    ['nearbyIgniteStayTime', '附近敌人停留在点燃扩散范围内的时间（秒）', '附近敵人停留在點燃擴散範圍內的時間（秒）'],
+    ['conditionCursedEnemyDied', '是否有被你施加魔蛊的敌人死亡？', '你施加魔蛊的敵人是否已死亡？'],
+    ['enemyHeavyStunBuildupBeforeHit', '击中前的敌方重度晕眩累积（%）', '擊中前的敵方重度暈眩累積（%）'],
+    ['conditionSelectedTotemSummonedRecently', '这个图腾是否在过去四秒内召唤？', '這個圖騰是否在過去四秒內召喚？'],
+    ['killingBlowEnemyBloodLoss', '最后一击时敌人的失血量', '最後一擊時敵人的失血量'],
+    ['conditionCompanionReachedLowLife', '伙伴是否刚达到低血？', '盟友是否剛達到低血？'],
+    ['companionLifeFlaskCharges', '伙伴可用的生命药剂充能', '盟友可用的生命藥劑充能'],
+    ['conditionKillingBlowWithOffHand', '最后一击是否由副手武器完成？', '最後一擊是否由副手武器完成？'],
+    ['purifiedCorpseLife', '净化亡灵或恶魔灵柩的最大生命', '淨化亡靈或惡魔靈柩的最大生命'],
   ] as const) {
     const option = { var: variable, label: `English ${variable}` };
     expect(configLabel('en-US', option)).toBe(`English ${variable}`);
