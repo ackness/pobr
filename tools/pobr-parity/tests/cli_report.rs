@@ -743,3 +743,292 @@ Implicits: 0
         Some(0.0)
     );
 }
+
+#[test]
+fn reference_check_uses_full_reference_options_for_slam_aftershocks_and_affinities() {
+    // 1. Slam aftershocks via Aftershock II (`SupportAftershockChancePlayerTwo`),
+    //    whose `slam_aftershock_chance_%` stat is mapped by PoB2 without counting
+    //    aftershock hits — so no absent exporter rules and none of the legacy
+    //    trigger/rain/periodic/ignite/guard flags are set.
+    let slam_xml = |ref_dps: Option<f64>| {
+        let stat = ref_dps
+            .map(|dps| format!(r#"<PlayerStat stat="TotalDPS" value="{dps}"/>"#))
+            .unwrap_or_default();
+        format!(
+            r#"<PathOfBuilding2>
+<Build level="90" className="Warrior" mainSocketGroup="1">{stat}</Build>
+<Skills><Skill enabled="true" mainActiveSkill="1">
+  <Gem skillId="LeapSlamPlayer" level="1" enabled="true"/>
+  <Gem skillId="SupportAftershockChancePlayerTwo" level="1" enabled="true"/>
+</Skill></Skills>
+<Items activeItemSet="1">
+  <Item id="1">Rarity: NORMAL
+Felled Greatclub
+Implicits: 0
+</Item>
+  <ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet>
+</Items>
+</PathOfBuilding2>"#
+        )
+    };
+    let slam_ref_dps = calculate_build_detailed(
+        &CalculateBuildRequest {
+            code: encode_code(&slam_xml(None)).unwrap(),
+            data_dir: repo_data_dir(),
+            enemy_level: 0,
+            enemy_tier: EnemyTier::Pinnacle,
+            mode_effective: true,
+        },
+        &BuildDetail {
+            reference_basis: true,
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .output
+    .dps;
+    let slam_native = calculate_build(&CalculateBuildRequest {
+        code: encode_code(&slam_xml(Some(slam_ref_dps))).unwrap(),
+        data_dir: repo_data_dir(),
+        enemy_level: 0,
+        enemy_tier: EnemyTier::Pinnacle,
+        mode_effective: true,
+    })
+    .unwrap();
+    assert!(
+        (slam_native.output.dps / slam_ref_dps - 1.35).abs() < 1e-6,
+        "native DPS {} should include 35% aftershocks over ref {}",
+        slam_native.output.dps,
+        slam_ref_dps
+    );
+    let slam_ref = slam_native.reference.as_ref().expect("reference check");
+    assert!(!slam_ref.at_own_rate_of_use);
+    assert!(!slam_ref.rain_hits_whenever_allowed);
+    assert!(!slam_ref.periodic_hits_assume_sustained);
+    assert!(!slam_ref.sustained_flammability);
+    assert!(!slam_ref.fresh_flask_guard);
+    assert!(!slam_ref.exporter_absent_rules_omitted);
+    assert_eq!(slam_ref.compared, 1);
+    assert_eq!(slam_ref.agreeing, 1, "{:?}", slam_ref.differing);
+
+    // 2. Affinity jewel (Pale Sovereign's Demand with Lesser Impact Affinity)
+    //    unlocked at 2 physical items (bonus #1: 12% increased Global Physical
+    //    Damage — generic parser rule, so no absent exporter rules are triggered).
+    let affinity_xml = |ref_dps: Option<f64>| {
+        let stat = ref_dps
+            .map(|dps| format!(r#"<PlayerStat stat="TotalDPS" value="{dps}"/>"#))
+            .unwrap_or_default();
+        format!(
+            r#"<PathOfBuilding2>
+<Build level="90" className="Warrior" mainSocketGroup="1">{stat}</Build>
+<Tree activeSpec="1"><Spec treeVersion="1_0" nodes="40415"><Sockets><Socket nodeId="40415" itemId="2"/></Sockets></Spec></Tree>
+<Skills><Skill enabled="true" mainActiveSkill="1">
+  <Gem skillId="LeapSlamPlayer" level="1" enabled="true"/>
+</Skill></Skills>
+<Items activeItemSet="1">
+  <Item id="1">Rarity: RARE
+Test Club
+Felled Greatclub
+Implicits: 0
+Adds 6 to 11 Physical Damage
+</Item>
+  <Item id="2">Rarity: UNIQUE
+Pale Sovereign's Demand
+Diamond
+Limited to: 1
+Implicits: 0
+Grants Lesser Impact Affinity
+</Item>
+  <Item id="3">Rarity: RARE
+Test Ring
+Gold Ring
+Implicits: 0
+Adds 6 to 11 Physical Damage to Attacks
+</Item>
+  <ItemSet id="1">
+    <Slot name="Weapon 1" itemId="1"/>
+    <Slot name="Ring 1" itemId="3"/>
+  </ItemSet>
+</Items>
+</PathOfBuilding2>"#
+        )
+    };
+    let aff_ref_dps = calculate_build_detailed(
+        &CalculateBuildRequest {
+            code: encode_code(&affinity_xml(None)).unwrap(),
+            data_dir: repo_data_dir(),
+            enemy_level: 0,
+            enemy_tier: EnemyTier::Pinnacle,
+            mode_effective: true,
+        },
+        &BuildDetail {
+            reference_basis: true,
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .output
+    .dps;
+    let aff_native = calculate_build(&CalculateBuildRequest {
+        code: encode_code(&affinity_xml(Some(aff_ref_dps))).unwrap(),
+        data_dir: repo_data_dir(),
+        enemy_level: 0,
+        enemy_tier: EnemyTier::Pinnacle,
+        mode_effective: true,
+    })
+    .unwrap();
+    assert!(
+        aff_native.output.dps > aff_ref_dps * 1.05,
+        "native DPS {} should reflect Affinity bonus over ref {}",
+        aff_native.output.dps,
+        aff_ref_dps
+    );
+    let aff_ref = aff_native.reference.as_ref().expect("reference check");
+    assert!(!aff_ref.at_own_rate_of_use);
+    assert!(!aff_ref.rain_hits_whenever_allowed);
+    assert!(!aff_ref.periodic_hits_assume_sustained);
+    assert!(!aff_ref.sustained_flammability);
+    assert!(!aff_ref.fresh_flask_guard);
+    assert!(!aff_ref.exporter_absent_rules_omitted);
+    assert_eq!(aff_ref.compared, 1);
+    assert_eq!(aff_ref.agreeing, 1, "{:?}", aff_ref.differing);
+}
+
+#[test]
+fn reference_check_gates_fresh_flask_guard_on_1_0_enemy_rules() {
+    fn copy_dir(src: &std::path::Path, dst: &std::path::Path) {
+        std::fs::create_dir_all(dst).unwrap();
+        for entry in std::fs::read_dir(src).unwrap() {
+            let entry = entry.unwrap();
+            let dest_path = dst.join(entry.file_name());
+            if entry.file_type().unwrap().is_dir() {
+                copy_dir(&entry.path(), &dest_path);
+            } else {
+                std::fs::copy(entry.path(), dest_path).unwrap();
+            }
+        }
+    }
+
+    let tmp = std::env::temp_dir().join(format!("pobr-fresh-guard-gate-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let src_pack =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/synthetic-pack");
+    let data_dir = tmp.join("0.5.5.0");
+    copy_dir(&src_pack, &data_dir);
+
+    // Add a Mana Flask base item and ManaFlaskGuardOnUsePercent special rule so
+    // the build produces non-zero `Flask2GuardOnUse` on a non-1.0 pack.
+    let base_items_path = data_dir.join("base/base_items.json");
+    let mut base_items: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&base_items_path).unwrap()).unwrap();
+    base_items.as_array_mut().unwrap().push(serde_json::json!({
+        "id": "Synthetic/Flasks/UltimateMana",
+        "name": "Ultimate Mana Flask",
+        "item_class": "ManaFlask",
+        "drop_level": 60,
+        "width": 1,
+        "height": 2,
+        "tags": ["default", "flask", "mana_flask"],
+        "implicits": [],
+        "mod_domain": 2,
+        "utility": {
+            "duration": 3.0,
+            "charges_max": 75.0,
+            "charges_used": 10.0,
+            "life": 0.0,
+            "mana": 310.0
+        }
+    }));
+    let base_items_bytes = serde_json::to_vec(&base_items).unwrap();
+    std::fs::write(&base_items_path, &base_items_bytes).unwrap();
+
+    let special_path = data_dir.join("overlay/special_mods.json");
+    let mut special: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&special_path).unwrap()).unwrap();
+    special["entries"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({
+            "id": "mana_flask_grants_guard_on_use",
+            "pattern": "using a mana flask grants guard equal to (\\d+(?:\\.\\d+)?)% of flask's recovery amount for 4 seconds",
+            "mods": [{
+                "name": "ManaFlaskGuardOnUsePercent",
+                "type": "BASE",
+                "value": "$1"
+            }],
+            "verified": false,
+            "batch": "test",
+            "examples": []
+        }));
+    let special_bytes = serde_json::to_vec(&special).unwrap();
+    std::fs::write(&special_path, &special_bytes).unwrap();
+
+    // Update manifest version to 0.5.5.0 (non-1.0 rules) and refresh modified file digests.
+    let manifest_path = data_dir.join("manifest.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&manifest_path).unwrap()).unwrap();
+    manifest["poe_version"] = serde_json::json!("0.5.5.0");
+    manifest["files"]["base/base_items.json"] =
+        serde_json::json!(pobr_gamedata::sha256_hex(&base_items_bytes));
+    manifest["files"]["overlay/special_mods.json"] =
+        serde_json::json!(pobr_gamedata::sha256_hex(&special_bytes));
+    std::fs::write(&manifest_path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+
+    let parity = pobr_parity::ParityData::for_comparison(&data_dir, true).unwrap();
+    assert!(
+        !parity.fresh_guard(),
+        "non-1.0 pack must gate fresh_guard off"
+    );
+
+    let xml = r#"<PathOfBuilding2>
+<Build level="80" className="Witch">
+  <PlayerStat stat="Life" value="1000"/>
+</Build>
+<Items activeItemSet="1">
+  <Item id="1">Rarity: NORMAL
+Ultimate Mana Flask
+Implicits: 0
+</Item>
+  <Item id="2">Rarity: RARE
+Test Guard Ring
+Moonstone Loop
+Implicits: 0
+Using a Mana Flask grants Guard equal to 100% of Flask's recovery amount for 4 seconds
+</Item>
+  <ItemSet id="1">
+    <Slot name="Flask 2" itemId="1" active="true"/>
+    <Slot name="Ring 1" itemId="2"/>
+  </ItemSet>
+</Items>
+</PathOfBuilding2>"#;
+    let report = calculate_build_detailed(
+        &CalculateBuildRequest {
+            code: encode_code(xml).unwrap(),
+            data_dir: data_dir.clone(),
+            enemy_level: 0,
+            enemy_tier: EnemyTier::Pinnacle,
+            mode_effective: true,
+        },
+        &BuildDetail {
+            fresh_guard: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(
+        report
+            .output
+            .utility_stats
+            .get("Flask2GuardOnUse")
+            .is_some_and(|grant| *grant > 0.0),
+        "expected Flask2GuardOnUse > 0 in utility_stats: {:?}",
+        report.output.utility_stats
+    );
+    let reference = report.reference.as_ref().expect("reference check");
+    assert!(
+        !reference.fresh_flask_guard,
+        "fresh_flask_guard must be gated by parity_data.fresh_guard() on non-1.0 data"
+    );
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}

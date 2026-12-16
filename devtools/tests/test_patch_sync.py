@@ -740,6 +740,40 @@ class PatchSyncTests(unittest.TestCase):
         self.assertIn('[tasks."patch:sync"]', mise)
         self.assertIn("python3 -B -m devtools patch:sync", mise)
 
+    def test_sync_patch_honors_release_base_url_env_and_writes_v3_pr_body(self):
+        from pipeline.imports.test_data_imports import ReleaseServer
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._setup_workspace(tmp)
+            (_, facts_raw), (_, locale_raw), (seed_path, _, seed_spec) = self._make_inputs(root)
+            server = ReleaseServer(Path(tmp) / "srv")
+            self.addCleanup(server.close)
+            facts_tag, facts_asset = "facts/0.5.5.8-1", "repoe-facts-0.5.5.8.zip"
+            locale_tag, locale_asset = "locale/0.5.5.8-1", "pobr-locale-0.5.5.8.zip"
+            server.publish(v3_lock.OWNERS["facts"], facts_tag, {facts_asset: facts_raw})
+            server.publish(v3_lock.OWNERS["locale"], locale_tag, {locale_asset: locale_raw})
+
+            with (mock_patch.object(v3_lock, "DEFAULT_COMPAT_SEED", seed_spec),
+                  mock_patch.dict("os.environ", {"POBR_RELEASE_BASE_URL": server.base, "POBR_RELEASE_TRANSPORT": "https"})):
+                receipt, _ = patch_sync.sync_patch(
+                    root=root, patch="0.5.5.8",
+                    facts=facts_tag, locale=locale_tag,
+                    compat_seed=seed_path,
+                    out=root / ".cache/patch-sync/env-base",
+                    cache=root / ".cache/downloads",
+                    formal=True, fetch=True, prepare_pr=True,
+                    runner=self._fake_runner(),
+                )
+            self.assertEqual(len(server.requests), 4)
+            lock_doc = v3_lock.read_lock(receipt["lock_path"], allow_candidate=False)
+            self.assertEqual(
+                lock_doc["inputs"]["facts"]["url"],
+                v3_lock.canonical_release_url(v3_lock.OWNERS["facts"], facts_tag, facts_asset),
+            )
+            body = Path(receipt["pr"]["body"]).read_text(encoding="utf-8")
+            self.assertNotIn("production remains on the v2 path", body)
+            self.assertIn("mise run data:adopt", body)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,4 +1,5 @@
 import type { BuildWorkspace, LocalBuild } from './buildWorkspace';
+import { sameJson } from './jsonEqual';
 
 /**
  * Several tabs of one browser share the library, and each writes the whole of it. Merging what
@@ -16,13 +17,11 @@ export interface MergedWorkspace {
   conflicts: string[];
 }
 
-const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-
 /** Whether a side's entry has to be kept when the other side does not have it. */
 function keepsWithoutOther<T>(base: T | undefined, entry: T): boolean {
   // Never seen at `base`: created since. Seen and changed: edited since. Seen and unchanged: the
   // other side deleted it and nobody touched it, so it stays deleted.
-  return base === undefined || !same(base, entry);
+  return base === undefined || !sameJson(base, entry);
 }
 
 /** Ids in the order of `first`, then those only `second` has, in its order. */
@@ -39,9 +38,9 @@ function mergeEntries<T extends { id: string }>(base: T[], mine: T[], theirs: T[
   for (const id of orderOf(theirs, mine)) {
     const [sb, sm, st] = [b.get(id), m.get(id), t.get(id)];
     if (sm && st) {
-      if (same(sm, st)) merged.push(sm);
-      else if (sb && same(sb, sm)) merged.push(st);
-      else if (sb && same(sb, st)) merged.push(sm);
+      if (sameJson(sm, st)) merged.push(sm);
+      else if (sb && sameJson(sb, sm)) merged.push(st);
+      else if (sb && sameJson(sb, st)) merged.push(sm);
       else { merged.push(sm); conflicts.push(id); }
     } else if (sm) {
       if (keepsWithoutOther(sb, sm)) merged.push(sm);
@@ -57,7 +56,7 @@ function mergeBuild(base: LocalBuild | undefined, mine: LocalBuild, theirs: Loca
   const has = (id: string) => kept.some(stage => stage.id === id);
   return {
     id: mine.id,
-    baseline: !same(mine.baseline, base?.baseline) ? mine.baseline : theirs.baseline,
+    baseline: !sameJson(mine.baseline, base?.baseline) ? mine.baseline : theirs.baseline,
     name: !base || mine.name !== base.name ? mine.name : theirs.name,
     activeStage: has(mine.activeStage) ? mine.activeStage : has(theirs.activeStage) ? theirs.activeStage : kept[0].id,
     stages: kept,

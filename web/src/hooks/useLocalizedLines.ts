@@ -13,7 +13,6 @@ import {
   cleanLine,
   itemBaseRequest,
   linesToTranslateForLocale,
-  localizeStructLineForLocale,
   localizedLinesForLocale,
 } from '../lib/itemLineLocalization.mjs';
 import type { GameNameRequest } from '../lib/nativeDisplayNames';
@@ -55,11 +54,6 @@ export function useItemDisplayNames(texts: (string | undefined)[], lang: Lang): 
     p.slice(1).map(name => itemBaseRequest(name, texts[index] ?? ''))), lang);
   let name = 0, base = 0;
   return parts.map((p) => p.map((_, index) => index === 0 ? translated[name++] : bases[base++]).join('·'));
-}
-
-/** Structural line localization: `Item Level: 83` -> `物品等级: 83`; returns null for non-structural lines. */
-export function localizeStructLine(line: string, lang: Lang): string | null {
-  return localizeStructLineForLocale(line, legacyGameLocale(lang));
 }
 
 /** What {@link useLocalizedLines} sends `translateLines` for `lines`: one entry per line, in order.

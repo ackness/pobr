@@ -80,11 +80,6 @@ const OWNED_CONFIG_OPTIONS: &[(&str, &str)] = &[
 /// Quest reward variables retired in 1.0 and excluded from UI and calculation.
 pub const RETIRED_1_0_QUEST_VARS: &[&str] = &["questInterlude 2QimahSeven Pillars"];
 
-/// Calculation options available without a compatibility catalog.
-pub fn owned_config_options() -> &'static [ConfigOptionDef] {
-    owned_config_options_for_rules(false)
-}
-
 /// Calculation options available without a compatibility catalog for the active ruleset.
 pub fn owned_config_options_for_rules(poe_1_0: bool) -> &'static [ConfigOptionDef] {
     static LEGACY_OPTIONS: LazyLock<Vec<ConfigOptionDef>> =
@@ -318,7 +313,7 @@ impl GameData {
     }
 
     /// Loads the compatibility catalog and applies PoBR's calculation options.
-    /// Callers that tolerate a missing table can use [`owned_config_options`]
+    /// Callers that tolerate a missing table can use [`owned_config_options_for_rules`]
     /// alongside their legacy fallback.
     pub fn config_options(&self) -> Result<ConfigOptionsDef, LoadError> {
         let poe_1_0 = self.uses_1_0_enemy_rules()?;
@@ -428,7 +423,7 @@ mod tests {
             catalog.as_bytes().to_vec(),
         )]));
         let options = data.config_options().unwrap().options;
-        let expected = super::owned_config_options()
+        let expected = super::owned_config_options_for_rules(false)
             .iter()
             .find(|option| option.var == "enemyFireResist")
             .unwrap();

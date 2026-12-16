@@ -8,9 +8,7 @@ mod policy;
 
 use crate::facts::reader::{Tables, VerifiedFacts};
 use crate::facts::trust::{read_regular, require, strict_json};
-use crate::projections::unarmed_data::{
-    extract_plain_character_ot_i32, load_verified_character_metadata,
-};
+use crate::projections::unarmed_data::extract_plain_character_ot_i32;
 use pobr_data::catalog::character_constants::CharacterConstantsDef;
 use pobr_data::catalog::game_constants::GameConstantsDef;
 use serde_json::{Value, json};
@@ -24,9 +22,67 @@ pub(super) struct Converted {
     pub base: BTreeMap<String, Vec<u8>>,
 }
 
+pub(super) fn validate_policy_doc(doc: Value) -> Result<(), String> {
+    let p: policy::Policy =
+        serde_json::from_value(doc).map_err(|e| format!("runtime-constants policy: {e}"))?;
+    p.validate()?;
+    let expected_shapes: BTreeMap<&str, BTreeSet<String>> = policy::FILES
+        .into_iter()
+        .map(|file| Ok((file, expected_dto_fields(file)?)))
+        .collect::<Result<_, String>>()?;
+    let mut populated_by_file: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
+    for (file, default_doc) in &p.defaults {
+        let default_leaves = collect_numeric_leaves(default_doc)?;
+        for ptr in &default_leaves {
+            require(
+                expected_shapes[file.as_str()].contains(ptr),
+                &format!("runtime-constants policy defaults has unknown DTO leaf {file}{ptr}"),
+            )?;
+        }
+        populated_by_file.insert(file.as_str(), default_leaves);
+    }
+    for (file, ptr) in p
+        .bindings
+        .iter()
+        .map(|b| (b.file.as_str(), b.target_pointer.as_str()))
+        .chain(
+            p.character_ot_bindings
+                .iter()
+                .map(|b| (b.file.as_str(), b.target_pointer.as_str())),
+        )
+    {
+        require(
+            expected_shapes[file].contains(ptr),
+            &format!("runtime-constants: unknown/non-numeric DTO field {file}{ptr}"),
+        )?;
+        require(
+            populated_by_file
+                .get_mut(file)
+                .ok_or("missing selected document")?
+                .insert(ptr.to_owned()),
+            &format!(
+                "runtime-constants: {file}{ptr} cannot be declared in both defaults and bindings"
+            ),
+        )?;
+    }
+    for file in policy::FILES {
+        let populated = &populated_by_file[file];
+        let expected = &expected_shapes[file];
+        require(
+            populated == expected,
+            &format!(
+                "runtime-constants: {file} field coverage mismatch (missing={:?}, extra={:?})",
+                expected.difference(populated).collect::<Vec<_>>(),
+                populated.difference(expected).collect::<Vec<_>>(),
+            ),
+        )?;
+    }
+    Ok(())
+}
+
 pub(super) fn convert(
     input: &VerifiedFacts,
-    character_metadata_path: &Path,
+    metadata_doc: &Value,
     policy_path: &Path,
 ) -> Result<Converted, String> {
     let policy_bytes = read_regular(policy_path)?;
@@ -44,8 +100,7 @@ pub(super) fn convert(
     }
 
     let tables = Tables::selected(input, &TABLES)?;
-    let metadata_doc = load_verified_character_metadata(input, character_metadata_path)?;
-    let base = assemble_documents(&tables, &metadata_doc, &p)?;
+    let base = assemble_documents(&tables, metadata_doc, &p)?;
     Ok(Converted { base })
 }
 
@@ -196,6 +251,10 @@ fn collect_numeric_leaves(raw: &Value) -> Result<BTreeSet<String>, String> {
             )?;
             out.insert(path.to_owned());
         } else if let Some(object) = value.as_object() {
+            require(
+                !object.is_empty(),
+                &format!("runtime-constants: empty object at {path}"),
+            )?;
             for (key, v) in object {
                 visit(
                     v,
@@ -385,5 +444,22 @@ mod tests {
                 .unwrap_err()
                 .contains("expected exactly one plain-Stats")
         );
+    }
+
+    #[test]
+    fn collect_numeric_leaves_and_policy_validation_reject_empty_objects() {
+        let err = collect_numeric_leaves(&json!({"game": {"a": 1.0}, "typo": {}}))
+            .expect_err("empty object must fail");
+        assert!(err.contains("empty object at /typo"), "unexpected: {err}");
+
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../rules/policies/runtime-constants.json");
+        let raw = read_regular(&path).expect("read runtime-constants policy");
+        let mut doc = strict_json(&raw).unwrap();
+        validate_policy_doc(doc.clone()).expect("repo policy must validate");
+
+        doc["defaults"]["game_constants.json"]["typo"] = json!({});
+        let err = validate_policy_doc(doc).expect_err("empty object in defaults must fail");
+        assert!(err.contains("empty object at /typo"), "unexpected: {err}");
     }
 }

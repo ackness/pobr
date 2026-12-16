@@ -69,9 +69,15 @@ function LoadedTreeComparison({ a, b, before, after, nodes, meta, lang }: Props 
   const [view, setView] = useState<ViewBox | null>(null);
   const [selectedKey, setSelectedKey] = useState('');
   const selected = overlay.nodes.find(entry => entry.key === selectedKey);
-  const inspectable = overlay.nodes.filter(entry => entry.side !== 'none' || entry.jewelA || entry.jewelB || entry.key === selectedKey);
-  const [inspectLabel] = useLocalizedLines([tt('compare.inspectNode')], lang);
-  const inspectNodeNames = useLocalizedNames(inspectable.flatMap(entry => passiveNameRequest(entry.node)), lang);
+  const inspectable = useMemo(
+    () => overlay.nodes.filter(entry => entry.side !== 'none' || entry.jewelA || entry.jewelB || entry.key === selectedKey),
+    [overlay, selectedKey],
+  );
+  const inspectNameRequests = useMemo(
+    () => inspectable.flatMap(entry => passiveNameRequest(entry.node)),
+    [inspectable],
+  );
+  const inspectNodeNames = useLocalizedNames(inspectNameRequests, lang);
   let inspectNamed = 0;
   const inspectNames = inspectable.map(entry => entry.node.name ? inspectNodeNames[inspectNamed++] : `#${entry.node.skill}`);
   const edges = useMemo(() => {
@@ -176,7 +182,7 @@ function LoadedTreeComparison({ a, b, before, after, nodes, meta, lang }: Props 
         {hover && <TooltipContent className="app-tooltip pointer-events-none [&_*]:pointer-events-none">{hoverName} · #{hover.node.skill}</TooltipContent>}
       </Tooltip></TooltipProvider>
     </>;
-  const inspect = <label className="compare-tree-inspect">{inspectLabel}<AppSelectControl value={selected?.key ?? ''} onChange={event => {
+  const inspect = <label className="compare-tree-inspect">{tt('compare.inspectNode')}<AppSelectControl value={selected?.key ?? ''} onChange={event => {
       select(event.target.value);
       const node = overlay.nodes.find(entry => entry.key === event.target.value)?.node;
       if (node && hasPosition(node) && currentView) setView({ ...currentView, x: node.x - currentView.w / 2, y: node.y - currentView.h / 2 });

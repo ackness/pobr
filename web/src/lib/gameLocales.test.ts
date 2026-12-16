@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'vitest';
-import { gameTextChain, lineTemplateLocale, setGameLocales } from './gameLocales';
+import { gameTextChain, setGameLocales } from './gameLocales';
 import { localizedName } from './chinese';
 
 afterEach(() => setGameLocales([]));
@@ -8,7 +8,6 @@ test("without a data pack, game text falls back through the interface files' gam
   expect(gameTextChain('en-US')).toEqual([]);
   expect(gameTextChain('zh-CN')).toEqual(['zh-CN', 'zh-TW']);
   expect(gameTextChain('zh-TW')).toEqual(['zh-TW', 'zh-CN']);
-  expect(lineTemplateLocale('zh-TW')).toBeUndefined();
 });
 
 test("the data pack's declared fallbacks come before the interface ones", () => {
@@ -18,8 +17,6 @@ test("the data pack's declared fallbacks come before the interface ones", () => 
     { code: 'zh-CN', fallback: [], chain: ['zh-CN'], templates: true },
   ]);
   expect(gameTextChain('zh-TW')).toEqual(['zh-TW', 'xx', 'zh-CN']);
-  expect(lineTemplateLocale('zh-TW')).toBe('xx');
-  expect(lineTemplateLocale('zh-CN')).toBe('zh-CN');
 });
 
 test('a missing name comes from the next locale in the chain, in the asked script', () => {

@@ -5,8 +5,8 @@ import { rarityOf } from '../hooks/useLocalizedLines';
 import { declaredRequiredLevels } from './itemClipboard';
 import { normalizeTradeLine } from './trade';
 import { combinationLegal, type TradeAffix, type TradeBase, type TradeCatalog } from './tradeOptimizer';
-import { affixRollLines } from './affixTiers';
-export { affixRollLines, affixTier } from './affixTiers';
+import { affixRequiredLevel, affixRollLines } from './affixTiers';
+export { affixRequiredLevel, affixRollLines, affixTier } from './affixTiers';
 
 export interface EditableAffix {
   key: string;
@@ -217,7 +217,7 @@ export function availableAffixes(draft: AffixDraft, pool: TradeAffix[], characte
   // Existing unresolved lines may be replaced explicitly, but cannot be treated as free slots.
   if (!replacingKey && others.some(row => !row.modId)) return [];
   const allowDesecration = canDesecrate(draft.text) && known.length === others.length && !known.some(m => m.desecrated);
-  return pool.filter(mod => mod.level <= draft.itemLevel! && Math.max(draft.base.level, Math.floor(mod.level * 0.8)) <= characterLevel
+  return pool.filter(mod => mod.level <= draft.itemLevel! && Math.max(draft.base.level, affixRequiredLevel(mod.level)) <= characterLevel
     && (!mod.desecrated || allowDesecration)
     && combinationLegal([...known, mod], draft.limit));
 }
@@ -232,7 +232,7 @@ export function validateAffixDraft(draft: AffixDraft, pool: TradeAffix[], charac
   const desecrated = mods.filter(mod => mod?.desecrated).length;
   if (desecrated > 1 || (desecrated && !canDesecrate(draft.text))) return 'affix-limit';
   if (!combinationLegal(mods as TradeAffix[], draft.limit)) return 'affix-limit';
-  if (mods.some(mod => mod!.level > draft.itemLevel! || Math.floor(mod!.level * 0.8) > characterLevel) || draft.base.level > characterLevel) return 'level';
+  if (mods.some(mod => mod!.level > draft.itemLevel! || affixRequiredLevel(mod!.level) > characterLevel) || draft.base.level > characterLevel) return 'level';
   if (draft.rows.some(row => !Number.isFinite(row.roll) || row.roll < 0 || row.roll > 1)) return 'invalid-roll';
   return undefined;
 }
@@ -262,7 +262,7 @@ export function buildAffixItem(draft: AffixDraft, pool: TradeAffix[], characterL
   const oldLevel = draft.itemLevelLine === undefined ? undefined : source[draft.itemLevelLine];
   const sameLevel = oldLevel && Number(oldLevel.body.normalize('NFKC').split(':')[1]) === draft.itemLevel;
   if (!edits.size && !added.length && sameLevel) return draft.text;
-  const requiredLevel = Math.max(draft.base.level, ...mods.map(mod => Math.floor(mod.level * 0.8)), ...declaredRequiredLevels(draft.text));
+  const requiredLevel = Math.max(draft.base.level, ...mods.map(mod => affixRequiredLevel(mod.level)), ...declaredRequiredLevels(draft.text));
 
   source.forEach((record, i) => {
     if (edits.has(i)) return;

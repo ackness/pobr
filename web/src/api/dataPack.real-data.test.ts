@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { loadDataPack } from './dataPack';
-import { canonical, fetchReleaseFile, validateRelease, validateSnapshot, type RuntimeRelease } from './runtimeRelease';
+import { canonical, validateRelease, validateSnapshot, type RuntimeRelease } from './runtimeRelease';
 // @ts-ignore -- Node test helper, excluded from the application module graph.
 import { runtimePackFixture } from '../../scripts/runtime-pack-fixture.mjs';
 // @ts-ignore -- Node sync entry point, exercised without bundling the application.
@@ -54,8 +54,6 @@ describe('runtime release transport', () => {
       }
       expect(new TextDecoder().decode(files.get('base/skills.json'))).toContain('9223372036854775807');
       expect(JSON.parse(new TextDecoder().decode(files.get('overlay/trade_catalog.json'))).gems).toHaveLength(1);
-      const recovered = await fetchReleaseFile(f.manifest, 'base/skills.json', f.fetchBytes, digest);
-      expect(recovered).toEqual(files.get('base/skills.json'));
       // Repeat startup requests exactly the same immutable URLs; HTTP caching
       // belongs to the browser/host and is not simulated as a timing result.
       await loadDataPack({ manifest: f.manifest, fetchBytes: f.fetchBytes, digest, stage: () => {} });

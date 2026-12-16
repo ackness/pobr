@@ -255,7 +255,7 @@ function Workspace({ preferences, onPreferences, preferencesFailed }: { preferen
   }, []);
   const retained = (page: Route) => route === page || !stageChanged && visited.scope === stageKey && visited.pages.includes(page);
   if (session.bootError) return <Recovery lang={lang} error={session.bootError} />;
-  if (session.bootMessage || !session.character) return <div className="shell-boot" role="status" aria-busy="true"><BrandMark className="shell-brand-mark" detailed /><h1>PoBR</h1><p>{bootMessageLabel(lang, session.bootMessage ?? '初始化…')}</p><Skeleton className="h-2 w-56" /></div>;
+  if (session.bootMessage || !session.character) return <div className="shell-boot" role="status" aria-busy="true"><BrandMark className="shell-brand-mark" detailed /><h1>PoBR</h1><p>{session.bootMessage ? bootMessageLabel(lang, session.bootMessage) : t(lang, 'boot.initializing')}</p><Skeleton className="h-2 w-56" /></div>;
   const tabLabel = (page: Route) => page === 'overview' || page === 'build' ? pageNames(lang)[page] : t(lang, `tab.${page}`);
   const go = (page: Route) => (event: MouseEvent<HTMLElement>) => {
     if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;

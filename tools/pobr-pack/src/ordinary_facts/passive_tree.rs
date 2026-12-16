@@ -14,7 +14,9 @@ mod source;
 mod unlock;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(test)]
+use std::path::PathBuf;
 
 use pobr_data::catalog::{
     PassiveNodeDef, PassiveNodeKind, PassiveNodeVariant, PassiveTreeMeta, PassiveVariantEffect,
@@ -43,6 +45,7 @@ pub(super) const REFRESH_TABLES: [&str; 5] = [
     "PassiveSkillTrees",
 ];
 
+#[cfg(test)]
 #[derive(Debug, Clone)]
 pub(crate) struct RefreshArgs {
     pub reference: PathBuf,
@@ -76,6 +79,13 @@ impl TextOwner {
     }
 }
 
+pub(super) fn validate_policy_doc(doc: Value) -> Result<(), String> {
+    let policy: policy::Policy =
+        serde_json::from_value(doc).map_err(|e| format!("passive-tree policy: {e}"))?;
+    policy.validate()
+}
+
+#[cfg(test)]
 pub(super) fn convert(
     input: &VerifiedFacts,
     policy_path: &Path,

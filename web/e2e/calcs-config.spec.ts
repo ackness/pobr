@@ -161,7 +161,7 @@ test('mobile detail navigation and config groups stay within the viewport', asyn
   await page.screenshot({ path: testInfo.outputPath('config-mobile.png'), fullPage: true });
 });
 
-test('desktop metric details stay beside the browser and config quick access focuses Radix controls', async ({ page }, testInfo) => {
+test('desktop metric details stay beside the browser and config quick access focuses form controls', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1600, height: 1000 });
   await page.locator('#breakdown-Life').click();
   const browser = await page.locator('.calcs-metric-browser').boundingBox();

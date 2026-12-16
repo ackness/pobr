@@ -1,19 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { ConfigOption } from '../../../api/types';
 import { configApplicability } from '../../../lib/configVisibility';
-import { SCENARIOS, activeScenario, confirmedByBuild, hasVisibilityRules, partitionRelevant } from './scenario';
+import { SCENARIOS, confirmedByBuild, hasVisibilityRules, partitionRelevant } from './scenario';
 
 const option = (variable: string, visibility?: ConfigOption['visibility']): ConfigOption => ({ var: variable, input_type: 'check', visibility });
 
 describe('scenario presets', () => {
   it('offers the four enemy tiers the engine accepts, easiest first', () => {
     expect(SCENARIOS.map(scenario => scenario.tier)).toEqual(['none', 'boss', 'pinnacle', 'uber']);
-  });
-
-  it('marks a build with no tier of its own as custom', () => {
-    expect(activeScenario('boss')).toBe('boss');
-    expect(activeScenario('none')).toBe('none');
-    expect(activeScenario(undefined)).toBe('custom');
   });
 });
 

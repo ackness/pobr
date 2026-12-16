@@ -241,7 +241,7 @@ export function OptimizerResults({
             <tr key={variant.index} className={feasible ? '' : 'is-infeasible'}>
               <td>
                 {variant.label ?? `#${variant.index}`}
-                {!feasible && <span className="opt-infeasible">（{tt('opt.infeasible')}）</span>}
+                {!feasible && <span className="opt-infeasible">{tt('format.parentheticalSuffix', { detail: tt('opt.infeasible') })}</span>}
               </td>
               <td className="opt-score">{fmtNum(score, lang)}</td>
               <td className={`opt-delta${baseScore > 0 && score !== baseScore ? score > baseScore ? ' is-positive' : ' is-negative' : ''}`}>{deltaPct(score)}</td>

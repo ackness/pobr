@@ -1306,6 +1306,7 @@
     "calcs.unincludedReason": "The calculation could not interpret these modifiers. Their effects are not included.",
     "calcs.hitDps": "Hit DPS",
     "calcs.originalModifiers": "Original modifier text",
+    "boot.initializing": "Initializing…",
     "boot.loadingGameData": "Loading game data {loaded}/{total}…",
     "calcs.allMetrics": "All metrics",
     "calcs.campaignResistancePenalty": "Campaign resistance penalty",

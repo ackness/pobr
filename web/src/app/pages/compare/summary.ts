@@ -13,10 +13,6 @@ export type DeltaTone = 'better' | 'worse' | 'neutral';
 /** Stats that already carry the answer the reader came for; shown beside the summary. */
 export const HEADLINE_STATS = ['MainMinionDPS', 'CombinedDPS', 'TotalDPS', 'TotalEHP', 'Life'] as const;
 
-export function totalChanges(counts: DiffCounts): number {
-  return COMPARE_TABS.reduce((sum, tab) => sum + counts[tab], 0);
-}
-
 /** Open on the first part that has something to show, so the page never starts on an empty tab. */
 export function defaultCompareTab(counts: DiffCounts): CompareTab {
   return COMPARE_TABS.find(tab => counts[tab] > 0) ?? 'stats';
@@ -66,28 +62,4 @@ export function treeDifferenceCount(
   const changedJewels = [...new Set([...ja.keys(), ...jb.keys()])].filter(id => ja.get(id) !== jb.get(id)).length;
   const moved = [...left].filter(id => !right.has(id)).length + [...right].filter(id => !left.has(id)).length;
   return moved + changedJewels;
-}
-
-export interface DiffLine { text: string; changed: boolean }
-export type DiffRow = { kind: 'line'; text: string; changed: boolean } | { kind: 'gap'; count: number };
-
-/**
- * Show what changed with a little context: blank lines go, runs of unchanged lines collapse into one gap.
- * Leading item-text indentation is display noise, so it is trimmed here and only here.
- */
-export function collapseContext(lines: DiffLine[], context = 1): DiffRow[] {
-  const meaningful = lines.filter(line => line.text.trim());
-  const keep = meaningful.map((line, index) => line.changed
-    || meaningful.slice(Math.max(0, index - context), index + context + 1).some(near => near.changed));
-  const rows: DiffRow[] = [];
-  let skipped = 0;
-  meaningful.forEach((line, index) => {
-    if (keep[index]) {
-      if (skipped) rows.push({ kind: 'gap', count: skipped });
-      skipped = 0;
-      rows.push({ kind: 'line', text: line.text.trimStart(), changed: line.changed });
-    } else skipped++;
-  });
-  if (skipped) rows.push({ kind: 'gap', count: skipped });
-  return rows;
 }

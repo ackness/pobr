@@ -382,7 +382,7 @@ fn granted_effects_merge_minion_list() {
     }
 }
 
-/// Missing-table tolerance: in an empty directory, every optional actor/mirage
+/// Missing-table tolerance: in an empty directory, every optional actor
 /// domain returns Ok(None), no panic.
 #[test]
 fn missing_overlay_files_yield_none() {
@@ -393,5 +393,4 @@ fn missing_overlay_files_yield_none() {
     assert!(data.minions().unwrap().is_none());
     assert!(data.spectres().unwrap().is_none());
     assert!(data.granted_effect_minions().unwrap().is_none());
-    assert!(data.mirage_configs().unwrap().is_none());
 }

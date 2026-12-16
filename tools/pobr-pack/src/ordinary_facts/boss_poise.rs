@@ -34,12 +34,9 @@ pub(super) struct Converted {
     pub receipt: Value,
 }
 
-pub(super) fn convert(
-    input: &VerifiedFacts,
-    args: &super::BranchCodecArgs,
-) -> Result<Converted, String> {
-    let pinned = read_json(&args.path, "boss poise preset policy")?;
-    let policy: Policy = serde_json::from_value(pinned.document).map_err(|e| e.to_string())?;
+fn parse_and_validate_policy(doc: Value) -> Result<Policy, String> {
+    let policy: Policy =
+        serde_json::from_value(doc).map_err(|e| format!("boss-poise policy: {e}"))?;
     if policy.schema != "pobr-ordinary-boss-poise-policy/v1"
         || policy.map_id_contains.is_empty()
         || policy.pinnacle_id.is_empty()
@@ -48,6 +45,20 @@ pub(super) fn convert(
     {
         return Err("invalid boss poise policy identity/selection".into());
     }
+    Ok(policy)
+}
+
+pub(super) fn validate_policy_doc(doc: Value) -> Result<(), String> {
+    parse_and_validate_policy(doc)?;
+    Ok(())
+}
+
+pub(super) fn convert(
+    input: &VerifiedFacts,
+    args: &super::BranchCodecArgs,
+) -> Result<Converted, String> {
+    let pinned = read_json(&args.path, "boss poise preset policy")?;
+    let policy = parse_and_validate_policy(pinned.document)?;
     let (output, selection) = project(input, &policy)?;
     let meta = json!({"generator":"pobr-data-adapter ordinary boss-poise",
         "facts_manifest_sha256":sha256_hex(&input.manifest_bytes),"policy_sha256":args.sha256,

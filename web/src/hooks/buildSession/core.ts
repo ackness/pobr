@@ -30,7 +30,7 @@ export function useSessionCore(configContextActive: boolean, lang: Lang) {
   const currentTreeVersionRef = useRef<string | null>(null);
   // Recreated from current class metadata on every boot; no cleanup metadata is persisted.
   const defaultStarterRef = useRef<SavedSession | null>(null);
-  const [bootMessage, setBootMessage] = useState<string | null>('初始化…');
+  const [bootMessage, setBootMessage] = useState<string | null>(() => t(lang, 'boot.initializing'));
   const [bootError, setBootError] = useState<string | null>(null);
   const [unsupportedTreeBackup, setUnsupportedTreeBackup] = useState<string | null>(null);
   const [treeMeta, setTreeMeta] = useState<PassiveTreeMeta | null>(null);
