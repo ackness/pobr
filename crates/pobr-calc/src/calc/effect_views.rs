@@ -190,6 +190,8 @@ pub struct EffectTerms {
     pub opening_blow_freeze_chance: f64,
     /// Chance per landed weapon hit to Sunder the target's Fully Broken Armour.
     pub sunder_armour_chance: f64,
+    /// Corrupted Blood from one landed hit before the enemy's storage limit.
+    pub corrupted_blood_per_hit: f64,
     /// Daze, Maim and Blind, in [`DEBUFFS`] order.
     pub uptime: [DebuffUptimeTerms; 3],
     /// Sand in the Eyes reflects a successful hit's Blind, without a second roll.
@@ -825,12 +827,25 @@ pub(super) fn fill(
         0.0
     };
     let (opening_blow_freeze_chance, sunder_armour_chance) = weapon_hit_chances(env, hit_rate);
+    // Malice (ambushing_strikes_inflict_corrupted_blood_%_damage_dealt)
+    // uses damage dealt by the hit, including non-Physical components. The
+    // debuff is consumed separately, so it adds nothing to this hit's DPS.
+    let percent = base(db, cfg, "HitDamageAsCorruptedBlood");
+    let corrupted_blood_per_hit =
+        if percent > 0.0 && hit_rate > 0.0 && !env.enemy.mod_db.flag(cfg, "CorruptedBloodImmune") {
+            let out = &env.player.output;
+            let dealt = dealt_damage(out, combined, landed_hand_weights(out), false);
+            dealt.iter().map(|(_, damage)| damage).sum::<f64>() * percent / 100.0
+        } else {
+            0.0
+        };
     let terms = EffectTerms {
         armour_break: armour_break_terms(env, combined, crit_avg, hit_rate),
         pin: pin_application_terms(env, hit_rate),
         impale: impale_terms(env, pre_mitigation, hit_rate),
         opening_blow_freeze_chance,
         sunder_armour_chance,
+        corrupted_blood_per_hit,
         uptime,
         self_blind_chance_on_hit,
         infusions: INFUSIONS.map(|(_, name)| {

@@ -3766,6 +3766,7 @@
     "SelfBlindChanceOnHit": "每次擊中使自己致盲的機率",
     "OpeningBlowFreezeChance": "起手重擊命中時直接冰凍的機率",
     "SunderArmourChance": "擊中完全破甲的敵人時撕裂護甲的機率",
+    "CorruptedBloodPerHit": "每次擊中施加的腐化之血（上限前）",
     "BannerManaRecovery": "每次放置旗幟回復魔力",
     "PresenceDeathLifeRecovery": "每名鄰近敵人死亡時回復生命",
     "PresenceDeathManaRecovery": "存在範圍內每有一名敵人死亡時回復的魔力",

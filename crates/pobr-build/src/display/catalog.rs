@@ -469,6 +469,7 @@ fn build_display_catalog() -> Vec<DisplayStatDefinition> {
         computed("DazeChance", Cat::Ailment, Vt::Percent),
         computed("FullyBrokenArmourEffect", Cat::Ailment, Vt::Percent),
         computed("SunderArmourChance", Cat::Ailment, Vt::Percent),
+        computed("CorruptedBloodPerHit", Cat::Ailment, Vt::Number),
         // On-hit effect views (`calc::effect_views`): reported only; the
         // configured enemy state still decides each effect.
         computed("ArmourBreakPerHit", Cat::Ailment, Vt::Number),
@@ -1346,6 +1347,7 @@ pub fn display_value(output: &OutputTable, id: &str) -> f64 {
         "PinDuration" => output.effect_terms.pin.duration(),
         "FullyBrokenArmourEffect" => output.fully_broken_armour_effect,
         "SunderArmourChance" => output.effect_terms.sunder_armour_chance,
+        "CorruptedBloodPerHit" => output.effect_terms.corrupted_blood_per_hit,
         "ArmourBreakPerHit" => output.effect_terms.armour_break.per_hit(),
         "MaximumImpales" => output.effect_terms.impale.maximum,
         "ImpaleDamagePerStack" => output.effect_terms.impale.stored_per_stack,

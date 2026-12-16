@@ -602,6 +602,40 @@ fn static_attack_sand_disk_area_uses_the_selected_dat_stat_set() {
 }
 
 #[test]
+fn malice_applies_corrupted_blood_only_to_eligible_ambushing_hits() {
+    // Weapon Mastery: Malice (8478), ambushing_strikes_inflict_corrupted_blood_%_damage_dealt.
+    let calculate = |skill, ambush| {
+        let mut b = with_nodes(build(skill, "Wooden Club", 1), "8478");
+        b.config.raw_inputs.values.insert(
+            "conditionAmbushingSkill".into(),
+            ConfigInputValue::Bool(ambush),
+        );
+        calculate_with_data_session(
+            &b,
+            crate::test_data(),
+            &DataOrchestratorOptions {
+                extra_modifier_texts: vec!["Adds 100 to 100 Fire Damage".into()],
+                ..DataOrchestratorOptions::against_reference_enemy()
+            },
+        )
+        .unwrap()
+    };
+    let plain = calculate("EarthshatterPlayer", false);
+    let active = calculate("EarthshatterPlayer", true);
+    let out = active.output();
+    assert!(active.unsupported_modifier_texts().is_empty());
+    assert_eq!(plain.output().effect_terms.corrupted_blood_per_hit, 0.0);
+    assert_eq!(out.dps, plain.output().dps);
+    assert_eq!(out.bleed_dps, plain.output().bleed_dps);
+    let hand = out.main_hand.as_ref().unwrap();
+    let dealt: f64 = hand.mitigated_avg.iter().map(|(_, damage)| damage).sum();
+    assert!(dealt > 0.0);
+    assert!((pobr_build::display_value(out, "CorruptedBloodPerHit") - dealt * 0.3).abs() < 1e-9);
+    let excluded = calculate("EtherealKnivesPlayer", true);
+    assert_eq!(excluded.output().effect_terms.corrupted_blood_per_hit, 0.0);
+}
+
+#[test]
 fn wither_requires_an_eligible_hit_and_independently_configured_stacks() {
     let evaluate = |id, weapon, node, ambush, necrotic, stacks| {
         let mut b = with_nodes(build(id, weapon, 1), node);

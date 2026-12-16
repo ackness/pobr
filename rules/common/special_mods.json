@@ -158,6 +158,17 @@
       "examples": ["20% more Area of Effect of Ground Surfaces you create"]
     },
     {
+      "id": "ambushing_hits_corrupted_blood",
+      "pattern": "^ambushing hits inflict corrupted blood equal to (\\d+)% of damage$",
+      "mods": [{"name": "HitDamageAsCorruptedBlood", "type": "BASE", "value": "$1", "tags": [{"type": "Condition", "var": "AmbushingSkill"}]}],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Weapon Mastery: Malice (8478), ambushing_strikes_inflict_corrupted_blood_%_damage_dealt",
+      "source_note": "Reports the amount from a landed Ambushing hit before the target's storage limit. A later consuming hit and additional Life loss are not assumed.",
+      "examples": ["[Ambushing] [Hit|Hits] inflict [CorruptedBlood|Corrupted Blood] equal to 30% of Damage"]
+    },
+    {
       "id": "empowered_attacks_impale",
       "pattern": "^hits with empowered attacks impale$",
       "mods": [{"name": "ImpalesOnHit", "type": "BASE", "value": 1, "flags": ["Attack", "Hit"], "tags": [{"type": "Condition", "var": "Empowered"}]}],

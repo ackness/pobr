@@ -2126,6 +2126,12 @@
   {
     "category": "Ailment",
     "higher_is_better": true,
+    "id": "CorruptedBloodPerHit",
+    "value_type": "Number"
+  },
+  {
+    "category": "Ailment",
+    "higher_is_better": true,
     "id": "ArmourBreakPerHit",
     "value_type": "Number"
   },
