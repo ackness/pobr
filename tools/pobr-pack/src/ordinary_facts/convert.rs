@@ -326,7 +326,7 @@ fn check_columns(input: &VerifiedFacts) -> Result<(), String> {
 }
 
 /// Assert the physical column contract, including foreign-key destination and interval expansion.
-pub(super) fn column(
+pub(crate) fn column(
     input: &VerifiedFacts,
     table: &str,
     fields: &[&str],

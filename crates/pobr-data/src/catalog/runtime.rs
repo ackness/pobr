@@ -77,8 +77,9 @@ pub struct RuntimeConstants {
     /// skills when there's no main-hand weapon (consumed by pobr-build's
     /// `unarmed_contribution`).
     pub unarmed_data: UnarmedDataTable,
-    /// Weapon type table (`base/weapon_types.json`, sourced from PoB2's
-    /// `data.weaponTypeInfo`). The lookup source for weapon-grip/melee
+    /// Weapon type table (`base/weapon_types.json`, projected by `tools/pobr-pack`
+    /// from `WeaponClasses`, `WieldableClasses`, `ItemClasses`, and
+    /// `rules/policies/weapon-types.json`). The lookup source for weapon-grip/melee
     /// conditions and weapon-class damage keyword checks (consumed by
     /// pobr-build; the key space is the PoB base `type` name — mapping
     /// GGG's `item_class` to a table key is the consumer's job).
