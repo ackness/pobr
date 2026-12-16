@@ -1,0 +1,142 @@
+{
+  "options": [
+    {
+      "var": "enemyBlockChance",
+      "input_type": "count_allow_zero",
+      "section": "Enemy Stats",
+      "label": "Enemy Block Chance:",
+      "effects": [
+        {
+          "target": "enemy",
+          "name": "BlockChance",
+          "mod_type": "BASE",
+          "value": {
+            "kind": "input"
+          }
+        }
+      ],
+      "verified": true
+    },
+    {
+      "var": "enemyChaosResist",
+      "input_type": "count_allow_zero",
+      "section": "Enemy Stats",
+      "label": "Enemy ^xD02090Chaos Resistance:",
+      "effects": [
+        {
+          "target": "enemy",
+          "name": "ChaosResist",
+          "mod_type": "BASE",
+          "value": {
+            "kind": "input"
+          },
+          "source": "EnemyConfig"
+        }
+      ],
+      "verified": true
+    },
+    {
+      "var": "enemyColdResist",
+      "input_type": "count_allow_zero",
+      "section": "Enemy Stats",
+      "label": "Enemy ^x3F6DB3Cold Resistance:",
+      "effects": [
+        {
+          "target": "enemy",
+          "name": "ColdResist",
+          "mod_type": "BASE",
+          "value": {
+            "kind": "input"
+          },
+          "source": "EnemyConfig"
+        }
+      ],
+      "verified": true
+    },
+    {
+      "var": "enemyFireResist",
+      "input_type": "count_allow_zero",
+      "section": "Enemy Stats",
+      "label": "Enemy ^xB97123Fire Resistance:",
+      "effects": [
+        {
+          "target": "enemy",
+          "name": "FireResist",
+          "mod_type": "BASE",
+          "value": {
+            "kind": "input"
+          },
+          "source": "EnemyConfig"
+        }
+      ],
+      "verified": true
+    },
+    {
+      "var": "enemyIsBoss",
+      "input_type": "list",
+      "section": "Enemy Stats",
+      "label": "Is the enemy a Boss?",
+      "tooltip": "Bosses' damage is monster damage scaled to an average damage of their attacks\nThis is divided by 4.40 to represent 4 damage types + some (40% as much) ^xD02090chaos\n^7Fill in the exact damage numbers if more precision is needed\n\nBosses' armour and evasion multiplier are calculated using the average of the boss type\n\nStandard Boss adds the following modifiers:\n\t+30% to enemy Elemental Resistances\n\t^790% of monster Damage of each type\n\t400% of monster Damage total\n\nGuardian / Pinnacle Boss adds the following modifiers:\n\t+50% to enemy Elemental Resistances\n\t^7150% of monster Armour\n\t124% of monster ^x33FF77Evasion\n\t^7181% of monster Damage of each type\n\t800% of monster Damage total\n\t3% penetration\n\nUber Pinnacle Boss adds the following modifiers:\n\t+50% to enemy Elemental Resistances\n\t^7125% of monster Armour\n\t116% of monster ^x33FF77Evasion\n\t^770% less to enemy Damage taken\n\t235% of monster Damage of each type\n\t1000% of monster Damage total\n\t8% penetration",
+      "default": {
+        "index": 3
+      },
+      "list_options": [
+        {
+          "value": "None",
+          "label": "No"
+        },
+        {
+          "value": "Boss",
+          "label": "Standard Boss"
+        },
+        {
+          "value": "Pinnacle",
+          "label": "Guardian/Pinnacle Boss"
+        },
+        {
+          "value": "Uber",
+          "label": "Uber Pinnacle Boss"
+        }
+      ],
+      "handler_id": "config:enemyIsBoss",
+      "handler_reason": "apply 运行报错: Modules/ConfigOptions.lua:2001: attempt to perform arithmetic on a nil value",
+      "verified": false
+    },
+    {
+      "var": "enemyLightningResist",
+      "input_type": "count_allow_zero",
+      "section": "Enemy Stats",
+      "label": "Enemy ^xADAA47Lightning Resistance:",
+      "effects": [
+        {
+          "target": "enemy",
+          "name": "LightningResist",
+          "mod_type": "BASE",
+          "value": {
+            "kind": "input"
+          },
+          "source": "EnemyConfig"
+        }
+      ],
+      "verified": true
+    },
+    {
+      "var": "enemyPhysicalReduction",
+      "input_type": "integer",
+      "section": "Enemy Stats",
+      "label": "Enemy Phys. Damage Reduction:",
+      "effects": [
+        {
+          "target": "enemy",
+          "name": "PhysicalDamageReduction",
+          "mod_type": "BASE",
+          "value": {
+            "kind": "input"
+          },
+          "source": "EnemyConfig"
+        }
+      ],
+      "verified": true
+    }
+  ]
+}
