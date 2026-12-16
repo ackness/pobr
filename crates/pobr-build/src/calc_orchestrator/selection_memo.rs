@@ -9,6 +9,7 @@ use std::cell::OnceCell;
 
 use crate::build::Build;
 use crate::build_data::BuildData;
+use crate::jewel_tree::{PassiveJewelState, passive_jewel_state};
 use pobr_calc::Modifier;
 use pobr_data::item::EquipmentSlot;
 use pobr_rules::skill_env::{EnabledGroup, GemInput, GemPropertyBonus, SocketGroupView};
@@ -18,6 +19,7 @@ use pobr_rules::skill_env::{EnabledGroup, GemInput, GemPropertyBonus, SocketGrou
 pub(super) struct SelectionMemo<'data> {
     data: &'data BuildData,
     gem_bonuses: OnceCell<Vec<GemPropertyBonus>>,
+    jewel_state: OnceCell<PassiveJewelState>,
     radius_grants: OnceCell<Vec<Modifier>>,
     slot_scales: OnceCell<Vec<(EquipmentSlot, f64)>>,
     weapons: OnceCell<Vec<String>>,
@@ -36,6 +38,7 @@ impl<'data> SelectionMemo<'data> {
         Self {
             data,
             gem_bonuses: OnceCell::new(),
+            jewel_state: OnceCell::new(),
             radius_grants: OnceCell::new(),
             slot_scales: OnceCell::new(),
             weapons: OnceCell::new(),
@@ -110,6 +113,16 @@ impl<'a> SelectionScope<'a> {
             &self.memo.gem_bonuses,
             || super::skill::resolve::gem_property_bonuses(self),
             "gem bonuses",
+        )
+    }
+
+    /// Direct text readers and passive injection must agree on which original
+    /// stats the active tree jewels replaced.
+    pub fn jewel_state(self) -> &'a PassiveJewelState {
+        memoized(
+            &self.memo.jewel_state,
+            || passive_jewel_state(self.build, self.data),
+            "passive jewel state",
         )
     }
 

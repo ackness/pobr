@@ -1,7 +1,8 @@
 use pobr_build::jewel_tree::passive_jewel_state;
+use pobr_build::usage::{LineStatus, line_usage};
 use pobr_build::{
-    Build, CharacterIdentity, DataOrchestratorOptions, calculate_with_data_session, import_build,
-    radius_jewel_from_text,
+    Build, CharacterIdentity, DataOrchestratorOptions, calculate_with_data_session, diagnose,
+    import_build, radius_jewel_from_text,
 };
 use pobr_data::catalog::PassiveNodeDef;
 use pobr_data::item::EquipmentSlot;
@@ -496,10 +497,116 @@ fn abyss_small_passives_replace_stats_preserve_attribute_choice_and_expose_missi
             .iter()
             .all(|m| m.source.as_deref() != Some("+100 to maximum Life"))
     );
+    assert!(
+        calc.mods_named("MaximumLife")
+            .iter()
+            .all(|m| m.source.as_deref() != Some("+30 to maximum Life")),
+        "the old notable is replaced even when its new identity is unknown"
+    );
     assert!(calc.base_sum("Strength") >= 5.0);
     data.passive_nodes.get_mut(&2).unwrap().stats.clear();
     let empty_original = calculate_with_data_session(&build, &data, &options).unwrap();
     assert_eq!(empty_original.base_sum("Tribute"), 8.0);
+}
+
+// UniqueJewelAlternateTreeInRadiusAbyssal (base/mods.json) supplies both a seed
+// and a keystone choice. The latter is sufficient for the keystone alone.
+#[test]
+fn abyss_conquest_reads_the_jewel_but_keeps_missing_notables_diagnostic() {
+    let data = data();
+    for (socket, keystone, notable, seed, leader, expected) in [
+        (54258, 32349, 62439, 8682, "Amanamu", "Sacrifice of Flesh"),
+        (40415, 44017, 48014, 23504, "Tecrod", "Sacrifice of Blood"),
+    ] {
+        let line = format!("Glorifying the defilement of {seed} souls in tribute to {leader}");
+        let text = format!(
+            "Rarity: UNIQUE\nUndying Hate\nTimeless Jewel\nImplicits: 0\n{line}\nPassives in radius are Conquered by the Abyssals\nHistoric"
+        );
+        let mut build = build(&text, &[socket, keystone, notable]);
+        build.radius_jewels = vec![radius_jewel_from_text(socket, &text).unwrap()];
+        let state = passive_jewel_state(&build, data);
+        assert_eq!(state.nodes[&keystone].name, expected);
+        assert!(state.unresolved.contains(&notable));
+        let diagnosis = diagnose(&build, data, &DataOrchestratorOptions::default()).unwrap();
+        let unsupported = diagnosis.session.unsupported_modifier_texts();
+        assert!(unsupported.contains(&format!("Tree:{notable}: missing timeless jewel seed data")));
+        assert!(!unsupported.contains(&line));
+        let usage = line_usage(&diagnosis, &build, data);
+        assert!(usage.lines.iter().any(|row| {
+            row.text.as_ref() == Some(&line)
+                && row.status == LineStatus::Outside
+                && row
+                    .reason
+                    .as_deref()
+                    .is_some_and(|s| s.contains("jewel_tree"))
+        }));
+        for stat in &data.passive_nodes[&notable].stats {
+            assert!(usage.lines.iter().any(|row| row.text.as_ref() == Some(stat)
+                && row.status == LineStatus::Inactive
+                && row.modifiers.is_empty()));
+        }
+        build.radius_jewels.clear();
+        let detached = calculate_with_data_session(&build, data, &Default::default()).unwrap();
+        assert!(detached.unsupported_modifier_texts().contains(&line));
+    }
+}
+
+#[test]
+fn abyss_replacement_removes_the_original_notables_gem_level_bonus() {
+    // Endless Blizzard (19955) grants +1 to all Cold Skills. Gem levels are
+    // read before passive modifiers enter the database.
+    let data = data();
+    let hit = |allocated: bool, conquered: bool| {
+        let text = if conquered {
+            jewel(
+                "Glorifying the defilement of 8682 souls in tribute to Amanamu\nPassives in radius are Conquered by the Abyssals",
+            )
+        } else {
+            jewel("+0 to maximum Life")
+        };
+        let mut build = build(&text, &[32763]);
+        if allocated {
+            build.tree.allocated_nodes.push(NodeId(19955));
+        }
+        build.radius_jewels = vec![radius_jewel_from_text(32763, &text).unwrap()];
+        build
+            .socket_groups
+            .push(pobr_build::SocketGroup::new().with_gem_skill("FrostboltPlayer", 20));
+        calculate_with_data_session(&build, data, &Default::default())
+            .unwrap()
+            .output()
+            .total_hit_avg
+    };
+    let base = hit(false, false);
+    assert!(base > 0.0 && hit(true, false) > base);
+    assert_eq!(hit(true, true), base);
+}
+
+#[test]
+fn abyss_replacement_removes_the_original_quiver_bonus() {
+    // Master Fletching (30341) scales the Equipped Quiver by 20%. Like gem
+    // levels, equipment scaling reads the node text before passive injection.
+    let data = data();
+    let life = |mods: &str| {
+        let text = jewel(mods);
+        let build = build(&text, &[31683, 30341])
+            .with_radius_jewels(vec![radius_jewel_from_text(31683, &text).unwrap()])
+            .set_item(
+                EquipmentSlot::Weapon2,
+                parse_pob_xml_item(
+                    "Rarity: RARE\nTest\nPrimed Quiver\nImplicits: 0\n+100 to maximum Life",
+                )
+                .unwrap(),
+            );
+        calculate_with_data_session(&build, data, &Default::default())
+            .unwrap()
+            .output()
+            .life
+    };
+    let conquered = life(
+        "Glorifying the defilement of 23504 souls in tribute to Tecrod\nPassives in radius are Conquered by the Abyssals",
+    );
+    assert_eq!(life("+0 to maximum Life") - conquered, 20.0);
 }
 
 #[test]

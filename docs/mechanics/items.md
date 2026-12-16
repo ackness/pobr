@@ -66,6 +66,8 @@ Berek's Grip/Pass/Respite 和 The Taming 的 `wind_skills_count_as_empowered_by_
 
 天赋节点 11335 / 47190 / 12183 / 36676 的额外天赋点由 `AllocationTree::edit` 计入候选预算；移除已花掉的额外点会被拒绝，`ExtraPoints` 在 ModDb 外读取。Heroic Tragedy 的 `local_unique_jewel_alternate_tree_seed` / `_version` Remembrancing 行由 `jewel_tree` 作为 `JewelData` 读取；缺种子节点数据仍报告未支持。
 
+[Undying Hate](https://www.poe2wiki.net/wiki/Undying_Hate) 的 Glorifying 行由 `jewel_tree` 在确认插槽和半径后读取。`UniqueJewelAlternateTreeInRadiusAbyssal` 的征服者决定基石，显著天赋则由种子决定。缺少种子对应表时，已分配的深渊显著天赋仍逐点报告未支持，原天赋的加成也不再参与计算，包括提前读取的宝石等级和箭袋加成。
+
 `spell_damage_+%_while_wielding_melee_weapon` 看当前武器类别的 `UsingMeleeWeapon`。旧的 `critical_hit_damage_bonus_+%_if_consumed_power_charge_recently` 按至少一个可移除暴击球近似，由 `usePowerCharges` / `overridePowerCharges` 控制，最小球不能激活。它不是实际近期消耗模拟；新增的耐力球消耗计数另见[配置快照](snapshots.md#敌人类型近期消耗与计数)。
 
 `local_item_additional_skill_slots` / `num_additional_skill_slots` 和 `knockback_distance_+%` 不改变现有输出；Whispers of Doom 的 `keystone_hex_master` 则被 `CurseActivationDelay` 读取。

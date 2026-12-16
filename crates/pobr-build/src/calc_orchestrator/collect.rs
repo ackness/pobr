@@ -195,12 +195,12 @@ pub(crate) fn character_base(build: &Build, data: &BuildData) -> Option<Characte
 /// isSwitchable variant selection by class/ascendancy; unknown nodes are skipped).
 /// A line of an allocated node that does not parse goes to `unsupported` with
 /// its node: the node is allocated, so the line was meant to count.
-pub(crate) fn resolve_passive_nodes(
-    build: &Build,
-    data: &BuildData,
+pub(super) fn resolve_passive_nodes(
+    scope: super::SelectionScope<'_>,
     unsupported: &mut Vec<(u32, String)>,
     native_diagnostics: &mut Vec<NativePassiveDiagnostic>,
 ) -> Vec<AllocatedNode> {
+    let (build, data) = (scope.build, scope.data);
     // isSwitchable variant context (matching PoB's curClassName / curAscendClassName,
     // PassiveSpec.lua:1251-1256): sourced from the Build XML header's class/ascendancy name.
     let class = ClassContext {
@@ -208,7 +208,7 @@ pub(crate) fn resolve_passive_nodes(
         ascendancy_name: &build.character.ascendancy_name,
     };
     let nodes = &data.passive_nodes;
-    let transformations = crate::jewel_tree::passive_jewel_state(build, data);
+    let transformations = scope.jewel_state();
     let mut collected: std::collections::HashMap<_, _> =
         collect_allocated_mods_for_class(&build.tree, nodes, class)
             .into_iter()
@@ -318,7 +318,10 @@ pub(crate) fn append_granted_passives(
     nodes: &mut Vec<AllocatedNode>,
     unsupported: &mut Vec<(u32, String)>,
 ) {
-    let mut allocated: std::collections::HashSet<u32> = nodes.iter().map(|n| n.node_id.0).collect();
+    // Include allocated notables whose original stats a jewel removed, even
+    // when the replacement has no known modifiers to inject.
+    let mut allocated: std::collections::HashSet<u32> =
+        build.tree.allocated_nodes.iter().map(|id| id.0).collect();
     for def in granted_passive_defs(build, data) {
         if !allocated.insert(def.skill) {
             continue; // Already allocated/already granted, idempotent.
