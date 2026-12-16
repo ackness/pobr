@@ -7,6 +7,7 @@
     "shell.storageUnavailable": "浏览器存储已满或不可用，请先下载完整备份。",
     "shell.workspaceRecovery": "部分存档条目无法打开。为保留原始内容，已暂停自动保存。离开前请导出当前修改；下载原始备份可用于修复无法读取的条目。",
     "shell.downloadOriginalBackup": "下载原始备份",
+    "shell.unsupportedTreeBackup": "上次打开的构筑属于旧版本，不再支持。原构筑已保留在 BD 库中，现已打开空白构筑。",
     "shell.savingPaused": "已暂停保存",
     "common.close": "关闭",
     "common.cancel": "取消",

@@ -311,6 +311,10 @@ function Workspace({ preferences, onPreferences, preferencesFailed }: { preferen
       <main id="shell-main" tabIndex={-1} className={`shell-main shell-page-${route}`} data-display-mode={pageDisplayMode(preferences, route)} ref={main} key={stageKey}>
         <DataVersionNotice savedVersion={activeBuild?.stages.find(stage => stage.id === activeBuild.activeStage)?.saved.data_version} currentVersion={session.dataVersion} lang={lang} />
         {session.storageFailed && <div className="shell-alert" role="alert"><p>{t(lang, 'shell.storageUnavailable')}</p><BackupDownload lang={lang} exportWorkspace={session.exportWorkspace} /></div>}
+        {session.unsupportedTreeBackup && <div className="shell-alert" role="alert">
+          <p>{tt('shell.unsupportedTreeBackup')}</p>
+          {session.unsupportedTreeBackup !== session.workspaceRecovery && <Button onClick={() => download(session.unsupportedTreeBackup!, 'pobr-original-workspace.json')}>{tt('shell.downloadOriginalBackup')}</Button>}
+        </div>}
         {session.workspaceRecovery && <div className="shell-alert" role="alert">
           <p>{t(lang, 'shell.workspaceRecovery')}</p>
           <Button onClick={() => download(session.workspaceRecovery!, 'pobr-original-workspace.json')}>{t(lang, 'shell.downloadOriginalBackup')}</Button>

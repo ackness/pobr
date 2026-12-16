@@ -12,9 +12,9 @@ import { PREFERENCES_KEY } from '../src/app/preferences';
 const rangerStarter = [50459, 56651];
 const rangerEndgame = [...rangerStarter, 38143];
 
-const code = (level: number, nodes: number[], notes: string) => deflateSync(`<PathOfBuilding2>
+const code = (level: number, nodes: number[], notes: string, treeVersion = '1_0') => deflateSync(`<PathOfBuilding2>
 <Build level="${level}" className="Ranger" ascendClassName="Deadeye"/>
-<Tree activeSpec="1"><Spec nodes="${nodes.join(',')}" treeVersion="1_0"/></Tree>
+<Tree activeSpec="1"><Spec nodes="${nodes.join(',')}" treeVersion="${treeVersion}"/></Tree>
 <Skills/><Items/><Notes>${notes}</Notes></PathOfBuilding2>`).toString('base64url');
 
 async function ready(page: Page) {
@@ -316,6 +316,37 @@ for (const [where, key] of [['the first interface key', 'pobr-build-state'], ['t
     if (key === 'pobr-build-state') expect(JSON.parse((await page.evaluate(() => localStorage.getItem('pobr-build-state')))!).state.character.level).toBe(74);
   });
 }
+
+test('an unsupported last tree opens a blank build and offers the original bytes', async ({ page }) => {
+  const saved = defaultStarterSession('Ranger');
+  saved.state.treeVersion = '0_5';
+  saved.state.character.level = 85;
+  saved.state.pobCode = code(85, rangerEndgame, 'Source', saved.state.treeVersion);
+  saved.notes = 'My original notes';
+  const stage = { id: 'old-stage', name: 'Maps', saved, drafts: { ring: 'Unfinished' } };
+  const raw = workspaceEnvelope({ version: 1, activeBuild: 'old', builds: [
+    { id: 'old', name: 'Old build', activeStage: stage.id, stages: [stage] },
+  ] });
+  await page.addInitScript(({ key, raw }) => {
+    if (!localStorage.getItem(key)) localStorage.setItem(key, raw);
+  }, { key: STORAGE.workspace, raw });
+  await page.goto('/build');
+  await ready(page);
+  const level = page.getByLabel('Level', { exact: true });
+  await expect(level).toHaveValue('1');
+  await expect(page.getByRole('alert')).toContainText('older game version that is no longer supported');
+  const downloading = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download original backup' }).click();
+  expect(readFileSync(await (await downloading).path(), 'utf8')).toBe(raw);
+  await level.fill('42');
+  await settled(page);
+  await page.reload();
+  await ready(page);
+  await expect(level).toHaveValue('42');
+  const { workspace } = await snapshot(page);
+  expect(workspace.builds).toHaveLength(2);
+  expect(workspace.builds[0].stages[0]).toMatchObject(stage);
+});
 
 test('failed browser persistence stays visible while in-memory stages remain editable', async ({ page }) => {
   await page.addInitScript(() => {

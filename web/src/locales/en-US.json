@@ -6,6 +6,7 @@
     "shell.storageUnavailable": "Browser storage is full or unavailable. Download a backup before leaving.",
     "shell.workspaceRecovery": "Some saved entries could not be opened. Automatic saving is paused to preserve the originals. Export your edits before leaving; download the original backup to recover the unreadable entries.",
     "shell.downloadOriginalBackup": "Download original backup",
+    "shell.unsupportedTreeBackup": "The last build you opened uses an older game version that is no longer supported. It remains in your library. A blank build is open now.",
     "shell.savingPaused": "Saving paused",
     "shell.dataVersionChanged": "This stage was saved with game data {saved}. It is now calculated with {current}.",
     "common.close": "Close",

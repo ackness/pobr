@@ -260,6 +260,34 @@ it.each(['session', 'workspace', 'build'])('refuses an older tree in a %s backup
   cleanups.forEach(cleanup => cleanup?.());
 });
 
+it.each(['0_4', '0_5', undefined])('opens a clean build when the last tree is unsupported (%s)', async treeVersion => {
+  const saved = defaultStarterSession('Witch');
+  if (treeVersion) saved.state.treeVersion = treeVersion;
+  saved.state.pobCode = 'unsupported-source';
+  saved.state.character.level = 88;
+  saved.notes = 'Old notes';
+  const workspace = addWorkspaceBuild(createWorkspace(defaultStarterSession('Ranger')), 'Old', saved);
+  activeWorkspaceStage(workspace).drafts = { ring: 'Unfinished edit' };
+  harness.decode.mockRejectedValue(new Error(JSON.stringify({ code: 'unknown_tree_version', message: 'Unsupported tree 0_5' })));
+  const { cleanups } = await bootStoredSession(saved, workspace);
+  const session = renderSession();
+  expect(session.bootError).toBeNull();
+  expect(session.unsupportedTreeBackup).toBe(workspaceEnvelope(workspace));
+  expect(session.character).toEqual(defaultStarterSession('Wayfarer').state.character);
+  expect(session.notes).toBe('');
+  expect(session.editorDrafts).toEqual({});
+  expect(harness.calculate).toHaveBeenCalledTimes(1);
+  expect(harness.calculate.mock.calls[0][0].tree_version).toBeUndefined();
+  session.setNotes('New notes');
+  const stored = JSON.parse(localStorage.getItem(STORAGE.workspace)!);
+  expect(stored.notes).toBe('New notes');
+  expect(stored.workspace.builds).toHaveLength(3);
+  expect(stored.workspace.builds[1]).toMatchObject(workspace.builds[1]);
+  renderSession().selectStage(workspace.builds[0].id);
+  expect(renderSession().character?.class_name).toBe('Ranger');
+  cleanups.forEach(cleanup => cleanup?.());
+});
+
 it.each(['event', 'write'])('preserves the current stage if another tab supplies an incompatible tree through a storage %s', async discovery => {
   const { cleanups, onStorage } = await bootStoredSession(defaultStarterSession('Wayfarer'));
   const incoming = structuredClone(renderSession().workspace!);

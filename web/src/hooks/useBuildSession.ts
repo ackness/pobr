@@ -110,6 +110,7 @@ export function useBuildSession(configContextActive = false, lang: Lang = 'en-US
     setWeaponSet: skillActions.setWeaponSet,
     bootMessage: core.bootMessage,
     bootError: core.bootError,
+    unsupportedTreeBackup: core.unsupportedTreeBackup,
     build: core.build,
     treeMeta: core.treeMeta,
     classNames: core.classNames,

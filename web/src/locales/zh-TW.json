@@ -7,6 +7,7 @@
     "shell.storageUnavailable": "瀏覽器儲存空間已滿或無法使用，請先下載完整備份。",
     "shell.workspaceRecovery": "部分存檔項目無法開啟。為保留原始內容，已暫停自動儲存。離開前請匯出目前修改；下載原始備份可用於修復無法讀取的項目。",
     "shell.downloadOriginalBackup": "下載原始備份",
+    "shell.unsupportedTreeBackup": "上次開啟的構築屬於舊版本，已不再支援。原構築已保留在 BD 庫中，現已開啟空白構築。",
     "shell.savingPaused": "已暫停儲存",
     "common.close": "關閉",
     "common.cancel": "取消",
