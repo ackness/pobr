@@ -482,3 +482,105 @@ fn threads_of_chaos_choices_work_directly_from_game_data() {
         );
     }
 }
+
+#[test]
+fn mismatched_variant_override_includes_tree_prefix_and_ledger_node_source() {
+    use pobr_build::{diagnose, usage::line_usage};
+
+    let data = crate::test_data();
+    let opts = DataOrchestratorOptions::against_reference_enemy();
+    let bad = build("Mercenary", "Gemling Legionnaire", 60287, 999_999, "");
+    let diag = diagnose(&bad, data, &opts).unwrap();
+    assert!(
+        diag.unparsed_lines
+            .iter()
+            .any(|line| line.starts_with("Tree:60287: ")
+                && line.contains("VariantOverride(60287=999999)")),
+        "expected Tree:60287: prefix, got {:?}",
+        diag.unparsed_lines
+    );
+    let ledger = line_usage(&diag, &bad, data);
+    let unparsed = ledger
+        .unparsed
+        .iter()
+        .find(|entry| entry.text.contains("VariantOverride(60287=999999)"))
+        .expect("unparsed ledger entry for mismatched variant override");
+    assert!(
+        unparsed.sources.iter().any(|src| src.kind == "PassiveNode"
+            && src.id.as_deref() == Some("60287")
+            && src.holder.is_some()),
+        "expected resolved PassiveNode source with holder, got {:?}",
+        unparsed.sources
+    );
+}
+
+#[test]
+fn optimize_variants_preserves_spec_class_identity_when_tree_socket_changes() {
+    use pobr_build::api::analysis::optimize_variants_json;
+    use pobr_build::encode_pob_code;
+    use pobr_data::catalog::PassiveNodeKind;
+    use serde_json::{Value, json};
+
+    let data = crate::test_data();
+    let socket = data
+        .passive_nodes
+        .values()
+        .find(|n| n.kind == PassiveNodeKind::JewelSocket && n.ascendancy_id.is_none())
+        .expect("jewel socket")
+        .skill;
+    // `<Build>` intentionally omits className/ascendClassName while `<Spec>`
+    // supplies classInternalId="9" (Mercenary) and ascendancyInternalId="Mercenary3"
+    // (Gemling Legionnaire), so losing `passive_classes` during socket-change
+    // reparse would drop both class attributes and ascendancy choice matching.
+    let xml = format!(
+        r#"<PathOfBuilding2>
+<Build level="80"/>
+<Tree activeSpec="1">
+  <Spec treeVersion="1_0" nodes="60287" classInternalId="9" ascendancyInternalId="Mercenary3">
+    <Overrides><VariantOverride nodeId="60287" effectId="37397"/></Overrides>
+  </Spec>
+</Tree>
+<Skills activeSkillSet="1"><SkillSet id="1">
+  <Skill enabled="true"><Gem skillId="FireballPlayer" level="20" enabled="true"/></Skill>
+</SkillSet></Skills>
+<Items activeItemSet="1"><ItemSet id="1"/></Items>
+</PathOfBuilding2>"#
+    );
+    let code = encode_pob_code(&xml).unwrap();
+    let req = json!({
+        "request": {
+            "pob_code": code,
+            "breakdowns": []
+        },
+        "stats": ["TotalDPS", "Str", "Dex"],
+        "variants": [
+            {"label": "add_socket", "allocate_nodes": [socket]}
+        ]
+    });
+    let raw = optimize_variants_json(&req.to_string(), || Ok(data), str::to_owned).unwrap();
+    let out: Value = serde_json::from_str(&raw).unwrap();
+    let baseline = &out["baseline"];
+    let variant = &out["variants"][0]["stats"];
+    // Adding an empty jewel socket must preserve the Mercenary / Gemling Legionnaire
+    // identity resolved from Spec's classInternalId / ascendancyInternalId (so
+    // Str/Dex and Implanted Gems' +1 Intelligence skill level stay intact).
+    assert!(
+        baseline["Str"].as_f64().unwrap() > 0.0,
+        "baseline should resolve Mercenary class attributes: {out}"
+    );
+    assert!(
+        out["variants"][0]["unsupported"]
+            .as_array()
+            .unwrap()
+            .is_empty(),
+        "socket-changing variant must keep Spec ascendancyInternalId without VariantOverride mismatch: {out}"
+    );
+    assert_eq!(
+        variant["Str"], baseline["Str"],
+        "socket-changing variant must keep Spec classInternalId: {out}"
+    );
+    assert_eq!(
+        variant["TotalDPS"], baseline["TotalDPS"],
+        "socket-changing variant must keep Implanted Gems DPS bonus: {out}"
+    );
+}

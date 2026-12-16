@@ -825,7 +825,7 @@ pub fn support_granted_quality_applies_to_supported_active_skill() {
             .with_gem_skill("SupportDiallasDesirePlayer", 1),
     );
 
-    let adjusted = super::skill::resolve::apply_gem_quality_bonuses(&build, &data)
+    let adjusted = super::skill::resolve::apply_gem_quality_bonuses(&build, &data, true)
         .expect("the support grants quality");
     let quality: Vec<u32> = adjusted.socket_groups[0]
         .gem_skills
@@ -836,7 +836,7 @@ pub fn support_granted_quality_applies_to_supported_active_skill() {
 
     let alone =
         Build::new().add_socket_group(SocketGroup::new().with_gem_skill("TrinityPlayer", 19));
-    assert!(super::skill::resolve::apply_gem_quality_bonuses(&alone, &data).is_none());
+    assert!(super::skill::resolve::apply_gem_quality_bonuses(&alone, &data, true).is_none());
 }
 
 /// The main skill's quality segment also carries alt quality stats on a Gemling
