@@ -223,13 +223,27 @@ pub(crate) fn write_build_xml_with_spec_identity(
         );
     }
     wln!(w, ">");
+    let held_weapon_set = input
+        .socket_groups
+        .iter()
+        .find_map(|g| {
+            let bound = g.weapon_set?;
+            let mask = g.weapon_set_mask?;
+            (bound != input.active_weapon_set
+                && (1..=3).contains(&bound)
+                && (1..=3).contains(&input.active_weapon_set)
+                && mask[usize::from(bound - 1)]
+                && mask[usize::from(input.active_weapon_set - 1)])
+            .then_some(bound)
+        })
+        .unwrap_or(input.active_weapon_set);
     let has_third_set = input.active_weapon_set == 3
+        || held_weapon_set == 3
         || !input.weapon_set_nodes[2].is_empty()
         || input.items.iter().any(|(slot, _)| slot.ends_with(" Set 3"))
-        || input
-            .socket_groups
-            .iter()
-            .any(|g| g.weapon_set == Some(3) || g.weapon_set_mask.is_some());
+        || input.socket_groups.iter().any(|g| {
+            g.weapon_set == Some(3) || g.weapon_set_mask.is_some_and(|m| m != [true, true, true])
+        });
     let set_count = if has_third_set { 3 } else { 2 };
     for (index, nodes) in input.weapon_set_nodes.iter().take(set_count).enumerate() {
         wln!(
@@ -388,10 +402,10 @@ pub(crate) fn write_build_xml_with_spec_identity(
     w!(
         w,
         r#"    <ItemSet id="1" useSecondWeaponSet="{}""#,
-        input.active_weapon_set == 2
+        held_weapon_set == 2
     );
     if has_third_set {
-        w!(w, r#" weaponSet="{}""#, input.active_weapon_set);
+        w!(w, r#" weaponSet="{}""#, held_weapon_set);
     }
     wln!(w, ">");
     for line in &slot_lines {

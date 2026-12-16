@@ -925,7 +925,9 @@ pub(crate) fn import_build_from_request_with_classes(
             let (replaced, slot) = if let Some(node) = used.strip_prefix("socket:") {
                 (req.jewels.is_some(), format!("Jewel@{node}"))
             } else if used == "jewel" {
-                (req.jewels.is_some(), "Jewel".to_string())
+                (req.equipment_jewels.is_some(), "Jewel".to_string())
+            } else if matches!(used.as_str(), "arm1" | "arm2" | "leg1" | "leg2") {
+                (req.limbs.is_some(), used.clone())
             } else if used.starts_with("Flask ") || used.starts_with("Charm ") {
                 (req.flasks.is_some(), used.clone())
             } else {
@@ -1537,5 +1539,189 @@ Changeling Talisman</Item>
                 value.value.to_bits()
             );
         }
+    }
+
+    #[test]
+    fn decode_encode_preserves_unbound_and_multi_set_skills_when_selected_differs_from_held() {
+        use crate::api::{decode::decode_build_json, encode::encode_build_json};
+        use crate::{decode_pob_code, encode_pob_code};
+        use pobr_gamedata::{GameData, current_data_dir};
+        use serde_json::{Value, json};
+
+        let xml = r#"<PathOfBuilding2>
+<Build level="90" className="Witch" ascendClassName="None" mainSocketGroup="1"/>
+<Items activeItemSet="1">
+<Item id="1">
+Rarity: RARE
+Granting Staff
+Chiming Staff
+Grants Skill: Level 20 Sigil of Power
+</Item>
+<Item id="2">
+Rarity: RARE
+Held Staff
+Chiming Staff
++5 to Level of all Spell Skills
+</Item>
+<ItemSet id="1" useSecondWeaponSet="true">
+<Slot name="Weapon 1" itemId="1"/>
+<Slot name="Weapon 1 Swap" itemId="2"/>
+</ItemSet>
+</Items>
+<Skills activeSkillSet="1"><SkillSet id="1">
+<Skill enabled="true" mainActiveSkill="1"><Gem enabled="true" level="20" nameSpec="Sigil of Power" quality="0" skillId="SigilOfPowerPlayer"/></Skill>
+<Skill enabled="true" mainActiveSkill="1"><Gem enabled="true" level="20" nameSpec="Fireball" quality="0" skillId="FireballPlayer"/></Skill>
+<Skill enabled="true" set1="true" set2="true" set3="false"><Gem enabled="true" level="20" nameSpec="Spark" quality="0" skillId="SparkPlayer"/></Skill>
+<Skill enabled="true" slot="Weapon 1" source="Item:1:Granting Staff, Chiming Staff"><Gem enabled="true" level="20" nameSpec="Sigil of Power" quality="0" skillId="SigilOfPowerPlayer"/></Skill>
+</SkillSet></Skills>
+</PathOfBuilding2>"#;
+        let code = encode_pob_code(xml).unwrap();
+        let decoded: Value = serde_json::from_str(&decode_build_json(&code).unwrap()).unwrap();
+        let groups = decoded["socket_groups"].as_array().unwrap();
+        // Calculation-time weapon_set stays projected to held Set 2 while
+        // weapon_set_mask retains the XML-declared availability so encode does
+        // not lock unbound or 2-of-3 skills to Set 2.
+        assert_eq!(groups[1]["weapon_set"], json!(2));
+        assert_eq!(groups[1]["weapon_set_mask"], json!([true, true, true]));
+        assert_eq!(groups[2]["weapon_set"], json!(2));
+        assert_eq!(groups[2]["weapon_set_mask"], json!([true, true, false]));
+
+        let socket_groups_for_encode: Vec<Value> = groups
+            .iter()
+            .cloned()
+            .map(|mut group| {
+                group.as_object_mut().unwrap().remove("active_skill_id");
+                group
+            })
+            .collect();
+        let data = crate::BuildData::empty();
+        let game = GameData::new(current_data_dir());
+        for with_base in [false, true] {
+            let mut encode_req = json!({
+                "character": decoded["character"],
+                "tree_version": "1_0",
+                "allocated_nodes": decoded["tree"]["allocated_nodes"],
+                "items": decoded["items"]["equipped"],
+                "weapon_swap": decoded["weapon_swap"],
+                "socket_groups": socket_groups_for_encode,
+                "main_socket_group": decoded["main_socket_group"],
+            });
+            if with_base {
+                encode_req["base_code"] = json!(code);
+            }
+            let reencoded = encode_build_json(
+                &encode_req.to_string(),
+                || Ok(&data),
+                || Ok(&game),
+                str::to_owned,
+            )
+            .unwrap();
+            let reencoded_xml = decode_pob_code(&reencoded).unwrap();
+            assert!(
+                reencoded_xml.contains(r#"useSecondWeaponSet="true""#),
+                "held set must stay Set 2 after decode->encode (with_base={with_base}):\n{reencoded_xml}"
+            );
+            // Switching mainSocketGroup to Fireball (group 2) proves Fireball
+            // stayed unbound (set1=true, set2=true) rather than locked to Set 2.
+            let switched_xml =
+                reencoded_xml.replace(r#"mainSocketGroup="1""#, r#"mainSocketGroup="2""#);
+            let switched = crate::import_build(&switched_xml).unwrap().build;
+            assert_eq!(
+                switched.socket_groups[1].weapon_set, None,
+                "Fireball must remain unbound after decode->encode (with_base={with_base}):\n{reencoded_xml}"
+            );
+            assert_eq!(
+                switched.socket_groups[1].weapon_set_mask, None,
+                "Fireball mask must remain unbound (with_base={with_base}):\n{reencoded_xml}"
+            );
+            assert_eq!(
+                switched.socket_groups[2].weapon_set_mask,
+                Some([true, true, false]),
+                "2-of-3 mask must survive decode->encode (with_base={with_base}):\n{reencoded_xml}"
+            );
+        }
+    }
+
+    #[test]
+    fn encode_build_json_rejects_non_scalar_config_inputs() {
+        use crate::api::encode::encode_build_json;
+        use pobr_gamedata::{GameData, current_data_dir};
+        use serde_json::json;
+
+        let data = crate::BuildData::empty();
+        let game = GameData::new(current_data_dir());
+        for bad_value in [json!(null), json!([1, 2]), json!({"a": 1})] {
+            let req = json!({
+                "character": {"level": 70, "class_name": "Witch"},
+                "tree_version": "1_0",
+                "config_inputs": {"conditionMoving": bad_value},
+            });
+            let err =
+                encode_build_json(&req.to_string(), || Ok(&data), || Ok(&game), str::to_owned)
+                    .expect_err("non-scalar config input must be rejected");
+            assert_eq!(err.code, "bad_request");
+        }
+    }
+
+    #[test]
+    fn import_build_from_request_suppresses_jewel_and_limb_errors_with_matching_sections() {
+        use crate::encode_pob_code;
+
+        let xml = r#"<PathOfBuilding2>
+<Build level="70" className="Witch"/>
+<Items activeItemSet="1">
+  <Item id="1"></Item>
+  <Item id="2"></Item>
+  <ItemSet id="1">
+    <Slot name="Gloves Jewel Socket 1" itemId="1"/>
+    <Slot name="Arm 1" itemId="2"/>
+  </ItemSet>
+</Items>
+</PathOfBuilding2>"#;
+        let code = encode_pob_code(xml).unwrap();
+
+        // Replacing `jewels` (tree sockets) or `items` (equipment) must NOT suppress
+        // equipment-jewel or limb errors.
+        let wrong_overrides = CalculateBuildRequest {
+            pob_code: code.clone(),
+            jewels: Some(Vec::new()),
+            items: Some(Vec::new()),
+            ..Default::default()
+        };
+        let (_, issues) = import_build_from_request(&wrong_overrides).unwrap();
+        let slots: Vec<&str> = issues.iter().map(|i| i.slot.as_str()).collect();
+        assert!(slots.contains(&"Jewel"), "got {slots:?}");
+        assert!(slots.contains(&"arm1"), "got {slots:?}");
+
+        // Replacing `equipment_jewels` and `limbs` suppresses their respective errors.
+        let matching_overrides = CalculateBuildRequest {
+            pob_code: code,
+            equipment_jewels: Some(Vec::new()),
+            limbs: Some(Vec::new()),
+            ..Default::default()
+        };
+        let (_, issues) = import_build_from_request(&matching_overrides).unwrap();
+        assert!(
+            issues.is_empty(),
+            "expected suppressed issues, got {issues:?}"
+        );
+    }
+
+    #[test]
+    fn decode_build_json_matches_active_loadout_when_active_item_and_skill_attrs_omitted() {
+        use crate::api::decode::decode_build_json;
+        use crate::encode_pob_code;
+        use serde_json::{Value, json};
+
+        let xml = r#"<PathOfBuilding2>
+<Build level="70" className="Witch"/>
+<Tree activeSpec="1"><Spec title="Starter {s1}" nodes="1"/></Tree>
+<Skills><SkillSet id="1" title="Starter {s1}"/></Skills>
+<Items><ItemSet id="1" title="Starter {s1}"/></Items>
+<Config><ConfigSet id="1" title="Starter {s1}"/></Config>
+</PathOfBuilding2>"#;
+        let code = encode_pob_code(xml).unwrap();
+        let decoded: Value = serde_json::from_str(&decode_build_json(&code).unwrap()).unwrap();
+        assert_eq!(decoded["active_loadout"], json!(0));
     }
 }
