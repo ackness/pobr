@@ -635,8 +635,8 @@ pub fn calc_skill_cost(
     resource_mod_prefix: &str,
     base_cost: f64,
 ) -> SkillCostResult {
-    // HasNoCost waives it entirely
-    if db.flag(cfg, "HasNoCost") {
+    // HasNoCost waives all costs; IgnoreUpfrontCosts waives upfront costs only.
+    if db.flag(cfg, "HasNoCost") || db.flag(cfg, "IgnoreUpfrontCosts") {
         return SkillCostResult {
             kind,
             base_cost,
@@ -882,7 +882,7 @@ pub fn calc_life_cost_hybrid(
     if hybrid <= 0.0 && base_as_life <= 0.0 {
         return calc_life_cost(db, cfg, base_life_cost);
     }
-    if db.flag(cfg, "HasNoCost") {
+    if db.flag(cfg, "HasNoCost") || db.flag(cfg, "IgnoreUpfrontCosts") {
         return SkillCostResult {
             kind: SkillCostKind::Life,
             base_cost: base_life_cost,
@@ -1380,6 +1380,7 @@ pub fn resource_costs(db: &ModDb, cfg: &CalcConfig) -> ResourceCosts {
     if db.flag(cfg, "HasNoCost") {
         return costs;
     }
+    let ignore_upfront = db.flag(cfg, "IgnoreUpfrontCosts");
     let mult = support_cost_multiplier(db, cfg);
     for (suffix, output) in [
         ("", &mut costs.upfront),
@@ -1387,13 +1388,18 @@ pub fn resource_costs(db: &ModDb, cfg: &CalcConfig) -> ResourceCosts {
         ("PerSecond", &mut costs.per_second),
         ("PercentPerSecond", &mut costs.percent_per_second),
     ] {
+        if ignore_upfront && (suffix.is_empty() || suffix == "Percent") {
+            continue;
+        }
         *output = resource_cost_channel(db, cfg, suffix, mult);
     }
-    // Keep the established Mana/Life rounding and conversion behavior. Their
-    // base channel is also used before damage for "per Life cost" modifiers.
-    let basic = skill_costs(db, cfg);
-    costs.upfront[0] = basic.mana;
-    costs.upfront[1] = basic.life;
+    if !ignore_upfront {
+        // Keep the established Mana/Life rounding and conversion behavior. Their
+        // base channel is also used before damage for "per Life cost" modifiers.
+        let basic = skill_costs(db, cfg);
+        costs.upfront[0] = basic.mana;
+        costs.upfront[1] = basic.life;
+    }
     costs
 }
 
@@ -1403,10 +1409,12 @@ pub(super) fn pays_life(db: &ModDb, cfg: &CalcConfig, upfront_life: f64) -> bool
     if db.flag(cfg, "HasNoCost") {
         return false;
     }
+    let ignore_upfront = db.flag(cfg, "IgnoreUpfrontCosts");
     let mult = support_cost_multiplier(db, cfg);
-    upfront_life > 0.0
+    (!ignore_upfront && upfront_life > 0.0)
         || ["PerSecond", "Percent", "PercentPerSecond"]
             .into_iter()
+            .filter(|suffix| !(ignore_upfront && *suffix == "Percent"))
             .any(|suffix| resource_cost_channel(db, cfg, suffix, mult)[1] > 0.0)
 }
 

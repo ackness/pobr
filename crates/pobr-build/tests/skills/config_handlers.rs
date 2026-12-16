@@ -761,6 +761,7 @@ fn consecrated_ground_creation_properties_are_local_even_when_the_charm_is_inact
                     rolled_defence: RolledDefence::default(),
                     socketed: vec![],
                     parsed_stats: vec![],
+                    mod_line_meta: Vec::new(),
                 };
                 let mut session = CalculationSession::new(MinimalInput {
                     base_life: 2000.0,
@@ -1230,6 +1231,7 @@ mod beira_ignited_ground {
             rolled_defence: RolledDefence::default(),
             socketed: vec![],
             parsed_stats: vec![],
+            mod_line_meta: Vec::new(),
         };
         for slot in ["Charm 1", "Charm 2"] {
             session.add_utility_base(

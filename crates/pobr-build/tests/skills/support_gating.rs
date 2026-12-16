@@ -2139,6 +2139,7 @@ fn weapon_restricted_support_buff_requires_compatible_equipped_weapon() {
         rolled_defence: RolledDefence::default(),
         socketed: Vec::new(),
         parsed_stats: vec![],
+        mod_line_meta: Vec::new(),
     };
     let build = |weapon_base: &str| {
         Build::new()
@@ -2689,6 +2690,7 @@ fn native_global_skill_stats_calculate_real_skills_without_stat_map_catalog() {
         rolled_defence: RolledDefence::default(),
         socketed: Vec::new(),
         parsed_stats: vec![],
+        mod_line_meta: Vec::new(),
     };
     let ice_shot = Build::new()
         .set_item(EquipmentSlot::Weapon1, bow)

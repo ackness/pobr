@@ -27,6 +27,7 @@ fn item_local_and_global_requirement_modifiers_stay_separate() {
             rolled_defence: RolledDefence::default(),
             socketed: vec![],
             parsed_stats: vec![],
+            mod_line_meta: Vec::new(),
         },
     );
     let result = calculate_with_data(

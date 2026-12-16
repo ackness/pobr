@@ -24,6 +24,7 @@ fn flask(life: bool, rarity: ItemRarity, lines: &[&str]) -> (Item, UtilityBaseSt
             rolled_defence: RolledDefence::default(),
             socketed: vec![],
             parsed_stats: vec![],
+            mod_line_meta: Vec::new(),
         },
         // Deliberately equal fixture amounts make the direction of modifiers visible.
         UtilityBaseStats {

@@ -704,6 +704,7 @@ pub(in crate::calc_orchestrator) fn gem_property_bonuses(
     granted_stats.extend(super::super::ascendancy_choices::gem_bonus_lines(
         build, data,
     ));
+    granted_stats.extend(scope.affinity_resolution().gem_bonus_lines());
     // This text scan precedes passive injection. A conquered node that lost
     // its original stats must also lose any gem bonus they granted.
     let changes = scope.jewel_state();
@@ -924,7 +925,11 @@ pub(crate) fn weapon_set_view(
 /// difference.
 ///
 /// Returns `None` when no group is bound to an inactive set.
-pub(crate) fn apply_other_weapon_set_gem_bonuses(build: &Build, data: &BuildData) -> Option<Build> {
+pub(crate) fn apply_other_weapon_set_gem_bonuses(
+    build: &Build,
+    data: &BuildData,
+    affinities: bool,
+) -> Option<Build> {
     let inactive_sets: Vec<_> = build
         .weapon_set
         .others()
@@ -939,13 +944,13 @@ pub(crate) fn apply_other_weapon_set_gem_bonuses(build: &Build, data: &BuildData
     if inactive_sets.is_empty() {
         return None;
     }
-    let here_memo = SelectionMemo::new(data);
+    let here_memo = SelectionMemo::with_affinities(data, affinities);
     let here = here_memo.scoped_to(build).gem_property_bonuses();
     let mut adjusted = build.clone();
     let mut any = false;
     for other_set in inactive_sets {
         let swapped = weapon_set_view(build, other_set, data);
-        let there_memo = SelectionMemo::new(data);
+        let there_memo = SelectionMemo::with_affinities(data, affinities);
         let there = there_memo.scoped_to(&swapped).gem_property_bonuses();
         for group in adjusted
             .socket_groups
@@ -1305,6 +1310,7 @@ mod kalandra_tests {
             rolled_defence: RolledDefence::default(),
             socketed: Vec::new(),
             parsed_stats: vec![],
+            mod_line_meta: Vec::new(),
         }
     }
 

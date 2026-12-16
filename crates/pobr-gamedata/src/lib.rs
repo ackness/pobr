@@ -867,6 +867,16 @@ impl GameData {
             Err(error) => Err(error),
         }
     }
+
+    /// Loads `base/jewel_tables.json` (raw physical jewel tables plus pre-resolved
+    /// affinity definitions). Returns `Ok(None)` when absent on older snapshots.
+    pub fn jewel_tables(&self) -> Result<Option<pobr_data::catalog::JewelTablesDef>, LoadError> {
+        let path = self.domain_path("jewel_tables.json");
+        if !self.file_exists(&path) {
+            return Ok(None);
+        }
+        self.load_json_at(path).map(Some)
+    }
 }
 
 /// The root of the repo's built-in data directory (`<workspace>/data`).

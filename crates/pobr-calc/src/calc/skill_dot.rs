@@ -183,6 +183,9 @@ pub struct SkillDotInputs {
     pub poison_dps: f64,
     /// Ignite DPS (same semantics as above).
     pub ignite_dps: f64,
+    /// Effective critical strike chance (fraction `0.0..=1.0`), used to admit
+    /// critical-only Culling Strike when every hit crits (`>= 1.0`).
+    pub crit_chance: f64,
 }
 
 /// The five dotIs* booleans (the keep/strip switches for dotCfg flags; vendor skillData `dotIs*`).
@@ -516,7 +519,7 @@ pub fn skill_dot_terms(
     } else {
         0.0
     };
-    let cull = cull_multiplier(db, enemy, cfg);
+    let cull = cull_multiplier_with_crit(db, enemy, cfg, inputs.crit_chance);
     let reservation = reservation_multiplier(enemy, cfg);
     let combined_dps = (inputs.base_dps + total_dot_dps) * cull * reservation;
 
@@ -544,15 +547,41 @@ pub fn skill_dot_terms(
 /// of a unique's Life), so the damage that kills it is the rest of its Life
 /// and the damage per second it takes is `100 / (100 − threshold)` times
 /// greater. "increased Culling Strike Threshold" raises the threshold.
-pub(crate) fn cull_multiplier(db: &ModDb, enemy: &ModDb, cfg: &CalcConfig) -> f64 {
-    cull_threshold_percent(db, enemy, cfg).map_or(1.0, |percent| 100.0 / (100.0 - percent))
+/// Also admits Critical-Strike-only Culling Strike (`CanCull` gated on
+/// `Condition:CriticalStrike`) when every hit crits (`crit_chance >= 1.0`).
+pub(crate) fn cull_multiplier_with_crit(
+    db: &ModDb,
+    enemy: &ModDb,
+    cfg: &CalcConfig,
+    crit_chance: f64,
+) -> f64 {
+    cull_threshold_percent_with_crit(db, enemy, cfg, crit_chance)
+        .map_or(1.0, |percent| 100.0 / (100.0 - percent))
 }
 
 /// The Life percentage at or below which the player's Culling Strike kills the
 /// enemy, or `None` when the hit cannot cull (or the threshold is not a
 /// percentage below 100).
 pub fn cull_threshold_percent(db: &ModDb, enemy: &ModDb, cfg: &CalcConfig) -> Option<f64> {
-    if !db.flag(cfg, "CanCull") {
+    cull_threshold_percent_with_crit(db, enemy, cfg, 0.0)
+}
+
+/// Like [`cull_threshold_percent`], also admitting Critical-Strike-only Culling
+/// Strike (`CanCull` gated on `Condition:CriticalStrike`) when every hit crits
+/// (`crit_chance >= 1.0`, as a `0.0..=1.0` fraction).
+pub fn cull_threshold_percent_with_crit(
+    db: &ModDb,
+    enemy: &ModDb,
+    cfg: &CalcConfig,
+    crit_chance: f64,
+) -> Option<f64> {
+    let can_cull = db.flag(cfg, "CanCull")
+        || (crit_chance >= 1.0 - 1e-9
+            && db.flag(
+                &cfg.clone().with_condition("CriticalStrike", true),
+                "CanCull",
+            ));
+    if !can_cull {
         return None;
     }
     let game = cfg.constants.game();

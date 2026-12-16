@@ -21,6 +21,7 @@ use pobr_data::catalog::buffs::BuffDef;
 use pobr_data::catalog::curse_priority::CursePriorityDef;
 use pobr_data::catalog::item_granted_skills::ItemGrantedSkillVariant;
 use pobr_data::catalog::jewel_radii::JewelRadiiDef;
+use pobr_data::catalog::jewel_tables::AffinityEntryDef;
 use pobr_data::catalog::local_mods::LocalModsDef;
 use pobr_data::catalog::tree::PassiveClass;
 use pobr_data::catalog::{
@@ -143,6 +144,13 @@ pub struct BuildData {
     /// equal to the JSON).
     pub jewel_radii: JewelRadiiDef,
     pub passive_jewels: pobr_data::catalog::passive_jewels::PassiveJewelData,
+    /// Resolved Affinity jewel definitions (`base/jewel_tables.json` -> `affinities`),
+    /// keyed by canonical Affinity ID (e.g. `"Lesser Impact Affinity"`).
+    pub affinities: BTreeMap<String, AffinityEntryDef>,
+    /// Reverse-lookup index from equipped item modifier text and base implicits
+    /// to game `Mods.ImplicitTags` filtered to Affinity tag names (built lazily
+    /// on the first build that equips an Affinity jewel).
+    pub affinity_mod_index: Arc<crate::calc_orchestrator::affinity::LazyAffinityModIndex>,
     /// Local mod allowlist (`overlay/local_mods.json`).
     /// Falls back to the built-in [`LocalModsDef::default`] when a data pack lacks this
     /// overlay file (a mirror that matches the JSON value-for-value, no behavior change).
@@ -695,7 +703,34 @@ impl BuildData {
         let cost_types = data.cost_types()?;
 
         let all_bases = data.base_items()?;
-        let intrinsic_weapon_damage = equipment::intrinsic_weapon_damage(data, &all_bases)?;
+        let mods = match data.mods() {
+            Ok(mods) => mods,
+            Err(LoadError::Io { source, .. }) if source.kind() == std::io::ErrorKind::NotFound => {
+                Vec::new()
+            }
+            Err(error) => return Err(error),
+        };
+        let intrinsic_weapon_damage =
+            equipment::intrinsic_weapon_damage_from_mods(&mods, &all_bases);
+        let (affinities, affinity_mod_index) = match data.jewel_tables()? {
+            Some(tables) if tables.affinities.is_some() => {
+                let affinity_tables = tables.affinities.expect("checked Some");
+                let index =
+                    crate::calc_orchestrator::affinity::LazyAffinityModIndex::from_game_data(
+                        data.clone(),
+                        &affinity_tables,
+                    );
+                let map = affinity_tables
+                    .entries
+                    .into_iter()
+                    .map(|entry| (entry.id.clone(), entry))
+                    .collect();
+                (map, Arc::new(index))
+            }
+            _ => (BTreeMap::new(), Arc::default()),
+        };
+        data.release_domain("jewel_tables.json");
+        drop(mods);
         let base_item_names = all_bases
             .iter()
             .map(|b| (b.id.clone(), b.name.clone()))
@@ -894,6 +929,8 @@ impl BuildData {
             constants: Arc::new(constants),
             jewel_radii,
             passive_jewels: data.passive_jewels()?.unwrap_or_default(),
+            affinities,
+            affinity_mod_index,
             local_mods,
             reservation_free_grant_bases,
             item_granted_skill_variants,
@@ -939,6 +976,8 @@ impl BuildData {
             constants: Arc::default(),
             jewel_radii: JewelRadiiDef::default(),
             passive_jewels: Default::default(),
+            affinities: BTreeMap::new(),
+            affinity_mod_index: Arc::default(),
             local_mods: LocalModsDef::default(),
             reservation_free_grant_bases: HashSet::new(),
             item_granted_skill_variants: Vec::new(),

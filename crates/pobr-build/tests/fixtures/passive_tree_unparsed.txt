@@ -20,7 +20,6 @@ node.12822	[Projectile|Projectiles] have 25% chance to [Fork] if you've dealt a 
 node.12876	Grants Skill: <underline>{Meditate}
 node.12882	Grants Skill: <underline>{Elemental Storm}
 node.12882	Trigger Elemental Storm on [Critical|Critical Hit] with [Spell|Spells]
-node.12906	Enemies are [Maim|Maimed] for 4 seconds after becoming [Pinned|Unpinned]
 node.13174	Grants Skill: <underline>{Demon Magus}
 node.13289	Grants Skill: <underline>{Kelari, the Tainted Sands}
 node.13524	Skills have a 15% chance to not consume [Glory]
@@ -37,7 +36,6 @@ node.14777	100% increased [StunThreshold|Stun Threshold] during [Empowered] [Att
 node.14777	[Empowered] [Attack|Attacks] have 50% increased [Stun] Buildup
 node.14799	Enemies you Kill inflict 20% of their [Decay] on another enemy within 3 metres
 node.1502	Remove a [Curse] after Channelling for 2 seconds
-node.15114	[Plant|Plants] have a 20% chance to immediately [Plant|Overgrow]
 node.15234	Gain added [Fire] [Attack] damage equal to 30% of thrown weapon's [Fire] damage
 node.15287	[Hit|Hits] ignore [Physical|Physical] Damage Reduction of [Pinned] Enemy Monsters
 node.15479	Consuming Redblade-Forged causes a Forged Mirage to [Echo] the [Strike]
@@ -96,7 +94,6 @@ node.23935	Enemies killed by your [Melee] [Totem|Totems] have a 10% chance to Ex
 node.24344	Skills that have consumed a [Charges|Frenzy Charge] [Gain] 15% of Damage as Extra [Lightning] Damage
 node.24387	20% increased Sand Disk Travel Distance
 node.24438	50% reduced duration of [Ignite|Ignites] inflicted on you while you have a [Totem]
-node.24491	[Invoke|Invocated] [Spell|Spells] have 40% chance to consume half as much [Energy]
 node.2516	[Spell|Spells] which do not already consume [Charges|Power Charges] consume a [Charges|Power Charge] if able to deal 40% more Damage
 node.25239	Grants Skill: <underline>{Demon Form}
 node.25653	Grants Skill: <underline>{Kelari's Judgement}
@@ -123,7 +120,6 @@ node.27779	Grant [ElementalArchon|Elemental Archon] to your [Minion|Minions] for
 node.28254	Bear Spirit gains [SpiritWalkerBearAura|Embrace of the Wild]
 node.28254	Central [Projectile] of Owl Feather-[Empowered] Skills leaves a trail of [SoaringGround|Soaring Ground]
 node.28254	Vivid Stags leap towards enemies
-node.28272	20% increased Skill Effect Duration for [Plant|Plant] Skills
 node.28329	[Fragment] Skills fire 3 additional [Projectile|Projectiles] if no [Fragment|Fragments] have been triggered [Recently]
 node.28745	Grants Skill: <underline>{Apocalypse}
 node.29066	[Ignite|Ignites] you inflict [AilmentSpread|spread] to other Enemies that
@@ -144,10 +140,8 @@ node.326	8% increased [Attack] Area of Effect while wielding a [Quarterstaff]
 node.32655	[CullingStrike|Culling Strike] against Beasts while your [Companion] is in your [Presence]
 node.32705	Grants Skill: <underline>{Navira, the Last Mirage}
 node.32905	Non-Keystone Passive Skills in Medium Radius of allocated Keystone Passive Skills can be allocated without being connected to your tree
-node.33093	4% increased Cast Speed for each different [Spell] you've Cast in the last eight seconds
 node.33229	Lose 1 [Defiler] when you take [Physical] Damage from a [Hit]
 node.33229	Take -150 Physical Damage from Hits while you have [Defiler]
-node.338	[Invoke|Invocated] skills have 30% increased Maximum [Energy]
 node.33852	5% reduced Movement Speed Penalty from using Cold Skills while moving
 node.34207	Grants Skill: <underline>{Ruzhan, the Blazing Sword}
 node.34313	Damage of Enemies [Hit|Hitting] you is [Unlucky]
@@ -163,7 +157,6 @@ node.3605	Grants Skill: <underline>{Time Snap}
 node.36085	Recover 2% of maximum Mana on kill against enemies affected by [NecroticPoison|Necrotic Poison]
 node.36109	Grants Skill: <underline>{Kelari's Malediction}
 node.3663	The next [Fire] [Spell] you cast yourself after using a [Warcry] is [AncestralBoost|Ancestrally Boosted]
-node.36630	10% chance for [Attack|Attacks] to [Maim|Maim] on [Hit] against [Bleeding|Bleeding] Enemies
 node.36659	You can [ArmourOverbreak|Break Enemy Armour to below 0]
 node.36659	[ArmourBreak|Fully Broken Armour] you inflict increases all Damage Taken from [Hit|Hits] instead
 node.36891	Non-[Rarity|Unique] Time-Lost [Jewel|Jewels] have 40% increased radius
@@ -230,7 +223,6 @@ node.43592	5% increased Sand Disk Travel Distance
 node.4367	Dodging can expend up to 3 Owl Feathers, granting Primal Bounty 100% more
 node.4367	Gain Owl Feathers 50% faster
 node.4367	[Empowered|Empowerment] effect per additional Feather expended
-node.44005	6% increased Cast Speed for each different [Spell] you've Cast in the last eight seconds
 node.44322	You [Recoup] 10% of damage taken by your [Shade|Shades] as Life
 node.4447	Enemies [Pinned] by you cannot deal [Critical|Critical Hits]
 node.44573	Skills lose [Combo] 20% slower
@@ -261,7 +253,6 @@ node.48925	8% increased Skill Effect Duration per Enemy you've [Freeze|Frozen] i
 node.4914	Remove [Chill] on you when you use a Mana [Flask]
 node.49189	[Remnant|Remnants] you create reappear once, 3 seconds after being collected
 node.49467	You have [Onslaught] while at maximum [Satiated]
-node.49473	5% chance for [Attack|Attacks] to [Maim|Maim] on [Hit] against [Bleeding|Bleeding] Enemies
 node.49769	7% chance to Avoid Death from [Hit|Hits]
 node.49819	1% Increased [Blind|Blind] Effect per [Darkness|Darkness] spent in the last 8 seconds up to 30%
 node.49819	1% Increased [Chaos|Chaos] Damage per [Darkness|Darkness] spent in the last 8 seconds up to 30%
@@ -336,13 +327,11 @@ node.61983	[Adaptation|Adaptations] have a duration of 5 seconds
 node.62321	Gain added [Lightning] [Attack] damage equal to 30% of thrown weapon's [Lightning] damage
 node.62609	Your [Totem|Totems] grant [Onslaught] to allies in their [Presence] if they have been Summoned for 4 seconds
 node.62743	Grants Skill: <underline>{Wild Protector}
-node.62804	10% increased Life Recovery rate per 5% missing Unreserved Life
 node.63086	5% increased [BuffMagnitude|Magnitude] of [Bleeding] for each time you have [Hit] an Enemy [Recently], up to 50%
 node.63282	[Darkness] [Remnant|Remnants] you create also grant 5 [Shadowcloak]
 node.63451	Gain an [Charges|Endurance Charge] when you [HeavyStun|Heavy Stun] a [Rarity|Rare or Unique] Enemy
 node.63541	Prevent +15% of Damage from [Deflect|Deflected] [Critical] [Hit|Hits]
 node.64031	Grants Skill: <underline>{Unbound Avatar}
-node.64327	Your [HeavyStunPlayer|Heavy Stun] buildup empties 50% faster
 node.64591	Grants Skill: <underline>{Ruzhan's Gambit}
 node.64770	You cannot be [Electrocute|Electrocuted]
 node.65256	[Hazard|Hazards] gain 25% [CriticalDamageBonus|Critical Damage Bonus] per second while armed, up to 100%
@@ -360,7 +349,6 @@ node.8273	25% chance on [Consume|Consuming] a [Shock] on an Enemy to reapply it
 node.8415	Grants Skill: <underline>{Life Remnants}
 node.8827	Skills used while [ReadyStance|Readied] have 30% increased amount [Leech|Leeched]
 node.8916	Enemies you [HeavyStun|Heavy Stun] while [Shapeshift|Shapeshifted] are [Intimidate|Intimidated] for 6 seconds
-node.9009	20% increased Skill Effect Duration for [Plant|Plant] Skills
 node.9029	Targets you [Electrocute] are [Shock|Shocked]
 node.9029	[Lightning] damage from [Hit|Hits] [Contributes] to [Electrocute|Electrocution] Buildup
 node.9029	[Lightning] damage from [Hit|Hits] does not [Contributes|Contribute] to [Shock|Shock] Chance

@@ -39,6 +39,7 @@ fn with_the_bonus(build: Build) -> Build {
             rolled_defence: RolledDefence::default(),
             socketed: Vec::new(),
             parsed_stats: vec![],
+            mod_line_meta: Vec::new(),
         },
     )
 }
@@ -93,6 +94,7 @@ fn gear(base: &str, corrupted: bool, counts_them: bool) -> Item {
         rolled_defence: RolledDefence::default(),
         socketed: Vec::new(),
         parsed_stats: vec![],
+        mod_line_meta: Vec::new(),
     }
 }
 

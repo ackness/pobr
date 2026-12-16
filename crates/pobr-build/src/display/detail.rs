@@ -592,6 +592,26 @@ pub fn source_names(stat: &str) -> Vec<String> {
             "CannotGainLife",
             "CannotRecoverLifeOutsideLeech",
         ],
+        "CompanionRevivalLifeRecovery" => &[
+            "CompanionRevivalLifeRecoveryPercent",
+            "CannotGainLife",
+            "CannotRecoverLifeOutsideLeech",
+        ],
+        "LowLifeTriggerLifeRecovery" => &[
+            "LowLifeTriggerLifeRecoveryPercent",
+            "CannotGainLife",
+            "CannotRecoverLifeOutsideLeech",
+        ],
+        "ComboExpendedLifeRecovery" => &[
+            "ComboExpendedLifeRecoveryPercent",
+            "CannotGainLife",
+            "CannotRecoverLifeOutsideLeech",
+        ],
+        "DeflectEvasionLifeRecovery" => &[
+            "DeflectEvasionLifeRecoveryPercent",
+            "CannotGainLife",
+            "CannotRecoverLifeOutsideLeech",
+        ],
         "GloryPerSecondAfterLifeFlask" => &["GloryPerSecondAfterLifeFlask", "GloryGeneration"],
         "GloryPerBoostedSkill" => &["GloryPerBoostedSkill", "GloryGeneration"],
         "GloryGenerationModifier" => &["GloryGeneration"],
@@ -833,6 +853,7 @@ pub fn source_names(stat: &str) -> Vec<String> {
             if stat == format!("{resource}{suffix}Cost") {
                 let mut names = vec![
                     "HasNoCost".into(),
+                    "IgnoreUpfrontCosts".into(),
                     "Cost".into(),
                     "SupportManaMultiplier".into(),
                     "HybridManaAndLifeCost_Life".into(),

@@ -314,6 +314,7 @@ mod tests {
             },
             socketed: vec!["Iron Rune".into()],
             parsed_stats: vec![],
+            mod_line_meta: Vec::new(),
         }
     }
 

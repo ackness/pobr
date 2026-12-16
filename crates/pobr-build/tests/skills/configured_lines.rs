@@ -371,6 +371,7 @@ fn a_gem_bonus_on_a_passive_node_is_counted_and_not_reported_as_dropped() {
                 rolled_defence: RolledDefence::default(),
                 socketed: Vec::new(),
                 parsed_stats: vec![],
+                mod_line_meta: Vec::new(),
             },
         )
     };

@@ -1299,15 +1299,15 @@ fn instantiate_mod_def(
     {
         let mut tag = tag.instantiate(captures)?;
         // Inside an EnemyModifier payload, bare Condition tags (excluding
-        // view gates like Effective/Combat) describe the enemy's own state,
-        // which PoBR stores under the `Enemy<Var>` namespace.
+        // view gates like Effective/Combat and the per-hit CriticalStrike leg)
+        // describe the enemy's own state, which PoBR stores under `Enemy<Var>`.
         if in_enemy_modifier
             && let ModTag::Condition {
                 ref mut var,
                 actor: None,
                 ..
             } = tag
-            && !matches!(var.as_str(), "Effective" | "Combat")
+            && !matches!(var.as_str(), "Effective" | "Combat" | "CriticalStrike")
         {
             *var = normalize_enemy_cond_var(var);
         }

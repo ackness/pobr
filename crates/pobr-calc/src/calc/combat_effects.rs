@@ -46,24 +46,18 @@ fn player_broke_armour(env: &Env) -> bool {
             .is_some_and(|age| age < super::armour_break::duration(env))
 }
 
-/// Punctured Lung (maim_enemy_on_full_armour_break) applies Maim once
-/// when the player fully breaks Armour. The Maim keyword reduces Evasion
-/// Rating by 15% for four seconds (BuffDefinitions.maim; KeywordPopups.Maim).
-pub(super) fn apply_maim_on_armour_break(env: &mut Env) {
+fn apply_enemy_maim_from(env: &mut Env, flag_name: &str) {
     let player = &env.player.mod_db;
     let enemy = &env.enemy.mod_db;
     let cfg = &env.cfg;
-    if player_broke_armour(env)
-        && super::armour_break::configured_age(env)
-            .is_some_and(|age| age < super::effect_views::MAIM_BASE_DURATION)
-        && player.flag(cfg, "MaimOnFullArmourBreak")
+    if player.flag(cfg, flag_name)
         && !player.flag(cfg, "CannotMaim")
         && !enemy.flag(cfg, "MaimImmune")
         && !enemy
             .named("Evasion")
             .any(|modifier| modifier.source.as_deref() == Some("Maim"))
     {
-        let origin = player.flag_source(cfg, "MaimOnFullArmourBreak").cloned();
+        let origin = player.flag_source(cfg, flag_name).cloned();
         let maim = Modifier::number("Evasion", ModType::Inc, -15.0).with_source("Maim");
         env.enemy.mod_db.add_mod(match origin {
             Some(origin) => {
@@ -73,6 +67,83 @@ pub(super) fn apply_maim_on_armour_break(env: &mut Env) {
         });
         env.cfg.set_pass_condition(PassCondition::EnemyMaimed, true);
     }
+}
+
+/// Punctured Lung (maim_enemy_on_full_armour_break) applies Maim once
+/// when the player fully breaks Armour. The Maim keyword reduces Evasion
+/// Rating by 15% for four seconds (BuffDefinitions.maim; KeywordPopups.Maim).
+pub(super) fn apply_maim_on_armour_break(env: &mut Env) {
+    if player_broke_armour(env)
+        && super::armour_break::configured_age(env)
+            .is_some_and(|age| age < super::effect_views::MAIM_BASE_DURATION)
+    {
+        apply_enemy_maim_from(env, "MaimOnFullArmourBreak");
+    }
+}
+
+/// `enemies_are_maimed_for_x_seconds_after_becoming_unpinned`: applies Maim
+/// when the user configures that the enemy recently became Unpinned.
+pub(super) fn apply_maim_after_unpinned(env: &mut Env) {
+    if env.cfg.mode_effective
+        && (env.cfg.condition("EnemyBecameUnpinnedRecently")
+            || env
+                .player
+                .mod_db
+                .flag(&env.cfg, "Condition:EnemyBecameUnpinnedRecently"))
+    {
+        apply_enemy_maim_from(env, "MaimAfterUnpinned");
+    }
+}
+
+/// Covered in Ash (`KeywordPopups.CoverInAsh`, `BuffDefinitions.cover_in_ash`,
+/// `GameConstants.CoveredInAshFlammabilityOnSelfToApply = 100`):
+/// increases Flammability magnitude inflicted on the target by 100%.
+pub(super) fn apply_covered_in_ash(env: &mut Env) {
+    if !env.cfg.mode_effective {
+        return;
+    }
+    let from_config =
+        env.player
+            .mod_db
+            .sum_by_name(ModType::Base, &env.cfg, &["CoveredInAshEffect"])
+            > 0.0;
+    let from_enemy_flag = env.enemy.mod_db.flag(&env.cfg, "Condition:CoveredInAsh");
+    if !from_config && !from_enemy_flag {
+        return;
+    }
+    env.cfg
+        .conditions
+        .insert("EnemyCoveredInAsh".to_string(), true);
+    if env
+        .enemy
+        .mod_db
+        .named("SelfIgniteChance")
+        .any(|modifier| modifier.source.as_deref() == Some("Covered in Ash"))
+    {
+        return;
+    }
+    let origin = if from_config {
+        env.player
+            .mod_db
+            .named("CoveredInAshEffect")
+            .find(|m| m.matches(&env.cfg))
+            .and_then(|m| m.origin.clone())
+    } else {
+        env.enemy
+            .mod_db
+            .flag_source(&env.cfg, "Condition:CoveredInAsh")
+            .cloned()
+    };
+    let debuff =
+        Modifier::number("SelfIgniteChance", ModType::Inc, 100.0).with_source("Covered in Ash");
+    env.enemy.mod_db.add_mod(match origin {
+        Some(origin) => debuff.with_origin(
+            origin
+                .with_stat("SelfIgniteChance")
+                .with_mod_type(ModType::Inc),
+        ),
+        None => debuff,
+    });
 }
 
 fn is_proxy_skill(cfg: &CalcConfig) -> bool {

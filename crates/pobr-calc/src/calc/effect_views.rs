@@ -31,10 +31,11 @@ use super::{Env, OutputTable};
 /// against Magic monsters is doubled.
 pub const ARMOUR_BREAK_VS_NORMAL: f64 = 3.0;
 pub const ARMOUR_BREAK_VS_MAGIC: f64 = 2.0;
-/// KeywordPopups Daze, Maim and Blind base durations, in seconds.
+/// KeywordPopups Daze, Maim, Blind and Cover in Ash base durations, in seconds.
 pub const DAZE_BASE_DURATION: f64 = 8.0;
 pub const MAIM_BASE_DURATION: f64 = 4.0;
 pub const BLIND_BASE_DURATION: f64 = 4.0;
+pub const COVER_IN_ASH_BASE_DURATION: f64 = 4.0;
 /// GameConstants `BaseMaximumInfusionCount`.
 pub const BASE_MAXIMUM_INFUSIONS: f64 = 3.0;
 /// 1.0 GameConstants `ImpaleMaximumStacks`.
@@ -192,8 +193,8 @@ pub struct EffectTerms {
     pub sunder_armour_chance: f64,
     /// Corrupted Blood from one landed hit before the enemy's storage limit.
     pub corrupted_blood_per_hit: f64,
-    /// Daze, Maim and Blind, in [`DEBUFFS`] order.
-    pub uptime: [DebuffUptimeTerms; 3],
+    /// Daze, Maim, Blind and Covered in Ash, in [`DEBUFFS`] order.
+    pub uptime: [DebuffUptimeTerms; 4],
     /// Sand in the Eyes reflects a successful hit's Blind, without a second roll.
     pub self_blind_chance_on_hit: f64,
     /// Fire, Cold and Lightning maximum Infusions (base + added).
@@ -370,8 +371,8 @@ pub type DebuffView = (
     Option<&'static str>,
 );
 
-/// Uptime views for Daze, Maim and Blind.
-pub const DEBUFFS: [DebuffView; 3] = [
+/// Uptime views for Daze, Maim, Blind and Covered in Ash.
+pub const DEBUFFS: [DebuffView; 4] = [
     (
         "DazeUptime",
         "DazeChance",
@@ -395,6 +396,14 @@ pub const DEBUFFS: [DebuffView; 3] = [
         BLIND_BASE_DURATION,
         "CannotBlind",
         Some("BlindImmune"),
+    ),
+    (
+        "CoveredInAshUptime",
+        "CoverInAshChance",
+        Some("CoverInAshDuration"),
+        COVER_IN_ASH_BASE_DURATION,
+        "CannotCoverInAsh",
+        None,
     ),
 ];
 
@@ -708,7 +717,7 @@ fn armour_break_terms(
     }
 }
 
-fn uptime_terms(env: &Env, hit_rate: f64) -> [DebuffUptimeTerms; 3] {
+fn uptime_terms(env: &Env, hit_rate: f64) -> [DebuffUptimeTerms; 4] {
     let db = &env.player.mod_db;
     let enemy = &env.enemy.mod_db;
     let cfg = hit_cfg(&env.cfg);
@@ -717,6 +726,12 @@ fn uptime_terms(env: &Env, hit_rate: f64) -> [DebuffUptimeTerms; 3] {
             env.player.output.daze_chance
         } else {
             base(db, &cfg, chance).clamp(0.0, 100.0)
+        };
+        let base_duration = if id == "CoveredInAshUptime" {
+            let custom = db.max_of_by_name(ModType::Base, &cfg, &["CoverInAshDurationBase"]);
+            if custom > 0.0 { custom } else { base_duration }
+        } else {
+            base_duration
         };
         DebuffUptimeTerms {
             chance,

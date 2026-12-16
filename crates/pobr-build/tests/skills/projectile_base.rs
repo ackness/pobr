@@ -171,6 +171,7 @@ fn item_additions_keep_the_native_total_or_the_default_base() {
         rolled_defence: RolledDefence::default(),
         socketed: vec![],
         parsed_stats: vec![],
+        mod_line_meta: Vec::new(),
     };
     for (intrinsic, expected) in [(Some(4.0), 6.0), (None, 3.0)] {
         let mut data = data(intrinsic);

@@ -494,6 +494,186 @@
       "visibility": { "if_cond": ["KillingBlowIsCritical"] },
       "verified": true,
       "effects": [{ "target": "player", "name": "Condition:KillingBlowIsCritical", "mod_type": "FLAG", "value_bool": true }]
+    },
+    {
+      "var": "conditionOnCursedGround",
+      "input_type": "check",
+      "section": "When In Combat",
+      "label": "Are you on Cursed Ground?",
+      "tooltip": "Explicit snapshot that you are standing on Cursed Ground.",
+      "visibility": { "if_cond": ["OnCursedGround"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Condition:OnCursedGround", "mod_type": "FLAG", "value_bool": true }]
+    },
+    {
+      "var": "conditionFrozenEnemyPast8Seconds",
+      "input_type": "check",
+      "section": "When In Combat",
+      "label": "Have you Frozen a target in the past 8 seconds?",
+      "tooltip": "You Froze an enemy in the past 8 seconds. Checking Frozen an enemy Recently also implies this.",
+      "visibility": { "if_cond": ["FrozenEnemyPast8Seconds"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Condition:FrozenEnemyPast8Seconds", "mod_type": "FLAG", "value_bool": true }]
+    },
+    {
+      "var": "conditionDeflectedHitRecently",
+      "input_type": "check",
+      "section": "When In Combat",
+      "label": "Have you Deflected a Hit Recently?",
+      "tooltip": "You Deflected an enemy hit in the past 4 seconds.",
+      "visibility": { "if_cond": ["DeflectedHitRecently"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Condition:DeflectedHitRecently", "mod_type": "FLAG", "value_bool": true }]
+    },
+    {
+      "var": "conditionCulledEnemyRecently",
+      "input_type": "check",
+      "section": "When In Combat",
+      "label": "Have you Culled an enemy Recently?",
+      "tooltip": "You killed an enemy with Culling Strike in the past 4 seconds.",
+      "visibility": { "if_cond": ["CulledEnemyRecently"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Condition:CulledEnemyRecently", "mod_type": "FLAG", "value_bool": true }]
+    },
+    {
+      "var": "conditionSpentFullManaPast8Seconds",
+      "input_type": "check",
+      "section": "When In Combat",
+      "label": "Spent 100% of maximum Mana in the past 8 seconds?",
+      "tooltip": "You have spent a total of 100% of your maximum Mana within the past 8 seconds.",
+      "visibility": { "if_cond": ["SpentFullManaPast8Seconds"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Condition:SpentFullManaPast8Seconds", "mod_type": "FLAG", "value_bool": true }]
+    },
+    {
+      "var": "conditionStoppedSprintingAfter4SecondsRecently",
+      "input_type": "check",
+      "section": "When In Combat",
+      "label": "Stopped Sprinting Recently after 4+ seconds?",
+      "tooltip": "You stopped Sprinting within the past 4 seconds after Sprinting for at least 4 seconds.",
+      "visibility": { "if_cond": ["StoppedSprintingAfter4SecondsRecently"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Condition:StoppedSprintingAfter4SecondsRecently", "mod_type": "FLAG", "value_bool": true }]
+    },
+    {
+      "var": "multiplierAttacksUsedRecently",
+      "input_type": "count_allow_zero",
+      "section": "When In Combat",
+      "label": "Attacks used Recently",
+      "tooltip": "Number of Attacks you used in the past 4 seconds.",
+      "visibility": { "if_mult": ["AttacksUsedRecently"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Multiplier:AttacksUsedRecently", "mod_type": "BASE", "value": { "kind": "input" } }]
+    },
+    {
+      "var": "multiplierUniqueSpellsCastPast8Seconds",
+      "input_type": "count_allow_zero",
+      "section": "When In Combat",
+      "label": "Different Spells cast in the past 8 seconds",
+      "tooltip": "Count of distinct Spell skills you cast in the past 8 seconds.",
+      "visibility": { "if_mult": ["UniqueSpellsCastPast8Seconds"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Multiplier:UniqueSpellsCastPast8Seconds", "mod_type": "BASE", "value": { "kind": "input" } }]
+    },
+    {
+      "var": "multiplierCooldownSkillsUsedRecently",
+      "input_type": "count_allow_zero",
+      "section": "When In Combat",
+      "label": "Different Cooldown Skills used Recently",
+      "tooltip": "Count of distinct Skills with a Cooldown you used in the past 4 seconds.",
+      "visibility": { "if_mult": ["CooldownSkillsUsedRecently"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Multiplier:CooldownSkillsUsedRecently", "mod_type": "BASE", "value": { "kind": "input" } }]
+    },
+    {
+      "var": "multiplierSkillsOnCooldown",
+      "input_type": "count_allow_zero",
+      "section": "When In Combat",
+      "label": "Different Skills currently on Cooldown",
+      "tooltip": "Count of distinct Skills currently on Cooldown.",
+      "visibility": { "if_mult": ["SkillsOnCooldown"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Multiplier:SkillsOnCooldown", "mod_type": "BASE", "value": { "kind": "input" } }]
+    },
+    {
+      "var": "multiplierLightningDamageTakenFromHitsRecently",
+      "input_type": "count_allow_zero",
+      "section": "When In Combat",
+      "label": "Lightning Damage taken from Hits Recently",
+      "tooltip": "Total Lightning Damage taken from enemy Hits in the past 4 seconds.",
+      "visibility": { "if_mult": ["LightningDamageTakenFromHitsRecently"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Multiplier:LightningDamageTakenFromHitsRecently", "mod_type": "BASE", "value": { "kind": "input" } }]
+    },
+    {
+      "var": "multiplierMissingLifePercent",
+      "input_type": "count_allow_zero",
+      "section": "When In Combat",
+      "label": "Missing Unreserved Life (%)",
+      "tooltip": "Percentage of Unreserved Life currently missing (0–100%). Does not change maximum Life.",
+      "visibility": { "if_mult": ["MissingLifePercent"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Multiplier:MissingLifePercent", "mod_type": "BASE", "value": { "kind": "input" } }]
+    },
+    {
+      "var": "multiplierMissingManaPercent",
+      "input_type": "count_allow_zero",
+      "section": "When In Combat",
+      "label": "Missing Mana (%)",
+      "tooltip": "Percentage of maximum Mana currently missing (0–100%). Does not change maximum Mana.",
+      "visibility": { "if_mult": ["MissingManaPercent"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Multiplier:MissingManaPercent", "mod_type": "BASE", "value": { "kind": "input" } }]
+    },
+    {
+      "var": "multiplierMissingEnergyShieldPercent",
+      "input_type": "count_allow_zero",
+      "section": "When In Combat",
+      "label": "Missing Energy Shield (%)",
+      "tooltip": "Percentage of maximum Energy Shield currently missing (0–100%). Does not change maximum Energy Shield.",
+      "visibility": { "if_mult": ["MissingEnergyShieldPercent"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Multiplier:MissingEnergyShieldPercent", "mod_type": "BASE", "value": { "kind": "input" } }]
+    },
+    {
+      "var": "multiplierEnemyChilledByYouSeconds",
+      "input_type": "count_allow_zero",
+      "section": "For Effective DPS",
+      "label": "Total seconds you have Chilled this enemy",
+      "tooltip": "Count full seconds of Chill from you on this enemy. Overlapping Chills count once. Caps at 10% increased Damage taken.",
+      "visibility": { "if_mult": ["EnemyChilledByYouSeconds"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Multiplier:EnemyChilledByYouSeconds", "mod_type": "BASE", "value": { "kind": "input" } }]
+    },
+    {
+      "var": "conditionAttacking",
+      "input_type": "check",
+      "section": "When In Combat",
+      "label": "Are you Attacking?",
+      "tooltip": "Explicit combat snapshot that you are currently performing an Attack.",
+      "visibility": { "if_cond": ["Attacking"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Condition:Attacking", "mod_type": "FLAG", "value_bool": true }]
+    },
+    {
+      "var": "conditionNextSpellIgnoresUpfrontCosts",
+      "input_type": "check",
+      "section": "When In Combat",
+      "label": "Does your next self-cast Spell ignore upfront Costs?",
+      "tooltip": "Set this to evaluate the periodic free-cast window for a Spell you cast yourself. Waives upfront skill costs without waiving ongoing drain or Spirit reservation.",
+      "visibility": { "if_cond": ["NextSpellIgnoresUpfrontCosts"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Condition:NextSpellIgnoresUpfrontCosts", "mod_type": "FLAG", "value_bool": true }]
+    },
+    {
+      "var": "conditionEnemyBecameUnpinnedRecently",
+      "input_type": "check",
+      "section": "For Effective DPS",
+      "label": "Did the enemy become Unpinned in the past 4 seconds?",
+      "tooltip": "Set this if the enemy became Unpinned within the Maim window. With the modifier active, the enemy is Maimed (-15% Evasion Rating) in effective mode.",
+      "visibility": { "if_flag": ["MaimAfterUnpinned"] },
+      "verified": true,
+      "effects": [{ "target": "player", "name": "Condition:EnemyBecameUnpinnedRecently", "mod_type": "FLAG", "value_bool": true }]
     }
   ]
 }

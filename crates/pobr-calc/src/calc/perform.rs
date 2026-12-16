@@ -1838,8 +1838,12 @@ fn fill_crossbow_reload(env: &mut Env) {
 /// present) is preferred, otherwise the single-stack expected DPS. With no skill DoT and no
 /// ailment DoT, the output is all zero and the contract fields stay at their neutral Default.
 fn fill_skill_dot_stage(env: &mut Env) {
-    env.player.output.cull_multiplier =
-        super::skill_dot::cull_multiplier(&env.player.mod_db, &env.enemy.mod_db, &env.cfg);
+    env.player.output.cull_multiplier = super::skill_dot::cull_multiplier_with_crit(
+        &env.player.mod_db,
+        &env.enemy.mod_db,
+        &env.cfg,
+        env.player.output.crit_chance,
+    );
     env.player.output.reservation_dps_multiplier =
         super::skill_dot::reservation_multiplier(&env.enemy.mod_db, &env.cfg);
     if no_trigger_events(env) {
@@ -2084,6 +2088,7 @@ pub fn skill_dot_terms(env: &Env) -> super::skill_dot::SkillDotTerms {
             .get("CombinedIgniteDPS")
             .copied()
             .unwrap_or_else(|| pick(out.ignite_stacked_dps, out.ignite_dps)),
+        crit_chance: out.crit_chance,
     };
     super::skill_dot::skill_dot_terms(&env.player.mod_db, &env.enemy.mod_db, &env.cfg, &inputs)
 }

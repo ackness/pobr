@@ -204,6 +204,7 @@ impl ParsedItem<'_> {
             rolled_defence: RolledDefence::default(),
             socketed: Vec::new(),
             parsed_stats: Vec::new(),
+            mod_line_meta: Vec::new(),
         };
         let mut resistance_rolls = Vec::new();
         let crafted = self.lines.iter().any(|line| line.text == "Crafted: true");
@@ -243,6 +244,31 @@ impl ParsedItem<'_> {
                     continue;
                 }
                 let (body, is_enchant) = strip_enchant_marker(line);
+                let mut line_crafted = false;
+                let mut line_enchant = false;
+                let mut line_rune = false;
+                let mut line_desecrated = false;
+                let mut line_fractured = false;
+                let mut line_tags: Vec<String> = Vec::new();
+                for (tag, _) in leading_annotations(line) {
+                    match tag {
+                        "crafted" => line_crafted = true,
+                        "enchant" => line_enchant = true,
+                        "rune" => line_rune = true,
+                        "desecrated" => line_desecrated = true,
+                        "fractured" => line_fractured = true,
+                        _ => {
+                            if let Some(tags) = tag.strip_prefix("tags:") {
+                                for t in tags.split(',') {
+                                    let t = t.trim();
+                                    if !t.is_empty() {
+                                        line_tags.push(t.to_ascii_lowercase());
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 let text = strip_pob_annotations(body);
                 let range = annotation(line, "range")
                     .and_then(|value| value.parse::<f64>().ok())
@@ -257,24 +283,42 @@ impl ParsedItem<'_> {
                 if !implicit
                     && !is_enchant
                     && (crafted || text != roll)
-                    && leading_annotations(line).any(|(tag, _)| {
-                        tag.strip_prefix("tags:").is_some_and(|tags| {
-                            tags.split(',')
-                                .any(|t| t.trim().eq_ignore_ascii_case("resistance"))
-                        })
-                    })
+                    && line_tags
+                        .iter()
+                        .any(|t| t.eq_ignore_ascii_case("resistance"))
                     && !line.contains("{unscalable}")
                     && !text.starts_with("Grants Skill:")
                 {
                     resistance_rolls.push(item.modifier_texts.len());
                 }
                 let text = roll;
-                if is_enchant {
-                    item.enchant_texts.push(text);
+                let section = if is_enchant {
+                    item.enchant_texts.push(text.clone());
+                    pobr_data::item::ItemModSectionKind::Enchant
                 } else if implicit {
-                    item.implicit_texts.push(text);
+                    item.implicit_texts.push(text.clone());
+                    pobr_data::item::ItemModSectionKind::Implicit
                 } else {
-                    item.modifier_texts.push(text);
+                    item.modifier_texts.push(text.clone());
+                    pobr_data::item::ItemModSectionKind::Explicit
+                };
+                if line_crafted
+                    || line_enchant
+                    || line_rune
+                    || line_desecrated
+                    || line_fractured
+                    || !line_tags.is_empty()
+                {
+                    item.mod_line_meta.push(pobr_data::item::ItemModLineMeta {
+                        section,
+                        text,
+                        crafted: line_crafted,
+                        enchant: line_enchant,
+                        rune: line_rune,
+                        desecrated: line_desecrated,
+                        fractured: line_fractured,
+                        tags: line_tags,
+                    });
                 }
             }
         }
@@ -287,9 +331,16 @@ impl ParsedItem<'_> {
                 .sum();
             if percent > 0 {
                 for index in resistance_rolls {
-                    let text = &mut item.modifier_texts[index];
-                    if resistance_magnitude(text).is_none() {
-                        *text = crate::local::scale_magnitude(text, percent);
+                    let old_text = item.modifier_texts[index].clone();
+                    if resistance_magnitude(&old_text).is_none() {
+                        let scaled = crate::local::scale_magnitude(&old_text, percent);
+                        item.modifier_texts[index] = scaled.clone();
+                        if let Some(meta) = item.mod_line_meta.iter_mut().find(|meta| {
+                            meta.section == pobr_data::item::ItemModSectionKind::Explicit
+                                && meta.text == old_text
+                        }) {
+                            meta.text = scaled;
+                        }
                     }
                 }
             }
@@ -727,5 +778,61 @@ mod tests {
             assert_eq!(parsed.rolled_defence.ward, Some(207.0), "{headers}");
             assert!(parsed.modifier_texts.is_empty(), "{headers}");
         }
+    }
+
+    #[test]
+    fn mod_line_meta_preserves_crafted_rune_desecrated_and_tags() {
+        use pobr_data::item::ItemModSectionKind;
+
+        let xml_raw = "Rarity: RARE\nBeast Goad\nVaal Greaves\nImplicits: 2\n\
+            {enchant}{rune}5% increased Movement Speed\n\
+            {enchant}{rune}Bonded: 10% increased Cooldown Recovery Rate\n\
+            {fractured}64% increased Armour\n\
+            {desecrated}+13% to Cold and Chaos Resistances\n\
+            {tags:cold,resistance}{crafted}+34% to Cold Resistance\n\
+            +126 to maximum Life";
+        let item = parse_pob_xml_item(xml_raw).expect("parse PoB XML item");
+        assert_eq!(
+            item.enchant_texts,
+            [
+                "5% increased Movement Speed",
+                "Bonded: 10% increased Cooldown Recovery Rate",
+                "+34% to Cold Resistance",
+            ]
+        );
+        let crafted = item
+            .mod_line_meta
+            .iter()
+            .find(|m| m.text == "+34% to Cold Resistance")
+            .expect("crafted metadata");
+        assert_eq!(crafted.section, ItemModSectionKind::Enchant);
+        assert!(crafted.crafted);
+        assert!(!crafted.rune);
+        assert!(!crafted.enchant);
+        assert_eq!(crafted.tags, ["cold", "resistance"]);
+
+        let rune = item
+            .mod_line_meta
+            .iter()
+            .find(|m| m.text == "5% increased Movement Speed")
+            .expect("rune metadata");
+        assert_eq!(rune.section, ItemModSectionKind::Enchant);
+        assert!(rune.rune && rune.enchant && !rune.crafted);
+
+        let desecrated = item
+            .mod_line_meta
+            .iter()
+            .find(|m| m.text == "+13% to Cold and Chaos Resistances")
+            .expect("desecrated metadata");
+        assert_eq!(desecrated.section, ItemModSectionKind::Explicit);
+        assert!(desecrated.desecrated);
+
+        let fractured = item
+            .mod_line_meta
+            .iter()
+            .find(|m| m.text == "64% increased Armour")
+            .expect("fractured metadata");
+        assert_eq!(fractured.section, ItemModSectionKind::Explicit);
+        assert!(fractured.fractured);
     }
 }

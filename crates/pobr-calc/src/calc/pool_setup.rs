@@ -197,9 +197,15 @@ pub fn build_pool_state(
     } else {
         0.0
     };
+    let periodic_guard = if cfg.mode_combat {
+        db.max_of_by_name(ModType::Base, cfg, &["PeriodicGuard"])
+    } else {
+        0.0
+    };
     let granted_guard = charm_guard
         .max(olroth_guard)
         .max(current)
+        .max(periodic_guard)
         .clamp(0.0, super::utility::guard_cap(db, cfg, base.max_life).1);
     if granted_guard > 0.0 && granted_guard >= guard_shared {
         guard_shared = granted_guard;

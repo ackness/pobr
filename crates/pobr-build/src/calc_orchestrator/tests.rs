@@ -51,6 +51,7 @@ mod ring3_tests {
             rolled_defence: RolledDefence::default(),
             socketed: Vec::new(),
             parsed_stats: vec![],
+            mod_line_meta: Vec::new(),
         }
     }
 
@@ -184,6 +185,7 @@ fn life_item(amount: &str) -> Item {
         rolled_defence: RolledDefence::default(),
         socketed: Vec::new(),
         parsed_stats: vec![],
+        mod_line_meta: Vec::new(),
     }
 }
 
@@ -213,6 +215,7 @@ fn with_level_bonus(build: &Build, bonus: u32) -> Build {
             rolled_defence: RolledDefence::default(),
             socketed: Vec::new(),
             parsed_stats: Vec::new(),
+            mod_line_meta: Vec::new(),
         },
     );
     build
@@ -530,6 +533,7 @@ fn radius_notable_grant_includes_notables_allocated_by_items() {
         rolled_defence: RolledDefence::default(),
         socketed: Vec::new(),
         parsed_stats: vec![],
+        mod_line_meta: Vec::new(),
     };
     // Only the jewel socket is allocated with a passive point.
     let build = Build::new()
@@ -1005,6 +1009,7 @@ fn slot_bonus_effect_scales_covers_equipped_quiver() {
         rolled_defence: RolledDefence::default(),
         socketed: Vec::new(),
         parsed_stats: vec![],
+        mod_line_meta: Vec::new(),
     };
     let tree = PassiveTreeSpec {
         allocated_nodes: vec![NodeId(30341)],
@@ -1641,6 +1646,7 @@ fn weapon_type_conditions_match_vendor_type_info() {
                 rolled_defence: RolledDefence::default(),
                 socketed: Vec::new(),
                 parsed_stats: vec![],
+                mod_line_meta: Vec::new(),
             },
         );
         let vars = weapon_type_conditions(&build, &data);
@@ -1671,6 +1677,7 @@ fn weapon_cfg_flags_dual_write_channel() {
             rolled_defence: RolledDefence::default(),
             socketed: Vec::new(),
             parsed_stats: vec![],
+            mod_line_meta: Vec::new(),
         },
     );
     let bits = weapon_cfg_flags(&build, &data);

@@ -557,6 +557,7 @@ mod tests {
             rolled_defence: Default::default(),
             socketed: Vec::new(),
             parsed_stats: Vec::new(),
+            mod_line_meta: Vec::new(),
         };
         assert!(weapon_has_no_physical_damage(&item));
     }

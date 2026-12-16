@@ -50,6 +50,7 @@ fn item(base: &str, rarity: ItemRarity, explicits: &[&str]) -> Item {
         rolled_defence: RolledDefence::default(),
         socketed: Vec::new(),
         parsed_stats: Vec::new(),
+        mod_line_meta: Vec::new(),
     }
 }
 

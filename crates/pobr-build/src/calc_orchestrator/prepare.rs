@@ -431,6 +431,10 @@ pub(super) fn stage_build_cfg(
             "multiplierEnemyIgnitedByYouSeconds",
             "EnemyIgnitedByYouSeconds",
         ),
+        (
+            "multiplierEnemyChilledByYouSeconds",
+            "EnemyChilledByYouSeconds",
+        ),
         ("multiplierRageSpentRecently", "RageSpentRecently"),
         (
             "multiplierBlindedEnemiesInPresence",
@@ -439,6 +443,20 @@ pub(super) fn stage_build_cfg(
         (
             "multiplierGloryConsumedPast6Seconds",
             "GloryConsumedPast6Seconds",
+        ),
+        ("multiplierAttacksUsedRecently", "AttacksUsedRecently"),
+        (
+            "multiplierUniqueSpellsCastPast8Seconds",
+            "UniqueSpellsCastPast8Seconds",
+        ),
+        (
+            "multiplierCooldownSkillsUsedRecently",
+            "CooldownSkillsUsedRecently",
+        ),
+        ("multiplierSkillsOnCooldown", "SkillsOnCooldown"),
+        (
+            "multiplierLightningDamageTakenFromHitsRecently",
+            "LightningDamageTakenFromHitsRecently",
         ),
     ] {
         if let Some(raw) = build.config.raw_inputs.values.get(input) {
@@ -452,6 +470,33 @@ pub(super) fn stage_build_cfg(
             && (!count.is_finite() || *count < 0.0 || count.fract() != 0.0)
         {
             *count = 0.0;
+        }
+    }
+    for (input, var) in [
+        ("multiplierMissingLifePercent", "MissingLifePercent"),
+        ("multiplierMissingManaPercent", "MissingManaPercent"),
+        (
+            "multiplierMissingEnergyShieldPercent",
+            "MissingEnergyShieldPercent",
+        ),
+    ] {
+        if let Some(raw) = build.config.raw_inputs.values.get(input) {
+            let pct = match raw {
+                pobr_rules::rules::config_interpreter::ConfigInputValue::Number(n)
+                    if n.is_finite() =>
+                {
+                    n.clamp(0.0, 100.0)
+                }
+                _ => 0.0,
+            };
+            cfg.multipliers.insert(var.to_string(), pct);
+        }
+        if let Some(pct) = cfg.multipliers.get_mut(var) {
+            *pct = if pct.is_finite() {
+                pct.clamp(0.0, 100.0)
+            } else {
+                0.0
+            };
         }
     }
     if data.constants.poe_1_0_enemy_rules {
@@ -706,6 +751,63 @@ pub(super) fn stage_build_cfg(
     cfg = cfg
         .with_condition("HelmetArmourHigherThanEvasion", helmet[0] > helmet[1])
         .with_condition("HelmetEvasionHigherThanArmour", helmet[1] > helmet[0]);
+
+    let mut equipped_armour_count = 0usize;
+    let mut all_armour_grant_es = true;
+    let mut all_armour_grant_evasion = true;
+    for slot in [
+        EquipmentSlot::Helmet,
+        EquipmentSlot::BodyArmour,
+        EquipmentSlot::Gloves,
+        EquipmentSlot::Boots,
+        EquipmentSlot::Weapon2,
+    ] {
+        let Some(item) = build.items.get(&slot) else {
+            continue;
+        };
+        let defences = match data.base_item_with_defence_hint(item) {
+            Some(base) => {
+                if base.armour.is_none() {
+                    continue;
+                }
+                pobr_rules::skill_env::item_local_defences(item, data, build.character.level)
+                    .unwrap_or_default()
+            }
+            None => {
+                // Unknown Weapon2 can be an off-hand weapon/quiver; only treat it as
+                // armour if rolled defences are present. Armour slots without a known
+                // base fall back to rolled defences (or 0, conservatively false).
+                let rolled = &item.rolled_defence;
+                let has_rolled_defence = rolled.armour.is_some()
+                    || rolled.evasion.is_some()
+                    || rolled.energy_shield.is_some();
+                if slot == EquipmentSlot::Weapon2 && !has_rolled_defence {
+                    continue;
+                }
+                [
+                    rolled.armour.unwrap_or(0.0),
+                    rolled.evasion.unwrap_or(0.0),
+                    rolled.energy_shield.unwrap_or(0.0),
+                ]
+            }
+        };
+        equipped_armour_count += 1;
+        if defences[2] <= 0.0 {
+            all_armour_grant_es = false;
+        }
+        if defences[1] <= 0.0 {
+            all_armour_grant_evasion = false;
+        }
+    }
+    cfg = cfg
+        .with_condition(
+            "AllEquippedArmourGrantEnergyShield",
+            equipped_armour_count > 0 && all_armour_grant_es,
+        )
+        .with_condition(
+            "AllEquippedArmourGrantEvasion",
+            equipped_armour_count > 0 && all_armour_grant_evasion,
+        );
 
     // PoB2's `Condition:UsingShield` (CalcSetup: set true when the off-hand is a
     // shield or buckler). Determined from whether the current active equipment

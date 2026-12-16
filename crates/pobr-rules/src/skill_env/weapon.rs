@@ -705,6 +705,7 @@ mod tests {
             rolled_defence: Default::default(),
             socketed: Vec::new(),
             parsed_stats: Vec::new(),
+            mod_line_meta: Vec::new(),
         };
         let contrib = weapon_item_contribution(&item, &lookup).unwrap();
         assert_eq!(contrib.phys_min, 0.0);

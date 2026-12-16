@@ -585,6 +585,7 @@ fn minion_increased_damage_raises_minion_dps() {
         rolled_defence: RolledDefence::default(),
         socketed: Vec::new(),
         parsed_stats: vec![],
+        mod_line_meta: Vec::new(),
     };
     let buffed_build = zombie_build(20).set_item(EquipmentSlot::Ring1, ring);
     let buffed = calculate_with_data(&buffed_build, &data, &default_opts()).expect("buffed calc");

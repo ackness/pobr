@@ -408,6 +408,7 @@ fn loreweave_rarity_preserves_only_the_combined_source_in_both_modes() {
         rolled_defence: Default::default(),
         socketed: vec![],
         parsed_stats: vec![],
+        mod_line_meta: Vec::new(),
     };
     for split in [false, true] {
         for enabled in [false, true] {

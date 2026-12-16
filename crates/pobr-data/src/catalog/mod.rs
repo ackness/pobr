@@ -29,6 +29,7 @@ pub mod character_constants;
 pub mod enemy_presets;
 pub mod game_constants;
 pub mod jewel_radii;
+pub mod jewel_tables;
 pub mod monster_resistances;
 pub mod monster_scaling;
 pub mod non_damaging_ailments;
@@ -88,6 +89,10 @@ pub use item_overlay::{
     RuneDef, RuneSlotDef, RunesDef, UniqueDef, UniquesDef,
 };
 pub use items::{ArmourBaseStats, BaseItemDef, UtilityBaseStats, WeaponBaseStats};
+pub use jewel_tables::{
+    AffinityBonusDef, AffinityEntryDef, AffinityTablesDef, AffinityTierDef, AffinityTypeDef,
+    JewelTablesDef,
+};
 pub use manifest::{CATALOG_SCHEMA_VERSION, DataManifest, DomainSections};
 pub use mods::{ModDef, ModStat, SpawnWeight, StatDef};
 pub use monster_resistances::{MonsterResistanceDef, MonsterResistancesDef};

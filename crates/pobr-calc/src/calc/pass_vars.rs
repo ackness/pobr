@@ -160,6 +160,8 @@ define_pass_registry! {
         // `calc::flameblast`: elapsed channel time and Burgeon's support-gem cap.
         FlameblastChannelMilliseconds => "FlameblastChannelMilliseconds",
         BurgeonDamageCap => "BurgeonDamageCap",
+        // `session::preparation`: total increased Culling Strike Threshold (CullPercent INC).
+        IncreasedCullingStrikeThreshold => "IncreasedCullingStrikeThreshold",
     }
 }
 

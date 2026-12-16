@@ -36,6 +36,7 @@ fn life_item(amount: &str) -> Item {
         rolled_defence: RolledDefence::default(),
         socketed: Vec::new(),
         parsed_stats: vec![],
+        mod_line_meta: Vec::new(),
     }
 }
 
@@ -120,6 +121,7 @@ pub fn granted_anoint_notable_feeds_gem_property_scan() {
         rolled_defence: RolledDefence::default(),
         socketed: Vec::new(),
         parsed_stats: vec![],
+        mod_line_meta: Vec::new(),
     };
     let build = Build::new().set_item(EquipmentSlot::Amulet, amulet);
 

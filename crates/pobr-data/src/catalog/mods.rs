@@ -86,8 +86,13 @@ pub struct ModDef {
     /// This mod's stat slots (the Stat foreign key plus its roll range
     /// already merged in, empty slots skipped).
     pub stats: Vec<ModStat>,
-    /// Tags (resolves `Tags.Id`).
+    /// Tags (resolves `Mods.Tags` → `Tags.Id`).
     pub tags: Vec<String>,
+    /// Implicit classification tags (resolves `Mods.ImplicitTags` → `Tags.Id`),
+    /// distinct from `tags`. Used to count equipped items carrying tagged
+    /// modifiers for affinities. Absent (serde defaults to empty) in older data.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub implicit_tags: Vec<String>,
     /// Mod group (resolves the `ModType` foreign key → `ModType.Name`,
     /// i.e. PoB2's exported `group`). Mods on the same strength line (e.g.
     /// Strength1..9) share a group — this is the grouping key for tier

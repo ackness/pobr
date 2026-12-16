@@ -1433,6 +1433,7 @@ pub fn es_recoup_terms(
     use pobr_data::constants::DamageType as DT;
     let base = recoup_base_percent(db, cfg, RecoupResource::EnergyShield);
     let specific = [
+        (DT::Physical, "PhysicalEnergyShieldRecoup"),
         (DT::Fire, "FireEnergyShieldRecoup"),
         (DT::Cold, "ColdEnergyShieldRecoup"),
         (DT::Lightning, "LightningEnergyShieldRecoup"),

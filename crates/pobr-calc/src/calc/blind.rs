@@ -34,6 +34,26 @@ const BLINDED_RATINGS: [&str; 2] = ["Accuracy", "Evasion"];
 
 /// Applies Blind to the character and to the enemy, whichever is Blinded.
 pub fn apply_blind(env: &mut Env) {
+    // "Enemies you Shock are Blinded for N seconds" (`blind_on_shock_inflicted`):
+    // applies Blind to an enemy configured as Shocked in effective mode.
+    if env.cfg.mode_effective
+        && (env.cfg.condition("EnemyShocked")
+            || env.enemy.mod_db.flag(&env.cfg, "Condition:ShockedConfig"))
+        && env.player.mod_db.flag(&env.cfg, "BlindOnShock")
+        && !env.player.mod_db.flag(&env.cfg, "CannotBlind")
+        && !env.enemy.mod_db.flag(&env.cfg, BLINDED)
+    {
+        let origin = env
+            .player
+            .mod_db
+            .flag_source(&env.cfg, "BlindOnShock")
+            .cloned();
+        let mut flag = Modifier::flag(BLINDED).with_source("Blind on Shock");
+        if let Some(origin) = origin {
+            flag = flag.with_origin(origin);
+        }
+        env.enemy.mod_db.add_mod(flag);
+    }
     apply_stolen_sight(env);
     for (actor, id) in [
         (&mut env.player, "debuff.Blind.player"),

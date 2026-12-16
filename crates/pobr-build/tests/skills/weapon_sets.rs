@@ -40,6 +40,7 @@ fn ice_shot(set: WeaponSet) -> Build {
                 rolled_defence: RolledDefence::default(),
                 socketed: Vec::new(),
                 parsed_stats: vec![],
+                mod_line_meta: Vec::new(),
             },
         );
     build.weapon_set = set;
@@ -341,6 +342,7 @@ fn weapon_restricted_attacks_take_levels_from_the_usable_set() {
             rolled_defence: RolledDefence::default(),
             socketed: vec![],
             parsed_stats: vec![],
+            mod_line_meta: Vec::new(),
         };
         build.items.insert(
             EquipmentSlot::Weapon1,
@@ -816,6 +818,7 @@ Basket Trap
                     rolled_defence: RolledDefence::default(),
                     socketed: Vec::new(),
                     parsed_stats: vec![],
+                    mod_line_meta: Vec::new(),
                 },
             )
             .add_socket_group(group)
@@ -853,6 +856,7 @@ Basket Trap
         rolled_defence: RolledDefence::default(),
         socketed: Vec::new(),
         parsed_stats: vec![],
+        mod_line_meta: Vec::new(),
     };
     let build_skill_with_set =
         |weapon_name: &str, active_id: &str, stat_set: Option<u32>, support_id: Option<&str>| {
@@ -1119,6 +1123,7 @@ fn season_1_0_supports_calculated_chain_hyrris_pinned_and_impending_doom() {
         rolled_defence: RolledDefence::default(),
         socketed: Vec::new(),
         parsed_stats: vec![],
+        mod_line_meta: Vec::new(),
     };
     let build_skill = |weapon_name: &str, active_id: &str, support_id: Option<&str>| {
         let mut group = SocketGroup::new().with_gem_skill(active_id, 20);
@@ -1728,6 +1733,7 @@ fn electrocute_duration_gates_on_permission_and_scales_with_temporal_chains() {
                     rolled_defence: RolledDefence::default(),
                     socketed: Vec::new(),
                     parsed_stats: vec![],
+                    mod_line_meta: Vec::new(),
                 },
             )
             .add_socket_group(group);
@@ -1807,6 +1813,7 @@ fn swap_only_trap_gem_and_name_only_groups_bind_for_full_dps() {
         rolled_defence: RolledDefence::default(),
         socketed: Vec::new(),
         parsed_stats: vec![],
+        mod_line_meta: Vec::new(),
     };
 
     // 1. Public gem builder (`active_skill_id = None`) included in Full DPS on swap set.

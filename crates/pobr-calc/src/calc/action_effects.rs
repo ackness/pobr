@@ -27,6 +27,10 @@ pub struct ActionEffects {
     pub presence_death_life_recovery: f64,
     pub presence_death_mana_recovery: f64,
     pub minion_revival_life_recovery: f64,
+    pub companion_revival_life_recovery: f64,
+    pub low_life_trigger_life_recovery: f64,
+    pub combo_expended_life_recovery: f64,
+    pub deflect_evasion_life_recovery: f64,
     pub banner_linger: f64,
     pub banner_expiry_glory: f64,
     pub valour_per_glory_use: f64,
@@ -62,11 +66,9 @@ pub(super) fn calculate(env: &mut Env) {
     let chance = |name| base(name).min(100.0);
     let inc = |name| db.sum_by_name(ModType::Inc, cfg, &[name]);
     let factor = |name| ((1.0 + inc(name) / 100.0) * db.more_by_name(cfg, &[name])).max(0.0);
-    let life = if db.flag(cfg, "CannotGainLife") || db.flag(cfg, "CannotRecoverLifeOutsideLeech") {
-        0.0
-    } else {
-        out.life
-    };
+    let can_recover_life =
+        !db.flag(cfg, "CannotGainLife") && !db.flag(cfg, "CannotRecoverLifeOutsideLeech");
+    let life = if can_recover_life { out.life } else { 0.0 };
     let mana = if db.flag(cfg, "CannotGainMana") {
         0.0
     } else {
@@ -82,6 +84,18 @@ pub(super) fn calculate(env: &mut Env) {
     effects.presence_death_life_recovery = recovered(life, base("PresenceDeathLifePercent"));
     effects.presence_death_mana_recovery = recovered(mana, base("PresenceDeathManaPercent"));
     effects.minion_revival_life_recovery = recovered(life, base("MinionRevivalLifePercent"));
+    effects.companion_revival_life_recovery =
+        recovered(life, base("CompanionRevivalLifeRecoveryPercent"));
+    effects.low_life_trigger_life_recovery =
+        recovered(life, base("LowLifeTriggerLifeRecoveryPercent"));
+    effects.combo_expended_life_recovery =
+        recovered(life, base("ComboExpendedLifeRecoveryPercent"));
+    let deflect_evasion_percent = base("DeflectEvasionLifeRecoveryPercent");
+    effects.deflect_evasion_life_recovery = if can_recover_life && deflect_evasion_percent > 0.0 {
+        cfg.multiplier("EvasionOnAllArmourItems") * deflect_evasion_percent / 100.0
+    } else {
+        0.0
+    };
     // A Valour grant requires at least one nearby Rare or Unique. Its value
     // is independent of their count and of the selected skill's Glory cost.
     effects.valour_per_rare_or_unique_interval = base("ValourPerRareOrUniqueInterval");

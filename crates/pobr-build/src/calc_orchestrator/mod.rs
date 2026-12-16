@@ -66,6 +66,7 @@ use skill::{
     minions::spawn_minions,
     resolve::{additional_ring_slot_allocated, apply_gem_quality_bonuses, group_active_effects},
 };
+pub(crate) mod affinity;
 mod ascendancy_choices;
 mod collect;
 mod conditions;
@@ -157,6 +158,11 @@ pub struct DataOrchestratorOptions {
     pub sustained_flammability: bool,
     /// Assume selected flasks just granted Guard. No uptime is implied by default.
     pub fresh_flask_guard: bool,
+    /// Evaluate Affinity jewel bonuses (`Pale Sovereign's Demand` /
+    /// `Grants <Tier> <Name> Affinity`) from equipped item modifier tags.
+    /// Defaults to `true` (game behaviour); `false` disables affinities for
+    /// reference-exporter comparison.
+    pub affinities: bool,
     /// Evaluate all groups marked includeInFullDPS. Defaults to false.
     pub full_dps: bool,
 }
@@ -180,6 +186,7 @@ impl Default for DataOrchestratorOptions {
             slam_aftershocks: true,
             sustained_flammability: false,
             fresh_flask_guard: false,
+            affinities: true,
             full_dps: false,
         }
     }
@@ -382,7 +389,7 @@ pub fn calculate_skill_metrics(
     let prepared = prepared_build_view(build, data, options);
     let mut scoped = prepared.as_ref().clone();
     // Every effect is calculated from this one build, whose selection alone changes.
-    let memo = SelectionMemo::new(data);
+    let memo = SelectionMemo::with_affinities(data, options.affinities);
     let primary = skill::resolve::main_skill_selection_in_view(&prepared, data);
     // Boosted and Ambushing describe the original group, not every effect
     // temporarily selected to populate the overview. Trigger sources still
@@ -632,7 +639,7 @@ pub(crate) fn prepared_build_view<'a>(
         None => view,
     };
     // A group bound to the other weapon set takes that set's weapons' levels.
-    match skill::resolve::apply_other_weapon_set_gem_bonuses(&view, data) {
+    match skill::resolve::apply_other_weapon_set_gem_bonuses(&view, data, options.affinities) {
         Some(adjusted) => Cow::Owned(adjusted),
         None => view,
     }
@@ -668,7 +675,7 @@ fn character_sources(
     data: &BuildData,
     options: &DataOrchestratorOptions,
 ) -> Result<CalculationSession, BuildError> {
-    let memo = SelectionMemo::new(data);
+    let memo = SelectionMemo::with_affinities(data, options.affinities);
     let scope = memo.scoped_to(build);
     let main = stage_resolve_main_skill(scope);
     let (resolved_config, base_cfg) = stage_resolve_config(build, data, options);
@@ -738,7 +745,7 @@ fn calculate_prepared_with_context(
     options: &DataOrchestratorOptions,
     context: &mut CalculationContext,
 ) -> Result<CompletedCalculationSession, BuildError> {
-    let memo = SelectionMemo::new(data);
+    let memo = SelectionMemo::with_affinities(data, options.affinities);
     calculate_prepared_in_scope(memo.scoped_to(build), options, context)
 }
 

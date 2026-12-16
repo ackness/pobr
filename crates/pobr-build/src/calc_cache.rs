@@ -443,6 +443,7 @@ mod tests {
                 rolled_defence: Default::default(),
                 socketed: Vec::new(),
                 parsed_stats: vec![],
+                mod_line_meta: Vec::new(),
             },
         );
         let mut jewel = original.clone();
@@ -521,6 +522,63 @@ mod tests {
             ),
             (0, 2, 0)
         );
+    }
+
+    #[test]
+    fn mod_line_meta_change_invalidates_same_build_and_data_cache() {
+        use pobr_data::item::{
+            EquipmentSlot, Item, ItemModLineMeta, ItemModSectionKind, ItemRarity,
+        };
+
+        let data = crate::synthetic_build_data();
+        let options = DataOrchestratorOptions::default();
+        let base_item = |rune: bool, crafted: bool| Item {
+            base: "Moonstone Loop".into(),
+            rarity: ItemRarity::Rare,
+            quality: 0,
+            corrupted: false,
+            implicit_texts: vec![],
+            modifier_texts: vec![],
+            enchant_texts: vec!["+12% to Fire Resistance".into()],
+            rolled_defence: Default::default(),
+            socketed: Vec::new(),
+            parsed_stats: vec![],
+            mod_line_meta: vec![ItemModLineMeta {
+                section: ItemModSectionKind::Enchant,
+                text: "+12% to Fire Resistance".into(),
+                crafted,
+                enchant: rune,
+                rune,
+                desecrated: false,
+                fractured: false,
+                tags: Vec::new(),
+            }],
+        };
+
+        let mut rune_build = build(90);
+        rune_build
+            .items
+            .insert(EquipmentSlot::Ring1, base_item(true, false));
+        let mut crafted_build = build(90);
+        crafted_build
+            .items
+            .insert(EquipmentSlot::Ring1, base_item(false, true));
+
+        assert!(
+            !same_build(&rune_build, &crafted_build),
+            "changing Item.mod_line_meta on identical modifier text must invalidate same_build"
+        );
+        let mut cache = DataCalcCache::new(&data, &options, 4);
+        cache.get_or_compute(&rune_build).unwrap();
+        assert_eq!((cache.hits(), cache.misses()), (0, 1));
+        cache.get_or_compute(&crafted_build).unwrap();
+        assert_eq!(
+            (cache.hits(), cache.misses()),
+            (0, 2),
+            "changing Item.mod_line_meta must cause a DataCalcCache miss"
+        );
+        cache.get_or_compute(&crafted_build).unwrap();
+        assert_eq!((cache.hits(), cache.misses()), (1, 2));
     }
 
     #[test]

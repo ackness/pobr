@@ -532,7 +532,10 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
         )?;
         jewel_tables::collect(sd_supp, jewel_tables::AFFINITY_TABLES, &mut jewel_tables);
     }
-    if let Some(bytes) = jewel_tables::encode(&jewel_tables)? {
+    let stat_descriptions_bytes = snapshot
+        .get("overlay/stat_descriptions.json")
+        .map(Vec::as_slice);
+    if let Some(bytes) = jewel_tables::encode(&jewel_tables, &mut facts, stat_descriptions_bytes)? {
         insert_unique(&mut snapshot, jewel_tables::PATH.into(), bytes)?;
     }
 

@@ -225,7 +225,24 @@ impl CalculationSession {
             }
         }
         self.bridge_low_pool_conditions();
+        for (flag, condition) in [
+            ("Condition:FullLife", "FullLife"),
+            ("Condition:FullMana", "FullMana"),
+        ] {
+            if self.has_flag(flag) {
+                self.set_condition(condition, true);
+            }
+        }
         self.bridge_surrounded();
+        let cull_inc = self
+            .env
+            .player
+            .mod_db
+            .sum_by_name(ModType::Inc, &self.env.cfg, &["CullPercent"])
+            .max(0.0);
+        if cull_inc > 0.0 {
+            self.set_multiplier("IncreasedCullingStrikeThreshold", cull_inc);
+        }
     }
 
     /// Surrounded: as many enemies near the character as the game requires,
