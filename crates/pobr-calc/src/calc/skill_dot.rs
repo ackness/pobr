@@ -384,6 +384,9 @@ pub fn skill_dot_terms(
     let cap = cfg.constants.game().dot_dps_cap;
     let dot_is = DotIsFlags::from_db(db, cfg);
     let dot_cfg = dot_config(cfg, dot_is);
+    // Resolve the form restriction even on skills without a physical DoT,
+    // so the line ledger can explain why Coagulation is inactive.
+    let transfer_bleeding = db.flag(&dot_cfg, "BleedMagnitudeAppliesToBloodGround");
     // spell_damage_modifiers_apply_to_skill_dot doesn't apply to enemy taken
     // (`:5859-5862`): the taken side still strips the Spell bit even when dotIsSpell is set.
     let taken_cfg = if dot_is.spell {
@@ -430,9 +433,7 @@ pub fn skill_dot_terms(
         // Coagulation: bleeding_effect_+%_also_applies_to_blood_ground_physical_damage_over_time.
         // Transfer only increases/reductions into the skill DoT's additive
         // bucket. The ground does not inflict a Bleed or inherit its rate.
-        if damage_type == DamageType::Physical
-            && db.flag(&dot_type_cfg, "BleedMagnitudeAppliesToBloodGround")
-        {
+        if transfer_bleeding && damage_type == DamageType::Physical {
             let bleed = dot_type_cfg.clone().with_keyword_flags(
                 dot_type_cfg.keyword_flags | KeywordFlags::BLEED | KeywordFlags::AILMENT,
             );

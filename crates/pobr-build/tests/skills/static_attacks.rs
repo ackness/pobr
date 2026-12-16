@@ -115,7 +115,26 @@ fn coagulation_applies_to_ground_forms_and_transfers_only_bleeding_increases() {
     ] {
         let b = build(skill, weapon, set).with_main_socket_group(1);
         let base = run(&b, &[]);
-        let on = run(&with_nodes(b, "9290"), &[]);
+        let b = with_nodes(b, "9290");
+        let data = crate::test_data();
+        let result = diagnose(&b, data, &DataOrchestratorOptions::default()).unwrap();
+        let ledger = line_usage(&result, &b, data);
+        let transfer = ledger
+            .lines
+            .iter()
+            .find(|line| {
+                line.modifiers
+                    .iter()
+                    .any(|m| m.name == "BleedMagnitudeAppliesToBloodGround")
+            })
+            .unwrap();
+        let expected = if skill == "BladePlungePlayer" && set == 4 {
+            LineStatus::Applied
+        } else {
+            LineStatus::Inactive
+        };
+        assert_eq!(transfer.status, expected, "{skill} {set}: {transfer:?}");
+        let on = &result.session;
         assert!(on.unsupported_modifier_texts().is_empty(), "{skill}");
         let area = on.output().aoe_area_mod / base.output().aoe_area_mod;
         assert!(
