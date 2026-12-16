@@ -144,63 +144,14 @@ impl<'src> Tables<'src> {
             let doc = documents
                 .get(&format!("tables/{table}.json"))
                 .ok_or_else(|| format!("unverified physical table: {table}"))?;
-            trust::exact_keys(
-                doc,
-                &[
-                    "columns",
-                    "physical_fields",
-                    "raw_resource",
-                    "row_key",
-                    "rows",
-                    "table",
-                    "validation",
-                ]
-                .map(String::from),
-            )?;
-            require(
-                doc["table"] == table
-                    && doc["raw_resource"] == format!("Data/Balance/{table}.datc64")
-                    && doc["row_key"].is_string(),
-                "physical table identity mismatch",
-            )?;
-            let fields: Vec<String> = decode(&doc["physical_fields"])?;
-            let unique: BTreeSet<_> = fields.iter().collect();
-            require(
-                unique.len() == fields.len() && !fields.is_empty(),
-                "invalid physical field inventory",
-            )?;
-            let mut mapped = Vec::new();
-            for (index, column) in array(&doc["columns"])?.iter().enumerate() {
-                require(
-                    column["source_column"] == index && column["schema"].is_object(),
-                    "invalid physical column metadata",
-                )?;
-                let column_fields: Vec<String> = decode(&column["physical_fields"])?;
-                mapped.extend(column_fields);
-            }
-            require(mapped == fields, "physical column mapping mismatch")?;
-            let source_rows = array(&doc["rows"])?;
-            let validation = &doc["validation"];
-            require(
-                validation["rows"] == source_rows.len()
-                    && validation["warnings"] == serde_json::json!([])
-                    && validation["schema_row_bytes"]
-                        .as_u64()
-                        .is_some_and(|v| v > 0)
-                    && if source_rows.is_empty() {
-                        validation["actual_row_bytes"] == 0
-                    } else {
-                        validation["schema_row_bytes"] == validation["actual_row_bytes"]
-                    },
-                "physical table validation failed",
-            )?;
+            let source_rows = validated_rows(table, doc)?;
+            let has_id = source_rows
+                .first()
+                .is_some_and(|row| row["values"].get("Id").is_some());
             let mut values = Vec::new();
             let mut ids = BTreeSet::new();
-            for (index, row) in source_rows.iter().enumerate() {
-                trust::exact_keys(row, &["_row".into(), "values".into()])?;
-                require(row["_row"] == index, "physical row order mismatch")?;
-                trust::exact_keys(&row["values"], &fields)?;
-                if fields.iter().any(|f| f == "Id") {
+            for row in source_rows {
+                if has_id {
                     if table == "SummonedSpecificMonsters" {
                         require(
                             row["values"]["Id"].is_i64() || row["values"]["Id"].is_u64(),
@@ -242,6 +193,66 @@ impl<'src> Tables<'src> {
         )?;
         Ok(row)
     }
+}
+
+/// Check a physical document's layout without interpreting any column as a stable ID.
+pub(crate) fn validated_rows<'a>(table: &str, doc: &'a Value) -> Result<&'a [Value], String> {
+    trust::exact_keys(
+        doc,
+        &[
+            "columns",
+            "physical_fields",
+            "raw_resource",
+            "row_key",
+            "rows",
+            "table",
+            "validation",
+        ]
+        .map(String::from),
+    )?;
+    require(
+        doc["table"] == table
+            && doc["raw_resource"] == format!("Data/Balance/{table}.datc64")
+            && doc["row_key"].is_string(),
+        "physical table identity mismatch",
+    )?;
+    let fields: Vec<String> = decode(&doc["physical_fields"])?;
+    let unique: BTreeSet<_> = fields.iter().collect();
+    require(
+        unique.len() == fields.len() && !fields.is_empty(),
+        "invalid physical field inventory",
+    )?;
+    let mut mapped = Vec::new();
+    for (index, column) in array(&doc["columns"])?.iter().enumerate() {
+        require(
+            column["source_column"] == index && column["schema"].is_object(),
+            "invalid physical column metadata",
+        )?;
+        let column_fields: Vec<String> = decode(&column["physical_fields"])?;
+        mapped.extend(column_fields);
+    }
+    require(mapped == fields, "physical column mapping mismatch")?;
+    let source_rows = array(&doc["rows"])?;
+    let validation = &doc["validation"];
+    require(
+        validation["rows"] == source_rows.len()
+            && validation["warnings"] == serde_json::json!([])
+            && validation["schema_row_bytes"]
+                .as_u64()
+                .is_some_and(|v| v > 0)
+            && if source_rows.is_empty() {
+                validation["actual_row_bytes"] == 0
+            } else {
+                validation["schema_row_bytes"] == validation["actual_row_bytes"]
+            },
+        "physical table validation failed",
+    )?;
+    for (index, row) in source_rows.iter().enumerate() {
+        trust::exact_keys(row, &["_row".into(), "values".into()])?;
+        require(row["_row"] == index, "physical row order mismatch")?;
+        trust::exact_keys(&row["values"], &fields)?;
+    }
+    Ok(source_rows)
 }
 
 pub(crate) fn decode<T: DeserializeOwned>(value: &Value) -> Result<T, String> {
