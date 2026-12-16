@@ -5,7 +5,13 @@ import type { CalculateBuildRequest } from './request.js';
 
 export type AllocationPoints = { points_used: number, points_max: number, weapon_points_used: [number, number], third_weapon_points_used?: number, };
 
+export type JewelAllocationGrant = { source: number, nodes: Array<number>, roots: Array<number>, };
+
 export type TreeAllocation = { shared: Array<number>, exclusive: [Array<number>, Array<number>], exclusive_third?: Array<number>, };
+
+export type TreeConnectivityRequest = { tree_version?: string | null, allocated: Array<number>, exclusive_nodes?: [Array<number>, Array<number>] | null, third_exclusive_nodes?: Array<number> | null, root: number | null, grants: Array<JewelAllocationGrant>, };
+
+export type TreeConnectivityResult = { disconnected: boolean, free_nodes: Array<number>, };
 
 export type TreeEditAction = "allocate" | "refund" | "promote";
 

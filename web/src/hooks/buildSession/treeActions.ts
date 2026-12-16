@@ -9,7 +9,7 @@ import type { AttributeChoice, CalculateBuildRequest, CalculateBuildResponse, Je
 import { getBackend } from '../../api/backend';
 import { formatApiError } from '../../api/error';
 import { classStartSkill, reconcileJewelAllocation } from '../../lib/passiveGraph';
-import { applyTreeAllocation, switchWeapons } from '../../lib/weaponSets';
+import { allExclusiveNodes, allocationNodes, applyTreeAllocation, switchWeapons } from '../../lib/weaponSets';
 import { prepareTreePlan, toRequest } from './serialization';
 import type { SessionCore } from './core';
 import type { BuildState, TreePlan } from './types';
@@ -61,7 +61,7 @@ export function useTreeActions(core: SessionCore) {
     const current = stateRef.current;
     if (!current || JSON.stringify(toRequest(current)) !== JSON.stringify(expected)) return false;
     const next = applyTreeAllocation(current, result.allocation);
-    const kept = new Set([...result.allocation.shared, ...result.allocation.exclusive.flat()]);
+    const kept = allocationNodes(result.allocation);
     const attributeChoices = Object.fromEntries(Object.entries({ ...current.attributeChoices, ...choices })
       .filter(([id]) => kept.has(Number(id))));
     apply({ ...next, attributeChoices, jewels: current.jewels.filter(jewel => kept.has(jewel.socket_node)) }, { treeEdit: true });
@@ -91,18 +91,14 @@ export function useTreeActions(core: SessionCore) {
             ? { third_exclusive_nodes: next.weaponSwap.third_exclusive_nodes.filter(id => !removed.has(id)) }
             : {}),
         } : next.weaponSwap;
-        const kept = new Set([
-          ...allocatedNodes,
-          ...(weaponSwap?.exclusive_nodes.flat() ?? []),
-          ...(weaponSwap?.third_exclusive_nodes ?? []),
-        ]);
+        const kept = new Set([...allocatedNodes, ...allExclusiveNodes(weaponSwap)]);
         const attributeChoices = Object.fromEntries(Object.entries(next.attributeChoices)
           .filter(([id]) => kept.has(Number(id))));
         apply({ ...next, allocatedNodes, weaponSwap, attributeChoices }, { treeEdit: true });
         onApplied?.();
       };
       const hasThirdExclusive = (current.weaponSwap?.third_exclusive_nodes?.length ?? 0) > 0;
-      const inactive = current.weaponSwap?.exclusive_nodes.some(nodes => nodes.length > 0) || hasThirdExclusive;
+      const inactive = allExclusiveNodes(current.weaponSwap).length > 0;
       if (calc && !calcError && !calc.tree_effects?.allocation_grants.length && !busy && !inactive) {
         commit(new Set(current.allocatedNodes.filter(id => !next.allocatedNodes.includes(id))));
         return;

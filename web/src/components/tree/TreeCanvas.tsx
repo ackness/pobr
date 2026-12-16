@@ -33,7 +33,7 @@ import { diffStats, type DiffEntry } from '../../lib/compare';
 import { nodeUnavailableKey, TreeTooltipBenefit } from './TreeTooltipBenefit';
 import { treeStatDelta } from './treePresentation';
 import { AppSelect } from '../shared/AppSelect';
-import { hasThirdWeaponSet } from '../../lib/weaponSets';
+import { exclusiveNodesBySet, hasThirdWeaponSet } from '../../lib/weaponSets';
 import { TreeOptimizer, type TreeOptimizerState } from './TreeOptimizer';
 import type { PassivePlan } from '../../lib/passivePlanner';
 import { NodePowerTable } from './NodePowerTable';
@@ -213,7 +213,8 @@ export function TreeCanvas({ focusNode, consumedLocation, ascendancyFocus, alloc
   const localDisconnected = useMemo(() => hasDisconnectedTreeNodes(nodes ?? [], graph, startSkill, grants,
     session.allocatedNodes, session.weaponSwap), [nodes, graph, startSkill, grants, session.allocatedNodes, session.weaponSwap]);
   const connectivityKey = useMemo(() => JSON.stringify([
-    session.treeVersion ?? null, session.allocatedNodes, session.weaponSwap?.exclusive_nodes ?? null, startSkill, grants,
+    session.treeVersion ?? null, session.allocatedNodes, session.weaponSwap?.exclusive_nodes ?? null,
+    session.weaponSwap?.third_exclusive_nodes ?? null, startSkill, grants,
   ]), [session.treeVersion, session.allocatedNodes, session.weaponSwap, startSkill, grants]);
   const [connectivityState, setConnectivityState] = useState<{ key: string; disconnected: boolean; free: Set<number> } | null>(null);
   useEffect(() => {
@@ -225,8 +226,9 @@ export function TreeCanvas({ focusNode, consumedLocation, ascendancyFocus, alloc
         tree_version: session.treeVersion,
         allocated: session.allocatedNodes,
         exclusive_nodes: session.weaponSwap?.exclusive_nodes ?? null,
+        third_exclusive_nodes: session.weaponSwap?.third_exclusive_nodes ?? null,
         root: startSkill,
-        grants,
+        grants: [...grants],
       }))
       .then(res => {
         if (!res || cancelled || generation !== canvasGeneration.current) return;
@@ -298,10 +300,10 @@ export function TreeCanvas({ focusNode, consumedLocation, ascendancyFocus, alloc
     promoted: new Set(activePlan?.promoted ?? previewResult?.promoted),
     path: new Set(activePlan?.path ?? previewResult?.path),
   }), [activePlan, previewResult]);
-  const owner = useMemo(() => new Map([
-    ...(session.weaponSwap?.exclusive_nodes ?? [[], []]),
-    ...(session.weaponSwap?.third_exclusive_nodes ? [session.weaponSwap.third_exclusive_nodes] : []),
-  ].flatMap((ids, index) => ids.map(id => [id, index + 1] as const))), [session.weaponSwap]);
+  const owner = useMemo(
+    () => new Map(exclusiveNodesBySet(session.weaponSwap).flatMap((ids, index) => ids.map(id => [id, index + 1] as const))),
+    [session.weaponSwap],
+  );
   const editPending = useRef(false);
   const modeRef = useRef(allocationMode);
   modeRef.current = allocationMode;
@@ -839,7 +841,7 @@ export function TreeCanvas({ focusNode, consumedLocation, ascendancyFocus, alloc
           </header>
           <p className="tree-node-details-state">
             #{selectedNode.skill} · {tt(selectedAllocated ? 'tree.allocated' : 'tree.notAllocated')}
-            {(selectedAllocated || owner.has(selectedNode.skill)) && <> · {tt(owner.get(selectedNode.skill) === 1 ? 'tree.set1' : owner.get(selectedNode.skill) === 2 ? 'tree.set2' : 'tree.shared')}</>}
+            {(selectedAllocated || owner.has(selectedNode.skill)) && <> · {tt(owner.get(selectedNode.skill) === 1 ? 'tree.set1' : owner.get(selectedNode.skill) === 2 ? 'tree.set2' : owner.get(selectedNode.skill) === 3 ? 'tree.set3' : 'tree.shared')}</>}
           </p>
           {selectedAllocated && selectedNode.kind === 'jewel_socket' && (
             <p role="status">{socketContents[allocatedSockets.indexOf(selectedNode.skill)] || tt('tree.emptySocket')}</p>
