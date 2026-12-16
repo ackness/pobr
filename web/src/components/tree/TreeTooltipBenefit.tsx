@@ -23,6 +23,7 @@ export function unallocatableReasonKey(reason: string | null | undefined) {
   if (reason === 'backend_unavailable') return 'tree.deltaUnavailable' as const;
   if (isInvalidTreeAllocation(reason)) return 'tree.invalidImport' as const;
   if (reason === 'protected_root') return 'tree.currentStart' as const;
+  if (reason === 'third_weapon_set_locked') return 'tree.thirdSetLocked' as const;
   return 'tree.unallocatable' as const;
 }
 

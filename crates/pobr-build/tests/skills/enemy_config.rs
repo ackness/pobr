@@ -377,12 +377,16 @@ fn enemy_encounter_outputs_without_compatibility_options() {
         "enemyBlockChance",
         "enemyIsBoss",
     ];
-    let mut legacy = GameData::new(pobr_gamedata::current_data_dir())
+    let legacy = GameData::new(pobr_gamedata::current_data_dir())
         .raw_config_options()
         .unwrap();
-    let original_count = legacy.len();
-    legacy.retain(|option| !replaced.contains(&option["var"].as_str().unwrap()));
-    assert_eq!(original_count - legacy.len(), replaced.len());
+    // Enemy encounter options are now owned by enemy_encounter_config_options.json
+    // rather than duplicated in overlay/config_options.json.
+    assert!(
+        legacy
+            .iter()
+            .all(|option| !replaced.contains(&option["var"].as_str().unwrap()))
+    );
     let game = GameData::from_memory(BTreeMap::from([(
         "overlay/config_options.json".into(),
         serde_json::to_vec(&serde_json::json!({ "options": legacy })).unwrap(),

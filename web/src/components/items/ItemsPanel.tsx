@@ -32,7 +32,7 @@ import { shownLines } from '../../lib/continuedLines';
 import { upgradeT } from '../../lib/upgradeText';
 import { tradeAnalysisText } from '../../lib/tradeAnalysisText';
 import { applyEquippedAugmentLimits, planReplacementAugments } from '../../lib/replacementAugments';
-import { charmSlotCap, DOLL_SLOTS, LIMB_SLOTS, utilitySlotsFor } from '../../lib/equipmentSlots';
+import { charmSlotCap, COIN_SLOTS, coinSlotsFor, DOLL_SLOTS, LIMB_SLOTS, utilitySlotsFor } from '../../lib/equipmentSlots';
 import { ItemFit } from './ItemFit';
 import { fitEquipment, type EquipmentFit } from '../../lib/equipmentFitting';
 import { useCancellableJob } from '../../app/jobs/useCancellableJob';
@@ -108,8 +108,10 @@ const CHARM_TEMPLATE = 'Rarity: MAGIC\nRuby Charm';
 
 const isUtilitySlot = (slot: string) => slot.startsWith('Flask') || slot.startsWith('Charm');
 const isLimbSlot = (slot: string) => LIMB_SLOTS.includes(slot);
-/** Equipment proper: the slots with rune sockets and market searches. */
-const isEquipmentSlot = (slot: string) => !isUtilitySlot(slot) && !isLimbSlot(slot);
+const isCoinSlot = (slot: string) => (COIN_SLOTS as readonly string[]).includes(slot);
+/** Equipment proper: the slots with rune sockets, crafting and market searches. */
+const isEquipmentSlot = (slot: string) => !isUtilitySlot(slot) && !isLimbSlot(slot) && !isCoinSlot(slot);
+const COIN_TEMPLATE = "Rarity: MAGIC\nProspero's Coin\nImplicits: 0";
 const ARM_TEMPLATE = 'Rarity: NORMAL\nCombat Arm\nImplicits: 1\n6% increased Attack Speed';
 const LEG_TEMPLATE = 'Rarity: NORMAL\nEvasive Leg\nImplicits: 1\n20% increased Evasion Rating';
 const itemDraftKey = (slot: string, weaponSet: number) =>
@@ -127,7 +129,8 @@ function focusDetail(detail: HTMLDivElement | null) {
 export function ItemsPanel({ session, lang, onUpgrade, initialSlot }: Props) {
   const cap = charmSlotCap(session.calc?.stats);
   const utilitySlots = utilitySlotsFor(cap, session.flasks);
-  const allSlots = [...DOLL_SLOTS, ...utilitySlots, ...LIMB_SLOTS];
+  const coinSlots = coinSlotsFor(session.allocatedNodes, session.items);
+  const allSlots = [...DOLL_SLOTS, ...coinSlots, ...utilitySlots, ...LIMB_SLOTS];
   // Slots pulse when their item changes after the page is up, never on the first render.
   const shown = useRef(false);
   useEffect(() => { shown.current = true; }, []);
@@ -168,7 +171,8 @@ export function ItemsPanel({ session, lang, onUpgrade, initialSlot }: Props) {
   const slotName = (slot: string) => slotNames[allSlots.indexOf(slot)] || null;
   const templateOf = (slot: string) =>
     slot.startsWith('Charm') ? CHARM_TEMPLATE : slot.startsWith('Flask') ? FLASK_TEMPLATE
-      : slot.startsWith('arm') ? ARM_TEMPLATE : slot.startsWith('leg') ? LEG_TEMPLATE : ITEM_TEMPLATE;
+      : isCoinSlot(slot) ? COIN_TEMPLATE
+        : slot.startsWith('arm') ? ARM_TEMPLATE : slot.startsWith('leg') ? LEG_TEMPLATE : ITEM_TEMPLATE;
   const draftKey = selected ? itemDraftKey(selected, session.activeWeaponSet) : '';
   const savedDraft = session.editorDrafts[draftKey];
   const draft = savedDraft ?? (selected ? textOf(selected) ?? templateOf(selected) : '');
@@ -444,8 +448,8 @@ export function ItemsPanel({ session, lang, onUpgrade, initialSlot }: Props) {
       {crafting && <ItemCrafter selectedSlot={selected} session={session} lang={lang} />}
       <div className="items-workspace">
       <article className="items-equipped items-doll">
-      <PaperDoll slot={slotButton} utilitySlots={utilitySlots} limbSlots={LIMB_SLOTS}
-        limbsInUse={session.limbs.length > 0} labels={{ body: tt('items.title'), utility: tt('items.flasks'), limbs: tt('items.limbs'), limbsHint: tt('items.limbsHint') }} />
+      <PaperDoll slot={slotButton} utilitySlots={utilitySlots} coinSlots={coinSlots} limbSlots={LIMB_SLOTS}
+        limbsInUse={session.limbs.length > 0} labels={{ body: tt('items.title'), utility: tt('items.flasks'), coins: tt('items.coins'), limbs: tt('items.limbs'), limbsHint: tt('items.limbsHint') }} />
       </article>
       <div className="items-collection">
       {selected && (
@@ -483,7 +487,7 @@ export function ItemsPanel({ session, lang, onUpgrade, initialSlot }: Props) {
               <AppButton aria-expanded={liveFit?.anchor === 'slot'} disabled={session.busy || !session.calc}
                 onClick={event => liveFit?.anchor === 'slot' ? endFit() : openFit('slot', selected, event.currentTarget, savedDraft ?? '')}>
                 {tt('items.tryOn')}</AppButton>
-              {onUpgrade && !isLimbSlot(selected) && <AppButton className="item-find-upgrade" onClick={() => onUpgrade(selected)}>{tradeAnalysisText(lang, 'findBetter')}</AppButton>}
+              {onUpgrade && !isLimbSlot(selected) && !isCoinSlot(selected) && <AppButton className="item-find-upgrade" onClick={() => onUpgrade(selected)}>{tradeAnalysisText(lang, 'findBetter')}</AppButton>}
               {(!editing || liveFit?.anchor === 'slot') && (
                 <AppButton disabled={session.busy} onClick={() => { endFit(); setEditing(true); }}>
                   {selectedText ? tt('items.edit') : tt('items.add')}
@@ -599,7 +603,7 @@ export function ItemsPanel({ session, lang, onUpgrade, initialSlot }: Props) {
             <p className="item-empty-hint">{tt('items.empty')}</p>
           )}
           {selectedText && <ItemContribution session={session} slot={selected} lang={lang} />}
-          {isEquipmentSlot(selected) && (
+          {!isUtilitySlot(selected) && !isLimbSlot(selected) && (
             <ItemOptimizer
               session={session}
               lang={lang}

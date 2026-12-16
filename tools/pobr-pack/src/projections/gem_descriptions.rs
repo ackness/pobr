@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use regex::Regex;
 use serde_json::{Map, Value, json};
 
-use crate::facts::reader::VerifiedFacts;
+use crate::facts::reader::{Tables, VerifiedFacts};
 use crate::facts::trust::{require, strict_json};
 use crate::ordinary_facts::pretty_bytes;
 use crate::raw_source::sha256_hex;
@@ -27,8 +27,11 @@ pub(crate) fn project(
     facts.ensure_file("gems.json")?;
     facts.ensure_tables(&["ActiveSkills"])?;
 
-    let gems = &facts.documents["gems.json"];
-    let active_skills = &facts.documents["tables/ActiveSkills.json"];
+    let gems = facts
+        .documents
+        .get("gems.json")
+        .ok_or("missing verified gems.json")?;
+    let tables = Tables::selected(facts, &["ActiveSkills"])?;
     let gem_effects = strict_json(gem_effects_bytes)?;
     let granted_effects = strict_json(granted_effects_bytes)?;
 
@@ -49,16 +52,9 @@ pub(crate) fn project(
         )?;
     }
 
-    require(
-        active_skills["table"] == "ActiveSkills",
-        "Not the ActiveSkills table",
-    )?;
     let mut skills: BTreeMap<&str, &Value> = BTreeMap::new();
-    for row in active_skills["rows"]
-        .as_array()
-        .ok_or("ActiveSkills: rows must be an array")?
-    {
-        let values = &row["values"];
+    for row_idx in 0..tables.len("ActiveSkills") {
+        let values = tables.row("ActiveSkills", row_idx)?;
         let id = values["Id"]
             .as_str()
             .ok_or("ActiveSkills: missing Id string")?;
@@ -168,4 +164,77 @@ fn checked_text<'a>(
         &format!("{where_label}: unsupported markup in {text:?}"),
     )?;
     Ok(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+
+    fn sample_facts(actual_row_bytes: usize) -> VerifiedFacts {
+        let active_skills = json!({
+            "table": "ActiveSkills",
+            "raw_resource": "Data/Balance/ActiveSkills.datc64",
+            "row_key": "Physical row",
+            "physical_fields": ["Id", "Description"],
+            "columns": [
+                {"source_column": 0, "physical_fields": ["Id"], "schema": {"type": "string"}},
+                {"source_column": 1, "physical_fields": ["Description"], "schema": {"type": "string"}},
+            ],
+            "rows": [
+                {"_row": 0, "values": {"Id": "fireball", "Description": "Fires a ball of [Fire]"}}
+            ],
+            "validation": {
+                "rows": 1,
+                "warnings": [],
+                "schema_row_bytes": 16,
+                "actual_row_bytes": actual_row_bytes,
+            }
+        });
+        let gems = json!({
+            "effects": [
+                {"gem_effect": {"id": "Fireball"}, "support_text": ""}
+            ]
+        });
+        VerifiedFacts {
+            root: PathBuf::new(),
+            manifest: json!({
+                "source_identity": {
+                    "game": "poe2",
+                    "game_patch": "1.0.0.4.3",
+                    "realm": "international"
+                }
+            }),
+            manifest_bytes: Vec::new(),
+            documents: BTreeMap::from([
+                ("gems.json".into(), gems),
+                ("tables/ActiveSkills.json".into(), active_skills),
+            ]),
+            bytes: BTreeMap::new(),
+        }
+    }
+
+    #[test]
+    fn enforces_validated_rows_on_active_skills() {
+        let gem_effects = serde_json::to_vec(&json!({
+            "gems": [{"variant_id": "Fireball", "granted_effect_id": "FireballPlayer"}]
+        }))
+        .unwrap();
+        let granted = serde_json::to_vec(&json!([
+            {"id": "FireballPlayer", "active_skill": "fireball"}
+        ]))
+        .unwrap();
+
+        let mut valid = sample_facts(16);
+        let bytes = project(&mut valid, &gem_effects, &granted).unwrap();
+        let parsed: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            parsed["scopes"][ACTIVE]["fireball"],
+            "Fires a ball of [Fire]"
+        );
+
+        let mut bad_bytes = sample_facts(12);
+        assert!(project(&mut bad_bytes, &gem_effects, &granted).is_err());
+    }
 }

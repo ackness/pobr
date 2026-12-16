@@ -481,6 +481,7 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
         let jewel_tables_bytes = snapshot.get(jewel_tables::PATH).map(Vec::as_slice);
         let uniques_bytes = projections::uniques::project(
             &legacy_data_dir.join("overlay/uniques.json"),
+            &policies.join("uniques.json"),
             &mut facts,
             &sd_supp,
             &loaded_descriptions,

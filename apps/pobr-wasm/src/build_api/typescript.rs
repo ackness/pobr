@@ -131,7 +131,13 @@ fn declarations() -> BTreeMap<&'static str, String> {
         TradeItemImportResult,
         item_ops::SupportGroupsRequest
     );
-    module!("tree", tree::EditRequest, tree::EditResponse);
+    module!(
+        "tree",
+        tree::EditRequest,
+        tree::EditResponse,
+        pobr_build::web_data::TreeConnectivityRequest,
+        pobr_build::web_data::TreeConnectivityResult
+    );
     module!(
         "session",
         edit_session::BuildPatchInput,

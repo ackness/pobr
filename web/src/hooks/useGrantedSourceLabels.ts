@@ -3,11 +3,12 @@ import { nameParts, rarityOf, useLocalizedLines, useLocalizedNames } from './use
 import { grantedSourceLabel, type Lang } from '../lib/i18n';
 import { itemBaseRequest } from '../lib/itemLineLocalization.mjs';
 import { markUntranslated } from '../lib/skillNames';
+import { allEquippedItems } from '../lib/weaponSets';
 
-/** Match both weapon sets. A rare title is randomly generated, so use its
+/** Match all weapon sets. A rare title is randomly generated, so use its
  * identified base for the localized badge and retain the original in the item. */
 export function useGrantedSourceLabels(session: BuildSession, lang: Lang) {
-  const items = [...(session.items ?? []), ...(session.weaponSwap?.alternate_items ?? [])]
+  const items = allEquippedItems(session)
     .map(({ text }) => ({ text, parts: nameParts(text) }));
   const sources = session.socketGroups.map(({ source }) => {
     const detail = source?.match(/^Item:[^:]*:(.+)$/)?.[1];

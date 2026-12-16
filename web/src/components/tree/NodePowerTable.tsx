@@ -8,6 +8,7 @@ import type { BuildSession } from '../../hooks/useBuildSession';
 import { formatApiError } from '../../api/error';
 import { messages, type Lang } from '../../lib/i18n';
 import { passivePlanningContext, withTravelAttributes } from '../../lib/passivePlanner';
+import { allExclusiveNodes } from '../../lib/weaponSets';
 import { evaluateNodePower, filterPowerRows, powerCandidates, rankPowerRows, type PowerRow, type PowerSort } from '../../lib/nodePower';
 import { passiveNodeMatcher, passiveNodeName, type PassiveNodeNames } from './passiveNodeNames';
 import './nodePower.css';
@@ -53,7 +54,7 @@ export function NodePowerTable({ session, nodes, nodeNames, lang, stat, stats, o
   const latest = useRef(key);
   latest.current = key;
   const context = useMemo(() => passivePlanningContext(nodes, session.allocatedNodes, session.character?.class_name,
-    session.weaponSwap?.exclusive_nodes.flat() ?? [], session.jewels.map(j => j.socket_node), ascendancy, session.calc?.tree_effects),
+    allExclusiveNodes(session.weaponSwap), session.jewels.map(j => j.socket_node), ascendancy, session.calc?.tree_effects),
   [nodes, session.allocatedNodes, session.character?.class_name, session.weaponSwap, session.jewels, ascendancy, session.calc?.tree_effects]);
   const candidates = useMemo(() => powerCandidates(nodes, context, session.allocatedNodes, ascendancy), [nodes, context, session.allocatedNodes, ascendancy]);
   const results = completed?.key === key ? completed : null;

@@ -598,7 +598,7 @@ fn every_line_says_what_became_of_it() {
             "+1 to Level of all Spell Skills",
             "Adds 5 to 10 Physical Damage to Attacks",
             "16% increased Rarity of Items found",
-            "Targets affected by Abyssal Wasting you inflict are Hindered",
+            "Abyssal Wasting you inflict also prevents targets from inflicting Elemental Ailments",
             "+1 to Level of all Minion Skills",
             "Minions deal 10% increased Damage",
         ],
@@ -683,12 +683,12 @@ fn every_line_says_what_became_of_it() {
         "5% increased Experience Gain",
     );
     assert_eq!(experience.status, LineStatus::NoEffect);
-    let hindered = line(
+    let unmodelled = line(
         &ledger,
         "item.amulet.explicit",
-        "Targets affected by Abyssal Wasting you inflict are Hindered",
+        "Abyssal Wasting you inflict also prevents targets from inflicting Elemental Ailments",
     );
-    assert_eq!(hindered.status, LineStatus::Unmodelled);
+    assert_eq!(unmodelled.status, LineStatus::Unmodelled);
 
     // No rule parses it: listed with its exact source, and among the unparsed.
     let unknown = "Wields a feather that sings at dawn";
@@ -992,6 +992,31 @@ Implicits: 1
             "WitheredInfiniteDuration" => "Withered you inflict has infinite Duration",
             "WitheredPreservedByIgnite" => "Withered does not expire on Enemies Ignited by you",
             "AbyssalWastingInfiniteDuration" => "Abyssal Wasting you inflict has Infinite Duration",
+            "AbyssalWastingFireResistance" => {
+                "Abyssal Wasting also applies -15% to Fire Resistance"
+            }
+            "AbyssalWastingColdResistance" => {
+                "Abyssal Wasting also applies -15% to Cold Resistance"
+            }
+            "AbyssalWastingLightningResistance" => {
+                "Abyssal Wasting also applies -15% to Lightning Resistance"
+            }
+            "AbyssalWastingExplodeChance" => {
+                "Abyssal Wasting you inflict also gives targets 10% chance to explode on death, dealing a tenth of their life as Physical Damage"
+            }
+            "AbyssalWastingPreventsCrits" => {
+                "Abyssal Wasting you inflict also prevents targets from dealing Critical Hits"
+            }
+            "AbyssalWastingHinders" => {
+                "Targets affected by Abyssal Wasting you inflict are Hindered"
+            }
+            "AbyssalWastingBlinds" => "Targets affected by Abyssal Wasting you inflict are Blinded",
+            "AbyssalWastingDebilitates" => {
+                "Targets affected by Abyssal Wasting you inflict are Debilitated"
+            }
+            "AbyssalWastingDoubleEnemyPower" => {
+                "Targets affected by Abyssal Wasting in your Presence have double Power"
+            }
             "WeaponIgniteSpreadDelay" => {
                 "Ignites inflicted with this Weapon Spread to other\nEnemies that stay within 2 metres for 0.5 seconds"
             }
@@ -1366,6 +1391,19 @@ Implicits: 0
                         } else {
                             r#"<Config><Input name="conditionEnemyArmourBroken" boolean="true"/></Config>"#.to_string()
                         }
+                    } else if option == "timeSinceAbyssalWasting" {
+                        if active {
+                            let presence = if name == "AbyssalWastingDoubleEnemyPower" {
+                                r#"<Input name="conditionEnemyInPresence" boolean="true"/>"#
+                            } else {
+                                ""
+                            };
+                            format!(
+                                r#"<Config><Input name="timeSinceAbyssalWasting" number="2"/>{presence}</Config>"#
+                            )
+                        } else {
+                            String::new()
+                        }
                     } else if option == "multiplierMinionsInPresence" {
                         String::new()
                     } else if option == "multiplierImpalesOnEnemy" {
@@ -1556,11 +1594,11 @@ Implicits: 0
             let mut options = DataOrchestratorOptions {
                 mode_effective: name.starts_with("ArmourBreak")
                     || name.starts_with("ArmourDefenseAgainst")
+                    || name.starts_with("AbyssalWasting")
                     || matches!(
                         name,
                         "WitheredInfiniteDuration"
                             | "WitheredPreservedByIgnite"
-                            | "AbyssalWastingInfiniteDuration"
                             | "WeaponIgniteSpreadDelay"
                             | "IgniteSpreadDelay"
                             | "IgniteFasterAffectsSpread"
@@ -1594,7 +1632,7 @@ Implicits: 0
                     .extra_modifier_texts
                     .push("25% chance to inflict Withered for 2 seconds on Hit".into());
             }
-            if active && name == "AbyssalWastingInfiniteDuration" {
+            if active && name.starts_with("AbyssalWasting") {
                 options
                     .extra_modifier_texts
                     .push("Inflict Abyssal Wasting on Hit".into());

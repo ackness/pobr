@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { createLibraryItem, librarySourceBuild, parseLibrary, applyNamedSkills, applyNamedConfig, toRequest, backfillFromDecoded, materialize, paramsFromDecoded, parseSaved, prepareTreePlan, skillMetricsForState, type SavedSession } from './useBuildSession';
 import type { BuildJson, CalculateBuildRequest, SkillMetricsResponse } from '../api/types';
 import { parseWorkspace, createWorkspace } from '../lib/buildWorkspace';
+import { groupEnabledInSet } from '../lib/weaponSets';
 
 // The engine answers a skill overview request with a row for each group the
 // request enables in its weapon context, named after that weapon set.
@@ -9,7 +10,8 @@ const engine = vi.hoisted(() => ({ requests: [] as CalculateBuildRequest[] }));
 vi.mock('../api/backend', () => ({ getBackend: async () => ({
   skillMetrics: async (request: CalculateBuildRequest): Promise<SkillMetricsResponse> => {
     engine.requests.push(request);
-    return { item_errors: [], skills: (request.socket_groups ?? []).flatMap((group, group_index) => group.enabled && (!group.weapon_set || group.weapon_set === request.weapon_swap?.active) ? [{
+    const active = request.weapon_swap?.active ?? 1;
+    return { item_errors: [], skills: (request.socket_groups ?? []).flatMap((group, group_index) => group.enabled && groupEnabledInSet(group, active) ? [{
       group_index, active_skill_index: 1, skill_id: `${group.gems[0].skill_id} in set ${request.weapon_swap?.active}`,
       status: 'calculated' as const, unsupported_modifiers: [], error: null,
       metrics: { hit_dps: 0, dot_dps: 0, combined_dps: 0, average_hit: 0, action_rate: 0, mana_cost: 0, life_cost: 0, cooldown: 0 },
@@ -69,6 +71,11 @@ describe('complete jewel/passive plan application', () => {
     expect(prepareTreePlan(current, expected, plan, true)).toBeNull();
     expect(prepareTreePlan({ ...current, weaponSwap: { ...current.weaponSwap!, exclusive_nodes: [[99], []] } },
       expected, plan, false)).toBeNull();
+    const thirdExclusiveState = {
+      ...current,
+      weaponSwap: { ...current.weaponSwap!, exclusive_nodes: [[], []] as [number[], number[]], third_exclusive_nodes: [99] },
+    };
+    expect(prepareTreePlan(thirdExclusiveState, toRequest(thirdExclusiveState), plan, false)).toBeNull();
     expect(prepareTreePlan(current, expected, { ...plan, allocatedNodes: [770, 770] }, false)).toBeNull();
     expect(prepareTreePlan(current, expected, { ...plan, jewels: [plan.jewels[0], plan.jewels[0]] }, false)).toBeNull();
     expect(prepareTreePlan(current, expected, { ...plan, attributeChoices: { '12': 'invalid' } as never }, false)).toBeNull();
@@ -105,6 +112,44 @@ describe('skill overview across weapon sets', () => {
     await skillMetricsForState({ ...state, socketGroups: [state.socketGroups[0]], weaponSwap: undefined });
     expect(engine.requests.map(request => request.weapon_swap))
       .toEqual([{ active: 1, alternate_items: [], exclusive_nodes: [[], []] }]);
+  });
+
+  test('evaluates weapon_set_mask groups in an enabled set when inactive and stays in active set when enabled', async () => {
+    const maskedState: SavedSession['state'] = {
+      ...state,
+      items: [{ slot: 'weapon1', text: 'Staff' }, { slot: 'ring1', text: 'Ring' }],
+      socketGroups: [
+        { enabled: true, weapon_set: null, weapon_set_mask: [true, false, true], gems: [gem('OneAndThree')] },
+        { enabled: true, weapon_set: 2, gems: [gem('TwoOnly')] },
+      ],
+      weaponSwap: {
+        active: 2,
+        alternate_items: [{ slot: 'weapon1', text: 'Bow' }],
+        third_items: [{ slot: 'weapon1', text: 'Crossbow' }],
+        exclusive_nodes: [[], []],
+        third_exclusive_nodes: [],
+      },
+    };
+    const reportFromSet2 = await skillMetricsForState(maskedState);
+    expect(engine.requests.map(request => request.weapon_swap?.active)).toEqual([2, 1]);
+    expect(reportFromSet2.skills.map(row => row.skill_id)).toEqual(['OneAndThree in set 1', 'TwoOnly in set 2']);
+
+    engine.requests.length = 0;
+    const activeOnSet3: SavedSession['state'] = {
+      ...maskedState,
+      items: [{ slot: 'weapon1', text: 'Crossbow' }, { slot: 'ring1', text: 'Ring' }],
+      socketGroups: [maskedState.socketGroups[0]],
+      weaponSwap: {
+        active: 3,
+        alternate_items: [{ slot: 'weapon1', text: 'Bow' }],
+        third_items: [{ slot: 'weapon1', text: 'Staff' }],
+        exclusive_nodes: [[], []],
+        third_exclusive_nodes: [],
+      },
+    };
+    const reportFromSet3 = await skillMetricsForState(activeOnSet3);
+    expect(engine.requests.map(request => request.weapon_swap?.active)).toEqual([3]);
+    expect(reportFromSet3.skills.map(row => row.skill_id)).toEqual(['OneAndThree in set 3']);
   });
 });
 
@@ -201,6 +246,34 @@ describe('saved-session validation', () => {
     expect(restored?.state.socketGroups[1].weapon_set_mask).toEqual([true, false, true]);
     expect(parseState({ socketGroups: [{ enabled: true, weapon_set: 4, gems: [] }] })).toBeNull();
     expect(parseState({ socketGroups: [{ enabled: true, weapon_set_mask: [true, false], gems: [] }] })).toBeNull();
+  });
+
+  test('migrates v0.1.3 local saves carrying weaponSwap.source_sets into native 1/2/3 slots', () => {
+    const legacy = parseState({
+      items: [{ slot: 'weapon1', text: 'Set 3 Crossbow' }, { slot: 'ring1', text: 'Ring' }],
+      allocatedNodes: [770, 33],
+      socketGroups: [
+        { enabled: true, weapon_set: 1, gems: [{ skill_id: 'IceNovaPlayer', level: 20, quality: 0 }] },
+        { enabled: true, weapon_set: 2, gems: [{ skill_id: 'SparkPlayer', level: 20, quality: 0 }] },
+      ],
+      weaponSwap: {
+        active: 2,
+        alternate_items: [{ slot: 'weapon1', text: 'Set 1 Bow' }],
+        exclusive_nodes: [[11], [33]],
+        source_sets: [1, 3],
+      },
+    });
+    expect(legacy).not.toBeNull();
+    expect(legacy!.state.weaponSwap).toEqual({
+      active: 3,
+      alternate_items: [{ slot: 'weapon1', text: 'Set 1 Bow' }],
+      third_items: [],
+      exclusive_nodes: [[11], []],
+      third_exclusive_nodes: [33],
+    });
+    expect('source_sets' in legacy!.state.weaponSwap!).toBe(false);
+    expect(legacy!.state.socketGroups.map(g => g.weapon_set)).toEqual([1, 3]);
+    expect('source_sets' in toRequest(legacy!.state).weapon_swap!).toBe(false);
   });
 
   test('keeps passive variant maps intact and restores only a missing map from the source', () => {

@@ -35,9 +35,10 @@ def run(command, **kwargs):
 
 def data_version(root):
     data_root = Path(os.environ.get("POBR_DATA_ROOT") or root / "data")
-    version = os.environ.get("POBR_DATA_VERSION", "")
+    version = os.environ.get("POBR_DATA_VERSION", "").strip()
     if not version and (data_root / "CURRENT").is_file():
-        version = (data_root / "CURRENT").read_text(encoding="utf-8").splitlines()[0].strip()
+        lines = (data_root / "CURRENT").read_text(encoding="utf-8").splitlines()
+        version = lines[0].strip() if lines else ""
     return data_root, version
 
 
@@ -177,18 +178,31 @@ def status(root):
         sha = ""
     vendor_dir = root / "vendor/PathOfBuilding-PoE2"
     if (vendor_dir / "src/Modules/ModParser.lua").is_file():
-        have = subprocess.run(["git", "-C", str(vendor_dir), "rev-parse", "HEAD"],
-                              capture_output=True, text=True).stdout.strip()
-        if have == sha:
-            print(f"✓ vendor: pinned at commit {sha}")
+        top = subprocess.run(["git", "-C", str(vendor_dir), "rev-parse", "--show-toplevel"],
+                             capture_output=True, text=True)
+        vendor_root = top.stdout.strip() if top.returncode == 0 else ""
+        try:
+            isolated = bool(vendor_root) and Path(vendor_root).resolve() == vendor_dir.resolve()
+        except OSError:
+            isolated = bool(vendor_root) and Path(vendor_root) == vendor_dir
+        if not isolated:
+            print(f"~ vendor: not an isolated git checkout (pinned {sha}; run mise run vendor to sync)")
         else:
-            print(f"~ vendor: at {have} (pinned {sha}; run mise run vendor to sync)")
+            head = subprocess.run(["git", "-C", str(vendor_dir), "rev-parse", "HEAD"],
+                                  capture_output=True, text=True)
+            have = head.stdout.strip() if head.returncode == 0 else ""
+            if sha and have == sha:
+                print(f"✓ vendor: pinned at commit {sha}")
+            else:
+                print(f"~ vendor: at {have or 'unknown'} (pinned {sha}; run mise run vendor to sync)")
     else:
         print("✗ vendor not cloned (mise run vendor)")
-    if (data_root / version).is_dir():
+    if version and (data_root / version).is_dir():
         print(f"✓ data: {version} ready")
-    else:
+    elif version:
         print(f"✗ data: {version} missing (mise run data:prepare)")
+    else:
+        print("✗ data: CURRENT missing or empty (mise run data:prepare)")
     cargo = shutil.which("cargo")
     if cargo:
         out = subprocess.run(["cargo", "--version"], capture_output=True, text=True)
@@ -284,16 +298,19 @@ def build(args):
     return run(["cargo", "build", *args])
 
 
-def full():
-    say("Full workspace gate: fmt, clippy, tests (including doctests)")
+def clippy_features():
     from . import check_pr
 
-    features = ",".join(f"{name}/{feature}"
-                        for name, feats in check_pr.CLIPPY_FEATURES.items() for feature in feats)
+    return ",".join(f"{name}/{feature}"
+                    for name, feats in check_pr.CLIPPY_FEATURES.items() for feature in feats)
+
+
+def full():
+    say("Full workspace gate: fmt, clippy, tests (including doctests)")
     fmt = run(["cargo", "fmt", "--all", "--check"])
     if fmt:
         return fmt
-    clippy = run(["cargo", "clippy", "--workspace", "--all-targets", "--features", features,
+    clippy = run(["cargo", "clippy", "--workspace", "--all-targets", "--features", clippy_features(),
                   "--", "-D", "warnings"])
     if clippy:
         return clippy
@@ -320,12 +337,14 @@ def gate_step(root, step):
     if step == "fmt":
         return run(["cargo", "fmt", "--all", "--check"])
     if step == "clippy":
-        return run(["cargo", "clippy", "--workspace", "--lib", "--tests", "--", "-D", "warnings"])
+        return run(["cargo", "clippy", "--workspace", "--all-targets", "--features", clippy_features(),
+                    "--", "-D", "warnings"])
     if step == "core":
         return run(["cargo", "test", "-q", "-p", "pobr-calc", "-p", "pobr-rules"])
     if step == "build":
         return run(["cargo", "test", "-q", "-p", "pobr-build", "--lib", "--test", "skills",
-                    "--test", "display", "--test", "codec", "--test", "dualrun", "--test", "planner_file"])
+                    "--test", "display", "--test", "codec", "--test", "dualrun", "--test", "planner_file",
+                    "--test", "real_data"])
     if step == "parity":
         result = run(["cargo", "test", "-q", "-p", "pobr-build", "--test", "parity"])
         if result:
@@ -333,7 +352,7 @@ def gate_step(root, step):
         return run(["cargo", "test", "-q", "-p", "pobr-parity"])
     if step == "apps":
         return run(["cargo", "test", "-q", "-p", "pobr-data", "-p", "pobr-gamedata", "-p", "pobr-i18n",
-                    "-p", "pobr-tree", "-p", "pobr-item", "-p", "pobr-wasm", "-p", "pobr-cli"])
+                    "-p", "pobr-tree", "-p", "pobr-item", "-p", "pobr-wasm", "-p", "pobr-cli", "-p", "pobr-pack"])
     if step == "web":
         for command in (
             ["pnpm", "--dir", "web", "i18n:check"],
@@ -481,13 +500,15 @@ def warm(root, caller, args):
 def data_status(root):
     say("Data status self-check")
     data_root, version = data_version(root)
-    if (data_root / version).is_dir():
+    if version and (data_root / version).is_dir():
         print(f"✓ data/{version} is staged locally (base/overlay/generated/i18n) — "
               "pinned via pipeline/data.lock.json")
         for item in sorted((data_root / version).iterdir()):
             print(f"    {item.name}")
-    else:
+    elif version:
         print(f"✗ data/{version} is missing (run mise run data:prepare first)")
+    else:
+        print("✗ data/CURRENT is missing or empty (run mise run data:prepare first)")
     print("""
 Data comes exclusively from ackness/repoe and ackness/poe2-zh-cn-stats releases pinned in pipeline/data.lock.json (see pipeline/README.md):
   1) Active pinned input    : mise run data:prepare (stage locally); mise run data:check (verify clean worktree offline)

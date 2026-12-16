@@ -36,12 +36,15 @@ def main(argv=None):
     # Internal entry options precede the group so they cannot eat subcommand flags.
     caller = None
     setup_oracle = False
-    if argv[:1] == ["--setup-oracle"]:
-        setup_oracle = True
-        argv = argv[1:]
-    elif len(argv) >= 2 and argv[0] == "--caller":
-        caller = Path(argv[1])
-        argv = argv[2:]
+    while argv:
+        if argv[0] == "--setup-oracle":
+            setup_oracle = True
+            argv = argv[1:]
+        elif argv[0] == "--caller" and len(argv) >= 2:
+            caller = Path(argv[1])
+            argv = argv[2:]
+        else:
+            break
     if argv and argv[0] in COMMANDS:
         module = importlib.import_module(COMMANDS[argv[0]][0])
         if argv[0] == "dev":
@@ -75,7 +78,7 @@ def main(argv=None):
     if args.mode != "ingest" and not 1 <= args.timeout <= 120:
         modes.choices[args.mode].error("--timeout must be between 1 and 120 seconds")
     if args.mode == "ascendancy":
-        args.set = Path.cwd() / args.set
+        args.set = (caller or Path.cwd()) / args.set
     try:
         return args.collect(args)
     except (ValueError, KeyError, OSError, subprocess.TimeoutExpired, ET.ParseError,

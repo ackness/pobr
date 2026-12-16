@@ -15,6 +15,7 @@ import { useGrantedSourceLabels } from '../hooks/useGrantedSourceLabels';
 import { buildEventNote } from '../lib/buildEvent';
 import { contributionLabel, removalChange } from '../lib/sourceContributions';
 import { hasEquippedSource, type EquipmentSource } from '../lib/equipmentSlots';
+import { formatWeaponSetRestriction, hasThirdWeaponSet } from '../lib/weaponSets';
 import { activeSkillEffects } from '../lib/skillSelection';
 import { skillDisplayName } from '../lib/skillNames';
 import { unmodelledMetaTriggerNote } from '../lib/triggerNotes';
@@ -103,12 +104,13 @@ export function Overview({ session, view, lang, navigate, focusStat, onSpirit, o
   const ranked = (skills ?? []).filter(entry => entry.status === 'calculated' && entry.metrics && (damageOf(entry) > 0 || entry.unmodelled_meta_trigger)).sort((a, b) => damageOf(b) - damageOf(a)).slice(0, 8);
   const top = ranked[0] ? damageOf(ranked[0]) : 0;
   const sourceLabels = useGrantedSourceLabels(session, lang);
+  const hasThird = hasThirdWeaponSet(session);
   const skillContext = (entry: SkillMetricsEntry) => {
     const group = session.socketGroups[entry.group_index];
     const repeated = ranked.some(other => other !== entry && other.skill_id === entry.skill_id);
     const supports = repeated ? group?.gems.filter(gem => gem.enabled !== false && catalog.get(gem.skill_id)?.is_support).slice(0, 2).map(gem => skillName(gem.skill_id)) ?? [] : [];
     const source = sourceLabels[entry.group_index];
-    const weapon = group?.weapon_set ? `${tt('weapons.set')} ${group.weapon_set}` : '';
+    const weapon = group ? (formatWeaponSetRestriction(group, hasThird, tt('weapons.set'), tt('weapons.none')) ?? '') : '';
     const groupNumber = tt('overview.skillGroup').replace('{index}', String(entry.group_index + 1));
     const effect = ranked.some(other => other !== entry && other.group_index === entry.group_index && other.skill_id === entry.skill_id)
       ? tt('overview.skillEffect').replace('{index}', String(entry.active_skill_index)) : '';

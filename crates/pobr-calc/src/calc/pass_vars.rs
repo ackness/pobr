@@ -88,7 +88,10 @@ define_pass_registry! {
         EnemyInPresence => "EnemyInPresence",
         EnemyCrushed => "EnemyCrushed",
         EnemyHindered => "EnemyHindered",
+        EnemyDebilitated => "EnemyDebilitated",
         EnemyBleedAggravated => "EnemyBleedAggravated",
+        // `calc::combat_effects::apply_abyssal_wasting`: active Abyssal Wasting on enemy.
+        EnemyAbyssalWasted => "EnemyAbyssalWasted",
         // `calc::armour_break`: derived from the enemy's remaining Armour.
         EnemyArmourBroken => "EnemyArmourBroken",
         EnemyArmourFullyBroken => "EnemyArmourFullyBroken",

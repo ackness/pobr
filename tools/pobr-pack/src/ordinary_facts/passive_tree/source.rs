@@ -16,10 +16,11 @@ pub(super) struct ClassOverrideRelation {
 
 pub(super) struct Facts<'a> {
     pub tables: Tables<'a>,
-    pub graph_id_to_row: BTreeMap<u32, usize>,
+    pub graph_id_to_row: BTreeMap<u32, Vec<usize>>,
     pub involved: BTreeMap<usize, Vec<usize>>,
     pub class_overrides: Vec<ClassOverrideRelation>,
     pub reference_row: usize,
+    pub reference_context_verified: bool,
     pub slots: Vec<String>,
 }
 
@@ -76,7 +77,10 @@ impl<'a> Facts<'a> {
         ] {
             column(input, table, field, kind, array, target)?;
         }
-        let fields = input.documents["tables/PassiveSkills.json"]["physical_fields"]
+        let fields = input
+            .documents
+            .get("tables/PassiveSkills.json")
+            .ok_or("unverified physical table: PassiveSkills")?["physical_fields"]
             .as_array()
             .ok_or("missing passive fields")?;
         let mut indexed = BTreeMap::new();
@@ -112,12 +116,11 @@ impl<'a> Facts<'a> {
                 integer(&raw[f], f)?;
             }
         }
-        let mut graph_id_to_row = BTreeMap::new();
+        let mut graph_id_to_row: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
         for &row in passives.values() {
             let raw = tables.row("PassiveSkills", row)?;
-            if let Ok(gid) = graph_id(raw) {
-                graph_id_to_row.insert(gid, row);
-            }
+            let gid = graph_id(raw).map_err(|e| format!("PassiveSkills/{row}: {e}"))?;
+            graph_id_to_row.entry(gid).or_default().push(row);
         }
         let mut involved: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
         let mut class_overrides = Vec::new();
@@ -144,7 +147,9 @@ impl<'a> Facts<'a> {
         let raw = tables.row("PassiveSkills", reference_row)?;
         let reference_context = context(raw)?;
         let actual_context_sha256 = sha256_hex(&reader::json_bytes(&reference_context)?);
-        if actual_context_sha256 != policy.qualification.context_sha256 {
+        let reference_context_verified =
+            actual_context_sha256 == policy.qualification.context_sha256;
+        if !reference_context_verified {
             coverage.decide(
                 Issue::new(
                     "reference-context-changed",
@@ -165,6 +170,7 @@ impl<'a> Facts<'a> {
             involved,
             class_overrides,
             reference_row,
+            reference_context_verified,
             slots,
         };
         let stats = out.stats(input, reference_row)?;
@@ -495,13 +501,15 @@ mod tests {
         let expected_sha = sha256_hex(&reader::json_bytes(&context(&base_row).unwrap()).unwrap());
         let policy = policy_with_context_sha(expected_sha);
 
-        // Clean reference row passes qualification.
+        // Clean reference row passes qualification and marks context verified.
         let clean = synthetic_facts(base_row.clone());
-        Facts::read(&clean, &policy).expect("clean reference row must pass");
+        let clean_facts = Facts::read(&clean, &policy).expect("clean reference row must pass");
+        assert!(clean_facts.reference_context_verified);
+        assert_eq!(clean_facts.graph_id_to_row.get(&42), Some(&vec![0]));
 
         // Keeping Id and single fire-resistance stat while mutating a non-variable
         // context field MUST be rejected so unconditional native_stats cannot silently drift.
-        let mut mutated_row = base_row;
+        let mut mutated_row = base_row.clone();
         mutated_row["Requirement"] = json!("While affected by a Shrine");
         let mutated = synthetic_facts(mutated_row);
         let err = Facts::read(&mutated, &policy)
@@ -512,19 +520,33 @@ mod tests {
             "unexpected error: {err}"
         );
 
-        // Forward mode records the reference-context drift as a coverage issue and continues.
+        // Forward mode records the reference-context drift as a coverage issue and
+        // marks reference_context_verified = false so native_stats cannot be emitted.
         let mut forward = Coverage::new(
             crate::ordinary_facts::coverage::AdapterMode::Forward,
             "passive-tree",
         );
-        Facts::read_with_coverage(&mutated, &policy, &mut forward)
+        let forward_facts = Facts::read_with_coverage(&mutated, &policy, &mut forward)
             .expect("forward mode should record reference context drift instead of aborting");
+        assert!(!forward_facts.reference_context_verified);
         let mut receipt = json!({});
         forward.finish(&mut receipt).unwrap();
         assert_eq!(receipt["coverage"]["issues"].as_array().unwrap().len(), 1);
         assert_eq!(
             receipt["coverage"]["issues"][0]["kind"],
             "reference-context-changed"
+        );
+
+        // Corrupted PassiveSkillGraphId must fail instead of being silently dropped.
+        let mut bad_gid_row = base_row;
+        bad_gid_row["PassiveSkillGraphId"] = json!(70000);
+        let bad_gid = synthetic_facts(bad_gid_row);
+        let err = Facts::read(&bad_gid, &policy)
+            .err()
+            .expect("corrupted PassiveSkillGraphId must fail");
+        assert!(
+            err.contains("PassiveSkillGraphId: exact u16 required"),
+            "unexpected error: {err}"
         );
     }
 }

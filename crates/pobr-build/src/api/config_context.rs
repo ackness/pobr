@@ -27,6 +27,7 @@ pub fn collect(build: &Build, data: &BuildData, session: &CalculationSession) ->
     let mods: BTreeSet<_> = session
         .read_modifier_names()
         .into_iter()
+        .chain(session.enemy_mod_db().read_names())
         .map(|n| n.to_string())
         .collect();
     let mut skills = BTreeSet::new();
@@ -135,8 +136,10 @@ pub fn collect(build: &Build, data: &BuildData, session: &CalculationSession) ->
                     "if_stat" => Some(stats.contains(value) || reads.multipliers.contains(value)),
                     "if_mod" => Some(
                         mods.contains(value)
-                            || (value == "AbyssalWasted"
-                                && session.enemy_mod_db().has_name("AbyssalWasted")),
+                            || (crate::calc_orchestrator::read_under_a_state(value)
+                                .is_some_and(|gate| gate.config_option.is_some())
+                                && (session.mod_db().has_name(value)
+                                    || session.enemy_mod_db().has_name(value))),
                     ),
                     "if_flag" | "if_player_flag" => {
                         // Lowercase catalog skill flags are a separate vocabulary.
@@ -172,7 +175,8 @@ pub fn collect(build: &Build, data: &BuildData, session: &CalculationSession) ->
                         } else if let Some(name) = skill_type {
                             Some(cfg.skill_type_table.names(&cfg.skill_types).contains(&name))
                         } else if value.starts_with(|c: char| c.is_uppercase())
-                            && (family == "if_player_flag" || session.output().minions.is_empty())
+                            && (family == "if_player_flag"
+                                || session.minion_mod_dbs().all(|db| !db.has_name(value)))
                         {
                             Some(false)
                         } else {

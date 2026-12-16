@@ -18,7 +18,7 @@ import type {
 } from '../../api/types';
 import { parseWorkspace, type BuildWorkspace } from '../../lib/buildWorkspace';
 import { createId } from '../../lib/createId';
-import { validWeaponSwap, weaponSetRequest, switchWeapons } from '../../lib/weaponSets';
+import { allExclusiveNodes, migrateLegacyWeaponSwap, resolveSkillWeaponSet, switchWeapons, weaponSetRequest, type WeaponSetNumber } from '../../lib/weaponSets';
 import { getBackend } from '../../api/backend';
 import { isUnsupportedTreeVersion } from '../../api/import';
 import type { Annotations } from '../../lib/annotations';
@@ -97,7 +97,7 @@ export function buildEditorRequest(state: BuildState, configContext: boolean): C
 /** Prepare the one state update for a plan, or reject an obsolete or malformed result. */
 export function prepareTreePlan(current: BuildState | null, expectedRequest: CalculateBuildRequest,
   plan: TreePlan, busy: boolean): BuildState | null {
-  if (!current || busy || current.weaponSwap?.exclusive_nodes.some(nodes => nodes.length > 0)
+  if (!current || busy || allExclusiveNodes(current.weaponSwap).length > 0
     || JSON.stringify(toRequest(current)) !== JSON.stringify(expectedRequest)
     || !plan || !Array.isArray(plan.jewels) || !Array.isArray(plan.allocatedNodes)
     || !plan.attributeChoices || typeof plan.attributeChoices !== 'object'
@@ -300,8 +300,10 @@ export function parseSaved(json: string): SavedSession | null {
     const configInputs = params.config_inputs ?? {};
     if (!record(configInputs) || !Object.values(configInputs).every(value =>
       typeof value === 'boolean' || typeof value === 'string' || typeof value === 'number' && Number.isFinite(value))) return null;
-    const weaponSwap = validWeaponSwap(state.weaponSwap);
-    if (state.weaponSwap != null && !weaponSwap) return null;
+    const migratedSwap = state.weaponSwap == null ? undefined : migrateLegacyWeaponSwap(state.weaponSwap, socketGroups);
+    if (state.weaponSwap != null && !migratedSwap) return null;
+    const weaponSwap = migratedSwap?.weaponSwap;
+    const restoredSocketGroups = migratedSwap ? migratedSwap.socketGroups : socketGroups;
     return {
       version: 1,
       state: {
@@ -314,7 +316,7 @@ export function parseSaved(json: string): SavedSession | null {
         allocatedNodes: state.allocatedNodes,
         attributeChoices: attributeChoices as Record<string, AttributeChoice>,
         ...(variantOverrides !== undefined ? { variantOverrides: variantOverrides as Record<string, number> } : {}),
-        socketGroups,
+        socketGroups: restoredSocketGroups,
         items: state.items,
         weaponSwap,
         flasks: flasks.map(item => ({ ...item, active: item.active ?? true })),
@@ -506,15 +508,17 @@ export function materialize(
 export async function skillMetricsForState(state: BuildState): Promise<SkillMetricsResponse> {
   const backend = await getBackend();
   const active = state.weaponSwap?.active ?? 1;
-  const sets = new Set<1 | 2 | 3>([active]);
-  for (const group of state.socketGroups) if (group.enabled && group.weapon_set) sets.add(group.weapon_set);
+  const sets = new Set<WeaponSetNumber>([active]);
+  state.socketGroups.forEach((group, index) => {
+    if (group.enabled) sets.add(resolveSkillWeaponSet(state, index));
+  });
   const skills: SkillMetricsResponse['skills'] = [];
   const item_errors: SkillMetricsResponse['item_errors'] = [];
   for (const set of sets) {
     const report = await backend.skillMetrics(toRequest(switchWeapons(state, set)));
     skills.push(...report.skills.filter(entry => {
       const group = state.socketGroups[entry.group_index];
-      return group ? (group.weapon_set ?? active) === set : set === active;
+      return group ? resolveSkillWeaponSet(state, entry.group_index) === set : set === active;
     }));
     for (const issue of report.item_errors) {
       if (!item_errors.some(existing => JSON.stringify(existing) === JSON.stringify(issue))) item_errors.push(issue);
