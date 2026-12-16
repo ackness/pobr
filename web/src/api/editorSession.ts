@@ -1,4 +1,5 @@
 import { UTILITY_SLOTS } from '../lib/equipmentSlots';
+import { sameJson } from '../lib/jsonEqual';
 import type { PobrBackend } from './backend';
 import type { BuildPatch, BuildSessionResponse, CalculateBuildRequest, CalculateBuildResponse, DisplayStatValue, EquipmentTarget, SlotItemInput, UtilitySlotInput } from './types';
 export type { BuildPatch } from './types';
@@ -77,10 +78,6 @@ function applyDelta(previous: View, delta: ViewDelta): View {
     for (const [index, value] of delta.statValues) response.stats[index] = { ...response.stats[index], value };
   }
   return response;
-}
-
-function sameJson(a: unknown, b: unknown): boolean {
-  return Object.is(a, b) || JSON.stringify(a) === JSON.stringify(b);
 }
 
 function uniqueSlotTexts(items: SlotItemInput[] | undefined): Map<string, string> | undefined {

@@ -154,6 +154,12 @@ struct FactsCatalog {
     mod_granted_skill_names: BTreeMap<String, String>,
 }
 
+pub(crate) fn validate_policy_doc(doc: Value) -> Result<(), String> {
+    let policy: UniquesPolicy =
+        serde_json::from_value(doc).map_err(|e| format!("uniques policy: {e}"))?;
+    validate_policy(&policy)
+}
+
 pub(crate) fn project(
     legacy_uniques_path: &Path,
     policy_path: &Path,
@@ -161,7 +167,7 @@ pub(crate) fn project(
     sd_supp: &selected::Input,
     descriptions: &VerifiedDescriptions,
     jewel_radii_bytes: &[u8],
-    jewel_tables_bytes: Option<&[u8]>,
+    jewel_tables_bytes: &[u8],
 ) -> Result<Vec<u8>, String> {
     let legacy_bytes = read_regular(legacy_uniques_path)?;
     let legacy_doc = strict_json(&legacy_bytes)
@@ -195,19 +201,17 @@ pub(crate) fn project(
         descriptions,
         &radii,
     )?);
-    if let Some(jt_bytes) = jewel_tables_bytes {
-        let jt_doc = strict_json(jt_bytes)
-            .map_err(|e| format!("uniques: invalid jewel_tables.json: {e}"))?;
-        let affinities: AffinityTablesDef = serde_json::from_value(jt_doc["affinities"].clone())
-            .map_err(|e| format!("uniques: jewel_tables.affinities: {e}"))?;
-        generated.push(build_pale_sovereign(
-            &diamond_base,
-            &limits,
-            &mods,
-            descriptions,
-            &affinities,
-        )?);
-    }
+    let jt_doc = strict_json(jewel_tables_bytes)
+        .map_err(|e| format!("uniques: invalid jewel_tables.json: {e}"))?;
+    let affinities: AffinityTablesDef = serde_json::from_value(jt_doc["affinities"].clone())
+        .map_err(|e| format!("uniques: jewel_tables.affinities: {e}"))?;
+    generated.push(build_pale_sovereign(
+        &diamond_base,
+        &limits,
+        &mods,
+        descriptions,
+        &affinities,
+    )?);
     generated.push(build_prism_of_belief(
         &diamond_base,
         &limits,
@@ -1592,7 +1596,6 @@ mod tests {
             manifest: json!({"source_identity": {"game_patch": "1.0.0.4.3"}}),
             manifest_bytes: b"{}".to_vec(),
             documents: facts_docs,
-            bytes: BTreeMap::new(),
         };
 
         let mut supp_docs = BTreeMap::new();
@@ -1827,7 +1830,7 @@ mod tests {
             &supp,
             &descriptions,
             &radii_bytes,
-            Some(&jt_bytes),
+            &jt_bytes,
         )
         .expect("project uniques");
         let parsed: UniquesDef = serde_json::from_slice(&out).expect("parse UniquesDef");
@@ -1968,7 +1971,7 @@ mod tests {
             &supp,
             &descriptions,
             &radii_bytes,
-            Some(&jt_bytes),
+            &jt_bytes,
         )
         .expect("project curated uniques");
         let parsed: UniquesDef = serde_json::from_slice(&out).expect("parse UniquesDef");
@@ -2058,7 +2061,7 @@ mod tests {
             &supp,
             &descriptions,
             &radii_bytes,
-            Some(&bad_jt),
+            &bad_jt,
         )
         .expect_err("must reject Lesser count 1 != mod max 2");
         assert!(err.contains("count mismatch"), "{err}");
@@ -2094,7 +2097,7 @@ mod tests {
                 &supp,
                 &descriptions,
                 &radii_bytes,
-                Some(&jt_bytes),
+                &jt_bytes,
             )
             .expect_err("must reject invalid pool.groups");
             assert!(err.contains(expected), "{err}");
@@ -2127,7 +2130,7 @@ mod tests {
             &supp,
             &descriptions,
             &radii_bytes,
-            Some(&jt_bytes),
+            &jt_bytes,
         )
         .expect_err("must reject SpawnWeight length mismatch");
         assert!(err.contains("length mismatch"), "{err}");
@@ -2148,7 +2151,7 @@ mod tests {
             &supp,
             &descriptions,
             &radii_bytes,
-            Some(&jt_bytes),
+            &jt_bytes,
         )
         .expect_err("must reject Unknown0 schema drift");
         assert!(err.contains("schema mismatch"), "{err}");
@@ -2166,7 +2169,7 @@ mod tests {
             &supp,
             &descriptions,
             &radii_bytes,
-            Some(&jt_bytes),
+            &jt_bytes,
         )
         .expect_err("must reject multi-gem SkillGemsForUniqueStat row");
         assert!(err.contains("expected 1 gem"), "{err}");
@@ -2193,7 +2196,7 @@ mod tests {
             &supp,
             &descriptions,
             &radii_bytes,
-            Some(&jt_bytes),
+            &jt_bytes,
         )
         .expect_err("must reject duplicate jewel limit name");
         assert!(err.contains("duplicate UniqueJewelLimits"), "{err}");

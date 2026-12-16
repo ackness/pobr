@@ -753,7 +753,7 @@ function LibrarySection({
               checked={slotOnly}
               onChange={(e) => setSlotOnly(e.target.checked)}
             />
-            {tt('lib.filterSlot')}（{slotLabel(lang, selectedSlot)}）
+            {tt('format.parenthetical', { label: tt('lib.filterSlot'), detail: slotLabel(lang, selectedSlot) })}
           </label>
         )}
       </div>

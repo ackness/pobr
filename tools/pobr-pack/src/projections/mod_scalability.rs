@@ -598,7 +598,6 @@ mod tests {
                     }
                 }),
             )]),
-            bytes: BTreeMap::new(),
         };
         let descriptions = VerifiedDescriptions::for_test(json!({
             "files": {

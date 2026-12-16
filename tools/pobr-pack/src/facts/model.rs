@@ -1,55 +1,20 @@
-//! Physical passive-tree input shapes and stable references into the authenticated facts.
+//! Physical passive-tree input shapes decoded strictly against authenticated facts.
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::Value;
 
-/// References are resolved only against the input manifest pinned in the candidate receipt.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct InputRef {
-    pub payload: String,
-    pub pointer: String,
-}
-
-impl InputRef {
-    pub fn row(table: &str, row: usize) -> Self {
-        Self {
-            payload: format!("tables/{table}.json"),
-            pointer: format!("/rows/{row}/values"),
-        }
-    }
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-pub(crate) struct Graph {
-    pub tree_id: String,
-    pub raw_tree: InputRef,
-    pub raw: InputRef,
-    pub header: Vec<u64>,
-    pub skills_per_orbit_raw: Vec<u64>,
-    pub roots: Vec<Root>,
-    pub groups: Vec<Group>,
-}
-
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Root {
     pub graph_id: u64,
+    #[expect(
+        dead_code,
+        reason = "decoded only so that graph.json keeps its exact shape"
+    )]
     pub unknown: u64,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
-pub(crate) struct Group {
-    pub x_raw: f64,
-    pub y_raw: f64,
-    pub flag_raw: u64,
-    pub unknown1: u64,
-    pub unknown2: i64,
-    pub node_order: Vec<u64>,
-}
-
-// The v1 projection is deliberately strict; unknown physical metadata remains accessible
-// through InputRef rather than being interpreted or duplicated in this candidate schema.
-#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Identity {
     pub row: usize,
@@ -133,6 +98,10 @@ pub(crate) struct GraphInput {
     pub tree: Identity,
     pub raw_resource: String,
     pub header: Vec<u64>,
+    #[expect(
+        dead_code,
+        reason = "decoded only so that graph.json keeps its exact shape"
+    )]
     pub skills_per_orbit: Vec<u64>,
     pub roots: Vec<Root>,
     pub groups: Vec<GroupInput>,
@@ -145,10 +114,30 @@ pub(crate) struct GraphInput {
 #[serde(deny_unknown_fields)]
 pub(crate) struct GroupInput {
     pub group: usize,
+    #[expect(
+        dead_code,
+        reason = "decoded only so that graph.json keeps its exact shape"
+    )]
     pub x: f64,
+    #[expect(
+        dead_code,
+        reason = "decoded only so that graph.json keeps its exact shape"
+    )]
     pub y: f64,
+    #[expect(
+        dead_code,
+        reason = "decoded only so that graph.json keeps its exact shape"
+    )]
     pub flag: u64,
+    #[expect(
+        dead_code,
+        reason = "decoded only so that graph.json keeps its exact shape"
+    )]
     pub unknown1: u64,
+    #[expect(
+        dead_code,
+        reason = "decoded only so that graph.json keeps its exact shape"
+    )]
     pub unknown2: i64,
     pub nodes: Vec<NodeInput>,
 }

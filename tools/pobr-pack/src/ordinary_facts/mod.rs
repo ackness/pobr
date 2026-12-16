@@ -20,13 +20,11 @@ mod stat_set_codec;
 mod totem_varieties;
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use serde::Serialize;
 
 use crate::facts::reader::{self, VerifiedFacts};
-use crate::facts::trust::read_regular;
-use crate::raw_source::sha256_hex;
 use coverage::{AdapterMode, Coverage};
 
 #[cfg(test)]
@@ -59,29 +57,6 @@ pub(crate) fn validate_policy_doc(name: &str, doc: serde_json::Value) -> Result<
     Ok(true)
 }
 
-#[derive(Debug, Clone)]
-pub(crate) struct BranchCodecArgs {
-    pub path: PathBuf,
-    pub sha256: String,
-}
-
-impl BranchCodecArgs {
-    pub(crate) fn from_file(path: PathBuf) -> Result<Self, String> {
-        let sha256 = sha256_hex(&read_regular(&path)?);
-        Ok(Self { path, sha256 })
-    }
-
-    pub(crate) fn from_dir_or_file(path: PathBuf) -> Result<Self, String> {
-        let target = if path.is_dir() {
-            path.join("manifest.json")
-        } else {
-            path.clone()
-        };
-        let sha256 = sha256_hex(&read_regular(&target)?);
-        Ok(Self { path, sha256 })
-    }
-}
-
 /// Output bytes emitted by one domain run (paths relative to `data/<patch>/`, e.g. `base/stats.json`).
 pub(crate) struct DomainOutput {
     pub files: BTreeMap<String, Vec<u8>>,
@@ -92,16 +67,6 @@ pub(crate) fn pretty_bytes(value: &impl Serialize) -> Result<Vec<u8>, String> {
     let mut bytes = serde_json::to_vec_pretty(value).map_err(|e| e.to_string())?;
     bytes.push(b'\n');
     Ok(bytes)
-}
-
-fn finish_coverage(coverage: Coverage, receipt: &mut serde_json::Value) -> Result<usize, String> {
-    coverage.finish(receipt)?;
-    let count = receipt
-        .get("coverage")
-        .and_then(|c| c.get("issues"))
-        .and_then(|v| v.as_array())
-        .map_or(0, Vec::len);
-    Ok(count)
 }
 
 pub(crate) fn run_stats_mods(facts: &mut VerifiedFacts) -> Result<DomainOutput, String> {
@@ -119,23 +84,20 @@ pub(crate) fn run_stats_mods(facts: &mut VerifiedFacts) -> Result<DomainOutput, 
 
 pub(crate) fn run_base_items(
     facts: &mut VerifiedFacts,
-    inheritance: Option<&BranchCodecArgs>,
+    inheritance: Option<&Path>,
 ) -> Result<(DomainOutput, Vec<pobr_data::catalog::BaseItemDef>, bool), String> {
     facts.ensure_tables(&base_items::TABLES)?;
-    let mut converted = base_items::convert(facts)?;
+    let mut bases = base_items::convert(facts)?;
     let inherited = inheritance
-        .map(|args| base_items::inheritance::convert(facts, &mut converted.bases, args))
+        .map(|path| base_items::inheritance::convert(facts, &mut bases, path))
         .transpose()?;
-    let files = BTreeMap::from([(
-        "base/base_items.json".into(),
-        pretty_bytes(&converted.bases)?,
-    )]);
+    let files = BTreeMap::from([("base/base_items.json".into(), pretty_bytes(&bases)?)]);
     Ok((
         DomainOutput {
             files,
             issue_count: 0,
         },
-        converted.bases,
+        bases,
         inherited.is_some(),
     ))
 }
@@ -172,14 +134,16 @@ pub(crate) fn run_skills(
 ) -> Result<DomainOutput, String> {
     facts.ensure_tables(&skills::TABLES)?;
     let mut coverage = Coverage::new(mode, "skills");
-    let mut converted = skills::convert(facts, &mut coverage)?;
-    let issue_count = finish_coverage(coverage, &mut converted.receipt)?;
+    let converted = skills::convert(facts, &mut coverage)?;
     let files = converted
         .base
         .into_iter()
         .map(|(k, v)| (format!("base/{k}"), v))
         .collect();
-    Ok(DomainOutput { files, issue_count })
+    Ok(DomainOutput {
+        files,
+        issue_count: coverage.issue_count(),
+    })
 }
 
 pub(crate) fn run_gem_quality(
@@ -187,19 +151,19 @@ pub(crate) fn run_gem_quality(
     policy_path: &Path,
     mode: AdapterMode,
 ) -> Result<DomainOutput, String> {
-    let policy = quality::read_policy(&quality::Args {
-        path: policy_path.to_path_buf(),
-    })?;
-    facts.ensure_tables(policy.tables())?;
+    let policy = quality::read_policy(policy_path)?;
+    facts.ensure_tables(&quality::TABLES)?;
     let mut coverage = Coverage::new(mode, "gem-quality");
-    let mut converted = quality::convert(facts, policy, &mut coverage)?;
-    let issue_count = finish_coverage(coverage, &mut converted.receipt)?;
+    let converted = quality::convert(facts, policy, &mut coverage)?;
     let files = converted
         .overlay
         .into_iter()
         .map(|(k, v)| (format!("overlay/{k}"), v))
         .collect();
-    Ok(DomainOutput { files, issue_count })
+    Ok(DomainOutput {
+        files,
+        issue_count: coverage.issue_count(),
+    })
 }
 
 pub(crate) fn run_stat_set_codec(
@@ -226,14 +190,16 @@ pub(crate) fn run_gem_effects(
 ) -> Result<DomainOutput, String> {
     facts.ensure_tables(&gem_effects::TABLES)?;
     let mut coverage = Coverage::new(mode, "gem-effects");
-    let mut converted = gem_effects::convert(facts, policy_path, &mut coverage)?;
-    let issue_count = finish_coverage(coverage, &mut converted.receipt)?;
+    let converted = gem_effects::convert(facts, policy_path, &mut coverage)?;
     let files = converted
         .overlay
         .into_iter()
         .map(|(k, v)| (format!("overlay/{k}"), v))
         .collect();
-    Ok(DomainOutput { files, issue_count })
+    Ok(DomainOutput {
+        files,
+        issue_count: coverage.issue_count(),
+    })
 }
 
 pub(crate) fn run_monster_resistances(facts: &mut VerifiedFacts) -> Result<DomainOutput, String> {
@@ -353,11 +319,11 @@ pub(crate) fn run_granted_effect_minions(
 
 pub(crate) fn run_boss_poise(
     facts: &mut VerifiedFacts,
-    policy: &BranchCodecArgs,
+    policy_path: &Path,
 ) -> Result<DomainOutput, String> {
     facts.ensure_tables(&boss_poise::TABLES)?;
-    let converted = boss_poise::convert(facts, policy)?;
-    let files = BTreeMap::from([("overlay/boss_poise_thresholds.json".into(), converted.bytes)]);
+    let bytes = boss_poise::convert(facts, policy_path)?;
+    let files = BTreeMap::from([("overlay/boss_poise_thresholds.json".into(), bytes)]);
     Ok(DomainOutput {
         files,
         issue_count: 0,
@@ -393,7 +359,7 @@ pub(crate) fn run_passive_tree(
     facts.ensure_tables(&passive_tree::REFRESH_TABLES)?;
     reader::read_tree(facts)?;
     let mut coverage = Coverage::new(mode, "passive-tree");
-    let mut converted = passive_tree::convert_with_descriptions(
+    let converted = passive_tree::convert_with_descriptions(
         facts,
         policy_path,
         reference_path,
@@ -401,13 +367,15 @@ pub(crate) fn run_passive_tree(
         supplement,
         &mut coverage,
     )?;
-    let issue_count = finish_coverage(coverage, &mut converted.receipt)?;
     let files = converted
         .base
         .into_iter()
         .map(|(k, v)| (format!("base/{k}"), v))
         .collect();
-    Ok(DomainOutput { files, issue_count })
+    Ok(DomainOutput {
+        files,
+        issue_count: coverage.issue_count(),
+    })
 }
 
 pub(crate) fn run_socketables(
@@ -418,26 +386,27 @@ pub(crate) fn run_socketables(
 ) -> Result<DomainOutput, String> {
     facts.ensure_tables(&socketables::TABLES)?;
     let mut coverage = Coverage::new(mode, "socketables");
-    let mut converted =
+    let converted =
         socketables::convert_with_descriptions(facts, policy_path, descriptions, &mut coverage)?;
-    let issue_count = finish_coverage(coverage, &mut converted.receipt)?;
     let files = converted
         .overlay
         .into_iter()
         .map(|(k, v)| (format!("overlay/{k}"), v))
         .collect();
-    Ok(DomainOutput { files, issue_count })
+    Ok(DomainOutput {
+        files,
+        issue_count: coverage.issue_count(),
+    })
 }
 
 pub(crate) fn run_stat_descriptions(
-    facts: &mut VerifiedFacts,
+    facts: &VerifiedFacts,
     policy_path: &Path,
     descriptions: &VerifiedDescriptions,
     supplement: Option<&reader::selected::Input>,
 ) -> Result<DomainOutput, String> {
-    facts.ensure_tables(&stat_descriptions::TABLES)?;
-    let converted = stat_descriptions::convert(facts, policy_path, descriptions, supplement)?;
-    let files = BTreeMap::from([("overlay/stat_descriptions.json".into(), converted.bytes)]);
+    let bytes = stat_descriptions::convert(facts, policy_path, descriptions, supplement)?;
+    let files = BTreeMap::from([("overlay/stat_descriptions.json".into(), bytes)]);
     Ok(DomainOutput {
         files,
         issue_count: 0,

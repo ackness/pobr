@@ -211,7 +211,6 @@ mod tests {
                 ("gems.json".into(), gems),
                 ("tables/ActiveSkills.json".into(), active_skills),
             ]),
-            bytes: BTreeMap::new(),
         }
     }
 

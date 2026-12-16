@@ -1,14 +1,11 @@
 //! Native client text for complete passive skill and point grants.
 
 use super::{render, source};
-use crate::facts::reader::{self, Tables, VerifiedFacts, selected};
+use crate::facts::reader::{Tables, VerifiedFacts, selected};
 use crate::ordinary_facts::convert;
-use crate::raw_source::sha256_hex;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
-pub(super) const OWNED_FIELDS: [&str; 3] =
-    ["GrantedSkill", "SkillPointsGranted", "WeaponPointsGranted"];
 const TABLES: [&str; 3] = ["ClientStrings", "SkillGems", "BaseItemTypes"];
 const POINTS: [(&str, &str, &str); 2] = [
     (
@@ -23,17 +20,9 @@ const POINTS: [(&str, &str, &str); 2] = [
     ),
 ];
 
-struct Grant<'a> {
-    skill_row: usize,
-    base_row: usize,
-    base: &'a Value,
-    name: &'a str,
-}
-
 pub(super) struct Source<'a> {
     tables: Tables<'a>,
     strings: BTreeMap<String, usize>,
-    pub receipt: Value,
 }
 
 impl<'a> Source<'a> {
@@ -90,14 +79,7 @@ impl<'a> Source<'a> {
                 return Err("duplicate ClientStrings identity".into());
             }
         }
-        Ok(Self {
-            tables,
-            strings,
-            receipt: json!({
-            "manifest_sha256":sha256_hex(&extra.manifest_bytes),"manifest":extra.manifest,
-            "owned_fields":OWNED_FIELDS,"tables":TABLES,
-            "scope":"complete CSD stats plus source-named skill grants and ClientStrings point text; passive buffs and unknown effects still require whole-text compatibility"}),
-        })
+        Ok(Self { tables, strings })
     }
 
     /// Physical integrity is independent of which effect can supply output text.
@@ -113,20 +95,19 @@ impl<'a> Source<'a> {
                 self.template_source(template)?;
             }
         }
-        if let Some(grant) = self.grant(raw, source::physical_index)?
-            && !grant.name.is_empty()
+        if let Some(name) = self.grant_name(raw, source::physical_index)?
+            && !name.is_empty()
         {
             self.template_source("ItemDisplayGrantedSkillNoScaling")?;
         }
         Ok(())
     }
 
-    pub fn render(&self, raw: &Value) -> Result<(Vec<String>, Vec<Value>), String> {
+    pub fn render(&self, raw: &Value) -> Result<Vec<String>, String> {
         if !buffs(raw)?.is_empty() {
             return Err("passive buff effects require complete compatibility text".into());
         }
         let mut lines = Vec::new();
-        let mut records = Vec::new();
         for point in points(raw) {
             let (field, value, template) = point?;
             if value < 0 {
@@ -134,41 +115,23 @@ impl<'a> Source<'a> {
             }
             if value != 0 {
                 let argument = value.to_string();
-                let (line, mut evidence) = self.template(template, &[&argument])?;
-                evidence["source_field"] = json!(field);
-                evidence["raw_value"] = json!(value);
-                lines.push(line);
-                records.push(evidence);
+                lines.push(self.template(template, &[&argument])?);
             }
         }
-        if let Some(Grant {
-            skill_row,
-            base_row,
-            base,
-            name,
-        }) = self.grant(raw, index)?
-        {
+        if let Some(name) = self.grant_name(raw, index)? {
             if name.is_empty() {
                 return Err("granted skill has no source name".into());
             }
-            let (line, mut evidence) =
-                self.template("ItemDisplayGrantedSkillNoScaling", &[name])?;
-            evidence["source_field"] = json!("GrantedSkill");
-            evidence["skill_gem_row"] = json!(skill_row);
-            evidence["base_item_row"] = json!(base_row);
-            evidence["base_item_id"] = base["Id"].clone();
-            evidence["name"] = json!(name);
-            lines.push(line);
-            records.push(evidence);
+            lines.push(self.template("ItemDisplayGrantedSkillNoScaling", &[name])?);
         }
-        Ok((lines, records))
+        Ok(lines)
     }
 
-    fn grant(
+    fn grant_name(
         &self,
         raw: &Value,
         parse_index: fn(&Value) -> Result<usize, String>,
-    ) -> Result<Option<Grant<'_>>, String> {
+    ) -> Result<Option<&str>, String> {
         let grant = raw.get("GrantedSkill").ok_or("missing GrantedSkill")?;
         if grant.is_null() {
             return Ok(None);
@@ -179,37 +142,26 @@ impl<'a> Source<'a> {
         let gem = self.tables.row("SkillGems", skill_row)?;
         let base_row = parse_index(&gem["BaseItemType"])?;
         let base = self.tables.row("BaseItemTypes", base_row)?;
-        let name = convert::text(&base["Name"])?;
-        Ok(Some(Grant {
-            skill_row,
-            base_row,
-            base,
-            name,
-        }))
+        Ok(Some(convert::text(&base["Name"])?))
     }
 
-    fn template_source(&self, id: &str) -> Result<Option<(usize, &Value, &str)>, String> {
+    fn template_source(&self, id: &str) -> Result<Option<&str>, String> {
         let Some(&row) = self.strings.get(id) else {
             return Ok(None);
         };
         let raw = self.tables.row("ClientStrings", row)?;
-        Ok(Some((row, raw, convert::text(&raw["Text"])?)))
+        Ok(Some(convert::text(&raw["Text"])?))
     }
 
-    fn template(&self, id: &str, args: &[&str]) -> Result<(String, Value), String> {
-        let (row, raw, template) = self
+    fn template(&self, id: &str, args: &[&str]) -> Result<String, String> {
+        let template = self
             .template_source(id)?
             .ok_or_else(|| format!("missing ClientStrings template {id}"))?;
         let text = render::format_template(template, args)?;
         if text.is_empty() {
             return Err(format!("empty ClientStrings template output {id}"));
         }
-        Ok((
-            text.clone(),
-            json!({"owner":"target-client-strings","id":id,"source_row":row,
-            "source_pointer":format!("/rows/{row}/values/Text"),"raw_template":template,"arguments":args,
-            "text":text,"row_sha256":sha256_hex(&reader::json_bytes(raw)?)}),
-        ))
+        Ok(text)
     }
 }
 

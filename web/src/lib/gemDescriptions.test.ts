@@ -1,25 +1,26 @@
-import { afterEach, expect, it, vi } from 'vitest';
-import { buildGemDescriptionIndex, gemDescription, gemDescriptionScopes, loadGemDescriptionIndex, renderGemDescription } from './gemDescriptions';
-import { nativeDisplayTexts, type NativeDisplayTexts } from './nativeDisplayTexts';
+import { afterEach, expect, it } from 'vitest';
+import { gemDescription, renderGemDescription, type GemDescriptionIndex } from './gemDescriptions';
 import { setGameLocales } from './gameLocales';
 
+type CatalogEntry = GemDescriptionIndex['catalogs'][number];
 const support = { skill_id: 'SupportEffect', is_support: true };
 const active = { skill_id: 'ActiveEffect', is_support: false };
 const raw = 'Supports [Area|area] Skills.\r\n';
-const links = [
-  { gem_id: 'GemOne', granted_effect_id: support.skill_id, variant_id: 'VariantOne' },
-  { gem_id: 'GemTwo', granted_effect_id: support.skill_id, variant_id: 'VariantTwo' },
-];
-const file = (supports: Record<string, string> = { VariantOne: raw, VariantTwo: raw }, active: Record<string, string> = { active_id: 'Cast a [Spell].' }) =>
-  ({ scopes: { 'GemEffects.SupportText': supports, 'ActiveSkills.Description': active } });
-function catalog(locale: 'zh-CN' | 'zh-TW', records: Record<string, [string | null, string | null]>, scope = 'GemEffects.SupportText'): NativeDisplayTexts {
-  return nativeDisplayTexts({ schema: 'pobr-native-display-texts/v1', game_patch: 'test', realm: 'international', locale,
-    catalog_sha256: 'a'.repeat(64), entries: {}, scopes: { [scope]: records } }, 'test', locale);
-}
+const defaultScopes = (
+  supports: Record<string, string> = { VariantOne: raw, VariantTwo: raw },
+  actives: Record<string, string> = { active_id: 'Cast a [Spell].' },
+): GemDescriptionIndex['scopes'] => ({ 'GemEffects.SupportText': supports, 'ActiveSkills.Description': actives });
+const catalog = (locale: 'zh-CN' | 'zh-TW', records: Record<string, [string | null, string | null]>, scope = 'GemEffects.SupportText'): CatalogEntry => ({
+  locale, scopes: { [scope]: records },
+});
 const pair = (text: string | null, english = raw): Record<string, [string, string | null]> =>
   ({ VariantOne: [english, text], VariantTwo: [english, text] });
-const index = (catalogs: NativeDisplayTexts[] = [], descriptions = file()) =>
-  buildGemDescriptionIndex(descriptions, links, { ActiveEffect: 'active_id' }, catalogs, []);
+const index = (
+  catalogs: CatalogEntry[] = [],
+  scopes: GemDescriptionIndex['scopes'] = defaultScopes(),
+  variants: Record<string, string[]> = { SupportEffect: ['VariantOne', 'VariantTwo'] },
+  activeSkills: Record<string, string> = { ActiveEffect: 'active_id' },
+): GemDescriptionIndex => ({ scopes, variants, activeSkills, requirements: {}, catalogs });
 const english = { text: 'Supports area Skills.', lang: 'en', english: true };
 afterEach(() => setGameLocales([]));
 
@@ -29,18 +30,18 @@ it.each([
   ['First\\r\\nSecond', 'First\nSecond'], [' \t [Key| Text ] \r\n', 'Text'],
   // A third part is not game markup: the brackets stay, so the text is rejected rather than shown as "B|C".
   ['[A|B|C]', '[A|B|C]'],
-])('renders %j as %j', (raw, expected) => expect(renderGemDescription(raw)).toBe(expected));
+])('renders %j as %j', (input, expected) => expect(renderGemDescription(input)).toBe(expected));
 
 it('uses support variant IDs and requires agreement of all English-bearing variants, regardless of order', () => {
   const data = index();
   expect(gemDescription(data, support, 'en-US')).toEqual(english);
-  expect(gemDescription(index([], file({ VariantOne: raw })), support, 'en-US')).toEqual(english);
-  expect(gemDescription(index([], file({ VariantTwo: raw })), support, 'en-US')).toEqual(english);
-  for (const order of [links, [...links].reverse()]) {
-    const different = buildGemDescriptionIndex(file({ VariantOne: raw, VariantTwo: 'Another text' }), order, {}, [], []);
+  expect(gemDescription(index([], defaultScopes({ VariantOne: raw })), support, 'en-US')).toEqual(english);
+  expect(gemDescription(index([], defaultScopes({ VariantTwo: raw })), support, 'en-US')).toEqual(english);
+  for (const order of [['VariantOne', 'VariantTwo'], ['VariantTwo', 'VariantOne']]) {
+    const different = index([], defaultScopes({ VariantOne: raw, VariantTwo: 'Another text' }), { SupportEffect: order }, {});
     expect(gemDescription(different, support, 'en-US')).toBeNull();
   }
-  expect(gemDescription(index([], file({ SupportEffect: raw })), support, 'en-US')).toBeNull();
+  expect(gemDescription(index([], defaultScopes({ SupportEffect: raw })), support, 'en-US')).toBeNull();
 });
 
 it('finds active, spirit and meta descriptions through granted effect -> active_skill', () => {
@@ -82,7 +83,7 @@ it('uses the international description when the Simplified Chinese record has no
 });
 
 it('missing English members never acquire text from a language catalog', () => {
-  const data = index([catalog('zh-CN', pair('范围'))], file({}, {}));
+  const data = index([catalog('zh-CN', pair('范围'))], defaultScopes({}, {}));
   expect(gemDescription(data, support, 'zh-CN')).toBeNull();
   expect(gemDescription(data, active, 'zh-CN')).toBeNull();
 });
@@ -103,9 +104,7 @@ it('uses reviewed descriptions only for exact missing source pairs, after both o
 it('resolves command summaries by variant only with consistent sources and no active description', () => {
   const command = 'PoBR.Command.ShortDescription';
   const records = catalog('zh-CN', { Summon: ['[Command] a leap.', '命令侍从跳跃。'] }, command);
-  const summary = buildGemDescriptionIndex(file(), [{
-    gem_id: 'One', granted_effect_id: active.skill_id, variant_id: 'Summon',
-  }], {}, [records], []);
+  const summary = index([records], defaultScopes(), { ActiveEffect: ['Summon'] }, {});
   expect(gemDescription(summary, active, 'zh-CN')).toMatchObject({ text: '命令侍从跳跃。', command: true, supplement: true });
   expect(gemDescription(summary, active, 'en-US')).toEqual({ text: 'Command a leap.', lang: 'en', command: true, english: true });
   expect(gemDescription({ ...summary, activeSkills: { ActiveEffect: 'active_id' } }, active, 'en-US')?.text).toBe('Cast a Spell.');
@@ -123,7 +122,7 @@ it.each(['[Broken', 'Broken]', '[outer [inner]]', '[Projectile|Projectiles|投�
 });
 
 it.each(['[Broken', 'Broken]', '[outer [inner]]', '[A|]'])('hides an unusable rendered English description: %s', text => {
-  expect(gemDescription(index([], file({ VariantOne: text })), support, 'en-US')).toBeNull();
+  expect(gemDescription(index([], defaultScopes({ VariantOne: text })), support, 'en-US')).toBeNull();
 });
 
 it('disagreeing resolved variant translations show the agreed English, including missing/explicit fallback variants', () => {
@@ -147,57 +146,18 @@ it('uses gameTextChain, including pack-declared fallback order', () => {
     .toEqual({ text: '范围', lang: 'zh-CN', english: false });
 });
 
-it.each([null, [], {}, { scopes: {} }, { scopes: { 'ActiveSkills.Description': {} } },
-  { scopes: { ...file().scopes, Extra: {} } }, file({ bad: '' }), file({ bad: '  ' }), file({ bad: null! }),
-  { scopes: { 'GemEffects.SupportText': [], 'ActiveSkills.Description': {} } }, file({}, { bad: 42 as unknown as string }),
-])('rejects invalid description file shape: %j', value => expect(() => gemDescriptionScopes(value)).toThrow(/shape/));
-
-it('accepts exactly two scopes, ignoring audit metadata', () => {
-  expect(gemDescriptionScopes({ _meta: { anything: true }, ...file({}, {}) })).toEqual(file({}, {}).scopes);
-});
-
-it('requirements use the name links and overlay overrides, requiring every linked gem to agree', () => {
-  const gems = [
-    { id: 'GemOne', granted_effect_id: 'Old', str_pct: 50, dex_pct: 0, int_pct: 50 },
-    { id: 'GemTwo', granted_effect_id: 'Other', str_pct: 25, dex_pct: 0, int_pct: 75 },
-    { id: 'ActiveGem', granted_effect_id: 'ActiveEffect', dex_pct: 100 },
-  ];
-  const data = buildGemDescriptionIndex(file(), links, {}, [], gems);
-  expect(data.requirements.SupportEffect).toEqual(['str', 'int']);
-  expect(data.requirements.ActiveEffect).toEqual(['dex']);
-  expect(data.requirements.Old).toBeUndefined();
-  expect(data.requirements.Unknown).toBeUndefined();
-  expect(buildGemDescriptionIndex(file(), links, {}, [], [...gems, { id: 'Third', granted_effect_id: 'SupportEffect', dex_pct: 100 }])
-    .requirements.SupportEffect).toBeNull();
-});
-
 it('index stays cloneable across the Worker boundary without mutating its inputs', () => {
-  const descriptions = file();
-  const snapshot = structuredClone(descriptions);
-  const data = index([catalog('zh-CN', pair('范围'))], descriptions);
+  const scopes = defaultScopes();
+  const snapshot = structuredClone(scopes);
+  const data = index([catalog('zh-CN', pair('范围'))], scopes);
   expect(gemDescription(structuredClone(data), support, 'zh-CN')).toEqual(gemDescription(data, support, 'zh-CN'));
-  expect(descriptions).toEqual(snapshot);
+  expect(scopes).toEqual(snapshot);
 });
-
-it('does not read any dependent files or catalogs when the description file is unlisted', async () => {
-  const read = vi.fn(), catalogs = vi.fn();
-  expect(await loadGemDescriptionIndex(['base/granted_effects.json'], read, catalogs)).toBeNull();
-  expect(read).not.toHaveBeenCalled();
-  expect(catalogs).not.toHaveBeenCalled();
-});
-
 
 it.each([
   ['zh-CN', '輔助[Area|範圍]技能。', '輔助範圍技能。'],
   ['zh-TW', '辅助[Area|范围]技能。', '辅助范围技能。'],
-] as const)('does not script-convert an own-locale %s record', (lang, raw, rendered) => {
-  const data = index([catalog(lang, pair(raw))]);
+] as const)('does not script-convert an own-locale %s record', (lang, text, rendered) => {
+  const data = index([catalog(lang, pair(text))]);
   expect(gemDescription(data, support, lang)).toEqual({ text: rendered, lang, english: false });
-});
-
-it('retains only granted effect links with an English active description, without mutating the input', () => {
-  const activeSkills = { ActiveEffect: 'active_id', UnusedEffect: 'absent', SupportEffect: null };
-  const data = buildGemDescriptionIndex(file(), links, activeSkills, [], []);
-  expect(data.activeSkills).toEqual({ ActiveEffect: 'active_id' });
-  expect(activeSkills).toEqual({ ActiveEffect: 'active_id', UnusedEffect: 'absent', SupportEffect: null });
 });

@@ -144,3 +144,10 @@ test('section matching preserves unknown compound labels and the loading fallbac
   expect(skillFormName(label, 'unknown', 'zh-TW', catalog)).toBe(`${label}（尚未翻譯）`);
   expect(skillFormName(label, 'unknown', 'zh-TW', new Map())).toBe(label);
 });
+
+test('missing gem language data converts the alternate script without claiming a native name', () => {
+  const gem = { ...wind, name: 'Example', name_zh_cn: '能量护盾', name_zh_tw: '' };
+  expect(gemDisplayName(gem, 'zh-TW')).toBe('能量護盾');
+  expect(gemDisplayName({ ...gem, name_zh_cn: '', name_zh_tw: '圖騰護甲' }, 'zh-CN')).toBe('图腾护甲');
+  expect(gemDisplayName({ ...gem, name_zh_cn: '', name_zh_tw: '' }, 'zh-CN')).toBe('Example（未翻译）');
+});

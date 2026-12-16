@@ -369,7 +369,9 @@ impl TierIndex {
                     .slots
                     .iter()
                     .filter_map(|slot| match slot {
-                        Slot::Value(member) => observation.entry.stat_ids.get(*member),
+                        Slot::Value { index: member, .. } => {
+                            observation.entry.stat_ids.get(*member)
+                        }
                         Slot::Literal(_) => None,
                     })
             })

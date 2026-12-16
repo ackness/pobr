@@ -24,7 +24,6 @@ pub mod skills;
 pub mod tree;
 
 // Empty shells for the nine-table schema (pre-created to avoid parallel-work conflicts; W2 fills in the types)
-pub mod base_player_mods;
 pub mod character_constants;
 pub mod enemy_presets;
 pub mod game_constants;
@@ -32,7 +31,6 @@ pub mod jewel_radii;
 pub mod jewel_tables;
 pub mod monster_resistances;
 pub mod monster_scaling;
-pub mod non_damaging_ailments;
 pub mod passive_jewels;
 pub mod unarmed_data;
 pub mod weapon_types;
@@ -78,7 +76,7 @@ pub mod actors; // M5a: minions / spectres / granted_effect_minions (vendor-extr
 pub mod item_overlay; // M5c: mod_scalability / catalysts / runes / uniques (vendor-extracted)
 pub mod parser_rules; // M5b: special_mods templates (hand-curated) + M6: the ModParser rule six-table set (mod_parser_rules/v1)
 pub mod skill_types; // the client's ActiveSkillType rows (skill type names)
-pub mod triggers; // M5a-D2: mirage_configs (generated embedded in the tool); M4-T5 extends trigger_configs in the same file
+pub mod triggers; // trigger_configs
 
 pub use actors::{
     GrantedEffectMinionDef, GrantedEffectMinionsDef, LuaValueDef, MinionEntryDef, MinionModDef,
@@ -114,9 +112,6 @@ pub use tree::{
     PassiveAscendancy, PassiveClass, PassiveNodeDef, PassiveNodeKind, PassiveNodeVariant,
     PassiveTreeMeta, PassiveUnlockConstraint, PassiveVariantEffect,
 };
-pub use triggers::{
-    MirageConfigDef, MirageConfigsDef, MirageSourceFilterDef, MirageTriggerDef, TriggerConfigDef,
-    TriggerConfigsDef, TriggerKeyDef, TriggerSkillCondDef,
-};
+pub use triggers::{TriggerConfigDef, TriggerConfigsDef, TriggerKeyDef, TriggerSkillCondDef};
 pub use unarmed_data::{UnarmedDataTable, UnarmedWeaponDef};
 pub use weapon_types::{WeaponTypeDef, WeaponTypeTable};

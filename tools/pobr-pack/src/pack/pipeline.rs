@@ -15,7 +15,7 @@ use crate::facts::trust::{
     is_safe_game_patch, read_regular, read_regular_under, require, strict_json,
     validate_game_patch, validate_relative_path,
 };
-use crate::ordinary_facts::{self, BranchCodecArgs, coverage::AdapterMode};
+use crate::ordinary_facts::{self, coverage::AdapterMode};
 use crate::pack::{config_relevance, jewel_tables, runtime_pack, verify_rules, zip_util::InputDir};
 use crate::projections;
 use crate::raw_source::sha256_hex;
@@ -185,10 +185,7 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
         &mut snapshot,
         &mut coverage_issues,
         "boss-poise",
-        ordinary_facts::run_boss_poise(
-            &mut facts,
-            &BranchCodecArgs::from_file(policies.join("boss-poise.json"))?,
-        )?,
+        ordinary_facts::run_boss_poise(&mut facts, &policies.join("boss-poise.json"))?,
     )?;
 
     let inheritance_path = resolve_optional_path(
@@ -201,11 +198,8 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
             "inheritance.json",
         ],
     );
-    let inheritance_args = inheritance_path
-        .map(BranchCodecArgs::from_dir_or_file)
-        .transpose()?;
     let (base_items_output, base_items_defs, has_base_inheritance) =
-        ordinary_facts::run_base_items(&mut facts, inheritance_args.as_ref())?;
+        ordinary_facts::run_base_items(&mut facts, inheritance_path.as_deref())?;
     record_domain(
         &mut snapshot,
         &mut coverage_issues,
@@ -437,7 +431,7 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
             &mut coverage_issues,
             "stat-descriptions",
             ordinary_facts::run_stat_descriptions(
-                &mut facts,
+                &facts,
                 &policies.join("stat-descriptions.json"),
                 &loaded_descriptions,
                 Some(&sd_supp),
@@ -478,15 +472,15 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
         let stat_descriptions_bytes = snapshot
             .get("overlay/stat_descriptions.json")
             .map(Vec::as_slice);
-        if let Some(bytes) =
-            jewel_tables::encode(&jewel_tables, &mut facts, stat_descriptions_bytes)?
-        {
-            insert_unique(&mut snapshot, jewel_tables::PATH.into(), bytes)?;
-        }
+        let jewel_tables_bytes =
+            jewel_tables::encode(&jewel_tables, &mut facts, stat_descriptions_bytes)?;
+        insert_unique(&mut snapshot, jewel_tables::PATH.into(), jewel_tables_bytes)?;
         let jewel_radii_bytes = snapshot
             .get("base/jewel_radii.json")
             .ok_or("missing base/jewel_radii.json")?;
-        let jewel_tables_bytes = snapshot.get(jewel_tables::PATH).map(Vec::as_slice);
+        let jewel_tables_bytes = snapshot
+            .get(jewel_tables::PATH)
+            .ok_or("missing base/jewel_tables.json")?;
         // Verify legacy uniques.json against compat-seed manifest before handing path to uniques.
         let _ = legacy.read_verified("overlay/uniques.json")?;
         let uniques_bytes = projections::uniques::project(

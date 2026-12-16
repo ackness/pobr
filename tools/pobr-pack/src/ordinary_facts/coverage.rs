@@ -28,24 +28,25 @@
 //!   optional `observed` (a free-form JSON object with sorted keys holding the
 //!   values needed to write the policy entry, for example `definition_sha256` or
 //!   `candidate_lines`; omitted when empty).
-//! - `conversion.coverage`, written by [`Coverage::finish`] in forward mode only:
-//!   `{"format":"pobr-adapter-coverage/v1","counts":{<every action>:n},"issues":[..]}`,
-//!   issues sorted by (`domain`, `kind`, `entity`, `action`, `message`).
+//! - [`Coverage::issue_count`]: number of gaps recorded in forward mode (`0` in strict mode).
 
 use std::collections::BTreeMap;
 
 use serde::Serialize;
-use serde_json::{Value, json};
+use serde_json::Value;
+#[cfg(test)]
+use serde_json::json;
 
-/// Format tag of the `conversion.coverage` object.
+/// Format tag of the forward coverage summary.
+#[cfg(test)]
 pub(crate) const FORMAT: &str = "pobr-adapter-coverage/v1";
 
 /// How a converter treats a per-entity content gap (`--mode`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AdapterMode {
-    /// Fail at the first gap with today's error string; the receipt is unchanged.
+    /// Fail at the first gap with today's error string.
     Strict,
-    /// Record every gap as an issue in `conversion.coverage` and continue.
+    /// Record every gap as an issue and continue.
     Forward,
 }
 
@@ -57,25 +58,18 @@ pub(crate) enum Action {
     Quarantined,
     /// The entity is emitted, but some of its fields are not owned.
     EmittedWithGap,
-    /// The old entry is kept unchanged.
-    RetainedLegacy,
     /// Informational only; the output is unaffected.
     Listed,
 }
 
+#[cfg(test)]
 impl Action {
-    const ALL: [Self; 4] = [
-        Self::Quarantined,
-        Self::EmittedWithGap,
-        Self::RetainedLegacy,
-        Self::Listed,
-    ];
+    const ALL: [Self; 3] = [Self::Quarantined, Self::EmittedWithGap, Self::Listed];
 
     fn name(self) -> &'static str {
         match self {
             Self::Quarantined => "quarantined",
             Self::EmittedWithGap => "emitted-with-gap",
-            Self::RetainedLegacy => "retained-legacy",
             Self::Listed => "listed",
         }
     }
@@ -119,6 +113,7 @@ impl Issue {
     }
 
     /// Sort key: plain string order, so another tool can reproduce it.
+    #[cfg(test)]
     fn key(&self) -> [&str; 5] {
         [
             self.domain,
@@ -138,7 +133,7 @@ pub(crate) struct Coverage {
 }
 
 impl Coverage {
-    /// `domain` is the `--ordinary-domain` value, stamped on every issue.
+    /// `domain` is the domain label, stamped on every issue.
     pub(crate) fn new(mode: AdapterMode, domain: &'static str) -> Self {
         Self {
             mode,
@@ -160,11 +155,16 @@ impl Coverage {
     }
 
     /// A gap that does not fail today (for example a new entity that is only
-    /// counted). Strict: ignored, so strict receipts stay unchanged. Forward: recorded.
+    /// counted). Strict: ignored. Forward: recorded.
     pub(crate) fn note(&mut self, issue: Issue) {
         if self.mode == AdapterMode::Forward {
             self.record(issue);
         }
+    }
+
+    /// Number of recorded forward-mode issues (`0` in strict mode).
+    pub(crate) fn issue_count(&self) -> usize {
+        self.issues.len()
     }
 
     fn record(&mut self, mut issue: Issue) {
@@ -172,18 +172,9 @@ impl Coverage {
         self.issues.push(issue);
     }
 
-    /// Forward: writes `conversion.coverage` (also when there are no issues).
-    /// Strict: leaves `conversion` untouched.
-    pub(crate) fn finish(mut self, conversion: &mut Value) -> Result<(), String> {
-        if self.mode == AdapterMode::Strict {
-            return Ok(());
-        }
-        let conversion = conversion
-            .as_object_mut()
-            .ok_or("forward coverage needs an object conversion receipt")?;
-        if conversion.contains_key("coverage") {
-            return Err("conversion receipt already has a coverage field".into());
-        }
+    /// Serialize the sorted coverage summary (`format`, `counts`, `issues`) for tests.
+    #[cfg(test)]
+    pub(crate) fn summary(mut self) -> Value {
         self.issues.sort_by(|a, b| a.key().cmp(&b.key()));
         let counts: BTreeMap<_, _> = Action::ALL
             .into_iter()
@@ -192,10 +183,6 @@ impl Coverage {
                 (action.name(), n)
             })
             .collect();
-        conversion.insert(
-            "coverage".into(),
-            json!({"format":FORMAT, "counts":counts, "issues":self.issues}),
-        );
-        Ok(())
+        json!({"format": FORMAT, "counts": counts, "issues": self.issues})
     }
 }

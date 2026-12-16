@@ -61,7 +61,7 @@ it('lists every replaced group and gems, cancelling or approving the template wi
   render(current, true);
   const apply = () => harness.buttons.find(button => button.children === 'Apply (replace current skill groups)')!.onClick!({} as never);
   await apply();
-  expect(harness.confirm).toHaveBeenCalledWith(expect.stringContaining('1. Fireball（Fireball · Support）'));
+  expect(harness.confirm).toHaveBeenCalledWith(expect.stringContaining('1. Fireball (Fireball · Support)'));
   expect(current.applySkillSet).not.toHaveBeenCalled();
   harness.confirm.mockResolvedValueOnce(true);
   await apply();

@@ -37,7 +37,7 @@ use pobr_item::local::{
     is_local_utility_duration, parse_local_effect_inc, strip_during_effect, weapon_mod_texts,
 };
 
-pub use pobr_item::calculation::{join_known_wrapped_modifiers, join_loreweave_rarity};
+pub use pobr_item::calculation::join_known_wrapped_modifiers;
 
 use crate::parse::mod_parser::{ParseCtx, ParseError};
 use crate::{ModTag, Modifier};

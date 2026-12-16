@@ -5,15 +5,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use super::model::{Graph, GraphInput, Group, Identity, InputRef, PassiveInput};
+use super::model::{GraphInput, Identity, PassiveInput};
 use super::trust::{self, VerifiedInput, require};
 
-pub(crate) fn normalize_graph(
-    graph: GraphInput,
+pub(crate) fn validate_graph(
+    graph: &GraphInput,
     passives: &PassiveInput,
     tables: &Tables<'_>,
     input: &VerifiedInput,
-) -> Result<Graph, String> {
+) -> Result<(), String> {
     let tree = tables.identity("PassiveSkillTrees", &graph.tree)?;
     require(
         format!("{}.psg", text(&tree["PassiveSkillGraph"])?) == graph.raw_resource,
@@ -74,11 +74,9 @@ pub(crate) fn normalize_graph(
         )?;
     }
     let mut seen = BTreeSet::new();
-    let mut groups = Vec::new();
-    for (index, group) in graph.groups.into_iter().enumerate() {
+    for (index, group) in graph.groups.iter().enumerate() {
         require(group.group == index, "graph group order mismatch")?;
-        let mut node_order = Vec::new();
-        for node in group.nodes {
+        for node in &group.nodes {
             require(seen.insert(node.graph_id), "duplicate graph node")?;
             let instance = instances
                 .get(&node.graph_id)
@@ -91,33 +89,12 @@ pub(crate) fn normalize_graph(
                     && instance.splines == node.splines,
                 "graph instance/topology mismatch",
             )?;
-            node_order.push(node.graph_id);
         }
-        groups.push(Group {
-            x_raw: group.x,
-            y_raw: group.y,
-            flag_raw: group.flag,
-            unknown1: group.unknown1,
-            unknown2: group.unknown2,
-            node_order,
-        });
     }
     require(
         seen.len() == instances.len(),
         "graph instances missing from groups",
-    )?;
-    Ok(Graph {
-        tree_id: graph.tree.id,
-        raw_tree: InputRef::row("PassiveSkillTrees", graph.tree.row),
-        raw: InputRef {
-            payload: "graph.json".into(),
-            pointer: String::new(),
-        },
-        header: graph.header,
-        skills_per_orbit_raw: graph.skills_per_orbit,
-        roots: graph.roots,
-        groups,
-    })
+    )
 }
 
 pub(crate) struct Tables<'src> {
@@ -172,7 +149,7 @@ impl<'src> Tables<'src> {
         Ok(Self { rows })
     }
 
-    pub(crate) fn try_len(&self, table: &str) -> Result<usize, String> {
+    fn try_len(&self, table: &str) -> Result<usize, String> {
         self.rows
             .get(table)
             .map(Vec::len)
@@ -192,7 +169,7 @@ impl<'src> Tables<'src> {
             .ok_or_else(|| format!("unresolved physical row {table}/{row}"))
     }
 
-    pub(crate) fn identity(&self, table: &str, identity: &Identity) -> Result<&'src Value, String> {
+    fn identity(&self, table: &str, identity: &Identity) -> Result<&'src Value, String> {
         let row = self.row(table, identity.row)?;
         require(
             row["Id"] == identity.id,
@@ -262,18 +239,18 @@ pub(crate) fn validated_rows<'a>(table: &str, doc: &'a Value) -> Result<&'a [Val
     Ok(source_rows)
 }
 
-pub(crate) fn decode<T: DeserializeOwned>(value: &Value) -> Result<T, String> {
+fn decode<T: DeserializeOwned>(value: &Value) -> Result<T, String> {
     T::deserialize(value).map_err(|e| e.to_string())
 }
 
-pub(crate) fn array(value: &Value) -> Result<&[Value], String> {
+fn array(value: &Value) -> Result<&[Value], String> {
     value
         .as_array()
         .map(Vec::as_slice)
         .ok_or_else(|| "expected array".into())
 }
 
-pub(crate) fn text(value: &Value) -> Result<&str, String> {
+fn text(value: &Value) -> Result<&str, String> {
     value
         .as_str()
         .ok_or_else(|| "expected stable string id".into())

@@ -8,22 +8,14 @@ use super::{FORMAT, POLICY};
 use crate::facts::trust;
 use crate::raw_source::sha256_hex;
 
-pub(super) struct Archive {
-    pub manifest: Value,
-    pub document: Value,
-}
-
 /// Open either a `supplement/` directory (`manifest.json` + `inheritance.json`) or a
 /// standalone `inheritance.json` file (for unified `facts/<patch>-1` packages).
-pub(super) fn open(path: &Path, parent: &Value) -> Result<Archive, String> {
+pub(super) fn open(path: &Path, parent: &Value) -> Result<Value, String> {
     if path.is_file() {
         let bytes = trust::read_regular(path)?;
         let document = trust::strict_json(&bytes)?;
         verify_document(&document, None)?;
-        return Ok(Archive {
-            manifest: json!({ "source_identity": parent["source_identity"] }),
-            document,
-        });
+        return Ok(document);
     }
     let manifest_bytes = trust::read_regular(&path.join("manifest.json"))?;
     let manifest = trust::strict_json(&manifest_bytes)?;
@@ -46,7 +38,7 @@ pub(super) fn open(path: &Path, parent: &Value) -> Result<Archive, String> {
     }
     let document = trust::strict_json(&doc_bytes)?;
     verify_document(&document, Some(&manifest))?;
-    Ok(Archive { manifest, document })
+    Ok(document)
 }
 
 fn verify_document(doc: &Value, manifest: Option<&Value>) -> Result<(), String> {

@@ -2,7 +2,7 @@ import type { ComponentProps } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { GemCatalogEntry } from '../../api/types';
-import { buildGemDescriptionIndex, type GemDescriptionIndex } from '../../lib/gemDescriptions';
+import type { GemDescriptionIndex } from '../../lib/gemDescriptions';
 import { GemDescriptionPanel } from './GemDescriptionPanel';
 import { GemPicker } from './GemPicker';
 
@@ -40,11 +40,16 @@ const gems: GemCatalogEntry[] = [
   { skill_id: 'Bolt', name: 'Bolt', name_zh_cn: '闪电箭', name_zh_tw: '閃電箭',
     is_support: false, is_lineage: false, is_unique_only: false, active_effect_ids: ['Bolt'], colour: 'dex', tags: ['Projectile'] },
 ];
-const data = buildGemDescriptionIndex({ scopes: {
-  'GemEffects.SupportText': { AreaVariant: 'Supports [Area] Skills.\r\nSecond line.' },
-  'ActiveSkills.Description': { bolt: 'Fires a [Projectile|bolt].' },
-} }, [{ gem_id: 'gem', granted_effect_id: 'Area', variant_id: 'AreaVariant' }], { Bolt: 'bolt' }, [],
-[{ id: 'gem', granted_effect_id: 'ignored', str_pct: 50, int_pct: 50 }]);
+const data: GemDescriptionIndex = {
+  scopes: {
+    'GemEffects.SupportText': { AreaVariant: 'Supports [Area] Skills.\r\nSecond line.' },
+    'ActiveSkills.Description': { bolt: 'Fires a [Projectile|bolt].' },
+  },
+  variants: { Area: ['AreaVariant'] },
+  activeSkills: { Bolt: 'bolt' },
+  requirements: { Area: ['str', 'int'] },
+  catalogs: [],
+};
 const pick = vi.fn();
 function render(lang: 'en-US' | 'zh-CN' | 'zh-TW' = 'en-US') {
   hooks.beginRender(); ui.buttons = []; ui.options = [];

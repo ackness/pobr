@@ -26,12 +26,6 @@ use pobr_data::catalog::weapon_types::WeaponTypeTable;
 
 use crate::{GameData, LoadError};
 
-/// A placeholder for parser rules (to be filled in from
-/// `overlay/mod_parser_rules.json` etc.; the real type lives in
-/// `pobr_data::catalog`).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ParserRules;
-
 /// The config options catalog (`overlay/config_options.json`).
 ///
 /// `options` keeps the file's order (ascending by `var`, byte-stable);
@@ -82,8 +76,6 @@ pub struct RuleSet {
     pub skill_type_table: pobr_data::skill::SkillTypeTable,
     /// Nonfatal data limitations for the caller to surface.
     pub degraded: Vec<String>,
-    /// Modifier-text parsing rules (forms/name_map/flag_phrases/tag_phrases…).
-    pub parser_rules: Option<ParserRules>,
     /// Game constants consumed by mechanic formulas.
     pub game_constants: Option<GameConstantsDef>,
     /// Character level/attribute-derived constants.
@@ -248,7 +240,6 @@ impl GameData {
         Ok(RuleSet {
             skill_type_table,
             degraded,
-            parser_rules: None,
             game_constants,
             character_constants,
             jewel_radii,
@@ -299,7 +290,6 @@ mod tests {
         let ruleset = GameData::new(&root).load_ruleset();
         std::fs::remove_dir_all(&root).unwrap();
         let ruleset = ruleset.unwrap();
-        assert!(ruleset.parser_rules.is_none());
         assert!(ruleset.game_constants.is_none());
         assert!(ruleset.character_constants.is_none());
         assert!(ruleset.jewel_radii.is_none());

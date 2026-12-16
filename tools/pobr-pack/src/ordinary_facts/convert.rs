@@ -3,7 +3,6 @@
 use std::collections::BTreeSet;
 
 use pobr_data::catalog::{ModDef, ModStat, SpawnWeight, StatDef};
-use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::facts::reader::{Tables, VerifiedFacts};
@@ -11,26 +10,9 @@ use crate::facts::reader::{Tables, VerifiedFacts};
 pub(super) const TABLES: [&str; 5] = ["Stats", "Mods", "ModType", "ModFamily", "Tags"];
 const STAT_SLOTS: usize = 8;
 
-#[derive(Serialize)]
-pub(super) struct OmittedMod {
-    id: String,
-    source_row: usize,
-}
-
-#[derive(Serialize)]
-pub(super) struct UnassignedRange {
-    id: String,
-    source_row: usize,
-    slot: usize,
-    min: i64,
-    max: i64,
-}
-
 pub(super) struct Converted {
     pub stats: Vec<StatDef>,
     pub mods: Vec<ModDef>,
-    pub filtered_shells: Vec<OmittedMod>,
-    pub unassigned_ranges: Vec<UnassignedRange>,
 }
 
 pub(super) fn convert(input: &VerifiedFacts) -> Result<Converted, String> {
@@ -61,20 +43,13 @@ pub(super) fn convert(input: &VerifiedFacts) -> Result<Converted, String> {
     let mut result = Converted {
         stats,
         mods: Vec::new(),
-        filtered_shells: Vec::new(),
-        unassigned_ranges: Vec::new(),
     };
     for index in 0..tables.len("Mods") {
         let row = tables.row("Mods", index)?;
-        let converted = convert_mod(&tables, row, index, &mut result.unassigned_ranges)
+        let converted = convert_mod(&tables, row)
             .map_err(|error| format!("Mods/{index} ({}): {error}", row["Id"]))?;
         // Match the ordinary converter's shell filter, after validating every used field.
-        if converted.name.is_none() && converted.stats.is_empty() {
-            result.filtered_shells.push(OmittedMod {
-                id: converted.id,
-                source_row: index,
-            });
-        } else {
+        if converted.name.is_some() || !converted.stats.is_empty() {
             result.mods.push(converted);
         }
     }
@@ -83,12 +58,7 @@ pub(super) fn convert(input: &VerifiedFacts) -> Result<Converted, String> {
     Ok(result)
 }
 
-fn convert_mod(
-    tables: &Tables<'_>,
-    row: &Value,
-    source_row: usize,
-    unassigned: &mut Vec<UnassignedRange>,
-) -> Result<ModDef, String> {
+fn convert_mod(tables: &Tables<'_>, row: &Value) -> Result<ModDef, String> {
     let id = text(&row["Id"])?;
     let mut stats = Vec::new();
     for slot in 1..=STAT_SLOTS {
@@ -102,19 +72,9 @@ fn convert_mod(
         if min > max {
             return Err(format!("{field}: bad range {min}..{max}"));
         }
-        if row[&field].is_null() {
-            // The physical source contains unused nonzero endpoints. They do not identify a
-            // stat; preserve them in the receipt instead of assigning them to Stats row zero.
-            if min != 0 || max != 0 {
-                unassigned.push(UnassignedRange {
-                    id: id.into(),
-                    source_row,
-                    slot,
-                    min,
-                    max,
-                });
-            }
-        } else {
+        // Unused nonzero endpoints on null stat slots do not identify a stat;
+        // ignore them rather than assigning them to Stats row zero.
+        if !row[&field].is_null() {
             stats.push(ModStat {
                 stat_id: resolve(tables, "Stats", &row[&field], "Id")
                     .map_err(|error| format!("{field}: {error}"))?,
@@ -411,7 +371,6 @@ mod tests {
             manifest: json!({}),
             manifest_bytes: Vec::new(),
             documents,
-            bytes: BTreeMap::new(),
         }
     }
 
@@ -461,7 +420,6 @@ mod tests {
             manifest: json!({}),
             manifest_bytes: Vec::new(),
             documents: BTreeMap::new(),
-            bytes: BTreeMap::new(),
         };
         let err = super::column(
             &empty,

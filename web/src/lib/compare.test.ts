@@ -37,7 +37,7 @@ describe('diffStats', () => {
   });
 });
 
-import { compareStats, comparisonStats, comparisonRequests, configDifferences, copySection, diffText, formatComparisonDelta, itemDifferences, skillDifferences, weaponDifferences, type StageState } from './compare';
+import { compareStats, comparisonStats, comparisonRequests, configDifferences, copySection, formatComparisonDelta, itemDifferences, skillDifferences, weaponDifferences, type StageState } from './compare';
 import { switchWeapons } from './weaponSets';
 
 const state = (): StageState => ({
@@ -74,11 +74,6 @@ describe('whole-build comparison', () => {
     expect(bb.extra_modifiers).toBeUndefined();
     expect(aa.main_socket_group).toBe(0);
     expect(b.extra_modifiers).toEqual(['+20 to maximum Life']);
-  });
-  test('compares repeated modifier lines without dropping multiplicity or order', () => {
-    expect(diffText('One\nOne\nTwo', 'One\nThree')).toEqual({ before: [
-      { text: 'One', changed: false }, { text: 'One', changed: true }, { text: 'Two', changed: true },
-    ], after: [{ text: 'One', changed: false }, { text: 'Three', changed: true }] });
   });
   test('copies one raw item, preserving all other A fields and B', () => {
     const a = state(), b = { ...state(), items: [{ slot: 'ring1', text: 'Candidate\n+100 to maximum Life' }] };

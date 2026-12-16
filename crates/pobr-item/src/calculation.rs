@@ -732,11 +732,6 @@ fn is_loreweave_rarity(first: &str, second: &str) -> bool {
         && RARITY.is_match(first)
 }
 
-/// Join the two-line Loreweave rarity affix within one item modifier section.
-pub fn join_loreweave_rarity(texts: &[String]) -> impl Iterator<Item = std::borrow::Cow<'_, str>> {
-    join_adjacent_modifiers(texts, is_loreweave_rarity)
-}
-
 fn is_exclusive_movement_speed(first: &str, second: &str) -> bool {
     static AMANAMU: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
@@ -904,31 +899,6 @@ pub fn join_known_wrapped_modifiers(
         }
         i += 1;
         Some(std::borrow::Cow::Borrowed(first_raw.as_str()))
-    })
-}
-
-fn join_adjacent_modifiers(
-    texts: &[String],
-    matches_pair: impl Fn(&str, &str) -> bool,
-) -> impl Iterator<Item = std::borrow::Cow<'_, str>> {
-    use pobr_data::text::strip_display_markup;
-
-    let mut lines = texts.iter().peekable();
-    std::iter::from_fn(move || {
-        let text = lines.next()?;
-        if lines.peek().is_some_and(|next| {
-            matches_pair(
-                &strip_display_markup(text.trim()),
-                &strip_display_markup(next.trim()),
-            )
-        }) {
-            Some(std::borrow::Cow::Owned(format!(
-                "{text}\n{}",
-                lines.next().unwrap()
-            )))
-        } else {
-            Some(std::borrow::Cow::Borrowed(text.as_str()))
-        }
     })
 }
 

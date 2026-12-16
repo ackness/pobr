@@ -50,10 +50,7 @@ pub(super) fn encode(
     tables: &BTreeMap<&str, Value>,
     facts: &mut VerifiedFacts,
     stat_descriptions_bytes: Option<&[u8]>,
-) -> Result<Option<Vec<u8>>, String> {
-    if tables.is_empty() {
-        return Ok(None);
-    }
+) -> Result<Vec<u8>, String> {
     for &name in AFFINITY_TABLES.iter().chain(TIMELESS_TABLES) {
         let document = tables
             .get(name)
@@ -74,7 +71,6 @@ pub(super) fn encode(
         "affinities": affinities,
         "tables": tables,
     }))
-    .map(Some)
 }
 
 fn resolve_affinities(
@@ -477,7 +473,6 @@ mod tests {
             manifest: json!({}),
             manifest_bytes: Vec::new(),
             documents,
-            bytes: BTreeMap::new(),
         }
     }
 
@@ -605,9 +600,7 @@ mod tests {
             }
         });
         let sd_bytes = serde_json::to_vec(&sd).unwrap();
-        let bytes = encode(&tables, &mut facts, Some(&sd_bytes))
-            .unwrap()
-            .unwrap();
+        let bytes = encode(&tables, &mut facts, Some(&sd_bytes)).unwrap();
         let doc = serde_json::from_slice::<Value>(&bytes).unwrap();
         assert_eq!(doc["schema"], "jewel_tables/v1");
         assert_eq!(doc["seed_tables"], "unavailable");
@@ -631,7 +624,7 @@ mod tests {
     }
 
     #[test]
-    fn jewel_tables_omit_absent_and_reject_incomplete_or_reordered_inputs() {
+    fn jewel_tables_reject_absent_incomplete_or_reordered_inputs() {
         let mut tables = BTreeMap::new();
         let mut facts = minimal_facts();
         let mut dummy = Input {
@@ -643,7 +636,11 @@ mod tests {
             )]),
         };
         collect(&mut dummy, TIMELESS_TABLES, &mut tables);
-        assert!(encode(&tables, &mut facts, None).unwrap().is_none());
+        assert!(
+            encode(&tables, &mut facts, None)
+                .unwrap_err()
+                .contains("missing physical table")
+        );
 
         let mut aff_supp = affinity_supplement();
         collect(&mut aff_supp, AFFINITY_TABLES, &mut tables);

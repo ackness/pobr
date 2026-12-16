@@ -7,8 +7,7 @@
 //! the RePoE owner package. Consumer = the data-driven
 //! scan engine (`CompiledParserRules::compile` lives in pobr-core; this
 //! loader has zero semantics, zero compilation, keeping the I/O boundary —
-//! gamedata only loads). Actually populating `RuleSet.parser_rules` is a
-//! wiring-up concern; this loader lands with the data first.
+//! gamedata only loads).
 
 use pobr_data::catalog::parser_rules::ModParserRulesDoc;
 

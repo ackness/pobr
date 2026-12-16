@@ -4,7 +4,7 @@ use crate::schema_id;
 use std::collections::BTreeMap;
 
 use serde::de::DeserializeOwned;
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::facts::reader::{Tables, VerifiedFacts};
 use crate::monsters::{self, RawMonsterType, RawResistance, RawVariety};
@@ -13,10 +13,8 @@ use crate::raw_source::sha256_hex;
 pub(super) const TABLES: [&str; 3] = ["MonsterVarieties", "MonsterTypes", "MonsterResistances"];
 const NORMAL_COLUMNS: [&str; 4] = ["Fire1", "Cold1", "Lightning1", "Chaos1"];
 
-#[expect(dead_code, reason = "domain receipt retained from adapter converter")]
 pub(super) struct Converted {
     pub base: BTreeMap<String, Vec<u8>>,
-    pub receipt: Value,
 }
 
 pub(super) fn convert(input: &VerifiedFacts) -> Result<Converted, String> {
@@ -35,26 +33,10 @@ pub(super) fn convert(input: &VerifiedFacts) -> Result<Converted, String> {
             })?;
         }
     }
-    let mut records = Vec::new();
     for (source_row, variety) in varieties.iter().enumerate() {
-        let type_row = tables
+        tables
             .row("MonsterTypes", variety.monster_type)
             .map_err(|e| format!("MonsterVarieties/{source_row}.MonsterType: {e}"))?;
-        let mut occurrences = Vec::new();
-        for (position, &row) in types[variety.monster_type].resistances.iter().enumerate() {
-            let values = tables.row("MonsterResistances", row)?;
-            // Preserve exact singleton arrays in the receipt; adapt_rows validates
-            // their length and computes all sums before any output can be reserved.
-            let normal: BTreeMap<_, _> = NORMAL_COLUMNS.iter().map(|&c| (c, &values[c])).collect();
-            occurrences.push(json!({
-                "position":position,"source_row":row,"id":values["Id"],"normal_values":normal
-            }));
-        }
-        records.push(json!({
-            "id":variety.id,"variety_source_row":source_row,
-            "monster_type":{"source_row":variety.monster_type,"id":type_row["Id"]},
-            "resistance_occurrences":occurrences
-        }));
     }
     // This is the same join as the old raw wrapper, including singleton checks,
     // all ordered references, signed values and known zeros for empty lists.
@@ -62,14 +44,10 @@ pub(super) fn convert(input: &VerifiedFacts) -> Result<Converted, String> {
     let mut inputs = BTreeMap::new();
     for table in TABLES {
         let path = format!("tables/{table}.json");
-        let hash = if let Some(bytes) = input.bytes.get(&path) {
-            sha256_hex(bytes)
-        } else {
-            input.manifest["files"][&path]["sha256"]
-                .as_str()
-                .ok_or_else(|| format!("missing verified payload bytes/sha256 for {path}"))?
-                .to_owned()
-        };
+        let hash = input.manifest["files"][&path]["sha256"]
+            .as_str()
+            .ok_or_else(|| format!("missing verified payload sha256 for {path}"))?
+            .to_owned();
         inputs.insert(path, hash);
     }
     let document = json!({
@@ -81,24 +59,11 @@ pub(super) fn convert(input: &VerifiedFacts) -> Result<Converted, String> {
             "facts_manifest_sha256":sha256_hex(&input.manifest_bytes),"inputs":inputs
         },"monsters":data.monsters
     });
-    let receipt = json!({
-        "monsters":data.monsters.len(),"source_records":records,
-        "mapping":{
-            "identity":"MonsterVarieties.Id, no monster filtering; physical _row is a foreign key, not the stable ID or _index",
-            "join":"MonsterVarieties.MonsterType -> MonsterTypes.MonsterResistances -> every ordered MonsterResistances reference occurrence",
-            "normal_values":"Fire1/Cold1/Lightning1/Chaos1 must each contain one signed i32 value; sum in source reference order with checked i32 addition",
-            "empty_list":"explicit empty MonsterResistances list produces known base zeros; null/missing/invalid facts are errors"
-        },
-        "unconsumed_source":unmapped(input,&tables)?,
-        "scope":"normal-rarity base resistances only, in existing DTO percentage points; no new race/rarity/level or gameplay model",
-        "pending":"minion/spectre catalog values, minionList/loadouts, totem catalog and other rarity/level semantics are not certified by this file; complete target package and ordinary BD/Web acceptance remain separate"
-    });
     Ok(Converted {
         base: BTreeMap::from([(
             "monster_resistances.json".into(),
             super::pretty_bytes(&document)?,
         )]),
-        receipt,
     })
 }
 
@@ -151,39 +116,4 @@ fn check_columns(input: &VerifiedFacts) -> Result<(), String> {
         )?;
     }
     Ok(())
-}
-
-fn unmapped(input: &VerifiedFacts, tables: &Tables<'_>) -> Result<Vec<Value>, String> {
-    let mut result = Vec::new();
-    for table in TABLES {
-        let used: &[&str] = match table {
-            "MonsterVarieties" => &["Id", "MonsterType"],
-            "MonsterTypes" => &["Id", "MonsterResistances"],
-            _ => &["Id", "Fire1", "Cold1", "Lightning1", "Chaos1"],
-        };
-        let path = format!("tables/{table}.json");
-        let doc = input
-            .documents
-            .get(&path)
-            .ok_or_else(|| format!("unverified physical table: {table}"))?;
-        let columns: Vec<_> = doc["columns"]
-            .as_array()
-            .ok_or("missing columns")?
-            .iter()
-            .filter(|c| {
-                c["physical_fields"].as_array().is_some_and(|fields| {
-                    fields
-                        .iter()
-                        .any(|f| !used.iter().any(|name| f.as_str() == Some(*name)))
-                })
-            })
-            .collect();
-        result.push(json!({
-            "table":table,"payload":format!("tables/{table}.json"),"columns":columns,
-            "source_row_range":{"start":0,"end_exclusive":tables.len(table)},
-            "identity":"Id in each pinned physical row; source_records locates every output variety, type and ordered resistance occurrence",
-            "status":"other columns/rarities/flags/level semantics are not applied by this domain, not declared effectless"
-        }));
-    }
-    Ok(result)
 }

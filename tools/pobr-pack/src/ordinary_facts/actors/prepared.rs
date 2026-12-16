@@ -2,12 +2,10 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
-use super::projection::Projected;
 use crate::facts::reader::{Tables, VerifiedFacts, selected};
 use crate::ordinary_facts::convert::column;
-use crate::raw_source::sha256_hex;
 
 pub(super) const FIELDS: [&str; 4] = [
     "monster_category",
@@ -89,10 +87,8 @@ impl Policy {
 
 pub(super) struct Source<'a> {
     categories: Tables<'a>,
-    category_rows: Vec<Value>,
+    category_tags: Vec<String>,
     damage_flag_field: &'static str,
-    category_manifest: &'a Value,
-    category_manifest_sha256: String,
 }
 
 impl<'a> Source<'a> {
@@ -134,7 +130,7 @@ impl<'a> Source<'a> {
             "Name",
             &json!({"name":"Name","type":"string","array":false,"interval":false,"references":null,"localized":true}),
         )?;
-        let mut category_rows = Vec::with_capacity(categories.len("MonsterCategories"));
+        let mut category_tags = Vec::with_capacity(categories.len("MonsterCategories"));
         for row in 0..categories.len("MonsterCategories") {
             let raw = categories.row("MonsterCategories", row)?;
             let tag_row = reference(tables, "Tags", &raw["Tag"])?;
@@ -144,16 +140,12 @@ impl<'a> Source<'a> {
             if !raw["Name"].is_string() {
                 return Err("category Name must retain its source string".into());
             }
-            category_rows
-                .push(json!({"source_row":row,"tag_source_row":tag_row,"tag_id":tag,"raw":raw}));
+            category_tags.push(tag.to_owned());
         }
-        let category_manifest_sha256 = sha256_hex(&extra.manifest_bytes);
         Ok(Self {
             categories,
-            category_rows,
+            category_tags,
             damage_flag_field,
-            category_manifest: &extra.manifest,
-            category_manifest_sha256,
         })
     }
 
@@ -162,58 +154,41 @@ impl<'a> Source<'a> {
         tables: &Tables<'_>,
         variety_row: usize,
         policy: &Policy,
-    ) -> Result<Projected, String> {
+    ) -> Result<Map<String, Value>, String> {
         let variety = tables.row("MonsterVarieties", variety_row)?;
-        let mut values = serde_json::Map::new();
-        let mut weapons = Vec::new();
+        let mut values = Map::new();
         for (field, output) in [
             ("MainHand_ItemClass", "weapon_type1"),
             ("OffHand_ItemClass", "weapon_type2"),
         ] {
-            let mut evidence = json!({"field":field,"raw":variety[field],"output_field":output});
             if !variety[field].is_null() {
                 let row = reference(tables, "ItemClasses", &variety[field])?;
                 let id = tables.row("ItemClasses", row)?["Id"]
                     .as_str()
                     .ok_or("item class Id must be string")?;
-                evidence["source_row"] = json!(row);
-                evidence["id"] = json!(id);
                 if let Some(name) = policy.weapon_vocabulary.get(id) {
                     values.insert(output.into(), json!(name));
-                    evidence["status"] = json!("explicit-engine-weapon-vocabulary");
-                } else if policy.non_weapon_classes.iter().any(|s| s == id) {
-                    evidence["status"] = json!("declared-non-weapon-class; raw identity retained");
-                } else {
+                } else if !policy.non_weapon_classes.iter().any(|s| s == id) {
                     return Err(format!(
                         "unmapped actor item class {id}; explicit vocabulary adaptation required"
                     ));
                 }
-            } else {
-                evidence["status"] = json!("source-absent");
             }
-            weapons.push(evidence);
         }
-        let category = if variety["MonsterCategory"].is_null() {
-            json!({"status":"source-absent","raw":null})
-        } else {
+        if !variety["MonsterCategory"].is_null() {
             let row = reference(
                 &self.categories,
                 "MonsterCategories",
                 &variety["MonsterCategory"],
             )?;
-            let evidence = &self.category_rows[row];
-            let tag = evidence["tag_id"]
-                .as_str()
-                .ok_or("missing category tag Id")?;
+            let tag = self.category_tags[row].as_str();
             let output = policy
                 .category_vocabulary
                 .get(tag)
                 .map(String::as_str)
                 .unwrap_or(tag);
             values.insert("monster_category".into(), json!(output));
-            json!({"status":if policy.category_vocabulary.contains_key(tag){"explicit-engine-category-vocabulary"}else{"unknown-stable-tag-retained-as-other"},
-                "raw_reference":variety["MonsterCategory"],"source":evidence,"output":output})
-        };
+        }
         let type_row = reference(tables, "MonsterTypes", &variety["MonsterType"])?;
         let flag = tables.row("MonsterTypes", type_row)?[self.damage_flag_field]
             .as_bool()
@@ -221,15 +196,7 @@ impl<'a> Source<'a> {
         if flag {
             values.insert("base_damage_ignores_attack_speed".into(), json!(true));
         }
-        Ok(Projected {
-            values,
-            receipt: json!({"weapons":weapons,"category":category,"category_rows":self.category_rows,
-            "category_manifest":self.category_manifest,"category_manifest_sha256":self.category_manifest_sha256,
-            "damage_flag":{"table":"MonsterTypes","source_row":type_row,"raw_column":self.damage_flag_field,"source_column":8,"raw":flag,
-                "interpretation":policy.damage_flag_interpretation,"authority":"fixed-community-schema-interpretation","official_semantics_certified":false,
-                "schema_source":"vendor/PathOfBuilding-PoE2/src/Export/spec.lua"},
-            "scope":"Name/Icon/Unknown0 stay raw. Engine category/weapon strings are explicit representation conversion, not client field names. The boolean uses a separately disclosed community interpretation; no actor OT/AI/summoning rules are inferred."}),
-        })
+        Ok(values)
     }
 }
 
@@ -302,7 +269,6 @@ mod tests {
             manifest: json!({}),
             manifest_bytes: Vec::new(),
             documents,
-            bytes: BTreeMap::new(),
         }
     }
 
@@ -338,7 +304,6 @@ mod tests {
             manifest: json!({}),
             manifest_bytes: Vec::new(),
             documents: BTreeMap::new(),
-            bytes: BTreeMap::new(),
         };
         assert!(
             resolve_damage_flag_column(&empty)

@@ -56,19 +56,17 @@ struct RawGrantedEffect {
 
 /// Adapts the `GrantedEffects` table into id-sorted effect definitions.
 ///
-/// Returns `(entries, raw row total, _index -> Id lookup)` — the lookup is
-/// used by per-level rows to resolve the `GrantedEffect` foreign key (see
-/// [`super::levels`]).
+/// Returns `(entries, _index -> Id lookup)` — the lookup is used by per-level
+/// rows to resolve the `GrantedEffect` foreign key (see [`super::levels`]).
 pub(super) fn adapt_effects(
     en: &(impl super::SkillTables + ?Sized),
     active_skills: &[RawActiveSkillName],
     skill_type_names: &[String],
-) -> Result<(Vec<GrantedEffectDef>, usize, Vec<String>), String> {
+) -> Result<(Vec<GrantedEffectDef>, Vec<String>), String> {
     let active_ids: Vec<String> = active_skills.iter().map(|a| a.id.clone()).collect();
 
     // raw_effects is in file order, which is `_index` order; build the `_index -> Id` table first for per-level rows to resolve.
     let raw_effects = en.read_table::<RawGrantedEffect>("GrantedEffects")?;
-    let effects_total = raw_effects.len();
     let effect_id_by_index: Vec<String> = raw_effects.iter().map(|r| r.id.clone()).collect();
 
     // statSet `_index -> Id` lookup (resolves the AdditionalStatSets FK to a stable id, T5.2).
@@ -176,7 +174,7 @@ pub(super) fn adapt_effects(
         );
     }
     effects.sort_by(|a, b| a.id.cmp(&b.id));
-    Ok((effects, effects_total, effect_id_by_index))
+    Ok((effects, effect_id_by_index))
 }
 
 // Resource cost types (the CostTypes domain)

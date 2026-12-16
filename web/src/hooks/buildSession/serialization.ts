@@ -183,7 +183,7 @@ export function readStoredLibrary(raw: string | null): Library | null {
   }
 }
 
-function isCharacterLevel(value: unknown): value is number {
+export function isCharacterLevel(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 100;
 }
 

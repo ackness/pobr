@@ -51,7 +51,7 @@ pub(crate) fn belt_augments(item: &Item, data: &BuildData) -> Vec<String> {
     };
     let effect = item_lines(item)
         .filter_map(|line| augment_effect(line))
-        .sum();
+        .fold(0u32, u32::saturating_add);
     let settled: HashSet<_> = item
         .enchant_texts
         .iter()
@@ -652,5 +652,18 @@ mod tests {
             template("bonded: +12% to quality")
         );
         assert_ne!(template("+5 to Life"), template("+5 to Mana"));
+    }
+
+    #[test]
+    fn belt_augments_saturates_extreme_augment_effect_sum() {
+        let mut belt = item(&["Stag Idol"], &[]);
+        belt.modifier_texts = vec![
+            "This item gains bonuses from Socketed Items as though it was a Body Armour".into(),
+            "3000000000% increased effect of Socketed Augment Items".into(),
+            "3000000000% increased effect of Socketed Augment Items".into(),
+        ];
+        let mut data = BuildData::empty();
+        data.augments = augments();
+        let _ = belt_augments(&belt, &data);
     }
 }

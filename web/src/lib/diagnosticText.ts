@@ -33,11 +33,6 @@ export function unsupportedLine(raw: string, lang: Lang): UnsupportedLine {
   return { source: null, text: stripReferenceMarkup(raw) };
 }
 
-export function unsupportedLineLabel(raw: string, lang: Lang): string {
-  const { source, text } = unsupportedLine(raw, lang);
-  return source ? `${source}: ${text}` : text;
-}
-
 /** Short label for a stat-rejection `reason` code, or null when the code is not one the engine is known to emit. */
 export function ledgerReasonLabel(reason: string, lang: Lang): string | null {
   const entry = /^([a-z_-]+)(?::[\s\S]*)?(?: \(part of the entry\))?$/.exec(reason);
