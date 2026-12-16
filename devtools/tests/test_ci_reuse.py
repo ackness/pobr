@@ -91,6 +91,20 @@ class ReuseTests(unittest.TestCase):
                                                     {"jobs": [success("plan checks")]}]):
             with self.assertRaisesRegex(ValueError, "selection in progress"):
                 reuse.existing_ci(ref)
+        for bad_conclusion in ("timed_out", "action_required", "startup_failure", "failure", "cancelled", "skipped"):
+            with self.subTest(conclusion=bad_conclusion):
+                bad_job = {"name": "PR integration / Rust", "status": "completed", "conclusion": bad_conclusion}
+                with patch.object(reuse, "api", side_effect=[{"sha": HEAD}, [pr], {"workflow_runs": [running]},
+                                                            {"jobs": [success("plan checks"), bad_job]}]):
+                    with self.assertRaisesRegex(ValueError, "selection in progress"):
+                        reuse.existing_ci(ref)
+        for ok_conclusion in (None, "success"):
+            with self.subTest(conclusion=ok_conclusion):
+                ok_job = {"name": "PR integration / Rust", "status": "in_progress" if ok_conclusion is None else "completed",
+                          "conclusion": ok_conclusion}
+                with patch.object(reuse, "api", side_effect=[{"sha": HEAD}, [pr], {"workflow_runs": [running]},
+                                                            {"jobs": [success("plan checks"), ok_job]}]):
+                    self.assertEqual(reuse.existing_ci(ref), "pr-run")
         with patch.object(reuse, "api", side_effect=[{"sha": BASE}, [pr]]):
             with self.assertRaisesRegex(ValueError, "moved"):
                 reuse.existing_ci(ref)
