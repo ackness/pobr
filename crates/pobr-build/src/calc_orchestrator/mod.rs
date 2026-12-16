@@ -919,10 +919,18 @@ fn calculate_prepared_in_scope(
         let limit = base_limit + session.base_sum("BuriedBladeLimit");
         session.set_multiplier("BuriedBladesInPresence", blades.min(limit.floor().max(0.0)));
     }
-    if session.base_sum("NearestShadeLife") > 0.0
-        && let Some(life) = skill::resolve::shade_life_before_global_modifiers(scope)
-    {
-        session.set_stat("NearestShadeLifeCapBase", life);
+    if session.base_sum("NearestShadeLife") > 0.0 {
+        if let Some(life) = skill::resolve::shade_life_before_global_modifiers(scope) {
+            session.set_stat("NearestShadeLifeCapBase", life);
+        } else {
+            session.set_stat("NearestShadeLifeCapBase", 0.0);
+            if !context.is_trigger_source && session.base_sum("TakenFromShadeBeforeYou") > 0.0 {
+                session.record_unsupported_modifier_text(
+                    "NearestShadeLife: no available Shade-creating skill; Shade hit sharing capped at 0"
+                        .into(),
+                );
+            }
+        }
     }
     inject_build_multipliers(&mut session, build, data);
     inject_self_despair(&mut session, data);

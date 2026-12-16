@@ -183,28 +183,62 @@ Glass Shank
 #[test]
 fn perfect_crime_uses_only_the_configured_remaining_life_of_one_shade() {
     let data = crate::test_data();
-    let run_with_sources = |skill, level, nodes, remaining: Option<u32>, linked, other_groups| {
+    const DISABLED_SCAPEGOAT: &str = r#"<Skill enabled="false" source="Tree:1226"><Gem skillId="ScapegoatPlayer" level="1" enabled="true"/></Skill>"#;
+    let run_with_sources = |char_level: u32,
+                            skill: &str,
+                            level: u32,
+                            nodes: &str,
+                            remaining: Option<u32>,
+                            linked: &str,
+                            other_groups: &str,
+                            weapon_xml: &str,
+                            extra: &[&str]| {
         let input = remaining.map_or_else(String::new, |life| {
             format!(r#"<Input name="nearestShadeLife" number="{life}"/>"#)
         });
         let build = parse_build(&format!(
             r#"<PathOfBuilding2>
-<Build level="80" className="Shadow" ascendClassName="Infiltrator" mainSocketGroup="1"/>
+<Build level="{char_level}" className="Shadow" ascendClassName="Infiltrator" mainSocketGroup="1"/>
 <Skills><Skill enabled="true"><Gem skillId="{skill}" level="{level}" enabled="true"/>{linked}</Skill>{other_groups}</Skills>
-<Items activeItemSet="1"><Item id="1">Rarity: NORMAL
-Glass Shank
-</Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet></Items>
+{weapon_xml}
 <Tree activeSpec="1"><Spec treeVersion="1_0" nodes="{nodes}"/></Tree>
 <Config>{input}</Config>
 </PathOfBuilding2>"#
         ))
         .unwrap();
-        calculate_with_data_session(&build, data, &DataOrchestratorOptions::default()).unwrap()
+        calculate_with_data_session(
+            &build,
+            data,
+            &DataOrchestratorOptions {
+                extra_modifier_texts: extra.iter().map(|line| (*line).into()).collect(),
+                ..Default::default()
+            },
+        )
+        .unwrap()
     };
-    let run =
-        |skill, level, nodes, remaining| run_with_sources(skill, level, nodes, remaining, "", "");
-    // Shroud's level-one stat set supplies 25 maximum Shade Life. Perfect
-    // Crime grants a 20% share, capped at the one Shade's remaining Life.
+    let dagger = r#"<Items activeItemSet="1"><Item id="1">Rarity: NORMAL
+Glass Shank
+</Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet></Items>"#;
+    let run_isolated = |skill, level, nodes, remaining, linked, other_groups| {
+        let groups = format!("{DISABLED_SCAPEGOAT}{other_groups}");
+        run_with_sources(
+            80,
+            skill,
+            level,
+            nodes,
+            remaining,
+            linked,
+            &groups,
+            dagger,
+            &[],
+        )
+    };
+    let run = |skill, level, nodes, remaining| run_isolated(skill, level, nodes, remaining, "", "");
+    // Shroud's level-one stat set supplies 25 maximum Shade Life
+    // (`ShroudPlayer` level 1 `skill_shade_base_maximum_life = 25`). Perfect
+    // Crime (PassiveSkills 1226) grants a 20% share, capped at the strongest
+    // available Shade source's maximum Life. Here Scapegoat is explicitly
+    // disabled so only listed gem sources participate.
     let baseline = run("ShroudPlayer", 1, "", None);
     let max_hit = baseline.output().physical_max_hit;
     for (nodes, remaining, extra_hit) in [
@@ -228,24 +262,166 @@ Glass Shank
     let assault = r#"<Gem skillId="ShadowAssaultPlayer" level="20" enabled="true"/>"#;
     let second_group = format!(r#"<Skill enabled="true">{assault}</Skill>"#);
     for (linked, groups) in [(assault, ""), ("", second_group.as_str())] {
-        let mixed = run_with_sources("ShroudPlayer", 1, "1226", Some(500), linked, groups);
+        let mixed = run_isolated("ShroudPlayer", 1, "1226", Some(500), linked, groups);
         assert_eq!(mixed.output().shade_life, Some(25.0));
         assert_eq!(mixed.output().physical_max_hit, (max_hit / 0.8).round());
     }
     let disabled_group = format!(r#"<Skill enabled="false">{assault}</Skill>"#);
-    let disabled = run_with_sources("ShroudPlayer", 1, "1226", Some(500), "", &disabled_group);
+    let disabled = run_isolated("ShroudPlayer", 1, "1226", Some(500), "", &disabled_group);
     assert_eq!(disabled.output().physical_max_hit, max_hit + 25.0);
 
     // Resilient Shades belongs to the source it supports. It can put a
     // different source above the selected one without changing the sidebar.
     let supported_group = r#"<Skill enabled="true"><Gem skillId="ShadowAssaultPlayer" level="1" enabled="true"/><Gem skillId="SupportResilientShadesPlayer" level="1" enabled="true"/></Skill>"#;
-    let supported = run_with_sources("ShroudPlayer", 1, "1226", Some(500), "", supported_group);
+    let supported = run_isolated("ShroudPlayer", 1, "1226", Some(500), "", supported_group);
     assert_eq!(supported.output().shade_life, Some(25.0));
     assert_eq!(supported.output().physical_max_hit, max_hit + 30.0);
 
-    // A selected attack that creates no Shade has no maximum to report.
-    // The independent remaining-life snapshot still describes the one Shade.
-    let other = run("SparkPlayer", 20, "1226", Some(50));
-    assert_eq!(other.output().shade_life, None);
-    assert_eq!(other.output().physical_max_hit, max_hit + 50.0);
+    // Passive-granted Shade source: PassiveSkills 1226 (Perfect Crime) grants
+    // `Scapegoat` (`SkillGemAscendancyScapegoat` -> `CreateShadeScapegoatPlayer`,
+    // `skill_shade_base_maximum_life` = 25 at L1 [char L1], 1433 at L18 [char L80]).
+    // Even without an explicit `Tree:1226` socket group, Scapegoat caps the pool.
+    let lvl1_base = run_with_sources(
+        1,
+        "SparkPlayer",
+        1,
+        "",
+        None,
+        "",
+        "",
+        dagger,
+        &["+200 to maximum Life"],
+    );
+    let lvl1_scapegoat = run_with_sources(
+        1,
+        "SparkPlayer",
+        1,
+        "1226",
+        Some(999),
+        "",
+        "",
+        dagger,
+        &["+200 to maximum Life"],
+    );
+    assert_eq!(lvl1_scapegoat.output().shade_life, None);
+    assert_eq!(
+        lvl1_scapegoat.output().physical_max_hit,
+        lvl1_base.output().physical_max_hit + 25.0
+    );
+    let lvl80_scapegoat =
+        run_with_sources(80, "SparkPlayer", 20, "1226", Some(50), "", "", dagger, &[]);
+    assert_eq!(lvl80_scapegoat.output().shade_life, None);
+    assert_eq!(lvl80_scapegoat.output().physical_max_hit, max_hit + 50.0);
+    let lvl80_high_life_base = run_with_sources(
+        80,
+        "SparkPlayer",
+        20,
+        "",
+        None,
+        "",
+        "",
+        dagger,
+        &["+10000 to maximum Life"],
+    );
+    let lvl80_overcap = run_with_sources(
+        80,
+        "SparkPlayer",
+        20,
+        "1226",
+        Some(99_999),
+        "",
+        "",
+        dagger,
+        &["+10000 to maximum Life"],
+    );
+    // At char level 80, Scapegoat is gem level 18 (`skill_shade_base_maximum_life = 1433`).
+    // With 10000+ Life, 20% of MaxHit exceeds 1433, so Scapegoat's 1433 cap binds.
+    assert_eq!(
+        lvl80_overcap.output().physical_max_hit,
+        lvl80_high_life_base.output().physical_max_hit + 1433.0
+    );
+
+    // Item-granted Shade source (`Grants Skill: Level 1 Shroud` on a Dagger)
+    // is synthesized in stage 0 and supplies the 25-Life cap without a gem group.
+    let granting_dagger = r#"<Items activeItemSet="1"><Item id="1">Rarity: RARE
+Shade Fang
+Glass Shank
+Implicits: 0
+Grants Skill: Level 1 Shroud
+</Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet></Items>"#;
+    let perfect_crime_line =
+        "20% of Damage from Hits is taken from your nearest Shade's Life before you";
+    let item_granted = run_with_sources(
+        80,
+        "SparkPlayer",
+        20,
+        "",
+        Some(999),
+        "",
+        "",
+        granting_dagger,
+        &[perfect_crime_line],
+    );
+    assert_eq!(item_granted.output().shade_life, None);
+    assert_eq!(item_granted.output().physical_max_hit, max_hit + 25.0);
+
+    // When no available Shade-creating skill exists (Scapegoat explicitly disabled,
+    // no Shade gem/item/passive, or weapon restriction unmet), NearestShadeLife
+    // must cap to 0 and record a diagnostic rather than inflating MaxHit unbounded.
+    let disabled_source = run("SparkPlayer", 20, "1226", Some(50));
+    assert_eq!(disabled_source.output().shade_life, None);
+    assert_eq!(disabled_source.output().physical_max_hit, max_hit);
+    assert!(
+        disabled_source
+            .unsupported_modifier_texts()
+            .iter()
+            .any(|msg| msg.contains("NearestShadeLife") && msg.contains("Shade-creating")),
+        "missing Shade source must emit a diagnostic: {:?}",
+        disabled_source.unsupported_modifier_texts()
+    );
+
+    let no_source_anywhere = run_with_sources(
+        80,
+        "SparkPlayer",
+        20,
+        "",
+        Some(5000),
+        "",
+        "",
+        dagger,
+        &[perfect_crime_line],
+    );
+    assert_eq!(no_source_anywhere.output().physical_max_hit, max_hit);
+    assert!(
+        no_source_anywhere
+            .unsupported_modifier_texts()
+            .iter()
+            .any(|msg| msg.contains("NearestShadeLife")),
+        "{:?}",
+        no_source_anywhere.unsupported_modifier_texts()
+    );
+
+    // Shroud requires a Dagger (`weapon_restrictions = ["Dagger"]`). Without one,
+    // it cannot create a Shade and cannot supply a cap.
+    let unarmed = r#"<Items activeItemSet="1"><ItemSet id="1"/></Items>"#;
+    let unmet_weapon = run_with_sources(
+        80,
+        "ShroudPlayer",
+        20,
+        "",
+        Some(500),
+        "",
+        "",
+        unarmed,
+        &[perfect_crime_line],
+    );
+    assert_eq!(unmet_weapon.output().physical_max_hit, max_hit);
+    assert!(
+        unmet_weapon
+            .unsupported_modifier_texts()
+            .iter()
+            .any(|msg| msg.contains("NearestShadeLife")),
+        "{:?}",
+        unmet_weapon.unsupported_modifier_texts()
+    );
 }

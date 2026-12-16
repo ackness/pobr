@@ -103,6 +103,10 @@ pub(in crate::calc_orchestrator) fn buried_blade_base_limit(
 }
 
 /// Largest one-Shade pool from an available skill, including its own supports.
+/// Checks enabled socket groups (including item-granted skills synthesized in
+/// stage 0) as well as skills granted directly by allocated or anointed passive
+/// nodes (e.g. Perfect Crime's Scapegoat, Into the Shadows, Bloodstalker) when
+/// not explicitly listed in `socket_groups`.
 /// Player-wide increases are applied after all the character's sources arrive.
 pub(in crate::calc_orchestrator) fn shade_life_before_global_modifiers(
     scope: SelectionScope<'_>,
@@ -112,11 +116,8 @@ pub(in crate::calc_orchestrator) fn shade_life_before_global_modifiers(
 
     let (build, data) = (scope.build, scope.data);
     let use_alt_quality = gemling_quality_flag(build, data);
-    build
-        .enabled_socket_groups()
-        .filter(|group| group.active_in_weapon_set(build.weapon_set))
-        .flat_map(|group| group_active_effects(data, group).map(move |active| (group, active)))
-        .filter_map(|(group, active)| {
+    let effect_shade_life =
+        |group: &SocketGroup, active: pobr_rules::skill_env::ActiveEffect<'_>| {
             let def = data.granted_effects.get(active.skill_id)?;
             if !def.skill_types.iter().any(|kind| kind == "CreatesShades")
                 || (!def.weapon_restrictions.is_empty()
@@ -160,8 +161,88 @@ pub(in crate::calc_orchestrator) fn shade_life_before_global_modifiers(
                 })
                 .product();
             Some(base * local_more.max(0.0))
-        })
-        .reduce(f64::max)
+        };
+
+    let mut best = build
+        .enabled_socket_groups()
+        .filter(|group| group.active_in_weapon_set(build.weapon_set))
+        .flat_map(|group| group_active_effects(data, group).map(move |active| (group, active)))
+        .filter_map(|(group, active)| effect_shade_life(group, active))
+        .reduce(f64::max);
+
+    // Passive nodes with "Grants Skill: <name>" (e.g. Perfect Crime -> Scapegoat,
+    // Into the Shadows -> Into The Shadows, First Blood -> Bloodstalker) grant
+    // the skill at the character's level-allowed gem level even when the build
+    // omits an explicit `Tree:<node>` socket group. Respect any explicit group
+    // (including a disabled one) already present in the build.
+    let changes = scope.jewel_state();
+    let by_name = data.skill_id_by_gem_name();
+    let allocated: std::collections::BTreeSet<u32> = build
+        .tree
+        .allocated_nodes
+        .iter()
+        .map(|id| id.0)
+        .filter(|id| !changes.replaces(*id))
+        .collect();
+    let passive_defs = allocated
+        .iter()
+        .filter_map(|id| data.passive_nodes.get(id))
+        .chain(
+            granted_passive_defs(build, data)
+                .into_iter()
+                .filter(|def| !allocated.contains(&def.skill)),
+        );
+    for node in passive_defs {
+        let tree_source = format!("Tree:{}", node.skill);
+        if build
+            .socket_groups
+            .iter()
+            .any(|g| g.source.as_deref() == Some(tree_source.as_str()))
+        {
+            continue;
+        }
+        for line in &node.stats {
+            let clean = pobr_data::text::strip_display_markup(line);
+            let Some((name, explicit_level)) =
+                super::super::granted_skills::parse_grants_skill(&clean)
+            else {
+                continue;
+            };
+            let Some(skill_id) = by_name.get(&name) else {
+                continue;
+            };
+            if build.socket_groups.iter().any(|g| {
+                g.active_skill_id.as_deref() == Some(skill_id.as_str())
+                    || g.gem_skills.iter().any(|gem| gem.skill_id == *skill_id)
+            }) {
+                continue;
+            }
+            let level = explicit_level.unwrap_or_else(|| {
+                data.gem_effects
+                    .get(skill_id)
+                    .and_then(|effect| data.skill_gems.get(&effect.gem_id))
+                    .and_then(|def| {
+                        let highest = def.level_requirements.len() as u32;
+                        (1..=highest).rev().find(|lvl| {
+                            def.level_requirement(*lvl)
+                                .is_some_and(|required| required <= build.character.level)
+                        })
+                    })
+                    .unwrap_or(1)
+            });
+            let synthetic = SocketGroup::new()
+                .with_source(tree_source.clone())
+                .with_active_skill(skill_id, level)
+                .with_gem_skill(skill_id, level);
+            for active in group_active_effects(data, &synthetic) {
+                if let Some(life) = effect_shade_life(&synthetic, active) {
+                    best = Some(best.map_or(life, |cur| cur.max(life)));
+                }
+            }
+        }
+    }
+
+    best
 }
 
 /// Exact active-effect selection; never substitutes damage for utility or missing data.

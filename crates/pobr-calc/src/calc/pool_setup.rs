@@ -247,19 +247,21 @@ pub fn build_pool_state(
     }
     // Perfect Crime's shade_takes_%_damage_before_you uses one Shade's
     // remaining Life. The cap comes from the strongest available source,
-    // with its own local multipliers already included.
+    // with its own local multipliers already included. Without an available
+    // Shade-creating source, no Shade pool can absorb hit damage.
     // Keep the existing companion layer first when both are present. The game
     // stat does not specify their relative order.
     let shade_rate = db.sum_by_name(ModType::Base, cfg, &["TakenFromShadeBeforeYou"]);
     let shade_life = db.sum_by_name(ModType::Base, cfg, &["NearestShadeLife"]);
     if shade_rate > 0.0 && shade_life.is_finite() && shade_life > 0.0 {
-        let remaining = cfg
-            .stats
-            .get("NearestShadeLifeCapBase")
-            .map_or(shade_life, |base| {
-                let max = (base * shade_life_increase(db, cfg).max(0.0)).round();
-                shade_life.min(max)
-            });
+        let max = match cfg.stats.get("NearestShadeLifeCapBase").copied() {
+            Some(base) if base.is_finite() && base > 0.0 => {
+                (base * shade_life_increase(db, cfg).max(0.0)).round()
+            }
+            Some(_) => 0.0,
+            None => shade_maximum_life(db, cfg).unwrap_or(0.0),
+        };
+        let remaining = shade_life.min(max);
         if remaining > 0.0 {
             allies.push(AllyLayer {
                 id: "shade",
@@ -813,5 +815,34 @@ mod tests {
             1000.0
         );
         assert_eq!(pools.shared_hit_pool, 1000.0);
+    }
+
+    /// Without a Shade-creating source (neither `NearestShadeLifeCapBase` nor
+    /// `ShadeLifeBase`), `NearestShadeLife` must cap to 0 rather than adding an
+    /// unbounded ally pool (Perfect Crime: `shade_takes_%_damage_before_you`).
+    #[test]
+    fn shade_layer_caps_to_zero_without_a_shade_source() {
+        let mut db = ModDb::new();
+        db.add_list(vec![
+            Modifier::number("TakenFromShadeBeforeYou", ModType::Base, 20.0),
+            Modifier::number("NearestShadeLife", ModType::Base, 5000.0),
+        ]);
+        let cfg = CalcConfig::default();
+        let state = build_pool_state(&db, &cfg, &base_stats(), 0.0);
+        assert!(
+            state.allies.is_empty(),
+            "missing Shade source must not create an uncapped ally layer: {:?}",
+            state.allies
+        );
+
+        let zero_cap_cfg = cfg.clone().with_stat("NearestShadeLifeCapBase", 0.0);
+        let state_zero = build_pool_state(&db, &zero_cap_cfg, &base_stats(), 0.0);
+        assert!(state_zero.allies.is_empty());
+
+        let capped_cfg = cfg.with_stat("NearestShadeLifeCapBase", 25.0);
+        let state_capped = build_pool_state(&db, &capped_cfg, &base_stats(), 0.0);
+        assert_eq!(state_capped.allies.len(), 1);
+        assert_eq!(state_capped.allies[0].id, "shade");
+        assert_eq!(state_capped.allies[0].remaining, 25.0);
     }
 }
