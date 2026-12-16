@@ -552,6 +552,44 @@ fn abyss_conquest_reads_the_jewel_but_keeps_missing_notables_diagnostic() {
 }
 
 #[test]
+fn tecrods_regeneration_uses_only_the_configured_life_spent() {
+    // keystone_tecrods_brutality grants 1 Life/s per 16 Life spent in the
+    // past four seconds. The selected skill's cost is not a spending history.
+    use pobr_build::build_session::ConfigOverrides;
+    use pobr_rules::rules::config_interpreter::ConfigInputValue;
+    let mut build = import_build(
+        r#"<PathOfBuilding2>
+<Build level="85" className="Witch"/>
+<Tree activeSpec="1"><Spec nodes="40415,44017" treeVersion="1_0">
+<Sockets><Socket nodeId="40415" itemId="1"/></Sockets></Spec></Tree>
+<Items><Item id="1">Rarity: UNIQUE
+Undying Hate
+Timeless Jewel
+Implicits: 0
+Glorifying the defilement of 23504 souls in tribute to Tecrod
+Passives in radius are Conquered by the Abyssals
+Historic
+</Item></Items>
+<Config><Input name="multiplierLifeSpentRecently" number="32"/></Config>
+</PathOfBuilding2>"#,
+    )
+    .unwrap()
+    .build;
+    let imported = calculate_with_data_session(&build, data(), &Default::default()).unwrap();
+    assert_eq!(imported.output().life_regen_recovery, 2.0);
+    for (spent, expected) in [(0, 0.0), (15, 0.0), (16, 1.0), (32, 2.0)] {
+        let mut edits = ConfigOverrides::default();
+        edits.inputs.insert(
+            "multiplierLifeSpentRecently".into(),
+            ConfigInputValue::Number(f64::from(spent)),
+        );
+        edits.apply(&mut build.config, str::to_owned);
+        let session = calculate_with_data_session(&build, data(), &Default::default()).unwrap();
+        assert_eq!(session.output().life_regen_recovery, expected, "{spent}");
+    }
+}
+
+#[test]
 fn abyss_replacement_removes_the_original_notables_gem_level_bonus() {
     // Endless Blizzard (19955) grants +1 to all Cold Skills. Gem levels are
     // read before passive modifiers enter the database.

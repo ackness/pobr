@@ -302,6 +302,9 @@ pub(crate) fn resolve_config_with_rules(
         ("enemyKillsPerSecond", "EnemyKillsPerSecond"),
         ("olrothGuard", "OlrothGuard"),
         ("multiplierCursesOnSelf", "CurseOnSelf"),
+        // Sacrifice of Blood (keystone_tecrods_brutality) uses the explicit
+        // four-second history, including edits that clear an imported count.
+        ("multiplierLifeSpentRecently", "LifeSpentRecently"),
         ("skillFlameblastStages", "FlameblastStage"),
         ("skillChannelStages", "ChannelStages"),
         ("skillIncinerateStages", "IncinerateStage"),
