@@ -46,9 +46,7 @@ parity 下降说明需要调查新版差异，不能为通过而降低基线。
 显示文本，不捏造英语词条。职业变体、属性选择、需求、升华与珠宝征服／
 替换／追加都不能复用旧包，文本变动也会使绑定失效。
 
-内建语义规则集中在 `pobr_rules::rules::passive_stats`（`crates/pobr-rules/src/rules/passive_stats.rs`）：精确匹配
-`base_fire_damage_resistance_%` 生成 `FireResistance` BASE，并将已核实的物理、火焰、冰霜、
-闪电、混沌、元素、法术和投射物伤害百分比 stat 映射到既有伤害桶的 INC。
+内建语义规则集中在 `pobr_rules::rules::passive_stats`（`crates/pobr-rules/src/rules/passive_stats.rs`）：当前精确映射 45 个无条件玩家 stat（覆盖四抗、三属性、回复与吸纳、防御与阈值、各类伤害与穿刺、攻速／施法／暴击／命中／范围／持续／投射物速度／冷却与元素穿透）。
 不按节点名、编号、值或 stat 后缀推导语义。原始值是 `i64`，零与负值保留；无法精确
 表示为 `f64` 的整数拒绝 native 路径。完整成功包在 parser 过滤之前选中，原文不再
 重复解析或注入。小天赋效果增幅复用同一 ingest 与原有 delta／取整。
@@ -82,8 +80,8 @@ parity 下降说明需要调查新版差异，不能为通过而降低基线。
 
 受控示例和来源边界见
 [native passive fixture](../crates/pobr-data/tests/fixtures/native_passive/README.md)。
-包内引用只是离线验证后的证据地址，运行时不会打开原始客户端资源。候选来源的选择、
-完整上下文审查与发布由数据生产方负责；本通道不推定跨 patch 等价，也未激活生产数据。
+包内引用只是离线验证后的证据地址，运行时不会打开原始客户端资源。`tools/pobr-pack` 已在当前生产快照中启用该原生通道；
+候选来源的选择与完整上下文审查仍由规则与数据管线守护，本通道不推定跨 patch 等价。
 
 ### 一次性计算会话
 
@@ -113,6 +111,7 @@ Full DPS 用消费式 `with_full_dps` 附加汇总，不再开放输入修改。
 永恒珠宝的手动显著天赋选择绑定在对应 `RadiusJewel.timeless_choices`（原显著节点 ID → 候选 `AlternatePassiveSkills` ID），PoB 构筑码导出时以 `<Socket … pobrTimeless="…"/>` 扩展属性保留，不改动物品原文与 PoB 既有节点属性；增量编辑会话（`EditSession`）在树节点变更重分区时保持该映射。
 Sinister、带孔核心，以及珠宝的 `Allocates <插槽>` 都可授予孔，
 例如 Megalomaniac 的 `Allocates Zarokh's Gift`。
+亲和珠宝（`Pale Sovereign's Demand`）读取 `base/jewel_tables.json` 的预解析 `affinities` 目录（97 条亲和），由 `calc_orchestrator/affinity.rs` 按已分配天赋计算。
 “珠宝插槽天赋效果”只缩放树上真正的珠宝插槽天赋。
 
 非珠宝孔节点按自身规则处理。例如 Lich 的 Crystalline Phylactery 允许插入非传奇基础珠宝，
@@ -123,6 +122,10 @@ Sinister、带孔核心，以及珠宝的 `Allocates <插槽>` 都可授予孔�
 超越肢体保存在 `Build.limbs`，按 `LimbSlot` 区分 PoB `Arm 1/2`、`Leg 1/2`，
 游戏类别为 `IncursionArm`／`IncursionLeg`。词条全局生效，在装备后注入，按如
 `item.arm1.implicit` 的来源归因。宝石等级与 Allocates 等按文本读取的路径也包含肢体。
+
+`Build.tattoo_runes`（PoB 活动 `<ItemSet>` 中的 `<RuneSlot slotName="..." runeName="..."/>`，忽略空名与 `"None"`）与 `Build.beast_companion`（`<Build>` 中的 `<BeastCompanion id="..."/>`）已完整解析、建模并在 XML 与结构化 WASM 请求间往返：
+- `Runic Meridians`（`enable_chakras`）启用时，`inject_tattoo_runes` 依据对应护甲槽（头盔／胸甲／手套／鞋子）容量上限，仅注入 `kind == "Rune"` 的符文词缀，按 `limit`／`limit_id` 与已装备护甲共享上限，并按 `gains_all_bonded` 结算 `Bonded:` 行，来源归因为 `tattoo.<slot>`。
+- 拥有 `CanCaptureUniqueBeasts` 且 `SummonBeastPlayer` 未手工指定怪物时，召唤生物解析回退使用 `Build.beast_companion`。
 
 PoB 的 `Implicits: N` 是序列化行边界，区间内的附魔与符文行也要消耗计数，
 虽然最终仍归入 `enchant_texts`。否则换行的 Adorned 词条会被拆进隐式和外延区，
@@ -207,8 +210,8 @@ WeGame 在 `crates/pobr-build/src/wegame.rs` 统一平台写法，不能统一�
 简中宝石按“名、是否辅助”查找；普通宝石优先同名的 item_granted_skills／Unique 变体，
 仍有歧义报 `Unknown or ambiguous gem`。等级／品质读开头数字，如 `20(最高等级)`。
 `PassiveJewel_<n>` 指游戏 PassiveJewelSlots 行号，该行 Slot 对应 PassiveSkills.Id。
-手工映射在 `rules/engine/overlay/passive_jewel_slots.json`（编译至活动版本 `overlay/passive_jewel_slots.json`），带导出哈希；曾用真实分享核对行 4、5、12、17。
-adapter 读到原表后应改为生成。WeGame 不提供主技能、授予来源或技能组绑定，必须提示。
+映射表 `overlay/passive_jewel_slots.json` 由 `tools/pobr-pack`（`projections/passive_jewel_slots.rs`）直接从目标客户端 `PassiveJewelSlots` 与 `PassiveSkills` 投影生成；曾用真实分享核对行 4、5、12、17。
+WeGame 不提供主技能、授予来源或技能组绑定，必须提示。
 详见[格式差异](import-formats.md)和 [WeGame 部署与限制](wegame-import.md)。
 
 ### 队伍
@@ -280,21 +283,29 @@ Worker 起不来则回退页面线程，`?engine=main` 或构建时 VITE_POBR_WO
 Web 的 api/types.ts 镜像 JSON 接口，contract_golden.rs 约束其形状。
 Pages Worker 只处理受限 HTTP，Rust 计算仍在浏览器。
 
-编辑器按最近已确认的请求串行同步构筑：`startBuildSessionJson` 返回完整结果与 revision，随后其余计算输入不变时可用 `applyBuildPatchJson(revision, patch)`：
+编辑器按最近已确认的请求串行同步构筑：`startBuildSessionJson` 返回完整结果与 revision，随后其余计算输入不变时可用 `applyBuildPatchJson(revision, patch)`（`BuildPatch`，支持 10 种操作，定义见 `crates/pobr-build/src/api/edit_session.rs` 与 `web/src/api/generated/session.ts`）：
 
+- `{op: "compound", patches}`：原子提交多个补丁，单次计算、失败整体回滚。
 - `{op: "config_input", key, value}`：改一个配置覆盖项。`value: null` 恢复导入值或默认值。
-- `{op: "equipment_slot", target, slot, text, index}`：改一个显式装备槽。`target: "active"` 指 `items`；`"alternate"` 指 `weapon_swap.alternate_items`，只接受武器槽。`index` 是修改后该槽在列表中的位置，用于保持 `item_errors` 的顺序。`text: null` 移除该槽，不传 `index`。
+- `{op: "equipment_slot", target, slot, text, index}`：改一个显式装备槽。`target: "active" | "alternate" | "third"` 分别指 `items`、`weapon_swap.alternate_items` 与 `weapon_swap.third_items`（非活动组只接受武器槽）。`index` 是修改后该槽在列表中的位置，用于保持 `item_errors` 的顺序。`text: null` 移除该槽，不传 `index`。
+- `{op: "equipment", items?, alternate_items?, third_items?, active?, exclusive_nodes?, third_exclusive_nodes?, allocated_nodes?, attribute_choices?}`：多槽装备变更、三武器组切换及连带专属天赋更新（每项 `PatchSlotItem` 省略 `text` 时复用会话已解析文本）。
+- `{op: "tree", allocated_nodes?, attribute_choices?}`：更新已分配天赋节点与属性选择。
+- `{op: "skills", socket_groups?, main_socket_group?, full_dps?}`：更新技能组、主技能组或 Full DPS 开关。
+- `{op: "character", level?, class_name?, ascendancy_name?}`：更新角色等级、职业或升华。
+- `{op: "custom_modifier_blocks", blocks}`：替换或清空自定义词条块列表。
+- `{op: "calc_options", mode_effective?, enemy_tier?}`：更新有效模式或敌人档位。
+- `{op: "flask_active", slots}`：批量切换药剂／咒符的启用状态。
 
 Rust 只本地化并解码变更槽的装备原文，重新计算时复用其他已解析装备。无效装备文本仍按全量接口的规则跳过该件并报告 `item_errors`；结构、计算或渲染失败不提交变更，也不替换当前 revision。数据成功重载时丢弃会话。Worker 只把结果变化回传页面，页面还原与 `calculateBuild` 相同的完整结果；补丁失败时用本次编辑的完整请求重建基线。
 
-武器组切换、多槽变更、隐式继承的装备列表以及天赋等其他编辑仍走全量请求。旧版 WASM、导出、规划与明细查询继续使用原有计算接口。
+仅当会话尚未建立、补丁应用失败，或编辑超出增量补丁范围（如珠宝、超越肢体、纹身符文、野兽伙伴、队伍或来源构筑码切换）时回退全量请求。旧版 WASM、导出、规划与明细查询继续使用原有计算接口。
 
 启动按以下顺序加载：
 
 1. 取 `/data/manifest.json` 的 version、files、digests，再取快照 manifest。
 2. `api/dataPack.ts` 最多同时下载 8 个文件，边取边校验 SHA-256。
    `dataIntegrity.ts` 优先用浏览器原生摘要；旧测量中同包在 WASM 软件哈希约需 180ms。
-3. 用 stageDataBytes（文本兼容入口 stageDataFile）暂存，随即丢页面字节，只保留 readAgainAfterBoot 指定的文件。
+3. 用 stageDataBytes（文本兼容入口 stageDataFile）暂存到 WASM，随即立即释放 JS 侧全部字节副本。
 4. 全部通过后用 initStagedDataVerified 建内存 GameData／BuildData。它只跳过字节再比较，
    schema、清单、路径、摘要格式和文件齐全仍检查，身份由摘要确定。
    无原生摘要或旧清单时改用 initStagedData 在 WASM 中哈希。

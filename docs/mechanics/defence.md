@@ -8,13 +8,15 @@ Cadigan's Forge 把胸甲的本地护甲和闪避相加，每满 5 点获得 1 �
 
 Embrace the Night 提供的 Nightguard 上限为 100 加角色等级的 10 倍，每次保留 5 秒。默认只展示静态上限和保留时间，未把容量当作额外生命；仅当用户在配置项 `availableNightguard` 中显式填写当前可用 Nightguard（上限裁切至 `MaximumNightguard`）时，才在能量护盾和生命之前按 1:1 吸收伤害（混沌对 ES 的双倍交互未做游戏内实测）。
 
+`MaximumDarkness` 读取 `GameConstants.BaseMaximumDarkness = 30`（旧 Chayula 的 `Base Maximum Darkness is 100` 经 `PlayerHasDarkness` 改写基础值），叠加固定与比例修正；但黑暗值代替生命／护盾的伤害保留机制（`darkness_reservation`）仍保留 `unmodelled`。1.0 规则下 Sorcery Ward 护盾上限（`calc/pool_setup.rs`）封顶为 `5,000`。
+
 ### Runic Ward
 
 Runic Ward 在生命降至 1 后吸收伤害；[官方 0.5.0 说明](https://www.pathofexile.com/forum/view-thread/3932540)确认了这个触发位置。Grasping Wounds（节点 56162，`life_loss_prevented_%`）只延后生命部分的损失，不保护 Ward。
 
 `pool_damage::reduce_pools` 先扣 Ward，再对生命部分限制过量伤害。例如 1000 生命、500 Ward、25% 损失延后承受 1500 伤害：其中 1332 使生命降到 1，333 被延后；剩余 168 扣 Ward，留下 332。此前 PoBR 与钉定 PoB2 都先丢弃过量伤害，可能让 1 生命时的大命中只扣 1 Ward。冻结语料 Blood Mage 01/02/04/05/07/08 都有此组合，参考值一致不能证明正确。上述交互有算术测试，**没有游戏内实测**；延后损失的时序仍沿用现有模型。
 
-装备 Ward 的计算顺序是：基底 + 物品隐式／显式 `local_ward`，再乘本地 `local_ward_+%` 和品质。例如 The Brass Dome 的本地 Ward 只属于胸甲；合金和武器上的同类文本则是角色 `base_maximum_ward`。实现见 `item::defence::item_ward_modifiers`。
+装备 Ward 的计算顺序是：基底 + 物品隐式／显式 `local_ward`，再乘本地 `local_ward_+%` 和品质。例如 The Brass Dome 的本地 Ward 只属于胸甲；合金和武器上的同类文本则是角色 `base_maximum_ward`。实现见 `calc_orchestrator::item::defence::item_ward_modifiers`。
 
 `base_maximum_life_%_to_gain_as_maximum_ward` 以生命加成前的基数获得额外 Ward，再乘 Ward 修正；与现有资源 gain-as 转换和 PoB2 一致，未实测。从生命、魔力转换或获得的量取最近整数。装备防御按栏位名称排序后累加，避免物品读入顺序改变 .5 附近的结果。
 
@@ -144,7 +146,9 @@ Thaumaturgical Dynamism（`ascendancy_gemling_charge_generator_buff_display`）�
 
 装备上的无等级绝望诅咒使用当前数据的一级 `DespairPlayer`。读取受到的诅咒效果并对称取整，沿用 PoB2 对自身附加诅咒的处理。基础混沌抗性惩罚为 −35 时，受到的诅咒效果降低 75% 后的惩罚为 −9。不占用施加给敌人的诅咒名额。
 
-[Stolen Sight](https://poe2db.tw/us/Stolen_Sight) 要求身边有致盲的敌人。命中值和闪避值各额外提高 20%，暴击率提高 30%，三项都受施加致盲的幅度修正。Deterioration 则检查角色当前是否流血、被点燃或中毒。已有伤害型异常时阻止施加新的伤害型异常，不会移除原有效果。
+[Stolen Sight](https://poe2db.tw/us/Stolen_Sight) 要求身边有致盲的敌人。命中值和闪避值各额外提高 20%，暴击率提高 30%，三项都受施加致盲的幅度修正。`BlindEffectReversed`（`calc/blind.rs`）可将致盲对命中／闪避的惩罚反转为正向加成；`Unsight`（`EnemiesNearMarkedAreBlinded`）在有效模式且配置 `EnemyNearMarkedEnemy` 时为非致盲免疫敌人施加致盲。Deterioration 则检查角色当前是否流血、被点燃或中毒。已有伤害型异常时阻止施加新的伤害型异常，不会移除原有效果。
+
+1.0 防御与机动补充：`DeflectedHit{LightStun,Bleeding,Maim}Immunity` 只保护偏转的击中，不提供通用免疫；`IncomingDamageUnluckyChance`（如 The Spring Hare / Deceptive Coin）与 `IncomingLightningDamageUnlucky`（如 The Black Cat）令来袭敌方伤害掷值不幸；`EnemyAccuracyDistancePenalty`（Stay Light, Use Cover / Vigilant View）在配置敌人距离时按距离衰减敌人命中；疾跑（`conditionSprinting`）提供固有 +50% 移速加成（Unwavering Stance 减半）并输出 `SprintHitHeavyStunBuildup`；`MovementSpeedExclusive`（Amanamu's Gaze / Queen of the Forest，`calc/sidebar.rs`）排除除自身词缀与疾跑外的其余移速修正。
 
 `SelfFreezeEffect` / `SelfPoisonEffect` 等自身幅度视图使用非负 `(100 + INC) × MORE` 百分比。`non_damaging_ailment_effect_+%_on_self` 影响冻结、冰缓、感电；`unaffected_by_damaging_ailments` 可使毒效果为零。Blind 没有已知自身时长 stat，`blind_duration_+%` 是向外施加；`SelfBlindDuration` 因而为 100% × `DebuffExpirationModifier / 100`。这些视图本身不模拟来袭冻结、毒或致盲。
 
@@ -154,8 +158,8 @@ Thaumaturgical Dynamism（`ascendancy_gemling_charge_generator_buff_display`）�
 
 `calc::player_debuffs` 用 `SelfShockEffect` / `SelfChillEffect` 缩放明确配置的自身感电／冰缓。`shocked_effect_on_self_+%` 与 `chill_effectiveness_on_self_+%` 来自游戏 stat，Stormwalker 等节点提供 40% reduced。感电只缩放配置承伤：现有导入值 15% 经减少后为 9%（新规则 `absent`）。冰缓同时要求 Chilled 状态和明确 `conditionChilledEffect` / `ChillVal`；50% 基础经 40% reduced 为 30%，再受减速效力影响。不猜来袭伤害或默认幅度，效果降低也不能反向变成增益。
 
-`CurseEffectOnSelf`、六种 `Self<Ailment>Duration`、`CorruptedBloodImmunity`、`MaimImmunity`、`HinderImmunity` 都是自身修正视图。时长合计专属、全部异常，以及点燃／冰缓／冻结／感电的元素异常修正；Cool Headed、Warm Blooded、Strong Hearted 的 50% less 走同一计算。
+`CurseEffectOnSelf`、六种 `Self<Ailment>Duration`、`CorruptedBloodImmunity`、`BlindImmunity`、`MaimImmunity`、`HinderImmunity` 都是自身修正视图。时长合计专属、全部异常，以及点燃／冰缓／冻结／感电的元素异常修正；Cool Headed、Warm Blooded、Strong Hearted 的 50% less 走同一计算。
 
 `DebuffExpirationModifier = 10000 / (100 + expiration rate)`，单位为百分比（`debuff_time_passed_+%`），再乘到自身时长。`ExposureEffectOnSelf`、`WitherEffectOnSelf`、`SelfBleedEffect`、`SelfIgniteEffect` 读取 `exposure_effect_on_you_+%`、`withered_effect_on_self_+%`、`base_bleeding_magnitude_+%_on_self`、`ignite_effect_on_self_+%`。其余来源包括 `curse_effect_on_self_+%`、`self_bleed_duration_+%`、`base_all_ailment_duration_on_self_+%` 和 `immune_to_*`。
 
-这些百分比／免疫视图没有一并实现来袭诅咒、异常、腐化之血、Maim 或 Hinder；敌人诅咒另读敌人数据库。通用 `PhysicalDegen` 没有异常身份或时长，因此不能被流血时长／免疫词条修改。
+1.0 玩家侧来袭减益已实现两项显式配置化计算：(1) **来袭腐化之血**（`calc/ehp/corrupted_blood.rs`）：在 `poe_1_0_enemy_rules` 下配置 `selfCorruptedBloodStored`、`incomingCorruptedBloodApplied` 或 `selfCorruptedBloodExcessRecovery` 时结算单次受击，储存上限为最大生命的 50%（`CorruptedBloodImmune` 归零上限），消耗造成的额外生命损失不重复视作承伤；(2) **来袭破甲**（`calc/armour_break.rs`）：配置 `incomingArmourBreak` 时按 `ArmourBreakTaken` 扣除玩家最终护甲。其余来袭诅咒、异常、Maim 或 Hinder 尚未一并模拟；敌人诅咒另读敌人数据库。通用 `PhysicalDegen` 没有异常身份或时长，因此不能被流血时长／免疫词条修改。

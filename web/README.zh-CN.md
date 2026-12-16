@@ -16,6 +16,7 @@ React 前端通过 JSON 调用 `apps/pobr-wasm`，不重复实现引擎公式。
 
 可导入 PoB2 码、受支持的分享链接、WeGame 数据和 `.build` 文件。
 构筑码和单阶段存档默认新建 BD；替换当前阶段需明确选择。
+导入仅支持当前活动游戏版本；声明旧版或不受支持天赋树版本的构筑会被拒绝，并保留当前构筑与重新导出提示。
 分享链接支持 pobb.in、poe.ninja 的 `/pob/` 分享、Pastebin、Rentry、poe2db 和 Maxroll。
 poe.ninja 角色页面不是构筑码链接。Planner `.build` 只有方案，不含完整装备。
 默认值和缺失输入见[导入格式](../docs/import-formats.md)与 [WeGame 导入](../docs/wegame-import.md)。
@@ -54,7 +55,7 @@ PoB 码导出当前阶段及来源 loadout。“下载备份”包含全部本�
 | 计算 `/calcs` | 查看属性明细、技能总览、Full DPS 贡献及逐行词条台账，可查看角色或召唤生物。 |
 
 应用直接使用根路径，没有单独的 `/v2` 界面或重定向。浏览器前进／后退可恢复导航。
-顶栏的应用版本链接到源码；结果栏底部标明引擎和已加载的数据版本。
+顶栏显示应用版本（点击返回概览）并附 GitHub 源码链接；结果栏底部标明引擎和已加载的数据版本。
 
 ### 技能、配置与计算
 
@@ -107,7 +108,7 @@ PoB 导出需要可靠的来源名称；无法恢复时会报错，不丢弃插�
 相关 BD 或目标变化后，结果会失效；切换阶段或刷新页面会重置临时工作。
 
 热力图每批计算 64 个候选，可以取消；修改后，已完成的部分会标为过期。
-手动加点预算假设已领取全部 24 点剧情奖励。只支持当前天赋树。导入其他版本时显示错误并保留当前构筑。
+手动加点预算假设已领取全部 24 点剧情奖励。
 
 对比默认各用自己的配置，也可预览两边都用 A 的配置；从 B 应用到 A 不会修改 B。
 搜索、应用、撤销和诊断的准确边界见 [Web 契约](../docs/web-contracts.md)，
@@ -152,8 +153,8 @@ mise run web sync-data
 mise run web dev
 ```
 
-`setup` 只准备日常环境，不编译产品。oracle、浏览器与树图工具由各自任务按需自动准备。
-开发地址为 `http://localhost:5173`。`data:prepare` 从独立仓库导入固定游戏／语言数据、辅助说明及历史 API 样本，
+`setup` 只准备日常环境，不编译产品。可选的 oracle 与浏览器依赖分别由 `setup:oracle` 与 `setup:e2e`（或对应任务）显式准备。
+开发地址为 `http://localhost:5173`。`data:prepare` 拉取锁定的外部 `facts`／语言包，经 `tools/pobr-pack` 与 `rules/` 在本地编译运行快照，并导入历史 API 样本，
 只物化忽略的本地文件，不将完整数据存回 PoBR。准备好这些输入后，可以不构建 WASM，只开发界面：
 
 ```bash
@@ -173,8 +174,11 @@ E2E 使用当前生产 `dist`，`build` 已包含 typecheck。
 | 命令 | 用途 |
 |---|---|
 | `mise run web dev` / `mise run web preview` | 开发服务／预览已构建 dist，都提供 HTTP 适配。 |
+| `mise run web:preview` | 构建并启动本地回环预览（加 `--tunnel` 可经 Cloudflare Quick Tunnel 临时分享）。 |
 | `mise run web build` / `mise run web typecheck` | 生产构建／只检查类型。 |
+| `mise run web lint` / `mise run web bundle:check` | Oxlint 静态检查／生产包体积检查。 |
 | `mise run web test src/lib/skillSelection.test.ts` | 定向单元测试。 |
+| `mise run web test:real-data` | 使用已准备的真实游戏数据运行前端测试。 |
 | `mise run web test:wasm-contract` | 用已准备的真实 WASM／数据检查前端请求转换。 |
 | `mise run web test:worker` | 在 workerd 中检查 HTTP Worker。 |
 | `mise run e2e [smoke\|affected\|default\|release]` | 分层浏览器测试；先按需重建过期的 WASM／数据／dist，并使用本 worktree 的端口（[层级](../docs/development-workflow.md#浏览器测试)）。 |
@@ -194,14 +198,15 @@ mock 只供界面开发，不验证引擎行为。
 
 ## 结构与数据流
 
-`src/app/` 管理路由、设置和外壳；`src/components/` 保存功能面板与共用 shadcn／`@ui-sdk` 控件。
-`src/hooks/useBuildSession.ts` 管理编辑、导入和计算。`src/api/` 保存 JSON 类型、生成请求与
+`src/app/` 管理路由、设置、外壳与 `agentBridge.ts`（WebMCP / `@ui-sdk` 代理工具注册，仅开放非破坏性界面操作）；`src/components/` 保存功能面板与共用 shadcn／`@ui-sdk` 控件。
+`src/hooks/useBuildSession.ts` 管理编辑、导入和计算。`src/api/` 保存 JSON 类型、生成的 WASM DTO 与
 WASM／mock 后端，`src/lib/` 放工具，`src/fixtures/` 放 mock 数据，`src/styles/` 放共用样式。
 新界面使用共用控件与应用对话框。
 界面文字放在 `src/locales/<语言>.json`（按命名空间分组的键值，经 `src/lib/i18n.ts` 的
 `t`／`messages` 读取）。`en-US.json` 是键集；在 `src/locales/index.ts` 登记的语言都会发布，
 `mise run i18n:check` 要求它们完整且 `{占位符}` 一致。文件可声明 `language.fallback`（zh-TW 声明 zh-CN），
-仍缺的键依次回退到所列语言和英文。翻译新语言期间可用 `node web/scripts/check-locales.mjs --allow-missing`
+仍缺的键依次回退到所列语言和英文。另外，`language.gameTextFallback`（zh-CN 与 zh-TW 双向回退）只控制游戏文本字典回退，不影响界面文案。
+翻译新语言期间可用 `node web/scripts/check-locales.mjs --allow-missing`
 把缺键报告为警告。游戏名词与词条文本来自本地化数据。
 
 后端默认在专用 module Worker 中运行，只有一个引擎，按顺序处理调用。

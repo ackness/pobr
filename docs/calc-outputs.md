@@ -103,7 +103,7 @@ Chaos Inoculation（CI，混沌免疫）下混沌承伤层为 0。
 EhpTerms 保留敌人组装、MitigationCtx 减免快照和资源池。
 EnemyDamage、EnergyShieldBypass、EnemyDamageMult、EnemyPen 只有聚合后值，无来源轨迹，明细为 none。
 攻击／法术承伤为 sources，其余相应派生项为 derived。
-资源池展示生命、MoM 魔力、能量护盾、Runic Ward／Aegis／Guard／友军等实际层。
+资源池展示生命、MoM 魔力、能量护盾、Runic Ward／Aegis／Guard／友军（含 `NearestShadeLife` 分担，缺失幽影创建来源时上限强制归零）等实际层。
 没有反射伤害模型，不提供 TakenReflect。
 Evergrasping、Runic Ward 与恢复的有意差异仍按[防御约定](mechanics/defence.md)解释。
 
@@ -124,10 +124,10 @@ net_recovery_terms 与这些字段共用 recovery::dot_taken，所以自身持�
 敌人行动速度由 skill_use_time::action_speed_factor 读取敌人 ModDb，包含冰缓。
 攻击时间只用显式 enemySpeed（毫秒，EnemyActionTime），未配置为 0。
 游戏没有默认值，来源 700ms Placeholder 是导出工具假设，不采用。
-PoB2 还使用自身行动速度修正，worked 样本中 enemySkillTime 多为 1.75／3.5s，不能直接比较；
+PoB2 还使用自身行动速度修正，旧赛季 worked 样本中 enemySkillTime 多为 1.75／3.5s，不能直接比较；
 output-coverage 此项不吻合不等于缺陷。
 
-tuned Smith of Kitava Shield Wall fb03d7dce08e 的混沌持续倍率为 0.36，PoB2 0.34，
+以下为旧赛季历史分析案例：tuned Smith of Kitava Shield Wall fb03d7dce08e 的混沌持续倍率为 0.36，PoB2 0.34，
 来自 Soul Core of Tacati 的[原文约定](mechanics/defence.md#资源池符文护盾与转换)。
 Blood Mage Comet bc750d615159 的混沌抗性 55 对 65 沿用已有抗性差异；均无游戏内实测。
 Infernalist Comet d7afa87a05ea 的生命／MoM 池随[符文原文差异](pob2-differences.md#已知的有意差异)低于 PoB2。
@@ -143,7 +143,7 @@ Infernalist Comet d7afa87a05ea 的生命／MoM 池随[符文原文差异](pob2-d
 | `PreEffectiveCritMultiplier` | Bifurcate／敌人暴击减免前，1 + max(0, 暴击伤害加成)，含基础、附加、INC、MORE、覆盖；不能暴击或禁用额外暴击伤害时为 1。CritMultiplierTerms 分 Primary／Secondary。 |
 | `AccuracyHitChance` | 敌人格挡前的命中判定百分比；非攻击或 CannotBeEvaded／global_always_hit 为 100，输入为 Primary／SecondaryAccuracyChance。 |
 | `AverageBurstHits` | 一次使用中的重复命中数，BurstTerms::hits，与 AverageBurstDamage 同源。 |
-| `ShadeLife` | 仅创建暗影且所选技能形态提供 `skill_shade_base_maximum_life` 时显示。先合并暗影生命提高，再乘辅助的额外倍率，最后取整。不会改动玩家或普通召唤物的生命。 |
+| `ShadeLife` | 仅创建暗影且所选技能形态提供 `skill_shade_base_maximum_life` 时显示。先合并暗影生命提高，再乘辅助的额外倍率，最后取整。不会改动玩家或普通召唤物的生命。同时为 `NearestShadeLife` 分担提供上限；构筑无任何幽影创建来源时（扫描包含天赋授予技能），`NearestShadeLife` 上限强制归零。 |
 | `ShadeLimit`、`ShadeDuration` | 选择创建暗影的技能时显示。全角色共享上限以 3 个为基础，暗影持续时间以 6 秒为基础，分别应用暗影上限和暗影持续时间词条。见[静态上限与暗影持续时间](mechanics/offence.md#静态上限与暗影持续时间)。 |
 | `TrapLimit` | 陷阱技能或持有上限加成时显示全角色可同时放置的陷阱数。基础为 5 个，叠加 `+N to Trap Limit`。 |
 | `OrbLimit`、`AdditionalOrbLimit` | 所选技能有基础法球上限时显示可同时存在的法球个数，例如风暴漩涡和日曜球。所选 Orb 技能缺基础值时，仅在存在上限修正时显示增减的个数。 |
@@ -159,6 +159,9 @@ Infernalist Comet d7afa87a05ea 的生命／MoM 池随[符文原文差异](pob2-d
 | `EffectiveSpellBlockChance` | 1.0 数据规则下（`poe_1_0_enemy_rules`）可格挡击中共用基础格挡几率。独立法术格挡来源、上限和幸运判定仍分别生效；非 1.0 数据包沿用旧版分开计算的口径。 |
 | `GrenadesPerSecondFromCooldown` | 1.0 [弩发射榴弹](mechanics/offence.md#弩发射榴弹)时显示：自然回充每秒可供给的榴弹数，即有效冷却秒数的倒数，不是实际发射、命中或动作频率。明细单列每颗的消耗；发射需求确定时还列出满储存能供给的发数。 |
 | `DoubleProjectileChance` | 所选匕首攻击发射双倍投射物的几率，最高 100%。 |
+| `ExtraSpellRepeatChance`、`CascadableSpellEchoChance` | 合格法术的额外重复施法几率与可连锁法术回响几率（排除触发／瞬发／引导／`CannotRepeat`）；两者按 `1 + (repeat + echo) / 100` 合入 `SpellRepeatEchoDpsFactor` 并乘算 `DpsMultiplier` 与命中频率。 |
+| `TerrainChainChance`、`DetonationTime`、`MeleeStrikeRange` | 投射物在地形上连锁的几率（0–100%，受禁止连锁门控）、带基础引爆时间技能的最终引爆秒数，以及近战打击距离修正视图。 |
+| `CoveredInAshUptime` | 目标覆灰减益的估算覆盖率百分比（与 `DazeUptime`／`MaimUptime`／`BlindUptime` 同属减益覆盖率视图）。 |
 | `AftershockChance`、`AftershockHits` | 重击攻击的余震超越几率（可超过 100%）以及计入位移余震与配置重叠比例后、每次重击预计命中主目标的余震次数。 |
 | `AftershockAreaMod`、`AftershockRadiusMetres` | 重击首次余震的范围面积倍率与半径（米），独立于初始重击范围，合入 `AftershockAreaOfEffect` 的增加与总增／总降。 |
 | `AdditionalFissureChance`、`AdditionalFissureBranchChance` | 所选攻击额外生成裂隙、已有裂隙额外分叉的超越几率。两者分别计数，可超过 100%。 |
@@ -173,10 +176,10 @@ Infernalist Comet d7afa87a05ea 的生命／MoM 池随[符文原文差异](pob2-d
 | `DeflectEffect` | 偏转挡下伤害百分比 = 40 + BASE DeflectEffect，限 0–100；stat 为 base_damage_%_deflected，无游戏内实测。 |
 | `SecondMinimalMaximumHitTaken` | 五种 `<类型>MaxHit` 的第二小值。 |
 | `SelfChillEffect` | 玩家侧 (100 + INC) × MORE，与 SelfFreezeEffect／SelfPoisonEffect／SelfBlindDuration 同为[自身减益视图](mechanics/defence.md#自身减益减速与玩家一侧视图)。 |
-| `EffectiveLootRarityMod` | (1 + LootRarity INC/100) × MORE；LootQuantity 仍无输出。咒符按启用约定计入，未使用咒符的 PoB2 不计，benchmark Amazon 为 1.15 对 1.0。 |
+| `EffectiveLootRarityMod` | (1 + LootRarity INC/100) × MORE；LootQuantity 仍无输出。咒符按启用约定计入，未使用咒符的 PoB2 不计（旧赛季历史案例 benchmark Amazon 为 1.15 对 1.0）。 |
 
-“increased amount of Mana Leeched” 改偷取量，不改速率上限，benchmark Oracle Lightning Bolt 为
-212.73 对 PoB2 266.0，见[偷取差异](pob2-differences.md#已知的有意差异)。
+“increased amount of Mana Leeched” 改偷取量，不改速率上限（旧赛季历史案例 benchmark Oracle Lightning Bolt 为
+212.73 对 PoB2 266.0），见[偷取差异](pob2-differences.md#已知的有意差异)。
 当前每资源只允许一个偷取实例，不采用旧的每实例 10% 池上限，因此不输出 LifeLeechInstanceRate／MaxLifeLeechInstance。
 
 ### 药剂、咒符与明细边界
@@ -244,14 +247,16 @@ SkillDPS 逐技能信息由总览与 Full DPS 行承担。
 | `UniqueTamedBeastLimit`、`HasShrineEffect`、`HitThornsChance`、`HitThornsAverageDamage`、`DecimatingStrikeActive` | The Natural Order 授予的传奇驯服野兽上限（并支持 `<BeastCompanion>` 缺省回退）；Guiding Palm 固定神龛生效标志（依据 `BuffTemplates.unqiue_guiding_palm_shrine_*` 仅提供 `has_shrine_effect=1`，25% 额外元素伤已在装备显式行；`GTShrine*Player` 缺少等级伤害与冷却表故不估算脉冲 DPS）；Prized Pain 等击中触发荆棘几率与单次击中期望减伤前荆棘伤害；Decimating Strike 在满血敌人击中时的确定性生效标志（客户端数值表不含 5%–30% 随机扣除区间，不硬编码随机值）。 |
 | `EnduranceChargeConsumeLifeRecovery`、`PowerChargeConsumeManaRecovery`、`PeriodicRegenBurstLifeRecovery`、`PeriodicRegenBurstInterval`、`LifeLeechCanOverflow` | Kingsguard 每消耗耐力球回复的生命与消耗暴击球回复的魔力（单次事件量，不虚构消耗速率）；Igniferis 抑制连续生命再生（`UnaffectedByLifeRegen`）后按原始每秒生命再生换算的周期爆发生命回复与间隔秒数；Couture of Crimson 生命偷取溢出上限标志。 |
 | `AvoidDeathFromHitsChance`、`CrossbowNotConsumeAmmoChance`、`WarcryExplodeCorpsePercent`、`CritKillExplodeLifePercent`、`IntimidateOnHitChance`、`IntimidateOnHitMagnitude`、`BlockCorruptedBloodDPS`、`BlockCorruptedBloodDuration` | 避免被击中击败几率（The Barrow Dweller / Corruption Endures）；近期装填后战弩不消耗弹药几率（Rampart Raptor / Reusable Ammunition）；战吼引爆灵柩生命比例（Deidbell / Warcaller's Bellow）；暴击击杀爆炸物理伤害生命比例（Quecholli）；击中威吓几率与幅度（Blackheart，不强行设置威吓覆盖率）；Bloodbarrier 格挡施加腐化之血的单次物理每秒伤害与持续秒数。 |
+| `OverkillNearbyDamage`、`DecayTransferredOnKill` | 击杀时向附近敌人扩散的溢出伤害（读取 `OverkillDamageToNearbyPercent` 与配置的 `KillingBlowOverkillDamage`）与击杀时转移的衰败层数／数值（读取 `DecayTransferOnKillPercent` 与 `KillingBlowEnemyDecay`）。 |
+| `CompanionRevivalLifeRecovery`、`LowLifeTriggerLifeRecovery`、`ComboExpendedLifeRecovery`、`DeflectEvasionLifeRecovery` | 按最大生命百分比（或偏转时的闪避值）换算的四项事件触发单次生命回复：伙伴复活时回复、进入低血量时回复、消耗连击点时回复、偏转时按闪避值回复（单次事件量，不推算事件频率）。 |
 
 ### 平均伤害、区间与别名
 
 TotalHitAvg 保留角色侧[减伤前伤害](https://poe2db.tw/us/Keywords)，包含暴击平均。
 PoB2 AverageHit 含敌人减伤、未含命中率；AverageDamage 还计命中率，三者不是同一视图。
 即使离线映射中 `pob_key` 为 AverageHit，TotalHitAvg 仍排除参考吻合统计，不能改底层命中／DPS 来凑一致。
-Comet dd7f512456b6、Living Bomb 9a0fb35e890a 的敌人元素倍率 0.5 解释约两倍差异；
-Seismic Cry 3e588bde3126 的物理／冰霜倍率为 0.25／0.5。
+（旧赛季历史案例：Comet dd7f512456b6、Living Bomb 9a0fb35e890a 的敌人元素倍率 0.5 解释约两倍差异；
+Seismic Cry 3e588bde3126 的物理／冰霜倍率为 0.25／0.5。）
 
 AverageBurstDamage 再计一次使用的重复；CombinedAvg 与 WithIgniteDPS／WithBleedDPS／WithPoisonDPS
 依技能用平均伤害或 DPS 组合。IgniteDamage 等是单异常 DPS × 有效时间，不能用叠层 DPS 再乘。
@@ -274,7 +279,7 @@ Calcs 的 Physical／Fire／Cold／Lightning／Chaos + Min／Max 及 TotalMin／
 是非暴击经敌人减伤后的区间。直接用已有分量乘保留的 EffMult，明细列减伤前界限／倍率，不再求减伤。
 保留小数，PoB2 取整可能让小命中相对误差较大，见[精度差异](pob2-differences.md#已知的有意差异)。
 攻击区间、EffMult、CritEffect 放 MainHand…／OffHand…，顶层同名为 0；法术用顶层。
-DpsMultiplier 含技能、INC、MORE、手榴弹重复、弹幕与重击余震因子（`AftershockDpsFactor`），双持交替取平均、同时取和，不含 QuantityMultiplier。
+DpsMultiplier 含技能、INC、MORE、手榴弹重复、弹幕、重击余震（`AftershockDpsFactor`）与法术重复／回响（`SpellRepeatEchoDpsFactor`）因子，双持交替取平均、同时取和，不含 QuantityMultiplier。
 Repeats 沿用重复数，TotalNumberOfHits 是死亡前承受敌人攻击次数（含避免命中），不是技能命中数。
 StrikeTargets 不乘单目标伤害。
 
@@ -319,13 +324,13 @@ StrikeTargets 不乘单目标伤害。
 
 The Vertex 的“装备没有属性需求”是 100% less GlobalItemAttributeRequirements，
 装备与武器倍率为 0，而未应用该行的 PoB2 为 1／3。
-在已有 worked 样本中，这组字段的差异仅见已登记的 Spirit Walker Zekoa e071、Blood Mage Impending Doom add1。
+在旧赛季 worked 样本历史案例中，这组字段的差异仅见已登记的 Spirit Walker Zekoa e071、Blood Mage Impending Doom add1。
 
 MaximumChill／MaximumShock 来自 ailment_apply::maximum_terms；CurrentChill／CurrentShock
 来自 Env::applied_ailments。基础最大为 Chill 50、Shock 100，加 ChillMax／ShockMax 或覆盖。
 Shock 的默认幅度 20、最大幅度 100 与游戏 `non_damaging_ailments.json` 一致。
 有施加来源时当前值为 `floor(min(max(来源幅度, 敌人已有幅度), 最大值))`；有效模式明确选中敌人感电且未给幅度时补入默认幅度，再应用角色和目标缩放。无来源、未声明状态时为 0。
-PoB2 无条件加敌人基础 30 Chill，所以 worked 样本 CurrentChill 都不一致；PoBR 不虚构冰缓来源。
+PoB2 无条件加敌人基础 30 Chill，所以旧赛季 worked 样本中 CurrentChill 都不一致；PoBR 不虚构冰缓来源。
 `CurrentShock` 表示选定目标状态的实际幅度；所选主技能不能感电，不会取消由其他技能施加的选中状态。
 LowLifePercentage、LowestAttribute、四种异常视图及以下保留／持续／目标数为 derived，其余相应项用来源查询。
 
@@ -357,8 +362,8 @@ SpiritUnreserved = Spirit − SpiritReserved 可以为负，计算器不会自�
 这是超用 BD 的报告方式，不表示游戏允许超额保留。
 
 PoB2 显示的 SpiritReserved 截到 Spirit，但剩余值和逐技能分解未截。
-tuned Bonestorm be0d16c86268 两边逐技能均为 100 + 54 + 60 + 30 = 244，
-PoB2 总保留显示 137，双方剩余 −107。Blood Mage Comet bc750d615159 请求 355、池 200、剩余 −155。
+（旧赛季历史案例：tuned Bonestorm be0d16c86268 两边逐技能均为 100 + 54 + 60 + 30 = 244，
+PoB2 总保留显示 137，双方剩余 −107；Blood Mage Comet bc750d615159 请求 355、池 200、剩余 −155。）
 `devtools/output_coverage.py` 仍直接比较该字段，并在截断对上列 oracle_before_pool_cap。
 先比未截总量和逐技能，再查效率／辅助成本。
 免费项链授予和物品技能去重仍是[独立差异](pob2-differences.md#已知的有意差异)，不能用去掉显示上限解释。

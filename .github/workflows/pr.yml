@@ -48,6 +48,7 @@ jobs:
       scripts: ${{ steps.plan.outputs.scripts }}
       full: ${{ steps.plan.outputs.full }}
       candidate: ${{ steps.plan.outputs.candidate }}
+      web_unit_checks: ${{ steps.plan.outputs.web_unit_checks }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -112,6 +113,7 @@ jobs:
           python: 'true'
       - uses: Swatinem/rust-cache@v2.9.3
         with:
+          shared-key: wasm-build
           cache-bin: 'false'
           cache-directories: ~/.cache/.wasm-pack
           save-if: 'false'
@@ -121,7 +123,7 @@ jobs:
       - uses: actions/cache@v6
         with:
           path: web/src/wasm/pkg
-          key: pr-wasm-${{ runner.os }}-${{ runner.arch }}-${{ steps.wasm-key.outputs.key }}
+          key: wasm-bindings-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.wasm-key.outputs.key }}
       - run: pnpm install --frozen-lockfile
       - run: pnpm i18n:check
       - name: Unused UI locale keys
@@ -164,6 +166,11 @@ jobs:
           cat "$RUNNER_TEMP/display-audit.md"
           sed '/^## Per build$/,$d' "$RUNNER_TEMP/display-audit.md" >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
+      - name: Restore Playwright browsers
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('web/pnpm-lock.yaml') }}
       - name: Install Chromium for @smoke
         run: pnpm exec playwright install --with-deps chromium
       - name: Playwright @smoke
@@ -210,6 +217,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.full == 'true'
     uses: ./.github/workflows/ci.yml
+    with:
+      skip_web_checks: ${{ needs.changes.outputs.web_unit_checks != 'true' }}
 
   candidate:
     name: v3 data lock preview
@@ -255,6 +264,11 @@ jobs:
         run: |
           python3 -B -m devtools patch:sync --lock pipeline/data.lock.v3.json \
             --fetch --strict --verify-display --verify-l2 --out .cache/ci-v3-preview
+      - name: Restore Playwright browsers
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('web/pnpm-lock.yaml') }}
       - name: Install Chromium for candidate smoke
         working-directory: web
         run: pnpm exec playwright install --with-deps chromium
@@ -291,7 +305,7 @@ jobs:
             . as $n
             | ($n | keys | sort) == ["candidate", "changes", "full", "scripts", "web"]
             | . and $n.changes.result == "success"
-            | . and (["web", "scripts", "full", "candidate"] | all(. as $a | ($n.changes.outputs[$a] == "true" or $n.changes.outputs[$a] == "false")))
+            | . and (["web", "scripts", "full", "candidate", "web_unit_checks"] | all(. as $a | ($n.changes.outputs[$a] == "true" or $n.changes.outputs[$a] == "false")))
             | . and (($n.changes.outputs.full == "true" and (["web", "scripts"] | any(. as $a | $n.changes.outputs[$a] == "true"))) | not)
             | . and (["web", "scripts", "full", "candidate"] | all(. as $a |
                 if $n.changes.outputs[$a] == "true" then $n[$a].result == "success"

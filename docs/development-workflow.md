@@ -83,11 +83,11 @@ mise current
 版本 PR 的自动完整 CI、远端标签检查和本地 `e2e release` 全部保留。
 涉及自动化契约时，先用实际子进程的 `python3` 检查 `venv` 和 `ensurepip`，避免到最后一步才发现解释器不对。
 
-数据、共享输入及 full 改动检查所有 crate，full 还运行全部本地区域。
-Web 运行 i18n、类型、单测（含真实数据套件 `test:real-data`）与 Worker 检查，脚本运行离线自动化契约。`*.real-data.test.ts` 套件依赖 `data:prepare` 的快照与导入的 API fixtures，不属于默认 `pnpm test`：全新源码副本无需任何生成物即可 typecheck 与运行默认单测；CI 在 prepare-data 后显式运行两套件。
+数据、共享输入及 full 改动检查所有 crate，full 还运行全部本地区域；架构边界改动另执行 `devs/scripts/test_architecture.py`。
+Web 运行 i18n、lint（`oxlint`）、类型、单测（含真实数据套件 `test:real-data`）与 Worker 检查，脚本运行离线自动化契约。`*.real-data.test.ts` 套件依赖 `data:prepare` 的快照与导入的 API fixtures，不属于默认 `pnpm test`：全新源码副本无需任何生成物即可 typecheck 与运行默认单测；CI 在 prepare-data 后显式运行两套件。
 任务跳过依赖安装、数据下载和远端 tag 校验，使用已准备的依赖、WASM 和 fixtures，缺失时检查失败并显示原因。
 编辑中的快速检查用 `mise run check:pr --quick`：Rust 只查格式并对涉及的包运行 `cargo check`（不跑 Clippy 与测试），
-Web 运行 i18n、类型与变更文件相关的单测（`vitest run --changed origin/master`，含未提交文件），不运行 Worker 测试与自动化契约；
+Web 运行 i18n、类型与变更文件相关的单测（`vitest run --changed origin/master`，含未提交文件），不运行 `oxlint`、Worker 测试与自动化契约；
 推送前仍运行完整的 `check:pr`。
 
 可运行一次 `mise run hooks:install`，把 `core.hooksPath` 设为 `devs/hooks`，
@@ -141,12 +141,13 @@ mise run patch:status <patch> --repoe /path/to/repoe --locale /path/to/poe2-zh-c
 
 ```bash
 mise exec -- cargo bench -p pobr-calc --features benchmarks --bench mod_db_bench
+mise exec -- cargo bench -p pobr-rules --features benchmarks --bench mod_parser_bench
 mise exec -- cargo bench -p pobr-build --features benchmarks --bench perform_bench
 mise exec -- cargo test -p pobr-wasm --features diagnostics --test perf_timing -- --ignored --nocapture
 ```
 
-完整 CI 和 `mise run full` 的 Clippy 显式启用这两个 feature，继续检查手动工具；
-日常定向测试和 PR 检查不启用。`gen_fixtures` 同样需要 `--features diagnostics`。
+完整 CI 和 `mise run full` 的 Clippy 显式启用 `pobr-calc/benchmarks`、`pobr-rules/benchmarks`、`pobr-build/benchmarks`、`pobr-wasm/diagnostics` 与 `pobr-wasm/wasm`，继续检查手动工具与 WASM 绑定；
+日常定向测试不启用基准和诊断 feature（`check:pr` 按受影响包启用对应 feature）。`gen_fixtures` 同样需要 `--features diagnostics`。
 
 小改动的文件与验证选项见[改动配方](recipes.md)；该跑哪些检查由维护者指南的[验证分层](maintainer-guide.md#验证分层)决定，
 本节只说明命令。本地 `mise run verify`、`mise run gate` 和 `mise run full` 都是按需工具，
@@ -242,8 +243,8 @@ mise run check:workflows                             # Automation contracts; no 
 Cargo 复用输入未变的依赖，路径不同的 workspace crate 仍会重编译（实测 Rust 测试套件冷 61 s、预热 42 s）。
 WASM 构建和 `target/release` 不预热：WASM 的 LTO 与 wasm-opt 主导耗时，实测冷热都约 90–100 s。
 分析工具（`gap`、`gaps`、`triage`、`compare`、`config:coverage`、`skills:sweep`、`devtools output-coverage`）
-默认会准备 CLI，并把台账与 PoB2 结果缓存在本 checkout 的 `.cache/`。设 `POBR_BIN=<checkout>/target/debug/pobr`
-使用已编译的 CLI，设 `POBR_CACHE_DIR=<checkout>/.cache` 共用已有缓存（台账按程序内容、PoB2 结果按构筑码与 vendor 失效）。
+默认会准备 `pobr-parity`，并把台账与 PoB2 结果缓存在本 checkout 的 `.cache/`。设 `POBR_BIN=<checkout>/target/debug/pobr-parity`
+使用已编译的 `pobr-parity`，设 `POBR_CACHE_DIR=<checkout>/.cache` 共用已有缓存（台账按程序内容、PoB2 结果按构筑码与 vendor 失效）。
 `POBR_BIN` 运行的是那份 checkout 的引擎，用于读取游戏数据、台账和 PoB2 结果，不用于测量本 worktree 的改动。
 
 根 `Cargo.toml` 的 dev/test 对第三方依赖使用 `opt-level = 3`，workspace crate 保持未优化。
@@ -252,7 +253,7 @@ WASM 构建和 `target/release` 不预热：WASM 的 LTO 与 wasm-opt 主导耗�
 `pobr-build --test skills` 的当前快照由套件内一个只读 `LazyLock` 共享，修改数据的测试显式 clone，
 合成数据 fixture 保持独立。新增此套件测试复用 `crate::test_data()`，不要重复加载同一版本。
 日常测试和完整门禁统一使用 `mise exec -- cargo test`，套件内复用快照，同时覆盖 doctest；无需额外安装测试 runner。
-规则生成测试用同两次生成结果检查确定性、覆盖率和已提交 golden。
+规则校验测试用同两次生成结果检查确定性与规则契约。
 物品往返测试在同一次语料遍历中检查数量、语义并报告字节差异，不删减原有断言。
 
 根 `Cargo.toml` 的 dev/test 还使用 `debug = "line-tables-only"` 和 `incremental = false`。
@@ -292,7 +293,7 @@ WASM 构建记录校验 Rust 源码、共享配置 JSON、manifest/lockfile、JS
 工具版本、相关环境/Cargo 配置，以及绑定哈希与实际 schema。
 输入和产物未变时跳过 wasm-pack，保留原编译 commit 与 dirty 标记；
 缺失、损坏或旧格式记录需要一次正常重建。普通 UI、文档和运行时游戏数据修改不会触发 WASM 重编译；
-PoBR 自有的配置选项 JSON 位于 `crates/pobr-gamedata/src/domains/config_options/`（十份文件，含 `poe_1_0.json`），编译进引擎，
+PoBR 自有的配置选项 JSON 位于 `crates/pobr-gamedata/src/domains/config_options/`（十四份文件，含 `poe_1_0.json`），编译进引擎，
 随 crate 源码一起计入输入，修改或新增会重新构建；
 游戏数据变化仍需 `mise run web sync-data`。
 
@@ -307,15 +308,17 @@ Rust 使用 `Swatinem/rust-cache`，按平台、工具链与用途隔离；完�
 不因工作流使用了 cache Action 就认定已经复用。
 
 WASM 另外缓存体积较小的绑定与构建记录，key 直接来自源码指纹和构建输入，不能用 commit SHA
-或仅 lockfile 代替。命中后 `build-wasm` 仍验证源码、环境、绑定哈希及实际 schema。
+或仅 lockfile 代替；`ci.yml`（`wasm-build`）、`pr.yml`（独立 `web` 与 `candidate`）及 [warm-cache.yml](../.github/workflows/warm-cache.yml)
+使用完全相同的 `setup-tools` 输入与 `wasm-bindings-v2` 缓存前缀，避免跨工作流反复重建。命中后 `build-wasm` 仍验证源码、环境、绑定哈希及实际 schema。
 CI 的 key 与构建都直接用 Node 执行，避免 pnpm 为脚本注入的临时 PATH 使构建记录每次失效。
 真实 WASM 契约、同步数据、站点构建、打包与解包后的真实计算每次照常执行。Rust 依赖缓存还保存 wasm-pack 下载的
 预编译 bindgen/Binaryen 工具；固定 LuaJIT 无官方二进制，只缓存源码 pin 对应的可执行文件，
-仅缺失时编译。工具安装不使用 `cargo install` / `go install`。
+仅缺失时编译。Playwright Chromium 浏览器缓存（`~/.cache/ms-playwright`，按 `web/pnpm-lock.yaml` 分键）仅由默认分支的 `warm-cache.yml` 与 `data-smoke` 保存，PR 作业只读恢复，不占用 PR 缓存配额。工具安装不使用 `cargo install` / `go install`。
+当 PR 合并到 `master` 且 `pr.yml` 复用原 PR 结果跳过 `ci.yml` 时，`warm-cache.yml` 在 WASM 输入或 `web/pnpm-lock.yaml` 变化后独立于 `PR gate` 在 `master` 上刷新上述两份默认分支缓存（直接从 `master` 构建，不复制 PR 产物）。
 按仓库 10 GiB 缓存预算控制存储，不缓存 dist、node_modules、已导入的 `data/<版本>/` 或历史诊断产物。
 
 完整 CI 通过 [prepare-data](../.github/actions/prepare-data/action.yml) 的 `share` 模式只编译一次生产快照。
-三个 Rust 分片、Web、脚本和运行包验证使用本次运行内的 `prepared-data`，分别核对生产锁字节、生产作业输出的 bundle ID、所有文件摘要、运行身份、契约与独立测试夹具。
+三个 Rust 分片、Web 构建与浏览器冒烟（`web-build`、`web-smoke`、`data-smoke`）、脚本和运行包验证使用本次运行内的 `prepared-data`，分别核对生产锁字节、生产作业输出的 bundle ID、所有文件摘要、运行身份、契约与独立测试夹具。
 缺失或不一致即失败。该产物保留 14 天，过期后需要重跑整个工作流。独立 Web 或脚本检查仍从锁准备数据。
 所有路径都执行 `check-data.sh` 核对数据归属和工作树。审阅锁的候选快照与当前生产数据分开验证。
 
@@ -341,7 +344,9 @@ workflow 负责事件、环境、权限；`mise.toml` / `devs/scripts` 负责命
 | --- | --- | --- |
 | [pr.yml](../.github/workflows/pr.yml) | PR 按整个变更范围自动选择验证，master 核实合并证据 | `PR gate` |
 | [ci.yml](../.github/workflows/ci.yml) | 可复用完整门禁、手动 dispatch、每日 19:00 UTC 的 master 回归 | `Full gate` |
+| [warm-cache.yml](../.github/workflows/warm-cache.yml) | `master` 上 WASM 输入或 `web/pnpm-lock.yaml` 变化后（或手动 `workflow_dispatch` 于 `master`）异步预热默认分支 WASM 与 Playwright 缓存（不阻断门禁） | 非门禁 |
 | [release.yml](../.github/workflows/release.yml) | `v*` tag；校验发布身份、完整验证后发布同次产物并按条件部署 | Release / deploy jobs |
+| [patch-sync-pr.yml](../.github/workflows/patch-sync-pr.yml) | 响应翻译库 `pobr-locale-published` 派发或手动 `workflow_dispatch`，校验已发布 owner 资产并准备／更新单文件 v3 审阅锁 PR | 审阅 PR（触发 `pr.yml`） |
 
 PR 比较被测试的 merge commit 与 base parent，包含整个 PR；master 比较 push 的 before/after，
 覆盖一次推送的全部提交，重命名按删除和新增两侧处理。PR 无法读取比较基线时快速失败，
@@ -354,9 +359,9 @@ PR 不在 workflow 层过滤文档，以免必需检查永久 pending：只运�
 
 | 变更 | PR 自动检查 | master push |
 | --- | --- | --- |
-| Rust、规则、生产数据、构筑输入、共享配置、工具链、工作流、未知输入 | 一次 `PR integration / Full gate`，含严格显示审计和 `@smoke` | 核验原结果，无法确认就跑完整集成 |
+| Rust、规则、生产数据、构筑输入、共享配置、`web/src/api/{types.ts,generated/*.ts}`、工具链、工作流、未知输入 | 一次 `PR integration / Full gate`，含严格显示审计和 `@smoke` | 核验原结果，无法确认就跑完整集成 |
 | 单独修改审阅锁 `pipeline/data.lock.v3.json` | 候选快照的严格重建、L2、显示与浏览器冒烟 | 无生产数据变更 |
-| Web | Web 检查与冒烟，脚本和静态资源另含自动化契约 | 完整集成 |
+| Web | Web 检查与冒烟；`web/scripts/`、`web/public/`、`web/worker-tests/` 与 `web/src/lib/configGameRelevance.json` 另含自动化契约 | 完整集成 |
 | 开发脚本 | shell、Actions、Python 和 Node 契约 | 完整集成 |
 | 普通文档、模板、说明图片 | 无产品构建，保留稳定 gate；fixture 文本仍视为输入 | 普通文档不触发；其余 inert 输入只报告 gate |
 
@@ -364,7 +369,12 @@ PR 不在 workflow 层过滤文档，以免必需检查永久 pending：只运�
 与 doctest；新 workspace 成员自动进入第三组。`ci-rust-tests.py` 和回归测试保证所有包恰好覆盖一次。
 分片 `fail-fast: false`，一个失败不会取消其他组；完整 gate 必须收到所有分片成功才通过。
 每个分片用固定 Python 验证并安装同一次运行的快照。
-格式、Clippy、Web 与自动化契约彼此独立；产物发布仍等待全部验证。
+格式、Clippy、WASM 绑定构建（`wasm-build`）、离线 Web 检查（`web-checks`）与快照编译（`prepare`）从零时刻并行启动；
+`web-build` 等待 `prepare` 与 `wasm-build` 完成后运行真实数据单测、E2E 类型检查、真实 WASM 契约、Vite 打包、严格显示审计与独立 WASM 打包，
+随后 `runtime` 与 3 分片的 Playwright `@smoke`（`web-smoke`，PR）或 `data-smoke`（分支锁变更）并行收尾。
+当 PR 的非文档改动完全限定在 `tools/pobr-pack/`（不含 `Cargo.toml`）、`rules/` 或 `data/overlay-common/` 时，
+`ci_plan.py` 可跳过离线 `web-checks`（i18n/lint/tsc/vitest/worker），其余真实数据单测、WASM 契约、严格显示审计与 `@smoke` 全部保留；
+涉及 `crates/` 时不跳过 `web-checks`（部分 Web 单测直接读取 `crates/` 文件）。产物发布仍等待全部验证。
 
 `PR gate` 要求检测器与每个选中的 job 成功，拒绝失败、取消、缺失与意外跳过。
 选中完整 CI 的 PR 不再并行运行内容重叠的单独 Rust、Web、脚本作业。
@@ -372,8 +382,8 @@ PR 不在 workflow 层过滤文档，以免必需检查永久 pending：只运�
 校验并物化后由同次运行的 WASM 实际消费；它不切换站点活动数据。fork 和 Dependabot 使用同样的只读、无发布密钥路径；
 首次外部贡献是否批准执行由 GitHub 设置决定，执行许可不代表正确性批准。
 
-完整 CI 包括 fmt/Clippy（含诊断 features）、workspace tests/doctest、parity/reference 退步断言、
-已准备数据上派生规则的逐字节复现与解析覆盖率棘轮、数据兼容、Web 类型/单测/Worker、真实 WASM 契约与打包计算。
+完整 CI 包括 fmt/Clippy（含基准／诊断／WASM features）、workspace tests/doctest、parity/reference 退步断言、
+已准备数据上派生规则的逐字节复现与规则校验、数据兼容、Web 类型/单测/Worker、真实 WASM 契约与打包计算。
 缺少 vendor 的项目会明确跳过，不能将其描述为已验收。
 它不等同于本地 `mise run gate` 的额外 accuracy 报告和全部本地输入。
 自动 PR 的 Web 验证包含 `@smoke`，其中已包含 [data-bump-smoke.spec.ts](../web/e2e/data-bump-smoke.spec.ts)，同一运行不再单独执行第二次。
@@ -404,7 +414,7 @@ master 兜底或手动分支 CI 在生产锁变更或比较范围不明时单跑
 | `release` | 全部矩阵格（`POBR_E2E_ALL=1 --grep-invert @quarantine`），再依次运行三个独立配置（calcs-config、item-display、controls），合并汇总（本机约 12 分钟） | 每次发版前，见 [RELEASING.md](../RELEASING.md#4-发版上线) |
 
 运行前的检查：缺 `node_modules` 时离线安装；缺 lockfile 对应的 Chromium 时停止并提示 `mise run setup:e2e`；
-数据锁、manifest、`data/<版本>/patch`、`data/overlay-common`、`examples/reference-builds/current/builds` 与两个同步脚本的哈希变化
+数据锁、manifest、`data/<版本>/patch`、`data/overlay-common` 与 `web/scripts/sync-data.mjs` 的哈希变化
 （或缺 `web/public/data`）时，按锁离线校验安装（`build_data --install data --offline`）、检查归属并运行 `pnpm sync-data`，
 没变时不再校验；每次都运行 `build-wasm.mjs`，它自己核对指纹、绑定哈希、schema 与构建输入，新鲜时约 0.2 秒直接复用；
 源码（含 `src/wasm/pkg`）、构建配置、`VITE_*` 或数据变化、`dist/index.html` 被替换时运行 `vite build`，不重复 typecheck；
@@ -491,7 +501,7 @@ Bug 表单收集可复现步骤、版本/数据版本、环境，以及相关构
 游戏数据与翻译问题按[修复归属](../CONTRIBUTING.md#which-repository-owns-the-fix)转到 owner 仓库。
 没有证据证明有用的事件模拟不自动进入实现，遵守静态模拟范围。
 
-Dependabot 每日分组检查 Actions 更新；Cargo、Rust toolchain、Web 与数据管线每月检查。
+Dependabot 每日分组检查 Actions 更新；Cargo、Rust toolchain 与 Web 每月检查。
 当前 Action 使用经核对的最新稳定标签。依赖与工具链改动按上方的 PR 路由验证。
 没有自动合并或按年龄关闭已确认缺陷的机器人。
 不为流程形式引入收费 review 服务、贡献准入名单或带真实密钥的 fork 预览。
@@ -528,8 +538,8 @@ WASM 包身份与使用方式见 [WASM 打包说明](wasm-package.md)。
 
 ## GitHub 服务端启用
 
-本地 YAML 提供检查，不会自动配置合并保护。2026-10-30 只读观察中，master 没有 required checks/reviews，
-rulesets 为空。发布这套 workflow 并确认首次真实 PR 运行后，再在 master protection/ruleset 中：
+本地 YAML 提供检查，不会自动配置合并保护。此前（2026-10-30）只读观察时 master 没有 required checks/reviews、
+rulesets 为空；当前线上实际强制状态请始终用下方 `gh api` 命令即时核对。在 master protection/ruleset 中应：
 
 - 要求 PR 合并、禁止删除/强推，要求最新 base 的检查（strict）。
 - 将稳定状态 `PR gate` 设为 required；不要同时要求会按区域跳过的 jobs。
@@ -576,7 +586,7 @@ mise run snapshot:record                    # 同一份比较，审阅后重录�
 可传入 `--skip l2`，跳过该项会使结果不完整。
 
 报告目录包含 `report.json`、`inputs.json`、`README.md`、`measurements/` 和 `drafts/`：
-配置使用共享算法，L2 重算并比较，归因和原因留空（`measurements/l2.json` 与 `l2.md`；设置 `POBR_SNAPSHOT_BASELINE_DATA` 指向旧数据目录时附带按事实差异分组的根因候选摘要）。
+配置使用共享算法，L2 重算并比较，归因和原因留空（`measurements/l2.json` 与 `l2.md`；注意 `data:migrate` 隔离执行时会清除 `POBR_*` 环境变量，按事实差异分组的 `POBR_SNAPSHOT_BASELINE_DATA` 根因候选摘要当前只在直接运行 `mise run snapshot:report` / `pobr-parity snapshot report` 时生效）。
 `drafts/` 包含 `configGameRelevance.json`，以及仅当 L2 构筑指标实际变化时才生成的候选 `output-snapshot.json`（0 数值差异时跳过快照草稿）。
 
 退出码 0 只表示收集完成、可供审阅，不代表接受；
@@ -608,9 +618,8 @@ mise run timings build parity                # Compile selected suite with Cargo
 
 time mise run test build parity              # Compare unchanged cold/warm inputs
 
-mise run test build parity parity_baseline_report -- --ignored --nocapture
-mise run test build parity effective_switch_dual_run_report -- --ignored --nocapture
-mise run test build parity ehp_dual_run_report -- --ignored --nocapture
+mise run snapshot:report                     # Native L2 output diff against examples/output-snapshot.json
+mise exec -- cargo test -p pobr-parity --test parity -- --nocapture  # Reference agreement & canary parity suite
 
 mise run triage [set dir | build dir ...]                         # Every worked build at once: whose differences, and their shared causes
 mise run diagnose <build dir | code file | committed build name>   # One build's dropped inputs
@@ -633,13 +642,13 @@ mise exec -- cargo run -p pobr-cli -- calculate-build --file <code.txt> --breakd
 
 测试耗时应区分编译和执行；不要为每个用例重新加载相同的只读游戏快照。
 需要修改 fixture 的测试显式 clone；依赖未初始化状态的测试须独立隔离该状态，不能因执行顺序提前返回。
-上述三个 parity 报告仅作诊断，默认忽略；两种模式的 no_regression、golden、契约和
-独立语料健康断言继续默认执行，不为加速删减回归覆盖。
+默认执行的 `output_snapshot_matches`（L2）与 `reference_agreement_does_not_regress`（L3）、golden、契约和
+独立语料健康断言继续作为回归门禁，不为加速删减覆盖。
 
 ## 其他按需检查
 
 - `mise run smoke`：聚合、解析、Build Code 的代表测试，不先构建整个工作区；不能替代完整门禁。`smoke` 是环境检查，已有相关测试通过后无需再补一次。
-- `mise exec -- python3 devs/scripts/test_workflows.py`：检查脚本失败传递、临时目录清理与工作区保护，以及 `compare` 的来源对齐和 `lookup` 的查找（用合成数据），不调用真实 Cargo。
+- `mise exec -- python3 devs/scripts/test_workflows.py`：`mise run check:workflows` 的子集之一，检查脚本失败传递、临时目录清理与工作区保护，以及 `compare` 的来源对齐和 `lookup` 的查找（用合成数据），不调用真实 Cargo。
 - `generated/special_derived.json` 在 v3 路径由 `tools/pobr-pack`（`tools/pobr-pack/src/special_derived.rs`）从目标天赋树编译生成；合并后的词条规则校验与审计通过 `pobr-parity mod-audit`（或 `pipeline/diagnostics/modifier-audit.sh`）执行。
 - `mise exec -- node web/scripts/bench-calc.mjs`：用三个已提交构筑测真实 WASM 的非缓存计算和 16 项批量计算。
   需要先构建 WASM、同步数据；`--reference <old-pkg>` 另检查完整输出是否一致，适用于保持行为的优化。

@@ -33,6 +33,9 @@ DATA_SMOKE_EVENTS = ("push", "workflow_dispatch")
 # against the prepared snapshot (test_workflows.py).
 DATA_DERIVED_WEB = {"web/src/lib/configGameRelevance.json"}
 INERT_FILES = {".github/pull_request_template.md", ".gitignore", "LICENSE", "LICENSE.md"}
+# Snapshot-compiler and rule-only inputs do not affect offline Web lint/typecheck/unit/worker checks;
+# real-data tests, WASM contract, strict display audit and Playwright @smoke still run in full CI.
+PACK_RULES_ONLY_PREFIXES = ("tools/pobr-pack/", "rules/", "data/overlay-common/")
 
 
 def documentation(name):
@@ -105,6 +108,33 @@ def plan_for_event(files, event):
     if event == "push":
         return {area: area == "full" and any(affected.values()) for area in CI_AREAS}
     return {area: area == "full" for area in CI_AREAS}
+
+
+def web_unit_checks(files, event):
+    """Whether full CI should also run offline Web checks (i18n/lint/tsc/vitest/worker).
+
+    Only pull requests whose non-documentation changes are strictly confined to
+    `tools/pobr-pack/`, `rules/`, or `data/overlay-common/` (excluding Cargo manifests)
+    can safely skip offline Web unit checks; `crates/` changes are never skipped
+    because unit tests read `crates/pobr-data` and `crates/pobr-gamedata` files.
+    Real-data Web tests, WASM contract, Vite build, strict display audit, and
+    Playwright @smoke always run regardless.
+    """
+    if event != "pull_request" or files is None:
+        return True
+    effective = [
+        name for name in files
+        if not documentation(name)
+        and name != REVIEW_LOCK
+        and not name.startswith(".github/ISSUE_TEMPLATE/")
+        and name not in INERT_FILES
+    ]
+    if not effective:
+        return True
+    return not all(
+        name.startswith(PACK_RULES_ONLY_PREFIXES) and not name.endswith("/Cargo.toml")
+        for name in effective
+    )
 
 
 def data_smoke(files, event, ref_type):
@@ -201,7 +231,7 @@ def main(argv=None):
             if previous:
                 plan["full"] = False
                 emit({"validated_run": previous}, "Reused PR validation")
-        emit(plan)
+        emit({**plan, "web_unit_checks": web_unit_checks(files, event_name)})
     except ValueError as error:
         raise SystemExit(str(error)) from error
     return 0

@@ -1,8 +1,10 @@
 # 格挡机制 (Blocking)
 
+> **历史参考（PoE2 0.5.0）**：本文不作为当前 PoBR 行为契约，现行实现见 [docs/mechanics/README.md](../README.md)。
+
 格挡是一种防御机制，可以**完全防止一次击中 (Hit) 的伤害**[^mobalytics-block]。格挡分为被动格挡、主动格挡（含招架）两种方式。
 
-> **PoE2 关键差异**：PoE2 **取消了攻击 (Attack) 与法术 (Spell) 在防御上的区分**——对防御而言只有「Hit vs DoT」「AoE vs Projectile vs Strike」等标签有意义。因此**格挡作用于「打击 (Strike) 与投射物 (Projectile)」类击中，无论该击中在旧体系里算法术还是攻击**[^poe-forum-noblock][^mmojugg-monster]。**法术压制 (Spell Suppression) 与偏转 (Deflection) 在 PoE2 已被移除**（见下文）。
+> **PoE2 关键差异**：PoE2 **取消了攻击 (Attack) 与法术 (Spell) 在防御上的区分**——对防御而言只有「Hit vs DoT」「AoE vs Projectile vs Strike」等标签有意义。因此**格挡作用于「打击 (Strike) 与投射物 (Projectile)」类击中，无论该击中在旧体系里算法术还是攻击**[^poe-forum-noblock][^mmojugg-monster]。**法术压制 (Spell Suppression) 在 PoE2 已被移除**（注意：偏转 Deflection 在 PoE2 0.5+/1.0 中作为由闪避派生的防御层存在，并非已移除，现行口径见 [calc-outputs.md](../../calc-outputs.md) 与 [defence.md](../defence.md)）。
 
 ## 可被格挡的击中
 
@@ -57,10 +59,10 @@
   - 冰冻 / 感电等异常积累 (Freeze / Shock buildup)
   - 其它 on-Hit 触发的 debuff
 
-## 法术压制与偏转：PoE2 已移除
+## 法术压制与偏转说明
 
 - **法术压制 (Spell Suppression)**：PoE1 中给闪避系提供对法术的减伤层。PoE2 因取消攻击/法术防御区分而**移除**——常规构建不再有法术压制[^mmojugg-monster][^poe-forum-noblock]。PoB2 中相关 stat 仅作为遗留代码（如时光珠宝路径）残留，**不应按 PoE1 语义理解**。
-- **偏转 (Deflection)**：早期曾作为「攻击侧的法术压制对应物」试验，随攻击/法术区分取消而**移除**；后续是否以新形态回归以一手数据为准（参见 [active-defences.md](active-defences.md)）。
+- **偏转 (Deflection)**：早期资料曾误将其与法术压制一并记为移除；在 PoE2 0.5.0+/1.0 中，偏转实际作为由闪避派生的减伤层存在（基础挡下 40% 命中伤害，见 [calc-outputs.md](../../calc-outputs.md#等级暴击命中与恢复) 与 [active-defences.md](active-defences.md)）。
 
 > 替代关系：在 PoE2 中，对法术形态的投射物/打击伤害，由**闪避**与**格挡**统一承接；对大型 AoE / Boss 技能则主要靠**走位规避**。
 
@@ -84,12 +86,12 @@
 - **眩晕 / 重眩晕 (Stun)**：格挡不能阻止其积累，且主动格挡自身会积累重眩晕条
 - **走位规避**：应对不可格挡的大型 AoE / Boss 技能
 
-## 对 pobr 实现的启示
+## 对 pobr 实现的启示（早期设计笔记）
 
 - **格挡只是「按几率把一次 Hit 的伤害归零」**，在防御管线中位于减伤之后（post-mitigation）；pobr 的 defence 计算应把 block 作为 `(1 - blockChance)` 期望乘子放在减伤之后，而非命中前。
 - **不要按攻击/法术二分建模防御**：PoE2 只需 `Hit/DoT` 与 `AoE/Projectile/Strike` 等标签；格挡/闪避的适用性由这些 tag 决定，对应 pobr 的 `flags`/`keyword_flags`。
 - **被格挡仍触发 on-Hit 效果且基于被防止伤害**：眩晕/异常积累的计算输入是「未格挡时本会承受的伤害」，与伤害归零相互独立。
-- **不要实现法术压制/偏转**：除非作为遗留兼容；默认 PoE2 无此两项。
+- **不要实现法术压制**：默认 PoE2 无此机制（偏转 Deflection 按现行 PoE2 规则在引擎中已独立实现）。
 - 主动格挡的重眩晕条是独立子系统，初版 minimal calc 可暂不建模，但需在数据/flags 上预留。
 
 ---
@@ -101,5 +103,3 @@
 [^mmojugg-monster]: MMOJUGG — Path of Exile 2 Monster Damage System（攻击/法术区分移除；法术压制与偏转均移除；格挡/闪避作用于 Projectile 与 Strike）。https://www.mmojugg.com/news/path-of-exile-2-monster-damage-system.html
 [^poe2wiki-050]: PoE2 Wiki — Version 0.5.0（Parry / Shield Block / Resonating Shield 重眩晕衰减修正）。https://www.poe2wiki.net/wiki/Version_0.5.0
 [^pob2-deepwiki-block]: Path of Building for PoE2 DeepWiki — CalcDefence / Block Mechanics（`data.misc.BlockChanceCap = 90`）。https://deepwiki.com/PathOfBuildingCommunity/PathOfBuilding-PoE2
-</content>
-</invoke>

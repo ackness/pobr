@@ -6,10 +6,10 @@
 
 | 路径 | 职责 |
 | --- | --- |
-| `scripts/` | mise driver、CI／发布策略、工具安装、覆盖率与诊断、样本抓取及其测试 |
+| `scripts/` | CI／发布策略与测试、Rust 测试分片、工具安装、数据归属检查、workflow 校验、LuaJIT 构建与已知差异登记（日常开发命令已迁入 `devtools/`） |
 | `hooks/` | 可选的 pre-push 本地检查；安装与跳过方法见开发工作流 |
-| `ci/` | 解析覆盖率和 WASM 包大小的固定基线 |
-| [reference-sources.json](reference-sources.json) | 独立固定 PoB2 测试参考与 LuaJIT 来源 |
+| `ci/` | WASM 包大小的固定基线（`pob-web-wasm-size-baseline.json`） |
+| [reference-sources.json](reference-sources.json) | 独立固定 PoB2 测试参考来源（LuaJIT 源码 pin 在 `scripts/pob2-luajit.sh`） |
 
 运行生成的审计、性能、诊断和抓取结果放在忽略的 `.cache/`，不在 `devs/` 新建报告目录。
-例如 vendor 差异报告默认写入 `.cache/vendor-delta/reports/`。
+例如 triage、显示审计或性能报告默认写入 `.cache/` 下的对应子目录。

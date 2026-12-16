@@ -84,9 +84,9 @@ PoBR 全称为 Path of Building in Rust。Rust 计算引擎由 WebAssembly 应�
 PoB2 parity 测试保护已记录的回归基线，不代表所有机制均已覆盖。
 
 游戏与语言数据不存放在本仓库，而是由两个配套仓库以带版本的 GitHub Release 发布：
-[ackness/repoe](https://github.com/ackness/repoe) 发布从 PoE2 客户端解码的游戏包（含英文文本），
-[ackness/poe2-zh-cn-stats](https://github.com/ackness/poe2-zh-cn-stats) 发布简体与繁体中文语言包。
-PoBR 在 `pipeline/data.lock.json` 中固定两者，用 `mise run data:prepare` 导入（[数据架构](docs/data-architecture.md)）。
+[ackness/repoe](https://github.com/ackness/repoe) 发布从 PoE2 客户端解码的中性游戏事实（`facts/*`，含英文与繁体中文文本），
+[ackness/poe2-zh-cn-stats](https://github.com/ackness/poe2-zh-cn-stats) 发布简体与繁体中文语言包（`locale/*`）。
+PoBR 在 `pipeline/data.lock.json` 中固定两者，用 `mise run data:prepare`（经 `tools/pobr-pack` 与 `rules/`）在本地编译并导入运行快照（[数据架构](docs/data-architecture.md)）。
 
 计算在浏览器内完成；WeGame 和市集 HTTP 适配由 Pages Worker 提供。
 WASM/JSON API 与 CLI 仍在迭代，可能随版本变更。
@@ -110,7 +110,7 @@ Web 的 WASM、数据准备与 Vite 启动见 [Web 开发说明](web/README.zh-C
 换数据与发版步骤见 [RELEASING.md](RELEASING.md)；
 可选性能测量和解读限制见 [WASM 包说明](docs/wasm-package.md)。
 
-Rust 使用 **edition 2024**；应用与工具继承 workspace 发布版本，七个内部库独立维护版本。
+Rust 使用 **edition 2024**；应用与工具继承 workspace 发布版本，八个内部库独立维护版本。
 
 ## 文档
 
@@ -132,7 +132,7 @@ Rust 使用 **edition 2024**；应用与工具继承 workspace 发布版本，�
 
 - [PathOfBuildingCommunity/PathOfBuilding-PoE2](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2)（MIT）是测试参考：
   `vendor/` 中固定版本的 Lua 运行 parity 对照与计算 oracle。游戏数据和词条原文是规则依据，Lua 用于交叉核对，
-  与游戏证据冲突时不默认 Lua 正确。仍由 PoB2 转换的字段只以 RePoE 游戏包中的冻结文件进入 PoBR
+  与游戏证据冲突时不默认 Lua 正确。仍由 PoB2 转换的字段只以固定 `compat_seed` 或本仓 `rules/engine/` 中的冻结文件进入 PoBR
   （[仍依赖哪些数据](docs/pob2-differences.md)）。
 - [ackness/repoe](https://github.com/ackness/repoe)（RePoE 的 fork）与 [ackness/poe2-zh-cn-stats](https://github.com/ackness/poe2-zh-cn-stats)——
   PoBR 使用的游戏与语言数据包。

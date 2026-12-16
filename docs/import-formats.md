@@ -41,8 +41,8 @@ PoBR 把不同来源的角色方案（BD）转换为同一个 `Build`。各格�
 | 内容 | PoB2 码（含上述分享站点） | WeGame 分享 | Planner v1 `.build` |
 |---|---|---|---|
 | 角色等级、职业、升华 | 有 | 有；升华角色的 `class_name` 是升华名 | 等级固定默认 1；可带升华 |
-| 天赋树 | 节点 id、树版本、武器组专属点、属性选择 | 节点 hash、`specialisations`（`set1`–`set3`）专属点、`skill_overrides` 属性选择 | 游戏节点 id、武器组；识别属性提示 |
-| 装备 | 完整文本，含变体、数值范围和符文 | 按栏位的 JSON（含 `Weapon2`/`Weapon3` 与活跃装备插槽珠宝），由导入器重建文本 | 只有提示，不生成物品 |
+| 天赋树 | 节点 id、树版本、武器组专属点、属性选择、分支选择（`VariantOverride`） | 节点 hash、`specialisations`（`set1`–`set3`）专属点、`skill_overrides` 属性选择 | 游戏节点 id、武器组；识别属性提示 |
+| 装备 | 完整文本，含变体、数值范围、符文、纹身符文（`<RuneSlot>`）与捕获野兽伙伴（`<BeastCompanion>`） | 按栏位的 JSON（含 `Weapon2`/`Weapon3` 与活跃装备插槽珠宝），由导入器重建文本 | 只有提示，不生成物品 |
 | 技能和辅助 | 稳定 id、等级、品质、启用状态、效果序号、配置组 | 只有简中名；等级和品质来自属性字符串 | 游戏宝石 id；默认 1 级、0 品质，精确的 `Level N, Q% Quality` 提示可恢复数值 |
 | 主技能选择 | 有 | 无 | 无 |
 | 天赋／物品授予技能的来源 | `Tree:<node>`、物品来源、`enableGlobal` 等 | 无来源标记，作为普通组出现 | 不携带 |
@@ -53,11 +53,16 @@ PoBR 把不同来源的角色方案（BD）转换为同一个 `Build`。各格�
 <a id="per-field-differences-the-importer-normalises"></a>
 ## 导入器怎样处理写法差异
 
-### PoB2 金币槽
+### PoB2 金币槽、纹身符文与野兽伙伴
 
 分享码中 `Prospero's Coin 1`、`Prospero's Coin 2` 对应装备槽 `coin1`、`coin2`。
 导入和导出保留所选装备组里的金币原文。只有分配 Prospero's Blade（`has_ascendancy_assassin_contracts`）后，
 `AssassinCoin` 类物品的词缀才参与计算。空槽没有加成，未解锁或物品类别不符时，逐行台账说明跳过原因。
+
+活动 `<ItemSet>` 中的 `<RuneSlot slotName="..." runeName="..."/>` 导入为 `tattoo_runes`（跳过空名或 `"None"`），
+`<Build>` 内的 `<BeastCompanion id="..."/>` 导入为 `beast_companion`；两者均随 PoB2 XML 导出与结构化 WASM 请求完整往返。
+`Runic Meridians`（`enable_chakras`）启用时按对应护甲槽容量与 `limit`／`limit_id` 注入符文词缀；
+`CanCaptureUniqueBeasts` 且 `SummonBeastPlayer` 未手工指定怪物时回退使用 `beast_companion`。
 
 <a id="wegame"></a>
 ### WeGame

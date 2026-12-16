@@ -20,6 +20,11 @@ Supporting Fire 每次命令的齐射数（`death_from_above_number_of_volleys`�
 
 灵体和驯服的野兽保留怪物本身的伤害（`monster_damage`），再乘两张表之比和召唤技能的固有伤害倍率。1.0 读取 `active_skill_hidden_minion_damage_+%_final`，即使为零也以原生值为准。旧快照缺失该字段时才使用 `SPECTRE_TAMED_BEAST_INHERENT_DAMAGE` 的 25% 兼容值。两个来源不会叠乘。
 
+1.0 召唤生物目录与机制补充：
+- `rules/policies/actors-minions.json` 已收录 9 种 1.0 玩家召唤生物及其技能链接：`BeetleSwarmMinion`、`BloatflyMinion`、`FoulEye`、`LightlessStalker`、`MistRavenCompanion`、`SkitteringStone`、`VerisiumCometSpawn`、`VerisiumManifestation`、`WerewolfMinion`（连同既有条目共 41 种）。
+- `The Natural Order` 启用 `CanCaptureUniqueBeasts` 并输出 `UniqueTamedBeastLimit`；当 `SummonBeastPlayer` 未手工指定怪物且具备该标志时，`skill_env::minions::spawn_minions` 回退使用导入的 `<BeastCompanion id="..."/>`（`Build.beast_companion`）；其随机阿兹莫里之灵附身词条仍标 `unmodelled`。
+- 奉献尖刺生命（`OfferingLife`，`BoneOffering` 35%、`Pain/SoulOffering` 18% × 对应等级 `AllyLife`）、近期创建奉献免伤（`OfferingCannotBeDamaged`）、伙伴复活时间（`CompanionReviveTime`，15 秒基础）、常驻可复活召唤生物复活速度修正（`MinionRevivalSpeedModifier`）与伙伴低血触发药剂（Emergency Aid `33255`）均已接入，输出口径见[计算输出](../calc-outputs.md#单次效果与限定条件)。
+
 需要选定怪物的灵体和驯兽技能，仅在能解析所选怪物时保留精魂。辅助对召唤技能的额外保留、保留倍率和转为生命保留，都必须通过同组兼容判定。Upwelling 要求技能同时具有 Persistent 和 Buff 两种类型，骷髅冰法师只有前者。
 
 ### 召唤生物接受的属性与 buff
@@ -38,7 +43,7 @@ Gigantic 召唤生物（“Your Minions are Gigantic”、Tangmazu's Thurible �
 
 对于不到 5 个等级行的召唤生物技能 stat set，当前实现按使用者等级计算成长。适配器保留两类输入：每个 stat 的单位效能值（`SkillStatSetLevel::per_effectiveness`，游戏表 `FloatStatsValues`），以及 stat set 的成长参数（`StatSetDef::user_level_scaling`，`IncrementalEffectiveness` / `DamageIncrementalEffectiveness`）。
 
-`calc::minion::stats_at_user_level` 使用的等级 L 效能为：`SkillDamageBaseEffectiveness` 3.885209 × `BaseEffectiveness` × (1 + 成长 × (L − 1)) × (1 + 伤害成长)^(L − 1)。`GameConstants` 表没有导出，3.885209 取自 PoB2 数据；按它算出的 1 级值与已解析的游戏等级值一致，这只能交叉检查该常数，不能替代原始游戏表。
+`calc::minion::stats_at_user_level` 使用的等级 L 效能为：`SkillDamageBaseEffectiveness` 3.885209 × `BaseEffectiveness` × (1 + 成长 × (L − 1)) × (1 + 伤害成长)^(L − 1)。活动数据的 `base/game_constants.json` 已从 `GameConstants` 导出 44 项常量，仅 `SkillDamageBaseEffectiveness = 3.885209` 不在导出列中，仍沿用 PoB2 数值；按它算出的 1 级值与已解析的游戏等级值一致，这只能交叉检查该常数，不能替代原始游戏表。
 
 游戏表里每行另有使用者等级和每个 stat 的插值方式，导出里没有这两列，“不到 5 行”的界线与 PoB2 相同。带无值 stat `is_commandable_skill` 的是 Command 技能，召唤生物使用它时 `CommandableSkill` 条件成立（`skill_stats::COMMAND_SKILL`），“with Command Skills” 类词条和 Bidding 的 “Supported Minions deal {0}% more Damage with Command Skills” / “increased Cooldown Recovery Rate for Command Skills” 才生效。
 

@@ -1,5 +1,7 @@
 # 技能速度 (Skill Speed)
 
+> **历史参考（PoE2 0.5.0）**：本文不作为当前 PoBR 行为契约，现行实现见 [docs/mechanics/README.md](../README.md)。
+
 技能速度是一个通用属性，改变执行技能动画所需的时间。增加技能速度的修饰词（如 Acceleration）会缩短完成技能动画所需的时间[^mobalytics-skill-speed]。
 
 **重要**：技能速度**不应与行动速度 (Action Speed)** 混淆，这两个属性的计算方式不同。

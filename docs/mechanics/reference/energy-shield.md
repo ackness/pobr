@@ -1,5 +1,7 @@
 # 能量护盾 (Energy Shield)
 
+> **历史参考（PoE2 0.5.0）**：本文不作为当前 PoBR 行为契约，现行实现见 [docs/mechanics/README.md](../README.md)。
+
 能量护盾是一种防御资源，默认情况下优先于生命 (Life) 承受伤害。任何本应施加于生命的伤害会先由能量护盾承受，但**流血 (Bleeding)** 和**毒 (Poison)** 的伤害除外[^mobalytics-energy-shield]。
 
 ## 基本机制

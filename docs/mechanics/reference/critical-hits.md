@@ -1,5 +1,7 @@
 # 暴击机制 (Critical Hits)
 
+> **历史参考（PoE2 0.5.0）**：本文不作为当前 PoBR 行为契约，现行实现见 [docs/mechanics/README.md](../README.md)。
+
 暴击是击中时使伤害获得基于**暴击伤害加成 (Critical Damage Bonus)** 的伤害倍增器的效果[^mobalytics-crit]。暴击的额外伤害不是单独作为一个伤害包处理的，而是原始击中伤害的乘数。
 
 **注意**：持续伤害 (damage over time) 不能暴击。但由暴击击中施加的 damaging ailment（如点燃/流血/中毒），其基础伤害取自那次暴击击中的伤害，因此会相应放大。
@@ -106,13 +108,13 @@
 
 ### 必然暴击 (Inevitable Critical Hits)
 
-带"必然暴击"的击中如果本可暴击但没滚出暴击，会**反复重投暴击几率直到成功**——因此**每次击中都暴击**[^poe2wiki-inevitable]。代价：每多重投一次，该击中**减少 30% 爆伤 (30% less Critical Damage Bonus per reroll)**。
+带"必然暴击"的击中如果本可暴击但没滚出暴击，会**反复重投暴击几率直到成功**——因此**每次击中都暴击**[^poe2wiki-inevitable]。代价：0.5.0 规则下每多重投一次，该击中**减少 30% 爆伤 (30% less Critical Damage Bonus per reroll)**（注意：1.0 起已改为每次重投 50% less，重掷 2 次及以上为 0，见 [offence.md](../offence.md#10-技能使用频率与冻结消耗)）。
 
 PoB2 用几何级数计算期望爆伤倍率（第 N 次才暴击的概率 × 对应的爆伤档：100% / 70% / 40% / 10% …），并把结果折成一条 `CritMultiplier MORE` 负值，同时把暴击几率视为 100%。`Inevitable Criticals` 辅助宝石还提供"距上次必然暴击每秒 +暴击几率（有上限）"的递增。
 
 ## 暴击弱点 (Critical Weakness)
 
-**可叠加的 debuff**：使对被影响目标的击中获得 **+0.5% 基础暴击几率/层**，最多 **20 层 = +10% 基础暴击几率**[^poe2db-critweakness][^poe2wiki-critweakness]。
+**可叠加的 debuff**：0.5.0 规则下使对被影响目标的击中获得 **+0.5% 基础暴击几率/层**，最多 **20 层 = +10% 基础暴击几率**[^poe2db-critweakness][^poe2wiki-critweakness]（注意：1.0 起改为在 inc/more 之后每层加 +1 个百分点，上限 10 层，见 [ailments.md](../ailments.md#10-敌方减益与旧版兼容)）。
 
 - 该加成作用于**基础暴击几率**，在任何 increased/reduced 或倍率**之前**结算（与上文"固定基础暴击率加成"同一阶段）。
 - 默认每层持续 **4 秒**；0.2.0 起每层**独立计时**（不再因新层刷新全部层），整体被削弱。
@@ -192,9 +194,9 @@ output.CritEffect = (1 - c) + c * output.CritMultiplier
 
 **关键稳定标识 / 旗标**：`CritChance`、`PreEffectiveCritChance`、`CritChanceCap`、`CritChanceLucky`、`BifurcateCrit`、`CritBifurcates`、`InevitableCriticalHits`、`CritMultiplier`、`NoCritMultiplier`、`CritEffect`、`CritMultiplierAppliesToDegen`、`BonusCritDotMultiplier`；敌方侧 `SelfCritChance`（暴击弱点等）、`SelfCritMultiplier`（标记等）。
 
-## 对 pobr 实现的启示
+## 对 pobr 实现的启示（早期设计笔记）
 
-当前 `pobr-core` 的暴击建模（`calc/offence.rs`）若要对齐 PoB2，需要在 `CalcConfig` / `ModName` / flags 层补齐：
+早期设计笔记（原 `pobr-core`，现已拆分为 `pobr-calc` / `pobr-rules` / `pobr-build`；1.0 暴击弱点与必然暴击变更见 [ailments.md](../ailments.md) 与 [offence.md](../offence.md)）：
 
 - **基础暴击率分层**：区分 `base`（含敌方 `SelfCritChance` = 暴击弱点）/ `increased` / `more`，并实现 `CritChanceCap`（默认 100，可覆盖）。
 - **有效暴击几率链**：`× 命中率` → 幸运 → 分岔 → 必然，逐步覆盖 `CritChance`，且保留 `PreEffectiveCritChance` 供归因/breakdown。
@@ -215,5 +217,3 @@ output.CritEffect = (1 - c) + c * output.CritMultiplier
 [^poe2db-critweakness]: PoE2DB — Critical Weakness. https://poe2db.tw/us/Critical_Weakness
 [^poe2wiki-critweakness]: PoE2 Wiki — Critical Weakness. https://www.poe2wiki.net/wiki/Critical_Weakness
 [^pob2-calcoffence]: PathOfBuilding-PoE2 — `src/Modules/CalcOffence.lua`（暴击几率/爆伤/分岔/必然/幸运段）。https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/dev/src/Modules/CalcOffence.lua
-</content>
-</invoke>

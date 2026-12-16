@@ -1,5 +1,7 @@
 # 技能功能面机制 (Skill Mechanics)
 
+> **历史参考（PoE2 0.5.0）**：本文不作为当前 PoBR 行为契约，现行实现见 [docs/mechanics/README.md](../README.md)。
+
 本文档覆盖 PoE2（0.5.0）技能的**功能面**机制——技能的**行为**而非纯伤害数值：范围、投射物、持续时间、冷却、消耗/保留、重复、引导，以及技能标签如何决定修饰词适用。伤害本体见 [damage-scaling.md](damage-scaling.md) / [damage-types.md](damage-types.md)；速度（攻击/施法/技能速度、服务器帧上限）见 [skill-speed.md](skill-speed.md)，本文不重复；触发型元宝石的 Energy/触发见 [triggers.md](triggers.md)；Spirit 保留的回复/上限公式见 [recovery-charges-buffs.md](recovery-charges-buffs.md)，本文只讲技能侧的保留消耗。
 
 > 本文每条结论对照 PoB2 `src/Modules/CalcActiveSkill.lua`、`CalcOffence.lua`（线上）与本地 vendor `src/Data/SkillStatMap.lua`、`Costs.lua`、`Misc.lua`、`Global.lua`。末尾「## 对 pobr 实现的启示」给出对应 pobr 的 `CalcConfig` flags/tags/skill_types 与 `ModName`。
@@ -187,9 +189,9 @@ output.Repeats = 1 + (repeatSkillTypesCheck(skillTypes) and Sum("BASE","RepeatCo
 - 同组投射物每目标只命中一次（除非 Merge/特例）。
 - 冷却与持续都向上取整到服务器帧（≈30.3/s）；可储存多次使用的冷却**不取整**。
 
-## 对 pobr 实现的启示
+## 对 pobr 实现的启示（早期设计笔记）
 
-对照当前 `pobr-core`（`calc/offence.rs`、`config.rs::CalcConfig`、`mod_db.rs`），要支持功能面需补：
+早期设计对照（原 `pobr-core`，现已拆分为 `pobr-calc` / `pobr-rules` / `pobr-build`；现行技能与范围／投射物实现见 [offence.md](../offence.md)）：
 
 **CalcConfig（flags / skill_types / tags）**
 - `skill_types`：补齐 `SkillType` 枚举映射（Projectile/Area/Duration/Channel/Multicastable/Cascadable/HasReservation/ReservationBecomesCost/Cooldown/Warcry/Mark...），让带 `SkillType` 条件的修饰词正确 `matches`。
@@ -229,5 +231,3 @@ output.Repeats = 1 + (repeatSkillTypesCheck(skillTypes) and Sum("BASE","RepeatCo
 [^pob2-skillstatmap]: PathOfBuilding-PoE2 — `src/Data/SkillStatMap.lua`（词条→ModName 映射：ProjectileCount/PierceCount/ChainCountMax/ForkCountMax/SplitCount/AreaOfEffect/Duration/CooldownRecovery/ManaCost/RepeatCount 等）。
 [^pob2-costs]: PathOfBuilding-PoE2 — `src/Data/Costs.lua`（消耗资源类型与 Divisor）。
 [^pob2-global]: PathOfBuilding-PoE2 — `src/Data/Global.lua`（`SkillType` 枚举）。
-</content>
-</invoke>
