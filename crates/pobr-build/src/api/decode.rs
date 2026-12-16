@@ -188,6 +188,7 @@ pub fn build_to_json(build: &Build, xml: &str) -> Result<BuildJson, String> {
                         quality: gem.quality,
                         enabled: gem.enabled,
                         stat_set_index: gem.stat_set_index,
+                        stat_set_indexes: gem.stat_set_indexes.clone(),
                         name_spec: if gem.skill_id.is_empty() {
                             gem.name_spec.clone()
                         } else {

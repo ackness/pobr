@@ -204,3 +204,67 @@ fn imported_condition_absent_override_and_reset_preserve_imported_and_raw_values
         }
     }
 }
+
+#[test]
+fn multiplier_config_inputs_agree_across_xml_materialized_and_edits() {
+    init();
+    // Escalating Toxins (38628): "10% increased Poison Duration for each Poison
+    // you have inflicted Recently, up to a maximum of 100%" reads Multiplier:PoisonAppliedRecently.
+    let build_code = |count: Option<u32>| {
+        let input = count
+            .map(|n| format!(r#"<Input name="multiplierPoisonAppliedRecently" number="{n}"/>"#))
+            .unwrap_or_default();
+        pobr_build::encode_pob_code(&format!(
+            r#"<PathOfBuilding2>
+              <Build level="90" className="Ranger" ascendClassName="Pathfinder" mainSocketGroup="1"/>
+              <Tree activeSpec="1"><Spec nodes="38628" treeVersion="1_0"/></Tree>
+              <Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true">
+                <Gem skillId="PoisonBurstArrowPlayer" level="20" quality="0" enabled="true"/>
+              </Skill></SkillSet></Skills>
+              <Items activeItemSet="1">
+                <Item id="1">Rarity: NORMAL
+Crude Bow
+Implicits: 0</Item>
+                <ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet>
+              </Items>
+              <Config>{input}<Input name="enemyIsBoss" string="None"/></Config>
+            </PathOfBuilding2>"#
+        ))
+        .unwrap()
+    };
+
+    let zero_code = build_code(None);
+    let four_code = build_code(Some(4));
+    let ten_code = build_code(Some(10));
+
+    let zero = calculate(&json!({"pob_code": zero_code, "enemy_tier": "none"}));
+    let four = calculate(&json!({"pob_code": four_code, "enemy_tier": "none"}));
+    let ten = calculate(&json!({"pob_code": ten_code, "enemy_tier": "none"}));
+
+    // Distinct counts neither drop to zero nor double-count (4 -> +40%, 10 -> +100%).
+    let d0 = stat(&zero, "PoisonDuration");
+    let d4 = stat(&four, "PoisonDuration");
+    let d10 = stat(&ten, "PoisonDuration");
+    assert!((d4 - d0 * 1.4).abs() < 1e-6, "d0={d0} d4={d4}");
+    assert!((d10 - d0 * 2.0).abs() < 1e-6, "d0={d0} d10={d10}");
+
+    // Materialized request (no pob_code) matches direct XML calculation identically.
+    let decoded_four = decode(&four_code);
+    let mut mat = materialized(&decoded_four);
+    mat["items"] = decoded_four["items"]["equipped"].clone();
+    assert_eq!(calculate(&mat), four);
+
+    // Editing multiplierPoisonAppliedRecently on top of an imported pob_code replaces it.
+    let edited_up = calculate(&json!({
+        "pob_code": four_code,
+        "enemy_tier": "none",
+        "config_inputs": {"multiplierPoisonAppliedRecently": 10},
+    }));
+    assert_eq!(edited_up, ten);
+    let edited_zero = calculate(&json!({
+        "pob_code": four_code,
+        "enemy_tier": "none",
+        "config_inputs": {"multiplierPoisonAppliedRecently": 0},
+    }));
+    assert_eq!(stat(&edited_zero, "PoisonDuration"), d0);
+}

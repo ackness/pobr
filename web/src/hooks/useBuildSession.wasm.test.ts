@@ -48,7 +48,7 @@ const currentBuilds = new URL('../../../examples/reference-builds/current/builds
 async function currentBuildFolders() {
   const fixtures = (await readdir(currentBuilds, { withFileTypes: true }))
     .filter(entry => entry.isDirectory()).map(entry => entry.name).sort();
-  expect(fixtures).toHaveLength(28);
+  expect(fixtures).toHaveLength(32);
   return fixtures;
 }
 const stat = (response: CalculateBuildResponse, id: string) => response.stats.find(row => row.id === id)?.value;

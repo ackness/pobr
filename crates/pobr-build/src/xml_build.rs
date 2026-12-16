@@ -207,7 +207,7 @@ pub(crate) fn import_build_with_classes(
     } = parse_passive_overrides(xml)?;
     let radius_jewels = parse_radius_jewels(xml, &allocated_set)?;
     let socket_texts = parse_raw_item_texts(xml)?;
-    let granted_socket_jewels = parse_socket_node_items(xml)?
+    let mut granted_socket_jewels: Vec<_> = parse_socket_node_items(xml)?
         .into_iter()
         .filter(|socket| !allocated_set.contains(&socket.node))
         .filter_map(|socket| {
@@ -216,6 +216,7 @@ pub(crate) fn import_build_with_classes(
             Some((socket.node, item, socket.radius(text)))
         })
         .collect();
+    granted_socket_jewels.sort_by_key(|(node, _, _)| *node);
     // Inactive weapon sets' weapons: a group bound to one of those sets uses them.
     let mut inactive_weapons = BTreeMap::new();
     let mut inactive_weapon_set_nodes = BTreeMap::new();
@@ -1065,11 +1066,13 @@ fn parse_items_and_slots(
     out.sort_by_key(|(slot, _)| slot.id());
 
     // Tree jewels live in `<Tree><Spec><Sockets><Socket nodeId itemId/>` (not ItemSet),
-    // collected separately; only jewels in an allocated socket node are kept. By item
-    // id, so one item is one jewel and the order is deterministic; an item in both
-    // places counts as the tree's.
+    // collected per allocated passive socket (matching PoB2 `CalcSetup.lua` and
+    // `parse_raw_items_view`: distinct sockets sharing a template `itemId` each count).
+    // Equipment jewels stay deduplicated by item id before tree jewels; an item
+    // referenced by both an equipment slot and an allocated tree socket counts as the tree's.
     let socket_items = parse_socket_node_items(xml)?;
-    let mut all_jewels: BTreeMap<u32, JewelSocket> = jewel_ids.into_iter().collect();
+    let mut tree_sockets: BTreeMap<u32, u32> = BTreeMap::new();
+    let mut tree_item_ids: HashSet<u32> = HashSet::new();
     for SocketItem {
         node,
         item: item_id,
@@ -1081,14 +1084,24 @@ fn parse_items_and_slots(
                 .entry(item_id)
                 .or_default()
                 .push(format!("socket:{node}"));
-            all_jewels.insert(item_id, JewelSocket::Node(node));
+            tree_sockets.insert(node, item_id);
+            tree_item_ids.insert(item_id);
         }
     }
 
-    let jewels: Vec<(JewelSocket, Item)> = all_jewels
-        .iter()
-        .filter_map(|(id, socket)| Some((*socket, items.get(id).cloned()?)))
+    let equipment_jewels: BTreeMap<u32, JewelSocket> = jewel_ids
+        .into_iter()
+        .filter(|(id, _)| !tree_item_ids.contains(id))
         .collect();
+    let mut jewels: Vec<(JewelSocket, Item)> = equipment_jewels
+        .into_iter()
+        .filter_map(|(id, socket)| Some((socket, items.get(&id).cloned()?)))
+        .collect();
+    jewels.extend(
+        tree_sockets
+            .into_iter()
+            .filter_map(|(node, id)| Some((JewelSocket::Node(node), items.get(&id).cloned()?))),
+    );
     let flask_charms: Vec<(String, Item)> = flask_charm_ids
         .iter()
         .filter_map(|(slot, id)| Some((slot.clone(), items.get(id).cloned()?)))
@@ -3086,5 +3099,74 @@ Iron Ring
             !build.config.conditions.contains_key("EnemyChilled"),
             "an ordinary condition should not be backfilled with a default when omitted"
         );
+    }
+
+    #[test]
+    fn jewel_order_places_equipment_before_node_sorted_tree_jewels() {
+        // Pool itemId order (1 -> node 54127, 2 -> equipment, 3 -> node 23788) differs
+        // from passive node order. Direct import must match materialized requests:
+        // equipment jewels first, then tree jewels sorted by ascending socket nodeId.
+        let xml = r#"<?xml version="1.0"?>
+<PathOfBuilding2>
+    <Build level="90" className="Mercenary"/>
+    <Tree activeSpec="1">
+        <Spec nodes="15438,23788,54127">
+            <Sockets>
+                <Socket nodeId="54127" itemId="1"/>
+                <Socket nodeId="23788" itemId="3"/>
+                <Socket nodeId="15438" itemId="3"/>
+                <Socket nodeId="46882" itemId="4"/>
+                <Socket nodeId="2491" itemId="5"/>
+            </Sockets>
+        </Spec>
+    </Tree>
+    <Items activeItemSet="1">
+        <Item id="1">Rarity: MAGIC
+Late Socket Jewel
+Ruby
+Implicits: 0
++10 to maximum Life</Item>
+        <Item id="2">Rarity: MAGIC
+Equipment Socket Jewel
+Ruby
+Implicits: 0
++11 to maximum Life</Item>
+        <Item id="3">Rarity: MAGIC
+Early Socket Jewel
+Ruby
+Implicits: 0
++12 to maximum Life</Item>
+        <Item id="4">Rarity: MAGIC
+Unallocated Late Jewel
+Ruby
+Implicits: 0
++13 to maximum Life</Item>
+        <Item id="5">Rarity: MAGIC
+Unallocated Early Jewel
+Ruby
+Implicits: 0
++14 to maximum Life</Item>
+        <ItemSet id="1">
+            <Slot name="Belt Abyssal Socket 1" itemId="2"/>
+        </ItemSet>
+    </Items>
+</PathOfBuilding2>"#;
+        let build = parse_build(xml).expect("parse");
+        let sockets: Vec<JewelSocket> = build.jewels.iter().map(|(s, _)| *s).collect();
+        assert_eq!(
+            sockets,
+            vec![
+                JewelSocket::Equipment,
+                JewelSocket::Node(15438),
+                JewelSocket::Node(23788),
+                JewelSocket::Node(54127),
+            ]
+        );
+        let granted_nodes: Vec<u32> = build
+            .granted_socket_jewels
+            .iter()
+            .map(|(node, _, _)| *node)
+            .collect();
+        assert_eq!(granted_nodes, vec![2491, 46882]);
     }
 }

@@ -727,6 +727,7 @@ fn check_formula(
             "vs_evasion" => (previous * 1.25 / (previous + operand * 0.3)).clamp(0.05, 1.0) * 100.0,
             "enemy_block" => previous * (1.0 - operand / 100.0),
             "round" => previous.round(),
+            "truncate" => previous.trunc(),
             "more" | "action_speed" => previous * operand,
             "added_time" => 1.0 / (1.0 / previous + operand),
             "cap" | "cooldown_cap" | "server_tick_cap" => {
@@ -831,6 +832,20 @@ fn check_formula(
             "dot_dps" => {
                 assert!(matches_shown("TotalDotDPS", operand), "{at}: dot dps");
                 previous + operand
+            }
+            "culling_strike" => {
+                assert!(
+                    matches_shown("CullMultiplier", operand),
+                    "{at}: cull multiplier"
+                );
+                previous * operand
+            }
+            "enemy_life_reservation" => {
+                assert!(
+                    matches_shown("ReservationDpsMultiplier", operand),
+                    "{at}: reservation multiplier"
+                );
+                previous * operand
             }
             // Two weapon passes: each hand's own steps end at the value
             // merged here.
@@ -1667,6 +1682,122 @@ fn breakdowns_merge_two_weapon_passes_and_show_the_reload() {
                 > 0.0
         );
     }
+}
+
+#[test]
+fn shared_fire_resistance_breakdown_matches_formula() {
+    ensure_data();
+    let request = serde_json::json!({
+        "character": { "class_name": "Warrior", "ascendancy_name": "Smith of Kitava", "level": 89 },
+        "extra_modifiers": [
+            "Modifiers to Fire Resistance also grant Cold and Lightning Resistance at 50% of their value",
+            "Modifiers to Maximum Fire Resistance also grant Maximum Cold and Lightning Resistance",
+            "+200% to Fire Resistance",
+            "+93% to Fire Resistance",
+            "+5% to Maximum Fire Resistance",
+            "+3% to all Elemental Resistances",
+            "+15% to Cold Resistance",
+            "+34% to Lightning Resistance",
+        ],
+        "breakdowns": [
+            "FireResist",
+            "ColdResist",
+            "LightningResist",
+            "ColdResistMax",
+            "LightningResistMax",
+        ],
+    });
+    let json: Value = serde_json::from_str(
+        &pobr_wasm::calculate_build_json(&request.to_string()).expect("calculate"),
+    )
+    .expect("valid json");
+    let stats = json["stats"].as_array().unwrap();
+    let mut tally = FormulaTally::default();
+    for stat in ["FireResist", "ColdResist", "LightningResist"] {
+        let shown = stats.iter().find(|s| s["id"] == stat).unwrap()["value"]
+            .as_f64()
+            .unwrap();
+        let breakdown = &json["breakdowns"][stat];
+        check_formula(
+            "smith of kitava",
+            stat,
+            breakdown,
+            shown,
+            Some(stats),
+            &mut tally,
+        );
+        let active_base: f64 = breakdown["mods"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|m| m["active"] == true && m["mod_type"] == "BASE")
+            .filter_map(|m| m["value"].as_f64())
+            .sum();
+        assert!(
+            close(active_base, breakdown["base_total"].as_f64().unwrap()),
+            "{stat}: active BASE rows {active_base} != base_total {}",
+            breakdown["base_total"]
+        );
+    }
+    assert!(
+        tally.ops.contains("truncate"),
+        "fractional shared resistance should record a truncate step: {:?}",
+        tally.ops
+    );
+    for max_stat in ["ColdResistMax", "LightningResistMax"] {
+        let sources = json["breakdowns"][max_stat]["sources"].as_array().unwrap();
+        assert!(
+            sources
+                .iter()
+                .any(|g| g["name"] == "MaximumFireResistanceAlsoGrantsColdAndLightning"),
+            "{max_stat}: missing Forged in Flame source group: {sources:?}"
+        );
+    }
+}
+
+#[test]
+fn combined_dps_breakdown_explains_culling_and_enemy_life_reservation() {
+    ensure_data();
+    let request = serde_json::json!({
+        "character": { "class_name": "Mercenary", "ascendancy_name": "Witchhunter", "level": 96 },
+        "socket_groups": [{ "gems": [{ "skill_id": "LightningWarpPlayer", "level": 20 }] }],
+        "extra_modifiers": [
+            "Culling Strike",
+            "188% increased Culling Strike Threshold",
+            "Enemies in your Presence have at least 10% of Life Reserved",
+        ],
+        "config_inputs": { "conditionEnemyInPresence": true },
+        "breakdowns": ["CombinedDPS", "TotalDPS"],
+    });
+    let json: Value = serde_json::from_str(
+        &pobr_wasm::calculate_build_json(&request.to_string()).expect("calculate"),
+    )
+    .expect("valid json");
+    let stats = json["stats"].as_array().unwrap();
+    let shown = stats.iter().find(|s| s["id"] == "CombinedDPS").unwrap()["value"]
+        .as_f64()
+        .unwrap();
+    assert!(shown > 0.0);
+    let breakdown = &json["breakdowns"]["CombinedDPS"];
+    let mut tally = FormulaTally::default();
+    check_formula(
+        "witchhunter cull + reservation",
+        "CombinedDPS",
+        breakdown,
+        shown,
+        Some(stats),
+        &mut tally,
+    );
+    assert!(
+        tally.ops.contains("culling_strike"),
+        "CombinedDPS should explain culling via culling_strike: {:?}",
+        tally.ops
+    );
+    assert!(
+        tally.ops.contains("enemy_life_reservation"),
+        "CombinedDPS should explain enemy Life reservation via enemy_life_reservation: {:?}",
+        tally.ops
+    );
 }
 
 #[test]

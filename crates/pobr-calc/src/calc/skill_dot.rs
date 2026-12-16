@@ -140,15 +140,28 @@ impl SkillDotTerms {
         steps.finish(round(self.total_dot_dps))
     }
 
-    /// Hit damage per second plus all damage over time.
+    /// Hit damage per second plus all damage over time, scaled by Culling
+    /// Strike and minimum enemy Life reservation when active.
     pub fn combined_formula(&self) -> StatFormula {
         let mut steps = FormulaBuilder::default();
         if self.base_dps != 0.0 {
             steps.set(FormulaOp::HitDps, self.base_dps, self.base_dps);
         }
         steps.add(FormulaOp::DotDps, self.total_dot_dps);
-        steps.more(self.cull_multiplier);
-        steps.more(self.reservation_multiplier);
+        if self.cull_multiplier != 1.0 {
+            steps.set(
+                FormulaOp::CullingStrike,
+                self.cull_multiplier,
+                steps.current() * self.cull_multiplier,
+            );
+        }
+        if self.reservation_multiplier != 1.0 {
+            steps.set(
+                FormulaOp::EnemyLifeReservation,
+                self.reservation_multiplier,
+                steps.current() * self.reservation_multiplier,
+            );
+        }
         steps.finish(round(self.combined_dps))
     }
 }
@@ -926,5 +939,43 @@ mod tests {
             enemy.add_mod(Modifier::flag(flag));
             assert_eq!(cull_threshold_percent(&db, &enemy, &cfg), Some(expected));
         }
+    }
+
+    #[test]
+    fn combined_formula_uses_dedicated_cull_and_reservation_steps() {
+        let db = db_with(vec![
+            Modifier::flag("CanCull"),
+            Modifier::number("CullPercent", ModType::Inc, 188.0),
+        ]);
+        let mut enemy = ModDb::new();
+        enemy.add_mod(Modifier::flag("Condition:Unique"));
+        enemy.add_mod(Modifier::number(
+            "LifeReservationPercent",
+            ModType::Base,
+            10.0,
+        ));
+        let cfg = CalcConfig::spell().with_mode_effective(true);
+        let inputs = SkillDotInputs {
+            base_dps: 200.0,
+            ignite_dps: 50.0,
+            ..Default::default()
+        };
+        let terms = skill_dot_terms(&db, &enemy, &cfg, &inputs);
+        let formula = terms.combined_formula();
+        assert_eq!(
+            formula.steps.iter().map(|s| s.op).collect::<Vec<_>>(),
+            [
+                FormulaOp::HitDps,
+                FormulaOp::DotDps,
+                FormulaOp::CullingStrike,
+                FormulaOp::EnemyLifeReservation,
+            ]
+        );
+        // Unique threshold 5% * (1 + 1.88) = 14.4% -> 100 / 85.6; reservation 10% -> 100 / 90.
+        let expected_cull = 100.0 / 85.6;
+        let expected_res = 100.0 / 90.0;
+        assert!((formula.steps[2].operand - expected_cull).abs() < 1e-12);
+        assert!((formula.steps[3].operand - expected_res).abs() < 1e-12);
+        assert!((formula.value - round(250.0 * expected_cull * expected_res)).abs() < 1e-9);
     }
 }

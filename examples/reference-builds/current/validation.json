@@ -1,17 +1,19 @@
 {
-  "validated_at": "2026-12-16T04:03:27+00:00",
+  "validated_at": "2026-12-16T05:38:00+00:00",
   "valid": true,
-  "classes": 7,
-  "ascendancies": 13,
-  "build_codes": 28,
-  "distinct_code_hashes": 28,
+  "classes": 9,
+  "ascendancies": 17,
+  "build_codes": 32,
+  "distinct_code_hashes": 32,
   "per_class": {
     "Duelist": 9,
     "Huntress": 2,
-    "Mercenary": 1,
+    "Mercenary": 3,
     "Monk": 6,
+    "Ranger": 1,
     "Shadow": 6,
     "Sorceress": 2,
+    "Warrior": 1,
     "Witch": 2
   },
   "per_ascendancy": {
@@ -25,9 +27,13 @@
     "Lich": 1,
     "Martial Artist": 1,
     "Master at Arms": 5,
+    "Pathfinder": 1,
     "Ritualist": 1,
+    "Smith of Kitava": 1,
     "Spirit Walker": 1,
-    "Stormweaver": 1
+    "Stormweaver": 1,
+    "Tactician": 1,
+    "Witchhunter": 1
   },
   "checks": [
     "user-collected Conquerors of Wraeclast season 1.0 builds plus publicly shared pobb.in/maxroll.gg 1_0 PoB2 codes",

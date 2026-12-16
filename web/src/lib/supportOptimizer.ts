@@ -239,7 +239,11 @@ export function applySupportPlan(groups: SocketGroupInput[], groupIndex: number,
     ? { ...group, gems: candidate.gems, main_active_skill: candidate.main_active_skill } : group) : groups;
 }
 
-const keyOf = (supports: GemInput[]) => supports.map(gem => `${gem.skill_id}:${gem.level}:${gem.quality}:${gem.stat_set_index ?? 1}`).sort().join('|');
+const keyOf = (supports: GemInput[]) => supports.map(gem => {
+  const entries = gem.stat_set_indexes ? Object.entries(gem.stat_set_indexes).sort(([a], [b]) => a.localeCompare(b)) : [];
+  const perEffect = entries.length ? `:${entries.map(([effect, index]) => `${effect}=${index}`).join(',')}` : '';
+  return `${gem.skill_id}:${gem.level}:${gem.quality}:${gem.stat_set_index ?? 1}${perEffect}`;
+}).sort().join('|');
 
 /** Every eligible support gets an individual probe. A bounded beam then explores combinations,
  * retaining the current set and neutral candidates so replacements and pair interactions can win.

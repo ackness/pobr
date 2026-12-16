@@ -36,6 +36,7 @@ pub struct XmlGem {
     pub level: u32,
     pub quality: u32,
     pub stat_set_index: Option<u32>,
+    pub stat_set_indexes: BTreeMap<String, u32>,
     pub name_spec: Option<String>,
     pub corrupted: bool,
     /// The monster a minion gem summons (`skillMinion`).
@@ -336,13 +337,31 @@ pub(crate) fn write_build_xml_with_spec_identity(
             if let Some(index) = gem.minion_skill {
                 w!(w, r#" skillMinionSkill="{index}""#);
             }
-            wln!(
-                w,
-                r#" level="{}" quality="{}" enabled="{}"/>"#,
-                gem.level,
-                gem.quality,
-                gem.enabled
-            );
+            if gem.stat_set_indexes.is_empty() {
+                wln!(
+                    w,
+                    r#" level="{}" quality="{}" enabled="{}"/>"#,
+                    gem.level,
+                    gem.quality,
+                    gem.enabled
+                );
+            } else {
+                wln!(
+                    w,
+                    r#" level="{}" quality="{}" enabled="{}">"#,
+                    gem.level,
+                    gem.quality,
+                    gem.enabled
+                );
+                for (effect, index) in &gem.stat_set_indexes {
+                    wln!(
+                        w,
+                        r#"          <StatSetIndex grantedEffect="{}" index="{index}"/>"#,
+                        esc_attr(effect)
+                    );
+                }
+                wln!(w, "        </Gem>");
+            }
         }
         wln!(w, "      </Skill>");
     }

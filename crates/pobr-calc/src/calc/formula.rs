@@ -49,6 +49,8 @@ pub enum FormulaOp {
     FlatAfter,
     /// Rounds to a whole number.
     Round,
+    /// Truncates toward zero to a whole number.
+    Truncate,
     /// Multiplies by the chance to hit, `operand` percent.
     HitChance,
     /// Lucky: the better of `operand` rolls, `1 - (1 - chance)^2`.
@@ -100,6 +102,10 @@ pub enum FormulaOp {
     HitDps,
     /// Adds `operand` damage over time per second.
     DotDps,
+    /// Multiplies by `operand`, the Culling Strike DPS multiplier (`100 / (100 - threshold)`).
+    CullingStrike,
+    /// Multiplies by `operand`, the minimum enemy Life reservation DPS multiplier (`100 / (100 - reserved)`).
+    EnemyLifeReservation,
     /// Starts from the hit that applies the ailment, `operand`.
     AilmentSource,
     /// One instance deals `operand` percent of that hit per second.
@@ -189,6 +195,7 @@ impl FormulaOp {
             Self::SlotScaled => "slot_scaled",
             Self::FlatAfter => "flat_after",
             Self::Round => "round",
+            Self::Truncate => "truncate",
             Self::HitChance => "hit_chance",
             Self::Lucky => "lucky",
             Self::Bifurcate => "bifurcate",
@@ -213,6 +220,8 @@ impl FormulaOp {
             Self::BleedDps => "bleed_dps",
             Self::HitDps => "hit_dps",
             Self::DotDps => "dot_dps",
+            Self::CullingStrike => "culling_strike",
+            Self::EnemyLifeReservation => "enemy_life_reservation",
             Self::AilmentSource => "ailment_source",
             Self::PerSecond => "per_second",
             Self::ActiveStacks => "active_stacks",

@@ -279,6 +279,18 @@ pub(crate) fn resolve_config_with_rules(
     poe_1_0: bool,
 ) -> ResolvedConfig {
     let mut config = build.config.clone();
+    // Mirror `xml_build::apply_fallback_config_input`: every numeric
+    // `multiplier<X>` raw input updates `config.multipliers[X]` so materialized
+    // JSON requests (without `pob_code`) and `config_inputs` edits on top of an
+    // imported build agree with direct XML calculation.
+    for (key, value) in &config.raw_inputs.values {
+        if let Some(var) = key.strip_prefix("multiplier")
+            && !var.is_empty()
+            && let ConfigInputValue::Number(number) = value
+        {
+            config.multipliers.insert(var.to_string(), *number);
+        }
+    }
     config.global_modifier_texts = effective_global_modifier_texts(&build.config, poe_1_0);
     apply_remnant_inputs(&mut config);
     resolve_volatility_inputs(&mut config);
@@ -759,6 +771,34 @@ mod tests {
             "when omitted, keeps the existing fallback chain"
         );
         assert_eq!(omitted.config.campaign_progress, None);
+    }
+
+    #[test]
+    fn multiplier_raw_inputs_populate_and_override_multipliers() {
+        let mut build = build_with_inputs(RawConfigInputs::new().with(
+            "multiplierPoisonAppliedRecently",
+            ConfigInputValue::Number(10.0),
+        ));
+        let resolved = resolve_config(&build, None);
+        assert_eq!(
+            resolved.config.multipliers.get("PoisonAppliedRecently"),
+            Some(&10.0)
+        );
+
+        // Editing raw_inputs on top of an imported multiplier replaces the old value.
+        build
+            .config
+            .multipliers
+            .insert("PoisonAppliedRecently".into(), 10.0);
+        build.config.raw_inputs.values.insert(
+            "multiplierPoisonAppliedRecently".into(),
+            ConfigInputValue::Number(4.0),
+        );
+        let edited = resolve_config(&build, None);
+        assert_eq!(
+            edited.config.multipliers.get("PoisonAppliedRecently"),
+            Some(&4.0)
+        );
     }
 }
 
