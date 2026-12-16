@@ -383,13 +383,11 @@ pub(crate) fn run_spectres(
 
 pub(crate) fn run_granted_effect_minions(
     facts: &mut VerifiedFacts,
-    codec: &CodecArgs,
-    mode: AdapterMode,
+    policy_path: &Path,
+    minions_bytes: &[u8],
 ) -> Result<DomainOutput, String> {
     facts.ensure_tables(&minion_links::TABLES)?;
-    let mut coverage = Coverage::new(mode, "granted-effect-minions");
-    let mut converted = minion_links::convert(facts, codec, &mut coverage)?;
-    let (issue_count, issue_kinds) = finish_coverage(coverage, &mut converted.receipt)?;
+    let converted = minion_links::convert(facts, policy_path, minions_bytes)?;
     let files = converted
         .overlay
         .into_iter()
@@ -397,8 +395,8 @@ pub(crate) fn run_granted_effect_minions(
         .collect();
     Ok(DomainOutput {
         files,
-        issue_count,
-        issue_kinds,
+        issue_count: 0,
+        issue_kinds: BTreeSet::new(),
     })
 }
 

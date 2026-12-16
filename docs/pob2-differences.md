@@ -25,6 +25,7 @@
 - `overlay/item_granted_skills.json`、`boss_poise_thresholds.json` 和 `totem_varieties.json` 均由 `tools/pobr-pack` 直接从目标事实生成：其中 `overlay/item_granted_skills.json` 从 `ItemInherentSkills.NoReservation` 生成免保留基底，并经 `ModGrantedSkills` → `SkillGems` → `GemEffects` → `GrantedEffects` 解析策展传奇变体（仅在 `rules/policies/item-granted-skills.json` 保留客户端无表可查的传奇名/基底与旧导出别名），已退出 `rules/engine/` 0.5.5.5 冻结快照；Boss 选择仍是显式模型（[授予技能契约](https://github.com/ackness/repoe/blob/master/tools/pobr-data-adapter/docs/ordinary-item-grants.md)）。
 - `overlay/mod_scalability.json` 由 `tools/pobr-pack` 直接从 `Stats.IsScalable` 与 `stat_descriptions.csd` 投影生成（用于催化剂词条反推与 tier 展示），已退出 `compat_seed` 冻结透传。
 - `base/game_constants.json` 与 `base/character_constants.json` 由 `tools/pobr-pack` 直接从目标 `GameConstants`（36 项，含 5 项非伤害异常基础持续时间）与 `Metadata/Characters/Character.ot`（14 项）叠加 `rules/policies/runtime-constants.json` 中 PoBR 自有公式/引擎/怪物默认值组装生成，已完全退出 `compat_seed/manifest.json` 重放。
+- `overlay/minions.json`（41 召唤物）、`overlay/spectres.json`（609 灵体）与 `overlay/granted_effect_minions.json`（全量目标 `GrantedEffects.IgnoreMinionTypes` + 40 条技能→召唤物链接）的数值、技能表、标签、抗性、保留、分类、武器与 `ignore_minion_types` 均由 `tools/pobr-pack` 直接从客户端 `facts` 投影生成，仅在 `rules/policies/actors-{minions,spectres,minion-links}.json` 保留策展成员名单、历史 `mod_list`、`spawn_location` 与技能链接，三者均已退出 `compat_seed` 重放。
 
 ### 冻结输入与退出顺序
 
@@ -47,7 +48,7 @@
 | 4 | `base/enemy_presets.json`（冻结，由 PoB2 常量迁移） | 敌人预设 | PoBR：移入自有模拟预设；数值部分可由 RePoE 从客户端常量生成（原 `base/base_player_mods.json` 无生产消费者已移除） |
 | 5 | `overlay-common/buff_definitions.json`、`overlay/curse_priority.json`（冻结） | 光环、buff 与诅咒的生效和选择 | PoBR：自有 Rust buff 规则，或由 RePoE 生成客户端 `BuffDefinitions` 事实；诅咒优先级同理 |
 | 6 | `overlay-common/high_precision_mods.json`（冻结） | 词条汇总数值精度 | PoBR 自有规则（原 `overlay/mod_scalability.json` 已由 `tools/pobr-pack` 改从客户端 `Stats.IsScalable` 与 `stat_descriptions.csd` 生成并退出 `compat_seed`） |
-| 7 | `overlay/minions.json`、`overlay/spectres.json` 的目录成员、effect→variety aliases、限制与装备关系（重放 + 自有 1.0 策展增补） | 召唤生物与灵体的选择 | PoBR／RePoE：actor 数值与技能列表已按 `facts` 投影；`rules/policies/actors-minions.json` 与 `actors-minion-links.json` 支持按 `curated_additions` 增补 1.0 新增召唤物与技能链接（如 Werewolf Pack、Skittering Stone 等 9 个召唤物）；灵体目录与旧版兼容成员仍待独立依据 |
+| 7 | `rules/policies/actors-{minions,spectres,minion-links}.json` 的策展成员、历史 `mod_list`、限制、灵体 `spawn_location` 与技能→召唤物链接（已退出 `compat_seed` 重放） | 召唤生物与灵体的选择 | PoBR／RePoE：数值、技能列表、分类、武器与全量 `ignore_minion_types` 均直接按 `facts` 投影，`overlay/{minions,spectres,granted_effect_minions}.json` 已完全停止读取 `compat_seed`；扩展新召唤物/灵体目录与替换历史 `mod_list` 仍需独立客户端或实测依据 |
 | 8 | `overlay/uniques.json`（兼容底表 + `facts` 查表投影） | 传奇的词缀归属、roll 与变体；导入的物品原文不经它 | `pobr-pack` 已直接从目标 `facts` + CSD 投影 3 件查表钻石珠宝（`From Nothing`、`Pale Sovereign's Demand`、`Prism of Belief`，含 `UniqueJewelLimits`、半径与全部变体）；其余 435 件仍保留 `compat_seed` 兼容底表，剩余 10 件缺失 1.0/深渊传奇因客户端无服务端 `Unique -> Base/Mods/Rolls` 装配表，需上游官方 Trade API 快照与独立策展 |
 | 9 | `overlay/trade_catalog.json`（冻结） | 无：只用于交易与打造界面 | RePoE／`pobr-pack`：从客户端 Mods／BaseItemTypes 与 crafting 事实生成（原 `overlay/trade_stat_map.json` 无生产消费者已移除） |
 
