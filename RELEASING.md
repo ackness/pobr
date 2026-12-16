@@ -10,8 +10,8 @@ CI 与 release workflow 的机制见[开发工作流](docs/development-workflow.
 
 | 动作 | PR 改什么 | 合并后 |
 | --- | --- | --- |
-| 换数据（§1–§3） | `pipeline/data.lock.json`；换游戏包时另有按游戏包登记的测试基线，新补丁还有 `data/CURRENT` | master 核实合并证据，不部署 |
-| 发版（§4） | 只改 workspace 版本（`Cargo.toml`、`Cargo.lock`） | 推送 `v0.x.y` tag：完整验证、发布 Release 附件、部署网站 |
+| 换数据（§1–§3） | 先由审阅 PR 更新 `pipeline/data.lock.v3.json`；正式采用 PR 改 `pipeline/data.lock.json`，新补丁另改 `data/CURRENT`，以及实际有变化的 `web/src/lib/configGameRelevance.json`、`examples/output-snapshot.json` | master 核实合并证据，不部署 |
+| 发版（§4） | 只改 workspace 版本（`Cargo.toml`、`Cargo.lock`）与 `CHANGELOG.md` 本版一节 | 推送 `v0.x.y` tag：完整验证、发布 Release 附件、部署网站 |
 
 发版带上 master 当时已有的全部数据与代码；数据 bump PR 里不升版本。
 
@@ -107,105 +107,42 @@ mise run ci-status --branch chore/data-adopt-<patch>-<n>
 
 ## 已知目标的本地回放
 
-本节是固定历史目标（`0.5.5.5`）的本地回放脚本，不代表当前活动数据或引擎版本；当前目标始终以 `data/CURRENT`、`pipeline/data.lock.json`、`Cargo.toml` 和 `git tag` 为准。
+本节用于在隔离目录复现当前活动 v3 目标（例如 `poe2 / 1.0.0.4.3 / international`，以 `pipeline/data.lock.json` 与 `pipeline/data.lock.v3.json` 实际内容为准）的端到端编译、显示审计与 L2 验证，不改活动锁、不切换默认数据，也不触发发布或部署。
 
-用已发布的 `poe2 / 0.5.5.5 / international` 验证三仓库的 build → staging → bump/install → L2，
-不采用新数据。游戏声明为 RePoE `release/0.5.5.5-3`，语言配置为翻译库 `release/0.5.5.5-4.json`；
-PoBR 起始锁须仍引用对应 Release。发布规则仍见 [§1](#1-新游戏补丁owner-先发布) 和两个 owner 的发布文档。
-
-每轮使用三个固定 revision 的干净 worktree，记录各自 `HEAD`、tree 与 mise 工具版本；新 worktree 先 `mise trust`。
-按[本地复用](docs/development-workflow.md#本地复用)复用编译缓存，各树保留自己的可写 target。
-下面的路径变量须改成这三个 worktree 的绝对路径；默认 release 输出必须尚不存在。不要复用已完成的回放目录。
+每轮使用干净 worktree，记录 `HEAD`、tree 与 mise 工具版本；新 worktree 先执行 `mise trust`。按[本地复用](docs/development-workflow.md#本地复用)复用编译缓存，各树保留自己的可写 `target/`。输出目录必须位于本 worktree 的 `.cache/` 下且尚不存在，不要复用已完成的回放目录。
 
 ```sh
 set -eu
-REPOE_WT=/absolute/path/to/repoe-worktree
-LOCALE_WT=/absolute/path/to/locale-worktree
-POBR_WT=/absolute/path/to/pobr-worktree
-REPLAY=$(mktemp -d "${TMPDIR:-/tmp}/pobr-replay.XXXXXXXX")
-test ! -e "$REPOE_WT/.cache/release"
-test ! -e "$LOCALE_WT/.cache/release"
-mkdir "$REPLAY/data"
-cp "$POBR_WT/pipeline/data.lock.json" "$REPLAY/data.lock.json"
-cp "$POBR_WT/data/CURRENT" "$REPLAY/data/CURRENT"
-cp -R "$POBR_WT/data/overlay-common" "$REPLAY/data/overlay-common"
+REPLAY_A=".cache/replay-v3-a-$(date +%Y%m%d%H%M%S)"
+REPLAY_B=".cache/replay-v3-b-$(date +%Y%m%d%H%M%S)"
+
+# 1. 准备编译器与当前源码对应的 WASM 绑定（严格显示审计依赖 WASM 绑定）
+mise exec -- cargo build --locked --release -p pobr-pack
+mise exec -- node web/scripts/build-wasm.mjs
+
+# 2. 对审阅锁或当前生产锁执行隔离严格回放（可传 --offline 仅用已验证下载缓存）
+mise exec -- python3 -B -m devtools patch:sync \
+  --lock pipeline/data.lock.v3.json --fetch --strict --verify-display --verify-l2 \
+  --out "$REPLAY_A"
+mise run data:check
+
+# 3. 可选：核对上游 owner 仓的本地 dry-run 构建（不发布、不推送 tag）
+#    - RePoE：在独立 repoe worktree 按其 RELEASING.md 运行 facts 导出与校验
+#    - poe2-zh-cn-stats：在独立翻译库 worktree 运行 mise run check / locale 构建核对
+
+# 4. 可选：在固定代码／工具／输入下跑第二轮离线回放，核对确定性
+mise exec -- python3 -B -m devtools patch:sync \
+  --lock pipeline/data.lock.v3.json --offline --strict --verify-display --verify-l2 \
+  --out "$REPLAY_B"
+diff -rq "$REPLAY_A/data" "$REPLAY_B/data"
+diff -rq "$REPLAY_A/web-pack" "$REPLAY_B/web-pack"
+diff -u "$REPLAY_A/configGameRelevance.json" "$REPLAY_B/configGameRelevance.json"
 ```
 
-输入只从固定 Git 对象、不可变 Release 或已核对的同源缓存取得。下面的 `--fetch` 获取缺失的 owner 输入；
-PoBR prepare 默认下载缺失的锁定归档。也可普通复制已有缓存条目：RePoE 的 Release 输入放在
-`$REPOE_WT/.cache/release/inputs/downloads/<sha256>`，pin 来自所选声明的 `inputs.lock.json`；
-PoBR 的游戏／语言 ZIP 和 `test_fixtures` 归档放在 `--cache` 指定目录下的 `<sha256>`，pin 来自起始锁。
-build/prepare 都重新校验 bytes、SHA-256、manifest 和目标；不能只凭文件名认定缓存可信。
-准备好这三份 PoBR 归档后可给 prepare 加 `--offline`，但 publication preflight 仍读取远端元数据，
-所以整条流程不承诺离线。RePoE Python 环境按其 AGENTS 配置，已有 venv 可只读复用，不必同步环境。
-
-```sh
-(cd "$REPOE_WT" && mise run release:build -- --config release/0.5.5.5-3 --fetch --check)
-(cd "$LOCALE_WT" && mise run release:build -- --config release/0.5.5.5-4.json --fetch --check)
-(cd "$POBR_WT" && mise exec -- python3 -B -m pipeline.runtime.build_data \
-  --lock "$REPLAY/data.lock.json" --cache "$REPLAY/cache" \
-  --install "$REPLAY/data" --out "$REPLAY/old-prepared")
-env -u POBR_DATA_VERSION \
-  POBR_DATA_ROOT="$REPLAY/data" POBR_SNAPSHOT_LOCK="$REPLAY/data.lock.json" \
-  POBR_OUTPUT_SNAPSHOT="$POBR_WT/examples/output-snapshot.json" \
-  POBR_SNAPSHOT_REPORT="$REPLAY/old-l2.json" \
-  mise -C "$POBR_WT" run snapshot:report
-```
-
-这四步须以 0 退出，旧快照须真正安装，才能把 bump 的成员与 L2 报告作为比较证据。接着分别运行公开发布 dry-run，
-保留完整日志和退出码；下面只接受退出码 1，仍须核对日志中的**全部拒绝原因**，任何额外错误都先停下排查：
-
-```sh
-if (cd "$REPOE_WT" && mise run release:publish -- \
-  --config release/0.5.5.5-3 --dry-run --reuse) >"$REPLAY/game-publish.log" 2>&1; then
-  cat "$REPLAY/game-publish.log"; echo "unexpected publish preflight success" >&2; exit 1
-else
-  status=$?; cat "$REPLAY/game-publish.log"; test "$status" -eq 1
-fi
-if (cd "$LOCALE_WT" && mise run release:publish -- \
-  --config release/0.5.5.5-4.json --dry-run --reuse) >"$REPLAY/locale-publish.log" 2>&1; then
-  cat "$REPLAY/locale-publish.log"; echo "unexpected publish preflight success" >&2; exit 1
-else
-  status=$?; cat "$REPLAY/locale-publish.log"; test "$status" -eq 1
-fi
-```
-
-这组历史配置会成功 staging，然后拒绝发布：游戏声明 `game/0.5.5.5-3`，下一序号已是 `-4`；
-语言声明 `locale/0.5.5.5-4`，下一序号已是 `-5`，且相同内容已发布（日志同时提示配置映射不符、无需重发）。
-远端状态改变或出现其他拒绝时，先解释差异，不能把任意 exit 1 当作预期结果。
-staging 成功不等于 publication preflight 通过；不修改历史声明来争取 exit 0，也不运行日志里打印的发布命令。
-
-将**本轮公开命令**产生的 ZIP、新 receipt 和 SHA256SUMS 普通复制到新镜像，保留原始绑定：
-
-```sh
-GAME_ASSETS="$REPOE_WT/.cache/release/publish/poe2-international-0.5.5.5-3/assets"
-LOCALE_ASSETS="$LOCALE_WT/.cache/release/publish/poe2-international-0.5.5.5-4/assets"
-GAME_MIRROR="$REPLAY/mirror/ackness/repoe/releases/download/local-n4/game-0.5.5.5"
-LOCALE_MIRROR="$REPLAY/mirror/ackness/poe2-zh-cn-stats/releases/download/local-n4/locale-0.5.5.5"
-mkdir -p "$GAME_MIRROR" "$LOCALE_MIRROR"
-cp "$GAME_ASSETS/pobr-game-0.5.5.5.zip" "$GAME_ASSETS/receipt.json" "$GAME_ASSETS/SHA256SUMS" "$GAME_MIRROR/"
-cp "$LOCALE_ASSETS/pobr-locale-0.5.5.5.zip" "$LOCALE_ASSETS/receipt.json" "$LOCALE_ASSETS/SHA256SUMS" "$LOCALE_MIRROR/"
-(cd "$GAME_MIRROR" && shasum -a 256 -c SHA256SUMS)
-(cd "$LOCALE_MIRROR" && shasum -a 256 -c SHA256SUMS)
-POBR_RELEASE_BASE_URL="file://$REPLAY/mirror" POBR_RELEASE_TRANSPORT=https \
-  POBR_DATA_ROOT="$REPLAY/data" mise -C "$POBR_WT" run data:bump -- \
-  repoe local-n4/game-0.5.5.5 locale local-n4/locale-0.5.5.5 \
-  --lock "$REPLAY/data.lock.json" --cache "$REPLAY/cache" --data-root "$REPLAY/data" \
-  >"$REPLAY/bump.json" 2>"$REPLAY/bump.log"
-cat "$REPLAY/bump.json" "$REPLAY/bump.log"
-mise -C "$POBR_WT" run data:check
-```
-
-镜像恰有上述两个目录、各三个附件；`local-n4/*` 只是在本地 URL/副本锁中使用的别名，不是真实 tag，
-不能给新构建配旧的已发布 receipt。`file://` 已在本地环境实测，其他环境先验证传输；必要时用只绑定
-`127.0.0.1` 的本地 HTTP 镜像替换 base URL。不上传附件。
-
-bump 须以 0 退出并实际安装；不可用 `--no-prepare` 代替回放。按 [§2](#2-新游戏补丁pobr-改锁) 检查完整身份／成员／
-`outputs` 结果，`outputs.status = "unavailable"` 仍须排查。保留 build 的 N3 汇总、receipt 中的详情／省略计数及有界值，
-按 [L2 命令](docs/development-workflow.md#l2-输出快照命令) 检查计算差异。这一已知内容回放应保持包字节、全部安装文件、
-runtime/release 身份与 L2 输出不变；新 receipt 如因生产者或路径不同而变化，要逐字段记录，不能重写证据。
-要验证重复性，在固定代码／工具／输入下完整跑两轮，分别重建、staging、安装，并比较 ZIP、receipt、SHA256SUMS、
-锁、安装文件、N3 与 L2。保留两轮目录；不改生产锁／默认数据，不运行真实 tag、push、Release 或部署。
+- `patch:sync --lock ... --strict --verify-display --verify-l2` 不会修改 `pipeline/data.lock.json`、`data/` 或 `web/src/lib/configGameRelevance.json`；输入归档均按锁内 SHA-256 与字节数校验。
+- 回放完成后核对 `$REPLAY_A/build-receipt.json` 中的 `snapshot_manifest`、`runtime_identity`、`release_id`、严格显示审计结果与 L2 报告（可用 `mise exec -- node web/scripts/test-candidate.mjs "$REPLAY_A" --smoke` 追加候选浏览器冒烟）。
+- 若需演练把已准备好的另一份锁在本地原子切换并验证回滚，使用 `mise run data:update --lock <锁> --out .cache/<review>`（见[锁驱动的本地选择](pipeline/runtime/locked-update.md)）。
+- **历史 `0.5.5.x` v2 回放**：`repoe` 主分支已移除旧 `release:build` / `release:publish`，`poe2-zh-cn-stats` 主分支已移除旧 `release/` 目录（仅保留在不可变历史 tag 如 `locale/0.5.5.8-1`，通过其 `mise run release:historical-replay` 回放），且 PoBR 主分支的 `data:bump` 明确拒绝 v3 锁。如需复现历史 `0.5.5.x` v2 链路，须将三个仓库分别检出到对应历史不可变 tag／v2 commit（如 `game/0.5.5.8-1`、`locale/0.5.5.8-1` 与 PoBR 历史 v2 提交）并在独立 worktree 执行，不要在当前 `master` 上运行旧 v2 脚本。
 
 ## 4. 发版上线
 

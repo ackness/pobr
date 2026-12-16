@@ -12,9 +12,11 @@ See the [pipeline guide](../pipeline/README.md) for the source and adoption boun
 | Ignored `<version>/` | Prepared runtime snapshot with a verified manifest |
 
 Prepare the selected combination with `mise run data:prepare`. Under the active
-`pobr-data-lock/v3` lock, this compiles the pinned `facts` and `locale` releases,
-fixed `compat_seed`, and `rules/` via `tools/pobr-pack`, and verifies the locked
-manifest and identities; it does not discover a new upstream release or adopt a candidate.
+`pobr-data-lock/v3` lock, this verifies the pinned external `facts` and `locale` releases
+and fixed `compat_seed`, compiles them with tracked `rules/` via `tools/pobr-pack`, and
+writes the derived manifest and identities into the ignored
+`data/<patch>/generated/prepared-receipt.json`; it does not discover a new upstream release
+or adopt a candidate.
 The [build-data guide](../pipeline/runtime/build-data.md) describes explicit candidate and
 historical-lock preparation. CI prepares only the version that
 [`pipeline/data.lock.json`](../pipeline/data.lock.json) declares; a historical

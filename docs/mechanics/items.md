@@ -49,7 +49,7 @@ Darkness Enthroned 及同类饰品的 `local_item_benefit_socketable_as_if_{body
 
 ## 传奇、珠宝与天赋文本
 
-传奇目录可以检索当前装备、备用武器组、珠宝和本地物品库里的实物。按物品稀有度、名称、基底和原文区分副本，相同副本忽略唯一标识去重。实物直接使用原文中的数值和条件，不从一件成品推算传奇的可调范围或其他版本。内置模板继续通过后端的变体和数值选择器生成；其中 3 件查表钻石珠宝（`From Nothing`、`Pale Sovereign's Demand`、`Prism of Belief`）已由 `tools/pobr-pack` 直接从目标客户端 `facts` 投影至 `overlay/uniques.json`。
+传奇目录可以检索当前装备、备用武器组、珠宝和本地物品库里的实物。按物品稀有度、名称、基底和原文区分副本，相同副本忽略唯一标识去重。实物直接使用原文中的数值和条件，不从一件成品推算传奇的可调范围或其他版本。内置模板继续通过后端的变体和数值选择器生成；其中 3 件查表钻石珠宝（`From Nothing`、`Pale Sovereign's Demand`、`Prism of Belief`）与 `rules/policies/uniques.json` 策展的 10 件 1.0/深渊传奇已由 `tools/pobr-pack` 直接从目标客户端 `facts` 与全局 CSD 投影至 `overlay/uniques.json`（叠加 435 件 `compat_seed` 兼容底表，共 448 件）。
 
 范围珠宝先读生效的半径升级词缀，再读 `Radius:`。两者都缺失时，四种 Time-Lost 基底按 `JewelRadiusImplicit` 使用小型范围，深渊和卡古兰征服词缀使用超大型范围。Controlled Metamorphosis 的环带由词缀单独指定。小型和显著天赋效果的提高与降低按方向相减，随后与适用的全局加成合计并取整。未分配的插槽不生效。
 

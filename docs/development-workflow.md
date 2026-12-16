@@ -293,7 +293,7 @@ WASM 构建记录校验 Rust 源码、共享配置 JSON、manifest/lockfile、JS
 工具版本、相关环境/Cargo 配置，以及绑定哈希与实际 schema。
 输入和产物未变时跳过 wasm-pack，保留原编译 commit 与 dirty 标记；
 缺失、损坏或旧格式记录需要一次正常重建。普通 UI、文档和运行时游戏数据修改不会触发 WASM 重编译；
-PoBR 自有的配置选项 JSON 位于 `crates/pobr-gamedata/src/domains/config_options/`（十四份文件，含 `poe_1_0.json`），编译进引擎，
+PoBR 自有的配置选项 JSON 位于 `crates/pobr-gamedata/src/domains/config_options/`（十五份文件：14 份 `*_config_options.json` 含 `enemy_encounter_config_options.json` 与 `poe_1_0.json`），编译进引擎，
 随 crate 源码一起计入输入，修改或新增会重新构建；
 游戏数据变化仍需 `mise run web sync-data`。
 
@@ -386,8 +386,8 @@ PR 不在 workflow 层过滤文档，以免必需检查永久 pending：只运�
 已准备数据上派生规则的逐字节复现与规则校验、数据兼容、Web 类型/单测/Worker、真实 WASM 契约与打包计算。
 缺少 vendor 的项目会明确跳过，不能将其描述为已验收。
 它不等同于本地 `mise run gate` 的额外 accuracy 报告和全部本地输入。
-自动 PR 的 Web 验证包含 `@smoke`，其中已包含 [data-bump-smoke.spec.ts](../web/e2e/data-bump-smoke.spec.ts)，同一运行不再单独执行第二次。
-master 兜底或手动分支 CI 在生产锁变更或比较范围不明时单跑该用例。标签和夜间 CI 不跑浏览器。
+自动 PR 的 `web-smoke`（3 分片 Playwright `@smoke`）已包含 [data-bump-smoke.spec.ts](../web/e2e/data-bump-smoke.spec.ts)，同一运行不再单独执行第二次。
+`data-smoke` 在 `master` 兜底或分支手动 `workflow_dispatch` 且生产锁变更（或比较范围不明）时单跑该用例。标签和夜间 CI 不跑浏览器。
 全量浏览器矩阵在本地运行，详见[浏览器测试](#浏览器测试)。
 
 默认 Playwright 配置（[playwright.config.ts](../web/playwright.config.ts)）不运行带标签的用例，标签定义在
@@ -429,7 +429,7 @@ worktree 的 Rust `target/` 为空时提示 `mise run warm`。无法廉价修复
 
 `mise run web:e2e` 仍是直接调用 Playwright 的旧入口，不做上述准备检查。
 
-PR 与完整 CI 的 web 作业在作业摘要里打印游戏文本缺译统计（`devtools/translation_coverage.py`）：
+PR 独立 `web` 与完整 CI 的 `web-build` 作业在作业摘要里打印游戏文本缺译统计（`devtools/translation_coverage.py`）：
 每种语言的名词表、词条模板（与英文 stat 描述模板逐字对照）与原生显示文本覆盖率，缺译只报告、不使检查失败；
 读不了的表、语言或快照打印为 `unreadable: <原因>`，脚本仍以 0 退出，CI 步骤另设 `continue-on-error`。缺译在 Web／WASM 中显示英文（`translationFallback.test.ts`、pobr-i18n 渲染测试）。
 
@@ -575,7 +575,7 @@ mise run snapshot:record                    # 同一份比较，审阅后重录�
 其中 `differences` 每行含 `build`、单个元素的 `stats`、`before`、`after` 与空的 `attribution` / `reason`。
 `build` 是含语料目录的相对路径；将持久的有意差异转入 `known-differences.json` 时，按该登记表的目录名片段约定缩短 `build`。
 `POBR_OUTPUT_SNAPSHOT=<绝对路径>` 选择副本作比较或录制；默认是 `examples/output-snapshot.json`。
-`POBR_SNAPSHOT_LOCK=<绝对路径>` 指定报告所用的锁；实际数据身份仍须与它一致。
+`POBR_SNAPSHOT_LOCK=<绝对路径>` 指定报告所用的锁；活动 v3 纯输入锁下，实际数据身份仍须与编译写入的 `generated/prepared-receipt.json`（历史 v2 锁为锁内身份）一致。
 `data:adopt`（历史 v2 为 `data:bump`）的流程与失败处理见 [RELEASING.md](../RELEASING.md#2-新游戏补丁pobr-改锁)。
 
 ## 数据迁移报告
@@ -586,7 +586,7 @@ mise run snapshot:record                    # 同一份比较，审阅后重录�
 可传入 `--skip l2`，跳过该项会使结果不完整。
 
 报告目录包含 `report.json`、`inputs.json`、`README.md`、`measurements/` 和 `drafts/`：
-配置使用共享算法，L2 重算并比较，归因和原因留空（`measurements/l2.json` 与 `l2.md`；注意 `data:migrate` 隔离执行时会清除 `POBR_*` 环境变量，按事实差异分组的 `POBR_SNAPSHOT_BASELINE_DATA` 根因候选摘要当前只在直接运行 `mise run snapshot:report` / `pobr-parity snapshot report` 时生效）。
+配置由 `pobr-pack config-relevance`（经 `devtools/config_relevance.py` 包装）计算，L2 重算并比较，归因和原因留空（`measurements/l2.json` 与 `l2.md`；`data:migrate` 隔离其余 `POBR_*` 环境变量，但会解析并透传 `POBR_SNAPSHOT_BASELINE_DATA`，指向旧数据目录时附带按事实差异分组的根因候选摘要）。
 `drafts/` 包含 `configGameRelevance.json`，以及仅当 L2 构筑指标实际变化时才生成的候选 `output-snapshot.json`（0 数值差异时跳过快照草稿）。
 
 退出码 0 只表示收集完成、可供审阅，不代表接受；

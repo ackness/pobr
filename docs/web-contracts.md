@@ -695,8 +695,8 @@ ConfigSet 可选择、新建、复制、重命名、删除，至少留一组；�
 无法判断时保持显示并说明；适用不证明实现。导入／显式设置始终显示，筛选不编辑或丢弃值。
 静态 tooltip 随目录抽取，动态回调不序列化；未翻译说明保持原语言并标注，技术键可展开查看。
 
-配置目录由 `GameData::effective_config_rows()` 统一提供：在基础目录上叠加 `crates/pobr-gamedata/src/domains/config_options/` 全部十四份 PoBR 自有配置选项，并按版本过滤 1.0 已退役项（如 Volatility 选项与 Qimah Seven Pillars 剧情奖励）。
-经 `tools/pobr-pack` 与 `devtools/config_relevance.py` 同口径审查为 `not_in_game` 的项不显示在两种视图或已配置计数中。
+配置目录由 `GameData::effective_config_rows()` 统一提供：在基础目录上叠加 `crates/pobr-gamedata/src/domains/config_options/` 全部十五份 PoBR 自有配置选项 JSON（14 份 `*_config_options.json` 与 `poe_1_0.json`），并按版本过滤 1.0 已退役项（如 Volatility 选项与 Qimah Seven Pillars 剧情奖励）。
+`web/src/lib/configGameRelevance.json` 统一由 `pobr-pack config-relevance`（`devtools/config_relevance.py` 为薄包装）按同一 1.0 有效目录审查并 fail-closed 校验；判定为 `not_in_game` 的项不显示在两种视图或已配置计数中。
 所需技能检查游戏效果 id／显示名及宝石物品名，其余使用保守的游戏文本证据。
 同一生成清单（`web/src/lib/configGameRelevance.json`）用于覆盖报告，目录／数据更新后再生成。未知数据版本保留全部项。
 被排除的保存值仍留在高级原始编辑器，导出不丢失。

@@ -19,7 +19,7 @@
 
 敌人等级由 `skill::mods::resolved_enemy_level` 统一解析，尸体生命和减免共用。优先级为调用方显式值、构筑码 `enemyLevel` Input、Placeholder；均缺失时，普通怪／普通首领跟随角色等级，Pinnacle/Uber 默认 82。最后限制在该档最低等级与 85 之间。尸体生命表在 82／85 级为 32956／36012；Detonate Dead 的 `corpse_explosion_monster_life_permillage_physical = 107` 表示 10.7%。
 
-**1.0 配置目录与退役过滤**：`GameData::effective_config_rows()`（`crates/pobr-gamedata/src/domains/config_options.rs`）将全部 14 份 PoBR 自有 `config_options/*.json`（含 `poe_1_0.json` 与 `mechanics_config_options.json` 中恢复的 4 项 1.0 技能控件：`SecondsSinceInevitableCrit`、`multiplierBoltsReloadedPer8Seconds`、`multiplierBoltsReloadedPer4Seconds`、`configMistRavenCount`）统一暴露至 UI 与计算，并在 `poe_1_0` 规则下自动隐藏已退役的 `Volatility` 选项与 `Qimah Seven Pillars`（`questInterlude 2QimahSeven Pillars`）剧情奖励。
+**1.0 配置目录与退役过滤**：`GameData::effective_config_rows()`（`crates/pobr-gamedata/src/domains/config_options.rs`）将全部 15 份 PoBR 自有 `config_options/*.json`（14 份 `*_config_options.json` 含 `enemy_encounter_config_options.json`，加上 `poe_1_0.json` 与 `mechanics_config_options.json` 中恢复的 4 项 1.0 技能控件：`SecondsSinceInevitableCrit`、`multiplierBoltsReloadedPer8Seconds`、`multiplierBoltsReloadedPer4Seconds`、`configMistRavenCount`）统一暴露至 UI 与计算，并在 `poe_1_0` 规则下自动隐藏已退役的 `Volatility` 选项与 `Qimah Seven Pillars`（`questInterlude 2QimahSeven Pillars`）剧情奖励。
 
 ### 敌人类型、近期消耗与计数
 

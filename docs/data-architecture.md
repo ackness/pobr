@@ -29,7 +29,7 @@ PoBR Git 不保存数据副本。上游未及时实现的字段和修正由拥�
   PoBR 用入库的常青策略 `rules/`（含 `rules/policies/`、`rules/engine/`、`rules/common/`）和 `tools/pobr-pack`
   将 `facts`、语言包与固定 `compat_seed` 编译为运行快照与精简 Web 包；`data/overlay-common/` 中的自有规则和 Rust 规则表达构筑语义。
   历史 v2 包经不可移动的 tag `contract/<n>.<m>` 由 RePoE 的 `pobr-data-adapter` 依赖 PoBR 的数据契约 `pobr-data`（见 [§3.1](#31-数据契约版本)）；
-  parser 与配置／敌人／诅咒预设已迁入本仓 `rules/engine/`（`mod_parser_rules.json`、`config_options.json`、`enemy_presets.json`、`curse_priority.json`），随 `compat_seed` 保留的仅余 4 份冻结／底表文件（原样拷贝的 `generated/special_vendor.json`、`overlay/trade_catalog.json`，以及作为底表的 `overlay/skill_stat_map.json`、`overlay/uniques.json`）；新的解析能力写进 PoBR 的 Rust 规则与 `rules/common/`。
+  parser、skill stat 映射与配置／敌人／诅咒预设已迁入本仓 `rules/engine/`（5 份文件：`base/enemy_presets.json`、`overlay/config_options.json`、`overlay/curse_priority.json`、`overlay/mod_parser_rules.json`、`overlay/skill_stat_map.json`），随 `compat_seed` 保留的仅余 3 份冻结／底表文件（`COMPAT_SEED_FROZEN` 原样拷贝的 `generated/special_vendor.json`、`overlay/trade_catalog.json`，以及作为底表的 `overlay/uniques.json`）；新的解析能力写进 PoBR 的 Rust 规则与 `rules/common/`。
 - **PoB2 参考与兼容来源分开登记。** PoBR 的 `vendor/` 固定检出供 oracle、parity、`compare`／`triage` 与构筑码兼容使用；
   PoBR 不直接从 vendor 生产事实或规则。生产者的有限兼容例外只按[已登记兼容来源](#已登记兼容来源)处理；
   现存字段清单见[与 PoB2 的差异](pob2-differences.md#数据来源现状与退出顺序)。

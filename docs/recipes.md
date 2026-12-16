@@ -44,7 +44,7 @@ PR 自动检查与 master 合并验证 的职责见[开发工作流](development
    `exporter`（PoB2 未实现用 `"absent"`，行为不同用 `"differs"`，相同可省略）和
    `examples`（游戏原文）。`source_note` 记录可追溯的来源或缺失机制。
    下一步会逐条匹配 `examples`，因此它们就是解析回归样本。
-4. 协调者在整批规则汇总后先运行 `mise run data:prepare` 刷新本地运行快照，再运行 `mise exec -- cargo run -p pobr-parity -- mod-audit --data "data/$(cat data/CURRENT)" --check`
+4. 协调者在整批规则汇总后先运行 `mise run data:prepare` 刷新本地运行快照与忽略的 `generated/prepared-receipt.json`，再运行 `mise exec -- cargo run -p pobr-parity -- mod-audit --data "data/$(cat data/CURRENT)" --check`
    与 `mise exec -- cargo test -p pobr-parity --test real_data` 校验合并规则与 `examples`。
 5. 只有 modifier 名称没有读取方，或读取方需要新行为时，才添加读取代码，并在
    `crates/pobr-calc/tests/<suite>/` 或 `crates/pobr-rules/tests/<suite>/` 最近的现有文件中补引擎测试。需要提前运行时用
