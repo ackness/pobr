@@ -186,12 +186,11 @@ pub struct BuildData {
     /// imported `BuildConfig` fallback for the remaining options.
     pub config_catalog: Option<Arc<ConfigCatalog>>,
     /// Trigger config recognition index: granted effect id (from `match_effect_ids`) →
-    /// `overlay/trigger_configs.json` entry (transcribed from vendor
-    /// CalcTriggers.lua's configTable). The orchestrator's trigger stage looks up this
-    /// table by a socket group's gem / main skill id to recognize gem-link/triggeredBy
-    /// relationships. Empty when the overlay file is missing (old data pack) — no
-    /// recognition coverage, no behavior change; entries with an unmapped PoE2 id
-    /// (mostly PoE1 uniques) aren't indexed.
+    /// trigger rule entry. Seeded from PoBR-owned PoE2 meta trigger rules
+    /// (`pobr_gamedata::domains::trigger_configs::owned_trigger_configs`) with any
+    /// optional legacy or user-patched `overlay/trigger_configs.json` layered on top.
+    /// The orchestrator's trigger stage looks up this table by a socket group's gem /
+    /// main skill id to recognize trigger relationships.
     pub trigger_configs: HashMap<String, TriggerConfigDef>,
     /// Rounding-precision rules (`overlay/high_precision_mods.json` → `RuleSet` →
     /// pobr-core's [`HighPrecisionRules`], deduplicated wiring). Injected by
@@ -808,24 +807,28 @@ impl BuildData {
         // load/parse error still propagates as normal.
         let config_catalog = ruleset.config_catalog.map(Arc::new);
 
-        // Trigger config recognition index: expanded by match_effect_ids into effect id
-        // → entry. Missing overlay file (old data pack) = empty table (no recognition coverage, no behavior change).
-        let trigger_configs = data
-            .trigger_configs()?
-            .map(|def| {
-                def.configs
-                    .into_iter()
-                    .flat_map(|config| {
-                        config
-                            .match_effect_ids
-                            .clone()
-                            .into_iter()
-                            .map(move |id| (id, config.clone()))
-                            .collect::<Vec<_>>()
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
+        // Trigger config recognition index: seeded from PoBR-owned PoE2 meta rules,
+        // with any optional legacy/user-patch `overlay/trigger_configs.json` layered on top.
+        let mut trigger_configs: HashMap<String, TriggerConfigDef> =
+            pobr_gamedata::domains::trigger_configs::owned_trigger_configs()
+                .configs
+                .into_iter()
+                .flat_map(|config| {
+                    config
+                        .match_effect_ids
+                        .clone()
+                        .into_iter()
+                        .map(move |id| (id, config.clone()))
+                        .collect::<Vec<_>>()
+                })
+                .collect();
+        if let Some(overlay) = data.trigger_configs()? {
+            for config in overlay.configs {
+                for id in &config.match_effect_ids {
+                    trigger_configs.insert(id.clone(), config.clone());
+                }
+            }
+        }
 
         // Minion / spectre definitions: minions get priority in the index, spectres fill
         // in the gaps (spectre key = metadata path, doesn't collide with minion id).

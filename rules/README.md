@@ -11,4 +11,4 @@ This directory holds version-agnostic rules, engine presets, and domain policies
 ## Invariants
 
 1. **No patch stamps, manifest hash pins, or local machine paths**: Files under `rules/policies/` must never embed `target.game_patch`, `facts_manifest_sha256`, or per-patch input `sha256`/`bytes` locks, and no file under `rules/` may embed local machine paths (`/Users/...`, `/home/...`, `C:\...`).
-2. **No bulk game data snapshots**: Historical compatibility baselines (`passive_trees/0_1..0_4`, legacy `0.5.5.4.2` codec seeds, `trade_catalog`, `special_vendor`, `trigger_configs`, `uniques`) stay outside Git in the immutable `--compat-seed` archive, never committed here.
+2. **No bulk game data snapshots**: Historical compatibility baselines (`passive_trees/0_1..0_4`, legacy `0.5.5.4.2` codec seeds, `trade_catalog`, `special_vendor`, `uniques`) stay outside Git in the immutable `--compat-seed` archive, never committed here.
