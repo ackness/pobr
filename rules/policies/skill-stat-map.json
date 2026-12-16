@@ -133,40 +133,7 @@
     "totem_life_+%_final",
     "unleash_support_seal_gain_frequency_as_%_of_total_cast_time"
   ],
-  "branch_codec": {
-    "metadata": {
-      "extracted_files": [
-        "Data/Skills/act_dex.lua",
-        "Export/Skills/act_dex.txt",
-        "Data/Skills/act_int.lua",
-        "Export/Skills/act_int.txt",
-        "Data/Skills/act_str.lua",
-        "Export/Skills/act_str.txt",
-        "Data/Skills/minion.lua",
-        "Export/Skills/minion.txt",
-        "Data/Skills/other.lua",
-        "Export/Skills/other.txt",
-        "Data/Skills/spectre.lua",
-        "Export/Skills/spectre.txt",
-        "Data/Skills/sup_dex.lua",
-        "Export/Skills/sup_dex.txt",
-        "Data/Skills/sup_int.lua",
-        "Export/Skills/sup_int.txt",
-        "Data/Skills/sup_str.lua",
-        "Export/Skills/sup_str.txt"
-      ],
-      "generator": "sync-pob-catalog extract-lua",
-      "regen_command": "cargo run -p sync-pob-catalog -- extract-lua --what stat-set-labels --vendor-root vendor/PathOfBuilding-PoE2/src --files act_dex,act_int,act_str,minion,other,spectre,sup_dex,sup_int,sup_str --out data/0.5.5.4.2/overlay/stat_set_labels.json",
-      "schema": "stat_set_labels/v1",
-      "vendor": "PathOfBuilding-PoE2",
-      "vendor_commit": "bb52d6b368307457eb9c54bb13f1829993d390b1",
-      "vendor_commit_subject": "bb52d6b368307457eb9c54bb13f1829993d390b1"
-    },
-    "path": "data/0.5.5.4.2/overlay/stat_set_labels.json",
-    "sha256": "825e594f43f07a4115ee29e57622670688e5d1c099f7e11a30ba66b3b80cca06",
-    "snapshot_version": "0.5.5.4.2"
-  },
-  "schema": "pobr-ordinary-skill-stat-map-policy/v1",
+  "schema": "pobr-ordinary-skill-stat-map-policy/v2",
   "source": {
     "metadata": {
       "extracted_files": [
@@ -189,7 +156,7 @@
     "path": "data/0.5.5.4.2/overlay/skill_stat_map.json",
     "snapshot_version": "0.5.5.4.2"
   },
-  "statement": "Retain this exact fixed community interpretation policy and all constructor/transform/unsupported bytes for the target migration candidate. Target facts certify stable stat identity or explicit absence and raw branch ownership through the pinned legacy codec, not gameplay-law correctness or new target numeric acquisition. Missing stat identities and the unbound legacy scope stay unchanged with diagnostics; no filtering, index inference, remapping, fallback, source promotion or full runtime/BD claim.",
+  "statement": "Retain this exact fixed community interpretation policy and all constructor/transform/unsupported bytes for the target migration candidate. Target facts certify stable stat identity or explicit absence and raw branch ownership through the target-projected overlay/stat_set_labels.json codec, not gameplay-law correctness or new target numeric acquisition. Missing stat identities and unbound legacy scopes stay unchanged with diagnostics; no filtering, index inference, remapping, fallback, source promotion or full runtime/BD claim.",
   "unbound_scopes": [
     {
       "action": "preserve unchanged/unbound; do not infer an index or retarget",

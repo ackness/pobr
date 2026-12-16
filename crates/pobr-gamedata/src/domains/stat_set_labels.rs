@@ -2,9 +2,11 @@
 //! export index (`(skill, set_id) → {set_index, label}`), schema in
 //! [`pobr_data::catalog::skills`]'s `StatSetLabelDef` section.
 //!
-//! Data source: vendor `Data/Skills/*.lua` (label text) joined with
-//! `Export/Skills/*.txt` templates (set id / export index), PoB2-derived
-//! compatibility data imported from the RePoE owner package.
+//! Data source: projected by `tools/pobr-pack` from target client facts
+//! (`GrantedEffects`, `GrantedEffectStatSets`, `GrantedEffectLabels`,
+//! `ActiveSkills`, `GemEffects`, `SkillGems`, `BaseItemTypes`) plus the thin
+//! `index_overrides` map in `rules/policies/stat-set-codec.json` for
+//! historical PoB2 `statSetIndex` compatibility.
 //!
 //! Consumption: [`crate::GameData::skill_stat_sets`] merges this by
 //! `(effect_id, set_id)` after loading the base multi-set domain, filling
@@ -113,6 +115,35 @@ mod tests {
         assert_eq!(sets[1].vendor_set_index, Some(2));
         assert_eq!(sets[2].label.as_deref(), Some("Native additional"));
         assert_eq!(sets[2].vendor_set_index, None);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn fallback_skips_hidden_additional_sets() {
+        let dir = temp_dir("fallback-hidden");
+        std::fs::create_dir_all(dir.join("base")).unwrap();
+        std::fs::create_dir_all(dir.join("overlay")).unwrap();
+        let base = json!([{"effect_id": "UnlistedPlayer", "sets": [
+            {"set_id": "Primary", "label": "Primary Form", "levels": []},
+            {"set_id": "HiddenAux", "label": "Hidden", "levels": []},
+            {"set_id": "SecondForm", "label": "Second Form", "levels": []}
+        ]}]);
+        std::fs::write(
+            dir.join("base/granted_effect_stat_sets.json"),
+            serde_json::to_vec(&base).unwrap(),
+        )
+        .unwrap();
+        let overlay = json!({"labels": []});
+        std::fs::write(
+            dir.join("overlay/stat_set_labels.json"),
+            serde_json::to_vec(&overlay).unwrap(),
+        )
+        .unwrap();
+        let definitions = GameData::new(&dir).skill_stat_sets().unwrap();
+        let sets = &definitions[0].sets;
+        assert_eq!(sets[0].vendor_set_index, Some(1));
+        assert_eq!(sets[1].vendor_set_index, None);
+        assert_eq!(sets[2].vendor_set_index, Some(2));
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

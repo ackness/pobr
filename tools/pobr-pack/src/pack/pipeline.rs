@@ -141,9 +141,6 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
         common_files.insert(format!("overlay-common/{name}"), bytes);
     }
 
-    let branch_labels =
-        BranchCodecArgs::from_file(legacy_data_dir.join("overlay/stat_set_labels.json"))?;
-
     // 4. Run pure-facts & lightweight ordinary domains first.
     record_domain(
         &mut snapshot,
@@ -219,33 +216,28 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
         "gem-effects",
         ordinary_facts::run_gem_effects(&mut facts, &policies.join("gem-effects.json"), mode)?,
     )?;
-    record_domain_checked(
+    record_domain(
         &mut snapshot,
         &mut coverage_issues,
         "stat-set-codec",
-        ordinary_facts::run_stat_set_codec(
-            &mut facts,
-            &CodecArgs::from_paths(
-                legacy_data_dir.join("overlay/stat_set_labels.json"),
-                policies.join("stat-set-codec.json"),
-            )?,
-            compat_mode,
+        ordinary_facts::run_stat_set_codec(&mut facts, &policies.join("stat-set-codec.json"))?,
+    )?;
+    let skill_stat_map_output = ordinary_facts::run_skill_stat_map(
+        &mut facts,
+        &CodecArgs::from_paths(
+            legacy_data_dir.join("overlay/skill_stat_map.json"),
+            policies.join("skill-stat-map.json"),
         )?,
-        args.strict && cross_major_compat,
+        snapshot
+            .get("overlay/stat_set_labels.json")
+            .ok_or("missing overlay/stat_set_labels.json")?,
+        compat_mode,
     )?;
     record_domain_checked(
         &mut snapshot,
         &mut coverage_issues,
         "skill-stat-map",
-        ordinary_facts::run_skill_stat_map(
-            &mut facts,
-            &CodecArgs::from_paths(
-                legacy_data_dir.join("overlay/skill_stat_map.json"),
-                policies.join("skill-stat-map.json"),
-            )?,
-            &branch_labels,
-            compat_mode,
-        )?,
+        skill_stat_map_output,
         args.strict && cross_major_compat,
     )?;
     record_domain(
@@ -716,11 +708,11 @@ pub(crate) fn tree_version_for_patch(patch: &str) -> Option<&'static str> {
 
 fn allowed_cross_major_drift_kinds(domain: &str) -> &'static [&'static str] {
     match domain {
-        "stat-set-codec" => &["codec-owner-unknown", "codec-ownership-unlisted"],
         "skill-stat-map" => &[
             "scope-binding-incomplete",
             "scope-skill-removed",
             "scope-stat-removed",
+            "scope-unbound-unlisted",
             "stat-absent-stale",
             "stat-absent-unlisted",
         ],

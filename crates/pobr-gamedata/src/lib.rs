@@ -730,13 +730,14 @@ impl GameData {
                         matched_any = true;
                     }
                 }
-                // New or renamed effects absent from the compatibility label sidecar
-                // carry native GGG labels; assign 1-based ordinals to their primary
-                // and labeled sets so multi-form skills remain selectable.
+                // Effects absent from the label sidecar carry native GGG labels;
+                // assign 1-based ordinals to their primary and non-Hidden labeled
+                // sets so multi-form skills remain selectable while Hidden sets
+                // stay unindexed.
                 if !matched_any {
                     let mut next = 1u32;
                     for (pos, set) in def.sets.iter_mut().enumerate() {
-                        if pos == 0 || set.label.is_some() {
+                        if pos == 0 || set.label.as_deref().is_some_and(|label| label != "Hidden") {
                             set.vendor_set_index = Some(next);
                             next += 1;
                         }
