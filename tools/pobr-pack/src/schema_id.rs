@@ -21,6 +21,7 @@
 //! 0.5.5.5-2, when every pinned policy was rewritten.
 
 // Domain outputs. Members that declare `_meta.schema` themselves:
+pub(crate) const BASE_ITEM_OVERRIDES: &str = "base_item_overrides/v1";
 pub(crate) const ITEM_GRANTED_SKILLS: &str = "item_granted_skills/v1";
 pub(crate) const GEM_QUALITY_STATS: &str = "gem_quality_stats/v1";
 pub(crate) const STAT_SET_LABELS: &str = "stat_set_labels/v1";

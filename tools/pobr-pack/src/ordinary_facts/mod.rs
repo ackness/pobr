@@ -131,27 +131,48 @@ pub(crate) fn run_stats_mods(facts: &mut VerifiedFacts) -> Result<DomainOutput, 
 
 pub(crate) fn run_base_items(
     facts: &mut VerifiedFacts,
-    codec: &CodecArgs,
     inheritance: Option<&BranchCodecArgs>,
-) -> Result<DomainOutput, String> {
+) -> Result<(DomainOutput, Vec<pobr_data::catalog::BaseItemDef>, bool), String> {
     facts.ensure_tables(&base_items::TABLES)?;
     let mut converted = base_items::convert(facts)?;
     let inherited = inheritance
         .map(|args| base_items::inheritance::convert(facts, &mut converted.bases, args))
         .transpose()?;
-    let compat = base_items::compatibility::convert_with_inheritance(
-        facts,
-        &converted.bases,
-        codec,
-        inherited.as_ref(),
-    )?;
-    let mut files = BTreeMap::from([(
+    let files = BTreeMap::from([(
         "base/base_items.json".into(),
         pretty_bytes(&converted.bases)?,
     )]);
-    for (name, bytes) in compat.overlay {
-        files.insert(format!("overlay/{name}"), bytes);
-    }
+    Ok((
+        DomainOutput {
+            files,
+            issue_count: 0,
+            issue_kinds: BTreeSet::new(),
+        },
+        converted.bases,
+        inherited.is_some(),
+    ))
+}
+
+pub(crate) fn run_base_item_overrides(
+    facts: &mut VerifiedFacts,
+    bases: &[pobr_data::catalog::BaseItemDef],
+    has_inheritance: bool,
+    descriptions: &VerifiedDescriptions,
+    policy_path: &Path,
+) -> Result<DomainOutput, String> {
+    facts.ensure_tables(&base_items::compatibility::OVERRIDE_TABLES)?;
+    let compat = base_items::compatibility::convert(
+        facts,
+        bases,
+        has_inheritance,
+        descriptions,
+        policy_path,
+    )?;
+    let files = compat
+        .overlay
+        .into_iter()
+        .map(|(name, bytes)| (format!("overlay/{name}"), bytes))
+        .collect();
     Ok(DomainOutput {
         files,
         issue_count: 0,

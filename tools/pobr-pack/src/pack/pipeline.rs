@@ -204,18 +204,13 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
     let inheritance_args = inheritance_path
         .map(BranchCodecArgs::from_dir_or_file)
         .transpose()?;
+    let (base_items_output, base_items_defs, has_base_inheritance) =
+        ordinary_facts::run_base_items(&mut facts, inheritance_args.as_ref())?;
     record_domain(
         &mut snapshot,
         &mut coverage_issues,
         "base-items",
-        ordinary_facts::run_base_items(
-            &mut facts,
-            &CodecArgs::from_paths(
-                legacy_data_dir.join("overlay/base_item_overrides.json"),
-                policies.join("base-items-inherited-tags.json"),
-            )?,
-            inheritance_args.as_ref(),
-        )?,
+        base_items_output,
     )?;
 
     record_domain(
@@ -462,6 +457,18 @@ pub(crate) fn build(args: &BuildArgs) -> Result<BuildSummary, String> {
         )?;
         let loaded_descriptions =
             ordinary_facts::load_item_descriptions(&facts, &item_descriptions)?;
+        record_domain(
+            &mut snapshot,
+            &mut coverage_issues,
+            "base-item-overrides",
+            ordinary_facts::run_base_item_overrides(
+                &mut facts,
+                &base_items_defs,
+                has_base_inheritance,
+                &loaded_descriptions,
+                &policies.join("base-items-inherited-tags.json"),
+            )?,
+        )?;
         let mut sd_supp = open_supplement(
             &mut facts,
             facts_root.path(),

@@ -1,15 +1,12 @@
 //! Base item override-value overlay domain schema
-//! (`overlay/base_item_overrides.json`).
+//! (`overlay/base_item_overrides.json`, schema `base_item_overrides/v1`).
 //!
-//! Data source: vendor PoB2 `Data/Bases/*.lua` (shield / sceptre etc.) — the
-//! bundle for the corresponding GGG `.dat` tables (`ShieldTypes`'s `Block`
-//! column, `ItemSpirit`'s `SpiritGranted` column) has been pruned from the
-//! CDN at the pinned patch, so the `.dat` route is unavailable; per the
-//! dual-route decision from open questions 1/2, this falls back to vendor
-//! data. The table (schema id `base_item_overrides/v1`, shaped the same as
-//! the `skill_overrides` channel) is PoB2-derived compatibility data shipped
-//! as fixed bytes in the RePoE owner package and imported by
-//! `mise run data:prepare`.
+//! Data source: projected by `tools/pobr-pack` from target `facts`
+//! (`Flasks.UtilityBuff -> UtilityFlaskBuffs -> BuffDefinitions` +
+//! `stat_descriptions.csd` for `charm_buff`; `ArmourTypes` and
+//! `rules/policies/base-items-inherited-tags.json` for `sub_type` and
+//! `socket_limit`). Numeric base stats (`req_*`, `block_chance`, `spirit`,
+//! `reload_time_ms`) and inherited tags already live in `base/base_items.json`.
 //!
 //! Consumer: `pobr-gamedata` merges this table onto [`super::BaseItemDef`]
 //! by **English canonical name** while loading `base/base_items.json`
@@ -45,11 +42,10 @@ pub struct BaseItemOverrideEntry {
     /// [`super::WeaponBaseStats::reload_time_ms`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reload_time_ms: Option<u32>,
-    /// A charm base's inherent buff mod (vendor
-    /// `Data/Bases/flask.lua`'s `charm.buff`, e.g. a Ruby Charm's
-    /// `"+25% to Fire Resistance"`); the consumer writes it into
-    /// [`super::BaseItemDef::charm_buff`]. No GGG `.dat` column for this —
-    /// the vendor-extraction fallback.
+    /// A charm base's inherent buff mod (e.g. a Ruby Charm's
+    /// `"+25% to Fire Resistance"`), projected from `Flasks.UtilityBuff` ->
+    /// `UtilityFlaskBuffs` -> `BuffDefinitions` + `stat_descriptions.csd`;
+    /// the consumer writes it into [`super::BaseItemDef::charm_buff`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub charm_buff: Option<Vec<String>>,
     /// The base's full tag set (vendor's `itemBases[name].tags` — the
