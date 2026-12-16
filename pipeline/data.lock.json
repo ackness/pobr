@@ -34,10 +34,10 @@
   },
   "snapshot_manifest": {
     "bytes": 7027,
-    "sha256": "277a514c4f9be242eb9a00b81dd232affc203200e624a2a0cf5b146a427287e6"
+    "sha256": "58e16b9ed06b71134fad8445ffbb5f599c68f77dfaab1c1d01a13bb808e11a9c"
   },
-  "runtime_identity": "ce5adb3a9cb4c1aa1ae7db28a21546595661d9e500e478f618b610b5615e0505",
-  "release_id": "3bbb1c15e9d39049ac9bdd3d8f996c010a1a6e0cbe4c5fd2b0c11e3462f97211",
+  "runtime_identity": "e22e5d9c71ffef44901c973c5ab904a1902de4a213ec990047b3bd1334a10fe2",
+  "release_id": "605bf741b55827dff752ad0beb97ceaca7d175ddcc2f4067b66f9125dfc522a5",
   "test_fixtures": {
     "repository": "ackness/repoe",
     "revision": "dbd35717c0807e42e398093d72554ea91b149809",
