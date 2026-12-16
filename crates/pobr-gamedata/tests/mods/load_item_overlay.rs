@@ -155,6 +155,78 @@ fn uniques_double_layer() {
             "item_type {ty} missing"
         );
     }
+    assert!(
+        def.uniques
+            .array_windows()
+            .all(|[a, b]| (&a.item_type, &a.name) <= (&b.item_type, &b.name)),
+        "uniques should be sorted ascending by (item_type, name)"
+    );
+}
+
+/// The three lookup-table Diamond jewels are projected directly from target
+/// facts (`PassiveKeystoneList`, `Affinities`, `SkillGemsForUniqueStat`,
+/// `UniqueJewelLimits`, `Mods`, and `stat_descriptions.csd`).
+#[test]
+fn uniques_include_facts_projected_lookup_diamonds() {
+    let def = game_data()
+        .uniques()
+        .unwrap()
+        .expect("uniques.json should be present");
+    let find = |name: &str| {
+        def.uniques
+            .iter()
+            .find(|u| u.name == name)
+            .unwrap_or_else(|| panic!("unique {name:?} missing"))
+    };
+
+    let from_nothing = find("From Nothing");
+    assert_eq!(from_nothing.base, "Diamond");
+    assert_eq!(from_nothing.item_type, "jewel");
+    assert_eq!(from_nothing.variants.len(), 38);
+    assert!(from_nothing.variants.iter().any(|v| v == "Avatar of Fire"));
+    assert!(
+        from_nothing
+            .variants
+            .iter()
+            .any(|v| v == "Trarthan Ingenuity")
+    );
+    assert!(from_nothing.raw.contains("Radius: Small\n"));
+    assert!(from_nothing.raw.contains("Limited to: 1\n"));
+    assert!(from_nothing.raw.contains(
+        "Passives in Radius of Avatar of Fire can be Allocated without being connected to your tree"
+    ));
+
+    let pale = find("Pale Sovereign's Demand");
+    assert_eq!(pale.base, "Diamond");
+    assert_eq!(pale.item_type, "jewel");
+    assert_eq!(pale.variants.len(), 97);
+    assert!(pale.raw.contains("Version: Lesser + Moderate\n"));
+    assert!(pale.raw.contains("Version: Lesser + Moderate + Greater\n"));
+    assert!(pale.raw.contains("Limited to: 1\n"));
+    assert!(pale.raw.contains("{group:1}Grants Lesser "));
+    assert!(pale.raw.contains("{group:2}Grants Moderate "));
+    assert!(pale.raw.contains("{group:3}{version:2}Grants Greater "));
+
+    let prism = find("Prism of Belief");
+    assert_eq!(prism.base, "Diamond");
+    assert_eq!(prism.item_type, "jewel");
+    assert!(
+        prism.variants.len() >= 250,
+        "SkillGemsForUniqueStat yields ~298 distinct skills (got {})",
+        prism.variants.len()
+    );
+    for skill in ["Earthshatter", "Summon Spectre", "Tamed Companion"] {
+        assert!(
+            prism.variants.iter().any(|v| v == skill),
+            "Prism of Belief missing {skill:?}"
+        );
+    }
+    assert!(prism.raw.contains("Limited to: 1\n"));
+    assert!(
+        prism
+            .raw
+            .contains("+(1-3) to Level of all Earthshatter Skills")
+    );
 }
 
 /// Missing-table tolerance: in an empty directory, all four new domains

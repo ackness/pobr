@@ -70,6 +70,19 @@ export function defaultUniqueSelection(entry: UniqueEntry): UniqueSelection {
   return { id: entry.id, variant: defaultIndex(variants, 'Selected Variant'), version, alts, groups, rolls: {} };
 }
 
+export function selectUniqueVersion(entry: UniqueEntry, selection: UniqueSelection, version: number): UniqueSelection {
+  const used = new Set<number>();
+  const groups: Record<number, number> = {};
+  for (const group of uniqueGroups(entry, version)) {
+    const existing = selection.groups[group.id];
+    const choice = existing !== undefined && group.choices.includes(existing) && !used.has(existing)
+      ? existing
+      : group.choices.find(value => !used.has(value))!;
+    groups[group.id] = choice; used.add(choice);
+  }
+  return { ...selection, version, groups, rolls: {} };
+}
+
 /** Visibility only; the backend's existing item parser makes the actual selection and resolves values. */
 export function uniqueRolls(entry: UniqueEntry, selection: UniqueSelection) {
   const grouped = uniqueGroups(entry, selection.version).length > 0;
