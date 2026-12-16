@@ -121,9 +121,14 @@ pub struct SocketGroup {
     pub include_in_full_dps: bool,
     /// Overrides each gem's instance count (`Skill.groupCount`).
     pub group_count: Option<f64>,
-    /// Exclusive weapon-set binding (1/2); None follows the active item set.
+    /// Exclusive weapon-set binding (1/2/3); None follows the active item set
+    /// (unless `weapon_set_mask` restricts to a subset of sets).
     /// A skill a weapon grants is bound to that weapon's set.
     pub weapon_set: Option<u8>,
+    /// Multi-set availability mask `[set1, set2, set3]` when a group is enabled
+    /// in a non-trivial subset of sets (e.g. Set 1 and Set 3, or none).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weapon_set_mask: Option<[bool; 3]>,
     /// PoB `<Skill source>` (item-granted skills use `Item:<id>:<name>`). `None` means a
     /// regular skill group the user created manually; the orchestrator uses this to tell
     /// manual groups apart from granted ones in the same slot with the same skill.
@@ -179,7 +184,21 @@ impl SocketGroup {
     /// Whether the group can be used with this equipment/passive context.
     /// Independent of user enablement: persistent effects may span weapon sets.
     pub fn active_in_weapon_set(&self, set: WeaponSet) -> bool {
+        if let Some(mask) = self.weapon_set_mask {
+            return mask[set.index()];
+        }
         self.weapon_set.is_none_or(|number| number == set.number())
+    }
+
+    /// Availability across `[set1, set2, set3]`.
+    pub fn weapon_set_availability(&self) -> [bool; 3] {
+        if let Some(mask) = self.weapon_set_mask {
+            return mask;
+        }
+        match self.weapon_set {
+            Some(n @ 1..=3) => [1, 2, 3].map(|set| set == n),
+            _ => [true, true, true],
+        }
     }
 
     /// Whether the active skills are socketed gems rather than granted by equipment.
@@ -230,6 +249,7 @@ impl SocketGroup {
             include_in_full_dps: false,
             group_count: None,
             weapon_set: None,
+            weapon_set_mask: None,
             source: None,
             slot: None,
             enabled: true,
@@ -364,6 +384,9 @@ pub struct RadiusJewel {
     pub small_effect_inc: i32,
     /// Normalized active modifier lines for allocation and conquest consumers.
     pub tree_texts: Vec<String>,
+    /// Observed alternate passive IDs by original notable skill, bound to this jewel.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub timeless_choices: BTreeMap<u32, String>,
     /// The jewel's rarity and corruption, and the kind of socket it sits in:
     /// what an effect on "Jewel Socket Passive Skills containing Corrupted
     /// Rare Jewels" asks of a jewel before it scales what the jewel grants.
@@ -394,37 +417,55 @@ pub enum JewelSocket {
     Equipment,
 }
 
-/// Which of the character's two weapon sets is in use.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+/// Which of the character's weapon sets (1, 2, or 3 with Manifold Master) is in use.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum WeaponSet {
     #[default]
     First,
     Second,
+    Third,
 }
 
 impl WeaponSet {
-    /// The set's number, 1 or 2 (PoB's `set1` / `set2`, `useSecondWeaponSet`).
+    /// Every weapon set, in 1-based order.
+    pub const ALL: [Self; 3] = [Self::First, Self::Second, Self::Third];
+
+    /// The set's 1-based number: 1, 2, or 3 (PoB's `set1`/`set2`/`set3`, `weaponSet`).
     pub fn number(self) -> u8 {
         match self {
             Self::First => 1,
             Self::Second => 2,
+            Self::Third => 3,
         }
     }
 
-    /// The set numbered `number`, 1 or 2.
+    /// Zero-based index: 0, 1, or 2.
+    pub fn index(self) -> usize {
+        usize::from(self.number() - 1)
+    }
+
+    /// The set numbered `number` (1, 2, or 3).
     pub fn from_number(number: u8) -> Option<Self> {
         match number {
             1 => Some(Self::First),
             2 => Some(Self::Second),
+            3 => Some(Self::Third),
             _ => None,
         }
     }
-}
 
-/// Original XML group numbers for the two runtime slots.
-pub(crate) fn valid_source_weapon_sets(sets: [u8; 2]) -> bool {
-    matches!(sets, [1, 2] | [1, 3] | [3, 2])
+    /// The two inactive weapon sets in ascending order:
+    /// First -> [Second, Third], Second -> [First, Third], Third -> [First, Second].
+    pub fn others(self) -> [Self; 2] {
+        match self {
+            Self::First => [Self::Second, Self::Third],
+            Self::Second => [Self::First, Self::Third],
+            Self::Third => [Self::First, Self::Second],
+        }
+    }
 }
 
 /// In-memory state of a PoB Build.
@@ -476,20 +517,16 @@ pub struct Build {
     /// equipment. Their lines are global modifiers, attributed to the slot.
     pub limbs: BTreeMap<LimbSlot, Item>,
     /// The weapon set in use; its weapons are the ones in `items`. Modifiers
-    /// "while using Weapon Set 2" apply to it.
+    /// "while using Weapon Set 1/2/3" apply to it.
     pub weapon_set: WeaponSet,
-    /// Which of the two runtime views represents an imported third weapon
-    /// set, so that set-specific bonuses still use the original number.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub third_weapon_slot: Option<WeaponSet>,
-    /// The other weapon set's weapons (`Weapon1` / `Weapon2`). A group bound to
-    /// that set ([`SocketGroup::weapon_set`]), such as a skill one of these
-    /// weapons grants, is used with them: the character swaps to the set to
-    /// use it, so their "+N to Level of all Spell Skills" count for it and the
-    /// weapons in `items` don't.
-    pub other_weapons: HashMap<EquipmentSlot, Item>,
-    /// Allocations with the other weapon set active, before equipment grants.
-    pub other_weapon_set_nodes: Option<Vec<pobr_data::passive_tree::NodeId>>,
+    /// Inactive weapon sets' weapons (`Weapon1` / `Weapon2`), keyed by set.
+    /// A group bound to an inactive set ([`SocketGroup::weapon_set`]), such as
+    /// a skill one of those weapons grants, swaps to that set to use them.
+    #[serde(default)]
+    pub inactive_weapons: BTreeMap<WeaponSet, HashMap<EquipmentSlot, Item>>,
+    /// Passive allocations with each inactive weapon set active, before equipment grants.
+    #[serde(default)]
+    pub inactive_weapon_set_nodes: BTreeMap<WeaponSet, Vec<pobr_data::passive_tree::NodeId>>,
     /// Skill gem groups.
     pub socket_groups: Vec<SocketGroup>,
     /// Main skill group index (PoB `<Build mainSocketGroup>`, **1-based**, indexes
@@ -596,6 +633,90 @@ impl Build {
     /// Enabled skill gem groups.
     pub fn enabled_socket_groups(&self) -> impl Iterator<Item = &SocketGroup> {
         self.socket_groups.iter().filter(|g| g.enabled)
+    }
+
+    /// Inserts a weapon (`Weapon1`/`Weapon2`) into an inactive weapon set.
+    pub fn set_inactive_weapon(&mut self, set: WeaponSet, slot: EquipmentSlot, item: Item) {
+        debug_assert_ne!(set, self.weapon_set);
+        self.inactive_weapons
+            .entry(set)
+            .or_default()
+            .insert(slot, item);
+    }
+
+    /// The weapons (`Weapon1`/`Weapon2`) equipped in `set` (active or inactive).
+    pub fn weapons_for_set(&self, set: WeaponSet) -> Option<&HashMap<EquipmentSlot, Item>> {
+        if set == self.weapon_set {
+            Some(&self.items)
+        } else {
+            self.inactive_weapons.get(&set)
+        }
+    }
+
+    /// Returns a copy of this build switched to `target` weapon set, swapping
+    /// `Weapon1`/`Weapon2`, passive allocations and socketed tree jewels.
+    pub fn with_weapon_set(&self, target: WeaponSet) -> Self {
+        if target == self.weapon_set {
+            return self.clone();
+        }
+        let mut swapped = self.clone();
+        let previous = self.weapon_set;
+        let mut moved_out = HashMap::new();
+        for slot in [EquipmentSlot::Weapon1, EquipmentSlot::Weapon2] {
+            if let Some(item) = swapped.items.remove(&slot) {
+                moved_out.insert(slot, item);
+            }
+        }
+        if moved_out.is_empty() {
+            swapped.inactive_weapons.remove(&previous);
+        } else {
+            swapped.inactive_weapons.insert(previous, moved_out);
+        }
+        if let Some(incoming) = swapped.inactive_weapons.remove(&target) {
+            for slot in [EquipmentSlot::Weapon1, EquipmentSlot::Weapon2] {
+                if let Some(item) = incoming.get(&slot) {
+                    swapped.items.insert(slot, item.clone());
+                }
+            }
+        }
+        swapped.weapon_set = target;
+        if let Some(nodes) = swapped.inactive_weapon_set_nodes.remove(&target) {
+            let previous_nodes =
+                std::mem::replace(&mut swapped.tree.allocated_nodes, nodes.clone());
+            swapped
+                .inactive_weapon_set_nodes
+                .insert(previous, previous_nodes);
+            // Socketed jewels follow allocation too. Retain their raw records so
+            // the normal preparation step can resolve sockets granted by items/passives.
+            let removed_jewels: Vec<_> = swapped
+                .jewels
+                .extract_if(.., |(socket, _)| {
+                    matches!(socket, JewelSocket::Node(node) if !nodes.iter().any(|id| id.0 == *node))
+                })
+                .collect();
+            for (socket, item) in removed_jewels {
+                if let JewelSocket::Node(node) = socket {
+                    let radius = swapped
+                        .radius_jewels
+                        .extract_if(.., |r| r.socket_node == node)
+                        .next();
+                    swapped.granted_socket_jewels.push((node, item, radius));
+                }
+            }
+            swapped
+                .radius_jewels
+                .retain(|radius| nodes.iter().any(|id| id.0 == radius.socket_node));
+            for (node, item, radius) in swapped
+                .granted_socket_jewels
+                .extract_if(.., |(node, _, _)| nodes.iter().any(|id| id.0 == *node))
+            {
+                swapped.jewels.push((JewelSocket::Node(node), item));
+                if let Some(radius) = radius {
+                    swapped.radius_jewels.push(radius);
+                }
+            }
+        }
+        swapped
     }
 }
 

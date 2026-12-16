@@ -217,8 +217,11 @@ export function parseSaved(json: string): SavedSession | null {
     for (const group of state.socketGroups) {
       if (!record(group) || !Array.isArray(group.gems) || !optionalText(group.slot) || !optionalText(group.source)
         || group.enabled != null && typeof group.enabled !== 'boolean'
-        || group.weapon_set != null && ![1, 2].includes(Number(group.weapon_set))
+        || group.weapon_set != null && ![1, 2, 3].includes(Number(group.weapon_set))
         || group.weapon_set != null && typeof group.weapon_set !== 'number'
+        || group.weapon_set_mask != null && (!Array.isArray(group.weapon_set_mask)
+          || group.weapon_set_mask.length !== 3
+          || !group.weapon_set_mask.every(entry => typeof entry === 'boolean'))
         || !optionalIndex(group.main_active_skill, 1)
         || !optionalBool(group.include_in_full_dps) || !optionalCount(group.group_count)) return null;
       const gems: SocketGroupInput['gems'] = [];
@@ -245,7 +248,10 @@ export function parseSaved(json: string): SavedSession | null {
         ...(group.include_in_full_dps != null ? { include_in_full_dps: Boolean(group.include_in_full_dps) } : {}),
         ...(group.group_count != null ? { group_count: Number(group.group_count) } : {}),
         slot: group.slot as string | null | undefined, source: group.source as string | null | undefined,
-        weapon_set: group.weapon_set as 1 | 2 | null | undefined,
+        weapon_set: group.weapon_set as 1 | 2 | 3 | null | undefined,
+        ...(group.weapon_set_mask != null
+          ? { weapon_set_mask: [...(group.weapon_set_mask as [boolean, boolean, boolean])] as [boolean, boolean, boolean] }
+          : {}),
         main_active_skill: group.main_active_skill as number | null | undefined, gems });
     }
     const flasks = state.flasks ?? [];
@@ -258,7 +264,10 @@ export function parseSaved(json: string): SavedSession | null {
     const variantOverrides = state.variantOverrides;
     const params = state.params ?? {};
     if (!utilityList(flasks) || !itemList(limbs)
-      || !Array.isArray(jewels) || !jewels.every(jewel => record(jewel) && uint(jewel.socket_node) && typeof jewel.text === 'string')
+      || !Array.isArray(jewels) || !jewels.every(jewel => record(jewel) && uint(jewel.socket_node) && typeof jewel.text === 'string'
+        && (jewel.timeless_choices === undefined || (record(jewel.timeless_choices)
+          && Object.entries(jewel.timeless_choices).every(([node, id]) => /^(0|[1-9]\d*)$/.test(node)
+            && uint(Number(node)) && typeof id === 'string' && id.length > 0))))
       || equipmentJewels !== undefined && !itemList(equipmentJewels)
       || !textMap(annotations) || !record(attributeChoices)
       || !Object.entries(attributeChoices).every(([node, choice]) => /^\d+$/.test(node) && uint(Number(node)) && typeof choice === 'string' && ['str', 'dex', 'int'].includes(choice))
@@ -432,6 +441,7 @@ export function materialize(
     weaponSwap: decoded.weapon_swap,
     socketGroups: decoded.socket_groups.map((g) => ({
       weapon_set: g.weapon_set,
+      ...(g.weapon_set_mask ? { weapon_set_mask: g.weapon_set_mask } : {}),
       slot: g.slot,
       enabled: g.enabled,
       ...(g.include_in_full_dps !== undefined ? { include_in_full_dps: g.include_in_full_dps } : {}),
@@ -457,9 +467,9 @@ export function materialize(
     equipmentJewels: (decoded.items.equipment_jewels ?? []).map(item => ({ slot: item.slot, text: item.text })),
     flasks: (decoded.items.flasks ?? []).map((f) => ({ slot: f.slot, text: f.text, active: f.active ?? true })),
     limbs: (decoded.items.limbs ?? []).map((limb) => ({ slot: limb.slot, text: limb.text })),
-    jewels: (decoded.items.socket_jewels ?? []).map((j) => ({
-      socket_node: j.socket_node,
-      text: j.text,
+    jewels: (decoded.items.socket_jewels ?? []).map(jewel => ({
+      ...jewel,
+      ...(jewel.timeless_choices ? { timeless_choices: { ...jewel.timeless_choices } } : {}),
     })),
   };
 }
@@ -468,7 +478,7 @@ export function materialize(
 export async function skillMetricsForState(state: BuildState): Promise<SkillMetricsResponse> {
   const backend = await getBackend();
   const active = state.weaponSwap?.active ?? 1;
-  const sets = new Set<1 | 2>([active]);
+  const sets = new Set<1 | 2 | 3>([active]);
   for (const group of state.socketGroups) if (group.enabled && group.weapon_set) sets.add(group.weapon_set);
   const skills: SkillMetricsResponse['skills'] = [];
   const item_errors: SkillMetricsResponse['item_errors'] = [];

@@ -65,16 +65,14 @@ pub fn is_duration_view(stat: &str) -> bool {
 pub(super) fn calculate_views(env: &mut Env) {
     let db = &env.player.mod_db;
     let cfg = &env.cfg;
-    let expiration_rate = db.sum_by_name(ModType::Base, cfg, &["SelfDebuffExpirationRate"]);
-    let expiration = 100.0 / (100.0 + expiration_rate);
+    let expiration = expiration_factor(db, cfg);
     let percent = |stat| {
-        let names = view_names(stat);
-        let value =
-            (100.0 + db.sum_by_name(ModType::Inc, cfg, names)) * db.more_by_name(cfg, names);
         if is_duration_view(stat) {
-            value * expiration
+            duration_percent(db, cfg, stat)
         } else {
-            value.max(0.0)
+            let names = view_names(stat);
+            ((100.0 + db.sum_by_name(ModType::Inc, cfg, names)) * db.more_by_name(cfg, names))
+                .max(0.0)
         }
     };
     let out = &mut env.player.output;
@@ -98,6 +96,22 @@ pub(super) fn calculate_views(env: &mut Env) {
     out.maim_immunity = db.flag(cfg, "MaimImmune");
     out.flammability_immunity = db.flag(cfg, "FlammabilityImmune");
     out.hinder_immunity = db.flag(cfg, "HinderImmune");
+}
+
+fn expiration_factor(db: &ModDb, cfg: &CalcConfig) -> f64 {
+    let expiration_rate = db.sum_by_name(ModType::Base, cfg, &["SelfDebuffExpirationRate"]);
+    100.0 / (100.0 + expiration_rate)
+}
+
+fn duration_percent(db: &ModDb, cfg: &CalcConfig, stat: &str) -> f64 {
+    let names = view_names(stat);
+    (100.0 + db.sum_by_name(ModType::Inc, cfg, names))
+        * db.more_by_name(cfg, names)
+        * expiration_factor(db, cfg)
+}
+
+pub(super) fn duration_factor(db: &ModDb, cfg: &CalcConfig, stat: &str) -> f64 {
+    duration_percent(db, cfg, stat) / 100.0
 }
 
 pub(super) fn effect(db: &ModDb, cfg: &CalcConfig, name: &str) -> f64 {

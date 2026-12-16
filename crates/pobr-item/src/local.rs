@@ -400,6 +400,49 @@ pub fn strip_during_effect(text: &str) -> &str {
     trimmed
 }
 
+/// Scale a raw local magnitude, preserving the condition and per-unit divisor.
+/// Regeneration percentages use per-minute integers in Mods (e.g. 0.5%/s
+/// is 30 per minute), then display at two decimal places. Thorns has two rolls.
+pub(crate) fn scale_magnitude(line: &str, percent: u32) -> String {
+    static NUMBER: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"\d+(?:\.\d+)?").unwrap());
+    if percent == 0 {
+        return line.to_string();
+    }
+    let per_minute = line.contains("% of maximum Life per second");
+    let mut result = String::new();
+    let mut start = 0;
+    for m in NUMBER.find_iter(line) {
+        let prefix = &line[start..m.start()];
+        let suffix = &line[m.end()..];
+        if suffix.starts_with(" seconds")
+            || prefix.ends_with("Level ")
+            || prefix.ends_with("every ")
+        {
+            continue;
+        }
+        if start > 0 && prefix != " to " {
+            break;
+        }
+        let Ok(value) = m.as_str().parse::<f64>() else {
+            continue;
+        };
+        let units = if per_minute {
+            60.0
+        } else if m.as_str().contains('.') {
+            100.0
+        } else {
+            1.0
+        };
+        let raw = (value * units * (100.0 + f64::from(percent)) / 100.0 + 1e-8).trunc();
+        result.push_str(prefix);
+        result.push_str(&((raw * 100.0 / units).trunc() / 100.0).to_string());
+        start = m.end();
+    }
+    result.push_str(&line[start..]);
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -8,7 +8,6 @@
 //! `skillId` (PoBR's key).
 
 use pobr_data::build_config::CustomModifierBlock;
-use pobr_data::item::EquipmentSlot;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
@@ -50,6 +49,7 @@ pub struct XmlSkillGroup {
     pub include_in_full_dps: bool,
     pub group_count: Option<f64>,
     pub weapon_set: Option<u8>,
+    pub weapon_set_mask: Option<[bool; 3]>,
     pub slot: Option<String>,
     pub enabled: bool,
     pub main_active_skill: Option<usize>,
@@ -78,8 +78,7 @@ pub enum XmlConfigValue<'a> {
 /// The full contents of one editable set, before merging into any source build.
 pub struct XmlInput<'a> {
     pub active_weapon_set: u8,
-    pub source_weapon_sets: [u8; 2],
-    pub weapon_set_nodes: &'a [Vec<u32>; 2],
+    pub weapon_set_nodes: &'a [Vec<u32>; 3],
     pub level: u32,
     pub class_name: &'a str,
     pub ascendancy_name: &'a str,
@@ -94,8 +93,7 @@ pub struct XmlInput<'a> {
     pub items: Vec<(String, String)>,
     /// Equipped flasks/charms, including their selection.
     pub flasks: Vec<XmlUtility<'a>>,
-    /// Tree-socketed jewels as `(socket node id, raw text)`.
-    pub jewels: Vec<(u32, String)>,
+    pub jewels: Vec<crate::build_file::DecodedSocketJewel>,
     pub socket_groups: Vec<XmlSkillGroup>,
     /// 0-based (written as 1-based in the XML).
     pub main_socket_group: Option<usize>,
@@ -181,11 +179,18 @@ pub(crate) fn write_build_xml_with_spec_identity(
         ));
     }
     let mut socket_lines: Vec<String> = Vec::new();
-    for (node, text) in &input.jewels {
-        item_blocks.push(text);
+    for jewel in &input.jewels {
+        item_blocks.push(&jewel.text);
+        // Keep PoB's socket and item text intact. PoBR owns only this attribute.
+        let mut extension = String::new();
+        if !jewel.timeless_choices.is_empty() {
+            let choices = serde_json::to_string(&jewel.timeless_choices)
+                .expect("integer keys and string values");
+            w!(extension, r#" pobrTimeless="{}""#, esc_attr(&choices));
+        }
         socket_lines.push(format!(
-            r#"        <Socket nodeId="{}" itemId="{}"/>"#,
-            node,
+            r#"        <Socket nodeId="{}" itemId="{}"{extension}/>"#,
+            jewel.socket_node,
             item_blocks.len()
         ));
     }
@@ -207,15 +212,19 @@ pub(crate) fn write_build_xml_with_spec_identity(
         );
     }
     wln!(w, ">");
-    for (source, nodes) in input
-        .source_weapon_sets
-        .into_iter()
-        .zip(input.weapon_set_nodes)
-    {
+    let has_third_set = input.active_weapon_set == 3
+        || !input.weapon_set_nodes[2].is_empty()
+        || input.items.iter().any(|(slot, _)| slot.ends_with(" Set 3"))
+        || input
+            .socket_groups
+            .iter()
+            .any(|g| g.weapon_set == Some(3) || g.weapon_set_mask.is_some());
+    let set_count = if has_third_set { 3 } else { 2 };
+    for (index, nodes) in input.weapon_set_nodes.iter().take(set_count).enumerate() {
         wln!(
             w,
             r#"      <WeaponSet{} nodes="{}"/>"#,
-            source,
+            index + 1,
             csv(nodes.iter().copied())
         );
     }
@@ -265,13 +274,12 @@ pub(crate) fn write_build_xml_with_spec_identity(
         input.main_socket_group.map_or_default(|main| main + 1)
     );
     for group in &input.socket_groups {
-        let bound_source = group
-            .weapon_set
-            .map(|slot| input.source_weapon_sets[usize::from(slot - 1)]);
-        let allowed = |source| {
-            bound_source.map_or(input.source_weapon_sets.contains(&source), |bound| {
-                bound == source
-            })
+        let allowed = |set: u8| {
+            if let Some(mask) = group.weapon_set_mask {
+                mask[usize::from(set - 1)]
+            } else {
+                group.weapon_set.is_none_or(|bound| bound == set)
+            }
         };
         w!(
             w,
@@ -280,7 +288,7 @@ pub(crate) fn write_build_xml_with_spec_identity(
             allowed(1),
             allowed(2)
         );
-        if input.source_weapon_sets != [1, 2] {
+        if has_third_set {
             w!(w, r#" set3="{}""#, allowed(3));
         }
         w!(w, r#" includeInFullDPS="{}""#, group.include_in_full_dps);
@@ -288,15 +296,7 @@ pub(crate) fn write_build_xml_with_spec_identity(
             w!(w, r#" groupCount="{count}""#);
         }
         if let Some(slot) = &group.slot {
-            let slot = if let Some((runtime @ (1 | 2), hand)) = crate::xml_build::weapon_slot(slot)
-            {
-                let source = input.source_weapon_sets[usize::from(runtime - 1)];
-                let hand = if hand == EquipmentSlot::Weapon1 { 1 } else { 2 };
-                format!("Weapon {hand}{}", weapon_slot_suffix(source))
-            } else {
-                esc_attr(slot)
-            };
-            w!(w, r#" slot="{slot}""#);
+            w!(w, r#" slot="{}""#, esc_attr(slot));
         }
         if let Some(source) = &group.source {
             w!(w, r#" source="{}""#, esc_attr(source));
@@ -356,19 +356,13 @@ pub(crate) fn write_build_xml_with_spec_identity(
         wln!(w, "{}", esc_text(text.trim_end()));
         wln!(w, "    </Item>");
     }
-    let active_source = input.source_weapon_sets[usize::from(input.active_weapon_set - 1)];
     w!(
         w,
         r#"    <ItemSet id="1" useSecondWeaponSet="{}""#,
-        active_source == 2
+        input.active_weapon_set == 2
     );
-    if input.source_weapon_sets != [1, 2] {
-        // Empty weapon pairs still need to retain their original identities on import.
-        let [first, second] = input.source_weapon_sets;
-        w!(
-            w,
-            r#" weaponSet="{active_source}" pobrWeaponSets="{first},{second}""#
-        );
+    if has_third_set {
+        w!(w, r#" weaponSet="{}""#, input.active_weapon_set);
     }
     wln!(w, ">");
     for line in &slot_lines {
@@ -425,7 +419,7 @@ mod tests {
             "A &gt; B &lt; C &amp; &quot;D&quot;"
         );
 
-        let empty_sets = [Vec::new(), Vec::new()];
+        let empty_sets = [Vec::new(), Vec::new(), Vec::new()];
         let empty_attrs = BTreeMap::new();
         let blocks = [CustomModifierBlock {
             title: "DPS > 1M".to_string(),
@@ -434,7 +428,6 @@ mod tests {
         }];
         let xml = write_build_xml(&XmlInput {
             active_weapon_set: 1,
-            source_weapon_sets: [1, 2],
             weapon_set_nodes: &empty_sets,
             level: 80,
             class_name: "Witch",

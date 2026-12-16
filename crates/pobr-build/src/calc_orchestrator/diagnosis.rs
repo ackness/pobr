@@ -207,6 +207,13 @@ impl ReadGate {
 /// Gated readers, alongside the consumers outside the database. Keep the
 /// actual consumer here so a registry entry can be checked against its code.
 pub const READ_UNDER_A_STATE: &[(&str, ReadGate)] = &[
+    (
+        "CrushingPressurePerSecond",
+        ReadGate {
+            state: Cow::Borrowed("Mountain's Wake estimates triggers from moving time"),
+            config_option: Some(Cow::Borrowed("mountainsWakeMovingPercent")),
+        },
+    ),
     // `calc::armour_break::apply_fully_broken_effect` extends the inflicted debuff.
     (
         "ArmourBreakFireDamageTaken",
@@ -563,6 +570,165 @@ pub const READ_UNDER_A_STATE: &[(&str, ReadGate)] = &[
             config_option: None,
         },
     ),
+    // `calc::resource_generation`: maximum-Power-Charge transition effects need
+    // the configured time since reaching maximum.
+    (
+        "LosePowerChargesAtMaximum",
+        ReadGate {
+            state: Cow::Borrowed("the time since reaching maximum Power Charges is configured"),
+            config_option: Some(Cow::Borrowed("powerChargeMaximumElapsedSeconds")),
+        },
+    ),
+    (
+        "ShockAtMaximumPowerChargesDuration",
+        ReadGate {
+            state: Cow::Borrowed("the time since reaching maximum Power Charges is configured"),
+            config_option: Some(Cow::Borrowed("powerChargeMaximumElapsedSeconds")),
+        },
+    ),
+    // `calc::energy::apply_energy_trigger`: Ritual Cadence pause applies only to Invocations.
+    (
+        "InvocationPausesEnergy",
+        ReadGate {
+            state: Cow::Borrowed("the selected skill is triggered by an Invocation"),
+            config_option: None,
+        },
+    ),
+    // `calc::combat_effects` & `calc::sidebar`: read while Sprinting.
+    (
+        "SprintHitHeavyStunBuildup",
+        ReadGate {
+            state: Cow::Borrowed("the character is Sprinting and not Stun immune"),
+            config_option: Some(Cow::Borrowed("conditionSprinting")),
+        },
+    ),
+    (
+        "SprintMovementBonus",
+        ReadGate {
+            state: Cow::Borrowed("the character is Sprinting"),
+            config_option: Some(Cow::Borrowed("conditionSprinting")),
+        },
+    ),
+    // `calc::armour_break::player_armour_break`: read when incoming Armour Break is configured.
+    (
+        "ArmourBreakTaken",
+        ReadGate {
+            state: Cow::Borrowed("an incoming Armour Break amount is configured"),
+            config_option: Some(Cow::Borrowed("incomingArmourBreak")),
+        },
+    ),
+    // `calc::withered::snapshot`: persistent Withered requires a player source of Withered.
+    (
+        "WitheredInfiniteDuration",
+        ReadGate {
+            state: Cow::Borrowed("the character can inflict Withered in effective mode"),
+            config_option: None,
+        },
+    ),
+    (
+        "WitheredPreservedByIgnite",
+        ReadGate {
+            state: Cow::Borrowed(
+                "the character can inflict Withered and the enemy is Ignited by you",
+            ),
+            config_option: Some(Cow::Borrowed("conditionEnemyIgnitedByYou")),
+        },
+    ),
+    // `calc::combat_effects::enemy_recovery`: Abyssal Wasting infinite duration requires a source.
+    (
+        "AbyssalWastingInfiniteDuration",
+        ReadGate {
+            state: Cow::Borrowed("the enemy can be afflicted by Abyssal Wasting in effective mode"),
+            config_option: None,
+        },
+    ),
+    // `calc::combat_effects::secondary_targets`: weapon Ignite spread requires an igniting weapon attack.
+    (
+        "WeaponIgniteSpreadDelay",
+        ReadGate {
+            state: Cow::Borrowed("the selected weapon attack can inflict Ignite in effective mode"),
+            config_option: None,
+        },
+    ),
+    (
+        "IgniteFasterAffectsSpread",
+        ReadGate {
+            state: Cow::Borrowed(
+                "the weapon grants Ignite spread and the selected attack can Ignite in effective mode",
+            ),
+            config_option: None,
+        },
+    ),
+    // `calc::combat_effects::crushing_blow_threshold`: only hit skills can Crushing Blow.
+    (
+        "CrushingBlows",
+        ReadGate {
+            state: Cow::Borrowed("the selected skill hits"),
+            config_option: None,
+        },
+    ),
+    // `calc::combat_effects::apply_maim_on_armour_break`: requires player-inflicted full break within 4s.
+    (
+        "MaimOnFullArmourBreak",
+        ReadGate {
+            state: Cow::Borrowed(
+                "the player fully broke the enemy's Armour within the 4 second Maim duration",
+            ),
+            config_option: Some(Cow::Borrowed("timeSinceEnemyArmourBreak")),
+        },
+    ),
+    // `calc::combat_effects::enemy_recovery`: requires player-inflicted full break within duration.
+    (
+        "DisableEnemyRegenerationOnFullArmourBreak",
+        ReadGate {
+            state: Cow::Borrowed("the player fully broke the enemy's Armour"),
+            config_option: Some(Cow::Borrowed("timeSinceEnemyArmourBreak")),
+        },
+    ),
+    // `calc::combat_effects::calculate`: requires a Totem skill summoned recently.
+    (
+        "RecentlySummonedTotemsCannotDie",
+        ReadGate {
+            state: Cow::Borrowed("a Totem skill is selected and was summoned recently"),
+            config_option: Some(Cow::Borrowed("conditionSelectedTotemSummonedRecently")),
+        },
+    ),
+    // `calc::combat_effects::calculate`: Companion-only revival speed requires only Companions active.
+    (
+        "CompanionOnlyReviveSpeed",
+        ReadGate {
+            state: Cow::Borrowed(
+                "all active minions are Companions and at least one is damageable",
+            ),
+            config_option: None,
+        },
+    ),
+    // `calc::utility::calculate`: Emergency Aid requires a Life Flask, damageable Companion and Low Life event.
+    (
+        "CompanionUsesLifeFlaskAtLowLife",
+        ReadGate {
+            state: Cow::Borrowed(
+                "a Life Flask is equipped and a damageable Companion reaches Low Life",
+            ),
+            config_option: Some(Cow::Borrowed("conditionCompanionReachedLowLife")),
+        },
+    ),
+    // `calc::combat_effects::killing_blow`: weapon-local corpse purification requires a hitting weapon attack.
+    (
+        "PurifyOnKillingBlowChance",
+        ReadGate {
+            state: Cow::Borrowed("a hitting weapon attack is evaluated in effective mode"),
+            config_option: None,
+        },
+    ),
+    // `calc::combat_effects::calculate`: Offering Life scaling requires an Offering skill.
+    (
+        "OfferingLife",
+        ReadGate {
+            state: Cow::Borrowed("an Offering skill is selected"),
+            config_option: None,
+        },
+    ),
 ];
 
 pub(crate) fn read_under_a_state(name: &str) -> Option<ReadGate> {
@@ -632,6 +798,10 @@ pub(crate) fn read_from_build_structure(
             "you can equip up to 2 prospero's coins",
             "Prospero's Coin slots (prospero_coins_unlocked)",
         ),
+        "AdditionalWeaponSet" => (
+            "gain an additional weapon set",
+            "third weapon set availability (additional_weapon_set_unlocked)",
+        ),
         "GemlingQuality" => (
             "gem quality grants socketed skills an additional effect",
             "alternate gem quality effects (skill::resolve::gemling_quality_flag)",
@@ -656,6 +826,7 @@ pub(crate) fn read_from_build_structure(
     let active = match modifier.name.as_str() {
         "AdditionalRingSlot" => super::skill::resolve::additional_ring_slot_allocated(build, data),
         "EnableProsperosCoins" => super::prospero_coins_unlocked(build, data),
+        "AdditionalWeaponSet" => super::additional_weapon_set_unlocked(build, data),
         "GemlingQuality" => super::skill::resolve::gemling_quality_flag(build, data),
         _ => unreachable!(),
     };
@@ -860,6 +1031,20 @@ pub fn diagnose(
     context.track_reads = true;
     let session = calculate_with_context(build, data, &options, &mut context)?;
     let view = super::prepared_build_view(build, data, &options);
+    if build.weapon_set == crate::build::WeaponSet::Third
+        && !super::additional_weapon_set_unlocked(build, data)
+    {
+        for slot in [super::EquipmentSlot::Weapon1, super::EquipmentSlot::Weapon2] {
+            if let Some(item) = build.items.get(&slot) {
+                ReceivedLine::note_item(
+                    &mut context.received_lines,
+                    slot.id(),
+                    item,
+                    LineFate::LeftOut("requires Manifold Master (Gain an additional Weapon Set)"),
+                );
+            }
+        }
+    }
     // Locked coin slots are removed before source injection. Preserve their
     // imported lines in the ledger even though no modifier reached the parser.
     for slot in [super::EquipmentSlot::Coin1, super::EquipmentSlot::Coin2] {

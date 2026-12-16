@@ -569,3 +569,60 @@ fn dodge_roll_distance_builtin_rule_is_detected_and_pruned_on_reference_basis() 
             .any(|r| r.id == pobr_parity::DODGE_ROLL_DISTANCE_RULE_ID)
     );
 }
+
+#[test]
+fn tectonic_slams_absent_skill_stats_are_excluded_on_reference_basis() {
+    let parity = parity();
+    let build = parse_build(
+        r#"<PathOfBuilding2>
+<Build level="90" className="Warrior" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec treeVersion="1_0" nodes="42275"/></Tree>
+<Skills><Skill enabled="true">
+  <Gem skillId="LeapSlamPlayer" level="1" enabled="true"/>
+  <Gem skillId="SupportSlamAftershocksPlayer" level="1" enabled="true"/>
+</Skill></Skills>
+<Items activeItemSet="1"><Item id="1">Rarity: NORMAL
+Felled Greatclub
+Implicits: 0
+</Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet></Items>
+</PathOfBuilding2>"#,
+    )
+    .unwrap();
+    let base_build = parse_build(
+        r#"<PathOfBuilding2>
+<Build level="90" className="Warrior" mainSocketGroup="1"/>
+<Skills><Skill enabled="true">
+  <Gem skillId="LeapSlamPlayer" level="1" enabled="true"/>
+</Skill></Skills>
+<Items activeItemSet="1"><Item id="1">Rarity: NORMAL
+Felled Greatclub
+Implicits: 0
+</Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet></Items>
+</PathOfBuilding2>"#,
+    )
+    .unwrap();
+    let opts = DataOrchestratorOptions::default();
+    let game = calculate_with_data_session(&build, parity.full_data(), &opts).unwrap();
+    let reference = calculate_with_data_session(
+        &build,
+        parity.reference_data(),
+        &on_reference_basis(opts.clone()),
+    )
+    .unwrap();
+    let base_ref = calculate_with_data_session(
+        &base_build,
+        parity.reference_data(),
+        &on_reference_basis(opts),
+    )
+    .unwrap();
+    assert!((game.output().action_rate / reference.output().action_rate - 0.85).abs() < 1e-6);
+    close(
+        reference.output().action_rate,
+        base_ref.output().action_rate,
+    );
+    close(display_value(reference.output(), "DpsMultiplier"), 1.0);
+    close(
+        display_value(game.output(), "DpsMultiplier"),
+        1.0 + 1.35 * 0.65,
+    );
+}

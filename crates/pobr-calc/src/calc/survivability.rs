@@ -562,6 +562,23 @@ pub fn charge_multiplier_use_condition(multiplier: &str) -> Option<&'static str>
         .map(|(_, _, condition)| *condition)
 }
 
+/// Destinations for incoming Power, Frenzy and Endurance gains, in that order.
+pub(super) fn charge_gain_destinations(db: &ModDb, cfg: &CalcConfig) -> [usize; 3] {
+    let redirects = [
+        ("GainEnduranceChargesInsteadOfPower", 2),
+        ("GainPowerChargesInsteadOfFrenzy", 0),
+        ("GainFrenzyChargesInsteadOfEndurance", 1),
+    ];
+    std::array::from_fn(|original| {
+        let (flag, destination) = redirects[original];
+        if db.flag(cfg, flag) {
+            destination
+        } else {
+            original
+        }
+    })
+}
+
 /// Fills the charge-stack multipliers, returning a derived cfg.
 ///
 /// When `UseXCharges` is enabled, a matching
@@ -618,19 +635,13 @@ pub fn charge_multipliers_panel_default(db: &ModDb, cfg: &CalcConfig) -> CalcCon
     // or always-held minima. With no gain-event model, configured removable
     // counts are the incoming gains; destination capacity caps the result.
     let kinds = [ChargeKind::Power, ChargeKind::Frenzy, ChargeKind::Endurance];
-    let redirects = [
-        ("GainEnduranceChargesInsteadOfPower", 2),
-        ("GainPowerChargesInsteadOfFrenzy", 0),
-        ("GainFrenzyChargesInsteadOfEndurance", 1),
-    ];
-    let redirected = redirects.map(|(flag, destination)| (db.flag(cfg, flag), destination));
-    if redirected.iter().any(|(active, _)| *active) {
+    let destinations = charge_gain_destinations(db, cfg);
+    if destinations != [0, 1, 2] {
         let minima = kinds
             .map(|kind| f64::from(charge_minimum(db, cfg, kind, charge_maximum(db, cfg, kind))));
         let mut gains = [0.0; 3];
         for (i, kind) in kinds.iter().enumerate() {
-            let destination = if redirected[i].0 { redirected[i].1 } else { i };
-            gains[destination] += (out.multiplier(kind.multiplier_key()) - minima[i]).max(0.0);
+            gains[destinations[i]] += (out.multiplier(kind.multiplier_key()) - minima[i]).max(0.0);
         }
         for (i, kind) in kinds.iter().enumerate() {
             out.multipliers.insert(
@@ -646,7 +657,10 @@ pub fn charge_multipliers_panel_default(db: &ModDb, cfg: &CalcConfig) -> CalcCon
     for kind in kinds {
         let key = kind.multiplier_key();
         let minimum = f64::from(charge_minimum(db, cfg, kind, charge_maximum(db, cfg, kind)));
-        if gains_go_to_allies {
+        if gains_go_to_allies
+            || (kind == ChargeKind::Power
+                && super::resource_generation::cleared_power_charges(db, cfg))
+        {
             out.multipliers.insert(key.into(), minimum);
         }
         let current = out.multiplier(key);

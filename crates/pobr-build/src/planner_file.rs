@@ -96,7 +96,7 @@ impl Entry {
                 support_skills,
                 ..
             } => {
-                weapon_set.is_none_or(|s| s <= 2)
+                weapon_set.is_none_or(|s| s <= 3)
                     && level_interval.as_ref().is_none_or(Interval::valid)
                     && support_skills.iter().all(Self::validate)
             }
@@ -232,10 +232,10 @@ pub fn apply_planner_import<E>(
             "planner decode output has non-numeric allocated nodes".into(),
         ));
     }
-    let mut exclusive = [Vec::<u32>::new(), Vec::new()];
+    let mut exclusive = [Vec::<u32>::new(), Vec::new(), Vec::new()];
     for entry in &file.passives {
         if let Entry::Object {
-            weapon_set: Some(set @ 1..=2),
+            weapon_set: Some(set @ 1..=3),
             ..
         } = entry
             && let Some(node) = data.passive_nodes.values().find(|n| n.id == entry.id())
@@ -260,16 +260,31 @@ pub fn apply_planner_import<E>(
         nodes.sort_unstable();
         nodes.dedup();
     }
-    if exclusive[0].iter().any(|id| exclusive[1].contains(id)) {
+    if exclusive[0]
+        .iter()
+        .any(|id| exclusive[1].contains(id) || exclusive[2].contains(id))
+        || exclusive[1].iter().any(|id| exclusive[2].contains(id))
+    {
         return Err(PlannerError::Decode(
-            "passive appears in both exclusive weapon sets".into(),
+            "passive appears in multiple exclusive weapon sets".into(),
         ));
     }
     out["tree"]["allocated_nodes"]
         .as_array_mut()
         .expect("validated above")
-        .retain(|id| !exclusive[1].contains(&(id.as_u64().expect("validated above") as u32)));
-    out["weapon_swap"] = json!({"active":1,"alternate_items":[],"exclusive_nodes":exclusive});
+        .retain(|id| {
+            let n = id.as_u64().expect("validated above") as u32;
+            !exclusive[1].contains(&n) && !exclusive[2].contains(&n)
+        });
+    let mut swap = json!({
+        "active": 1,
+        "alternate_items": [],
+        "exclusive_nodes": [&exclusive[0], &exclusive[1]],
+    });
+    if !exclusive[2].is_empty() {
+        swap["third_exclusive_nodes"] = json!(&exclusive[2]);
+    }
+    out["weapon_swap"] = swap;
     out["character"]["level"] = json!(1);
     // The schema has no gem levels or quality. Recognize only the exact textual
     // hint we export; all other prose remains a hint, with explicit defaults.
@@ -285,7 +300,7 @@ pub fn apply_planner_import<E>(
     {
         group["weapon_set"] = match entry {
             Entry::Object {
-                weapon_set: Some(set @ 1..=2),
+                weapon_set: Some(set @ 1..=3),
                 ..
             } => json!(*set),
             _ => Value::Null,
@@ -558,7 +573,7 @@ fn export_build<E>(
         ));
     }
     let mut nodes: Vec<u32> = build.tree.allocated_nodes.iter().map(|n| n.0).collect();
-    let exclusive: &[Vec<u32>; 2] = &raw.weapon_set_nodes;
+    let exclusive: &[Vec<u32>; 3] = &raw.weapon_set_nodes;
     nodes.extend(exclusive.iter().flatten());
     nodes.sort_unstable();
     nodes.dedup();
@@ -642,33 +657,36 @@ fn export_build<E>(
     if let Some(hints) = source.and_then(|s| s.get("inventory_slots")) {
         out["inventory_slots"] = hints.clone();
     }
-    let active = raw.active_weapon_set;
+    let active = crate::build::WeaponSet::from_number(raw.active_weapon_set)
+        .unwrap_or(crate::build::WeaponSet::First);
+    let [first_other, second_other] = active.others();
     let mut items: Vec<_> = raw
         .equipped
         .iter()
-        .map(|(slot, text)| (slot.as_str(), text.as_str(), active))
+        .map(|(slot, text)| (slot.as_str(), text.as_str(), active.number()))
         .collect();
     items.extend(
         raw.alternate_weapons
             .iter()
-            .map(|(slot, text)| (slot.as_str(), text.as_str(), 3 - active)),
+            .map(|(slot, text)| (slot.as_str(), text.as_str(), first_other.number())),
+    );
+    items.extend(
+        raw.third_weapons
+            .iter()
+            .map(|(slot, text)| (slot.as_str(), text.as_str(), second_other.number())),
     );
     for (slot, text, set) in items {
         let inventory = match slot {
-            "weapon1" => {
-                if set == 1 {
-                    "Weapon1"
-                } else {
-                    "Weapon2"
-                }
-            }
-            "weapon2" => {
-                if set == 1 {
-                    "Offhand1"
-                } else {
-                    "Offhand2"
-                }
-            }
+            "weapon1" => match set {
+                1 => "Weapon1",
+                2 => "Weapon2",
+                _ => "Weapon3",
+            },
+            "weapon2" => match set {
+                1 => "Offhand1",
+                2 => "Offhand2",
+                _ => "Offhand3",
+            },
             "helmet" => "Helm1",
             "bodyarmour" => "BodyArmour1",
             "gloves" => "Gloves1",

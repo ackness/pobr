@@ -40,8 +40,16 @@ const OWNED_CONFIG_OPTIONS: &[(&str, &str)] = &[
         include_str!("config_options/combo_config_options.json"),
     ),
     (
+        "event_trigger_config_options.json",
+        include_str!("config_options/event_trigger_config_options.json"),
+    ),
+    (
         "energy_config_options.json",
         include_str!("config_options/energy_config_options.json"),
+    ),
+    (
+        "resource_config_options.json",
+        include_str!("config_options/resource_config_options.json"),
     ),
     (
         "remnant_pickup_config_options.json",
@@ -54,6 +62,10 @@ const OWNED_CONFIG_OPTIONS: &[(&str, &str)] = &[
     (
         "enemy_type_and_consumption_config_options.json",
         include_str!("config_options/enemy_type_and_consumption_config_options.json"),
+    ),
+    (
+        "defence_config_options.json",
+        include_str!("config_options/defence_config_options.json"),
     ),
 ];
 
@@ -267,6 +279,20 @@ impl GameData {
                     }
                 }
                 row["tooltip"] = json!(tooltip);
+            }
+            #[derive(serde::Deserialize)]
+            struct DefenceOptions {
+                options: Vec<serde_json::Value>,
+            }
+            let defence: DefenceOptions =
+                serde_json::from_str(include_str!("config_options/defence_config_options.json"))
+                    .expect("bundled defence_config_options.json is valid");
+            for option in defence.options {
+                if let Some(existing) = rows.iter_mut().find(|row| row["var"] == option["var"]) {
+                    *existing = option;
+                } else {
+                    rows.push(option);
+                }
             }
         }
         Ok(rows)

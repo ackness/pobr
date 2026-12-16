@@ -8,7 +8,7 @@
 //!    loaded directly from `data/overlay-common/special_mods.json` +
 //!    `<data_dir>/overlay/special_mods.json` (+ `generated/special_{derived,vendor}.json`).
 //! 2. `dodge_roll_distance` (built-in parser rule in `mod_parser/engine.rs`).
-//! 3. The 25 `skill_stats` rules that PoB2's exporter lacks (`absent`).
+//! 3. PoBR-owned `skill_stats` rules that PoB2's exporter lacks (`absent`).
 //! 4. The 3 `combo_generation:<stat>` rules (`absent`), preserving
 //!    `Multiplier:ComboStacksMax` via a synthetic stat-map alias when
 //!    `combo_generation:skill_maximum_number_of_combo_stacks` is disabled.
@@ -45,7 +45,7 @@ const DODGE_ROLL_SUPPRESS_PATTERN: &str = r"^[+-]\d+(?:\.\d+)? metres? to dodge 
 /// maps only to `Multiplier:ComboStacksMax BASE`, omitting `ComboMaximum`.
 const SYNTHETIC_COMBO_STACKS_MAX_STAT: &str = "__pobr_parity_combo_stacks_max_only";
 
-/// The 25 PoBR-owned `skill_stats` rules that the PoB2 exporter lacks.
+/// PoBR-owned `skill_stats` rules that the PoB2 exporter lacks.
 pub const ABSENT_SKILL_STATS: &[&str] = &[
     "base_spell_mana_cost_efficiency_+%",
     "active_skill_damaging_ailment_effect_+%_final",
@@ -72,6 +72,11 @@ pub const ABSENT_SKILL_STATS: &[&str] = &[
     "ancestral_cry_non_skill_physical_to_fire_convert_%",
     "gem_quality_ancestral_cry_global_fire_damage_granted_+%_final",
     "cast_on_dodge_dodge_roll_distance_granted_+",
+    "active_skill_aftershock_damage_+%_final",
+    "number_of_dual_cascade_aftershocks",
+    "aftershock_damage_+%_final_from_support_dual_cascade_aftershocks",
+    "aftershock_area_of_effect_+%_final_from_support_dual_cascade_aftershocks",
+    "support_dual_cascade_aftershocks_attack_speed_+%_final",
 ];
 
 /// The 3 `combo_generation:<stat>` rules that the PoB2 exporter lacks:

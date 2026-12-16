@@ -155,7 +155,11 @@ minion?: string | null,
  */
 minion_skill?: number | null, };
 
-export type JewelInput = { socket_node: number, text: string, };
+export type JewelInput = { socket_node: number, text: string,
+/**
+ * Observed results for conquered notables, keyed by their original skill IDs.
+ */
+timeless_choices?: { [key in string]: string }, };
 
 export type Party = { members: Array<PartyMember>,
 /**
@@ -178,7 +182,7 @@ export type SocketGroupInput = {
  * Legacy clients used this before masking enabled by weapon set. New
  * requests preserve user enablement independently of weapon-set activity.
  */
-full_dps_enabled?: boolean | null, include_in_full_dps?: boolean, group_count?: number | null, weapon_set?: 1 | 2 | null, slot?: string | null, enabled: boolean,
+full_dps_enabled?: boolean | null, include_in_full_dps?: boolean, group_count?: number | null, weapon_set?: 1 | 2 | 3 | null, weapon_set_mask?: [boolean, boolean, boolean] | null, slot?: string | null, enabled: boolean,
 /**
  * PoB's 1-based selection among non-support gems; absent selects the first.
  */
@@ -193,19 +197,22 @@ export type UtilitySlotInput = { slot: string, text: string, active?: boolean, }
 
 export type WeaponSwap = {
 /**
- * The weapon set in use, 1 or 2.
+ * The weapon set in use, 1, 2, or 3.
  */
-active: 1 | 2,
+active: 1 | 2 | 3,
 /**
- * The other set's weapons. A group bound to that set (a skill one of
- * them grants) is used with them.
+ * The first inactive set's weapons (`active == 1` -> Set 2, `active == 2|3` -> Set 1).
  */
 alternate_items: Array<SlotItemInput>,
 /**
- * The passives allocated in only one set, per set (export only).
+ * The second inactive set's weapons (`active == 1|2` -> Set 3, `active == 3` -> Set 2).
+ */
+third_items?: Array<SlotItemInput>,
+/**
+ * The passives allocated exclusively in Weapon Set 1 and Weapon Set 2.
  */
 exclusive_nodes: [Array<number>, Array<number>],
 /**
- * Original weapon set numbers, in runtime slot order.
+ * The passives allocated exclusively in Weapon Set 3.
  */
-source_sets?: [number, number], };
+third_exclusive_nodes?: Array<number>, };

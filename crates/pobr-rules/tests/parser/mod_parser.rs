@@ -3472,10 +3472,43 @@ fn season_1_0_wording_fallbacks_and_rules_parse_cleanly() {
         vec![ModTag::condition("UsingMartialWeapon", false)]
     );
 
+    let periodic_glory =
+        parse_mod("Skills which require Glory generate 1 Glory every 2 seconds").unwrap();
+    assert!(periodic_glory.is_complete());
+    assert_eq!(periodic_glory.mods.len(), 1);
+    assert_eq!(periodic_glory.mods[0].name.as_str(), "GloryPerTwoSeconds");
+    assert_eq!(periodic_glory.mods[0].mod_type, ModType::Base);
+    assert_eq!(periodic_glory.mods[0].value, ModValue::Number(1.0));
+    assert_eq!(
+        periodic_glory.mods[0].tags,
+        vec![ModTag::SkillTypes(
+            crate::support::test_skill_type_table()
+                .from_name("CanGainGlory")
+                .unwrap()
+        )]
+    );
+
+    // PassiveSkills.aftershock7 (your_slam_aftershock_chance_%).
+    let aftershock =
+        parse_mod("5% Surpassing chance for Slam Skills you use yourself to cause an Aftershock")
+            .unwrap();
+    assert!(aftershock.is_complete());
+    assert_eq!(aftershock.mods.len(), 1);
+    let chance = &aftershock.mods[0];
+    assert_eq!(chance.name.as_str(), "AftershockChance");
+    assert_eq!(chance.mod_type, ModType::Base);
+    assert_eq!(chance.value, ModValue::Number(5.0));
+    assert_eq!(chance.tags, vec![ModTag::condition("SelfUsedSlam", false)]);
+
+    // PassiveSkills.AscendancyDuelist1ThreeWeaponSetsNode_ (enable_third_weapon_set).
+    let weapon_set = parse_mod("Gain an additional Weapon Set").unwrap();
+    assert!(weapon_set.is_complete());
+    assert_eq!(weapon_set.mods.len(), 1);
+    assert_eq!(weapon_set.mods[0].name.as_str(), "AdditionalWeaponSet");
+    assert_eq!(weapon_set.mods[0].mod_type, ModType::Flag);
+    assert_eq!(weapon_set.mods[0].value, ModValue::Bool(true));
+
     for no_op_line in [
-        "Skills which require Glory generate 1 Glory every 2 seconds",
-        "5% Surpassing chance for Slam Skills you use yourself to cause an Aftershock",
-        "Gain an additional Weapon Set",
         "Enables a set of passives associated with the selected Skill",
         "Select a Skill learned from your time with a Warband",
         "Select a Warband to reveal new Passive Skills",
@@ -3648,12 +3681,36 @@ fn season_1_0_batch_2a_skill_type_and_mechanic_rules_parse_cleanly() {
         vec![ModTag::condition("EnemyIgnited", false)]
     );
 
+    let sprint_stun =
+        parse_mod("Hits taken while Sprinting only cause 35% Heavy Stun buildup").unwrap();
+    assert!(sprint_stun.is_complete());
+    assert_eq!(sprint_stun.mods.len(), 1);
+    assert_eq!(
+        sprint_stun.mods[0].name.as_str(),
+        "SprintHitHeavyStunBuildup"
+    );
+    assert_eq!(sprint_stun.mods[0].mod_type, ModType::Override);
+    assert_eq!(sprint_stun.mods[0].value.as_number(), Some(35.0));
+    assert_eq!(
+        sprint_stun.mods[0].tags,
+        vec![ModTag::condition("Sprinting", false)]
+    );
+
+    let sprint_move = parse_mod("Movement Speed bonus from Sprinting is halved").unwrap();
+    assert!(sprint_move.is_complete());
+    assert_eq!(sprint_move.mods.len(), 1);
+    assert_eq!(sprint_move.mods[0].name.as_str(), "SprintMovementBonus");
+    assert_eq!(sprint_move.mods[0].mod_type, ModType::More);
+    assert_eq!(sprint_move.mods[0].value.as_number(), Some(-50.0));
+    assert_eq!(
+        sprint_move.mods[0].tags,
+        vec![ModTag::condition("Sprinting", false)]
+    );
+
     for unmodelled in [
         "Fragment Skills have 10% reduced Detonation Time",
         "Fragment Skills have 30% increased Detonation Time",
         "10% increased Jagged Ground Duration",
-        "Hits taken while Sprinting only cause 35% Heavy Stun buildup",
-        "Movement Speed bonus from Sprinting is halved",
         "15% chance to not destroy Corpses when Consuming them",
     ] {
         let out = parse_mod(unmodelled).unwrap();

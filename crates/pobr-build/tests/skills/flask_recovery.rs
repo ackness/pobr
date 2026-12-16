@@ -193,7 +193,8 @@ Implicits: 0
 
     for (node, status) in [
         ("node.60992", LineStatus::Applied),
-        ("node.33255", LineStatus::Unmodelled),
+        // Emergency Aid is modelled behind conditionCompanionReachedLowLife (off by default).
+        ("node.33255", LineStatus::Inactive),
     ] {
         let row = usage
             .lines

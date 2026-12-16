@@ -550,9 +550,11 @@ fn splinter_poison_does_not_follow_spells_shields_minions_or_inactive_weapons() 
     }
 
     let mut swapped = dual_build(None).set_item(EquipmentSlot::Weapon1, local_weapon.clone());
-    swapped
-        .other_weapons
-        .insert(EquipmentSlot::Weapon1, weapon("Wooden Club", &[]));
+    swapped.set_inactive_weapon(
+        pobr_build::WeaponSet::Second,
+        EquipmentSlot::Weapon1,
+        weapon("Wooden Club", &[]),
+    );
     let first = calculate_with_data(&swapped, data, &opts(&[])).unwrap();
     assert!(first.poison_dps > 0.0);
     swapped.socket_groups[0].weapon_set = Some(2);
@@ -561,14 +563,7 @@ fn splinter_poison_does_not_follow_spells_shields_minions_or_inactive_weapons() 
         second.poison_dps, 0.0,
         "a skill bound to the inactive set does not use Splinter"
     );
-    swapped.weapon_set = pobr_build::WeaponSet::Second;
-    std::mem::swap(
-        swapped.items.get_mut(&EquipmentSlot::Weapon1).unwrap(),
-        swapped
-            .other_weapons
-            .get_mut(&EquipmentSlot::Weapon1)
-            .unwrap(),
-    );
+    let mut swapped = swapped.with_weapon_set(pobr_build::WeaponSet::Second);
     assert_eq!(
         calculate_with_data(&swapped, data, &opts(&[]))
             .unwrap()

@@ -763,6 +763,7 @@ pub(in crate::calc_orchestrator) fn group_effect_incompatibility(
 /// These attack families require their weapon class (see [`required_weapon_classes`]).
 /// An unbound group uses the only set that can use it.
 pub(crate) fn bind_required_weapon_sets(build: &Build, data: &BuildData) -> Option<Build> {
+    use crate::build::WeaponSet;
     use pobr_data::item::EquipmentSlot::Weapon1;
     let class = |items: &std::collections::HashMap<_, _>| {
         items
@@ -773,10 +774,18 @@ pub(crate) fn bind_required_weapon_sets(build: &Build, data: &BuildData) -> Opti
             })
     };
     let here = class(&build.items);
-    let there = class(&build.other_weapons);
+    let others: Vec<(WeaponSet, Option<&str>)> = build
+        .weapon_set
+        .others()
+        .into_iter()
+        .filter_map(|set| {
+            let weapons = build.inactive_weapons.get(&set)?;
+            Some((set, class(weapons)))
+        })
+        .collect();
     let mut adjusted = None;
     for (index, group) in build.socket_groups.iter().enumerate() {
-        if group.weapon_set.is_some() {
+        if group.weapon_set.is_some() || group.weapon_set_mask.is_some() {
             continue;
         }
         // An unrestricted selection is authoritative. The group's fallback
@@ -799,95 +808,111 @@ pub(crate) fn bind_required_weapon_sets(build: &Build, data: &BuildData) -> Opti
                 .and_then(required_weapon_classes)
         };
         let Some(required) = required else { continue };
-        if !here.is_some_and(|class| required.contains(&class))
-            && there.is_some_and(|class| required.contains(&class))
-        {
-            adjusted.get_or_insert_with(|| build.clone()).socket_groups[index].weapon_set =
-                Some(3 - build.weapon_set.number());
+        if !here.is_some_and(|class| required.contains(&class)) {
+            let mut matching = others
+                .iter()
+                .filter(|(_, other)| other.is_some_and(|class| required.contains(&class)));
+            if let Some(&(set, _)) = matching.next()
+                && matching.next().is_none()
+            {
+                adjusted.get_or_insert_with(|| build.clone()).socket_groups[index].weapon_set =
+                    Some(set.number());
+            }
         }
     }
     adjusted
 }
 
-/// Equipment, passive and jewel context for a skill used with the other
-/// weapon set. Settle its Bonded lines before attributes or skill bonuses
-/// read those sources.
-pub(crate) fn other_weapon_set_view(build: &Build, data: &BuildData) -> Build {
-    let swapped = super::super::full_dps::other_weapon_set(build);
+/// Equipment, passive and jewel context for a skill used with `set`. Settle its
+/// Bonded lines before attributes or skill bonuses read those sources.
+pub(crate) fn weapon_set_view(
+    build: &Build,
+    set: crate::build::WeaponSet,
+    data: &BuildData,
+) -> Build {
+    let swapped = build.with_weapon_set(set);
     super::super::item::bonded::resolve_bonded_modifiers(&swapped, data).unwrap_or(swapped)
 }
 
-/// A group bound to the weapon set the build is not using
-/// ([`SocketGroup::weapon_set`]), such as a Sigil of Power a staff of that
-/// set grants, is used with that set's weapons ([`Build::other_weapons`]):
-/// their "+N to Level of all Spell Skills" count for it and the levels and
-/// quality the weapons in use give don't. Store its global level bonus
-/// separately: subtracting a weapon bonus from a low base gem level would
-/// clamp too early. Quality is already prepared, so apply its difference.
+/// A group bound to an inactive weapon set ([`SocketGroup::weapon_set`]), such
+/// as a Sigil of Power a staff of that set grants, is used with that set's
+/// weapons ([`Build::inactive_weapons`]): their "+N to Level of all Spell Skills"
+/// count for it and the levels and quality the weapons in use give don't. Store
+/// its global level bonus separately: subtracting a weapon bonus from a low base
+/// gem level would clamp too early. Quality is already prepared, so apply its
+/// difference.
 ///
-/// Returns `None` when no group is bound to the other set.
+/// Returns `None` when no group is bound to an inactive set.
 pub(crate) fn apply_other_weapon_set_gem_bonuses(build: &Build, data: &BuildData) -> Option<Build> {
-    use crate::build::WeaponSet;
-    let other_set = match build.weapon_set {
-        WeaponSet::First => WeaponSet::Second,
-        WeaponSet::Second => WeaponSet::First,
-    };
-    let bound = |group: &SocketGroup| group.weapon_set == Some(other_set.number());
-    if !build.socket_groups.iter().any(bound) {
+    let inactive_sets: Vec<_> = build
+        .weapon_set
+        .others()
+        .into_iter()
+        .filter(|&set| {
+            build
+                .socket_groups
+                .iter()
+                .any(|group| group.weapon_set == Some(set.number()))
+        })
+        .collect();
+    if inactive_sets.is_empty() {
         return None;
     }
-    let swapped = other_weapon_set_view(build, data);
     let here_memo = SelectionMemo::new(data);
-    let there_memo = SelectionMemo::new(data);
     let here = here_memo.scoped_to(build).gem_property_bonuses();
-    let there = there_memo.scoped_to(&swapped).gem_property_bonuses();
     let mut adjusted = build.clone();
     let mut any = false;
-    for group in adjusted
-        .socket_groups
-        .iter_mut()
-        .filter(|group| bound(group))
-    {
-        if group.gem_requirement_levels.is_empty() {
-            group.gem_requirement_levels =
-                group.gem_skills.iter().map(|gem| gem.gem_level).collect();
-        }
-        for gem in &mut group.gem_skills {
-            let skill_types = data
-                .granted_effects
-                .get(&gem.skill_id)
-                .map(|e| e.skill_types.as_slice())
-                .unwrap_or(&[]);
-            let total = |bonuses: &[GemPropertyBonus], kind| -> i64 {
-                bonuses
-                    .iter()
-                    .filter(|b| {
-                        b.kind == kind
-                            && gem_property_applies(
-                                b,
-                                data,
-                                skill_types,
-                                &gem.skill_id,
-                                gem.corrupted,
-                            )
-                    })
-                    .map(|b| i64::from(b.value))
-                    .sum()
-            };
-            let change = |kind| total(there, kind) - total(here, kind);
-            let level_bonus = total(there, GemPropertyKind::Level) as u32;
-            let quality =
-                u32::try_from((i64::from(gem.quality) + change(GemPropertyKind::Quality)).max(0))
-                    .unwrap_or(gem.quality);
-            if change(GemPropertyKind::Level) == 0 && quality == gem.quality {
-                continue;
+    for other_set in inactive_sets {
+        let swapped = weapon_set_view(build, other_set, data);
+        let there_memo = SelectionMemo::new(data);
+        let there = there_memo.scoped_to(&swapped).gem_property_bonuses();
+        for group in adjusted
+            .socket_groups
+            .iter_mut()
+            .filter(|group| group.weapon_set == Some(other_set.number()))
+        {
+            if group.gem_requirement_levels.is_empty() {
+                group.gem_requirement_levels =
+                    group.gem_skills.iter().map(|gem| gem.gem_level).collect();
             }
-            if group.active_skill_id.as_deref() == Some(gem.skill_id.as_str()) {
-                group.active_gem_quality = Some(quality);
+            for gem in &mut group.gem_skills {
+                let skill_types = data
+                    .granted_effects
+                    .get(&gem.skill_id)
+                    .map(|e| e.skill_types.as_slice())
+                    .unwrap_or(&[]);
+                let total = |bonuses: &[GemPropertyBonus], kind| -> i64 {
+                    bonuses
+                        .iter()
+                        .filter(|b| {
+                            b.kind == kind
+                                && gem_property_applies(
+                                    b,
+                                    data,
+                                    skill_types,
+                                    &gem.skill_id,
+                                    gem.corrupted,
+                                )
+                        })
+                        .map(|b| i64::from(b.value))
+                        .sum()
+                };
+                let change = |kind| total(there, kind) - total(here, kind);
+                let level_bonus = total(there, GemPropertyKind::Level) as u32;
+                let quality = u32::try_from(
+                    (i64::from(gem.quality) + change(GemPropertyKind::Quality)).max(0),
+                )
+                .unwrap_or(gem.quality);
+                if change(GemPropertyKind::Level) == 0 && quality == gem.quality {
+                    continue;
+                }
+                if group.active_skill_id.as_deref() == Some(gem.skill_id.as_str()) {
+                    group.active_gem_quality = Some(quality);
+                }
+                gem.global_level_bonus = Some(level_bonus);
+                gem.quality = quality;
+                any = true;
             }
-            gem.global_level_bonus = Some(level_bonus);
-            gem.quality = quality;
-            any = true;
         }
     }
     any.then_some(adjusted)

@@ -241,7 +241,7 @@ fn collect_build_refs(
         .tree
         .allocated_nodes
         .iter()
-        .chain(build.other_weapon_set_nodes.iter().flatten())
+        .chain(build.inactive_weapon_set_nodes.values().flatten())
     {
         if let Some(slug) = passive_slugs.get(&node.0) {
             refs.passive_ids.insert(slug.clone());
@@ -251,7 +251,7 @@ fn collect_build_refs(
     for item in build
         .items
         .values()
-        .chain(build.other_weapons.values())
+        .chain(build.inactive_weapons.values().flat_map(|w| w.values()))
         .chain(build.limbs.values())
         .chain(build.utility_slots.iter().map(|(_, item)| item))
         .chain(build.jewels.iter().map(|(_, item)| item))

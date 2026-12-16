@@ -60,7 +60,7 @@ export interface BuildState {
   flasks: UtilitySlotInput[];
   /** Graft/limb slots (`arm1`/`arm2`/`leg1`/`leg2` + PoB text; sibling group alongside gear, full replacement). */
   limbs: SlotItemInput[];
-  /** Passive tree socketed jewels (socket node ID + PoB text; active only when socket node is allocated). */
+  /** Socketed jewels with raw PoB text and the observed timeless choices for each socket. */
   jewels: JewelInput[];
   /** Exact PoB equipment socket names; undefined only in older saved states. */
   equipmentJewels?: SlotItemInput[];
@@ -154,9 +154,9 @@ export interface BuildSession {
   applyComparedStage: (a: StageSnapshot, b: StageSnapshot, state: SavedSession['state']) => boolean;
   exportWorkspace: () => string;
   exportLocalBuild: () => string;
-  activeWeaponSet: 1 | 2;
+  activeWeaponSet: 1 | 2 | 3;
   weaponSwap?: WeaponSwap | null;
-  setWeaponSet: (set: 1 | 2) => void;
+  setWeaponSet: (set: 1 | 2 | 3) => void;
   bootMessage: string | null;
   bootError: string | null;
   /** Decoded source build (read-only view for jewels/flasks, etc.; null for scratch builds). */

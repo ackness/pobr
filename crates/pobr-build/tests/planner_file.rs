@@ -227,7 +227,7 @@ fn conflicting_exclusive_weapon_sets_are_rejected() {
     });
     let error = apply_planner_import::<String>(&mut out, &parsed, &file, &data).unwrap_err();
     assert!(
-        matches!(&error, PlannerError::Decode(message) if message == "passive appears in both exclusive weapon sets"),
+        matches!(&error, PlannerError::Decode(message) if message == "passive appears in multiple exclusive weapon sets"),
         "{error}"
     );
 }
@@ -251,7 +251,7 @@ fn error_precedence_keeps_accessors_lazy() {
     // An invalid planner source fails validation before the code is decoded.
     let request = json!({
         "code": "not-a-build-code", "name": "x",
-        "source": json!({"name":"s","passives":[{"id":"melee17","weapon_set":3}]}).to_string()
+        "source": json!({"name":"s","passives":[{"id":"melee17","weapon_set":4}]}).to_string()
     });
     let error = encode_planner_files(&request.to_string(), panicking, panicking_game).unwrap_err();
     assert!(

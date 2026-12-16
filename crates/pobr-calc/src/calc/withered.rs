@@ -7,8 +7,9 @@
 //!   [`WITHERED_MAXIMUM_STACKS`]).
 //! - "Withered Magnitude" (`withered_magnitude_+%`) scales what a stack does.
 //!   A stack's value is a whole number, like every stat value.
-//! - How many stacks the enemy holds is the player's statement about combat
-//!   (the `multiplierWitheredStackCount` config input). It counts only for a
+//! - The `multiplierWitheredStackCount` input takes precedence, including zero.
+//!   Otherwise a player who can inflict persistent stacks is assumed to have had
+//!   time to reach the cap. A stack count applies only for a
 //!   character that can inflict Withered: with one of its own skills, with
 //!   its Presence, or with a minion it has. "Minions have 10% chance to
 //!   inflict Withered on Hit" does nothing for a character without minions.
@@ -36,12 +37,10 @@ pub const WITHERED_CHAOS_HITS: &str = "WitheredChaosHits";
 /// Source of the injected modifier; also the guard against applying it twice.
 const WITHERED_SOURCE: &str = "Withered";
 
-/// Applies the Withered the enemy is stated to hold. Does nothing outside the
-/// effective view, or when nothing of the character's can inflict Withered.
-pub fn apply_withered(env: &mut Env) {
+pub(super) fn snapshot(env: &Env) -> (f64, bool) {
     let cfg = &env.cfg;
     if !cfg.mode_effective {
-        return;
+        return (0.0, false);
     }
     let player = &env.player.mod_db;
     let player_can_wither = player.flag(cfg, CAN_WITHER);
@@ -51,12 +50,48 @@ pub fn apply_withered(env: &mut Env) {
             .minions
             .iter()
             .any(|minion| minion.mod_db.flag(cfg, CAN_WITHER));
+    if !can_wither {
+        return (0.0, false);
+    }
+
+    // Cospri's Will (wither_never_expires) and Blackflame
+    // (enemies_you_ignite_wither_does_not_expire). The latter is tied to
+    // the player's own Ignite and cannot be inferred from EnemyIgnited.
+    let ignited_by_you =
+        player.flag(cfg, "Condition:EnemyIgnitedByYou") || cfg.condition("EnemyIgnitedByYou");
+    let persists = player_can_wither
+        && (player.flag(cfg, "WitheredInfiniteDuration")
+            || (ignited_by_you && player.flag(cfg, "WitheredPreservedByIgnite")));
+    let enemy = &env.enemy.mod_db;
+    let stacks = enemy
+        .override_(cfg, "Multiplier:WitheredStack")
+        .unwrap_or_else(|| {
+            let has_base = enemy
+                .named("Multiplier:WitheredStack")
+                .any(|m| m.mod_type == ModType::Base && m.matches(cfg));
+            if has_base {
+                enemy.sum_by_name(ModType::Base, cfg, &["Multiplier:WitheredStack"])
+            } else if persists {
+                WITHERED_MAXIMUM_STACKS
+            } else {
+                0.0
+            }
+        });
+    (stacks.clamp(0.0, WITHERED_MAXIMUM_STACKS), persists)
+}
+
+/// Applies the Withered the enemy is stated to hold. Does nothing outside the
+/// effective view, or when nothing of the character's can inflict Withered.
+pub fn apply_withered(env: &mut Env) {
+    let cfg = &env.cfg;
+    let player = &env.player.mod_db;
+    let (stacks, _) = snapshot(env);
     let taken = if cfg.constants.poe_1_0_enemy_rules {
         "DamageTakenOverTime"
     } else {
         "ChaosDamageTaken"
     };
-    if !can_wither
+    if stacks == 0.0
         || env
             .enemy
             .mod_db
@@ -66,11 +101,6 @@ pub fn apply_withered(env: &mut Env) {
         return;
     }
 
-    let stated = env
-        .enemy
-        .mod_db
-        .sum_by_name(ModType::Base, cfg, &["Multiplier:WitheredStack"]);
-    let stacks = stated.clamp(0.0, WITHERED_MAXIMUM_STACKS);
     let magnitude = ["WitherEffect"];
     let per_stack = (WITHERED_CHAOS_DAMAGE_TAKEN_PER_STACK
         * (1.0 + player.sum_by_name(ModType::Inc, cfg, &magnitude) / 100.0)
@@ -87,7 +117,7 @@ pub fn apply_withered(env: &mut Env) {
             .with_source(WITHERED_SOURCE)
             .with_origin(origin.clone()),
     );
-    if cfg.constants.poe_1_0_enemy_rules && player_can_wither {
+    if cfg.constants.poe_1_0_enemy_rules && player.flag(cfg, CAN_WITHER) {
         for (flag_name, damage_taken) in [
             (WITHERED_FIRE_HITS, "FireDamageTaken"),
             (WITHERED_CHAOS_HITS, "ChaosDamageTaken"),

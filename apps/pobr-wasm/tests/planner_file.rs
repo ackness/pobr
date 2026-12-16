@@ -99,8 +99,14 @@ fn official_shorthands_and_optional_collections_are_accepted() {
     );
     assert_eq!(build["tree"]["allocated_nodes"], json!([3936]));
     assert_eq!(build["socket_groups"][0]["gems"][0]["level"], 1);
+    let with_third =
+        decode(&json!({"name":"ThirdSet", "passives":[{"id":"melee17","weapon_set":3}]}));
+    assert_eq!(
+        with_third["weapon_swap"]["third_exclusive_nodes"],
+        json!([3936])
+    );
     for invalid in [
-        json!({"name":"Invalid", "passives":[{"id":"melee17","weapon_set":3}]}),
+        json!({"name":"Invalid", "passives":[{"id":"melee17","weapon_set":4}]}),
         json!({"name":"Invalid", "inventory_slots":[{"inventory_id":"Weapon1", "slot_x":-1}]}),
         json!({"name":"Invalid", "state":{}}),
     ] {

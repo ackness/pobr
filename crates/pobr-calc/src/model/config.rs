@@ -281,6 +281,9 @@ pub struct CalcConfig {
     /// Reference compatibility: a support's presence selects its boosted state.
     /// Otherwise Ancestral Boost requires an explicit snapshot or elapsed time.
     pub ancestral_boost_assume_supported: bool,
+    /// The reference view and secondary effects that are not Slam impacts
+    /// exclude additional Aftershocks. Intrinsic channel stages remain intact.
+    pub skip_slam_aftershocks: bool,
     /// Skip character-wide boost sources when evaluating a different skill's snapshot.
     pub skip_primary_ancestral_boost_sources: bool,
     /// The player explicitly chose a Low Life snapshot. Merely counting

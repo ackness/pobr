@@ -78,6 +78,8 @@ define_pass_registry! {
         // `calc::ailment_apply`: Chill and Shock on the enemy.
         EnemyChilled => "EnemyChilled",
         EnemyShocked => "EnemyShocked",
+        // Redflare Conduit after an explicitly timed maximum-charge transition.
+        Shocked => "Shocked",
         // `calc::buff_pass`: curses and marks on the enemy.
         EnemyCursed => "EnemyCursed",
         EnemyMarked => "EnemyMarked",
@@ -90,6 +92,9 @@ define_pass_registry! {
         // `calc::armour_break`: derived from the enemy's remaining Armour.
         EnemyArmourBroken => "EnemyArmourBroken",
         EnemyArmourFullyBroken => "EnemyArmourFullyBroken",
+        EnemyMaimed => "EnemyMaimed",
+        AlwaysHeavyStunning => "AlwaysHeavyStunning",
+        Sprinting => "Sprinting",
         // `rules::buff_expander`: the Elusive handler.
         Elusive => "Elusive",
         // `bridge_player_conditions`: from the flag of what grants it.
@@ -97,6 +102,7 @@ define_pass_registry! {
         CanBeElusive => "CanBeElusive",
         BallistaSkill => "BallistaSkill",
         SandDiskStatSet => "SandDiskStatSet",
+        SelfUsedSlam => "SelfUsedSlam",
         SorceryWard => crate::calc::constants::SORCERY_WARD,
         CeremonialAblution => crate::calc::constants::CEREMONIAL_ABLUTION,
         // Set while the character is prepared (`session/preparation.rs`).

@@ -883,6 +883,7 @@ pub fn decode_wegame_share<E>(
         });
         socket_jewels.push(DecodedSocketJewel {
             socket_node: node.skill,
+            timeless_choices: BTreeMap::new(),
             text: item_text(&item, &mut warnings, &ctx)?,
         });
     }
@@ -903,6 +904,7 @@ pub fn decode_wegame_share<E>(
             group_count: None,
             main_active_skill: None,
             weapon_set: None,
+            weapon_set_mask: None,
             slot: None,
             // A linked skill must not become the main skill when the
             // host cannot be identified. Keep the whole group editable.
@@ -957,10 +959,11 @@ pub fn decode_wegame_share<E>(
         }],
         active_skill_set: 1,
         weapon_swap: Some(DecodedWeaponSwap {
-            source_sets: None,
             active: 1,
             alternate_items,
+            third_items: None,
             exclusive_nodes,
+            third_exclusive_nodes: None,
         }),
         character,
         tree: DecodedTree {

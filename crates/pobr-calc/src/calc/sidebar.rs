@@ -165,11 +165,21 @@ pub(super) fn fill_sidebar(env: &mut Env) {
     } else {
         db.sum_by_name(ModType::Base, &global, &["ArmourMovementPenalty"])
     };
+    // Sprinting's innate +50% increased Movement Speed. Unwavering Stance
+    // (keystone_unwavering_stance) halves this bonus alone.
+    let sprint_bonus = if global.condition("Sprinting") {
+        50.0 * factor(db, &global, &["SprintMovementBonus"])
+    } else {
+        0.0
+    };
     let mut movement = db
         .override_(&global, "MovementSpeed")
         .unwrap_or_else(|| {
             (1.0 + db.sum_by_name(ModType::Base, &global, &["MovementSpeed"]) - armour_penalty)
-                * factor(db, &global, &["MovementSpeed"])
+                * (1.0
+                    + (db.sum_by_name(ModType::Inc, &global, &["MovementSpeed"]) + sprint_bonus)
+                        / 100.0)
+                * db.more_by_name(&global, &["MovementSpeed"])
         })
         .max(0.0);
     if db.flag(&global, "MovementSpeedCannotBeBelowBase") {

@@ -87,6 +87,8 @@ pub const FLASK_STATS: &[&str] = &[
     "GuardOnUse",
     "GuardOnUseDuration",
     "CompanionLifeRecoveryOnUse",
+    "CompanionLifeRecoveryOnLowLife",
+    "CompanionLifeFlaskChargesOnLowLife",
     "LifeRecoveryCanOverflow",
     "EnergyShieldRecovery",
     "EnergyShieldInstantRecovery",
@@ -677,6 +679,44 @@ pub fn calculate(env: &mut Env) {
             );
         }
         let is_life = item.base.life > 0.0;
+        if is_life
+            && (db.flag(cfg, "Condition:CompanionReachedLowLife")
+                || cfg.condition("CompanionReachedLowLife"))
+            && env
+                .minions
+                .iter()
+                .any(|actor| actor.is_companion && !actor.is_undamageable)
+            && db.flag(cfg, "CompanionUsesLifeFlaskAtLowLife")
+        {
+            // Emergency Aid (keystone_emergency_aid) makes the Companion
+            // the user. Reuse this flask's actual charge cost and Life
+            // recovery on use; the player and other Companions don't use it.
+            let available = db
+                .override_(cfg, "CompanionLifeFlaskCharges")
+                .unwrap_or(charges_max)
+                .clamp(0.0, charges_max);
+            let triggered = can_use && available >= charges_used;
+            let recovery_from_use = instant + recovery * (1.0 - instant_fraction) * duration_global;
+            let eligible = triggered && !db.flag(cfg, "LifeFlaskRecoveryOnlyToPlayer");
+            write(
+                "CompanionLifeRecoveryOnLowLife",
+                f64::from(eligible) * recovery_from_use,
+                "UtilityCanRecoverCompanion * UtilitySharedLifeRecovery",
+                &[
+                    ("UtilityCanRecoverCompanion", f64::from(eligible)),
+                    ("UtilitySharedLifeRecovery", recovery_from_use),
+                ],
+            );
+            write(
+                "CompanionLifeFlaskChargesOnLowLife",
+                f64::from(triggered) * charges_used,
+                "UtilityCompanionFlaskTriggered * UtilityChargesUsed",
+                &[
+                    ("UtilityCompanionFlaskTriggered", f64::from(triggered)),
+                    ("UtilityChargesUsed", charges_used),
+                ],
+            );
+        }
         let mana_recovers_life = item.base.mana > 0.0 && db.flag(cfg, "ManaFlaskAppliesToLife");
         if (is_life || mana_recovers_life)
             && env

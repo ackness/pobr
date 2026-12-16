@@ -33,6 +33,7 @@ import { diffStats, type DiffEntry } from '../../lib/compare';
 import { nodeUnavailableKey, TreeTooltipBenefit } from './TreeTooltipBenefit';
 import { treeStatDelta } from './treePresentation';
 import { AppSelect } from '../shared/AppSelect';
+import { hasThirdWeaponSet } from '../../lib/weaponSets';
 import { TreeOptimizer, type TreeOptimizerState } from './TreeOptimizer';
 import type { PassivePlan } from '../../lib/passivePlanner';
 import { NodePowerTable } from './NodePowerTable';
@@ -43,6 +44,7 @@ import { passiveNodeMatcher, translatePassiveCard, type PassiveNodeNames } from 
 import { createTooltipPositionStore, TreeTooltip } from './TreeTooltip';
 import { TreeAttributePanel, allocatedAttributeNodes } from './TreeAttributePanel';
 import { TreeJewelEditor } from './TreeJewelEditor';
+import { TreeTimelessChoices } from './TreeTimelessChoices';
 import { useTreePanZoom } from './useTreePanZoom';
 import { useTreeScene } from './useTreeScene';
 
@@ -63,6 +65,7 @@ interface CanvasProps {
   settledCalc?: CalculateBuildResponse | null;
   onJewelSearch?: (socket: number) => void;
   nodes: PassiveNode[] | null;
+  originalNodes: PassiveNode[] | null;
   nodeNames: PassiveNodeNames;
   socketLabels: ReadonlyMap<number, string>;
   onSearch: (query: string) => void;
@@ -80,7 +83,7 @@ interface CanvasProps {
   overlayReset: number;
 }
 
-export function TreeCanvas({ focusNode, consumedLocation, ascendancyFocus, allocationMode, onAllocationMode, session, lang, settledCalc, onJewelSearch, nodes, nodeNames, socketLabels, onSearch, error, routePreview, graph, startSkill, implicitStarts, grants, allocated, pointSummary, importCheckReason, planner, overlayReset }: CanvasProps) {
+export function TreeCanvas({ focusNode, consumedLocation, ascendancyFocus, allocationMode, onAllocationMode, session, lang, settledCalc, onJewelSearch, nodes, originalNodes, nodeNames, socketLabels, onSearch, error, routePreview, graph, startSkill, implicitStarts, grants, allocated, pointSummary, importCheckReason, planner, overlayReset }: CanvasProps) {
   const plannedNodes = routePreview?.plan ?? null;
   const routeText = messages(lang, 'treeOptimizer');
   const tt = bindT(lang);
@@ -295,8 +298,10 @@ export function TreeCanvas({ focusNode, consumedLocation, ascendancyFocus, alloc
     promoted: new Set(activePlan?.promoted ?? previewResult?.promoted),
     path: new Set(activePlan?.path ?? previewResult?.path),
   }), [activePlan, previewResult]);
-  const owner = useMemo(() => new Map((session.weaponSwap?.exclusive_nodes ?? [[], []])
-    .flatMap((ids, index) => ids.map(id => [id, index + 1] as const))), [session.weaponSwap]);
+  const owner = useMemo(() => new Map([
+    ...(session.weaponSwap?.exclusive_nodes ?? [[], []]),
+    ...(session.weaponSwap?.third_exclusive_nodes ? [session.weaponSwap.third_exclusive_nodes] : []),
+  ].flatMap((ids, index) => ids.map(id => [id, index + 1] as const))), [session.weaponSwap]);
   const editPending = useRef(false);
   const modeRef = useRef(allocationMode);
   modeRef.current = allocationMode;
@@ -624,6 +629,7 @@ export function TreeCanvas({ focusNode, consumedLocation, ascendancyFocus, alloc
             <option value={0}>{tt('tree.shared')}</option>
             <option value={1}>{tt('tree.set1')}</option>
             <option value={2}>{tt('tree.set2')}</option>
+            {(hasThirdWeaponSet(session) || allocationMode === 3) && <option value={3}>{tt('tree.set3')}</option>}
           </AppSelectControl>
         </label>
   );
@@ -928,6 +934,10 @@ export function TreeCanvas({ focusNode, consumedLocation, ascendancyFocus, alloc
       {socketPicker && <div className="tree-side-socket-picker">{socketPicker}</div>}
       {jewelEl}
       {detailsEl}
+      {treeEffects?.timeless?.map(group => (
+        <TreeTimelessChoices key={group.socket_node} group={group} session={session} lang={lang}
+          originalNodes={originalNodes} selected={selectedSkill} allocated={allocated} />
+      ))}
       <TreeAttributePanel session={session} lang={lang} allocatedAttrNodes={allocatedAttrNodes} />
       {warnEl}
       {powerEl}
@@ -991,6 +1001,7 @@ function treeEditError(reason: string | null, lang: Lang): string {
   if (reason === 'backend_unavailable') return tt('tree.editUnavailable');
   if (reason === 'protected_root') return tt('tree.currentStart');
   if (reason === 'wrong_weapon_set') return tt('tree.wrongSet');
+  if (reason === 'third_weapon_set_locked') return tt('tree.thirdSetLocked');
   if (isDisconnectedTree(reason)) return tt('tree.disconnectedImport');
   if (isInvalidTreeAllocation(reason)) return tt('tree.invalidImport');
   return tt('tree.noLegalPath');

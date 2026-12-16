@@ -15,9 +15,97 @@ pub struct PassiveJewelState {
     pub conquered: BTreeSet<u32>,
     pub unresolved: BTreeSet<u32>,
     pub rings: Vec<JewelRing>,
+    /// One catalog per socket. Unallocated notables can be configured before spending a point.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts-rs", ts(as = "Option<Vec<TimelessJewel>>", optional))]
+    pub timeless: Vec<TimelessJewel>,
+    #[serde(skip)]
+    pub invalid_timeless_choices: Vec<(u32, u32)>,
     pub warnings: Vec<String>,
     #[serde(skip)]
     pub handled_modifiers: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+pub struct TimelessJewel {
+    pub socket_node: u32,
+    pub notables: Vec<u32>,
+    pub candidates: Vec<TimelessCandidate>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+pub struct TimelessCandidate {
+    pub id: String,
+    pub name: String,
+    pub stats: Vec<String>,
+}
+
+/// Per-family transformation contract for a Timeless Jewel (`AlternateTreeVersions`
+/// and `AlternatePassiveSkills` / `AlternatePassiveAdditions`).
+///
+/// ## 1.0.0.4.3 `base/jewel_tables.json` integration boundary (after #475 merges)
+///
+/// The active 1.0.0.2.5 data lock only ships `overlay/passive_jewels.json`, which
+/// carries `AlternatePassiveSkills` IDs and rendered lines without `SpawnWeight`,
+/// `Stat{1..4}Min/Max`, or `AlternateTreeVersions` flags. Once #475 lands
+/// `base/jewel_tables.json` (`schema: "jewel_tables/v1"`, sourced from the 7
+/// `passive-tree/supplement` tables: `AlternateTreeVersions`, `AlternatePassiveSkills`,
+/// `AlternatePassiveAdditions`, `AlternateTreeExtraAdditionsFromJewelStats`,
+/// `AlternateTreeExtraPassiveOverridesFromJewelStats`, `PassiveJewelRadii`, and
+/// `PassiveJewelSlots`), replace the overlay fallback inside
+/// [`timeless_family_catalog`] so that:
+/// 1. `replaces_small_normal` / `replaces_small_attribute` come from
+///    `AlternateTreeVersions.{SmallNormalPassiveReplaced, SmallAttributeReplaced}`
+///    and small/attribute additions come from `AlternatePassiveAdditions`.
+/// 2. `notable_candidates` come from `AlternatePassiveSkills` filtered by
+///    `AlternateTreeVersion`, `PassiveType` containing `3` (Notable), and
+///    `SpawnWeight > 0` (excluding zero-weight rows such as `abyss_notable_22`),
+///    rendering `Stats` with `Stat{1..4}Min..=Max` via `stat_descriptions`.
+/// 3. Explicit notable-override jewel stats resolve through
+///    `AlternateTreeExtraPassiveOverridesFromJewelStats` -> `PassiveSkills`, and
+///    extra additions resolve through `AlternateTreeExtraAdditionsFromJewelStats`.
+/// 4. Client data still provides no seed-to-node lookup (`seed_tables = "unavailable"`),
+///    so notable outcomes remain explicit user choices and are never inferred from seeds.
+#[derive(Debug, Clone)]
+struct TimelessFamilyCatalog {
+    /// Whether normal (non-attribute) small passives in radius are replaced
+    /// (`AlternateTreeVersions.SmallNormalPassiveReplaced`: true for Abyss, false for Kalguuran).
+    replaces_small_normal: bool,
+    /// Valid alternate notable outcomes for this conquest family.
+    notable_candidates: Vec<TimelessCandidate>,
+}
+
+fn timeless_family_catalog(data: &BuildData, family: &str) -> TimelessFamilyCatalog {
+    let (prefix, replaces_small_normal) = match family {
+        "abyss" => ("abyss_notable_", true),
+        "kalguur" => ("kalguur_notable", false),
+        _ => {
+            return TimelessFamilyCatalog {
+                replaces_small_normal: true,
+                notable_candidates: Vec::new(),
+            };
+        }
+    };
+    let notable_candidates = data
+        .passive_jewels
+        .nodes
+        .iter()
+        .filter(|(id, _)| {
+            id.strip_prefix(prefix)
+                .is_some_and(|suffix| suffix.parse::<u32>().is_ok())
+        })
+        .map(|(id, passive)| TimelessCandidate {
+            id: id.clone(),
+            name: passive.name.clone(),
+            stats: passive.stats.clone(),
+        })
+        .collect();
+    TimelessFamilyCatalog {
+        replaces_small_normal,
+        notable_candidates,
+    }
 }
 
 impl PassiveJewelState {
@@ -269,14 +357,49 @@ pub fn passive_jewel_state(build: &Build, data: &BuildData) -> PassiveJewelState
                         // UniqueJewelAlternateTreeInRadiusAbyssal supplies a keystone
                         // choice independently of the seed. Only claim this directive
                         // once the socket and its radius have actually been resolved.
-                        let abyss = conquest.family == "abyss";
-                        if abyss {
-                            result.handled_modifiers.push(raw.clone());
-                        }
+                        result.handled_modifiers.push(raw.clone());
+                        let family_catalog = timeless_family_catalog(data, &conquest.family);
+                        let mut timeless = TimelessJewel {
+                            socket_node: jewel.socket_node,
+                            notables: Vec::new(),
+                            candidates: family_catalog.notable_candidates,
+                        };
                         for node in affected {
                             result.conquered.insert(node.skill);
                             result.nodes.remove(&node.skill);
                             result.unresolved.remove(&node.skill);
+                            // AlternateTreeVersions (Abyss and Kalguuran) replaces
+                            // the entire notable. Only a player-observed result is
+                            // known. Unchosen nodes cannot grant their original stats.
+                            if node.kind == PassiveNodeKind::Notable {
+                                timeless.notables.push(node.skill);
+                                let choice =
+                                    jewel.timeless_choices.get(&node.skill).and_then(|id| {
+                                        timeless.candidates.iter().find(|c| &c.id == id)
+                                    });
+                                if choice.is_none() {
+                                    result.unresolved.insert(node.skill);
+                                }
+                                result.nodes.insert(
+                                    node.skill,
+                                    JewelNodeOverride {
+                                        name: choice
+                                            .map(|c| c.name.clone())
+                                            .or_else(|| node.name.clone())
+                                            .unwrap_or_default(),
+                                        stats: choice.map(|c| c.stats.clone()).unwrap_or_default(),
+                                        replace: true,
+                                    },
+                                );
+                                continue;
+                            }
+                            // Families with SmallNormalPassiveReplaced = false and no
+                            // small/attribute additions (Kalguuran) leave normal nodes unchanged.
+                            if node.kind == PassiveNodeKind::Normal
+                                && !family_catalog.replaces_small_normal
+                            {
+                                continue;
+                            }
                             let family = catalog.families.get(&conquest.family);
                             // Tree text can contain [Attributes|Attribute] links.
                             let attribute = node.stats.iter().any(|text| {
@@ -315,20 +438,6 @@ pub fn passive_jewel_state(build: &Build, data: &BuildData) -> PassiveJewelState
                                 );
                             } else {
                                 result.unresolved.insert(node.skill);
-                                // Undying Hate replaces the notable's entire bonus.
-                                // Keep its location and the missing-seed diagnostic,
-                                // but do not grant the original stats as a fallback.
-                                // https://www.poe2wiki.net/wiki/Undying_Hate
-                                if abyss && node.kind == PassiveNodeKind::Notable {
-                                    result.nodes.insert(
-                                        node.skill,
-                                        JewelNodeOverride {
-                                            name: node.name.clone().unwrap_or_default(),
-                                            stats: Vec::new(),
-                                            replace: true,
-                                        },
-                                    );
-                                }
                             }
                             // In the conquest catalogue, attribute passives are
                             // a distinct category from the replaced small nodes.
@@ -343,10 +452,9 @@ pub fn passive_jewel_state(build: &Build, data: &BuildData) -> PassiveJewelState
                                 }
                             }
                         }
-                        result.warnings.push(format!(
-                            "Jewel@{}: seed-dependent passive transformations are unavailable",
-                            jewel.socket_node
-                        ));
+                        if !timeless.notables.is_empty() {
+                            result.timeless.push(timeless);
+                        }
                     }
                 }
             }
@@ -357,6 +465,26 @@ pub fn passive_jewel_state(build: &Build, data: &BuildData) -> PassiveJewelState
         grant.roots.dedup();
         if !grant.nodes.is_empty() || !grant.roots.is_empty() {
             result.allocation_grants.push(grant);
+        }
+    }
+    for jewel in &build.radius_jewels {
+        for (&node, id) in &jewel.timeless_choices {
+            if !result.timeless.iter().any(|group| {
+                group.socket_node == jewel.socket_node
+                    && group.notables.contains(&node)
+                    && group.candidates.iter().any(|c| &c.id == id)
+            }) {
+                result
+                    .invalid_timeless_choices
+                    .push((jewel.socket_node, node));
+            }
+        }
+    }
+    for node in &build.tree.allocated_nodes {
+        if result.unresolved.contains(&node.0) {
+            result
+                .warnings
+                .push(format!("Tree:{}: missing timeless jewel seed data", node.0));
         }
     }
     result.rings.sort_by_key(|ring| (ring.source, ring.center));

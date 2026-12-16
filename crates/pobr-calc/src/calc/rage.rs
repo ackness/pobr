@@ -113,7 +113,15 @@ pub(super) fn rage_amounts(db: &ModDb, cfg: &CalcConfig) -> (f64, f64) {
     stated_cfg.conditions.insert("CanGainRage".into(), true);
     let stated = db.sum_by_name(ModType::Base, &stated_cfg, &["Multiplier:RageStack"])
         + cfg.multiplier("RageStack");
-    let rage = stated.clamp(minimum, maximum);
+    // gain_max_rage_on_rage_gain_from_hit_%_chance. The caller states a
+    // successful roll immediately before the snapshot.
+    let filled = cfg.condition("RageOnHitFilledRage")
+        && db.sum_by_name(ModType::Base, cfg, &["MaxRageOnHitChance"]) > 0.0;
+    let rage = if filled {
+        maximum
+    } else {
+        stated.clamp(minimum, maximum)
+    };
     (rage, maximum)
 }
 
@@ -126,7 +134,9 @@ pub(crate) fn rage_state(db: &ModDb, cfg: &CalcConfig) -> Option<RageState> {
     let can_gain = db.flag(cfg, "Condition:CanGainRage")
         || cfg.condition("CanGainRage")
         || db.sum_by_name(ModType::Base, cfg, &rage_name) > 0.0
-        || db.sum_by_name(ModType::Base, cfg, &["RageOnLifeFlaskExpiry"]) > 0.0;
+        || db.sum_by_name(ModType::Base, cfg, &["RageOnLifeFlaskExpiry"]) > 0.0
+        || (cfg.condition("RageOnHitFilledRage")
+            && db.sum_by_name(ModType::Base, cfg, &["MaxRageOnHitChance"]) > 0.0);
     if !can_gain {
         return None;
     }

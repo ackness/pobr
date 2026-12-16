@@ -27,6 +27,16 @@ function render(route: Route, {
     view={{ calc, previous: null, stale: false }} lang={lang} onStatClick={() => {}} onNavigate={() => {}} onOpenImport={() => {}} pinned={[]} onTogglePin={() => {}} /></TooltipProvider></UiProvider>);
 }
 
+it.each([
+  ['en-US', 'At 50% moving'], ['zh-CN', '移动时间占 50%'], ['zh-TW', '移動時間佔 50%'],
+] as const)('shows Mountain’s Wake settings beside a missing rate in %s', (lang, note) => {
+  const skill_id = 'TriggeredMountainsWakePlayer';
+  const main_skill = { group_index: 0, active_skill_index: 1, skill_id, hit_damage: [], hit_dps: 0, dot_dps: 0, combined_dps: 0 };
+  const unsupported_modifiers = [`${skill_id}: missing frequency of Crushing Pressure spent while moving, set moving time (%) or triggers per second in Configuration`];
+  expect(render('skills', { lang, hit: 0, extra: { main_skill, unsupported_modifiers } })).toContain(note);
+  expect(render('skills', { lang, hit: 0, extra: { main_skill } })).not.toContain(note);
+});
+
 it('explains energy-trigger mapping beside the enemy tier only for a confirmed trigger', () => {
   const energy_trigger = { maximum_energy: 100, source: 'SparkPlayer', at_own_rate: false, missing_source: null } as NonNullable<CalculateBuildResponse['energy_trigger']>;
   const html = render('config', { quantity: 1, withIgnite: 100, lang: 'en-US', extra: { energy_trigger, main_skill: { group_index: 0, active_skill_index: 2, skill_id: 'CometPlayer', hit_damage: [], hit_dps: 10, dot_dps: 0, combined_dps: 10 } }, groups: [{ enabled: true, gems: [{ skill_id: 'MetaCastOnCritPlayer', level: 16, quality: 0 }, { skill_id: 'CometPlayer', level: 16, quality: 0 }] }, { enabled: true, gems: [{ skill_id: 'SparkPlayer', level: 16, quality: 0 }] }] });

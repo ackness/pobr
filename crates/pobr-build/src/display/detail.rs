@@ -58,6 +58,12 @@ pub fn source_names(stat: &str) -> Vec<String> {
             "ChargesGainedByAllies".into(),
         ];
     }
+    if let Some((_, names)) = pobr_calc::calc::resource_generation::STATS
+        .iter()
+        .find(|(id, _)| *id == stat)
+    {
+        return names.iter().map(|name| (*name).to_string()).collect();
+    }
     if let Some(names) = hit_source_taken_names(stat) {
         return names;
     }
@@ -81,6 +87,11 @@ pub fn source_names(stat: &str) -> Vec<String> {
             "MinimumRage",
             "RageRegen",
             "RageOnLifeFlaskExpiry",
+            "RageOnLifeFlaskUse",
+            "RageOnIgniteHit",
+            "MaxRageOnHitChance",
+            "Condition:RageOnHitFilledRage",
+            "Condition:UsedGlorySkillPast20Seconds",
             "Condition:CanGainRage",
             "Multiplier:RageStack",
         ],
@@ -132,6 +143,8 @@ pub fn source_names(stat: &str) -> Vec<String> {
             "EnergyPerShockPower",
             "EnergyPerFreezePower",
             "EnergyInvocationCooldown",
+            "InvocationPausesEnergy",
+            "Multiplier:InvocationEnergyPausedPercent",
             "Multiplier:EnergyIncomingHitRate",
             "Multiplier:EnergyMinionDeathsPerSecond",
             "Multiplier:EnergyMinionPower",
@@ -390,6 +403,13 @@ pub fn source_names(stat: &str) -> Vec<String> {
         "PowerChargesDuration" => &["ChargeDuration", "PowerChargesDuration"],
         "FrenzyChargesDuration" => &["ChargeDuration", "FrenzyChargesDuration"],
         "EnduranceChargesDuration" => &["ChargeDuration", "EnduranceChargesDuration"],
+        "ChargePowerCurrent" => &[
+            "PowerCharges",
+            "PowerChargesMin",
+            "PowerChargesMax",
+            "LosePowerChargesAtMaximum",
+            "Multiplier:PowerChargeMaximumElapsedSeconds",
+        ],
         "ChargePowerMaximum" => &["PowerChargesMax"],
         "ChargeFrenzyMaximum" => &["FrenzyChargesMax"],
         "ChargeEnduranceMaximum" => &["EnduranceChargesMax"],
@@ -559,6 +579,7 @@ pub fn source_names(stat: &str) -> Vec<String> {
         "BannerLinger" => &["BannerLinger"],
         "BannerExpiryGlory" => &["BannerGloryRefundPercent", "SkillGloryRequired"],
         "ValourPerGloryUse" => &["ValourPerTenGlory", "SkillGloryRequired"],
+        "GloryPerTwoSeconds" => &["GloryPerTwoSeconds", "GloryGeneration"],
         "GloryPerWarcry" => &["GloryPerWarcry", "GloryGeneration"],
         "GloryPerKill" => &["GloryPerKill", "GloryGeneration"],
         "GloryPerRareOrUniqueInterval" => &["GloryPerRareOrUniqueInterval", "GloryGeneration"],
@@ -594,7 +615,95 @@ pub fn source_names(stat: &str) -> Vec<String> {
         "ThirdStealthTrapRearmChance" => &["RearmChance", "ThirdStealthTrapRearmBonus"],
         "AdditionalHazardFreezeUses" => &["AdditionalHazardFreezeUses"],
         "AdditionalHazardElectrocuteUses" => &["AdditionalHazardElectrocuteUses"],
+        "SprintHitHeavyStunBuildup" => {
+            &["SprintHitHeavyStunBuildup", "StunImmune", "HeavyStunImmune"]
+        }
+        "ArmourBreakDuration" => &["ArmourBreakDuration"],
+        "ArmourBreakTaken" => &[
+            "IncomingArmourBreak",
+            "ArmourBreakTaken",
+            "ArmourBreakImmune",
+        ],
+        "ArmourBreakMaimActive" => &["MaimOnFullArmourBreak", "CannotMaim"],
+        "EnemyLifeRegenerationBlocked" => &["DisableEnemyRegenerationOnFullArmourBreak"],
+        "EnemyLifeRegeneration" => &[
+            "DisableEnemyRegenerationOnFullArmourBreak",
+            "AbyssalWastingInfiniteDuration",
+            "AbyssalWastingEffect",
+        ],
+        "WitheredStacksEffective" | "WitheredStacksPersist" => &[
+            "Condition:CanWither",
+            "WitheredInfiniteDuration",
+            "WitheredPreservedByIgnite",
+            "Condition:EnemyIgnitedByYou",
+        ],
+        "AbyssalWastingActive" | "AbyssalWastingPersists" => {
+            &["AbyssalWastingInfiniteDuration", "AbyssalWastingEffect"]
+        }
+        "MeleeSplashTargets" | "MeleeSplashSecondaryDPS" => &[
+            "StrikeHasMeleeSplash",
+            "NearbySecondaryEnemyCount",
+            "MeleeSplashDamage",
+        ],
+        "IgniteSpreadDelay" | "IgniteSpreadTargets" | "IgniteSpreadTotalDamage" => &[
+            "WeaponIgniteSpreadDelay",
+            "IgniteFasterAffectsSpread",
+            "IgniteFaster",
+            "NearbySecondaryEnemyCount",
+            "NearbyIgniteStayTime",
+        ],
+        "CurseSpreadTargets" | "CurseSpreadApplications" => &[
+            "CurseSpreadOnDeath",
+            "Condition:CursedEnemyDied",
+            "NearbySecondaryEnemyCount",
+        ],
+        "CrushingBlowPrimedThreshold" | "CrushingBlowHeavyStuns" => &[
+            "CrushingBlows",
+            "CannotHeavyStun",
+            "CannotStun",
+            "PinBuildupInsteadOfHeavyStunBuildup",
+        ],
+        "TotemCannotDie" => &[
+            "RecentlySummonedTotemsCannotDie",
+            "Condition:SelectedTotemSummonedRecently",
+        ],
+        "BloodLossKillingBlowLifeLeech" | "BloodLossKillingBlowLifeLeechRate" => &[
+            "KillingBlowBloodLossLeech",
+            "KillingBlowEnemyBloodLoss",
+            "LifeLeechAmount",
+            "LifeLeechRate",
+            "LifeRecoveryRate",
+            "InstantLifeLeech",
+            "MaxLifeLeechRate",
+        ],
+        "CompanionReviveTime" => &["MinionRevivalSpeed", "CompanionOnlyReviveSpeed"],
+        "PurifyOnKillingBlowChance" | "PurifyExplosionBaseDamage" => &[
+            "PurifyOnKillingBlowChance",
+            "Condition:KillingBlowWithOffHand",
+            "PurifiedCorpseLife",
+        ],
+        "OfferingLife" => &["OfferingBaseLife", "OfferingLife", "MinionModifier"],
         "DoubleProjectileChance" => &["DoubleProjectileChance"],
+        "AftershockChance" => &["AftershockChance"],
+        "AftershockHits" => &[
+            "AftershockChance",
+            "CascadeAftershocks",
+            "ThirdSlamAftershocks",
+            "Multiplier:AftershockOverlap",
+            "Multiplier:CascadeAftershockHits",
+            "Multiplier:ThirdSlamAftershockHits",
+            "ChannelMaxStages",
+            "EarthquakeAftershock",
+        ],
+        "AftershockAreaMod" | "AftershockRadiusMetres" => &[
+            "AftershockRadiusBase",
+            "SkillAreaRadiusBase",
+            "SkillAreaRadiusExtra",
+            "AreaOfEffect",
+            "AreaOfEffectPrimary",
+            "AftershockAreaOfEffect",
+            "AreaOfEffectRadius",
+        ],
         "AdditionalFissureBranchChance" => &["AdditionalFissureBranchChance"],
         "AdditionalFissureChance" => {
             &["AdditionalFissureChance", "OrdinaryAdditionalFissureChance"]
@@ -856,8 +965,10 @@ impl SessionDetailExt for CalculationSession {
                     query_cfg.conditions.insert("Combat".into(), true);
                     query_cfg.conditions.insert("CanGainRage".into(), true);
                 }
-                if matches!(stat, "FiringRate" | "DoubleProjectileChance")
-                    && let Some((hand, _)) = pobr_calc::calc::perform::main_hand_scope(self.env())
+                if matches!(
+                    stat,
+                    "FiringRate" | "DoubleProjectileChance" | "AftershockChance" | "AftershockHits"
+                ) && let Some((hand, _)) = pobr_calc::calc::perform::main_hand_scope(self.env())
                 {
                     query_cfg = hand;
                 }

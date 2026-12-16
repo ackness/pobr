@@ -136,7 +136,10 @@ fn a_main_skill_a_weapon_grants_is_used_in_that_weapons_set() {
         "Grants Skill: Level 20 Sigil of Power"
     ));
     assert!(has_line(
-        granted.other_weapons.get(&EquipmentSlot::Weapon1),
+        granted
+            .inactive_weapons
+            .get(&WeaponSet::Second)
+            .and_then(|weapons| weapons.get(&EquipmentSlot::Weapon1)),
         "+5 to Level of all Spell Skills"
     ));
     let sets: Vec<_> = granted.socket_groups.iter().map(|g| g.weapon_set).collect();
@@ -210,7 +213,9 @@ fn other_weapon_tree_controls_skill_levels_and_quality() {
         .add_socket_group(first)
         .add_socket_group(second);
     build.tree.allocated_nodes = vec![NodeId(34882)];
-    build.other_weapon_set_nodes = Some(vec![NodeId(19955), NodeId(20686)]);
+    build
+        .inactive_weapon_set_nodes
+        .insert(WeaponSet::Second, vec![NodeId(19955), NodeId(20686)]);
     let diagnosis =
         pobr_build::diagnose(&build, data(), &DataOrchestratorOptions::default()).unwrap();
     let usage = pobr_build::usage::line_usage(&diagnosis, &build, data());
@@ -341,10 +346,14 @@ fn weapon_restricted_attacks_take_levels_from_the_usable_set() {
             EquipmentSlot::Weapon1,
             item("Striking Quarterstaff", "+4 to Level of all Attack Skills"),
         );
+        build.set_inactive_weapon(
+            WeaponSet::Second,
+            EquipmentSlot::Weapon1,
+            item(weapon, bonus),
+        );
         build
-            .other_weapons
-            .insert(EquipmentSlot::Weapon1, item(weapon, bonus));
-        build.other_weapon_set_nodes = Some(vec![NodeId(19955)]); // +1 Cold Skill level
+            .inactive_weapon_set_nodes
+            .insert(WeaponSet::Second, vec![NodeId(19955)]); // +1 Cold Skill level
         build
             .config
             .global_modifier_texts
@@ -1813,23 +1822,18 @@ fn swap_only_trap_gem_and_name_only_groups_bind_for_full_dps() {
         })
         .set_item(EquipmentSlot::Weapon1, mk_item("Wooden Club"))
         .add_socket_group(gem_group);
-    builder_swap
-        .other_weapons
-        .insert(EquipmentSlot::Weapon1, mk_item("Basket Trap"));
+    builder_swap.set_inactive_weapon(
+        WeaponSet::Second,
+        EquipmentSlot::Weapon1,
+        mk_item("Basket Trap"),
+    );
 
     // Unbound swap-only group binds away from Set 1 (Wooden Club) to Set 2 (Basket Trap).
     assert_eq!(
         pobr_build::resolve_main_skill_selection(&builder_swap, data),
         None
     );
-    let mut on_second = builder_swap.clone();
-    on_second.weapon_set = WeaponSet::Second;
-    on_second
-        .items
-        .insert(EquipmentSlot::Weapon1, mk_item("Basket Trap"));
-    on_second
-        .other_weapons
-        .insert(EquipmentSlot::Weapon1, mk_item("Wooden Club"));
+    let on_second = builder_swap.with_weapon_set(WeaponSet::Second);
     assert_eq!(
         pobr_build::resolve_main_skill_selection(&on_second, data),
         Some((0, 2, "FireTrapThrowPlayer".into()))
@@ -1870,9 +1874,11 @@ fn swap_only_trap_gem_and_name_only_groups_bind_for_full_dps() {
         })
         .set_item(EquipmentSlot::Weapon1, mk_item("Wooden Club"))
         .add_socket_group(name_group);
-    name_swap
-        .other_weapons
-        .insert(EquipmentSlot::Weapon1, mk_item("Basket Trap"));
+    name_swap.set_inactive_weapon(
+        WeaponSet::Second,
+        EquipmentSlot::Weapon1,
+        mk_item("Basket Trap"),
+    );
     let name_full = full_dps::calculate(&name_swap, data, &base_options).unwrap();
     assert!(name_full.dps > 0.0);
     assert!(
@@ -2086,21 +2092,17 @@ Basket Trap
             })
             .set_item(EquipmentSlot::Weapon1, mk_item("Wooden Club"))
             .add_socket_group(group);
-        b.other_weapons
-            .insert(EquipmentSlot::Weapon1, mk_item("Basket Trap"));
+        b.set_inactive_weapon(
+            WeaponSet::Second,
+            EquipmentSlot::Weapon1,
+            mk_item("Basket Trap"),
+        );
         assert_eq!(
             pobr_build::resolve_main_skill_selection(&b, data),
             None,
             "{skill_id} should bind away from Wooden Club on set 1"
         );
-        let mut set2_view = b.clone();
-        set2_view.weapon_set = WeaponSet::Second;
-        set2_view
-            .items
-            .insert(EquipmentSlot::Weapon1, mk_item("Basket Trap"));
-        set2_view
-            .other_weapons
-            .insert(EquipmentSlot::Weapon1, mk_item("Wooden Club"));
+        let set2_view = b.with_weapon_set(WeaponSet::Second);
         assert_eq!(
             pobr_build::resolve_main_skill_selection(&set2_view, data),
             Some((0, 1, skill_id.into())),
@@ -2236,4 +2238,166 @@ Basket Trap
             .collect::<Vec<_>>(),
         vec!["FireTrapPlayer"]
     );
+}
+
+/// Game data: `enable_third_weapon_set` on passive node 50042 (`Manifold Master`,
+/// `AscendancyDuelist1ThreeWeaponSetsNode_`: `"Gain an additional Weapon Set"`).
+/// When allocated, all three weapon sets coexist with independent weapons, exclusive
+/// passives, and skill bindings (including 2-of-3 masks), and Full DPS evaluates all
+/// three contexts. Without node 50042, Set 3 falls back to Set 1 and is left out.
+#[test]
+fn manifold_master_unlocks_and_gates_third_weapon_set() {
+    let data = data();
+    let options = DataOrchestratorOptions::default();
+    let build_xml = |nodes: &str, active_set: u8, main_group: usize| {
+        format!(
+            r#"<PathOfBuilding2>
+<Build level="90" className="Duelist" ascendClassName="Master at Arms" mainSocketGroup="{main_group}"/>
+<Tree activeSpec="1"><Spec treeVersion="1_0" nodes="{nodes}">
+  <WeaponSet1 nodes="34882"/><WeaponSet2 nodes="20686"/><WeaponSet3 nodes="19955"/>
+</Spec></Tree>
+<Skills activeSkillSet="1"><SkillSet id="1">
+  <Skill enabled="true" includeInFullDPS="true" set1="true" set2="false" set3="false">
+    <Gem skillId="SparkPlayer" level="20" quality="0" enabled="true"/>
+  </Skill>
+  <Skill enabled="true" includeInFullDPS="true" set1="false" set2="true" set3="false">
+    <Gem skillId="SparkPlayer" level="20" quality="0" enabled="true"/>
+  </Skill>
+  <Skill enabled="true" includeInFullDPS="true" set1="false" set2="false" set3="true">
+    <Gem skillId="SparkPlayer" level="20" quality="0" enabled="true"/>
+  </Skill>
+  <Skill enabled="true" includeInFullDPS="false" set1="true" set2="false" set3="true">
+    <Gem skillId="HeraldOfIcePlayer" level="20" quality="0" enabled="true"/>
+  </Skill>
+</SkillSet></Skills>
+<Items activeItemSet="1">
+  <Item id="1">Rarity: RARE
+Wand One
+Attuned Wand
++1 to Level of all Spell Skills
+</Item>
+  <Item id="2">Rarity: RARE
+Wand Two
+Attuned Wand
++2 to Level of all Spell Skills
+</Item>
+  <Item id="3">Rarity: RARE
+Wand Three
+Attuned Wand
++4 to Level of all Spell Skills
+</Item>
+  <ItemSet id="1" weaponSet="{active_set}">
+    <Slot name="Weapon 1" itemId="1"/>
+    <Slot name="Weapon 1 Swap" itemId="2"/>
+    <Slot name="Weapon 1 Set 3" itemId="3"/>
+  </ItemSet>
+</Items>
+</PathOfBuilding2>"#
+        )
+    };
+
+    // With Manifold Master (50042) allocated, Set 3 is active and uses Wand Three (+4 Spell)
+    // and Set 3's exclusive passive 19955 (+1 Cold).
+    let unlocked = import_build(&build_xml("50042,34882,20686,19955", 3, 3))
+        .unwrap()
+        .build;
+    assert_eq!(unlocked.weapon_set, WeaponSet::Third);
+    assert_eq!(unlocked.socket_groups[3].weapon_set, None);
+    assert_eq!(
+        unlocked.socket_groups[3].weapon_set_mask,
+        Some([true, false, true])
+    );
+    assert!(unlocked.socket_groups[3].active_in_weapon_set(WeaponSet::First));
+    assert!(!unlocked.socket_groups[3].active_in_weapon_set(WeaponSet::Second));
+    assert!(unlocked.socket_groups[3].active_in_weapon_set(WeaponSet::Third));
+
+    let full =
+        pobr_build::calc_orchestrator::full_dps::calculate(&unlocked, data, &options).unwrap();
+    assert_eq!(full.skills.len(), 3);
+    assert!(
+        full.skills[0].hit_dps < full.skills[1].hit_dps
+            && full.skills[1].hit_dps < full.skills[2].hit_dps,
+        "Full DPS across 3 sets should increase with +1/+2/+4 Spell wands: {:?}",
+        full.skills.iter().map(|s| s.hit_dps).collect::<Vec<_>>()
+    );
+    let set1_dps = calculate_with_data_session(
+        &unlocked
+            .with_weapon_set(WeaponSet::First)
+            .with_main_socket_group(1),
+        data,
+        &options,
+    )
+    .unwrap()
+    .output()
+    .dps;
+    let set2_dps = calculate_with_data_session(
+        &unlocked
+            .with_weapon_set(WeaponSet::Second)
+            .with_main_socket_group(2),
+        data,
+        &options,
+    )
+    .unwrap()
+    .output()
+    .dps;
+    let set3_dps =
+        calculate_with_data_session(&unlocked.clone().with_main_socket_group(3), data, &options)
+            .unwrap()
+            .output()
+            .dps;
+    assert!((full.skills[0].hit_dps - set1_dps).abs() < 1e-3);
+    assert!((full.skills[1].hit_dps - set2_dps).abs() < 1e-3);
+    assert!((full.skills[2].hit_dps - set3_dps).abs() < 1e-3);
+
+    // Manifold Master line is consumed as a structural build feature, not unsupported or unread.
+    let diag = pobr_build::diagnose(&unlocked, data, &options).unwrap();
+    assert!(
+        !diag
+            .session
+            .unsupported_modifier_texts()
+            .iter()
+            .any(|line| line.to_lowercase().contains("additional weapon set")),
+        "unexpected unsupported line: {:?}",
+        diag.session.unsupported_modifier_texts()
+    );
+    let usage = pobr_build::usage::line_usage(&diag, &unlocked, data);
+    let manifold = usage
+        .lines
+        .iter()
+        .find(|line| {
+            line.text
+                .as_deref()
+                .is_some_and(|text| text.contains("additional") && text.contains("Weapon Set"))
+        })
+        .expect("Manifold Master line in line_usage");
+    assert_eq!(
+        manifold.status,
+        pobr_build::usage::LineStatus::Applied,
+        "expected Applied for Manifold Master: {manifold:?}"
+    );
+
+    // Without Manifold Master, Set 3 falls back to Set 1 and its Wand Three is gated out.
+    let locked = import_build(&build_xml("34882,20686,19955", 3, 3))
+        .unwrap()
+        .build;
+    let locked_session =
+        calculate_with_data_session(&locked.clone().with_main_socket_group(1), data, &options)
+            .unwrap();
+    assert!(
+        locked_session
+            .config()
+            .conditions
+            .get("WeaponSet1")
+            .copied()
+            .unwrap_or(false)
+    );
+    assert!(
+        !locked_session
+            .config()
+            .conditions
+            .get("WeaponSet3")
+            .copied()
+            .unwrap_or(false)
+    );
+    assert!((locked_session.output().dps - set1_dps).abs() < 1e-3);
 }

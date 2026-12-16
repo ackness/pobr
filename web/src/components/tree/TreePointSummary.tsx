@@ -29,6 +29,9 @@ export function TreePointSummary({ current, preview, ascendancy, invalidReason, 
         <dl>
           <div><dt>{text('tree.set1')}</dt><dd>{result?.weapon_points_used[0] ?? current.weapon[0]}</dd></div>
           <div><dt>{text('tree.set2')}</dt><dd>{result?.weapon_points_used[1] ?? current.weapon[1]}</dd></div>
+          {(result?.third_weapon_points_used !== undefined || current.weapon.length > 2) && (
+            <div><dt>{text('tree.set3')}</dt><dd>{result?.third_weapon_points_used ?? current.weapon[2] ?? 0}</dd></div>
+          )}
           <div><dt>{text('tree.ascendancy')}</dt><dd>{ascendancy ?? '—'}</dd></div>
         </dl>
         {excess > 0 && <p className="tree-point-source-note">{text('tree.pointSourceUncertain')}</p>}

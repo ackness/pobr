@@ -108,13 +108,20 @@ pub struct DecodedUtilitySlot {
     pub active: bool,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts-rs", ts(rename = "SocketJewelJson"))]
 pub struct DecodedSocketJewel {
     /// The tree node's skill id for the jewel socket.
     pub socket_node: u32,
     pub text: String,
+    /// Observed results for conquered notables, keyed by their original skill IDs.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[cfg_attr(
+        feature = "ts-rs",
+        ts(as = "Option<BTreeMap<String, String>>", optional)
+    )]
+    pub timeless_choices: BTreeMap<u32, String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -184,8 +191,11 @@ pub struct DecodedSocketGroup {
     pub include_in_full_dps: bool,
     #[cfg_attr(feature = "ts-rs", ts(optional = nullable))]
     pub group_count: Option<f64>,
-    #[cfg_attr(feature = "ts-rs", ts(optional = nullable, type = "1 | 2 | null"))]
+    #[cfg_attr(feature = "ts-rs", ts(optional = nullable, type = "1 | 2 | 3 | null"))]
     pub weapon_set: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-rs", ts(optional))]
+    pub weapon_set_mask: Option<[bool; 3]>,
     pub slot: Option<String>,
     pub enabled: bool,
     /// PoB's 1-based selection among this group's active skills.
@@ -201,14 +211,18 @@ pub struct DecodedSocketGroup {
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 pub struct DecodedWeaponSwap {
-    #[cfg_attr(feature = "ts-rs", ts(type = "1 | 2"))]
+    #[cfg_attr(feature = "ts-rs", ts(type = "1 | 2 | 3"))]
     pub active: u8,
     pub alternate_items: Vec<DecodedSlotItem>,
-    pub exclusive_nodes: [Vec<u32>; 2],
-    /// Original weapon set numbers, in runtime slot order. Omission means [1, 2].
+    /// The second inactive weapon set's weapons (`active == 1|2` -> Set 3, `active == 3` -> Set 2).
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-rs", ts(optional))]
-    pub source_sets: Option<[u8; 2]>,
+    pub third_items: Option<Vec<DecodedSlotItem>>,
+    pub exclusive_nodes: [Vec<u32>; 2],
+    /// Weapon Set 3 exclusive passive nodes, present when Set 3 is active or populated.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-rs", ts(optional))]
+    pub third_exclusive_nodes: Option<Vec<u32>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -376,6 +390,7 @@ fn planner_build<E>(
                 include_in_full_dps: false,
                 group_count: None,
                 weapon_set: None,
+                weapon_set_mask: None,
                 slot: None,
                 enabled: true,
                 main_active_skill: None,

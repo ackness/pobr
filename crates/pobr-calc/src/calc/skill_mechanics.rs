@@ -69,7 +69,49 @@ pub fn calc_radius(base_radius: f64, area_mod: f64) -> f64 {
 /// The skill's radius stats and area modifiers determine its circular area;
 /// echoes use the selected repeat view (`docs/mechanics/reference/skill-mechanics.md` §AoE).
 pub fn calc_aoe(db: &ModDb, cfg: &CalcConfig, base_radius: f64, extra_base: f64) -> AoeResult {
-    let aoe_names = ["AreaOfEffect", "AreaOfEffectPrimary"];
+    aoe_with_names(
+        db,
+        cfg,
+        base_radius,
+        extra_base,
+        &["AreaOfEffect", "AreaOfEffectPrimary"],
+    )
+}
+
+pub(super) fn calc_aftershock_aoe(
+    db: &ModDb,
+    cfg: &CalcConfig,
+    base_radius: f64,
+    extra: f64,
+) -> AoeResult {
+    // your_aftershock_area_of_effect_+% joins ordinary increases before
+    // multiplication and radius rounding. Never enlarge the parent impact.
+    let first = db.sum_by_name(ModType::Base, cfg, &["AftershockRadiusBase"]);
+    let (base, extra) = if first > 0.0 {
+        (first, 0.0)
+    } else {
+        (base_radius, extra)
+    };
+    aoe_with_names(
+        db,
+        cfg,
+        base,
+        extra,
+        &[
+            "AreaOfEffect",
+            "AreaOfEffectPrimary",
+            "AftershockAreaOfEffect",
+        ],
+    )
+}
+
+fn aoe_with_names(
+    db: &ModDb,
+    cfg: &CalcConfig,
+    base_radius: f64,
+    extra_base: f64,
+    aoe_names: &[&str],
+) -> AoeResult {
     // Spell Echo's area bonus belongs to echoes only. The Average view
     // weights it by echo count / all casts; Final shows the echo's area.
     // Game stats: support_spell_echo_number_of_echo_cascades and
@@ -87,10 +129,10 @@ pub fn calc_aoe(db: &ModDb, cfg: &CalcConfig, base_radius: f64, extra_base: f64)
     } else {
         0.0
     };
-    let inc = db.sum_by_name(ModType::Inc, cfg, &aoe_names) + repeat_inc;
-    let more = db.more_by_name(cfg, &aoe_names);
+    let inc = db.sum_by_name(ModType::Inc, cfg, aoe_names) + repeat_inc;
+    let more = db.more_by_name(cfg, aoe_names);
     let area_mod = round((1.0 + inc / 100.0) * more);
-    let effective_base = base_radius + extra_base + db.sum_by_name(ModType::Base, cfg, &aoe_names);
+    let effective_base = base_radius + extra_base + db.sum_by_name(ModType::Base, cfg, aoe_names);
     let radius_names = ["AreaOfEffectRadius"];
     let radius_mod = ((1.0 + db.sum_by_name(ModType::Inc, cfg, &radius_names) / 100.0)
         * db.more_by_name(cfg, &radius_names))

@@ -40,6 +40,31 @@ const IDOLS_BONDED: &str =
 /// The kind of a socketable that is an Idol.
 const IDOL: &str = "Idol";
 
+/// Darkness Enthroned uses the item's specified armour class for socketed
+/// bonuses. Imported enchant lines already include local_socketed_items_effect_+%
+/// and may combine identical rolls. Fill only missing templates, before Bonded
+/// selection, so final values and original slot attribution remain intact.
+pub(crate) fn belt_augments(item: &Item, data: &BuildData) -> Vec<String> {
+    use pobr_item::augments::{armour_augment_lines, armour_override, augment_effect};
+    let Some(slot) = item_lines(item).find_map(|line| armour_override(line)) else {
+        return Vec::new();
+    };
+    let effect = item_lines(item)
+        .filter_map(|line| augment_effect(line))
+        .sum();
+    let settled: HashSet<_> = item
+        .enchant_texts
+        .iter()
+        .map(|line| template(line))
+        .collect();
+    item.socketed
+        .iter()
+        .filter_map(|name| data.augments.get(name))
+        .flat_map(|rune| armour_augment_lines(rune, slot, effect))
+        .filter(|line| !settled.contains(&template(line)))
+        .collect()
+}
+
 /// `build` with the Bonded modifiers of its items settled: the ones in effect
 /// as ordinary lines, the others gone. `None` when no item has one.
 pub(crate) fn resolve_bonded_modifiers(build: &Build, data: &BuildData) -> Option<Build> {

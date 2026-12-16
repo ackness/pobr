@@ -100,3 +100,55 @@ fn editor_and_calculation_keep_their_legacy_metadata_boundaries() {
         Err(ItemTextError::MissingRarity)
     ));
 }
+
+#[test]
+fn explicit_resistance_magnitude_only_scales_raw_tagged_affixes() {
+    // AlloyEffectOfResistanceMods1 targets resistance-tagged explicits only.
+    // Mods.FireResist8 caps at 45. An imported +46 is already a finished roll.
+    for (quality, expected) in [(20, 48), (29, 51)] {
+        let raw = format!(
+            r#"Rarity: RARE
+Blood Nail
+Prismatic Ring
+Implicits: 1
+{tags}+(10-12)% to all Elemental Resistances
+{{range:1}}{tags}+(36-40)% to Fire Resistance
+{{unscalable}}{tags}+(36-40)% to Fire Resistance
+{{tags:elemental}}+(36-40)% to Fire Resistance
+{{rune}}{tags}+(16-18)% to Fire Resistance
+{tags}+46(41-45)% to Fire Resistance
++19% to all Elemental Resistances
++36% to Lightning Resistance
+{{crafted}}{quality}% increased Explicit Resistance Modifier magnitudes"#,
+            tags = "{tags:elemental,resistance}"
+        );
+        let parsed = ParsedItem::parse(&raw);
+        let item = parsed.calculation().unwrap();
+        assert_eq!(item.implicit_texts, ["+12% to all Elemental Resistances"]);
+        assert_eq!(item.enchant_texts[0], "+18% to Fire Resistance");
+        assert_eq!(
+            item.modifier_texts[0],
+            format!("+{expected}% to Fire Resistance")
+        );
+        assert_eq!(
+            item.modifier_texts[1..],
+            [
+                "+40% to Fire Resistance",
+                "+40% to Fire Resistance",
+                "+46% to Fire Resistance",
+                "+19% to all Elemental Resistances",
+                "+36% to Lightning Resistance"
+            ]
+        );
+        assert_eq!(parsed.original_text(), raw);
+    }
+    // Range-rolled Verisium alloy prefix (`{range:0.5}(20-30)%` -> 25%) scales raw tagged affixes.
+    let ranged = r#"Rarity: RARE
+Blood Nail
+Prismatic Ring
+Implicits: 0
+{range:1}{tags:elemental,resistance}+(36-40)% to Fire Resistance
+{range:0.5}{crafted}(20-30)% increased Explicit Resistance Modifier magnitudes"#;
+    let item = ParsedItem::parse(ranged).calculation().unwrap();
+    assert_eq!(item.modifier_texts, ["+50% to Fire Resistance"]);
+}

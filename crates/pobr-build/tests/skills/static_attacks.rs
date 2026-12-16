@@ -1,7 +1,7 @@
 use pobr_build::usage::{LineStatus, line_usage};
 use pobr_build::{
-    Build, CharacterIdentity, DataOrchestratorOptions, SocketGroup, calculate_with_data_session,
-    diagnose, parse_build,
+    Build, CharacterIdentity, DataOrchestratorOptions, SessionDetailExt, SocketGroup,
+    calculate_with_data_session, diagnose, parse_build,
 };
 use pobr_data::item::{EquipmentSlot, Item, ItemBaseId, ItemRarity, RolledDefence};
 use pobr_data::prelude::{DamageType, ModFlags};
@@ -1327,4 +1327,276 @@ Crude Bow
         assert_eq!((rage, grant), (0.0, 0.0), "{nodes} {extra}");
         assert_eq!(dps, base);
     }
+}
+
+#[test]
+fn aftershock_surpassing_stacks_by_hand_without_scaling_impact_or_speed() {
+    // PassiveSkills Earthbreaker (42275), Split the Earth (13980), Mace
+    // Aftershock Chance (12276), Rhythm of Fire (37619). The game keyword
+    // Surpassing Chance gives two guaranteed events and a 15% roll at 215%.
+    let base = build("LeapSlamPlayer", "Felled Greatclub", 1);
+    let bare = run(&base, &[]);
+    let own = "147% Surpassing chance for Slam Skills you use yourself to cause an Aftershock";
+    let tree = with_nodes(base, "42275,13980,12276,37619");
+    let result = run(&tree, &[own]);
+    let out = result.output();
+    assert_eq!(pobr_build::display_value(out, "AftershockChance"), 215.0);
+    assert_eq!(pobr_build::display_value(out, "AftershockHits"), 2.15);
+    assert_eq!(out.average_damage, bare.output().average_damage);
+    assert_eq!(out.action_rate, bare.output().action_rate);
+    assert!(bare.output().dps > 0.0);
+    assert!((out.dps / bare.output().dps - 3.15).abs() < 1e-8);
+
+    // Non-Mace melee Slam, its projectile form, and a non-Slam Mace attack.
+    // The global 5% remains on proxies and triggered Slams.
+    for (skill, weapon, set, expected) in [
+        ("FallingThunderPlayer", "Wrapped Quarterstaff", 1, 40.0),
+        ("FallingThunderPlayer", "Wrapped Quarterstaff", 2, 0.0),
+        ("Melee2HMacePlayer", "Felled Greatclub", 1, 0.0),
+        ("ShockwaveTotemQuakePlayer", "Felled Greatclub", 1, 5.0),
+        (
+            "TriggeredThunderousImpactPlayer",
+            "Felled Greatclub",
+            1,
+            5.0,
+        ),
+        ("EarthshatterPlayer", "Felled Greatclub", 2, 0.0),
+    ] {
+        let b = with_nodes(build(skill, weapon, set), "42275,13980,12276,37619");
+        let s = run(&b, &[]);
+        assert_eq!(
+            pobr_build::display_value(s.output(), "AftershockChance"),
+            expected,
+            "{skill} {set}"
+        );
+    }
+}
+
+#[test]
+fn aftershock_area_and_mountain_splitter_follow_the_selected_target() {
+    // PassiveSkills Aftershocks (50253) = your_aftershock_area_of_effect_+%,
+    // Mountain Splitter (59540) = num_cascade_aftershocks_every_third_slam.
+    // LeapSlamPlayer has a base radius of 25. Increased area is additive.
+    let base = build("LeapSlamPlayer", "Felled Greatclub", 1);
+    let area = ["20% increased Area of Effect"];
+    let bare = run(&base, &area);
+    let mut b = with_nodes(base, "50253,59540,42275");
+    let data = crate::test_data();
+    let diag = diagnose(&b, data, &DataOrchestratorOptions::default()).unwrap();
+    let context = pobr_build::api::config_context::collect(&b, data, &diag.session);
+    for input in ["AftershockOverlap", "ThirdSlamAftershockHits"] {
+        assert_eq!(context.predicates["if_mult"][input], Some(true));
+    }
+    let full = run(&b, &area);
+    let out = full.output();
+    assert_eq!(out.aoe_area_mod, 1.2);
+    assert_eq!(out.aoe_radius, bare.output().aoe_radius);
+    assert_eq!(pobr_build::display_value(out, "AftershockAreaMod"), 1.5);
+    assert_eq!(
+        pobr_build::display_value(out, "AftershockRadiusMetres"),
+        3.0
+    );
+    assert!((out.dps / bare.output().dps - 2.35).abs() < 1e-8);
+
+    for (overlap, displaced, expected) in [
+        (100.0, 0.0, 0.35),
+        (50.0, 1.0, (0.35 + 1.0 / 3.0) * 0.5),
+        (0.0, 3.0, 0.0),
+        (145.0, 9.0, 1.35),
+    ] {
+        for (name, value) in [
+            ("multiplierAftershockOverlap", overlap),
+            ("multiplierThirdSlamAftershockHits", displaced),
+        ] {
+            b.config
+                .raw_inputs
+                .values
+                .insert(name.into(), ConfigInputValue::Number(value));
+        }
+        let result = run(&b, &area);
+        let out = result.output();
+        assert!((pobr_build::display_value(out, "AftershockHits") - expected).abs() < 1e-9);
+        assert!((out.dps / bare.output().dps - (1.0 + expected)).abs() < 1e-8);
+        assert_eq!(out.aftershock_radius, 30.0);
+        assert_eq!(out.action_rate, bare.output().action_rate);
+        assert_eq!(out.average_damage, bare.output().average_damage);
+    }
+}
+
+#[test]
+fn aftershock_fissure_damage_and_extra_channel_stages_do_not_multiply_each_other() {
+    // VolcanicFissurePlayer has CreatesFissure and
+    // active_skill_aftershock_damage_+%_final = -70. Aftershock II supplies
+    // slam_aftershock_chance_% = 35 and Earthbreaker supplies another 35.
+    let mut b = build("VolcanicFissurePlayer", "Felled Greatclub", 1);
+    b.socket_groups[0] = SocketGroup::new()
+        .with_gem_skill("VolcanicFissurePlayer", 1)
+        .with_gem_skill("SupportAftershockChancePlayerTwo", 1);
+    let b = with_nodes(b, "59540,42275");
+    let result = run(&b, &[]);
+    let out = result.output();
+    assert_eq!(pobr_build::display_value(out, "AftershockHits"), 0.7);
+    assert!((pobr_build::display_value(out, "DpsMultiplier") - 1.21).abs() < 1e-9);
+    assert_eq!(out.hit_calcs.dps.hit_rate_multiplier, 1.7);
+    let reference = calculate_with_data_session(
+        &b,
+        crate::test_data(),
+        &DataOrchestratorOptions {
+            slam_aftershocks: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        pobr_build::display_value(reference.output(), "DpsMultiplier"),
+        1.0
+    );
+
+    // SuperchargedSlamAftershockPlayer overrides the first radius to 12.
+    // channelled_slam_max_stages = 3. Earthquake's delayed eruption is
+    // already an Aftershock, so it cannot produce a copy of the eruption.
+    for (skill, set, impact, hits) in [
+        ("SuperchargedSlamPlayer", 1, 1.0, 3.35),
+        ("SuperchargedSlamPlayer", 2, 0.0, 3.35),
+        ("EarthquakePlayer", 1, 1.0, 0.35),
+        ("EarthquakePlayer", 2, 0.0, 1.0),
+    ] {
+        let mut b = with_nodes(build(skill, "Felled Greatclub", set), "42275");
+        for overlap in [1.0, 0.5, 0.0] {
+            b.config.raw_inputs.values.insert(
+                "multiplierAftershockOverlap".into(),
+                ConfigInputValue::Number(overlap * 100.0),
+            );
+            let s = run(&b, &[]);
+            let out = s.output();
+            assert!(
+                (pobr_build::display_value(out, "DpsMultiplier") - (impact + hits * overlap)).abs()
+                    < 1e-9,
+                "{skill} {set}: {:?}",
+                out.hit_calcs.dps
+            );
+            if skill == "SuperchargedSlamPlayer" {
+                assert_eq!(out.aftershock_radius, 12.0);
+            }
+        }
+    }
+}
+
+#[test]
+fn aftershock_tectonic_slams_applies_cascade_hits_damage_area_and_attack_speed() {
+    // SupportSlamAftershocksPlayer ("Tectonic Slams"):
+    // number_of_dual_cascade_aftershocks = 1,
+    // aftershock_damage_+%_final_from_support_dual_cascade_aftershocks = -35,
+    // aftershock_area_of_effect_+%_final_from_support_dual_cascade_aftershocks = -30,
+    // support_dual_cascade_aftershocks_attack_speed_+%_final = -15.
+    // PassiveSkills Echoes of Ferocity (18972, 15%) and Shapeshifted Aftershock
+    // Chance (34490, 10%) require SkillType:Shapeshift; Earthbreaker (42275, 35%)
+    // and Split the Earth (13980, 20% Mace) check SelfUsedSlam / Mace hand.
+    let area = ["20% increased Area of Effect"];
+    let base_leap = with_nodes(
+        build("LeapSlamPlayer", "Felled Greatclub", 1),
+        "42275,13980,18972,34490",
+    );
+    let without_support = run(&base_leap, &area);
+    assert_eq!(
+        pobr_build::display_value(without_support.output(), "AftershockChance"),
+        55.0
+    );
+    let chance_sources = without_support.detail_sources("AftershockChance");
+    assert_eq!(chance_sources.len(), 1);
+    assert_eq!(chance_sources[0].totals.0, 55.0);
+
+    let mut supported = base_leap.clone();
+    supported.socket_groups[0] = SocketGroup::new()
+        .with_gem_skill("LeapSlamPlayer", 1)
+        .with_gem_skill("SupportSlamAftershocksPlayer", 1);
+    let data = crate::test_data();
+    let diag = diagnose(&supported, data, &DataOrchestratorOptions::default()).unwrap();
+    let context = pobr_build::api::config_context::collect(&supported, data, &diag.session);
+    for input in ["AftershockOverlap", "CascadeAftershockHits"] {
+        assert_eq!(context.predicates["if_mult"][input], Some(true));
+    }
+
+    let with_support = run(&supported, &area);
+    let out = with_support.output();
+    let bare_out = without_support.output();
+    assert_eq!(out.average_damage, bare_out.average_damage);
+    assert!((out.action_rate / bare_out.action_rate - 0.85).abs() < 1e-6);
+    assert_eq!(out.aoe_area_mod, bare_out.aoe_area_mod);
+    assert_eq!(out.aoe_radius, bare_out.aoe_radius);
+    assert_eq!(pobr_build::display_value(out, "AftershockAreaMod"), 0.84);
+    assert_eq!(
+        pobr_build::display_value(out, "AftershockRadiusMetres"),
+        2.2
+    );
+    assert!((pobr_build::display_value(out, "AftershockHits") - 1.55).abs() < 1e-9);
+    assert!((pobr_build::display_value(out, "DpsMultiplier") - (1.0 + 1.55 * 0.65)).abs() < 1e-9);
+    assert!((out.hit_calcs.dps.hit_rate_multiplier - 2.55).abs() < 1e-9);
+
+    for (overlap, cascade, expected_hits) in [
+        (100.0, 0.0, 0.55),
+        (50.0, 1.0, 1.55 * 0.5),
+        (100.0, 4.0, 1.55),
+        (0.0, 1.0, 0.0),
+    ] {
+        for (name, value) in [
+            ("multiplierAftershockOverlap", overlap),
+            ("multiplierCascadeAftershockHits", cascade),
+        ] {
+            supported
+                .config
+                .raw_inputs
+                .values
+                .insert(name.into(), ConfigInputValue::Number(value));
+        }
+        let s = run(&supported, &area);
+        let o = s.output();
+        assert!(
+            (pobr_build::display_value(o, "AftershockHits") - expected_hits).abs() < 1e-9,
+            "overlap={overlap} cascade={cascade}"
+        );
+        assert!(
+            (pobr_build::display_value(o, "DpsMultiplier") - (1.0 + expected_hits * 0.65)).abs()
+                < 1e-9
+        );
+    }
+
+    // Shapeshift Slam (BearRampagePlayer, Talisman) picks up 18972 + 34490
+    // (25%) and rejects Mace-only Split the Earth (13980).
+    let mut bear = with_nodes(
+        build("BearRampagePlayer", "Changeling Talisman", 1),
+        "42275,13980,18972,34490",
+    );
+    bear.socket_groups[0] = SocketGroup::new()
+        .with_gem_skill("BearRampagePlayer", 1)
+        .with_gem_skill("SupportSlamAftershocksPlayer", 1);
+    let bear_out = run(&bear, &[]);
+    assert_eq!(
+        pobr_build::display_value(bear_out.output(), "AftershockChance"),
+        60.0
+    );
+    assert!((pobr_build::display_value(bear_out.output(), "AftershockHits") - 1.6).abs() < 1e-9);
+    assert_eq!(
+        pobr_build::display_value(bear_out.output(), "AftershockAreaMod"),
+        0.7
+    );
+
+    // CreatesFissure excludes Tectonic Slams via SupportSlamAftershocksPlayer's
+    // exclude_skill_types, so Volcanic Fissure keeps its own speed, hits and AoE.
+    let fissure_base = build("VolcanicFissurePlayer", "Felled Greatclub", 1);
+    let mut fissure_linked = fissure_base.clone();
+    fissure_linked.socket_groups[0] = SocketGroup::new()
+        .with_gem_skill("VolcanicFissurePlayer", 1)
+        .with_gem_skill("SupportSlamAftershocksPlayer", 1);
+    let fb = run(&fissure_base, &[]);
+    let fl = run(&fissure_linked, &[]);
+    assert_eq!(fl.output().action_rate, fb.output().action_rate);
+    assert_eq!(
+        pobr_build::display_value(fl.output(), "AftershockHits"),
+        0.0
+    );
+    assert_eq!(
+        fl.output().aftershock_area_mod,
+        fb.output().aftershock_area_mod
+    );
 }

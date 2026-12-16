@@ -969,12 +969,60 @@ Implicits: 1
             "UtilityLifeFromManaFlaskPercent" => {
                 "Recover Life equal to 55% of Mana Flask's Recovery Amount when used"
             }
+            "CrushingPressurePerSecond" => {
+                "Gain 1 Crushing Pressure every 0.25 seconds while stationary, up to a maximum of 15"
+            }
             "UtilityManaFromLifeFlaskPercent" => {
                 "Recover Mana equal to 16% of Life Flask's Recovery Amount when used"
             }
+            "LosePowerChargesAtMaximum" => {
+                "Lose all Power Charges on reaching maximum Power Charges"
+            }
+            "ShockAtMaximumPowerChargesDuration" => {
+                "Shocks you when you reach maximum Power Charges"
+            }
+            "InvocationPausesEnergy" => {
+                "Invocation Skills cannot gain Energy while Triggering Spells"
+            }
+            "SprintHitHeavyStunBuildup" => {
+                "Hits taken while Sprinting only cause 35% Heavy Stun buildup"
+            }
+            "SprintMovementBonus" => "Movement Speed bonus from Sprinting is halved",
+            "ArmourBreakTaken" => "50% reduced Armour Break taken",
+            "WitheredInfiniteDuration" => "Withered you inflict has infinite Duration",
+            "WitheredPreservedByIgnite" => "Withered does not expire on Enemies Ignited by you",
+            "AbyssalWastingInfiniteDuration" => "Abyssal Wasting you inflict has Infinite Duration",
+            "WeaponIgniteSpreadDelay" => {
+                "Ignites inflicted with this Weapon Spread to other\nEnemies that stay within 2 metres for 0.5 seconds"
+            }
+            "IgniteFasterAffectsSpread" => {
+                "Modifiers which make Ignite deal damage faster also affect how quickly it Spreads"
+            }
+            "CrushingBlows" => "Your Hits are Crushing Blows",
+            "MaimOnFullArmourBreak" => "Enemies you Fully Armour Break are Maimed",
+            "DisableEnemyRegenerationOnFullArmourBreak" => {
+                "Enemies you Fully Armour Break cannot Regenerate Life"
+            }
+            "RecentlySummonedTotemsCannotDie" => {
+                "Your Totems cannot die if they have been Summoned Recently"
+            }
+            "CompanionOnlyReviveSpeed" => {
+                "Minions Revive 35% faster if all your Minions are Companions"
+            }
+            "CompanionUsesLifeFlaskAtLowLife" => {
+                "Your Companions use your Life Flasks when reaching Low Life"
+            }
+            "PurifyOnKillingBlowChance" => "Purifies on Killing Blow",
+            "OfferingLife" => "Offerings have 22% increased Maximum Life",
             _ => panic!("new registered reader {name} needs an off/on fixture"),
         };
         for active in [false, true] {
+            let weapon_reader = matches!(
+                name,
+                "WeaponIgniteSpreadDelay"
+                    | "IgniteFasterAffectsSpread"
+                    | "PurifyOnKillingBlowChance"
+            );
             let damage_reader = matches!(
                 name,
                 "FireDamage"
@@ -983,13 +1031,22 @@ Implicits: 1
                     | "BleedFaster"
                     | "IgniteFaster"
                     | "PoisonFaster"
+                    | "CrushingBlows"
             );
-            let skill = if damage_reader && !active {
+            let skill = if (damage_reader || weapon_reader) && !active {
                 "ManaRemnantsPlayer"
+            } else if weapon_reader && active {
+                "MeleePlayer"
+            } else if name == "RecentlySummonedTotemsCannotDie" {
+                "ShockwaveTotemPlayer"
+            } else if name == "OfferingLife" && active {
+                "BoneOfferingPlayer"
             } else if matches!(name, "LightningDamage" | "ArmourBreakLightningDamageTaken") {
                 "ArcPlayer"
             } else if name == "ArmourBreakColdDamageTaken" {
                 "IceNovaPlayer"
+            } else if name == "CrushingPressurePerSecond" {
+                "TriggeredMountainsWakePlayer"
             } else if active && matches!(name, "CurseDelay" | "CurseActivation") {
                 "DespairPlayer"
             } else {
@@ -1014,6 +1071,7 @@ Implicits: 1
                     | "LifeFlaskRecoveryCanOverflow"
                     | "LifeFlaskGuardOnUsePercent"
                     | "ManaFlaskGuardOnUsePercent"
+                    | "CompanionUsesLifeFlaskAtLowLife"
             );
             let flask = if is_flask_flag && active {
                 let base = if matches!(
@@ -1046,12 +1104,37 @@ Implicits: 0
                     } else if option == "enemyCritChance" {
                         let chance = if active { 100 } else { 0 };
                         format!(r#"<Config><Input name="enemyCritChance" number="{chance}"/></Config>"#)
+                    } else if option == "mountainsWakeMovingPercent" {
+                        if active {
+                            r#"<Config><Input name="mountainsWakeMovingPercent" number="50"/></Config>"#.to_string()
+                        } else {
+                            String::new()
+                        }
                     } else if option == "enemyKillsPerSecond" {
                         // Count-type kill rate: absent when off, 2/s when on.
                         if active {
                             r#"<Config><Input name="enemyKillsPerSecond" number="2"/></Config>"#.to_string()
                         } else {
                             String::new()
+                        }
+                    } else if option == "powerChargeMaximumElapsedSeconds" {
+                        // Float elapsed seconds: absent when off, 0s when on.
+                        if active {
+                            r#"<Config><Input name="powerChargeMaximumElapsedSeconds" number="0"/></Config>"#.to_string()
+                        } else {
+                            String::new()
+                        }
+                    } else if option == "incomingArmourBreak" {
+                        if active {
+                            r#"<Config><Input name="incomingArmourBreak" number="200"/></Config>"#.to_string()
+                        } else {
+                            String::new()
+                        }
+                    } else if option == "timeSinceEnemyArmourBreak" {
+                        if active {
+                            r#"<Config><Input name="conditionEnemyArmourBroken" boolean="true"/><Input name="timeSinceEnemyArmourBreak" number="1"/></Config>"#.to_string()
+                        } else {
+                            r#"<Config><Input name="conditionEnemyArmourBroken" boolean="true"/></Config>"#.to_string()
                         }
                     } else if option == "multiplierMinionsInPresence" {
                         String::new()
@@ -1072,17 +1155,38 @@ Implicits: 0
             let extra_skill = if name == "BannerElementalResistance" {
                 r#"<Skill enabled="true"><Gem skillId="WarBannerReservationPlayer" level="20"/></Skill>"#
             } else if name.starts_with("AllyLifeRegenFrom")
-                || (name == "Packleader" && active)
+                || (matches!(name, "Packleader" | "CompanionOnlyReviveSpeed") && active)
                 || matches!(
                     name,
-                    "FlaskLifeRecoveryAppliesToCompanions" | "LifeFlaskRecoveryOnlyToPlayer"
+                    "FlaskLifeRecoveryAppliesToCompanions"
+                        | "LifeFlaskRecoveryOnlyToPlayer"
+                        | "CompanionUsesLifeFlaskAtLowLife"
                 )
             {
                 r#"<Skill enabled="true"><Gem skillId="WolfPackPlayer" level="19"/></Skill>"#
             } else {
                 ""
             };
-            let mut build = if charm {
+            let mut build = if weapon_reader {
+                let extra_line = if name == "IgniteFasterAffectsSpread" {
+                    "Ignites inflicted with this Weapon Spread to other\nEnemies that stay within 2 metres for 0.5 seconds\n"
+                } else {
+                    ""
+                };
+                parse_build(&format!(
+                    r#"<PathOfBuilding2>
+<Build level="80" className="Witch" mainSocketGroup="1"/>
+<Skills><Skill enabled="true"><Gem skillId="{skill}" level="20" enabled="true"/></Skill></Skills>
+<Items activeItemSet="1"><Item id="1">Rarity: RARE
+Test Sword
+Shortsword
+Implicits: 0
+{extra_line}{text}
+</Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet></Items>
+{config}</PathOfBuilding2>"#
+                ))
+                .unwrap()
+            } else if charm {
                 let base = if name == "UtilityLifeFromManaFlaskPercent" {
                     "Ultimate Mana Flask"
                 } else {
@@ -1115,6 +1219,17 @@ Implicits: 0
 {config}</PathOfBuilding2>"#
                 ))
                 .unwrap()
+            } else if name == "InvocationPausesEnergy" && active {
+                parse_build(
+                    r#"<PathOfBuilding2>
+<Build level="80" className="Witch" mainSocketGroup="1"/>
+<Skills><Skill enabled="true" mainActiveSkill="2">
+<Gem skillId="MetaElementalInvocationPlayer" level="20" enabled="true"/>
+<Gem skillId="FireballPlayer" level="20" enabled="true"/>
+</Skill></Skills>
+</PathOfBuilding2>"#,
+                )
+                .unwrap()
             } else {
                 parse_build(&format!(
                     r#"<PathOfBuilding2>
@@ -1132,14 +1247,50 @@ Implicits: 0
             }
             let mut options = DataOrchestratorOptions {
                 mode_effective: name.starts_with("ArmourBreak")
-                    || name.starts_with("ArmourDefenseAgainst"),
-                extra_modifier_texts: if is_local_flask_reader {
+                    || name.starts_with("ArmourDefenseAgainst")
+                    || matches!(
+                        name,
+                        "WitheredInfiniteDuration"
+                            | "WitheredPreservedByIgnite"
+                            | "AbyssalWastingInfiniteDuration"
+                            | "WeaponIgniteSpreadDelay"
+                            | "IgniteFasterAffectsSpread"
+                            | "MaimOnFullArmourBreak"
+                            | "DisableEnemyRegenerationOnFullArmourBreak"
+                            | "PurifyOnKillingBlowChance"
+                    ),
+                extra_modifier_texts: if is_local_flask_reader || weapon_reader {
                     Vec::new()
                 } else {
                     vec![text.to_string()]
                 },
                 ..Default::default()
             };
+            if matches!(
+                name,
+                "WitheredInfiniteDuration" | "WitheredPreservedByIgnite"
+            ) && (active || name == "WitheredPreservedByIgnite")
+            {
+                options
+                    .extra_modifier_texts
+                    .push("25% chance to inflict Withered for 2 seconds on Hit".into());
+            }
+            if active && name == "AbyssalWastingInfiniteDuration" {
+                options
+                    .extra_modifier_texts
+                    .push("Inflict Abyssal Wasting on Hit".into());
+            }
+            if active
+                && matches!(
+                    name,
+                    "WeaponIgniteSpreadDelay" | "IgniteFasterAffectsSpread"
+                )
+            {
+                options.extra_modifier_texts.extend([
+                    "Adds 100 to 100 Fire Damage to Attacks".into(),
+                    "100% chance to Ignite on Hit".into(),
+                ]);
+            }
             if name == "FlaskInstantRecovery" && !active {
                 options
                     .extra_modifier_texts
@@ -1867,9 +2018,9 @@ Grants Greater Glacial Affinity
 }
 
 #[test]
-fn unlucky_lightning_keeps_the_charm_suffix_in_the_unmodelled_ledger_entry() {
+fn unlucky_lightning_keeps_the_charm_suffix_and_applies_to_ehp() {
     // The Black Cat, charm_enemies_extra_damage_rolls_with_lightning_damage_during_effect.
-    // Utility ingestion strips the suffix, but the ledger parses the full line.
+    // Utility ingestion strips the suffix, while the ledger preserves the full line.
     let text = "Lightning Damage of Enemies Hitting you is Unlucky during effect";
     let build = parse_build(&format!(r#"<PathOfBuilding2>
 <Build level="80" className="Witch"/>
@@ -1896,12 +2047,12 @@ Has 1 Charm Slot
     let usage = pobr_build::usage::line_usage(&result, &build, data);
     assert_eq!(
         line(&usage, "flask.charm1", text).status,
-        LineStatus::Unmodelled
+        LineStatus::Applied
     );
 }
 
 #[test]
-fn weapon_ignite_spread_preserves_the_full_unmodelled_line() {
+fn weapon_ignite_spread_preserves_multiline_text_and_gates_on_igniting_weapon() {
     // The Flame of Hope wraps local_ignite_proliferation_radius across two
     // lines. Its faster-spread transfer is a separate effect.
     let first = "Ignites inflicted with this Weapon Spread to other";
@@ -1911,7 +2062,7 @@ fn weapon_ignite_spread_preserves_the_full_unmodelled_line() {
     let usage = ledger(data(), &[], &[first, second, faster]);
     for text in [format!("{first}\n{second}"), faster.into()] {
         let row = line(&usage, "item.amulet.explicit", &text);
-        assert_eq!(row.status, LineStatus::Unmodelled, "{row:?}");
+        assert_eq!(row.status, LineStatus::Inactive, "{row:?}");
     }
     let broken = ledger(data(), &[], &[first, "+10 to maximum Life", second]);
     for text in [first, second] {
@@ -1938,21 +2089,21 @@ fn miscellaneous_lines_distinguish_unmodelled_no_effect_and_external_readers() {
         ),
         (
             "Withered does not expire on Enemies Ignited by you",
-            LineStatus::Unmodelled,
+            LineStatus::Inactive,
         ),
         (
             "Withered you inflict has infinite Duration",
-            LineStatus::Unmodelled,
+            LineStatus::Inactive,
         ),
         (
             "Abyssal Wasting you inflict has Infinite Duration",
-            LineStatus::Unmodelled,
+            LineStatus::Inactive,
         ),
         ("Extra blood", LineStatus::Unmodelled),
-        ("Purifies on Killing Blow", LineStatus::Unmodelled),
+        ("Purifies on Killing Blow", LineStatus::Inactive),
         (
             "20% chance for Damage of Enemies Hitting you to be Unlucky",
-            LineStatus::Unmodelled,
+            LineStatus::Applied,
         ),
         ("Grants 1 Passive Skill Point", LineStatus::Applied),
         (
@@ -1965,7 +2116,11 @@ fn miscellaneous_lines_distinguish_unmodelled_no_effect_and_external_readers() {
     for (text, expected) in cases {
         let row = line(&usage, "item.amulet.explicit", text);
         assert_eq!(row.status, expected, "{row:?}");
-        if expected == LineStatus::Applied {
+        if matches!(
+            text,
+            "Grants 1 Passive Skill Point"
+                | "Remembrancing 1234 songworthy deeds by the line of Vorana"
+        ) {
             assert!(
                 row.modifiers
                     .iter()
@@ -2598,24 +2753,29 @@ fn partially_parsed_extra_text_is_unparsed_and_applies_nothing() {
 
 #[test]
 fn unobserved_events_keep_their_text_and_are_never_no_effect() {
-    // Stats for charge gains, monster modifier theft and Shrine buffs
-    // describe an event, not the contents of the current snapshot.
+    // Stats for monster modifier theft, Shrine buffs and unmodelled triggers
+    // describe an event without a static model, not zero-effect text.
     let events = [
-        "Gain an additional Charge when you gain a Charge",
-        "20% chance to gain a Power Charge on Hit",
-        "Lose all Power Charges on reaching maximum Power Charges",
-        "Shocks you when you reach maximum Power Charges",
-        "Gain a Power Charge every Second if you haven't lost Power Charges Recently",
         "On Killing a Rare monster, a random Linked Minion gains its Modifiers for 60 seconds",
         "When you kill a Rare monster, you gain its Modifiers for 60 seconds",
         "Every 10 seconds, gain a random non-damaging Shrine buff for 20 seconds",
         "When stealing Siphons Flask Charges, instead gain a random Abyss Modifier for 20 seconds",
+    ];
+    let configurable = [
         "Trigger Blood Nova when you use a Life Flask",
         "Trigger Curtain Call when your Marks Activate",
         "Spend a Power Charge if able when you Hit an enemy to Trigger Moonbeams",
         "Hits with this Weapon have 6% chance to Trigger Molten Shower per 25 Strength",
         "Gain 1 Crushing Pressure every 0.25 seconds while stationary, up to a maximum of 15",
     ];
+    let usage = ledger(data(), &[], &configurable);
+    for text in configurable {
+        let row = line(&usage, "item.amulet.explicit", text);
+        assert!(
+            matches!(row.status, LineStatus::Inactive | LineStatus::Applied),
+            "{row:?}"
+        );
+    }
     let usage = ledger(data(), &[], &events);
     for text in events {
         let row = line(&usage, "item.amulet.explicit", text);
@@ -2623,20 +2783,139 @@ fn unobserved_events_keep_their_text_and_are_never_no_effect() {
     }
     let build = parse_build(
         r#"<PathOfBuilding2><Build level="95" className="Shadow"/>
-<Tree activeSpec="1"><Spec nodes="12799,29307,31129,38263,5660" treeVersion="1_0"/></Tree>
+<Tree activeSpec="1"><Spec nodes="31129,38263,5660" treeVersion="1_0"/></Tree>
 </PathOfBuilding2>"#,
     )
     .unwrap();
     let d = diagnose(&build, data(), &DataOrchestratorOptions::default()).unwrap();
     let usage = pobr_build::usage::line_usage(&d, &build, data());
-    for (node, index) in [(12799, 0), (29307, 0), (31129, 0), (38263, 1), (5660, 0)] {
+    for (node, index, expected) in [
+        (31129, 0, LineStatus::Inactive),
+        (38263, 1, LineStatus::Inactive),
+        (5660, 0, LineStatus::Inactive),
+    ] {
         let raw = &data().passive_nodes[&node].stats[index];
         let row = line(&usage, &format!("node.{node}"), raw);
-        assert_eq!(row.status, LineStatus::Unmodelled, "{row:?}");
+        assert_eq!(row.status, expected, "{row:?}");
     }
     let heading = &data().passive_nodes[&38263].stats[0];
     assert_eq!(
         line(&usage, "node.38263", heading).status,
         LineStatus::NoEffect
     );
+}
+
+#[test]
+fn resource_generation_lines_report_state_gates_and_conditions() {
+    let lines = [
+        "Gain an additional Charge when you gain a Charge",
+        "20% chance to gain a Power Charge on Hit",
+        "Lose all Power Charges on reaching maximum Power Charges",
+        "Shocks you when you reach maximum Power Charges",
+        "Gain a Power Charge every Second if you haven't lost Power Charges Recently",
+        "Allies in your Presence Regenerate 5 Rage per second if you have gained Rage Recently",
+        "+15 maximum Rage if you've used a Skill that Requires Glory in the past 20 seconds",
+        "Skills which require Glory generate 3 Glory every 2 seconds",
+        "Regenerate 3 Darkness per second",
+    ];
+    let off = ledger(data(), &[], &lines);
+    for text in [
+        "Gain an additional Charge when you gain a Charge",
+        "20% chance to gain a Power Charge on Hit",
+        "Regenerate 3 Darkness per second",
+    ] {
+        assert_eq!(
+            line(&off, "item.amulet.explicit", text).status,
+            LineStatus::Applied,
+            "{text}"
+        );
+    }
+    for (text, expected_config) in [
+        (
+            "Lose all Power Charges on reaching maximum Power Charges",
+            Some("powerChargeMaximumElapsedSeconds"),
+        ),
+        (
+            "Shocks you when you reach maximum Power Charges",
+            Some("powerChargeMaximumElapsedSeconds"),
+        ),
+        (
+            "Gain a Power Charge every Second if you haven't lost Power Charges Recently",
+            None,
+        ),
+        (
+            "Allies in your Presence Regenerate 5 Rage per second if you have gained Rage Recently",
+            None,
+        ),
+        (
+            "+15 maximum Rage if you've used a Skill that Requires Glory in the past 20 seconds",
+            None,
+        ),
+        (
+            "Skills which require Glory generate 3 Glory every 2 seconds",
+            None,
+        ),
+    ] {
+        let row = line(&off, "item.amulet.explicit", text);
+        assert_eq!(row.status, LineStatus::Inactive, "{text}: {row:?}");
+        if let Some(option) = expected_config {
+            assert_eq!(
+                row.modifiers[0]
+                    .read_gate
+                    .as_ref()
+                    .and_then(|gate| gate.config_option.as_deref()),
+                Some(option),
+                "{text}: {row:?}"
+            );
+        }
+    }
+    let configured_xml = format!(
+        r#"<PathOfBuilding2>
+<Build level="80" className="Witch" ascendClassName="None" mainSocketGroup="1"/>
+<Tree activeSpec="1"><Spec nodes="20686"/></Tree>
+<Skills defaultGemLevel="20" activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1"><Gem skillId="WarBannerReservationPlayer" level="20" quality="0" enabled="true"/></Skill></SkillSet></Skills>
+<Items activeItemSet="1"><Item id="1">Rarity: RARE
+Test Beads
+Gold Amulet
+Implicits: 0
+{}
+</Item><ItemSet id="1"><Slot name="Amulet" itemId="1"/></ItemSet></Items>
+<Config>
+<Input name="powerChargeMaximumElapsedSeconds" number="0"/>
+<Input name="conditionNoPowerChargeLossRecently" boolean="true"/>
+<Input name="conditionGainedRageRecently" boolean="true"/>
+<Input name="conditionUsedGlorySkillPast20Seconds" boolean="true"/>
+</Config>
+</PathOfBuilding2>"#,
+        lines.join("\n")
+    );
+    let configured = parse_build(&configured_xml).expect("parse configured build");
+    let configured_diag =
+        diagnose(&configured, data(), &DataOrchestratorOptions::default()).expect("diagnose");
+    let on = pobr_build::usage::line_usage(&configured_diag, &configured, data());
+    for text in [
+        "Lose all Power Charges on reaching maximum Power Charges",
+        "Shocks you when you reach maximum Power Charges",
+        "Gain a Power Charge every Second if you haven't lost Power Charges Recently",
+        "Allies in your Presence Regenerate 5 Rage per second if you have gained Rage Recently",
+        "+15 maximum Rage if you've used a Skill that Requires Glory in the past 20 seconds",
+        "Skills which require Glory generate 3 Glory every 2 seconds",
+    ] {
+        let row = line(&on, "item.amulet.explicit", text);
+        assert_eq!(row.status, LineStatus::Applied, "{text}: {row:?}");
+    }
+    // Reaper's Touch (12799) and Soul Collector (29307) are now applied stack sources.
+    let shadow = parse_build(
+        r#"<PathOfBuilding2><Build level="95" className="Shadow"/>
+<Tree activeSpec="1"><Spec nodes="12799,29307" treeVersion="1_0"/></Tree>
+</PathOfBuilding2>"#,
+    )
+    .unwrap();
+    let d = diagnose(&shadow, data(), &DataOrchestratorOptions::default()).unwrap();
+    let usage = pobr_build::usage::line_usage(&d, &shadow, data());
+    for node in [12799, 29307] {
+        let raw = &data().passive_nodes[&node].stats[0];
+        let row = line(&usage, &format!("node.{node}"), raw);
+        assert_eq!(row.status, LineStatus::Applied, "{node}: {row:?}");
+    }
 }

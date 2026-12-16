@@ -21,13 +21,8 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use crate::loadout::{active_selection, set_tag_attr};
-use crate::xml_build::{
-    attr_value, projected_weapon_groups, read_raw_item_text, skill_weapon_mask, weapon_slot,
-};
-use quick_xml::{
-    Reader,
-    events::{BytesStart, Event},
-};
+use crate::xml_build::{attr_value, read_raw_item_text};
+use quick_xml::{Reader, events::Event};
 
 /// Merges `edited` (a single-set XML) back into `base` (possibly multi-set), replacing
 /// the sets that `base` has as active plus Build/Config/Notes.
@@ -103,169 +98,6 @@ pub fn merge_active_sets(base: &str, edited: &str) -> String {
     out
 }
 
-/// Carry the weapon group outside the editor's two slots through a source-backed export.
-pub(crate) fn merge_preserving_hidden_weapons(
-    base: &str,
-    edited: &str,
-    source_sets: [u8; 2],
-) -> Result<String, String> {
-    let selection = active_selection(base);
-    let item_set = |xml: &str| {
-        let id = selection.item.unwrap_or(1);
-        element_by_id(xml, "ItemSet", id).or_else(|| nth_element(xml, "ItemSet", id))
-    };
-    let spec = |xml: &str| nth_element(xml, "Spec", selection.tree.unwrap_or(1));
-    let skill_set = |xml: &str| {
-        element_by_id(xml, "SkillSet", selection.skill.unwrap_or(1))
-            .or_else(|| nth_element(xml, "Skills", 1))
-    };
-    let hidden = (1..=3).find(|set| !source_sets.contains(set)).unwrap();
-    let hidden_tag = format!("WeaponSet{hidden}");
-    let old_item_set = item_set(base).map_or("", |range| &base[range]);
-    let hidden_slots: Vec<_> = elements(old_item_set, "Slot")
-        .filter(|slot| {
-            start_tag(slot).is_some_and(|tag| {
-                attr_value(&tag, b"itemId").is_some_and(|id| id != "0")
-                    && attr_value(&tag, b"name")
-                        .and_then(|name| weapon_slot(&name))
-                        .is_some_and(|(set, _)| set == hidden)
-            })
-        })
-        .collect();
-    let old_spec = spec(base).map_or("", |range| &base[range]);
-    let hidden_nodes =
-        elements(old_spec, &hidden_tag).find(|element| !node_ids(element).is_empty());
-    let old_skills = skill_set(base).map_or("", |range| &base[range]);
-    let has_hidden_skills = elements(old_skills, "Skill").any(|skill| {
-        start_tag(skill).is_some_and(|tag| {
-            let mask = skill_weapon_mask(&tag);
-            mask[usize::from(hidden - 1)] && source_sets.iter().all(|n| !mask[usize::from(n - 1)])
-        })
-    });
-    let mut out = merge_active_sets(base, edited);
-    if hidden_slots.is_empty() && hidden_nodes.is_none() && !has_hidden_skills {
-        return Ok(out);
-    }
-
-    let (base_sets, projected) =
-        projected_weapon_groups(base).map_err(|error| error.to_string())?;
-    if base_sets != source_sets {
-        return Err("The weapon slots do not match the source build's weapon group mapping".into());
-    }
-    if let Some(range) = item_set(&out) {
-        let mut content = out[range.clone()].to_owned();
-        let [first, second] = source_sets;
-        set_export_attr(&mut content, "pobrWeaponSets", &format!("{first},{second}"));
-        for slot in hidden_slots {
-            // These slots still reference the original item pool.
-            append_child(&mut content, "ItemSet", slot);
-        }
-        out.replace_range(range, &content);
-    }
-    if let Some(hidden_nodes) = hidden_nodes {
-        let range = spec(&out).ok_or("The source weapon group has no target passive spec")?;
-        let edited_spec = &out[range.clone()];
-        let mut content = edited_spec.to_owned();
-        let old_version = start_tag(old_spec).and_then(|tag| attr_value(&tag, b"treeVersion"));
-        let new_version = start_tag(&content).and_then(|tag| attr_value(&tag, b"treeVersion"));
-        if old_version.is_some() && old_version != new_version {
-            return Err(
-                "The hidden weapon group's passive nodes belong to a different tree version".into(),
-            );
-        }
-        let hidden_nodes_csv = node_ids(hidden_nodes);
-        let mut nodes = node_ids(&content);
-        for source in source_sets {
-            let tag = format!("WeaponSet{source}");
-            if let Some(range) = nth_element(&content, &tag, 1) {
-                let mut exclusive = node_ids(&content[range.clone()]);
-                let other = source_sets.into_iter().find(|&n| n != source).unwrap();
-                let other_nodes = elements(edited_spec, &format!("WeaponSet{other}"))
-                    .next()
-                    .map_or_else(Vec::new, node_ids);
-                for &node in &hidden_nodes_csv {
-                    if nodes.contains(&node)
-                        && !other_nodes.contains(&node)
-                        && !exclusive.contains(&node)
-                    {
-                        exclusive.push(node);
-                    }
-                }
-                let mut element = content[range.clone()].to_owned();
-                set_export_attr(&mut element, "nodes", &node_csv(&exclusive));
-                content.replace_range(range, &element);
-            }
-        }
-        for node in node_ids(old_spec) {
-            if hidden_nodes_csv.contains(&node) && !nodes.contains(&node) {
-                nodes.push(node);
-            }
-        }
-        set_export_attr(&mut content, "nodes", &node_csv(&nodes));
-        append_child(&mut content, "Spec", hidden_nodes);
-        out.replace_range(range, &content);
-    }
-    if let Some(range) = skill_set(&out) {
-        let content = preserve_hidden_skill_bindings(
-            old_skills,
-            &out[range.clone()],
-            &projected,
-            source_sets,
-            hidden,
-        )?;
-        out.replace_range(range, &content);
-    } else if has_hidden_skills {
-        return Err("The source weapon group has no target skill set".into());
-    }
-    Ok(out)
-}
-
-fn elements<'a>(xml: &'a str, tag: &'a str) -> impl Iterator<Item = &'a str> {
-    (1..).map_while(move |index| nth_element(xml, tag, index).map(|range| &xml[range]))
-}
-
-fn start_tag(xml: &str) -> Option<BytesStart<'_>> {
-    match Reader::from_str(xml).read_event().ok()? {
-        Event::Start(tag) | Event::Empty(tag) => Some(tag),
-        _ => None,
-    }
-}
-
-fn node_ids(xml: &str) -> Vec<u32> {
-    let nodes = start_tag(xml)
-        .and_then(|tag| attr_value(&tag, b"nodes"))
-        .unwrap_or_default();
-    nodes
-        .split(',')
-        .filter_map(|n| n.trim().parse().ok())
-        .collect()
-}
-
-fn node_csv(nodes: &[u32]) -> String {
-    nodes
-        .iter()
-        .map(u32::to_string)
-        .collect::<Vec<_>>()
-        .join(",")
-}
-
-fn set_export_attr(xml: &mut String, name: &str, value: &str) {
-    let end = xml.find('>').unwrap();
-    if let Some((_, old_value)) = attrs(&xml[..end]).into_iter().find(|(key, _)| key == name) {
-        *xml = xml.replacen(
-            &format!(" {name}=\"{old_value}\""),
-            &format!(" {name}=\"{value}\""),
-            1,
-        );
-    } else {
-        let at = if xml[..end].ends_with('/') {
-            end - 1
-        } else {
-            end
-        };
-        xml.insert_str(at, &format!(" {name}=\"{value}\""));
-    }
-}
 /// ConfigSet is a PoB2 loadout dimension of its own. Replace the selected
 /// configuration while retaining other sets and the activeConfigSet id.
 fn merge_active_config(out: &mut String, edited: &str) {
@@ -327,140 +159,6 @@ fn merge_active_config(out: &mut String, edited: &str) {
         base_range.start + selected.start..base_range.start + selected.end,
         &merged,
     );
-}
-
-fn preserve_hidden_skill_bindings(
-    old: &str,
-    edited: &str,
-    projected: &[crate::build::SocketGroup],
-    source_sets: [u8; 2],
-    hidden: u8,
-) -> Result<String, String> {
-    let identity = |skill: &str| {
-        let source = start_tag(skill).and_then(|tag| attr_value(&tag, b"source"));
-        let gems: Vec<_> = elements(skill, "Gem")
-            .filter_map(start_tag)
-            .map(|tag| {
-                attr_value(&tag, b"skillId")
-                    .filter(|id| !id.is_empty())
-                    .or_else(|| attr_value(&tag, b"gemId"))
-                    .or_else(|| attr_value(&tag, b"nameSpec"))
-            })
-            .collect();
-        (source, gems)
-    };
-    let originals: Vec<_> = elements(old, "Skill").collect();
-    let old_ids: Vec<_> = originals.iter().map(|skill| identity(skill)).collect();
-    let edited_ids: Vec<_> = elements(edited, "Skill").map(identity).collect();
-    let hidden_index = usize::from(hidden - 1);
-    let visible = |mask: [bool; 3]| source_sets.map(|n| mask[usize::from(n - 1)]);
-    let mut retained = vec![None; edited_ids.len()];
-    let unchanged_order = old_ids == edited_ids && originals.len() == projected.len();
-    for (index, original) in originals.iter().enumerate() {
-        let tag = start_tag(original).ok_or("Cannot read a source skill group")?;
-        let mask = skill_weapon_mask(&tag);
-        if !mask[hidden_index] {
-            continue;
-        }
-        // A no-op export can contain several instances of the same gem.
-        // When the whole ordered identity list matches, positions are exact.
-        if unchanged_order {
-            retained[index] = Some((tag, mask, projected[index].weapon_set));
-            continue;
-        }
-        // The writer puts the active gem first. Its identity survives support edits.
-        let matches_primary =
-            |old: &(Option<String>, Vec<Option<String>>),
-             new: &(Option<String>, Vec<Option<String>>)| {
-                old.0 == new.0
-                    && new
-                        .1
-                        .first()
-                        .is_some_and(|gem| gem.is_some() && old.1.contains(gem))
-            };
-        let mut matches = edited_ids
-            .iter()
-            .enumerate()
-            .filter(|(_, key)| matches_primary(&old_ids[index], key));
-        if mask == [true; 3] {
-            // Copies can be removed or reordered without changing a shared
-            // binding. Keep the hidden bit when every possible source agrees.
-            for (target, key) in matches {
-                if old_ids
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, old)| matches_primary(old, key))
-                    .all(|(i, _)| {
-                        start_tag(originals[i]).is_some_and(|t| skill_weapon_mask(&t) == mask)
-                    })
-                {
-                    retained[target] = Some((tag.clone(), mask, None));
-                }
-            }
-            continue;
-        }
-        let target = matches.next().map(|(target, _)| target);
-        if let Some(target) = target
-            && matches.next().is_none()
-            && old_ids
-                .iter()
-                .filter(|key| matches_primary(key, &edited_ids[target]))
-                .count()
-                == 1
-            && originals.len() == projected.len()
-        {
-            retained[target] = Some((tag, mask, projected[index].weapon_set));
-        } else {
-            return Err(format!(
-                "Cannot safely match a skill bound to hidden weapon group {hidden}"
-            ));
-        }
-    }
-
-    let mut out = edited.to_owned();
-    for (index, original) in retained.into_iter().enumerate() {
-        let range = nth_element(&out, "Skill", index + 1).unwrap();
-        let mut skill = out[range.clone()].to_owned();
-        let tag = start_tag(&skill).ok_or("Cannot read an edited skill group")?;
-        let mut mask = skill_weapon_mask(&tag);
-        mask[hidden_index] = false;
-        if let Some((original, original_mask, projected_set)) = original {
-            let projected_mask = [1, 2].map(|n| projected_set.is_none_or(|set| set == n));
-            if visible(original_mask) == [false, false] {
-                if source_sets.map(|n| {
-                    attr_value(&tag, format!("set{n}").as_bytes()).as_deref() == Some("true")
-                }) != projected_mask
-                    || attr_value(&tag, b"enabled").as_deref() != Some("false")
-                {
-                    return Err(format!(
-                        "Cannot rebind a skill belonging to hidden weapon group {hidden}"
-                    ));
-                }
-                let enabled = attr_value(&original, b"enabled").unwrap_or_else(|| "true".into());
-                let slot = attr_value(&original, b"slot");
-                set_export_attr(&mut skill, "enabled", &enabled);
-                if let Some(slot) = slot {
-                    set_export_attr(&mut skill, "slot", &escape_xml_attr(&slot));
-                }
-                mask = original_mask;
-            } else {
-                // Keep both visible slots as edited. On import a shared
-                // skill may have been scoped to the held set when the main
-                // skill selected another. Restoring all three bits would
-                // broaden that skill after export changes the held set.
-                mask[hidden_index] = true;
-            }
-        }
-        for (index, allowed) in mask.into_iter().enumerate() {
-            set_export_attr(
-                &mut skill,
-                &format!("set{}", index + 1),
-                if allowed { "true" } else { "false" },
-            );
-        }
-        out.replace_range(range, &skill);
-    }
-    Ok(out)
 }
 
 // Keep extension attributes/children for inputs this editor does not model.
@@ -767,6 +465,7 @@ fn preserve_skill_metadata(old: &str, edited: &str) -> String {
             "enabled",
             "set1",
             "set2",
+            "set3",
             "source",
             "slot",
             "mainActiveSkill",
@@ -872,6 +571,24 @@ fn pool_items(xml: &str) -> impl Iterator<Item = (usize, String, &str)> {
             }
         }
     })
+}
+
+fn set_export_attr(xml: &mut String, name: &str, value: &str) {
+    let end = xml.find('>').unwrap();
+    if let Some((_, old_value)) = attrs(&xml[..end]).into_iter().find(|(key, _)| key == name) {
+        *xml = xml.replacen(
+            &format!(" {name}=\"{old_value}\""),
+            &format!(" {name}=\"{value}\""),
+            1,
+        );
+    } else {
+        let at = if xml[..end].ends_with('/') {
+            end - 1
+        } else {
+            end
+        };
+        xml.insert_str(at, &format!(" {name}=\"{value}\""));
+    }
 }
 
 /// Match each edited item to one pool entry in document order. Two identical
@@ -1179,150 +896,8 @@ fn set_title(element: &str, tag: &str, title: &str) -> String {
 mod tests {
     use super::*;
 
-    #[test]
-    fn empty_weapon_set_and_shared_flags_allow_normal_skill_replacement() {
-        let base = r#"<PathOfBuilding2><Build className="Moonkeeper" />
-<Tree><Spec nodes=""><WeaponSet3 nodes=""/></Spec></Tree>
-<Skills activeSkillSet="1"><SkillSet id="1">
-<Skill set1="true" set2="true" set3="true"><Gem skillId="SparkPlayer"/></Skill>
-<Skill set1="true" set2="false" set3="true"><Gem skillId="IceShotPlayer"/></Skill>
-</SkillSet></Skills><Items><ItemSet id="1">
-<Slot name="Weapon 1 Set 3" itemId="0"/></ItemSet></Items></PathOfBuilding2>"#;
-        let edited = r#"<PathOfBuilding2><Build className="Moonkeeper"/>
-<Tree><Spec nodes=""/></Tree><Skills><SkillSet id="1">
-<Skill set1="true" set2="true"><Gem skillId="FireballPlayer"/></Skill>
-</SkillSet></Skills><Items><ItemSet id="1"/></Items></PathOfBuilding2>"#;
-        let exported = merge_preserving_hidden_weapons(base, edited, [1, 2]).unwrap();
-        assert!(exported.contains("FireballPlayer"));
-        assert!(!exported.contains("SparkPlayer"));
-    }
-
-    #[test]
-    fn a_hidden_weapon_allows_repeated_shared_skills_and_ordinary_edits() {
-        let group = r#"<Skill><Gem skillId="SparkPlayer"/></Skill>"#;
-        let base = format!(
-            r#"<PathOfBuilding2><Build className="Moonkeeper"/>
-<Skills activeSkillSet="1"><SkillSet id="1">{group}{group}</SkillSet></Skills>
-<Items><Item id="3">Rarity: NORMAL
-Wooden Club</Item><ItemSet id="1" weaponSet="1">
-<Slot name="Weapon 1" itemId="1"/><Slot name="Weapon 1 Swap" itemId="2"/>
-<Slot name="Weapon 1 Set 3" itemId="3"/></ItemSet></Items></PathOfBuilding2>"#
-        );
-        for skills in [
-            group.repeat(2),
-            group.to_owned(),
-            group.repeat(3),
-            group.replace("SparkPlayer", "FireballPlayer"),
-            String::new(),
-        ] {
-            let edited = format!(
-                r#"<PathOfBuilding2><Build className="Moonkeeper"/>
-<Skills activeSkillSet="1"><SkillSet id="1">{skills}</SkillSet></Skills>
-<Items><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet></Items></PathOfBuilding2>"#
-            );
-            let exported = merge_preserving_hidden_weapons(&base, &edited, [1, 2]).unwrap();
-            assert!(exported.contains(r#"<Slot name="Weapon 1 Set 3" itemId="3"/>"#));
-            assert_eq!(
-                elements(&exported, "Skill").count(),
-                skills.matches("<Skill>").count()
-            );
-            if skills.contains("SparkPlayer") {
-                assert!(
-                    elements(&exported, "Skill")
-                        .all(|s| skill_weapon_mask(&start_tag(s).unwrap()) == [true; 3])
-                );
-            } else {
-                assert!(!exported.contains("SparkPlayer"));
-            }
-        }
-    }
-
-    #[test]
-    fn export_keeps_the_hidden_weapon_group_and_rejects_an_ambiguous_skill_edit() {
-        for (visible, hidden, hidden_slot, source_sets) in [
-            (2u8, 3u8, "Weapon 1 Set 3", [1, 2]),
-            (3, 2, "Weapon 1 Swap", [1, 3]),
-        ] {
-            let visible_slot = if visible == 2 {
-                "Weapon 1 Swap"
-            } else {
-                "Weapon 1 Set 3"
-            };
-            let mask = |set| {
-                (1..=3)
-                    .map(|n| format!(r#"set{n}="{}""#, n == set))
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            };
-            let visible_mask = mask(visible);
-            let hidden_mask = mask(hidden);
-            let base = format!(
-                r#"<PathOfBuilding2><Build className="Moonkeeper" mainSocketGroup="1"/>
-    <Tree activeSpec="1"><Spec nodes="10,20,30,40">
-    <WeaponSet1 nodes="10"/><WeaponSet{visible} nodes="20,40"/><WeaponSet{hidden} nodes="30,40"/>
-    </Spec></Tree><Skills activeSkillSet="1"><SkillSet id="1">
-    <Skill {visible_mask}><Gem skillId="FireballPlayer"/></Skill>
-    <Skill {hidden_mask} slot="{hidden_slot}" source="Item:3:Club"><Gem skillId="IceShotPlayer"/></Skill>
-<Skill set1="true" set2="true" set3="true"><Gem skillId="SparkPlayer"/></Skill>
-    </SkillSet></Skills><Items activeItemSet="1">
-    <Item id="1">Rarity: NORMAL
-    Wooden Club</Item><Item id="2">Rarity: NORMAL
-    Crude Bow</Item><Item id="3">Rarity: NORMAL
-    Changeling Talisman</Item><ItemSet id="1" weaponSet="1">
-    <Slot name="Weapon 1" itemId="1"/><Slot name="{visible_slot}" itemId="2"/>
-    <Slot name="{hidden_slot}" itemId="3"/>
-    </ItemSet></Items></PathOfBuilding2>"#
-            );
-            let edited = format!(
-                r#"<PathOfBuilding2><Build className="Moonkeeper" mainSocketGroup="1"/>
-    <Tree activeSpec="1"><Spec nodes="10,20,40"><WeaponSet1 nodes="10"/><WeaponSet{visible} nodes="20,40"/></Spec></Tree>
-    <Skills activeSkillSet="1"><SkillSet id="1">
-    <Skill {visible_mask}><Gem skillId="FireballPlayer"/></Skill>
-    <Skill set1="true" set{visible}="true" enabled="false" slot="{visible_slot}" source="Item:3:Club"><Gem skillId="IceShotPlayer"/></Skill>
-<Skill set1="true" set{visible}="true"><Gem skillId="SparkPlayer"/><Gem skillId="SupportFastForwardPlayer"/></Skill>
-    </SkillSet></Skills><Items activeItemSet="1"><Item id="1">Rarity: NORMAL
-    Crude Bow</Item><ItemSet id="1" weaponSet="{visible}"><Slot name="{visible_slot}" itemId="1"/></ItemSet>
-    </Items></PathOfBuilding2>"#
-            );
-            let exported = merge_preserving_hidden_weapons(&base, &edited, source_sets).unwrap();
-            assert!(exported.contains(&format!(r#"<Slot name="{hidden_slot}" itemId="3"/>"#)));
-            assert!(exported.contains(&format!(r#"<Slot name="{visible_slot}" itemId="2"/>"#)));
-            assert_eq!(elements(&exported, "Item").count(), 3);
-            assert!(exported.contains(&format!(r#"<WeaponSet{hidden} nodes="30,40"/>"#)));
-            let view = crate::parse_raw_items_view(&exported).unwrap();
-            assert_eq!(view.source_weapon_sets, source_sets);
-            assert_eq!(view.weapon_set_nodes, [vec![10], vec![20, 40]]);
-            let hidden_skill = start_tag(elements(&exported, "Skill").nth(1).unwrap()).unwrap();
-            let shared = start_tag(elements(&exported, "Skill").nth(2).unwrap()).unwrap();
-            assert_eq!(skill_weapon_mask(&shared), [true; 3]);
-            let scoped = edited.replace(
-                &format!(r#"set1="true" set{visible}="true"><Gem skillId="SparkPlayer""#),
-                &format!(r#"set1="true" set{visible}="false"><Gem skillId="SparkPlayer""#),
-            );
-            let scoped = merge_preserving_hidden_weapons(&base, &scoped, source_sets).unwrap();
-            let (_, restored) = projected_weapon_groups(&scoped).unwrap();
-            assert_eq!(restored[2].weapon_set, Some(1));
-            let shared = start_tag(elements(&scoped, "Skill").nth(2).unwrap()).unwrap();
-            assert!(skill_weapon_mask(&shared)[usize::from(hidden - 1)]);
-            assert!(exported.contains("SupportFastForwardPlayer"));
-            assert_eq!(
-                skill_weapon_mask(&hidden_skill),
-                [1, 2, 3].map(|n| n == hidden)
-            );
-            assert_eq!(
-                attr_value(&hidden_skill, b"enabled").as_deref(),
-                Some("true")
-            );
-            assert!(
-                merge_preserving_hidden_weapons(
-                    &base,
-                    &edited.replace("IceShotPlayer", "BoneshatterPlayer"),
-                    source_sets,
-                )
-                .unwrap_err()
-                .contains("Cannot safely match a skill")
-            );
-        }
+    fn elements<'a>(xml: &'a str, tag: &'a str) -> impl Iterator<Item = &'a str> {
+        (1..).map_while(move |index| nth_element(xml, tag, index).map(|range| &xml[range]))
     }
 
     #[test]

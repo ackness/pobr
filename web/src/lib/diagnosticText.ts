@@ -15,10 +15,14 @@ export interface UnsupportedLine { source: string | null; text: string }
 export function unsupportedLine(raw: string, lang: Lang): UnsupportedLine {
   const tt = bindT(lang);
   const tree = /^Tree:(\d+): ([\s\S]*)$/.exec(raw);
-  if (tree) return {
-    source: tt('diagnostics.passive', { node: tree[1] }),
-    text: tree[2] === 'missing timeless jewel seed data' ? tt('diagnostics.timelessSeed') : stripReferenceMarkup(tree[2]),
-  };
+  if (tree) {
+    const invalid = /^invalid timeless jewel choice at socket (\d+)$/.exec(tree[2]);
+    return {
+      source: tt('diagnostics.passive', { node: tree[1] }),
+      text: invalid ? tt('diagnostics.timelessInvalid', { socket: invalid[1] })
+        : tree[2] === 'missing timeless jewel seed data' ? tt('diagnostics.timelessSeed') : stripReferenceMarkup(tree[2]),
+    };
+  }
   const trap = /^Weapon (weapon[12]): unsupported weapon flag TrapTool; generic weapon classification and UsingTrapTool conditions remain available$/.exec(raw);
   if (trap && lang !== 'en-US') return { source: slotLabel(lang, trap[1]), text: tt('diagnostics.trapTool') };
   if (lang !== 'en-US' && raw === 'HeraldOfChayulaPlayer: Explosion damage requires an explicit amount of Decay consumed (heraldOfChayulaDecayConsumed)') {

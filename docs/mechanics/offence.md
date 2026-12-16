@@ -184,9 +184,9 @@ Ice Bite 的 `support_ice_bite_buff_grant_%_added_cold_attack_damage` 虽有历�
 
 ### 需要外部事件的触发技能
 
-`GrantedEffectStatSets` 与授予词条规定了触发条件。Molten Shower 要求用授予技能的武器击中，Moonbeam 要求击中时消耗暴击球，Blood Nova 要求使用生命药剂，Curtain Call 要求印记生效，Dart Traps 要求危险区域引爆。缺少事件频率时，`skill_env::triggers` 保留能算出的单次击中、暗影生命和冷却上限，报告缺失条件，并将实际触发频率和持续 DPS 记为零。[Blood Nova](https://poe2db.tw/us/Blood_Nova) 的新星形态将消耗的当前生命作为基础物理攻击伤害。按满未保留生命取 `support_blood_nova_%_of_current_life_consumed`，沿用百分比取整规则向上取整，再应用技能伤害倍率。血地面不重复计入击中，未模拟腐化之血、地面伤害或后续生命变化。
+`GrantedEffectStatSets` 与授予词条规定了触发条件。Molten Shower 要求用授予技能的武器击中，Moonbeam 要求击中时消耗暴击球，Blood Nova 要求使用生命药剂，Curtain Call 要求印记生效，Dart Traps 要求危险区域引爆。在配置中按技能填写每秒满足条件的触发次数，受技能冷却和服务器帧限制。熔岩骤雨使用已计入各武器本地触发几率的成功次数，双持时不相加两条几率。月华碎影按每次一道光束击中目标计算。缺少事件频率时，`skill_env::triggers` 保留能算出的单次击中、暗影生命和冷却上限，报告缺失条件，并将实际触发频率和持续 DPS 记为零。[Blood Nova](https://poe2db.tw/us/Blood_Nova) 的新星形态将消耗的当前生命作为基础物理攻击伤害。按满未保留生命取 `support_blood_nova_%_of_current_life_consumed`，沿用百分比取整规则向上取整，再应用技能伤害倍率。血地面不重复计入击中，未模拟腐化之血、地面伤害或后续生命变化。
 
-Mountain's Wake 的 `UniqueMountainsWake1` 在静止时每 250 毫秒获得一层 Crushing Pressure，移动时每 200 毫秒消耗一层。移动且有层数可消耗时每秒最多触发 5 次。构筑没有给出当前层数和移动时长，不能据此计算持续 DPS。间隔规则为 `absent`，导出对照关闭 `require_trigger_events`，沿用技能自身速率。以上没有游戏内实测。
+Mountain's Wake 的 `UniqueMountainsWake1` 在静止时每 250 毫秒获得一层 Crushing Pressure，移动时每 200 毫秒消耗一层。移动且有层数可消耗时每秒最多触发 5 次。设置移动时间占比 $m$ 后，按 $\min(4(1-m), 5m)$ 次/秒估算，假定短时间交替移动与静止，蓄力未因 15 层上限而浪费。长时间静止、爆发或已有实测值时可以直接填写每秒触发次数，此值优先，填 0 也生效。间隔规则为 `absent`，导出对照关闭 `require_trigger_events`，沿用技能自身速率。以上没有游戏内实测。
 
 ### 弩发射榴弹
 
@@ -228,6 +228,14 @@ DoT 类型标记只来自当前武器组可用的来源。猛扑的掠食者印�
 当前天赋树的 Sniper（11526）对箭矢投射物命中提供 `50% × clamp(enemyDistance / 70, 0, 1)` increased 暴击伤害加成，到 7 米封顶。技能用所选 stat set 的 `skill_can_fire_arrows` 区分箭矢，例如冰霜射击的碎片没有此标记。单目标计算用 `enemyDistance` 表示飞行距离，沿用线性插值假设。游戏表给出上限和封顶距离，插值曲线未经游戏内实测。[回归用例](../../crates/pobr-build/tests/skills/passive_tree_coverage.rs)
 
 容量展示也不等于击中次数：`PierceCount` 将穿透几率按 `PierceChance / 100` 并入，全部穿透用 100 作为展示约定；Fork/Chain/Split/Bounce 各遵守禁止标志和对应容量。引擎不会据此假设同一敌人被额外命中，也不会把“分叉时几率多一个投射物”当成 DPS 倍率，该事件仍为 `unmodelled`。
+
+### 重击余震与破釜一击
+
+重击余震与超越几率依据游戏关键字 [Aftershocks](https://www.poe2wiki.net/wiki/Aftershocks) 与 [Surpassing Chance](https://www.poe2wiki.net/wiki/Surpassing_chance)，由 `calc::aftershock` 结算。`your_slam_aftershock_chance_%`、`your_mace_slam_aftershock_chance_%`（按攻击手检查 `Mace`）、`shapeshift_slam_skill_aftershock_chance_%`（要求 `SkillType:Shapeshift`）与 `slam_aftershock_chance_%`（含辅助与品质，也作用于图腾／代理与触发重击）均计入 `AftershockChance`；每满 100% 为必然产生一次余震，超出部分继续掷骰，因此期望余震数为 `AftershockChance / 100`。`SelfUsedSlam` 条件排除 `Triggered`、`UsedByProxy`、`UsedByTotem`、`SummonsTotem`、`Trapped`、`RemoteMined`、`Persistent`、`Minion` 与 `SkillIsTriggered`；投射物、尖刺爆炸、冲击波等非重击主体 stat set 经 `prepare.rs` 的 `skip_slam_aftershocks` 排除。`EarthquakeAftershockPlayer` 本身已是余震形态，不再递归掷额外余震；`SuperchargedSlamPlayer` 的引导层数余震与额外余震相加，不互相乘算。
+
+`your_aftershock_area_of_effect_+%`（天赋 `Aftershocks` 50253）与 `aftershock_area_of_effect_+%_final_from_support_dual_cascade_aftershocks`（辅助 `Tectonic Slams` / `SupportSlamAftershocksPlayer`，`-30%`）经 `AftershockAreaOfEffect` 在 `calc::skill_mechanics::calc_aftershock_aoe` 中与通用范围合并计算，单独输出 `AftershockAreaMod` 与 `AftershockRadiusMetres`，不增大或缩小初始重击范围（`SuperchargedSlamPlayer` 读取 `SuperchargedSlamAftershockPlayer` 的首次余震基础半径 12）。`active_skill_aftershock_damage_+%_final`（如 `VolcanicFissurePlayer` 的 `-70%`）与 `aftershock_damage_+%_final_from_support_dual_cascade_aftershocks`（`-35%`）只经 `AftershockDamage` 缩放余震部分，DPS 系数为 `impact + hits × AftershockDamage`，而击中频率（异常叠层与命中效果视图）继续按 `impact + hits` 计算。
+
+位移余震来源包括泰坦升华 `Mountain Splitter`（59540，`num_cascade_aftershocks_every_third_slam = 3`，排除 `CreatesFissure`，每 3 次重击均摊）与辅助 `Tectonic Slams`（`SupportSlamAftershocksPlayer`，同时自带 `number_of_dual_cascade_aftershocks = 1`、`-35%` 余震伤害、`-30%` 余震范围与 `support_dual_cascade_aftershocks_attack_speed_+%_final = -15%` 攻速，由游戏 `exclude_skill_types` 自动排除 `CreatesFissure`／代理／触发／持续技能）。两者共用“前方及两侧（ahead and to each side）”的游戏文案，PoBR 直接使用各自的游戏 stat 原值（3 与 1），不擅自乘以未经实测的分支倍数。默认假设全部余震与位移余震均覆盖主目标；用户可通过配置 `multiplierAftershockOverlap`（0–100%，默认 100%）、`multiplierThirdSlamAftershockHits`（0–3，默认 3）与 `multiplierCascadeAftershockHits`（0–1，默认 1）调整主目标覆盖情况。以上单目标重叠与位移余震计数均**没有游戏内实测**。钉定 PoB2 未将余震计入 DPS，也未映射上述余震伤害／范围／破釜一击技能 stat，因此对应词条标为 `exporter: absent`，5 条技能 stat 列入 `ABSENT_SKILL_STATS`，参考口径关闭 `slam_aftershocks`。
 
 ## 静态上限与暗影持续时间
 

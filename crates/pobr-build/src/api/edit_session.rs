@@ -70,9 +70,9 @@ impl RetainedOutcome {
     }
 }
 
-/// `(is_alternate, slot) -> (raw text, outcome)` for every equipment row the
+/// `(target, slot) -> (raw text, outcome)` for every equipment row the
 /// session currently carries. Wholesale edits look rows up here before parsing.
-type RetainedEquipment = HashMap<(bool, EquipmentSlot), (String, RetainedOutcome)>;
+type RetainedEquipment = HashMap<(EquipmentTarget, EquipmentSlot), (String, RetainedOutcome)>;
 
 /// The parsed rows, diagnostic entries and replacement retention of one
 /// wholesale equipment section.
@@ -83,7 +83,10 @@ type EquipmentSection = (
 );
 
 /// `(key, Some((text, outcome)))` retains a row; `(key, None)` drops it.
-type RetentionUpdate = ((bool, EquipmentSlot), Option<(String, RetainedOutcome)>);
+type RetentionUpdate = (
+    (EquipmentTarget, EquipmentSlot),
+    Option<(String, RetainedOutcome)>,
+);
 
 /// One utility row as the session carries it, in input order. Flask text is
 /// never re-parsed; a selection toggle only re-partitions already-parsed items.
@@ -161,10 +164,14 @@ pub enum BuildPatchInput {
         items: Option<Vec<PatchSlotItem>>,
         #[cfg_attr(feature = "ts-rs", ts(optional))]
         alternate_items: Option<Vec<PatchSlotItem>>,
-        #[cfg_attr(feature = "ts-rs", ts(optional, type = "1 | 2"))]
+        #[cfg_attr(feature = "ts-rs", ts(optional))]
+        third_items: Option<Vec<PatchSlotItem>>,
+        #[cfg_attr(feature = "ts-rs", ts(optional, type = "1 | 2 | 3"))]
         active: Option<u8>,
         #[cfg_attr(feature = "ts-rs", ts(optional))]
         exclusive_nodes: Option<[Vec<u32>; 2]>,
+        #[cfg_attr(feature = "ts-rs", ts(optional))]
+        third_exclusive_nodes: Option<Vec<u32>>,
         #[cfg_attr(feature = "ts-rs", ts(optional))]
         allocated_nodes: Option<Vec<u32>>,
         #[cfg_attr(feature = "ts-rs", ts(optional))]
@@ -261,10 +268,14 @@ fn extract_tree_jewels(
                 continue;
             };
             let text = localize(&jewel.text);
+            let mut radius = radius_jewel_from_text(jewel.socket_node, &text);
+            if let Some(radius) = &mut radius {
+                radius.timeless_choices.clone_from(&jewel.timeless_choices);
+            }
             records.push(TreeJewelRecord {
                 socket_node: jewel.socket_node,
                 item: item.clone(),
-                radius: radius_jewel_from_text(jewel.socket_node, &text),
+                radius,
             });
         }
         return records;
@@ -325,14 +336,13 @@ fn parse_equipment_rows(
     localize: impl Fn(&str) -> String + Copy,
     parse_item: impl Fn(&str) -> Result<Item, ItemTextError> + Copy,
 ) -> Result<EquipmentSection, ApiError> {
-    let is_alternate = matches!(target, EquipmentTarget::Alternate);
     let mut parsed = Vec::with_capacity(rows.len());
     let mut entries = Vec::with_capacity(rows.len());
     let mut retention = RetainedEquipment::with_capacity(rows.len());
     for row in rows {
         let slot = equipment_slot(&row.slot, target)?;
         let reuse = retained
-            .get(&(is_alternate, slot))
+            .get(&(target, slot))
             .filter(|(text, _)| row.text.as_deref() == Some(text.as_str()) || row.text.is_none());
         let (item, entry, text, outcome) = if let Some((text, outcome)) = reuse {
             let (item, entry) = outcome.reuse(slot);
@@ -349,7 +359,7 @@ fn parse_equipment_rows(
         };
         entries.push(entry);
         parsed.push((slot, item));
-        retention.insert((is_alternate, slot), (text, outcome));
+        retention.insert((target, slot), (text, outcome));
     }
     Ok((parsed, entries, retention))
 }
@@ -387,7 +397,7 @@ impl EditSession {
         let weapon_swap = request.weapon_swap.as_ref().map(|swap| {
             (
                 WeaponSet::from_number(swap.active).unwrap_or_default(),
-                swap.exclusive_nodes.clone(),
+                swap.all_exclusive_nodes(),
             )
         });
         let override_issues =
@@ -400,20 +410,42 @@ impl EditSession {
                 if let Ok(slot) = equipment_slot(&row.slot, EquipmentTarget::Active) {
                     let item = build.items.get(&slot).cloned();
                     equipment.insert(
-                        (false, slot),
+                        (EquipmentTarget::Active, slot),
                         (row.text.clone(), RetainedOutcome::of(&item, entry)),
                     );
                 }
             }
         }
+        let [alt_set, third_set] = build.weapon_set.others();
         if let (Some(swap), Some(entries)) =
             (&request.weapon_swap, &override_issues.alternate_items)
         {
             for (row, entry) in swap.alternate_items.iter().zip(entries) {
                 if let Ok(slot) = equipment_slot(&row.slot, EquipmentTarget::Alternate) {
-                    let item = build.other_weapons.get(&slot).cloned();
+                    let item = build
+                        .inactive_weapons
+                        .get(&alt_set)
+                        .and_then(|weapons| weapons.get(&slot))
+                        .cloned();
                     equipment.insert(
-                        (true, slot),
+                        (EquipmentTarget::Alternate, slot),
+                        (row.text.clone(), RetainedOutcome::of(&item, entry)),
+                    );
+                }
+            }
+        }
+        if let (Some(swap), Some(entries)) = (&request.weapon_swap, &override_issues.third_items)
+            && let Some(rows) = &swap.third_items
+        {
+            for (row, entry) in rows.iter().zip(entries) {
+                if let Ok(slot) = equipment_slot(&row.slot, EquipmentTarget::Third) {
+                    let item = build
+                        .inactive_weapons
+                        .get(&third_set)
+                        .and_then(|weapons| weapons.get(&slot))
+                        .cloned();
+                    equipment.insert(
+                        (EquipmentTarget::Third, slot),
                         (row.text.clone(), RetainedOutcome::of(&item, entry)),
                     );
                 }
@@ -639,6 +671,7 @@ fn prepare(
             let entries = match target {
                 EquipmentTarget::Active => &mut issues.items,
                 EquipmentTarget::Alternate => &mut issues.alternate_items,
+                EquipmentTarget::Third => &mut issues.third_items,
             };
             let entries = entries.as_mut().ok_or_else(|| {
                 ApiError::bad_request("equipment patch requires an explicit slot list")
@@ -656,8 +689,7 @@ fn prepare(
             if let Some(i) = previous_index {
                 entries.remove(i);
             }
-            let is_alternate = matches!(target, EquipmentTarget::Alternate);
-            let key = (is_alternate, slot);
+            let key = (target, slot);
             let item = match (text, index) {
                 (Value::Null, None) => {
                     equipment_retention.push((key, None));
@@ -693,8 +725,10 @@ fn prepare(
         BuildPatchInput::Equipment {
             items,
             alternate_items,
+            third_items,
             active,
             exclusive_nodes,
+            third_exclusive_nodes,
             allocated_nodes,
             attribute_choices,
         } => {
@@ -703,7 +737,7 @@ fn prepare(
                 .map(|number| {
                     WeaponSet::from_number(number).ok_or_else(|| {
                         ApiError::bad_request(format!(
-                            "weapon_swap.active must be 1 or 2, got {number}"
+                            "weapon_swap.active must be 1, 2, or 3, got {number}"
                         ))
                     })
                 })
@@ -738,15 +772,32 @@ fn prepare(
                 }
                 None => None,
             };
-            if items.is_some() || alternate_items.is_some() {
+            let third_rows = match &third_items {
+                Some(rows) => {
+                    let (parsed, entries, retention) = parse_equipment_rows(
+                        rows,
+                        EquipmentTarget::Third,
+                        &edit.equipment,
+                        localize,
+                        parse_item,
+                    )?;
+                    issues.third_items = Some(entries);
+                    equipment_sections.push(retention);
+                    Some(parsed)
+                }
+                None => None,
+            };
+            if items.is_some() || alternate_items.is_some() || third_items.is_some() {
                 *new_issues = Some(issues);
             }
             let attribute_choices = attribute_choices.as_ref().map(parse_choices).transpose()?;
             BuildPatch::Equipment {
                 active: active_rows,
                 alternate: alternate_rows,
+                third: third_rows,
                 weapon_set,
                 exclusive_nodes,
+                third_exclusive_nodes,
                 allocated_nodes: allocated_nodes
                     .map(|nodes| nodes.into_iter().map(NodeId).collect()),
                 attribute_choices,

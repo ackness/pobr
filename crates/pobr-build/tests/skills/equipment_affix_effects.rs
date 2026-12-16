@@ -2555,3 +2555,40 @@ fn feedback_gear_low_life_is_explicit_and_requires_the_equipped_modifier() {
         default.output().life_unreserved
     );
 }
+
+#[test]
+fn explicit_resistance_magnitude_preserves_finished_ring_rolls() {
+    // Finished explicit resistance rolls with AlloyEffectOfResistanceMods1
+    // (heist_enchantment_resistance_mod_effect_+%) are not double-scaled and
+    // the magnitude line is consumed without appearing in unsupported_modifiers.
+    let ring = "Rarity: RARE\nBlood Nail\nPrismatic Ring\nImplicits: 1\n+12% to all Elemental Resistances\n+46% to Fire Resistance\n{crafted}20% increased Explicit Resistance Modifier magnitudes";
+    let ring_build = pobr_build::parse_build(&format!(
+        r#"<PathOfBuilding2>
+<Build level="80" className="Sorceress"/>
+<Items><Item id="1">{ring}</Item><ItemSet id="1"><Slot name="Ring 1" itemId="1"/></ItemSet></Items>
+</PathOfBuilding2>"#
+    ))
+    .unwrap();
+    let ring_session =
+        calculate_with_data_session(&ring_build, data(), &DataOrchestratorOptions::default())
+            .unwrap();
+    let base_build = pobr_build::parse_build(
+        r#"<PathOfBuilding2><Build level="80" className="Sorceress"/></PathOfBuilding2>"#,
+    )
+    .unwrap();
+    let base_session =
+        calculate_with_data_session(&base_build, data(), &DataOrchestratorOptions::default())
+            .unwrap();
+    assert_eq!(
+        ring_session.output().fire_resistance_total - base_session.output().fire_resistance_total,
+        58.0
+    );
+    assert!(
+        !ring_session
+            .unsupported_modifier_texts()
+            .iter()
+            .any(|m| m.contains("Explicit Resistance Modifier magnitudes")),
+        "{:?}",
+        ring_session.unsupported_modifier_texts()
+    );
+}

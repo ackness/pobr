@@ -449,6 +449,17 @@ fn combine_legs(
     });
 
     let mut hit_calcs = mh.hit_calcs.clone();
+    // Chance and expected hits are per Slam, even when both weapons hit.
+    // The damage of each hand already includes its own Mace modifier.
+    let other = oh.hit_calcs.dps.aftershocks;
+    let shocks = &mut hit_calcs.dps.aftershocks;
+    shocks.chance = (shocks.chance + other.chance) / 2.0;
+    shocks.hits = (shocks.hits + other.hits) / 2.0;
+    hit_calcs.dps.hit_rate_multiplier = combine(
+        "DpsMultiplier",
+        mh.hit_calcs.dps.hit_rate_multiplier,
+        oh.hit_calcs.dps.hit_rate_multiplier,
+    );
     hit_calcs.dps.dps_multiplier = combine(
         "DpsMultiplier",
         mh.hit_calcs.dps.dps_multiplier,
