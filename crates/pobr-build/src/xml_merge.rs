@@ -21,7 +21,9 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use crate::loadout::{active_selection, set_tag_attr};
-use crate::xml_build::{attr_value, projected_weapon_groups, skill_weapon_mask, weapon_slot};
+use crate::xml_build::{
+    attr_value, projected_weapon_groups, read_raw_item_text, skill_weapon_mask, weapon_slot,
+};
 use quick_xml::{
     Reader,
     events::{BytesStart, Event},
@@ -848,18 +850,17 @@ fn attrs(open_tag: &str) -> Vec<(String, String)> {
     out
 }
 
-/// Pool ID, escaped text without the XML writer's padding, and original block.
-fn pool_items(xml: &str) -> impl Iterator<Item = (usize, &str, &str)> {
+/// Pool ID, decoded item text, and original block including metadata.
+fn pool_items(xml: &str) -> impl Iterator<Item = (usize, String, &str)> {
     let mut reader = Reader::from_str(xml);
     std::iter::from_fn(move || {
         loop {
             let start = reader.buffer_position() as usize;
             let (tag, text) = match reader.read_event().ok()? {
                 Event::Start(tag) if tag.name().as_ref() == "Item" => {
-                    let span = reader.read_to_end(tag.name()).ok()?;
-                    (tag, xml[span.start as usize..span.end as usize].trim())
+                    (tag, read_raw_item_text(&mut reader).ok()??)
                 }
-                Event::Empty(tag) if tag.name().as_ref() == "Item" => (tag, ""),
+                Event::Empty(tag) if tag.name().as_ref() == "Item" => (tag, String::new()),
                 Event::Eof => return None,
                 _ => continue,
             };
@@ -876,17 +877,20 @@ fn pool_items(xml: &str) -> impl Iterator<Item = (usize, &str, &str)> {
 /// Match each edited item to one pool entry in document order. Two identical
 /// jewels still need distinct IDs: readers deduplicate socketed items by ID.
 fn merge_item_pool(base: &str, edited: &str) -> (String, String) {
-    let mut available = BTreeMap::<&str, VecDeque<usize>>::new();
+    let mut available = BTreeMap::<String, VecDeque<usize>>::new();
     let mut max_id = 0;
     for (id, text, _) in pool_items(base) {
         max_id = max_id.max(id);
-        available.entry(text).or_default().push_back(id);
+        available
+            .entry(text.trim().to_owned())
+            .or_default()
+            .push_back(id);
     }
     let mut ids = BTreeMap::new();
     let mut blocks = String::new();
     for (id, text, block) in pool_items(edited) {
         let target = available
-            .get_mut(text)
+            .get_mut(text.trim())
             .and_then(VecDeque::pop_front)
             .unwrap_or_else(|| {
                 max_id += 1;
@@ -1421,7 +1425,7 @@ Wooden Club</Item><ItemSet id="1" weaponSet="1">
     #[test]
     fn repeated_merges_reuse_matching_items_without_combining_identical_jewels() {
         let base = r#"<Tree><Spec/></Tree><Items activeItemSet="1">
-<Item id="9">Ring &amp; Band</Item><Item id="4">Emerald</Item>
+<Item id="9">Ring &#38; Band<ModRange id="1" range="0.5"/></Item><Item id="4">Emerald</Item>
 <ItemSet id="1"/><ItemSet id="8"><Slot name="Ring 2" itemId="9"/></ItemSet></Items>"#;
         let edited = r#"<Tree><Spec><Sockets><Socket nodeId="23" itemId="2"/></Sockets></Spec></Tree>
 <Items><Item id="1">
@@ -1430,6 +1434,9 @@ Ring &amp; Band
 <ItemSet id="1"><Slot name="Ring 1" itemId="1"/><Slot name="Socket 1" itemId="3"/></ItemSet></Items>"#;
         let out = merge_active_sets(base, edited);
         assert_eq!(elements(&out, "Item").count(), 3);
+        assert!(
+            out.contains(r#"<Item id="9">Ring &#38; Band<ModRange id="1" range="0.5"/></Item>"#)
+        );
         assert!(out.contains(r#"<Slot name="Ring 1" itemId="9"/>"#));
         assert!(out.contains(r#"<ItemSet id="8"><Slot name="Ring 2" itemId="9"/></ItemSet>"#));
         assert!(out.contains(r#"<Socket nodeId="23" itemId="4"/>"#));

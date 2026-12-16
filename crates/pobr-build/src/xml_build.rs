@@ -1214,24 +1214,16 @@ fn parse_raw_item_texts(xml: &str) -> Result<std::collections::HashMap<u32, Stri
     let mut reader = Reader::from_str(xml);
     reader.config_mut().trim_text(false);
     let mut result = std::collections::HashMap::new();
-    let mut in_item = false;
-    let mut current_id: u32 = 0;
-    let mut current_text = String::new();
     loop {
         match reader.read_event() {
             Ok(Event::Start(e)) if element_name(&e) == "Item" => {
-                in_item = true;
-                current_text.clear();
-                current_id = attr_value(&e, b"id")
+                let id = attr_value(&e, b"id")
                     .and_then(|v| v.parse::<u32>().ok())
                     .unwrap_or(0);
-            }
-            Ok(Event::Text(t)) if in_item => current_text.push_str(&t),
-            Ok(Event::GeneralRef(r)) if in_item => append_general_ref(&mut current_text, &r),
-            Ok(Event::End(e)) if element_name_end(&e) == "Item" && in_item => {
-                in_item = false;
-                if current_id > 0 {
-                    result.insert(current_id, current_text.clone());
+                if let Some(text) = read_raw_item_text(&mut reader)?
+                    && id > 0
+                {
+                    result.insert(id, text);
                 }
             }
             Ok(Event::Eof) => break,
@@ -1240,6 +1232,22 @@ fn parse_raw_item_texts(xml: &str) -> Result<std::collections::HashMap<u32, Stri
         }
     }
     Ok(result)
+}
+
+/// Read past the current Item, keeping exactly the text the editor sees.
+/// Child tags such as ModRange are metadata, not part of the item text.
+pub(crate) fn read_raw_item_text(reader: &mut Reader<&[u8]>) -> Result<Option<String>, XmlError> {
+    let mut text = String::new();
+    loop {
+        match reader.read_event() {
+            Ok(Event::Text(t)) => text.push_str(&t),
+            Ok(Event::GeneralRef(r)) => append_general_ref(&mut text, &r),
+            Ok(Event::End(e)) if element_name_end(&e) == "Item" => return Ok(Some(text)),
+            Ok(Event::Eof) => return Ok(None),
+            Err(e) => return Err(XmlError::Parse(e.to_string())),
+            _ => {}
+        }
+    }
 }
 
 /// A view of equipment/jewels/flasks as **raw text blocks** (for the web contract
