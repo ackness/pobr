@@ -56,11 +56,9 @@ impl SchemaId {
     }
 }
 
+#[cfg(test)]
 pub(crate) const GAME_CONSTANTS: SchemaId = SchemaId {
     id: "game_constants/v1",
-};
-pub(crate) const CHARACTER_CONSTANTS: SchemaId = SchemaId {
-    id: "character_constants/v1",
 };
 /// The member `base/passive_tree.json` (a `PassiveNodeDef` array). The
 /// passive-tree domain reuses its ID ([`PASSIVE_TREE_DOMAIN`]).

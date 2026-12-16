@@ -1,248 +1,199 @@
-//! Existing ordinary numeric domains with target-owned leaves and explicit legacy models.
+//! Runtime numeric constants (`base/game_constants.json` and
+//! `base/character_constants.json`) assembled directly from target
+//! `facts/tables/GameConstants.json` and `Metadata/Characters/Character.ot`
+//! plain-Stats bindings layered over PoBR-owned defaults in
+//! `rules/policies/runtime-constants.json` (no `compat_seed` dependency).
 
 mod policy;
 
-use super::stat_set_codec::policy::hex;
-use super::stat_set_codec::{Pinned, read_json, read_pinned};
-use crate::facts::reader::{self, Tables, VerifiedFacts};
-use crate::raw_source::sha256_hex;
+use crate::facts::reader::{Tables, VerifiedFacts};
+use crate::facts::trust::{read_regular, require, strict_json};
+use crate::projections::unarmed_data::{
+    extract_plain_character_ot_i32, load_verified_character_metadata,
+};
 use pobr_data::catalog::character_constants::CharacterConstantsDef;
 use pobr_data::catalog::game_constants::GameConstantsDef;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::path::Path;
 
 pub(super) const TABLES: [&str; 1] = ["GameConstants"];
 const TABLE: &str = TABLES[0];
-const PAYLOAD: &str = "tables/GameConstants.json";
 
-#[expect(
-    dead_code,
-    reason = "domain receipt and sidecar provenance retained from adapter converter"
-)]
 pub(super) struct Converted {
     pub base: BTreeMap<String, Vec<u8>>,
-    pub legacy_files: BTreeMap<String, Vec<u8>>,
-    pub manifest_bytes: Vec<u8>,
-    pub policy_bytes: Vec<u8>,
-    pub protected_parents: Vec<PathBuf>,
-    pub receipt: Value,
-    pub player_files: BTreeMap<String, Vec<u8>>,
 }
 
-pub(super) fn convert(input: &VerifiedFacts, args: &super::CodecArgs) -> Result<Converted, String> {
-    let pinned_policy = read_json(&args.policy, "runtime-constants policy")?;
-    let p: policy::Policy = serde_json::from_value(pinned_policy.document)
+pub(super) fn convert(
+    input: &VerifiedFacts,
+    character_metadata_path: &Path,
+    policy_path: &Path,
+) -> Result<Converted, String> {
+    let policy_bytes = read_regular(policy_path)?;
+    let p: policy::Policy = serde_json::from_value(strict_json(&policy_bytes)?)
         .map_err(|e| format!("runtime-constants policy: {e}"))?;
     p.validate()?;
-    let manifest = read_pinned(
-        &args.source,
-        &p.source_snapshot.sha256,
-        "legacy constants manifest",
-    )?;
-    let sources = read_sources(&manifest, &p)?;
-    let tables = Tables::selected(input, &TABLES)?;
+
     for (field, kind) in [("Id", "string"), ("Value", "i32"), ("Divisor", "i32")] {
         super::convert::column(
             input,
             TABLE,
             &[field],
-            &json!({"name":field,"type":kind,"array":false,"interval":false,"references":null}),
+            &json!({"name": field, "type": kind, "array": false, "interval": false, "references": null}),
         )?;
     }
-    let ids: BTreeMap<_, _> = (0..tables.len(TABLE))
+
+    let tables = Tables::selected(input, &TABLES)?;
+    let metadata_doc = load_verified_character_metadata(input, character_metadata_path)?;
+    let base = assemble_documents(&tables, &metadata_doc, &p)?;
+    Ok(Converted { base })
+}
+
+fn assemble_documents(
+    tables: &Tables<'_>,
+    metadata_doc: &Value,
+    p: &policy::Policy,
+) -> Result<BTreeMap<String, Vec<u8>>, String> {
+    let ids: BTreeMap<String, usize> = (0..tables.len(TABLE))
         .map(|row| {
-            Ok((
-                tables.row(TABLE, row)?["Id"]
-                    .as_str()
-                    .ok_or("invalid constant Id")?
-                    .to_owned(),
-                row,
-            ))
+            let id = tables.row(TABLE, row)?["Id"]
+                .as_str()
+                .ok_or("invalid GameConstants Id")?
+                .to_owned();
+            Ok((id, row))
         })
         .collect::<Result<_, String>>()?;
-    let mut documents = BTreeMap::new();
-    let mut shapes = BTreeMap::new();
-    for (name, source) in &sources {
-        shapes.insert(name.clone(), numeric_fields(name, &source.document)?);
-        documents.insert(name.clone(), source.document.clone());
-    }
-    let mut occurrences: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
-    let mut records = Vec::new();
-    for (position, binding) in p.bindings.iter().enumerate() {
-        if !shapes[&binding.file].contains(&binding.target_pointer) {
-            return Err(format!(
-                "unknown/non-numeric DTO field: {}{}",
-                binding.file, binding.target_pointer
-            ));
+
+    let mut documents = p.defaults.clone();
+    let expected_shapes: BTreeMap<&str, BTreeSet<String>> = policy::FILES
+        .into_iter()
+        .map(|file| Ok((file, expected_dto_fields(file)?)))
+        .collect::<Result<_, String>>()?;
+
+    for (file, doc) in &documents {
+        let default_leaves = collect_numeric_leaves(doc)?;
+        for ptr in &default_leaves {
+            require(
+                expected_shapes[file.as_str()].contains(ptr),
+                &format!("runtime-constants policy defaults has unknown DTO leaf {file}{ptr}"),
+            )?;
         }
+    }
+
+    for binding in &p.bindings {
+        require(
+            expected_shapes[binding.file.as_str()].contains(&binding.target_pointer),
+            &format!(
+                "runtime-constants: unknown/non-numeric DTO field {}{}",
+                binding.file, binding.target_pointer
+            ),
+        )?;
         let &row = ids
             .get(&binding.source_id)
             .ok_or_else(|| format!("missing GameConstants Id {:?}", binding.source_id))?;
         let raw = tables.row(TABLE, row)?;
         let raw_value = integer(&raw["Value"], "Value")?;
         let divisor = integer(&raw["Divisor"], "Divisor")?;
-        let (value, steps) = normalize(raw_value, divisor, &binding.additional_divisors)?;
-        let document = documents
-            .get_mut(&binding.file)
-            .ok_or("missing selected document")?;
-        let (parent, leaf) = leaf_parent(document, &binding.target_pointer)?;
-        let old = parent.get(&leaf).cloned();
-        match &old {
-            Some(v) if v.as_f64().is_some_and(f64::is_finite) => {}
-            None if binding.allow_missing_leaf => {}
-            _ => {
-                return Err(format!(
-                    "{}{}: required numeric leaf missing/invalid",
-                    binding.file, binding.target_pointer
-                ));
-            }
-        }
-        parent.insert(leaf, json!(value));
-        occurrences.entry(row).or_default().push(position);
-        records.push(json!({"binding_position":position,"binding":binding,"source_row":row,"source_id":raw["Id"],
-            "raw_value":raw_value,"raw_divisor":divisor,"source_payload":PAYLOAD,"source_payload_sha256":sha256_hex(&input.bytes[PAYLOAD]),
-            "source_pointers":{"id":format!("/rows/{row}/values/Id"),"value":format!("/rows/{row}/values/Value"),"divisor":format!("/rows/{row}/values/Divisor")},
-            "normalization_steps":steps,"output":value,"legacy":{"present":old.is_some(),"value":old,"equals_normalized_f64":old.as_ref().and_then(Value::as_f64).map(|v|v==value)},
-            "scope":"target-owned value; old equality is diagnostic only, never an input or admission condition"}));
-    }
-    let mut base = BTreeMap::new();
-    let mut file_records = Vec::new();
-    let mut legacy_files = BTreeMap::new();
-    let mut protected_parents = vec![manifest.parent.clone(), pinned_policy.parent];
-    for selected in &p.source_files {
-        let source = &sources[&selected.file];
-        let document = &documents[&selected.file];
-        numeric_fields(&selected.file, document)?; // Output DTO validation, not default materialization.
-        let bytes = super::pretty_bytes(document)?;
-        let owned: Vec<_> = p
-            .bindings
-            .iter()
-            .filter(|b| b.file == selected.file)
-            .map(|b| b.target_pointer.as_str())
-            .collect();
-        let mut retained_source = source.document.clone();
-        let mut retained_output = document.clone();
-        for pointer in &owned {
-            let (parent, leaf) = leaf_parent(&mut retained_source, pointer)?;
-            parent.remove(&leaf);
-            let (parent, leaf) = leaf_parent(&mut retained_output, pointer)?;
-            parent.remove(&leaf);
-        }
-        if retained_source != retained_output {
-            return Err("non-owned constants fields changed".into());
-        }
-        file_records.push(json!({"declaration":selected,"legacy_archive":format!("legacy-constants/{}",selected.file),
-            "source":{"bytes":source.bytes.len(),"sha256":sha256_hex(&source.bytes),"file_read_and_hash_verified":true},
-            "output":{"file":format!("base/{}",selected.file),"bytes":bytes.len(),"sha256":sha256_hex(&bytes)},
-            "owned_pointers":owned,"retained_minus_owned_value_sha256":sha256_hex(&reader::json_bytes(&retained_source)?),
-            "retention_rule":"full raw JSON Value minus exactly the owned object leaves; empty parents, unknowns, arrays, order and absent fields preserved",
-            "scope":"all remaining numeric/model/radius fields are verified legacy compatibility inputs, not target facts"}));
-        base.insert(selected.file.clone(), bytes);
-        legacy_files.insert(selected.file.clone(), source.bytes.clone());
-        protected_parents.push(source.parent.clone());
-    }
-    let mut unused = Vec::new();
-    let mut shared = Vec::new();
-    for row in 0..tables.len(TABLE) {
-        let raw = tables.row(TABLE, row)?;
-        if let Some(positions) = occurrences.get(&row) {
-            shared.push(json!({"source_row":row,"id":raw["Id"],"binding_positions":positions}));
-        } else {
-            unused.push(json!({"source_row":row,"id":raw["Id"],"source_pointer":format!("/rows/{row}/values"),"raw":raw,
-                "row_sha256":sha256_hex(&reader::json_bytes(raw)?),"evaluated_as_model":false}));
-        }
-    }
-    let columns: Vec<_> = input.documents[PAYLOAD]["columns"]
-        .as_array()
-        .ok_or("missing columns")?
-        .iter()
-        .filter(|c| {
-            c["physical_fields"].as_array().is_some_and(|fs| {
-                fs.iter()
-                    .any(|f| !matches!(f.as_str(), Some("Id" | "Value" | "Divisor")))
-            })
-        })
-        .collect();
-    let receipt = json!({"bindings":records,"source_occurrences":shared,"files":file_records,
-        "legacy_snapshot":{"declaration":p.source_snapshot,"archive":"legacy-manifest.json","bytes":manifest.bytes.len(),"sha256":sha256_hex(&manifest.bytes),
-            "file_read_and_hash_verified":true,"unselected_scope":"manifest metadata only; no unselected file opened, hash-verified or certified for the target"},
-        "codec_policy":{"archive":"codec-policy.json","bytes":pinned_policy.bytes.len(),"sha256":sha256_hex(&pinned_policy.bytes)},
-        "target_fields":{"source_identity":input.manifest["source_identity"],"facts_manifest_sha256":sha256_hex(&input.manifest_bytes),"payload":PAYLOAD,"payload_sha256":sha256_hex(&input.bytes[PAYLOAD])},
-        "unconsumed_source":{"table":TABLE,"columns":columns,"rows":unused,"source_row_range":{"start":0,"end_exclusive":tables.len(TABLE)},"scope":"unapplied facts, not globally effectless; unused values/divisors are not evaluated"},
-        "compatibility_statement":p.statement,
-        "pending":"retained model constants/radii remain fixed compatibility, not independent target laws; full runtime package, ordinary BD/Web/accuracy, source approval and adoption remain separate"});
-    let player_files = BTreeMap::new();
-    Ok(Converted {
-        base,
-        legacy_files,
-        manifest_bytes: manifest.bytes,
-        policy_bytes: pinned_policy.bytes,
-        protected_parents,
-        receipt,
-        player_files,
-    })
-}
-
-fn read_sources(manifest: &Pinned, p: &policy::Policy) -> Result<BTreeMap<String, Pinned>, String> {
-    let m = &manifest.document;
-    if m["schema_version"].as_u64() != Some(3)
-        || m["poe_version"].as_str() != Some(p.source_snapshot.snapshot_version.as_str())
-    {
-        return Err("legacy constants manifest schema/version mismatch".into());
-    }
-    let files = m["files"]
-        .as_object()
-        .ok_or("manifest files must be an object of SHA strings")?;
-    for hash in files.values() {
-        hex(
-            hash.as_str().ok_or("manifest file SHA must be a string")?,
-            64,
-            "manifest file SHA256",
+        let value = normalize(raw_value, divisor, &binding.additional_divisors)?;
+        insert_bound_leaf(
+            documents
+                .get_mut(&binding.file)
+                .ok_or("missing selected document")?,
+            &binding.file,
+            &binding.target_pointer,
+            value,
         )?;
     }
-    for selected in &p.source_files {
-        if files.get(&selected.relative_path).and_then(Value::as_str)
-            != Some(selected.sha256.as_str())
-        {
-            return Err("selected constants pin differs from manifest files SHA string".into());
-        }
+
+    for binding in &p.character_ot_bindings {
+        require(
+            expected_shapes[binding.file.as_str()].contains(&binding.target_pointer),
+            &format!(
+                "runtime-constants: unknown/non-numeric DTO field {}{}",
+                binding.file, binding.target_pointer
+            ),
+        )?;
+        let raw_value = extract_plain_character_ot_i32(metadata_doc, &binding.source_key)?;
+        let value = normalize(raw_value, 1, &binding.additional_divisors)?;
+        insert_bound_leaf(
+            documents
+                .get_mut(&binding.file)
+                .ok_or("missing selected document")?,
+            &binding.file,
+            &binding.target_pointer,
+            value,
+        )?;
     }
-    p.source_files
-        .iter()
-        .map(|selected| {
-            let path = manifest
-                .parent
-                .join(&selected.relative_path)
-                .canonicalize()
-                .map_err(|e| e.to_string())?;
-            if !path.starts_with(&manifest.parent) {
-                return Err("selected constants path escapes supplied snapshot directory".into());
-            }
-            Ok((
-                selected.file.clone(),
-                read_pinned(&path, &selected.sha256, "selected legacy constants")?,
-            ))
-        })
-        .collect()
+
+    let mut base = BTreeMap::new();
+    for file in policy::FILES {
+        let document = &documents[file];
+        let populated = collect_numeric_leaves(document)?;
+        let expected = &expected_shapes[file];
+        require(
+            populated == *expected,
+            &format!(
+                "runtime-constants: {file} field coverage mismatch (missing={:?}, extra={:?})",
+                expected.difference(&populated).collect::<Vec<_>>(),
+                populated.difference(expected).collect::<Vec<_>>(),
+            ),
+        )?;
+        validate_dto(file, document)?;
+        base.insert(file.to_owned(), super::pretty_bytes(document)?);
+    }
+
+    Ok(base)
 }
 
-// Typed values are used only to discover known numeric object-leaf paths and validate shape.
-// No serialized DTO value (including defaulted absent leaves) enters output or normalization.
-fn numeric_fields(file: &str, raw: &Value) -> Result<BTreeSet<String>, String> {
+fn insert_bound_leaf(
+    document: &mut Value,
+    file: &str,
+    pointer: &str,
+    value: f64,
+) -> Result<(), String> {
+    let (parent, leaf) = leaf_parent(document, pointer)?;
+    require(
+        !parent.contains_key(&leaf),
+        &format!(
+            "runtime-constants: {file}{pointer} cannot be declared in both defaults and bindings"
+        ),
+    )?;
+    parent.insert(leaf, json!(value));
+    Ok(())
+}
+
+fn expected_dto_fields(file: &str) -> Result<BTreeSet<String>, String> {
     let shape = match file {
-        "game_constants.json" => serde_json::to_value(
-            serde_json::from_value::<GameConstantsDef>(raw.clone()).map_err(|e| e.to_string())?,
-        ),
-        "character_constants.json" => serde_json::to_value(
-            serde_json::from_value::<CharacterConstantsDef>(raw.clone())
-                .map_err(|e| e.to_string())?,
-        ),
-        _ => return Err("unknown constants DTO file".into()),
+        "game_constants.json" => serde_json::to_value(GameConstantsDef::default()),
+        "character_constants.json" => serde_json::to_value(CharacterConstantsDef::default()),
+        _ => return Err(format!("unknown runtime-constants DTO file {file:?}")),
     }
-    .map_err(|e| format!("{file} DTO: {e}"))?;
-    fn visit(value: &Value, path: &str, out: &mut BTreeSet<String>) {
-        if value.is_number() {
+    .map_err(|e| format!("{file} DTO shape: {e}"))?;
+    collect_numeric_leaves(&shape)
+}
+
+fn validate_dto(file: &str, raw: &Value) -> Result<(), String> {
+    match file {
+        "game_constants.json" => {
+            serde_json::from_value::<GameConstantsDef>(raw.clone())
+                .map_err(|e| format!("{file} DTO: {e}"))?;
+        }
+        "character_constants.json" => {
+            serde_json::from_value::<CharacterConstantsDef>(raw.clone())
+                .map_err(|e| format!("{file} DTO: {e}"))?;
+        }
+        _ => return Err(format!("unknown runtime-constants DTO file {file:?}")),
+    }
+    Ok(())
+}
+
+fn collect_numeric_leaves(raw: &Value) -> Result<BTreeSet<String>, String> {
+    fn visit(value: &Value, path: &str, out: &mut BTreeSet<String>) -> Result<(), String> {
+        if let Some(n) = value.as_f64() {
+            require(
+                n.is_finite(),
+                &format!("runtime-constants: non-finite number at {path}"),
+            )?;
             out.insert(path.to_owned());
         } else if let Some(object) = value.as_object() {
             for (key, v) in object {
@@ -250,15 +201,20 @@ fn numeric_fields(file: &str, raw: &Value) -> Result<BTreeSet<String>, String> {
                     v,
                     &format!("{path}/{}", key.replace('~', "~0").replace('/', "~1")),
                     out,
-                );
+                )?;
             }
+        } else {
+            return Err(format!(
+                "runtime-constants: unexpected non-numeric/non-object value at {path}"
+            ));
         }
-        // Array elements are retained data, not named numeric DTO object leaves.
+        Ok(())
     }
     let mut out = BTreeSet::new();
-    visit(&shape, "", &mut out);
+    visit(raw, "", &mut out)?;
     Ok(out)
 }
+
 fn leaf_parent<'a>(
     document: &'a mut Value,
     pointer: &str,
@@ -273,32 +229,161 @@ fn leaf_parent<'a>(
         .ok_or("numeric destination requires an existing object parent")?;
     Ok((object, key))
 }
+
 fn integer(v: &Value, field: &str) -> Result<i32, String> {
     v.as_i64()
         .and_then(|v| i32::try_from(v).ok())
         .ok_or_else(|| format!("GameConstants.{field}: exact i32 required"))
 }
-fn normalize(value: i32, divisor: i32, additional: &[f64]) -> Result<(f64, Vec<Value>), String> {
+
+fn normalize(value: i32, divisor: i32, additional: &[f64]) -> Result<f64, String> {
     if divisor == 0 {
         return Err("GameConstants.Divisor must be nonzero for a consumed binding".into());
     }
     let mut out = f64::from(value) / f64::from(divisor);
-    let mut steps = vec![
-        json!({"operation":"divide","input":value,"divisor":divisor,"output":out,"origin":"raw Value / raw Divisor"}),
-    ];
-    for (position, &divisor) in additional.iter().enumerate() {
-        if !divisor.is_finite() || divisor == 0.0 {
+    for &div in additional {
+        if !div.is_finite() || div == 0.0 {
             return Err("additional divisor must be finite and nonzero".into());
         }
-        let before = out;
-        out /= divisor;
+        out /= div;
         if !out.is_finite() {
             return Err("nonfinite normalized constant".into());
         }
-        steps.push(json!({"operation":"divide","input":before,"divisor":divisor,"output":out,"additional_position":position}));
     }
     if !out.is_finite() {
         return Err("nonfinite normalized constant".into());
     }
-    Ok((out, steps))
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+
+    fn table_doc(name: &str, fields: &[&str], rows: Vec<Value>) -> Value {
+        let wrapped: Vec<Value> = rows
+            .into_iter()
+            .enumerate()
+            .map(|(i, values)| json!({"_row": i, "values": values}))
+            .collect();
+        let columns: Vec<Value> = fields
+            .iter()
+            .enumerate()
+            .map(|(i, field)| {
+                json!({
+                    "source_column": i,
+                    "physical_fields": [field],
+                    "schema": {"type": "string"},
+                })
+            })
+            .collect();
+        let count = wrapped.len();
+        json!({
+            "table": name,
+            "raw_resource": format!("Data/Balance/{name}.datc64"),
+            "row_key": "Physical row",
+            "physical_fields": fields,
+            "columns": columns,
+            "rows": wrapped,
+            "validation": {"rows": count, "warnings": [], "schema_row_bytes": 1, "actual_row_bytes": 1},
+        })
+    }
+
+    fn repo_policy() -> policy::Policy {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../rules/policies/runtime-constants.json");
+        let raw = read_regular(&path).expect("read runtime-constants policy");
+        let p: policy::Policy =
+            serde_json::from_value(strict_json(&raw).unwrap()).expect("parse policy");
+        p.validate().expect("validate policy");
+        p
+    }
+
+    fn synthetic_inputs(p: &policy::Policy) -> (BTreeMap<String, Value>, Value) {
+        let mut seen = BTreeSet::new();
+        let mut gc_rows = Vec::new();
+        for b in &p.bindings {
+            if seen.insert(b.source_id.as_str()) {
+                gc_rows.push(json!({"Id": b.source_id, "Value": 120, "Divisor": 2}));
+            }
+        }
+        let facts_docs = BTreeMap::from([(
+            "tables/GameConstants.json".to_owned(),
+            table_doc("GameConstants", &["Id", "Value", "Divisor"], gc_rows),
+        )]);
+        let assignments: Vec<Value> = p
+            .character_ot_bindings
+            .iter()
+            .map(|b| {
+                json!({
+                    "key_raw": b.source_key,
+                    "value_raw": "50",
+                    "plain_stats_scope": true,
+                })
+            })
+            .collect();
+        let metadata_doc = json!({
+            "files": {
+                "Metadata/Characters/Character.ot": {
+                    "assignments": assignments,
+                }
+            }
+        });
+        (facts_docs, metadata_doc)
+    }
+
+    #[test]
+    fn repo_policy_covers_every_dto_leaf_without_compat_seed() {
+        let p = repo_policy();
+        let (facts_docs, metadata_doc) = synthetic_inputs(&p);
+        let tables = Tables::selected_documents(&facts_docs, &TABLES).unwrap();
+        let out = assemble_documents(&tables, &metadata_doc, &p).unwrap();
+
+        let game: GameConstantsDef = serde_json::from_slice(&out["game_constants.json"]).unwrap();
+        let chars: CharacterConstantsDef =
+            serde_json::from_slice(&out["character_constants.json"]).unwrap();
+        // GameConstants binding with Value=120, Divisor=2 -> 60.0; additional_divisors=[100] -> 0.6.
+        assert_eq!(game.game.base_maximum_rage, 60.0);
+        assert_eq!(game.game.shock_default_effect, 0.6);
+        assert_eq!(chars.ward_regeneration_per_minute_pct, 60.0);
+        // Character.ot binding with value_raw="50"; additional_divisors=[1000] -> 0.05.
+        assert_eq!(game.character.base_maximum_all_resistances_pct, 50.0);
+        assert_eq!(game.game.stun_base_duration_seconds, 0.05);
+        assert_eq!(chars.life_per_level, 50.0);
+    }
+
+    #[test]
+    fn rejects_overlap_between_defaults_and_bindings_or_missing_source() {
+        let mut p = repo_policy();
+        let (facts_docs, metadata_doc) = synthetic_inputs(&p);
+        let tables = Tables::selected_documents(&facts_docs, &TABLES).unwrap();
+
+        p.defaults
+            .get_mut("character_constants.json")
+            .unwrap()
+            .as_object_mut()
+            .unwrap()
+            .insert("life_per_level".into(), json!(12.0));
+        assert!(
+            assemble_documents(&tables, &metadata_doc, &p)
+                .unwrap_err()
+                .contains("both defaults and bindings")
+        );
+
+        let p = repo_policy();
+        let empty_metadata = json!({
+            "files": {
+                "Metadata/Characters/Character.ot": {
+                    "assignments": []
+                }
+            }
+        });
+        assert!(
+            assemble_documents(&tables, &empty_metadata, &p)
+                .unwrap_err()
+                .contains("expected exactly one plain-Stats")
+        );
+    }
 }

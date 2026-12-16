@@ -2,10 +2,9 @@
 //! character/monster/game, schema in
 //! [`pobr_data::catalog::game_constants`].
 //!
-//! pobr's Rust source of truth is `crates/pobr-data/src/constants.rs`
-//! (top-level consts + `GameConstants::poe2()`, matching value-for-value);
-//! vendor-only fields are extracted from PoB2 `src/Data/Misc.lua` +
-//! `src/Modules/Data.lua` (data.misc, L171-250).
+//! Assembled by `tools/pobr-pack` from target `GameConstants` and
+//! `Metadata/Characters/Character.ot` bindings layered over PoBR-owned defaults
+//! in `rules/policies/runtime-constants.json`.
 
 use pobr_data::catalog::game_constants::GameConstantsDef;
 
