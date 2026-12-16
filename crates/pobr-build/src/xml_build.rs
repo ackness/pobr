@@ -648,7 +648,36 @@ impl WeaponView {
 
 fn weapon_view(xml: &str, items: &ItemSetData) -> Result<(WeaponView, Vec<SocketGroup>), XmlError> {
     let held = items.held;
-    let (mut groups, masks) = parse_socket_groups(xml, held)?;
+    let (mut groups, mut masks) = parse_socket_groups(xml, held)?;
+    // An unbound Moonbeam listing without an exported Item: group would
+    // otherwise follow the held weapon even when only the other set grants
+    // the skill. Resolve it before selecting equipment and passive nodes.
+    if let Some((index, level)) = groups.iter().enumerate().find_map(|(i, group)| {
+        let level = crate::calc_orchestrator::listed_moonbeam_level(group)?;
+        group_weapon_set(&groups, i).is_none().then_some((i, level))
+    }) {
+        let blocks = parse_item_blocks(xml)?;
+        let mut sources = items.slots.iter().filter_map(|(slot, id, _)| {
+            let (set, _) = weapon_slot(slot)?;
+            let item = blocks.items.get(id)?;
+            item.implicit_texts
+                .iter()
+                .chain(&item.modifier_texts)
+                .chain(&item.enchant_texts)
+                .filter_map(|line| crate::calc_orchestrator::parse_grants_skill(line))
+                .any(|(name, n)| {
+                    matches!(name.as_str(), "moonbeam" | "moonbeams") && n == Some(level)
+                })
+                .then_some(set)
+        });
+        if let Some(set) = sources.next()
+            && sources.next().is_none()
+            && masks[index][usize::from(set - 1)]
+        {
+            groups[index].weapon_set = Some(set);
+            masks[index] = [1, 2, 3].map(|n| n == set);
+        }
+    }
     let selected = parse_main_socket_group(xml)
         .and_then(|n| group_weapon_set(&groups, n.checked_sub(1)?))
         .unwrap_or(held);

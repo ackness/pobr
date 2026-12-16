@@ -60,6 +60,7 @@ mod granted_skills;
 pub(crate) mod item;
 mod skill;
 use granted_skills::*;
+pub(crate) use granted_skills::{listed_moonbeam_level, parse_grants_skill};
 pub use skill::resolve::{main_skill_selection_in_view, resolve_main_skill_selection};
 use skill::{
     minions::spawn_minions,
