@@ -75,9 +75,11 @@ def collect(args):
     (d / "stats.json").write_text(json.dumps(stats, ensure_ascii=False, indent=2) + "\n")
 
     dps_lines = []
-    for s in c.get("skills", []):
-        for dd in s.get("dps", []):
-            dps_lines.append(f"  - {dd['name']}: DPS {dd['dps']:,} (DoT {dd['dotDps']:,})")
+    for s in c.get("skills") or []:
+        for dd in s.get("dps") or []:
+            dps = f"{dd['dps']:,}" if dd.get("dps") is not None else "n/a"
+            dot_dps = f"{dd['dotDps']:,}" if dd.get("dotDps") is not None else "n/a"
+            dps_lines.append(f"  - {dd.get('name', 'unknown')}: DPS {dps} (DoT {dot_dps})")
     ds = c.get("defensiveStats", {})
     source = f"{account} / {character}"
     if url:

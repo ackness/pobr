@@ -21,17 +21,29 @@ def check(names, lock):
 
 
 def check_owned_shared_sync(root, owned):
+    root = Path(root)
     rules_common = root / "rules/common"
-    if not rules_common.is_dir():
-        return
-    for name in owned:
+    require(
+        not rules_common.is_symlink() and rules_common.is_dir(),
+        f"Missing or invalid shared rules directory: {rules_common}",
+    )
+    overlay_common = root / "data/overlay-common"
+    require(
+        not overlay_common.is_symlink() and overlay_common.is_dir(),
+        f"Missing or invalid overlay-common directory: {overlay_common}",
+    )
+    require(bool(owned), "Owned shared file list must not be empty")
+    for name in sorted(owned):
+        require(
+            isinstance(name, str) and name not in ("", ".", "..") and "/" not in name and "\\" not in name,
+            f"Invalid shared rule filename: {name!r}",
+        )
         a = rules_common / name
-        b = root / "data/overlay-common" / name
-        if a.is_file() and b.is_file():
-            require(
-                a.read_bytes() == b.read_bytes(),
-                f"rules/common/{name} and data/overlay-common/{name} differ; keep tracked shared rules identical",
-            )
+        b = overlay_common / name
+        require(
+            regular(a) == regular(b),
+            f"rules/common/{name} and data/overlay-common/{name} differ; keep tracked shared rules identical",
+        )
 
 
 if __name__ == "__main__":

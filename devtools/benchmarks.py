@@ -52,33 +52,40 @@ def discover(timeout, cache):
 
 
 def collect(args):
+    expected_count = len(ninja.REPRESENTATIVES)
     manifest = json.loads(args.selection_file.read_text()) if args.selection_file else discover(args.timeout, args.cache)
-    if manifest.get("selection") != ninja.SELECTION or len(manifest.get("candidates", [])) != 8:
-        raise ValueError("selection manifest must declare base-class-first-v1 and eight candidates")
+    if manifest.get("selection") != ninja.SELECTION or len(manifest.get("candidates", [])) != expected_count:
+        raise ValueError(f"selection manifest must declare {ninja.SELECTION} and {expected_count} candidates")
     pairs = [(c.get("base_class"), c.get("index_ascendancy")) for c in manifest["candidates"]]
     identities = [(c.get("account"), c.get("character")) for c in manifest["candidates"]]
-    if sorted(pairs) != sorted(ninja.REPRESENTATIVES) or len(set(identities)) != 8:
-        raise ValueError("selection manifest must preserve eight distinct declared base-class candidates")
+    if sorted(pairs) != sorted(ninja.REPRESENTATIVES) or len(set(identities)) != expected_count:
+        raise ValueError(f"selection manifest must preserve {expected_count} distinct declared base-class candidates")
     if any(not all(isinstance(value, str) and value for value in identity) for identity in identities):
         raise ValueError("selection manifest contains an empty or invalid public character identity")
+    snapshot_version = ninja.path_segment(manifest["snapshot"].get("version"), "snapshot version")
     fetched_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
     manifest["fetched_at"] = fetched_at
     manifest["failures"] = []
+    manifest["fallbacks"] = []
     manifest["fixtures"] = []
     args.cache.mkdir(parents=True, exist_ok=True)
     for candidate in manifest["candidates"]:
-        api_url = ninja.ORIGIN + f"/poe2/api/builds/{manifest['snapshot']['version']}/character?" + urlencode({
+        primary_url = ninja.ORIGIN + f"/poe2/api/builds/{snapshot_version}/character?" + urlencode({
             "account": candidate["account"], "name": candidate["character"],
             "overview": manifest["snapshot"]["snapshotName"]})
+        api_url = primary_url
+        primary_error = None
         try:
             try:
                 data, raw = ninja.fetch_json(api_url, args.timeout)
             except (ValueError, subprocess.TimeoutExpired) as error:
                 # The public profile model is the site's alternate export source.
                 # Its league and identity still must pass the same validations.
-                manifest["failures"].append({"candidate": candidate, "api_url": api_url,
-                                             "error": str(error), "fallback_attempted": True})
-                api_url = ninja.ORIGIN + "/poe2/api/profile/characters/" + quote(candidate["account"], safe="") + "/" + quote(candidate["character"], safe="") + "/model/0"
+                primary_error = {"candidate": candidate, "api_url": primary_url,
+                                 "error": str(error), "fallback_attempted": True}
+                api_url = (ninja.ORIGIN + "/poe2/api/profile/characters/" +
+                           quote(candidate["account"], safe="") + "/" +
+                           quote(candidate["character"], safe="") + "/model/0")
                 profile, raw = ninja.fetch_json(api_url, args.timeout)
                 data = profile.get("charModel")
                 if not isinstance(data, dict):
@@ -89,14 +96,20 @@ def collect(args):
             ninja.save_fixture(args.output, code, meta)
             manifest["fixtures"].append({"fixture": meta["name"], "character": meta["character"],
                                          "code_sha256": meta["pob"]["code_sha256"], "api_url": api_url})
+            if primary_error is not None:
+                manifest["fallbacks"].append({**primary_error, "fallback_api_url": api_url})
             print(f"{meta['name']}: {meta['character']}")
         except (ValueError, KeyError, OSError, ET.ParseError, subprocess.TimeoutExpired) as error:
+            if primary_error is not None:
+                manifest["failures"].append(primary_error)
             manifest["failures"].append({"candidate": candidate, "api_url": api_url, "error": str(error)})
             print(f"FAILED {candidate['account']}/{candidate['character']}: {error}", file=sys.stderr)
     args.manifest.parent.mkdir(parents=True, exist_ok=True)
     args.manifest.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
-    print(f"Collected {len(manifest['fixtures'])}/8; failures={len(manifest['failures'])}; manifest={args.manifest}")
-    return 1 if manifest["failures"] or len(manifest["fixtures"]) != 8 else 0
+    print(f"Collected {len(manifest['fixtures'])}/{expected_count}; "
+          f"failures={len(manifest['failures'])}; fallbacks={len(manifest['fallbacks'])}; "
+          f"manifest={args.manifest}")
+    return 1 if manifest["failures"] or len(manifest["fixtures"]) != expected_count else 0
 
 
 def add_arguments(parser):
