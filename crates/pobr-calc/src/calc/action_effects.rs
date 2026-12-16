@@ -21,6 +21,10 @@ pub struct ActionEffects {
     pub dodge_roll_guard_from_missing_es: f64,
     pub guard_on_block_duration: f64,
     pub deflected_hit_light_stun_immunity: bool,
+    pub deflected_hit_bleeding_immunity: bool,
+    pub deflected_hit_maim_immunity: bool,
+    pub spell_cast_energy_shield_sacrifice: f64,
+    pub energy_shield_sacrifice_does_not_interrupt_recharge: bool,
     pub enemy_stealth_detection_range_modifier: f64,
     pub delayed_enemy_hit_damage_percent: f64,
     pub delayed_enemy_hit_damage_delay: f64,
@@ -126,6 +130,12 @@ pub(super) fn calculate(env: &mut Env) {
             db.max_of_by_name(ModType::Base, cfg, &["DelayedEnemyHitDamageDelay"]);
     }
     effects.deflected_hit_light_stun_immunity = db.flag(cfg, "DeflectedHitLightStunImmunity");
+    effects.deflected_hit_bleeding_immunity = db.flag(cfg, "DeflectedHitBleedingImmunity");
+    effects.deflected_hit_maim_immunity = db.flag(cfg, "DeflectedHitMaimImmunity");
+    effects.spell_cast_energy_shield_sacrifice =
+        recovered(out.energy_shield, base("SpellCastSacrificeESPercent"));
+    effects.energy_shield_sacrifice_does_not_interrupt_recharge =
+        db.flag(cfg, "EnergyShieldSacrificeDoesNotInterruptRecharge");
     effects.enemy_stealth_detection_range_modifier = inc("NearbyEnemyStealthDetectionRange");
     effects.final_strikes_in_succession =
         db.max_of_by_name(ModType::Base, cfg, &["FinalStrikesInSuccession"]);

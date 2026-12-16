@@ -197,6 +197,8 @@ pub struct EffectTerms {
     pub uptime: [DebuffUptimeTerms; 4],
     /// Sand in the Eyes reflects a successful hit's Blind, without a second roll.
     pub self_blind_chance_on_hit: f64,
+    /// Self Immolation (`ignites_reflected_to_self`) reflects Ignite inflicted on hit.
+    pub self_ignite_chance_on_hit: f64,
     /// Fire, Cold and Lightning maximum Infusions (base + added).
     pub infusions: [ScaledTerms; 3],
     /// Duration of a collected Elemental Infusion in seconds.
@@ -612,8 +614,9 @@ fn dealt_damage(
 fn flat_armour_break(env: &Env, cfg: &CalcConfig, [main, off]: [f64; 2], stun: f64) -> (f64, f64) {
     let db = &env.player.mod_db;
     let name = "ArmourBreakPerHit";
+    let crit_name = "ArmourBreakOnCrit";
     let has_weapon_break = !env.hand_sources.is_empty()
-        && db.named(name).any(|modifier| {
+        && db.named(name).chain(db.named(crit_name)).any(|modifier| {
             modifier.mod_type == ModType::Base
                 && modifier.tags.iter().any(|tag| {
                     matches!(
@@ -625,12 +628,14 @@ fn flat_armour_break(env: &Env, cfg: &CalcConfig, [main, off]: [f64; 2], stun: f
         });
     if !has_weapon_break {
         let flat = base(db, cfg, name);
+        let crit_flat = base(db, cfg, crit_name);
         let out = &env.player.output;
         let crit = match (&out.main_hand, &out.off_hand) {
             (Some(a), Some(b)) => main * a.crit_chance + off * b.crit_chance,
             _ => out.crit_chance,
         };
-        return (flat, (flat + stun) * crit);
+        let crit_added = crit_flat * crit;
+        return (flat + crit_added, (flat + stun) * crit + crit_added);
     }
 
     let mut broken = 0.0;
@@ -641,15 +646,19 @@ fn flat_armour_break(env: &Env, cfg: &CalcConfig, [main, off]: [f64; 2], stun: f
             crate::HandTag::OffHand => off,
         };
         if weight > 0.0 {
-            let amount = weight * base(db, &hit_cfg(&scope), name);
-            broken += amount;
+            let scope_cfg = hit_cfg(&scope);
+            let amount = weight * base(db, &scope_cfg, name);
+            let crit_amount = weight * base(db, &scope_cfg, crit_name);
             let source = match hand {
                 crate::HandTag::Single | crate::HandTag::MainHand => {
                     env.player.output.main_hand.as_ref()
                 }
                 crate::HandTag::OffHand => env.player.output.off_hand.as_ref(),
             };
-            critical += (amount + weight * stun) * source.map_or(0.0, |hand| hand.crit_chance);
+            let crit_chance = source.map_or(0.0, |hand| hand.crit_chance);
+            let crit_added = crit_amount * crit_chance;
+            broken += amount + crit_added;
+            critical += (amount + weight * stun) * crit_chance + crit_added;
         }
     }
     (broken, critical)
@@ -886,6 +895,40 @@ pub(super) fn fill(
     } else {
         0.0
     };
+    let self_ignite_chance_on_hit = if db.flag(cfg, "ReflectIgniteToSelf")
+        && hit_rate > 0.0
+        && !db.flag(cfg, "CannotIgnite")
+        && !db.flag(cfg, "IgniteImmune")
+        && env.player.output.avoid_ignite < 100.0
+    {
+        let out = &env.player.output;
+        let apply_chance = out
+            .ailment_terms
+            .iter()
+            .find(|(kind, _)| *kind == AilmentType::Ignite)
+            .map_or(0.0, |(_, stage)| {
+                let [main, off] = landed_hand_weights(out);
+                if stage.passes.len() > 1 && (main > 0.0 || off > 0.0) {
+                    stage
+                        .passes
+                        .iter()
+                        .map(|(hand, t)| {
+                            let weight = match hand {
+                                crate::HandTag::Single | crate::HandTag::MainHand => main,
+                                crate::HandTag::OffHand => off,
+                            };
+                            weight * t.apply_chance
+                        })
+                        .sum::<f64>()
+                } else {
+                    stage.passes.first().map_or(0.0, |(_, t)| t.apply_chance)
+                }
+            });
+        let avoid = (out.avoid_ignite / 100.0).clamp(0.0, 1.0);
+        (apply_chance * (1.0 - avoid) * 100.0).clamp(0.0, 100.0)
+    } else {
+        0.0
+    };
     let (opening_blow_freeze_chance, sunder_armour_chance) = weapon_hit_chances(env, hit_rate);
     // Malice (ambushing_strikes_inflict_corrupted_blood_%_damage_dealt)
     // uses damage dealt by the hit, including non-Physical components. The
@@ -908,6 +951,7 @@ pub(super) fn fill(
         corrupted_blood_per_hit,
         uptime,
         self_blind_chance_on_hit,
+        self_ignite_chance_on_hit,
         infusions: INFUSIONS.map(|(_, name)| {
             scaled(
                 db,

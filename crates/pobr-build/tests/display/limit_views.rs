@@ -361,6 +361,35 @@ fn chill_and_shock_maximums_and_current_values_share_the_application_stage() {
         vec![Modifier::number("ChillVal", ModType::Base, 30.0)],
     );
     close(value(&session, "CurrentChill"), 30.0, "enemy Chill value");
+    // Stacked Shock (Strike Twice) includes the AilmentStacks multiplier in its derived detail.
+    let stacked = run(
+        vec![
+            Modifier::flag("ShockCanStack"),
+            Modifier::number("ShockStacksMax", ModType::Base, 1.0),
+        ],
+        vec![
+            Modifier::flag("Condition:Shocked"),
+            Modifier::number("ShockVal", ModType::Base, 20.0),
+            Modifier::number("Multiplier:ShockStacks", ModType::Base, 2.0),
+        ],
+    );
+    close(
+        value(&stacked, "CurrentShock"),
+        40.0,
+        "stacked CurrentShock",
+    );
+    let detail = stacked.derived_detail("CurrentShock").unwrap();
+    let input = |id: &str| detail.inputs.iter().find(|(name, _)| name == id).unwrap().1;
+    assert!(detail.formula.contains("* AilmentStacks"), "{detail:?}");
+    close(
+        input("AilmentSourceMagnitude")
+            .max(input("EnemyAilmentMagnitude"))
+            .min(input("MaximumMagnitude"))
+            .floor()
+            * input("AilmentStacks"),
+        value(&stacked, "CurrentShock"),
+        "stacked CurrentShock detail",
+    );
     // Nothing applies it: the current value is 0 and the detail says so.
     let session = run(Vec::new(), Vec::new());
     let detail = session.derived_detail("CurrentChill").unwrap();

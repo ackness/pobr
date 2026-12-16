@@ -20180,6 +20180,357 @@
       "examples": [
         "The Bodach haunts your Presence"
       ]
+    },
+    {
+      "id": "nightguard_protects_life_and_es",
+      "pattern": "^if you would lose energy shield or life from taking damage, reserve that much nightguard instead if able$",
+      "mods": [
+        {
+          "name": "NightguardProtectsLifeAndES",
+          "type": "FLAG",
+          "value": true
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "PassiveSkills.passive_keystone_darkness; Stats.keystone_darkness",
+      "source_note": "Embrace the Night reserves configured available Nightguard (clamped to MaximumNightguard) before Energy Shield or Life loss. Available Nightguard defaults to zero until explicitly configured.",
+      "examples": [
+        "If you would lose Energy Shield or Life from taking Damage, Reserve that much Nightguard instead if able"
+      ]
+    },
+    {
+      "id": "guided_shrine_effect",
+      "pattern": "^grants effect of guided (?:freezing|meteoric|tempest) shrine$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Stats.has_unique_cold_shrine_effect; Stats.has_unique_fire_shrine_effect; Stats.has_unique_lightning_shrine_effect",
+      "source_note": "Unmodelled: base/ lacks the stat-to-skill/level mapping for has_unique_{cold,fire,lightning}_shrine_effect, and GTShrineColdPlayer/GTShrineLightningPlayer have no trigger interval in base/granted_effect_levels.json (only GTShrineFirePlayer has cooldown_ms: 2500).",
+      "examples": [
+        "Grants effect of Guided Freezing Shrine",
+        "Grants effect of Guided Meteoric Shrine",
+        "Grants effect of Guided Tempest Shrine"
+      ]
+    },
+    {
+      "id": "spell_cast_sacrifice_es_percent",
+      "pattern": "^sacrifice (\\d+(?:\\.\\d+)?)% of maximum energy shield when you cast a spell$",
+      "mods": [
+        {
+          "name": "SpellCastSacrificeESPercent",
+          "type": "BASE",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "PassiveSkills.AscendancyWitch3Notable8; Stats.spells_sacrifice_%_of_your_energy_shield",
+      "source_note": "Eldritch Empowerment: reports the Energy Shield sacrificed per Spell cast in ActionEffects without subtracting from the persistent Energy Shield pool.",
+      "examples": [
+        "Sacrifice 5% of maximum Energy Shield when you Cast a Spell"
+      ]
+    },
+    {
+      "id": "es_sacrifice_does_not_interrupt_recharge",
+      "pattern": "^sacrificing energy shield does not interrupt recharge$",
+      "mods": [
+        {
+          "name": "EnergyShieldSacrificeDoesNotInterruptRecharge",
+          "type": "FLAG",
+          "value": true
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "PassiveSkills.AscendancyWitch3Notable8; Stats.sacrificing_energy_shield_does_not_interrupt_recharge",
+      "source_note": "Eldritch Empowerment: reports that sacrificing Energy Shield does not interrupt Energy Shield Recharge.",
+      "examples": [
+        "Sacrificing Energy Shield does not interrupt Recharge"
+      ]
+    },
+    {
+      "id": "runic_meridians_tattoo_sockets",
+      "pattern": "^(?:•\\s*)?\\d+\\s+(?:helmet|body armour|gloves|boots)\\s+sockets?$",
+      "mods": [],
+      "batch": "unmodelled",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "PassiveSkills.AscendancyMonk1Notable5; Stats.enable_chakras",
+      "source_note": "Unmodelled: Runic Meridians grants additional character-body Rune-only tattoo sockets whose runes affect outputs, but tattoo-socket modelling is not implemented yet.",
+      "examples": [
+        "• 1 Helmet socket",
+        "• 2 Body Armour sockets",
+        "• 1 Gloves socket",
+        "• 1 Boots socket"
+      ]
+    },
+    {
+      "id": "deflected_hit_bleeding_immunity",
+      "pattern": "^deflected hits cannot inflict bleeding on you$",
+      "mods": [
+        {
+          "name": "DeflectedHitBleedingImmunity",
+          "type": "FLAG",
+          "value": true
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "PassiveSkills.deflect53; Stats.deflected_hits_cannot_inflict_bleeding_on_self",
+      "source_note": "Staunch Deflection: reports Bleeding immunity on Deflected Hits alongside DeflectedHitLightStunImmunity.",
+      "examples": [
+        "Deflected Hits cannot inflict Bleeding on you"
+      ]
+    },
+    {
+      "id": "deflected_hit_maim_immunity",
+      "pattern": "^deflected hits cannot inflict maim on you$",
+      "mods": [
+        {
+          "name": "DeflectedHitMaimImmunity",
+          "type": "FLAG",
+          "value": true
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "PassiveSkills.deflect53; Stats.deflected_hits_cannot_directly_inflict_maim_on_self",
+      "source_note": "Staunch Deflection: reports Maim immunity on Deflected Hits alongside DeflectedHitLightStunImmunity.",
+      "examples": [
+        "Deflected Hits cannot inflict Maim on you"
+      ]
+    },
+    {
+      "id": "enemies_near_marked_are_blinded",
+      "pattern": "^enemies near enemies you mark are blinded$",
+      "mods": [
+        {
+          "name": "EnemiesNearMarkedAreBlinded",
+          "type": "FLAG",
+          "value": true
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "PassiveSkills.marks27; Stats.enemies_near_marked_enemy_are_blinded",
+      "source_note": "Unsight: applies Blind to the enemy in effective mode when conditionEnemyNearMarkedEnemy is enabled.",
+      "examples": [
+        "Enemies near Enemies you Mark are Blinded"
+      ]
+    },
+    {
+      "id": "reflect_ignite_to_self",
+      "pattern": "^ignites you cause are reflected back to you$",
+      "mods": [
+        {
+          "name": "ReflectIgniteToSelf",
+          "type": "FLAG",
+          "value": true
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "PassiveSkills.ignite_mitigation13; Stats.ignites_reflected_to_self",
+      "source_note": "Self Immolation: reports per-hit chance to reflect your Ignite back to yourself in SelfIgniteChanceOnHit without forcing Condition:Ignited.",
+      "examples": [
+        "Ignites you cause are reflected back to you"
+      ]
+    },
+    {
+      "id": "global_ignite_spread",
+      "pattern": "^ignites you inflict spread to other enemies that\\s+stay within (\\d+(?:\\.\\d+)?) metres for (\\d+(?:\\.\\d+)?) seconds?$",
+      "mods": [
+        {
+          "name": "IgniteSpreadDelay",
+          "type": "BASE",
+          "value": "$2"
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Mods.AssassinCoinFromtheAshes1; Stats.ignite_proliferation_radius_15",
+      "source_note": "From the Ashes: Ignites inflicted by any skill spread to nearby enemies that stay in range for the stated delay.",
+      "examples": [
+        "Ignites you inflict spread to other Enemies that\nstay within 1.5 metres for 0.5 seconds"
+      ]
+    },
+    {
+      "id": "reduced_slow_potency_if_used_charm_recently",
+      "pattern": "^(\\d+(?:\\.\\d+)?)% reduced slowing potency of debuffs on you if you've used a charm recently$",
+      "mods": [
+        {
+          "name": "SlowEffectOnSelf",
+          "type": "INC",
+          "value": {
+            "ref": "$1",
+            "ops": [
+              {
+                "negate": {}
+              }
+            ]
+          },
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "UsedCharmRecently"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Stats.slow_potency_+%_if_you_have_used_a_charm_recently",
+      "source_note": "Reduces SlowEffectOnSelf while Condition:UsedCharmRecently (conditionUsedCharmRecently) is active.",
+      "examples": [
+        "25% reduced Slowing Potency of Debuffs on You if you've used a Charm Recently"
+      ]
+    },
+    {
+      "id": "critical_hits_break_armour",
+      "pattern": "^critical hits break (\\d+) armour$",
+      "mods": [
+        {
+          "name": "ArmourBreakOnCrit",
+          "type": "BASE",
+          "value": "$1"
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Stats.global_apply_X_armour_break_on_crit",
+      "source_note": "Adds flat Armour Break on critical hits (weighted by critical chance) into ArmourBreakPerHit and CriticalArmourBreakBase.",
+      "examples": [
+        "Critical Hits Break 652 Armour"
+      ]
+    },
+    {
+      "id": "weapon_always_ignite_on_full_life",
+      "pattern": "^hits with this weapon always ignite targets that are on full life$",
+      "mods": [
+        {
+          "name": "AlwaysIgnite",
+          "type": "FLAG",
+          "value": true,
+          "flags": [
+            "Attack"
+          ],
+          "tags": [
+            {
+              "type": "Condition",
+              "var": "{Hand}Attack"
+            },
+            {
+              "type": "ActorCondition",
+              "actor": "enemy",
+              "var": "FullLife"
+            },
+            {
+              "type": "SkillType",
+              "skillType": "SkillType:NonWeaponAttack",
+              "neg": true
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Stats.local_always_ignite_on_full_life",
+      "source_note": "Guarantees 100% Ignite chance for weapon attack hits against Full Life targets unless CannotIgnite holds.",
+      "examples": [
+        "Hits with this Weapon always Ignite targets that are on Full Life"
+      ]
+    },
+    {
+      "id": "leech_physical_attack_as_life_vs_ignited",
+      "pattern": "^leech (\\d+(?:\\.\\d+)?)% of physical attack damage as life against ignited enemies$",
+      "mods": [
+        {
+          "name": "PhysicalDamageLifeLeech",
+          "type": "BASE",
+          "value": "$1",
+          "flags": [
+            "Attack"
+          ],
+          "tags": [
+            {
+              "type": "ActorCondition",
+              "actor": "enemy",
+              "var": "Ignited"
+            }
+          ]
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Stats.base_life_leech_from_physical_attack_damage_permyriad_vs_ignited_enemies",
+      "source_note": "Physical Attack Life Leech active when the enemy is Ignited (Condition:EnemyIgnited).",
+      "examples": [
+        "Leech 14.91% of Physical Attack Damage as Life against Ignited Enemies"
+      ]
+    },
+    {
+      "id": "full_armour_break_counts_as_full_life",
+      "pattern": "^targets you fully armour break count as on full life$",
+      "mods": [
+        {
+          "name": "FullArmourBreakCountsAsFullLife",
+          "type": "FLAG",
+          "value": true
+        }
+      ],
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Stats.enemies_you_fully_armour_break_count_as_on_full_life",
+      "source_note": "Sets EnemyFullLife / Condition:FullLife on an effective, nonimmune enemy whose Armour is Fully Broken.",
+      "examples": [
+        "Targets you Fully Armour Break count as on Full Life"
+      ]
+    },
+    {
+      "id": "has_to_defence_per_n_player_levels",
+      "pattern": "^has \\+(\\d+) to (armour|evasion|evasion rating|energy shield|maximum energy shield) per (\\d+) player levels$",
+      "mods": [
+        {
+          "name": {
+            "enum": 2
+          },
+          "type": "BASE",
+          "value": "$1"
+        }
+      ],
+      "enums": {
+        "2": {
+          "armour": "ArmourPerLevel",
+          "evasion": "EvasionPerLevel",
+          "evasion rating": "EvasionPerLevel",
+          "energy shield": "EnergyShieldPerLevel",
+          "maximum energy shield": "EnergyShieldPerLevel"
+        }
+      },
+      "batch": "S2",
+      "verified": false,
+      "exporter": "absent",
+      "game_source": "Stats.local_hand_wraps_evasion_rating_per_2_levels; Stats.local_hand_wraps_energy_shield_per_2_levels",
+      "source_note": "Local item defence scaled by floor(level / N) * value in pobr-item::local::parse_has_per_level_defence_step / item_local_defences_from_base (Fists of Stone). The placeholder *PerLevel mod ignores capture $3 and is stripped from global injection on equipped armour; Runeforged Fists of Stone's local_hand_wraps_ward_per_2_levels is a separate follow-up.",
+      "examples": [
+        "Has +3 to Evasion Rating per 2 player levels",
+        "Has +1 to maximum Energy Shield per 2 player levels"
+      ]
     }
   ]
 }

@@ -317,23 +317,53 @@ pub fn is_local_spirit_mod(clean: &str) -> bool {
     parse_local_spirit(clean).is_some()
 }
 
-/// Sum of "has +N to <armour/evasion rating/maximum energy shield> per player level" on the item.
+/// Sum of "has +N to <armour/evasion rating/maximum energy shield> per [M] player level(s)" on the item
+/// expressed as a per-level rate (used to detect per-level defence items).
 pub fn item_per_level_defence(item: &Item) -> [f64; 3] {
     let mut total = [0.0; 3];
     for t in weapon_mod_texts(item) {
-        if let Some(per) = parse_has_per_level_defence(&clean_item_text(t)) {
+        if let Some((per, step)) = parse_has_per_level_defence_step(&clean_item_text(t)) {
+            let denom = f64::from(step);
             for i in 0..3 {
-                total[i] += per[i];
+                total[i] += per[i] / denom;
             }
         }
     }
     total
 }
 
-/// Parses "has +N to <armour/evasion rating/maximum energy shield> per player level" →
-/// `[armour, evasion, es]` (+N per level). Returns `None` for any other form.
-pub fn parse_has_per_level_defence(clean: &str) -> Option<[f64; 3]> {
-    let body = clean.strip_circumfix("has +", " per player level")?;
+/// Local flat `[armour, evasion, energy_shield]` contributed by
+/// "has +N to <defence> per [M] player level(s)" lines at `level`.
+/// Multi-level intervals (e.g. `per 2 player levels` on Fists of Stone) grant
+/// integer steps `floor(level / step) * value`.
+pub fn item_per_level_defence_at_level(item: &Item, level: u32) -> [f64; 3] {
+    let mut total = [0.0; 3];
+    for t in weapon_mod_texts(item) {
+        if let Some((per, step)) = parse_has_per_level_defence_step(&clean_item_text(t)) {
+            let steps = f64::from(level / step);
+            for i in 0..3 {
+                total[i] += per[i] * steps;
+            }
+        }
+    }
+    total
+}
+
+/// Parses "has +N to <armour/evasion rating/maximum energy shield> per player level"
+/// or "... per M player levels" → `([armour, evasion, es], step)`.
+pub fn parse_has_per_level_defence_step(clean: &str) -> Option<([f64; 3], u32)> {
+    let (body, step) = if let Some(body) = clean.strip_circumfix("has +", " per player level") {
+        (body, 1)
+    } else {
+        let rest = clean.strip_prefix("has +")?;
+        let (body, tail) = rest.rsplit_once(" per ")?;
+        let step_str = tail.strip_suffix(" player levels")?;
+        let step: u32 = step_str.trim().parse().ok()?;
+        if step == 0 {
+            return None;
+        }
+        (body, step)
+    };
     let (num, rest) = body.split_once(" to ")?;
     let n: f64 = num.trim().parse().ok()?;
     let mut out = [0.0; 3];
@@ -342,6 +372,17 @@ pub fn parse_has_per_level_defence(clean: &str) -> Option<[f64; 3]> {
         "evasion" => out[1] = n,
         "energy shield" | "maximum energy shield" => out[2] = n,
         _ => return None,
+    }
+    Some((out, step))
+}
+
+/// Parses "has +N to <armour/evasion rating/maximum energy shield> per [M] player level(s)" →
+/// `[armour, evasion, es]` per player level. Returns `None` for any other form.
+pub fn parse_has_per_level_defence(clean: &str) -> Option<[f64; 3]> {
+    let (mut out, step) = parse_has_per_level_defence_step(clean)?;
+    let denom = f64::from(step);
+    for value in &mut out {
+        *value /= denom;
     }
     Some(out)
 }
@@ -579,6 +620,52 @@ mod tests {
         assert_eq!(
             parse_adds_with_suffix(attacks, "fire damage to attacks"),
             Some((10.0, 20.0))
+        );
+    }
+
+    #[test]
+    fn per_n_player_levels_uses_integer_step_floors() {
+        assert_eq!(
+            parse_has_per_level_defence_step("has +3 to evasion rating per 2 player levels"),
+            Some(([0.0, 3.0, 0.0], 2))
+        );
+        assert_eq!(
+            parse_has_per_level_defence_step("has +1 to maximum energy shield per 2 player levels"),
+            Some(([0.0, 0.0, 1.0], 2))
+        );
+        assert_eq!(
+            parse_has_per_level_defence_step("has +2 to armour per player level"),
+            Some(([2.0, 0.0, 0.0], 1))
+        );
+        assert_eq!(
+            parse_has_per_level_defence_step("has +3 to evasion rating per 0 player levels"),
+            None
+        );
+
+        let item = Item {
+            base: "Fists of Stone".into(),
+            rarity: pobr_data::item::ItemRarity::Unique,
+            quality: 0,
+            corrupted: false,
+            implicit_texts: vec![
+                "Has +3 to Evasion Rating per 2 player levels".into(),
+                "Has +1 to maximum Energy Shield per 2 player levels".into(),
+            ],
+            modifier_texts: vec![
+                "Has +1 to Evasion Rating per 2 player levels".into(),
+                "Has +1 to maximum Energy Shield per 2 player levels".into(),
+            ],
+            enchant_texts: Vec::new(),
+            rolled_defence: Default::default(),
+            socketed: Vec::new(),
+            parsed_stats: Vec::new(),
+            mod_line_meta: Vec::new(),
+        };
+        assert_eq!(item_per_level_defence_at_level(&item, 1), [0.0, 0.0, 0.0]);
+        assert_eq!(item_per_level_defence_at_level(&item, 2), [0.0, 4.0, 2.0]);
+        assert_eq!(
+            item_per_level_defence_at_level(&item, 97),
+            [0.0, 192.0, 96.0]
         );
     }
 }

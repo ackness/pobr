@@ -86,7 +86,6 @@ node.23557	Your Melee [Totem|Totems] can be [Plant|Overgrown]
 node.23557	•Fissures Branch an additional time
 node.23557	•[Slam|Slams] have 25% chance to cause an additional [Aftershock]
 node.23557	•[Strike|Strikes] deal [MeleeSplash|Splash Damage]
-node.23630	[Ignite|Ignites] you cause are reflected back to you
 node.23685	40% of Life [Flask|Flask] Recovery applied Instantly when on [LowLife|Low Life]
 node.23685	Remove [Bleeding] on you when you use a Life [Flask]
 node.23685	Remove [CorruptedBlood|Corrupted Blood] from you when you use a Life [Flask]
@@ -122,8 +121,6 @@ node.28254	Central [Projectile] of Owl Feather-[Empowered] Skills leaves a trail
 node.28254	Vivid Stags leap towards enemies
 node.28329	[Fragment] Skills fire 3 additional [Projectile|Projectiles] if no [Fragment|Fragments] have been triggered [Recently]
 node.28745	Grants Skill: <underline>{Apocalypse}
-node.29066	[Ignite|Ignites] you inflict [AilmentSpread|spread] to other Enemies that
-node.29066	stay within 1.5 metres for 0.5 seconds
 node.29453	20% reduced additional [LifeLoss|Life Loss] from [CorruptedBlood|Corrupted Blood]
 node.29530	Skills that have consumed a [Charges|Frenzy Charge] [Gain] 15% of Damage as Extra [Fire] Damage
 node.2967	Enemies [Pinned] by you deal 25% reduced Damage
@@ -147,8 +144,6 @@ node.34313	Damage of Enemies [Hit|Hitting] you is [Unlucky]
 node.34419	Become [Ignite|Ignited] when you deal a [Critical|Critical Hit], taking 15% of your maximum Life and [EnergyShield|Energy Shield] as [Fire] Damage per second
 node.34567	Grants Skill: <underline>{Archon of Chayula}
 node.34817	Grants Skill: <underline>{Herald of Chayula}
-node.34908	[Deflect|Deflected] [Hit|Hits] cannot inflict [Bleeding] on you
-node.34908	[Deflect|Deflected] [Hit|Hits] cannot inflict [Maim] on you
 node.35046	Final [Cascadable|Echo] of [Cascadable|Cascadable] [Spell|Spells] also [Cascadable|Cascades] to either side of the targeted Area along a random axis
 node.35225	10% reduced Movement Speed Penalty while [ReadyStance|Readied]
 node.35417	40% increased [ElementalAilments|Elemental] [AilmentApplication|Ailment Application] if you have [Shapeshift|Shapeshifted] to an Animal form [Recently]
@@ -182,10 +177,6 @@ node.38813	Grants Skill: <underline>{Queen's Procession}
 node.39204	20% increased [BuffEffect|Effect] of [ArcaneSurge|Arcane Surge] on you per ten percent missing Mana
 node.39210	Grants Skill: <underline>{Honourbound Blade}
 node.39411	Grants Skill: <underline>{Ancestral Spirits}
-node.39552	• 1 Boots socket
-node.39552	• 1 Gloves socket
-node.39552	• 1 Helmet socket
-node.39552	• 2 Body Armour sockets
 node.39568	[Charm|Charms] applied to you have 100% increased Effect per empty [Charm] slot
 node.39595	Gloves you equip have their [BaseType|Base Type] transformed to [HandWraps|Fists of Stone] while equipped, and
 node.39595	Ignore [Attributes|Attribute] Requirements to equip Gloves
@@ -261,7 +252,6 @@ node.50687	[Lightning] Damage from [Hit|Hits] against enemies on [ShockedGround|
 node.51509	Recover 3% of maximum Life when you use a Mana [Flask]
 node.51546	100% [SurpassChance|Surpassing] chance per enemy [Power] to gain [MountainsTeachings|Mountain's Teachings] on [Immobilised|Immobilising] an enemy, up to a maximum of 30
 node.51546	Lose a [MountainsTeachings|Mountain's Teaching] when you are [Hit], or when you use or [Sustained|Sustain] an [Attack] that benefits from [MountainsTeachings|Mountain's Teachings]
-node.51602	Enemies near Enemies you [Mark] are [Blind|Blinded]
 node.51820	50% reduced [Slow|Slowing] Potency of [Debuff|Debuffs] on You while you have a [Totem|Totem]
 node.51820	Totems' Action Speed cannot be modified to below base value
 node.52006	Grants Skill: <underline>{Summon Squire}
@@ -302,8 +292,6 @@ node.5817	Grants Skill: <underline>{Mirage Deadeye}
 node.58646	10% less Damage taken of each [ElementalDamage|Elemental Damage Type] per matching [Adaptation]
 node.58646	[Adaptation|Adapt] to the highest [ElementalDamage|Elemental Damage Type] of each [Hit] you take
 node.58747	Grants Skill: <underline>{Time Freeze}
-node.58932	[Sacrifice] 5% of maximum [EnergyShield|Energy Shield] when you Cast a [Spell]
-node.58932	[Sacrifice|Sacrificing] [EnergyShield|Energy Shield] does not interrupt [ESRecharge|Recharge]
 node.59214	Enemies you [Curse] cannot Recharge [EnergyShield|Energy Shield]
 node.59781	Immune to [Bleeding] while affected by an [Archon] [Buff]
 node.59913	Grants Skill: <underline>{Called Shots}

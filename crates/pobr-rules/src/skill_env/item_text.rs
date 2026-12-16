@@ -6,8 +6,9 @@ use super::lookup::ArmourBaseLookup;
 
 pub use pobr_item::local::{
     clean_item_text, contains_ascii_ci, first_kept_char, is_local_spirit_mod, is_weapon_local_mod,
-    item_local_ward_flat, item_local_ward_inc, item_per_level_defence, parse_adds_physical,
-    parse_adds_with_suffix, parse_has_per_level_defence, parse_local_block_chance,
+    item_local_ward_flat, item_local_ward_inc, item_per_level_defence,
+    item_per_level_defence_at_level, parse_adds_physical, parse_adds_with_suffix,
+    parse_has_per_level_defence, parse_has_per_level_defence_step, parse_local_block_chance,
     parse_local_defence_flat, parse_local_defence_inc, parse_local_reload_speed,
     parse_local_ward_flat, parse_local_ward_inc, parse_weapon_local_crit,
     weapon_has_no_physical_damage, weapon_local_attack_speed, weapon_local_phys_adds,
@@ -35,8 +36,9 @@ pub fn item_local_defences_from_base(
 ) -> Option<[f64; 3]> {
     let rolled = &item.rolled_defence;
     // Per-level modifiers can give an item defences even without a known base
-    // or a displayed value (e.g. Pain Caress).
+    // or a displayed value (e.g. Pain Caress, Fists of Stone).
     let per_level = item_per_level_defence(item);
+    let per_level_at_level = item_per_level_defence_at_level(item, level);
     let has_per_level = per_level.iter().any(|&v| v > 0.0);
     if base_default.is_none()
         && rolled.armour.is_none()
@@ -83,9 +85,8 @@ pub fn item_local_defences_from_base(
             rolled_val.unwrap_or(recompute)
         };
         // Per-level defence shares the item's local increases and quality.
-        if per_level[idx] > 0.0 {
-            out[idx] += per_level[idx]
-                * f64::from(level)
+        if per_level_at_level[idx] > 0.0 {
+            out[idx] += per_level_at_level[idx]
                 * (1.0 + local_pct[idx] / 100.0)
                 * (1.0 + quality_pct / 100.0);
         }

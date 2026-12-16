@@ -534,6 +534,11 @@ pub fn fill_defence_panels(env: &mut Env, keystones: &crate::calc::keystones::De
     env.player.output.effective_spell_projectile_block_chance =
         block.effective_spell_projectile_block_chance;
     env.player.output.block_effect = block.block_effect_taken_pct;
+    let block_recovery_names = ["BlockRecovery"];
+    env.player.output.block_recovery_modifier = ((100.0
+        + db.sum_by_name(ModType::Inc, cfg, &block_recovery_names))
+        * db.more_by_name(cfg, &block_recovery_names))
+    .max(0.0);
 
     // Base Spirit pool value + unreserved remainder (CalcDefence.lua:73-126 / :330-337)
     // The skill side's spirit_reserved is already written by

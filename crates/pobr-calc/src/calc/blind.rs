@@ -54,6 +54,7 @@ pub fn apply_blind(env: &mut Env) {
         }
         env.enemy.mod_db.add_mod(flag);
     }
+    apply_unsight_nearby_blind(env);
     apply_stolen_sight(env);
     for (actor, id) in [
         (&mut env.player, "debuff.Blind.player"),
@@ -73,6 +74,35 @@ pub fn apply_blind(env: &mut Env) {
             );
         }
     }
+}
+
+/// Unsight (`enemies_near_marked_enemy_are_blinded`): when the user declares
+/// that this target is near another enemy they Marked, apply `Condition:Blinded`
+/// and `EnemyBlinded` in effective mode unless the enemy is immune to Blind.
+fn apply_unsight_nearby_blind(env: &mut Env) {
+    if !env.cfg.mode_effective
+        || !env.cfg.condition("EnemyNearMarkedEnemy")
+        || !env
+            .player
+            .mod_db
+            .flag(&env.cfg, "EnemiesNearMarkedAreBlinded")
+        || env.enemy.mod_db.flag(&env.cfg, BLINDED)
+        || env.enemy.mod_db.flag(&env.cfg, "BlindImmune")
+        || env.enemy.mod_db.flag(&env.cfg, "Condition:CannotBeBlinded")
+    {
+        return;
+    }
+    let origin = env
+        .player
+        .mod_db
+        .flag_source(&env.cfg, "EnemiesNearMarkedAreBlinded")
+        .cloned();
+    let flag = Modifier::flag(BLINDED).with_source("Unsight");
+    env.enemy.mod_db.add_mod(match origin {
+        Some(origin) => flag.with_origin(origin.with_stat(BLINDED).with_mod_type(ModType::Flag)),
+        None => flag,
+    });
+    env.cfg.conditions.insert("EnemyBlinded".into(), true);
 }
 
 // Stolen Sight scales with modifiers to the Blind inflicted, not the
@@ -257,5 +287,40 @@ mod tests {
         let mut env = run(vec![], vec![enemy_blinded()], true);
         apply_blind(&mut env);
         assert_eq!(enemy_evasion(&env.enemy, &env.cfg), 1600.0);
+    }
+
+    #[test]
+    fn unsight_does_not_blind_or_set_enemy_blinded_when_enemy_is_blind_immune() {
+        for immunity in ["BlindImmune", "Condition:CannotBeBlinded"] {
+            let mut env = Env::new(Actor::new(1, ActorBaseStats::default()));
+            env.cfg = CalcConfig::attack()
+                .with_mode_effective(true)
+                .with_condition("EnemyNearMarkedEnemy", true);
+            env.player.mod_db.add_list([
+                Modifier::flag("EnemiesNearMarkedAreBlinded"),
+                Modifier::number("Damage", ModType::Inc, 50.0)
+                    .with_tag(ModTag::condition("EnemyBlinded", false)),
+            ]);
+            env.enemy.base.accuracy = 1000.0;
+            env.enemy.base.evasion = 2000.0;
+            env.enemy.mod_db.add_mod(Modifier::flag(immunity));
+            apply_blind(&mut env);
+            assert!(
+                !env.cfg.condition("EnemyBlinded"),
+                "{immunity}: EnemyBlinded must stay false"
+            );
+            assert!(
+                !env.enemy.mod_db.flag(&env.cfg, BLINDED),
+                "{immunity}: Condition:Blinded must not be injected"
+            );
+            assert_eq!(
+                env.player
+                    .mod_db
+                    .sum_by_name(ModType::Inc, &env.cfg, &["Damage"]),
+                0.0,
+                "{immunity}: damage vs Blinded enemies must not apply"
+            );
+            assert_eq!(enemy_evasion(&env.enemy, &env.cfg), 2000.0);
+        }
     }
 }

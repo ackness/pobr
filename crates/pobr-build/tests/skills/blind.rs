@@ -295,3 +295,60 @@ fn minion_blind_does_not_combine_supports_from_different_attacks() {
         .cannot_be_supported = true;
     assert!(strongest_skill_blind(&build, &data).is_none());
 }
+
+#[test]
+fn unsight_blinds_enemies_near_marked_enemy_when_configured() {
+    let data = data();
+    let run = |near_marked: bool, effective: bool, with_unsight: bool| {
+        let input = if near_marked {
+            r#"<Input name="conditionEnemyNearMarkedEnemy" boolean="true"/>"#
+        } else {
+            ""
+        };
+        let xml = format!(
+            r#"<PathOfBuilding2>
+<Build level="80" className="Ranger" ascendClassName="None" mainSocketGroup="1"/>
+<Skills defaultGemLevel="20" activeSkillSet="1"><SkillSet id="1">
+  <Skill enabled="true" mainActiveSkill="1">{ICE_SHOT}</Skill>
+</SkillSet></Skills>
+<Items activeItemSet="1"><Item id="1">Rarity: RARE
+Test Bow
+Heavy Bow
+Implicits: 0
+</Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet></Items>
+<Config>{input}</Config>
+</PathOfBuilding2>"#
+        );
+        let build = parse_build(&xml).unwrap();
+        let mut extra = vec![
+            "+2000 to Evasion Rating".to_string(),
+            "Gain Deflection Rating equal to 40% of Evasion Rating".to_string(),
+        ];
+        if with_unsight {
+            extra.push("Enemies near Enemies you Mark are Blinded".to_string());
+        }
+        let options = DataOrchestratorOptions {
+            mode_effective: effective,
+            extra_modifier_texts: extra,
+            ..Default::default()
+        };
+        calculate_with_data(&build, data, &options).unwrap()
+    };
+
+    let seeing = calculate(data, false, true, &[]);
+    let blinded = calculate(data, true, true, &[]);
+    let off = run(false, true, true);
+    let no_unsight = run(true, true, false);
+    let active = run(true, true, true);
+    let panel = run(true, false, true);
+
+    assert_eq!(off.hit_chance, seeing.hit_chance);
+    assert_eq!(no_unsight.hit_chance, seeing.hit_chance);
+    assert_eq!(active.hit_chance, blinded.hit_chance);
+    assert_eq!(active.evade_chance, blinded.evade_chance);
+    assert_eq!(active.deflect_chance, blinded.deflect_chance);
+    assert_eq!(
+        panel.evade_chance,
+        calculate(data, false, false, &[]).evade_chance
+    );
+}

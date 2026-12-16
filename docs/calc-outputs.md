@@ -214,12 +214,14 @@ SkillDPS 逐技能信息由总览与 Full DPS 行承担。
 |---|---|
 | `GuardOnBlockPercent`、`GuardOnBlockDuration` | 按一次实际格挡掉的伤害计算的防卫值比例和名义持续秒数。同类来源加总比例，持续时间不累加。未知格挡量时不假设当前防卫值。 |
 | `DelayedEnemyHitDamagePercent`、`DelayedEnemyHitDamageDelay` | 敌人击中并造成伤害后再次承受伤害的比例和延迟秒数。未把延迟损失算进有效生命、最大承伤或回复。 |
-| `DeflectedHitLightStunImmunity` | 仅偏转的击中不能造成轻度晕眩，不提供通用晕眩免疫。 |
+| `DeflectedHitLightStunImmunity`、`DeflectedHitBleedingImmunity`、`DeflectedHitMaimImmunity` | 仅偏转的击中不能造成轻度晕眩／流血／瘫痪，不提供通用免疫。 |
+| `SpellCastEnergyShieldSacrifice`、`EnergyShieldSacrificeDoesNotInterruptRecharge` | Eldritch Empowerment 每次施放法术献祭的能量护盾量（不扣除常驻护盾池）以及献祭不中断充能标志。 |
+| `BlockRecovery`、`CurseImmunity`、`ExposureImmunity`、`BlindImmunity` | 格挡恢复修正视图（`(100 + INC) × MORE`，默认 100%，不假设未确认的格挡硬直基时）与诅咒／曝露／致盲免疫视图。 |
 | `EnemyStealthDetectionRangeModifier` | 10 米内敌人的潜行探测范围增减百分比，不推断角色潜行状态。 |
 | `BannerRemovesDamagingAilments` | 选中消耗荣耀的旗帜放置动作时可移除伤害型异常状态，保留技能与其他技能无此收益。 |
 | `GloryPerSecondAfterLifeFlask` | 选择消耗荣耀的技能并明确勾选近期使用生命药剂时，按荣耀产生修正计算每秒获得量。8 秒内用过或启用药剂效果均不代表近期使用。 |
 | `FinalStrikesInSuccession` | 允许重复最后一击时，显示具备 `PerformsFinalStrike` 的技能可连续使用的终结打击次数，不更改命中次数或持续伤害。 |
-| `SelfBlindChanceOnHit` | 以每次命中对敌人施加致盲的几率计算反施给自己的几率，检查双方免疫。当前是否被致盲仍读取配置。 |
+| `SelfBlindChanceOnHit`、`SelfIgniteChanceOnHit` | 分别以每次命中施加致盲或点燃的几率计算反施给自己的几率，检查双方免疫（点燃并计入自身点燃回避）。当前是否被致盲或点燃仍读取配置。 |
 | `RageOnIgniteHit`、`RageOnLifeFlaskUse`、`RageOnSpellHit`、`EventRagePerSecond`、`InherentRageLossRate`、`InherentRageLossDelay`、`MaxRageOnHitChance`、`AllyRageRegen` | 怒火单次生成量（含德鲁伊之力 `BuffTemplates.DruidicProwess` / `BuffDefinitions.druidic_prowess` 提供的法术击中获怒）、配置事件速率对应的总生成量、固有怒火损耗速率（取自 `GameConstants.BaseRageLossPerMinute = 300` 即每秒 5 点，受 `InherentRageLoss` 缩放与免除标记控制）与延迟（取自 `GameConstants.BaseRageLossDelayMs = 4000` 即 4 秒）、每次得怒直接满怒的几率、在场友方每秒再生量。详见[资源生成与当前状态](mechanics/snapshots.md#资源生成与当前状态)。 |
 | `GloryPerTwoSeconds` | 所选技能需要荣耀时，经生成倍率修正后的每两秒固定生成量。 |
 | `PowerChargeOnHitChance`、`PowerChargeOnInfusionConsumption`、`{Power,Frenzy,Endurance}ChargesGeneratedPerSecond`、`Ally{Endurance,Frenzy,Power}ChargeOnHitChance` | 成功击中获得暴击球的几率、消耗元素灌注时获得的暴击球数（配合 `infusionsConsumedPerSecond` 计入每秒总生成量）、各类球每秒总生成量，以及击中时赋予在场友军对应充能球的几率。 |
@@ -232,7 +234,7 @@ SkillDPS 逐技能信息由总览与 Full DPS 行承担。
 | `SprintHitHeavyStunBuildup` | 疾跑（`conditionSprinting`）期间被击中时造成的重度晕眩累积百分比（默认 100%，Unwavering Stance 覆写为 35%，晕眩免疫时为 0）；疾跑固有 +50% 移速加成并入 `EffectiveMovementSpeedMod`，Unwavering Stance 仅将其减半。 |
 | `ArmourBreakDuration`、`ArmourBreakTaken`、`ArmourBreakMaimActive`、`EnemyLifeRegenerationBlocked`、`EnemyLifeRegeneration` | 破甲持续时间（1.0 基础 15 秒，取自 `GameConstants.BaseBrokenArmourDurationMs`）；配置 `incomingArmourBreak` 时按 `ArmourBreakTaken` 扣除玩家最终护甲；配置 `timeSinceEnemyArmourBreak` 与完全破甲时按时间窗口判定瘫痪（4 秒内，-15% 敌人闪避）与阻止敌人生命再生；敌人有效再生另计深渊腐化（6 秒或无限持续，-50% × 幅度）以及 `EnemyLifeRegenRate`（如 Lasting Anguish 按过去 8 秒从该目标提取的穿刺次数降低再生速率）。 |
 | `WitheredStacksEffective`、`WitheredStacksPersist`、`AbyssalWastingActive`、`AbyssalWastingPersists` | 显式 `multiplierWitheredStackCount`（含 0）优先；留空时若玩家自身有凋零来源且满足无限持续或由你点燃不过期，则默认按 10 层稳态计算，否则为 0。深渊腐化消费 `AbyssalWasted` 并以 `timeSinceAbyssalWasting` 判定是否过期。 |
-| `MeleeSplashTargets`、`MeleeSplashSecondaryDPS`、`IgniteSpreadDelay`、`IgniteSpreadTargets`、`IgniteSpreadTotalDamage`、`CurseSpreadTargets`、`CurseSpreadApplications` | 以 `nearbySecondaryEnemyCount` 计入范围内的额外目标（不含主目标）：近战溅射计算额外目标 DPS；武器点燃扩散按延迟（受更快点燃缩减）与 `nearbyIgniteStayTime` 计算剩余时间扩散总伤害；魔蛊扩散在 `conditionCursedEnemyDied` 为真时仅统计玩家施加的魔蛊。 |
+| `MeleeSplashTargets`、`MeleeSplashSecondaryDPS`、`IgniteSpreadDelay`、`IgniteSpreadTargets`、`IgniteSpreadTotalDamage`、`CurseSpreadTargets`、`CurseSpreadApplications` | 以 `nearbySecondaryEnemyCount` 计入范围内的额外目标（不含主目标）：近战溅射计算额外目标 DPS；武器或全局点燃扩散按延迟（多来源取最短，受更快点燃缩减）与 `nearbyIgniteStayTime` 计算剩余时间扩散总伤害；魔蛊扩散在 `conditionCursedEnemyDied` 为真时仅统计玩家施加的魔蛊。 |
 | `CrushingBlowPrimedThreshold`、`CrushingBlowHeavyStuns` | 合格击中技能的预备重度晕眩阈值（普通 40%／魔法 50%／稀有 60%／传奇 70%）；敌人击中前累积达到阈值且未重度晕眩时设置 `AlwaysHeavyStunning` 并保证重度晕眩。 |
 | `TotemCannotDie`、`BloodLossKillingBlowLifeLeech`、`BloodLossKillingBlowLifeLeechRate`、`AllySharedLifeLeechGainRate`、`CompanionReviveTime`、`MinionRevivalSpeedModifier`、`PurifyOnKillingBlowChance`、`PurifyExplosionBaseDamage`、`OfferingLife`、`OfferingCannotBeDamaged` | 近期召唤图腾免死标志；最后一击按配置敌人失血量计算独立生命偷取实例与速率；Corona of the Red Sun 与在场友军共享的击中生命偷取速率；伙伴复活时间（15 秒基础，通用与纯伙伴复活速度缩放）与常驻可复活召唤生物复活速度修正（由 `granted_effect_stat_sets` 的 `is_resummoning_minion` 识别，排除 `RagingSpirits`/`RavenousSwarm`/`AzmerianSwarm` 等非复活精魂保留增益；因客户端表无机器可读基础复活秒数且 `KeywordPopups.RevivingMinions` 写 8 秒而 1.0.0 外部日志写 7.5 秒，不硬编码基础秒数而输出确定的复活速度百分比修正）；武器本地净化灵柩几率与 10% 灵柩最大生命基础闪电爆炸伤害（`GameConstants.PurifiedCorpseExplodeLifePercent`）；奉献尖刺最大生命（`BoneOffering` 35%、`Pain/SoulOffering` 18% × 对应等级 `AllyLife`，受奉献与通用召唤物最大生命缩放）与近期创造奉献免伤标志（`conditionSelectedOfferingCreatedRecently`）。 |
 | `Flask<N>CompanionLifeRecoveryOnLowLife`、`Flask<N>CompanionLifeFlaskChargesOnLowLife` | Emergency Aid 下可受伤伙伴触发低血事件时使用装备生命药剂的单次恢复与消耗充能。 |

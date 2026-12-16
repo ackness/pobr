@@ -114,6 +114,19 @@ fn current_detail(applied: &AppliedAilment) -> DerivedDetail {
             ],
         };
     }
+    if applied.stacks > 1.0 {
+        return DerivedDetail {
+            formula: "floor(min(max(AilmentSourceMagnitude, EnemyAilmentMagnitude), MaximumMagnitude)) * AilmentStacks"
+                .into(),
+            inputs: vec![
+                ("AilmentSourceMagnitude".into(), applied.source),
+                ("EnemyAilmentMagnitude".into(), applied.enemy_value),
+                ("MaximumMagnitude".into(), applied.maximum),
+                ("AilmentStacks".into(), applied.stacks),
+            ],
+            context: Vec::new(),
+        };
+    }
     DerivedDetail {
         formula: "floor(min(max(AilmentSourceMagnitude, EnemyAilmentMagnitude), MaximumMagnitude))"
             .into(),

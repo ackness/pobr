@@ -555,6 +555,17 @@ pub fn source_names(stat: &str) -> Vec<String> {
             "Condition:CannotBeBlinded",
             "CannotBlind",
         ],
+        "SelfIgniteChanceOnHit" => &[
+            "ReflectIgniteToSelf",
+            "EnemyIgniteChance",
+            "AilmentChance",
+            "AlwaysIgnite",
+            "CannotIgnite",
+            "IgniteImmune",
+            "AvoidIgnite",
+            "AvoidElementalAilments",
+            "AvoidAilments",
+        ],
         "FinalStrikesInSuccession" => &["FinalStrikesInSuccession"],
         "GuardOnBlockPercent" => &["GuardOnBlockPercent"],
         "GuardOnSavageHit" => &["GuardOnSavageHitPercent", "GuardMaximumBasedOnEnergyShield"],
@@ -572,6 +583,12 @@ pub fn source_names(stat: &str) -> Vec<String> {
         ],
         "GuardOnBlockDuration" => &["GuardOnBlockDuration"],
         "DeflectedHitLightStunImmunity" => &["DeflectedHitLightStunImmunity"],
+        "DeflectedHitBleedingImmunity" => &["DeflectedHitBleedingImmunity"],
+        "DeflectedHitMaimImmunity" => &["DeflectedHitMaimImmunity"],
+        "SpellCastEnergyShieldSacrifice" => &["SpellCastSacrificeESPercent"],
+        "EnergyShieldSacrificeDoesNotInterruptRecharge" => {
+            &["EnergyShieldSacrificeDoesNotInterruptRecharge"]
+        }
         "EnemyStealthDetectionRangeModifier" => &["NearbyEnemyStealthDetectionRange"],
         "DelayedEnemyHitDamagePercent" => &["DelayedEnemyHitDamagePercent"],
         "DelayedEnemyHitDamageDelay" => &["DelayedEnemyHitDamageDelay"],
@@ -673,6 +690,7 @@ pub fn source_names(stat: &str) -> Vec<String> {
         ],
         "IgniteSpreadDelay" | "IgniteSpreadTargets" | "IgniteSpreadTotalDamage" => &[
             "WeaponIgniteSpreadDelay",
+            "IgniteSpreadDelay",
             "IgniteFasterAffectsSpread",
             "IgniteFaster",
             "NearbySecondaryEnemyCount",
@@ -973,7 +991,10 @@ impl SessionDetailExt for CalculationSession {
         } else {
             self.env().cfg.clone()
         };
-        if matches!(stat, "DazeChance" | "SelfBlindChanceOnHit") {
+        if matches!(
+            stat,
+            "DazeChance" | "SelfBlindChanceOnHit" | "SelfIgniteChanceOnHit"
+        ) {
             cfg.flags |= pobr_data::prelude::ModFlags::HIT;
             cfg.keyword_flags = cfg.keyword_flags | pobr_data::prelude::KeywordFlags::HIT;
         }

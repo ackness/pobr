@@ -6,7 +6,7 @@
 
 Cadigan's Forge 把胸甲的本地护甲和闪避相加，每满 5 点获得 1 点符文护盾。本地能量护盾另算，每满 5 点获得 2 点。角色全局护甲与闪避增幅不参与换算，生成的符文护盾再受全局增幅。只有标记为 `skill_is_infilitrator_stolen_kalguuran_skill` 的效果享受消耗效率和免保留，普通同名宝石按自己的消耗和保留计算。
 
-Embrace the Night 提供的 Nightguard 上限为 100 加角色等级的 10 倍，每次保留 5 秒。这里展示静态上限和保留时间。可用容量取决于之前受伤的时间和数值，未把容量当作额外生命。
+Embrace the Night 提供的 Nightguard 上限为 100 加角色等级的 10 倍，每次保留 5 秒。默认只展示静态上限和保留时间，未把容量当作额外生命；仅当用户在配置项 `availableNightguard` 中显式填写当前可用 Nightguard（上限裁切至 `MaximumNightguard`）时，才在能量护盾和生命之前按 1:1 吸收伤害（混沌对 ES 的双倍交互未做游戏内实测）。
 
 ### Runic Ward
 

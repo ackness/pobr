@@ -71,6 +71,9 @@ test('season 1.0 combat inputs have zh-CN and zh-TW labels and help', () => {
     ['conditionSelectedOfferingCreatedRecently', '这个奉献是否在近期内创造？', '這個奉獻是否在近期內創造？'],
     ['infusionsConsumedPerSecond', '每秒消耗的元素灌注数', '每秒消耗的元素灌注數'],
     ['conditionAncestrallyBoosted', '所选技能是否处于先祖加持状态？', '所選技能是否處於先祖強化狀態？'],
+    ['availableNightguard', '可用夜幕守护（Nightguard）', '可用夜幕守護（Nightguard）'],
+    ['conditionEnemyNearMarkedEnemy', '此敌人是否位于另一名你标记的敌人附近？', '此敵人是否位於另一名你標記的敵人附近？'],
+    ['conditionUsedCharmRecently', '近期使用过咒符？', '近期使用過護符？'],
   ] as const) {
     const option = { var: variable, label: `English ${variable}` };
     expect(configLabel('en-US', option)).toBe(`English ${variable}`);

@@ -91,6 +91,9 @@ pub struct OutputTable {
     pub maim_immunity: bool,
     pub flammability_immunity: bool,
     pub hinder_immunity: bool,
+    pub curse_immunity: bool,
+    pub blind_immunity: bool,
+    pub exposure_immunity: bool,
 
     /// Inputs retained by the damaging-ailment stage, shared by Calcs and DPS details.
     pub ailment_terms: Vec<(pobr_data::prelude::AilmentType, super::AilmentStageTerms)>,
@@ -517,6 +520,8 @@ pub struct OutputTable {
     /// a blocked hit; 0 = fully blocked). The catalog's BlockEffect displays
     /// the complementary prevented share; EHP keeps using this taken share.
     pub block_effect: f64,
+    /// Block recovery modifier view (`(100 + INC BlockRecovery) * MORE`, neutral 100%).
+    pub block_recovery_modifier: f64,
     /// Deflection rating (PoB2 `DeflectionRating` = BASE + Evasion/Armour
     /// GainAsDeflection, CalcDefence.lua:1487-1490).
     pub deflection_rating: f64,
@@ -765,6 +770,9 @@ impl Default for OutputTable {
             maim_immunity: false,
             flammability_immunity: false,
             hinder_immunity: false,
+            curse_immunity: false,
+            blind_immunity: false,
+            exposure_immunity: false,
 
             ailment_terms: Vec::new(),
             shock_chance: 0.0,
@@ -1043,6 +1051,7 @@ impl Default for OutputTable {
             effective_projectile_block_chance: 0.0,
             effective_spell_projectile_block_chance: 0.0,
             block_effect: 0.0,
+            block_recovery_modifier: 100.0,
             deflection_rating: 0.0,
             deflect_chance: 0.0,
             deflect_effect: 0.0,

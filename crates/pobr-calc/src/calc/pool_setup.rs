@@ -277,6 +277,22 @@ pub fn build_pool_state(
             });
         }
     }
+    // Embrace the Night (`keystone_darkness`): reserve configured available
+    // Nightguard instead of losing Energy Shield or Life, clamped to static
+    // MaximumNightguard. Leave zero unless the user sets `availableNightguard`.
+    let available_nightguard = db
+        .override_(cfg, "AvailableNightguard")
+        .unwrap_or(0.0)
+        .max(0.0);
+    let nightguard = if available_nightguard > 0.0 && db.flag(cfg, "NightguardProtectsLifeAndES") {
+        let capacity = db
+            .sum_by_name(ModType::Base, cfg, &["MaximumNightguard"])
+            .floor()
+            .max(0.0);
+        available_nightguard.min(capacity)
+    } else {
+        0.0
+    };
     PoolState {
         allies,
         aegis_shared,
@@ -286,6 +302,7 @@ pub fn build_pool_state(
         guard_shared_rate,
         guard_by_type,
         guard_rate_by_type,
+        nightguard,
         ward: base.ward,
         energy_shield: base.energy_shield_recovery_cap,
         mana: base.mana_unreserved,

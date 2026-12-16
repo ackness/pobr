@@ -68,8 +68,9 @@
 //!
 //! ## Known differences (declared)
 //!
-//! - The `ChillCanStack`/`ShockCanStack` stacking branches (:3084-3088 /
-//!   :3105-3112) are not implemented (to be added once a build hits it);
+//! - The `ChillCanStack` stacking branch (:3084-3088) is not implemented (to be
+//!   added once a build hits it); `ShockCanStack`/`ShockStacksMax` is implemented
+//!   via configured `Multiplier:ShockStacks` (defaulting to 1, clamped to max);
 //! - `ChillEffectIncDamageTaken` (Asphyxia's Wrath, :3095-3097) is not implemented;
 //! - Bonechill's `hasGuaranteedBonechill` (skill data `supportBonechill` +
 //!   ChillingArea etc., :1089-1180) is approximated as "a `ChillOverride`
@@ -189,9 +190,10 @@ pub fn maximum_terms(player: &ModDb, cfg: &CalcConfig, name: &str) -> MaximumTer
 }
 
 /// One non-damaging ailment's limit and applied magnitude. `current` is
-/// `floor(min(max(source, enemy_value), maximum))`, or 0 when the ailment is
-/// not applied (no source, or already applied by another actor); `source` and
-/// `enemy_value` are the player-side strongest source and the enemy `<X>Val`.
+/// `floor(min(max(source, enemy_value), maximum)) * stacks`, or 0 when the
+/// ailment is not applied (no source, or already applied by another actor);
+/// `source` and `enemy_value` are the player-side strongest source and the
+/// enemy `<X>Val`, and `stacks` is the clamped stack count (`1` when non-stacking).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct AppliedAilment {
     /// The terms of `maximum`.
@@ -201,6 +203,7 @@ pub struct AppliedAilment {
     pub applied: bool,
     pub source: f64,
     pub enemy_value: f64,
+    pub stacks: f64,
     pub current: f64,
 }
 
@@ -271,6 +274,7 @@ fn apply_ailment(env: &mut Env, spec: &AilmentSpec) -> AppliedAilment {
         applied: false,
         source: 0.0,
         enemy_value: enemy_val,
+        stacks: 0.0,
         current: 0.0,
     };
 
@@ -313,7 +317,22 @@ fn apply_ailment(env: &mut Env, spec: &AilmentSpec) -> AppliedAilment {
 
     // Current<X> = floor(min(max(override, Σ Val), Maximum) × 10^prec)/10^prec (:3164);
     // prec=0 (non_damaging_ailments.json Chill/Shock) → integer floor.
-    let current = strongest.max(enemy_val).min(maximum).floor();
+    let per_stack = strongest.max(enemy_val).min(maximum).floor();
+    // Strike Twice (`can_apply_additional_shock`): when `ShockCanStack` holds,
+    // multiply the single-Shock effect by the configured `ShockStacks` count
+    // clamped to `[1, ShockStacksMax]` (defaulting to 1 when unset).
+    let stacks = if spec.name == "Shock" && player.flag(&cfg, "ShockCanStack") {
+        let max_stacks = player
+            .override_(&cfg, "ShockStacksMax")
+            .unwrap_or_else(|| 1.0 + player.sum_by_name(ModType::Base, &cfg, &["ShockStacksMax"]))
+            .max(1.0);
+        let configured = enemy.sum_by_name(ModType::Base, &cfg, &["Multiplier:ShockStacks"]);
+        let requested = if configured > 0.0 { configured } else { 1.0 };
+        requested.clamp(1.0, max_stacks).floor().max(1.0)
+    } else {
+        1.0
+    };
+    let current = per_stack * stacks;
 
     // Condition-bridging decision must read before writing (override source / existing enemy db condition flag).
     let condition_active = selected_shock || override_seen || enemy.flag(&cfg, spec.cond_flag);
@@ -385,6 +404,7 @@ fn apply_ailment(env: &mut Env, spec: &AilmentSpec) -> AppliedAilment {
         applied: true,
         source: strongest,
         enemy_value: enemy_val,
+        stacks,
         current,
     }
 }
@@ -425,7 +445,11 @@ fn ailment_magnitude(player: &ModDb, enemy: &ModDb, cfg: &CalcConfig, spec: &Ail
     skill_side.max(0.0) * enemy_side.max(0.0)
 }
 
-/// `Multiplier:<X>Effect` incremental update (:3173-3180): tops up the difference when the existing Σ BASE < Current.
+/// `Multiplier:<X>Effect` incremental update (:3173-3180): tops up the difference when the existing Σ BASE < Current,
+/// and projects the resolved total into `env.cfg.multipliers` (`"ChillEffect"` / `"ShockEffect"`)
+/// so player modifiers with `ModTag::Multiplier { var: "ChillEffect" | "ShockEffect", actor: None }`
+/// (such as Heatshiver, whose enemy-actor tag compiles to the shared `cfg.multipliers` namespace)
+/// read the applied magnitude.
 fn update_effect_multiplier(env: &mut Env, spec: &AilmentSpec, current: f64) {
     let existing = env
         .enemy
@@ -440,5 +464,14 @@ fn update_effect_multiplier(env: &mut Env, spec: &AilmentSpec, current: f64) {
                     spec.origin_id,
                 ))),
         );
+    }
+    let total = existing.max(current);
+    if total > 0.0 {
+        let key = match spec.name {
+            "Chill" => super::PassMultiplier::ChillEffect.as_str(),
+            "Shock" => super::PassMultiplier::ShockEffect.as_str(),
+            _ => return,
+        };
+        env.cfg.multipliers.insert(key.into(), total);
     }
 }

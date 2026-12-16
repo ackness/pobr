@@ -324,7 +324,7 @@ fn secondary_targets(env: &Env, effects: &mut CombatEffects) {
         }
     }
 
-    if !db.has_name("WeaponIgniteSpreadDelay") {
+    if !db.has_name("WeaponIgniteSpreadDelay") && !db.has_name("IgniteSpreadDelay") {
         return;
     }
     let Some((_, ignite)) = out
@@ -336,10 +336,6 @@ fn secondary_targets(env: &Env, effects: &mut CombatEffects) {
     };
     let stay = db.override_(cfg, "NearbyIgniteStayTime").unwrap_or(0.0);
     for (hand, hand_cfg, _) in super::perform::pass_scopes(env) {
-        let delay = db.sum_by_name(ModType::Base, &hand_cfg, &["WeaponIgniteSpreadDelay"]);
-        if delay <= 0.0 {
-            continue;
-        }
         let Some((_, terms)) = ignite
             .passes
             .iter()
@@ -347,6 +343,26 @@ fn secondary_targets(env: &Env, effects: &mut CombatEffects) {
         else {
             continue;
         };
+        // Take the shortest positive delay across every matching weapon or global
+        // Ignite spread source (never sum delays when multiple sources coexist).
+        let mut shortest: Option<(&crate::Modifier, f64)> = None;
+        for name in ["WeaponIgniteSpreadDelay", "IgniteSpreadDelay"] {
+            for modifier in db.named(name) {
+                if modifier.mod_type != ModType::Base || !modifier.matches(&hand_cfg) {
+                    continue;
+                }
+                let Some(value) = modifier.effective_number(&hand_cfg) else {
+                    continue;
+                };
+                if value > 0.0 && shortest.is_none_or(|(_, current)| value < current) {
+                    shortest = Some((modifier, value));
+                }
+            }
+        }
+        let Some((winner, delay)) = shortest else {
+            continue;
+        };
+        db.note_used(winner);
         // The Flame of Hope: 0.5 s within 2 m. Faster burn shortens the
         // spread delay; target-side expiration rates do not hasten spread.
         let rate = if db.flag(&hand_cfg, "IgniteFasterAffectsSpread") {
