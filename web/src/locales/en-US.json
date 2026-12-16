@@ -2328,6 +2328,7 @@
     "GrenadeDpsFactor": "Grenade detonation DPS factor",
     "AftershockDpsFactor": "DPS factor including Aftershocks",
     "BarrageDpsFactor": "Barrage repeat DPS factor",
+    "SpellRepeatEchoDpsFactor": "Spell Repeat and Echo DPS factor",
     "HitTypePresent": "Hit contains this damage type",
     "EnemyTakenFactor": "Enemy damage taken factor",
     "HitReduction": "Hit damage reduction (%)",

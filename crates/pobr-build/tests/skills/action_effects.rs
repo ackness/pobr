@@ -517,15 +517,23 @@ fn trap_order_inherits_hazard_and_trap_chances_without_stacking_positions() {
 }
 
 #[test]
-fn spell_and_charge_chances_follow_the_selected_skill_without_granting_a_repeat() {
+fn spell_repeat_and_echo_chances_scale_dps_without_changing_single_hit_or_repeat_count() {
     let lines = [
         "50% chance to gain an additional random Charge when you gain a Charge",
         "Skills have 13% chance to not remove Charges but still count as consuming them",
     ];
+    // Node 10987 (Now and Again):
+    // - ascendancy_spell_deja_vu_spell_%_chance_to_reoccur_an_additional_time (20%)
+    // - ascendancy_spell_deja_vu_skill_echo_chance_% (20%)
     let fireball = run(&fixture("FireballPlayer", "10987", 1), &lines);
+    let fireball_base = run(&fixture("FireballPlayer", "", 1), &lines);
     let nova = run(&fixture("IceNovaPlayer", "10987", 1), &lines);
+    let nova_base = run(&fixture("IceNovaPlayer", "", 1), &lines);
+    let bone_cage = run(&fixture("BoneCagePlayer", "10987", 1), &lines);
+    let bone_cage_base = run(&fixture("BoneCagePlayer", "", 1), &lines);
     let warcry = run(&fixture("SeismicCryPlayer", "10987", 1), &lines);
-    let normal = run(&fixture("FireballPlayer", "", 1), &lines);
+    let warcry_base = run(&fixture("SeismicCryPlayer", "", 1), &lines);
+
     assert_eq!(
         fireball.output().action_effects.extra_spell_repeat_chance,
         20.0
@@ -537,8 +545,20 @@ fn spell_and_charge_chances_follow_the_selected_skill_without_granting_a_repeat(
             .cascadable_spell_echo_chance,
         0.0
     );
+    assert_eq!(nova.output().action_effects.extra_spell_repeat_chance, 20.0);
     assert_eq!(
         nova.output().action_effects.cascadable_spell_echo_chance,
+        20.0
+    );
+    assert_eq!(
+        bone_cage.output().action_effects.extra_spell_repeat_chance,
+        0.0
+    );
+    assert_eq!(
+        bone_cage
+            .output()
+            .action_effects
+            .cascadable_spell_echo_chance,
         20.0
     );
     assert_eq!(
@@ -557,8 +577,79 @@ fn spell_and_charge_chances_follow_the_selected_skill_without_granting_a_repeat(
         fireball.output().action_effects.extra_random_charge_chance,
         50.0
     );
-    assert_eq!(fireball.output().repeats, normal.output().repeats);
-    assert_eq!(fireball.output().dps, normal.output().dps);
+
+    // Repeat count and single-hit damage stay unchanged; DPS scales by expected hits.
+    assert_eq!(fireball.output().repeats, fireball_base.output().repeats);
+    assert_eq!(
+        fireball.output().average_damage,
+        fireball_base.output().average_damage
+    );
+    assert_eq!(
+        nova.output().average_damage,
+        nova_base.output().average_damage
+    );
+    assert!(
+        (fireball.output().dps - fireball_base.output().dps * 1.20).abs() < 1e-4,
+        "Fireball (Multicastable only) should gain +20% DPS: {} vs {}",
+        fireball.output().dps,
+        fireball_base.output().dps * 1.20
+    );
+    assert!(
+        (nova.output().dps - nova_base.output().dps * 1.40).abs() < 1e-4,
+        "Ice Nova (Multicastable + Cascadable) should gain additive +40% DPS: {} vs {}",
+        nova.output().dps,
+        nova_base.output().dps * 1.40
+    );
+    assert!(
+        (bone_cage.output().dps - bone_cage_base.output().dps * 1.20).abs() < 1e-4,
+        "Bone Cage (Cascadable only) should gain +20% DPS: {} vs {}",
+        bone_cage.output().dps,
+        bone_cage_base.output().dps * 1.20
+    );
+    assert_eq!(warcry.output().dps, warcry_base.output().dps);
+
+    // Triggered spells cannot Repeat, so triggered Comet gets Echo (+20%) only.
+    let triggered_xml = |nodes: &str| {
+        parse_build(&format!(
+            r#"<PathOfBuilding2>
+<Build level="80" className="Sorceress" mainSocketGroup="1"/>
+<Skills>
+  <Skill mainActiveSkill="2" enabled="true">
+    <Gem skillId="MetaCastOnCritPlayer" level="20" enabled="true"/>
+    <Gem skillId="CometPlayer" level="20" enabled="true"/>
+  </Skill>
+  <Skill mainActiveSkill="1" enabled="true">
+    <Gem skillId="SparkPlayer" level="20" enabled="true"/>
+  </Skill>
+</Skills>
+<Tree activeSpec="1"><Spec nodes="{nodes}" treeVersion="1_0"/></Tree>
+</PathOfBuilding2>"#
+        ))
+        .unwrap()
+    };
+    let trig_now_and_again = run(&triggered_xml("10987"), &[]);
+    let trig_base = run(&triggered_xml(""), &[]);
+    assert!(trig_base.output().dps > 0.0);
+    assert_eq!(
+        trig_now_and_again
+            .output()
+            .action_effects
+            .extra_spell_repeat_chance,
+        0.0
+    );
+    assert_eq!(
+        trig_now_and_again
+            .output()
+            .action_effects
+            .cascadable_spell_echo_chance,
+        20.0
+    );
+    assert!(
+        (trig_now_and_again.output().dps - trig_base.output().dps * 1.20).abs() < 1e-4,
+        "Triggered Comet should get Echo (+20%) without Repeat: {} vs {}",
+        trig_now_and_again.output().dps,
+        trig_base.output().dps * 1.20
+    );
 }
 
 #[test]

@@ -216,7 +216,7 @@ pub(crate) fn detail(env: &Env, stat: &str) -> Option<DerivedDetail> {
         "DpsMultiplier" => {
             let t = &p.terms.dps;
             detail(
-                "SkillDpsFactor * (1 + IncreasedDps / 100) * MoreDps * GrenadeDpsFactor * BarrageDpsFactor * AftershockDpsFactor",
+                "SkillDpsFactor * (1 + IncreasedDps / 100) * MoreDps * GrenadeDpsFactor * BarrageDpsFactor * AftershockDpsFactor * SpellRepeatEchoDpsFactor",
                 vec![
                     ("SkillDpsFactor", t.skill),
                     ("IncreasedDps", t.increased),
@@ -224,6 +224,7 @@ pub(crate) fn detail(env: &Env, stat: &str) -> Option<DerivedDetail> {
                     ("GrenadeDpsFactor", t.grenade),
                     ("BarrageDpsFactor", t.barrage),
                     ("AftershockDpsFactor", t.aftershocks.damage_factor()),
+                    ("SpellRepeatEchoDpsFactor", t.spell_repeat_echo),
                 ],
             )
         }

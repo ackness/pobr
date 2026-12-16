@@ -2328,6 +2328,7 @@
     "GrenadeDpsFactor": "手榴彈引爆傷害係數",
     "AftershockDpsFactor": "計入餘震的每秒傷害倍率",
     "BarrageDpsFactor": "彈幕重複傷害係數",
+    "SpellRepeatEchoDpsFactor": "法術重複與迴響傷害係數",
     "HitTypePresent": "擊中包含此傷害類型",
     "EnemyTakenFactor": "敵方承受傷害係數",
     "HitReduction": "擊中傷害減免（%）",

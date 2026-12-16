@@ -1076,6 +1076,8 @@ fn hit_calcs_keep_fractional_bounds_and_reuse_noncritical_mitigation() {
                     * get("MoreDps")
                     * get("GrenadeDpsFactor")
                     * get("BarrageDpsFactor")
+                    * get("AftershockDpsFactor")
+                    * get("SpellRepeatEchoDpsFactor")
             };
             assert!((rebuilt - expected).abs() < 1e-9, "{id} detail");
         }
