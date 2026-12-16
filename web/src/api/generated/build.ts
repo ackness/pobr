@@ -31,7 +31,12 @@ active_loadout: number | null,
 /**
  * Original Build Planner JSON, attached only by the planner import projection.
  */
-planner_source?: string, };
+planner_source?: string,
+/**
+ * Structured non-fatal diagnostics emitted while decoding a build file (e.g. WeGame share).
+ * Omitted when empty to keep PoB XML and planner responses backward-compatible.
+ */
+import_warnings?: Array<ImportWarningJson>, };
 
 export type BuildPlannerExport = { files: Array<BuildPlannerExportFile>, warnings: Array<string>, };
 
@@ -69,6 +74,18 @@ minion?: string,
  * chooses one.
  */
 minion_skill?: number, };
+
+export type ImportWarningJson = { kind: ImportWarningKind,
+/**
+ * Affected equipment slot, socket id, passive node id, gem name, or item base, if any.
+ */
+target?: string,
+/**
+ * Human-readable English diagnostic (also mirrored into `[import]` lines in `notes`).
+ */
+message: string, };
+
+export type ImportWarningKind = "skipped_item" | "ambiguous_item_base" | "equipment_jewels_review" | "shaman_bond_omitted" | "inactive_specialisation_omitted" | "unknown_passive_node" | "equipment_slot_omitted" | "unknown_jewel_socket" | "unknown_gem" | "missing_gem_level" | "check_setup" | "weapon_set_bindings";
 
 export type ItemsJson = { equipped: Array<SlotItemJson>, jewels: Array<string>,
 /**
@@ -116,7 +133,12 @@ active_loadout: number | null,
 /**
  * Original Build Planner JSON, attached only by the planner import projection.
  */
-planner_source?: string, };
+planner_source?: string,
+/**
+ * Structured non-fatal diagnostics emitted while decoding a build file (e.g. WeGame share).
+ * Omitted when empty to keep PoB XML and planner responses backward-compatible.
+ */
+import_warnings?: Array<ImportWarningJson>, };
 
 export type SlotItemJson = { slot: string, text: string, };
 

@@ -13,7 +13,7 @@ import type { BuildSession } from '../hooks/useBuildSession';
 import { classDisplayName } from '../lib/nativeDisplayNames';
 import { bindT, type Lang } from '../lib/i18n';
 import { hasPobColorCodes, parsePobColorText } from '../lib/pobColors';
-import { extractLocalizedImportNotes } from '../lib/importNotes';
+import { extractLocalizedImportNotes, formatImportWarnings } from '../lib/importNotes';
 import { buildDisplayName, stageDisplayName } from '../lib/workspaceNames';
 import { workspaceText } from '../lib/workspaceText';
 import { classChangeMessage } from './classChange';
@@ -317,11 +317,13 @@ export function BuildPage({ session, lang, onImported, claimImportFocus, notesFo
 
       <h3 className="bd-subtitle" id="bd-notes" ref={notesHeadingRef} tabIndex={-1}>{tt('tab.notes')}</h3>
       {(() => {
-        const localizedImportNotes = extractLocalizedImportNotes(session.notes, lang);
-        return localizedImportNotes.length > 0 ? (
+        const importNotes = session.build?.import_warnings?.length
+          ? formatImportWarnings(session.build.import_warnings, lang)
+          : extractLocalizedImportNotes(session.notes, lang);
+        return importNotes.length > 0 ? (
           <div className="bd-import-notes" role="note" aria-label={tt('importNotes.title')}>
             <strong>{tt('importNotes.title')}</strong>
-            <ul>{localizedImportNotes.map((line, index) => <li key={index}>{line}</li>)}</ul>
+            <ul>{importNotes.map((line, index) => <li key={index}>{line}</li>)}</ul>
           </div>
         ) : null;
       })()}

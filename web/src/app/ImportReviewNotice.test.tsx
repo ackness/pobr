@@ -76,11 +76,30 @@ it('locates WeGame import notes separately from retained but uncalculated modifi
   const values = props('overview', { ...summary, importSource: 'wegame' });
   const html = renderToStaticMarkup(<ImportReviewNotice {...values} />);
   expect(html).toContain('WeGame import can skip unrecognized content');
+  expect(html).not.toContain('could not be imported and were skipped');
   expect(html).toContain('href="/build#bd-notes"');
   expect(html).toContain('Skills → the skill group → Skill weapon set');
   expect(html).toContain('href="#ov-unincluded"');
   elements(ImportReviewNotice(values)).find(node => node.props.href === '/build#bd-notes')!.props.onClick({ preventDefault() {} });
   expect(values.onReviewNotes).toHaveBeenCalledOnce();
+});
+
+it('surfaces structured skipped-item counts in the WeGame receipt across locales', () => {
+  const withSkipped: ImportSummary = {
+    ...summary,
+    importSource: 'wegame',
+    importWarnings: [
+      { kind: 'skipped_item', target: 'Helmet', message: 'Skipped item in Helmet: WeGame item is missing its base type' },
+      { kind: 'skipped_item', target: 'Weapon 1 Swap', message: 'Skipped item in Weapon 1 Swap: WeGame item is missing its base type' },
+      { kind: 'unknown_gem', target: 'Custom Gem', message: 'Unknown or ambiguous gem: Custom Gem' },
+    ],
+  };
+  expect(renderToStaticMarkup(<ImportReviewNotice {...props('overview', withSkipped)} lang="en-US" />))
+    .toContain('2 item(s) could not be imported and were skipped.');
+  expect(renderToStaticMarkup(<ImportReviewNotice {...props('overview', withSkipped)} lang="zh-CN" />))
+    .toContain('有 2 件物品无法解析，已跳过并保留其余装备。');
+  expect(renderToStaticMarkup(<ImportReviewNotice {...props('overview', withSkipped)} lang="zh-TW" />))
+    .toContain('有 2 件物品無法解析，已略過並保留其餘裝備。');
 });
 
 it('distinguishes a pending calculation from a calculation error without showing stale diagnostics', () => {

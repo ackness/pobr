@@ -27,3 +27,13 @@ it('retains an imported character with a failed calculation without exposing the
   const review = advanceImportReview({ scope: null }, 'build:stage', { ...imported, calcError: 'Calculation failed' });
   expect(review?.summary).toMatchObject({ character: imported.character, calc: null, failed: true });
 });
+
+it('forwards structured decoded import warnings into the review summary', () => {
+  const warnings = [{ kind: 'skipped_item' as const, target: 'Belt', message: 'Skipped item in Belt: WeGame item is missing its base type' }];
+  const review = advanceImportReview({ scope: null }, 'build:stage', {
+    ...imported,
+    importSource: 'wegame',
+    build: { import_warnings: warnings } as BuildSession['build'],
+  });
+  expect(review?.summary?.importWarnings).toEqual(warnings);
+});

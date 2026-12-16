@@ -215,6 +215,7 @@ pub fn build_to_json(build: &Build, xml: &str) -> Result<BuildJson, String> {
         loadouts,
         active_loadout,
         planner_source: None,
+        import_warnings: Vec::new(),
     })
 }
 

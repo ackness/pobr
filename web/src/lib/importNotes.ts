@@ -1,6 +1,8 @@
+import type { ImportWarningJson, ImportWarningKind } from '../api/types';
 import { t, type Lang, type UiKey } from './i18n';
 
 const IMPORT_PREFIX = '[import] ';
+const SKIPPED_ITEM_PREFIX = 'Skipped item in ';
 
 const EXACT_IMPORT_NOTES: Readonly<Record<string, UiKey>> = {
   'Check the main skill, combat configuration and resistance penalty before comparing upgrades.': 'importNotes.checkSetup',
@@ -20,7 +22,40 @@ const PREFIXED_IMPORT_NOTES: ReadonlyArray<readonly [prefix: string, key: UiKey]
   ['Unknown passive node: ', 'importNotes.unknownPassiveNode'],
   ['Equipment slot omitted: ', 'importNotes.equipmentSlotOmitted'],
   ['Unknown jewel socket: ', 'importNotes.unknownJewelSocket'],
+  ['Ambiguous item base: ', 'importNotes.ambiguousItemBase'],
+  [SKIPPED_ITEM_PREFIX, 'importNotes.skippedItem'],
 ];
+
+function formatStructuredWarning(warning: ImportWarningJson, lang: Lang): string {
+  if (lang === 'en-US') return warning.message;
+  const kind: ImportWarningKind = warning.kind;
+  switch (kind) {
+    case 'check_setup': return t(lang, 'importNotes.checkSetup');
+    case 'shaman_bond_omitted': return t(lang, 'importNotes.shamanRunes');
+    case 'weapon_set_bindings': return t(lang, 'importNotes.weaponSets');
+    case 'equipment_jewels_review': return t(lang, 'importNotes.equipmentJewels');
+    case 'unknown_gem': return t(lang, 'importNotes.unknownGem', { value: warning.target ?? '' });
+    case 'missing_gem_level': return t(lang, 'importNotes.missingGemLevel', { value: warning.target ?? '' });
+    case 'inactive_specialisation_omitted': return t(lang, 'importNotes.inactiveSpecialisation', { value: warning.target ?? '' });
+    case 'unknown_passive_node': return t(lang, 'importNotes.unknownPassiveNode', { value: warning.target ?? '' });
+    case 'equipment_slot_omitted': return t(lang, 'importNotes.equipmentSlotOmitted', { value: warning.target ?? '' });
+    case 'unknown_jewel_socket': return t(lang, 'importNotes.unknownJewelSocket', { value: warning.target ?? '' });
+    case 'ambiguous_item_base': return t(lang, 'importNotes.ambiguousItemBase', { value: warning.target ?? '' });
+    case 'skipped_item': {
+      const value = warning.message.startsWith(SKIPPED_ITEM_PREFIX)
+        ? warning.message.slice(SKIPPED_ITEM_PREFIX.length)
+        : warning.target ? `${warning.target}: ${warning.message}` : warning.message;
+      return t(lang, 'importNotes.skippedItem', { value });
+    }
+    default: return warning.message;
+  }
+}
+
+/** Format structured decode-time import warnings (`BuildJson.import_warnings`) for display. */
+export function formatImportWarnings(warnings: readonly ImportWarningJson[] | undefined, lang: Lang): string[] {
+  if (!warnings || warnings.length === 0) return [];
+  return warnings.map(warning => formatStructuredWarning(warning, lang));
+}
 
 /** Translate known `[import]` diagnostic lines emitted by WeGame, planner and `.build` decoding for display in non-English UI. */
 export function extractLocalizedImportNotes(notes: string, lang: Lang): string[] {

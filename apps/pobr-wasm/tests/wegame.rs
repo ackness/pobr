@@ -81,6 +81,23 @@ fn wegame_preserves_calculation_inputs_and_roundtrips() {
     assert!(notes.contains("Unknown Test Support"));
     assert!(!notes.contains("Equipment slot omitted: Weapon2"));
     assert!(!notes.contains("Equipment slot omitted: Incursion"));
+    let import_warnings = decoded["import_warnings"].as_array().unwrap();
+    assert!(import_warnings.iter().any(|w| {
+        w["kind"] == "unknown_gem"
+            && w["target"] == "Unknown Test Support"
+            && w["message"] == "Unknown or ambiguous gem: Unknown Test Support"
+    }));
+    assert!(
+        import_warnings
+            .iter()
+            .any(|w| w["kind"] == "shaman_bond_omitted")
+    );
+    assert!(import_warnings.iter().any(|w| w["kind"] == "check_setup"));
+    assert!(
+        import_warnings
+            .iter()
+            .any(|w| w["kind"] == "weapon_set_bindings")
+    );
     assert_eq!(
         decoded["weapon_swap"]["alternate_items"][0]["slot"],
         "weapon1"
@@ -981,4 +998,349 @@ fn arrow_chance_changes_expected_projectiles_only_for_arrow_skill_sets() {
             "Extra projectiles do not imply same-target shotgun damage"
         );
     }
+}
+
+#[test]
+fn wegame_skips_malformed_items_and_preserves_remaining_gear_and_diagnostics() {
+    init();
+    let mut share = fixture();
+    share["equipments"] = json!([
+        {"baseType":"Linen Belt","name":"Good Belt","frameType":2,"inventoryId":"Belt",
+         "implicitMods":[{"description":"+20 生命上限"}]},
+        {"frameType":2,"inventoryId":"Helm"},
+        {"baseType":"   ","typeLine":"\t","frameType":0,"inventoryId":"Gloves"},
+        {"baseType":"--------","frameType":0,"inventoryId":"Boots",
+         "runeMods":["[ShamanOnlyMods|羁绊]： +20 生命上限"]},
+        {"baseType":"Twig Focus","name":"Good Focus","frameType":2,"inventoryId":"Offhand",
+         "properties":[{"type":18,"values":[["100",1]]}]},
+        {"frameType":2,"inventoryId":"Weapon2"},
+        {"baseType":"Primed Quiver","frameType":0,"inventoryId":"Offhand2"},
+        {"frameType":2,"inventoryId":"Weapon3"},
+        {"baseType":"Lesser Life Flask","frameType":0,"inventoryId":"Flask","x":0},
+        {"frameType":1,"inventoryId":"Flask","x":1}
+    ]);
+    share["jewel_data"] = json!(
+        json!([
+            {"socket_id":"jewel_slot1969","jewel":{"rarity":2}},
+            {"socket_id":"PassiveJewel_4","jewel":{
+                "id":"Metadata/Items/Jewels/JewelDex", "name":"Emerald", "display_name":"Good Jewel", "rarity":2,
+                "mod_descriptions":[{"values":["[Projectile|投射物]速度提高 4 (4-8)%"]}]
+            }}
+        ])
+        .to_string()
+        .replace('"', "\\\"")
+    );
+    let decoded: Value =
+        serde_json::from_str(&pobr_wasm::decode_build_file_json(&share.to_string()).unwrap())
+            .unwrap();
+    let equipped = decoded["items"]["equipped"].as_array().unwrap();
+    assert_eq!(equipped.len(), 2);
+    assert_eq!(equipped[0]["slot"], "belt");
+    assert_eq!(equipped[1]["slot"], "weapon2");
+    assert_eq!(
+        decoded["weapon_swap"]["alternate_items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        decoded["weapon_swap"]["alternate_items"][0]["slot"],
+        "weapon2"
+    );
+    assert_eq!(decoded["items"]["flasks"].as_array().unwrap().len(), 1);
+    assert_eq!(decoded["items"]["flasks"][0]["slot"], "Flask 1");
+    assert_eq!(
+        decoded["items"]["socket_jewels"].as_array().unwrap().len(),
+        1
+    );
+    assert_eq!(decoded["items"]["socket_jewels"][0]["socket_node"], 60735);
+
+    let warnings = decoded["import_warnings"].as_array().unwrap();
+    let skipped_targets: Vec<&str> = warnings
+        .iter()
+        .filter(|w| w["kind"] == "skipped_item")
+        .map(|w| w["target"].as_str().unwrap())
+        .collect();
+    for expected in [
+        "Boots",
+        "Flask 2",
+        "Gloves",
+        "Helmet",
+        "Weapon 1 Set 3",
+        "Weapon 1 Swap",
+        "jewel_slot1969",
+    ] {
+        assert!(
+            skipped_targets.contains(&expected),
+            "missing skipped_item target {expected}: {warnings:?}"
+        );
+    }
+    assert!(
+        !warnings.iter().any(|w| w["kind"] == "shaman_bond_omitted"),
+        "skipped boots must not leak shaman rune warning: {warnings:?}"
+    );
+    let notes = decoded["notes"].as_str().unwrap();
+    for warning in warnings {
+        let line = format!("[import] {}", warning["message"].as_str().unwrap());
+        assert!(notes.contains(&line), "notes missing {line}: {notes}");
+    }
+
+    let request = json!({
+        "character":decoded["character"],
+        "allocated_nodes":decoded["tree"]["allocated_nodes"],
+        "items":decoded["items"]["equipped"],
+        "flasks":decoded["items"]["flasks"],
+        "jewels":decoded["items"]["socket_jewels"],
+        "socket_groups":groups(&decoded),
+        "config_inputs":decoded["config_inputs"],
+        "weapon_swap":decoded["weapon_swap"]
+    });
+    let calculated: Value =
+        serde_json::from_str(&pobr_wasm::calculate_build_json(&request.to_string()).unwrap())
+            .unwrap();
+    assert_eq!(calculated["item_errors"], json!([]));
+    assert!(
+        calculated["stats"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["id"] == "Life" && s["value"].as_f64().unwrap() > 0.0)
+    );
+}
+
+#[test]
+fn wegame_imports_third_weapon_set_passives_and_weapons_and_roundtrips() {
+    init();
+    let mut share = fixture();
+    share["equipments"].as_array_mut().unwrap().extend([
+        json!({"baseType":"Crude Bow","frameType":0,"inventoryId":"Weapon"}),
+        json!({"baseType":"Ashen Staff","frameType":0,"inventoryId":"Weapon3"}),
+        json!({"baseType":"Primed Quiver","frameType":0,"inventoryId":"Offhand3"}),
+    ]);
+    share["talent_tree"]["specialisations"] = json!({
+        "set1": [60735],
+        "set2": [46882],
+        "set3": [36634, 999998],
+        "set4": [999999]
+    });
+    let decoded: Value =
+        serde_json::from_str(&pobr_wasm::decode_build_file_json(&share.to_string()).unwrap())
+            .unwrap();
+    let swap = &decoded["weapon_swap"];
+    assert_eq!(swap["active"], 1);
+    assert_eq!(swap["exclusive_nodes"], json!([[60735], [46882]]));
+    assert_eq!(swap["third_exclusive_nodes"], json!([36634, 999998]));
+    let third_items = swap["third_items"].as_array().unwrap();
+    assert_eq!(third_items.len(), 2);
+    assert_eq!(third_items[0]["slot"], "weapon1");
+    assert!(
+        third_items[0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Ashen Staff")
+    );
+    assert_eq!(third_items[1]["slot"], "weapon2");
+    assert!(
+        third_items[1]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Primed Quiver")
+    );
+
+    let warnings = decoded["import_warnings"].as_array().unwrap();
+    assert!(
+        !warnings
+            .iter()
+            .any(|w| w["kind"] == "inactive_specialisation_omitted" && w["target"] == "set3"),
+        "set3 must be imported natively: {warnings:?}"
+    );
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w["kind"] == "inactive_specialisation_omitted" && w["target"] == "set4"),
+        "unexpected set4 should still warn: {warnings:?}"
+    );
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w["kind"] == "unknown_passive_node" && w["target"] == "999998"),
+        "unknown node in set3 should be diagnosed: {warnings:?}"
+    );
+    assert!(
+        !warnings
+            .iter()
+            .any(|w| w["kind"] == "equipment_slot_omitted"
+                && (w["target"] == "Weapon3" || w["target"] == "Offhand3")),
+        "Weapon3/Offhand3 must not be omitted: {warnings:?}"
+    );
+
+    let request = json!({
+        "character":decoded["character"],
+        "allocated_nodes":decoded["tree"]["allocated_nodes"],
+        "items":decoded["items"]["equipped"],
+        "flasks":decoded["items"]["flasks"],
+        "limbs":decoded["items"]["limbs"],
+        "jewels":decoded["items"]["socket_jewels"],
+        "socket_groups":groups(&decoded),
+        "config_inputs":decoded["config_inputs"],
+        "weapon_swap":decoded["weapon_swap"]
+    });
+    let code = pobr_wasm::encode_build_json(&request.to_string()).unwrap();
+    let roundtrip: Value =
+        serde_json::from_str(&pobr_wasm::decode_build_json(&code).unwrap()).unwrap();
+    assert!(
+        roundtrip.get("import_warnings").is_none(),
+        "PoB XML decode must omit empty import_warnings: {roundtrip}"
+    );
+    assert_eq!(
+        roundtrip["weapon_swap"]["third_exclusive_nodes"],
+        json!([36634, 999998])
+    );
+    let rt_third = roundtrip["weapon_swap"]["third_items"].as_array().unwrap();
+    assert_eq!(rt_third.len(), 2);
+    assert_eq!(
+        rt_third[0]["text"].as_str().unwrap().trim(),
+        third_items[0]["text"].as_str().unwrap().trim()
+    );
+    assert_eq!(
+        rt_third[1]["text"].as_str().unwrap().trim(),
+        third_items[1]["text"].as_str().unwrap().trim()
+    );
+}
+
+#[test]
+fn wegame_imports_active_equipment_jewels_and_calculates_their_modifiers() {
+    init();
+    let mut share = fixture();
+    share["equipments"] = json!([
+        {
+            "baseType": "Linen Belt",
+            "name": "Empty Jewel Socket Belt",
+            "frameType": 2,
+            "inventoryId": "Belt",
+            "sockets": [{"type": "jewel"}],
+            "socketedItems": []
+        },
+        {
+            "baseType": "Suede Bracers",
+            "name": "Jewelled Gloves",
+            "frameType": 2,
+            "inventoryId": "Gloves",
+            "sockets": [{"type": "rune"}, {"type": "jewel"}, {"type": "jewel"}],
+            "socketedItems": [
+                {"socket": 0, "baseType": "Perfect Body Rune"},
+                {
+                    "socket": 1,
+                    "baseType": "翡翠",
+                    "name": "Synthetic Equipment Jewel",
+                    "frameType": 2,
+                    "explicitMods": ["+25 生命上限"]
+                },
+                {"socket": 2, "frameType": 2}
+            ]
+        }
+    ]);
+    share["jewel_data"] = json!("[]");
+    let decoded: Value =
+        serde_json::from_str(&pobr_wasm::decode_build_file_json(&share.to_string()).unwrap())
+            .unwrap();
+    let eq_jewels = decoded["items"]["equipment_jewels"].as_array().unwrap();
+    assert_eq!(eq_jewels.len(), 1);
+    assert_eq!(eq_jewels[0]["slot"], "Gloves Jewel Socket 1");
+    let jewel_text = eq_jewels[0]["text"].as_str().unwrap();
+    assert!(jewel_text.contains("\nEmerald\n"), "{jewel_text}");
+    assert!(jewel_text.contains("+25 to maximum Life"), "{jewel_text}");
+
+    let warnings = decoded["import_warnings"].as_array().unwrap();
+    assert!(
+        !warnings
+            .iter()
+            .any(|w| w["kind"] == "equipment_jewels_review"),
+        "active equipment jewels should be imported rather than deferred: {warnings:?}"
+    );
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w["kind"] == "skipped_item" && w["target"] == "Gloves Jewel Socket 2"),
+        "malformed socketed jewel should be skipped with diagnostic: {warnings:?}"
+    );
+
+    let life = |req: &Value| -> f64 {
+        let out: Value =
+            serde_json::from_str(&pobr_wasm::calculate_build_json(&req.to_string()).unwrap())
+                .unwrap();
+        assert_eq!(out["item_errors"], json!([]));
+        out["stats"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["id"] == "Life")
+            .unwrap()["value"]
+            .as_f64()
+            .unwrap()
+    };
+    let with_jewel = json!({
+        "character": decoded["character"],
+        "allocated_nodes": decoded["tree"]["allocated_nodes"],
+        "items": decoded["items"]["equipped"],
+        "equipment_jewels": decoded["items"]["equipment_jewels"],
+        "socket_groups": groups(&decoded),
+        "config_inputs": decoded["config_inputs"]
+    });
+    let mut without_jewel = with_jewel.clone();
+    without_jewel["equipment_jewels"] = json!([]);
+    assert!(
+        (life(&with_jewel) - life(&without_jewel) - 25.0).abs() < 1e-6,
+        "imported equipment jewel should apply its +25 maximum Life"
+    );
+
+    let code = pobr_wasm::encode_build_json(&with_jewel.to_string()).unwrap();
+    let roundtrip: Value =
+        serde_json::from_str(&pobr_wasm::decode_build_json(&code).unwrap()).unwrap();
+    assert_eq!(
+        roundtrip["items"]["equipment_jewels"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        roundtrip["items"]["equipment_jewels"][0]["slot"],
+        "Gloves Jewel Socket 1"
+    );
+    assert_eq!(
+        roundtrip["items"]["equipment_jewels"][0]["text"]
+            .as_str()
+            .unwrap()
+            .trim(),
+        jewel_text.trim()
+    );
+
+    // An equipment jewel on an inactive weapon swap cannot be weapon-set-scoped in
+    // equipment_jewels, so it stays out of Set 1 and triggers a structured review warning.
+    share["equipments"].as_array_mut().unwrap().push(json!({
+        "baseType": "Crude Bow",
+        "frameType": 2,
+        "inventoryId": "Weapon2",
+        "sockets": [{"type": "jewel"}],
+        "socketedItems": [{"socket": 0, "baseType": "Emerald", "frameType": 2, "explicitMods": ["+30 to maximum Life"]}]
+    }));
+    let with_swap_jewel: Value =
+        serde_json::from_str(&pobr_wasm::decode_build_file_json(&share.to_string()).unwrap())
+            .unwrap();
+    assert_eq!(
+        with_swap_jewel["items"]["equipment_jewels"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(
+        with_swap_jewel["import_warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|w| w["kind"] == "equipment_jewels_review")
+    );
 }

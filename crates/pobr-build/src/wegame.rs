@@ -9,7 +9,6 @@ use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
-use pobr_data::item::LimbSlot;
 use pobr_gamedata::GameData;
 use pobr_item::ModLineAnnotations;
 use serde::{Deserialize, Serialize};
@@ -17,9 +16,9 @@ use serde_json::Value;
 
 use crate::build_data::BuildData;
 use crate::build_file::{
-    BuildFileError, DecodedBuild, DecodedCharacter, DecodedGem, DecodedItems, DecodedLoadout,
-    DecodedNamedSet, DecodedSlotItem, DecodedSocketGroup, DecodedSocketJewel, DecodedTree,
-    DecodedUtilitySlot, DecodedWeaponSwap,
+    BuildFileError, DecodedBuild, DecodedCharacter, DecodedGem, DecodedImportWarning, DecodedItems,
+    DecodedLoadout, DecodedNamedSet, DecodedSlotItem, DecodedSocketGroup, DecodedSocketJewel,
+    DecodedTree, DecodedUtilitySlot, DecodedWeaponSwap, ImportWarningKind,
 };
 use crate::xml_build::default_quest_stat_reward_texts;
 
@@ -386,24 +385,40 @@ fn requirement_lines(item: &Value) -> Vec<String> {
         .collect()
 }
 
-fn item_text(
+fn skipped_item_warning(slot: impl Into<String>, reason: &str) -> DecodedImportWarning {
+    let slot = slot.into();
+    let message = format!("Skipped item in {slot}: {reason}");
+    DecodedImportWarning::with_target(ImportWarningKind::SkippedItem, slot, message)
+}
+
+fn item_text_structured(
     item: &Value,
-    warnings: &mut BTreeSet<String>,
+    warnings: &mut BTreeSet<DecodedImportWarning>,
     ctx: &ItemContext<'_>,
+    report_equipment_jewels: bool,
 ) -> Result<String, String> {
-    let raw_base = clean_wegame_text(if text(item, "baseType").is_empty() {
-        text(item, "typeLine")
+    let base_type = text(item, "baseType").trim();
+    let raw_base = clean_wegame_text(if base_type.is_empty() {
+        text(item, "typeLine").trim()
     } else {
-        text(item, "baseType")
-    });
+        base_type
+    })
+    .trim()
+    .to_owned();
     let base = match ctx.profile_bases.get(&raw_base) {
         Some(Some(english)) => english.clone(),
         Some(None) => {
-            warnings.insert(format!("Ambiguous item base: {raw_base}"));
+            warnings.insert(DecodedImportWarning::with_target(
+                ImportWarningKind::AmbiguousItemBase,
+                raw_base.clone(),
+                format!("Ambiguous item base: {raw_base}"),
+            ));
             raw_base
         }
         None => (ctx.translate_line)(&raw_base).unwrap_or(raw_base),
-    };
+    }
+    .trim()
+    .to_owned();
     if base.is_empty() {
         return Err("WeGame item is missing its base type".into());
     }
@@ -455,14 +470,19 @@ fn item_text(
             .collect();
         lines.push(format!("Sockets: {}", kinds.join(" ")));
         for (index, socket) in sockets.iter().enumerate() {
-            if text(socket, "type") == "jewel" {
-                warnings.insert("Equipment-socketed jewels require manual review.".into());
-                continue;
-            }
-            let rune = array(item, "socketedItems")
+            let socketed = array(item, "socketedItems")
                 .iter()
                 .find(|r| r["socket"].as_u64() == Some(index as u64));
-            if let Some(rune) = rune {
+            if text(socket, "type") == "jewel" {
+                if report_equipment_jewels && socketed.is_some() {
+                    warnings.insert(DecodedImportWarning::plain(
+                        ImportWarningKind::EquipmentJewelsReview,
+                        "Equipment-socketed jewels require manual review.",
+                    ));
+                }
+                continue;
+            }
+            if let Some(rune) = socketed {
                 let name = ctx.canonical(text(rune, "baseType"));
                 if !name.is_empty() && !name.eq_ignore_ascii_case("None") {
                     lines.push(format!("Rune: {name}"));
@@ -505,14 +525,78 @@ fn item_text(
                     || line.starts_with("Bonded:")
                     || line.contains("ShamanOnlyMods");
                 if bonded {
-                    warnings.insert("Shaman-only rune bonuses were not applied.".into());
+                    warnings.insert(DecodedImportWarning::plain(
+                        ImportWarningKind::ShamanBondOmitted,
+                        "Shaman-only rune bonuses were not applied.",
+                    ));
                 }
                 !bonded
             });
             lines.extend(entry.render_lines(field));
         }
     }
-    Ok(lines.join("\n"))
+    let rendered = lines.join("\n");
+    if let Err(err) = pobr_item::calculation::parse_pob_xml_item(&rendered) {
+        return Err(format!("WeGame item could not be parsed: {err}"));
+    }
+    Ok(rendered)
+}
+
+fn item_text(
+    item: &Value,
+    warnings: &mut BTreeSet<String>,
+    ctx: &ItemContext<'_>,
+) -> Result<String, String> {
+    let mut structured = BTreeSet::new();
+    let text = item_text_structured(item, &mut structured, ctx, true)?;
+    warnings.extend(structured.into_iter().map(|warning| warning.message));
+    Ok(text)
+}
+
+fn collect_equipment_jewels(
+    item: &Value,
+    pob_slot: &str,
+    ctx: &ItemContext<'_>,
+    equipment_jewels: &mut Vec<DecodedSlotItem>,
+    seen_slots: &mut BTreeSet<String>,
+    warnings: &mut BTreeSet<DecodedImportWarning>,
+) {
+    let sockets = array(item, "sockets");
+    let socketed = array(item, "socketedItems");
+    let mut jewel_index = 0usize;
+    for (index, socket) in sockets.iter().enumerate() {
+        if text(socket, "type") != "jewel" {
+            continue;
+        }
+        jewel_index += 1;
+        let Some(jewel) = socketed
+            .iter()
+            .find(|entry| entry["socket"].as_u64() == Some(index as u64))
+        else {
+            continue;
+        };
+        let jewel_slot = format!("{pob_slot} Jewel Socket {jewel_index}");
+        if !seen_slots.insert(jewel_slot.clone()) {
+            warnings.insert(skipped_item_warning(
+                jewel_slot,
+                "duplicate equipment jewel slot",
+            ));
+            continue;
+        }
+        let mut jewel_warnings = BTreeSet::new();
+        match item_text_structured(jewel, &mut jewel_warnings, ctx, true) {
+            Ok(text) => {
+                warnings.extend(jewel_warnings);
+                equipment_jewels.push(DecodedSlotItem {
+                    slot: jewel_slot,
+                    text,
+                });
+            }
+            Err(reason) => {
+                warnings.insert(skipped_item_warning(jewel_slot, &reason));
+            }
+        }
+    }
 }
 
 /// Converts a single GGG/WeGame trade/profile item JSON object into canonical
@@ -561,38 +645,116 @@ pub fn import_trade_items_json(
     serde_json::to_string(&result).map_err(|e| e.to_string())
 }
 
-fn slot(item: &Value) -> Option<String> {
-    Some(
-        match text(item, "inventoryId") {
-            "Weapon" => "weapon1",
-            "Offhand" => "weapon2",
-            "Helm" => "helmet",
-            "BodyArmour" => "bodyarmour",
-            "Gloves" => "gloves",
-            "Boots" => "boots",
-            "Amulet" => "amulet",
-            "Belt" => "belt",
-            "Ring" => "ring1",
-            "Ring2" => "ring2",
-            // The character API names the limbs by side; the build's first
-            // arm and leg are the right ones.
-            "IncursionArmRight" => "arm1",
-            "IncursionArmLeft" => "arm2",
-            "IncursionLegRight" => "leg1",
-            "IncursionLegLeft" => "leg2",
-            "Flask" => {
-                return item["x"].as_u64().filter(|x| *x <= 4).map(|x| {
-                    if x < 2 {
-                        format!("Flask {}", x + 1)
-                    } else {
-                        format!("Charm {}", x - 1)
-                    }
-                });
-            }
-            _ => return None,
+enum EquipmentTarget {
+    Equipped {
+        slot: &'static str,
+        pob_slot: &'static str,
+    },
+    Alternate {
+        slot: &'static str,
+        pob_slot: &'static str,
+    },
+    Third {
+        slot: &'static str,
+        pob_slot: &'static str,
+    },
+    Limb {
+        slot: &'static str,
+        pob_slot: &'static str,
+    },
+    Flask {
+        slot: String,
+    },
+}
+
+fn classify_equipment_slot(item: &Value) -> Option<EquipmentTarget> {
+    Some(match text(item, "inventoryId") {
+        "Weapon" => EquipmentTarget::Equipped {
+            slot: "weapon1",
+            pob_slot: "Weapon 1",
+        },
+        "Offhand" => EquipmentTarget::Equipped {
+            slot: "weapon2",
+            pob_slot: "Weapon 2",
+        },
+        "Weapon2" => EquipmentTarget::Alternate {
+            slot: "weapon1",
+            pob_slot: "Weapon 1 Swap",
+        },
+        "Offhand2" => EquipmentTarget::Alternate {
+            slot: "weapon2",
+            pob_slot: "Weapon 2 Swap",
+        },
+        "Weapon3" => EquipmentTarget::Third {
+            slot: "weapon1",
+            pob_slot: "Weapon 1 Set 3",
+        },
+        "Offhand3" => EquipmentTarget::Third {
+            slot: "weapon2",
+            pob_slot: "Weapon 2 Set 3",
+        },
+        "Helm" => EquipmentTarget::Equipped {
+            slot: "helmet",
+            pob_slot: "Helmet",
+        },
+        "BodyArmour" => EquipmentTarget::Equipped {
+            slot: "bodyarmour",
+            pob_slot: "Body Armour",
+        },
+        "Gloves" => EquipmentTarget::Equipped {
+            slot: "gloves",
+            pob_slot: "Gloves",
+        },
+        "Boots" => EquipmentTarget::Equipped {
+            slot: "boots",
+            pob_slot: "Boots",
+        },
+        "Amulet" => EquipmentTarget::Equipped {
+            slot: "amulet",
+            pob_slot: "Amulet",
+        },
+        "Ring" => EquipmentTarget::Equipped {
+            slot: "ring1",
+            pob_slot: "Ring 1",
+        },
+        "Ring2" => EquipmentTarget::Equipped {
+            slot: "ring2",
+            pob_slot: "Ring 2",
+        },
+        "Belt" => EquipmentTarget::Equipped {
+            slot: "belt",
+            pob_slot: "Belt",
+        },
+        // The character API names the limbs by side; the build's first
+        // arm and leg are the right ones.
+        "IncursionArmRight" => EquipmentTarget::Limb {
+            slot: "arm1",
+            pob_slot: "Arm 1",
+        },
+        "IncursionArmLeft" => EquipmentTarget::Limb {
+            slot: "arm2",
+            pob_slot: "Arm 2",
+        },
+        "IncursionLegRight" => EquipmentTarget::Limb {
+            slot: "leg1",
+            pob_slot: "Leg 1",
+        },
+        "IncursionLegLeft" => EquipmentTarget::Limb {
+            slot: "leg2",
+            pob_slot: "Leg 2",
+        },
+        "Flask" => {
+            return item["x"].as_u64().filter(|x| *x <= 4).map(|x| {
+                let slot = if x < 2 {
+                    format!("Flask {}", x + 1)
+                } else {
+                    format!("Charm {}", x - 1)
+                };
+                EquipmentTarget::Flask { slot }
+            });
         }
-        .into(),
-    )
+        _ => return None,
+    })
 }
 
 type GemNames = HashMap<(String, bool), BTreeSet<String>>;
@@ -674,7 +836,11 @@ fn profile_names(data: &BuildData, scopes: ProfileScopes) -> ProfileNames {
     names
 }
 
-fn gem(item: &Value, names: &GemNames, warnings: &mut BTreeSet<String>) -> Option<DecodedGem> {
+fn gem(
+    item: &Value,
+    names: &GemNames,
+    warnings: &mut BTreeSet<DecodedImportWarning>,
+) -> Option<DecodedGem> {
     let base = text(item, "baseType").trim();
     let name = clean_wegame_text(if base.is_empty() {
         text(item, "typeLine").trim()
@@ -682,7 +848,10 @@ fn gem(item: &Value, names: &GemNames, warnings: &mut BTreeSet<String>) -> Optio
         base
     });
     if name.is_empty() {
-        warnings.insert("Unknown or ambiguous gem: ".into());
+        warnings.insert(DecodedImportWarning::plain(
+            ImportWarningKind::UnknownGem,
+            "Unknown or ambiguous gem: ",
+        ));
         return None;
     }
     let support = item["support"].as_bool() == Some(true);
@@ -691,11 +860,19 @@ fn gem(item: &Value, names: &GemNames, warnings: &mut BTreeSet<String>) -> Optio
         .filter(|ids| ids.len() == 1)
         .and_then(|ids| ids.first());
     if id.is_none() {
-        warnings.insert(format!("Unknown or ambiguous gem: {name}"));
+        warnings.insert(DecodedImportWarning::with_target(
+            ImportWarningKind::UnknownGem,
+            name.clone(),
+            format!("Unknown or ambiguous gem: {name}"),
+        ));
     }
     let level = property(item, 5).unwrap_or_else(|| {
         if !support {
-            warnings.insert(format!("Missing gem level; using level 1: {name}"));
+            warnings.insert(DecodedImportWarning::with_target(
+                ImportWarningKind::MissingGemLevel,
+                name.clone(),
+                format!("Missing gem level; using level 1: {name}"),
+            ));
         }
         1
     });
@@ -766,23 +943,43 @@ pub fn decode_wegame_share<E>(
     let character = character.ok_or_else(|| {
         BuildFileError::Decode(format!("unknown WeGame class: {}", file.role.class_name))
     })?;
-    let mut warnings = BTreeSet::new();
+    let mut warnings: BTreeSet<DecodedImportWarning> = BTreeSet::new();
     let mut nodes: BTreeSet<u32> = file.talent_tree.hashes.into_iter().collect();
     let mut exclusive_nodes = [Vec::new(), Vec::new()];
+    let mut third_exclusive_nodes = Vec::new();
     for (set, ids) in file.talent_tree.specialisations {
-        if set == "set1" || set == "set2" {
-            let index = usize::from(set == "set2");
-            exclusive_nodes[index] = ids.clone();
-            if index == 0 {
-                nodes.extend(ids);
+        match set.as_str() {
+            "set1" => {
+                nodes.extend(&ids);
+                exclusive_nodes[0] = ids;
             }
-        } else if !ids.is_empty() {
-            warnings.insert(format!("Inactive passive specialisation omitted: {set}"));
+            "set2" => {
+                exclusive_nodes[1] = ids;
+            }
+            "set3" => {
+                third_exclusive_nodes = ids;
+            }
+            _ if !ids.is_empty() => {
+                warnings.insert(DecodedImportWarning::with_target(
+                    ImportWarningKind::InactiveSpecialisationOmitted,
+                    set.clone(),
+                    format!("Inactive passive specialisation omitted: {set}"),
+                ));
+            }
+            _ => {}
         }
     }
-    for id in &nodes {
+    for id in nodes
+        .iter()
+        .chain(&exclusive_nodes[1])
+        .chain(&third_exclusive_nodes)
+    {
         if !data.passive_nodes.contains_key(id) {
-            warnings.insert(format!("Unknown passive node: {id}"));
+            warnings.insert(DecodedImportWarning::with_target(
+                ImportWarningKind::UnknownPassiveNode,
+                id.to_string(),
+                format!("Unknown passive node: {id}"),
+            ));
         }
     }
     let mut choices = BTreeMap::new();
@@ -807,42 +1004,93 @@ pub fn decode_wegame_share<E>(
         ..ItemContext::new(&game_opt, &translate_line)
     };
     let mut equipped = Vec::new();
+    let mut equipment_jewels = Vec::new();
+    let mut seen_equipment_jewel_slots = BTreeSet::new();
     let mut flasks = Vec::new();
     let mut limbs = Vec::new();
     let mut alternate_items = Vec::new();
+    let mut third_items = Vec::new();
     for item in file.equipments {
-        if let Some(slot) = match text(&item, "inventoryId") {
-            "Weapon2" => Some("weapon1"),
-            "Offhand2" => Some("weapon2"),
-            _ => None,
-        } {
-            alternate_items.push(DecodedSlotItem {
-                slot: slot.into(),
-                text: item_text(&item, &mut warnings, &ctx)?,
-            });
-            continue;
-        }
-        let Some(slot) = slot(&item) else {
-            warnings.insert(format!(
-                "Equipment slot omitted: {}",
-                text(&item, "inventoryId")
+        let Some(target) = classify_equipment_slot(&item) else {
+            let inventory_id = text(&item, "inventoryId");
+            warnings.insert(DecodedImportWarning::with_target(
+                ImportWarningKind::EquipmentSlotOmitted,
+                inventory_id.to_owned(),
+                format!("Equipment slot omitted: {inventory_id}"),
             ));
             continue;
         };
-        let entry = DecodedSlotItem {
-            slot,
-            text: item_text(&item, &mut warnings, &ctx)?,
-        };
-        if entry.slot.starts_with("Flask ") || entry.slot.starts_with("Charm ") {
-            flasks.push(DecodedUtilitySlot {
-                slot: entry.slot,
-                text: entry.text,
-                active: true,
-            });
-        } else if LimbSlot::from_id(&entry.slot).is_some() {
-            limbs.push(entry);
-        } else {
-            equipped.push(entry);
+        let import_equipment_jewels = matches!(
+            target,
+            EquipmentTarget::Equipped { .. } | EquipmentTarget::Limb { .. }
+        );
+        let mut item_warnings = BTreeSet::new();
+        let text =
+            match item_text_structured(&item, &mut item_warnings, &ctx, !import_equipment_jewels) {
+                Ok(text) => {
+                    warnings.extend(item_warnings);
+                    text
+                }
+                Err(reason) => {
+                    let slot_label = match &target {
+                        EquipmentTarget::Equipped { pob_slot, .. }
+                        | EquipmentTarget::Alternate { pob_slot, .. }
+                        | EquipmentTarget::Third { pob_slot, .. }
+                        | EquipmentTarget::Limb { pob_slot, .. } => (*pob_slot).to_owned(),
+                        EquipmentTarget::Flask { slot } => slot.clone(),
+                    };
+                    warnings.insert(skipped_item_warning(slot_label, &reason));
+                    continue;
+                }
+            };
+        match target {
+            EquipmentTarget::Equipped { slot, pob_slot } => {
+                equipped.push(DecodedSlotItem {
+                    slot: slot.into(),
+                    text,
+                });
+                collect_equipment_jewels(
+                    &item,
+                    pob_slot,
+                    &ctx,
+                    &mut equipment_jewels,
+                    &mut seen_equipment_jewel_slots,
+                    &mut warnings,
+                );
+            }
+            EquipmentTarget::Alternate { slot, .. } => {
+                alternate_items.push(DecodedSlotItem {
+                    slot: slot.into(),
+                    text,
+                });
+            }
+            EquipmentTarget::Third { slot, .. } => {
+                third_items.push(DecodedSlotItem {
+                    slot: slot.into(),
+                    text,
+                });
+            }
+            EquipmentTarget::Limb { slot, pob_slot } => {
+                limbs.push(DecodedSlotItem {
+                    slot: slot.into(),
+                    text,
+                });
+                collect_equipment_jewels(
+                    &item,
+                    pob_slot,
+                    &ctx,
+                    &mut equipment_jewels,
+                    &mut seen_equipment_jewel_slots,
+                    &mut warnings,
+                );
+            }
+            EquipmentTarget::Flask { slot } => {
+                flasks.push(DecodedUtilitySlot {
+                    slot,
+                    text,
+                    active: true,
+                });
+            }
         }
     }
     // WeGame returns an extra quote-escape layer without outer JSON quotes.
@@ -864,7 +1112,11 @@ pub fn decode_wegame_share<E>(
             .and_then(|slots| slots.passive_id_for_wegame_socket(socket))
             .unwrap_or(socket);
         let Some(node) = data.passive_nodes.values().find(|n| n.id == node_id) else {
-            warnings.insert(format!("Unknown jewel socket: {socket}"));
+            warnings.insert(DecodedImportWarning::with_target(
+                ImportWarningKind::UnknownJewelSocket,
+                socket.to_owned(),
+                format!("Unknown jewel socket: {socket}"),
+            ));
             continue;
         };
         let base = data
@@ -882,11 +1134,20 @@ pub fn decode_wegame_share<E>(
             "frameType": jewel["rarity"],
             "explicitMods": mods,
         });
-        socket_jewels.push(DecodedSocketJewel {
-            socket_node: node.skill,
-            timeless_choices: BTreeMap::new(),
-            text: item_text(&item, &mut warnings, &ctx)?,
-        });
+        let mut jewel_warnings = BTreeSet::new();
+        match item_text_structured(&item, &mut jewel_warnings, &ctx, true) {
+            Ok(text) => {
+                warnings.extend(jewel_warnings);
+                socket_jewels.push(DecodedSocketJewel {
+                    socket_node: node.skill,
+                    timeless_choices: BTreeMap::new(),
+                    text,
+                });
+            }
+            Err(reason) => {
+                warnings.insert(skipped_item_warning(socket, &reason));
+            }
+        }
     }
     let mut groups = Vec::new();
     for skill in file.skills {
@@ -932,16 +1193,22 @@ pub fn decode_wegame_share<E>(
                 .join("\n"),
         ),
     );
-    warnings.insert("Check the main skill, combat configuration and resistance penalty before comparing upgrades.".into());
-    if !alternate_items.is_empty() {
-        warnings.insert(
-            "WeGame does not provide skill weapon-set bindings. Assign them on the Skills page."
-                .into(),
-        );
+    let has_third_set = !third_items.is_empty() || !third_exclusive_nodes.is_empty();
+    warnings.insert(DecodedImportWarning::plain(
+        ImportWarningKind::CheckSetup,
+        "Check the main skill, combat configuration and resistance penalty before comparing upgrades.",
+    ));
+    if !alternate_items.is_empty() || !exclusive_nodes[1].is_empty() || has_third_set {
+        warnings.insert(DecodedImportWarning::plain(
+            ImportWarningKind::WeaponSetBindings,
+            "WeGame does not provide skill weapon-set bindings. Assign them on the Skills page.",
+        ));
     }
+    let import_warnings: Vec<DecodedImportWarning> = warnings.into_iter().collect();
+    let note_lines: BTreeSet<&str> = import_warnings.iter().map(|w| w.message.as_str()).collect();
     let notes = format!(
         "WeGame import\n{}",
-        warnings
+        note_lines
             .into_iter()
             .map(|s| format!("[import] {s}"))
             .collect::<Vec<_>>()
@@ -962,9 +1229,9 @@ pub fn decode_wegame_share<E>(
         weapon_swap: Some(DecodedWeaponSwap {
             active: 1,
             alternate_items,
-            third_items: None,
+            third_items: has_third_set.then_some(third_items),
             exclusive_nodes,
-            third_exclusive_nodes: None,
+            third_exclusive_nodes: has_third_set.then_some(third_exclusive_nodes),
         }),
         character,
         tree: DecodedTree {
@@ -977,7 +1244,7 @@ pub fn decode_wegame_share<E>(
             equipped,
             jewels: Vec::new(),
             socket_jewels,
-            equipment_jewels: Vec::new(),
+            equipment_jewels,
             flasks,
             limbs,
         },
@@ -995,6 +1262,7 @@ pub fn decode_wegame_share<E>(
         }],
         active_loadout: Some(0),
         planner_source: None,
+        import_warnings,
     })
 }
 
@@ -1053,7 +1321,11 @@ mod tests {
         let unresolved = gem(&json!({"baseType":"重名"}), &names.gems, &mut warnings).unwrap();
         assert!(unresolved.skill_id.is_empty());
         assert_eq!(unresolved.name_spec.as_deref(), Some("重名"));
-        assert!(warnings.contains("Unknown or ambiguous gem: 重名"));
+        assert!(warnings.contains(&DecodedImportWarning::with_target(
+            ImportWarningKind::UnknownGem,
+            "重名",
+            "Unknown or ambiguous gem: 重名",
+        )));
     }
 
     #[test]
@@ -1089,5 +1361,70 @@ mod tests {
             clean_wegame_text("速度提高 4 (4-8)% (local)"),
             "速度提高 4% (local)"
         );
+    }
+
+    #[test]
+    fn item_text_rejects_blank_or_unparseable_base_without_leaking_warnings() {
+        let ctx = ItemContext::new(&|| None, &|_| None);
+        for item in [
+            json!({"frameType": 2}),
+            json!({"baseType": "   ", "typeLine": "\t", "frameType": 0}),
+            json!({
+                "baseType": "--------",
+                "frameType": 0,
+                "runeMods": ["[ShamanOnlyMods|羁绊]： +20 生命上限"]
+            }),
+        ] {
+            let mut warnings = BTreeSet::new();
+            assert!(
+                item_text(&item, &mut warnings, &ctx).is_err(),
+                "expected error for {item}"
+            );
+            assert!(
+                warnings.is_empty(),
+                "failed item should not leak sub-warnings: {warnings:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn equipment_jewel_collector_indexes_only_jewel_sockets_and_isolates_bad_jewels() {
+        let ctx = ItemContext::new(&|| None, &|_| None);
+        let item = json!({
+            "baseType": "Wrapped Gloves",
+            "frameType": 2,
+            "sockets": [
+                {"type": "rune"},
+                {"type": "jewel"},
+                {"type": "jewel"},
+                {"type": "jewel"}
+            ],
+            "socketedItems": [
+                {"socket": 0, "baseType": "Perfect Body Rune"},
+                {"socket": 1, "baseType": "Emerald", "name": "Test Jewel", "frameType": 2, "explicitMods": ["+10 to Dexterity"]},
+                {"socket": 3, "frameType": 2}
+            ]
+        });
+        let mut jewels = Vec::new();
+        let mut seen = BTreeSet::new();
+        let mut warnings = BTreeSet::new();
+        collect_equipment_jewels(&item, "Gloves", &ctx, &mut jewels, &mut seen, &mut warnings);
+        assert_eq!(jewels.len(), 1);
+        assert_eq!(jewels[0].slot, "Gloves Jewel Socket 1");
+        assert!(jewels[0].text.contains("Emerald"));
+        assert!(jewels[0].text.contains("+10 to Dexterity"));
+        assert_eq!(warnings.len(), 1);
+        let warning = warnings.iter().next().unwrap();
+        assert_eq!(warning.kind, ImportWarningKind::SkippedItem);
+        assert_eq!(warning.target.as_deref(), Some("Gloves Jewel Socket 3"));
+
+        // Re-collecting the same parent slot must skip the duplicate safely.
+        collect_equipment_jewels(&item, "Gloves", &ctx, &mut jewels, &mut seen, &mut warnings);
+        assert_eq!(jewels.len(), 1);
+        assert!(warnings.iter().any(|w| {
+            w.kind == ImportWarningKind::SkippedItem
+                && w.target.as_deref() == Some("Gloves Jewel Socket 1")
+                && w.message.contains("duplicate")
+        }));
     }
 }
